@@ -75,12 +75,36 @@ export type TaskStatus =
   | "waiting-for-info"
   | "planning"
   | "awaiting-approval"
+  | "approved" // nur Stufe "suggest": Plan freigegeben, Build wartet auf manuellen Start
   | "queued"
   | "running"
   | "in-review"
   | "done"
-  | "rejected"
-  | "failed";
+  | "rejected" // Zwischenzustand, führt über "replan" zurück nach "planning"
+  | "failed"
+  | "cancelled"; // Endzustand, von Hand abgebrochen oder PR geschlossen
+
+/** Ereignisse, die die Workflow-Engine zwischen TaskStatus-Werten bewegen. */
+export type WorkflowEvent =
+  | "triage"
+  | "triaged"
+  | "need-info"
+  | "info-received"
+  | "plan-ready"
+  | "plan-approved"
+  | "plan-rejected"
+  | "replan"
+  | "start-requested" // Stufe "suggest": Mensch startet den Build
+  | "run-started"
+  | "run-paused" // Abo-Limit: Aufgabe zurück nach "queued"
+  | "run-succeeded"
+  | "run-failed"
+  | "step-failed" // Triage oder Planung endgültig gescheitert
+  | "retry"
+  | "changes-requested" // Review: Änderungen angefordert
+  | "merged"
+  | "pr-closed"
+  | "cancel";
 
 export type AutomationLevel = "suggest" | "semi-auto" | "autopilot";
 
@@ -145,7 +169,7 @@ export interface Run {
 
 export type FactoryEvent =
   | { type: "task.created"; task: Task }
-  | { type: "task.status"; taskId: Id; status: TaskStatus }
+  | { type: "task.status"; taskId: Id; status: TaskStatus; via: WorkflowEvent; reason?: string }
   | { type: "plan.ready"; plan: Plan }
   | { type: "run.event"; runId: Id; event: AgentEvent }
   | { type: "approval.requested"; runId: Id; action: string; risk: "low" | "high" };
