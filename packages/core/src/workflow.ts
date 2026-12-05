@@ -90,9 +90,9 @@ const TRANSITIONS: Readonly<Record<TaskStatus, Partial<Record<WorkflowEvent, Tar
   "waiting-for-info": { "info-received": "triage" },
   planning: { "plan-ready": NOT_AUTOPILOT_ELSE_QUEUED("awaiting-approval"), "step-failed": "failed" },
   "awaiting-approval": {
-    // In autopilot gibt es keine Freigabe; die Tabelle nennt nur suggest und semi-auto.
-    "plan-approved": ({ automation }) =>
-      automation === "suggest" ? "approved" : automation === "semi-auto" ? "queued" : undefined,
+    // Autopilot erreicht awaiting-approval nur, wenn die Stufe nach plan-ready
+    // umgestellt wurde; die Freigabe läuft dann wie semi-auto weiter (Entscheidung 0002).
+    "plan-approved": ({ automation }) => (automation === "suggest" ? "approved" : "queued"),
     "plan-rejected": "rejected",
   },
   approved: { "start-requested": "queued" },
