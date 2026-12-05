@@ -1,0 +1,27 @@
+# Regeln für Coding-Agents
+
+Gilt für jeden Agent, der in diesem Repo arbeitet (Claude Code, Codex, ACP-Agents, Craft Anything).
+
+## Vor dem Arbeiten
+
+- Lies `SPEC.md` und `ARCHITECTURE.md`.
+- Arbeite nur am Scope der aktuellen Aufgabe. Unklares nicht raten: Frage als Datei in `inbox/` ablegen (`inbox/<datum>-<thema>.md`) und weitermachen, wo es geht.
+
+## Harte Regeln
+
+- `packages/plugin-sdk/src/index.ts` nicht ändern. Wenn ein Interface nicht reicht: Vorschlag in `inbox/` schreiben.
+- Keine Secrets, Tokens oder Anmeldedaten in Code, Tests, Logs oder Commits.
+- Kein Zugriff auf Dateien außerhalb des Repos.
+- Nur der Server schreibt in die Datenbank. Worker und Plugins im Worker benutzen die API.
+- Keine neuen Abhängigkeiten ohne kurze Begründung im PR-Text.
+
+## Qualität
+
+- TypeScript strict, keine `any` ohne Kommentar.
+- Jede Änderung mit Tests (vitest). `pnpm test` und `pnpm typecheck` müssen grün sein.
+- Kleine, in sich geschlossene Commits; ein Baustein pro Pull Request.
+- Wenn sich Verhalten ändert: `SPEC.md` oder `ARCHITECTURE.md` im selben PR anpassen.
+
+## Pull Request
+
+Titel: `<paket>: <was>`. Text: Ziel, Änderungen, Tests, offene Punkte, verwendete Nachweise.

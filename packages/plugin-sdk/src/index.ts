@@ -1,0 +1,304 @@
+/**
+ * @factory/plugin-sdk
+ *
+ * Der Vertrag zwischen Kern und Plugins. Diese Datei ist in Phase 0 von Hand
+ * geschrieben und gilt als stabil: Agents dürfen sie NICHT ändern, ohne dass
+ * ein Mensch das freigibt (siehe AGENTS.md).
+ */
+
+// ---------------------------------------------------------------------------
+// Grundtypen
+// ---------------------------------------------------------------------------
+
+export type Id = string; // UUID v7 als Text
+export type IsoDate = string; // ISO-8601, UTC
+
+export type ExtensionPoint =
+  | "agent"
+  | "scm"
+  | "tracker"
+  | "storage"
+  | "sandbox"
+  | "analyzer"
+  | "notifier"
+  | "trigger"
+  | "workflow-step";
+
+/** Inhalt von factory-plugin.json */
+export interface PluginManifest {
+  name: string; // z. B. "@factory/plugin-github-scm"
+  version: string; // semver
+  extensionPoint: ExtensionPoint;
+  displayName: string;
+  description?: string;
+  /** Rechte, die der Plugin-Host durchsetzt */
+  permissions: {
+    network?: string[]; // erlaubte Hosts, z. B. ["api.github.com"]
+    filesystem?: "none" | "workspace" | "data-dir";
+    spawn?: string[]; // erlaubte Programme, z. B. ["claude"]
+    secrets?: string[]; // Namen benötigter Secrets, z. B. ["GITHUB_TOKEN"]
+  };
+  /** JSON Schema der Konfiguration; die UI erzeugt daraus das Formular */
+  configSchema?: Record<string, unknown>;
+  /** Optional: MCP-Server, den das Plugin den Agents bereitstellt */
+  mcp?: { command: string; args?: string[] };
+}
+
+export interface PluginContext {
+  config: Record<string, unknown>;
+  secrets: (name: string) => Promise<string | undefined>;
+  log: Logger;
+  events: EventBus;
+}
+
+export interface Logger {
+  debug(msg: string, data?: unknown): void;
+  info(msg: string, data?: unknown): void;
+  warn(msg: string, data?: unknown): void;
+  error(msg: string, data?: unknown): void;
+}
+
+export interface EventBus {
+  emit(event: FactoryEvent): void;
+}
+
+/** Jedes Plugin-Paket exportiert default eine Fabrik dieser Form. */
+export type PluginFactory<T> = (ctx: PluginContext) => Promise<T> | T;
+
+// ---------------------------------------------------------------------------
+// Domäne
+// ---------------------------------------------------------------------------
+
+export type TaskStatus =
+  | "new"
+  | "triage"
+  | "waiting-for-info"
+  | "planning"
+  | "awaiting-approval"
+  | "queued"
+  | "running"
+  | "in-review"
+  | "done"
+  | "rejected"
+  | "failed";
+
+export type AutomationLevel = "suggest" | "semi-auto" | "autopilot";
+
+export interface Project {
+  id: Id;
+  name: string;
+  repoUrl: string;
+  scmPlugin: string;
+  trackerPlugin?: string;
+  automation: AutomationLevel;
+  intakeLabel: string; // Standard "factory"
+  maxParallelRuns: number; // Standard 2
+}
+
+export interface Task {
+  id: Id;
+  projectId: Id;
+  title: string;
+  body: string;
+  source: { kind: "chat" | "tracker" | "schedule" | "api"; externalId?: string; url?: string };
+  status: TaskStatus;
+  priority: number; // 0 = höchste
+  dependsOn: Id[];
+  createdAt: IsoDate;
+  updatedAt: IsoDate;
+}
+
+export interface Plan {
+  id: Id;
+  taskId: Id;
+  summary: string;
+  steps: string[];
+  files: string[];
+  tests: string[];
+  risks: string[];
+  evidenceIds: Id[];
+  author: { agent: string };
+  approval?: { by: string; at: IsoDate; decision: "approved" | "rejected"; comment?: string };
+}
+
+export interface EvidenceRecord {
+  id: Id;
+  projectId: Id;
+  claim: string; // was festgestellt wurde
+  source: string; // Werkzeug oder URL
+  confidence: number; // 0..1
+  coverage: string; // was geprüft wurde
+  limits: string; // was NICHT geprüft wurde
+  createdAt: IsoDate;
+}
+
+export interface Run {
+  id: Id;
+  taskId: Id;
+  phase: "analyze" | "plan" | "build" | "check" | "review";
+  agent: string;
+  status: "queued" | "running" | "succeeded" | "failed" | "cancelled" | "limit-paused";
+  startedAt?: IsoDate;
+  finishedAt?: IsoDate;
+  summary?: string;
+}
+
+export type FactoryEvent =
+  | { type: "task.created"; task: Task }
+  | { type: "task.status"; taskId: Id; status: TaskStatus }
+  | { type: "plan.ready"; plan: Plan }
+  | { type: "run.event"; runId: Id; event: AgentEvent }
+  | { type: "approval.requested"; runId: Id; action: string; risk: "low" | "high" };
+
+// ---------------------------------------------------------------------------
+// Erweiterungspunkt: Coding-Agent
+// ---------------------------------------------------------------------------
+
+export interface AgentTask {
+  runId: Id;
+  phase: Run["phase"];
+  prompt: string;
+  /** MCP-Server, die der Agent bekommt (Factory-Werkzeuge + Plugin-Werkzeuge) */
+  mcpServers: Record<string, { command: string; args?: string[]; env?: Record<string, string> }>;
+  model?: string;
+  effort?: "low" | "medium" | "high";
+}
+
+export interface Workspace {
+  path: string; // Git-Worktree im Container
+  branch: string;
+  exec(cmd: string[], opts?: { timeoutMs?: number }): Promise<{ code: number; stdout: string; stderr: string }>;
+}
+
+export type AgentEvent =
+  | { type: "message"; text: string }
+  | { type: "tool_call"; name: string; input: unknown }
+  | { type: "approval_request"; action: string; risk: "low" | "high" }
+  | { type: "file_change"; path: string }
+  | { type: "usage"; tokens?: number; limitHit?: boolean; resetsAt?: IsoDate }
+  | { type: "done"; ok: boolean; summary: string };
+
+export interface AgentAdapter {
+  id: string; // "claude-code", "codex", "acp:gemini" …
+  detect(): Promise<{ installed: boolean; version?: string; auth: "subscription" | "apikey" | "none" }>;
+  run(task: AgentTask, ws: Workspace): AsyncIterable<AgentEvent>;
+  cancel(runId: Id): Promise<void>;
+}
+
+// ---------------------------------------------------------------------------
+// Erweiterungspunkt: Repo-Hoster
+// ---------------------------------------------------------------------------
+
+export interface PullRequest {
+  number: number;
+  url: string;
+  state: "open" | "merged" | "closed";
+}
+
+export interface ScmProvider {
+  id: string; // "github", "gitlab" …
+  cloneUrl(repoUrl: string): Promise<string>;
+  openPullRequest(input: { repoUrl: string; branch: string; base: string; title: string; body: string }): Promise<PullRequest>;
+  getPullRequest(repoUrl: string, number: number): Promise<PullRequest>;
+  comment(repoUrl: string, number: number, body: string): Promise<void>;
+}
+
+// ---------------------------------------------------------------------------
+// Erweiterungspunkt: Ticketsystem
+// ---------------------------------------------------------------------------
+
+export interface TrackerIssue {
+  externalId: string;
+  url: string;
+  title: string;
+  body: string;
+  labels: string[];
+  updatedAt: IsoDate;
+}
+
+export interface TrackerProvider {
+  id: string; // "github-issues", "jira", "linear" …
+  /** Pull: Tickets mit Label seit Zeitpunkt */
+  listIssues(query: { project: string; label: string; since?: IsoDate }): Promise<TrackerIssue[]>;
+  /** Push: rohen Webhook in ein Ticket übersetzen, null = ignorieren */
+  parseWebhook?(headers: Record<string, string>, body: unknown): Promise<TrackerIssue | null>;
+  comment(externalId: string, body: string): Promise<void>;
+  setStatus(externalId: string, status: TaskStatus): Promise<void>;
+  link(externalId: string, url: string, title: string): Promise<void>;
+}
+
+// ---------------------------------------------------------------------------
+// Erweiterungspunkt: Speicher
+// ---------------------------------------------------------------------------
+
+export interface Job {
+  id: Id;
+  kind: string;
+  payload: unknown;
+  status: "queued" | "locked" | "done" | "failed";
+  attempts: number;
+  lockedUntil?: IsoDate;
+  runAfter?: IsoDate;
+}
+
+export interface Repo<T extends { id: Id }> {
+  get(id: Id): Promise<T | undefined>;
+  list(filter?: Partial<T>, opts?: { limit?: number; orderBy?: keyof T }): Promise<T[]>;
+  insert(item: T): Promise<T>;
+  update(id: Id, patch: Partial<T>): Promise<T>;
+}
+
+export interface StorageProvider {
+  id: string; // "sqlite", "postgres"
+  migrate(): Promise<void>;
+  projects: Repo<Project>;
+  tasks: Repo<Task>;
+  plans: Repo<Plan>;
+  runs: Repo<Run>;
+  evidence: Repo<EvidenceRecord>;
+  jobs: {
+    enqueue(kind: string, payload: unknown, opts?: { runAfter?: IsoDate }): Promise<Job>;
+    /** Holt und sperrt den nächsten Job atomar. Nur der Server ruft das auf. */
+    claim(kinds: string[], lockMs: number): Promise<Job | undefined>;
+    complete(id: Id): Promise<void>;
+    fail(id: Id, error: string, retryAfter?: IsoDate): Promise<void>;
+  };
+  transaction<R>(fn: (s: StorageProvider) => Promise<R>): Promise<R>;
+}
+
+// ---------------------------------------------------------------------------
+// Erweiterungspunkt: Sandbox
+// ---------------------------------------------------------------------------
+
+export interface SandboxProvider {
+  id: string; // "docker", "firecracker" …
+  create(input: { repoUrl: string; branch: string; image?: string; networkAllow: string[]; mounts?: { host: string; container: string; readOnly: boolean }[] }): Promise<Workspace & { id: Id }>;
+  destroy(id: Id): Promise<void>;
+}
+
+// ---------------------------------------------------------------------------
+// Weitere Erweiterungspunkte
+// ---------------------------------------------------------------------------
+
+export interface AnalyzerProvider {
+  id: string; // "craft-anything" …
+  /** MCP-Server, den Agents in der Analyse-Phase bekommen */
+  mcpServer(mode: "clean-room" | "deep"): { command: string; args?: string[] };
+}
+
+export interface Notifier {
+  id: string;
+  notify(input: { title: string; body: string; url?: string; level: "info" | "action" | "error" }): Promise<void>;
+}
+
+export interface TriggerSource {
+  id: string; // "chat", "webhook", "schedule" …
+  start(onTrigger: (input: { projectId: Id; title: string; body: string; source: Task["source"] }) => Promise<void>): Promise<void>;
+  stop(): Promise<void>;
+}
+
+export interface WorkflowStep {
+  id: string;
+  phase: Run["phase"] | "custom";
+  run(input: { task: Task; plan?: Plan; ws: Workspace; agent: AgentAdapter; storage: StorageProvider }): Promise<{ ok: boolean; summary: string; evidenceIds?: Id[] }>;
+}

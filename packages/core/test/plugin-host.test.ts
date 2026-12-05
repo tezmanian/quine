@@ -1,0 +1,181 @@
+import { fileURLToPath } from "node:url";
+import { join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
+import type { Logger } from "@factory/plugin-sdk";
+import {
+  ConfigError,
+  ManifestError,
+  PermissionDeniedError,
+  PluginHost,
+  PluginLoadError,
+  TypedEventBus,
+  envSecretSource,
+  type DiscoveredPlugin,
+} from "../src/index.js";
+import type { FakeScm } from "./fixtures/plugins/scm-fake/src/index.js";
+
+const pluginsDir = fileURLToPath(new URL("./fixtures/plugins", import.meta.url));
+
+function silentLogger(): { logger: (name: string) => Logger; warnings: { name: string; msg: string; data: unknown }[] } {
+  const warnings: { name: string; msg: string; data: unknown }[] = [];
+  return {
+    warnings,
+    logger: (name) => ({
+      debug: () => {},
+      info: () => {},
+      warn: (msg, data) => warnings.push({ name, msg, data }),
+      error: () => {},
+    }),
+  };
+}
+
+function host(extra: ConstructorParameters<typeof PluginHost>[0] = {}) {
+  const { logger, warnings } = silentLogger();
+  const h = new PluginHost({ pluginsDir, logger, ...extra });
+  return { host: h, warnings };
+}
+
+async function discovered(h: PluginHost, name: string): Promise<DiscoveredPlugin> {
+  const { plugins } = await h.discover();
+  const p = plugins.find((x) => x.manifest.name === name);
+  if (!p) throw new Error(`Fixture ${name} nicht gefunden`);
+  return p;
+}
+
+describe("PluginHost.discover", () => {
+  it("findet gültige Manifeste und meldet ungültige, ohne abzubrechen", async () => {
+    const { host: h } = host();
+    const { plugins, failures } = await h.discover();
+    expect(plugins.map((p) => p.manifest.name).sort()).toEqual([
+      "@factory/plugin-agent-fake",
+      "@factory/plugin-factory-throws",
+      "@factory/plugin-no-default",
+      "@factory/plugin-scm-fake",
+    ]);
+    const failed = Object.fromEntries(failures.map((f) => [f.dir.split(/[\\/]/).pop(), f.error]));
+    expect(Object.keys(failed).sort()).toEqual(["bad-config-schema", "bad-manifest", "broken-json"]);
+    for (const error of Object.values(failed)) expect(error).toBeInstanceOf(ManifestError);
+    expect(failed["broken-json"]?.message).toMatch(/kein gültiges JSON/);
+    expect((failed["bad-manifest"] as ManifestError).issues.join("\n")).toMatch(/version/);
+    expect((failed["bad-manifest"] as ManifestError).issues.join("\n")).toMatch(/extensionPoint/);
+    expect(failed["bad-config-schema"]?.message).toMatch(/configSchema/);
+  });
+
+  it("ignoriert Ordner ohne factory-plugin.json und fehlende Plugin-Ordner", async () => {
+    const { host: h } = host();
+    const { plugins } = await h.discover();
+    expect(plugins.some((p) => p.dir.endsWith("not-a-plugin"))).toBe(false);
+
+    const { host: empty } = host({ pluginsDir: join(pluginsDir, "gibt-es-nicht") });
+    await expect(empty.discover()).resolves.toEqual({ plugins: [], failures: [] });
+  });
+});
+
+describe("PluginHost.load", () => {
+  it("lädt die Fabrik, setzt Config-Defaults ein und registriert je Erweiterungspunkt", async () => {
+    const events = new TypedEventBus();
+    const { host: h } = host({ events });
+    const loaded = await h.load(await discovered(h, "@factory/plugin-scm-fake"), { retries: 2 });
+
+    expect(loaded.config).toEqual({ defaultBase: "main", retries: 2 });
+    expect(loaded.permissions).toEqual({
+      network: ["api.example.test", "*.example.test"],
+      spawn: [],
+      filesystem: "workspace",
+      secrets: ["SCM_TOKEN"],
+    });
+    expect(h.list("scm")).toHaveLength(1);
+    expect(h.list("scm")[0]?.instance.id).toBe("fake");
+    expect(h.list("agent")).toHaveLength(0);
+    expect(h.get("@factory/plugin-scm-fake")).toBe(loaded);
+    expect(h.permissionsOf("@factory/plugin-scm-fake")?.network).toContain("api.example.test");
+
+    const instance = loaded.instance as FakeScm;
+    expect(instance.ctx.config).toEqual(loaded.config);
+    expect(instance.ctx.events).toBe(events);
+  });
+
+  it("ändert die übergebene Konfiguration nicht", async () => {
+    const { host: h } = host();
+    const input = {};
+    const loaded = await h.load(await discovered(h, "@factory/plugin-scm-fake"), input);
+    expect(input).toEqual({});
+    expect(loaded.config).toEqual({ defaultBase: "main" });
+  });
+
+  it("lehnt ungültige Konfiguration ab, bevor Code geladen wird", async () => {
+    const importModule = vi.fn((p: string) => import(p));
+    const { host: h } = host({ importModule });
+    const plugin = await discovered(h, "@factory/plugin-scm-fake");
+    await expect(h.load(plugin, { retries: -1 })).rejects.toBeInstanceOf(ConfigError);
+    await expect(h.load(plugin, { unbekannt: true })).rejects.toThrow(/unbekannt|additional/);
+    await expect(h.load(plugin, { defaultBase: 5 })).rejects.toMatchObject({ code: "config_invalid" });
+    expect(importModule).not.toHaveBeenCalled();
+    expect(h.list("scm")).toHaveLength(0);
+  });
+
+  it("verweigert nicht freigegebene Secrets und gibt freigegebene heraus", async () => {
+    const source = vi.fn(envSecretSource({ SCM_TOKEN: "geheim", OTHER_TOKEN: "anderes" }));
+    const { host: h, warnings } = host({ secrets: source });
+    const loaded = await h.load(await discovered(h, "@factory/plugin-scm-fake"));
+    const ctx = (loaded.instance as FakeScm).ctx;
+
+    await expect(ctx.secrets("SCM_TOKEN")).resolves.toBe("geheim");
+    await expect(ctx.secrets("OTHER_TOKEN")).rejects.toBeInstanceOf(PermissionDeniedError);
+    expect(source).toHaveBeenCalledTimes(1);
+    expect(warnings).toEqual([
+      { name: "@factory/plugin-scm-fake", msg: expect.stringMatching(/verweigert/), data: { secret: "OTHER_TOKEN" } },
+    ]);
+    // Der Wert eines Secrets landet nie im Log.
+    expect(JSON.stringify(warnings)).not.toMatch(/geheim|anderes/);
+  });
+
+  it("gibt ohne Secret-Quelle auch freigegebene Secrets nicht heraus", async () => {
+    const { host: h } = host();
+    const loaded = await h.load(await discovered(h, "@factory/plugin-scm-fake"));
+    await expect((loaded.instance as FakeScm).ctx.secrets("SCM_TOKEN")).resolves.toBeUndefined();
+  });
+
+  it("findet den Einstieg über package.json main und wartet asynchrone Fabriken ab", async () => {
+    const { host: h } = host();
+    const loaded = await h.load(await discovered(h, "@factory/plugin-agent-fake"), { beliebig: 1 });
+    expect(loaded.permissions.spawn).toEqual(["fake-agent"]);
+    expect(loaded.config).toEqual({ beliebig: 1 }); // ohne configSchema keine Prüfung
+    const agent = h.list("agent")[0]?.instance;
+    await expect(agent?.detect()).resolves.toMatchObject({ installed: true });
+  });
+
+  it("meldet fehlenden Default-Export, werfende Fabrik und doppeltes Laden", async () => {
+    const { host: h } = host();
+    await expect(h.load(await discovered(h, "@factory/plugin-no-default"))).rejects.toThrow(/Default-Export/);
+    await expect(h.load(await discovered(h, "@factory/plugin-factory-throws"))).rejects.toBeInstanceOf(PluginLoadError);
+
+    const scm = await discovered(h, "@factory/plugin-scm-fake");
+    await h.load(scm);
+    await expect(h.load(scm)).rejects.toThrow(/bereits geladen/);
+  });
+
+  it("meldet nicht ladbare Module als PluginLoadError", async () => {
+    const { host: h } = host({ importModule: () => Promise.reject(new Error("Syntaxfehler")) });
+    await expect(h.load(await discovered(h, "@factory/plugin-scm-fake"))).rejects.toMatchObject({
+      code: "plugin_load_failed",
+    });
+  });
+});
+
+describe("PluginHost.loadAll", () => {
+  it("lädt alle ladbaren Plugins und sammelt die Fehler der anderen", async () => {
+    const { host: h } = host();
+    const { loaded, failures } = await h.loadAll({ "@factory/plugin-scm-fake": { defaultBase: "develop" } });
+    expect(loaded.map((p) => p.manifest.name).sort()).toEqual(["@factory/plugin-agent-fake", "@factory/plugin-scm-fake"]);
+    expect(h.list("scm")[0]?.config).toEqual({ defaultBase: "develop" });
+    expect(failures).toHaveLength(5);
+    expect(failures.map((f) => f.error.code).sort()).toEqual([
+      "manifest_invalid",
+      "manifest_invalid",
+      "manifest_invalid",
+      "plugin_load_failed",
+      "plugin_load_failed",
+    ]);
+  });
+});

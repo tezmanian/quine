@@ -1,0 +1,6 @@
+{
+  "name": "@factory/plugin-agent-fake",
+  "private": true,
+  "type": "module",
+  "main": "lib/entry.js"
+}

@@ -1,0 +1,19 @@
+{
+  "name": "@factory/plugin-scm-fake",
+  "version": "0.1.0",
+  "extensionPoint": "scm",
+  "displayName": "Fake-SCM",
+  "permissions": {
+    "network": ["api.example.test", "*.example.test"],
+    "filesystem": "workspace",
+    "secrets": ["SCM_TOKEN"]
+  },
+  "configSchema": {
+    "type": "object",
+    "properties": {
+      "defaultBase": { "type": "string", "default": "main" },
+      "retries": { "type": "integer", "minimum": 0 }
+    },
+    "additionalProperties": false
+  }
+}

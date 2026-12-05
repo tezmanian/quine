@@ -1,0 +1,8 @@
+{
+  "name": "@factory/plugin-agent-fake",
+  "version": "0.2.0-beta.1",
+  "extensionPoint": "agent",
+  "displayName": "Fake-Agent",
+  "description": "Einstieg über package.json main, asynchrone Fabrik",
+  "permissions": { "spawn": ["fake-agent"] }
+}

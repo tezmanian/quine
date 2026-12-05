@@ -1,0 +1,51 @@
+# SPEC: Software Factory
+
+Stand: 2026-12-05 · Phase 0
+
+## Zweck
+
+Die Software Factory baut aus Chat-Eingaben, Tickets und bestehender Software lauffähige Projekte. Sie nutzt die Abos des Betreibers über die offiziellen Agent-CLIs und beliebige Coding-Agents. Ziel ist Self-Hosting: Die Factory entwickelt ihr eigenes Repo weiter und kann sich aus dieser Spezifikation neu aufbauen.
+
+## Feste Regeln
+
+1. **Abo statt API-Key.** Agents laufen als offizielle, unveränderte CLIs (`claude`, `codex`, ACP-Agents) als Kindprozess. Die Factory speichert keine Zugangsdaten der Anbieter.
+2. **Alles Austauschbare ist ein Plugin.** Erweiterungspunkte und Interfaces stehen in `packages/plugin-sdk/src/index.ts`. Diese Datei wird ohne menschliche Freigabe nicht geändert.
+3. **Erst Nachweise, dann Code.** Analysen erzeugen `EvidenceRecord`s (Konfidenz, Abdeckung, Grenzen).
+4. **Clean Room als Standard.** Tiefe Analyse nur für eigene Software, je Projekt freigeschaltet.
+5. **Mensch an den Toren.** Plan-Freigabe (außer Autopilot) und Merge immer durch einen Menschen.
+6. **Nur der Server schreibt in die Datenbank.** Worker melden Ergebnisse über die API.
+
+## Scope Phase 1 (Bootstrap mit Craft Anything)
+
+| Paket | Inhalt | Fertig, wenn |
+| --- | --- | --- |
+| `packages/core` | Plugin-Host: lädt `factory-plugin.json`, prüft Rechte, validiert Konfiguration gegen `configSchema`; Event-Bus; Workflow-Engine (Zustände aus `TaskStatus`) | Unit-Tests für Laden, Rechteprüfung, Zustandsübergänge |
+| `plugins/storage-sqlite` | `StorageProvider` mit SQLite (WAL), Drizzle, Job-Tabelle mit atomarem `claim` | Tests für alle Repos und parallele `claim`-Aufrufe |
+| `plugins/agent-claude-code` | `AgentAdapter` über `claude -p --output-format stream-json`, MCP-Konfiguration, Freigabe-Werkzeug | Test mit aufgezeichnetem Stream; ein echter Lauf manuell dokumentiert |
+| `plugins/sandbox-docker` | `SandboxProvider` mit Docker, Git-Worktree je Lauf, Netz-Allowlist, CLI-Anmeldeordner nur lesend | Integrationstest: create, exec, destroy |
+| `plugins/scm-github` | `ScmProvider` für GitHub (Token mit minimalen Rechten) | Tests gegen gemockte API |
+| `apps/server` | REST + WebSocket, Scheduler (Job-Tabelle, `maxParallelRuns`, Abo-Limits), Plugin-Konfiguration | API-Tests |
+| `apps/worker` | Holt Jobs über die API, startet Sandbox + Agent, streamt `AgentEvent`s zurück | End-to-End-Test mit Fake-Agent |
+| `apps/web` | Next.js (App Router): Chat, Aufgabenliste, Live-Log, Plan-Freigabe, Diff-Ansicht | Playwright-Smoke-Test |
+
+**Tor Phase 1:** Eine Chat-Aufgabe in einem Test-Repo führt zu einem Pull Request mit grünen Tests.
+
+## Workflow einer Aufgabe
+
+`new → triage → (waiting-for-info) → planning → awaiting-approval → queued → running → in-review → done`
+
+- `rejected` bei abgelehntem Plan führt zurück zu `planning`.
+- `autopilot` überspringt `awaiting-approval`.
+- Ein Lauf mit `usage.limitHit` geht in `limit-paused` und wird nach `resetsAt` oder mit anderem Agent fortgesetzt.
+
+## Ticket-Annahme (ab Phase 2)
+
+Webhook (Push) oder Zeitplan (Pull) → nur Tickets mit `intakeLabel` → Triage → Plan → Freigabe → Job → Status und PR-Link zurück ins Ticket.
+
+## Nicht im Scope von Phase 1
+
+Weitere Agents, GitLab, Jira/Linear, Craft-Anything-Analyzer, Evals, Mehrbenutzerbetrieb, Postgres.
+
+## Abnahmetest Selbstreplikation (Phase 6)
+
+Factory N baut aus `SPEC.md`, `ARCHITECTURE.md`, `packages/plugin-sdk` und dem Evidence-Store in einer leeren Sandbox eine Factory N′. N′ besteht alle Tests und die Eval-Suite, setzt ein neues Issue am eigenen Repo um und gelingt mit mindestens zwei verschiedenen Agents, ohne Craft Anything als Build-Steuerung.

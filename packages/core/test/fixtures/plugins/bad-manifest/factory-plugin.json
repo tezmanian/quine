@@ -1,0 +1,6 @@
+{
+  "name": "@factory/plugin-bad",
+  "version": "eins",
+  "extensionPoint": "teleporter",
+  "permissions": { "secrets": ["A"], "root": true }
+}
