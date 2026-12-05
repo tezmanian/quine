@@ -3,7 +3,10 @@
   "compilerOptions": {
     "rootDir": "src",
     "outDir": "dist",
-    "types": ["node"]
+    "types": ["node"],
+    // Beim Bauen gegen die gebauten SDK-Typen (dist), nicht gegen die Quelle:
+    // sonst läge src/index.ts des SDK außerhalb von rootDir.
+    "customConditions": []
   },
   "include": ["src"]
 }

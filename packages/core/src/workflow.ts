@@ -1,31 +1,38 @@
-import type { AutomationLevel, Task, TaskStatus } from "@factory/plugin-sdk";
-import { InvalidTransitionError } from "./errors.js";
+import type { AutomationLevel, Task, TaskStatus, WorkflowEvent } from "@factory/plugin-sdk";
+import { FactoryError, InvalidTransitionError } from "./errors.js";
 
 /**
- * Ereignisse, die den Zustand einer Aufgabe ändern.
- *
- * Zustandsdiagramm (SPEC.md):
- * new → triage → (waiting-for-info) → planning → awaiting-approval → queued → running → in-review → done
+ * Workflow-Engine nach docs/decisions/0001-runde-1.md, Tabelle
+ * „Zustandsübergänge (verbindlich)“. Ereignisse (`WorkflowEvent`) und
+ * Zustände (`TaskStatus`) kommen aus dem SDK.
  */
-export const WORKFLOW_EVENTS = [
-  "triage", //            new → triage
-  "need-info", //         triage → waiting-for-info
-  "info-received", //     waiting-for-info → planning
-  "triaged", //           triage → planning
-  "plan-ready", //        planning → awaiting-approval (autopilot: → queued)
-  "plan-approved", //     awaiting-approval → queued
-  "plan-rejected", //     awaiting-approval → rejected
-  "replan", //            rejected → planning
-  "run-started", //       queued → running
-  "run-succeeded", //     running → in-review
-  "run-failed", //        running → failed
-  "merged", //            in-review → done
-] as const;
 
-export type WorkflowEventType = (typeof WORKFLOW_EVENTS)[number];
-export interface WorkflowEvent {
-  type: WorkflowEventType;
-}
+/** Alle Ereignisse des SDK als Laufzeitliste (z. B. für `allowedEvents`). */
+export const WORKFLOW_EVENTS = [
+  "triage",
+  "triaged",
+  "need-info",
+  "info-received",
+  "plan-ready",
+  "plan-approved",
+  "plan-rejected",
+  "replan",
+  "start-requested",
+  "run-started",
+  "run-paused",
+  "run-succeeded",
+  "run-failed",
+  "step-failed",
+  "retry",
+  "changes-requested",
+  "merged",
+  "pr-closed",
+  "cancel",
+] as const satisfies readonly WorkflowEvent[];
+
+type MissingEvent = Exclude<WorkflowEvent, (typeof WORKFLOW_EVENTS)[number]>;
+const allEventsListed: MissingEvent extends never ? true : false = true;
+void allEventsListed;
 
 export const TASK_STATUSES = [
   "new",
@@ -33,12 +40,14 @@ export const TASK_STATUSES = [
   "waiting-for-info",
   "planning",
   "awaiting-approval",
+  "approved",
   "queued",
   "running",
   "in-review",
   "done",
   "rejected",
   "failed",
+  "cancelled",
 ] as const satisfies readonly TaskStatus[];
 
 type MissingStatus = Exclude<TaskStatus, (typeof TASK_STATUSES)[number]>;
@@ -47,62 +56,107 @@ void allStatusesListed;
 
 export const AUTOMATION_LEVELS = ["suggest", "semi-auto", "autopilot"] as const satisfies readonly AutomationLevel[];
 
-/** Endzustände: kein Ereignis führt hinaus. */
-export const TERMINAL_STATUSES: ReadonlySet<TaskStatus> = new Set<TaskStatus>(["done", "failed"]);
+/** Endzustände: kein Ereignis führt hinaus (`failed` ist über `retry` verlassbar). */
+export const TERMINAL_STATUSES: ReadonlySet<TaskStatus> = new Set<TaskStatus>(["done", "cancelled"]);
 
-type Target = TaskStatus | ((automation: AutomationLevel) => TaskStatus);
+/** Zusatzwissen, das manche Übergänge brauchen. */
+export interface WorkflowContext {
+  /** Gibt es für die Aufgabe einen freigegebenen Plan? Pflicht für `retry`. */
+  hasApprovedPlan?: boolean;
+}
 
-const TRANSITIONS: Readonly<Record<TaskStatus, Partial<Record<WorkflowEventType, Target>>>> = {
+/** `retry` ohne Angabe `hasApprovedPlan` aufgerufen. */
+export class MissingWorkflowContextError extends FactoryError {
+  constructor(event: WorkflowEvent, field: keyof WorkflowContext) {
+    super("workflow_context_missing", `Ereignis "${event}" braucht die Angabe "${field}"`);
+  }
+}
+
+interface Input {
+  automation: AutomationLevel;
+  context: WorkflowContext;
+  event: WorkflowEvent;
+}
+type Target = TaskStatus | ((input: Input) => TaskStatus | undefined);
+
+const NOT_AUTOPILOT_ELSE_QUEUED =
+  (other: TaskStatus) =>
+  ({ automation }: Input): TaskStatus =>
+    automation === "autopilot" ? "queued" : other;
+
+const TRANSITIONS: Readonly<Record<TaskStatus, Partial<Record<WorkflowEvent, Target>>>> = {
   new: { triage: "triage" },
-  triage: { triaged: "planning", "need-info": "waiting-for-info" },
-  "waiting-for-info": { "info-received": "planning" },
-  planning: {
-    "plan-ready": (automation) => (automation === "autopilot" ? "queued" : "awaiting-approval"),
+  triage: { "need-info": "waiting-for-info", triaged: "planning", "step-failed": "failed" },
+  "waiting-for-info": { "info-received": "triage" },
+  planning: { "plan-ready": NOT_AUTOPILOT_ELSE_QUEUED("awaiting-approval"), "step-failed": "failed" },
+  "awaiting-approval": {
+    // In autopilot gibt es keine Freigabe; die Tabelle nennt nur suggest und semi-auto.
+    "plan-approved": ({ automation }) =>
+      automation === "suggest" ? "approved" : automation === "semi-auto" ? "queued" : undefined,
+    "plan-rejected": "rejected",
   },
-  "awaiting-approval": { "plan-approved": "queued", "plan-rejected": "rejected" },
+  approved: { "start-requested": "queued" },
   rejected: { replan: "planning" },
   queued: { "run-started": "running" },
-  running: { "run-succeeded": "in-review", "run-failed": "failed" },
-  "in-review": { merged: "done" },
+  running: { "run-paused": "queued", "run-succeeded": "in-review", "run-failed": "failed" },
+  failed: {
+    retry: ({ context, event }) => {
+      if (context.hasApprovedPlan === undefined) throw new MissingWorkflowContextError(event, "hasApprovedPlan");
+      return context.hasApprovedPlan ? "queued" : "planning";
+    },
+  },
+  "in-review": {
+    "changes-requested": NOT_AUTOPILOT_ELSE_QUEUED("planning"),
+    merged: "done",
+    "pr-closed": "cancelled",
+  },
   done: {},
-  failed: {},
+  cancelled: {},
 };
 
-function eventType(event: WorkflowEvent | WorkflowEventType): WorkflowEventType {
-  return typeof event === "string" ? event : event.type;
+function resolve(status: TaskStatus, input: Input): TaskStatus | undefined {
+  const row = TRANSITIONS[status] as Partial<Record<WorkflowEvent, Target>> | undefined;
+  if (row === undefined) return undefined; // unbekannter Zustand
+  // `cancel` ist aus jedem Nicht-Endzustand erlaubt.
+  if (input.event === "cancel") return TERMINAL_STATUSES.has(status) ? undefined : "cancelled";
+  const target = row[input.event];
+  if (target === undefined) return undefined;
+  return typeof target === "function" ? target(input) : target;
 }
 
 /**
  * Reine Zustandsfunktion: nächster Status einer Aufgabe nach einem Ereignis.
- * Wirft `InvalidTransitionError`, wenn das Ereignis im aktuellen Zustand nicht erlaubt ist.
+ * Wirft `InvalidTransitionError`, wenn das Ereignis im aktuellen Zustand (und
+ * in dieser Automatisierungsstufe) nicht erlaubt ist, und
+ * `MissingWorkflowContextError` bei `retry` ohne `hasApprovedPlan`.
  */
 export function next(
   task: Pick<Task, "status">,
-  event: WorkflowEvent | WorkflowEventType,
+  event: WorkflowEvent,
   automation: AutomationLevel,
+  context: WorkflowContext = {},
 ): TaskStatus {
-  const type = eventType(event);
-  const target = TRANSITIONS[task.status]?.[type];
-  if (target === undefined) {
-    throw new InvalidTransitionError(task.status, type);
-  }
-  return typeof target === "function" ? target(automation) : target;
+  const target = resolve(task.status, { automation, context, event });
+  if (target === undefined) throw new InvalidTransitionError(task.status, event);
+  return target;
 }
 
-/** Wie `next`, aber ohne Ausnahme: `undefined`, wenn der Übergang verboten ist. */
+/** Wie `next`, aber `undefined` statt `InvalidTransitionError`. */
 export function tryNext(
   task: Pick<Task, "status">,
-  event: WorkflowEvent | WorkflowEventType,
+  event: WorkflowEvent,
   automation: AutomationLevel,
+  context: WorkflowContext = {},
 ): TaskStatus | undefined {
-  const target = TRANSITIONS[task.status]?.[eventType(event)];
-  if (target === undefined) return undefined;
-  return typeof target === "function" ? target(automation) : target;
+  return resolve(task.status, { automation, context, event });
 }
 
-/** Ereignisse, die im Zustand `status` erlaubt sind. */
-export function allowedEvents(status: TaskStatus): WorkflowEventType[] {
-  return WORKFLOW_EVENTS.filter((e) => TRANSITIONS[status]?.[e] !== undefined);
+/** Ereignisse, die im Zustand `status` bei Stufe `automation` erlaubt sind. */
+export function allowedEvents(status: TaskStatus, automation: AutomationLevel): WorkflowEvent[] {
+  return WORKFLOW_EVENTS.filter(
+    // Für retry ist das Ergebnis vom Plan abhängig, erlaubt ist es in beiden Fällen.
+    (event) => resolve(status, { automation, context: { hasApprovedPlan: false }, event }) !== undefined,
+  );
 }
 
 export function isTerminal(status: TaskStatus): boolean {

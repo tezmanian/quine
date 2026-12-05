@@ -2,10 +2,7 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "noEmit": true,
-    "types": ["node"],
-    "paths": {
-      "@factory/plugin-sdk": ["../plugin-sdk/src/index.ts"]
-    }
+    "types": ["node"]
   },
   "include": ["src", "test"]
 }

@@ -51,6 +51,20 @@ describe("parseManifest", () => {
     expect(issues.some((i) => i.startsWith(path))).toBe(true);
   });
 
+  it.each(["*.github.com", "*.api.example.test", "api.github.com", "localhost", "registry.npmjs.org"])(
+    "Netzwerk-Eintrag erlaubt: %s",
+    (host) => {
+      expect(parseManifest({ ...valid, permissions: { network: [host] } }).permissions.network).toEqual([host]);
+    },
+  );
+
+  it.each(["*", "*.com", "**.github.com", "api.*.com", "*github.com", "github.*", "*.", ".github.com", "https://github.com", ""])(
+    "Netzwerk-Eintrag verboten: %j",
+    (host) => {
+      expect(() => parseManifest({ ...valid, permissions: { network: [host] } })).toThrow(/permissions\.network\.0/);
+    },
+  );
+
   it("lehnt Nicht-Objekte ab", () => {
     expect(() => parseManifest(null)).toThrow(ManifestError);
     expect(() => parseManifest([])).toThrow(ManifestError);

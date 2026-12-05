@@ -10,6 +10,7 @@ import {
   PluginLoadError,
   TypedEventBus,
   envSecretSource,
+  isHostAllowed,
   type DiscoveredPlugin,
 } from "../src/index.js";
 import type { FakeScm } from "./fixtures/plugins/scm-fake/src/index.js";
@@ -123,11 +124,48 @@ describe("PluginHost.load", () => {
     await expect(ctx.secrets("SCM_TOKEN")).resolves.toBe("geheim");
     await expect(ctx.secrets("OTHER_TOKEN")).rejects.toBeInstanceOf(PermissionDeniedError);
     expect(source).toHaveBeenCalledTimes(1);
-    expect(warnings).toEqual([
+    expect(warnings.filter((w) => /Secret/.test(w.msg))).toEqual([
       { name: "@factory/plugin-scm-fake", msg: expect.stringMatching(/verweigert/), data: { secret: "OTHER_TOKEN" } },
     ]);
     // Der Wert eines Secrets landet nie im Log.
     expect(JSON.stringify(warnings)).not.toMatch(/geheim|anderes/);
+  });
+
+  it("warnt beim Laden für jede Wildcard im Netzwerkzugriff, nicht für exakte Hosts", async () => {
+    const { host: h, warnings } = host();
+    await h.load(await discovered(h, "@factory/plugin-scm-fake"));
+    expect(warnings).toEqual([
+      { name: "@factory/plugin-scm-fake", msg: expect.stringMatching(/Wildcard/), data: { network: "*.example.test" } },
+    ]);
+
+    const { host: h2, warnings: w2 } = host();
+    await h2.load(await discovered(h2, "@factory/plugin-agent-fake"));
+    expect(w2).toEqual([]);
+  });
+
+  it("Wildcards erlauben Subdomains, aber nie die Domain selbst", async () => {
+    const { host: h } = host();
+    const { permissions } = await h.load(await discovered(h, "@factory/plugin-scm-fake"));
+    expect(isHostAllowed(permissions, "api.example.test")).toBe(true); // exakt
+    expect(isHostAllowed(permissions, "cdn.example.test")).toBe(true); // eine Ebene
+    expect(isHostAllowed(permissions, "a.b.example.test")).toBe(true); // tiefer
+    expect(isHostAllowed(permissions, "example.test")).toBe(false); // Domain selbst
+    expect(isHostAllowed(permissions, "badexample.test")).toBe(false);
+  });
+
+  it("lehnt nicht leere Konfiguration ohne configSchema ab, leere ist erlaubt", async () => {
+    const importModule = vi.fn((p: string) => import(p));
+    const { host: h } = host({ importModule });
+    const plugin = await discovered(h, "@factory/plugin-agent-fake");
+    await expect(h.load(plugin, { beliebig: 1 })).rejects.toBeInstanceOf(ConfigError);
+    await expect(h.load(plugin, { beliebig: 1 })).rejects.toThrow(/kein configSchema/);
+    await expect(h.load(plugin, [1])).rejects.toBeInstanceOf(ConfigError);
+    await expect(h.load(plugin, "x")).rejects.toBeInstanceOf(ConfigError);
+    expect(importModule).not.toHaveBeenCalled();
+    for (const empty of [undefined, null, {}]) {
+      const { host: fresh } = host();
+      await expect(fresh.load(plugin, empty)).resolves.toMatchObject({ config: {} });
+    }
   });
 
   it("gibt ohne Secret-Quelle auch freigegebene Secrets nicht heraus", async () => {
@@ -138,9 +176,9 @@ describe("PluginHost.load", () => {
 
   it("findet den Einstieg über package.json main und wartet asynchrone Fabriken ab", async () => {
     const { host: h } = host();
-    const loaded = await h.load(await discovered(h, "@factory/plugin-agent-fake"), { beliebig: 1 });
+    const loaded = await h.load(await discovered(h, "@factory/plugin-agent-fake"));
     expect(loaded.permissions.spawn).toEqual(["fake-agent"]);
-    expect(loaded.config).toEqual({ beliebig: 1 }); // ohne configSchema keine Prüfung
+    expect(loaded.config).toEqual({});
     const agent = h.list("agent")[0]?.instance;
     await expect(agent?.detect()).resolves.toMatchObject({ installed: true });
   });

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { FactoryEvent } from "@factory/plugin-sdk";
 import { TypedEventBus } from "../src/index.js";
 
-const statusEvent: FactoryEvent = { type: "task.status", taskId: "t1", status: "planning" };
+const statusEvent: FactoryEvent = { type: "task.status", taskId: "t1", status: "planning", via: "triaged" };
 const approvalEvent: FactoryEvent = { type: "approval.requested", runId: "r1", action: "git push", risk: "high" };
 
 describe("TypedEventBus", () => {
