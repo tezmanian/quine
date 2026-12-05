@@ -32,11 +32,14 @@ Die Software Factory baut aus Chat-Eingaben, Tickets und bestehender Software la
 
 ## Workflow einer Aufgabe
 
-`new → triage → (waiting-for-info) → planning → awaiting-approval → queued → running → in-review → done`
+`new → triage → (waiting-for-info) → planning → awaiting-approval → (approved) → queued → running → in-review → done`
 
-- `rejected` bei abgelehntem Plan führt zurück zu `planning`.
-- `autopilot` überspringt `awaiting-approval`.
-- Ein Lauf mit `usage.limitHit` geht in `limit-paused` und wird nach `resetsAt` oder mit anderem Agent fortgesetzt.
+Verbindlich ist die Tabelle „Zustandsübergänge“ in [docs/decisions/0001-runde-1.md](docs/decisions/0001-runde-1.md#zustandsübergänge-verbindlich). Kurzform:
+
+- `suggest`: Freigabe führt nach `approved`, erst ein manueller Start nach `queued`. `semi-auto`: Freigabe führt direkt nach `queued`. `autopilot` überspringt `awaiting-approval`.
+- Abgelehnter Plan: `rejected → planning`. Review mit Änderungswünschen: `in-review → planning` (Autopilot: `queued`).
+- Abo-Limit: Die Aufgabe geht zurück nach `queued`, der Lauf nach `limit-paused`.
+- `failed` (Triage, Planung oder Lauf) ist über `retry` verlassbar. Endzustände sind `done` und `cancelled`; `cancel` ist aus jedem anderen Zustand erlaubt.
 
 ## Ticket-Annahme (ab Phase 2)
 

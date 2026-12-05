@@ -1,64 +1,142 @@
 import { describe, expect, it } from "vitest";
-import type { AutomationLevel, TaskStatus } from "@factory/plugin-sdk";
+import type { AutomationLevel, TaskStatus, WorkflowEvent } from "@factory/plugin-sdk";
 import {
   AUTOMATION_LEVELS,
   InvalidTransitionError,
+  MissingWorkflowContextError,
   TASK_STATUSES,
   WORKFLOW_EVENTS,
   allowedEvents,
   isTerminal,
   next,
   tryNext,
-  type WorkflowEventType,
 } from "../src/index.js";
 
-/**
- * Erwartete Übergänge, unabhängig vom Code aus SPEC.md abgeschrieben.
- * Alles, was hier fehlt, muss verboten sein.
- */
-const EXPECTED: Record<string, TaskStatus | Record<AutomationLevel, TaskStatus>> = {
-  "new|triage": "triage",
-  "triage|triaged": "planning",
-  "triage|need-info": "waiting-for-info",
-  "waiting-for-info|info-received": "planning",
-  "planning|plan-ready": { suggest: "awaiting-approval", "semi-auto": "awaiting-approval", autopilot: "queued" },
-  "awaiting-approval|plan-approved": "queued",
-  "awaiting-approval|plan-rejected": "rejected",
-  "rejected|replan": "planning",
-  "queued|run-started": "running",
-  "running|run-succeeded": "in-review",
-  "running|run-failed": "failed",
-  "in-review|merged": "done",
-};
+type Cond = "always" | "not-autopilot" | "autopilot" | "suggest" | "semi-auto" | "approved-plan" | "no-approved-plan";
 
-function expected(status: TaskStatus, event: WorkflowEventType, automation: AutomationLevel): TaskStatus | undefined {
-  const e = EXPECTED[`${status}|${event}`];
-  if (e === undefined) return undefined;
-  return typeof e === "string" ? e : e[automation];
+/**
+ * Tabelle „Zustandsübergänge (verbindlich)“ aus docs/decisions/0001-runde-1.md,
+ * Zeile für Zeile abgeschrieben. Alles, was hier nicht steht, ist verboten.
+ */
+const NOT_FINAL = TASK_STATUSES.filter((s) => s !== "done" && s !== "cancelled");
+const TABLE: [from: TaskStatus | TaskStatus[], event: WorkflowEvent, to: TaskStatus, cond: Cond][] = [
+  ["new", "triage", "triage", "always"],
+  ["triage", "need-info", "waiting-for-info", "always"],
+  ["waiting-for-info", "info-received", "triage", "always"],
+  ["triage", "triaged", "planning", "always"],
+  ["planning", "plan-ready", "awaiting-approval", "not-autopilot"],
+  ["planning", "plan-ready", "queued", "autopilot"],
+  ["awaiting-approval", "plan-approved", "approved", "suggest"],
+  ["awaiting-approval", "plan-approved", "queued", "semi-auto"],
+  ["approved", "start-requested", "queued", "always"],
+  ["awaiting-approval", "plan-rejected", "rejected", "always"],
+  ["rejected", "replan", "planning", "always"],
+  ["queued", "run-started", "running", "always"],
+  ["running", "run-paused", "queued", "always"],
+  ["running", "run-succeeded", "in-review", "always"],
+  ["running", "run-failed", "failed", "always"],
+  [["triage", "planning"], "step-failed", "failed", "always"],
+  ["failed", "retry", "queued", "approved-plan"],
+  ["failed", "retry", "planning", "no-approved-plan"],
+  ["in-review", "changes-requested", "planning", "not-autopilot"],
+  ["in-review", "changes-requested", "queued", "autopilot"],
+  ["in-review", "merged", "done", "always"],
+  ["in-review", "pr-closed", "cancelled", "always"],
+  [NOT_FINAL, "cancel", "cancelled", "always"],
+];
+
+interface Case {
+  status: TaskStatus;
+  event: WorkflowEvent;
+  automation: AutomationLevel;
+  hasApprovedPlan: boolean;
 }
 
-const allCombinations = TASK_STATUSES.flatMap((status) =>
-  WORKFLOW_EVENTS.flatMap((event) => AUTOMATION_LEVELS.map((automation) => ({ status, event, automation }))),
+function matches(cond: Cond, c: Case): boolean {
+  switch (cond) {
+    case "always":
+      return true;
+    case "not-autopilot":
+      return c.automation !== "autopilot";
+    case "autopilot":
+    case "suggest":
+    case "semi-auto":
+      return c.automation === cond;
+    case "approved-plan":
+      return c.hasApprovedPlan;
+    case "no-approved-plan":
+      return !c.hasApprovedPlan;
+  }
+}
+
+function expected(c: Case): TaskStatus | undefined {
+  for (const [from, event, to, cond] of TABLE) {
+    const froms = Array.isArray(from) ? from : [from];
+    if (froms.includes(c.status) && event === c.event && matches(cond, c)) return to;
+  }
+  return undefined;
+}
+
+const all: Case[] = TASK_STATUSES.flatMap((status) =>
+  WORKFLOW_EVENTS.flatMap((event) =>
+    AUTOMATION_LEVELS.flatMap((automation) =>
+      [false, true].map((hasApprovedPlan) => ({ status, event, automation, hasApprovedPlan })),
+    ),
+  ),
 );
-const allowed = allCombinations.filter((c) => expected(c.status, c.event, c.automation) !== undefined);
-const forbidden = allCombinations.filter((c) => expected(c.status, c.event, c.automation) === undefined);
+const allowed = all.filter((c) => expected(c) !== undefined);
+const forbidden = all.filter((c) => expected(c) === undefined);
 
-describe("Workflow-Engine next()", () => {
-  it("deckt alle Kombinationen ab", () => {
-    expect(allowed.length + forbidden.length).toBe(TASK_STATUSES.length * WORKFLOW_EVENTS.length * 3);
-    expect(allowed.length).toBe(Object.keys(EXPECTED).length * 3);
+/** Jede Tabellenzeile einzeln, mit allen Stufen/Planlagen, für die ihre Bedingung gilt. */
+const rows = TABLE.flatMap(([from, event, to, cond]) =>
+  (Array.isArray(from) ? from : [from]).map((status) => ({ status, event, to, cond })),
+);
+
+describe("Workflow-Engine next() nach Entscheidung 0001", () => {
+  it("die Tabelle ist eindeutig: keine Kombination trifft zwei Zeilen", () => {
+    for (const c of all) {
+      const hits = TABLE.filter(
+        ([from, event, , cond]) =>
+          (Array.isArray(from) ? from : [from]).includes(c.status) && event === c.event && matches(cond, c),
+      );
+      expect(hits.length).toBeLessThanOrEqual(1);
+    }
   });
 
-  it.each(allowed)("erlaubt: $status --$event--> ($automation)", ({ status, event, automation }) => {
-    const want = expected(status, event, automation);
-    expect(next({ status }, { type: event }, automation)).toBe(want);
-    expect(next({ status }, event, automation)).toBe(want);
-    expect(tryNext({ status }, event, automation)).toBe(want);
+  it.each(rows)("Zeile: $status --$event--> $to [$cond]", ({ status, event, to, cond }) => {
+    const cases = all.filter((c) => c.status === status && c.event === event && matches(cond, c));
+    expect(cases.length).toBeGreaterThan(0);
+    for (const c of cases) {
+      expect(next({ status }, event, c.automation, { hasApprovedPlan: c.hasApprovedPlan })).toBe(to);
+    }
   });
 
-  it.each(forbidden)("verbietet: $status --$event-- ($automation)", ({ status, event, automation }) => {
-    expect(() => next({ status }, { type: event }, automation)).toThrow(InvalidTransitionError);
-    expect(tryNext({ status }, event, automation)).toBeUndefined();
+  it.each(allowed)(
+    "erlaubt: $status --$event--> ($automation, Plan freigegeben: $hasApprovedPlan)",
+    ({ status, event, automation, hasApprovedPlan }) => {
+      const want = expected({ status, event, automation, hasApprovedPlan });
+      expect(next({ status }, event, automation, { hasApprovedPlan })).toBe(want);
+      expect(tryNext({ status }, event, automation, { hasApprovedPlan })).toBe(want);
+    },
+  );
+
+  it.each(forbidden)(
+    "verbietet: $status --$event-- ($automation, Plan freigegeben: $hasApprovedPlan)",
+    ({ status, event, automation, hasApprovedPlan }) => {
+      expect(() => next({ status }, event, automation, { hasApprovedPlan })).toThrow(InvalidTransitionError);
+      expect(tryNext({ status }, event, automation, { hasApprovedPlan })).toBeUndefined();
+    },
+  );
+
+  it("autopilot kennt keine Planfreigabe", () => {
+    expect(() => next({ status: "awaiting-approval" }, "plan-approved", "autopilot")).toThrow(InvalidTransitionError);
+  });
+
+  it("retry braucht die Angabe, ob ein freigegebener Plan existiert", () => {
+    expect(() => next({ status: "failed" }, "retry", "suggest")).toThrow(MissingWorkflowContextError);
+    expect(() => next({ status: "failed" }, "retry", "suggest", {})).toThrow(/hasApprovedPlan/);
+    // Andere Ereignisse brauchen sie nicht.
+    expect(next({ status: "new" }, "triage", "suggest")).toBe("triage");
   });
 
   it("Fehler nennt Zustand und Ereignis", () => {
@@ -72,8 +150,8 @@ describe("Workflow-Engine next()", () => {
   });
 
   it("unbekannte Zustände und Ereignisse sind verboten", () => {
-    expect(() => next({ status: "limbo" as TaskStatus }, "triage", "suggest")).toThrow(InvalidTransitionError);
-    expect(() => next({ status: "new" }, "teleport" as WorkflowEventType, "suggest")).toThrow(InvalidTransitionError);
+    expect(() => next({ status: "limbo" as TaskStatus }, "cancel", "suggest")).toThrow(InvalidTransitionError);
+    expect(() => next({ status: "new" }, "teleport" as WorkflowEvent, "suggest")).toThrow(InvalidTransitionError);
   });
 
   it("ist eine reine Funktion: die Aufgabe bleibt unverändert", () => {
@@ -82,16 +160,26 @@ describe("Workflow-Engine next()", () => {
     expect(task.status).toBe("planning");
   });
 
-  it("Hauptpfad mit Freigabe (suggest)", () => {
-    const path: [WorkflowEventType, TaskStatus][] = [
+  it("Ablauf suggest mit Rückfrage, Ablehnung, manuellem Start, Limit-Pause und Review-Schleife", () => {
+    const path: [WorkflowEvent, TaskStatus][] = [
       ["triage", "triage"],
       ["need-info", "waiting-for-info"],
-      ["info-received", "planning"],
+      ["info-received", "triage"],
+      ["triaged", "planning"],
       ["plan-ready", "awaiting-approval"],
       ["plan-rejected", "rejected"],
       ["replan", "planning"],
       ["plan-ready", "awaiting-approval"],
-      ["plan-approved", "queued"],
+      ["plan-approved", "approved"],
+      ["start-requested", "queued"],
+      ["run-started", "running"],
+      ["run-paused", "queued"],
+      ["run-started", "running"],
+      ["run-succeeded", "in-review"],
+      ["changes-requested", "planning"],
+      ["plan-ready", "awaiting-approval"],
+      ["plan-approved", "approved"],
+      ["start-requested", "queued"],
       ["run-started", "running"],
       ["run-succeeded", "in-review"],
       ["merged", "done"],
@@ -104,19 +192,33 @@ describe("Workflow-Engine next()", () => {
     expect(isTerminal(status)).toBe(true);
   });
 
-  it("Autopilot überspringt awaiting-approval", () => {
+  it("autopilot überspringt Freigabe und Neuplanung nach Review", () => {
     let status: TaskStatus = "new";
     for (const event of ["triage", "triaged", "plan-ready"] as const) status = next({ status }, event, "autopilot");
     expect(status).toBe("queued");
+    expect(next({ status: "in-review" }, "changes-requested", "autopilot")).toBe("queued");
   });
 
-  it("allowedEvents passt zur Tabelle; Endzustände erlauben nichts", () => {
-    for (const status of TASK_STATUSES) {
-      const want = WORKFLOW_EVENTS.filter((e) => expected(status, e, "suggest") !== undefined);
-      expect(allowedEvents(status)).toEqual(want);
-    }
-    expect(allowedEvents("done")).toEqual([]);
-    expect(allowedEvents("failed")).toEqual([]);
+  it("failed ist kein Endzustand, done und cancelled schon", () => {
+    expect(isTerminal("failed")).toBe(false);
     expect(isTerminal("rejected")).toBe(false);
+    expect(isTerminal("done")).toBe(true);
+    expect(isTerminal("cancelled")).toBe(true);
+    for (const automation of AUTOMATION_LEVELS) {
+      expect(allowedEvents("done", automation)).toEqual([]);
+      expect(allowedEvents("cancelled", automation)).toEqual([]);
+      expect(allowedEvents("failed", automation)).toEqual(["retry", "cancel"]);
+    }
+  });
+
+  it("allowedEvents passt zur Tabelle", () => {
+    for (const status of TASK_STATUSES) {
+      for (const automation of AUTOMATION_LEVELS) {
+        const want = WORKFLOW_EVENTS.filter(
+          (event) => expected({ status, event, automation, hasApprovedPlan: false }) !== undefined,
+        );
+        expect(allowedEvents(status, automation)).toEqual(want);
+      }
+    }
   });
 });

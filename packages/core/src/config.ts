@@ -30,6 +30,10 @@ export class ConfigValidator {
   validate(manifest: PluginManifest, config: unknown = {}): Record<string, unknown> {
     const copy: unknown = structuredClone(config ?? {});
     const fn = this.compile(manifest);
+    if (fn === undefined && !isEmptyConfig(copy)) {
+      // Entscheidung 0001, Punkt 11: ohne Schema nur leere Konfiguration.
+      throw new ConfigError(manifest.name, ["Plugin hat kein configSchema, die Konfiguration muss leer sein"]);
+    }
     if (fn && !fn(copy)) {
       throw new ConfigError(manifest.name, formatErrors(fn.errors));
     }
@@ -38,6 +42,10 @@ export class ConfigValidator {
     }
     return copy as Record<string, unknown>;
   }
+}
+
+function isEmptyConfig(value: unknown): boolean {
+  return typeof value === "object" && value !== null && !Array.isArray(value) && Object.keys(value).length === 0;
 }
 
 function formatErrors(errors: ErrorObject[] | null | undefined): string[] {

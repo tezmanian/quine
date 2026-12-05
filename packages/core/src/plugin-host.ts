@@ -20,7 +20,7 @@ import type {
 } from "@factory/plugin-sdk";
 import { ConfigValidator } from "./config.js";
 import { FactoryError, ManifestError, PluginLoadError } from "./errors.js";
-import { MANIFEST_FILE, readManifest } from "./manifest.js";
+import { MANIFEST_FILE, isWildcardHost, readManifest } from "./manifest.js";
 import { grantedPermissions, noSecrets, scopedSecrets, type GrantedPermissions, type SecretSource } from "./permissions.js";
 import { TypedEventBus } from "./event-bus.js";
 
@@ -194,6 +194,9 @@ export class PluginHost {
     const validConfig = this.validator.validate(manifest, config);
     const permissions = grantedPermissions(manifest);
     const log = this.makeLogger(manifest.name);
+    for (const host of permissions.network.filter(isWildcardHost)) {
+      log.warn("Plugin fordert Netzwerkzugriff per Wildcard an", { network: host });
+    }
 
     const entry = await resolvePluginEntry(dir);
     if (entry === undefined) {

@@ -55,7 +55,10 @@ export function scopedSecrets(
   };
 }
 
-/** Prüft, ob ein Host freigegeben ist (exakt oder über `*.domain`). */
+/**
+ * Prüft, ob ein Host freigegeben ist: exakt, oder über `*.domain` für jede
+ * Subdomain (eine Ebene oder tiefer), nie für die Domain selbst.
+ */
 export function isHostAllowed(permissions: GrantedPermissions, host: string): boolean {
   const h = host.toLowerCase();
   return permissions.network.some((entry) => {

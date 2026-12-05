@@ -29,6 +29,23 @@ const SEMVER =
 const nonEmpty = z.string().min(1);
 
 /**
+ * Netzwerk-Eintrag: exakter Host oder Wildcard `*.domain` (Entscheidung 0001, Punkt 10).
+ * Ein alleinstehendes `*` und `*` an anderer Stelle sind verboten; die Domain
+ * hinter `*.` muss selbst mindestens einen Punkt haben (kein `*.com`).
+ */
+const HOST_LABEL = "[a-z0-9](?:[a-z0-9-]*[a-z0-9])?";
+const HOST = new RegExp(`^${HOST_LABEL}(?:\\.${HOST_LABEL})*$`, "i");
+const WILDCARD_HOST = new RegExp(`^\\*\\.${HOST_LABEL}(?:\\.${HOST_LABEL})+$`, "i");
+export function isWildcardHost(entry: string): boolean {
+  return entry.startsWith("*.");
+}
+const networkEntry = z
+  .string()
+  .refine((s) => (s.includes("*") ? WILDCARD_HOST.test(s) : HOST.test(s)), {
+    message: "muss ein Hostname oder eine Wildcard der Form *.domain.tld sein",
+  });
+
+/**
  * zod-Schema für `PluginManifest`. Unbekannte Felder werden abgelehnt (strict),
  * damit Tippfehler bei Rechten nicht still ignoriert werden.
  */
@@ -41,7 +58,7 @@ export const pluginManifestSchema = z
     description: z.string().optional(),
     permissions: z
       .object({
-        network: z.array(nonEmpty).optional(),
+        network: z.array(networkEntry).optional(),
         filesystem: z.enum(["none", "workspace", "data-dir"]).optional(),
         spawn: z.array(nonEmpty).optional(),
         secrets: z.array(nonEmpty).optional(),
