@@ -28,6 +28,7 @@ const TABLE: [from: TaskStatus | TaskStatus[], event: WorkflowEvent, to: TaskSta
   ["planning", "plan-ready", "queued", "autopilot"],
   ["awaiting-approval", "plan-approved", "approved", "suggest"],
   ["awaiting-approval", "plan-approved", "queued", "semi-auto"],
+  ["awaiting-approval", "plan-approved", "queued", "autopilot"],
   ["approved", "start-requested", "queued", "always"],
   ["awaiting-approval", "plan-rejected", "rejected", "always"],
   ["rejected", "replan", "planning", "always"],
@@ -128,8 +129,8 @@ describe("Workflow-Engine next() nach Entscheidung 0001", () => {
     },
   );
 
-  it("autopilot kennt keine Planfreigabe", () => {
-    expect(() => next({ status: "awaiting-approval" }, "plan-approved", "autopilot")).toThrow(InvalidTransitionError);
+  it("Freigabe nach Umstellung auf autopilot läuft wie semi-auto weiter (Entscheidung 0002)", () => {
+    expect(next({ status: "awaiting-approval" }, "plan-approved", "autopilot")).toBe("queued");
   });
 
   it("retry braucht die Angabe, ob ein freigegebener Plan existiert", () => {
