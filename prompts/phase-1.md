@@ -5,6 +5,7 @@ Jede Runde ist eine eigene Datei in `prompts/`. Erst weiter, wenn die Runde grü
 | Runde | Datei | Ergebnis |
 | --- | --- | --- |
 | 1 | `01-core.md` | Plugin-Host, Event-Bus, Workflow-Engine |
+| 1b | `01b-core-nachbesserung.md` | Nachbesserung nach Entscheidung 0001 |
 | 2 | `02-storage-sqlite.md` | SQLite-Storage mit Job-Tabelle |
 | 3 | `03-server.md` | API, Scheduler |
 | 4 | `04-sandbox-docker.md` | Docker-Sandbox mit Worktree |
