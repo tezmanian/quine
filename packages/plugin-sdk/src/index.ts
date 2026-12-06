@@ -165,6 +165,8 @@ export interface Run {
   startedAt?: IsoDate;
   finishedAt?: IsoDate;
   summary?: string;
+  /** Pull Request, den ein `build`-Lauf geöffnet oder weiterbenutzt hat. */
+  pullRequest?: { number: number; url: string };
 }
 
 export type FactoryEvent =
@@ -192,6 +194,8 @@ export interface AgentTask {
 
 export interface Workspace {
   path: string; // Git-Worktree im Container
+  /** Pfad des Klons auf dem Rechner des Workers, falls es ihn gibt (für Commit und Push auf dem Host). */
+  hostPath?: string;
   branch: string;
   exec(cmd: string[], opts?: { timeoutMs?: number }): Promise<{ code: number; stdout: string; stderr: string }>;
   /**
@@ -330,7 +334,15 @@ export interface StorageProvider {
 
 export interface SandboxProvider {
   id: string; // "docker", "firecracker" …
-  create(input: { repoUrl: string; branch: string; image?: string; networkAllow: string[]; mounts?: { host: string; container: string; readOnly: boolean }[] }): Promise<Workspace & { id: Id }>;
+  create(input: {
+    repoUrl: string;
+    branch: string;
+    image?: string;
+    networkAllow: string[];
+    mounts?: { host: string; container: string; readOnly: boolean }[];
+    /** Umgebung nur für das Klonen auf dem Host (z. B. aus `ScmProvider.gitAuth`); nie in den Container, nie geloggt. */
+    gitEnv?: Record<string, string>;
+  }): Promise<Workspace & { id: Id }>;
   destroy(id: Id): Promise<void>;
 }
 
