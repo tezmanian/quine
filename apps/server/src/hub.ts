@@ -1,15 +1,7 @@
 import type { FactoryEvent } from "@quine/plugin-sdk";
 
-/** Fehler im Server, die die UI sehen soll (z. B. ein werfender Abonnent des Event-Bus). */
-export interface ServerErrorMessage {
-  type: "server.error";
-  message: string;
-  /** Typ des Ereignisses, bei dem der Fehler auftrat */
-  during?: FactoryEvent["type"];
-}
-
-/** Alles, was über `/events` an die UI geht: `FactoryEvent`s und Serverfehler. */
-export type UiMessage = FactoryEvent | ServerErrorMessage;
+/** Alles, was über `/events` an die UI geht: die `FactoryEvent`s, auch `server.error`. */
+export type UiMessage = FactoryEvent;
 
 export interface UiClient {
   send(message: string): void;

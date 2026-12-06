@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Run, Task } from "@quine/plugin-sdk";
+import type { TaskView } from "../src/views.js";
 import type { ClaimResult } from "../src/worker-service.js";
 import { ofType, setup, sleep, transitions, type Harness } from "./helpers.js";
 
@@ -135,64 +136,101 @@ describe("Scheduler: Priorität", () => {
 });
 
 describe("Scheduler: dependsOn", () => {
-  /** Bringt eine Aufgabe (Autopilot-Projekt) bis `in-review` und setzt sie auf `done`. */
-  async function finish(h: Harness, task: Task): Promise<void> {
-    await h.queued(task.id);
+  /** Plan-Job abholen und abschließen, Build-Job abholen und abschließen: Aufgabe steht danach in `in-review`. */
+  async function buildDone(h: Harness, taskId: string): Promise<void> {
+    await finishPlan(h, await h.claim({ kinds: ["plan"] }));
     const build = await h.claim({ kinds: ["build"] });
-    expect(build?.task.id).toBe(task.id);
+    expect(build?.task.id).toBe(taskId);
     await h.worker(`/jobs/${build?.job.id}/complete`, { lockToken: build?.job.lockToken });
-    expect((await h.getTask(task.id)).status).toBe("in-review");
-    // `merged` kommt in einer späteren Runde vom SCM; hier direkt über den Workflow.
-    await h.quine.uow.run((tx, out) => h.quine.workflow.apply(tx, task.id, "merged", out));
+    expect((await h.getTask(taskId)).status).toBe("in-review");
   }
+  const merge = (h: Harness, id: string) => h.quine.uow.run((tx, out) => h.quine.workflow.apply(tx, id, "merged", out));
 
-  it("eine Aufgabe startet erst, wenn alle Abhängigkeiten done sind", async () => {
+  it("planen darf vor den Abhängigkeiten laufen, der Build wartet bis alle done sind", async () => {
     const h = await setup();
     const p = await h.project({ automation: "autopilot", maxParallelRuns: 10 });
     const a = await h.task(p.id, { title: "A" });
-    const b = await h.task(p.id, { title: "B", dependsOn: [a.id], priority: 0 }); // wichtiger als A, muss trotzdem warten
+    const b = await h.task(p.id, { title: "B", dependsOn: [a.id], priority: 0 }); // wichtiger als A
     const c = await h.task(p.id, { title: "C", dependsOn: [a.id, b.id] });
 
-    const first = await h.claim();
-    expect(first?.task.title).toBe("A");
-    expect(await h.claim()).toBeUndefined(); // B und C warten
+    // Alle drei dürfen geplant werden, B (Priorität 0) zuerst.
+    const plans = [await h.claim({ kinds: ["plan"] }), await h.claim({ kinds: ["plan"] }), await h.claim({ kinds: ["plan"] })];
+    expect(titles(plans)).toEqual(["B", "A", "C"]);
+    for (const claim of plans) await finishPlan(h, claim);
+    expect([a.id, b.id, c.id].map((id) => id)).toHaveLength(3);
+    for (const id of [a.id, b.id, c.id]) expect((await h.getTask(id)).status).toBe("queued"); // Autopilot
 
-    await finishPlan(h, first);
-    expect((await h.getTask(a.id)).status).toBe("queued");
-    expect(await h.claim({ kinds: ["plan"] })).toBeUndefined(); // A ist queued, nicht done: B und C warten weiter
+    // Gebaut wird nur A; B und C warten.
+    const buildA = await h.claim({ kinds: ["build"] });
+    expect(buildA?.task.id).toBe(a.id);
+    expect(await h.claim({ kinds: ["build"] })).toBeUndefined();
+    await h.worker(`/jobs/${buildA?.job.id}/complete`, { lockToken: buildA?.job.lockToken });
+    expect(await h.claim({ kinds: ["build"] })).toBeUndefined(); // A ist in-review, nicht done
 
-    const build = await h.claim({ kinds: ["build"] });
-    await h.worker(`/jobs/${build?.job.id}/complete`, { lockToken: build?.job.lockToken });
-    expect(await h.claim({ kinds: ["plan"] })).toBeUndefined(); // A ist in-review, nicht done
-
-    await h.quine.uow.run((tx, out) => h.quine.workflow.apply(tx, a.id, "merged", out));
-    const next = await h.claim();
-    expect(next?.task.id).toBe(b.id); // C wartet weiter auf B
-    expect(await h.claim()).toBeUndefined();
-
-    await finishPlan(h, next);
+    await merge(h, a.id);
     const buildB = await h.claim({ kinds: ["build"] });
+    expect(buildB?.task.id).toBe(b.id); // C wartet weiter auf B
+    expect(await h.claim({ kinds: ["build"] })).toBeUndefined();
     await h.worker(`/jobs/${buildB?.job.id}/complete`, { lockToken: buildB?.job.lockToken });
-    await h.quine.uow.run((tx, out) => h.quine.workflow.apply(tx, b.id, "merged", out));
-    expect((await h.claim())?.task.id).toBe(c.id);
+    await merge(h, b.id);
+    expect((await h.claim({ kinds: ["build"] }))?.task.id).toBe(c.id);
   });
 
-  it("eine abgebrochene oder fehlgeschlagene Abhängigkeit blockiert, bis sie done ist", async () => {
+  it("eine Aufgabe mit offener Abhängigkeit wird geplant und kommt trotzdem nicht in den Build", async () => {
     const h = await setup();
-    const p = await h.project({ automation: "autopilot" });
+    const p = await h.project({ automation: "semi-auto", maxParallelRuns: 10 });
     const a = await h.task(p.id, { title: "A" });
-    await h.task(p.id, { title: "B", dependsOn: [a.id] });
-    await h.api("POST", `/api/tasks/${a.id}/cancel`);
-    expect(await h.claim()).toBeUndefined();
+    const b = await h.task(p.id, { title: "B", dependsOn: [a.id] });
+    await h.queued(a.id); // A: geplant, freigegeben, wartet auf Build
+    await h.queued(b.id); // B: darf geplant und freigegeben werden …
+    expect((await h.getTask(b.id)).status).toBe("queued");
+    const first = await h.claim({ kinds: ["build"] });
+    expect(first?.task.id).toBe(a.id); // … aber gebaut wird erst A
+    expect(await h.claim({ kinds: ["build"] })).toBeUndefined();
   });
 
   it("mit erfüllter Abhängigkeit geht es sofort los", async () => {
     const h = await setup();
     const p = await h.project({ automation: "autopilot", maxParallelRuns: 10 });
     const a = await h.task(p.id, { title: "A" });
-    await finish(h, a);
+    await buildDone(h, a.id);
+    await merge(h, a.id);
     await h.task(p.id, { title: "B", dependsOn: [a.id] });
-    expect((await h.claim())?.task.title).toBe("B");
+    await finishPlan(h, await h.claim({ kinds: ["plan"] }));
+    expect((await h.claim({ kinds: ["build"] }))?.task.title).toBe("B");
+  });
+
+  it("eine abgebrochene oder fehlgeschlagene Abhängigkeit hält den Build an; die API zeigt blockedBy, es wird nichts automatisch abgebrochen", async () => {
+    const h = await setup({ config: { maxAttempts: 1 } });
+    const p = await h.project({ automation: "autopilot", maxParallelRuns: 10 });
+    const cancelled = await h.task(p.id, { title: "wird abgebrochen" });
+    const failing = await h.task(p.id, { title: "scheitert" });
+    const waiting = await h.task(p.id, { title: "wartet", dependsOn: [cancelled.id, failing.id] });
+    expect(waiting.blockedBy).toEqual([]);
+
+    await h.api("POST", `/api/tasks/${cancelled.id}/cancel`);
+    const claim = await h.claim({ kinds: ["plan"] });
+    expect(claim?.task.id).toBe(failing.id); // älteste zuerst: "wartet" ist nach "scheitert" angelegt
+    await fail(h, claim);
+    expect((await h.getTask(failing.id)).status).toBe("failed");
+
+    // Planung der abhängigen Aufgabe läuft trotzdem, der Build bleibt stehen.
+    await finishPlan(h, await h.claim({ kinds: ["plan"] }));
+    expect((await h.getTask(waiting.id)).status).toBe("queued");
+    expect(await h.claim({ kinds: ["build"] })).toBeUndefined();
+
+    const view = await h.getTask(waiting.id);
+    expect(view.blockedBy).toEqual([
+      { id: cancelled.id, status: "cancelled" },
+      { id: failing.id, status: "failed" },
+    ]);
+    expect(view.status).toBe("queued"); // bleibt stehen, nicht automatisch abgebrochen
+    const listed = (await h.api<TaskView[]>("GET", "/api/tasks?status=queued")).json;
+    expect(listed.map((t) => [t.id, t.blockedBy.length])).toEqual([[waiting.id, 2]]);
+
+    // Erst wenn die fehlgeschlagene Abhängigkeit wieder zum Ziel kommt, ändert sich das Bild.
+    await h.api("POST", `/api/tasks/${failing.id}/retry`);
+    expect((await h.getTask(waiting.id)).blockedBy).toEqual([{ id: cancelled.id, status: "cancelled" }]);
   });
 });
 

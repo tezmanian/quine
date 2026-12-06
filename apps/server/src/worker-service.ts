@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { AgentEvent, Id, Job, Logger, Plan, Project, Run, StorageProvider, Task } from "@quine/plugin-sdk";
 import type { ServerConfig } from "./config.js";
-import { ApiError, notFound } from "./errors.js";
+import { ApiError, lockLost, notFound } from "./errors.js";
 import { uuidv7 } from "./ids.js";
 import { IN_PROGRESS, JOB_KINDS, STATUS_FOR_KIND, isJobKind, type JobKind, type Scheduler } from "./scheduler.js";
 import type { UnitOfWork } from "./unit.js";
@@ -34,6 +34,7 @@ export const planResultSchema = z.object({
   evidenceIds: z.array(z.string()).default([]),
 });
 
+/** Nutzlast jedes Jobs: Der Lauf steht im Job, nicht im Arbeitsspeicher des Servers. */
 const jobPayloadSchema = z.object({
   taskId: z.string(),
   projectId: z.string(),
@@ -55,20 +56,7 @@ export interface ClaimResult {
   plans: Plan[];
 }
 
-/** Was der Server über eine aktuelle Vergabe weiß. Nur im Speicher: Das SDK kann Jobs nicht nachschlagen. */
-interface LockInfo {
-  jobId: Id;
-  token: string;
-  runId: Id;
-  kind: JobKind;
-  attempts: number;
-  payload: unknown;
-}
-
-type ClaimStep =
-  | { kind: "none" }
-  | { kind: "again" }
-  | { kind: "claimed"; result: ClaimResult; lock: LockInfo };
+type ClaimStep = { kind: "none" } | { kind: "again" } | { kind: "claimed"; result: ClaimResult };
 
 /** Obergrenze für verworfene Jobs in einem `claim`, damit eine kaputte Warteschlange nicht endlos dreht. */
 const MAX_CLAIM_STEPS = 50;
@@ -85,12 +73,16 @@ export interface WorkerServiceDeps {
 }
 
 /**
- * Logik hinter der Worker-API: Jobs vergeben, Ereignisse annehmen, Jobs
- * abschließen oder fehlschlagen lassen, Limit-Pausen. Alles, was Status ändert,
- * läuft in einer Transaktion und über `TaskWorkflow`.
+ * Logik hinter der Worker-API: Jobs vergeben, Ereignisse annehmen, Herzschlag,
+ * Jobs abschließen oder fehlschlagen lassen, Limit-Pausen. Alles, was Status
+ * ändert, läuft in einer Transaktion und über `TaskWorkflow`.
+ *
+ * Für die Korrektheit braucht der Server keinen Arbeitsspeicher: Token, Versuche
+ * und Lauf kommen aus dem Job (`jobs.get`, Lauf-ID im `payload`). `jobByRun` merkt
+ * nur, welcher Job zu einem Lauf gehört, damit `runs/:id/events` ohne Angabe der
+ * Job-ID auskommt; nach einem Neustart gibt der Worker `?jobId=` an.
  */
 export class WorkerService {
-  private readonly locksByJob = new Map<Id, LockInfo>();
   private readonly jobByRun = new Map<Id, Id>();
 
   constructor(private readonly deps: WorkerServiceDeps) {}
@@ -105,8 +97,7 @@ export class WorkerService {
       const step = await this.deps.uow.run((tx, out) => this.claimStep(tx, out, kinds, agent));
       if (step.kind === "none") return undefined;
       if (step.kind === "again") continue;
-      this.locksByJob.set(step.lock.jobId, step.lock);
-      this.jobByRun.set(step.lock.runId, step.lock.jobId);
+      this.jobByRun.set(step.result.run.id, step.result.job.id);
       return step.result;
     }
     this.deps.log.warn("claim: zu viele verworfene Jobs in Folge, Abbruch");
@@ -207,27 +198,34 @@ export class WorkerService {
       current = await this.deps.workflow.apply(tx, task.id, "run-started", out);
     }
     const plans = await tx.plans.list({ taskId: task.id });
-    return {
-      kind: "claimed",
-      result: { job, run: running, task: current, project, plans },
-      lock: { jobId: job.id, token, runId: run.id, kind: p.phase, attempts: job.attempts, payload: job.payload },
-    };
+    return { kind: "claimed", result: { job, run: running, task: current, project, plans } };
   }
 
-  // ---- Ereignisse --------------------------------------------------------
+  // ---- Ereignisse und Herzschlag -----------------------------------------
 
   /**
    * Nimmt `AgentEvent`s eines Laufs an und verteilt sie als `run.event`
-   * (`approval_request` zusätzlich als `approval.requested`). `usage` mit
-   * `limitHit` pausiert den Lauf. `cancel: true` sagt dem Worker, dass der Lauf abgebrochen wurde.
+   * (`approval_request` zusätzlich als `approval.requested`). Jeder Aufruf ist
+   * zugleich ein Herzschlag: Die Sperre des zugehörigen Jobs wird verlängert.
+   * `usage` mit `limitHit` pausiert den Lauf. `cancel: true` sagt dem Worker, dass der Lauf abgebrochen wurde.
+   *
+   * Den Job kennt der Server aus `jobId` (Abfrageparameter) oder, solange er läuft, aus seinem Zwischenspeicher.
+   * Ist der Job bekannt, aber nicht mehr gesperrt (Sperre verloren, Job geschlossen), ist die Antwort 409.
    */
-  async acceptEvents(runId: Id, events: AgentEvent[]): Promise<{ accepted: number; cancel: boolean }> {
-    const drop: Id[] = [];
+  async acceptEvents(
+    runId: Id,
+    events: AgentEvent[],
+    hint: { jobId?: Id | undefined } = {},
+  ): Promise<{ accepted: number; cancel: boolean }> {
+    const jobId = hint.jobId ?? this.jobByRun.get(runId);
     const result = await this.deps.uow.run(async (tx, out) => {
       const run = await tx.runs.get(runId);
       if (!run) throw notFound("Lauf", runId);
       if (run.status === "cancelled") return { accepted: 0, cancel: true };
       if (FINISHED.has(run.status)) return { accepted: 0, cancel: false };
+
+      const job = jobId === undefined ? undefined : await this.lockedJobOfRun(tx, jobId, runId);
+      if (job) await tx.jobs.extend(job.id, job.lockToken as string, this.deps.config.lockMs);
 
       for (const event of events) {
         out.push({ type: "run.event", runId, event });
@@ -236,11 +234,36 @@ export class WorkerService {
         }
       }
       const limit = events.find((e) => e.type === "usage" && e.limitHit === true);
-      if (limit && limit.type === "usage") await this.pauseForLimit(tx, out, run, limit.resetsAt, drop);
+      if (limit && limit.type === "usage") await this.pauseForLimit(tx, out, run, limit.resetsAt, job);
       return { accepted: events.length, cancel: false };
     });
-    this.dropLocks(drop);
+    if (result.cancel || events.some((e) => e.type === "usage" && e.limitHit === true)) this.jobByRun.delete(runId);
     return result;
+  }
+
+  /** Der Job muss existieren, zu diesem Lauf gehören und gesperrt sein. */
+  private async lockedJobOfRun(tx: StorageProvider, jobId: Id, runId: Id): Promise<Job & { lockToken: string }> {
+    const job = await tx.jobs.get(jobId);
+    if (!job) throw notFound("Job", jobId);
+    const payload = jobPayloadSchema.safeParse(job.payload);
+    if (!payload.success || payload.data.runId !== runId) {
+      throw new ApiError(400, "job_run_mismatch", `Job ${jobId} gehört nicht zu Lauf ${runId}`);
+    }
+    if (job.status !== "locked" || job.lockToken === undefined) throw lockLost(jobId);
+    return job as Job & { lockToken: string };
+  }
+
+  /**
+   * Herzschlag für lange stille Phasen: verlängert die Sperre. Falscher Token oder verlorene
+   * Sperre: `LockLostError` (409). `cancel: true`, wenn der Lauf inzwischen abgebrochen wurde.
+   */
+  async heartbeat(jobId: Id, lockToken: string): Promise<{ lockedUntil: string | undefined; cancel: boolean }> {
+    return this.deps.uow.run(async (tx) => {
+      const job = await tx.jobs.extend(jobId, lockToken, this.deps.config.lockMs);
+      const payload = jobPayloadSchema.safeParse(job.payload);
+      const run = payload.success ? await tx.runs.get(payload.data.runId) : undefined;
+      return { lockedUntil: job.lockedUntil, cancel: run?.status === "cancelled" };
+    });
   }
 
   private async pauseForLimit(
@@ -248,22 +271,20 @@ export class WorkerService {
     out: EventQueue,
     run: Run,
     resetsAt: string | undefined,
-    drop: Id[],
+    job: (Job & { lockToken: string }) | undefined,
   ): Promise<void> {
     if (run.status === "limit-paused") return;
     const runAfter = this.resolveResetsAt(resetsAt);
     await tx.runs.update(run.id, { status: "limit-paused" });
     if (run.phase === "build") await this.deps.workflow.tryApply(tx, run.taskId, "run-paused", out, "Abo-Limit erreicht");
 
-    const lock = this.lockForRun(run.id);
-    if (!lock) {
-      this.deps.log.warn("Limit-Pause ohne bekannte Sperre (Neustart?): Job läuft mit seiner Sperre aus", { runId: run.id });
+    if (!job) {
+      this.deps.log.warn("Limit-Pause ohne bekannten Job (jobId fehlt): Der Job läuft mit seiner Sperre aus", { runId: run.id });
       return;
     }
     // Alten Job schließen, neuen mit runAfter einreihen: Limit-Pausen verbrauchen keine Versuche.
-    await tx.jobs.complete(lock.jobId, lock.token);
-    await tx.jobs.enqueue(lock.kind, lock.payload, { runAfter });
-    drop.push(lock.jobId);
+    await tx.jobs.complete(job.id, job.lockToken);
+    await tx.jobs.enqueue(job.kind, job.payload, { runAfter });
   }
 
   private resolveResetsAt(resetsAt: string | undefined): string {
@@ -277,26 +298,25 @@ export class WorkerService {
   /**
    * Schließt einen Job ab. Bei `plan`-Jobs gehört der Plan in `result.plan`; er wird gespeichert und
    * die Aufgabe geht nach `awaiting-approval` (Autopilot: `queued`). Bei `build`-Jobs geht sie nach `in-review`.
-   * Falscher Token oder abgelaufene Sperre: `LockLostError` (HTTP 409).
+   * Falscher Token oder abgelaufene Sperre: `LockLostError` (HTTP 409). Ein ungültiger Plan (400)
+   * lässt den Job gesperrt, der Worker kann es erneut versuchen.
    */
   async complete(
     jobId: Id,
-    input: { lockToken: string; runId?: Id | undefined; result?: { plan?: unknown; summary?: string | undefined } | undefined },
+    input: { lockToken: string; result?: { plan?: unknown; summary?: string | undefined } | undefined },
   ): Promise<{ planId?: Id }> {
-    const lock = this.lockFor(jobId, input.lockToken);
-    // Bekannte plan-Jobs werden vor jeder Änderung geprüft: ein ungültiger Plan lässt den Job gesperrt (der Worker kann es erneut versuchen).
-    const early = lock?.kind === "plan" ? this.parsePlan(input.result?.plan) : undefined;
-    const drop: Id[] = [];
     const result = await this.deps.uow.run(async (tx, out) => {
-      await tx.jobs.complete(jobId, input.lockToken); // NotFoundError / LockLostError
-      drop.push(jobId);
-      const info = lock ?? (await this.lockFromRun(tx, jobId, input.lockToken, input.runId));
-      if (!info) {
-        this.deps.log.warn("Job ohne bekannten Lauf abgeschlossen; Lauf und Aufgabe bleiben unverändert", { jobId });
+      const job = await tx.jobs.get(jobId);
+      if (!job) throw notFound("Job", jobId);
+      await tx.jobs.complete(jobId, input.lockToken); // LockLostError bei falschem Token; spätere Fehler rollen das zurück
+
+      const payload = jobPayloadSchema.safeParse(job.payload);
+      if (!payload.success) {
+        this.deps.log.warn("Job mit ungültiger Nutzlast abgeschlossen; Lauf und Aufgabe bleiben unverändert", { jobId });
         return {};
       }
-      const run = await tx.runs.get(info.runId);
-      if (!run) throw notFound("Lauf", info.runId);
+      const run = await tx.runs.get(payload.data.runId);
+      if (!run) throw notFound("Lauf", payload.data.runId);
       if (run.status === "cancelled") throw new ApiError(409, "run_cancelled", `Lauf ${run.id} wurde abgebrochen`);
       const summary = input.result?.summary;
       await tx.runs.update(run.id, {
@@ -305,8 +325,8 @@ export class WorkerService {
         ...(summary === undefined ? {} : { summary }),
       });
 
-      if (info.kind === "plan") {
-        const parsed = early ?? this.parsePlan(input.result?.plan);
+      if (payload.data.phase === "plan") {
+        const parsed = this.parsePlan(input.result?.plan);
         const created = await tx.plans.insert({
           id: uuidv7(),
           taskId: run.taskId,
@@ -327,7 +347,7 @@ export class WorkerService {
       await this.deps.workflow.apply(tx, run.taskId, "run-succeeded", out, summary);
       return {};
     });
-    this.dropLocks(drop);
+    this.forgetJob(jobId);
     return result;
   }
 
@@ -347,25 +367,25 @@ export class WorkerService {
   /**
    * Meldet einen fehlgeschlagenen Versuch. Solange `attempts < maxAttempts`: Job mit `retryAfter` neu einreihen.
    * Danach endgültig (`fail()` ohne `retryAfter`) und `run-failed` bzw. `step-failed` an der Aufgabe.
+   * Die Versuche zählt der Job selbst (`attempts`), auch nach einem Neustart des Servers.
    */
   async fail(
     jobId: Id,
-    input: { lockToken: string; error: string; runId?: Id | undefined },
+    input: { lockToken: string; error: string },
   ): Promise<{ retry: boolean; attempts: number; retryAfter?: string }> {
-    const lock = this.lockFor(jobId, input.lockToken);
     const { maxAttempts, retryDelayMs } = this.deps.config;
-    const drop: Id[] = [];
     const result = await this.deps.uow.run(async (tx, out) => {
-      const info = lock ?? (await this.lockFromRun(tx, jobId, input.lockToken, input.runId));
-      const attempts = info?.attempts ?? 1;
-      drop.push(jobId);
-      if (!info) {
+      const job = await tx.jobs.get(jobId);
+      if (!job) throw notFound("Job", jobId);
+      const attempts = job.attempts;
+      const payload = jobPayloadSchema.safeParse(job.payload);
+      if (!payload.success) {
         await tx.jobs.fail(jobId, input.lockToken, input.error);
-        this.deps.log.warn("Job ohne bekannten Lauf fehlgeschlagen; Lauf und Aufgabe bleiben unverändert", { jobId });
+        this.deps.log.warn("Job mit ungültiger Nutzlast fehlgeschlagen; Lauf und Aufgabe bleiben unverändert", { jobId });
         return { retry: false, attempts };
       }
-      const run = await tx.runs.get(info.runId);
-      if (!run) throw notFound("Lauf", info.runId);
+      const run = await tx.runs.get(payload.data.runId);
+      if (!run) throw notFound("Lauf", payload.data.runId);
       if (attempts < maxAttempts) {
         const retryAfter = new Date(this.deps.now().getTime() + retryDelayMs).toISOString();
         await tx.jobs.fail(jobId, input.lockToken, input.error, retryAfter);
@@ -375,7 +395,7 @@ export class WorkerService {
       await this.finalFailure(tx, out, { jobId, token: input.lockToken, run, taskId: run.taskId, error: input.error });
       return { retry: false, attempts };
     });
-    this.dropLocks(drop);
+    this.forgetJob(jobId);
     return result;
   }
 
@@ -395,11 +415,12 @@ export class WorkerService {
   // ---- Abbruch -----------------------------------------------------------
 
   /**
-   * Bricht alle laufenden Läufe einer Aufgabe ab und gibt ihre Jobs frei.
-   * Gibt eine Funktion zurück, die nach dem Commit die gemerkten Sperren vergisst.
+   * Bricht alle laufenden Läufe einer Aufgabe ab. Ist der zugehörige Job bekannt (Zwischenspeicher),
+   * wird er sofort geschlossen; sonst läuft seine Sperre aus und er wird bei der nächsten Vergabe verworfen.
+   * Gibt eine Funktion zurück, die nach dem Commit den Zwischenspeicher bereinigt.
    */
   async cancelRuns(tx: StorageProvider, taskId: Id): Promise<() => void> {
-    const drop: Id[] = [];
+    const cancelled: Id[] = [];
     for (const run of await tx.runs.list({ taskId })) {
       if (!IN_PROGRESS.has(run.status)) continue;
       await tx.runs.update(run.id, {
@@ -407,41 +428,17 @@ export class WorkerService {
         finishedAt: this.deps.now().toISOString(),
         summary: "Aufgabe abgebrochen",
       });
-      const lock = this.lockForRun(run.id);
-      if (lock) {
-        await tx.jobs.complete(lock.jobId, lock.token);
-        drop.push(lock.jobId);
-      }
+      cancelled.push(run.id);
+      const jobId = this.jobByRun.get(run.id);
+      const job = jobId === undefined ? undefined : await tx.jobs.get(jobId);
+      if (job?.status === "locked" && job.lockToken !== undefined) await tx.jobs.complete(job.id, job.lockToken);
     }
-    return () => this.dropLocks(drop);
+    return () => {
+      for (const id of cancelled) this.jobByRun.delete(id);
+    };
   }
 
-  // ---- Sperren im Speicher -----------------------------------------------
-
-  private lockFor(jobId: Id, token: string): LockInfo | undefined {
-    const lock = this.locksByJob.get(jobId);
-    // Der Token wird erst in der Transaktion gegen die Datenbank geprüft; hier nur zuordnen.
-    return lock && lock.token === token ? lock : undefined;
-  }
-
-  /** Nach einem Neustart weiß der Server nichts mehr: Lauf und Phase kommen dann aus `runId` im Body. */
-  private async lockFromRun(tx: StorageProvider, jobId: Id, token: string, runId: Id | undefined): Promise<LockInfo | undefined> {
-    if (runId === undefined) return undefined;
-    const run = await tx.runs.get(runId);
-    if (!run || (run.phase !== "plan" && run.phase !== "build")) return undefined;
-    return { jobId, token, runId, kind: run.phase, attempts: 1, payload: undefined };
-  }
-
-  private lockForRun(runId: Id): LockInfo | undefined {
-    const jobId = this.jobByRun.get(runId);
-    return jobId === undefined ? undefined : this.locksByJob.get(jobId);
-  }
-
-  private dropLocks(jobIds: Id[]): void {
-    for (const jobId of jobIds) {
-      const lock = this.locksByJob.get(jobId);
-      if (lock) this.jobByRun.delete(lock.runId);
-      this.locksByJob.delete(jobId);
-    }
+  private forgetJob(jobId: Id): void {
+    for (const [runId, id] of this.jobByRun) if (id === jobId) this.jobByRun.delete(runId);
   }
 }

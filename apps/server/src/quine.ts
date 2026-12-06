@@ -31,6 +31,11 @@ export interface Quine {
   log: Logger;
   bus: TypedEventBus;
   hub: EventHub;
+  /**
+   * Meldet einen Fehler: ins Log und als `server.error` über den Event-Bus (ohne Stacktrace,
+   * Secrets geschwärzt, gekürzt). Wirft nie.
+   */
+  reportError(error: unknown, source: string): void;
   host: PluginHost;
   /** Der einzige Schreiber der Datenbank. Nur der Server benutzt ihn. */
   storage: StorageProvider;
@@ -55,14 +60,22 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   const pluginLogger = options.pluginLogger ?? consoleLogger;
 
   const hub = new EventHub();
-  const bus = new TypedEventBus({
+  /** Werte, die nie in Meldungen auftauchen dürfen; wird gefüllt, sobald die Plugins bekannt sind. */
+  const secretValues: string[] = [config.workerToken, config.uiToken].filter((v): v is string => v !== undefined);
+  const bus: TypedEventBus = new TypedEventBus({
     // Abonnentenfehler dürfen nie bis zum Aufrufer durchschlagen (Entscheidung 0001, Punkt 12).
-    onError: (error, event) => {
-      const message = error instanceof Error ? error.message : String(error);
-      log.error("Abonnent des Event-Bus ist fehlgeschlagen", { event: event.type, message });
-      hub.broadcast({ type: "server.error", message, during: event.type });
-    },
+    onError: (error, event) => reportError(error, `event-bus:${event.type}`, event.type === "server.error"),
   });
+  function reportError(error: unknown, source: string, logOnly = false): void {
+    try {
+      const message = sanitizeMessage(error, secretValues);
+      log.error("Fehler im Server", { source, message });
+      // Ein fehlerhafter Abonnent von server.error darf keine Endlosschleife auslösen.
+      if (!logOnly) bus.emit({ type: "server.error", message, source, at: now().toISOString() });
+    } catch {
+      // Fehlerbehandlung darf selbst nie werfen.
+    }
+  }
   bus.onAny((event) => hub.broadcast(event)); // zuerst, damit die UI jedes Ereignis sieht
 
   const pluginsStore = new PluginsConfigStore(config.pluginsFile);
@@ -74,11 +87,18 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   });
 
   const entries = await loadPlugins(host, pluginsStore, config, log);
+  for (const entry of entries) {
+    for (const name of entry.manifest?.permissions.secrets ?? []) {
+      const value = env[name];
+      if (value !== undefined && value !== "") secretValues.push(value);
+    }
+  }
   const storage = host.get(config.storagePlugin)?.instance as StorageProvider | undefined;
   if (!storage) throw new Error(`Storage-Plugin ${config.storagePlugin} ist nicht geladen`);
   await storage.migrate();
   log.info("Datenbank bereit", { storage: storage.id, path: config.dbPath });
 
+  let closed = false;
   const uow = new UnitOfWork(storage, bus);
   const workflow = new TaskWorkflow(now);
   const scheduler = new Scheduler();
@@ -90,6 +110,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     log,
     bus,
     hub,
+    reportError: (error, source) => reportError(error, source),
     host,
     storage,
     plugins: new PluginAdmin(entries, pluginsStore, host),
@@ -99,6 +120,8 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     worker,
     tasks,
     async close() {
+      if (closed) return;
+      closed = true;
       const closable = storage as StorageProvider & { close?: () => void };
       closable.close?.();
     },
@@ -171,4 +194,14 @@ function describeError(error: unknown): string {
     if (!parts.some((p) => p.includes(message))) parts.push(message);
   }
   return parts.join(": ");
+}
+
+/** Erste Zeile, Secrets geschwärzt, auf 300 Zeichen gekürzt: nie ein Stacktrace, nie ein Token. */
+export function sanitizeMessage(error: unknown, secrets: readonly string[]): string {
+  let text = error instanceof Error ? error.message : String(error);
+  text = text.split(/\r?\n/, 1)[0] ?? "";
+  for (const secret of secrets) {
+    if (secret.length >= 4) text = text.split(secret).join("***");
+  }
+  return text.length > 300 ? `${text.slice(0, 297)}...` : text;
 }

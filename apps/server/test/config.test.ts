@@ -1,7 +1,7 @@
 import { existsSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { loadConfig } from "../src/config.js";
+import { isLoopbackHost, loadConfig } from "../src/config.js";
 import { parseEnv, readEnvFile } from "../src/dotenv.js";
 import { tempDir } from "./helpers.js";
 
@@ -78,6 +78,8 @@ describe("loadConfig", () => {
       host: "127.0.0.1",
       port: 3000,
       maxAttempts: 3,
+      lockMs: 5 * 60_000,
+      uiToken: undefined,
       storagePlugin: "@quine/plugin-storage-sqlite",
       workerToken: undefined,
     });
@@ -88,12 +90,13 @@ describe("loadConfig", () => {
     const { config } = loadConfig({
       QUINE_DATA_DIR: tempDir(),
       QUINE_HOST: "0.0.0.0",
+      QUINE_UI_TOKEN: "ui-token",
       QUINE_PORT: "8080",
       QUINE_MAX_ATTEMPTS: "5",
       QUINE_LOCK_MS: "1000",
       QUINE_WORKER_TOKEN: "t",
     });
-    expect(config).toMatchObject({ host: "0.0.0.0", port: 8080, maxAttempts: 5, lockMs: 1000, workerToken: "t" });
+    expect(config).toMatchObject({ host: "0.0.0.0", port: 8080, maxAttempts: 5, lockMs: 1000, workerToken: "t", uiToken: "ui-token" });
   });
 
   it.each([
@@ -108,9 +111,9 @@ describe("loadConfig", () => {
 
   it(".env im Datenordner liefert Werte; die echte Umgebung hat Vorrang; leere Variablen zählen als nicht gesetzt", () => {
     const dir = tempDir();
-    writeFileSync(join(dir, ".env"), "QUINE_WORKER_TOKEN=aus-datei\nQUINE_PORT=4000\nQUINE_HOST=aus-datei-host\n");
+    writeFileSync(join(dir, ".env"), "QUINE_WORKER_TOKEN=aus-datei\nQUINE_PORT=4000\nQUINE_HOST=localhost\n");
     const fromFile = loadConfig({ QUINE_DATA_DIR: dir });
-    expect(fromFile.config).toMatchObject({ workerToken: "aus-datei", port: 4000, host: "aus-datei-host" });
+    expect(fromFile.config).toMatchObject({ workerToken: "aus-datei", port: 4000, host: "localhost" });
     expect(fromFile.env["QUINE_WORKER_TOKEN"]).toBe("aus-datei");
 
     const both = loadConfig({ QUINE_DATA_DIR: dir, QUINE_WORKER_TOKEN: "aus-umgebung", QUINE_PORT: "" });
@@ -130,5 +133,32 @@ describe("loadConfig", () => {
     expect(config.dataDir).toBe(dir);
     expect(config.dbPath).toBe(":memory:");
     expect(config.maxAttempts).toBe(3);
+  });
+});
+
+describe("QUINE_HOST und QUINE_UI_TOKEN", () => {
+  it.each(["127.0.0.1", "localhost", "::1", "[::1]"])("%s: lokal, kein UI-Token nötig", (host) => {
+    const { config } = loadConfig({ QUINE_DATA_DIR: tempDir(), QUINE_HOST: host });
+    expect(config.host).toBe(host);
+    expect(config.uiToken).toBeUndefined();
+  });
+
+  it("Standard ist 127.0.0.1", () => {
+    expect(loadConfig({ QUINE_DATA_DIR: tempDir() }).config.host).toBe("127.0.0.1");
+    expect(isLoopbackHost("127.0.0.1")).toBe(true);
+  });
+
+  it.each(["0.0.0.0", "::", "192.168.1.5", "quine.example.test", "127.0.0.2"])("%s: Start nur mit QUINE_UI_TOKEN", (host) => {
+    expect(() => loadConfig({ QUINE_DATA_DIR: tempDir(), QUINE_HOST: host })).toThrow(/QUINE_UI_TOKEN/);
+    expect(() => loadConfig({ QUINE_DATA_DIR: tempDir(), QUINE_HOST: host, QUINE_UI_TOKEN: "" })).toThrow(/QUINE_UI_TOKEN/);
+    const { config } = loadConfig({ QUINE_DATA_DIR: tempDir(), QUINE_HOST: host, QUINE_UI_TOKEN: "geheim" });
+    expect(config.uiToken).toBe("geheim");
+  });
+
+  it("ein UI-Token ist auch lokal erlaubt (dann gilt es auch lokal); aus der .env lesbar", () => {
+    expect(loadConfig({ QUINE_DATA_DIR: tempDir(), QUINE_UI_TOKEN: "t" }).config.uiToken).toBe("t");
+    const dir = tempDir();
+    writeFileSync(join(dir, ".env"), "QUINE_HOST=0.0.0.0\nQUINE_UI_TOKEN=aus-datei\n");
+    expect(loadConfig({ QUINE_DATA_DIR: dir }).config).toMatchObject({ host: "0.0.0.0", uiToken: "aus-datei" });
   });
 });

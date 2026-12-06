@@ -20,6 +20,11 @@ export interface ServerConfig {
   port: number;
   /** Bearer-Token der Worker-API; ohne Token startet die Worker-API nicht. */
   workerToken: string | undefined;
+  /**
+   * Bearer-Token für `/api` und `/events` (`QUINE_UI_TOKEN`). Pflicht, wenn `host` nicht
+   * nur lokal erreichbar ist; sonst optional.
+   */
+  uiToken: string | undefined;
   /** Höchstzahl Vergaben je Job (Entscheidung 0004, Punkt 4) */
   maxAttempts: number;
   /** Dauer der Job-Sperre je Vergabe */
@@ -79,14 +84,23 @@ export function loadConfig(processEnv: Env = process.env, overrides: Partial<Ser
     host: env["QUINE_HOST"] ?? "127.0.0.1",
     port: intFrom(env, "QUINE_PORT", 3000, 0),
     workerToken: token === undefined || token === "" ? undefined : token,
+    uiToken: env["QUINE_UI_TOKEN"] === "" ? undefined : env["QUINE_UI_TOKEN"],
     maxAttempts: intFrom(env, "QUINE_MAX_ATTEMPTS", 3, 1),
-    lockMs: intFrom(env, "QUINE_LOCK_MS", 30 * 60_000, 1),
+    lockMs: intFrom(env, "QUINE_LOCK_MS", 5 * 60_000, 1),
     retryDelayMs: intFrom(env, "QUINE_RETRY_DELAY_MS", 30_000, 0),
     resumeDelayMs: intFrom(env, "QUINE_RESUME_DELAY_MS", 30_000, 1),
     limitFallbackMs: intFrom(env, "QUINE_LIMIT_FALLBACK_MS", 15 * 60_000, 1),
     ...definedOnly(overrides),
   };
+  if (!isLoopbackHost(config.host) && config.uiToken === undefined) {
+    throw new Error(`QUINE_HOST=${config.host} ist von außen erreichbar: Der Start verlangt dafür QUINE_UI_TOKEN (Bearer-Token für /api und /events)`);
+  }
   return { config, env };
+}
+
+/** Adressen, auf denen der Server nur vom eigenen Rechner aus erreichbar ist. */
+export function isLoopbackHost(host: string): boolean {
+  return host === "127.0.0.1" || host === "localhost" || host === "::1" || host === "[::1]";
 }
 
 function nonEmptyOnly(env: Env): Record<string, string> {

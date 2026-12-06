@@ -344,3 +344,151 @@ describe("jobs.fail", () => {
     expect((await s.jobs.claim(["w"], LOCK))?.id).toBe(old.id);
   });
 });
+
+describe("jobs.get", () => {
+  it("liefert den Job in jedem Zustand samt Token, Versuchen und Fehlermeldung; unbekannte ID: undefined", async () => {
+    const clock = new FakeClock();
+    const s = await openStorage({ now: clock.now });
+    const job = await s.jobs.enqueue("w", { runId: "r1" });
+    expect(await s.jobs.get(job.id)).toEqual(job);
+    expect(await s.jobs.get("gibt-es-nicht")).toBeUndefined();
+
+    const claimed = await s.jobs.claim(["w"], LOCK);
+    expect(await s.jobs.get(job.id)).toEqual(claimed);
+    expect((await s.jobs.get(job.id))?.lockToken).toBe(claimed?.lockToken);
+
+    await s.jobs.fail(job.id, claimed!.lockToken!, "kaputt", clock.iso(1_000));
+    expect(await s.jobs.get(job.id)).toEqual({
+      id: job.id,
+      kind: "w",
+      payload: { runId: "r1" },
+      status: "queued",
+      attempts: 1,
+      runAfter: clock.iso(1_000),
+      lastError: "kaputt",
+    });
+
+    clock.advance(1_000);
+    const again = await s.jobs.claim(["w"], LOCK);
+    await s.jobs.complete(job.id, again!.lockToken!);
+    expect(await s.jobs.get(job.id)).toMatchObject({ status: "done", attempts: 2, lastError: "kaputt" });
+    expect("lockToken" in (await s.jobs.get(job.id))!).toBe(false);
+  });
+
+  it("sieht den Stand nach einem Neustart (zweite Verbindung auf dieselbe Datei)", async () => {
+    const path = tempDbPath();
+    const first = await openStorage({ path });
+    const job = await first.jobs.enqueue("w", 1);
+    const claimed = await first.jobs.claim(["w"], LOCK);
+    const second = connect({ path });
+    expect(await second.jobs.get(job.id)).toEqual(claimed);
+  });
+});
+
+describe("jobs.extend", () => {
+  it("verlängert die Sperre ab jetzt und gibt den Job zurück; Token und Versuche bleiben", async () => {
+    const clock = new FakeClock();
+    const s = await openStorage({ now: clock.now });
+    const job = await s.jobs.enqueue("w", 1);
+    const claimed = await s.jobs.claim(["w"], 1_000);
+    clock.advance(600);
+    const extended = await s.jobs.extend(job.id, claimed!.lockToken!, 1_000);
+    expect(extended).toEqual({ ...claimed, lockedUntil: clock.iso(1_000) });
+    expect(await s.jobs.get(job.id)).toEqual(extended);
+  });
+
+  it("eine verlängerte Sperre läuft nicht zum alten Zeitpunkt ab: kein anderer bekommt den Job", async () => {
+    const clock = new FakeClock();
+    const s = await openStorage({ now: clock.now });
+    await s.jobs.enqueue("w", 1);
+    const claimed = await s.jobs.claim(["w"], 1_000);
+    clock.advance(800);
+    await s.jobs.extend(claimed!.id, claimed!.lockToken!, 1_000); // bis +1800
+    clock.advance(500); // +1300: die ursprüngliche Sperre wäre abgelaufen
+    expect(await s.jobs.claim(["w"], 1_000)).toBeUndefined();
+    clock.advance(500); // +1800: jetzt abgelaufen
+    const second = await s.jobs.claim(["w"], 1_000);
+    expect(second?.attempts).toBe(2);
+    expect(second?.lockToken).not.toBe(claimed?.lockToken);
+  });
+
+  it("verkürzt nie: ein kleineres lockMs lässt die spätere Frist stehen", async () => {
+    const clock = new FakeClock();
+    const s = await openStorage({ now: clock.now });
+    await s.jobs.enqueue("w", 1);
+    const claimed = await s.jobs.claim(["w"], 10_000);
+    const extended = await s.jobs.extend(claimed!.id, claimed!.lockToken!, 100);
+    expect(extended.lockedUntil).toBe(clock.iso(10_000));
+  });
+
+  it("falscher Token: LockLostError mit Job-ID, Sperre unverändert", async () => {
+    const clock = new FakeClock();
+    const s = await openStorage({ now: clock.now });
+    await s.jobs.enqueue("w", 1);
+    const claimed = await s.jobs.claim(["w"], 1_000);
+    const error: unknown = await s.jobs.extend(claimed!.id, "geraten", 60_000).then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+    expect(error).toBeInstanceOf(LockLostError);
+    expect((error as LockLostError).jobId).toBe(claimed!.id);
+    expect(await s.jobs.get(claimed!.id)).toEqual(claimed);
+  });
+
+  it("alter Token nach Neuvergabe, nicht gesperrte Jobs (queued, done, failed): LockLostError; unbekannte ID: NotFoundError", async () => {
+    const clock = new FakeClock();
+    const s = await openStorage({ now: clock.now });
+    const job = await s.jobs.enqueue("w", 1);
+    await expect(s.jobs.extend(job.id, "irgendwas", 1_000)).rejects.toBeInstanceOf(LockLostError); // noch queued
+
+    const old = await s.jobs.claim(["w"], 1_000);
+    clock.advance(1_000);
+    const current = await s.jobs.claim(["w"], 1_000);
+    await expect(s.jobs.extend(job.id, old!.lockToken!, 1_000)).rejects.toBeInstanceOf(LockLostError);
+    await expect(s.jobs.extend(job.id, current!.lockToken!, 1_000)).resolves.toBeDefined();
+
+    await s.jobs.complete(job.id, current!.lockToken!);
+    await expect(s.jobs.extend(job.id, current!.lockToken!, 1_000)).rejects.toBeInstanceOf(LockLostError); // done
+
+    const other = await s.jobs.enqueue("w", 2);
+    const c2 = await s.jobs.claim(["w"], 1_000);
+    await s.jobs.fail(other.id, c2!.lockToken!, "x");
+    await expect(s.jobs.extend(other.id, c2!.lockToken!, 1_000)).rejects.toBeInstanceOf(LockLostError); // failed
+
+    await expect(s.jobs.extend("gibt-es-nicht", "t", 1_000)).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it("abgelaufene, aber noch nicht neu vergebene Sperre darf der Inhaber noch verlängern", async () => {
+    const clock = new FakeClock();
+    const s = await openStorage({ now: clock.now });
+    await s.jobs.enqueue("w", 1);
+    const claimed = await s.jobs.claim(["w"], 1_000);
+    clock.advance(5_000);
+    const extended = await s.jobs.extend(claimed!.id, claimed!.lockToken!, 1_000);
+    expect(extended.lockedUntil).toBe(clock.iso(1_000));
+    expect(await s.jobs.claim(["w"], 1_000)).toBeUndefined();
+  });
+
+  it("ungültiges lockMs: RangeError", async () => {
+    const s = await openStorage();
+    await s.jobs.enqueue("w", 1);
+    const claimed = await s.jobs.claim(["w"], 1_000);
+    for (const bad of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+      await expect(s.jobs.extend(claimed!.id, claimed!.lockToken!, bad)).rejects.toThrow(RangeError);
+    }
+  });
+
+  it("wirkt auch in einer Transaktion und wird mit zurückgerollt", async () => {
+    const clock = new FakeClock();
+    const s = await openStorage({ now: clock.now });
+    await s.jobs.enqueue("w", 1);
+    const claimed = await s.jobs.claim(["w"], 1_000);
+    await expect(
+      s.transaction(async (tx) => {
+        await tx.jobs.extend(claimed!.id, claimed!.lockToken!, 60_000);
+        throw new Error("zurück");
+      }),
+    ).rejects.toThrow("zurück");
+    expect((await s.jobs.get(claimed!.id))?.lockedUntil).toBe(clock.iso(1_000));
+  });
+});
