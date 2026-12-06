@@ -1,0 +1,22 @@
+{
+  "name": "@factory/plugin-storage-sqlite",
+  "version": "0.1.0",
+  "extensionPoint": "storage",
+  "displayName": "SQLite",
+  "description": "Speicher in einer SQLite-Datei (WAL, Drizzle) mit Job-Tabelle und atomarem claim",
+  "permissions": {
+    "filesystem": "data-dir"
+  },
+  "configSchema": {
+    "type": "object",
+    "properties": {
+      "path": {
+        "type": "string",
+        "minLength": 1,
+        "default": "data/factory.db",
+        "description": "Pfad der Datenbankdatei; relativ zum Arbeitsordner des Servers. \":memory:\" nur für Tests."
+      }
+    },
+    "additionalProperties": false
+  }
+}
