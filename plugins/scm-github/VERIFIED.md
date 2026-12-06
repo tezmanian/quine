@@ -2,7 +2,7 @@
 
 Stand: 2026-12-06 (Runde 7). Octokit: `@octokit/rest` 22.0.1.
 
-**Der echte Lauf gegen GitHub steht noch aus.** In der Umgebung, in der der Agent gearbeitet hat, gab es weder ein `GITHUB_TOKEN` noch ein Test-Repo. Alles, was ohne Token prüfbar war, ist unten festgehalten; der Rest ist die Aufgabe des Betreibers.
+**Der echte Lauf gegen GitHub ist erfolgreich** (siehe „Ergebnis des echten Laufs“). In der Umgebung, in der der Agent gearbeitet hat, gab es weder ein `GITHUB_TOKEN` noch ein Test-Repo. Alles, was ohne Token prüfbar war, ist unten festgehalten; der Rest ist die Aufgabe des Betreibers.
 
 ## Was der Betreiber tun muss (ca. 5 Minuten)
 
@@ -20,7 +20,24 @@ Stand: 2026-12-06 (Runde 7). Octokit: `@octokit/rest` 22.0.1.
 
 ## Ergebnis des echten Laufs
 
-_Noch nicht ausgeführt._ (Hier den Bericht von `try-pr` einfügen: Datum, Umgebung, Repo-Art, PR-URL, Dauer je Schritt, Auffälligkeiten.)
+Ausgeführt vom Betreiber am 2026-12-06 (Windows 11, Docker Desktop) gegen das **private** Repo `tezmanian/quine-test` mit einem fein granulierten Token (*Contents* und *Pull requests*: Read and write). Alle Schritte grün:
+
+| Schritt | Dauer |
+| --- | --- |
+| Repo ansehen (Standard-Branch `main`, privat, `push=true`) | 471 ms |
+| Klonen mit Zugangsdaten nur als Umgebung; `.git/config` ohne Zugangsdaten | 777 ms |
+| Sandbox mit `gitEnv` (Klon auf dem Host; Zugangsdaten nicht in `.git/config`, `docker inspect` oder der Umgebung des Containers) | 3 939 ms |
+| Commit und Push von `quine/try-20261206183908` | 1 628 ms |
+| Pull Request öffnen (#1) | 1 253 ms |
+| Pull Request abfragen (offen) | 381 ms |
+| Kommentar schreiben | 572 ms |
+| Zweites `openPullRequest` für denselben Branch liefert denselben PR | 965 ms |
+| Pull Request schließen | 1 377 ms |
+| Branch löschen | 1 227 ms |
+
+Damit belegt: GitHub nimmt den Header aus `gitAuth` über `GIT_CONFIG_*` an (Klon und Push, privates Repo); `api.github.com` und `github.com` reichen.
+
+Auffällig, aber harmlos: Octokit schreibt beim erwarteten 422 des zweiten `openPullRequest` eine Zeile mit Methode, Pfad und Request-ID auf die Konsole (keine Zugangsdaten). Kann später über einen eigenen `log`-Parameter von Octokit stummgeschaltet werden.
 
 ## Was ohne Token belegt ist
 
@@ -30,6 +47,5 @@ _Noch nicht ausgeführt._ (Hier den Bericht von `try-pr` einfügen: Datum, Umgeb
 
 ## Nicht belegt
 
-- Dass GitHub den Header `AUTHORIZATION: basic base64(x-access-token:TOKEN)` über `GIT_CONFIG_*` annimmt (so dokumentiert, aber nur der echte Lauf zeigt es mit dem Git des Betreibers; benötigt Git ab 2.31 für `GIT_CONFIG_COUNT`).
 - Verhalten bei Ratenbegrenzung (HTTP 403/429 mit `retry-after`): Die Meldung nennt „Limit erreicht“, das Plugin wartet nicht.
 - Fork-Workflows, geschützte Branches, erforderliche Prüfungen: nicht behandelt.
