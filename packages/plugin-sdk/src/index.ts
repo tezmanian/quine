@@ -194,6 +194,22 @@ export interface Workspace {
   path: string; // Git-Worktree im Container
   branch: string;
   exec(cmd: string[], opts?: { timeoutMs?: number }): Promise<{ code: number; stdout: string; stderr: string }>;
+  /**
+   * Startet einen Prozess und liefert seine Ausgabe fortlaufend (für Agent-CLIs mit JSON-Stream).
+   * `env` gilt nur für diesen Prozess und wird nie geloggt.
+   */
+  spawn(cmd: string[], opts?: { env?: Record<string, string>; stdin?: string; timeoutMs?: number }): SpawnedProcess;
+}
+
+export interface SpawnedProcess {
+  /** stdout zeilenweise, ohne Zeilenende. */
+  lines: AsyncIterable<string>;
+  /** stderr gesammelt, höchstens die letzten 64 KiB. */
+  stderr(): string;
+  /** Wartet auf das Ende; `code` 124 bei Zeitüberschreitung. */
+  wait(): Promise<{ code: number }>;
+  /** Beendet den Prozess (SIGTERM, nach 5 s SIGKILL). */
+  kill(): Promise<void>;
 }
 
 export type AgentEvent =
