@@ -66,9 +66,9 @@ Beispiel `quine-plugin.json`:
 
 ## plugins/storage-sqlite
 
-- **Treiber:** Drizzle über `better-sqlite3` (synchron, nativ). WAL, `foreign_keys = ON`, `busy_timeout` 5 s, `synchronous = NORMAL`. Konfiguration `path` (Standard `data/factory.db`, relativ zum Arbeitsordner des Servers; fehlende Ordner werden angelegt). Rechte: nur `filesystem: "data-dir"`.
+- **Treiber:** Drizzle über `better-sqlite3` (synchron, nativ). WAL, `foreign_keys = ON`, `busy_timeout` 5 s, `synchronous = NORMAL`. Konfiguration `path` (Standard `data/quine.db`, relativ zum Arbeitsordner des Servers; fehlende Ordner werden angelegt). Rechte: nur `filesystem: "data-dir"`.
 - **Schema:** `projects`, `tasks`, `plans`, `runs`, `evidence`, `jobs` (`src/schema.ts`). UUIDs als Text, Zeitstempel als ISO-Text (UTC, mit Millisekunden), Arrays/Objekte als JSON-Text, optionale Felder als NULL. Fremdschlüssel ohne Kaskade: `tasks → projects`, `plans/runs → tasks`, `evidence → projects`.
-- **Migrationen:** `pnpm --filter @factory/plugin-storage-sqlite db:generate` (drizzle-kit) schreibt nach `plugins/storage-sqlite/drizzle/`; die Dateien werden eingecheckt. `migrate()` führt sie aus, mehrfaches Aufrufen ist harmlos. Die Fabrik öffnet nur die Datenbank, der Server ruft `migrate()` beim Start auf.
+- **Migrationen:** `pnpm --filter @quine/plugin-storage-sqlite db:generate` (drizzle-kit) schreibt nach `plugins/storage-sqlite/drizzle/`; die Dateien werden eingecheckt. `migrate()` führt sie aus, mehrfaches Aufrufen ist harmlos. Die Fabrik öffnet nur die Datenbank, der Server ruft `migrate()` beim Start auf.
 - **Jobs:** `claim(kinds, lockMs)` läuft in `BEGIN IMMEDIATE` (ein Schreiber zugleich, auch über Verbindungen und Prozesse) und vergibt den ältesten fälligen Job: `status = queued` oder `locked` mit abgelaufener Sperre, `runAfter` erreicht. `attempts` zählt jede Vergabe. `fail(id, error, retryAfter)` stellt den Job mit `retryAfter` wieder in die Warteschlange (`runAfter = retryAfter`), ohne `retryAfter` ist er endgültig `failed`. Eine Obergrenze für `attempts` setzt der Scheduler im Server.
 - **Transaktionen:** `transaction(fn)` hält pro Verbindung eine Transaktion; andere Aufrufe am selben Provider warten, bis sie endet. Innerhalb von `fn` nur den übergebenen Provider benutzen. Verschachtelte Aufrufe sind Savepoints.
 

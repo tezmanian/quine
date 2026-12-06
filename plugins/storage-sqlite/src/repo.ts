@@ -1,7 +1,7 @@
 import { and, asc, eq, getTableColumns, sql, type SQL } from "drizzle-orm";
 import type { BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
 import type { SQLiteColumn, SQLiteTable } from "drizzle-orm/sqlite-core";
-import type { Id, Repo } from "@factory/plugin-sdk";
+import type { Id, Repo } from "@quine/plugin-sdk";
 
 /** Führt synchrone Arbeit im richtigen Rahmen aus (mit Sperre oder innerhalb einer offenen Transaktion). */
 export type Scope = <R>(work: () => R) => Promise<R>;
