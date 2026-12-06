@@ -90,7 +90,7 @@ class Provider implements SqliteStorage {
       json("steps", "files", "tests", "risks", "evidenceIds", "author", "approval"),
       this.scope,
     );
-    this.runs = new SqliteRepo<Run>("Lauf", db, runs, json(), this.scope);
+    this.runs = new SqliteRepo<Run>("Lauf", db, runs, json("pullRequest"), this.scope);
     this.evidence = new SqliteRepo<EvidenceRecord>("Nachweis", db, evidence, json(), this.scope);
     this.jobs = new SqliteJobs(sqlite, db, this.scope, now);
   }

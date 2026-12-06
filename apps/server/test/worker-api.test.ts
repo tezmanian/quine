@@ -2,7 +2,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { Plan, Run, Task } from "@quine/plugin-sdk";
-import { TOKEN, ofType, setup, sleep, tempDir, transitions } from "./helpers.js";
+import { TOKEN, ofType, pushResult, setup, sleep, tempDir, transitions } from "./helpers.js";
 
 type ErrorReply = { error: { code: string; message: string; details?: unknown } };
 
@@ -308,7 +308,7 @@ describe("POST /worker/jobs/:id/complete", () => {
     const t = await h.task(p.id);
     await h.queued(t.id);
     const claim = await h.claim({ kinds: ["build"] });
-    const r = await h.worker(`/jobs/${claim?.job.id}/complete`, { lockToken: claim?.job.lockToken, result: { summary: "PR bereit" } });
+    const r = await h.worker(`/jobs/${claim?.job.id}/complete`, { lockToken: claim?.job.lockToken, result: pushResult(claim?.task.id ?? "", { summary: "PR bereit" }) });
     expect(r.status).toBe(200);
     expect((await h.getTask(t.id)).status).toBe("in-review");
     expect(transitions(h.events, t.id).at(-1)).toBe("run-succeeded→in-review");

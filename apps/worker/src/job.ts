@@ -1,9 +1,10 @@
-import type { AgentAdapter, AgentEvent, Logger, SandboxProvider, Workspace } from "@quine/plugin-sdk";
-import { HttpError, isTransient, type ClaimResult, type ServerApi } from "./api.js";
+import type { AgentAdapter, AgentEvent, Logger, SandboxProvider, ScmProvider, Workspace } from "@quine/plugin-sdk";
+import { HttpError, isTransient, type ClaimResult, type CompleteResult, type ServerApi } from "./api.js";
 import type { WorkerConfig } from "./config.js";
 import { changedFiles } from "./git-status.js";
 import { Heartbeat, estimateLockMs } from "./heartbeat.js";
 import { PLAN_FILE, planSchema, promptFor, type PlanResult } from "./prompts.js";
+import { commitAndPush, type GitRunner } from "./push.js";
 import { EventSender, type CancelReason } from "./sender.js";
 
 /** Wie ein Job für den Worker ausgegangen ist (für Logs und Tests). */
@@ -22,7 +23,15 @@ export interface JobDeps {
   api: Pick<ServerApi, "events" | "heartbeat" | "complete" | "fail">;
   agent: AgentAdapter;
   sandbox: SandboxProvider;
-  config: Pick<WorkerConfig, "eventRetries" | "eventRetryDelayMs" | "heartbeatMs" | "model" | "effort">;
+  config: Pick<WorkerConfig, "eventRetries" | "eventRetryDelayMs" | "heartbeatMs" | "model" | "effort" | "gitAuthorName" | "gitAuthorEmail">;
+  /** SCM-Plugin des Projekts: Klon-URL und Zugangsdaten für den Push */
+  scm: ScmProvider;
+  /** Name des geladenen SCM-Plugins; das Projekt muss dasselbe nennen */
+  scmName: string;
+  /** Ordner des Klons einer Sandbox auf dem Host; `undefined`, wenn das Sandbox-Plugin keinen nennt (dann ist kein Push möglich) */
+  cloneDir: (sandboxId: string) => string | undefined;
+  /** Austauschbar für Tests */
+  git?: GitRunner;
   /** Hosts, die die Sandbox erreichen darf: `permissionsOf(agent-plugin).network` plus Zusatz des Betreibers */
   networkAllow: readonly string[];
   log: Logger;
@@ -127,8 +136,12 @@ export class JobRun {
     log.info("Job übernommen", { jobId: job.id, runId: run.id, phase: run.phase, aufgabe: task.title });
 
     try {
+      if (project.scmPlugin !== this.deps.scmName) {
+        throw new Error(`Das Projekt nutzt das SCM-Plugin ${project.scmPlugin}, dieser Worker hat ${this.deps.scmName} geladen (QUINE_SCM_PLUGIN)`);
+      }
+      const repoUrl = await this.deps.scm.cloneUrl(project.repoUrl);
       ws = await sandbox.create({
-        repoUrl: project.repoUrl,
+        repoUrl,
         branch: branchFor(task.id),
         networkAllow: [...this.deps.networkAllow],
       });
@@ -196,7 +209,7 @@ export class JobRun {
 
   // ---- Ergebnis ----------------------------------------------------------
 
-  private async finish(ws: Workspace | undefined, done: Extract<AgentEvent, { type: "done" }> | undefined, runError: unknown): Promise<JobOutcome> {
+  private async finish(ws: (Workspace & { id: string }) | undefined, done: Extract<AgentEvent, { type: "done" }> | undefined, runError: unknown): Promise<JobOutcome> {
     const early = this.cancelledByServer();
     if (early !== undefined) return { kind: "cancelled", reason: early };
     if (this.limit) return { kind: "limit" };
@@ -207,7 +220,7 @@ export class JobRun {
     else if (done === undefined) error = "Der Agent hat den Lauf ohne done-Ereignis beendet";
     else if (!done.ok) error = done.summary;
 
-    let result: { plan?: PlanResult; summary?: string } | undefined;
+    let result: CompleteResult | undefined;
     if (error === undefined && done !== undefined && ws !== undefined) {
       try {
         result = await this.successResult(ws, done);
@@ -237,7 +250,7 @@ export class JobRun {
   }
 
   /** Ergebnis eines erfolgreichen Laufs: bei `plan` der Plan aus der Datei, bei `build` die geänderten Dateien als `file_change`. */
-  private async successResult(ws: Workspace, done: { summary: string }): Promise<{ plan?: PlanResult; summary: string }> {
+  private async successResult(ws: Workspace & { id: string }, done: { summary: string }): Promise<CompleteResult> {
     const { run } = this.result.claim;
     if (run.phase === "plan") return { plan: await this.readPlan(ws), summary: done.summary };
     const changed = await changedFiles(ws, this.deps.log);
@@ -245,11 +258,38 @@ export class JobRun {
     if (changed && changed.paths.every((p) => p === ".quine" || p.startsWith(".quine/"))) {
       throw new Error("Der Build hat keine Dateien geändert");
     }
+    const paths = changed?.paths.filter((p) => p !== ".quine" && !p.startsWith(".quine/")) ?? [];
     if (changed) {
-      for (const path of changed.paths) this.sender.push({ type: "file_change", path });
+      for (const path of paths) this.sender.push({ type: "file_change", path });
       if (changed.truncated) this.sender.push({ type: "message", text: `Mehr als ${changed.paths.length} geänderte Dateien: Die Liste ist gekürzt.` });
     }
-    return { summary: done.summary };
+    const push = await this.pushBranch(ws);
+    return { summary: done.summary, push, ...(changed ? { files: paths } : {}) };
+  }
+
+  /**
+   * Nach einem erfolgreichen Build: `.quine/` ausnehmen, committen und den Branch `quine/<taskId>` pushen (Entscheidung 0011, Punkt 2).
+   * Das läuft auf dem Host im Klon der Sandbox; die Zugangsdaten kommen nur als Umgebung des Push-Prozesses aus `ScmProvider.gitAuth`.
+   */
+  private async pushBranch(ws: { id: string }): Promise<{ branch: string; commit: string }> {
+    const { task, project } = this.result.claim;
+    const dir = this.deps.cloneDir(ws.id);
+    if (dir === undefined) throw new Error("Das Sandbox-Plugin nennt den Ordner des Klons nicht (workDir): Commit und Push sind nicht möglich");
+    const branch = branchFor(task.id);
+    const remoteUrl = await this.deps.scm.cloneUrl(project.repoUrl);
+    const { env } = await this.deps.scm.gitAuth(project.repoUrl);
+    const { commit } = await commitAndPush({
+      dir,
+      branch,
+      remoteUrl,
+      auth: env,
+      title: task.title,
+      taskId: task.id,
+      author: { name: this.deps.config.gitAuthorName, email: this.deps.config.gitAuthorEmail },
+      ...(this.deps.git ? { git: this.deps.git } : {}),
+      log: this.deps.log,
+    });
+    return { branch, commit };
   }
 
   private async readPlan(ws: Workspace): Promise<PlanResult> {

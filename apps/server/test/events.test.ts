@@ -59,7 +59,7 @@ describe("WebSocket /events", () => {
     const { http, port } = await serve(h);
     const ui = await connect(port);
 
-    const p = (await (await http("/api/projects", post({ name: "P", repoUrl: "r", scmPlugin: "s", automation: "semi-auto" }))).json()) as { id: string };
+    const p = (await (await http("/api/projects", post({ name: "P", repoUrl: "https://example.test/r.git", scmPlugin: "@quine/plugin-scm-fake", automation: "semi-auto" }))).json()) as { id: string };
     const t = (await (await http("/api/tasks", post({ projectId: p.id, title: "Etwas" }))).json()) as { id: string };
     await ui.until((m) => m.filter((x) => x.type === "task.status").length >= 2);
     expect(ui.messages.map((m) => m.type)).toEqual(["task.created", "task.status", "task.status"]);
@@ -91,7 +91,7 @@ describe("WebSocket /events", () => {
     gone.ws.close();
     await until(() => h.quine.hub.size === 2);
 
-    await http("/api/projects", post({ name: "P", repoUrl: "r", scmPlugin: "s" }));
+    await http("/api/projects", post({ name: "P", repoUrl: "https://example.test/r.git", scmPlugin: "@quine/plugin-scm-fake" }));
     const p = (await h.quine.storage.projects.list())[0];
     await http("/api/tasks", post({ projectId: p?.id, title: "x" }));
     await a.until((m) => m.length >= 3);
@@ -104,7 +104,7 @@ describe("WebSocket /events", () => {
     const h = await setup();
     const { http, port } = await serve(h);
     const ui = await connect(port);
-    await http("/api/projects", post({ name: "", repoUrl: "r", scmPlugin: "s" })); // 400
+    await http("/api/projects", post({ name: "", repoUrl: "https://example.test/r.git", scmPlugin: "@quine/plugin-scm-fake" })); // 400
     await http("/worker/claim", post({}, "falsch")); // 401
     await http("/api/tasks/gibt-es-nicht/cancel", post({})); // 404
     await sleep(100);
@@ -119,7 +119,7 @@ describe("WebSocket /events", () => {
       throw new Error("Abonnent kaputt");
     });
 
-    const p = (await (await http("/api/projects", post({ name: "P", repoUrl: "r", scmPlugin: "s" }))).json()) as { id: string };
+    const p = (await (await http("/api/projects", post({ name: "P", repoUrl: "https://example.test/r.git", scmPlugin: "@quine/plugin-scm-fake" }))).json()) as { id: string };
     const res = await http("/api/tasks", post({ projectId: p.id, title: "trotzdem" }));
     expect(res.status).toBe(201); // schlägt nicht bis zum Aufrufer durch
     expect(((await res.json()) as { status: string }).status).toBe("planning");
@@ -228,7 +228,7 @@ describe("server.error als FactoryEvent", () => {
     h.quine.bus.on("task.created", () => {
       throw new Error("Abonnent kaputt");
     });
-    const p = (await (await http("/api/projects", post({ name: "P", repoUrl: "r", scmPlugin: "s" }))).json()) as { id: string };
+    const p = (await (await http("/api/projects", post({ name: "P", repoUrl: "https://example.test/r.git", scmPlugin: "@quine/plugin-scm-fake" }))).json()) as { id: string };
     await http("/api/tasks", post({ projectId: p.id, title: "t" }));
     await ui.until((m) => m.some((x) => x.type === "server.error"));
     expect(ui.messages.find((m) => m.type === "server.error")).toMatchObject({ source: "event-bus:task.created", message: "Abonnent kaputt" });

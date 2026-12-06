@@ -23,12 +23,14 @@ Die Quine baut aus Chat-Eingaben, Tickets und bestehender Software lauffähige P
 | `plugins/storage-sqlite` | `StorageProvider` mit SQLite (WAL), Drizzle, Job-Tabelle mit atomarem `claim` | Tests für alle Repos und parallele `claim`-Aufrufe |
 | `plugins/agent-claude-code` | `AgentAdapter` über `claude -p --output-format stream-json`, MCP-Konfiguration, Freigabe-Werkzeug | Test mit aufgezeichnetem Stream; ein echter Lauf manuell dokumentiert |
 | `plugins/sandbox-docker` | `SandboxProvider` mit Docker, Git-Worktree je Lauf, Netz-Allowlist, CLI-Anmeldeordner nur lesend | Integrationstest: create, exec, destroy |
-| `plugins/scm-github` | `ScmProvider` für GitHub (Token mit minimalen Rechten) | Tests gegen gemockte API |
+| `plugins/scm-github` | `ScmProvider` für GitHub über Octokit (Token mit minimalen Rechten, Git-Zugangsdaten nur als Umgebung eines Prozesses) | Tests gegen gemockte API (msw); ein echter Lauf (`try-pr`) manuell dokumentiert |
 | `apps/server` | REST + WebSocket, Scheduler (Job-Tabelle, `maxParallelRuns`, Abo-Limits), Plugin-Konfiguration | API-Tests |
-| `apps/worker` | Holt Jobs über die API, startet Sandbox + Agent, streamt `AgentEvent`s zurück | End-to-End-Test mit Fake-Agent |
+| `apps/worker` | Holt Jobs über die API, startet Sandbox + Agent, streamt `AgentEvent`s zurück; committet und pusht nach einem Build den Branch `quine/<taskId>` | End-to-End-Test mit Fake-Agent und echtem lokalem Git-Remote |
 | `apps/web` | Next.js (App Router): Chat, Aufgabenliste, Live-Log, Plan-Freigabe, Diff-Ansicht | Playwright-Smoke-Test |
 
 **Tor Phase 1:** Eine Chat-Aufgabe in einem Test-Repo führt zu einem Pull Request mit grünen Tests.
+
+Nach dem Build öffnet der Server den Pull Request (Aufgabe `in-review`, PR-Link an Aufgabe und Lauf). In Phase 1 fragt er offene PRs regelmäßig ab (`QUINE_PR_POLL_MS`): gemergt → `done`, ohne Merge geschlossen → `cancelled`. Projekte dürfen nur Repos auf den Hosts ihres SCM-Plugins nennen.
 
 ## Workflow einer Aufgabe
 

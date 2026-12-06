@@ -35,6 +35,8 @@ export interface ServerConfig {
   resumeDelayMs: number;
   /** Wartezeit nach `limitHit` ohne (gültiges) `resetsAt` */
   limitFallbackMs: number;
+  /** Abstand der Abfragen offener Pull Requests (`QUINE_PR_POLL_MS`, Standard 60 s); 0 schaltet die Abfrage ab */
+  prPollMs: number;
 }
 
 export interface LoadedConfig {
@@ -90,6 +92,7 @@ export function loadConfig(processEnv: Env = process.env, overrides: Partial<Ser
     retryDelayMs: intFrom(env, "QUINE_RETRY_DELAY_MS", 30_000, 0),
     resumeDelayMs: intFrom(env, "QUINE_RESUME_DELAY_MS", 30_000, 1),
     limitFallbackMs: intFrom(env, "QUINE_LIMIT_FALLBACK_MS", 15 * 60_000, 1),
+    prPollMs: intFrom(env, "QUINE_PR_POLL_MS", 60_000, 0),
     ...definedOnly(overrides),
   };
   if (!isLoopbackHost(config.host) && config.uiToken === undefined) {

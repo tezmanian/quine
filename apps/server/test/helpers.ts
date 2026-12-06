@@ -1,6 +1,7 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { cpSync, mkdtempSync, rmSync, symlinkSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach } from "vitest";
 import type { FactoryEvent, Job, Plan, Project, Run } from "@quine/plugin-sdk";
 import { createApp } from "../src/app.js";
@@ -13,10 +14,52 @@ import type { ClaimResult } from "../src/worker-service.js";
 export const TOKEN = "test-worker-token";
 
 const dirs: string[] = [];
+const links: string[] = [];
 const started: Quine[] = [];
+
+/** Zustand des Fake-SCM-Plugins (test/fixtures/plugins/scm-fake); liegt in globalThis, weil der Plugin-Host es per Import lädt. */
+export interface FakeScmState {
+  calls: ({ method: string } & Record<string, unknown>)[];
+  prStates: Record<number, "open" | "merged" | "closed">;
+  nextNumber: number;
+  openError?: string;
+  getError?: string;
+  commentError?: string;
+}
+export const scmState = (): FakeScmState => (globalThis as unknown as { __fakeScm: FakeScmState }).__fakeScm;
+
+const here = dirname(fileURLToPath(import.meta.url));
+
+/** Plugin-Ordner für die Tests: das echte Storage-Plugin und das Fake-SCM-Plugin. */
+function pluginsDir(): string {
+  const dir = mkdtempSync(join(tmpdir(), "quine-server-plugins-"));
+  dirs.push(dir);
+  // Der Plugin-Host folgt keinen Verknüpfungen: das Storage-Plugin wird kopiert, nur seine Abhängigkeiten (node_modules) verknüpft.
+  const real = resolve(here, "..", "..", "..", "plugins", "storage-sqlite");
+  const copy = join(dir, "storage-sqlite");
+  for (const name of ["quine-plugin.json", "package.json", "dist", "drizzle"]) cpSync(join(real, name), join(copy, name), { recursive: true });
+  const link = join(copy, "node_modules");
+  symlinkSync(join(real, "node_modules"), link, "junction");
+  links.push(link);
+  cpSync(join(here, "fixtures", "plugins", "scm-fake"), join(dir, "scm-fake"), { recursive: true });
+  return dir;
+}
+
+/** Ergebnis eines build-Jobs, wie der Worker es meldet: der gepushte Branch. */
+export const pushResult = (taskId: string, extra: Record<string, unknown> = {}): { push: { branch: string; commit: string }; summary?: string } & Record<string, unknown> => ({
+  push: { branch: `quine/${taskId}`, commit: "a".repeat(40) },
+  ...extra,
+});
 
 afterEach(async () => {
   for (const q of started.splice(0)) await q.close();
+  for (const l of links.splice(0)) {
+    try {
+      unlinkSync(l);
+    } catch {
+      // schon weg
+    }
+  }
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 
@@ -37,6 +80,8 @@ export interface Reply<T = unknown> {
 export interface Harness {
   quine: Quine;
   dataDir: string;
+  /** Zustand des Fake-SCM-Plugins (Aufrufe, Zustände der Pull Requests, Fehler) */
+  scm: FakeScmState;
   /** Alle Ereignisse des Event-Bus seit dem Start */
   events: FactoryEvent[];
   /** Beliebiger Aufruf mit eigenen Headern. */
@@ -75,8 +120,9 @@ export interface SetupOptions {
 /** Startet den Server-Kern mit echtem Storage-Plugin (SQLite im Speicher) und baut daraus die HTTP-App. */
 export async function setup(options: SetupOptions = {}): Promise<Harness> {
   const dataDir = tempDir();
+  (globalThis as unknown as { __fakeScm?: FakeScmState }).__fakeScm = { calls: [], prStates: {}, nextNumber: 1 };
   const quine = await startQuine({
-    env: { QUINE_WORKER_TOKEN: TOKEN, ...options.env },
+    env: { QUINE_WORKER_TOKEN: TOKEN, QUINE_PLUGINS_DIR: pluginsDir(), ...options.env },
     config: { dataDir, dbPath: ":memory:", retryDelayMs: 0, ...options.config },
     logger: silentLogger,
     pluginLogger: () => silentLogger,
@@ -102,6 +148,7 @@ export async function setup(options: SetupOptions = {}): Promise<Harness> {
     request: (method, path, body, headers = {}) => request(method, path, body, headers),
     quine,
     dataDir,
+    scm: scmState(),
     events,
     // Ist ein UI-Token gesetzt, hängt `api` es an; `request` und `worker` schicken genau das, was man ihnen gibt.
     api: (method, path, body) =>
@@ -122,7 +169,7 @@ export async function setup(options: SetupOptions = {}): Promise<Harness> {
       const r = await h.api<Project>("POST", "/api/projects", {
         name: "Testprojekt",
         repoUrl: "https://example.test/repo.git",
-        scmPlugin: "@quine/plugin-scm-github",
+        scmPlugin: "@quine/plugin-scm-fake",
         ...over,
       });
       if (r.status !== 201) throw new Error(`Projekt anlegen: ${r.status} ${JSON.stringify(r.json)}`);

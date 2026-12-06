@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { Job, Run } from "@quine/plugin-sdk";
 import type { ClaimResult } from "../src/worker-service.js";
-import { TOKEN, ofType, setup, sleep, tempDir, transitions, type Harness, type SetupOptions } from "./helpers.js";
+import { TOKEN, ofType, pushResult, setup, sleep, tempDir, transitions, type Harness, type SetupOptions } from "./helpers.js";
 
 type ErrorReply = { error: { code: string; message: string; details?: unknown } };
 
@@ -182,7 +182,7 @@ describe("Neustart des Servers (neue Instanz auf derselben Datenbank)", () => {
     await first.queued(t.id);
     const claim = await first.claim({ kinds: ["build"] });
     const second = await restart();
-    expect((await second.worker(`/jobs/${claim?.job.id}/complete`, { lockToken: claim?.job.lockToken })).status).toBe(200);
+    expect((await second.worker(`/jobs/${claim?.job.id}/complete`, { lockToken: claim?.job.lockToken, result: pushResult(t.id) })).status).toBe(200);
     expect((await second.getTask(t.id)).status).toBe("in-review");
   });
 

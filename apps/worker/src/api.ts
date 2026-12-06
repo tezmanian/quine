@@ -17,6 +17,15 @@ export interface ClaimResult {
   receivedAt: number;
 }
 
+/** Ergebnis eines Jobs (`POST /worker/jobs/:id/complete`): bei plan der Plan, bei build der gepushte Branch. */
+export interface CompleteResult {
+  plan?: unknown;
+  summary?: string;
+  push?: { branch: string; commit: string };
+  /** geänderte Dateien (für den Text des Pull Requests) */
+  files?: string[];
+}
+
 /** Der Server hat mit einem Fehlerstatus geantwortet (`{ error: { code, message, details } }`). */
 export class HttpError extends Error {
   constructor(
@@ -90,7 +99,7 @@ export class ServerApi {
     return res.json as { lockedUntil?: string; cancel: boolean };
   }
 
-  async complete(jobId: string, lockToken: string, result?: { plan?: unknown; summary?: string }): Promise<void> {
+  async complete(jobId: string, lockToken: string, result?: CompleteResult): Promise<void> {
     await this.request("POST", `/worker/jobs/${encodeURIComponent(jobId)}/complete`, { lockToken, ...(result === undefined ? {} : { result }) });
   }
 

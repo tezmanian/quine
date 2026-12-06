@@ -9,3 +9,4 @@ export { Scheduler, JOB_KINDS, type JobKind } from "./scheduler.js";
 export type { UiMessage } from "./hub.js";
 export { taskView, taskViews, type TaskView, type BlockedBy } from "./views.js";
 export type { ClaimResult } from "./worker-service.js";
+export { PullRequests, ScmRegistry, latestPullRequest, pullRequestBody, type PullRequestRef, type RunWithPr } from "./pull-requests.js";

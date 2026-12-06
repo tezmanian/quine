@@ -1,15 +1,43 @@
 // Fake-Sandbox: hält fest, was der Worker anlegt, ausführt und entfernt. Der Test steuert sie über globalThis.__fakeSandbox.
+// Ist `repoUrl` ein lokaler Pfad (Test-Remote oder Prüf-Repo) und `workDir` gesetzt, legt sie wie das Docker-Plugin einen
+// echten Klon unter `<workDir>/<id>` an; `exec` läuft dann direkt in diesem Klon auf dem Host (statt im Container).
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+
+const git = (cwd, args) =>
+  execFileSync("git", args, {
+    cwd,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    env: { ...process.env, GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0" },
+  });
+
 export default function factory(ctx) {
   const state = (globalThis.__fakeSandbox ??= {});
   state.config = ctx.config;
   state.created ??= [];
   state.destroyed ??= [];
   state.execCalls ??= [];
+  state.clones ??= {};
   let counter = 0;
-  const defaultExec = (cmd) => {
+  const defaultExec = (cmd, id) => {
+    const dir = state.clones[id];
     if (cmd.includes("--version")) return { code: 0, stdout: `${state.claudeVersion ?? "2.1.330"} (Claude Code)\n`, stderr: "" };
-    if (cmd.includes("status")) return state.gitStatusFails ? { code: 128, stdout: "", stderr: "fatal: kein Repo" } : { code: 0, stdout: state.gitStatus ?? " M src/a.ts\u0000", stderr: "" };
-    if (cmd[0] === "cat") return state.planFile === undefined ? { code: 1, stdout: "", stderr: "cat: Datei nicht gefunden" } : { code: 0, stdout: state.planFile, stderr: "" };
+    if (cmd.includes("status") && state.gitStatusFails) return { code: 128, stdout: "", stderr: "fatal: kein Repo" };
+    if (cmd.includes("status") && (state.gitStatus !== undefined || dir === undefined)) return { code: 0, stdout: state.gitStatus ?? " M src/a.ts\u0000", stderr: "" };
+    if (cmd[0] === "cat") {
+      if (state.planFile !== undefined) return { code: 0, stdout: state.planFile, stderr: "" };
+      const path = dir === undefined ? undefined : cmd[1].replace(/^\/workspace/, dir);
+      return path !== undefined && existsSync(path) ? { code: 0, stdout: readFileSync(path, "utf8"), stderr: "" } : { code: 1, stdout: "", stderr: "cat: Datei nicht gefunden" };
+    }
+    if (cmd[0] === "git" && dir !== undefined) {
+      try {
+        return { code: 0, stdout: git(dir, cmd.slice(1)), stderr: "" };
+      } catch (error) {
+        return { code: typeof error.status === "number" ? error.status : 1, stdout: String(error.stdout ?? ""), stderr: String(error.stderr ?? error.message) };
+      }
+    }
     return { code: 0, stdout: "", stderr: "" };
   };
   return {
@@ -17,20 +45,37 @@ export default function factory(ctx) {
     create: async (input) => {
       if (state.createError) throw new Error(state.createError);
       const id = `fake-sbx-${++counter}-${Math.random().toString(36).slice(2, 8)}`;
+      let hostDir;
+      if (ctx.config.workDir && existsSync(input.repoUrl)) {
+        mkdirSync(ctx.config.workDir, { recursive: true });
+        hostDir = join(ctx.config.workDir, id);
+        // wie das Docker-Plugin: Klon, dann Branch (vorhanden: auschecken, sonst neu); Zeilenenden in Ruhe lassen
+        git(ctx.config.workDir, ["clone", "--quiet", "--config", "core.autocrlf=false", "--config", "core.eol=lf", input.repoUrl, hostDir]);
+        let exists = true;
+        try {
+          git(hostDir, ["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${input.branch}`]);
+        } catch {
+          exists = false;
+        }
+        git(hostDir, exists ? ["checkout", "--quiet", "-B", input.branch, `origin/${input.branch}`] : ["checkout", "--quiet", "-b", input.branch]);
+        state.clones[id] = hostDir;
+      }
       state.created.push({ id, input });
       return {
         id,
         path: "/workspace",
         branch: input.branch,
+        hostDir,
         exec: async (cmd, opts) => {
           state.execCalls.push({ id, cmd, opts });
-          return state.exec ? state.exec(cmd, id) : defaultExec(cmd);
+          return state.exec ? state.exec(cmd, id) : defaultExec(cmd, id);
         },
         spawn: () => {
           throw new Error("spawn wird vom Worker nicht benutzt");
         },
       };
     },
+    // Der Klon bleibt liegen (der Test prüft ihn danach); der Ordner des Tests wird am Ende gelöscht.
     destroy: async (id) => {
       if (state.destroyFails?.includes(id)) throw new Error(`destroy ${id} fehlgeschlagen`);
       state.destroyed.push(id);

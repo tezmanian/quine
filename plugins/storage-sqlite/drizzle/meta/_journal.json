@@ -15,6 +15,13 @@
       "when": 1796562882572,
       "tag": "0001_lock_token",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1796578145434,
+      "tag": "0002_wonderful_daimon_hellstrom",
+      "breakpoints": true
     }
   ]
 }

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Run, Task } from "@quine/plugin-sdk";
 import type { TaskView } from "../src/views.js";
 import type { ClaimResult } from "../src/worker-service.js";
-import { ofType, setup, sleep, transitions, type Harness } from "./helpers.js";
+import { ofType, pushResult, setup, sleep, transitions, type Harness } from "./helpers.js";
 
 const PLAN = { summary: "Plan" };
 
@@ -141,7 +141,7 @@ describe("Scheduler: dependsOn", () => {
     await finishPlan(h, await h.claim({ kinds: ["plan"] }));
     const build = await h.claim({ kinds: ["build"] });
     expect(build?.task.id).toBe(taskId);
-    await h.worker(`/jobs/${build?.job.id}/complete`, { lockToken: build?.job.lockToken });
+    await h.worker(`/jobs/${build?.job.id}/complete`, { lockToken: build?.job.lockToken, result: pushResult(taskId) });
     expect((await h.getTask(taskId)).status).toBe("in-review");
   }
   const merge = (h: Harness, id: string) => h.quine.uow.run((tx, out) => h.quine.workflow.apply(tx, id, "merged", out));
@@ -164,14 +164,14 @@ describe("Scheduler: dependsOn", () => {
     const buildA = await h.claim({ kinds: ["build"] });
     expect(buildA?.task.id).toBe(a.id);
     expect(await h.claim({ kinds: ["build"] })).toBeUndefined();
-    await h.worker(`/jobs/${buildA?.job.id}/complete`, { lockToken: buildA?.job.lockToken });
+    await h.worker(`/jobs/${buildA?.job.id}/complete`, { lockToken: buildA?.job.lockToken, result: pushResult(a.id) });
     expect(await h.claim({ kinds: ["build"] })).toBeUndefined(); // A ist in-review, nicht done
 
     await merge(h, a.id);
     const buildB = await h.claim({ kinds: ["build"] });
     expect(buildB?.task.id).toBe(b.id); // C wartet weiter auf B
     expect(await h.claim({ kinds: ["build"] })).toBeUndefined();
-    await h.worker(`/jobs/${buildB?.job.id}/complete`, { lockToken: buildB?.job.lockToken });
+    await h.worker(`/jobs/${buildB?.job.id}/complete`, { lockToken: buildB?.job.lockToken, result: pushResult(b.id) });
     await merge(h, b.id);
     expect((await h.claim({ kinds: ["build"] }))?.task.id).toBe(c.id);
   });
@@ -357,7 +357,7 @@ describe("Scheduler: Limit-Pause (usage.limitHit)", () => {
     expect(await h.claim()).toBeUndefined();
 
     // Und fertig.
-    const done = await h.worker(`/jobs/${resumed?.job.id}/complete`, { lockToken: resumed?.job.lockToken });
+    const done = await h.worker(`/jobs/${resumed?.job.id}/complete`, { lockToken: resumed?.job.lockToken, result: pushResult(t.id) });
     expect(done.status).toBe(200);
     expect((await h.getTask(t.id)).status).toBe("in-review");
   });
@@ -415,7 +415,7 @@ describe("Scheduler: Limit-Pause (usage.limitHit)", () => {
     expect((await h.getRun(runA?.run.id ?? "")).status).toBe("limit-paused");
     expect((await h.getTask(a.id)).status).toBe("queued");
 
-    await h.worker(`/jobs/${runB?.job.id}/complete`, { lockToken: runB?.job.lockToken });
+    await h.worker(`/jobs/${runB?.job.id}/complete`, { lockToken: runB?.job.lockToken, result: pushResult(b.id) });
     await sleep(150);
     const resumed = await h.claim({ kinds: ["build"] });
     expect(resumed?.run.id).toBe(runA?.run.id);

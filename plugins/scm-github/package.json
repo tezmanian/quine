@@ -1,0 +1,37 @@
+{
+  "name": "@quine/plugin-scm-github",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "quine-plugin.json",
+    "README.md",
+    "VERIFIED.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@octokit/rest": "^22.0.1",
+    "@quine/plugin-sdk": "workspace:*"
+  },
+  "devDependencies": {
+    "@quine/core": "workspace:*",
+    "@types/node": "^22.10.0",
+    "msw": "^3.0.9",
+    "typescript": "^5.6.0",
+    "vitest": "^2.1.8"
+  }
+}

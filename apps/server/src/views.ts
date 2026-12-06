@@ -1,4 +1,5 @@
 import type { Id, StorageProvider, Task, TaskStatus } from "@quine/plugin-sdk";
+import { latestPullRequest, type PullRequestRef, type RunWithPr } from "./pull-requests.js";
 
 /** Eine Abhängigkeit, die nicht mehr `done` werden kann, solange niemand eingreift. */
 export interface BlockedBy {
@@ -7,7 +8,7 @@ export interface BlockedBy {
 }
 
 /** Aufgabe, wie die API sie ausliefert: mit `blockedBy`. */
-export type TaskView = Task & { blockedBy: BlockedBy[] };
+export type TaskView = Task & { blockedBy: BlockedBy[]; /** Pull Request des jüngsten Laufs, der einen hat */ pullRequest?: PullRequestRef };
 
 const DEAD_ENDS: ReadonlySet<TaskStatus> = new Set(["cancelled", "failed"]);
 const SETTLED: ReadonlySet<TaskStatus> = new Set(["done", "cancelled"]);
@@ -33,7 +34,8 @@ export async function taskViews(storage: StorageProvider, tasks: Task[]): Promis
         if (status !== undefined && DEAD_ENDS.has(status)) blockedBy.push({ id, status });
       }
     }
-    views.push({ ...task, blockedBy });
+    const pullRequest = latestPullRequest((await storage.runs.list({ taskId: task.id })) as RunWithPr[]);
+    views.push({ ...task, blockedBy, ...(pullRequest ? { pullRequest } : {}) });
   }
   return views;
 }

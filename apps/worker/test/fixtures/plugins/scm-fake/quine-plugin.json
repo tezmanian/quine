@@ -1,0 +1,12 @@
+{
+  "name": "@quine/plugin-scm-fake",
+  "version": "0.0.1",
+  "extensionPoint": "scm",
+  "displayName": "Fake-SCM (nur für Tests)",
+  "permissions": { "network": ["example.test"] },
+  "configSchema": {
+    "type": "object",
+    "properties": { "defaultBase": { "type": "string", "minLength": 1, "default": "main" } },
+    "additionalProperties": false
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "name": "@quine/plugin-scm-other",
+  "version": "0.0.1",
+  "extensionPoint": "scm",
+  "displayName": "Anderes Fake-SCM (nur für Tests)",
+  "permissions": { "network": ["other.example.test"] }
+}

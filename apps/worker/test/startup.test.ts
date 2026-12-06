@@ -12,6 +12,7 @@ const baseEnv = (dir: string): Record<string, string> => ({
   QUINE_PLUGINS_DIR: fixtures,
   QUINE_AGENT_PLUGIN: "@quine/plugin-agent-fake",
   QUINE_SANDBOX_PLUGIN: "@quine/plugin-sandbox-fake",
+  QUINE_SCM_PLUGIN: "@quine/plugin-scm-fake",
 });
 const prep = (env: Record<string, string>) => prepareWorker({ env, logger: silentLogger, pluginLogger: () => silentLogger });
 

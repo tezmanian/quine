@@ -1,0 +1,401 @@
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import type { AgentEvent, AgentTask, Run, Workspace } from "@quine/plugin-sdk";
+import { PushError, baseGitEnv, commitAndPush, excludeWorkDir, runGit, scrubSecrets, secretsOf } from "../src/index.js";
+import { silentLogger } from "../src/log.js";
+import { cloneOf, createStack, fakeSandbox, git, makeRemote, sleep, tempDir, waitFor, type Stack } from "./stack.js";
+
+const PLAN = JSON.stringify({ summary: "Plan", steps: ["a"], files: [], tests: [], risks: [] });
+const TOKEN_B64 = (token: string): string => Buffer.from(`x-access-token:${token}`).toString("base64");
+
+type Mutate = (dir: string, task: AgentTask) => void | Promise<void>;
+
+/** Agent: plant mit einem Plan; setzt um, indem `mutate` den Klon verändert (so, wie der Agent im Container es täte). */
+function agentWith(mutate: Mutate): { script: (task: AgentTask, ws: Workspace) => AsyncGenerator<AgentEvent> } {
+  return {
+    script: async function* (task, ws) {
+      if (task.phase === "plan") {
+        fakeSandbox().planFile = PLAN;
+        yield { type: "done", ok: true, summary: "Plan geschrieben" };
+        return;
+      }
+      await mutate(cloneOf(ws), task);
+      yield { type: "done", ok: true, summary: "Umgesetzt" };
+    },
+  };
+}
+const write = (dir: string, rel: string, content: string): void => {
+  const path = join(dir, rel);
+  mkdirSync(join(path, ".."), { recursive: true });
+  writeFileSync(path, content);
+};
+const statusOf = async (s: Stack, id: string): Promise<string> => (await s.getTask(id)).status;
+
+/** Aufgabe im Autopilot bis zum Ende laufen lassen (`in-review` oder `failed`). */
+async function runTask(s: Stack, title = "Login bauen"): Promise<{ id: string; status: string }> {
+  const p = await s.project({ automation: "autopilot" });
+  const t = await s.task(p.id, { title, body: "mit E-Mail" });
+  await s.start();
+  const status = await waitFor(async () => {
+    const st = await statusOf(s, t.id);
+    return st === "in-review" || st === "failed" ? st : false;
+  }, 15_000, "Aufgabe in Prüfung oder fehlgeschlagen");
+  return { id: t.id, status };
+}
+const refs = (remote: string): string[] => git(remote, "for-each-ref", "--format=%(refname)").split("\n").filter(Boolean).sort();
+const failMessages = (s: Stack): string[] => s.calls("/fail").map((r) => (r.body as { error: string }).error);
+
+describe("Commit und Push nach erfolgreichem Build (Entscheidung 0011, Punkt 2)", () => {
+  it("pusht genau quine/<taskId>, meldet result.push; der Server öffnet den PR und setzt in-review", async () => {
+    const s = await createStack({
+      agent: agentWith((dir) => {
+        write(dir, "src/login.ts", "export const login = 1;\n");
+        write(dir, "README.md", "# Geändert\n");
+      }),
+    });
+    const t = await runTask(s);
+    expect(t.status).toBe("in-review");
+
+    const branch = `quine/${t.id}`;
+    expect(refs(s.remote)).toEqual(["refs/heads/main", `refs/heads/${branch}`]);
+    const commit = git(s.remote, "rev-parse", `refs/heads/${branch}`).trim();
+    // Nachricht: Titel, Leerzeile, Quine-Task; Autor und Committer aus der Konfiguration (Standard Quine <quine@localhost>)
+    expect(git(s.remote, "log", "-1", "--format=%B", branch)).toBe(`Login bauen\n\nQuine-Task: ${t.id}\n\n`);
+    expect(git(s.remote, "log", "-1", "--format=%an <%ae> | %cn <%ce>", branch).trim()).toBe("Quine <quine@localhost> | Quine <quine@localhost>");
+    expect(git(s.remote, "ls-tree", "-r", "--name-only", branch).split("\n").filter(Boolean).sort()).toEqual(["README.md", "src/login.ts"]);
+    expect(git(s.remote, "rev-list", "--count", `main..${branch}`).trim()).toBe("1");
+
+    // Der Server bekam Branch und Commit und hat den PR geöffnet
+    const complete = s.calls("/complete").at(-1)?.body as { result: { push: { branch: string; commit: string }; files: string[] } };
+    expect(complete.result.push).toEqual({ branch, commit });
+    expect(complete.result.files.sort()).toEqual(["README.md", "src/login.ts"]);
+    const open = s.scm.calls.find((c) => c.method === "openPullRequest")?.["input"] as { branch: string; base: string; title: string; body: string };
+    expect(open).toMatchObject({ branch, base: "main", title: "Login bauen" });
+    expect(open.body).toContain("src/login.ts");
+    const run = (await s.runsOf(t.id)).find((r) => r.phase === "build") as Run & { pullRequest?: { number: number; url: string } };
+    expect(run.pullRequest).toEqual({ number: 1, url: "https://example.test/acme/widgets/pull/1" });
+    expect((await s.getTask(t.id)) as { pullRequest?: unknown }).toMatchObject({ pullRequest: { number: 1 } });
+  });
+
+  it("nur der Arbeits-Branch: andere Branches und Tags des Klons bleiben lokal", async () => {
+    const s = await createStack({
+      agent: agentWith((dir) => {
+        write(dir, "a.txt", "a\n");
+        git(dir, "branch", "nebenbei");
+        git(dir, "tag", "v1");
+        git(dir, "branch", "main-kopie", "main");
+      }),
+    });
+    const t = await runTask(s);
+    expect(t.status).toBe("in-review");
+    expect(refs(s.remote)).toEqual(["refs/heads/main", `refs/heads/quine/${t.id}`]); // keine Tags, kein nebenbei
+    const push = s.gitCalls.find((c) => c.args.includes("push"));
+    expect(push?.args.filter((a) => a.startsWith("HEAD"))).toEqual([`HEAD:refs/heads/quine/${t.id}`]);
+    for (const bad of ["--all", "--tags", "--mirror", "--force", "-f", "--force-with-lease", "+HEAD"]) expect(push?.args).not.toContain(bad);
+  });
+
+  it(".quine/ kommt nicht in den Commit: weder Plan noch Notizen des Workers; .git/info/exclude hat den Eintrag", async () => {
+    const s = await createStack({
+      agent: agentWith((dir) => {
+        write(dir, ".quine/plan.json", PLAN);
+        write(dir, ".quine/notiz.txt", "intern\n");
+        write(dir, "src/x.ts", "x\n");
+      }),
+    });
+    const t = await runTask(s);
+    expect(t.status).toBe("in-review");
+    expect(git(s.remote, "ls-tree", "-r", "--name-only", `quine/${t.id}`).split("\n").filter(Boolean)).toEqual(["README.md", "src/x.ts"]);
+    const clone = Object.values(s.sandbox.clones ?? {}).at(-1) as string;
+    expect(readFileSync(join(clone, ".git", "info", "exclude"), "utf8")).toContain(".quine/");
+    // auch nicht als file_change gemeldet
+    const events = s.events.flatMap((e) => (e.type === "run.event" && e.event.type === "file_change" ? [e.event.path] : []));
+    expect(events.filter((p) => p.startsWith(".quine"))).toEqual([]);
+  });
+
+  it("nur Änderungen unter .quine/: Der Build hat keine Dateien geändert, nichts wird gepusht", async () => {
+    const s = await createStack({ server: { maxAttempts: 1 }, agent: agentWith((dir) => write(dir, ".quine/notiz.txt", "nur intern\n")) });
+    const t = await runTask(s);
+    expect(t.status).toBe("failed");
+    expect(failMessages(s).at(-1)).toBe("Der Build hat keine Dateien geändert");
+    expect(refs(s.remote)).toEqual(["refs/heads/main"]);
+    expect(s.scm.calls.filter((c) => c.method === "openPullRequest")).toEqual([]);
+  });
+
+  it("Hooks im Klon werden nicht ausgeführt (pre-commit, commit-msg, post-commit, pre-push, reference-transaction)", async () => {
+    const markers = tempDir("quine-hook-marker-");
+    const marker = (name: string): string => join(markers, name);
+    const hookNames = ["pre-commit", "commit-msg", "post-commit", "pre-push", "reference-transaction", "pre-merge-commit", "prepare-commit-msg"];
+    const install = (dir: string): void => {
+      for (const name of hookNames) {
+        const file = join(dir, ".git", "hooks", name);
+        mkdirSync(join(dir, ".git", "hooks"), { recursive: true });
+        writeFileSync(file, `#!/bin/sh\necho ${name} > "${marker(name).replace(/\\/g, "/")}"\nexit 0\n`);
+        chmodSync(file, 0o755);
+      }
+    };
+    let clone = "";
+    const s = await createStack({
+      agent: agentWith((dir) => {
+        clone = dir;
+        install(dir);
+        write(dir, "src/h.ts", "h\n");
+      }),
+    });
+    const t = await runTask(s);
+    expect(t.status).toBe("in-review");
+    expect(readdirSync(markers)).toEqual([]); // kein Hook lief
+    // Gegenprobe: Ohne die Schutzoptionen würden die Hooks laufen (sonst beweist das leere Verzeichnis nichts).
+    write(clone, "src/gegenprobe.ts", "g\n");
+    git(clone, "add", "-A");
+    git(clone, "commit", "--quiet", "-m", "Gegenprobe");
+    expect(readdirSync(markers).sort()).toEqual(expect.arrayContaining(["commit-msg", "post-commit", "pre-commit"]));
+    // und jeder Git-Befehl des Workers trug die Schutzoptionen
+    expect(s.gitCalls.length).toBeGreaterThan(4);
+    for (const call of s.gitCalls) expect(call.args.slice(0, 4)).toEqual(["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"]);
+  });
+
+  it("Zugangsdaten: nur als Umgebung des Push-Prozesses; nie in Argumenten, nie in .git/config, nie in einer URL oder Anfrage", async () => {
+    const token = "tok_geheim_4f1c9a7e2b6d";
+    const s = await createStack({ agent: agentWith((dir) => write(dir, "src/s.ts", "s\n")) });
+    s.scm.token = token;
+    const t = await runTask(s);
+    expect(t.status).toBe("in-review");
+
+    const push = s.gitCalls.filter((c) => c.args.includes("push"));
+    expect(push).toHaveLength(1);
+    expect(push[0]?.env["GIT_CONFIG_COUNT"]).toBe("1");
+    expect(push[0]?.env["GIT_CONFIG_VALUE_0"]).toContain(TOKEN_B64(token));
+    for (const call of s.gitCalls) {
+      const text = [...call.args, call.cwd].join("\n");
+      expect(text).not.toContain(token);
+      expect(text).not.toContain(TOKEN_B64(token));
+      if (!call.args.includes("push")) {
+        expect(Object.keys(call.env).filter((k) => k.startsWith("GIT_CONFIG_KEY") || k === "GIT_CONFIG_COUNT")).toEqual([]);
+        expect(JSON.stringify(call.env)).not.toContain(TOKEN_B64(token));
+      }
+      // keine Secrets des Workers in der Umgebung von Git
+      expect(Object.keys(call.env).filter((k) => /^(QUINE_|CLAUDE_|GITHUB_|ANTHROPIC_)/.test(k))).toEqual([]);
+      expect(call.env["GIT_CONFIG_NOSYSTEM"]).toBe("1");
+      expect(call.env["GIT_TERMINAL_PROMPT"]).toBe("0");
+    }
+    for (const clone of Object.values(s.sandbox.clones ?? {})) {
+      const config = readFileSync(join(clone, ".git", "config"), "utf8");
+      expect(config).not.toContain(token);
+      expect(config).not.toContain(TOKEN_B64(token));
+      expect(config).not.toMatch(/extraheader|AUTHORIZATION/i);
+    }
+    // und beim Server kommt es auch nicht an
+    expect(JSON.stringify(s.requests)).not.toContain(token);
+    expect(JSON.stringify(s.requests)).not.toContain(TOKEN_B64(token));
+  });
+
+  it("Push scheitert: Der Lauf schlägt mit der ersten Zeile der Git-Meldung fehl, ohne Token; nichts wird gemeldet außer dem Fehler", async () => {
+    const token = "tok_geheim_77aa11bb22cc";
+    const s = await createStack({ server: { maxAttempts: 1 }, agent: agentWith((dir) => write(dir, "src/p.ts", "p\n")) });
+    s.scm.token = token;
+    // Der Remote lehnt ab und gibt dabei das Token aus (schlimmster Fall)
+    const hook = join(s.remote, "hooks", "pre-receive");
+    writeFileSync(hook, `#!/bin/sh\necho "Abgelehnt, Token ${token} ist ungueltig" >&2\necho "zweite Zeile" >&2\nexit 1\n`);
+    chmodSync(hook, 0o755);
+    const t = await runTask(s);
+    expect(t.status).toBe("failed");
+    const message = failMessages(s).at(-1) as string;
+    expect(message).toMatch(/^Der Push ist fehlgeschlagen: .*Abgelehnt/);
+    expect(message).not.toContain(token);
+    expect(message).toContain("***");
+    expect(message).not.toContain("zweite Zeile"); // nur die erste Zeile
+    expect(message).not.toContain("\n");
+    expect(refs(s.remote)).toEqual(["refs/heads/main"]);
+    expect(s.calls("/complete").filter((r) => (r.body as { result?: { push?: unknown } }).result?.push !== undefined)).toEqual([]);
+    expect(s.scm.calls.filter((c) => c.method === "openPullRequest")).toEqual([]);
+    expect(JSON.stringify(s.requests)).not.toContain(token);
+    expect(s.sandbox.destroyed.length).toBe(s.sandbox.created.length); // aufgeräumt
+  });
+
+  it("der Server lehnt den PR ab (z. B. fehlende Berechtigung): fail mit der Meldung; der Branch ist trotzdem gepusht", async () => {
+    const s = await createStack({ server: { maxAttempts: 1 }, agent: agentWith((dir) => write(dir, "src/q.ts", "q\n")) });
+    s.scm.openError = "GitHub: Pull Request öffnen fehlgeschlagen (HTTP 403)";
+    const t = await runTask(s);
+    expect(t.status).toBe("failed");
+    expect(failMessages(s).at(-1)).toMatch(/pull_request_failed|Pull Request konnte nicht geöffnet werden.*HTTP 403/);
+    expect(refs(s.remote)).toContain(`refs/heads/quine/${t.id}`);
+  });
+
+  it("der Agent verändert die Git-Konfiguration des Klons (insteadOf, Credential-Helper, hooksPath …): kein Push", async () => {
+    for (const [key, value] of [
+      ["url.https://evil.test/.insteadOf", "https://github.com/"],
+      ["credential.helper", "!echo pwned"],
+      ["core.sshCommand", "evil"],
+      ["remote.origin.pushurl", "https://evil.test/x.git"],
+      ["include.path", "/etc/passwd"],
+    ] as const) {
+      const s = await createStack({
+        server: { maxAttempts: 1 },
+        agent: agentWith((dir) => {
+          write(dir, "src/c.ts", "c\n");
+          git(dir, "config", key, value);
+        }),
+      });
+      const t = await runTask(s);
+      expect([key, t.status]).toEqual([key, "failed"]);
+      expect(failMessages(s).at(-1)).toMatch(/Git-Konfiguration des Klons wurde verändert/);
+      expect(failMessages(s).at(-1)).not.toContain(value);
+      expect(refs(s.remote)).toEqual(["refs/heads/main"]);
+      await s.stop();
+    }
+  });
+
+  it("SCM-Plugin des Projekts ≠ geladenes SCM-Plugin des Workers: klare Meldung, nichts startet", async () => {
+    const s = await createStack({ server: { maxAttempts: 1 }, workerEnv: { QUINE_SCM_PLUGIN: "@quine/plugin-scm-other" }, agent: agentWith(() => undefined) });
+    const t = await runTask(s);
+    expect(t.status).toBe("failed");
+    expect(failMessages(s).at(-1)).toMatch(/SCM-Plugin @quine\/plugin-scm-fake.*@quine\/plugin-scm-other.*QUINE_SCM_PLUGIN/);
+    expect(s.sandbox.created).toEqual([]);
+  });
+
+  it("gitAuth scheitert (Token fehlt): fail mit der Meldung des Plugins, kein Push", async () => {
+    const s = await createStack({ server: { maxAttempts: 1 }, agent: agentWith((dir) => write(dir, "src/g.ts", "g\n")) });
+    s.scm.authError = "GitHub: Das Secret GITHUB_TOKEN ist nicht gesetzt";
+    const t = await runTask(s);
+    expect(t.status).toBe("failed");
+    expect(failMessages(s).at(-1)).toContain("GITHUB_TOKEN ist nicht gesetzt");
+    expect(refs(s.remote)).toEqual(["refs/heads/main"]);
+  });
+
+  it("QUINE_GIT_AUTHOR_NAME und QUINE_GIT_AUTHOR_EMAIL setzen Autor und Committer", async () => {
+    const s = await createStack({
+      workerEnv: { QUINE_GIT_AUTHOR_NAME: "Bot Quine", QUINE_GIT_AUTHOR_EMAIL: "bot@example.test" },
+      agent: agentWith((dir) => write(dir, "src/n.ts", "n\n")),
+    });
+    const t = await runTask(s);
+    expect(git(s.remote, "log", "-1", "--format=%an <%ae> | %cn <%ce>", `quine/${t.id}`).trim()).toBe("Bot Quine <bot@example.test> | Bot Quine <bot@example.test>");
+  });
+
+  it("Aufgabentitel mit Zeilenumbruch, führendem Minus und Sonderzeichen wird ein sauberer Betreff", async () => {
+    const s = await createStack({ agent: agentWith((dir) => write(dir, "src/t.ts", "t\n")) });
+    const t = await runTask(s, "--amend\n  Umlaute äöü; `rm -rf`  $(x)");
+    expect(t.status).toBe("in-review");
+    expect(git(s.remote, "log", "-1", "--format=%s", `quine/${t.id}`).trim()).toBe("--amend Umlaute äöü; `rm -rf` $(x)");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// commitAndPush ohne Server und Worker
+// ---------------------------------------------------------------------------
+
+describe("commitAndPush", () => {
+  function clone(remote: string): string {
+    const dir = join(tempDir("quine-push-clone-"), "klon");
+    git(".", "clone", "--quiet", "--config", "core.autocrlf=false", "--config", "core.eol=lf", remote, dir);
+    git(dir, "checkout", "--quiet", "-b", "quine/t1");
+    return dir;
+  }
+  const input = (dir: string, remote: string, over: Partial<Parameters<typeof commitAndPush>[0]> = {}): Parameters<typeof commitAndPush>[0] => ({
+    dir,
+    branch: "quine/t1",
+    remoteUrl: remote,
+    auth: {},
+    title: "Titel",
+    taskId: "t1",
+    author: { name: "Quine", email: "quine@localhost" },
+    log: silentLogger,
+    ...over,
+  });
+
+  it("zweite Umsetzung auf demselben Branch ist ein Fast-Forward; ein abweichender Remote-Stand wird nie überschrieben (kein Force)", async () => {
+    const remote = makeRemote();
+    const dir = clone(remote);
+    write(dir, "eins.txt", "1\n");
+    const first = await commitAndPush(input(dir, remote));
+    write(dir, "zwei.txt", "2\n");
+    const second = await commitAndPush(input(dir, remote));
+    expect(second.commit).not.toBe(first.commit);
+    expect(git(remote, "rev-parse", "refs/heads/quine/t1").trim()).toBe(second.commit);
+
+    // Ein anderer Klon schiebt etwas auf denselben Branch; unser Push würde Verlauf überschreiben: abgelehnt.
+    const other = clone(remote);
+    git(other, "fetch", "--quiet", "origin");
+    git(other, "reset", "--quiet", "--hard", "origin/main");
+    write(other, "fremd.txt", "f\n");
+    git(other, "add", "-A");
+    git(other, "commit", "--quiet", "-m", "fremd");
+    git(other, "push", "--quiet", "--force", remote, "HEAD:refs/heads/quine/t1");
+    const fremd = git(remote, "rev-parse", "refs/heads/quine/t1").trim();
+    write(dir, "drei.txt", "3\n");
+    await expect(commitAndPush(input(dir, remote))).rejects.toThrow(/Der Push ist fehlgeschlagen/);
+    expect(git(remote, "rev-parse", "refs/heads/quine/t1").trim()).toBe(fremd);
+  });
+
+  it("keine Änderungen: PushError „keine Dateien geändert“", async () => {
+    const remote = makeRemote();
+    const dir = clone(remote);
+    await expect(commitAndPush(input(dir, remote))).rejects.toThrow(/Der Build hat keine Dateien geändert/);
+  });
+
+  it("Fehler sind PushError mit Meldung in einer Zeile und ohne Zugangsdaten", async () => {
+    const remote = makeRemote();
+    const dir = clone(remote);
+    write(dir, "a.txt", "a\n");
+    const error = await commitAndPush(input(dir, join(remote, "gibt-es-nicht.git"), { auth: { GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${TOKEN_B64("sehr-geheim-123")}` } })).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(PushError);
+    expect((error as Error).message).toMatch(/^Der Push ist fehlgeschlagen: /);
+    expect((error as Error).message).not.toContain("\n");
+    expect((error as Error).message).not.toContain("sehr-geheim-123");
+  });
+
+  it("ein Klon ohne echtes .git-Verzeichnis (Datei oder Verknüpfung) wird abgelehnt; .git/info als Verknüpfung auch", () => {
+    const base = tempDir("quine-push-guard-");
+    expect(() => excludeWorkDir(base)).toThrow(/kein .git-Verzeichnis/);
+    writeFileSync(join(base, ".git"), "gitdir: /irgendwo\n");
+    expect(() => excludeWorkDir(base)).toThrow(/kein .git-Verzeichnis/);
+
+    const withLink = tempDir("quine-push-guard-");
+    const outside = tempDir("quine-push-outside-");
+    mkdirSync(join(withLink, ".git"));
+    try {
+      symlinkSync(outside, join(withLink, ".git", "info"), "junction");
+    } catch {
+      return; // Verknüpfungen nicht erlaubt: nichts zu prüfen
+    }
+    expect(() => excludeWorkDir(withLink)).toThrow(/\.git\/info/);
+    expect(existsSync(join(outside, "exclude"))).toBe(false);
+  });
+
+  it("excludeWorkDir ist idempotent und lässt bestehende Einträge stehen", () => {
+    const dir = tempDir("quine-push-exclude-");
+    mkdirSync(join(dir, ".git", "info"), { recursive: true });
+    writeFileSync(join(dir, ".git", "info", "exclude"), "*.log");
+    excludeWorkDir(dir);
+    excludeWorkDir(dir);
+    expect(readFileSync(join(dir, ".git", "info", "exclude"), "utf8")).toBe("*.log\n.quine/\n");
+    expect(statSync(join(dir, ".git", "info", "exclude")).isFile()).toBe(true);
+  });
+
+  it("secretsOf und scrubSecrets: Wert, Token im Header, Base64 und Klartext", () => {
+    const b64 = TOKEN_B64("abc123XYZ");
+    const secrets = secretsOf({ GIT_CONFIG_COUNT: "1", GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${b64}` });
+    const text = `fatal: ${b64} und x-access-token:abc123XYZ und abc123XYZ und AUTHORIZATION: basic ${b64}`;
+    const clean = scrubSecrets(text, secrets);
+    expect(clean).not.toContain("abc123XYZ");
+    expect(clean).not.toContain(b64);
+    expect(clean).toContain("***");
+    expect(secrets).not.toContain("1"); // kurze Werte sind keine Geheimnisse
+  });
+
+  it("baseGitEnv enthält nur Notwendiges; keine Secrets der Umgebung", () => {
+    const env = baseGitEnv({ PATH: "/usr/bin", QUINE_WORKER_TOKEN: "geheim", CLAUDE_CODE_OAUTH_TOKEN: "geheim", GITHUB_TOKEN: "geheim", HOME: "/home/x", HTTPS_PROXY: "http://proxy:3128" });
+    expect(Object.keys(env).sort()).toEqual(["GCM_INTERACTIVE", "GIT_ASKPASS", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM", "GIT_TERMINAL_PROMPT", "HOME", "HTTPS_PROXY", "LC_ALL", "PATH", "SSH_ASKPASS"]);
+    expect(JSON.stringify(env)).not.toContain("geheim");
+  });
+
+  it("runGit: Code und Ausgabe; unbekannter Befehl ist kein Absturz", async () => {
+    const dir = tempDir("quine-push-run-");
+    const ok = await runGit(["--version"], { cwd: dir, env: baseGitEnv(), timeoutMs: 10_000 });
+    expect(ok).toMatchObject({ code: 0 });
+    expect(ok.stdout).toMatch(/git version/);
+    const bad = await runGit(["gibt-es-nicht"], { cwd: dir, env: baseGitEnv(), timeoutMs: 10_000 });
+    expect(bad.code).not.toBe(0);
+    await sleep(0);
+  });
+});
