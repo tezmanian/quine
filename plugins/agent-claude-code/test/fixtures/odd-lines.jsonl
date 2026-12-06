@@ -1,0 +1,10 @@
+Warnung: nicht im JSON-Format auf stdout
+
+{"type":"system","subtype":"init","cwd":"/workspace","session_id":"0197a8a0-1111-7222-8333-444455556666","tools":[],"mcp_servers":[],"model":"claude-opus-5-5","apiKeySource":"none","claude_code_version":"2.1.330"}
+{"type":"zukunft","irgendwas":true}
+[1,2,3]
+"nur ein Text"
+{"type":"stream_event","event":{"type":"content_block_delta"}}
+{"type":"assistant","message":{"id":"msg_01","model":"claude-opus-5-5","role":"assistant","content":[{"type":"text","text":"   "},{"type":"text","text":"Hallo"},{"type":"unbekannter_block","x":1}]}}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_unbekannt","content":"x","is_error":false}]}}
+{"type":"result","subtype":"success","is_error":false,"result":"","usage":{},"permission_denials":"kein-array"}

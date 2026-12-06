@@ -1,0 +1,24 @@
+{
+  "name": "@quine/plugin-agent-claude-code",
+  "version": "0.1.0",
+  "extensionPoint": "agent",
+  "displayName": "Claude Code",
+  "description": "Startet die offizielle Claude-Code-CLI (claude -p, stream-json) in der Sandbox und übersetzt ihren Stream in AgentEvents",
+  "permissions": {
+    "network": ["api.anthropic.com"],
+    "spawn": ["claude"],
+    "secrets": ["CLAUDE_CODE_OAUTH_TOKEN"]
+  },
+  "configSchema": {
+    "type": "object",
+    "properties": {
+      "timeoutMs": {
+        "type": "integer",
+        "minimum": 60000,
+        "default": 3600000,
+        "description": "Höchstdauer eines Laufs; danach wird claude beendet (Ereignis done mit ok=false)"
+      }
+    },
+    "additionalProperties": false
+  }
+}

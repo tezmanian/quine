@@ -1,0 +1,182 @@
+import { execFile } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { promisify } from "node:util";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import type { AgentEvent, AgentTask, SpawnedProcess, Workspace } from "@quine/plugin-sdk";
+import { StreamTranslator, type FinishInfo } from "../src/translate.js";
+
+const here = dirname(fileURLToPath(import.meta.url));
+export const fixturePath = (name: string): string => join(here, "fixtures", `${name}.jsonl`);
+
+export function fixtureLines(name: string): string[] {
+  return readFileSync(fixturePath(name), "utf8").replace(/\r\n/g, "\n").split("\n").filter((l, i, all) => !(l === "" && i === all.length - 1));
+}
+
+/** Git für Test-Repos, unabhängig von der Git-Konfiguration des Rechners. */
+export async function git(cwd: string, ...args: string[]): Promise<string> {
+  const env = {
+    ...process.env,
+    GIT_AUTHOR_NAME: "Test",
+    GIT_AUTHOR_EMAIL: "test@example.test",
+    GIT_COMMITTER_NAME: "Test",
+    GIT_COMMITTER_EMAIL: "test@example.test",
+    GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : "/dev/null",
+    GIT_CONFIG_NOSYSTEM: "1",
+  };
+  const { stdout } = await promisify(execFile)("git", args, { cwd, env, encoding: "utf8" });
+  return stdout;
+}
+
+export const RUN_ID = "0197a8a0-1111-7222-8333-444455556666";
+export const WORKSPACE = "/workspace";
+
+/** Übersetzt einen Fixture-Stream; `finish` wird nur angehängt, wenn der Stream kein `done` geliefert hat. */
+export function translate(name: string, finish: FinishInfo = { exitCode: 0, stderr: "", cancelled: false }): { events: AgentEvent[]; translator: StreamTranslator } {
+  const translator = new StreamTranslator({ workspace: WORKSPACE, redact: (t) => t });
+  const events: AgentEvent[] = [];
+  for (const line of fixtureLines(name)) events.push(...translator.feed(line));
+  events.push(...translator.finish(finish));
+  return { events, translator };
+}
+
+export const task = (over: Partial<AgentTask> = {}): AgentTask => ({
+  runId: RUN_ID,
+  phase: "build",
+  prompt: "Lege README-test.md mit einem Satz an.",
+  mcpServers: {},
+  ...over,
+});
+
+// ---------------------------------------------------------------------------
+// Gefälschter Prozess und gefälschte Sandbox
+// ---------------------------------------------------------------------------
+
+/** Ein Prozess, dessen Ausgabe der Test Zeile für Zeile steuert. */
+export class FakeProcess implements SpawnedProcess {
+  private queue: string[] = [];
+  private waiter: (() => void) | undefined;
+  private ended = false;
+  private errText = "";
+  private resolveWait!: (r: { code: number }) => void;
+  private readonly waiting = new Promise<{ code: number }>((resolve) => (this.resolveWait = resolve));
+  killed = 0;
+  /** Was die Sandbox bei kill() tut; Standard: Prozess endet mit 143 */
+  onKill: () => void = () => this.end(143);
+
+  readonly lines: AsyncIterable<string> = {
+    [Symbol.asyncIterator]: () => ({
+      next: async (): Promise<IteratorResult<string>> => {
+        for (;;) {
+          const line = this.queue.shift();
+          if (line !== undefined) return { value: line, done: false };
+          if (this.ended) return { value: undefined, done: true };
+          await new Promise<void>((resolve) => (this.waiter = resolve));
+        }
+      },
+    }),
+  };
+
+  constructor(
+    readonly cmd: string[],
+    readonly opts: { env?: Record<string, string>; stdin?: string; timeoutMs?: number },
+  ) {}
+
+  push(...lines: string[]): this {
+    this.queue.push(...lines);
+    this.wake();
+    return this;
+  }
+  stderrAdd(text: string): this {
+    this.errText += text;
+    return this;
+  }
+  end(code: number): this {
+    if (this.ended) return this;
+    this.ended = true;
+    this.resolveWait({ code });
+    this.wake();
+    return this;
+  }
+  private wake(): void {
+    const w = this.waiter;
+    this.waiter = undefined;
+    w?.();
+  }
+
+  stderr(): string {
+    return this.errText;
+  }
+  wait(): Promise<{ code: number }> {
+    return this.waiting;
+  }
+  /** Wie das echte `kill()`: nach dem Ende des Prozesses wirkungslos, sonst genau ein Signal. */
+  async kill(): Promise<void> {
+    if (this.ended || this.killRequested) return;
+    this.killRequested = true;
+    this.killed += 1;
+    this.onKill();
+  }
+  private killRequested = false;
+}
+
+export interface ExecCall {
+  cmd: string[];
+  opts?: { timeoutMs?: number } | undefined;
+}
+
+export type ExecResult = { code: number; stdout: string; stderr: string };
+
+/** Sandbox, die jeden Aufruf aufzeichnet und deren Antworten der Test bestimmt. */
+export class FakeWorkspace implements Workspace {
+  path = WORKSPACE;
+  branch = "quine/test";
+  execCalls: ExecCall[] = [];
+  spawns: FakeProcess[] = [];
+  /** Antwort auf exec; Standard: `mktemp` liefert ein Verzeichnis, alles andere gelingt */
+  execHandler: (cmd: string[]) => ExecResult | Promise<ExecResult> = (cmd) =>
+    cmd[0] === "mktemp" ? { code: 0, stdout: "/tmp/quine-claude-aB3dEf\n", stderr: "" } : { code: 0, stdout: "", stderr: "" };
+  /** Bestimmt, was ein gestarteter Prozess tut; Standard: nichts (der Test steuert ihn über `spawns`) */
+  spawnHandler: (proc: FakeProcess) => void = () => undefined;
+  spawnError: Error | undefined;
+
+  async exec(cmd: string[], opts?: { timeoutMs?: number }): Promise<ExecResult> {
+    this.execCalls.push({ cmd: [...cmd], opts });
+    return this.execHandler(cmd);
+  }
+
+  spawn(cmd: string[], opts: { env?: Record<string, string>; stdin?: string; timeoutMs?: number } = {}): SpawnedProcess {
+    if (this.spawnError) throw this.spawnError;
+    const proc = new FakeProcess([...cmd], { ...opts });
+    this.spawns.push(proc);
+    // Hilfsprozesse (z. B. cat > mcp.json) enden von selbst
+    if (cmd[0] === "sh") queueMicrotask(() => proc.end(0));
+    else this.spawnHandler(proc);
+    return proc;
+  }
+
+  /** Der claude-Prozess (nicht die Hilfsprozesse) */
+  get claude(): FakeProcess | undefined {
+    return this.spawns.find((p) => p.cmd[0] === "claude");
+  }
+}
+
+/** Sammelt alle Ereignisse eines Laufs. */
+export async function collect(run: AsyncIterable<AgentEvent>): Promise<AgentEvent[]> {
+  const events: AgentEvent[] = [];
+  for await (const e of run) events.push(e);
+  return events;
+}
+
+export const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+/** Wartet, bis `fn` einen Wert liefert (statt fester Wartezeiten). */
+export async function until<T>(fn: () => T | undefined, ms = 2000): Promise<T> {
+  const start = Date.now();
+  for (;;) {
+    const v = fn();
+    if (v !== undefined) return v;
+    if (Date.now() - start > ms) throw new Error("until: Zeit abgelaufen");
+    await sleep(5);
+  }
+}

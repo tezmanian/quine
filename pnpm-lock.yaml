@@ -74,6 +74,28 @@ importers:
         specifier: ^5.6.0
         version: 5.9.3
 
+  plugins/agent-claude-code:
+    dependencies:
+      '@quine/plugin-sdk':
+        specifier: workspace:*
+        version: link:../../packages/plugin-sdk
+    devDependencies:
+      '@quine/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@quine/plugin-sandbox-docker':
+        specifier: workspace:*
+        version: link:../sandbox-docker
+      '@types/node':
+        specifier: ^22.10.0
+        version: 22.20.7
+      typescript:
+        specifier: ^5.6.0
+        version: 5.9.3
+      vitest:
+        specifier: ^2.1.8
+        version: 2.1.9(@types/node@22.20.7)
+
   plugins/sandbox-docker:
     dependencies:
       '@quine/plugin-sdk':
