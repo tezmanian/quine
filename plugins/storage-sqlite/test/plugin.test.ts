@@ -2,13 +2,13 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import type { Logger, StorageProvider } from "@factory/plugin-sdk";
-import { ConfigError, ConfigValidator, PluginHost, parseManifest } from "@factory/core";
+import type { Logger, StorageProvider } from "@quine/plugin-sdk";
+import { ConfigError, ConfigValidator, PluginHost, parseManifest } from "@quine/core";
 import { DEFAULT_PATH, type SqliteStorage } from "../src/index.js";
 import { project, tempDir } from "./helpers.js";
 
 const pluginDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const manifest = parseManifest(JSON.parse(readFileSync(join(pluginDir, "factory-plugin.json"), "utf8")));
+const manifest = parseManifest(JSON.parse(readFileSync(join(pluginDir, "quine-plugin.json"), "utf8")));
 
 const quiet: Logger = { debug() {}, info() {}, warn() {}, error() {} };
 
@@ -19,15 +19,15 @@ function realHost(): PluginHost {
 
 async function discoverOurs(host: PluginHost) {
   const { plugins } = await host.discover();
-  const ours = plugins.find((p) => p.manifest.name === "@factory/plugin-storage-sqlite");
+  const ours = plugins.find((p) => p.manifest.name === "@quine/plugin-storage-sqlite");
   if (!ours) throw new Error("storage-sqlite wurde vom Plugin-Host nicht gefunden");
   return ours;
 }
 
-describe("factory-plugin.json", () => {
+describe("quine-plugin.json", () => {
   it("ist ein gültiges Manifest für den Erweiterungspunkt storage mit Rechten nur auf den Datenordner", () => {
     expect(manifest).toMatchObject({
-      name: "@factory/plugin-storage-sqlite",
+      name: "@quine/plugin-storage-sqlite",
       extensionPoint: "storage",
       permissions: { filesystem: "data-dir" },
     });
@@ -36,10 +36,10 @@ describe("factory-plugin.json", () => {
     expect(manifest.permissions.spawn).toBeUndefined();
   });
 
-  it("Konfiguration: path hat den Standard data/factory.db, Unbekanntes und Falsches wird abgelehnt", () => {
+  it("Konfiguration: path hat den Standard data/quine.db, Unbekanntes und Falsches wird abgelehnt", () => {
     const validator = new ConfigValidator();
-    expect(validator.validate(manifest, {})).toEqual({ path: "data/factory.db" });
-    expect(DEFAULT_PATH).toBe("data/factory.db");
+    expect(validator.validate(manifest, {})).toEqual({ path: "data/quine.db" });
+    expect(DEFAULT_PATH).toBe("data/quine.db");
     expect(validator.validate(manifest, { path: "/var/lib/factory/x.db" })).toEqual({ path: "/var/lib/factory/x.db" });
     expect(() => validator.validate(manifest, { path: "" })).toThrow(ConfigError);
     expect(() => validator.validate(manifest, { path: 5 })).toThrow(ConfigError);
@@ -50,7 +50,7 @@ describe("factory-plugin.json", () => {
 describe("Laden über den Plugin-Host", () => {
   it("wird gefunden, geladen, als storage registriert und ist als StorageProvider benutzbar", async () => {
     const host = realHost();
-    const dbPath = join(tempDir(), "daten", "factory.db");
+    const dbPath = join(tempDir(), "daten", "quine.db");
     const { failures } = await host.discover();
     expect(failures).toEqual([]);
 
@@ -70,7 +70,7 @@ describe("Laden über den Plugin-Host", () => {
     }
   });
 
-  it("ohne Konfiguration landet die Datenbank unter data/factory.db relativ zum Arbeitsordner", async () => {
+  it("ohne Konfiguration landet die Datenbank unter data/quine.db relativ zum Arbeitsordner", async () => {
     const host = realHost();
     const cwd = process.cwd();
     const work = tempDir();
@@ -80,7 +80,7 @@ describe("Laden über den Plugin-Host", () => {
       const storage = host.list("storage")[0]!.instance as SqliteStorage;
       try {
         await storage.migrate();
-        expect(existsSync(join(work, "data", "factory.db"))).toBe(true);
+        expect(existsSync(join(work, "data", "quine.db"))).toBe(true);
       } finally {
         storage.close();
       }

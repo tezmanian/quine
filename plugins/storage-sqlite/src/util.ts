@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import type { Id, IsoDate } from "@factory/plugin-sdk";
+import type { Id, IsoDate } from "@quine/plugin-sdk";
 
 /** UUID v7 (RFC 9562): 48 Bit Unix-Millisekunden, danach Zufall. Zeitlich sortierbar. */
 export function uuidv7(now: number = Date.now()): Id {

@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import Database, { type Database as SqliteDatabase } from "better-sqlite3";
 import { drizzle, type BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
 import { migrate } from "drizzle-orm/better-sqlite3/migrator";
-import type { EvidenceRecord, Plan, Project, Run, StorageProvider, Task } from "@factory/plugin-sdk";
+import type { EvidenceRecord, Plan, Project, Run, StorageProvider, Task } from "@quine/plugin-sdk";
 import { SqliteJobs } from "./jobs.js";
 import { SqliteRepo, type Scope } from "./repo.js";
 import { evidence, plans, projects, runs, tasks } from "./schema.js";
@@ -16,7 +16,7 @@ export const MIGRATIONS_FOLDER = resolve(dirname(fileURLToPath(import.meta.url))
 export const MEMORY_PATH = ":memory:";
 
 export interface SqliteStorageOptions {
-  /** Pfad der Datenbankdatei, Standard `data/factory.db`. `":memory:"` nur für Tests. */
+  /** Pfad der Datenbankdatei, Standard `data/quine.db`. `":memory:"` nur für Tests. */
   path?: string;
   /** Wartezeit auf eine gesperrte Datenbank (anderer Schreiber), Standard 5000 ms. */
   busyTimeoutMs?: number;
@@ -29,7 +29,7 @@ export interface SqliteStorage extends StorageProvider {
   close(): void;
 }
 
-export const DEFAULT_PATH = "data/factory.db";
+export const DEFAULT_PATH = "data/quine.db";
 
 /**
  * Öffnet die Datenbank (legt den Ordner an), schaltet WAL und Fremdschlüssel

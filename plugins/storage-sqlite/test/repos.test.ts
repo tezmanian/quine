@@ -1,6 +1,6 @@
 import Database from "better-sqlite3";
 import { describe, expect, it } from "vitest";
-import type { StorageProvider } from "@factory/plugin-sdk";
+import type { StorageProvider } from "@quine/plugin-sdk";
 import { NotFoundError } from "../src/index.js";
 import { connect, evidence, openStorage, plan, project, run, seedParents, task, tempDbPath } from "./helpers.js";
 
@@ -32,7 +32,7 @@ describe("Verbindung und Migration", () => {
 
   it("legt fehlende Ordner für die Datei an und behält Daten über Neustarts", async () => {
     const dir = tempDbPath().replace(/factory\.db$/, "");
-    const path = `${dir}tief/im/baum/factory.db`;
+    const path = `${dir}tief/im/baum/quine.db`;
     const first = await openStorage({ path });
     await first.projects.insert(project());
     first.close();
@@ -49,7 +49,7 @@ describe("Verbindung und Migration", () => {
 describe("projects", () => {
   it("insert, get, list, update", async () => {
     const s = await openStorage();
-    const p = project({ trackerPlugin: "@factory/plugin-github-issues" });
+    const p = project({ trackerPlugin: "@quine/plugin-github-issues" });
     await expect(s.projects.insert(p)).resolves.toEqual(p);
     await expect(s.projects.get(p.id)).resolves.toEqual(p);
     await expect(s.projects.get("unbekannt")).resolves.toBeUndefined();

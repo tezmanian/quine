@@ -1,5 +1,5 @@
 {
-  "name": "@factory/plugin-storage-sqlite",
+  "name": "@quine/plugin-storage-sqlite",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -12,7 +12,7 @@
       "import": "./dist/index.js"
     }
   },
-  "files": ["dist", "drizzle", "factory-plugin.json"],
+  "files": ["dist", "drizzle", "quine-plugin.json"],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
@@ -20,12 +20,12 @@
     "db:generate": "drizzle-kit generate"
   },
   "dependencies": {
-    "@factory/plugin-sdk": "workspace:*",
+    "@quine/plugin-sdk": "workspace:*",
     "better-sqlite3": "^12.0.0",
     "drizzle-orm": "^0.45.0"
   },
   "devDependencies": {
-    "@factory/core": "workspace:*",
+    "@quine/core": "workspace:*",
     "@types/better-sqlite3": "^7.6.0",
     "@types/node": "^22.10.0",
     "drizzle-kit": "^0.31.0",

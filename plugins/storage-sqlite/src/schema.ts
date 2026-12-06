@@ -4,14 +4,14 @@ import type {
   Job,
   Run,
   TaskStatus,
-} from "@factory/plugin-sdk";
+} from "@quine/plugin-sdk";
 
 /**
  * Schema (ARCHITECTURE.md, „Datenhaltung“): UUIDs als Text, Zeitstempel als
  * ISO-Text (UTC), Arrays und Objekte als JSON-Text. Die Property-Namen sind
  * gleich den Feldnamen der SDK-Typen; nur die Spaltennamen sind snake_case.
  *
- * Nach Änderungen: `pnpm --filter @factory/plugin-storage-sqlite db:generate`
+ * Nach Änderungen: `pnpm --filter @quine/plugin-storage-sqlite db:generate`
  * und die neue Migration in `drizzle/` einchecken.
  */
 

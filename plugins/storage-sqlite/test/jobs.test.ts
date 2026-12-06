@@ -1,6 +1,6 @@
 import Database from "better-sqlite3";
 import { describe, expect, it } from "vitest";
-import type { Job } from "@factory/plugin-sdk";
+import type { Job } from "@quine/plugin-sdk";
 import { NotFoundError } from "../src/index.js";
 import { FakeClock, connect, openStorage, tempDbPath } from "./helpers.js";
 

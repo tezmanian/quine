@@ -6,6 +6,6 @@ Aufgabe: Lege `plugins/storage-sqlite` an, das `StorageProvider` aus dem SDK erf
 - Tabellen für projects, tasks, plans, runs, evidence, jobs. UUIDs als Text, Zeitstempel als ISO-Text, Arrays und Objekte als JSON-Text.
 - Migrationen mit drizzle-kit, `migrate()` führt sie aus.
 - `jobs.claim(kinds, lockMs)` holt und sperrt atomar den ältesten fälligen Job (`status = queued` oder abgelaufene Sperre, `runAfter` erreicht) in einer Transaktion.
-- `quine-plugin.json` mit `extensionPoint: "storage"`, `filesystem: "data-dir"`, Konfiguration `path` (Standard `data/factory.db`).
+- `quine-plugin.json` mit `extensionPoint: "storage"`, `filesystem: "data-dir"`, Konfiguration `path` (Standard `data/quine.db`).
 
 Tests: CRUD aller Repos, zehn parallele `claim`-Aufrufe vergeben jeden Job genau einmal, abgelaufene Sperren werden neu vergeben, `fail` mit `retryAfter`.

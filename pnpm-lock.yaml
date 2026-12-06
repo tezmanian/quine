@@ -42,7 +42,7 @@ importers:
 
   plugins/storage-sqlite:
     dependencies:
-      '@factory/plugin-sdk':
+      '@quine/plugin-sdk':
         specifier: workspace:*
         version: link:../../packages/plugin-sdk
       better-sqlite3:
@@ -52,7 +52,7 @@ importers:
         specifier: ^0.45.0
         version: 0.45.4(@types/better-sqlite3@7.6.13)(better-sqlite3@12.11.1)
     devDependencies:
-      '@factory/core':
+      '@quine/core':
         specifier: workspace:*
         version: link:../../packages/core
       '@types/better-sqlite3':

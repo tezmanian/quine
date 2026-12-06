@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach } from "vitest";
-import type { EvidenceRecord, Plan, Project, Run, Task } from "@factory/plugin-sdk";
+import type { EvidenceRecord, Plan, Project, Run, Task } from "@quine/plugin-sdk";
 import { createSqliteStorage, type SqliteStorage, type SqliteStorageOptions } from "../src/index.js";
 
 const dirs: string[] = [];
@@ -27,7 +27,7 @@ export function tempDir(): string {
 
 /** Datei-Datenbank im Temp-Ordner (wird nach dem Test entfernt). */
 export function tempDbPath(): string {
-  return join(tempDir(), "factory.db");
+  return join(tempDir(), "quine.db");
 }
 
 /** Geöffneter, migrierter Speicher; wird nach dem Test geschlossen. */
@@ -63,7 +63,7 @@ export function project(over: Partial<Project> = {}): Project {
     id: "00000000-0000-7000-8000-000000000001",
     name: "Testprojekt",
     repoUrl: "https://example.test/repo.git",
-    scmPlugin: "@factory/plugin-scm-github",
+    scmPlugin: "@quine/plugin-scm-github",
     automation: "suggest",
     intakeLabel: "factory",
     maxParallelRuns: 2,
