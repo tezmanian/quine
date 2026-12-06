@@ -1,0 +1,1 @@
+ALTER TABLE `jobs` ADD `lock_token` text;

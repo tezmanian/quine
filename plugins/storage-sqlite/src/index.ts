@@ -2,7 +2,7 @@ import type { PluginFactory } from "@quine/plugin-sdk";
 import { DEFAULT_PATH, createSqliteStorage, type SqliteStorage } from "./storage.js";
 
 export { createSqliteStorage, DEFAULT_PATH, MIGRATIONS_FOLDER, type SqliteStorage, type SqliteStorageOptions } from "./storage.js";
-export { NotFoundError } from "./repo.js";
+export { LockLostError, NotFoundError } from "./repo.js";
 export * as schema from "./schema.js";
 
 /** Konfiguration laut `configSchema` in quine-plugin.json */

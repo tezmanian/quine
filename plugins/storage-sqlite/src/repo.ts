@@ -16,6 +16,14 @@ export class NotFoundError extends Error {
   }
 }
 
+/** Der Job gehört nicht mehr dem Aufrufer: Token passt nicht oder der Job ist nicht (mehr) gesperrt. */
+export class LockLostError extends Error {
+  constructor(readonly jobId: Id) {
+    super(`Sperre für Job ${jobId} verloren: Token passt nicht zur aktuellen Vergabe`);
+    this.name = "LockLostError";
+  }
+}
+
 /** Zeile in der Datenbank: Property-Namen wie im SDK-Typ, JSON-Felder als Text, fehlend = NULL. */
 type Row = Record<string, unknown>;
 

@@ -1,8 +1,9 @@
+import { randomUUID } from "node:crypto";
 import { and, asc, eq, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import type { BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
 import type { Database } from "better-sqlite3";
 import type { Id, Job, IsoDate, StorageProvider } from "@quine/plugin-sdk";
-import { NotFoundError, type Scope } from "./repo.js";
+import { LockLostError, NotFoundError, type Scope } from "./repo.js";
 import { jobs } from "./schema.js";
 import { toIso, uuidv7 } from "./util.js";
 
@@ -18,7 +19,9 @@ function toJob(row: JobRow): Job {
     attempts: row.attempts,
   };
   if (row.lockedUntil !== null) job.lockedUntil = row.lockedUntil;
+  if (row.lockToken !== null) job.lockToken = row.lockToken;
   if (row.runAfter !== null) job.runAfter = row.runAfter;
+  if (row.lastError !== null) job.lastError = row.lastError;
   return job;
 }
 
@@ -88,6 +91,8 @@ export class SqliteJobs implements JobStore {
             .set({
               status: "locked",
               lockedUntil: new Date(now.getTime() + lockMs).toISOString(),
+              // Bei jeder Vergabe neu: ein früherer Inhaber kann den Job danach nicht mehr abschließen.
+              lockToken: randomUUID(),
               attempts: row.attempts + 1,
               updatedAt: nowIso,
             })
@@ -99,31 +104,45 @@ export class SqliteJobs implements JobStore {
     });
   }
 
-  complete(id: Id): Promise<void> {
+  complete(id: Id, lockToken: string): Promise<void> {
     return this.scope(() => {
-      this.requireRow(id);
-      this.db
-        .update(jobs)
-        .set({ status: "done", lockedUntil: null, updatedAt: this.now().toISOString() })
-        .where(eq(jobs.id, id))
-        .run();
+      this.finish(id, lockToken, { status: "done", lockedUntil: null, lockToken: null, updatedAt: this.now().toISOString() });
     });
   }
 
-  fail(id: Id, error: string, retryAfter?: IsoDate): Promise<void> {
+  fail(id: Id, lockToken: string, error: string, retryAfter?: IsoDate): Promise<void> {
     return this.scope(() => {
-      this.requireRow(id);
       const stamp = this.now().toISOString();
-      this.db
-        .update(jobs)
-        .set(
-          retryAfter === undefined
-            ? { status: "failed", lockedUntil: null, lastError: error, updatedAt: stamp }
-            : { status: "queued", lockedUntil: null, runAfter: toIso(retryAfter, "retryAfter"), lastError: error, updatedAt: stamp },
-        )
-        .where(eq(jobs.id, id))
-        .run();
+      this.finish(
+        id,
+        lockToken,
+        retryAfter === undefined
+          ? { status: "failed", lockedUntil: null, lockToken: null, lastError: error, updatedAt: stamp }
+          : {
+              status: "queued",
+              lockedUntil: null,
+              lockToken: null,
+              runAfter: toIso(retryAfter, "retryAfter"),
+              lastError: error,
+              updatedAt: stamp,
+            },
+      );
     });
+  }
+
+  /**
+   * Ändert den Job nur, wenn ID, Token und `status = locked` zugleich passen:
+   * eine einzige UPDATE-Anweisung, danach zählen die betroffenen Zeilen.
+   */
+  private finish(id: Id, lockToken: string, changes: Partial<typeof jobs.$inferInsert>): void {
+    const result = this.db
+      .update(jobs)
+      .set(changes)
+      .where(and(eq(jobs.id, id), eq(jobs.lockToken, lockToken), eq(jobs.status, "locked")))
+      .run();
+    if (result.changes > 0) return;
+    this.requireRow(id); // unbekannte ID: NotFoundError
+    throw new LockLostError(id);
   }
 
   private requireRow(id: Id): JobRow {
