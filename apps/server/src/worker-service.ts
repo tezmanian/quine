@@ -78,9 +78,10 @@ export interface WorkerServiceDeps {
  * ändert, läuft in einer Transaktion und über `TaskWorkflow`.
  *
  * Für die Korrektheit braucht der Server keinen Arbeitsspeicher: Token, Versuche
- * und Lauf kommen aus dem Job (`jobs.get`, Lauf-ID im `payload`). `jobByRun` merkt
- * nur, welcher Job zu einem Lauf gehört, damit `runs/:id/events` ohne Angabe der
- * Job-ID auskommt; nach einem Neustart gibt der Worker `?jobId=` an.
+ * und Lauf kommen aus dem Job (`jobs.get`, Lauf-ID im `payload`). Der Worker nennt bei
+ * `runs/:id/events` immer Job-ID und Sperr-Token (Entscheidung 0006). `jobByRun` ist nur
+ * eine Abkürzung: Beim Abbrechen einer Aufgabe findet der Server so den Job eines Laufs und
+ * schließt ihn sofort, statt auf das Ablaufen der Sperre zu warten.
  */
 export class WorkerService {
   private readonly jobByRun = new Map<Id, Id>();
@@ -206,26 +207,24 @@ export class WorkerService {
   /**
    * Nimmt `AgentEvent`s eines Laufs an und verteilt sie als `run.event`
    * (`approval_request` zusätzlich als `approval.requested`). Jeder Aufruf ist
-   * zugleich ein Herzschlag: Die Sperre des zugehörigen Jobs wird verlängert.
+   * zugleich ein Herzschlag: Die Sperre des Jobs wird mit dem Token **des Workers** über
+   * `jobs.extend` verlängert. Passt der Token nicht (Sperre abgelaufen und neu vergeben, Job geschlossen):
+   * `LockLostError`, HTTP 409, und nichts wird verteilt; der Worker bricht den Lauf dann ab.
    * `usage` mit `limitHit` pausiert den Lauf. `cancel: true` sagt dem Worker, dass der Lauf abgebrochen wurde.
-   *
-   * Den Job kennt der Server aus `jobId` (Abfrageparameter) oder, solange er läuft, aus seinem Zwischenspeicher.
-   * Ist der Job bekannt, aber nicht mehr gesperrt (Sperre verloren, Job geschlossen), ist die Antwort 409.
    */
   async acceptEvents(
     runId: Id,
     events: AgentEvent[],
-    hint: { jobId?: Id | undefined } = {},
+    auth: { jobId: Id; lockToken: string },
   ): Promise<{ accepted: number; cancel: boolean }> {
-    const jobId = hint.jobId ?? this.jobByRun.get(runId);
     const result = await this.deps.uow.run(async (tx, out) => {
       const run = await tx.runs.get(runId);
       if (!run) throw notFound("Lauf", runId);
       if (run.status === "cancelled") return { accepted: 0, cancel: true };
       if (FINISHED.has(run.status)) return { accepted: 0, cancel: false };
 
-      const job = jobId === undefined ? undefined : await this.lockedJobOfRun(tx, jobId, runId);
-      if (job) await tx.jobs.extend(job.id, job.lockToken as string, this.deps.config.lockMs);
+      const job = await this.jobOfRun(tx, auth.jobId, runId);
+      await tx.jobs.extend(auth.jobId, auth.lockToken, this.deps.config.lockMs); // NotFoundError / LockLostError (409)
 
       for (const event of events) {
         out.push({ type: "run.event", runId, event });
@@ -234,23 +233,22 @@ export class WorkerService {
         }
       }
       const limit = events.find((e) => e.type === "usage" && e.limitHit === true);
-      if (limit && limit.type === "usage") await this.pauseForLimit(tx, out, run, limit.resetsAt, job);
+      if (limit && limit.type === "usage") await this.pauseForLimit(tx, out, run, limit.resetsAt, job, auth.lockToken);
       return { accepted: events.length, cancel: false };
     });
     if (result.cancel || events.some((e) => e.type === "usage" && e.limitHit === true)) this.jobByRun.delete(runId);
     return result;
   }
 
-  /** Der Job muss existieren, zu diesem Lauf gehören und gesperrt sein. */
-  private async lockedJobOfRun(tx: StorageProvider, jobId: Id, runId: Id): Promise<Job & { lockToken: string }> {
+  /** Der Job muss existieren und zu diesem Lauf gehören (Token und Zustand prüft `jobs.extend`). */
+  private async jobOfRun(tx: StorageProvider, jobId: Id, runId: Id): Promise<Job> {
     const job = await tx.jobs.get(jobId);
     if (!job) throw notFound("Job", jobId);
     const payload = jobPayloadSchema.safeParse(job.payload);
     if (!payload.success || payload.data.runId !== runId) {
       throw new ApiError(400, "job_run_mismatch", `Job ${jobId} gehört nicht zu Lauf ${runId}`);
     }
-    if (job.status !== "locked" || job.lockToken === undefined) throw lockLost(jobId);
-    return job as Job & { lockToken: string };
+    return job;
   }
 
   /**
@@ -271,19 +269,16 @@ export class WorkerService {
     out: EventQueue,
     run: Run,
     resetsAt: string | undefined,
-    job: (Job & { lockToken: string }) | undefined,
+    job: Job,
+    lockToken: string,
   ): Promise<void> {
     if (run.status === "limit-paused") return;
     const runAfter = this.resolveResetsAt(resetsAt);
     await tx.runs.update(run.id, { status: "limit-paused" });
     if (run.phase === "build") await this.deps.workflow.tryApply(tx, run.taskId, "run-paused", out, "Abo-Limit erreicht");
 
-    if (!job) {
-      this.deps.log.warn("Limit-Pause ohne bekannten Job (jobId fehlt): Der Job läuft mit seiner Sperre aus", { runId: run.id });
-      return;
-    }
     // Alten Job schließen, neuen mit runAfter einreihen: Limit-Pausen verbrauchen keine Versuche.
-    await tx.jobs.complete(job.id, job.lockToken);
+    await tx.jobs.complete(job.id, lockToken);
     await tx.jobs.enqueue(job.kind, job.payload, { runAfter });
   }
 

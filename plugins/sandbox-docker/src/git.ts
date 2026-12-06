@@ -1,4 +1,6 @@
 import { rm } from "node:fs/promises";
+import { resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import { SandboxError, excerpt } from "./errors.js";
 import type { CommandRunner } from "./runner.js";
 
@@ -10,7 +12,36 @@ const GIT_TIMEOUT_MS = 60_000;
  * Lokale Pfade und `file://` nur mit `allowLocal` (Tests): Sonst könnte ein Auftrag beliebige
  * Repos vom Rechner des Workers in die Sandbox holen. Transporthelfer wie `ext::` sind nie erlaubt.
  */
-export function validateRepoUrl(repoUrl: string, allowLocal: boolean): void {
+/**
+ * Wann lokale Repos erlaubt sind: `true` (alle; nur für Tests), eine Liste von Ordnern (nur Repos unter diesen
+ * Ordnern, z. B. das Test-Repo, mit dem der Worker beim Start das Image prüft) oder `false`.
+ */
+export type LocalRepoPolicy = boolean | readonly string[];
+
+export function localReposEnabled(policy: LocalRepoPolicy): boolean {
+  return policy === true || (Array.isArray(policy) && policy.length > 0);
+}
+
+/** Pfad hinter einer lokalen `repoUrl` (Pfad oder `file://`), sonst `undefined`. */
+function localPath(repoUrl: string): string | undefined {
+  if (/^file:\/\//i.test(repoUrl)) {
+    try {
+      return fileURLToPath(repoUrl);
+    } catch {
+      return undefined;
+    }
+  }
+  return repoUrl;
+}
+
+function isWithin(root: string, path: string): boolean {
+  const norm = (p: string) => (process.platform === "win32" ? resolve(p).toLowerCase() : resolve(p));
+  const r = norm(root);
+  const p = norm(path);
+  return p === r || p.startsWith(r.endsWith(sep) ? r : r + sep);
+}
+
+export function validateRepoUrl(repoUrl: string, allowLocal: LocalRepoPolicy): void {
   if (typeof repoUrl !== "string" || repoUrl.trim() === "" || repoUrl.length > 2048 || /[\s\u0000-\u001f]/.test(repoUrl)) {
     throw new SandboxError("invalid_input", "repoUrl fehlt oder enthält Leer- oder Steuerzeichen");
   }
@@ -18,7 +49,13 @@ export function validateRepoUrl(repoUrl: string, allowLocal: boolean): void {
   if (/^[a-z0-9+.-]+::/i.test(repoUrl)) throw new SandboxError("invalid_input", "Transporthelfer (ext::, fd:: …) sind nicht erlaubt");
   if (/^(https?|ssh|git):\/\/[^/]+\/.+/i.test(repoUrl)) return;
   if (/^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+:[^\s]+$/.test(repoUrl)) return; // git@github.com:owner/repo.git
-  if (allowLocal) return; // Pfad oder file://
+  if (allowLocal === true) return; // Pfad oder file://
+  if (Array.isArray(allowLocal)) {
+    const path = localPath(repoUrl);
+    // ".." im Pfad ist nie nötig und würde den Ordner verlassen
+    if (path !== undefined && !path.split(/[\\/]/).includes("..") && allowLocal.some((root) => isWithin(root, path))) return;
+    throw new SandboxError("invalid_input", "repoUrl: lokale Pfade sind nur unter localRepoRoots erlaubt");
+  }
   throw new SandboxError("invalid_input", "repoUrl muss https://, http://, ssh://, git:// oder user@host:pfad sein");
 }
 
@@ -54,7 +91,7 @@ export interface CloneOptions {
   dir: string;
   /** 0 = vollständiger Klon */
   depth: number;
-  allowLocal: boolean;
+  allowLocal: LocalRepoPolicy;
 }
 
 export interface CloneResult {
@@ -82,7 +119,7 @@ export async function cloneRepo(run: CommandRunner, options: CloneOptions): Prom
     GIT_TERMINAL_PROMPT: "0",
     GIT_SSH_COMMAND: "ssh -o BatchMode=yes",
     GIT_LFS_SKIP_SMUDGE: "1",
-    GIT_ALLOW_PROTOCOL: options.allowLocal ? "https:http:ssh:git:file" : "https:http:ssh:git",
+    GIT_ALLOW_PROTOCOL: localReposEnabled(options.allowLocal) ? "https:http:ssh:git:file" : "https:http:ssh:git",
   };
   const git = async (args: string[], timeoutMs = GIT_TIMEOUT_MS, cwd?: string) =>
     run("git", args, { env, timeoutMs, ...(cwd === undefined ? {} : { cwd }) });

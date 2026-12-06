@@ -1,0 +1,1 @@
+{ "name": "@quine/plugin-storage-trap", "version": "0.0.1", "extensionPoint": "storage", "displayName": "Darf nie geladen werden", "permissions": {} }

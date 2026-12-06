@@ -28,6 +28,7 @@
       "allowedPorts": { "type": "array", "items": { "type": "integer", "minimum": 1, "maximum": 65535 }, "default": [80, 443], "description": "Ports, zu denen der Egress-Proxy verbindet" },
       "writableMountRoots": { "type": "array", "items": { "type": "string" }, "default": [], "description": "Nur unter diesen Host-Ordnern darf ein Mount beschreibbar sein; sonst müssen alle Mounts readOnly sein" },
       "allowLocalRepos": { "type": "boolean", "default": false, "description": "Lokale Pfade und file:// als repoUrl erlauben (nur für Tests)" },
+      "localRepoRoots": { "type": "array", "items": { "type": "string", "minLength": 1 }, "default": [], "description": "Nur Repos unter diesen Ordnern dürfen lokal geklont werden (z. B. das Test-Repo des Workers für die Prüfung beim Start)" },
       "cloneDepth": { "type": "integer", "minimum": 0, "default": 0, "description": "0 = vollständiger Klon" }
     },
     "additionalProperties": false

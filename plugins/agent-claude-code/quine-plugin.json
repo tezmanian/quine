@@ -12,6 +12,12 @@
   "configSchema": {
     "type": "object",
     "properties": {
+      "imageVersion": {
+        "type": "string",
+        "pattern": "^[0-9]+[.][0-9]+[.][0-9]+$",
+        "default": "2.1.330",
+        "description": "Version von claude im Sandbox-Image (ARG CLAUDE_CODE_VERSION im Dockerfile). detect() meldet sie; der Worker prüft beim Start, ob das Image sie wirklich hat, und startet sonst nicht"
+      },
       "timeoutMs": {
         "type": "integer",
         "minimum": 60000,

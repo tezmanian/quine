@@ -44,9 +44,9 @@ Container). Dazu:
   entwerten.
 - `DISABLE_AUTOUPDATER=1` und `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`: In der Sandbox gibt es keine Selbstaktualisierung und keinen unnötigen Verkehr zu Hosts außerhalb der Allowlist.
 - Restrisiko: Der Agent kann das Token in seiner Umgebung lesen. Hinaus kommt er nur zu den Hosts der Allowlist; die bleibt deshalb knapp.
-- `detect()` führt `claude --version` auf dem Rechner des Workers aus und prüft nur, ob das Secret **gesetzt** ist
-  (nie ausgeben, nie speichern). `auth` ist `"subscription"`, wenn es gesetzt ist, sonst `"none"`. Ist `claude` auf dem Rechner des Workers nicht
-  installiert, ist `installed` `false`; Läufe gehen trotzdem, weil `claude` im Image der Sandbox liegt.
+- `detect()` meldet `installed: true` mit der Version aus der Konfiguration `imageVersion` (Standard `2.1.330`), wenn das Secret **gesetzt** ist
+  (nie ausgeben, nie speichern), unabhängig davon, ob `claude` auf dem Rechner des Workers liegt; `auth` ist `"subscription"`, sonst `"none"`
+  (dann `installed: false`). Ob das Image wirklich diese Version enthält, prüft der Worker beim Start.
 
 ## Freigaben: `--allowedTools`
 

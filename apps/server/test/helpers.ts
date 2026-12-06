@@ -45,6 +45,15 @@ export interface Harness {
   api<T = unknown>(method: string, path: string, body?: unknown): Promise<Reply<T>>;
   /** Ruft die Worker-API auf; `token: null` lässt den Header weg. */
   worker<T = unknown>(path: string, body?: unknown, token?: string | null): Promise<Reply<T>>;
+  /**
+   * `POST /worker/runs/:id/events` mit den Headern des Workers (Job-ID und Sperr-Token aus dem `claim`).
+   * `over` überschreibt einzelne Angaben; `null` lässt einen Header weg.
+   */
+  sendEvents<T = unknown>(
+    claim: { run: { id: string }; job: { id: string; lockToken?: string | undefined } } | undefined,
+    body: unknown,
+    over?: { runId?: string; jobId?: string | null; lockToken?: string | null; token?: string | null },
+  ): Promise<Reply<T>>;
   // ---- Abkürzungen
   project(over?: Record<string, unknown>): Promise<Project>;
   task(projectId: string, over?: Record<string, unknown>): Promise<TaskView>;
@@ -99,6 +108,16 @@ export async function setup(options: SetupOptions = {}): Promise<Harness> {
       request(method, path, body, quine.config.uiToken === undefined ? {} : { authorization: `Bearer ${quine.config.uiToken}` }),
     worker: (path, body, token = TOKEN) =>
       request("POST", `/worker${path}`, body, token === null ? {} : { authorization: `Bearer ${token}` }),
+    sendEvents: (claim, body, over = {}) => {
+      const headers: Record<string, string> = {};
+      const token = over.token === undefined ? TOKEN : over.token;
+      if (token !== null) headers["authorization"] = `Bearer ${token}`;
+      const jobId = over.jobId === undefined ? claim?.job.id : over.jobId;
+      const lockToken = over.lockToken === undefined ? claim?.job.lockToken : over.lockToken;
+      if (jobId !== null && jobId !== undefined) headers["x-quine-job-id"] = jobId;
+      if (lockToken !== null && lockToken !== undefined) headers["x-quine-lock-token"] = lockToken;
+      return request("POST", `/worker/runs/${over.runId ?? claim?.run.id}/events`, body, headers);
+    },
     async project(over = {}) {
       const r = await h.api<Project>("POST", "/api/projects", {
         name: "Testprojekt",

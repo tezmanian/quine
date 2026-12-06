@@ -1,0 +1,1 @@
+{ "name": "@quine/plugin-notifier-trap", "version": "0.0.1", "extensionPoint": "notifier", "displayName": "Darf nie geladen werden", "permissions": {} }

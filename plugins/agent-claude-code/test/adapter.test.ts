@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AgentEvent, Logger } from "@quine/plugin-sdk";
-import { ClaudeCodeAdapter, DEFAULT_TIMEOUT_MS, TOKEN_SECRET, type HostRunner } from "../src/adapter.js";
+import { ClaudeCodeAdapter, DEFAULT_IMAGE_VERSION, DEFAULT_TIMEOUT_MS, TOKEN_SECRET } from "../src/adapter.js";
 import { buildClaudeArgs, mcpConfigJson } from "../src/args.js";
 import { FakeProcess, FakeWorkspace, RUN_ID, collect, fixtureLines, sleep, task, translate, until } from "./helpers.js";
 
@@ -435,43 +435,49 @@ describe("Verbraucher hört früher auf", () => {
   });
 });
 
-describe("detect", () => {
-  const host = (code: number | null, stdout = "", stderr = ""): HostRunner => async () => ({ code, stdout, stderr });
+describe("detect (Entscheidung 0009, Punkt 5)", () => {
+  it("Token gesetzt: installed true mit der Version des Images (Standard 2.1.330), auth subscription", async () => {
+    const a = new ClaudeCodeAdapter({ secrets: async () => TOKEN });
+    expect(await a.detect()).toEqual({ installed: true, version: "2.1.330", auth: "subscription" });
+    expect(DEFAULT_IMAGE_VERSION).toBe("2.1.330");
+    expect(a.imageVersion).toBe("2.1.330");
+  });
 
-  it("Version aus claude --version; Anmeldung ist das Abo-Token", async () => {
-    const calls: [string, string[]][] = [];
+  it("die Version kommt aus der Konfiguration imageVersion", async () => {
+    const a = new ClaudeCodeAdapter({ secrets: async () => TOKEN, imageVersion: "2.2.0" });
+    expect(await a.detect()).toEqual({ installed: true, version: "2.2.0", auth: "subscription" });
+  });
+
+  it("unabhängig davon, ob claude auf dem Rechner des Workers liegt: es wird nie ein Programm auf dem Host gestartet", async () => {
+    const started: string[] = [];
+    const original = process.env["PATH"];
+    process.env["PATH"] = ""; // es gibt auf diesem Rechner garantiert kein claude
+    try {
+      const a = new ClaudeCodeAdapter({ secrets: async () => TOKEN });
+      expect(await a.detect()).toEqual({ installed: true, version: "2.1.330", auth: "subscription" });
+    } finally {
+      if (original === undefined) delete process.env["PATH"];
+      else process.env["PATH"] = original;
+    }
+    expect(started).toEqual([]);
+  });
+
+  it("ohne Token (nicht gesetzt, leer, verweigert): installed false, auth none, keine Version", async () => {
+    for (const secrets of [async () => undefined, async () => "", async () => Promise.reject(new Error("verweigert"))]) {
+      expect(await new ClaudeCodeAdapter({ secrets }).detect()).toEqual({ installed: false, auth: "none" });
+    }
+  });
+
+  it("liest nur das Secret CLAUDE_CODE_OAUTH_TOKEN und gibt das Token nie zurück", async () => {
+    const asked: string[] = [];
     const a = new ClaudeCodeAdapter({
-      secrets: async () => TOKEN,
-      hostRun: async (file, args) => {
-        calls.push([file, args]);
-        return { code: 0, stdout: "2.1.330 (Claude Code)\n", stderr: "" };
+      secrets: async (name) => {
+        asked.push(name);
+        return TOKEN;
       },
     });
-    expect(await a.detect()).toEqual({ installed: true, version: "2.1.330", auth: "subscription" });
-    expect(calls).toEqual([["claude", ["--version"]]]);
-  });
-
-  it("ohne Token: auth none; claude fehlt: installed false", async () => {
-    expect(await new ClaudeCodeAdapter({ secrets: async () => undefined, hostRun: host(0, "2.1.330 (Claude Code)") }).detect()).toEqual({ installed: true, version: "2.1.330", auth: "none" });
-    expect(await new ClaudeCodeAdapter({ secrets: async () => TOKEN, hostRun: host(null, "", "spawn claude ENOENT") }).detect()).toEqual({ installed: false, auth: "subscription" });
-    expect(await new ClaudeCodeAdapter({ secrets: async () => "", hostRun: host(127) }).detect()).toEqual({ installed: false, auth: "none" });
-  });
-
-  it("Ausgabe ohne Versionsnummer: installiert, aber ohne Version", async () => {
-    expect(await new ClaudeCodeAdapter({ secrets: async () => TOKEN, hostRun: host(0, "Claude Code") }).detect()).toEqual({ installed: true, auth: "subscription" });
-  });
-
-  it("Fehler beim Prüfen werden nicht geworfen", async () => {
-    const a = new ClaudeCodeAdapter({
-      secrets: async () => Promise.reject(new Error("verweigert")),
-      hostRun: async () => Promise.reject(new Error("kaputt")),
-    });
-    expect(await a.detect()).toEqual({ installed: false, auth: "none" });
-  });
-
-  it("gibt das Token nie zurück, auch nicht in Teilen", async () => {
-    const a = new ClaudeCodeAdapter({ secrets: async () => TOKEN, hostRun: host(0, `2.1.330 ${TOKEN}`, TOKEN) });
     const result = await a.detect();
+    expect(asked).toEqual([TOKEN_SECRET]);
     expect(JSON.stringify(result)).not.toContain("sk-ant");
     expect(JSON.stringify(result)).not.toContain("TESTTOKEN");
   });

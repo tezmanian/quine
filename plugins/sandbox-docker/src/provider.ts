@@ -13,7 +13,7 @@ import {
   sandboxRunArgs,
 } from "./docker-args.js";
 import { SandboxError, excerpt, redact } from "./errors.js";
-import { cloneRepo, validateBranch, validateRepoUrl } from "./git.js";
+import { cloneRepo, validateBranch, validateRepoUrl, type LocalRepoPolicy } from "./git.js";
 import { LABEL_MANAGED, LABEL_SANDBOX, assertSandboxId, resourceNames, uuidv7, type ResourceNames } from "./names.js";
 import { nodeStreamRunner, wrapProcess, type StreamRunner } from "./process.js";
 import { spawnRunner, type CommandRunner, type RunResult } from "./runner.js";
@@ -36,6 +36,8 @@ export interface DockerSandboxConfig {
   allowedPorts: number[];
   writableMountRoots: string[];
   allowLocalRepos: boolean;
+  /** Nur Repos unter diesen Ordnern dürfen lokal geklont werden (Standard: keiner) */
+  localRepoRoots: string[];
   cloneDepth: number;
 }
 
@@ -51,6 +53,7 @@ export const DEFAULT_CONFIG: DockerSandboxConfig = {
   allowedPorts: [80, 443],
   writableMountRoots: [],
   allowLocalRepos: false,
+  localRepoRoots: [],
   cloneDepth: 0,
 };
 
@@ -134,7 +137,7 @@ export class DockerSandboxProvider implements SandboxProvider {
     const image = validateImage(input.image ?? this.config.image);
     const proxyImage = validateImage(this.config.proxyImage ?? this.config.image);
     const mounts = validateMounts(input.mounts, this.config.writableMountRoots);
-    validateRepoUrl(input.repoUrl, this.config.allowLocalRepos);
+    validateRepoUrl(input.repoUrl, this.localPolicy());
     await validateBranch(this.run, input.branch);
 
     await this.ping(); // gar nicht erst klonen, wenn es keinen Docker-Dienst gibt
@@ -155,7 +158,7 @@ export class DockerSandboxProvider implements SandboxProvider {
         branch: input.branch,
         dir: worktree,
         depth: this.config.cloneDepth,
-        allowLocal: this.config.allowLocalRepos,
+        allowLocal: this.localPolicy(),
       });
 
       await this.must(internalNetworkArgs(id, names), FAST_MS, "Netz anlegen");
@@ -341,6 +344,10 @@ export class DockerSandboxProvider implements SandboxProvider {
     const r = await this.docker(args, timeoutMs);
     if (r.code !== 0) throw new SandboxError("create_failed", `${what} fehlgeschlagen: ${excerpt(r.stderr || r.stdout)}`);
     return r;
+  }
+
+  private localPolicy(): LocalRepoPolicy {
+    return this.config.allowLocalRepos ? true : this.config.localRepoRoots.map((root) => resolve(root));
   }
 
   private containerUser(): string {

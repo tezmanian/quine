@@ -1,0 +1,139 @@
+import type { AgentEvent, Job, Plan, Project, Run, Task } from "@quine/plugin-sdk";
+
+/** Antwort `POST /worker/claim`: der Job samt Lauf, Aufgabe, Projekt und allen Plänen der Aufgabe. */
+export interface ClaimResponse {
+  job: Job;
+  run: Run;
+  task: Task;
+  project: Project;
+  plans: Plan[];
+}
+
+export interface ClaimResult {
+  claim: ClaimResponse;
+  /** Zeit des Servers laut `Date`-Header (Sekundengenau), falls vorhanden */
+  serverTime: number | undefined;
+  /** Zeit auf diesem Rechner beim Eintreffen der Antwort */
+  receivedAt: number;
+}
+
+/** Der Server hat mit einem Fehlerstatus geantwortet (`{ error: { code, message, details } }`). */
+export class HttpError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+    readonly details?: unknown,
+  ) {
+    super(message);
+    this.name = "HttpError";
+  }
+}
+
+/** Keine Antwort: Server nicht erreichbar, Zeitüberschreitung, Verbindung abgebrochen. Meist vorübergehend. */
+export class NetworkError extends Error {
+  constructor(message: string, options?: { cause?: unknown }) {
+    super(message, options);
+    this.name = "NetworkError";
+  }
+}
+
+export interface ServerApiOptions {
+  baseUrl: string;
+  token: string;
+  fetch?: typeof fetch;
+  timeoutMs?: number;
+}
+
+/** Fehler, bei denen sich ein neuer Versuch lohnt: Netz, Zeitüberschreitung, 5xx. */
+export function isTransient(error: unknown): boolean {
+  return error instanceof NetworkError || (error instanceof HttpError && error.status >= 500);
+}
+
+/**
+ * Die Worker-API des Servers (`/worker/*`). Der Worker hat keinen Datenbankzugang, das ist sein einziger Weg
+ * zum Server. Das Token steht nur im Header, nie in URLs, Fehlermeldungen oder Logs.
+ */
+export class ServerApi {
+  private readonly fetchImpl: typeof fetch;
+  private readonly timeoutMs: number;
+
+  constructor(private readonly options: ServerApiOptions) {
+    this.fetchImpl = options.fetch ?? fetch;
+    this.timeoutMs = options.timeoutMs ?? 30_000;
+  }
+
+  /** Nächster Job oder `undefined` (204). */
+  async claim(kinds: readonly string[], agent: string): Promise<ClaimResult | undefined> {
+    const res = await this.request("POST", "/worker/claim", { kinds, agent });
+    if (res.status === 204) return undefined;
+    const date = res.headers.get("date");
+    const serverTime = date === null ? undefined : Date.parse(date);
+    return { claim: res.json as ClaimResponse, serverTime: Number.isNaN(serverTime) ? undefined : serverTime, receivedAt: Date.now() };
+  }
+
+  /**
+   * Schickt `AgentEvent`s eines Laufs. Jeder Aufruf trägt `X-Quine-Job-Id` und `X-Quine-Lock-Token` und verlängert damit die Sperre.
+   * `409`: Die Sperre ist verloren (`HttpError`); `cancel: true`: Der Lauf wurde abgebrochen.
+   */
+  async events(runId: string, jobId: string, lockToken: string, events: readonly AgentEvent[]): Promise<{ accepted: number; cancel: boolean }> {
+    const res = await this.request("POST", `/worker/runs/${encodeURIComponent(runId)}/events`, events, {
+      "x-quine-job-id": jobId,
+      "x-quine-lock-token": lockToken,
+    });
+    return res.json as { accepted: number; cancel: boolean };
+  }
+
+  /** Verlängert die Sperre in langen stillen Phasen. */
+  async heartbeat(jobId: string, lockToken: string): Promise<{ lockedUntil?: string; cancel: boolean }> {
+    const res = await this.request("POST", `/worker/jobs/${encodeURIComponent(jobId)}/heartbeat`, { lockToken });
+    return res.json as { lockedUntil?: string; cancel: boolean };
+  }
+
+  async complete(jobId: string, lockToken: string, result?: { plan?: unknown; summary?: string }): Promise<void> {
+    await this.request("POST", `/worker/jobs/${encodeURIComponent(jobId)}/complete`, { lockToken, ...(result === undefined ? {} : { result }) });
+  }
+
+  async fail(jobId: string, lockToken: string, error: string): Promise<{ retry: boolean; attempts: number }> {
+    const res = await this.request("POST", `/worker/jobs/${encodeURIComponent(jobId)}/fail`, { lockToken, error });
+    return res.json as { retry: boolean; attempts: number };
+  }
+
+  private async request(
+    method: string,
+    path: string,
+    body: unknown,
+    headers: Record<string, string> = {},
+  ): Promise<{ status: number; json: unknown; headers: Headers }> {
+    let res: Response;
+    try {
+      res = await this.fetchImpl(`${this.options.baseUrl.replace(/\/+$/, "")}${path}`, {
+        method,
+        headers: { authorization: `Bearer ${this.options.token}`, "content-type": "application/json", ...headers },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(this.timeoutMs),
+      });
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : String(cause);
+      throw new NetworkError(`Server nicht erreichbar (${method} ${path}): ${message}`, { cause });
+    }
+    if (res.status === 204) return { status: 204, json: undefined, headers: res.headers };
+    let text: string;
+    try {
+      text = await res.text();
+    } catch (cause) {
+      throw new NetworkError(`Antwort des Servers abgebrochen (${method} ${path})`, { cause });
+    }
+    let json: unknown;
+    try {
+      json = text === "" ? undefined : JSON.parse(text);
+    } catch {
+      json = undefined;
+    }
+    if (!res.ok) {
+      const error = (json as { error?: { code?: string; message?: string; details?: unknown } } | undefined)?.error;
+      throw new HttpError(res.status, error?.code ?? `http_${res.status}`, error?.message ?? `HTTP ${res.status} (${method} ${path})`, error?.details);
+    }
+    return { status: res.status, json, headers: res.headers };
+  }
+}

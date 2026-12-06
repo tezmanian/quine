@@ -1,0 +1,159 @@
+import { readFileSync } from "node:fs";
+import { PluginHost, TypedEventBus, envSecretSource, type DiscoveredPlugin } from "@quine/core";
+import type { AgentAdapter, Logger, PluginManifest, SandboxProvider } from "@quine/plugin-sdk";
+import { ServerApi } from "./api.js";
+import { loadWorkerConfig, type Env, type WorkerConfig } from "./config.js";
+import type { JobOutcome } from "./job.js";
+import { consoleLogger } from "./log.js";
+import { StartupError, checkImageVersion } from "./probe.js";
+import { Worker } from "./worker.js";
+
+export { StartupError } from "./probe.js";
+
+export interface StartOptions {
+  /** Umgebung, aus der gelesen wird. Standard `process.env`; Tests übergeben ein eigenes Objekt. */
+  env?: Env;
+  /** Überschreibt einzelne Einstellungen (für Tests). */
+  config?: Partial<WorkerConfig>;
+  logger?: Logger;
+  pluginLogger?: (pluginName: string) => Logger;
+  fetch?: typeof fetch;
+  onJobFinished?: (jobId: string, outcome: JobOutcome) => void;
+  sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+}
+
+export interface PreparedWorker {
+  worker: Worker;
+  config: WorkerConfig;
+  host: PluginHost;
+  api: ServerApi;
+  agent: AgentAdapter;
+  sandbox: SandboxProvider;
+  /** Hosts, die die Sandbox erreichen darf */
+  networkAllow: string[];
+  /** Namen der Plugins, die im Plugin-Ordner liegen, aber nicht geladen wurden (der Worker lädt nur Agent und Sandbox) */
+  skipped: string[];
+  /** IDs der verwaisten Sandboxes, die beim Start entfernt wurden */
+  removedOrphans: string[];
+}
+
+function readPluginConfigs(path: string): Record<string, Record<string, unknown>> {
+  let text: string;
+  try {
+    text = readFileSync(path, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
+    throw error;
+  }
+  let json: unknown;
+  try {
+    json = JSON.parse(text);
+  } catch (cause) {
+    throw new StartupError(`${path} ist kein gültiges JSON`, { cause });
+  }
+  if (typeof json !== "object" || json === null || Array.isArray(json)) throw new StartupError(`${path}: erwartet ein Objekt { "<plugin-name>": { … } }`);
+  const result: Record<string, Record<string, unknown>> = {};
+  for (const [name, value] of Object.entries(json)) {
+    if (typeof value !== "object" || value === null || Array.isArray(value)) throw new StartupError(`${path}: Konfiguration von ${name} muss ein Objekt sein`);
+    result[name] = value as Record<string, unknown>;
+  }
+  return result;
+}
+
+/** Kennt das Plugin diese Einstellung? Der Worker setzt nur, was das `configSchema` des Plugins vorsieht. */
+function supports(manifest: PluginManifest, key: string): boolean {
+  const props = (manifest.configSchema as { properties?: Record<string, unknown> } | undefined)?.properties;
+  return props !== undefined && key in props;
+}
+
+function pick(plugins: DiscoveredPlugin[], name: string, extensionPoint: "agent" | "sandbox", config: WorkerConfig): DiscoveredPlugin {
+  const found = plugins.find((p) => p.manifest.name === name);
+  if (!found) throw new StartupError(`${extensionPoint}-Plugin ${name} nicht gefunden in ${config.pluginsDir}`);
+  if (found.manifest.extensionPoint !== extensionPoint) {
+    throw new StartupError(`${name} ist ein ${found.manifest.extensionPoint}-Plugin, gebraucht wird ein ${extensionPoint}-Plugin`);
+  }
+  return found;
+}
+
+/**
+ * Bereitet den Worker vor, ohne Jobs abzuholen:
+ *
+ * 1. Konfiguration und `.env` lesen (Server-URL, Token, Secrets der Agenten).
+ * 2. Plugin-Host starten und **nur** das Agent- und das Sandbox-Plugin laden; alle anderen Plugins bleiben unberührt.
+ * 3. `detect()` des Agenten: nicht einsatzbereit (z. B. Token fehlt) → Start scheitert.
+ * 4. Verwaiste Sandboxes aus einem früheren Lauf über `list()` finden und mit `destroy()` entfernen.
+ * 5. Eine kurzlebige Sandbox starten und `claude --version` mit `imageVersion` des Agent-Plugins vergleichen: stimmt es
+ *    nicht, startet der Worker nicht.
+ *
+ * `networkAllow` der Sandbox kommt aus `PluginHost.permissionsOf(<agent-plugin>)` (plus Zusatz des Betreibers).
+ */
+export async function prepareWorker(options: StartOptions = {}): Promise<PreparedWorker> {
+  const { config, env } = loadWorkerConfig(options.env ?? process.env, options.config);
+  const log = options.logger ?? consoleLogger("worker");
+  const pluginLogger = options.pluginLogger ?? consoleLogger;
+
+  const bus = new TypedEventBus({ onError: (error, event) => log.error("Abonnent des Event-Bus ist fehlgeschlagen", { event: event.type, message: error instanceof Error ? error.message : String(error) }) });
+  const host = new PluginHost({ pluginsDir: config.pluginsDir, secrets: envSecretSource(env), events: bus, logger: pluginLogger });
+  const { plugins } = await host.discover();
+  const agentPlugin = pick(plugins, config.agentPlugin, "agent", config);
+  const sandboxPlugin = pick(plugins, config.sandboxPlugin, "sandbox", config);
+  const skipped = plugins.filter((p) => p !== agentPlugin && p !== sandboxPlugin).map((p) => p.manifest.name);
+
+  const fileConfigs = readPluginConfigs(config.pluginsFile);
+  const sandboxConfig: Record<string, unknown> = { ...(fileConfigs[sandboxPlugin.manifest.name] ?? {}) };
+  if (supports(sandboxPlugin.manifest, "workDir") && sandboxConfig["workDir"] === undefined) sandboxConfig["workDir"] = config.sandboxWorkDir;
+  // Für die Prüfung beim Start darf die Sandbox das Test-Repo des Workers lokal klonen; sonst keine lokalen Repos.
+  if (supports(sandboxPlugin.manifest, "localRepoRoots")) {
+    const roots = Array.isArray(sandboxConfig["localRepoRoots"]) ? (sandboxConfig["localRepoRoots"] as unknown[]) : [];
+    sandboxConfig["localRepoRoots"] = [...roots, config.probeDir];
+  }
+
+  const loadedAgent = await host.load(agentPlugin, fileConfigs[agentPlugin.manifest.name] ?? {});
+  const loadedSandbox = await host.load(sandboxPlugin, sandboxConfig);
+  const agent = loadedAgent.instance as AgentAdapter;
+  const sandbox = loadedSandbox.instance as SandboxProvider;
+  log.info("Plugins geladen", { agent: agentPlugin.manifest.name, sandbox: sandboxPlugin.manifest.name, nichtGeladen: skipped.length });
+
+  const detected = await agent.detect();
+  if (!detected.installed) {
+    throw new StartupError(
+      `Der Agent ${agent.id} ist nicht einsatzbereit (installed: false, Anmeldung: ${detected.auth}). Bei claude-code fehlt CLAUDE_CODE_OAUTH_TOKEN (claude setup-token, Ablage in ${config.dataDir}/.env).`,
+    );
+  }
+  log.info("Agent bereit", { agent: agent.id, version: detected.version, anmeldung: detected.auth });
+
+  const removedOrphans: string[] = [];
+  const lister = sandbox as SandboxProvider & { list?: () => Promise<string[]> };
+  if (config.cleanupOrphans && typeof lister.list === "function") {
+    for (const id of await lister.list()) {
+      try {
+        await sandbox.destroy(id);
+        removedOrphans.push(id);
+      } catch (error) {
+        log.warn("Verwaiste Sandbox konnte nicht entfernt werden", { sandbox: id, message: error instanceof Error ? error.message : String(error) });
+      }
+    }
+    if (removedOrphans.length > 0) log.warn("Verwaiste Sandboxes entfernt", { anzahl: removedOrphans.length });
+  }
+
+  const expected = loadedAgent.config["imageVersion"];
+  if (config.checkImageVersion && typeof expected === "string") {
+    await checkImageVersion({ sandbox, expected, probeDir: config.probeDir, log });
+  } else if (typeof expected !== "string") {
+    log.info("Das Agent-Plugin kennt keine imageVersion: keine Prüfung des Sandbox-Images");
+  }
+
+  const networkAllow = [...new Set([...(host.permissionsOf(agentPlugin.manifest.name)?.network ?? []), ...config.extraNetworkAllow])];
+  const api = new ServerApi({ baseUrl: config.serverUrl, token: config.workerToken, timeoutMs: config.requestTimeoutMs, ...(options.fetch ? { fetch: options.fetch } : {}) });
+  const worker = new Worker({
+    api,
+    agent,
+    sandbox,
+    config,
+    networkAllow,
+    log,
+    ...(options.sleep ? { sleep: options.sleep } : {}),
+    ...(options.onJobFinished ? { onJobFinished: options.onJobFinished } : {}),
+  });
+  return { worker, config, host, api, agent, sandbox, networkAllow, skipped, removedOrphans };
+}

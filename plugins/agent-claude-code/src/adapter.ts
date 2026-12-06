@@ -1,26 +1,11 @@
-import { execFile } from "node:child_process";
 import type { AgentAdapter, AgentEvent, AgentTask, Id, Logger, SpawnedProcess, Workspace } from "@quine/plugin-sdk";
 import { ArgumentError, buildClaudeArgs, buildEnv, isUuid, mcpConfigJson } from "./args.js";
 import { StreamTranslator } from "./translate.js";
 
 export const TOKEN_SECRET = "CLAUDE_CODE_OAUTH_TOKEN";
 export const DEFAULT_TIMEOUT_MS = 60 * 60_000;
-
-export interface HostResult {
-  code: number | null;
-  stdout: string;
-  stderr: string;
-}
-/** Führt ein Programm auf dem Rechner des Workers aus (nur für `detect`). */
-export type HostRunner = (file: string, args: string[], options: { timeoutMs: number }) => Promise<HostResult>;
-
-export const nodeHostRunner: HostRunner = (file, args, { timeoutMs }) =>
-  new Promise((resolve) => {
-    execFile(file, args, { timeout: timeoutMs, windowsHide: true, encoding: "utf8" }, (error, stdout, stderr) => {
-      const code = error === null ? 0 : typeof (error as NodeJS.ErrnoException).code === "number" ? ((error as NodeJS.ErrnoException).code as unknown as number) : null;
-      resolve({ code, stdout: String(stdout), stderr: error === null ? String(stderr) : `${String(stderr)}${(error as Error).message}` });
-    });
-  });
+/** Version der CLI im Image der Sandbox (`ARG CLAUDE_CODE_VERSION` im Dockerfile von plugins/sandbox-docker). */
+export const DEFAULT_IMAGE_VERSION = "2.1.330";
 
 export interface ClaudeCodeDeps {
   /** `PluginContext.secrets`: liefert nur freigegebene Secrets */
@@ -28,7 +13,8 @@ export interface ClaudeCodeDeps {
   log?: Logger | undefined;
   /** Höchstdauer eines Laufs, Standard 1 Stunde */
   timeoutMs?: number | undefined;
-  hostRun?: HostRunner | undefined;
+  /** Version von `claude` im Sandbox-Image (Konfiguration `imageVersion`), Standard 2.1.330 */
+  imageVersion?: string | undefined;
 }
 
 interface RunEntry {
@@ -49,27 +35,25 @@ export class ClaudeCodeAdapter implements AgentAdapter {
   private readonly runs = new Map<Id, RunEntry>();
   private readonly log: Logger;
   private readonly timeoutMs: number;
-  private readonly hostRun: HostRunner;
+  /** Version von `claude` im Sandbox-Image; `detect()` meldet sie, der Worker prüft sie beim Start gegen das Image */
+  readonly imageVersion: string;
 
   constructor(private readonly deps: ClaudeCodeDeps) {
     this.log = deps.log ?? quiet;
     this.timeoutMs = deps.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-    this.hostRun = deps.hostRun ?? nodeHostRunner;
+    this.imageVersion = deps.imageVersion ?? DEFAULT_IMAGE_VERSION;
   }
 
   /**
-   * Prüft `claude --version` (auf dem Rechner des Workers) und ob das Token gesetzt ist. Das Token wird
-   * dafür nur auf „gesetzt“ geprüft, nie ausgegeben oder gespeichert. Ohne Token ist `auth` `none`.
+   * `installed` heißt hier: „Das Sandbox-Image enthält `claude` und der Lauf kann sich anmelden“
+   * (Entscheidung 0009, Punkt 5), nicht „`claude` liegt auf dem Rechner des Workers“. Ist das Secret
+   * gesetzt, meldet `detect()` `installed: true` mit der konfigurierten `imageVersion` und `auth: "subscription"`;
+   * sonst `installed: false` und `auth: "none"`. Der Wert des Tokens wird dafür nur auf „gesetzt“ geprüft, nie
+   * ausgegeben oder gespeichert. Ob das Image wirklich diese Version hat, prüft der Worker beim Start mit einer
+   * kurzlebigen Sandbox (`claude --version`).
    */
   async detect(): Promise<{ installed: boolean; version?: string; auth: "subscription" | "apikey" | "none" }> {
-    const result = await this.hostRun("claude", ["--version"], { timeoutMs: 10_000 }).catch(() => undefined);
-    const version = result?.code === 0 ? /(\d+\.\d+\.\d+)/.exec(result.stdout)?.[1] : undefined;
-    const hasToken = await this.hasToken();
-    return {
-      installed: result?.code === 0,
-      ...(version === undefined ? {} : { version }),
-      auth: hasToken ? "subscription" : "none",
-    };
+    return (await this.hasToken()) ? { installed: true, version: this.imageVersion, auth: "subscription" } : { installed: false, auth: "none" };
   }
 
   private async hasToken(): Promise<boolean> {

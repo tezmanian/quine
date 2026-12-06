@@ -333,7 +333,7 @@ describe("Scheduler: Limit-Pause (usage.limitHit)", () => {
     expect((await h.getTask(t.id)).status).toBe("running");
 
     const resetsAt = new Date(Date.now() + 250).toISOString();
-    const r = await h.worker<{ accepted: number; cancel: boolean }>(`/runs/${claim?.run.id}/events`, [{ type: "message", text: "arbeite" }, limit(resetsAt)]);
+    const r = await h.sendEvents<{ accepted: number; cancel: boolean }>(claim, [{ type: "message", text: "arbeite" }, limit(resetsAt)]);
     expect(r.json).toEqual({ accepted: 2, cancel: false });
 
     expect(await h.getRun(claim?.run.id ?? "")).toMatchObject({ status: "limit-paused" });
@@ -367,7 +367,7 @@ describe("Scheduler: Limit-Pause (usage.limitHit)", () => {
     const p = await h.project();
     const t = await h.task(p.id);
     const claim = await h.claim();
-    await h.worker(`/runs/${claim?.run.id}/events`, limit(new Date(Date.now() + 150).toISOString()));
+    await h.sendEvents(claim, limit(new Date(Date.now() + 150).toISOString()));
     expect(await h.getRun(claim?.run.id ?? "")).toMatchObject({ status: "limit-paused" });
     expect((await h.getTask(t.id)).status).toBe("planning");
     expect(transitions(h.events, t.id)).toEqual(["triage→triage", "triaged→planning"]);
@@ -385,9 +385,9 @@ describe("Scheduler: Limit-Pause (usage.limitHit)", () => {
     await h.task(p.id, { title: "ungültig" });
     await h.task(p.id, { title: "vorbei" });
     const [a, b, c] = [await h.claim(), await h.claim(), await h.claim()];
-    await h.worker(`/runs/${a?.run.id}/events`, limit());
-    await h.worker(`/runs/${b?.run.id}/events`, limit("morgen irgendwann"));
-    await h.worker(`/runs/${c?.run.id}/events`, limit("2000-01-01T00:00:00.000Z"));
+    await h.sendEvents(a, limit());
+    await h.sendEvents(b, limit("morgen irgendwann"));
+    await h.sendEvents(c, limit("2000-01-01T00:00:00.000Z"));
     expect((await h.claim())?.task.title).toBe("vorbei");
     expect(await h.claim()).toBeUndefined();
     await sleep(250);
@@ -405,7 +405,7 @@ describe("Scheduler: Limit-Pause (usage.limitHit)", () => {
     const runA = await h.claim({ kinds: ["build"] });
     expect(runA?.task.id).toBe(a.id);
     expect(await h.claim({ kinds: ["build"] })).toBeUndefined(); // Platz belegt
-    await h.worker(`/runs/${runA?.run.id}/events`, limit(new Date(Date.now() + 100).toISOString()));
+    await h.sendEvents(runA, limit(new Date(Date.now() + 100).toISOString()));
 
     const runB = await h.claim({ kinds: ["build"] });
     expect(runB?.task.id).toBe(b.id); // A pausiert und belegt nichts
@@ -428,8 +428,8 @@ describe("Scheduler: Limit-Pause (usage.limitHit)", () => {
     await h.task(p.id);
     const claim = await h.claim();
     const resetsAt = new Date(Date.now() + 100).toISOString();
-    await h.worker(`/runs/${claim?.run.id}/events`, [limit(resetsAt), limit(resetsAt)]);
-    await h.worker(`/runs/${claim?.run.id}/events`, limit(resetsAt));
+    await h.sendEvents(claim, [limit(resetsAt), limit(resetsAt)]);
+    await h.sendEvents(claim, limit(resetsAt));
     await sleep(150);
     expect((await h.claim())?.run.id).toBe(claim?.run.id);
     expect(await h.claim()).toBeUndefined();
@@ -440,7 +440,7 @@ describe("Scheduler: Limit-Pause (usage.limitHit)", () => {
     const p = await h.project();
     const t = await h.task(p.id);
     const claim = await h.claim();
-    await h.worker(`/runs/${claim?.run.id}/events`, limit(new Date(Date.now() + 100).toISOString()));
+    await h.sendEvents(claim, limit(new Date(Date.now() + 100).toISOString()));
     await h.api("POST", `/api/tasks/${t.id}/cancel`);
     await sleep(150);
     expect(await h.claim()).toBeUndefined();

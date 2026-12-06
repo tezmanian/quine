@@ -1,0 +1,16 @@
+{
+  "name": "@quine/plugin-sandbox-fake",
+  "version": "0.0.1",
+  "extensionPoint": "sandbox",
+  "displayName": "Fake-Sandbox (nur für Tests)",
+  "permissions": { "filesystem": "workspace" },
+  "configSchema": {
+    "type": "object",
+    "properties": {
+      "workDir": { "type": "string" },
+      "localRepoRoots": { "type": "array", "items": { "type": "string" } },
+      "marker": { "type": "string" }
+    },
+    "additionalProperties": false
+  }
+}
