@@ -1,7 +1,11 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { EventEmitter } from "node:events";
+import { PassThrough } from "node:stream";
+import type { Logger } from "@quine/plugin-sdk";
 import { afterEach } from "vitest";
+import type { ChildLike, StreamRunner } from "../src/process.js";
 import { DockerSandboxProvider, resolveConfig, type DockerSandboxConfig } from "../src/provider.js";
 import { spawnRunner, type CommandRunner, type RunResult } from "../src/runner.js";
 
@@ -81,25 +85,91 @@ export function fakeDocker(handler: DockerHandler = () => undefined): { runner: 
   } as { runner: CommandRunner; calls: string[][]; commands: string[] };
 }
 
+/** Gefälschter `docker exec -i`-Prozess: Der Test bestimmt, was er ausgibt und wann er endet. */
+export class FakeChild extends EventEmitter implements ChildLike {
+  stdout = new PassThrough();
+  stderr = new PassThrough();
+  stdin = new PassThrough();
+  stdinData = "";
+  signals: string[] = [];
+  closed = false;
+
+  constructor(
+    readonly args: string[],
+    readonly env: Record<string, string>,
+  ) {
+    super();
+    this.stdin.on("data", (d: Buffer) => (this.stdinData += d.toString("utf8")));
+  }
+
+  /** Schreibt rohe Bytes nach stdout (ohne Zeilenende, wenn man es nicht mitgibt). */
+  out(data: string | Buffer): void {
+    this.stdout.write(data);
+  }
+  err(data: string | Buffer): void {
+    this.stderr.write(data);
+  }
+  /** Beendet den Prozess wie `close`: erst die Ströme, dann das Ereignis. */
+  exit(code: number | null, signal: NodeJS.Signals | null = null): void {
+    if (this.closed) return;
+    this.closed = true;
+    this.stdout.end();
+    this.stderr.end();
+    setImmediate(() => this.emit("close", code, signal));
+  }
+  kill(signal?: NodeJS.Signals): boolean {
+    this.signals.push(signal ?? "SIGTERM");
+    this.exit(null, signal ?? "SIGTERM");
+    return true;
+  }
+}
+
+export interface StreamCall {
+  args: string[];
+  env: Record<string, string>;
+  child: FakeChild;
+}
+
 export interface ProviderSetup {
   provider: DockerSandboxProvider;
   workDir: string;
   calls: string[][];
   repo: string;
+  /** Alle Aufrufe von `spawn` (docker exec -i) mit ihrem gefälschten Prozess */
+  streams: StreamCall[];
+  logLines: string[];
 }
 
 /** Provider mit Fake-Docker, echtem Git und einem lokalen Test-Repo. */
-export async function setupProvider(options: { config?: Partial<DockerSandboxConfig>; handler?: DockerHandler; branches?: string[]; ids?: string[]; readiness?: { attempts: number; delayMs: number } } = {}): Promise<ProviderSetup> {
+export async function setupProvider(options: { config?: Partial<DockerSandboxConfig>; handler?: DockerHandler; branches?: string[]; ids?: string[]; readiness?: { attempts: number; delayMs: number }; onSpawn?: (call: StreamCall) => void; killGraceMs?: number; spawnGraceMs?: number } = {}): Promise<ProviderSetup> {
   const workDir = tempDir("quine-sbx-work-");
   const repo = await makeRepo(options.branches ?? []);
   const fake = fakeDocker(options.handler);
   const ids = [...(options.ids ?? [])];
+  const streams: StreamCall[] = [];
+  const logLines: string[] = [];
+  const log: Logger = {
+    debug: (m, d) => void logLines.push(`debug ${m} ${JSON.stringify(d ?? null)}`),
+    info: (m, d) => void logLines.push(`info ${m} ${JSON.stringify(d ?? null)}`),
+    warn: (m, d) => void logLines.push(`warn ${m} ${JSON.stringify(d ?? null)}`),
+    error: (m, d) => void logLines.push(`error ${m} ${JSON.stringify(d ?? null)}`),
+  };
+  const streamRunner: StreamRunner = (_file, args, o) => {
+    const call: StreamCall = { args: [...args], env: { ...(o.env ?? {}) }, child: new FakeChild([...args], { ...(o.env ?? {}) }) };
+    streams.push(call);
+    options.onSpawn?.(call);
+    return call.child;
+  };
   const provider = new DockerSandboxProvider(resolveConfig({ workDir, allowLocalRepos: true, ...options.config }), {
     runner: fake.runner,
+    streamRunner,
+    log,
+    ...(options.killGraceMs !== undefined ? { killGraceMs: options.killGraceMs } : {}),
+    ...(options.spawnGraceMs !== undefined ? { spawnGraceMs: options.spawnGraceMs } : {}),
     ...(options.readiness ? { readiness: options.readiness } : {}),
     ...(ids.length > 0 ? { newId: () => ids.shift() ?? "00000000-0000-7000-8000-00000000ffff" } : {}),
   });
-  return { provider, workDir, calls: fake.calls, repo };
+  return { provider, workDir, calls: fake.calls, repo, streams, logLines };
 }
 
 export const ID1 = "01938a00-0000-7000-8000-000000000001";

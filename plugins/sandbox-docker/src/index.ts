@@ -7,11 +7,13 @@ export {
   DockerSandboxProvider,
   IMAGE_DIR,
   resolveConfig,
+  validateEnv,
   type DockerSandboxConfig,
   type DockerSandboxDeps,
 } from "./provider.js";
 export { SandboxError, redact, type SandboxErrorCode } from "./errors.js";
 export { spawnRunner, type CommandRunner, type RunOptions, type RunResult } from "./runner.js";
+export { nodeStreamRunner, type ChildLike, type StreamRunner } from "./process.js";
 export { validateRepoUrl, stripCredentials } from "./git.js";
 export { normalizeAllowList, validateMounts, WORKSPACE_PATH, type MountInput } from "./validate.js";
 

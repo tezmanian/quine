@@ -1,0 +1,260 @@
+import { describe, expect, it } from "vitest";
+import type { AgentEvent } from "@quine/plugin-sdk";
+import { StreamTranslator } from "../src/translate.js";
+import { WORKSPACE, translate } from "./helpers.js";
+
+const iso = (seconds: number): string => new Date(seconds * 1000).toISOString();
+const doneOf = (events: AgentEvent[]) => events.filter((e) => e.type === "done");
+
+describe("echte Aufnahmen (Claude Code 2.1.330)", () => {
+  it("nicht angemeldet: genau ein done mit ok=false und der Meldung der CLI; die synthetische Nachricht erscheint nicht doppelt", () => {
+    const { events, translator } = translate("real-not-logged-in");
+    expect(events).toEqual([{ type: "done", ok: false, summary: "Not logged in · Please run /login" }]);
+    expect(translator.version).toBe("2.1.330");
+    expect(translator.model).toBe("claude-opus-5-5");
+  });
+
+  it("ungültiges Token: Wiederholungen als Meldungen, dann done ok=false mit dem 401", () => {
+    const { events } = translate("real-invalid-token");
+    expect(events).toEqual([
+      { type: "message", text: "API-Fehler 401 (authentication_failed), neuer Versuch 1/10" },
+      { type: "message", text: "API-Fehler 401 (authentication_failed), neuer Versuch 2/10" },
+      { type: "done", ok: false, summary: "Failed to authenticate. API Error: 401 OAuth access token is invalid." },
+    ]);
+  });
+
+  it("ein Anmeldefehler ist kein Limit", () => {
+    for (const name of ["real-not-logged-in", "real-invalid-token"]) {
+      expect(translate(name).events.some((e) => e.type === "usage" && e.limitHit)).toBe(false);
+    }
+  });
+});
+
+describe("Ereignisse aus dem Stream", () => {
+  it("erfolgreicher Lauf: message, tool_call, file_change (relativer Pfad), usage, done", () => {
+    const { events } = translate("success-write-file");
+    expect(events).toEqual([
+      { type: "message", text: "Ich lege die Datei README-test.md an." },
+      { type: "tool_call", name: "Write", input: { file_path: "/workspace/README-test.md", content: "Dies ist ein Test.\n" } },
+      { type: "file_change", path: "README-test.md" },
+      { type: "tool_call", name: "Bash", input: { command: "git status --short\ncat README-test.md" } },
+      { type: "message", text: "README-test.md ist angelegt." }, // „thinking“ erscheint nicht
+      { type: "usage", tokens: 696 },
+      { type: "done", ok: true, summary: "README-test.md ist angelegt." },
+    ]);
+  });
+
+  it("abgelehnte Werkzeuge: approval_request im Strom, dazu die aus dem Ergebnis, ohne Doppelte; URL nur mit Host", () => {
+    const { events } = translate("permission-denied");
+    expect(events.filter((e) => e.type === "approval_request")).toEqual([
+      { type: "approval_request", action: "WebFetch: example.org", risk: "high" }, // aus dem Strom
+      { type: "approval_request", action: "Task", risk: "high" }, // nur in permission_denials
+    ]);
+    // Reihenfolge: Strom zuerst, Ergebnis-Liste, usage, done am Ende
+    expect(events.map((e) => e.type)).toEqual([
+      "message",
+      "tool_call",
+      "approval_request",
+      "tool_call",
+      "tool_call",
+      "message",
+      "approval_request",
+      "usage",
+      "done",
+    ]);
+    expect(events.at(-1)).toEqual({ type: "done", ok: true, summary: "Fertig, ohne Dokumentation." });
+    // Das Token in der URL steht nirgends im Ereignis.
+    expect(JSON.stringify(events.filter((e) => e.type === "approval_request"))).not.toContain("geheim-abc");
+  });
+
+  it("ein abgelehntes Werkzeug ist kein Fehler des Laufs", () => {
+    const done = doneOf(translate("permission-denied").events);
+    expect(done).toEqual([{ type: "done", ok: true, summary: "Fertig, ohne Dokumentation." }]);
+  });
+
+  it("Fehler eines Werkzeugs (Befehl scheitert, EACCES) ist keine Freigabe-Anfrage; file_change nur nach Erfolg", () => {
+    const { events } = translate("tool-error-and-edit");
+    expect(events.filter((e) => e.type === "approval_request")).toEqual([]);
+    expect(events.filter((e) => e.type === "file_change")).toEqual([
+      { type: "file_change", path: "src/a.ts" },
+      { type: "file_change", path: "analyse.ipynb" },
+      { type: "file_change", path: "/etc/passwd" }, // außerhalb des Klons bleibt absolut
+    ]);
+    expect(events.filter((e) => e.type === "tool_call").map((e) => (e.type === "tool_call" ? e.name : ""))).toEqual(["Bash", "Edit", "NotebookEdit", "Write", "Write"]);
+    expect(events.at(-1)).toEqual({ type: "done", ok: true, summary: "Teilweise erledigt." });
+  });
+
+  it("error_max_turns und error_during_execution: done mit ok=false und Begründung", () => {
+    const turns = translate("error-max-turns").events;
+    expect(turns).toEqual([
+      { type: "message", text: "Ich probiere es weiter." },
+      { type: "usage", tokens: 10500 },
+      { type: "done", ok: false, summary: "Maximale Rundenzahl erreicht" },
+    ]);
+    expect(translate("error-during-execution").events).toEqual([
+      { type: "done", ok: false, summary: "Fehler bei der Ausführung: MCP-Server factory konnte nicht gestartet werden; Zeitüberschreitung" },
+    ]);
+  });
+
+  it("Zeilen, die kein erwartetes JSON sind, und unbekannte Ereignisse stören nicht", () => {
+    const { events } = translate("odd-lines");
+    expect(events).toEqual([
+      { type: "message", text: "Warnung: nicht im JSON-Format auf stdout" },
+      { type: "message", text: "Hallo" },
+      { type: "done", ok: true, summary: "Fertig" },
+    ]);
+  });
+
+  it("jeder Stream liefert genau ein done, und es ist das letzte Ereignis", () => {
+    for (const name of ["real-not-logged-in", "real-invalid-token", "success-write-file", "permission-denied", "limit-usage-reached", "limit-hit-text", "rate-limit-event", "error-max-turns", "error-during-execution", "tool-error-and-edit", "odd-lines"]) {
+      const { events } = translate(name);
+      expect([name, doneOf(events).length]).toEqual([name, 1]);
+      expect([name, events.at(-1)?.type]).toEqual([name, "done"]);
+    }
+  });
+});
+
+describe("Limits (usage.limitHit)", () => {
+  it("„usage limit reached|<Unix-Zeit>“: limitHit mit resetsAt", () => {
+    const { events } = translate("limit-usage-reached");
+    expect(events).toEqual([
+      { type: "message", text: "Ich fange an." },
+      { type: "usage", tokens: 55 },
+      { type: "usage", limitHit: true, resetsAt: iso(1796569200) },
+      { type: "done", ok: false, summary: "Claude AI usage limit reached|1796569200" },
+    ]);
+  });
+
+  it("Limit ohne eindeutige Zeit („resets 3pm“): limitHit ohne resetsAt, nichts geraten", () => {
+    const { events } = translate("limit-hit-text");
+    expect(events).toEqual([
+      { type: "usage", limitHit: true },
+      { type: "done", ok: false, summary: "You've hit your limit · resets 3pm (Europe/Berlin)" },
+    ]);
+  });
+
+  it("rate_limit_event: nur eine Ablehnung zählt; Warnung nicht; Zeit aus resetsAt", () => {
+    const { events } = translate("rate-limit-event");
+    expect(events).toEqual([
+      { type: "message", text: "Weiter geht es." },
+      { type: "usage", tokens: 12 },
+      { type: "usage", limitHit: true, resetsAt: iso(1796569200) },
+      { type: "done", ok: false, summary: "5-hour limit reached" },
+    ]);
+  });
+
+  it("limitHit wird nur einmal gemeldet, auch wenn mehrere Signale kommen", () => {
+    const { events } = translate("limit-usage-reached");
+    expect(events.filter((e) => e.type === "usage" && e.limitHit)).toHaveLength(1);
+  });
+});
+
+describe("finish: genau ein done, auch ohne result", () => {
+  const make = () => new StreamTranslator({ workspace: WORKSPACE, redact: (t) => t.split("GEHEIM").join("***") });
+
+  it("Stream endet ohne Ergebnis", () => {
+    expect(make().finish({ exitCode: 0, stderr: "", cancelled: false })).toEqual([{ type: "done", ok: false, summary: "Der Stream endete ohne Ergebnis" }]);
+  });
+
+  it("Exitcode ≠ 0: letzte stderr-Zeilen, geschwärzt", () => {
+    const events = make().finish({ exitCode: 2, stderr: "a\nb\nc\nd GEHEIM\n", cancelled: false });
+    expect(events).toEqual([{ type: "done", ok: false, summary: "claude beendete sich mit Code 2: b | c | d ***" }]);
+  });
+
+  it("Zeitlimit (124) und Abbruch", () => {
+    expect(make().finish({ exitCode: 124, stderr: "", cancelled: false })).toEqual([{ type: "done", ok: false, summary: "Zeitlimit erreicht, claude wurde beendet" }]);
+    expect(make().finish({ exitCode: 143, stderr: "", cancelled: true })).toEqual([{ type: "done", ok: false, summary: "Lauf abgebrochen" }]);
+  });
+
+  it("Abbruch hat Vorrang vor dem Exitcode", () => {
+    expect(make().finish({ exitCode: 124, stderr: "x", cancelled: true })[0]).toMatchObject({ summary: "Lauf abgebrochen" });
+  });
+
+  it("nach einem result gibt finish nichts mehr aus", () => {
+    const t = make();
+    t.feed(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "ok", usage: {} }));
+    expect(t.finished).toBe(true);
+    expect(t.finish({ exitCode: 0, stderr: "", cancelled: false })).toEqual([]);
+    expect(t.finish({ exitCode: 1, stderr: "x", cancelled: true })).toEqual([]);
+  });
+
+  it("API-Fehler ohne result: die Meldung der CLI wird die Begründung", () => {
+    const t = make();
+    t.feed(JSON.stringify({ type: "assistant", error: "authentication_failed", message: { model: "<synthetic>", content: [{ type: "text", text: "Not logged in" }] } }));
+    expect(t.finish({ exitCode: 1, stderr: "", cancelled: false })).toEqual([{ type: "done", ok: false, summary: "Not logged in" }]);
+  });
+
+  it("Limit ohne result: limitHit vor done", () => {
+    const t = make();
+    t.feed(JSON.stringify({ type: "assistant", error: "rate_limit", message: { model: "<synthetic>", content: [{ type: "text", text: "Zu viel" }] } }));
+    expect(t.finish({ exitCode: 1, stderr: "", cancelled: false })).toEqual([
+      { type: "usage", limitHit: true },
+      { type: "done", ok: false, summary: "Zu viel" },
+    ]);
+  });
+});
+
+describe("Schwärzen, Kürzen, Sonderfälle", () => {
+  const redacting = () => new StreamTranslator({ workspace: WORKSPACE, redact: (t) => t.split("sk-ant-GEHEIM").join("***") });
+
+  it("Zugangsdaten stehen in keinem Ereignis: Nachrichten, Zusammenfassung, Fehlertext", () => {
+    const t = redacting();
+    const events = [
+      ...t.feed("Fehler mit sk-ant-GEHEIM auf stdout"),
+      ...t.feed(JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "Mein Token ist sk-ant-GEHEIM" }] } })),
+      ...t.feed(JSON.stringify({ type: "result", is_error: true, result: "Ungültig: sk-ant-GEHEIM", usage: {} })),
+    ];
+    expect(JSON.stringify(events)).not.toContain("sk-ant-GEHEIM");
+    expect(events).toEqual([
+      { type: "message", text: "Fehler mit *** auf stdout" },
+      { type: "message", text: "Mein Token ist ***" },
+      { type: "done", ok: false, summary: "Ungültig: ***" },
+    ]);
+  });
+
+  it("sehr lange Texte werden gekürzt (Nachricht 4000, Zusammenfassung 2000 Zeichen)", () => {
+    const t = redacting();
+    const [message] = t.feed(JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "x".repeat(10_000) }] } }));
+    expect(message?.type === "message" && message.text.length).toBe(4000);
+    const done = t.feed(JSON.stringify({ type: "result", is_error: false, result: "y".repeat(10_000), usage: {} })).at(-1);
+    expect(done?.type === "done" && done.summary.length).toBe(2000);
+  });
+
+  it("tool_call gibt die Eingabe unverändert weiter, auch für MCP-Werkzeuge", () => {
+    const t = redacting();
+    const input = { a: [1, { b: null }], c: "ü" };
+    expect(t.feed(JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id: "t1", name: "mcp__factory__ask", input }] } }))).toEqual([
+      { type: "tool_call", name: "mcp__factory__ask", input },
+    ]);
+  });
+
+  it("MCP-Werkzeug abgelehnt: Risiko high", () => {
+    const t = redacting();
+    t.feed(JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id: "t1", name: "mcp__fremd__x", input: {} }] } }));
+    expect(
+      t.feed(JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "t1", content: [{ type: "text", text: "Claude requested permissions to use mcp__fremd__x, but you haven't granted it yet." }], is_error: true }] } })),
+    ).toEqual([{ type: "approval_request", action: "mcp__fremd__x", risk: "high" }]);
+  });
+
+  it("Bearbeiten außerhalb eines Pflicht-Feldes (Write ohne file_path) erzeugt kein file_change", () => {
+    const t = redacting();
+    t.feed(JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id: "t1", name: "Write", input: {} }] } }));
+    expect(t.feed(JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "t1", content: "ok", is_error: false }] } }))).toEqual([]);
+  });
+
+  it("429 im Ergebnis ohne Text zum Limit gilt trotzdem als Limit", () => {
+    const t = redacting();
+    expect(t.feed(JSON.stringify({ type: "result", is_error: true, api_error_status: 429, result: "Overloaded", usage: {} }))).toEqual([
+      { type: "usage", limitHit: true },
+      { type: "done", ok: false, summary: "Overloaded" },
+    ]);
+  });
+
+  it("usage: nur Eingabe- und Ausgabe-Tokens zählen (ohne Cache)", () => {
+    const t = redacting();
+    expect(t.feed(JSON.stringify({ type: "result", is_error: false, result: "ok", usage: { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 99999, cache_creation_input_tokens: 99999 } }))[0]).toEqual({
+      type: "usage",
+      tokens: 15,
+    });
+  });
+});

@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import type { SpawnedProcess } from "@quine/plugin-sdk";
 import { DockerSandboxProvider, resolveConfig } from "../src/provider.js";
 import { SandboxError } from "../src/errors.js";
 import { spawnRunner } from "../src/runner.js";
@@ -188,6 +189,103 @@ describe.skipIf(!available)("Integration mit echtem Docker", () => {
     const other = await ws.exec(["node", "-e", "fetch('https://example.com').then(r => console.log(r.status), e => { console.log('FEHLER'); process.exit(1); })"], { timeoutMs: 60_000 });
     expect(other.stdout).toContain("FEHLER");
   }, 180_000);
+
+  describe("Workspace.spawn (Streaming)", () => {
+    async function readAll(p: SpawnedProcess): Promise<{ line: string; at: number }[]> {
+      const seen: { line: string; at: number }[] = [];
+      for await (const line of p.lines) seen.push({ line, at: Date.now() });
+      return seen;
+    }
+
+    it("liefert mehrere Zeilen mit Pausen fortlaufend, nicht erst am Ende; stderr und Exitcode stimmen", async () => {
+      const repo = await makeRepo();
+      const ws = await create({ repoUrl: repo, branch: "quine/stream", networkAllow: [] });
+      const started = Date.now();
+      const p = ws.spawn(["sh", "-c", "for i in 1 2 3; do echo zeile$i; sleep 1; done; echo fehler >&2; exit 3"]);
+      const seen = await readAll(p);
+      const end = Date.now();
+      expect(seen.map((s) => s.line)).toEqual(["zeile1", "zeile2", "zeile3"]);
+      // Die erste Zeile kam lange vor dem Ende (≈ 3 s) an, und zwischen den Zeilen lag etwa eine Sekunde.
+      expect(end - (seen[0]?.at ?? end)).toBeGreaterThan(1500);
+      expect((seen[1]?.at ?? 0) - (seen[0]?.at ?? 0)).toBeGreaterThan(600);
+      expect((seen[2]?.at ?? 0) - (seen[1]?.at ?? 0)).toBeGreaterThan(600);
+      expect(await p.wait()).toEqual({ code: 3 });
+      expect(p.stderr().trim()).toBe("fehler");
+      expect(end - started).toBeLessThan(30_000);
+    }, 120_000);
+
+    it("stdin wird geschrieben und geschlossen; Umlaute und lange Zeilen bleiben heil", async () => {
+      const repo = await makeRepo();
+      const ws = await create({ repoUrl: repo, branch: "quine/stdin", networkAllow: [] });
+      const long = "ä".repeat(200_000);
+      const p = ws.spawn(["cat"], { stdin: `Grüße 🚀\n${long}\n` });
+      const lines = (await readAll(p)).map((s) => s.line);
+      expect(lines).toEqual(["Grüße 🚀", long]);
+      expect(await p.wait()).toEqual({ code: 0 });
+    }, 120_000);
+
+    it("Zeitlimit: Code 124, der Prozess ist im Container weg", async () => {
+      const repo = await makeRepo();
+      const ws = await create({ repoUrl: repo, branch: "quine/limit", networkAllow: [] });
+      const started = Date.now();
+      const p = ws.spawn(["sleep", "62"], { timeoutMs: 2000 });
+      expect(await p.wait()).toEqual({ code: 124 });
+      expect(Date.now() - started).toBeLessThan(25_000);
+      const left = await ws.exec(["sh", "-c", "for f in /proc/[0-9]*/cmdline; do tr '\\0' ' ' < $f 2>/dev/null; echo; done | grep -c 'sleep 6[2]' || true"]);
+      expect(left.stdout.trim()).toBe("0");
+    }, 120_000);
+
+    it("kill: SIGTERM erreicht den Prozess im Container; er ist danach weg, der Container lebt weiter", async () => {
+      const repo = await makeRepo();
+      const ws = await create({ repoUrl: repo, branch: "quine/kill", networkAllow: [] });
+      const p = ws.spawn(["sleep", "61"]);
+      await new Promise((r) => setTimeout(r, 1500));
+      const started = Date.now();
+      await p.kill();
+      expect(Date.now() - started).toBeLessThan(10_000);
+      const { code } = await p.wait();
+      expect(code).not.toBe(0);
+      const left = await ws.exec(["sh", "-c", "for f in /proc/[0-9]*/cmdline; do tr '\\0' ' ' < $f 2>/dev/null; echo; done | grep -c 'sleep 6[1]' || true"]);
+      expect(left.stdout.trim()).toBe("0");
+      expect((await ws.exec(["echo", "lebt"])).stdout.trim()).toBe("lebt");
+    }, 120_000);
+
+    it("kill beendet auch einen Prozess, der SIGTERM ignoriert (SIGKILL nach 5 s)", async () => {
+      const repo = await makeRepo();
+      const ws = await create({ repoUrl: repo, branch: "quine/kill9", networkAllow: [] });
+      const p = ws.spawn(["sh", "-c", "trap '' TERM; while true; do sleep 1; done"]);
+      await new Promise((r) => setTimeout(r, 1500));
+      const started = Date.now();
+      await p.kill();
+      expect(Date.now() - started).toBeGreaterThan(4000);
+      expect(Date.now() - started).toBeLessThan(20_000);
+      expect((await p.wait()).code).not.toBe(0);
+    }, 120_000);
+
+    it("env gilt nur für diesen Prozess und ist weder in docker inspect noch im Container sonst sichtbar", async () => {
+      const repo = await makeRepo();
+      const ws = await create({ repoUrl: repo, branch: "quine/env", networkAllow: [] });
+      const secret = `geheim-${Math.random().toString(36).slice(2)}-${Date.now()}`;
+      const p = ws.spawn(["sh", "-c", 'echo "wert=$QUINE_TEST_SECRET"'], { env: { QUINE_TEST_SECRET: secret } });
+      expect((await readAll(p)).map((s) => s.line)).toEqual([`wert=${secret}`]);
+      expect(await p.wait()).toEqual({ code: 0 });
+
+      const inspect = await docker("inspect", `quine-sbx-${ws.id}`);
+      expect(inspect.code).toBe(0);
+      expect(inspect.stdout).not.toContain(secret);
+      // Ein anderer Prozess im selben Container sieht die Variable nicht.
+      const other = await ws.exec(["sh", "-c", 'echo "wert=$QUINE_TEST_SECRET"']);
+      expect(other.stdout.trim()).toBe("wert=");
+      expect(JSON.stringify(await docker("logs", `quine-sbx-${ws.id}`))).not.toContain(secret);
+    }, 120_000);
+
+    it("läuft im Klon /workspace und im Netz der Sandbox (kein Zugang nach außen)", async () => {
+      const repo = await makeRepo();
+      const ws = await create({ repoUrl: repo, branch: "quine/ort", networkAllow: [] });
+      const p = ws.spawn(["sh", "-c", "pwd; git branch --show-current"]);
+      expect((await readAll(p)).map((s) => s.line)).toEqual(["/workspace", "quine/ort"]);
+    }, 120_000);
+  });
 
   it("fehlgeschlagenes create räumt auf: kein Container, kein Netz, kein Ordner", async () => {
     const repo = await makeRepo();

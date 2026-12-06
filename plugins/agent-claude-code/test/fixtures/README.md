@@ -1,0 +1,17 @@
+# Fixtures: Streams von `claude -p --output-format stream-json --verbose`
+
+Jede `.jsonl`-Datei ist die stdout-Ausgabe eines Laufs, eine JSON-Zeile je Ereignis.
+
+| Datei | Herkunft |
+| --- | --- |
+| `real-not-logged-in.jsonl` | **Aufgezeichnet** mit Claude Code 2.1.330 (Image `quine-sandbox:latest`) am 2026-12-06, ohne Token. Exitcode 1. |
+| `real-invalid-token.jsonl` | **Aufgezeichnet** am 2026-12-06 mit einem ungültigen Token (`sk-ant-oat01-UNGUELTIG-…`, absichtlich falsch). Zeigt `system/api_retry` und den 401-Fehler. Exitcode 1. |
+| alle übrigen | **Nachgebaut** nach dem dokumentierten Format des Streams (Felder wie in den echten Aufnahmen, Inhalte erfunden). Sie sind **keine** Aufnahmen. Sobald der Betreiber einen echten Lauf gemacht hat (`scripts/try-run.ts`, siehe `VERIFIED.md`), sollen sie durch echte Aufnahmen ersetzt werden. |
+
+Die echten Aufnahmen enthalten nur Testdaten (zufällige UUIDs, kein gültiges Token). Die Dateien `*.stderr` sind die zugehörigen Fehlerausgaben (leer).
+
+Was die echten Aufnahmen belegen (2.1.330):
+
+- `--verbose` ist mit `-p` und `stream-json` **Pflicht** (ohne: `Error: When using --print, --output-format=stream-json requires --verbose`).
+- Fehler stehen als synthetische `assistant`-Nachricht (`model: "<synthetic>"`, `error: "authentication_failed"`, `is_api_error_message: true`) und als `result` mit `is_error: true`. Das `subtype` ist dabei trotzdem `"success"`; entscheidend ist `is_error`.
+- `system/init` nennt `claude_code_version`, `model`, `tools`, `mcp_servers`, `apiKeySource`.

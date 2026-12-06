@@ -1,7 +1,8 @@
 import { mkdir, readdir, rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Id, Logger, SandboxProvider, Workspace } from "@quine/plugin-sdk";
+import { randomUUID } from "node:crypto";
+import type { Id, Logger, SandboxProvider, SpawnedProcess, Workspace } from "@quine/plugin-sdk";
 import {
   egressNetworkArgs,
   execArgs,
@@ -14,6 +15,7 @@ import {
 import { SandboxError, excerpt, redact } from "./errors.js";
 import { cloneRepo, validateBranch, validateRepoUrl } from "./git.js";
 import { LABEL_MANAGED, LABEL_SANDBOX, assertSandboxId, resourceNames, uuidv7, type ResourceNames } from "./names.js";
+import { nodeStreamRunner, wrapProcess, type StreamRunner } from "./process.js";
 import { spawnRunner, type CommandRunner, type RunResult } from "./runner.js";
 import { WORKSPACE_PATH, normalizeAllowList, validateImage, validateMounts, type MountInput } from "./validate.js";
 
@@ -61,6 +63,12 @@ export interface DockerSandboxDeps {
   runner?: CommandRunner;
   /** Wartezeit auf den Egress-Proxy beim Anlegen (Standard 30 Versuche im Abstand von 300 ms) */
   readiness?: { attempts: number; delayMs: number };
+  /** Startet `docker exec -i` mit Pipes für `spawn`. Standard: echter Prozess; Tests setzen einen Fake. */
+  streamRunner?: StreamRunner;
+  /** Zusatzzeit für den Docker-Client über das Zeitlimit hinaus, bevor er hart beendet wird (Standard 20 s). */
+  spawnGraceMs?: number;
+  /** Wartezeit zwischen SIGTERM und SIGKILL bei `kill()` (Standard 5 s). */
+  killGraceMs?: number;
   log?: Logger;
   newId?: () => Id;
 }
@@ -94,6 +102,9 @@ export class DockerSandboxProvider implements SandboxProvider {
   private readonly log: Logger;
   private readonly newId: () => Id;
   private readonly readiness: { attempts: number; delayMs: number };
+  private readonly stream: StreamRunner;
+  private readonly spawnGraceMs: number;
+  private readonly killGraceMs: number;
   private readonly destroyed = new Set<Id>();
   private readonly builds = new Map<string, Promise<void>>();
 
@@ -104,6 +115,9 @@ export class DockerSandboxProvider implements SandboxProvider {
     this.log = deps.log ?? quiet;
     this.newId = deps.newId ?? (() => uuidv7());
     this.readiness = deps.readiness ?? { attempts: 30, delayMs: 300 };
+    this.stream = deps.streamRunner ?? nodeStreamRunner;
+    this.spawnGraceMs = deps.spawnGraceMs ?? 20_000;
+    this.killGraceMs = deps.killGraceMs ?? 5_000;
   }
 
   /** Erreichbarkeit des Docker-Dienstes prüfen (Version des Servers). */
@@ -182,7 +196,13 @@ export class DockerSandboxProvider implements SandboxProvider {
     }
 
     this.log.info("Sandbox bereit", { id });
-    return { id, path: WORKSPACE_PATH, branch: input.branch, exec: (cmd, opts) => this.exec(id, cmd, opts) };
+    return {
+      id,
+      path: WORKSPACE_PATH,
+      branch: input.branch,
+      exec: (cmd, opts) => this.exec(id, cmd, opts),
+      spawn: (cmd, opts) => this.spawn(id, cmd, opts),
+    };
   }
 
   /**
@@ -250,6 +270,66 @@ export class DockerSandboxProvider implements SandboxProvider {
     return { code: result.code, stdout: result.stdout, stderr: result.stderr };
   }
 
+  /**
+   * Startet einen Prozess im Container (`docker exec -i`) und liefert seine Ausgabe fortlaufend:
+   * stdout zeilenweise, stderr gesammelt (letzte 64 KiB), `wait()` mit Exitcode (124 bei Zeitlimit),
+   * `kill()` (SIGTERM, nach 5 s SIGKILL). `stdin` wird geschrieben und dann geschlossen.
+   *
+   * **`env` gelangt nie auf eine Befehlszeile:** Der Docker-Client bekommt nur `--env NAME` und liest
+   * den Wert aus seiner eigenen Umgebung, damit er weder in der Prozessliste des Hosts noch im Log
+   * auftaucht. Der Wert gilt nur für diesen Prozess, nicht für den Container (`docker inspect`).
+   * Namen, die den Docker-Client selbst beeinflussen würden (`PATH`, `HOME`, `DOCKER_*` …), sind verboten.
+   *
+   * Im Container startet ein kleines `sh`, das seine PID in eine Datei schreibt und dann den Befehl
+   * ersetzt (`exec`). So kann `kill()` den Prozess im Container erreichen; das Beenden des Docker-Clients
+   * allein würde ihn weiterlaufen lassen. Mit `timeoutMs` läuft der Befehl unter `timeout -k 5`.
+   */
+  spawn(id: Id, cmd: readonly string[], opts: { env?: Record<string, string>; stdin?: string; timeoutMs?: number } = {}): SpawnedProcess {
+    assertSandboxId(id);
+    if (this.destroyed.has(id)) throw new SandboxError("destroyed", `Sandbox ${id} wurde entfernt`);
+    if (!Array.isArray(cmd) || cmd.length === 0 || cmd[0] === "" || cmd.some((c) => typeof c !== "string" || c.includes("\u0000"))) {
+      throw new SandboxError("invalid_input", "spawn: cmd muss eine nicht leere Liste von Texten sein");
+    }
+    const env = validateEnv(opts.env);
+    if (opts.stdin !== undefined && typeof opts.stdin !== "string") throw new SandboxError("invalid_input", "spawn: stdin muss ein Text sein");
+    if (opts.timeoutMs !== undefined && (!Number.isFinite(opts.timeoutMs) || opts.timeoutMs <= 0)) {
+      throw new SandboxError("invalid_input", "spawn: timeoutMs muss größer als 0 sein");
+    }
+
+    const { container } = resourceNames(id);
+    const pidFile = `/tmp/quine-spawn-${randomUUID()}.pid`;
+    const inner =
+      opts.timeoutMs === undefined ? [...cmd] : ["timeout", "-k", "5", String(Math.max(1, Math.ceil(opts.timeoutMs / 1000))), ...cmd];
+    const args = [
+      "exec",
+      "-i",
+      "-w",
+      WORKSPACE_PATH,
+      ...Object.keys(env).flatMap((name) => ["--env", name]), // nur der Name; der Wert kommt aus der Umgebung des Clients
+      container,
+      "sh",
+      "-c",
+      'echo $$ > "$1" 2>/dev/null; shift; exec "$@"',
+      "sh",
+      pidFile,
+      ...inner,
+    ];
+    this.log.debug("Prozess in Sandbox gestartet", { id, command: cmd[0], envNames: Object.keys(env), timeoutMs: opts.timeoutMs });
+
+    const child = this.stream("docker", args, { env });
+    return wrapProcess(child, opts.stdin, {
+      backstopMs: opts.timeoutMs === undefined ? undefined : opts.timeoutMs + this.spawnGraceMs,
+      killGraceMs: this.killGraceMs,
+      killInside: async (signal) => {
+        const r = await this.docker(
+          ["exec", container, "sh", "-c", 'p=$(cat "$1" 2>/dev/null) && [ -n "$p" ] && kill -s "$2" "$p"', "sh", pidFile, signal],
+          FAST_MS,
+        );
+        if (r.code !== 0) this.log.debug("Signal im Container nicht zugestellt", { id, signal, code: r.code });
+      },
+    });
+  }
+
   // ---- intern ------------------------------------------------------------
 
   private docker(args: string[], timeoutMs: number): Promise<RunResult> {
@@ -307,6 +387,24 @@ export class DockerSandboxProvider implements SandboxProvider {
       throw new SandboxError("create_failed", `Container läuft nicht: ${excerpt(logs.stderr || logs.stdout || r.stderr)}`);
     }
   }
+}
+
+/** Namen, die der Docker-Client selbst auswertet: Wer sie setzt, würde nicht nur den Prozess im Container, sondern den Client verändern. */
+const RESERVED_ENV = /^(DOCKER_.*|PATH|PATHEXT|HOME|USERPROFILE|APPDATA|LOCALAPPDATA|SYSTEMROOT|SYSTEMDRIVE|WINDIR|COMSPEC|TEMP|TMP|TMPDIR|XDG_.*|SSH_.*|HTTP_PROXY|HTTPS_PROXY|NO_PROXY|http_proxy|https_proxy|no_proxy|LD_.*)$/;
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/** Prüft die Umgebung eines Prozesses. Werte werden nie in Fehlermeldungen genannt. */
+export function validateEnv(env: Record<string, string> | undefined): Record<string, string> {
+  const result: Record<string, string> = {};
+  for (const [name, value] of Object.entries(env ?? {})) {
+    if (!ENV_NAME.test(name)) throw new SandboxError("invalid_input", `spawn: ungültiger Name für eine Umgebungsvariable: ${JSON.stringify(name).slice(0, 60)}`);
+    if (RESERVED_ENV.test(name)) throw new SandboxError("invalid_input", `spawn: ${name} ist für den Docker-Client reserviert und lässt sich nicht an den Prozess geben`);
+    if (typeof value !== "string" || value.includes("\u0000") || value.includes("\n")) {
+      throw new SandboxError("invalid_input", `spawn: Wert von ${name} ist ungültig (kein Text, Zeilenumbruch oder NUL)`);
+    }
+    result[name] = value;
+  }
+  return result;
 }
 
 export type { MountInput };

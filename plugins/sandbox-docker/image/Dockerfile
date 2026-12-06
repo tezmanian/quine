@@ -5,12 +5,16 @@
 #   oder: pnpm --filter @quine/plugin-sandbox-docker image:build
 # Das Plugin baut es beim ersten `create` selbst, wenn es fehlt (autoBuildImage).
 #
-# Versionen der CLIs lassen sich festlegen:
+# Andere Versionen der CLIs zum Ausprobieren:
 #   docker build --build-arg CLAUDE_CODE_VERSION=<x.y.z> --build-arg CODEX_VERSION=<x.y.z> …
-FROM node:22-bookworm-slim
+# Basis-Image per Digest festgelegt (Index aller Plattformen von node:22-bookworm-slim, abgefragt am 2026-12-06).
+# Aktualisiert wird bewusst per Pull Request: Digest neu abfragen (Docker-Hub-Registry, Manifest von
+# library/node:22-bookworm-slim) und hier und im README eintragen.
+FROM node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb
 
-ARG CLAUDE_CODE_VERSION=latest
-ARG CODEX_VERSION=latest
+# Feste Versionen der Agent-CLIs (Entscheidung 0008, Punkt 5); Aktualisierung bewusst per Pull Request.
+ARG CLAUDE_CODE_VERSION=2.1.330
+ARG CODEX_VERSION=0.174.0
 
 # git für den Klon im Container, ca-certificates für HTTPS. `timeout` (coreutils) ist schon da und beendet
 # Befehle bei exec mit Zeitlimit.
