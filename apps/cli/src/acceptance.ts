@@ -199,6 +199,18 @@ export async function runAcceptance(options: AcceptanceOptions): Promise<Accepta
       if (r.json.permissions?.push === false) throw new StepFailed("Das Token darf in das Repo nicht schreiben");
     });
 
+    await step("Test-Repo enthält noch keine Funktion add", async () => {
+      // Sonst ändert der Agent richtig nichts, und der Lauf scheitert als „Build ohne Änderungen“ (Entscheidung 0010).
+      const repo = await gh<{ default_branch?: string }>("GET", `/repos/${options.repo}`);
+      const branch = repo.json?.default_branch ?? "main";
+      const tree = await gh<{ tree?: { path: string; type: string }[] }>("GET", `/repos/${options.repo}/git/trees/${encodeURIComponent(branch)}?recursive=1`);
+      if (tree.status !== 200) return; // ohne Baum keine Vorabprüfung; der Lauf zeigt es dann
+      const found = (tree.json.tree ?? []).filter((t) => t.type === "blob" && /(^|\/)add(\.test|\.spec|_test)?\.(js|mjs|cjs|ts|py|go|rs|java)$/i.test(t.path)).map((t) => t.path);
+      if (found.length > 0) {
+        throw new StepFailed(`Im Test-Repo gibt es schon ${found.join(", ")} (vermutlich aus einem früheren, gemergten Lauf). Für einen neuen Lauf diese Dateien auf ${branch} entfernen.`);
+      }
+    });
+
     const project = await step("Projekt anlegen oder wiederverwenden", async () => {
       const projects = await api<{ id: string; repoUrl: string; automation: string; scmPlugin: string }[]>("GET", "/api/projects");
       const existing = projects.find((p) => githubRepoOf(p.repoUrl)?.toLowerCase() === options.repo.toLowerCase());
