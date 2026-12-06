@@ -173,7 +173,8 @@ export type FactoryEvent =
   | { type: "task.created"; task: Task }
   | { type: "task.status"; taskId: Id; status: TaskStatus; via: WorkflowEvent; reason?: string }
   | { type: "plan.ready"; plan: Plan }
-  | { type: "run.event"; runId: Id; event: AgentEvent }
+  /** `seq`: fortlaufend je Lauf, ab 1, vom Server vergeben; `at`: Zeitpunkt beim Server. */
+  | { type: "run.event"; runId: Id; event: AgentEvent; seq?: number; at?: IsoDate }
   | { type: "approval.requested"; runId: Id; action: string; risk: "low" | "high" }
   /** Fehler im Server, z. B. in einem Abonnenten des Event-Bus. Ohne Stacktrace und ohne Secrets. */
   | { type: "server.error"; message: string; source?: string; at: IsoDate };
