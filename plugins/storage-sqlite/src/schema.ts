@@ -118,7 +118,9 @@ export const jobs = sqliteTable(
     attempts: integer("attempts").notNull().default(0),
     lockedUntil: text("locked_until"),
     runAfter: text("run_after"),
-    /** Letzte Fehlermeldung aus `fail()`; nicht Teil des SDK-Typs `Job`. */
+    /** Zufälliger Token der aktuellen Vergabe (`claim`); NULL, solange nicht gesperrt. */
+    lockToken: text("lock_token"),
+    /** Letzte Fehlermeldung aus `fail()`. */
     lastError: text("last_error"),
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at").notNull(),
