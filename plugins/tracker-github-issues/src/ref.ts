@@ -1,0 +1,47 @@
+/** Fehler des Plugins. Die Meldung ist für Menschen gedacht und enthält nie das Token. */
+export class TrackerError extends Error {
+  constructor(
+    message: string,
+    readonly status?: number,
+  ) {
+    super(message);
+    this.name = "TrackerError";
+  }
+}
+
+export interface RepoRef {
+  owner: string;
+  repo: string;
+}
+
+export interface IssueRef extends RepoRef {
+  number: number;
+}
+
+const NAME = /^[A-Za-z0-9_](?:[A-Za-z0-9._-]*[A-Za-z0-9_])?$/;
+
+function parseRepo(text: string, what: string): RepoRef {
+  const parts = text.split("/");
+  if (parts.length !== 2) throw new TrackerError(`${what} muss die Form owner/name haben`);
+  const [owner, repo] = parts as [string, string];
+  if (!NAME.test(owner) || !NAME.test(repo) || repo === "." || repo === "..") throw new TrackerError(`${what} enthält einen ungültigen Owner oder Repo-Namen`);
+  return { owner, repo };
+}
+
+/** `project` ist `owner/name`. */
+export function parseProject(project: string): RepoRef {
+  return parseRepo(project, "project");
+}
+
+/** `externalId` ist `owner/name#nummer` (Nummer: positive ganze Zahl ohne führende Null). */
+export function parseExternalId(externalId: string): IssueRef {
+  const hash = externalId.indexOf("#");
+  if (hash < 0) throw new TrackerError("externalId muss die Form owner/name#nummer haben");
+  const number = externalId.slice(hash + 1);
+  if (!/^[1-9][0-9]{0,9}$/.test(number)) throw new TrackerError("externalId enthält keine gültige Issue-Nummer (positive ganze Zahl)");
+  return { ...parseRepo(externalId.slice(0, hash), "externalId"), number: Number(number) };
+}
+
+export function formatExternalId(ref: RepoRef, number: number): string {
+  return `${ref.owner}/${ref.repo}#${number}`;
+}
