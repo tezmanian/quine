@@ -1,13 +1,18 @@
-import type { AgentAdapter, Logger, SandboxProvider } from "@quine/plugin-sdk";
+import type { AgentAdapter, Logger, SandboxProvider, ScmProvider } from "@quine/plugin-sdk";
 import { HttpError, type ClaimResult, type ServerApi } from "./api.js";
 import type { WorkerConfig } from "./config.js";
 import { JobRun, type JobOutcome } from "./job.js";
+import type { GitRunner } from "./push.js";
 
 export interface WorkerDeps {
   api: Pick<ServerApi, "claim" | "events" | "heartbeat" | "complete" | "fail">;
   agent: AgentAdapter;
   sandbox: SandboxProvider;
-  config: Pick<WorkerConfig, "concurrency" | "pollMs" | "pollMaxMs" | "eventRetries" | "eventRetryDelayMs" | "heartbeatMs" | "model" | "effort">;
+  config: Pick<WorkerConfig, "concurrency" | "pollMs" | "pollMaxMs" | "eventRetries" | "eventRetryDelayMs" | "heartbeatMs" | "model" | "effort" | "gitAuthorName" | "gitAuthorEmail">;
+  scm: ScmProvider;
+  scmName: string;
+  cloneDir: (sandboxId: string) => string | undefined;
+  git?: GitRunner;
   networkAllow: readonly string[];
   log: Logger;
   /** Zum Testen: andere Wartefunktion (Standard `setTimeout`) */

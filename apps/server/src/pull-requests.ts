@@ -1,0 +1,211 @@
+import { isHostAllowed, type PluginHost } from "@quine/core";
+import type { Id, Logger, Plan, Project, Run, ScmProvider, StorageProvider, Task } from "@quine/plugin-sdk";
+import type { ServerConfig } from "./config.js";
+import { ApiError } from "./errors.js";
+import type { UnitOfWork } from "./unit.js";
+import type { TaskWorkflow } from "./workflow.js";
+
+/** Der Pull Request eines Laufs. Steht am Lauf (`run.pullRequest`), nicht im SDK-Typ `Run` (siehe ARCHITECTURE.md). */
+export interface PullRequestRef {
+  number: number;
+  url: string;
+}
+
+export type RunWithPr = Run & { pullRequest?: PullRequestRef };
+
+/** Der letzte Pull Request einer Aufgabe: der des jüngsten Laufs, der einen hat (Lauf-IDs sind zeitlich sortiert). */
+export function latestPullRequest(runs: readonly RunWithPr[]): PullRequestRef | undefined {
+  const withPr = runs.filter((r) => r.pullRequest !== undefined).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  return withPr.at(-1)?.pullRequest;
+}
+
+export interface ScmEntry {
+  name: string;
+  scm: ScmProvider;
+  /** `permissions.network` des Plugins */
+  network: readonly string[];
+  /** Basis-Branch der Pull Requests (Konfiguration `defaultBase`, Standard `main`) */
+  defaultBase: string;
+}
+
+/** Findet das SCM-Plugin eines Projekts im Plugin-Host. */
+export class ScmRegistry {
+  constructor(private readonly host: PluginHost) {}
+
+  get(name: string): ScmEntry | undefined {
+    const loaded = this.host.get(name);
+    if (!loaded || loaded.manifest.extensionPoint !== "scm") return undefined;
+    const base = loaded.config["defaultBase"];
+    return {
+      name,
+      scm: loaded.instance as ScmProvider,
+      network: loaded.permissions.network,
+      defaultBase: typeof base === "string" && base !== "" ? base : "main",
+    };
+  }
+
+  /**
+   * Prüft beim Anlegen eines Projekts: Das SCM-Plugin muss geladen sein, und `repoUrl` muss eine `https`-Adresse auf einem
+   * Host aus `permissions.network` des Plugins sein, in der Form, die das Plugin akzeptiert (Entscheidung 0011, Punkt 4).
+   */
+  async checkRepo(scmPlugin: string, repoUrl: string): Promise<void> {
+    const entry = this.get(scmPlugin);
+    if (!entry) throw new ApiError(400, "unknown_scm_plugin", `SCM-Plugin ${scmPlugin} ist nicht geladen (oder kein scm-Plugin)`);
+    let url: URL;
+    try {
+      url = new URL(repoUrl);
+    } catch {
+      throw new ApiError(400, "invalid_repo_url", "repoUrl ist keine gültige URL");
+    }
+    if (url.protocol !== "https:") throw new ApiError(400, "invalid_repo_url", "repoUrl muss mit https:// beginnen");
+    if (url.username !== "" || url.password !== "") throw new ApiError(400, "invalid_repo_url", "repoUrl darf keine Zugangsdaten enthalten");
+    if (!isHostAllowed({ network: entry.network, spawn: [], secrets: [], filesystem: "none" }, url.hostname)) {
+      throw new ApiError(400, "repo_host_not_allowed", `Der Host ${url.hostname} gehört nicht zu den Netzwerk-Hosts von ${scmPlugin} (${entry.network.join(", ")})`);
+    }
+    try {
+      await entry.scm.cloneUrl(repoUrl);
+    } catch (error) {
+      throw new ApiError(400, "invalid_repo_url", firstLine(error instanceof Error ? error.message : String(error)));
+    }
+  }
+}
+
+const firstLine = (text: string): string => (text.split(/\r?\n/, 1)[0] ?? "").slice(0, 300);
+
+/** Text des Pull Requests (Entscheidung 0011, Punkt 2): Ziel, Plan, geänderte Dateien, Zusammenfassung des Agents, Hinweis. */
+export function pullRequestBody(input: { task: Task; plan: Plan | undefined; files: readonly string[]; summary: string | undefined }): string {
+  const { task, plan, files, summary } = input;
+  const parts: string[] = ["## Ziel", "", task.title];
+  if (task.body.trim() !== "") parts.push("", task.body.trim());
+  if (plan) {
+    parts.push("", "## Plan", "", plan.summary);
+    if (plan.steps.length > 0) parts.push("", ...plan.steps.map((s, i) => `${i + 1}. ${s}`));
+  }
+  if (files.length > 0) {
+    const shown = files.slice(0, 100);
+    parts.push("", "## Geänderte Dateien", "", ...shown.map((f) => `- \`${f.replace(/`/g, "'")}\``));
+    if (files.length > shown.length) parts.push(`- … und ${files.length - shown.length} weitere`);
+  }
+  if (summary !== undefined && summary.trim() !== "") parts.push("", "## Zusammenfassung des Agents", "", summary.trim());
+  parts.push("", "---", `Erstellt von Quine, Aufgabe ${task.id}`);
+  return parts.join("\n");
+}
+
+export interface PullRequestDeps {
+  uow: UnitOfWork;
+  workflow: TaskWorkflow;
+  scm: ScmRegistry;
+  config: Pick<ServerConfig, "prPollMs">;
+  log: Logger;
+  reportError: (error: unknown, source: string) => void;
+}
+
+/**
+ * Pull Requests des Servers: öffnet (oder benutzt weiter) den PR nach einem gemeldeten Push und fragt in Phase 1 ohne
+ * Webhooks alle `prPollMs` ab, ob offene PRs gemergt oder geschlossen wurden (Entscheidung 0011, Punkte 2 und 3).
+ * Aufrufe an den Repo-Hoster laufen nie innerhalb einer Datenbank-Transaktion.
+ */
+export class PullRequests {
+  private timer: NodeJS.Timeout | undefined;
+  private polling: Promise<void> | undefined;
+
+  constructor(private readonly deps: PullRequestDeps) {}
+
+  /**
+   * Öffnet den Pull Request für einen gepushten Branch. Gibt es für die Aufgabe schon einen offenen (frühere Umsetzung,
+   * z. B. nach `changes-requested`), wird er weiterbenutzt und kommentiert. Fehler des Hosters werden zu `ApiError` 422.
+   */
+  async openFor(input: {
+    project: Project;
+    task: Task;
+    plan: Plan | undefined;
+    previous: PullRequestRef | undefined;
+    push: { branch: string; commit: string };
+    files: readonly string[];
+    summary: string | undefined;
+  }): Promise<PullRequestRef> {
+    const { project, task, push } = input;
+    const entry = this.deps.scm.get(project.scmPlugin);
+    if (!entry) throw new ApiError(422, "scm_unavailable", `SCM-Plugin ${project.scmPlugin} ist im Server nicht geladen`);
+    try {
+      if (input.previous) {
+        const existing = await entry.scm.getPullRequest(project.repoUrl, input.previous.number).catch(() => undefined);
+        if (existing?.state === "open") {
+          const note = `Neue Umsetzung gepusht (Commit ${push.commit.slice(0, 12)}).${input.summary ? `\n\n${input.summary.trim()}` : ""}`;
+          await entry.scm.comment(project.repoUrl, existing.number, note);
+          return { number: existing.number, url: existing.url };
+        }
+      }
+      const pr = await entry.scm.openPullRequest({
+        repoUrl: project.repoUrl,
+        branch: push.branch,
+        base: entry.defaultBase,
+        title: task.title,
+        body: pullRequestBody({ task, plan: input.plan, files: input.files, summary: input.summary }),
+      });
+      return { number: pr.number, url: pr.url };
+    } catch (error) {
+      throw new ApiError(422, "pull_request_failed", `Pull Request konnte nicht geöffnet werden: ${firstLine(error instanceof Error ? error.message : String(error))}`);
+    }
+  }
+
+  // ---- Abfrage -----------------------------------------------------------
+
+  /** Startet die regelmäßige Abfrage (Standard jede Minute); `prPollMs = 0` schaltet sie ab. */
+  start(): void {
+    const { prPollMs } = this.deps.config;
+    if (this.timer || prPollMs <= 0) return;
+    this.timer = setInterval(() => void this.pollOnce(), prPollMs);
+    this.timer.unref();
+  }
+
+  async stop(): Promise<void> {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = undefined;
+    await this.polling?.catch(() => undefined);
+  }
+
+  /** Eine Abfragerunde über alle Aufgaben in `in-review`. Läuft schon eine, wartet der Aufruf auf diese. */
+  pollOnce(): Promise<void> {
+    this.polling ??= this.poll().finally(() => {
+      this.polling = undefined;
+    });
+    return this.polling;
+  }
+
+  private async poll(): Promise<void> {
+    let tasks: Task[];
+    try {
+      tasks = await this.deps.uow.read.tasks.list({ status: "in-review" });
+    } catch (error) {
+      this.deps.reportError(error, "pr-poll");
+      return;
+    }
+    for (const task of tasks) {
+      try {
+        await this.check(task);
+      } catch (error) {
+        // Ein Fehler bei einer Aufgabe (Hoster nicht erreichbar, Token abgelaufen) hält die anderen nicht auf.
+        this.deps.log.warn("Pull Request konnte nicht abgefragt werden", { taskId: task.id, message: firstLine(error instanceof Error ? error.message : String(error)) });
+      }
+    }
+  }
+
+  private async check(task: Task): Promise<void> {
+    const storage: StorageProvider = this.deps.uow.read;
+    const pr = latestPullRequest((await storage.runs.list({ taskId: task.id })) as RunWithPr[]);
+    if (!pr) return;
+    const project = await storage.projects.get(task.projectId);
+    const entry = project ? this.deps.scm.get(project.scmPlugin) : undefined;
+    if (!project || !entry) return;
+    const state = (await entry.scm.getPullRequest(project.repoUrl, pr.number)).state;
+    if (state === "open") return;
+    const event = state === "merged" ? "merged" : "pr-closed";
+    await this.apply(task.id, event, state === "merged" ? "Pull Request gemergt" : "Pull Request ohne Merge geschlossen");
+  }
+
+  private async apply(taskId: Id, event: "merged" | "pr-closed", reason: string): Promise<void> {
+    // Der Mensch kann die Aufgabe inzwischen anders bewegt haben: dann gilt `merged` bzw. `pr-closed` nicht mehr.
+    await this.deps.uow.run((tx, out) => this.deps.workflow.tryApply(tx, taskId, event, out, reason));
+  }
+}

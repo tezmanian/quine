@@ -1,21 +1,30 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { cpSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach } from "vitest";
 import { listen, startQuine, type Quine, type RunningServer, type ServerConfig } from "@quine/server";
 import type { AgentEvent, AgentTask, FactoryEvent, Project, Run, Task, Workspace } from "@quine/plugin-sdk";
-import { prepareWorker, type JobOutcome, type PreparedWorker, type WorkerConfig } from "../src/index.js";
+import { prepareWorker, runGit, type GitRunner, type JobOutcome, type PreparedWorker, type WorkerConfig } from "../src/index.js";
 import { silentLogger } from "../src/log.js";
 
 export const TOKEN = "test-worker-token";
 export const fixtures = resolve(dirname(fileURLToPath(import.meta.url)), "fixtures", "plugins");
 
 const dirs: string[] = [];
+const links: string[] = [];
 const cleanups: (() => Promise<void>)[] = [];
 
 afterEach(async () => {
   for (const fn of cleanups.splice(0).reverse()) await fn().catch(() => undefined);
+  for (const l of links.splice(0)) {
+    try {
+      unlinkSync(l);
+    } catch {
+      // schon weg
+    }
+  }
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
@@ -65,20 +74,80 @@ export interface FakeSandboxState {
   gitStatusFails?: boolean;
   planFile?: string;
   exec?: (cmd: string[], id: string) => { code: number; stdout: string; stderr: string };
+  /** Klone auf dem Host je Sandbox-ID (nur wenn `repoUrl` ein lokaler Pfad war) */
+  clones?: Record<string, string>;
 }
 
-type G = { __fakeAgent?: FakeAgentState; __fakeSandbox?: FakeSandboxState; __trapLoaded?: string[] };
+/** Zustand des Fake-SCM-Plugins (Server und Worker laden dasselbe Fixture). */
+export interface FakeScmState {
+  calls: ({ method: string } & Record<string, unknown>)[];
+  prStates: Record<number, "open" | "merged" | "closed">;
+  nextNumber: number;
+  /** Lokaler Git-Remote (bare repo), den `cloneUrl` liefert */
+  remote?: string;
+  token?: string;
+  authError?: string;
+  openError?: string;
+}
+
+type G = { __fakeAgent?: FakeAgentState; __fakeSandbox?: FakeSandboxState; __fakeScm?: FakeScmState; __trapLoaded?: string[] };
 const g = globalThis as unknown as G;
 
 export function resetFakes(agent: FakeAgentState = {}, sandbox: Partial<FakeSandboxState> = {}): { agent: FakeAgentState; sandbox: FakeSandboxState } {
   g.__trapLoaded = undefined;
   g.__fakeAgent = { ...agent };
-  g.__fakeSandbox = { created: [], destroyed: [], execCalls: [], ...sandbox };
+  g.__fakeSandbox = { created: [], destroyed: [], execCalls: [], clones: {}, ...sandbox };
+  g.__fakeScm = { calls: [], prStates: {}, nextNumber: 1 };
   return { agent: g.__fakeAgent, sandbox: g.__fakeSandbox };
 }
 export const trapsLoaded = (): string[] => g.__trapLoaded ?? [];
 /** Aktueller Zustand der Fake-Sandbox (für Skripte des Fake-Agenten, die erst zur Laufzeit etwas festlegen). */
 export const fakeSandbox = (): FakeSandboxState => g.__fakeSandbox as FakeSandboxState;
+export const fakeScm = (): FakeScmState => g.__fakeScm as FakeScmState;
+
+/** Ordner des Klons auf dem Host, wie ihn die Fake-Sandbox angelegt hat (Argument `ws` des Fake-Agenten). */
+export const cloneOf = (ws: unknown): string => {
+  const dir = (ws as { hostDir?: string }).hostDir;
+  if (!dir) throw new Error("Die Sandbox hat keinen Klon angelegt");
+  return dir;
+};
+
+/** Git für Test-Aufbau und Prüfungen (ohne Konfiguration des Rechners). */
+export function git(cwd: string, ...args: string[]): string {
+  return execFileSync("git", args, {
+    cwd,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    env: { ...process.env, GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "Test", GIT_AUTHOR_EMAIL: "test@example.test", GIT_COMMITTER_NAME: "Test", GIT_COMMITTER_EMAIL: "test@example.test" },
+  });
+}
+
+/** Ein bare Repo mit einem ersten Commit auf `main` (README.md): der „GitHub“ der Tests. */
+export function makeRemote(): string {
+  const base = tempDir("quine-worker-remote-");
+  const bare = join(base, "remote.git");
+  const seed = join(base, "seed");
+  git(base, "init", "--quiet", "--bare", "-b", "main", bare);
+  git(base, "init", "--quiet", "-b", "main", seed);
+  writeFileSync(join(seed, "README.md"), "# Test\n");
+  git(seed, "add", ".");
+  git(seed, "commit", "--quiet", "-m", "Anfang");
+  git(seed, "push", "--quiet", bare, "main");
+  return bare;
+}
+
+/** Plugin-Ordner des Test-Servers: das echte Storage-Plugin (kopiert, der Host folgt keinen Verknüpfungen) und das Fake-SCM. */
+function serverPlugins(): string {
+  const dir = tempDir("quine-worker-server-plugins-");
+  const real = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "plugins", "storage-sqlite");
+  const copy = join(dir, "storage-sqlite");
+  for (const name of ["quine-plugin.json", "package.json", "dist", "drizzle"]) cpSync(join(real, name), join(copy, name), { recursive: true });
+  const link = join(copy, "node_modules");
+  symlinkSync(join(real, "node_modules"), link, "junction");
+  links.push(link);
+  cpSync(join(fixtures, "scm-fake"), join(dir, "scm-fake"), { recursive: true });
+  return dir;
+}
 
 // ---------------------------------------------------------------------------
 // Test-Server und Worker
@@ -100,6 +169,11 @@ export interface Stack {
   events: FactoryEvent[];
   agent: FakeAgentState;
   sandbox: FakeSandboxState;
+  scm: FakeScmState;
+  /** Lokaler Git-Remote (bare repo) */
+  remote: string;
+  /** Alle Git-Aufrufe des Workers auf dem Host (Argumente, Umgebung, Ergebnis) */
+  gitCalls: { args: string[]; cwd: string; env: Record<string, string>; code: number }[];
   prepared: PreparedWorker;
   /** Aufrufe des Workers an den Server (Methode, Pfad, Header, Body, Status) */
   requests: RecordedRequest[];
@@ -143,7 +217,7 @@ export async function createStack(options: StackOptions = {}): Promise<Stack> {
   const serverDir = tempDir("quine-worker-server-");
   const workerDir = tempDir("quine-worker-data-");
   const quine = await startQuine({
-    env: { QUINE_DATA_DIR: serverDir, QUINE_WORKER_TOKEN: TOKEN },
+    env: { QUINE_DATA_DIR: serverDir, QUINE_WORKER_TOKEN: TOKEN, QUINE_PLUGINS_DIR: serverPlugins() },
     config: { dataDir: serverDir, dbPath: ":memory:", retryDelayMs: 0, ...options.server },
     logger: silentLogger,
     pluginLogger: () => silentLogger,
@@ -159,6 +233,15 @@ export async function createStack(options: StackOptions = {}): Promise<Stack> {
     const { writeFileSync } = await import("node:fs");
     writeFileSync(join(workerDir, "worker-plugins.json"), JSON.stringify(options.pluginConfigs));
   }
+
+  const remote = makeRemote();
+  fakeScm().remote = remote;
+  const gitCalls: Stack["gitCalls"] = [];
+  const recordingGit: GitRunner = async (args, opts) => {
+    const result = await runGit(args, opts);
+    gitCalls.push({ args: [...args], cwd: opts.cwd, env: { ...opts.env }, code: result.code });
+    return result;
+  };
 
   const requests: RecordedRequest[] = [];
   const realFetch = options.fetch ?? fetch;
@@ -188,6 +271,7 @@ export async function createStack(options: StackOptions = {}): Promise<Stack> {
       QUINE_PLUGINS_DIR: fixtures,
       QUINE_AGENT_PLUGIN: "@quine/plugin-agent-fake",
       QUINE_SANDBOX_PLUGIN: "@quine/plugin-sandbox-fake",
+      QUINE_SCM_PLUGIN: "@quine/plugin-scm-fake",
       QUINE_POLL_MS: "20",
       QUINE_POLL_MAX_MS: "100",
       QUINE_EVENT_RETRY_DELAY_MS: "5",
@@ -197,6 +281,7 @@ export async function createStack(options: StackOptions = {}): Promise<Stack> {
     logger: silentLogger,
     pluginLogger: () => silentLogger,
     fetch: recordingFetch,
+    git: recordingGit,
     onJobFinished: (jobId, outcome) => outcomes.push({ jobId, outcome }),
     ...(options.sleep ? { sleep: options.sleep } : {}),
   });
@@ -225,6 +310,9 @@ export async function createStack(options: StackOptions = {}): Promise<Stack> {
     events,
     agent,
     sandbox,
+    scm: fakeScm(),
+    remote,
+    gitCalls,
     prepared,
     requests,
     outcomes,
@@ -232,7 +320,7 @@ export async function createStack(options: StackOptions = {}): Promise<Stack> {
     api: (method, path, body) => http(method, path, body),
     workerApi: (path, body, headers = {}) => http("POST", `/worker${path}`, body, { authorization: `Bearer ${TOKEN}`, ...headers }),
     async project(over = {}) {
-      const r = await http<Project>("POST", "/api/projects", { name: "Testprojekt", repoUrl: "https://example.test/repo.git", scmPlugin: "x", ...over });
+      const r = await http<Project>("POST", "/api/projects", { name: "Testprojekt", repoUrl: "https://example.test/repo.git", scmPlugin: "@quine/plugin-scm-fake", ...over });
       if (r.status !== 201) throw new Error(`Projekt anlegen: ${r.status} ${JSON.stringify(r.json)}`);
       return r.json;
     },

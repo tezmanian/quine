@@ -1,6 +1,7 @@
 import type { AutomationLevel, Id, Plan, Project, StorageProvider, Task } from "@quine/plugin-sdk";
 import { ApiError, notFound } from "./errors.js";
 import { uuidv7 } from "./ids.js";
+import type { ScmRegistry } from "./pull-requests.js";
 import type { UnitOfWork } from "./unit.js";
 import type { TaskWorkflow } from "./workflow.js";
 import type { WorkerService } from "./worker-service.js";
@@ -38,6 +39,7 @@ export class TaskService {
       uow: UnitOfWork;
       workflow: TaskWorkflow;
       worker: WorkerService;
+      scm: ScmRegistry;
       now: () => Date;
       /** Phase 1 hat keinen Triage-Agenten: neue Aufgaben gehen direkt weiter nach `planning`. */
       autoTriage: boolean;
@@ -45,6 +47,8 @@ export class TaskService {
   ) {}
 
   async createProject(input: NewProject): Promise<Project> {
+    // Nur Repos auf den Hosts des SCM-Plugins (Entscheidung 0011, Punkt 4); sonst 400, bevor etwas gespeichert wird.
+    await this.deps.scm.checkRepo(input.scmPlugin, input.repoUrl);
     const project: Project = {
       id: uuidv7(),
       name: input.name,

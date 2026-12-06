@@ -9,7 +9,7 @@ import type { AgentEvent } from "@quine/plugin-sdk";
 import { ApiError, notFound, toHttpError } from "./errors.js";
 import type { Quine } from "./quine.js";
 import { taskView, taskViews } from "./views.js";
-import { agentEventSchema } from "./worker-service.js";
+import { agentEventSchema, completeResultSchema } from "./worker-service.js";
 
 // ---------------------------------------------------------------------------
 // Hilfen
@@ -117,7 +117,7 @@ const eventsBody = z.union([
 const completeBody = z
   .object({
     lockToken: z.string().min(1),
-    result: z.object({ plan: z.unknown().optional(), summary: z.string().optional() }).optional(),
+    result: completeResultSchema.optional(),
   })
   .strict();
 const failBody = z.object({ lockToken: z.string().min(1), error: z.string().min(1) }).strict();

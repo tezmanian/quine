@@ -3,6 +3,7 @@ import type { AgentEvent, Id, Job, Logger, Plan, Project, Run, StorageProvider, 
 import type { ServerConfig } from "./config.js";
 import { ApiError, lockLost, notFound } from "./errors.js";
 import { uuidv7 } from "./ids.js";
+import { latestPullRequest, type PullRequestRef, type PullRequests, type RunWithPr } from "./pull-requests.js";
 import { IN_PROGRESS, JOB_KINDS, STATUS_FOR_KIND, isJobKind, type JobKind, type Scheduler } from "./scheduler.js";
 import type { UnitOfWork } from "./unit.js";
 import type { EventQueue, TaskWorkflow } from "./workflow.js";
@@ -33,6 +34,23 @@ export const planResultSchema = z.object({
   risks: z.array(z.string()).default([]),
   evidenceIds: z.array(z.string()).default([]),
 });
+
+/** Ergebnis eines build-Jobs: Der Worker hat den Branch gepusht (Entscheidung 0011, Punkt 2). */
+export const pushResultSchema = z.object({
+  branch: z.string().min(1),
+  commit: z.string().regex(/^[0-9a-f]{40,64}$/, "Commit-ID (SHA) erwartet"),
+});
+
+export const completeResultSchema = z
+  .object({
+    plan: z.unknown().optional(),
+    summary: z.string().optional(),
+    push: pushResultSchema.optional(),
+    /** geänderte Dateien (nur für den Text des Pull Requests) */
+    files: z.array(z.string()).max(2000).optional(),
+  })
+  .strict();
+export type CompleteResult = z.infer<typeof completeResultSchema>;
 
 /** Nutzlast jedes Jobs: Der Lauf steht im Job, nicht im Arbeitsspeicher des Servers. */
 const jobPayloadSchema = z.object({
@@ -68,6 +86,7 @@ export interface WorkerServiceDeps {
   scheduler: Scheduler;
   workflow: TaskWorkflow;
   config: Pick<ServerConfig, "maxAttempts" | "lockMs" | "retryDelayMs" | "resumeDelayMs" | "limitFallbackMs">;
+  pullRequests: Pick<PullRequests, "openFor">;
   now: () => Date;
   log: Logger;
 }
@@ -298,8 +317,10 @@ export class WorkerService {
    */
   async complete(
     jobId: Id,
-    input: { lockToken: string; result?: { plan?: unknown; summary?: string | undefined } | undefined },
-  ): Promise<{ planId?: Id }> {
+    input: { lockToken: string; result?: CompleteResult | undefined },
+  ): Promise<{ planId?: Id; pullRequest?: PullRequestRef }> {
+    // Der Pull Request wird vor der Transaktion geöffnet: Der Aufruf an den Hoster dauert und gehört nicht in eine Datenbank-Transaktion.
+    const pullRequest = await this.preparePullRequest(jobId, input);
     const result = await this.deps.uow.run(async (tx, out) => {
       const job = await tx.jobs.get(jobId);
       if (!job) throw notFound("Job", jobId);
@@ -318,6 +339,7 @@ export class WorkerService {
         status: "succeeded",
         finishedAt: this.deps.now().toISOString(),
         ...(summary === undefined ? {} : { summary }),
+        ...(pullRequest === undefined ? {} : ({ pullRequest } as Partial<Run>)),
       });
 
       if (payload.data.phase === "plan") {
@@ -340,10 +362,47 @@ export class WorkerService {
         return { planId: created.id };
       }
       await this.deps.workflow.apply(tx, run.taskId, "run-succeeded", out, summary);
-      return {};
+      return pullRequest === undefined ? {} : { pullRequest };
     });
     this.forgetJob(jobId);
     return result;
+  }
+
+  /**
+   * Bei build-Jobs: Push prüfen, Pull Request öffnen (oder den vorhandenen weiterbenutzen). Vorher wird gelesen, ob der Job
+   * dem Aufrufer noch gehört, damit kein PR für einen Worker entsteht, dessen Sperre verloren ist. Plan-Jobs: nichts.
+   */
+  private async preparePullRequest(jobId: Id, input: { lockToken: string; result?: CompleteResult | undefined }): Promise<PullRequestRef | undefined> {
+    const read = this.deps.uow.read;
+    const job = await read.jobs.get(jobId);
+    if (!job) throw notFound("Job", jobId);
+    if (job.status !== "locked" || job.lockToken !== input.lockToken) throw lockLost(jobId);
+    const payload = jobPayloadSchema.safeParse(job.payload);
+    if (!payload.success || payload.data.phase !== "build") return undefined;
+    const run = await read.runs.get(payload.data.runId);
+    if (!run || run.status === "cancelled") return undefined; // die Transaktion meldet das Nötige
+
+    const push = input.result?.push;
+    if (!push) throw new ApiError(400, "invalid_request", "result.push fehlt (bei build-Jobs erforderlich)");
+    const task = await read.tasks.get(run.taskId);
+    if (!task) throw notFound("Aufgabe", run.taskId);
+    if (push.branch !== `quine/${task.id}`) {
+      throw new ApiError(400, "invalid_request", `result.push.branch muss quine/${task.id} sein`);
+    }
+    const project = await read.projects.get(task.projectId);
+    if (!project) throw notFound("Projekt", task.projectId);
+    const plans = await read.plans.list({ taskId: task.id });
+    const plan = [...plans].reverse().find((p) => p.approval?.decision === "approved") ?? plans.at(-1);
+    const previous = latestPullRequest((await read.runs.list({ taskId: task.id })) as RunWithPr[]);
+    return this.deps.pullRequests.openFor({
+      project,
+      task,
+      plan,
+      previous,
+      push,
+      files: input.result?.files ?? [],
+      summary: input.result?.summary,
+    });
   }
 
   private parsePlan(plan: unknown): z.infer<typeof planResultSchema> {

@@ -5,6 +5,7 @@ import { listen } from "./server.js";
 async function main(): Promise<void> {
   const quine = await startQuine();
   const server = await listen(quine);
+  quine.pullRequests.start(); // fragt offene Pull Requests ab (QUINE_PR_POLL_MS)
 
   let stopping = false;
   const stop = (signal: string): void => {

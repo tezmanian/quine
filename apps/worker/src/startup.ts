@@ -1,11 +1,13 @@
 import { readFileSync } from "node:fs";
 import { PluginHost, TypedEventBus, envSecretSource, type DiscoveredPlugin } from "@quine/core";
-import type { AgentAdapter, Logger, PluginManifest, SandboxProvider } from "@quine/plugin-sdk";
+import { join, resolve } from "node:path";
+import type { AgentAdapter, Logger, PluginManifest, SandboxProvider, ScmProvider } from "@quine/plugin-sdk";
 import { ServerApi } from "./api.js";
 import { loadWorkerConfig, type Env, type WorkerConfig } from "./config.js";
 import type { JobOutcome } from "./job.js";
 import { consoleLogger } from "./log.js";
 import { StartupError, checkImageVersion } from "./probe.js";
+import type { GitRunner } from "./push.js";
 import { Worker } from "./worker.js";
 
 export { StartupError } from "./probe.js";
@@ -20,6 +22,8 @@ export interface StartOptions {
   fetch?: typeof fetch;
   onJobFinished?: (jobId: string, outcome: JobOutcome) => void;
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+  /** Nur für Tests: andere Git-Ausführung (zeichnet Argumente und Umgebung auf) */
+  git?: GitRunner;
 }
 
 export interface PreparedWorker {
@@ -29,6 +33,7 @@ export interface PreparedWorker {
   api: ServerApi;
   agent: AgentAdapter;
   sandbox: SandboxProvider;
+  scm: ScmProvider;
   /** Hosts, die die Sandbox erreichen darf */
   networkAllow: string[];
   /** Namen der Plugins, die im Plugin-Ordner liegen, aber nicht geladen wurden (der Worker lädt nur Agent und Sandbox) */
@@ -66,7 +71,7 @@ function supports(manifest: PluginManifest, key: string): boolean {
   return props !== undefined && key in props;
 }
 
-function pick(plugins: DiscoveredPlugin[], name: string, extensionPoint: "agent" | "sandbox", config: WorkerConfig): DiscoveredPlugin {
+function pick(plugins: DiscoveredPlugin[], name: string, extensionPoint: "agent" | "sandbox" | "scm", config: WorkerConfig): DiscoveredPlugin {
   const found = plugins.find((p) => p.manifest.name === name);
   if (!found) throw new StartupError(`${extensionPoint}-Plugin ${name} nicht gefunden in ${config.pluginsDir}`);
   if (found.manifest.extensionPoint !== extensionPoint) {
@@ -97,7 +102,8 @@ export async function prepareWorker(options: StartOptions = {}): Promise<Prepare
   const { plugins } = await host.discover();
   const agentPlugin = pick(plugins, config.agentPlugin, "agent", config);
   const sandboxPlugin = pick(plugins, config.sandboxPlugin, "sandbox", config);
-  const skipped = plugins.filter((p) => p !== agentPlugin && p !== sandboxPlugin).map((p) => p.manifest.name);
+  const scmPlugin = pick(plugins, config.scmPlugin, "scm", config);
+  const skipped = plugins.filter((p) => p !== agentPlugin && p !== sandboxPlugin && p !== scmPlugin).map((p) => p.manifest.name);
 
   const fileConfigs = readPluginConfigs(config.pluginsFile);
   const sandboxConfig: Record<string, unknown> = { ...(fileConfigs[sandboxPlugin.manifest.name] ?? {}) };
@@ -110,9 +116,14 @@ export async function prepareWorker(options: StartOptions = {}): Promise<Prepare
 
   const loadedAgent = await host.load(agentPlugin, fileConfigs[agentPlugin.manifest.name] ?? {});
   const loadedSandbox = await host.load(sandboxPlugin, sandboxConfig);
+  const loadedScm = await host.load(scmPlugin, fileConfigs[scmPlugin.manifest.name] ?? {});
   const agent = loadedAgent.instance as AgentAdapter;
   const sandbox = loadedSandbox.instance as SandboxProvider;
-  log.info("Plugins geladen", { agent: agentPlugin.manifest.name, sandbox: sandboxPlugin.manifest.name, nichtGeladen: skipped.length });
+  const scm = loadedScm.instance as ScmProvider;
+  // Der Klon einer Sandbox liegt auf dem Host unter `<workDir>/<id>` (Sandbox-Plugin); nur dort können Commit und Push laufen.
+  const workDir = typeof loadedSandbox.config["workDir"] === "string" ? resolve(loadedSandbox.config["workDir"]) : undefined;
+  const cloneDir = (id: string): string | undefined => (workDir === undefined ? undefined : join(workDir, id));
+  log.info("Plugins geladen", { agent: agentPlugin.manifest.name, sandbox: sandboxPlugin.manifest.name, scm: scmPlugin.manifest.name, nichtGeladen: skipped.length });
 
   const detected = await agent.detect();
   if (!detected.installed) {
@@ -149,11 +160,15 @@ export async function prepareWorker(options: StartOptions = {}): Promise<Prepare
     api,
     agent,
     sandbox,
+    scm,
+    scmName: scmPlugin.manifest.name,
+    cloneDir,
+    ...(options.git ? { git: options.git } : {}),
     config,
     networkAllow,
     log,
     ...(options.sleep ? { sleep: options.sleep } : {}),
     ...(options.onJobFinished ? { onJobFinished: options.onJobFinished } : {}),
   });
-  return { worker, config, host, api, agent, sandbox, networkAllow, skipped, removedOrphans };
+  return { worker, config, host, api, agent, sandbox, scm, networkAllow, skipped, removedOrphans };
 }

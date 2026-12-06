@@ -39,7 +39,7 @@ describe("Start mit dem echten Storage-Plugin", () => {
     const res = await createApp(first).request("/api/projects", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ name: "bleibt", repoUrl: "https://example.test/r.git", scmPlugin: "x" }),
+      body: JSON.stringify({ name: "bleibt", repoUrl: "https://github.com/acme/widgets", scmPlugin: "@quine/plugin-scm-github" }),
     });
     const project = (await res.json()) as Project;
     expect(res.status).toBe(201);
@@ -103,7 +103,8 @@ describe("Start mit Test-Plugins", () => {
     expect(by["@quine/plugin-storage-other"]).toMatchObject({ status: "skipped" });
     expect(by["@quine/plugin-throws"]).toMatchObject({ status: "failed", error: { code: "plugin_load_failed", message: expect.stringContaining("Absicht") } });
     expect(by["invalid"]).toMatchObject({ status: "failed", error: { code: "manifest_invalid" } });
-    expect(list).toHaveLength(5);
+    expect(by["@quine/plugin-scm-fake"]).toMatchObject({ status: "loaded", extensionPoint: "scm" });
+    expect(list).toHaveLength(6);
   });
 
   it("Secrets: Umgebung und <QUINE_DATA_DIR>/.env, nur freigegebene, nie in Logs oder API", async () => {

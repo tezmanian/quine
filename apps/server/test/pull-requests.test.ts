@@ -1,0 +1,272 @@
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import type { Run, Task } from "@quine/plugin-sdk";
+import type { PullRequestRef } from "../src/pull-requests.js";
+import { TOKEN, ofType, pushResult, setup, sleep, tempDir, transitions, type Harness } from "./helpers.js";
+
+type ErrorReply = { error: { code: string; message: string; details?: unknown } };
+type RunView = Run & { pullRequest?: PullRequestRef };
+type TaskWithPr = Task & { pullRequest?: PullRequestRef };
+
+/** Aufgabe bis zum laufenden Build-Job bringen (Autopilot: kein Freigabeschritt). */
+async function building(h: Harness, over: Record<string, unknown> = {}) {
+  const p = await h.project({ automation: "autopilot", ...over });
+  const t = await h.task(p.id, { title: "Login bauen", body: "mit E-Mail" });
+  await h.queued(t.id);
+  const claim = await h.claim({ kinds: ["build"] });
+  if (!claim) throw new Error("kein Build-Job");
+  return { p, t, claim };
+}
+const complete = (h: Harness, claim: { job: { id: string; lockToken?: string | undefined } }, result: unknown) =>
+  h.worker<{ pullRequest?: PullRequestRef } & ErrorReply>(`/jobs/${claim.job.id}/complete`, { lockToken: claim.job.lockToken, result });
+
+describe("complete eines build-Jobs: Pull Request", () => {
+  it("öffnet den PR (Branch, Basis main, Titel, Text), speichert ihn am Lauf, Aufgabe → in-review, API zeigt den Link", async () => {
+    const h = await setup();
+    const { t, claim } = await building(h);
+    const r = await complete(h, claim, pushResult(t.id, { summary: "Login ist da", files: ["src/login.ts", "test/login.test.ts"] }));
+    expect(r.status).toBe(200);
+    expect(r.json.pullRequest).toEqual({ number: 1, url: "https://example.test/acme/widgets/pull/1" });
+
+    const open = h.scm.calls.filter((c) => c["method"] === "openPullRequest");
+    expect(open).toHaveLength(1);
+    const input = open[0]?.["input"] as { repoUrl: string; branch: string; base: string; title: string; body: string };
+    expect(input).toMatchObject({ repoUrl: "https://example.test/repo.git", branch: `quine/${t.id}`, base: "main", title: "Login bauen" });
+    expect(input.body).toContain("## Ziel");
+    expect(input.body).toContain("mit E-Mail");
+    expect(input.body).toContain("## Plan");
+    expect(input.body).toContain("- `src/login.ts`");
+    expect(input.body).toContain("Login ist da");
+    expect(input.body).toContain(`Erstellt von Quine, Aufgabe ${t.id}`);
+
+    expect(await h.getTask(t.id)).toMatchObject({ status: "in-review", pullRequest: { number: 1, url: "https://example.test/acme/widgets/pull/1" } });
+    expect(transitions(h.events, t.id).at(-1)).toBe("run-succeeded→in-review");
+    const run = await h.getRun(claim.run.id);
+    expect(run).toMatchObject({ status: "succeeded", summary: "Login ist da", pullRequest: { number: 1 } });
+    expect((await h.api<RunView[]>("GET", `/api/tasks/${t.id}/runs`)).json.at(-1)?.pullRequest?.number).toBe(1);
+    expect((await h.api<TaskWithPr[]>("GET", "/api/tasks")).json[0]?.pullRequest?.number).toBe(1);
+  });
+
+  it("Plan-Jobs öffnen keinen PR und ignorieren push", async () => {
+    const h = await setup();
+    const p = await h.project({ automation: "autopilot" });
+    const t = await h.task(p.id);
+    const claim = await h.claim({ kinds: ["plan"] });
+    const r = await h.worker(`/jobs/${claim?.job.id}/complete`, { lockToken: claim?.job.lockToken, result: { plan: { summary: "x" }, ...pushResult(t.id) } });
+    expect(r.status).toBe(200);
+    expect(h.scm.calls).toEqual([]);
+  });
+
+  it("Basis-Branch kommt aus defaultBase des SCM-Plugins (plugins.json)", async () => {
+    const dir = tempDir();
+    writeFileSync(join(dir, "plugins.json"), JSON.stringify({ "@quine/plugin-scm-fake": { defaultBase: "develop" } }));
+    const h = await setup({ config: { dataDir: dir } });
+    const { t, claim } = await building(h);
+    expect((await complete(h, claim, pushResult(t.id))).status).toBe(200);
+    expect((h.scm.calls[0]?.["input"] as { base: string }).base).toBe("develop");
+  });
+
+  it.each([
+    ["push fehlt", (_id: string) => ({ summary: "ohne Push" }), /result\.push fehlt/],
+    ["falscher Branch", (_id: string) => ({ push: { branch: "main", commit: "a".repeat(40) } }), /quine\//],
+    ["fremder Branch einer anderen Aufgabe", (_id: string) => ({ push: { branch: "quine/andere", commit: "a".repeat(40) } }), /quine\//],
+    ["ungültiger Commit", (id: string) => ({ push: { branch: `quine/${id}`, commit: "kein-sha" } }), /invalid_request|Ungültige Anfrage|Commit/],
+  ])("%s: 400, kein PR, Job bleibt gesperrt (der Worker kann ihn fehlschlagen lassen)", async (_label, make, message) => {
+    const h = await setup();
+    const { t, claim } = await building(h);
+    const r = await complete(h, claim, make(t.id));
+    expect(r.status).toBe(400);
+    expect(JSON.stringify(r.json)).toMatch(message);
+    expect(h.scm.calls).toEqual([]);
+    expect((await h.getTask(t.id)).status).toBe("running");
+    expect((await h.quine.storage.jobs.get(claim.job.id))?.status).toBe("locked");
+  });
+
+  it("falscher Sperr-Token: 409, und es wird kein PR geöffnet", async () => {
+    const h = await setup();
+    const { t, claim } = await building(h);
+    const r = await h.worker<ErrorReply>(`/jobs/${claim.job.id}/complete`, { lockToken: "geraten", result: pushResult(t.id) });
+    expect(r.status).toBe(409);
+    expect(r.json.error.code).toBe("lock_lost");
+    expect(h.scm.calls).toEqual([]);
+  });
+
+  it("der Hoster lehnt ab: 422 pull_request_failed mit der Meldung, nichts ist gespeichert; ein neuer Versuch klappt", async () => {
+    const h = await setup();
+    const { t, claim } = await building(h);
+    h.scm.openError = "GitHub: Pull Request öffnen fehlgeschlagen (HTTP 403)";
+    const r = await complete(h, claim, pushResult(t.id));
+    expect(r.status).toBe(422);
+    expect(r.json.error).toMatchObject({ code: "pull_request_failed", message: expect.stringContaining("HTTP 403") });
+    expect((await h.getTask(t.id)).status).toBe("running");
+    expect(await h.getRun(claim.run.id)).toMatchObject({ status: "running" });
+    expect(((await h.getRun(claim.run.id)) as RunView).pullRequest).toBeUndefined();
+
+    delete h.scm.openError;
+    expect((await complete(h, claim, pushResult(t.id))).status).toBe(200);
+    expect((await h.getTask(t.id)).status).toBe("in-review");
+  });
+
+  it("zweite Umsetzung (nach changes-requested): der vorhandene PR wird weiterbenutzt und kommentiert, kein zweiter geöffnet", async () => {
+    const h = await setup();
+    const { t, claim } = await building(h, { automation: "semi-auto" });
+    expect((await complete(h, claim, pushResult(t.id, { summary: "erste Fassung" }))).json.pullRequest?.number).toBe(1);
+
+    await h.quine.uow.run((tx, out) => h.quine.workflow.apply(tx, t.id, "changes-requested", out, "bitte ändern"));
+    await h.queued(t.id); // neuer Plan, Freigabe, Start
+    const second = await h.claim({ kinds: ["build"] });
+    expect(second?.run.id).not.toBe(claim.run.id);
+    const r = await complete(h, second as NonNullable<typeof second>, pushResult(t.id, { summary: "zweite Fassung", push: { branch: `quine/${t.id}`, commit: "b".repeat(40) } }));
+    expect(r.status).toBe(200);
+    expect(r.json.pullRequest).toEqual({ number: 1, url: "https://example.test/acme/widgets/pull/1" });
+
+    expect(h.scm.calls.filter((c) => c["method"] === "openPullRequest")).toHaveLength(1);
+    const comments = h.scm.calls.filter((c) => c["method"] === "comment");
+    expect(comments).toHaveLength(1);
+    expect(comments[0]).toMatchObject({ number: 1 });
+    expect(String(comments[0]?.["body"])).toContain("bbbbbbbbbbbb");
+    expect(String(comments[0]?.["body"])).toContain("zweite Fassung");
+    expect(((await h.getRun(second?.run.id ?? "")) as RunView).pullRequest?.number).toBe(1);
+    expect((await h.getTask(t.id)).status).toBe("in-review");
+  });
+
+  it("war der frühere PR inzwischen gemergt oder geschlossen, wird ein neuer geöffnet", async () => {
+    const h = await setup();
+    const { t, claim } = await building(h, { automation: "semi-auto" });
+    await complete(h, claim, pushResult(t.id));
+    h.scm.prStates[1] = "closed";
+    await h.quine.uow.run((tx, out) => h.quine.workflow.apply(tx, t.id, "changes-requested", out));
+    await h.queued(t.id);
+    const second = await h.claim({ kinds: ["build"] });
+    const r = await complete(h, second as NonNullable<typeof second>, pushResult(t.id));
+    expect(r.json.pullRequest?.number).toBe(2);
+    expect(h.scm.calls.filter((c) => c["method"] === "openPullRequest")).toHaveLength(2);
+  });
+});
+
+describe("Abfrage der Pull Requests", () => {
+  async function inReview(h: Harness, over: Record<string, unknown> = {}) {
+    const { t, claim } = await building(h, over);
+    await complete(h, claim, pushResult(t.id));
+    return t;
+  }
+
+  it("gemergt → merged → done; geschlossen ohne Merge → pr-closed → cancelled; offen → bleibt in-review", async () => {
+    const h = await setup();
+    const p = await h.project({ automation: "autopilot", maxParallelRuns: 3 });
+    const ids: string[] = [];
+    for (const title of ["A", "B", "C"]) {
+      const t = await h.task(p.id, { title });
+      await h.queued(t.id);
+      const claim = await h.claim({ kinds: ["build"] });
+      expect(claim?.task.id).toBe(t.id);
+      await complete(h, claim as NonNullable<typeof claim>, pushResult(t.id));
+      ids.push(t.id);
+    }
+    h.scm.prStates[1] = "merged";
+    h.scm.prStates[2] = "closed";
+    await h.quine.pullRequests.pollOnce();
+    expect((await h.getTask(ids[0] as string)).status).toBe("done");
+    expect((await h.getTask(ids[1] as string)).status).toBe("cancelled");
+    expect((await h.getTask(ids[2] as string)).status).toBe("in-review");
+    expect(transitions(h.events, ids[0] as string).at(-1)).toBe("merged→done");
+    expect(transitions(h.events, ids[1] as string).at(-1)).toBe("pr-closed→cancelled");
+    expect(ofType(h.events, "task.status").filter((e) => e.taskId === ids[2]).at(-1)?.status).toBe("in-review");
+  });
+
+  it("ein Fehler beim Abfragen (Hoster nicht erreichbar) lässt die Aufgabe stehen; die nächste Runde klappt", async () => {
+    const h = await setup();
+    const t = await inReview(h);
+    h.scm.getError = "GitHub: nicht erreichbar";
+    h.scm.prStates[1] = "merged";
+    await h.quine.pullRequests.pollOnce();
+    expect((await h.getTask(t.id)).status).toBe("in-review");
+    delete h.scm.getError;
+    await h.quine.pullRequests.pollOnce();
+    expect((await h.getTask(t.id)).status).toBe("done");
+  });
+
+  it("Aufgaben ohne PR und Aufgaben in anderen Zuständen werden nicht abgefragt", async () => {
+    const h = await setup();
+    const p = await h.project({ automation: "autopilot" });
+    await h.task(p.id);
+    await h.quine.pullRequests.pollOnce();
+    expect(h.scm.calls).toEqual([]);
+  });
+
+  it("wurde die Aufgabe inzwischen anders bewegt (abgebrochen), ändert die Abfrage nichts", async () => {
+    const h = await setup();
+    const t = await inReview(h);
+    h.scm.prStates[1] = "merged";
+    await h.api("POST", `/api/tasks/${t.id}/cancel`);
+    await h.quine.pullRequests.pollOnce();
+    expect((await h.getTask(t.id)).status).toBe("cancelled");
+  });
+
+  it("start() fragt alle QUINE_PR_POLL_MS ab, stop() hört auf; prPollMs 0 schaltet ab", async () => {
+    const h = await setup({ config: { prPollMs: 25 } });
+    const t = await inReview(h);
+    h.quine.pullRequests.start();
+    h.scm.prStates[1] = "merged";
+    for (let i = 0; i < 100 && (await h.getTask(t.id)).status !== "done"; i++) await sleep(20);
+    expect((await h.getTask(t.id)).status).toBe("done");
+    await h.quine.pullRequests.stop();
+    const calls = h.scm.calls.length;
+    await sleep(80);
+    expect(h.scm.calls.length).toBe(calls);
+
+    const off = await setup({ config: { prPollMs: 0 } });
+    const t2 = await inReview(off);
+    off.quine.pullRequests.start();
+    off.scm.prStates[1] = "merged";
+    await sleep(100);
+    expect((await off.getTask(t2.id)).status).toBe("in-review");
+  });
+
+  it("QUINE_PR_POLL_MS ist einstellbar, Standard 60 s", async () => {
+    expect((await setup()).quine.config.prPollMs).toBe(60_000);
+    expect((await setup({ env: { QUINE_PR_POLL_MS: "1500" } })).quine.config.prPollMs).toBe(1500);
+  });
+});
+
+describe("Projekt anlegen: repoUrl gegen die Hosts des SCM-Plugins (Entscheidung 0011, Punkt 4)", () => {
+  const base = { name: "P", scmPlugin: "@quine/plugin-scm-fake" };
+
+  it("erlaubter Host: 201", async () => {
+    const h = await setup();
+    expect((await h.api("POST", "/api/projects", { ...base, repoUrl: "https://example.test/acme/widgets" })).status).toBe(201);
+  });
+
+  it.each([
+    ["fremder Host", "https://evil.test/acme/widgets", "repo_host_not_allowed"],
+    ["Host mit erlaubtem Namen als Teil", "https://example.test.evil.test/a/b", "repo_host_not_allowed"],
+    ["http statt https", "http://example.test/acme/widgets", "invalid_repo_url"],
+    ["ssh", "ssh://git@example.test/acme/widgets", "invalid_repo_url"],
+    ["Zugangsdaten in der URL", "https://user:pw@example.test/acme/widgets", "invalid_repo_url"],
+    ["lokaler Pfad", "/srv/repo", "invalid_repo_url"],
+    ["file-URL", "file:///srv/repo", "invalid_repo_url"],
+    ["keine URL", "kein repo", "invalid_repo_url"],
+    ["Form, die das Plugin ablehnt", "https://example.test/bad-shape/x", "invalid_repo_url"],
+  ])("%s: 400 %s, nichts wird gespeichert", async (_label, repoUrl, code) => {
+    const h = await setup();
+    const r = await h.api<ErrorReply>("POST", "/api/projects", { ...base, repoUrl });
+    expect(r.status).toBe(400);
+    expect(r.json.error.code).toBe(code);
+    expect((await h.api<unknown[]>("GET", "/api/projects")).json).toEqual([]);
+  });
+
+  it("unbekanntes oder kein-SCM-Plugin: 400 unknown_scm_plugin", async () => {
+    const h = await setup();
+    for (const scmPlugin of ["@quine/plugin-gibt-es-nicht", "@quine/plugin-storage-sqlite"]) {
+      const r = await h.api<ErrorReply>("POST", "/api/projects", { name: "P", scmPlugin, repoUrl: "https://example.test/a/b" });
+      expect([scmPlugin, r.status, r.json.error.code]).toEqual([scmPlugin, 400, "unknown_scm_plugin"]);
+    }
+  });
+
+  it("Token der Worker-API steht in keiner Antwort", async () => {
+    const h = await setup();
+    const r = await h.api("POST", "/api/projects", { ...base, repoUrl: "https://evil.test/a/b" });
+    expect(JSON.stringify(r.json)).not.toContain(TOKEN);
+  });
+});

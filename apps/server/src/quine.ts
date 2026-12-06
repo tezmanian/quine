@@ -4,6 +4,7 @@ import { loadConfig, type Env, type ServerConfig } from "./config.js";
 import { EventHub } from "./hub.js";
 import { consoleLogger } from "./log.js";
 import { PluginAdmin, type PluginEntry } from "./plugin-admin.js";
+import { PullRequests, ScmRegistry } from "./pull-requests.js";
 import { PluginsConfigStore } from "./plugins-config.js";
 import { Scheduler } from "./scheduler.js";
 import { TaskService } from "./task-service.js";
@@ -45,6 +46,8 @@ export interface Quine {
   scheduler: Scheduler;
   worker: WorkerService;
   tasks: TaskService;
+  /** Pull Requests öffnen und (alle `prPollMs`) abfragen; `start()` macht `main.ts` */
+  pullRequests: PullRequests;
   close(): Promise<void>;
 }
 
@@ -102,8 +105,10 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   const uow = new UnitOfWork(storage, bus);
   const workflow = new TaskWorkflow(now);
   const scheduler = new Scheduler();
-  const worker = new WorkerService({ uow, scheduler, workflow, config, now, log });
-  const tasks = new TaskService({ uow, workflow, worker, now, autoTriage: options.autoTriage ?? true });
+  const scm = new ScmRegistry(host);
+  const pullRequests = new PullRequests({ uow, workflow, scm, config, log, reportError: (error, source) => reportError(error, source) });
+  const worker = new WorkerService({ uow, scheduler, workflow, config, pullRequests, now, log });
+  const tasks = new TaskService({ uow, workflow, worker, scm, now, autoTriage: options.autoTriage ?? true });
 
   return {
     config,
@@ -119,9 +124,11 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     scheduler,
     worker,
     tasks,
+    pullRequests,
     async close() {
       if (closed) return;
       closed = true;
+      await pullRequests.stop();
       const closable = storage as StorageProvider & { close?: () => void };
       closable.close?.();
     },

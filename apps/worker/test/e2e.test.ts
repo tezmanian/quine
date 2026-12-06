@@ -1,13 +1,22 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import type { AgentEvent, AgentTask, Plan, Run, Task } from "@quine/plugin-sdk";
+import type { AgentEvent, AgentTask, Plan, Run, Task, Workspace } from "@quine/plugin-sdk";
 import { PLAN_FILE } from "../src/prompts.js";
-import { TOKEN, createStack, fakeSandbox, sleep, waitFor, type Stack } from "./stack.js";
+import { TOKEN, cloneOf, createStack, fakeSandbox, git, sleep, waitFor, type Stack } from "./stack.js";
 
 const PLAN = JSON.stringify({ summary: "Login mit E-Mail", steps: ["Formular", "Route"], files: ["src/login.ts"], tests: ["test/login.test.ts"], risks: ["Passwörter"] });
 const GIT_STATUS = " M src/a.ts\0?? neu datei.txt\0R  b.ts\0a.ts\0";
 
 /** Fake-Agent: Planung schreibt den Plan, Umsetzung meldet eigene Ereignisse. */
-async function* normalScript(task: AgentTask): AsyncGenerator<AgentEvent> {
+/** Die Umsetzung ändert wirklich eine Datei im Klon (sonst schlägt der Build fehl: keine Änderungen). */
+export function changeFile(ws: unknown, rel = "src/a.ts", content = "export const a = 1;\n"): void {
+  const path = join(cloneOf(ws), rel);
+  mkdirSync(join(path, ".."), { recursive: true });
+  writeFileSync(path, content);
+}
+
+async function* normalScript(task: AgentTask, ws: Workspace): AsyncGenerator<AgentEvent> {
   if (task.phase === "plan") {
     fakeSandbox().planFile = PLAN;
     yield { type: "message", text: "Ich plane" };
@@ -15,6 +24,7 @@ async function* normalScript(task: AgentTask): AsyncGenerator<AgentEvent> {
     yield { type: "done", ok: true, summary: "Plan geschrieben" };
   } else {
     yield { type: "message", text: "Ich setze um" };
+    changeFile(ws);
     yield { type: "tool_call", name: "Write", input: { file_path: "/workspace/src/a.ts" } };
     yield { type: "file_change", path: "src/a.ts" };
     yield { type: "usage", tokens: 321 };
@@ -39,7 +49,7 @@ describe("Ende-zu-Ende: Aufgabe von der Planung bis zur Prüfung", () => {
 
     // Sandbox: Repo, Branch und Netz aus dem Agent-Plugin (permissionsOf), nichts sonst
     expect(s.sandbox.created).toHaveLength(1);
-    expect(s.sandbox.created[0]?.input).toEqual({ repoUrl: "https://example.test/owner/repo.git", branch: `quine/${t.id}`, networkAllow: ["api.example.test"] });
+    expect(s.sandbox.created[0]?.input).toEqual({ repoUrl: s.remote, branch: `quine/${t.id}`, networkAllow: ["api.example.test"] });
     // Agent: Lauf-ID des Servers, Phase, Prompt mit Aufgabe und Planort
     const planTask = s.agent.runs?.[0]?.task as AgentTask;
     expect(planTask).toMatchObject({ runId: planRun.id, phase: "plan", mcpServers: {} });
@@ -437,7 +447,11 @@ describe("Ende-zu-Ende: Abbruch, Sperre, Herzschlag", () => {
     const t = await s.task(p.id);
     await s.start();
     await waitFor(async () => (await statusOf(s, t.id)) === "awaiting-approval", 8000);
-    expect(s.calls("/heartbeat")).toEqual([]);
+    // Während der Agent Ereignisse liefert, braucht es keinen Herzschlag. Davor (Klon der Sandbox anlegen) kann einer nötig sein.
+    const firstEvents = s.requests.findIndex((r) => r.path.endsWith("/events"));
+    const lateBeats = s.requests.map((r, i) => (r.path.endsWith("/heartbeat") && i > firstEvents ? i : -1)).filter((i) => i >= 0);
+    expect(firstEvents).toBeGreaterThanOrEqual(0);
+    expect(lateBeats).toEqual([]);
     expect(s.outcomes[0]?.outcome.kind).toBe("completed");
   });
 

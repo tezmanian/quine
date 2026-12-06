@@ -1,6 +1,6 @@
 import Database from "better-sqlite3";
 import { describe, expect, it } from "vitest";
-import type { StorageProvider } from "@quine/plugin-sdk";
+import type { Run, StorageProvider } from "@quine/plugin-sdk";
 import { NotFoundError } from "../src/index.js";
 import { connect, evidence, openStorage, plan, project, run, seedParents, task, tempDbPath } from "./helpers.js";
 
@@ -26,7 +26,7 @@ describe("Verbindung und Migration", () => {
       .all()
       .map((r) => (r as { name: string }).name);
     expect(names).toEqual(["evidence", "jobs", "plans", "projects", "runs", "tasks"]);
-    expect(raw.prepare("select count(*) as n from __drizzle_migrations").get()).toEqual({ n: 2 });
+    expect(raw.prepare("select count(*) as n from __drizzle_migrations").get()).toEqual({ n: 3 });
     raw.close();
   });
 
@@ -183,6 +183,19 @@ describe("runs", () => {
     await s.runs.insert(run({ id: "r2", phase: "plan", status: "failed" }));
     expect((await s.runs.list({ taskId: task().id })).length).toBe(2);
     expect((await s.runs.list({ status: "failed" })).map((x) => x.id)).toEqual(["r2"]);
+  });
+
+  it("pullRequest (nicht im SDK-Typ): wird als JSON gespeichert, gelesen, gefiltert und fehlt, solange keiner da ist", async () => {
+    const s = await openStorage();
+    await seedParents(s);
+    const r = run();
+    await s.runs.insert(r);
+    expect(await s.runs.get(r.id)).not.toHaveProperty("pullRequest");
+    const pr = { number: 7, url: "https://github.com/acme/widgets/pull/7" };
+    const updated = await s.runs.update(r.id, { status: "succeeded", pullRequest: pr } as Partial<Run>);
+    expect(updated).toMatchObject({ status: "succeeded", pullRequest: pr });
+    expect(await s.runs.get(r.id)).toMatchObject({ pullRequest: pr });
+    expect((await s.runs.list({ taskId: task().id }))[0]).toMatchObject({ pullRequest: pr });
   });
 
   it("verlangt eine vorhandene Aufgabe", async () => {

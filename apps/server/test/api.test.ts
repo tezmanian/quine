@@ -31,14 +31,14 @@ describe("Projekte", () => {
     const created = await h.api<Project>("POST", "/api/projects", {
       name: "Demo",
       repoUrl: "https://example.test/demo.git",
-      scmPlugin: "@quine/plugin-scm-github",
+      scmPlugin: "@quine/plugin-scm-fake",
     });
     expect(created.status).toBe(201);
     expect(created.json).toEqual({
       id: expect.stringMatching(/^[0-9a-f-]{36}$/),
       name: "Demo",
       repoUrl: "https://example.test/demo.git",
-      scmPlugin: "@quine/plugin-scm-github",
+      scmPlugin: "@quine/plugin-scm-fake",
       automation: "suggest",
       intakeLabel: "factory",
       maxParallelRuns: 2,

@@ -1,0 +1,23 @@
+{
+  "name": "@quine/plugin-scm-github",
+  "version": "0.1.0",
+  "extensionPoint": "scm",
+  "displayName": "GitHub",
+  "description": "Repo-Hoster GitHub: Klon-URL, Git-Zugangsdaten als Umgebung, Pull Requests über die REST-API (Octokit)",
+  "permissions": {
+    "network": ["api.github.com", "github.com"],
+    "secrets": ["GITHUB_TOKEN"]
+  },
+  "configSchema": {
+    "type": "object",
+    "properties": {
+      "defaultBase": {
+        "type": "string",
+        "minLength": 1,
+        "default": "main",
+        "description": "Branch, in den Pull Requests zielen (Basis), wenn nichts anderes angegeben ist"
+      }
+    },
+    "additionalProperties": false
+  }
+}

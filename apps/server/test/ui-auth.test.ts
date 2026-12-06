@@ -53,7 +53,7 @@ describe("UI-Token (QUINE_UI_TOKEN)", () => {
   it("mit richtigem Token läuft die API; abgewiesene Aufrufe ändern nichts", async () => {
     const h = await setup({ config: { uiToken: UI } });
     const headers = { authorization: `Bearer ${UI}` };
-    const body = { name: "P", repoUrl: "r", scmPlugin: "s" };
+    const body = { name: "P", repoUrl: "https://example.test/r.git", scmPlugin: "@quine/plugin-scm-fake" };
     expect((await h.request("POST", "/api/projects", body)).status).toBe(401);
     expect((await h.request("GET", "/api/projects", undefined, headers)).json).toEqual([]);
     const created = await h.request<{ id: string }>("POST", "/api/projects", body, headers);
@@ -106,7 +106,7 @@ describe("UI-Token (QUINE_UI_TOKEN)", () => {
     const res = await fetch(`http://127.0.0.1:${server.port}/api/projects`, {
       method: "POST",
       headers: { authorization: `Bearer ${UI}`, "content-type": "application/json" },
-      body: JSON.stringify({ name: "P", repoUrl: "r", scmPlugin: "s" }),
+      body: JSON.stringify({ name: "P", repoUrl: "https://example.test/r.git", scmPlugin: "@quine/plugin-scm-fake" }),
     });
     expect(res.status).toBe(201);
     const project = (await res.json()) as { id: string };

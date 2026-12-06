@@ -1,0 +1,13 @@
+{
+  "name": "@quine/plugin-scm-fake",
+  "version": "0.0.0",
+  "extensionPoint": "scm",
+  "displayName": "Fake-SCM",
+  "description": "Test-Plugin: tut so, als wäre example.test ein Repo-Hoster",
+  "permissions": { "network": ["example.test"] },
+  "configSchema": {
+    "type": "object",
+    "properties": { "defaultBase": { "type": "string", "minLength": 1, "default": "main" } },
+    "additionalProperties": false
+  }
+}

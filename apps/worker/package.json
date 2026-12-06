@@ -16,7 +16,8 @@
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
-    "start": "node dist/main.js"
+    "start": "node dist/main.js",
+    "try-pr": "node scripts/try-pr.ts"
   },
   "dependencies": {
     "@quine/core": "workspace:*",
@@ -24,6 +25,7 @@
     "zod": "^3.23.8"
   },
   "devDependencies": {
+    "@quine/plugin-scm-github": "workspace:*",
     "@quine/server": "workspace:*",
     "@types/node": "^22.10.0",
     "typescript": "^5.6.0",

@@ -86,6 +86,8 @@ export const runs = sqliteTable(
     startedAt: text("started_at"),
     finishedAt: text("finished_at"),
     summary: text("summary"),
+    /** JSON: `{ number, url }` des Pull Requests (nicht im SDK-Typ `Run`, siehe ARCHITECTURE.md); NULL, solange keiner offen ist */
+    pullRequest: text("pull_request"),
   },
   (t) => [index("runs_task_idx").on(t.taskId), index("runs_status_idx").on(t.status)],
 );

@@ -7,6 +7,7 @@ export type Env = Readonly<Record<string, string | undefined>>;
 
 export const DEFAULT_AGENT_PLUGIN = "@quine/plugin-agent-claude-code";
 export const DEFAULT_SANDBOX_PLUGIN = "@quine/plugin-sandbox-docker";
+export const DEFAULT_SCM_PLUGIN = "@quine/plugin-scm-github";
 
 export interface WorkerConfig {
   /** Basis-URL des Servers, z. B. `http://127.0.0.1:3000` (`QUINE_SERVER_URL`) */
@@ -24,6 +25,11 @@ export interface WorkerConfig {
   pluginsDir: string;
   agentPlugin: string;
   sandboxPlugin: string;
+  /** SCM-Plugin für Klon-URL und Zugangsdaten des Pushs (`QUINE_SCM_PLUGIN`); muss das des Projekts sein */
+  scmPlugin: string;
+  /** Autor und Committer der Commits des Workers (`QUINE_GIT_AUTHOR_NAME`/`QUINE_GIT_AUTHOR_EMAIL`) */
+  gitAuthorName: string;
+  gitAuthorEmail: string;
   /** Wie viele Jobs gleichzeitig laufen (`QUINE_WORKER_CONCURRENCY`, Standard 1) */
   concurrency: number;
   /** Wartezeit zwischen zwei Abfragen, wenn es nichts zu tun gibt */
@@ -110,6 +116,9 @@ export function loadWorkerConfig(processEnv: Env = process.env, overrides: Parti
     pluginsDir: resolve(env["QUINE_PLUGINS_DIR"] ?? defaultPluginsDir()),
     agentPlugin: env["QUINE_AGENT_PLUGIN"] ?? DEFAULT_AGENT_PLUGIN,
     sandboxPlugin: env["QUINE_SANDBOX_PLUGIN"] ?? DEFAULT_SANDBOX_PLUGIN,
+    scmPlugin: env["QUINE_SCM_PLUGIN"] ?? DEFAULT_SCM_PLUGIN,
+    gitAuthorName: env["QUINE_GIT_AUTHOR_NAME"] ?? "Quine",
+    gitAuthorEmail: env["QUINE_GIT_AUTHOR_EMAIL"] ?? "quine@localhost",
     concurrency: intFrom(env, "QUINE_WORKER_CONCURRENCY", 1, 1),
     pollMs: intFrom(env, "QUINE_POLL_MS", 2000, 10),
     pollMaxMs: intFrom(env, "QUINE_POLL_MAX_MS", 30_000, 10),
