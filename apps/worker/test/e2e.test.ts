@@ -261,6 +261,16 @@ describe("Ende-zu-Ende: Fehler", () => {
     expect((await s.api<Plan[]>("GET", `/api/tasks/${t.id}/plans`)).json).toEqual([]);
   });
 
+  it("Build ohne Änderungen (nur .quine/) gilt als fehlgeschlagen (Entscheidung 0010)", async () => {
+    const s = await createStack({ agent: { script: normalScript }, sandbox: { gitStatus: "?? .quine/plan.json\u0000" } });
+    const p = await s.project({ automation: "autopilot" });
+    const t = await s.task(p.id);
+    await s.start();
+    await waitFor(async () => s.outcomes.some((o) => o.outcome.kind === "failed"), 10_000);
+    const failed = s.outcomes.find((o) => o.outcome.kind === "failed")?.outcome as { error: string };
+    expect(failed.error).toMatch(/keine Dateien geändert/);
+  });
+
   it("git status schlägt fehl: kein file_change, der Lauf gilt trotzdem als erfolgreich", async () => {
     const s = await createStack({ agent: { script: normalScript }, sandbox: { gitStatusFails: true } });
     const p = await s.project({ automation: "autopilot" });
@@ -369,7 +379,11 @@ describe("Ende-zu-Ende: Abbruch, Sperre, Herzschlag", () => {
     await waitFor(() => s.outcomes.length === 1, 8000);
     expect(s.outcomes[0]?.outcome).toEqual({ kind: "cancelled", reason: "lock-lost" });
     const eventCalls = s.calls("/events");
-    expect(eventCalls.at(-1)?.status).toBe(409);
+    // Ein Aufruf bekam 409; ein danach schon unterwegs gewesener Aufruf kann beim Abbruch als Fehler enden,
+    // aber keiner ging nach dem 409 noch erfolgreich durch.
+    const first409 = eventCalls.findIndex((c) => c.status === 409);
+    expect(first409).toBeGreaterThanOrEqual(0);
+    expect(eventCalls.slice(first409 + 1).filter((c) => typeof c.status === "number" && c.status < 300)).toEqual([]);
     expect(s.agent.cancelled?.length).toBeGreaterThan(0);
     expect(s.calls("/complete")).toEqual([]);
     expect(s.calls("/fail")).toEqual([]);

@@ -241,6 +241,10 @@ export class JobRun {
     const { run } = this.result.claim;
     if (run.phase === "plan") return { plan: await this.readPlan(ws), summary: done.summary };
     const changed = await changedFiles(ws, this.deps.log);
+    // Ein Build ohne Änderungen ist kein Erfolg (Entscheidung 0010, Punkt 8). `.quine/` sind Arbeitsdateien des Workers.
+    if (changed && changed.paths.every((p) => p === ".quine" || p.startsWith(".quine/"))) {
+      throw new Error("Der Build hat keine Dateien geändert");
+    }
     if (changed) {
       for (const path of changed.paths) this.sender.push({ type: "file_change", path });
       if (changed.truncated) this.sender.push({ type: "message", text: `Mehr als ${changed.paths.length} geänderte Dateien: Die Liste ist gekürzt.` });
