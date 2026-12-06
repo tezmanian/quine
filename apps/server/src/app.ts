@@ -283,8 +283,13 @@ function mountWorker(app: Hono, quine: Quine, token: string): void {
     const parsed = await readBody(c, eventsBody);
     // Die Form ist durch das Schema geprüft; `input` ist dort optional, im SDK-Typ nicht.
     const events = (Array.isArray(parsed) ? parsed : "events" in parsed ? parsed.events : [parsed]) as AgentEvent[];
-    // `?jobId=` sagt dem Server, welcher Job zum Lauf gehört (nötig nach einem Neustart des Servers).
-    return c.json(await worker.acceptEvents(c.req.param("id"), events, { jobId: c.req.query("jobId") }));
+    // Job-ID und Sperr-Token des Workers sind Pflicht (Entscheidung 0006): Der Server prüft sie mit jobs.extend.
+    const jobId = c.req.header("x-quine-job-id")?.trim();
+    const lockToken = c.req.header("x-quine-lock-token")?.trim();
+    if (!jobId || !lockToken) {
+      throw new ApiError(400, "missing_headers", "Die Header X-Quine-Job-Id und X-Quine-Lock-Token sind Pflicht");
+    }
+    return c.json(await worker.acceptEvents(c.req.param("id"), events, { jobId, lockToken }));
   });
 
   api.post("/jobs/:id/complete", async (c) => c.json(await worker.complete(c.req.param("id"), await readBody(c, completeBody))));

@@ -1,0 +1,127 @@
+import type { AgentAdapter, Logger, SandboxProvider } from "@quine/plugin-sdk";
+import { HttpError, type ClaimResult, type ServerApi } from "./api.js";
+import type { WorkerConfig } from "./config.js";
+import { JobRun, type JobOutcome } from "./job.js";
+
+export interface WorkerDeps {
+  api: Pick<ServerApi, "claim" | "events" | "heartbeat" | "complete" | "fail">;
+  agent: AgentAdapter;
+  sandbox: SandboxProvider;
+  config: Pick<WorkerConfig, "concurrency" | "pollMs" | "pollMaxMs" | "eventRetries" | "eventRetryDelayMs" | "heartbeatMs" | "model" | "effort">;
+  networkAllow: readonly string[];
+  log: Logger;
+  /** Zum Testen: andere Wartefunktion (Standard `setTimeout`) */
+  sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+  /** Wird nach jedem Job aufgerufen (Tests, Diagnose) */
+  onJobFinished?: (jobId: string, outcome: JobOutcome) => void;
+}
+
+/** Die Phasen, die ein Agent-Plugin übernehmen kann. */
+const KINDS = ["plan", "build"] as const;
+
+const defaultSleep = (ms: number, signal?: AbortSignal): Promise<void> =>
+  new Promise((resolve) => {
+    if (signal?.aborted) return resolve();
+    const timer = setTimeout(resolve, ms);
+    signal?.addEventListener("abort", () => (clearTimeout(timer), resolve()), { once: true });
+  });
+
+/**
+ * Die Schleife des Workers: Job holen → `JobRun` → nächster Job. `concurrency` Jobs laufen gleichzeitig,
+ * jeder mit eigener Sandbox. Nichts zu tun: kurz warten (`pollMs`). Fehler beim Abholen (Server weg): wachsende Wartezeit
+ * bis `pollMaxMs`. 401/403 (falsches Token) ist nicht heilbar und beendet den Worker mit einem Fehler.
+ */
+export class Worker {
+  private stopping = false;
+  private fatal: Error | undefined;
+  private readonly stopSignal = new AbortController();
+  private readonly active = new Set<JobRun>();
+  private running: Promise<void> | undefined;
+  /** Ergebnisse der beendeten Jobs (für Tests und Diagnose) */
+  readonly outcomes: { jobId: string; outcome: JobOutcome }[] = [];
+
+  constructor(private readonly deps: WorkerDeps) {}
+
+  get activeJobs(): number {
+    return this.active.size;
+  }
+
+  /** Läuft, bis `stop()` gerufen wird oder ein nicht heilbarer Fehler auftritt (dann wirft es ihn). */
+  run(): Promise<void> {
+    this.running ??= (async () => {
+      await Promise.all(Array.from({ length: this.deps.config.concurrency }, () => this.slot()));
+      if (this.fatal) throw this.fatal;
+    })();
+    return this.running;
+  }
+
+  /**
+   * Hört auf, neue Jobs zu holen, bricht laufende ab (sie melden sich als fehlgeschlagen, der Server stellt sie
+   * wieder ein), räumt ihre Sandboxes auf und kehrt zurück, wenn alles fertig ist.
+   */
+  async stop(): Promise<void> {
+    this.stopping = true;
+    this.stopSignal.abort();
+    for (const job of this.active) job.shutdown();
+    await this.running?.catch(() => undefined);
+  }
+
+  private async slot(): Promise<void> {
+    const { api, agent, config, log } = this.deps;
+    let failures = 0;
+    while (!this.stopping) {
+      let claimed: ClaimResult | undefined;
+      try {
+        claimed = await api.claim(KINDS, agent.id);
+        failures = 0;
+      } catch (error) {
+        if (error instanceof HttpError && (error.status === 401 || error.status === 403)) {
+          this.fatal = new Error(`Der Server lehnt das Worker-Token ab (HTTP ${error.status}). QUINE_WORKER_TOKEN prüfen.`);
+          this.stopping = true;
+          this.stopSignal.abort();
+          return;
+        }
+        failures += 1;
+        const wait = Math.min(config.pollMaxMs, config.pollMs * 2 ** Math.min(failures, 10));
+        log.warn("Jobs konnten nicht abgeholt werden", { message: error instanceof Error ? error.message : String(error), neuerVersuchInMs: wait });
+        await this.sleep(wait);
+        continue;
+      }
+      if (!claimed) {
+        await this.sleep(config.pollMs);
+        continue;
+      }
+      await this.handle(claimed);
+    }
+  }
+
+  private async handle(claimed: ClaimResult): Promise<void> {
+    const { job } = claimed.claim;
+    if (this.stopping) {
+      // Zwischen Abholen und Beenden: nicht anfangen, dem Server gleich zurückgeben.
+      await this.deps.api.fail(job.id, job.lockToken ?? "", "Worker wurde beendet").catch(() => undefined);
+      return;
+    }
+    let run: JobRun;
+    try {
+      run = new JobRun(this.deps, claimed);
+    } catch (error) {
+      this.deps.log.error("Job nicht startbar", { jobId: job.id, message: error instanceof Error ? error.message : String(error) });
+      return;
+    }
+    this.active.add(run);
+    try {
+      const outcome = await run.start();
+      this.outcomes.push({ jobId: job.id, outcome });
+      this.deps.onJobFinished?.(job.id, outcome);
+    } catch (error) {
+      this.deps.log.error("Job ist unerwartet abgebrochen", { jobId: job.id, message: error instanceof Error ? error.message : String(error) });
+    } finally {
+      this.active.delete(run);
+    }
+  }
+
+  private sleep(ms: number): Promise<void> {
+    return (this.deps.sleep ?? defaultSleep)(ms, this.stopSignal.signal);
+  }
+}

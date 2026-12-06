@@ -49,11 +49,11 @@ describe("Herzschlag", () => {
     const claim = await h.claim();
     const before = claim?.job.lockedUntil as string;
     await sleep(25);
-    expect((await h.worker(`/runs/${claim?.run.id}/events`, { type: "message", text: "noch da" })).status).toBe(200);
+    expect((await h.sendEvents(claim, { type: "message", text: "noch da" })).status).toBe(200);
     const after = (await lockedUntil(h, claim?.job.id ?? "")) as string;
     expect(after > before).toBe(true);
     await sleep(25);
-    await h.worker(`/runs/${claim?.run.id}/events`, [{ type: "usage", tokens: 5 }]);
+    await h.sendEvents(claim, [{ type: "usage", tokens: 5 }]);
     expect(((await lockedUntil(h, claim?.job.id ?? "")) as string) > after).toBe(true);
   });
 
@@ -63,7 +63,7 @@ describe("Herzschlag", () => {
     await h.task(p.id);
     const claim = await h.claim();
     await sleep(250);
-    await h.worker(`/runs/${claim?.run.id}/events`, { type: "message", text: "lebe" }); // Frist: jetzt + 400
+    await h.sendEvents(claim, { type: "message", text: "lebe" }); // Frist: jetzt + 400
     await sleep(250); // 500 ms nach der Vergabe: die ursprüngliche Frist (400) ist vorbei
     expect(await h.claim()).toBeUndefined(); // nicht neu vergeben
     const done = await h.worker(`/jobs/${claim?.job.id}/complete`, { lockToken: claim?.job.lockToken, result: { plan: PLAN } });
@@ -122,7 +122,7 @@ describe("Herzschlag", () => {
     const t = await h.task(p.id);
     const claim = await h.claim();
     await h.api("POST", `/api/tasks/${t.id}/cancel`);
-    const events = await h.worker<{ accepted: number; cancel: boolean }>(`/runs/${claim?.run.id}/events`, { type: "message", text: "x" });
+    const events = await h.sendEvents<{ accepted: number; cancel: boolean }>(claim, { type: "message", text: "x" });
     expect(events.json).toEqual({ accepted: 0, cancel: true });
     // Der Job wurde mit dem Abbruch geschlossen: auch der Herzschlag erfährt es (409).
     expect((await h.worker(`/jobs/${claim?.job.id}/heartbeat`, { lockToken: claim?.job.lockToken })).status).toBe(409);
@@ -136,18 +136,21 @@ describe("Herzschlag", () => {
     const one = await h.claim();
     const two = await h.claim();
     // Job von „zwei“ zu Lauf von „eins“: passt nicht zusammen
-    const mismatch = await h.worker<ErrorReply>(`/runs/${one?.run.id}/events?jobId=${two?.job.id}`, { type: "message", text: "x" });
+    const mismatch = await h.sendEvents<ErrorReply>(one, { type: "message", text: "x" }, { jobId: two?.job.id, lockToken: two?.job.lockToken });
     expect(mismatch.status).toBe(400);
     expect(mismatch.json.error.code).toBe("job_run_mismatch");
-    expect((await h.worker(`/runs/${one?.run.id}/events?jobId=gibt-es-nicht`, { type: "message", text: "x" })).status).toBe(404);
+    expect((await h.sendEvents(one, { type: "message", text: "x" }, { jobId: "gibt-es-nicht" })).status).toBe(404);
     expect(ofType(h.events, "run.event")).toEqual([]);
 
     await sleep(80); // beide Sperren sind abgelaufen
     const again = await h.claim(); // „eins“ wird neu vergeben
     expect(again?.job.id).toBe(one?.job.id);
+    // Der alte Inhaber von „eins“ ist seine Sperre los: 409, nichts wird verteilt.
+    expect((await h.sendEvents(one, { type: "message", text: "zu spät" })).status).toBe(409);
+    expect((await h.sendEvents(again, { type: "message", text: "neuer Inhaber" })).status).toBe(200);
     // „zwei“ ist abgelaufen und noch nicht neu vergeben: der Inhaber darf noch senden und verlängert damit.
-    expect((await h.worker(`/runs/${two?.run.id}/events`, { type: "message", text: "ich lebe noch" })).status).toBe(200);
-    expect(ofType(h.events, "run.event")).toHaveLength(1);
+    expect((await h.sendEvents(two, { type: "message", text: "ich lebe noch" })).status).toBe(200);
+    expect(ofType(h.events, "run.event").map((e) => (e.event.type === "message" ? e.event.text : ""))).toEqual(["neuer Inhaber", "ich lebe noch"]);
   });
 });
 
@@ -231,7 +234,7 @@ describe("Neustart des Servers (neue Instanz auf derselben Datenbank)", () => {
     expect(await second.getRun(claim?.run.id ?? "")).toMatchObject({ status: "failed", summary: "e2" });
   });
 
-  it("Limit-Pause mit ?jobId=: Lauf pausiert, alter Job geschlossen, neuer mit runAfter, Fortsetzung im selben Lauf", async () => {
+  it("Limit-Pause nach dem Neustart: Lauf pausiert, alter Job geschlossen, neuer mit runAfter, Fortsetzung im selben Lauf", async () => {
     const { first, restart } = await twoLives({ config: { lockMs: 60_000 } });
     const p = await first.project({ automation: "autopilot" });
     const t = await first.task(p.id);
@@ -240,7 +243,7 @@ describe("Neustart des Servers (neue Instanz auf derselben Datenbank)", () => {
 
     const second = await restart();
     const resetsAt = new Date(Date.now() + 200).toISOString();
-    const r = await post(second, `/runs/${claim?.run.id}/events?jobId=${claim?.job.id}`, [{ type: "usage", limitHit: true, resetsAt }]);
+    const r = await second.sendEvents(claim, [{ type: "usage", limitHit: true, resetsAt }]);
     expect(r.status).toBe(200);
     expect(await second.getRun(claim?.run.id ?? "")).toMatchObject({ status: "limit-paused" });
     expect((await second.getTask(t.id)).status).toBe("queued");
@@ -257,36 +260,31 @@ describe("Neustart des Servers (neue Instanz auf derselben Datenbank)", () => {
     expect(resumed?.task.status).toBe("running");
   });
 
-  it("Limit-Pause ohne Job-Angabe nach dem Neustart: Lauf pausiert trotzdem; der alte Job läuft mit seiner Sperre aus und setzt dann den Lauf fort", async () => {
-    const { first, restart } = await twoLives({ config: { lockMs: 600 } });
+  it("Limit-Pause mit falschem Token nach dem Neustart: 409, der Lauf bleibt unberührt", async () => {
+    const { first, restart } = await twoLives({ config: { lockMs: 60_000 } });
     const p = await first.project();
     const t = await first.task(p.id);
     const claim = await first.claim();
-
     const second = await restart();
-    await post(second, `/runs/${claim?.run.id}/events`, { type: "usage", limitHit: true, resetsAt: new Date(Date.now() + 10_000).toISOString() });
-    expect(await second.getRun(claim?.run.id ?? "")).toMatchObject({ status: "limit-paused" });
+    const r = await second.sendEvents(claim, { type: "usage", limitHit: true }, { lockToken: "falsch" });
+    expect(r.status).toBe(409);
+    expect(await second.getRun(claim?.run.id ?? "")).toMatchObject({ status: "running" });
     expect((await second.getTask(t.id)).status).toBe("planning");
-    expect(await second.claim()).toBeUndefined(); // Sperre gilt noch
-    await sleep(650);
-    const resumed = await second.claim();
-    expect(resumed?.run.id).toBe(claim?.run.id);
-    expect(resumed?.job.id).toBe(claim?.job.id);
-    expect(resumed?.job.attempts).toBe(2);
+    expect(ofType(second.events, "run.event")).toEqual([]);
   });
 
-  it("Events nach dem Neustart: ohne ?jobId= angenommen, mit ?jobId= verlängern sie die Sperre", async () => {
+  it("Events nach dem Neustart: die Header genügen, sie verlängern die Sperre; ohne Header 400", async () => {
     const { first, restart } = await twoLives({ config: { lockMs: 60_000 } });
     const p = await first.project();
     await first.task(p.id);
     const claim = await first.claim();
     const second = await restart();
-    expect((await post(second, `/runs/${claim?.run.id}/events`, { type: "message", text: "ohne" })).status).toBe(200);
+    expect((await second.sendEvents(claim, { type: "message", text: "ohne" }, { jobId: null, lockToken: null })).status).toBe(400);
     const before = (await lockedUntil(second, claim?.job.id ?? "")) as string;
     await sleep(25);
-    expect((await post(second, `/runs/${claim?.run.id}/events?jobId=${claim?.job.id}`, { type: "message", text: "mit" })).status).toBe(200);
+    expect((await second.sendEvents(claim, { type: "message", text: "mit" })).status).toBe(200);
     expect(((await lockedUntil(second, claim?.job.id ?? "")) as string) > before).toBe(true);
-    expect(ofType(second.events, "run.event")).toHaveLength(2);
+    expect(ofType(second.events, "run.event")).toHaveLength(1);
   });
 
   it("Herzschlag nach dem Neustart funktioniert; nach einem Abbruch meldet er cancel", async () => {
@@ -303,7 +301,7 @@ describe("Neustart des Servers (neue Instanz auf derselben Datenbank)", () => {
     const afterCancel = await post(second, `/jobs/${claim?.job.id}/heartbeat`, { lockToken: claim?.job.lockToken });
     expect(afterCancel.status).toBe(200);
     expect(afterCancel.json).toMatchObject({ cancel: true });
-    const events = await post(second, `/runs/${claim?.run.id}/events`, { type: "message", text: "x" });
+    const events = await second.sendEvents(claim, { type: "message", text: "x" });
     expect(events.json).toEqual({ accepted: 0, cancel: true });
     expect((await post(second, `/jobs/${claim?.job.id}/complete`, { lockToken: claim?.job.lockToken, result: { plan: PLAN } })).status).toBe(409);
     expect((await second.getRun(claim?.run.id ?? "")).status).toBe("cancelled");

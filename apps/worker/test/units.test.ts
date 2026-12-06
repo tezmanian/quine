@@ -1,0 +1,182 @@
+import { describe, expect, it, vi } from "vitest";
+import {
+  EventSender,
+  HEARTBEAT_FRACTION,
+  Heartbeat,
+  HttpError,
+  NetworkError,
+  PLAN_FILE,
+  ServerApi,
+  buildPrompt,
+  estimateLockMs,
+  isTransient,
+  parsePorcelainZ,
+  parseVersion,
+  planPrompt,
+  promptFor,
+} from "../src/index.js";
+import { silentLogger } from "../src/log.js";
+
+const json = (status: number, body: unknown, headers: Record<string, string> = {}): Response =>
+  new Response(body === undefined ? null : JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
+
+describe("git status parsen", () => {
+  it("geändert, neu, Leerzeichen, Umbenennung (neu und alt), ohne Doppelte", () => {
+    expect(parsePorcelainZ(" M a.ts\0?? neu datei.txt\0R  b.ts\0a.ts\0AM a.ts\0")).toEqual(["a.ts", "neu datei.txt", "b.ts"]);
+  });
+  it("leer und Müll ergeben nichts", () => {
+    expect(parsePorcelainZ("")).toEqual([]);
+    expect(parsePorcelainZ("x\0\0")).toEqual([]);
+  });
+  it("Umlaute und Zeilenumbrüche im Pfad bleiben heil", () => {
+    expect(parsePorcelainZ("?? süß\nx.txt\0")).toEqual(["süß\nx.txt"]);
+  });
+});
+
+describe("Version und Sperre", () => {
+  it("parseVersion", () => {
+    expect(parseVersion("2.1.330 (Claude Code)\n")).toBe("2.1.330");
+    expect(parseVersion("nichts")).toBeUndefined();
+  });
+  it("estimateLockMs: lokale Zeit, Server-Zeit bei abweichenden Uhren, Rückfall", () => {
+    const now = 1_000_000;
+    expect(estimateLockMs(new Date(now + 300_000).toISOString(), now, now)).toBe(300_000);
+    expect(estimateLockMs(new Date(now + 300_000).toISOString(), now - 60_000, now)).toBe(300_000 + 60_000 - 500);
+    expect(estimateLockMs(undefined, undefined, now, 777)).toBe(777);
+    expect(estimateLockMs("kein Datum", undefined, now, 777)).toBe(777);
+    expect(estimateLockMs(new Date(now - 5000).toISOString(), undefined, now, 777)).toBe(777);
+  });
+});
+
+describe("Prompts", () => {
+  const task = { title: "Titel", body: "Beschreibung" };
+  it("Planung nennt Aufgabe und Planort; Umsetzung verbietet commit und push", () => {
+    expect(planPrompt(task, [])).toContain(PLAN_FILE);
+    expect(planPrompt(task, [])).toContain("Beschreibung");
+    expect(buildPrompt(task, [])).toContain("Committe nicht und pushe nicht");
+    expect(promptFor("plan", task, [])).toBe(planPrompt(task, []));
+    expect(promptFor("build", task, [])).toBe(buildPrompt(task, []));
+  });
+});
+
+describe("ServerApi", () => {
+  it("claim: 204 → undefined; sonst Job mit Zeit des Servers; Token nur im Header", async () => {
+    const calls: { url: string; init?: RequestInit }[] = [];
+    const answers = [new Response(null, { status: 204 }), json(200, { job: { id: "j", lockToken: "L", lockedUntil: "2030-01-01T00:00:00Z" }, task: {}, run: {}, project: {}, plans: [] }, { date: "Tue, 01 Jan 2030 00:00:00 GMT" })];
+    const fetchFn: typeof fetch = async (input, init) => {
+      calls.push({ url: String(input), ...(init ? { init } : {}) });
+      return answers.shift() as Response;
+    };
+    const api = new ServerApi({ baseUrl: "http://s:1/", token: "geheim-token", fetch: fetchFn });
+    expect(await api.claim(["plan"], "claude-code")).toBeUndefined();
+    const claimed = await api.claim(["plan"], "claude-code");
+    expect(claimed?.claim.job.id).toBe("j");
+    expect(claimed?.serverTime).toBe(Date.parse("2030-01-01T00:00:00Z"));
+    expect(calls[0]?.url).toBe("http://s:1/worker/claim");
+    expect((calls[0]?.init?.headers as Record<string, string>)["authorization"]).toBe("Bearer geheim-token");
+    expect(calls.some((c) => c.url.includes("geheim-token"))).toBe(false);
+  });
+
+  it("events: beide Header; Antwort cancel; Fehlerstatus wird HttpError, ohne Token in der Meldung", async () => {
+    let seen: Record<string, string> = {};
+    const fetchFn: typeof fetch = async (_u, init) => {
+      seen = init?.headers as Record<string, string>;
+      return seen["x-quine-lock-token"] === "alt" ? json(409, { error: { code: "lock_lost", message: "Sperre verloren" } }) : json(200, { accepted: 1, cancel: true });
+    };
+    const api = new ServerApi({ baseUrl: "http://s", token: "geheim-token", fetch: fetchFn });
+    expect(await api.events("r1", "j1", "neu", [{ type: "message", text: "x" }])).toMatchObject({ accepted: 1, cancel: true });
+    expect(seen["x-quine-job-id"]).toBe("j1");
+    expect(seen["x-quine-lock-token"]).toBe("neu");
+    const error = await api.events("r1", "j1", "alt", []).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(HttpError);
+    expect((error as HttpError).status).toBe(409);
+    expect(String((error as Error).message)).not.toContain("geheim-token");
+    expect(isTransient(error)).toBe(false);
+  });
+
+  it("Netzfehler → NetworkError (vorübergehend), 5xx vorübergehend", async () => {
+    const api = new ServerApi({ baseUrl: "http://s", token: "t", fetch: async () => Promise.reject(new TypeError("fetch failed")) });
+    const error = await api.heartbeat("j", "l").catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(NetworkError);
+    expect(isTransient(error)).toBe(true);
+    expect(isTransient(new HttpError(503, "x", "y"))).toBe(true);
+    expect(isTransient(new HttpError(400, "x", "y"))).toBe(false);
+  });
+});
+
+describe("EventSender", () => {
+  const mk = (events: ServerApi["events"], onCancel = vi.fn()) =>
+    new EventSender({ api: { events } as Pick<ServerApi, "events">, runId: "r", jobId: "j", lockToken: "L", retries: 2, retryDelayMs: 1, onCancel, onAccepted: () => undefined, log: silentLogger } as never);
+
+  it("sendet in der Reihenfolge, nichts geht verloren, auch bei vielen Ereignissen", async () => {
+    const got: string[] = [];
+    const sender = mk(async (_r, _j, _l, evs) => {
+      for (const e of evs) got.push((e as { text: string }).text);
+      return { accepted: evs.length, cancel: false };
+    });
+    for (let i = 0; i < 300; i++) sender.push({ type: "message", text: String(i) });
+    await sender.flush();
+    sender.close();
+    expect(got).toEqual(Array.from({ length: 300 }, (_, i) => String(i)));
+  });
+
+  it("wiederholt bei vorübergehendem Fehler und verliert nichts", async () => {
+    let n = 0;
+    const got: unknown[] = [];
+    const sender = mk(async (_r, _j, _l, evs) => {
+      n += 1;
+      if (n === 1) throw new NetworkError("weg");
+      got.push(...evs);
+      return { accepted: evs.length, cancel: false };
+    });
+    sender.push({ type: "message", text: "a" });
+    await sender.flush();
+    sender.close();
+    expect(got).toEqual([{ type: "message", text: "a" }]);
+  });
+
+  it("409 und cancel:true lösen onCancel aus", async () => {
+    const onCancel = vi.fn();
+    const s1 = mk(async () => ({ accepted: 0, cancel: true }), onCancel);
+    s1.push({ type: "message", text: "a" });
+    await s1.flush();
+    s1.close();
+    expect(onCancel).toHaveBeenCalledWith("server-cancel");
+    const onCancel2 = vi.fn();
+    const s2 = mk(async () => {
+      throw new HttpError(409, "lock_lost", "x");
+    }, onCancel2);
+    s2.push({ type: "message", text: "a" });
+    await s2.flush();
+    s2.close();
+    expect(onCancel2).toHaveBeenCalledWith("lock-lost");
+  });
+});
+
+describe("Heartbeat", () => {
+  it("sendet nach 40 % der Sperre, nicht früher; touch() schiebt hinaus; 409 → lock-lost; cancel → server-cancel", async () => {
+    expect(HEARTBEAT_FRACTION).toBeLessThan(0.5);
+    const heartbeat = vi.fn(async () => ({ cancel: false }));
+    const onCancel = vi.fn();
+    const hb = new Heartbeat({ api: { heartbeat } as never, jobId: "j", lockToken: "L", lockMs: 100, intervalMs: 40, onCancel, log: silentLogger });
+    hb.start();
+    await new Promise((r) => setTimeout(r, 25));
+    expect(heartbeat).not.toHaveBeenCalled();
+    await new Promise((r) => setTimeout(r, 80));
+    expect(heartbeat.mock.calls.length).toBeGreaterThanOrEqual(1);
+    hb.stop();
+
+    const onCancel2 = vi.fn();
+    const hb2 = new Heartbeat({ api: { heartbeat: async () => Promise.reject(new HttpError(409, "lock_lost", "x")) } as never, jobId: "j", lockToken: "L", lockMs: 100, intervalMs: 20, onCancel: onCancel2, log: silentLogger });
+    hb2.start();
+    await new Promise((r) => setTimeout(r, 80));
+    expect(onCancel2).toHaveBeenCalledWith("lock-lost");
+
+    const onCancel3 = vi.fn();
+    const hb3 = new Heartbeat({ api: { heartbeat: async () => ({ cancel: true }) } as never, jobId: "j", lockToken: "L", lockMs: 100, intervalMs: 20, onCancel: onCancel3, log: silentLogger });
+    hb3.start();
+    await new Promise((r) => setTimeout(r, 80));
+    expect(onCancel3).toHaveBeenCalledWith("server-cancel");
+    expect(onCancel).not.toHaveBeenCalled();
+  });
+});

@@ -1,0 +1,12 @@
+{
+  "name": "@quine/plugin-agent-fake",
+  "version": "0.0.1",
+  "extensionPoint": "agent",
+  "displayName": "Fake-Agent (nur für Tests)",
+  "permissions": { "network": ["api.example.test"], "spawn": ["fake-agent"], "secrets": ["FAKE_AGENT_TOKEN"] },
+  "configSchema": {
+    "type": "object",
+    "properties": { "imageVersion": { "type": "string", "default": "2.1.330" } },
+    "additionalProperties": false
+  }
+}

@@ -1,0 +1,130 @@
+import { mkdirSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { readEnvFile } from "./env.js";
+
+export type Env = Readonly<Record<string, string | undefined>>;
+
+export const DEFAULT_AGENT_PLUGIN = "@quine/plugin-agent-claude-code";
+export const DEFAULT_SANDBOX_PLUGIN = "@quine/plugin-sandbox-docker";
+
+export interface WorkerConfig {
+  /** Basis-URL des Servers, z. B. `http://127.0.0.1:3000` (`QUINE_SERVER_URL`) */
+  serverUrl: string;
+  /** Bearer-Token der Worker-API (`QUINE_WORKER_TOKEN`) */
+  workerToken: string;
+  /** Datenordner des Workers (`QUINE_DATA_DIR`, Standard `./data`): `.env`, `worker-plugins.json`, Sandboxes */
+  dataDir: string;
+  /** `<dataDir>/worker-plugins.json`: Konfiguration der Agent- und Sandbox-Plugins (ohne Secrets) */
+  pluginsFile: string;
+  /** Arbeitsordner der Sandbox-Klone, Standard `<dataDir>/sandboxes` */
+  sandboxWorkDir: string;
+  /** Ordner für das Test-Repo der Prüfung beim Start, Standard `<dataDir>/probe` */
+  probeDir: string;
+  pluginsDir: string;
+  agentPlugin: string;
+  sandboxPlugin: string;
+  /** Wie viele Jobs gleichzeitig laufen (`QUINE_WORKER_CONCURRENCY`, Standard 1) */
+  concurrency: number;
+  /** Wartezeit zwischen zwei Abfragen, wenn es nichts zu tun gibt */
+  pollMs: number;
+  /** Obergrenze der Wartezeit nach Fehlern beim Abfragen */
+  pollMaxMs: number;
+  /** Wiederholungen beim Senden von Ereignissen, wenn der Server nicht erreichbar ist */
+  eventRetries: number;
+  eventRetryDelayMs: number;
+  requestTimeoutMs: number;
+  /** Zusätzliche Hosts für die Netzfreigabe der Sandbox (Paket-Registries …); vom Betreiber, nie aus Aufgaben */
+  extraNetworkAllow: string[];
+  model: string | undefined;
+  effort: "low" | "medium" | "high" | undefined;
+  /** Beim Start verwaiste Sandboxes entfernen (Standard an; nur ein Worker je Docker-Rechner) */
+  cleanupOrphans: boolean;
+  /** Beim Start mit einer kurzlebigen Sandbox `claude --version` gegen `imageVersion` prüfen */
+  checkImageVersion: boolean;
+  /** Abstand der Herzschläge in langen stillen Phasen; Standard: 40 % der Sperrdauer des Jobs */
+  heartbeatMs: number | undefined;
+}
+
+export interface LoadedConfig {
+  config: WorkerConfig;
+  /** Prozess-Umgebung plus `<dataDir>/.env` (echte Variablen haben Vorrang); nur für Secrets, nie ausgeben */
+  env: Env;
+}
+
+function intFrom(env: Env, name: string, fallback: number, min: number): number {
+  const raw = env[name];
+  if (raw === undefined || raw.trim() === "") return fallback;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < min) throw new Error(`${name} muss eine ganze Zahl >= ${min} sein`);
+  return value;
+}
+
+function boolFrom(env: Env, name: string, fallback: boolean): boolean {
+  const raw = env[name]?.trim().toLowerCase();
+  if (raw === undefined || raw === "") return fallback;
+  if (["1", "true", "ja", "yes", "on"].includes(raw)) return true;
+  if (["0", "false", "nein", "no", "off"].includes(raw)) return false;
+  throw new Error(`${name} muss 0 oder 1 sein`);
+}
+
+/** `plugins/` des Repos, von `apps/worker/{src,dist}` aus gesehen. */
+function defaultPluginsDir(): string {
+  return resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "plugins");
+}
+
+/**
+ * Löst die Konfiguration auf: Datenordner anlegen, dort die optionale `.env` laden (Secrets wie
+ * `CLAUDE_CODE_OAUTH_TOKEN`), Einstellungen aus der Umgebung lesen. Fehlen `QUINE_SERVER_URL` oder
+ * `QUINE_WORKER_TOKEN`, scheitert der Start mit einer Meldung, die sagt, was zu setzen ist.
+ */
+export function loadWorkerConfig(processEnv: Env = process.env, overrides: Partial<WorkerConfig> = {}): LoadedConfig {
+  const dataDir = resolve(overrides.dataDir ?? processEnv["QUINE_DATA_DIR"] ?? "./data");
+  mkdirSync(dataDir, { recursive: true });
+  const merged: Record<string, string> = { ...readEnvFile(join(dataDir, ".env")) };
+  for (const [key, value] of Object.entries(processEnv)) if (value !== undefined && value !== "") merged[key] = value;
+  const env: Env = merged;
+
+  const serverUrl = overrides.serverUrl ?? env["QUINE_SERVER_URL"];
+  if (serverUrl === undefined) throw new Error("QUINE_SERVER_URL fehlt (z. B. http://127.0.0.1:3000)");
+  let parsed: URL;
+  try {
+    parsed = new URL(serverUrl);
+  } catch {
+    throw new Error("QUINE_SERVER_URL ist keine gültige URL");
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") throw new Error("QUINE_SERVER_URL muss mit http:// oder https:// beginnen");
+  const workerToken = overrides.workerToken ?? env["QUINE_WORKER_TOKEN"];
+  if (workerToken === undefined || workerToken === "") throw new Error("QUINE_WORKER_TOKEN fehlt (dasselbe Token wie beim Server)");
+
+  const effort = env["QUINE_EFFORT"];
+  if (effort !== undefined && !["low", "medium", "high"].includes(effort)) throw new Error("QUINE_EFFORT muss low, medium oder high sein");
+
+  const config: WorkerConfig = {
+    serverUrl: serverUrl.replace(/\/+$/, ""),
+    workerToken,
+    dataDir,
+    pluginsFile: join(dataDir, "worker-plugins.json"),
+    sandboxWorkDir: join(dataDir, "sandboxes"),
+    probeDir: join(dataDir, "probe"),
+    pluginsDir: resolve(env["QUINE_PLUGINS_DIR"] ?? defaultPluginsDir()),
+    agentPlugin: env["QUINE_AGENT_PLUGIN"] ?? DEFAULT_AGENT_PLUGIN,
+    sandboxPlugin: env["QUINE_SANDBOX_PLUGIN"] ?? DEFAULT_SANDBOX_PLUGIN,
+    concurrency: intFrom(env, "QUINE_WORKER_CONCURRENCY", 1, 1),
+    pollMs: intFrom(env, "QUINE_POLL_MS", 2000, 10),
+    pollMaxMs: intFrom(env, "QUINE_POLL_MAX_MS", 30_000, 10),
+    eventRetries: intFrom(env, "QUINE_EVENT_RETRIES", 3, 0),
+    eventRetryDelayMs: intFrom(env, "QUINE_EVENT_RETRY_DELAY_MS", 1000, 0),
+    requestTimeoutMs: intFrom(env, "QUINE_REQUEST_TIMEOUT_MS", 30_000, 100),
+    extraNetworkAllow: (env["QUINE_NETWORK_EXTRA"] ?? "").split(",").map((h) => h.trim()).filter(Boolean),
+    model: env["QUINE_MODEL"],
+    effort: effort as WorkerConfig["effort"],
+    cleanupOrphans: boolFrom(env, "QUINE_CLEANUP_ORPHANS", true),
+    checkImageVersion: boolFrom(env, "QUINE_CHECK_IMAGE_VERSION", true),
+    heartbeatMs: env["QUINE_HEARTBEAT_MS"] === undefined ? undefined : intFrom(env, "QUINE_HEARTBEAT_MS", 0, 10),
+  };
+  for (const [key, value] of Object.entries(overrides)) {
+    if (value !== undefined) (config as unknown as Record<string, unknown>)[key] = value;
+  }
+  return { config, env };
+}

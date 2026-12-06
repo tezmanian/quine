@@ -1,9 +1,10 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 import { SandboxError } from "../src/errors.js";
-import { cloneRepo, stripCredentials, validateBranch, validateRepoUrl } from "../src/git.js";
+import { cloneRepo, localReposEnabled, stripCredentials, validateBranch, validateRepoUrl } from "../src/git.js";
 import { spawnRunner } from "../src/runner.js";
 import { git, makeRepo, tempDir } from "./helpers.js";
 
@@ -47,6 +48,47 @@ describe("validateRepoUrl", () => {
     expect(() => validateRepoUrl("--evil", true)).toThrow(SandboxError);
     expect(() => validateRepoUrl("/tmp/repo", true)).not.toThrow();
     expect(() => validateRepoUrl("file:///tmp/repo", true)).not.toThrow();
+  });
+});
+
+describe("validateRepoUrl mit localRepoRoots (Liste statt true)", () => {
+  const root = resolve(tmpdir(), "quine-root-test");
+  const policy = [root];
+
+  it("erlaubt Pfade und file://-URLs unter einem der Ordner", () => {
+    expect(() => validateRepoUrl(join(root, "repo"), policy)).not.toThrow();
+    expect(() => validateRepoUrl(join(root, "a", "b", "repo"), policy)).not.toThrow();
+    expect(() => validateRepoUrl(root, policy)).not.toThrow();
+    expect(() => validateRepoUrl(pathToFileURL(join(root, "repo")).href, policy)).not.toThrow();
+  });
+
+  it.each([
+    ["Pfad außerhalb", () => join(tmpdir(), "anderes", "repo")],
+    ["Ordner mit gleichem Anfang", () => `${root}-x`],
+    ["Ordner darüber", () => tmpdir()],
+    ["mit .. herausführend", () => `${root}/../anderes/repo`],
+    ["relativer Pfad", () => "repo"],
+    ["file:// außerhalb", () => pathToFileURL(join(tmpdir(), "anderes")).href],
+  ])("verboten: %s", (_label, make) => {
+    expect(() => validateRepoUrl(make(), policy)).toThrow(/localRepoRoots/);
+  });
+
+  it("netzwerkartige URLs gehen weiter; ext:: nie; leere Liste erlaubt nichts Lokales", () => {
+    expect(() => validateRepoUrl("https://github.com/o/r.git", policy)).not.toThrow();
+    expect(() => validateRepoUrl("ext::sh -c x", policy)).toThrow(SandboxError);
+    expect(() => validateRepoUrl(join(root, "repo"), [])).toThrow(SandboxError);
+    expect(localReposEnabled([])).toBe(false);
+    expect(localReposEnabled(policy)).toBe(true);
+    expect(localReposEnabled(true)).toBe(true);
+    expect(localReposEnabled(false)).toBe(false);
+  });
+
+  it("klont ein Repo unter dem Ordner; außerhalb nicht", async () => {
+    const repo = await makeRepo();
+    const dir = join(tempDir(), "klon");
+    await expect(cloneRepo(spawnRunner, { repoUrl: repo, branch: "b", dir, depth: 0, allowLocal: [dirname(repo)] })).resolves.toEqual({ branchExisted: false });
+    const other = join(tempDir(), "klon2");
+    await expect(cloneRepo(spawnRunner, { repoUrl: repo, branch: "b", dir: other, depth: 0, allowLocal: [join(tmpdir(), "nicht-hier")] })).rejects.toMatchObject({ code: "invalid_input" });
   });
 });
 

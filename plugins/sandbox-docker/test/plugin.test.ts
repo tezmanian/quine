@@ -30,6 +30,7 @@ describe("quine-plugin.json", () => {
       allowedPorts: [80, 443],
       writableMountRoots: [],
       allowLocalRepos: false,
+      localRepoRoots: [],
       cloneDepth: 0,
     });
   });

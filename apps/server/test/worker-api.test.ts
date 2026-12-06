@@ -121,14 +121,14 @@ describe("POST /worker/runs/:id/events", () => {
     const claim = await h.claim();
     const runId = claim?.run.id;
 
-    const one = await h.worker<{ accepted: number; cancel: boolean }>(`/runs/${runId}/events`, { type: "message", text: "Hallo" });
+    const one = await h.sendEvents<{ accepted: number; cancel: boolean }>(claim, { type: "message", text: "Hallo" });
     expect(one.status).toBe(200);
     expect(one.json).toEqual({ accepted: 1, cancel: false });
-    await h.worker(`/runs/${runId}/events`, [
+    await h.sendEvents(claim, [
       { type: "tool_call", name: "Read", input: { path: "a.ts" } },
       { type: "file_change", path: "a.ts" },
     ]);
-    await h.worker(`/runs/${runId}/events`, { events: [{ type: "usage", tokens: 1200 }, { type: "done", ok: true, summary: "fertig" }] });
+    await h.sendEvents(claim, { events: [{ type: "usage", tokens: 1200 }, { type: "done", ok: true, summary: "fertig" }] });
 
     expect(ofType(h.events, "run.event").map((e) => [e.runId, e.event.type])).toEqual([
       [runId, "message"],
@@ -145,7 +145,7 @@ describe("POST /worker/runs/:id/events", () => {
     const p = await h.project();
     await h.task(p.id);
     const claim = await h.claim();
-    await h.worker(`/runs/${claim?.run.id}/events`, { type: "approval_request", action: "git push", risk: "high" });
+    await h.sendEvents(claim, { type: "approval_request", action: "git push", risk: "high" });
     expect(ofType(h.events, "approval.requested")).toEqual([{ type: "approval.requested", runId: claim?.run.id, action: "git push", risk: "high" }]);
     expect(ofType(h.events, "run.event")).toHaveLength(1);
   });
@@ -157,11 +157,99 @@ describe("POST /worker/runs/:id/events", () => {
     const claim = await h.claim();
     const before = h.events.length;
     for (const body of [{ type: "unbekannt" }, { type: "message" }, [], { events: [] }, [{ type: "message", text: "ok" }, { type: "kaputt" }], "text"]) {
-      const r = await h.worker(`/runs/${claim?.run.id}/events`, body);
+      const r = await h.sendEvents(claim, body);
       expect([JSON.stringify(body), r.status]).toEqual([JSON.stringify(body), 400]);
     }
     expect(h.events.length).toBe(before);
-    expect((await h.worker("/runs/gibt-es-nicht/events", { type: "message", text: "x" })).status).toBe(404);
+    expect((await h.sendEvents(claim, { type: "message", text: "x" }, { runId: "gibt-es-nicht" })).status).toBe(404);
+  });
+
+  describe("Header X-Quine-Job-Id und X-Quine-Lock-Token (Entscheidung 0006)", () => {
+    async function started() {
+      const h = await setup({ config: { lockMs: 60_000 } });
+      const p = await h.project();
+      await h.task(p.id);
+      const claim = await h.claim();
+      return { h, claim };
+    }
+
+    it.each([
+      ["beide fehlen", { jobId: null, lockToken: null }],
+      ["Job-ID fehlt", { jobId: null }],
+      ["Sperr-Token fehlt", { lockToken: null }],
+      ["Job-ID leer", { jobId: "  " }],
+      ["Sperr-Token leer", { lockToken: "" }],
+    ])("400, wenn %s: nichts wird verteilt, die Sperre bleibt unverändert", async (_label, over) => {
+      const { h, claim } = await started();
+      const before = (await h.quine.storage.jobs.get(claim?.job.id ?? ""))?.lockedUntil;
+      const r = await h.sendEvents<ErrorReply>(claim, { type: "message", text: "x" }, over);
+      expect(r.status).toBe(400);
+      expect(r.json.error.code).toBe("missing_headers");
+      expect(ofType(h.events, "run.event")).toEqual([]);
+      expect((await h.quine.storage.jobs.get(claim?.job.id ?? ""))?.lockedUntil).toBe(before);
+    });
+
+    it("falscher Sperr-Token: 409 lock_lost, nichts wird verteilt, die Sperre bleibt unverändert", async () => {
+      const { h, claim } = await started();
+      const before = await h.quine.storage.jobs.get(claim?.job.id ?? "");
+      const r = await h.sendEvents<ErrorReply>(claim, { type: "message", text: "x" }, { lockToken: "geraten" });
+      expect(r.status).toBe(409);
+      expect(r.json.error).toMatchObject({ code: "lock_lost", details: { jobId: claim?.job.id } });
+      expect(ofType(h.events, "run.event")).toEqual([]);
+      expect(await h.quine.storage.jobs.get(claim?.job.id ?? "")).toEqual(before);
+    });
+
+    it("der Token des Workers zählt, nicht ein selbst gelesener: Nach Ablauf und Neuvergabe ist der alte Token 409, der neue 200", async () => {
+      const h = await setup({ config: { lockMs: 40 } });
+      const p = await h.project();
+      await h.task(p.id);
+      const old = await h.claim();
+      await new Promise((r) => setTimeout(r, 80));
+      const current = await h.claim();
+      expect(current?.job.id).toBe(old?.job.id);
+      expect(current?.job.lockToken).not.toBe(old?.job.lockToken);
+      expect((await h.sendEvents(old, { type: "message", text: "alt" })).status).toBe(409);
+      expect((await h.sendEvents(current, { type: "message", text: "neu" })).status).toBe(200);
+      expect(ofType(h.events, "run.event").map((e) => (e.event.type === "message" ? e.event.text : ""))).toEqual(["neu"]);
+    });
+
+    it("Job unbekannt: 404; Job gehört zu einem anderen Lauf: 400", async () => {
+      const { h, claim } = await started();
+      expect((await h.sendEvents(claim, { type: "message", text: "x" }, { jobId: "gibt-es-nicht" })).status).toBe(404);
+      const p2 = await h.project({ name: "zweites" });
+      await h.task(p2.id, { title: "zwei" });
+      const other = await h.claim();
+      const r = await h.sendEvents<ErrorReply>(claim, { type: "message", text: "x" }, { jobId: other?.job.id, lockToken: other?.job.lockToken });
+      expect(r.status).toBe(400);
+      expect(r.json.error.code).toBe("job_run_mismatch");
+    });
+
+    it("verlängert die Sperre mit dem Token des Workers", async () => {
+      const { h, claim } = await started();
+      const before = (await h.quine.storage.jobs.get(claim?.job.id ?? ""))?.lockedUntil as string;
+      await new Promise((r) => setTimeout(r, 25));
+      expect((await h.sendEvents(claim, { type: "message", text: "x" })).status).toBe(200);
+      expect(((await h.quine.storage.jobs.get(claim?.job.id ?? ""))?.lockedUntil as string) > before).toBe(true);
+    });
+
+    it("?jobId= gibt es nicht mehr: ohne Header hilft es nicht", async () => {
+      const { h, claim } = await started();
+      const r = await h.request("POST", `/worker/runs/${claim?.run.id}/events?jobId=${claim?.job.id}`, { type: "message", text: "x" }, { authorization: `Bearer ${TOKEN}` });
+      expect(r.status).toBe(400);
+    });
+
+    it("der Zwischenspeicher ist nur eine Abkürzung: nach einem Neustart genügen die Header", async () => {
+      const dir = tempDir();
+      const config = { dataDir: dir, dbPath: join(dir, "quine.db") };
+      const first = await setup({ config });
+      const p = await first.project();
+      await first.task(p.id);
+      const claim = await first.claim();
+      await first.quine.close();
+      const second = await setup({ config });
+      expect((await second.sendEvents(claim, { type: "message", text: "nach dem Neustart" })).status).toBe(200);
+      expect((await second.sendEvents(claim, { type: "message", text: "x" }, { lockToken: "falsch" })).status).toBe(409);
+    });
   });
 
   it("abgebrochener Lauf: cancel: true und nichts wird verteilt", async () => {
@@ -171,7 +259,7 @@ describe("POST /worker/runs/:id/events", () => {
     const claim = await h.claim();
     await h.api("POST", `/api/tasks/${t.id}/cancel`);
     expect((await h.getRun(claim?.run.id ?? "")).status).toBe("cancelled");
-    const r = await h.worker<{ accepted: number; cancel: boolean }>(`/runs/${claim?.run.id}/events`, { type: "message", text: "noch da" });
+    const r = await h.sendEvents<{ accepted: number; cancel: boolean }>(claim, { type: "message", text: "noch da" });
     expect(r.status).toBe(200);
     expect(r.json).toEqual({ accepted: 0, cancel: true });
     expect(ofType(h.events, "run.event")).toEqual([]);

@@ -41,6 +41,12 @@ async function connect(port: number): Promise<{ messages: Message[]; ws: WebSock
   return { messages, ws, until };
 }
 
+/** Fügt die Header des Workers hinzu (Job-ID und Sperr-Token). */
+const withHeaders = (init: RequestInit, jobId: string, lockToken: string): RequestInit => ({
+  ...init,
+  headers: { ...(init.headers as Record<string, string>), "x-quine-job-id": jobId, "x-quine-lock-token": lockToken },
+});
+
 const post = (body: unknown, token?: string): RequestInit => ({
   method: "POST",
   headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
@@ -65,7 +71,7 @@ describe("WebSocket /events", () => {
 
     // Worker-Seite: claim, Ereignisse, Plan
     const claim = (await (await http("/worker/claim", post({}, TOKEN))).json()) as { job: { id: string; lockToken: string }; run: { id: string } };
-    await http(`/worker/runs/${claim.run.id}/events`, post([{ type: "message", text: "denke nach" }, { type: "approval_request", action: "git push", risk: "high" }], TOKEN));
+    await http(`/worker/runs/${claim.run.id}/events`, withHeaders(post([{ type: "message", text: "denke nach" }, { type: "approval_request", action: "git push", risk: "high" }], TOKEN), claim.job.id, claim.job.lockToken));
     await http(`/worker/jobs/${claim.job.id}/complete`, post({ lockToken: claim.job.lockToken, result: { plan: { summary: "Plan" } } }, TOKEN));
     await ui.until((m) => m.some((x) => x.type === "plan.ready") && m.filter((x) => x.type === "task.status").length >= 3);
 

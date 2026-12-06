@@ -1,0 +1,293 @@
+import type { AgentAdapter, AgentEvent, Logger, SandboxProvider, Workspace } from "@quine/plugin-sdk";
+import { HttpError, isTransient, type ClaimResult, type ServerApi } from "./api.js";
+import type { WorkerConfig } from "./config.js";
+import { changedFiles } from "./git-status.js";
+import { Heartbeat, estimateLockMs } from "./heartbeat.js";
+import { PLAN_FILE, planSchema, promptFor, type PlanResult } from "./prompts.js";
+import { EventSender, type CancelReason } from "./sender.js";
+
+/** Wie ein Job für den Worker ausgegangen ist (für Logs und Tests). */
+export type JobOutcome =
+  | { kind: "completed" }
+  /** Fehlgeschlagen und dem Server gemeldet (`retry`: Der Server stellt den Job für einen neuen Versuch ein) */
+  | { kind: "failed"; error: string; retry: boolean | undefined }
+  /** `usage.limitHit`: Der Server hat den Job schon geschlossen und neu eingereiht; der Worker meldet nichts mehr */
+  | { kind: "limit" }
+  /** Der Server hat den Lauf abgebrochen oder die Sperre ist verloren: nichts wird gemeldet, nur aufgeräumt */
+  | { kind: "cancelled"; reason: CancelReason }
+  /** Das Ergebnis ließ sich nicht melden (Server nicht erreichbar); die Sperre läuft aus und der Job wird neu vergeben */
+  | { kind: "unreported"; error: string | undefined };
+
+export interface JobDeps {
+  api: Pick<ServerApi, "events" | "heartbeat" | "complete" | "fail">;
+  agent: AgentAdapter;
+  sandbox: SandboxProvider;
+  config: Pick<WorkerConfig, "eventRetries" | "eventRetryDelayMs" | "heartbeatMs" | "model" | "effort">;
+  /** Hosts, die die Sandbox erreichen darf: `permissionsOf(agent-plugin).network` plus Zusatz des Betreibers */
+  networkAllow: readonly string[];
+  log: Logger;
+  sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+}
+
+/** Name des Arbeits-Branches einer Aufgabe: derselbe für Planung, Umsetzung und (später) den Push. */
+export const branchFor = (taskId: string): string => `quine/${taskId}`;
+
+const firstLine = (text: string, max = 500): string => {
+  const line = (text.split(/\r?\n/, 1)[0] ?? "").trim();
+  return line.length > max ? `${line.slice(0, max - 1)}…` : line;
+};
+const describeError = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+/**
+ * Ein Job vom Abholen bis zum Aufräumen:
+ * Sandbox erstellen → Agent starten → Ereignisse sofort an den Server streamen (mit Job-ID und Sperr-Token, die
+ * zugleich die Sperre verlängern) → Ergebnis melden (`complete`/`fail`) → Sandbox entfernen, **auch bei Fehlern**.
+ *
+ * - Antwortet der Server auf Ereignisse oder Herzschlag mit `cancel: true`, 409 oder 404: `adapter.cancel(runId)`,
+ *   nichts mehr melden, aufräumen.
+ * - `usage` mit `limitHit` geht zuerst an den Server; danach wird für den Job nichts mehr gemeldet (der Server hat ihn
+ *   schon abgeschlossen, ein `fail` bekäme 409).
+ * - Nach erfolgreichem Lauf: bei `build` die geänderten Dateien aus `git status --porcelain` als `file_change`, bei `plan`
+ *   der Plan aus `.quine/plan.json`.
+ */
+export class JobRun {
+  private cancelReason: CancelReason | "shutdown" | undefined;
+  private limit = false;
+  private cancelSentToRunning = false;
+  private readonly sender: EventSender;
+  private readonly heartbeat: Heartbeat;
+  private readonly lockToken: string;
+  private readonly runId: string;
+
+  constructor(
+    private readonly deps: JobDeps,
+    private readonly result: ClaimResult,
+  ) {
+    const { job, run } = result.claim;
+    if (job.lockToken === undefined) throw new Error("Der Server hat einen Job ohne lockToken vergeben");
+    this.lockToken = job.lockToken;
+    this.runId = run.id;
+    const lockMs = estimateLockMs(job.lockedUntil, result.serverTime, result.receivedAt);
+    this.heartbeat = new Heartbeat({
+      api: deps.api,
+      jobId: job.id,
+      lockToken: this.lockToken,
+      lockMs,
+      intervalMs: deps.config.heartbeatMs,
+      onCancel: (reason) => this.requestCancel(reason),
+      log: deps.log,
+    });
+    this.sender = new EventSender({
+      api: deps.api,
+      runId: run.id,
+      jobId: job.id,
+      lockToken: this.lockToken,
+      retries: deps.config.eventRetries,
+      retryDelayMs: deps.config.eventRetryDelayMs,
+      onCancel: (reason) => this.requestCancel(reason),
+      onAccepted: (at) => this.heartbeat.touch(at),
+      log: deps.log,
+      ...(deps.sleep ? { sleep: deps.sleep } : {}),
+    });
+  }
+
+  get jobId(): string {
+    return this.result.claim.job.id;
+  }
+
+  /** Anzahl gesendeter Herzschläge (für Tests und Diagnose) */
+  get heartbeatsSent(): number {
+    return this.heartbeat.sent;
+  }
+
+  /** Der Worker wird beendet: Lauf abbrechen, als fehlgeschlagen melden (der Server stellt ihn neu ein), aufräumen. */
+  shutdown(): void {
+    this.requestCancel("shutdown");
+  }
+
+  private requestCancel(reason: CancelReason | "shutdown"): void {
+    if (this.cancelReason !== undefined) return;
+    this.cancelReason = reason;
+    this.deps.log.info("Lauf wird abgebrochen", { runId: this.runId, grund: reason });
+    if (reason !== "shutdown") {
+      this.sender.close(); // der Server will nichts mehr hören
+      this.heartbeat.stop();
+    }
+    void this.deps.agent.cancel(this.runId).catch((error: unknown) => this.deps.log.warn("cancel am Agent ist fehlgeschlagen", { runId: this.runId, message: describeError(error) }));
+  }
+
+  async start(): Promise<JobOutcome> {
+    const { job, run, task, project, plans } = this.result.claim;
+    const { agent, sandbox, log } = this.deps;
+    let ws: (Workspace & { id: string }) | undefined;
+    let done: Extract<AgentEvent, { type: "done" }> | undefined;
+    let runError: unknown;
+    let agentFinished = false;
+    this.heartbeat.start();
+    log.info("Job übernommen", { jobId: job.id, runId: run.id, phase: run.phase, aufgabe: task.title });
+
+    try {
+      ws = await sandbox.create({
+        repoUrl: project.repoUrl,
+        branch: branchFor(task.id),
+        networkAllow: [...this.deps.networkAllow],
+      });
+      if (this.cancelReason === undefined) {
+        const phase = run.phase === "plan" ? "plan" : "build";
+        const events = agent.run(
+          {
+            runId: run.id,
+            phase: run.phase,
+            prompt: promptFor(phase, task, plans),
+            mcpServers: {},
+            ...(this.deps.config.model === undefined ? {} : { model: this.deps.config.model }),
+            ...(this.deps.config.effort === undefined ? {} : { effort: this.deps.config.effort }),
+          },
+          ws,
+        );
+        for await (const event of events) {
+          // Nach Abbruch oder Limit wird nur noch zu Ende gelesen, damit der Adapter aufräumen kann.
+          if (this.cancelReason !== undefined) {
+            if (!this.cancelSentToRunning) {
+              this.cancelSentToRunning = true;
+              void agent.cancel(run.id).catch(() => undefined); // falls der erste Aufruf kam, bevor der Lauf angemeldet war
+            }
+            continue;
+          }
+          if (this.limit) continue;
+          this.sender.push(event);
+          if (event.type === "done") done = event;
+          if (event.type === "usage" && event.limitHit === true) {
+            // Zuerst an den Server (er pausiert den Lauf und reiht den Job mit runAfter neu ein), danach nichts mehr senden.
+            this.limit = true;
+            await this.sender.flush();
+            this.sender.close();
+            this.heartbeat.stop();
+          }
+        }
+      }
+      agentFinished = true;
+    } catch (error) {
+      runError = error;
+      log.warn("Lauf ist mit einem Fehler beendet", { runId: run.id, message: firstLine(describeError(error)) });
+    }
+
+    let outcome: JobOutcome;
+    try {
+      outcome = await this.finish(ws, done, runError);
+    } catch (error) {
+      log.error("Ergebnis des Laufs konnte nicht verarbeitet werden", { runId: run.id, message: firstLine(describeError(error)) });
+      outcome = { kind: "unreported", error: describeError(error) };
+    } finally {
+      this.heartbeat.stop();
+      if (!agentFinished) await agent.cancel(run.id).catch(() => undefined);
+      await this.sender.flush().catch(() => undefined);
+      this.sender.close();
+      if (ws) await sandbox.destroy(ws.id).catch((error: unknown) => log.error("Sandbox konnte nicht entfernt werden", { sandbox: ws?.id, message: firstLine(describeError(error)) }));
+    }
+    log.info("Job beendet", { jobId: job.id, ergebnis: outcome.kind });
+    return outcome;
+  }
+
+  /** Hat der Server den Lauf abgebrochen oder ist die Sperre verloren? (Gesondert, weil sich das während eines `await` ändern kann.) */
+  private cancelledByServer(): CancelReason | undefined {
+    return this.cancelReason === "server-cancel" || this.cancelReason === "lock-lost" ? this.cancelReason : undefined;
+  }
+
+  // ---- Ergebnis ----------------------------------------------------------
+
+  private async finish(ws: Workspace | undefined, done: Extract<AgentEvent, { type: "done" }> | undefined, runError: unknown): Promise<JobOutcome> {
+    const early = this.cancelledByServer();
+    if (early !== undefined) return { kind: "cancelled", reason: early };
+    if (this.limit) return { kind: "limit" };
+
+    let error: string | undefined;
+    if (this.cancelReason === "shutdown") error = "Worker wurde beendet";
+    else if (runError !== undefined) error = `Fehler im Worker: ${firstLine(describeError(runError))}`;
+    else if (done === undefined) error = "Der Agent hat den Lauf ohne done-Ereignis beendet";
+    else if (!done.ok) error = done.summary;
+
+    let result: { plan?: PlanResult; summary?: string } | undefined;
+    if (error === undefined && done !== undefined && ws !== undefined) {
+      try {
+        result = await this.successResult(ws, done);
+      } catch (e) {
+        error = describeError(e);
+      }
+    }
+
+    // Alles, was bisher gesammelt wurde (auch die file_change-Ereignisse), zuerst: Reihenfolge im Live-Log.
+    await this.sender.flush();
+    const late = this.cancelledByServer(); // kann sich während flush() geändert haben
+    if (late !== undefined) return { kind: "cancelled", reason: late };
+
+    const { job } = this.result.claim;
+    if (error === undefined) {
+      const reported = await this.report(() => this.deps.api.complete(job.id, this.lockToken, result));
+      if (reported.status === "ok") return { kind: "completed" };
+      if (reported.status === "lock-lost") return { kind: "cancelled", reason: "lock-lost" };
+      if (reported.status === "unreachable") return { kind: "unreported", error: undefined };
+      error = reported.message; // der Server hat das Ergebnis abgelehnt (400), z. B. einen ungültigen Plan
+    }
+    const message = firstLine(error);
+    const reported = await this.report(() => this.deps.api.fail(job.id, this.lockToken, message));
+    if (reported.status === "lock-lost") return { kind: "cancelled", reason: "lock-lost" };
+    if (reported.status !== "ok") return { kind: "unreported", error: message };
+    return { kind: "failed", error: message, retry: (reported.value as { retry?: boolean } | undefined)?.retry };
+  }
+
+  /** Ergebnis eines erfolgreichen Laufs: bei `plan` der Plan aus der Datei, bei `build` die geänderten Dateien als `file_change`. */
+  private async successResult(ws: Workspace, done: { summary: string }): Promise<{ plan?: PlanResult; summary: string }> {
+    const { run } = this.result.claim;
+    if (run.phase === "plan") return { plan: await this.readPlan(ws), summary: done.summary };
+    const changed = await changedFiles(ws, this.deps.log);
+    if (changed) {
+      for (const path of changed.paths) this.sender.push({ type: "file_change", path });
+      if (changed.truncated) this.sender.push({ type: "message", text: `Mehr als ${changed.paths.length} geänderte Dateien: Die Liste ist gekürzt.` });
+    }
+    return { summary: done.summary };
+  }
+
+  private async readPlan(ws: Workspace): Promise<PlanResult> {
+    const read = await ws.exec(["cat", PLAN_FILE], { timeoutMs: 30_000 });
+    if (read.code !== 0) throw new Error(`Der Agent hat keinen Plan geschrieben (${PLAN_FILE} fehlt)`);
+    if (read.stdout.length > 200_000) throw new Error("Die Plan-Datei ist zu groß (über 200 kB)");
+    let json: unknown;
+    try {
+      json = JSON.parse(read.stdout);
+    } catch {
+      throw new Error(`Die Plan-Datei ${PLAN_FILE} ist kein gültiges JSON`);
+    }
+    const parsed = planSchema.safeParse(json);
+    if (!parsed.success) {
+      throw new Error(`Der Plan ist ungültig: ${parsed.error.issues.map((i) => `${i.path.join(".") || "(Wurzel)"}: ${i.message}`).join("; ")}`);
+    }
+    return parsed.data;
+  }
+
+  /**
+   * Meldet etwas an den Server und wiederholt es bei Netzfehlern. `lock-lost` (409/404): nichts mehr tun.
+   * `rejected`: Der Server hat den Inhalt abgelehnt (400/422). `unreachable`: auch nach Wiederholungen nichts angekommen.
+   */
+  private async report<T>(call: () => Promise<T>): Promise<{ status: "ok"; value: T } | { status: "lock-lost" } | { status: "unreachable" } | { status: "rejected"; message: string }> {
+    const { eventRetries, eventRetryDelayMs } = this.deps.config;
+    const sleep = this.deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return { status: "ok", value: await call() };
+      } catch (error) {
+        if (error instanceof HttpError && (error.status === 409 || error.status === 404)) return { status: "lock-lost" };
+        if (error instanceof HttpError && error.status >= 400 && error.status < 500) {
+          const details = Array.isArray(error.details) ? `: ${error.details.join("; ")}` : "";
+          return { status: "rejected", message: `${error.message}${details}` };
+        }
+        if (isTransient(error) && attempt < eventRetries) {
+          await sleep(eventRetryDelayMs * (attempt + 1));
+          continue;
+        }
+        this.deps.log.error("Ergebnis konnte dem Server nicht gemeldet werden", { jobId: this.jobId, message: firstLine(describeError(error)) });
+        return { status: "unreachable" };
+      }
+    }
+  }
+}

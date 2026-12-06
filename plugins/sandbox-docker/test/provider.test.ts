@@ -181,6 +181,16 @@ describe("create", () => {
     await expect(provider.create({ repoUrl: repo, branch: "b", networkAllow: [] })).rejects.toMatchObject({ code: "invalid_input" });
   });
 
+  it("localRepoRoots: nur Repos unter den Ordnern, ohne allowLocalRepos", async () => {
+    const probe = tempDir();
+    const inside = join(probe, "repo");
+    mkdirSync(inside);
+    const { provider, repo } = await setupProvider({ ids: [ID1], config: { allowLocalRepos: false, localRepoRoots: [probe] } });
+    await expect(provider.create({ repoUrl: repo, branch: "b", networkAllow: [] })).rejects.toMatchObject({ code: "invalid_input" });
+    // Ein Repo unter dem Ordner wird angenommen (hier ist es kein Git-Repo: der Klon scheitert, nicht die Prüfung).
+    await expect(provider.create({ repoUrl: inside, branch: "b", networkAllow: [] })).rejects.toMatchObject({ code: "clone_failed" });
+  });
+
   it("beschreibbarer Mount unter writableMountRoots ist erlaubt", async () => {
     const root = tempDir();
     const { provider, calls, repo } = await setupProvider({ ids: [ID1], config: { writableMountRoots: [root] } });

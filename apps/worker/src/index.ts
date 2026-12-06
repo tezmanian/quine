@@ -1,0 +1,14 @@
+/**
+ * @quine/worker: holt Jobs über die Worker-API des Servers (kein Datenbankzugang), führt sie mit Agent- und
+ * Sandbox-Plugin aus und streamt die Ereignisse zurück.
+ */
+export { prepareWorker, StartupError, type PreparedWorker, type StartOptions } from "./startup.js";
+export { Worker, type WorkerDeps } from "./worker.js";
+export { JobRun, branchFor, type JobDeps, type JobOutcome } from "./job.js";
+export { ServerApi, HttpError, NetworkError, isTransient, type ClaimResponse, type ClaimResult } from "./api.js";
+export { EventSender, type CancelReason } from "./sender.js";
+export { Heartbeat, estimateLockMs, HEARTBEAT_FRACTION } from "./heartbeat.js";
+export { loadWorkerConfig, type WorkerConfig, type LoadedConfig } from "./config.js";
+export { parsePorcelainZ, changedFiles, SAFE_GIT, MAX_CHANGED_FILES } from "./git-status.js";
+export { buildPrompt, planPrompt, promptFor, planSchema, PLAN_FILE } from "./prompts.js";
+export { checkImageVersion, parseVersion, VERSION_COMMAND } from "./probe.js";

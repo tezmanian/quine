@@ -22,8 +22,10 @@ describe("quine-plugin.json", () => {
 
   it("Konfiguration: Zeitlimit mit Standard eine Stunde, Unbekanntes und Zu-Kleines werden abgelehnt", () => {
     const v = new ConfigValidator();
-    expect(v.validate(manifest, {})).toEqual({ timeoutMs: 3_600_000 });
-    expect(v.validate(manifest, { timeoutMs: 120_000 })).toEqual({ timeoutMs: 120_000 });
+    expect(v.validate(manifest, {})).toEqual({ imageVersion: "2.1.330", timeoutMs: 3_600_000 });
+    expect(v.validate(manifest, { timeoutMs: 120_000 })).toEqual({ imageVersion: "2.1.330", timeoutMs: 120_000 });
+    expect(v.validate(manifest, { imageVersion: "2.2.0" })).toEqual({ imageVersion: "2.2.0", timeoutMs: 3_600_000 });
+    for (const bad of ["latest", "2.1", "v2.1.330", "2.1.330-beta", ""]) expect(() => v.validate(manifest, { imageVersion: bad })).toThrow(ConfigError);
     expect(() => v.validate(manifest, { timeoutMs: 10 })).toThrow(ConfigError);
     expect(() => v.validate(manifest, { timeoutMs: "1h" })).toThrow(ConfigError);
     expect(() => v.validate(manifest, { token: "x" })).toThrow(ConfigError);
@@ -52,14 +54,20 @@ describe("Laden über den Plugin-Host", () => {
     expect(isHostAllowed(loaded.permissions, "example.org")).toBe(false);
   });
 
-  it("detect über den Host: ohne Token auth none, mit Token subscription; der Wert kommt nie zurück", async () => {
+  it("detect über den Host: ohne Token nicht einsatzbereit, mit Token installed true mit der Version des Images; der Wert kommt nie zurück", async () => {
     const without = (await load({})).host.list("agent")[0]?.instance as AgentAdapter;
-    expect((await without.detect()).auth).toBe("none");
+    expect(await without.detect()).toEqual({ installed: false, auth: "none" });
     const secret = "sk-ant-oat01-NICHT-ECHT-123456789";
     const withToken = (await load({ CLAUDE_CODE_OAUTH_TOKEN: secret })).host.list("agent")[0]?.instance as AgentAdapter;
-    const result = await withToken.detect(); // `claude` auf dem Rechner kann fehlen: installed ist dann false
-    expect(result.auth).toBe("subscription");
+    const result = await withToken.detect();
+    expect(result).toEqual({ installed: true, version: "2.1.330", auth: "subscription" });
     expect(JSON.stringify(result)).not.toContain(secret);
+  });
+
+  it("imageVersion aus der Konfiguration kommt im Adapter und in detect an", async () => {
+    const { host, loaded } = await load({ CLAUDE_CODE_OAUTH_TOKEN: "a" }, { imageVersion: "2.5.1" });
+    expect(loaded.config).toEqual({ imageVersion: "2.5.1", timeoutMs: 3_600_000 });
+    expect(await (host.list("agent")[0]?.instance as AgentAdapter).detect()).toMatchObject({ version: "2.5.1" });
   });
 
   it("andere Secrets bleiben unerreichbar", async () => {
