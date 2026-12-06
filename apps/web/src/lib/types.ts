@@ -7,6 +7,8 @@ export type TaskView = Task & {
 };
 
 export interface HistoryEntry {
+  /** Fortlaufende Nummer je Lauf, ab 1 */
+  seq: number;
   at: string;
   event: AgentEvent;
 }

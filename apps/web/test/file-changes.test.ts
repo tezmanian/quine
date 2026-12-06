@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { AgentEvent } from "@quine/plugin-sdk";
 import { normalizePath, summarizeFileChanges } from "@/lib/file-changes";
 
-const entries = (events: AgentEvent[]) => events.map((event, i) => ({ at: `2026-12-06T10:00:0${i}.000Z`, event }));
+const entries = (events: AgentEvent[]) => events.map((event, i) => ({ at: `2026-12-06T10:00:0${i}.000Z`, seq: i + 1, event }));
 const change = (path: string): AgentEvent => ({ type: "file_change", path });
 
 describe("summarizeFileChanges", () => {

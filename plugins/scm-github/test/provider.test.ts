@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { http, HttpResponse } from "msw";
 import { setupServer } from "msw/node";
 import type { Logger } from "@quine/plugin-sdk";
@@ -114,6 +114,31 @@ describe("openPullRequest", () => {
     const url = new URL(seen[0]?.url ?? "");
     expect(url.searchParams.get("head")).toBe("acme:quine/t1");
     expect(url.searchParams.get("state")).toBe("open");
+  });
+
+  it("Octokit schreibt nichts auf die Konsole (auch nicht die erwartete 422); alles geht ins Logging des Plugins ohne Token", async () => {
+    const spies = (["log", "info", "warn", "error", "debug"] as const).map((m) => vi.spyOn(console, m).mockImplementation(() => undefined));
+    const lines: { level: string; msg: string; data: unknown }[] = [];
+    const log: Logger = {
+      debug: (msg, data) => lines.push({ level: "debug", msg, data }),
+      info: (msg, data) => lines.push({ level: "info", msg, data }),
+      warn: (msg, data) => lines.push({ level: "warn", msg, data }),
+      error: (msg, data) => lines.push({ level: "error", msg, data }),
+    };
+    try {
+      server.use(
+        http.post("https://api.github.com/repos/acme/widgets/pulls", () => HttpResponse.json({ message: "Validation Failed", errors: [{ message: "A pull request already exists" }] }, { status: 422 })),
+        http.get("https://api.github.com/repos/acme/widgets/pulls", () => HttpResponse.json([prJson({ number: 3 })])),
+      );
+      const p = new GithubProvider({ secrets: async () => TOKEN, log });
+      expect((await p.openPullRequest({ repoUrl: REPO, branch: "quine/t1", base: "main", title: "T", body: "B" })).number).toBe(3);
+      for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+      expect(lines.filter((l) => l.level === "warn" || l.level === "error")).toEqual([]);
+      expect(lines.length).toBeGreaterThan(0); // die 422 steht auf Stufe debug im Log des Plugins
+      expect(JSON.stringify(lines)).not.toContain(TOKEN);
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
   });
 
   it("422 ohne vorhandenen PR: Fehler mit der Begründung von GitHub", async () => {

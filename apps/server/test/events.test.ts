@@ -77,7 +77,8 @@ describe("WebSocket /events", () => {
 
     const types = ui.messages.map((m) => m.type);
     expect(types.slice(3)).toEqual(["run.event", "run.event", "approval.requested", "plan.ready", "task.status"]);
-    expect(ui.messages.find((m) => m.type === "run.event")).toEqual({ type: "run.event", runId: claim.run.id, event: { type: "message", text: "denke nach" } });
+    expect(ui.messages.find((m) => m.type === "run.event")).toEqual({ type: "run.event", runId: claim.run.id, event: { type: "message", text: "denke nach" }, seq: 1, at: expect.stringMatching(/^\d{4}-\d\d-\d\dT/) });
+    expect(ui.messages.filter((m) => m.type === "run.event").map((m) => (m as { seq?: number }).seq)).toEqual([1, 2]);
     expect(ui.messages.at(-1)).toMatchObject({ type: "task.status", status: "awaiting-approval", via: "plan-ready" });
   });
 

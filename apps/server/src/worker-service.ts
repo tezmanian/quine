@@ -3,6 +3,7 @@ import type { AgentEvent, Id, Job, Logger, Plan, Project, Run, StorageProvider, 
 import type { ServerConfig } from "./config.js";
 import { ApiError, lockLost, notFound } from "./errors.js";
 import { uuidv7 } from "./ids.js";
+import type { RunHistory } from "./run-history.js";
 import { latestPullRequest, type PullRequestRef, type PullRequests } from "./pull-requests.js";
 import { IN_PROGRESS, JOB_KINDS, STATUS_FOR_KIND, isJobKind, type JobKind, type Scheduler } from "./scheduler.js";
 import type { UnitOfWork } from "./unit.js";
@@ -87,6 +88,8 @@ export interface WorkerServiceDeps {
   workflow: TaskWorkflow;
   config: Pick<ServerConfig, "maxAttempts" | "lockMs" | "retryDelayMs" | "resumeDelayMs" | "limitFallbackMs">;
   pullRequests: Pick<PullRequests, "openFor">;
+  /** Vergibt `seq` und `at` der Lauf-Ereignisse (Entscheidung 0014, Punkt 7) */
+  history: Pick<RunHistory, "reserve">;
   now: () => Date;
   log: Logger;
 }
@@ -245,8 +248,9 @@ export class WorkerService {
       const job = await this.jobOfRun(tx, auth.jobId, runId);
       await tx.jobs.extend(auth.jobId, auth.lockToken, this.deps.config.lockMs); // NotFoundError / LockLostError (409)
 
-      for (const event of events) {
-        out.push({ type: "run.event", runId, event });
+      const stamp = await this.deps.history.reserve(runId, events.length);
+      for (const [i, event] of events.entries()) {
+        out.push({ type: "run.event", runId, event, seq: stamp.seq + i, at: stamp.at });
         if (event.type === "approval_request") {
           out.push({ type: "approval.requested", runId, action: event.action, risk: event.risk });
         }

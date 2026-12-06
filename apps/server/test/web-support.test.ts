@@ -188,6 +188,67 @@ describe("Verlauf der Lauf-Ereignisse", () => {
     expect(r.json.events[3]?.at).toBe("2026-12-06T12:00:05.000Z");
   });
 
+  it("seq und at (Entscheidung 0014, Punkt 7): fortlaufend je Lauf ab 1, vom Server vergeben, im Verlauf und über den WebSocket gleich", async () => {
+    const c = clock();
+    const h = await setup({ now: c.now });
+    const server = await listen(h.quine, { port: 0, host: "127.0.0.1" });
+    servers.push(server);
+    const socket = await connect(`ws://127.0.0.1:${server.port}/events`);
+    if (socket.result !== "open") throw new Error("keine Verbindung");
+    const seen: { type: string; runId?: string; seq?: number; at?: string }[] = [];
+    socket.ws.on("message", (data) => seen.push(JSON.parse(String(data)) as { type: string }));
+    const claim = await claimed(h);
+    await h.sendEvents(claim, events.slice(0, 3));
+    c.advance(2000);
+    await h.sendEvents(claim, events.slice(3));
+    const other = await h.claim({ kinds: ["plan"] }); // zweiter Lauf: eigene Zählung
+    void other;
+    for (let i = 0; i < 100 && seen.filter((m) => m.type === "run.event").length < 4; i++) await sleep(20);
+    socket.ws.close();
+    const live = seen.filter((m) => m.type === "run.event");
+    expect(live.map((m) => m.seq)).toEqual([1, 2, 3, 4]);
+    expect(live.map((m) => m.at)).toEqual(["2026-12-06T12:00:00.000Z", "2026-12-06T12:00:00.000Z", "2026-12-06T12:00:00.000Z", "2026-12-06T12:00:02.000Z"]);
+    const stored = (await h.api<{ events: { seq: number; at: string }[] }>("GET", `/api/runs/${claim.run.id}/events`)).json.events;
+    expect(stored.map((e) => ({ seq: e.seq, at: e.at }))).toEqual(live.map((m) => ({ seq: m.seq, at: m.at })));
+  });
+
+  it("seq setzt nach einem Neustart fort (aus der Datei) und zählt auch bei gekürztem Verlauf weiter; zwei Läufe zählen getrennt", async () => {
+    const h = await setup({ config: { runLogMaxBytes: 1024 } });
+    const claim = await claimed(h);
+    for (let i = 0; i < 20; i++) await h.sendEvents(claim, { type: "message", text: `Nachricht ${i} ${"x".repeat(80)}` });
+    const live = h.events.filter((e) => e.type === "run.event");
+    expect(live.map((e) => (e.type === "run.event" ? e.seq : 0))).toEqual(Array.from({ length: 20 }, (_, i) => i + 1));
+    await h.quine.history.flush();
+    const restarted = new RunHistory(h.dataDir, () => new Date(), { debug() {}, info() {}, warn() {}, error() {} }, 1024);
+    expect((await restarted.reserve(claim.run.id, 3)).seq).toBe(stored(await restarted.read(claim.run.id)) + 1);
+
+    const h2 = await setup();
+    const a = await claimed(h2);
+    await h2.sendEvents(a, events.slice(0, 2));
+    const p = await h2.project({ name: "Zweit" });
+    await h2.task(p.id, { title: "zweite" });
+    const b = await h2.claim({ kinds: ["plan"] });
+    await h2.sendEvents(b, events.slice(0, 1));
+    const seqs = h2.events.filter((e) => e.type === "run.event").map((e) => (e.type === "run.event" ? `${e.runId === a.run.id ? "a" : "b"}${e.seq}` : ""));
+    expect(seqs).toEqual(["a1", "a2", "b1"]);
+
+    function stored(r: { events: { seq: number }[] }): number {
+      return r.events.at(-1)?.seq ?? 0;
+    }
+  });
+
+  it("nach einem Neustart eines Verlaufs ohne seq (alte Dateien) zählen die Zeilen der Reihe nach", async () => {
+    const h = await setup();
+    const claim = await claimed(h);
+    const { mkdirSync, writeFileSync } = await import("node:fs");
+    mkdirSync(join(h.dataDir, "runs"), { recursive: true });
+    const old = events.slice(0, 3).map((event) => JSON.stringify({ at: "2026-12-01T00:00:00.000Z", event }));
+    writeFileSync(join(h.dataDir, "runs", `${claim.run.id}.jsonl`), `${old.join(String.fromCharCode(10))}${String.fromCharCode(10)}`);
+    const fresh = new RunHistory(h.dataDir, () => new Date(), { debug() {}, info() {}, warn() {}, error() {} });
+    expect((await fresh.read(claim.run.id)).events.map((e) => e.seq)).toEqual([1, 2, 3]);
+    expect((await fresh.reserve(claim.run.id, 1)).seq).toBe(4);
+  });
+
   it("unbekannter Lauf: 404; die Datei liegt unter <dataDir>/runs/<id>.jsonl, eine JSON-Zeile je Ereignis", async () => {
     const h = await setup();
     expect((await h.api("GET", "/api/runs/gibt-es-nicht/events")).status).toBe(404);

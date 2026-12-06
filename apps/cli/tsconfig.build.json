@@ -1,0 +1,11 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "dist",
+    "types": ["node"],
+    // Gegen die gebauten Typen der Workspace-Pakete bauen (dist), nicht gegen deren Quelle (rootDir).
+    "customConditions": []
+  },
+  "include": ["src"]
+}

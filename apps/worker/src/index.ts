@@ -13,3 +13,4 @@ export { parsePorcelainZ, changedFiles, SAFE_GIT, MAX_CHANGED_FILES } from "./gi
 export { buildPrompt, planPrompt, promptFor, planSchema, PLAN_FILE } from "./prompts.js";
 export { checkImageVersion, parseVersion, VERSION_COMMAND } from "./probe.js";
 export { commitAndPush, excludeWorkDir, baseGitEnv, secretsOf, scrubSecrets, runGit, PushError, SAFE_GIT_ARGS, type GitRunner, type GitResult, type CommitAndPushInput } from "./push.js";
+export { readEnvFile, parseEnv } from "./env.js";

@@ -48,6 +48,9 @@ test("von der Aufgabe bis zur Prüfung", async ({ page }) => {
   await expect(page.getByTestId("pr-link")).toContainText("Pull Request #1");
   await expect(page.getByTestId("live-log")).toContainText("Datei angelegt");
 
+  // ---- Uhrzeiten im Log (seq und at vom Server, Entscheidung 0014)
+  await expect(page.getByTestId("log-time").first()).toHaveText(/^[0-9]{2}:[0-9]{2}:[0-9]{2}$/);
+
   // ---- Nach dem Neuladen steht der Verlauf noch da (Verlauf vom Server)
   await page.reload();
   await expect(page.getByTestId("live-log")).toContainText("Ich setze den Plan um");

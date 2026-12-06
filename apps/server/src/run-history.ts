@@ -6,6 +6,9 @@ import type { AgentEvent, Id, Logger } from "@quine/plugin-sdk";
 export const RUN_LOG_MAX_BYTES = 5 * 1024 * 1024;
 
 export interface HistoryEntry {
+  /** Fortlaufende Nummer je Lauf, ab 1 (Entscheidung 0014, Punkt 7) */
+  seq: number;
+  /** Zeit beim Server */
   at: string;
   event: AgentEvent;
 }
@@ -26,8 +29,11 @@ const SAFE_ID = /^[A-Za-z0-9_-]{1,100}$/;
 export class RunHistory {
   private readonly dir: string;
   private readonly sizes = new Map<Id, number>();
+  /** Zuletzt vergebene `seq` je Lauf; nach einem Neustart aus der Datei gelesen */
+  private readonly lastSeq = new Map<Id, number>();
   private readonly chains = new Map<Id, Promise<void>>();
   private madeDir = false;
+  private seqLock: Promise<void> = Promise.resolve();
 
   constructor(
     dataDir: string,
@@ -42,18 +48,53 @@ export class RunHistory {
     return join(this.dir, `${runId}.jsonl`);
   }
 
-  /** Hängt ein Ereignis an. Aufrufe je Lauf laufen nacheinander, die Reihenfolge bleibt erhalten. Wirft nie. */
-  append(runId: Id, event: AgentEvent): void {
+  /**
+   * Vergibt `count` fortlaufende Nummern für Ereignisse eines Laufs (die erste ist `seq`) und nimmt die Zeit. Die Nummern
+   * setzen nach einem Neustart des Servers fort (aus der Datei), auch bei gekürztem Verlauf: gezählt wird, was angenommen wurde.
+   */
+  async reserve(runId: Id, count: number): Promise<{ seq: number; at: string }> {
+    const at = this.now().toISOString();
+    if (!SAFE_ID.test(runId)) return { seq: 1, at };
+    if (!this.lastSeq.has(runId)) await this.flush(runId); // erst fertig schreiben, dann die Datei zählen
+    return this.reserveNow(runId, count, at);
+  }
+
+  /** Reservierungen laufen nacheinander, damit zwei gleichzeitige nie dieselben Nummern bekommen. */
+  private reserveNow(runId: Id, count: number, at: string): Promise<{ seq: number; at: string }> {
+    const result = this.seqLock.then(async () => {
+      const last = this.lastSeq.get(runId) ?? (await this.countStored(runId));
+      this.lastSeq.set(runId, last + count);
+      return { seq: last + 1, at };
+    });
+    this.seqLock = result.then(() => undefined, () => undefined);
+    return result;
+  }
+
+  /** Nummer der letzten Zeile in der Datei (Zeilen ohne `seq` aus alten Verläufen zählen der Reihe nach). */
+  private async countStored(runId: Id): Promise<number> {
+    const { events } = await this.readFile(runId);
+    return events.at(-1)?.seq ?? 0;
+  }
+
+  /**
+   * Hängt ein Ereignis an. Aufrufe je Lauf laufen nacheinander, die Reihenfolge bleibt erhalten. Wirft nie.
+   * `meta` trägt `seq` und `at`, die der Server beim Annehmen vergeben hat; fehlen sie, werden sie hier vergeben.
+   */
+  append(runId: Id, event: AgentEvent, meta: { seq?: number | undefined; at?: string | undefined } = {}): void {
     if (!SAFE_ID.test(runId)) return;
     const previous = this.chains.get(runId) ?? Promise.resolve();
-    const at = this.now().toISOString(); // Zeit des Ereignisses, nicht die des Schreibens
-    const next = previous.then(() => this.write(runId, event, at)).catch((error: unknown) => {
+    const at = meta.at ?? this.now().toISOString(); // Zeit des Ereignisses, nicht die des Schreibens
+    const next = previous
+      .then(async () => {
+        const seq = meta.seq ?? (await this.reserveNow(runId, 1, at)).seq; // im Takt der Kette: nicht flush() (Selbstwartezeit)
+        await this.write(runId, event, at, seq);
+      }).catch((error: unknown) => {
       this.log.warn("Verlauf konnte nicht geschrieben werden", { runId, message: error instanceof Error ? error.message.split("\n")[0] : String(error) });
     });
     this.chains.set(runId, next);
   }
 
-  private async write(runId: Id, event: AgentEvent, at: string): Promise<void> {
+  private async write(runId: Id, event: AgentEvent, at: string, seq: number): Promise<void> {
     if (!this.madeDir) {
       await mkdir(this.dir, { recursive: true });
       this.madeDir = true;
@@ -64,7 +105,7 @@ export class RunHistory {
       this.sizes.set(runId, size);
     }
     if (size >= this.maxBytes) return; // Abschlusszeile steht schon
-    const line = `${JSON.stringify({ at, event })}\n`;
+    const line = `${JSON.stringify({ at, seq, event })}\n`;
     const bytes = Buffer.byteLength(line);
     if (size + bytes > this.maxBytes) {
       const end = `${JSON.stringify({ at, truncated: true, message: "Verlauf gekürzt: Größengrenze je Lauf erreicht" })}\n`;
@@ -95,6 +136,10 @@ export class RunHistory {
   async read(runId: Id): Promise<RunHistoryResult> {
     if (!SAFE_ID.test(runId)) return { events: [], truncated: false };
     await this.flush(runId);
+    return this.readFile(runId);
+  }
+
+  private async readFile(runId: Id): Promise<RunHistoryResult> {
     let text: string;
     try {
       text = await readFile(this.file(runId), "utf8");
@@ -107,9 +152,9 @@ export class RunHistory {
     for (const line of text.split("\n")) {
       if (line === "") continue;
       try {
-        const parsed = JSON.parse(line) as { at: string; event?: AgentEvent; truncated?: boolean };
+        const parsed = JSON.parse(line) as { at: string; seq?: number; event?: AgentEvent; truncated?: boolean };
         if (parsed.truncated === true) truncated = true;
-        else if (parsed.event !== undefined) events.push({ at: parsed.at, event: parsed.event });
+        else if (parsed.event !== undefined) events.push({ at: parsed.at, seq: parsed.seq ?? events.length + 1, event: parsed.event });
       } catch {
         // halb geschriebene letzte Zeile (Absturz mitten im Schreiben): überspringen
       }

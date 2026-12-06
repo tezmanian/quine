@@ -1,10 +1,12 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import * as api from "@/lib/api";
 import { fieldsFromSchema, parseFormValues, unknownKeys, type FormValues } from "@/lib/config-form";
 import { ServerError } from "@/lib/server-client";
+import { SESSION_COOKIE, SESSION_TTL_MS, checkPassword, createSessionToken, safeNext } from "@/lib/session";
 
 /** Ergebnis einer Aktion für `useActionState`: Meldung des Servers im Klartext, nie ein Token. */
 export interface ActionState {
@@ -131,4 +133,27 @@ export async function savePluginConfigAction(_prev: ActionState | undefined, for
   } catch (error) {
     return fail(error);
   }
+}
+
+/** Fehlversuche seit dem letzten Erfolg: jede Falscheingabe wartet etwas länger (bis 5 s), das bremst Raten. */
+let failedLogins = 0;
+
+/** Anmeldung mit `QUINE_WEB_PASSWORD` (Entscheidung 0014, Punkt 2). */
+export async function loginAction(_prev: ActionState | undefined, form: FormData): Promise<ActionState> {
+  const password = process.env["QUINE_WEB_PASSWORD"] ?? "";
+  if (password.trim() === "") return { ok: false, error: "Die Anmeldung ist nicht eingerichtet (QUINE_WEB_PASSWORD fehlt)." };
+  if (!checkPassword(text(form, "password"), password)) {
+    failedLogins += 1;
+    await new Promise((resolve) => setTimeout(resolve, Math.min(5000, 400 * failedLogins)));
+    return { ok: false, error: "Das Passwort stimmt nicht." };
+  }
+  failedLogins = 0;
+  const secure = (await headers()).get("x-forwarded-proto") === "https";
+  (await cookies()).set(SESSION_COOKIE, createSessionToken(password), { httpOnly: true, sameSite: "strict", secure, path: "/", maxAge: Math.floor(SESSION_TTL_MS / 1000) });
+  redirect(safeNext(text(form, "next")));
+}
+
+export async function logoutAction(): Promise<void> {
+  (await cookies()).delete(SESSION_COOKIE);
+  redirect("/login");
 }

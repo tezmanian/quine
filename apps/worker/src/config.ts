@@ -74,6 +74,11 @@ function boolFrom(env: Env, name: string, fallback: boolean): boolean {
   throw new Error(`${name} muss 0 oder 1 sein`);
 }
 
+/** Standard-Datenordner: `data/` im Hauptverzeichnis des Repos, nicht im Arbeitsverzeichnis des Prozesses (Runde 9). */
+export function defaultDataDir(): string {
+  return resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "data");
+}
+
 /** `plugins/` des Repos, von `apps/worker/{src,dist}` aus gesehen. */
 function defaultPluginsDir(): string {
   return resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "plugins");
@@ -85,7 +90,8 @@ function defaultPluginsDir(): string {
  * `QUINE_WORKER_TOKEN`, scheitert der Start mit einer Meldung, die sagt, was zu setzen ist.
  */
 export function loadWorkerConfig(processEnv: Env = process.env, overrides: Partial<WorkerConfig> = {}): LoadedConfig {
-  const dataDir = resolve(overrides.dataDir ?? processEnv["QUINE_DATA_DIR"] ?? "./data");
+  const explicitDir = processEnv["QUINE_DATA_DIR"];
+  const dataDir = resolve(overrides.dataDir ?? (explicitDir !== undefined && explicitDir.trim() !== "" ? explicitDir : defaultDataDir()));
   mkdirSync(dataDir, { recursive: true });
   const merged: Record<string, string> = { ...readEnvFile(join(dataDir, ".env")) };
   for (const [key, value] of Object.entries(processEnv)) if (value !== undefined && value !== "") merged[key] = value;
