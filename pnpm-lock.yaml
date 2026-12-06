@@ -58,6 +58,9 @@ importers:
         specifier: ^3.23.8
         version: 3.25.76
     devDependencies:
+      '@quine/plugin-sandbox-docker':
+        specifier: workspace:*
+        version: link:../../plugins/sandbox-docker
       '@quine/plugin-scm-github':
         specifier: workspace:*
         version: link:../../plugins/scm-github

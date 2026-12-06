@@ -28,8 +28,6 @@ export interface JobDeps {
   scm: ScmProvider;
   /** Name des geladenen SCM-Plugins; das Projekt muss dasselbe nennen */
   scmName: string;
-  /** Ordner des Klons einer Sandbox auf dem Host; `undefined`, wenn das Sandbox-Plugin keinen nennt (dann ist kein Push möglich) */
-  cloneDir: (sandboxId: string) => string | undefined;
   /** Austauschbar für Tests */
   git?: GitRunner;
   /** Hosts, die die Sandbox erreichen darf: `permissionsOf(agent-plugin).network` plus Zusatz des Betreibers */
@@ -63,6 +61,8 @@ export class JobRun {
   private cancelReason: CancelReason | "shutdown" | undefined;
   private limit = false;
   private cancelSentToRunning = false;
+  /** `ScmProvider.gitAuth` dieses Jobs: Umgebung für Klon und Push, nie geloggt */
+  private auth: Record<string, string> = {};
   private readonly sender: EventSender;
   private readonly heartbeat: Heartbeat;
   private readonly lockToken: string;
@@ -140,10 +140,13 @@ export class JobRun {
         throw new Error(`Das Projekt nutzt das SCM-Plugin ${project.scmPlugin}, dieser Worker hat ${this.deps.scmName} geladen (QUINE_SCM_PLUGIN)`);
       }
       const repoUrl = await this.deps.scm.cloneUrl(project.repoUrl);
+      // Zugangsdaten für Git: nur für den Klon auf dem Host (gitEnv) und später den Push; nie in den Container.
+      this.auth = (await this.deps.scm.gitAuth(project.repoUrl)).env;
       ws = await sandbox.create({
         repoUrl,
         branch: branchFor(task.id),
         networkAllow: [...this.deps.networkAllow],
+        gitEnv: this.auth,
       });
       if (this.cancelReason === undefined) {
         const phase = run.phase === "plan" ? "plan" : "build";
@@ -271,13 +274,13 @@ export class JobRun {
    * Nach einem erfolgreichen Build: `.quine/` ausnehmen, committen und den Branch `quine/<taskId>` pushen (Entscheidung 0011, Punkt 2).
    * Das läuft auf dem Host im Klon der Sandbox; die Zugangsdaten kommen nur als Umgebung des Push-Prozesses aus `ScmProvider.gitAuth`.
    */
-  private async pushBranch(ws: { id: string }): Promise<{ branch: string; commit: string }> {
+  private async pushBranch(ws: { hostPath?: string | undefined }): Promise<{ branch: string; commit: string }> {
     const { task, project } = this.result.claim;
-    const dir = this.deps.cloneDir(ws.id);
-    if (dir === undefined) throw new Error("Das Sandbox-Plugin nennt den Ordner des Klons nicht (workDir): Commit und Push sind nicht möglich");
+    const dir = ws.hostPath;
+    if (dir === undefined || dir === "") throw new Error("Das Sandbox-Plugin nennt den Ordner des Klons auf dem Host nicht (Workspace.hostPath): Commit und Push sind nicht möglich");
     const branch = branchFor(task.id);
     const remoteUrl = await this.deps.scm.cloneUrl(project.repoUrl);
-    const { env } = await this.deps.scm.gitAuth(project.repoUrl);
+    const env = this.auth;
     const { commit } = await commitAndPush({
       dir,
       branch,

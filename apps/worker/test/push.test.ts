@@ -73,7 +73,7 @@ describe("Commit und Push nach erfolgreichem Build (Entscheidung 0011, Punkt 2)"
     const open = s.scm.calls.find((c) => c.method === "openPullRequest")?.["input"] as { branch: string; base: string; title: string; body: string };
     expect(open).toMatchObject({ branch, base: "main", title: "Login bauen" });
     expect(open.body).toContain("src/login.ts");
-    const run = (await s.runsOf(t.id)).find((r) => r.phase === "build") as Run & { pullRequest?: { number: number; url: string } };
+    const run = (await s.runsOf(t.id)).find((r) => r.phase === "build") as Run;
     expect(run.pullRequest).toEqual({ number: 1, url: "https://example.test/acme/widgets/pull/1" });
     expect((await s.getTask(t.id)) as { pullRequest?: unknown }).toMatchObject({ pullRequest: { number: 1 } });
   });
@@ -246,6 +246,47 @@ describe("Commit und Push nach erfolgreichem Build (Entscheidung 0011, Punkt 2)"
       expect(refs(s.remote)).toEqual(["refs/heads/main"]);
       await s.stop();
     }
+  });
+
+  it("gitEnv aus gitAuth geht an sandbox.create (Klon eines privaten Repos), nur dorthin und an den Push; der Agent sieht es nie", async () => {
+    const token = "tok_geheim_c0ffee123456";
+    const s = await createStack({ sandbox: { requireGitEnv: true }, agent: agentWith((dir) => write(dir, "src/e.ts", "e")) });
+    s.scm.token = token;
+    const t = await runTask(s);
+    expect(t.status).toBe("in-review");
+    const input = s.sandbox.created[0]?.input as { gitEnv?: Record<string, string>; repoUrl: string };
+    expect(input.gitEnv?.["GIT_CONFIG_VALUE_0"]).toContain(TOKEN_B64(token));
+    expect(input.repoUrl).not.toContain(token);
+    // Der Agent bekommt den Wert nicht: weder im Auftrag noch im Prompt
+    expect(JSON.stringify(s.agent.runs?.map((r) => r.task))).not.toContain(token);
+    expect(JSON.stringify(s.agent.runs?.map((r) => r.task))).not.toContain(TOKEN_B64(token));
+    expect(JSON.stringify(s.requests)).not.toContain(token);
+  });
+
+  it("die Sandbox lehnt den Klon ab (z. B. falsches Token): fail mit der Meldung des Plugins", async () => {
+    const s = await createStack({ server: { maxAttempts: 1 }, sandbox: { createError: "Klonen fehlgeschlagen: Authentication failed" }, agent: agentWith(() => undefined) });
+    const t = await runTask(s);
+    expect(t.status).toBe("failed");
+    expect(failMessages(s).at(-1)).toContain("Authentication failed");
+    expect(s.agent.runs ?? []).toEqual([]);
+  });
+
+  it("Sandbox ohne hostPath: Der Push scheitert mit klarer Meldung, nichts wird gepusht", async () => {
+    const s = await createStack({
+      server: { maxAttempts: 1 },
+      sandbox: { noHostPath: true, gitStatus: " M src/a.ts" + String.fromCharCode(0) },
+      agent: {
+        script: async function* (task) {
+          if (task.phase === "plan") fakeSandbox().planFile = PLAN;
+          yield { type: "done", ok: true, summary: "fertig" };
+        },
+      },
+    });
+    const t = await runTask(s);
+    expect(t.status).toBe("failed");
+    expect(failMessages(s).at(-1)).toMatch(/Workspace\.hostPath/);
+    expect(refs(s.remote)).toEqual(["refs/heads/main"]);
+    expect(s.gitCalls.filter((c) => c.args.includes("push"))).toEqual([]);
   });
 
   it("SCM-Plugin des Projekts ≠ geladenes SCM-Plugin des Workers: klare Meldung, nichts startet", async () => {

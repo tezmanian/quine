@@ -18,6 +18,41 @@ const verbs = (calls: string[][]) => calls.map((c) => (c[0] === "network" || c[0
 const runCalls = (calls: string[][]) => calls.filter((c) => c[0] === "run");
 const named = (calls: string[][], name: string) => calls.find((c) => c[0] === "run" && c[c.indexOf("--name") + 1] === name);
 
+describe("create mit gitEnv und hostPath", () => {
+  const SECRET = "tok_geheim_0a1b2c3d4e5f";
+  const HOSTED = "https://example.test/acme/privat.git";
+
+  it("setzt hostPath auf den Klon; gitEnv wirkt nur beim Klonen und taucht in keinem Docker-Aufruf, Log oder Klon auf", async () => {
+    const { provider, workDir, calls, repo } = await setupProvider({ ids: [ID1] });
+    const ws = await provider.create({
+      repoUrl: HOSTED,
+      branch: "quine/t1",
+      networkAllow: ALLOW,
+      gitEnv: {
+        GIT_CONFIG_COUNT: "2",
+        GIT_CONFIG_KEY_0: `url.${repo.replaceAll(String.fromCharCode(92), "/")}.insteadOf`,
+        GIT_CONFIG_VALUE_0: HOSTED,
+        GIT_CONFIG_KEY_1: "http.extraheader",
+        GIT_CONFIG_VALUE_1: `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${SECRET}`).toString("base64")}`,
+      },
+    });
+    expect(ws.hostPath).toBe(join(workDir, ID1));
+    expect(existsSync(join(workDir, ID1, "README.md"))).toBe(true);
+    const everything = JSON.stringify(calls);
+    expect(everything).not.toContain(SECRET);
+    expect(everything).not.toContain(Buffer.from(`x-access-token:${SECRET}`).toString("base64"));
+    expect(everything).not.toContain("GIT_CONFIG_KEY_1");
+    expect(everything).not.toContain("extraheader");
+    expect(readFileSync(join(workDir, ID1, ".git", "config"), "utf8")).not.toMatch(/extraheader|insteadOf/i);
+  });
+
+  it("ohne passende gitEnv scheitert das Klonen mit clone_failed, ohne dass etwas angelegt wird", async () => {
+    const { provider, calls } = await setupProvider({ ids: [ID1] });
+    await expect(provider.create({ repoUrl: HOSTED, branch: "quine/t1", networkAllow: [] })).rejects.toMatchObject({ code: "clone_failed" });
+    expect(runCalls(calls)).toEqual([]);
+  });
+});
+
 describe("create", () => {
   it("klont, legt Netze an, startet Proxy und Container in der richtigen Reihenfolge", async () => {
     const { provider, workDir, calls, repo } = await setupProvider({ ids: [ID1] });

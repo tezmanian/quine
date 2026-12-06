@@ -25,6 +25,7 @@
     "zod": "^3.23.8"
   },
   "devDependencies": {
+    "@quine/plugin-sandbox-docker": "workspace:*",
     "@quine/plugin-scm-github": "workspace:*",
     "@quine/server": "workspace:*",
     "@types/node": "^22.10.0",

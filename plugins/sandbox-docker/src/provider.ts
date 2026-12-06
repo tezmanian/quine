@@ -159,6 +159,7 @@ export class DockerSandboxProvider implements SandboxProvider {
         dir: worktree,
         depth: this.config.cloneDepth,
         allowLocal: this.localPolicy(),
+        gitEnv: input.gitEnv,
       });
 
       await this.must(internalNetworkArgs(id, names), FAST_MS, "Netz anlegen");
@@ -203,6 +204,7 @@ export class DockerSandboxProvider implements SandboxProvider {
       id,
       path: WORKSPACE_PATH,
       branch: input.branch,
+      hostPath: worktree,
       exec: (cmd, opts) => this.exec(id, cmd, opts),
       spawn: (cmd, opts) => this.spawn(id, cmd, opts),
     };

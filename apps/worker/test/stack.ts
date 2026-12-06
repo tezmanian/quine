@@ -76,6 +76,10 @@ export interface FakeSandboxState {
   exec?: (cmd: string[], id: string) => { code: number; stdout: string; stderr: string };
   /** Klone auf dem Host je Sandbox-ID (nur wenn `repoUrl` ein lokaler Pfad war) */
   clones?: Record<string, string>;
+  /** Wie ein privates Repo: `create` ohne `gitEnv` scheitert */
+  requireGitEnv?: boolean;
+  /** Das Sandbox-Plugin nennt keinen `hostPath` */
+  noHostPath?: boolean;
 }
 
 /** Zustand des Fake-SCM-Plugins (Server und Worker laden dasselbe Fixture). */
@@ -107,7 +111,7 @@ export const fakeScm = (): FakeScmState => g.__fakeScm as FakeScmState;
 
 /** Ordner des Klons auf dem Host, wie ihn die Fake-Sandbox angelegt hat (Argument `ws` des Fake-Agenten). */
 export const cloneOf = (ws: unknown): string => {
-  const dir = (ws as { hostDir?: string }).hostDir;
+  const dir = (ws as { hostPath?: string }).hostPath;
   if (!dir) throw new Error("Die Sandbox hat keinen Klon angelegt");
   return dir;
 };
@@ -212,7 +216,7 @@ export interface StackOptions {
 
 /** Server (echtes Storage-Plugin, Datenbank im Speicher, echtes HTTP) plus Worker mit Fake-Agent und Fake-Sandbox. */
 export async function createStack(options: StackOptions = {}): Promise<Stack> {
-  const { createError, ...sandboxOptions } = options.sandbox ?? {};
+  const { createError, requireGitEnv, ...sandboxOptions } = options.sandbox ?? {};
   const { agent, sandbox } = resetFakes(options.agent, sandboxOptions);
   const serverDir = tempDir("quine-worker-server-");
   const workerDir = tempDir("quine-worker-data-");
@@ -291,6 +295,7 @@ export async function createStack(options: StackOptions = {}): Promise<Stack> {
   sandbox.destroyed.length = 0;
   sandbox.execCalls.length = 0;
   if (createError !== undefined) sandbox.createError = createError;
+  if (requireGitEnv) sandbox.requireGitEnv = true;
 
   async function http<T>(method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<{ status: number; json: T }> {
     const res = await fetch(`${serverUrl}${path}`, {

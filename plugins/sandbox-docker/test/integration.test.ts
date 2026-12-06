@@ -88,6 +88,40 @@ describe.skipIf(!available)("Integration mit echtem Docker", () => {
     expect(await provider.list()).not.toContain(ws.id);
   }, 120_000);
 
+  it("gitEnv: Klon eines nur mit Zugangsdaten erreichbaren Repos; hostPath gesetzt; der Wert steht nicht in docker inspect, Prozessen, Umgebung oder Klon", async () => {
+    const SECRET = "tok_geheim_integration_77aa";
+    const header = `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${SECRET}`).toString("base64")}`;
+    const hosted = "https://example.test/acme/privat.git";
+    const repo = await makeRepo();
+    const ws = await create({
+      repoUrl: hosted,
+      branch: "quine/gitenv",
+      networkAllow: [],
+      gitEnv: {
+        GIT_CONFIG_COUNT: "2",
+        GIT_CONFIG_KEY_0: `url.${repo.replaceAll(String.fromCharCode(92), "/")}.insteadOf`,
+        GIT_CONFIG_VALUE_0: hosted,
+        GIT_CONFIG_KEY_1: "http.extraheader",
+        GIT_CONFIG_VALUE_1: header,
+      },
+    });
+    expect(ws.hostPath).toBe(join(workDir, ws.id));
+    expect((await ws.exec(["git", "log", "-1", "--format=%s"])).stdout.trim()).toBe("init");
+
+    for (const name of [`quine-sbx-${ws.id}`]) {
+      const inspect = await docker("inspect", name);
+      expect(inspect.stdout).not.toContain(SECRET);
+      expect(inspect.stdout).not.toContain("GIT_CONFIG_KEY_1");
+      expect(inspect.stdout).not.toContain(header);
+    }
+    const env = await ws.exec(["env"]);
+    expect(env.stdout).not.toContain(SECRET);
+    expect(env.stdout).not.toContain("GIT_CONFIG_KEY_1");
+    const config = await ws.exec(["cat", "/workspace/.git/config"]);
+    expect(config.stdout).not.toMatch(/extraheader|insteadOf/i);
+    expect(config.stdout).not.toContain(SECRET);
+  }, 120_000);
+
   it("Schreibrechte: Klon schreibbar (auf dem Host sichtbar), Anmeldeordner nur lesend, Rest des Dateisystems schreibgeschützt, ohne Rechte", async () => {
     const repo = await makeRepo();
     const cred = join(tempDir(), "cred");

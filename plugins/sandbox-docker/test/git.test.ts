@@ -222,3 +222,62 @@ describe("cloneRepo (echtes Git, lokale Repos)", () => {
     expect(existsSync(dir)).toBe(false);
   });
 });
+
+describe("cloneRepo mit gitEnv (nur für den Klon auf dem Host)", () => {
+  const SECRET = "tok_geheim_5d3f8a1c9b2e";
+  const b64 = Buffer.from(`x-access-token:${SECRET}`).toString("base64");
+  const HOSTED = "https://example.test/acme/privat.git";
+
+  /** Das Repo ist nur über eine Umschreibung (`insteadOf`) in der Umgebung erreichbar, wie bei den Zugangsdaten eines Hosters. */
+  const envFor = (repo: string): Record<string, string> => ({
+    GIT_CONFIG_COUNT: "2",
+    GIT_CONFIG_KEY_0: `url.${repo.replaceAll(String.fromCharCode(92), "/")}.insteadOf`,
+    GIT_CONFIG_VALUE_0: HOSTED,
+    GIT_CONFIG_KEY_1: "http.extraheader",
+    GIT_CONFIG_VALUE_1: `AUTHORIZATION: basic ${b64}`,
+  });
+
+  it("ohne gitEnv nicht klonbar, mit gitEnv klont es; nichts davon bleibt im Klon", async () => {
+    const repo = await makeRepo();
+    const dir = join(tempDir(), "klon");
+    await expect(cloneRepo(spawnRunner, { repoUrl: HOSTED, branch: "quine/x", dir, depth: 0, allowLocal: true })).rejects.toMatchObject({ code: "clone_failed" });
+    expect(existsSync(dir)).toBe(false);
+
+    await expect(cloneRepo(spawnRunner, { repoUrl: HOSTED, branch: "quine/x", dir, depth: 0, allowLocal: true, gitEnv: envFor(repo) })).resolves.toEqual({ branchExisted: false });
+    const config = readFileSync(join(dir, ".git", "config"), "utf8");
+    expect(config).not.toContain(SECRET);
+    expect(config).not.toContain(b64);
+    expect(config).not.toMatch(/extraheader|insteadOf/i);
+  });
+
+  it("gitEnv geht nur in die Umgebung der Git-Prozesse: nie in Argumente; Schutzvariablen bleiben", async () => {
+    const calls: { args: readonly string[]; env: Record<string, string> | undefined }[] = [];
+    const runner = async (file: string, args: readonly string[], o: { env?: Record<string, string>; timeoutMs: number }) => {
+      if (args.includes("check-ref-format")) return spawnRunner(file, args, o);
+      calls.push({ args, env: o.env });
+      return { code: 128, stdout: "", stderr: "fatal", timedOut: false };
+    };
+    await cloneRepo(runner as never, { repoUrl: HOSTED, branch: "quine/x", dir: join(tempDir(), "k"), depth: 0, allowLocal: false, gitEnv: { ...envFor("/x"), GIT_TERMINAL_PROMPT: "1", GIT_ALLOW_PROTOCOL: "ext" } }).catch(() => undefined);
+    expect(calls.length).toBeGreaterThan(0);
+    for (const c of calls) {
+      expect(c.args.join(" ")).not.toContain(SECRET);
+      expect(c.args.join(" ")).not.toContain(b64);
+    }
+    const clone = calls.find((c) => c.args.includes("clone"));
+    expect(clone?.env?.["GIT_CONFIG_VALUE_1"]).toContain(b64);
+    expect(clone?.env?.["GIT_TERMINAL_PROMPT"]).toBe("0");
+    expect(clone?.env?.["GIT_ALLOW_PROTOCOL"]).toBe("https:http:ssh:git");
+  });
+
+  it("Fehlermeldungen enthalten keine Werte aus gitEnv (auch nicht als Base64 oder Token)", async () => {
+    const runner = async (file: string, args: readonly string[], o: { timeoutMs: number }) =>
+      args.includes("check-ref-format")
+        ? spawnRunner(file, args, o)
+        : { code: 128, timedOut: false, stdout: "", stderr: `fatal: ${b64} und AUTHORIZATION: basic ${b64} und x-access-token:${SECRET} und ${SECRET}` };
+    const error = await cloneRepo(runner as never, { repoUrl: HOSTED, branch: "quine/x", dir: join(tempDir(), "k"), depth: 0, allowLocal: false, gitEnv: envFor("/x") }).catch((e: unknown) => e);
+    expect(error).toMatchObject({ code: "clone_failed" });
+    expect(String((error as Error).message)).not.toContain(SECRET);
+    expect(String((error as Error).message)).not.toContain(b64);
+    expect(String((error as Error).message)).toContain("***");
+  });
+});

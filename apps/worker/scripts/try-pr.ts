@@ -10,6 +10,9 @@
  * `getPullRequest` und `comment`:
  *
  *   1. Test-Repo ansehen (Standard-Branch, Rechte des Tokens), flach klonen; prüfen, dass das Token nicht in `.git/config` steht.
+ *   1b. Mit dem Docker-Sandbox-Plugin: `SandboxProvider.create({ repoUrl, branch, gitEnv })` gegen dasselbe Repo (auch privat),
+ *      damit der Klon mit `gitEnv` wirklich geprüft wird: `hostPath` gesetzt, Klon vorhanden, die Zugangsdaten stehen weder
+ *      in `.git/config` noch in `docker inspect` noch in der Umgebung des Containers. Braucht Docker; `--no-sandbox` überspringt den Schritt.
  *   2. Branch `quine/try-<zeit>` mit einer Datei (`quine-try/<zeit>.md`) committen und pushen.
  *   3. Pull Request öffnen, abfragen, kommentieren; ein zweites `openPullRequest` für denselben Branch liefert denselben PR.
  *   4. Die PR-URL ausgeben.
@@ -25,6 +28,9 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { DockerSandboxProvider, resolveConfig } from "@quine/plugin-sandbox-docker";
 import { SAFE_GIT_ARGS, baseGitEnv, commitAndPush, runGit } from "@quine/worker";
 import { GithubProvider, TOKEN_SECRET, scrub } from "@quine/plugin-scm-github";
 import type { Logger } from "@quine/plugin-sdk";
@@ -50,7 +56,7 @@ function readToken(): string | undefined {
 
 const repo = option("repo");
 if (repo === undefined || !/^[\w.-]+\/[\w.-]+$/.test(repo)) {
-  console.error("Aufruf: try-pr --repo owner/name [--cleanup] [--base main] [--report datei]");
+  console.error("Aufruf: try-pr --repo owner/name [--cleanup] [--base main] [--report datei] [--no-sandbox]");
   process.exit(2);
 }
 const token = readToken();
@@ -133,6 +139,30 @@ async function main(): Promise<number> {
     });
     void cloned;
     if (!results.at(-1)?.ok) return 1;
+
+    if (!flag("no-sandbox")) {
+      const sandbox = new DockerSandboxProvider(resolveConfig({ workDir: join(work, "sandboxes") }));
+      let sandboxId: string | undefined;
+      await step("Sandbox mit gitEnv anlegen (Klon auf dem Host, Zugangsdaten nur dort)", async () => {
+        const ws = await sandbox.create({ repoUrl: cloneUrl, branch: branch + "-sbx", networkAllow: [], gitEnv: auth.env });
+        sandboxId = ws.id;
+        if (ws.hostPath === undefined || !existsSync(join(ws.hostPath, ".git"))) throw new Error("hostPath fehlt oder zeigt nicht auf einen Klon");
+        out("  hostPath: " + ws.hostPath);
+        const log = await ws.exec(["git", "log", "-1", "--format=%H"]);
+        if (log.code !== 0 || log.stdout.trim() === "") throw new Error("im Container ist kein Klon zu sehen");
+        const config = readFileSync(join(ws.hostPath, ".git", "config"), "utf8");
+        if (config.includes(secret) || /extraheader|authorization/i.test(config)) throw new Error("Zugangsdaten stehen in .git/config");
+        const inspect = await promisify(execFile)("docker", ["inspect", "quine-sbx-" + ws.id], { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
+        const containerEnv = await ws.exec(["env"]);
+        const encoded = Buffer.from("x-access-token:" + secret).toString("base64");
+        for (const text of [inspect.stdout, containerEnv.stdout]) {
+          if (text.includes(secret) || text.includes(encoded)) throw new Error("Zugangsdaten sind im Container sichtbar");
+        }
+        out("  Klon vorhanden; Zugangsdaten nicht in .git/config, docker inspect und Umgebung des Containers");
+      });
+      if (sandboxId !== undefined) await sandbox.destroy(sandboxId).catch((e: unknown) => out("  Warnung: Sandbox nicht entfernt: " + (e instanceof Error ? e.message : String(e))));
+      if (!results.at(-1)?.ok) return 1;
+    }
     await git(["checkout", "--quiet", "-b", branch], {}, dir);
 
     mkdirSync(join(dir, "quine-try"), { recursive: true });

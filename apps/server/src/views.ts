@@ -1,5 +1,5 @@
 import type { Id, StorageProvider, Task, TaskStatus } from "@quine/plugin-sdk";
-import { latestPullRequest, type PullRequestRef, type RunWithPr } from "./pull-requests.js";
+import { latestPullRequest, type PullRequestRef } from "./pull-requests.js";
 
 /** Eine Abhängigkeit, die nicht mehr `done` werden kann, solange niemand eingreift. */
 export interface BlockedBy {
@@ -34,7 +34,7 @@ export async function taskViews(storage: StorageProvider, tasks: Task[]): Promis
         if (status !== undefined && DEAD_ENDS.has(status)) blockedBy.push({ id, status });
       }
     }
-    const pullRequest = latestPullRequest((await storage.runs.list({ taskId: task.id })) as RunWithPr[]);
+    const pullRequest = latestPullRequest(await storage.runs.list({ taskId: task.id }));
     views.push({ ...task, blockedBy, ...(pullRequest ? { pullRequest } : {}) });
   }
   return views;

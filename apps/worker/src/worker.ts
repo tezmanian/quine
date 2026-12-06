@@ -11,7 +11,6 @@ export interface WorkerDeps {
   config: Pick<WorkerConfig, "concurrency" | "pollMs" | "pollMaxMs" | "eventRetries" | "eventRetryDelayMs" | "heartbeatMs" | "model" | "effort" | "gitAuthorName" | "gitAuthorEmail">;
   scm: ScmProvider;
   scmName: string;
-  cloneDir: (sandboxId: string) => string | undefined;
   git?: GitRunner;
   networkAllow: readonly string[];
   log: Logger;

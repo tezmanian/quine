@@ -3,7 +3,7 @@ import type { AgentEvent, Id, Job, Logger, Plan, Project, Run, StorageProvider, 
 import type { ServerConfig } from "./config.js";
 import { ApiError, lockLost, notFound } from "./errors.js";
 import { uuidv7 } from "./ids.js";
-import { latestPullRequest, type PullRequestRef, type PullRequests, type RunWithPr } from "./pull-requests.js";
+import { latestPullRequest, type PullRequestRef, type PullRequests } from "./pull-requests.js";
 import { IN_PROGRESS, JOB_KINDS, STATUS_FOR_KIND, isJobKind, type JobKind, type Scheduler } from "./scheduler.js";
 import type { UnitOfWork } from "./unit.js";
 import type { EventQueue, TaskWorkflow } from "./workflow.js";
@@ -339,7 +339,7 @@ export class WorkerService {
         status: "succeeded",
         finishedAt: this.deps.now().toISOString(),
         ...(summary === undefined ? {} : { summary }),
-        ...(pullRequest === undefined ? {} : ({ pullRequest } as Partial<Run>)),
+        ...(pullRequest === undefined ? {} : { pullRequest }),
       });
 
       if (payload.data.phase === "plan") {
@@ -393,7 +393,7 @@ export class WorkerService {
     if (!project) throw notFound("Projekt", task.projectId);
     const plans = await read.plans.list({ taskId: task.id });
     const plan = [...plans].reverse().find((p) => p.approval?.decision === "approved") ?? plans.at(-1);
-    const previous = latestPullRequest((await read.runs.list({ taskId: task.id })) as RunWithPr[]);
+    const previous = latestPullRequest(await read.runs.list({ taskId: task.id }));
     return this.deps.pullRequests.openFor({
       project,
       task,

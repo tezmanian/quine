@@ -44,6 +44,8 @@ export default function factory(ctx) {
     id: "fake-sandbox",
     create: async (input) => {
       if (state.createError) throw new Error(state.createError);
+      // wie ein privates Repo: ohne Zugangsdaten (gitEnv) lässt es sich nicht klonen
+      if (state.requireGitEnv && !input.gitEnv?.GIT_CONFIG_VALUE_0) throw new Error("Klonen fehlgeschlagen: Authentication failed");
       const id = `fake-sbx-${++counter}-${Math.random().toString(36).slice(2, 8)}`;
       let hostDir;
       if (ctx.config.workDir && existsSync(input.repoUrl)) {
@@ -65,7 +67,7 @@ export default function factory(ctx) {
         id,
         path: "/workspace",
         branch: input.branch,
-        hostDir,
+        hostPath: state.noHostPath ? undefined : hostDir,
         exec: async (cmd, opts) => {
           state.execCalls.push({ id, cmd, opts });
           return state.exec ? state.exec(cmd, id) : defaultExec(cmd, id);

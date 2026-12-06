@@ -5,16 +5,11 @@ import { ApiError } from "./errors.js";
 import type { UnitOfWork } from "./unit.js";
 import type { TaskWorkflow } from "./workflow.js";
 
-/** Der Pull Request eines Laufs. Steht am Lauf (`run.pullRequest`), nicht im SDK-Typ `Run` (siehe ARCHITECTURE.md). */
-export interface PullRequestRef {
-  number: number;
-  url: string;
-}
-
-export type RunWithPr = Run & { pullRequest?: PullRequestRef };
+/** Der Pull Request eines Laufs (`Run.pullRequest`). */
+export type PullRequestRef = NonNullable<Run["pullRequest"]>;
 
 /** Der letzte Pull Request einer Aufgabe: der des jüngsten Laufs, der einen hat (Lauf-IDs sind zeitlich sortiert). */
-export function latestPullRequest(runs: readonly RunWithPr[]): PullRequestRef | undefined {
+export function latestPullRequest(runs: readonly Run[]): PullRequestRef | undefined {
   const withPr = runs.filter((r) => r.pullRequest !== undefined).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   return withPr.at(-1)?.pullRequest;
 }
@@ -193,7 +188,7 @@ export class PullRequests {
 
   private async check(task: Task): Promise<void> {
     const storage: StorageProvider = this.deps.uow.read;
-    const pr = latestPullRequest((await storage.runs.list({ taskId: task.id })) as RunWithPr[]);
+    const pr = latestPullRequest(await storage.runs.list({ taskId: task.id }));
     if (!pr) return;
     const project = await storage.projects.get(task.projectId);
     const entry = project ? this.deps.scm.get(project.scmPlugin) : undefined;

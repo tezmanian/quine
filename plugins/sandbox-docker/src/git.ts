@@ -92,6 +92,38 @@ export interface CloneOptions {
   /** 0 = vollständiger Klon */
   depth: number;
   allowLocal: LocalRepoPolicy;
+  /**
+   * Zusätzliche Umgebung nur für die Git-Prozesse des Klons auf dem Host (z. B. `ScmProvider.gitAuth`).
+   * Sie kommt nie in den Container, nie in ein Argument, nie in ein Log und wird aus Fehlermeldungen entfernt.
+   * Die festen Schutzvariablen (kein Rückfragen, erlaubte Protokolle) lassen sich damit nicht überschreiben.
+   */
+  gitEnv?: Readonly<Record<string, string>> | undefined;
+}
+
+/** Alles, was aus `gitEnv` stammt (Werte, letztes Wort, Base64-Inhalt, Teil nach dem ersten Doppelpunkt), als Liste zum Schwärzen. */
+export function secretsOf(env: Readonly<Record<string, string>> | undefined): string[] {
+  const secrets = new Set<string>();
+  for (const value of Object.values(env ?? {})) {
+    if (value.length < 4) continue;
+    secrets.add(value);
+    const tail = value.trim().split(" ").at(-1) ?? "";
+    if (tail.length >= 4) {
+      secrets.add(tail);
+      const decoded = Buffer.from(tail, "base64").toString("utf8");
+      if (/^[ -~]+$/.test(decoded) && decoded.includes(":")) {
+        secrets.add(decoded);
+        const token = decoded.slice(decoded.indexOf(":") + 1);
+        if (token.length >= 4) secrets.add(token);
+      }
+    }
+  }
+  return [...secrets].sort((a, b) => b.length - a.length);
+}
+
+export function scrubSecrets(text: string, secrets: readonly string[]): string {
+  let out = text;
+  for (const secret of secrets) out = out.split(secret).join("***");
+  return out;
 }
 
 export interface CloneResult {
@@ -115,7 +147,9 @@ export async function cloneRepo(run: CommandRunner, options: CloneOptions): Prom
   validateRepoUrl(options.repoUrl, options.allowLocal);
   await validateBranch(run, options.branch);
 
+  const secrets = secretsOf(options.gitEnv);
   const env = {
+    ...(options.gitEnv ?? {}),
     GIT_TERMINAL_PROMPT: "0",
     GIT_SSH_COMMAND: "ssh -o BatchMode=yes",
     GIT_LFS_SKIP_SMUDGE: "1",
@@ -124,7 +158,7 @@ export async function cloneRepo(run: CommandRunner, options: CloneOptions): Prom
   const git = async (args: string[], timeoutMs = GIT_TIMEOUT_MS, cwd?: string) =>
     run("git", args, { env, timeoutMs, ...(cwd === undefined ? {} : { cwd }) });
   const fail = (what: string, stderr: string): SandboxError =>
-    new SandboxError("clone_failed", `${what}: ${excerpt(stderr)}`);
+    new SandboxError("clone_failed", `${what}: ${scrubSecrets(excerpt(scrubSecrets(stderr, secrets)), secrets)}`);
 
   try {
     const depthArgs = options.depth > 0 ? ["--depth", String(options.depth), "--no-single-branch"] : [];
