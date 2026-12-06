@@ -23,3 +23,26 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm -r build # Server-Tests laden gebaute Plugins (Entscheidung 0012)
       - run: pnpm test
+
+  # Smoke-Test der Web-UI im Browser (Entscheidung 0013, Punkt 5). Eigener Job, weil er Browser braucht (Download, Systembibliotheken)
+  # und länger dauert; `pnpm test` im Job oben bleibt schnell und braucht keine Browser.
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm -r build # Server, Worker, Plugins und die Web-UI laufen aus dem Build
+      - run: pnpm --filter @quine/web exec playwright install --with-deps chromium
+      - run: pnpm --filter @quine/web test:e2e
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: playwright-report
+          path: apps/web/test-results/
+          retention-days: 7

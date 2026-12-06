@@ -30,7 +30,7 @@ export type GitRunner = (args: readonly string[], options: { cwd: string; env: R
 
 export const runGit: GitRunner = (args, { cwd, env, timeoutMs }) =>
   new Promise((resolve) => {
-    execFile("git", [...args], { cwd, env, timeout: timeoutMs, windowsHide: true, maxBuffer: 16 * 1024 * 1024, encoding: "utf8" }, (error, stdout, stderr) => {
+    execFile("git", [...args], { cwd, env: env as NodeJS.ProcessEnv, timeout: timeoutMs, windowsHide: true, maxBuffer: 16 * 1024 * 1024, encoding: "utf8" }, (error, stdout, stderr) => {
       if (error === null) return resolve({ code: 0, stdout, stderr });
       const code = typeof (error as { code?: unknown }).code === "number" ? ((error as { code: number }).code) : (error as { killed?: boolean }).killed === true ? 124 : 127;
       resolve({ code, stdout, stderr: stderr !== "" ? stderr : error.message });

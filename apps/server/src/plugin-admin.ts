@@ -21,6 +21,10 @@ export interface PluginSummary {
   error?: { code: string; message: string };
   /** Namen der Rechte, nie Werte: Secrets stehen nicht in der API. */
   permissions?: GrantedPermissions;
+  /** JSON-Schema der Konfiguration (für das Formular der Web-UI) */
+  configSchema?: Record<string, unknown>;
+  /** Secrets, die das Plugin lesen darf, und ob sie gesetzt sind: nur Name und `set`, nie der Wert */
+  secrets?: { name: string; set: boolean }[];
 }
 
 export interface PluginConfigView {
@@ -46,6 +50,7 @@ export class PluginAdmin {
     private readonly entries: PluginEntry[],
     private readonly store: PluginsConfigStore,
     private readonly host: PluginHost,
+    private readonly isSecretSet: (name: string) => boolean = () => false,
   ) {}
 
   list(): PluginSummary[] {
@@ -59,6 +64,9 @@ export class PluginAdmin {
         base.displayName = m.displayName;
         const permissions = this.host.permissionsOf(m.name);
         if (permissions) base.permissions = permissions;
+        if (m.configSchema !== undefined) base.configSchema = m.configSchema as Record<string, unknown>;
+        const wanted = m.permissions.secrets ?? [];
+        if (wanted.length > 0) base.secrets = wanted.map((name) => ({ name, set: this.isSecretSet(name) }));
       }
       return base;
     });

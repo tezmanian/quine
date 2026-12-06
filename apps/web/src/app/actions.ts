@@ -1,0 +1,134 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
+import * as api from "@/lib/api";
+import { fieldsFromSchema, parseFormValues, unknownKeys, type FormValues } from "@/lib/config-form";
+import { ServerError } from "@/lib/server-client";
+
+/** Ergebnis einer Aktion für `useActionState`: Meldung des Servers im Klartext, nie ein Token. */
+export interface ActionState {
+  ok: boolean;
+  message?: string;
+  error?: string;
+  fieldErrors?: Record<string, string>;
+}
+
+const text = (form: FormData, key: string): string => {
+  const v = form.get(key);
+  return typeof v === "string" ? v : "";
+};
+
+function fail(error: unknown): ActionState {
+  if (error instanceof ServerError) {
+    const details = Array.isArray(error.details) && error.details.length > 0 ? ` (${error.details.map(String).join("; ")})` : "";
+    return { ok: false, error: `${error.message}${details}` };
+  }
+  return { ok: false, error: "Unerwarteter Fehler in der Web-Oberfläche" };
+}
+
+export async function createProjectAction(_prev: ActionState | undefined, form: FormData): Promise<ActionState> {
+  try {
+    await api.createProject({
+      name: text(form, "name"),
+      repoUrl: text(form, "repoUrl"),
+      scmPlugin: text(form, "scmPlugin"),
+      automation: text(form, "automation") || "suggest",
+      maxParallelRuns: Number(text(form, "maxParallelRuns") || 2),
+      ...(text(form, "intakeLabel") ? { intakeLabel: text(form, "intakeLabel") } : {}),
+    });
+  } catch (error) {
+    return fail(error);
+  }
+  revalidatePath("/projects");
+  return { ok: true, message: "Projekt angelegt" };
+}
+
+export async function updateProjectAction(_prev: ActionState | undefined, form: FormData): Promise<ActionState> {
+  try {
+    await api.updateProject(text(form, "id"), {
+      name: text(form, "name"),
+      automation: text(form, "automation"),
+      maxParallelRuns: Number(text(form, "maxParallelRuns")),
+      intakeLabel: text(form, "intakeLabel"),
+    });
+  } catch (error) {
+    return fail(error);
+  }
+  revalidatePath("/projects");
+  return { ok: true, message: "Gespeichert" };
+}
+
+export async function createTaskAction(_prev: ActionState | undefined, form: FormData): Promise<ActionState> {
+  let id: string;
+  try {
+    const task = await api.createTask({
+      projectId: text(form, "projectId"),
+      title: text(form, "title"),
+      body: text(form, "body"),
+    });
+    id = task.id;
+  } catch (error) {
+    return fail(error);
+  }
+  revalidatePath("/");
+  redirect(`/tasks/${id}`);
+}
+
+/** Alle Knöpfe der Aufgabenseite: abbrechen, erneut versuchen, starten, Plan freigeben/ablehnen, Änderungen anfordern. */
+export async function taskControlAction(_prev: ActionState | undefined, form: FormData): Promise<ActionState> {
+  const action = text(form, "action");
+  const taskId = text(form, "taskId");
+  const comment = text(form, "comment").trim();
+  try {
+    switch (action) {
+      case "cancel":
+      case "retry":
+      case "start":
+        await api.taskAction(taskId, action, action === "cancel" && comment ? { reason: comment } : {});
+        break;
+      case "approve":
+        await api.approvePlan(text(form, "planId"), comment ? { comment } : {});
+        break;
+      case "reject":
+        if (comment === "") return { ok: false, error: "Beim Ablehnen ist ein Kommentar Pflicht: Er hilft dem nächsten Plan." };
+        await api.rejectPlan(text(form, "planId"), { comment });
+        break;
+      case "request-changes": {
+        if (comment === "") return { ok: false, error: "Bitte beschreiben, was geändert werden soll." };
+        const r = await api.requestChanges(taskId, comment);
+        revalidatePath(`/tasks/${taskId}`);
+        return { ok: true, message: r.prCommented ? "Änderungen angefordert; der Kommentar steht auch am Pull Request." : "Änderungen angefordert." };
+      }
+      default:
+        return { ok: false, error: "Unbekannte Aktion" };
+    }
+  } catch (error) {
+    return fail(error);
+  }
+  revalidatePath(`/tasks/${taskId}`);
+  revalidatePath("/");
+  return { ok: true, message: "Erledigt" };
+}
+
+export async function savePluginConfigAction(_prev: ActionState | undefined, form: FormData): Promise<ActionState> {
+  const name = text(form, "plugin");
+  try {
+    // Das Schema holt die Web-Oberfläche selbst vom Server; dem Formular wird nicht vertraut.
+    const plugin = (await api.listPlugins()).find((p) => p.name === name);
+    if (!plugin) return { ok: false, error: `Plugin ${name} nicht gefunden` };
+    const fields = fieldsFromSchema(plugin.configSchema);
+    const values: FormValues = {};
+    for (const field of fields) values[field.key] = field.kind === "boolean" ? (form.get(field.key) === null ? "false" : "true") : text(form, field.key);
+    const { config, errors } = parseFormValues(fields, values);
+    if (Object.keys(errors).length > 0) return { ok: false, error: "Bitte die markierten Felder prüfen.", fieldErrors: errors };
+    // Werte, die das Schema nicht kennt (z. B. vom Betreiber von Hand eingetragen), bleiben erhalten.
+    const current = await api.getPluginConfig(name);
+    for (const key of unknownKeys(fields, current.config)) config[key] = current.config[key];
+    const saved = await api.setPluginConfig(name, config);
+    revalidatePath("/plugins");
+    return { ok: true, message: saved.restartRequired ? "Gespeichert. Gilt nach dem nächsten Start des Servers." : "Gespeichert." };
+  } catch (error) {
+    return fail(error);
+  }
+}

@@ -1,0 +1,115 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Badge } from "@/components/ui/badge";
+import { summarizeFileChanges } from "@/lib/file-changes";
+import { describeEvent, mergeHistory, type LogLine } from "@/lib/merge-history";
+import { PHASE_LABELS, RUN_STATUS_LABELS } from "@/lib/status";
+import type { HistoryEntry, RunHistory } from "@/lib/types";
+import { useEvents, useQuineEvents } from "./events-provider";
+
+export interface LogRun {
+  id: string;
+  phase: string;
+  status: string;
+}
+
+async function loadHistory(runId: string): Promise<{ lines: LogLine[]; truncated: boolean }> {
+  const res = await fetch(`/api/runs/${encodeURIComponent(runId)}/events`, { cache: "no-store" });
+  if (!res.ok) return { lines: [], truncated: false };
+  const history = (await res.json()) as RunHistory;
+  return { lines: history.events.map((e) => ({ runId, at: e.at, event: e.event })), truncated: history.truncated };
+}
+
+/**
+ * Live-Log der Läufe einer Aufgabe: zuerst der Verlauf vom Server (auch nach Neuladen oder Neustart), dann neue Ereignisse
+ * über den WebSocket. Darüber je Lauf die geänderten Dateien, jede nur einmal (Entscheidung 0010, Punkt 6).
+ */
+export function LiveLog({ runs }: { runs: LogRun[] }) {
+  const { generation } = useEvents();
+  const runKey = runs.map((r) => r.id).join(",");
+  const ids = useMemo(() => new Set(runKey === "" ? [] : runKey.split(",")), [runKey]);
+  const [lines, setLines] = useState<LogLine[]>([]);
+  const [truncated, setTruncated] = useState<string[]>([]);
+  const [loading, setLoading] = useState(true);
+  const buffer = useRef<LogLine[] | undefined>(undefined);
+  const bottom = useRef<HTMLDivElement>(null);
+
+  useQuineEvents((event) => {
+    if (event.type !== "run.event" || !ids.has(event.runId)) return;
+    const line: LogLine = { runId: event.runId, at: new Date().toISOString(), event: event.event };
+    if (buffer.current) buffer.current.push(line);
+    else setLines((list) => [...list, line]);
+  });
+
+  useEffect(() => {
+    let cancelled = false;
+    buffer.current = []; // während des Ladens eintreffende Ereignisse sammeln
+    setLoading(true);
+    void (async () => {
+      const loaded = await Promise.all([...ids].map((id) => loadHistory(id)));
+      if (cancelled) return;
+      const history = loaded.flatMap((l) => l.lines);
+      setTruncated([...ids].filter((_, i) => loaded[i]?.truncated));
+      setLines(mergeHistory(history, buffer.current ?? []));
+      buffer.current = undefined;
+      setLoading(false);
+    })();
+    return () => {
+      cancelled = true;
+      buffer.current = undefined;
+    };
+  }, [ids, generation]);
+
+  useEffect(() => {
+    bottom.current?.scrollIntoView({ block: "nearest" });
+  }, [lines.length]);
+
+  const byRun = (runId: string): HistoryEntry[] => lines.filter((l) => l.runId === runId).map((l) => ({ at: l.at, event: l.event }));
+
+  return (
+    <div className="space-y-4">
+      {runs.map((run) => {
+        const files = summarizeFileChanges(byRun(run.id));
+        return (
+          <div key={run.id} data-testid={`run-${run.phase}`} className="space-y-1">
+            <h3 className="text-sm font-medium">
+              {PHASE_LABELS[run.phase] ?? run.phase}{" "}
+              <Badge variant="outline">{RUN_STATUS_LABELS[run.status] ?? run.status}</Badge>
+            </h3>
+            {files.length > 0 && (
+              <div data-testid={`files-${run.phase}`}>
+                <p className="text-xs text-muted-foreground">Geänderte Dateien ({files.length}):</p>
+                <ul className="list-disc pl-5 text-sm font-mono">
+                  {files.map((f) => (
+                    <li key={f.path}>{f.path}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
+        );
+      })}
+      <div className="rounded-md border bg-muted/40 p-3" data-testid="live-log" aria-live="polite">
+        <h3 className="mb-2 text-sm font-medium">Live-Log</h3>
+        {loading && <p className="text-sm text-muted-foreground">Verlauf wird geladen …</p>}
+        {!loading && lines.length === 0 && <p className="text-sm text-muted-foreground">Noch keine Ereignisse.</p>}
+        <ol className="max-h-96 space-y-1 overflow-y-auto text-sm">
+          {lines.map((line, i) => {
+            const d = describeEvent(line.event);
+            const run = runs.find((r) => r.id === line.runId);
+            return (
+              <li key={i} className="flex gap-2">
+                <span className="w-24 shrink-0 text-xs text-muted-foreground">{run ? (PHASE_LABELS[run.phase] ?? run.phase) : ""}</span>
+                <span className="w-28 shrink-0 text-xs font-medium">{d.kind}</span>
+                <span className="whitespace-pre-wrap break-words">{d.text}</span>
+              </li>
+            );
+          })}
+        </ol>
+        <div ref={bottom} />
+        {truncated.length > 0 && <p className="mt-2 text-xs text-amber-800">Der Verlauf ist gekürzt (Größengrenze des Servers erreicht).</p>}
+      </div>
+    </div>
+  );
+}

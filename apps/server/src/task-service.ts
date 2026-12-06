@@ -1,7 +1,7 @@
-import type { AutomationLevel, Id, Plan, Project, StorageProvider, Task } from "@quine/plugin-sdk";
+import type { AutomationLevel, Id, Logger, Plan, Project, StorageProvider, Task } from "@quine/plugin-sdk";
 import { ApiError, notFound } from "./errors.js";
 import { uuidv7 } from "./ids.js";
-import type { ScmRegistry } from "./pull-requests.js";
+import { latestPullRequest, type ScmRegistry } from "./pull-requests.js";
 import type { UnitOfWork } from "./unit.js";
 import type { TaskWorkflow } from "./workflow.js";
 import type { WorkerService } from "./worker-service.js";
@@ -40,6 +40,7 @@ export class TaskService {
       workflow: TaskWorkflow;
       worker: WorkerService;
       scm: ScmRegistry;
+      log: Logger;
       now: () => Date;
       /** Phase 1 hat keinen Triage-Agenten: neue Aufgaben gehen direkt weiter nach `planning`. */
       autoTriage: boolean;
@@ -111,6 +112,38 @@ export class TaskService {
     });
     release();
     return task;
+  }
+
+  /**
+   * Änderungen am Ergebnis anfordern (`in-review` → `changes-requested`). Der Kommentar geht an den Planer bzw. Umsetzer der
+   * nächsten Runde (er wird als Abschnitt an den Text der Aufgabe gehängt, den beide Prompts enthalten; der Plan wird in den Stufen
+   * „Vorschlag“ und „Halbautomatisch“ neu erstellt, im Autopilot wird direkt neu umgesetzt) und, falls es einen offenen PR gibt, als
+   * Kommentar dorthin (ein Fehler dabei wird nur geloggt).
+   */
+  async requestChanges(id: Id, comment: string): Promise<{ task: Task; prCommented: boolean }> {
+    const stamp = this.deps.now().toISOString();
+    const target = await this.deps.uow.run(async (tx, out) => {
+      const task = await tx.tasks.get(id);
+      if (!task) throw notFound("Aufgabe", id);
+      const project = await tx.projects.get(task.projectId);
+      const pr = latestPullRequest(await tx.runs.list({ taskId: id }));
+      // Zuerst der Übergang: In jedem anderen Zustand als `in-review` gibt es 409 und nichts wird geändert.
+      await this.deps.workflow.apply(tx, id, "changes-requested", out, comment);
+      const body = `${task.body.trimEnd()}${task.body.trim() === "" ? "" : "\n\n"}---\nÄnderungswunsch (${stamp}): ${comment}`;
+      const updated = await tx.tasks.update(id, { body });
+      return { task: updated, project, pr };
+    });
+    let prCommented = false;
+    const entry = target.project ? this.deps.scm.get(target.project.scmPlugin) : undefined;
+    if (target.project && entry && target.pr) {
+      try {
+        await entry.scm.comment(target.project.repoUrl, target.pr.number, `Änderungen angefordert: ${comment}`);
+        prCommented = true;
+      } catch (error) {
+        this.deps.log.warn("Kommentar am Pull Request fehlgeschlagen", { taskId: id, message: (error instanceof Error ? error.message : String(error)).split("\n")[0] });
+      }
+    }
+    return { task: target.task, prCommented };
   }
 
   /** `retry` aus `failed`: nach `queued`, wenn ein freigegebener Plan existiert, sonst nach `planning`. */
