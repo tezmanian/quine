@@ -49,7 +49,7 @@ describe("Ende-zu-Ende: Aufgabe von der Planung bis zur Prüfung", () => {
 
     // Sandbox: Repo, Branch und Netz aus dem Agent-Plugin (permissionsOf), nichts sonst
     expect(s.sandbox.created).toHaveLength(1);
-    expect(s.sandbox.created[0]?.input).toEqual({ repoUrl: s.remote, branch: `quine/${t.id}`, networkAllow: ["api.example.test"] });
+    expect(s.sandbox.created[0]?.input).toEqual({ repoUrl: s.remote, branch: `quine/${t.id}`, networkAllow: ["api.example.test"], gitEnv: expect.objectContaining({ GIT_CONFIG_COUNT: "1" }) });
     // Agent: Lauf-ID des Servers, Phase, Prompt mit Aufgabe und Planort
     const planTask = s.agent.runs?.[0]?.task as AgentTask;
     expect(planTask).toMatchObject({ runId: planRun.id, phase: "plan", mcpServers: {} });

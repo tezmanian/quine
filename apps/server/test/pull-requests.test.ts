@@ -6,7 +6,7 @@ import type { PullRequestRef } from "../src/pull-requests.js";
 import { TOKEN, ofType, pushResult, setup, sleep, tempDir, transitions, type Harness } from "./helpers.js";
 
 type ErrorReply = { error: { code: string; message: string; details?: unknown } };
-type RunView = Run & { pullRequest?: PullRequestRef };
+type RunView = Run;
 type TaskWithPr = Task & { pullRequest?: PullRequestRef };
 
 /** Aufgabe bis zum laufenden Build-Job bringen (Autopilot: kein Freigabeschritt). */

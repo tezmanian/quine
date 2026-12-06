@@ -1,6 +1,5 @@
 import { readFileSync } from "node:fs";
 import { PluginHost, TypedEventBus, envSecretSource, type DiscoveredPlugin } from "@quine/core";
-import { join, resolve } from "node:path";
 import type { AgentAdapter, Logger, PluginManifest, SandboxProvider, ScmProvider } from "@quine/plugin-sdk";
 import { ServerApi } from "./api.js";
 import { loadWorkerConfig, type Env, type WorkerConfig } from "./config.js";
@@ -120,9 +119,6 @@ export async function prepareWorker(options: StartOptions = {}): Promise<Prepare
   const agent = loadedAgent.instance as AgentAdapter;
   const sandbox = loadedSandbox.instance as SandboxProvider;
   const scm = loadedScm.instance as ScmProvider;
-  // Der Klon einer Sandbox liegt auf dem Host unter `<workDir>/<id>` (Sandbox-Plugin); nur dort können Commit und Push laufen.
-  const workDir = typeof loadedSandbox.config["workDir"] === "string" ? resolve(loadedSandbox.config["workDir"]) : undefined;
-  const cloneDir = (id: string): string | undefined => (workDir === undefined ? undefined : join(workDir, id));
   log.info("Plugins geladen", { agent: agentPlugin.manifest.name, sandbox: sandboxPlugin.manifest.name, scm: scmPlugin.manifest.name, nichtGeladen: skipped.length });
 
   const detected = await agent.detect();
@@ -162,7 +158,6 @@ export async function prepareWorker(options: StartOptions = {}): Promise<Prepare
     sandbox,
     scm,
     scmName: scmPlugin.manifest.name,
-    cloneDir,
     ...(options.git ? { git: options.git } : {}),
     config,
     networkAllow,

@@ -11,12 +11,12 @@ Stand: 2026-12-06 (Runde 7). Octokit: `@octokit/rest` 22.0.1.
 3. Als Secret ablegen: Umgebungsvariable `GITHUB_TOKEN` oder eine Zeile `GITHUB_TOKEN=<Token>` in `QUINE_DATA_DIR/.env` (Standard `./data/.env`, steht in `.gitignore`).
 4. Im Repo: `pnpm -r build`, dann
    `pnpm --filter @quine/worker try-pr -- --repo <owner>/<name> --cleanup --report try-pr-ergebnis.md`
-   Das Skript klont das Test-Repo (Token nur als Umgebung des Git-Prozesses), prüft, dass `.git/config` keine Zugangsdaten enthält, pusht `quine/try-<zeit>` mit einer Datei über denselben Weg wie der Worker, öffnet den PR, fragt ihn ab, kommentiert, öffnet noch einmal für denselben Branch (muss denselben PR liefern), gibt die PR-URL aus und räumt mit `--cleanup` auf (PR schließen, Branch löschen, beides prüfen). Ohne `--cleanup` bleiben PR und Branch zum Ansehen stehen.
+   Das Skript klont das Test-Repo (Token nur als Umgebung des Git-Prozesses), prüft, dass `.git/config` keine Zugangsdaten enthält, legt mit dem Docker-Sandbox-Plugin eine Sandbox über `create({ repoUrl, gitEnv })` an (so wird der Klon eines **privaten** Repos wirklich geprüft; Docker nötig, `--no-sandbox` überspringt den Schritt), prüft dort `hostPath`, `.git/config`, `docker inspect` und die Umgebung des Containers auf Zugangsdaten, pusht `quine/try-<zeit>` mit einer Datei über denselben Weg wie der Worker, öffnet den PR, fragt ihn ab, kommentiert, öffnet noch einmal für denselben Branch (muss denselben PR liefern), gibt die PR-URL aus und räumt mit `--cleanup` auf (PR schließen, Branch löschen, beides prüfen). Ohne `--cleanup` bleiben PR und Branch zum Ansehen stehen.
 5. Den Bericht unten unter „Ergebnis des echten Laufs“ einfügen. Außerdem von Hand ansehen: Sieht der PR (Titel, Text) richtig aus? Steht im Commit der Autor „Quine“?
 6. Auffälligkeiten festhalten, besonders:
    - Braucht Git oder die API einen weiteren Host als `api.github.com` und `github.com` (z. B. bei Umleitungen)? Dann mit Begründung in `quine-plugin.json` und in der README ergänzen.
    - Gibt es Fehlermeldungen von GitHub, die das Plugin schlecht übersetzt (403 durch fehlende Berechtigung, 404 bei fehlendem Zugriff, 422 bei Branch ohne Unterschied)?
-   - Ein **privates Repo**: Das Klonen in der Sandbox läuft ohne Zugangsdaten (siehe `inbox/2026-12-06-scm-github-offene-fragen.md`); `try-pr` klont mit `gitAuth` und geht deshalb auch bei privaten Repos.
+   - Ein **privates Repo** (nötig vor dem Einsatz an `tezmanian/quine`): Der Klon der Sandbox bekommt die Zugangsdaten über `gitEnv` (Entscheidung 0012); `try-pr` prüft genau das im Schritt „Sandbox mit gitEnv anlegen“.
 
 ## Ergebnis des echten Laufs
 
