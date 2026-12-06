@@ -9,6 +9,7 @@ Jede Runde ist eine eigene Datei in `prompts/`. Erst weiter, wenn die Runde grü
 | 2 | `02-storage-sqlite.md` | SQLite-Storage mit Job-Tabelle |
 | 2b | `02b-storage-nachbesserung.md` | Sperr-Token und lastError nach Entscheidung 0004 |
 | 3 | `03-server.md` | API, Scheduler |
+| 3b | `03b-server-nachbesserung.md` | Neustartfest, Herzschlag, Abhängigkeiten nach Entscheidung 0005 |
 | 4 | `04-sandbox-docker.md` | Docker-Sandbox mit Worktree |
 | 5 | `05-agent-claude-code.md` | Claude-Code-Adapter |
 | 6 | `06-worker.md` | Worker |
