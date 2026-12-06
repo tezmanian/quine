@@ -15,7 +15,7 @@
  * der Ausgabe. Exitcodes: 0 bestanden, 1 nicht bestanden, 2 Voraussetzung fehlt. Braucht Node 22.18+ (führt .ts ohne Zusatzwerkzeug aus).
  */
 import { writeFileSync } from "node:fs";
-import { formatReport, loadContext, runAcceptance } from "@quine/cli";
+import { exitWhenIdle, formatReport, loadContext, runAcceptance } from "@quine/cli";
 
 const args = process.argv.slice(2);
 const option = (name: string): string | undefined => {
@@ -48,4 +48,4 @@ const text = formatReport(report);
 console.log(`\n${text}`);
 const file = option("report");
 if (file) writeFileSync(file, `${text}\n`);
-process.exit(report.ok ? 0 : 1);
+exitWhenIdle(report.ok ? 0 : 1); // nicht process.exit: Absturz unter Windows bei offenen fetch-Verbindungen

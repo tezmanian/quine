@@ -15,7 +15,7 @@ async function main(): Promise<void> {
     void server
       .close()
       .then(() => quine.close())
-      .then(() => process.exit(0));
+      .then(() => exitWhenIdle(0));
   };
   process.on("SIGINT", () => stop("SIGINT"));
   process.on("SIGTERM", () => stop("SIGTERM"));
@@ -25,3 +25,9 @@ main().catch((error: unknown) => {
   console.error("[server] Start fehlgeschlagen:", error instanceof Error ? error.message : error);
   process.exit(1);
 });
+
+/** Exitcode setzen und Node selbst enden lassen; `process.exit()` mit offenen Handles stürzt unter Windows ab (libuv-Assertion). */
+function exitWhenIdle(code: number): void {
+  process.exitCode = code;
+  setTimeout(() => process.exit(code), 10_000).unref();
+}

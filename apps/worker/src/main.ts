@@ -16,7 +16,7 @@ async function main(): Promise<void> {
     if (stopping) return;
     stopping = true;
     log.info("Worker wird beendet: laufende Jobs werden abgebrochen und aufgeräumt", { signal });
-    void worker.stop().then(() => process.exit(0));
+    void worker.stop().then(() => exitWhenIdle(0));
   };
   process.on("SIGINT", () => stop("SIGINT"));
   process.on("SIGTERM", () => stop("SIGTERM"));
@@ -28,3 +28,9 @@ main().catch((error: unknown) => {
   console.error("[worker] Start oder Betrieb fehlgeschlagen:", error instanceof Error ? error.message : error);
   process.exit(1);
 });
+
+/** Exitcode setzen und Node selbst enden lassen; `process.exit()` mit offenen Handles stürzt unter Windows ab (libuv-Assertion). */
+function exitWhenIdle(code: number): void {
+  process.exitCode = code;
+  setTimeout(() => process.exit(code), 10_000).unref();
+}

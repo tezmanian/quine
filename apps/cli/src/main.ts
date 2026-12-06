@@ -4,6 +4,7 @@ import { loadContext } from "./context.js";
 import { formatResults, runDoctor } from "./doctor.js";
 import { useColor } from "./output.js";
 import { StartError, startAll } from "./start.js";
+import { exitWhenIdle } from "./exit.js";
 
 const HELP = `Quine
 
@@ -73,7 +74,7 @@ async function main(argv: string[]): Promise<number> {
 }
 
 main(process.argv.slice(2)).then(
-  (code) => process.exit(code),
+  (code) => exitWhenIdle(code),
   (error: unknown) => {
     if (error instanceof StartError) {
       console.error(`\n${error.message}`);
@@ -81,6 +82,6 @@ main(process.argv.slice(2)).then(
     } else {
       console.error("[quine] Fehler:", error instanceof Error ? error.message : error);
     }
-    process.exit(1);
+    exitWhenIdle(1);
   },
 );
