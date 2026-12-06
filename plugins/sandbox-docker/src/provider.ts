@@ -1,0 +1,312 @@
+import { mkdir, readdir, rm } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import type { Id, Logger, SandboxProvider, Workspace } from "@quine/plugin-sdk";
+import {
+  egressNetworkArgs,
+  execArgs,
+  internalNetworkArgs,
+  proxyConnectArgs,
+  proxyReadyArgs,
+  proxyRunArgs,
+  sandboxRunArgs,
+} from "./docker-args.js";
+import { SandboxError, excerpt, redact } from "./errors.js";
+import { cloneRepo, validateBranch, validateRepoUrl } from "./git.js";
+import { LABEL_MANAGED, LABEL_SANDBOX, assertSandboxId, resourceNames, uuidv7, type ResourceNames } from "./names.js";
+import { spawnRunner, type CommandRunner, type RunResult } from "./runner.js";
+import { WORKSPACE_PATH, normalizeAllowList, validateImage, validateMounts, type MountInput } from "./validate.js";
+
+/** Ordner mit Dockerfile und Egress-Proxy (neben `src/` bzw. `dist/`). */
+export const IMAGE_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..", "image");
+export const DEFAULT_IMAGE = "quine-sandbox:latest";
+
+export interface DockerSandboxConfig {
+  workDir: string;
+  image: string;
+  proxyImage?: string | undefined;
+  autoBuildImage: boolean;
+  memory: string;
+  cpus: string;
+  pidsLimit: number;
+  defaultTimeoutMs: number;
+  readOnlyRootfs: boolean;
+  allowedPorts: number[];
+  writableMountRoots: string[];
+  allowLocalRepos: boolean;
+  cloneDepth: number;
+}
+
+export const DEFAULT_CONFIG: DockerSandboxConfig = {
+  workDir: "data/sandboxes",
+  image: DEFAULT_IMAGE,
+  autoBuildImage: true,
+  memory: "4g",
+  cpus: "2",
+  pidsLimit: 512,
+  defaultTimeoutMs: 10 * 60_000,
+  readOnlyRootfs: true,
+  allowedPorts: [80, 443],
+  writableMountRoots: [],
+  allowLocalRepos: false,
+  cloneDepth: 0,
+};
+
+export function resolveConfig(config: Record<string, unknown>): DockerSandboxConfig {
+  return { ...DEFAULT_CONFIG, ...(config as Partial<DockerSandboxConfig>) };
+}
+
+export interface DockerSandboxDeps {
+  /** Führt `docker` und `git` aus. Standard: echte Prozesse; Tests setzen einen Fake. */
+  runner?: CommandRunner;
+  /** Wartezeit auf den Egress-Proxy beim Anlegen (Standard 30 Versuche im Abstand von 300 ms) */
+  readiness?: { attempts: number; delayMs: number };
+  log?: Logger;
+  newId?: () => Id;
+}
+
+const quiet: Logger = { debug() {}, info() {}, warn() {}, error() {} };
+
+/** Ausgabe von `exec` hat dieselbe Form wie `Workspace.exec`. */
+type ExecResult = { code: number; stdout: string; stderr: string };
+
+/** Docker-Befehle, die ein Image herunterladen oder bauen dürfen, brauchen mehr Zeit als die übrigen. */
+const SLOW_MS = 10 * 60_000;
+const FAST_MS = 60_000;
+const BUILD_MS = 30 * 60_000;
+
+/**
+ * `SandboxProvider` mit Docker. Je Lauf entstehen:
+ *
+ * - ein eigener Klon des Repos auf dem Host (`<workDir>/<id>`), eingehängt als `/workspace`,
+ * - ein Container (ohne Rechte, mit Grenzen) in einem **internen** Docker-Netz ohne Gateway,
+ * - bei nicht leerer `networkAllow`: ein Egress-Proxy-Container, der als Einziger zusätzlich an einem
+ *   Netz mit Zugang nach außen hängt und nur Hosts aus `networkAllow` (Ports 80/443) durchlässt.
+ *
+ * Wer am Proxy vorbei will, findet keine Route: Alles ist ausgehend gesperrt, nicht nur HTTP.
+ * Nicht möglich sind damit Protokolle, die nicht über HTTP(S)-Proxys laufen (z. B. Git über SSH).
+ */
+export class DockerSandboxProvider implements SandboxProvider {
+  readonly id = "docker";
+  private readonly config: DockerSandboxConfig;
+  private readonly workDir: string;
+  private readonly run: CommandRunner;
+  private readonly log: Logger;
+  private readonly newId: () => Id;
+  private readonly readiness: { attempts: number; delayMs: number };
+  private readonly destroyed = new Set<Id>();
+  private readonly builds = new Map<string, Promise<void>>();
+
+  constructor(config: DockerSandboxConfig, deps: DockerSandboxDeps = {}) {
+    this.config = config;
+    this.workDir = resolve(config.workDir);
+    this.run = deps.runner ?? spawnRunner;
+    this.log = deps.log ?? quiet;
+    this.newId = deps.newId ?? (() => uuidv7());
+    this.readiness = deps.readiness ?? { attempts: 30, delayMs: 300 };
+  }
+
+  /** Erreichbarkeit des Docker-Dienstes prüfen (Version des Servers). */
+  async ping(): Promise<{ serverVersion: string }> {
+    const r = await this.docker(["version", "--format", "{{.Server.Version}}"], FAST_MS);
+    if (r.code !== 0 || r.stdout.trim() === "") {
+      throw new SandboxError("docker_unavailable", `Docker ist nicht erreichbar: ${excerpt(r.stderr || r.stdout, 2)}`);
+    }
+    return { serverVersion: r.stdout.trim() };
+  }
+
+  async create(input: Parameters<SandboxProvider["create"]>[0]): Promise<Workspace & { id: Id }> {
+    const allow = normalizeAllowList(input.networkAllow ?? []);
+    const image = validateImage(input.image ?? this.config.image);
+    const proxyImage = validateImage(this.config.proxyImage ?? this.config.image);
+    const mounts = validateMounts(input.mounts, this.config.writableMountRoots);
+    validateRepoUrl(input.repoUrl, this.config.allowLocalRepos);
+    await validateBranch(this.run, input.branch);
+
+    await this.ping(); // gar nicht erst klonen, wenn es keinen Docker-Dienst gibt
+
+    const id = this.newId();
+    const names = resourceNames(id);
+    const worktree = join(this.workDir, id);
+    const withProxy = allow.length > 0;
+    this.log.info("Sandbox wird angelegt", { id, image, hosts: allow.length, mounts: mounts.length });
+
+    try {
+      await this.ensureImage(image);
+      if (withProxy) await this.ensureImage(proxyImage);
+
+      await mkdir(this.workDir, { recursive: true });
+      await cloneRepo(this.run, {
+        repoUrl: input.repoUrl,
+        branch: input.branch,
+        dir: worktree,
+        depth: this.config.cloneDepth,
+        allowLocal: this.config.allowLocalRepos,
+      });
+
+      await this.must(internalNetworkArgs(id, names), FAST_MS, "Netz anlegen");
+      if (withProxy) {
+        await this.must(egressNetworkArgs(id, names), FAST_MS, "Egress-Netz anlegen");
+        await this.must(
+          proxyRunArgs({ id, names, image: proxyImage, allow, ports: this.config.allowedPorts }),
+          SLOW_MS,
+          "Egress-Proxy starten",
+        );
+        await this.must(proxyConnectArgs(names), FAST_MS, "Egress-Proxy ans Netz nach außen hängen");
+        await this.waitForProxy(names);
+      }
+      await this.must(
+        sandboxRunArgs({
+          id,
+          names,
+          image,
+          worktree,
+          mounts,
+          user: this.containerUser(),
+          memory: this.config.memory,
+          cpus: this.config.cpus,
+          pidsLimit: this.config.pidsLimit,
+          readOnlyRootfs: this.config.readOnlyRootfs,
+          withProxy,
+        }),
+        SLOW_MS,
+        "Container starten",
+      );
+      await this.assertRunning(names.container);
+    } catch (error) {
+      // Nichts halb Angelegtes zurücklassen.
+      await this.destroy(id).catch((cleanup: unknown) =>
+        this.log.warn("Aufräumen nach fehlgeschlagenem create unvollständig", { id, message: cleanup instanceof Error ? cleanup.message : String(cleanup) }),
+      );
+      throw error instanceof SandboxError ? error : new SandboxError("create_failed", redact(error instanceof Error ? error.message : String(error)), { cause: error });
+    }
+
+    this.log.info("Sandbox bereit", { id });
+    return { id, path: WORKSPACE_PATH, branch: input.branch, exec: (cmd, opts) => this.exec(id, cmd, opts) };
+  }
+
+  /**
+   * Entfernt Container, Proxy, beide Netze und den Klon. Unbekannte oder schon entfernte Sandboxes
+   * sind kein Fehler (idempotent). Fehler beim Entfernen werden gesammelt und am Ende gemeldet;
+   * die übrigen Schritte laufen trotzdem.
+   */
+  async destroy(id: Id): Promise<void> {
+    const names = resourceNames(id);
+    const problems: string[] = [];
+    const step = async (what: string, args: string[]): Promise<void> => {
+      const r = await this.docker(args, FAST_MS);
+      if (r.code !== 0 && !/no such|not found/i.test(r.stderr)) problems.push(`${what}: ${excerpt(r.stderr || r.stdout, 2)}`);
+    };
+    await step("Container entfernen", ["rm", "-f", names.container]);
+    await step("Proxy entfernen", ["rm", "-f", names.proxy]);
+    await step("Egress-Netz entfernen", ["network", "rm", names.egressNet]);
+    await step("Netz entfernen", ["network", "rm", names.internalNet]);
+    try {
+      await rm(join(this.workDir, id), { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    } catch (error) {
+      problems.push(`Ordner entfernen: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    this.destroyed.add(id);
+    if (problems.length > 0) throw new SandboxError("destroy_failed", `Sandbox ${id} nicht vollständig entfernt: ${problems.join("; ")}`);
+  }
+
+  /** IDs aller Sandboxes, von denen Container oder Ordner übrig sind (z. B. nach einem Absturz des Workers). */
+  async list(): Promise<Id[]> {
+    const ids = new Set<Id>();
+    const r = await this.docker(["ps", "-a", "--filter", `label=${LABEL_MANAGED}=true`, "--format", `{{.Label "${LABEL_SANDBOX}"}}`], FAST_MS);
+    if (r.code === 0) for (const line of r.stdout.split(/\r?\n/)) if (line.trim() !== "") ids.add(line.trim());
+    try {
+      for (const entry of await readdir(this.workDir, { withFileTypes: true })) {
+        if (entry.isDirectory() && /^[0-9a-f-]{36}$/.test(entry.name)) ids.add(entry.name);
+      }
+    } catch {
+      // Arbeitsordner gibt es noch nicht.
+    }
+    return [...ids].sort();
+  }
+
+  /**
+   * Führt einen Befehl im Container aus (ohne Shell, im Klon). Das Zeitlimit gilt im Container:
+   * `timeout` beendet den Befehl (Exitcode 124), nicht nur den Docker-Client.
+   */
+  async exec(id: Id, cmd: readonly string[], opts: { timeoutMs?: number } = {}): Promise<ExecResult> {
+    assertSandboxId(id);
+    if (this.destroyed.has(id)) throw new SandboxError("destroyed", `Sandbox ${id} wurde entfernt`);
+    if (!Array.isArray(cmd) || cmd.length === 0 || cmd[0] === "" || cmd.some((c) => typeof c !== "string" || c.includes("\u0000"))) {
+      throw new SandboxError("invalid_input", "exec: cmd muss eine nicht leere Liste von Texten sein");
+    }
+    const timeoutMs = opts.timeoutMs ?? this.config.defaultTimeoutMs;
+    if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new SandboxError("invalid_input", "exec: timeoutMs muss größer als 0 sein");
+
+    const { container } = resourceNames(id);
+    // Der Client bekommt etwas mehr Zeit als der Befehl, damit `timeout` zuerst greift und der Exitcode stimmt.
+    const result = await this.run("docker", execArgs(container, cmd, timeoutMs), { timeoutMs: timeoutMs + 20_000 });
+    if (result.code === 127 && /nicht gefunden|nicht gestartet/.test(result.stderr)) {
+      throw new SandboxError("docker_unavailable", `docker nicht verfügbar: ${excerpt(result.stderr)}`);
+    }
+    if (result.timedOut || result.code === 124 || result.code === 137) {
+      return { code: 124, stdout: result.stdout, stderr: `${result.stderr}${result.stderr.endsWith("\n") || result.stderr === "" ? "" : "\n"}[Zeitlimit von ${timeoutMs} ms überschritten]\n` };
+    }
+    return { code: result.code, stdout: result.stdout, stderr: result.stderr };
+  }
+
+  // ---- intern ------------------------------------------------------------
+
+  private docker(args: string[], timeoutMs: number): Promise<RunResult> {
+    return this.run("docker", args, { timeoutMs });
+  }
+
+  /** Führt `docker …` aus und wirft bei Fehlern mit der Ausgabe (geschwärzt). */
+  private async must(args: string[], timeoutMs: number, what: string): Promise<RunResult> {
+    const r = await this.docker(args, timeoutMs);
+    if (r.code !== 0) throw new SandboxError("create_failed", `${what} fehlgeschlagen: ${excerpt(r.stderr || r.stdout)}`);
+    return r;
+  }
+
+  private containerUser(): string {
+    // Linux: Dateien im Klon sollen dem Benutzer des Workers gehören, sonst lässt sich der Ordner nicht mehr löschen.
+    // Docker Desktop (Windows, macOS) ordnet Besitzer selbst zu.
+    if (process.platform === "linux" && typeof process.getuid === "function" && typeof process.getgid === "function") {
+      return `${process.getuid()}:${process.getgid()}`;
+    }
+    return "1000:1000";
+  }
+
+  /** Das Standard-Image wird bei Bedarf aus `image/` gebaut, einmal gleichzeitig. Andere Images holt Docker selbst. */
+  private async ensureImage(image: string): Promise<void> {
+    if (image !== DEFAULT_IMAGE || !this.config.autoBuildImage) return;
+    let build = this.builds.get(image);
+    if (!build) {
+      build = (async () => {
+        const present = await this.docker(["image", "inspect", image], FAST_MS);
+        if (present.code === 0) return;
+        this.log.info("Sandbox-Image fehlt, wird gebaut (dauert beim ersten Mal einige Minuten)", { image });
+        const r = await this.docker(["build", "--tag", image, IMAGE_DIR], BUILD_MS);
+        if (r.code !== 0) throw new SandboxError("image_failed", `Image ${image} konnte nicht gebaut werden: ${excerpt(r.stderr || r.stdout)}`);
+      })().finally(() => this.builds.delete(image));
+      this.builds.set(image, build);
+    }
+    await build;
+  }
+
+  private async waitForProxy(names: ResourceNames): Promise<void> {
+    let last = "";
+    for (let attempt = 0; attempt < this.readiness.attempts; attempt++) {
+      const r = await this.docker(proxyReadyArgs(names), FAST_MS);
+      if (r.code === 0) return;
+      last = r.stderr;
+      await new Promise((done) => setTimeout(done, this.readiness.delayMs));
+    }
+    throw new SandboxError("create_failed", `Egress-Proxy nimmt keine Verbindungen an: ${excerpt(last)}`);
+  }
+
+  private async assertRunning(container: string): Promise<void> {
+    const r = await this.docker(["inspect", "--format", "{{.State.Running}}", container], FAST_MS);
+    if (r.code !== 0 || r.stdout.trim() !== "true") {
+      const logs = await this.docker(["logs", "--tail", "20", container], FAST_MS);
+      throw new SandboxError("create_failed", `Container läuft nicht: ${excerpt(logs.stderr || logs.stdout || r.stderr)}`);
+    }
+  }
+}
+
+export type { MountInput };

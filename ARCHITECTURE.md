@@ -74,6 +74,31 @@ Beispiel `quine-plugin.json`:
 - **`get` und `extend`:** `jobs.get(id)` liefert den Job in jedem Zustand (mit Token, `attempts`, `lastError`), z. B. nach einem Neustart des Servers; unbekannte ID: `undefined`. `jobs.extend(id, lockToken, lockMs)` ist der Herzschlag: Wie `complete` eine einzige UPDATE-Anweisung mit `id`, `lock_token` und `status = 'locked'`, sonst `NotFoundError` (unbekannte ID) bzw. `LockLostError`. Die neue Frist ist `jetzt + lockMs`, nie früher als die bisherige. Eine abgelaufene, aber noch nicht neu vergebene Sperre darf der Inhaber noch verlängern; ein anderer Inhaber (neuer Token) nicht.
 - **Transaktionen:** `transaction(fn)` hält pro Verbindung eine Transaktion; andere Aufrufe am selben Provider warten, bis sie endet. Innerhalb von `fn` nur den übergebenen Provider benutzen. Verschachtelte Aufrufe sind Savepoints.
 
+## plugins/sandbox-docker
+
+`DockerSandboxProvider` (`SandboxProvider`, Kennung `docker`). Läuft im Worker, ruft die Programme `docker` und `git` ohne Shell auf (Argumentlisten, nie zusammengesetzte Befehle). Rechte laut Manifest: `spawn: ["docker", "git"]`, `filesystem: "workspace"`.
+
+**`create({ repoUrl, branch, image?, networkAllow, mounts? })`** (Reihenfolge; scheitert ein Schritt, wird alles bis dahin Angelegte entfernt):
+
+1. Eingaben prüfen, bevor etwas passiert: `repoUrl` nur `https://`, `http://`, `ssh://`, `git://` oder `user@host:pfad` (lokale Pfade nur mit `allowLocalRepos`, nie `ext::`), `branch` ein gültiger Branch-Name ohne führendes `-`, `networkAllow` nur Hostnamen oder `*.domain.tld` (keine IPs, kein `*`), Mounts siehe unten.
+2. Docker-Dienst erreichbar (`docker version`), sonst `docker_unavailable`, ohne zu klonen. Fehlt das Standard-Image `quine-sandbox:latest`, wird es aus `plugins/sandbox-docker/image/` gebaut (`autoBuildImage`).
+3. **Klon** in `<workDir>/<id>` auf dem Host (`git clone`, ohne Vorlagen-Hooks, ohne Rückfragen), Branch ausgecheckt oder neu vom Standard-Branch angelegt. Zugangsdaten in `repoUrl` (z. B. aus `ScmProvider.cloneUrl`) gelten nur für den Klon; danach steht in `origin` die URL ohne Zugangsdaten. Fehlermeldungen schwärzen sie.
+4. **Netz:** ein internes Docker-Netz (`--internal`, ohne Gateway) je Sandbox. Bei nicht leerer `networkAllow` zusätzlich ein Egress-Proxy-Container (`image/egress-proxy.mjs`), der im internen Netz startet und danach als Einziger an einem zweiten Netz mit Zugang nach außen hängt. Die Sandbox bekommt `HTTP(S)_PROXY` auf den Proxy. Bei leerer `networkAllow` gibt es keinen Proxy und die Sandbox hat gar kein Netz.
+5. **Container:** `--cap-drop ALL`, `no-new-privileges`, `--init`, Grenzen für Speicher, CPU und Prozesse, Dateisystem schreibgeschützt (`readOnlyRootfs`), beschreibbar nur der Klon als `/workspace`, `/tmp` und `/home/agent` (tmpfs). Auf Linux läuft der Prozess mit der UID des Workers, damit der Klon sich wieder löschen lässt. Keine Ports, kein `--privileged`, kein Docker-Socket.
+6. **Mounts:** nur absolute, vorhandene Quellen; Ziele absolut und normalisiert, nie `/` oder unter `/workspace`; kein Docker-Socket; keine Zeichen, mit denen sich Optionen einschleusen ließen. Mounts sind **schreibgeschützt**, außer die Quelle liegt unter einem Eintrag von `writableMountRoots` (Standard: keiner), damit CLI-Anmeldeordner nie beschreibbar werden.
+
+**Egress-Proxy:** erlaubt nur Hosts aus `networkAllow` (exakt oder `*.domain` für Subdomains, nie die Domain selbst) und nur die Ports aus `allowedPorts` (80, 443): `CONNECT` für HTTPS, absolute URL für HTTP. Er löst den Namen selbst auf und verbindet nur zu **öffentlichen** Adressen (kein Loopback, keine privaten oder Link-Local-Bereiche, keine Cloud-Metadaten, DNS-Rebinding hilft nicht), IP-Adressen als Ziel sind verboten, alles andere ist 403. Das Protokoll (`docker logs <proxy>`) enthält nur `ALLOW|DENY <Art> host:port`, nie Pfade oder Parameter. Reine Node-Standardbibliothek, ohne Abhängigkeiten.
+
+**Grenzen:** Die Sperre gilt für ausgehenden Verkehr der Sandbox, nicht für das Klonen (läuft auf dem Rechner des Workers). Es gibt nur HTTP(S) über den Proxy; Git über SSH und andere Protokolle gehen nicht. Der Proxy sieht bei HTTPS nur Host und Port, nicht den Inhalt: Eine Allowlist ist so sicher wie ihre Einträge (ein erlaubter Host mit Upload-Funktion wie `github.com` lässt sich auch zum Hochladen missbrauchen). IPv6 und rootless Docker/Podman sind nicht behandelt. Siehe `inbox/`.
+
+**`exec(cmd, { timeoutMs })`:** `docker exec` mit `timeout -k 5 <Sekunden>` im Container (ein Abbruch des Docker-Clients würde den Befehl nicht beenden). Zeitüberschreitung: Exitcode `124` und ein Hinweis in `stderr`. Ausgabe je Strom höchstens 10 MiB. Standard-Zeitlimit `defaultTimeoutMs` (10 Minuten).
+
+**`destroy(id)`:** entfernt Container, Proxy, beide Netze und den Klon. Alle Namen leiten sich aus der ID ab (nur UUIDs sind erlaubt), deshalb funktioniert das auch nach einem Neustart des Workers und ohne vorheriges `create`. Idempotent; „No such …“ ist kein Fehler, andere Fehler werden am Ende gesammelt gemeldet. `list()` nennt alle übrig gebliebenen Sandboxes (Docker-Labels `quine.managed`, Ordner im `workDir`).
+
+**Image** (`image/Dockerfile`): `node:22-bookworm-slim` mit Git und den Agent-CLIs (`@anthropic-ai/claude-code`, `@openai/codex`, Versionen per Build-Argument), Benutzer `agent` (UID 1000). Bauen: `pnpm --filter @quine/plugin-sandbox-docker image:build` oder automatisch beim ersten `create`.
+
+**Tests:** Der Egress-Proxy, der Klon (echtes Git mit lokalen Repos), die Eingabeprüfung und die Docker-Aufrufe (gegen einen Fake, der jeden Aufruf aufzeichnet) laufen ohne Docker. Die Integrationstests (`test/integration.test.ts`: create → `git status` → destroy, Schreibrechte, Zeitlimit, nicht erreichbare Hosts, Aufräumen nach Fehlern) laufen nur, wenn ein Docker-Dienst läuft, und werden sonst übersprungen. `QUINE_TEST_INTERNET=1` schaltet zusätzlich einen Test mit echtem Internetzugriff dazu.
+
 ## apps/server
 
 Hono mit `@hono/node-server` (WebSocket über dessen eingebaute `upgradeWebSocket` und `ws`). `src/main.ts` startet, `startQuine()` verdrahtet alles ohne Port (für Tests), `createApp()` baut die HTTP-App.

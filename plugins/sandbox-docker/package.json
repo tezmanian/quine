@@ -1,0 +1,31 @@
+{
+  "name": "@quine/plugin-sandbox-docker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": ["dist", "image", "quine-plugin.json"],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "image:build": "docker build -t quine-sandbox:latest image"
+  },
+  "dependencies": {
+    "@quine/plugin-sdk": "workspace:*"
+  },
+  "devDependencies": {
+    "@quine/core": "workspace:*",
+    "@types/node": "^22.10.0",
+    "typescript": "^5.6.0",
+    "vitest": "^2.1.8"
+  }
+}
