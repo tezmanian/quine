@@ -61,6 +61,9 @@ interface Script {
   mergeStatus?: number;
   runSummary?: string;
   githubPush?: boolean;
+  /** Prüfungen des Commits (Standard: eine erfolgreiche); `checksStatus` für Fehlerfälle. */
+  checks?: { name: string; status: string; conclusion: string | null }[];
+  checksStatus?: number;
 }
 
 function fake(script: Script) {
@@ -96,6 +99,10 @@ function fake(script: Script) {
     if (url.startsWith("https://api.github.com")) {
       if (path === "/repos/acme/widgets") return json({ permissions: { push: script.githubPush ?? true }, default_branch: "main" });
       if (path.startsWith("/repos/acme/widgets/pulls/7/files")) return json(script.files ?? []);
+      if (path === "/repos/acme/widgets/pulls/7") return json({ head: { sha: "abc123" } });
+      if (path.startsWith("/repos/acme/widgets/commits/abc123/check-runs")) {
+        return json({ check_runs: script.checks ?? [{ name: "test", status: "completed", conclusion: "success" }] }, script.checksStatus ?? 200);
+      }
       if (path === "/repos/acme/widgets/pulls/7/merge" && method === "PUT") {
         merged = (script.mergeStatus ?? 200) === 200;
         return json({ merged, message: merged ? "ok" : "Pull Request is not mergeable" }, script.mergeStatus ?? 200);
@@ -167,6 +174,28 @@ describe("runAcceptance", () => {
     expect(last).toMatchObject({ ok: false, name: "Pull Request enthält Funktion und Test" });
     expect(last?.detail).toContain("kein Test");
     expect(last?.detail).toContain("src/add.ts");
+  });
+
+  it("Prüfungen des Pull Requests rot: nicht bestanden, mit Name und Ergebnis", async () => {
+    const { f } = fake({ statuses: ["awaiting-approval", "in-review"], files: GOOD_FILES, checks: [{ name: "test", status: "completed", conclusion: "failure" }] });
+    const report = await runAcceptance(base(f));
+    expect(report.ok).toBe(false);
+    expect(report.steps.at(-1)).toMatchObject({ ok: false, name: "Tests im Pull Request grün (CI des Test-Repos)" });
+    expect(report.steps.at(-1)?.detail).toContain("test (failure)");
+  });
+
+  it("keine CI im Test-Repo: nicht bestanden", async () => {
+    const { f } = fake({ statuses: ["awaiting-approval", "in-review"], files: GOOD_FILES, checks: [] });
+    const report = await runAcceptance(base(f, { checksAppearMs: 0 }));
+    expect(report.ok).toBe(false);
+    expect(report.steps.at(-1)?.detail).toContain("keine CI");
+  });
+
+  it("Token ohne Checks-Recht: klare Meldung", async () => {
+    const { f } = fake({ statuses: ["awaiting-approval", "in-review"], files: GOOD_FILES, checksStatus: 403 });
+    const report = await runAcceptance(base(f));
+    expect(report.ok).toBe(false);
+    expect(report.steps.at(-1)?.detail).toContain("Checks: Read-only");
   });
 
   it("Merge nicht möglich: nicht bestanden", async () => {

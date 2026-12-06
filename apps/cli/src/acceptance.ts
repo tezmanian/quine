@@ -78,6 +78,10 @@ export interface AcceptanceOptions {
   planTimeoutMs?: number;
   buildTimeoutMs?: number;
   mergeTimeoutMs?: number;
+  /** Warten auf die Prüfungen (CI) des Pull Requests, Standard 15 Minuten. */
+  checksTimeoutMs?: number;
+  /** Spätestens dann muss mindestens eine Prüfung erschienen sein, Standard 2 Minuten. */
+  checksAppearMs?: number;
   pollMs?: number;
   fetch?: typeof fetch;
   log?: (line: string) => void;
@@ -245,6 +249,35 @@ export async function runAcceptance(options: AcceptanceOptions): Promise<Accepta
       return v;
     });
     void verdict;
+
+    await step("Tests im Pull Request grün (CI des Test-Repos)", async () => {
+      // Tor Phase 1: ein Pull Request mit grünen Tests (Entscheidung 0015, Punkt 9).
+      const head = await gh<{ head?: { sha?: string } }>("GET", `/repos/${options.repo}/pulls/${pr.number}`);
+      const sha = head.json?.head?.sha;
+      if (head.status !== 200 || !sha) throw new StepFailed(`GitHub: HTTP ${head.status} beim Lesen des Pull Requests`);
+      const deadline = now() + (options.checksTimeoutMs ?? 15 * 60_000);
+      const firstSeenBy = now() + (options.checksAppearMs ?? 2 * 60_000);
+      for (;;) {
+        const r = await gh<{ check_runs?: { name: string; status: string; conclusion: string | null }[] }>(
+          "GET",
+          `/repos/${options.repo}/commits/${sha}/check-runs?per_page=100`,
+        );
+        if (r.status === 403 || r.status === 404) {
+          throw new StepFailed(`GitHub: HTTP ${r.status} beim Lesen der Prüfungen; das Token braucht zusätzlich „Checks: Read-only“`);
+        }
+        if (r.status !== 200) throw new StepFailed(`GitHub: HTTP ${r.status} beim Lesen der Prüfungen`);
+        const runs = r.json.check_runs ?? [];
+        if (runs.length === 0 && now() > firstSeenBy) throw new StepFailed("keine CI im Test-Repo: der Pull Request hat keine Prüfungen");
+        if (runs.length > 0 && runs.every((c) => c.status === "completed")) {
+          const bad = runs.filter((c) => !["success", "neutral", "skipped"].includes(c.conclusion ?? ""));
+          if (bad.length > 0) throw new StepFailed(`Prüfungen nicht grün: ${bad.map((c) => `${c.name} (${c.conclusion})`).join(", ")}`);
+          log(`  Prüfungen grün: ${runs.map((c) => c.name).join(", ")}`);
+          return;
+        }
+        if (now() > deadline) throw new StepFailed("Zeitüberschreitung beim Warten auf die Prüfungen des Pull Requests");
+        await sleep(poll);
+      }
+    });
 
     if (options.merge) {
       await step("Pull Request mergen", async () => {
