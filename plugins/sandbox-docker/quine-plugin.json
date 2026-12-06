@@ -1,0 +1,35 @@
+{
+  "name": "@quine/plugin-sandbox-docker",
+  "version": "0.1.0",
+  "extensionPoint": "sandbox",
+  "displayName": "Docker-Sandbox",
+  "description": "Ein Container je Lauf mit eigenem Klon des Repos und Egress-Proxy mit Host-Allowlist",
+  "permissions": {
+    "spawn": ["docker", "git"],
+    "filesystem": "workspace"
+  },
+  "configSchema": {
+    "type": "object",
+    "properties": {
+      "workDir": {
+        "type": "string",
+        "minLength": 1,
+        "default": "data/sandboxes",
+        "description": "Arbeitsordner: je Lauf ein Unterordner mit dem Klon. Relativ zum Arbeitsordner des Workers."
+      },
+      "image": { "type": "string", "minLength": 1, "default": "quine-sandbox:latest", "description": "Standard-Image der Sandbox (Node, Git, Agent-CLIs)" },
+      "proxyImage": { "type": "string", "minLength": 1, "description": "Image des Egress-Proxys; Standard: das Standard-Image" },
+      "autoBuildImage": { "type": "boolean", "default": true, "description": "Fehlt das Standard-Image, wird es aus image/ gebaut" },
+      "memory": { "type": "string", "pattern": "^[1-9][0-9]*[bkmg]?$", "default": "4g" },
+      "cpus": { "type": "string", "pattern": "^[0-9]+([.][0-9]+)?$", "default": "2" },
+      "pidsLimit": { "type": "integer", "minimum": 16, "default": 512 },
+      "defaultTimeoutMs": { "type": "integer", "minimum": 1000, "default": 600000, "description": "Zeitlimit für exec ohne eigene Angabe" },
+      "readOnlyRootfs": { "type": "boolean", "default": true, "description": "Dateisystem des Containers schreibgeschützt; beschreibbar sind nur /workspace, /tmp und das Home-Verzeichnis" },
+      "allowedPorts": { "type": "array", "items": { "type": "integer", "minimum": 1, "maximum": 65535 }, "default": [80, 443], "description": "Ports, zu denen der Egress-Proxy verbindet" },
+      "writableMountRoots": { "type": "array", "items": { "type": "string" }, "default": [], "description": "Nur unter diesen Host-Ordnern darf ein Mount beschreibbar sein; sonst müssen alle Mounts readOnly sein" },
+      "allowLocalRepos": { "type": "boolean", "default": false, "description": "Lokale Pfade und file:// als repoUrl erlauben (nur für Tests)" },
+      "cloneDepth": { "type": "integer", "minimum": 0, "default": 0, "description": "0 = vollständiger Klon" }
+    },
+    "additionalProperties": false
+  }
+}

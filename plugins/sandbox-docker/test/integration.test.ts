@@ -1,0 +1,211 @@
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import net from "node:net";
+import { join } from "node:path";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { DockerSandboxProvider, resolveConfig } from "../src/provider.js";
+import { SandboxError } from "../src/errors.js";
+import { spawnRunner } from "../src/runner.js";
+import { makeRepo, tempDir } from "./helpers.js";
+
+/**
+ * Integrationstests mit einem echten Docker-Dienst. Sie werden übersprungen, wenn `docker` fehlt oder
+ * der Dienst nicht läuft. Der erste Lauf baut das Standard-Image (Node, Git, Agent-CLIs): das dauert
+ * einige Minuten und braucht Internet. Mit QUINE_TEST_INTERNET=1 läuft zusätzlich ein Test, der einen
+ * freigegebenen Host im Internet wirklich erreicht.
+ */
+function dockerAvailable(): boolean {
+  try {
+    const r = spawnSync("docker", ["version", "--format", "{{.Server.Version}}"], { timeout: 20_000, encoding: "utf8" });
+    return r.status === 0 && r.stdout.trim() !== "";
+  } catch {
+    return false;
+  }
+}
+const available = dockerAvailable();
+
+const docker = (...args: string[]) => spawnRunner("docker", args, { timeoutMs: 60_000 });
+
+// Skripte, die im Container laufen (node -e …). Zeilenumbrüche für HTTP stehen als \r\n im Skript.
+const CONNECT_DIRECT = String.raw`
+const s = require('net').connect({ host: process.argv[1], port: Number(process.argv[2]), timeout: 4000 });
+s.on('connect', () => { console.log('CONNECTED'); process.exit(0); });
+s.on('error', (e) => { console.log('ERROR ' + e.code); process.exit(2); });
+s.on('timeout', () => { console.log('TIMEOUT'); process.exit(3); });
+`;
+const VIA_PROXY = String.raw`
+const u = new URL(process.env.HTTPS_PROXY);
+const s = require('net').connect({ host: u.hostname, port: Number(u.port), timeout: 15000 });
+let buf = '';
+s.on('connect', () => s.write('CONNECT ' + process.argv[1] + ' HTTP/1.1\r\nHost: x\r\n\r\n'));
+s.on('data', (d) => { buf += d; if (buf.includes('\r\n\r\n')) { console.log(buf.split('\r\n')[0]); s.destroy(); process.exit(0); } });
+s.on('error', (e) => { console.log('ERROR ' + e.code); process.exit(2); });
+s.on('timeout', () => { console.log('TIMEOUT'); process.exit(3); });
+`;
+
+describe.skipIf(!available)("Integration mit echtem Docker", () => {
+  const workDir = tempDir("quine-sbx-it-");
+  const provider = new DockerSandboxProvider(resolveConfig({ workDir, allowLocalRepos: true }));
+  const created: string[] = [];
+
+  async function create(input: Parameters<DockerSandboxProvider["create"]>[0]) {
+    const ws = await provider.create(input);
+    created.push(ws.id);
+    return ws;
+  }
+
+  beforeAll(async () => {
+    // Das erste create baut bei Bedarf das Standard-Image.
+    const repo = await makeRepo();
+    const ws = await provider.create({ repoUrl: repo, branch: "quine/warmup", networkAllow: [] });
+    await provider.destroy(ws.id);
+  }, 35 * 60_000);
+
+  afterEach(async () => {
+    for (const id of created.splice(0)) await provider.destroy(id).catch(() => undefined);
+  });
+
+  afterAll(async () => {
+    for (const id of await provider.list()) await provider.destroy(id).catch(() => undefined);
+  });
+
+  it("create → git status → destroy: Klon auf dem richtigen Branch, danach ist alles weg", async () => {
+    const repo = await makeRepo();
+    const ws = await create({ repoUrl: repo, branch: "quine/integration", networkAllow: [] });
+    expect(ws.path).toBe("/workspace");
+
+    const status = await ws.exec(["git", "status", "--porcelain", "--branch"]);
+    expect(status.code).toBe(0);
+    expect(status.stdout.split("\n")[0]).toBe("## quine/integration");
+    expect((await ws.exec(["git", "log", "-1", "--format=%s"])).stdout.trim()).toBe("init");
+    expect((await ws.exec(["pwd"])).stdout.trim()).toBe("/workspace");
+
+    await provider.destroy(ws.id);
+    expect((await docker("ps", "-a", "-q", "--filter", `name=quine-sbx-${ws.id}`)).stdout.trim()).toBe("");
+    expect((await docker("network", "ls", "-q", "--filter", `name=quine-sbx-${ws.id}`)).stdout.trim()).toBe("");
+    expect(existsSync(join(workDir, ws.id))).toBe(false);
+    expect(await provider.list()).not.toContain(ws.id);
+  }, 120_000);
+
+  it("Schreibrechte: Klon schreibbar (auf dem Host sichtbar), Anmeldeordner nur lesend, Rest des Dateisystems schreibgeschützt, ohne Rechte", async () => {
+    const repo = await makeRepo();
+    const cred = join(tempDir(), "cred");
+    mkdirSync(cred);
+    writeFileSync(join(cred, "geheim.txt"), "token\n");
+    const ws = await create({
+      repoUrl: repo,
+      branch: "quine/rechte",
+      networkAllow: [],
+      mounts: [{ host: cred, container: "/mnt/cred", readOnly: true }],
+    });
+
+    expect((await ws.exec(["sh", "-c", "echo neu > /workspace/neu.txt"])).code).toBe(0);
+    expect(readFileSync(join(workDir, ws.id, "neu.txt"), "utf8")).toBe("neu\n");
+
+    expect((await ws.exec(["cat", "/mnt/cred/geheim.txt"])).stdout).toBe("token\n");
+    expect((await ws.exec(["sh", "-c", "echo x > /mnt/cred/neu.txt"])).code).not.toBe(0);
+    expect(existsSync(join(cred, "neu.txt"))).toBe(false);
+
+    expect((await ws.exec(["sh", "-c", "touch /etc/quine-test"])).code).not.toBe(0);
+    expect((await ws.exec(["sh", "-c", "echo hi > /tmp/x && cat /tmp/x"])).stdout.trim()).toBe("hi");
+    expect((await ws.exec(["id", "-u"])).stdout.trim()).not.toBe("0");
+    expect((await ws.exec(["sh", "-c", "grep CapEff /proc/self/status"])).stdout).toMatch(/CapEff:\s+0000000000000000/);
+    expect((await ws.exec(["sh", "-c", "grep NoNewPrivs /proc/self/status"])).stdout).toMatch(/NoNewPrivs:\s+1/);
+  }, 120_000);
+
+  it("exec mit Zeitlimit: Code 124, der Container lebt weiter", async () => {
+    const repo = await makeRepo();
+    const ws = await create({ repoUrl: repo, branch: "quine/timeout", networkAllow: [] });
+    const started = Date.now();
+    const slow = await ws.exec(["sleep", "60"], { timeoutMs: 1500 });
+    expect(slow.code).toBe(124);
+    expect(slow.stderr).toContain("Zeitlimit");
+    expect(Date.now() - started).toBeLessThan(20_000);
+    expect((await ws.exec(["echo", "noch da"])).stdout.trim()).toBe("noch da");
+  }, 120_000);
+
+  it("ohne erlaubte Hosts: gar kein Netz (auch nicht am Proxy vorbei)", async () => {
+    const repo = await makeRepo();
+    const ws = await create({ repoUrl: repo, branch: "quine/offline", networkAllow: [] });
+    const direct = await ws.exec(["node", "-e", CONNECT_DIRECT, "1.1.1.1", "443"], { timeoutMs: 30_000 });
+    expect(direct.stdout).not.toContain("CONNECTED");
+    expect(direct.code).not.toBe(0);
+    expect((await docker("ps", "-a", "-q", "--filter", `name=quine-sbx-${ws.id}-proxy`)).stdout.trim()).toBe(""); // kein Proxy
+  }, 120_000);
+
+  it("nicht erlaubte Hosts sind nicht erreichbar: weder am Proxy vorbei noch über ihn; erlaubte kommen bis zur Namensauflösung", async () => {
+    const repo = await makeRepo();
+    const ws = await create({ repoUrl: repo, branch: "quine/allowlist", networkAllow: ["allowed.example.test"] });
+
+    // 1. Direkte Verbindung (Proxy-Variablen ignoriert): keine Route nach außen.
+    const direct = await ws.exec(["node", "-e", CONNECT_DIRECT, "1.1.1.1", "443"], { timeoutMs: 30_000 });
+    expect(direct.stdout).not.toContain("CONNECTED");
+    expect(direct.code).not.toBe(0);
+
+    // 2. Über den Proxy: nicht freigegebener Host und nicht freigegebener Port: 403.
+    const denied = await ws.exec(["node", "-e", VIA_PROXY, "example.org:443"], { timeoutMs: 30_000 });
+    expect(denied.stdout.trim()).toBe("HTTP/1.1 403 Forbidden");
+    const wrongPort = await ws.exec(["node", "-e", VIA_PROXY, "allowed.example.test:22"], { timeoutMs: 30_000 });
+    expect(wrongPort.stdout.trim()).toBe("HTTP/1.1 403 Forbidden");
+    const ipLiteral = await ws.exec(["node", "-e", VIA_PROXY, "1.1.1.1:443"], { timeoutMs: 30_000 });
+    expect(ipLiteral.stdout.trim()).toMatch(/^HTTP\/1\.1 (400|403) /);
+
+    // 3. Freigegebener Host: wird nicht verweigert (.test lässt sich nicht auflösen: 502).
+    const allowed = await ws.exec(["node", "-e", VIA_PROXY, "allowed.example.test:443"], { timeoutMs: 30_000 });
+    expect(allowed.stdout.trim()).toMatch(/^HTTP\/1\.1 502 /);
+
+    // 4. Der Proxy hat es protokolliert: Host und Port, nichts weiter.
+    const logs = await docker("logs", `quine-sbx-${ws.id}-proxy`);
+    const log = logs.stdout + logs.stderr;
+    expect(log).toContain("DENY CONNECT example.org:443");
+    expect(log).toContain("ALLOW CONNECT allowed.example.test:443");
+  }, 180_000);
+
+  it("die Sandbox erreicht den Rechner des Workers nicht", async () => {
+    const server = net.createServer((s) => s.end("host\n"));
+    await new Promise<void>((resolve) => server.listen(0, "0.0.0.0", resolve));
+    const port = (server.address() as net.AddressInfo).port;
+    try {
+      const repo = await makeRepo();
+      const ws = await create({ repoUrl: repo, branch: "quine/host", networkAllow: ["allowed.example.test"] });
+      for (const host of ["host.docker.internal", "172.17.0.1", "192.168.65.254"]) {
+        const r = await ws.exec(["node", "-e", CONNECT_DIRECT, host, String(port)], { timeoutMs: 30_000 });
+        expect([host, r.stdout.includes("CONNECTED")]).toEqual([host, false]);
+      }
+    } finally {
+      server.close();
+    }
+  }, 120_000);
+
+  it.skipIf(process.env.QUINE_TEST_INTERNET !== "1")("freigegebener Host im Internet ist erreichbar, ein anderer nicht", async () => {
+    const repo = await makeRepo();
+    const ws = await create({ repoUrl: repo, branch: "quine/internet", networkAllow: ["example.org"] });
+    const ok = await ws.exec(["node", "-e", "fetch('https://example.org').then(r => console.log(r.status), e => { console.log('FEHLER ' + e.cause?.code); process.exit(1); })"], { timeoutMs: 60_000 });
+    expect(ok.stdout.trim()).toBe("200");
+    const other = await ws.exec(["node", "-e", "fetch('https://example.com').then(r => console.log(r.status), e => { console.log('FEHLER'); process.exit(1); })"], { timeoutMs: 60_000 });
+    expect(other.stdout).toContain("FEHLER");
+  }, 180_000);
+
+  it("fehlgeschlagenes create räumt auf: kein Container, kein Netz, kein Ordner", async () => {
+    const repo = await makeRepo();
+    const id = "01938a00-0000-7000-8000-0000000000aa";
+    const failing = new DockerSandboxProvider(resolveConfig({ workDir, allowLocalRepos: true }), { newId: () => id });
+    const error = await failing.create({ repoUrl: repo, branch: "quine/fehler", networkAllow: ["allowed.example.test"], image: "quine-gibt-es-nicht:0" }).then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+    expect(error).toBeInstanceOf(SandboxError);
+    expect((await docker("ps", "-a", "-q", "--filter", `name=quine-sbx-${id}`)).stdout.trim()).toBe("");
+    expect((await docker("network", "ls", "-q", "--filter", `name=quine-sbx-${id}`)).stdout.trim()).toBe("");
+    expect(existsSync(join(workDir, id))).toBe(false);
+  }, 180_000);
+});
+
+describe.skipIf(available)("Integration ohne Docker", () => {
+  it("wird übersprungen: kein laufender Docker-Dienst (die Tests oben benötigen ihn)", async () => {
+    // Ohne Dienst muss create sauber und früh scheitern, nicht mit einem unklaren Fehler.
+    const provider = new DockerSandboxProvider(resolveConfig({ workDir: join(tempDir(), "w"), allowLocalRepos: true }));
+    const repo = await makeRepo();
+    await expect(provider.create({ repoUrl: repo, branch: "b", networkAllow: [] })).rejects.toMatchObject({ code: "docker_unavailable" });
+  });
+});
