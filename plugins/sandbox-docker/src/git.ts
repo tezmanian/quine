@@ -92,7 +92,15 @@ export async function cloneRepo(run: CommandRunner, options: CloneOptions): Prom
   try {
     const depthArgs = options.depth > 0 ? ["--depth", String(options.depth), "--no-single-branch"] : [];
     const clone = await git(
-      ["-c", "protocol.ext.allow=never", "clone", "--quiet", "--template=", ...depthArgs, "--", options.repoUrl, options.dir],
+      [
+        "-c", "protocol.ext.allow=never",
+        "clone", "--quiet", "--template=",
+        // Zeilenenden wie im Repo: Der Klon wird im Linux-Container benutzt. Mit core.autocrlf=true
+        // (Standard von Git für Windows) sähe Git im Container sonst jede Textdatei als geändert.
+        // --config gilt schon für den Checkout beim Klonen und bleibt im Klon gespeichert.
+        "--config", "core.autocrlf=false", "--config", "core.eol=lf",
+        ...depthArgs, "--", options.repoUrl, options.dir,
+      ],
       CLONE_TIMEOUT_MS,
     );
     if (clone.code !== 0) throw fail("Klonen fehlgeschlagen", clone.stderr || clone.stdout);

@@ -2,7 +2,7 @@
 
 Stand: 2026-12-06 (Runde 5). Geprüft gegen **Claude Code 2.1.330** (so im Image `quine-sandbox:latest` installiert).
 
-**Der echte Lauf mit Token steht noch aus.** In der Umgebung, in der der Agent gearbeitet hat, gab es kein `CLAUDE_CODE_OAUTH_TOKEN` (und der Agent hat
+**Der echte Lauf mit Token ist erfolgreich** (siehe „Ergebnis des echten Laufs“). In der Umgebung, in der der Agent gearbeitet hat, gab es kein `CLAUDE_CODE_OAUTH_TOKEN` (und der Agent hat
 sich keines besorgt). Alles, was ohne Token prüfbar war, ist unten festgehalten; der Rest ist die Aufgabe des Betreibers.
 
 ## Was der Betreiber tun muss (einmal, ca. 5 Minuten)
@@ -22,7 +22,18 @@ sich keines besorgt). Alles, was ohne Token prüfbar war, ist unten festgehalten
 
 ## Ergebnis des echten Laufs
 
-_Noch nicht ausgeführt._ (Bericht von `try-run` hier einfügen.)
+Ausgeführt vom Betreiber am 2026-12-06 (Windows 11, Docker Desktop, Token aus `claude setup-token`), Bericht von `try-run`:
+
+- Version in der Sandbox: `claude 2.1.330 (Claude Code)` (Image-Stand laut Dockerfile: 2.1.330)
+- Ergebnis: erfolgreich; `done ok=true`: „Ich habe `/workspace/README-test.md` mit dem Satz „Dies ist eine Test-README-Datei.“ angelegt.“
+- Dauer: 10,9 s; erstes Ereignis nach 6,8 s
+- Ereignisse: `tool_call` ×1, `file_change` ×1, `message` ×1, `usage` ×1, `done` ×1
+- `--verbose` nötig: ja
+- Netz: nur `api.anthropic.com` in der Allowlist hat gereicht, keine blockierten Verbindungen
+- Anmeldung auf dem Host: Anmeldedatei vorher und nachher unverändert (699 Byte, gleiche Änderungszeit). `claude` liegt auf diesem Rechner nicht im Suchpfad des Skripts (ENOENT), daher keine Prüfung über die CLI; von Hand prüfen.
+- **Auffälligkeit:** `git status` im Klon meldete `M README.md`, obwohl der Agent nur einen Werkzeugaufruf (Anlegen von `README-test.md`) gemacht hat. Ursache: Der Klon entsteht auf dem Host mit Git für Windows (`core.autocrlf=true`) und bekommt CRLF-Zeilenenden; das Git im Linux-Container sieht die Datei dadurch als geändert. Behoben in `plugins/sandbox-docker` (Klon mit `--config core.autocrlf=false --config core.eol=lf`, Test mit simulierter globaler Windows-Konfiguration). Bei einem erneuten `try-run` muss `git status --short` nur noch `?? README-test.md` zeigen.
+
+Damit belegt: Abo-Anfragen mit dem Token aus `setup-token` funktionieren ohne Anmeldedatei im Container.
 
 ## Was ohne Token geprüft ist (2026-12-06)
 
@@ -41,6 +52,4 @@ Alles mit der echten CLI 2.1.330 im Image und echtem Docker (Windows 11, Docker 
 - Ein **authentifizierter** Lauf: Form von `assistant` mit `tool_use`, `user` mit `tool_result`, `result` bei Erfolg. Die Fixtures dafür (`success-write-file`, `permission-denied`, `tool-error-and-edit`, …) sind **nachgebaut** (`test/fixtures/README.md`).
 - Wie genau die CLI ein erreichtes **Abo-Limit** meldet (Wortlaut, `error`-Feld, ob und wie `resetsAt` angegeben wird, ob ein `rate_limit_event` kommt). Erkannt werden mehrere bekannte Formen (siehe README, „Limits“); ob eine davon die echte ist, zeigt erst ein echtes Limit.
 - Wie die CLI eine mit `--permission-prompts none` automatisch abgelehnte Werkzeugnutzung im Stream meldet. Das Plugin verlässt sich auf `result.permission_denials` (dokumentiert) und erkennt zusätzlich den Text im `tool_result`.
-- Ob ein echter Lauf mehr Hosts braucht als `api.anthropic.com` (z. B. zur Token-Prüfung).
-- Dass `claude` ohne Anmeldedatei im Container mit dem Token aus `setup-token` Abo-Anfragen stellt (und nicht nur API-Schlüssel). Dokumentiert ist es so (Entscheidung 0008, Punkt 2); belegt wird es erst durch den echten Lauf.
 - Unter Windows ist `claude` auf diesem Rechner nicht im Suchpfad; `detect()` meldet hier `installed: false`. Läufe sind davon nicht abhängig (die CLI liegt im Image).

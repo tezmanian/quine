@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -84,6 +84,26 @@ describe("cloneRepo (echtes Git, lokale Repos)", () => {
     // Mit der Git-Konfiguration des Rechners prüfen (auf Windows: autocrlf), nicht mit der des Test-Helfers.
     expect((await spawnRunner("git", ["-C", dir, "status", "--porcelain"], { timeoutMs: 30_000 })).stdout.trim()).toBe("");
     expect((await git(dir, "log", "--format=%s")).trim()).toBe("init");
+  });
+
+  it("übernimmt Zeilenenden unverändert, auch wenn der Rechner core.autocrlf=true setzt (Git für Windows)", async () => {
+    const repo = await makeRepo();
+    const dir = join(tempDir(), "klon");
+    // Eine globale Konfiguration mit autocrlf=true wie bei Git für Windows, ohne die echte zu ändern.
+    const globalConfig = join(tempDir(), "gitconfig");
+    writeFileSync(globalConfig, "[core]\n\tautocrlf = true\n");
+    const saved = process.env["GIT_CONFIG_GLOBAL"];
+    process.env["GIT_CONFIG_GLOBAL"] = globalConfig;
+    try {
+      await clone(repo, "quine/eol", dir);
+    } finally {
+      if (saved === undefined) delete process.env["GIT_CONFIG_GLOBAL"];
+      else process.env["GIT_CONFIG_GLOBAL"] = saved;
+    }
+    expect(readFileSync(join(dir, "README.md"), "utf8")).toBe("# Test\n");
+    // So sieht es das Git im Linux-Container (ohne autocrlf): nichts geändert.
+    expect((await git(dir, "-c", "core.autocrlf=false", "status", "--porcelain")).trim()).toBe("");
+    expect((await git(dir, "config", "--local", "core.autocrlf")).trim()).toBe("false");
   });
 
   it("checkt einen vorhandenen Branch des Remotes aus und folgt ihm", async () => {
