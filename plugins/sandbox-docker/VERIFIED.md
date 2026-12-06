@@ -4,7 +4,6 @@
 | --- | --- | --- |
 | 2026-12-06 | GitHub Actions, ubuntu-latest (Linux, Docker Engine) | Image gebaut; Integrationstests: Isolation ohne Netz, Allowlist über Egress-Proxy, direkte Verbindungen gesperrt, Zeitlimit, Aufräumen. Eine falsche Erwartung im Test (Log-Zeile vor Namensauflösung) korrigiert. |
 | 2026-12-06 | Windows 11, Docker Desktop (Engine 28.0.4, linux/amd64), **vom Coding-Agenten ausgeführt** (Runde 5) | Image gebaut (mit den festen Versionen aus Entscheidung 0008); alle 14 Integrationstests grün, dazu mit `QUINE_TEST_INTERNET=1` der Test mit echtem Internetzugriff; danach keine Container und Netze übrig. Einzelheiten unten. |
-| offen | Windows, Docker Desktop, **von Hand durch den Betreiber** | `pnpm --filter @quine/plugin-sandbox-docker test` bei laufendem Docker Desktop; Eintrag oben ergänzen oder ersetzen, falls gewünscht |
 
 ## Einzelheiten zum Lauf unter Windows (2026-12-06)
 
