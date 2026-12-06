@@ -262,11 +262,24 @@ export async function runAcceptance(options: AcceptanceOptions): Promise<Accepta
           "GET",
           `/repos/${options.repo}/commits/${sha}/check-runs?per_page=100`,
         );
+        let runs: { name: string; status: string; conclusion: string | null }[];
         if (r.status === 403 || r.status === 404) {
-          throw new StepFailed(`GitHub: HTTP ${r.status} beim Lesen der Prüfungen; das Token braucht zusätzlich „Checks: Read-only“`);
+          // Check-Runs lesen nur GitHub-App-Tokens zuverlässig. Fein granulierte Tokens lesen stattdessen die
+          // Läufe von GitHub Actions zum Commit (Recht „Actions: Read-only“).
+          const a = await gh<{ workflow_runs?: { name: string; status: string; conclusion: string | null }[] }>(
+            "GET",
+            `/repos/${options.repo}/actions/runs?head_sha=${sha}&per_page=100`,
+          );
+          if (a.status === 403 || a.status === 404) {
+            throw new StepFailed(`GitHub: HTTP ${a.status} beim Lesen der Prüfungen; das Token braucht zusätzlich „Actions: Read-only“`);
+          }
+          if (a.status !== 200) throw new StepFailed(`GitHub: HTTP ${a.status} beim Lesen der Läufe von GitHub Actions`);
+          runs = a.json.workflow_runs ?? [];
+        } else if (r.status !== 200) {
+          throw new StepFailed(`GitHub: HTTP ${r.status} beim Lesen der Prüfungen`);
+        } else {
+          runs = r.json.check_runs ?? [];
         }
-        if (r.status !== 200) throw new StepFailed(`GitHub: HTTP ${r.status} beim Lesen der Prüfungen`);
-        const runs = r.json.check_runs ?? [];
         if (runs.length === 0 && now() > firstSeenBy) throw new StepFailed("keine CI im Test-Repo: der Pull Request hat keine Prüfungen");
         if (runs.length > 0 && runs.every((c) => c.status === "completed")) {
           const bad = runs.filter((c) => !["success", "neutral", "skipped"].includes(c.conclusion ?? ""));

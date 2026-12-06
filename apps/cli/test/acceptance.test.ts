@@ -64,6 +64,9 @@ interface Script {
   /** Prüfungen des Commits (Standard: eine erfolgreiche); `checksStatus` für Fehlerfälle. */
   checks?: { name: string; status: string; conclusion: string | null }[];
   checksStatus?: number;
+  /** Läufe von GitHub Actions (Ersatz, wenn Check-Runs 403 liefern) */
+  actionsRuns?: { name: string; status: string; conclusion: string | null }[];
+  actionsStatus?: number;
 }
 
 function fake(script: Script) {
@@ -100,6 +103,9 @@ function fake(script: Script) {
       if (path === "/repos/acme/widgets") return json({ permissions: { push: script.githubPush ?? true }, default_branch: "main" });
       if (path.startsWith("/repos/acme/widgets/pulls/7/files")) return json(script.files ?? []);
       if (path === "/repos/acme/widgets/pulls/7") return json({ head: { sha: "abc123" } });
+      if (path.startsWith("/repos/acme/widgets/actions/runs?head_sha=abc123")) {
+        return json({ workflow_runs: script.actionsRuns ?? [{ name: "test", status: "completed", conclusion: "success" }] }, script.actionsStatus ?? 200);
+      }
       if (path.startsWith("/repos/acme/widgets/commits/abc123/check-runs")) {
         return json({ check_runs: script.checks ?? [{ name: "test", status: "completed", conclusion: "success" }] }, script.checksStatus ?? 200);
       }
@@ -191,11 +197,24 @@ describe("runAcceptance", () => {
     expect(report.steps.at(-1)?.detail).toContain("keine CI");
   });
 
-  it("Token ohne Checks-Recht: klare Meldung", async () => {
+  it("Check-Runs 403 (fein granuliertes Token): Ersatz über die Läufe von GitHub Actions, grün", async () => {
     const { f } = fake({ statuses: ["awaiting-approval", "in-review"], files: GOOD_FILES, checksStatus: 403 });
     const report = await runAcceptance(base(f));
+    expect(report.ok).toBe(true);
+  });
+
+  it("Check-Runs 403 und Actions-Läufe rot: nicht bestanden", async () => {
+    const { f } = fake({ statuses: ["awaiting-approval", "in-review"], files: GOOD_FILES, checksStatus: 403, actionsRuns: [{ name: "test", status: "completed", conclusion: "failure" }] });
+    const report = await runAcceptance(base(f));
     expect(report.ok).toBe(false);
-    expect(report.steps.at(-1)?.detail).toContain("Checks: Read-only");
+    expect(report.steps.at(-1)?.detail).toContain("test (failure)");
+  });
+
+  it("Token ohne Leserecht für Prüfungen und Actions: klare Meldung", async () => {
+    const { f } = fake({ statuses: ["awaiting-approval", "in-review"], files: GOOD_FILES, checksStatus: 403, actionsStatus: 403 });
+    const report = await runAcceptance(base(f));
+    expect(report.ok).toBe(false);
+    expect(report.steps.at(-1)?.detail).toContain("Actions: Read-only");
   });
 
   it("Merge nicht möglich: nicht bestanden", async () => {

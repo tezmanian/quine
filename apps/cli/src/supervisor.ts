@@ -66,6 +66,13 @@ export class Supervisor {
     this.line(`${paint(label, color, this.options.colored)} ${text}`);
   }
 
+  /** PIDs der gestarteten, noch nicht beendeten Dienste (für die PID-Datei). */
+  pids(): Record<string, number> {
+    const out: Record<string, number> = {};
+    for (const [name, r] of this.running) if (!r.done && r.child.pid !== undefined) out[name] = r.child.pid;
+    return out;
+  }
+
   launch(spec: ServiceSpec): void {
     const child = spawn(spec.command, spec.args, { cwd: spec.cwd, env: { ...process.env, ...spec.env }, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
     const width = this.options.labelWidth ?? 6;

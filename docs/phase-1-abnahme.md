@@ -11,7 +11,7 @@ und ein GitHub-Test-Repo, also alles, was der Coding-Agent nicht hat.
    `package.json` und einem Test-Befehl) **und einer CI**, die bei Pull Requests die Tests ausführt, z. B. `.github/workflows/test.yml`
    mit `actions/checkout`, `actions/setup-node` und `npm test`. Ohne CI kann das Skript „grüne Tests“ nicht belegen und meldet
    „nicht bestanden“. „Automatically delete head branches“ einschalten.
-   Das Token darf nur dieses Repo sehen; für die Abnahme braucht es zusätzlich **„Checks: Read-only“** (zum Lesen der Prüfungen).
+   Das Token darf nur dieses Repo sehen; für die Abnahme braucht es zusätzlich **„Actions: Read-only“** (zum Lesen der CI-Läufe; das Recht „Checks“ gibt es für fein granulierte Tokens nicht zuverlässig).
 3. In einem Terminal `pnpm quine` laufen lassen.
 
 ## Der Lauf
