@@ -379,11 +379,10 @@ describe("Ende-zu-Ende: Abbruch, Sperre, Herzschlag", () => {
     await waitFor(() => s.outcomes.length === 1, 8000);
     expect(s.outcomes[0]?.outcome).toEqual({ kind: "cancelled", reason: "lock-lost" });
     const eventCalls = s.calls("/events");
-    // Ein Aufruf bekam 409; ein danach schon unterwegs gewesener Aufruf kann beim Abbruch als Fehler enden,
-    // aber keiner ging nach dem 409 noch erfolgreich durch.
-    const first409 = eventCalls.findIndex((c) => c.status === 409);
-    expect(first409).toBeGreaterThanOrEqual(0);
-    expect(eventCalls.slice(first409 + 1).filter((c) => typeof c.status === "number" && c.status < 300)).toEqual([]);
+    // Ein Aufruf bekam 409. Die Reihenfolge im Protokoll ist die der Antworten, nicht die der Aufrufe: Ein vor dem
+    // Ablauf der Sperre gestarteter Aufruf kann auf langsamen Rechnern nach dem 409 mit 200 eingetragen werden oder
+    // beim Abbruch als Fehler enden. Entscheidend sind Abbruch, kein complete/fail und das Aufräumen (unten).
+    expect(eventCalls.some((c) => c.status === 409)).toBe(true);
     expect(s.agent.cancelled?.length).toBeGreaterThan(0);
     expect(s.calls("/complete")).toEqual([]);
     expect(s.calls("/fail")).toEqual([]);
