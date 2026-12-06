@@ -1,0 +1,93 @@
+import type { Id, Project, Run, StorageProvider, Task } from "@quine/plugin-sdk";
+
+/** Job-Arten = Phasen, die ein Worker übernehmen kann. */
+export const JOB_KINDS = ["plan", "build"] as const;
+export type JobKind = (typeof JOB_KINDS)[number];
+
+/** Aufgabenstatus, in dem ein Lauf der jeweiligen Phase sinnvoll ist. */
+const STATUS_FOR_KIND: Record<JobKind, Task["status"]> = { plan: "planning", build: "queued" };
+
+/** Läufe, die Platz in `maxParallelRuns` belegen. Pausierte Läufe (`limit-paused`) tun das nicht. */
+const OCCUPYING: ReadonlySet<Run["status"]> = new Set(["queued", "running"]);
+
+/** Läufe, die eine Aufgabe „in Arbeit“ halten: Es wird kein zweiter Lauf für sie begonnen. */
+const IN_PROGRESS: ReadonlySet<Run["status"]> = new Set(["queued", "running", "limit-paused"]);
+
+export interface Candidate {
+  task: Task;
+  project: Project;
+  kind: JobKind;
+}
+
+/**
+ * Wählt, welche Aufgabe als Nächstes einen Lauf bekommt. Der Scheduler läuft
+ * „auf Zug“: Erst wenn ein Worker `claim` ruft, wird die beste Aufgabe zu einem
+ * Job. Dadurch gilt zum Zeitpunkt der Vergabe immer der aktuelle Stand:
+ *
+ * - `maxParallelRuns` je Projekt (Läufe `queued`/`running` zählen),
+ * - Priorität (0 = höchste), bei Gleichstand die ältere Aufgabe,
+ * - `dependsOn`: Eine Aufgabe startet erst, wenn alle Abhängigkeiten `done` sind.
+ */
+export class Scheduler {
+  /** Wählt die nächste Aufgabe für eine der Phasen `kinds`, oder `undefined`. Schreibt nichts. */
+  async pickNext(tx: StorageProvider, kinds: readonly JobKind[]): Promise<Candidate | undefined> {
+    const pending: { task: Task; kind: JobKind }[] = [];
+    for (const kind of JOB_KINDS) {
+      if (!kinds.includes(kind)) continue;
+      for (const task of await tx.tasks.list({ status: STATUS_FOR_KIND[kind] })) pending.push({ task, kind });
+    }
+    pending.sort((a, b) => a.task.priority - b.task.priority || a.task.createdAt.localeCompare(b.task.createdAt));
+    if (pending.length === 0) return undefined;
+
+    const load = await this.loadByProject(tx);
+    const projects = new Map<Id, Project | undefined>();
+    for (const { task, kind } of pending) {
+      let project = projects.get(task.projectId);
+      if (!projects.has(task.projectId)) {
+        project = await tx.projects.get(task.projectId);
+        projects.set(task.projectId, project);
+      }
+      if (!project) continue;
+      if ((load.get(project.id) ?? 0) >= project.maxParallelRuns) continue;
+      const runs = await tx.runs.list({ taskId: task.id });
+      if (runs.some((r) => IN_PROGRESS.has(r.status))) continue;
+      if (!(await this.dependenciesDone(tx, task))) continue;
+      return { task, project, kind };
+    }
+    return undefined;
+  }
+
+  /** Anzahl der Läufe, die im Projekt Platz belegen; `exceptRun` zählt nicht mit. */
+  async occupied(tx: StorageProvider, projectId: Id, exceptRun?: Id): Promise<number> {
+    const load = await this.loadByProject(tx, exceptRun);
+    return load.get(projectId) ?? 0;
+  }
+
+  private async loadByProject(tx: StorageProvider, exceptRun?: Id): Promise<Map<Id, number>> {
+    const load = new Map<Id, number>();
+    const taskProject = new Map<Id, Id | undefined>();
+    for (const status of OCCUPYING) {
+      for (const run of await tx.runs.list({ status })) {
+        if (run.id === exceptRun) continue;
+        if (!taskProject.has(run.taskId)) taskProject.set(run.taskId, (await tx.tasks.get(run.taskId))?.projectId);
+        const projectId = taskProject.get(run.taskId);
+        if (projectId !== undefined) load.set(projectId, (load.get(projectId) ?? 0) + 1);
+      }
+    }
+    return load;
+  }
+
+  private async dependenciesDone(tx: StorageProvider, task: Task): Promise<boolean> {
+    for (const id of task.dependsOn) {
+      const dependency = await tx.tasks.get(id);
+      if (dependency?.status !== "done") return false;
+    }
+    return true;
+  }
+}
+
+export function isJobKind(value: string): value is JobKind {
+  return (JOB_KINDS as readonly string[]).includes(value);
+}
+
+export { STATUS_FOR_KIND, IN_PROGRESS };

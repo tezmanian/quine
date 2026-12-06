@@ -1,0 +1,102 @@
+import { mkdirSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { readEnvFile } from "./dotenv.js";
+
+export type Env = Readonly<Record<string, string | undefined>>;
+
+export interface ServerConfig {
+  /** Absoluter Datenordner (`QUINE_DATA_DIR`, Standard `./data`) */
+  dataDir: string;
+  /** Datenbankdatei, Standard `<dataDir>/quine.db` */
+  dbPath: string;
+  /** Plugin-Konfiguration ohne Secrets, `<dataDir>/plugins.json` */
+  pluginsFile: string;
+  /** Ordner mit den Plugins (`QUINE_PLUGINS_DIR`, Standard: `plugins/` des Repos) */
+  pluginsDir: string;
+  /** Name des Storage-Plugins */
+  storagePlugin: string;
+  host: string;
+  port: number;
+  /** Bearer-Token der Worker-API; ohne Token startet die Worker-API nicht. */
+  workerToken: string | undefined;
+  /** Höchstzahl Vergaben je Job (Entscheidung 0004, Punkt 4) */
+  maxAttempts: number;
+  /** Dauer der Job-Sperre je Vergabe */
+  lockMs: number;
+  /** Wartezeit bis zur Wiederholung nach einem fehlgeschlagenen Versuch */
+  retryDelayMs: number;
+  /** Wartezeit, wenn ein fortzusetzender Lauf wegen voller Projektauslastung noch nicht starten kann */
+  resumeDelayMs: number;
+  /** Wartezeit nach `limitHit` ohne (gültiges) `resetsAt` */
+  limitFallbackMs: number;
+}
+
+export interface LoadedConfig {
+  config: ServerConfig;
+  /**
+   * Prozess-Umgebung plus `<dataDir>/.env` (echte Umgebungsvariablen haben Vorrang).
+   * Nur für Secrets und Einstellungen gedacht, nie ausgeben oder loggen.
+   */
+  env: Env;
+}
+
+export const DEFAULT_STORAGE_PLUGIN = "@quine/plugin-storage-sqlite";
+
+/** `plugins/` des Repos, von `apps/server/{src,dist}` aus gesehen. */
+function defaultPluginsDir(): string {
+  return resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "plugins");
+}
+
+function intFrom(env: Env, name: string, fallback: number, min: number): number {
+  const raw = env[name];
+  if (raw === undefined || raw.trim() === "") return fallback;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < min) {
+    throw new Error(`${name} muss eine ganze Zahl >= ${min} sein`);
+  }
+  return value;
+}
+
+/**
+ * Löst die Konfiguration auf: legt den Datenordner an und lädt dort die
+ * optionale `.env`. `overrides` ist für Tests (z. B. `dbPath: ":memory:"`).
+ */
+export function loadConfig(processEnv: Env = process.env, overrides: Partial<ServerConfig> = {}): LoadedConfig {
+  const dataDir = resolve(overrides.dataDir ?? processEnv["QUINE_DATA_DIR"] ?? "./data");
+  mkdirSync(dataDir, { recursive: true });
+
+  // Leere Umgebungsvariablen zählen als nicht gesetzt; sonst könnte die .env nie etwas liefern.
+  const env: Env = { ...readEnvFile(join(dataDir, ".env")), ...nonEmptyOnly(processEnv) };
+  const token = env["QUINE_WORKER_TOKEN"];
+
+  const config: ServerConfig = {
+    dataDir,
+    dbPath: join(dataDir, "quine.db"),
+    pluginsFile: join(dataDir, "plugins.json"),
+    pluginsDir: resolve(env["QUINE_PLUGINS_DIR"] ?? defaultPluginsDir()),
+    storagePlugin: env["QUINE_STORAGE_PLUGIN"] ?? DEFAULT_STORAGE_PLUGIN,
+    host: env["QUINE_HOST"] ?? "127.0.0.1",
+    port: intFrom(env, "QUINE_PORT", 3000, 0),
+    workerToken: token === undefined || token === "" ? undefined : token,
+    maxAttempts: intFrom(env, "QUINE_MAX_ATTEMPTS", 3, 1),
+    lockMs: intFrom(env, "QUINE_LOCK_MS", 30 * 60_000, 1),
+    retryDelayMs: intFrom(env, "QUINE_RETRY_DELAY_MS", 30_000, 0),
+    resumeDelayMs: intFrom(env, "QUINE_RESUME_DELAY_MS", 30_000, 1),
+    limitFallbackMs: intFrom(env, "QUINE_LIMIT_FALLBACK_MS", 15 * 60_000, 1),
+    ...definedOnly(overrides),
+  };
+  return { config, env };
+}
+
+function nonEmptyOnly(env: Env): Record<string, string> {
+  const result: Record<string, string> = {};
+  for (const [key, value] of Object.entries(env)) if (value !== undefined && value !== "") result[key] = value;
+  return result;
+}
+
+function definedOnly<T extends object>(env: T): Partial<T> {
+  const result: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(env)) if (value !== undefined) result[key] = value;
+  return result as Partial<T>;
+}

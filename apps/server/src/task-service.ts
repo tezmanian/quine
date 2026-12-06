@@ -1,0 +1,159 @@
+import type { AutomationLevel, Id, Plan, Project, StorageProvider, Task } from "@quine/plugin-sdk";
+import { ApiError, notFound } from "./errors.js";
+import { uuidv7 } from "./ids.js";
+import type { UnitOfWork } from "./unit.js";
+import type { TaskWorkflow } from "./workflow.js";
+import type { WorkerService } from "./worker-service.js";
+
+export interface NewProject {
+  name: string;
+  repoUrl: string;
+  scmPlugin: string;
+  trackerPlugin?: string | undefined;
+  automation: AutomationLevel;
+  intakeLabel: string;
+  maxParallelRuns: number;
+}
+
+export interface NewTask {
+  projectId: Id;
+  title: string;
+  body: string;
+  priority: number;
+  dependsOn: Id[];
+}
+
+export interface Decision {
+  by: string;
+  comment?: string | undefined;
+}
+
+/**
+ * Schreibende Aktionen der REST-API (Projekte, Aufgaben, Planentscheidungen).
+ * Jede Aktion ist eine Transaktion; Statusänderungen laufen über `TaskWorkflow`.
+ */
+export class TaskService {
+  constructor(
+    private readonly deps: {
+      uow: UnitOfWork;
+      workflow: TaskWorkflow;
+      worker: WorkerService;
+      now: () => Date;
+      /** Phase 1 hat keinen Triage-Agenten: neue Aufgaben gehen direkt weiter nach `planning`. */
+      autoTriage: boolean;
+    },
+  ) {}
+
+  async createProject(input: NewProject): Promise<Project> {
+    const project: Project = {
+      id: uuidv7(),
+      name: input.name,
+      repoUrl: input.repoUrl,
+      scmPlugin: input.scmPlugin,
+      automation: input.automation,
+      intakeLabel: input.intakeLabel,
+      maxParallelRuns: input.maxParallelRuns,
+      ...(input.trackerPlugin === undefined ? {} : { trackerPlugin: input.trackerPlugin }),
+    };
+    return this.deps.uow.run((tx) => tx.projects.insert(project));
+  }
+
+  async updateProject(
+    id: Id,
+    patch: { name?: string; automation?: AutomationLevel; maxParallelRuns?: number; intakeLabel?: string },
+  ): Promise<Project> {
+    return this.deps.uow.run(async (tx) => {
+      if (!(await tx.projects.get(id))) throw notFound("Projekt", id);
+      return tx.projects.update(id, patch);
+    });
+  }
+
+  /** Legt eine Aufgabe an (Chat) und führt sie, wenn `autoTriage` gilt, über `triage` und `triaged` nach `planning`. */
+  async createTask(input: NewTask): Promise<Task> {
+    return this.deps.uow.run(async (tx, out) => {
+      if (!(await tx.projects.get(input.projectId))) throw notFound("Projekt", input.projectId);
+      for (const dependency of input.dependsOn) {
+        if (!(await tx.tasks.get(dependency))) {
+          throw new ApiError(400, "unknown_dependency", `Abhängigkeit ${dependency} existiert nicht`);
+        }
+      }
+      const stamp = this.deps.now().toISOString();
+      const task = await tx.tasks.insert({
+        id: uuidv7(),
+        projectId: input.projectId,
+        title: input.title,
+        body: input.body,
+        source: { kind: "chat" },
+        status: "new",
+        priority: input.priority,
+        dependsOn: input.dependsOn,
+        createdAt: stamp,
+        updatedAt: stamp,
+      });
+      out.push({ type: "task.created", task });
+      if (!this.deps.autoTriage) return task;
+      await this.deps.workflow.apply(tx, task.id, "triage", out);
+      return this.deps.workflow.apply(tx, task.id, "triaged", out);
+    });
+  }
+
+  /** `cancel`: Endzustand; laufende Läufe werden abgebrochen, ihre Jobs freigegeben. */
+  async cancelTask(id: Id, reason?: string): Promise<Task> {
+    let release: () => void = () => {};
+    const task = await this.deps.uow.run(async (tx, out) => {
+      const updated = await this.deps.workflow.apply(tx, id, "cancel", out, reason);
+      release = await this.deps.worker.cancelRuns(tx, id);
+      return updated;
+    });
+    release();
+    return task;
+  }
+
+  /** `retry` aus `failed`: nach `queued`, wenn ein freigegebener Plan existiert, sonst nach `planning`. */
+  retryTask(id: Id): Promise<Task> {
+    return this.deps.uow.run((tx, out) => this.deps.workflow.apply(tx, id, "retry", out));
+  }
+
+  /** Stufe `suggest`: Der Mensch startet den Build (`approved` → `queued`). */
+  startTask(id: Id): Promise<Task> {
+    return this.deps.uow.run((tx, out) => this.deps.workflow.apply(tx, id, "start-requested", out));
+  }
+
+  async approvePlan(planId: Id, decision: Decision): Promise<{ plan: Plan; task: Task }> {
+    return this.deps.uow.run(async (tx, out) => {
+      const plan = await this.undecidedPlan(tx, planId);
+      const task = await this.deps.workflow.apply(tx, plan.taskId, "plan-approved", out, decision.comment);
+      const updated = await tx.plans.update(plan.id, { approval: this.approval(decision, "approved") });
+      return { plan: updated, task };
+    });
+  }
+
+  /** Lehnt den Plan ab und schickt die Aufgabe zurück nach `planning` (`rejected` ist nur ein Zwischenzustand). */
+  async rejectPlan(planId: Id, decision: Decision & { comment: string }): Promise<{ plan: Plan; task: Task }> {
+    return this.deps.uow.run(async (tx, out) => {
+      const plan = await this.undecidedPlan(tx, planId);
+      await this.deps.workflow.apply(tx, plan.taskId, "plan-rejected", out, decision.comment);
+      const task = await this.deps.workflow.apply(tx, plan.taskId, "replan", out, "neuer Plan nach Ablehnung");
+      const updated = await tx.plans.update(plan.id, { approval: this.approval(decision, "rejected") });
+      return { plan: updated, task };
+    });
+  }
+
+  private async undecidedPlan(tx: StorageProvider, planId: Id): Promise<Plan> {
+    const plan = await tx.plans.get(planId);
+    if (!plan) throw notFound("Plan", planId);
+    if (plan.approval) {
+      throw new ApiError(409, "plan_already_decided", `Plan ${planId} wurde bereits ${plan.approval.decision === "approved" ? "freigegeben" : "abgelehnt"}`);
+    }
+    return plan;
+  }
+
+  private approval(decision: Decision, kind: "approved" | "rejected"): NonNullable<Plan["approval"]> {
+    return {
+      by: decision.by,
+      at: this.deps.now().toISOString(),
+      decision: kind,
+      ...(decision.comment === undefined ? {} : { comment: decision.comment }),
+    };
+  }
+}

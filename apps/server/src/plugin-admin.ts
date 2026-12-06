@@ -1,0 +1,112 @@
+import type { PluginHost, GrantedPermissions } from "@quine/core";
+import { ConfigValidator } from "@quine/core";
+import type { PluginManifest } from "@quine/plugin-sdk";
+import { ApiError } from "./errors.js";
+import type { PluginsConfigStore } from "./plugins-config.js";
+
+export interface PluginEntry {
+  /** Ordnername, falls das Manifest ungültig ist */
+  dir: string;
+  manifest?: PluginManifest;
+  status: "loaded" | "failed" | "skipped";
+  error?: { code: string; message: string };
+}
+
+export interface PluginSummary {
+  name: string;
+  version?: string;
+  extensionPoint?: string;
+  displayName?: string;
+  status: PluginEntry["status"];
+  error?: { code: string; message: string };
+  /** Namen der Rechte, nie Werte: Secrets stehen nicht in der API. */
+  permissions?: GrantedPermissions;
+}
+
+export interface PluginConfigView {
+  name: string;
+  /** Eingestellte Werte (ohne vom Server verwaltete Schlüssel), Defaults aus `configSchema` eingesetzt */
+  config: Record<string, unknown>;
+  /** Was das geladene Plugin gerade benutzt; `null`, wenn es nicht geladen ist */
+  active: Record<string, unknown> | null;
+  /** Die Einstellung weicht von der aktiven ab: gilt erst nach einem Neustart */
+  restartRequired: boolean;
+}
+
+/** Schlüssel, die der Server selbst bestimmt und die sich nicht über die API setzen lassen. */
+const SERVER_MANAGED: Record<string, readonly string[]> = {
+  "@quine/plugin-storage-sqlite": ["path"],
+};
+
+/** Liste der Plugins und ihre Konfiguration (`plugins.json`). Neue Werte gelten ab dem nächsten Start. */
+export class PluginAdmin {
+  private readonly validator = new ConfigValidator();
+
+  constructor(
+    private readonly entries: PluginEntry[],
+    private readonly store: PluginsConfigStore,
+    private readonly host: PluginHost,
+  ) {}
+
+  list(): PluginSummary[] {
+    return this.entries.map((entry) => {
+      const base: PluginSummary = { name: entry.manifest?.name ?? entry.dir, status: entry.status };
+      if (entry.error) base.error = entry.error;
+      const m = entry.manifest;
+      if (m) {
+        base.version = m.version;
+        base.extensionPoint = m.extensionPoint;
+        base.displayName = m.displayName;
+        const permissions = this.host.permissionsOf(m.name);
+        if (permissions) base.permissions = permissions;
+      }
+      return base;
+    });
+  }
+
+  getConfig(name: string): PluginConfigView {
+    const manifest = this.manifest(name);
+    const stored = this.withoutManaged(name, this.store.get(name) ?? {});
+    let config = stored;
+    try {
+      config = this.withoutManaged(name, this.validator.validate(manifest, stored));
+    } catch {
+      // Gespeicherte Werte passen nicht (mehr) zum Schema: wie gespeichert anzeigen.
+    }
+    const active = this.host.get(name)?.config ?? null;
+    const restartRequired = active !== null && stableJson(this.withoutManaged(name, active)) !== stableJson(config);
+    return { name, config, active, restartRequired };
+  }
+
+  setConfig(name: string, body: Record<string, unknown>): PluginConfigView {
+    const manifest = this.manifest(name);
+    const managed = (SERVER_MANAGED[name] ?? []).filter((key) => key in body);
+    if (managed.length > 0) {
+      throw new ApiError(400, "managed_by_server", `${managed.join(", ")} wird vom Server bestimmt und lässt sich nicht setzen`);
+    }
+    this.validator.validate(manifest, body); // wirft ConfigError (HTTP 400)
+    this.store.set(name, body);
+    return this.getConfig(name);
+  }
+
+  private manifest(name: string): PluginManifest {
+    const manifest = this.entries.find((e) => e.manifest?.name === name)?.manifest;
+    if (!manifest) throw new ApiError(404, "not_found", `Plugin ${name} nicht gefunden`);
+    return manifest;
+  }
+
+  private withoutManaged(name: string, config: Record<string, unknown>): Record<string, unknown> {
+    const managed = SERVER_MANAGED[name];
+    if (!managed) return config;
+    return Object.fromEntries(Object.entries(config).filter(([key]) => !managed.includes(key)));
+  }
+}
+
+function stableJson(value: unknown): string {
+  return JSON.stringify(value, (_key, v: unknown) =>
+    v !== null && typeof v === "object" && !Array.isArray(v)
+      ? Object.fromEntries(Object.entries(v as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b)))
+      : v,
+  );
+}
+

@@ -1,0 +1,67 @@
+import type { FactoryEvent, Id, StorageProvider, Task, WorkflowEvent } from "@quine/plugin-sdk";
+import { next, tryNext } from "@quine/core";
+import { notFound } from "./errors.js";
+
+/** Ereignisse, die nach dem Commit einer Transaktion an den Event-Bus gehen. */
+export type EventQueue = FactoryEvent[];
+
+/**
+ * Einziger Weg, den Status einer Aufgabe zu ändern: `next()` aus `@quine/core`
+ * entscheidet, der Status wird gespeichert und ein `task.status`-Ereignis mit
+ * `via` (und `reason`) vorgemerkt. Verbotene Übergänge werfen `InvalidTransitionError` (HTTP 409).
+ */
+export class TaskWorkflow {
+  constructor(private readonly now: () => Date) {}
+
+  /** Wendet `event` auf die Aufgabe an. Läuft in der Transaktion `tx`; Ereignisse landen in `out`. */
+  async apply(tx: StorageProvider, taskId: Id, event: WorkflowEvent, out: EventQueue, reason?: string): Promise<Task> {
+    const task = await this.load(tx, taskId);
+    const target = next(task, event, await this.automation(tx, task), await this.context(tx, task, event));
+    return this.store(tx, task, target, event, out, reason);
+  }
+
+  /** Wie `apply`, aber `undefined` (und keine Änderung), wenn der Übergang verboten ist. */
+  async tryApply(
+    tx: StorageProvider,
+    taskId: Id,
+    event: WorkflowEvent,
+    out: EventQueue,
+    reason?: string,
+  ): Promise<Task | undefined> {
+    const task = await this.load(tx, taskId);
+    const target = tryNext(task, event, await this.automation(tx, task), await this.context(tx, task, event));
+    return target === undefined ? undefined : this.store(tx, task, target, event, out, reason);
+  }
+
+  private async load(tx: StorageProvider, taskId: Id): Promise<Task> {
+    const task = await tx.tasks.get(taskId);
+    if (!task) throw notFound("Aufgabe", taskId);
+    return task;
+  }
+
+  private async automation(tx: StorageProvider, task: Task) {
+    const project = await tx.projects.get(task.projectId);
+    if (!project) throw notFound("Projekt", task.projectId);
+    return project.automation;
+  }
+
+  /** `retry` braucht die Angabe, ob ein freigegebener Plan existiert. */
+  private async context(tx: StorageProvider, task: Task, event: WorkflowEvent): Promise<{ hasApprovedPlan?: boolean }> {
+    if (event !== "retry") return {};
+    const plans = await tx.plans.list({ taskId: task.id });
+    return { hasApprovedPlan: plans.some((p) => p.approval?.decision === "approved") };
+  }
+
+  private async store(
+    tx: StorageProvider,
+    task: Task,
+    status: Task["status"],
+    via: WorkflowEvent,
+    out: EventQueue,
+    reason: string | undefined,
+  ): Promise<Task> {
+    const updated = await tx.tasks.update(task.id, { status, updatedAt: this.now().toISOString() });
+    out.push({ type: "task.status", taskId: task.id, status, via, ...(reason === undefined ? {} : { reason }) });
+    return updated;
+  }
+}

@@ -1,0 +1,174 @@
+import { PluginHost, TypedEventBus, envSecretSource, type DiscoveredPlugin } from "@quine/core";
+import type { Logger, StorageProvider } from "@quine/plugin-sdk";
+import { loadConfig, type Env, type ServerConfig } from "./config.js";
+import { EventHub } from "./hub.js";
+import { consoleLogger } from "./log.js";
+import { PluginAdmin, type PluginEntry } from "./plugin-admin.js";
+import { PluginsConfigStore } from "./plugins-config.js";
+import { Scheduler } from "./scheduler.js";
+import { TaskService } from "./task-service.js";
+import { UnitOfWork } from "./unit.js";
+import { TaskWorkflow } from "./workflow.js";
+import { WorkerService } from "./worker-service.js";
+
+export interface QuineOptions {
+  /** Umgebung, aus der gelesen wird. Standard `process.env`; Tests übergeben ein eigenes Objekt. */
+  env?: Env;
+  /** Überschreibt einzelne Einstellungen (für Tests, z. B. `dbPath: ":memory:"`). */
+  config?: Partial<ServerConfig>;
+  /** Logger des Servers. Standard: Konsole. */
+  logger?: Logger;
+  /** Logger je Plugin. Standard: Konsole mit Plugin-Namen. */
+  pluginLogger?: (pluginName: string) => Logger;
+  now?: () => Date;
+  /** Neue Aufgaben gehen sofort von `new` über `triage` nach `planning` (Standard `true`, Phase 1 hat keinen Triage-Agenten). */
+  autoTriage?: boolean;
+}
+
+/** Alles, was der laufende Server braucht, verdrahtet. */
+export interface Quine {
+  config: ServerConfig;
+  log: Logger;
+  bus: TypedEventBus;
+  hub: EventHub;
+  host: PluginHost;
+  /** Der einzige Schreiber der Datenbank. Nur der Server benutzt ihn. */
+  storage: StorageProvider;
+  plugins: PluginAdmin;
+  uow: UnitOfWork;
+  workflow: TaskWorkflow;
+  scheduler: Scheduler;
+  worker: WorkerService;
+  tasks: TaskService;
+  close(): Promise<void>;
+}
+
+/**
+ * Startet den Kern: Datenordner und `.env`, Plugin-Host, Storage-Plugin
+ * (Datenbank unter `<dataDir>/quine.db`) samt `migrate()`, Event-Bus und Dienste.
+ * Öffnet keinen Port; das macht `main.ts`.
+ */
+export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
+  const { config, env } = loadConfig(options.env ?? process.env, options.config);
+  const log = options.logger ?? consoleLogger("server");
+  const now = options.now ?? (() => new Date());
+  const pluginLogger = options.pluginLogger ?? consoleLogger;
+
+  const hub = new EventHub();
+  const bus = new TypedEventBus({
+    // Abonnentenfehler dürfen nie bis zum Aufrufer durchschlagen (Entscheidung 0001, Punkt 12).
+    onError: (error, event) => {
+      const message = error instanceof Error ? error.message : String(error);
+      log.error("Abonnent des Event-Bus ist fehlgeschlagen", { event: event.type, message });
+      hub.broadcast({ type: "server.error", message, during: event.type });
+    },
+  });
+  bus.onAny((event) => hub.broadcast(event)); // zuerst, damit die UI jedes Ereignis sieht
+
+  const pluginsStore = new PluginsConfigStore(config.pluginsFile);
+  const host = new PluginHost({
+    pluginsDir: config.pluginsDir,
+    secrets: envSecretSource(env),
+    events: bus,
+    logger: pluginLogger,
+  });
+
+  const entries = await loadPlugins(host, pluginsStore, config, log);
+  const storage = host.get(config.storagePlugin)?.instance as StorageProvider | undefined;
+  if (!storage) throw new Error(`Storage-Plugin ${config.storagePlugin} ist nicht geladen`);
+  await storage.migrate();
+  log.info("Datenbank bereit", { storage: storage.id, path: config.dbPath });
+
+  const uow = new UnitOfWork(storage, bus);
+  const workflow = new TaskWorkflow(now);
+  const scheduler = new Scheduler();
+  const worker = new WorkerService({ uow, scheduler, workflow, config, now, log });
+  const tasks = new TaskService({ uow, workflow, worker, now, autoTriage: options.autoTriage ?? true });
+
+  return {
+    config,
+    log,
+    bus,
+    hub,
+    host,
+    storage,
+    plugins: new PluginAdmin(entries, pluginsStore, host),
+    uow,
+    workflow,
+    scheduler,
+    worker,
+    tasks,
+    async close() {
+      const closable = storage as StorageProvider & { close?: () => void };
+      closable.close?.();
+    },
+  };
+}
+
+/** Lädt das Storage-Plugin zuerst (ohne es geht nichts), danach die übrigen; deren Fehler bleiben in der Liste. */
+async function loadPlugins(
+  host: PluginHost,
+  store: PluginsConfigStore,
+  config: ServerConfig,
+  log: Logger,
+): Promise<PluginEntry[]> {
+  const { plugins, failures } = await host.discover();
+  const entries: PluginEntry[] = failures.map((f) => ({
+    dir: f.dir.split(/[\\/]/).pop() ?? f.dir,
+    status: "failed",
+    error: { code: f.error.code, message: f.error.message },
+  }));
+
+  const known = new Set(plugins.map((p) => p.manifest.name));
+  for (const name of Object.keys(store.all())) {
+    if (!known.has(name)) log.warn("plugins.json enthält ein unbekanntes Plugin", { plugin: name });
+  }
+
+  const ordered: DiscoveredPlugin[] = [
+    ...plugins.filter((p) => p.manifest.name === config.storagePlugin),
+    ...plugins.filter((p) => p.manifest.name !== config.storagePlugin),
+  ];
+  for (const plugin of ordered) {
+    const { name, extensionPoint } = plugin.manifest;
+    const dir = plugin.dir.split(/[\\/]/).pop() ?? plugin.dir;
+    const isStorage = name === config.storagePlugin;
+    if (extensionPoint === "storage" && !isStorage) {
+      entries.push({ dir, manifest: plugin.manifest, status: "skipped" });
+      continue;
+    }
+    // Den Pfad der Datenbank bestimmt der Server, nicht plugins.json.
+    const pluginConfig = isStorage ? { ...store.get(name), path: config.dbPath } : (store.get(name) ?? {});
+    try {
+      await host.load(plugin, pluginConfig);
+      entries.push({ dir, manifest: plugin.manifest, status: "loaded" });
+    } catch (error) {
+      if (isStorage) {
+        throw new Error(`Storage-Plugin ${name} konnte nicht geladen werden: ${describeError(error)}`, {
+          cause: error,
+        });
+      }
+      const code = (error as { code?: unknown }).code;
+      entries.push({
+        dir,
+        manifest: plugin.manifest,
+        status: "failed",
+        error: { code: typeof code === "string" ? code : "plugin_load_failed", message: describeError(error) },
+      });
+      log.warn("Plugin konnte nicht geladen werden", { plugin: name });
+    }
+  }
+  if (!host.get(config.storagePlugin)) {
+    throw new Error(`Storage-Plugin ${config.storagePlugin} nicht gefunden in ${config.pluginsDir}`);
+  }
+  return entries;
+}
+
+/** Meldung samt Ursachen („Plugin: Fabrik fehlgeschlagen: Absicht“), damit die UI den eigentlichen Grund sieht. */
+function describeError(error: unknown): string {
+  const parts: string[] = [];
+  for (let e: unknown = error; e !== undefined && parts.length < 5; e = e instanceof Error ? e.cause : undefined) {
+    const message = e instanceof Error ? e.message : String(e);
+    if (!parts.some((p) => p.includes(message))) parts.push(message);
+  }
+  return parts.join(": ");
+}

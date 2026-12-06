@@ -1,0 +1,12 @@
+{
+  "name": "@quine/plugin-needs-secret",
+  "version": "0.2.0",
+  "extensionPoint": "notifier",
+  "displayName": "Braucht ein Secret",
+  "permissions": { "secrets": ["TEST_SECRET"], "network": ["*.example.test"] },
+  "configSchema": {
+    "type": "object",
+    "properties": { "greeting": { "type": "string", "default": "hallo" } },
+    "additionalProperties": false
+  }
+}

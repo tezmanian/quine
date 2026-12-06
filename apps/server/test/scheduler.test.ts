@@ -1,0 +1,411 @@
+import { describe, expect, it } from "vitest";
+import type { Run, Task } from "@quine/plugin-sdk";
+import type { ClaimResult } from "../src/worker-service.js";
+import { ofType, setup, sleep, transitions, type Harness } from "./helpers.js";
+
+const PLAN = { summary: "Plan" };
+
+/** Schließt einen Plan-Job mit einem Plan ab. */
+async function finishPlan(h: Harness, claim: ClaimResult | undefined): Promise<void> {
+  const r = await h.worker(`/jobs/${claim?.job.id}/complete`, { lockToken: claim?.job.lockToken, result: { plan: PLAN } });
+  if (r.status !== 200) throw new Error(`complete: ${r.status} ${JSON.stringify(r.json)}`);
+}
+
+async function fail(h: Harness, claim: ClaimResult | undefined, error = "kaputt") {
+  return h.worker<{ retry: boolean; attempts: number }>(`/jobs/${claim?.job.id}/fail`, { lockToken: claim?.job.lockToken, error });
+}
+
+const titles = (claims: (ClaimResult | undefined)[]): (string | undefined)[] => claims.map((c) => c?.task.title);
+
+describe("Scheduler: maxParallelRuns", () => {
+  it("vergibt je Projekt höchstens maxParallelRuns Läufe; andere Projekte sind unabhängig", async () => {
+    const h = await setup();
+    const a = await h.project({ name: "A", maxParallelRuns: 2 });
+    const b = await h.project({ name: "B", maxParallelRuns: 1 });
+    await h.task(a.id, { title: "a1" });
+    await h.task(a.id, { title: "a2" });
+    await h.task(a.id, { title: "a3" });
+    await h.task(b.id, { title: "b1" });
+    await h.task(b.id, { title: "b2" });
+
+    const first = await h.claim();
+    const second = await h.claim();
+    const third = await h.claim(); // a3 muss warten, b1 ist dran
+    const fourth = await h.claim(); // b2 muss warten
+    const fifth = await h.claim();
+    expect(titles([first, second, third, fourth, fifth])).toEqual(["a1", "a2", "b1", undefined, undefined]);
+  });
+
+  it("ein abgeschlossener Lauf gibt den Platz frei", async () => {
+    const h = await setup();
+    const p = await h.project({ maxParallelRuns: 1 });
+    await h.task(p.id, { title: "eins" });
+    await h.task(p.id, { title: "zwei" });
+    const first = await h.claim();
+    expect(await h.claim()).toBeUndefined();
+    await finishPlan(h, first);
+    expect((await h.claim())?.task.title).toBe("zwei");
+  });
+
+  it("ein endgültig fehlgeschlagener oder abgebrochener Lauf gibt den Platz frei", async () => {
+    const h = await setup({ config: { maxAttempts: 1 } });
+    const p = await h.project({ maxParallelRuns: 1 });
+    const t1 = await h.task(p.id, { title: "eins" });
+    await h.task(p.id, { title: "zwei" });
+    await h.task(p.id, { title: "drei" });
+    const first = await h.claim();
+    expect(await h.claim()).toBeUndefined();
+    await fail(h, first);
+    const second = await h.claim();
+    expect(second?.task.title).toBe("zwei");
+    await h.api("POST", `/api/tasks/${second?.task.id}/cancel`);
+    expect((await h.claim())?.task.title).toBe("drei");
+    expect((await h.getTask(t1.id)).status).toBe("failed");
+  });
+
+  it("ein Lauf, der auf einen neuen Versuch wartet, belegt seinen Platz weiter", async () => {
+    const h = await setup({ config: { retryDelayMs: 60_000 } });
+    const p = await h.project({ maxParallelRuns: 1 });
+    await h.task(p.id, { title: "eins" });
+    await h.task(p.id, { title: "zwei" });
+    const first = await h.claim();
+    const r = await fail(h, first);
+    expect(r.json.retry).toBe(true);
+    expect(await h.claim()).toBeUndefined(); // „zwei“ darf nicht vorbei, „eins“ ist erst später wieder fällig
+  });
+
+  it("gleichzeitige claim-Aufrufe: jede Aufgabe genau einmal, höchstens maxParallelRuns Läufe", async () => {
+    const h = await setup();
+    const p = await h.project({ maxParallelRuns: 3 });
+    for (let i = 1; i <= 5; i++) await h.task(p.id, { title: `t${i}` });
+    const claims = await Promise.all(Array.from({ length: 8 }, () => h.claim()));
+    const got = claims.filter((c): c is ClaimResult => c !== undefined);
+    expect(got).toHaveLength(3);
+    expect(new Set(got.map((c) => c.task.id)).size).toBe(3);
+    expect(new Set(got.map((c) => c.job.id)).size).toBe(3);
+    expect((await h.api<Run[]>("GET", "/api/runs?status=running")).json).toHaveLength(3);
+  });
+
+  it("Build- und Plan-Läufe zählen gemeinsam", async () => {
+    const h = await setup();
+    const p = await h.project({ automation: "autopilot", maxParallelRuns: 2 });
+    const a = await h.task(p.id, { title: "a" });
+    await h.queued(a.id); // a wartet auf den Build
+    await h.task(p.id, { title: "b" });
+    await h.task(p.id, { title: "c" });
+    const build = await h.claim({ kinds: ["build"] });
+    const planB = await h.claim({ kinds: ["plan"] });
+    expect([build?.run.phase, planB?.task.title]).toEqual(["build", "b"]);
+    expect(await h.claim({ kinds: ["plan"] })).toBeUndefined(); // c wartet: zwei Läufe laufen
+  });
+});
+
+describe("Scheduler: Priorität", () => {
+  it("niedrigere Zahl zuerst, bei Gleichstand die ältere Aufgabe", async () => {
+    const h = await setup();
+    const p = await h.project({ maxParallelRuns: 10 });
+    await h.task(p.id, { title: "p2", priority: 2 });
+    await h.task(p.id, { title: "p0-alt", priority: 0 });
+    await h.task(p.id, { title: "p1", priority: 1 });
+    await h.task(p.id, { title: "p0-neu", priority: 0 });
+    const claims = [await h.claim(), await h.claim(), await h.claim(), await h.claim(), await h.claim()];
+    expect(titles(claims)).toEqual(["p0-alt", "p0-neu", "p1", "p2", undefined]);
+  });
+
+  it("gilt über Projekte hinweg", async () => {
+    const h = await setup();
+    const a = await h.project({ name: "A" });
+    const b = await h.project({ name: "B" });
+    await h.task(a.id, { title: "a-niedrig", priority: 5 });
+    await h.task(b.id, { title: "b-dringend", priority: 0 });
+    expect(titles([await h.claim(), await h.claim()])).toEqual(["b-dringend", "a-niedrig"]);
+  });
+
+  it("wird freier Platz frei, bekommt die wichtigste wartende Aufgabe ihn", async () => {
+    const h = await setup();
+    const p = await h.project({ maxParallelRuns: 1 });
+    await h.task(p.id, { title: "läuft" });
+    const running = await h.claim();
+    await h.task(p.id, { title: "später", priority: 5 });
+    await h.task(p.id, { title: "dringend", priority: 0 });
+    expect(await h.claim()).toBeUndefined();
+    await finishPlan(h, running);
+    expect((await h.claim())?.task.title).toBe("dringend");
+  });
+});
+
+describe("Scheduler: dependsOn", () => {
+  /** Bringt eine Aufgabe (Autopilot-Projekt) bis `in-review` und setzt sie auf `done`. */
+  async function finish(h: Harness, task: Task): Promise<void> {
+    await h.queued(task.id);
+    const build = await h.claim({ kinds: ["build"] });
+    expect(build?.task.id).toBe(task.id);
+    await h.worker(`/jobs/${build?.job.id}/complete`, { lockToken: build?.job.lockToken });
+    expect((await h.getTask(task.id)).status).toBe("in-review");
+    // `merged` kommt in einer späteren Runde vom SCM; hier direkt über den Workflow.
+    await h.quine.uow.run((tx, out) => h.quine.workflow.apply(tx, task.id, "merged", out));
+  }
+
+  it("eine Aufgabe startet erst, wenn alle Abhängigkeiten done sind", async () => {
+    const h = await setup();
+    const p = await h.project({ automation: "autopilot", maxParallelRuns: 10 });
+    const a = await h.task(p.id, { title: "A" });
+    const b = await h.task(p.id, { title: "B", dependsOn: [a.id], priority: 0 }); // wichtiger als A, muss trotzdem warten
+    const c = await h.task(p.id, { title: "C", dependsOn: [a.id, b.id] });
+
+    const first = await h.claim();
+    expect(first?.task.title).toBe("A");
+    expect(await h.claim()).toBeUndefined(); // B und C warten
+
+    await finishPlan(h, first);
+    expect((await h.getTask(a.id)).status).toBe("queued");
+    expect(await h.claim({ kinds: ["plan"] })).toBeUndefined(); // A ist queued, nicht done: B und C warten weiter
+
+    const build = await h.claim({ kinds: ["build"] });
+    await h.worker(`/jobs/${build?.job.id}/complete`, { lockToken: build?.job.lockToken });
+    expect(await h.claim({ kinds: ["plan"] })).toBeUndefined(); // A ist in-review, nicht done
+
+    await h.quine.uow.run((tx, out) => h.quine.workflow.apply(tx, a.id, "merged", out));
+    const next = await h.claim();
+    expect(next?.task.id).toBe(b.id); // C wartet weiter auf B
+    expect(await h.claim()).toBeUndefined();
+
+    await finishPlan(h, next);
+    const buildB = await h.claim({ kinds: ["build"] });
+    await h.worker(`/jobs/${buildB?.job.id}/complete`, { lockToken: buildB?.job.lockToken });
+    await h.quine.uow.run((tx, out) => h.quine.workflow.apply(tx, b.id, "merged", out));
+    expect((await h.claim())?.task.id).toBe(c.id);
+  });
+
+  it("eine abgebrochene oder fehlgeschlagene Abhängigkeit blockiert, bis sie done ist", async () => {
+    const h = await setup();
+    const p = await h.project({ automation: "autopilot" });
+    const a = await h.task(p.id, { title: "A" });
+    await h.task(p.id, { title: "B", dependsOn: [a.id] });
+    await h.api("POST", `/api/tasks/${a.id}/cancel`);
+    expect(await h.claim()).toBeUndefined();
+  });
+
+  it("mit erfüllter Abhängigkeit geht es sofort los", async () => {
+    const h = await setup();
+    const p = await h.project({ automation: "autopilot", maxParallelRuns: 10 });
+    const a = await h.task(p.id, { title: "A" });
+    await finish(h, a);
+    await h.task(p.id, { title: "B", dependsOn: [a.id] });
+    expect((await h.claim())?.task.title).toBe("B");
+  });
+});
+
+describe("Scheduler: Versuche je Job", () => {
+  it("drei Versuche, danach endgültig failed und step-failed an der Aufgabe", async () => {
+    const h = await setup(); // maxAttempts 3, retryDelayMs 0
+    const p = await h.project();
+    const t = await h.task(p.id);
+
+    const outcomes: [number, boolean][] = [];
+    let lastRun = "";
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      const claim = await h.claim();
+      expect(claim?.job.attempts).toBe(attempt);
+      lastRun = claim?.run.id ?? "";
+      const r = await fail(h, claim, `Fehler ${attempt}`);
+      expect(r.status).toBe(200);
+      outcomes.push([r.json.attempts, r.json.retry]);
+    }
+    expect(outcomes).toEqual([
+      [1, true],
+      [2, true],
+      [3, false],
+    ]);
+    expect(await h.claim()).toBeUndefined(); // Job ist endgültig failed
+    expect((await h.getTask(t.id)).status).toBe("failed");
+    expect(transitions(h.events, t.id).at(-1)).toBe("step-failed→failed");
+    expect(ofType(h.events, "task.status").at(-1)?.reason).toBe("Fehler 3");
+    expect(await h.getRun(lastRun)).toMatchObject({ status: "failed", summary: "Fehler 3", finishedAt: expect.any(String) });
+    expect((await h.api<Run[]>("GET", `/api/tasks/${t.id}/runs`)).json).toHaveLength(1); // alle Versuche liefen im selben Lauf
+  });
+
+  it("Build-Job: nach den Versuchen run-failed; retry startet einen neuen Lauf", async () => {
+    const h = await setup({ config: { maxAttempts: 2 } });
+    const p = await h.project({ automation: "autopilot" });
+    const t = await h.task(p.id);
+    await h.queued(t.id);
+
+    const first = await h.claim({ kinds: ["build"] });
+    expect((await fail(h, first, "e1")).json.retry).toBe(true);
+    const second = await h.claim({ kinds: ["build"] });
+    expect(second?.job.attempts).toBe(2);
+    expect((await fail(h, second, "e2")).json.retry).toBe(false);
+    expect(transitions(h.events, t.id).slice(-2)).toEqual(["run-started→running", "run-failed→failed"]);
+    expect(transitions(h.events, t.id).at(-1)).toBe("run-failed→failed");
+    expect((await h.getTask(t.id)).status).toBe("failed");
+
+    expect((await h.api<Task>("POST", `/api/tasks/${t.id}/retry`)).json.status).toBe("queued"); // freigegebener Plan existiert
+    const again = await h.claim({ kinds: ["build"] });
+    expect(again?.job.attempts).toBe(1); // neuer Job, neuer Lauf
+    expect(again?.run.id).not.toBe(first?.run.id);
+    expect(again?.plans[0]?.approval?.decision).toBe("approved");
+  });
+
+  it("maxAttempts ist einstellbar (auch über QUINE_MAX_ATTEMPTS)", async () => {
+    const h = await setup({ env: { QUINE_MAX_ATTEMPTS: "1" } });
+    expect(h.quine.config.maxAttempts).toBe(1);
+    const p = await h.project();
+    const t = await h.task(p.id);
+    const claim = await h.claim();
+    expect((await fail(h, claim)).json.retry).toBe(false);
+    expect((await h.getTask(t.id)).status).toBe("failed");
+  });
+
+  it("abgelaufene Sperren zählen als Versuch: nach der letzten wird der Job endgültig fehlgeschlagen", async () => {
+    const h = await setup({ config: { lockMs: 30, maxAttempts: 1 } });
+    const p = await h.project();
+    const t = await h.task(p.id);
+    const crashed = await h.claim(); // Worker stürzt ab und meldet sich nie wieder
+    await sleep(60);
+    expect(await h.claim()).toBeUndefined(); // zweite Vergabe wäre Versuch 2 > 1: verworfen
+    expect((await h.getTask(t.id)).status).toBe("failed");
+    expect(await h.getRun(crashed?.run.id ?? "")).toMatchObject({ status: "failed", summary: "Versuche aufgebraucht" });
+    expect(transitions(h.events, t.id).at(-1)).toBe("step-failed→failed");
+    // Der abgestürzte Worker meldet sich doch noch: kein Job mehr zu retten.
+    expect((await fail(h, crashed)).status).toBe(409);
+  });
+
+  it("Jobs abgebrochener Aufgaben werden verworfen, nicht vergeben", async () => {
+    const h = await setup({ config: { retryDelayMs: 0 } });
+    const p = await h.project();
+    const t = await h.task(p.id);
+    const claim = await h.claim();
+    await fail(h, claim); // Job wartet auf den nächsten Versuch
+    await h.api("POST", `/api/tasks/${t.id}/cancel`);
+    expect(await h.claim()).toBeUndefined();
+    expect((await h.getRun(claim?.run.id ?? "")).status).toBe("cancelled");
+  });
+});
+
+describe("Scheduler: Limit-Pause (usage.limitHit)", () => {
+  const limit = (resetsAt?: string) => ({ type: "usage", tokens: 10, limitHit: true, ...(resetsAt ? { resetsAt } : {}) });
+
+  it("Build: Lauf limit-paused, Aufgabe zurück nach queued, neuer Job mit runAfter = resetsAt; danach geht es im selben Lauf weiter", async () => {
+    const h = await setup();
+    const p = await h.project({ automation: "autopilot" });
+    const t = await h.task(p.id);
+    await h.queued(t.id);
+    const claim = await h.claim({ kinds: ["build"] });
+    expect((await h.getTask(t.id)).status).toBe("running");
+
+    const resetsAt = new Date(Date.now() + 250).toISOString();
+    const r = await h.worker<{ accepted: number; cancel: boolean }>(`/runs/${claim?.run.id}/events`, [{ type: "message", text: "arbeite" }, limit(resetsAt)]);
+    expect(r.json).toEqual({ accepted: 2, cancel: false });
+
+    expect(await h.getRun(claim?.run.id ?? "")).toMatchObject({ status: "limit-paused" });
+    expect((await h.getTask(t.id)).status).toBe("queued");
+    expect(transitions(h.events, t.id).slice(-2)).toEqual(["run-started→running", "run-paused→queued"]);
+    expect(ofType(h.events, "run.event").map((e) => e.event.type)).toEqual(["message", "usage"]);
+
+    // Noch nicht fällig; der alte Job ist geschlossen.
+    expect(await h.claim()).toBeUndefined();
+    expect((await fail(h, claim)).status).toBe(409);
+
+    await sleep(300);
+    const resumed = await h.claim({ kinds: ["build"] });
+    expect(resumed?.run.id).toBe(claim?.run.id);
+    expect(resumed?.run.status).toBe("running");
+    expect(resumed?.job.id).not.toBe(claim?.job.id);
+    expect(resumed?.job.attempts).toBe(1); // Pausen verbrauchen keine Versuche
+    expect(resumed?.job.runAfter).toBe(resetsAt);
+    expect(resumed?.task.status).toBe("running");
+    expect(transitions(h.events, t.id).slice(-1)).toEqual(["run-started→running"]);
+    expect(await h.claim()).toBeUndefined();
+
+    // Und fertig.
+    const done = await h.worker(`/jobs/${resumed?.job.id}/complete`, { lockToken: resumed?.job.lockToken });
+    expect(done.status).toBe(200);
+    expect((await h.getTask(t.id)).status).toBe("in-review");
+  });
+
+  it("Plan: Lauf pausiert, die Aufgabe bleibt in planning", async () => {
+    const h = await setup();
+    const p = await h.project();
+    const t = await h.task(p.id);
+    const claim = await h.claim();
+    await h.worker(`/runs/${claim?.run.id}/events`, limit(new Date(Date.now() + 150).toISOString()));
+    expect(await h.getRun(claim?.run.id ?? "")).toMatchObject({ status: "limit-paused" });
+    expect((await h.getTask(t.id)).status).toBe("planning");
+    expect(transitions(h.events, t.id)).toEqual(["triage→triage", "triaged→planning"]);
+    expect(await h.claim()).toBeUndefined(); // auch kein zweiter Lauf für dieselbe Aufgabe
+    await sleep(200);
+    const resumed = await h.claim();
+    expect(resumed?.run.id).toBe(claim?.run.id);
+    expect(resumed?.job.attempts).toBe(1);
+  });
+
+  it("ohne resetsAt oder mit ungültigem gilt limitFallbackMs; ein resetsAt in der Vergangenheit heißt sofort", async () => {
+    const h = await setup({ config: { limitFallbackMs: 200 } });
+    const p = await h.project({ maxParallelRuns: 10 });
+    await h.task(p.id, { title: "ohne" });
+    await h.task(p.id, { title: "ungültig" });
+    await h.task(p.id, { title: "vorbei" });
+    const [a, b, c] = [await h.claim(), await h.claim(), await h.claim()];
+    await h.worker(`/runs/${a?.run.id}/events`, limit());
+    await h.worker(`/runs/${b?.run.id}/events`, limit("morgen irgendwann"));
+    await h.worker(`/runs/${c?.run.id}/events`, limit("2000-01-01T00:00:00.000Z"));
+    expect((await h.claim())?.task.title).toBe("vorbei");
+    expect(await h.claim()).toBeUndefined();
+    await sleep(250);
+    expect(titles([await h.claim(), await h.claim()]).sort()).toEqual(["ohne", "ungültig"]);
+  });
+
+  it("pausierte Läufe belegen keinen Platz: andere Aufgaben kommen dran; die Fortsetzung wartet, bis wieder Platz ist", async () => {
+    const h = await setup({ config: { resumeDelayMs: 100 } });
+    const p = await h.project({ automation: "autopilot", maxParallelRuns: 1 });
+    const a = await h.task(p.id, { title: "A" });
+    const b = await h.task(p.id, { title: "B" });
+    await h.queued(a.id);
+    await h.queued(b.id);
+
+    const runA = await h.claim({ kinds: ["build"] });
+    expect(runA?.task.id).toBe(a.id);
+    expect(await h.claim({ kinds: ["build"] })).toBeUndefined(); // Platz belegt
+    await h.worker(`/runs/${runA?.run.id}/events`, limit(new Date(Date.now() + 100).toISOString()));
+
+    const runB = await h.claim({ kinds: ["build"] });
+    expect(runB?.task.id).toBe(b.id); // A pausiert und belegt nichts
+
+    await sleep(150); // A ist fällig, aber B läuft
+    expect(await h.claim({ kinds: ["build"] })).toBeUndefined();
+    expect((await h.getRun(runA?.run.id ?? "")).status).toBe("limit-paused");
+    expect((await h.getTask(a.id)).status).toBe("queued");
+
+    await h.worker(`/jobs/${runB?.job.id}/complete`, { lockToken: runB?.job.lockToken });
+    await sleep(150);
+    const resumed = await h.claim({ kinds: ["build"] });
+    expect(resumed?.run.id).toBe(runA?.run.id);
+    expect(resumed?.job.attempts).toBe(1);
+  });
+
+  it("mehrfache limitHit-Ereignisse erzeugen nur einen neuen Job", async () => {
+    const h = await setup();
+    const p = await h.project();
+    await h.task(p.id);
+    const claim = await h.claim();
+    const resetsAt = new Date(Date.now() + 100).toISOString();
+    await h.worker(`/runs/${claim?.run.id}/events`, [limit(resetsAt), limit(resetsAt)]);
+    await h.worker(`/runs/${claim?.run.id}/events`, limit(resetsAt));
+    await sleep(150);
+    expect((await h.claim())?.run.id).toBe(claim?.run.id);
+    expect(await h.claim()).toBeUndefined();
+  });
+
+  it("Abbruch einer pausierten Aufgabe verwirft den wartenden Job", async () => {
+    const h = await setup();
+    const p = await h.project();
+    const t = await h.task(p.id);
+    const claim = await h.claim();
+    await h.worker(`/runs/${claim?.run.id}/events`, limit(new Date(Date.now() + 100).toISOString()));
+    await h.api("POST", `/api/tasks/${t.id}/cancel`);
+    await sleep(150);
+    expect(await h.claim()).toBeUndefined();
+    expect((await h.getRun(claim?.run.id ?? "")).status).toBe("cancelled");
+  });
+});

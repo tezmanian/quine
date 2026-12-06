@@ -1,0 +1,12 @@
+{
+  "name": "@quine/plugin-storage-sqlite",
+  "version": "0.0.1",
+  "extensionPoint": "storage",
+  "displayName": "Fake-Speicher (nur für Tests)",
+  "permissions": { "filesystem": "data-dir" },
+  "configSchema": {
+    "type": "object",
+    "properties": { "path": { "type": "string", "default": "data/quine.db" } },
+    "additionalProperties": false
+  }
+}

@@ -1,0 +1,1 @@
+{ "name": "fixture-needs-secret", "private": true, "type": "module", "main": "index.js" }
