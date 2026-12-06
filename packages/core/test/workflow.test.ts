@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { AutomationLevel, TaskStatus, WorkflowEvent } from "@factory/plugin-sdk";
+import type { AutomationLevel, TaskStatus, WorkflowEvent } from "@quine/plugin-sdk";
 import {
   AUTOMATION_LEVELS,
   InvalidTransitionError,

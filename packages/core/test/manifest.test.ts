@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { ManifestError, parseManifest } from "../src/index.js";
 
 const valid = {
-  name: "@factory/plugin-scm-github",
+  name: "@quine/plugin-scm-github",
   version: "0.1.0",
   extensionPoint: "scm",
   displayName: "GitHub",

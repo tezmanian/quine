@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { FactoryEvent } from "@factory/plugin-sdk";
+import type { FactoryEvent } from "@quine/plugin-sdk";
 import { TypedEventBus } from "../src/index.js";
 
 const statusEvent: FactoryEvent = { type: "task.status", taskId: "t1", status: "planning", via: "triaged" };

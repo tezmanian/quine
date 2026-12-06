@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { PluginManifest } from "@factory/plugin-sdk";
+import type { PluginManifest } from "@quine/plugin-sdk";
 import {
   PermissionDeniedError,
   envSecretSource,

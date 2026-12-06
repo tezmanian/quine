@@ -1,5 +1,5 @@
 {
-  "name": "@factory/plugin-bad",
+  "name": "@quine/plugin-bad",
   "version": "eins",
   "extensionPoint": "teleporter",
   "permissions": { "secrets": ["A"], "root": true }

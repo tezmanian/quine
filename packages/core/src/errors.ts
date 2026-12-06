@@ -9,7 +9,7 @@ export class FactoryError extends Error {
   }
 }
 
-/** factory-plugin.json fehlt, ist kein JSON oder passt nicht zu `PluginManifest`. */
+/** quine-plugin.json fehlt, ist kein JSON oder passt nicht zu `PluginManifest`. */
 export class ManifestError extends FactoryError {
   readonly issues: string[];
   constructor(message: string, issues: string[] = [], options?: { cause?: unknown }) {

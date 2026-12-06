@@ -1,5 +1,5 @@
 import { Ajv, type ErrorObject, type ValidateFunction } from "ajv";
-import type { PluginManifest } from "@factory/plugin-sdk";
+import type { PluginManifest } from "@quine/plugin-sdk";
 import { ConfigError, ManifestError } from "./errors.js";
 
 /**

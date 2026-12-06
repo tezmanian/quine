@@ -3,7 +3,7 @@ Lies AGENTS.md, SPEC.md und ARCHITECTURE.md. Ändere packages/plugin-sdk nicht. 
 Aufgabe: Lege `packages/core` an (TypeScript strict, vitest).
 
 1. Plugin-Host
-   - Findet Plugins in `plugins/*` über `factory-plugin.json`.
+   - Findet Plugins in `plugins/*` über `quine-plugin.json`.
    - Validiert Manifeste gegen den Typ `PluginManifest` (zod) und die Konfiguration gegen `configSchema` (ajv).
    - Lädt den Default-Export (`PluginFactory`) und registriert ihn je `extensionPoint`.
    - Prüft Rechte: Ein Plugin bekommt im `PluginContext` nur die Secrets aus `permissions.secrets`. Netzwerk- und Spawn-Rechte werden als Liste bereitgestellt, damit Sandbox und Worker sie durchsetzen.

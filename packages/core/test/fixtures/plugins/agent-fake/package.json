@@ -1,5 +1,5 @@
 {
-  "name": "@factory/plugin-agent-fake",
+  "name": "@quine/plugin-agent-fake",
   "private": true,
   "type": "module",
   "main": "lib/entry.js"

@@ -17,7 +17,7 @@ import type {
   TrackerProvider,
   TriggerSource,
   WorkflowStep,
-} from "@factory/plugin-sdk";
+} from "@quine/plugin-sdk";
 import { ConfigValidator } from "./config.js";
 import { FactoryError, ManifestError, PluginLoadError } from "./errors.js";
 import { MANIFEST_FILE, isWildcardHost, readManifest } from "./manifest.js";
@@ -129,7 +129,7 @@ export async function resolvePluginEntry(dir: string): Promise<string | undefine
 }
 
 /**
- * Plugin-Host: findet Plugins über `factory-plugin.json`, prüft Manifest und
+ * Plugin-Host: findet Plugins über `quine-plugin.json`, prüft Manifest und
  * Konfiguration, setzt Secret-Rechte durch und registriert die Instanzen je
  * Erweiterungspunkt.
  */
@@ -151,7 +151,7 @@ export class PluginHost {
   }
 
   /**
-   * Findet alle Unterordner von `pluginsDir` mit `factory-plugin.json`.
+   * Findet alle Unterordner von `pluginsDir` mit `quine-plugin.json`.
    * Ungültige Manifeste und doppelte Namen landen in `failures`, der Rest wird trotzdem gefunden.
    */
   async discover(): Promise<{ plugins: DiscoveredPlugin[]; failures: DiscoveryFailure[] }> {

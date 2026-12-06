@@ -1,9 +1,9 @@
 import { readFile } from "node:fs/promises";
 import { z } from "zod";
-import type { ExtensionPoint, PluginManifest } from "@factory/plugin-sdk";
+import type { ExtensionPoint, PluginManifest } from "@quine/plugin-sdk";
 import { ManifestError } from "./errors.js";
 
-export const MANIFEST_FILE = "factory-plugin.json";
+export const MANIFEST_FILE = "quine-plugin.json";
 
 export const EXTENSION_POINTS = [
   "agent",
@@ -96,7 +96,7 @@ export function parseManifest(value: unknown, source = MANIFEST_FILE): PluginMan
   return result.data;
 }
 
-/** Liest und prüft eine factory-plugin.json. */
+/** Liest und prüft eine quine-plugin.json. */
 export async function readManifest(path: string): Promise<PluginManifest> {
   let text: string;
   try {
