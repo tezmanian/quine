@@ -14,7 +14,7 @@ describe("Worker-API: Schutz", () => {
     ["Token mit Anhang", `${TOKEN}x`],
   ])("401: %s", async (_label, token) => {
     const h = await setup();
-    for (const path of ["/claim", "/runs/x/events", "/jobs/x/complete", "/jobs/x/fail"]) {
+    for (const path of ["/claim", "/runs/x/events", "/jobs/x/complete", "/jobs/x/fail", "/jobs/x/heartbeat"]) {
       const r = await h.worker<ErrorReply>(path, {}, token);
       expect([path, r.status]).toEqual([path, 401]);
       expect(r.json.error.code).toBe("unauthorized");

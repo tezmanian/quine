@@ -14,6 +14,10 @@ export class ApiError extends Error {
   }
 }
 
+/** Die Sperre auf den Job gehört dem Aufrufer nicht (mehr); gleiche Antwort wie bei `LockLostError` des Speichers. */
+export const lockLost = (jobId: string): ApiError =>
+  new ApiError(409, "lock_lost", `Sperre für Job ${jobId} verloren: Token passt nicht zur aktuellen Vergabe`, { jobId });
+
 export const notFound = (what: string, id: string): ApiError => new ApiError(404, "not_found", `${what} ${id} nicht gefunden`);
 
 /**

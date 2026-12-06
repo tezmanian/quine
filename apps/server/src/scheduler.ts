@@ -26,7 +26,8 @@ export interface Candidate {
  *
  * - `maxParallelRuns` je Projekt (Läufe `queued`/`running` zählen),
  * - Priorität (0 = höchste), bei Gleichstand die ältere Aufgabe,
- * - `dependsOn`: Eine Aufgabe startet erst, wenn alle Abhängigkeiten `done` sind.
+ * - `dependsOn`: Nur `build` wartet, bis alle Abhängigkeiten `done` sind; geplant werden darf vorher
+ *   (Entscheidung 0005, Punkt 7). Ist eine Abhängigkeit `cancelled` oder `failed`, bleibt der Build stehen.
  */
 export class Scheduler {
   /** Wählt die nächste Aufgabe für eine der Phasen `kinds`, oder `undefined`. Schreibt nichts. */
@@ -51,7 +52,7 @@ export class Scheduler {
       if ((load.get(project.id) ?? 0) >= project.maxParallelRuns) continue;
       const runs = await tx.runs.list({ taskId: task.id });
       if (runs.some((r) => IN_PROGRESS.has(r.status))) continue;
-      if (!(await this.dependenciesDone(tx, task))) continue;
+      if (kind === "build" && !(await this.dependenciesDone(tx, task))) continue;
       return { task, project, kind };
     }
     return undefined;

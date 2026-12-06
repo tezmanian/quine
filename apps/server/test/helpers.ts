@@ -2,11 +2,12 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach } from "vitest";
-import type { FactoryEvent, Job, Plan, Project, Run, Task } from "@quine/plugin-sdk";
+import type { FactoryEvent, Job, Plan, Project, Run } from "@quine/plugin-sdk";
 import { createApp } from "../src/app.js";
 import type { ServerConfig } from "../src/config.js";
 import { silentLogger } from "../src/log.js";
 import { startQuine, type Quine } from "../src/quine.js";
+import type { TaskView } from "../src/views.js";
 import type { ClaimResult } from "../src/worker-service.js";
 
 export const TOKEN = "test-worker-token";
@@ -46,13 +47,13 @@ export interface Harness {
   worker<T = unknown>(path: string, body?: unknown, token?: string | null): Promise<Reply<T>>;
   // ---- Abkürzungen
   project(over?: Record<string, unknown>): Promise<Project>;
-  task(projectId: string, over?: Record<string, unknown>): Promise<Task>;
+  task(projectId: string, over?: Record<string, unknown>): Promise<TaskView>;
   claim(body?: Record<string, unknown>): Promise<ClaimResult | undefined>;
   /** Plan-Job abholen und mit einem Plan abschließen: Aufgabe steht danach in `awaiting-approval` (bzw. `queued` im Autopilot). */
   planned(taskId: string): Promise<{ plan?: Plan; claim: ClaimResult }>;
   /** Wie `planned`, dazu Freigabe (und Start in `suggest`): Aufgabe steht in `queued`. */
   queued(taskId: string): Promise<void>;
-  getTask(id: string): Promise<Task>;
+  getTask(id: string): Promise<TaskView>;
   getRun(id: string): Promise<Run>;
 }
 
@@ -93,7 +94,9 @@ export async function setup(options: SetupOptions = {}): Promise<Harness> {
     quine,
     dataDir,
     events,
-    api: (method, path, body) => request(method, path, body, {}),
+    // Ist ein UI-Token gesetzt, hängt `api` es an; `request` und `worker` schicken genau das, was man ihnen gibt.
+    api: (method, path, body) =>
+      request(method, path, body, quine.config.uiToken === undefined ? {} : { authorization: `Bearer ${quine.config.uiToken}` }),
     worker: (path, body, token = TOKEN) =>
       request("POST", `/worker${path}`, body, token === null ? {} : { authorization: `Bearer ${token}` }),
     async project(over = {}) {
@@ -107,7 +110,7 @@ export async function setup(options: SetupOptions = {}): Promise<Harness> {
       return r.json;
     },
     async task(projectId, over = {}) {
-      const r = await h.api<Task>("POST", "/api/tasks", { projectId, title: "Etwas bauen", body: "Details", ...over });
+      const r = await h.api<TaskView>("POST", "/api/tasks", { projectId, title: "Etwas bauen", body: "Details", ...over });
       if (r.status !== 201) throw new Error(`Aufgabe anlegen: ${r.status} ${JSON.stringify(r.json)}`);
       return r.json;
     },
@@ -140,7 +143,7 @@ export async function setup(options: SetupOptions = {}): Promise<Harness> {
       }
     },
     async getTask(id) {
-      return (await h.api<Task>("GET", `/api/tasks/${id}`)).json;
+      return (await h.api<TaskView>("GET", `/api/tasks/${id}`)).json;
     },
     async getRun(id) {
       return (await h.api<Run>("GET", `/api/runs/${id}`)).json;

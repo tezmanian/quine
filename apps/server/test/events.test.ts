@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { FactoryEvent } from "@quine/plugin-sdk";
+import { sanitizeMessage } from "../src/quine.js";
 import { listen, type RunningServer } from "../src/server.js";
-import type { ServerErrorMessage } from "../src/hub.js";
-import { TOKEN, setup, sleep, type Harness } from "./helpers.js";
+import { TOKEN, ofType, setup, sleep, type Harness } from "./helpers.js";
 
-type Message = FactoryEvent | ServerErrorMessage;
+type Message = FactoryEvent;
 
 const servers: RunningServer[] = [];
 const sockets: WebSocket[] = [];
@@ -119,7 +119,7 @@ describe("WebSocket /events", () => {
     expect(((await res.json()) as { status: string }).status).toBe("planning");
 
     await ui.until((m) => m.some((x) => x.type === "server.error"));
-    expect(ui.messages.find((m) => m.type === "server.error")).toEqual({ type: "server.error", message: "Abonnent kaputt", during: "task.created" });
+    expect(ui.messages.find((m) => m.type === "server.error")).toEqual({ type: "server.error", message: "Abonnent kaputt", source: "event-bus:task.created", at: expect.any(String) });
     // Die UI hat das Ereignis selbst trotzdem bekommen, und die Statusänderungen folgen.
     expect(ui.messages.filter((m) => m.type === "task.created")).toHaveLength(1);
     expect(ui.messages.filter((m) => m.type === "task.status")).toHaveLength(2);
@@ -133,3 +133,110 @@ async function until(pred: () => boolean): Promise<void> {
   }
   throw new Error("Bedingung wurde nicht erfüllt");
 }
+
+describe("server.error als FactoryEvent", () => {
+  const errors = (h: Harness) => ofType(h.events, "server.error");
+
+  it("ein werfender Abonnent erzeugt ein server.error auf dem Event-Bus (mit source und at), der Aufrufer merkt nichts", async () => {
+    const h = await setup();
+    h.quine.bus.on("task.created", () => {
+      throw new Error("Abonnent kaputt");
+    });
+    const p = await h.project();
+    const t = await h.api<{ status: string }>("POST", "/api/tasks", { projectId: p.id, title: "x" });
+    expect(t.status).toBe(201);
+    expect(errors(h)).toEqual([{ type: "server.error", message: "Abonnent kaputt", source: "event-bus:task.created", at: expect.stringMatching(/^\d{4}-\d\d-\d\dT.*Z$/) }]);
+  });
+
+  it("ohne Stacktrace, nur die erste Zeile, gekürzt", async () => {
+    const h = await setup();
+    h.quine.bus.on("task.created", () => {
+      const e = new Error(`Zeile eins\nZeile zwei\n    at irgendwo (datei.js:1:1)`);
+      e.stack = `Error: Zeile eins\n    at irgendwo (datei.js:1:1)`;
+      throw e;
+    });
+    h.quine.bus.on("task.status", () => {
+      throw new Error("x".repeat(1000));
+    });
+    const p = await h.project();
+    await h.task(p.id);
+    const messages = errors(h).map((e) => e.message);
+    expect(messages[0]).toBe("Zeile eins");
+    expect(messages[1]).toHaveLength(300);
+    expect(messages[1]?.endsWith("...")).toBe(true);
+    expect(JSON.stringify(errors(h))).not.toMatch(/datei\.js|\bat \w/);
+  });
+
+  it("Secrets (Worker-Token, UI-Token) werden geschwärzt", async () => {
+    const h = await setup({ config: { uiToken: "ui-geheim-999" } });
+    h.quine.bus.on("task.created", () => {
+      throw new Error(`Aufruf mit ${TOKEN} und Bearer ui-geheim-999 abgelehnt`);
+    });
+    const p = await h.project();
+    await h.task(p.id);
+    expect(errors(h)[0]?.message).toBe("Aufruf mit *** und Bearer *** abgelehnt");
+    expect(JSON.stringify(errors(h))).not.toContain(TOKEN);
+    expect(JSON.stringify(errors(h))).not.toContain("ui-geheim-999");
+  });
+
+  it("ein Abonnent von server.error, der selbst wirft, löst keine Endlosschleife aus", async () => {
+    const h = await setup();
+    let calls = 0;
+    h.quine.bus.on("server.error", () => {
+      calls += 1;
+      throw new Error("auch kaputt");
+    });
+    h.quine.bus.on("task.created", () => {
+      throw new Error("erster Fehler");
+    });
+    const p = await h.project();
+    expect((await h.api("POST", "/api/tasks", { projectId: p.id, title: "x" })).status).toBe(201);
+    expect(calls).toBe(1);
+    expect(errors(h).map((e) => e.message)).toEqual(["erster Fehler"]);
+  });
+
+  it("unerwarteter Fehler in der API: 500 ohne Details für den Client, server.error mit source api", async () => {
+    const h = await setup();
+    h.quine.storage.projects.list = async () => {
+      throw new Error("Datenbank kaputt\n    at hinten");
+    };
+    const r = await h.api<{ error: { code: string; message: string } }>("GET", "/api/projects");
+    expect(r.status).toBe(500);
+    expect(r.json).toEqual({ error: { code: "internal", message: "Interner Fehler" } });
+    expect(errors(h)).toEqual([{ type: "server.error", message: "Datenbank kaputt", source: "api", at: expect.any(String) }]);
+  });
+
+  it("erwartete Fehler (400, 404, 409) sind kein server.error", async () => {
+    const h = await setup();
+    await h.api("GET", "/api/projects/gibt-es-nicht");
+    await h.api("POST", "/api/projects", {});
+    await h.api("POST", "/api/tasks/x/cancel");
+    await h.worker("/claim", {}, "falsch");
+    expect(errors(h)).toEqual([]);
+  });
+
+  it("die UI bekommt server.error über /events wie jedes andere Ereignis", async () => {
+    const h = await setup();
+    const { http, port } = await serve(h);
+    const ui = await connect(port);
+    h.quine.bus.on("task.created", () => {
+      throw new Error("Abonnent kaputt");
+    });
+    const p = (await (await http("/api/projects", post({ name: "P", repoUrl: "r", scmPlugin: "s" }))).json()) as { id: string };
+    await http("/api/tasks", post({ projectId: p.id, title: "t" }));
+    await ui.until((m) => m.some((x) => x.type === "server.error"));
+    expect(ui.messages.find((m) => m.type === "server.error")).toMatchObject({ source: "event-bus:task.created", message: "Abonnent kaputt" });
+  });
+});
+
+describe("sanitizeMessage", () => {
+  it("erste Zeile, Secrets geschwärzt (nur ab 4 Zeichen), gekürzt; Nicht-Fehler werden zu Text", () => {
+    expect(sanitizeMessage(new Error("a\nb"), [])).toBe("a");
+    expect(sanitizeMessage(new Error("Token abc123 und abc123"), ["abc123"])).toBe("Token *** und ***");
+    expect(sanitizeMessage(new Error("ab"), ["ab"])).toBe("ab"); // zu kurz, würde Text zerstören
+    expect(sanitizeMessage("einfach Text", [])).toBe("einfach Text");
+    expect(sanitizeMessage(42, [])).toBe("42");
+    expect(sanitizeMessage(new Error("y".repeat(301)), [])).toHaveLength(300);
+    expect(sanitizeMessage(new Error("y".repeat(300)), [])).toHaveLength(300);
+  });
+});

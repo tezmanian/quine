@@ -104,6 +104,40 @@ export class SqliteJobs implements JobStore {
     });
   }
 
+  get(id: Id): Promise<Job | undefined> {
+    return this.scope(() => {
+      const row = this.db.select().from(jobs).where(eq(jobs.id, id)).get();
+      return row === undefined ? undefined : toJob(row);
+    });
+  }
+
+  /**
+   * Herzschlag: verlängert die Sperre auf frühestens `jetzt + lockMs` (nie kürzer als bisher).
+   * Wie `complete` eine einzige UPDATE-Anweisung mit ID, Token und `status = 'locked'`;
+   * danach zählen die betroffenen Zeilen. Eine abgelaufene, aber noch nicht neu vergebene
+   * Sperre darf der Inhaber weiter verlängern.
+   */
+  extend(id: Id, lockToken: string, lockMs: number): Promise<Job> {
+    if (!Number.isFinite(lockMs) || lockMs <= 0) {
+      return Promise.reject(new RangeError(`lockMs muss größer als 0 sein, ist ${String(lockMs)}`));
+    }
+    return this.scope(() => {
+      const now = this.now();
+      const until = new Date(now.getTime() + lockMs).toISOString();
+      const result = this.db
+        .update(jobs)
+        // ISO-Texte gleicher Form sind als Text vergleichbar; `max` behält die spätere Frist.
+        .set({ lockedUntil: sql`max(${jobs.lockedUntil}, ${until})`, updatedAt: now.toISOString() })
+        .where(and(eq(jobs.id, id), eq(jobs.lockToken, lockToken), eq(jobs.status, "locked")))
+        .run();
+      if (result.changes === 0) {
+        this.requireRow(id); // unbekannte ID: NotFoundError
+        throw new LockLostError(id);
+      }
+      return toJob(this.requireRow(id));
+    });
+  }
+
   complete(id: Id, lockToken: string): Promise<void> {
     return this.scope(() => {
       this.finish(id, lockToken, { status: "done", lockedUntil: null, lockToken: null, updatedAt: this.now().toISOString() });

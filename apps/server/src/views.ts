@@ -1,0 +1,43 @@
+import type { Id, StorageProvider, Task, TaskStatus } from "@quine/plugin-sdk";
+
+/** Eine Abhängigkeit, die nicht mehr `done` werden kann, solange niemand eingreift. */
+export interface BlockedBy {
+  id: Id;
+  status: TaskStatus;
+}
+
+/** Aufgabe, wie die API sie ausliefert: mit `blockedBy`. */
+export type TaskView = Task & { blockedBy: BlockedBy[] };
+
+const DEAD_ENDS: ReadonlySet<TaskStatus> = new Set(["cancelled", "failed"]);
+const SETTLED: ReadonlySet<TaskStatus> = new Set(["done", "cancelled"]);
+
+/**
+ * Ergänzt `blockedBy`: die Abhängigkeiten mit Status `cancelled` oder `failed`.
+ * Solche Aufgaben bleiben stehen (der Build wartet auf `done`) und werden nicht
+ * automatisch abgebrochen; die UI zeigt, woran es hängt. Erledigte und abgebrochene
+ * Aufgaben sind nicht mehr blockiert.
+ */
+export async function taskViews(storage: StorageProvider, tasks: Task[]): Promise<TaskView[]> {
+  const known = new Map<Id, TaskStatus | undefined>();
+  const statusOf = async (id: Id): Promise<TaskStatus | undefined> => {
+    if (!known.has(id)) known.set(id, (await storage.tasks.get(id))?.status);
+    return known.get(id);
+  };
+  const views: TaskView[] = [];
+  for (const task of tasks) {
+    const blockedBy: BlockedBy[] = [];
+    if (!SETTLED.has(task.status)) {
+      for (const id of task.dependsOn) {
+        const status = await statusOf(id);
+        if (status !== undefined && DEAD_ENDS.has(status)) blockedBy.push({ id, status });
+      }
+    }
+    views.push({ ...task, blockedBy });
+  }
+  return views;
+}
+
+export async function taskView(storage: StorageProvider, task: Task): Promise<TaskView> {
+  return (await taskViews(storage, [task]))[0] as TaskView;
+}

@@ -71,6 +71,7 @@ Beispiel `quine-plugin.json`:
 - **Migrationen:** `pnpm --filter @quine/plugin-storage-sqlite db:generate` (drizzle-kit) schreibt nach `plugins/storage-sqlite/drizzle/`; die Dateien werden eingecheckt. `migrate()` führt sie aus, mehrfaches Aufrufen ist harmlos. Die Fabrik öffnet nur die Datenbank, der Server ruft `migrate()` beim Start auf.
 - **Jobs:** `claim(kinds, lockMs)` läuft in `BEGIN IMMEDIATE` (ein Schreiber zugleich, auch über Verbindungen und Prozesse) und vergibt den ältesten fälligen Job: `status = queued` oder `locked` mit abgelaufener Sperre, `runAfter` erreicht. `attempts` zählt jede Vergabe. Jede Vergabe erzeugt einen neuen zufälligen `lockToken` (Spalte `lock_token`), der im `Job` zurückkommt.
 - **Sperr-Token:** `complete(id, lockToken)` und `fail(id, lockToken, error, retryAfter?)` ändern den Job nur, wenn `id`, `lock_token` und `status = 'locked'` zugleich passen (eine einzige UPDATE-Anweisung, danach werden die betroffenen Zeilen geprüft). Unbekannte ID: `NotFoundError`; sonst, z. B. weil die Sperre abgelaufen ist und ein anderer Worker den Job inzwischen hat: `LockLostError` (mit `jobId`), der Job bleibt unverändert beim neuen Inhaber. Nach Abschluss ist `lock_token` NULL. `fail` mit `retryAfter` stellt den Job wieder in die Warteschlange (`runAfter = retryAfter`), ohne `retryAfter` ist er endgültig `failed`; die Meldung bleibt als `lastError` am Job lesbar. Eine Obergrenze für `attempts` setzt der Scheduler im Server.
+- **`get` und `extend`:** `jobs.get(id)` liefert den Job in jedem Zustand (mit Token, `attempts`, `lastError`), z. B. nach einem Neustart des Servers; unbekannte ID: `undefined`. `jobs.extend(id, lockToken, lockMs)` ist der Herzschlag: Wie `complete` eine einzige UPDATE-Anweisung mit `id`, `lock_token` und `status = 'locked'`, sonst `NotFoundError` (unbekannte ID) bzw. `LockLostError`. Die neue Frist ist `jetzt + lockMs`, nie früher als die bisherige. Eine abgelaufene, aber noch nicht neu vergebene Sperre darf der Inhaber noch verlängern; ein anderer Inhaber (neuer Token) nicht.
 - **Transaktionen:** `transaction(fn)` hält pro Verbindung eine Transaktion; andere Aufrufe am selben Provider warten, bis sie endet. Innerhalb von `fn` nur den übergebenen Provider benutzen. Verschachtelte Aufrufe sind Savepoints.
 
 ## apps/server
@@ -83,9 +84,10 @@ Hono mit `@hono/node-server` (WebSocket über dessen eingebaute `upgradeWebSocke
 | --- | --- | --- |
 | `QUINE_DATA_DIR` | `./data` | Datenordner, absolut aufgelöst und angelegt; enthält `quine.db`, `plugins.json`, `.env` |
 | `QUINE_WORKER_TOKEN` | – | Bearer-Token der Worker-API; ohne Token ist die Worker-API abgeschaltet (404) |
-| `QUINE_HOST`, `QUINE_PORT` | `127.0.0.1`, `3000` | Adresse; die UI-API hat keine Anmeldung, deshalb nur lokal erreichbar |
+| `QUINE_HOST`, `QUINE_PORT` | `127.0.0.1`, `3000` | Adresse. Alles außer `127.0.0.1`, `localhost`, `::1` startet nur mit `QUINE_UI_TOKEN` |
+| `QUINE_UI_TOKEN` | – | Bearer-Token für `/api` und `/events` (Pflicht bei nicht lokaler Adresse, sonst optional). Für `/events` geht auch `?access_token=` (Browser können bei WebSockets keine Header setzen). `/health` bleibt offen. Eine richtige Anmeldung ist eine eigene Entscheidung |
 | `QUINE_MAX_ATTEMPTS` | `3` | Höchstzahl Vergaben je Job |
-| `QUINE_LOCK_MS` | 30 Minuten | Dauer der Job-Sperre je Vergabe |
+| `QUINE_LOCK_MS` | 5 Minuten | Dauer der Job-Sperre je Vergabe und je Herzschlag |
 | `QUINE_RETRY_DELAY_MS` | 30 s | Wartezeit bis zum nächsten Versuch nach `fail` |
 | `QUINE_RESUME_DELAY_MS` | 30 s | Wartezeit, wenn ein pausierter Lauf wegen voller Auslastung noch nicht fortgesetzt werden kann |
 | `QUINE_LIMIT_FALLBACK_MS` | 15 min | Wartezeit nach `limitHit` ohne gültiges `resetsAt` |
@@ -93,29 +95,30 @@ Hono mit `@hono/node-server` (WebSocket über dessen eingebaute `upgradeWebSocke
 
 - Der Server lädt über den Plugin-Host das Storage-Plugin mit absolutem `path = <QUINE_DATA_DIR>/quine.db` (nicht über `plugins.json` änderbar) und ruft `migrate()` auf. Er ist der einzige Schreiber der Datenbank. Secrets kommen über `envSecretSource` aus Umgebung und `.env`; sie stehen weder in Logs noch in API-Antworten. Weitere Storage-Plugins werden übersprungen, andere Plugins, die nicht laden, stehen mit Fehler in `GET /api/plugins`.
 - Plugin-Konfiguration (ohne Secrets) liegt in `<QUINE_DATA_DIR>/plugins.json`; der Server liest sie beim Start und schreibt sie atomar bei `PUT`. Neue Werte gelten ab dem nächsten Start (`restartRequired`).
-- Der Event-Bus hat `onError`: Fehler eines Abonnenten werden geloggt und als `{ "type": "server.error", message, during }` an die UI gesendet, nie an den Aufrufer.
+- Der Event-Bus hat `onError`: Fehler eines Abonnenten werden geloggt und als `FactoryEvent` `{ type: "server.error", message, source, at }` über den Bus gesendet (die UI bekommt es über `/events`), nie an den Aufrufer. Dasselbe gilt für unerwartete Fehler der API (HTTP 500, `source: "api"`). `message` ist nur die erste Zeile (kein Stacktrace), auf 300 Zeichen gekürzt, Worker-Token, UI-Token und die Werte der Secrets geladener Plugins sind durch `***` ersetzt. Ein Abonnent von `server.error`, der selbst wirft, wird nur geloggt.
 
 **Workflow:** Jede Statusänderung läuft über `next()` aus `@quine/core` (`TaskWorkflow`) und erzeugt `task.status` mit `via` und optional `reason`; verbotene Übergänge sind HTTP 409. Jede Aktion ist eine Transaktion, Ereignisse gehen erst nach dem Commit raus. Neue Aufgaben gehen sofort über `triage` und `triaged` nach `planning` (Phase 1 hat keinen Triage-Agenten). Wird ein Plan im Autopilot automatisch freigegeben, bekommt er `approval.by = "autopilot"`, damit `retry` später direkt nach `queued` führt.
 
-**REST (`/api`, für die UI):** `GET/POST /projects`, `GET/PATCH /projects/:id`; `GET/POST /tasks`, `GET /tasks/:id`, `POST /tasks/:id/{cancel,retry,start}`, `GET /tasks/:id/{plans,runs}`; `GET /plans`, `GET /plans/:id`, `POST /plans/:id/{approve,reject}` (Ablehnen verlangt `comment`, danach `replan`); `GET /runs`, `GET /runs/:id`; `GET /plugins`, `GET|PUT /plugins/<name>/config`. Fehler: `{ "error": { code, message, details? } }`.
+**REST (`/api`, für die UI):** `GET/POST /projects`, `GET/PATCH /projects/:id`; `GET/POST /tasks`, `GET /tasks/:id`, `POST /tasks/:id/{cancel,retry,start}`, `GET /tasks/:id/{plans,runs}`; `GET /plans`, `GET /plans/:id`, `POST /plans/:id/{approve,reject}` (Ablehnen verlangt `comment`, danach `replan`); `GET /runs`, `GET /runs/:id`; `GET /plugins`, `GET|PUT /plugins/<name>/config`. Aufgaben haben zusätzlich `blockedBy: [{ id, status }]`: die Abhängigkeiten, die `cancelled` oder `failed` sind (leer bei erledigten und abgebrochenen Aufgaben). Solche Aufgaben bleiben stehen, der Server bricht sie nicht ab. Fehler: `{ "error": { code, message, details? } }`.
 
 **Worker-API (`/worker`, Bearer-Token):**
 
 - `POST /claim` `{ kinds?: ("plan"|"build")[], agent? }` → `{ job (mit lockToken), run, task, project, plans }` oder 204.
-- `POST /runs/:id/events` nimmt ein `AgentEvent`, eine Liste oder `{ events }` an und verteilt sie als `run.event` (`approval_request` zusätzlich als `approval.requested`). Antwort `{ accepted, cancel }`; `cancel: true` heißt: Lauf wurde abgebrochen, der Agent soll stoppen.
-- `POST /jobs/:id/complete` `{ lockToken, runId?, result?: { plan?, summary? } }`: bei `plan`-Jobs ist `result.plan` Pflicht (wird gespeichert, `plan-ready`), bei `build`-Jobs geht die Aufgabe nach `in-review`.
-- `POST /jobs/:id/fail` `{ lockToken, error, runId? }` → `{ retry, attempts, retryAfter? }`.
+- `POST /runs/:id/events` nimmt ein `AgentEvent`, eine Liste oder `{ events }` an und verteilt sie als `run.event` (`approval_request` zusätzlich als `approval.requested`). Antwort `{ accepted, cancel }`; `cancel: true` heißt: Lauf wurde abgebrochen, der Agent soll stoppen. Jeder Aufruf ist ein Herzschlag und verlängert die Sperre des Jobs um `QUINE_LOCK_MS`. Den Job kennt der Server aus seinem Zwischenspeicher (solange er läuft) oder aus `?jobId=<Job-ID>`; nach einem Neustart des Servers gibt der Worker `?jobId=` an, sonst wird nichts verlängert und eine Limit-Pause kann den alten Job nicht schließen (er läuft mit seiner Sperre aus). Gehört der Job nicht zum Lauf: 400; nicht mehr gesperrt oder Sperre verloren: 409.
+- `POST /jobs/:id/heartbeat` `{ lockToken }` → `{ lockedUntil, cancel }` für lange stille Phasen. Falscher Token oder verlorene Sperre: 409; `cancel: true`, wenn der Lauf inzwischen abgebrochen wurde.
+- `POST /jobs/:id/complete` `{ lockToken, result?: { plan?, summary? } }`: bei `plan`-Jobs ist `result.plan` Pflicht (wird gespeichert, `plan-ready`), bei `build`-Jobs geht die Aufgabe nach `in-review`.
+- `POST /jobs/:id/fail` `{ lockToken, error }` → `{ retry, attempts, retryAfter? }`. Token, Versuche (`attempts`) und Lauf liest der Server aus dem Job (`jobs.get`, die Lauf-ID steht im `payload`); er braucht dafür keinen Arbeitsspeicher und funktioniert nach einem Neustart unverändert.
 - `LockLostError` (falscher Token, abgelaufene Sperre, Job schon abgeschlossen oder wegen Abbruch/Limit-Pause geschlossen) → 409 `lock_lost`; unbekannte ID → 404.
 
 **Scheduler** (`Scheduler.pickNext`) arbeitet „auf Zug“: Erst wenn ein Worker `claim` ruft, wird die beste Aufgabe zu Lauf und Job. Zuerst werden fällige Jobs im Speicher vergeben (Wiederholungen, Fortsetzungen), sonst wird neu eingeplant:
 
 - Aufgaben in `planning` (Job `plan`) und `queued` (Job `build`), sortiert nach Priorität (0 = höchste), dann nach Alter.
 - `maxParallelRuns` je Projekt: Läufe `queued` und `running` zählen (Plan- und Build-Läufe zusammen); `limit-paused` zählt nicht. Eine Aufgabe mit offenem Lauf (auch `limit-paused`) bekommt keinen zweiten.
-- `dependsOn`: Eine Aufgabe startet erst, wenn alle Abhängigkeiten `done` sind (auch die Planung).
+- `dependsOn`: Nur `build` wartet, bis alle Abhängigkeiten `done` sind; geplant werden darf vorher. Ist eine Abhängigkeit `cancelled` oder `failed`, bleibt der Build stehen (siehe `blockedBy`).
 - Versuche: `fail` ohne Ende der Versuche stellt den Job mit `retryAfter` neu ein (Lauf `queued`). Ab `maxAttempts` wird der Job endgültig `failed` (`fail()` ohne `retryAfter`), der Lauf `failed` und die Aufgabe geht mit `step-failed` (Planung) bzw. `run-failed` (Build) nach `failed`. Abgelaufene Sperren zählen als Versuch: wird ein Job zum `maxAttempts + 1`-ten Mal vergeben, ist er sofort endgültig fehlgeschlagen.
 - `usage.limitHit`: Lauf `limit-paused`, Build-Aufgabe über `run-paused` zurück nach `queued`, der alte Job wird geschlossen und ein neuer mit `runAfter = resetsAt` eingereiht (verbraucht keinen Versuch). Bei der Fortsetzung läuft derselbe Lauf weiter; ist das Projekt dann voll, wird er um `QUINE_RESUME_DELAY_MS` verschoben.
-- Abbrechen (`cancel`) bricht offene Läufe ab und schließt ihre Jobs; Jobs, deren Aufgabe nicht mehr im passenden Zustand ist, werden bei der Vergabe verworfen.
-- Die Sperren (`lockToken`) der laufenden Vergaben hält der Server zusätzlich im Speicher, weil das SDK Jobs nicht nachschlagen kann. Nach einem Neustart meldet der Worker `runId` im Body von `complete`/`fail` mit.
+- Abbrechen (`cancel`) bricht offene Läufe ab. Ist der Job im Zwischenspeicher bekannt, wird er sofort geschlossen; sonst läuft seine Sperre aus und er wird bei der nächsten Vergabe verworfen (wie alle Jobs, deren Lauf beendet oder deren Aufgabe nicht mehr im passenden Zustand ist). Bis dahin melden Events und Herzschlag `cancel: true`.
+- Der Zwischenspeicher `Lauf → Job` ist nur eine Abkürzung für `runs/:id/events`; für Korrektheit zählt allein der Job in der Datenbank.
 
 ## Agent-Anbindung
 

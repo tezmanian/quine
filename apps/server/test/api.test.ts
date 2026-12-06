@@ -101,6 +101,7 @@ describe("Aufgaben", () => {
       status: "planning",
       priority: 1,
       dependsOn: [],
+      blockedBy: [],
     });
     expect(ofType(h.events, "task.created").map((e) => e.task.id)).toEqual([r.json.id]);
     const created = ofType(h.events, "task.created")[0]?.task;
