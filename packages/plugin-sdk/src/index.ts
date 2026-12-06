@@ -240,6 +240,12 @@ export interface PullRequest {
 export interface ScmProvider {
   id: string; // "github", "gitlab" …
   cloneUrl(repoUrl: string): Promise<string>;
+  /**
+   * Zugangsdaten für Git (fetch/push) als Umgebungsvariablen, z. B. `GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_n`/
+   * `GIT_CONFIG_VALUE_n` mit einem Authorization-Header. Nie als URL mit Token, nie als Befehlszeilenargument,
+   * nie in `.git/config`. Die Werte gelten nur für den einen Git-Prozess und werden nie geloggt.
+   */
+  gitAuth(repoUrl: string): Promise<{ env: Record<string, string> }>;
   openPullRequest(input: { repoUrl: string; branch: string; base: string; title: string; body: string }): Promise<PullRequest>;
   getPullRequest(repoUrl: string, number: number): Promise<PullRequest>;
   comment(repoUrl: string, number: number, body: string): Promise<void>;
