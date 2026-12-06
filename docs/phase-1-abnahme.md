@@ -8,7 +8,10 @@ und ein GitHub-Test-Repo, also alles, was der Coding-Agent nicht hat.
 
 1. [INSTALL.md](INSTALL.md) durcharbeiten, bis `pnpm quine doctor` nur „ok“ meldet (auch beim Punkt „GitHub-Zugriff“: `pnpm quine doctor --repo besitzer/test-repo`).
 2. Ein **Test-Repo** auf GitHub, mit einem ersten Commit und einer kleinen Projektstruktur (z. B. ein Node-Projekt mit
-   `package.json` und einem Test-Befehl). Das Token darf nur dieses Repo sehen. „Automatically delete head branches“ einschalten.
+   `package.json` und einem Test-Befehl) **und einer CI**, die bei Pull Requests die Tests ausführt, z. B. `.github/workflows/test.yml`
+   mit `actions/checkout`, `actions/setup-node` und `npm test`. Ohne CI kann das Skript „grüne Tests“ nicht belegen und meldet
+   „nicht bestanden“. „Automatically delete head branches“ einschalten.
+   Das Token darf nur dieses Repo sehen; für die Abnahme braucht es zusätzlich **„Checks: Read-only“** (zum Lesen der Prüfungen).
 3. In einem Terminal `pnpm quine` laufen lassen.
 
 ## Der Lauf
@@ -27,7 +30,8 @@ Das Skript `scripts/e2e-phase1.ts` arbeitet gegen die laufende Instanz:
 4. wartet auf den Plan (bis 20 Minuten) und gibt ihn frei,
 5. wartet auf den Pull Request (bis 45 Minuten, `--timeout-min` ändert das),
 6. prüft über die GitHub-API, dass der Pull Request die Funktion `add` und einen Test dafür enthält,
-7. gibt einen Bericht aus (und schreibt ihn mit `--report` in eine Datei).
+7. wartet auf die Prüfungen (CI) des Pull Requests (bis 15 Minuten) und verlangt, dass alle grün sind,
+8. gibt einen Bericht aus (und schreibt ihn mit `--report` in eine Datei).
 
 Mit **`--merge`** geht es weiter: Das Skript mergt den Pull Request und prüft, dass die Aufgabe `done` wird (der Server fragt jede Minute
 nach, das Skript wartet bis zu fünf Minuten).
