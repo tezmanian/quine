@@ -319,7 +319,8 @@ describe("Commit und Push nach erfolgreichem Build (Entscheidung 0011, Punkt 2)"
     const s = await createStack({ agent: agentWith((dir) => write(dir, "src/t.ts", "t\n")) });
     const t = await runTask(s, "--amend\n  Umlaute äöü; `rm -rf`  $(x)");
     expect(t.status).toBe("in-review");
-    expect(git(s.remote, "log", "-1", "--format=%s", `quine/${t.id}`).trim()).toBe("--amend Umlaute äöü; `rm -rf` $(x)");
+    // Der Server nimmt seit dem Fix für zu lange PR-Titel nur die erste Zeile als Titel (der Rest wird Beschreibung).
+    expect(git(s.remote, "log", "-1", "--format=%s", `quine/${t.id}`).trim()).toBe("--amend");
   });
 });
 
@@ -368,6 +369,22 @@ describe("commitAndPush", () => {
     write(dir, "drei.txt", "3\n");
     await expect(commitAndPush(input(dir, remote))).rejects.toThrow(/Der Push ist fehlgeschlagen/);
     expect(git(remote, "rev-parse", "refs/heads/quine/t1").trim()).toBe(fremd);
+  });
+
+  it("keine neuen Änderungen, aber der Branch hat schon Commits eines früheren Laufs: reused, nichts committet oder gepusht", async () => {
+    const remote = makeRemote();
+    const dir = clone(remote);
+    write(dir, "eins.txt", "1\n");
+    const first = await commitAndPush(input(dir, remote));
+    expect(first.reused).toBeUndefined();
+
+    // Wiederholung (z. B. PR öffnen war fehlgeschlagen): neuer Klon auf dem vorhandenen Branch, der Agent ändert nichts.
+    const again = join(tempDir("quine-push-clone-"), "klon");
+    git(".", "clone", "--quiet", "--config", "core.autocrlf=false", "--config", "core.eol=lf", remote, again);
+    git(again, "checkout", "--quiet", "-B", "quine/t1", "origin/quine/t1");
+    const second = await commitAndPush(input(again, remote));
+    expect(second).toEqual({ commit: first.commit, reused: true, files: ["eins.txt"] });
+    expect(git(remote, "rev-parse", "refs/heads/quine/t1").trim()).toBe(first.commit);
   });
 
   it("keine Änderungen: PushError „keine Dateien geändert“", async () => {

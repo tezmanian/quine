@@ -257,31 +257,35 @@ export class JobRun {
     const { run } = this.result.claim;
     if (run.phase === "plan") return { plan: await this.readPlan(ws), summary: done.summary };
     const changed = await changedFiles(ws, this.deps.log);
-    // Ein Build ohne Änderungen ist kein Erfolg (Entscheidung 0010, Punkt 8). `.quine/` sind Arbeitsdateien des Workers.
-    if (changed && changed.paths.every((p) => p === ".quine" || p.startsWith(".quine/"))) {
-      throw new Error("Der Build hat keine Dateien geändert");
-    }
     const paths = changed?.paths.filter((p) => p !== ".quine" && !p.startsWith(".quine/")) ?? [];
+    // Ein Build ohne Änderungen ist kein Erfolg (Entscheidung 0010, Punkt 8). Ausnahme: Der Branch der Aufgabe hat schon
+    // Commits eines früheren Laufs (z. B. PR öffnen war fehlgeschlagen); das entscheidet commitAndPush.
+    const pushed = await this.pushBranch(ws);
+    if (pushed.reused) {
+      const files = pushed.files ?? [];
+      this.sender.push({ type: "message", text: `Keine neuen Änderungen; der Branch enthält schon ${files.length} geänderte Datei(en) aus einem früheren Lauf.` });
+      for (const path of files) this.sender.push({ type: "file_change", path });
+      return { summary: done.summary, push: { branch: pushed.branch, commit: pushed.commit }, files };
+    }
     if (changed) {
       for (const path of paths) this.sender.push({ type: "file_change", path });
       if (changed.truncated) this.sender.push({ type: "message", text: `Mehr als ${changed.paths.length} geänderte Dateien: Die Liste ist gekürzt.` });
     }
-    const push = await this.pushBranch(ws);
-    return { summary: done.summary, push, ...(changed ? { files: paths } : {}) };
+    return { summary: done.summary, push: { branch: pushed.branch, commit: pushed.commit }, ...(changed ? { files: paths } : {}) };
   }
 
   /**
    * Nach einem erfolgreichen Build: `.quine/` ausnehmen, committen und den Branch `quine/<taskId>` pushen (Entscheidung 0011, Punkt 2).
    * Das läuft auf dem Host im Klon der Sandbox; die Zugangsdaten kommen nur als Umgebung des Push-Prozesses aus `ScmProvider.gitAuth`.
    */
-  private async pushBranch(ws: { hostPath?: string | undefined }): Promise<{ branch: string; commit: string }> {
+  private async pushBranch(ws: { hostPath?: string | undefined }): Promise<{ branch: string; commit: string; reused?: boolean; files?: string[] }> {
     const { task, project } = this.result.claim;
     const dir = ws.hostPath;
     if (dir === undefined || dir === "") throw new Error("Das Sandbox-Plugin nennt den Ordner des Klons auf dem Host nicht (Workspace.hostPath): Commit und Push sind nicht möglich");
     const branch = branchFor(task.id);
     const remoteUrl = await this.deps.scm.cloneUrl(project.repoUrl);
     const env = this.auth;
-    const { commit } = await commitAndPush({
+    const result = await commitAndPush({
       dir,
       branch,
       remoteUrl,
@@ -292,7 +296,7 @@ export class JobRun {
       ...(this.deps.git ? { git: this.deps.git } : {}),
       log: this.deps.log,
     });
-    return { branch, commit };
+    return { branch, ...result };
   }
 
   private async readPlan(ws: Workspace): Promise<PlanResult> {

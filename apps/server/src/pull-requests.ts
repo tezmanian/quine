@@ -67,6 +67,12 @@ export class ScmRegistry {
 
 const firstLine = (text: string): string => (text.split(/\r?\n/, 1)[0] ?? "").slice(0, 300);
 
+/** Titel des Pull Requests: erste Zeile des Aufgabentitels, höchstens 120 Zeichen (GitHub erlaubt 256). Auch für ältere Aufgaben mit langem Titel. */
+export function pullRequestTitle(taskTitle: string): string {
+  const line = firstLine(taskTitle.trim()).replace(/\s+/g, " ").trim();
+  return line.length <= 120 ? line : `${line.slice(0, 119).trimEnd()}…`;
+}
+
 /** Text des Pull Requests (Entscheidung 0011, Punkt 2): Ziel, Plan, geänderte Dateien, Zusammenfassung des Agents, Hinweis. */
 export function pullRequestBody(input: { task: Task; plan: Plan | undefined; files: readonly string[]; summary: string | undefined }): string {
   const { task, plan, files, summary } = input;
@@ -135,7 +141,7 @@ export class PullRequests {
         repoUrl: project.repoUrl,
         branch: push.branch,
         base: entry.defaultBase,
-        title: task.title,
+        title: pullRequestTitle(task.title),
         body: pullRequestBody({ task, plan: input.plan, files: input.files, summary: input.summary }),
       });
       return { number: pr.number, url: pr.url };
