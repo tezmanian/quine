@@ -172,7 +172,9 @@ export type FactoryEvent =
   | { type: "task.status"; taskId: Id; status: TaskStatus; via: WorkflowEvent; reason?: string }
   | { type: "plan.ready"; plan: Plan }
   | { type: "run.event"; runId: Id; event: AgentEvent }
-  | { type: "approval.requested"; runId: Id; action: string; risk: "low" | "high" };
+  | { type: "approval.requested"; runId: Id; action: string; risk: "low" | "high" }
+  /** Fehler im Server, z. B. in einem Abonnenten des Event-Bus. Ohne Stacktrace und ohne Secrets. */
+  | { type: "server.error"; message: string; source?: string; at: IsoDate };
 
 // ---------------------------------------------------------------------------
 // Erweiterungspunkt: Coding-Agent
@@ -288,6 +290,10 @@ export interface StorageProvider {
     enqueue(kind: string, payload: unknown, opts?: { runAfter?: IsoDate }): Promise<Job>;
     /** Holt und sperrt den nächsten Job atomar. Nur der Server ruft das auf. */
     claim(kinds: string[], lockMs: number): Promise<Job | undefined>;
+    /** Job nachschlagen, z. B. nach einem Neustart des Servers. */
+    get(id: Id): Promise<Job | undefined>;
+    /** Sperre verlängern (Herzschlag). Wirft wie `complete`, wenn `lockToken` nicht passt. */
+    extend(id: Id, lockToken: string, lockMs: number): Promise<Job>;
     /** Wirft, wenn `lockToken` nicht zur aktuellen Vergabe passt (Sperre abgelaufen und neu vergeben). */
     complete(id: Id, lockToken: string): Promise<void>;
     /** Wie `complete`; mit `retryAfter` zurück in die Warteschlange, sonst endgültig `failed`. */
