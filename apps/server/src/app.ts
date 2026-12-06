@@ -82,6 +82,26 @@ const projectPatch = z
   })
   .strict();
 
+/** Höchstlänge eines Titels; GitHub erlaubt für Pull Requests 256 Zeichen. */
+export const MAX_TITLE = 200;
+
+/**
+ * Titel ist die erste Zeile. Enthält der Titel Zeilenumbrüche (z. B. ganzer Chat-Text als Titel), wandert der Rest
+ * vor die Beschreibung. Ein zu langer Titel wird gekürzt; der volle Text bleibt in der Beschreibung.
+ */
+export function splitTitle(input: { title: string; body: string }): { title: string; body: string } {
+  const lines = input.title.trim().split(/\r?\n/);
+  const first = (lines[0] ?? "").replace(/\s+/g, " ").trim();
+  const rest = lines.slice(1).join("\n").trim();
+  let title = first;
+  let body = [rest, input.body.trim()].filter((t) => t !== "").join("\n\n");
+  if (title.length > MAX_TITLE) {
+    body = [first, body].filter((t) => t !== "").join("\n\n");
+    title = `${title.slice(0, MAX_TITLE - 1).trimEnd()}…`;
+  }
+  return { title, body };
+}
+
 const newTask = z
   .object({
     projectId: z.string().min(1),
@@ -90,7 +110,8 @@ const newTask = z
     priority: z.number().int().min(0).default(1),
     dependsOn: z.array(z.string().min(1)).default([]),
   })
-  .strict();
+  .strict()
+  .transform((t) => ({ ...t, ...splitTitle(t) }));
 
 const taskStatus = z.enum(TASK_STATUSES);
 const runStatus = z.enum(["queued", "running", "succeeded", "failed", "cancelled", "limit-paused"]);

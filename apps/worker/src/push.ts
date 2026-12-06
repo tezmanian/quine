@@ -158,7 +158,18 @@ export function excludeWorkDir(dir: string): void {
  * Committet alle Änderungen im Klon und pusht sie nach `refs/heads/<branch>`. Gibt die Commit-ID zurück.
  * Wirft `PushError` mit einer Meldung in einer Zeile, ohne Zugangsdaten.
  */
-export async function commitAndPush(input: CommitAndPushInput): Promise<{ commit: string }> {
+/**
+ * Ergebnis von `commitAndPush`. `reused`: Es gab nichts Neues zu committen, aber der Branch der Aufgabe hat schon eigene
+ * Commits gegenüber dem Standard-Branch (z. B. Push hat geklappt, PR öffnen nicht, und der Lauf wird wiederholt). Dann wird
+ * nichts committet und nichts gepusht; `files` nennt die Dateien dieser Commits.
+ */
+export interface CommitAndPushResult {
+  commit: string;
+  reused?: boolean;
+  files?: string[];
+}
+
+export async function commitAndPush(input: CommitAndPushInput): Promise<CommitAndPushResult> {
   const git = input.git ?? runGit;
   const secrets = secretsOf(input.auth);
   const fail = (what: string, result?: GitResult): PushError =>
@@ -177,8 +188,24 @@ export async function commitAndPush(input: CommitAndPushInput): Promise<{ commit
   excludeWorkDir(input.dir);
   const add = await run(["add", "-A"]);
   if (add.code !== 0) throw fail("git add ist fehlgeschlagen", add);
-  const staged = await run(["diff", "--cached", "--quiet"]);
-  if (staged.code === 0) throw new PushError("Der Build hat keine Dateien geändert");
+  const staged = await run(["diff", "--no-ext-diff", "--cached", "--quiet"]);
+  if (staged.code === 0) {
+    // Nichts Neues. Hat der Branch schon eigene Commits (früherer Lauf derselben Aufgabe), gelten diese als Ergebnis.
+    // Nur lesende Befehle, ohne externe Diff-Programme (die Konfiguration ist oben geprüft, aber sicher ist sicher).
+    const ahead = await run(["rev-list", "--count", "refs/remotes/origin/HEAD..HEAD"]);
+    if (ahead.code === 0 && Number(ahead.stdout.trim()) > 0) {
+      const headSha = await run(["rev-parse", "HEAD"]);
+      const sha = headSha.stdout.trim();
+      if (headSha.code !== 0 || !/^[0-9a-f]{40,64}$/.test(sha)) throw fail("Die Commit-ID ist nicht lesbar", headSha);
+      const diff = await run(["diff", "--no-ext-diff", "--no-textconv", "--name-only", "-z", "refs/remotes/origin/HEAD...HEAD"]);
+      const files = diff.code === 0 ? diff.stdout.split("\0").filter((f) => f !== "" && f !== ".quine" && !f.startsWith(".quine/")) : [];
+      if (files.length > 0) {
+        input.log.info("Keine neuen Änderungen; der Branch enthält schon Commits eines früheren Laufs", { branch: input.branch, commit: sha.slice(0, 12), files: files.length });
+        return { commit: sha, reused: true, files };
+      }
+    }
+    throw new PushError("Der Build hat keine Dateien geändert");
+  }
   if (staged.code !== 1) throw fail("git diff ist fehlgeschlagen", staged);
 
   // 3. Commit: Titel der Aufgabe, Leerzeile, Quine-Task
