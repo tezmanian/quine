@@ -83,6 +83,9 @@ Sandboxes. (Wird der Starter von außen hart beendet, räumt der Worker beim nä
 Die Web-UI ist unter **http://localhost:3000** erreichbar, der Server unter http://127.0.0.1:3001. Beide lauschen nur auf dem
 eigenen Rechner.
 
+
+> **Läuft schon etwas?** `pnpm quine` prüft vor dem Start, ob die Ports frei sind und ob ein früherer Start Prozesse übrig gelassen hat. Übrig gebliebene Quine-Prozesse beendet `pnpm quine stop` (über die PID-Datei `data/quine.pids.json`).
+
 ## 5. Erstes Projekt
 
 1. http://localhost:3000/projects öffnen.

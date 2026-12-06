@@ -5,12 +5,14 @@ import { formatResults, runDoctor } from "./doctor.js";
 import { useColor } from "./output.js";
 import { StartError, startAll } from "./start.js";
 import { exitWhenIdle } from "./exit.js";
+import { stopRecorded } from "./pidfile.js";
 
 const HELP = `Quine
 
   pnpm quine                      startet Server, Worker und Web-UI (aus dem Build); Strg+C beendet alles
   pnpm quine doctor [--fix]       prüft die Einrichtung; --fix legt Datenordner und QUINE_WORKER_TOKEN an
                   [--repo owner/name]   zusätzliches Repo für die Prüfung des GitHub-Tokens (wiederholbar)
+  pnpm quine stop                 beendet übrig gebliebene Quine-Prozesse (PID-Datei im Datenordner)
   pnpm quine acceptance --repo owner/name [--merge] [--report datei.md] [--timeout-min n]
                                   Abnahme von Phase 1 gegen eine laufende Instanz und ein Test-Repo
 `;
@@ -32,6 +34,12 @@ async function main(argv: string[]): Promise<number> {
   const ctx = loadContext();
 
   if (command === "start") return startAll(ctx);
+
+  if (command === "stop") {
+    const stopped = await stopRecorded(ctx.dataDir);
+    console.log(stopped.length === 0 ? "Keine laufenden Quine-Prozesse gefunden." : `Beendet: ${stopped.map((p) => `${p.name} (${p.pid})`).join(", ")}`);
+    return 0;
+  }
 
   if (command === "doctor") {
     const { results, fixes } = await runDoctor(ctx, { fix: args.includes("--fix"), repos: options(args, "repo") });

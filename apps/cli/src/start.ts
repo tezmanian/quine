@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { isSet, type Context, type Env } from "./context.js";
 import { useColor } from "./output.js";
+import { livePids, portFree, readPids, removePids, writePids } from "./pidfile.js";
 import { Supervisor, type ServiceSpec } from "./supervisor.js";
 
 /** Secrets gehören nur den Prozessen, die sie brauchen: Die Web-UI bekommt keines davon. */
@@ -82,8 +83,28 @@ export async function waitForHealth(url: string, options: { timeoutMs?: number; 
 }
 
 /** `pnpm quine`: Server, Worker und Web-UI als drei Prozesse aus dem Build. Gibt den Exitcode zurück. */
+/** Läuft schon ein Quine, oder sind die Ports belegt? Dann mit klarer Meldung nicht starten. */
+export async function checkNotRunning(ctx: Context, isPortFree: (port: number) => Promise<boolean> = (p) => portFree(p)): Promise<void> {
+  const live = livePids(readPids(ctx.dataDir));
+  if (live.length > 0) {
+    throw new StartError(`Quine läuft bereits oder hat Prozesse übrig gelassen (${live.map((l) => `${l.name} ${l.pid}`).join(", ")}).`, ["pnpm quine stop"]);
+  }
+  removePids(ctx.dataDir);
+  const busy: string[] = [];
+  if (!(await isPortFree(ctx.serverPort))) busy.push(`${ctx.serverPort} (Server, QUINE_PORT)`);
+  if (!(await isPortFree(ctx.webPort))) busy.push(`${ctx.webPort} (Web-UI, QUINE_WEB_PORT)`);
+  if (busy.length > 0) {
+    throw new StartError(`Port belegt: ${busy.join(", ")}. Läuft noch ein früherer Start oder ein anderes Programm?`, [
+      "pnpm quine stop   (beendet übrig gebliebene Quine-Prozesse)",
+      "Windows: Get-NetTCPConnection -LocalPort <port> | Select-Object OwningProcess   zeigt, wer den Port hält",
+      "oder einen anderen Port in der .env setzen (QUINE_PORT, QUINE_WEB_PORT)",
+    ]);
+  }
+}
+
 export async function startAll(ctx: Context, io: { write?: (line: string) => void; stdout?: { isTTY?: boolean } } = {}): Promise<number> {
   preflight(ctx);
+  await checkNotRunning(ctx);
   const colored = useColor(io.stdout ?? process.stdout);
   const write = io.write ?? ((line: string) => process.stdout.write(`${line}\n`));
   const supervisor = new Supervisor({ write, colored, labelWidth: 6 });
@@ -102,18 +123,23 @@ export async function startAll(ctx: Context, io: { write?: (line: string) => voi
 
   supervisor.note(`Datenordner: ${ctx.dataDir}`);
   supervisor.note(`Server: ${ctx.serverUrl} · Web-UI: http://localhost:${ctx.webPort}  (Strg+C beendet alles)`);
+  const startedAt = new Date().toISOString();
+  const recordPids = (): void => writePids(ctx.dataDir, { starter: process.pid, startedAt, services: supervisor.pids() });
   supervisor.launch(services.server);
   supervisor.launch(services.web);
+  recordPids();
   // Der Worker wartet, bis der Server antwortet; er versucht es zwar selbst wieder, aber das gäbe nur unnötige Fehlermeldungen.
   void waitForHealth(ctx.serverUrl, { stillWanted: () => !stopped && supervisor.isRunning("server") }).then((ok) => {
     if (stopped || !supervisor.isRunning("server")) return;
     if (!ok) supervisor.note("Der Server antwortet nicht auf /health; der Worker wird trotzdem gestartet.", "red");
     supervisor.launch(services.worker);
+    recordPids();
   });
 
   try {
     return await supervisor.wait();
   } finally {
+    removePids(ctx.dataDir);
     process.off("SIGINT", onInt);
     process.off("SIGTERM", onTerm);
     process.off("SIGBREAK", onTerm);
