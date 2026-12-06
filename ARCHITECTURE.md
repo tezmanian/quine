@@ -30,6 +30,7 @@ plugins/
   sandbox-docker/
   scm-github/
   storage-sqlite/
+  tracker-github-issues/
 ```
 
 Werkzeuge: pnpm-Workspaces, TypeScript strict, vitest, eslint, Playwright für die UI.
@@ -126,6 +127,17 @@ Beispiel `quine-plugin.json`:
 - **`openPullRequest`** (`pulls.create`; `head` = Branch, `base`, Titel, Text). Gibt es für den Branch schon einen offenen PR (HTTP 422), wird er gesucht und zurückgegeben: ein Wiederholen ist unschädlich. **`getPullRequest`** meldet `open`, `closed` oder `merged` (`merged` oder `merged_at`). **`comment`** schreibt unter die PR-Nummer (`issues.createComment`).
 - **Fehler** sind `ScmError` mit klarer deutscher Meldung (HTTP-Status, Text von GitHub, Hinweis für 401/403/404; Netzfehler als „nicht erreichbar“). Das Token (und seine Base64-Form) wird aus jeder Meldung entfernt; Octokit-Fehler werden nie unverändert weitergereicht. Jeder Aufruf hat ein Zeitlimit von 30 s. Octokit schreibt nie selbst auf die Konsole: sein Logging (auch die erwartete 422 bei einem vorhandenen PR) geht über das Logging des Plugins, auf Stufe `debug`, ohne Token.
 - **Tests:** gegen eine gemockte API mit msw (`msw/node`). Begründung: msw fängt `fetch` auf Netzwerkebene ab, also so, wie Octokit es wirklich aufruft (Anfrage, Header, Statuscodes, Fehlerantworten), und braucht keinen Eingriff in den Code; `nock` ist auf `http`/`https` ausgelegt. Ein echter Lauf steht in `plugins/scm-github/VERIFIED.md`. `try-pr` prüft dabei auch den Klon eines (privaten) Repos über `SandboxProvider.create({ gitEnv })` mit dem Docker-Plugin (`--no-sandbox` überspringt das).
+
+## plugins/tracker-github-issues
+
+`GithubIssuesProvider` (`TrackerProvider`, Kennung `github-issues`) über Octokit, im Aufbau wie `plugins/scm-github`. Rechte laut Manifest: `network: ["api.github.com"]`, `secrets: ["GITHUB_TOKEN"]`; keine Konfiguration. Das Token wird erst bei einem Aufruf gelesen. Benötigte Token-Rechte: Issues „Read and write“ (fein granuliertes Token). `parseWebhook` fehlt bewusst (Phase 2).
+
+- **`externalId`** ist `owner/name#nummer`, `project` ist `owner/name`; strenge Prüfung, ungültige Werte werfen `TrackerError` ohne API-Aufruf.
+- **`listIssues`**: `issues.listForRepo` mit `state=open`, `labels`, `since`, `per_page=100`; Pull Requests (Feld `pull_request`) werden herausgefiltert. Die Paginierung folgt dem `next`-Link, nicht der Seitengröße.
+- **`comment`** / **`link`**: `issues.createComment`; `link` schreibt `[Titel](url)` mit maskiertem Titel, nur `http`/`https`.
+- **`setStatus`**: genau ein Label `quine:<status>`. Ablauf: Issue lesen, Ziel-Label im Repo sicherstellen (anlegen bei 404, 422 `already_exists` wird toleriert), Ziel-Label setzen, dann fremde `quine:`-Labels entfernen (404 wird toleriert). So steht bei einem Abbruch nie kein Label da, und eine Wiederholung stellt den Zustand her. `done` schließt das Issue (`completed`), `cancelled` ebenso (`not_planned`). Bei anderen Status wird ein geschlossenes Issue nicht wieder geöffnet (Annahme, nicht vorgegeben).
+- **Fehler** sind `TrackerError` mit deutscher Meldung (HTTP-Status, Text von GitHub, Hinweis für 401/403/404, Netzfehler als „nicht erreichbar“); das Token (und seine Base64-Formen) wird aus jeder Meldung entfernt. Zeitlimit 30 s je Aufruf; Octokit-Logging nur auf `debug`.
+- **Tests:** msw (`msw/node`) wie bei `scm-github`: alle Methoden, Paginierung, Pull Requests filtern, Labels anlegen und ersetzen, Fehler 401/403/404, Manifest und Laden über den Plugin-Host.
 
 ## apps/server
 
