@@ -52,8 +52,7 @@ Zusätzlich vom Betreiber auszuführen und festzuhalten (gehört zum echten Lauf
 
 ## Bericht
 
-**Der echte Lauf steht noch aus.** (Hier den Bericht des Skripts einfügen: Datum, Umgebung, Repo-Art, Aufgaben-ID, PR-URL, Dauer je Schritt,
-Auffälligkeiten; dazu das Ergebnis der drei Zusatzprüfungen oben.)
+**Phase 1 ist abgenommen** (2026-12-06, Lauf 3 unten).
 
 ### Was ohne den echten Lauf belegt ist
 
@@ -67,4 +66,35 @@ Auffälligkeiten; dazu das Ergebnis der drei Zusatzprüfungen oben.)
 
 ### Lauf des Betreibers
 
-_(noch nicht ausgeführt)_
+Umgebung aller Läufe: Windows 11, Docker Desktop, Node 24, Claude Code 2.1.330 mit Abo-Token (`claude setup-token`), privates Test-Repo `tezmanian/quine-test` (Node-Projekt mit CI über GitHub Actions), fein granuliertes GitHub-Token.
+
+### Lauf 3 (2026-12-06T20:41:57Z): bestanden, mit Merge
+
+- Aufgabe `01a24d17-8c0c-7e1c-90c3-a746400c38e0`, Pull Request https://github.com/tezmanian/quine-test/pull/5
+- Dateien im Pull Request: `src/add.js`, `test/add.test.js`
+
+| Schritt | Ergebnis | Dauer |
+| --- | --- | --- |
+| Server erreichbar | ok | 25 ms |
+| Zugriff auf das Test-Repo | ok | 400 ms |
+| Test-Repo enthält noch keine Funktion add | ok | 624 ms |
+| Projekt anlegen oder wiederverwenden | ok | 2 ms |
+| Aufgabe senden | ok | 9 ms |
+| Plan abwarten | ok | 15 s |
+| Plan freigeben | ok | 11 ms |
+| Pull Request abwarten | ok | 15 s |
+| Pull Request enthält Funktion und Test | ok | 452 ms |
+| Tests im Pull Request grün (CI des Test-Repos) | ok | 12 s |
+| Pull Request mergen | ok | 3 s |
+| Aufgabe wird done (Abfrage des Servers) | ok | 60 s |
+
+### Frühere Läufe und was sie gefunden haben
+
+- **Lauf 1** (20:19Z): PR #3 mit Funktion, vier Testfällen und grüner CI; nicht bestanden nur im letzten Schritt: Fein granulierte Tokens dürfen Check-Runs nicht lesen (HTTP 403). Behoben: Die Abnahme liest bei 403 die Läufe von GitHub Actions (Recht „Actions: Read-only“).
+- **Lauf 2** (20:34Z): nicht bestanden mit „Der Build hat keine Dateien geändert“. Richtiges Verhalten: PR #3 war inzwischen gemergt, `add` gab es schon. Behoben: Die Abnahme prüft das jetzt vorab; das Test-Repo wurde zurückgesetzt (quine-test #4).
+- Beim Start unter Windows: Absturz von Node nach getaner Arbeit (`UV_HANDLE_CLOSING`, `process.exit()` mit offenen Handles) und übrig gebliebene Prozesse eines früheren Starts (Port belegt). Behoben: Beenden ohne `process.exit()` mit offenen Handles, Portprüfung vor dem Start, PID-Datei und `pnpm quine stop`.
+
+### Zusatzprüfungen
+
+- `try-pr` gegen das private Test-Repo: bestanden (siehe `plugins/scm-github/VERIFIED.md`).
+- Strg+C und Neustart von `pnpm quine` unter Windows: Übrig gebliebene Prozesse waren der Anlass für `pnpm quine stop` und die Portprüfung; der Ablauf mit beiden ist im täglichen Betrieb weiter zu beobachten.
