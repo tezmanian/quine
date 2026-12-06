@@ -13,5 +13,5 @@ Stand: 2026-12-06 · freigegeben durch den Betreiber. Antwort auf `inbox/2026-12
 9. **`worker-plugins.json`:** Bestätigt; in ARCHITECTURE.md beschrieben.
 
 **Außerdem im Review:**
-- Der Test „409 auf Ereignisse“ war wackelig (etwa jeder dritte Lauf rot): Er verlangte, dass der *letzte* Ereignis-Aufruf 409 ist; ein beim Abbruch schon unterwegs gewesener Aufruf konnte danach als Fehler enden. Die Prüfung verlangt jetzt: ein Aufruf bekam 409, danach ging keiner mehr erfolgreich durch. 10 von 10 Läufen grün.
+- Der Test „409 auf Ereignisse“ war wackelig (etwa jeder dritte Lauf rot): Er verlangte, dass der *letzte* Ereignis-Aufruf 409 ist; ein beim Abbruch schon unterwegs gewesener Aufruf konnte danach als Fehler enden. Auch die Reihenfolge im Protokoll taugt nicht (sie ist die der Antworten; in der CI kam ein vorher gestarteter Aufruf nach dem 409 mit 200 an). Die Prüfung verlangt jetzt: ein Aufruf bekam 409, der Lauf endet mit `lock-lost`, kein `complete`/`fail`, die Sandbox ist entfernt.
 - `plugins/agent-claude-code/try-run-ergebnis.md` war mit eingecheckt; entfernt, Berichte von `try-run` stehen künftig in `.gitignore`.
