@@ -168,7 +168,8 @@ export async function commitAndPush(input: CommitAndPushInput): Promise<{ commit
 
   // 1. Konfiguration des Klons: nur das, was `git clone` schreibt.
   const names = await run(["config", "--local", "--list", "--name-only", "-z"]);
-  if (names.code !== 0) throw fail("Die Git-Konfiguration des Klons ist nicht lesbar", names);
+  // Ohne die Ausgabe von Git: Sie kann Werte aus der vom Agenten beschriebenen Konfiguration enthalten.
+  if (names.code !== 0) throw new PushError("Die Git-Konfiguration des Klons ist nicht lesbar; es wird nichts gepusht");
   const unexpected = names.stdout.split("\0").map((k) => k.trim().toLowerCase()).filter((k) => k !== "" && !ALLOWED_CONFIG.some((re) => re.test(k)));
   if (unexpected.length > 0) throw new PushError(`Die Git-Konfiguration des Klons wurde verändert (${unexpected.slice(0, 3).join(", ")}); es wird nichts gepusht`);
 

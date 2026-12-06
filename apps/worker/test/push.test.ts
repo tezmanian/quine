@@ -239,7 +239,9 @@ describe("Commit und Push nach erfolgreichem Build (Entscheidung 0011, Punkt 2)"
       });
       const t = await runTask(s);
       expect([key, t.status]).toEqual([key, "failed"]);
-      expect(failMessages(s).at(-1)).toMatch(/Git-Konfiguration des Klons wurde verändert/);
+      // Ein include auf eine vorhandene Datei, die keine Git-Konfiguration ist (z. B. /etc/passwd unter Linux), lässt
+      // schon das Lesen scheitern; unter Windows fehlt sie und der Schlüssel fällt als unerwartet auf. Beides: kein Push.
+      expect(failMessages(s).at(-1)).toMatch(/Git-Konfiguration des Klons (wurde verändert|ist nicht lesbar)/);
       expect(failMessages(s).at(-1)).not.toContain(value);
       expect(refs(s.remote)).toEqual(["refs/heads/main"]);
       await s.stop();

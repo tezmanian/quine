@@ -14,6 +14,7 @@ Jede Runde ist eine eigene Datei in `prompts/`. Erst weiter, wenn die Runde grü
 | 5 | `05-agent-claude-code.md` | Claude-Code-Adapter |
 | 6 | `06-worker.md` | Worker |
 | 7 | `07-scm-github.md` | GitHub-SCM |
+| 7b | `07b-scm-nachbesserung.md` | Private Repos, hostPath, Run.pullRequest nach Entscheidung 0012 |
 | 8 | `08-web.md` | Next.js-UI |
 | 9 | `09-e2e.md` | Ende-zu-Ende: Chat-Aufgabe → PR |
 
