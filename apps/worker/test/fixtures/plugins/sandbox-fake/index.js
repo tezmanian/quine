@@ -8,7 +8,7 @@ export default function factory(ctx) {
   let counter = 0;
   const defaultExec = (cmd) => {
     if (cmd.includes("--version")) return { code: 0, stdout: `${state.claudeVersion ?? "2.1.330"} (Claude Code)\n`, stderr: "" };
-    if (cmd.includes("status")) return state.gitStatusFails ? { code: 128, stdout: "", stderr: "fatal: kein Repo" } : { code: 0, stdout: state.gitStatus ?? "", stderr: "" };
+    if (cmd.includes("status")) return state.gitStatusFails ? { code: 128, stdout: "", stderr: "fatal: kein Repo" } : { code: 0, stdout: state.gitStatus ?? " M src/a.ts\u0000", stderr: "" };
     if (cmd[0] === "cat") return state.planFile === undefined ? { code: 1, stdout: "", stderr: "cat: Datei nicht gefunden" } : { code: 0, stdout: state.planFile, stderr: "" };
     return { code: 0, stdout: "", stderr: "" };
   };
