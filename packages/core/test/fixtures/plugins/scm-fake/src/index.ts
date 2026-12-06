@@ -1,4 +1,4 @@
-import type { PluginContext, PluginFactory, ScmProvider } from "@factory/plugin-sdk";
+import type { PluginContext, PluginFactory, ScmProvider } from "@quine/plugin-sdk";
 
 export interface FakeScm extends ScmProvider {
   ctx: PluginContext;

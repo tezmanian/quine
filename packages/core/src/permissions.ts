@@ -1,4 +1,4 @@
-import type { PluginManifest } from "@factory/plugin-sdk";
+import type { PluginManifest } from "@quine/plugin-sdk";
 import { PermissionDeniedError } from "./errors.js";
 
 /**

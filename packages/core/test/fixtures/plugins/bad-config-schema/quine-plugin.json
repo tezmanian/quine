@@ -1,5 +1,5 @@
 {
-  "name": "@factory/plugin-bad-config-schema",
+  "name": "@quine/plugin-bad-config-schema",
   "version": "0.1.0",
   "extensionPoint": "notifier",
   "displayName": "Kaputtes configSchema",

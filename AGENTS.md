@@ -18,7 +18,7 @@ Gilt für jeden Agent, der in diesem Repo arbeitet (Claude Code, Codex, ACP-Agen
 ## Qualität
 
 - TypeScript strict, keine `any` ohne Kommentar.
-- Jede Änderung mit Tests (vitest). `pnpm test` und `pnpm typecheck` müssen grün sein.
+- Jede Änderung mit Tests (vitest). `pnpm test` und `pnpm typecheck` müssen grün sein, lokal und in der CI (`.github/workflows/ci.yml`).
 - Kleine, in sich geschlossene Commits; ein Baustein pro Pull Request.
 - Wenn sich Verhalten ändert: `SPEC.md` oder `ARCHITECTURE.md` im selben PR anpassen.
 

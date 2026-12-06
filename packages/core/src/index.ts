@@ -1,5 +1,5 @@
 /**
- * @factory/core: Plugin-Host, Event-Bus und Workflow-Engine.
+ * @quine/core: Plugin-Host, Event-Bus und Workflow-Engine.
  */
 export * from "./errors.js";
 export * from "./manifest.js";

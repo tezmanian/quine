@@ -1,10 +1,10 @@
-# SPEC: Software Factory
+# SPEC: Quine
 
 Stand: 2026-12-05 · Phase 0
 
 ## Zweck
 
-Die Software Factory baut aus Chat-Eingaben, Tickets und bestehender Software lauffähige Projekte. Sie nutzt die Abos des Betreibers über die offiziellen Agent-CLIs und beliebige Coding-Agents. Ziel ist Self-Hosting: Die Factory entwickelt ihr eigenes Repo weiter und kann sich aus dieser Spezifikation neu aufbauen.
+Die Quine baut aus Chat-Eingaben, Tickets und bestehender Software lauffähige Projekte. Sie nutzt die Abos des Betreibers über die offiziellen Agent-CLIs und beliebige Coding-Agents. Ziel ist Self-Hosting: Die Factory entwickelt ihr eigenes Repo weiter und kann sich aus dieser Spezifikation neu aufbauen.
 
 ## Feste Regeln
 
@@ -19,7 +19,7 @@ Die Software Factory baut aus Chat-Eingaben, Tickets und bestehender Software la
 
 | Paket | Inhalt | Fertig, wenn |
 | --- | --- | --- |
-| `packages/core` | Plugin-Host: lädt `factory-plugin.json`, prüft Rechte, validiert Konfiguration gegen `configSchema`; Event-Bus; Workflow-Engine (Zustände aus `TaskStatus`) | Unit-Tests für Laden, Rechteprüfung, Zustandsübergänge |
+| `packages/core` | Plugin-Host: lädt `quine-plugin.json`, prüft Rechte, validiert Konfiguration gegen `configSchema`; Event-Bus; Workflow-Engine (Zustände aus `TaskStatus`) | Unit-Tests für Laden, Rechteprüfung, Zustandsübergänge |
 | `plugins/storage-sqlite` | `StorageProvider` mit SQLite (WAL), Drizzle, Job-Tabelle mit atomarem `claim` | Tests für alle Repos und parallele `claim`-Aufrufe |
 | `plugins/agent-claude-code` | `AgentAdapter` über `claude -p --output-format stream-json`, MCP-Konfiguration, Freigabe-Werkzeug | Test mit aufgezeichnetem Stream; ein echter Lauf manuell dokumentiert |
 | `plugins/sandbox-docker` | `SandboxProvider` mit Docker, Git-Worktree je Lauf, Netz-Allowlist, CLI-Anmeldeordner nur lesend | Integrationstest: create, exec, destroy |

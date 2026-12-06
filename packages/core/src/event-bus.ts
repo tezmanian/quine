@@ -1,4 +1,4 @@
-import type { EventBus, FactoryEvent } from "@factory/plugin-sdk";
+import type { EventBus, FactoryEvent } from "@quine/plugin-sdk";
 
 export type FactoryEventType = FactoryEvent["type"];
 export type FactoryEventOf<K extends FactoryEventType> = Extract<FactoryEvent, { type: K }>;

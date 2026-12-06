@@ -1,5 +1,5 @@
 /**
- * @factory/plugin-sdk
+ * @quine/plugin-sdk
  *
  * Der Vertrag zwischen Kern und Plugins. Diese Datei ist in Phase 0 von Hand
  * geschrieben und gilt als stabil: Agents dürfen sie NICHT ändern, ohne dass
@@ -24,9 +24,9 @@ export type ExtensionPoint =
   | "trigger"
   | "workflow-step";
 
-/** Inhalt von factory-plugin.json */
+/** Inhalt von quine-plugin.json */
 export interface PluginManifest {
-  name: string; // z. B. "@factory/plugin-github-scm"
+  name: string; // z. B. "@quine/plugin-github-scm"
   version: string; // semver
   extensionPoint: ExtensionPoint;
   displayName: string;

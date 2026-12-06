@@ -1,5 +1,5 @@
 {
-  "name": "@factory/plugin-factory-throws",
+  "name": "@quine/plugin-factory-throws",
   "version": "0.1.0",
   "extensionPoint": "notifier",
   "displayName": "Fabrik wirft",

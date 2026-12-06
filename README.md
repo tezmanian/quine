@@ -1,4 +1,4 @@
-# Software Factory
+# Quine
 
 Phase-0-Startpaket: Spezifikation, Architektur, Agent-Regeln und Plugin-Interfaces. Craft Anything baut daraus Phase 1.
 
@@ -11,7 +11,7 @@ Phase-0-Startpaket: Spezifikation, Architektur, Agent-Regeln und Plugin-Interfac
 ## 2. Repo anlegen
 
 ```bash
-cd software-factory
+cd quine
 git init && git add . && git commit -m "Phase 0: Spezifikation und Plugin-Interfaces"
 pnpm install
 pnpm typecheck        # prüft die Interfaces
@@ -39,7 +39,7 @@ Vorher die aktuelle README prüfen: Das Projekt ist eine frühe Alpha, Befehle k
 Reihenfolge und Prompts stehen in `prompts/phase-1.md`. Jede Runde:
 
 ```bash
-craft-anything-cli rebuild - "$(cat prompts/01-core.md)" --continue-in ./software-factory
+craft-anything-cli rebuild - "$(cat prompts/01-core.md)" --continue-in ./quine
 ```
 
 Nach jeder Runde: Tests laufen lassen, `inbox/` lesen, Diff ansehen, committen.

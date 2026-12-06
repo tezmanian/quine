@@ -38,16 +38,16 @@ Jedes Plugin hat:
 
 ```
 plugins/<name>/
-  factory-plugin.json   Manifest (Typ PluginManifest)
+  quine-plugin.json   Manifest (Typ PluginManifest)
   src/index.ts          export default PluginFactory<…>
   test/
 ```
 
-Beispiel `factory-plugin.json`:
+Beispiel `quine-plugin.json`:
 
 ```json
 {
-  "name": "@factory/plugin-scm-github",
+  "name": "@quine/plugin-scm-github",
   "version": "0.1.0",
   "extensionPoint": "scm",
   "displayName": "GitHub",
@@ -58,11 +58,11 @@ Beispiel `factory-plugin.json`:
 
 ## packages/core
 
-- **Plugin-Host** (`PluginHost`): sucht in `plugins/*` nach `factory-plugin.json`, prüft das Manifest mit zod (unbekannte Felder werden abgelehnt) und `configSchema` mit ajv. Die Konfiguration wird vor dem Laden des Codes geprüft; Defaults aus dem Schema werden eingesetzt. Ohne `configSchema` ist nur eine leere Konfiguration erlaubt. Einstieg: `exports["."]`/`main` aus `package.json`, sonst `dist/index.js`, sonst `src/index.ts`. Fehlerhafte Plugins landen in `failures`, die übrigen werden trotzdem geladen.
+- **Plugin-Host** (`PluginHost`): sucht in `plugins/*` nach `quine-plugin.json`, prüft das Manifest mit zod (unbekannte Felder werden abgelehnt) und `configSchema` mit ajv. Die Konfiguration wird vor dem Laden des Codes geprüft; Defaults aus dem Schema werden eingesetzt. Ohne `configSchema` ist nur eine leere Konfiguration erlaubt. Einstieg: `exports["."]`/`main` aus `package.json`, sonst `dist/index.js`, sonst `src/index.ts`. Fehlerhafte Plugins landen in `failures`, die übrigen werden trotzdem geladen.
 - **Rechte:** `ctx.secrets(name)` gibt nur Namen aus `permissions.secrets` an die Secret-Quelle weiter; alles andere wirft `PermissionDeniedError` (der Wert wird nie geloggt). `network`, `spawn` und `filesystem` stehen über `permissionsOf(name)` als Listen bereit; Sandbox und Worker setzen sie durch (`isHostAllowed`, `isSpawnAllowed`). Netzwerk-Einträge sind exakte Hosts oder `*.domain.tld` (gilt für Subdomains, nie für die Domain selbst; kein `*` allein, kein `*.tld`); Wildcards werden beim Laden als Warnung geloggt.
 - **Event-Bus** (`TypedEventBus`): synchron, typisiert über `FactoryEvent`, `on`/`once`/`onAny` mit Abbestell-Funktion. Ein werfender Abonnent hält die anderen nicht auf; danach wirft `emit` den Fehler, außer es ist `onError` gesetzt (der Server setzt es, siehe Entscheidung 0001).
 - **Workflow-Engine:** reine Funktion `next(task, event, automation, { hasApprovedPlan }) → TaskStatus` mit `WorkflowEvent` aus dem SDK, exakt nach der Tabelle in [docs/decisions/0001-runde-1.md](docs/decisions/0001-runde-1.md#zustandsübergänge-verbindlich). Verbotene Übergänge werfen `InvalidTransitionError`; `retry` ohne `hasApprovedPlan` wirft `MissingWorkflowContextError`.
-- **Typen ohne Build:** `@factory/plugin-sdk` wird über die Export-Bedingung `source` (`customConditions` in `tsconfig.base.json`) direkt aus `src/` aufgelöst. `tsconfig.build.json` von `packages/core` schaltet sie ab und baut gegen das gebaute SDK (`pnpm -r build`).
+- **Typen ohne Build:** `@quine/plugin-sdk` wird über die Export-Bedingung `source` (`customConditions` in `tsconfig.base.json`) direkt aus `src/` aufgelöst. `tsconfig.build.json` von `packages/core` schaltet sie ab und baut gegen das gebaute SDK (`pnpm -r build`).
 
 ## Agent-Anbindung
 

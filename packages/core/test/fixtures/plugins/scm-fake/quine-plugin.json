@@ -1,5 +1,5 @@
 {
-  "name": "@factory/plugin-scm-fake",
+  "name": "@quine/plugin-scm-fake",
   "version": "0.1.0",
   "extensionPoint": "scm",
   "displayName": "Fake-SCM",

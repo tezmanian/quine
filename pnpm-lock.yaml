@@ -14,7 +14,7 @@ importers:
 
   packages/core:
     dependencies:
-      '@factory/plugin-sdk':
+      '@quine/plugin-sdk':
         specifier: workspace:*
         version: link:../plugin-sdk
       ajv:

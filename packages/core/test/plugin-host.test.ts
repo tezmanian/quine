@@ -1,7 +1,7 @@
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import type { Logger } from "@factory/plugin-sdk";
+import type { Logger } from "@quine/plugin-sdk";
 import {
   ConfigError,
   ManifestError,
@@ -48,10 +48,10 @@ describe("PluginHost.discover", () => {
     const { host: h } = host();
     const { plugins, failures } = await h.discover();
     expect(plugins.map((p) => p.manifest.name).sort()).toEqual([
-      "@factory/plugin-agent-fake",
-      "@factory/plugin-factory-throws",
-      "@factory/plugin-no-default",
-      "@factory/plugin-scm-fake",
+      "@quine/plugin-agent-fake",
+      "@quine/plugin-factory-throws",
+      "@quine/plugin-no-default",
+      "@quine/plugin-scm-fake",
     ]);
     const failed = Object.fromEntries(failures.map((f) => [f.dir.split(/[\\/]/).pop(), f.error]));
     expect(Object.keys(failed).sort()).toEqual(["bad-config-schema", "bad-manifest", "broken-json"]);
@@ -62,7 +62,7 @@ describe("PluginHost.discover", () => {
     expect(failed["bad-config-schema"]?.message).toMatch(/configSchema/);
   });
 
-  it("ignoriert Ordner ohne factory-plugin.json und fehlende Plugin-Ordner", async () => {
+  it("ignoriert Ordner ohne quine-plugin.json und fehlende Plugin-Ordner", async () => {
     const { host: h } = host();
     const { plugins } = await h.discover();
     expect(plugins.some((p) => p.dir.endsWith("not-a-plugin"))).toBe(false);
@@ -76,7 +76,7 @@ describe("PluginHost.load", () => {
   it("lädt die Fabrik, setzt Config-Defaults ein und registriert je Erweiterungspunkt", async () => {
     const events = new TypedEventBus();
     const { host: h } = host({ events });
-    const loaded = await h.load(await discovered(h, "@factory/plugin-scm-fake"), { retries: 2 });
+    const loaded = await h.load(await discovered(h, "@quine/plugin-scm-fake"), { retries: 2 });
 
     expect(loaded.config).toEqual({ defaultBase: "main", retries: 2 });
     expect(loaded.permissions).toEqual({
@@ -88,8 +88,8 @@ describe("PluginHost.load", () => {
     expect(h.list("scm")).toHaveLength(1);
     expect(h.list("scm")[0]?.instance.id).toBe("fake");
     expect(h.list("agent")).toHaveLength(0);
-    expect(h.get("@factory/plugin-scm-fake")).toBe(loaded);
-    expect(h.permissionsOf("@factory/plugin-scm-fake")?.network).toContain("api.example.test");
+    expect(h.get("@quine/plugin-scm-fake")).toBe(loaded);
+    expect(h.permissionsOf("@quine/plugin-scm-fake")?.network).toContain("api.example.test");
 
     const instance = loaded.instance as FakeScm;
     expect(instance.ctx.config).toEqual(loaded.config);
@@ -99,7 +99,7 @@ describe("PluginHost.load", () => {
   it("ändert die übergebene Konfiguration nicht", async () => {
     const { host: h } = host();
     const input = {};
-    const loaded = await h.load(await discovered(h, "@factory/plugin-scm-fake"), input);
+    const loaded = await h.load(await discovered(h, "@quine/plugin-scm-fake"), input);
     expect(input).toEqual({});
     expect(loaded.config).toEqual({ defaultBase: "main" });
   });
@@ -107,7 +107,7 @@ describe("PluginHost.load", () => {
   it("lehnt ungültige Konfiguration ab, bevor Code geladen wird", async () => {
     const importModule = vi.fn((p: string) => import(p));
     const { host: h } = host({ importModule });
-    const plugin = await discovered(h, "@factory/plugin-scm-fake");
+    const plugin = await discovered(h, "@quine/plugin-scm-fake");
     await expect(h.load(plugin, { retries: -1 })).rejects.toBeInstanceOf(ConfigError);
     await expect(h.load(plugin, { unbekannt: true })).rejects.toThrow(/unbekannt|additional/);
     await expect(h.load(plugin, { defaultBase: 5 })).rejects.toMatchObject({ code: "config_invalid" });
@@ -118,14 +118,14 @@ describe("PluginHost.load", () => {
   it("verweigert nicht freigegebene Secrets und gibt freigegebene heraus", async () => {
     const source = vi.fn(envSecretSource({ SCM_TOKEN: "geheim", OTHER_TOKEN: "anderes" }));
     const { host: h, warnings } = host({ secrets: source });
-    const loaded = await h.load(await discovered(h, "@factory/plugin-scm-fake"));
+    const loaded = await h.load(await discovered(h, "@quine/plugin-scm-fake"));
     const ctx = (loaded.instance as FakeScm).ctx;
 
     await expect(ctx.secrets("SCM_TOKEN")).resolves.toBe("geheim");
     await expect(ctx.secrets("OTHER_TOKEN")).rejects.toBeInstanceOf(PermissionDeniedError);
     expect(source).toHaveBeenCalledTimes(1);
     expect(warnings.filter((w) => /Secret/.test(w.msg))).toEqual([
-      { name: "@factory/plugin-scm-fake", msg: expect.stringMatching(/verweigert/), data: { secret: "OTHER_TOKEN" } },
+      { name: "@quine/plugin-scm-fake", msg: expect.stringMatching(/verweigert/), data: { secret: "OTHER_TOKEN" } },
     ]);
     // Der Wert eines Secrets landet nie im Log.
     expect(JSON.stringify(warnings)).not.toMatch(/geheim|anderes/);
@@ -133,19 +133,19 @@ describe("PluginHost.load", () => {
 
   it("warnt beim Laden für jede Wildcard im Netzwerkzugriff, nicht für exakte Hosts", async () => {
     const { host: h, warnings } = host();
-    await h.load(await discovered(h, "@factory/plugin-scm-fake"));
+    await h.load(await discovered(h, "@quine/plugin-scm-fake"));
     expect(warnings).toEqual([
-      { name: "@factory/plugin-scm-fake", msg: expect.stringMatching(/Wildcard/), data: { network: "*.example.test" } },
+      { name: "@quine/plugin-scm-fake", msg: expect.stringMatching(/Wildcard/), data: { network: "*.example.test" } },
     ]);
 
     const { host: h2, warnings: w2 } = host();
-    await h2.load(await discovered(h2, "@factory/plugin-agent-fake"));
+    await h2.load(await discovered(h2, "@quine/plugin-agent-fake"));
     expect(w2).toEqual([]);
   });
 
   it("Wildcards erlauben Subdomains, aber nie die Domain selbst", async () => {
     const { host: h } = host();
-    const { permissions } = await h.load(await discovered(h, "@factory/plugin-scm-fake"));
+    const { permissions } = await h.load(await discovered(h, "@quine/plugin-scm-fake"));
     expect(isHostAllowed(permissions, "api.example.test")).toBe(true); // exakt
     expect(isHostAllowed(permissions, "cdn.example.test")).toBe(true); // eine Ebene
     expect(isHostAllowed(permissions, "a.b.example.test")).toBe(true); // tiefer
@@ -156,7 +156,7 @@ describe("PluginHost.load", () => {
   it("lehnt nicht leere Konfiguration ohne configSchema ab, leere ist erlaubt", async () => {
     const importModule = vi.fn((p: string) => import(p));
     const { host: h } = host({ importModule });
-    const plugin = await discovered(h, "@factory/plugin-agent-fake");
+    const plugin = await discovered(h, "@quine/plugin-agent-fake");
     await expect(h.load(plugin, { beliebig: 1 })).rejects.toBeInstanceOf(ConfigError);
     await expect(h.load(plugin, { beliebig: 1 })).rejects.toThrow(/kein configSchema/);
     await expect(h.load(plugin, [1])).rejects.toBeInstanceOf(ConfigError);
@@ -170,13 +170,13 @@ describe("PluginHost.load", () => {
 
   it("gibt ohne Secret-Quelle auch freigegebene Secrets nicht heraus", async () => {
     const { host: h } = host();
-    const loaded = await h.load(await discovered(h, "@factory/plugin-scm-fake"));
+    const loaded = await h.load(await discovered(h, "@quine/plugin-scm-fake"));
     await expect((loaded.instance as FakeScm).ctx.secrets("SCM_TOKEN")).resolves.toBeUndefined();
   });
 
   it("findet den Einstieg über package.json main und wartet asynchrone Fabriken ab", async () => {
     const { host: h } = host();
-    const loaded = await h.load(await discovered(h, "@factory/plugin-agent-fake"));
+    const loaded = await h.load(await discovered(h, "@quine/plugin-agent-fake"));
     expect(loaded.permissions.spawn).toEqual(["fake-agent"]);
     expect(loaded.config).toEqual({});
     const agent = h.list("agent")[0]?.instance;
@@ -185,17 +185,17 @@ describe("PluginHost.load", () => {
 
   it("meldet fehlenden Default-Export, werfende Fabrik und doppeltes Laden", async () => {
     const { host: h } = host();
-    await expect(h.load(await discovered(h, "@factory/plugin-no-default"))).rejects.toThrow(/Default-Export/);
-    await expect(h.load(await discovered(h, "@factory/plugin-factory-throws"))).rejects.toBeInstanceOf(PluginLoadError);
+    await expect(h.load(await discovered(h, "@quine/plugin-no-default"))).rejects.toThrow(/Default-Export/);
+    await expect(h.load(await discovered(h, "@quine/plugin-factory-throws"))).rejects.toBeInstanceOf(PluginLoadError);
 
-    const scm = await discovered(h, "@factory/plugin-scm-fake");
+    const scm = await discovered(h, "@quine/plugin-scm-fake");
     await h.load(scm);
     await expect(h.load(scm)).rejects.toThrow(/bereits geladen/);
   });
 
   it("meldet nicht ladbare Module als PluginLoadError", async () => {
     const { host: h } = host({ importModule: () => Promise.reject(new Error("Syntaxfehler")) });
-    await expect(h.load(await discovered(h, "@factory/plugin-scm-fake"))).rejects.toMatchObject({
+    await expect(h.load(await discovered(h, "@quine/plugin-scm-fake"))).rejects.toMatchObject({
       code: "plugin_load_failed",
     });
   });
@@ -204,8 +204,8 @@ describe("PluginHost.load", () => {
 describe("PluginHost.loadAll", () => {
   it("lädt alle ladbaren Plugins und sammelt die Fehler der anderen", async () => {
     const { host: h } = host();
-    const { loaded, failures } = await h.loadAll({ "@factory/plugin-scm-fake": { defaultBase: "develop" } });
-    expect(loaded.map((p) => p.manifest.name).sort()).toEqual(["@factory/plugin-agent-fake", "@factory/plugin-scm-fake"]);
+    const { loaded, failures } = await h.loadAll({ "@quine/plugin-scm-fake": { defaultBase: "develop" } });
+    expect(loaded.map((p) => p.manifest.name).sort()).toEqual(["@quine/plugin-agent-fake", "@quine/plugin-scm-fake"]);
     expect(h.list("scm")[0]?.config).toEqual({ defaultBase: "develop" });
     expect(failures).toHaveLength(5);
     expect(failures.map((f) => f.error.code).sort()).toEqual([

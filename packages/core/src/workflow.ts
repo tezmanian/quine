@@ -1,4 +1,4 @@
-import type { AutomationLevel, Task, TaskStatus, WorkflowEvent } from "@factory/plugin-sdk";
+import type { AutomationLevel, Task, TaskStatus, WorkflowEvent } from "@quine/plugin-sdk";
 import { FactoryError, InvalidTransitionError } from "./errors.js";
 
 /**
