@@ -262,7 +262,11 @@ export interface Job {
   status: "queued" | "locked" | "done" | "failed";
   attempts: number;
   lockedUntil?: IsoDate;
+  /** Neu bei jeder Vergabe durch `claim`; nur der aktuelle Inhaber kann den Job abschließen. */
+  lockToken?: string;
   runAfter?: IsoDate;
+  /** Letzte Fehlermeldung aus `fail`. */
+  lastError?: string;
 }
 
 export interface Repo<T extends { id: Id }> {
@@ -284,8 +288,10 @@ export interface StorageProvider {
     enqueue(kind: string, payload: unknown, opts?: { runAfter?: IsoDate }): Promise<Job>;
     /** Holt und sperrt den nächsten Job atomar. Nur der Server ruft das auf. */
     claim(kinds: string[], lockMs: number): Promise<Job | undefined>;
-    complete(id: Id): Promise<void>;
-    fail(id: Id, error: string, retryAfter?: IsoDate): Promise<void>;
+    /** Wirft, wenn `lockToken` nicht zur aktuellen Vergabe passt (Sperre abgelaufen und neu vergeben). */
+    complete(id: Id, lockToken: string): Promise<void>;
+    /** Wie `complete`; mit `retryAfter` zurück in die Warteschlange, sonst endgültig `failed`. */
+    fail(id: Id, lockToken: string, error: string, retryAfter?: IsoDate): Promise<void>;
   };
   transaction<R>(fn: (s: StorageProvider) => Promise<R>): Promise<R>;
 }
