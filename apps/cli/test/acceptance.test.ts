@@ -67,6 +67,8 @@ interface Script {
   /** Läufe von GitHub Actions (Ersatz, wenn Check-Runs 403 liefern) */
   actionsRuns?: { name: string; status: string; conclusion: string | null }[];
   actionsStatus?: number;
+  /** Dateien auf dem Standard-Branch des Test-Repos */
+  tree?: string[];
 }
 
 function fake(script: Script) {
@@ -103,6 +105,9 @@ function fake(script: Script) {
       if (path === "/repos/acme/widgets") return json({ permissions: { push: script.githubPush ?? true }, default_branch: "main" });
       if (path.startsWith("/repos/acme/widgets/pulls/7/files")) return json(script.files ?? []);
       if (path === "/repos/acme/widgets/pulls/7") return json({ head: { sha: "abc123" } });
+      if (path.startsWith("/repos/acme/widgets/git/trees/main")) {
+        return json({ tree: (script.tree ?? ["README.md", "package.json", "test/smoke.test.js"]).map((p) => ({ path: p, type: "blob" })) });
+      }
       if (path.startsWith("/repos/acme/widgets/actions/runs?head_sha=abc123")) {
         return json({ workflow_runs: script.actionsRuns ?? [{ name: "test", status: "completed", conclusion: "success" }] }, script.actionsStatus ?? 200);
       }
@@ -215,6 +220,15 @@ describe("runAcceptance", () => {
     const report = await runAcceptance(base(f));
     expect(report.ok).toBe(false);
     expect(report.steps.at(-1)?.detail).toContain("Actions: Read-only");
+  });
+
+  it("Test-Repo enthält add schon: Abbruch vor dem Senden der Aufgabe, mit den Dateien in der Meldung", async () => {
+    const { f, calls } = fake({ statuses: ["awaiting-approval", "in-review"], files: GOOD_FILES, tree: ["README.md", "src/add.js", "test/add.test.js"] });
+    const report = await runAcceptance(base(f));
+    expect(report.ok).toBe(false);
+    expect(report.steps.at(-1)).toMatchObject({ ok: false, name: "Test-Repo enthält noch keine Funktion add" });
+    expect(report.steps.at(-1)?.detail).toContain("src/add.js");
+    expect(calls.some((c) => c.url.endsWith("/api/tasks") && c.method === "POST")).toBe(false);
   });
 
   it("Merge nicht möglich: nicht bestanden", async () => {

@@ -24,7 +24,7 @@ pnpm e2e:phase1 -- --repo besitzer/test-repo --report data/abnahme-1.md
 
 Das Skript `scripts/e2e-phase1.ts` arbeitet gegen die laufende Instanz:
 
-1. prüft, dass der Server antwortet und das GitHub-Token in das Repo schreiben darf,
+1. prüft, dass der Server antwortet, das GitHub-Token in das Repo schreiben darf und es noch keine Funktion `add` gibt (nach einem gemergten Lauf `src/add.*` und den Test wieder entfernen),
 2. legt ein Projekt für das Repo an (oder nimmt das vorhandene; Autopilot wird auf Halbautomatisch gestellt, damit der Plan freigegeben werden kann),
 3. sendet die Aufgabe **„Füge eine Funktion add(a, b) mit Test hinzu“**,
 4. wartet auf den Plan (bis 20 Minuten) und gibt ihn frei,
