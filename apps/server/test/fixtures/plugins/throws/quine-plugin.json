@@ -1,0 +1,7 @@
+{
+  "name": "@quine/plugin-throws",
+  "version": "0.0.1",
+  "extensionPoint": "notifier",
+  "displayName": "Startet nicht",
+  "permissions": {}
+}

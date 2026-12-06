@@ -1,0 +1,12 @@
+{
+  "name": "@quine/plugin-storage-other",
+  "version": "0.0.1",
+  "extensionPoint": "storage",
+  "displayName": "Zweiter Speicher",
+  "permissions": {},
+  "configSchema": {
+    "type": "object",
+    "properties": { "path": { "type": "string" } },
+    "additionalProperties": false
+  }
+}

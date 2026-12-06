@@ -1,0 +1,280 @@
+import { createHash, timingSafeEqual } from "node:crypto";
+import { upgradeWebSocket } from "@hono/node-server";
+import { Hono, type Context, type MiddlewareHandler } from "hono";
+import { HTTPException } from "hono/http-exception";
+import type { ContentfulStatusCode } from "hono/utils/http-status";
+import { z } from "zod";
+import { TASK_STATUSES } from "@quine/core";
+import type { AgentEvent } from "@quine/plugin-sdk";
+import { ApiError, notFound, toHttpError } from "./errors.js";
+import type { Quine } from "./quine.js";
+import { agentEventSchema } from "./worker-service.js";
+
+// ---------------------------------------------------------------------------
+// Hilfen
+// ---------------------------------------------------------------------------
+
+/** Liest den JSON-Body und prüft ihn. Ein leerer Body zählt als `{}`, wenn `allowEmpty` gesetzt ist. */
+async function readBody<S extends z.ZodTypeAny>(c: Context, schema: S, allowEmpty = false): Promise<z.infer<S>> {
+  const text = await c.req.text();
+  if (text.trim() === "") {
+    if (allowEmpty) return schema.parse({}) as z.infer<S>;
+    throw new ApiError(400, "invalid_json", "Anfrage braucht einen JSON-Body");
+  }
+  let json: unknown;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    throw new ApiError(400, "invalid_json", "Anfrage ist kein gültiges JSON");
+  }
+  return schema.parse(json) as z.infer<S>;
+}
+
+function query<S extends z.ZodTypeAny>(c: Context, schema: S): z.infer<S> {
+  return schema.parse(c.req.query()) as z.infer<S>;
+}
+
+const status = (code: number): ContentfulStatusCode => code as ContentfulStatusCode;
+
+/** Prüft `Authorization: Bearer <token>` in konstanter Zeit. */
+function bearer(token: string): MiddlewareHandler {
+  const expected = createHash("sha256").update(token).digest();
+  return async (c, next) => {
+    const header = c.req.header("authorization") ?? "";
+    const match = /^Bearer\s+(.+)$/i.exec(header);
+    const given = createHash("sha256")
+      .update(match?.[1] ?? "")
+      .digest();
+    if (!match || !timingSafeEqual(given, expected)) {
+      c.header("WWW-Authenticate", 'Bearer realm="quine-worker"');
+      return c.json({ error: { code: "unauthorized", message: "Worker-Token fehlt oder ist falsch" } }, 401);
+    }
+    await next();
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Eingabeformen
+// ---------------------------------------------------------------------------
+
+const automation = z.enum(["suggest", "semi-auto", "autopilot"]);
+const maxParallel = z.number().int().min(1).max(100);
+
+const newProject = z
+  .object({
+    name: z.string().trim().min(1),
+    repoUrl: z.string().trim().min(1),
+    scmPlugin: z.string().trim().min(1),
+    trackerPlugin: z.string().trim().min(1).optional(),
+    automation: automation.default("suggest"),
+    intakeLabel: z.string().trim().min(1).default("factory"),
+    maxParallelRuns: maxParallel.default(2),
+  })
+  .strict();
+
+const projectPatch = z
+  .object({
+    name: z.string().trim().min(1).optional(),
+    automation: automation.optional(),
+    intakeLabel: z.string().trim().min(1).optional(),
+    maxParallelRuns: maxParallel.optional(),
+  })
+  .strict();
+
+const newTask = z
+  .object({
+    projectId: z.string().min(1),
+    title: z.string().trim().min(1),
+    body: z.string().default(""),
+    priority: z.number().int().min(0).default(1),
+    dependsOn: z.array(z.string().min(1)).default([]),
+  })
+  .strict();
+
+const taskStatus = z.enum(TASK_STATUSES);
+const runStatus = z.enum(["queued", "running", "succeeded", "failed", "cancelled", "limit-paused"]);
+
+const reasonBody = z.object({ reason: z.string().optional() }).strict();
+const approveBody = z.object({ by: z.string().trim().min(1).default("operator"), comment: z.string().optional() }).strict();
+const rejectBody = z
+  .object({ by: z.string().trim().min(1).default("operator"), comment: z.string().trim().min(1, "Kommentar ist Pflicht") })
+  .strict();
+const configBody = z.record(z.unknown());
+
+const claimBody = z
+  .object({ kinds: z.array(z.string()).optional(), agent: z.string().trim().min(1).optional() })
+  .strict();
+const eventsBody = z.union([
+  agentEventSchema,
+  z.array(agentEventSchema).min(1),
+  z.object({ events: z.array(agentEventSchema).min(1) }).strict(),
+]);
+const completeBody = z
+  .object({
+    lockToken: z.string().min(1),
+    runId: z.string().min(1).optional(),
+    result: z.object({ plan: z.unknown().optional(), summary: z.string().optional() }).optional(),
+  })
+  .strict();
+const failBody = z
+  .object({ lockToken: z.string().min(1), error: z.string().min(1), runId: z.string().min(1).optional() })
+  .strict();
+
+// ---------------------------------------------------------------------------
+// App
+// ---------------------------------------------------------------------------
+
+/**
+ * Baut die HTTP-App: REST (`/api`), Worker-API (`/worker`, nur mit Token),
+ * WebSocket (`/events`) und `/health`. Die WebSocket-Verbindung braucht beim
+ * Start `serve({ websocket })` (siehe `server.ts`).
+ */
+export function createApp(quine: Quine): Hono {
+  const app = new Hono();
+
+  app.onError((error, c) => {
+    const mapped = toHttpError(error);
+    if (mapped) return c.json(mapped.body, status(mapped.status));
+    if (error instanceof HTTPException) return error.getResponse();
+    quine.log.error("Unbehandelter Fehler in der API", { path: c.req.path, message: error instanceof Error ? error.message : String(error) });
+    return c.json({ error: { code: "internal", message: "Interner Fehler" } }, 500);
+  });
+  app.notFound((c) => c.json({ error: { code: "not_found", message: `${c.req.method} ${c.req.path} gibt es nicht` } }, 404));
+
+  app.get("/health", (c) => c.json({ ok: true, storage: quine.storage.id, workerApi: quine.config.workerToken !== undefined }));
+
+  mountApi(app, quine);
+  if (quine.config.workerToken !== undefined) mountWorker(app, quine, quine.config.workerToken);
+  else quine.log.warn("QUINE_WORKER_TOKEN ist nicht gesetzt: Die Worker-API ist abgeschaltet");
+
+  app.get(
+    "/events",
+    upgradeWebSocket(() => {
+      let off: (() => void) | undefined;
+      return {
+        onOpen: (_event, ws) => {
+          off = quine.hub.add({ send: (message) => ws.send(message) });
+        },
+        onClose: () => off?.(),
+        onError: () => off?.(),
+      };
+    }),
+  );
+
+  return app;
+}
+
+function mountApi(app: Hono, quine: Quine): void {
+  const { storage, tasks, plugins } = quine;
+  const api = new Hono();
+
+  // ---- Projekte
+  api.get("/projects", async (c) => c.json(await storage.projects.list()));
+  api.post("/projects", async (c) => c.json(await tasks.createProject(await readBody(c, newProject)), 201));
+  api.get("/projects/:id", async (c) => {
+    const project = await storage.projects.get(c.req.param("id"));
+    if (!project) throw notFound("Projekt", c.req.param("id"));
+    return c.json(project);
+  });
+  api.patch("/projects/:id", async (c) => c.json(await tasks.updateProject(c.req.param("id"), await readBody(c, projectPatch))));
+
+  // ---- Aufgaben
+  api.get("/tasks", async (c) => {
+    const q = query(c, z.object({ projectId: z.string().optional(), status: taskStatus.optional() }));
+    return c.json(await storage.tasks.list({ ...(q.projectId ? { projectId: q.projectId } : {}), ...(q.status ? { status: q.status } : {}) }));
+  });
+  api.post("/tasks", async (c) => c.json(await tasks.createTask(await readBody(c, newTask)), 201));
+  api.get("/tasks/:id", async (c) => {
+    const task = await storage.tasks.get(c.req.param("id"));
+    if (!task) throw notFound("Aufgabe", c.req.param("id"));
+    return c.json(task);
+  });
+  api.post("/tasks/:id/cancel", async (c) =>
+    c.json(await tasks.cancelTask(c.req.param("id"), (await readBody(c, reasonBody, true)).reason)),
+  );
+  api.post("/tasks/:id/retry", async (c) => c.json(await tasks.retryTask(c.req.param("id"))));
+  api.post("/tasks/:id/start", async (c) => c.json(await tasks.startTask(c.req.param("id"))));
+  api.get("/tasks/:id/plans", async (c) => {
+    await requireTask(quine, c.req.param("id"));
+    return c.json(await storage.plans.list({ taskId: c.req.param("id") }));
+  });
+  api.get("/tasks/:id/runs", async (c) => {
+    await requireTask(quine, c.req.param("id"));
+    return c.json(await storage.runs.list({ taskId: c.req.param("id") }));
+  });
+
+  // ---- Pläne
+  api.get("/plans", async (c) => {
+    const q = query(c, z.object({ taskId: z.string().optional() }));
+    return c.json(await storage.plans.list(q.taskId ? { taskId: q.taskId } : {}));
+  });
+  api.get("/plans/:id", async (c) => {
+    const plan = await storage.plans.get(c.req.param("id"));
+    if (!plan) throw notFound("Plan", c.req.param("id"));
+    return c.json(plan);
+  });
+  api.post("/plans/:id/approve", async (c) =>
+    c.json(await tasks.approvePlan(c.req.param("id"), await readBody(c, approveBody, true))),
+  );
+  api.post("/plans/:id/reject", async (c) => c.json(await tasks.rejectPlan(c.req.param("id"), await readBody(c, rejectBody))));
+
+  // ---- Läufe
+  api.get("/runs", async (c) => {
+    const q = query(c, z.object({ taskId: z.string().optional(), status: runStatus.optional() }));
+    return c.json(await storage.runs.list({ ...(q.taskId ? { taskId: q.taskId } : {}), ...(q.status ? { status: q.status } : {}) }));
+  });
+  api.get("/runs/:id", async (c) => {
+    const run = await storage.runs.get(c.req.param("id"));
+    if (!run) throw notFound("Lauf", c.req.param("id"));
+    return c.json(run);
+  });
+
+  // ---- Plugins (Namen enthalten "/", deshalb Pfad von Hand zerlegen; %2F wird ebenfalls verstanden)
+  api.get("/plugins", (c) => c.json(plugins.list()));
+  api.get("/plugins/*", (c) => c.json(plugins.getConfig(pluginNameFromPath(c.req.path))));
+  api.put("/plugins/*", async (c) => c.json(plugins.setConfig(pluginNameFromPath(c.req.path), await readBody(c, configBody))));
+
+  app.route("/api", api);
+}
+
+function pluginNameFromPath(path: string): string {
+  const rest = path.slice("/api/plugins/".length).replace(/\/config\/?$/, "");
+  let name: string;
+  try {
+    name = decodeURIComponent(rest);
+  } catch {
+    throw new ApiError(400, "invalid_request", "Plugin-Name ist nicht gültig kodiert");
+  }
+  if (name === "" || !path.replace(/\/$/, "").endsWith("/config")) {
+    throw new ApiError(404, "not_found", "Erwartet /api/plugins/<name>/config");
+  }
+  return name;
+}
+
+async function requireTask(quine: Quine, id: string): Promise<void> {
+  if (!(await quine.storage.tasks.get(id))) throw notFound("Aufgabe", id);
+}
+
+function mountWorker(app: Hono, quine: Quine, token: string): void {
+  const { worker } = quine;
+  const api = new Hono();
+  api.use("*", bearer(token));
+
+  api.post("/claim", async (c) => {
+    const input = await readBody(c, claimBody, true);
+    const result = await worker.claim(input);
+    return result ? c.json(result) : c.body(null, 204);
+  });
+
+  api.post("/runs/:id/events", async (c) => {
+    const parsed = await readBody(c, eventsBody);
+    // Die Form ist durch das Schema geprüft; `input` ist dort optional, im SDK-Typ nicht.
+    const events = (Array.isArray(parsed) ? parsed : "events" in parsed ? parsed.events : [parsed]) as AgentEvent[];
+    return c.json(await worker.acceptEvents(c.req.param("id"), events));
+  });
+
+  api.post("/jobs/:id/complete", async (c) => c.json(await worker.complete(c.req.param("id"), await readBody(c, completeBody))));
+  api.post("/jobs/:id/fail", async (c) => c.json(await worker.fail(c.req.param("id"), await readBody(c, failBody))));
+
+  app.route("/worker", api);
+}
