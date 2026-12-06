@@ -37,16 +37,12 @@ function query<S extends z.ZodTypeAny>(c: Context, schema: S): z.infer<S> {
 
 const status = (code: number): ContentfulStatusCode => code as ContentfulStatusCode;
 
-/**
- * Prüft `Authorization: Bearer <token>` in konstanter Zeit. Mit `queryParam` wird der Token auch als
- * Abfrageparameter akzeptiert (Browser können bei WebSockets keine Header setzen).
- */
-function bearer(token: string, realm: string, queryParam?: string): MiddlewareHandler {
+/** Prüft `Authorization: Bearer <token>` in konstanter Zeit. Das Token steht nie in einer URL. */
+function bearer(token: string, realm: string): MiddlewareHandler {
   const expected = createHash("sha256").update(token).digest();
   return async (c, next) => {
     const header = c.req.header("authorization") ?? "";
-    const fromHeader = /^Bearer\s+(.+)$/i.exec(header)?.[1];
-    const given = fromHeader ?? (queryParam === undefined ? undefined : c.req.query(queryParam));
+    const given = /^Bearer\s+(.+)$/i.exec(header)?.[1];
     const digest = createHash("sha256")
       .update(given ?? "")
       .digest();
@@ -104,6 +100,7 @@ const approveBody = z.object({ by: z.string().trim().min(1).default("operator"),
 const rejectBody = z
   .object({ by: z.string().trim().min(1).default("operator"), comment: z.string().trim().min(1, "Kommentar ist Pflicht") })
   .strict();
+const requestChangesBody = z.object({ comment: z.string().trim().min(1, "Kommentar ist Pflicht").max(10_000) }).strict();
 const configBody = z.record(z.unknown());
 
 const claimBody = z
@@ -146,11 +143,24 @@ export function createApp(quine: Quine): Hono {
 
   app.get("/health", (c) => c.json({ ok: true, storage: quine.storage.id, workerApi: quine.config.workerToken !== undefined }));
 
-  const { uiToken } = quine.config;
-  if (uiToken !== undefined) {
-    app.use("/api/*", bearer(uiToken, "quine-ui"));
-    app.use("/events", bearer(uiToken, "quine-ui", "access_token"));
-  }
+  const { uiToken, webOrigins } = quine.config;
+  if (uiToken !== undefined) app.use("/api/*", bearer(uiToken, "quine-ui"));
+
+  // WebSocket /events (Entscheidung 0013, Punkt 2): Browser schicken `Origin`; nur die Web-UI darf verbinden
+  // (Schutz davor, dass eine fremde Webseite im Browser des Betreibers mitlauscht). Clients ohne `Origin` (Skripte, Tests)
+  // sind keine Browser. Mit UI-Token braucht die Verbindung ein einmaliges Ticket (`POST /api/events-ticket`) oder den Bearer-Header.
+  const bearerForEvents = uiToken === undefined ? undefined : bearer(uiToken, "quine-ui");
+  app.use("/events", async (c, next) => {
+    const origin = c.req.header("origin");
+    if (origin !== undefined && !webOrigins.includes(origin.toLowerCase())) {
+      return c.json({ error: { code: "origin_not_allowed", message: "Dieser Ursprung darf sich nicht mit /events verbinden (QUINE_WEB_ORIGIN)" } }, 403);
+    }
+    if (bearerForEvents === undefined) return next();
+    if (/^Bearer\s+/i.test(c.req.header("authorization") ?? "")) return bearerForEvents(c, next);
+    if (quine.tickets.consume(c.req.query("ticket"))) return next();
+    c.header("WWW-Authenticate", 'Bearer realm="quine-ui"');
+    return c.json({ error: { code: "unauthorized", message: "Ticket fehlt, ist abgelaufen oder wurde schon benutzt" } }, 401);
+  });
   mountApi(app, quine);
   if (quine.config.workerToken !== undefined) mountWorker(app, quine, quine.config.workerToken);
   else quine.log.warn("QUINE_WORKER_TOKEN ist nicht gesetzt: Die Worker-API ist abgeschaltet");
@@ -175,6 +185,9 @@ export function createApp(quine: Quine): Hono {
 function mountApi(app: Hono, quine: Quine): void {
   const { storage, tasks, plugins } = quine;
   const api = new Hono();
+
+  // ---- WebSocket-Ticket (die Web-UI holt es über ihren Server, der das UI-Token kennt)
+  api.post("/events-ticket", (c) => c.json(quine.tickets.issue()));
 
   // ---- Projekte
   api.get("/projects", async (c) => c.json(await storage.projects.list()));
@@ -202,6 +215,11 @@ function mountApi(app: Hono, quine: Quine): void {
     c.json(await taskView(storage, await tasks.cancelTask(c.req.param("id"), (await readBody(c, reasonBody, true)).reason))),
   );
   api.post("/tasks/:id/retry", async (c) => c.json(await taskView(storage, await tasks.retryTask(c.req.param("id")))));
+  api.post("/tasks/:id/request-changes", async (c) => {
+    const { comment } = await readBody(c, requestChangesBody);
+    const { task, prCommented } = await tasks.requestChanges(c.req.param("id"), comment);
+    return c.json({ task: await taskView(storage, task), prCommented });
+  });
   api.post("/tasks/:id/start", async (c) => c.json(await taskView(storage, await tasks.startTask(c.req.param("id")))));
   api.get("/tasks/:id/plans", async (c) => {
     await requireTask(quine, c.req.param("id"));
@@ -235,6 +253,11 @@ function mountApi(app: Hono, quine: Quine): void {
   api.get("/runs", async (c) => {
     const q = query(c, z.object({ taskId: z.string().optional(), status: runStatus.optional() }));
     return c.json(await storage.runs.list({ ...(q.taskId ? { taskId: q.taskId } : {}), ...(q.status ? { status: q.status } : {}) }));
+  });
+  api.get("/runs/:id/events", async (c) => {
+    const id = c.req.param("id");
+    if (!(await storage.runs.get(id))) throw notFound("Lauf", id);
+    return c.json(await quine.history.read(id));
   });
   api.get("/runs/:id", async (c) => {
     const run = await storage.runs.get(c.req.param("id"));

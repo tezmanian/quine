@@ -76,7 +76,9 @@ describe("loadConfig", () => {
     const { config } = loadConfig({ QUINE_DATA_DIR: tempDir() });
     expect(config).toMatchObject({
       host: "127.0.0.1",
-      port: 3000,
+      port: 3001,
+      webOrigins: ["http://localhost:3000", "http://127.0.0.1:3000"],
+      runLogMaxBytes: 5 * 1024 * 1024,
       maxAttempts: 3,
       lockMs: 5 * 60_000,
       uiToken: undefined,

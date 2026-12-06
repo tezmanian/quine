@@ -24,9 +24,9 @@ Die Quine baut aus Chat-Eingaben, Tickets und bestehender Software lauffähige P
 | `plugins/agent-claude-code` | `AgentAdapter` über `claude -p --output-format stream-json`, MCP-Konfiguration, Freigabe-Werkzeug | Test mit aufgezeichnetem Stream; ein echter Lauf manuell dokumentiert |
 | `plugins/sandbox-docker` | `SandboxProvider` mit Docker, Git-Worktree je Lauf, Netz-Allowlist, CLI-Anmeldeordner nur lesend | Integrationstest: create, exec, destroy |
 | `plugins/scm-github` | `ScmProvider` für GitHub über Octokit (Token mit minimalen Rechten, Git-Zugangsdaten nur als Umgebung eines Prozesses) | Tests gegen gemockte API (msw); ein echter Lauf (`try-pr`) manuell dokumentiert |
-| `apps/server` | REST + WebSocket, Scheduler (Job-Tabelle, `maxParallelRuns`, Abo-Limits), Plugin-Konfiguration | API-Tests |
+| `apps/server` | REST + WebSocket (Port 3001; Ticket und Ursprungsprüfung für den Browser), Verlauf der Lauf-Ereignisse, Änderungswünsche, Scheduler (Job-Tabelle, `maxParallelRuns`, Abo-Limits), Plugin-Konfiguration | API-Tests |
 | `apps/worker` | Holt Jobs über die API, startet Sandbox + Agent, streamt `AgentEvent`s zurück; committet und pusht nach einem Build den Branch `quine/<taskId>` | End-to-End-Test mit Fake-Agent und echtem lokalem Git-Remote |
-| `apps/web` | Next.js (App Router): Chat, Aufgabenliste, Live-Log, Plan-Freigabe, Diff-Ansicht | Playwright-Smoke-Test |
+| `apps/web` | Next.js 16 (App Router, Port 3000): Projekte, Chat, Board, Aufgabe mit Plan-Freigabe, Live-Log und geänderten Dateien, Plugins mit Konfigurationsformular; Zugriff auf den Server nur über den Next.js-Server (Diff: der Pull Request) | Unit-Tests der Logik, Playwright-Smoke-Test |
 
 **Tor Phase 1:** Eine Chat-Aufgabe in einem Test-Repo führt zu einem Pull Request mit grünen Tests.
 

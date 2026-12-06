@@ -10,7 +10,7 @@ export const DEFAULT_SANDBOX_PLUGIN = "@quine/plugin-sandbox-docker";
 export const DEFAULT_SCM_PLUGIN = "@quine/plugin-scm-github";
 
 export interface WorkerConfig {
-  /** Basis-URL des Servers, z. B. `http://127.0.0.1:3000` (`QUINE_SERVER_URL`) */
+  /** Basis-URL des Servers, z. B. `http://127.0.0.1:3001` (`QUINE_SERVER_URL`) */
   serverUrl: string;
   /** Bearer-Token der Worker-API (`QUINE_WORKER_TOKEN`) */
   workerToken: string;
@@ -92,7 +92,7 @@ export function loadWorkerConfig(processEnv: Env = process.env, overrides: Parti
   const env: Env = merged;
 
   const serverUrl = overrides.serverUrl ?? env["QUINE_SERVER_URL"];
-  if (serverUrl === undefined) throw new Error("QUINE_SERVER_URL fehlt (z. B. http://127.0.0.1:3000)");
+  if (serverUrl === undefined) throw new Error("QUINE_SERVER_URL fehlt (z. B. http://127.0.0.1:3001)");
   let parsed: URL;
   try {
     parsed = new URL(serverUrl);

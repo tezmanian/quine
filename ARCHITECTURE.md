@@ -3,7 +3,8 @@
 ## Überblick
 
 ```
-apps/web (Next.js) ──REST/WS──► apps/server ──Jobs/Ereignisse über API──► apps/worker
+Browser ──► apps/web (Next.js, :3000) ──REST──► apps/server (:3001) ──Jobs/Ereignisse über API──► apps/worker
+   └──────── WebSocket mit Ticket ────────────────┘
                                    │                                         │
                                    ├─ packages/core (Plugin-Host, Workflows) ├─ Sandbox je Lauf (Docker, Git-Worktree)
                                    └─ Storage-Plugin (SQLite)                └─ Agent-CLI mit Abo + MCP-Werkzeuge
@@ -17,8 +18,8 @@ apps/web (Next.js) ──REST/WS──► apps/server ──Jobs/Ereignisse übe
 
 ```
 apps/
-  web/        Next.js App Router, shadcn/ui
-  server/     Node 22+, TypeScript, Fastify oder Hono, WebSocket
+  web/        Next.js 16 App Router, Tailwind, shadcn/ui (Port 3000)
+  server/     Node 22+, TypeScript, Hono, WebSocket (Port 3001)
   worker/     Node 22+, TypeScript
 packages/
   plugin-sdk/ Interfaces (Vertrag, nur mit Freigabe ändern)
@@ -133,8 +134,10 @@ Hono mit `@hono/node-server` (WebSocket über dessen eingebaute `upgradeWebSocke
 | --- | --- | --- |
 | `QUINE_DATA_DIR` | `./data` | Datenordner, absolut aufgelöst und angelegt; enthält `quine.db`, `plugins.json`, `.env` |
 | `QUINE_WORKER_TOKEN` | – | Bearer-Token der Worker-API; ohne Token ist die Worker-API abgeschaltet (404) |
-| `QUINE_HOST`, `QUINE_PORT` | `127.0.0.1`, `3000` | Adresse. Alles außer `127.0.0.1`, `localhost`, `::1` startet nur mit `QUINE_UI_TOKEN` |
-| `QUINE_UI_TOKEN` | – | Bearer-Token für `/api` und `/events` (Pflicht bei nicht lokaler Adresse, sonst optional). Für `/events` geht auch `?access_token=` (Browser können bei WebSockets keine Header setzen). `/health` bleibt offen. Eine richtige Anmeldung ist eine eigene Entscheidung |
+| `QUINE_HOST`, `QUINE_PORT` | `127.0.0.1`, `3001` | Adresse. Alles außer `127.0.0.1`, `localhost`, `::1` startet nur mit `QUINE_UI_TOKEN` |
+| `QUINE_UI_TOKEN` | – | Bearer-Token für `/api` und `/events` (Pflicht bei nicht lokaler Adresse, sonst optional). Für `/events` braucht ein Browser ein Ticket (siehe unten); `?access_token=` gibt es nicht mehr. `/health` bleibt offen. Eine richtige Anmeldung ist eine eigene Entscheidung |
+| `QUINE_WEB_ORIGIN` | `http://localhost:3000`, `http://127.0.0.1:3000` | Erlaubte Ursprünge (`Origin`) für den WebSocket `/events`, kommagetrennt; andere Ursprünge bekommen 403 (Entscheidung 0013, Punkt 2) |
+| `QUINE_RUN_LOG_MAX_BYTES` | 5 MB | Höchstgröße des Verlaufs der Lauf-Ereignisse je Lauf |
 | `QUINE_MAX_ATTEMPTS` | `3` | Höchstzahl Vergaben je Job |
 | `QUINE_LOCK_MS` | 5 Minuten | Dauer der Job-Sperre je Vergabe und je Herzschlag |
 | `QUINE_RETRY_DELAY_MS` | 30 s | Wartezeit bis zum nächsten Versuch nach `fail` |
@@ -149,7 +152,13 @@ Hono mit `@hono/node-server` (WebSocket über dessen eingebaute `upgradeWebSocke
 
 **Workflow:** Jede Statusänderung läuft über `next()` aus `@quine/core` (`TaskWorkflow`) und erzeugt `task.status` mit `via` und optional `reason`; verbotene Übergänge sind HTTP 409. Jede Aktion ist eine Transaktion, Ereignisse gehen erst nach dem Commit raus. Neue Aufgaben gehen sofort über `triage` und `triaged` nach `planning` (Phase 1 hat keinen Triage-Agenten). Wird ein Plan im Autopilot automatisch freigegeben, bekommt er `approval.by = "autopilot"`, damit `retry` später direkt nach `queued` führt.
 
-**REST (`/api`, für die UI):** `GET/POST /projects`, `GET/PATCH /projects/:id`; `GET/POST /tasks`, `GET /tasks/:id`, `POST /tasks/:id/{cancel,retry,start}`, `GET /tasks/:id/{plans,runs}`; `GET /plans`, `GET /plans/:id`, `POST /plans/:id/{approve,reject}` (Ablehnen verlangt `comment`, danach `replan`); `GET /runs`, `GET /runs/:id`; `GET /plugins`, `GET|PUT /plugins/<name>/config`. Aufgaben haben zusätzlich `blockedBy: [{ id, status }]`: die Abhängigkeiten, die `cancelled` oder `failed` sind (leer bei erledigten und abgebrochenen Aufgaben). Solche Aufgaben bleiben stehen, der Server bricht sie nicht ab. Fehler: `{ "error": { code, message, details? } }`.
+**REST (`/api`, für die UI):** `GET/POST /projects`, `GET/PATCH /projects/:id`; `GET/POST /tasks`, `GET /tasks/:id`, `POST /tasks/:id/{cancel,retry,start}`, `GET /tasks/:id/{plans,runs}`; `GET /plans`, `GET /plans/:id`, `POST /plans/:id/{approve,reject}` (Ablehnen verlangt `comment`, danach `replan`); `GET /runs`, `GET /runs/:id`, `GET /runs/:id/events` (Verlauf); `POST /tasks/:id/request-changes`; `POST /events-ticket`; `GET /plugins` (mit `configSchema` und `secrets: [{ name, set }]`, nie Werte), `GET|PUT /plugins/<name>/config`. Aufgaben haben zusätzlich `blockedBy: [{ id, status }]`: die Abhängigkeiten, die `cancelled` oder `failed` sind (leer bei erledigten und abgebrochenen Aufgaben). Solche Aufgaben bleiben stehen, der Server bricht sie nicht ab. Fehler: `{ "error": { code, message, details? } }`.
+
+**Für die Web-UI (Entscheidung 0013, Punkt 2):**
+
+- **WebSocket `/events`:** Browser können dort keinen Header setzen, und das UI-Token gehört nicht in eine URL. Die Web-UI holt deshalb über ihren eigenen Server `POST /api/events-ticket` → `{ ticket, expiresAt }`: zufällig, **60 Sekunden** gültig, **einmal** nutzbar, nur im Arbeitsspeicher (`TicketStore`). `/events?ticket=…` nimmt es an. Mit `QUINE_UI_TOKEN` braucht die Verbindung ein Ticket oder den Bearer-Header (Skripte); ohne UI-Token (lokal) ist `/events` offen. `?access_token=` ist entfernt. Hat die Anfrage einen `Origin`-Header, muss er in `QUINE_WEB_ORIGIN` stehen (sonst 403, vor der Prüfung des Tickets); Clients ohne `Origin` sind keine Browser.
+- **Verlauf der Lauf-Ereignisse** (`RunHistory`): Der Server schreibt jedes `run.event` als JSON-Zeile `{ at, event }` nach `<QUINE_DATA_DIR>/runs/<runId>.jsonl` (je Lauf nacheinander, in Reihenfolge; Ereignisse sind Protokoll, keine Domänendaten, die Datenbank bleibt frei davon). Ab `QUINE_RUN_LOG_MAX_BYTES` (5 MB) kommt eine Abschlusszeile `{ truncated: true }` und nichts mehr; das gilt auch nach einem Neustart. `GET /api/runs/:id/events` → `{ events: [{ at, event }], truncated }`, auch nach einem Neustart des Servers lesbar (die Datei bleibt), unbekannter Lauf 404.
+- **Änderungen anfordern:** `POST /api/tasks/:id/request-changes` `{ comment }` (Pflicht, höchstens 10 000 Zeichen) → `changes-requested` über `next()` (nur aus `in-review`, sonst 409): Suggest und Semi-Auto gehen nach `planning`, Autopilot nach `queued`. Der Kommentar wird als Abschnitt „Änderungswunsch (<Zeit>): …“ an den Text der Aufgabe gehängt, den Planer und Umsetzer beide im Prompt haben (so erreicht er auch den Autopilot, der nicht neu plant), und als Kommentar an den PR geschrieben (`prCommented`; scheitert das, wird es nur geloggt).
 
 **Worker-API (`/worker`, Bearer-Token):**
 
@@ -177,6 +186,16 @@ Hono mit `@hono/node-server` (WebSocket über dessen eingebaute `upgradeWebSocke
 - **Speicherung:** `pullRequest` ist eine Spalte (`runs.pull_request`, JSON) des Storage-Plugins. Das Feld ist `Run.pullRequest` im SDK (Entscheidung 0012, Punkt 1). `GET /api/runs` und `/api/tasks/:id/runs` liefern `pullRequest` am Lauf, `GET /api/tasks` und `/api/tasks/:id` an der Aufgabe (`TaskView.pullRequest`: PR des jüngsten Laufs, der einen hat).
 - **Abfrage statt Webhooks (Phase 1):** Alle `QUINE_PR_POLL_MS` fragt der Server für jede Aufgabe in `in-review` `getPullRequest` ab. `merged` → Ereignis `merged` (Aufgabe `done`), geschlossen ohne Merge → `pr-closed` (`cancelled`), beides über `tryApply`/`next()` (hat ein Mensch die Aufgabe inzwischen anders bewegt, bleibt es dabei). Ein Fehler bei einer Aufgabe (Hoster nicht erreichbar) wird geloggt und hält die anderen nicht auf. `main.ts` startet die Abfrage; `startQuine` allein nicht.
 - **Projekt anlegen:** `POST /api/projects` prüft `repoUrl` gegen das SCM-Plugin des Projekts: Das Plugin muss geladen sein und ein `scm`-Plugin sein (sonst 400 `unknown_scm_plugin`); `repoUrl` muss `https` ohne Zugangsdaten sein (400 `invalid_repo_url`), der Host muss in `permissions.network` des Plugins stehen (400 `repo_host_not_allowed`) und das Plugin muss die Form akzeptieren (`cloneUrl`; für GitHub nur `https://github.com/<owner>/<repo>`).
+
+## apps/web
+
+Next.js 16 (App Router, Turbopack), TypeScript strict, Tailwind 4, shadcn/ui (Komponenten im Stil von shadcn unter `src/components/ui`, Auswahlfelder mit dem Element des Browsers). Oberfläche auf Deutsch; Status immer als Text, nie nur als Farbe. `pnpm --filter @quine/web build`, dann `pnpm --filter @quine/web start` (`QUINE_WEB_PORT`, Standard 3000, `QUINE_WEB_HOST`, Standard 127.0.0.1).
+
+- **Zugriff auf den Server nur aus dem Next.js-Server** (`src/lib/server-client.ts`, `server-only`): `QUINE_SERVER_URL` (Standard `http://127.0.0.1:3001`) und das optionale `QUINE_UI_TOKEN` bleiben dort. Seiten sind Server-Komponenten, Änderungen laufen als Server-Aktionen (`src/app/actions.ts`), die Meldungen des Servers (z. B. die Prüfung der Repo-Adresse) im Klartext zurückgeben. Fehlermeldungen enthalten nie das Token. Der Browser bekommt nur: `POST /api/ticket` (ein einmaliges WebSocket-Ticket und die Adresse des WebSockets; `QUINE_SERVER_PUBLIC_URL` überschreibt sie, wenn der Browser den Server unter anderer Adresse erreicht) und `GET /api/runs/:id/events` (Verlauf). `QUINE_WEB_ORIGIN` des Servers muss die Adresse der Web-UI nennen.
+- **Live:** Ein WebSocket für die ganze Seite (`EventsProvider`, holt Ticket, verbindet direkt mit dem Server, verbindet mit wachsendem Abstand neu). `LiveRefresh` lädt Board und Aufgabe bei `task.status`/`plan.ready` neu; `ServerErrorBanner` zeigt `server.error` als Hinweis und sagt, wenn die Live-Verbindung fehlt.
+- **Seiten:** *Board* (`/`: Spalten nach `TaskStatus`, blockierte Aufgaben markiert, PR-Link), *Aufgabe senden* (`/chat`), *Projekte* (`/projects`: Liste, anlegen, bearbeiten), *Aufgabe* (`/tasks/:id`: Pläne mit Freigeben/Ablehnen samt Kommentar, Start in der Stufe „Vorschlag“, Abbrechen, Erneut versuchen, Änderungen anfordern, Live-Log aus Verlauf und WebSocket, geänderte Dateien je Lauf ohne Doppelte, Link zum PR), *Plugins* (`/plugins`: Liste mit Ladefehlern, Formular aus dem `configSchema`, Secrets nur als „gesetzt/nicht gesetzt“). Eine eigene Diff-Ansicht gibt es in Phase 1 nicht: Der Pull Request zeigt den Diff.
+- **Logik mit Tests** (`src/lib`, vitest): `groupBoard` (Spalten, Sortierung, Blockiert), `summarizeFileChanges` (Doppelte zusammenfassen, `.quine/` ausblenden), `config-form` (Formular und Prüfung aus dem Schema), `mergeHistory` (Verlauf und WebSocket ohne Doppelte), `server-client` (Token nur im Header).
+- **Smoke-Test** (`e2e/`, Playwright): echter Server (Port 3101) mit Worker, Fake-Agent, Fake-Sandbox, Fake-SCM und lokalem Git-Remote; die Web-UI läuft aus dem Build (Port 3100). Projekt anlegen (inklusive abgelehnter Adresse), Aufgabe senden, Plan freigeben, Live-Log sehen, Aufgabe wird `in-review`, Datei nur einmal, Verlauf nach Neuladen, UI-Token nie im Seitentext. `pnpm test` führt ihn nicht aus; er hat in der CI einen eigenen Job mit installierten Browsern (`pnpm --filter @quine/web test:e2e`).
 
 ## apps/worker
 

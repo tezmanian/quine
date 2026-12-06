@@ -69,15 +69,15 @@ describe("UI-Token (QUINE_UI_TOKEN)", () => {
     expect((await h.request("GET", "/api/projects", undefined, { authorization: `Bearer ${TOKEN}` })).status).toBe(401);
   });
 
-  it("/events verlangt das UI-Token (Header oder access_token)", async () => {
+  it("/events verlangt das UI-Token als Header oder ein Ticket; ?access_token= gibt es nicht mehr", async () => {
     const h = await setup({ config: { uiToken: UI } });
     const app = createApp(h.quine);
     expect((await app.request("/events")).status).toBe(401);
-    expect((await app.request("/events?access_token=falsch")).status).toBe(401);
+    expect((await app.request("/events?ticket=falsch")).status).toBe(401);
     expect((await app.request("/events", { headers: { authorization: "Bearer falsch" } })).status).toBe(401);
     // Mit Token geht es bis zur WebSocket-Aushandlung (ohne Upgrade-Header kein Erfolg, aber auch kein 401).
     expect((await app.request("/events", { headers: { authorization: `Bearer ${UI}` } })).status).not.toBe(401);
-    expect((await app.request(`/events?access_token=${UI}`)).status).not.toBe(401);
+    expect((await app.request(`/events?access_token=${UI}`)).status).toBe(401); // entfernt (Entscheidung 0013)
   });
 
   it("WebSocket: ohne Token kein Verbindungsaufbau, mit Token kommen die Ereignisse", async () => {
@@ -95,7 +95,9 @@ describe("UI-Token (QUINE_UI_TOKEN)", () => {
     expect(outcome).not.toBe("open");
     expect(h.quine.hub.size).toBe(0);
 
-    const ws = new WebSocket(`ws://127.0.0.1:${server.port}/events?access_token=${UI}`);
+    const ticket = await fetch(`http://127.0.0.1:${server.port}/api/events-ticket`, { method: "POST", headers: { authorization: `Bearer ${UI}` } });
+    expect(ticket.status).toBe(200);
+    const ws = new WebSocket(`ws://127.0.0.1:${server.port}/events?ticket=${((await ticket.json()) as { ticket: string }).ticket}`);
     sockets.push(ws);
     const messages: { type: string }[] = [];
     ws.addEventListener("message", (e) => messages.push(JSON.parse(String(e.data)) as { type: string }));

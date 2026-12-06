@@ -8,3 +8,6 @@ data/
 .env*
 try-run-ergebnis*.md
 try-pr-ergebnis*.md
+next-env.d.ts
+test-results/
+playwright-report/

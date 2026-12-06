@@ -126,6 +126,11 @@ describe("Start mit Test-Plugins", () => {
       expect(text).not.toContain("nicht-freigegeben");
       expect(text).not.toContain("token-aus-datei");
     }
+    // Die Web-UI sieht, ob ein Secret gesetzt ist (nur Name und gesetzt/nicht), und das Schema für das Formular.
+    const listed = (await (await app.request("/api/plugins")).json()) as { name: string; secrets?: { name: string; set: boolean }[]; configSchema?: unknown }[];
+    const needs = listed.find((p) => p.name === "@quine/plugin-needs-secret");
+    expect(needs?.secrets).toEqual([{ name: "TEST_SECRET", set: true }]);
+    expect(needs?.configSchema).toMatchObject({ type: "object", properties: { greeting: { type: "string" } } });
     expect(JSON.stringify(quine.config)).toContain("token-aus-datei"); // das Token ist Konfiguration des Servers …
     expect(log.lines.join("\n")).not.toContain(SECRET); // … aber Secrets stehen in keinem Log
     expect(log.lines.join("\n")).not.toContain("token-aus-datei");

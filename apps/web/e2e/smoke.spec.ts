@@ -1,0 +1,75 @@
+import { expect, test } from "@playwright/test";
+import { UI_TOKEN } from "../playwright.config";
+
+/**
+ * Smoke-Test (Entscheidung 0013, Punkt 5): Projekt anlegen, Aufgabe senden, Plan freigeben, Live-Log sehen, Aufgabe wird
+ * `in-review`. Dahinter läuft ein echter Server mit Worker, Fake-Agent und lokalem Git-Remote.
+ */
+test("von der Aufgabe bis zur Prüfung", async ({ page }) => {
+  // ---- Projekt: eine Adresse auf einem fremden Host wird vom Server abgelehnt, die Meldung steht in der Oberfläche
+  await page.goto("/projects");
+  await expect(page.getByRole("heading", { name: "Projekte" })).toBeVisible();
+  await page.getByLabel("Name").first().fill("E2E-Projekt");
+  await page.getByLabel("Adresse des Repos").fill("https://evil.test/acme/widgets");
+  await page.getByLabel("Stufe").first().selectOption("semi-auto");
+  await page.getByRole("button", { name: "Projekt anlegen" }).click();
+  await expect(page.getByTestId("form-error")).toContainText("evil.test");
+
+  // ---- Projekt anlegen (Halbautomatisch: Plan wartet auf Freigabe). Nach jeder Aktion setzt React das Formular zurück.
+  await page.getByLabel("Name").first().fill("E2E-Projekt");
+  await page.getByLabel("Adresse des Repos").fill("https://example.test/acme/widgets");
+  await page.getByLabel("Stufe").first().selectOption("semi-auto");
+  await page.getByRole("button", { name: "Projekt anlegen" }).click();
+  await expect(page.getByTestId("form-ok")).toContainText("Projekt angelegt");
+  await expect(page.getByTestId("project-list")).toContainText("E2E-Projekt");
+
+  // ---- Aufgabe senden
+  await page.goto("/chat");
+  await page.getByLabel("Was soll gemacht werden?").fill("Begrüßung einbauen");
+  await page.getByLabel("Einzelheiten (optional)").fill("Eine Datei src/hallo.ts mit einer Begrüßung.");
+  await page.getByRole("button", { name: "Aufgabe senden" }).click();
+  await expect(page).toHaveURL(/\/tasks\/[0-9a-f-]{36}$/);
+  await expect(page.getByTestId("task-title")).toHaveText("Begrüßung einbauen");
+
+  // ---- Der Plan erscheint von selbst (Live-Verbindung mit Ticket), Freigabe
+  await expect(page.getByTestId("task-status")).toHaveText("Plan wartet auf Freigabe");
+  await expect(page.getByTestId("plan")).toContainText("Eine Begrüßungsdatei anlegen");
+  await expect(page.getByTestId("plan")).toContainText("src/hallo.ts anlegen");
+  await page.getByTestId("approve-plan").click();
+
+  // ---- Umsetzung: Live-Log zeigt die Meldungen des Agenten
+  await expect(page.getByTestId("live-log")).toContainText("Ich setze den Plan um");
+  await expect(page.getByTestId("task-status")).toHaveText("In Prüfung");
+
+  // ---- Geänderte Dateien ohne Doppelte (Agent und Worker melden dieselbe Datei), Link zum Pull Request
+  const files = page.getByTestId("files-build").getByRole("listitem");
+  await expect(files).toHaveCount(1);
+  await expect(files.first()).toHaveText("src/hallo.ts");
+  await expect(page.getByTestId("pr-link")).toContainText("Pull Request #1");
+  await expect(page.getByTestId("live-log")).toContainText("Datei angelegt");
+
+  // ---- Nach dem Neuladen steht der Verlauf noch da (Verlauf vom Server)
+  await page.reload();
+  await expect(page.getByTestId("live-log")).toContainText("Ich setze den Plan um");
+  await expect(page.getByTestId("live-log")).toContainText("Ich sehe mir das Projekt an");
+
+  // ---- Board: die Aufgabe steht in der Spalte „In Prüfung“
+  await page.goto("/");
+  await expect(page.getByTestId("column-in-review")).toContainText("Begrüßung einbauen");
+  await expect(page.getByTestId("column-in-review")).toContainText("Pull Request #1");
+
+  // ---- Das UI-Token gelangt nie in den Browser
+  const html = await page.content();
+  expect(html).not.toContain(UI_TOKEN);
+});
+
+test("Plugins: Liste, Formular aus dem Schema", async ({ page }) => {
+  await page.goto("/plugins");
+  await expect(page.getByRole("heading", { name: "Plugins" })).toBeVisible();
+  await expect(page.getByTestId("plugin-list")).toContainText("@quine/plugin-scm-fake");
+  const form = page.getByTestId("plugin-config-@quine/plugin-scm-fake");
+  await form.getByLabel("defaultBase").fill("develop");
+  await form.getByRole("button", { name: "Speichern" }).click();
+  await expect(form.getByTestId("form-ok")).toContainText("Gespeichert");
+  expect(await page.content()).not.toContain(UI_TOKEN);
+});

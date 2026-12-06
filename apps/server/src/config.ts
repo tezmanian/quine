@@ -37,6 +37,10 @@ export interface ServerConfig {
   limitFallbackMs: number;
   /** Abstand der Abfragen offener Pull Requests (`QUINE_PR_POLL_MS`, Standard 60 s); 0 schaltet die Abfrage ab */
   prPollMs: number;
+  /** Erlaubte Ursprünge (`Origin`) für den WebSocket `/events` (`QUINE_WEB_ORIGIN`, kommagetrennt) */
+  webOrigins: string[];
+  /** Höchstgröße des Verlaufs der Lauf-Ereignisse je Lauf in Bytes (`QUINE_RUN_LOG_MAX_BYTES`, Standard 5 MB) */
+  runLogMaxBytes: number;
 }
 
 export interface LoadedConfig {
@@ -53,6 +57,27 @@ export const DEFAULT_STORAGE_PLUGIN = "@quine/plugin-storage-sqlite";
 /** `plugins/` des Repos, von `apps/server/{src,dist}` aus gesehen. */
 function defaultPluginsDir(): string {
   return resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "plugins");
+}
+
+const DEFAULT_WEB_ORIGINS = ["http://localhost:3000", "http://127.0.0.1:3000"];
+
+/** `QUINE_WEB_ORIGIN`: kommagetrennte Ursprünge (Schema, Host, Port; ohne Pfad), Standard die lokale Web-UI auf Port 3000. */
+function originsFrom(raw: string | undefined): string[] {
+  if (raw === undefined || raw.trim() === "") return DEFAULT_WEB_ORIGINS;
+  return raw
+    .split(",")
+    .map((o) => o.trim())
+    .filter((o) => o !== "")
+    .map((o) => {
+      let url: URL;
+      try {
+        url = new URL(o);
+      } catch {
+        throw new Error(`QUINE_WEB_ORIGIN: "${o}" ist keine gültige Adresse (erwartet z. B. https://quine.example.org)`);
+      }
+      if (url.protocol !== "http:" && url.protocol !== "https:") throw new Error("QUINE_WEB_ORIGIN muss mit http:// oder https:// beginnen");
+      return url.origin;
+    });
 }
 
 function intFrom(env: Env, name: string, fallback: number, min: number): number {
@@ -84,7 +109,7 @@ export function loadConfig(processEnv: Env = process.env, overrides: Partial<Ser
     pluginsDir: resolve(env["QUINE_PLUGINS_DIR"] ?? defaultPluginsDir()),
     storagePlugin: env["QUINE_STORAGE_PLUGIN"] ?? DEFAULT_STORAGE_PLUGIN,
     host: env["QUINE_HOST"] ?? "127.0.0.1",
-    port: intFrom(env, "QUINE_PORT", 3000, 0),
+    port: intFrom(env, "QUINE_PORT", 3001, 0),
     workerToken: token === undefined || token === "" ? undefined : token,
     uiToken: env["QUINE_UI_TOKEN"] === "" ? undefined : env["QUINE_UI_TOKEN"],
     maxAttempts: intFrom(env, "QUINE_MAX_ATTEMPTS", 3, 1),
@@ -93,6 +118,8 @@ export function loadConfig(processEnv: Env = process.env, overrides: Partial<Ser
     resumeDelayMs: intFrom(env, "QUINE_RESUME_DELAY_MS", 30_000, 1),
     limitFallbackMs: intFrom(env, "QUINE_LIMIT_FALLBACK_MS", 15 * 60_000, 1),
     prPollMs: intFrom(env, "QUINE_PR_POLL_MS", 60_000, 0),
+    webOrigins: originsFrom(env["QUINE_WEB_ORIGIN"]),
+    runLogMaxBytes: intFrom(env, "QUINE_RUN_LOG_MAX_BYTES", 5 * 1024 * 1024, 1024),
     ...definedOnly(overrides),
   };
   if (!isLoopbackHost(config.host) && config.uiToken === undefined) {
