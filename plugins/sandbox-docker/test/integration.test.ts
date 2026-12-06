@@ -158,7 +158,10 @@ describe.skipIf(!available)("Integration mit echtem Docker", () => {
     const logs = await docker("logs", `quine-sbx-${ws.id}-proxy`);
     const log = logs.stdout + logs.stderr;
     expect(log).toContain("DENY CONNECT example.org:443");
-    expect(log).toContain("ALLOW CONNECT allowed.example.test:443");
+    // Der Proxy löst den Namen vor dem ALLOW auf (Schutz vor internen Adressen). Der freigegebene Host
+    // scheitert deshalb erst an der Namensauflösung, nie an der Allowlist.
+    expect(log).toContain("DENY CONNECT allowed.example.test:443 Name nicht auflösbar");
+    expect(log).not.toMatch(/allowed\.example\.test:443 Host nicht freigegeben/);
   }, 180_000);
 
   it("die Sandbox erreicht den Rechner des Workers nicht", async () => {
