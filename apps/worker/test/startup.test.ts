@@ -124,6 +124,19 @@ describe("Konfiguration", () => {
     expect(() => loadWorkerConfig({ QUINE_DATA_DIR: dir, QUINE_SERVER_URL: "ftp://x", QUINE_WORKER_TOKEN: "t" })).toThrow(/http/);
   });
 
+  it("Standard-Datenordner: data/ im Hauptverzeichnis des Repos, nicht im Arbeitsverzeichnis (Runde 9)", () => {
+    const cwd = process.cwd();
+    const elsewhere = tempDir();
+    process.chdir(elsewhere);
+    try {
+      const { config } = loadWorkerConfig({ QUINE_SERVER_URL: "http://x", QUINE_WORKER_TOKEN: "t" });
+      expect(config.dataDir).toBe(resolve(import.meta.dirname, "..", "..", "..", "data"));
+      expect(config.dataDir).not.toContain(elsewhere);
+    } finally {
+      process.chdir(cwd);
+    }
+  });
+
   it("Standardwerte, Zahlen und die .env im Datenordner (echte Variablen haben Vorrang)", async () => {
     const dir = tempDir();
     const { writeFileSync } = await import("node:fs");

@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { summarizeFileChanges } from "@/lib/file-changes";
-import { describeEvent, mergeHistory, type LogLine } from "@/lib/merge-history";
+import { describeEvent, formatTime, mergeHistory, sortLines, type LogLine } from "@/lib/merge-history";
 import { PHASE_LABELS, RUN_STATUS_LABELS } from "@/lib/status";
 import type { HistoryEntry, RunHistory } from "@/lib/types";
 import { useEvents, useQuineEvents } from "./events-provider";
@@ -18,7 +18,7 @@ async function loadHistory(runId: string): Promise<{ lines: LogLine[]; truncated
   const res = await fetch(`/api/runs/${encodeURIComponent(runId)}/events`, { cache: "no-store" });
   if (!res.ok) return { lines: [], truncated: false };
   const history = (await res.json()) as RunHistory;
-  return { lines: history.events.map((e) => ({ runId, at: e.at, event: e.event })), truncated: history.truncated };
+  return { lines: history.events.map((e) => ({ runId, at: e.at, seq: e.seq, event: e.event })), truncated: history.truncated };
 }
 
 /**
@@ -37,9 +37,9 @@ export function LiveLog({ runs }: { runs: LogRun[] }) {
 
   useQuineEvents((event) => {
     if (event.type !== "run.event" || !ids.has(event.runId)) return;
-    const line: LogLine = { runId: event.runId, at: new Date().toISOString(), event: event.event };
+    const line: LogLine = { runId: event.runId, at: event.at ?? new Date().toISOString(), seq: event.seq, event: event.event };
     if (buffer.current) buffer.current.push(line);
-    else setLines((list) => [...list, line]);
+    else setLines((list) => (line.seq !== undefined && list.some((l) => l.runId === line.runId && l.seq === line.seq) ? list : sortLines([...list, line])));
   });
 
   useEffect(() => {
@@ -65,7 +65,7 @@ export function LiveLog({ runs }: { runs: LogRun[] }) {
     bottom.current?.scrollIntoView({ block: "nearest" });
   }, [lines.length]);
 
-  const byRun = (runId: string): HistoryEntry[] => lines.filter((l) => l.runId === runId).map((l) => ({ at: l.at, event: l.event }));
+  const byRun = (runId: string): HistoryEntry[] => lines.filter((l) => l.runId === runId).map((l, i) => ({ at: l.at, seq: l.seq ?? i + 1, event: l.event }));
 
   return (
     <div className="space-y-4">
@@ -100,6 +100,9 @@ export function LiveLog({ runs }: { runs: LogRun[] }) {
             const run = runs.find((r) => r.id === line.runId);
             return (
               <li key={i} className="flex gap-2">
+                <time dateTime={line.at} className="w-16 shrink-0 font-mono text-xs text-muted-foreground" data-testid="log-time">
+                  {formatTime(line.at)}
+                </time>
                 <span className="w-24 shrink-0 text-xs text-muted-foreground">{run ? (PHASE_LABELS[run.phase] ?? run.phase) : ""}</span>
                 <span className="w-28 shrink-0 text-xs font-medium">{d.kind}</span>
                 <span className="whitespace-pre-wrap break-words">{d.text}</span>

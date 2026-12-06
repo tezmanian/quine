@@ -114,11 +114,11 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   const tickets = new TicketStore(now);
   const history = new RunHistory(config.dataDir, now, log, config.runLogMaxBytes);
   bus.onAny((event) => {
-    if (event.type === "run.event") history.append(event.runId, event.event);
+    if (event.type === "run.event") history.append(event.runId, event.event, { seq: event.seq, at: event.at });
   });
   const scm = new ScmRegistry(host);
   const pullRequests = new PullRequests({ uow, workflow, scm, config, log, reportError: (error, source) => reportError(error, source) });
-  const worker = new WorkerService({ uow, scheduler, workflow, config, pullRequests, now, log });
+  const worker = new WorkerService({ uow, scheduler, workflow, config, pullRequests, history, now, log });
   const tasks = new TaskService({ uow, workflow, worker, scm, log, now, autoTriage: options.autoTriage ?? true });
 
   return {

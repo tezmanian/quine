@@ -8,9 +8,40 @@ importers:
 
   .:
     devDependencies:
+      '@quine/cli':
+        specifier: workspace:*
+        version: link:apps/cli
+      '@types/node':
+        specifier: ^22.10.0
+        version: 22.20.7
       typescript:
         specifier: ^5.6.0
         version: 5.9.3
+
+  apps/cli:
+    dependencies:
+      '@quine/plugin-agent-claude-code':
+        specifier: workspace:*
+        version: link:../../plugins/agent-claude-code
+      '@quine/plugin-sandbox-docker':
+        specifier: workspace:*
+        version: link:../../plugins/sandbox-docker
+      '@quine/plugin-sdk':
+        specifier: workspace:*
+        version: link:../../packages/plugin-sdk
+      '@quine/worker':
+        specifier: workspace:*
+        version: link:../worker
+    devDependencies:
+      '@types/node':
+        specifier: ^22.10.0
+        version: 22.20.7
+      typescript:
+        specifier: ^5.6.0
+        version: 5.9.3
+      vitest:
+        specifier: ^2.1.8
+        version: 2.1.9(@types/node@22.20.7)(lightningcss@1.33.0)(msw@3.0.9(@types/node@22.20.7)(typescript@5.9.3))
 
   apps/server:
     dependencies:

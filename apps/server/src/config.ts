@@ -54,6 +54,11 @@ export interface LoadedConfig {
 
 export const DEFAULT_STORAGE_PLUGIN = "@quine/plugin-storage-sqlite";
 
+/** Standard-Datenordner: `data/` im Hauptverzeichnis des Repos, nicht im Arbeitsverzeichnis des Prozesses (Runde 9). */
+export function defaultDataDir(): string {
+  return resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "data");
+}
+
 /** `plugins/` des Repos, von `apps/server/{src,dist}` aus gesehen. */
 function defaultPluginsDir(): string {
   return resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "plugins");
@@ -95,7 +100,8 @@ function intFrom(env: Env, name: string, fallback: number, min: number): number 
  * optionale `.env`. `overrides` ist für Tests (z. B. `dbPath: ":memory:"`).
  */
 export function loadConfig(processEnv: Env = process.env, overrides: Partial<ServerConfig> = {}): LoadedConfig {
-  const dataDir = resolve(overrides.dataDir ?? processEnv["QUINE_DATA_DIR"] ?? "./data");
+  const explicitDir = processEnv["QUINE_DATA_DIR"];
+  const dataDir = resolve(overrides.dataDir ?? (explicitDir !== undefined && explicitDir.trim() !== "" ? explicitDir : defaultDataDir()));
   mkdirSync(dataDir, { recursive: true });
 
   // Leere Umgebungsvariablen zählen als nicht gesetzt; sonst könnte die .env nie etwas liefern.

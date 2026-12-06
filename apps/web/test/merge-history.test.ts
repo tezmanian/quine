@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { describeEvent, mergeHistory, type LogLine } from "@/lib/merge-history";
+import { describeEvent, formatTime, mergeHistory, type LogLine } from "@/lib/merge-history";
 
 const msg = (runId: string, text: string): LogLine => ({ runId, at: "t", event: { type: "message", text } });
 
@@ -47,5 +47,43 @@ describe("describeEvent", () => {
     expect(describeEvent({ type: "usage", limitHit: true, resetsAt: "2026-12-07T00:00:00Z" })).toEqual({ kind: "Abo-Limit", text: "erreicht, weiter ab 2026-12-07T00:00:00Z" });
     expect(describeEvent({ type: "done", ok: true, summary: "fertig" })).toEqual({ kind: "Fertig", text: "fertig" });
     expect(describeEvent({ type: "done", ok: false, summary: "kaputt" }).kind).toBe("Fehlgeschlagen");
+  });
+});
+
+describe("mergeHistory mit seq (Entscheidung 0014, Punkt 7)", () => {
+  const line = (runId: string, seq: number, text: string, at = `2026-12-06T10:00:0${seq}.000Z`): LogLine => ({ runId, seq, at, event: { type: "message", text } });
+  const texts = (lines: LogLine[]): string[] => lines.map((l) => (l.event as { text: string }).text);
+
+  it("was im Verlauf steht, wird nicht noch einmal gezeigt, auch wenn der Text gleich ist wie bei einem späteren Ereignis", () => {
+    const merged = mergeHistory([line("r", 1, "x"), line("r", 2, "x")], [line("r", 2, "x"), line("r", 3, "x")]);
+    expect(merged.map((l) => l.seq)).toEqual([1, 2, 3]); // zwei gleiche Nachrichten hintereinander bleiben erhalten
+  });
+
+  it("zwei wirklich gleiche Nachrichten an der Naht gehen nicht mehr verloren (früher: Überlappung nach Inhalt)", () => {
+    const merged = mergeHistory([line("r", 1, "ok")], [line("r", 2, "ok")]);
+    expect(texts(merged)).toEqual(["ok", "ok"]);
+  });
+
+  it("gepufferte Ereignisse, die doppelt ankamen, erscheinen einmal; die Reihenfolge folgt seq", () => {
+    const merged = mergeHistory([line("r", 1, "a")], [line("r", 3, "c"), line("r", 2, "b"), line("r", 3, "c")]);
+    expect(merged.map((l) => l.seq)).toEqual([1, 2, 3]);
+  });
+
+  it("mehrere Läufe: nach Zeit, je Lauf nach seq; eigene Zählung je Lauf", () => {
+    const merged = mergeHistory([line("a", 1, "a1", "2026-12-06T10:00:01.000Z"), line("b", 1, "b1", "2026-12-06T10:00:00.000Z")], [line("a", 2, "a2", "2026-12-06T10:00:02.000Z")]);
+    expect(texts(merged)).toEqual(["b1", "a1", "a2"]);
+  });
+
+  it("Zeilen ohne seq (alter Server) fallen auf die Überlappung zurück", () => {
+    const old = (text: string): LogLine => ({ runId: "r", at: "t", event: { type: "message", text } });
+    expect(texts(mergeHistory([old("1"), old("2")], [old("2"), old("3")]))).toEqual(["1", "2", "3"]);
+  });
+});
+
+describe("formatTime", () => {
+  it("HH:MM:SS in der gewünschten Zeitzone; ungültige Zeit ergibt leeren Text", () => {
+    expect(formatTime("2026-12-06T10:05:09.000Z", "UTC")).toBe("10:05:09");
+    expect(formatTime("2026-12-06T10:05:09.000Z", "Europe/Berlin")).toBe("11:05:09");
+    expect(formatTime("kaputt")).toBe("");
   });
 });

@@ -42,13 +42,13 @@ describe("parseEnv", () => {
 });
 
 describe("loadConfig", () => {
-  it("Standard: ./data relativ zum Arbeitsordner, absolut aufgelöst und angelegt", () => {
+  it("Standard: data/ im Repo-Hauptverzeichnis (nicht im Arbeitsordner), absolut aufgelöst und angelegt", () => {
     const cwd = process.cwd();
     const work = tempDir();
     process.chdir(work);
     try {
       const { config } = loadConfig({});
-      expect(config.dataDir).toBe(resolve(work, "data"));
+      expect(config.dataDir).toBe(resolve(__dirname, "..", "..", "..", "data"));
       expect(existsSync(config.dataDir)).toBe(true);
       expect(config.dbPath).toBe(join(config.dataDir, "quine.db"));
       expect(config.pluginsFile).toBe(join(config.dataDir, "plugins.json"));
@@ -70,6 +70,20 @@ describe("loadConfig", () => {
     const abs = join(tempDir(), "x", "y");
     expect(loadConfig({ QUINE_DATA_DIR: abs }).config.dataDir).toBe(abs);
     expect(existsSync(abs)).toBe(true);
+  });
+
+  it("Standard-Datenordner: data/ im Hauptverzeichnis des Repos, nicht im Arbeitsverzeichnis (Runde 9)", () => {
+    const cwd = process.cwd();
+    const elsewhere = tempDir();
+    process.chdir(elsewhere);
+    try {
+      const { config } = loadConfig({});
+      expect(config.dataDir).toBe(resolve(__dirname, "..", "..", "..", "data"));
+      expect(config.dataDir).not.toContain(elsewhere);
+      expect(loadConfig({ QUINE_DATA_DIR: "  " }).config.dataDir).toBe(config.dataDir); // leer zählt als nicht gesetzt
+    } finally {
+      process.chdir(cwd);
+    }
   });
 
   it("Standardwerte der Einstellungen", () => {

@@ -1,7 +1,10 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { logoutAction } from "@/app/actions";
+import { Button } from "@/components/ui/button";
 import { EventsProvider } from "@/components/events-provider";
+import { accessMode } from "@/lib/session";
 import { ServerErrorBanner } from "@/components/server-error-banner";
 import "./globals.css";
 
@@ -18,6 +21,7 @@ const NAV = [
 ];
 
 export default function RootLayout({ children }: { children: ReactNode }) {
+  const withLogin = accessMode(process.env).mode === "password";
   return (
     <html lang="de">
       <body className="min-h-screen font-sans antialiased">
@@ -32,6 +36,13 @@ export default function RootLayout({ children }: { children: ReactNode }) {
                   {item.label}
                 </Link>
               ))}
+              {withLogin && (
+                <form action={logoutAction} className="ml-auto">
+                  <Button type="submit" variant="ghost" size="sm">
+                    Abmelden
+                  </Button>
+                </form>
+              )}
             </nav>
           </header>
           <main className="mx-auto max-w-7xl space-y-4 px-4 py-6">

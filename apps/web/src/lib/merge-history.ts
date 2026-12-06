@@ -3,6 +3,8 @@ import type { AgentEvent } from "@quine/plugin-sdk";
 export interface LogLine {
   runId: string;
   at: string;
+  /** Fortlaufende Nummer je Lauf, vom Server vergeben (Entscheidung 0014, Punkt 7); fehlt nur bei sehr alten Servern */
+  seq?: number | undefined;
   event: AgentEvent;
 }
 
@@ -10,12 +12,37 @@ const same = (a: LogLine, b: LogLine): boolean => a.runId === b.runId && JSON.st
 
 /**
  * Verbindet den Verlauf vom Server mit den Ereignissen, die über den WebSocket kamen, während der Verlauf geladen wurde.
- * Ereignisse haben keine Nummer; ein Ereignis kann deshalb schon im Verlauf stehen und trotzdem noch einmal vom
- * WebSocket kommen. Gleiche Ereignisse am Ende des Verlaufs und am Anfang der gepufferten werden nur einmal gezeigt
- * (je Lauf, längste Überlappung).
+ * Beide tragen `seq` (je Lauf fortlaufend): Was im Verlauf schon steht, wird aus den gepufferten Ereignissen entfernt, der
+ * Rest kommt dahinter, nach `seq` sortiert. Ohne `seq` (alter Server) gilt die Überlappung gleicher Ereignisse am Rand.
  */
 export function mergeHistory(history: readonly LogLine[], buffered: readonly LogLine[]): LogLine[] {
-  const result = [...history];
+  const known = new Set(history.flatMap((l) => (l.seq === undefined ? [] : [`${l.runId}#${l.seq}`])));
+  const numbered = buffered.filter((l) => l.seq !== undefined);
+  const fresh = numbered.filter((l) => !known.has(`${l.runId}#${l.seq}`));
+  // doppelt gelieferte gepufferte Ereignisse (gleiche seq) nur einmal
+  const seen = new Set<string>();
+  const unique = fresh.filter((l) => (seen.has(`${l.runId}#${l.seq}`) ? false : (seen.add(`${l.runId}#${l.seq}`), true)));
+  const merged = [...history, ...unique, ...mergeUnnumbered(history, buffered.filter((l) => l.seq === undefined))];
+  return sortLines(merged);
+}
+
+/** Nach Zeit, bei gleicher Zeit nach Lauf und `seq`; die Reihenfolge der Eingabe bleibt bei Gleichstand erhalten. */
+export function sortLines(lines: readonly LogLine[]): LogLine[] {
+  return lines
+    .map((line, index) => ({ line, index }))
+    .sort((a, b) => a.line.at.localeCompare(b.line.at) || (a.line.runId === b.line.runId ? (a.line.seq ?? 0) - (b.line.seq ?? 0) : 0) || a.index - b.index)
+    .map((x) => x.line);
+}
+
+/** Uhrzeit für das Log (`HH:MM:SS`); `timeZone` nur für Tests. */
+export function formatTime(at: string, timeZone?: string): string {
+  const date = new Date(at);
+  if (Number.isNaN(date.getTime())) return "";
+  return new Intl.DateTimeFormat("de-DE", { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false, ...(timeZone ? { timeZone } : {}) }).format(date);
+}
+
+function mergeUnnumbered(history: readonly LogLine[], buffered: readonly LogLine[]): LogLine[] {
+  const result: LogLine[] = [];
   const byRun = new Map<string, LogLine[]>();
   for (const line of buffered) byRun.set(line.runId, [...(byRun.get(line.runId) ?? []), line]);
   for (const [runId, lines] of byRun) {

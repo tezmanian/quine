@@ -76,10 +76,21 @@ export class GithubProvider implements ScmProvider {
     return token;
   }
 
+  /**
+   * Octokit schreibt sonst selbst auf die Konsole (z. B. jede 4xx-Antwort als Fehler, auch die erwartete 422 bei einem
+   * vorhandenen Pull Request). Alles geht stattdessen ins Logging des Plugins, ohne Token und nur auf Stufe `debug`;
+   * Fehler meldet das Plugin selbst (`ScmError`), dort stehen sie mit klarer Meldung.
+   */
+  private octokitLog(token: string): { debug: (m: string) => void; info: (m: string) => void; warn: (m: string) => void; error: (m: string) => void } {
+    const to = (level: "debug" | "warn") => (message: string): void => this.deps.log[level]("Octokit", { message: scrub(firstLine(String(message)), token) });
+    return { debug: to("debug"), info: to("debug"), warn: to("warn"), error: to("debug") };
+  }
+
   private client(token: string): Octokit {
     return new Octokit({
       auth: token,
       userAgent: "quine",
+      log: this.octokitLog(token),
       ...(this.deps.apiUrl ? { baseUrl: this.deps.apiUrl } : {}),
       ...(this.deps.fetch ? { request: { fetch: this.deps.fetch } } : {}),
     });

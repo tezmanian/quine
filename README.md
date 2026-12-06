@@ -1,51 +1,59 @@
 # Quine
 
-Phase-0-Startpaket: Spezifikation, Architektur, Agent-Regeln und Plugin-Interfaces. Craft Anything baut daraus Phase 1.
+Quine nimmt Aufgaben in einem Chat entgegen, lässt einen Coding-Agenten (Claude Code mit dem eigenen Abo) einen **Plan**
+schreiben, wartet auf deine **Freigabe**, setzt ihn in einer **Docker-Sandbox** um, pusht einen Branch und öffnet einen
+**Pull Request** auf GitHub. Du prüfst den Diff und mergst. Der Agent hat nie Zugriff auf deine Zugangsdaten für GitHub, und
+Menschen entscheiden an den Toren: Plan-Freigabe und Merge.
 
-## 1. Voraussetzungen
+```
+Browser ──► Web-UI (:3000) ──► Server (:3001) ◄── Worker ──► Docker-Sandbox + Agent
+                                   │                  │
+                              SQLite + Plugins    GitHub (Push)
+```
 
-- Node 22+, pnpm, Git, Docker
-- Rust (für Craft Anything)
-- Claude Code installiert und einmal mit deinem Abo angemeldet: `claude` starten, Login abschließen
+- **Server:** REST-API, WebSocket für das Live-Log, Scheduler, Pull Requests, einziger Schreiber der Datenbank (SQLite).
+- **Worker:** holt Jobs, startet je Lauf eine Sandbox und den Agenten, committet und pusht auf dem Rechner (nicht im Container).
+- **Web-UI:** Projekte, Aufgaben senden, Board, Plan freigeben, Live-Log, Plugins.
+- **Plugins:** Agent (Claude Code), Sandbox (Docker), Repo-Hoster (GitHub), Speicher (SQLite). Alles hinter Schnittstellen aus `packages/plugin-sdk`.
 
-## 2. Repo anlegen
+Stand: **Phase 1** (Chat-Aufgabe bis Pull Request, ein Nutzer, ein Rechner). Was dazugehört und was nicht, steht in [SPEC.md](SPEC.md).
+
+## Schnellstart
+
+Voraussetzungen: Node 22+, pnpm, Git 2.31+, Docker, Claude-Abo, GitHub-Konto. Ausführlich: **[docs/INSTALL.md](docs/INSTALL.md)**.
 
 ```bash
-cd quine
-git init && git add . && git commit -m "Phase 0: Spezifikation und Plugin-Interfaces"
 pnpm install
-pnpm typecheck        # prüft die Interfaces
+pnpm -r build
+pnpm quine doctor --fix     # prüft alles, legt Datenordner und QUINE_WORKER_TOKEN an
+# Secrets in data/.env eintragen: CLAUDE_CODE_OAUTH_TOKEN, GITHUB_TOKEN
+pnpm quine                  # startet Server, Worker und Web-UI; Strg+C beendet alles
 ```
 
-Dann ein privates Repo bei GitHub anlegen und pushen.
+Dann http://localhost:3000 öffnen, ein Projekt anlegen und eine Aufgabe senden.
 
-## 3. Phase 0 abschließen (du)
+## Befehle
 
-- `SPEC.md` und `packages/plugin-sdk/src/index.ts` lesen und anpassen. Die Interfaces sind der Vertrag für alles Weitere.
-- Tor: Du bist mit Scope und Interfaces einverstanden.
+| Befehl | Wirkung |
+| --- | --- |
+| `pnpm quine` | startet Server, Worker und Web-UI aus dem Build (drei Prozesse, gemeinsame Ausgabe) |
+| `pnpm quine doctor [--fix] [--repo owner/name]` | prüft die Einrichtung (Versionen, Docker, Image, Secrets, GitHub-Zugriff, Ports, Build) |
+| `pnpm e2e:phase1 -- --repo owner/name [--merge]` | Abnahme von Phase 1 gegen eine laufende Instanz ([docs/phase-1-abnahme.md](docs/phase-1-abnahme.md)) |
+| `pnpm -r build` | baut alles (nötig vor `pnpm quine` und nach jedem `git pull`) |
+| `pnpm typecheck`, `pnpm test` | Typprüfung und Tests (für die Entwicklung) |
 
-## 4. Craft Anything installieren
+## Für die Entwicklung
 
-```bash
-git clone https://github.com/storytold/craft-anything
-cd craft-anything
-cargo install --path apps/craft-anything-cli
+Die Regeln für Menschen und Coding-Agenten stehen in [AGENTS.md](AGENTS.md), der Aufbau in [ARCHITECTURE.md](ARCHITECTURE.md),
+die Entscheidungen in [docs/decisions/](docs/decisions/), offene Fragen in [inbox/](inbox/). Jeder Baustein hat ein
+`README.md` oder `VERIFIED.md` mit dem, was geprüft ist und was nicht (`plugins/*`).
+
+```
+apps/       server, worker, web, cli (pnpm quine)
+packages/   plugin-sdk (der Vertrag), core (Plugin-Host, Workflow-Engine)
+plugins/    agent-claude-code, sandbox-docker, scm-github, storage-sqlite
+docs/       INSTALL.md, phase-1-abnahme.md, decisions/
 ```
 
-Vorher die aktuelle README prüfen: Das Projekt ist eine frühe Alpha, Befehle können sich ändern.
-
-## 5. Phase 1 bauen, ein Baustein pro Runde
-
-Reihenfolge und Prompts stehen in `prompts/phase-1.md`. Jede Runde:
-
-```bash
-craft-anything-cli rebuild - "$(cat prompts/01-core.md)" --continue-in ./quine
-```
-
-Nach jeder Runde: Tests laufen lassen, `inbox/` lesen, Diff ansehen, committen.
-
-Alternativ ohne Craft Anything: dieselben Prompts direkt in Claude Code im Repo-Ordner.
-
-## 6. Übergabe
-
-Wenn eine Chat-Aufgabe in einem Test-Repo einen Pull Request mit grünen Tests erzeugt, ist Phase 1 fertig. Ab dann kommen alle Aufgaben als Issues in die Factory selbst.
+Tests brauchen einen aktuellen Build (`pnpm -r build`), weil der Plugin-Host `dist/` vor der Quelle lädt. Der Smoke-Test der
+Web-UI (`pnpm --filter @quine/web test:e2e`) braucht einen Browser und läuft in der CI als eigener Job.
