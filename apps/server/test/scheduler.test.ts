@@ -332,7 +332,8 @@ describe("Scheduler: Limit-Pause (usage.limitHit)", () => {
     const claim = await h.claim({ kinds: ["build"] });
     expect((await h.getTask(t.id)).status).toBe("running");
 
-    const resetsAt = new Date(Date.now() + 250).toISOString();
+    // Großzügig: Bis zur Prüfung „noch nicht fällig“ laufen mehrere Anfragen; auf langsamen CI-Rechnern dauert das.
+    const resetsAt = new Date(Date.now() + 2_000).toISOString();
     const r = await h.sendEvents<{ accepted: number; cancel: boolean }>(claim, [{ type: "message", text: "arbeite" }, limit(resetsAt)]);
     expect(r.json).toEqual({ accepted: 2, cancel: false });
 
@@ -345,7 +346,7 @@ describe("Scheduler: Limit-Pause (usage.limitHit)", () => {
     expect(await h.claim()).toBeUndefined();
     expect((await fail(h, claim)).status).toBe(409);
 
-    await sleep(300);
+    await sleep(Math.max(0, Date.parse(resetsAt) - Date.now()) + 50);
     const resumed = await h.claim({ kinds: ["build"] });
     expect(resumed?.run.id).toBe(claim?.run.id);
     expect(resumed?.run.status).toBe("running");
