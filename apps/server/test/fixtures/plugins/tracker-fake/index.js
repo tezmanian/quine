@@ -1,10 +1,13 @@
 // Fake-Tracker: liefert die Issues aus globalThis.__fakeTracker.issues und hält fest, was der Server von ihm will.
-// Fehler lassen sich je Methode einstellen (`listError`, `setStatusError`, `linkError`, `commentError`), ein Fehler je Projekt über `listErrorFor`.
+// Fehler lassen sich je Methode einstellen (`listError`, `setStatusError`, `linkError`, `commentError`, `listCommentsError`, `listLabelEventsError`), ein Fehler je Projekt über `listErrorFor`.
+// `comments` und `labelEvents` (je externalId) liefern listComments/listLabelEvents; `noLabelDecision = true` entfernt beide Methoden ganz.
 export default function factory() {
   const state = (globalThis.__fakeTracker ??= {});
   state.issues ??= [];
   state.calls ??= [];
-  return {
+  state.comments ??= {};
+  state.labelEvents ??= {};
+  const tracker = {
     id: "fake-tracker",
     listIssues: async (query) => {
       state.calls.push({ method: "listIssues", query: { ...query } });
@@ -25,4 +28,17 @@ export default function factory() {
       if (state.linkError) throw new Error(state.linkError);
     },
   };
+  if (!state.noLabelDecision) {
+    tracker.listComments = async (externalId, opts) => {
+      state.calls.push({ method: "listComments", externalId, opts: opts ? { ...opts } : undefined });
+      if (state.listCommentsError) throw new Error(state.listCommentsError);
+      return structuredClone(state.comments[externalId] ?? []);
+    };
+    tracker.listLabelEvents = async (externalId, opts) => {
+      state.calls.push({ method: "listLabelEvents", externalId, opts: opts ? { ...opts } : undefined });
+      if (state.listLabelEventsError) throw new Error(state.listLabelEventsError);
+      return structuredClone(state.labelEvents[externalId] ?? []);
+    };
+  }
+  return tracker;
 }

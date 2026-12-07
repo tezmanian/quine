@@ -1,5 +1,5 @@
 import { Octokit } from "@octokit/rest";
-import type { IsoDate, Logger, TaskStatus, TrackerIssue, TrackerProvider } from "@quine/plugin-sdk";
+import type { IsoDate, Logger, TaskStatus, TrackerComment, TrackerIssue, TrackerLabelEvent, TrackerProvider } from "@quine/plugin-sdk";
 import { TrackerError, formatExternalId, parseExternalId, parseProject, type IssueRef, type RepoRef } from "./ref.js";
 
 export const TOKEN_SECRET = "GITHUB_TOKEN";
@@ -14,7 +14,12 @@ export interface GithubIssuesDeps {
   fetch?: typeof fetch;
   /** Nur für Tests und GitHub Enterprise: andere API-Adresse (Standard https://api.github.com) */
   apiUrl?: string;
+  /** Logins, die per Label freigeben dürfen (Standard leer = jeder mit Label-Recht). Liest der Server aus der Konfiguration. */
+  approvers?: readonly string[];
 }
+
+/** Unsichtbare Markierung am Ende des PR-Link-Kommentars (die Aufgabe ist im Aufruf von `link` nicht bekannt). */
+export const LINK_MARKER = "<!-- quine:pr -->";
 
 /** Ersetzt das Token (und seine Base64-Form) in einem Text durch `***`. */
 export function scrub(text: string, token: string | undefined): string {
@@ -61,6 +66,18 @@ export function describeError(error: unknown, action: string, token: string | un
   return new TrackerError(scrub(text, token), e.status);
 }
 
+/** Prüft die Konfiguration `approvers`: fehlt sie, ist die Liste leer; sonst muss es ein Array gültiger GitHub-Logins sein. */
+export function parseApprovers(value: unknown): string[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) throw new TrackerError("Konfiguration approvers muss eine Liste von GitHub-Logins sein");
+  return value.map((v) => {
+    if (typeof v !== "string" || !/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\[bot\])?$/.test(v)) {
+      throw new TrackerError("Konfiguration approvers: ungültiger GitHub-Login");
+    }
+    return v;
+  });
+}
+
 /** Text für Markdown-Linktitel: Zeichen mit Bedeutung maskieren, Zeilenumbrüche entfernen. */
 function escapeMarkdown(text: string): string {
   return text.replace(/\s+/g, " ").trim().replace(/[\\`*_{}[\]<>()#+\-.!|~&]/g, "\\$&");
@@ -96,7 +113,12 @@ function labelNames(labels: IssueData["labels"]): string[] {
 export class GithubIssuesProvider implements TrackerProvider {
   readonly id = "github-issues";
 
-  constructor(private readonly deps: GithubIssuesDeps) {}
+  /** Logins, die per Label freigeben dürfen (leer = jeder mit Label-Recht). */
+  readonly approvers: readonly string[];
+
+  constructor(private readonly deps: GithubIssuesDeps) {
+    this.approvers = deps.approvers ?? [];
+  }
 
   private async token(): Promise<string> {
     const token = await this.deps.secrets(TOKEN_SECRET);
@@ -110,13 +132,14 @@ export class GithubIssuesProvider implements TrackerProvider {
     return { debug: to("debug"), info: to("debug"), warn: to("debug"), error: to("debug") };
   }
 
-  private client(token: string): Octokit {
+  /** Das Zeitlimit hängt am Client: `octokit.paginate` reicht `request.signal` der einzelnen Aufrufe nicht an die Folgeseiten weiter. */
+  private client(token: string, signal: AbortSignal): Octokit {
     return new Octokit({
       auth: token,
       userAgent: "quine",
       log: this.octokitLog(token),
       ...(this.deps.apiUrl ? { baseUrl: this.deps.apiUrl } : {}),
-      ...(this.deps.fetch ? { request: { fetch: this.deps.fetch } } : {}),
+      request: { signal, ...(this.deps.fetch ? { fetch: this.deps.fetch } : {}) },
     });
   }
 
@@ -124,7 +147,8 @@ export class GithubIssuesProvider implements TrackerProvider {
   private async call<T>(action: string, fn: (octokit: Octokit, signal: AbortSignal) => Promise<T>): Promise<T> {
     const token = await this.token();
     try {
-      return await fn(this.client(token), AbortSignal.timeout(REQUEST_TIMEOUT_MS));
+      const signal = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+      return await fn(this.client(token, signal), signal);
     } catch (error) {
       throw describeError(error, action, token);
     }
@@ -158,7 +182,48 @@ export class GithubIssuesProvider implements TrackerProvider {
     const ref = parseExternalId(externalId);
     const safe = checkUrl(url);
     const text = escapeMarkdown(title);
-    await this.createComment(ref, `[${text === "" ? "Link" : text}](${safe})`, "Link anlegen");
+    await this.createComment(ref, `[${text === "" ? "Link" : text}](${safe})\n\n${LINK_MARKER}`, "Link anlegen");
+  }
+
+  /** Kommentare des Issues (älteste zuerst); `since` filtert nach Erstellzeit. */
+  async listComments(externalId: string, opts: { since?: IsoDate } = {}): Promise<TrackerComment[]> {
+    const ref = parseExternalId(externalId);
+    return this.call("Kommentare lesen", async (octokit, signal) => {
+      const items = await octokit.paginate(octokit.rest.issues.listComments, {
+        owner: ref.owner,
+        repo: ref.repo,
+        issue_number: ref.number,
+        ...(opts.since !== undefined ? { since: opts.since } : {}),
+        per_page: 100,
+        request: { signal },
+      });
+      return items
+        .map((c) => ({ id: String(c.id), author: c.user?.login ?? "", body: c.body ?? "", createdAt: c.created_at }))
+        .filter((c) => opts.since === undefined || Date.parse(c.createdAt) >= Date.parse(opts.since));
+    });
+  }
+
+  /** Label gesetzt oder entfernt (nur `labeled`/`unlabeled`, älteste zuerst). Die API kennt kein `since`: es wird hier gefiltert. */
+  async listLabelEvents(externalId: string, opts: { since?: IsoDate } = {}): Promise<TrackerLabelEvent[]> {
+    const ref = parseExternalId(externalId);
+    return this.call("Label-Ereignisse lesen", async (octokit, signal) => {
+      const items = await octokit.paginate(octokit.rest.issues.listEvents, {
+        owner: ref.owner,
+        repo: ref.repo,
+        issue_number: ref.number,
+        per_page: 100,
+        request: { signal },
+      });
+      const out: TrackerLabelEvent[] = [];
+      for (const e of items as { event: string; label?: { name?: string } | null; actor?: { login?: string } | null; created_at: string }[]) {
+        if (e.event !== "labeled" && e.event !== "unlabeled") continue;
+        const label = e.label?.name;
+        if (!label) continue;
+        if (opts.since !== undefined && Date.parse(e.created_at) < Date.parse(opts.since)) continue;
+        out.push({ label, actor: e.actor?.login ?? "", action: e.event === "labeled" ? "added" : "removed", at: e.created_at });
+      }
+      return out;
+    });
   }
 
   private async createComment(ref: IssueRef, body: string, action: string): Promise<void> {

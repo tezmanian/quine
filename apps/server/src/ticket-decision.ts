@@ -1,0 +1,100 @@
+import type { TrackerComment, TrackerLabelEvent, TrackerProvider } from "@quine/plugin-sdk";
+
+/** Labels, mit denen man im Ticket entscheidet. Quine setzt sie nie selbst (Entscheidung 0018). */
+export const LABEL_APPROVE = "quine:freigeben";
+export const LABEL_REJECT = "quine:ablehnen";
+export const DECISION_LABELS: readonly string[] = [LABEL_APPROVE, LABEL_REJECT];
+
+/** Höchstlänge des Ablehnungsgrundes (fremde Eingabe, landet im Prompt des nächsten Plans). */
+export const MAX_REASON = 10_000;
+
+export const NO_REASON_HINT = "Bitte zuerst den Grund als Kommentar schreiben, dann das Label erneut setzen.";
+
+/** Tracker, der Freigabe per Label unterstützt. */
+export type LabelDecisionTracker = TrackerProvider & Required<Pick<TrackerProvider, "listComments" | "listLabelEvents">>;
+
+export function supportsLabelDecision(tracker: TrackerProvider): tracker is LabelDecisionTracker {
+  return typeof tracker.listComments === "function" && typeof tracker.listLabelEvents === "function";
+}
+
+/**
+ * Liest `approvers` aus der Konfiguration des Tracker-Plugins. Fehlt der Wert: leere Liste (jeder darf).
+ * Ungültig (kein Array aus Strings): `undefined`, dann darf niemand.
+ */
+export function parseApprovers(value: unknown): string[] | undefined {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) return undefined;
+  if (!value.every((v) => typeof v === "string" && v.trim() !== "")) return undefined;
+  return (value as string[]).map((v) => v.trim().toLowerCase());
+}
+
+/** Leere Liste: jeder; sonst nur gelistete Logins (ohne Beachtung der Schreibweise). `undefined` (ungültige Konfiguration): niemand. */
+export function mayDecide(approvers: string[] | undefined, login: string): boolean {
+  if (approvers === undefined) return false;
+  if (login === "") return false;
+  return approvers.length === 0 || approvers.includes(login.toLowerCase());
+}
+
+export interface Decision {
+  label: string;
+  actor: string;
+  at: string;
+}
+
+/**
+ * Welche Entscheidung gilt? Je gesetztem Label zählt dessen jüngstes Ereignis ab `planAt`, und nur wenn es `added` ist.
+ * Gelten beide Labels, gewinnt das jüngere (bei Gleichstand das Ablehnen, die vorsichtigere Wahl).
+ * `unseen`: Labels, zu denen es gar kein Ereignis gibt (die API hinkt hinterher); sie werden nicht entfernt, der nächste Durchlauf versucht es erneut.
+ */
+export function pickDecision(events: TrackerLabelEvent[], planAt: string, present: string[]): { winner?: Decision; unseen: string[] } {
+  const from = Date.parse(planAt);
+  const candidates: Decision[] = [];
+  const unseen: string[] = [];
+  for (const label of present) {
+    const own = events.filter((e) => e.label === label);
+    if (own.length === 0) {
+      unseen.push(label);
+      continue;
+    }
+    let latest: TrackerLabelEvent | undefined;
+    for (const e of own) {
+      if (Date.parse(e.at) < from) continue;
+      if (latest === undefined || Date.parse(e.at) >= Date.parse(latest.at)) latest = e;
+    }
+    if (latest?.action === "added") candidates.push({ label, actor: latest.actor, at: latest.at });
+  }
+  let winner: Decision | undefined;
+  for (const c of candidates) {
+    const diff = winner === undefined ? 1 : Date.parse(c.at) - Date.parse(winner.at);
+    if (diff > 0 || (diff === 0 && c.label === LABEL_REJECT)) winner = c;
+  }
+  return { ...(winner ? { winner } : {}), unseen };
+}
+
+/** Ein Kommentar von Quine trägt eine Markierung `<!-- quine:`. */
+export const hasQuineMarker = (body: string): boolean => /<!--\s*quine:/i.test(body);
+
+/**
+ * Ablehnungsgrund: der jüngste Kommentar desselben Logins ab `planAt`, ohne Quine-Markierung, auf `MAX_REASON` Zeichen begrenzt.
+ * `undefined`, wenn es keinen (nichtleeren) gibt.
+ */
+export function rejectionReason(comments: TrackerComment[], login: string, planAt: string): string | undefined {
+  const from = Date.parse(planAt);
+  const wanted = login.toLowerCase();
+  let latest: TrackerComment | undefined;
+  for (const c of comments) {
+    if (c.author.toLowerCase() !== wanted || hasQuineMarker(c.body) || c.body.trim() === "") continue;
+    if (Date.parse(c.createdAt) < from) continue;
+    if (latest === undefined || Date.parse(c.createdAt) >= Date.parse(latest.createdAt)) latest = c;
+  }
+  if (!latest) return undefined;
+  let text = latest.body.trim();
+  if (text.length > MAX_REASON) {
+    text = text.slice(0, MAX_REASON);
+    if (/[\ud800-\udbff]$/.test(text)) text = text.slice(0, -1); // keine halbe Surrogat-Paarung
+  }
+  return text;
+}
+
+/** Login für `@…` im Kommentar: nur Zeichen, die in GitHub-Logins vorkommen. */
+export const safeLogin = (login: string): string => login.replace(/[^A-Za-z0-9_\-[\]]/g, "");

@@ -269,6 +269,20 @@ export interface TrackerIssue {
   updatedAt: IsoDate;
 }
 
+export interface TrackerComment {
+  id: string;
+  author: string; // Login beim Tracker
+  body: string;
+  createdAt: IsoDate;
+}
+
+export interface TrackerLabelEvent {
+  label: string;
+  actor: string; // Login beim Tracker
+  action: "added" | "removed";
+  at: IsoDate;
+}
+
 export interface TrackerProvider {
   id: string; // "github-issues", "jira", "linear" …
   /** Pull: Tickets mit Label seit Zeitpunkt */
@@ -278,6 +292,10 @@ export interface TrackerProvider {
   comment(externalId: string, body: string): Promise<void>;
   setStatus(externalId: string, status: TaskStatus): Promise<void>;
   link(externalId: string, url: string, title: string): Promise<void>;
+  /** Kommentare eines Tickets, optional nur ab `since` (für Ablehnungsgründe). */
+  listComments?(externalId: string, opts?: { since?: IsoDate }): Promise<TrackerComment[]>;
+  /** Wer hat wann welches Label gesetzt oder entfernt (für Freigaben per Label). */
+  listLabelEvents?(externalId: string, opts?: { since?: IsoDate }): Promise<TrackerLabelEvent[]>;
 }
 
 // ---------------------------------------------------------------------------

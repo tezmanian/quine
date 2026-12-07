@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { http, HttpResponse } from "msw";
 import { setupServer } from "msw/node";
 import type { Logger, TaskStatus } from "@quine/plugin-sdk";
@@ -114,7 +114,7 @@ describe("comment und link", () => {
   it("link schreibt einen Markdown-Link mit maskiertem Titel", async () => {
     server.use(http.post(`${API}/issues/5/comments`, async ({ request }) => (await record(request), HttpResponse.json({ id: 1 }, { status: 201 }))));
     await provider().link("acme/widgets#5", "https://github.com/acme/widgets/pull/9", "Fix [x]\n*fett*");
-    expect(seen[0]?.body).toEqual({ body: "[Fix \\[x\\] \\*fett\\*](https://github.com/acme/widgets/pull/9)" });
+    expect(seen[0]?.body).toEqual({ body: "[Fix \\[x\\] \\*fett\\*](https://github.com/acme/widgets/pull/9)\n\n<!-- quine:pr -->" });
   });
 
   it("lehnt ungültige externalId und URLs ab, ohne die API zu rufen", async () => {
@@ -124,6 +124,102 @@ describe("comment und link", () => {
     await expect(p.link("acme/widgets#1", "ftp://x.test/a", "t")).rejects.toThrow(/http/);
     await expect(p.link("acme/widgets#1", "kein url", "t")).rejects.toThrow(/URL/);
     await expect(p.link("x", "https://a.test", "t")).rejects.toThrow(TrackerError);
+    expect(seen).toEqual([]);
+  });
+});
+
+describe("listComments und listLabelEvents", () => {
+  const next = (page: number) => `<${API}/issues/8/comments?page=${page}>; rel="next"`;
+  const commentJson = (id: number, login: string | null, created: string, body = `Text ${id}`) => ({ id, user: login === null ? null : { login }, body, created_at: created, updated_at: created });
+  const eventJson = (event: string, name: string | undefined, login: string | null, at: string) => ({ id: 1, event, actor: login === null ? null : { login }, label: name === undefined ? undefined : { name }, created_at: at });
+
+  it("listComments: mappt Felder, folgt den Seiten, schickt since und per_page=100", async () => {
+    server.use(
+      http.get(`${API}/issues/8/comments`, async ({ request }) => {
+        await record(request);
+        const page = Number(new URL(request.url).searchParams.get("page") ?? "1");
+        if (page === 1) return HttpResponse.json([commentJson(1, "alice", "2026-12-02T10:00:00Z")], { headers: { link: next(2) } });
+        return HttpResponse.json([commentJson(2, null, "2026-12-03T10:00:00Z", "<!-- quine:plan -->")]);
+      }),
+    );
+    const out = await provider().listComments("acme/widgets#8", { since: "2026-12-01T00:00:00Z" });
+    expect(out).toEqual([
+      { id: "1", author: "alice", body: "Text 1", createdAt: "2026-12-02T10:00:00Z" },
+      { id: "2", author: "", body: "<!-- quine:plan -->", createdAt: "2026-12-03T10:00:00Z" },
+    ]);
+    expect(seen).toHaveLength(2);
+    const first = new URL(seen[0]?.url ?? "").searchParams;
+    expect(first.get("since")).toBe("2026-12-01T00:00:00Z");
+    expect(first.get("per_page")).toBe("100");
+    expect(seen.every((s) => s.auth === `token ${TOKEN}`)).toBe(true);
+  });
+
+  it("listComments ohne since schickt kein since; ältere Kommentare werden herausgefiltert", async () => {
+    server.use(http.get(`${API}/issues/8/comments`, async ({ request }) => (await record(request), HttpResponse.json([commentJson(1, "a", "2026-11-01T00:00:00Z"), commentJson(2, "b", "2026-12-05T00:00:00Z")]))));
+    expect(await provider().listComments("acme/widgets#8")).toHaveLength(2);
+    expect(new URL(seen[0]?.url ?? "").searchParams.has("since")).toBe(false);
+    expect((await provider().listComments("acme/widgets#8", { since: "2026-12-01T00:00:00Z" })).map((c) => c.id)).toEqual(["2"]);
+  });
+
+  it("listLabelEvents: nur labeled/unlabeled, mappt Label, Login, Aktion, Zeit; Seitenumbruch; since wird lokal gefiltert", async () => {
+    server.use(
+      http.get(`${API}/issues/8/events`, async ({ request }) => {
+        await record(request);
+        const page = Number(new URL(request.url).searchParams.get("page") ?? "1");
+        const link = `<${API}/issues/8/events?page=2>; rel="next"`;
+        if (page === 1) {
+          return HttpResponse.json(
+            [eventJson("labeled", "quine:freigeben", "alice", "2026-12-02T10:00:00Z"), eventJson("assigned", undefined, "alice", "2026-12-02T11:00:00Z"), eventJson("closed", undefined, "alice", "2026-12-02T12:00:00Z")],
+            { headers: { link } },
+          );
+        }
+        return HttpResponse.json([eventJson("unlabeled", "quine:freigeben", "quine-bot", "2026-12-03T10:00:00Z"), eventJson("labeled", "bug", null, "2026-12-04T10:00:00Z")]);
+      }),
+    );
+    const all = await provider().listLabelEvents("acme/widgets#8");
+    expect(all).toEqual([
+      { label: "quine:freigeben", actor: "alice", action: "added", at: "2026-12-02T10:00:00Z" },
+      { label: "quine:freigeben", actor: "quine-bot", action: "removed", at: "2026-12-03T10:00:00Z" },
+      { label: "bug", actor: "", action: "added", at: "2026-12-04T10:00:00Z" },
+    ]);
+    expect(seen).toHaveLength(2);
+    expect(new URL(seen[0]?.url ?? "").searchParams.get("per_page")).toBe("100");
+    expect((await provider().listLabelEvents("acme/widgets#8", { since: "2026-12-03T00:00:00Z" })).map((e) => e.action)).toEqual(["removed", "added"]);
+  });
+
+  it("Zeitlimit: eine hängende Antwort bricht nach dem Zeitlimit mit TrackerError ab", async () => {
+    const real = AbortSignal.timeout.bind(AbortSignal);
+    const spy = vi.spyOn(AbortSignal, "timeout").mockImplementation(() => real(40));
+    try {
+      const hanging = ((_url: unknown, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal?.reason)))) as typeof fetch;
+      const p = new GithubIssuesProvider({ secrets: async () => TOKEN, log: quiet, fetch: hanging });
+      const error = (await p.listLabelEvents("acme/widgets#8").catch((e: unknown) => e)) as TrackerError;
+      expect(error).toBeInstanceOf(TrackerError);
+      expect(error.message).toMatch(/nicht erreichbar/);
+      expect(error.message).not.toContain(TOKEN);
+      expect(spy).toHaveBeenCalledWith(30_000);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it.each([401, 403, 404])("Status %i: TrackerError mit Status, ohne Token", async (status) => {
+    server.use(http.get(`${API}/issues/8/comments`, () => HttpResponse.json({ message: `Fehler ${TOKEN}` }, { status })), http.get(`${API}/issues/8/events`, () => HttpResponse.json({ message: "x" }, { status })));
+    for (const call of [() => provider().listComments("acme/widgets#8"), () => provider().listLabelEvents("acme/widgets#8")]) {
+      const error = (await call().catch((e: unknown) => e)) as TrackerError;
+      expect(error).toBeInstanceOf(TrackerError);
+      expect(error.status).toBe(status);
+      expect(error.message).toContain(`HTTP ${status}`);
+      expect(error.message).not.toContain(TOKEN);
+    }
+  });
+
+  it("ohne Token und bei ungültiger externalId wird die API nicht gerufen", async () => {
+    await expect(provider(undefined).listComments("acme/widgets#8")).rejects.toThrow(/GITHUB_TOKEN ist nicht gesetzt/);
+    await expect(provider("").listLabelEvents("acme/widgets#8")).rejects.toThrow(/nicht gesetzt/);
+    await expect(provider().listComments("kaputt")).rejects.toThrow(TrackerError);
+    await expect(provider().listLabelEvents("kaputt")).rejects.toThrow(TrackerError);
     expect(seen).toEqual([]);
   });
 });
