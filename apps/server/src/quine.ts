@@ -85,9 +85,9 @@ export interface Quine {
  */
 export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   const { config, env } = loadConfig(options.env ?? process.env, options.config);
-  const log = options.logger ?? consoleLogger("server");
+  const log = options.logger ?? consoleLogger("server", config.logLevel);
   const now = options.now ?? (() => new Date());
-  const pluginLogger = options.pluginLogger ?? consoleLogger;
+  const pluginLogger = options.pluginLogger ?? ((name: string) => consoleLogger(name, config.logLevel));
 
   const hub = new EventHub();
   /** Werte, die nie in Meldungen auftauchen dürfen; wird gefüllt, sobald die Plugins bekannt sind. */

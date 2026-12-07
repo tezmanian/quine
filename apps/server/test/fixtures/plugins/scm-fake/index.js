@@ -5,6 +5,7 @@ export default function factory(ctx) {
   state.prStates ??= {};
   state.nextNumber ??= 1;
   state.config = ctx.config;
+  ctx.log?.debug("Octokit", { message: "request" }); // wie die echten GitHub-Plugins: Octokit nur auf debug
   const url = (n) => `https://example.test/acme/widgets/pull/${n}`;
   const scm = {
     id: "fake-scm",
