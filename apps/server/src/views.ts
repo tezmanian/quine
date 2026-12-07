@@ -1,4 +1,4 @@
-import type { Id, StorageProvider, Task, TaskStatus } from "@quine/plugin-sdk";
+import type { Id, Run, StorageProvider, Task, TaskStatus } from "@quine/plugin-sdk";
 import { latestPullRequest, type PullRequestRef } from "./pull-requests.js";
 
 /** Eine Abhängigkeit, die nicht mehr `done` werden kann, solange niemand eingreift. */
@@ -43,3 +43,6 @@ export async function taskViews(storage: StorageProvider, tasks: Task[]): Promis
 export async function taskView(storage: StorageProvider, task: Task): Promise<TaskView> {
   return (await taskViews(storage, [task]))[0] as TaskView;
 }
+
+/** Lauf, wie `GET /api/runs/:id` ihn ausliefert: mit Angabe zum Patch (aus der Datei, nicht aus der Datenbank). */
+export type RunView = Run & { patch: { bytes: number; createdAt: string } | null };

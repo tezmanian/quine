@@ -2,9 +2,10 @@ import type { AgentAdapter, AgentEvent, Logger, SandboxProvider, ScmProvider, Wo
 import { HttpError, isTransient, type ClaimResult, type CompleteResult, type ServerApi } from "./api.js";
 import type { WorkerConfig } from "./config.js";
 import { changedFiles } from "./git-status.js";
+import { createPatch } from "./patch.js";
 import { Heartbeat, estimateLockMs } from "./heartbeat.js";
 import { PLAN_FILE, planSchema, promptFor, type PlanResult } from "./prompts.js";
-import { commitAndPush, type GitRunner } from "./push.js";
+import { commitAndPush, scrubSecrets, secretsOf, type GitRunner } from "./push.js";
 import { EventSender, type CancelReason } from "./sender.js";
 
 /** Wie ein Job für den Worker ausgegangen ist (für Logs und Tests). */
@@ -20,10 +21,10 @@ export type JobOutcome =
   | { kind: "unreported"; error: string | undefined };
 
 export interface JobDeps {
-  api: Pick<ServerApi, "events" | "heartbeat" | "complete" | "fail">;
+  api: Pick<ServerApi, "events" | "heartbeat" | "complete" | "fail" | "patch">;
   agent: AgentAdapter;
   sandbox: SandboxProvider;
-  config: Pick<WorkerConfig, "eventRetries" | "eventRetryDelayMs" | "heartbeatMs" | "model" | "effort" | "gitAuthorName" | "gitAuthorEmail">;
+  config: Pick<WorkerConfig, "eventRetries" | "eventRetryDelayMs" | "heartbeatMs" | "model" | "effort" | "gitAuthorName" | "gitAuthorEmail" | "patchMaxBytes">;
   /** SCM-Plugin des Projekts: Klon-URL und Zugangsdaten für den Push */
   scm: ScmProvider;
   /** Name des geladenen SCM-Plugins; das Projekt muss dasselbe nennen */
@@ -37,6 +38,11 @@ export interface JobDeps {
 }
 
 /** Name des Arbeits-Branches einer Aufgabe: derselbe für Planung, Umsetzung und (später) den Push. */
+/** Beim Beenden des Workers darf die Sicherung des Patches höchstens so lange dauern (Freigabe zu Entscheidung 0019). */
+export const SHUTDOWN_PATCH_MS = 30_000;
+
+const megabytes = (bytes: number): string => `${(bytes / (1024 * 1024)).toFixed(1).replace(".", ",")} MB`;
+
 export const branchFor = (taskId: string): string => `quine/${taskId}`;
 
 const firstLine = (text: string, max = 500): string => {
@@ -232,6 +238,10 @@ export class JobRun {
       }
     }
 
+    // Gescheiterter Build: Änderungen als Patch sichern, bevor die Sandbox verschwindet (Entscheidung 0019). Die Hinweise
+    // dazu kommen vor dem flush() ins Live-Log.
+    if (error !== undefined) await this.savePatch(ws);
+
     // Alles, was bisher gesammelt wurde (auch die file_change-Ereignisse), zuerst: Reihenfolge im Live-Log.
     await this.sender.flush();
     const late = this.cancelledByServer(); // kann sich während flush() geändert haben
@@ -243,13 +253,88 @@ export class JobRun {
       if (reported.status === "ok") return { kind: "completed" };
       if (reported.status === "lock-lost") return { kind: "cancelled", reason: "lock-lost" };
       if (reported.status === "unreachable") return { kind: "unreported", error: undefined };
-      error = reported.message; // der Server hat das Ergebnis abgelehnt (400), z. B. einen ungültigen Plan
+      error = reported.message; // der Server hat das Ergebnis abgelehnt (400/422), z. B. einen ungültigen Plan oder ein PR-Fehler
+      await this.savePatch(ws);
+      await this.sender.flush();
+      const afterPatch = this.cancelledByServer();
+      if (afterPatch !== undefined) return { kind: "cancelled", reason: afterPatch };
     }
     const message = firstLine(error);
     const reported = await this.report(() => this.deps.api.fail(job.id, this.lockToken, message));
     if (reported.status === "lock-lost") return { kind: "cancelled", reason: "lock-lost" };
     if (reported.status !== "ok") return { kind: "unreported", error: message };
     return { kind: "failed", error: message, retry: (reported.value as { retry?: boolean } | undefined)?.retry };
+  }
+
+  /**
+   * Sichert die Änderungen eines gescheiterten Builds als Patch beim Server. Jeder Fehler wird nur geloggt (ohne Inhalt) und
+   * verhindert `fail` nicht. Nur bei `build` und wenn das Sandbox-Plugin den Klon nennt (`hostPath`). Beim Beenden des Workers
+   * höchstens `SHUTDOWN_PATCH_MS`.
+   */
+  private async savePatch(ws: (Workspace & { id: string }) | undefined): Promise<void> {
+    const dir = ws?.hostPath;
+    if (this.result.claim.run.phase !== "build" || dir === undefined || dir === "") return;
+    const state = { abandoned: false };
+    const work = this.createAndUpload(dir, state).catch((error: unknown) => {
+      this.deps.log.warn("Patch konnte nicht gesichert werden", { runId: this.runId, message: this.scrub(firstLine(describeError(error))) });
+    });
+    if (this.cancelReason !== "shutdown") return work;
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<void>((resolve) => {
+      timer = setTimeout(() => {
+        state.abandoned = true;
+        this.deps.log.warn("Patch beim Beenden nicht rechtzeitig gesichert", { runId: this.runId });
+        resolve();
+      }, SHUTDOWN_PATCH_MS);
+    });
+    try {
+      await Promise.race([work, timeout]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private scrub(text: string): string {
+    return scrubSecrets(text, secretsOf(this.auth));
+  }
+
+  private async createAndUpload(dir: string, state: { abandoned: boolean }): Promise<void> {
+    const notice = (text: string): void => {
+      if (!state.abandoned) this.sender.push({ type: "message", text });
+    };
+    const result = await createPatch({
+      dir,
+      auth: this.auth,
+      maxBytes: this.deps.config.patchMaxBytes,
+      ...(this.deps.git ? { git: this.deps.git } : {}),
+      log: this.deps.log,
+    });
+    switch (result.kind) {
+      case "none":
+        return;
+      case "no-base":
+        notice("Patch nicht möglich: Basis origin/HEAD fehlt");
+        return;
+      case "too-large":
+        notice(`Patch zu groß (${megabytes(result.bytes)}, Grenze QUINE_PATCH_MAX_BYTES) und nicht gesichert`);
+        return;
+      case "secret":
+        notice("Patch enthält ein Secret und wurde verworfen");
+        return;
+      case "ok":
+        break;
+    }
+    const uploaded = await this.report(() => this.deps.api.patch(this.jobId, this.lockToken, result.data));
+    if (state.abandoned) return;
+    if (uploaded.status === "ok") {
+      notice(`Änderungen als Patch gesichert (${megabytes(result.data.length)})`);
+    } else if (uploaded.status === "lock-lost") {
+      this.requestCancel("lock-lost"); // die Sperre ist weg: wie sonst auch nichts mehr melden
+    } else if (uploaded.status === "rejected") {
+      this.deps.log.warn("Der Server hat den Patch abgelehnt", { runId: this.runId, message: this.scrub(firstLine(uploaded.message)) });
+      if (uploaded.httpStatus === 413) notice("Patch zu groß für den Server");
+    }
+    // unreachable: report() hat es schon geloggt
   }
 
   /** Ergebnis eines erfolgreichen Laufs: bei `plan` der Plan aus der Datei, bei `build` die geänderten Dateien als `file_change`. */
@@ -320,7 +405,7 @@ export class JobRun {
    * Meldet etwas an den Server und wiederholt es bei Netzfehlern. `lock-lost` (409/404): nichts mehr tun.
    * `rejected`: Der Server hat den Inhalt abgelehnt (400/422). `unreachable`: auch nach Wiederholungen nichts angekommen.
    */
-  private async report<T>(call: () => Promise<T>): Promise<{ status: "ok"; value: T } | { status: "lock-lost" } | { status: "unreachable" } | { status: "rejected"; message: string }> {
+  private async report<T>(call: () => Promise<T>): Promise<{ status: "ok"; value: T } | { status: "lock-lost" } | { status: "unreachable" } | { status: "rejected"; message: string; httpStatus: number }> {
     const { eventRetries, eventRetryDelayMs } = this.deps.config;
     const sleep = this.deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
     for (let attempt = 0; ; attempt++) {
@@ -330,7 +415,7 @@ export class JobRun {
         if (error instanceof HttpError && (error.status === 409 || error.status === 404)) return { status: "lock-lost" };
         if (error instanceof HttpError && error.status >= 400 && error.status < 500) {
           const details = Array.isArray(error.details) ? `: ${error.details.join("; ")}` : "";
-          return { status: "rejected", message: `${error.message}${details}` };
+          return { status: "rejected", message: `${error.message}${details}`, httpStatus: error.status };
         }
         if (isTransient(error) && attempt < eventRetries) {
           await sleep(eventRetryDelayMs * (attempt + 1));

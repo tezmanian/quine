@@ -45,6 +45,8 @@ export interface ServerConfig {
   webOrigins: string[];
   /** Höchstgröße des Verlaufs der Lauf-Ereignisse je Lauf in Bytes (`QUINE_RUN_LOG_MAX_BYTES`, Standard 5 MB) */
   runLogMaxBytes: number;
+  /** Höchstgröße eines Patches gescheiterter Läufe in Bytes (`QUINE_PATCH_MAX_BYTES`, Standard 20 MiB; Worker und Server gleich setzen) */
+  patchMaxBytes: number;
 }
 
 export interface LoadedConfig {
@@ -146,6 +148,7 @@ export function loadConfig(processEnv: Env = process.env, overrides: Partial<Ser
     webPublicUrl: publicUrlFrom(env["QUINE_WEB_PUBLIC_URL"]),
     webOrigins: originsFrom(env["QUINE_WEB_ORIGIN"]),
     runLogMaxBytes: intFrom(env, "QUINE_RUN_LOG_MAX_BYTES", 5 * 1024 * 1024, 1024),
+    patchMaxBytes: intFrom(env, "QUINE_PATCH_MAX_BYTES", 20 * 1024 * 1024, 1),
     ...definedOnly(overrides),
   };
   if (!isLoopbackHost(config.host) && config.uiToken === undefined) {

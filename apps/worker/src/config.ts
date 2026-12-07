@@ -53,6 +53,8 @@ export interface WorkerConfig {
   checkImageVersion: boolean;
   /** Abstand der Herzschläge in langen stillen Phasen; Standard: 40 % der Sperrdauer des Jobs */
   heartbeatMs: number | undefined;
+  /** Höchstgröße eines Patches gescheiterter Läufe in Bytes (`QUINE_PATCH_MAX_BYTES`, Standard 20 MiB; wie beim Server) */
+  patchMaxBytes: number;
 }
 
 export interface LoadedConfig {
@@ -140,6 +142,7 @@ export function loadWorkerConfig(processEnv: Env = process.env, overrides: Parti
     cleanupOrphans: boolFrom(env, "QUINE_CLEANUP_ORPHANS", true),
     checkImageVersion: boolFrom(env, "QUINE_CHECK_IMAGE_VERSION", true),
     heartbeatMs: env["QUINE_HEARTBEAT_MS"] === undefined ? undefined : intFrom(env, "QUINE_HEARTBEAT_MS", 0, 10),
+    patchMaxBytes: intFrom(env, "QUINE_PATCH_MAX_BYTES", 20 * 1024 * 1024, 1),
   };
   for (const [key, value] of Object.entries(overrides)) {
     if (value !== undefined) (config as unknown as Record<string, unknown>)[key] = value;

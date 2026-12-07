@@ -69,6 +69,17 @@ const ALLOWED_CONFIG = [
   /^branch\.[^.\n]+\.(remote|merge)$/,
 ];
 
+/**
+ * Prüft die Konfiguration des Klons: erlaubt ist nur, was `git clone` schreibt. Wirft `PushError`; `consequence` ist der Schluss der
+ * Meldung („es wird nichts gepusht“). Die Ausgabe von Git erscheint nicht in der Meldung: Sie kann Werte des Agenten enthalten.
+ */
+export async function assertCloneConfig(run: (args: string[]) => Promise<GitResult>, consequence: string): Promise<void> {
+  const names = await run(["config", "--local", "--list", "--name-only", "-z"]);
+  if (names.code !== 0) throw new PushError(`Die Git-Konfiguration des Klons ist nicht lesbar; ${consequence}`);
+  const unexpected = names.stdout.split("\0").map((k) => k.trim().toLowerCase()).filter((k) => k !== "" && !ALLOWED_CONFIG.some((re) => re.test(k)));
+  if (unexpected.length > 0) throw new PushError(`Die Git-Konfiguration des Klons wurde verändert (${unexpected.slice(0, 3).join(", ")}); ${consequence}`);
+}
+
 export class PushError extends Error {
   constructor(message: string) {
     super(message);
@@ -178,11 +189,7 @@ export async function commitAndPush(input: CommitAndPushInput): Promise<CommitAn
     git([...SAFE_GIT_ARGS, ...args], { cwd: input.dir, env: { ...baseGitEnv(), ...extra }, timeoutMs });
 
   // 1. Konfiguration des Klons: nur das, was `git clone` schreibt.
-  const names = await run(["config", "--local", "--list", "--name-only", "-z"]);
-  // Ohne die Ausgabe von Git: Sie kann Werte aus der vom Agenten beschriebenen Konfiguration enthalten.
-  if (names.code !== 0) throw new PushError("Die Git-Konfiguration des Klons ist nicht lesbar; es wird nichts gepusht");
-  const unexpected = names.stdout.split("\0").map((k) => k.trim().toLowerCase()).filter((k) => k !== "" && !ALLOWED_CONFIG.some((re) => re.test(k)));
-  if (unexpected.length > 0) throw new PushError(`Die Git-Konfiguration des Klons wurde verändert (${unexpected.slice(0, 3).join(", ")}); es wird nichts gepusht`);
+  await assertCloneConfig(run, "es wird nichts gepusht");
 
   // 2. .quine/ ausnehmen, alles andere vormerken
   excludeWorkDir(input.dir);

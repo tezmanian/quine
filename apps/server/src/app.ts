@@ -1,4 +1,5 @@
 import { createHash, timingSafeEqual } from "node:crypto";
+import { Readable } from "node:stream";
 import { upgradeWebSocket } from "@hono/node-server";
 import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { HTTPException } from "hono/http-exception";
@@ -8,7 +9,7 @@ import { TASK_STATUSES } from "@quine/core";
 import type { AgentEvent } from "@quine/plugin-sdk";
 import { ApiError, notFound, toHttpError } from "./errors.js";
 import type { Quine } from "./quine.js";
-import { taskView, taskViews } from "./views.js";
+import { taskView, taskViews, type RunView } from "./views.js";
 import { agentEventSchema, completeResultSchema } from "./worker-service.js";
 
 // ---------------------------------------------------------------------------
@@ -29,6 +30,29 @@ async function readBody<S extends z.ZodTypeAny>(c: Context, schema: S, allowEmpt
     throw new ApiError(400, "invalid_json", "Anfrage ist kein gültiges JSON");
   }
   return schema.parse(json) as z.infer<S>;
+}
+
+/** Liest einen rohen Body höchstens bis `max` Bytes (Content-Length vorab, beim Lesen erneut); mehr: 413. */
+async function readRaw(c: Context, max: number): Promise<Uint8Array> {
+  const tooLarge = (): ApiError => new ApiError(413, "patch_too_large", `Der Patch ist größer als ${max} Bytes (QUINE_PATCH_MAX_BYTES)`);
+  const declared = Number(c.req.header("content-length") ?? "0");
+  if (Number.isFinite(declared) && declared > max) throw tooLarge();
+  const body = c.req.raw.body;
+  if (!body) return new Uint8Array();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  const reader = body.getReader();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > max) {
+      await reader.cancel().catch(() => undefined);
+      throw tooLarge();
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks);
 }
 
 function query<S extends z.ZodTypeAny>(c: Context, schema: S): z.infer<S> {
@@ -284,7 +308,31 @@ function mountApi(app: Hono, quine: Quine): void {
   api.get("/runs/:id", async (c) => {
     const run = await storage.runs.get(c.req.param("id"));
     if (!run) throw notFound("Lauf", c.req.param("id"));
-    return c.json(run);
+    const view: RunView = { ...run, patch: await quine.patches.info(run.id) };
+    return c.json(view);
+  });
+  // Patch eines gescheiterten Laufs (Entscheidung 0019, Baustein A): liegt als Datei im Datenordner, nicht in der Datenbank.
+  api.get("/runs/:id/patch", async (c) => {
+    const run = await storage.runs.get(c.req.param("id"));
+    if (!run) throw notFound("Lauf", c.req.param("id"));
+    const info = await quine.patches.info(run.id);
+    if (!info) throw notFound("Patch", run.id);
+    const stream = Readable.toWeb(quine.patches.read(run.id)) as unknown as ReadableStream<Uint8Array>;
+    return new Response(stream, {
+      headers: {
+        "content-type": "application/octet-stream",
+        "content-length": String(info.bytes),
+        "content-disposition": `attachment; filename="quine-${run.taskId}-${run.id}.patch"`,
+        "x-content-type-options": "nosniff",
+        "cache-control": "no-store",
+      },
+    });
+  });
+  api.delete("/runs/:id/patch", async (c) => {
+    const run = await storage.runs.get(c.req.param("id"));
+    if (!run) throw notFound("Lauf", c.req.param("id"));
+    await quine.patches.delete(run.id);
+    return c.body(null, 204);
   });
 
   // ---- Plugins (Namen enthalten "/", deshalb Pfad von Hand zerlegen; %2F wird ebenfalls verstanden)
@@ -341,6 +389,13 @@ function mountWorker(app: Hono, quine: Quine, token: string): void {
   api.post("/jobs/:id/heartbeat", async (c) => {
     const { lockToken } = await readBody(c, heartbeatBody);
     return c.json(await worker.heartbeat(c.req.param("id"), lockToken));
+  });
+  // Patch eines gescheiterten build-Jobs: roher Body (application/octet-stream), Token im Header, kein JSON.
+  api.post("/jobs/:id/patch", async (c) => {
+    const lockToken = c.req.header("x-quine-lock-token")?.trim();
+    if (!lockToken) throw new ApiError(400, "missing_headers", "Der Header X-Quine-Lock-Token ist Pflicht");
+    const data = await readRaw(c, quine.patches.maxBytes);
+    return c.json(await worker.acceptPatch(c.req.param("id"), lockToken, data));
   });
   api.post("/jobs/:id/fail", async (c) => c.json(await worker.fail(c.req.param("id"), await readBody(c, failBody))));
 

@@ -39,4 +39,7 @@ export interface PluginConfigView {
   restartRequired: boolean;
 }
 
+/** Lauf, wie `GET /api/runs/:id` ihn liefert: mit Angabe zum Patch (Datei im Datenordner des Servers) oder `null`. */
+export type RunView = Run & { patch: { bytes: number; createdAt: string } | null };
+
 export type { AgentEvent, Plan, Project, Run, Task };

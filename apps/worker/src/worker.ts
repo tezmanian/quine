@@ -5,10 +5,10 @@ import { JobRun, type JobOutcome } from "./job.js";
 import type { GitRunner } from "./push.js";
 
 export interface WorkerDeps {
-  api: Pick<ServerApi, "claim" | "events" | "heartbeat" | "complete" | "fail">;
+  api: Pick<ServerApi, "claim" | "events" | "heartbeat" | "complete" | "fail" | "patch">;
   agent: AgentAdapter;
   sandbox: SandboxProvider;
-  config: Pick<WorkerConfig, "concurrency" | "pollMs" | "pollMaxMs" | "eventRetries" | "eventRetryDelayMs" | "heartbeatMs" | "model" | "effort" | "gitAuthorName" | "gitAuthorEmail">;
+  config: Pick<WorkerConfig, "concurrency" | "pollMs" | "pollMaxMs" | "eventRetries" | "eventRetryDelayMs" | "heartbeatMs" | "model" | "effort" | "gitAuthorName" | "gitAuthorEmail" | "patchMaxBytes">;
   scm: ScmProvider;
   scmName: string;
   git?: GitRunner;

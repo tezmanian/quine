@@ -54,6 +54,9 @@ export interface ServerApiOptions {
   timeoutMs?: number;
 }
 
+/** Zeitlimit für das Hochladen eines Patches (Entscheidung 0019 und Freigabe: 5 Minuten, nicht die 30 s der übrigen Aufrufe) */
+export const PATCH_UPLOAD_TIMEOUT_MS = 5 * 60_000;
+
 /** Fehler, bei denen sich ein neuer Versuch lohnt: Netz, Zeitüberschreitung, 5xx. */
 export function isTransient(error: unknown): boolean {
   return error instanceof NetworkError || (error instanceof HttpError && error.status >= 500);
@@ -108,19 +111,28 @@ export class ServerApi {
     return res.json as { retry: boolean; attempts: number };
   }
 
+  /**
+   * Lädt den Patch eines gescheiterten build-Jobs hoch (`POST /worker/jobs/:id/patch`, roher Body, Sperr-Token im Header).
+   * Eigenes Zeitlimit (Standard 5 Minuten), weil bis zu 20 MB übertragen werden.
+   */
+  async patch(jobId: string, lockToken: string, data: Uint8Array, timeoutMs: number = PATCH_UPLOAD_TIMEOUT_MS): Promise<void> {
+    await this.request("POST", `/worker/jobs/${encodeURIComponent(jobId)}/patch`, data, { "content-type": "application/octet-stream", "x-quine-lock-token": lockToken }, timeoutMs);
+  }
+
   private async request(
     method: string,
     path: string,
     body: unknown,
     headers: Record<string, string> = {},
+    timeoutMs: number = this.timeoutMs,
   ): Promise<{ status: number; json: unknown; headers: Headers }> {
     let res: Response;
     try {
       res = await this.fetchImpl(`${this.options.baseUrl.replace(/\/+$/, "")}${path}`, {
         method,
         headers: { authorization: `Bearer ${this.options.token}`, "content-type": "application/json", ...headers },
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(this.timeoutMs),
+        body: body instanceof Uint8Array ? new Blob([body as BlobPart]) : JSON.stringify(body),
+        signal: AbortSignal.timeout(timeoutMs),
       });
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : String(cause);

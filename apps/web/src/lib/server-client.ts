@@ -31,6 +31,35 @@ function scrub(text: string): string {
   return token && token.length >= 4 ? text.split(token).join("***") : text;
 }
 
+/**
+ * Wie `serverFetch`, gibt aber die Antwort als Strom zurück (Downloads). Das Zeitlimit von 30 s gilt nur bis die Antwort
+ * beginnt, nicht für die Übertragung. Fehlerstatus werden zu `ServerError`.
+ */
+export async function serverFetchStream(path: string): Promise<Response> {
+  const token = process.env["QUINE_UI_TOKEN"];
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 30_000);
+  let res: Response;
+  try {
+    res = await fetch(`${serverUrl()}${path}`, { cache: "no-store", headers: token ? { authorization: `Bearer ${token}` } : {}, signal: controller.signal });
+  } catch (error) {
+    throw new ServerError(0, "unreachable", `Der Server ist nicht erreichbar (${serverUrl()}): ${scrub(error instanceof Error ? error.message : String(error))}`);
+  } finally {
+    clearTimeout(timer);
+  }
+  if (!res.ok) {
+    let json: unknown;
+    try {
+      json = JSON.parse(await res.text());
+    } catch {
+      json = undefined;
+    }
+    const e = (json as { error?: { code?: string; message?: string } } | undefined)?.error;
+    throw new ServerError(res.status, e?.code ?? "error", scrub(e?.message ?? `HTTP ${res.status}`));
+  }
+  return res;
+}
+
 export async function serverFetch<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
   const token = process.env["QUINE_UI_TOKEN"];
   let res: Response;
