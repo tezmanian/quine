@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, readFileSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -7,6 +7,13 @@ import { listen, startQuine, type Quine, type RunningServer } from "@quine/serve
 import { prepareWorker, type PreparedWorker } from "@quine/worker";
 import type { AgentEvent, AgentTask, Workspace } from "@quine/plugin-sdk";
 import { SERVER_PORT, UI_TOKEN, WEB_PORT } from "../playwright.config";
+
+export interface StackOptions {
+  serverPort: number;
+  webPort: number;
+  /** Mit Test-Anbietern (redirect und form), Bootstrap-Admin `ada` und Freigabe von ada, bob, carol und dave */
+  auth?: boolean;
+}
 
 /**
  * Startet für den Smoke-Test: den echten Server (Datenbank in einem temporären Ordner, echtes Storage-Plugin), einen echten
@@ -41,7 +48,8 @@ function makeRemote(base: string): string {
   return bare;
 }
 
-export default async function globalSetup(): Promise<() => Promise<void>> {
+/** Startet Server und Worker; die Rückgabe baut alles wieder ab. */
+export async function startStack({ serverPort, webPort, auth = false }: StackOptions): Promise<() => Promise<void>> {
   const base = mkdtempSync(join(tmpdir(), "quine-e2e-"));
   const links: string[] = [];
 
@@ -53,6 +61,27 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
   symlinkSync(join(realStorage, "node_modules"), link, "junction");
   links.push(link);
   cpSync(join(fixtures, "scm-fake"), join(serverPlugins, "scm-fake"), { recursive: true });
+
+  // Test-Anbieter (nur für diesen Lauf, nie in einem Produktionsordner): Weiterleitung und Formular als zwei Plugins.
+  const serverData = join(base, "server-data");
+  mkdirSync(serverData, { recursive: true });
+  if (auth) {
+    const fixture = join(here, "fixtures", "auth-test");
+    const rules = { allowedUsers: ["ada", "bob", "carol", "dave"] };
+    const manifest = JSON.parse(readFileSync(join(fixture, "quine-plugin.json"), "utf8")) as Record<string, unknown>;
+    for (const [dir, name] of [["auth-test", "@quine/plugin-auth-test"], ["auth-test-form", "@quine/plugin-auth-test-form"]] as const) {
+      cpSync(fixture, join(serverPlugins, dir), { recursive: true });
+      writeFileSync(join(serverPlugins, dir, "quine-plugin.json"), JSON.stringify({ ...manifest, name }));
+      writeFileSync(join(serverPlugins, dir, "package.json"), JSON.stringify({ name, version: "0.0.0", private: true, type: "module", main: "./index.js" }));
+    }
+    writeFileSync(
+      join(serverData, "plugins.json"),
+      JSON.stringify({ "@quine/plugin-auth-test": { variant: "redirect", ...rules }, "@quine/plugin-auth-test-form": { variant: "form", ...rules } }),
+    );
+    // Wer sich über den redirect-Anbieter anmeldet, bestimmt der Test über diese Datei (Standard: ada).
+    process.env["QUINE_E2E_LOGIN_FILE"] = join(base, "login-as");
+    writeFileSync(process.env["QUINE_E2E_LOGIN_FILE"], "ada");
+  }
 
   const remote = makeRemote(base);
   const g = globalThis as unknown as Record<string, unknown>;
@@ -90,16 +119,23 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
   };
 
   const quine: Quine = await startQuine({
-    env: { QUINE_DATA_DIR: join(base, "server-data"), QUINE_PLUGINS_DIR: serverPlugins, QUINE_WORKER_TOKEN: WORKER_TOKEN, QUINE_UI_TOKEN: UI_TOKEN, QUINE_WEB_ORIGIN: `http://127.0.0.1:${WEB_PORT}` },
-    config: { dbPath: ":memory:", host: "127.0.0.1", port: SERVER_PORT, prPollMs: 0 },
+    env: {
+      QUINE_DATA_DIR: serverData,
+      QUINE_PLUGINS_DIR: serverPlugins,
+      QUINE_WORKER_TOKEN: WORKER_TOKEN,
+      QUINE_UI_TOKEN: UI_TOKEN,
+      QUINE_WEB_ORIGIN: `http://127.0.0.1:${webPort}`,
+      ...(auth ? { QUINE_WEB_PUBLIC_URL: `http://127.0.0.1:${webPort}`, QUINE_BOOTSTRAP_ADMIN: "ada" } : {}),
+    },
+    config: { dbPath: ":memory:", host: "127.0.0.1", port: serverPort, prPollMs: 0 },
     logger: silent,
     pluginLogger: () => silent,
   });
-  const server: RunningServer = await listen(quine, { port: SERVER_PORT, host: "127.0.0.1" });
+  const server: RunningServer = await listen(quine, { port: serverPort, host: "127.0.0.1" });
 
   const prepared: PreparedWorker = await prepareWorker({
     env: {
-      QUINE_SERVER_URL: `http://127.0.0.1:${SERVER_PORT}`,
+      QUINE_SERVER_URL: `http://127.0.0.1:${serverPort}`,
       QUINE_WORKER_TOKEN: WORKER_TOKEN,
       QUINE_DATA_DIR: join(base, "worker-data"),
       QUINE_PLUGINS_DIR: fixtures,
@@ -128,4 +164,8 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
     }
     rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   };
+}
+
+export default async function globalSetup(): Promise<() => Promise<void>> {
+  return startStack({ serverPort: SERVER_PORT, webPort: WEB_PORT });
 }

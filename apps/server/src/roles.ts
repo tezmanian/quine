@@ -24,6 +24,7 @@ export const ROUTE_ACCESS: Readonly<Record<string, Access>> = {
   "POST /api/events-ticket": "viewer",
   // Benutzer verwalten
   "GET /api/users": "admin",
+  "GET /api/users/names": "viewer",
   "PATCH /api/users/:id": "admin",
   // Ansehen
   "GET /api/projects": "viewer",

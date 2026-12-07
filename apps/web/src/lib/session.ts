@@ -61,8 +61,4 @@ export function verifySessionToken(token: string | undefined, password: string, 
   return given.length === expected.length && timingSafeEqual(given, expected);
 }
 
-/** Nur Pfade innerhalb der UI sind als Ziel nach der Anmeldung erlaubt (kein `//host`, kein Schema). */
-export function safeNext(next: string | null | undefined): string {
-  if (!next || !next.startsWith("/") || next.startsWith("//") || next.startsWith("/\\") || next.includes("://")) return "/";
-  return next;
-}
+export { safeNext } from "./auth";

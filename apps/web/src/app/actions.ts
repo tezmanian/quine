@@ -8,7 +8,10 @@ import { fieldsFromSchema, parseFormValues, unknownKeys, type FormValues } from 
 import { createProjectBody, updateProjectBody } from "@/lib/project-form";
 import { patchFromForm, resetPatch } from "@/lib/settings-form";
 import { ServerError } from "@/lib/server-client";
-import { SESSION_COOKIE, SESSION_TTL_MS, checkPassword, createSessionToken, safeNext } from "@/lib/session";
+import { AUTH_COOKIE, NEXT_COOKIE, authCookieOptions, callbackUrl, isSecure, nextCookieOptions, packNext, safeNext } from "@/lib/auth";
+import { getAuthState } from "@/lib/auth-mode";
+import { SESSION_COOKIE, SESSION_TTL_MS, checkPassword, createSessionToken } from "@/lib/session";
+import type { UserRoleName } from "@/lib/types";
 
 /** Ergebnis einer Aktion für `useActionState`: Meldung des Servers im Klartext, nie ein Token. */
 export interface ActionState {
@@ -23,7 +26,11 @@ const text = (form: FormData, key: string): string => {
   return typeof v === "string" ? v : "";
 };
 
+/** Weiterleitungen von Next.js (`redirect()`) sind Ausnahmen und müssen weiter nach oben, nicht als Fehler angezeigt werden. */
+const isRedirect = (error: unknown): boolean => typeof error === "object" && error !== null && String((error as { digest?: unknown }).digest ?? "").startsWith("NEXT_REDIRECT");
+
 function fail(error: unknown): ActionState {
+  if (isRedirect(error)) throw error;
   if (error instanceof ServerError) {
     const details = Array.isArray(error.details) && error.details.length > 0 ? ` (${error.details.map(String).join("; ")})` : "";
     return { ok: false, error: `${error.message}${details}` };
@@ -130,6 +137,10 @@ let failedLogins = 0;
 
 /** Anmeldung mit `QUINE_WEB_PASSWORD` (Entscheidung 0014, Punkt 2). */
 export async function loginAction(_prev: ActionState | undefined, form: FormData): Promise<ActionState> {
+  // Mit auth-Plugin ist das Passwort abgeschaltet; ist unklar, ob eins aktiv ist, wird nichts angenommen (fail closed).
+  const authState = await getAuthState();
+  if (authState === "active") return { ok: false, error: "Die Anmeldung mit Passwort ist abgeschaltet: Es gilt die Anmeldung über den Anbieter." };
+  if (authState === "unknown") return { ok: false, error: "Der Server ist nicht erreichbar; die Anmeldung ist erst wieder möglich, wenn er antwortet." };
   const password = process.env["QUINE_WEB_PASSWORD"] ?? "";
   if (password.trim() === "") return { ok: false, error: "Die Anmeldung ist nicht eingerichtet (QUINE_WEB_PASSWORD fehlt)." };
   if (!checkPassword(text(form, "password"), password)) {
@@ -143,9 +154,93 @@ export async function loginAction(_prev: ActionState | undefined, form: FormData
   redirect(safeNext(text(form, "next")));
 }
 
+/** Schickt die Anmeldung als Weiterleitung zum Anbieter, mit Rückruf `/auth/callback/<provider>`. */
+async function buildCallbackUrl(provider: string): Promise<{ url: string; secure: boolean }> {
+  const h = await headers();
+  const proto = h.get("x-forwarded-proto");
+  const url = callbackUrl(provider, process.env, h.get("x-forwarded-host") ?? h.get("host"), proto);
+  return { url, secure: isSecure(proto, url) };
+}
+
+const loginError = (message: string, next: string): string => `/login?error=${encodeURIComponent(message.slice(0, 300))}&next=${encodeURIComponent(next)}`;
+
+/** Knopf eines Anbieters mit `kind: redirect`: `start` aufrufen, Ziel merken (an den `state` gebunden, 10 Minuten), zum Anbieter leiten. */
+export async function startLoginAction(form: FormData): Promise<void> {
+  const provider = text(form, "provider");
+  const next = safeNext(text(form, "next"));
+  let target: string;
+  try {
+    const { url, secure } = await buildCallbackUrl(provider);
+    const result = await api.startLogin(provider, url);
+    if (result.kind !== "redirect") redirect(loginError("Dieser Anbieter meldet per Formular an.", next));
+    else {
+      (await cookies()).set(NEXT_COOKIE, packNext(result.state, next), nextCookieOptions(secure));
+      target = result.url;
+    }
+  } catch (error) {
+    if (isRedirect(error)) throw error;
+    redirect(loginError(error instanceof ServerError ? error.message : "Unerwarteter Fehler bei der Anmeldung", next));
+  }
+  redirect(target);
+}
+
+/** Setzt das Sitzungs-Cookie (HttpOnly, SameSite=Lax; Secure bei HTTPS). Das Token verlässt den Server nur hierüber. */
+async function setSessionCookie(session: { sessionToken: string; expiresAt: string }, secure: boolean): Promise<void> {
+  (await cookies()).set(AUTH_COOKIE, session.sessionToken, authCookieOptions(session.expiresAt, secure));
+}
+
+/** Anbieter mit `kind: form`: die Felder gehen an `complete`, danach zurück zur ursprünglichen Seite. */
+export async function formLoginAction(_prev: ActionState | undefined, form: FormData): Promise<ActionState> {
+  const provider = text(form, "provider");
+  const next = safeNext(text(form, "next"));
+  const input: Record<string, string> = {};
+  for (const [key, value] of form.entries()) {
+    if (typeof value === "string" && !["provider", "next"].includes(key) && !key.startsWith("$ACTION")) input[key] = value;
+  }
+  try {
+    const { url, secure } = await buildCallbackUrl(provider);
+    await setSessionCookie(await api.completeLogin(provider, input, url), secure);
+  } catch (error) {
+    return fail(error);
+  }
+  redirect(next);
+}
+
+/** Abmelden: Sitzung beim Server beenden, Cookie löschen. Der Browser hat zuvor seinen WebSocket geschlossen (`useEvents().disconnect`). */
 export async function logoutAction(): Promise<void> {
-  (await cookies()).delete(SESSION_COOKIE);
+  const jar = await cookies();
+  const token = jar.get(AUTH_COOKIE)?.value;
+  if (token) {
+    try {
+      await api.logout(token);
+    } catch {
+      // Der Server ist nicht erreichbar oder die Sitzung gilt schon nicht mehr: das Cookie wird trotzdem gelöscht.
+    }
+  }
+  jar.delete(AUTH_COOKIE);
+  jar.delete(SESSION_COOKIE);
   redirect("/login");
+}
+
+/** Rolle ändern oder sperren/entsperren (nur admin; der Server prüft und schützt den letzten Admin). */
+export async function updateUserAction(_prev: ActionState | undefined, form: FormData): Promise<ActionState> {
+  const id = text(form, "id");
+  const patch: { role?: UserRoleName; disabled?: boolean } = {};
+  const role = text(form, "role");
+  if (role !== "") {
+    if (role !== "viewer" && role !== "member" && role !== "admin") return { ok: false, error: "Unbekannte Rolle" };
+    patch.role = role;
+  }
+  const disabled = text(form, "disabled");
+  if (disabled !== "") patch.disabled = disabled === "true";
+  if (id === "" || Object.keys(patch).length === 0) return { ok: false, error: "Es gibt nichts zu ändern." };
+  try {
+    await api.patchUser(id, patch);
+  } catch (error) {
+    return fail(error);
+  }
+  revalidatePath("/admin/users");
+  return { ok: true, message: patch.disabled === true ? "Benutzer gesperrt; seine Sitzungen sind beendet." : patch.disabled === false ? "Benutzer entsperrt." : "Rolle geändert." };
 }
 
 /** Löscht den Patch eines gescheiterten Laufs (Entscheidung 0019, Baustein A). */

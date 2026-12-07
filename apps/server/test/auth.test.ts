@@ -444,6 +444,28 @@ describe("Benutzerverwaltung", () => {
     expect((await viewer("GET", "/api/users")).status).toBe(403);
   });
 
+  it("GET /api/users/names: für jede Rolle, nur id/displayName/avatarUrl, gesperrte bleiben sichtbar; ohne Sitzung 401", async () => {
+    const h = await auth();
+    const admin = asSession(h, (await loginAs(h, "ada")).json.sessionToken);
+    const bob = (await loginAs(h, "bob")).json.user.id;
+    const viewerToken = (await loginAs(h, "carol")).json.sessionToken;
+    await admin("PATCH", `/api/users/${bob}`, { disabled: true });
+    const names = await asSession(h, viewerToken)<Record<string, unknown>[]>("GET", "/api/users/names");
+    expect(names.status).toBe(200);
+    expect(names.json.map((u) => u["displayName"]).sort()).toEqual(["Ada Lovelace", "Bob", "carol"].sort());
+    for (const u of names.json) {
+      expect(Object.keys(u).every((k) => ["id", "displayName", "avatarUrl"].includes(k))).toBe(true);
+      expect(u).not.toHaveProperty("role");
+      expect(u).not.toHaveProperty("disabled");
+    }
+    expect((await asSession(h, "ungueltig")("GET", "/api/users/names")).status).toBe(401);
+  });
+
+  it("ohne auth-Plugin liefert /api/users/names eine leere Liste", async () => {
+    const h = await setup();
+    expect((await h.api("GET", "/api/users/names")).json).toEqual([]);
+  });
+
   it("PATCH /api/users/:id: Rolle, Sperre, Anzeigename; ungültige Werte 400; unbekannter Benutzer 404", async () => {
     const h = await auth();
     const admin = asSession(h, (await loginAs(h, "ada")).json.sessionToken);

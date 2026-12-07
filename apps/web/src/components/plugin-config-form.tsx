@@ -2,6 +2,8 @@
 
 import { useActionState } from "react";
 import { savePluginConfigAction } from "@/app/actions";
+import { useCan } from "@/components/current-user";
+import { NoPermission } from "@/components/no-permission";
 import { Button } from "@/components/ui/button";
 import { Input, NativeSelect, Textarea } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -12,6 +14,8 @@ import { FormFeedback } from "./form-feedback";
 export function PluginConfigForm({ plugin, fields, values }: { plugin: string; fields: FormField[]; values: Record<string, unknown> }) {
   const [state, action, pending] = useActionState(savePluginConfigAction, undefined);
   const fieldErrors = state && !state.ok ? (state.fieldErrors ?? {}) : {};
+  const allowed = useCan("configurePlugins");
+  if (!allowed) return <NoPermission action="configurePlugins" what="die Plugin-Konfiguration" />;
 
   return (
     <form action={action} className="space-y-3" data-testid={`plugin-config-${plugin}`}>

@@ -309,6 +309,8 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
     return c.body(null, 204);
   });
   api.get("/users", async (c) => c.json(await authService().listUsers()));
+  // Ohne auth-Plugin leer (alle Aufrufer sind `system`). Schlanke Liste für die Anzeige von `createdBy`/`approval.by`.
+  api.get("/users/names", async (c) => c.json(quine.auth ? await quine.auth.userNames() : []));
   api.patch("/users/:id", async (c) => c.json(await authService().updateUser(c.req.param("id"), await readBody(c, userPatch))));
 
   // ---- Projekte

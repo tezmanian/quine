@@ -1,5 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { publicWsUrl, serverFetch, ServerError, serverUrl } from "@/lib/server-client";
+import { publicWsUrl, serverFetch, serverFetchStream, ServerError, serverUrl } from "@/lib/server-client";
+
+// Cookies und Header der Anfrage: standardmäßig leer; Tests setzen `request`.
+const request = vi.hoisted(() => ({ cookies: {} as Record<string, string>, headers: {} as Record<string, string> }));
+vi.mock("next/headers", () => ({
+  cookies: async () => ({ get: (name: string) => (name in request.cookies ? { name, value: request.cookies[name] } : undefined) }),
+  headers: async () => ({ get: (name: string) => request.headers[name] ?? null }),
+}));
+vi.mock("next/navigation", () => ({
+  redirect: (url: string) => {
+    throw Object.assign(new Error("NEXT_REDIRECT"), { digest: `NEXT_REDIRECT;replace;${url}` });
+  },
+}));
 
 const TOKEN = "ui-token-geheim-123456";
 const calls: { url: string; init: RequestInit }[] = [];
@@ -13,6 +25,8 @@ function mockFetch(handler: (url: string, init: RequestInit) => Response | Promi
 
 beforeEach(() => {
   calls.length = 0;
+  request.cookies = {};
+  request.headers = {};
   process.env["QUINE_SERVER_URL"] = "http://server.test:3001/";
   process.env["QUINE_UI_TOKEN"] = TOKEN;
   delete process.env["QUINE_SERVER_PUBLIC_URL"];
@@ -75,5 +89,66 @@ describe("server-client (nur im Next.js-Server)", () => {
     delete process.env["QUINE_SERVER_URL"];
     delete process.env["QUINE_SERVER_PUBLIC_URL"];
     expect(serverUrl()).toBe("http://127.0.0.1:3001");
+  });
+
+  describe("Sitzung (auth-Plugin, Entscheidung 0017)", () => {
+    const SESSION = "sitzung-geheim-abcdef";
+
+    it("hängt das Sitzungstoken aus dem Cookie als X-Quine-Session an, zusätzlich zum UI-Token", async () => {
+      request.cookies["quine_auth"] = SESSION;
+      mockFetch(() => Response.json({}));
+      await serverFetch("/api/me");
+      const headers = calls[0]?.init.headers as Record<string, string>;
+      expect(headers["x-quine-session"]).toBe(SESSION);
+      expect(headers["authorization"]).toBe(`Bearer ${TOKEN}`);
+      expect(calls[0]?.url).not.toContain(SESSION);
+    });
+
+    it("ohne Cookie kein Sitzungs-Header; `session: null` ignoriert das Cookie (Anmeldung)", async () => {
+      mockFetch(() => Response.json({}));
+      await serverFetch("/api/me");
+      expect((calls[0]?.init.headers as Record<string, string>)["x-quine-session"]).toBeUndefined();
+      request.cookies["quine_auth"] = SESSION;
+      await serverFetch("/api/auth/providers", { session: null });
+      expect((calls[1]?.init.headers as Record<string, string>)["x-quine-session"]).toBeUndefined();
+    });
+
+    it("auch der Strom (Downloads) trägt die Sitzung", async () => {
+      request.cookies["quine_auth"] = SESSION;
+      mockFetch(() => new Response("patch"));
+      await serverFetchStream("/api/runs/r1/patch");
+      expect((calls[0]?.init.headers as Record<string, string>)["x-quine-session"]).toBe(SESSION);
+    });
+
+    it("das Sitzungstoken steht in keiner Fehlermeldung", async () => {
+      request.cookies["quine_auth"] = SESSION;
+      mockFetch(() => Response.json({ error: { code: "x", message: `Sitzung ${SESSION} kaputt` } }, { status: 500 }));
+      expect(((await serverFetch("/api/x").catch((e: unknown) => e)) as Error).message).not.toContain(SESSION);
+      mockFetch(() => {
+        throw new TypeError(`fetch failed (x-quine-session: ${SESSION})`);
+      });
+      expect(((await serverFetch("/api/x").catch((e: unknown) => e)) as Error).message).not.toContain(SESSION);
+    });
+
+    it("401 mit Sitzung: Weiterleitung über /auth/expired zur Anmeldung, mit dem Pfad der Anfrage", async () => {
+      request.cookies["quine_auth"] = SESSION;
+      request.headers["x-quine-path"] = "/tasks/7?a=1";
+      mockFetch(() => Response.json({ error: { code: "unauthorized", message: "Sitzung abgelaufen" } }, { status: 401 }));
+      const error = (await serverFetch("/api/tasks").catch((e: unknown) => e)) as { digest?: string };
+      expect(error.digest).toBe(`NEXT_REDIRECT;replace;/auth/expired?next=${encodeURIComponent("/tasks/7?a=1")}`);
+    });
+
+    it("401 ohne Sitzung oder mit redirectOn401: false bleibt ein ServerError", async () => {
+      mockFetch(() => Response.json({ error: { code: "unauthorized", message: "nein" } }, { status: 401 }));
+      expect(await serverFetch("/api/x").catch((e: unknown) => e)).toMatchObject({ status: 401, code: "unauthorized" });
+      request.cookies["quine_auth"] = SESSION;
+      expect(await serverFetch("/api/x", { redirectOn401: false }).catch((e: unknown) => e)).toMatchObject({ status: 401 });
+    });
+
+    it("403 wird ein ServerError mit der Meldung des Servers (kein Weiterleiten)", async () => {
+      request.cookies["quine_auth"] = SESSION;
+      mockFetch(() => Response.json({ error: { code: "forbidden", message: "Dafür fehlt die Rolle" } }, { status: 403 }));
+      expect(await serverFetch("/api/projects", { method: "POST", body: {} }).catch((e: unknown) => e)).toMatchObject({ status: 403, message: "Dafür fehlt die Rolle" });
+    });
   });
 });

@@ -1,5 +1,6 @@
 "use client";
 
+import { usePathname } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { FactoryEvent } from "@quine/plugin-sdk";
 
@@ -11,9 +12,11 @@ interface EventsContextValue {
   connected: boolean;
   /** Zählt bei jedem (Wieder-)Aufbau der Verbindung hoch: Wer Verlauf geladen hat, lädt dann neu. */
   generation: number;
+  /** Schließt die Verbindung und verbindet nicht wieder (vor dem Abmelden); erst nach dem Verlassen von `/login` geht es weiter. */
+  disconnect(): void;
 }
 
-const EventsContext = createContext<EventsContextValue>({ subscribe: () => () => undefined, connected: false, generation: 0 });
+const EventsContext = createContext<EventsContextValue>({ subscribe: () => () => undefined, connected: false, generation: 0, disconnect: () => undefined });
 
 export const useEvents = (): EventsContextValue => useContext(EventsContext);
 
@@ -33,6 +36,11 @@ export function EventsProvider({ children }: { children: ReactNode }) {
   const listeners = useRef(new Set<Listener>());
   const [connected, setConnected] = useState(false);
   const [generation, setGeneration] = useState(0);
+  // Auf `/login` gibt es keine Sitzung: keine Verbindung. Wer sich anmeldet und die Seite verlässt, verbindet neu.
+  const pathname = usePathname();
+  const onLogin = pathname === "/login";
+  const stopCurrent = useRef<() => void>(() => undefined);
+  const disconnect = useCallback(() => stopCurrent.current(), []);
 
   const subscribe = useCallback((listener: Listener) => {
     listeners.current.add(listener);
@@ -42,11 +50,23 @@ export function EventsProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
+    if (onLogin) {
+      setConnected(false);
+      return undefined;
+    }
     let stopped = false;
     let socket: WebSocket | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let attempt = 0;
 
+    // `stopped` gilt vor jedem Schritt: Ein laufender Wiederholungs-Timer oder eine offene Ticket-Anfrage öffnet nach dem
+    // Abmelden nichts mehr.
+    stopCurrent.current = () => {
+      stopped = true;
+      if (timer) clearTimeout(timer);
+      socket?.close();
+      setConnected(false);
+    };
     const retry = (): void => {
       if (stopped) return;
       timer = setTimeout(() => void open(), Math.min(30_000, 1000 * 2 ** Math.min(attempt, 5)));
@@ -56,8 +76,15 @@ export function EventsProvider({ children }: { children: ReactNode }) {
     async function open(): Promise<void> {
       try {
         const res = await fetch("/api/ticket", { method: "POST", cache: "no-store" });
+        // Ohne gültige Sitzung (401) hilft Wiederholen nicht.
+        if (res.status === 401) {
+          stopped = true;
+          setConnected(false);
+          return;
+        }
         if (!res.ok) throw new Error(`Ticket: HTTP ${res.status}`);
         const { ticket, wsUrl } = (await res.json()) as { ticket: string; wsUrl: string };
+        if (stopped) return;
         if (stopped) return;
         const ws = new WebSocket(`${wsUrl}?ticket=${encodeURIComponent(ticket)}`);
         socket = ws;
@@ -91,9 +118,10 @@ export function EventsProvider({ children }: { children: ReactNode }) {
       stopped = true;
       if (timer) clearTimeout(timer);
       socket?.close();
+      stopCurrent.current = () => undefined;
     };
-  }, []);
+  }, [onLogin]);
 
-  const value = useMemo(() => ({ subscribe, connected, generation }), [subscribe, connected, generation]);
+  const value = useMemo(() => ({ subscribe, connected, generation, disconnect }), [subscribe, connected, generation, disconnect]);
   return <EventsContext.Provider value={value}>{children}</EventsContext.Provider>;
 }

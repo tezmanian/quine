@@ -2,6 +2,8 @@
 
 import { useActionState } from "react";
 import { createProjectAction, updateProjectAction } from "@/app/actions";
+import { useCan } from "@/components/current-user";
+import { NoPermission } from "@/components/no-permission";
 import { Button } from "@/components/ui/button";
 import { Input, NativeSelect } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -38,6 +40,8 @@ function TrackerSelect({ id, trackerPlugins, defaultValue }: { id: string; track
 
 export function CreateProjectForm({ scmPlugins, trackerPlugins }: { scmPlugins: string[]; trackerPlugins: string[] }) {
   const [state, action, pending] = useActionState(createProjectAction, undefined);
+  const allowed = useCan("manageProjects");
+  if (!allowed) return <NoPermission action="manageProjects" what="das Anlegen von Projekten" />;
   return (
     <form action={action} className="space-y-3" data-testid="create-project">
       <div className="space-y-1">
@@ -90,6 +94,7 @@ export function CreateProjectForm({ scmPlugins, trackerPlugins }: { scmPlugins: 
 
 export function EditProjectForm({ project, trackerPlugins }: { project: Project; trackerPlugins: string[] }) {
   const [state, action, pending] = useActionState(updateProjectAction, undefined);
+  if (!useCan("manageProjects")) return null; // Hinweis steht schon beim Anlegen
   return (
     <form action={action} className="grid gap-3 sm:grid-cols-2" data-testid={`edit-project-${project.name}`}>
       <input type="hidden" name="id" value={project.id} />

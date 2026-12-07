@@ -5,6 +5,8 @@ export type TaskView = Task & {
   blockedBy: { id: string; status: string }[];
   /** Offene Blocker aus dem Ticket ohne Quine-Aufgabe (`externalId`s); fehlt bei älteren Servern */
   externalBlockers?: string[];
+  /** Anzeigename, wenn `createdBy` die ID eines Benutzers ist (nur mit auth-Plugin) */
+  createdByName?: string;
   pullRequest?: { number: number; url: string };
 };
 
@@ -69,4 +71,49 @@ export interface SettingsView {
   projects: Record<string, { "snapshot.intervalMs"?: number }>;
   /** Letzte Meldungen der Worker (nur Arbeitsspeicher des Servers) */
   workers: WorkerSettingsReport[];
+}
+
+/** Anmeldeanbieter (`GET /api/auth/providers`); `kind` ist `null`, wenn der Anbieter gerade nicht antwortet. */
+export interface ProviderInfo {
+  id: string;
+  displayName: string;
+  kind: "redirect" | "form" | null;
+}
+
+export type UserRoleName = "viewer" | "member" | "admin";
+
+/** Wer ich bin (`GET /api/me`); ohne auth-Plugin `system`/`admin`. */
+export interface MeView {
+  id: string;
+  displayName: string;
+  role: UserRoleName;
+  disabled?: boolean;
+  createdAt?: string;
+  lastLoginAt?: string;
+}
+
+/** Benutzer für die Verwaltung (`GET /api/users`, nur admin). */
+export interface UserView {
+  id: string;
+  displayName: string;
+  role: UserRoleName;
+  disabled: boolean;
+  createdAt: string;
+  lastLoginAt?: string;
+  identities: { provider: string; login?: string; email?: string; avatarUrl?: string }[];
+}
+
+/** Schlanke Namensliste für alle Rollen (`GET /api/users/names`). */
+export interface UserName {
+  id: string;
+  displayName: string;
+  avatarUrl?: string;
+}
+
+export type StartLoginResult = { kind: "redirect"; url: string; state: string } | { kind: "form"; fields: { name: string; label: string; type: "text" | "password" }[] };
+
+export interface SessionResult {
+  sessionToken: string;
+  expiresAt: string;
+  user: MeView;
 }

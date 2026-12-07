@@ -1,4 +1,7 @@
 import "server-only";
+import { cookies, headers } from "next/headers";
+import { redirect } from "next/navigation";
+import { AUTH_COOKIE } from "./auth";
 
 /**
  * Zugriff auf den Quine-Server, nur aus dem Next.js-Server heraus (Entscheidung 0013, Punkt 1). `QUINE_SERVER_URL` und das
@@ -26,9 +29,39 @@ export function publicWsUrl(): string {
   return `${base.replace(/^http/, "ws")}/events`;
 }
 
-function scrub(text: string): string {
+/** Das UI-Token und das Sitzungstoken stehen in keiner Meldung. */
+function scrub(text: string, session?: string): string {
+  let out = text;
   const token = process.env["QUINE_UI_TOKEN"];
-  return token && token.length >= 4 ? text.split(token).join("***") : text;
+  if (token && token.length >= 4) out = out.split(token).join("***");
+  if (session && session.length >= 4) out = out.split(session).join("***");
+  return out;
+}
+
+/** Sitzungstoken aus dem Cookie der aktuellen Anfrage; außerhalb einer Anfrage (z. B. Tests) keins. */
+export async function sessionToken(): Promise<string | undefined> {
+  try {
+    const value = (await cookies()).get(AUTH_COOKIE)?.value;
+    return value === undefined || value === "" ? undefined : value;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Gilt die Sitzung nicht mehr (401 trotz Cookie), geht es über `/auth/expired` (löscht das Cookie) zur Anmeldung. */
+async function expired(): Promise<never> {
+  let path = "/";
+  try {
+    path = (await headers()).get("x-quine-path") ?? "/";
+  } catch {
+    // außerhalb einer Anfrage
+  }
+  return redirect(`/auth/expired?next=${encodeURIComponent(path)}`);
+}
+
+function authHeaders(session: string | undefined): Record<string, string> {
+  const token = process.env["QUINE_UI_TOKEN"];
+  return { ...(token ? { authorization: `Bearer ${token}` } : {}), ...(session ? { "x-quine-session": session } : {}) };
 }
 
 /**
@@ -36,18 +69,19 @@ function scrub(text: string): string {
  * beginnt, nicht für die Übertragung. Fehlerstatus werden zu `ServerError`.
  */
 export async function serverFetchStream(path: string): Promise<Response> {
-  const token = process.env["QUINE_UI_TOKEN"];
+  const session = await sessionToken();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 30_000);
   let res: Response;
   try {
-    res = await fetch(`${serverUrl()}${path}`, { cache: "no-store", headers: token ? { authorization: `Bearer ${token}` } : {}, signal: controller.signal });
+    res = await fetch(`${serverUrl()}${path}`, { cache: "no-store", headers: authHeaders(session), signal: controller.signal });
   } catch (error) {
-    throw new ServerError(0, "unreachable", `Der Server ist nicht erreichbar (${serverUrl()}): ${scrub(error instanceof Error ? error.message : String(error))}`);
+    throw new ServerError(0, "unreachable", `Der Server ist nicht erreichbar (${serverUrl()}): ${scrub(error instanceof Error ? error.message : String(error), session)}`);
   } finally {
     clearTimeout(timer);
   }
   if (!res.ok) {
+    if (res.status === 401 && session) await expired();
     let json: unknown;
     try {
       json = JSON.parse(await res.text());
@@ -55,27 +89,28 @@ export async function serverFetchStream(path: string): Promise<Response> {
       json = undefined;
     }
     const e = (json as { error?: { code?: string; message?: string } } | undefined)?.error;
-    throw new ServerError(res.status, e?.code ?? "error", scrub(e?.message ?? `HTTP ${res.status}`));
+    throw new ServerError(res.status, e?.code ?? "error", scrub(e?.message ?? `HTTP ${res.status}`, session));
   }
   return res;
 }
 
-export async function serverFetch<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
-  const token = process.env["QUINE_UI_TOKEN"];
+export async function serverFetch<T>(path: string, init: { method?: string; body?: unknown; session?: string | null; redirectOn401?: boolean } = {}): Promise<T> {
+  // `session: null`: bewusst ohne Sitzung (Anmeldung selbst); sonst das Cookie der Anfrage
+  const session = init.session === null ? undefined : (init.session ?? (await sessionToken()));
   let res: Response;
   try {
     res = await fetch(`${serverUrl()}${path}`, {
       method: init.method ?? "GET",
       cache: "no-store",
       headers: {
-        ...(token ? { authorization: `Bearer ${token}` } : {}),
+        ...authHeaders(session),
         ...(init.body === undefined ? {} : { "content-type": "application/json" }),
       },
       ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
       signal: AbortSignal.timeout(30_000),
     });
   } catch (error) {
-    throw new ServerError(0, "unreachable", `Der Server ist nicht erreichbar (${serverUrl()}): ${scrub(error instanceof Error ? error.message : String(error))}`);
+    throw new ServerError(0, "unreachable", `Der Server ist nicht erreichbar (${serverUrl()}): ${scrub(error instanceof Error ? error.message : String(error), session)}`);
   }
   const text = await res.text();
   let json: unknown;
@@ -85,8 +120,9 @@ export async function serverFetch<T>(path: string, init: { method?: string; body
     json = undefined;
   }
   if (!res.ok) {
+    if (res.status === 401 && session && init.redirectOn401 !== false) await expired();
     const e = (json as { error?: { code?: string; message?: string; details?: unknown } } | undefined)?.error;
-    throw new ServerError(res.status, e?.code ?? "error", scrub(e?.message ?? `HTTP ${res.status}`), e?.details);
+    throw new ServerError(res.status, e?.code ?? "error", scrub(e?.message ?? `HTTP ${res.status}`, session), e?.details);
   }
   return json as T;
 }

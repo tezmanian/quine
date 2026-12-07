@@ -2,6 +2,7 @@
 
 import { useActionState } from "react";
 import { deletePatchAction } from "@/app/actions";
+import { useCan } from "@/components/current-user";
 import { Button } from "@/components/ui/button";
 import { formatBytes, patchFileName, patchInstructions } from "@/lib/patch";
 import type { RunView } from "@/lib/types";
@@ -10,6 +11,7 @@ import { FormFeedback } from "./form-feedback";
 /** Patch eines gescheiterten Laufs: Download, Löschen und eine kurze Anleitung (Entscheidung 0019, Baustein A). */
 export function RunPatch({ taskId, run }: { taskId: string; run: Pick<RunView, "id" | "patch"> }) {
   const [state, action, pending] = useActionState(deletePatchAction, undefined);
+  const mayDelete = useCan("deletePatch");
   if (!run.patch) return null;
   const fileName = patchFileName(taskId, run.id);
   const how = patchInstructions(fileName);
@@ -26,6 +28,7 @@ export function RunPatch({ taskId, run }: { taskId: string; run: Pick<RunView, "
       <p className="text-muted-foreground">
         Im Klon des Projekts auf dem Stand des Standard-Branches: <code>{how.am}</code> (enthält der Patch Commits) oder <code>{how.apply}</code> (nur offene Änderungen).
       </p>
+      {mayDelete && (
       <form
         action={action}
         onSubmit={(event) => {
@@ -39,6 +42,7 @@ export function RunPatch({ taskId, run }: { taskId: string; run: Pick<RunView, "
         </Button>
         <FormFeedback state={state} />
       </form>
+      )}
     </div>
   );
 }

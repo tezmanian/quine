@@ -49,6 +49,8 @@ services:
       QUINE_UI_TOKEN: ${QUINE_UI_TOKEN:?QUINE_UI_TOKEN fehlt in deploy/.env}
       QUINE_WEB_PASSWORD: ${QUINE_WEB_PASSWORD:?QUINE_WEB_PASSWORD fehlt in deploy/.env (die Web-UI ist von außen erreichbar)}
       QUINE_SERVER_PUBLIC_URL: ${QUINE_SERVER_PUBLIC_URL:?QUINE_SERVER_PUBLIC_URL fehlt in deploy/.env (Adresse, wie der Browser sie erreicht)}
+      # Rückrufadresse der Anmeldung (`<QUINE_WEB_PUBLIC_URL>/auth/callback/<anbieter>`) – genau so beim Anbieter hinterlegen
+      QUINE_WEB_PUBLIC_URL: ${QUINE_WEB_PUBLIC_URL:?QUINE_WEB_PUBLIC_URL fehlt in deploy/.env (Adresse, wie der Browser sie erreicht)}
     ports:
       - "${QUINE_WEB_PORT:-3000}:3000"
     depends_on:

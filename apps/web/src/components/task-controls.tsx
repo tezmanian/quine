@@ -2,6 +2,7 @@
 
 import { useActionState } from "react";
 import { taskControlAction } from "@/app/actions";
+import { useCan } from "@/components/current-user";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -13,13 +14,19 @@ import { FormFeedback } from "./form-feedback";
 export function TaskControls({ taskId, status, pendingPlan }: { taskId: string; status: string; pendingPlan: Plan | undefined }) {
   const [state, action, pending] = useActionState(taskControlAction, undefined);
   const final = FINAL_STATUSES.includes(status);
+  // Nur Komfort: Der Server prüft jede Aktion selbst (viewer darf nichts davon, 403 wird als Meldung angezeigt).
+  const mayDecide = useCan("decidePlan");
+  const mayRequestChanges = useCan("requestChanges");
+  const mayStart = useCan("startTask");
+  const mayRetry = useCan("retryTask");
+  const mayCancel = useCan("cancelTask");
 
   return (
     <form action={action} className="space-y-3" data-testid="task-controls">
       <input type="hidden" name="taskId" value={taskId} />
       {pendingPlan && <input type="hidden" name="planId" value={pendingPlan.id} />}
 
-      {status === "awaiting-approval" && pendingPlan && (
+      {mayDecide && status === "awaiting-approval" && pendingPlan && (
         <div className="space-y-2">
           <Label htmlFor="comment">Kommentar (beim Ablehnen Pflicht)</Label>
           <Textarea id="comment" name="comment" rows={3} placeholder="Warum wird der Plan abgelehnt, oder was soll bei der Umsetzung beachtet werden?" />
@@ -34,7 +41,7 @@ export function TaskControls({ taskId, status, pendingPlan }: { taskId: string; 
         </div>
       )}
 
-      {status === "in-review" && (
+      {mayRequestChanges && status === "in-review" && (
         <div className="space-y-2">
           <Label htmlFor="comment">Änderungen anfordern</Label>
           <Textarea id="comment" name="comment" rows={3} placeholder="Was soll anders werden? Der Kommentar geht an den nächsten Plan und an den Pull Request." />
@@ -45,17 +52,17 @@ export function TaskControls({ taskId, status, pendingPlan }: { taskId: string; 
       )}
 
       <div className="flex flex-wrap gap-2">
-        {status === "approved" && (
+        {mayStart && status === "approved" && (
           <Button type="submit" name="action" value="start" disabled={pending} data-testid="start-task">
             Umsetzung starten
           </Button>
         )}
-        {status === "failed" && (
+        {mayRetry && status === "failed" && (
           <Button type="submit" name="action" value="retry" variant="secondary" disabled={pending} data-testid="retry-task">
             Erneut versuchen
           </Button>
         )}
-        {!final && (
+        {mayCancel && !final && (
           <Button type="submit" name="action" value="cancel" variant="destructive" size="sm" disabled={pending} data-testid="cancel-task">
             Aufgabe abbrechen
           </Button>

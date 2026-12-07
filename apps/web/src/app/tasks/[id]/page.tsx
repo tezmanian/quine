@@ -6,7 +6,8 @@ import { LiveLog } from "@/components/live-log";
 import { LiveRefresh } from "@/components/live-refresh";
 import { RunPatch } from "@/components/run-patch";
 import { TaskControls } from "@/components/task-controls";
-import { getProject, getTask, listPlans, listRuns } from "@/lib/api";
+import { getProject, getTask, getUserNames, listPlans, listRuns } from "@/lib/api";
+import { displayUser } from "@/lib/user-names";
 import { ServerError } from "@/lib/server-client";
 import { showsPatch } from "@/lib/patch";
 import { externalBlockerText } from "@/lib/board";
@@ -45,7 +46,8 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
     if (error instanceof ServerError && error.status === 404) notFound();
     throw error;
   }
-  const [project, plans, runs] = await Promise.all([getProject(task.projectId), listPlans(id), listRuns(id)]);
+  // Namen zu Benutzer-IDs: nur mit auth-Plugin gefüllt; ein Fehler hier darf die Seite nicht verhindern.
+  const [project, plans, runs, names] = await Promise.all([getProject(task.projectId), listPlans(id), listRuns(id), getUserNames().catch(() => [])]);
   const pendingPlan = [...plans].reverse().find((p) => p.approval === undefined);
 
   return (
@@ -77,6 +79,11 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
             </a>
           )}
         </div>
+        {task.createdBy !== undefined && task.createdBy !== "" && (
+          <p className="mt-2 text-xs text-muted-foreground" data-testid="task-created-by">
+            Angelegt von {task.createdByName ?? displayUser(task.createdBy, names)}
+          </p>
+        )}
         {task.body.trim() !== "" && <p className="mt-3 whitespace-pre-wrap text-sm">{task.body}</p>}
       </div>
 
@@ -93,6 +100,7 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
                 <CardTitle>{plan.summary}</CardTitle>
                 <CardDescription>
                   <Badge variant={state.variant}>{state.label}</Badge>
+                  {plan.approval ? <span className="ml-2">von {displayUser(plan.approval.by, names)}</span> : null}
                   {plan.approval?.comment ? <span className="ml-2">Kommentar: {plan.approval.comment}</span> : null}
                 </CardDescription>
               </CardHeader>

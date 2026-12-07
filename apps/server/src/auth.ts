@@ -327,6 +327,15 @@ export class AuthService {
     }));
   }
 
+  /** Nur Namen für die Anzeige (`createdBy`, `approval.by`): keine Rollen, keine Sperren; gesperrte Benutzer bleiben sichtbar. */
+  async userNames(): Promise<{ id: string; displayName: string; avatarUrl?: string }[]> {
+    const identities = await this.deps.store.identities.list();
+    return (await this.deps.store.users.list()).map((u) => {
+      const avatarUrl = identities.find((i) => i.userId === u.id && i.avatarUrl !== undefined)?.avatarUrl;
+      return { id: u.id, displayName: u.displayName, ...(avatarUrl === undefined ? {} : { avatarUrl }) };
+    });
+  }
+
   /** Rolle, Sperre oder Anzeigename ändern. Sperren löscht alle Sitzungen; der letzte aktive Admin bleibt geschützt. */
   async updateUser(id: string, patch: { role?: UserRole; disabled?: boolean; displayName?: string }): Promise<PublicUser> {
     return this.deps.storage.transaction(async (tx) => {
