@@ -106,6 +106,8 @@ Der Server prüft die Rolle bei jedem Aufruf, nicht nur die UI.
 
 ## 4. Web-UI
 
+_Umgesetzt (Teil 4): siehe ARCHITECTURE.md, Abschnitt apps/web, und `inbox/2026-12-07-auth-web-offene-punkte.md`._
+
 - `/login` zeigt je Anbieter einen Knopf (bei `form` ein Formular), danach zurück zur ursprünglichen Seite (nur relative Pfade).
 - Kopfzeile mit Avatar, Name, Rolle, Abmelden. Knöpfe, die die Rolle nicht erlaubt, sind ausgeblendet (der Server prüft trotzdem).
 - `/admin/users`: Liste, Rolle ändern, sperren.

@@ -1,6 +1,6 @@
 import "server-only";
 import { serverFetch } from "./server-client";
-import type { Plan, PluginConfigView, PluginSummary, Project, Run, RunHistory, RunView, SettingsView, TaskView } from "./types";
+import type { MeView, Plan, ProviderInfo, SessionResult, StartLoginResult, UserName, UserView, UserRoleName, PluginConfigView, PluginSummary, Project, Run, RunHistory, RunView, SettingsView, TaskView } from "./types";
 
 const enc = encodeURIComponent;
 
@@ -19,7 +19,8 @@ export const deleteRunPatch = (runId: string): Promise<void> => serverFetch(`/ap
 export const getRunHistory = (runId: string): Promise<RunHistory> => serverFetch(`/api/runs/${enc(runId)}/events`);
 export const listPlugins = (): Promise<PluginSummary[]> => serverFetch("/api/plugins");
 export const getPluginConfig = (name: string): Promise<PluginConfigView> => serverFetch(`/api/plugins/${enc(name)}/config`);
-export const issueTicket = (): Promise<{ ticket: string; expiresAt: string }> => serverFetch("/api/events-ticket", { method: "POST" });
+export const issueTicket = (): Promise<{ ticket: string; expiresAt: string }> =>
+  serverFetch("/api/events-ticket", { method: "POST", redirectOn401: false });
 
 export const createProject = (body: Record<string, unknown>): Promise<Project> => serverFetch("/api/projects", { method: "POST", body });
 export const updateProject = (id: string, body: Record<string, unknown>): Promise<Project> => serverFetch(`/api/projects/${enc(id)}`, { method: "PATCH", body });
@@ -36,3 +37,16 @@ export const setPluginConfig = (name: string, config: Record<string, unknown>): 
 export const getSettings = (): Promise<SettingsView> => serverFetch("/api/settings");
 /** Teilmenge der Einstellungen ändern; `null` setzt einen Wert zurück. */
 export const patchSettings = (body: Record<string, unknown>): Promise<SettingsView> => serverFetch("/api/settings", { method: "PATCH", body });
+
+// ---- Anmeldung und Benutzer (Entscheidung 0017). Anmeldung selbst läuft bewusst ohne Sitzung (`session: null`).
+export const getProviders = (): Promise<ProviderInfo[]> => serverFetch("/api/auth/providers", { session: null });
+export const startLogin = (provider: string, callbackUrl: string): Promise<StartLoginResult> =>
+  serverFetch(`/api/auth/${enc(provider)}/start`, { method: "POST", body: { callbackUrl }, session: null });
+export const completeLogin = (provider: string, input: Record<string, string>, callbackUrl: string): Promise<SessionResult> =>
+  serverFetch(`/api/auth/${enc(provider)}/complete`, { method: "POST", body: { input, callbackUrl }, session: null });
+export const getMe = (): Promise<MeView> => serverFetch("/api/me");
+/** Macht die Sitzung beim Server ungültig; das Token kommt aus dem Cookie, `token` nur für den Aufruf nach dem Löschen. */
+export const logout = (token: string): Promise<void> => serverFetch("/api/auth/logout", { method: "POST", session: token, redirectOn401: false });
+export const listUsers = (): Promise<UserView[]> => serverFetch("/api/users");
+export const patchUser = (id: string, body: { role?: UserRoleName; disabled?: boolean }): Promise<UserView> => serverFetch(`/api/users/${enc(id)}`, { method: "PATCH", body });
+export const getUserNames = (): Promise<UserName[]> => serverFetch("/api/users/names");

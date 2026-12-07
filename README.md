@@ -13,7 +13,7 @@ Browser ──► Web-UI (:3000) ──► Server (:3001) ◄── Worker ─�
 
 - **Server:** REST-API, WebSocket für das Live-Log, Scheduler, Pull Requests, einziger Schreiber der Datenbank (SQLite).
 - **Worker:** holt Jobs, startet je Lauf eine Sandbox und den Agenten, committet und pusht auf dem Rechner (nicht im Container).
-- **Web-UI:** Projekte, Aufgaben senden, Board, Plan freigeben, Live-Log, Plugins.
+- **Web-UI:** Projekte, Aufgaben senden, Board, Plan freigeben, Live-Log, Plugins. Mit einem auth-Plugin (z. B. GitHub) meldet man sich über `/login` an, Admins verwalten Benutzer unter `/admin/users`; die Rückrufadresse beim Anbieter ist `<QUINE_WEB_PUBLIC_URL>/auth/callback/<anbieter>`, `QUINE_WEB_PASSWORD` ist dann abgeschaltet.
 - **Plugins:** Agent (Claude Code), Sandbox (Docker), Repo-Hoster (GitHub), Speicher (SQLite). Alles hinter Schnittstellen aus `packages/plugin-sdk`.
 
 Stand: **Phase 1** (Chat-Aufgabe bis Pull Request, ein Nutzer, ein Rechner). Was dazugehört und was nicht, steht in [SPEC.md](SPEC.md).

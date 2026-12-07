@@ -1,6 +1,9 @@
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { SettingsNav } from "@/components/settings-nav";
 import { SettingsForm } from "@/components/settings-form";
 import { getSettings, listProjects } from "@/lib/api";
+import { currentUser } from "@/lib/current";
+import { can } from "@/lib/permissions";
 import { SECTIONS, describeOrigin, formatValue, latestReport, timeoutWarning, toDisplay } from "@/lib/settings-form";
 
 export const dynamic = "force-dynamic";
@@ -10,12 +13,13 @@ export const dynamic = "force-dynamic";
  * ein weiterer Abschnitt braucht dort nur einen Eintrag.
  */
 export default async function SettingsPage() {
-  const [view, projects] = await Promise.all([getSettings(), listProjects()]);
+  const [view, projects, { authState, me }] = await Promise.all([getSettings(), listProjects(), currentUser()]);
   const report = latestReport(view.workers);
   const warning = timeoutWarning(view);
 
   return (
     <div className="space-y-6">
+      <SettingsNav current="settings" showUsers={authState === "active" && me !== undefined && can(me.role, "manageUsers")} />
       <h1 className="text-2xl font-semibold">Einstellungen</h1>
       <p className="text-sm text-muted-foreground" data-testid="settings-hint">
         Hier gesetzte Werte haben Vorrang vor der Umgebung und vor <code>worker-plugins.json</code> des Workers. Ein leeres Feld oder „Zurücksetzen“

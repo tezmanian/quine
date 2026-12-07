@@ -1,7 +1,7 @@
 "use client";
 
 import { useActionState } from "react";
-import { loginAction } from "@/app/actions";
+import { formLoginAction, loginAction } from "@/app/actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -19,6 +19,27 @@ export function LoginForm({ next }: { next: string }) {
       <FormFeedback state={state} />
       <Button type="submit" disabled={pending}>
         {pending ? "Wird geprüft …" : "Anmelden"}
+      </Button>
+    </form>
+  );
+}
+
+/** Anbieter mit `kind: form`: die Felder kommen aus `start`; Ziel der Aktion ist `complete`. */
+export function ProviderForm({ provider, title, fields, next }: { provider: string; title: string; fields: { name: string; label: string; type: "text" | "password" }[]; next: string }) {
+  const [state, action, pending] = useActionState(formLoginAction, undefined);
+  return (
+    <form action={action} className="space-y-3" data-testid={`login-form-${provider}`}>
+      <input type="hidden" name="provider" value={provider} />
+      <input type="hidden" name="next" value={next} />
+      {fields.map((f) => (
+        <div key={f.name} className="space-y-1">
+          <Label htmlFor={`${provider}-${f.name}`}>{f.label}</Label>
+          <Input id={`${provider}-${f.name}`} name={f.name} type={f.type} required autoComplete={f.type === "password" ? "current-password" : "username"} />
+        </div>
+      ))}
+      <FormFeedback state={state} />
+      <Button type="submit" disabled={pending}>
+        {pending ? "Wird geprüft …" : `Mit ${title} anmelden`}
       </Button>
     </form>
   );

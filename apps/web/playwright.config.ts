@@ -16,6 +16,8 @@ export const UI_TOKEN = "e2e-ui-token-not-secret";
 
 export default defineConfig({
   testDir: "./e2e",
+  // `auth.spec.ts` braucht einen Server mit auth-Plugin: eigene Konfiguration (playwright.auth.config.ts)
+  testIgnore: /auth\.spec\.ts/,
   timeout: 120_000,
   expect: { timeout: 30_000 },
   workers: 1,

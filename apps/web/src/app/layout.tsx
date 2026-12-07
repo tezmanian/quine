@@ -3,7 +3,10 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { logoutAction } from "@/app/actions";
 import { Button } from "@/components/ui/button";
+import { CurrentUserProvider } from "@/components/current-user";
 import { EventsProvider } from "@/components/events-provider";
+import { UserMenu } from "@/components/user-menu";
+import { currentUser } from "@/lib/current";
 import { accessMode } from "@/lib/session";
 import { ServerErrorBanner } from "@/components/server-error-banner";
 import "./globals.css";
@@ -21,11 +24,14 @@ const NAV = [
   { href: "/settings", label: "Einstellungen" },
 ];
 
-export default function RootLayout({ children }: { children: ReactNode }) {
-  const withLogin = accessMode(process.env).mode === "password";
+export default async function RootLayout({ children }: { children: ReactNode }) {
+  const { authState, me, avatarUrl } = await currentUser();
+  // Das Passwort gilt nur ohne auth-Plugin; mit Plugin zeigt die Kopfzeile den Benutzer.
+  const withLogin = authState === "inactive" && accessMode(process.env).mode === "password";
   return (
     <html lang="de">
       <body className="min-h-screen font-sans antialiased">
+        <CurrentUserProvider user={me ? { id: me.id, role: me.role } : {}}>
         <EventsProvider>
           <header className="border-b">
             <nav className="mx-auto flex max-w-7xl items-center gap-6 px-4 py-3" aria-label="Hauptmenü">
@@ -37,6 +43,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
                   {item.label}
                 </Link>
               ))}
+              {me && <UserMenu name={me.displayName} role={me.role} avatarUrl={avatarUrl} />}
               {withLogin && (
                 <form action={logoutAction} className="ml-auto">
                   <Button type="submit" variant="ghost" size="sm">
@@ -51,6 +58,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
             {children}
           </main>
         </EventsProvider>
+        </CurrentUserProvider>
       </body>
     </html>
   );

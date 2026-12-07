@@ -7,7 +7,7 @@
     "build": "next build",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
-    "test:e2e": "playwright test",
+    "test:e2e": "playwright test && playwright test -c playwright.auth.config.ts",
     "start": "node scripts/run.mjs"
   },
   "dependencies": {

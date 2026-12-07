@@ -3,6 +3,8 @@
 import { useActionState } from "react";
 import { saveSettingsAction } from "@/app/actions";
 import { Badge } from "@/components/ui/badge";
+import { useCan } from "@/components/current-user";
+import { NoPermission } from "@/components/no-permission";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -75,6 +77,8 @@ function Row({ row, fieldErrors }: { row: SettingRow; fieldErrors: Record<string
 export function SettingsForm({ section, fields, projectFields }: { section: SettingsSection; fields: SettingRow[]; projectFields: SettingRow[] }) {
   const [state, action, pending] = useActionState(saveSettingsAction, undefined);
   const fieldErrors = state && !state.ok ? (state.fieldErrors ?? {}) : {};
+  const allowed = useCan("saveSettings");
+  if (!allowed) return <NoPermission action="saveSettings" what="das Speichern der Einstellungen" />;
   return (
     <div className="space-y-4">
       <form action={action} className="space-y-4" data-testid={`settings-form-${section.id}`}>

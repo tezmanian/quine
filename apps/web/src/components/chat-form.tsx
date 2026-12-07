@@ -2,6 +2,8 @@
 
 import { useActionState } from "react";
 import { createTaskAction } from "@/app/actions";
+import { useCan } from "@/components/current-user";
+import { NoPermission } from "@/components/no-permission";
 import { Button } from "@/components/ui/button";
 import { Input, NativeSelect, Textarea } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -10,6 +12,8 @@ import { FormFeedback } from "./form-feedback";
 
 export function ChatForm({ projects, selected }: { projects: Project[]; selected?: string | undefined }) {
   const [state, action, pending] = useActionState(createTaskAction, undefined);
+  const allowed = useCan("createTask");
+  if (!allowed) return <NoPermission action="createTask" what="das Senden von Aufgaben" />;
   return (
     <form action={action} className="space-y-3" data-testid="chat-form">
       <div className="space-y-1">
