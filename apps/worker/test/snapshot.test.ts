@@ -357,7 +357,7 @@ describe("Git-Argumente: Force und Löschen nur auf quine-wip/*", () => {
       return runGit(args, o);
     };
     write(dir, "a.txt", "a\n");
-    await commitAndPush({ dir, branch: `quine/${TASK}`, remoteUrl: remote, auth: {}, title: "T", taskId: TASK, author: AUTHOR, git: recording, log: silentLogger });
+    await commitAndPush({ dir, branch: `quine/${TASK}`, remoteUrl: remote, auth: {}, secrets: [], title: "T", taskId: TASK, author: AUTHOR, git: recording, log: silentLogger });
     expect(calls.some((c) => c.includes("push"))).toBe(true);
     for (const c of calls) for (const a of c) expect(FORCE.test(a), c.join(" ")).toBe(false);
     expect(branches(remote)).toContain(`refs/heads/quine/${TASK}`);
@@ -421,8 +421,8 @@ describe("GitQueue: nie zwei Git-Befehle gleichzeitig", () => {
     await snapshotter.init();
     const all = await Promise.all([
       snapshotter.snapshot(),
-      queue.run(() => commitAndPush({ dir, branch: `quine/${TASK}`, remoteUrl: remote, auth: {}, title: "T", taskId: TASK, author: AUTHOR, git: recording, log: silentLogger })),
-      queue.run(() => createPatch({ dir, auth: {}, maxBytes: MAX, git: recording, gitBuffer: recordingBuffer, log: silentLogger })),
+      queue.run(() => commitAndPush({ dir, branch: `quine/${TASK}`, remoteUrl: remote, auth: {}, secrets: [], title: "T", taskId: TASK, author: AUTHOR, git: recording, log: silentLogger })),
+      queue.run(() => createPatch({ dir, secrets: [], maxBytes: MAX, git: recording, gitBuffer: recordingBuffer, log: silentLogger })),
       snapshotter.snapshot(),
       snapshotter.deleteBranch(),
     ]);

@@ -2,6 +2,8 @@ import { execFile } from "node:child_process";
 import { lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Logger } from "@quine/plugin-sdk";
+import { runGitBuffer, type GitBufferRunner } from "./git-buffer.js";
+import { findSecret, type NamedSecret } from "./secrets.js";
 
 /**
  * Commit und Push des Workers auf dem Host (Entscheidung 0011, Punkt 2).
@@ -129,12 +131,20 @@ export interface CommitAndPushInput {
   remoteUrl: string;
   /** Umgebung mit den Zugangsdaten (`ScmProvider.gitAuth`), nur für den Push */
   auth: Readonly<Record<string, string>>;
+  /** Alle bekannten Secrets des Workers (`buildKnownSecrets` plus Zugangsdaten); Treffer in den Änderungen → kein Commit, kein Push */
+  secrets: readonly NamedSecret[];
   title: string;
   taskId: string;
   author: { name: string; email: string };
   git?: GitRunner;
+  gitBuffer?: GitBufferRunner;
+  /** Obergrenze (Bytes) der Ausgabe, die auf Secrets geprüft wird; größer → Abbruch statt ungeprüft pushen */
+  maxScanBytes?: number;
   log: Logger;
 }
+
+/** Standard für `maxScanBytes`: 256 MB */
+export const DEFAULT_MAX_SCAN_BYTES = 256 * 1024 * 1024;
 
 /** `.quine/` gehört dem Worker (Plan, Notizen) und wird nie committet. Schreibt nur in echte Ordner, nie über Verknüpfungen. */
 export function excludeWorkDir(dir: string): void {
@@ -184,11 +194,25 @@ export interface CommitAndPushResult {
 
 export async function commitAndPush(input: CommitAndPushInput): Promise<CommitAndPushResult> {
   const git = input.git ?? runGit;
+  const gitBuffer = input.gitBuffer ?? runGitBuffer;
   const secrets = secretsOf(input.auth);
   const fail = (what: string, result?: GitResult): PushError =>
     new PushError(`${what}${result ? `: ${scrubSecrets(firstLine(result.stderr) || firstLine(result.stdout) || `Code ${result.code}`, secrets)}` : ""}`);
   const run = (args: string[], extra: Record<string, string> = {}, timeoutMs = 60_000): Promise<GitResult> =>
     git([...SAFE_GIT_ARGS, ...args], { cwd: input.dir, env: { ...baseGitEnv(), ...extra }, timeoutMs });
+
+  // Liest die Ausgabe als Bytes und prüft sie auf bekannte Secrets (fail closed: Fehler oder Überlauf = Abbruch). Nur der Name erscheint.
+  const scan = async (args: string[], what: string): Promise<void> => {
+    const result = await gitBuffer([...SAFE_GIT_ARGS, ...args], { cwd: input.dir, env: baseGitEnv(), timeoutMs: 120_000, maxBuffer: input.maxScanBytes ?? DEFAULT_MAX_SCAN_BYTES });
+    if (result.overflow) throw new PushError(`${what} ist zu groß für die Prüfung auf Secrets; es wird nichts gepusht`);
+    if (result.code !== 0) throw new PushError(`${what} ist nicht lesbar (Code ${result.code}); es wird nichts gepusht`);
+    const hit = findSecret(result.stdout, input.secrets);
+    if (hit !== undefined) throw new PushError(`Die Änderungen enthalten ein Secret (${hit}); es wird nichts gepusht`);
+  };
+  // `--binary` liefert Binärdateien komprimiert (Base64 eines zlib-Stroms): Ein Secret darin sähe man nicht. Deshalb zusätzlich `--text` (Rohinhalt).
+  const scanCommits = async (): Promise<void> => {
+    for (const mode of ["--binary", "--text"]) await scan(["format-patch", "--stdout", mode, "--no-ext-diff", "--no-textconv", "refs/remotes/origin/HEAD..HEAD"], "Der Verlauf des Branches");
+  };
 
   // 1. Konfiguration des Klons: nur das, was `git clone` schreibt.
   await assertCloneConfig(run, "es wird nichts gepusht");
@@ -209,6 +233,7 @@ export async function commitAndPush(input: CommitAndPushInput): Promise<CommitAn
       const diff = await run(["diff", "--no-ext-diff", "--no-textconv", "--name-only", "-z", "refs/remotes/origin/HEAD...HEAD"]);
       const files = diff.code === 0 ? diff.stdout.split("\0").filter((f) => f !== "" && f !== ".quine" && !f.startsWith(".quine/")) : [];
       if (files.length > 0) {
+        await scanCommits(); // der Server öffnet daraus den PR: auch ohne Push prüfen
         input.log.info("Keine neuen Änderungen; der Branch enthält schon Commits eines früheren Laufs", { branch: input.branch, commit: sha.slice(0, 12), files: files.length });
         return { commit: sha, reused: true, files };
       }
@@ -216,6 +241,11 @@ export async function commitAndPush(input: CommitAndPushInput): Promise<CommitAn
     throw new PushError("Der Build hat keine Dateien geändert");
   }
   if (staged.code !== 1) throw fail("git diff ist fehlgeschlagen", staged);
+
+  // Vor dem Commit: Diff des Index (binärgenau wie in patch.ts) und schon vorhandene Commits des Branches (werden mitgepusht).
+  for (const mode of ["--binary", "--text"]) await scan(["diff", "--cached", mode, "--no-ext-diff", "--no-textconv"], "Der Diff der Änderungen");
+  const aheadNow = await run(["rev-list", "--count", "refs/remotes/origin/HEAD..HEAD"]);
+  if (aheadNow.code === 0 && Number(aheadNow.stdout.trim()) > 0) await scanCommits();
 
   // 3. Commit: Titel der Aufgabe, Leerzeile, Quine-Task
   const title = input.title.replace(/\s+/g, " ").trim().slice(0, 200) || "Änderungen von Quine";

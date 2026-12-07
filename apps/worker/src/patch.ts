@@ -1,9 +1,12 @@
-import { execFile } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Logger } from "@quine/plugin-sdk";
-import { SAFE_GIT_ARGS, assertCloneConfig, baseGitEnv, excludeWorkDir, runGit, secretsOf, type GitRunner } from "./push.js";
+import { runGitBuffer, type BufferResult, type GitBufferRunner } from "./git-buffer.js";
+import { SAFE_GIT_ARGS, assertCloneConfig, baseGitEnv, excludeWorkDir, runGit, type GitRunner } from "./push.js";
+import { findSecret, type NamedSecret } from "./secrets.js";
+
+export { runGitBuffer, type BufferResult, type GitBufferRunner };
 
 /**
  * Patch eines gescheiterten Builds (Entscheidung 0019, Baustein A, Punkte 1–2).
@@ -11,7 +14,7 @@ import { SAFE_GIT_ARGS, assertCloneConfig, baseGitEnv, excludeWorkDir, runGit, s
  * Läuft auf dem Host im Klon der Sandbox, den der Agent beschrieben hat und dem deshalb nichts zu trauen ist: nur Git-Befehle mit
  * `SAFE_GIT_ARGS`, eigener Umgebung, geprüfter Konfiguration (wie beim Push), `--no-ext-diff --no-textconv`, ohne Attributdatei des Benutzers.
  * Der echte Index des Klons bleibt unberührt: `git add -A` läuft auf einem Index in einer temporären Datei.
- * Bekannte Secret-Werte (`ScmProvider.gitAuth`) im Patch führen dazu, dass er verworfen wird.
+ * Bekannte Secret-Werte (Git-Zugangsdaten, Secrets der Plugins, Worker-Token; `secrets.ts`) im Patch führen dazu, dass er verworfen wird.
  */
 
 export type PatchResult =
@@ -25,33 +28,11 @@ export type PatchResult =
   /** `refs/remotes/origin/HEAD` fehlt: Es gibt keine Basis */
   | { kind: "no-base" };
 
-export interface BufferResult {
-  code: number;
-  stdout: Buffer;
-  stderr: string;
-  /** Die Ausgabe hat `maxBuffer` überschritten */
-  overflow: boolean;
-}
-
-/** Wie `GitRunner`, aber mit Byte-genauer Ausgabe (Binärdaten im Patch dürfen nicht über UTF-8 laufen). */
-export type GitBufferRunner = (args: readonly string[], options: { cwd: string; env: Record<string, string>; timeoutMs: number; maxBuffer: number }) => Promise<BufferResult>;
-
-export const runGitBuffer: GitBufferRunner = (args, { cwd, env, timeoutMs, maxBuffer }) =>
-  new Promise((resolve) => {
-    execFile("git", [...args], { cwd, env: env as NodeJS.ProcessEnv, timeout: timeoutMs, windowsHide: true, maxBuffer, encoding: "buffer" }, (error, stdout, stderr) => {
-      if (error === null) return resolve({ code: 0, stdout, stderr: stderr.toString("utf8"), overflow: false });
-      const e = error as { code?: unknown; killed?: boolean };
-      const overflow = e.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER";
-      const code = typeof e.code === "number" ? e.code : e.killed === true ? 124 : 127;
-      resolve({ code, stdout: overflow ? Buffer.alloc(0) : stdout, stderr: stderr.length > 0 ? stderr.toString("utf8") : error.message, overflow });
-    });
-  });
-
 export interface CreatePatchInput {
   /** Klon auf dem Host */
   dir: string;
-  /** Zugangsdaten des Jobs: Werte darin dürfen nicht im Patch stehen */
-  auth: Readonly<Record<string, string>>;
+  /** Alle bekannten Secrets des Workers (`buildKnownSecrets`): Werte darin dürfen nicht im Patch stehen */
+  secrets: readonly NamedSecret[];
   git?: GitRunner;
   gitBuffer?: GitBufferRunner;
   maxBytes: number;
@@ -85,6 +66,7 @@ export async function createPatch(input: CreatePatchInput): Promise<PatchResult>
   const commits = Number(ahead.stdout.trim()) > 0;
 
   const parts: Buffer[] = [];
+  const rawParts: Buffer[] = []; // dieselben Änderungen als Rohinhalt, nur für die Secret-Prüfung
   let total = 0;
   const tooLarge = (): PatchResult => ({ kind: "too-large", bytes: Math.max(total, input.maxBytes + 1) });
 
@@ -94,6 +76,10 @@ export async function createPatch(input: CreatePatchInput): Promise<PatchResult>
     if (mail.code !== 0) throw failed("git format-patch ist fehlgeschlagen", mail.code);
     parts.push(mail.stdout);
     total += mail.stdout.length;
+    const rawMail = await binary(["format-patch", "--stdout", "--text", "--no-ext-diff", "--no-textconv", `${BASE}..HEAD`, "--", ".", ...EXCLUDE_QUINE]);
+    if (rawMail.overflow) return tooLarge();
+    if (rawMail.code !== 0) throw failed("git format-patch ist fehlgeschlagen", rawMail.code);
+    rawParts.push(rawMail.stdout);
   }
 
   // Offene Änderungen: Index in einer temporären Datei, der echte Index des Klons bleibt unverändert.
@@ -108,6 +94,11 @@ export async function createPatch(input: CreatePatchInput): Promise<PatchResult>
     const diff = await binary(["diff", "--cached", "--binary", "--no-ext-diff", "--no-textconv", "HEAD", "--", ".", ...EXCLUDE_QUINE], index);
     if (diff.overflow) return tooLarge();
     if (diff.code !== 0) throw failed("git diff ist fehlgeschlagen", diff.code);
+    // `--binary` komprimiert Binärdateien: Rohinhalt zusätzlich mit `--text` prüfen (nur zum Prüfen, nicht Teil des Patches).
+    const raw = await binary(["diff", "--cached", "--text", "--no-ext-diff", "--no-textconv", "HEAD", "--", ".", ...EXCLUDE_QUINE], index);
+    if (raw.overflow) return tooLarge();
+    if (raw.code !== 0) throw failed("git diff ist fehlgeschlagen", raw.code);
+    rawParts.push(raw.stdout);
     if (diff.stdout.length > 0) {
       // Nach Commits als eigene Nachricht, damit `git am` die ganze Datei anwenden kann; sonst reiner Diff für `git apply`.
       const piece = commits ? Buffer.concat([Buffer.from(MAIL_HEADER), diff.stdout]) : diff.stdout;
@@ -121,11 +112,10 @@ export async function createPatch(input: CreatePatchInput): Promise<PatchResult>
   if (total === 0) return { kind: "none" };
   if (total > input.maxBytes) return tooLarge();
   const data = Buffer.concat(parts);
-  for (const secret of secretsOf(input.auth)) {
-    if (data.includes(secret)) {
-      input.log.warn("Der Patch enthält einen bekannten Secret-Wert und wird verworfen", { bytes: data.length });
-      return { kind: "secret" };
-    }
+  const hit = findSecret(data, input.secrets) ?? findSecret(Buffer.concat(rawParts), input.secrets);
+  if (hit !== undefined) {
+    input.log.warn("Der Patch enthält ein bekanntes Secret und wird verworfen", { secret: hit, bytes: data.length });
+    return { kind: "secret" };
   }
   return { kind: "ok", data };
 }

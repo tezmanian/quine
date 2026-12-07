@@ -16,4 +16,5 @@ export { checkImageVersion, parseVersion, VERSION_COMMAND } from "./probe.js";
 export { Snapshotter, GitQueue, createSnapshot, pushSnapshot, restoreSnapshot, deleteSnapshotBranch, assertWipRef, wipRef, SnapshotError, LeaseRejectedError, type SnapshotResult, type RestoreResult } from "./snapshot.js";
 export { createPatch, runGitBuffer, type PatchResult, type CreatePatchInput, type GitBufferRunner, type BufferResult } from "./patch.js";
 export { commitAndPush, assertCloneConfig, excludeWorkDir, baseGitEnv, secretsOf, scrubSecrets, runGit, PushError, SAFE_GIT_ARGS, type GitRunner, type GitResult, type CommitAndPushInput } from "./push.js";
+export { buildKnownSecrets, authSecrets, findSecret, mergeSecrets, MIN_SECRET_LENGTH, type NamedSecret, type BuildKnownSecretsInput } from "./secrets.js";
 export { readEnvFile, parseEnv } from "./env.js";

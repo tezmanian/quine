@@ -4,6 +4,7 @@ import type { WorkerConfig } from "./config.js";
 import { JobRun, type JobOutcome } from "./job.js";
 import { MAX_UI_CONCURRENCY, fixedSettings, type SettingsReader } from "./settings.js";
 import type { GitRunner } from "./push.js";
+import type { NamedSecret } from "./secrets.js";
 import type { GitBufferRunner } from "./patch.js";
 
 export interface WorkerDeps {
@@ -13,6 +14,8 @@ export interface WorkerDeps {
   config: Pick<WorkerConfig, "concurrency" | "pollMs" | "pollMaxMs" | "eventRetries" | "eventRetryDelayMs" | "heartbeatMs" | "model" | "effort" | "gitAuthorName" | "gitAuthorEmail" | "patchMaxBytes">;
   scm: ScmProvider;
   scmName: string;
+  /** Bekannte Secrets des Workers (Plugins laut Manifest, Worker-Token), siehe `buildKnownSecrets` */
+  knownSecrets?: readonly NamedSecret[];
   git?: GitRunner;
   /** Austauschbar für Tests (Byte-genaue Ausgabe: Diffs von Patch und Sicherung) */
   gitBuffer?: GitBufferRunner;
