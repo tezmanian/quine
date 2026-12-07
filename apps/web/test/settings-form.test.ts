@@ -31,7 +31,8 @@ describe("Aufbau der Seite", () => {
     expect(SECTIONS.map((s) => s.title)).toEqual(["Worker und Agent", "Sicherung"]);
     expect(SECTIONS.flatMap((s) => s.fields.map((f) => f.key))).toEqual(["worker.concurrency", "agent.timeoutMs", "snapshot.intervalMs"]);
     expect(field("snapshot.intervalMs").perProject).toBe(true);
-    expect(field("snapshot.intervalMs").notYetEffective).toMatch(/Baustein C/);
+    expect(field("snapshot.intervalMs").notYetEffective).toBeUndefined();
+    expect(field("snapshot.intervalMs").description).not.toMatch(/Baustein C|wirkt aber erst/);
   });
 });
 

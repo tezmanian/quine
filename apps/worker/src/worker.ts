@@ -4,6 +4,7 @@ import type { WorkerConfig } from "./config.js";
 import { JobRun, type JobOutcome } from "./job.js";
 import { MAX_UI_CONCURRENCY, fixedSettings, type SettingsReader } from "./settings.js";
 import type { GitRunner } from "./push.js";
+import type { GitBufferRunner } from "./patch.js";
 
 export interface WorkerDeps {
   api: Pick<ServerApi, "claim" | "events" | "heartbeat" | "complete" | "fail" | "patch">;
@@ -13,6 +14,8 @@ export interface WorkerDeps {
   scm: ScmProvider;
   scmName: string;
   git?: GitRunner;
+  /** Austauschbar für Tests (Byte-genaue Ausgabe: Diffs von Patch und Sicherung) */
+  gitBuffer?: GitBufferRunner;
   networkAllow: readonly string[];
   log: Logger;
   /**
@@ -150,7 +153,7 @@ export class Worker {
     }
     let run: JobRun;
     try {
-      run = new JobRun({ ...this.deps, timeoutMs: () => this.settings.timeoutMs }, claimed);
+      run = new JobRun({ ...this.deps, timeoutMs: () => this.settings.timeoutMs, snapshotIntervalMs: () => this.settings.snapshotIntervalMs(claimed.claim.project.id) }, claimed);
     } catch (error) {
       this.deps.log.error("Job nicht startbar", { jobId: job.id, message: error instanceof Error ? error.message : String(error) });
       return;

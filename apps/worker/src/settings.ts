@@ -15,7 +15,7 @@ export type SettingSource = "env" | "file" | "default";
 
 /** Standard von `agent.timeoutMs`: 2 Stunden */
 export const DEFAULT_AGENT_TIMEOUT_MS = 2 * 60 * 60_000;
-/** Standard von `snapshot.intervalMs`: 10 Minuten (wirkt erst mit Baustein C) */
+/** Standard von `snapshot.intervalMs`: 10 Minuten */
 export const DEFAULT_SNAPSHOT_INTERVAL_MS = 10 * 60_000;
 export const SETTINGS_POLL_MS = 60_000;
 /** Obergrenze von `worker.concurrency` in der UI; so viele Plätze legt der Worker höchstens an (Umgebung darf mehr verlangen) */
@@ -33,6 +33,8 @@ export interface SettingsBase {
 export interface SettingsReader {
   readonly concurrency: number;
   readonly timeoutMs: number;
+  /** Abstand der Zwischensicherung für ein Projekt in ms (0 = aus) */
+  snapshotIntervalMs(projectId: string): number;
   /**
    * Aktuellen Stand holen; wirft nie. Mit `maxAgeMs` nur, wenn die letzte Abfrage länger her ist (für Plätze, die gerade
    * nichts abholen dürfen); ohne Angabe immer (vor jedem `claim`).
@@ -43,8 +45,8 @@ export interface SettingsReader {
 }
 
 /** Feste Werte ohne Server-Abfrage (Standard, wenn kein `settings` übergeben wird). */
-export function fixedSettings(concurrency: number, timeoutMs: number = DEFAULT_AGENT_TIMEOUT_MS): SettingsReader {
-  return { concurrency, timeoutMs, refresh: async () => undefined, start() {}, stop() {} };
+export function fixedSettings(concurrency: number, timeoutMs: number = DEFAULT_AGENT_TIMEOUT_MS, snapshotIntervalMs = 0): SettingsReader {
+  return { concurrency, timeoutMs, snapshotIntervalMs: () => snapshotIntervalMs, refresh: async () => undefined, start() {}, stop() {} };
 }
 
 interface UiValues {
@@ -81,7 +83,7 @@ export class WorkerSettings implements SettingsReader {
     return this.ui.timeoutMs ?? this.opts.base.timeoutMs.value;
   }
 
-  /** Abstand der Zwischensicherung für ein Projekt (0 = aus). Wirkt erst mit Baustein C. */
+  /** Abstand der Zwischensicherung für ein Projekt (0 = aus). Der Timer der Sicherung liest ihn bei jedem Durchlauf neu. */
   snapshotIntervalMs(projectId: string): number {
     return this.ui.projects[projectId] ?? this.ui.snapshotIntervalMs ?? DEFAULT_SNAPSHOT_INTERVAL_MS;
   }

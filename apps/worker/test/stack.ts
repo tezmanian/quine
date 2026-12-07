@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach } from "vitest";
 import { listen, startQuine, type Quine, type RunningServer, type ServerConfig } from "@quine/server";
 import type { AgentEvent, AgentTask, FactoryEvent, Project, Run, Task, Workspace } from "@quine/plugin-sdk";
-import { prepareWorker, runGit, type GitRunner, type JobOutcome, type PreparedWorker, type WorkerConfig } from "../src/index.js";
+import { prepareWorker, runGit, runGitBuffer, type GitBufferRunner, type GitRunner, type JobOutcome, type PreparedWorker, type WorkerConfig } from "../src/index.js";
 import { silentLogger } from "../src/log.js";
 
 export const TOKEN = "test-worker-token";
@@ -179,7 +179,7 @@ export interface Stack {
   /** Lokaler Git-Remote (bare repo) */
   remote: string;
   /** Alle Git-Aufrufe des Workers auf dem Host (Argumente, Umgebung, Ergebnis) */
-  gitCalls: { args: string[]; cwd: string; env: Record<string, string>; code: number }[];
+  gitCalls: { args: string[]; cwd: string; env: Record<string, string>; code: number; /** Beginn und Ende des Aufrufs (ms, `performance.now`) */ start: number; end: number }[];
   prepared: PreparedWorker;
   /** Aufrufe des Workers an den Server (Methode, Pfad, Header, Body, Status) */
   requests: RecordedRequest[];
@@ -244,8 +244,15 @@ export async function createStack(options: StackOptions = {}): Promise<Stack> {
   fakeScm().remote = remote;
   const gitCalls: Stack["gitCalls"] = [];
   const recordingGit: GitRunner = async (args, opts) => {
+    const start = performance.now();
     const result = await runGit(args, opts);
-    gitCalls.push({ args: [...args], cwd: opts.cwd, env: { ...opts.env }, code: result.code });
+    gitCalls.push({ args: [...args], cwd: opts.cwd, env: { ...opts.env }, code: result.code, start, end: performance.now() });
+    return result;
+  };
+  const recordingGitBuffer: GitBufferRunner = async (args, opts) => {
+    const start = performance.now();
+    const result = await runGitBuffer(args, opts);
+    gitCalls.push({ args: [...args], cwd: opts.cwd, env: { ...opts.env }, code: result.code, start, end: performance.now() });
     return result;
   };
 
@@ -288,6 +295,7 @@ export async function createStack(options: StackOptions = {}): Promise<Stack> {
     pluginLogger: () => silentLogger,
     fetch: recordingFetch,
     git: recordingGit,
+    gitBuffer: recordingGitBuffer,
     onJobFinished: (jobId, outcome) => outcomes.push({ jobId, outcome }),
     ...(options.sleep ? { sleep: options.sleep } : {}),
   });

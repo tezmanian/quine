@@ -13,6 +13,8 @@ import type { Logger } from "@quine/plugin-sdk";
  * - Die Konfiguration des Klons wird vorher geprüft: Nur das, was `git clone` selbst schreibt, ist erlaubt. Sonst könnte der
  *   Agent z. B. `url.<x>.insteadOf` oder einen Credential-Helper setzen und so die Zugangsdaten umleiten.
  * - Gepusht wird an die URL des SCM-Plugins (nicht an `origin`), und nur `HEAD:refs/heads/<branch>`: nie `--all`, nie Tags, nie `--force`.
+ *   Einzige Ausnahme im Worker: die Sicherung von Zwischenständen auf `quine-wip/*` (`snapshot.ts`, Entscheidung 0019, Baustein C;
+ *   dort `--force-with-lease` und `--delete`, geschützt durch `assertWipRef`). `commitAndPush` bleibt ohne Force.
  * - Zugangsdaten (`ScmProvider.gitAuth`) gelten nur als Umgebung dieses einen Push-Prozesses, nie als Argument, nie in `.git/config`.
  */
 

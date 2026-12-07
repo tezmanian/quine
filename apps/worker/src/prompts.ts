@@ -55,8 +55,11 @@ export function planPrompt(task: Pick<Task, "title" | "body">, plans: readonly P
     .join("\n");
 }
 
+/** Hinweis im build-Prompt, wenn der Worker den Stand eines früheren Laufs übernommen hat (Entscheidung 0019, Baustein C). */
+export const RESUMED_NOTE = "Ein früherer Lauf hat bereits gearbeitet; die Änderungen liegen im Arbeitsordner. Prüfe den Stand und mach weiter.";
+
 /** Prompt für die Umsetzung eines freigegebenen Plans. */
-export function buildPrompt(task: Pick<Task, "title" | "body">, plans: readonly Plan[]): string {
+export function buildPrompt(task: Pick<Task, "title" | "body">, plans: readonly Plan[], resumed = false): string {
   const approved = [...plans].reverse().find((p) => p.approval?.decision === "approved");
   return [
     "Du bist ein Software-Entwickler und arbeitest in einem Git-Repository (Arbeitsordner /workspace).",
@@ -72,6 +75,7 @@ export function buildPrompt(task: Pick<Task, "title" | "body">, plans: readonly 
     approved === undefined ? "" : `Risiken:\n${list(approved.risks)}`,
     approved?.approval?.comment ? `Hinweis bei der Freigabe: ${approved.approval.comment}` : "",
     "",
+    ...(resumed ? [RESUMED_NOTE, ""] : []),
     "Führe vorhandene Tests aus und stelle sicher, dass sie bestehen. Committe nicht und pushe nicht: Das übernimmt der Worker nach dem Lauf.",
     "Antworte am Ende mit einer kurzen Zusammenfassung dessen, was du geändert hast.",
   ]
@@ -80,6 +84,6 @@ export function buildPrompt(task: Pick<Task, "title" | "body">, plans: readonly 
 }
 
 /** Prompt je nach Phase des Laufs. */
-export function promptFor(phase: "plan" | "build", task: Pick<Task, "title" | "body">, plans: readonly Plan[]): string {
-  return phase === "plan" ? planPrompt(task, plans) : buildPrompt(task, plans);
+export function promptFor(phase: "plan" | "build", task: Pick<Task, "title" | "body">, plans: readonly Plan[], resumed = false): string {
+  return phase === "plan" ? planPrompt(task, plans) : buildPrompt(task, plans, resumed);
 }

@@ -133,6 +133,8 @@ describe("Ende-zu-Ende: Aufgabe von der Planung bis zur Prüfung", () => {
     const t = await s.task(p.id);
     await s.start();
     await waitFor(async () => (await statusOf(s, t.id)) === "in-review", 10_000, "Aufgabe in Prüfung");
+    // Das Ergebnis des zweiten Jobs kommt nach dem Aufräumen (Sicherungs-Branch löschen), also nach dem Status
+    await waitFor(() => s.outcomes.length >= 2, 10_000, "beide Jobs beendet");
     expect(s.outcomes.map((o) => o.outcome.kind)).toEqual(["completed", "completed"]);
   });
 

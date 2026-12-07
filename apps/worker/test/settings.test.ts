@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Logger } from "@quine/plugin-sdk";
 import { NetworkError, type SettingsReply } from "../src/api.js";
-import { WorkerSettings, type SettingsBase } from "../src/settings.js";
+import { WorkerSettings, fixedSettings, type SettingsBase } from "../src/settings.js";
 
 const base: SettingsBase = {
   concurrency: { value: 2, source: "env" },
@@ -48,6 +48,26 @@ describe("WorkerSettings", () => {
     expect(settings.snapshotIntervalMs("p2")).toBe(0);
     await settings.refresh();
     expect([settings.concurrency, settings.timeoutMs]).toEqual([2, 7_200_000]);
+  });
+
+  it("snapshotIntervalMs: Projektwert vor globalem Wert vor Standard (ein Projektwert 0 schaltet nur dieses Projekt aus)", async () => {
+    const { settings } = setup([
+      { values: { "snapshot.intervalMs": 120_000 }, projects: { aus: { "snapshot.intervalMs": 0 }, kurz: { "snapshot.intervalMs": 5_000 } } },
+      { values: {}, projects: { kurz: { "snapshot.intervalMs": 5_000 } } },
+    ]);
+    expect(settings.snapshotIntervalMs("kurz")).toBe(600_000); // Standard, bevor etwas gelesen wurde
+    await settings.refresh();
+    expect(settings.snapshotIntervalMs("kurz")).toBe(5_000); // Projekt
+    expect(settings.snapshotIntervalMs("aus")).toBe(0); // Projekt, auch 0
+    expect(settings.snapshotIntervalMs("anderes")).toBe(120_000); // global
+    await settings.refresh();
+    expect(settings.snapshotIntervalMs("anderes")).toBe(600_000); // zurück auf den Standard
+    expect(settings.snapshotIntervalMs("kurz")).toBe(5_000);
+  });
+
+  it("fixedSettings: Sicherung aus (0), außer es wird ein Abstand übergeben", () => {
+    expect(fixedSettings(2).snapshotIntervalMs("p")).toBe(0);
+    expect(fixedSettings(2, 1000, 30_000).snapshotIntervalMs("p")).toBe(30_000);
   });
 
   it("meldet die wirksamen Werte samt Quelle und Obergrenze", async () => {

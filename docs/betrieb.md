@@ -89,6 +89,16 @@ Die SQLite-Datenbank liegt im Volume `quine-data` (`/data` im Server-Container).
 
 Die Sicherung enthält Aufgaben, Pläne und Läufe, aber keine Secrets (die stehen nur in `deploy/.env`; auch die gehört in die Sicherung, aber an einen sicheren Ort).
 
+## 4a. Zwischenstände in den Repos: Branches `quine-wip/*`
+
+Der Worker sichert den Stand laufender Builds alle `snapshot.intervalMs` (Einstellungen → Sicherung, Standard 10 Minuten, 0 = aus) als Commit auf dem Branch `quine-wip/<Aufgaben-ID>` im Repo des Projekts und macht damit beim nächsten Lauf der Aufgabe weiter. Nach erfolgreichem PR und beim Abbruch der Aufgabe löscht er den Branch wieder.
+
+- **Rechte:** Das Token des SCM-Plugins braucht Schreibrecht auf Inhalte (bei GitHub `Contents: Read and write`); sonst scheitert die Sicherung. Das sieht man nur als Meldung im Lauf („Zwischenstand konnte nicht gesichert werden“), der Build läuft weiter.
+- **Branch-Schutzregeln:** Force-Push und Löschen auf `quine-wip/*` dürfen nicht verboten sein (die Sicherung überschreibt den Branch mit `--force-with-lease`, das Aufräumen löscht ihn). Schützen Sie dort nichts; `quine/*` und `main` bleiben davon unberührt (Quine pusht dort nie mit Force).
+- **Workflows:** Die Branches lösen Workflows aus, deren `on: push` keinen Branch-Filter hat. Beschränken Sie `push` auf `main` (`branches: [main]`) oder schließen Sie `quine-wip/**` aus (`branches-ignore`), sonst läuft die CI bei jeder Sicherung.
+- **Inhalt:** Der Branch enthält den **Quelltext des Agents** im Repo (ohne Historie des Agents; ohne `.quine/`). Der Worker prüft den Stand nur auf die **bekannten** Zugangsdaten des Git-Tokens; fremde Secrets des Projekts (z. B. aus einer `.env`, die der Agent anlegt und die nicht ignoriert wird) erkennt er nicht. Wer Repos mit Secrets im Arbeitsbaum hat, schaltet die Sicherung für das Projekt aus (0).
+- **Übrig gebliebene Branches:** Wird eine Aufgabe ohne laufenden Job abgebrochen oder ein PR ohne Worker geschlossen, bleibt der Branch stehen. Löschen Sie ihn von Hand: `git push origin --delete quine-wip/<Aufgaben-ID>` (oder in der Weboberfläche des SCM). Ein gescheiterter Lauf lässt den Branch absichtlich stehen.
+
 ## 5. Logs und Fehlersuche
 
 ```bash

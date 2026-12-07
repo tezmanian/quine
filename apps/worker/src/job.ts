@@ -2,11 +2,12 @@ import type { AgentAdapter, AgentEvent, Logger, SandboxProvider, ScmProvider, Wo
 import { HttpError, isTransient, type ClaimResult, type CompleteResult, type ServerApi } from "./api.js";
 import type { WorkerConfig } from "./config.js";
 import { changedFiles } from "./git-status.js";
-import { createPatch } from "./patch.js";
+import { createPatch, type GitBufferRunner } from "./patch.js";
 import { Heartbeat, estimateLockMs } from "./heartbeat.js";
 import { PLAN_FILE, planSchema, promptFor, type PlanResult } from "./prompts.js";
 import { commitAndPush, scrubSecrets, secretsOf, type GitRunner } from "./push.js";
 import { EventSender, type CancelReason } from "./sender.js";
+import { GitQueue, Snapshotter } from "./snapshot.js";
 
 /** Wie ein Job für den Worker ausgegangen ist (für Logs und Tests). */
 export type JobOutcome =
@@ -31,6 +32,8 @@ export interface JobDeps {
   scmName: string;
   /** Austauschbar für Tests */
   git?: GitRunner;
+  /** Austauschbar für Tests (Byte-genaue Ausgabe: Diffs von Patch und Sicherung) */
+  gitBuffer?: GitBufferRunner;
   /** Hosts, die die Sandbox erreichen darf: `permissionsOf(agent-plugin).network` plus Zusatz des Betreibers */
   networkAllow: readonly string[];
   log: Logger;
@@ -40,6 +43,11 @@ export interface JobDeps {
    * Lauf; spätere Änderungen wirken ab dem nächsten Lauf. Ohne Angabe gibt es kein Zeitlimit des Workers.
    */
   timeoutMs?: () => number;
+  /**
+   * Aktueller Abstand der Zwischensicherung in ms für das Projekt des Jobs (`snapshot.intervalMs`, 0 = aus). Der Timer liest
+   * ihn bei jedem Durchlauf neu. Ohne Angabe wird nicht zeitgesteuert gesichert.
+   */
+  snapshotIntervalMs?: () => number;
 }
 
 /** Name des Arbeits-Branches einer Aufgabe: derselbe für Planung, Umsetzung und (später) den Push. */
@@ -77,6 +85,9 @@ export class JobRun {
   private cancelSentToRunning = false;
   /** `ScmProvider.gitAuth` dieses Jobs: Umgebung für Klon und Push, nie geloggt */
   private auth: Record<string, string> = {};
+  /** Alle Git-Befehle dieses Jobs im Klon laufen nacheinander (Sicherung, Wiederherstellen, Commit und Push, Patch, Löschen) */
+  private readonly queue = new GitQueue();
+  private snapshotter: Snapshotter | undefined;
   private readonly sender: EventSender;
   private readonly heartbeat: Heartbeat;
   private readonly lockToken: string;
@@ -166,11 +177,12 @@ export class JobRun {
       });
       if (this.cancelReason === undefined) {
         const phase = run.phase === "plan" ? "plan" : "build";
+        const resumed = phase === "build" ? await this.prepareSnapshots(ws, repoUrl) : false;
         const events = agent.run(
           {
             runId: run.id,
             phase: run.phase,
-            prompt: promptFor(phase, task, plans),
+            prompt: promptFor(phase, task, plans, resumed),
             mcpServers: {},
             ...(this.deps.config.model === undefined ? {} : { model: this.deps.config.model }),
             ...(this.deps.config.effort === undefined ? {} : { effort: this.deps.config.effort }),
@@ -178,6 +190,7 @@ export class JobRun {
           ws,
         );
         this.startTimeout();
+        this.snapshotter?.start();
         for await (const event of events) {
           // Nach Abbruch oder Limit wird nur noch zu Ende gelesen, damit der Adapter aufräumen kann.
           if (this.cancelReason !== undefined) {
@@ -209,9 +222,11 @@ export class JobRun {
     }
 
     this.clearTimeoutTimer();
+    await this.snapshotter?.stop(); // wartet auf eine laufende Sicherung; danach läuft kein Git-Befehl des Timers mehr
     let outcome: JobOutcome;
     try {
       outcome = await this.finish(ws, done, runError);
+      await this.cleanupSnapshot(outcome);
     } catch (error) {
       log.error("Ergebnis des Laufs konnte nicht verarbeitet werden", { runId: run.id, message: firstLine(describeError(error)) });
       outcome = { kind: "unreported", error: describeError(error) };
@@ -224,6 +239,46 @@ export class JobRun {
     }
     log.info("Job beendet", { jobId: job.id, ergebnis: outcome.kind });
     return outcome;
+  }
+
+  /**
+   * Vor dem Agent (nur `build` mit Klon auf dem Host): Startstand merken und den Stand eines früheren Laufs übernehmen
+   * (Entscheidung 0019, Baustein C, Punkt 5). Gibt zurück, ob etwas übernommen wurde. Scheitert das Übernehmen, bleibt der
+   * Arbeitsordner unverändert, der Branch bleibt stehen und die Sicherung ist für diesen Lauf aus.
+   */
+  private async prepareSnapshots(ws: (Workspace & { id: string }) | undefined, remoteUrl: string): Promise<boolean> {
+    const dir = ws?.hostPath;
+    if (dir === undefined || dir === "") return false;
+    const { task } = this.result.claim;
+    const snapshotter = new Snapshotter({
+      dir,
+      remoteUrl,
+      auth: this.auth,
+      taskId: task.id,
+      maxBytes: this.deps.config.patchMaxBytes,
+      author: { name: this.deps.config.gitAuthorName, email: this.deps.config.gitAuthorEmail },
+      intervalMs: () => this.deps.snapshotIntervalMs?.() ?? 0,
+      queue: this.queue,
+      git: this.deps.git,
+      gitBuffer: this.deps.gitBuffer,
+      log: this.deps.log,
+      notify: (text) => this.sender.push({ type: "message", text }),
+    });
+    this.snapshotter = snapshotter;
+    await snapshotter.init();
+    const files = await snapshotter.restore();
+    if (files > 0) this.sender.push({ type: "message", text: `Stand eines früheren Laufs übernommen (${files} ${files === 1 ? "Datei" : "Dateien"})` });
+    return files > 0;
+  }
+
+  /**
+   * Aufräumen: Nach erfolgreichem Build (der Server hat den PR geöffnet) und beim Abbruch der Aufgabe wird `quine-wip/<taskId>`
+   * gelöscht. Bei `lock-lost` nicht (ein anderer Worker kann den Job haben), bei gescheiterten Läufen bewusst nicht
+   * (der nächste Versuch macht damit weiter). Fehler ändern den Ausgang nicht.
+   */
+  private async cleanupSnapshot(outcome: JobOutcome): Promise<void> {
+    const done = outcome.kind === "completed" || (outcome.kind === "cancelled" && outcome.reason === "server-cancel");
+    if (done) await this.snapshotter?.deleteBranch();
   }
 
   /** Zeitlimit ab Start des Agents (Entscheidung 0019, Punkt 5): bei Ablauf `adapter.cancel`, der Lauf scheitert mit einer klaren Meldung. */
@@ -309,7 +364,7 @@ export class JobRun {
     const dir = ws?.hostPath;
     if (this.result.claim.run.phase !== "build" || dir === undefined || dir === "") return;
     const state = { abandoned: false };
-    const work = this.createAndUpload(dir, state).catch((error: unknown) => {
+    const work = this.lastSnapshotAndPatch(dir, state).catch((error: unknown) => {
       this.deps.log.warn("Patch konnte nicht gesichert werden", { runId: this.runId, message: this.scrub(firstLine(describeError(error))) });
     });
     if (this.cancelReason !== "shutdown") return work;
@@ -328,6 +383,13 @@ export class JobRun {
     }
   }
 
+  /** Zuerst die letzte Sicherung (falls sich etwas geändert hat), dann der Patch aus Teil A; beim Beenden zählt die gemeinsame Zeit. */
+  private async lastSnapshotAndPatch(dir: string, state: { abandoned: boolean }): Promise<void> {
+    await this.snapshotter?.snapshot();
+    if (state.abandoned) return;
+    await this.createAndUpload(dir, state);
+  }
+
   private scrub(text: string): string {
     return scrubSecrets(text, secretsOf(this.auth));
   }
@@ -336,13 +398,16 @@ export class JobRun {
     const notice = (text: string): void => {
       if (!state.abandoned) this.sender.push({ type: "message", text });
     };
-    const result = await createPatch({
-      dir,
-      auth: this.auth,
-      maxBytes: this.deps.config.patchMaxBytes,
-      ...(this.deps.git ? { git: this.deps.git } : {}),
-      log: this.deps.log,
-    });
+    const result = await this.queue.run(() =>
+      createPatch({
+        dir,
+        auth: this.auth,
+        maxBytes: this.deps.config.patchMaxBytes,
+        ...(this.deps.git ? { git: this.deps.git } : {}),
+        ...(this.deps.gitBuffer ? { gitBuffer: this.deps.gitBuffer } : {}),
+        log: this.deps.log,
+      }),
+    );
     switch (result.kind) {
       case "none":
         return;
@@ -404,17 +469,19 @@ export class JobRun {
     const branch = branchFor(task.id);
     const remoteUrl = await this.deps.scm.cloneUrl(project.repoUrl);
     const env = this.auth;
-    const result = await commitAndPush({
-      dir,
-      branch,
-      remoteUrl,
-      auth: env,
-      title: task.title,
-      taskId: task.id,
-      author: { name: this.deps.config.gitAuthorName, email: this.deps.config.gitAuthorEmail },
-      ...(this.deps.git ? { git: this.deps.git } : {}),
-      log: this.deps.log,
-    });
+    const result = await this.queue.run(() =>
+      commitAndPush({
+        dir,
+        branch,
+        remoteUrl,
+        auth: env,
+        title: task.title,
+        taskId: task.id,
+        author: { name: this.deps.config.gitAuthorName, email: this.deps.config.gitAuthorEmail },
+        ...(this.deps.git ? { git: this.deps.git } : {}),
+        log: this.deps.log,
+      }),
+    );
     return { branch, ...result };
   }
 

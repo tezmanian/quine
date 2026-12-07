@@ -57,6 +57,15 @@ describe("Prompts", () => {
     expect(promptFor("plan", task, [])).toBe(planPrompt(task, []));
     expect(promptFor("build", task, [])).toBe(buildPrompt(task, []));
   });
+  it("resumed: nur der build-Prompt bekommt den Hinweis auf den Stand eines früheren Laufs", () => {
+    const hint = "Ein früherer Lauf hat bereits gearbeitet; die Änderungen liegen im Arbeitsordner. Prüfe den Stand und mach weiter.";
+    expect(promptFor("build", task, [], true)).toContain(hint);
+    expect(promptFor("build", task, [], true)).toContain("Committe nicht und pushe nicht");
+    expect(promptFor("build", task, [], false)).not.toContain("früherer Lauf");
+    expect(promptFor("build", task, [])).not.toContain("früherer Lauf");
+    expect(promptFor("plan", task, [], true)).toBe(planPrompt(task, []));
+    expect(promptFor("build", task, [], true).split("\n").filter((l, i, a) => l === "" && a[i - 1] === "")).toEqual([]); // keine doppelten Leerzeilen
+  });
 });
 
 describe("ServerApi", () => {
