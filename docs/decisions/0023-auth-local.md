@@ -54,7 +54,9 @@ export interface UserCredential {
 
 ## Ort im Code
 
-Routen, Hashen und Bootstrap in `apps/server`, Tabelle und `AuthStore.credentials` im Storage-Plugin (Migration), Formular-Plugin in `plugins/auth-local`. `packages/core` bleibt unberührt.
+Routen, Hashen und Bootstrap in `apps/server`, Tabelle und `AuthStore.credentials` im Storage-Plugin (Migration), Formular-Plugin in `plugins/auth-local`.
+
+`packages/core` bekommt nur eine kleine Änderung im Plugin-Host (Nachtrag 2026-12-07, ersetzt „bleibt unberührt“): `PluginHostOptions.credentials?: () => CredentialCheck | undefined`. Der Host ruft sie beim Laden auf und setzt `ctx.credentials` **nur** bei `extensionPoint: "auth"`. Die Funktion ist verzögert, weil das Storage-Plugin zuerst geladen wird; der Server übergibt sie in `quine.ts`. Kein Umweg über `importModule`. Test in `packages/core`: auth-Plugin bekommt `credentials`, alle anderen nicht.
 
 ## Web-UI
 
