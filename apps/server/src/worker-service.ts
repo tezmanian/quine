@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { AgentEvent, Id, Job, Logger, Plan, Project, Run, StorageProvider, Task } from "@quine/plugin-sdk";
+import { fixSchema, type CiRepair, type Fix } from "./ci-repair.js";
 import type { ServerConfig } from "./config.js";
 import { ApiError, lockLost, notFound } from "./errors.js";
 import { uuidv7 } from "./ids.js";
@@ -60,6 +61,8 @@ const jobPayloadSchema = z.object({
   projectId: z.string(),
   phase: z.enum(JOB_KINDS),
   runId: z.string(),
+  /** Reparatur der roten CI (Entscheidung 0022): nur bei build-Jobs, vom Server aus `ci.json` übernommen */
+  fix: fixSchema.optional(),
 });
 type JobPayload = z.infer<typeof jobPayloadSchema>;
 
@@ -74,6 +77,8 @@ export interface ClaimResult {
   project: Project;
   /** Alle Pläne der Aufgabe (mit Freigabe/Ablehnung samt Kommentar), älteste zuerst */
   plans: Plan[];
+  /** Nur bei build-Jobs zur Reparatur der roten CI: Kopf-Commit und Log-Auszüge der fehlgeschlagenen Läufe */
+  fix?: Fix;
 }
 
 type ClaimStep = { kind: "none" } | { kind: "again" } | { kind: "claimed"; result: ClaimResult };
@@ -93,6 +98,8 @@ export interface WorkerServiceDeps {
   history: Pick<RunHistory, "reserve">;
   /** Speicher der Patches gescheiterter Läufe */
   patches: Pick<PatchStore, "save">;
+  /** Reparaturaufträge der roten CI (Entscheidung 0022); ohne: Jobs bekommen nie `fix` */
+  ci?: Pick<CiRepair, "pendingFor" | "consume">;
   now: () => Date;
   log: Logger;
 }
@@ -124,6 +131,9 @@ export class WorkerService {
       if (step.kind === "none") return undefined;
       if (step.kind === "again") continue;
       this.jobByRun.set(step.result.run.id, step.result.job.id);
+      const fix = step.result.fix;
+      // Der Job hat den Auftrag im Payload: ihn jetzt aus ci.json räumen (idempotent über die Nummer des Versuchs).
+      if (fix) await this.deps.ci?.consume(step.result.task.id, fix.attempt).catch((error: unknown) => this.deps.log.warn("ci.json: Reparaturauftrag konnte nicht geräumt werden", { message: error instanceof Error ? error.message : String(error) }));
       return step.result;
     }
     this.deps.log.warn("claim: zu viele verworfene Jobs in Folge, Abbruch");
@@ -153,11 +163,13 @@ export class WorkerService {
         agent,
         status: "queued",
       });
+      const fix = candidate.kind === "build" ? await this.deps.ci?.pendingFor(candidate.task.id) : undefined;
       const payload: JobPayload = {
         taskId: candidate.task.id,
         projectId: candidate.project.id,
         phase: candidate.kind,
         runId: run.id,
+        ...(fix ? { fix } : {}),
       };
       await tx.jobs.enqueue(candidate.kind, payload);
       job = await tx.jobs.claim(kinds, lockMs);
@@ -224,7 +236,7 @@ export class WorkerService {
       current = await this.deps.workflow.apply(tx, task.id, "run-started", out);
     }
     const plans = await tx.plans.list({ taskId: task.id });
-    return { kind: "claimed", result: { job, run: running, task: current, project, plans } };
+    return { kind: "claimed", result: { job, run: running, task: current, project, plans, ...(p.phase === "build" && p.fix ? { fix: p.fix } : {}) } };
   }
 
   // ---- Ereignisse und Herzschlag -----------------------------------------
@@ -417,6 +429,11 @@ export class WorkerService {
     if (push.branch !== `quine/${task.id}`) {
       throw new ApiError(400, "invalid_request", `result.push.branch muss quine/${task.id} sein`);
     }
+    // Eine Reparatur ohne Änderung am Branch ist ein Fehlschlag, kein Erfolg: sonst gäbe es eine Endlosschleife aus Neuabfragen.
+    const fix = payload.data.fix;
+    if (fix && push.commit === fix.headSha) {
+      throw new ApiError(400, "no_changes", "Die Reparatur hat den Branch nicht verändert (der Kopf-Commit ist derselbe wie bei der roten CI)");
+    }
     const project = await read.projects.get(task.projectId);
     if (!project) throw notFound("Projekt", task.projectId);
     const plans = await read.plans.list({ taskId: task.id });
@@ -430,6 +447,7 @@ export class WorkerService {
       push,
       files: input.result?.files ?? [],
       summary: input.result?.summary,
+      ...(fix ? { repair: { attempt: fix.attempt } } : {}),
     });
   }
 

@@ -1,6 +1,7 @@
 import { PluginHost, TypedEventBus, envSecretSource, type DiscoveredPlugin } from "@quine/core";
 import type { Logger, StorageProvider } from "@quine/plugin-sdk";
 import { AuthService } from "./auth.js";
+import { CiRepair } from "./ci-repair.js";
 import { loadConfig, type Env, type ServerConfig } from "./config.js";
 import { EventHub } from "./hub.js";
 import { Intake, TrackerRegistry } from "./intake.js";
@@ -201,9 +202,10 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     if (event.type === "run.event") history.append(event.runId, event.event, { seq: event.seq, at: event.at });
   });
   const scm = new ScmRegistry(host);
-  const pullRequests = new PullRequests({ uow, workflow, scm, config, log, reportError: (error, source) => reportError(error, source) });
-  const worker = new WorkerService({ uow, scheduler, workflow, config, pullRequests, history, patches, now, log });
   const trackers = new TrackerRegistry(host);
+  const ci = new CiRepair({ uow, workflow, settings, trackers, dataDir: config.dataDir, now, log });
+  const pullRequests = new PullRequests({ uow, workflow, scm, config, log, reportError: (error, source) => reportError(error, source), ci });
+  const worker = new WorkerService({ uow, scheduler, workflow, config, pullRequests, history, patches, ci, now, log });
   const tasks = new TaskService({ uow, workflow, worker, scm, trackers, log, now, autoTriage: options.autoTriage ?? true });
   const intake = new Intake({ uow, tasks, trackers, bus, config, log, now, reportError: (error, source) => reportError(error, source) });
   scheduler.setExternalBlocker((taskId, context) => intake.isExternallyBlocked(taskId, context));

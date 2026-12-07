@@ -94,6 +94,10 @@ export interface FakeScmState {
   token?: string;
   authError?: string;
   openError?: string;
+  /** CI-Methoden (Entscheidung 0022) einschalten (vor dem Start des Servers) */
+  withChecks?: boolean;
+  checks?: Record<number, { headSha: string; runs: { id: string; name: string; status: string; conclusion?: string }[] }>;
+  logs?: Record<string, string>;
 }
 
 type G = { __fakeAgent?: FakeAgentState; __fakeSandbox?: FakeSandboxState; __fakeScm?: FakeScmState; __trapLoaded?: string[] };
@@ -214,12 +218,15 @@ export interface StackOptions {
   noServer?: boolean;
   fetch?: typeof fetch;
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+  /** Das Fake-SCM hat `getChecks` und `getCheckLog` (Reparatur der roten CI) */
+  scmChecks?: boolean;
 }
 
 /** Server (echtes Storage-Plugin, Datenbank im Speicher, echtes HTTP) plus Worker mit Fake-Agent und Fake-Sandbox. */
 export async function createStack(options: StackOptions = {}): Promise<Stack> {
   const { createError, requireGitEnv, ...sandboxOptions } = options.sandbox ?? {};
   const { agent, sandbox } = resetFakes(options.agent, sandboxOptions);
+  if (options.scmChecks) fakeScm().withChecks = true;
   const serverDir = tempDir("quine-worker-server-");
   const workerDir = tempDir("quine-worker-data-");
   const quine = await startQuine({

@@ -41,6 +41,7 @@ const TABLE: [from: TaskStatus | TaskStatus[], event: WorkflowEvent, to: TaskSta
   ["failed", "retry", "planning", "no-approved-plan"],
   ["in-review", "changes-requested", "planning", "not-autopilot"],
   ["in-review", "changes-requested", "queued", "autopilot"],
+  ["in-review", "checks-failed", "queued", "always"],
   ["in-review", "merged", "done", "always"],
   ["in-review", "pr-closed", "cancelled", "always"],
   [NOT_FINAL, "cancel", "cancelled", "always"],

@@ -12,7 +12,7 @@ const quiet: Logger = { debug() {}, info() {}, warn() {}, error() {} };
 describe("quine-plugin.json", () => {
   it("Erweiterungspunkt scm mit genau den Rechten aus Entscheidung 0011", () => {
     expect(manifest).toMatchObject({ name: "@quine/plugin-scm-github", extensionPoint: "scm" });
-    expect(manifest.permissions).toEqual({ network: ["api.github.com", "github.com"], secrets: ["GITHUB_TOKEN"] });
+    expect(manifest.permissions).toEqual({ network: ["api.github.com", "github.com", "*.actions.githubusercontent.com", "*.blob.core.windows.net"], secrets: ["GITHUB_TOKEN"] });
     expect(manifest.permissions.spawn).toBeUndefined();
     expect(manifest.permissions.filesystem).toBeUndefined();
   });
@@ -39,7 +39,7 @@ describe("Laden über den Plugin-Host", () => {
     const { host, loaded } = await load({ GITHUB_TOKEN: "t" });
     const scm = loaded.instance as ScmProvider;
     expect(scm.id).toBe("github");
-    expect(host.permissionsOf("@quine/plugin-scm-github")?.network).toEqual(["api.github.com", "github.com"]);
+    expect(host.permissionsOf("@quine/plugin-scm-github")?.network).toEqual(["api.github.com", "github.com", "*.actions.githubusercontent.com", "*.blob.core.windows.net"]);
     expect(loaded.config["defaultBase"]).toBe("main");
     const granted = host.permissionsOf("@quine/plugin-scm-github");
     if (!granted) throw new Error("keine Rechte");

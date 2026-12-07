@@ -6,7 +6,7 @@ export default function factory(ctx) {
   state.nextNumber ??= 1;
   state.config = ctx.config;
   const url = (n) => `https://example.test/acme/widgets/pull/${n}`;
-  return {
+  const scm = {
     id: "fake-scm",
     cloneUrl: async (repoUrl) => {
       if (repoUrl.includes("/bad-shape")) throw new Error("Form der Repo-URL nicht erlaubt");
@@ -30,4 +30,29 @@ export default function factory(ctx) {
       if (state.commentError) throw new Error(state.commentError);
     },
   };
+  // CI-Methoden (Entscheidung 0022) nur mit `withChecks` (Option scmWithChecks von setup); `noRerun` lässt rerunFailedChecks weg.
+  // `checks[number]` = { headSha, runs }; `logs[checkId]` = Text; `checksErrorFor[number]`, `logError`, `rerunError`/`rerunStatus` stellen Fehler ein.
+  // `onRerun()` darf den Zustand verändern (z. B. neue Läufe erscheinen lassen).
+  if (state.withChecks) {
+    state.checks ??= {};
+    state.logs ??= {};
+    scm.getChecks = async (repoUrl, number) => {
+      state.calls.push({ method: "getChecks", repoUrl, number });
+      if (state.checksErrorFor?.[number]) throw new Error(state.checksErrorFor[number]);
+      return structuredClone(state.checks[number] ?? { headSha: "0".repeat(40), runs: [] });
+    };
+    scm.getCheckLog = async (repoUrl, checkId, opts) => {
+      state.calls.push({ method: "getCheckLog", repoUrl, checkId, opts });
+      if (state.logError) throw new Error(state.logError);
+      return state.logs[checkId] ?? "";
+    };
+    if (!state.noRerun) {
+      scm.rerunFailedChecks = async (repoUrl, number) => {
+        state.calls.push({ method: "rerunFailedChecks", repoUrl, number });
+        if (state.rerunError) throw Object.assign(new Error(state.rerunError), { status: state.rerunStatus });
+        state.onRerun?.();
+      };
+    }
+  }
+  return scm;
 }

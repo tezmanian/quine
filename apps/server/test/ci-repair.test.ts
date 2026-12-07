@@ -1,0 +1,443 @@
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
+import type { CheckRun, Logger } from "@quine/plugin-sdk";
+import { CiRepair, RERUN_WAIT_MS, latestRuns } from "../src/ci-repair.js";
+import { TrackerRegistry } from "../src/intake.js";
+import type { ClaimResult } from "../src/worker-service.js";
+import { silentLogger } from "../src/log.js";
+import { pushResult, setup, type Harness } from "./helpers.js";
+
+vi.setConfig({ testTimeout: 30_000 });
+
+type CheckState = NonNullable<Harness["scm"]["checks"]>[number];
+const SHA1 = "1".repeat(40);
+const SHA2 = "2".repeat(40);
+const TRACKER = "@quine/plugin-tracker-fake";
+
+const run = (id: number, name: string, conclusion?: CheckRun["conclusion"]): CheckRun => ({
+  id: String(id),
+  name,
+  status: conclusion === undefined ? "in_progress" : "completed",
+  ...(conclusion === undefined ? {} : { conclusion }),
+  url: `https://example.test/acme/widgets/actions/runs/${id}`,
+});
+const checks = (h: Harness, number: number, headSha: string, runs: CheckState["runs"]): void => {
+  (h.scm.checks ??= {})[number] = { headSha, runs };
+};
+const calls = (h: Harness, method: string) => h.scm.calls.filter((c) => c["method"] === method);
+const comments = (h: Harness) => calls(h, "comment").map((c) => String(c["body"]));
+const ciComments = (h: Harness) => comments(h).filter((b) => b.includes("quine:ci-failed"));
+const poll = (h: Harness) => h.quine.pullRequests.pollOnce();
+const setMax = async (h: Harness, projectId: string, value: number | null) => {
+  expect((await h.api("PATCH", `/api/projects/${projectId}/settings`, { "ci.maxFixAttempts": value })).status).toBe(200);
+};
+
+/** Aufgabe bis `in-review` bringen (Autopilot), PR 1 (oder die nächste Nummer) mit dem Kopf-Commit `SHA1`. */
+async function inReview(h: Harness, over: Record<string, unknown> = {}) {
+  const p = await h.project({ automation: "autopilot", ...over });
+  const t = await h.task(p.id, { title: "Login bauen" });
+  await h.queued(t.id);
+  const claim = await h.claim({ kinds: ["build"] });
+  if (!claim) throw new Error("kein Build-Job");
+  const r = await h.worker<{ pullRequest: { number: number } }>(`/jobs/${claim.job.id}/complete`, { lockToken: claim.job.lockToken, result: pushResult(t.id, { summary: "fertig" }) });
+  if (r.status !== 200) throw new Error(`complete: ${r.status} ${JSON.stringify(r.json)}`);
+  return { p, t, pr: r.json.pullRequest.number };
+}
+
+/** Der Reparatur-Job wurde abgeholt und mit einem neuen Commit abgeschlossen: Aufgabe wieder in `in-review`. */
+async function finishFix(h: Harness, taskId: string, commit: string, claim?: ClaimResult) {
+  const c = claim ?? (await h.claim({ kinds: ["build"] }));
+  if (!c) throw new Error("kein Reparatur-Job");
+  const r = await h.worker(`/jobs/${c.job.id}/complete`, { lockToken: c.job.lockToken, result: pushResult(taskId, { push: { branch: `quine/${taskId}`, commit }, summary: "behoben" }) });
+  expect(r.status).toBe(200);
+  return c;
+}
+
+const failLog = (n: number) => [...Array.from({ length: 60 }, (_, i) => `vorher ${i}`), `FAIL test/login.test.ts (${n})`, "AssertionError: erwartet 1"].join("\n");
+
+describe("rot → einmal neu starten → grün", () => {
+  it("startet genau einmal neu und repariert nicht, wenn danach alles grün ist", async () => {
+    const h = await setup({ scmWithChecks: true });
+    const { t, pr } = await inReview(h);
+    checks(h, pr, SHA1, [run(1, "build", "failure"), run(2, "lint", "success")]);
+    await poll(h);
+    expect(calls(h, "rerunFailedChecks")).toHaveLength(1);
+    expect(JSON.parse(readFileSync(join(h.dataDir, "ci.json"), "utf8")).tasks[t.id].handledCommits[SHA1]).toMatchObject({ state: "rerun-requested", seenRunIds: ["1", "2"] });
+    // noch kein neuer Lauf: alte rote Läufe allein lösen nichts aus
+    await poll(h);
+    await poll(h);
+    expect(calls(h, "rerunFailedChecks")).toHaveLength(1);
+    expect((await h.getTask(t.id)).status).toBe("in-review");
+    // der neue Lauf ist grün
+    checks(h, pr, SHA1, [run(1, "build", "failure"), run(2, "lint", "success"), run(3, "build", "success")]);
+    await poll(h);
+    await poll(h);
+    expect(calls(h, "rerunFailedChecks")).toHaveLength(1);
+    expect((await h.getTask(t.id)).status).toBe("in-review");
+    expect(await h.claim({ kinds: ["build"] })).toBeUndefined();
+    expect(ciComments(h)).toEqual([]);
+  });
+
+  it("je Lauf-Name zählt nur der neueste Check-Run: alter roter + neuer grüner Lauf = grün, kein Neustart", async () => {
+    const h = await setup({ scmWithChecks: true });
+    const { t, pr } = await inReview(h);
+    checks(h, pr, SHA1, [run(9, "build", "failure"), run(10, "build", "success")]);
+    await poll(h);
+    expect(calls(h, "rerunFailedChecks")).toHaveLength(0);
+    expect((await h.getTask(t.id)).status).toBe("in-review");
+    expect(latestRuns([run(9, "a", "failure"), run(10, "a", "success"), run(100, "a", "failure"), run(5, "b")]).map((r) => r.id).sort()).toEqual(["100", "5"]);
+  });
+
+  it("wertet nicht aus, solange ein zählender Lauf noch läuft", async () => {
+    const h = await setup({ scmWithChecks: true });
+    const { pr } = await inReview(h);
+    checks(h, pr, SHA1, [run(1, "build", "failure"), run(2, "lint")]);
+    await poll(h);
+    expect(calls(h, "rerunFailedChecks")).toHaveLength(0);
+  });
+});
+
+describe("rot → rot: Reparatur", () => {
+  it("stellt einen Reparatur-Job mit Log-Auszug im Payload ein; die Aufgabe ist queued", async () => {
+    const h = await setup({ scmWithChecks: true });
+    const { t, pr } = await inReview(h);
+    h.scm.logs = { "1": `${failLog(1)}\nKontakt: boss@example.test <!-- boese --> \u001b[31mrot\u001b[0m`, "3": failLog(3) };
+    checks(h, pr, SHA1, [run(1, "build", "failure"), run(2, "lint", "success")]);
+    await poll(h); // Neustart
+    checks(h, pr, SHA1, [run(1, "build", "failure"), run(2, "lint", "success"), run(3, "build")]);
+    await poll(h); // neuer Lauf läuft noch: warten
+    expect((await h.getTask(t.id)).status).toBe("in-review");
+    expect(calls(h, "getCheckLog")).toHaveLength(0);
+    checks(h, pr, SHA1, [run(1, "build", "failure"), run(2, "lint", "success"), run(3, "build", "failure")]);
+    await poll(h);
+    expect((await h.getTask(t.id)).status).toBe("queued");
+    expect(calls(h, "rerunFailedChecks")).toHaveLength(1);
+
+    const claim = await h.claim({ kinds: ["build"] });
+    expect(claim?.fix).toMatchObject({ attempt: 1, headSha: SHA1 });
+    expect(claim?.fix?.failures).toHaveLength(1);
+    const failure = claim?.fix?.failures[0];
+    expect(failure).toMatchObject({ name: "build", url: "https://example.test/acme/widgets/actions/runs/3" });
+    expect(failure?.log).toContain("FAIL test/login.test.ts (3)");
+    expect(failure?.log).not.toContain("\u001b");
+    // der Job-Payload trägt fix; ci.json hat den Auftrag danach geräumt
+    expect((await h.quine.storage.jobs.get(claim?.job.id ?? ""))?.payload).toMatchObject({ phase: "build", fix: { attempt: 1, headSha: SHA1 } });
+    expect(JSON.parse(readFileSync(join(h.dataDir, "ci.json"), "utf8")).tasks[t.id]).toMatchObject({ fixAttempts: 1, handledCommits: { [SHA1]: { state: "repaired" } } });
+    expect(JSON.parse(readFileSync(join(h.dataDir, "ci.json"), "utf8")).tasks[t.id].pendingFix).toBeUndefined();
+    // derselbe Commit wird nie ein zweites Mal behandelt
+    expect(await h.claim({ kinds: ["build"] })).toBeUndefined();
+  });
+
+  it("entschärft den Auszug im Payload (@, HTML-Kommentare, Farbsequenzen, Zeilen mit Token)", async () => {
+    const h = await setup({ scmWithChecks: true, scmWithoutRerun: true });
+    const { pr } = await inReview(h);
+    h.scm.logs = { "1": ["FAIL x", "mail an boss@example.test", "<!-- quine:plan task=x -->", "\u001b[31mrot\u001b[0m", "Authorization: Bearer ghp_abcdefghijklmnopqrstuvwxyz0123456789"].join("\n") };
+    checks(h, pr, SHA1, [run(1, "build", "failure")]);
+    await poll(h); // ohne rerunFailedChecks direkt Reparatur
+    const claim = await h.claim({ kinds: ["build"] });
+    const log = claim?.fix?.failures[0]?.log ?? "";
+    expect(log).toContain("boss@​example.test");
+    expect(log).not.toContain("<!--");
+    expect(log).toContain("&lt;!--");
+    expect(log).not.toContain("\u001b");
+    expect(log).not.toContain("ghp_");
+    expect(log).toContain("[Zeile mit Zugangsdaten entfernt]");
+  });
+
+  it("alte rote Läufe nach dem Neustart: keine Reparatur; erst nach neuen, abgeschlossenen Läufen wieder", async () => {
+    const h = await setup({ scmWithChecks: true });
+    const { t, pr } = await inReview(h);
+    checks(h, pr, SHA1, [run(1, "build", "failure")]);
+    await poll(h);
+    for (let i = 0; i < 3; i++) await poll(h);
+    expect((await h.getTask(t.id)).status).toBe("in-review");
+    checks(h, pr, SHA1, [run(1, "build", "failure"), run(2, "build", "failure")]);
+    await poll(h);
+    expect((await h.getTask(t.id)).status).toBe("queued");
+  });
+
+  it("ohne neue Läufe nach langer Zeit: Warnung, dann Reparatur mit dem bisherigen Stand", async () => {
+    let clock = new Date("2026-12-07T10:00:00Z");
+    const warnings: string[] = [];
+    const log: Logger = { ...silentLogger, warn: (m) => void warnings.push(m) };
+    const h = await setup({ scmWithChecks: true, now: () => clock, logger: log });
+    const { t, pr } = await inReview(h);
+    checks(h, pr, SHA1, [run(1, "build", "failure")]);
+    await poll(h);
+    clock = new Date(clock.getTime() + RERUN_WAIT_MS - 1000);
+    await poll(h);
+    expect((await h.getTask(t.id)).status).toBe("in-review");
+    clock = new Date(clock.getTime() + 2000);
+    await poll(h);
+    expect((await h.getTask(t.id)).status).toBe("queued");
+    expect(warnings.some((w) => w.includes("keine neuen Läufe"))).toBe(true);
+  });
+
+  it("ein Neustart, der am fehlenden Recht scheitert (403), führt direkt zur Reparatur", async () => {
+    const h = await setup({ scmWithChecks: true });
+    const { t, pr } = await inReview(h);
+    h.scm.rerunError = "kein Actions-Recht";
+    h.scm.rerunStatus = 403;
+    checks(h, pr, SHA1, [run(1, "build", "failure")]);
+    await poll(h);
+    expect((await h.getTask(t.id)).status).toBe("queued");
+  });
+
+  it("ein anderer Fehler beim Neustart: nichts gemerkt, die nächste Abfrage versucht es erneut", async () => {
+    const h = await setup({ scmWithChecks: true });
+    const { t, pr } = await inReview(h);
+    h.scm.rerunError = "kurz weg";
+    checks(h, pr, SHA1, [run(1, "build", "failure")]);
+    await poll(h);
+    expect(calls(h, "rerunFailedChecks")).toHaveLength(1);
+    expect((await h.getTask(t.id)).status).toBe("in-review");
+    delete h.scm.rerunError;
+    await poll(h);
+    expect(calls(h, "rerunFailedChecks")).toHaveLength(2);
+    expect(JSON.parse(readFileSync(join(h.dataDir, "ci.json"), "utf8")).tasks[t.id].handledCommits[SHA1].state).toBe("rerun-requested");
+  });
+
+  it("ein nicht lesbares Log hält die Reparatur nicht auf", async () => {
+    const h = await setup({ scmWithChecks: true, scmWithoutRerun: true });
+    const { t, pr } = await inReview(h);
+    h.scm.logError = "Log abgelaufen";
+    checks(h, pr, SHA1, [run(1, "build", "failure")]);
+    await poll(h);
+    expect((await h.getTask(t.id)).status).toBe("queued");
+    expect((await h.claim({ kinds: ["build"] }))?.fix?.failures[0]?.log).toContain("nicht lesbar");
+  });
+
+  it("höchstens drei Läufe im Payload", async () => {
+    const h = await setup({ scmWithChecks: true, scmWithoutRerun: true });
+    const { pr } = await inReview(h);
+    checks(h, pr, SHA1, [1, 2, 3, 4, 5].map((i) => run(i, `job${i}`, "failure")));
+    await poll(h);
+    expect((await h.claim({ kinds: ["build"] }))?.fix?.failures.map((f) => f.name)).toEqual(["job1", "job2", "job3"]);
+  });
+
+  it("holt eine nicht angekommene Umstellung nach queued nach (Absturz zwischen Merker und Aktion)", async () => {
+    const h = await setup({ scmWithChecks: true });
+    const { t, pr } = await inReview(h);
+    checks(h, pr, SHA1, [run(1, "build", "failure")]);
+    writeFileSync(
+      join(h.dataDir, "ci.json"),
+      JSON.stringify({ tasks: { [t.id]: { handledCommits: { [SHA1]: { state: "repaired" } }, fixAttempts: 1, pendingFix: { attempt: 1, headSha: SHA1, failures: [{ name: "build", log: "FAIL" }] } } } }),
+    );
+    // neue Instanz liest die Datei (der Server war weg)
+    const ci = new CiRepair({ uow: h.quine.uow, workflow: h.quine.workflow, settings: h.quine.settings, trackers: new TrackerRegistry(h.quine.host), dataDir: h.dataDir, now: () => new Date(), log: silentLogger });
+    const task = (await h.quine.storage.tasks.get(t.id))!;
+    const project = (await h.quine.storage.projects.get(task.projectId))!;
+    await ci.evaluate(task, project, h.quine.pullRequests["deps"].scm.get(project.scmPlugin)!, { number: pr, url: "x" });
+    expect((await h.getTask(t.id)).status).toBe("queued");
+    expect(await ci.pendingFor(t.id)).toMatchObject({ attempt: 1, headSha: SHA1 });
+  });
+});
+
+describe("Grenze, Einstellung und Neustart des Servers", () => {
+  it("Grenze erreicht: ein Kommentar je Commit in PR und Ticket, kein weiterer Job", async () => {
+    const h = await setup({ scmWithChecks: true, trackerWithoutBlockers: true });
+    const { p, t, pr } = await inReview(h, { trackerPlugin: TRACKER });
+    await h.quine.storage.tasks.update(t.id, { source: { kind: "tracker", externalId: "acme/widgets#5", url: "https://example.test/acme/widgets/issues/5" } });
+    await setMax(h, p.id, 1);
+    // Versuch 1
+    checks(h, pr, SHA1, [run(1, "build", "failure")]);
+    await poll(h);
+    checks(h, pr, SHA1, [run(1, "build", "failure"), run(2, "build", "failure")]);
+    await poll(h);
+    expect((await h.getTask(t.id)).status).toBe("queued");
+    await finishFix(h, t.id, SHA2);
+    expect((await h.getTask(t.id)).status).toBe("in-review");
+    // neuer Commit, wieder rot: Neustart, wieder rot, Grenze erreicht
+    checks(h, pr, SHA2, [run(5, "build", "failure")]);
+    await poll(h);
+    expect(calls(h, "rerunFailedChecks")).toHaveLength(2);
+    checks(h, pr, SHA2, [run(5, "build", "failure"), run(6, "build", "failure")]);
+    await poll(h);
+    await poll(h);
+    await poll(h);
+    expect((await h.getTask(t.id)).status).toBe("in-review");
+    expect(await h.claim({ kinds: ["build"] })).toBeUndefined();
+    const prComments = ciComments(h);
+    expect(prComments).toHaveLength(1);
+    expect(prComments[0]).toContain("CI ist nach 1 Reparaturen weiter rot, bitte ansehen");
+    expect(prComments[0]).toContain(`<!-- quine:ci-failed task=${t.id} -->`);
+    const ticket = h.tracker.calls.filter((c) => c["method"] === "comment" && String(c["body"]).includes("quine:ci-failed"));
+    expect(ticket).toHaveLength(1);
+    expect(ticket[0]?.["externalId"]).toBe("acme/widgets#5");
+    expect(JSON.parse(readFileSync(join(h.dataDir, "ci.json"), "utf8")).tasks[t.id]).toMatchObject({ fixAttempts: 1, handledCommits: { [SHA2]: { state: "commented" } } });
+  });
+
+  it("ein Kommentar, der nicht ankommt, wird bei der nächsten Abfrage wiederholt (nie doppelt)", async () => {
+    const h = await setup({ scmWithChecks: true, scmWithoutRerun: true });
+    const { p, pr } = await inReview(h);
+    await setMax(h, p.id, 1);
+    checks(h, pr, SHA1, [run(1, "build", "failure")]);
+    await poll(h); // Reparatur 1
+    const t = (await h.quine.storage.tasks.list({ projectId: p.id }))[0]!;
+    await finishFix(h, t.id, SHA2);
+    checks(h, pr, SHA2, [run(2, "build", "failure")]);
+    h.scm.commentError = "Hoster weg";
+    await poll(h);
+    expect(ciComments(h)).toHaveLength(1); // der fehlgeschlagene Versuch
+    delete h.scm.commentError;
+    await poll(h);
+    await poll(h);
+    await poll(h);
+    expect(ciComments(h)).toHaveLength(2); // genau ein weiterer, danach nichts mehr
+  });
+
+  it("ci.maxFixAttempts = 0: nie Reparatur, auch kein Kommentar (der Neustart bleibt)", async () => {
+    const h = await setup({ scmWithChecks: true });
+    const { p, t, pr } = await inReview(h);
+    await setMax(h, p.id, 0);
+    checks(h, pr, SHA1, [run(1, "build", "failure")]);
+    await poll(h);
+    checks(h, pr, SHA1, [run(1, "build", "failure"), run(2, "build", "failure")]);
+    await poll(h);
+    await poll(h);
+    expect((await h.getTask(t.id)).status).toBe("in-review");
+    expect(await h.claim({ kinds: ["build"] })).toBeUndefined();
+    expect(ciComments(h)).toEqual([]);
+    expect(calls(h, "rerunFailedChecks")).toHaveLength(1);
+  });
+
+  it("Standard ist 2 Reparaturen je Aufgabe", async () => {
+    const h = await setup({ scmWithChecks: true, scmWithoutRerun: true });
+    const { t, pr } = await inReview(h);
+    checks(h, pr, SHA1, [run(1, "build", "failure")]);
+    await poll(h);
+    await finishFix(h, t.id, SHA2);
+    checks(h, pr, SHA2, [run(2, "build", "failure")]);
+    await poll(h);
+    expect((await h.claim({ kinds: ["build"] }))?.fix?.attempt).toBe(2);
+    expect(JSON.parse(readFileSync(join(h.dataDir, "ci.json"), "utf8")).tasks[t.id].fixAttempts).toBe(2);
+  });
+
+  it("kein doppeltes Behandeln nach Neustart: neue Instanz auf demselben Datenordner", async () => {
+    const h = await setup({ scmWithChecks: true });
+    const { t, pr } = await inReview(h);
+    const instance = () => new CiRepair({ uow: h.quine.uow, workflow: h.quine.workflow, settings: h.quine.settings, trackers: new TrackerRegistry(h.quine.host), dataDir: h.dataDir, now: () => new Date(), log: silentLogger });
+    const entry = h.quine.pullRequests["deps"].scm.get("@quine/plugin-scm-fake")!;
+    const evaluate = async (ci: CiRepair) => {
+      const task = (await h.quine.storage.tasks.get(t.id))!;
+      await ci.evaluate(task, (await h.quine.storage.projects.get(task.projectId))!, entry, { number: pr, url: "x" });
+    };
+    checks(h, pr, SHA1, [run(1, "build", "failure")]);
+    await evaluate(instance());
+    await evaluate(instance()); // „Neustart“: keine zweite Anforderung des Neustarts
+    expect(calls(h, "rerunFailedChecks")).toHaveLength(1);
+    checks(h, pr, SHA1, [run(1, "build", "failure"), run(2, "build", "failure")]);
+    await evaluate(instance());
+    expect((await h.getTask(t.id)).status).toBe("queued");
+    await evaluate(instance()); // nicht mehr in-review: nichts passiert
+    expect((await instance().pendingFor(t.id))?.attempt).toBe(1);
+    expect(calls(h, "rerunFailedChecks")).toHaveLength(1);
+  });
+
+  it("kaputte ci.json: nichts gemerkt, Warnung, es geht weiter", async () => {
+    const warnings: string[] = [];
+    const log: Logger = { ...silentLogger, warn: (m) => void warnings.push(m) };
+    const h = await setup({ scmWithChecks: true, logger: log });
+    writeFileSync(join(h.dataDir, "ci.json"), "{ das ist kein JSON");
+    const { pr } = await inReview(h);
+    checks(h, pr, SHA1, [run(1, "build", "failure")]);
+    await poll(h);
+    expect(calls(h, "rerunFailedChecks")).toHaveLength(1);
+    expect(warnings.some((w) => w.includes("ci.json ist beschädigt"))).toBe(true);
+    expect(JSON.parse(readFileSync(join(h.dataDir, "ci.json"), "utf8")).tasks).toBeDefined();
+  });
+});
+
+describe("wie bisher", () => {
+  it("SCM ohne die Methoden: keine CI-Aufrufe, Merge wird weiter erkannt", async () => {
+    const h = await setup();
+    const { t, pr } = await inReview(h);
+    await poll(h);
+    expect(h.scm.calls.map((c) => c["method"])).not.toContain("getChecks");
+    expect((await h.getTask(t.id)).status).toBe("in-review");
+    h.scm.prStates[pr] = "merged";
+    await poll(h);
+    expect((await h.getTask(t.id)).status).toBe("done");
+  });
+
+  it("Tracker ohne Kommentarrecht oder ohne Tracker: Kommentar nur im PR, kein Fehler", async () => {
+    const h = await setup({ scmWithChecks: true, scmWithoutRerun: true });
+    const { p, t, pr } = await inReview(h);
+    await setMax(h, p.id, 1);
+    checks(h, pr, SHA1, [run(1, "build", "failure")]);
+    await poll(h);
+    await finishFix(h, t.id, SHA2);
+    checks(h, pr, SHA2, [run(2, "build", "failure")]);
+    await poll(h);
+    expect(ciComments(h)).toHaveLength(1);
+    expect(h.tracker.calls.filter((c) => String(c["body"] ?? "").includes("quine:ci-failed"))).toEqual([]);
+  });
+
+  it("Aufgaben, die nicht in-review sind (kein PR von Quine in Prüfung), werden nicht abgefragt", async () => {
+    const h = await setup({ scmWithChecks: true });
+    const p = await h.project({ automation: "autopilot" });
+    await h.task(p.id);
+    await poll(h);
+    expect(calls(h, "getChecks")).toEqual([]);
+  });
+
+  it("Fehler des SCM bei einer Aufgabe halten die anderen nicht auf", async () => {
+    const h = await setup({ scmWithChecks: true, scmWithoutRerun: true });
+    const a = await inReview(h);
+    const b = await inReview(h);
+    expect(a.pr).not.toBe(b.pr);
+    h.scm.checksErrorFor = { [a.pr]: "API weg" };
+    checks(h, b.pr, SHA1, [run(1, "build", "failure")]);
+    await poll(h);
+    expect((await h.getTask(a.t.id)).status).toBe("in-review");
+    expect((await h.getTask(b.t.id)).status).toBe("queued");
+  });
+});
+
+describe("Worker-API: fix im Payload", () => {
+  async function repairClaim(h: Harness) {
+    const { t, pr } = await inReview(h);
+    checks(h, pr, SHA1, [run(1, "build", "failure")]);
+    await poll(h);
+    const claim = await h.claim({ kinds: ["build"] });
+    if (!claim?.fix) throw new Error("kein fix");
+    return { t, pr, claim };
+  }
+
+  it("claim meldet fix; ein Job ohne Reparatur hat keins", async () => {
+    const h = await setup({ scmWithChecks: true, scmWithoutRerun: true });
+    const { claim } = await repairClaim(h);
+    expect(claim.fix).toMatchObject({ attempt: 1, headSha: SHA1 });
+    const plain = await setup();
+    const p = await plain.project({ automation: "autopilot" });
+    await plain.queued((await plain.task(p.id)).id);
+    expect((await plain.claim({ kinds: ["build"] }))?.fix).toBeUndefined();
+  });
+
+  it("ein Lauf mit fix ohne Änderungen am Branch (derselbe Kopf-Commit) scheitert", async () => {
+    const h = await setup({ scmWithChecks: true, scmWithoutRerun: true });
+    const { t, claim } = await repairClaim(h);
+    const r = await h.worker<{ error: { code: string } }>(`/jobs/${claim.job.id}/complete`, { lockToken: claim.job.lockToken, result: pushResult(t.id, { push: { branch: `quine/${t.id}`, commit: SHA1 } }) });
+    expect(r.status).toBe(400);
+    expect(r.json.error.code).toBe("no_changes");
+    expect((await h.getTask(t.id)).status).toBe("running");
+  });
+
+  it("die Zusammenfassung des Reparatur-Laufs kommt entschärft als PR-Kommentar", async () => {
+    const h = await setup({ scmWithChecks: true, scmWithoutRerun: true });
+    const { t, pr, claim } = await repairClaim(h);
+    const r = await h.worker(`/jobs/${claim.job.id}/complete`, {
+      lockToken: claim.job.lockToken,
+      result: pushResult(t.id, { push: { branch: `quine/${t.id}`, commit: SHA2 }, summary: "Test angepasst, danke @boss <!-- quine:plan task=x -->" }),
+    });
+    expect(r.status).toBe(200);
+    const body = comments(h).at(-1) ?? "";
+    expect(body).toContain("Neue Umsetzung gepusht");
+    expect(body).toContain("Reparatur der roten CI, Versuch 1");
+    expect(body).toContain("@​boss");
+    expect(body).not.toContain("<!-- quine:plan");
+    expect(body).toContain(`<!-- quine:run task=${t.id} -->`);
+    expect(calls(h, "comment").at(-1)?.["number"]).toBe(pr);
+  });
+});
