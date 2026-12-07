@@ -101,6 +101,8 @@ eigenen Rechner.
 
 Einen vollständigen Probelauf mit Prüfung gibt es als Abnahme: [phase-1-abnahme.md](phase-1-abnahme.md).
 
+**Anmeldung mit GitHub (optional):** Einrichtung der OAuth App und der Secrets in [plugins/auth-github/README.md](../plugins/auth-github/README.md).
+
 ## 6. Aktualisieren
 
 ```bash
