@@ -11,7 +11,7 @@ import { PluginsConfigStore } from "./plugins-config.js";
 import { PatchStore } from "./patch-store.js";
 import { RunHistory } from "./run-history.js";
 import { Scheduler } from "./scheduler.js";
-import { SettingsService } from "./settings.js";
+import { SettingsService, type SettingDef } from "./settings.js";
 import { TaskService } from "./task-service.js";
 import { TicketStore } from "./tickets.js";
 import { UnitOfWork } from "./unit.js";
@@ -30,6 +30,8 @@ export interface QuineOptions {
   now?: () => Date;
   /** Neue Aufgaben gehen sofort von `new` über `triage` nach `planning` (Standard `true`, Phase 1 hat keinen Triage-Agenten). */
   autoTriage?: boolean;
+  /** Register der Einstellungen (Standard: `REGISTRY`); Tests erweitern es um eigene Einträge. */
+  settingsRegistry?: readonly SettingDef[];
 }
 
 /** Alles, was der laufende Server braucht, verdrahtet. */
@@ -193,7 +195,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
       plugins: authPlugins.map((p) => p.manifest.name),
     });
   }
-  const settings = new SettingsService(config.dataDir, log, async (id) => (await storage.projects.get(id)) !== undefined, now);
+  const settings = new SettingsService(config.dataDir, log, async (id) => (await storage.projects.get(id)) !== undefined, now, options.settingsRegistry);
   await settings.load();
   bus.onAny((event) => {
     if (event.type === "run.event") history.append(event.runId, event.event, { seq: event.seq, at: event.at });

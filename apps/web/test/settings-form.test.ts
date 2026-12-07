@@ -1,13 +1,25 @@
 import { describe, expect, it } from "vitest";
-import { SECTIONS, describeOrigin, fieldOf, formatValue, parseInput, patchFromForm, projectFieldName, resetPatch, timeoutWarning, toDisplay } from "@/lib/settings-form";
-import type { SettingsView } from "@/lib/types";
+import { describeOrigin, describeProjectOrigin, fieldOf, formatValue, parseInput, patchFromForm, resetPatch, sectionsFor, timeoutWarning, toDisplay } from "@/lib/settings-form";
+import { globalRows, projectRows } from "@/lib/settings-page";
+import type { ProjectSettingEntry, SettingDef, SettingsView } from "@/lib/types";
 
 const form = (values: Record<string, string>): FormData => {
   const f = new FormData();
   for (const [k, v] of Object.entries(values)) f.set(k, v);
   return f;
 };
-const field = (key: string) => fieldOf(key)!;
+
+/** Das Register des Servers (`GET /api/settings`), wie es heute aussieht */
+export const REGISTRY: SettingDef[] = [
+  { key: "worker.concurrency", scope: "global", type: "int", min: 1, max: 8, default: 1, label: "Gleichzeitige Jobs je Worker", description: "Gilt sofort.", unit: "count", section: "worker" },
+  { key: "agent.timeoutMs", scope: "global", type: "int", min: 60_000, default: 7_200_000, label: "Zeitlimit eines Agent-Laufs", description: "Zählt ab dem Start.", unit: "minutes", section: "worker" },
+  { key: "snapshot.intervalMs", scope: "both", type: "int", min: 0, default: 600_000, label: "Abstand der Zwischensicherung", description: "Sichert alle so viele Sekunden.", unit: "seconds", section: "snapshot", zeroMeansOff: true },
+];
+const SECTIONS = [
+  { id: "worker", title: "Worker und Agent", description: "Gilt für alle Worker." },
+  { id: "snapshot", title: "Sicherung", description: "Zwischenstände sichern." },
+];
+const field = (key: string) => fieldOf(REGISTRY, key)!;
 
 const view = (over: Partial<SettingsView> = {}): SettingsView => ({
   global: {
@@ -17,6 +29,8 @@ const view = (over: Partial<SettingsView> = {}): SettingsView => ({
   },
   projects: {},
   workers: [],
+  registry: REGISTRY,
+  sections: SECTIONS,
   ...over,
 });
 const report = (over: Record<string, unknown> = {}) => ({
@@ -26,13 +40,33 @@ const report = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
-describe("Aufbau der Seite", () => {
-  it("hat die Abschnitte „Worker und Agent“ und „Sicherung“", () => {
-    expect(SECTIONS.map((s) => s.title)).toEqual(["Worker und Agent", "Sicherung"]);
-    expect(SECTIONS.flatMap((s) => s.fields.map((f) => f.key))).toEqual(["worker.concurrency", "agent.timeoutMs", "snapshot.intervalMs"]);
-    expect(field("snapshot.intervalMs").perProject).toBe(true);
-    expect(field("snapshot.intervalMs").notYetEffective).toBeUndefined();
-    expect(field("snapshot.intervalMs").description).not.toMatch(/Baustein C|wirkt aber erst/);
+describe("Aufbau der Seiten aus dem Register", () => {
+  it("globale Seite: „Worker und Agent“ und „Sicherung“, Grenzen in der Einheit der Eingabe", () => {
+    const sections = sectionsFor(view(), "global");
+    expect(sections.map((s) => s.title)).toEqual(["Worker und Agent", "Sicherung"]);
+    expect(sections.flatMap((s) => s.fields.map((f) => f.key))).toEqual(["worker.concurrency", "agent.timeoutMs", "snapshot.intervalMs"]);
+    expect(field("agent.timeoutMs")).toMatchObject({ unit: "minutes", min: 1 });
+    expect(field("worker.concurrency")).toMatchObject({ min: 1, max: 8 });
+    expect(field("snapshot.intervalMs")).toMatchObject({ perProject: true, global: true, zeroMeansOff: true, min: 0 });
+  });
+
+  it("Projektseite: nur Einträge mit Bereich project; leere Abschnitte entfallen", () => {
+    const sections = sectionsFor(view(), "project");
+    expect(sections.map((s) => s.id)).toEqual(["snapshot"]);
+  });
+
+  it("eine neue Einstellung erscheint allein durch den Registereintrag (auch in einem unbekannten Abschnitt)", () => {
+    const extra: SettingDef = { key: "test.budget", scope: "project", type: "int", min: 0, max: 600_000, default: 300_000, label: "Budget", description: "d", unit: "minutes", section: "neu" };
+    const v = view({ registry: [...REGISTRY, extra] });
+    expect(sectionsFor(v, "global").flatMap((s) => s.fields.map((f) => f.key))).not.toContain("test.budget");
+    const project = sectionsFor(v, "project");
+    expect(project.map((s) => s.id)).toEqual(["snapshot", "neu"]);
+    expect(project[1]?.fields[0]).toMatchObject({ key: "test.budget", unit: "minutes", min: 0, max: 10 });
+    // Prüfung und Umrechnung ohne weiteren Code
+    const f = fieldOf(v.registry, "test.budget", "project")!;
+    expect(parseInput(f, "0,1")).toEqual({ ok: true, value: 6000 });
+    expect(parseInput(f, "11").ok).toBe(false);
+    expect(patchFromForm(form({ "test.budget": "0,1" }), v.registry, "project").patch).toEqual({ "test.budget": 6000 });
   });
 });
 
@@ -45,7 +79,7 @@ describe("parseInput", () => {
     expect(parseInput(field("worker.concurrency"), "4")).toEqual({ ok: true, value: 4 });
   });
 
-  it("leer heißt: in der UI nicht setzen (null)", () => {
+  it("leer heißt: nicht setzen (null)", () => {
     expect(parseInput(field("agent.timeoutMs"), "  ")).toEqual({ ok: true, value: null });
   });
 
@@ -76,34 +110,33 @@ describe("Anzeige", () => {
 });
 
 describe("patchFromForm", () => {
-  it("globale Werte, Werte je Projekt und Zurücksetzen durch leere Felder", () => {
-    const { patch, errors } = patchFromForm(
-      form({ "worker.concurrency": "2", "agent.timeoutMs": "", "snapshot.intervalMs": "300", [projectFieldName("p1", "snapshot.intervalMs")]: "0", [projectFieldName("p2", "snapshot.intervalMs")]: "" }),
-    );
+  it("globale Werte und Zurücksetzen durch leere Felder", () => {
+    const { patch, errors } = patchFromForm(form({ "worker.concurrency": "2", "agent.timeoutMs": "", "snapshot.intervalMs": "300" }), REGISTRY);
     expect(errors).toEqual({});
-    expect(patch).toEqual({
-      "worker.concurrency": 2,
-      "agent.timeoutMs": null,
-      "snapshot.intervalMs": 300_000,
-      projects: { p1: { "snapshot.intervalMs": 0 }, p2: { "snapshot.intervalMs": null } },
-    });
+    expect(patch).toEqual({ "worker.concurrency": 2, "agent.timeoutMs": null, "snapshot.intervalMs": 300_000 });
+  });
+
+  it("Projektbereich: nur Einstellungen mit Bereich project; Projektfelder und Unbekanntes bleiben weg", () => {
+    const { patch, errors } = patchFromForm(form({ "snapshot.intervalMs": "0", "worker.concurrency": "2", name: "x", gibtsnicht: "1" }), REGISTRY, "project");
+    expect(errors).toEqual({});
+    expect(patch).toEqual({ "snapshot.intervalMs": 0 });
   });
 
   it("meldet Fehler je Feld und lässt unbekannte Felder weg", () => {
-    const { patch, errors } = patchFromForm(form({ "worker.concurrency": "x", "agent.timeoutMs": "30", gibtsnicht: "1", "project:p1:worker.concurrency": "2" }));
+    const { patch, errors } = patchFromForm(form({ "worker.concurrency": "x", "agent.timeoutMs": "30", gibtsnicht: "1" }), REGISTRY);
     expect(Object.keys(errors)).toEqual(["worker.concurrency"]);
     expect(patch).toEqual({ "agent.timeoutMs": 1_800_000 });
   });
 });
 
 describe("resetPatch", () => {
-  it("setzt einen globalen Wert oder einen Projektwert auf null", () => {
-    expect(resetPatch("agent.timeoutMs")).toEqual({ "agent.timeoutMs": null });
-    expect(resetPatch("snapshot.intervalMs", "p1")).toEqual({ projects: { p1: { "snapshot.intervalMs": null } } });
+  it("setzt einen Wert auf null", () => {
+    expect(resetPatch(REGISTRY, "agent.timeoutMs")).toEqual({ "agent.timeoutMs": null });
+    expect(resetPatch(REGISTRY, "snapshot.intervalMs", "project")).toEqual({ "snapshot.intervalMs": null });
   });
-  it("unbekannter Schlüssel oder Projektwert ohne Projektbezug: undefined", () => {
-    expect(resetPatch("gibtsnicht")).toBeUndefined();
-    expect(resetPatch("agent.timeoutMs", "p1")).toBeUndefined();
+  it("unbekannter Schlüssel oder falscher Bereich: undefined", () => {
+    expect(resetPatch(REGISTRY, "gibtsnicht")).toBeUndefined();
+    expect(resetPatch(REGISTRY, "agent.timeoutMs", "project")).toBeUndefined();
   });
 });
 
@@ -127,6 +160,40 @@ describe("describeOrigin", () => {
   it("nimmt die jüngste Meldung", () => {
     const v = view({ workers: [report({ reportedAt: "2026-12-07T09:00:00Z" }), report({ workerId: "neu", effective: { ...report().effective, "worker.concurrency": { value: 6, source: "default" } } })] });
     expect(describeOrigin(field("worker.concurrency"), v).text).toContain("6 (Standard)");
+  });
+});
+
+const entry = (over: Partial<ProjectSettingEntry>): ProjectSettingEntry => ({ ...REGISTRY[2]!, value: 600_000, source: "default", own: null, global: null, ...over });
+
+describe("Quelle je Projekt (Projekt > global > Worker > Standard)", () => {
+  const f = field("snapshot.intervalMs");
+  it("beschreibt jede Stufe", () => {
+    expect(describeProjectOrigin(f, entry({ source: "project", value: 0, own: 0 }))).toEqual({ kind: "project", text: "für dieses Projekt gesetzt: aus" });
+    expect(describeProjectOrigin(f, entry({ source: "global", value: 300_000 }))).toEqual({ kind: "global", text: "wie global (in der UI gesetzt): 300 Sekunden" });
+    expect(describeProjectOrigin(f, entry({ source: "worker", value: 60_000, workerSource: "env" }))).toEqual({ kind: "worker", text: "wirksam beim Worker: 60 Sekunden (Umgebung des Workers)" });
+    expect(describeProjectOrigin(f, entry({}))).toEqual({ kind: "default", text: "Standard: 600 Sekunden" });
+  });
+});
+
+describe("Zeilen der Seiten", () => {
+  it("globale Seite: UI-Wert in der Einheit der Eingabe, Warnung nur am Zeitlimit", () => {
+    const v = view({ global: { ...view().global, "agent.timeoutMs": { ui: 18_000_000, default: 7_200_000 } }, workers: [report()] });
+    const [concurrency, timeout] = globalRows(v, "worker");
+    expect(concurrency).toMatchObject({ key: "worker.concurrency", value: "", isSet: false, originKind: "worker", warning: undefined });
+    expect(timeout).toMatchObject({ key: "agent.timeoutMs", value: "300", isSet: true, originKind: "ui" });
+    expect(timeout?.warning).toContain("Obergrenze");
+  });
+
+  it("globale Seite zeigt keine Werte je Projekt: keine Zeile hat einen Projektbezug", () => {
+    const rows = globalRows(view({ projects: { p1: { "snapshot.intervalMs": 0 } } }), "snapshot");
+    expect(rows).toHaveLength(1);
+    expect(JSON.stringify(rows)).not.toContain("p1");
+  });
+
+  it("Projektseite: Projektwert, sonst leer mit Quelle", () => {
+    expect(projectRows([entry({ source: "project", value: 0, own: 0 })], "snapshot")[0]).toMatchObject({ value: "0", isSet: true, originKind: "project" });
+    expect(projectRows([entry({ source: "global", value: 300_000 })], "snapshot")[0]).toMatchObject({ value: "", isSet: false, originKind: "global" });
+    expect(projectRows([entry({})], "worker")).toEqual([]);
   });
 });
 

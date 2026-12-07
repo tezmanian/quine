@@ -11,7 +11,7 @@ import { ServerError, forwardedForOf } from "@/lib/server-client";
 import { AUTH_COOKIE, NEXT_COOKIE, authCookieOptions, callbackUrl, isSecure, nextCookieOptions, packNext, safeNext } from "@/lib/auth";
 import { getAuthState } from "@/lib/auth-mode";
 import { SESSION_COOKIE, SESSION_TTL_MS, checkPassword, createSessionToken } from "@/lib/session";
-import type { UserRoleName } from "@/lib/types";
+import type { SettingDef, UserRoleName } from "@/lib/types";
 
 /** Ergebnis einer Aktion für `useActionState`: Meldung des Servers im Klartext, nie ein Token. */
 export interface ActionState {
@@ -46,16 +46,6 @@ export async function createProjectAction(_prev: ActionState | undefined, form: 
   }
   revalidatePath("/projects");
   return { ok: true, message: "Projekt angelegt" };
-}
-
-export async function updateProjectAction(_prev: ActionState | undefined, form: FormData): Promise<ActionState> {
-  try {
-    await api.updateProject(text(form, "id"), updateProjectBody(form));
-  } catch (error) {
-    return fail(error);
-  }
-  revalidatePath("/projects");
-  return { ok: true, message: "Gespeichert" };
 }
 
 export async function createTaskAction(_prev: ActionState | undefined, form: FormData): Promise<ActionState> {
@@ -236,20 +226,24 @@ export async function deletePatchAction(_prev: ActionState | undefined, form: Fo
 }
 
 /**
- * Speichert die Felder eines Abschnitts der Einstellungen (Entscheidung 0019, Baustein B). Die Eingaben werden hier geprüft
- * (Zahl, Bereich, Einheit); der Server prüft sie noch einmal. Ein leeres Feld setzt den Wert in der UI zurück.
+ * Speichert die Felder eines Abschnitts der Einstellungen (Entscheidung 0019, Baustein B). Die Eingaben werden hier gegen das
+ * Register des Servers geprüft (Zahl, Bereich, Einheit); der Server prüft sie noch einmal. Ein leeres Feld setzt den Wert in der UI zurück.
  */
 export async function saveSettingsAction(prev: ActionState | undefined, form: FormData): Promise<ActionState> {
+  let registry: SettingDef[];
+  try {
+    registry = (await api.getSettings()).registry;
+  } catch (error) {
+    return fail(error);
+  }
   // „Zurücksetzen“ ist ein Knopf im selben Formular (Formulare lassen sich nicht verschachteln): `reset` nennt das Feld.
   const reset = text(form, "reset");
   if (reset !== "") {
-    const m = /^project:([^:]+):(.+)$/.exec(reset);
     const target = new FormData();
-    target.set("key", m ? (m[2] as string) : reset);
-    if (m) target.set("projectId", m[1] as string);
+    target.set("key", reset);
     return resetSettingAction(prev, target);
   }
-  const { patch, errors } = patchFromForm(form);
+  const { patch, errors } = patchFromForm(form, registry);
   if (Object.keys(errors).length > 0) return { ok: false, error: Object.values(errors).join(" "), fieldErrors: errors };
   if (Object.keys(patch).length === 0) return { ok: false, error: "Es gibt nichts zu speichern." };
   try {
@@ -263,13 +257,48 @@ export async function saveSettingsAction(prev: ActionState | undefined, form: Fo
 
 /** „Zurücksetzen“: nimmt den in der UI gesetzten Wert zurück; dann gilt wieder Umgebung/Datei bzw. der Standard. */
 export async function resetSettingAction(_prev: ActionState | undefined, form: FormData): Promise<ActionState> {
-  const patch = resetPatch(text(form, "key"), text(form, "projectId") || undefined);
-  if (!patch) return { ok: false, error: "Unbekannte Einstellung" };
   try {
+    const patch = resetPatch((await api.getSettings()).registry, text(form, "key"));
+    if (!patch) return { ok: false, error: "Unbekannte Einstellung" };
     await api.patchSettings(patch);
   } catch (error) {
     return fail(error);
   }
   revalidatePath("/settings");
   return { ok: true, message: "Zurückgesetzt" };
+}
+
+/**
+ * Speichert die Einstellungen eines Projekts (Entscheidung 0021, Baustein A): Registerwerte (Feldname = Schlüssel) und, im
+ * Abschnitt „Allgemein“, die Projektfelder. `projectId` kommt als verstecktes Feld; `reset` setzt nur den genannten Wert zurück.
+ */
+export async function saveProjectSettingsAction(_prev: ActionState | undefined, form: FormData): Promise<ActionState> {
+  const projectId = text(form, "projectId");
+  if (projectId === "") return { ok: false, error: "Projekt fehlt" };
+  let registry: SettingDef[];
+  try {
+    registry = (await api.getSettings()).registry;
+  } catch (error) {
+    return fail(error);
+  }
+  const reset = text(form, "reset");
+  let body: Record<string, unknown>;
+  if (reset !== "") {
+    const patch = resetPatch(registry, reset, "project");
+    if (!patch) return { ok: false, error: "Unbekannte Einstellung" };
+    body = patch;
+  } else {
+    const { patch, errors } = patchFromForm(form, registry, "project");
+    if (Object.keys(errors).length > 0) return { ok: false, error: Object.values(errors).join(" "), fieldErrors: errors };
+    body = form.has("name") ? { ...patch, ...updateProjectBody(form) } : patch;
+    if (Object.keys(body).length === 0) return { ok: false, error: "Es gibt nichts zu speichern." };
+  }
+  try {
+    await api.patchProjectSettings(projectId, body);
+  } catch (error) {
+    return fail(error);
+  }
+  revalidatePath(`/projects/${projectId}`);
+  revalidatePath("/projects");
+  return { ok: true, message: reset !== "" ? "Zurückgesetzt" : "Gespeichert. Die Worker übernehmen die Werte ohne Neustart." };
 }

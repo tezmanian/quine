@@ -48,9 +48,32 @@ export type RunView = Run & { patch: { bytes: number; createdAt: string } | null
 
 export type { AgentEvent, Plan, Project, Run, Task };
 
-/** Einstellungen der Web-UI (`GET /api/settings`, Entscheidung 0019, Baustein B) */
-export type GlobalSettingKey = "worker.concurrency" | "agent.timeoutMs" | "snapshot.intervalMs";
+/** Einstellungen der Web-UI (`GET /api/settings`, Entscheidung 0019, Baustein B; Register: Entscheidung 0021, Baustein A) */
 export type SettingSource = "env" | "file" | "default";
+export type SettingUnit = "count" | "minutes" | "seconds";
+
+/** Eintrag im Register des Servers (ohne Schema). Werte in der Basiseinheit (Anzahl bzw. Millisekunden). */
+export interface SettingDef {
+  key: string;
+  scope: "global" | "project" | "both";
+  type: "int";
+  min: number;
+  max?: number;
+  default: number;
+  label: string;
+  description: string;
+  unit: SettingUnit;
+  /** `id` eines Abschnitts aus `SettingsView.sections` */
+  section: string;
+  zeroMeansOff?: boolean;
+  notYetEffective?: string;
+}
+
+export interface SettingsSectionDef {
+  id: string;
+  title: string;
+  description: string;
+}
 
 export interface WorkerSettingsReport {
   workerId: string;
@@ -65,12 +88,29 @@ export interface WorkerSettingsReport {
 }
 
 export interface SettingsView {
-  /** `ui`: in der UI gesetzter Wert (`null` = nicht gesetzt); `default`: Standard des Workers */
-  global: Record<GlobalSettingKey, { ui: number | null; default: number }>;
+  /** `ui`: in der UI gesetzter Wert (`null` = nicht gesetzt); `default`: Standard des Workers; je Einstellung mit globalem Bereich */
+  global: Record<string, { ui: number | null; default: number }>;
   /** Werte je Projekt; nur Projekte mit gesetztem Wert */
-  projects: Record<string, { "snapshot.intervalMs"?: number }>;
+  projects: Record<string, Record<string, number>>;
   /** Letzte Meldungen der Worker (nur Arbeitsspeicher des Servers) */
   workers: WorkerSettingsReport[];
+  registry: SettingDef[];
+  sections: SettingsSectionDef[];
+}
+
+/** Eintrag aus `GET /api/projects/:id/settings`: wirksamer Wert samt Quelle (Vorrang: Projekt > global > Worker > Standard) */
+export interface ProjectSettingEntry extends SettingDef {
+  value: number;
+  source: "project" | "global" | "worker" | "default";
+  workerSource?: SettingSource;
+  own: number | null;
+  global: number | null;
+}
+
+export interface ProjectSettingsView {
+  projectId: string;
+  project: { name: string; automation: Project["automation"]; intakeLabel: string; trackerPlugin: string | null; maxParallelRuns: number };
+  settings: ProjectSettingEntry[];
 }
 
 /** Anmeldeanbieter (`GET /api/auth/providers`). */

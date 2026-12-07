@@ -1,41 +1,52 @@
 "use client";
 
-import { useActionState } from "react";
-import { saveSettingsAction } from "@/app/actions";
+import { useActionState, type ReactNode } from "react";
+import { saveProjectSettingsAction, saveSettingsAction } from "@/app/actions";
 import { Badge } from "@/components/ui/badge";
 import { useCan } from "@/components/current-user";
 import { NoPermission } from "@/components/no-permission";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { UNIT_LABELS, projectFieldName, type SettingField, type SettingsSection } from "@/lib/settings-form";
+import { UNIT_LABELS, type Origin, type SettingField } from "@/lib/settings-form";
 import { FormFeedback } from "./form-feedback";
 
 export type SettingRow = SettingField & {
-  scope: "global" | "project";
-  projectId?: string;
-  /** Wert in der Einheit der Eingabe; leer = in der UI nicht gesetzt */
+  /** Wert in der Einheit der Eingabe; leer = nicht gesetzt */
   value: string;
   isSet: boolean;
   /** Text zur Quelle: „in der UI gesetzt“, „wirksam beim Worker: …“ */
   origin: string;
-  originKind: "ui" | "worker" | "default" | "no-worker";
+  originKind: Origin["kind"];
   warning: string | undefined;
 };
 
-/** Knopf im selben Formular (kein verschachteltes Formular): `reset` nennt das Feld, `saveSettingsAction` setzt nur dieses zurück. */
-function ResetButton({ row, name }: { row: SettingRow; name: string }) {
+/** Wohin das Formular speichert: die globale Seite oder ein Projekt (dieselbe Komponente, Entscheidung 0021 A). */
+export type SettingsTarget = { kind: "global" } | { kind: "project"; projectId: string };
+
+const BADGES: Record<Origin["kind"], { label: string; variant: "success" | "secondary" }> = {
+  ui: { label: "UI", variant: "success" },
+  project: { label: "Projekt", variant: "success" },
+  global: { label: "Global", variant: "secondary" },
+  worker: { label: "Worker", variant: "secondary" },
+  default: { label: "Standard", variant: "secondary" },
+  "no-worker": { label: "unbekannt", variant: "secondary" },
+};
+
+/** Knopf im selben Formular (kein verschachteltes Formular): `reset` nennt das Feld, die Aktion setzt nur dieses zurück. */
+function ResetButton({ row }: { row: SettingRow }) {
   return (
-    <Button type="submit" name="reset" value={name} variant="ghost" size="sm" disabled={!row.isSet} formNoValidate>
+    <Button type="submit" name="reset" value={row.key} variant="ghost" size="sm" disabled={!row.isSet} formNoValidate>
       Zurücksetzen
     </Button>
   );
 }
 
 function Row({ row, fieldErrors }: { row: SettingRow; fieldErrors: Record<string, string> }) {
-  const name = row.scope === "project" && row.projectId !== undefined ? projectFieldName(row.projectId, row.key) : row.key;
+  const name = row.key;
   const id = `setting-${name}`;
   const unit = UNIT_LABELS[row.unit];
+  const badge = BADGES[row.originKind];
   return (
     <div className="space-y-1" data-testid={`setting-${name}`}>
       <Label htmlFor={id}>{row.label}</Label>
@@ -51,11 +62,10 @@ function Row({ row, fieldErrors }: { row: SettingRow; fieldErrors: Record<string
           aria-describedby={`${id}-origin`}
         />
         {unit !== "" && <span className="text-sm text-muted-foreground">{unit}</span>}
-        <ResetButton row={row} name={name} />
+        <ResetButton row={row} />
       </div>
       <p id={`${id}-origin`} className="text-xs" data-testid={`origin-${name}`}>
-        <Badge variant={row.originKind === "ui" ? "success" : "secondary"}>{row.originKind === "ui" ? "UI" : row.originKind === "worker" ? "Worker" : row.originKind === "default" ? "Standard" : "unbekannt"}</Badge>{" "}
-        {row.origin}
+        <Badge variant={badge.variant}>{badge.label}</Badge> {row.origin}
       </p>
       <p className="text-xs text-muted-foreground">{row.description}</p>
       {row.notYetEffective && (
@@ -73,31 +83,27 @@ function Row({ row, fieldErrors }: { row: SettingRow; fieldErrors: Record<string
   );
 }
 
-/** Ein Abschnitt der Einstellungen: globale Werte und (falls vorgesehen) Werte je Projekt in einem Formular. */
-export function SettingsForm({ section, fields, projectFields }: { section: SettingsSection; fields: SettingRow[]; projectFields: SettingRow[] }) {
-  const [state, action, pending] = useActionState(saveSettingsAction, undefined);
+/**
+ * Ein Abschnitt der Einstellungen in einem Formular. Die globale Seite und die Seite eines Projekts benutzen dieselbe Komponente;
+ * `target` wählt die Server-Aktion. `children` sind weitere Felder des Abschnitts (z. B. die Projektfelder in „Allgemein“).
+ */
+export function SettingsForm({ sectionId, fields, target, children }: { sectionId: string; fields: SettingRow[]; target: SettingsTarget; children?: ReactNode }) {
+  const [state, action, pending] = useActionState(target.kind === "global" ? saveSettingsAction : saveProjectSettingsAction, undefined);
   const fieldErrors = state && !state.ok ? (state.fieldErrors ?? {}) : {};
-  const allowed = useCan("saveSettings");
-  if (!allowed) return <NoPermission action="saveSettings" what="das Speichern der Einstellungen" />;
+  const global = target.kind === "global";
+  const allowed = useCan(global ? "saveSettings" : "manageProjects");
+  if (!allowed) return global ? <NoPermission action="saveSettings" what="das Speichern der Einstellungen" /> : <NoPermission action="manageProjects" what="das Ändern von Projekten" />;
   return (
-    <div className="space-y-4">
-      <form action={action} className="space-y-4" data-testid={`settings-form-${section.id}`}>
-        {fields.map((row) => (
-          <Row key={row.key} row={row} fieldErrors={fieldErrors} />
-        ))}
-        {projectFields.length > 0 && (
-          <div className="space-y-4 border-t pt-4" data-testid={`settings-projects-${section.id}`}>
-            <h3 className="text-sm font-medium">Je Projekt</h3>
-            {projectFields.map((row) => (
-              <Row key={`${row.projectId}:${row.key}`} row={row} fieldErrors={fieldErrors} />
-            ))}
-          </div>
-        )}
-        <FormFeedback state={state} />
-        <Button type="submit" size="sm" disabled={pending}>
-          {pending ? "Wird gespeichert …" : "Speichern"}
-        </Button>
-      </form>
-    </div>
+    <form action={action} className="space-y-4" data-testid={`settings-form-${sectionId}`}>
+      {target.kind === "project" && <input type="hidden" name="projectId" value={target.projectId} />}
+      {children}
+      {fields.map((row) => (
+        <Row key={row.key} row={row} fieldErrors={fieldErrors} />
+      ))}
+      <FormFeedback state={state} />
+      <Button type="submit" size="sm" disabled={pending}>
+        {pending ? "Wird gespeichert …" : "Speichern"}
+      </Button>
+    </form>
   );
 }

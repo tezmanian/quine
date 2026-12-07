@@ -1,6 +1,6 @@
 import "server-only";
 import { serverFetch } from "./server-client";
-import type { MeView, Plan, ProviderInfo, SessionResult, StartLoginResult, UserName, UserView, UserRoleName, PluginConfigView, PluginSummary, Project, Run, RunHistory, RunView, SettingsView, TaskView } from "./types";
+import type { MeView, Plan, ProviderInfo, SessionResult, StartLoginResult, UserName, UserView, UserRoleName, PluginConfigView, PluginSummary, Project, Run, RunHistory, RunView, ProjectSettingsView, SettingsView, TaskView } from "./types";
 
 const enc = encodeURIComponent;
 
@@ -37,6 +37,12 @@ export const setPluginConfig = (name: string, config: Record<string, unknown>): 
 export const getSettings = (): Promise<SettingsView> => serverFetch("/api/settings");
 /** Teilmenge der Einstellungen ändern; `null` setzt einen Wert zurück. */
 export const patchSettings = (body: Record<string, unknown>): Promise<SettingsView> => serverFetch("/api/settings", { method: "PATCH", body });
+
+/** Einstellungen eines Projekts: Registerwerte mit Quelle und Projektfelder (Entscheidung 0021, Baustein A) */
+export const getProjectSettings = (id: string): Promise<ProjectSettingsView> => serverFetch(`/api/projects/${enc(id)}/settings`);
+/** Registerwerte (`null` setzt zurück) und Projektfelder in einem Aufruf; der Server schreibt alles oder nichts. */
+export const patchProjectSettings = (id: string, body: Record<string, unknown>): Promise<ProjectSettingsView> =>
+  serverFetch(`/api/projects/${enc(id)}/settings`, { method: "PATCH", body });
 
 // ---- Anmeldung und Benutzer (Entscheidung 0017). Anmeldung selbst läuft bewusst ohne Sitzung (`session: null`).
 export const getProviders = (): Promise<ProviderInfo[]> => serverFetch("/api/auth/providers", { session: null });

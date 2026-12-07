@@ -40,6 +40,7 @@ export const ROUTE_ACCESS: Readonly<Record<string, Access>> = {
   "GET /api/runs/:id/events": "viewer",
   "GET /api/runs/:id/patch": "viewer",
   "GET /api/settings": "viewer",
+  "GET /api/projects/:id/settings": "viewer",
   "GET /api/plugins": "viewer",
   "GET /api/plugins/*": "viewer",
   // Aufgaben anlegen, kommentieren, abbrechen, wiederholen, Pläne entscheiden
@@ -54,6 +55,7 @@ export const ROUTE_ACCESS: Readonly<Record<string, Access>> = {
   "POST /api/projects": "admin",
   "PATCH /api/projects/:id": "admin",
   "PATCH /api/settings": "admin",
+  "PATCH /api/projects/:id/settings": "admin",
   "PUT /api/plugins/*": "admin",
   "DELETE /api/runs/:id/patch": "admin",
 };

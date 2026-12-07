@@ -1,0 +1,208 @@
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { REGISTRY, SettingsService, intSetting, type ProjectSettingEntry, type SettingsView } from "../src/settings.js";
+import { silentLogger } from "../src/log.js";
+import { setup, tempDir } from "./helpers.js";
+
+type ErrorReply = { error: { code: string; message: string } };
+type ProjectSettings = {
+  projectId: string;
+  project: { name: string; automation: string; intakeLabel: string; trackerPlugin: string | null; maxParallelRuns: number };
+  settings: ProjectSettingEntry[];
+};
+
+/** Eine neue Einstellung nur als Registereintrag: kein weiterer Code. */
+const TEST_ENTRY = intSetting({
+  key: "test.retries",
+  scope: "both",
+  min: 2,
+  max: 5,
+  default: 3,
+  label: "Wiederholungen",
+  description: "Nur für den Test",
+  unit: "count",
+  section: "worker",
+});
+const ONLY_PROJECT = intSetting({ key: "test.budget", scope: "project", min: 0, default: 7, label: "Budget", description: "Nur je Projekt", unit: "minutes", section: "worker" });
+const registry = [...REGISTRY, TEST_ENTRY, ONLY_PROJECT];
+
+describe("Register: neue Einstellung nur per Eintrag", () => {
+  it("erscheint in GET /api/settings mit Typ, Grenzen und ohne Schema", async () => {
+    const h = await setup({ settingsRegistry: registry });
+    const r = await h.api<SettingsView>("GET", "/api/settings");
+    const entry = r.json.registry.find((e) => e.key === "test.retries");
+    expect(entry).toMatchObject({ scope: "both", type: "int", min: 2, max: 5, default: 3, label: "Wiederholungen", unit: "count", section: "worker" });
+    expect(entry).not.toHaveProperty("schema");
+    expect(r.json.global["test.retries"]).toEqual({ ui: null, default: 3 });
+    expect(r.json.global).not.toHaveProperty("test.budget"); // nur je Projekt
+    expect(r.json.sections.map((s) => s.id)).toEqual(["worker", "snapshot"]);
+  });
+
+  it("erscheint in GET /api/projects/:id/settings, PATCH prüft Grenzen und setzt mit null zurück", async () => {
+    const h = await setup({ settingsRegistry: registry });
+    const p = await h.project();
+    const get = await h.api<ProjectSettings>("GET", `/api/projects/${p.id}/settings`);
+    expect(get.json.settings.map((s) => s.key)).toEqual(["snapshot.intervalMs", "test.retries", "test.budget"]);
+
+    for (const [value, text] of [[1, "mindestens 2"], [6, "höchstens 5"], [2.5, "ganze Zahl"], ["3", "muss eine Zahl sein"]] as const) {
+      const bad = await h.api<ErrorReply>("PATCH", `/api/projects/${p.id}/settings`, { "test.retries": value });
+      expect(bad.status).toBe(400);
+      expect(bad.json.error.message).toContain(text);
+    }
+    const ok = await h.api<ProjectSettings>("PATCH", `/api/projects/${p.id}/settings`, { "test.retries": 4 });
+    expect(ok.json.settings.find((s) => s.key === "test.retries")).toMatchObject({ own: 4, value: 4, source: "project" });
+    const back = await h.api<ProjectSettings>("PATCH", `/api/projects/${p.id}/settings`, { "test.retries": null });
+    expect(back.json.settings.find((s) => s.key === "test.retries")).toMatchObject({ own: null, value: 3, source: "default" });
+  });
+
+  it("globales PATCH kennt nur Einstellungen mit globalem Bereich", async () => {
+    const h = await setup({ settingsRegistry: registry });
+    expect((await h.api("PATCH", "/api/settings", { "test.retries": 4 })).status).toBe(200);
+    const r = await h.api<ErrorReply>("PATCH", "/api/settings", { "test.budget": 4 });
+    expect(r.status).toBe(400);
+    expect(r.json.error.message).toContain("Unbekannte Einstellung: test.budget");
+  });
+});
+
+describe("Vorrang Projekt > global > Worker > Standard", () => {
+  const workerReport = { workerId: "w", effective: { "worker.concurrency": { value: 3, source: "env" }, "agent.timeoutMs": { value: 7_200_000, source: "default" } } };
+
+  it("meldet Wert und Quelle in jeder Stufe", async () => {
+    const h = await setup({ settingsRegistry: registry });
+    const p = await h.project();
+    const entry = async (key: string) => (await h.api<ProjectSettings>("GET", `/api/projects/${p.id}/settings`)).json.settings.find((s) => s.key === key);
+
+    expect(await entry("snapshot.intervalMs")).toMatchObject({ source: "default", value: 600_000 });
+    await h.api("PATCH", "/api/settings", { "snapshot.intervalMs": 300_000 });
+    expect(await entry("snapshot.intervalMs")).toMatchObject({ source: "global", value: 300_000, global: 300_000, own: null });
+    await h.api("PATCH", `/api/projects/${p.id}/settings`, { "snapshot.intervalMs": 0 });
+    expect(await entry("snapshot.intervalMs")).toMatchObject({ source: "project", value: 0, own: 0, global: 300_000 });
+    await h.api("PATCH", `/api/projects/${p.id}/settings`, { "snapshot.intervalMs": null });
+    expect(await entry("snapshot.intervalMs")).toMatchObject({ source: "global", value: 300_000 });
+  });
+
+  it("Wert des Workers liegt zwischen globalem Wert und Standard", async () => {
+    const h = await setup({ settingsRegistry: registry });
+    const p = await h.project();
+    const service = h.quine.settings;
+    await h.worker("/settings", workerReport);
+    const concurrency = REGISTRY.find((e) => e.key === "worker.concurrency")!;
+    expect(service.resolve(concurrency, p.id)).toEqual({ value: 3, source: "worker", workerSource: "env" });
+    await h.api("PATCH", "/api/settings", { "worker.concurrency": 5 });
+    expect(service.resolve(concurrency, p.id)).toEqual({ value: 5, source: "global" });
+    // Einstellung ohne Meldung des Workers: Standard
+    expect(service.resolve(REGISTRY.find((e) => e.key === "snapshot.intervalMs")!, p.id)).toMatchObject({ source: "default" });
+  });
+
+  it("Einstellung nur mit Bereich project ignoriert globale Werte aus der Datei", async () => {
+    const dataDir = tempDir();
+    writeFileSync(join(dataDir, "settings.json"), JSON.stringify({ global: { "snapshot.intervalMs": 1 } }));
+    const h = await setup({ config: { dataDir }, settingsRegistry: registry });
+    const p = await h.project();
+    const service = h.quine.settings;
+    expect(service.resolve(ONLY_PROJECT, p.id)).toEqual({ value: 7, source: "default" });
+    await h.api("PATCH", `/api/projects/${p.id}/settings`, { "test.budget": 9 });
+    expect(service.resolve(ONLY_PROJECT, p.id)).toEqual({ value: 9, source: "project" });
+    const entry = (await h.api<ProjectSettings>("GET", `/api/projects/${p.id}/settings`)).json.settings.find((s) => s.key === "test.budget");
+    expect(entry?.global).toBeNull();
+  });
+});
+
+describe("GET/PATCH /api/projects/:id/settings", () => {
+  it("liefert Projektfelder und Einträge mit Bereich project", async () => {
+    const h = await setup();
+    const p = await h.project({ name: "Alpha", automation: "autopilot", maxParallelRuns: 5, intakeLabel: "bitte" });
+    const r = await h.api<ProjectSettings>("GET", `/api/projects/${p.id}/settings`);
+    expect(r.status).toBe(200);
+    expect(r.json.project).toEqual({ name: "Alpha", automation: "autopilot", intakeLabel: "bitte", trackerPlugin: null, maxParallelRuns: 5 });
+    expect(r.json.settings.map((s) => s.key)).toEqual(["snapshot.intervalMs"]); // worker.* nur global
+  });
+
+  it("ändert Projektfelder über updateProject und Registerwerte in einem Aufruf", async () => {
+    const dataDir = tempDir();
+    const h = await setup({ config: { dataDir } });
+    const p = await h.project();
+    const r = await h.api<ProjectSettings>("PATCH", `/api/projects/${p.id}/settings`, { name: "Neu", automation: "semi-auto", maxParallelRuns: 4, "snapshot.intervalMs": 60_000 });
+    expect(r.status).toBe(200);
+    expect(r.json.project).toMatchObject({ name: "Neu", automation: "semi-auto", maxParallelRuns: 4 });
+    expect(r.json.settings[0]).toMatchObject({ own: 60_000, source: "project" });
+    expect(JSON.parse(readFileSync(join(dataDir, "settings.json"), "utf8"))).toEqual({ global: {}, projects: { [p.id]: { "snapshot.intervalMs": 60_000 } } });
+    expect((await h.api<{ name: string }>("GET", `/api/projects/${p.id}`)).json.name).toBe("Neu");
+  });
+
+  it("Ticketsystem setzen und mit null entfernen", async () => {
+    const h = await setup();
+    const p = await h.project();
+    const set = await h.api<ProjectSettings>("PATCH", `/api/projects/${p.id}/settings`, { trackerPlugin: "@quine/plugin-tracker-fake" });
+    expect(set.json.project.trackerPlugin).toBe("@quine/plugin-tracker-fake");
+    const off = await h.api<ProjectSettings>("PATCH", `/api/projects/${p.id}/settings`, { trackerPlugin: null });
+    expect(off.json.project.trackerPlugin).toBeNull();
+  });
+
+  it("Fehler: unbekannter Schlüssel 400, unbekanntes Projekt 404, ungültiges Projektfeld 400", async () => {
+    const h = await setup();
+    const p = await h.project();
+    const unknown = await h.api<ErrorReply>("PATCH", `/api/projects/${p.id}/settings`, { gibtsnicht: 1 });
+    expect(unknown.status).toBe(400);
+    expect(unknown.json.error.message).toContain("Unbekannte Einstellung: gibtsnicht");
+    expect((await h.api("PATCH", `/api/projects/${p.id}/settings`, { "worker.concurrency": 2 })).status).toBe(400); // nur global
+    expect((await h.api("PATCH", "/api/projects/gibtsnicht/settings", { name: "x" })).status).toBe(404);
+    expect((await h.api("GET", "/api/projects/gibtsnicht/settings")).status).toBe(404);
+    expect((await h.api("PATCH", `/api/projects/${p.id}/settings`, { maxParallelRuns: 0 })).status).toBe(400);
+    expect((await h.api("PATCH", `/api/projects/${p.id}/settings`, { name: "" })).status).toBe(400);
+    const tracker = await h.api<ErrorReply>("PATCH", `/api/projects/${p.id}/settings`, { trackerPlugin: "@quine/plugin-gibt-es-nicht" });
+    expect(tracker.status).toBe(400);
+    expect(tracker.json.error.code).toBe("unknown_tracker_plugin");
+  });
+
+  it("alles oder nichts: ein Fehler in einem Teil schreibt keinen Teil", async () => {
+    const dataDir = tempDir();
+    const h = await setup({ config: { dataDir } });
+    const p = await h.project({ name: "Alt" });
+    // gültiger Registerwert + ungültiges Feld
+    expect((await h.api("PATCH", `/api/projects/${p.id}/settings`, { "snapshot.intervalMs": 5, maxParallelRuns: 0 })).status).toBe(400);
+    // gültiges Feld + ungültiger Registerwert
+    expect((await h.api("PATCH", `/api/projects/${p.id}/settings`, { name: "Neu", "snapshot.intervalMs": -1 })).status).toBe(400);
+    // gültige Felder + Ticketsystem, das es nicht gibt (Prüfung von updateProject)
+    expect((await h.api("PATCH", `/api/projects/${p.id}/settings`, { name: "Neu", "snapshot.intervalMs": 5, trackerPlugin: "@quine/plugin-gibt-es-nicht" })).status).toBe(400);
+    expect((await h.api<{ name: string }>("GET", `/api/projects/${p.id}`)).json.name).toBe("Alt");
+    const view = await h.api<SettingsView>("GET", "/api/settings");
+    expect(view.json.projects).toEqual({});
+  });
+
+  it("leerer Body ändert nichts; null setzt Registerwert zurück", async () => {
+    const h = await setup();
+    const p = await h.project();
+    expect((await h.api("PATCH", `/api/projects/${p.id}/settings`, {})).status).toBe(200);
+    await h.api("PATCH", `/api/projects/${p.id}/settings`, { "snapshot.intervalMs": 5 });
+    await h.api("PATCH", `/api/projects/${p.id}/settings`, { "snapshot.intervalMs": null });
+    expect((await h.api<SettingsView>("GET", "/api/settings")).json.projects).toEqual({});
+  });
+});
+
+describe("settings.json bleibt rückwärtskompatibel", () => {
+  it("liest die bisherige Form (global.* und projects.<id>.snapshot.intervalMs)", async () => {
+    const dataDir = tempDir();
+    writeFileSync(join(dataDir, "settings.json"), JSON.stringify({ global: { "worker.concurrency": 2, "snapshot.intervalMs": 0 }, projects: { p1: { "snapshot.intervalMs": 30_000 } } }));
+    const service = new SettingsService(dataDir, silentLogger, async () => true);
+    const view = await service.view().then(async (v) => v);
+    await service.load();
+    expect(view.global["worker.concurrency"]?.ui).toBe(2);
+    expect(view.global["snapshot.intervalMs"]?.ui).toBe(0);
+    expect(view.projects).toEqual({ p1: { "snapshot.intervalMs": 30_000 } });
+    expect(await service.forWorker()).toEqual({
+      values: { "worker.concurrency": 2, "agent.timeoutMs": null, "snapshot.intervalMs": 0 },
+      projects: { p1: { "snapshot.intervalMs": 30_000 } },
+    });
+  });
+
+  it("unbekannter Schlüssel in der Datei: Warnung, nichts gesetzt", async () => {
+    const dataDir = tempDir();
+    writeFileSync(join(dataDir, "settings.json"), JSON.stringify({ global: { "worker.concurrency": 2, "alt.gibtsnicht": 1 } }));
+    const warnings: string[] = [];
+    const service = new SettingsService(dataDir, { debug() {}, info() {}, error() {}, warn: (m) => void warnings.push(m) }, async () => true);
+    expect((await service.view()).global["worker.concurrency"]?.ui).toBeNull();
+    expect(warnings.some((w) => w.includes("settings.json"))).toBe(true);
+  });
+});

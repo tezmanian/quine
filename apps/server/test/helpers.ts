@@ -7,6 +7,7 @@ import type { FactoryEvent, Job, Logger, Plan, Project, Run } from "@quine/plugi
 import { createApp } from "../src/app.js";
 import type { ServerConfig } from "../src/config.js";
 import { silentLogger } from "../src/log.js";
+import type { SettingDef } from "../src/settings.js";
 import { startQuine, type Quine } from "../src/quine.js";
 import type { TaskView } from "../src/views.js";
 import type { ClaimResult } from "../src/worker-service.js";
@@ -174,6 +175,8 @@ export interface SetupOptions {
   trackerWithoutBlockers?: boolean;
   /** Logger des Servers (Standard: stumm) */
   logger?: Logger;
+  /** Register der Einstellungen (Standard: das echte) */
+  settingsRegistry?: readonly SettingDef[];
   /**
    * Lädt das Fake-Auth-Plugin mit dieser Konfiguration (`variant`, `allowedUsers`, `allowedGroups`); setzt ein UI-Token,
    * falls keins gegeben ist. Ohne diese Option ist kein auth-Plugin aktiv.
@@ -205,6 +208,7 @@ export async function setup(options: SetupOptions = {}): Promise<Harness> {
     logger: options.logger ?? silentLogger,
     pluginLogger: () => silentLogger,
     ...(options.now ? { now: options.now } : {}),
+    ...(options.settingsRegistry ? { settingsRegistry: options.settingsRegistry } : {}),
   });
   started.push(quine);
   const events: FactoryEvent[] = [];

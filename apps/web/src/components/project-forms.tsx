@@ -1,14 +1,14 @@
 "use client";
 
 import { useActionState } from "react";
-import { createProjectAction, updateProjectAction } from "@/app/actions";
+import { createProjectAction } from "@/app/actions";
 import { useCan } from "@/components/current-user";
 import { NoPermission } from "@/components/no-permission";
 import { Button } from "@/components/ui/button";
 import { Input, NativeSelect } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { AUTOMATION_LABELS } from "@/lib/status";
-import type { Project } from "@/lib/types";
+import type { ProjectSettingsView } from "@/lib/types";
 import { FormFeedback } from "./form-feedback";
 
 function AutomationSelect({ id, name, defaultValue }: { id: string; name: string; defaultValue: string }) {
@@ -92,38 +92,33 @@ export function CreateProjectForm({ scmPlugins, trackerPlugins }: { scmPlugins: 
   );
 }
 
-export function EditProjectForm({ project, trackerPlugins }: { project: Project; trackerPlugins: string[] }) {
-  const [state, action, pending] = useActionState(updateProjectAction, undefined);
-  if (!useCan("manageProjects")) return null; // Hinweis steht schon beim Anlegen
+/**
+ * Projektfelder im Abschnitt „Allgemein“ der Einstellungen eines Projekts. Sie stehen in der Datenbank, nicht in der
+ * Datei der Einstellungen; für den Menschen gibt es einen Ort (Entscheidung 0021, Punkt 3). Wird innerhalb von `SettingsForm` gerendert.
+ */
+export function ProjectGeneralFields({ project, trackerPlugins }: { project: ProjectSettingsView["project"]; trackerPlugins: string[] }) {
   return (
-    <form action={action} className="grid gap-3 sm:grid-cols-2" data-testid={`edit-project-${project.name}`}>
-      <input type="hidden" name="id" value={project.id} />
+    <div className="grid gap-3 sm:grid-cols-2" data-testid="project-general">
       <div className="space-y-1">
-        <Label htmlFor={`name-${project.id}`}>Name</Label>
-        <Input id={`name-${project.id}`} name="name" required defaultValue={project.name} />
-      </div>
-      <div className="space-y-1">
-        <Label htmlFor={`automation-${project.id}`}>Stufe</Label>
-        <AutomationSelect id={`automation-${project.id}`} name="automation" defaultValue={project.automation} />
+        <Label htmlFor="project-name">Name</Label>
+        <Input id="project-name" name="name" required defaultValue={project.name} />
       </div>
       <div className="space-y-1">
-        <Label htmlFor={`max-${project.id}`}>Parallele Läufe</Label>
-        <Input id={`max-${project.id}`} name="maxParallelRuns" type="number" min={1} max={100} defaultValue={project.maxParallelRuns} />
+        <Label htmlFor="project-automation">Stufe</Label>
+        <AutomationSelect id="project-automation" name="automation" defaultValue={project.automation} />
       </div>
       <div className="space-y-1">
-        <Label htmlFor={`label-${project.id}`}>Label für Tickets</Label>
-        <Input id={`label-${project.id}`} name="intakeLabel" required defaultValue={project.intakeLabel} />
+        <Label htmlFor="project-max">Parallele Läufe</Label>
+        <Input id="project-max" name="maxParallelRuns" type="number" min={1} max={100} defaultValue={project.maxParallelRuns} />
       </div>
       <div className="space-y-1">
-        <Label htmlFor={`tracker-${project.id}`}>Ticketsystem</Label>
-        <TrackerSelect id={`tracker-${project.id}`} trackerPlugins={trackerPlugins} defaultValue={project.trackerPlugin ?? ""} />
+        <Label htmlFor="project-label">Label für Tickets</Label>
+        <Input id="project-label" name="intakeLabel" required defaultValue={project.intakeLabel} />
       </div>
-      <div className="space-y-2 sm:col-span-2">
-        <FormFeedback state={state} />
-        <Button type="submit" size="sm" variant="secondary" disabled={pending}>
-          {pending ? "Wird gespeichert …" : "Speichern"}
-        </Button>
+      <div className="space-y-1">
+        <Label htmlFor="project-tracker">Ticketsystem</Label>
+        <TrackerSelect id="project-tracker" trackerPlugins={trackerPlugins} defaultValue={project.trackerPlugin ?? ""} />
       </div>
-    </form>
+    </div>
   );
 }
