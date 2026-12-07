@@ -43,7 +43,13 @@ function clone(remote = makeRemote()): string {
   return dir;
 }
 const head = (dir: string): string => git(dir, "rev-parse", "HEAD").trim();
-const refs = (dir: string): string => git(dir, "for-each-ref", "--format=%(refname) %(objectname)");
+// Ohne refs/remotes/*/quine-wip/*: Git legt diese Referenz beim Push auf die URL des Remotes nebenbei an (zeitlich nach dem Push, daher
+// sonst ein Zeitrennen im Test). Sie ist harmlos: Der Klon wird mit der Sandbox entfernt, und nichts im Worker liest sie.
+const refs = (dir: string): string =>
+  git(dir, "for-each-ref", "--format=%(refname) %(objectname)")
+    .split("\n")
+    .filter((line) => !/^refs\/remotes\/[^/]+\/quine-wip\//.test(line))
+    .join("\n");
 const state = (dir: string): string => git(dir, "status", "--porcelain=v1", "-z") + git(dir, "diff", "--cached", "--name-only") + refs(dir);
 const remoteSha = (remote: string, name = `quine-wip/${TASK}`): string | undefined => {
   try {
