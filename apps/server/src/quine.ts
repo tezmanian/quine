@@ -127,7 +127,14 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   const history = new RunHistory(config.dataDir, now, log, config.runLogMaxBytes);
   const patches = new PatchStore(config.dataDir, log, config.patchMaxBytes);
   // Auth-Plugins (Entscheidung 0017): ohne eines bleibt alles wie bisher (UI-Token, QUINE_WEB_PASSWORD).
-  const authPlugins = host.list("auth");
+  // Aktiv ist ein auth-Plugin nur, wenn alle seine Secrets gesetzt sind (z. B. Client-ID und -Secret der OAuth App). Sonst würde
+  // schon das Vorhandensein eines Plugins im Ordner plugins/ die Anmeldung einschalten und lokale Installationen ohne UI-Token aussperren.
+  const isSet = (name: string): boolean => (env[name] ?? "") !== "";
+  const authPlugins = host.list("auth").filter((p) => {
+    const missing = (p.manifest.permissions.secrets ?? []).filter((name) => !isSet(name));
+    if (missing.length > 0) log.info("auth-Plugin geladen, aber nicht aktiv: Secrets fehlen", { plugin: p.manifest.name, fehlend: missing });
+    return missing.length === 0;
+  });
   let auth: AuthService | undefined;
   if (authPlugins.length > 0) {
     if (!storage.auth) {

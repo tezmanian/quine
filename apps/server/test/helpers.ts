@@ -193,7 +193,8 @@ export async function setup(options: SetupOptions = {}): Promise<Harness> {
   (globalThis as unknown as { __fakeScm?: FakeScmState }).__fakeScm = { calls: [], prStates: {}, nextNumber: 1 };
   (globalThis as unknown as { __fakeTracker?: FakeTrackerState }).__fakeTracker = { issues: [], calls: [], comments: {}, labelEvents: {}, blockers: {}, ...(options.trackerWithoutLabelDecision ? { noLabelDecision: true } : {}), ...(options.trackerWithoutBlockers ? { noListBlockers: true } : {}) };
   const quine = await startQuine({
-    env: { QUINE_WORKER_TOKEN: TOKEN, QUINE_PLUGINS_DIR: pluginsDir(options.auth !== undefined), ...options.env },
+    // Mit auth-Plugin auch dessen Secret: ohne seine Secrets ist ein auth-Plugin nicht aktiv.
+    env: { QUINE_WORKER_TOKEN: TOKEN, QUINE_PLUGINS_DIR: pluginsDir(options.auth !== undefined), ...(options.auth ? { AUTH_FAKE_SECRET: "fake-secret-fuer-tests" } : {}), ...options.env },
     config: {
       dataDir,
       dbPath: ":memory:",

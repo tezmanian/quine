@@ -37,6 +37,15 @@ async function auth(options: SetupOptions = {}, accounts: Record<string, Record<
 
 const sha = (s: string): string => createHash("sha256").update(s).digest("hex");
 
+describe("Aktiv nur mit Secrets", () => {
+  it("auth-Plugin ohne seine Secrets ist geladen, aber nicht aktiv: keine Anmeldung, die API bleibt wie ohne Plugin", async () => {
+    const h = await setup({ auth: { allowedUsers: ["ada"] }, env: { QUINE_BOOTSTRAP_ADMIN: "ada", AUTH_FAKE_SECRET: "" } });
+    expect(h.quine.host.get("@quine/plugin-auth-fake")).toBeDefined();
+    expect(h.quine.auth).toBeUndefined();
+    expect((await h.api("GET", "/api/projects")).status).toBe(200);
+  });
+});
+
 describe("Anbieter und Anmeldung", () => {
   it("GET /api/auth/providers nennt id, Anzeigename und Art; ohne auth-Plugin ist die Liste leer", async () => {
     const h = await auth();
@@ -365,7 +374,7 @@ describe("Start ohne Unterstützung im Storage", () => {
       const dataDir = tempDir();
       writeFileSync(join(dataDir, "plugins.json"), JSON.stringify({ "@quine/plugin-auth-fake": { allowedUsers: ["ada"] } }));
       await expect(
-        startQuine({ env: { QUINE_DATA_DIR: dataDir, QUINE_PLUGINS_DIR: dir }, logger: silentLogger, pluginLogger: () => silentLogger }),
+        startQuine({ env: { QUINE_DATA_DIR: dataDir, QUINE_PLUGINS_DIR: dir, AUTH_FAKE_SECRET: SECRET }, logger: silentLogger, pluginLogger: () => silentLogger }),
       ).rejects.toThrow(/Das auth-Plugin @quine\/plugin-auth-fake braucht ein Storage-Plugin mit auth-Unterstützung \(StorageProvider\.auth\)/);
     } finally {
       rmSync(dir, { recursive: true, force: true });
