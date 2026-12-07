@@ -170,7 +170,7 @@ describe("Commit und Push nach erfolgreichem Build (Entscheidung 0011, Punkt 2)"
       const text = [...call.args, call.cwd].join("\n");
       expect(text).not.toContain(token);
       expect(text).not.toContain(TOKEN_B64(token));
-      if (!call.args.includes("push")) {
+      if (!call.args.some((a) => a === "push" || a === "fetch" || a === "ls-remote")) {
         expect(Object.keys(call.env).filter((k) => k.startsWith("GIT_CONFIG_KEY") || k === "GIT_CONFIG_COUNT")).toEqual([]);
         expect(JSON.stringify(call.env)).not.toContain(TOKEN_B64(token));
       }

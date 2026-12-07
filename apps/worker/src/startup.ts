@@ -8,6 +8,7 @@ import { consoleLogger } from "./log.js";
 import { StartupError, checkImageVersion } from "./probe.js";
 import { DEFAULT_AGENT_TIMEOUT_MS, WorkerSettings, type SettingsBase } from "./settings.js";
 import type { GitRunner } from "./push.js";
+import type { GitBufferRunner } from "./patch.js";
 import { Worker } from "./worker.js";
 
 export { StartupError } from "./probe.js";
@@ -24,6 +25,8 @@ export interface StartOptions {
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
   /** Nur für Tests: andere Git-Ausführung (zeichnet Argumente und Umgebung auf) */
   git?: GitRunner;
+  /** Austauschbar für Tests (Byte-genaue Ausgabe: Diffs von Patch und Sicherung) */
+  gitBuffer?: GitBufferRunner;
 }
 
 export interface PreparedWorker {
@@ -172,6 +175,7 @@ export async function prepareWorker(options: StartOptions = {}): Promise<Prepare
     scm,
     scmName: scmPlugin.manifest.name,
     ...(options.git ? { git: options.git } : {}),
+    ...(options.gitBuffer ? { gitBuffer: options.gitBuffer } : {}),
     config,
     networkAllow,
     log,
