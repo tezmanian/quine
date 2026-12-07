@@ -27,6 +27,7 @@ cp worker-plugins.example.json worker-plugins.json
 ```
 
 1. **`deploy/.env` ausfüllen** (die Datei ist von Git ausgeschlossen; `.env.example` enthält nur Namen):
+   - Optional: `QUINE_LOG_LEVEL` (`debug`, `info`, `warn` oder `error`; ohne Angabe `info`). Mit `info` fehlen die `debug`-Zeilen im Server-Log, darunter die Octokit-Zeilen der GitHub-Plugins (`Octokit { message: 'request' }` samt Anfrage und Laufzeit); wer sie braucht, setzt `QUINE_LOG_LEVEL=debug`. Ein ungültiger Wert verhindert den Start.
    - Optional für die Anmeldung mit auth-Plugin (Entscheidung 0017, ab Teil 3): `QUINE_BOOTSTRAP_ADMIN` (Login-Name des ersten Admins) und `QUINE_DEFAULT_ROLE` (`viewer`, `member` oder `admin`; ohne Angabe `viewer`). Ist ein auth-Plugin aktiv, ist `QUINE_UI_TOKEN` ein Admin-Schlüssel (er umgeht die Anmeldung, bleibt aber der Rückweg, falls sich alle Admins ausgesperrt haben): geheim halten.
    - Tokens zufällig erzeugen: `openssl rand -hex 32` für `QUINE_WORKER_TOKEN` und `QUINE_UI_TOKEN`; dazu `QUINE_WEB_PASSWORD`.
    - Adressen so, wie der **Browser** sie erreicht (Pflicht, `localhost` funktioniert auf einem Server nicht), z. B. bei `192.168.1.50`: `QUINE_WEB_PUBLIC_URL=http://192.168.1.50:3000`,

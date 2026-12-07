@@ -3,6 +3,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { UserRole } from "@quine/plugin-sdk";
 import { readEnvFile } from "./dotenv.js";
+import { parseLogLevel, type LogLevel } from "./log.js";
 
 export type Env = Readonly<Record<string, string | undefined>>;
 
@@ -54,6 +55,8 @@ export interface ServerConfig {
   defaultRole: UserRole;
   /** `QUINE_TRUST_PROXY=1`: `X-Forwarded-For` gilt als Quelle eines Anmeldeversuchs (nur hinter einem vertrauenswürdigen Reverse-Proxy); Standard aus */
   trustProxy: boolean;
+  /** Logstufe des Servers und der Plugins (`QUINE_LOG_LEVEL`: debug | info | warn | error, Standard info); `debug` zeigt u. a. die Octokit-Zeilen */
+  logLevel: LogLevel;
   /** Grundwartezeit je Fehlversuch bei der Anmeldung in ms (wächst mit jedem Fehlversuch, höchstens 5 s); nur für Tests änderbar */
   authFailDelayMs: number;
 }
@@ -173,6 +176,7 @@ export function loadConfig(processEnv: Env = process.env, overrides: Partial<Ser
     bootstrapAdmin: env["QUINE_BOOTSTRAP_ADMIN"]?.trim() || undefined,
     defaultRole: roleFrom(env["QUINE_DEFAULT_ROLE"]),
     trustProxy: env["QUINE_TRUST_PROXY"]?.trim() === "1",
+    logLevel: parseLogLevel(env["QUINE_LOG_LEVEL"]),
     authFailDelayMs: 400,
     ...definedOnly(overrides),
   };

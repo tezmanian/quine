@@ -222,6 +222,25 @@ describe("QUINE_BOOTSTRAP_ADMIN und QUINE_DEFAULT_ROLE (Entscheidung 0017)", () 
   });
 });
 
+describe("QUINE_LOG_LEVEL", () => {
+  const load = (env: Record<string, string>) => loadConfig({ QUINE_DATA_DIR: tempDir(), ...env }).config;
+
+  it("Standard info; leer zählt als nicht gesetzt", () => {
+    expect(load({}).logLevel).toBe("info");
+    expect(load({ QUINE_LOG_LEVEL: "" }).logLevel).toBe("info");
+  });
+
+  it("gültige Werte, Schreibweise egal", () => {
+    expect(load({ QUINE_LOG_LEVEL: "DEBUG" }).logLevel).toBe("debug");
+    expect(load({ QUINE_LOG_LEVEL: " warn " }).logLevel).toBe("warn");
+    expect(load({ QUINE_LOG_LEVEL: "error" }).logLevel).toBe("error");
+  });
+
+  it("ungültiger Wert: klare Startfehlermeldung", () => {
+    expect(() => load({ QUINE_LOG_LEVEL: "laut" })).toThrow(/QUINE_LOG_LEVEL: "laut" ist keine Logstufe \(erlaubt: debug, info, warn, error\)/);
+  });
+});
+
 describe("QUINE_TRUST_PROXY", () => {
   const load = (env: Record<string, string>) => loadConfig({ QUINE_DATA_DIR: tempDir(), ...env }).config;
 
