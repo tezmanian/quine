@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { AgentEvent, AgentTask, Plan, Run, Task, Workspace } from "@quine/plugin-sdk";
 import { PLAN_FILE } from "../src/prompts.js";
-import { TOKEN, cloneOf, createStack, fakeSandbox, git, sleep, waitFor, type Stack } from "./stack.js";
+import { TOKEN, cloneOf, createStack, fakeSandbox, fakeScm, git, sleep, waitFor, type Stack } from "./stack.js";
 
 const PLAN = JSON.stringify({ summary: "Login mit E-Mail", steps: ["Formular", "Route"], files: ["src/login.ts"], tests: ["test/login.test.ts"], risks: ["Passwörter"] });
 const GIT_STATUS = " M src/a.ts\0?? neu datei.txt\0R  b.ts\0a.ts\0";
@@ -752,6 +752,21 @@ describe("Ende-zu-Ende: Patch gescheiterter Läufe (Entscheidung 0019, Baustein 
     const events = runEvents(s, run.id);
     expect(events).toContainEqual({ type: "message", text: "Patch enthält ein Secret und wurde verworfen" });
     expect(JSON.stringify(events)).not.toContain("tok_fake_9f8e7d6c5b4a");
+  });
+
+  it("Agent schreibt sein Token in eine Datei: Job scheitert, kein Branch, kein Patch, Hinweis ohne Wert", async () => {
+    const TOKEN = "fake-agent-token-dummy-7f3a91";
+    const { s, run } = await failedBuild({ workerEnv: { FAKE_AGENT_TOKEN: TOKEN } }, async function* (_task, ws) {
+      changeFile(ws, "notiz.txt", `token=${TOKEN}\n`);
+      yield { type: "done", ok: true, summary: "Fertig" };
+    });
+    expect(s.calls("/patch")).toEqual([]);
+    expect(s.calls("/complete").filter((c) => c.path.includes("/jobs/")).length).toBeLessThanOrEqual(1); // nur die Planung
+    expect(git(fakeScm().remote as string, "branch", "--list", "quine/*").trim()).toBe("");
+    const events = runEvents(s, run.id);
+    expect(events).toContainEqual({ type: "message", text: "Patch enthält ein Secret und wurde verworfen" });
+    expect(JSON.stringify(events)).not.toContain(TOKEN);
+    expect(JSON.stringify(s.requests)).not.toContain(TOKEN);
   });
 
   it("Server hat eine kleinere Grenze: 413 → Hinweis „Patch zu groß für den Server“", async () => {

@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import type { AgentEvent, AgentTask, Run, Workspace } from "@quine/plugin-sdk";
 import { PushError, baseGitEnv, commitAndPush, excludeWorkDir, runGit, scrubSecrets, secretsOf } from "../src/index.js";
 import { silentLogger } from "../src/log.js";
+import { authSecrets, buildKnownSecrets } from "../src/secrets.js";
 import { cloneOf, createStack, fakeSandbox, git, makeRemote, sleep, tempDir, waitFor, type Stack } from "./stack.js";
 
 const PLAN = JSON.stringify({ summary: "Plan", steps: ["a"], files: [], tests: [], risks: [] });
@@ -340,6 +341,7 @@ describe("commitAndPush", () => {
     branch: "quine/t1",
     remoteUrl: remote,
     auth: {},
+    secrets: [],
     title: "Titel",
     taskId: "t1",
     author: { name: "Quine", email: "quine@localhost" },
@@ -369,6 +371,80 @@ describe("commitAndPush", () => {
     write(dir, "drei.txt", "3\n");
     await expect(commitAndPush(input(dir, remote))).rejects.toThrow(/Der Push ist fehlgeschlagen/);
     expect(git(remote, "rev-parse", "refs/heads/quine/t1").trim()).toBe(fremd);
+  });
+
+  describe("Prüfung auf bekannte Secrets", () => {
+    const AGENT = "sk-ant-oat-dummy-agent-0001";
+    const known = () => buildKnownSecrets({ secretNames: ["CLAUDE_CODE_OAUTH_TOKEN", "FEHLT"], source: (n) => (n === "CLAUDE_CODE_OAUTH_TOKEN" ? AGENT : undefined), workerToken: "worker-token-dummy-0002" });
+    const attempt = async (setup: (dir: string) => void) => {
+      const remote = makeRemote();
+      const dir = clone(remote);
+      setup(dir);
+      const head = git(dir, "rev-parse", "HEAD");
+      const error = await commitAndPush(input(dir, remote, { secrets: await known() })).catch((e: unknown) => e);
+      return { remote, dir, head, error };
+    };
+    const expectBlocked = ({ remote, dir, head, error }: Awaited<ReturnType<typeof attempt>>, name: string, value: string): void => {
+      expect(error).toBeInstanceOf(PushError);
+      expect((error as Error).message).toBe(`Die Änderungen enthalten ein Secret (${name}); es wird nichts gepusht`);
+      expect((error as Error).message).not.toContain(value);
+      expect(git(dir, "rev-parse", "HEAD")).toBe(head);
+      expect(git(remote, "branch", "--list", "quine/t1").trim()).toBe("");
+    };
+
+    it("Agent-Token im Arbeitsbaum: kein Commit, kein Push, Meldung mit Namen ohne Wert", async () => {
+      expectBlocked(await attempt((d) => write(d, "notiz.txt", `token=${AGENT}\n`)), "CLAUDE_CODE_OAUTH_TOKEN", AGENT);
+    });
+    it("Worker-Token wird erkannt", async () => {
+      expectBlocked(await attempt((d) => write(d, "x.txt", "worker-token-dummy-0002")), "QUINE_WORKER_TOKEN", "worker-token-dummy-0002");
+    });
+    it("Base64-Form (Header der Zugangsdaten) und Binärdatei werden erkannt", async () => {
+      const b64 = TOKEN_B64("ghs_dummyTokenValue01");
+      const withAuth = async (dir: string, remote: string) => commitAndPush(input(dir, remote, { secrets: authSecrets({ GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${b64}` }) })).catch((e: unknown) => e);
+      const remote = makeRemote();
+      const dir = clone(remote);
+      write(dir, "b64.txt", `h: ${b64}\n`);
+      const error = await withAuth(dir, remote);
+      expect((error as Error).message).toBe("Die Änderungen enthalten ein Secret (GIT_CONFIG_VALUE_0); es wird nichts gepusht");
+      expect((error as Error).message).not.toContain(b64);
+      expectBlocked(await attempt((d) => writeFileSync(join(d, "bin.dat"), Buffer.concat([Buffer.from([0, 1, 2, 255]), Buffer.from(AGENT), Buffer.from([0, 9])]))), "CLAUDE_CODE_OAUTH_TOKEN", AGENT);
+    });
+    it("Inhalt unter .quine/ zählt nicht", async () => {
+      const remote = makeRemote();
+      const dir = clone(remote);
+      write(dir, ".quine/notiz.md", AGENT);
+      write(dir, "ok.txt", "harmlos\n");
+      const result = await commitAndPush(input(dir, remote, { secrets: await known() }));
+      expect(git(remote, "rev-parse", "refs/heads/quine/t1").trim()).toBe(result.commit);
+    });
+    it("Secret in einem wiederverwendeten Commit: PushError, nicht reused", async () => {
+      const remote = makeRemote();
+      const dir = clone(remote);
+      write(dir, "alt.txt", AGENT);
+      git(dir, "add", "-A");
+      git(dir, "commit", "--quiet", "-m", "alt");
+      const error = await commitAndPush(input(dir, remote, { secrets: await known() })).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(PushError);
+      expect((error as Error).message).toContain("(CLAUDE_CODE_OAUTH_TOKEN)");
+      expect((error as Error).message).not.toContain(AGENT);
+      expect(git(remote, "branch", "--list", "quine/t1").trim()).toBe("");
+    });
+    it("ohne Treffer (auch kurze Werte ignoriert) läuft alles wie bisher", async () => {
+      const remote = makeRemote();
+      const dir = clone(remote);
+      write(dir, "ok.txt", "kurz\n");
+      const secrets = [...(await known()), ...authSecrets({ KURZ: "kurz" })];
+      const result = await commitAndPush(input(dir, remote, { secrets }));
+      expect(git(remote, "rev-parse", "refs/heads/quine/t1").trim()).toBe(result.commit);
+    });
+    it("Überlauf der Prüfung: Abbruch statt ungeprüft pushen", async () => {
+      const remote = makeRemote();
+      const dir = clone(remote);
+      write(dir, "gross.txt", "x".repeat(5000));
+      const error = await commitAndPush(input(dir, remote, { secrets: await known(), maxScanBytes: 100 })).catch((e: unknown) => e);
+      expect((error as Error).message).toMatch(/zu groß für die Prüfung/);
+      expect(git(remote, "branch", "--list", "quine/t1").trim()).toBe("");
+    });
   });
 
   it("keine neuen Änderungen, aber der Branch hat schon Commits eines früheren Laufs: reused, nichts committet oder gepusht", async () => {

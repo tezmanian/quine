@@ -9,6 +9,7 @@ import { StartupError, checkImageVersion } from "./probe.js";
 import { DEFAULT_AGENT_TIMEOUT_MS, WorkerSettings, type SettingsBase } from "./settings.js";
 import type { GitRunner } from "./push.js";
 import type { GitBufferRunner } from "./patch.js";
+import { buildKnownSecrets } from "./secrets.js";
 import { Worker } from "./worker.js";
 
 export { StartupError } from "./probe.js";
@@ -157,6 +158,9 @@ export async function prepareWorker(options: StartOptions = {}): Promise<Prepare
   }
 
   const networkAllow = [...new Set([...(host.permissionsOf(agentPlugin.manifest.name)?.network ?? []), ...config.extraNetworkAllow])];
+  // Secrets, die der Worker kennt: die der geladenen Plugins laut Manifest (`permissions.secrets`) und das Worker-Token. Nur lesen, nie loggen.
+  const secretNames = [agentPlugin, sandboxPlugin, scmPlugin].flatMap((p) => [...(host.permissionsOf(p.manifest.name)?.secrets ?? [])]);
+  const knownSecrets = await buildKnownSecrets({ secretNames, source: envSecretSource(env), workerToken: config.workerToken, log });
   const api = new ServerApi({ baseUrl: config.serverUrl, token: config.workerToken, timeoutMs: config.requestTimeoutMs, ...(options.fetch ? { fetch: options.fetch } : {}) });
   // Wirksame Werte ohne UI: eigene Umgebung/Datei vor Standard. Die UI-Werte holt `WorkerSettings` beim Server (Entscheidung 0019 B).
   const fileTimeout = fileConfigs[agentPlugin.manifest.name]?.["timeoutMs"];
@@ -174,6 +178,7 @@ export async function prepareWorker(options: StartOptions = {}): Promise<Prepare
     sandbox,
     scm,
     scmName: scmPlugin.manifest.name,
+    knownSecrets,
     ...(options.git ? { git: options.git } : {}),
     ...(options.gitBuffer ? { gitBuffer: options.gitBuffer } : {}),
     config,

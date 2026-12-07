@@ -31,7 +31,7 @@ import { join, resolve } from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { DockerSandboxProvider, resolveConfig } from "@quine/plugin-sandbox-docker";
-import { SAFE_GIT_ARGS, baseGitEnv, commitAndPush, runGit } from "@quine/worker";
+import { SAFE_GIT_ARGS, authSecrets, baseGitEnv, commitAndPush, runGit } from "@quine/worker";
 import { GithubProvider, TOKEN_SECRET, scrub } from "@quine/plugin-scm-github";
 import type { Logger } from "@quine/plugin-sdk";
 
@@ -168,7 +168,7 @@ async function main(): Promise<number> {
     mkdirSync(join(dir, "quine-try"), { recursive: true });
     writeFileSync(join(dir, "quine-try", `${stamp}.md`), `# Quine: Test des Pull-Request-Ablaufs\n\nErzeugt von try-pr am ${new Date().toISOString()}. Darf geschlossen und gelöscht werden.\n`);
     const pushed = await step(`Commit und Push von ${branch}`, async () => {
-      const r = await commitAndPush({ dir, branch, remoteUrl: cloneUrl, auth: auth.env, title: "Quine: Test des Pull-Request-Ablaufs", taskId: `try-${stamp}`, author: { name: "Quine", email: "quine@localhost" }, log });
+      const r = await commitAndPush({ dir, branch, remoteUrl: cloneUrl, auth: auth.env, secrets: authSecrets(auth.env), title: "Quine: Test des Pull-Request-Ablaufs", taskId: `try-${stamp}`, author: { name: "Quine", email: "quine@localhost" }, log });
       out(`  Commit ${r.commit}`);
       return r;
     });

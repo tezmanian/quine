@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { createPatch, runGitBuffer, type GitBufferRunner } from "../src/patch.js";
 import { baseGitEnv, runGit } from "../src/push.js";
 import { silentLogger } from "../src/log.js";
+import { authSecrets, buildKnownSecrets } from "../src/secrets.js";
 import { git, makeRemote, tempDir } from "./stack.js";
 
 /** Klon wie ihn die Sandbox anlegt, Branch quine/t. */
@@ -16,7 +17,7 @@ function clone(): string {
   return dir;
 }
 
-const create = (dir: string, over: Partial<Parameters<typeof createPatch>[0]> = {}) => createPatch({ dir, auth: {}, maxBytes: 20 * 1024 * 1024, log: silentLogger, ...over });
+const create = (dir: string, over: Partial<Parameters<typeof createPatch>[0]> = {}) => createPatch({ dir, secrets: [], maxBytes: 20 * 1024 * 1024, log: silentLogger, ...over });
 const write = (dir: string, rel: string, content: string | Buffer): void => {
   mkdirSync(join(dir, rel, ".."), { recursive: true });
   writeFileSync(join(dir, rel), content);
@@ -139,9 +140,32 @@ describe("createPatch", () => {
     write(dir, "config.txt", "token=ghp_supergeheimerWert1234\n");
     const lines: string[] = [];
     const log = { debug: (m: string, d?: unknown) => lines.push(m + JSON.stringify(d)), info: (m: string, d?: unknown) => lines.push(m + JSON.stringify(d)), warn: (m: string, d?: unknown) => lines.push(m + JSON.stringify(d)), error: (m: string, d?: unknown) => lines.push(m + JSON.stringify(d)) };
-    const result = await create(dir, { auth: { GIT_CONFIG_VALUE_0: "Authorization: basic abc", TOKEN: "ghp_supergeheimerWert1234" }, log });
+    const result = await create(dir, { secrets: authSecrets({ GIT_CONFIG_VALUE_0: "Authorization: basic abc", TOKEN: "ghp_supergeheimerWert1234" }), log });
     expect(result).toEqual({ kind: "secret" });
     expect(lines.join("\n")).not.toContain("ghp_supergeheimerWert1234");
+  });
+
+  it("Agent-Token und Worker-Token im Patch: verworfen, das Log nennt nur den Namen", async () => {
+    const lines: string[] = [];
+    const log = { debug: () => undefined, info: () => undefined, warn: (m: string, d?: unknown) => lines.push(m + JSON.stringify(d)), error: () => undefined };
+    const secrets = await buildKnownSecrets({ secretNames: ["CLAUDE_CODE_OAUTH_TOKEN"], source: () => "sk-ant-oat-dummy-agent-0001", workerToken: "worker-token-dummy-0002" });
+    for (const [file, value, name] of [["a.txt", "sk-ant-oat-dummy-agent-0001", "CLAUDE_CODE_OAUTH_TOKEN"], ["b.txt", "worker-token-dummy-0002", "QUINE_WORKER_TOKEN"]] as const) {
+      const dir = clone();
+      write(dir, file, `x=${value}\n`);
+      expect(await create(dir, { secrets, log })).toEqual({ kind: "secret" });
+      expect(lines.join("\n")).toContain(name);
+      expect(lines.join("\n")).not.toContain(value);
+    }
+    const clean = clone();
+    write(clean, "ok.txt", "nichts Geheimes\n");
+    expect((await create(clean, { secrets })).kind).toBe("ok");
+  });
+
+  it("Secret in einer Binärdatei (im --binary-Diff komprimiert) wird erkannt", async () => {
+    const dir = clone();
+    write(dir, "blob.bin", Buffer.concat([Buffer.from([0, 1, 2, 255]), Buffer.from("sk-ant-oat-dummy-agent-0001"), Buffer.from([0, 9])]));
+    const secrets = await buildKnownSecrets({ secretNames: ["CLAUDE_CODE_OAUTH_TOKEN"], source: () => "sk-ant-oat-dummy-agent-0001" });
+    expect(await create(dir, { secrets })).toEqual({ kind: "secret" });
   });
 
   it("der echte Index des Klons und der Arbeitsbaum bleiben unverändert; keine temporären Dateien im Klon", async () => {

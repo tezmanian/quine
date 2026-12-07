@@ -5,7 +5,8 @@ import { changedFiles } from "./git-status.js";
 import { createPatch, type GitBufferRunner } from "./patch.js";
 import { Heartbeat, estimateLockMs } from "./heartbeat.js";
 import { PLAN_FILE, planSchema, promptFor, type PlanResult } from "./prompts.js";
-import { commitAndPush, scrubSecrets, secretsOf, type GitRunner } from "./push.js";
+import { commitAndPush, scrubSecrets, type GitRunner } from "./push.js";
+import { authSecrets, mergeSecrets, type NamedSecret } from "./secrets.js";
 import { EventSender, type CancelReason } from "./sender.js";
 import { GitQueue, Snapshotter } from "./snapshot.js";
 
@@ -30,6 +31,11 @@ export interface JobDeps {
   scm: ScmProvider;
   /** Name des geladenen SCM-Plugins; das Projekt muss dasselbe nennen */
   scmName: string;
+  /**
+   * Secrets, die der Worker kennt (Plugins laut Manifest, Worker-Token; ohne `gitAuth`, das gilt je Job). Treffer in Commit, Push
+   * und Patch verhindern ihn. Siehe `buildKnownSecrets`.
+   */
+  knownSecrets?: readonly NamedSecret[];
   /** Austauschbar für Tests */
   git?: GitRunner;
   /** Austauschbar für Tests (Byte-genaue Ausgabe: Diffs von Patch und Sicherung) */
@@ -390,8 +396,13 @@ export class JobRun {
     await this.createAndUpload(dir, state);
   }
 
+  /** Alle bekannten Secrets dieses Jobs: die des Workers plus die Zugangsdaten aus `gitAuth` (Namen = Namen der Umgebungsvariablen). */
+  private allSecrets(): NamedSecret[] {
+    return mergeSecrets(authSecrets(this.auth), this.deps.knownSecrets ?? []);
+  }
+
   private scrub(text: string): string {
-    return scrubSecrets(text, secretsOf(this.auth));
+    return scrubSecrets(text, this.allSecrets().flatMap((s) => s.values));
   }
 
   private async createAndUpload(dir: string, state: { abandoned: boolean }): Promise<void> {
@@ -401,7 +412,7 @@ export class JobRun {
     const result = await this.queue.run(() =>
       createPatch({
         dir,
-        auth: this.auth,
+        secrets: this.allSecrets(),
         maxBytes: this.deps.config.patchMaxBytes,
         ...(this.deps.git ? { git: this.deps.git } : {}),
         ...(this.deps.gitBuffer ? { gitBuffer: this.deps.gitBuffer } : {}),
@@ -475,10 +486,12 @@ export class JobRun {
         branch,
         remoteUrl,
         auth: env,
+        secrets: this.allSecrets(),
         title: task.title,
         taskId: task.id,
         author: { name: this.deps.config.gitAuthorName, email: this.deps.config.gitAuthorEmail },
         ...(this.deps.git ? { git: this.deps.git } : {}),
+        ...(this.deps.gitBuffer ? { gitBuffer: this.deps.gitBuffer } : {}),
         log: this.deps.log,
       }),
     );
