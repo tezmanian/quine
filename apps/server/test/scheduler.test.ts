@@ -448,3 +448,55 @@ describe("Scheduler: Limit-Pause (usage.limitHit)", () => {
     expect((await h.getRun(claim?.run.id ?? "")).status).toBe("cancelled");
   });
 });
+
+describe("Scheduler: isExternallyBlocked (Entscheidung 0020)", () => {
+  it("verhindert build, erlaubt plan; nach Aufheben wird die Aufgabe vergeben", async () => {
+    const h = await setup();
+    const p = await h.project({ maxParallelRuns: 4 });
+    const blocked = await h.task(p.id, { title: "blockiert" });
+    await h.queued(blocked.id);
+    const free = await h.task(p.id, { title: "frei" });
+    const asked: string[] = [];
+    let blockedNow = true;
+    h.quine.scheduler.setExternalBlocker((id, { task, project }) => {
+      asked.push(id);
+      expect(task.id).toBe(id);
+      expect(project.id).toBe(p.id);
+      return id === blocked.id && blockedNow;
+    });
+
+    expect(await h.claim({ kinds: ["build"] })).toBeUndefined();
+    expect(asked).toEqual([blocked.id]); // nur für build gefragt
+    const plan = await h.claim({ kinds: ["plan"] });
+    expect(plan?.task.id).toBe(free.id); // Planen bleibt erlaubt
+
+    blockedNow = false;
+    const build = await h.claim({ kinds: ["build"] });
+    expect(build?.task.id).toBe(blocked.id);
+  });
+
+  it("eine asynchrone Abfrage wird abgewartet; ohne Abfrage ist nichts blockiert", async () => {
+    const h = await setup();
+    const p = await h.project();
+    const t = await h.task(p.id);
+    await h.queued(t.id);
+    h.quine.scheduler.setExternalBlocker(async () => {
+      await sleep(5);
+      return true;
+    });
+    expect(await h.claim({ kinds: ["build"] })).toBeUndefined();
+    h.quine.scheduler.setExternalBlocker(undefined);
+    expect((await h.claim({ kinds: ["build"] }))?.task.id).toBe(t.id);
+  });
+
+  it("eine blockierte Aufgabe hält andere nicht auf", async () => {
+    const h = await setup();
+    const p = await h.project({ maxParallelRuns: 4 });
+    const first = await h.task(p.id, { title: "wichtig", priority: 0 });
+    await h.queued(first.id);
+    const second = await h.task(p.id, { title: "danach", priority: 2 });
+    await h.queued(second.id);
+    h.quine.scheduler.setExternalBlocker((id) => id === first.id);
+    expect((await h.claim({ kinds: ["build"] }))?.task.id).toBe(second.id);
+  });
+});

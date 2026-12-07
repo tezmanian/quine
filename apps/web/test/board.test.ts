@@ -49,6 +49,26 @@ describe("groupBoard", () => {
     expect(byTitle["frei"]).toMatchObject({ blocked: false, blockedText: "" });
   });
 
+  it("zeigt externe Blocker und unfertige Abhängigkeiten (Titel und Status); ab dem Start nicht mehr", () => {
+    const dep = task({ title: "Teil 1", status: "in-review" });
+    const done = task({ title: "Teil 0", status: "done" });
+    const waiting = task({ title: "Teil 2", status: "queued", dependsOn: [dep.id, done.id], externalBlockers: ["owner/x#5"] });
+    const onlyDeps = task({ title: "Teil 3", status: "queued", dependsOn: [dep.id] });
+    const running = task({ title: "Teil 4", status: "running", dependsOn: [dep.id], externalBlockers: ["owner/x#5"] });
+    const queued = groupBoard([dep, done, waiting, onlyDeps, running]).find((c) => c.status === "queued");
+    const byTitle = Object.fromEntries((queued?.tasks ?? []).map((t) => [t.task.title, t]));
+    expect(byTitle["Teil 2"]).toMatchObject({
+      blocked: true,
+      blockedText: "Teil 1 (In Prüfung), owner/x#5 (offen)",
+      externalBlockers: ["owner/x#5"],
+      waitingFor: [{ id: dep.id, title: "Teil 1", status: "in-review" }],
+    });
+    // Wer nur auf eine laufende Abhängigkeit wartet, ist nicht „blockiert“, aber der Grund steht auf der Karte.
+    expect(byTitle["Teil 3"]).toMatchObject({ blocked: false, blockedText: "Teil 1 (In Prüfung)" });
+    const run = groupBoard([dep, running]).find((c) => c.status === "running");
+    expect(run?.tasks[0]).toMatchObject({ blocked: false, blockedText: "", externalBlockers: [] });
+  });
+
   it("ein unbekannter Zustand (neuere Server-Version) bekommt eine eigene Spalte am Ende statt zu verschwinden", () => {
     const columns = groupBoard([task({ status: "done" }), task({ status: "zukunft" as never })]);
     expect(columns.map((c) => c.status)).toEqual(["done", "zukunft"]);

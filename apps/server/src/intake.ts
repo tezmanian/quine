@@ -1,15 +1,18 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { PluginHost, TypedEventBus } from "@quine/core";
-import type { Id, Logger, Project, Task, TaskStatus, TrackerIssue, TrackerProvider } from "@quine/plugin-sdk";
+import type { Id, Logger, Project, Task, TaskStatus, TrackerBlocker, TrackerIssue, TrackerProvider } from "@quine/plugin-sdk";
 import { splitTitle } from "./app.js";
 import type { ServerConfig } from "./config.js";
+import { MAX_BLOCKER_CALLS, SETTLED_OR_RUNNING, SYNCABLE, cycleComment, findCycle, mapBlockers, mergeDependsOn, priorityFromLabels, waitComment, waitItems, waitKey } from "./dependencies.js";
 import { ApiError } from "./errors.js";
 import { latestPullRequest, pullRequestTitle } from "./pull-requests.js";
 import type { TaskService } from "./task-service.js";
 import { planComment, withMarker } from "./ticket-comment.js";
 import { DECISION_LABELS, NO_REASON_HINT, mayDecide, parseApprovers, pickDecision, rejectionReason, safeLogin, supportsLabelDecision, type LabelDecisionTracker } from "./ticket-decision.js";
 import type { UnitOfWork } from "./unit.js";
+
+export { priorityFromLabels };
 
 /** Höchstlänge des Issue-Textes, der übernommen wird (Issue-Texte sind fremde Eingaben und landen in Prompts). */
 export const MAX_ISSUE_BODY = 20_000;
@@ -88,9 +91,16 @@ interface IntakeState {
   reported: string[];
   /** Zeitpunkt, zu dem der Plan-Kommentar zu einem Plan erfolgreich gesendet wurde. Nur Label-Ereignisse ab hier zählen. */
   planCommentAt: Record<Id, string>;
+  /** Offene Blocker je Aufgabe, zu denen es keine Quine-Aufgabe gibt (`externalId`s); der Scheduler baut solche Aufgaben nicht. */
+  externalBlockers: Record<Id, string[]>;
+  /** Einträge in `dependsOn`, die aus dem Ticket stammen (alle anderen sind von Hand oder per API gesetzt und bleiben). */
+  ticketDeps: Record<Id, Id[]>;
 }
 
-const emptyState = (): IntakeState => ({ version: 1, since: {}, outbox: [], reported: [], planCommentAt: {} });
+const emptyState = (): IntakeState => ({ version: 1, since: {}, outbox: [], reported: [], planCommentAt: {}, externalBlockers: {}, ticketDeps: {} });
+
+const stringList = (value: unknown): string[] | undefined =>
+  Array.isArray(value) && value.every((v) => typeof v === "string") ? (value as string[]) : undefined;
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -113,6 +123,15 @@ function parseState(raw: unknown): IntakeState {
   if (Array.isArray(raw["reported"])) state.reported = (raw["reported"] as unknown[]).filter((k): k is string => typeof k === "string");
   if (isObject(raw["planCommentAt"])) {
     for (const [key, value] of Object.entries(raw["planCommentAt"])) if (typeof value === "string" && !Number.isNaN(Date.parse(value))) state.planCommentAt[key] = value;
+  }
+  // Fehlende Felder (ältere Dateien) ergeben leere Werte.
+  for (const field of ["externalBlockers", "ticketDeps"] as const) {
+    const raw_ = raw[field];
+    if (!isObject(raw_)) continue;
+    for (const [key, value] of Object.entries(raw_)) {
+      const list = stringList(value);
+      if (list !== undefined && list.length > 0) state[field][key] = list;
+    }
   }
   return state;
 }
@@ -143,6 +162,9 @@ export class Intake {
   private readonly off: () => void;
   /** Nur im Speicher: Meldungen, die je Plugin höchstens einmal ins Log sollen. */
   private readonly noted = new Set<string>();
+  /** Nur im Speicher: Aufgaben, deren Blocker seit dem Start erfolgreich abgeglichen wurden, und wann zuletzt. */
+  private readonly synced = new Map<Id, number>();
+  private loading: Promise<IntakeState> | undefined;
 
   constructor(private readonly deps: IntakeDeps) {
     this.file = join(deps.config.dataDir, "intake.json");
@@ -212,7 +234,17 @@ export class Intake {
     const since = state.since[project.id];
     // `since` ist der Zeitpunkt VOR der Abfrage: Was währenddessen geändert wird, kommt beim nächsten Mal wieder (Duplikate fängt `externalId` ab).
     const startedAt = this.deps.now().toISOString();
-    const issues = await tracker.listIssues({ project: trackerProject, label: project.intakeLabel, ...(since === undefined ? {} : { since }) });
+    let issues: TrackerIssue[] = [];
+    let listError: unknown;
+    try {
+      issues = await tracker.listIssues({ project: trackerProject, label: project.intakeLabel, ...(since === undefined ? {} : { since }) });
+    } catch (error) {
+      listError = error; // der Abgleich der Blocker läuft trotzdem (er braucht listIssues nicht), der Fehler kommt danach
+    }
+    if (listError !== undefined) {
+      await this.syncDependencies(project, tracker);
+      throw listError;
+    }
     const decider = supportsLabelDecision(tracker) ? tracker : undefined;
     if (!decider && this.noteOnce(`no-label-decision:${pluginName}`)) {
       this.deps.log.info("Tracker-Plugin hat listComments/listLabelEvents nicht: keine Freigabe per Label", { plugin: pluginName });
@@ -227,24 +259,163 @@ export class Intake {
         this.deps.reportError(error, "intake");
       }
     }
+    // Der Abgleich der Blocker darf `since` nicht blockieren, meldet aber den Durchlauf als fehlgeschlagen (wie `accept`).
+    const syncFailed = await this.syncDependencies(project, tracker);
     if (failed > 0) return; // `since` bleibt: der nächste Durchlauf holt alles erneut
     await this.enqueue(async () => {
       (await this.load()).since[project.id] = startedAt;
       await this.save();
     });
+    if (syncFailed > 0) throw new Error(`Abgleich der Blocker für ${syncFailed} Aufgabe(n) von ${project.name} fehlgeschlagen, nächster Durchlauf versucht es erneut`);
   }
 
   /** Legt die Aufgabe an, wenn es zu `externalId` im Projekt noch keine gibt (Prüfung und Insert in derselben Transaktion). */
   private async accept(project: Project, issue: TrackerIssue): Promise<void> {
     const { title, body } = taskFromIssue(issue);
     await this.deps.uow.run(async (tx, out) => {
+      const priority = priorityFromLabels(issue.labels);
       const existing = await tx.tasks.list({ projectId: project.id });
-      if (existing.some((t) => t.source.kind === "tracker" && t.source.externalId === issue.externalId)) return;
-      await this.deps.tasks.createTaskFrom(tx, out, { projectId: project.id, title, body, priority: 1, dependsOn: [] }, {
+      const known = existing.find((t) => t.source.kind === "tracker" && t.source.externalId === issue.externalId);
+      if (known) {
+        // Die Priorität folgt dem Label, solange der Build nicht läuft; Status wird in dieser Transaktion gelesen.
+        if (SYNCABLE.has(known.status) && known.priority !== priority) await tx.tasks.update(known.id, { priority });
+        return;
+      }
+      await this.deps.tasks.createTaskFrom(tx, out, { projectId: project.id, title, body, priority, dependsOn: [] }, {
         kind: "tracker",
         externalId: issue.externalId,
         url: issue.url,
       });
+    });
+  }
+
+  // ---- Reihenfolge und Abhängigkeiten aus dem Ticket (Entscheidung 0020) ---------
+
+  /**
+   * Fragt der Scheduler vor jedem Build: Wartet die Aufgabe auf einen offenen Blocker, zu dem es keine Quine-Aufgabe gibt?
+   * Fail closed: Ist die Aufgabe seit dem Start noch nie abgeglichen worden und hat ihr Tracker `listBlockers`, gilt sie als blockiert.
+   * Liest nur den zwischengespeicherten Zustand und die übergebenen Objekte, nie die Datenbank (der Aufruf kommt aus einer Transaktion).
+   */
+  async isExternallyBlocked(taskId: Id, context: { task: Task; project: Project }): Promise<boolean> {
+    const { task, project } = context;
+    if (task.source.kind !== "tracker" || !project.trackerPlugin) return false;
+    if (!this.deps.trackers.get(project.trackerPlugin)?.listBlockers) return false;
+    if (!this.synced.has(taskId)) return true;
+    return ((await this.load()).externalBlockers[taskId]?.length ?? 0) > 0;
+  }
+
+  /** Offene externe Blocker einer Aufgabe (für die API); leer ab dem Start des Laufs. */
+  async externalBlockersOf(taskId: Id): Promise<string[]> {
+    return [...((await this.load()).externalBlockers[taskId] ?? [])];
+  }
+
+  /**
+   * Gleicht für jede Tracker-Aufgabe des Projekts im Status `new` bis `queued` die Blocker ab (auch ohne Treffer in `listIssues`).
+   * Tracker-Aufrufe laufen nie in einer Transaktion. Gibt die Zahl der fehlgeschlagenen Aufgaben zurück; Fehler sind schon gemeldet.
+   */
+  private async syncDependencies(project: Project, tracker: TrackerProvider): Promise<number> {
+    const listBlockers = tracker.listBlockers?.bind(tracker);
+    if (!listBlockers) return 0;
+    const read = this.deps.uow.read;
+    let failed = 0;
+    let candidates: Task[];
+    try {
+      candidates = (await read.tasks.list({ projectId: project.id })).filter(
+        (t) => t.source.kind === "tracker" && t.source.externalId !== undefined && SYNCABLE.has(t.status),
+      );
+    } catch (error) {
+      this.deps.reportError(error, "intake");
+      return 1;
+    }
+    // Zuerst, was am längsten nicht abgeglichen wurde (nie abgeglichen = ganz vorn), dann die ältere Aufgabe.
+    candidates.sort((a, b) => (this.synced.get(a.id) ?? 0) - (this.synced.get(b.id) ?? 0) || a.createdAt.localeCompare(b.createdAt));
+    if (candidates.length > MAX_BLOCKER_CALLS) {
+      if (this.noteOnce(`blocker-limit:${project.id}`)) {
+        this.deps.reportError(new Error(`Projekt ${project.name}: höchstens ${MAX_BLOCKER_CALLS} Blocker-Abfragen je Durchlauf, die übrigen Aufgaben folgen in den nächsten Durchläufen`), "intake");
+      }
+      candidates = candidates.slice(0, MAX_BLOCKER_CALLS);
+    }
+    for (const task of candidates) {
+      try {
+        await this.syncTask(task, listBlockers);
+      } catch (error) {
+        failed++;
+        this.deps.reportError(error, "intake");
+      }
+    }
+    try {
+      await this.cleanState();
+    } catch (error) {
+      this.deps.reportError(error, "intake");
+    }
+    return failed;
+  }
+
+  private async syncTask(task: Task, listBlockers: (externalId: string) => Promise<TrackerBlocker[]>): Promise<void> {
+    const externalId = task.source.externalId as string;
+    const blockers = await listBlockers(externalId); // Fehler: bisheriger Stand bleibt, nächster Durchlauf wiederholt
+    const state = await this.load();
+    const outcome = await this.deps.uow.run(async (tx) => {
+      const current = await tx.tasks.get(task.id);
+      if (!current || !SYNCABLE.has(current.status)) return undefined; // inzwischen gestartet: nichts mehr ändern
+      const all = await tx.tasks.list();
+      const mapped = mapBlockers(current, blockers, all);
+      const merged = mergeDependsOn(current.id, current.dependsOn, state.ticketDeps[current.id] ?? [], mapped.deps);
+      const cycle = findCycle(all, current.id, merged.dependsOn);
+      if (cycle) return { current, mapped, cycle, merged, dependencies: [] as Task[] };
+      const changed = merged.dependsOn.length !== current.dependsOn.length || merged.dependsOn.some((id, i) => id !== current.dependsOn[i]);
+      if (changed) await tx.tasks.update(current.id, { dependsOn: merged.dependsOn });
+      const dependencies = merged.dependsOn.map((id) => all.find((t) => t.id === id)).filter((t): t is Task => t !== undefined);
+      return { current, mapped, cycle: undefined, merged, dependencies };
+    });
+    if (!outcome) return;
+    const { current, mapped, merged } = outcome;
+    if (outcome.cycle) {
+      const names = blockers.map((b) => b.externalId).sort();
+      const key = `cycle:${current.id}:${names.join(",")}`;
+      await this.enqueue(async () => {
+        const st = await this.load();
+        if (st.reported.includes(key)) return;
+        this.deps.reportError(new Error(`Abhängigkeiten zu ${externalId} ergeben einen Kreis und werden nicht übernommen`), "intake");
+        this.once(st, key, { taskId: current.id, kind: "comment", value: withMarker(cycleComment(names), "cycle", current.id) });
+        await this.save();
+      });
+      return;
+    }
+    await this.enqueue(async () => {
+      const st = await this.load();
+      if (mapped.external.length > 0) st.externalBlockers[task.id] = mapped.external;
+      else delete st.externalBlockers[task.id];
+      if (merged.ticketDeps.length > 0) st.ticketDeps[task.id] = merged.ticketDeps;
+      else delete st.ticketDeps[task.id];
+      this.synced.set(task.id, this.deps.now().getTime());
+      // Wartet die Aufgabe nur noch auf Abhängigkeiten, einmal je Stand ein Kommentar.
+      if (current.status === "queued" || current.status === "approved") {
+        const items = waitItems(current, outcome.dependencies, mapped.external);
+        if (items.length > 0) this.once(st, waitKey(current.id, items), { taskId: current.id, kind: "comment", value: withMarker(waitComment(items), "waiting", current.id) });
+      }
+      await this.save();
+    });
+  }
+
+  /** Räumt Einträge für Aufgaben auf, die laufen, erledigt oder verschwunden sind. */
+  private async cleanState(): Promise<void> {
+    const state = await this.load();
+    const ids = new Set([...Object.keys(state.externalBlockers), ...Object.keys(state.ticketDeps)]);
+    if (ids.size === 0) return;
+    const gone: Id[] = [];
+    for (const id of ids) {
+      const task = await this.deps.uow.read.tasks.get(id);
+      if (!task || SETTLED_OR_RUNNING.has(task.status)) gone.push(id);
+    }
+    if (gone.length === 0) return;
+    await this.enqueue(async () => {
+      const st = await this.load();
+      for (const id of gone) {
+        delete st.externalBlockers[id];
+        delete st.ticketDeps[id];
+      }
+      await this.save();
     });
   }
 
@@ -433,17 +604,22 @@ export class Intake {
 
   // ---- Datei ------------------------------------------------------------
 
-  private async load(): Promise<IntakeState> {
-    if (this.state) return this.state;
+  private load(): Promise<IntakeState> {
+    if (this.state) return Promise.resolve(this.state);
+    // Gleichzeitige Aufrufe (Durchlauf, Scheduler, API) teilen sich ein Lesen, sonst ginge eine Änderung verloren.
+    this.loading ??= this.read().then((state) => (this.state = state));
+    return this.loading;
+  }
+
+  private async read(): Promise<IntakeState> {
     try {
-      this.state = parseState(JSON.parse(await readFile(this.file, "utf8")));
+      return parseState(JSON.parse(await readFile(this.file, "utf8")));
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
         this.deps.log.warn("intake.json ist beschädigt und wird ignoriert (Start ohne since)", { message: error instanceof Error ? error.message.split("\n")[0] : String(error) });
       }
-      this.state = emptyState();
+      return emptyState();
     }
-    return this.state;
   }
 
   /** Atomar: in eine temporäre Datei schreiben, dann umbenennen. */
@@ -453,6 +629,10 @@ export class Intake {
     if (this.state.reported.length > 5000) this.state.reported = this.state.reported.slice(-5000);
     const planKeys = Object.keys(this.state.planCommentAt);
     if (planKeys.length > 5000) for (const key of planKeys.slice(0, planKeys.length - 5000)) delete this.state.planCommentAt[key];
+    for (const field of ["externalBlockers", "ticketDeps"] as const) {
+      const keys = Object.keys(this.state[field]);
+      if (keys.length > 5000) for (const key of keys.slice(0, keys.length - 5000)) delete this.state[field][key];
+    }
     await mkdir(dirname(this.file), { recursive: true });
     const tmp = `${this.file}.tmp`;
     await writeFile(tmp, `${JSON.stringify(this.state, null, 2)}\n`, "utf8");

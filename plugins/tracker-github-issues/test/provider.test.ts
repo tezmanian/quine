@@ -374,3 +374,110 @@ describe("Fehler", () => {
     expect(scrub("nichts", undefined)).toBe("nichts");
   });
 });
+
+describe("listBlockers", () => {
+  const blocker = (n: number, over: Record<string, unknown> = {}) => ({ number: n, state: "open", repository_url: "https://api.github.com/repos/acme/widgets", ...over });
+  const PATH = `${API}/issues/5/dependencies/blocked_by`;
+
+  it("ruft den richtigen Pfad, bildet externalId (auch für andere Repos) und closed aus state", async () => {
+    server.use(
+      http.get(PATH, async ({ request }) => {
+        await record(request);
+        return HttpResponse.json([blocker(31), blocker(7, { state: "closed", repository_url: "https://api.github.com/repos/other/lib" })]);
+      }),
+    );
+    expect(await provider().listBlockers("acme/widgets#5")).toEqual([
+      { externalId: "acme/widgets#31", closed: false },
+      { externalId: "other/lib#7", closed: true },
+    ]);
+    expect(calls()).toEqual(["GET /issues/5/dependencies/blocked_by"]);
+    expect(new URL(seen[0]?.url ?? "").searchParams.get("per_page")).toBe("100");
+    expect(seen[0]?.auth).toBe(`token ${TOKEN}`);
+  });
+
+  it("folgt dem Seitenumbruch", async () => {
+    server.use(
+      http.get(PATH, async ({ request }) => {
+        await record(request);
+        const page = new URL(request.url).searchParams.get("page");
+        if (page === "2") return HttpResponse.json([blocker(3)]);
+        return HttpResponse.json([blocker(1), blocker(2)], { headers: { link: `<${PATH}?per_page=100&page=2>; rel="next"` } });
+      }),
+    );
+    expect((await provider().listBlockers("acme/widgets#5")).map((b) => b.externalId)).toEqual(["acme/widgets#1", "acme/widgets#2", "acme/widgets#3"]);
+    expect(seen).toHaveLength(2);
+  });
+
+  it("keine Blocker: leere Liste", async () => {
+    server.use(http.get(PATH, () => HttpResponse.json([])));
+    expect(await provider().listBlockers("acme/widgets#5")).toEqual([]);
+  });
+
+  it.each([
+    ["fremder Host", { repository_url: "https://evil.example/repos/acme/widgets" }],
+    ["kaputte repository_url", { repository_url: "kein url" }],
+    ["fehlende repository_url", { repository_url: undefined }],
+    ["falscher Pfad", { repository_url: "https://api.github.com/repos/acme" }],
+    ["ungültige Nummer", { number: 0 }],
+  ])("Antwort mit %s: TrackerError", async (_name, over) => {
+    server.use(http.get(PATH, () => HttpResponse.json([blocker(1, over)])));
+    await expect(provider().listBlockers("acme/widgets#5")).rejects.toThrow(TrackerError);
+  });
+
+  it.each([401, 403, 404])("Status %i: TrackerError mit Status, ohne Token", async (status) => {
+    server.use(http.get(PATH, () => HttpResponse.json({ message: `Fehler ${TOKEN}` }, { status })));
+    const error = (await provider().listBlockers("acme/widgets#5").catch((e: unknown) => e)) as TrackerError;
+    expect(error).toBeInstanceOf(TrackerError);
+    expect(error.status).toBe(status);
+    expect(error.message).toContain("Blocker lesen");
+    expect(error.message).not.toContain(TOKEN);
+    if (status === 403) expect(error.message).toContain("Issues: Read");
+  });
+
+  it("Netzfehler: Meldung ohne Token", async () => {
+    server.use(http.get(PATH, () => HttpResponse.error()));
+    const error = (await provider().listBlockers("acme/widgets#5").catch((e: unknown) => e)) as TrackerError;
+    expect(error).toBeInstanceOf(TrackerError);
+    expect(error.message).toMatch(/nicht erreichbar/);
+    expect(error.message).not.toContain(TOKEN);
+  });
+
+  it("Zeitlimit: eine hängende Antwort bricht ab", async () => {
+    const real = AbortSignal.timeout.bind(AbortSignal);
+    const spy = vi.spyOn(AbortSignal, "timeout").mockImplementation(() => real(40));
+    try {
+      const hanging = ((_url: unknown, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal?.reason)))) as typeof fetch;
+      const p = new GithubIssuesProvider({ secrets: async () => TOKEN, log: quiet, fetch: hanging });
+      const error = (await p.listBlockers("acme/widgets#5").catch((e: unknown) => e)) as TrackerError;
+      expect(error).toBeInstanceOf(TrackerError);
+      expect(error.message).toMatch(/nicht erreichbar/);
+      expect(error.message).not.toContain(TOKEN);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("ungültige externalId oder fehlendes Token: die API wird nicht gerufen", async () => {
+    await expect(provider().listBlockers("kaputt")).rejects.toThrow(TrackerError);
+    await expect(provider(undefined).listBlockers("acme/widgets#5")).rejects.toThrow(/nicht gesetzt/);
+    expect(seen).toEqual([]);
+  });
+});
+
+describe("Prioritäts-Labels", () => {
+  it("setStatus lässt quine-prio:*-Labels stehen und entfernt nur andere quine:-Labels", async () => {
+    const removed: string[] = [];
+    server.use(
+      http.get(`${API}/issues/4`, () => HttpResponse.json(issueJson(4, { labels: [{ name: "quine-prio:0" }, { name: "quine-prio:2" }, { name: "quine:planning" }, { name: "quine" }, { name: "bug" }] }))),
+      http.get(`${API}/labels/:name`, () => HttpResponse.json({ name: "x" })),
+      http.post(`${API}/issues/4/labels`, () => HttpResponse.json([])),
+      http.delete(`${API}/issues/4/labels/:name`, ({ params }) => {
+        removed.push(decodeURIComponent(String(params["name"])));
+        return HttpResponse.json([]);
+      }),
+    );
+    await provider().setStatus("acme/widgets#4", "queued");
+    expect(removed).toEqual(["quine:planning"]);
+  });
+});

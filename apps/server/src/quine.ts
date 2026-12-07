@@ -134,6 +134,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   const trackers = new TrackerRegistry(host);
   const tasks = new TaskService({ uow, workflow, worker, scm, trackers, log, now, autoTriage: options.autoTriage ?? true });
   const intake = new Intake({ uow, tasks, trackers, bus, config, log, now, reportError: (error, source) => reportError(error, source) });
+  scheduler.setExternalBlocker((taskId, context) => intake.isExternallyBlocked(taskId, context));
 
   return {
     config,

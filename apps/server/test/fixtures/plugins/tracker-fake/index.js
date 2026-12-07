@@ -1,5 +1,6 @@
 // Fake-Tracker: liefert die Issues aus globalThis.__fakeTracker.issues und hält fest, was der Server von ihm will.
 // Fehler lassen sich je Methode einstellen (`listError`, `setStatusError`, `linkError`, `commentError`, `listCommentsError`, `listLabelEventsError`), ein Fehler je Projekt über `listErrorFor`.
+// `blockers` (je externalId: [{ externalId, closed }]) liefert listBlockers, Fehler über `listBlockersError`; `noListBlockers = true` entfernt die Methode ganz.
 // `comments` und `labelEvents` (je externalId) liefern listComments/listLabelEvents; `noLabelDecision = true` entfernt beide Methoden ganz.
 export default function factory() {
   const state = (globalThis.__fakeTracker ??= {});
@@ -7,6 +8,7 @@ export default function factory() {
   state.calls ??= [];
   state.comments ??= {};
   state.labelEvents ??= {};
+  state.blockers ??= {};
   const tracker = {
     id: "fake-tracker",
     listIssues: async (query) => {
@@ -38,6 +40,13 @@ export default function factory() {
       state.calls.push({ method: "listLabelEvents", externalId, opts: opts ? { ...opts } : undefined });
       if (state.listLabelEventsError) throw new Error(state.listLabelEventsError);
       return structuredClone(state.labelEvents[externalId] ?? []);
+    };
+  }
+  if (!state.noListBlockers) {
+    tracker.listBlockers = async (externalId) => {
+      state.calls.push({ method: "listBlockers", externalId });
+      if (state.listBlockersError) throw new Error(state.listBlockersError);
+      return structuredClone(state.blockers[externalId] ?? []);
     };
   }
   return tracker;

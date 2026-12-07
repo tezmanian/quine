@@ -1,8 +1,10 @@
 import type { AgentEvent, Plan, Project, Run, Task } from "@quine/plugin-sdk";
 
-/** Aufgabe, wie die API des Servers sie ausliefert (`blockedBy` und der PR des jüngsten Laufs kommen dazu). */
+/** Aufgabe, wie die API des Servers sie ausliefert (`blockedBy`, `externalBlockers` und der PR des jüngsten Laufs kommen dazu). */
 export type TaskView = Task & {
   blockedBy: { id: string; status: string }[];
+  /** Offene Blocker aus dem Ticket ohne Quine-Aufgabe (`externalId`s); fehlt bei älteren Servern */
+  externalBlockers?: string[];
   pullRequest?: { number: number; url: string };
 };
 

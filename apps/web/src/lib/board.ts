@@ -27,10 +27,22 @@ export interface BoardColumn {
 
 export interface BoardTask {
   task: TaskView;
-  /** Eine Abhängigkeit ist abgebrochen oder fehlgeschlagen: Der Build wartet, bis jemand eingreift. */
+  /** Eine Abhängigkeit ist abgebrochen oder fehlgeschlagen oder ein offener Blocker im Ticket hat keine Quine-Aufgabe: Der Build wartet. */
   blocked: boolean;
-  /** Was blockiert, als lesbarer Text (leer, wenn nicht blockiert) */
+  /** Worauf die Aufgabe wartet, als lesbarer Text (leer, wenn sie auf nichts wartet) */
   blockedText: string;
+  /** Offene externe Blocker (`externalId`s bzw. Nummern aus dem Ticket) */
+  externalBlockers: string[];
+  /** Noch nicht erledigte Abhängigkeiten, die das Board kennt: Titel und Status */
+  waitingFor: { id: string; title: string; status: string }[];
+}
+
+/** Zustände, in denen die Aufgabe noch auf ihre Abhängigkeiten wartet (vor dem Start des Laufs). */
+const NOT_STARTED: ReadonlySet<string> = new Set(["new", "triage", "waiting-for-info", "planning", "awaiting-approval", "approved", "queued", "rejected"]);
+
+/** Lesbarer Text zu den externen Blockern: `owner/x#5 (offen)`. */
+export function externalBlockerText(blockers: readonly string[]): string {
+  return blockers.map((b) => `${b} (offen)`).join(", ");
 }
 
 const compare = (a: TaskView, b: TaskView): number => a.priority - b.priority || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id);
@@ -41,6 +53,7 @@ const compare = (a: TaskView, b: TaskView): number => a.priority - b.priority ||
  * Leere Spalten bleiben nur, wenn sie zu `keep` gehören; Zustände, die das Board nicht kennt, kommen ans Ende.
  */
 export function groupBoard(tasks: readonly TaskView[], options: { keep?: readonly string[] } = {}): BoardColumn[] {
+  const byId = new Map(tasks.map((t) => [t.id, t]));
   const keep = new Set(options.keep ?? []);
   const known = new Set<string>(BOARD_ORDER);
   const byStatus = new Map<string, TaskView[]>();
@@ -59,11 +72,21 @@ export function groupBoard(tasks: readonly TaskView[], options: { keep?: readonl
       label: statusLabel(status),
       tasks: list.map((task) => {
         const blockers = task.blockedBy ?? [];
-        return {
-          task,
-          blocked: blockers.length > 0,
-          blockedText: blockers.map((b) => `${b.id.slice(0, 8)} (${statusLabel(b.status)})`).join(", "),
-        };
+        const external = NOT_STARTED.has(task.status) ? (task.externalBlockers ?? []) : [];
+        const dead = new Set(blockers.map((b) => b.id));
+        const waitingFor = NOT_STARTED.has(task.status)
+          ? task.dependsOn
+              .filter((id) => !dead.has(id))
+              .map((id) => byId.get(id))
+              .filter((dep): dep is TaskView => dep !== undefined && dep.status !== "done" && dep.status !== "cancelled" && dep.status !== "failed")
+              .map((dep) => ({ id: dep.id, title: dep.title, status: dep.status }))
+          : [];
+        const parts = [
+          ...blockers.map((b) => `${b.id.slice(0, 8)} (${statusLabel(b.status)})`),
+          ...waitingFor.map((w) => `${w.title} (${statusLabel(w.status)})`),
+          ...(external.length > 0 ? [externalBlockerText(external)] : []),
+        ];
+        return { task, blocked: blockers.length > 0 || external.length > 0, blockedText: parts.join(", "), externalBlockers: external, waitingFor };
       }),
     });
   }

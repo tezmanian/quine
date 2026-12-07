@@ -53,6 +53,11 @@ export interface FakeTrackerState {
   labelEvents?: Record<string, { label: string; actor: string; action: "added" | "removed"; at: string }[]>;
   listCommentsError?: string | undefined;
   listLabelEventsError?: string | undefined;
+  /** Blocker je externalId (für listBlockers) und ein Fehler dafür */
+  blockers: Record<string, { externalId: string; closed: boolean }[]>;
+  listBlockersError?: string | undefined;
+  /** Der Tracker hat listBlockers nicht (muss vor dem Start von `setup` gelten: siehe `SetupOptions.trackerWithoutBlockers`) */
+  noListBlockers?: boolean;
   /** Der Tracker hat listComments und listLabelEvents nicht (muss vor dem Start von `setup` gelten: siehe `SetupOptions.trackerWithoutLabelDecision`) */
   noLabelDecision?: boolean;
 }
@@ -150,6 +155,8 @@ export interface SetupOptions {
   now?: () => Date;
   /** Der Fake-Tracker hat keine Methoden für die Freigabe per Label */
   trackerWithoutLabelDecision?: boolean;
+  /** Der Fake-Tracker hat `listBlockers` nicht */
+  trackerWithoutBlockers?: boolean;
   /** Logger des Servers (Standard: stumm) */
   logger?: Logger;
 }
@@ -158,7 +165,7 @@ export interface SetupOptions {
 export async function setup(options: SetupOptions = {}): Promise<Harness> {
   const dataDir = options.config?.dataDir ?? tempDir();
   (globalThis as unknown as { __fakeScm?: FakeScmState }).__fakeScm = { calls: [], prStates: {}, nextNumber: 1 };
-  (globalThis as unknown as { __fakeTracker?: FakeTrackerState }).__fakeTracker = { issues: [], calls: [], comments: {}, labelEvents: {}, ...(options.trackerWithoutLabelDecision ? { noLabelDecision: true } : {}) };
+  (globalThis as unknown as { __fakeTracker?: FakeTrackerState }).__fakeTracker = { issues: [], calls: [], comments: {}, labelEvents: {}, blockers: {}, ...(options.trackerWithoutLabelDecision ? { noLabelDecision: true } : {}), ...(options.trackerWithoutBlockers ? { noListBlockers: true } : {}) };
   const quine = await startQuine({
     env: { QUINE_WORKER_TOKEN: TOKEN, QUINE_PLUGINS_DIR: pluginsDir(), ...options.env },
     config: { dataDir, dbPath: ":memory:", retryDelayMs: 0, ...options.config },

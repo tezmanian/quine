@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { TASK_STATUSES } from "@quine/core";
 import type { Logger, Project, Task } from "@quine/plugin-sdk";
-import { MAX_ISSUE_BODY, TRUNCATED_NOTE, taskFromIssue, trackerProjectFromRepoUrl } from "../src/intake.js";
+import { MAX_ISSUE_BODY, TRUNCATED_NOTE, priorityFromLabels, taskFromIssue, trackerProjectFromRepoUrl } from "../src/intake.js";
 import { pullRequestTitle } from "../src/pull-requests.js";
 import { MAX_REASON, hasQuineMarker, mayDecide, parseApprovers, pickDecision, rejectionReason } from "../src/ticket-decision.js";
 import { ofType, pushResult, setup, sleep, tempDir, type FakeIssue, type Harness } from "./helpers.js";
@@ -844,5 +844,430 @@ describe("Quine setzt quine:freigeben und quine:ablehnen nie selbst", () => {
     expect(calls.sort()).toEqual(["externalId, entry.value", 'task.source.externalId ?? "", task.status']);
     const plugin = readFileSync(join(src, "..", "..", "..", "plugins", "tracker-github-issues", "src", "provider.ts"), "utf8") + readFileSync(join(src, "..", "..", "..", "plugins", "tracker-github-issues", "src", "index.ts"), "utf8");
     expect(plugin).not.toMatch(/quine:(freigeben|ablehnen)/);
+  });
+});
+
+// ---- Reihenfolge und Abhängigkeiten aus dem Ticket (Entscheidung 0020) ---------
+
+const id = (n: number): string => `acme/widgets#${n}`;
+const blocker = (externalId: string, closed = false) => ({ externalId, closed });
+const stateOf = (h: Harness): { externalBlockers: Record<string, string[]>; ticketDeps: Record<string, string[]>; reported: string[] } =>
+  JSON.parse(readFileSync(join(h.dataDir, "intake.json"), "utf8"));
+const byNumber = async (h: Harness, projectId: string, n: number): Promise<Task> => {
+  const task = (await tasksOf(h, projectId)).find((t) => t.source.externalId === id(n));
+  if (!task) throw new Error(`keine Aufgabe zu ${id(n)}`);
+  return task;
+};
+const fresh = async (h: Harness, taskId: string): Promise<Task> => {
+  const task = await h.quine.storage.tasks.get(taskId);
+  if (!task) throw new Error("Aufgabe weg");
+  return task;
+};
+const waitingComments = (h: Harness): string[] => bodies(h).filter((b) => b.includes("<!-- quine:waiting"));
+const cycleComments = (h: Harness): string[] => bodies(h).filter((b) => b.includes("<!-- quine:cycle"));
+const buildClaim = (h: Harness) => h.claim({ kinds: ["build"] });
+const finishBuild = async (h: Harness, claim: Awaited<ReturnType<typeof buildClaim>>): Promise<void> => {
+  const r = await h.worker(`/jobs/${claim?.job.id}/complete`, { lockToken: claim?.job.lockToken, result: pushResult(claim?.task.id ?? "") });
+  if (r.status !== 200) throw new Error(`complete: ${r.status}`);
+};
+
+describe("Priorität aus Labels", () => {
+  it.each([
+    [["quine"], 1],
+    [["quine", "quine-prio:0"], 0],
+    [["quine", "quine-prio:2"], 2],
+    [["quine", "quine-prio:3"], 3],
+    [["quine", "quine-prio:3", "quine-prio:1", "quine-prio:2"], 1],
+    [["quine", "quine-prio:4", "quine-prio:x", "quine-prio:-1", "quine-prio:01", "Quine-Prio:0", "quine:prio:0"], 1],
+    [["quine", "quine-prio:4", "quine-prio:2"], 2],
+  ] as [string[], number][])("%j → Priorität %i", (labels, expected) => {
+    expect(priorityFromLabels(labels)).toBe(expected);
+  });
+
+  it("neue Aufgaben bekommen die Priorität aus dem Label; ein Label-Wechsel ändert sie bis queued, danach nicht mehr", async () => {
+    const h = await setup();
+    const p = await trackerProject(h, { automation: "semi-auto" });
+    h.tracker.issues.push(issue(1, { labels: ["quine", "quine-prio:0"] }), issue(2));
+    await h.quine.intake.pollOnce();
+    expect((await byNumber(h, p.id, 1)).priority).toBe(0);
+    const t2 = await byNumber(h, p.id, 2);
+    expect(t2.priority).toBe(1);
+
+    h.tracker.issues[0] = issue(1, { labels: ["quine", "quine-prio:3"] });
+    h.tracker.issues[1] = issue(2, { labels: ["quine", "quine-prio:2", "quine-prio:0"] });
+    await h.quine.intake.pollOnce();
+    expect((await byNumber(h, p.id, 1)).priority).toBe(3);
+    expect((await fresh(h, t2.id)).priority).toBe(0);
+
+    // Ab running ändert sich nichts mehr.
+    await h.queued(t2.id);
+    await buildClaim(h);
+    expect((await fresh(h, t2.id)).status).toBe("running");
+    h.tracker.issues[1] = issue(2, { labels: ["quine", "quine-prio:3"] });
+    await h.quine.intake.pollOnce();
+    expect((await fresh(h, t2.id)).priority).toBe(0);
+    expect(errors(h)).toEqual([]);
+  });
+});
+
+describe("Abhängigkeiten aus dem Ticket: Blocker mit Quine-Aufgabe", () => {
+  it("→ dependsOn und ticketDeps; geplant wird sofort, gebaut erst, wenn der Blocker done ist; Warte-Kommentar einmal", async () => {
+    const h = await setup();
+    const p = await trackerProject(h, { automation: "semi-auto", maxParallelRuns: 4 });
+    h.tracker.issues.push(issue(1), issue(2));
+    h.tracker.blockers[id(2)] = [blocker(id(1))];
+    await h.quine.intake.pollOnce();
+    const t1 = await byNumber(h, p.id, 1);
+    const t2 = await byNumber(h, p.id, 2);
+    expect(t2.dependsOn).toEqual([t1.id]);
+    expect(stateOf(h).ticketDeps).toEqual({ [t2.id]: [t1.id] });
+    expect(stateOf(h).externalBlockers).toEqual({});
+
+    await h.queued(t1.id); // Planen von #2 war nicht blockiert (t1 zuerst, gleiche Priorität)
+    await h.queued(t2.id);
+    const first = await buildClaim(h);
+    expect(first?.task.id).toBe(t1.id);
+    await finishBuild(h, first);
+    expect(await buildClaim(h)).toBeUndefined(); // t1 ist in-review, noch nicht gemergt
+
+    await h.quine.intake.pollOnce();
+    await h.quine.intake.pollOnce();
+    expect(waitingComments(h)).toHaveLength(1);
+    expect(waitingComments(h)[0]).toContain("Wartet auf #1 (noch nicht gemergt).");
+    expect(waitingComments(h)[0]).toContain(`task=${t2.id}`);
+    expect(callsOf(h, "comment").find((c) => String(c["body"]).includes("quine:waiting"))?.["externalId"]).toBe(id(2));
+
+    await h.quine.storage.tasks.update(t1.id, { status: "done" });
+    expect((await buildClaim(h))?.task.id).toBe(t2.id);
+    expect(errors(h)).toEqual([]);
+  });
+
+  it("über Projekte hinweg: die Aufgabe eines anderen Projekts mit gleicher externalId zählt", async () => {
+    const h = await setup();
+    const a = await trackerProject(h, { name: "A" });
+    const b = await h.project({ name: "B", repoUrl: "https://example.test/other/lib", trackerPlugin: TRACKER });
+    h.tracker.issues.push(issue(1), { ...issue(1), project: "other/lib", externalId: "other/lib#9", url: "https://example.test/other/lib/issues/9" });
+    h.tracker.blockers[id(1)] = [blocker("other/lib#9")];
+    await h.quine.intake.pollOnce();
+    await h.quine.intake.pollOnce(); // #9 existiert erst nach dem ersten Durchlauf von Projekt B
+    const other = (await tasksOf(h, b.id))[0];
+    expect((await byNumber(h, a.id, 1)).dependsOn).toEqual([other?.id]);
+    expect(stateOf(h).externalBlockers).toEqual({});
+  });
+
+  it("Blocker entfernt → Abhängigkeit weg; per API gesetzte Einträge bleiben; Abgleich auch ohne Treffer in listIssues", async () => {
+    const h = await setup();
+    const p = await trackerProject(h);
+    const manual = await h.task(p.id, { title: "von Hand" });
+    h.tracker.issues.push(issue(1), issue(2));
+    h.tracker.blockers[id(2)] = [blocker(id(1))];
+    await h.quine.intake.pollOnce();
+    const t1 = await byNumber(h, p.id, 1);
+    const t2 = await byNumber(h, p.id, 2);
+    await h.quine.storage.tasks.update(t2.id, { dependsOn: [manual.id, t1.id] });
+
+    h.tracker.issues.length = 0; // listIssues liefert nichts mehr
+    h.tracker.blockers[id(2)] = [];
+    await h.quine.intake.pollOnce();
+    expect((await fresh(h, t2.id)).dependsOn).toEqual([manual.id]);
+    expect(stateOf(h).ticketDeps).toEqual({});
+  });
+
+  it("ein Eintrag, der schon von Hand gesetzt ist, bleibt auch nach Entfernen im Ticket", async () => {
+    const h = await setup();
+    const p = await trackerProject(h);
+    h.tracker.issues.push(issue(1), issue(2));
+    await h.quine.intake.pollOnce();
+    const t1 = await byNumber(h, p.id, 1);
+    const t2 = await byNumber(h, p.id, 2);
+    await h.quine.storage.tasks.update(t2.id, { dependsOn: [t1.id] });
+    h.tracker.blockers[id(2)] = [blocker(id(1))];
+    await h.quine.intake.pollOnce();
+    h.tracker.blockers[id(2)] = [];
+    await h.quine.intake.pollOnce();
+    expect((await fresh(h, t2.id)).dependsOn).toEqual([t1.id]);
+  });
+
+  it("ein Blocker, der das Ticket selbst ist, wird ignoriert", async () => {
+    const h = await setup();
+    const p = await trackerProject(h);
+    h.tracker.issues.push(issue(1));
+    h.tracker.blockers[id(1)] = [blocker(id(1))];
+    await h.quine.intake.pollOnce();
+    const t1 = await byNumber(h, p.id, 1);
+    expect(t1.dependsOn).toEqual([]);
+    expect(stateOf(h).externalBlockers).toEqual({});
+    expect(errors(h)).toEqual([]);
+  });
+
+  it("Blocker mit abgebrochener Aufgabe blockiert weiter; Warte-Kommentar und API nennen den Zustand", async () => {
+    const h = await setup();
+    const p = await trackerProject(h, { automation: "semi-auto", maxParallelRuns: 4 });
+    h.tracker.issues.push(issue(1), issue(2));
+    h.tracker.blockers[id(2)] = [blocker(id(1), true)];
+    await h.quine.intake.pollOnce();
+    const t1 = await byNumber(h, p.id, 1);
+    const t2 = await byNumber(h, p.id, 2);
+    await h.queued(t1.id);
+    await h.queued(t2.id);
+    await h.api("POST", `/api/tasks/${t1.id}/cancel`, {});
+    await h.quine.intake.pollOnce();
+    expect(waitingComments(h).at(-1)).toContain("Wartet auf #1 (abgebrochen).");
+    expect(await buildClaim(h)).toBeUndefined();
+    expect((await h.getTask(t2.id)).blockedBy).toEqual([{ id: t1.id, status: "cancelled" }]);
+  });
+});
+
+describe("Abhängigkeiten aus dem Ticket: externe Blocker", () => {
+  it("geschlossen → erfüllt, der Build läuft; offen → externalBlockers in intake.json, kein Build, bis er geschlossen ist", async () => {
+    const h = await setup();
+    const p = await trackerProject(h, { automation: "semi-auto" });
+    h.tracker.issues.push(issue(1));
+    h.tracker.blockers[id(1)] = [blocker("other/lib#9"), blocker("other/lib#8", true)];
+    await h.quine.intake.pollOnce();
+    const t1 = await byNumber(h, p.id, 1);
+    expect(t1.dependsOn).toEqual([]);
+    expect(stateOf(h).externalBlockers).toEqual({ [t1.id]: ["other/lib#9"] });
+    expect((await h.getTask(t1.id)).externalBlockers).toEqual(["other/lib#9"]);
+
+    await h.queued(t1.id); // Planen war erlaubt
+    expect(await buildClaim(h)).toBeUndefined();
+    await h.quine.intake.pollOnce();
+    expect(waitingComments(h)).toHaveLength(1);
+    expect(waitingComments(h)[0]).toContain("Wartet auf other/lib#9 (offen).");
+    expect(await buildClaim(h)).toBeUndefined();
+
+    h.tracker.blockers[id(1)] = [blocker("other/lib#9", true)];
+    expect(await buildClaim(h)).toBeUndefined(); // erst der nächste Durchlauf hebt es auf
+    await h.quine.intake.pollOnce();
+    expect(stateOf(h).externalBlockers).toEqual({});
+    expect((await h.getTask(t1.id)).externalBlockers).toEqual([]);
+    expect((await buildClaim(h))?.task.id).toBe(t1.id);
+    expect(errors(h)).toEqual([]);
+  });
+
+  it("Warte-Kommentar auch bei approved (Stufe suggest); Nummern im selben Repo verkürzt, fremde mit voller externalId, Mentions entschärft", async () => {
+    const h = await setup();
+    const p = await trackerProject(h, { automation: "suggest" });
+    h.tracker.issues.push(issue(1));
+    h.tracker.blockers[id(1)] = [blocker(id(5)), blocker("owner/@evil#5")];
+    await h.quine.intake.pollOnce();
+    const t1 = await byNumber(h, p.id, 1);
+    await h.planned(t1.id);
+    const plan = await planId(h, t1.id);
+    await h.api("POST", `/api/plans/${plan}/approve`, {});
+    expect((await fresh(h, t1.id)).status).toBe("approved");
+    await h.quine.intake.pollOnce();
+    expect(waitingComments(h)).toHaveLength(1);
+    expect(waitingComments(h)[0]).toContain("Wartet auf #5 (offen), owner/@​evil#5 (offen).");
+  });
+
+  it("Warte-Kommentar genau einmal je Stand: gleiche Blocker → keiner mehr (auch nach Neustart), geänderte Blocker → neuer", async () => {
+    const dataDir = tempDir();
+    const config = { dataDir, dbPath: join(dataDir, "quine.db") };
+    const h1 = await setup({ config });
+    const p = await trackerProject(h1, { automation: "semi-auto" });
+    h1.tracker.issues.push(issue(1));
+    h1.tracker.blockers[id(1)] = [blocker("other/lib#9")];
+    await h1.quine.intake.pollOnce();
+    const t1 = await byNumber(h1, p.id, 1);
+    await h1.queued(t1.id);
+    await h1.quine.intake.pollOnce();
+    await h1.quine.intake.pollOnce();
+    expect(waitingComments(h1)).toHaveLength(1);
+    await h1.quine.close();
+
+    const h2 = await setup({ config });
+    h2.tracker.issues.push(issue(1));
+    h2.tracker.blockers[id(1)] = [blocker("other/lib#9")];
+    await h2.quine.intake.pollOnce();
+    await h2.quine.intake.pollOnce();
+    expect(waitingComments(h2)).toHaveLength(0);
+
+    h2.tracker.blockers[id(1)] = [blocker("other/lib#9"), blocker("other/lib#10")];
+    await h2.quine.intake.pollOnce();
+    await h2.quine.intake.pollOnce();
+    expect(waitingComments(h2)).toHaveLength(1);
+    expect(waitingComments(h2)[0]).toContain("Wartet auf other/lib#10 (offen), other/lib#9 (offen).");
+  });
+});
+
+describe("Abhängigkeiten aus dem Ticket: Kreise", () => {
+  it.each([
+    ["A↔B", 2],
+    ["A→B→C→A", 3],
+  ])("%s: der Kreis wird nicht übernommen, ein server.error, genau ein Kommentar auch nach mehreren Durchläufen", async (_name, size) => {
+    const h = await setup();
+    const p = await trackerProject(h);
+    for (let n = 1; n <= size; n++) {
+      h.tracker.issues.push(issue(n));
+      h.tracker.blockers[id(n)] = [blocker(id((n % size) + 1))];
+    }
+    for (let i = 0; i < 3; i++) await h.quine.intake.pollOnce();
+    await settle(h);
+
+    const tasks = await tasksOf(h, p.id);
+    const edges = tasks.reduce((sum, t) => sum + t.dependsOn.length, 0);
+    expect(edges).toBe(size - 1); // genau die Kante, die den Kreis schließen würde, fehlt
+    const cyc = errors(h).filter((e) => /Kreis/.test(e.message));
+    expect(cyc).toHaveLength(1);
+    expect(cycleComments(h)).toHaveLength(1);
+    expect(cycleComments(h)[0]).toContain("Kreis");
+  });
+
+  it("berücksichtigt per API gesetzte Einträge anderer Projekte", async () => {
+    const h = await setup();
+    const a = await trackerProject(h);
+    const other = await h.project({ name: "Anderes" });
+    h.tracker.issues.push(issue(1), issue(2));
+    await h.quine.intake.pollOnce();
+    const t1 = await byNumber(h, a.id, 1);
+    const t2 = await byNumber(h, a.id, 2);
+    const foreign = await h.task(other.id, { title: "fremd", dependsOn: [t1.id] });
+    await h.quine.storage.tasks.update(t2.id, { dependsOn: [foreign.id] });
+    h.tracker.blockers[id(1)] = [blocker(id(2))]; // 1 → 2 → fremd → 1
+    await h.quine.intake.pollOnce();
+    expect((await fresh(h, t1.id)).dependsOn).toEqual([]);
+    expect(cycleComments(h)).toHaveLength(1);
+  });
+});
+
+describe("Abhängigkeiten aus dem Ticket: Sonderfälle", () => {
+  it("ab running keine Änderung an dependsOn, externalBlockers und ticketDeps (Einträge werden aufgeräumt)", async () => {
+    const h = await setup();
+    const p = await trackerProject(h, { automation: "semi-auto" });
+    h.tracker.issues.push(issue(1));
+    h.tracker.blockers[id(1)] = [blocker("other/lib#9", true)];
+    await h.quine.intake.pollOnce();
+    const t1 = await byNumber(h, p.id, 1);
+    await h.queued(t1.id);
+    await buildClaim(h);
+    expect((await fresh(h, t1.id)).status).toBe("running");
+    const calls = callsOf(h, "listBlockers").length;
+
+    h.tracker.blockers[id(1)] = [blocker("other/lib#9"), blocker(id(2))];
+    h.tracker.issues.push(issue(2));
+    await h.quine.intake.pollOnce();
+    expect((await fresh(h, t1.id)).dependsOn).toEqual([]);
+    expect(stateOf(h).externalBlockers).toEqual({});
+    expect(callsOf(h, "listBlockers").filter((c) => c["externalId"] === id(1))).toHaveLength(calls);
+  });
+
+  it("Tracker ohne listBlockers verhält sich wie bisher: kein Aufruf, nichts blockiert", async () => {
+    const h = await setup({ trackerWithoutBlockers: true });
+    const p = await trackerProject(h, { automation: "semi-auto" });
+    h.tracker.issues.push(issue(1));
+    h.tracker.blockers[id(1)] = [blocker("other/lib#9")];
+    await h.quine.intake.pollOnce();
+    const t1 = await byNumber(h, p.id, 1);
+    await h.queued(t1.id);
+    expect(callsOf(h, "listBlockers")).toEqual([]);
+    expect((await buildClaim(h))?.task.id).toBe(t1.id);
+    expect(errors(h)).toEqual([]);
+  });
+
+  it("Tracker-Fehler bei listBlockers: server.error, bisheriger Stand bleibt, since rückt vor, der nächste Durchlauf wiederholt; andere Aufgaben laufen weiter", async () => {
+    const h = await setup();
+    const p = await trackerProject(h, { automation: "semi-auto", maxParallelRuns: 4 });
+    h.tracker.issues.push(issue(1), issue(2));
+    h.tracker.blockers[id(2)] = [blocker(id(1))];
+    await h.quine.intake.pollOnce();
+    const t1 = await byNumber(h, p.id, 1);
+    const t2 = await byNumber(h, p.id, 2);
+    expect((await fresh(h, t2.id)).dependsOn).toEqual([t1.id]);
+
+    h.tracker.blockers[id(2)] = [];
+    h.tracker.listBlockersError = "Blocker kaputt";
+    await h.quine.intake.pollOnce();
+    expect(errors(h).some((e) => e.message.includes("Blocker kaputt"))).toBe(true);
+    expect(errors(h).some((e) => /Abgleich der Blocker/.test(e.message))).toBe(true); // der Durchlauf gilt als fehlgeschlagen
+    expect((await fresh(h, t2.id)).dependsOn).toEqual([t1.id]);
+    expect(callsOf(h, "listBlockers")).toHaveLength(4); // beide Aufgaben wurden versucht
+    expect(JSON.parse(readFileSync(join(h.dataDir, "intake.json"), "utf8")).since).toHaveProperty(p.id);
+
+    h.tracker.listBlockersError = undefined;
+    await h.quine.intake.pollOnce();
+    expect((await fresh(h, t2.id)).dependsOn).toEqual([]);
+  });
+
+  it("höchstens 50 listBlockers-Aufrufe je Projekt und Durchlauf, die übrigen im nächsten; die Grenze wird einmal gemeldet", async () => {
+    const h = await setup();
+    await trackerProject(h);
+    for (let n = 1; n <= 55; n++) h.tracker.issues.push(issue(n));
+    await h.quine.intake.pollOnce();
+    expect(callsOf(h, "listBlockers")).toHaveLength(50);
+    await h.quine.intake.pollOnce();
+    const second = callsOf(h, "listBlockers").slice(50);
+    expect(second).toHaveLength(50);
+    // Wer noch nie abgeglichen war, kommt zuerst dran.
+    expect(new Set(second.slice(0, 5).map((c) => c["externalId"]))).toEqual(new Set([51, 52, 53, 54, 55].map(id)));
+    expect(errors(h).filter((e) => /höchstens 50/.test(e.message))).toHaveLength(1);
+  });
+
+  it("fail closed: nach einem Neustart mit beschädigter oder leerer intake.json baut die Aufgabe erst nach dem ersten Abgleich", async () => {
+    const dataDir = tempDir();
+    const config = { dataDir, dbPath: join(dataDir, "quine.db") };
+    const h1 = await setup({ config });
+    const p = await trackerProject(h1, { automation: "semi-auto" });
+    h1.tracker.issues.push(issue(1));
+    await h1.quine.intake.pollOnce();
+    const t1 = await byNumber(h1, p.id, 1);
+    await h1.queued(t1.id);
+    await h1.quine.close();
+
+    writeFileSync(join(dataDir, "intake.json"), "{das ist kein JSON");
+    const h2 = await setup({ config });
+    h2.tracker.issues.push(issue(1));
+    h2.tracker.blockers[id(1)] = [blocker("other/lib#9")];
+    expect(await buildClaim(h2)).toBeUndefined(); // noch nie abgeglichen
+    await h2.quine.intake.pollOnce();
+    expect(await buildClaim(h2)).toBeUndefined(); // jetzt bekannt: offener externer Blocker
+    h2.tracker.blockers[id(1)] = [];
+    await h2.quine.intake.pollOnce();
+    expect((await buildClaim(h2))?.task.id).toBe(t1.id); // Abgleich ohne Blocker → Build läuft
+  });
+
+  it("fail closed: ein Fehler beim ersten Abgleich lässt die Aufgabe blockiert, bis er gelingt; ein Fehler danach behält den letzten Stand", async () => {
+    const h = await setup();
+    const p = await trackerProject(h, { automation: "semi-auto", maxParallelRuns: 4 });
+    h.tracker.issues.push(issue(1));
+    h.tracker.listBlockersError = "weg";
+    await h.quine.intake.pollOnce();
+    const t1 = await byNumber(h, p.id, 1);
+    await h.queued(t1.id);
+    expect(await buildClaim(h)).toBeUndefined();
+    h.tracker.listBlockersError = undefined;
+    await h.quine.intake.pollOnce();
+    h.tracker.listBlockersError = "wieder weg";
+    await h.quine.intake.pollOnce();
+    expect((await buildClaim(h))?.task.id).toBe(t1.id); // letzter erfolgreicher Stand: keine Blocker
+  });
+});
+
+describe("intake.json: neue Felder", () => {
+  const withState = async (content: unknown) => {
+    const dataDir = tempDir();
+    writeFileSync(join(dataDir, "intake.json"), JSON.stringify(content));
+    const h = await setup({ config: { dataDir } });
+    return h;
+  };
+
+  it("eine Datei ohne die neuen Felder wird geladen (leere Werte) und der Zustand bleibt erhalten", async () => {
+    const h = await withState({ version: 1, since: { p1: "2026-12-01T00:00:00.000Z" }, outbox: [], reported: ["a"], planCommentAt: {} });
+    expect(await h.quine.intake.externalBlockersOf("x")).toEqual([]);
+    await trackerProject(h);
+    await h.quine.intake.pollOnce();
+    const state = stateOf(h) as unknown as { since: Record<string, string>; reported: string[]; externalBlockers: object; ticketDeps: object };
+    expect(state.since["p1"]).toBe("2026-12-01T00:00:00.000Z");
+    expect(state.reported).toEqual(["a"]);
+    expect(state.externalBlockers).toEqual({});
+    expect(state.ticketDeps).toEqual({});
+  });
+
+  it("eine Datei mit den neuen Feldern wird geladen; Unbrauchbares wird ignoriert", async () => {
+    const h = await withState({ version: 1, since: {}, outbox: [], reported: [], planCommentAt: {}, externalBlockers: { t1: ["o/r#1"], t2: "kaputt", t3: [1] }, ticketDeps: { t1: ["a"], t4: 5 } });
+    expect(await h.quine.intake.externalBlockersOf("t1")).toEqual(["o/r#1"]);
+    expect(await h.quine.intake.externalBlockersOf("t2")).toEqual([]);
+    expect(await h.quine.intake.externalBlockersOf("t3")).toEqual([]);
   });
 });

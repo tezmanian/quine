@@ -6,10 +6,10 @@ import { HTTPException } from "hono/http-exception";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { z } from "zod";
 import { TASK_STATUSES } from "@quine/core";
-import type { AgentEvent } from "@quine/plugin-sdk";
+import type { AgentEvent, Task } from "@quine/plugin-sdk";
 import { ApiError, notFound, toHttpError } from "./errors.js";
 import type { Quine } from "./quine.js";
-import { taskView, taskViews, type RunView } from "./views.js";
+import { taskView as baseTaskView, taskViews as baseTaskViews, type RunView } from "./views.js";
 import { workerReportSchema } from "./settings.js";
 import { agentEventSchema, completeResultSchema } from "./worker-service.js";
 
@@ -231,6 +231,10 @@ export function createApp(quine: Quine): Hono {
 
 function mountApi(app: Hono, quine: Quine): void {
   const { storage, tasks, plugins } = quine;
+  // Die Ansicht einer Aufgabe enthält auch die externen Blocker aus dem Zustand der Ticket-Annahme.
+  const externalBlockers = (id: string): Promise<string[]> => quine.intake.externalBlockersOf(id);
+  const taskView = (s: typeof storage, task: Task): ReturnType<typeof baseTaskView> => baseTaskView(s, task, externalBlockers);
+  const taskViews = (s: typeof storage, list: Task[]): ReturnType<typeof baseTaskViews> => baseTaskViews(s, list, externalBlockers);
   const api = new Hono();
 
   // ---- WebSocket-Ticket (die Web-UI holt es über ihren Server, der das UI-Token kennt)

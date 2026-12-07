@@ -1,5 +1,5 @@
 import { Octokit } from "@octokit/rest";
-import type { IsoDate, Logger, TaskStatus, TrackerComment, TrackerIssue, TrackerLabelEvent, TrackerProvider } from "@quine/plugin-sdk";
+import type { IsoDate, Logger, TaskStatus, TrackerBlocker, TrackerComment, TrackerIssue, TrackerLabelEvent, TrackerProvider } from "@quine/plugin-sdk";
 import { TrackerError, formatExternalId, parseExternalId, parseProject, type IssueRef, type RepoRef } from "./ref.js";
 
 export const TOKEN_SECRET = "GITHUB_TOKEN";
@@ -58,7 +58,7 @@ export function describeError(error: unknown, action: string, token: string | un
     e.status === 401
       ? " – das Token ist ungültig oder abgelaufen (GITHUB_TOKEN)"
       : e.status === 403
-        ? " – dem Token fehlt die Berechtigung (nötig: Issues „Read and write“) oder das Limit der API ist erreicht"
+        ? " – dem Token fehlt die Berechtigung (nötig: Issues „Read and write“, zum Lesen der Blocker „Issues: Read“) oder das Limit der API ist erreicht"
         : e.status === 404
           ? " – Repo oder Issue nicht gefunden, oder das Token hat darauf keinen Zugriff"
           : "";
@@ -107,6 +107,33 @@ interface IssueData {
 
 function labelNames(labels: IssueData["labels"]): string[] {
   return labels.map((l) => (typeof l === "string" ? l : (l.name ?? ""))).filter((n) => n !== "");
+}
+
+/**
+ * `externalId` eines Blockers aus `repository_url` (`<api>/repos/owner/name`) und `number`; `undefined` bei allem Ungültigen
+ * (auch bei einem fremden Host: die API-Adresse muss die der Anfrage sein).
+ */
+function blockerExternalId(item: { number?: unknown; repository_url?: unknown }, apiUrl: string | undefined): string | undefined {
+  if (typeof item.number !== "number" || !Number.isInteger(item.number) || item.number < 1 || typeof item.repository_url !== "string") return undefined;
+  let url: URL;
+  let api: URL;
+  try {
+    url = new URL(item.repository_url);
+    api = new URL(apiUrl ?? "https://api.github.com");
+  } catch {
+    return undefined;
+  }
+  if (url.origin !== api.origin) return undefined;
+  const prefix = `${api.pathname.replace(/\/+$/, "")}/repos/`;
+  if (!url.pathname.startsWith(prefix)) return undefined;
+  const parts = url.pathname.slice(prefix.length).split("/");
+  if (parts.length !== 2) return undefined;
+  try {
+    const ref = parseProject(`${decodeURIComponent(parts[0] as string)}/${decodeURIComponent(parts[1] as string)}`);
+    return formatExternalId(ref, item.number);
+  } catch {
+    return undefined;
+  }
 }
 
 /** GitHub Issues als Ticketsystem (`TrackerProvider`), Zugriff über Octokit mit dem Token aus `GITHUB_TOKEN`. */
@@ -221,6 +248,29 @@ export class GithubIssuesProvider implements TrackerProvider {
         if (!label) continue;
         if (opts.since !== undefined && Date.parse(e.created_at) < Date.parse(opts.since)) continue;
         out.push({ label, actor: e.actor?.login ?? "", action: e.event === "labeled" ? "added" : "removed", at: e.created_at });
+      }
+      return out;
+    });
+  }
+
+  /** Tickets, die dieses Ticket blockieren („blocked by“), auch aus anderen Repos. Token-Recht „Issues: Read“ genügt. */
+  async listBlockers(externalId: string): Promise<TrackerBlocker[]> {
+    const ref = parseExternalId(externalId);
+    return this.call("Blocker lesen", async (octokit, signal) => {
+      // Die mitgelieferten Typen von Octokit kennen diese Route noch nicht: ohne Typen aufrufen, die Antwort wird unten geprüft.
+      const paginate = octokit.paginate as unknown as (route: string, params: Record<string, unknown>) => Promise<unknown[]>;
+      const items = await paginate.call(octokit, "GET /repos/{owner}/{repo}/issues/{issue_number}/dependencies/blocked_by", {
+        owner: ref.owner,
+        repo: ref.repo,
+        issue_number: ref.number,
+        per_page: 100,
+        request: { signal },
+      });
+      const out: TrackerBlocker[] = [];
+      for (const item of items as { number?: unknown; state?: unknown; repository_url?: unknown }[]) {
+        const id = blockerExternalId(item, this.deps.apiUrl);
+        if (id === undefined) throw new TrackerError(`GitHub: Blocker lesen: Antwort enthält einen Blocker ohne gültige Repo-Adresse oder Nummer (zu ${externalId})`);
+        out.push({ externalId: id, closed: item.state === "closed" });
       }
       return out;
     });
