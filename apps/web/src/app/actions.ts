@@ -164,26 +164,6 @@ async function buildCallbackUrl(provider: string): Promise<{ url: string; secure
 
 const loginError = (message: string, next: string): string => `/login?error=${encodeURIComponent(message.slice(0, 300))}&next=${encodeURIComponent(next)}`;
 
-/** Knopf eines Anbieters mit `kind: redirect`: `start` aufrufen, Ziel merken (an den `state` gebunden, 10 Minuten), zum Anbieter leiten. */
-export async function startLoginAction(form: FormData): Promise<void> {
-  const provider = text(form, "provider");
-  const next = safeNext(text(form, "next"));
-  let target: string;
-  try {
-    const { url, secure } = await buildCallbackUrl(provider);
-    const result = await api.startLogin(provider, url);
-    if (result.kind !== "redirect") redirect(loginError("Dieser Anbieter meldet per Formular an.", next));
-    else {
-      (await cookies()).set(NEXT_COOKIE, packNext(result.state, next), nextCookieOptions(secure));
-      target = result.url;
-    }
-  } catch (error) {
-    if (isRedirect(error)) throw error;
-    redirect(loginError(error instanceof ServerError ? error.message : "Unerwarteter Fehler bei der Anmeldung", next));
-  }
-  redirect(target);
-}
-
 /** Setzt das Sitzungs-Cookie (HttpOnly, SameSite=Lax; Secure bei HTTPS). Das Token verlässt den Server nur hierüber. */
 async function setSessionCookie(session: { sessionToken: string; expiresAt: string }, secure: boolean): Promise<void> {
   (await cookies()).set(AUTH_COOKIE, session.sessionToken, authCookieOptions(session.expiresAt, secure));
