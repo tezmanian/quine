@@ -28,9 +28,9 @@ cp worker-plugins.example.json worker-plugins.json
 
 1. **`deploy/.env` ausfüllen** (die Datei ist von Git ausgeschlossen; `.env.example` enthält nur Namen):
    - Tokens zufällig erzeugen: `openssl rand -hex 32` für `QUINE_WORKER_TOKEN` und `QUINE_UI_TOKEN`; dazu `QUINE_WEB_PASSWORD`.
-   - Adressen so, wie der **Browser** sie erreicht, z. B. bei `192.168.1.50`: `QUINE_WEB_PUBLIC_URL=http://192.168.1.50:3000`,
+   - Adressen so, wie der **Browser** sie erreicht (Pflicht, `localhost` funktioniert auf einem Server nicht), z. B. bei `192.168.1.50`: `QUINE_WEB_PUBLIC_URL=http://192.168.1.50:3000`,
      `QUINE_WEB_ORIGIN=http://192.168.1.50:3000`, `QUINE_SERVER_PUBLIC_URL=http://192.168.1.50:3001`.
-   - `GITHUB_TOKEN` (fein granuliert: Contents und Pull requests je „Read and write“) und `CLAUDE_CODE_OAUTH_TOKEN` (`claude setup-token`).
+   - `GITHUB_TOKEN` (fein granuliert: Contents, Pull requests und Issues je „Read and write“; Workflows „Read and write“ nur, wenn Quine CI-Dateien ändern darf) und `CLAUDE_CODE_OAUTH_TOKEN` (`claude setup-token`).
 2. **Docker-GID** der Gruppe des Sockets auslesen und als `DOCKER_GID` eintragen (der Worker läuft nicht als root, `group_add` gibt ihm Zugriff):
    ```bash
    stat -c %g /var/run/docker.sock
