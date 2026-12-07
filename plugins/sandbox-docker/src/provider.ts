@@ -182,7 +182,7 @@ export class DockerSandboxProvider implements SandboxProvider {
           mounts,
           user: this.containerUser(),
           memory: this.config.memory,
-          cpus: this.config.cpus,
+          cpus: await this.effectiveCpus(),
           pidsLimit: this.config.pidsLimit,
           readOnlyRootfs: this.config.readOnlyRootfs,
           withProxy,
@@ -337,6 +337,24 @@ export class DockerSandboxProvider implements SandboxProvider {
 
   // ---- intern ------------------------------------------------------------
 
+  private hostCpus: Promise<number | undefined> | undefined;
+
+  /**
+   * `cpus` aus der Konfiguration, höchstens so viele, wie Docker hat. Docker lehnt `--cpus` über der Zahl der CPUs ab
+   * („range of CPUs is from 0.01 to N“), z. B. auf kleinen Rechnern, bei knapper Einstellung von Docker Desktop oder
+   * auf CI-Runnern. Unbekannte Zahl: Konfiguration unverändert.
+   */
+  private async effectiveCpus(): Promise<string> {
+    this.hostCpus ??= this.docker(["info", "--format", "{{.NCPU}}"], FAST_MS).then(
+      (r) => {
+        const n = Number.parseInt(r.stdout.trim(), 10);
+        return r.code === 0 && Number.isFinite(n) && n > 0 ? n : undefined;
+      },
+      () => undefined,
+    );
+    return clampCpus(this.config.cpus, await this.hostCpus);
+  }
+
   private docker(args: string[], timeoutMs: number): Promise<RunResult> {
     return this.run("docker", args, { timeoutMs });
   }
@@ -417,3 +435,10 @@ export function validateEnv(env: Record<string, string> | undefined): Record<str
 }
 
 export type { MountInput };
+
+/** Begrenzt `cpus` (Text wie "4" oder "1.5") auf `available`; ungültige oder unbekannte Werte bleiben unverändert. */
+export function clampCpus(configured: string, available: number | undefined): string {
+  const wanted = Number.parseFloat(configured);
+  if (available === undefined || !Number.isFinite(wanted) || wanted <= available) return configured;
+  return String(available);
+}
