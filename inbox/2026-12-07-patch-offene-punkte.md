@@ -1,0 +1,12 @@
+# Patch gescheiterter Läufe (Entscheidung 0019, Baustein A): offene Punkte
+
+Stand: 2026-12-07. Festlegungen der Freigabe sind umgesetzt (keine Rückfrage nötig): fehlende Basis → kein Patch mit Hinweis; Abbruch durch den Menschen → kein Patch; Shutdown höchstens 30 s; Upload mit 5 Minuten Zeitlimit; Byte-genauer Git-Aufruf nur für den Patch; temporärer Index mit leerer Attributdatei; gleiche Grenze in Server und Worker.
+
+1. **`git add -A` schreibt Objekte in den Klon.** Der temporäre Index trennt den Index, nicht den Objektspeicher: Die Blobs der offenen Änderungen landen in `.git/objects` des Klons. Der Klon wird mit der Sandbox entfernt; „nur lesend“ gilt für Index, Arbeitsbaum und Referenzen. Reicht das, oder soll ein temporärer Objektordner (`GIT_OBJECT_DIRECTORY` mit `GIT_ALTERNATE_OBJECT_DIRECTORIES`) her?
+2. **Clean-Filter laufen nicht, weil die Konfiguration geprüft wird.** `filter.*` ist in der Liste der erlaubten Schlüssel nicht enthalten; `.gitattributes` im Klon ohne zugehörigen Filter bleibt wirkungslos. `core.attributesFile` ist auf eine leere Datei gesetzt.
+3. **Secret-Prüfung findet nur bekannte Werte** (`secretsOf` der Git-Zugangsdaten): andere Kodierungen, zerstückelte Werte oder fremde Secrets (z. B. aus `.env`-Dateien des Projekts) rutschen durch. Patches können außerdem Quelltext mit Geheimnissen enthalten, die der Agent im Klon gefunden hat. Der Patch liegt unverschlüsselt im Datenordner des Servers und ist über die UI (mit Passwort) abrufbar.
+4. **Patch bei Abbruch durch den Menschen** entsteht bewusst nicht (Freigabe). Entscheidung 0019 nennt „Abbruch“ als Grund; die Auslegung „Abbruch des Adapters, z. B. Zeitlimit“ ist umgesetzt, Abbruch der Aufgabe durch den Menschen nicht.
+5. **Abweichende Grenzen:** Setzen Server und Worker verschiedene `QUINE_PATCH_MAX_BYTES`, meldet der Worker bei 413 „Patch zu groß für den Server“. Die Variable steht noch nicht in `deploy/.env.example`.
+6. **Wiederholte Versuche:** Jeder Versuch eines Jobs überschreibt den Patch desselben Laufs; ein früherer, größerer Stand geht verloren, wenn der letzte Versuch weniger oder gar nichts ändert (dann bleibt der alte Patch liegen, denn „keine Änderungen“ lädt nichts hoch).
+7. **Beenden des Workers:** Wird der Prozess hart beendet (Timeout des Starters nach 45 s), kann der Upload (bis 30 s) knapp werden.
+8. **Web-UI:** Die Anleitung nennt beide Fälle (`git am`, `git apply`), weil die Oberfläche nicht weiß, ob der Patch Commits enthält.

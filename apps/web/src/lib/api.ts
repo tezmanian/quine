@@ -1,6 +1,6 @@
 import "server-only";
 import { serverFetch } from "./server-client";
-import type { Plan, PluginConfigView, PluginSummary, Project, Run, RunHistory, TaskView } from "./types";
+import type { Plan, PluginConfigView, PluginSummary, Project, Run, RunHistory, RunView, TaskView } from "./types";
 
 const enc = encodeURIComponent;
 
@@ -9,7 +9,13 @@ export const getProject = (id: string): Promise<Project> => serverFetch(`/api/pr
 export const listTasks = (): Promise<TaskView[]> => serverFetch("/api/tasks");
 export const getTask = (id: string): Promise<TaskView> => serverFetch(`/api/tasks/${enc(id)}`);
 export const listPlans = (taskId: string): Promise<Plan[]> => serverFetch(`/api/tasks/${enc(taskId)}/plans`);
-export const listRuns = (taskId: string): Promise<Run[]> => serverFetch(`/api/tasks/${enc(taskId)}/runs`);
+export const getRun = (id: string): Promise<RunView> => serverFetch(`/api/runs/${enc(id)}`);
+/** Läufe einer Aufgabe; bei gescheiterten kommt der Patch dazu (eigene Abfrage je Lauf, die Liste des Servers bleibt unverändert). */
+export async function listRuns(taskId: string): Promise<RunView[]> {
+  const runs = await serverFetch<Run[]>(`/api/tasks/${enc(taskId)}/runs`);
+  return Promise.all(runs.map(async (run): Promise<RunView> => (run.status === "failed" ? getRun(run.id).catch(() => ({ ...run, patch: null })) : { ...run, patch: null })));
+}
+export const deleteRunPatch = (runId: string): Promise<void> => serverFetch(`/api/runs/${enc(runId)}/patch`, { method: "DELETE" });
 export const getRunHistory = (runId: string): Promise<RunHistory> => serverFetch(`/api/runs/${enc(runId)}/events`);
 export const listPlugins = (): Promise<PluginSummary[]> => serverFetch("/api/plugins");
 export const getPluginConfig = (name: string): Promise<PluginConfigView> => serverFetch(`/api/plugins/${enc(name)}/config`);

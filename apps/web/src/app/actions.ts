@@ -146,3 +146,15 @@ export async function logoutAction(): Promise<void> {
   (await cookies()).delete(SESSION_COOKIE);
   redirect("/login");
 }
+
+/** Löscht den Patch eines gescheiterten Laufs (Entscheidung 0019, Baustein A). */
+export async function deletePatchAction(_prev: ActionState | undefined, form: FormData): Promise<ActionState> {
+  const taskId = text(form, "taskId");
+  try {
+    await api.deleteRunPatch(text(form, "runId"));
+  } catch (error) {
+    return fail(error);
+  }
+  revalidatePath(`/tasks/${taskId}`);
+  return { ok: true, message: "Patch gelöscht" };
+}

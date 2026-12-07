@@ -3,6 +3,7 @@ import type { AgentEvent, Id, Job, Logger, Plan, Project, Run, StorageProvider, 
 import type { ServerConfig } from "./config.js";
 import { ApiError, lockLost, notFound } from "./errors.js";
 import { uuidv7 } from "./ids.js";
+import type { PatchStore } from "./patch-store.js";
 import type { RunHistory } from "./run-history.js";
 import { latestPullRequest, type PullRequestRef, type PullRequests } from "./pull-requests.js";
 import { IN_PROGRESS, JOB_KINDS, STATUS_FOR_KIND, isJobKind, type JobKind, type Scheduler } from "./scheduler.js";
@@ -90,6 +91,8 @@ export interface WorkerServiceDeps {
   pullRequests: Pick<PullRequests, "openFor">;
   /** Vergibt `seq` und `at` der Lauf-Ereignisse (Entscheidung 0014, Punkt 7) */
   history: Pick<RunHistory, "reserve">;
+  /** Speicher der Patches gescheiterter Läufe */
+  patches: Pick<PatchStore, "save">;
   now: () => Date;
   log: Logger;
 }
@@ -309,6 +312,27 @@ export class WorkerService {
     const now = this.deps.now().getTime();
     const parsed = resetsAt === undefined ? Number.NaN : Date.parse(resetsAt);
     return new Date(Number.isNaN(parsed) ? now + this.deps.config.limitFallbackMs : Math.max(parsed, now)).toISOString();
+  }
+
+  // ---- Patch gescheiterter Läufe ------------------------------------------
+
+  /**
+   * Nimmt den Patch eines build-Jobs an (Entscheidung 0019, Baustein A). Der Worker schickt ihn vor `fail`; der Token wird wie bei
+   * den Ereignissen geprüft und die Sperre verlängert (`jobs.extend`: falscher Token oder abgelaufen → 409). Ein neuer Patch für
+   * denselben Lauf (Wiederholung des Jobs) überschreibt den alten. Der Lauf muss nicht mehr `running` sein, nur der Token zählt.
+   */
+  async acceptPatch(jobId: Id, lockToken: string, data: Uint8Array): Promise<{ bytes: number }> {
+    const runId = await this.deps.uow.run(async (tx) => {
+      const job = await tx.jobs.get(jobId);
+      if (!job) throw notFound("Job", jobId);
+      const payload = jobPayloadSchema.safeParse(job.payload);
+      if (!payload.success) throw new ApiError(400, "invalid_request", `Job ${jobId} hat keine gültige Nutzlast`);
+      if (payload.data.phase !== "build") throw new ApiError(400, "invalid_request", "Patches gibt es nur für build-Jobs");
+      await tx.jobs.extend(jobId, lockToken, this.deps.config.lockMs); // LockLostError (409)
+      return payload.data.runId;
+    });
+    const info = await this.deps.patches.save(runId, data);
+    return { bytes: info.bytes };
   }
 
   // ---- complete / fail ---------------------------------------------------

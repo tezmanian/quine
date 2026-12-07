@@ -12,5 +12,6 @@ export { loadWorkerConfig, type WorkerConfig, type LoadedConfig } from "./config
 export { parsePorcelainZ, changedFiles, SAFE_GIT, MAX_CHANGED_FILES } from "./git-status.js";
 export { buildPrompt, planPrompt, promptFor, planSchema, PLAN_FILE } from "./prompts.js";
 export { checkImageVersion, parseVersion, VERSION_COMMAND } from "./probe.js";
-export { commitAndPush, excludeWorkDir, baseGitEnv, secretsOf, scrubSecrets, runGit, PushError, SAFE_GIT_ARGS, type GitRunner, type GitResult, type CommitAndPushInput } from "./push.js";
+export { createPatch, runGitBuffer, type PatchResult, type CreatePatchInput, type GitBufferRunner, type BufferResult } from "./patch.js";
+export { commitAndPush, assertCloneConfig, excludeWorkDir, baseGitEnv, secretsOf, scrubSecrets, runGit, PushError, SAFE_GIT_ARGS, type GitRunner, type GitResult, type CommitAndPushInput } from "./push.js";
 export { readEnvFile, parseEnv } from "./env.js";

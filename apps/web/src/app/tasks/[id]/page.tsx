@@ -4,9 +4,11 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { LiveLog } from "@/components/live-log";
 import { LiveRefresh } from "@/components/live-refresh";
+import { RunPatch } from "@/components/run-patch";
 import { TaskControls } from "@/components/task-controls";
 import { getProject, getTask, listPlans, listRuns } from "@/lib/api";
 import { ServerError } from "@/lib/server-client";
+import { showsPatch } from "@/lib/patch";
 import { statusLabel } from "@/lib/status";
 import type { Plan } from "@/lib/types";
 
@@ -106,6 +108,9 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
       <section className="space-y-3" aria-label="Läufe und Live-Log">
         <h2 className="text-lg font-semibold">Läufe</h2>
         <LiveLog runs={runs.map((r) => ({ id: r.id, phase: r.phase, status: r.status }))} />
+        {runs.filter(showsPatch).map((r) => (
+          <RunPatch key={r.id} taskId={id} run={r} />
+        ))}
         {runs.some((r) => r.summary) && (
           <ul className="space-y-1 text-sm text-muted-foreground">
             {runs

@@ -7,6 +7,7 @@ import { consoleLogger } from "./log.js";
 import { PluginAdmin, type PluginEntry } from "./plugin-admin.js";
 import { PullRequests, ScmRegistry } from "./pull-requests.js";
 import { PluginsConfigStore } from "./plugins-config.js";
+import { PatchStore } from "./patch-store.js";
 import { RunHistory } from "./run-history.js";
 import { Scheduler } from "./scheduler.js";
 import { TaskService } from "./task-service.js";
@@ -57,6 +58,8 @@ export interface Quine {
   tickets: TicketStore;
   /** Verlauf der Lauf-Ereignisse (JSON-Zeilen je Lauf im Datenordner) */
   history: RunHistory;
+  /** Patches gescheiterter Läufe (`<dataDir>/runs/<runId>/changes.patch`) */
+  patches: PatchStore;
   close(): Promise<void>;
 }
 
@@ -116,12 +119,13 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   const scheduler = new Scheduler();
   const tickets = new TicketStore(now);
   const history = new RunHistory(config.dataDir, now, log, config.runLogMaxBytes);
+  const patches = new PatchStore(config.dataDir, log, config.patchMaxBytes);
   bus.onAny((event) => {
     if (event.type === "run.event") history.append(event.runId, event.event, { seq: event.seq, at: event.at });
   });
   const scm = new ScmRegistry(host);
   const pullRequests = new PullRequests({ uow, workflow, scm, config, log, reportError: (error, source) => reportError(error, source) });
-  const worker = new WorkerService({ uow, scheduler, workflow, config, pullRequests, history, now, log });
+  const worker = new WorkerService({ uow, scheduler, workflow, config, pullRequests, history, patches, now, log });
   const trackers = new TrackerRegistry(host);
   const tasks = new TaskService({ uow, workflow, worker, scm, trackers, log, now, autoTriage: options.autoTriage ?? true });
   const intake = new Intake({ uow, tasks, trackers, bus, config, log, now, reportError: (error, source) => reportError(error, source) });
@@ -147,6 +151,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     intake,
     tickets,
     history,
+    patches,
     async close() {
       if (closed) return;
       closed = true;

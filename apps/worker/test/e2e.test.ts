@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -548,3 +549,285 @@ describe("Ende-zu-Ende: Server nicht erreichbar oder Token falsch", () => {
 });
 
 void ({} as Task);
+
+describe("Ende-zu-Ende: Patch gescheiterter Läufe (Entscheidung 0019, Baustein A)", () => {
+  const FILE = "export const geaendert = 1;\n";
+
+  /** Planung wie sonst, in der Umsetzung ändert der Agent eine Datei und `build` bestimmt, wie es endet. */
+  const failing = (build: (task: AgentTask, ws: Workspace) => AsyncGenerator<AgentEvent>) =>
+    async function* (task: AgentTask, ws: Workspace): AsyncGenerator<AgentEvent> {
+      if (task.phase === "plan") yield* normalScript(task, ws);
+      else yield* build(task, ws);
+    };
+
+  const patchOf = async (s: Stack, runId: string): Promise<string | undefined> => {
+    const res = await fetch(`${s.serverUrl}/api/runs/${runId}/patch`);
+    return res.status === 200 ? res.text() : undefined;
+  };
+  const buildRun = async (s: Stack, taskId: string): Promise<Run> => (await s.runsOf(taskId)).find((r) => r.phase === "build") as Run;
+  /** Reihenfolge der Aufrufe des Workers beim build-Job (ohne das `complete` der Planung): `patch` muss vor `fail` kommen. */
+  const order = (s: Stack): string[] => s.requests.filter((r) => /\/(patch|fail|complete)$/.test(r.path)).map((r) => r.path.split("/").pop() as string).slice(1);
+
+  async function failedBuild(over: Parameters<typeof createStack>[0] = {}, build?: (task: AgentTask, ws: Workspace) => AsyncGenerator<AgentEvent>) {
+    const s = await createStack({
+      server: { maxAttempts: 1 },
+      agent: { script: failing(build ?? (async function* (_task, ws) { changeFile(ws, "src/a.ts", FILE); yield { type: "done", ok: false, summary: "Tests rot" }; })) },
+      ...over,
+    });
+    const p = await s.project({ automation: "autopilot" });
+    const t = await s.task(p.id);
+    await s.start();
+    await waitFor(async () => (await statusOf(s, t.id)) === "failed", 15_000, "Aufgabe failed");
+    return { s, t, run: await buildRun(s, t.id) };
+  }
+
+  it("Agent meldet done ok=false: Patch kommt vor fail an, der Server hat ihn, die Sandbox ist weg", async () => {
+    const { s, run } = await failedBuild();
+    expect(order(s)).toEqual(expect.arrayContaining(["patch", "fail"]));
+    expect(order(s).indexOf("patch")).toBeLessThan(order(s).indexOf("fail"));
+    const patch = s.requests.find((r) => r.path.endsWith("/patch"));
+    expect(patch?.headers["content-type"]).toBe("application/octet-stream");
+    expect(patch?.headers["x-quine-lock-token"]).toBeTruthy();
+    expect(patch?.status).toBe(200);
+    const text = await patchOf(s, run.id);
+    expect(text).toContain("src/a.ts");
+    expect(text).toContain("+export const geaendert = 1;");
+    const info = (await s.api<{ patch: { bytes: number } | null }>("GET", `/api/runs/${run.id}`)).json.patch;
+    expect(info?.bytes).toBe(Buffer.byteLength(text ?? ""));
+    // Hinweis im Live-Log
+    expect(runEvents(s, run.id).some((e) => e.type === "message" && e.text.startsWith("Änderungen als Patch gesichert"))).toBe(true);
+    expect(s.sandbox.destroyed).toHaveLength(2);
+  });
+
+  it("Agent wirft: Patch vor fail", async () => {
+    const { s, run } = await failedBuild({}, async function* (_task, ws) {
+      changeFile(ws, "src/a.ts", FILE);
+      yield { type: "message", text: "Anfang" };
+      throw new Error("boom");
+    });
+    expect(order(s).indexOf("patch")).toBeLessThan(order(s).indexOf("fail"));
+    expect(await patchOf(s, run.id)).toContain("geaendert");
+  });
+
+  it("Zeitlimit oder Abbruch durch den Adapter (done ok=false mit Meldung; oder Ende ohne done): Patch vor fail", async () => {
+    const { s, run } = await failedBuild({}, async function* (_task, ws) {
+      changeFile(ws, "src/a.ts", FILE);
+      yield { type: "done", ok: false, summary: "Zeitlimit von 30 Minuten überschritten" };
+    });
+    expect(order(s).indexOf("patch")).toBeLessThan(order(s).indexOf("fail"));
+    expect(await patchOf(s, run.id)).toContain("geaendert");
+
+    const second = await failedBuild({}, async function* (_task, ws) {
+      changeFile(ws, "src/a.ts", FILE);
+      yield { type: "message", text: "und Schluss" };
+    });
+    expect(order(second.s).indexOf("patch")).toBeLessThan(order(second.s).indexOf("fail"));
+    expect(await patchOf(second.s, second.run.id)).toContain("geaendert");
+  });
+
+  it("Commit-Fehler: der Patch enthält die offenen Änderungen", async () => {
+    const { s, run } = await failedBuild({ worker: { gitAuthorName: "" } }, async function* (_task, ws) {
+      changeFile(ws, "src/a.ts", FILE);
+      yield { type: "done", ok: true, summary: "fertig" };
+    });
+    expect(s.outcomes.at(-1)?.outcome).toMatchObject({ kind: "failed", error: expect.stringContaining("git commit") });
+    expect(order(s)).toEqual(["patch", "fail"]);
+    expect(await patchOf(s, run.id)).toContain("geaendert");
+  });
+
+  it("Push-Fehler: der Commit ist schon da, der Patch enthält ihn (git am)", async () => {
+    const s0 = await createStack({
+      server: { maxAttempts: 1 },
+      agent: { script: failing(async function* (_task, ws) { changeFile(ws, "src/a.ts", FILE); yield { type: "done", ok: true, summary: "fertig" }; }) },
+    });
+    // Der Remote lehnt jeden Push ab: Er ist nicht beschreibbar (ein Hook ginge nicht überall: /tmp kann `noexec` sein).
+    const p = await s0.project({ automation: "autopilot" });
+    const t = await s0.task(p.id);
+    execFileSync("chmod", ["-R", "a-w", s0.remote]);
+    let run: Run;
+    try {
+      await s0.start();
+      await waitFor(async () => (await statusOf(s0, t.id)) === "failed", 15_000);
+      run = await buildRun(s0, t.id);
+    } finally {
+      execFileSync("chmod", ["-R", "u+w", s0.remote]);
+    }
+    expect(s0.outcomes.at(-1)?.outcome).toMatchObject({ kind: "failed", error: expect.stringContaining("Der Push ist fehlgeschlagen") });
+    expect(order(s0)).toEqual(["patch", "fail"]);
+    const text = (await patchOf(s0, run.id)) ?? "";
+    expect(text).toMatch(/^From [0-9a-f]{40} /);
+    expect(text).toContain("Subject: [PATCH] Etwas bauen");
+  });
+
+  it("PR abgelehnt (422 pull_request_failed): Patch vor fail", async () => {
+    const s = await createStack({ server: { maxAttempts: 1 }, agent: { script: normalScript } });
+    s.scm.openError = "GitHub: Pull Request öffnen fehlgeschlagen (HTTP 403)";
+    const p = await s.project({ automation: "autopilot" });
+    const t = await s.task(p.id);
+    await s.start();
+    await waitFor(async () => (await statusOf(s, t.id)) === "failed", 15_000);
+    const run = await buildRun(s, t.id);
+    expect(order(s)).toEqual(["complete", "patch", "fail"]);
+    expect((await patchOf(s, run.id)) ?? "").toMatch(/^From [0-9a-f]{40} /); // der Push hat geklappt: Commit im Patch
+    expect(runEvents(s, run.id).some((e) => e.type === "message" && e.text.startsWith("Änderungen als Patch gesichert"))).toBe(true);
+  });
+
+  it("plan-Jobs und Läufe ohne Änderungen laden nichts hoch", async () => {
+    const plan = await createStack({ server: { maxAttempts: 1 }, agent: { script: async function* () { yield { type: "done", ok: false, summary: "Plan scheitert" }; } } });
+    const p = await plan.project();
+    const t = await plan.task(p.id);
+    await plan.start();
+    await waitFor(async () => (await statusOf(plan, t.id)) === "failed");
+    expect(plan.calls("/patch")).toEqual([]);
+
+    const { s } = await failedBuild({}, async function* () {
+      yield { type: "done", ok: false, summary: "nichts getan" };
+    });
+    expect(s.calls("/patch")).toEqual([]);
+    expect(s.calls("/fail")).toHaveLength(1);
+  });
+
+  it("Sandbox ohne hostPath: kein Patch, fail geht trotzdem raus", async () => {
+    const { s } = await failedBuild({ sandbox: { noHostPath: true } });
+    expect(s.calls("/patch")).toEqual([]);
+    expect(s.calls("/fail")).toHaveLength(1);
+  });
+
+  it("Hochladen scheitert (500, Netzfehler): fail kommt trotzdem, nichts vom Patch im Ergebnis", async () => {
+    for (const mode of ["500", "netz"]) {
+      const { s } = await failedBuild({
+        worker: { eventRetries: 0 },
+        fetch: async (input, init) => {
+          const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+          if (url.endsWith("/patch")) {
+            if (mode === "netz") throw new TypeError("fetch failed");
+            return Response.json({ error: { code: "internal", message: "Interner Fehler" } }, { status: 500 });
+          }
+          return fetch(input, init);
+        },
+      });
+      expect(s.calls("/fail")).toHaveLength(1);
+      expect(s.outcomes.at(-1)?.outcome).toMatchObject({ kind: "failed", error: "Tests rot" });
+    }
+  });
+
+  it("409 beim Hochladen: Sperre verloren, wie sonst auch: cancelled, kein fail", async () => {
+    const { s } = await (async () => {
+      const s = await createStack({
+        server: { maxAttempts: 1 },
+        agent: { script: failing(async function* (_task, ws) { changeFile(ws, "src/a.ts", FILE); yield { type: "done", ok: false, summary: "Tests rot" }; }) },
+        fetch: async (input, init) => {
+          const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+          if (url.endsWith("/patch")) return Response.json({ error: { code: "lock_lost", message: "Sperre verloren" } }, { status: 409 });
+          return fetch(input, init);
+        },
+      });
+      const p = await s.project({ automation: "autopilot" });
+      await s.task(p.id);
+      await s.start();
+      await waitFor(() => s.outcomes.length >= 2, 15_000, "beide Jobs beendet");
+      return { s };
+    })();
+    expect(s.outcomes.at(-1)?.outcome).toEqual({ kind: "cancelled", reason: "lock-lost" });
+    expect(s.calls("/fail")).toEqual([]);
+  });
+
+  it("zu großer Patch: nicht hochgeladen, Hinweis im Live-Log (ohne Inhalt), fail kommt", async () => {
+    const { s, run } = await failedBuild({ worker: { patchMaxBytes: 50 } });
+    expect(s.calls("/patch")).toEqual([]);
+    const notice = runEvents(s, run.id).find((e) => e.type === "message" && e.text.startsWith("Patch zu groß"));
+    expect(notice).toMatchObject({ text: expect.stringContaining("QUINE_PATCH_MAX_BYTES") });
+    expect(JSON.stringify(notice)).not.toContain("geaendert");
+    expect(s.calls("/fail")).toHaveLength(1);
+  });
+
+  it("Secret im Patch: verworfen, nur der Hinweis, kein Inhalt", async () => {
+    const { s, run } = await failedBuild({}, async function* (_task, ws) {
+      changeFile(ws, "config.txt", "token=tok_fake_9f8e7d6c5b4a\n");
+      yield { type: "done", ok: false, summary: "Tests rot" };
+    });
+    expect(s.calls("/patch")).toEqual([]);
+    const events = runEvents(s, run.id);
+    expect(events).toContainEqual({ type: "message", text: "Patch enthält ein Secret und wurde verworfen" });
+    expect(JSON.stringify(events)).not.toContain("tok_fake_9f8e7d6c5b4a");
+  });
+
+  it("Server hat eine kleinere Grenze: 413 → Hinweis „Patch zu groß für den Server“", async () => {
+    const { s, run } = await failedBuild({ server: { maxAttempts: 1, patchMaxBytes: 50 } });
+    expect(s.calls("/patch")[0]?.status).toBe(413);
+    expect(runEvents(s, run.id)).toContainEqual({ type: "message", text: "Patch zu groß für den Server" });
+    expect(await patchOf(s, run.id)).toBeUndefined();
+    expect(s.calls("/fail")).toHaveLength(1);
+  });
+
+  it("neuer Versuch desselben Laufs überschreibt den Patch (letzter Stand gilt)", async () => {
+    let attempt = 0;
+    const s = await createStack({
+      server: { maxAttempts: 2 },
+      agent: {
+        script: failing(async function* (_task, ws) {
+          attempt += 1;
+          changeFile(ws, "src/a.ts", `export const versuch = ${attempt};\n`);
+          yield { type: "done", ok: false, summary: "Tests rot" };
+        }),
+      },
+    });
+    const p = await s.project({ automation: "autopilot" });
+    const t = await s.task(p.id);
+    await s.start();
+    await waitFor(async () => (await statusOf(s, t.id)) === "failed", 20_000);
+    const run = await buildRun(s, t.id);
+    expect(s.calls("/patch")).toHaveLength(2);
+    const text = (await patchOf(s, run.id)) ?? "";
+    expect(text).toContain("versuch = 2");
+    expect(text).not.toContain("versuch = 1");
+  });
+
+  it("Abbruch durch den Menschen: kein Patch, kein fail", async () => {
+    const flags = { started: false, cancelled: false };
+    const s = await createStack({
+      workerEnv: { QUINE_HEARTBEAT_MS: "40" },
+      agent: {
+        script: failing(async function* (_task, ws) {
+          changeFile(ws, "src/a.ts", FILE);
+          flags.started = true;
+          while (!flags.cancelled) await sleep(20);
+          yield { type: "done", ok: false, summary: "abgebrochen" };
+        }),
+        onCancel: () => void (flags.cancelled = true),
+      },
+    });
+    const p = await s.project({ automation: "autopilot" });
+    const t = await s.task(p.id);
+    await s.start();
+    await waitFor(() => flags.started, 15_000, "Build gestartet");
+    await s.api("POST", `/api/tasks/${t.id}/cancel`);
+    await waitFor(() => s.outcomes.length >= 2, 8000);
+    expect(s.outcomes.at(-1)?.outcome).toMatchObject({ kind: "cancelled" });
+    expect(s.calls("/patch")).toEqual([]);
+    expect(s.calls("/fail")).toEqual([]);
+  });
+
+  it("Worker wird beendet: der Patch wird noch gesichert, dann fail", async () => {
+    const flags = { started: false, cancelled: false };
+    const s = await createStack({
+      server: { maxAttempts: 1 },
+      agent: {
+        script: failing(async function* (_task, ws) {
+          changeFile(ws, "src/a.ts", FILE);
+          flags.started = true;
+          while (!flags.cancelled) await sleep(20);
+          yield { type: "done", ok: false, summary: "abgebrochen" };
+        }),
+        onCancel: () => void (flags.cancelled = true),
+      },
+    });
+    const p = await s.project({ automation: "autopilot" });
+    await s.task(p.id);
+    await s.start();
+    await waitFor(() => flags.started, 15_000, "Build gestartet");
+    await s.stop();
+    expect(s.outcomes.at(-1)?.outcome).toMatchObject({ kind: "failed", error: "Worker wurde beendet" });
+    expect(order(s).slice(-2)).toEqual(["patch", "fail"]);
+  });
+});
