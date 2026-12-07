@@ -129,7 +129,8 @@ describe("Herzschlag", () => {
   });
 
   it("Events mit fremder oder verlorener Sperre: nichts wird verteilt", async () => {
-    const h = await setup({ config: { lockMs: 40, maxAttempts: 5 } });
+    // Die Sperre muss die beiden claim-Aufrufe überdauern; 40 ms waren auf langsamen CI-Rechnern zu knapp (dann bekam der zweite claim schon wieder „eins“).
+    const h = await setup({ config: { lockMs: 1_000, maxAttempts: 5 } });
     const p = await h.project({ maxParallelRuns: 5 });
     await h.task(p.id, { title: "eins" });
     await h.task(p.id, { title: "zwei" });
@@ -142,7 +143,7 @@ describe("Herzschlag", () => {
     expect((await h.sendEvents(one, { type: "message", text: "x" }, { jobId: "gibt-es-nicht" })).status).toBe(404);
     expect(ofType(h.events, "run.event")).toEqual([]);
 
-    await sleep(80); // beide Sperren sind abgelaufen
+    await sleep(1_100); // beide Sperren sind abgelaufen
     const again = await h.claim(); // „eins“ wird neu vergeben
     expect(again?.job.id).toBe(one?.job.id);
     // Der alte Inhaber von „eins“ ist seine Sperre los: 409, nichts wird verteilt.
