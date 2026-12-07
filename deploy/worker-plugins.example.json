@@ -1,0 +1,6 @@
+{
+  "@quine/plugin-sandbox-docker": {
+    "memory": "4g",
+    "cpus": "2"
+  }
+}

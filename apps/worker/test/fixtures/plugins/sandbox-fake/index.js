@@ -31,6 +31,11 @@ export default function factory(ctx) {
       const path = dir === undefined ? undefined : cmd[1].replace(/^\/workspace/, dir);
       return path !== undefined && existsSync(path) ? { code: 0, stdout: readFileSync(path, "utf8"), stderr: "" } : { code: 1, stdout: "", stderr: "cat: Datei nicht gefunden" };
     }
+    if (cmd[0] === "test" && cmd[1] === "-f") {
+      // wie ein Container, in den der Klon eingehängt ist; hideHostFiles: falscher Mount, der Ordner ist leer
+      const path = dir === undefined ? undefined : cmd[2].replace(/^\/workspace/, dir);
+      return path !== undefined && !state.hideHostFiles && existsSync(path) ? { code: 0, stdout: "", stderr: "" } : { code: 1, stdout: "", stderr: "" };
+    }
     if (cmd[0] === "git" && dir !== undefined) {
       try {
         return { code: 0, stdout: git(dir, cmd.slice(1)), stderr: "" };

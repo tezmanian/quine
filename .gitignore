@@ -11,3 +11,4 @@ try-pr-ergebnis*.md
 next-env.d.ts
 test-results/
 playwright-report/
+deploy/worker-plugins.json

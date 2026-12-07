@@ -80,6 +80,8 @@ export interface FakeSandboxState {
   requireGitEnv?: boolean;
   /** Das Sandbox-Plugin nennt keinen `hostPath` */
   noHostPath?: boolean;
+  /** Der Container sieht die Dateien des Klons nicht (falscher Mount) */
+  hideHostFiles?: boolean;
 }
 
 /** Zustand des Fake-SCM-Plugins (Server und Worker laden dasselbe Fixture). */

@@ -87,7 +87,7 @@ describe("Start: Version der Agent-CLI im Image", () => {
     expect(sandbox.created).toHaveLength(1);
     const input = sandbox.created[0]?.input;
     expect(input).toMatchObject({ branch: "quine/probe", networkAllow: [] });
-    expect(sandbox.execCalls.map((c) => c.cmd)).toEqual([["claude", "--version"]]);
+    expect(sandbox.execCalls.map((c) => c.cmd)).toEqual([["test", "-f", expect.stringMatching(/^\/workspace\/\.quine-workdir-check-[0-9a-f]{16}$/)], ["claude", "--version"]]);
     expect(sandbox.destroyed).toEqual([sandbox.created[0]?.id]);
     const probe = p.config.probeDir;
     expect(existsSync(probe) ? readdirSync(probe).filter((n) => n.startsWith("repo-")) : []).toEqual([]);
@@ -113,6 +113,70 @@ describe("Start: Version der Agent-CLI im Image", () => {
     const { sandbox } = resetFakes({}, { claudeVersion: "0.0.1" });
     await prep({ ...baseEnv(tempDir()), QUINE_CHECK_IMAGE_VERSION: "0" });
     expect(sandbox.created).toEqual([]);
+  });
+});
+
+describe("Start: Arbeitsverzeichnis im Container sichtbar", () => {
+  const cloneRoot = (p: { config: { sandboxWorkDir: string } }): string[] => (existsSync(p.config.sandboxWorkDir) ? readdirSync(p.config.sandboxWorkDir) : []);
+
+  it("Datei ist im Container nicht sichtbar: Startfehler mit deutscher Meldung, Pfad und Hinweis; Datei weg, Sandbox entfernt", async () => {
+    const dir = tempDir();
+    const { sandbox } = resetFakes({}, { hideHostFiles: true });
+    await expect(prep(baseEnv(dir))).rejects.toThrow(/nicht sichtbar[\s\S]*demselben Pfad[\s\S]*docker-compose\.yml/);
+    await expect(prep(baseEnv(dir))).rejects.toThrow(join(dir, "sandboxes"));
+    expect(sandbox.destroyed.length).toBeGreaterThan(0);
+    const clone = Object.values(sandbox.clones ?? {})[0] as string;
+    expect(readdirSync(clone).filter((n) => n.startsWith(".quine-workdir-check-"))).toEqual([]);
+    // der Befehl `claude --version` läuft gar nicht erst
+    expect(sandbox.execCalls.map((c) => c.cmd[0])).not.toContain("claude");
+  });
+
+  it("Datei ist sichtbar: die Prüfdatei ist danach entfernt", async () => {
+    const { sandbox } = resetFakes();
+    await prep(baseEnv(tempDir()));
+    const clone = Object.values(sandbox.clones ?? {})[0] as string;
+    expect(readdirSync(clone).filter((n) => n.startsWith(".quine-workdir-check-"))).toEqual([]);
+  });
+
+  it("exec wirft (Docker nicht erreichbar): Startfehler mit Hinweis, Datei weg", async () => {
+    const { sandbox } = resetFakes({}, {
+      exec: () => {
+        throw new Error("Docker nicht erreichbar");
+      },
+    });
+    await expect(prep(baseEnv(tempDir()))).rejects.toThrow(/Docker nicht erreichbar[\s\S]*demselben Pfad/);
+    const clone = Object.values(sandbox.clones ?? {})[0] as string;
+    expect(readdirSync(clone).filter((n) => n.startsWith(".quine-workdir-check-"))).toEqual([]);
+  });
+
+  it("Klon-Ordner nicht beschreibbar: Startfehler nennt Pfad und UID 1000", async () => {
+    const { checkWorkDirVisible } = await import("../src/probe.js");
+    const missing = join(tempDir(), "gibt-es-nicht");
+    await expect(checkWorkDirVisible({ path: "/workspace", hostPath: missing, exec: async () => ({ code: 0, stdout: "", stderr: "" }) })).rejects.toThrow(/nicht beschreibbar[\s\S]*UID 1000/);
+  });
+
+  it("ohne hostPath wird nichts geprüft", async () => {
+    const { sandbox } = resetFakes({}, { noHostPath: true });
+    await prep(baseEnv(tempDir()));
+    expect(sandbox.execCalls.map((c) => c.cmd[0])).toEqual(["claude"]);
+  });
+
+  it("die Prüfung hängt an der Image-Probe: QUINE_CHECK_IMAGE_VERSION=0 lässt sie aus", async () => {
+    const { sandbox } = resetFakes({}, { hideHostFiles: true });
+    await prep({ ...baseEnv(tempDir()), QUINE_CHECK_IMAGE_VERSION: "0" });
+    expect(sandbox.execCalls).toEqual([]);
+  });
+
+  it("QUINE_WORK_DIR setzt den Arbeitsordner der Sandbox; Standard bleibt <dataDir>/sandboxes", async () => {
+    const dir = tempDir();
+    const work = tempDir();
+    expect(loadWorkerConfig({ QUINE_DATA_DIR: dir, QUINE_SERVER_URL: "http://x", QUINE_WORKER_TOKEN: "t" }).config.sandboxWorkDir).toBe(join(dir, "sandboxes"));
+    expect(loadWorkerConfig({ QUINE_DATA_DIR: dir, QUINE_SERVER_URL: "http://x", QUINE_WORKER_TOKEN: "t", QUINE_WORK_DIR: " " }).config.sandboxWorkDir).toBe(join(dir, "sandboxes"));
+    expect(loadWorkerConfig({ QUINE_DATA_DIR: dir, QUINE_SERVER_URL: "http://x", QUINE_WORKER_TOKEN: "t", QUINE_WORK_DIR: work }).config.sandboxWorkDir).toBe(resolve(work));
+    const { sandbox } = resetFakes();
+    const p = await prep({ ...baseEnv(dir), QUINE_WORK_DIR: work });
+    expect((sandbox.config as { workDir: string }).workDir).toBe(resolve(work));
+    expect(cloneRoot(p).length).toBeGreaterThan(0);
   });
 });
 
