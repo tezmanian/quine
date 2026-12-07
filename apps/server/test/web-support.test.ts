@@ -105,10 +105,10 @@ describe("WebSocket-Ticket (Entscheidung 0013, Punkt 2)", () => {
     const c = clock();
     const store = new TicketStore(c.now, 1000);
     const { ticket } = store.issue();
-    expect(store.consume(ticket)).toBe(true);
-    expect(store.consume(ticket)).toBe(false);
-    expect(store.consume(undefined)).toBe(false);
-    expect(store.consume("")).toBe(false);
+    expect(store.consume(ticket)).toEqual({});
+    expect(store.consume(ticket)).toBeUndefined();
+    expect(store.consume(undefined)).toBeUndefined();
+    expect(store.consume("")).toBeUndefined();
     store.issue();
     c.advance(2000);
     expect(store.size).toBe(0);

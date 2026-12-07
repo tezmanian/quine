@@ -51,6 +51,12 @@ const userOk = (over: Record<string, unknown> = {}) =>
 const complete = (p: GithubAuthProvider, input: Record<string, string> = { code: CODE, state: STATE }) => p.complete(input, { callbackUrl: CB, expectedState: STATE });
 
 describe("start", () => {
+  it("kind ist \"redirect\" und stimmt mit dem kind aus start überein", async () => {
+    const p = provider();
+    expect(p.kind).toBe("redirect");
+    expect((await p.start({ callbackUrl: CB })).kind).toBe(p.kind);
+  });
+
   it("baut die Weiterleitung mit client_id, redirect_uri, Scope read:user, state und S256-Challenge", async () => {
     const r = await provider().start({ callbackUrl: CB });
     if (r.kind !== "redirect") throw new Error("redirect erwartet");

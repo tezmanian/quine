@@ -7,7 +7,7 @@ import * as api from "@/lib/api";
 import { fieldsFromSchema, parseFormValues, unknownKeys, type FormValues } from "@/lib/config-form";
 import { createProjectBody, updateProjectBody } from "@/lib/project-form";
 import { patchFromForm, resetPatch } from "@/lib/settings-form";
-import { ServerError } from "@/lib/server-client";
+import { ServerError, forwardedForOf } from "@/lib/server-client";
 import { AUTH_COOKIE, NEXT_COOKIE, authCookieOptions, callbackUrl, isSecure, nextCookieOptions, packNext, safeNext } from "@/lib/auth";
 import { getAuthState } from "@/lib/auth-mode";
 import { SESSION_COOKIE, SESSION_TTL_MS, checkPassword, createSessionToken } from "@/lib/session";
@@ -179,7 +179,7 @@ export async function formLoginAction(_prev: ActionState | undefined, form: Form
   }
   try {
     const { url, secure } = await buildCallbackUrl(provider);
-    await setSessionCookie(await api.completeLogin(provider, input, url), secure);
+    await setSessionCookie(await api.completeLogin(provider, input, url, forwardedForOf(await headers())), secure);
   } catch (error) {
     return fail(error);
   }

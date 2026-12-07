@@ -162,3 +162,34 @@ test("Abmelden schließt den WebSocket, öffnet keinen neuen und leitet nach /lo
   await expect(page).toHaveURL(/\/login\?next=%2Fprojects/);
   await context.close();
 });
+
+test("Sperre durch den Admin: der Server schließt die Live-Verbindung (4401), die UI verbindet nicht in einer Schleife neu", async ({ browser, page }) => {
+  const carol = await newUser(browser, "carol");
+  await carol.page.addInitScript(() => {
+    const w = window as unknown as { __sockets: WebSocket[]; WebSocket: typeof WebSocket };
+    const Native = w.WebSocket;
+    w.__sockets = [];
+    w.WebSocket = class extends Native {
+      constructor(...args: ConstructorParameters<typeof WebSocket>) {
+        super(...args);
+        w.__sockets.push(this);
+      }
+    };
+  });
+  await carol.page.goto("/projects");
+  const states = (): Promise<number[]> => carol.page.evaluate(() => (window as unknown as { __sockets: WebSocket[] }).__sockets.map((s) => s.readyState));
+  await expect.poll(async () => (await states()).includes(1)).toBe(true);
+
+  await signIn(page, "ada");
+  await page.goto("/admin/users");
+  page.once("dialog", (dialog) => void dialog.accept());
+  await page.getByTestId("user-row-Carol Betrachterin").getByTestId("toggle-disabled").click();
+  await expect(page.getByTestId("user-row-Carol Betrachterin").getByTestId("user-status")).toHaveText("gesperrt");
+
+  // Nach dem Schließen holt die UI höchstens ein neues Ticket: Es kommt 401, die Wiederholung endet.
+  await expect.poll(async () => (await states()).every((s) => s === 3)).toBe(true);
+  const count = (await states()).length;
+  await carol.page.waitForTimeout(4000); // länger als die feste Wartezeit nach 4401 (1 s) und der erste Backoff
+  expect((await states()).length).toBe(count);
+  await carol.context.close();
+});

@@ -73,11 +73,11 @@ export interface SettingsView {
   workers: WorkerSettingsReport[];
 }
 
-/** Anmeldeanbieter (`GET /api/auth/providers`); `kind` ist `null`, wenn der Anbieter gerade nicht antwortet. */
+/** Anmeldeanbieter (`GET /api/auth/providers`). */
 export interface ProviderInfo {
   id: string;
   displayName: string;
-  kind: "redirect" | "form" | null;
+  kind: "redirect" | "form";
 }
 
 export type UserRoleName = "viewer" | "member" | "admin";

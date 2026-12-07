@@ -64,6 +64,12 @@ export interface Quine {
   patches: PatchStore;
   /** Benutzer, Sitzungen und Anmeldung; nur vorhanden, wenn mindestens ein auth-Plugin geladen ist (Entscheidung 0017) */
   auth?: AuthService;
+  /**
+   * Wartungsaufgaben der Anmeldung (nur mit auth-Plugin): `cleanup` löscht abgelaufene Sitzungen und States (stündlich),
+   * `sweepSockets` schließt Live-Verbindungen beendeter Sitzungen (jede Minute). Die Intervalle rufen genau diese Funktionen;
+   * Fehler werden nur gemeldet, nie geworfen.
+   */
+  authMaintenance?: { cleanup(): Promise<void>; sweepSockets(): Promise<void> };
   /** Einstellungen der Web-UI (`<dataDir>/settings.json`, Entscheidung 0019 B) */
   settings: SettingsService;
   close(): Promise<void>;
@@ -135,7 +141,18 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     if (missing.length > 0) log.info("auth-Plugin geladen, aber nicht aktiv: Secrets fehlen", { plugin: p.manifest.name, fehlend: missing });
     return missing.length === 0;
   });
+  for (const p of authPlugins) {
+    const kind: unknown = p.instance.kind;
+    if (kind !== "redirect" && kind !== "form") {
+      (storage as StorageProvider & { close?: () => void }).close?.();
+      throw new Error(
+        `Das auth-Plugin ${p.manifest.name} meldet kein gültiges kind (erwartet "redirect" oder "form", gefunden: ${JSON.stringify(kind) ?? "nichts"}): Das Plugin muss AuthProvider.kind setzen (Plugin-SDK)`,
+      );
+    }
+  }
   let auth: AuthService | undefined;
+  let authMaintenance: Quine["authMaintenance"];
+  const timers: NodeJS.Timeout[] = [];
   if (authPlugins.length > 0) {
     if (!storage.auth) {
       (storage as StorageProvider & { close?: () => void }).close?.();
@@ -149,8 +166,29 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
       plugins: authPlugins,
       config,
       now,
+      onSessionEnded: (end) => ("sessionId" in end ? hub.closeSession(end.sessionId) : hub.closeUser(end.userId)),
       sanitize: (error, extra) => sanitizeMessage(error, [...secretValues, ...extra]),
     });
+    const service = auth;
+    authMaintenance = {
+      cleanup: async () => {
+        try {
+          await service.cleanup();
+        } catch (error) {
+          reportError(error, "auth-cleanup");
+        }
+      },
+      sweepSockets: async () => {
+        try {
+          await hub.sweep((sessionId) => service.sessionActive(sessionId));
+        } catch (error) {
+          reportError(error, "auth-sweep");
+        }
+      },
+    };
+    void authMaintenance.cleanup(); // einmal direkt beim Start, danach stündlich
+    timers.push(setInterval(() => void authMaintenance?.cleanup(), 3_600_000), setInterval(() => void authMaintenance?.sweepSockets(), 60_000));
+    for (const t of timers) t.unref();
     log.info("Anmeldung über auth-Plugin aktiv: Sitzungen und Rollen gelten; QUINE_WEB_PASSWORD ist damit abgeschaltet", {
       plugins: authPlugins.map((p) => p.manifest.name),
     });
@@ -191,10 +229,12 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     history,
     patches,
     ...(auth ? { auth } : {}),
+    ...(authMaintenance ? { authMaintenance } : {}),
     settings,
     async close() {
       if (closed) return;
       closed = true;
+      for (const t of timers) clearInterval(t);
       await pullRequests.stop();
       await intake.stop();
       await history.flush();

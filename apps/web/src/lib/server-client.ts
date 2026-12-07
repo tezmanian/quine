@@ -59,6 +59,16 @@ async function expired(): Promise<never> {
   return redirect(`/auth/expired?next=${encodeURIComponent(path)}`);
 }
 
+/**
+ * `X-Forwarded-For` der Anfrage an die Web-UI, nur wenn `QUINE_TRUST_PROXY=1` gesetzt ist (wie beim Server); sonst `undefined`.
+ * Ohne die Variable könnte jeder Browser die Quelle seiner Fehlversuche fälschen.
+ */
+export function forwardedForOf(h: { get(name: string): string | null }, env: Readonly<Record<string, string | undefined>> = process.env): string | undefined {
+  if (env["QUINE_TRUST_PROXY"]?.trim() !== "1") return undefined;
+  const value = h.get("x-forwarded-for")?.trim();
+  return value === undefined || value === "" ? undefined : value.slice(0, 500);
+}
+
 function authHeaders(session: string | undefined): Record<string, string> {
   const token = process.env["QUINE_UI_TOKEN"];
   return { ...(token ? { authorization: `Bearer ${token}` } : {}), ...(session ? { "x-quine-session": session } : {}) };
@@ -94,7 +104,7 @@ export async function serverFetchStream(path: string): Promise<Response> {
   return res;
 }
 
-export async function serverFetch<T>(path: string, init: { method?: string; body?: unknown; session?: string | null; redirectOn401?: boolean } = {}): Promise<T> {
+export async function serverFetch<T>(path: string, init: { method?: string; body?: unknown; session?: string | null; redirectOn401?: boolean; forwardedFor?: string } = {}): Promise<T> {
   // `session: null`: bewusst ohne Sitzung (Anmeldung selbst); sonst das Cookie der Anfrage
   const session = init.session === null ? undefined : (init.session ?? (await sessionToken()));
   let res: Response;
@@ -104,6 +114,7 @@ export async function serverFetch<T>(path: string, init: { method?: string; body
       cache: "no-store",
       headers: {
         ...authHeaders(session),
+        ...(init.forwardedFor === undefined ? {} : { "x-forwarded-for": init.forwardedFor }),
         ...(init.body === undefined ? {} : { "content-type": "application/json" }),
       },
       ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),

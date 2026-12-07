@@ -52,6 +52,8 @@ export interface ServerConfig {
   bootstrapAdmin: string | undefined;
   /** Rolle neuer Benutzer (`QUINE_DEFAULT_ROLE`: admin | member | viewer, Standard viewer) */
   defaultRole: UserRole;
+  /** `QUINE_TRUST_PROXY=1`: `X-Forwarded-For` gilt als Quelle eines Anmeldeversuchs (nur hinter einem vertrauenswürdigen Reverse-Proxy); Standard aus */
+  trustProxy: boolean;
   /** Grundwartezeit je Fehlversuch bei der Anmeldung in ms (wächst mit jedem Fehlversuch, höchstens 5 s); nur für Tests änderbar */
   authFailDelayMs: number;
 }
@@ -170,6 +172,7 @@ export function loadConfig(processEnv: Env = process.env, overrides: Partial<Ser
     patchMaxBytes: intFrom(env, "QUINE_PATCH_MAX_BYTES", 20 * 1024 * 1024, 1),
     bootstrapAdmin: env["QUINE_BOOTSTRAP_ADMIN"]?.trim() || undefined,
     defaultRole: roleFrom(env["QUINE_DEFAULT_ROLE"]),
+    trustProxy: env["QUINE_TRUST_PROXY"]?.trim() === "1",
     authFailDelayMs: 400,
     ...definedOnly(overrides),
   };

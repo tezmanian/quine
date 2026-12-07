@@ -20,6 +20,7 @@ export default async function factory(ctx) {
   return {
     id: "fake",
     displayName: "Fake-Anmeldung",
+    kind: variant === "form" ? "form" : "redirect",
     start: async ({ callbackUrl }) => {
       state.calls.push({ method: "start", callbackUrl });
       if (state.startError) throw new FakeAuthError(state.startError);

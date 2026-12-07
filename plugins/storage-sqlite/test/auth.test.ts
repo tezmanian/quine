@@ -61,6 +61,33 @@ describe("AuthStore", () => {
     expect((await auth.findSessionByHash("c".repeat(64)))?.id).toBe("s3");
   });
 
+  it("deleteSession löscht genau eine Sitzung; unbekannte ID ist kein Fehler", async () => {
+    const auth = (await openStorage()).auth;
+    await auth.users.insert(user());
+    await auth.sessions.insert(session());
+    await auth.sessions.insert(session({ id: "s2", tokenHash: "b".repeat(64) }));
+    await auth.deleteSession("s1");
+    expect(await auth.findSessionByHash("a".repeat(64))).toBeUndefined();
+    expect((await auth.findSessionByHash("b".repeat(64)))?.id).toBe("s2");
+    await expect(auth.deleteSession("gibt-es-nicht")).resolves.toBeUndefined();
+    expect(await auth.sessions.list()).toHaveLength(1);
+  });
+
+  it("deleteExpired löscht abgelaufene Sitzungen und States (auch genau zum Ablauf), gültige bleiben", async () => {
+    const auth = (await openStorage()).auth;
+    await auth.users.insert(user());
+    const LATER = "2026-12-07T11:00:00.000Z";
+    await auth.sessions.insert(session({ id: "alt", tokenHash: "a".repeat(64), expiresAt: T0 }));
+    await auth.sessions.insert(session({ id: "grenze", tokenHash: "b".repeat(64), expiresAt: T1 }));
+    await auth.sessions.insert(session({ id: "gueltig", tokenHash: "c".repeat(64), expiresAt: LATER }));
+    await auth.states.insert(state({ id: "st-alt", state: "alt", expiresAt: T0 }));
+    await auth.states.insert(state({ id: "st-grenze", state: "grenze", expiresAt: T1 }));
+    await auth.states.insert(state({ id: "st-gueltig", state: "gueltig", expiresAt: LATER }));
+    await auth.deleteExpired(T1);
+    expect((await auth.sessions.list()).map((s) => s.id)).toEqual(["gueltig"]);
+    expect((await auth.states.list()).map((s) => s.id)).toEqual(["st-gueltig"]);
+  });
+
   it("consumeState: einmalig, nicht nach Ablauf, nur für den richtigen Anbieter", async () => {
     const auth = (await openStorage()).auth;
     await auth.states.insert(state());

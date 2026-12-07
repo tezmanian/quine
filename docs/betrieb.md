@@ -124,6 +124,24 @@ docker compose ps                 # Zustand und Healthchecks
 - Nur `web` (3000) und der WebSocket `/events` (3001) sind veröffentlicht; der Server ist sonst nur im Compose-Netz erreichbar. Datenbank-Volume nur am Server.
 - Keine Secrets ins Repo: `deploy/.env` ist durch `.gitignore` ausgeschlossen.
 
+## 6a. Notausgang: Anmeldung über ein auth-Plugin klappt nicht
+
+Ist ein auth-Plugin aktiv (alle seine Secrets sind gesetzt), ist `QUINE_WEB_PASSWORD` abgeschaltet. Ist die OAuth App falsch eingerichtet (z. B. falsche Rückrufadresse), kommt man über die Web-UI nicht mehr hinein.
+
+**Rückweg:**
+
+1. Die Secrets des auth-Plugins aus der `.env` entfernen. Bei `auth-github` sind das `GITHUB_OAUTH_CLIENT_ID` und `GITHUB_OAUTH_CLIENT_SECRET`. Sie stehen als Umgebungsvariablen oder als Zeilen in `<QUINE_DATA_DIR>/.env` (in Compose: `/data/.env` im Volume `quine-data`, zum Beispiel `docker compose exec server sed -i '/^GITHUB_OAUTH_/d' /data/.env`); nicht verwechseln mit `GITHUB_TOKEN` der Repos.
+2. Den Server neu starten (`docker compose restart server`). Fehlen Secrets, ist das Plugin geladen, aber **nicht aktiv**; das Log sagt „auth-Plugin geladen, aber nicht aktiv: Secrets fehlen“.
+3. Es gilt wieder `QUINE_WEB_PASSWORD` (in Compose Pflicht, also noch gesetzt). Die Web-UI merkt den Wechsel nach höchstens 30 Sekunden.
+4. Die OAuth App richtigstellen, die Secrets wieder eintragen, neu starten.
+
+**Hinweise:**
+
+- Wer `QUINE_WEB_PASSWORD` nie gesetzt hat (nur ohne Compose möglich), hat keinen Rückweg über die Web-UI: Dann bleiben `QUINE_UI_TOKEN` als Admin-Schlüssel (Akteur `system`, Rolle admin, z. B. mit `curl` gegen `/api`, auch für `PATCH /api/users/:id`) oder die Datenbank.
+- `QUINE_UI_TOKEN` ist mit auth-Plugin ein Admin-Schlüssel: Er umgeht Sitzungen und Rollen. Nur dem Betreiber geben.
+- **Hinter einem Reverse-Proxy** `QUINE_TRUST_PROXY=1` setzen (Server und Web-UI), wenn der Proxy `X-Forwarded-For` selbst setzt. Sonst sieht der Server nur die Adresse der Web-UI, und alle Fehlversuche teilen sich einen Zähler (der Zähler je Benutzername begrenzt Passwort-Raten trotzdem). Nie setzen, wenn Clients den Server oder die Web-UI direkt erreichen: Sie könnten die Quelle fälschen.
+- Fehlversuche bei der Anmeldung werden nur verzögert (bis 5 s), nie gesperrt. Fremde können durch Fehlversuche mit dem Namen eines Benutzers dessen Anmeldung verlangsamen.
+
 ## 7. Ausblick: HTTPS mit Caddy oder Traefik
 
 Für den Zugriff von außen (oder einfach mit HTTPS) kommt ein Reverse-Proxy davor. Zwei Varianten:

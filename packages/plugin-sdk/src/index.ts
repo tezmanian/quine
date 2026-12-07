@@ -415,6 +415,10 @@ export interface AuthStore {
   consumeState(state: string, provider: string, now: IsoDate): Promise<AuthState | undefined>;
   /** Löscht alle Sitzungen eines Benutzers (Sperre). */
   deleteSessionsOf(userId: Id): Promise<void>;
+  /** Löscht eine Sitzung (Abmelden). Eine unbekannte ID ist kein Fehler. */
+  deleteSession(id: Id): Promise<void>;
+  /** Löscht alle Sitzungen und States, deren `expiresAt` nicht nach `now` liegt (Aufräumen). */
+  deleteExpired(now: IsoDate): Promise<void>;
 }
 
 export interface ExternalIdentity {
@@ -434,6 +438,8 @@ export type AuthStartResult =
 export interface AuthProvider {
   id: string;
   displayName: string; // Text auf dem Login-Knopf
+  /** Art der Anmeldung, ohne Nebenwirkung abfragbar; gleich dem `kind` aus `start`. */
+  kind: "redirect" | "form";
   start(opts: { callbackUrl: string }): Promise<AuthStartResult>;
   /**
    * Redirect: Parameter des Rückrufs (code, state …). Formular: die eingegebenen Felder.
