@@ -35,6 +35,11 @@ export interface JobDeps {
   networkAllow: readonly string[];
   log: Logger;
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+  /**
+   * Aktuelles Zeitlimit eines Agent-Laufs in ms (`agent.timeoutMs`). Es wird beim Start des Agents gelesen und gilt für diesen
+   * Lauf; spätere Änderungen wirken ab dem nächsten Lauf. Ohne Angabe gibt es kein Zeitlimit des Workers.
+   */
+  timeoutMs?: () => number;
 }
 
 /** Name des Arbeits-Branches einer Aufgabe: derselbe für Planung, Umsetzung und (später) den Push. */
@@ -64,7 +69,10 @@ const describeError = (error: unknown): string => (error instanceof Error ? erro
  *   der Plan aus `.quine/plan.json`.
  */
 export class JobRun {
-  private cancelReason: CancelReason | "shutdown" | undefined;
+  private cancelReason: CancelReason | "shutdown" | "timeout" | undefined;
+  /** Zeitlimit dieses Laufs in ms, gesetzt beim Start des Agents (für die Meldung) */
+  private timeoutMs: number | undefined;
+  private timeoutTimer: NodeJS.Timeout | undefined;
   private limit = false;
   private cancelSentToRunning = false;
   /** `ScmProvider.gitAuth` dieses Jobs: Umgebung für Klon und Push, nie geloggt */
@@ -120,11 +128,13 @@ export class JobRun {
     this.requestCancel("shutdown");
   }
 
-  private requestCancel(reason: CancelReason | "shutdown"): void {
+  /** Nur der erste Grund zählt: Pro Lauf gibt es genau einen Abbruch und eine Meldung (auch wenn Zeitlimit und Beenden zusammenfallen). */
+  private requestCancel(reason: CancelReason | "shutdown" | "timeout"): void {
     if (this.cancelReason !== undefined) return;
     this.cancelReason = reason;
     this.deps.log.info("Lauf wird abgebrochen", { runId: this.runId, grund: reason });
-    if (reason !== "shutdown") {
+    this.clearTimeoutTimer();
+    if (reason === "server-cancel" || reason === "lock-lost") {
       this.sender.close(); // der Server will nichts mehr hören
       this.heartbeat.stop();
     }
@@ -167,6 +177,7 @@ export class JobRun {
           },
           ws,
         );
+        this.startTimeout();
         for await (const event of events) {
           // Nach Abbruch oder Limit wird nur noch zu Ende gelesen, damit der Adapter aufräumen kann.
           if (this.cancelReason !== undefined) {
@@ -178,7 +189,10 @@ export class JobRun {
           }
           if (this.limit) continue;
           this.sender.push(event);
-          if (event.type === "done") done = event;
+          if (event.type === "done") {
+            done = event;
+            this.clearTimeoutTimer(); // Der Agent ist fertig; ein Zeitlimit darf das Ergebnis nicht mehr verändern.
+          }
           if (event.type === "usage" && event.limitHit === true) {
             // Zuerst an den Server (er pausiert den Lauf und reiht den Job mit runAfter neu ein), danach nichts mehr senden.
             this.limit = true;
@@ -194,6 +208,7 @@ export class JobRun {
       log.warn("Lauf ist mit einem Fehler beendet", { runId: run.id, message: firstLine(describeError(error)) });
     }
 
+    this.clearTimeoutTimer();
     let outcome: JobOutcome;
     try {
       outcome = await this.finish(ws, done, runError);
@@ -211,6 +226,24 @@ export class JobRun {
     return outcome;
   }
 
+  /** Zeitlimit ab Start des Agents (Entscheidung 0019, Punkt 5): bei Ablauf `adapter.cancel`, der Lauf scheitert mit einer klaren Meldung. */
+  private startTimeout(): void {
+    const ms = this.deps.timeoutMs?.();
+    if (ms === undefined || !Number.isFinite(ms) || ms <= 0) return;
+    this.timeoutMs = ms;
+    this.timeoutTimer = setTimeout(() => {
+      this.timeoutTimer = undefined;
+      this.deps.log.warn("Zeitlimit des Agent-Laufs erreicht", { runId: this.runId, minuten: Math.round(ms / 60_000) });
+      this.requestCancel("timeout");
+    }, ms);
+    this.timeoutTimer.unref?.();
+  }
+
+  private clearTimeoutTimer(): void {
+    if (this.timeoutTimer) clearTimeout(this.timeoutTimer);
+    this.timeoutTimer = undefined;
+  }
+
   /** Hat der Server den Lauf abgebrochen oder ist die Sperre verloren? (Gesondert, weil sich das während eines `await` ändern kann.) */
   private cancelledByServer(): CancelReason | undefined {
     return this.cancelReason === "server-cancel" || this.cancelReason === "lock-lost" ? this.cancelReason : undefined;
@@ -225,6 +258,7 @@ export class JobRun {
 
     let error: string | undefined;
     if (this.cancelReason === "shutdown") error = "Worker wurde beendet";
+    else if (this.cancelReason === "timeout") error = `Zeitlimit erreicht (${Math.max(1, Math.round((this.timeoutMs ?? 0) / 60_000))} min, Einstellung agent.timeoutMs)`;
     else if (runError !== undefined) error = `Fehler im Worker: ${firstLine(describeError(runError))}`;
     else if (done === undefined) error = "Der Agent hat den Lauf ohne done-Ereignis beendet";
     else if (!done.ok) error = done.summary;

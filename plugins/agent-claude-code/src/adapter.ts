@@ -3,7 +3,8 @@ import { ArgumentError, buildClaudeArgs, buildEnv, isUuid, mcpConfigJson } from 
 import { StreamTranslator } from "./translate.js";
 
 export const TOKEN_SECRET = "CLAUDE_CODE_OAUTH_TOKEN";
-export const DEFAULT_TIMEOUT_MS = 60 * 60_000;
+/** Harte Obergrenze eines Laufs (4 h). Das übliche Zeitlimit `agent.timeoutMs` (Standard 2 h) erzwingt der Worker selbst (Entscheidung 0019). */
+export const DEFAULT_TIMEOUT_MS = 4 * 60 * 60_000;
 /** Version der CLI im Image der Sandbox (`ARG CLAUDE_CODE_VERSION` im Dockerfile von plugins/sandbox-docker). */
 export const DEFAULT_IMAGE_VERSION = "2.1.330";
 
@@ -11,7 +12,7 @@ export interface ClaudeCodeDeps {
   /** `PluginContext.secrets`: liefert nur freigegebene Secrets */
   secrets: (name: string) => Promise<string | undefined>;
   log?: Logger | undefined;
-  /** Höchstdauer eines Laufs, Standard 1 Stunde */
+  /** Harte Obergrenze der Dauer eines Laufs, Standard 4 Stunden */
   timeoutMs?: number | undefined;
   /** Version von `claude` im Sandbox-Image (Konfiguration `imageVersion`), Standard 2.1.330 */
   imageVersion?: string | undefined;

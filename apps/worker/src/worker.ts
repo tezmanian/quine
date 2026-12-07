@@ -2,6 +2,7 @@ import type { AgentAdapter, Logger, SandboxProvider, ScmProvider } from "@quine/
 import { HttpError, type ClaimResult, type ServerApi } from "./api.js";
 import type { WorkerConfig } from "./config.js";
 import { JobRun, type JobOutcome } from "./job.js";
+import { MAX_UI_CONCURRENCY, fixedSettings, type SettingsReader } from "./settings.js";
 import type { GitRunner } from "./push.js";
 
 export interface WorkerDeps {
@@ -14,6 +15,11 @@ export interface WorkerDeps {
   git?: GitRunner;
   networkAllow: readonly string[];
   log: Logger;
+  /**
+   * Einstellungen der Web-UI (gleichzeitige Jobs, Zeitlimit). Ohne Angabe gelten `config.concurrency` und der Standard
+   * des Zeitlimits fest; `prepareWorker` übergibt die Abfrage beim Server.
+   */
+  settings?: SettingsReader;
   /** Zum Testen: andere Wartefunktion (Standard `setTimeout`) */
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
   /** Wird nach jedem Job aufgerufen (Tests, Diagnose) */
@@ -31,8 +37,10 @@ const defaultSleep = (ms: number, signal?: AbortSignal): Promise<void> =>
   });
 
 /**
- * Die Schleife des Workers: Job holen → `JobRun` → nächster Job. `concurrency` Jobs laufen gleichzeitig,
- * jeder mit eigener Sandbox. Nichts zu tun: kurz warten (`pollMs`). Fehler beim Abholen (Server weg): wachsende Wartezeit
+ * Die Schleife des Workers: Job holen → `JobRun` → nächster Job. Bis zu `concurrency` Jobs laufen gleichzeitig,
+ * jeder mit eigener Sandbox. Die Zahl kommt aus den Einstellungen und kann sich im Betrieb ändern (Entscheidung 0019 B):
+ * Der Worker legt Plätze bis zur größten erlaubten Zahl an, ein Platz holt aber nur dann einen Job, wenn weniger als
+ * `concurrency` Jobs belegt sind. Senken bricht nie einen laufenden Job ab; Erhöhen gilt sofort für neue Jobs. Nichts zu tun: kurz warten (`pollMs`). Fehler beim Abholen (Server weg): wachsende Wartezeit
  * bis `pollMaxMs`. 401/403 (falsches Token) ist nicht heilbar und beendet den Worker mit einem Fehler.
  */
 export class Worker {
@@ -41,10 +49,15 @@ export class Worker {
   private readonly stopSignal = new AbortController();
   private readonly active = new Set<JobRun>();
   private running: Promise<void> | undefined;
+  private readonly settings: SettingsReader;
+  /** Belegte Plätze: laufende Jobs plus Plätze, die gerade abholen (zwischen Prüfung und `claim`) */
+  private reserved = 0;
   /** Ergebnisse der beendeten Jobs (für Tests und Diagnose) */
   readonly outcomes: { jobId: string; outcome: JobOutcome }[] = [];
 
-  constructor(private readonly deps: WorkerDeps) {}
+  constructor(private readonly deps: WorkerDeps) {
+    this.settings = deps.settings ?? fixedSettings(deps.config.concurrency);
+  }
 
   get activeJobs(): number {
     return this.active.size;
@@ -53,7 +66,13 @@ export class Worker {
   /** Läuft, bis `stop()` gerufen wird oder ein nicht heilbarer Fehler auftritt (dann wirft es ihn). */
   run(): Promise<void> {
     this.running ??= (async () => {
-      await Promise.all(Array.from({ length: this.deps.config.concurrency }, () => this.slot()));
+      this.settings.start();
+      const slots = Math.max(MAX_UI_CONCURRENCY, this.deps.config.concurrency, this.settings.concurrency);
+      try {
+        await Promise.all(Array.from({ length: slots }, () => this.slot()));
+      } finally {
+        this.settings.stop();
+      }
       if (this.fatal) throw this.fatal;
     })();
     return this.running;
@@ -66,6 +85,7 @@ export class Worker {
   async stop(): Promise<void> {
     this.stopping = true;
     this.stopSignal.abort();
+    this.settings.stop();
     for (const job of this.active) job.shutdown();
     await this.running?.catch(() => undefined);
   }
@@ -74,11 +94,28 @@ export class Worker {
     const { api, agent, config, log } = this.deps;
     let failures = 0;
     while (!this.stopping) {
+      // Ist alles belegt, kann die UI inzwischen mehr erlauben: dann (höchstens einmal je pollMs) neu fragen, sonst warten.
+      if (this.reserved >= this.settings.concurrency) {
+        await this.settings.refresh(config.pollMs);
+        if (this.reserved >= this.settings.concurrency) {
+          await this.sleep(config.pollMs);
+          continue;
+        }
+      }
+      // Platz reservieren, bevor etwas abgeholt wird: sonst holen mehrere Plätze gleichzeitig mehr, als erlaubt ist.
+      this.reserved += 1;
       let claimed: ClaimResult | undefined;
       try {
+        await this.settings.refresh(); // frische Einstellungen vor jedem claim (Fehler behalten den letzten Stand)
+        if (this.stopping || this.reserved > this.settings.concurrency) {
+          this.reserved -= 1; // inzwischen gesenkt: nicht abholen
+          await this.sleep(config.pollMs);
+          continue;
+        }
         claimed = await api.claim(KINDS, agent.id);
         failures = 0;
       } catch (error) {
+        this.reserved -= 1;
         if (error instanceof HttpError && (error.status === 401 || error.status === 403)) {
           this.fatal = new Error(`Der Server lehnt das Worker-Token ab (HTTP ${error.status}). QUINE_WORKER_TOKEN prüfen.`);
           this.stopping = true;
@@ -92,10 +129,15 @@ export class Worker {
         continue;
       }
       if (!claimed) {
+        this.reserved -= 1;
         await this.sleep(config.pollMs);
         continue;
       }
-      await this.handle(claimed);
+      try {
+        await this.handle(claimed);
+      } finally {
+        this.reserved -= 1;
+      }
     }
   }
 
@@ -108,7 +150,7 @@ export class Worker {
     }
     let run: JobRun;
     try {
-      run = new JobRun(this.deps, claimed);
+      run = new JobRun({ ...this.deps, timeoutMs: () => this.settings.timeoutMs }, claimed);
     } catch (error) {
       this.deps.log.error("Job nicht startbar", { jobId: job.id, message: error instanceof Error ? error.message : String(error) });
       return;

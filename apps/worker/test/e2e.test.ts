@@ -831,3 +831,149 @@ describe("Ende-zu-Ende: Patch gescheiterter Läufe (Entscheidung 0019, Baustein 
     expect(order(s).slice(-2)).toEqual(["patch", "fail"]);
   });
 });
+
+describe("Ende-zu-Ende: Einstellungen der Web-UI (Entscheidung 0019, Baustein B)", () => {
+  /** Antwortet auf `POST /worker/settings` mit festen UI-Werten (der echte Server verlangt mindestens eine Minute Zeitlimit). */
+  const settingsFetch = (values: Record<string, number | null>): typeof fetch => async (input, init) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (new URL(url).pathname === "/worker/settings") return new Response(JSON.stringify({ values, projects: {} }), { status: 200, headers: { "content-type": "application/json" } });
+    return fetch(input, init);
+  };
+
+  /** Agent, der festhält, bis das Tor offen ist, und zählt, wie viele gleichzeitig drin sind. */
+  function gated() {
+    const state = { inside: 0, max: 0, open: false };
+    const script = async function* (): AsyncGenerator<AgentEvent> {
+      fakeSandbox().planFile = PLAN;
+      state.inside += 1;
+      state.max = Math.max(state.max, state.inside);
+      while (!state.open) await sleep(10);
+      state.inside -= 1;
+      yield { type: "done", ok: true, summary: "ok" };
+    };
+    return { state, script };
+  }
+
+  const patchSettings = (s: Stack, body: unknown) => s.api("PATCH", "/api/settings", body);
+
+  it("Erhöhen von worker.concurrency gilt sofort für neue Jobs, ohne Neustart", async () => {
+    const g = gated();
+    const s = await createStack({ workerEnv: { QUINE_WORKER_CONCURRENCY: "1" }, agent: { script: g.script } });
+    const p = await s.project({ maxParallelRuns: 5 });
+    const tasks = [await s.task(p.id, { title: "A" }), await s.task(p.id, { title: "B" }), await s.task(p.id, { title: "C" })];
+    await s.start();
+    await waitFor(() => g.state.inside === 1, 5000, "ein Job läuft");
+    await sleep(150);
+    expect(g.state.inside).toBe(1); // die Umgebung (1) gilt, solange die UI nichts setzt
+    expect((await patchSettings(s, { "worker.concurrency": 3 })).status).toBe(200);
+    await waitFor(() => g.state.inside === 3, 5000, "drei Jobs gleichzeitig");
+    g.state.open = true;
+    await waitFor(async () => (await Promise.all(tasks.map((t) => statusOf(s, t.id)))).every((x) => x === "awaiting-approval"), 8000, "alle geplant");
+  });
+
+  it("Senken bricht laufende Jobs nie ab; neue Jobs halten die neue Grenze ein", async () => {
+    const g = gated();
+    const s = await createStack({ agent: { script: g.script } });
+    const p = await s.project({ maxParallelRuns: 5 });
+    expect((await patchSettings(s, { "worker.concurrency": 3 })).status).toBe(200);
+    for (const title of ["A", "B", "C"]) await s.task(p.id, { title });
+    await s.start();
+    await waitFor(() => g.state.inside === 3, 5000, "drei Jobs gleichzeitig");
+    await patchSettings(s, { "worker.concurrency": 1 });
+    await sleep(100);
+    expect(s.agent.cancelled ?? []).toEqual([]); // niemand wird abgebrochen
+    expect(g.state.inside).toBe(3);
+    g.state.open = true;
+    await waitFor(() => s.outcomes.length === 3, 8000, "drei Jobs fertig");
+    expect(s.outcomes.every((o) => o.outcome.kind === "completed")).toBe(true);
+
+    g.state.max = 0;
+    g.state.open = false;
+    await s.task(p.id, { title: "D" });
+    await s.task(p.id, { title: "E" });
+    await waitFor(() => g.state.inside === 1, 5000, "ein neuer Job läuft");
+    await sleep(150);
+    expect(g.state.max).toBe(1);
+    g.state.open = true;
+    await waitFor(() => s.outcomes.length === 5, 8000, "alle fertig");
+  });
+
+  it("meldet die wirksamen Werte (Quelle, Obergrenze des Plugins) an den Server", async () => {
+    const s = await createStack({ workerEnv: { QUINE_WORKER_CONCURRENCY: "2" }, pluginConfigs: { "@quine/plugin-agent-fake": { timeoutMs: 1_800_000 } } });
+    await s.start();
+    const w = await waitFor(async () => ((await s.api<{ workers: { effective: Record<string, unknown> }[] }>("GET", "/api/settings")).json.workers[0]), 5000, "Meldung des Workers");
+    expect(w.effective["worker.concurrency"]).toEqual({ value: 2, source: "env" });
+    expect(w.effective["agent.timeoutMs"]).toEqual({ value: 1_800_000, source: "file" });
+  });
+
+  describe("Zeitlimit agent.timeoutMs", () => {
+    function waiting() {
+      const flags = { started: false, cancelled: false };
+      const script = async function* (): AsyncGenerator<AgentEvent> {
+        yield { type: "message", text: "gestartet" };
+        flags.started = true;
+        const until = Date.now() + 8000;
+        while (!flags.cancelled && Date.now() < until) await sleep(10);
+        yield { type: "done", ok: false, summary: "vom Adapter beendet" };
+      };
+      return { flags, script, onCancel: () => void (flags.cancelled = true) };
+    }
+
+    it("löst adapter.cancel aus; der Lauf scheitert mit Minuten und Einstellung, genau eine Meldung", async () => {
+      const a = waiting();
+      const s = await createStack({ fetch: settingsFetch({ "agent.timeoutMs": 150 }), agent: { script: a.script, onCancel: a.onCancel } });
+      const p = await s.project();
+      const t = await s.task(p.id);
+      await s.start();
+      await waitFor(() => s.outcomes.length === 1, 8000, "Job beendet");
+      const run = (await s.runsOf(t.id))[0] as Run;
+      expect(s.agent.cancelled?.length).toBeGreaterThan(0);
+      expect(new Set(s.agent.cancelled)).toEqual(new Set([run.id])); // der Adapter kennt cancel als idempotent
+      const fails = s.calls("/fail");
+      expect(fails).toHaveLength(1);
+      expect((fails[0]?.body as { error: string }).error).toBe("Zeitlimit erreicht (1 min, Einstellung agent.timeoutMs)");
+      expect(s.outcomes[0]?.outcome).toMatchObject({ kind: "failed", error: "Zeitlimit erreicht (1 min, Einstellung agent.timeoutMs)" });
+      expect(s.calls("/complete")).toEqual([]);
+      expect(s.sandbox.destroyed).toHaveLength(1);
+    });
+
+    it("kein Auslösen bei normalem Ende: der Timer wird gelöscht", async () => {
+      const s = await createStack({ fetch: settingsFetch({ "agent.timeoutMs": 300 }), agent: { script: normalScript } });
+      const p = await s.project();
+      const t = await s.task(p.id);
+      await s.start();
+      await waitFor(async () => (await statusOf(s, t.id)) === "awaiting-approval", 8000, "geplant");
+      await sleep(450); // länger als das Zeitlimit
+      expect(s.agent.cancelled ?? []).toEqual([]);
+      expect(s.calls("/fail")).toEqual([]);
+    });
+
+    it("Plugin-Obergrenze zuerst (done ok=false vor dem Zeitlimit): nur deren Meldung", async () => {
+      const s = await createStack({
+        fetch: settingsFetch({ "agent.timeoutMs": 400 }),
+        agent: {
+          script: async function* () {
+            yield { type: "done", ok: false, summary: "Zeitlimit von 240 Minuten überschritten" };
+            await sleep(600);
+          },
+        },
+      });
+      const p = await s.project();
+      await s.task(p.id);
+      await s.start();
+      await waitFor(() => s.outcomes.length >= 1, 8000, "Job beendet");
+      await sleep(500);
+      expect(s.agent.cancelled ?? []).toEqual([]);
+      const fails = s.calls("/fail");
+      expect((fails[0]?.body as { error: string }).error).toBe("Zeitlimit von 240 Minuten überschritten");
+    });
+
+    it("ohne UI-Wert gilt der Standard von 2 Stunden", async () => {
+      const s = await createStack();
+      expect(s.prepared.settings.timeoutMs).toBe(2 * 60 * 60_000);
+      await patchSettings(s, { "agent.timeoutMs": 90 * 60_000 });
+      await s.prepared.settings.refresh();
+      expect(s.prepared.settings.timeoutMs).toBe(90 * 60_000);
+    });
+  });
+});

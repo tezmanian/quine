@@ -24,10 +24,10 @@ Die Quine baut aus Chat-Eingaben, Tickets und bestehender Software lauffähige P
 | `plugins/agent-claude-code` | `AgentAdapter` über `claude -p --output-format stream-json`, MCP-Konfiguration, Freigabe-Werkzeug | Test mit aufgezeichnetem Stream; ein echter Lauf manuell dokumentiert |
 | `plugins/sandbox-docker` | `SandboxProvider` mit Docker, Git-Worktree je Lauf, Netz-Allowlist, CLI-Anmeldeordner nur lesend | Integrationstest: create, exec, destroy |
 | `plugins/scm-github` | `ScmProvider` für GitHub über Octokit (Token mit minimalen Rechten, Git-Zugangsdaten nur als Umgebung eines Prozesses) | Tests gegen gemockte API (msw); ein echter Lauf (`try-pr`) manuell dokumentiert |
-| `apps/server` | REST + WebSocket (Port 3001; Ticket und Ursprungsprüfung für den Browser), Verlauf der Lauf-Ereignisse, Änderungswünsche, Scheduler (Job-Tabelle, `maxParallelRuns`, Abo-Limits), Plugin-Konfiguration, Ticket-Annahme aus GitHub Issues (Abfrage nach Zeitplan, Rückmeldung an das Issue), Aufbewahrung der Patches gescheiterter Läufe | API-Tests |
-| `apps/worker` | Holt Jobs über die API, startet Sandbox + Agent, streamt `AgentEvent`s zurück; committet und pusht nach einem Build den Branch `quine/<taskId>`; sichert die Änderungen eines gescheiterten Builds als Patch (Entscheidung 0019) | End-to-End-Test mit Fake-Agent und echtem lokalem Git-Remote |
+| `apps/server` | REST + WebSocket (Port 3001; Ticket und Ursprungsprüfung für den Browser), Verlauf der Lauf-Ereignisse, Änderungswünsche, Scheduler (Job-Tabelle, `maxParallelRuns`, Abo-Limits), Plugin-Konfiguration, Ticket-Annahme aus GitHub Issues (Abfrage nach Zeitplan, Rückmeldung an das Issue), Aufbewahrung der Patches gescheiterter Läufe, Einstellungen der Web-UI (`settings.json`) | API-Tests |
+| `apps/worker` | Holt Jobs über die API, startet Sandbox + Agent, streamt `AgentEvent`s zurück; committet und pusht nach einem Build den Branch `quine/<taskId>`; sichert die Änderungen eines gescheiterten Builds als Patch (Entscheidung 0019); holt die Einstellungen der Web-UI (gleichzeitige Jobs, Zeitlimit) und setzt das Zeitlimit selbst durch | End-to-End-Test mit Fake-Agent und echtem lokalem Git-Remote |
 | `apps/cli` | `pnpm quine`: Start von Server, Worker und Web-UI aus dem Build mit gemeinsamer Ausgabe; `doctor`; Abnahmeskript | Unit-Tests, Abnahme durch den Betreiber |
-| `apps/web` | Next.js 16 (App Router, Port 3000): Projekte, Chat, Board, Aufgabe mit Plan-Freigabe, Live-Log und geänderten Dateien, Patch gescheiterter Läufe (Download, Löschen), Plugins mit Konfigurationsformular; Zugriff auf den Server nur über den Next.js-Server (Diff: der Pull Request) | Unit-Tests der Logik, Playwright-Smoke-Test |
+| `apps/web` | Next.js 16 (App Router, Port 3000): Projekte, Chat, Board, Aufgabe mit Plan-Freigabe, Live-Log und geänderten Dateien, Patch gescheiterter Läufe (Download, Löschen), Plugins mit Konfigurationsformular, Einstellungen (Worker und Agent, Sicherung); Zugriff auf den Server nur über den Next.js-Server (Diff: der Pull Request) | Unit-Tests der Logik, Playwright-Smoke-Test |
 
 **Tor Phase 1:** Eine Chat-Aufgabe in einem Test-Repo führt zu einem Pull Request mit grünen Tests. Quine lässt sich auf einem frischen Rechner (Windows oder Linux) nach `docs/INSTALL.md` installieren und mit `pnpm quine` starten (`pnpm quine doctor` prüft die Einrichtung); der Durchlauf von der Chat-Aufgabe bis zum gemergten Pull Request wird mit `pnpm e2e:phase1` abgenommen (`docs/phase-1-abnahme.md`).
 
@@ -36,6 +36,21 @@ Nach dem Build öffnet der Server den Pull Request (Aufgabe `in-review`, PR-Link
 ## Gescheiterte Builds: Patch statt verlorener Arbeit
 
 Scheitert ein Build, nachdem die Sandbox angelegt wurde (Agent, Zeitlimit, Commit, Push, Pull Request, Beenden des Workers), geht seine Arbeit nicht mit der Sandbox verloren: Der Worker sichert die Änderungen im Klon als Patch (ohne `.quine/`, höchstens `QUINE_PATCH_MAX_BYTES`, 20 MiB; ein Patch mit bekannten Secret-Werten wird verworfen) und lädt ihn beim Server hoch. Der Server hebt ihn pro Lauf auf, bis ihn jemand in der Web-UI löscht; dort gibt es beim gescheiterten Lauf den Download, das Löschen und eine kurze Anleitung (`git am` / `git apply`). Bricht der Mensch die Aufgabe ab, entsteht kein Patch. Ein neuer Versuch desselben Laufs überschreibt den Patch. Verbindlich: [Entscheidung 0019](docs/decisions/0019-einstellungen-und-sicherung-von-laeufen.md), Baustein A.
+
+## Einstellungen in der Web-UI
+
+Der Menüpunkt „Einstellungen“ der Web-UI (Entscheidung 0019, Baustein B) stellt Betriebswerte ein, ohne `.env` oder `worker-plugins.json` zu bearbeiten und ohne Neustart. Er ist in Abschnitte gegliedert (heute „Worker und Agent“ und „Sicherung“; weitere kommen später dazu). Der Schutz ist wie bei der übrigen Web-UI; Rechte nur für Admins (Entscheidung 0017) gibt es noch nicht.
+
+| Schlüssel | Bedeutung | Werte | Standard |
+| --- | --- | --- | --- |
+| `worker.concurrency` | gleichzeitige Jobs je Worker | ganze Zahl 1 bis 8 | `QUINE_WORKER_CONCURRENCY`, sonst 1 |
+| `agent.timeoutMs` | Zeitlimit eines Agent-Laufs | mindestens 1 Minute | `timeoutMs` in `worker-plugins.json`, sonst 2 Stunden |
+| `snapshot.intervalMs` | Abstand der Zwischensicherung, 0 = aus; auch je Projekt | ≥ 0 | 10 Minuten |
+
+- **Vorrang:** Wert aus der UI vor der Umgebung bzw. Datei des Workers vor dem Standard. Gespeichert wird nur, was in der UI gesetzt wurde; „Zurücksetzen“ (oder ein leeres Feld) nimmt den Wert zurück. Den wirksamen Wert bildet der Worker, weil nur er seine Umgebung und `worker-plugins.json` kennt; er meldet ihn dem Server, und die UI zeigt je Wert „in der UI gesetzt“ oder „wirksam beim Worker: <Wert> (<Quelle>)“, sonst „kein Worker gemeldet“.
+- **Wirkung ohne Neustart:** Der Worker fragt alle 60 Sekunden und vor jedem Abholen eines Jobs. `worker.concurrency` gilt sofort für neue Jobs; laufende Jobs werden nie abgebrochen. `agent.timeoutMs` gilt ab dem nächsten Lauf.
+- **Zeitlimit:** Es zählt ab dem Start des Agents. Nach Ablauf bricht der Worker den Lauf ab (`adapter.cancel`) und meldet ihn als gescheitert: „Zeitlimit erreicht (<Minuten> min, Einstellung agent.timeoutMs)“. Das gilt für jeden Agent. `timeoutMs` des Agent-Plugins bleibt die harte Obergrenze (bei `agent-claude-code` jetzt 4 Stunden); liegt die Einstellung darüber, warnt die UI. Pro Lauf gibt es genau eine Abbruchmeldung, auch wenn Obergrenze und Zeitlimit zusammenfallen.
+- **Sicherung:** `snapshot.intervalMs` wird gespeichert, wirkt aber erst mit Baustein C (Zwischenstände sichern); die UI sagt das beim Wert.
 
 ## Workflow einer Aufgabe
 

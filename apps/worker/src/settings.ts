@@ -1,0 +1,144 @@
+import { randomBytes } from "node:crypto";
+import type { Logger } from "@quine/plugin-sdk";
+import type { ServerApi } from "./api.js";
+
+/**
+ * Einstellungen der Web-UI beim Worker (Entscheidung 0019, Baustein B).
+ *
+ * Der Server kennt nur die in der UI gesetzten Werte. Den wirksamen Wert bildet der Worker selbst:
+ * UI-Wert (vom Server) > eigene Umgebung/Datei (`QUINE_WORKER_CONCURRENCY`, `timeoutMs` aus `worker-plugins.json`) > Standard.
+ * Er fragt alle 60 s und vor jedem `claim` (`POST /worker/settings`, meldet dabei seine wirksamen Werte) und behält bei einem
+ * Fehler den letzten bekannten Stand.
+ */
+
+export type SettingSource = "env" | "file" | "default";
+
+/** Standard von `agent.timeoutMs`: 2 Stunden */
+export const DEFAULT_AGENT_TIMEOUT_MS = 2 * 60 * 60_000;
+/** Standard von `snapshot.intervalMs`: 10 Minuten (wirkt erst mit Baustein C) */
+export const DEFAULT_SNAPSHOT_INTERVAL_MS = 10 * 60_000;
+export const SETTINGS_POLL_MS = 60_000;
+/** Obergrenze von `worker.concurrency` in der UI; so viele Plätze legt der Worker höchstens an (Umgebung darf mehr verlangen) */
+export const MAX_UI_CONCURRENCY = 8;
+
+/** Werte, die der Worker ohne UI hat. */
+export interface SettingsBase {
+  concurrency: { value: number; source: SettingSource };
+  timeoutMs: { value: number; source: SettingSource };
+  /** Harte Obergrenze des Agent-Plugins (`timeoutMs` seiner Konfiguration), falls bekannt */
+  maxTimeoutMs: number | null;
+}
+
+/** Das, was Worker und Aufträge brauchen (Tests ersetzen es durch einen festen Wert). */
+export interface SettingsReader {
+  readonly concurrency: number;
+  readonly timeoutMs: number;
+  /**
+   * Aktuellen Stand holen; wirft nie. Mit `maxAgeMs` nur, wenn die letzte Abfrage länger her ist (für Plätze, die gerade
+   * nichts abholen dürfen); ohne Angabe immer (vor jedem `claim`).
+   */
+  refresh(maxAgeMs?: number): Promise<void>;
+  start(): void;
+  stop(): void;
+}
+
+/** Feste Werte ohne Server-Abfrage (Standard, wenn kein `settings` übergeben wird). */
+export function fixedSettings(concurrency: number, timeoutMs: number = DEFAULT_AGENT_TIMEOUT_MS): SettingsReader {
+  return { concurrency, timeoutMs, refresh: async () => undefined, start() {}, stop() {} };
+}
+
+interface UiValues {
+  concurrency: number | null;
+  timeoutMs: number | null;
+  snapshotIntervalMs: number | null;
+  projects: Record<string, number>;
+}
+
+const isInt = (v: unknown, min: number, max = Number.MAX_SAFE_INTEGER): v is number => typeof v === "number" && Number.isInteger(v) && v >= min && v <= max;
+
+export class WorkerSettings implements SettingsReader {
+  private ui: UiValues = { concurrency: null, timeoutMs: null, snapshotIntervalMs: null, projects: {} };
+  private timer: NodeJS.Timeout | undefined;
+  private inflight: Promise<void> | undefined;
+  private failing = false;
+  private lastAttemptAt = Number.NEGATIVE_INFINITY;
+  private readonly workerId = `worker-${randomBytes(4).toString("hex")}`;
+  private readonly intervalMs: number;
+
+  constructor(
+    private readonly opts: { api: Pick<ServerApi, "settings">; base: SettingsBase; log: Logger; intervalMs?: number },
+  ) {
+    this.intervalMs = opts.intervalMs ?? SETTINGS_POLL_MS;
+  }
+
+  /** Gleichzeitige Jobs: UI-Wert vor Umgebung vor Standard */
+  get concurrency(): number {
+    return this.ui.concurrency ?? this.opts.base.concurrency.value;
+  }
+
+  /** Zeitlimit eines Agent-Laufs in ms */
+  get timeoutMs(): number {
+    return this.ui.timeoutMs ?? this.opts.base.timeoutMs.value;
+  }
+
+  /** Abstand der Zwischensicherung für ein Projekt (0 = aus). Wirkt erst mit Baustein C. */
+  snapshotIntervalMs(projectId: string): number {
+    return this.ui.projects[projectId] ?? this.ui.snapshotIntervalMs ?? DEFAULT_SNAPSHOT_INTERVAL_MS;
+  }
+
+  /** Fragt den Server alle `intervalMs`; ein Aufruf reicht. */
+  start(): void {
+    this.timer ??= setInterval(() => void this.refresh(), this.intervalMs);
+    this.timer.unref?.();
+  }
+
+  stop(): void {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = undefined;
+  }
+
+  /** Holt den Stand beim Server. Gleichzeitige Aufrufe teilen sich eine Anfrage. Bei Fehlern bleibt der letzte Stand (nur Warnung). */
+  refresh(maxAgeMs?: number): Promise<void> {
+    if (maxAgeMs !== undefined && !this.inflight && Date.now() - this.lastAttemptAt < maxAgeMs) return Promise.resolve();
+    this.inflight ??= this.fetchOnce().finally(() => {
+      this.inflight = undefined;
+    });
+    return this.inflight;
+  }
+
+  private async fetchOnce(): Promise<void> {
+    const { base, api, log } = this.opts;
+    this.lastAttemptAt = Date.now();
+    try {
+      const reply = await api.settings(this.workerId, {
+        "worker.concurrency": base.concurrency,
+        "agent.timeoutMs": base.timeoutMs,
+        "agent.maxTimeoutMs": base.maxTimeoutMs,
+      });
+      this.ui = this.parse(reply);
+      if (this.failing) log.info("Einstellungen vom Server wieder abrufbar");
+      this.failing = false;
+    } catch (error) {
+      if (!this.failing) {
+        log.warn("Einstellungen konnten nicht abgerufen werden; es gelten die zuletzt bekannten Werte", { message: error instanceof Error ? error.message : String(error) });
+      }
+      this.failing = true;
+    }
+  }
+
+  /** Übernimmt nur gültige Werte; alles andere zählt als „nicht gesetzt“. */
+  private parse(reply: { values?: Record<string, unknown>; projects?: Record<string, Record<string, unknown>> }): UiValues {
+    const v = reply.values ?? {};
+    const projects: Record<string, number> = {};
+    for (const [id, values] of Object.entries(reply.projects ?? {})) {
+      const interval = values["snapshot.intervalMs"];
+      if (isInt(interval, 0)) projects[id] = interval;
+    }
+    return {
+      concurrency: isInt(v["worker.concurrency"], 1, 1000) ? v["worker.concurrency"] : null,
+      timeoutMs: isInt(v["agent.timeoutMs"], 1) ? v["agent.timeoutMs"] : null,
+      snapshotIntervalMs: isInt(v["snapshot.intervalMs"], 0) ? v["snapshot.intervalMs"] : null,
+      projects,
+    };
+  }
+}

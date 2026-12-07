@@ -18,6 +18,7 @@ const NAV = [
   { href: "/chat", label: "Aufgabe senden" },
   { href: "/projects", label: "Projekte" },
   { href: "/plugins", label: "Plugins" },
+  { href: "/settings", label: "Einstellungen" },
 ];
 
 export default function RootLayout({ children }: { children: ReactNode }) {

@@ -43,3 +43,28 @@ export interface PluginConfigView {
 export type RunView = Run & { patch: { bytes: number; createdAt: string } | null };
 
 export type { AgentEvent, Plan, Project, Run, Task };
+
+/** Einstellungen der Web-UI (`GET /api/settings`, Entscheidung 0019, Baustein B) */
+export type GlobalSettingKey = "worker.concurrency" | "agent.timeoutMs" | "snapshot.intervalMs";
+export type SettingSource = "env" | "file" | "default";
+
+export interface WorkerSettingsReport {
+  workerId: string;
+  /** Zeitpunkt der letzten Meldung (ISO) */
+  reportedAt: string;
+  effective: {
+    "worker.concurrency": { value: number; source: SettingSource };
+    "agent.timeoutMs": { value: number; source: SettingSource };
+    /** Harte Obergrenze des Agent-Plugins in ms */
+    "agent.maxTimeoutMs"?: number | null;
+  };
+}
+
+export interface SettingsView {
+  /** `ui`: in der UI gesetzter Wert (`null` = nicht gesetzt); `default`: Standard des Workers */
+  global: Record<GlobalSettingKey, { ui: number | null; default: number }>;
+  /** Werte je Projekt; nur Projekte mit gesetztem Wert */
+  projects: Record<string, { "snapshot.intervalMs"?: number }>;
+  /** Letzte Meldungen der Worker (nur Arbeitsspeicher des Servers) */
+  workers: WorkerSettingsReport[];
+}

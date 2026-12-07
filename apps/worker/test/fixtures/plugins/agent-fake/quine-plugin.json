@@ -6,7 +6,7 @@
   "permissions": { "network": ["api.example.test"], "spawn": ["fake-agent"], "secrets": ["FAKE_AGENT_TOKEN"] },
   "configSchema": {
     "type": "object",
-    "properties": { "imageVersion": { "type": "string", "default": "2.1.330" } },
+    "properties": { "imageVersion": { "type": "string", "default": "2.1.330" }, "timeoutMs": { "type": "integer", "minimum": 60000, "default": 14400000 } },
     "additionalProperties": false
   }
 }

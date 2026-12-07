@@ -6,6 +6,7 @@ import { loadWorkerConfig, type Env, type WorkerConfig } from "./config.js";
 import type { JobOutcome } from "./job.js";
 import { consoleLogger } from "./log.js";
 import { StartupError, checkImageVersion } from "./probe.js";
+import { DEFAULT_AGENT_TIMEOUT_MS, WorkerSettings, type SettingsBase } from "./settings.js";
 import type { GitRunner } from "./push.js";
 import { Worker } from "./worker.js";
 
@@ -27,6 +28,8 @@ export interface StartOptions {
 
 export interface PreparedWorker {
   worker: Worker;
+  /** Einstellungen der Web-UI beim Worker (wirksame Werte, Abfrage beim Server) */
+  settings: WorkerSettings;
   config: WorkerConfig;
   host: PluginHost;
   api: ServerApi;
@@ -152,8 +155,18 @@ export async function prepareWorker(options: StartOptions = {}): Promise<Prepare
 
   const networkAllow = [...new Set([...(host.permissionsOf(agentPlugin.manifest.name)?.network ?? []), ...config.extraNetworkAllow])];
   const api = new ServerApi({ baseUrl: config.serverUrl, token: config.workerToken, timeoutMs: config.requestTimeoutMs, ...(options.fetch ? { fetch: options.fetch } : {}) });
+  // Wirksame Werte ohne UI: eigene Umgebung/Datei vor Standard. Die UI-Werte holt `WorkerSettings` beim Server (Entscheidung 0019 B).
+  const fileTimeout = fileConfigs[agentPlugin.manifest.name]?.["timeoutMs"];
+  const pluginMax = loadedAgent.config["timeoutMs"];
+  const base: SettingsBase = {
+    concurrency: { value: config.concurrency, source: options.config?.concurrency !== undefined || (env["QUINE_WORKER_CONCURRENCY"] ?? "").trim() !== "" ? "env" : "default" },
+    timeoutMs: typeof fileTimeout === "number" ? { value: fileTimeout, source: "file" } : { value: DEFAULT_AGENT_TIMEOUT_MS, source: "default" },
+    maxTimeoutMs: typeof pluginMax === "number" ? pluginMax : null,
+  };
+  const settings = new WorkerSettings({ api, base, log });
   const worker = new Worker({
     api,
+    settings,
     agent,
     sandbox,
     scm,
@@ -165,5 +178,5 @@ export async function prepareWorker(options: StartOptions = {}): Promise<Prepare
     ...(options.sleep ? { sleep: options.sleep } : {}),
     ...(options.onJobFinished ? { onJobFinished: options.onJobFinished } : {}),
   });
-  return { worker, config, host, api, agent, sandbox, scm, networkAllow, skipped, removedOrphans };
+  return { worker, settings, config, host, api, agent, sandbox, scm, networkAllow, skipped, removedOrphans };
 }
