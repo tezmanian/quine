@@ -1,4 +1,4 @@
-import type { FactoryEvent, Id, StorageProvider, Task, WorkflowEvent } from "@quine/plugin-sdk";
+import type { AutomationLevel, FactoryEvent, Id, StorageProvider, Task, WorkflowEvent } from "@quine/plugin-sdk";
 import { next, tryNext } from "@quine/core";
 import { notFound } from "./errors.js";
 
@@ -39,10 +39,11 @@ export class TaskWorkflow {
     return task;
   }
 
-  private async automation(tx: StorageProvider, task: Task) {
+  private async automation(tx: StorageProvider, task: Task): Promise<AutomationLevel> {
     const project = await tx.projects.get(task.projectId);
     if (!project) throw notFound("Projekt", task.projectId);
-    return project.automation;
+    // Issue-Texte sind fremde Eingaben: Aufgaben aus einem Ticketsystem brauchen immer die Freigabe des Plans (wie semi-auto).
+    return task.source.kind === "tracker" && project.automation === "autopilot" ? "semi-auto" : project.automation;
   }
 
   /** `retry` braucht die Angabe, ob ein freigegebener Plan existiert. */

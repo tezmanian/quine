@@ -40,7 +40,7 @@ describe("Projekte", () => {
       repoUrl: "https://example.test/demo.git",
       scmPlugin: "@quine/plugin-scm-fake",
       automation: "suggest",
-      intakeLabel: "factory",
+      intakeLabel: "quine",
       maxParallelRuns: 2,
     });
     const id = created.json.id;
@@ -50,8 +50,34 @@ describe("Projekte", () => {
 
   it("anlegen mit allen Feldern", async () => {
     const h = await setup();
-    const p = await h.project({ automation: "autopilot", maxParallelRuns: 5, intakeLabel: "bitte", trackerPlugin: "@quine/plugin-github-issues" });
-    expect(p).toMatchObject({ automation: "autopilot", maxParallelRuns: 5, intakeLabel: "bitte", trackerPlugin: "@quine/plugin-github-issues" });
+    const p = await h.project({ automation: "autopilot", maxParallelRuns: 5, intakeLabel: "bitte", trackerPlugin: "@quine/plugin-tracker-fake" });
+    expect(p).toMatchObject({ automation: "autopilot", maxParallelRuns: 5, intakeLabel: "bitte", trackerPlugin: "@quine/plugin-tracker-fake" });
+  });
+
+  it("trackerPlugin: unbekanntes oder falsches Plugin beim Anlegen und Ändern → 400 unknown_tracker_plugin", async () => {
+    const h = await setup();
+    for (const trackerPlugin of ["@quine/plugin-gibt-es-nicht", "@quine/plugin-scm-fake"]) {
+      const r = await h.api<ErrorReply>("POST", "/api/projects", { name: "a", repoUrl: "https://example.test/repo.git", scmPlugin: "@quine/plugin-scm-fake", trackerPlugin });
+      expect(r.status).toBe(400);
+      expect(r.json.error.code).toBe("unknown_tracker_plugin");
+    }
+    expect((await h.api<Project[]>("GET", "/api/projects")).json).toEqual([]);
+    const p = await h.project();
+    const patch = await h.api<ErrorReply>("PATCH", `/api/projects/${p.id}`, { trackerPlugin: "@quine/plugin-scm-fake" });
+    expect(patch.status).toBe(400);
+    expect(patch.json.error.code).toBe("unknown_tracker_plugin");
+  });
+
+  it("trackerPlugin lässt sich per PATCH setzen und mit null wieder entfernen", async () => {
+    const h = await setup();
+    const p = await h.project();
+    expect("trackerPlugin" in p).toBe(false);
+    const set = await h.api<Project>("PATCH", `/api/projects/${p.id}`, { trackerPlugin: "@quine/plugin-tracker-fake", intakeLabel: "bitte" });
+    expect(set.json).toMatchObject({ trackerPlugin: "@quine/plugin-tracker-fake", intakeLabel: "bitte" });
+    const removed = await h.api<Project>("PATCH", `/api/projects/${p.id}`, { trackerPlugin: null });
+    expect(removed.status).toBe(200);
+    expect(removed.json.trackerPlugin).toBeUndefined();
+    expect((await h.api<Project>("GET", `/api/projects/${p.id}`)).json.trackerPlugin).toBeUndefined();
   });
 
   it.each([

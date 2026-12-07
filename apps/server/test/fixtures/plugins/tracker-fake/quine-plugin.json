@@ -1,0 +1,9 @@
+{
+  "name": "@quine/plugin-tracker-fake",
+  "version": "0.0.0",
+  "extensionPoint": "tracker",
+  "displayName": "Fake-Tracker",
+  "description": "Test-Plugin: ein Ticketsystem im Speicher",
+  "permissions": { "network": ["example.test"] },
+  "configSchema": { "type": "object", "properties": {}, "additionalProperties": false }
+}

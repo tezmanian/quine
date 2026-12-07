@@ -104,7 +104,8 @@ describe("Start mit Test-Plugins", () => {
     expect(by["@quine/plugin-throws"]).toMatchObject({ status: "failed", error: { code: "plugin_load_failed", message: expect.stringContaining("Absicht") } });
     expect(by["invalid"]).toMatchObject({ status: "failed", error: { code: "manifest_invalid" } });
     expect(by["@quine/plugin-scm-fake"]).toMatchObject({ status: "loaded", extensionPoint: "scm" });
-    expect(list).toHaveLength(6);
+    expect(by["@quine/plugin-tracker-fake"]).toMatchObject({ status: "loaded", extensionPoint: "tracker" });
+    expect(list).toHaveLength(7);
   });
 
   it("Secrets: Umgebung und <QUINE_DATA_DIR>/.env, nur freigegebene, nie in Logs oder API", async () => {

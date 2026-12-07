@@ -1,9 +1,10 @@
 import type { AutomationLevel, Id, Logger, Plan, Project, StorageProvider, Task } from "@quine/plugin-sdk";
 import { ApiError, notFound } from "./errors.js";
 import { uuidv7 } from "./ids.js";
+import type { TrackerRegistry } from "./intake.js";
 import { latestPullRequest, type ScmRegistry } from "./pull-requests.js";
 import type { UnitOfWork } from "./unit.js";
-import type { TaskWorkflow } from "./workflow.js";
+import type { EventQueue, TaskWorkflow } from "./workflow.js";
 import type { WorkerService } from "./worker-service.js";
 
 export interface NewProject {
@@ -40,6 +41,7 @@ export class TaskService {
       workflow: TaskWorkflow;
       worker: WorkerService;
       scm: ScmRegistry;
+      trackers: TrackerRegistry;
       log: Logger;
       now: () => Date;
       /** Phase 1 hat keinen Triage-Agenten: neue Aufgaben gehen direkt weiter nach `planning`. */
@@ -50,6 +52,7 @@ export class TaskService {
   async createProject(input: NewProject): Promise<Project> {
     // Nur Repos auf den Hosts des SCM-Plugins (Entscheidung 0011, Punkt 4); sonst 400, bevor etwas gespeichert wird.
     await this.deps.scm.checkRepo(input.scmPlugin, input.repoUrl);
+    if (input.trackerPlugin !== undefined) this.deps.trackers.check(input.trackerPlugin);
     const project: Project = {
       id: uuidv7(),
       name: input.name,
@@ -65,41 +68,51 @@ export class TaskService {
 
   async updateProject(
     id: Id,
-    patch: { name?: string; automation?: AutomationLevel; maxParallelRuns?: number; intakeLabel?: string },
+    patch: { name?: string; automation?: AutomationLevel; maxParallelRuns?: number; intakeLabel?: string; trackerPlugin?: string | null },
   ): Promise<Project> {
+    if (typeof patch.trackerPlugin === "string") this.deps.trackers.check(patch.trackerPlugin);
+    // `null` entfernt das Ticketsystem: Das Repo der Storage-Schicht ignoriert `undefined`, speichert `null` aber als leer.
+    // Der Typ `Project.trackerPlugin` im SDK kennt `null` nicht (das SDK bleibt unverändert), daher der Cast.
+    const change = patch as Partial<Project>;
     return this.deps.uow.run(async (tx) => {
       if (!(await tx.projects.get(id))) throw notFound("Projekt", id);
-      return tx.projects.update(id, patch);
+      return tx.projects.update(id, change);
     });
   }
 
   /** Legt eine Aufgabe an (Chat) und führt sie, wenn `autoTriage` gilt, über `triage` und `triaged` nach `planning`. */
   async createTask(input: NewTask): Promise<Task> {
-    return this.deps.uow.run(async (tx, out) => {
-      if (!(await tx.projects.get(input.projectId))) throw notFound("Projekt", input.projectId);
-      for (const dependency of input.dependsOn) {
-        if (!(await tx.tasks.get(dependency))) {
-          throw new ApiError(400, "unknown_dependency", `Abhängigkeit ${dependency} existiert nicht`);
-        }
+    return this.deps.uow.run((tx, out) => this.createTaskFrom(tx, out, input, { kind: "chat" }));
+  }
+
+  /**
+   * Gemeinsame Anlege-Logik für Chat und Ticket-Annahme: Insert, `task.created`, dann (bei `autoTriage`) `triage` und `triaged`.
+   * Läuft in der Transaktion des Aufrufers.
+   */
+  async createTaskFrom(tx: StorageProvider, out: EventQueue, input: NewTask, source: Task["source"]): Promise<Task> {
+    if (!(await tx.projects.get(input.projectId))) throw notFound("Projekt", input.projectId);
+    for (const dependency of input.dependsOn) {
+      if (!(await tx.tasks.get(dependency))) {
+        throw new ApiError(400, "unknown_dependency", `Abhängigkeit ${dependency} existiert nicht`);
       }
-      const stamp = this.deps.now().toISOString();
-      const task = await tx.tasks.insert({
-        id: uuidv7(),
-        projectId: input.projectId,
-        title: input.title,
-        body: input.body,
-        source: { kind: "chat" },
-        status: "new",
-        priority: input.priority,
-        dependsOn: input.dependsOn,
-        createdAt: stamp,
-        updatedAt: stamp,
-      });
-      out.push({ type: "task.created", task });
-      if (!this.deps.autoTriage) return task;
-      await this.deps.workflow.apply(tx, task.id, "triage", out);
-      return this.deps.workflow.apply(tx, task.id, "triaged", out);
+    }
+    const stamp = this.deps.now().toISOString();
+    const task = await tx.tasks.insert({
+      id: uuidv7(),
+      projectId: input.projectId,
+      title: input.title,
+      body: input.body,
+      source,
+      status: "new",
+      priority: input.priority,
+      dependsOn: input.dependsOn,
+      createdAt: stamp,
+      updatedAt: stamp,
     });
+    out.push({ type: "task.created", task });
+    if (!this.deps.autoTriage) return task;
+    await this.deps.workflow.apply(tx, task.id, "triage", out);
+    return this.deps.workflow.apply(tx, task.id, "triaged", out);
   }
 
   /** `cancel`: Endzustand; laufende Läufe werden abgebrochen, ihre Jobs freigegeben. */
