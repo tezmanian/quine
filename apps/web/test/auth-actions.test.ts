@@ -99,26 +99,34 @@ describe("Passwort bei aktivem auth-Plugin abgeschaltet", () => {
 });
 
 describe("Anmeldung über Anbieter", () => {
+  // Start per Weiterleitung: Route Handler `/auth/start/[provider]` (echte Navigation statt Server-Aktion)
+  const startRoute = async (provider: string, next: string) => {
+    const { NextRequest } = await import("next/server");
+    const { GET } = await import("@/app/auth/start/[provider]/route");
+    return GET(new NextRequest(`http://127.0.0.1:3000/auth/start/${provider}?next=${encodeURIComponent(next)}`), { params: Promise.resolve({ provider }) });
+  };
   it("redirect: start mit callbackUrl, Ziel-Cookie (HttpOnly, Lax) und Weiterleitung zum Anbieter", async () => {
     process.env["QUINE_WEB_PUBLIC_URL"] = "https://quine.example.org";
     api.startLogin.mockResolvedValue({ kind: "redirect", url: "https://idp.test/authorize?state=s-12345678", state: "s-12345678" });
-    const to = await redirectOf(() => actions.startLoginAction(form({ provider: "github", next: "/tasks/9" })));
-    expect(to).toBe("https://idp.test/authorize?state=s-12345678");
+    const res = await startRoute("github", "/tasks/9");
+    delete process.env["QUINE_WEB_PUBLIC_URL"];
+    expect(res.status).toBe(307);
+    expect(res.headers.get("location")).toBe("https://idp.test/authorize?state=s-12345678");
     expect(api.startLogin).toHaveBeenCalledWith("github", "https://quine.example.org/auth/callback/github");
-    const [name, value, options] = jar.set.mock.calls[0] as [string, string, Record<string, unknown>];
-    expect(name).toBe("quine_login_next");
-    expect(decodeURIComponent(value)).toContain("/tasks/9");
-    expect(options).toMatchObject({ httpOnly: true, sameSite: "lax", secure: true, maxAge: 600 });
+    const cookie = res.cookies.get("quine_login_next");
+    expect(decodeURIComponent(cookie?.value ?? "")).toContain("/tasks/9");
+    expect(cookie).toMatchObject({ httpOnly: true, sameSite: "lax", secure: true, maxAge: 600 });
   });
   it("ein externes Ziel wird zu /", async () => {
     api.startLogin.mockResolvedValue({ kind: "redirect", url: "https://idp.test/a", state: "s-12345678" });
-    await redirectOf(() => actions.startLoginAction(form({ provider: "github", next: "//evil.test" })));
-    expect(decodeURIComponent(String(jar.set.mock.calls[0]?.[1]).split("|")[1] ?? "")).toBe("/");
+    const res = await startRoute("github", "//evil.test");
+    expect(decodeURIComponent(String(res.cookies.get("quine_login_next")?.value).split("|")[1] ?? "")).toBe("/");
   });
   it("Fehler des Servers: zurück zu /login mit Meldung", async () => {
     api.startLogin.mockRejectedValue(new ServerError(403, "no_admin_configured", "Es gibt noch keinen Benutzer"));
-    const to = await redirectOf(() => actions.startLoginAction(form({ provider: "github", next: "/x" })));
-    expect(to).toBe(`/login?error=${encodeURIComponent("Es gibt noch keinen Benutzer")}&next=%2Fx`);
+    const res = await startRoute("github", "/x");
+    expect(res.headers.get("location")).toBe(`http://127.0.0.1:3000/login?error=${encodeURIComponent("Es gibt noch keinen Benutzer")}&next=%2Fx`);
+    expect(res.cookies.get("quine_login_next")).toBeUndefined();
   });
   it("form: complete, Sitzungs-Cookie (HttpOnly, Lax) und zurück zur ursprünglichen Seite", async () => {
     api.completeLogin.mockResolvedValue({ sessionToken: "tok-123456", expiresAt: new Date(Date.now() + 3_600_000).toISOString(), user: {} });

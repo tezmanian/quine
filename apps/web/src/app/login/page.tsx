@@ -1,4 +1,3 @@
-import { startLoginAction } from "@/app/actions";
 import { LoginForm, ProviderForm } from "@/components/login-form";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -54,8 +53,8 @@ async function Providers({ next }: { next: string }) {
     <div className="space-y-4" data-testid="providers">
       {entries.map(({ p, fields }) =>
         p.kind === "redirect" ? (
-          <form key={p.id} action={startLoginAction}>
-            <input type="hidden" name="provider" value={p.id} />
+          // Normales GET-Formular auf einen Route Handler: echte Navigation zum Anbieter (siehe auth/start/[provider]/route.ts)
+          <form key={p.id} method="get" action={`/auth/start/${encodeURIComponent(p.id)}`}>
             <input type="hidden" name="next" value={next} />
             <Button type="submit" data-testid={`login-${p.id}`}>
               Mit {p.displayName} anmelden

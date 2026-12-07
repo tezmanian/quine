@@ -83,7 +83,8 @@ export interface GateInput {
   legacy: { mode: "open" | "password" | "refuse"; reason?: string; passwordOk: boolean };
 }
 
-const isPublicPath = (p: string): boolean => p === "/login" || p === CALLBACK_PREFIX || p.startsWith(`${CALLBACK_PREFIX}/`) || p === "/auth/expired";
+const isPublicPath = (p: string): boolean =>
+  p === "/login" || p === CALLBACK_PREFIX || p.startsWith(`${CALLBACK_PREFIX}/`) || p.startsWith("/auth/start/") || p === "/auth/expired";
 
 /**
  * Entscheidung des Proxys. Mit auth-Plugin gilt die Sitzung (die Prüfung selbst macht der Server bei jedem Aufruf; hier nur
