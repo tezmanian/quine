@@ -29,7 +29,8 @@
       "writableMountRoots": { "type": "array", "items": { "type": "string" }, "default": [], "description": "Nur unter diesen Host-Ordnern darf ein Mount beschreibbar sein; sonst müssen alle Mounts readOnly sein" },
       "allowLocalRepos": { "type": "boolean", "default": false, "description": "Lokale Pfade und file:// als repoUrl erlauben (nur für Tests)" },
       "localRepoRoots": { "type": "array", "items": { "type": "string", "minLength": 1 }, "default": [], "description": "Nur Repos unter diesen Ordnern dürfen lokal geklont werden (z. B. das Test-Repo des Workers für die Prüfung beim Start)" },
-      "cloneDepth": { "type": "integer", "minimum": 0, "default": 0, "description": "0 = vollständiger Klon" }
+      "cloneDepth": { "type": "integer", "minimum": 0, "default": 0, "description": "0 = vollständiger Klon" },
+      "cleanupInContainer": { "type": "string", "enum": ["auto", "always", "never"], "default": "auto", "description": "Sandbox-Ordner beim Entfernen zuerst in einem Container leeren (auto: außer unter Linux; nötig unter Windows, wo Links aus dem Container vom Host aus nicht löschbar sind)" }
     },
     "additionalProperties": false
   }

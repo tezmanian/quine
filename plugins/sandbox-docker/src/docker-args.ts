@@ -161,3 +161,38 @@ export function execArgs(container: string, cmd: readonly string[], timeoutMs: n
   const seconds = Math.max(1, Math.ceil(timeoutMs / 1000));
   return ["exec", "-w", WORKSPACE_PATH, container, "timeout", "-k", "5", String(seconds), ...cmd];
 }
+
+export interface CleanupRunOptions {
+  image: string;
+  /** Ordner der Sandbox auf dem Host (`<workDir>/<id>`) */
+  dir: string;
+  user: string;
+}
+
+export const CLEANUP_PATH = "/cleanup";
+
+/**
+ * Leert den Ordner einer Sandbox **im Container** (Linux), ohne ihn selbst zu entfernen.
+ * Nötig unter Windows: Links, die pnpm im Container anlegt (z. B. `node_modules/typescript`), lassen sich
+ * vom Host aus nicht löschen (EPERM). Ohne Netz, ohne Rechte, nur dieser eine Ordner eingehängt.
+ */
+export function cleanupRunArgs(o: CleanupRunOptions): string[] {
+  return [
+    "run",
+    "--rm",
+    "--network",
+    "none",
+    ...hardening,
+    "--user",
+    o.user,
+    "--mount",
+    `type=bind,source=${o.dir},target=${CLEANUP_PATH}`,
+    "--entrypoint",
+    "find",
+    o.image,
+    CLEANUP_PATH,
+    "-mindepth",
+    "1",
+    "-delete",
+  ];
+}

@@ -379,6 +379,42 @@ describe("destroy", () => {
     expect(existsSync(join(workDir, ID1))).toBe(false);
   });
 
+  it("cleanupInContainer always: leert den Ordner zuerst in einem Container (ohne Netz, ohne Rechte, nur dieser Ordner)", async () => {
+    const { provider, workDir, calls } = await setupProvider({ config: { cleanupInContainer: "always" } });
+    mkdirSync(join(workDir, ID2, "node_modules"), { recursive: true });
+    await provider.destroy(ID2);
+    expect(calls).toHaveLength(5);
+    const run = calls[4] ?? [];
+    expect(run.slice(0, 2)).toEqual(["run", "--rm"]);
+    expect(run).toContain("none");
+    expect(run.join(" ")).toContain("--cap-drop ALL");
+    expect(run).toContain(`type=bind,source=${join(workDir, ID2)},target=/cleanup`);
+    expect(run.slice(-7)).toEqual(["--entrypoint", "find", "quine-sandbox:latest", "/cleanup", "-mindepth", "1", "-delete"]);
+    expect(existsSync(join(workDir, ID2))).toBe(false);
+  });
+
+  it("cleanupInContainer always: kein Container, wenn der Ordner fehlt; Fehler des Containers sind kein Abbruch", async () => {
+    const quiet = await setupProvider({ config: { cleanupInContainer: "always" } });
+    await quiet.provider.destroy(ID1);
+    expect(quiet.calls).toHaveLength(4);
+
+    const failing = await setupProvider({
+      config: { cleanupInContainer: "always" },
+      handler: (args) => (args[0] === "run" ? { code: 125, stderr: "Unable to find image" } : undefined),
+    });
+    mkdirSync(join(failing.workDir, ID2), { recursive: true });
+    await expect(failing.provider.destroy(ID2)).resolves.toBeUndefined();
+    expect(existsSync(join(failing.workDir, ID2))).toBe(false);
+    expect(failing.logLines.some((l) => l.startsWith("warn Sandbox-Ordner im Container nicht geleert"))).toBe(true);
+  });
+
+  it("cleanupInContainer never: kein Container", async () => {
+    const { provider, workDir, calls } = await setupProvider({ config: { cleanupInContainer: "never" } });
+    mkdirSync(join(workDir, ID2), { recursive: true });
+    await provider.destroy(ID2);
+    expect(calls).toHaveLength(4);
+  });
+
   it.each(["../etc", "..", "a/b", "", "x".repeat(36), "01938A00-0000-7000-8000-000000000001"])("ungültige ID %j: abgelehnt, nichts wird gelöscht", async (id) => {
     const { provider, workDir, calls } = await setupProvider();
     mkdirSync(join(workDir, "wichtig"), { recursive: true });
