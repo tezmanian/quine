@@ -1,0 +1,138 @@
+# Betrieb auf einem Server (Docker Compose)
+
+Quine läuft als drei Dienste (`server`, `web`, `worker`) aus **einem** Image (`deploy/Dockerfile`). Zielsystem: ein Proxmox-LXC mit Docker
+auf einem kleinen Rechner (z. B. HP Thin Client), zunächst nur im internen Netz (HTTP). Hintergrund: Entscheidung 0017, Punkt 1.
+
+> **Wichtig:** Der Worker bekommt den Docker-Socket (`/var/run/docker.sock`). **Der Docker-Socket ist praktisch root auf dem Host.**
+> Wer den Worker-Container übernimmt, übernimmt den Rechner. Deshalb: eigener LXC nur für Quine, kein Fremdzugriff.
+> Quine gehört **nie ohne HTTPS ins Internet** (siehe Abschnitt 6).
+
+## 1. Proxmox-LXC vorbereiten
+
+- Unprivilegierten Container anlegen (Debian 12 oder Ubuntu 24.04), mindestens 2 CPUs, 8 GB RAM, 40 GB Platte.
+- Optionen für Docker im Container: **`nesting=1`** und **`keyctl=1`**. Auf dem Proxmox-Host:
+  ```bash
+  pct set <ID> --features nesting=1,keyctl=1
+  pct reboot <ID>
+  ```
+- Im Container Docker Engine mit dem Compose-Plugin installieren (https://docs.docker.com/engine/install/), Git dazu.
+
+## 2. Installation
+
+```bash
+git clone <Adresse dieses Repos> /opt/quine
+cd /opt/quine/deploy
+cp .env.example .env
+cp worker-plugins.example.json worker-plugins.json
+```
+
+1. **`deploy/.env` ausfüllen** (die Datei ist von Git ausgeschlossen; `.env.example` enthält nur Namen):
+   - Tokens zufällig erzeugen: `openssl rand -hex 32` für `QUINE_WORKER_TOKEN` und `QUINE_UI_TOKEN`; dazu `QUINE_WEB_PASSWORD`.
+   - Adressen so, wie der **Browser** sie erreicht, z. B. bei `192.168.1.50`: `QUINE_WEB_PUBLIC_URL=http://192.168.1.50:3000`,
+     `QUINE_WEB_ORIGIN=http://192.168.1.50:3000`, `QUINE_SERVER_PUBLIC_URL=http://192.168.1.50:3001`.
+   - `GITHUB_TOKEN` (fein granuliert: Contents und Pull requests je „Read and write“) und `CLAUDE_CODE_OAUTH_TOKEN` (`claude setup-token`).
+2. **Docker-GID** der Gruppe des Sockets auslesen und als `DOCKER_GID` eintragen (der Worker läuft nicht als root, `group_add` gibt ihm Zugriff):
+   ```bash
+   stat -c %g /var/run/docker.sock
+   ```
+3. **Arbeitsverzeichnis** auf dem Host anlegen und dem Benutzer des Containers (UID/GID 1000) geben:
+   ```bash
+   sudo mkdir -p /srv/quine/work
+   sudo chown 1000:1000 /srv/quine/work
+   ```
+   Im **unprivilegierten LXC** sind die UIDs verschoben: UID 1000 im Container ist auf dem Proxmox-Host `101000` (Standard-Bereich ab 100000).
+   Im Container selbst genügt `chown 1000:1000` wie oben; legt man das Verzeichnis dagegen auf einem Bind-Mount des Proxmox-Hosts an, gilt
+   `chown 101000:101000 <Pfad>` auf dem Host.
+   Das Verzeichnis muss im Worker-Container **unter demselben Pfad** liegen wie auf dem Host (`QUINE_WORK_DIR`, Standard `/srv/quine/work`):
+   Die Sandbox hängt den Klon mit `docker run -v <Pfad>:…` ein, und Docker löst den Pfad auf dem **Host** auf.
+4. Bauen und starten:
+   ```bash
+   docker compose build
+   docker compose up -d
+   docker compose ps
+   ```
+   Die Web-UI ist danach unter `http://<Server>:3000` erreichbar. Beim ersten Start baut der Worker das Sandbox-Image `quine-sandbox` selbst (mehrere Minuten).
+
+### Sandbox-Limits
+
+`worker-plugins.json` setzt für kleine Rechner `"memory": "4g", "cpus": "2"` beim Sandbox-Plugin. Anpassen und `docker compose up -d worker`
+(neu starten) genügt. Docker begrenzt die CPUs ohnehin auf die des Rechners.
+
+## 3. Update
+
+```bash
+cd /opt/quine
+git pull
+cd deploy
+docker compose build
+docker compose up -d
+```
+
+Daten bleiben im Volume `quine-data` erhalten. Datenbank-Migrationen laufen beim Start des Servers.
+
+## 4. Sicherung
+
+Die SQLite-Datenbank liegt im Volume `quine-data` (`/data` im Server-Container). Zwei Wege:
+
+- **Laufend** mit `sqlite3 .backup` (konsistent, auch bei Schreibzugriffen). Das Programm `sqlite3` wird auf dem Host installiert (`apt install sqlite3`); die Datenbank heißt `quine.db`:
+  ```bash
+  DB="$(docker volume inspect deploy_quine-data --format '{{ .Mountpoint }}')/quine.db"
+  sudo sqlite3 "$DB" ".backup '/srv/quine/backup-$(date +%F).db'"
+  ```
+  (Der Volume-Name hängt vom Ordner ab: `<Ordner>_quine-data`, hier `deploy_quine-data`; `docker volume ls` zeigt ihn.)
+- **Volume kopieren** bei gestopptem Server:
+  ```bash
+  docker compose stop server
+  docker run --rm -v deploy_quine-data:/data -v "$PWD":/backup alpine tar czf /backup/quine-data-$(date +%F).tgz -C /data .
+  docker compose start server
+  ```
+
+Die Sicherung enthält Aufgaben, Pläne und Läufe, aber keine Secrets (die stehen nur in `deploy/.env`; auch die gehört in die Sicherung, aber an einen sicheren Ort).
+
+## 5. Logs und Fehlersuche
+
+```bash
+docker compose logs -f            # alle Dienste
+docker compose logs -f worker     # nur der Worker
+docker compose ps                 # Zustand und Healthchecks
+```
+
+- **Worker bricht beim Start ab: „Die Prüfung des Arbeitsverzeichnisses ist fehlgeschlagen … nicht sichtbar“.** Der Pfad des Arbeitsverzeichnisses ist im
+  Container nicht derselbe wie auf dem Host. In `deploy/docker-compose.yml` muss der Mount `<Pfad>:<Pfad>` lauten und `QUINE_WORK_DIR` denselben Pfad
+  haben; der Docker-Socket muss eingehängt sein. Die Prüfung läuft zusammen mit der Prüfung der Image-Version (`QUINE_CHECK_IMAGE_VERSION`, Standard an).
+- **„… nicht beschreibbar“:** Das Verzeichnis gehört nicht UID/GID 1000 (Abschnitt 2, Punkt 3).
+- **Zugriff auf Docker verweigert:** `DOCKER_GID` stimmt nicht mit `stat -c %g /var/run/docker.sock` überein.
+- **Live-Anzeige bleibt leer:** Der Browser erreicht `QUINE_SERVER_PUBLIC_URL` nicht (Port 3001 offen?) oder `QUINE_WEB_ORIGIN` passt nicht zur Adresse der Web-UI.
+- **Compose meldet „… fehlt in deploy/.env“:** Pflichtwert nicht gesetzt (`QUINE_WORKER_TOKEN`, `QUINE_UI_TOKEN`, `QUINE_WEB_PASSWORD`, `DOCKER_GID`).
+
+## 6. Sicherheit
+
+- **Nie ohne HTTPS ins Internet.** Im internen Netz läuft Quine über HTTP: Das Anmelde-Cookie ist dann nicht `Secure`, Passwort und Tokens gehen im Klartext
+  durchs Netz. Das ist nur im vertrauenswürdigen internen Netz akzeptabel.
+- Docker-Socket = root auf dem Host (siehe oben). Die Sandbox-Grenzen (Egress-Proxy, keine Rechte, Limits) gelten unverändert.
+- Nur `web` (3000) und der WebSocket `/events` (3001) sind veröffentlicht; der Server ist sonst nur im Compose-Netz erreichbar. Datenbank-Volume nur am Server.
+- Keine Secrets ins Repo: `deploy/.env` ist durch `.gitignore` ausgeschlossen.
+
+## 7. Ausblick: HTTPS mit Caddy oder Traefik
+
+Für den Zugriff von außen (oder einfach mit HTTPS) kommt ein Reverse-Proxy davor. Zwei Varianten:
+
+**Ein Host (empfohlen):** Der Proxy leitet `/events` an den Server (Port 3001), alles andere an `web` (Port 3000). Dann entfällt die `ports`-Zeile des Servers
+in `docker-compose.yml`, und `QUINE_SERVER_PUBLIC_URL`, `QUINE_WEB_PUBLIC_URL` und `QUINE_WEB_ORIGIN` zeigen auf dieselbe `https://`-Adresse. Beispiel Caddy:
+
+```caddyfile
+quine.example.org {
+    handle /events* {
+        reverse_proxy server:3001
+    }
+    handle {
+        reverse_proxy web:3000
+    }
+}
+```
+
+Bei Traefik entspricht das zwei Routern auf demselben Host: `PathPrefix(`/events`)` zum Dienst `server:3001`, der Rest zu `web:3000`, jeweils mit TLS-Zertifikat.
+(Der Proxy muss im selben Compose-Netz hängen.) Das ist ein Ausblick und noch nicht auf dem Zielsystem erprobt.
+
+**Zweiter Port (Standard dieser Vorlage):** `web` auf 3000, der Server-WebSocket auf 3001 (`QUINE_SERVER_PORT`); `QUINE_SERVER_PUBLIC_URL` zeigt auf `http://<Server>:3001`.
+Mit HTTPS brauchen beide Ports ein Zertifikat.

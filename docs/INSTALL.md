@@ -3,6 +3,8 @@
 Diese Anleitung bringt Quine auf einem frischen Rechner (Windows oder Linux) zum Laufen. Danach startet ein Befehl alles:
 den **Server**, den **Worker** und die **Web-UI**.
 
+> Betrieb auf einem Server (Docker Compose, Proxmox-LXC): siehe [betrieb.md](betrieb.md).
+
 ## 1. Voraussetzungen
 
 | Was | Version | Hinweis |

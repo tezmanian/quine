@@ -46,3 +46,22 @@ jobs:
           name: playwright-report
           path: apps/web/test-results/
           retention-days: 7
+
+  # Deployment (Entscheidung 0017, Punkt 1): Compose-Datei prüfen und das gemeinsame Image bauen (ohne Push).
+  # Die Werte in der .env sind offensichtliche Platzhalter, keine Secrets. Ein echter Start wird von Hand belegt (deploy/VERIFIED.md).
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Platzhalter-.env für die Prüfung
+        run: |
+          cat > deploy/.env <<'ENV'
+          QUINE_WORKER_TOKEN=ci-platzhalter-worker
+          QUINE_UI_TOKEN=ci-platzhalter-ui
+          QUINE_WEB_PASSWORD=ci-platzhalter-passwort
+          DOCKER_GID=999
+          ENV
+          cp deploy/worker-plugins.example.json deploy/worker-plugins.json
+      - run: docker compose -f deploy/docker-compose.yml config --quiet
+      - run: docker build -f deploy/Dockerfile -t quine:local .

@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -37,7 +38,39 @@ async function makeProbeRepo(probeDir: string): Promise<{ path: string; remove: 
 }
 
 /**
- * Legt eine kurzlebige Sandbox an, fragt `claude --version` ab und räumt wieder auf. Stimmt die Version nicht mit
+ * Prüft, ob der Klon der Sandbox im Container ankommt: Eine Datei mit Zufallsnamen und -inhalt wird auf dem Host unter
+ * `hostPath` angelegt und im Container mit `test -f` gesucht. Das scheitert, wenn das Arbeitsverzeichnis des Workers
+ * (läuft er selbst im Container) nicht unter demselben Pfad wie auf dem Host liegt: Docker hängt dann einen leeren Ordner ein.
+ * Die Datei wird immer wieder entfernt. Ohne `hostPath` gibt es nichts zu prüfen.
+ */
+export async function checkWorkDirVisible(ws: { path: string; hostPath?: string; exec: (cmd: string[], opts?: { timeoutMs?: number }) => Promise<{ code: number; stdout: string; stderr: string }> }): Promise<void> {
+  const hostPath = ws.hostPath;
+  if (hostPath === undefined) return;
+  const name = `.quine-workdir-check-${randomBytes(8).toString("hex")}`;
+  const file = join(hostPath, name);
+  const hint = `Das Arbeitsverzeichnis ${hostPath} muss im Worker-Container unter demselben Pfad liegen wie auf dem Host (in deploy/docker-compose.yml der Mount „<Pfad>:<Pfad>“ und QUINE_WORK_DIR mit gleichem Wert); der Docker-Socket muss eingehängt sein.`;
+  try {
+    try {
+      writeFileSync(file, randomBytes(16).toString("hex"));
+    } catch (cause) {
+      throw new StartupError(`Das Arbeitsverzeichnis ${hostPath} ist nicht beschreibbar (${cause instanceof Error ? cause.message : String(cause)}). Der Benutzer des Workers (UID 1000) braucht Schreibrechte. ${hint}`, { cause });
+    }
+    let result: { code: number };
+    try {
+      result = await ws.exec(["test", "-f", `${ws.path}/${name}`], { timeoutMs: 30_000 });
+    } catch (cause) {
+      throw new StartupError(`Die Prüfung des Arbeitsverzeichnisses ${hostPath} im Container ist fehlgeschlagen (${cause instanceof Error ? cause.message : String(cause)}). ${hint}`, { cause });
+    }
+    if (result.code !== 0) {
+      throw new StartupError(`Die Prüfung des Arbeitsverzeichnisses ist fehlgeschlagen: Die Datei, die der Worker in ${hostPath} angelegt hat, ist im Sandbox-Container nicht sichtbar. ${hint}`);
+    }
+  } finally {
+    rmSync(file, { force: true });
+  }
+}
+
+/**
+ * Legt eine kurzlebige Sandbox an, prüft das Arbeitsverzeichnis (`checkWorkDirVisible`), fragt `claude --version` ab und räumt wieder auf. Stimmt die Version nicht mit
  * `expected` (Konfiguration `imageVersion` des Agent-Plugins) überein, oder gibt es `claude` im Image nicht, ist das ein
  * `StartupError`: Der Worker würde sonst Läufe mit einer anderen CLI starten, als die geprüfte Version.
  */
@@ -55,6 +88,7 @@ export async function checkImageVersion(options: {
   try {
     const ws = await sandbox.create({ repoUrl: repo.path, branch: "quine/probe", networkAllow: [] });
     sandboxId = ws.id;
+    await checkWorkDirVisible(ws);
     const result = await ws.exec(command, { timeoutMs: 60_000 });
     if (result.code !== 0) {
       throw new StartupError(`${command.join(" ")} im Sandbox-Image ist fehlgeschlagen (Code ${result.code}): ${result.stderr.trim().split("\n")[0] ?? ""}`.trim());

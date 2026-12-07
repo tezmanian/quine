@@ -1,0 +1,12 @@
+**/node_modules
+**/dist
+**/.next
+.git
+data
+.env*
+**/.env*
+**/*.db
+**/*.db-wal
+**/*.db-shm
+**/test-results
+**/playwright-report

@@ -252,9 +252,20 @@ Läuft dort, wo die Agent-CLIs angemeldet sind. **Kein Datenbankzugang**: nur di
 - **Herzschlag:** `POST /worker/jobs/:id/heartbeat` spätestens nach 40 % der Sperrdauer ohne andere Verlängerung (Ereignisse verlängern die Sperre ebenfalls).
 - **Limit:** `usage` mit `limitHit` wird zuerst gesendet; für den alten Job folgt weder `fail` noch `complete` (der Server hat ihn schon geschlossen und einen neuen mit `runAfter` eingereiht).
 - **Beenden:** Laufende Jobs werden abgebrochen und als „Worker wurde beendet“ gemeldet (der Server stellt sie neu ein).
-- **Start** (`prepareWorker`): `detect()` des Agenten; verwaiste Sandboxes über `list()` + `destroy()` entfernen (ein Worker je Docker-Rechner; `QUINE_CLEANUP_ORPHANS=0` schaltet das ab); mit einer kurzlebigen Sandbox `claude --version` gegen `imageVersion` des Agent-Plugins prüfen, bei Abweichung startet der Worker nicht (Entscheidung 0009, Punkt 5). Dafür bekommt die Sandbox `localRepoRoots: [<dataDir>/probe]`.
+- **Start** (`prepareWorker`): `detect()` des Agenten; verwaiste Sandboxes über `list()` + `destroy()` entfernen (ein Worker je Docker-Rechner; `QUINE_CLEANUP_ORPHANS=0` schaltet das ab); mit einer kurzlebigen Sandbox `claude --version` gegen `imageVersion` des Agent-Plugins prüfen, bei Abweichung startet der Worker nicht (Entscheidung 0009, Punkt 5). Dafür bekommt die Sandbox `localRepoRoots: [<dataDir>/probe]`. Dieselbe Prüf-Sandbox prüft auch das Arbeitsverzeichnis (`checkWorkDirVisible`): Liefert das Sandbox-Plugin `hostPath`, legt der Worker dort eine Datei mit Zufallsnamen und -inhalt an und sucht sie im Container mit `test -f <path>/<datei>`; fehlt sie, bricht der Start mit klarer Meldung ab (Pfad im Container ≠ Pfad auf dem Host, Entscheidung 0017). Die Datei wird immer entfernt. Die Prüfung hängt an der Image-Probe (`QUINE_CHECK_IMAGE_VERSION`).
+- **Arbeitsverzeichnis:** `QUINE_WORK_DIR` setzt den Arbeitsordner der Sandbox-Klone (`workDir` des Sandbox-Plugins); Standard unverändert `<QUINE_DATA_DIR>/sandboxes`.
 - **Tests:** Ende-zu-Ende mit Fake-Agent, Fake-Sandbox (legt echte lokale Klone an) und Fake-SCM gegen einen echten Test-Server und ein echtes lokales Git-Remote (bare repo).
 - **Echter Lauf:** `pnpm --filter @quine/worker try-pr -- --repo owner/name [--cleanup]` pusht einen Branch `quine/try-<zeit>` mit einer Datei in ein GitHub-Test-Repo und öffnet einen PR (Ergebnis in `plugins/scm-github/VERIFIED.md`).
+
+## Betrieb
+
+Docker Compose (`deploy/`, Entscheidung 0017, Punkt 1; Anleitung `docs/betrieb.md`). Ein Image (`deploy/Dockerfile`, Node 24, mehrstufig, Laufzeit ohne Dev-Abhängigkeiten, Benutzer `node` UID 1000) für drei Dienste, gewählt per `command`:
+
+- **server** (`QUINE_HOST=0.0.0.0`, `QUINE_DATA_DIR=/data`): einziger Dienst mit dem Volume `quine-data` (SQLite-Datenbank). `QUINE_WORKER_TOKEN` und `QUINE_UI_TOKEN` sind Pflicht (Compose bricht sonst ab). Veröffentlicht nur den Port 3001 (`QUINE_SERVER_PORT`) für den WebSocket `/events`, den der Browser über `QUINE_SERVER_PUBLIC_URL` erreicht; die API ist über das Compose-Netz erreichbar.
+- **web** (Port 3000, `QUINE_SERVER_URL=http://server:3001`): kein Datenvolume; Passwort `QUINE_WEB_PASSWORD` ist Pflicht.
+- **worker**: eigenes Volume `quine-worker-data` (`QUINE_DATA_DIR=/worker-data`, ohne Datenbank), `worker-plugins.json` als Bind-Mount, `/var/run/docker.sock` (praktisch root auf dem Host) mit `group_add: DOCKER_GID`. Das Arbeitsverzeichnis (`QUINE_WORK_DIR`, Standard `/srv/quine/work`) ist **unter demselben Pfad** wie auf dem Host eingehängt, weil die Sandbox den Klon mit `docker run -v <hostPath>:…` einhängt. Der Worker prüft das beim Start (siehe apps/worker, Start).
+- Secrets nur in `deploy/.env` (nicht im Repo, Vorlage `.env.example` ohne Werte). Mit Reverse-Proxy (ein Host, `/events` an den Server) entfällt der veröffentlichte Port des Servers.
+- CI: Job `deploy` prüft `docker compose config` und baut das Image; ein echter Start wird von Hand in `deploy/VERIFIED.md` belegt.
 
 ## Agent-Anbindung
 

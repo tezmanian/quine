@@ -18,7 +18,10 @@ export interface WorkerConfig {
   dataDir: string;
   /** `<dataDir>/worker-plugins.json`: Konfiguration der Agent- und Sandbox-Plugins (ohne Secrets) */
   pluginsFile: string;
-  /** Arbeitsordner der Sandbox-Klone, Standard `<dataDir>/sandboxes` */
+  /**
+   * Arbeitsordner der Sandbox-Klone (`QUINE_WORK_DIR`), Standard `<dataDir>/sandboxes`. Im Container muss er unter demselben
+   * Pfad liegen wie auf dem Host (Entscheidung 0017); der Worker prüft das beim Start.
+   */
   sandboxWorkDir: string;
   /** Ordner für das Test-Repo der Prüfung beim Start, Standard `<dataDir>/probe` */
   probeDir: string;
@@ -117,7 +120,7 @@ export function loadWorkerConfig(processEnv: Env = process.env, overrides: Parti
     workerToken,
     dataDir,
     pluginsFile: join(dataDir, "worker-plugins.json"),
-    sandboxWorkDir: join(dataDir, "sandboxes"),
+    sandboxWorkDir: (env["QUINE_WORK_DIR"] ?? "").trim() !== "" ? resolve(env["QUINE_WORK_DIR"] as string) : join(dataDir, "sandboxes"),
     probeDir: join(dataDir, "probe"),
     pluginsDir: resolve(env["QUINE_PLUGINS_DIR"] ?? defaultPluginsDir()),
     agentPlugin: env["QUINE_AGENT_PLUGIN"] ?? DEFAULT_AGENT_PLUGIN,
