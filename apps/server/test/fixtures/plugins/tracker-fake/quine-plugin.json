@@ -5,5 +5,5 @@
   "displayName": "Fake-Tracker",
   "description": "Test-Plugin: ein Ticketsystem im Speicher",
   "permissions": { "network": ["example.test"] },
-  "configSchema": { "type": "object", "properties": {}, "additionalProperties": false }
+  "configSchema": { "type": "object", "properties": { "approvers": {} }, "additionalProperties": false }
 }

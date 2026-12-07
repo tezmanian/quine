@@ -3,14 +3,21 @@
   "version": "0.1.0",
   "extensionPoint": "tracker",
   "displayName": "GitHub Issues",
-  "description": "Ticketsystem GitHub Issues: Issues mit Label abfragen, kommentieren, Status als Label quine:<status> setzen (Octokit)",
+  "description": "Ticketsystem GitHub Issues: Issues mit Label abfragen, kommentieren, Status als Label quine:<status> setzen, Freigabe per Label lesen (Octokit)",
   "permissions": {
     "network": ["api.github.com"],
     "secrets": ["GITHUB_TOKEN"]
   },
   "configSchema": {
     "type": "object",
-    "properties": {},
+    "properties": {
+      "approvers": {
+        "type": "array",
+        "items": { "type": "string", "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\\[bot\\])?$" },
+        "default": [],
+        "description": "GitHub-Logins, die per Label (quine:freigeben, quine:ablehnen) entscheiden dürfen. Leer: jeder mit Label-Recht (mindestens Triage)."
+      }
+    },
     "additionalProperties": false
   }
 }

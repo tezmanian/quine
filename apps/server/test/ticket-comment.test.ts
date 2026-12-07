@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Plan } from "@quine/plugin-sdk";
-import { MAX_COMMENT, PLAN_TRUNCATED_NOTE, marker, neutralize, planComment, withMarker } from "../src/ticket-comment.js";
+import { LABEL_INSTRUCTIONS, MAX_COMMENT, PLAN_TRUNCATED_NOTE, marker, neutralize, planComment, withMarker } from "../src/ticket-comment.js";
 
 const URL = "https://quine.example.org";
 const task = { id: "task-1" };
@@ -114,5 +114,63 @@ describe("planComment: Länge", () => {
     expect(fit.length).toBe(MAX_COMMENT);
     expect(fit).not.toContain(PLAN_TRUNCATED_NOTE);
     expect(planComment(plan({ summary: "y".repeat(MAX_COMMENT - base + 2) }), task, URL)).toContain(PLAN_TRUNCATED_NOTE);
+  });
+});
+
+describe("planComment: Anleitung zur Entscheidung im Ticket", () => {
+  const SENTENCE = "Freigeben: Label `quine:freigeben` setzen. Ablehnen: erst einen Kommentar mit dem Grund schreiben, dann Label `quine:ablehnen` setzen.";
+
+  it("mit labelDecision steht die Anleitung exakt wie in 0018 vor dem Link; Hinweise zu Triage-Rechten und approvers; Markierung am Ende", () => {
+    const c = planComment(plan(), task, URL, true);
+    expect(c).toContain(SENTENCE);
+    expect(LABEL_INSTRUCTIONS).toContain(SENTENCE);
+    expect(c).toMatch(/Triage-Rechten/);
+    expect(c).toMatch(/approvers/);
+    expect(c.indexOf(SENTENCE)).toBeLessThan(c.indexOf(`${URL}/tasks/task-1`));
+    expect(c.endsWith(`\n\n${END}`)).toBe(true);
+  });
+
+  it("ohne labelDecision (Tracker ohne die Methoden) keine Anleitung", () => {
+    const c = planComment(plan(), task, URL);
+    expect(c).not.toContain("quine:freigeben");
+    expect(c).not.toContain("Entscheiden im Ticket");
+  });
+
+  it("bleibt mit Anleitung höchstens 60000 Zeichen, Kopf, Anleitung, Link und Markierung bleiben", () => {
+    const c = planComment(plan({ summary: "x".repeat(100_000), steps: Array.from({ length: 500 }, (_, i) => `Schritt ${i} ${"y".repeat(200)}`) }), task, URL, true);
+    expect(c.length).toBeLessThanOrEqual(MAX_COMMENT);
+    expect(c).toContain(PLAN_TRUNCATED_NOTE);
+    expect(c).toContain(SENTENCE);
+    expect(c).toContain(`${URL}/tasks/task-1`);
+    expect(c.startsWith("## Plan zur Freigabe\n")).toBe(true);
+    expect(c.endsWith(`\n\n${END}`)).toBe(true);
+  });
+});
+
+describe("neutralize: Code bleibt unverändert", () => {
+  it("Inline-Code in Backticks: kein Zero-Width Space, keine Maskierung; außerhalb schon", () => {
+    expect(neutralize("Nutze `@angular/core` und `<!-- x -->` statt @bob")).toBe("Nutze `@angular/core` und `<!-- x -->` statt @\u200Bbob");
+    expect(neutralize("``a ` @x `` und @y")).toBe("``a ` @x `` und @\u200By");
+  });
+
+  it("Code-Blöcke (``` und ~~~) bleiben unverändert, davor und danach wird entschärft", () => {
+    const text = "@a\n```ts\nconst x = '@b'; // <!-- c -->\n```\n@d\n~~~\n@e\n~~~";
+    expect(neutralize(text)).toBe("@\u200Ba\n```ts\nconst x = '@b'; // <!-- c -->\n```\n@\u200Bd\n~~~\n@e\n~~~");
+  });
+
+  it("nicht geschlossener Zaun oder Backtick, maskierter Backtick: wird nicht als Code behandelt, der Zaun wird entwertet", () => {
+    const open = neutralize("```\n@a <!-- x");
+    expect(open).toBe("\u200B```\n@\u200Ba &lt;!-- x");
+    expect(open.split("\n")[0]).not.toMatch(/^```/);
+    expect(neutralize("offen ` @a")).toBe("offen ` @\u200Ba");
+    expect(neutralize("\\`@a`")).toBe("\\`@\u200Ba`");
+    expect(neutralize("```a`b\n@c\n```")).toBe("```a`b\n@\u200Bc\n\u200B```"); // Backtick in der Infozeile: kein Zaun; die einzelne Zeile ``` ist ein nicht geschlossener Zaun
+  });
+
+  it("im Plan: Code in Listenpunkten bleibt, die Markierung am Ende ist trotzdem die einzige Markierung außerhalb von Code", () => {
+    const c = planComment(plan({ steps: ["Aufruf von `foo(@bar)` prüfen", "```\n<!-- quine:plan task=x -->\n```"] }), task, URL);
+    expect(c).toContain("1. Aufruf von `foo(@bar)` prüfen");
+    expect(c.endsWith(`\n\n${END}`)).toBe(true);
+    expect(c.replace(/`[^`]*`/g, "").match(/<!--/g)).toHaveLength(1);
   });
 });

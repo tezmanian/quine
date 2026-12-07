@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach } from "vitest";
-import type { FactoryEvent, Job, Plan, Project, Run } from "@quine/plugin-sdk";
+import type { FactoryEvent, Job, Logger, Plan, Project, Run } from "@quine/plugin-sdk";
 import { createApp } from "../src/app.js";
 import type { ServerConfig } from "../src/config.js";
 import { silentLogger } from "../src/log.js";
@@ -48,6 +48,13 @@ export interface FakeTrackerState {
   setStatusError?: string | undefined;
   linkError?: string | undefined;
   commentError?: string | undefined;
+  /** Kommentare und Label-Ereignisse je externalId (für listComments/listLabelEvents) */
+  comments?: Record<string, { id: string; author: string; body: string; createdAt: string }[]>;
+  labelEvents?: Record<string, { label: string; actor: string; action: "added" | "removed"; at: string }[]>;
+  listCommentsError?: string | undefined;
+  listLabelEventsError?: string | undefined;
+  /** Der Tracker hat listComments und listLabelEvents nicht (muss vor dem Start von `setup` gelten: siehe `SetupOptions.trackerWithoutLabelDecision`) */
+  noLabelDecision?: boolean;
 }
 export const trackerState = (): FakeTrackerState => (globalThis as unknown as { __fakeTracker: FakeTrackerState }).__fakeTracker;
 
@@ -141,17 +148,21 @@ export interface SetupOptions {
   config?: Partial<ServerConfig>;
   env?: Record<string, string>;
   now?: () => Date;
+  /** Der Fake-Tracker hat keine Methoden für die Freigabe per Label */
+  trackerWithoutLabelDecision?: boolean;
+  /** Logger des Servers (Standard: stumm) */
+  logger?: Logger;
 }
 
 /** Startet den Server-Kern mit echtem Storage-Plugin (SQLite im Speicher) und baut daraus die HTTP-App. */
 export async function setup(options: SetupOptions = {}): Promise<Harness> {
   const dataDir = options.config?.dataDir ?? tempDir();
   (globalThis as unknown as { __fakeScm?: FakeScmState }).__fakeScm = { calls: [], prStates: {}, nextNumber: 1 };
-  (globalThis as unknown as { __fakeTracker?: FakeTrackerState }).__fakeTracker = { issues: [], calls: [] };
+  (globalThis as unknown as { __fakeTracker?: FakeTrackerState }).__fakeTracker = { issues: [], calls: [], comments: {}, labelEvents: {}, ...(options.trackerWithoutLabelDecision ? { noLabelDecision: true } : {}) };
   const quine = await startQuine({
     env: { QUINE_WORKER_TOKEN: TOKEN, QUINE_PLUGINS_DIR: pluginsDir(), ...options.env },
     config: { dataDir, dbPath: ":memory:", retryDelayMs: 0, ...options.config },
-    logger: silentLogger,
+    logger: options.logger ?? silentLogger,
     pluginLogger: () => silentLogger,
     ...(options.now ? { now: options.now } : {}),
   });
