@@ -13,6 +13,12 @@ const OCCUPYING: ReadonlySet<Run["status"]> = new Set(["queued", "running"]);
 /** Läufe, die eine Aufgabe „in Arbeit“ halten: Es wird kein zweiter Lauf für sie begonnen. */
 const IN_PROGRESS: ReadonlySet<Run["status"]> = new Set(["queued", "running", "limit-paused"]);
 
+/**
+ * Wartet die Aufgabe auf einen offenen Blocker außerhalb von Quine (Entscheidung 0020)? Die Abfrage darf nicht in die Datenbank
+ * schreiben oder lesen, sie kommt aus der Transaktion der Vergabe; die Aufgabe und ihr Projekt bekommt sie mit.
+ */
+export type ExternalBlocker = (taskId: Id, context: { task: Task; project: Project }) => boolean | Promise<boolean>;
+
 export interface Candidate {
   task: Task;
   project: Project;
@@ -26,10 +32,18 @@ export interface Candidate {
  *
  * - `maxParallelRuns` je Projekt (Läufe `queued`/`running` zählen),
  * - Priorität (0 = höchste), bei Gleichstand die ältere Aufgabe,
+ * - `isExternallyBlocked`: `build` wartet auch auf offene Blocker ohne Quine-Aufgabe (planen darf Quine trotzdem);
  * - `dependsOn`: Nur `build` wartet, bis alle Abhängigkeiten `done` sind; geplant werden darf vorher
  *   (Entscheidung 0005, Punkt 7). Ist eine Abhängigkeit `cancelled` oder `failed`, bleibt der Build stehen.
  */
 export class Scheduler {
+  constructor(private externalBlocker?: ExternalBlocker) {}
+
+  /** Bindet die Abfrage nachträglich (der Scheduler entsteht vor der Ticket-Annahme, die sie beantwortet). */
+  setExternalBlocker(fn: ExternalBlocker | undefined): void {
+    this.externalBlocker = fn;
+  }
+
   /** Wählt die nächste Aufgabe für eine der Phasen `kinds`, oder `undefined`. Schreibt nichts. */
   async pickNext(tx: StorageProvider, kinds: readonly JobKind[]): Promise<Candidate | undefined> {
     const pending: { task: Task; kind: JobKind }[] = [];
@@ -53,6 +67,7 @@ export class Scheduler {
       const runs = await tx.runs.list({ taskId: task.id });
       if (runs.some((r) => IN_PROGRESS.has(r.status))) continue;
       if (kind === "build" && !(await this.dependenciesDone(tx, task))) continue;
+      if (kind === "build" && this.externalBlocker && (await this.externalBlocker(task.id, { task, project }))) continue;
       return { task, project, kind };
     }
     return undefined;

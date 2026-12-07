@@ -283,6 +283,11 @@ export interface TrackerLabelEvent {
   at: IsoDate;
 }
 
+export interface TrackerBlocker {
+  externalId: string; // wie TrackerIssue.externalId, z. B. "owner/name#31"
+  closed: boolean;
+}
+
 export interface TrackerProvider {
   id: string; // "github-issues", "jira", "linear" …
   /** Pull: Tickets mit Label seit Zeitpunkt */
@@ -296,6 +301,8 @@ export interface TrackerProvider {
   listComments?(externalId: string, opts?: { since?: IsoDate }): Promise<TrackerComment[]>;
   /** Wer hat wann welches Label gesetzt oder entfernt (für Freigaben per Label). */
   listLabelEvents?(externalId: string, opts?: { since?: IsoDate }): Promise<TrackerLabelEvent[]>;
+  /** Tickets, die dieses Ticket blockieren (bei GitHub: „blocked by“). */
+  listBlockers?(externalId: string): Promise<TrackerBlocker[]>;
 }
 
 // ---------------------------------------------------------------------------

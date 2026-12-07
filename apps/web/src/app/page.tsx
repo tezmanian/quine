@@ -44,9 +44,9 @@ export default async function BoardPage() {
                 </CardHeader>
                 <CardContent className="space-y-1 p-3 pt-0 text-xs text-muted-foreground">
                   <p>{projectName.get(task.projectId) ?? "unbekanntes Projekt"}</p>
-                  {blocked && (
-                    <p>
-                      <Badge variant="warning">Blockiert</Badge> Wartet auf: {blockedText}
+                  {blockedText !== "" && (
+                    <p data-testid="task-waiting">
+                      {blocked && <Badge variant="warning">Blockiert</Badge>} Wartet auf: {blockedText}
                     </p>
                   )}
                   {task.pullRequest && (

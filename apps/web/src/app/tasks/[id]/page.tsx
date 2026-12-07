@@ -9,6 +9,7 @@ import { TaskControls } from "@/components/task-controls";
 import { getProject, getTask, listPlans, listRuns } from "@/lib/api";
 import { ServerError } from "@/lib/server-client";
 import { showsPatch } from "@/lib/patch";
+import { externalBlockerText } from "@/lib/board";
 import { statusLabel } from "@/lib/status";
 import type { Plan } from "@/lib/types";
 
@@ -64,9 +65,10 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
           <Badge variant="secondary" data-testid="task-status">
             {statusLabel(task.status)}
           </Badge>
-          {task.blockedBy.length > 0 && (
+          {(task.blockedBy.length > 0 || (task.externalBlockers ?? []).length > 0) && (
             <Badge variant="warning" data-testid="task-blocked">
-              Blockiert: wartet auf {task.blockedBy.map((b) => `${b.id.slice(0, 8)} (${statusLabel(b.status)})`).join(", ")}
+              Blockiert: wartet auf{" "}
+              {[...task.blockedBy.map((b) => `${b.id.slice(0, 8)} (${statusLabel(b.status)})`), ...((task.externalBlockers ?? []).length > 0 ? [externalBlockerText(task.externalBlockers ?? [])] : [])].join(", ")}
             </Badge>
           )}
           {task.pullRequest && (

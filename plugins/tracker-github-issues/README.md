@@ -18,7 +18,12 @@ Rechte laut Manifest: Netzwerk nur `api.github.com`, Secret nur `GITHUB_TOKEN`. 
 - **`link(externalId, url, title)`**: Kommentar `[Titel](url)` (Titel für Markdown maskiert; nur `http`/`https`), gedacht für den Pull Request, mit der unsichtbaren Markierung `<!-- quine:pr -->` am Ende (die Aufgabe kennt `link` nicht, daher ohne `task=`).
 - **`listComments(externalId, { since? })`**: Kommentare des Issues (älteste zuerst, alle Seiten), seit `since` erstellt. Für Ablehnungsgründe.
 - **`listLabelEvents(externalId, { since? })`**: Wer hat wann welches Label gesetzt (`added`) oder entfernt (`removed`); nur die GitHub-Ereignisse `labeled`/`unlabeled`. Die Ereignis-API kennt kein `since`, es wird im Plugin gefiltert. Für die Freigabe per Label.
+- **`listBlockers(externalId)`**: Tickets, die dieses Ticket blockieren („blocked by“, `GET /repos/{owner}/{repo}/issues/{n}/dependencies/blocked_by`). Alle Seiten werden geladen (`per_page: 100`), Zeitlimit und Fehler wie bei den anderen Methoden. Je Blocker kommen `externalId` (`owner/name#nummer`, aus `repository_url` und `number`, auch für **andere Repos**) und `closed` (aus `state`). Es genügt das Token-Recht **Issues: Read**; für Blocker in anderen Repos muss das Token auch dort lesen dürfen. Der Server nutzt das für Reihenfolge und Abhängigkeiten (Entscheidung 0020). Eine ungültige `externalId` oder eine Antwort mit unbrauchbarer `repository_url` (auch ein fremder Host) ergibt einen `TrackerError`. Die Dependencies-API von GitHub ist noch jung; auf GitHub Enterprise kann sie fehlen (dann HTTP 404).
 - **`parseWebhook`**: noch nicht umgesetzt, folgt in Phase 2.
+
+## Priorität per Label
+
+Labels **`quine-prio:0`** bis **`quine-prio:3`** am Issue setzen die Priorität der Aufgabe (0 = höchste). Ohne Label gilt 1; sind mehrere gesetzt, gilt die kleinste Zahl; andere Werte (`quine-prio:4`, `quine-prio:x`) werden ignoriert. Das Präfix ist bewusst **nicht** `quine:`: `setStatus` entfernt alle anderen `quine:`-Labels und würde die Priorität bei jedem Statuswechsel löschen. Quine legt diese Labels nicht an. Die Priorität wird nur bis zum Start des Laufs übernommen.
 
 ## Freigabe und Ablehnung per Label
 
