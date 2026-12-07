@@ -32,6 +32,7 @@ describe("quine-plugin.json", () => {
       allowLocalRepos: false,
       localRepoRoots: [],
       cloneDepth: 0,
+      cleanupInContainer: "auto",
     });
   });
 

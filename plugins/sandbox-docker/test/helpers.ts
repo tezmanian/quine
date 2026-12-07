@@ -160,7 +160,7 @@ export async function setupProvider(options: { config?: Partial<DockerSandboxCon
     options.onSpawn?.(call);
     return call.child;
   };
-  const provider = new DockerSandboxProvider(resolveConfig({ workDir, allowLocalRepos: true, ...options.config }), {
+  const provider = new DockerSandboxProvider(resolveConfig({ workDir, allowLocalRepos: true, cleanupInContainer: "never", ...options.config }), {
     runner: fake.runner,
     streamRunner,
     log,

@@ -1,9 +1,11 @@
+import { existsSync } from "node:fs";
 import { mkdir, readdir, rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
 import type { Id, Logger, SandboxProvider, SpawnedProcess, Workspace } from "@quine/plugin-sdk";
 import {
+  cleanupRunArgs,
   egressNetworkArgs,
   execArgs,
   internalNetworkArgs,
@@ -39,6 +41,11 @@ export interface DockerSandboxConfig {
   /** Nur Repos unter diesen Ordnern dürfen lokal geklont werden (Standard: keiner) */
   localRepoRoots: string[];
   cloneDepth: number;
+  /**
+   * Ordner einer Sandbox zuerst im Container leeren, dann auf dem Host entfernen.
+   * `auto`: außer unter Linux (Windows, macOS: Links aus dem Container sind vom Host aus nicht löschbar).
+   */
+  cleanupInContainer: "auto" | "always" | "never";
 }
 
 export const DEFAULT_CONFIG: DockerSandboxConfig = {
@@ -55,6 +62,7 @@ export const DEFAULT_CONFIG: DockerSandboxConfig = {
   allowLocalRepos: false,
   localRepoRoots: [],
   cloneDepth: 0,
+  cleanupInContainer: "auto",
 };
 
 export function resolveConfig(config: Record<string, unknown>): DockerSandboxConfig {
@@ -226,8 +234,14 @@ export class DockerSandboxProvider implements SandboxProvider {
     await step("Proxy entfernen", ["rm", "-f", names.proxy]);
     await step("Egress-Netz entfernen", ["network", "rm", names.egressNet]);
     await step("Netz entfernen", ["network", "rm", names.internalNet]);
+    const dir = join(this.workDir, id);
+    if (this.cleanupInContainer() && existsSync(dir)) {
+      // Fehler hier sind kein Abbruch: Danach versucht es der Host; erst wenn auch das scheitert, wird es gemeldet.
+      const r = await this.docker(cleanupRunArgs({ image: validateImage(this.config.image), dir, user: this.containerUser() }), SLOW_MS);
+      if (r.code !== 0) this.log.warn("Sandbox-Ordner im Container nicht geleert", { id, message: excerpt(r.stderr || r.stdout, 2) });
+    }
     try {
-      await rm(join(this.workDir, id), { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+      await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     } catch (error) {
       problems.push(`Ordner entfernen: ${error instanceof Error ? error.message : String(error)}`);
     }
@@ -368,6 +382,11 @@ export class DockerSandboxProvider implements SandboxProvider {
 
   private localPolicy(): LocalRepoPolicy {
     return this.config.allowLocalRepos ? true : this.config.localRepoRoots.map((root) => resolve(root));
+  }
+
+  private cleanupInContainer(): boolean {
+    const mode = this.config.cleanupInContainer;
+    return mode === "always" || (mode === "auto" && process.platform !== "linux");
   }
 
   private containerUser(): string {
