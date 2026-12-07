@@ -3,12 +3,13 @@ import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { sourceOf } from "../src/app.js";
 import type { Plan } from "@quine/plugin-sdk";
 import { silentLogger } from "../src/log.js";
 import { startQuine } from "../src/quine.js";
 import type { TaskView } from "../src/views.js";
-import { asSession, authFakeState, loginAs, setup, tempDir, type Harness, type SetupOptions } from "./helpers.js";
+import { asSession, authFakeState, loginAs, pluginsDir, setup, tempDir, type Harness, type SetupOptions } from "./helpers.js";
 
 vi.setConfig({ testTimeout: 60_000 });
 
@@ -541,5 +542,189 @@ describe("createdBy und Freigabe", () => {
     const t2 = await h.task(project.id);
     const { plan: plan2 } = await h.planned(t2.id);
     expect((await h.api<{ plan: Plan }>("POST", `/api/plans/${plan2?.id}/approve`, {})).json.plan.approval?.by).toBe("operator");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Teil 2: kind als Feld, Abmelden löscht, Aufräumen, Fehlversuche, X-Forwarded-For
+// ---------------------------------------------------------------------------
+
+describe("kind als Feld des Anbieters", () => {
+  it("GET /api/auth/providers liefert kind, ohne start aufzurufen (redirect und form)", async () => {
+    for (const variant of ["redirect", "form"] as const) {
+      const h = await auth({ auth: { variant, allowedUsers: ["ada"] } });
+      authFakeState().calls.length = 0;
+      const r = await asSession(h, undefined)("GET", "/api/auth/providers");
+      expect(r.json).toEqual([{ id: "fake", displayName: "Fake-Anmeldung", kind: variant }]);
+      expect(authFakeState().calls).toEqual([]);
+    }
+  });
+
+  it("start wird nur für den echten Anmeldevorgang gerufen (auch beim Anmelden selbst genau einmal)", async () => {
+    const h = await auth();
+    authFakeState().calls.length = 0;
+    await loginAs(h, "ada");
+    expect(authFakeState().calls.map((c) => (c as { method: string }).method)).toEqual(["start", "complete"]);
+  });
+
+  it("ein auth-Plugin ohne gültiges kind ist ein Startfehler mit klarer Meldung", async () => {
+    const dir = pluginsDir(true);
+    const file = join(dir, "auth-fake", "index.js");
+    const { readFileSync } = await import("node:fs");
+    writeFileSync(file, readFileSync(file, "utf8").replace(/kind: variant === "form" \? "form" : "redirect",/, ""));
+    await expect(
+      startQuine({
+        env: { QUINE_DATA_DIR: tempDir(), QUINE_PLUGINS_DIR: dir, AUTH_FAKE_SECRET: SECRET, QUINE_UI_TOKEN: "t" },
+        config: { dbPath: ":memory:" },
+        logger: silentLogger,
+        pluginLogger: () => silentLogger,
+      }),
+    ).rejects.toThrow(/kein gültiges kind/);
+  });
+});
+
+describe("Abmelden und Aufräumen", () => {
+  it("Abmelden löscht die Sitzung (Zeile weg), das Token danach 401; auch eine abgelaufene Sitzung wird gelöscht", async () => {
+    const h = await auth();
+    const a = (await loginAs(h, "ada")).json.sessionToken;
+    const b = (await loginAs(h, "bob")).json.sessionToken;
+    expect(await h.quine.storage.auth?.sessions.list()).toHaveLength(2);
+    expect((await asSession(h, a)("POST", "/api/auth/logout")).status).toBe(204);
+    expect(await h.quine.storage.auth?.findSessionByHash(sha(a))).toBeUndefined();
+    expect(await h.quine.storage.auth?.sessions.list()).toHaveLength(1);
+    expect((await asSession(h, a)("GET", "/api/me")).status).toBe(401);
+    h.clock.ms += 8 * DAY; // b ist abgelaufen
+    await h.quine.auth?.logout(b);
+    expect(await h.quine.storage.auth?.sessions.list()).toHaveLength(0);
+  });
+
+  it("cleanup entfernt abgelaufene Sitzungen und States, gültige bleiben (feste Uhr)", async () => {
+    const h = await auth();
+    await loginAs(h, "ada"); // läuft nach 7 Tagen ab
+    await asSession(h, undefined)("POST", "/api/auth/fake/start", { callbackUrl: "https://quine.test/auth/callback/fake" }); // State: 10 Minuten
+    expect(await h.quine.storage.auth?.states.list()).toHaveLength(1);
+    await h.quine.authMaintenance?.cleanup();
+    expect(await h.quine.storage.auth?.sessions.list()).toHaveLength(1);
+    expect(await h.quine.storage.auth?.states.list()).toHaveLength(1);
+    h.clock.ms = START + 11 * 60_000;
+    await h.quine.authMaintenance?.cleanup();
+    expect(await h.quine.storage.auth?.states.list()).toHaveLength(0);
+    expect(await h.quine.storage.auth?.sessions.list()).toHaveLength(1);
+    h.clock.ms = START + 7 * DAY;
+    await h.quine.authMaintenance?.cleanup();
+    expect(await h.quine.storage.auth?.sessions.list()).toHaveLength(0);
+  });
+
+  it("ein Fehler beim Aufräumen wirft nicht, sondern wird als server.error gemeldet", async () => {
+    const h = await auth();
+    vi.spyOn(h.quine.auth as NonNullable<typeof h.quine.auth>, "cleanup").mockRejectedValue(new Error("Platte voll"));
+    await expect(h.quine.authMaintenance?.cleanup()).resolves.toBeUndefined();
+    expect(h.events.some((e) => e.type === "server.error" && e.source === "auth-cleanup")).toBe(true);
+  });
+});
+
+describe("Fehlversuche: Zähler je Quelle, Benutzername und Identität", () => {
+  const cb = "https://quine.test/auth/callback/fake";
+  const BASE = 1000;
+  const real = globalThis.setTimeout;
+  let delays: number[] = [];
+
+  /** Fängt die Wartezeiten ab (Vielfache von 1000 ms) und läuft sofort weiter: schnell und ohne Zeitmessung. */
+  const captureDelays = (): void => {
+    delays = [];
+    vi.spyOn(globalThis, "setTimeout").mockImplementation(((fn: () => void, ms?: number, ...args: unknown[]) => {
+      if (typeof ms === "number" && ms >= BASE && ms % BASE === 0) {
+        delays.push(ms);
+        return real(fn, 0, ...args);
+      }
+      return real(fn, ms, ...args);
+    }) as typeof setTimeout);
+  };
+  afterEach(() => vi.restoreAllMocks());
+
+  const complete = (h: Harness, input: Record<string, string>, xff?: string, provider = "fake") =>
+    h.request<{ error?: { message: string } }>("POST", `/api/auth/${provider}/complete`, { input, callbackUrl: cb }, {
+      authorization: `Bearer ${h.quine.config.uiToken}`,
+      ...(xff === undefined ? {} : { "x-forwarded-for": xff }),
+    });
+  const redirectFail = async (h: Harness, xff?: string, code = "nope"): Promise<number> => {
+    const { json } = await asSession(h, undefined)<{ state: string }>("POST", "/api/auth/fake/start", { callbackUrl: cb });
+    return (await complete(h, { code, state: json.state }, xff)).status;
+  };
+
+  it("je Benutzername (Formular): wächst auch bei wechselnder Quelle, höchstens 5 s, kein Sperre: richtiger Login klappt", async () => {
+    const h = await auth({ auth: { variant: "form", allowedUsers: ["ada", "bob"] }, config: { authFailDelayMs: BASE, trustProxy: true } });
+    await loginAs(h, "ada", "form"); // der Bootstrap-Admin zuerst; sonst kommt niemand sonst herein
+    captureDelays();
+    for (let i = 1; i <= 7; i += 1) expect((await complete(h, { user: "Bob", password: "falsch" }, `203.0.113.${i}`)).status).toBe(401);
+    expect(delays).toEqual([1000, 2000, 3000, 4000, 5000, 5000, 5000]); // Maximum 5 s
+    // Anderer Name, andere Quelle: fängt bei 1 an
+    delays.length = 0;
+    await complete(h, { user: "carol", password: "falsch" }, "198.51.100.1");
+    expect(delays).toEqual([1000]);
+    // Richtiger Login geht trotz der Fehlversuche durch, ohne Wartezeit
+    delays.length = 0;
+    const ok = await complete(h, { user: "bob", password: "pw-bob" }, "192.0.2.9");
+    expect(ok.status).toBe(200);
+    expect(delays).toEqual([]);
+    // Erfolg löscht den Zähler des Namens
+    await complete(h, { user: "bob", password: "falsch" }, "192.0.2.10");
+    expect(delays).toEqual([1000]);
+  });
+
+  it("Name wird kleingeschrieben und auf 100 Zeichen gekürzt: dieselbe Zählung", async () => {
+    const h = await auth({ auth: { variant: "form", allowedUsers: ["ada"] }, config: { authFailDelayMs: BASE, trustProxy: true } });
+    captureDelays();
+    const long = "x".repeat(150);
+    await complete(h, { user: long, password: "falsch" }, "203.0.113.1");
+    await complete(h, { username: `${long.toUpperCase()}y`, password: "falsch" }, "203.0.113.2");
+    expect(delays).toEqual([1000, 2000]);
+  });
+
+  it("je Identität: ein Konto, das angemeldet ist, aber nicht freigegeben wird (403), zählt auch bei wechselnder Quelle", async () => {
+    const h = await auth({ auth: { allowedUsers: ["ada"] }, config: { authFailDelayMs: BASE, trustProxy: true } });
+    captureDelays();
+    for (let i = 1; i <= 3; i += 1) expect(await redirectFail(h, `203.0.113.${i}`, "eve")).toBe(403);
+    expect(delays).toEqual([1000, 2000, 3000]);
+  });
+
+  it("je Quelle: mit QUINE_TRUST_PROXY=1 zählt der erste Wert von X-Forwarded-For, wechselnde Quellen zählen getrennt", async () => {
+    const h = await auth({ config: { authFailDelayMs: BASE, trustProxy: true } });
+    captureDelays();
+    await redirectFail(h, "203.0.113.1, 10.0.0.1");
+    await redirectFail(h, "203.0.113.1, 10.9.9.9"); // gleiche Quelle
+    await redirectFail(h, "203.0.113.2");
+    expect(delays).toEqual([1000, 2000, 1000]);
+  });
+
+  it("ohne QUINE_TRUST_PROXY wird ein gefälschtes X-Forwarded-For ignoriert: alle teilen sich die Socket-Quelle", async () => {
+    const h = await auth({ config: { authFailDelayMs: BASE } });
+    expect(h.quine.config.trustProxy).toBe(false);
+    captureDelays();
+    await redirectFail(h, "203.0.113.1");
+    await redirectFail(h, "203.0.113.2");
+    await redirectFail(h);
+    expect(delays).toEqual([1000, 2000, 3000]);
+  });
+
+  it("sourceOf: Header nur mit trustProxy, leer oder keine IP: Socket-Adresse", () => {
+    expect(sourceOf("203.0.113.1, 10.0.0.1", "127.0.0.1", true)).toBe("203.0.113.1");
+    expect(sourceOf("2001:db8::1", "127.0.0.1", true)).toBe("2001:db8::1");
+    expect(sourceOf("203.0.113.1", "127.0.0.1", false)).toBe("127.0.0.1");
+    expect(sourceOf(undefined, "127.0.0.1", true)).toBe("127.0.0.1");
+    expect(sourceOf("", "127.0.0.1", true)).toBe("127.0.0.1");
+    expect(sourceOf("kein-ip, 1.2.3.4", "127.0.0.1", true)).toBe("127.0.0.1");
+    expect(sourceOf(undefined, undefined, false)).toBe("-");
+  });
+
+  it("Speicher ist begrenzt: höchstens 1000 Einträge, Einträge älter als 1 h entfallen", async () => {
+    const h = await auth({ auth: { variant: "form", allowedUsers: ["ada"] }, config: { authFailDelayMs: 0 } });
+    const service = h.quine.auth as NonNullable<typeof h.quine.auth>;
+    for (let i = 0; i < 1100; i += 1) await complete(h, { user: `name-${i}`, password: "x" });
+    expect(service.failureEntries).toBeLessThanOrEqual(1000);
+    expect(service.failureEntries).toBeGreaterThan(900);
+    h.clock.ms += 3_600_001;
+    await complete(h, { user: "neu", password: "x" });
+    expect(service.failureEntries).toBe(2); // der neue Name und die Quelle
   });
 });

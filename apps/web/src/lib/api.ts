@@ -42,8 +42,9 @@ export const patchSettings = (body: Record<string, unknown>): Promise<SettingsVi
 export const getProviders = (): Promise<ProviderInfo[]> => serverFetch("/api/auth/providers", { session: null });
 export const startLogin = (provider: string, callbackUrl: string): Promise<StartLoginResult> =>
   serverFetch(`/api/auth/${enc(provider)}/start`, { method: "POST", body: { callbackUrl }, session: null });
-export const completeLogin = (provider: string, input: Record<string, string>, callbackUrl: string): Promise<SessionResult> =>
-  serverFetch(`/api/auth/${enc(provider)}/complete`, { method: "POST", body: { input, callbackUrl }, session: null });
+/** `forwardedFor`: Adresse des Browsers für den Zähler der Fehlversuche; nur mit `QUINE_TRUST_PROXY=1` (siehe `forwardedForOf`). */
+export const completeLogin = (provider: string, input: Record<string, string>, callbackUrl: string, forwardedFor?: string): Promise<SessionResult> =>
+  serverFetch(`/api/auth/${enc(provider)}/complete`, { method: "POST", body: { input, callbackUrl }, session: null, ...(forwardedFor === undefined ? {} : { forwardedFor }) });
 export const getMe = (): Promise<MeView> => serverFetch("/api/me");
 /** Macht die Sitzung beim Server ungültig; das Token kommt aus dem Cookie, `token` nur für den Aufruf nach dem Löschen. */
 export const logout = (token: string): Promise<void> => serverFetch("/api/auth/logout", { method: "POST", session: token, redirectOn401: false });

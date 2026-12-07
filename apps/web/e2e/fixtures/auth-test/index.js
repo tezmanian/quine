@@ -32,6 +32,7 @@ export default async function factory(ctx) {
   return {
     id: variant === "form" ? "testform" : "test",
     displayName: variant === "form" ? "Test-Formular" : "Test-Anbieter",
+    kind: variant === "form" ? "form" : "redirect",
     start: async ({ callbackUrl }) => {
       if (variant === "form") {
         return {

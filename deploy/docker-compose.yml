@@ -25,6 +25,8 @@ services:
       # Anmeldung mit auth-Plugin (Entscheidung 0017); leer = nicht gesetzt
       QUINE_BOOTSTRAP_ADMIN: ${QUINE_BOOTSTRAP_ADMIN:-}
       QUINE_DEFAULT_ROLE: ${QUINE_DEFAULT_ROLE:-}
+      # nur 1 hinter einem vertrauenswürdigen Reverse-Proxy (X-Forwarded-For als Quelle der Fehlversuche); leer = aus
+      QUINE_TRUST_PROXY: ${QUINE_TRUST_PROXY:-}
     volumes:
       # Datenbank und Daten: nur der Server bekommt dieses Volume
       - quine-data:/data
@@ -51,6 +53,8 @@ services:
       QUINE_SERVER_PUBLIC_URL: ${QUINE_SERVER_PUBLIC_URL:?QUINE_SERVER_PUBLIC_URL fehlt in deploy/.env (Adresse, wie der Browser sie erreicht)}
       # Rückrufadresse der Anmeldung (`<QUINE_WEB_PUBLIC_URL>/auth/callback/<anbieter>`) – genau so beim Anbieter hinterlegen
       QUINE_WEB_PUBLIC_URL: ${QUINE_WEB_PUBLIC_URL:?QUINE_WEB_PUBLIC_URL fehlt in deploy/.env (Adresse, wie der Browser sie erreicht)}
+      # wie beim Server; nur dann reicht die Web-UI X-Forwarded-For weiter
+      QUINE_TRUST_PROXY: ${QUINE_TRUST_PROXY:-}
     ports:
       - "${QUINE_WEB_PORT:-3000}:3000"
     depends_on:

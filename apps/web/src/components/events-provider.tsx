@@ -3,6 +3,7 @@
 import { usePathname } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { FactoryEvent } from "@quine/plugin-sdk";
+import { afterClose, backoffMs, shouldStopOnTicketStatus } from "@/lib/events-retry";
 
 type Listener = (event: FactoryEvent) => void;
 
@@ -58,6 +59,7 @@ export function EventsProvider({ children }: { children: ReactNode }) {
     let socket: WebSocket | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let attempt = 0;
+    let openedAt = 0;
 
     // `stopped` gilt vor jedem Schritt: Ein laufender Wiederholungs-Timer oder eine offene Ticket-Anfrage öffnet nach dem
     // Abmelden nichts mehr.
@@ -67,9 +69,9 @@ export function EventsProvider({ children }: { children: ReactNode }) {
       socket?.close();
       setConnected(false);
     };
-    const retry = (): void => {
+    const retry = (delayMs: number = backoffMs(attempt)): void => {
       if (stopped) return;
-      timer = setTimeout(() => void open(), Math.min(30_000, 1000 * 2 ** Math.min(attempt, 5)));
+      timer = setTimeout(() => void open(), delayMs);
       attempt += 1;
     };
 
@@ -77,7 +79,7 @@ export function EventsProvider({ children }: { children: ReactNode }) {
       try {
         const res = await fetch("/api/ticket", { method: "POST", cache: "no-store" });
         // Ohne gültige Sitzung (401) hilft Wiederholen nicht.
-        if (res.status === 401) {
+        if (shouldStopOnTicketStatus(res.status)) {
           stopped = true;
           setConnected(false);
           return;
@@ -85,11 +87,10 @@ export function EventsProvider({ children }: { children: ReactNode }) {
         if (!res.ok) throw new Error(`Ticket: HTTP ${res.status}`);
         const { ticket, wsUrl } = (await res.json()) as { ticket: string; wsUrl: string };
         if (stopped) return;
-        if (stopped) return;
         const ws = new WebSocket(`${wsUrl}?ticket=${encodeURIComponent(ticket)}`);
         socket = ws;
         ws.onopen = () => {
-          attempt = 0;
+          openedAt = Date.now();
           setConnected(true);
           setGeneration((g) => g + 1);
         };
@@ -102,9 +103,14 @@ export function EventsProvider({ children }: { children: ReactNode }) {
           }
           for (const listener of [...listeners.current]) listener(event);
         };
-        ws.onclose = () => {
+        // Schließt der Server wegen des Sitzungsendes (4401), holt die UI ein neues Ticket: Ist die Sitzung wirklich weg,
+        // antwortet die Ticket-Route mit 401 und die Wiederholung endet; sonst geht es mit kurzer, nie leerer Wartezeit weiter.
+        ws.onclose = (event) => {
           setConnected(false);
-          retry();
+          const next = afterClose({ code: event.code, attempt, livedMs: openedAt === 0 ? 0 : Date.now() - openedAt });
+          openedAt = 0;
+          attempt = next.attempt - 1;
+          retry(next.delayMs);
         };
         ws.onerror = () => ws.close();
       } catch {

@@ -1,8 +1,10 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { FactoryEvent } from "@quine/plugin-sdk";
 import { sanitizeMessage } from "../src/quine.js";
 import { listen, type RunningServer } from "../src/server.js";
-import { TOKEN, ofType, setup, sleep, type Harness } from "./helpers.js";
+import { TOKEN, asSession, authFakeState, loginAs, ofType, setup, sleep, type Harness } from "./helpers.js";
+
+vi.setConfig({ testTimeout: 60_000 });
 
 type Message = FactoryEvent;
 
@@ -245,5 +247,121 @@ describe("sanitizeMessage", () => {
     expect(sanitizeMessage(42, [])).toBe("42");
     expect(sanitizeMessage(new Error("y".repeat(301)), [])).toHaveLength(300);
     expect(sanitizeMessage(new Error("y".repeat(300)), [])).toHaveLength(300);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Live-Verbindung an die Sitzung gebunden (Entscheidung 0017)
+// ---------------------------------------------------------------------------
+
+const START = Date.parse("2026-12-07T10:00:00.000Z");
+const DAY = 24 * 60 * 60_000;
+
+async function authedSetup(): Promise<Harness & { clock: { ms: number } }> {
+  const clock = { ms: START };
+  const h = await setup({
+    auth: { allowedUsers: ["ada", "bob"] },
+    now: () => new Date(clock.ms),
+    env: { QUINE_BOOTSTRAP_ADMIN: "ada" },
+  });
+  Object.assign(authFakeState().accounts, {
+    ada: { subject: "1", login: "ada", name: "Ada" },
+    bob: { subject: "2", login: "bob", name: "Bob" },
+  });
+  return Object.assign(h, { clock });
+}
+
+interface Live {
+  ws: WebSocket;
+  closed: Promise<{ code: number; reason: string }>;
+  isOpen(): boolean;
+}
+
+/** Holt ein Ticket (mit Sitzung oder, ohne Token, nur mit dem UI-Token) und verbindet damit. */
+async function live(h: Harness, port: number, sessionToken: string | undefined): Promise<Live> {
+  const ticket = await asSession(h, sessionToken)<{ ticket: string }>("POST", "/api/events-ticket");
+  expect(ticket.status).toBe(200);
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/events?ticket=${ticket.json.ticket}`);
+  sockets.push(ws);
+  const closed = new Promise<{ code: number; reason: string }>((resolve) => ws.addEventListener("close", (e) => resolve({ code: e.code, reason: e.reason }), { once: true }));
+  await new Promise<void>((resolve, reject) => {
+    ws.addEventListener("open", () => resolve(), { once: true });
+    ws.addEventListener("error", () => reject(new Error("WebSocket konnte nicht verbinden")), { once: true });
+  });
+  return { ws, closed, isOpen: () => ws.readyState === WebSocket.OPEN };
+}
+
+describe("WebSocket /events und Sitzung", () => {
+  it("Abmelden schließt nur die Verbindungen dieser Sitzung (Code 4401); andere Sitzung und UI-Token bleiben offen", async () => {
+    const h = await authedSetup();
+    const { port } = await serve(h);
+    const ada = (await loginAs(h, "ada")).json.sessionToken;
+    const bob = (await loginAs(h, "bob")).json.sessionToken;
+    const mine = await live(h, port, ada);
+    const mine2 = await live(h, port, ada);
+    const other = await live(h, port, bob);
+    const system = await live(h, port, undefined); // nur UI-Token: nicht gebunden
+    expect((await asSession(h, ada)("POST", "/api/auth/logout")).status).toBe(204);
+    expect(await mine.closed).toEqual({ code: 4401, reason: "Sitzung beendet" });
+    expect((await mine2.closed).code).toBe(4401);
+    await sleep(100);
+    expect(other.isOpen()).toBe(true);
+    expect(system.isOpen()).toBe(true);
+    expect(h.quine.hub.size).toBe(2);
+  });
+
+  it("Sperre des Benutzers schließt seine Verbindungen sofort", async () => {
+    const h = await authedSetup();
+    const { port } = await serve(h);
+    const admin = asSession(h, (await loginAs(h, "ada")).json.sessionToken);
+    const bobLogin = await loginAs(h, "bob");
+    const bob = await live(h, port, bobLogin.json.sessionToken);
+    const ada = await live(h, port, (await loginAs(h, "ada")).json.sessionToken);
+    expect((await admin("PATCH", `/api/users/${bobLogin.json.user.id}`, { disabled: true })).status).toBe(200);
+    expect((await bob.closed).code).toBe(4401);
+    await sleep(100);
+    expect(ada.isOpen()).toBe(true);
+  });
+
+  it("Ablauf der Sitzung: die Prüfung (jede Minute) schließt abgelaufene, lässt gültige offen", async () => {
+    const h = await authedSetup();
+    const { port } = await serve(h);
+    const ada = (await loginAs(h, "ada")).json.sessionToken;
+    const old = await live(h, port, ada);
+    h.clock.ms = START + 6 * DAY;
+    const bob = (await loginAs(h, "bob")).json.sessionToken;
+    const fresh = await live(h, port, bob);
+    const system = await live(h, port, undefined);
+    h.clock.ms = START + 8 * DAY; // Adas Sitzung (7 Tage) ist abgelaufen, Bobs nicht
+    await h.quine.authMaintenance?.sweepSockets();
+    expect((await old.closed).code).toBe(4401);
+    await sleep(100);
+    expect(fresh.isOpen()).toBe(true);
+    expect(system.isOpen()).toBe(true);
+  });
+
+  it("die Prüfung schließt auch, wenn die Sitzung gelöscht ist (z. B. aufgeräumt)", async () => {
+    const h = await authedSetup();
+    const { port } = await serve(h);
+    const login = await loginAs(h, "ada");
+    const socket = await live(h, port, login.json.sessionToken);
+    const session = (await h.quine.storage.auth?.sessions.list())?.[0];
+    await h.quine.storage.auth?.deleteSession(session?.id ?? "");
+    await h.quine.authMaintenance?.sweepSockets();
+    expect((await socket.closed).code).toBe(4401);
+  });
+
+  it("das Ticket merkt sich die Sitzung, bleibt einmalig nutzbar und gilt 60 s", async () => {
+    const h = await authedSetup();
+    const ada = (await loginAs(h, "ada")).json.sessionToken;
+    const sessionId = (await h.quine.storage.auth?.sessions.list())?.[0]?.id;
+    const { ticket } = (await asSession(h, ada)<{ ticket: string }>("POST", "/api/events-ticket")).json;
+    expect(h.quine.tickets.consume(ticket)).toMatchObject({ sessionId });
+    expect(h.quine.tickets.consume(ticket)).toBeUndefined(); // einmalig
+    const second = (await asSession(h, ada)<{ ticket: string }>("POST", "/api/events-ticket")).json.ticket;
+    h.clock.ms += 60_000;
+    expect(h.quine.tickets.consume(second)).toBeUndefined(); // nach 60 s abgelaufen
+    const bare = (await asSession(h, undefined)<{ ticket: string }>("POST", "/api/events-ticket")).json.ticket;
+    expect(h.quine.tickets.consume(bare)).toEqual({}); // UI-Token ohne Sitzung: ungebunden
   });
 });

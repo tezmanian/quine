@@ -60,15 +60,8 @@ async function Providers({ next }: { next: string }) {
               Mit {p.displayName} anmelden
             </Button>
           </form>
-        ) : p.kind === "form" ? (
-          <ProviderForm key={p.id} provider={p.id} title={p.displayName} fields={fields} next={next} />
         ) : (
-          <div key={p.id} className="space-y-1">
-            <Button type="button" disabled data-testid={`login-${p.id}`}>
-              Mit {p.displayName} anmelden
-            </Button>
-            <p className="text-xs text-muted-foreground">Der Anbieter antwortet gerade nicht. Bitte später noch einmal versuchen.</p>
-          </div>
+          <ProviderForm key={p.id} provider={p.id} title={p.displayName} fields={fields} next={next} />
         ),
       )}
       {entries.length === 0 && <p className="text-sm text-muted-foreground">Kein Anmeldeanbieter verfügbar.</p>}

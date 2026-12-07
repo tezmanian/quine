@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { completeLogin } from "@/lib/api";
 import { AUTH_COOKIE, NEXT_COOKIE, authCookieOptions, callbackUrl, isSecure, unpackNext } from "@/lib/auth";
-import { ServerError } from "@/lib/server-client";
+import { ServerError, forwardedForOf } from "@/lib/server-client";
 
 export const dynamic = "force-dynamic";
 
@@ -25,7 +25,7 @@ export async function GET(request: NextRequest, context: { params: Promise<{ pro
   const next = unpackNext(request.cookies.get(NEXT_COOKIE)?.value, input["state"]);
 
   try {
-    const session = await completeLogin(provider, input, callback);
+    const session = await completeLogin(provider, input, callback, forwardedForOf(request.headers));
     const response = to(next);
     response.cookies.set(AUTH_COOKIE, session.sessionToken, authCookieOptions(session.expiresAt, secure));
     return response;

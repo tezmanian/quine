@@ -96,6 +96,8 @@ Der Server prüft die Rolle bei jedem Aufruf, nicht nur die UI.
 - **Verhältnis zum gemeinsamen Passwort:** Ist mindestens ein `auth`-Plugin aktiv, ist `QUINE_WEB_PASSWORD` abgeschaltet (die Web-UI meldet es beim Start, falls es noch gesetzt ist). Ohne `auth`-Plugin bleibt alles wie bisher.
 - Fehlversuche werden wie bisher zunehmend verzögert; Meldungen nennen nie Tokens, Codes oder Secrets.
 
+**Nachtrag (2026-12-07, vom Betreiber freigegeben, SDK):** `AuthStore` bekommt `deleteSession(id)` (Abmelden löscht die Sitzung) und `deleteExpired(now)` (abgelaufene Sitzungen und States, stündlich vom Server gerufen). `AuthProvider` bekommt das Pflichtfeld `kind: "redirect" | "form"` (ohne Nebenwirkung, gleich dem `kind` aus `start`); der Probeaufruf von `start` beim Auflisten der Anbieter und `kind: null` entfallen. Der Server prüft das Feld beim Laden des Plugins. Weitere Folgen: `/events` ist an die Sitzung gebunden (Close-Code 4401), Fehlversuche zählen auch je Benutzername und Identität (nur Verzögerung), `X-Forwarded-For` gilt nur mit `QUINE_TRUST_PROXY=1`.
+
 ## 3. `plugins/auth-github`
 
 - GitHub **OAuth App** (nicht GitHub App), Web-Flow mit `state` und PKCE. Scope nur `read:user`; mit `allowedGroups` zusätzlich `read:org`, um die Mitgliedschaft in Organisationen zu prüfen.

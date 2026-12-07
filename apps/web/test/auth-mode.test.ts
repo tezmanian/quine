@@ -17,8 +17,8 @@ describe("getAuthState", () => {
     expect(await getAuthState({ fetch: reply([]) as unknown as typeof fetch, env, now: () => 0 })).toBe("inactive");
   });
 
-  it("kind null zählt trotzdem als aktiv (Anbieter antwortet nicht)", async () => {
-    expect(await getAuthState({ fetch: reply([{ id: "x", displayName: "X", kind: null }]) as unknown as typeof fetch, env })).toBe("active");
+  it("jeder Anbieter in der Liste (redirect oder form) macht die Anmeldung aktiv", async () => {
+    expect(await getAuthState({ fetch: reply([{ id: "x", displayName: "X", kind: "form" }]) as unknown as typeof fetch, env })).toBe("active");
   });
 
   it("merkt sich das Ergebnis 30 s", async () => {

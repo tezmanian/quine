@@ -132,7 +132,7 @@ describe("Anmeldung über Anbieter", () => {
     api.completeLogin.mockResolvedValue({ sessionToken: "tok-123456", expiresAt: new Date(Date.now() + 3_600_000).toISOString(), user: {} });
     const to = await redirectOf(() => actions.formLoginAction(undefined, form({ provider: "local", next: "/settings", user: "ada", password: "x" })));
     expect(to).toBe("/settings");
-    expect(api.completeLogin).toHaveBeenCalledWith("local", { user: "ada", password: "x" }, "http://127.0.0.1:3000/auth/callback/local");
+    expect(api.completeLogin).toHaveBeenCalledWith("local", { user: "ada", password: "x" }, "http://127.0.0.1:3000/auth/callback/local", undefined);
     expect(jar.set).toHaveBeenCalledWith("quine_auth", "tok-123456", expect.objectContaining({ httpOnly: true, sameSite: "lax", secure: false }));
   });
   it("form: Fehler bleiben auf der Seite, ohne Cookie", async () => {

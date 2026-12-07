@@ -221,3 +221,15 @@ describe("QUINE_BOOTSTRAP_ADMIN und QUINE_DEFAULT_ROLE (Entscheidung 0017)", () 
     expect(() => load({ QUINE_DEFAULT_ROLE: "chef" })).toThrow(/QUINE_DEFAULT_ROLE: "chef" ist keine Rolle \(erlaubt: admin, member, viewer\)/);
   });
 });
+
+describe("QUINE_TRUST_PROXY", () => {
+  const load = (env: Record<string, string>) => loadConfig({ QUINE_DATA_DIR: tempDir(), ...env }).config;
+
+  it("Standard aus; nur der Wert 1 schaltet ein", () => {
+    expect(load({}).trustProxy).toBe(false);
+    expect(load({ QUINE_TRUST_PROXY: "" }).trustProxy).toBe(false);
+    for (const value of ["0", "true", "yes", "2", "on"]) expect(load({ QUINE_TRUST_PROXY: value }).trustProxy).toBe(false);
+    expect(load({ QUINE_TRUST_PROXY: "1" }).trustProxy).toBe(true);
+    expect(load({ QUINE_TRUST_PROXY: " 1 " }).trustProxy).toBe(true);
+  });
+});

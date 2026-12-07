@@ -1,4 +1,4 @@
-import { and, eq, gt } from "drizzle-orm";
+import { and, eq, gt, lte } from "drizzle-orm";
 import type { BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
 import type { AuthState, AuthStore, Id, IsoDate, Session, User, UserIdentity } from "@quine/plugin-sdk";
 import { SqliteRepo, type Scope } from "./repo.js";
@@ -48,6 +48,20 @@ export class SqliteAuth implements AuthStore {
   deleteSessionsOf(userId: Id): Promise<void> {
     return this.scope(() => {
       this.db.delete(sessions).where(eq(sessions.userId, userId)).run();
+    });
+  }
+
+  deleteSession(id: Id): Promise<void> {
+    return this.scope(() => {
+      this.db.delete(sessions).where(eq(sessions.id, id)).run();
+    });
+  }
+
+  /** Je Tabelle ein einziges `DELETE`. */
+  deleteExpired(now: IsoDate): Promise<void> {
+    return this.scope(() => {
+      this.db.delete(sessions).where(lte(sessions.expiresAt, now)).run();
+      this.db.delete(authStates).where(lte(authStates.expiresAt, now)).run();
     });
   }
 }

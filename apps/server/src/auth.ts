@@ -12,14 +12,23 @@ export const STATE_TTL_MS = 10 * 60_000;
 /** Die Sitzung wird höchstens einmal je Minute neu geschrieben. */
 const RENEW_AFTER_MS = 60_000;
 const MAX_FAIL_DELAY_MS = 5000;
+/** Zähler der Fehlversuche: Einträge älter als 1 h entfallen, höchstens so viele Einträge (Schutz vor vielen erfundenen Namen). */
+const FAIL_TTL_MS = 3_600_000;
+const FAIL_MAX_ENTRIES = 1000;
+const FAIL_USER_FIELDS = ["user", "username", "login", "name"];
 
 /** Wer eine Anfrage stellt. `system` = nur das UI-Token (Skripte, Betreiber), mit Rolle admin. */
 export interface Actor {
   id: string;
   displayName: string;
   role: UserRole;
+  /** Sitzung, mit der die Anfrage kam (fehlt bei `system`) */
+  sessionId?: string;
 }
 export const SYSTEM: Actor = { id: "system", displayName: "system", role: "admin" };
+
+/** Eine Sitzung (`sessionId`) bzw. alle Sitzungen eines Benutzers (`userId`) sind beendet: Live-Verbindungen dazu schließen. */
+export type SessionEnd = { sessionId: string } | { userId: string };
 
 export interface SessionInfo {
   sessionToken: string;
@@ -43,16 +52,18 @@ export interface UserView extends PublicUser {
 export interface ProviderInfo {
   id: string;
   displayName: string;
-  /** `redirect` (GitHub, OIDC), `form` (Passwort) oder `null`, wenn der Anbieter gerade nicht antwortet */
-  kind: AuthStartResult["kind"] | null;
+  /** `redirect` (GitHub, OIDC) oder `form` (Passwort); kommt aus `AuthProvider.kind`, `start` wird dafür nicht aufgerufen */
+  kind: AuthProvider["kind"];
 }
 
 export interface AuthDeps {
   storage: StorageProvider;
   store: AuthStore;
   plugins: LoadedPlugin<AuthProvider>[];
-  config: Pick<ServerConfig, "bootstrapAdmin" | "defaultRole" | "authFailDelayMs" | "webPublicUrl">;
+  config: Pick<ServerConfig, "bootstrapAdmin" | "defaultRole" | "authFailDelayMs">;
   now: () => Date;
+  /** Wird gerufen, wenn Sitzungen enden (Abmelden, Sperre); der Server schließt dann die zugehörigen WebSockets. */
+  onSessionEnded?: (end: SessionEnd) => void;
   /** Erste Zeile, Secrets geschwärzt, gekürzt (`sanitizeMessage` aus quine.ts); zusätzliche Werte werden ebenfalls geschwärzt */
   sanitize: (error: unknown, extraSecrets: readonly string[]) => string;
 }
@@ -77,7 +88,6 @@ const lower = (s: string): string => s.trim().toLowerCase();
  */
 export class AuthService {
   private readonly failures = new Map<string, { count: number; at: number }>();
-  private readonly kinds = new Map<string, AuthStartResult["kind"]>();
 
   constructor(private readonly deps: AuthDeps) {}
 
@@ -96,26 +106,8 @@ export class AuthService {
     return { users: strings(plugin.config["allowedUsers"]).map(lower), groups: strings(plugin.config["allowedGroups"]).map(lower) };
   }
 
-  async providers(): Promise<ProviderInfo[]> {
-    const list: ProviderInfo[] = [];
-    for (const p of this.deps.plugins) {
-      list.push({ id: p.instance.id, displayName: p.instance.displayName, kind: await this.kindOf(p) });
-    }
-    return list;
-  }
-
-  /** Die Art der Anmeldung steht nur im Ergebnis von `start`; einmal erfragt, wird sie gemerkt. */
-  private async kindOf(plugin: LoadedPlugin<AuthProvider>): Promise<AuthStartResult["kind"] | null> {
-    const id = plugin.instance.id;
-    const known = this.kinds.get(id);
-    if (known) return known;
-    try {
-      const result = await plugin.instance.start({ callbackUrl: `${this.deps.config.webPublicUrl}/auth/callback/${id}` });
-      this.kinds.set(id, result.kind);
-      return result.kind;
-    } catch {
-      return null;
-    }
+  providers(): ProviderInfo[] {
+    return this.deps.plugins.map((p) => ({ id: p.instance.id, displayName: p.instance.displayName, kind: p.instance.kind }));
   }
 
   /** Beginnt die Anmeldung. Bei `redirect` merkt sich der Server den `state` (10 Minuten, einmal nutzbar). */
@@ -128,7 +120,6 @@ export class AuthService {
     } catch (error) {
       throw this.failed(error, [callbackUrl]);
     }
-    this.kinds.set(providerId, result.kind);
     if (result.kind === "redirect") {
       if (typeof result.state !== "string" || result.state.length < 8) {
         throw this.failed(new Error("Der Anbieter hat keinen gültigen state geliefert"), []);
@@ -170,24 +161,34 @@ export class AuthService {
   /** Schließt die Anmeldung ab: prüft `state`, fragt das Plugin, wendet die Freigaberegeln an und legt Benutzer und Sitzung an. */
   async complete(providerId: string, input: Record<string, string>, callbackUrl: string, source = "-"): Promise<SessionInfo> {
     const plugin = this.plugin(providerId);
-    const key = `${source}|${providerId}`;
+    // Zähler je Quelle und je Benutzername (Formular) bzw. Identität (nach der Anmeldung beim Anbieter), alle nur Verzögerung.
+    const keys = [`src|${providerId}|${source}`];
+    if (plugin.instance.kind === "form") {
+      const field = FAIL_USER_FIELDS.map((f) => input[f]).find((v) => typeof v === "string" && v.trim() !== "");
+      if (field !== undefined) keys.push(`user|${providerId}|${lower(field).slice(0, 100)}`);
+    }
     try {
-      const info = await this.completeInner(plugin, input, callbackUrl);
-      this.failures.delete(key);
+      const info = await this.completeInner(plugin, input, callbackUrl, (key) => keys.push(key));
+      for (const key of keys) this.failures.delete(key);
       return info;
     } catch (error) {
-      if (error instanceof ApiError && (error.status === 401 || error.status === 403)) await this.penalize(key);
+      if (error instanceof ApiError && (error.status === 401 || error.status === 403)) await this.penalize(keys);
       throw error;
     }
   }
 
-  private async completeInner(plugin: LoadedPlugin<AuthProvider>, input: Record<string, string>, callbackUrl: string): Promise<SessionInfo> {
+  private async completeInner(
+    plugin: LoadedPlugin<AuthProvider>,
+    input: Record<string, string>,
+    callbackUrl: string,
+    addKey: (key: string) => void,
+  ): Promise<SessionInfo> {
     const provider = plugin.instance;
     const secrets = [...Object.values(input), callbackUrl];
-    const kind = await this.kindOf(plugin);
+    const kind = provider.kind;
     let expectedState: string | undefined;
     if (kind !== "form") {
-      // Redirect (oder unbekannt): ohne gültigen, einmaligen state keine Anmeldung.
+      // Redirect: ohne gültigen, einmaligen state keine Anmeldung.
       const given = input["state"];
       const record = typeof given === "string" && given !== "" ? await this.deps.store.consumeState(given, provider.id, this.now.toISOString()) : undefined;
       if (!record) throw new ApiError(401, "unauthorized", "Anmeldung fehlgeschlagen: Der Anmeldevorgang ist unbekannt oder abgelaufen. Bitte noch einmal anmelden.");
@@ -208,6 +209,7 @@ export class AuthService {
     ) {
       throw this.failed(new Error("Der Anbieter hat keine gültige Identität geliefert"), secrets);
     }
+    addKey(`id|${provider.id}|${identity.subject.slice(0, 100)}`);
     const rules = this.rules(plugin);
     const login = identity.login === undefined ? undefined : lower(identity.login);
     const bootstrap = this.deps.config.bootstrapAdmin === undefined ? undefined : lower(this.deps.config.bootstrapAdmin);
@@ -268,18 +270,36 @@ export class AuthService {
     return new ApiError(401, "unauthorized", `Anmeldung fehlgeschlagen: ${this.deps.sanitize(error, secrets)}`);
   }
 
-  /** Jeder Fehlversuch wartet etwas länger (bis 5 s), je Quelle und Anbieter; im Speicher, ein Neustart setzt zurück. */
-  private async penalize(key: string): Promise<void> {
+  /**
+   * Jeder Fehlversuch wartet etwas länger (bis 5 s): das Maximum der Zähler je Quelle, Benutzername und Identität.
+   * Nur Verzögerung, nie eine Sperre (Fremde könnten sonst echte Benutzer aussperren). Im Speicher, ein Neustart setzt zurück;
+   * Einträge älter als 1 h und alles über 1000 Einträge (die ältesten zuerst) werden verworfen.
+   */
+  private async penalize(keys: readonly string[]): Promise<void> {
     const nowMs = this.now.getTime();
-    if (this.failures.size > 1000) {
-      for (const [k, v] of this.failures) if (nowMs - v.at > 3_600_000) this.failures.delete(k);
+    // Die Map ist nach letzter Änderung geordnet (beim Zählen neu eingefügt): die ältesten stehen vorn.
+    for (const [k, v] of this.failures) {
+      if (nowMs - v.at > FAIL_TTL_MS) this.failures.delete(k);
+      else break;
     }
-    const entry = this.failures.get(key) ?? { count: 0, at: nowMs };
-    entry.count += 1;
-    entry.at = nowMs;
-    this.failures.set(key, entry);
-    const delay = Math.min(MAX_FAIL_DELAY_MS, this.deps.config.authFailDelayMs * entry.count);
+    let max = 0;
+    for (const key of keys) {
+      const count = (this.failures.get(key)?.count ?? 0) + 1;
+      this.failures.delete(key);
+      this.failures.set(key, { count, at: nowMs });
+      max = Math.max(max, count);
+    }
+    for (const k of this.failures.keys()) {
+      if (this.failures.size <= FAIL_MAX_ENTRIES) break;
+      this.failures.delete(k);
+    }
+    const delay = Math.min(MAX_FAIL_DELAY_MS, this.deps.config.authFailDelayMs * max);
     if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
+  }
+
+  /** Anzahl gemerkter Zähler (für Tests der Speichergrenze). */
+  get failureEntries(): number {
+    return this.failures.size;
   }
 
   /** Sitzung prüfen und gleitend erneuern. `undefined`: unbekannt, abgelaufen oder Benutzer gesperrt. */
@@ -295,15 +315,28 @@ export class AuthService {
     if (expiresAt !== session.expiresAt && nowMs - Date.parse(session.lastSeenAt) >= RENEW_AFTER_MS) {
       await store.sessions.update(session.id, { lastSeenAt: this.now.toISOString(), expiresAt });
     }
-    return { id: user.id, displayName: user.displayName, role: user.role };
+    return { id: user.id, displayName: user.displayName, role: user.role, sessionId: session.id };
   }
 
-  /** Macht die Sitzung ungültig (das Repo kennt kein Löschen: Ablaufzeit auf jetzt). */
+  /** Meldet ab: löscht die Sitzung (auch eine schon abgelaufene) und schließt ihre Live-Verbindungen. */
   async logout(token: string): Promise<void> {
     const session: Session | undefined = await this.deps.store.findSessionByHash(hashToken(token));
-    if (session && Date.parse(session.expiresAt) > this.now.getTime()) {
-      await this.deps.store.sessions.update(session.id, { expiresAt: this.now.toISOString() });
-    }
+    if (!session) return;
+    await this.deps.store.deleteSession(session.id);
+    this.deps.onSessionEnded?.({ sessionId: session.id });
+  }
+
+  /** Löscht abgelaufene Sitzungen und nie eingelöste States (stündlich vom Server gerufen). */
+  async cleanup(): Promise<void> {
+    await this.deps.store.deleteExpired(this.now.toISOString());
+  }
+
+  /** Gilt die Sitzung noch? Sie muss existieren, darf nicht abgelaufen sein und der Benutzer nicht gesperrt (Live-Verbindungen). */
+  async sessionActive(sessionId: string): Promise<boolean> {
+    const session = await this.deps.store.sessions.get(sessionId);
+    if (!session || Date.parse(session.expiresAt) <= this.now.getTime()) return false;
+    const user = await this.deps.store.users.get(session.userId);
+    return user !== undefined && !user.disabled;
   }
 
   async me(actor: Actor): Promise<PublicUser | { id: string; displayName: string; role: UserRole }> {
@@ -338,7 +371,7 @@ export class AuthService {
 
   /** Rolle, Sperre oder Anzeigename ändern. Sperren löscht alle Sitzungen; der letzte aktive Admin bleibt geschützt. */
   async updateUser(id: string, patch: { role?: UserRole; disabled?: boolean; displayName?: string }): Promise<PublicUser> {
-    return this.deps.storage.transaction(async (tx) => {
+    const result = await this.deps.storage.transaction(async (tx) => {
       const store = tx.auth as AuthStore;
       const user = await store.users.get(id);
       if (!user) throw notFound("Benutzer", id);
@@ -353,5 +386,7 @@ export class AuthService {
       if (patch.disabled === true) await store.deleteSessionsOf(id);
       return toPublic(updated);
     });
+    if (patch.disabled === true) this.deps.onSessionEnded?.({ userId: id });
+    return result;
   }
 }

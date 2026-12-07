@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { publicWsUrl, serverFetch, serverFetchStream, ServerError, serverUrl } from "@/lib/server-client";
+import { forwardedForOf, publicWsUrl, serverFetch, serverFetchStream, ServerError, serverUrl } from "@/lib/server-client";
 
 // Cookies und Header der Anfrage: standardmäßig leer; Tests setzen `request`.
 const request = vi.hoisted(() => ({ cookies: {} as Record<string, string>, headers: {} as Record<string, string> }));
@@ -35,6 +35,26 @@ afterEach(() => {
   vi.unstubAllGlobals();
   delete process.env["QUINE_SERVER_URL"];
   delete process.env["QUINE_UI_TOKEN"];
+});
+
+describe("X-Forwarded-For nur mit QUINE_TRUST_PROXY=1", () => {
+  const h = { get: (name: string) => (name === "x-forwarded-for" ? "203.0.113.7, 10.0.0.1" : null) };
+  it("ohne die Variable (oder mit einem anderen Wert als 1) wird nichts weitergereicht", () => {
+    expect(forwardedForOf(h, {})).toBeUndefined();
+    expect(forwardedForOf(h, { QUINE_TRUST_PROXY: "true" })).toBeUndefined();
+    expect(forwardedForOf(h, { QUINE_TRUST_PROXY: "0" })).toBeUndefined();
+  });
+  it("mit QUINE_TRUST_PROXY=1 geht der Wert unverändert weiter; fehlender Header: nichts", () => {
+    expect(forwardedForOf(h, { QUINE_TRUST_PROXY: "1" })).toBe("203.0.113.7, 10.0.0.1");
+    expect(forwardedForOf({ get: () => null }, { QUINE_TRUST_PROXY: "1" })).toBeUndefined();
+  });
+  it("serverFetch schickt den Header nur, wenn forwardedFor gesetzt ist", async () => {
+    mockFetch(() => new Response("{}", { status: 200 }));
+    await serverFetch("/api/x", { session: null });
+    await serverFetch("/api/x", { session: null, forwardedFor: "203.0.113.7" });
+    expect((calls[0]?.init.headers as Record<string, string>)["x-forwarded-for"]).toBeUndefined();
+    expect((calls[1]?.init.headers as Record<string, string>)["x-forwarded-for"]).toBe("203.0.113.7");
+  });
 });
 
 describe("server-client (nur im Next.js-Server)", () => {

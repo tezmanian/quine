@@ -30,9 +30,19 @@ Ohne `allowedGroups` ist der Scope nur `read:user`. **Organisationen mit Zugriff
 
 - `subject` ist die **numerische GitHub-ID** (ein umbenannter Login bleibt derselbe Benutzer); `login`, `name`, `email`, `avatarUrl` kommen aus `GET /user`. `groups` sind die Logins der Organisationen (nur mit `read:org`; GitHub-Teams sind bewusst nicht enthalten).
 - **PKCE ohne eigenen Speicher:** `code_verifier = base64url(HMAC-SHA256(GITHUB_OAUTH_CLIENT_SECRET, "quine-pkce:" + state))`. `start` bildet daraus die `code_challenge` (S256), `complete` berechnet den Verifier aus dem erwarteten `state` neu. Ein Wechsel des Client-Secrets macht laufende Anmeldungen ungültig (gewollt; der State läuft nach 10 Minuten ab).
-- **`start` ohne Nebenwirkung:** nur die URL wird berechnet, kein Netzaufruf, nichts gespeichert (der Server ruft `start` auch beim Auflisten der Anbieter auf).
+- **`start` ohne Nebenwirkung:** nur die URL wird berechnet, kein Netzaufruf, nichts gespeichert. Die Art der Anmeldung steht als Feld `kind: "redirect"` am Provider; der Server ruft `start` dafür nicht auf.
 - **Datenschutz:** Das Access-Token von GitHub liegt nur in lokalen Variablen von `complete`, wird nach der Prüfung verworfen und nie gespeichert, geloggt oder zurückgegeben. Fehler sind `AuthError` mit deutscher Meldung ohne Secrets, Code, Token oder Verifier.
 - Weiterleitungen werden nicht verfolgt; es werden nur `github.com` und `api.github.com` angesprochen.
+
+## Notausgang: Anmeldung klappt nicht
+
+Solange dieses Plugin aktiv ist (beide Secrets gesetzt), ist `QUINE_WEB_PASSWORD` abgeschaltet. Ist die OAuth App falsch eingerichtet, kommt man über die Web-UI nicht mehr hinein. Rückweg:
+
+1. `GITHUB_OAUTH_CLIENT_ID` und `GITHUB_OAUTH_CLIENT_SECRET` aus der Umgebung bzw. aus `<QUINE_DATA_DIR>/.env` entfernen (nicht das `GITHUB_TOKEN` der Repos).
+2. Server neu starten: Das Plugin ist dann nicht aktiv, es gilt wieder `QUINE_WEB_PASSWORD`.
+3. OAuth App richtigstellen (Rückrufadresse `<QUINE_WEB_PUBLIC_URL>/auth/callback/github`), Secrets wieder eintragen, neu starten.
+
+Mehr dazu, auch zu `QUINE_UI_TOKEN` als Admin-Schlüssel und `QUINE_TRUST_PROXY`: [docs/betrieb.md](../../docs/betrieb.md), Abschnitt „Notausgang“.
 
 ## Tests
 

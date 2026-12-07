@@ -53,6 +53,7 @@ function allowedGroupsOf(config: Record<string, unknown> | undefined): string[] 
 export class GithubAuthProvider implements AuthProvider {
   readonly id = "github";
   readonly displayName = "Mit GitHub anmelden";
+  readonly kind = "redirect" as const;
 
   constructor(private readonly deps: GithubAuthDeps) {}
 
@@ -62,7 +63,7 @@ export class GithubAuthProvider implements AuthProvider {
     return v;
   }
 
-  /** Nur Berechnung: keine Netzaufrufe, nichts gespeichert, keine Logs (der Server ruft `start` auch zum Auflisten der Anbieter). */
+  /** Nur Berechnung: keine Netzaufrufe, nichts gespeichert, keine Logs. */
   async start(opts: { callbackUrl: string }): Promise<AuthStartResult> {
     const clientId = await this.secret(CLIENT_ID_SECRET);
     const clientSecret = await this.secret(CLIENT_SECRET_SECRET);

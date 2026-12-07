@@ -1,6 +1,8 @@
 import { createHash, timingSafeEqual } from "node:crypto";
+import { isIP } from "node:net";
 import { Readable } from "node:stream";
 import { upgradeWebSocket } from "@hono/node-server";
+import { getConnInfo } from "@hono/node-server/conninfo";
 import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { HTTPException } from "hono/http-exception";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
@@ -9,6 +11,7 @@ import { TASK_STATUSES } from "@quine/core";
 import type { AgentEvent, Task } from "@quine/plugin-sdk";
 import { SYSTEM, type Actor } from "./auth.js";
 import { ApiError, notFound, toHttpError } from "./errors.js";
+import type { TicketBinding } from "./tickets.js";
 import type { Quine } from "./quine.js";
 import { accessFor, roleAllows } from "./roles.js";
 import { taskView as baseTaskView, taskViews as baseTaskViews, type RunView } from "./views.js";
@@ -79,6 +82,18 @@ function bearer(token: string, realm: string): MiddlewareHandler {
     }
     await next();
   };
+}
+
+/**
+ * Quelle eines Anmeldeversuchs für den Zähler der Fehlversuche. Mit `trustProxy` der erste Wert von `X-Forwarded-For`
+ * (leer oder keine IP-Adresse: Socket-Adresse); ohne `trustProxy` nie der Header (er ist fälschbar), sondern die Socket-Adresse.
+ */
+export function sourceOf(forwardedFor: string | undefined, socketAddress: string | undefined, trustProxy: boolean): string {
+  if (trustProxy) {
+    const first = forwardedFor?.split(",")[0]?.trim();
+    if (first !== undefined && first !== "" && isIP(first) !== 0) return first;
+  }
+  return socketAddress ?? "-";
 }
 
 // ---------------------------------------------------------------------------
@@ -236,6 +251,7 @@ export function createApp(quine: Quine): Hono {
   // WebSocket /events (Entscheidung 0013, Punkt 2): Browser schicken `Origin`; nur die Web-UI darf verbinden
   // (Schutz davor, dass eine fremde Webseite im Browser des Betreibers mitlauscht). Clients ohne `Origin` (Skripte, Tests)
   // sind keine Browser. Mit UI-Token braucht die Verbindung ein einmaliges Ticket (`POST /api/events-ticket`) oder den Bearer-Header.
+  const bindings = new WeakMap<Request, TicketBinding>();
   const bearerForEvents = uiToken === undefined ? undefined : bearer(uiToken, "quine-ui");
   app.use("/events", async (c, next) => {
     const origin = c.req.header("origin");
@@ -244,7 +260,11 @@ export function createApp(quine: Quine): Hono {
     }
     if (bearerForEvents === undefined) return next();
     if (/^Bearer\s+/i.test(c.req.header("authorization") ?? "")) return bearerForEvents(c, next);
-    if (quine.tickets.consume(c.req.query("ticket"))) return next();
+    const binding = quine.tickets.consume(c.req.query("ticket"));
+    if (binding !== undefined) {
+      bindings.set(c.req.raw, binding);
+      return next();
+    }
     c.header("WWW-Authenticate", 'Bearer realm="quine-ui"');
     return c.json({ error: { code: "unauthorized", message: "Ticket fehlt, ist abgelaufen oder wurde schon benutzt" } }, 401);
   });
@@ -254,11 +274,17 @@ export function createApp(quine: Quine): Hono {
 
   app.get(
     "/events",
-    upgradeWebSocket(() => {
+    upgradeWebSocket((c) => {
       let off: (() => void) | undefined;
+      const binding = bindings.get(c.req.raw) ?? {};
       return {
         onOpen: (_event, ws) => {
-          off = quine.hub.add({ send: (message) => ws.send(message) });
+          off = quine.hub.add({
+            send: (message) => ws.send(message),
+            close: (code, reason) => ws.close(code, reason),
+            ...(binding.sessionId === undefined ? {} : { sessionId: binding.sessionId }),
+            ...(binding.userId === undefined ? {} : { userId: binding.userId }),
+          });
         },
         onClose: () => off?.(),
         onError: () => off?.(),
@@ -282,21 +308,31 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
   const deciderOf = (c: Context, bodyBy: string): string => (quine.auth ? actorOf(c).id : bodyBy);
 
   // ---- WebSocket-Ticket (die Web-UI holt es über ihren Server, der das UI-Token kennt)
-  api.post("/events-ticket", (c) => c.json(quine.tickets.issue()));
+  // Mit Sitzung hängt das Ticket (und die Verbindung) an ihr: Abmelden, Sperre oder Ablauf schließen die Verbindung.
+  api.post("/events-ticket", (c) => {
+    const actor = actorOf(c);
+    return c.json(quine.tickets.issue(actor.sessionId === undefined ? {} : { sessionId: actor.sessionId, userId: actor.id }));
+  });
 
   // ---- Anmeldung, Benutzer (Entscheidung 0017)
   const authService = (): NonNullable<Quine["auth"]> => {
     if (!quine.auth) throw new ApiError(404, "auth_disabled", "Es ist kein auth-Plugin aktiv");
     return quine.auth;
   };
-  api.get("/auth/providers", async (c) => c.json(quine.auth ? await quine.auth.providers() : []));
+  api.get("/auth/providers", async (c) => c.json(quine.auth ? quine.auth.providers() : []));
   api.post("/auth/:provider/start", async (c) => {
     const { callbackUrl } = await readBody(c, authStartBody);
     return c.json(await authService().start(c.req.param("provider"), callbackUrl));
   });
   api.post("/auth/:provider/complete", async (c) => {
     const { input, callbackUrl } = await readBody(c, authCompleteBody);
-    const source = c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || "-";
+    let socket: string | undefined;
+    try {
+      socket = getConnInfo(c).remote.address;
+    } catch {
+      // ohne Socket (z. B. Tests über app.request): Quelle unbekannt
+    }
+    const source = sourceOf(c.req.header("x-forwarded-for"), socket, quine.config.trustProxy);
     return c.json(await authService().complete(c.req.param("provider"), input, callbackUrl, source));
   });
   api.get("/me", async (c) => {

@@ -80,7 +80,7 @@ export const UI_TOKEN = "test-ui-token";
 const here = dirname(fileURLToPath(import.meta.url));
 
 /** Plugin-Ordner für die Tests: das echte Storage-Plugin und das Fake-SCM-Plugin. */
-function pluginsDir(withAuth: boolean): string {
+export function pluginsDir(withAuth: boolean): string {
   const dir = mkdtempSync(join(tmpdir(), "quine-server-plugins-"));
   dirs.push(dir);
   // Der Plugin-Host folgt keinen Verknüpfungen: das Storage-Plugin wird kopiert, nur seine Abhängigkeiten (node_modules) verknüpft.
