@@ -260,6 +260,7 @@ export class JobRun {
       dir,
       remoteUrl,
       auth: this.auth,
+      secrets: this.allSecrets(),
       taskId: task.id,
       maxBytes: this.deps.config.patchMaxBytes,
       author: { name: this.deps.config.gitAuthorName, email: this.deps.config.gitAuthorEmail },

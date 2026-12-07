@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { Logger } from "@quine/plugin-sdk";
 import { runGitBuffer, type BufferResult, type GitBufferRunner } from "./patch.js";
 import { SAFE_GIT_ARGS, assertCloneConfig, baseGitEnv, excludeWorkDir, runGit, scrubSecrets, secretsOf, type GitResult, type GitRunner } from "./push.js";
+import { findSecret, type NamedSecret } from "./secrets.js";
 
 /**
  * Zwischenstände eines laufenden Builds sichern und beim nächsten Lauf weitermachen (Entscheidung 0019, Baustein C).
@@ -83,6 +84,16 @@ interface Runners {
   gitBuffer?: GitBufferRunner | undefined;
 }
 
+/** Alle bekannten Secrets des Workers (`buildKnownSecrets` plus Zugangsdaten): Treffer verhindern die Sicherung. */
+interface KnownSecrets {
+  secrets?: readonly NamedSecret[] | undefined;
+}
+
+/** Werte zum Schwärzen und Prüfen: Zugangsdaten (`secretsOf`) plus alle bekannten Secrets. */
+function secretValues(auth: Readonly<Record<string, string>>, known: readonly NamedSecret[] | undefined): string[] {
+  return [...new Set([...secretsOf(auth), ...(known ?? []).flatMap((s) => s.values)])];
+}
+
 interface Ctx {
   text(args: string[], extra?: Record<string, string>, timeoutMs?: number): Promise<GitResult>;
   binary(args: string[], extra?: Record<string, string>, maxBuffer?: number): Promise<BufferResult>;
@@ -90,11 +101,11 @@ interface Ctx {
   fail(what: string, result?: GitResult): SnapshotError;
 }
 
-function context(dir: string, auth: Readonly<Record<string, string>>, runners: Runners, maxBuffer = 16 * 1024 * 1024): Ctx {
+function context(dir: string, auth: Readonly<Record<string, string>>, runners: Runners & KnownSecrets, maxBuffer = 16 * 1024 * 1024): Ctx {
   const git = runners.git ?? runGit;
   const gitBuffer = runners.gitBuffer ?? runGitBuffer;
   const safe = [...SAFE_GIT_ARGS, "-c", `core.attributesFile=${NULL_FILE}`];
-  const secrets = secretsOf(auth);
+  const secrets = secretValues(auth, runners.secrets);
   const firstLine = (text: string): string => (text.split(/\r?\n/).map((l) => l.trim()).find((l) => l !== "") ?? "").slice(0, 300);
   return {
     secrets,
@@ -116,7 +127,7 @@ export type SnapshotResult =
   /** Der Startstand ist im Klon nicht (mehr) vorhanden */
   | { kind: "no-base" };
 
-export interface CreateSnapshotInput extends Runners {
+export interface CreateSnapshotInput extends Runners, KnownSecrets {
   /** Klon auf dem Host */
   dir: string;
   auth: Readonly<Record<string, string>>;
@@ -168,6 +179,15 @@ export async function createSnapshot(input: CreateSnapshotInput): Promise<Snapsh
         input.log.warn("Der Zwischenstand enthält einen bekannten Secret-Wert und wird nicht gesichert", { bytes: diff.stdout.length });
         return { kind: "secret", tree };
       }
+    }
+    // `--binary` komprimiert Binärdateien: Rohinhalt zusätzlich mit `--text` prüfen (fail closed wie beim Push).
+    const raw = await c.binary(["diff", "--text", "--no-ext-diff", "--no-textconv", "--no-renames", input.base, tree]);
+    if (raw.overflow) return { kind: "too-large", bytes: Math.max(raw.stdout.length, input.maxBytes + 1), tree };
+    if (raw.code !== 0) throw c.fail("git diff ist fehlgeschlagen", { code: raw.code, stdout: "", stderr: raw.stderr });
+    const hit = c.secrets.find((secret) => raw.stdout.includes(secret));
+    if (hit !== undefined) {
+      input.log.warn("Der Zwischenstand enthält einen bekannten Secret-Wert und wird nicht gesichert", { secret: findSecret(raw.stdout, input.secrets ?? []) ?? "Git-Zugangsdaten", bytes: raw.stdout.length });
+      return { kind: "secret", tree };
     }
 
     const identity = {
@@ -314,7 +334,7 @@ export async function restoreSnapshot(input: RestoreInput): Promise<RestoreResul
 
 // ---- Zeitgesteuerte Sicherung ---------------------------------------------------------
 
-export interface SnapshotterOptions extends Runners {
+export interface SnapshotterOptions extends Runners, KnownSecrets {
   dir: string;
   remoteUrl: string;
   auth: Readonly<Record<string, string>>;
@@ -354,7 +374,7 @@ export class Snapshotter {
   private readonly checkMs: number;
 
   constructor(private readonly opts: SnapshotterOptions) {
-    this.secrets = secretsOf(opts.auth);
+    this.secrets = secretValues(opts.auth, opts.secrets);
     this.checkMs = opts.checkMs ?? 5_000;
   }
 

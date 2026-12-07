@@ -181,6 +181,24 @@ describe("createSnapshot", () => {
     expect(refs(dir2)).toBe(before);
   });
 
+  it("Secret eines Plugins (nicht aus gitAuth) verhindert die Sicherung, auch in einer Binärdatei", async () => {
+    const token = "sk-ant-oat01-agent-token-9b3e71";
+    const secrets = [{ name: "CLAUDE_CODE_OAUTH_TOKEN", values: [token] }];
+    const dir = clone();
+    write(dir, "leak.txt", `${token}\n`);
+    const before = refs(dir);
+    expect(await snap(dir, head(dir), { secrets })).toMatchObject({ kind: "secret" });
+    expect(refs(dir)).toBe(before);
+
+    const dir2 = clone();
+    writeFileSync(join(dir2, "blob.bin"), Buffer.concat([Buffer.from([0, 1, 2, 0]), Buffer.from(token), Buffer.from([0, 255])]));
+    expect(await snap(dir2, head(dir2), { secrets })).toMatchObject({ kind: "secret" });
+
+    const dir3 = clone();
+    write(dir3, "harmlos.txt", "nichts Geheimes\n");
+    expect((await snap(dir3, head(dir3), { secrets })).kind).toBe("ok");
+  });
+
   it("geänderte Git-Konfiguration im Klon: wirft, nichts wird angelegt", async () => {
     const dir = clone();
     write(dir, "a.txt", "a\n");
