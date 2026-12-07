@@ -26,5 +26,5 @@ export {
   type DoctorDeps,
   type Level,
 } from "./doctor.js";
-export { TASK_BODY, TASK_TITLE, checkPrFiles, formatReport, runAcceptance, type AcceptanceOptions, type AcceptanceReport, type PrFile, type PrVerdict } from "./acceptance.js";
+export { checkPrFiles, taskFor, uniqueFunctionName, formatReport, runAcceptance, type AcceptanceOptions, type AcceptanceReport, type PrFile, type PrVerdict } from "./acceptance.js";
 export { exitWhenIdle } from "./exit.js";

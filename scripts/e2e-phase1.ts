@@ -6,9 +6,10 @@
  *   pnpm quine                                   # in einem zweiten Terminal weiterlaufen lassen
  *   pnpm e2e:phase1 -- --repo owner/name [--merge] [--report ergebnis.md] [--timeout-min 45]
  *
- * Ablauf: Projekt anlegen (oder das vorhandene zum Repo nehmen), Aufgabe „Füge eine Funktion add(a, b) mit Test hinzu“
- * senden, Plan abwarten und freigeben, Pull Request abwarten, prüfen, dass er die Funktion und einen Test enthält, und
- * einen Bericht ausgeben. Mit `--merge` wird der Pull Request gemergt und geprüft, dass die Aufgabe `done` wird.
+ * Ablauf: Projekt anlegen (oder das vorhandene zum Repo nehmen), eine Aufgabe mit eindeutigem Namen je Lauf
+ * („Füge in src/abnahme/ die Funktion abnahme_<datum>_<zufall>(a, b) mit Test hinzu“) senden, Plan abwarten und freigeben,
+ * Pull Request abwarten, prüfen, dass er die Funktion und einen Test enthält, und einen Bericht ausgeben. Mit `--merge` wird
+ * der Pull Request gemergt und geprüft, dass die Aufgabe `done` wird; ohne `--merge` wird er geschlossen und sein Branch gelöscht.
  *
  * Gelesen werden `GITHUB_TOKEN` und `QUINE_UI_TOKEN` aus der Umgebung oder der `.env` im Datenordner (`QUINE_DATA_DIR`,
  * Standard `data/` im Repo); Adresse des Servers: `QUINE_SERVER_URL` oder `http://127.0.0.1:<QUINE_PORT>`. Tokens erscheinen nie in

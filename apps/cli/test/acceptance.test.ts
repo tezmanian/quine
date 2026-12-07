@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { TASK_TITLE, checkPrFiles, formatReport, runAcceptance, type AcceptanceOptions, type PrFile } from "../src/acceptance.js";
+import { checkPrFiles, taskFor, uniqueFunctionName, formatReport, runAcceptance, type AcceptanceOptions, type PrFile } from "../src/acceptance.js";
+
+const NAME = "abnahme_20261207_a1b2c3";
+const TASK_TITLE = taskFor(NAME).title;
 
 const patch = (...added: string[]): string => `@@ -0,0 +1,${added.length} @@\n${added.map((l) => `+${l}`).join("\n")}`;
+
+const GOOD_ADD: PrFile[] = [{ filename: "src/add.ts", patch: patch("export function add(a, b) { return a + b; }") }];
 
 describe("checkPrFiles: enthält der Pull Request add(a, b) und einen Test?", () => {
   it("TypeScript: Funktion in src/, Test in test/", () => {
@@ -42,6 +47,18 @@ describe("checkPrFiles: enthält der Pull Request add(a, b) und einen Test?", ()
     expect(checkPrFiles([{ filename: "src/add.ts", patch: "@@ -1 +0,0 @@\n-export function add(a, b) {}" }]).hasFunction).toBe(false);
   });
 
+  it("eigener Funktionsname; Sonderzeichen im Namen werden maskiert", () => {
+    const files = [
+      { filename: "src/abnahme/x.js", patch: patch(`export function ${NAME}(a, b) { return a + b; }`) },
+      { filename: "src/abnahme/x.test.js", patch: patch(`it("x", () => { expect(${NAME}(1, 2)).toBe(3); });`) },
+    ];
+    expect(checkPrFiles(files, NAME)).toMatchObject({ hasFunction: true, hasTest: true });
+    expect(checkPrFiles(GOOD_ADD, NAME)).toMatchObject({ hasFunction: false, hasTest: false });
+    // „.“ im Namen ist kein Platzhalter
+    expect(checkPrFiles([{ filename: "a.js", patch: patch("function addXb(a, b) {}") }], "add.b").hasFunction).toBe(false);
+    expect(checkPrFiles([{ filename: "a.js", patch: patch("function add.b(a, b) {}") }], "add.b").hasFunction).toBe(true);
+  });
+
   it("ohne Dateien und ohne patch (große Dateien) nichts gefunden, kein Absturz", () => {
     expect(checkPrFiles([])).toMatchObject({ hasFunction: false, hasTest: false });
     expect(checkPrFiles([{ filename: "src/add.ts" }]).hasFunction).toBe(false);
@@ -69,6 +86,11 @@ interface Script {
   actionsStatus?: number;
   /** Dateien auf dem Standard-Branch des Test-Repos */
   tree?: string[];
+  /** Antworten auf Aufräumen */
+  patchStatus?: number;
+  deleteStatus?: number;
+  headRepo?: string | null;
+  headRef?: string;
 }
 
 function fake(script: Script) {
@@ -104,7 +126,9 @@ function fake(script: Script) {
     if (url.startsWith("https://api.github.com")) {
       if (path === "/repos/acme/widgets") return json({ permissions: { push: script.githubPush ?? true }, default_branch: "main" });
       if (path.startsWith("/repos/acme/widgets/pulls/7/files")) return json(script.files ?? []);
-      if (path === "/repos/acme/widgets/pulls/7") return json({ head: { sha: "abc123" } });
+      if (path === "/repos/acme/widgets/pulls/7" && method === "PATCH") return json({}, script.patchStatus ?? 200);
+      if (path.startsWith("/repos/acme/widgets/git/refs/heads/") && method === "DELETE") return new Response(null, { status: script.deleteStatus ?? 204 });
+      if (path === "/repos/acme/widgets/pulls/7") return json({ head: { sha: "abc123", ref: script.headRef ?? "quine/t1", repo: script.headRepo === null ? null : { full_name: script.headRepo ?? "acme/widgets" } } });
       if (path.startsWith("/repos/acme/widgets/git/trees/main")) {
         return json({ tree: (script.tree ?? ["README.md", "package.json", "test/smoke.test.js"]).map((p) => ({ path: p, type: "blob" })) });
       }
@@ -125,8 +149,8 @@ function fake(script: Script) {
 }
 
 const GOOD_FILES: PrFile[] = [
-  { filename: "src/add.ts", patch: patch("export function add(a: number, b: number) { return a + b; }") },
-  { filename: "test/add.test.ts", patch: patch('it("adds", () => { expect(add(1, 2)).toBe(3); });') },
+  { filename: `src/abnahme/${NAME}.ts`, patch: patch(`export function ${NAME}(a: number, b: number) { return a + b; }`) },
+  { filename: "test/abnahme.test.ts", patch: patch(`it("adds", () => { expect(${NAME}(1, 2)).toBe(3); });`) },
 ];
 
 const base = (f: typeof fetch, over: Partial<AcceptanceOptions> = {}): AcceptanceOptions => ({
@@ -137,6 +161,7 @@ const base = (f: typeof fetch, over: Partial<AcceptanceOptions> = {}): Acceptanc
   merge: false,
   pollMs: 1,
   fetch: f,
+  functionName: NAME,
   sleep: async () => undefined,
   ...over,
 });
@@ -148,11 +173,11 @@ describe("runAcceptance", () => {
     const report = await runAcceptance(base(f, { log: (l) => lines.push(l) }));
     expect(report.ok).toBe(true);
     expect(report.steps.every((s) => s.ok)).toBe(true);
-    expect(report).toMatchObject({ taskId: "t1", pullRequest: { number: 7 }, files: ["src/add.ts", "test/add.test.ts"], verdict: { hasFunction: true, hasTest: true } });
+    expect(report).toMatchObject({ taskId: "t1", pullRequest: { number: 7 }, files: [`src/abnahme/${NAME}.ts`, "test/abnahme.test.ts"], verdict: { hasFunction: true, hasTest: true } });
     expect(report.merged).toBeUndefined();
     const created = calls.find((c) => c.method === "POST" && c.url.endsWith("/api/projects"));
     expect(created?.body).toMatchObject({ repoUrl: "https://github.com/acme/widgets", scmPlugin: "@quine/plugin-scm-github", automation: "semi-auto" });
-    expect(calls.find((c) => c.url.endsWith("/api/tasks") && c.method === "POST")?.body).toMatchObject({ projectId: "p-neu", title: "Füge eine Funktion add(a, b) mit Test hinzu" });
+    expect(calls.find((c) => c.url.endsWith("/api/tasks") && c.method === "POST")?.body).toMatchObject({ projectId: "p-neu", title: TASK_TITLE, body: expect.stringContaining(NAME) });
     expect(calls.some((c) => c.url.endsWith("/api/plans/pl1/approve"))).toBe(true);
     expect(calls.some((c) => c.url.endsWith("/api/tasks/t1/start"))).toBe(true); // Stufe „Vorschlag“: der Status „approved“ braucht den Start
     expect(calls.some((c) => c.url.includes("/merge"))).toBe(false);
@@ -184,7 +209,7 @@ describe("runAcceptance", () => {
     const last = report.steps.at(-1);
     expect(last).toMatchObject({ ok: false, name: "Pull Request enthält Funktion und Test" });
     expect(last?.detail).toContain("kein Test");
-    expect(last?.detail).toContain("src/add.ts");
+    expect(last?.detail).toContain(NAME);
   });
 
   it("Prüfungen des Pull Requests rot: nicht bestanden, mit Name und Ergebnis", async () => {
@@ -222,13 +247,79 @@ describe("runAcceptance", () => {
     expect(report.steps.at(-1)?.detail).toContain("Actions: Read-only");
   });
 
-  it("Test-Repo enthält add schon: Abbruch vor dem Senden der Aufgabe, mit den Dateien in der Meldung", async () => {
-    const { f, calls } = fake({ statuses: ["awaiting-approval", "in-review"], files: GOOD_FILES, tree: ["README.md", "src/add.js", "test/add.test.js"] });
+  it("jeder Lauf bekommt einen eigenen Namen (Datum + Zufall) im gesendeten Titel und Text", async () => {
+    const names = new Set<string>();
+    for (let i = 0; i < 3; i++) {
+      const { f, calls } = fake({ statuses: ["awaiting-approval", "in-review"], files: [] });
+      const { functionName: _omit, ...opts } = base(f);
+      void _omit;
+      await runAcceptance({ ...opts, now: () => Date.UTC(2026, 11, 7, 12) });
+      const sent = calls.find((c) => c.url.endsWith("/api/tasks") && c.method === "POST")?.body as { title: string; body: string };
+      const name = /(abnahme_20261207_[0-9a-f]{6})\(a, b\)/.exec(sent.title)?.[1];
+      expect(name).toBeDefined();
+      expect(sent.title).toContain("src/abnahme/");
+      expect(sent.body).toContain(name as string);
+      names.add(name as string);
+    }
+    expect(names.size).toBe(3);
+    expect(uniqueFunctionName(new Date(Date.UTC(2026, 0, 2)), "abcdef")).toBe("abnahme_20260102_abcdef");
+  });
+
+  it("gelingt auch, wenn das Test-Repo schon add und divide enthält (keine Vorabprüfung, kein Baum-Abruf)", async () => {
+    const { f, calls } = fake({ statuses: ["awaiting-approval", "in-review"], files: GOOD_FILES, tree: ["src/add.js", "src/divide.js", "test/add.test.js"] });
     const report = await runAcceptance(base(f));
-    expect(report.ok).toBe(false);
-    expect(report.steps.at(-1)).toMatchObject({ ok: false, name: "Test-Repo enthält noch keine Funktion add" });
-    expect(report.steps.at(-1)?.detail).toContain("src/add.js");
-    expect(calls.some((c) => c.url.endsWith("/api/tasks") && c.method === "POST")).toBe(false);
+    expect(report.ok).toBe(true);
+    expect(report.steps.map((s) => s.name)).not.toContain("Test-Repo enthält noch keine Funktion add");
+    expect(calls.some((c) => c.url.includes("/git/trees/"))).toBe(false);
+  });
+
+  it("ohne --merge: erst PR schließen, dann Branch löschen, nie mergen", async () => {
+    const { f, calls } = fake({ statuses: ["awaiting-approval", "in-review"], files: GOOD_FILES, headRef: "quine/t1" });
+    const report = await runAcceptance(base(f));
+    expect(report.ok).toBe(true);
+    expect(report.closed).toBe(true);
+    expect(report.warnings).toBeUndefined();
+    const close = calls.findIndex((c) => c.method === "PATCH" && c.url.endsWith("/pulls/7"));
+    const del = calls.findIndex((c) => c.method === "DELETE" && c.url.endsWith("/git/refs/heads/quine/t1"));
+    expect(calls[close]?.body).toEqual({ state: "closed" });
+    expect(close).toBeGreaterThan(-1);
+    expect(del).toBeGreaterThan(close);
+    expect(calls.some((c) => c.url.includes("/merge"))).toBe(false);
+    expect(formatReport(report)).toContain("ohne Merge, PR geschlossen, Branch gelöscht");
+  });
+
+  it("mit --merge: kein Schließen, kein Löschen", async () => {
+    const { f, calls } = fake({ statuses: ["awaiting-approval", "in-review"], files: GOOD_FILES });
+    const report = await runAcceptance(base(f, { merge: true }));
+    expect(report.ok).toBe(true);
+    expect(report.closed).toBeUndefined();
+    expect(calls.some((c) => c.method === "PATCH" && c.url.includes("/pulls/"))).toBe(false);
+    expect(calls.some((c) => c.method === "DELETE")).toBe(false);
+  });
+
+  it("Aufräumfehler (403/422-Fremdfehler) lassen die Abnahme bestehen, mit Warnung", async () => {
+    const { f } = fake({ statuses: ["awaiting-approval", "in-review"], files: GOOD_FILES, patchStatus: 403, deleteStatus: 403 });
+    const lines: string[] = [];
+    const report = await runAcceptance(base(f, { log: (l) => lines.push(l) }));
+    expect(report.ok).toBe(true);
+    expect(report.closed).toBe(false);
+    expect(report.warnings?.join(" ")).toContain("HTTP 403");
+    expect(lines.some((l) => l.startsWith("!") && l.includes("Warnung"))).toBe(true);
+    expect(formatReport(report)).toContain("Warnung beim Aufräumen");
+    // Branch schon weg (422) ist kein Fehler
+    const gone = await runAcceptance(base(fake({ statuses: ["awaiting-approval", "in-review"], files: GOOD_FILES, deleteStatus: 422 }).f));
+    expect(gone).toMatchObject({ ok: true, closed: true });
+  });
+
+  it("Fork-PR (head.repo abweichend) oder Standard-Branch: kein Löschen", async () => {
+    const fork = fake({ statuses: ["awaiting-approval", "in-review"], files: GOOD_FILES, headRepo: "fremd/widgets" });
+    const r1 = await runAcceptance(base(fork.f));
+    expect(r1.ok).toBe(true);
+    expect(fork.calls.some((c) => c.method === "DELETE")).toBe(false);
+    expect(r1.warnings?.join(" ")).toContain("Fork");
+    const main = fake({ statuses: ["awaiting-approval", "in-review"], files: GOOD_FILES, headRef: "main" });
+    await runAcceptance(base(main.f));
+    expect(main.calls.some((c) => c.method === "DELETE")).toBe(false);
   });
 
   it("Merge nicht möglich: nicht bestanden", async () => {
@@ -284,9 +375,9 @@ describe("formatReport", () => {
     const { f } = fake({ statuses: ["awaiting-approval", "in-review"], files: GOOD_FILES });
     const text = formatReport(await runAcceptance(base(f)));
     expect(text).toContain("## Lauf ");
-    expect(text).toContain("Ergebnis: **bestanden** (ohne Merge)");
+    expect(text).toContain("Ergebnis: **bestanden** (ohne Merge, PR geschlossen, Branch gelöscht)");
     expect(text).toContain("https://github.com/acme/widgets/pull/7");
-    expect(text).toContain("`src/add.ts`");
+    expect(text).toContain(`\`src/abnahme/${NAME}.ts\``);
     expect(text).toMatch(/\| Server erreichbar \| ok \|/);
     expect(formatReport({ ok: false, repo: "a/b", startedAt: "t", steps: [{ name: "X", ok: false, ms: 5, detail: "a|b" }] })).toContain("a\\|b");
   });

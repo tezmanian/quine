@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { githubRepoOf } from "./doctor.js";
 
 /**
@@ -6,8 +7,19 @@ import { githubRepoOf } from "./doctor.js";
  * all das testbar ist (Server und GitHub sind austauschbar: `fetch`).
  */
 
-export const TASK_TITLE = "Füge eine Funktion add(a, b) mit Test hinzu";
-export const TASK_BODY = "Lege eine Funktion add(a, b) an, die die Summe zweier Zahlen zurückgibt, und einen automatisierten Test dazu. Passe vorhandene Dateien nur an, wenn es nötig ist.";
+/** Eindeutiger Funktionsname je Lauf: `abnahme_<YYYYMMDD>_<6 Hex-Zeichen>` (gültiger Bezeichner in gängigen Sprachen). */
+export function uniqueFunctionName(date: Date, random: string = randomBytes(3).toString("hex")): string {
+  const day = date.toISOString().slice(0, 10).replace(/-/g, "");
+  return `abnahme_${day}_${random}`;
+}
+
+/** Aufgabe der Abnahme für den Funktionsnamen dieses Laufs; unabhängig vom Stand des Test-Repos. */
+export function taskFor(name: string): { title: string; body: string } {
+  return {
+    title: `Füge in src/abnahme/ die Funktion ${name}(a, b) mit Test hinzu`,
+    body: `Lege in src/abnahme/ eine Funktion ${name}(a, b) an, die die Summe zweier Zahlen zurückgibt, und einen automatisierten Test dazu, der ${name} aufruft. Passe vorhandene Dateien nur an, wenn es nötig ist.`,
+  };
+}
 
 export interface PrFile {
   filename: string;
@@ -22,21 +34,30 @@ export interface PrVerdict {
   testFiles: string[];
 }
 
-const FUNCTION_PATTERNS = [
-  /\bfunction\s+add\s*\(/, // JavaScript/TypeScript
-  /\b(?:const|let|var)\s+add\s*=\s*(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*(?::[^=]+)?=>/, // Pfeilfunktion
-  /\bexport\s+(?:const|function)\s+add\b/,
-  /\bdef\s+add\s*\(/, // Python
-  /\bfunc\s+[Aa]dd\s*\(/, // Go
-  /\bfn\s+add\s*\(/, // Rust
-  /\b(?:public\s+)?(?:static\s+)?\w+\s+add\s*\([^)]*\)\s*\{/, // Java/C#/C
-];
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function functionPatterns(name: string): RegExp[] {
+  const n = escapeRegExp(name);
+  const cap = escapeRegExp(name.charAt(0).toUpperCase() + name.slice(1));
+  return [
+    new RegExp(`\\bfunction\\s+${n}\\s*\\(`), // JavaScript/TypeScript
+    new RegExp(`\\b(?:const|let|var)\\s+${n}\\s*=\\s*(?:\\([^)]*\\)|[A-Za-z_$][\\w$]*)\\s*(?::[^=]+)?=>`), // Pfeilfunktion
+    new RegExp(`\\bexport\\s+(?:const|function)\\s+${n}\\b`),
+    new RegExp(`\\bdef\\s+${n}\\s*\\(`), // Python
+    new RegExp(`\\bfunc\\s+(?:${n}|${cap})\\s*\\(`), // Go
+    new RegExp(`\\bfn\\s+${n}\\s*\\(`), // Rust
+    new RegExp(`\\b(?:public\\s+)?(?:static\\s+)?\\w+\\s+${n}\\s*\\([^)]*\\)\\s*\\{`), // Java/C#/C
+  ];
+}
 const TEST_NAME = /(^|[\\/._-])(test|tests|spec|__tests__)([\\/._-]|$)|_test\.|\.test\.|\.spec\./i;
 const TEST_CONTENT = /\b(expect|assert|assertEqual|assertEquals|toBe|toEqual|should)\b|\b(it|test|describe)\s*\(|\bdef\s+test_|\bfunc\s+Test\w+|#\[test\]/;
-const CALLS_ADD = /\badd\s*\(/;
 
-/** Enthält der PR die Funktion `add` und einen Test dafür? Prüft die Dateien des Pull Requests (Namen und eingefügte Zeilen). */
-export function checkPrFiles(files: readonly PrFile[]): PrVerdict {
+/** Enthält der PR die Funktion `name` (Standard `add`) und einen Test dafür? Prüft die Dateien des Pull Requests (Namen und eingefügte Zeilen); der Pfad wird nicht geprüft. */
+export function checkPrFiles(files: readonly PrFile[], name = "add"): PrVerdict {
+  const patterns = functionPatterns(name);
+  const callsName = new RegExp(`\\b${escapeRegExp(name)}\\s*\\(`);
   const added = (f: PrFile): string =>
     (f.patch ?? "")
       .split("\n")
@@ -47,15 +68,13 @@ export function checkPrFiles(files: readonly PrFile[]): PrVerdict {
   const testFiles: string[] = [];
   for (const file of files) {
     const text = added(file);
-    const isTestFile = TEST_NAME.test(file.filename);
-    if (isTestFile) {
-      if (CALLS_ADD.test(text) && TEST_CONTENT.test(text)) testFiles.push(file.filename);
+    if (TEST_NAME.test(file.filename)) {
+      if (callsName.test(text) && TEST_CONTENT.test(text)) testFiles.push(file.filename);
       continue;
     }
-    if (FUNCTION_PATTERNS.some((re) => re.test(text))) functionFiles.push(file.filename);
+    if (patterns.some((re) => re.test(text))) functionFiles.push(file.filename);
     // Ein Test in derselben Datei wie die Funktion (z. B. Rust `#[test]`, Python doctest) zählt auch.
-    else if (CALLS_ADD.test(text) && TEST_CONTENT.test(text)) testFiles.push(file.filename);
-    if (FUNCTION_PATTERNS.some((re) => re.test(text)) && TEST_CONTENT.test(text) && CALLS_ADD.test(text)) testFiles.push(file.filename);
+    if (callsName.test(text) && TEST_CONTENT.test(text)) testFiles.push(file.filename);
   }
   return { hasFunction: functionFiles.length > 0, hasTest: testFiles.length > 0, functionFiles, testFiles: [...new Set(testFiles)] };
 }
@@ -74,6 +93,8 @@ export interface AcceptanceOptions {
   uiToken?: string | undefined;
   githubToken: string;
   merge: boolean;
+  /** Funktionsname dieses Laufs (Standard: `abnahme_<datum>_<zufall>`); für Tests. */
+  functionName?: string;
   /** Höchstdauer je Warteschritt in Millisekunden */
   planTimeoutMs?: number;
   buildTimeoutMs?: number;
@@ -100,6 +121,11 @@ export interface AcceptanceReport {
   verdict?: PrVerdict;
   files?: string[];
   merged?: boolean;
+  /** Ohne Merge: Pull Request geschlossen und Branch gelöscht */
+  closed?: boolean;
+  functionName?: string;
+  /** Aufräumen unvollständig (die Abnahme gilt trotzdem als bestanden) */
+  warnings?: string[];
 }
 
 class StepFailed extends Error {}
@@ -126,6 +152,9 @@ export async function runAcceptance(options: AcceptanceOptions): Promise<Accepta
   const log = (line: string): void => options.log?.(scrub(line));
   const report: AcceptanceReport = { ok: false, repo: options.repo, startedAt: new Date(now()).toISOString(), steps: [] };
   const repoUrl = `https://github.com/${options.repo}`;
+  const functionName = options.functionName ?? uniqueFunctionName(new Date(now()));
+  const task = taskFor(functionName);
+  report.functionName = functionName;
 
   const api = async <T>(method: string, path: string, body?: unknown): Promise<T> => {
     const res = await f(`${options.serverUrl}${path}`, {
@@ -187,6 +216,35 @@ export async function runAcceptance(options: AcceptanceOptions): Promise<Accepta
     }
   }
 
+  /** Ohne Merge: Pull Request schließen und Branch löschen. Fehler sind nur Warnungen, der Nachweis ist schon erbracht. */
+  async function cleanup(prNumber: number): Promise<void> {
+    const start = now();
+    const name = "Pull Request schließen und Branch löschen";
+    const warnings: string[] = [];
+    try {
+      const r = await gh<{ head?: { ref?: string; repo?: { full_name?: string } | null } }>("GET", `/repos/${options.repo}/pulls/${prNumber}`);
+      const ref = r.json?.head?.ref;
+      if (r.status !== 200 || !ref) throw new Error(`HTTP ${r.status} beim Lesen des Pull Requests`);
+      const sameRepo = r.json.head?.repo?.full_name?.toLowerCase() === options.repo.toLowerCase();
+      const closedRes = await gh<unknown>("PATCH", `/repos/${options.repo}/pulls/${prNumber}`, { state: "closed" });
+      if (closedRes.status !== 200) warnings.push(`Pull Request nicht geschlossen: HTTP ${closedRes.status} (Recht „Pull requests: Read and write“?)`);
+      const repoInfo = await gh<{ default_branch?: string }>("GET", `/repos/${options.repo}`);
+      if (!sameRepo) warnings.push("Branch nicht gelöscht: er liegt nicht in diesem Repo (Fork)");
+      else if (ref === (repoInfo.json?.default_branch ?? "main")) warnings.push("Branch nicht gelöscht: er ist der Standard-Branch");
+      else {
+        const del = await gh<unknown>("DELETE", `/repos/${options.repo}/git/refs/heads/${ref.split("/").map(encodeURIComponent).join("/")}`);
+        if (![204, 404, 422].includes(del.status)) warnings.push(`Branch nicht gelöscht: HTTP ${del.status} (Recht „Contents: Read and write“?)`);
+      }
+      report.closed = warnings.length === 0;
+    } catch (error) {
+      warnings.push(scrub(error instanceof Error ? error.message : String(error)).split("\n")[0] ?? "");
+    }
+    if (warnings.length > 0) report.warnings = warnings;
+    const detail = warnings.length > 0 ? `Warnung: ${warnings.join("; ")}` : "";
+    report.steps.push({ name, ok: true, ms: now() - start, detail });
+    log(warnings.length > 0 ? `! ${name}: ${detail}` : `✔ ${name}`);
+  }
+
   try {
     await step("Server erreichbar", async () => {
       const res = await f(`${options.serverUrl}/health`, { signal: AbortSignal.timeout(10_000) }).catch(() => undefined);
@@ -197,18 +255,6 @@ export async function runAcceptance(options: AcceptanceOptions): Promise<Accepta
       const r = await gh<{ permissions?: { push?: boolean }; default_branch?: string }>("GET", `/repos/${options.repo}`);
       if (r.status !== 200) throw new StepFailed(`GitHub: HTTP ${r.status} für ${options.repo} (Token ohne Zugriff oder falscher Name)`);
       if (r.json.permissions?.push === false) throw new StepFailed("Das Token darf in das Repo nicht schreiben");
-    });
-
-    await step("Test-Repo enthält noch keine Funktion add", async () => {
-      // Sonst ändert der Agent richtig nichts, und der Lauf scheitert als „Build ohne Änderungen“ (Entscheidung 0010).
-      const repo = await gh<{ default_branch?: string }>("GET", `/repos/${options.repo}`);
-      const branch = repo.json?.default_branch ?? "main";
-      const tree = await gh<{ tree?: { path: string; type: string }[] }>("GET", `/repos/${options.repo}/git/trees/${encodeURIComponent(branch)}?recursive=1`);
-      if (tree.status !== 200) return; // ohne Baum keine Vorabprüfung; der Lauf zeigt es dann
-      const found = (tree.json.tree ?? []).filter((t) => t.type === "blob" && /(^|\/)add(\.test|\.spec|_test)?\.(js|mjs|cjs|ts|py|go|rs|java)$/i.test(t.path)).map((t) => t.path);
-      if (found.length > 0) {
-        throw new StepFailed(`Im Test-Repo gibt es schon ${found.join(", ")} (vermutlich aus einem früheren, gemergten Lauf). Für einen neuen Lauf diese Dateien auf ${branch} entfernen.`);
-      }
     });
 
     const project = await step("Projekt anlegen oder wiederverwenden", async () => {
@@ -227,22 +273,23 @@ export async function runAcceptance(options: AcceptanceOptions): Promise<Accepta
     });
     report.projectId = project.id;
 
-    const task = await step("Aufgabe senden", () => api<TaskView>("POST", "/api/tasks", { projectId: project.id, title: TASK_TITLE, body: TASK_BODY }));
-    report.taskId = task.id;
+    const created = await step("Aufgabe senden", () => api<TaskView>("POST", "/api/tasks", { projectId: project.id, title: task.title, body: task.body }));
+    report.taskId = created.id;
+    log(`  Funktion dieses Laufs: ${functionName}`);
 
-    await step("Plan abwarten", () => waitFor(task.id, ["awaiting-approval"], options.planTimeoutMs ?? 20 * 60_000, "den Plan"));
+    await step("Plan abwarten", () => waitFor(created.id, ["awaiting-approval"], options.planTimeoutMs ?? 20 * 60_000, "den Plan"));
     await step("Plan freigeben", async () => {
-      const plans = await api<{ id: string; summary: string; approval?: unknown }[]>("GET", `/api/tasks/${task.id}/plans`);
+      const plans = await api<{ id: string; summary: string; approval?: unknown }[]>("GET", `/api/tasks/${created.id}/plans`);
       const plan = [...plans].reverse().find((p) => p.approval === undefined);
       if (!plan) throw new StepFailed("Kein Plan ohne Entscheidung gefunden");
       log(`  Plan: ${plan.summary}`);
       await api("POST", `/api/plans/${plan.id}/approve`, { by: "abnahme", comment: "Abnahme Phase 1" });
-      const after = await api<TaskView>("GET", `/api/tasks/${task.id}`);
-      if (after.status === "approved") await api("POST", `/api/tasks/${task.id}/start`);
+      const after = await api<TaskView>("GET", `/api/tasks/${created.id}`);
+      if (after.status === "approved") await api("POST", `/api/tasks/${created.id}/start`);
     });
 
-    const inReview = await step("Pull Request abwarten", () => waitFor(task.id, ["in-review", "done"], options.buildTimeoutMs ?? 45 * 60_000, "den Pull Request"));
-    const pr = inReview.pullRequest ?? (await api<TaskView>("GET", `/api/tasks/${task.id}`)).pullRequest;
+    const inReview = await step("Pull Request abwarten", () => waitFor(created.id, ["in-review", "done"], options.buildTimeoutMs ?? 45 * 60_000, "den Pull Request"));
+    const pr = inReview.pullRequest ?? (await api<TaskView>("GET", `/api/tasks/${created.id}`)).pullRequest;
     if (!pr) {
       report.steps.push({ name: "Pull Request vorhanden", ok: false, ms: 0, detail: "Die Aufgabe ist in Prüfung, hat aber keinen Pull Request" });
       throw new StepFailed("kein Pull Request");
@@ -254,10 +301,10 @@ export async function runAcceptance(options: AcceptanceOptions): Promise<Accepta
       const r = await gh<PrFile[]>("GET", `/repos/${options.repo}/pulls/${pr.number}/files?per_page=100`);
       if (r.status !== 200) throw new StepFailed(`GitHub: HTTP ${r.status} beim Lesen der Dateien des Pull Requests`);
       report.files = r.json.map((x) => x.filename);
-      const v = checkPrFiles(r.json);
+      const v = checkPrFiles(r.json, functionName);
       report.verdict = v;
-      if (!v.hasFunction) throw new StepFailed(`keine Funktion add gefunden (Dateien: ${report.files.join(", ") || "keine"})`);
-      if (!v.hasTest) throw new StepFailed(`kein Test für add gefunden (Dateien: ${report.files.join(", ")})`);
+      if (!v.hasFunction) throw new StepFailed(`keine Funktion ${functionName} gefunden (Dateien: ${report.files.join(", ") || "keine"})`);
+      if (!v.hasTest) throw new StepFailed(`kein Test für ${functionName} gefunden (Dateien: ${report.files.join(", ")})`);
       return v;
     });
     void verdict;
@@ -306,12 +353,13 @@ export async function runAcceptance(options: AcceptanceOptions): Promise<Accepta
 
     if (options.merge) {
       await step("Pull Request mergen", async () => {
-        const r = await gh<{ merged?: boolean; message?: string }>("PUT", `/repos/${options.repo}/pulls/${pr.number}/merge`, { merge_method: "merge", commit_title: `Quine: ${TASK_TITLE}` });
+        const r = await gh<{ merged?: boolean; message?: string }>("PUT", `/repos/${options.repo}/pulls/${pr.number}/merge`, { merge_method: "merge", commit_title: `Quine: ${task.title}` });
         if (r.status !== 200 || r.json.merged !== true) throw new StepFailed(`Merge nicht möglich: HTTP ${r.status} ${r.json?.message ?? ""}`.trim());
         report.merged = true;
       });
-      await step("Aufgabe wird done (Abfrage des Servers)", () => waitFor(task.id, ["done"], options.mergeTimeoutMs ?? 5 * 60_000, "den Merge"));
+      await step("Aufgabe wird done (Abfrage des Servers)", () => waitFor(created.id, ["done"], options.mergeTimeoutMs ?? 5 * 60_000, "den Merge"));
     }
+    if (!options.merge) await cleanup(pr.number);
     report.ok = true;
   } catch (error) {
     if (!(error instanceof StepFailed)) report.steps.push({ name: "Unerwarteter Fehler", ok: false, ms: 0, detail: scrub(error instanceof Error ? error.message : String(error)) });
@@ -326,7 +374,9 @@ export function formatReport(report: AcceptanceReport): string {
     `## Lauf ${report.startedAt}`,
     "",
     `- Repo: \`${report.repo}\``,
-    `- Ergebnis: **${report.ok ? "bestanden" : "nicht bestanden"}**${report.merged === undefined ? " (ohne Merge)" : report.merged ? " (mit Merge, Aufgabe done)" : ""}`,
+    `- Ergebnis: **${report.ok ? "bestanden" : "nicht bestanden"}**${report.merged === undefined ? (report.closed ? " (ohne Merge, PR geschlossen, Branch gelöscht)" : " (ohne Merge)") : report.merged ? " (mit Merge, Aufgabe done)" : ""}`,
+    ...(report.functionName ? [`- Funktion dieses Laufs: \`${report.functionName}\``] : []),
+    ...(report.warnings?.length ? [`- Warnung beim Aufräumen: ${report.warnings.join("; ")}`] : []),
     ...(report.taskId ? [`- Aufgabe: \`${report.taskId}\``] : []),
     ...(report.pullRequest ? [`- Pull Request: ${report.pullRequest.url}`] : []),
     ...(report.files ? [`- Dateien im Pull Request: ${report.files.map((f) => `\`${f}\``).join(", ") || "keine"}`] : []),

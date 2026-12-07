@@ -15,6 +15,7 @@ const HELP = `Quine
   pnpm quine stop                 beendet übrig gebliebene Quine-Prozesse (PID-Datei im Datenordner)
   pnpm quine acceptance --repo owner/name [--merge] [--report datei.md] [--timeout-min n]
                                   Abnahme von Phase 1 gegen eine laufende Instanz und ein Test-Repo
+                                  (eindeutige Aufgabe je Lauf; ohne --merge wird der PR geschlossen, der Branch gelöscht)
 `;
 
 function option(args: string[], name: string): string | undefined {
