@@ -21,7 +21,22 @@ function AutomationSelect({ id, name, defaultValue }: { id: string; name: string
   );
 }
 
-export function CreateProjectForm({ scmPlugins }: { scmPlugins: string[] }) {
+/** Auswahl „Ticketsystem“: leer = keines. Ein gespeichertes Plugin, das nicht (mehr) geladen ist, bleibt wählbar, damit Speichern es nicht still entfernt. */
+function TrackerSelect({ id, trackerPlugins, defaultValue }: { id: string; trackerPlugins: string[]; defaultValue: string }) {
+  const options = defaultValue !== "" && !trackerPlugins.includes(defaultValue) ? [defaultValue, ...trackerPlugins] : trackerPlugins;
+  return (
+    <NativeSelect id={id} name="trackerPlugin" defaultValue={defaultValue}>
+      <option value="">keines</option>
+      {options.map((p) => (
+        <option key={p} value={p}>
+          {p}
+        </option>
+      ))}
+    </NativeSelect>
+  );
+}
+
+export function CreateProjectForm({ scmPlugins, trackerPlugins }: { scmPlugins: string[]; trackerPlugins: string[] }) {
   const [state, action, pending] = useActionState(createProjectAction, undefined);
   return (
     <form action={action} className="space-y-3" data-testid="create-project">
@@ -53,6 +68,15 @@ export function CreateProjectForm({ scmPlugins }: { scmPlugins: string[] }) {
         <AutomationSelect id="automation" name="automation" defaultValue="suggest" />
       </div>
       <div className="space-y-1">
+        <Label htmlFor="trackerPlugin">Ticketsystem</Label>
+        <TrackerSelect id="trackerPlugin" trackerPlugins={trackerPlugins} defaultValue="" />
+        <p className="text-xs text-muted-foreground">Issues mit dem Label werden alle paar Minuten als Aufgaben übernommen.</p>
+      </div>
+      <div className="space-y-1">
+        <Label htmlFor="intakeLabel">Label für Tickets</Label>
+        <Input id="intakeLabel" name="intakeLabel" defaultValue="quine" />
+      </div>
+      <div className="space-y-1">
         <Label htmlFor="maxParallelRuns">Parallele Läufe</Label>
         <Input id="maxParallelRuns" name="maxParallelRuns" type="number" min={1} max={100} defaultValue={2} />
       </div>
@@ -64,7 +88,7 @@ export function CreateProjectForm({ scmPlugins }: { scmPlugins: string[] }) {
   );
 }
 
-export function EditProjectForm({ project }: { project: Project }) {
+export function EditProjectForm({ project, trackerPlugins }: { project: Project; trackerPlugins: string[] }) {
   const [state, action, pending] = useActionState(updateProjectAction, undefined);
   return (
     <form action={action} className="grid gap-3 sm:grid-cols-2" data-testid={`edit-project-${project.name}`}>
@@ -84,6 +108,10 @@ export function EditProjectForm({ project }: { project: Project }) {
       <div className="space-y-1">
         <Label htmlFor={`label-${project.id}`}>Label für Tickets</Label>
         <Input id={`label-${project.id}`} name="intakeLabel" required defaultValue={project.intakeLabel} />
+      </div>
+      <div className="space-y-1">
+        <Label htmlFor={`tracker-${project.id}`}>Ticketsystem</Label>
+        <TrackerSelect id={`tracker-${project.id}`} trackerPlugins={trackerPlugins} defaultValue={project.trackerPlugin ?? ""} />
       </div>
       <div className="space-y-2 sm:col-span-2">
         <FormFeedback state={state} />

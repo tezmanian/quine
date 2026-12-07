@@ -5,6 +5,7 @@ import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import * as api from "@/lib/api";
 import { fieldsFromSchema, parseFormValues, unknownKeys, type FormValues } from "@/lib/config-form";
+import { createProjectBody, updateProjectBody } from "@/lib/project-form";
 import { ServerError } from "@/lib/server-client";
 import { SESSION_COOKIE, SESSION_TTL_MS, checkPassword, createSessionToken, safeNext } from "@/lib/session";
 
@@ -31,14 +32,7 @@ function fail(error: unknown): ActionState {
 
 export async function createProjectAction(_prev: ActionState | undefined, form: FormData): Promise<ActionState> {
   try {
-    await api.createProject({
-      name: text(form, "name"),
-      repoUrl: text(form, "repoUrl"),
-      scmPlugin: text(form, "scmPlugin"),
-      automation: text(form, "automation") || "suggest",
-      maxParallelRuns: Number(text(form, "maxParallelRuns") || 2),
-      ...(text(form, "intakeLabel") ? { intakeLabel: text(form, "intakeLabel") } : {}),
-    });
+    await api.createProject(createProjectBody(form));
   } catch (error) {
     return fail(error);
   }
@@ -48,12 +42,7 @@ export async function createProjectAction(_prev: ActionState | undefined, form: 
 
 export async function updateProjectAction(_prev: ActionState | undefined, form: FormData): Promise<ActionState> {
   try {
-    await api.updateProject(text(form, "id"), {
-      name: text(form, "name"),
-      automation: text(form, "automation"),
-      maxParallelRuns: Number(text(form, "maxParallelRuns")),
-      intakeLabel: text(form, "intakeLabel"),
-    });
+    await api.updateProject(text(form, "id"), updateProjectBody(form));
   } catch (error) {
     return fail(error);
   }

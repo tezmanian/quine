@@ -37,6 +37,10 @@ export interface ServerConfig {
   limitFallbackMs: number;
   /** Abstand der Abfragen offener Pull Requests (`QUINE_PR_POLL_MS`, Standard 60 s); 0 schaltet die Abfrage ab */
   prPollMs: number;
+  /** Abstand der Abfragen der Ticketsysteme (`QUINE_INTAKE_POLL_MS`, Standard 120 s); 0 schaltet die Ticket-Annahme ab */
+  intakePollMs: number;
+  /** Öffentliche Adresse der Web-UI für Links in Tickets (`QUINE_WEB_PUBLIC_URL`, Standard http://localhost:3000, ohne Schrägstrich am Ende) */
+  webPublicUrl: string;
   /** Erlaubte Ursprünge (`Origin`) für den WebSocket `/events` (`QUINE_WEB_ORIGIN`, kommagetrennt) */
   webOrigins: string[];
   /** Höchstgröße des Verlaufs der Lauf-Ereignisse je Lauf in Bytes (`QUINE_RUN_LOG_MAX_BYTES`, Standard 5 MB) */
@@ -85,6 +89,20 @@ function originsFrom(raw: string | undefined): string[] {
     });
 }
 
+/** `QUINE_WEB_PUBLIC_URL`: http(s)-Adresse der Web-UI; ein Schrägstrich am Ende wird entfernt. */
+function publicUrlFrom(raw: string | undefined): string {
+  if (raw === undefined || raw.trim() === "") return "http://localhost:3000";
+  let url: URL;
+  try {
+    url = new URL(raw.trim());
+  } catch {
+    throw new Error(`QUINE_WEB_PUBLIC_URL: "${raw}" ist keine gültige Adresse (erwartet z. B. https://quine.example.org)`);
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") throw new Error("QUINE_WEB_PUBLIC_URL muss mit http:// oder https:// beginnen");
+  if (url.username !== "" || url.password !== "") throw new Error("QUINE_WEB_PUBLIC_URL darf keine Zugangsdaten enthalten");
+  return raw.trim().replace(/\/+$/, "");
+}
+
 function intFrom(env: Env, name: string, fallback: number, min: number): number {
   const raw = env[name];
   if (raw === undefined || raw.trim() === "") return fallback;
@@ -124,6 +142,8 @@ export function loadConfig(processEnv: Env = process.env, overrides: Partial<Ser
     resumeDelayMs: intFrom(env, "QUINE_RESUME_DELAY_MS", 30_000, 1),
     limitFallbackMs: intFrom(env, "QUINE_LIMIT_FALLBACK_MS", 15 * 60_000, 1),
     prPollMs: intFrom(env, "QUINE_PR_POLL_MS", 60_000, 0),
+    intakePollMs: intFrom(env, "QUINE_INTAKE_POLL_MS", 120_000, 0),
+    webPublicUrl: publicUrlFrom(env["QUINE_WEB_PUBLIC_URL"]),
     webOrigins: originsFrom(env["QUINE_WEB_ORIGIN"]),
     runLogMaxBytes: intFrom(env, "QUINE_RUN_LOG_MAX_BYTES", 5 * 1024 * 1024, 1024),
     ...definedOnly(overrides),

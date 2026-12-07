@@ -2,6 +2,7 @@ import { PluginHost, TypedEventBus, envSecretSource, type DiscoveredPlugin } fro
 import type { Logger, StorageProvider } from "@quine/plugin-sdk";
 import { loadConfig, type Env, type ServerConfig } from "./config.js";
 import { EventHub } from "./hub.js";
+import { Intake, TrackerRegistry } from "./intake.js";
 import { consoleLogger } from "./log.js";
 import { PluginAdmin, type PluginEntry } from "./plugin-admin.js";
 import { PullRequests, ScmRegistry } from "./pull-requests.js";
@@ -50,6 +51,8 @@ export interface Quine {
   tasks: TaskService;
   /** Pull Requests öffnen und (alle `prPollMs`) abfragen; `start()` macht `main.ts` */
   pullRequests: PullRequests;
+  /** Ticket-Annahme (Issues abfragen, Rückmeldung an den Tracker); `start()` macht `main.ts` */
+  intake: Intake;
   /** Tickets für den WebSocket `/events` (60 s, einmal nutzbar) */
   tickets: TicketStore;
   /** Verlauf der Lauf-Ereignisse (JSON-Zeilen je Lauf im Datenordner) */
@@ -119,7 +122,9 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   const scm = new ScmRegistry(host);
   const pullRequests = new PullRequests({ uow, workflow, scm, config, log, reportError: (error, source) => reportError(error, source) });
   const worker = new WorkerService({ uow, scheduler, workflow, config, pullRequests, history, now, log });
-  const tasks = new TaskService({ uow, workflow, worker, scm, log, now, autoTriage: options.autoTriage ?? true });
+  const trackers = new TrackerRegistry(host);
+  const tasks = new TaskService({ uow, workflow, worker, scm, trackers, log, now, autoTriage: options.autoTriage ?? true });
+  const intake = new Intake({ uow, tasks, trackers, bus, config, log, now, reportError: (error, source) => reportError(error, source) });
 
   return {
     config,
@@ -139,12 +144,14 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     worker,
     tasks,
     pullRequests,
+    intake,
     tickets,
     history,
     async close() {
       if (closed) return;
       closed = true;
       await pullRequests.stop();
+      await intake.stop();
       await history.flush();
       const closable = storage as StorageProvider & { close?: () => void };
       closable.close?.();

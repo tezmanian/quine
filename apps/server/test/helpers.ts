@@ -28,6 +28,29 @@ export interface FakeScmState {
 }
 export const scmState = (): FakeScmState => (globalThis as unknown as { __fakeScm: FakeScmState }).__fakeScm;
 
+/** Zustand des Fake-Tracker-Plugins (test/fixtures/plugins/tracker-fake): Issues, Aufrufe und einstellbare Fehler. */
+export interface FakeIssue {
+  /** Tracker-Projekt (`owner/name`), zu dem das Issue gehört */
+  project: string;
+  externalId: string;
+  url: string;
+  title: string;
+  body: string;
+  labels: string[];
+  updatedAt: string;
+}
+export interface FakeTrackerState {
+  issues: FakeIssue[];
+  calls: ({ method: string } & Record<string, unknown>)[];
+  listError?: string | undefined;
+  /** Fehler nur für ein Tracker-Projekt (`owner/name`) */
+  listErrorFor?: Record<string, string>;
+  setStatusError?: string | undefined;
+  linkError?: string | undefined;
+  commentError?: string | undefined;
+}
+export const trackerState = (): FakeTrackerState => (globalThis as unknown as { __fakeTracker: FakeTrackerState }).__fakeTracker;
+
 const here = dirname(fileURLToPath(import.meta.url));
 
 /** Plugin-Ordner für die Tests: das echte Storage-Plugin und das Fake-SCM-Plugin. */
@@ -42,6 +65,7 @@ function pluginsDir(): string {
   symlinkSync(join(real, "node_modules"), link, "junction");
   links.push(link);
   cpSync(join(here, "fixtures", "plugins", "scm-fake"), join(dir, "scm-fake"), { recursive: true });
+  cpSync(join(here, "fixtures", "plugins", "tracker-fake"), join(dir, "tracker-fake"), { recursive: true });
   return dir;
 }
 
@@ -82,6 +106,8 @@ export interface Harness {
   dataDir: string;
   /** Zustand des Fake-SCM-Plugins (Aufrufe, Zustände der Pull Requests, Fehler) */
   scm: FakeScmState;
+  /** Zustand des Fake-Tracker-Plugins (Issues, Aufrufe, Fehler) */
+  tracker: FakeTrackerState;
   /** Alle Ereignisse des Event-Bus seit dem Start */
   events: FactoryEvent[];
   /** Beliebiger Aufruf mit eigenen Headern. */
@@ -119,8 +145,9 @@ export interface SetupOptions {
 
 /** Startet den Server-Kern mit echtem Storage-Plugin (SQLite im Speicher) und baut daraus die HTTP-App. */
 export async function setup(options: SetupOptions = {}): Promise<Harness> {
-  const dataDir = tempDir();
+  const dataDir = options.config?.dataDir ?? tempDir();
   (globalThis as unknown as { __fakeScm?: FakeScmState }).__fakeScm = { calls: [], prStates: {}, nextNumber: 1 };
+  (globalThis as unknown as { __fakeTracker?: FakeTrackerState }).__fakeTracker = { issues: [], calls: [] };
   const quine = await startQuine({
     env: { QUINE_WORKER_TOKEN: TOKEN, QUINE_PLUGINS_DIR: pluginsDir(), ...options.env },
     config: { dataDir, dbPath: ":memory:", retryDelayMs: 0, ...options.config },
@@ -149,6 +176,7 @@ export async function setup(options: SetupOptions = {}): Promise<Harness> {
     quine,
     dataDir,
     scm: scmState(),
+    tracker: trackerState(),
     events,
     // Ist ein UI-Token gesetzt, hängt `api` es an; `request` und `worker` schicken genau das, was man ihnen gibt.
     api: (method, path, body) =>

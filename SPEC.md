@@ -24,7 +24,7 @@ Die Quine baut aus Chat-Eingaben, Tickets und bestehender Software lauffähige P
 | `plugins/agent-claude-code` | `AgentAdapter` über `claude -p --output-format stream-json`, MCP-Konfiguration, Freigabe-Werkzeug | Test mit aufgezeichnetem Stream; ein echter Lauf manuell dokumentiert |
 | `plugins/sandbox-docker` | `SandboxProvider` mit Docker, Git-Worktree je Lauf, Netz-Allowlist, CLI-Anmeldeordner nur lesend | Integrationstest: create, exec, destroy |
 | `plugins/scm-github` | `ScmProvider` für GitHub über Octokit (Token mit minimalen Rechten, Git-Zugangsdaten nur als Umgebung eines Prozesses) | Tests gegen gemockte API (msw); ein echter Lauf (`try-pr`) manuell dokumentiert |
-| `apps/server` | REST + WebSocket (Port 3001; Ticket und Ursprungsprüfung für den Browser), Verlauf der Lauf-Ereignisse, Änderungswünsche, Scheduler (Job-Tabelle, `maxParallelRuns`, Abo-Limits), Plugin-Konfiguration | API-Tests |
+| `apps/server` | REST + WebSocket (Port 3001; Ticket und Ursprungsprüfung für den Browser), Verlauf der Lauf-Ereignisse, Änderungswünsche, Scheduler (Job-Tabelle, `maxParallelRuns`, Abo-Limits), Plugin-Konfiguration, Ticket-Annahme aus GitHub Issues (Abfrage nach Zeitplan, Rückmeldung an das Issue) | API-Tests |
 | `apps/worker` | Holt Jobs über die API, startet Sandbox + Agent, streamt `AgentEvent`s zurück; committet und pusht nach einem Build den Branch `quine/<taskId>` | End-to-End-Test mit Fake-Agent und echtem lokalem Git-Remote |
 | `apps/cli` | `pnpm quine`: Start von Server, Worker und Web-UI aus dem Build mit gemeinsamer Ausgabe; `doctor`; Abnahmeskript | Unit-Tests, Abnahme durch den Betreiber |
 | `apps/web` | Next.js 16 (App Router, Port 3000): Projekte, Chat, Board, Aufgabe mit Plan-Freigabe, Live-Log und geänderten Dateien, Plugins mit Konfigurationsformular; Zugriff auf den Server nur über den Next.js-Server (Diff: der Pull Request) | Unit-Tests der Logik, Playwright-Smoke-Test |
@@ -44,9 +44,17 @@ Verbindlich ist die Tabelle „Zustandsübergänge“ in [docs/decisions/0001-ru
 - Abo-Limit: Die Aufgabe geht zurück nach `queued`, der Lauf nach `limit-paused`.
 - `failed` (Triage, Planung oder Lauf) ist über `retry` verlassbar. Endzustände sind `done` und `cancelled`; `cancel` ist aus jedem anderen Zustand erlaubt.
 
-## Ticket-Annahme (ab Phase 2)
+## Ticket-Annahme
 
 Webhook (Push) oder Zeitplan (Pull) → nur Tickets mit `intakeLabel` → Triage → Plan → Freigabe → Job → Status und PR-Link zurück ins Ticket.
+
+In Phase 1 gilt der Zeitplan (Pull, ohne Webhooks):
+
+- Ein Projekt hat optional ein Tracker-Plugin (`trackerPlugin`, z. B. `@quine/plugin-tracker-github-issues`) und ein Label (`intakeLabel`, Standard `quine`); beides ist in der Web-UI beim Anlegen und Bearbeiten einstellbar. Das Tracker-Projekt (`owner/name`) wird aus der Repo-Adresse abgeleitet (nur Adressen der Form `https://<host>/<owner>/<name>`).
+- Der Server fragt alle `QUINE_INTAKE_POLL_MS` (Standard 2 Minuten) für jedes Projekt mit Tracker die Issues mit dem Label ab, seit der letzten erfolgreichen Abfrage. Für jedes neue Issue entsteht **genau eine** Aufgabe (Quelle `tracker`, mit `externalId` und URL; erste Zeile des Titels als Titel, Text des Issues als Beschreibung, begrenzt auf 20 000 Zeichen). Ein schon übernommenes Issue wird nie noch einmal angelegt, auch nicht nach einem Neustart.
+- **Issue-Texte sind fremde Eingaben.** Aufgaben aus einem Ticketsystem brauchen deshalb immer die Freigabe des Plans: Im Autopilot verhalten sie sich wie `semi-auto` (`awaiting-approval`). Der Mensch bleibt das Tor.
+- Rückmeldung: Jede Statusänderung geht als Status ans Issue, der Pull Request als Link (Adresse und Titel), und braucht ein Plan die Freigabe (oder in der Stufe „Vorschlag“ den Start), steht im Issue ein Kommentar mit dem Link zur Aufgabe in der Web-UI (`QUINE_WEB_PUBLIC_URL`).
+- Fehler des Ticketsystems (z. B. 403, Netz) brechen nichts ab: Sie erscheinen als `server.error`, und der nächste Durchlauf versucht es erneut, ohne dass etwas doppelt entsteht.
 
 ## Nicht im Scope von Phase 1
 

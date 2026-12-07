@@ -68,7 +68,7 @@ const newProject = z
     scmPlugin: z.string().trim().min(1),
     trackerPlugin: z.string().trim().min(1).optional(),
     automation: automation.default("suggest"),
-    intakeLabel: z.string().trim().min(1).default("factory"),
+    intakeLabel: z.string().trim().min(1).default("quine"),
     maxParallelRuns: maxParallel.default(2),
   })
   .strict();
@@ -78,6 +78,7 @@ const projectPatch = z
     name: z.string().trim().min(1).optional(),
     automation: automation.optional(),
     intakeLabel: z.string().trim().min(1).optional(),
+    trackerPlugin: z.string().trim().min(1).nullable().optional(),
     maxParallelRuns: maxParallel.optional(),
   })
   .strict();

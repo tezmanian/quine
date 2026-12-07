@@ -10,3 +10,4 @@ export type { UiMessage } from "./hub.js";
 export { taskView, taskViews, type TaskView, type BlockedBy } from "./views.js";
 export type { ClaimResult } from "./worker-service.js";
 export { PullRequests, ScmRegistry, latestPullRequest, pullRequestBody, type PullRequestRef } from "./pull-requests.js";
+export { Intake, TrackerRegistry, trackerProjectFromRepoUrl } from "./intake.js";

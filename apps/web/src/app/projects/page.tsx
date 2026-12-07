@@ -10,6 +10,8 @@ export default async function ProjectsPage() {
   const [projects, plugins] = await Promise.all([listProjects(), listPlugins()]);
   const scmPlugins = plugins.filter((p) => p.extensionPoint === "scm" && p.status === "loaded").map((p) => p.name);
 
+  const trackerPlugins = plugins.filter((p) => p.extensionPoint === "tracker" && p.status === "loaded").map((p) => p.name);
+
   return (
     <div className="space-y-6">
       <h1 className="text-2xl font-semibold">Projekte</h1>
@@ -22,13 +24,14 @@ export default async function ProjectsPage() {
                 <CardTitle>{project.name}</CardTitle>
                 <CardDescription>
                   {project.repoUrl} · {project.scmPlugin}
+                  {project.trackerPlugin ? ` · ${project.trackerPlugin}` : ""}
                 </CardDescription>
                 <div>
                   <Badge variant="secondary">{AUTOMATION_LABELS[project.automation]}</Badge>
                 </div>
               </CardHeader>
               <CardContent>
-                <EditProjectForm project={project} />
+                <EditProjectForm project={project} trackerPlugins={trackerPlugins} />
               </CardContent>
             </Card>
           ))}
@@ -38,7 +41,7 @@ export default async function ProjectsPage() {
             <CardTitle>Projekt anlegen</CardTitle>
           </CardHeader>
           <CardContent>
-            <CreateProjectForm scmPlugins={scmPlugins} />
+            <CreateProjectForm scmPlugins={scmPlugins} trackerPlugins={trackerPlugins} />
           </CardContent>
         </Card>
       </div>

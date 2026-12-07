@@ -93,6 +93,8 @@ describe("loadConfig", () => {
       port: 3001,
       webOrigins: ["http://localhost:3000", "http://127.0.0.1:3000"],
       runLogMaxBytes: 5 * 1024 * 1024,
+      intakePollMs: 120_000,
+      webPublicUrl: "http://localhost:3000",
       maxAttempts: 3,
       lockMs: 5 * 60_000,
       uiToken: undefined,
@@ -113,6 +115,21 @@ describe("loadConfig", () => {
       QUINE_WORKER_TOKEN: "t",
     });
     expect(config).toMatchObject({ host: "0.0.0.0", port: 8080, maxAttempts: 5, lockMs: 1000, workerToken: "t", uiToken: "ui-token" });
+  });
+
+  it("QUINE_INTAKE_POLL_MS und QUINE_WEB_PUBLIC_URL aus der Umgebung (Schrägstrich am Ende fällt weg)", () => {
+    const { config } = loadConfig({ QUINE_DATA_DIR: tempDir(), QUINE_INTAKE_POLL_MS: "0", QUINE_WEB_PUBLIC_URL: "https://quine.example.org/" });
+    expect(config).toMatchObject({ intakePollMs: 0, webPublicUrl: "https://quine.example.org" });
+  });
+
+  it.each([
+    ["QUINE_INTAKE_POLL_MS", "abc"],
+    ["QUINE_INTAKE_POLL_MS", "-5"],
+    ["QUINE_WEB_PUBLIC_URL", "keine-url"],
+    ["QUINE_WEB_PUBLIC_URL", "ftp://quine.example.org"],
+    ["QUINE_WEB_PUBLIC_URL", "https://nutzer:geheim@quine.example.org"],
+  ])("ungültig: %s=%s", (name, value) => {
+    expect(() => loadConfig({ QUINE_DATA_DIR: tempDir(), [name]: value })).toThrow(name);
   });
 
   it.each([

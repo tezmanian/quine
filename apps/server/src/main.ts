@@ -6,6 +6,7 @@ async function main(): Promise<void> {
   const quine = await startQuine();
   const server = await listen(quine);
   quine.pullRequests.start(); // fragt offene Pull Requests ab (QUINE_PR_POLL_MS)
+  quine.intake.start(); // fragt die Ticketsysteme ab (QUINE_INTAKE_POLL_MS)
 
   let stopping = false;
   const stop = (signal: string): void => {
