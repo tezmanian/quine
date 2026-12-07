@@ -7,6 +7,7 @@ import type { ServerConfig } from "./config.js";
 import { ApiError } from "./errors.js";
 import { latestPullRequest, pullRequestTitle } from "./pull-requests.js";
 import type { TaskService } from "./task-service.js";
+import { planComment, withMarker } from "./ticket-comment.js";
 import type { UnitOfWork } from "./unit.js";
 
 /** Höchstlänge des Issue-Textes, der übernommen wird (Issue-Texte sind fremde Eingaben und landen in Prompts). */
@@ -258,10 +259,16 @@ export class Intake {
       if (pr) this.once(state, `link:${task.id}:${pr.url}`, { taskId: task.id, kind: "link", value: pr.url, title: pullRequestTitle(task.title) });
     }
     if (status === "awaiting-approval" || status === "approved") {
-      const plans = await read.plans.list({ taskId: task.id });
-      const planId = plans.at(-1)?.id ?? status;
-      const text = `Freigabe nötig: ${this.deps.config.webPublicUrl}/tasks/${task.id}`;
-      this.once(state, `${status === "approved" ? "start" : "approval"}:${task.id}:${planId}`, { taskId: task.id, kind: "comment", value: text });
+      const plan = (await read.plans.list({ taskId: task.id })).at(-1);
+      if (status === "approved") {
+        // Stufe „Vorschlag“: Der Mensch startet den Build.
+        const text = withMarker(`Start nötig: ${this.deps.config.webPublicUrl}/tasks/${task.id}`, "start", task.id, plan?.id);
+        this.once(state, `start:${task.id}:${plan?.id ?? status}`, { taskId: task.id, kind: "comment", value: text });
+      } else if (plan) {
+        this.once(state, `approval:${task.id}:${plan.id}`, { taskId: task.id, kind: "comment", value: planComment(plan, task, this.deps.config.webPublicUrl) });
+      } else {
+        this.deps.log.warn("Aufgabe wartet auf Freigabe, aber es gibt keinen Plan: kein Kommentar im Ticket", { taskId: task.id });
+      }
     }
   }
 

@@ -28,6 +28,12 @@ const callsOf = (h: Harness, method: string) => h.tracker.calls.filter((c) => c[
 const errors = (h: Harness) => ofType(h.events, "server.error").filter((e) => e.source === "intake");
 /** Alles abwarten, was nach einer Statusänderung an den Tracker geht. */
 const settle = (h: Harness): Promise<void> => h.quine.intake.idle();
+const bodies = (h: Harness): string[] => callsOf(h, "comment").map((c) => String(c["body"]));
+const planId = async (h: Harness, taskId: string): Promise<string> => {
+  const id = (await h.quine.storage.plans.list({ taskId })).at(-1)?.id;
+  if (!id) throw new Error("kein Plan");
+  return id;
+};
 
 describe("Ticket-Annahme: neue Issues", () => {
   it("legt je Issue genau eine Aufgabe an (Quelle, erste Zeile als Titel, Text als Beschreibung); zweimal abfragen legt keine zweite an", async () => {
@@ -238,7 +244,13 @@ describe("Ticket-Annahme: Rückmeldung an den Tracker", () => {
     if (!task) throw new Error("keine Aufgabe");
     await h.queued(task.id);
     await settle(h);
-    expect(callsOf(h, "comment")).toEqual([{ method: "comment", externalId: "acme/widgets#1", body: `Freigabe nötig: http://localhost:3000/tasks/${task.id}` }]);
+    expect(callsOf(h, "comment")).toHaveLength(1);
+    const [plan] = bodies(h);
+    expect(plan).toMatch(/^## Plan zur Freigabe\n/);
+    expect(plan).toContain(`http://localhost:3000/tasks/${task.id}`);
+    expect(plan).toContain("1. a\n2. b");
+    expect(plan?.endsWith(`<!-- quine:plan task=${task.id} plan=${await planId(h, task.id)} -->`)).toBe(true);
+    expect(plan).not.toContain("Freigabe nötig");
 
     const claim = await h.claim({ kinds: ["build"] });
     await h.worker(`/jobs/${claim?.job.id}/complete`, { lockToken: claim?.job.lockToken, result: pushResult(task.id) });
@@ -263,13 +275,13 @@ describe("Ticket-Annahme: Rückmeldung an den Tracker", () => {
     if (!task) throw new Error("keine Aufgabe");
     const { plan } = await h.planned(task.id);
     await settle(h);
-    expect(callsOf(h, "comment").map((c) => c["body"])).toEqual([`Freigabe nötig: https://quine.example.org/tasks/${task.id}`]);
+    expect(bodies(h)).toHaveLength(1);
+    expect(bodies(h)[0]).toMatch(/^## Plan zur Freigabe/);
+    expect(bodies(h)[0]).toContain(`https://quine.example.org/tasks/${task.id}`);
     await h.api("POST", `/api/plans/${plan?.id}/approve`, {});
     await settle(h);
-    expect(callsOf(h, "comment").map((c) => c["body"])).toEqual([
-      `Freigabe nötig: https://quine.example.org/tasks/${task.id}`,
-      `Freigabe nötig: https://quine.example.org/tasks/${task.id}`,
-    ]);
+    expect(bodies(h)).toHaveLength(2);
+    expect(bodies(h)[1]).toBe(`Start nötig: https://quine.example.org/tasks/${task.id}\n\n<!-- quine:start task=${task.id} plan=${plan?.id} -->`);
     expect(callsOf(h, "setStatus").at(-1)?.["status"]).toBe("approved");
   });
 
@@ -323,7 +335,34 @@ describe("Ticket-Annahme: Rückmeldung an den Tracker", () => {
     const h2 = await setup({ config });
     await h2.quine.intake.pollOnce();
     await h2.quine.intake.pollOnce();
-    expect(callsOf(h2, "comment").map((c) => c["body"])).toEqual([`Freigabe nötig: http://localhost:3000/tasks/${task.id}`]);
+    expect(bodies(h2)).toHaveLength(1);
+    expect(bodies(h2)[0]).toMatch(/^## Plan zur Freigabe/);
+    expect(bodies(h2)[0]).toContain(`<!-- quine:plan task=${task.id} plan=${await planId(h2, task.id)} -->`);
+  });
+});
+
+describe("Ticket-Annahme: Plan als Kommentar", () => {
+  it("nach Ablehnung und neuem Plan kommt ein neuer Kommentar mit der neuen Plan-ID; je Plan genau einer", async () => {
+    const h = await setup();
+    const p = await trackerProject(h, { automation: "suggest" });
+    h.tracker.issues.push(issue(1));
+    await h.quine.intake.pollOnce();
+    const [task] = await tasksOf(h, p.id);
+    if (!task) throw new Error("keine Aufgabe");
+    const first = await h.planned(task.id);
+    await settle(h);
+    await h.quine.intake.pollOnce();
+    expect(bodies(h)).toHaveLength(1);
+
+    const r = await h.api("POST", `/api/plans/${first.plan?.id}/reject`, { comment: "anders" });
+    expect(r.status).toBe(200);
+    const second = await h.planned(task.id);
+    await settle(h);
+    await h.quine.intake.pollOnce();
+    expect(second.plan?.id).not.toBe(first.plan?.id);
+    expect(bodies(h)).toHaveLength(2);
+    expect(bodies(h)[0]).toContain(`plan=${first.plan?.id} -->`);
+    expect(bodies(h)[1]).toContain(`plan=${second.plan?.id} -->`);
   });
 });
 
