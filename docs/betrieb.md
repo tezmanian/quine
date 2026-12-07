@@ -137,7 +137,7 @@ Ist ein auth-Plugin aktiv (alle seine Secrets sind gesetzt), ist `QUINE_WEB_PASS
 
 **Hinweise:**
 
-- Wer `QUINE_WEB_PASSWORD` nie gesetzt hat (nur ohne Compose möglich), hat keinen Rückweg über die Web-UI: Dann bleiben `QUINE_UI_TOKEN` als Admin-Schlüssel (Akteur `system`, Rolle admin, z. B. mit `curl` gegen `/api`, auch für `PATCH /api/users/:id`) oder die Datenbank.
+- Wer `QUINE_WEB_PASSWORD` nie gesetzt hat (nur ohne Compose möglich): Läuft die Web-UI auf `127.0.0.1` (Standard bei `pnpm quine`), ist sie nach Schritt 2 ohne Passwort offen, wie vor der Anmeldung. Auf einer anderen Adresse startet sie ohne Passwort gar nicht (`scripts/run.mjs`); dann `QUINE_WEB_PASSWORD` setzen. Ohne Web-UI bleibt `QUINE_UI_TOKEN` als Admin-Schlüssel (Akteur `system`, Rolle admin, z. B. mit `curl` gegen `/api`, auch für `PATCH /api/users/:id`).
 - `QUINE_UI_TOKEN` ist mit auth-Plugin ein Admin-Schlüssel: Er umgeht Sitzungen und Rollen. Nur dem Betreiber geben.
 - **Hinter einem Reverse-Proxy** `QUINE_TRUST_PROXY=1` setzen (Server und Web-UI), wenn der Proxy `X-Forwarded-For` selbst setzt. Sonst sieht der Server nur die Adresse der Web-UI, und alle Fehlversuche teilen sich einen Zähler (der Zähler je Benutzername begrenzt Passwort-Raten trotzdem). Nie setzen, wenn Clients den Server oder die Web-UI direkt erreichen: Sie könnten die Quelle fälschen.
 - Fehlversuche bei der Anmeldung werden nur verzögert (bis 5 s), nie gesperrt. Fremde können durch Fehlversuche mit dem Namen eines Benutzers dessen Anmeldung verlangsamen.
