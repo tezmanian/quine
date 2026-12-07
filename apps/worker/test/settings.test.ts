@@ -1,0 +1,107 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Logger } from "@quine/plugin-sdk";
+import { NetworkError, type SettingsReply } from "../src/api.js";
+import { WorkerSettings, type SettingsBase } from "../src/settings.js";
+
+const base: SettingsBase = {
+  concurrency: { value: 2, source: "env" },
+  timeoutMs: { value: 7_200_000, source: "default" },
+  maxTimeoutMs: 14_400_000,
+};
+
+function setup(replies: (SettingsReply | Error)[]) {
+  const calls: { workerId: string; effective: unknown }[] = [];
+  const warnings: string[] = [];
+  const log: Logger = { debug() {}, info() {}, error() {}, warn: (m) => void warnings.push(m) };
+  let index = 0;
+  const api = {
+    settings: async (workerId: string, effective: unknown) => {
+      calls.push({ workerId, effective });
+      const next = replies[Math.min(index++, replies.length - 1)] ?? {};
+      if (next instanceof Error) throw next;
+      return next;
+    },
+  };
+  const settings = new WorkerSettings({ api: api as never, base, log });
+  return { settings, calls, warnings };
+}
+
+describe("WorkerSettings", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it("ohne UI-Werte gelten Umgebung/Datei bzw. Standard", () => {
+    const { settings } = setup([{ values: {} }]);
+    expect(settings.concurrency).toBe(2);
+    expect(settings.timeoutMs).toBe(7_200_000);
+    expect(settings.snapshotIntervalMs("p1")).toBe(600_000);
+  });
+
+  it("UI-Werte haben Vorrang; null setzt zurück", async () => {
+    const { settings } = setup([
+      { values: { "worker.concurrency": 5, "agent.timeoutMs": 60_000, "snapshot.intervalMs": 0 }, projects: { p1: { "snapshot.intervalMs": 30_000 } } },
+      { values: { "worker.concurrency": null, "agent.timeoutMs": null, "snapshot.intervalMs": null } },
+    ]);
+    await settings.refresh();
+    expect([settings.concurrency, settings.timeoutMs]).toEqual([5, 60_000]);
+    expect(settings.snapshotIntervalMs("p1")).toBe(30_000);
+    expect(settings.snapshotIntervalMs("p2")).toBe(0);
+    await settings.refresh();
+    expect([settings.concurrency, settings.timeoutMs]).toEqual([2, 7_200_000]);
+  });
+
+  it("meldet die wirksamen Werte samt Quelle und Obergrenze", async () => {
+    const { settings, calls } = setup([{ values: {} }]);
+    await settings.refresh();
+    expect(calls[0]?.effective).toEqual({
+      "worker.concurrency": { value: 2, source: "env" },
+      "agent.timeoutMs": { value: 7_200_000, source: "default" },
+      "agent.maxTimeoutMs": 14_400_000,
+    });
+  });
+
+  it("fragt alle 60 Sekunden", async () => {
+    const { settings, calls } = setup([{ values: {} }]);
+    settings.start();
+    expect(calls).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(59_999);
+    expect(calls).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(calls).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(calls).toHaveLength(3);
+    settings.stop();
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(calls).toHaveLength(3);
+  });
+
+  it("gleichzeitige Aufrufe teilen sich eine Anfrage", async () => {
+    const { settings, calls } = setup([{ values: {} }]);
+    await Promise.all([settings.refresh(), settings.refresh(), settings.refresh()]);
+    expect(calls).toHaveLength(1);
+    await settings.refresh();
+    expect(calls).toHaveLength(2);
+  });
+
+  it("Fehler: letzter Stand bleibt, Warnung nur einmal je Störung", async () => {
+    const { settings, warnings } = setup([{ values: { "worker.concurrency": 4 } }, new NetworkError("weg"), new NetworkError("weg")]);
+    await settings.refresh();
+    expect(settings.concurrency).toBe(4);
+    await settings.refresh();
+    await settings.refresh();
+    expect(settings.concurrency).toBe(4);
+    expect(warnings).toHaveLength(1);
+  });
+
+  it("Fehler vor der ersten Antwort: Startwerte", async () => {
+    const { settings } = setup([new NetworkError("weg")]);
+    await settings.refresh();
+    expect(settings.concurrency).toBe(2);
+  });
+
+  it("ungültige Werte der Antwort werden ignoriert", async () => {
+    const { settings } = setup([{ values: { "worker.concurrency": 0, "agent.timeoutMs": -5 } as never }]);
+    await settings.refresh();
+    expect([settings.concurrency, settings.timeoutMs]).toEqual([2, 7_200_000]);
+  });
+});

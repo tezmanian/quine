@@ -26,6 +26,20 @@ export interface CompleteResult {
   files?: string[];
 }
 
+/** Wirksame Werte des Workers samt Quelle (Sicht des Workers: Umgebung, Datei oder Standard) */
+export interface SettingsEffective {
+  "worker.concurrency": { value: number; source: "env" | "file" | "default" };
+  "agent.timeoutMs": { value: number; source: "env" | "file" | "default" };
+  /** Harte Obergrenze des Agent-Plugins */
+  "agent.maxTimeoutMs": number | null;
+}
+
+/** Antwort `POST /worker/settings`: die UI-Werte (`null` = nicht gesetzt) und die Werte je Projekt */
+export interface SettingsReply {
+  values?: Record<string, number | null>;
+  projects?: Record<string, Record<string, number>>;
+}
+
 /** Der Server hat mit einem Fehlerstatus geantwortet (`{ error: { code, message, details } }`). */
 export class HttpError extends Error {
   constructor(
@@ -109,6 +123,15 @@ export class ServerApi {
   async fail(jobId: string, lockToken: string, error: string): Promise<{ retry: boolean; attempts: number }> {
     const res = await this.request("POST", `/worker/jobs/${encodeURIComponent(jobId)}/fail`, { lockToken, error });
     return res.json as { retry: boolean; attempts: number };
+  }
+
+  /**
+   * Meldet die wirksamen Werte dieses Workers und holt die in der UI gesetzten Einstellungen
+   * (`POST /worker/settings`, Entscheidung 0019 B). `null` = in der UI nicht gesetzt.
+   */
+  async settings(workerId: string, effective: SettingsEffective): Promise<SettingsReply> {
+    const res = await this.request("POST", "/worker/settings", { workerId, effective });
+    return (res.json ?? {}) as SettingsReply;
   }
 
   /**

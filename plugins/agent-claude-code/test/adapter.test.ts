@@ -70,7 +70,7 @@ describe("run: erfolgreicher Lauf", () => {
     plays(ws, "success-write-file");
     await collect(adapter().adapter.run(task(), ws));
     expect(ws.claude!.opts.timeoutMs).toBe(DEFAULT_TIMEOUT_MS);
-    expect(DEFAULT_TIMEOUT_MS).toBe(3_600_000);
+    expect(DEFAULT_TIMEOUT_MS).toBe(14_400_000);
   });
 
   it("legt ein frisches Konfigurationsverzeichnis auf tmpfs an und räumt es danach auf", async () => {

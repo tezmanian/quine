@@ -22,9 +22,9 @@ describe("quine-plugin.json", () => {
 
   it("Konfiguration: Zeitlimit mit Standard eine Stunde, Unbekanntes und Zu-Kleines werden abgelehnt", () => {
     const v = new ConfigValidator();
-    expect(v.validate(manifest, {})).toEqual({ imageVersion: "2.1.330", timeoutMs: 3_600_000 });
+    expect(v.validate(manifest, {})).toEqual({ imageVersion: "2.1.330", timeoutMs: 14_400_000 });
     expect(v.validate(manifest, { timeoutMs: 120_000 })).toEqual({ imageVersion: "2.1.330", timeoutMs: 120_000 });
-    expect(v.validate(manifest, { imageVersion: "2.2.0" })).toEqual({ imageVersion: "2.2.0", timeoutMs: 3_600_000 });
+    expect(v.validate(manifest, { imageVersion: "2.2.0" })).toEqual({ imageVersion: "2.2.0", timeoutMs: 14_400_000 });
     for (const bad of ["latest", "2.1", "v2.1.330", "2.1.330-beta", ""]) expect(() => v.validate(manifest, { imageVersion: bad })).toThrow(ConfigError);
     expect(() => v.validate(manifest, { timeoutMs: 10 })).toThrow(ConfigError);
     expect(() => v.validate(manifest, { timeoutMs: "1h" })).toThrow(ConfigError);
@@ -66,7 +66,7 @@ describe("Laden über den Plugin-Host", () => {
 
   it("imageVersion aus der Konfiguration kommt im Adapter und in detect an", async () => {
     const { host, loaded } = await load({ CLAUDE_CODE_OAUTH_TOKEN: "a" }, { imageVersion: "2.5.1" });
-    expect(loaded.config).toEqual({ imageVersion: "2.5.1", timeoutMs: 3_600_000 });
+    expect(loaded.config).toEqual({ imageVersion: "2.5.1", timeoutMs: 14_400_000 });
     expect(await (host.list("agent")[0]?.instance as AgentAdapter).detect()).toMatchObject({ version: "2.5.1" });
   });
 

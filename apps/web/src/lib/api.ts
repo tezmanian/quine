@@ -1,6 +1,6 @@
 import "server-only";
 import { serverFetch } from "./server-client";
-import type { Plan, PluginConfigView, PluginSummary, Project, Run, RunHistory, RunView, TaskView } from "./types";
+import type { Plan, PluginConfigView, PluginSummary, Project, Run, RunHistory, RunView, SettingsView, TaskView } from "./types";
 
 const enc = encodeURIComponent;
 
@@ -32,3 +32,7 @@ export const requestChanges = (taskId: string, comment: string): Promise<{ task:
   serverFetch(`/api/tasks/${enc(taskId)}/request-changes`, { method: "POST", body: { comment } });
 export const setPluginConfig = (name: string, config: Record<string, unknown>): Promise<PluginConfigView> =>
   serverFetch(`/api/plugins/${enc(name)}/config`, { method: "PUT", body: config });
+
+export const getSettings = (): Promise<SettingsView> => serverFetch("/api/settings");
+/** Teilmenge der Einstellungen ändern; `null` setzt einen Wert zurück. */
+export const patchSettings = (body: Record<string, unknown>): Promise<SettingsView> => serverFetch("/api/settings", { method: "PATCH", body });

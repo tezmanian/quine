@@ -10,6 +10,7 @@ import type { AgentEvent } from "@quine/plugin-sdk";
 import { ApiError, notFound, toHttpError } from "./errors.js";
 import type { Quine } from "./quine.js";
 import { taskView, taskViews, type RunView } from "./views.js";
+import { workerReportSchema } from "./settings.js";
 import { agentEventSchema, completeResultSchema } from "./worker-service.js";
 
 // ---------------------------------------------------------------------------
@@ -335,6 +336,10 @@ function mountApi(app: Hono, quine: Quine): void {
     return c.body(null, 204);
   });
 
+  // ---- Einstellungen (Entscheidung 0019, Baustein B): nur die in der UI gesetzten Werte; `null` setzt zurück
+  api.get("/settings", async (c) => c.json(await quine.settings.view()));
+  api.patch("/settings", async (c) => c.json(await quine.settings.update(await readBody(c, z.unknown()))));
+
   // ---- Plugins (Namen enthalten "/", deshalb Pfad von Hand zerlegen; %2F wird ebenfalls verstanden)
   api.get("/plugins", (c) => c.json(plugins.list()));
   api.get("/plugins/*", (c) => c.json(plugins.getConfig(pluginNameFromPath(c.req.path))));
@@ -371,6 +376,9 @@ function mountWorker(app: Hono, quine: Quine, token: string): void {
     const result = await worker.claim(input);
     return result ? c.json(result) : c.body(null, 204);
   });
+
+  // Der Worker meldet seine wirksamen Werte und bekommt die UI-Werte zurück (Entscheidung 0019, Baustein B).
+  api.post("/settings", async (c) => c.json(await quine.settings.report(await readBody(c, workerReportSchema))));
 
   api.post("/runs/:id/events", async (c) => {
     const parsed = await readBody(c, eventsBody);

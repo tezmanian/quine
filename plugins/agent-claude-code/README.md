@@ -108,7 +108,7 @@ der Server nimmt dann seine Wartezeit `QUINE_LIMIT_FALLBACK_MS`.
 ## Abbruch und Zeitlimit
 
 `cancel(runId)` beendet den Prozess über `kill()` (SIGTERM, nach 5 s SIGKILL; Kindprozesse laufen bis zum `destroy` der Sandbox weiter). Der laufende `run` meldet danach `done { ok: false }`.
-Ein Verbraucher, der die Schleife früher verlässt, beendet den Prozess ebenfalls. Höchstdauer eines Laufs: Konfiguration `timeoutMs` (Standard 1 Stunde).
+Ein Verbraucher, der die Schleife früher verlässt, beendet den Prozess ebenfalls. Harte Obergrenze der Dauer eines Laufs: Konfiguration `timeoutMs` (Standard 4 Stunden). Das übliche Zeitlimit (`agent.timeoutMs`, Standard 2 Stunden) stellt der Betreiber in der Web-UI ein; der Worker erzwingt es selbst und bricht früher ab (Entscheidung 0019).
 
 ## Prüfen
 

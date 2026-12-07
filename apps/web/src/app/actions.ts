@@ -6,6 +6,7 @@ import { redirect } from "next/navigation";
 import * as api from "@/lib/api";
 import { fieldsFromSchema, parseFormValues, unknownKeys, type FormValues } from "@/lib/config-form";
 import { createProjectBody, updateProjectBody } from "@/lib/project-form";
+import { patchFromForm, resetPatch } from "@/lib/settings-form";
 import { ServerError } from "@/lib/server-client";
 import { SESSION_COOKIE, SESSION_TTL_MS, checkPassword, createSessionToken, safeNext } from "@/lib/session";
 
@@ -157,4 +158,43 @@ export async function deletePatchAction(_prev: ActionState | undefined, form: Fo
   }
   revalidatePath(`/tasks/${taskId}`);
   return { ok: true, message: "Patch gelöscht" };
+}
+
+/**
+ * Speichert die Felder eines Abschnitts der Einstellungen (Entscheidung 0019, Baustein B). Die Eingaben werden hier geprüft
+ * (Zahl, Bereich, Einheit); der Server prüft sie noch einmal. Ein leeres Feld setzt den Wert in der UI zurück.
+ */
+export async function saveSettingsAction(prev: ActionState | undefined, form: FormData): Promise<ActionState> {
+  // „Zurücksetzen“ ist ein Knopf im selben Formular (Formulare lassen sich nicht verschachteln): `reset` nennt das Feld.
+  const reset = text(form, "reset");
+  if (reset !== "") {
+    const m = /^project:([^:]+):(.+)$/.exec(reset);
+    const target = new FormData();
+    target.set("key", m ? (m[2] as string) : reset);
+    if (m) target.set("projectId", m[1] as string);
+    return resetSettingAction(prev, target);
+  }
+  const { patch, errors } = patchFromForm(form);
+  if (Object.keys(errors).length > 0) return { ok: false, error: Object.values(errors).join(" "), fieldErrors: errors };
+  if (Object.keys(patch).length === 0) return { ok: false, error: "Es gibt nichts zu speichern." };
+  try {
+    await api.patchSettings(patch);
+  } catch (error) {
+    return fail(error);
+  }
+  revalidatePath("/settings");
+  return { ok: true, message: "Gespeichert. Die Worker übernehmen die Werte ohne Neustart." };
+}
+
+/** „Zurücksetzen“: nimmt den in der UI gesetzten Wert zurück; dann gilt wieder Umgebung/Datei bzw. der Standard. */
+export async function resetSettingAction(_prev: ActionState | undefined, form: FormData): Promise<ActionState> {
+  const patch = resetPatch(text(form, "key"), text(form, "projectId") || undefined);
+  if (!patch) return { ok: false, error: "Unbekannte Einstellung" };
+  try {
+    await api.patchSettings(patch);
+  } catch (error) {
+    return fail(error);
+  }
+  revalidatePath("/settings");
+  return { ok: true, message: "Zurückgesetzt" };
 }

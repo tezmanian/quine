@@ -10,6 +10,7 @@ import { PluginsConfigStore } from "./plugins-config.js";
 import { PatchStore } from "./patch-store.js";
 import { RunHistory } from "./run-history.js";
 import { Scheduler } from "./scheduler.js";
+import { SettingsService } from "./settings.js";
 import { TaskService } from "./task-service.js";
 import { TicketStore } from "./tickets.js";
 import { UnitOfWork } from "./unit.js";
@@ -60,6 +61,8 @@ export interface Quine {
   history: RunHistory;
   /** Patches gescheiterter Läufe (`<dataDir>/runs/<runId>/changes.patch`) */
   patches: PatchStore;
+  /** Einstellungen der Web-UI (`<dataDir>/settings.json`, Entscheidung 0019 B) */
+  settings: SettingsService;
   close(): Promise<void>;
 }
 
@@ -120,6 +123,8 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   const tickets = new TicketStore(now);
   const history = new RunHistory(config.dataDir, now, log, config.runLogMaxBytes);
   const patches = new PatchStore(config.dataDir, log, config.patchMaxBytes);
+  const settings = new SettingsService(config.dataDir, log, async (id) => (await storage.projects.get(id)) !== undefined, now);
+  await settings.load();
   bus.onAny((event) => {
     if (event.type === "run.event") history.append(event.runId, event.event, { seq: event.seq, at: event.at });
   });
@@ -152,6 +157,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     tickets,
     history,
     patches,
+    settings,
     async close() {
       if (closed) return;
       closed = true;

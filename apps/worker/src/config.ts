@@ -33,7 +33,7 @@ export interface WorkerConfig {
   /** Autor und Committer der Commits des Workers (`QUINE_GIT_AUTHOR_NAME`/`QUINE_GIT_AUTHOR_EMAIL`) */
   gitAuthorName: string;
   gitAuthorEmail: string;
-  /** Wie viele Jobs gleichzeitig laufen (`QUINE_WORKER_CONCURRENCY`, Standard 1) */
+  /** Wie viele Jobs gleichzeitig laufen, ohne UI-Wert (`QUINE_WORKER_CONCURRENCY`, Standard 1); die Web-UI hat Vorrang (Entscheidung 0019 B) */
   concurrency: number;
   /** Wartezeit zwischen zwei Abfragen, wenn es nichts zu tun gibt */
   pollMs: number;

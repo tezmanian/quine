@@ -21,8 +21,8 @@
       "timeoutMs": {
         "type": "integer",
         "minimum": 60000,
-        "default": 3600000,
-        "description": "Höchstdauer eines Laufs; danach wird claude beendet (Ereignis done mit ok=false)"
+        "default": 14400000,
+        "description": "Harte Obergrenze der Dauer eines Laufs (Standard 4 Stunden); danach wird claude beendet (Ereignis done mit ok=false). Das übliche Zeitlimit stellt der Betreiber in der Web-UI ein (agent.timeoutMs, Standard 2 Stunden); der Worker erzwingt es selbst und bricht den Lauf früher ab"
       }
     },
     "additionalProperties": false

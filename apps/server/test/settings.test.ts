@@ -1,0 +1,185 @@
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { setup, tempDir, TOKEN } from "./helpers.js";
+import type { SettingsView, WorkerSettingsReply } from "../src/settings.js";
+
+type ErrorReply = { error: { code: string; message: string; details?: unknown } };
+
+const report = (over: Record<string, unknown> = {}) => ({
+  workerId: "w1",
+  effective: {
+    "worker.concurrency": { value: 3, source: "env" },
+    "agent.timeoutMs": { value: 7_200_000, source: "default" },
+    "agent.maxTimeoutMs": 14_400_000,
+  },
+  ...over,
+});
+
+describe("GET/PATCH /api/settings", () => {
+  it("ohne Datei: nichts gesetzt, Standardwerte angezeigt", async () => {
+    const h = await setup();
+    const r = await h.api<SettingsView>("GET", "/api/settings");
+    expect(r.status).toBe(200);
+    expect(r.json.global["worker.concurrency"]).toEqual({ ui: null, default: 1 });
+    expect(r.json.global["agent.timeoutMs"]).toEqual({ ui: null, default: 7_200_000 });
+    expect(r.json.global["snapshot.intervalMs"]).toEqual({ ui: null, default: 600_000 });
+    expect(r.json.projects).toEqual({});
+    expect(r.json.workers).toEqual([]);
+    expect(existsSync(join(h.dataDir, "settings.json"))).toBe(false);
+  });
+
+  it("setzt Werte, schreibt die Datei und setzt mit null zurück", async () => {
+    const h = await setup();
+    const r = await h.api<SettingsView>("PATCH", "/api/settings", { "worker.concurrency": 4, "agent.timeoutMs": 3_600_000 });
+    expect(r.status).toBe(200);
+    expect(r.json.global["worker.concurrency"].ui).toBe(4);
+    expect(JSON.parse(readFileSync(join(h.dataDir, "settings.json"), "utf8")).global).toEqual({ "worker.concurrency": 4, "agent.timeoutMs": 3_600_000 });
+
+    const reset = await h.api<SettingsView>("PATCH", "/api/settings", { "worker.concurrency": null });
+    expect(reset.json.global["worker.concurrency"].ui).toBeNull();
+    expect(reset.json.global["agent.timeoutMs"].ui).toBe(3_600_000); // unberührt
+  });
+
+  it.each([
+    [{ "worker.concurrency": 0 }, "worker.concurrency muss mindestens 1 sein"],
+    [{ "worker.concurrency": 9 }, "worker.concurrency darf höchstens 8 sein"],
+    [{ "worker.concurrency": 1.5 }, "ganze Zahl"],
+    [{ "worker.concurrency": "2" }, "muss eine Zahl sein"],
+    [{ "agent.timeoutMs": 59_999 }, "mindestens 1 Minute"],
+    [{ "snapshot.intervalMs": -1 }, "nicht negativ"],
+    [{ "gibtsnicht": 1 }, "Unbekannte Einstellung: gibtsnicht"],
+    [{ projects: { x: { "agent.timeoutMs": 1 } } }, "Unbekannte Einstellung: agent.timeoutMs"],
+  ])("400 mit deutscher Meldung: %j", async (body, text) => {
+    const h = await setup();
+    const r = await h.api<ErrorReply>("PATCH", "/api/settings", body);
+    expect(r.status).toBe(400);
+    expect(r.json.error.code).toBe("invalid_settings");
+    expect(JSON.stringify(r.json.error)).toContain(text);
+    expect(existsSync(join(h.dataDir, "settings.json"))).toBe(false);
+  });
+
+  it("0 bei snapshot.intervalMs ist erlaubt (aus); alles oder nichts bei Fehlern", async () => {
+    const h = await setup();
+    expect((await h.api("PATCH", "/api/settings", { "snapshot.intervalMs": 0 })).status).toBe(200);
+    const bad = await h.api("PATCH", "/api/settings", { "worker.concurrency": 2, "agent.timeoutMs": 1 });
+    expect(bad.status).toBe(400);
+    const r = await h.api<SettingsView>("GET", "/api/settings");
+    expect(r.json.global["snapshot.intervalMs"].ui).toBe(0);
+    expect(r.json.global["worker.concurrency"].ui).toBeNull();
+  });
+
+  it("Werte je Projekt; unbekanntes Projekt: 404", async () => {
+    const h = await setup();
+    const p = await h.project();
+    const r = await h.api<SettingsView>("PATCH", "/api/settings", { projects: { [p.id]: { "snapshot.intervalMs": 0 } } });
+    expect(r.json.projects).toEqual({ [p.id]: { "snapshot.intervalMs": 0 } });
+    const none = await h.api<ErrorReply>("PATCH", "/api/settings", { projects: { gibtsnicht: { "snapshot.intervalMs": 5 } } });
+    expect(none.status).toBe(404);
+    expect(none.json.error.message).toContain("gibtsnicht");
+    const back = await h.api<SettingsView>("PATCH", "/api/settings", { projects: { [p.id]: { "snapshot.intervalMs": null } } });
+    expect(back.json.projects).toEqual({});
+  });
+
+  it("leerer oder kaputter Body: 400", async () => {
+    const h = await setup();
+    expect((await h.request("PATCH", "/api/settings")).status).toBe(400);
+    expect((await h.request("PATCH", "/api/settings", "{kaputt")).status).toBe(400);
+    expect((await h.api("PATCH", "/api/settings", [1])).status).toBe(400);
+  });
+
+  it("schreibt atomar: kein Rest der temporären Datei, gleichzeitige Änderungen überschreiben sich nicht", async () => {
+    const h = await setup();
+    const results = await Promise.all([
+      h.api("PATCH", "/api/settings", { "worker.concurrency": 2 }),
+      h.api("PATCH", "/api/settings", { "agent.timeoutMs": 120_000 }),
+      h.api("PATCH", "/api/settings", { "snapshot.intervalMs": 5 }),
+    ]);
+    expect(results.map((r) => r.status)).toEqual([200, 200, 200]);
+    expect(JSON.parse(readFileSync(join(h.dataDir, "settings.json"), "utf8")).global).toEqual({ "worker.concurrency": 2, "agent.timeoutMs": 120_000, "snapshot.intervalMs": 5 });
+    expect(readdirSync(h.dataDir).filter((f) => f.endsWith(".tmp"))).toEqual([]);
+  });
+
+  it("Neustart behält die Werte", async () => {
+    const dataDir = tempDir();
+    const a = await setup({ config: { dataDir } });
+    await a.api("PATCH", "/api/settings", { "worker.concurrency": 5 });
+    await a.quine.close();
+    const b = await setup({ config: { dataDir } });
+    expect((await b.api<SettingsView>("GET", "/api/settings")).json.global["worker.concurrency"].ui).toBe(5);
+  });
+
+  it("kaputte settings.json: Standardwerte, Warnung, Datei bleibt bis zum nächsten PATCH", async () => {
+    const dataDir = tempDir();
+    const file = join(dataDir, "settings.json");
+    writeFileSync(file, "{ kaputt");
+    const warnings: string[] = [];
+    const h = await setup({ config: { dataDir }, logger: { debug() {}, info() {}, error() {}, warn: (m) => void warnings.push(m) } });
+    expect(warnings.some((w) => w.includes("settings.json"))).toBe(true);
+    expect((await h.api<SettingsView>("GET", "/api/settings")).json.global["worker.concurrency"].ui).toBeNull();
+    expect(readFileSync(file, "utf8")).toBe("{ kaputt");
+    expect((await h.api("PATCH", "/api/settings", { "worker.concurrency": 2 })).status).toBe(200);
+    expect(JSON.parse(readFileSync(file, "utf8")).global).toEqual({ "worker.concurrency": 2 });
+  });
+
+  it("settings.json mit ungültigem Wert wird ignoriert", async () => {
+    const dataDir = tempDir();
+    writeFileSync(join(dataDir, "settings.json"), JSON.stringify({ global: { "worker.concurrency": 99 } }));
+    const h = await setup({ config: { dataDir } });
+    expect((await h.api<SettingsView>("GET", "/api/settings")).json.global["worker.concurrency"].ui).toBeNull();
+  });
+});
+
+describe("POST /worker/settings", () => {
+  it("nur mit Worker-Token", async () => {
+    const h = await setup();
+    expect((await h.worker("/settings", report(), null)).status).toBe(401);
+    expect((await h.worker("/settings", report(), "falsch")).status).toBe(401);
+    expect((await h.worker("/settings", report(), TOKEN)).status).toBe(200);
+  });
+
+  it("antwortet mit den UI-Werten (null = nicht gesetzt) und Projektwerten", async () => {
+    const h = await setup();
+    const p = await h.project();
+    await h.api("PATCH", "/api/settings", { "agent.timeoutMs": 600_000, projects: { [p.id]: { "snapshot.intervalMs": 0 } } });
+    const r = await h.worker<WorkerSettingsReply>("/settings", report());
+    expect(r.json).toEqual({
+      values: { "worker.concurrency": null, "agent.timeoutMs": 600_000, "snapshot.intervalMs": null },
+      projects: { [p.id]: { "snapshot.intervalMs": 0 } },
+    });
+  });
+
+  it("merkt sich die letzte Meldung je Worker; GET /api/settings zeigt sie", async () => {
+    const h = await setup();
+    await h.worker("/settings", report());
+    await h.worker("/settings", report({ workerId: "w2" }));
+    await h.worker("/settings", report({ workerId: "w2", effective: { "worker.concurrency": { value: 2, source: "file" }, "agent.timeoutMs": { value: 1, source: "file" } } }));
+    const r = await h.api<SettingsView>("GET", "/api/settings");
+    expect(r.json.workers.map((w) => w.workerId).sort()).toEqual(["w1", "w2"]);
+    const w1 = r.json.workers.find((w) => w.workerId === "w1");
+    expect(w1?.effective["worker.concurrency"]).toEqual({ value: 3, source: "env" });
+    expect(r.json.workers.find((w) => w.workerId === "w2")?.effective["worker.concurrency"]).toEqual({ value: 2, source: "file" }); // letzte Meldung gilt
+    expect(Date.parse(w1?.reportedAt ?? "")).not.toBeNaN();
+  });
+
+  it("alte Meldungen fallen nach zehn Minuten weg", async () => {
+    let now = new Date("2026-12-07T10:00:00Z");
+    const h = await setup({ now: () => now });
+    await h.worker("/settings", report());
+    now = new Date("2026-12-07T10:11:00Z");
+    expect((await h.api<SettingsView>("GET", "/api/settings")).json.workers).toEqual([]);
+  });
+
+  it("ungültige Meldung: 400", async () => {
+    const h = await setup();
+    expect((await h.worker("/settings", { effective: {} })).status).toBe(400);
+    expect((await h.worker("/settings", report({ effective: { "worker.concurrency": { value: 1, source: "ui" }, "agent.timeoutMs": { value: 1, source: "env" } } }))).status).toBe(400);
+  });
+
+  it("UI-Token schützt /api/settings, nicht aber die Worker-Route", async () => {
+    const h = await setup({ config: { uiToken: "ui-geheim" } });
+    expect((await h.request("GET", "/api/settings")).status).toBe(401);
+    expect((await h.api("GET", "/api/settings")).status).toBe(200);
+    expect((await h.worker("/settings", report())).status).toBe(200);
+  });
+});
