@@ -9,7 +9,8 @@ import { SAFE_GIT_ARGS, assertCloneConfig, baseGitEnv, excludeWorkDir, runGit, s
  * Zwischenstände eines laufenden Builds sichern und beim nächsten Lauf weitermachen (Entscheidung 0019, Baustein C).
  *
  * - **Sichern:** Der Worker legt auf dem Host einen Commit des ganzen Arbeitsstands an (Index in einer temporären Datei, `.quine/`
- *   ausgenommen; der echte Index, der Arbeitsordner und die Referenzen des Klons bleiben unberührt) und pusht ihn mit
+ *   ausgenommen; der echte Index, der Arbeitsordner und die Referenzen des Klons bleiben unberührt, bis auf die Referenz
+ *   `refs/remotes/origin/quine-wip/<taskId>`, die Git beim Push nebenbei anlegt) und pusht ihn mit
  *   `--force-with-lease` auf `refs/heads/quine-wip/<taskId>`. Eltern des Commits ist der Startstand des Klons.
  * - **Weitermachen:** `restoreSnapshot` wendet den Diff „Eltern → Sicherung“ als nicht committete Änderungen auf den neuen Klon an.
  * - **Aufräumen:** `deleteSnapshotBranch`.
