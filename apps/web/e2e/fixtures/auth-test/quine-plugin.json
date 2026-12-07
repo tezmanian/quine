@@ -4,12 +4,32 @@
   "extensionPoint": "auth",
   "displayName": "Test-Anmeldung",
   "description": "Nur für die Playwright-Tests der Web-UI (apps/web/e2e). Wird nie in Produktionsordnern geladen.",
+  "permissions": {},
   "configSchema": {
     "type": "object",
     "properties": {
-      "variant": { "type": "string", "enum": ["redirect", "form"], "default": "redirect" },
-      "allowedUsers": { "type": "array", "items": { "type": "string" }, "default": [] },
-      "allowedGroups": { "type": "array", "items": { "type": "string" }, "default": [] }
+      "variant": {
+        "type": "string",
+        "enum": [
+          "redirect",
+          "form"
+        ],
+        "default": "redirect"
+      },
+      "allowedUsers": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "default": []
+      },
+      "allowedGroups": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "default": []
+      }
     },
     "additionalProperties": false
   }

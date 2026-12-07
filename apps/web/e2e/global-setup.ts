@@ -131,6 +131,12 @@ export async function startStack({ serverPort, webPort, auth = false }: StackOpt
     logger: silent,
     pluginLogger: () => silent,
   });
+  // Lädt der Host die Test-Anbieter nicht (z. B. ungültiges Manifest), wäre die Anmeldung still aus und die Tests liefen gegen eine offene UI.
+  if (auth && !quine.auth) {
+    const failed = quine.plugins.list().filter((p) => p.status === "failed").map((p) => `${p.name}: ${p.error?.message ?? ""}`);
+    await quine.close();
+    throw new Error(`Test-Anbieter nicht aktiv; Anmeldung wäre aus. ${failed.join("; ")}`);
+  }
   const server: RunningServer = await listen(quine, { port: serverPort, host: "127.0.0.1" });
 
   const prepared: PreparedWorker = await prepareWorker({
