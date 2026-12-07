@@ -27,9 +27,13 @@ describe("msw bei gesetzten Proxy-Variablen (Sandbox)", () => {
         NODE_USE_ENV_PROXY: "1",
         NO_PROXY: "",
         no_proxy: "",
+        // Ohne Farben: In der CI setzt Vitest sonst Steuerzeichen zwischen „Tests“ und die Zahl.
+        NO_COLOR: "1",
+        FORCE_COLOR: "0",
       },
     });
-    expect(r.status, `${r.stdout}\n${r.stderr}`).toBe(0);
-    expect(r.stdout + r.stderr).toMatch(/Tests\s+\d+ passed/);
+    const out = `${r.stdout}\n${r.stderr}`.replace(/\u001b\[[0-9;]*m/g, "");
+    expect(r.status, out).toBe(0);
+    expect(out).toMatch(/Tests\s+\d+ passed/);
   }, 130_000);
 });
