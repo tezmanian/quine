@@ -1,0 +1,29 @@
+{
+  "name": "@quine/plugin-auth-github",
+  "version": "0.1.0",
+  "extensionPoint": "auth",
+  "displayName": "GitHub",
+  "description": "Anmeldung mit GitHub (OAuth App, Web-Flow mit state und PKCE); subject ist die numerische GitHub-ID",
+  "permissions": {
+    "network": ["github.com", "api.github.com"],
+    "secrets": ["GITHUB_OAUTH_CLIENT_ID", "GITHUB_OAUTH_CLIENT_SECRET"]
+  },
+  "configSchema": {
+    "type": "object",
+    "properties": {
+      "allowedUsers": {
+        "type": "array",
+        "items": { "type": "string", "minLength": 1 },
+        "default": [],
+        "description": "GitHub-Logins, die sich anmelden dürfen (leer = keine Einschränkung durch diese Liste); wertet der Server aus"
+      },
+      "allowedGroups": {
+        "type": "array",
+        "items": { "type": "string", "minLength": 1 },
+        "default": [],
+        "description": "GitHub-Organisationen, deren Mitglieder sich anmelden dürfen; nicht leer = zusätzlich Scope read:org. Wertet der Server aus"
+      }
+    },
+    "additionalProperties": false
+  }
+}

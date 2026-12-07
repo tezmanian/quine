@@ -27,6 +27,7 @@ packages/
   core/       Plugin-Host, Event-Bus, Workflow-Engine
 plugins/
   agent-claude-code/
+  auth-github/
   sandbox-docker/
   scm-github/
   storage-sqlite/
@@ -129,6 +130,16 @@ Beispiel `quine-plugin.json`:
 - **`openPullRequest`** (`pulls.create`; `head` = Branch, `base`, Titel, Text). Gibt es für den Branch schon einen offenen PR (HTTP 422), wird er gesucht und zurückgegeben: ein Wiederholen ist unschädlich. **`getPullRequest`** meldet `open`, `closed` oder `merged` (`merged` oder `merged_at`). **`comment`** schreibt unter die PR-Nummer (`issues.createComment`).
 - **Fehler** sind `ScmError` mit klarer deutscher Meldung (HTTP-Status, Text von GitHub, Hinweis für 401/403/404; Netzfehler als „nicht erreichbar“). Das Token (und seine Base64-Form) wird aus jeder Meldung entfernt; Octokit-Fehler werden nie unverändert weitergereicht. Jeder Aufruf hat ein Zeitlimit von 30 s. Octokit schreibt nie selbst auf die Konsole: sein Logging (auch die erwartete 422 bei einem vorhandenen PR) geht über das Logging des Plugins, auf Stufe `debug`, ohne Token.
 - **Tests:** gegen eine gemockte API mit msw (`msw/node`). Begründung: msw fängt `fetch` auf Netzwerkebene ab, also so, wie Octokit es wirklich aufruft (Anfrage, Header, Statuscodes, Fehlerantworten), und braucht keinen Eingriff in den Code; `nock` ist auf `http`/`https` ausgelegt. Ein echter Lauf steht in `plugins/scm-github/VERIFIED.md`. `try-pr` prüft dabei auch den Klon eines (privaten) Repos über `SandboxProvider.create({ gitEnv })` mit dem Docker-Plugin (`--no-sandbox` überspringt das).
+
+## plugins/auth-github
+
+`GithubAuthProvider` (`AuthProvider`, Kennung `github`, Anzeige „Mit GitHub anmelden“): Anmeldung über eine GitHub **OAuth App** (Web-Flow mit `state` und PKCE), Entscheidung 0017, Abschnitt 3. Rechte laut Manifest: `network: ["github.com", "api.github.com"]`, `secrets: ["GITHUB_OAUTH_CLIENT_ID", "GITHUB_OAUTH_CLIENT_SECRET"]`; Konfiguration `allowedUsers` und `allowedGroups` (beide Listen, Standard `[]`; der Server wertet sie aus, das Plugin liest `allowedGroups` nur, um `read:org` anzufordern). Die Secrets werden erst bei `start`/`complete` gelesen.
+
+- **`start`** baut nur die URL (`client_id`, `redirect_uri`, Scope `read:user`, mit `allowedGroups` zusätzlich `read:org`, `state`, `code_challenge`, S256): kein Netzaufruf, nichts gespeichert, keine Logs. Der Server ruft es auch beim Auflisten der Anbieter mit einer Platzhalter-Adresse auf.
+- **PKCE ohne Speicher:** `code_verifier = base64url(HMAC-SHA256(GITHUB_OAUTH_CLIENT_SECRET, "quine-pkce:" + state))`; `complete` berechnet ihn aus `expectedState` neu. Ein Secret-Wechsel macht laufende Anmeldungen ungültig.
+- **`complete`** prüft `state` zeitkonstant, tauscht den Code (`POST github.com/login/oauth/access_token`, auch Fehler im 200-Body), liest `GET /user` (`subject` = numerische ID) und mit `allowedGroups` `GET /user/orgs` (paginiert) als `groups`. Das GitHub-Token wird nach der Prüfung verworfen, nie gespeichert oder geloggt. Weiterleitungen werden nicht verfolgt.
+- **Fehler** sind `AuthError` (im Plugin definiert, das SDK hat keine) mit deutscher Meldung ohne Secrets, Code, Token und Verifier.
+- **Tests:** msw wie bei `scm-github` (inklusive Proxy-Schutz); der echte Login steht offen in `plugins/auth-github/VERIFIED.md`.
 
 ## plugins/tracker-github-issues
 
