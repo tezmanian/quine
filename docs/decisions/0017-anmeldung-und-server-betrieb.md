@@ -98,6 +98,8 @@ Der Server prüft die Rolle bei jedem Aufruf, nicht nur die UI.
 
 **Nachtrag (2026-12-07, vom Betreiber freigegeben, SDK):** `AuthStore` bekommt `deleteSession(id)` (Abmelden löscht die Sitzung) und `deleteExpired(now)` (abgelaufene Sitzungen und States, stündlich vom Server gerufen). `AuthProvider` bekommt das Pflichtfeld `kind: "redirect" | "form"` (ohne Nebenwirkung, gleich dem `kind` aus `start`); der Probeaufruf von `start` beim Auflisten der Anbieter und `kind: null` entfallen. Der Server prüft das Feld beim Laden des Plugins. Weitere Folgen: `/events` ist an die Sitzung gebunden (Close-Code 4401), Fehlversuche zählen auch je Benutzername und Identität (nur Verzögerung), `X-Forwarded-For` gilt nur mit `QUINE_TRUST_PROXY=1`.
 
+**Nachtrag 2026-12-07 (Aufgabe #31, vom Betreiber freigegeben, SDK):** Für den Speicher bekommt das SDK `AuthStore` (Benutzer, Identitäten, Sitzungen, Login-States), `StorageProvider.auth?` (optional; Speicher ohne `auth` erlauben keine Anmeldung) und `Task.createdBy?`. `AuthError` gehört nicht in `packages/core`; das Plugin wirft eigene Fehler, der Server übersetzt sie. `decidedBy` ist kein neues Feld: Wer einen Plan freigegeben oder abgelehnt hat, steht weiter in `Plan.approval.by`.
+
 ## 3. `plugins/auth-github`
 
 - GitHub **OAuth App** (nicht GitHub App), Web-Flow mit `state` und PKCE. Scope nur `read:user`; mit `allowedGroups` zusätzlich `read:org`, um die Mitgliedschaft in Organisationen zu prüfen.
