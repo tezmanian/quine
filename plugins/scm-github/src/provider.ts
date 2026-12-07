@@ -124,7 +124,7 @@ export function describeError(error: unknown, action: string, token: string | un
     e.status === 401
       ? " – das Token ist ungültig oder abgelaufen (GITHUB_TOKEN)"
       : e.status === 403
-        ? " – dem Token fehlt die Berechtigung (nötig: Contents und Pull requests je „Read and write“, für die CI-Reparatur auch Actions „Read and write“) oder das Limit der API ist erreicht"
+        ? " – dem Token fehlt die Berechtigung (nötig: Contents und Pull requests je „Read and write“, für die CI-Reparatur auch Checks „Read“ und Actions „Read and write“) oder das Limit der API ist erreicht"
         : e.status === 404
           ? " – Repo oder Pull Request nicht gefunden, oder das Token hat darauf keinen Zugriff"
           : "";

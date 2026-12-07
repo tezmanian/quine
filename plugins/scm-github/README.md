@@ -4,7 +4,7 @@
 
 ## Einrichten
 
-1. Ein **fein granuliertes Token** anlegen (GitHub → Settings → Developer settings → Personal access tokens → Fine-grained): nur die nötigen Repos, Berechtigungen **Contents: Read and write** und **Pull requests: Read and write**. Für die Reparatur roter CI (Entscheidung 0022) zusätzlich **Actions: Read and write**: *Read* für die Logs der CI-Jobs, *Write* für „Re-run failed jobs“. Fehlt das Recht, startet Quine die CI nicht neu und liest die Logs nur, soweit das Token es erlaubt.
+1. Ein **fein granuliertes Token** anlegen (GitHub → Settings → Developer settings → Personal access tokens → Fine-grained): nur die nötigen Repos, Berechtigungen **Contents: Read and write** und **Pull requests: Read and write**. Für die Reparatur roter CI (Entscheidung 0022) zusätzlich **Checks: Read** (Check-Runs zum Kopf-Commit; ohne dieses Recht bleibt die Reparatur aus) und **Actions: Read and write**: *Read* für die Logs der CI-Jobs, *Write* für „Re-run failed jobs“. Fehlt das Recht, startet Quine die CI nicht neu und liest die Logs nur, soweit das Token es erlaubt.
 2. Als Secret ablegen: `GITHUB_TOKEN=<Token>` in `<QUINE_DATA_DIR>/.env` des Servers **und** des Workers (steht in `.gitignore`) oder als Umgebungsvariable. Das Token gelangt nie in die Sandbox.
 3. Beim Anlegen eines Projekts: `scmPlugin: "@quine/plugin-scm-github"`, `repoUrl: "https://github.com/<owner>/<repo>"`. Andere Adressen lehnt der Server mit 400 ab.
 4. Optional in `plugins.json` (Server): `"@quine/plugin-scm-github": { "defaultBase": "main" }` – der Branch, in den Pull Requests zielen.
