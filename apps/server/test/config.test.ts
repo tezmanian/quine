@@ -195,3 +195,29 @@ describe("QUINE_HOST und QUINE_UI_TOKEN", () => {
     expect(loadConfig({ QUINE_DATA_DIR: dir }).config).toMatchObject({ host: "0.0.0.0", uiToken: "aus-datei" });
   });
 });
+
+describe("QUINE_BOOTSTRAP_ADMIN und QUINE_DEFAULT_ROLE (Entscheidung 0017)", () => {
+  const load = (env: Record<string, string>) => loadConfig({ QUINE_DATA_DIR: tempDir(), ...env }).config;
+
+  it("Standard: kein Bootstrap-Admin, neue Benutzer sind viewer", () => {
+    const config = load({});
+    expect(config.bootstrapAdmin).toBeUndefined();
+    expect(config.defaultRole).toBe("viewer");
+  });
+
+  it("liest beide Variablen (Rolle ohne Beachtung der Schreibweise, Login ohne Leerraum am Rand)", () => {
+    const config = load({ QUINE_BOOTSTRAP_ADMIN: " ada ", QUINE_DEFAULT_ROLE: "Member" });
+    expect(config.bootstrapAdmin).toBe("ada");
+    expect(config.defaultRole).toBe("member");
+  });
+
+  it("eine leere Variable zählt als nicht gesetzt", () => {
+    const config = load({ QUINE_BOOTSTRAP_ADMIN: "", QUINE_DEFAULT_ROLE: "" });
+    expect(config.bootstrapAdmin).toBeUndefined();
+    expect(config.defaultRole).toBe("viewer");
+  });
+
+  it("ungültige Rolle: klare Startfehlermeldung", () => {
+    expect(() => load({ QUINE_DEFAULT_ROLE: "chef" })).toThrow(/QUINE_DEFAULT_ROLE: "chef" ist keine Rolle \(erlaubt: admin, member, viewer\)/);
+  });
+});

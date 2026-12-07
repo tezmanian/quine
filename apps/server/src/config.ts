@@ -1,6 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { UserRole } from "@quine/plugin-sdk";
 import { readEnvFile } from "./dotenv.js";
 
 export type Env = Readonly<Record<string, string | undefined>>;
@@ -47,6 +48,12 @@ export interface ServerConfig {
   runLogMaxBytes: number;
   /** Höchstgröße eines Patches gescheiterter Läufe in Bytes (`QUINE_PATCH_MAX_BYTES`, Standard 20 MiB; Worker und Server gleich setzen) */
   patchMaxBytes: number;
+  /** Login-Name des ersten Admins (`QUINE_BOOTSTRAP_ADMIN`, Entscheidung 0017); nur wirksam, solange es noch keinen Benutzer gibt */
+  bootstrapAdmin: string | undefined;
+  /** Rolle neuer Benutzer (`QUINE_DEFAULT_ROLE`: admin | member | viewer, Standard viewer) */
+  defaultRole: UserRole;
+  /** Grundwartezeit je Fehlversuch bei der Anmeldung in ms (wächst mit jedem Fehlversuch, höchstens 5 s); nur für Tests änderbar */
+  authFailDelayMs: number;
 }
 
 export interface LoadedConfig {
@@ -105,6 +112,18 @@ function publicUrlFrom(raw: string | undefined): string {
   return raw.trim().replace(/\/+$/, "");
 }
 
+const ROLES: readonly UserRole[] = ["admin", "member", "viewer"];
+
+/** `QUINE_DEFAULT_ROLE`: admin, member oder viewer (Standard viewer); alles andere ist ein Startfehler. */
+function roleFrom(raw: string | undefined): UserRole {
+  if (raw === undefined || raw.trim() === "") return "viewer";
+  const role = raw.trim().toLowerCase();
+  if (!(ROLES as readonly string[]).includes(role)) {
+    throw new Error(`QUINE_DEFAULT_ROLE: "${raw}" ist keine Rolle (erlaubt: admin, member, viewer)`);
+  }
+  return role as UserRole;
+}
+
 function intFrom(env: Env, name: string, fallback: number, min: number): number {
   const raw = env[name];
   if (raw === undefined || raw.trim() === "") return fallback;
@@ -149,6 +168,9 @@ export function loadConfig(processEnv: Env = process.env, overrides: Partial<Ser
     webOrigins: originsFrom(env["QUINE_WEB_ORIGIN"]),
     runLogMaxBytes: intFrom(env, "QUINE_RUN_LOG_MAX_BYTES", 5 * 1024 * 1024, 1024),
     patchMaxBytes: intFrom(env, "QUINE_PATCH_MAX_BYTES", 20 * 1024 * 1024, 1),
+    bootstrapAdmin: env["QUINE_BOOTSTRAP_ADMIN"]?.trim() || undefined,
+    defaultRole: roleFrom(env["QUINE_DEFAULT_ROLE"]),
+    authFailDelayMs: 400,
     ...definedOnly(overrides),
   };
   if (!isLoopbackHost(config.host) && config.uiToken === undefined) {

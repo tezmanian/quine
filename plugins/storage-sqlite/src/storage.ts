@@ -4,7 +4,8 @@ import { fileURLToPath } from "node:url";
 import Database, { type Database as SqliteDatabase } from "better-sqlite3";
 import { drizzle, type BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
 import { migrate } from "drizzle-orm/better-sqlite3/migrator";
-import type { EvidenceRecord, Plan, Project, Run, StorageProvider, Task } from "@quine/plugin-sdk";
+import type { AuthStore, EvidenceRecord, Plan, Project, Run, StorageProvider, Task } from "@quine/plugin-sdk";
+import { SqliteAuth } from "./auth.js";
 import { SqliteJobs } from "./jobs.js";
 import { SqliteRepo, type Scope } from "./repo.js";
 import { evidence, plans, projects, runs, tasks } from "./schema.js";
@@ -26,6 +27,7 @@ export interface SqliteStorageOptions {
 
 /** `StorageProvider` plus Schließen der Verbindung. */
 export interface SqliteStorage extends StorageProvider {
+  auth: AuthStore;
   close(): void;
 }
 
@@ -67,6 +69,7 @@ class Provider implements SqliteStorage {
   readonly runs: SqliteRepo<Run>;
   readonly evidence: SqliteRepo<EvidenceRecord>;
   readonly jobs: SqliteJobs;
+  readonly auth: SqliteAuth;
 
   private readonly scope: Scope;
   private savepoints = 0;
@@ -93,6 +96,7 @@ class Provider implements SqliteStorage {
     this.runs = new SqliteRepo<Run>("Lauf", db, runs, json("pullRequest"), this.scope);
     this.evidence = new SqliteRepo<EvidenceRecord>("Nachweis", db, evidence, json(), this.scope);
     this.jobs = new SqliteJobs(sqlite, db, this.scope, now);
+    this.auth = new SqliteAuth(db, this.scope);
   }
 
   migrate(): Promise<void> {

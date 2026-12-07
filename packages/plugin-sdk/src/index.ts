@@ -22,7 +22,8 @@ export type ExtensionPoint =
   | "analyzer"
   | "notifier"
   | "trigger"
-  | "workflow-step";
+  | "workflow-step"
+  | "auth";
 
 /** Inhalt von quine-plugin.json */
 export interface PluginManifest {
@@ -128,6 +129,8 @@ export interface Task {
   status: TaskStatus;
   priority: number; // 0 = höchste
   dependsOn: Id[];
+  /** Wer die Aufgabe angelegt hat: Benutzer-ID, `system` oder `github:<login>` (Entscheidung 0017). */
+  createdBy?: string;
   createdAt: IsoDate;
   updatedAt: IsoDate;
 }
@@ -351,9 +354,93 @@ export interface StorageProvider {
     /** Wie `complete`; mit `retryAfter` zurück in die Warteschlange, sonst endgültig `failed`. */
     fail(id: Id, lockToken: string, error: string, retryAfter?: IsoDate): Promise<void>;
   };
+  /** Benutzer, Sitzungen und Anmelde-States; nur nötig, wenn ein `auth`-Plugin aktiv ist (Entscheidung 0017). */
+  auth?: AuthStore;
   transaction<R>(fn: (s: StorageProvider) => Promise<R>): Promise<R>;
 }
 
+
+// ---------------------------------------------------------------------------
+// Erweiterungspunkt: Anmeldung (Entscheidung 0017)
+// ---------------------------------------------------------------------------
+
+export type UserRole = "admin" | "member" | "viewer";
+
+export interface User {
+  id: Id;
+  displayName: string;
+  role: UserRole;
+  disabled: boolean;
+  createdAt: IsoDate;
+  lastLoginAt?: IsoDate;
+}
+
+/** Zugang eines Benutzers über einen Anbieter; `provider` + `subject` sind zusammen eindeutig. */
+export interface UserIdentity {
+  id: Id;
+  provider: string;
+  subject: string;
+  userId: Id;
+  login?: string;
+  email?: string;
+  avatarUrl?: string;
+}
+
+/** Sitzung; gespeichert wird nur der SHA-256 des Tokens (hex), nie das Token. */
+export interface Session {
+  id: Id;
+  tokenHash: string;
+  userId: Id;
+  createdAt: IsoDate;
+  expiresAt: IsoDate;
+  lastSeenAt: IsoDate;
+}
+
+/** Einmaliger Wert gegen CSRF beim Rückruf eines Anbieters. */
+export interface AuthState {
+  id: Id;
+  state: string;
+  provider: string;
+  expiresAt: IsoDate;
+}
+
+export interface AuthStore {
+  users: Repo<User>;
+  identities: Repo<UserIdentity>;
+  sessions: Repo<Session>;
+  states: Repo<AuthState>;
+  findIdentity(provider: string, subject: string): Promise<UserIdentity | undefined>;
+  findSessionByHash(tokenHash: string): Promise<Session | undefined>;
+  /** Atomar und einmalig: löscht den State und gibt ihn zurück, wenn er existiert, zum Anbieter passt und nicht abgelaufen ist; sonst `undefined`. */
+  consumeState(state: string, provider: string, now: IsoDate): Promise<AuthState | undefined>;
+  /** Löscht alle Sitzungen eines Benutzers (Sperre). */
+  deleteSessionsOf(userId: Id): Promise<void>;
+}
+
+export interface ExternalIdentity {
+  provider: string; // Kennung des Plugins, z. B. "github"
+  subject: string; // stabile ID beim Anbieter (bei GitHub die numerische Benutzer-ID, nie der Login-Name)
+  login?: string;
+  name?: string;
+  email?: string;
+  avatarUrl?: string;
+  groups?: string[]; // z. B. GitHub-Organisationen/Teams oder OIDC-Gruppen, für Freigaberegeln
+}
+
+export type AuthStartResult =
+  | { kind: "redirect"; url: string; state: string } // GitHub, OIDC
+  | { kind: "form"; fields: { name: string; label: string; type: "text" | "password" }[] }; // auth-local
+
+export interface AuthProvider {
+  id: string;
+  displayName: string; // Text auf dem Login-Knopf
+  start(opts: { callbackUrl: string }): Promise<AuthStartResult>;
+  /**
+   * Redirect: Parameter des Rückrufs (code, state …). Formular: die eingegebenen Felder.
+   * Wirft bei jedem Fehler mit deutscher Meldung ohne Secrets. Ein Plugin speichert nichts selbst.
+   */
+  complete(input: Record<string, string>, opts: { callbackUrl: string; expectedState?: string }): Promise<ExternalIdentity>;
+}
 // ---------------------------------------------------------------------------
 // Erweiterungspunkt: Sandbox
 // ---------------------------------------------------------------------------

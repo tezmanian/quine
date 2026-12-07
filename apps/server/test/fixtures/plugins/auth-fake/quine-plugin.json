@@ -1,0 +1,17 @@
+{
+  "name": "@quine/plugin-auth-fake",
+  "version": "0.0.0",
+  "extensionPoint": "auth",
+  "displayName": "Fake-Anmeldung",
+  "description": "Test-Plugin: Anmeldung per Weiterleitung (redirect) oder Formular (form)",
+  "permissions": { "secrets": ["AUTH_FAKE_SECRET"] },
+  "configSchema": {
+    "type": "object",
+    "properties": {
+      "variant": { "type": "string", "enum": ["redirect", "form"], "default": "redirect" },
+      "allowedUsers": { "type": "array", "items": { "type": "string" }, "default": [] },
+      "allowedGroups": { "type": "array", "items": { "type": "string" }, "default": [] }
+    },
+    "additionalProperties": false
+  }
+}

@@ -15,6 +15,7 @@ export const EXTENSION_POINTS = [
   "notifier",
   "trigger",
   "workflow-step",
+  "auth",
 ] as const satisfies readonly ExtensionPoint[];
 
 // Prüft zur Compile-Zeit, dass die Liste alle Erweiterungspunkte des SDK enthält.

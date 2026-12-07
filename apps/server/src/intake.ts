@@ -281,7 +281,7 @@ export class Intake {
         if (SYNCABLE.has(known.status) && known.priority !== priority) await tx.tasks.update(known.id, { priority });
         return;
       }
-      await this.deps.tasks.createTaskFrom(tx, out, { projectId: project.id, title, body, priority, dependsOn: [] }, {
+      await this.deps.tasks.createTaskFrom(tx, out, { projectId: project.id, title, body, priority, dependsOn: [], createdBy: "system" }, {
         kind: "tracker",
         externalId: issue.externalId,
         url: issue.url,

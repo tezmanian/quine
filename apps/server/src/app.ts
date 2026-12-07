@@ -7,8 +7,10 @@ import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { z } from "zod";
 import { TASK_STATUSES } from "@quine/core";
 import type { AgentEvent, Task } from "@quine/plugin-sdk";
+import { SYSTEM, type Actor } from "./auth.js";
 import { ApiError, notFound, toHttpError } from "./errors.js";
 import type { Quine } from "./quine.js";
+import { accessFor, roleAllows } from "./roles.js";
 import { taskView as baseTaskView, taskViews as baseTaskViews, type RunView } from "./views.js";
 import { workerReportSchema } from "./settings.js";
 import { agentEventSchema, completeResultSchema } from "./worker-service.js";
@@ -150,6 +152,18 @@ const rejectBody = z
 const requestChangesBody = z.object({ comment: z.string().trim().min(1, "Kommentar ist Pflicht").max(10_000) }).strict();
 const configBody = z.record(z.unknown());
 
+const authStartBody = z.object({ callbackUrl: z.string().trim().min(1).max(2000) }).strict();
+const authCompleteBody = z
+  .object({ input: z.record(z.string().max(10_000)).default({}), callbackUrl: z.string().trim().min(1).max(2000) })
+  .strict();
+const userPatch = z
+  .object({
+    role: z.enum(["admin", "member", "viewer"]).optional(),
+    disabled: z.boolean().optional(),
+    displayName: z.string().trim().min(1).max(200).optional(),
+  })
+  .strict();
+
 const claimBody = z
   .object({ kinds: z.array(z.string()).optional(), agent: z.string().trim().min(1).optional() })
   .strict();
@@ -193,6 +207,32 @@ export function createApp(quine: Quine): Hono {
   const { uiToken, webOrigins } = quine.config;
   if (uiToken !== undefined) app.use("/api/*", bearer(uiToken, "quine-ui"));
 
+  // Anmeldung und Rollen (Entscheidung 0017): Wer fragt hier? Ohne auth-Plugin ist es immer `system` (alles wie bisher).
+  // Mit Plugin zählt `X-Quine-Session`; ohne diesen Header gilt nur das UI-Token als `system` (admin). Eine ungültige Sitzung
+  // fällt nie auf `system` zurück. Die Rolle wird bei jedem Aufruf geprüft (roles.ts).
+  const actors = new WeakMap<Request, Actor>();
+  app.use("/api/*", async (c, next) => {
+    const auth = quine.auth;
+    if (!auth) {
+      actors.set(c.req.raw, SYSTEM);
+      return next();
+    }
+    const access = accessFor(c.req.method, c.req.path);
+    if (access === "public") return next();
+    const header = c.req.header("x-quine-session");
+    let actor: Actor | undefined;
+    if (header !== undefined) actor = await auth.authenticate(header.trim()); // auch ein leerer Header fällt nicht auf system zurück
+    else if (uiToken !== undefined) actor = SYSTEM; // der Bearer-Test oben ist bestanden
+    if (!actor) {
+      return c.json({ error: { code: "unauthorized", message: "Sitzung fehlt, ist ungültig oder abgelaufen" } }, 401);
+    }
+    if (!roleAllows(actor.role, access)) {
+      return c.json({ error: { code: "forbidden", message: "Dafür fehlt die Rolle" } }, 403);
+    }
+    actors.set(c.req.raw, actor);
+    return next();
+  });
+
   // WebSocket /events (Entscheidung 0013, Punkt 2): Browser schicken `Origin`; nur die Web-UI darf verbinden
   // (Schutz davor, dass eine fremde Webseite im Browser des Betreibers mitlauscht). Clients ohne `Origin` (Skripte, Tests)
   // sind keine Browser. Mit UI-Token braucht die Verbindung ein einmaliges Ticket (`POST /api/events-ticket`) oder den Bearer-Header.
@@ -208,7 +248,7 @@ export function createApp(quine: Quine): Hono {
     c.header("WWW-Authenticate", 'Bearer realm="quine-ui"');
     return c.json({ error: { code: "unauthorized", message: "Ticket fehlt, ist abgelaufen oder wurde schon benutzt" } }, 401);
   });
-  mountApi(app, quine);
+  mountApi(app, quine, (c) => actors.get(c.req.raw) ?? SYSTEM);
   if (quine.config.workerToken !== undefined) mountWorker(app, quine, quine.config.workerToken);
   else quine.log.warn("QUINE_WORKER_TOKEN ist nicht gesetzt: Die Worker-API ist abgeschaltet");
 
@@ -229,16 +269,47 @@ export function createApp(quine: Quine): Hono {
   return app;
 }
 
-function mountApi(app: Hono, quine: Quine): void {
+function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void {
   const { storage, tasks, plugins } = quine;
   // Die Ansicht einer Aufgabe enthält auch die externen Blocker aus dem Zustand der Ticket-Annahme.
   const externalBlockers = (id: string): Promise<string[]> => quine.intake.externalBlockersOf(id);
   const taskView = (s: typeof storage, task: Task): ReturnType<typeof baseTaskView> => baseTaskView(s, task, externalBlockers);
   const taskViews = (s: typeof storage, list: Task[]): ReturnType<typeof baseTaskViews> => baseTaskViews(s, list, externalBlockers);
   const api = new Hono();
+  // Wer legt an bzw. entscheidet? Mit auth-Plugin zählt die Sitzung (das Feld `by` im Body wird ignoriert, niemand
+  // unterschreibt für andere); ohne Plugin bleibt `by` aus dem Body, und Aufgaben bekommen `createdBy: "system"`.
+  const createdByOf = (c: Context): string => actorOf(c).id;
+  const deciderOf = (c: Context, bodyBy: string): string => (quine.auth ? actorOf(c).id : bodyBy);
 
   // ---- WebSocket-Ticket (die Web-UI holt es über ihren Server, der das UI-Token kennt)
   api.post("/events-ticket", (c) => c.json(quine.tickets.issue()));
+
+  // ---- Anmeldung, Benutzer (Entscheidung 0017)
+  const authService = (): NonNullable<Quine["auth"]> => {
+    if (!quine.auth) throw new ApiError(404, "auth_disabled", "Es ist kein auth-Plugin aktiv");
+    return quine.auth;
+  };
+  api.get("/auth/providers", async (c) => c.json(quine.auth ? await quine.auth.providers() : []));
+  api.post("/auth/:provider/start", async (c) => {
+    const { callbackUrl } = await readBody(c, authStartBody);
+    return c.json(await authService().start(c.req.param("provider"), callbackUrl));
+  });
+  api.post("/auth/:provider/complete", async (c) => {
+    const { input, callbackUrl } = await readBody(c, authCompleteBody);
+    const source = c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || "-";
+    return c.json(await authService().complete(c.req.param("provider"), input, callbackUrl, source));
+  });
+  api.get("/me", async (c) => {
+    const actor = actorOf(c);
+    return c.json(quine.auth ? await quine.auth.me(actor) : { ...actor });
+  });
+  api.post("/auth/logout", async (c) => {
+    const token = c.req.header("x-quine-session")?.trim();
+    if (quine.auth && token) await quine.auth.logout(token);
+    return c.body(null, 204);
+  });
+  api.get("/users", async (c) => c.json(await authService().listUsers()));
+  api.patch("/users/:id", async (c) => c.json(await authService().updateUser(c.req.param("id"), await readBody(c, userPatch))));
 
   // ---- Projekte
   api.get("/projects", async (c) => c.json(await storage.projects.list()));
@@ -256,7 +327,7 @@ function mountApi(app: Hono, quine: Quine): void {
     const list = await storage.tasks.list({ ...(q.projectId ? { projectId: q.projectId } : {}), ...(q.status ? { status: q.status } : {}) });
     return c.json(await taskViews(storage, list));
   });
-  api.post("/tasks", async (c) => c.json(await taskView(storage, await tasks.createTask(await readBody(c, newTask))), 201));
+  api.post("/tasks", async (c) => c.json(await taskView(storage, await tasks.createTask(await readBody(c, newTask), createdByOf(c))), 201));
   api.get("/tasks/:id", async (c) => {
     const task = await storage.tasks.get(c.req.param("id"));
     if (!task) throw notFound("Aufgabe", c.req.param("id"));
@@ -292,11 +363,13 @@ function mountApi(app: Hono, quine: Quine): void {
     return c.json(plan);
   });
   api.post("/plans/:id/approve", async (c) => {
-    const { plan, task } = await tasks.approvePlan(c.req.param("id"), await readBody(c, approveBody, true));
+    const body = await readBody(c, approveBody, true);
+    const { plan, task } = await tasks.approvePlan(c.req.param("id"), { ...body, by: deciderOf(c, body.by) });
     return c.json({ plan, task: await taskView(storage, task) });
   });
   api.post("/plans/:id/reject", async (c) => {
-    const { plan, task } = await tasks.rejectPlan(c.req.param("id"), await readBody(c, rejectBody));
+    const body = await readBody(c, rejectBody);
+    const { plan, task } = await tasks.rejectPlan(c.req.param("id"), { ...body, by: deciderOf(c, body.by) });
     return c.json({ plan, task: await taskView(storage, task) });
   });
 

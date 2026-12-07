@@ -1,7 +1,8 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 import type { Logger, Project } from "@quine/plugin-sdk";
 import { PermissionDeniedError } from "@quine/core";
 import { createApp } from "../src/app.js";
@@ -9,7 +10,11 @@ import { silentLogger } from "../src/log.js";
 import { startQuine, type Quine } from "../src/quine.js";
 import { tempDir } from "./helpers.js";
 
-const fixtures = resolve(dirname(fileURLToPath(import.meta.url)), "fixtures", "plugins");
+const allFixtures = resolve(dirname(fileURLToPath(import.meta.url)), "fixtures", "plugins");
+// Das Fake-Auth-Plugin braucht ein Storage-Plugin mit auth (das Fake-Storage hat keins): Diese Tests laden es nicht, auth.test.ts schon.
+const fixtures = mkdtempSync(join(tmpdir(), "quine-startup-fixtures-"));
+cpSync(allFixtures, fixtures, { recursive: true, filter: (src) => !src.includes("auth-fake") });
+afterAll(() => rmSync(fixtures, { recursive: true, force: true }));
 const SECRET = "geheimer-wert-12345";
 
 interface FakeSeen {

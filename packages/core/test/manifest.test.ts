@@ -15,6 +15,11 @@ describe("parseManifest", () => {
     expect(parseManifest(valid)).toEqual(valid);
   });
 
+  it("akzeptiert den Erweiterungspunkt auth", () => {
+    const m = parseManifest({ name: "@quine/plugin-auth-x", version: "0.1.0", extensionPoint: "auth", displayName: "X", permissions: {} });
+    expect(m.extensionPoint).toBe("auth");
+  });
+
   it("akzeptiert ein minimales Manifest mit leeren Rechten und optionalem mcp", () => {
     const m = parseManifest({
       name: "x",
