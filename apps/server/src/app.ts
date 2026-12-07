@@ -359,6 +359,28 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
   });
   api.patch("/projects/:id", async (c) => c.json(await tasks.updateProject(c.req.param("id"), await readBody(c, projectPatch))));
 
+  // Einstellungen eines Projekts (Entscheidung 0021 A): Registerwerte (settings.json) und Projektfelder (Datenbank) an einem Ort.
+  const projectSettings = async (id: string) => {
+    const project = await storage.projects.get(id);
+    if (!project) throw notFound("Projekt", id);
+    const { name, automation, intakeLabel, trackerPlugin, maxParallelRuns } = project;
+    return { projectId: id, project: { name, automation, intakeLabel, trackerPlugin: trackerPlugin ?? null, maxParallelRuns }, settings: await quine.settings.projectEntries(id) };
+  };
+  api.get("/projects/:id/settings", async (c) => c.json(await projectSettings(c.req.param("id"))));
+  api.patch("/projects/:id/settings", async (c) => {
+    const id = c.req.param("id");
+    if (!(await storage.projects.get(id))) throw notFound("Projekt", id);
+    const body = await readBody(c, z.record(z.unknown()));
+    // Alles oder nichts: erst beide Teile vollständig prüfen, dann schreiben (Projektfelder, danach settings.json).
+    const fieldKeys = Object.keys(projectPatch.shape);
+    const fields = projectPatch.parse(Object.fromEntries(Object.entries(body).filter(([k]) => fieldKeys.includes(k))));
+    const values = quine.settings.parseProjectValues(Object.fromEntries(Object.entries(body).filter(([k]) => !fieldKeys.includes(k))));
+    tasks.checkProjectPatch(fields);
+    if (Object.keys(fields).length > 0) await tasks.updateProject(id, fields);
+    if (Object.keys(values).length > 0) await quine.settings.updateProjectValues(id, values);
+    return c.json(await projectSettings(id));
+  });
+
   // ---- Aufgaben
   api.get("/tasks", async (c) => {
     const q = query(c, z.object({ projectId: z.string().optional(), status: taskStatus.optional() }));

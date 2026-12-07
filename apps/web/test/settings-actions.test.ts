@@ -1,13 +1,26 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { SettingDef } from "@/lib/types";
 
 const patchSettings = vi.fn();
+const patchProjectSettings = vi.fn();
+const getSettings = vi.fn();
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("next/headers", () => ({ cookies: vi.fn(), headers: vi.fn() }));
 vi.mock("next/navigation", () => ({ redirect: vi.fn() }));
-vi.mock("@/lib/api", () => ({ patchSettings: (...args: unknown[]) => patchSettings(...args) }));
+vi.mock("@/lib/api", () => ({
+  patchSettings: (...args: unknown[]) => patchSettings(...args),
+  patchProjectSettings: (...args: unknown[]) => patchProjectSettings(...args),
+  getSettings: () => getSettings(),
+}));
 
-const { saveSettingsAction, resetSettingAction } = await import("@/app/actions");
+const { saveSettingsAction, resetSettingAction, saveProjectSettingsAction } = await import("@/app/actions");
 const { ServerError } = await import("@/lib/server-client");
+
+const registry: SettingDef[] = [
+  { key: "worker.concurrency", scope: "global", type: "int", min: 1, max: 8, default: 1, label: "Gleichzeitige Jobs je Worker", description: "", unit: "count", section: "worker" },
+  { key: "agent.timeoutMs", scope: "global", type: "int", min: 60_000, default: 7_200_000, label: "Zeitlimit eines Agent-Laufs", description: "", unit: "minutes", section: "worker" },
+  { key: "snapshot.intervalMs", scope: "both", type: "int", min: 0, default: 600_000, label: "Abstand der Zwischensicherung", description: "", unit: "seconds", section: "snapshot", zeroMeansOff: true },
+];
 
 const form = (values: Record<string, string>): FormData => {
   const f = new FormData();
@@ -17,6 +30,9 @@ const form = (values: Record<string, string>): FormData => {
 
 beforeEach(() => {
   patchSettings.mockReset();
+  patchProjectSettings.mockReset();
+  getSettings.mockReset();
+  getSettings.mockResolvedValue({ registry });
 });
 
 describe("saveSettingsAction", () => {
@@ -58,12 +74,10 @@ describe("saveSettingsAction", () => {
     expect(patchSettings).not.toHaveBeenCalled();
   });
 
-  it("Knopf „Zurücksetzen“ setzt nur das genannte Feld zurück (global und je Projekt)", async () => {
+  it("Knopf „Zurücksetzen“ setzt nur das genannte Feld zurück", async () => {
     patchSettings.mockResolvedValue({});
     await saveSettingsAction(undefined, form({ reset: "agent.timeoutMs", "agent.timeoutMs": "999" }));
     expect(patchSettings).toHaveBeenLastCalledWith({ "agent.timeoutMs": null });
-    await saveSettingsAction(undefined, form({ reset: "project:p1:snapshot.intervalMs" }));
-    expect(patchSettings).toHaveBeenLastCalledWith({ projects: { p1: { "snapshot.intervalMs": null } } });
   });
 });
 
@@ -73,12 +87,44 @@ describe("resetSettingAction", () => {
     expect(r).toEqual({ ok: false, error: "Unbekannte Einstellung" });
     expect(patchSettings).not.toHaveBeenCalled();
   });
+});
 
-  it("Fehler des Servers (z. B. unbekanntes Projekt) kommen im Klartext an", async () => {
-    patchSettings.mockImplementation(async () => {
+describe("saveProjectSettingsAction", () => {
+  const general = { name: "Alpha", automation: "autopilot", maxParallelRuns: "3", intakeLabel: "quine", trackerPlugin: "" };
+
+  it("schickt Registerwerte und Projektfelder in einem Aufruf an das Projekt", async () => {
+    patchProjectSettings.mockResolvedValue({});
+    const r = await saveProjectSettingsAction(undefined, form({ projectId: "p1", ...general, "snapshot.intervalMs": "30" }));
+    expect(r).toMatchObject({ ok: true });
+    expect(patchProjectSettings).toHaveBeenCalledWith("p1", { "snapshot.intervalMs": 30_000, name: "Alpha", automation: "autopilot", maxParallelRuns: 3, intakeLabel: "quine", trackerPlugin: null });
+  });
+
+  it("Abschnitt „Allgemein“ allein: nur Projektfelder; Abschnitt ohne Projektfelder: nur Registerwerte", async () => {
+    patchProjectSettings.mockResolvedValue({});
+    await saveProjectSettingsAction(undefined, form({ projectId: "p1", ...general }));
+    expect(patchProjectSettings).toHaveBeenLastCalledWith("p1", { name: "Alpha", automation: "autopilot", maxParallelRuns: 3, intakeLabel: "quine", trackerPlugin: null });
+    await saveProjectSettingsAction(undefined, form({ projectId: "p1", "snapshot.intervalMs": "" }));
+    expect(patchProjectSettings).toHaveBeenLastCalledWith("p1", { "snapshot.intervalMs": null });
+  });
+
+  it("globale Einstellungen werden im Projekt nicht geschickt", async () => {
+    patchProjectSettings.mockResolvedValue({});
+    const r = await saveProjectSettingsAction(undefined, form({ projectId: "p1", "worker.concurrency": "2" }));
+    expect(r.ok).toBe(false);
+    expect(patchProjectSettings).not.toHaveBeenCalled();
+  });
+
+  it("„Zurücksetzen“ je Wert; Fehler der Eingabe und des Servers", async () => {
+    patchProjectSettings.mockResolvedValue({});
+    await saveProjectSettingsAction(undefined, form({ projectId: "p1", reset: "snapshot.intervalMs", "snapshot.intervalMs": "5" }));
+    expect(patchProjectSettings).toHaveBeenLastCalledWith("p1", { "snapshot.intervalMs": null });
+    expect(await saveProjectSettingsAction(undefined, form({ projectId: "p1", reset: "worker.concurrency" }))).toEqual({ ok: false, error: "Unbekannte Einstellung" });
+    const bad = await saveProjectSettingsAction(undefined, form({ projectId: "p1", "snapshot.intervalMs": "x" }));
+    expect(bad.ok).toBe(false);
+    patchProjectSettings.mockImplementation(async () => {
       throw new ServerError(404, "not_found", "Projekt x nicht gefunden");
     });
-    const r = await resetSettingAction(undefined, form({ key: "snapshot.intervalMs", projectId: "x" }));
-    expect(r).toEqual({ ok: false, error: "Projekt x nicht gefunden" });
+    expect(await saveProjectSettingsAction(undefined, form({ projectId: "x", "snapshot.intervalMs": "5" }))).toEqual({ ok: false, error: "Projekt x nicht gefunden" });
+    expect((await saveProjectSettingsAction(undefined, form({ "snapshot.intervalMs": "5" }))).ok).toBe(false);
   });
 });

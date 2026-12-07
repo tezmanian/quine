@@ -1,6 +1,7 @@
-import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { CreateProjectForm, EditProjectForm } from "@/components/project-forms";
+import { Badge } from "@/components/ui/badge";
+import Link from "next/link";
+import { CreateProjectForm } from "@/components/project-forms";
 import { listPlugins, listProjects } from "@/lib/api";
 import { AUTOMATION_LABELS } from "@/lib/status";
 
@@ -21,7 +22,11 @@ export default async function ProjectsPage() {
           {projects.map((project) => (
             <Card key={project.id}>
               <CardHeader>
-                <CardTitle>{project.name}</CardTitle>
+                <CardTitle>
+                  <Link href={`/projects/${project.id}`} className="hover:underline">
+                    {project.name}
+                  </Link>
+                </CardTitle>
                 <CardDescription>
                   {project.repoUrl} · {project.scmPlugin}
                   {project.trackerPlugin ? ` · ${project.trackerPlugin}` : ""}
@@ -31,7 +36,9 @@ export default async function ProjectsPage() {
                 </div>
               </CardHeader>
               <CardContent>
-                <EditProjectForm project={project} trackerPlugins={trackerPlugins} />
+                <Link href={`/projects/${project.id}`} className="text-sm underline" data-testid={`project-link-${project.name}`}>
+                  Übersicht und Einstellungen
+                </Link>
               </CardContent>
             </Card>
           ))}

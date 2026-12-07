@@ -81,6 +81,8 @@ describe("Rollenzuordnung", () => {
     expectAccess("POST", "/api/projects", "admin");
     expectAccess("PATCH", "/api/projects/x", "admin");
     expectAccess("PATCH", "/api/settings", "admin");
+    expectAccess("PATCH", "/api/projects/x/settings", "admin");
+    expectAccess("GET", "/api/projects/x/settings", "viewer");
     expectAccess("PUT", "/api/plugins/x/config", "admin");
     expectAccess("DELETE", "/api/runs/x/patch", "admin");
     expectAccess("PATCH", "/api/users/x", "admin");

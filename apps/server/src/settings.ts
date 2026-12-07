@@ -6,42 +6,119 @@ import type { Id, Logger } from "@quine/plugin-sdk";
 import { ApiError } from "./errors.js";
 
 /**
- * Einstellungen in der Web-UI (Entscheidung 0019, Baustein B).
+ * Einstellungen in der Web-UI (Entscheidung 0019, Baustein B; Register: Entscheidung 0021, Baustein A).
  *
- * `<dataDir>/settings.json` enthält **nur** die in der UI gesetzten Werte; nur der Server schreibt (atomar). Umgebung und
- * `worker-plugins.json` des Workers kennt der Server nicht: Den wirksamen Wert bildet der Worker selbst
- * (UI-Wert > eigene Umgebung/Datei > Standard) und meldet ihn mit `POST /worker/settings`; der Server hält die letzte Meldung
- * je Worker nur im Arbeitsspeicher.
+ * `<dataDir>/settings.json` enthält **nur** die in der UI gesetzten Werte; nur der Server schreibt (atomar). Format:
+ * `global.<schlüssel>` und `projects.<id>.<schlüssel>`. Umgebung und `worker-plugins.json` des Workers kennt der Server nicht:
+ * Den wirksamen Wert bildet der Worker selbst (UI-Wert > eigene Umgebung/Datei > Standard) und meldet ihn mit
+ * `POST /worker/settings`; der Server hält die letzte Meldung je Worker nur im Arbeitsspeicher.
+ *
+ * Vorrang je Projekt: Projektwert > globaler UI-Wert > Wert des Workers > Standard. Bei Einstellungen nur mit Bereich
+ * `project` entfällt der globale Wert.
  */
 
-export const GLOBAL_KEYS = ["worker.concurrency", "agent.timeoutMs", "snapshot.intervalMs"] as const;
-export type GlobalKey = (typeof GLOBAL_KEYS)[number];
-export const PROJECT_KEYS = ["snapshot.intervalMs"] as const;
-export type ProjectKey = (typeof PROJECT_KEYS)[number];
+export type SettingScope = "global" | "project" | "both";
+/** Einheit der Eingabe in der UI; gespeichert wird immer die Basiseinheit (Anzahl bzw. Millisekunden). */
+export type SettingUnit = "count" | "minutes" | "seconds";
+
+/**
+ * Ein Eintrag im Register der Einstellungen. Eine neue Einstellung braucht nur einen Eintrag: Prüfung (zod), Standard,
+ * `GET /api/settings`, `GET`/`PATCH /api/projects/:id/settings` und das Formular der Web-UI folgen daraus. Das Schema wird aus
+ * `min`/`max` gebaut (`intSetting`); so stammen Prüfung und Grenzen der UI aus einer Quelle.
+ */
+export interface SettingDef {
+  key: string;
+  scope: SettingScope;
+  /** Zahl in der Basiseinheit; weitere Typen kämen hier dazu */
+  type: "int";
+  min: number;
+  max?: number;
+  /** Standard, wie der Worker ihn anwendet */
+  default: number;
+  label: string;
+  description: string;
+  unit: SettingUnit;
+  /** `id` eines Abschnitts aus `SECTIONS` */
+  section: string;
+  /** Wert 0 bedeutet „aus“ */
+  zeroMeansOff?: boolean;
+  /** Der Wert wird gespeichert, wirkt aber noch nicht (Hinweis an der Eingabe) */
+  notYetEffective?: string;
+  schema: z.ZodType<number>;
+}
+
+/** Ein Eintrag ohne Schema, wie die API ihn ausliefert */
+export type PublicSettingDef = Omit<SettingDef, "schema">;
+
+export interface SettingsSectionDef {
+  id: string;
+  title: string;
+  description: string;
+}
+
+export const SECTIONS: readonly SettingsSectionDef[] = [
+  {
+    id: "worker",
+    title: "Worker und Agent",
+    description: "Gilt für alle Worker; Änderungen wirken ohne Neustart (der Worker fragt mindestens jede Minute und vor jedem Abholen eines Jobs).",
+  },
+  { id: "snapshot", title: "Sicherung", description: "Zwischenstände laufender Aufgaben sichern, damit nach einem Abbruch nichts verloren geht." },
+];
+
+type IntInput = Omit<SettingDef, "schema" | "type"> & { messages?: { int?: string; min?: string; max?: string } };
+
+/** Ganzzahl-Einstellung: baut das zod-Schema aus den Grenzen und (deutschen) Meldungen. */
+export function intSetting({ messages, ...def }: IntInput): SettingDef {
+  let schema = z
+    .number({ invalid_type_error: `${def.key} muss eine Zahl sein` })
+    .int(messages?.int ?? `${def.key} muss eine ganze Zahl sein`)
+    .min(def.min, messages?.min ?? `${def.key} muss mindestens ${def.min} sein`);
+  if (def.max !== undefined) schema = schema.max(def.max, messages?.max ?? `${def.key} darf höchstens ${def.max} sein`);
+  return { ...def, type: "int", schema };
+}
 
 export const MAX_CONCURRENCY = 8;
 export const MIN_TIMEOUT_MS = 60_000;
 
-/** Standardwerte, wie der Worker sie anwendet (für die Anzeige in der UI). */
-export const DEFAULTS: Readonly<Record<GlobalKey, number>> = {
-  "worker.concurrency": 1,
-  "agent.timeoutMs": 2 * 60 * 60_000,
-  "snapshot.intervalMs": 10 * 60_000,
-};
-
-const concurrency = z
-  .number({ invalid_type_error: "worker.concurrency muss eine Zahl sein" })
-  .int("worker.concurrency muss eine ganze Zahl sein")
-  .min(1, "worker.concurrency muss mindestens 1 sein")
-  .max(MAX_CONCURRENCY, `worker.concurrency darf höchstens ${MAX_CONCURRENCY} sein`);
-const timeout = z
-  .number({ invalid_type_error: "agent.timeoutMs muss eine Zahl sein" })
-  .int("agent.timeoutMs muss eine ganze Zahl (Millisekunden) sein")
-  .min(MIN_TIMEOUT_MS, "agent.timeoutMs muss mindestens 1 Minute (60000 ms) sein");
-const interval = z
-  .number({ invalid_type_error: "snapshot.intervalMs muss eine Zahl sein" })
-  .int("snapshot.intervalMs muss eine ganze Zahl (Millisekunden) sein")
-  .min(0, "snapshot.intervalMs darf nicht negativ sein (0 = aus)");
+/** Das Register. Standardwerte entsprechen denen des Workers (für die Anzeige in der UI). */
+export const REGISTRY: readonly SettingDef[] = [
+  intSetting({
+    key: "worker.concurrency",
+    scope: "global",
+    min: 1,
+    max: MAX_CONCURRENCY,
+    default: 1,
+    label: "Gleichzeitige Jobs je Worker",
+    description: "Gilt sofort für neue Jobs. Laufende Jobs werden nie abgebrochen, auch wenn der Wert sinkt.",
+    unit: "count",
+    section: "worker",
+    messages: { int: "worker.concurrency muss eine ganze Zahl sein" },
+  }),
+  intSetting({
+    key: "agent.timeoutMs",
+    scope: "global",
+    min: MIN_TIMEOUT_MS,
+    default: 2 * 60 * 60_000,
+    label: "Zeitlimit eines Agent-Laufs",
+    description: "Zählt ab dem Start des Agents und gilt ab dem nächsten Lauf. Danach bricht der Worker den Lauf ab und meldet ihn als gescheitert.",
+    unit: "minutes",
+    section: "worker",
+    messages: { int: "agent.timeoutMs muss eine ganze Zahl (Millisekunden) sein", min: "agent.timeoutMs muss mindestens 1 Minute (60000 ms) sein" },
+  }),
+  intSetting({
+    key: "snapshot.intervalMs",
+    scope: "both",
+    min: 0,
+    default: 10 * 60_000,
+    label: "Abstand der Zwischensicherung",
+    description:
+      "Der Worker sichert den Stand eines laufenden Builds alle so viele Sekunden, aber nur bei Änderungen, auf dem Branch quine-wip/<Aufgabe>; der nächste Lauf der Aufgabe macht damit weiter. 0 schaltet die Sicherung aus. Je Projekt lässt sich ein eigener Wert setzen; Änderungen wirken ohne Neustart.",
+    unit: "seconds",
+    section: "snapshot",
+    zeroMeansOff: true,
+    messages: { int: "snapshot.intervalMs muss eine ganze Zahl (Millisekunden) sein", min: "snapshot.intervalMs darf nicht negativ sein (0 = aus)" },
+  }),
+];
 
 /** Deutsche Meldungen auch für unbekannte Schlüssel. */
 const errorMap: z.ZodErrorMap = (issue, ctx) => {
@@ -49,24 +126,32 @@ const errorMap: z.ZodErrorMap = (issue, ctx) => {
   return { message: ctx.defaultError };
 };
 
-const storedSchema = z
-  .object({
-    global: z.object({ "worker.concurrency": concurrency, "agent.timeoutMs": timeout, "snapshot.intervalMs": interval }).partial().strict().default({}),
-    projects: z.record(z.object({ "snapshot.intervalMs": interval }).partial().strict()).default({}),
-  })
-  .strict();
+const hasGlobal = (e: Pick<SettingDef, "scope">): boolean => e.scope !== "project";
+const hasProject = (e: Pick<SettingDef, "scope">): boolean => e.scope !== "global";
+const publicDef = ({ schema: _schema, ...rest }: SettingDef): PublicSettingDef => rest;
 
-const patchSchema = z
-  .object({
-    "worker.concurrency": concurrency.nullable().optional(),
-    "agent.timeoutMs": timeout.nullable().optional(),
-    "snapshot.intervalMs": interval.nullable().optional(),
-    projects: z.record(z.object({ "snapshot.intervalMs": interval.nullable().optional() }).strict()).optional(),
-  })
-  .strict();
+type Values = Record<string, number>;
+interface Stored {
+  global: Values;
+  projects: Record<Id, Values>;
+}
+/** Änderungen: `null` setzt zurück, `undefined` lässt unberührt */
+type Changes = Record<string, number | null | undefined>;
 
-type Stored = z.infer<typeof storedSchema>;
-export type SettingsPatch = z.infer<typeof patchSchema>;
+/** Alles, was aus dem Register folgt: Schemas für Datei, Änderung und Projektwerte (alle strict). */
+function buildSchemas(registry: readonly SettingDef[]) {
+  const shape = (pick: (e: SettingDef) => boolean, wrap: (s: z.ZodType<number>) => z.ZodTypeAny) =>
+    Object.fromEntries(registry.filter(pick).map((e) => [e.key, wrap(e.schema)]));
+  const stored = (pick: (e: SettingDef) => boolean) => shape(pick, (s) => s.optional());
+  const patch = (pick: (e: SettingDef) => boolean) => shape(pick, (s) => s.nullable().optional());
+  return {
+    stored: z
+      .object({ global: z.object(stored(hasGlobal)).strict().default({}), projects: z.record(z.object(stored(hasProject)).strict()).default({}) })
+      .strict(),
+    patch: z.object({ ...patch(hasGlobal), projects: z.record(z.object(patch(hasProject)).strict()).optional() }).strict(),
+    projectPatch: z.object(patch(hasProject)).strict(),
+  };
+}
 
 /** Was der Worker meldet: der wirksame Wert und woher er kommt (Sicht des Workers). */
 const sourceSchema = z.enum(["env", "file", "default"]);
@@ -92,25 +177,45 @@ export interface WorkerSettingsView {
   effective: WorkerReport["effective"];
 }
 
-/** Antwort von `GET /api/settings` */
+/** Antwort von `GET /api/settings` (rein additiv erweitert um `registry` und `sections`) */
 export interface SettingsView {
-  /** In der UI gesetzte globale Werte (`null` = nicht gesetzt) und der Standard */
-  global: Record<GlobalKey, { ui: number | null; default: number }>;
+  /** In der UI gesetzte globale Werte (`null` = nicht gesetzt) und der Standard, je Einstellung mit Bereich global */
+  global: Record<string, { ui: number | null; default: number }>;
   /** Werte je Projekt; nur Projekte mit gesetztem Wert */
-  projects: Record<Id, Partial<Record<ProjectKey, number>>>;
+  projects: Record<Id, Values>;
   /** Letzte Meldungen der Worker (nur Arbeitsspeicher; ältere als `WORKER_REPORT_TTL_MS` fallen weg) */
   workers: WorkerSettingsView[];
+  /** Das Register ohne Schema (Typ und Grenzen stehen im Eintrag) */
+  registry: PublicSettingDef[];
+  sections: SettingsSectionDef[];
+}
+
+/** Woher der wirksame Wert eines Projekts kommt (Vorrang von oben nach unten) */
+export type ValueSource = "project" | "global" | "worker" | "default";
+
+export interface ProjectSettingEntry extends PublicSettingDef {
+  /** Wirksamer Wert für das Projekt */
+  value: number;
+  source: ValueSource;
+  /** Bei `source: "worker"`: woher der Worker den Wert hat */
+  workerSource?: z.infer<typeof sourceSchema>;
+  /** Projektwert (`null` = nicht gesetzt) */
+  own: number | null;
+  /** Globaler UI-Wert (`null` = nicht gesetzt oder Einstellung nur je Projekt) */
+  global: number | null;
 }
 
 /** Antwort von `POST /worker/settings`: nur die UI-Werte (`null` = nicht gesetzt) */
 export interface WorkerSettingsReply {
-  values: Record<GlobalKey, number | null>;
-  projects: Record<Id, Partial<Record<ProjectKey, number>>>;
+  values: Record<string, number | null>;
+  projects: Record<Id, Values>;
 }
 
 export const WORKER_REPORT_TTL_MS = 10 * 60_000;
 
 const SAFE_PROJECT_ID = /^[A-Za-z0-9_-]{1,100}$/;
+
+const issueDetails = (error: z.ZodError): string[] => error.issues.map((i) => `${i.path.join(".") || "(Wurzel)"}: ${i.message}`);
 
 export class SettingsService {
   private readonly path: string;
@@ -119,14 +224,18 @@ export class SettingsService {
   /** Schreibvorgänge nacheinander, damit sich gleichzeitige PATCH-Anfragen nicht überschreiben */
   private queue: Promise<unknown> = Promise.resolve();
   private readonly reports = new Map<string, WorkerSettingsView>();
+  private readonly schemas: ReturnType<typeof buildSchemas>;
 
   constructor(
     dataDir: string,
     private readonly log: Logger,
     private readonly projectExists: (id: Id) => Promise<boolean>,
     private readonly now: () => Date = () => new Date(),
+    /** Das Register; Tests übergeben ein erweitertes */
+    private readonly registry: readonly SettingDef[] = REGISTRY,
   ) {
     this.path = join(dataDir, "settings.json");
+    this.schemas = buildSchemas(registry);
   }
 
   /** Liest die Datei (einmal). Fehlt sie oder ist sie kaputt: leer; eine kaputte Datei bleibt bis zum nächsten PATCH unverändert. */
@@ -144,9 +253,9 @@ export class SettingsService {
       return;
     }
     try {
-      const parsed = storedSchema.safeParse(JSON.parse(text), { errorMap });
+      const parsed = this.schemas.stored.safeParse(JSON.parse(text), { errorMap });
       if (!parsed.success) throw new Error(parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; "));
-      this.state = parsed.data;
+      this.state = parsed.data as Stored;
     } catch (error) {
       this.log.warn("settings.json ist ungültig und wird ignoriert; es gelten die Standardwerte", { message: error instanceof Error ? error.message : String(error) });
     }
@@ -154,16 +263,16 @@ export class SettingsService {
 
   async view(): Promise<SettingsView> {
     await this.load();
-    const global = {} as SettingsView["global"];
-    for (const key of GLOBAL_KEYS) global[key] = { ui: this.state.global[key] ?? null, default: DEFAULTS[key] };
-    return { global, projects: this.projectValues(), workers: this.workers() };
+    const global: SettingsView["global"] = {};
+    for (const def of this.registry.filter(hasGlobal)) global[def.key] = { ui: this.state.global[def.key] ?? null, default: def.default };
+    return { global, projects: this.projectValues(), workers: this.workers(), registry: this.registry.map(publicDef), sections: SECTIONS.map((s) => ({ ...s })) };
   }
 
   /** Nur die UI-Werte, für den Worker. */
   async forWorker(): Promise<WorkerSettingsReply> {
     await this.load();
-    const values = {} as WorkerSettingsReply["values"];
-    for (const key of GLOBAL_KEYS) values[key] = this.state.global[key] ?? null;
+    const values: WorkerSettingsReply["values"] = {};
+    for (const def of this.registry.filter(hasGlobal)) values[def.key] = this.state.global[def.key] ?? null;
     return { values, projects: this.projectValues() };
   }
 
@@ -174,37 +283,75 @@ export class SettingsService {
   }
 
   /**
+   * Wirksamer Wert und Quelle. Vorrang: Projektwert > globaler UI-Wert > Wert des Workers > Standard. Bei Einstellungen
+   * nur mit Bereich `project` entfällt der globale Wert; bei nur globalen der Projektwert.
+   */
+  resolve(def: SettingDef, projectId?: Id): { value: number; source: ValueSource; workerSource?: z.infer<typeof sourceSchema> } {
+    const own = projectId !== undefined && hasProject(def) ? this.state.projects[projectId]?.[def.key] : undefined;
+    if (own !== undefined) return { value: own, source: "project" };
+    const global = hasGlobal(def) ? this.state.global[def.key] : undefined;
+    if (global !== undefined) return { value: global, source: "global" };
+    const reported = (this.workers()[0]?.effective as Record<string, unknown> | undefined)?.[def.key];
+    const parsed = effectiveValue.safeParse(reported);
+    if (parsed.success) return { value: parsed.data.value, source: "worker", workerSource: parsed.data.source };
+    return { value: def.default, source: "default" };
+  }
+
+  /** Einträge mit Bereich `project` samt Werten und Quelle (für `GET /api/projects/:id/settings`). */
+  async projectEntries(projectId: Id): Promise<ProjectSettingEntry[]> {
+    await this.load();
+    return this.registry.filter(hasProject).map((def) => {
+      const resolved = this.resolve(def, projectId);
+      return {
+        ...publicDef(def),
+        ...resolved,
+        own: this.state.projects[projectId]?.[def.key] ?? null,
+        global: hasGlobal(def) ? (this.state.global[def.key] ?? null) : null,
+      };
+    });
+  }
+
+  /** Prüft einen Body für `PATCH /api/projects/:id/settings` (nur Registerwerte); 400 bei Fehlern, noch ohne Schreiben. */
+  parseProjectValues(raw: unknown): Changes {
+    const parsed = this.schemas.projectPatch.safeParse(raw, { errorMap });
+    if (!parsed.success) throw this.invalid(parsed.error);
+    return parsed.data as Changes;
+  }
+
+  /** Schreibt vorab geprüfte Projektwerte (`parseProjectValues`). */
+  async updateProjectValues(projectId: Id, changes: Changes): Promise<void> {
+    await this.commit({}, { [projectId]: changes });
+  }
+
+  /**
    * Ändert eine Teilmenge; `null` setzt zurück. Prüft vollständig, bevor etwas geschrieben wird (alles oder nichts).
    * Unbekannte Schlüssel: 400, unbekannte Projekt-ID: 404.
    */
   async update(raw: unknown): Promise<SettingsView> {
-    const parsed = patchSchema.safeParse(raw, { errorMap });
-    if (!parsed.success) {
-      const details = parsed.error.issues.map((i) => `${i.path.join(".") || "(Wurzel)"}: ${i.message}`);
-      throw new ApiError(400, "invalid_settings", details[0] ?? "Ungültige Einstellungen", details);
-    }
-    const patch = parsed.data;
-    for (const id of Object.keys(patch.projects ?? {})) {
+    const parsed = this.schemas.patch.safeParse(raw, { errorMap });
+    if (!parsed.success) throw this.invalid(parsed.error);
+    const { projects = {}, ...global } = parsed.data as Changes & { projects?: Record<Id, Changes> };
+    for (const id of Object.keys(projects)) {
       if (!SAFE_PROJECT_ID.test(id) || !(await this.projectExists(id))) throw new ApiError(404, "not_found", `Projekt ${id} nicht gefunden`);
     }
+    await this.commit(global, projects);
+    return this.view();
+  }
+
+  private invalid(error: z.ZodError): ApiError {
+    const details = issueDetails(error);
+    return new ApiError(400, "invalid_settings", details[0] ?? "Ungültige Einstellungen", details);
+  }
+
+  private async commit(global: Changes, projects: Record<Id, Changes>): Promise<void> {
     // Schreiben nacheinander: jeder Auftrag baut auf dem Stand des vorigen auf.
     const job = this.queue.then(async () => {
       await this.load();
       const next: Stored = structuredClone(this.state);
-      for (const key of GLOBAL_KEYS) {
-        const value = patch[key];
-        if (value === undefined) continue;
-        if (value === null) delete next.global[key];
-        else next.global[key] = value;
-      }
-      for (const [id, values] of Object.entries(patch.projects ?? {})) {
+      applyChanges(next.global, global);
+      for (const [id, changes] of Object.entries(projects)) {
         const entry = { ...(next.projects[id] ?? {}) };
-        for (const key of PROJECT_KEYS) {
-          const value = values[key];
-          if (value === undefined) continue;
-          if (value === null) delete entry[key];
-          else entry[key] = value;
-        }
+        applyChanges(entry, changes);
         if (Object.keys(entry).length === 0) delete next.projects[id];
         else next.projects[id] = entry;
       }
@@ -213,7 +360,6 @@ export class SettingsService {
     });
     this.queue = job.catch(() => undefined);
     await job;
-    return this.view();
   }
 
   /** Temporäre Datei im selben Ordner, dann `rename`: ein Leser sieht nie eine halbe Datei. */
@@ -236,5 +382,13 @@ export class SettingsService {
     const cutoff = this.now().getTime() - WORKER_REPORT_TTL_MS;
     for (const [id, report] of this.reports) if (Date.parse(report.reportedAt) < cutoff) this.reports.delete(id);
     return [...this.reports.values()].sort((a, b) => b.reportedAt.localeCompare(a.reportedAt));
+  }
+}
+
+function applyChanges(target: Values, changes: Changes): void {
+  for (const [key, value] of Object.entries(changes)) {
+    if (value === undefined) continue;
+    if (value === null) delete target[key];
+    else target[key] = value;
   }
 }

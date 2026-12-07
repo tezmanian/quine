@@ -1,15 +1,16 @@
-import type { GlobalSettingKey, SettingSource, SettingsView, WorkerSettingsReport } from "./types";
+import type { ProjectSettingEntry, SettingDef, SettingSource, SettingsView, SettingUnit, WorkerSettingsReport } from "./types";
 
 /**
- * Einstellungen der Web-UI (Entscheidung 0019, Baustein B): Aufbau der Seite, Umrechnung der Eingaben und Anzeige der Quelle.
- * Alles rein, damit es ohne Browser testbar ist. Weitere Abschnitte (Sandbox-Grenzen, Abfrage-Intervalle, Anmeldung und Benutzer
- * aus Entscheidung 0017) kommen als weitere Einträge in `SECTIONS` dazu.
+ * Einstellungen der Web-UI (Entscheidung 0019, Baustein B; Register: Entscheidung 0021, Baustein A): Aufbau der Seiten aus dem
+ * Register des Servers, Umrechnung der Eingaben und Anzeige der Quelle. Alles rein, damit es ohne Browser testbar ist. Eine neue
+ * Einstellung braucht hier keinen Code: Abschnitte, Felder, Einheiten und Grenzen kommen aus `SettingsView.registry`.
  */
 
-export type Unit = "count" | "minutes" | "seconds";
+export type Unit = SettingUnit;
+export type Scope = "global" | "project";
 
 export interface SettingField {
-  key: GlobalSettingKey;
+  key: string;
   label: string;
   unit: Unit;
   /** kleinster erlaubter Wert in der Einheit der Eingabe */
@@ -21,7 +22,9 @@ export interface SettingField {
   /** Der Wert wird gespeichert, wirkt aber noch nicht (Hinweis an der Eingabe) */
   notYetEffective?: string;
   /** Gibt es den Wert auch je Projekt? */
-  perProject?: boolean;
+  perProject: boolean;
+  /** Gibt es den Wert global? */
+  global: boolean;
 }
 
 export interface SettingsSection {
@@ -30,47 +33,6 @@ export interface SettingsSection {
   description: string;
   fields: SettingField[];
 }
-
-export const SECTIONS: SettingsSection[] = [
-  {
-    id: "worker",
-    title: "Worker und Agent",
-    description: "Gilt für alle Worker; Änderungen wirken ohne Neustart (der Worker fragt mindestens jede Minute und vor jedem Abholen eines Jobs).",
-    fields: [
-      {
-        key: "worker.concurrency",
-        label: "Gleichzeitige Jobs je Worker",
-        unit: "count",
-        min: 1,
-        max: 8,
-        description: "Gilt sofort für neue Jobs. Laufende Jobs werden nie abgebrochen, auch wenn der Wert sinkt.",
-      },
-      {
-        key: "agent.timeoutMs",
-        label: "Zeitlimit eines Agent-Laufs",
-        unit: "minutes",
-        min: 1,
-        description: "Zählt ab dem Start des Agents und gilt ab dem nächsten Lauf. Danach bricht der Worker den Lauf ab und meldet ihn als gescheitert.",
-      },
-    ],
-  },
-  {
-    id: "snapshot",
-    title: "Sicherung",
-    description: "Zwischenstände laufender Aufgaben sichern, damit nach einem Abbruch nichts verloren geht.",
-    fields: [
-      {
-        key: "snapshot.intervalMs",
-        label: "Abstand der Zwischensicherung",
-        unit: "seconds",
-        min: 0,
-        zeroMeansOff: true,
-        perProject: true,
-        description: "Der Worker sichert den Stand eines laufenden Builds alle so viele Sekunden, aber nur bei Änderungen, auf dem Branch quine-wip/<Aufgabe>; der nächste Lauf der Aufgabe macht damit weiter. 0 schaltet die Sicherung aus. Je Projekt lässt sich ein eigener Wert setzen; Änderungen wirken ohne Neustart.",
-      },
-    ],
-  },
-];
 
 export const UNIT_LABELS: Record<Unit, string> = { count: "", minutes: "Minuten", seconds: "Sekunden" };
 const UNIT_FACTOR: Record<Unit, number> = { count: 1, minutes: 60_000, seconds: 1000 };
@@ -81,7 +43,45 @@ export const SOURCE_LABELS: Record<SettingSource, string> = {
   default: "Standard",
 };
 
-export const fieldOf = (key: string): SettingField | undefined => SECTIONS.flatMap((s) => s.fields).find((f) => f.key === key);
+/** Eintrag des Registers → Feld; Grenzen von der Basiseinheit in die Einheit der Eingabe umgerechnet. */
+export function fieldFromDef(def: SettingDef): SettingField {
+  const factor = UNIT_FACTOR[def.unit];
+  return {
+    key: def.key,
+    label: def.label,
+    unit: def.unit,
+    min: def.min / factor,
+    ...(def.max === undefined ? {} : { max: def.max / factor }),
+    description: def.description,
+    ...(def.zeroMeansOff ? { zeroMeansOff: true } : {}),
+    ...(def.notYetEffective ? { notYetEffective: def.notYetEffective } : {}),
+    perProject: def.scope !== "global",
+    global: def.scope !== "project",
+  };
+}
+
+const inScope = (def: Pick<SettingDef, "scope">, scope: Scope): boolean => def.scope === "both" || def.scope === scope;
+
+/** Abschnitte der Seite für einen Bereich: nur Abschnitte mit mindestens einem Feld, in der Reihenfolge des Servers. */
+export function sectionsFor(view: Pick<SettingsView, "registry" | "sections">, scope: Scope): SettingsSection[] {
+  const known = new Set(view.sections.map((s) => s.id));
+  const all = [...view.sections, ...unknownSections(view.registry, known)];
+  return all
+    .map((section) => ({ ...section, fields: view.registry.filter((d) => d.section === section.id && inScope(d, scope)).map(fieldFromDef) }))
+    .filter((section) => section.fields.length > 0);
+}
+
+/** Ein Eintrag mit einem Abschnitt, den der Server nicht beschreibt, bleibt sichtbar (Abschnitt mit seiner ID als Titel). */
+function unknownSections(registry: SettingDef[], known: Set<string>): { id: string; title: string; description: string }[] {
+  const ids = [...new Set(registry.map((d) => d.section))].filter((id) => !known.has(id));
+  return ids.map((id) => ({ id, title: id, description: "" }));
+}
+
+/** Feld zum Schlüssel; mit `scope` nur, wenn die Einstellung dort gilt. */
+export function fieldOf(registry: SettingDef[], key: string, scope?: Scope): SettingField | undefined {
+  const def = registry.find((d) => d.key === key);
+  return def && (scope === undefined || inScope(def, scope)) ? fieldFromDef(def) : undefined;
+}
 
 /** Wert des Servers (ms bzw. Anzahl) in die Einheit der Eingabe, ohne unnötige Nachkommastellen. */
 export function toDisplay(field: Pick<SettingField, "unit">, value: number): string {
@@ -113,65 +113,76 @@ export function parseInput(field: SettingField, raw: string): Parsed {
   return { ok: true, value: Math.round(n * UNIT_FACTOR[field.unit]) };
 }
 
-export const projectFieldName = (projectId: string, key: string): string => `project:${projectId}:${key}`;
-
 export interface PatchResult {
   patch: Record<string, unknown>;
   errors: Record<string, string>;
 }
 
 /**
- * Baut den Body für `PATCH /api/settings` aus einem Formular. Berücksichtigt nur Felder, die im Formular vorkommen und der Seite
- * bekannt sind (globale Werte: Feldname = Schlüssel; je Projekt: `project:<id>:<Schlüssel>`).
+ * Body für `PATCH /api/settings` (`scope: "global"`) bzw. für den Registerteil von `PATCH /api/projects/:id/settings`
+ * (`scope: "project"`) aus einem Formular. Berücksichtigt nur Felder, die im Formular vorkommen und im Register für den Bereich
+ * stehen (Feldname = Schlüssel).
  */
-export function patchFromForm(form: FormData): PatchResult {
+export function patchFromForm(form: FormData, registry: SettingDef[], scope: Scope = "global"): PatchResult {
   const patch: Record<string, unknown> = {};
   const errors: Record<string, string> = {};
-  const projects: Record<string, Record<string, number | null>> = {};
   for (const [name, raw] of form.entries()) {
     if (typeof raw !== "string") continue;
-    const m = /^project:([^:]+):(.+)$/.exec(name);
-    const field = fieldOf(m ? (m[2] as string) : name);
-    if (!field || (m && !field.perProject)) continue;
+    const field = fieldOf(registry, name, scope);
+    if (!field) continue;
     const parsed = parseInput(field, raw);
-    if (!parsed.ok) {
-      errors[name] = parsed.error;
-      continue;
-    }
-    if (m) (projects[m[1] as string] ??= {})[field.key] = parsed.value;
+    if (!parsed.ok) errors[name] = parsed.error;
     else patch[field.key] = parsed.value;
   }
-  if (Object.keys(projects).length > 0) patch["projects"] = projects;
   return { patch, errors };
 }
 
-/** Body für „Zurücksetzen“ eines Werts (global oder je Projekt); `undefined`, wenn der Schlüssel unbekannt ist. */
-export function resetPatch(key: string, projectId?: string): Record<string, unknown> | undefined {
-  const field = fieldOf(key);
-  if (!field) return undefined;
-  if (projectId === undefined || projectId === "") return { [field.key]: null };
-  if (!field.perProject) return undefined;
-  return { projects: { [projectId]: { [field.key]: null } } };
+/** Body für „Zurücksetzen“ eines Werts; `undefined`, wenn der Schlüssel im Bereich unbekannt ist. */
+export function resetPatch(registry: SettingDef[], key: string, scope: Scope = "global"): Record<string, unknown> | undefined {
+  const field = fieldOf(registry, key, scope);
+  return field ? { [field.key]: null } : undefined;
 }
 
 export interface Origin {
-  /** „in der UI gesetzt“, „wirksam beim Worker“, „Standard“ oder „kein Worker gemeldet“ */
-  kind: "ui" | "worker" | "default" | "no-worker";
+  /** „in der UI gesetzt“, „für das Projekt gesetzt“, „wie global“, „wirksam beim Worker“, „Standard“ oder „kein Worker gemeldet“ */
+  kind: "ui" | "project" | "global" | "worker" | "default" | "no-worker";
   text: string;
 }
 
+/** Schlüssel, die der Worker mit `POST /worker/settings` meldet */
+const REPORTED_KEYS = ["worker.concurrency", "agent.timeoutMs"] as const;
+const isReported = (key: string): key is (typeof REPORTED_KEYS)[number] => (REPORTED_KEYS as readonly string[]).includes(key);
+
 /**
- * Woher ein Wert kommt: zuerst der UI-Wert; sonst der wirksame Wert, den ein Worker gemeldet hat („wirksam beim Worker:
- * 120 Minuten (Standard)“), sonst „kein Worker gemeldet“. Werte ohne Meldung des Workers (Sicherung) zeigen den Standard.
+ * Woher ein globaler Wert kommt: zuerst der UI-Wert; sonst der wirksame Wert, den ein Worker gemeldet hat („wirksam beim Worker:
+ * 120 Minuten (Standard)“), sonst „kein Worker gemeldet“. Werte ohne Meldung des Workers (z. B. Sicherung) zeigen den Standard.
  */
 export function describeOrigin(field: SettingField, view: SettingsView): Origin {
   const entry = view.global[field.key];
-  if (entry.ui !== null) return { kind: "ui", text: `in der UI gesetzt: ${formatValue(field, entry.ui)}` };
+  const fallback = view.registry.find((d) => d.key === field.key)?.default ?? 0;
+  const ui = entry?.ui ?? null;
+  if (ui !== null) return { kind: "ui", text: `in der UI gesetzt: ${formatValue(field, ui)}` };
   const report = latestReport(view.workers);
-  const effective = report && (field.key === "worker.concurrency" || field.key === "agent.timeoutMs") ? report.effective[field.key] : undefined;
+  const effective = report && isReported(field.key) ? report.effective[field.key] : undefined;
   if (effective) return { kind: "worker", text: `wirksam beim Worker: ${formatValue(field, effective.value)} (${SOURCE_LABELS[effective.source]})` };
-  if (field.key === "snapshot.intervalMs") return { kind: "default", text: `Standard: ${formatValue(field, entry.default)}` };
-  return { kind: "no-worker", text: `kein Worker gemeldet (Standard ohne Angabe: ${formatValue(field, entry.default)})` };
+  const standard = entry?.default ?? fallback;
+  if (!isReported(field.key)) return { kind: "default", text: `Standard: ${formatValue(field, standard)}` };
+  return { kind: "no-worker", text: `kein Worker gemeldet (Standard ohne Angabe: ${formatValue(field, standard)})` };
+}
+
+/** Woher der wirksame Wert für ein Projekt kommt (Quelle vom Server: Projekt > global > Worker > Standard). */
+export function describeProjectOrigin(field: SettingField, entry: Pick<ProjectSettingEntry, "source" | "value" | "workerSource">): Origin {
+  const value = formatValue(field, entry.value);
+  switch (entry.source) {
+    case "project":
+      return { kind: "project", text: `für dieses Projekt gesetzt: ${value}` };
+    case "global":
+      return { kind: "global", text: `wie global (in der UI gesetzt): ${value}` };
+    case "worker":
+      return { kind: "worker", text: `wirksam beim Worker: ${value}${entry.workerSource ? ` (${SOURCE_LABELS[entry.workerSource]})` : ""}` };
+    default:
+      return { kind: "default", text: `Standard: ${value}` };
+  }
 }
 
 export const latestReport = (workers: WorkerSettingsReport[]): WorkerSettingsReport | undefined =>
@@ -182,11 +193,11 @@ export const latestReport = (workers: WorkerSettingsReport[]): WorkerSettingsRep
  * `value` ist der Wert, der gelten soll (UI-Wert oder wirksamer Wert des Workers).
  */
 export function timeoutWarning(view: SettingsView): string | undefined {
-  const field = fieldOf("agent.timeoutMs");
+  const field = fieldOf(view.registry, "agent.timeoutMs");
   if (!field) return undefined;
   const report = latestReport(view.workers);
   const max = report?.effective["agent.maxTimeoutMs"];
-  const value = view.global["agent.timeoutMs"].ui ?? report?.effective["agent.timeoutMs"].value;
+  const value = view.global["agent.timeoutMs"]?.ui ?? report?.effective["agent.timeoutMs"].value;
   if (max === undefined || max === null || value === undefined || value <= max) return undefined;
   return `Das Zeitlimit (${formatValue(field, value)}) liegt über der Obergrenze des Agent-Plugins (${formatValue(field, max)}, timeoutMs in worker-plugins.json): Es greift die Obergrenze.`;
 }

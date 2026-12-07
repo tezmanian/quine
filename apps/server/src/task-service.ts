@@ -68,11 +68,16 @@ export class TaskService {
     return this.deps.uow.run((tx) => tx.projects.insert(project));
   }
 
+  /** Prüfung vor dem Schreiben (Ticketsystem muss geladen sein); wirft 400, ändert nichts. */
+  checkProjectPatch(patch: { trackerPlugin?: string | null }): void {
+    if (typeof patch.trackerPlugin === "string") this.deps.trackers.check(patch.trackerPlugin);
+  }
+
   async updateProject(
     id: Id,
     patch: { name?: string; automation?: AutomationLevel; maxParallelRuns?: number; intakeLabel?: string; trackerPlugin?: string | null },
   ): Promise<Project> {
-    if (typeof patch.trackerPlugin === "string") this.deps.trackers.check(patch.trackerPlugin);
+    this.checkProjectPatch(patch);
     // `null` entfernt das Ticketsystem: Das Repo der Storage-Schicht ignoriert `undefined`, speichert `null` aber als leer.
     // Der Typ `Project.trackerPlugin` im SDK kennt `null` nicht (das SDK bleibt unverändert), daher der Cast.
     const change = patch as Partial<Project>;
