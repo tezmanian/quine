@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, useState } from "react";
 import { formLoginAction, loginAction } from "@/app/actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -27,6 +27,9 @@ export function LoginForm({ next }: { next: string }) {
 /** Anbieter mit `kind: form`: die Felder kommen aus `start`; Ziel der Aktion ist `complete`. */
 export function ProviderForm({ provider, title, fields, next }: { provider: string; title: string; fields: { name: string; label: string; type: "text" | "password" }[]; next: string }) {
   const [state, action, pending] = useActionState(formLoginAction, undefined);
+  // React setzt ein Formular nach einer Aktion zurück. Textfelder (Benutzername) sind deshalb kontrolliert und bleiben nach einem
+  // Fehlversuch stehen; Passwortfelder bleiben unkontrolliert und werden geleert.
+  const [texts, setTexts] = useState<Record<string, string>>({});
   return (
     <form action={action} className="space-y-3" data-testid={`login-form-${provider}`}>
       <input type="hidden" name="provider" value={provider} />
@@ -34,7 +37,19 @@ export function ProviderForm({ provider, title, fields, next }: { provider: stri
       {fields.map((f) => (
         <div key={f.name} className="space-y-1">
           <Label htmlFor={`${provider}-${f.name}`}>{f.label}</Label>
-          <Input id={`${provider}-${f.name}`} name={f.name} type={f.type} required autoComplete={f.type === "password" ? "current-password" : "username"} />
+          {f.type === "password" ? (
+            <Input id={`${provider}-${f.name}`} name={f.name} type="password" required autoComplete="current-password" />
+          ) : (
+            <Input
+              id={`${provider}-${f.name}`}
+              name={f.name}
+              type="text"
+              required
+              autoComplete="username"
+              value={texts[f.name] ?? ""}
+              onChange={(e) => setTexts((t) => ({ ...t, [f.name]: e.target.value }))}
+            />
+          )}
         </div>
       ))}
       <FormFeedback state={state} />
