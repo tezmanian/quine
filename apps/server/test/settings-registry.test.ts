@@ -36,14 +36,14 @@ describe("Register: neue Einstellung nur per Eintrag", () => {
     expect(entry).not.toHaveProperty("schema");
     expect(r.json.global["test.retries"]).toEqual({ ui: null, default: 3 });
     expect(r.json.global).not.toHaveProperty("test.budget"); // nur je Projekt
-    expect(r.json.sections.map((s) => s.id)).toEqual(["worker", "snapshot"]);
+    expect(r.json.sections.map((s) => s.id)).toEqual(["worker", "snapshot", "ci"]);
   });
 
   it("erscheint in GET /api/projects/:id/settings, PATCH prüft Grenzen und setzt mit null zurück", async () => {
     const h = await setup({ settingsRegistry: registry });
     const p = await h.project();
     const get = await h.api<ProjectSettings>("GET", `/api/projects/${p.id}/settings`);
-    expect(get.json.settings.map((s) => s.key)).toEqual(["snapshot.intervalMs", "test.retries", "test.budget"]);
+    expect(get.json.settings.map((s) => s.key)).toEqual(["snapshot.intervalMs", "ci.maxFixAttempts", "test.retries", "test.budget"]);
 
     for (const [value, text] of [[1, "mindestens 2"], [6, "höchstens 5"], [2.5, "ganze Zahl"], ["3", "muss eine Zahl sein"]] as const) {
       const bad = await h.api<ErrorReply>("PATCH", `/api/projects/${p.id}/settings`, { "test.retries": value });
@@ -109,6 +109,28 @@ describe("Vorrang Projekt > global > Worker > Standard", () => {
   });
 });
 
+describe("ci.maxFixAttempts (Entscheidung 0022)", () => {
+  it("steht im Register: Bereich project, Standard 2, 0 = aus, Grenzen 0 bis 10", async () => {
+    const h = await setup();
+    const r = await h.api<SettingsView>("GET", "/api/settings");
+    expect(r.json.registry.find((e) => e.key === "ci.maxFixAttempts")).toMatchObject({ scope: "project", type: "int", min: 0, max: 10, default: 2, unit: "count", section: "ci", zeroMeansOff: true });
+    expect(r.json.global).not.toHaveProperty("ci.maxFixAttempts");
+    expect(r.json.sections.map((s) => s.id)).toContain("ci");
+  });
+
+  it("globales PATCH lehnt den Schlüssel ab, Projekt-PATCH nimmt ihn mit Grenzen", async () => {
+    const h = await setup();
+    const p = await h.project();
+    expect((await h.api("PATCH", "/api/settings", { "ci.maxFixAttempts": 1 })).status).toBe(400);
+    for (const bad of [-1, 11, 1.5, "2"]) expect((await h.api("PATCH", `/api/projects/${p.id}/settings`, { "ci.maxFixAttempts": bad })).status).toBe(400);
+    for (const ok of [0, 10, 3]) expect((await h.api("PATCH", `/api/projects/${p.id}/settings`, { "ci.maxFixAttempts": ok })).status).toBe(200);
+    const def = REGISTRY.find((e) => e.key === "ci.maxFixAttempts")!;
+    expect(h.quine.settings.resolve(def, p.id)).toEqual({ value: 3, source: "project" });
+    await h.api("PATCH", `/api/projects/${p.id}/settings`, { "ci.maxFixAttempts": null });
+    expect(h.quine.settings.resolve(def, p.id)).toEqual({ value: 2, source: "default" });
+  });
+});
+
 describe("GET/PATCH /api/projects/:id/settings", () => {
   it("liefert Projektfelder und Einträge mit Bereich project", async () => {
     const h = await setup();
@@ -116,7 +138,7 @@ describe("GET/PATCH /api/projects/:id/settings", () => {
     const r = await h.api<ProjectSettings>("GET", `/api/projects/${p.id}/settings`);
     expect(r.status).toBe(200);
     expect(r.json.project).toEqual({ name: "Alpha", automation: "autopilot", intakeLabel: "bitte", trackerPlugin: null, maxParallelRuns: 5 });
-    expect(r.json.settings.map((s) => s.key)).toEqual(["snapshot.intervalMs"]); // worker.* nur global
+    expect(r.json.settings.map((s) => s.key)).toEqual(["snapshot.intervalMs", "ci.maxFixAttempts"]); // worker.* nur global
   });
 
   it("ändert Projektfelder über updateProject und Registerwerte in einem Aufruf", async () => {

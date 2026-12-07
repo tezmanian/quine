@@ -1,10 +1,83 @@
 import { Octokit } from "@octokit/rest";
-import type { Logger, PullRequest, ScmProvider } from "@quine/plugin-sdk";
+import type { CheckRun, Logger, PullRequest, ScmProvider } from "@quine/plugin-sdk";
 import { ScmError, parseRepoUrl, type RepoRef } from "./repo.js";
 
 export const TOKEN_SECRET = "GITHUB_TOKEN";
 export const DEFAULT_BASE = "main";
 const REQUEST_TIMEOUT_MS = 30_000;
+/** Höchstzahl Seiten (je 100) bei Check-Runs und Workflow-Läufen. */
+const MAX_PAGES = 10;
+/** Hosts, zu denen GitHub beim Abruf eines Job-Logs weiterleitet (wie `permissions.network` im Manifest). Dorthin geht nie das Token. */
+const LOG_REDIRECT_HOSTS: readonly string[] = ["*.actions.githubusercontent.com", "*.blob.core.windows.net"];
+/** Mehr als so viele Bytes liest getCheckLog nie aus einer Antwort. */
+const MAX_LOG_READ_BYTES = 64 * 1024 * 1024;
+
+/** Entfernt ANSI-Escape-Sequenzen (Farben, Cursor, OSC) aus einem Text. */
+export function stripAnsi(text: string): string {
+  return text
+    .replace(/\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/g, "") // OSC
+    .replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, "") // CSI
+    .replace(/\u001b[@-Z\\-_]/g, ""); // übrige 2-Zeichen-Sequenzen
+}
+
+function hostAllowed(host: string): boolean {
+  const h = host.toLowerCase();
+  return LOG_REDIRECT_HOSTS.some((entry) => (entry.startsWith("*.") ? h.endsWith(entry.slice(1)) && h.length > entry.length - 1 : h === entry));
+}
+
+const CHECK_CONCLUSIONS: Readonly<Record<string, NonNullable<CheckRun["conclusion"]>>> = {
+  success: "success",
+  failure: "failure",
+  startup_failure: "failure",
+  cancelled: "cancelled",
+  timed_out: "timed_out",
+  skipped: "skipped",
+  stale: "skipped",
+  neutral: "neutral",
+  action_required: "action_required",
+};
+
+function toCheckRun(data: { id: number; name: string; status: string; conclusion: string | null; html_url?: string | null; details_url?: string | null }): CheckRun {
+  const status: CheckRun["status"] = data.status === "completed" ? "completed" : data.status === "in_progress" ? "in_progress" : "queued";
+  const url = data.html_url ?? data.details_url ?? undefined;
+  // Ein abgeschlossener Lauf ohne bekannte Schlussfolgerung zählt als „neutral“ (löst keine Reparatur aus).
+  const conclusion = status === "completed" ? (CHECK_CONCLUSIONS[data.conclusion ?? ""] ?? "neutral") : undefined;
+  return { id: String(data.id), name: data.name, status, ...(conclusion ? { conclusion } : {}), ...(url ? { url } : {}) };
+}
+
+/** Liest eine Antwort und behält nur die letzten `maxBytes` Bytes; `cut`: es wurde etwas abgeschnitten. */
+async function readTail(response: Response, maxBytes: number): Promise<{ bytes: Uint8Array; cut: boolean }> {
+  const reader = response.body?.getReader();
+  if (!reader) return { bytes: new Uint8Array(0), cut: false };
+  let chunks: Uint8Array[] = [];
+  let size = 0;
+  let total = 0;
+  let cut = false;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.length;
+      chunks.push(value);
+      size += value.length;
+      if (size > maxBytes * 2) {
+        const all = Buffer.concat(chunks);
+        chunks = [all.subarray(all.length - maxBytes)];
+        size = maxBytes;
+        cut = true;
+      }
+      if (total > MAX_LOG_READ_BYTES) {
+        await reader.cancel();
+        break;
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const all = Buffer.concat(chunks);
+  if (all.length > maxBytes) cut = true;
+  return { bytes: all.subarray(Math.max(0, all.length - maxBytes)), cut };
+}
 
 export interface GithubDeps {
   secrets: (name: string) => Promise<string | undefined>;
@@ -51,7 +124,7 @@ export function describeError(error: unknown, action: string, token: string | un
     e.status === 401
       ? " – das Token ist ungültig oder abgelaufen (GITHUB_TOKEN)"
       : e.status === 403
-        ? " – dem Token fehlt die Berechtigung (nötig: Contents und Pull requests je „Read and write“) oder das Limit der API ist erreicht"
+        ? " – dem Token fehlt die Berechtigung (nötig: Contents und Pull requests je „Read and write“, für die CI-Reparatur auch Actions „Read and write“) oder das Limit der API ist erreicht"
         : e.status === 404
           ? " – Repo oder Pull Request nicht gefunden, oder das Token hat darauf keinen Zugriff"
           : "";
@@ -162,5 +235,107 @@ export class GithubProvider implements ScmProvider {
     await this.call("Kommentar schreiben", async (octokit, signal) => {
       await octokit.rest.issues.createComment({ ...ref, issue_number: number, body, request: { signal } });
     });
+  }
+
+  // ---- CI (Entscheidung 0022) --------------------------------------------
+
+  /** Kopf-Commit des PR und alle Check-Runs dazu (höchstens MAX_PAGES Seiten je 100). */
+  async getChecks(repoUrl: string, number: number): Promise<{ headSha: string; runs: CheckRun[] }> {
+    const ref = parseRepoUrl(repoUrl);
+    return this.call("CI-Läufe abfragen", async (octokit, signal) => {
+      const headSha = (await octokit.rest.pulls.get({ ...ref, pull_number: number, request: { signal } })).data.head.sha;
+      const runs: CheckRun[] = [];
+      for (let page = 1; page <= MAX_PAGES; page++) {
+        const res = await octokit.rest.checks.listForRef({ ...ref, ref: headSha, per_page: 100, page, request: { signal } });
+        runs.push(...res.data.check_runs.map(toCheckRun));
+        if (res.data.check_runs.length < 100 || runs.length >= res.data.total_count) break;
+      }
+      return { headSha, runs };
+    });
+  }
+
+  /**
+   * Ende des Logs eines Jobs (bei GitHub ist die ID des Check-Runs die des Jobs). GitHub antwortet mit einer Weiterleitung auf
+   * einen anderen Host mit vorab signierter Adresse: Sie wird von Hand verfolgt, nur über https und nur zu bekannten Hosts, und
+   * die Anfrage dorthin geht **ohne** Authorization-Header. Das Token fließt nie zu einem anderen Host.
+   */
+  async getCheckLog(repoUrl: string, checkId: string, opts: { maxBytes: number }): Promise<string> {
+    const ref = parseRepoUrl(repoUrl);
+    if (!/^\d{1,20}$/.test(checkId)) throw new ScmError("GitHub: ungültige ID des CI-Laufs");
+    const token = await this.token();
+    const doFetch = this.deps.fetch ?? fetch;
+    const maxBytes = Math.max(1, Math.floor(opts.maxBytes));
+    const base = (this.deps.apiUrl ?? "https://api.github.com").replace(/\/+$/, "");
+    const fail = (text: string, status?: number): ScmError => new ScmError(scrub(text, token), status);
+    try {
+      let response = await doFetch(`${base}/repos/${ref.owner}/${ref.repo}/actions/jobs/${checkId}/logs`, {
+        redirect: "manual",
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        headers: { authorization: `Bearer ${token}`, accept: "application/vnd.github+json", "user-agent": "quine" },
+      });
+      if (response.status >= 300 && response.status < 400) {
+        let target: URL;
+        try {
+          target = new URL(response.headers.get("location") ?? "");
+        } catch {
+          throw fail("GitHub: Log abrufen fehlgeschlagen: Weiterleitung ohne gültige Adresse");
+        }
+        if (target.protocol !== "https:") throw fail("GitHub: Log abrufen abgelehnt: Weiterleitung nicht über https");
+        if (!hostAllowed(target.hostname)) throw fail(`GitHub: Log abrufen abgelehnt: Weiterleitung zu einem nicht erlaubten Host (${target.hostname})`);
+        // Kein Authorization-Header: Die Adresse ist vorab signiert.
+        response = await doFetch(target, {
+          redirect: "manual",
+          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+          headers: { range: `bytes=-${maxBytes}`, "user-agent": "quine" },
+        });
+        if (response.status >= 300 && response.status < 400) throw fail("GitHub: Log abrufen abgelehnt: weitere Weiterleitung");
+      }
+      if (response.status === 401 || response.status === 403) {
+        throw fail(`GitHub: Log abrufen fehlgeschlagen (HTTP ${response.status}) – dem Token fehlt die Berechtigung Actions „Read“`, response.status);
+      }
+      if (response.status === 404 || response.status === 410) {
+        throw fail(`GitHub: Log nicht gefunden (HTTP ${response.status}): abgelaufen oder der Lauf hat kein Job-Log`, response.status);
+      }
+      if (!response.ok) throw fail(`GitHub: Log abrufen fehlgeschlagen (HTTP ${response.status})`, response.status);
+      const { bytes, cut } = await readTail(response, maxBytes);
+      let text = new TextDecoder("utf-8").decode(bytes);
+      // Am Anfang kann eine halbe Zeile (und ein halbes Zeichen) stehen: bis zum ersten Zeilenumbruch weg.
+      if (cut || response.status === 206) {
+        const nl = text.indexOf("\n");
+        text = nl >= 0 ? text.slice(nl + 1) : text;
+      }
+      return scrub(stripAnsi(text), token);
+    } catch (error) {
+      if (error instanceof ScmError) throw error;
+      throw describeError(error, "Log abrufen", token);
+    }
+  }
+
+  /**
+   * Startet die fehlgeschlagenen Jobs der Workflow-Läufe zum Kopf-Commit neu („Re-run failed jobs“). Ohne fehlgeschlagenen Lauf
+   * passiert nichts. Fehlt dem Token das Recht Actions „Read and write“ (403), kommt eine klare Meldung.
+   */
+  async rerunFailedChecks(repoUrl: string, number: number): Promise<void> {
+    const ref = parseRepoUrl(repoUrl);
+    const token = await this.token();
+    try {
+      await this.call("CI neu starten", async (octokit, signal) => {
+        const headSha = (await octokit.rest.pulls.get({ ...ref, pull_number: number, request: { signal } })).data.head.sha;
+        const failed: number[] = [];
+        for (let page = 1; page <= MAX_PAGES; page++) {
+          const res = await octokit.rest.actions.listWorkflowRunsForRepo({ ...ref, head_sha: headSha, per_page: 100, page, request: { signal } });
+          for (const run of res.data.workflow_runs) {
+            if (run.status === "completed" && (run.conclusion === "failure" || run.conclusion === "timed_out" || run.conclusion === "startup_failure")) failed.push(run.id);
+          }
+          if (res.data.workflow_runs.length < 100) break;
+        }
+        for (const id of failed) await octokit.rest.actions.reRunWorkflowFailedJobs({ ...ref, run_id: id, request: { signal } });
+      });
+    } catch (error) {
+      if (error instanceof ScmError && error.status === 403) {
+        throw new ScmError(scrub("GitHub: CI neu starten nicht erlaubt (HTTP 403) – dem Token fehlt die Berechtigung Actions „Read and write“", token), 403);
+      }
+      throw error;
+    }
   }
 }

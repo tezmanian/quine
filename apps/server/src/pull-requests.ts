@@ -1,7 +1,9 @@
 import { isHostAllowed, type PluginHost } from "@quine/core";
 import type { Id, Logger, Plan, Project, Run, ScmProvider, StorageProvider, Task } from "@quine/plugin-sdk";
+import type { CiRepair } from "./ci-repair.js";
 import type { ServerConfig } from "./config.js";
 import { ApiError } from "./errors.js";
+import { neutralize, withMarker } from "./ticket-comment.js";
 import type { UnitOfWork } from "./unit.js";
 import type { TaskWorkflow } from "./workflow.js";
 
@@ -99,6 +101,8 @@ export interface PullRequestDeps {
   config: Pick<ServerConfig, "prPollMs">;
   log: Logger;
   reportError: (error: unknown, source: string) => void;
+  /** Rote CI im PR selbst reparieren (Entscheidung 0022); ohne: wie bisher */
+  ci?: Pick<CiRepair, "evaluate">;
 }
 
 /**
@@ -124,6 +128,8 @@ export class PullRequests {
     push: { branch: string; commit: string };
     files: readonly string[];
     summary: string | undefined;
+    /** Der Lauf war eine Reparatur der roten CI (Entscheidung 0022) */
+    repair?: { attempt: number };
   }): Promise<PullRequestRef> {
     const { project, task, push } = input;
     const entry = this.deps.scm.get(project.scmPlugin);
@@ -132,7 +138,9 @@ export class PullRequests {
       if (input.previous) {
         const existing = await entry.scm.getPullRequest(project.repoUrl, input.previous.number).catch(() => undefined);
         if (existing?.state === "open") {
-          const note = `Neue Umsetzung gepusht (Commit ${push.commit.slice(0, 12)}).${input.summary ? `\n\n${input.summary.trim()}` : ""}`;
+          // Die Zusammenfassung schrieb ein Agent, der fremden Text gelesen hat: entschärft und mit Markierung.
+          const repair = input.repair ? `, Reparatur der roten CI, Versuch ${input.repair.attempt}` : "";
+          const note = withMarker(`Neue Umsetzung gepusht (Commit ${push.commit.slice(0, 12)}${repair}).${input.summary ? `\n\n${neutralize(input.summary.trim())}` : ""}`, "run", task.id);
           await entry.scm.comment(project.repoUrl, existing.number, note);
           return { number: existing.number, url: existing.url };
         }
@@ -200,9 +208,23 @@ export class PullRequests {
     const entry = project ? this.deps.scm.get(project.scmPlugin) : undefined;
     if (!project || !entry) return;
     const state = (await entry.scm.getPullRequest(project.repoUrl, pr.number)).state;
-    if (state === "open") return;
+    if (state === "open") {
+      // Der PR gehört zu einem Lauf dieser Aufgabe und damit zum Branch quine/<Aufgabe> (siehe `WorkerService.preparePullRequest`).
+      await this.evaluateCi(task, project, entry, pr);
+      return;
+    }
     const event = state === "merged" ? "merged" : "pr-closed";
     await this.apply(task.id, event, state === "merged" ? "Pull Request gemergt" : "Pull Request ohne Merge geschlossen");
+  }
+
+  /** Die CI-Auswertung ist Zusatz: Ihre Fehler halten weder die Abfrage noch andere Aufgaben auf. */
+  private async evaluateCi(task: Task, project: Project, entry: ScmEntry, pr: PullRequestRef): Promise<void> {
+    if (!this.deps.ci) return;
+    try {
+      await this.deps.ci.evaluate(task, project, entry, pr);
+    } catch (error) {
+      this.deps.log.warn("CI des Pull Requests konnte nicht ausgewertet werden", { taskId: task.id, message: firstLine(error instanceof Error ? error.message : String(error)) });
+    }
   }
 
   private async apply(taskId: Id, event: "merged" | "pr-closed", reason: string): Promise<void> {

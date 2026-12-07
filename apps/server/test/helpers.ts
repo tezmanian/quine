@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach } from "vitest";
-import type { FactoryEvent, Job, Logger, Plan, Project, Run } from "@quine/plugin-sdk";
+import type { CheckRun, FactoryEvent, Job, Logger, Plan, Project, Run } from "@quine/plugin-sdk";
 import { createApp } from "../src/app.js";
 import type { ServerConfig } from "../src/config.js";
 import { silentLogger } from "../src/log.js";
@@ -26,6 +26,16 @@ export interface FakeScmState {
   openError?: string;
   getError?: string;
   commentError?: string;
+  /** CI-Methoden (Entscheidung 0022): siehe test/fixtures/plugins/scm-fake */
+  withChecks?: boolean;
+  noRerun?: boolean;
+  checks?: Record<number, { headSha: string; runs: CheckRun[] }>;
+  logs?: Record<string, string>;
+  checksErrorFor?: Record<number, string>;
+  logError?: string;
+  rerunError?: string;
+  rerunStatus?: number;
+  onRerun?: () => void;
 }
 export const scmState = (): FakeScmState => (globalThis as unknown as { __fakeScm: FakeScmState }).__fakeScm;
 
@@ -171,6 +181,10 @@ export interface SetupOptions {
   now?: () => Date;
   /** Der Fake-Tracker hat keine Methoden für die Freigabe per Label */
   trackerWithoutLabelDecision?: boolean;
+  /** Das Fake-SCM hat `getChecks`, `getCheckLog` und `rerunFailedChecks` (ohne diese Option nicht) */
+  scmWithChecks?: boolean;
+  /** Mit `scmWithChecks`: aber ohne `rerunFailedChecks` */
+  scmWithoutRerun?: boolean;
   /** Der Fake-Tracker hat `listBlockers` nicht */
   trackerWithoutBlockers?: boolean;
   /** Logger des Servers (Standard: stumm) */
@@ -193,7 +207,7 @@ export async function setup(options: SetupOptions = {}): Promise<Harness> {
     writeFileSync(file, JSON.stringify({ ...current, "@quine/plugin-auth-fake": { variant: "redirect", ...options.auth } }));
   }
   (globalThis as unknown as { __fakeAuth?: FakeAuthState }).__fakeAuth = { accounts: {}, calls: [], counter: 0 };
-  (globalThis as unknown as { __fakeScm?: FakeScmState }).__fakeScm = { calls: [], prStates: {}, nextNumber: 1 };
+  (globalThis as unknown as { __fakeScm?: FakeScmState }).__fakeScm = { calls: [], prStates: {}, nextNumber: 1, ...(options.scmWithChecks ? { withChecks: true } : {}), ...(options.scmWithoutRerun ? { noRerun: true } : {}) };
   (globalThis as unknown as { __fakeTracker?: FakeTrackerState }).__fakeTracker = { issues: [], calls: [], comments: {}, labelEvents: {}, blockers: {}, ...(options.trackerWithoutLabelDecision ? { noLabelDecision: true } : {}), ...(options.trackerWithoutBlockers ? { noListBlockers: true } : {}) };
   const quine = await startQuine({
     // Mit auth-Plugin auch dessen Secret: ohne seine Secrets ist ein auth-Plugin nicht aktiv.

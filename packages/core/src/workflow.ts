@@ -25,6 +25,7 @@ export const WORKFLOW_EVENTS = [
   "step-failed",
   "retry",
   "changes-requested",
+  "checks-failed",
   "merged",
   "pr-closed",
   "cancel",
@@ -107,6 +108,8 @@ const TRANSITIONS: Readonly<Record<TaskStatus, Partial<Record<WorkflowEvent, Tar
   },
   "in-review": {
     "changes-requested": NOT_AUTOPILOT_ELSE_QUEUED("planning"),
+    // CI rot: Reparatur auf dem freigegebenen Plan, immer direkt nach queued (Entscheidung 0022).
+    "checks-failed": "queued",
     merged: "done",
     "pr-closed": "cancelled",
   },

@@ -103,6 +103,7 @@ export type WorkflowEvent =
   | "step-failed" // Triage oder Planung endgültig gescheitert
   | "retry"
   | "changes-requested" // Review: Änderungen angefordert
+  | "checks-failed" // CI des PR ist rot: in-review → queued (Reparatur, Entscheidung 0022)
   | "merged"
   | "pr-closed"
   | "cancel";
@@ -245,6 +246,16 @@ export interface PullRequest {
   state: "open" | "merged" | "closed";
 }
 
+/** Ein CI-Lauf zum Kopf-Commit eines Pull Requests (Entscheidung 0022). */
+export interface CheckRun {
+  id: string;
+  name: string;
+  status: "queued" | "in_progress" | "completed";
+  /** Nur bei `completed` gesetzt */
+  conclusion?: "success" | "failure" | "cancelled" | "timed_out" | "skipped" | "neutral" | "action_required";
+  url?: string;
+}
+
 export interface ScmProvider {
   id: string; // "github", "gitlab" …
   cloneUrl(repoUrl: string): Promise<string>;
@@ -257,6 +268,12 @@ export interface ScmProvider {
   openPullRequest(input: { repoUrl: string; branch: string; base: string; title: string; body: string }): Promise<PullRequest>;
   getPullRequest(repoUrl: string, number: number): Promise<PullRequest>;
   comment(repoUrl: string, number: number, body: string): Promise<void>;
+  /** CI-Läufe zum Kopf-Commit eines PR (Entscheidung 0022). */
+  getChecks?(repoUrl: string, number: number): Promise<{ headSha: string; runs: CheckRun[] }>;
+  /** Log eines fehlgeschlagenen Laufs, nur das Ende (höchstens maxBytes). Ohne Token, ohne Farbsequenzen. */
+  getCheckLog?(repoUrl: string, checkId: string, opts: { maxBytes: number }): Promise<string>;
+  /** Fehlgeschlagene Läufe eines PR einmal neu starten (gegen wackelige Tests). */
+  rerunFailedChecks?(repoUrl: string, number: number): Promise<void>;
 }
 
 // ---------------------------------------------------------------------------

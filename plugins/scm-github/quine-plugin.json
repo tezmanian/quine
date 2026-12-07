@@ -5,7 +5,7 @@
   "displayName": "GitHub",
   "description": "Repo-Hoster GitHub: Klon-URL, Git-Zugangsdaten als Umgebung, Pull Requests über die REST-API (Octokit)",
   "permissions": {
-    "network": ["api.github.com", "github.com"],
+    "network": ["api.github.com", "github.com", "*.actions.githubusercontent.com", "*.blob.core.windows.net"],
     "secrets": ["GITHUB_TOKEN"]
   },
   "configSchema": {

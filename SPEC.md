@@ -34,6 +34,8 @@ Die Quine baut aus Chat-Eingaben, Tickets und bestehender Software lauffähige P
 
 Nach dem Build öffnet der Server den Pull Request (Aufgabe `in-review`, PR-Link an Aufgabe und Lauf). In Phase 1 fragt er offene PRs regelmäßig ab (`QUINE_PR_POLL_MS`): gemergt → `done`, ohne Merge geschlossen → `cancelled`. Projekte dürfen nur Repos auf den Hosts ihres SCM-Plugins nennen.
 
+**Rote CI im eigenen PR (Entscheidung 0022, Baustein A):** Bei jeder Abfrage eines offenen PR von Quine (Branch `quine/<Aufgabe>`) liest der Server, wenn das SCM-Plugin `getChecks` hat, die CI-Läufe zum Kopf-Commit (je Lauf-Name zählt nur der neueste). Sind alle abgeschlossen und mindestens einer `failure` oder `timed_out`: erst werden die fehlgeschlagenen Läufe **einmal neu gestartet** (`rerunFailedChecks`; wackelige Tests); wertet der Server danach erst wieder aus, wenn es neue, abgeschlossene Läufe gibt. Ist die CI weiter rot, setzt Quine bis zu `ci.maxFixAttempts` (je Projekt, Standard 2, 0 = aus) **Reparatur-Jobs** an: Ereignis `checks-failed` (`in-review → queued`, der Plan bleibt freigegeben), der build-Job bekommt `fix` (Kopf-Commit, Log-Auszüge der fehlgeschlagenen Läufe) und arbeitet auf dem Stand des PR-Branchs. Das Log ist fremder Text und kommt entschärft und als Daten markiert in den Prompt. Der Worker pusht ohne Force; die Zusammenfassung kommt als Kommentar in den PR. Ist die Grenze erreicht, schreibt Quine einmal je Commit „CI ist nach <n> Reparaturen weiter rot, bitte ansehen“ in PR und Ticket; die Aufgabe bleibt `in-review`, der Mensch entscheidet über den Merge. Was behandelt ist (Commit, Neustart, Zahl der Reparaturen), merkt sich der Server in `<QUINE_DATA_DIR>/ci.json`, damit nach einem Neustart nichts doppelt passiert. Dafür braucht das GitHub-Token zusätzlich **Actions: Read and write** (Read für Logs, Write für den Neustart); fehlt es, gibt es keinen Neustart.
+
 ## Gescheiterte Builds: Patch statt verlorener Arbeit
 
 Scheitert ein Build, nachdem die Sandbox angelegt wurde (Agent, Zeitlimit, Commit, Push, Pull Request, Beenden des Workers), geht seine Arbeit nicht mit der Sandbox verloren: Der Worker sichert die Änderungen im Klon als Patch (ohne `.quine/`, höchstens `QUINE_PATCH_MAX_BYTES`, 20 MiB; ein Patch mit bekannten Secret-Werten wird verworfen) und lädt ihn beim Server hoch. Der Server hebt ihn pro Lauf auf, bis ihn jemand in der Web-UI löscht; dort gibt es beim gescheiterten Lauf den Download, das Löschen und eine kurze Anleitung (`git am` / `git apply`). Bricht der Mensch die Aufgabe ab, entsteht kein Patch. Ein neuer Versuch desselben Laufs überschreibt den Patch. Verbindlich: [Entscheidung 0019](docs/decisions/0019-einstellungen-und-sicherung-von-laeufen.md), Baustein A.
@@ -58,6 +60,7 @@ Der Menüpunkt „Einstellungen“ der Web-UI (Entscheidung 0019, Baustein B) st
 | `worker.concurrency` | gleichzeitige Jobs je Worker | ganze Zahl 1 bis 8 | `QUINE_WORKER_CONCURRENCY`, sonst 1 |
 | `agent.timeoutMs` | Zeitlimit eines Agent-Laufs | mindestens 1 Minute | `timeoutMs` in `worker-plugins.json`, sonst 2 Stunden |
 | `snapshot.intervalMs` | Abstand der Zwischensicherung, 0 = aus; auch je Projekt | ≥ 0 | 10 Minuten |
+| `ci.maxFixAttempts` | Reparatur-Jobs bei roter CI im PR, 0 = aus; nur je Projekt | ganze Zahl 0 bis 10 | 2 |
 
 - **Vorrang:** Wert des Projekts vor dem globalen Wert aus der UI vor der Umgebung bzw. Datei des Workers vor dem Standard; bei Einstellungen nur mit Bereich `project` entfällt der globale Wert. Gespeichert wird nur, was in der UI gesetzt wurde; „Zurücksetzen“ (oder ein leeres Feld) nimmt den Wert zurück. Den wirksamen Wert bildet der Worker, weil nur er seine Umgebung und `worker-plugins.json` kennt; er meldet ihn dem Server, und die UI zeigt je Wert „in der UI gesetzt“ oder „wirksam beim Worker: <Wert> (<Quelle>)“, sonst „kein Worker gemeldet“.
 - **Wirkung ohne Neustart:** Der Worker fragt alle 60 Sekunden und vor jedem Abholen eines Jobs. `worker.concurrency` gilt sofort für neue Jobs; laufende Jobs werden nie abgebrochen. `agent.timeoutMs` gilt ab dem nächsten Lauf.
@@ -93,7 +96,7 @@ Verbindlich: [Entscheidung 0017](docs/decisions/0017-anmeldung-und-server-betrie
 Verbindlich ist die Tabelle „Zustandsübergänge“ in [docs/decisions/0001-runde-1.md](docs/decisions/0001-runde-1.md#zustandsübergänge-verbindlich). Kurzform:
 
 - `suggest`: Freigabe führt nach `approved`, erst ein manueller Start nach `queued`. `semi-auto`: Freigabe führt direkt nach `queued`. `autopilot` überspringt `awaiting-approval`.
-- Abgelehnter Plan: `rejected → planning`. Review mit Änderungswünschen: `in-review → planning` (Autopilot: `queued`).
+- Abgelehnter Plan: `rejected → planning`. Review mit Änderungswünschen: `in-review → planning` (Autopilot: `queued`). Rote CI im PR nach einem Neustart (`checks-failed`): `in-review → queued`, immer, auch ohne Autopilot (der Plan bleibt freigegeben).
 - Abo-Limit: Die Aufgabe geht zurück nach `queued`, der Lauf nach `limit-paused`.
 - `failed` (Triage, Planung oder Lauf) ist über `retry` verlassbar. Endzustände sind `done` und `cancelled`; `cancel` ist aus jedem anderen Zustand erlaubt.
 

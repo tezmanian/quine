@@ -177,6 +177,176 @@ describe("comment", () => {
   });
 });
 
+const API = "https://api.github.com/repos/acme/widgets";
+const checkJson = (id: number, over: Record<string, unknown> = {}) => ({ id, name: `job-${id}`, status: "completed", conclusion: "success", html_url: `https://github.com/acme/widgets/actions/runs/1/job/${id}`, ...over });
+
+describe("getChecks", () => {
+  it("liefert Kopf-Commit und abgebildete Läufe", async () => {
+    server.use(
+      http.get(`${API}/pulls/7`, async ({ request }) => {
+        await record(request);
+        return HttpResponse.json({ ...prJson(), head: { sha: "abc123" } });
+      }),
+      http.get(`${API}/commits/abc123/check-runs`, async ({ request }) => {
+        await record(request);
+        return HttpResponse.json({
+          total_count: 4,
+          check_runs: [
+            checkJson(1, { conclusion: "failure" }),
+            checkJson(2, { status: "in_progress", conclusion: null }),
+            checkJson(3, { status: "queued", conclusion: null, html_url: null, details_url: "https://ci.example/3" }),
+            checkJson(4, { conclusion: "startup_failure" }),
+          ],
+        });
+      }),
+    );
+    const r = await provider().getChecks!(REPO, 7);
+    expect(r.headSha).toBe("abc123");
+    expect(r.runs).toEqual([
+      { id: "1", name: "job-1", status: "completed", conclusion: "failure", url: "https://github.com/acme/widgets/actions/runs/1/job/1" },
+      { id: "2", name: "job-2", status: "in_progress", url: "https://github.com/acme/widgets/actions/runs/1/job/2" },
+      { id: "3", name: "job-3", status: "queued", url: "https://ci.example/3" },
+      { id: "4", name: "job-4", status: "completed", conclusion: "failure", url: "https://github.com/acme/widgets/actions/runs/1/job/4" },
+    ]);
+    expect(seen.every((s) => (s.auth ?? "").includes(TOKEN))).toBe(true);
+  });
+
+  it("liest mehrere Seiten", async () => {
+    const pages: string[] = [];
+    server.use(
+      http.get(`${API}/pulls/7`, () => HttpResponse.json({ ...prJson(), head: { sha: "abc123" } })),
+      http.get(`${API}/commits/abc123/check-runs`, ({ request }) => {
+        const page = new URL(request.url).searchParams.get("page") ?? "1";
+        pages.push(page);
+        const start = (Number(page) - 1) * 100;
+        const count = page === "1" ? 100 : 30;
+        return HttpResponse.json({ total_count: 130, check_runs: Array.from({ length: count }, (_, i) => checkJson(start + i + 1)) });
+      }),
+    );
+    const r = await provider().getChecks!(REPO, 7);
+    expect(r.runs).toHaveLength(130);
+    expect(pages).toEqual(["1", "2"]);
+  });
+
+  it("Fehler: klare Meldung ohne Token", async () => {
+    server.use(http.get(`${API}/pulls/7`, () => HttpResponse.json({ message: "Not Found" }, { status: 404 })));
+    const error = await provider().getChecks!(REPO, 7).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ScmError);
+    expect(String((error as ScmError).message)).not.toContain(TOKEN);
+  });
+});
+
+describe("getCheckLog", () => {
+  const LOG_URL = `${API}/actions/jobs/55/logs`;
+  const BLOB = "https://pipelines.actions.githubusercontent.com/abc/log.txt?sig=1";
+  const blobSeen: { auth: string | null; range: string | null }[] = [];
+  const redirectTo = (location: string) => http.get(LOG_URL, async ({ request }) => {
+    await record(request);
+    return new HttpResponse(null, { status: 302, headers: { location } });
+  });
+
+  it("folgt der Weiterleitung ohne Authorization-Header, bittet um das Ende, entfernt ANSI und Token", async () => {
+    blobSeen.length = 0;
+    const body = `halbe Zeile\n\u001b[31mFAIL\u001b[0m test/a.test.ts ${TOKEN}\nletzte Zeile\n`;
+    server.use(
+      redirectTo(BLOB),
+      http.get("https://pipelines.actions.githubusercontent.com/abc/log.txt", ({ request }) => {
+        blobSeen.push({ auth: request.headers.get("authorization"), range: request.headers.get("range") });
+        return new HttpResponse(body, { status: 206 });
+      }),
+    );
+    const log = await provider().getCheckLog!(REPO, "55", { maxBytes: 5000 });
+    expect(seen[0]?.auth).toBe(`Bearer ${TOKEN}`);
+    expect(blobSeen).toEqual([{ auth: null, range: "bytes=-5000" }]);
+    expect(log).toBe("FAIL test/a.test.ts ***\nletzte Zeile\n"); // halbe erste Zeile (206) entfällt
+    expect(log).not.toContain(TOKEN);
+    expect(log).not.toContain("\u001b");
+  });
+
+  it("kürzt auf das Ende, wenn der Host kein Range kennt (200)", async () => {
+    const lines = Array.from({ length: 200 }, (_, i) => `zeile ${String(i).padStart(3, "0")}`).join("\n");
+    server.use(redirectTo(BLOB), http.get("https://pipelines.actions.githubusercontent.com/abc/log.txt", () => new HttpResponse(lines, { status: 200 })));
+    const log = await provider().getCheckLog!(REPO, "55", { maxBytes: 100 });
+    expect(Buffer.byteLength(log)).toBeLessThanOrEqual(100);
+    expect(log.endsWith("zeile 199")).toBe(true);
+    expect(log.startsWith("zeile ")).toBe(true);
+    expect(log).not.toContain("zeile 000");
+  });
+
+  it("lehnt nicht erlaubte Hosts und nicht-https ab; es geht keine Anfrage dorthin", async () => {
+    let hits = 0;
+    server.use(
+      http.get("https://evil.test/log", () => (hits++, new HttpResponse("x"))),
+      http.get("http://pipelines.actions.githubusercontent.com/log", () => (hits++, new HttpResponse("x"))),
+      http.get("https://actions.githubusercontent.com.evil.test/log", () => (hits++, new HttpResponse("x"))),
+    );
+    for (const target of ["https://evil.test/log", "http://pipelines.actions.githubusercontent.com/log", "https://actions.githubusercontent.com.evil.test/log", "not a url"]) {
+      server.use(redirectTo(target));
+      const error = await provider().getCheckLog!(REPO, "55", { maxBytes: 1000 }).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(ScmError);
+      expect(JSON.stringify(error, Object.getOwnPropertyNames(error))).not.toContain(TOKEN);
+    }
+    expect(hits).toBe(0);
+  });
+
+  it("Fehler der Antworten: 403 nennt das Recht, 404 ist klar, kein Token in der Meldung", async () => {
+    server.use(http.get(LOG_URL, () => HttpResponse.json({ message: `x ${TOKEN}` }, { status: 403 })));
+    const e403 = (await provider().getCheckLog!(REPO, "55", { maxBytes: 100 }).catch((e: unknown) => e)) as ScmError;
+    expect(e403.message).toMatch(/Actions/);
+    expect(e403.status).toBe(403);
+    server.use(http.get(LOG_URL, () => new HttpResponse(null, { status: 404 })));
+    expect(((await provider().getCheckLog!(REPO, "55", { maxBytes: 100 }).catch((e: unknown) => e)) as ScmError).message).toMatch(/nicht gefunden/);
+    expect(String(await provider().getCheckLog!(REPO, "../x", { maxBytes: 100 }).catch((e: unknown) => e))).toMatch(/ungültige ID/);
+  });
+});
+
+describe("rerunFailedChecks", () => {
+  it("startet fehlgeschlagene Workflow-Läufe zum Kopf-Commit neu, nur diese", async () => {
+    server.use(
+      http.get(`${API}/pulls/7`, () => HttpResponse.json({ ...prJson(), head: { sha: "abc123" } })),
+      http.get(`${API}/actions/runs`, async ({ request }) => {
+        await record(request);
+        return HttpResponse.json({
+          total_count: 3,
+          workflow_runs: [
+            { id: 10, status: "completed", conclusion: "failure" },
+            { id: 11, status: "completed", conclusion: "success" },
+            { id: 12, status: "completed", conclusion: "timed_out" },
+          ],
+        });
+      }),
+      http.post(`${API}/actions/runs/:id/rerun-failed-jobs`, async ({ request, params }) => {
+        seen.push({ method: "POST", url: String(params["id"]), auth: request.headers.get("authorization"), body: undefined });
+        return HttpResponse.json({}, { status: 201 });
+      }),
+    );
+    await provider().rerunFailedChecks!(REPO, 7);
+    expect(new URL(seen[0]?.url ?? "").searchParams.get("head_sha")).toBe("abc123");
+    expect(seen.filter((s) => s.method === "POST").map((s) => s.url)).toEqual(["10", "12"]);
+  });
+
+  it("ohne fehlgeschlagenen Lauf passiert nichts", async () => {
+    server.use(
+      http.get(`${API}/pulls/7`, () => HttpResponse.json({ ...prJson(), head: { sha: "abc123" } })),
+      http.get(`${API}/actions/runs`, () => HttpResponse.json({ total_count: 0, workflow_runs: [] })),
+    );
+    await expect(provider().rerunFailedChecks!(REPO, 7)).resolves.toBeUndefined();
+  });
+
+  it("403 ohne Actions-Recht: klare Meldung", async () => {
+    server.use(
+      http.get(`${API}/pulls/7`, () => HttpResponse.json({ ...prJson(), head: { sha: "abc123" } })),
+      http.get(`${API}/actions/runs`, () => HttpResponse.json({ total_count: 1, workflow_runs: [{ id: 10, status: "completed", conclusion: "failure" }] })),
+      http.post(`${API}/actions/runs/10/rerun-failed-jobs`, () => HttpResponse.json({ message: "Resource not accessible by personal access token" }, { status: 403 })),
+    );
+    const error = (await provider().rerunFailedChecks!(REPO, 7).catch((e: unknown) => e)) as ScmError;
+    expect(error).toBeInstanceOf(ScmError);
+    expect(error.status).toBe(403);
+    expect(error.message).toMatch(/Actions „Read and write“/);
+    expect(error.message).not.toContain(TOKEN);
+  });
+});
+
 describe("Fehler", () => {
   const cases: [number, RegExp][] = [
     [401, /HTTP 401.*Bad credentials.*ungültig oder abgelaufen/],

@@ -63,6 +63,7 @@ export const SECTIONS: readonly SettingsSectionDef[] = [
     description: "Gilt für alle Worker; Änderungen wirken ohne Neustart (der Worker fragt mindestens jede Minute und vor jedem Abholen eines Jobs).",
   },
   { id: "snapshot", title: "Sicherung", description: "Zwischenstände laufender Aufgaben sichern, damit nach einem Abbruch nichts verloren geht." },
+  { id: "ci", title: "CI und Reparatur", description: "Wie Quine mit roter CI im eigenen Pull Request umgeht (Entscheidung 0022)." },
 ];
 
 type IntInput = Omit<SettingDef, "schema" | "type"> & { messages?: { int?: string; min?: string; max?: string } };
@@ -117,6 +118,20 @@ export const REGISTRY: readonly SettingDef[] = [
     section: "snapshot",
     zeroMeansOff: true,
     messages: { int: "snapshot.intervalMs muss eine ganze Zahl (Millisekunden) sein", min: "snapshot.intervalMs darf nicht negativ sein (0 = aus)" },
+  }),
+  intSetting({
+    key: "ci.maxFixAttempts",
+    scope: "project",
+    min: 0,
+    max: 10,
+    default: 2,
+    label: "Reparaturversuche bei roter CI",
+    description:
+      "Ist die CI im Pull Request von Quine nach einem Neustart weiter rot, setzt Quine bis zu so viele Reparatur-Jobs auf den Branch an. Danach kommt ein Kommentar „bitte ansehen“ (einmal je Commit). 0 schaltet die Reparatur aus.",
+    unit: "count",
+    section: "ci",
+    zeroMeansOff: true,
+    messages: { int: "ci.maxFixAttempts muss eine ganze Zahl sein", min: "ci.maxFixAttempts darf nicht negativ sein (0 = aus)", max: "ci.maxFixAttempts darf höchstens 10 sein" },
   }),
 ];
 

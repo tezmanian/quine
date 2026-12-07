@@ -1,12 +1,21 @@
 import type { AgentEvent, Job, Plan, Project, Run, Task } from "@quine/plugin-sdk";
 
 /** Antwort `POST /worker/claim`: der Job samt Lauf, Aufgabe, Projekt und allen Plänen der Aufgabe. */
+/** Reparatur einer roten CI (Entscheidung 0022): Kopf-Commit des PR und Log-Auszüge der fehlgeschlagenen Läufe (vom Server entschärft). */
+export interface FixInfo {
+  attempt: number;
+  headSha: string;
+  failures: { name: string; url?: string; log: string }[];
+}
+
 export interface ClaimResponse {
   job: Job;
   run: Run;
   task: Task;
   project: Project;
   plans: Plan[];
+  /** Nur bei build-Jobs, die die rote CI des PR beheben sollen */
+  fix?: FixInfo;
 }
 
 export interface ClaimResult {

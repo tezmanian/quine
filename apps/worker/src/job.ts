@@ -5,7 +5,7 @@ import { changedFiles } from "./git-status.js";
 import { createPatch, type GitBufferRunner } from "./patch.js";
 import { Heartbeat, estimateLockMs } from "./heartbeat.js";
 import { PLAN_FILE, planSchema, promptFor, type PlanResult } from "./prompts.js";
-import { commitAndPush, scrubSecrets, type GitRunner } from "./push.js";
+import { SAFE_GIT_ARGS, baseGitEnv, commitAndPush, runGit, scrubSecrets, type GitRunner } from "./push.js";
 import { authSecrets, mergeSecrets, type NamedSecret } from "./secrets.js";
 import { EventSender, type CancelReason } from "./sender.js";
 import { GitQueue, Snapshotter } from "./snapshot.js";
@@ -183,12 +183,13 @@ export class JobRun {
       });
       if (this.cancelReason === undefined) {
         const phase = run.phase === "plan" ? "plan" : "build";
+        if (phase === "build" && this.result.claim.fix) await this.assertPullRequestBranch(ws, this.result.claim.fix.headSha);
         const resumed = phase === "build" ? await this.prepareSnapshots(ws, repoUrl) : false;
         const events = agent.run(
           {
             runId: run.id,
             phase: run.phase,
-            prompt: promptFor(phase, task, plans, resumed),
+            prompt: promptFor(phase, task, plans, resumed, phase === "build" ? this.result.claim.fix : undefined),
             mcpServers: {},
             ...(this.deps.config.model === undefined ? {} : { model: this.deps.config.model }),
             ...(this.deps.config.effort === undefined ? {} : { effort: this.deps.config.effort }),
@@ -245,6 +246,22 @@ export class JobRun {
     }
     log.info("Job beendet", { jobId: job.id, ergebnis: outcome.kind });
     return outcome;
+  }
+
+  /**
+   * Reparatur der roten CI: Der Klon muss den Stand des Pull Requests haben (Branch `quine/<taskId>` mit dem Kopf-Commit, den der
+   * Server gesehen hat, oder einem späteren). Gäbe es den Branch nicht, hätte der Klon den Standard-Branch: Dann ein klarer Fehler
+   * statt einer Neuumsetzung von vorn.
+   */
+  private async assertPullRequestBranch(ws: { hostPath?: string | undefined }, headSha: string): Promise<void> {
+    const dir = ws.hostPath;
+    if (dir === undefined || dir === "") return; // ohne Host-Klon scheitert später schon der Push mit klarer Meldung
+    if (!/^[0-9a-f]{40,64}$/.test(headSha)) throw new Error("Die Reparatur nennt keinen gültigen Kopf-Commit");
+    const git = this.deps.git ?? runGit;
+    const result = await this.queue.run(() => git([...SAFE_GIT_ARGS, "merge-base", "--is-ancestor", headSha, "HEAD"], { cwd: dir, env: baseGitEnv(), timeoutMs: 60_000 }));
+    if (result.code !== 0) {
+      throw new Error(`Der Branch ${branchFor(this.result.claim.task.id)} hat den Stand des Pull Requests (${headSha.slice(0, 12)}) nicht: Der Klon stammt nicht vom Branch der Aufgabe, die Reparatur wird nicht von vorn begonnen`);
+    }
   }
 
   /**
@@ -457,6 +474,10 @@ export class JobRun {
     // Ein Build ohne Änderungen ist kein Erfolg (Entscheidung 0010, Punkt 8). Ausnahme: Der Branch der Aufgabe hat schon
     // Commits eines früheren Laufs (z. B. PR öffnen war fehlgeschlagen); das entscheidet commitAndPush.
     const pushed = await this.pushBranch(ws);
+    if (pushed.reused && this.result.claim.fix) {
+      // Eine Reparatur ohne Änderung ist kein Erfolg (sonst Endlosschleife aus Neuabfragen, ohne dass sich etwas ändert).
+      throw new Error("Die Reparatur der CI hat keine Dateien geändert");
+    }
     if (pushed.reused) {
       const files = pushed.files ?? [];
       this.sender.push({ type: "message", text: `Keine neuen Änderungen; der Branch enthält schon ${files.length} geänderte Datei(en) aus einem früheren Lauf.` });

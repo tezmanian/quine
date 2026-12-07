@@ -6,7 +6,7 @@ export default function factory(ctx) {
   state.nextNumber ??= 1;
   state.config = ctx.config;
   const url = (n) => `https://example.test/acme/widgets/pull/${n}`;
-  return {
+  const scm = {
     id: "fake-scm",
     // Lokaler Git-Remote (bare repo) des Tests statt der URL des Projekts
     cloneUrl: async (repoUrl) => state.remote ?? repoUrl,
@@ -37,4 +37,13 @@ export default function factory(ctx) {
       state.calls.push({ method: "comment", repoUrl, number, body });
     },
   };
+  // CI-Methoden (Entscheidung 0022) nur mit `withChecks` (Option scmChecks von createStack): `checks[number]` = { headSha, runs }, `logs[id]` = Text.
+  if (state.withChecks) {
+    scm.getChecks = async (repoUrl, number) => {
+      state.calls.push({ method: "getChecks", repoUrl, number });
+      return structuredClone(state.checks?.[number] ?? { headSha: "0".repeat(40), runs: [] });
+    };
+    scm.getCheckLog = async (repoUrl, checkId) => state.logs?.[checkId] ?? "";
+  }
+  return scm;
 }
