@@ -242,7 +242,8 @@ describe("Neustart des Servers (neue Instanz auf derselben Datenbank)", () => {
     const claim = await first.claim({ kinds: ["build"] });
 
     const second = await restart();
-    const resetsAt = new Date(Date.now() + 200).toISOString();
+    // Großzügig: Bis zur Prüfung „noch nicht fällig“ laufen mehrere Anfragen; auf langsamen CI-Rechnern dauert das.
+    const resetsAt = new Date(Date.now() + 2_000).toISOString();
     const r = await second.sendEvents(claim, [{ type: "usage", limitHit: true, resetsAt }]);
     expect(r.status).toBe(200);
     expect(await second.getRun(claim?.run.id ?? "")).toMatchObject({ status: "limit-paused" });
@@ -251,7 +252,7 @@ describe("Neustart des Servers (neue Instanz auf derselben Datenbank)", () => {
     expect((await post(second, `/jobs/${claim?.job.id}/complete`, { lockToken: claim?.job.lockToken })).status).toBe(409); // alter Job geschlossen
     expect(await second.claim()).toBeUndefined();
 
-    await sleep(250);
+    await sleep(Math.max(0, Date.parse(resetsAt) - Date.now()) + 50);
     const resumed = await second.claim({ kinds: ["build"] });
     expect(resumed?.run.id).toBe(claim?.run.id);
     expect(resumed?.job.id).not.toBe(claim?.job.id);
