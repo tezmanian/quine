@@ -17,3 +17,5 @@ Bauen: `pnpm --filter @quine/plugin-sandbox-docker image:build` (oder automatisc
 | `pidsLimit` | `4096` |
 
 Auf kleinen Hosts können diese Werte Docker-Fehler auslösen; dann in der Plugin-Konfiguration senken.
+
+`cpus` wird beim Start eines Containers auf die Zahl der CPUs begrenzt, die Docker meldet (`docker info`). Docker lehnt größere Werte sonst ab, etwa auf kleinen Rechnern, bei knapper Einstellung von Docker Desktop oder auf CI-Runnern mit 2 CPUs.

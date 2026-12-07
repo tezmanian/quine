@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { DockerSandboxProvider, IMAGE_DIR, resolveConfig } from "../src/provider.js";
+import { DockerSandboxProvider, IMAGE_DIR, clampCpus, resolveConfig } from "../src/provider.js";
 import { SandboxError } from "../src/errors.js";
 import { ID1, ID2, fakeDocker, makeRepo, setupProvider, tempDir } from "./helpers.js";
 
@@ -78,6 +78,7 @@ describe("create", () => {
       "run",
       "network connect",
       "exec",
+      "info", // Zahl der CPUs von Docker (cpus begrenzen), einmal je Provider
       "run",
       "inspect",
     ]);
@@ -101,7 +102,7 @@ describe("create", () => {
   it("ohne erlaubte Hosts: kein Proxy, kein Egress-Netz, keine Proxy-Variablen: gar kein Netz", async () => {
     const { provider, calls, repo } = await setupProvider({ ids: [ID1] });
     await provider.create({ repoUrl: repo, branch: "b", networkAllow: [] });
-    expect(verbs(calls)).toEqual(["version", "image inspect", "network create", "run", "inspect"]);
+    expect(verbs(calls)).toEqual(["version", "image inspect", "network create", "info", "run", "inspect"]);
     const networks = calls.filter((c) => c[0] === "network");
     expect(networks).toHaveLength(1);
     expect(networks[0]).toContain("--internal");
@@ -473,6 +474,26 @@ describe("Konfiguration", () => {
   it("resolveConfig füllt Standardwerte auf", () => {
     const c = resolveConfig({ workDir: "x" });
     expect(c).toMatchObject({ workDir: "x", image: "quine-sandbox:latest", readOnlyRootfs: true, allowLocalRepos: false, allowedPorts: [80, 443], writableMountRoots: [], cloneDepth: 0 });
+  });
+
+  it("cpus wird auf die CPUs von Docker begrenzt (sonst lehnt docker run ab); docker info nur einmal je Provider", async () => {
+    const { provider, calls, repo } = await setupProvider({
+      ids: [ID1, ID2],
+      config: { cpus: "4" },
+      handler: (args) => (args[0] === "info" ? { stdout: "2\n" } : undefined),
+    });
+    await provider.create({ repoUrl: repo, branch: "quine/a", networkAllow: [] });
+    await provider.create({ repoUrl: repo, branch: "quine/b", networkAllow: [] });
+    const runs = calls.filter((c) => c[0] === "run" && c.includes("--cpus"));
+    expect(runs.map((r) => r[r.indexOf("--cpus") + 1])).toEqual(["2", "2"]);
+    expect(calls.filter((c) => c[0] === "info")).toHaveLength(1);
+  });
+
+  it("clampCpus: begrenzt nur nach oben; unbekannte Zahl oder ungültiger Wert bleiben unverändert", () => {
+    expect(clampCpus("4", 2)).toBe("2");
+    expect(clampCpus("1.5", 8)).toBe("1.5");
+    expect(clampCpus("4", undefined)).toBe("4");
+    expect(clampCpus("viel", 2)).toBe("viel");
   });
 
   it("Standardgrenzen: memory 8g, cpus 4, pidsLimit 4096 (Code und Manifest stimmen überein)", () => {
