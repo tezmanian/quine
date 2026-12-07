@@ -148,6 +148,17 @@ describe.skipIf(!available)("Integration mit echtem Docker", () => {
     expect((await ws.exec(["sh", "-c", "grep NoNewPrivs /proc/self/status"])).stdout).toMatch(/NoNewPrivs:\s+1/);
   }, 120_000);
 
+  it("pnpm ist im Image fest eingebaut: `pnpm --version` liefert die Version aus packageManager, ohne Netz-Download (readOnlyRootfs, Proxy ohne erlaubte Hosts)", async () => {
+    const root = JSON.parse(readFileSync(join(import.meta.dirname, "..", "..", "..", "package.json"), "utf8")) as { packageManager: string };
+    const expected = /^pnpm@(\d+\.\d+\.\d+)/.exec(root.packageManager)![1]!;
+    const repo = await makeRepo();
+    // Ein Host in networkAllow, der nicht zum npm-Registry gehört: ein Nachladen von pnpm würde scheitern.
+    const ws = await create({ repoUrl: repo, branch: "quine/pnpm", networkAllow: ["example.test"] });
+    const r = await ws.exec(["pnpm", "--version"], { timeoutMs: 60_000 });
+    expect(r.code, r.stderr).toBe(0);
+    expect(r.stdout.trim()).toBe(expected);
+  }, 120_000);
+
   it("exec mit Zeitlimit: Code 124, der Container lebt weiter", async () => {
     const repo = await makeRepo();
     const ws = await create({ repoUrl: repo, branch: "quine/timeout", networkAllow: [] });

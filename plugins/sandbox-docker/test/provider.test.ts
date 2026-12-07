@@ -475,6 +475,14 @@ describe("Konfiguration", () => {
     expect(c).toMatchObject({ workDir: "x", image: "quine-sandbox:latest", readOnlyRootfs: true, allowLocalRepos: false, allowedPorts: [80, 443], writableMountRoots: [], cloneDepth: 0 });
   });
 
+  it("Standardgrenzen: memory 8g, cpus 4, pidsLimit 4096 (Code und Manifest stimmen überein)", () => {
+    const c = resolveConfig({ workDir: "x" });
+    expect(c).toMatchObject({ memory: "8g", cpus: "4", pidsLimit: 4096 });
+    const manifest = JSON.parse(readFileSync(join(IMAGE_DIR, "..", "quine-plugin.json"), "utf8")) as { configSchema: { properties: Record<string, { default: unknown }> } };
+    const p = manifest.configSchema.properties;
+    expect([p.memory!.default, p.cpus!.default, p.pidsLimit!.default]).toEqual(["8g", "4", 4096]);
+  });
+
   it("allowedPorts landen im Proxy", async () => {
     const { provider, calls, repo } = await setupProvider({ ids: [ID1], config: { allowedPorts: [443] } });
     await provider.create({ repoUrl: repo, branch: "b", networkAllow: ALLOW });
