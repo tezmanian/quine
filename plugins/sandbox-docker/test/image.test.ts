@@ -25,3 +25,20 @@ describe("image/Dockerfile", () => {
     expect(dockerfile).toContain("COPY egress-proxy.mjs /opt/quine/egress-proxy.mjs");
   });
 });
+
+describe("image/Dockerfile: pnpm", () => {
+  const rootPkg = JSON.parse(readFileSync(join(IMAGE_DIR, "..", "..", "..", "package.json"), "utf8")) as { packageManager: string };
+  const version = /^pnpm@(\d+\.\d+\.\d+)$/.exec(rootPkg.packageManager)?.[1];
+
+  it("die pnpm-Version entspricht packageManager der Wurzel-package.json", () => {
+    expect(version).toBeDefined();
+    expect(dockerfile).toContain(`ARG PNPM_VERSION=${version}\n`);
+  });
+
+  it("pnpm wird beim Bauen per corepack vorbereitet; COREPACK_HOME liegt außerhalb von HOME, vor USER agent", () => {
+    expect(dockerfile).toContain("corepack enable");
+    expect(dockerfile).toContain("corepack prepare pnpm@${PNPM_VERSION} --activate");
+    expect(dockerfile).toMatch(/^ENV COREPACK_HOME=\/opt\/corepack$/m);
+    expect(dockerfile.indexOf("corepack prepare")).toBeLessThan(dockerfile.indexOf("USER agent"));
+  });
+});

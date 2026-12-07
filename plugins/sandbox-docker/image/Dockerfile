@@ -15,6 +15,8 @@ FROM node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48
 # Feste Versionen der Agent-CLIs (Entscheidung 0008, Punkt 5); Aktualisierung bewusst per Pull Request.
 ARG CLAUDE_CODE_VERSION=2.1.330
 ARG CODEX_VERSION=0.174.0
+# pnpm fest eingebaut; muss der Version in `packageManager` der Wurzel-package.json entsprechen (image.test.ts prüft das).
+ARG PNPM_VERSION=9.15.0
 
 # git für den Klon im Container, ca-certificates für HTTPS. `timeout` (coreutils) ist schon da und beendet
 # Befehle bei exec mit Zeitlimit.
@@ -25,6 +27,13 @@ RUN apt-get update \
 # Agent-CLIs (offizielle Pakete der Anbieter).
 RUN npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" "@openai/codex@${CODEX_VERSION}" \
  && npm cache clean --force
+
+# pnpm über corepack beim Bauen (mit Netz) holen und aktivieren. COREPACK_HOME liegt außerhalb von HOME und ist für
+# alle lesbar, damit `pnpm` im Container (readOnlyRootfs, anderes HOME, UID des Workers, kein Netz) nichts nachladen muss.
+ENV COREPACK_HOME=/opt/corepack
+RUN corepack enable \
+ && corepack prepare pnpm@${PNPM_VERSION} --activate \
+ && chmod -R a+rX /opt/corepack
 
 # Das Basis-Image hat den Benutzer "node" (uid 1000); er heißt hier "agent" und hat sein Home unter /home/agent.
 RUN usermod --login agent --home /home/agent --move-home node \
