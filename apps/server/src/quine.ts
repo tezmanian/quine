@@ -1,5 +1,6 @@
 import { PluginHost, TypedEventBus, envSecretSource, type DiscoveredPlugin } from "@quine/core";
 import type { Logger, StorageProvider } from "@quine/plugin-sdk";
+import { AuthService } from "./auth.js";
 import { loadConfig, type Env, type ServerConfig } from "./config.js";
 import { EventHub } from "./hub.js";
 import { Intake, TrackerRegistry } from "./intake.js";
@@ -61,6 +62,8 @@ export interface Quine {
   history: RunHistory;
   /** Patches gescheiterter Läufe (`<dataDir>/runs/<runId>/changes.patch`) */
   patches: PatchStore;
+  /** Benutzer, Sitzungen und Anmeldung; nur vorhanden, wenn mindestens ein auth-Plugin geladen ist (Entscheidung 0017) */
+  auth?: AuthService;
   /** Einstellungen der Web-UI (`<dataDir>/settings.json`, Entscheidung 0019 B) */
   settings: SettingsService;
   close(): Promise<void>;
@@ -123,6 +126,28 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   const tickets = new TicketStore(now);
   const history = new RunHistory(config.dataDir, now, log, config.runLogMaxBytes);
   const patches = new PatchStore(config.dataDir, log, config.patchMaxBytes);
+  // Auth-Plugins (Entscheidung 0017): ohne eines bleibt alles wie bisher (UI-Token, QUINE_WEB_PASSWORD).
+  const authPlugins = host.list("auth");
+  let auth: AuthService | undefined;
+  if (authPlugins.length > 0) {
+    if (!storage.auth) {
+      (storage as StorageProvider & { close?: () => void }).close?.();
+      throw new Error(
+        `Das auth-Plugin ${authPlugins[0]?.manifest.name ?? ""} braucht ein Storage-Plugin mit auth-Unterstützung (StorageProvider.auth); ${storage.id} hat keine`,
+      );
+    }
+    auth = new AuthService({
+      storage,
+      store: storage.auth,
+      plugins: authPlugins,
+      config,
+      now,
+      sanitize: (error, extra) => sanitizeMessage(error, [...secretValues, ...extra]),
+    });
+    log.info("Anmeldung über auth-Plugin aktiv: Sitzungen und Rollen gelten; QUINE_WEB_PASSWORD ist damit abgeschaltet", {
+      plugins: authPlugins.map((p) => p.manifest.name),
+    });
+  }
   const settings = new SettingsService(config.dataDir, log, async (id) => (await storage.projects.get(id)) !== undefined, now);
   await settings.load();
   bus.onAny((event) => {
@@ -158,6 +183,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     tickets,
     history,
     patches,
+    ...(auth ? { auth } : {}),
     settings,
     async close() {
       if (closed) return;

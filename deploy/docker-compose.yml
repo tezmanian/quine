@@ -22,6 +22,9 @@ services:
       QUINE_WEB_ORIGIN: ${QUINE_WEB_ORIGIN:?QUINE_WEB_ORIGIN fehlt in deploy/.env (Adresse, wie der Browser sie erreicht)}
       QUINE_WEB_PUBLIC_URL: ${QUINE_WEB_PUBLIC_URL:?QUINE_WEB_PUBLIC_URL fehlt in deploy/.env (Adresse, wie der Browser sie erreicht)}
       GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      # Anmeldung mit auth-Plugin (Entscheidung 0017); leer = nicht gesetzt
+      QUINE_BOOTSTRAP_ADMIN: ${QUINE_BOOTSTRAP_ADMIN:-}
+      QUINE_DEFAULT_ROLE: ${QUINE_DEFAULT_ROLE:-}
     volumes:
       # Datenbank und Daten: nur der Server bekommt dieses Volume
       - quine-data:/data

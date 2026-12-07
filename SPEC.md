@@ -50,7 +50,7 @@ Die Sandbox verschwindet nach jedem Job; damit die Arbeit eines langen Builds ni
 
 ## Einstellungen in der Web-UI
 
-Der Menüpunkt „Einstellungen“ der Web-UI (Entscheidung 0019, Baustein B) stellt Betriebswerte ein, ohne `.env` oder `worker-plugins.json` zu bearbeiten und ohne Neustart. Er ist in Abschnitte gegliedert (heute „Worker und Agent“ und „Sicherung“; weitere kommen später dazu). Der Schutz ist wie bei der übrigen Web-UI; Rechte nur für Admins (Entscheidung 0017) gibt es noch nicht.
+Der Menüpunkt „Einstellungen“ der Web-UI (Entscheidung 0019, Baustein B) stellt Betriebswerte ein, ohne `.env` oder `worker-plugins.json` zu bearbeiten und ohne Neustart. Er ist in Abschnitte gegliedert (heute „Worker und Agent“ und „Sicherung“; weitere kommen später dazu). Der Schutz ist wie bei der übrigen Web-UI; der Server erlaubt das Ändern der Einstellungen bei aktivem auth-Plugin nur der Rolle `admin` (siehe „Benutzer, Anmeldung und Rollen“), die Web-UI zeigt Rollen erst mit Teil 4 von Entscheidung 0017.
 
 | Schlüssel | Bedeutung | Werte | Standard |
 | --- | --- | --- | --- |
@@ -62,6 +62,26 @@ Der Menüpunkt „Einstellungen“ der Web-UI (Entscheidung 0019, Baustein B) st
 - **Wirkung ohne Neustart:** Der Worker fragt alle 60 Sekunden und vor jedem Abholen eines Jobs. `worker.concurrency` gilt sofort für neue Jobs; laufende Jobs werden nie abgebrochen. `agent.timeoutMs` gilt ab dem nächsten Lauf.
 - **Zeitlimit:** Es zählt ab dem Start des Agents. Nach Ablauf bricht der Worker den Lauf ab (`adapter.cancel`) und meldet ihn als gescheitert: „Zeitlimit erreicht (<Minuten> min, Einstellung agent.timeoutMs)“. Das gilt für jeden Agent. `timeoutMs` des Agent-Plugins bleibt die harte Obergrenze (bei `agent-claude-code` jetzt 4 Stunden); liegt die Einstellung darüber, warnt die UI. Pro Lauf gibt es genau eine Abbruchmeldung, auch wenn Obergrenze und Zeitlimit zusammenfallen.
 - **Sicherung:** `snapshot.intervalMs` bestimmt den Abstand der Zwischensicherung (siehe „Zwischenstände sichern und weitermachen“); der Worker liest ihn bei jedem Durchlauf neu, Änderungen wirken ohne Neustart.
+
+## Benutzer, Anmeldung und Rollen
+
+Verbindlich: [Entscheidung 0017](docs/decisions/0017-anmeldung-und-server-betrieb.md), Abschnitt 2 (Server und SDK). Der Server verwaltet Benutzer, Sitzungen und Rechte selbst; ein Plugin des Erweiterungspunkts `auth` bestätigt nur, **wer** jemand ist (`ExternalIdentity`). Die Anbieter (GitHub, später lokal und OIDC) folgen als eigene Plugins; die Web-UI (Login-Seite, Benutzermenü, Verwaltung) folgt in Teil 4.
+
+- **Ohne aktives auth-Plugin bleibt alles wie bisher:** `QUINE_UI_TOKEN` (Bearer) und `QUINE_WEB_PASSWORD` der Web-UI; jeder Aufruf gilt als `system` (Rolle `admin`).
+- **Mit aktivem auth-Plugin** prüft der Server bei jedem Aufruf Sitzung und Rolle. Die Web-UI schickt das UI-Token **und** das Sitzungstoken (`X-Quine-Session`). Nur das UI-Token (Skripte, Betreiber) heißt `system` mit Rolle `admin`; **wer es besitzt, umgeht die Anmeldung** (der Rückweg, falls sich alle Admins ausgesperrt haben). Eine ungültige, abgelaufene oder gesperrte Sitzung ist 401 und fällt nie auf `system` zurück; auch ein leerer Header nicht. Ist kein UI-Token gesetzt (nur lokal möglich), gibt es keinen `system`-Akteur: ohne Sitzung 401. `QUINE_WEB_PASSWORD` gehört der Web-UI und wird dort mit Teil 4 abgeschaltet; der Server meldet beim Start nur, dass ein auth-Plugin aktiv ist.
+- **Wer darf rein:** Jedes auth-Plugin hat in seiner Konfiguration `allowedUsers` (Login-Namen) und `allowedGroups` (z. B. GitHub-Organisationen), ohne Beachtung der Groß-/Kleinschreibung. Sind beide leer, kommt niemand herein. **Erster Admin:** Gibt es noch keinen Benutzer, wird nur der Login aus `QUINE_BOOTSTRAP_ADMIN` zugelassen und Admin; ohne die Variable startet die Anmeldung nicht und sagt, warum (403). Der Admin aus der Variable kommt auch später immer herein (auch bei leeren Regeln), damit der Betreiber nicht ausgesperrt wird. Neue Benutzer bekommen die Rolle aus `QUINE_DEFAULT_ROLE` (`viewer`, `member` oder `admin`; Standard `viewer`, anderes ist ein Startfehler).
+- **Sitzungen:** Zufälliges 32-Byte-Token; die Datenbank hält nur den SHA-256. 7 Tage gültig, bei Benutzung gleitend erneuert, höchstens 30 Tage nach dem Anlegen. Abmelden und Sperren machen sie sofort ungültig (Sperren löscht alle Sitzungen des Benutzers). Der `state` des Rückrufs gilt 10 Minuten, ist einmal nutzbar und an den Anbieter gebunden; ohne gültigen `state` gibt es bei Anbietern mit Weiterleitung keine Anmeldung.
+- **Rollen** (der Server prüft sie bei jedem Aufruf; die Zuordnung steht in `apps/server/src/roles.ts`, eine unbekannte Route verlangt `admin`):
+
+| Aktion | viewer | member | admin |
+| --- | --- | --- | --- |
+| Board, Aufgaben, Läufe, Logs, Plugins, Einstellungen ansehen | ja | ja | ja |
+| Aufgaben anlegen, kommentieren (Änderungen anfordern), abbrechen, starten | – | ja | ja |
+| Pläne freigeben oder ablehnen, Wiederholen | – | ja | ja |
+| Projekte, Einstellungen und Plugin-Konfiguration ändern, Patch löschen, Benutzer verwalten | – | – | ja |
+
+- **API:** `GET /api/auth/providers` (`{ id, displayName, kind }`), `POST /api/auth/:provider/start` `{ callbackUrl }`, `POST /api/auth/:provider/complete` `{ input, callbackUrl }` → `{ sessionToken, expiresAt, user }` (alle drei ohne Sitzung, nur mit UI-Token), `GET /api/me`, `POST /api/auth/logout`, `GET /api/users` und `PATCH /api/users/:id` (`role`, `disabled`, `displayName`; nur admin; der letzte aktive Admin lässt sich weder herabstufen noch sperren, 409). Fehler eines Plugins bei `start`/`complete` sind 401 „Anmeldung fehlgeschlagen: <erste Zeile, höchstens 300 Zeichen, Secrets und eingegebene Werte geschwärzt>“; Stacktraces, Tokens und Codes erscheinen nie. Fehlversuche bei `complete` warten zunehmend länger (400 ms je Fehlversuch, höchstens 5 s, je Quelle und Anbieter, im Arbeitsspeicher).
+- **Wer war das:** Aufgaben haben `createdBy` (Benutzer-ID, `system` oder bei Tickets `system`), Pläne `approval.by` (Benutzer-ID, `system` oder `github:<login>` bei Freigabe per Label). Bei aktivem auth-Plugin zählt für Freigabe und Ablehnung die Sitzung; das Feld `by` im Body wird ignoriert. Ohne Plugin gilt `by` aus dem Body (Standard `operator`). Die Aufgabenansicht trägt `createdByName`, wenn `createdBy` ein Benutzer ist.
 
 ## Workflow einer Aufgabe
 
@@ -96,7 +116,7 @@ In Phase 1 gilt der Zeitplan (Pull, ohne Webhooks):
 
 ## Nicht im Scope von Phase 1
 
-Weitere Agents, GitLab, Jira/Linear, Craft-Anything-Analyzer, Evals, Mehrbenutzerbetrieb, Postgres.
+Weitere Agents, GitLab, Jira/Linear, Craft-Anything-Analyzer, Evals, Rechte pro Projekt, Postgres. (Benutzer und Rollen: siehe „Benutzer, Anmeldung und Rollen“; die Oberfläche dazu folgt.)
 
 ## Abnahmetest Selbstreplikation (Phase 6)
 

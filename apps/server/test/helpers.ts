@@ -1,4 +1,4 @@
-import { cpSync, mkdtempSync, rmSync, symlinkSync, unlinkSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -63,10 +63,24 @@ export interface FakeTrackerState {
 }
 export const trackerState = (): FakeTrackerState => (globalThis as unknown as { __fakeTracker: FakeTrackerState }).__fakeTracker;
 
+/** Konto des Fake-Auth-Plugins (test/fixtures/plugins/auth-fake): Schlüssel ist der Code (redirect) bzw. der Benutzername (form). */
+export interface FakeAuthState {
+  accounts: Record<string, { subject: string; login?: string; name?: string; email?: string; groups?: string[] }>;
+  calls: ({ method: string } & Record<string, unknown>)[];
+  startError?: string | undefined;
+  completeError?: string | undefined;
+  /** fester state statt eines neuen je Aufruf */
+  fixedState?: string | undefined;
+  counter: number;
+}
+export const authFakeState = (): FakeAuthState => (globalThis as unknown as { __fakeAuth: FakeAuthState }).__fakeAuth;
+
+export const UI_TOKEN = "test-ui-token";
+
 const here = dirname(fileURLToPath(import.meta.url));
 
 /** Plugin-Ordner für die Tests: das echte Storage-Plugin und das Fake-SCM-Plugin. */
-function pluginsDir(): string {
+function pluginsDir(withAuth: boolean): string {
   const dir = mkdtempSync(join(tmpdir(), "quine-server-plugins-"));
   dirs.push(dir);
   // Der Plugin-Host folgt keinen Verknüpfungen: das Storage-Plugin wird kopiert, nur seine Abhängigkeiten (node_modules) verknüpft.
@@ -78,6 +92,7 @@ function pluginsDir(): string {
   links.push(link);
   cpSync(join(here, "fixtures", "plugins", "scm-fake"), join(dir, "scm-fake"), { recursive: true });
   cpSync(join(here, "fixtures", "plugins", "tracker-fake"), join(dir, "tracker-fake"), { recursive: true });
+  if (withAuth) cpSync(join(here, "fixtures", "plugins", "auth-fake"), join(dir, "auth-fake"), { recursive: true });
   return dir;
 }
 
@@ -159,16 +174,33 @@ export interface SetupOptions {
   trackerWithoutBlockers?: boolean;
   /** Logger des Servers (Standard: stumm) */
   logger?: Logger;
+  /**
+   * Lädt das Fake-Auth-Plugin mit dieser Konfiguration (`variant`, `allowedUsers`, `allowedGroups`); setzt ein UI-Token,
+   * falls keins gegeben ist. Ohne diese Option ist kein auth-Plugin aktiv.
+   */
+  auth?: { variant?: "redirect" | "form"; allowedUsers?: string[]; allowedGroups?: string[] };
 }
 
 /** Startet den Server-Kern mit echtem Storage-Plugin (SQLite im Speicher) und baut daraus die HTTP-App. */
 export async function setup(options: SetupOptions = {}): Promise<Harness> {
   const dataDir = options.config?.dataDir ?? tempDir();
+  if (options.auth) {
+    const file = join(dataDir, "plugins.json");
+    const current = existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>) : {};
+    writeFileSync(file, JSON.stringify({ ...current, "@quine/plugin-auth-fake": { variant: "redirect", ...options.auth } }));
+  }
+  (globalThis as unknown as { __fakeAuth?: FakeAuthState }).__fakeAuth = { accounts: {}, calls: [], counter: 0 };
   (globalThis as unknown as { __fakeScm?: FakeScmState }).__fakeScm = { calls: [], prStates: {}, nextNumber: 1 };
   (globalThis as unknown as { __fakeTracker?: FakeTrackerState }).__fakeTracker = { issues: [], calls: [], comments: {}, labelEvents: {}, blockers: {}, ...(options.trackerWithoutLabelDecision ? { noLabelDecision: true } : {}), ...(options.trackerWithoutBlockers ? { noListBlockers: true } : {}) };
   const quine = await startQuine({
-    env: { QUINE_WORKER_TOKEN: TOKEN, QUINE_PLUGINS_DIR: pluginsDir(), ...options.env },
-    config: { dataDir, dbPath: ":memory:", retryDelayMs: 0, ...options.config },
+    env: { QUINE_WORKER_TOKEN: TOKEN, QUINE_PLUGINS_DIR: pluginsDir(options.auth !== undefined), ...options.env },
+    config: {
+      dataDir,
+      dbPath: ":memory:",
+      retryDelayMs: 0,
+      ...(options.auth ? { uiToken: UI_TOKEN, authFailDelayMs: 0 } : {}),
+      ...options.config,
+    },
     logger: options.logger ?? silentLogger,
     pluginLogger: () => silentLogger,
     ...(options.now ? { now: options.now } : {}),
@@ -279,4 +311,29 @@ export function transitions(events: FactoryEvent[], taskId: string): string[] {
   return ofType(events, "task.status")
     .filter((e) => e.taskId === taskId)
     .map((e) => `${e.via}→${e.status}`);
+}
+
+/** Ruft die API mit UI-Token und (optional) Sitzungstoken auf. */
+export function asSession(h: Harness, sessionToken: string | undefined): <T = unknown>(method: string, path: string, body?: unknown) => Promise<Reply<T>> {
+  return (method, path, body) =>
+    h.request(method, path, body, {
+      authorization: `Bearer ${h.quine.config.uiToken}`,
+      ...(sessionToken === undefined ? {} : { "x-quine-session": sessionToken }),
+    });
+}
+
+export interface LoginReply {
+  sessionToken: string;
+  expiresAt: string;
+  user: { id: string; displayName: string; role: string; disabled: boolean };
+}
+
+/** Meldet ein Konto des Fake-Plugins an (Redirect: start, dann complete mit state; Formular: complete mit Benutzer und Passwort). */
+export async function loginAs(h: Harness, key: string, variant: "redirect" | "form" = "redirect"): Promise<Reply<LoginReply>> {
+  const api = asSession(h, undefined);
+  const callbackUrl = "https://quine.example.test/auth/callback/fake";
+  if (variant === "form") return api<LoginReply>("POST", "/api/auth/fake/complete", { input: { user: key, password: `pw-${key}` }, callbackUrl });
+  const started = await api<{ kind: string; state: string }>("POST", "/api/auth/fake/start", { callbackUrl });
+  if (started.status !== 200) return started as unknown as Reply<LoginReply>;
+  return api<LoginReply>("POST", "/api/auth/fake/complete", { input: { code: key, state: started.json.state }, callbackUrl });
 }

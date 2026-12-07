@@ -23,6 +23,8 @@ export interface NewTask {
   body: string;
   priority: number;
   dependsOn: Id[];
+  /** Wer die Aufgabe anlegt: Benutzer-ID, `system` oder `github:<login>` */
+  createdBy?: string | undefined;
 }
 
 export interface Decision {
@@ -81,8 +83,8 @@ export class TaskService {
   }
 
   /** Legt eine Aufgabe an (Chat) und führt sie, wenn `autoTriage` gilt, über `triage` und `triaged` nach `planning`. */
-  async createTask(input: NewTask): Promise<Task> {
-    return this.deps.uow.run((tx, out) => this.createTaskFrom(tx, out, input, { kind: "chat" }));
+  async createTask(input: NewTask, createdBy?: string): Promise<Task> {
+    return this.deps.uow.run((tx, out) => this.createTaskFrom(tx, out, { ...input, ...(createdBy === undefined ? {} : { createdBy }) }, { kind: "chat" }));
   }
 
   /**
@@ -106,6 +108,7 @@ export class TaskService {
       status: "new",
       priority: input.priority,
       dependsOn: input.dependsOn,
+      ...(input.createdBy === undefined ? {} : { createdBy: input.createdBy }),
       createdAt: stamp,
       updatedAt: stamp,
     });

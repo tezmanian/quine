@@ -4,6 +4,7 @@ import { pathToFileURL } from "node:url";
 import type {
   AgentAdapter,
   AnalyzerProvider,
+  AuthProvider,
   EventBus,
   ExtensionPoint,
   Logger,
@@ -35,6 +36,7 @@ export interface ExtensionPointTypes {
   notifier: Notifier;
   trigger: TriggerSource;
   "workflow-step": WorkflowStep;
+  auth: AuthProvider;
 }
 
 export interface DiscoveredPlugin {

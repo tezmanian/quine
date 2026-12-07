@@ -15,7 +15,7 @@ describe("Verbindung und Migration", () => {
     await expect(storage.tasks.insert(task({ projectId: "gibt-es-nicht" }))).rejects.toThrow(/FOREIGN KEY/);
   });
 
-  it("legt alle sechs Tabellen an; migrate() ist wiederholbar", async () => {
+  it("legt alle Tabellen an; migrate() ist wiederholbar", async () => {
     const path = tempDbPath();
     const storage = await openStorage({ path });
     await storage.migrate();
@@ -25,8 +25,8 @@ describe("Verbindung und Migration", () => {
       .prepare("select name from sqlite_master where type = 'table' and name not like '\\_\\_%' escape '\\' and name not like 'sqlite_%' order by name")
       .all()
       .map((r) => (r as { name: string }).name);
-    expect(names).toEqual(["evidence", "jobs", "plans", "projects", "runs", "tasks"]);
-    expect(raw.prepare("select count(*) as n from __drizzle_migrations").get()).toEqual({ n: 3 });
+    expect(names).toEqual(["auth_states", "evidence", "jobs", "plans", "projects", "runs", "sessions", "tasks", "user_identities", "users"]);
+    expect(raw.prepare("select count(*) as n from __drizzle_migrations").get()).toEqual({ n: 4 });
     raw.close();
   });
 

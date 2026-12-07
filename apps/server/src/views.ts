@@ -14,6 +14,8 @@ export type TaskView = Task & {
   /** Offene Blocker aus dem Ticket ohne Quine-Aufgabe (`externalId`s), nur vor dem Start des Laufs */
   externalBlockers: string[];
   /** Pull Request des jüngsten Laufs, der einen hat */ pullRequest?: PullRequestRef;
+  /** Anzeigename, wenn `createdBy` die ID eines Benutzers ist */
+  createdByName?: string;
 };
 
 /** Liefert die externen Blocker einer Aufgabe (Zustand der Ticket-Annahme). */
@@ -45,7 +47,14 @@ export async function taskViews(storage: StorageProvider, tasks: Task[], externa
     }
     const pullRequest = latestPullRequest(await storage.runs.list({ taskId: task.id }));
     const external = externalBlockers && SYNCABLE.has(task.status) ? await externalBlockers(task.id) : [];
-    views.push({ ...task, blockedBy, externalBlockers: external, ...(pullRequest ? { pullRequest } : {}) });
+    const creator = task.createdBy !== undefined && storage.auth ? await storage.auth.users.get(task.createdBy) : undefined;
+    views.push({
+      ...task,
+      blockedBy,
+      externalBlockers: external,
+      ...(pullRequest ? { pullRequest } : {}),
+      ...(creator ? { createdByName: creator.displayName } : {}),
+    });
   }
   return views;
 }

@@ -1,9 +1,10 @@
-import { index, integer, real, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { index, integer, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 import type {
   AutomationLevel,
   Job,
   Run,
   TaskStatus,
+  UserRole,
 } from "@quine/plugin-sdk";
 
 /**
@@ -41,6 +42,8 @@ export const tasks = sqliteTable(
     priority: integer("priority").notNull(),
     /** JSON: Id[] */
     dependsOn: text("depends_on").notNull(),
+    /** Wer die Aufgabe angelegt hat (Benutzer-ID, `system`, `github:<login>`); NULL bei älteren Aufgaben */
+    createdBy: text("created_by"),
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at").notNull(),
   },
@@ -128,4 +131,59 @@ export const jobs = sqliteTable(
     updatedAt: text("updated_at").notNull(),
   },
   (t) => [index("jobs_claim_idx").on(t.status, t.kind, t.runAfter, t.createdAt)],
+);
+
+// ---- Anmeldung (Entscheidung 0017)
+
+export const users = sqliteTable("users", {
+  id: text("id").primaryKey(),
+  displayName: text("display_name").notNull(),
+  role: text("role").$type<UserRole>().notNull(),
+  /** 0/1 */
+  disabled: integer("disabled", { mode: "boolean" }).notNull().default(false),
+  createdAt: text("created_at").notNull(),
+  lastLoginAt: text("last_login_at"),
+});
+
+export const userIdentities = sqliteTable(
+  "user_identities",
+  {
+    id: text("id").primaryKey(),
+    provider: text("provider").notNull(),
+    subject: text("subject").notNull(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id),
+    login: text("login"),
+    email: text("email"),
+    avatarUrl: text("avatar_url"),
+  },
+  (t) => [uniqueIndex("user_identities_provider_subject_idx").on(t.provider, t.subject), index("user_identities_user_idx").on(t.userId)],
+);
+
+/** Sitzungen: nur der SHA-256 (hex) des Tokens, nie das Token selbst. */
+export const sessions = sqliteTable(
+  "sessions",
+  {
+    id: text("id").primaryKey(),
+    tokenHash: text("token_hash").notNull(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id),
+    createdAt: text("created_at").notNull(),
+    expiresAt: text("expires_at").notNull(),
+    lastSeenAt: text("last_seen_at").notNull(),
+  },
+  (t) => [uniqueIndex("sessions_token_hash_idx").on(t.tokenHash), index("sessions_user_idx").on(t.userId)],
+);
+
+export const authStates = sqliteTable(
+  "auth_states",
+  {
+    id: text("id").primaryKey(),
+    state: text("state").notNull(),
+    provider: text("provider").notNull(),
+    expiresAt: text("expires_at").notNull(),
+  },
+  (t) => [uniqueIndex("auth_states_state_idx").on(t.state)],
 );
