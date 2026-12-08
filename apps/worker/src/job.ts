@@ -1,7 +1,7 @@
 import type { AgentAdapter, AgentEvent, Logger, SandboxProvider, ScmProvider, Workspace } from "@quine/plugin-sdk";
 import { HttpError, isTransient, type ClaimResult, type CompleteResult, type RunningJobInfo, type ServerApi } from "./api.js";
 import type { WorkerConfig } from "./config.js";
-import { changedFiles } from "./git-status.js";
+import { MAX_CHANGED_FILES, changedFiles } from "./git-status.js";
 import { createPatch, type GitBufferRunner } from "./patch.js";
 import { Heartbeat, estimateLockMs } from "./heartbeat.js";
 import { PLAN_FILE, REVIEW_FILE, planSchema, promptFor, reviewReport, reviewSchema, type PlanResult } from "./prompts.js";
@@ -64,6 +64,29 @@ export const SHUTDOWN_PATCH_MS = 30_000;
 
 const megabytes = (bytes: number): string => `${(bytes / (1024 * 1024)).toFixed(1).replace(".", ",")} MB`;
 
+const GIT_IDENTITY_KEYS = ["GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"] as const;
+
+/**
+ * Workspace für build/fix-Agenten (Entscheidung 0026): `spawn` ergänzt genau `GIT_AUTHOR_*`/`GIT_COMMITTER_*` aus `QUINE_GIT_AUTHOR_*`,
+ * damit Commits des Agents dieselbe Identität haben. Keine Zugangsdaten, keine weiteren Variablen; diese vier haben Vorrang.
+ */
+export function withGitIdentity<W extends Workspace>(ws: W, config: Pick<WorkerConfig, "gitAuthorName" | "gitAuthorEmail">): W {
+  const identity: Record<(typeof GIT_IDENTITY_KEYS)[number], string> = {
+    GIT_AUTHOR_NAME: config.gitAuthorName,
+    GIT_AUTHOR_EMAIL: config.gitAuthorEmail,
+    GIT_COMMITTER_NAME: config.gitAuthorName,
+    GIT_COMMITTER_EMAIL: config.gitAuthorEmail,
+  };
+  const wrapped: Workspace = {
+    path: ws.path,
+    branch: ws.branch,
+    ...(ws.hostPath === undefined ? {} : { hostPath: ws.hostPath }),
+    exec: (cmd, opts) => ws.exec(cmd, opts),
+    spawn: (cmd, opts) => ws.spawn(cmd, { ...opts, env: { ...opts?.env, ...identity } }),
+  };
+  return { ...ws, ...wrapped };
+}
+
 export const branchFor = (taskId: string): string => `quine/${taskId}`;
 
 const firstLine = (text: string, max = 500): string => {
@@ -96,6 +119,8 @@ export class JobRun {
   /** Alle Git-Befehle dieses Jobs im Klon laufen nacheinander (Sicherung, Wiederherstellen, Commit und Push, Patch, Löschen) */
   private readonly queue = new GitQueue();
   private snapshotter: Snapshotter | undefined;
+  /** build/fix: Commits des Klons vor dem Start des Agents (Basis aller Prüfungen, von Patch und Sicherung); nie aus dem Klon nach dem Lauf gelesen */
+  private base: { startSha: string; defaultSha: string } | undefined;
   /** Review: Kopf-Commit des Klons vor dem Agent (Zustand, auf den danach zurückgesetzt wird) */
   private reviewHead: string | undefined;
   private readonly sender: EventSender;
@@ -196,6 +221,7 @@ export class JobRun {
         const phase = run.phase === "plan" ? "plan" : run.phase === "review" ? "review" : "build";
         if (phase === "build" && this.result.claim.fix) await this.assertPullRequestBranch(ws, this.result.claim.fix.headSha);
         if (phase === "review") await this.prepareReview(ws);
+        if (phase === "build") await this.captureBase(ws);
         const resumed = phase === "build" ? await this.prepareSnapshots(ws, repoUrl) : false;
         const events = agent.run(
           {
@@ -206,7 +232,7 @@ export class JobRun {
             ...(this.deps.config.model === undefined ? {} : { model: this.deps.config.model }),
             ...(this.deps.config.effort === undefined ? {} : { effort: this.deps.config.effort }),
           },
-          ws,
+          phase === "build" ? withGitIdentity(ws, this.deps.config) : ws,
         );
         this.startTimeout();
         this.snapshotter?.start();
@@ -307,6 +333,26 @@ export class JobRun {
   }
 
   /**
+   * Vor dem Agent (build/fix mit Klon auf dem Host, Entscheidung 0026): `HEAD` (Startstand) und `refs/remotes/origin/HEAD`
+   * (Standard-Branch) als Commit-IDs festhalten. Danach kann der Agent die Referenzen im Klon beliebig ändern; Prüfungen, Patch
+   * und Sicherung benutzen nur diese Werte.
+   */
+  private async captureBase(ws: { hostPath?: string | undefined }): Promise<void> {
+    const dir = ws.hostPath;
+    if (dir === undefined || dir === "") return;
+    const git = this.deps.git ?? runGit;
+    const resolve = async (ref: string, what: string): Promise<string> => {
+      const r = await this.queue.run(() => git([...SAFE_GIT_ARGS, "rev-parse", "--verify", "--quiet", `${ref}^{commit}`], { cwd: dir, env: baseGitEnv(), timeoutMs: 60_000 }));
+      const sha = r.stdout.trim();
+      if (r.code !== 0 || !/^[0-9a-f]{40,64}$/.test(sha)) throw new Error(`${what} ist im Klon nicht lesbar; der Lauf wird nicht gestartet`);
+      return sha;
+    };
+    const startSha = await resolve("HEAD", "Der Startstand des Klons");
+    const defaultSha = await resolve("refs/remotes/origin/HEAD", "Der Standard-Branch (origin/HEAD)");
+    this.base = { startSha, defaultSha };
+  }
+
+  /**
    * Vor dem Agent (nur `build` mit Klon auf dem Host): Startstand merken und den Stand eines früheren Laufs übernehmen
    * (Entscheidung 0019, Baustein C, Punkt 5). Gibt zurück, ob etwas übernommen wurde. Scheitert das Übernehmen, bleibt der
    * Arbeitsordner unverändert, der Branch bleibt stehen und die Sicherung ist für diesen Lauf aus.
@@ -323,6 +369,7 @@ export class JobRun {
       taskId: task.id,
       maxBytes: this.deps.config.patchMaxBytes,
       author: { name: this.deps.config.gitAuthorName, email: this.deps.config.gitAuthorEmail },
+      ...(this.base ? { startSha: this.base.startSha } : {}),
       intervalMs: () => this.deps.snapshotIntervalMs?.() ?? 0,
       patternMode: () => this.deps.patternMode?.() ?? "block",
       queue: this.queue,
@@ -470,9 +517,12 @@ export class JobRun {
     const notice = (text: string): void => {
       if (!state.abandoned) this.sender.push({ type: "message", text });
     };
+    if (this.base === undefined) return; // der Lauf endete vor dem Start des Agents: nichts zu sichern
+    const baseSha = this.base.startSha;
     const result = await this.queue.run(() =>
       createPatch({
         dir,
+        baseSha,
         secrets: this.allSecrets(),
         patternMode: this.deps.patternMode?.() ?? "block",
         maxBytes: this.deps.config.patchMaxBytes,
@@ -485,7 +535,7 @@ export class JobRun {
       case "none":
         return;
       case "no-base":
-        notice("Patch nicht möglich: Basis origin/HEAD fehlt");
+        notice("Patch nicht möglich: Startstand des Klons fehlt");
         return;
       case "too-large":
         notice(`Patch zu groß (${megabytes(result.bytes)}, Grenze QUINE_PATCH_MAX_BYTES) und nicht gesichert`);
@@ -520,11 +570,12 @@ export class JobRun {
       this.sender.push({ type: "message", text: review.notice !== undefined ? `Review ohne Befunde: ${review.notice}` : `Review fertig: ${review.findings?.length ?? 0} Befund(e)` });
       return { summary: done.summary, review };
     }
+    // Ein Build ohne Änderungen ist kein Erfolg (Entscheidung 0010, Punkt 8). Ausnahmen: Der Agent hat committet (Entscheidung 0026)
+    // oder der Branch der Aufgabe hat schon Commits eines früheren Laufs (z. B. PR öffnen war fehlgeschlagen); das entscheidet commitAndPush.
+    // Dateien: offene Änderungen laut git status (vor dem letzten Commit) und Dateien aller neuen Commits (auch die des Agents).
     const changed = await changedFiles(ws, this.deps.log);
-    const paths = changed?.paths.filter((p) => p !== ".quine" && !p.startsWith(".quine/")) ?? [];
-    // Ein Build ohne Änderungen ist kein Erfolg (Entscheidung 0010, Punkt 8). Ausnahme: Der Branch der Aufgabe hat schon
-    // Commits eines früheren Laufs (z. B. PR öffnen war fehlgeschlagen); das entscheidet commitAndPush.
     const pushed = await this.pushBranch(ws);
+    for (const text of (pushed.notices ?? []).slice(0, 20)) this.sender.push({ type: "message", text: this.scrub(text).slice(0, 300) });
     // Hinweise der Secret-Prüfung (nur Namen/Pfade): ins Live-Log und, gekürzt, in den Text des PR
     const warnings = (pushed.warnings ?? []).slice(0, 20).map((w) => this.scrub(w).slice(0, 300));
     for (const text of warnings) this.sender.push({ type: "message", text });
@@ -539,24 +590,27 @@ export class JobRun {
       for (const path of files) this.sender.push({ type: "file_change", path });
       return { summary: done.summary, push: { branch: pushed.branch, commit: pushed.commit }, files, ...withWarnings };
     }
-    if (changed) {
-      for (const path of paths) this.sender.push({ type: "file_change", path });
-      if (changed.truncated) this.sender.push({ type: "message", text: `Mehr als ${changed.paths.length} geänderte Dateien: Die Liste ist gekürzt.` });
-    }
-    return { summary: done.summary, push: { branch: pushed.branch, commit: pushed.commit }, ...(changed ? { files: paths } : {}), ...withWarnings };
+    const isQuine = (p: string): boolean => p === ".quine" || p.startsWith(".quine/");
+    const all = [...new Set([...(changed?.paths ?? []), ...(pushed.files ?? [])])].filter((p) => !isQuine(p));
+    const paths = all.slice(0, MAX_CHANGED_FILES);
+    for (const path of paths) this.sender.push({ type: "file_change", path });
+    if (all.length > paths.length || changed?.truncated === true) this.sender.push({ type: "message", text: `Mehr als ${paths.length} geänderte Dateien: Die Liste ist gekürzt.` });
+    return { summary: done.summary, push: { branch: pushed.branch, commit: pushed.commit }, files: paths, ...withWarnings };
   }
 
   /**
    * Nach einem erfolgreichen Build: `.quine/` ausnehmen, committen und den Branch `quine/<taskId>` pushen (Entscheidung 0011, Punkt 2).
    * Das läuft auf dem Host im Klon der Sandbox; die Zugangsdaten kommen nur als Umgebung des Push-Prozesses aus `ScmProvider.gitAuth`.
    */
-  private async pushBranch(ws: { hostPath?: string | undefined }): Promise<{ branch: string; commit: string; reused?: boolean; files?: string[]; warnings?: string[] }> {
+  private async pushBranch(ws: { hostPath?: string | undefined }): Promise<{ branch: string; commit: string; reused?: boolean; files?: string[]; warnings?: string[]; notices?: string[] }> {
     const { task, project } = this.result.claim;
     const dir = ws.hostPath;
     if (dir === undefined || dir === "") throw new Error("Das Sandbox-Plugin nennt den Ordner des Klons auf dem Host nicht (Workspace.hostPath): Commit und Push sind nicht möglich");
     const branch = branchFor(task.id);
     const remoteUrl = await this.deps.scm.cloneUrl(project.repoUrl);
     const env = this.auth;
+    const base = this.base;
+    if (base === undefined) throw new Error("Der Startstand des Klons wurde vor dem Agent nicht festgehalten: Commit und Push sind nicht möglich");
     const result = await this.queue.run(() =>
       commitAndPush({
         dir,
@@ -565,6 +619,8 @@ export class JobRun {
         auth: env,
         secrets: this.allSecrets(),
         patternMode: this.deps.patternMode?.() ?? "block",
+        startSha: base.startSha,
+        defaultSha: base.defaultSha,
         title: task.title,
         taskId: task.id,
         author: { name: this.deps.config.gitAuthorName, email: this.deps.config.gitAuthorEmail },

@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { PushError, commitAndPush, type CommitAndPushInput } from "../src/push.js";
 import { buildKnownSecrets } from "../src/secrets.js";
 import { PATTERN_SAMPLES, VALUE, encodedSamples } from "./secret-samples.js";
-import { git, makeRemote, tempDir } from "./stack.js";
+import { basesOf, git, makeRemote, tempDir } from "./stack.js";
 
 /**
  * Prüfung vor Commit und Push mit echtem Git (Entscheidung 0011): weitere Kodierungen, Muster (`secrets.patterns`) und Dateien,
@@ -47,7 +47,7 @@ function logCapture(): { lines: string[]; log: CommitAndPushInput["log"] } {
 
 const run = (dir: string, remote: string, over: Partial<CommitAndPushInput> = {}) => {
   const { log } = logCapture();
-  return commitAndPush({ dir, branch: BRANCH, remoteUrl: remote, auth: {}, secrets: [], title: "T", taskId: TASK, author: AUTHOR, log, ...over });
+  return commitAndPush({ dir, branch: BRANCH, remoteUrl: remote, auth: {}, secrets: [], ...basesOf(dir), title: "T", taskId: TASK, author: AUTHOR, log, ...over });
 };
 const fails = async (promise: Promise<unknown>): Promise<string> => {
   try {
@@ -135,7 +135,7 @@ describe("commitAndPush: Muster (secrets.patterns)", () => {
     expect(branches(blocked.remote)).toEqual(["refs/heads/main"]);
 
     const warned = make();
-    const result = await run(warned.dir, warned.remote, { patternMode: "warn" });
+    const result = await run(warned.dir, warned.remote, { patternMode: "warn", startSha: git(warned.dir, "rev-parse", "HEAD").trim() });
     expect(result.reused).toBe(true);
     expect(result.warnings?.join("\n")).toContain("Anthropic-Schlüssel (sk-ant-)");
   });
@@ -145,7 +145,7 @@ describe("commitAndPush: Muster (secrets.patterns)", () => {
       const { remote, dir } = setup();
       write(dir, "src/a.ts", "export const a = 1;\n// ghp_ und AKIA stehen hier nur als Wörter\n");
       const result = await run(dir, remote, patternMode === undefined ? {} : { patternMode });
-      expect(Object.keys(result)).toEqual(["commit"]);
+      expect(Object.keys(result)).toEqual(["commit", "files"]);
       expect(branches(remote)).toContain(`refs/heads/${BRANCH}`);
     }
   });

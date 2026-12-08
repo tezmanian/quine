@@ -25,7 +25,7 @@ import {
 import { silentLogger } from "../src/log.js";
 import { PATTERN_SAMPLES, VALUE, encodedSamples } from "./secret-samples.js";
 import { buildKnownSecrets } from "../src/secrets.js";
-import { cloneOf, createStack, fakeSandbox, git, makeRemote, sleep, tempDir, waitFor, type Stack } from "./stack.js";
+import { basesOf, cloneOf, createStack, fakeSandbox, git, makeRemote, sleep, tempDir, waitFor, type Stack } from "./stack.js";
 
 const TASK = "11111111-2222-3333-4444-555555555555";
 const AUTHOR = { name: "Quine", email: "quine@localhost" };
@@ -377,7 +377,7 @@ describe("Git-Argumente: Force und Löschen nur auf quine-wip/*", () => {
       return runGit(args, o);
     };
     write(dir, "a.txt", "a\n");
-    await commitAndPush({ dir, branch: `quine/${TASK}`, remoteUrl: remote, auth: {}, secrets: [], title: "T", taskId: TASK, author: AUTHOR, git: recording, log: silentLogger });
+    await commitAndPush({ dir, branch: `quine/${TASK}`, remoteUrl: remote, auth: {}, secrets: [], ...basesOf(dir), title: "T", taskId: TASK, author: AUTHOR, git: recording, log: silentLogger });
     expect(calls.some((c) => c.includes("push"))).toBe(true);
     for (const c of calls) for (const a of c) expect(FORCE.test(a), c.join(" ")).toBe(false);
     expect(branches(remote)).toContain(`refs/heads/quine/${TASK}`);
@@ -399,6 +399,53 @@ describe("Git-Argumente: Force und Löschen nur auf quine-wip/*", () => {
     }
     // jedes Ziel eines Pushs: nur quine-wip
     for (const c of calls.filter((x) => x.includes("push"))) expect(c.filter((a) => a.startsWith("refs/") || a.includes(":refs/")).every((a) => a.endsWith(ref))).toBe(true);
+  });
+});
+
+describe("Snapshotter: Startstand aus dem Worker (Entscheidung 0026)", () => {
+  it("Commits des Agents sind in der Sicherung, Eltern = festgehaltener Startstand, auch wenn der Agent origin/HEAD und origin/<Branch> verbiegt", async () => {
+    const remote = makeRemote();
+    const dir = clone(remote);
+    const startSha = head(dir);
+    write(dir, "eins.txt", "1\n");
+    git(dir, "add", "-A");
+    git(dir, "commit", "--quiet", "-m", "Agent eins");
+    write(dir, "zwei.txt", "2\n");
+    git(dir, "add", "-A");
+    git(dir, "commit", "--quiet", "-m", "Agent zwei");
+    git(dir, "update-ref", "refs/remotes/origin/HEAD", "HEAD");
+    git(dir, "update-ref", `refs/remotes/origin/quine/${TASK}`, "HEAD");
+    write(dir, "offen.txt", "offen\n");
+    const snapshotter = new Snapshotter({
+      dir,
+      remoteUrl: remote,
+      auth: {},
+      taskId: TASK,
+      maxBytes: MAX,
+      author: AUTHOR,
+      startSha,
+      intervalMs: () => 1000,
+      queue: new GitQueue(),
+      log: silentLogger,
+      notify: () => undefined,
+    });
+    await snapshotter.init(); // übernimmt startSha, liest HEAD nicht
+    await snapshotter.snapshot();
+    const wip = remoteSha(remote);
+    expect(wip).toBeDefined();
+    expect(git(remote, "rev-parse", `${wip}^`).trim()).toBe(startSha);
+    expect(git(remote, "ls-tree", "-r", "--name-only", wip as string).split("\n").filter(Boolean)).toEqual(["README.md", "eins.txt", "offen.txt", "zwei.txt"]);
+    // Diff zum Startstand enthält die Dateien beider Commits des Agents
+    expect(git(remote, "diff", "--name-only", startSha, wip as string).split("\n").filter(Boolean)).toEqual(["eins.txt", "offen.txt", "zwei.txt"]);
+  });
+
+  it("ungültiger Startstand: Sicherung für den Lauf aus, Meldung", async () => {
+    const dir = clone();
+    const notes: string[] = [];
+    const snapshotter = new Snapshotter({ dir, remoteUrl: "x", auth: {}, taskId: TASK, maxBytes: MAX, author: AUTHOR, startSha: "origin/HEAD", intervalMs: () => 1000, queue: new GitQueue(), log: silentLogger, notify: (t) => void notes.push(t) });
+    await snapshotter.init();
+    expect(snapshotter.isDisabled).toBe(true);
+    expect(notes.join("\n")).toContain("Startstand");
   });
 });
 
@@ -441,8 +488,8 @@ describe("GitQueue: nie zwei Git-Befehle gleichzeitig", () => {
     await snapshotter.init();
     const all = await Promise.all([
       snapshotter.snapshot(),
-      queue.run(() => commitAndPush({ dir, branch: `quine/${TASK}`, remoteUrl: remote, auth: {}, secrets: [], title: "T", taskId: TASK, author: AUTHOR, git: recording, log: silentLogger })),
-      queue.run(() => createPatch({ dir, secrets: [], maxBytes: MAX, git: recording, gitBuffer: recordingBuffer, log: silentLogger })),
+      queue.run(() => commitAndPush({ dir, branch: `quine/${TASK}`, remoteUrl: remote, auth: {}, secrets: [], ...basesOf(dir), title: "T", taskId: TASK, author: AUTHOR, git: recording, log: silentLogger })),
+      queue.run(() => createPatch({ dir, baseSha: basesOf(dir).startSha, secrets: [], maxBytes: MAX, git: recording, gitBuffer: recordingBuffer, log: silentLogger })),
       snapshotter.snapshot(),
       snapshotter.deleteBranch(),
     ]);

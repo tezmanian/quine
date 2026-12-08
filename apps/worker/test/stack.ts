@@ -65,6 +65,8 @@ export interface FakeSandboxState {
   created: { id: string; input: { repoUrl: string; branch: string; networkAllow: string[]; image?: string; mounts?: unknown[] } }[];
   destroyed: string[];
   execCalls: { id: string; cmd: string[]; opts?: { timeoutMs?: number } }[];
+  /** `ws.spawn`-Aufrufe des Fake-Agenten mit der Umgebung, die beim Sandbox-Plugin ankam */
+  spawnCalls?: { id: string; cmd: string[]; env: Record<string, string> | undefined }[];
   config?: Record<string, unknown>;
   orphans?: string[];
   destroyFails?: string[];
@@ -372,3 +374,12 @@ export async function createStack(options: StackOptions = {}): Promise<Stack> {
 }
 
 export { type JobOutcome };
+
+/**
+ * Basis für `commitAndPush`/`createPatch` in Klonen, die gerade vom Remote kommen: Startstand und Standard-Branch sind `origin/HEAD`.
+ * Der Worker hält beide im Betrieb vor dem Start des Agents fest (`captureBase`).
+ */
+export function basesOf(dir: string): { startSha: string; defaultSha: string } {
+  const sha = git(dir, "rev-parse", "refs/remotes/origin/HEAD").trim();
+  return { startSha: sha, defaultSha: sha };
+}
