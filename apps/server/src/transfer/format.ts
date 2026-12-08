@@ -1,11 +1,12 @@
 import { z } from "zod";
 import { TASK_STATUSES } from "@quine/core";
 import { taskSchema as ciTaskSchema } from "../ci-repair.js";
+import { exportedReviewAgentSchema } from "../review-agent.js";
 import { taskSchema as reviewTaskSchema } from "../review-feedback.js";
 
 /**
  * Format der Export-Datei `quine-export-<JJJJ-MM-TT>.json.gz` (Entscheidung 0024). Der Export schreibt es, der Import
- * (folgt) prüft damit die hochgeladene Datei. Nie enthalten: Secrets, `.env`, Sitzungen, Login-States, Passwort-Hashes, Jobs,
+ * prüft damit die hochgeladene Datei. Nie enthalten: Secrets, `.env`, Sitzungen, Login-States, Passwort-Hashes, Jobs,
  * Sperren, Meldungen der Worker.
  */
 
@@ -13,6 +14,8 @@ export const EXPORT_FORMAT = "quine-export";
 export const EXPORT_VERSION = 1;
 /** Obergrenze der Datei, gepackt (beim Export und beim Hochladen): 200 MB. */
 export const MAX_EXPORT_BYTES = 200 * 1024 * 1024;
+/** Obergrenze der entpackten Datei beim Import (Schutz vor gzip-Bomben): 400 MB. */
+export const MAX_IMPORT_UNPACKED_BYTES = 400 * 1024 * 1024;
 
 export const INCLUDED = ["projects", "tasks", "events", "global", "plugins", "users"] as const;
 export type Included = (typeof INCLUDED)[number];
@@ -119,7 +122,13 @@ export const intakeStateSchema = z.object({
   planExternal: z.array(z.string()),
 });
 
-const stateSchema = z.object({ intake: intakeStateSchema.optional(), ci: ciTaskSchema.optional(), reviews: reviewTaskSchema.optional() });
+/** `reviewAgent` (aus `review-agent.json`) ist optional: Dateien ohne das Feld (ältere Exporte) bleiben gültig. */
+const stateSchema = z.object({
+  intake: intakeStateSchema.optional(),
+  ci: ciTaskSchema.optional(),
+  reviews: reviewTaskSchema.optional(),
+  reviewAgent: exportedReviewAgentSchema.optional(),
+});
 
 const patchSchema = z.object({ runId: id, dataBase64: z.string() });
 /** Eine Zeile aus `runs/<runId>.jsonl`: Ereignis oder Abschlusszeile `{ truncated: true }`. */
@@ -172,3 +181,32 @@ export const exportFileSchema = z
     projects: z.array(exportedProjectSchema),
   });
 export type ExportFile = z.infer<typeof exportFileSchema>;
+
+// ---------------------------------------------------------------------------
+// Import: Entscheidungen (Anfrage)
+// ---------------------------------------------------------------------------
+
+/** Kennung eines Uploads: 32 Hex-Zeichen, vom Server vergeben; nie ein Pfad. */
+export const IMPORT_ID = /^[a-f0-9]{32}$/;
+
+export const PROJECT_DECISIONS = ["uebernehmen", "ueberspringen", "einstellungen-ueberschreiben"] as const;
+export type ProjectDecision = (typeof PROJECT_DECISIONS)[number];
+
+/**
+ * Entscheidungen je Eintrag der Vorschau. Was fehlt, gilt als „nein“ bzw. „überspringen“ (nie still etwas übernehmen).
+ * Projekte: Schlüssel = Projekt-ID in der Datei. Benutzer: Schlüssel = Benutzer-ID in der Datei.
+ */
+export const importDecisions = z
+  .object({
+    projects: z.record(z.enum(PROJECT_DECISIONS)).default({}),
+    global: z.boolean().default(false),
+    plugins: z.boolean().default(false),
+    users: z.record(z.object({ create: z.boolean().default(false), role: z.boolean().default(false) }).strict()).default({}),
+  })
+  .strict();
+export type ImportDecisions = z.infer<typeof importDecisions>;
+
+export const importRequest = z
+  .object({ importId: z.string().regex(IMPORT_ID, "Ungültige importId"), decisions: importDecisions.default({}) })
+  .strict();
+export type ImportRequest = z.infer<typeof importRequest>;

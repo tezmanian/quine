@@ -17,6 +17,7 @@ import { Scheduler } from "./scheduler.js";
 import { REGISTRY, SettingsService, type BoolSettingDef, type SettingDef, type StringSettingDef } from "./settings.js";
 import { TaskService } from "./task-service.js";
 import { ExportService, readQuineVersion } from "./transfer/export.js";
+import { ImportService } from "./transfer/import.js";
 import type { KnownSecret } from "./transfer/secrets.js";
 import { TicketStore } from "./tickets.js";
 import { UnitOfWork } from "./unit.js";
@@ -83,6 +84,7 @@ export interface Quine {
   settings: SettingsService;
   /** Export von Projekten, Einstellungen, Aufgaben und Benutzern (Entscheidung 0024) */
   exporter: ExportService;
+  importer: ImportService;
   close(): Promise<void>;
 }
 
@@ -251,6 +253,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     intake,
     ci,
     review,
+    reviewAgent,
     auth,
     dataDir: config.dataDir,
     log,
@@ -259,6 +262,23 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     quineVersion: readQuineVersion(),
   });
   await exporter.cleanup(); // Reste eines Absturzes
+  const importer = new ImportService({
+    storage,
+    settings,
+    plugins: pluginAdmin,
+    history,
+    patches,
+    intake,
+    ci,
+    review,
+    reviewAgent,
+    auth,
+    hasPlugin: (name) => host.get(name) !== undefined,
+    dataDir: config.dataDir,
+    log,
+    now,
+  });
+  await importer.cleanup(); // verwaiste Uploads eines früheren Laufs
   review.setTasks(tasks);
   reviewAgent.setTasks(tasks);
   tasks.setReviewAgent(reviewAgent);
@@ -292,10 +312,12 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     ...(authMaintenance ? { authMaintenance } : {}),
     settings,
     exporter,
+    importer,
     async close() {
       if (closed) return;
       closed = true;
       for (const t of timers) clearInterval(t);
+      await importer.stop();
       await pullRequests.stop();
       await intake.stop();
       await history.flush();

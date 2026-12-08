@@ -69,6 +69,9 @@ const taskStateSchema = z.object({
   gateRequests: z.number().int().min(0).default(0),
 });
 export type ReviewTaskState = z.infer<typeof taskStateSchema>;
+/** Zustand einer Aufgabe im Export (Entscheidung 0024): der Zustand je Aufgabe plus die Ergebnisse ihrer Läufe (je Lauf-ID). */
+export const exportedReviewAgentSchema = taskStateSchema.extend({ results: z.record(storedResultSchema).default({}) });
+export type ExportedReviewAgent = z.infer<typeof exportedReviewAgentSchema>;
 const stateSchema = z.object({
   tasks: z.record(taskStateSchema).default({}),
   results: z.record(storedResultSchema).default({}),
@@ -138,6 +141,38 @@ export class ReviewAgent {
   /** `TaskService` entsteht nach diesem Dienst und wird nachgereicht. */
   setTasks(tasks: Pick<TaskService, "requestChanges">): void {
     this.tasks = tasks;
+  }
+
+  /** Nur lesend (Export, Entscheidung 0024): Zustand und Lauf-Ergebnisse der gegebenen Aufgaben aus `review-agent.json`; kaputte Datei = leer. */
+  async exportState(taskIds: readonly Id[]): Promise<Record<Id, ExportedReviewAgent>> {
+    await this.chain;
+    const state = await this.load();
+    const byTask = new Map<Id, Record<Id, StoredReview>>();
+    for (const [runId, result] of Object.entries(state.results)) {
+      const own = byTask.get(result.taskId) ?? {};
+      own[runId] = result;
+      byTask.set(result.taskId, own);
+    }
+    const out: Record<Id, ExportedReviewAgent> = {};
+    for (const id of taskIds) {
+      const own = state.tasks[id];
+      const results = byTask.get(id);
+      if (own === undefined && results === undefined) continue;
+      out[id] = structuredClone({ ...(own ?? { reviewed: [], gated: [], gateRequests: 0 }), results: results ?? {} });
+    }
+    return out;
+  }
+
+  /** Schreibend (Import, Entscheidung 0024): ergänzt Zustand und Ergebnisse neu übernommener Aufgaben; Vorhandenes bleibt. Über die Schreibkette, atomar. */
+  async importState(entries: Record<Id, ExportedReviewAgent>): Promise<void> {
+    if (Object.keys(entries).length === 0) return;
+    await this.mutate((s) => {
+      for (const [taskId, entry] of Object.entries(entries)) {
+        const { results, ...own } = structuredClone(entry);
+        s.tasks[taskId] ??= own;
+        for (const [runId, result] of Object.entries(results)) s.results[runId] ??= result;
+      }
+    });
   }
 
   /** Wirksames `review.agent` des Projekts. */

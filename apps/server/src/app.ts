@@ -18,7 +18,7 @@ import { accessFor, roleAllows, uiActions } from "./roles.js";
 import { taskView as baseTaskView, taskViews as baseTaskViews, type RunView } from "./views.js";
 import { workerReportSchema } from "./settings.js";
 import { agentEventSchema, completeResultSchema } from "./worker-service.js";
-import { exportRequest } from "./transfer/format.js";
+import { exportRequest, importRequest } from "./transfer/format.js";
 
 // ---------------------------------------------------------------------------
 // Hilfen
@@ -503,6 +503,19 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
       },
     });
   });
+
+  // ---- Import (Entscheidung 0024): Schritt 1 nimmt die rohe gzip-Datei als Strom (kein multipart, nie als Ganzes im Speicher
+  // und ohne globale Body-Grenze), Schritt 2 die Entscheidungen als JSON.
+  api.post("/import/preview", async (c) => {
+    if ((c.req.header("content-type") ?? "").toLowerCase().startsWith("multipart/")) {
+      throw new ApiError(400, "invalid_upload", "Die Datei muss roh gesendet werden (Content-Type application/gzip), nicht als multipart-Formular");
+    }
+    const raw = c.req.raw.body;
+    const length = c.req.header("content-length");
+    const body = raw ? Readable.fromWeb(raw as unknown as import("node:stream/web").ReadableStream<Uint8Array>) : undefined;
+    return c.json(await quine.importer.preview(body, length === undefined ? undefined : Number(length), actorOf(c)));
+  });
+  api.post("/import", async (c) => c.json(await quine.importer.apply(await readBody(c, importRequest), actorOf(c))));
 
   // ---- Plugins (Namen enthalten "/", deshalb Pfad von Hand zerlegen; %2F wird ebenfalls verstanden)
   api.get("/plugins", (c) => c.json(plugins.list()));

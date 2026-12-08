@@ -55,5 +55,7 @@ describe("UI-Aktionen aus ROUTE_ACCESS", () => {
     expect(mutating.filter((k) => !mapped.includes(k) && !exceptions.includes(k))).toEqual([]);
     expect(UI_ACTIONS.manageUsers).toContain("GET /api/users");
     expect(UI_ACTIONS.manageProjects).toContain("PATCH /api/projects/:id/settings");
+    expect(UI_ACTIONS.transferData).toEqual(["POST /api/export", "POST /api/import/preview", "POST /api/import"]);
+    for (const route of UI_ACTIONS.transferData) expect(ROUTE_ACCESS[route]).toBe("admin");
   });
 });

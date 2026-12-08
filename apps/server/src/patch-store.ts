@@ -59,6 +59,13 @@ export class PatchStore {
     return { bytes: data.byteLength, createdAt: new Date().toISOString() };
   }
 
+  /** Import (Entscheidung 0024): speichert den Patch nur, wenn der Lauf noch keinen hat; `false`, wenn er schon einen hat. */
+  async import(runId: Id, data: Uint8Array): Promise<boolean> {
+    if ((await this.info(runId)) !== null) return false;
+    await this.save(runId, data);
+    return true;
+  }
+
   /** `null`, wenn es keinen Patch gibt oder die Lauf-ID ungültig ist. */
   async info(runId: Id): Promise<PatchInfo | null> {
     if (!SAFE_ID.test(runId)) return null;

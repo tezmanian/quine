@@ -503,6 +503,46 @@ export class SettingsService {
     return structuredClone({ global: this.state.global, projects: this.state.projects });
   }
 
+  /**
+   * Schreibend (Import, Entscheidung 0024): ersetzt die UI-Werte (`global`: alle globalen; je Projekt: alle dieses Projekts)
+   * durch die der Datei. Nicht gesetzte Teile (`global` fehlt) bleiben. Werte, die das Register dieser Version nicht kennt oder
+   * nicht annimmt, entfallen und werden zurückgegeben (`dropped`, nur Schlüssel). Schreibt über dieselbe Warteschlange wie die API, atomar.
+   */
+  async importValues(input: { global?: Record<string, SettingValue>; projects: Record<Id, Record<string, SettingValue>> }): Promise<{ dropped: string[] }> {
+    const dropped: string[] = [];
+    const valid = (values: Record<string, SettingValue>, schema: z.ZodTypeAny, where: string): Values => {
+      const out: Values = {};
+      for (const [key, value] of Object.entries(values)) {
+        if (schema.safeParse({ [key]: value }, { errorMap }).success) out[key] = value;
+        else dropped.push(`${where}${key}`);
+      }
+      return out;
+    };
+    const global = input.global === undefined ? undefined : valid(input.global, this.schemas.patch, "");
+    const projects: Record<Id, Values> = {};
+    for (const [id, values] of Object.entries(input.projects)) {
+      if (!SAFE_PROJECT_ID.test(id)) {
+        dropped.push(...Object.keys(values).map((k) => `${id}:${k}`));
+        continue;
+      }
+      projects[id] = valid(values, this.schemas.projectPatch, `${id}:`);
+    }
+    const job = this.queue.then(async () => {
+      await this.load();
+      const next: Stored = structuredClone(this.state);
+      if (global !== undefined) next.global = global;
+      for (const [id, values] of Object.entries(projects)) {
+        if (Object.keys(values).length === 0) delete next.projects[id];
+        else next.projects[id] = values;
+      }
+      await this.write(next);
+      this.state = next;
+    });
+    this.queue = job.catch(() => undefined);
+    await job;
+    return { dropped };
+  }
+
   /** Einträge mit Bereich `project` samt Werten und Quelle (für `GET /api/projects/:id/settings`). */
   async projectEntries(projectId: Id): Promise<ProjectSettingEntry[]> {
     await this.load();

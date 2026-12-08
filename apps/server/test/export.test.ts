@@ -417,3 +417,34 @@ describe("Lesezugriffe", () => {
     expect(["intake.json", "ci.json", "reviews.json"].map(before)).toEqual(files);
   });
 });
+
+describe("Zustand des Review-Agents (state.reviewAgent)", () => {
+  it("erscheint im Export mit Merkern und Ergebnissen je Lauf; nur für Aufgaben des Projekts; die Datei bleibt unberührt", async () => {
+    const { h, projectId, taskId, buildRunId } = await seed();
+    const other = await h.project({ name: "Anderes", repoUrl: "https://example.test/anders.git" });
+    const otherTask = await h.task(other.id, { title: "Fremde Aufgabe" });
+    const agent = h.quine.reviewAgent as unknown as { mutate(fn: (s: { tasks: Record<string, unknown>; results: Record<string, unknown> }) => void): Promise<void> };
+    await agent.mutate((s) => {
+      s.tasks[taskId] = { pending: "c".repeat(40), reviewed: ["b".repeat(40)], gated: ["b".repeat(40)], gateRequests: 1 };
+      s.results[buildRunId] = { taskId, commit: "b".repeat(40), at: "2026-12-08T09:30:00.000Z", findings: [{ severity: "important", file: "a.ts", line: 3, reason: "Grund" }] };
+      s.tasks[otherTask.id] = { reviewed: ["d".repeat(40)], gated: [], gateRequests: 0 };
+    });
+    const r = await post(h, { projects: [{ id: projectId, tasks: true }] });
+    const entry = fileOf(r).projects[0]?.tasks?.[0];
+    expect(entry?.state.reviewAgent).toEqual({
+      pending: "c".repeat(40),
+      reviewed: ["b".repeat(40)],
+      gated: ["b".repeat(40)],
+      gateRequests: 1,
+      results: { [buildRunId]: { taskId, commit: "b".repeat(40), at: "2026-12-08T09:30:00.000Z", findings: [{ severity: "important", file: "a.ts", line: 3, reason: "Grund" }] } },
+    });
+    expect(unpack(r)).not.toContain("d".repeat(40));
+    expect(existsSync(join(h.dataDir, "review-agent.json"))).toBe(true);
+  });
+
+  it("ohne Zustand fehlt das Feld", async () => {
+    const { h, projectId } = await seed();
+    const entry = fileOf(await post(h, { projects: [{ id: projectId, tasks: true }] })).projects[0]?.tasks?.[0];
+    expect(entry?.state.reviewAgent).toBeUndefined();
+  });
+});
