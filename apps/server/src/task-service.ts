@@ -3,6 +3,7 @@ import { ApiError, notFound } from "./errors.js";
 import { uuidv7 } from "./ids.js";
 import type { TrackerRegistry } from "./intake.js";
 import { latestPullRequest, type ScmRegistry } from "./pull-requests.js";
+import { withMarker } from "./ticket-comment.js";
 import type { UnitOfWork } from "./unit.js";
 import type { EventQueue, TaskWorkflow } from "./workflow.js";
 import type { WorkerService } from "./worker-service.js";
@@ -140,8 +141,10 @@ export class TaskService {
    * nächsten Runde (er wird als Abschnitt an den Text der Aufgabe gehängt, den beide Prompts enthalten; der Plan wird in den Stufen
    * „Vorschlag“ und „Halbautomatisch“ neu erstellt, im Autopilot wird direkt neu umgesetzt) und, falls es einen offenen PR gibt, als
    * Kommentar dorthin (ein Fehler dabei wird nur geloggt).
+   * `source: "review"` (Änderungswunsch aus dem PR-Review, Entscheidung 0022): Der Text ist schon entschärft, und der Kommentar im PR
+   * bekommt eine Quine-Markierung, damit er nie als Feedback gelesen wird.
    */
-  async requestChanges(id: Id, comment: string): Promise<{ task: Task; prCommented: boolean }> {
+  async requestChanges(id: Id, comment: string, source?: "review"): Promise<{ task: Task; prCommented: boolean }> {
     const stamp = this.deps.now().toISOString();
     const target = await this.deps.uow.run(async (tx, out) => {
       const task = await tx.tasks.get(id);
@@ -158,7 +161,8 @@ export class TaskService {
     const entry = target.project ? this.deps.scm.get(target.project.scmPlugin) : undefined;
     if (target.project && entry && target.pr) {
       try {
-        await entry.scm.comment(target.project.repoUrl, target.pr.number, `Änderungen angefordert: ${comment}`);
+        const text = `Änderungen angefordert: ${comment}`;
+        await entry.scm.comment(target.project.repoUrl, target.pr.number, source === "review" ? withMarker(text, "review-feedback", id) : text);
         prCommented = true;
       } catch (error) {
         this.deps.log.warn("Kommentar am Pull Request fehlgeschlagen", { taskId: id, message: (error instanceof Error ? error.message : String(error)).split("\n")[0] });

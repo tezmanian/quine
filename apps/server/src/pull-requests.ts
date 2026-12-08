@@ -1,6 +1,7 @@
 import { isHostAllowed, type PluginHost } from "@quine/core";
 import type { Id, Logger, Plan, Project, Run, ScmProvider, StorageProvider, Task } from "@quine/plugin-sdk";
 import type { CiRepair } from "./ci-repair.js";
+import type { ReviewFeedbackIntake } from "./review-feedback.js";
 import type { ServerConfig } from "./config.js";
 import { ApiError } from "./errors.js";
 import { neutralize, withMarker } from "./ticket-comment.js";
@@ -103,6 +104,8 @@ export interface PullRequestDeps {
   reportError: (error: unknown, source: string) => void;
   /** Rote CI im PR selbst reparieren (Entscheidung 0022); ohne: wie bisher */
   ci?: Pick<CiRepair, "evaluate">;
+  /** Änderungswünsche aus dem PR-Review übernehmen (Entscheidung 0022, Baustein B); ohne: wie bisher */
+  review?: Pick<ReviewFeedbackIntake, "evaluate">;
 }
 
 /**
@@ -210,11 +213,25 @@ export class PullRequests {
     const state = (await entry.scm.getPullRequest(project.repoUrl, pr.number)).state;
     if (state === "open") {
       // Der PR gehört zu einem Lauf dieser Aufgabe und damit zum Branch quine/<Aufgabe> (siehe `WorkerService.preparePullRequest`).
-      await this.evaluateCi(task, project, entry, pr);
+      // Zuerst das Review: Wechselt die Aufgabe dadurch ihren Zustand, darf die CI-Auswertung nichts mehr tun.
+      const current = await this.evaluateReview(task, project, entry, pr);
+      if (current) await this.evaluateCi(current, project, entry, pr);
       return;
     }
     const event = state === "merged" ? "merged" : "pr-closed";
     await this.apply(task.id, event, state === "merged" ? "Pull Request gemergt" : "Pull Request ohne Merge geschlossen");
+  }
+
+  /** Die Review-Auswertung ist Zusatz (Fehler nur warnen). Gibt die Aufgabe zurück, wenn sie noch `in-review` ist, sonst `undefined`. */
+  private async evaluateReview(task: Task, project: Project, entry: ScmEntry, pr: PullRequestRef): Promise<Task | undefined> {
+    if (!this.deps.review) return task;
+    try {
+      await this.deps.review.evaluate(task, project, entry, pr);
+    } catch (error) {
+      this.deps.log.warn("Review des Pull Requests konnte nicht ausgewertet werden", { taskId: task.id, message: firstLine(error instanceof Error ? error.message : String(error)) });
+    }
+    const fresh = await this.deps.uow.read.tasks.get(task.id);
+    return fresh?.status === "in-review" ? fresh : undefined;
   }
 
   /** Die CI-Auswertung ist Zusatz: Ihre Fehler halten weder die Abfrage noch andere Aufgaben auf. */
