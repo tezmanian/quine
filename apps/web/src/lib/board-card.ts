@@ -1,0 +1,75 @@
+import type { BoardTask } from "./board";
+import type { TaskView } from "./types";
+
+/** Ticketnummer für die Karte: `#80` aus `source.externalId` (`80`, `#80`, `owner/repo#80`); bei Chat-Aufgaben nichts. */
+export function ticketNumber(task: Pick<TaskView, "source">): string | undefined {
+  if (task.source.kind === "chat") return undefined;
+  const match = /(\d+)\s*$/.exec(task.source.externalId ?? "");
+  return match ? `#${match[1]}` : undefined;
+}
+
+/** Chip „Prio 0“ bzw. „Prio 1“; ab Priorität 2 nichts. */
+export function priorityChip(priority: number): string | undefined {
+  return priority === 0 || priority === 1 ? `Prio ${priority}` : undefined;
+}
+
+/** Kurzer Text im Status-Chip der Karte („Plan bereit“, „Baut“, „PR #84“, „Gemergt“, „Wartet“). */
+export function statusChipText(task: Pick<TaskView, "status" | "pullRequest">, blocked = false): string {
+  const pr = task.pullRequest;
+  switch (task.status) {
+    case "new":
+      return "Neu";
+    case "triage":
+      return "Einordnung";
+    case "waiting-for-info":
+      return "Wartet";
+    case "planning":
+      return blocked ? "Wartet" : "Plant";
+    case "awaiting-approval":
+      return "Plan bereit";
+    case "approved":
+    case "queued":
+      return blocked ? "Wartet" : "Bereit";
+    case "running":
+      return "Baut";
+    case "in-review":
+      return pr ? `PR #${pr.number}` : "In Prüfung";
+    case "rejected":
+      return "Abgelehnt";
+    case "done":
+      return pr ? "Gemergt" : "Erledigt";
+    case "failed":
+      return "Fehlgeschlagen";
+    case "cancelled":
+      return "Abgebrochen";
+    default:
+      return task.status;
+  }
+}
+
+/** Dauer kurz: „5 min“, „4 h“, „3 d“ (abgerundet; unter einer Minute „1 min“). */
+export function shortDuration(ms: number): string {
+  const minutes = Math.max(1, Math.floor(ms / 60_000));
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 48) return `${hours} h`;
+  return `${Math.floor(hours / 24)} d`;
+}
+
+/**
+ * Kurze Notiz auf der Karte: „auf #80, #81“ bei Blockern, Laufzeit bei laufendem Lauf („23 min“), „seit 4 h“ bei
+ * wartender Freigabe. Den CI-Zustand des PR liefert die API noch nicht; dann bleibt die Notiz leer.
+ */
+export function cardNote(entry: Pick<BoardTask, "task" | "blocked" | "blockerRefs">, now: Date): string {
+  const { task } = entry;
+  if (entry.blockerRefs.length > 0) return `auf ${entry.blockerRefs.join(", ")}`;
+  if (task.status === "running" && task.runningSince) {
+    const ms = now.getTime() - Date.parse(task.runningSince);
+    if (Number.isFinite(ms)) return shortDuration(Math.max(0, ms));
+  }
+  if (task.status === "awaiting-approval") {
+    const ms = now.getTime() - Date.parse(task.updatedAt);
+    if (Number.isFinite(ms)) return `seit ${shortDuration(Math.max(0, ms))}`;
+  }
+  return "";
+}

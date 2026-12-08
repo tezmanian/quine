@@ -1,6 +1,22 @@
 import type { TaskStatus } from "@quine/plugin-sdk";
+import { ticketNumber } from "./board-card";
 import { statusLabel } from "./status";
-import type { TaskView } from "./types";
+import type { SettingsView, TaskView } from "./types";
+
+/** Endzustände, die das Board archiviert (der Server entscheidet über `archived`) und deren Spalten `board.maxCards` begrenzt. */
+export const CAPPED_STATUSES: readonly string[] = ["done", "failed", "cancelled", "rejected"];
+
+export const DEFAULT_MAX_CARDS = 10;
+
+/** `board.maxCards` je Projekt aus `GET /api/settings`: Projektwert vor globalem Wert vor Standard. */
+export function maxCardsOf(settings: Pick<SettingsView, "global" | "projects"> | undefined): (projectId: string) => number {
+  const global = settings?.global["board.maxCards"];
+  const globalValue = typeof global?.ui === "number" ? global.ui : typeof global?.default === "number" ? global.default : DEFAULT_MAX_CARDS;
+  return (projectId) => {
+    const own = settings?.projects[projectId]?.["board.maxCards"];
+    return typeof own === "number" ? own : globalValue;
+  };
+}
 
 /** Reihenfolge der Spalten des Boards: der Weg einer Aufgabe von links nach rechts, Endzustände zuletzt. */
 export const BOARD_ORDER: readonly TaskStatus[] = [
@@ -22,7 +38,10 @@ export const BOARD_ORDER: readonly TaskStatus[] = [
 export interface BoardColumn {
   status: string;
   label: string;
+  /** Die gezeigten Karten (in Endzuständen höchstens `board.maxCards`) */
   tasks: BoardTask[];
+  /** Alle Aufgaben des Zustands auf dem Board (ohne archivierte), auch die nicht gezeigten */
+  total: number;
 }
 
 export interface BoardTask {
@@ -35,6 +54,8 @@ export interface BoardTask {
   externalBlockers: string[];
   /** Noch nicht erledigte Abhängigkeiten, die das Board kennt: Titel und Status */
   waitingFor: { id: string; title: string; status: string }[];
+  /** Kurzbezeichnungen der Blocker für die Karte: Ticketnummer (`#80`), sonst die gekürzte ID */
+  blockerRefs: string[];
 }
 
 /** Zustände, in denen die Aufgabe noch auf ihre Abhängigkeiten wartet (vor dem Start des Laufs). In `planning` wartet die Planung selbst (Nachtrag zu Entscheidung 0020). */
@@ -50,14 +71,16 @@ const compare = (a: TaskView, b: TaskView): number => a.priority - b.priority ||
 /**
  * Gruppiert Aufgaben in Spalten nach Zustand. Innerhalb einer Spalte steht die wichtigste zuerst (kleinere Zahl = höhere
  * Priorität, bei Gleichstand die ältere). Blockierte Aufgaben (`blockedBy`, Entscheidung 0005, Punkt 7) sind markiert.
- * Leere Spalten bleiben nur, wenn sie zu `keep` gehören; Zustände, die das Board nicht kennt, kommen ans Ende.
+ * Archivierte Aufgaben (`archived`) fehlen. In den Endzuständen zeigt die Spalte je Projekt höchstens `maxCards` Karten
+ * (Wert des Projekts der Aufgabe); `total` zählt alle. Leere Spalten bleiben nur, wenn sie zu `keep` gehören; Zustände, die das Board nicht kennt, kommen ans Ende.
  */
-export function groupBoard(tasks: readonly TaskView[], options: { keep?: readonly string[] } = {}): BoardColumn[] {
+export function groupBoard(tasks: readonly TaskView[], options: { keep?: readonly string[]; maxCards?: (projectId: string) => number } = {}): BoardColumn[] {
   const byId = new Map(tasks.map((t) => [t.id, t]));
   const keep = new Set(options.keep ?? []);
   const known = new Set<string>(BOARD_ORDER);
   const byStatus = new Map<string, TaskView[]>();
   for (const task of tasks) {
+    if (task.archived === true) continue;
     const list = byStatus.get(task.status) ?? [];
     list.push(task);
     byStatus.set(task.status, list);
@@ -65,11 +88,22 @@ export function groupBoard(tasks: readonly TaskView[], options: { keep?: readonl
   const order = [...BOARD_ORDER, ...[...byStatus.keys()].filter((s) => !known.has(s)).sort()];
   const columns: BoardColumn[] = [];
   for (const status of order) {
-    const list = [...(byStatus.get(status) ?? [])].sort(compare);
-    if (list.length === 0 && !keep.has(status)) continue;
+    const all = [...(byStatus.get(status) ?? [])].sort(compare);
+    if (all.length === 0 && !keep.has(status)) continue;
+    let list = all;
+    if (options.maxCards && CAPPED_STATUSES.includes(status)) {
+      const shown = new Map<string, number>();
+      list = all.filter((t) => {
+        const count = shown.get(t.projectId) ?? 0;
+        if (count >= (options.maxCards as (id: string) => number)(t.projectId)) return false;
+        shown.set(t.projectId, count + 1);
+        return true;
+      });
+    }
     columns.push({
       status,
       label: statusLabel(status),
+      total: all.length,
       tasks: list.map((task) => {
         const blockers = task.blockedBy ?? [];
         const external = NOT_STARTED.has(task.status) ? (task.externalBlockers ?? []) : [];
@@ -86,7 +120,12 @@ export function groupBoard(tasks: readonly TaskView[], options: { keep?: readonl
           ...waitingFor.map((w) => `${w.title} (${statusLabel(w.status)})`),
           ...(external.length > 0 ? [externalBlockerText(external)] : []),
         ];
-        return { task, blocked: blockers.length > 0 || external.length > 0, blockedText: parts.join(", "), externalBlockers: external, waitingFor };
+        const ref = (id: string): string => {
+          const dep = byId.get(id);
+          return (dep && ticketNumber(dep)) ?? id.slice(0, 8);
+        };
+        const blockerRefs = [...new Set([...blockers.map((b) => ref(b.id)), ...waitingFor.map((w) => ref(w.id)), ...external.map((e) => (/^\d+$/.test(e) ? `#${e}` : e))])];
+        return { task, blocked: blockers.length > 0 || external.length > 0, blockedText: parts.join(", "), externalBlockers: external, waitingFor, blockerRefs };
       }),
     });
   }

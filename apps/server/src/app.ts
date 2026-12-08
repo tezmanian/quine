@@ -15,6 +15,7 @@ import { ApiError, notFound, toHttpError } from "./errors.js";
 import type { TicketBinding } from "./tickets.js";
 import type { Quine } from "./quine.js";
 import { accessFor, roleAllows, uiActions } from "./roles.js";
+import { isArchived } from "./archive.js";
 import { taskView as baseTaskView, taskViews as baseTaskViews, type RunView } from "./views.js";
 import { workerReportSchema } from "./settings.js";
 import { agentEventSchema, completeResultSchema } from "./worker-service.js";
@@ -301,8 +302,17 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
   const { storage, tasks, plugins } = quine;
   // Die Ansicht einer Aufgabe enthält auch die externen Blocker aus dem Zustand der Ticket-Annahme.
   const externalBlockers = (id: string): Promise<string[]> => quine.intake.externalBlockersOf(id);
-  const taskView = (s: typeof storage, task: Task): ReturnType<typeof baseTaskView> => baseTaskView(s, task, externalBlockers);
-  const taskViews = (s: typeof storage, list: Task[]): ReturnType<typeof baseTaskViews> => baseTaskViews(s, list, externalBlockers);
+  // `archived`: die Regel aus archive.ts mit den Einstellungen (Projektwert vor globalem), Zeitpunkt einmal je Anfrage
+  const taskView = async (s: typeof storage, task: Task): ReturnType<typeof baseTaskView> => {
+    await quine.settings.load();
+    const now = new Date();
+    return baseTaskView(s, task, externalBlockers, (t) => isArchived(t, quine.settings, now));
+  };
+  const taskViews = async (s: typeof storage, list: Task[]): ReturnType<typeof baseTaskViews> => {
+    await quine.settings.load();
+    const now = new Date();
+    return baseTaskViews(s, list, externalBlockers, (t) => isArchived(t, quine.settings, now));
+  };
   const api = new Hono();
   // Wer legt an bzw. entscheidet? Mit auth-Plugin zählt die Sitzung (das Feld `by` im Body wird ignoriert, niemand
   // unterschreibt für andere); ohne Plugin bleibt `by` aus dem Body, und Aufgaben bekommen `createdBy: "system"`.
@@ -386,9 +396,10 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
 
   // ---- Aufgaben
   api.get("/tasks", async (c) => {
-    const q = query(c, z.object({ projectId: z.string().optional(), status: taskStatus.optional() }));
+    const q = query(c, z.object({ projectId: z.string().optional(), status: taskStatus.optional(), archived: z.enum(["true", "false"]).optional() }));
     const list = await storage.tasks.list({ ...(q.projectId ? { projectId: q.projectId } : {}), ...(q.status ? { status: q.status } : {}) });
-    return c.json(await taskViews(storage, list));
+    const views = await taskViews(storage, list);
+    return c.json(q.archived === undefined ? views : views.filter((v) => v.archived === (q.archived === "true")));
   });
   api.post("/tasks", async (c) => c.json(await taskView(storage, await tasks.createTask(await readBody(c, newTask), createdByOf(c))), 201));
   api.get("/tasks/:id", async (c) => {

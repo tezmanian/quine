@@ -59,14 +59,14 @@ test("von der Aufgabe bis zur Prüfung", async ({ page }) => {
   // ---- Board: die Aufgabe steht in der Spalte „In Prüfung“
   await page.goto("/");
   await expect(page.getByTestId("column-in-review")).toContainText("Begrüßung einbauen");
-  await expect(page.getByTestId("column-in-review")).toContainText("Pull Request #1");
+  await expect(page.getByTestId("column-in-review")).toContainText("PR #1");
 
   // ---- Seitenleiste mit Hauptmenü auf Board und Aufgabenseite (Board ist aktiv, auch auf der Aufgabenseite)
   const menu = page.getByRole("navigation", { name: "Hauptmenü" });
   await expect(menu).toBeVisible();
   await expect(menu.getByRole("link", { name: "Board" })).toHaveAttribute("aria-current", "page");
   await expect(page.getByTestId("worker-usage")).toContainText("Worker:");
-  await page.getByTestId("task-card").first().getByRole("link").first().click();
+  await page.getByTestId("task-card").first().click(); // die ganze Karte ist der Link
   await expect(page).toHaveURL(/\/tasks\//);
   await expect(menu).toBeVisible();
   await expect(menu.getByRole("link", { name: "Board" })).toHaveAttribute("aria-current", "page");
