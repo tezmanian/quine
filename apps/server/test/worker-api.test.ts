@@ -113,6 +113,34 @@ describe("POST /worker/claim", () => {
   });
 });
 
+describe("claim: decisions (Entscheidung 0021, Baustein B)", () => {
+  type Claimed = { job: { kind: string }; decisions: { record: boolean; path: string } };
+
+  it("Standard bei plan- und build-Jobs; Projektwerte nach PATCH, je Projekt getrennt", async () => {
+    const h = await setup();
+    const p1 = await h.project({ automation: "semi-auto" });
+    const planned = await h.task(p1.id);
+    const plan = await h.worker<Claimed>("/claim", { kinds: ["plan"] });
+    expect(plan.json.job.kind).toBe("plan");
+    expect(plan.json.decisions).toEqual({ record: false, path: "docs/decisions" });
+    expect(planned.id).toBeTruthy();
+
+    const p2 = await h.project({ automation: "semi-auto", name: "zwei" });
+    const t = await h.task(p2.id);
+    await h.queued(t.id);
+    const patch = await h.api("PATCH", `/api/projects/${p2.id}/settings`, { "decisions.record": true, "decisions.path": "doc/entscheidungen" });
+    expect(patch.status).toBe(200);
+    const build = await h.worker<Claimed>("/claim", { kinds: ["build"] });
+    expect(build.json.job.kind).toBe("build");
+    expect(build.json.decisions).toEqual({ record: true, path: "doc/entscheidungen" });
+
+    // anderes Projekt bleibt beim Standard
+    await h.task(p1.id, { title: "Zweite" });
+    const other = await h.worker<Claimed>("/claim", { kinds: ["plan"] });
+    expect(other.json.decisions).toEqual({ record: false, path: "docs/decisions" });
+  });
+});
+
 describe("POST /worker/runs/:id/events", () => {
   it("verteilt AgentEvents als run.event; Einzelereignis, Liste und { events } sind erlaubt", async () => {
     const h = await setup();

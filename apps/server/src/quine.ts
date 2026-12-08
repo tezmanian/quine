@@ -13,12 +13,12 @@ import { PluginsConfigStore } from "./plugins-config.js";
 import { PatchStore } from "./patch-store.js";
 import { RunHistory } from "./run-history.js";
 import { Scheduler } from "./scheduler.js";
-import { REGISTRY, SettingsService, type BoolSettingDef, type SettingDef } from "./settings.js";
+import { REGISTRY, SettingsService, type BoolSettingDef, type SettingDef, type StringSettingDef } from "./settings.js";
 import { TaskService } from "./task-service.js";
 import { TicketStore } from "./tickets.js";
 import { UnitOfWork } from "./unit.js";
 import { TaskWorkflow } from "./workflow.js";
-import { WorkerService } from "./worker-service.js";
+import { WorkerService, type DecisionsSettings } from "./worker-service.js";
 
 export interface QuineOptions {
   /** Umgebung, aus der gelesen wird. Standard `process.env`; Tests übergeben ein eigenes Objekt. */
@@ -207,7 +207,14 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   const ci = new CiRepair({ uow, workflow, settings, trackers, dataDir: config.dataDir, now, log });
   const review = new ReviewFeedbackIntake({ uow, trackers, dataDir: config.dataDir, now, log });
   const pullRequests = new PullRequests({ uow, workflow, scm, config, log, reportError: (error, source) => reportError(error, source), ci, review });
-  const worker = new WorkerService({ uow, scheduler, workflow, config, pullRequests, history, patches, ci, now, log });
+  // `decisions.record`/`decisions.path` je Projekt: gehen im claim an den Worker (Entscheidung 0021, Baustein B)
+  const decisionsRecordDef = REGISTRY.find((e): e is BoolSettingDef => e.key === "decisions.record" && e.type === "bool");
+  const decisionsPathDef = REGISTRY.find((e): e is StringSettingDef => e.key === "decisions.path" && e.type === "string");
+  const decisions = (projectId: string): DecisionsSettings => ({
+    record: decisionsRecordDef ? settings.resolve(decisionsRecordDef, projectId).value : false,
+    path: decisionsPathDef ? settings.resolve(decisionsPathDef, projectId).value : "docs/decisions",
+  });
+  const worker = new WorkerService({ uow, scheduler, workflow, config, pullRequests, history, patches, ci, decisions, now, log });
   const tasks = new TaskService({ uow, workflow, worker, scm, trackers, log, now, autoTriage: options.autoTriage ?? true });
   // `deps.planEarly`: Plant das Projekt schon vor den Abhängigkeiten? Der Scheduler und die Ticket-Annahme fragen dasselbe.
   const planEarlyDef = REGISTRY.find((e): e is BoolSettingDef => e.key === "deps.planEarly" && e.type === "bool");

@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { REGISTRY, SettingsService, intSetting, type ProjectSettingEntry, type SettingsView } from "../src/settings.js";
+import { REGISTRY, SettingsService, intSetting, validateRepoPath, type ProjectSettingEntry, type SettingsView } from "../src/settings.js";
 import { silentLogger } from "../src/log.js";
 import { setup, tempDir } from "./helpers.js";
 
@@ -36,14 +36,14 @@ describe("Register: neue Einstellung nur per Eintrag", () => {
     expect(entry).not.toHaveProperty("schema");
     expect(r.json.global["test.retries"]).toEqual({ ui: null, default: 3 });
     expect(r.json.global).not.toHaveProperty("test.budget"); // nur je Projekt
-    expect(r.json.sections.map((s) => s.id)).toEqual(["worker", "snapshot", "ci", "deps"]);
+    expect(r.json.sections.map((s) => s.id)).toEqual(["worker", "snapshot", "ci", "deps", "decisions"]);
   });
 
   it("erscheint in GET /api/projects/:id/settings, PATCH prüft Grenzen und setzt mit null zurück", async () => {
     const h = await setup({ settingsRegistry: registry });
     const p = await h.project();
     const get = await h.api<ProjectSettings>("GET", `/api/projects/${p.id}/settings`);
-    expect(get.json.settings.map((s) => s.key)).toEqual(["snapshot.intervalMs", "ci.maxFixAttempts", "deps.planEarly", "test.retries", "test.budget"]);
+    expect(get.json.settings.map((s) => s.key)).toEqual(["snapshot.intervalMs", "ci.maxFixAttempts", "deps.planEarly", "decisions.record", "decisions.path", "test.retries", "test.budget"]);
 
     for (const [value, text] of [[1, "mindestens 2"], [6, "höchstens 5"], [2.5, "ganze Zahl"], ["3", "muss eine Zahl sein"]] as const) {
       const bad = await h.api<ErrorReply>("PATCH", `/api/projects/${p.id}/settings`, { "test.retries": value });
@@ -202,7 +202,7 @@ describe("GET/PATCH /api/projects/:id/settings", () => {
     const r = await h.api<ProjectSettings>("GET", `/api/projects/${p.id}/settings`);
     expect(r.status).toBe(200);
     expect(r.json.project).toEqual({ name: "Alpha", automation: "autopilot", intakeLabel: "bitte", trackerPlugin: null, maxParallelRuns: 5 });
-    expect(r.json.settings.map((s) => s.key)).toEqual(["snapshot.intervalMs", "ci.maxFixAttempts", "deps.planEarly"]); // worker.* nur global
+    expect(r.json.settings.map((s) => s.key)).toEqual(["snapshot.intervalMs", "ci.maxFixAttempts", "deps.planEarly", "decisions.record", "decisions.path"]); // worker.* nur global
   });
 
   it("ändert Projektfelder über updateProject und Registerwerte in einem Aufruf", async () => {
@@ -289,6 +289,95 @@ describe("settings.json bleibt rückwärtskompatibel", () => {
     const warnings: string[] = [];
     const service = new SettingsService(dataDir, { debug() {}, info() {}, error() {}, warn: (m) => void warnings.push(m) }, async () => true);
     expect((await service.view()).global["worker.concurrency"]?.ui).toBeNull();
+    expect(warnings.some((w) => w.includes("settings.json"))).toBe(true);
+  });
+});
+
+const VALID_PATHS = ["docs/decisions", "doc/entscheidungen-2", "a", "a.b/c_d-e", "docs/.hidden"];
+const INVALID_PATHS: [string, string][] = [
+  ["", "nicht leer"],
+  ["/abs", "relativ"],
+  ["C:/x", "relativ"],
+  ["../x", ".."],
+  ["a/../b", ".."],
+  ["./a", "."],
+  ["a//b", "leeren Segmente"],
+  ["a\\b", "Trenner"],
+  [".git/x", ".git"],
+  ["a/.quine", ".quine"],
+  [".quine", ".quine"],
+  ["a/", "nicht mit /"],
+  ["a\u0000b", "Steuerzeichen"],
+  ["a\nb", "Steuerzeichen"],
+  [" a", "Leerzeichen"],
+  ["a b", "Zeichen"],
+  ["ä", "Zeichen"],
+  ["x".repeat(201), "200"],
+];
+
+describe("Einstellungen decisions.* (Entscheidung 0021, Baustein B)", () => {
+  it("stehen im Register: Bereich project, Abschnitt decisions, Standardwerte; GET /api/settings ohne Schema", async () => {
+    const record = REGISTRY.find((e) => e.key === "decisions.record");
+    const path = REGISTRY.find((e) => e.key === "decisions.path");
+    expect(record).toMatchObject({ type: "bool", scope: "project", default: false, section: "decisions" });
+    expect(path).toMatchObject({ type: "string", scope: "project", default: "docs/decisions", section: "decisions", format: "repo-path" });
+    const h = await setup();
+    const r = await h.api<SettingsView>("GET", "/api/settings");
+    expect(r.json.registry.find((e) => e.key === "decisions.path")).toMatchObject({ type: "string", maxLength: 200 });
+    expect(r.json.registry.find((e) => e.key === "decisions.path")).not.toHaveProperty("schema");
+    expect(r.json.global).not.toHaveProperty("decisions.path");
+    expect(r.json.sections.find((s) => s.id === "decisions")?.title).toBe("Entscheidungen");
+  });
+
+  it("PATCH nimmt Text an, null setzt zurück, Quelle project/default", async () => {
+    const h = await setup();
+    const p = await h.project();
+    const get = await h.api<ProjectSettings>("GET", `/api/projects/${p.id}/settings`);
+    expect(get.json.settings.find((s) => s.key === "decisions.path")).toMatchObject({ value: "docs/decisions", source: "default", own: null, global: null });
+    const ok = await h.api<ProjectSettings>("PATCH", `/api/projects/${p.id}/settings`, { "decisions.path": "doc/entscheidungen", "decisions.record": true });
+    expect(ok.json.settings.find((s) => s.key === "decisions.path")).toMatchObject({ value: "doc/entscheidungen", source: "project", own: "doc/entscheidungen" });
+    expect(ok.json.settings.find((s) => s.key === "decisions.record")).toMatchObject({ value: true, source: "project" });
+    const back = await h.api<ProjectSettings>("PATCH", `/api/projects/${p.id}/settings`, { "decisions.path": null });
+    expect(back.json.settings.find((s) => s.key === "decisions.path")).toMatchObject({ value: "docs/decisions", source: "default", own: null });
+    // nur je Projekt: global unbekannt
+    expect((await h.api<ErrorReply>("PATCH", "/api/settings", { "decisions.path": "x" })).status).toBe(400);
+  });
+
+  it("falscher Typ: 400", async () => {
+    const h = await setup();
+    const p = await h.project();
+    for (const body of [{ "decisions.path": 5 }, { "decisions.path": true }, { "decisions.record": "true" }, { "decisions.record": 1 }]) {
+      const bad = await h.api<ErrorReply>("PATCH", `/api/projects/${p.id}/settings`, body);
+      expect(bad.status, JSON.stringify(body)).toBe(400);
+    }
+  });
+
+  it("Pfadprüfung: gültig / ungültig mit deutscher Meldung", async () => {
+    const h = await setup();
+    const p = await h.project();
+    for (const path of VALID_PATHS) {
+      expect(validateRepoPath(path), path).toBeNull();
+      expect((await h.api("PATCH", `/api/projects/${p.id}/settings`, { "decisions.path": path })).status, path).toBe(200);
+    }
+    for (const [path, reason] of INVALID_PATHS) {
+      expect(validateRepoPath(path), JSON.stringify(path)).toContain(reason);
+      const bad = await h.api<ErrorReply>("PATCH", `/api/projects/${p.id}/settings`, { "decisions.path": path });
+      expect(bad.status, JSON.stringify(path)).toBe(400);
+      expect(bad.json.error.message).toContain("Der Pfad");
+    }
+  });
+
+  it("settings.json mit Text wird gelesen; ungültiger Pfad = kaputte Datei", async () => {
+    const dataDir = tempDir();
+    writeFileSync(join(dataDir, "settings.json"), JSON.stringify({ projects: { p1: { "decisions.path": "doc/x", "decisions.record": true } } }));
+    const service = new SettingsService(dataDir, silentLogger, async () => true);
+    expect((await service.view()).projects).toEqual({ p1: { "decisions.path": "doc/x", "decisions.record": true } });
+
+    const bad = tempDir();
+    writeFileSync(join(bad, "settings.json"), JSON.stringify({ projects: { p1: { "decisions.path": "../x" } } }));
+    const warnings: string[] = [];
+    const broken = new SettingsService(bad, { debug() {}, info() {}, error() {}, warn: (m) => void warnings.push(m) }, async () => true);
+    expect((await broken.view()).projects).toEqual({});
     expect(warnings.some((w) => w.includes("settings.json"))).toBe(true);
   });
 });

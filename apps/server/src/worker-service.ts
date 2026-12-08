@@ -79,7 +79,17 @@ export interface ClaimResult {
   plans: Plan[];
   /** Nur bei build-Jobs zur Reparatur der roten CI: Kopf-Commit und Log-Auszüge der fehlgeschlagenen Läufe */
   fix?: Fix;
+  /** Wirksame Einstellungen `decisions.*` des Projekts (Entscheidung 0021, Baustein B); bei jedem claim */
+  decisions: DecisionsSettings;
 }
+
+/** Festlegungen des Betreibers als Entscheidung festhalten: Schalter und Ordner im Repo */
+export interface DecisionsSettings {
+  record: boolean;
+  path: string;
+}
+
+const DEFAULT_DECISIONS_PATH = "docs/decisions";
 
 type ClaimStep = { kind: "none" } | { kind: "again" } | { kind: "claimed"; result: ClaimResult };
 
@@ -100,6 +110,8 @@ export interface WorkerServiceDeps {
   patches: Pick<PatchStore, "save">;
   /** Reparaturaufträge der roten CI (Entscheidung 0022); ohne: Jobs bekommen nie `fix` */
   ci?: Pick<CiRepair, "pendingFor" | "consume">;
+  /** Wirksame `decisions.record`/`decisions.path` des Projekts; ohne: aus und `docs/decisions` */
+  decisions?: (projectId: Id) => DecisionsSettings;
   now: () => Date;
   log: Logger;
 }
@@ -236,7 +248,16 @@ export class WorkerService {
       current = await this.deps.workflow.apply(tx, task.id, "run-started", out);
     }
     const plans = await tx.plans.list({ taskId: task.id });
-    return { kind: "claimed", result: { job, run: running, task: current, project, plans, ...(p.phase === "build" && p.fix ? { fix: p.fix } : {}) } };
+    return { kind: "claimed", result: {
+        job,
+        run: running,
+        task: current,
+        project,
+        plans,
+        decisions: this.deps.decisions?.(project.id) ?? { record: false, path: DEFAULT_DECISIONS_PATH },
+        ...(p.phase === "build" && p.fix ? { fix: p.fix } : {}),
+      },
+    };
   }
 
   // ---- Ereignisse und Herzschlag -----------------------------------------

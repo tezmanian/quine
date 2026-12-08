@@ -11,7 +11,7 @@ export { EventSender, type CancelReason } from "./sender.js";
 export { Heartbeat, estimateLockMs, HEARTBEAT_FRACTION } from "./heartbeat.js";
 export { loadWorkerConfig, type WorkerConfig, type LoadedConfig } from "./config.js";
 export { parsePorcelainZ, changedFiles, SAFE_GIT, MAX_CHANGED_FILES } from "./git-status.js";
-export { buildPrompt, fixPrompt, neutralizeData, planPrompt, promptFor, planSchema, PLAN_FILE } from "./prompts.js";
+export { buildPrompt, decisionsTask, isValidRepoPath, fixPrompt, neutralizeData, planPrompt, promptFor, planSchema, PLAN_FILE } from "./prompts.js";
 export { checkImageVersion, parseVersion, VERSION_COMMAND } from "./probe.js";
 export { Snapshotter, GitQueue, createSnapshot, pushSnapshot, restoreSnapshot, deleteSnapshotBranch, assertWipRef, wipRef, SnapshotError, LeaseRejectedError, type SnapshotResult, type RestoreResult } from "./snapshot.js";
 export { createPatch, runGitBuffer, type PatchResult, type CreatePatchInput, type GitBufferRunner, type BufferResult } from "./patch.js";

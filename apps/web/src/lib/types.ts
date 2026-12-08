@@ -52,8 +52,8 @@ export type { AgentEvent, Plan, Project, Run, Task };
 export type SettingSource = "env" | "file" | "default";
 export type SettingUnit = "count" | "minutes" | "seconds";
 
-/** Wert einer Einstellung: Zahl (`int`) oder Schalter (`bool`) */
-export type SettingValue = number | boolean;
+/** Wert einer Einstellung: Zahl (`int`), Schalter (`bool`) oder Text (`string`) */
+export type SettingValue = number | boolean | string;
 
 interface SettingDefBase {
   key: string;
@@ -81,8 +81,16 @@ export interface BoolSettingDef extends SettingDefBase {
   default: boolean;
 }
 
+/** Text; mit `format: "repo-path"` ein streng geprüfter Pfad im Repo */
+export interface StringSettingDef extends SettingDefBase {
+  type: "string";
+  default: string;
+  maxLength: number;
+  format?: "repo-path";
+}
+
 /** Eintrag im Register des Servers (ohne Schema) */
-export type SettingDef = IntSettingDef | BoolSettingDef;
+export type SettingDef = IntSettingDef | BoolSettingDef | StringSettingDef;
 
 export interface SettingsSectionDef {
   id: string;

@@ -196,7 +196,7 @@ export class JobRun {
           {
             runId: run.id,
             phase: run.phase,
-            prompt: promptFor(phase, task, plans, resumed, phase === "build" ? this.result.claim.fix : undefined),
+            prompt: promptFor(phase, task, plans, resumed, phase === "build" ? this.result.claim.fix : undefined, this.result.claim.decisions),
             mcpServers: {},
             ...(this.deps.config.model === undefined ? {} : { model: this.deps.config.model }),
             ...(this.deps.config.effort === undefined ? {} : { effort: this.deps.config.effort }),
