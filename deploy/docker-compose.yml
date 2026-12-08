@@ -27,6 +27,8 @@ services:
       QUINE_DEFAULT_ROLE: ${QUINE_DEFAULT_ROLE:-}
       # nur 1 hinter einem vertrauenswürdigen Reverse-Proxy (X-Forwarded-For als Quelle der Fehlversuche); leer = aus
       QUINE_TRUST_PROXY: ${QUINE_TRUST_PROXY:-}
+      # Logstufe des Servers: debug, info, warn oder error; leer = info
+      QUINE_LOG_LEVEL: ${QUINE_LOG_LEVEL:-}
     volumes:
       # Datenbank und Daten: nur der Server bekommt dieses Volume
       - quine-data:/data
