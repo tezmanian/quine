@@ -52,8 +52,8 @@ export type { AgentEvent, Plan, Project, Run, Task };
 export type SettingSource = "env" | "file" | "default";
 export type SettingUnit = "count" | "minutes" | "seconds";
 
-/** Wert einer Einstellung: Zahl (`int`) oder Schalter (`bool`) */
-export type SettingValue = number | boolean;
+/** Wert einer Einstellung: Zahl (`int`), Schalter (`bool`) oder eine von festen Optionen (`choice`) */
+export type SettingValue = number | boolean | string;
 
 interface SettingDefBase {
   key: string;
@@ -81,8 +81,17 @@ export interface BoolSettingDef extends SettingDefBase {
   default: boolean;
 }
 
+/** Auswahl aus festen Optionen (Text) */
+export interface ChoiceSettingDef extends SettingDefBase {
+  type: "choice";
+  options: string[];
+  /** Beschriftung je Option (Schlüssel = Option) */
+  optionLabels?: Record<string, string>;
+  default: string;
+}
+
 /** Eintrag im Register des Servers (ohne Schema) */
-export type SettingDef = IntSettingDef | BoolSettingDef;
+export type SettingDef = IntSettingDef | BoolSettingDef | ChoiceSettingDef;
 
 export interface SettingsSectionDef {
   id: string;

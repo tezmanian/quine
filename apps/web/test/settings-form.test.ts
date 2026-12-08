@@ -313,3 +313,58 @@ describe("Typ bool", () => {
     expect(globalRows(v, "deps")).toEqual([]);
   });
 });
+
+const PATTERNS: SettingDef = {
+  key: "secrets.patterns",
+  scope: "project",
+  type: "choice",
+  options: ["off", "warn", "block"],
+  optionLabels: { off: "Aus", warn: "Warnen", block: "Blockieren" },
+  default: "block",
+  label: "Typische Secret-Muster in Änderungen",
+  description: "Blockieren (Standard): kein Push.",
+  section: "security",
+};
+const WITH_CHOICE = [...REGISTRY, PATTERNS];
+const choiceField = fieldOf(WITH_CHOICE, "secrets.patterns")!;
+const patternEntry = (over: Partial<ProjectSettingEntry> = {}): ProjectSettingEntry => ({ ...PATTERNS, value: "block", source: "default", own: null, global: null, ...over }) as ProjectSettingEntry;
+
+describe("Typ choice (secrets.patterns)", () => {
+  it("fieldFromDef: Auswahl mit „nicht gesetzt (Standard)“ vorn und den Optionen mit Beschriftung", () => {
+    expect(choiceField).toMatchObject({ type: "choice", key: "secrets.patterns", perProject: true, global: false });
+    expect(choiceField.type === "choice" ? choiceField.options : []).toEqual([
+      { value: "", label: "nicht gesetzt (Standard)" },
+      { value: "off", label: "Aus" },
+      { value: "warn", label: "Warnen" },
+      { value: "block", label: "Blockieren" },
+    ]);
+    expect(choiceField).not.toHaveProperty("unit");
+  });
+
+  it("parseInput: leer = null, eine Option gilt, alles andere ein Fehler", () => {
+    expect(parseInput(choiceField, "")).toEqual({ ok: true, value: null });
+    for (const option of ["off", "warn", "block"]) expect(parseInput(choiceField, option)).toEqual({ ok: true, value: option });
+    for (const bad of ["an", "WARNX", "1"]) expect(parseInput(choiceField, bad).ok).toBe(false);
+  });
+
+  it("patchFromForm: nur im Projektbereich; resetPatch setzt auf null", () => {
+    expect(patchFromForm(form({ "secrets.patterns": "warn" }), WITH_CHOICE, "project")).toEqual({ patch: { "secrets.patterns": "warn" }, errors: {} });
+    expect(patchFromForm(form({ "secrets.patterns": "warn" }), WITH_CHOICE, "global").patch).toEqual({});
+    expect(Object.keys(patchFromForm(form({ "secrets.patterns": "x" }), WITH_CHOICE, "project").errors)).toEqual(["secrets.patterns"]);
+    expect(resetPatch(WITH_CHOICE, "secrets.patterns", "project")).toEqual({ "secrets.patterns": null });
+  });
+
+  it("formatValue und Herkunft: Beschriftung der Option", () => {
+    expect(formatValue(choiceField, "warn")).toBe("Warnen");
+    expect(describeProjectOrigin(choiceField, patternEntry())).toEqual({ kind: "default", text: "Standard: Blockieren" });
+    expect(describeProjectOrigin(choiceField, patternEntry({ source: "project", value: "off", own: "off" }))).toEqual({ kind: "project", text: "für dieses Projekt gesetzt: Aus" });
+  });
+
+  it("projectRows: Wert der Auswahl, Abschnitt „Sicherheit“ nur auf der Projektseite", () => {
+    expect(projectRows([patternEntry({ source: "project", value: "warn", own: "warn" })], "security")[0]).toMatchObject({ type: "choice", value: "warn", isSet: true, originKind: "project" });
+    expect(projectRows([patternEntry()], "security")[0]).toMatchObject({ value: "", isSet: false, origin: "Standard: Blockieren" });
+    const v = view({ registry: WITH_CHOICE, sections: [...SECTIONS, { id: "security", title: "Sicherheit", description: "" }] });
+    expect(sectionsFor(v, "project").map((s) => s.id)).toContain("security");
+    expect(sectionsFor(v, "global").map((s) => s.id)).not.toContain("security");
+  });
+});

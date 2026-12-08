@@ -51,6 +51,8 @@ export const completeResultSchema = z
     push: pushResultSchema.optional(),
     /** geänderte Dateien (nur für den Text des Pull Requests) */
     files: z.array(z.string()).max(2000).optional(),
+    /** Hinweise der Secret-Prüfung des Workers (nur Namen und Pfade, nie ein Wert); erscheinen im Text des Pull Requests */
+    warnings: z.array(z.string().max(300)).max(20).optional(),
   })
   .strict();
 export type CompleteResult = z.infer<typeof completeResultSchema>;
@@ -446,6 +448,7 @@ export class WorkerService {
       previous,
       push,
       files: input.result?.files ?? [],
+      warnings: input.result?.warnings ?? [],
       summary: input.result?.summary,
       ...(fix ? { repair: { attempt: fix.attempt } } : {}),
     });

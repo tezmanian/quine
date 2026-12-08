@@ -36,14 +36,14 @@ describe("Register: neue Einstellung nur per Eintrag", () => {
     expect(entry).not.toHaveProperty("schema");
     expect(r.json.global["test.retries"]).toEqual({ ui: null, default: 3 });
     expect(r.json.global).not.toHaveProperty("test.budget"); // nur je Projekt
-    expect(r.json.sections.map((s) => s.id)).toEqual(["worker", "snapshot", "ci", "deps"]);
+    expect(r.json.sections.map((s) => s.id)).toEqual(["worker", "snapshot", "ci", "security", "deps"]);
   });
 
   it("erscheint in GET /api/projects/:id/settings, PATCH prüft Grenzen und setzt mit null zurück", async () => {
     const h = await setup({ settingsRegistry: registry });
     const p = await h.project();
     const get = await h.api<ProjectSettings>("GET", `/api/projects/${p.id}/settings`);
-    expect(get.json.settings.map((s) => s.key)).toEqual(["snapshot.intervalMs", "ci.maxFixAttempts", "deps.planEarly", "test.retries", "test.budget"]);
+    expect(get.json.settings.map((s) => s.key)).toEqual(["snapshot.intervalMs", "ci.maxFixAttempts", "secrets.patterns", "deps.planEarly", "test.retries", "test.budget"]);
 
     for (const [value, text] of [[1, "mindestens 2"], [6, "höchstens 5"], [2.5, "ganze Zahl"], ["3", "muss eine Zahl sein"]] as const) {
       const bad = await h.api<ErrorReply>("PATCH", `/api/projects/${p.id}/settings`, { "test.retries": value });
@@ -202,7 +202,7 @@ describe("GET/PATCH /api/projects/:id/settings", () => {
     const r = await h.api<ProjectSettings>("GET", `/api/projects/${p.id}/settings`);
     expect(r.status).toBe(200);
     expect(r.json.project).toEqual({ name: "Alpha", automation: "autopilot", intakeLabel: "bitte", trackerPlugin: null, maxParallelRuns: 5 });
-    expect(r.json.settings.map((s) => s.key)).toEqual(["snapshot.intervalMs", "ci.maxFixAttempts", "deps.planEarly"]); // worker.* nur global
+    expect(r.json.settings.map((s) => s.key)).toEqual(["snapshot.intervalMs", "ci.maxFixAttempts", "secrets.patterns", "deps.planEarly"]); // worker.* nur global
   });
 
   it("ändert Projektfelder über updateProject und Registerwerte in einem Aufruf", async () => {
@@ -290,5 +290,60 @@ describe("settings.json bleibt rückwärtskompatibel", () => {
     const service = new SettingsService(dataDir, { debug() {}, info() {}, error() {}, warn: (m) => void warnings.push(m) }, async () => true);
     expect((await service.view()).global["worker.concurrency"]?.ui).toBeNull();
     expect(warnings.some((w) => w.includes("settings.json"))).toBe(true);
+  });
+});
+
+describe("secrets.patterns: Typ choice", () => {
+  const def = REGISTRY.find((e) => e.key === "secrets.patterns")!;
+
+  it("steht im Register: Typ choice, nur je Projekt, Standard block, Optionen off/warn/block, Abschnitt Sicherheit, ohne Schema in der API", async () => {
+    const h = await setup();
+    const r = await h.api<SettingsView>("GET", "/api/settings");
+    const entry = r.json.registry.find((e) => e.key === "secrets.patterns");
+    expect(entry).toMatchObject({ scope: "project", type: "choice", default: "block", options: ["off", "warn", "block"], section: "security" });
+    expect(entry).not.toHaveProperty("schema");
+    expect(entry).not.toHaveProperty("unit");
+    expect(r.json.global).not.toHaveProperty("secrets.patterns");
+    expect(r.json.sections.find((s) => s.id === "security")?.title).toBe("Sicherheit");
+  });
+
+  it("globales PATCH lehnt den Schlüssel ab; Projekt-PATCH nimmt nur die Optionen, 400 bei allem anderen, null setzt zurück", async () => {
+    const h = await setup();
+    const p = await h.project();
+    expect((await h.api("PATCH", "/api/settings", { "secrets.patterns": "warn" })).status).toBe(400);
+    for (const bad of ["WARN", "an", "", 1, true, {}, []]) {
+      const r = await h.api<ErrorReply>("PATCH", `/api/projects/${p.id}/settings`, { "secrets.patterns": bad });
+      expect(r.status).toBe(400);
+      expect(r.json.error.message).toContain("secrets.patterns muss off, warn oder block sein");
+    }
+    expect(h.quine.settings.resolve(def, p.id)).toEqual({ value: "block", source: "default" });
+    const warn = await h.api<ProjectSettings>("PATCH", `/api/projects/${p.id}/settings`, { "secrets.patterns": "warn" });
+    expect(warn.status).toBe(200);
+    expect(warn.json.settings.find((s) => s.key === "secrets.patterns")).toMatchObject({ own: "warn", value: "warn", source: "project", global: null });
+    expect(h.quine.settings.resolve(def, p.id)).toEqual({ value: "warn", source: "project" });
+    const back = await h.api<ProjectSettings>("PATCH", `/api/projects/${p.id}/settings`, { "secrets.patterns": null });
+    expect(back.json.settings.find((s) => s.key === "secrets.patterns")).toMatchObject({ own: null, value: "block", source: "default" });
+  });
+
+  it("Antwort an den Worker (POST /worker/settings) enthält den Projektwert; die Datei speichert den Text", async () => {
+    const h = await setup();
+    const p = await h.project();
+    await h.api("PATCH", `/api/projects/${p.id}/settings`, { "secrets.patterns": "off" });
+    const reply = await h.worker<{ values: Record<string, unknown>; projects: Record<string, Record<string, unknown>> }>("/settings", {
+      workerId: "w",
+      effective: { "worker.concurrency": { value: 1, source: "default" }, "agent.timeoutMs": { value: 7_200_000, source: "default" } },
+    });
+    expect(reply.json.projects[p.id]).toEqual({ "secrets.patterns": "off" });
+    expect(reply.json.values).not.toHaveProperty("secrets.patterns");
+    expect(JSON.parse(readFileSync(join(h.dataDir, "settings.json"), "utf8")).projects[p.id]).toEqual({ "secrets.patterns": "off" });
+  });
+
+  it("settings.json mit ungültigem Wert wird ignoriert (Standard block)", async () => {
+    const dir = tempDir();
+    const p = "proj-1";
+    writeFileSync(join(dir, "settings.json"), JSON.stringify({ global: {}, projects: { [p]: { "secrets.patterns": "vielleicht" } } }));
+    const service = new SettingsService(dir, silentLogger, async () => true);
+    await service.load();
+    expect(service.resolve(def, p)).toEqual({ value: "block", source: "default" });
   });
 });
