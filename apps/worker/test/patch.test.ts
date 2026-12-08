@@ -175,12 +175,21 @@ describe("createPatch", () => {
     write(dir, "README.md", "anders\n");
     const before = snapshot(dir); // `git status` schreibt den Index neu: erst danach festhalten
     const indexBefore = readFileSync(join(dir, ".git", "index"));
-    const tmpBefore = readdirSync(tmpdir()).filter((f) => f.startsWith("quine-patch-")).length;
-    await create(dir);
+    // Eigenes TMPDIR: Andere Testdateien legen parallel eigene quine-patch-* im gemeinsamen tmpdir() an (sonst wackelt der Test).
+    const ownTmp = tempDir();
+    const tmpEnv = process.env["TMPDIR"];
+    process.env["TMPDIR"] = ownTmp;
+    try {
+      expect(tmpdir()).toBe(ownTmp);
+      await create(dir);
+    } finally {
+      if (tmpEnv === undefined) delete process.env["TMPDIR"];
+      else process.env["TMPDIR"] = tmpEnv;
+    }
     expect(readFileSync(join(dir, ".git", "index")).equals(indexBefore)).toBe(true);
     expect(snapshot(dir)).toBe(before);
     expect(git(dir, "status", "--porcelain")).toContain("?? neu.txt"); // weiterhin nicht vorgemerkt
-    expect(readdirSync(tmpdir()).filter((f) => f.startsWith("quine-patch-")).length).toBe(tmpBefore);
+    expect(readdirSync(ownTmp).filter((f) => f.startsWith("quine-patch-"))).toEqual([]);
     expect(statSync(join(dir, ".git", "index")).isFile()).toBe(true);
   });
 
