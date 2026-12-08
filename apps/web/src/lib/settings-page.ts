@@ -1,5 +1,5 @@
 import type { SettingRow } from "@/components/settings-form";
-import { describeOrigin, describeProjectOrigin, fieldFromDef, timeoutWarning, toDisplay } from "./settings-form";
+import { describeOrigin, describeProjectOrigin, fieldFromDef, inputValue, timeoutWarning } from "./settings-form";
 import type { ProjectSettingEntry, SettingsView } from "./types";
 
 /** Zeilen der globalen Seite für die Einträge eines Abschnitts (rein, damit es ohne Browser testbar ist). */
@@ -13,7 +13,7 @@ export function globalRows(view: SettingsView, sectionId: string): SettingRow[] 
       const ui = view.global[def.key]?.ui ?? null;
       return {
         ...field,
-        value: ui === null ? "" : toDisplay(field, ui),
+        value: ui === null ? "" : inputValue(field, ui),
         isSet: ui !== null,
         origin: origin.text,
         originKind: origin.kind,
@@ -31,7 +31,7 @@ export function projectRows(entries: ProjectSettingEntry[], sectionId: string): 
       const origin = describeProjectOrigin(field, entry);
       return {
         ...field,
-        value: entry.own === null ? "" : toDisplay(field, entry.own),
+        value: entry.own === null ? "" : inputValue(field, entry.own),
         isSet: entry.own !== null,
         origin: origin.text,
         originKind: origin.kind,

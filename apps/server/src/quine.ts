@@ -12,7 +12,7 @@ import { PluginsConfigStore } from "./plugins-config.js";
 import { PatchStore } from "./patch-store.js";
 import { RunHistory } from "./run-history.js";
 import { Scheduler } from "./scheduler.js";
-import { SettingsService, type SettingDef } from "./settings.js";
+import { REGISTRY, SettingsService, type BoolSettingDef, type SettingDef } from "./settings.js";
 import { TaskService } from "./task-service.js";
 import { TicketStore } from "./tickets.js";
 import { UnitOfWork } from "./unit.js";
@@ -207,8 +207,12 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   const pullRequests = new PullRequests({ uow, workflow, scm, config, log, reportError: (error, source) => reportError(error, source), ci });
   const worker = new WorkerService({ uow, scheduler, workflow, config, pullRequests, history, patches, ci, now, log });
   const tasks = new TaskService({ uow, workflow, worker, scm, trackers, log, now, autoTriage: options.autoTriage ?? true });
-  const intake = new Intake({ uow, tasks, trackers, bus, config, log, now, reportError: (error, source) => reportError(error, source) });
+  // `deps.planEarly`: Plant das Projekt schon vor den Abhängigkeiten? Der Scheduler und die Ticket-Annahme fragen dasselbe.
+  const planEarlyDef = REGISTRY.find((e): e is BoolSettingDef => e.key === "deps.planEarly" && e.type === "bool");
+  const planEarly = (projectId: string): boolean => (planEarlyDef ? settings.resolve(planEarlyDef, projectId).value : false);
+  const intake = new Intake({ uow, tasks, workflow, trackers, bus, config, log, now, planEarly, reportError: (error, source) => reportError(error, source) });
   scheduler.setExternalBlocker((taskId, context) => intake.isExternallyBlocked(taskId, context));
+  scheduler.setPlanEarly(planEarly);
 
   return {
     config,

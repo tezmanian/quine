@@ -36,14 +36,14 @@ describe("Register: neue Einstellung nur per Eintrag", () => {
     expect(entry).not.toHaveProperty("schema");
     expect(r.json.global["test.retries"]).toEqual({ ui: null, default: 3 });
     expect(r.json.global).not.toHaveProperty("test.budget"); // nur je Projekt
-    expect(r.json.sections.map((s) => s.id)).toEqual(["worker", "snapshot", "ci"]);
+    expect(r.json.sections.map((s) => s.id)).toEqual(["worker", "snapshot", "ci", "deps"]);
   });
 
   it("erscheint in GET /api/projects/:id/settings, PATCH prüft Grenzen und setzt mit null zurück", async () => {
     const h = await setup({ settingsRegistry: registry });
     const p = await h.project();
     const get = await h.api<ProjectSettings>("GET", `/api/projects/${p.id}/settings`);
-    expect(get.json.settings.map((s) => s.key)).toEqual(["snapshot.intervalMs", "ci.maxFixAttempts", "test.retries", "test.budget"]);
+    expect(get.json.settings.map((s) => s.key)).toEqual(["snapshot.intervalMs", "ci.maxFixAttempts", "deps.planEarly", "test.retries", "test.budget"]);
 
     for (const [value, text] of [[1, "mindestens 2"], [6, "höchstens 5"], [2.5, "ganze Zahl"], ["3", "muss eine Zahl sein"]] as const) {
       const bad = await h.api<ErrorReply>("PATCH", `/api/projects/${p.id}/settings`, { "test.retries": value });
@@ -131,6 +131,70 @@ describe("ci.maxFixAttempts (Entscheidung 0022)", () => {
   });
 });
 
+describe("deps.planEarly (Nachtrag zu Entscheidung 0020): Typ bool", () => {
+  const def = REGISTRY.find((e) => e.key === "deps.planEarly")!;
+
+  it("steht im Register: Typ bool, nur je Projekt, Standard false, ohne Einheit und Grenzen, ohne Schema in der API", async () => {
+    const h = await setup();
+    const r = await h.api<SettingsView>("GET", "/api/settings");
+    const entry = r.json.registry.find((e) => e.key === "deps.planEarly");
+    expect(entry).toMatchObject({ scope: "project", type: "bool", default: false, section: "deps" });
+    expect(entry).not.toHaveProperty("schema");
+    expect(entry).not.toHaveProperty("unit");
+    expect(entry).not.toHaveProperty("min");
+    expect(entry?.label).toMatch(/Abhängigkeiten/);
+    expect(entry?.description).toMatch(/veralten/);
+    expect(r.json.global).not.toHaveProperty("deps.planEarly");
+    expect(r.json.sections.find((s) => s.id === "deps")?.title).toBe("Abhängigkeiten");
+  });
+
+  it("globales PATCH lehnt den Schlüssel ab (400); Projekt-PATCH nimmt nur true/false, 400 bei allem anderen, null setzt zurück", async () => {
+    const h = await setup();
+    const p = await h.project();
+    expect((await h.api("PATCH", "/api/settings", { "deps.planEarly": true })).status).toBe(400);
+    expect((await h.api("PATCH", "/api/settings", { projects: { [p.id]: { "deps.planEarly": true } } })).status).toBe(200);
+    await h.api("PATCH", `/api/projects/${p.id}/settings`, { "deps.planEarly": null });
+    for (const bad of ["true", "an", 1, 0, {}, []]) {
+      const r = await h.api<ErrorReply>("PATCH", `/api/projects/${p.id}/settings`, { "deps.planEarly": bad });
+      expect(r.status).toBe(400);
+      expect(r.json.error.message).toContain("deps.planEarly muss true oder false sein");
+    }
+    expect(h.quine.settings.resolve(def, p.id)).toEqual({ value: false, source: "default" });
+    const on = await h.api<ProjectSettings>("PATCH", `/api/projects/${p.id}/settings`, { "deps.planEarly": true });
+    expect(on.status).toBe(200);
+    expect(on.json.settings.find((s) => s.key === "deps.planEarly")).toMatchObject({ own: true, value: true, source: "project", global: null });
+    expect(h.quine.settings.resolve(def, p.id)).toEqual({ value: true, source: "project" });
+    // false ist ein gesetzter Wert (kein „nicht gesetzt“)
+    const off = await h.api<ProjectSettings>("PATCH", `/api/projects/${p.id}/settings`, { "deps.planEarly": false });
+    expect(off.json.settings.find((s) => s.key === "deps.planEarly")).toMatchObject({ own: false, value: false, source: "project" });
+    const back = await h.api<ProjectSettings>("PATCH", `/api/projects/${p.id}/settings`, { "deps.planEarly": null });
+    expect(back.json.settings.find((s) => s.key === "deps.planEarly")).toMatchObject({ own: null, value: false, source: "default" });
+  });
+
+  it("gilt nur je Projekt; die Datei bleibt gültig (alte Dateien ohne den Schlüssel, neue mit boolschem Wert)", async () => {
+    const dataDir = tempDir();
+    writeFileSync(join(dataDir, "settings.json"), JSON.stringify({ global: { "worker.concurrency": 2 }, projects: { a: { "snapshot.intervalMs": 0 } } }));
+    const h = await setup({ config: { dataDir, dbPath: join(dataDir, "quine.db") } });
+    expect((await h.api<SettingsView>("GET", "/api/settings")).json.global["worker.concurrency"]?.ui).toBe(2);
+    const p = await h.project();
+    await h.api("PATCH", `/api/projects/${p.id}/settings`, { "deps.planEarly": true });
+    expect(JSON.parse(readFileSync(join(dataDir, "settings.json"), "utf8")).projects[p.id]).toEqual({ "deps.planEarly": true });
+    await h.quine.close();
+    const again = await setup({ config: { dataDir, dbPath: join(dataDir, "quine.db") } });
+    expect(again.quine.settings.resolve(def, p.id)).toEqual({ value: true, source: "project" });
+  });
+
+  it("die Antwort für den Worker bleibt nutzbar: Zahlen unverändert, der Schalter steht nur bei den Projektwerten", async () => {
+    const h = await setup();
+    const p = await h.project();
+    await h.api("PATCH", `/api/projects/${p.id}/settings`, { "deps.planEarly": true, "snapshot.intervalMs": 5_000 });
+    const r = await h.worker<{ values: Record<string, unknown>; projects: Record<string, Record<string, unknown>> }>("/settings", { workerId: "w", effective: { "worker.concurrency": { value: 3, source: "env" }, "agent.timeoutMs": { value: 7_200_000, source: "default" } } });
+    expect(r.status).toBe(200);
+    expect(r.json.values).toEqual({ "worker.concurrency": null, "agent.timeoutMs": null, "snapshot.intervalMs": null });
+    expect(r.json.projects[p.id]).toEqual({ "snapshot.intervalMs": 5_000, "deps.planEarly": true });
+  });
+});
+
 describe("GET/PATCH /api/projects/:id/settings", () => {
   it("liefert Projektfelder und Einträge mit Bereich project", async () => {
     const h = await setup();
@@ -138,7 +202,7 @@ describe("GET/PATCH /api/projects/:id/settings", () => {
     const r = await h.api<ProjectSettings>("GET", `/api/projects/${p.id}/settings`);
     expect(r.status).toBe(200);
     expect(r.json.project).toEqual({ name: "Alpha", automation: "autopilot", intakeLabel: "bitte", trackerPlugin: null, maxParallelRuns: 5 });
-    expect(r.json.settings.map((s) => s.key)).toEqual(["snapshot.intervalMs", "ci.maxFixAttempts"]); // worker.* nur global
+    expect(r.json.settings.map((s) => s.key)).toEqual(["snapshot.intervalMs", "ci.maxFixAttempts", "deps.planEarly"]); // worker.* nur global
   });
 
   it("ändert Projektfelder über updateProject und Registerwerte in einem Aufruf", async () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Task } from "@quine/plugin-sdk";
-import { cycleComment, dependencyState, findCycle, mapBlockers, mergeDependsOn, priorityFromLabels, shortRef, waitComment, waitItems, waitKey } from "../src/dependencies.js";
+import { cycleComment, dependencyRef, dependencyState, findCycle, mapBlockers, mergeDependsOn, planWaitComment, priorityFromLabels, replanComment, replanTrigger, shortRef, stalePlanReason, waitComment, waitItems, waitKey } from "../src/dependencies.js";
 
 const task = (id: string, over: Partial<Task> = {}): Task => ({
   id,
@@ -90,5 +90,77 @@ describe("Texte", () => {
   it("Texte aus Tickets werden entschärft", () => {
     expect(waitComment([{ ref: "o/@evil#1", state: "offen" }])).not.toContain("@evil");
     expect(cycleComment(["o/@evil#1", "<!-- x -->"])).not.toMatch(/<!--|@evil/);
+  });
+});
+
+describe("stalePlanReason", () => {
+  const PLAN_AT = "2026-12-07T12:00:00.000Z";
+  const done = (id: string, updatedAt: string) => task(id, { status: "done", updatedAt });
+
+  it("Abhängigkeit done und erst nach dem Plan erledigt → veraltet", () => {
+    const dep = done("1", "2026-12-07T12:00:00.001Z");
+    expect(stalePlanReason({ dependencies: [dep], planFinishedAt: PLAN_AT, planExternal: [], openExternal: [] })).toEqual({ dependencies: [dep], external: [] });
+  });
+
+  it("schon vor oder genau beim Plan erledigt, noch nicht done oder abgebrochen → nicht veraltet", () => {
+    const deps = [done("1", "2026-12-07T11:59:59.999Z"), done("2", PLAN_AT), task("3", { status: "in-review", updatedAt: "2026-12-07T13:00:00.000Z" }), task("4", { status: "cancelled", updatedAt: "2026-12-07T13:00:00.000Z" })];
+    expect(stalePlanReason({ dependencies: deps, planFinishedAt: PLAN_AT, planExternal: [], openExternal: [] })).toBeUndefined();
+  });
+
+  it("nur die später erledigten werden genannt", () => {
+    const early = done("1", "2026-12-07T11:00:00.000Z");
+    const late = done("2", "2026-12-07T13:00:00.000Z");
+    expect(stalePlanReason({ dependencies: [early, late], planFinishedAt: PLAN_AT, planExternal: [], openExternal: [] })?.dependencies).toEqual([late]);
+  });
+
+  it("externer Blocker: stand beim Plan offen und ist jetzt nicht mehr offen → veraltet; noch offen oder nie offen → nicht", () => {
+    expect(stalePlanReason({ dependencies: [], planFinishedAt: PLAN_AT, planExternal: ["o/l#9", "o/l#8"], openExternal: ["o/l#8"] })).toEqual({ dependencies: [], external: ["o/l#9"] });
+    expect(stalePlanReason({ dependencies: [], planFinishedAt: PLAN_AT, planExternal: ["o/l#9"], openExternal: ["o/l#9", "o/l#7"] })).toBeUndefined();
+    expect(stalePlanReason({ dependencies: [], planFinishedAt: PLAN_AT, planExternal: [], openExternal: [] })).toBeUndefined();
+  });
+
+  it("ohne (gültigen) Zeitpunkt des Plans gibt es keinen Grund", () => {
+    const dep = done("1", "2026-12-08T00:00:00.000Z");
+    expect(stalePlanReason({ dependencies: [dep], planFinishedAt: undefined, planExternal: ["o/l#9"], openExternal: [] })).toBeUndefined();
+    expect(stalePlanReason({ dependencies: [dep], planFinishedAt: "kaputt", planExternal: [], openExternal: [] })).toBeUndefined();
+  });
+});
+
+describe("replanComment, replanTrigger, planWaitComment", () => {
+  it("replanComment nennt gemergte Abhängigkeiten und geschlossene externe Blocker", () => {
+    expect(replanComment({ merged: ["#31"], closed: [] })).toBe("Plan wird neu erstellt, weil #31 inzwischen gemergt ist");
+    expect(replanComment({ merged: [], closed: ["other/lib#9"] })).toBe("Plan wird neu erstellt, weil other/lib#9 inzwischen geschlossen ist");
+    expect(replanComment({ merged: ["#1", "#2"], closed: [] })).toBe("Plan wird neu erstellt, weil #1, #2 inzwischen gemergt sind");
+    expect(replanComment({ merged: ["#1"], closed: ["o/l#9"] })).toBe("Plan wird neu erstellt, weil #1 inzwischen gemergt ist und o/l#9 inzwischen geschlossen ist");
+  });
+
+  it("replanComment entschärft Texte aus dem Ticket (Mentions)", () => {
+    expect(replanComment({ merged: [], closed: ["owner/@evil#5"] })).not.toContain("@evil");
+  });
+
+  it("replanTrigger ist stabil: sortiert, aus Abhängigkeiten und externen Blockern", () => {
+    expect(replanTrigger({ dependencies: [task("b"), task("a")], external: ["o/l#9"] })).toBe(replanTrigger({ dependencies: [task("a"), task("b")], external: ["o/l#9"] }));
+    expect(replanTrigger({ dependencies: [task("a")], external: [] })).not.toBe(replanTrigger({ dependencies: [task("b")], external: [] }));
+  });
+
+  it("dependencyRef: Kurzform im selben Repo, sonst Kurz-ID", () => {
+    const self = task("self");
+    expect(dependencyRef(self, task("31", { source: { kind: "tracker", externalId: "a/b#31" } }))).toBe("#31");
+    expect(dependencyRef(self, task("x1234567890", { source: { kind: "chat" } }))).toBe("Aufgabe x1234567");
+  });
+
+  it("planWaitComment: „Plane, sobald #31 gemergt ist“; abgebrochen und fehlgeschlagen werden genannt; externe Blocker: geschlossen", () => {
+    expect(planWaitComment([{ ref: "#31", state: "noch nicht gemergt" }])).toBe("Plane, sobald #31 gemergt ist");
+    expect(planWaitComment([{ ref: "#31", state: "abgebrochen" }])).toBe("Plane, sobald #31 gemergt ist (abgebrochen)");
+    expect(planWaitComment([{ ref: "#31", state: "fehlgeschlagen" }])).toBe("Plane, sobald #31 gemergt ist (fehlgeschlagen)");
+    expect(planWaitComment([{ ref: "#5", state: "noch nicht gemergt" }, { ref: "o/l#9", state: "offen" }])).toBe("Plane, sobald #5 gemergt ist und o/l#9 geschlossen ist");
+    expect(planWaitComment([{ ref: "owner/@evil#5", state: "offen" }])).not.toContain("@evil");
+  });
+
+  it("planWaitComment passt zu waitItems und waitKey (einmal je Stand)", () => {
+    const self = task("self");
+    const items = waitItems(self, [task("31", { status: "in-review" }), task("32", { status: "done" })], ["o/l#9"]);
+    expect(planWaitComment(items)).toBe("Plane, sobald #31 gemergt ist und o/l#9 geschlossen ist");
+    expect(waitKey("self", items)).toBe("waiting:self:#31 (noch nicht gemergt),o/l#9 (offen)");
   });
 });

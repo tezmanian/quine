@@ -117,7 +117,7 @@ export function waitItems(self: Task, dependencies: readonly Task[], external: r
   const items: WaitItem[] = [];
   for (const dep of dependencies) {
     if (dep.status === "done") continue;
-    const ref = dep.source.externalId !== undefined ? shortRef(dep.source.externalId, self.source.externalId) : `Aufgabe ${dep.id.slice(0, 8)}`;
+    const ref = dependencyRef(self, dep);
     items.push({ ref, state: dependencyState(dep.status) });
   }
   for (const id of external) items.push({ ref: shortRef(id, self.source.externalId), state: "offen" });
@@ -137,4 +137,78 @@ export function waitComment(items: readonly WaitItem[]): string {
 /** Kommentar bei einem Kreis. */
 export function cycleComment(blockers: readonly string[]): string {
   return `Die Blocker dieses Tickets (${blockers.map((b) => neutralize(b)).join(", ")}) ergeben einen Kreis: Eine Aufgabe würde auf sich selbst warten. Quine übernimmt sie deshalb nicht. Bitte „blocked by“ im Ticket korrigieren.`;
+}
+
+// ---- Planung wartet (Nachtrag zu Entscheidung 0020) ------------------------------
+
+/** Status, in denen ein Plan noch ersetzt werden darf: der Bau hat noch nicht begonnen. */
+export const REPLANNABLE: ReadonlySet<TaskStatus> = new Set<TaskStatus>(["awaiting-approval", "approved", "queued"]);
+
+export interface StaleReason {
+  /** Abhängigkeiten, die erst nach dem Plan erledigt wurden */
+  dependencies: Task[];
+  /** Externe Blocker (`externalId`), die beim Plan offen waren und inzwischen geschlossen sind */
+  external: string[];
+}
+
+/**
+ * Welche Abhängigkeiten oder externen Blocker wurden erst nach dem Plan erledigt? Dann passt der Plan womöglich nicht mehr zur
+ * Umsetzung des Vorgängers. Abhängigkeit: Status `done` und `updatedAt` später als `planFinishedAt` (Ende des letzten erfolgreichen
+ * `plan`-Laufs). Externer Blocker: stand beim Plan in `planExternal` und ist jetzt nicht mehr offen. Ohne Plan-Zeitpunkt: `undefined`.
+ */
+export function stalePlanReason(input: {
+  dependencies: readonly Task[];
+  planFinishedAt: string | undefined;
+  planExternal: readonly string[];
+  openExternal: readonly string[];
+}): StaleReason | undefined {
+  if (input.planFinishedAt === undefined) return undefined;
+  const planAt = Date.parse(input.planFinishedAt);
+  if (Number.isNaN(planAt)) return undefined;
+  const open = new Set(input.openExternal);
+  const dependencies = input.dependencies.filter((d) => d.status === "done" && Date.parse(d.updatedAt) > planAt);
+  const external = input.planExternal.filter((id) => !open.has(id));
+  if (dependencies.length === 0 && external.length === 0) return undefined;
+  return { dependencies, external };
+}
+
+/** Bezeichnung einer Abhängigkeit im Ticket: `#31` oder, ohne Ticket, `Aufgabe <Kurz-ID>`. */
+export function dependencyRef(self: Task, dep: Task): string {
+  return dep.source.externalId !== undefined ? shortRef(dep.source.externalId, self.source.externalId) : `Aufgabe ${dep.id.slice(0, 8)}`;
+}
+
+export interface ReplanRefs {
+  /** Inzwischen gemergte Abhängigkeiten (Kurzform) */
+  merged: readonly string[];
+  /** Inzwischen geschlossene externe Blocker (Kurzform) */
+  closed: readonly string[];
+}
+
+const list = (refs: readonly string[]): string => refs.map((r) => neutralize(r)).join(", ");
+
+/** „Plan wird neu erstellt, weil #31 inzwischen gemergt ist“ (externe Blocker: „… geschlossen ist“). Referenzen werden entschärft. */
+export function replanComment(refs: ReplanRefs): string {
+  const parts: string[] = [];
+  if (refs.merged.length > 0) parts.push(`${list(refs.merged)} inzwischen gemergt ${refs.merged.length > 1 ? "sind" : "ist"}`);
+  if (refs.closed.length > 0) parts.push(`${list(refs.closed)} inzwischen geschlossen ${refs.closed.length > 1 ? "sind" : "ist"}`);
+  return `Plan wird neu erstellt, weil ${parts.join(" und ")}`;
+}
+
+/** Schlüssel für „einmal je Stand“ des Neuplanens: der Auslöser (sortierte Abhängigkeiten und Blocker). */
+export function replanTrigger(reason: StaleReason): string {
+  return [...reason.dependencies.map((d) => d.id), ...reason.external].sort().join(",");
+}
+
+/**
+ * „Plane, sobald #31 gemergt ist“, solange die Planung auf offene Abhängigkeiten oder externe Blocker wartet. Ist eine Abhängigkeit
+ * abgebrochen oder fehlgeschlagen, steht das dabei. Texte aus Tickets werden entschärft.
+ */
+export function planWaitComment(items: readonly WaitItem[]): string {
+  const parts = items.map((i) => {
+    const ref = neutralize(i.ref);
+    if (i.state === "offen") return `${ref} geschlossen ist`;
+    const note = i.state === "noch nicht gemergt" ? "" : ` (${neutralize(i.state)})`;
+    return `${ref} gemergt ist${note}`;
+  });
+  return `Plane, sobald ${parts.join(" und ")}`;
 }

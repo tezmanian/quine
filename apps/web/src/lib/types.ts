@@ -52,22 +52,37 @@ export type { AgentEvent, Plan, Project, Run, Task };
 export type SettingSource = "env" | "file" | "default";
 export type SettingUnit = "count" | "minutes" | "seconds";
 
-/** Eintrag im Register des Servers (ohne Schema). Werte in der Basiseinheit (Anzahl bzw. Millisekunden). */
-export interface SettingDef {
+/** Wert einer Einstellung: Zahl (`int`) oder Schalter (`bool`) */
+export type SettingValue = number | boolean;
+
+interface SettingDefBase {
   key: string;
   scope: "global" | "project" | "both";
+  label: string;
+  description: string;
+  /** `id` eines Abschnitts aus `SettingsView.sections` */
+  section: string;
+  notYetEffective?: string;
+}
+
+/** Zahl in der Basiseinheit (Anzahl bzw. Millisekunden) */
+export interface IntSettingDef extends SettingDefBase {
   type: "int";
   min: number;
   max?: number;
   default: number;
-  label: string;
-  description: string;
   unit: SettingUnit;
-  /** `id` eines Abschnitts aus `SettingsView.sections` */
-  section: string;
   zeroMeansOff?: boolean;
-  notYetEffective?: string;
 }
+
+/** Schalter, ohne Einheit und Grenzen */
+export interface BoolSettingDef extends SettingDefBase {
+  type: "bool";
+  default: boolean;
+}
+
+/** Eintrag im Register des Servers (ohne Schema) */
+export type SettingDef = IntSettingDef | BoolSettingDef;
 
 export interface SettingsSectionDef {
   id: string;
@@ -89,9 +104,9 @@ export interface WorkerSettingsReport {
 
 export interface SettingsView {
   /** `ui`: in der UI gesetzter Wert (`null` = nicht gesetzt); `default`: Standard des Workers; je Einstellung mit globalem Bereich */
-  global: Record<string, { ui: number | null; default: number }>;
+  global: Record<string, { ui: SettingValue | null; default: SettingValue }>;
   /** Werte je Projekt; nur Projekte mit gesetztem Wert */
-  projects: Record<string, Record<string, number>>;
+  projects: Record<string, Record<string, SettingValue>>;
   /** Letzte Meldungen der Worker (nur Arbeitsspeicher des Servers) */
   workers: WorkerSettingsReport[];
   registry: SettingDef[];
@@ -99,13 +114,13 @@ export interface SettingsView {
 }
 
 /** Eintrag aus `GET /api/projects/:id/settings`: wirksamer Wert samt Quelle (Vorrang: Projekt > global > Worker > Standard) */
-export interface ProjectSettingEntry extends SettingDef {
-  value: number;
+export type ProjectSettingEntry = SettingDef & {
+  value: SettingValue;
   source: "project" | "global" | "worker" | "default";
   workerSource?: SettingSource;
-  own: number | null;
-  global: number | null;
-}
+  own: SettingValue | null;
+  global: SettingValue | null;
+};
 
 export interface ProjectSettingsView {
   projectId: string;

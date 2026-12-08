@@ -27,7 +27,7 @@ export interface BoardColumn {
 
 export interface BoardTask {
   task: TaskView;
-  /** Eine Abhängigkeit ist abgebrochen oder fehlgeschlagen oder ein offener Blocker im Ticket hat keine Quine-Aufgabe: Der Build wartet. */
+  /** Eine Abhängigkeit ist abgebrochen oder fehlgeschlagen oder ein offener Blocker im Ticket hat keine Quine-Aufgabe: Planung und Build warten. */
   blocked: boolean;
   /** Worauf die Aufgabe wartet, als lesbarer Text (leer, wenn sie auf nichts wartet) */
   blockedText: string;
@@ -37,7 +37,7 @@ export interface BoardTask {
   waitingFor: { id: string; title: string; status: string }[];
 }
 
-/** Zustände, in denen die Aufgabe noch auf ihre Abhängigkeiten wartet (vor dem Start des Laufs). */
+/** Zustände, in denen die Aufgabe noch auf ihre Abhängigkeiten wartet (vor dem Start des Laufs). In `planning` wartet die Planung selbst (Nachtrag zu Entscheidung 0020). */
 const NOT_STARTED: ReadonlySet<string> = new Set(["new", "triage", "waiting-for-info", "planning", "awaiting-approval", "approved", "queued", "rejected"]);
 
 /** Lesbarer Text zu den externen Blockern: `owner/x#5 (offen)`. */
