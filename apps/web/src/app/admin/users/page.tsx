@@ -18,7 +18,7 @@ export default async function UsersPage() {
       </div>
     );
   }
-  if (!me || !can(me.role, "manageUsers")) {
+  if (!me || !can(me, "manageUsers")) {
     return (
       <div className="space-y-4">
         <h1 className="text-2xl font-semibold">Benutzer</h1>

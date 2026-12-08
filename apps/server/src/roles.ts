@@ -83,3 +83,46 @@ export function roleAllows(role: UserRole, access: Access): boolean {
 export function hasAccessRule(method: string, path: string): boolean {
   return `${method.toUpperCase()} ${path}` in ROUTE_ACCESS;
 }
+
+/**
+ * Aktionen der Web-UI: Die einzige Zuordnung Aktion → Routen (`METHODE /api/pfad`, Schlüssel wie in `ROUTE_ACCESS`).
+ * `GET /api/me` liefert daraus, was die Rolle darf; die UI hat keine eigene Tabelle. Die nötige Rolle einer Aktion ist die
+ * höchste Rolle aller ihrer Routen.
+ */
+export const UI_ACTIONS = {
+  createTask: ["POST /api/tasks"],
+  decidePlan: ["POST /api/plans/:id/approve", "POST /api/plans/:id/reject"],
+  cancelTask: ["POST /api/tasks/:id/cancel"],
+  retryTask: ["POST /api/tasks/:id/retry"],
+  startTask: ["POST /api/tasks/:id/start"],
+  requestChanges: ["POST /api/tasks/:id/request-changes"],
+  manageProjects: ["POST /api/projects", "PATCH /api/projects/:id", "PATCH /api/projects/:id/settings"],
+  configurePlugins: ["PUT /api/plugins/*"],
+  saveSettings: ["PATCH /api/settings"],
+  deletePatch: ["DELETE /api/runs/:id/patch"],
+  manageUsers: ["GET /api/users", "PATCH /api/users/:id"],
+} as const satisfies Record<string, readonly string[]>;
+
+export type UiAction = keyof typeof UI_ACTIONS;
+
+/** Mutierende Routen ohne UI-Aktion, je mit Begründung. Sparsam halten: Neue Routen gehören zu einer Aktion. */
+export const UI_ACTION_EXCEPTIONS: Readonly<Record<string, string>> = {
+  "POST /api/auth/:provider/start": "Anmeldung, ohne Sitzung (public)",
+  "POST /api/auth/:provider/complete": "Anmeldung, ohne Sitzung (public)",
+  "POST /api/auth/logout": "jeder angemeldete Benutzer darf sich abmelden",
+  "POST /api/events-ticket": "technisch: Ticket für die Live-Verbindung, kein Knopf",
+};
+
+const ROLE_ORDER: UserRole[] = ["viewer", "member", "admin"];
+
+/** Erlaubte UI-Aktionen und je Aktion die nötige Rolle. Ohne Rolle (kein auth-Plugin) ist alles erlaubt. */
+export function uiActions(role: UserRole | undefined): { actions: Record<UiAction, boolean>; required: Record<UiAction, UserRole> } {
+  const actions = {} as Record<UiAction, boolean>;
+  const required = {} as Record<UiAction, UserRole>;
+  for (const [name, routes] of Object.entries(UI_ACTIONS) as [UiAction, readonly string[]][]) {
+    const accesses = routes.map((r) => ROUTE_ACCESS[r] ?? "admin");
+    required[name] = accesses.reduce<UserRole>((max, a) => (a !== "public" && ROLE_ORDER.indexOf(a) > ROLE_ORDER.indexOf(max) ? a : max), "viewer");
+    actions[name] = role === undefined || accesses.every((a) => roleAllows(role, a));
+  }
+  return { actions, required };
+}

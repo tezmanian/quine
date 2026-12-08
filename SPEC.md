@@ -86,6 +86,8 @@ Verbindlich: [Entscheidung 0017](docs/decisions/0017-anmeldung-und-server-betrie
 | Pläne freigeben oder ablehnen, Wiederholen | – | ja | ja |
 | Projekte, Einstellungen und Plugin-Konfiguration ändern, Patch löschen, Benutzer verwalten | – | – | ja |
 
+Die Web-UI hat keine eigene Rollen-Tabelle: Sie blendet nach `actions` (und `requiredRoles` für Hinweise) aus `GET /api/me` aus, die der Server aus derselben Zuordnung berechnet. Fehlt die Antwort oder ein Eintrag, gibt die UI nichts frei; ohne auth-Plugin meldet der Server alle Aktionen als erlaubt.
+
 - **API:** `GET /api/auth/providers` (`{ id, displayName, kind }`, `kind` = `redirect` oder `form`, ein Feld des Anbieters; der Server ruft dafür `start` nicht auf), `POST /api/auth/:provider/start` `{ callbackUrl }`, `POST /api/auth/:provider/complete` `{ input, callbackUrl }` → `{ sessionToken, expiresAt, user }` (alle drei ohne Sitzung, nur mit UI-Token), `GET /api/me`, `POST /api/auth/logout`, `GET /api/users` und `PATCH /api/users/:id` (`role`, `disabled`, `displayName`; nur admin; der letzte aktive Admin lässt sich weder herabstufen noch sperren, 409). Fehler eines Plugins bei `start`/`complete` sind 401 „Anmeldung fehlgeschlagen: <erste Zeile, höchstens 300 Zeichen, Secrets und eingegebene Werte geschwärzt>“; Stacktraces, Tokens und Codes erscheinen nie. Fehlversuche bei `complete` warten zunehmend länger (400 ms je Fehlversuch, höchstens 5 s): Es zählt das Maximum der Zähler je Quelle, je Benutzername (Formular) und je Identität (angemeldet, aber nicht freigegeben), alle je Anbieter und im Arbeitsspeicher (höchstens 1000 Einträge, nach einer Stunde vergessen). Das ist nur eine Verzögerung, nie eine Sperre; ein richtiger Login geht immer durch. Die Quelle ist die Adresse des Aufrufers; `X-Forwarded-For` gilt nur mit `QUINE_TRUST_PROXY=1` (hinter einem vertrauenswürdigen Reverse-Proxy).
 - **Wer war das:** Aufgaben haben `createdBy` (Benutzer-ID, `system` oder bei Tickets `system`), Pläne `approval.by` (Benutzer-ID, `system` oder `github:<login>` bei Freigabe per Label). Bei aktivem auth-Plugin zählt für Freigabe und Ablehnung die Sitzung; das Feld `by` im Body wird ignoriert. Ohne Plugin gilt `by` aus dem Body (Standard `operator`). Die Aufgabenansicht trägt `createdByName`, wenn `createdBy` ein Benutzer ist.
 
@@ -122,7 +124,7 @@ In Phase 1 gilt der Zeitplan (Pull, ohne Webhooks):
 
 ## Nicht im Scope von Phase 1
 
-Weitere Agents, GitLab, Jira/Linear, Craft-Anything-Analyzer, Evals, Rechte pro Projekt, Postgres. (Benutzer und Rollen: siehe „Benutzer, Anmeldung und Rollen“; die Oberfläche dazu folgt.)
+Weitere Agents, GitLab, Jira/Linear, Craft-Anything-Analyzer, Evals, Rechte pro Projekt, Postgres. (Benutzer und Rollen: siehe „Benutzer, Anmeldung und Rollen“.)
 
 ## Abnahmetest Selbstreplikation (Phase 6)
 
