@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { BOOL_OPTIONS, describeOrigin, describeProjectOrigin, fieldFromDef, fieldOf, formatValue, inputValue, parseInput, validateRepoPath, patchFromForm, resetPatch, sectionsFor, timeoutWarning, toDisplay } from "@/lib/settings-form";
-import { globalRows, projectRows, workerRows } from "@/lib/settings-page";
+import { BOOL_OPTIONS, canReset, sourceChip, describeOrigin, describeProjectOrigin, fieldFromDef, fieldOf, formatValue, inputValue, parseInput, validateRepoPath, patchFromForm, resetPatch, sectionsFor, timeoutWarning, toDisplay } from "@/lib/settings-form";
+import { globalRows, projectRows, projectSections, ticketSource, workerRows } from "@/lib/settings-page";
 import type { ProjectSettingEntry, SettingDef, SettingsView } from "@/lib/types";
 
 const form = (values: Record<string, string>): FormData => {
@@ -427,5 +427,36 @@ describe("Typ choice (secrets.patterns)", () => {
     const v = view({ registry: WITH_CHOICE, sections: [...SECTIONS, { id: "security", title: "Sicherheit", description: "" }] });
     expect(sectionsFor(v, "project").map((s) => s.id)).toContain("security");
     expect(sectionsFor(v, "global").map((s) => s.id)).not.toContain("security");
+  });
+});
+
+describe("Quelle → Chip", () => {
+  it("Label und Farbgruppe", () => {
+    expect(sourceChip("project")).toEqual({ label: "Projekt", tone: "blue" });
+    expect(sourceChip("global")).toEqual({ label: "Global", tone: "gray" });
+    expect(sourceChip("ui")).toEqual({ label: "Global", tone: "gray" });
+    expect(sourceChip("worker")).toEqual({ label: "Worker", tone: "gray" });
+    expect(sourceChip("default")).toEqual({ label: "Standard", tone: "gray" });
+    expect(sourceChip("no-worker")).toEqual({ label: "unbekannt", tone: "gray" });
+  });
+
+  it("„Zurücksetzen“ nur bei Projektwert bzw. gesetztem UI-Wert", () => {
+    expect(canReset("project")).toBe(true);
+    expect(canReset("ui")).toBe(true);
+    for (const kind of ["global", "worker", "default", "no-worker"] as const) expect(canReset(kind)).toBe(false);
+  });
+});
+
+describe("Abschnitte der Projektseite", () => {
+  it("ein Registerabschnitt „general“ geht in „Allgemein“ auf, die übrigen behalten die Reihenfolge", () => {
+    expect(projectSections([{ id: "general" }, { id: "a" }, { id: "b" }])).toEqual({ general: true, others: [{ id: "a" }, { id: "b" }] });
+    expect(projectSections([{ id: "a" }]).general).toBe(false);
+  });
+
+  it("Ticketquelle: Anzeigename des Plugins, sonst Name, ohne Tracker „keine Ticketquelle“", () => {
+    const plugins = [{ name: "tracker-github", displayName: "GitHub Issues" }];
+    expect(ticketSource({ trackerPlugin: "tracker-github", intakeLabel: "quine" }, plugins)).toBe("GitHub Issues · Label quine");
+    expect(ticketSource({ trackerPlugin: "x", intakeLabel: "q" }, [])).toBe("x · Label q");
+    expect(ticketSource({ trackerPlugin: null, intakeLabel: "q" }, plugins)).toBe("keine Ticketquelle");
   });
 });

@@ -1,12 +1,13 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Badge } from "@/components/ui/badge";
+import { Tabs } from "@/components/tabs";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ProjectGeneralFields } from "@/components/project-forms";
-import { SettingsForm } from "@/components/settings-form";
+import { SettingsForm, type FormSection } from "@/components/settings-form";
 import { getProject, getProjectSettings, getSettings, listPlugins, listTasks } from "@/lib/api";
 import { sectionsFor } from "@/lib/settings-form";
-import { projectRows } from "@/lib/settings-page";
+import { projectRows, projectSections, ticketSource } from "@/lib/settings-page";
 import { ServerError } from "@/lib/server-client";
 import { AUTOMATION_LABELS, statusLabel } from "@/lib/status";
 
@@ -26,8 +27,9 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
   const { id } = await params;
   const tab = (await searchParams).tab === "settings" ? "settings" : "overview";
   let project;
+  let plugins: Awaited<ReturnType<typeof listPlugins>> = [];
   try {
-    project = await getProject(id);
+    [project, plugins] = await Promise.all([getProject(id), listPlugins().catch(() => [])]);
   } catch (error) {
     if (error instanceof ServerError && error.status === 404) notFound();
     throw error;
@@ -35,26 +37,26 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
 
   return (
     <div className="space-y-6">
-      <div>
+      <div className="space-y-1">
         <Link href="/projects" className="text-sm text-muted-foreground hover:underline">
           Projekte
         </Link>
-        <h1 className="text-2xl font-semibold" data-testid="project-title">
+        <h1 className="text-[26px] font-semibold leading-tight" data-testid="project-title">
           {project.name}
         </h1>
+        <p className="font-mono text-sm text-muted-foreground" data-testid="project-repo">
+          {project.repoUrl}
+        </p>
+        <p className="text-sm text-muted-foreground" data-testid="project-ticket-source">
+          {ticketSource(project, plugins)}
+        </p>
       </div>
-      <nav className="flex gap-4 border-b pb-2 text-sm" aria-label="Projekt" data-testid="project-tabs">
-        {TABS.map((t) => (
-          <Link
-            key={t.id}
-            href={t.id === "overview" ? `/projects/${id}` : `/projects/${id}?tab=${t.id}`}
-            aria-current={tab === t.id ? "page" : undefined}
-            className={tab === t.id ? "font-medium" : "text-muted-foreground hover:text-foreground"}
-          >
-            {t.label}
-          </Link>
-        ))}
-      </nav>
+      <Tabs
+        label="Projekt"
+        testId="project-tabs"
+        current={tab}
+        items={TABS.map((t) => ({ id: t.id, label: t.label, href: t.id === "overview" ? `/projects/${id}` : `/projects/${id}?tab=${t.id}` }))}
+      />
       {tab === "overview" ? <Overview projectId={id} project={project} /> : <ProjectSettings projectId={id} />}
     </div>
   );
@@ -113,35 +115,23 @@ async function ProjectSettings({ projectId }: { projectId: string }) {
   const [view, global, plugins] = await Promise.all([getProjectSettings(projectId), getSettings(), listPlugins()]);
   const trackerPlugins = plugins.filter((p) => p.extensionPoint === "tracker" && p.status === "loaded").map((p) => p.name);
   const target = { kind: "project" as const, projectId };
-  const sections = sectionsFor({ registry: view.settings, sections: global.sections }, "project");
+  const { others } = projectSections(sectionsFor({ registry: view.settings, sections: global.sections }, "project"));
+  const sections: FormSection[] = [
+    {
+      id: "general",
+      title: "Allgemein",
+      description: "Name, Stufe, Ticketsystem und parallele Läufe des Projekts.",
+      rows: projectRows(view.settings, "general"),
+      extra: <ProjectGeneralFields project={view.project} trackerPlugins={trackerPlugins} />,
+    },
+    ...others.map((section) => ({ id: section.id, title: section.title, description: section.description, rows: projectRows(view.settings, section.id) })),
+  ];
   return (
-    <div className="space-y-6" data-testid="project-settings">
+    <div className="space-y-4" data-testid="project-settings">
       <p className="text-sm text-muted-foreground" data-testid="project-settings-hint">
-        Hier gesetzte Werte gelten nur für dieses Projekt und haben Vorrang vor den globalen Einstellungen. Ein leeres Feld oder „Zurücksetzen“
-        nimmt den Wert zurück.
+        Hier gesetzte Werte gelten nur für dieses Projekt und haben Vorrang vor den globalen Einstellungen. „Zurücksetzen“ nimmt den Wert zurück.
       </p>
-      <Card data-testid="settings-general">
-        <CardHeader>
-          <CardTitle>Allgemein</CardTitle>
-          <CardDescription>Name, Stufe, Ticketsystem und parallele Läufe des Projekts.</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <SettingsForm sectionId="general" fields={[]} target={target}>
-            <ProjectGeneralFields project={view.project} trackerPlugins={trackerPlugins} />
-          </SettingsForm>
-        </CardContent>
-      </Card>
-      {sections.map((section) => (
-        <Card key={section.id} data-testid={`settings-${section.id}`}>
-          <CardHeader>
-            <CardTitle>{section.title}</CardTitle>
-            {section.description !== "" && <CardDescription>{section.description}</CardDescription>}
-          </CardHeader>
-          <CardContent>
-            <SettingsForm sectionId={section.id} fields={projectRows(view.settings, section.id)} target={target} />
-          </CardContent>
-        </Card>
-      ))}
+      <SettingsForm sections={sections} target={target} />
     </div>
   );
 }

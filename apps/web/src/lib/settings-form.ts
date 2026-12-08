@@ -303,3 +303,29 @@ export function timeoutWarning(view: SettingsView): string | undefined {
   if (max === undefined || max === null || value === undefined || value <= max) return undefined;
   return `Das Zeitlimit (${formatValue(field, value)}) liegt über der Obergrenze des Agent-Plugins (${formatValue(field, max)}, timeoutMs in worker-plugins.json): Es greift die Obergrenze.`;
 }
+
+export interface SourceChip {
+  label: string;
+  /** Farbgruppe: „blue“ nur für Werte aus dem Projekt, sonst „gray“ */
+  tone: "blue" | "gray";
+}
+
+/** Chip „woher der Wert kommt“. Ein in der UI gesetzter globaler Wert heißt „Global“; ohne Worker-Meldung „unbekannt“. */
+export function sourceChip(kind: Origin["kind"]): SourceChip {
+  switch (kind) {
+    case "project":
+      return { label: "Projekt", tone: "blue" };
+    case "ui":
+    case "global":
+      return { label: "Global", tone: "gray" };
+    case "worker":
+      return { label: "Worker", tone: "gray" };
+    case "default":
+      return { label: "Standard", tone: "gray" };
+    default:
+      return { label: "unbekannt", tone: "gray" };
+  }
+}
+
+/** „Zurücksetzen“ gibt es nur für Werte, die hier selbst gesetzt sind: Projektwert (Projektseite) bzw. UI-Wert (globale Seite). */
+export const canReset = (kind: Origin["kind"]): boolean => kind === "project" || kind === "ui";
