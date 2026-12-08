@@ -14,6 +14,20 @@ export interface DecisionsSettings {
   path: string;
 }
 
+/** Ein Befund des Review-Agenten */
+export interface ReviewFinding {
+  severity: "important" | "minor";
+  file: string;
+  line?: number;
+  reason: string;
+}
+
+/** Ergebnis eines review-Jobs: Befunde, oder ein Hinweis, wenn die Datei des Agenten fehlte oder ungültig war */
+export interface ReviewReport {
+  findings?: ReviewFinding[];
+  notice?: string;
+}
+
 export interface ClaimResponse {
   job: Job;
   run: Run;
@@ -24,6 +38,8 @@ export interface ClaimResponse {
   fix?: FixInfo;
   /** Optional: ältere Server liefern es nicht (dann wie `record: false`) */
   decisions?: DecisionsSettings;
+  /** Nur bei review-Jobs (Entscheidung 0022, Baustein C): der zu prüfende Commit und der Basis-Branch des Pull Requests */
+  review?: { headSha: string; base: string };
 }
 
 export interface ClaimResult {
@@ -43,6 +59,8 @@ export interface CompleteResult {
   files?: string[];
   /** Hinweise der Secret-Prüfung (nur Namen von Secrets und Mustern, Pfade; nie ein Wert) für den Text des Pull Requests */
   warnings?: string[];
+  /** Ergebnis eines review-Jobs */
+  review?: ReviewReport;
 }
 
 /** Wirksame Werte des Workers samt Quelle (Sicht des Workers: Umgebung, Datei oder Standard) */

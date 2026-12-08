@@ -101,6 +101,7 @@ export const SECTIONS: readonly SettingsSectionDef[] = [
   { id: "security", title: "Sicherheit", description: "Prüfung der Änderungen auf Secrets, bevor der Worker pusht (Entscheidung 0011)." },
   { id: "deps", title: "Abhängigkeiten", description: "Wann Quine eine Aufgabe plant, die auf andere Aufgaben oder Tickets wartet (Entscheidung 0020)." },
   { id: "decisions", title: "Entscheidungen", description: "Festlegungen des Betreibers im Repo festhalten (Entscheidung 0021, Baustein B)." },
+  { id: "review", title: "Review durch den Agenten", description: "Ein Agent prüft den Pull Request, bevor ein Mensch ihn sieht (Entscheidung 0022, Baustein C)." },
 ];
 
 type IntInput = Omit<IntSettingDef, "schema" | "type"> & { messages?: { int?: string; min?: string; max?: string } };
@@ -270,6 +271,18 @@ export const REGISTRY: readonly SettingDef[] = [
       "Relativer Pfad im Repo (nur A-Z, a-z, 0-9, . _ - und /). Der Agent schreibt dort nur Nachträge zu vorhandenen Entscheidungen und neue Dateien, sonst ändert er dort nichts.",
     section: "decisions",
     messages: { string: "decisions.path muss ein Text sein", max: "decisions.path: Der Pfad darf höchstens 200 Zeichen lang sein" },
+  }),
+  choiceSetting({
+    key: "review.agent",
+    scope: "project",
+    options: ["off", "advise", "gate"],
+    optionLabels: { off: "Aus", advise: "Hinweis", gate: "Änderungswunsch" },
+    default: "off",
+    label: "Review-Agent prüft den Pull Request",
+    description:
+      "Nach dem Öffnen des Pull Requests prüft ein Agent den Branch nur lesend (Plan, docs/decisions, AGENTS.md, Sicherheit, Tests) und schreibt das Ergebnis als Kommentar in den Pull Request und in die Web-UI. Hinweis: nur Kommentar, die Aufgabe bleibt in Prüfung. Änderungswunsch: Wichtige Befunde wirken wie ein Änderungswunsch (einmal je Commit, höchstens einmal je Aufgabe ohne menschliches Zutun). Aus (Standard): kein Review-Agent.",
+    section: "review",
+    messages: { choice: "review.agent muss off, advise oder gate sein" },
   }),
 ];
 

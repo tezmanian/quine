@@ -36,14 +36,14 @@ describe("Register: neue Einstellung nur per Eintrag", () => {
     expect(entry).not.toHaveProperty("schema");
     expect(r.json.global["test.retries"]).toEqual({ ui: null, default: 3 });
     expect(r.json.global).not.toHaveProperty("test.budget"); // nur je Projekt
-    expect(r.json.sections.map((s) => s.id)).toEqual(["worker", "snapshot", "ci", "security", "deps", "decisions"]);
+    expect(r.json.sections.map((s) => s.id)).toEqual(["worker", "snapshot", "ci", "security", "deps", "decisions", "review"]);
   });
 
   it("erscheint in GET /api/projects/:id/settings, PATCH prüft Grenzen und setzt mit null zurück", async () => {
     const h = await setup({ settingsRegistry: registry });
     const p = await h.project();
     const get = await h.api<ProjectSettings>("GET", `/api/projects/${p.id}/settings`);
-    expect(get.json.settings.map((s) => s.key)).toEqual(["snapshot.intervalMs", "ci.maxFixAttempts", "secrets.patterns", "deps.planEarly", "decisions.record", "decisions.path", "test.retries", "test.budget"]);
+    expect(get.json.settings.map((s) => s.key)).toEqual(["snapshot.intervalMs", "ci.maxFixAttempts", "secrets.patterns", "deps.planEarly", "decisions.record", "decisions.path", "review.agent", "test.retries", "test.budget"]);
 
     for (const [value, text] of [[1, "mindestens 2"], [6, "höchstens 5"], [2.5, "ganze Zahl"], ["3", "muss eine Zahl sein"]] as const) {
       const bad = await h.api<ErrorReply>("PATCH", `/api/projects/${p.id}/settings`, { "test.retries": value });
@@ -202,7 +202,7 @@ describe("GET/PATCH /api/projects/:id/settings", () => {
     const r = await h.api<ProjectSettings>("GET", `/api/projects/${p.id}/settings`);
     expect(r.status).toBe(200);
     expect(r.json.project).toEqual({ name: "Alpha", automation: "autopilot", intakeLabel: "bitte", trackerPlugin: null, maxParallelRuns: 5 });
-    expect(r.json.settings.map((s) => s.key)).toEqual(["snapshot.intervalMs", "ci.maxFixAttempts", "secrets.patterns", "deps.planEarly", "decisions.record", "decisions.path"]); // worker.* nur global
+    expect(r.json.settings.map((s) => s.key)).toEqual(["snapshot.intervalMs", "ci.maxFixAttempts", "secrets.patterns", "deps.planEarly", "decisions.record", "decisions.path", "review.agent"]); // worker.* nur global
   });
 
   it("ändert Projektfelder über updateProject und Registerwerte in einem Aufruf", async () => {
@@ -434,5 +434,35 @@ describe("secrets.patterns: Typ choice", () => {
     const service = new SettingsService(dir, silentLogger, async () => true);
     await service.load();
     expect(service.resolve(def, p)).toEqual({ value: "block", source: "default" });
+  });
+});
+
+describe("review.agent: Typ choice (Entscheidung 0022, Baustein C)", () => {
+  const def = REGISTRY.find((e) => e.key === "review.agent")!;
+
+  it("steht im Register: Typ choice, nur je Projekt, Standard off, Optionen off/advise/gate, Abschnitt review", async () => {
+    const h = await setup();
+    const r = await h.api<SettingsView>("GET", "/api/settings");
+    const entry = r.json.registry.find((e) => e.key === "review.agent");
+    expect(entry).toMatchObject({ scope: "project", type: "choice", default: "off", options: ["off", "advise", "gate"], section: "review" });
+    expect(entry).not.toHaveProperty("schema");
+    expect(r.json.global).not.toHaveProperty("review.agent");
+  });
+
+  it("ungültiger Wert: 400 mit deutscher Meldung; gültige Werte und null setzen/zurücksetzen", async () => {
+    const h = await setup();
+    const p = await h.project();
+    expect((await h.api("PATCH", "/api/settings", { "review.agent": "gate" })).status).toBe(400);
+    for (const bad of ["GATE", "an", "", 1, true, {}]) {
+      const r = await h.api<ErrorReply>("PATCH", `/api/projects/${p.id}/settings`, { "review.agent": bad });
+      expect(r.status).toBe(400);
+      expect(r.json.error.message).toContain("review.agent muss off, advise oder gate sein");
+    }
+    expect(h.quine.settings.resolve(def, p.id)).toEqual({ value: "off", source: "default" });
+    const gate = await h.api<ProjectSettings>("PATCH", `/api/projects/${p.id}/settings`, { "review.agent": "gate" });
+    expect(gate.status).toBe(200);
+    expect(h.quine.settings.resolve(def, p.id)).toEqual({ value: "gate", source: "project" });
+    await h.api("PATCH", `/api/projects/${p.id}/settings`, { "review.agent": null });
+    expect(h.quine.settings.resolve(def, p.id)).toEqual({ value: "off", source: "default" });
   });
 });

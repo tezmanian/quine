@@ -1,6 +1,6 @@
 import "server-only";
-import { serverFetch } from "./server-client";
-import type { MeView, Plan, ProviderInfo, SessionResult, StartLoginResult, UserName, UserView, UserRoleName, PluginConfigView, PluginSummary, Project, Run, RunHistory, RunView, ProjectSettingsView, SettingsView, TaskView } from "./types";
+import { ServerError, serverFetch } from "./server-client";
+import type { MeView, Plan, ProviderInfo, SessionResult, StartLoginResult, UserName, UserView, UserRoleName, PluginConfigView, PluginSummary, Project, Run, RunHistory, RunReview, RunView, ProjectSettingsView, SettingsView, TaskView } from "./types";
 
 const enc = encodeURIComponent;
 
@@ -14,6 +14,15 @@ export const getRun = (id: string): Promise<RunView> => serverFetch(`/api/runs/$
 export async function listRuns(taskId: string): Promise<RunView[]> {
   const runs = await serverFetch<Run[]>(`/api/tasks/${enc(taskId)}/runs`);
   return Promise.all(runs.map(async (run): Promise<RunView> => (run.status === "failed" ? getRun(run.id).catch(() => ({ ...run, patch: null })) : { ...run, patch: null })));
+}
+/** Befunde des Review-Agenten zu einem Lauf; `undefined`, wenn es keine gibt (404). */
+export async function getRunReview(runId: string): Promise<RunReview | undefined> {
+  try {
+    return await serverFetch<RunReview>(`/api/runs/${enc(runId)}/review`);
+  } catch (error) {
+    if (error instanceof ServerError && error.status === 404) return undefined;
+    throw error;
+  }
 }
 export const deleteRunPatch = (runId: string): Promise<void> => serverFetch(`/api/runs/${enc(runId)}/patch`, { method: "DELETE" });
 export const getRunHistory = (runId: string): Promise<RunHistory> => serverFetch(`/api/runs/${enc(runId)}/events`);

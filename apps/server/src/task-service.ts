@@ -3,6 +3,7 @@ import { ApiError, notFound } from "./errors.js";
 import { uuidv7 } from "./ids.js";
 import type { TrackerRegistry } from "./intake.js";
 import { latestPullRequest, type ScmRegistry } from "./pull-requests.js";
+import type { ReviewAgent } from "./review-agent.js";
 import { withMarker } from "./ticket-comment.js";
 import type { UnitOfWork } from "./unit.js";
 import type { EventQueue, TaskWorkflow } from "./workflow.js";
@@ -38,6 +39,8 @@ export interface Decision {
  * Jede Aktion ist eine Transaktion; Statusänderungen laufen über `TaskWorkflow`.
  */
 export class TaskService {
+  private reviewAgent: Pick<ReviewAgent, "resetGate"> | undefined;
+
   constructor(
     private readonly deps: {
       uow: UnitOfWork;
@@ -51,6 +54,11 @@ export class TaskService {
       autoTriage: boolean;
     },
   ) {}
+
+  /** Der Review-Agent entsteht vor dem Dienst, braucht ihn aber selbst (Änderungswunsch bei `gate`): wird nachgereicht. */
+  setReviewAgent(reviewAgent: Pick<ReviewAgent, "resetGate"> | undefined): void {
+    this.reviewAgent = reviewAgent;
+  }
 
   async createProject(input: NewProject): Promise<Project> {
     // Nur Repos auf den Hosts des SCM-Plugins (Entscheidung 0011, Punkt 4); sonst 400, bevor etwas gespeichert wird.
@@ -143,8 +151,10 @@ export class TaskService {
    * Kommentar dorthin (ein Fehler dabei wird nur geloggt).
    * `source: "review"` (Änderungswunsch aus dem PR-Review, Entscheidung 0022): Der Text ist schon entschärft, und der Kommentar im PR
    * bekommt eine Quine-Markierung, damit er nie als Feedback gelesen wird.
+   * `source: "review-agent"` (Review-Agent mit `gate`, Baustein C): wie `review`, aber mit eigener Markierung `review-agent`. Nur die
+   * anderen Quellen (Web-UI, PR-Review) sind menschlich und setzen den Zähler des Gates zurück; der Review-Agent nie.
    */
-  async requestChanges(id: Id, comment: string, source?: "review"): Promise<{ task: Task; prCommented: boolean }> {
+  async requestChanges(id: Id, comment: string, source?: "review" | "review-agent"): Promise<{ task: Task; prCommented: boolean }> {
     const stamp = this.deps.now().toISOString();
     const target = await this.deps.uow.run(async (tx, out) => {
       const task = await tx.tasks.get(id);
@@ -157,12 +167,16 @@ export class TaskService {
       const updated = await tx.tasks.update(id, { body });
       return { task: updated, project, pr };
     });
+    if (source !== "review-agent") {
+      // Ein Mensch hat Änderungen verlangt: Der Review-Agent darf wieder einmal Änderungen verlangen.
+      await this.reviewAgent?.resetGate(id).catch((error: unknown) => this.deps.log.warn("review-agent.json: Zähler konnte nicht zurückgesetzt werden", { taskId: id, message: (error instanceof Error ? error.message : String(error)).split("\n")[0] }));
+    }
     let prCommented = false;
     const entry = target.project ? this.deps.scm.get(target.project.scmPlugin) : undefined;
     if (target.project && entry && target.pr) {
       try {
         const text = `Änderungen angefordert: ${comment}`;
-        await entry.scm.comment(target.project.repoUrl, target.pr.number, source === "review" ? withMarker(text, "review-feedback", id) : text);
+        await entry.scm.comment(target.project.repoUrl, target.pr.number, source === "review" ? withMarker(text, "review-feedback", id) : source === "review-agent" ? withMarker(text, "review-agent", id) : text);
         prCommented = true;
       } catch (error) {
         this.deps.log.warn("Kommentar am Pull Request fehlgeschlagen", { taskId: id, message: (error instanceof Error ? error.message : String(error)).split("\n")[0] });

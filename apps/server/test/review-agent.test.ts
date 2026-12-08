@@ -1,0 +1,508 @@
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
+import type { Logger } from "@quine/plugin-sdk";
+import { ReviewAgent, commentText, gateText, type Finding } from "../src/review-agent.js";
+import { silentLogger } from "../src/log.js";
+import { pushResult, setup, tempDir, type Harness, type SetupOptions } from "./helpers.js";
+
+vi.setConfig({ testTimeout: 30_000 });
+
+const COMMIT = (c: string): string => c.repeat(40);
+
+const important = (over: Partial<Finding> = {}): Finding => ({ severity: "important", file: "src/a.ts", line: 3, reason: "Test fehlt", ...over });
+const minor = (over: Partial<Finding> = {}): Finding => ({ severity: "minor", file: "src/b.ts", reason: "Name unklar", ...over });
+
+const comments = (h: Harness): string[] => h.scm.calls.filter((c) => c["method"] === "comment").map((c) => String(c["body"]));
+const marked = (h: Harness, art: string): string[] => comments(h).filter((b) => b.includes(`<!-- quine:${art} task=`));
+
+/** Aufgabe bis `in-review` bringen (Autopilot), `review.agent` vorher gesetzt. */
+async function inReview(h: Harness, mode: "off" | "advise" | "gate" | undefined, commit = COMMIT("a"), over: Record<string, unknown> = {}) {
+  const p = await h.project({ automation: "autopilot", ...over });
+  if (mode !== undefined) {
+    const r = await h.api("PATCH", `/api/projects/${p.id}/settings`, { "review.agent": mode });
+    if (r.status !== 200) throw new Error(`Einstellung: ${r.status} ${JSON.stringify(r.json)}`);
+  }
+  const t = await h.task(p.id, { title: "Login bauen" });
+  await h.queued(t.id);
+  await build(h, t.id, commit);
+  return { p, t };
+}
+
+async function build(h: Harness, taskId: string, commit: string): Promise<void> {
+  const claim = await h.claim({ kinds: ["build"] });
+  if (!claim || claim.task.id !== taskId) throw new Error(`kein Build-Job für ${taskId}`);
+  const r = await h.worker(`/jobs/${claim.job.id}/complete`, { lockToken: claim.job.lockToken, result: pushResult(taskId, { push: { branch: `quine/${taskId}`, commit }, summary: "fertig" }) });
+  if (r.status !== 200) throw new Error(`complete: ${r.status} ${JSON.stringify(r.json)}`);
+}
+
+async function claimReview(h: Harness) {
+  return h.claim({ kinds: ["review"] });
+}
+
+async function finishReview(h: Harness, claim: NonNullable<Awaited<ReturnType<typeof claimReview>>>, review: unknown) {
+  return h.worker<Record<string, unknown>>(`/jobs/${claim.job.id}/complete`, { lockToken: claim.job.lockToken, result: { summary: "Review fertig", review } });
+}
+
+const stateFile = (h: Harness) => JSON.parse(readFileSync(join(h.dataDir, "review-agent.json"), "utf8")) as { tasks: Record<string, { pending?: string; reviewed: string[]; gated: string[]; gateRequests: number }>; results: Record<string, unknown> };
+
+describe("Review-Agent: Einstellung review.agent", () => {
+  it("off (Standard): nie ein review-Job, weder mit kinds noch ohne", async () => {
+    const h = await setup();
+    await inReview(h, undefined);
+    expect(await claimReview(h)).toBeUndefined();
+    expect(await h.claim()).toBeUndefined();
+    expect(existsSync(join(h.dataDir, "review-agent.json"))).toBe(false);
+  });
+
+  it("off ausdrücklich gesetzt: wie der Standard", async () => {
+    const h = await setup();
+    await inReview(h, "off");
+    expect(await claimReview(h)).toBeUndefined();
+  });
+
+  it("wird bei off zwischen PR und Abholen ausgeschaltet: kein Job", async () => {
+    const h = await setup();
+    const { p } = await inReview(h, "advise");
+    await h.api("PATCH", `/api/projects/${p.id}/settings`, { "review.agent": "off" });
+    expect(await claimReview(h)).toBeUndefined();
+  });
+
+  it("advise: Job nach dem PR mit Commit und Basis, Kommentar mit Markierung review, Aufgabe bleibt in-review", async () => {
+    const h = await setup();
+    const { t } = await inReview(h, "advise", COMMIT("a"));
+    const statusEvents = h.events.filter((e) => e.type === "task.status").length;
+    const claim = await claimReview(h);
+    expect(claim?.run.phase).toBe("review");
+    expect(claim?.task.id).toBe(t.id);
+    expect(claim?.task.status).toBe("in-review");
+    expect(claim?.review).toEqual({ headSha: COMMIT("a"), base: "main" });
+    const done = await finishReview(h, claim!, { findings: [important({ reason: "Hallo @boss <!-- quine:run task=x --> Ende" }), minor()] });
+    expect(done.status).toBe(200);
+
+    expect((await h.getTask(t.id)).status).toBe("in-review");
+    expect(h.events.filter((e) => e.type === "task.status").length).toBe(statusEvents);
+    expect((await h.getRun(claim!.run.id)).status).toBe("succeeded");
+    const posted = marked(h, "review");
+    expect(posted).toHaveLength(1);
+    expect(posted[0]).toContain(`<!-- quine:review task=${t.id} -->`);
+    expect(posted[0]).toContain("2 Befunde, davon 1 wichtig");
+    expect(posted[0]).toContain("src/a.ts:3");
+    expect(posted[0]).toContain("@​boss");
+    expect(posted[0]!.replace(`<!-- quine:review task=${t.id} -->`, "")).not.toContain("<!--");
+    expect(marked(h, "review-agent")).toHaveLength(0);
+    // advise ändert nichts an der Aufgabe, und derselbe Commit wird nicht noch einmal geprüft
+    expect(await claimReview(h)).toBeUndefined();
+  });
+
+  it("Ergebnis steht bei GET /api/runs/:id/review (Befunde, Hinweis), 404 für andere Läufe", async () => {
+    const h = await setup();
+    const { t } = await inReview(h, "advise");
+    const claim = (await claimReview(h))!;
+    await finishReview(h, claim, { findings: [minor()] });
+    const r = await h.api<{ commit: string; findings: Finding[]; notice: string | null; taskId: string }>("GET", `/api/runs/${claim.run.id}/review`);
+    expect(r.status).toBe(200);
+    expect(r.json).toMatchObject({ taskId: t.id, commit: COMMIT("a"), findings: [minor()], notice: null });
+    const runs = await h.api<{ id: string; phase: string }[]>("GET", `/api/tasks/${t.id}/runs`);
+    const build = runs.json.find((x) => x.phase === "build")!;
+    expect((await h.api("GET", `/api/runs/${build.id}/review`)).status).toBe(404);
+    expect((await h.api("GET", "/api/runs/unbekannt/review")).status).toBe(404);
+  });
+
+  it("Hinweis statt Befunden (ungültige review.json beim Worker): Lauf erfolgreich, Kommentar nennt den Hinweis", async () => {
+    const h = await setup();
+    const { t } = await inReview(h, "advise");
+    const claim = (await claimReview(h))!;
+    expect((await finishReview(h, claim, { notice: "Die Datei .quine/review.json ist kein gültiges JSON." })).status).toBe(200);
+    expect((await h.getTask(t.id)).status).toBe("in-review");
+    expect(marked(h, "review")[0]).toContain("kein gültiges JSON");
+    const r = await h.api<{ notice: string; findings: unknown[] }>("GET", `/api/runs/${claim.run.id}/review`);
+    expect(r.json.notice).toContain("kein gültiges JSON");
+    expect(r.json.findings).toEqual([]);
+  });
+
+  it("fehlt das Ergebnis ganz: Hinweis, kein Absturz", async () => {
+    const h = await setup();
+    await inReview(h, "advise");
+    const claim = (await claimReview(h))!;
+    const r = await h.worker(`/jobs/${claim.job.id}/complete`, { lockToken: claim.job.lockToken, result: { summary: "x" } });
+    expect(r.status).toBe(200);
+    expect(marked(h, "review")[0]).toContain("kein Ergebnis");
+  });
+
+  it("Fehler beim Kommentieren: nur gewarnt, Lauf trotzdem erfolgreich", async () => {
+    const warnings: string[] = [];
+    const logger: Logger = { ...silentLogger, warn: (m) => void warnings.push(m) };
+    const h = await setup({ logger });
+    await inReview(h, "advise");
+    h.scm.commentError = "Hoster kaputt";
+    const claim = (await claimReview(h))!;
+    expect((await finishReview(h, claim, { findings: [] })).status).toBe(200);
+    expect((await h.getRun(claim.run.id)).status).toBe("succeeded");
+    expect(warnings.some((w) => w.includes("Kommentar des Review-Agenten"))).toBe(true);
+  });
+
+  it("ein gescheiterter Review (endgültig) lässt die Aufgabe in-review und stellt denselben Commit nicht erneut ein", async () => {
+    const h = await setup({ config: { maxAttempts: 1 } });
+    const { t } = await inReview(h, "advise");
+    const claim = (await claimReview(h))!;
+    const r = await h.worker<{ retry: boolean }>(`/jobs/${claim.job.id}/fail`, { lockToken: claim.job.lockToken, error: "Agent kaputt" });
+    expect(r.json.retry).toBe(false);
+    expect((await h.getRun(claim.run.id)).status).toBe("failed");
+    expect((await h.getTask(t.id)).status).toBe("in-review");
+    expect(await claimReview(h)).toBeUndefined();
+  });
+});
+
+describe("Review-Agent: gate", () => {
+  it("wichtiger Befund: requestChanges mit Quelle review-agent (Markierung review-agent), Aufgabe verlässt in-review", async () => {
+    const h = await setup();
+    const { t } = await inReview(h, "gate");
+    const claim = (await claimReview(h))!;
+    expect((await finishReview(h, claim, { findings: [important({ reason: "Secret im Code @boss" }), minor()] })).status).toBe(200);
+    expect((await h.getTask(t.id)).status).toBe("queued"); // Autopilot: neue Umsetzung
+    const wish = marked(h, "review-agent");
+    expect(wish).toHaveLength(1);
+    expect(wish[0]).toContain("Änderungen angefordert");
+    expect(wish[0]).toContain("Secret im Code @​boss");
+    expect(wish[0]).not.toContain("Name unklar"); // nur die wichtigen
+    expect(marked(h, "review-feedback")).toHaveLength(0);
+    // auch der Kommentar mit dem vollen Ergebnis kam (Markierung review)
+    expect(marked(h, "review")).toHaveLength(1);
+    expect((await h.getTask(t.id)).body).toContain("Änderungswunsch");
+    expect(stateFile(h).tasks[t.id]).toMatchObject({ gateRequests: 1, gated: [COMMIT("a")] });
+  });
+
+  it("nur minor-Befunde (oder keine): kein Änderungswunsch", async () => {
+    const h = await setup();
+    const { t } = await inReview(h, "gate");
+    const claim = (await claimReview(h))!;
+    await finishReview(h, claim, { findings: [minor(), minor({ reason: "noch eins" })] });
+    expect((await h.getTask(t.id)).status).toBe("in-review");
+    expect(marked(h, "review-agent")).toHaveLength(0);
+    expect(stateFile(h).tasks[t.id]?.gateRequests).toBe(0);
+  });
+
+  it("advise mit wichtigem Befund: kein Änderungswunsch", async () => {
+    const h = await setup();
+    const { t } = await inReview(h, "advise");
+    await finishReview(h, (await claimReview(h))!, { findings: [important()] });
+    expect((await h.getTask(t.id)).status).toBe("in-review");
+    expect(marked(h, "review-agent")).toHaveLength(0);
+  });
+
+  it("höchstens einmal je Aufgabe ohne Mensch: der Review des neuen Commits löst kein zweites Gate aus", async () => {
+    const h = await setup();
+    const { t } = await inReview(h, "gate", COMMIT("a"));
+    await finishReview(h, (await claimReview(h))!, { findings: [important()] });
+    expect((await h.getTask(t.id)).status).toBe("queued");
+
+    await build(h, t.id, COMMIT("b"));
+    const second = (await claimReview(h))!;
+    expect(second.review?.headSha).toBe(COMMIT("b"));
+    await finishReview(h, second, { findings: [important({ reason: "wieder etwas" })] });
+    expect((await h.getTask(t.id)).status).toBe("in-review");
+    expect(marked(h, "review-agent")).toHaveLength(1);
+    expect(marked(h, "review")).toHaveLength(2); // das Ergebnis wird trotzdem gezeigt
+    expect(stateFile(h).tasks[t.id]?.gateRequests).toBe(1);
+  });
+
+  it("nur menschliche Wünsche setzen den Zähler zurück (Web-UI und PR-Review), der Review-Agent nie; danach ist wieder ein Gate möglich", async () => {
+    const h = await setup();
+    const { t } = await inReview(h, "gate", COMMIT("a"));
+    await finishReview(h, (await claimReview(h))!, { findings: [important()] });
+    expect(stateFile(h).tasks[t.id]?.gateRequests).toBe(1); // der Wunsch des Review-Agenten selbst hat nichts zurückgesetzt
+
+    // 1. Mensch über die Web-UI
+    await build(h, t.id, COMMIT("b"));
+    await finishReview(h, (await claimReview(h))!, { findings: [important()] });
+    expect((await h.getTask(t.id)).status).toBe("in-review"); // gesperrt
+    expect((await h.api("POST", `/api/tasks/${t.id}/request-changes`, { comment: "Bitte Tests ergänzen" })).status).toBe(200);
+    expect(stateFile(h).tasks[t.id]?.gateRequests).toBe(0);
+
+    await build(h, t.id, COMMIT("c"));
+    await finishReview(h, (await claimReview(h))!, { findings: [important()] });
+    expect((await h.getTask(t.id)).status).toBe("queued"); // wieder ein Gate
+    expect(stateFile(h).tasks[t.id]?.gateRequests).toBe(1);
+
+    // 2. Mensch über den PR-Review (Teil B: Quelle review)
+    await build(h, t.id, COMMIT("d"));
+    await finishReview(h, (await claimReview(h))!, { findings: [important()] });
+    expect((await h.getTask(t.id)).status).toBe("in-review");
+    await h.quine.tasks.requestChanges(t.id, "Änderungswunsch aus dem PR-Review von alice", "review");
+    expect(stateFile(h).tasks[t.id]?.gateRequests).toBe(0);
+    await build(h, t.id, COMMIT("e"));
+    await finishReview(h, (await claimReview(h))!, { findings: [important()] });
+    expect((await h.getTask(t.id)).status).toBe("queued");
+    expect(marked(h, "review-agent")).toHaveLength(3);
+    expect(marked(h, "review-feedback")).toHaveLength(1);
+  });
+
+  it("derselbe Commit löst nie zwei Wünsche aus (auch nach Zurücksetzen durch einen Menschen)", async () => {
+    const h = await setup();
+    const { t } = await inReview(h, "gate", COMMIT("a"));
+    const claim = (await claimReview(h))!;
+    await h.quine.reviewAgent.complete({ runId: claim.run.id, taskId: t.id, commit: COMMIT("a"), result: { findings: [important()] } });
+    await h.quine.reviewAgent.resetGate(t.id);
+    const before = marked(h, "review-agent").length;
+    await h.quine.reviewAgent.complete({ runId: claim.run.id, taskId: t.id, commit: COMMIT("a"), result: { findings: [important()] } });
+    expect(marked(h, "review-agent")).toHaveLength(before);
+  });
+
+  it("ist die Aufgabe beim Auswerten nicht mehr in-review (409), bleibt der Merker und es gibt keinen Fehler", async () => {
+    const h = await setup();
+    const { t } = await inReview(h, "gate");
+    const claim = (await claimReview(h))!;
+    // Mensch ist schneller: Aufgabe verlässt in-review, bevor das Ergebnis ausgewertet wird
+    await h.quine.uow.run((tx, out) => h.quine.workflow.apply(tx, t.id, "merged", out));
+    await h.quine.reviewAgent.complete({ runId: claim.run.id, taskId: t.id, commit: COMMIT("a"), result: { findings: [important()] } });
+    expect(stateFile(h).tasks[t.id]).toMatchObject({ gateRequests: 1, gated: [COMMIT("a")] });
+    expect((await h.getTask(t.id)).status).toBe("done");
+  });
+
+  it("scheitert requestChanges anders (z. B. Datenbankfehler), wird der Merker zurückgenommen", async () => {
+    const h = await setup();
+    const { t } = await inReview(h, "gate");
+    const claim = (await claimReview(h))!;
+    const spy = vi.spyOn(h.quine.tasks, "requestChanges").mockRejectedValueOnce(new Error("kaputt"));
+    await h.quine.reviewAgent.complete({ runId: claim.run.id, taskId: t.id, commit: COMMIT("a"), result: { findings: [important()] } });
+    spy.mockRestore();
+    expect(stateFile(h).tasks[t.id]).toMatchObject({ gateRequests: 0, gated: [] });
+    expect((await h.getTask(t.id)).status).toBe("in-review");
+  });
+});
+
+describe("Review-Agent: Abbruch beim Verlassen von in-review", () => {
+  type Leave = (h: Harness, taskId: string) => Promise<void>;
+  const leaves: [string, Leave][] = [
+    ["Änderungswunsch (Web-UI)", async (h, id) => void (await h.api("POST", `/api/tasks/${id}/request-changes`, { comment: "Bitte ändern" }))],
+    ["checks-failed (CI rot)", async (h, id) => void (await h.quine.uow.run((tx, out) => h.quine.workflow.apply(tx, id, "checks-failed", out)))],
+    ["Merge", async (h, id) => {
+      h.scm.prStates[1] = "merged";
+      void id;
+      await h.quine.pullRequests.pollOnce();
+    }],
+    ["PR ohne Merge geschlossen", async (h, id) => {
+      h.scm.prStates[1] = "closed";
+      void id;
+      await h.quine.pullRequests.pollOnce();
+    }],
+    ["Abbruch der Aufgabe", async (h, id) => void (await h.api("POST", `/api/tasks/${id}/cancel`, {}))],
+  ];
+
+  it.each(leaves)("%s: der laufende review-Lauf wird cancelled, der Job geschlossen, ein späteres complete liefert 409", async (_name, leave) => {
+    const h = await setup();
+    const { t } = await inReview(h, "advise");
+    const claim = (await claimReview(h))!;
+    expect((await h.getRun(claim.run.id)).status).toBe("running");
+    await leave(h, t.id);
+    expect((await h.getTask(t.id)).status).not.toBe("in-review");
+
+    const run = await h.getRun(claim.run.id);
+    expect(run.status).toBe("cancelled");
+    expect((await h.quine.storage.jobs.get(claim.job.id))?.status).toBe("done");
+    // der Worker erfährt es über Ereignisse
+    const ev = await h.sendEvents(claim, [{ type: "message", text: "noch da" }]);
+    expect(ev.json).toMatchObject({ cancel: true });
+    const done = await finishReview(h, claim, { findings: [important()] });
+    expect(done.status).toBe(409);
+    expect(marked(h, "review")).toHaveLength(0);
+  });
+
+  it("ein noch nicht abgeholter review-Lauf wird ebenfalls abgebrochen und nie vergeben", async () => {
+    const h = await setup();
+    const { t } = await inReview(h, "advise");
+    const claim = (await claimReview(h))!;
+    // Lauf zurück auf queued, wie nach einem fehlgeschlagenen Versuch mit neuem Job
+    await h.worker(`/jobs/${claim.job.id}/fail`, { lockToken: claim.job.lockToken, error: "Versuch 1" });
+    expect((await h.getRun(claim.run.id)).status).toBe("queued");
+    await h.api("POST", `/api/tasks/${t.id}/request-changes`, { comment: "x" });
+    expect((await h.getRun(claim.run.id)).status).toBe("cancelled");
+    expect(await claimReview(h)).toBeUndefined();
+  });
+
+  it("ein anderer Lauf (build/plan) und andere Aufgaben bleiben unberührt", async () => {
+    const h = await setup();
+    const a = await inReview(h, "advise");
+    const claim = (await claimReview(h))!;
+    const other = await h.task(a.p.id, { title: "Zweite" });
+    await h.queued(other.id);
+    await h.api("POST", `/api/tasks/${other.id}/cancel`, {});
+    expect((await h.getRun(claim.run.id)).status).toBe("running");
+  });
+});
+
+describe("Review-Agent: Scheduler", () => {
+  it("maxParallelRuns gilt auch für review: ein laufender Review belegt den Platz, danach ist er frei", async () => {
+    const h = await setup();
+    const a = await inReview(h, "advise", COMMIT("a"), { maxParallelRuns: 1 });
+    const b = await h.task(a.p.id, { title: "Zweite Aufgabe" });
+    await h.queued(b.id);
+    const review = (await claimReview(h))!;
+    expect(await h.claim({ kinds: ["build"] })).toBeUndefined();
+    await finishReview(h, review, { findings: [] });
+    const next = await h.claim({ kinds: ["build"] });
+    expect(next?.task.id).toBe(b.id);
+  });
+
+  it("build und plan werden nicht von review verdrängt: ohne kinds=review bekommt der Worker nie einen review-Job", async () => {
+    const h = await setup();
+    await inReview(h, "advise");
+    expect(await h.claim({ kinds: ["plan", "build"] })).toBeUndefined();
+    expect((await claimReview(h))?.run.phase).toBe("review");
+  });
+
+  it("kinds=review ist erlaubt, unbekannte Arten weiter nicht", async () => {
+    const h = await setup();
+    expect((await h.worker("/claim", { kinds: ["review", "plan"] })).status).toBe(204);
+    expect((await h.worker("/claim", { kinds: ["nope"] })).status).toBe(400);
+  });
+
+  it("Aufgabe in einem anderen Zustand als in-review bekommt keinen review-Job (z. B. nach Änderungswunsch)", async () => {
+    const h = await setup();
+    const { t } = await inReview(h, "advise");
+    await h.api("POST", `/api/tasks/${t.id}/request-changes`, { comment: "x" });
+    expect(await claimReview(h)).toBeUndefined();
+  });
+});
+
+describe("Review-Agent: Ergebnis prüfen (completeResultSchema)", () => {
+  const bad: [string, unknown][] = [
+    ["unbekanntes Feld am Ergebnis", { findings: [], extra: 1 }],
+    ["unbekanntes Feld am Befund", { findings: [{ ...important(), extra: 1 }] }],
+    ["unbekannte severity", { findings: [{ ...important(), severity: "blocker" }] }],
+    ["Begründung zu lang", { findings: [important({ reason: "x".repeat(2001) })] }],
+    ["Datei zu lang", { findings: [important({ file: "x".repeat(301) })] }],
+    ["Zeile ungültig", { findings: [important({ line: 0 })] }],
+    ["zu viele Befunde", { findings: Array.from({ length: 51 }, () => minor()) }],
+    ["Hinweis zu lang", { notice: "x".repeat(501) }],
+    ["kein Objekt", "text"],
+  ];
+  it.each(bad)("lehnt ab: %s (400, Job bleibt offen)", async (_name, review) => {
+    const h = await setup();
+    await inReview(h, "advise");
+    const claim = (await claimReview(h))!;
+    expect((await finishReview(h, claim, review)).status).toBe(400);
+    expect((await h.getRun(claim.run.id)).status).toBe("running");
+    // danach geht das gültige Ergebnis noch
+    expect((await finishReview(h, claim, { findings: [minor()] })).status).toBe(200);
+  });
+
+  it("an einem build-Job ist review kein Problem für das Schema, ändert aber nichts am Ergebnis", async () => {
+    const h = await setup();
+    const p = await h.project({ automation: "autopilot" });
+    const t = await h.task(p.id);
+    await h.queued(t.id);
+    const claim = (await h.claim({ kinds: ["build"] }))!;
+    const r = await h.worker(`/jobs/${claim.job.id}/complete`, { lockToken: claim.job.lockToken, result: pushResult(t.id, { review: { findings: [] } }) });
+    expect(r.status).toBe(200);
+    expect((await h.getTask(t.id)).status).toBe("in-review");
+  });
+});
+
+describe("Review-Agent: Texte", () => {
+  it("Kommentar: entschärft (@, HTML-Kommentare, Backticks und Zeilenumbrüche in Dateinamen), wichtige zuerst, gekürzt", () => {
+    const text = commentText(COMMIT("a"), {
+      findings: [minor({ reason: "gering" }), important({ file: "a`@b\n.ts", reason: "ping @bob --> <!-- x\nzweite Zeile" })],
+    });
+    expect(text).not.toContain("<!--");
+    expect(text).not.toContain("-->");
+    expect(text).not.toMatch(/@(?!​)/);
+    const lines = text.split("\n").filter((l) => l.startsWith("- "));
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toContain("[wichtig]");
+    expect(lines[1]).toContain("[gering]");
+    expect(lines[0]).not.toContain("`");
+
+    const many = commentText(COMMIT("a"), { findings: Array.from({ length: 40 }, (_, i) => minor({ reason: `Befund ${i}` })) });
+    expect(many).toContain("… und 10 weitere");
+    expect(commentText(COMMIT("a"), { findings: [] })).toContain("keine Befunde");
+    expect(commentText(COMMIT("a"), { notice: "Datei fehlt @x" })).toContain("Datei fehlt @​x");
+  });
+
+  it("Änderungswunsch nennt nur die wichtigen Befunde", () => {
+    const text = gateText(COMMIT("a"), [important(), minor(), important({ file: "z.ts", reason: "zweiter" })]);
+    expect(text).toContain("2 wichtige Befunde");
+    expect(text).toContain("zweiter");
+    expect(text).not.toContain("Name unklar");
+  });
+});
+
+describe("Review-Agent: Zustandsdatei review-agent.json", () => {
+  const fake = (dataDir: string, log: Logger = silentLogger) =>
+    new ReviewAgent({
+      uow: { read: { tasks: { get: async () => ({ id: "t1", projectId: "p1" }) } } } as never,
+      settings: { resolve: () => ({ value: "advise", source: "default" }) } as never,
+      scm: {} as never,
+      dataDir,
+      now: () => new Date("2026-12-08T10:00:00Z"),
+      log,
+    });
+
+  it("überlebt den Neustart ohne Doppelungen: gemerkter Commit wird nicht noch einmal eingestellt", async () => {
+    const h = await setup();
+    const { t } = await inReview(h, "advise", COMMIT("a"));
+    expect(stateFile(h).tasks[t.id]?.pending).toBe(COMMIT("a"));
+    await finishReview(h, (await claimReview(h))!, { findings: [minor()] });
+    expect(stateFile(h).tasks[t.id]).toMatchObject({ reviewed: [COMMIT("a")], gated: [], gateRequests: 0 });
+    expect(stateFile(h).tasks[t.id]?.pending).toBeUndefined();
+
+    const again = fake(h.dataDir);
+    expect(await again.pendingCommit(t.id)).toBeUndefined();
+    await again.notePush(t.id, COMMIT("a")); // derselbe Commit: nichts
+    expect(await again.pendingCommit(t.id)).toBeUndefined();
+    await again.notePush(t.id, COMMIT("b")); // neuer Commit: ja
+    expect(await again.pendingCommit(t.id)).toBe(COMMIT("b"));
+    await again.notePush(t.id, COMMIT("b"));
+    expect(stateFile(h).tasks[t.id]?.reviewed).toEqual([COMMIT("a")]);
+    // das Ergebnis des Laufs bleibt lesbar
+    const run = (await h.api<{ id: string; phase: string }[]>("GET", `/api/tasks/${t.id}/runs`)).json.find((r) => r.phase === "review")!;
+    expect((await again.resultOf(run.id))?.commit).toBe(COMMIT("a"));
+  });
+
+  it("kaputte Datei: Warnung, nichts gemerkt, kein Absturz, danach wird sie neu geschrieben", async () => {
+    const dataDir = tempDir();
+    writeFileSync(join(dataDir, "review-agent.json"), "{ das ist kein JSON");
+    const warn = vi.fn();
+    const agent = fake(dataDir, { ...silentLogger, warn });
+    expect(await agent.pendingCommit("t1")).toBeUndefined();
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0]?.[0])).toContain("review-agent.json");
+    await agent.notePush("t1", COMMIT("a"));
+    expect(JSON.parse(readFileSync(join(dataDir, "review-agent.json"), "utf8")).tasks.t1.pending).toBe(COMMIT("a"));
+  });
+
+  it("Datei mit falschem Inhalt (gültiges JSON, falsche Form) gilt ebenfalls als nichts gemerkt", async () => {
+    const dataDir = tempDir();
+    writeFileSync(join(dataDir, "review-agent.json"), JSON.stringify({ tasks: { t1: { gateRequests: "viele" } } }));
+    const warn = vi.fn();
+    const agent = fake(dataDir, { ...silentLogger, warn });
+    expect(await agent.pendingCommit("t1")).toBeUndefined();
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+
+  it("notePush bei off merkt nichts", async () => {
+    const dataDir = tempDir();
+    const agent = new ReviewAgent({
+      uow: { read: { tasks: { get: async () => ({ id: "t1", projectId: "p1" }) } } } as never,
+      settings: { resolve: () => ({ value: "off", source: "default" }) } as never,
+      scm: {} as never,
+      dataDir,
+      now: () => new Date(),
+      log: silentLogger,
+    });
+    await agent.notePush("t1", COMMIT("a"));
+    expect(existsSync(join(dataDir, "review-agent.json"))).toBe(false);
+  });
+});
+
+describe("Review-Agent: Einstellung im Register", () => {
+  it("review.agent: Typ choice, Projekt, Standard off, Abschnitt review", async () => {
+    const h = await setup();
+    const r = await h.api<{ registry: { key: string; type: string; default: string; options: string[]; scope: string; section: string }[]; sections: { id: string }[] }>("GET", "/api/settings");
+    expect(r.json.registry.find((e) => e.key === "review.agent")).toMatchObject({ type: "choice", default: "off", options: ["off", "advise", "gate"], scope: "project", section: "review" });
+    expect(r.json.sections.some((s) => s.id === "review")).toBe(true);
+  });
+});
+
+export type { SetupOptions };

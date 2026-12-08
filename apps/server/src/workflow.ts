@@ -11,7 +11,17 @@ export type EventQueue = FactoryEvent[];
  * `via` (und `reason`) vorgemerkt. Verbotene Übergänge werfen `InvalidTransitionError` (HTTP 409).
  */
 export class TaskWorkflow {
+  private onLeaveInReview: ((tx: StorageProvider, taskId: Id) => Promise<void>) | undefined;
+
   constructor(private readonly now: () => Date) {}
+
+  /**
+   * Hook: Die Aufgabe verlässt `in-review` (Änderungswunsch, `checks-failed`, Merge, PR geschlossen, Abbruch). Läuft in der
+   * Transaktion der Statusänderung; der Worker-Dienst bricht damit offene Läufe der Phase `review` ab (Entscheidung 0022, Baustein C).
+   */
+  setOnLeaveInReview(fn: ((tx: StorageProvider, taskId: Id) => Promise<void>) | undefined): void {
+    this.onLeaveInReview = fn;
+  }
 
   /** Wendet `event` auf die Aufgabe an. Läuft in der Transaktion `tx`; Ereignisse landen in `out`. */
   async apply(tx: StorageProvider, taskId: Id, event: WorkflowEvent, out: EventQueue, reason?: string): Promise<Task> {
@@ -62,6 +72,7 @@ export class TaskWorkflow {
     reason: string | undefined,
   ): Promise<Task> {
     const updated = await tx.tasks.update(task.id, { status, updatedAt: this.now().toISOString() });
+    if (task.status === "in-review" && status !== "in-review") await this.onLeaveInReview?.(tx, task.id);
     out.push({ type: "task.status", taskId: task.id, status, via, ...(reason === undefined ? {} : { reason }) });
     return updated;
   }

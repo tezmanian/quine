@@ -214,3 +214,21 @@ export interface SessionResult {
   expiresAt: string;
   user: MeView;
 }
+
+/** Befund des Review-Agenten (Entscheidung 0022, Baustein C) */
+export interface ReviewFinding {
+  severity: "important" | "minor";
+  file: string;
+  line?: number;
+  reason: string;
+}
+
+/** Antwort von `GET /api/runs/:id/review`: Befunde oder ein Hinweis (`notice`) */
+export interface RunReview {
+  runId: string;
+  taskId: string;
+  commit: string;
+  at: string;
+  findings: ReviewFinding[];
+  notice: string | null;
+}
