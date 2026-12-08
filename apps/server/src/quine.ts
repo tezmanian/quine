@@ -8,6 +8,7 @@ import { Intake, TrackerRegistry } from "./intake.js";
 import { consoleLogger } from "./log.js";
 import { PluginAdmin, type PluginEntry } from "./plugin-admin.js";
 import { PullRequests, ScmRegistry } from "./pull-requests.js";
+import { ReviewFeedbackIntake } from "./review-feedback.js";
 import { PluginsConfigStore } from "./plugins-config.js";
 import { PatchStore } from "./patch-store.js";
 import { RunHistory } from "./run-history.js";
@@ -204,13 +205,15 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   const scm = new ScmRegistry(host);
   const trackers = new TrackerRegistry(host);
   const ci = new CiRepair({ uow, workflow, settings, trackers, dataDir: config.dataDir, now, log });
-  const pullRequests = new PullRequests({ uow, workflow, scm, config, log, reportError: (error, source) => reportError(error, source), ci });
+  const review = new ReviewFeedbackIntake({ uow, trackers, dataDir: config.dataDir, now, log });
+  const pullRequests = new PullRequests({ uow, workflow, scm, config, log, reportError: (error, source) => reportError(error, source), ci, review });
   const worker = new WorkerService({ uow, scheduler, workflow, config, pullRequests, history, patches, ci, now, log });
   const tasks = new TaskService({ uow, workflow, worker, scm, trackers, log, now, autoTriage: options.autoTriage ?? true });
   // `deps.planEarly`: Plant das Projekt schon vor den Abhängigkeiten? Der Scheduler und die Ticket-Annahme fragen dasselbe.
   const planEarlyDef = REGISTRY.find((e): e is BoolSettingDef => e.key === "deps.planEarly" && e.type === "bool");
   const planEarly = (projectId: string): boolean => (planEarlyDef ? settings.resolve(planEarlyDef, projectId).value : false);
   const intake = new Intake({ uow, tasks, workflow, trackers, bus, config, log, now, planEarly, reportError: (error, source) => reportError(error, source) });
+  review.setTasks(tasks);
   scheduler.setExternalBlocker((taskId, context) => intake.isExternallyBlocked(taskId, context));
   scheduler.setPlanEarly(planEarly);
 

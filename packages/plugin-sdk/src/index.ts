@@ -256,6 +256,24 @@ export interface CheckRun {
   url?: string;
 }
 
+/**
+ * Ein Beitrag aus dem Review eines Pull Requests (Entscheidung 0022, Baustein B).
+ * `id`: bei einem Review (`kind: "review"`) die Review-ID, bei einem Zeilen-Kommentar (`kind: "comment"`) `"<reviewId>:<commentId>"`;
+ * so lässt sich ein Kommentar über den Teil vor dem Doppelpunkt seinem Review zuordnen.
+ */
+export interface ReviewFeedback {
+  id: string;
+  author: string;
+  kind: "review" | "comment";
+  /** Nur bei `review` */
+  state?: "changes_requested" | "approved" | "commented";
+  body: string;
+  /** Nur bei Zeilen-Kommentaren: Datei und Zeile */
+  path?: string;
+  line?: number;
+  createdAt: IsoDate;
+}
+
 export interface ScmProvider {
   id: string; // "github", "gitlab" …
   cloneUrl(repoUrl: string): Promise<string>;
@@ -274,6 +292,12 @@ export interface ScmProvider {
   getCheckLog?(repoUrl: string, checkId: string, opts: { maxBytes: number }): Promise<string>;
   /** Fehlgeschlagene Läufe eines PR einmal neu starten (gegen wackelige Tests). */
   rerunFailedChecks?(repoUrl: string, number: number): Promise<void>;
+  /**
+   * Reviews und Zeilen-Kommentare eines PR (Entscheidung 0022, Baustein B), keine normalen PR-Kommentare. `since` filtert Reviews
+   * nach `createdAt`, nicht deren Zeilen-Kommentare (sie entstehen vor dem Absenden); Kommentare kommen nur zu gelieferten Reviews.
+   * Das Plugin liefert nur Beiträge von Personen, die der Hoster als berechtigt einstuft (bei GitHub: OWNER, MEMBER, COLLABORATOR).
+   */
+  listReviewFeedback?(repoUrl: string, number: number, opts?: { since?: IsoDate }): Promise<ReviewFeedback[]>;
 }
 
 // ---------------------------------------------------------------------------

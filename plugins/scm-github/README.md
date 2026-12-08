@@ -21,8 +21,11 @@
 | `getChecks` | Kopf-Commit des PR und die Check-Runs dazu (paginiert), abgebildet auf `CheckRun` |
 | `getCheckLog` | Ende des Job-Logs (höchstens `maxBytes`), ohne ANSI-Sequenzen und ohne Token. GitHub leitet auf einen anderen Host weiter (vorab signierte Adresse): Das Plugin folgt von Hand, nur über https und nur zu `*.actions.githubusercontent.com` und `*.blob.core.windows.net`, und schickt dorthin **keinen** Authorization-Header |
 | `rerunFailedChecks` | Workflow-Läufe zum Kopf-Commit, die fehlgeschlagen sind, per „Re-run failed jobs“ neu starten; 403 ohne Actions-Recht: klare Meldung |
+| `listReviewFeedback` | Reviews (`pulls.listReviews`) und Zeilen-Kommentare (`pulls.listReviewComments`), paginiert, nur von `author_association` OWNER, MEMBER oder COLLABORATOR; PENDING und DISMISSED entfallen; `since` gilt nur für Reviews; Kommentar-id `<reviewId>:<commentId>`. Zum Lesen genügt das Token-Recht „Pull requests: Read“ |
 
 Fehler der API sind `ScmError` mit klarer Meldung (HTTP-Status, Text von GitHub, Hinweis bei 401/403/404). **Das Token steht nie in einer Meldung**, auch nicht, wenn GitHub es selbst zurückgibt (es wird durch `***` ersetzt).
+
+Hinweis zu `listReviewFeedback`: Der Filter auf `author_association` ist die erste Stufe; ein COLLABORATOR kann auf GitHub auch nur Leserechte haben. Deshalb sollte zusätzlich `approvers` im Tracker-Plugin gesetzt sein (leer heißt „jeder mit diesen Rechten“). Der Wert hängt an der Sicht des Tokens; fehlt er, fällt der Beitrag weg.
 
 Rechte laut Manifest: Netzwerk `api.github.com`, `github.com` sowie `*.actions.githubusercontent.com` und `*.blob.core.windows.net` (nur für die Weiterleitung beim Abruf von Job-Logs); Secret `GITHUB_TOKEN`; kein Prozess, kein Dateizugriff.
 
