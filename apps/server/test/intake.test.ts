@@ -1689,7 +1689,7 @@ describe("Neustart per Label: Annahme", () => {
     setComments(h, [
       comment(1, "alice", -60_000, "alter Kommentar vor dem Ende"),
       comment(2, "bob", 5_000, "Kommentar eines anderen"),
-      comment(3, "alice", 10_000, `Bitte @bob anpingen <!-- quine:x --> ${"y".repeat(30_000)}`),
+      comment(3, "alice", 10_000, `Bitte @bob anpingen <!-- versteckt --> ${"y".repeat(30_000)}`),
     ]);
     await h.quine.intake.pollOnce();
     const after = await h.getTask(task.id);
@@ -1699,7 +1699,7 @@ describe("Neustart per Label: Annahme", () => {
     expect(section).toContain("Bitte");
     expect(section).not.toContain("alter Kommentar");
     expect(section).not.toContain("eines anderen");
-    expect(section).not.toContain("<!-- quine:x");
+    expect(section).not.toContain("<!-- versteckt");
     expect(section).not.toMatch(/(^|\s)@bob/);
     expect(section.length).toBeLessThan(20_300);
   });
