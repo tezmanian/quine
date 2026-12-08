@@ -27,6 +27,7 @@ test("Export als Download, Import mit Vorschau und Bericht", async ({ page }, te
   await page.getByTestId("export-submit").click();
   await expect(page).toHaveURL(/exportError=nothing_selected/);
   await expect(page.getByTestId("export-error")).toContainText("Nichts ausgewählt");
+  await page.goto("/admin/transfer"); // ohne den Fehlercode in der Adresse weiter
 
   // ---- Export: Haken setzen, Download
   await page.getByLabel(`Projekt ${name}`, { exact: true }).check();
