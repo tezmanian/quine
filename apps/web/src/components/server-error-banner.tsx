@@ -1,6 +1,5 @@
 "use client";
 
-import { usePathname } from "next/navigation";
 import { useState } from "react";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -16,7 +15,6 @@ interface Notice {
 export function ServerErrorBanner() {
   const [notices, setNotices] = useState<Notice[]>([]);
   const { connected } = useEvents();
-  const onLogin = usePathname() === "/login"; // dort gibt es keine Verbindung (keine Sitzung)
 
   useQuineEvents((event) => {
     if (event.type !== "server.error") return;
@@ -25,7 +23,7 @@ export function ServerErrorBanner() {
 
   return (
     <div className="space-y-2" data-testid="server-notices">
-      {!connected && !onLogin && (
+      {!connected && (
         <p className="text-xs text-muted-foreground" data-testid="live-status">
           Live-Verbindung zum Server fehlt oder wird aufgebaut. Die Seite aktualisiert sich dann nicht von selbst.
         </p>
