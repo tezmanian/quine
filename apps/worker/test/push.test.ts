@@ -663,7 +663,8 @@ describe("Commits des Agents (Entscheidung 0026)", () => {
     const t = await runTask(s);
     expect(t.status).toBe("failed");
     expect(failMessages(s).at(-1)).toMatch(expected);
-    expect(refs(s.remote)).toEqual(["refs/heads/main"]);
+    // Die Zwischensicherung quine-wip/<id> darf existieren (gescheiterter Lauf); wichtig ist: kein quine/<id>-Branch.
+    expect(refs(s.remote).filter((r) => !r.startsWith("refs/heads/quine-wip/"))).toEqual(["refs/heads/main"]);
     expect(s.gitCalls.filter((c) => c.args.includes("push") && c.args.some((a) => a.startsWith("HEAD:")))).toEqual([]);
   };
 
