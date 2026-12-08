@@ -4,7 +4,7 @@
 
 ## Einrichten
 
-1. Ein **fein granuliertes Token** anlegen (GitHub → Settings → Developer settings → Personal access tokens → Fine-grained): nur die nötigen Repos, Berechtigungen **Contents: Read and write** und **Pull requests: Read and write**. Für die Reparatur roter CI (Entscheidung 0022) zusätzlich **Checks: Read** (Check-Runs zum Kopf-Commit; ohne dieses Recht bleibt die Reparatur aus) und **Actions: Read and write**: *Read* für die Logs der CI-Jobs, *Write* für „Re-run failed jobs“. Fehlt das Recht, startet Quine die CI nicht neu und liest die Logs nur, soweit das Token es erlaubt.
+1. Ein **fein granuliertes Token** anlegen (GitHub → Settings → Developer settings → Personal access tokens → Fine-grained): nur die nötigen Repos, Berechtigungen **Contents: Read and write** und **Pull requests: Read and write**. Für die Reparatur roter CI (Entscheidung 0022) zusätzlich **Actions: Read and write**: *Read* für die CI-Jobs zum Kopf-Commit und ihre Logs, *Write* für „Re-run failed jobs“. Ein Recht „Checks“ gibt es für fein granulierte Tokens nicht; das Plugin liest dann die Jobs der Workflow-Läufe statt der Check-Runs (nur GitHub Actions, Checks anderer Dienste sieht es so nicht). Fehlt das Recht, startet Quine die CI nicht neu und liest die Logs nur, soweit das Token es erlaubt.
 2. Als Secret ablegen: `GITHUB_TOKEN=<Token>` in `<QUINE_DATA_DIR>/.env` des Servers **und** des Workers (steht in `.gitignore`) oder als Umgebungsvariable. Das Token gelangt nie in die Sandbox.
 3. Beim Anlegen eines Projekts: `scmPlugin: "@quine/plugin-scm-github"`, `repoUrl: "https://github.com/<owner>/<repo>"`. Andere Adressen lehnt der Server mit 400 ab.
 4. Optional in `plugins.json` (Server): `"@quine/plugin-scm-github": { "defaultBase": "main" }` – der Branch, in den Pull Requests zielen.
@@ -18,7 +18,7 @@
 | `openPullRequest` | `pulls.create`; gibt es für den Branch schon einen offenen PR (422), wird er zurückgegeben |
 | `getPullRequest` | `open`, `closed` oder `merged` |
 | `comment` | Kommentar unter dem PR (`issues.createComment`) |
-| `getChecks` | Kopf-Commit des PR und die Check-Runs dazu (paginiert), abgebildet auf `CheckRun` |
+| `getChecks` | Kopf-Commit des PR und die Check-Runs dazu (paginiert), abgebildet auf `CheckRun`; bei 403 (fein granuliertes Token) die Jobs der Workflow-Läufe zum Kopf-Commit über die Actions-API |
 | `getCheckLog` | Ende des Job-Logs (höchstens `maxBytes`), ohne ANSI-Sequenzen und ohne Token. GitHub leitet auf einen anderen Host weiter (vorab signierte Adresse): Das Plugin folgt von Hand, nur über https und nur zu `*.actions.githubusercontent.com` und `*.blob.core.windows.net`, und schickt dorthin **keinen** Authorization-Header |
 | `rerunFailedChecks` | Workflow-Läufe zum Kopf-Commit, die fehlgeschlagen sind, per „Re-run failed jobs“ neu starten; 403 ohne Actions-Recht: klare Meldung |
 | `listReviewFeedback` | Reviews (`pulls.listReviews`) und Zeilen-Kommentare (`pulls.listReviewComments`), paginiert, nur von `author_association` OWNER, MEMBER oder COLLABORATOR; PENDING und DISMISSED entfallen; `since` gilt nur für Reviews; Kommentar-id `<reviewId>:<commentId>`. Zum Lesen genügt das Token-Recht „Pull requests: Read“ |
