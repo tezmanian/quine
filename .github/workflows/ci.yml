@@ -1,9 +1,24 @@
 name: CI
 
+# Reine Doku-Änderungen (Markdown, docs/, inbox/) brauchen keine CI. Ändert ein PR auch nur eine andere Datei, läuft alles.
+# Kein Code liest diese Dateien (geprüft 2026-12-08); wer das ändert, nimmt die Datei hier heraus.
 on:
   pull_request:
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+      - "inbox/**"
   push:
     branches: [main]
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+      - "inbox/**"
+
+# Ein neuer Push auf denselben PR bricht den laufenden Durchlauf ab (auf main nie).
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
