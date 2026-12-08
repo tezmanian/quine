@@ -217,3 +217,70 @@ describe("PluginHost.loadAll", () => {
     ]);
   });
 });
+
+describe("PluginHost: credentials (Entscheidung 0023)", () => {
+  /** Legt Plugin-Ordner mit Manifest und leerer Einstiegsdatei an. */
+  async function tempPlugins(points: Record<string, string>): Promise<string> {
+    const { mkdtemp, mkdir, writeFile } = await import("node:fs/promises");
+    const { tmpdir } = await import("node:os");
+    const dir = await mkdtemp(join(tmpdir(), "quine-core-credentials-"));
+    for (const [name, extensionPoint] of Object.entries(points)) {
+      await mkdir(join(dir, name, "dist"), { recursive: true });
+      await writeFile(join(dir, name, "dist", "index.js"), "");
+      await writeFile(
+        join(dir, name, "quine-plugin.json"),
+        JSON.stringify({ name: `@quine/plugin-${name}`, version: "0.0.0", extensionPoint, displayName: name, description: name, permissions: {}, configSchema: { type: "object" } }),
+      );
+    }
+    return dir;
+  }
+
+  const check = { verify: async () => undefined };
+
+  function capture() {
+    const seen: Record<string, unknown> = {};
+    const importModule = async (path: string) => ({
+      default: (ctx: Record<string, unknown>) => {
+        seen[path.split(/[\\/]/).slice(-3, -2)[0] ?? path] = "credentials" in ctx ? ctx["credentials"] : "fehlt";
+        return {};
+      },
+    });
+    return { seen, importModule };
+  }
+
+  it("das auth-Plugin bekommt ctx.credentials; die Funktion wird erst beim Laden gerufen", async () => {
+    const dir = await tempPlugins({ "auth-x": "auth" });
+    const { seen, importModule } = capture();
+    const credentials = vi.fn(() => check);
+    const { host: h } = host({ pluginsDir: dir, importModule, credentials });
+    expect(credentials).not.toHaveBeenCalled();
+    await h.load(await discovered(h, "@quine/plugin-auth-x"));
+    expect(credentials).toHaveBeenCalledTimes(1);
+    expect(seen["auth-x"]).toBe(check);
+  });
+
+  it("Plugins aller anderen Erweiterungspunkte bekommen kein credentials", async () => {
+    const points = { "a-x": "agent", "n-x": "notifier", "s-x": "scm", "t-x": "tracker", "w-x": "workflow-step", "au-x": "auth" };
+    const dir = await tempPlugins(points);
+    const { seen, importModule } = capture();
+    const credentials = vi.fn(() => check);
+    const { host: h } = host({ pluginsDir: dir, importModule, credentials });
+    const { plugins } = await h.discover();
+    for (const p of plugins) await h.load(p);
+    expect(seen["au-x"]).toBe(check);
+    for (const key of ["a-x", "n-x", "s-x", "t-x", "w-x"]) expect(seen[key], key).toBe("fehlt");
+    expect(credentials).toHaveBeenCalledTimes(1);
+  });
+
+  it("ohne Option bleibt das Feld leer; liefert die Funktion undefined, auch", async () => {
+    const dir = await tempPlugins({ "auth-x": "auth" });
+    const a = capture();
+    const one = host({ pluginsDir: dir, importModule: a.importModule });
+    await one.host.load(await discovered(one.host, "@quine/plugin-auth-x"));
+    expect(a.seen["auth-x"]).toBe("fehlt");
+    const b = capture();
+    const two = host({ pluginsDir: dir, importModule: b.importModule, credentials: () => undefined });
+    await two.host.load(await discovered(two.host, "@quine/plugin-auth-x"));
+    expect(b.seen["auth-x"]).toBe("fehlt");
+  });
+});

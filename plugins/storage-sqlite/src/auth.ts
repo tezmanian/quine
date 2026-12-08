@@ -1,8 +1,8 @@
 import { and, eq, gt, lte } from "drizzle-orm";
 import type { BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
-import type { AuthState, AuthStore, Id, IsoDate, Session, User, UserIdentity } from "@quine/plugin-sdk";
+import type { AuthState, AuthStore, Id, IsoDate, Session, User, UserCredential, UserIdentity } from "@quine/plugin-sdk";
 import { SqliteRepo, type Scope } from "./repo.js";
-import { authStates, sessions, userIdentities, users } from "./schema.js";
+import { authStates, sessions, userCredentials, userIdentities, users } from "./schema.js";
 
 /**
  * Benutzer, Identitäten, Sitzungen und Anmelde-States (Entscheidung 0017).
@@ -13,6 +13,7 @@ export class SqliteAuth implements AuthStore {
   readonly identities: SqliteRepo<UserIdentity>;
   readonly sessions: SqliteRepo<Session>;
   readonly states: SqliteRepo<AuthState>;
+  readonly credentials: SqliteRepo<UserCredential>;
 
   constructor(
     private readonly db: BetterSQLite3Database,
@@ -23,10 +24,15 @@ export class SqliteAuth implements AuthStore {
     this.identities = new SqliteRepo<UserIdentity>("Identität", db, userIdentities, none, scope);
     this.sessions = new SqliteRepo<Session>("Sitzung", db, sessions, none, scope);
     this.states = new SqliteRepo<AuthState>("State", db, authStates, none, scope);
+    this.credentials = new SqliteRepo<UserCredential>("Zugangsdaten", db, userCredentials, none, scope);
   }
 
   async findIdentity(provider: string, subject: string): Promise<UserIdentity | undefined> {
     return (await this.identities.list({ provider, subject }, { limit: 1 }))[0];
+  }
+
+  async findCredentialByLogin(login: string): Promise<UserCredential | undefined> {
+    return (await this.credentials.list({ login: login.toLowerCase() }, { limit: 1 }))[0];
   }
 
   async findSessionByHash(tokenHash: string): Promise<Session | undefined> {

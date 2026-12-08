@@ -1,6 +1,6 @@
 import Database from "better-sqlite3";
 import { describe, expect, it } from "vitest";
-import type { AuthState, Session, User, UserIdentity } from "@quine/plugin-sdk";
+import type { AuthState, Session, User, UserCredential, UserIdentity } from "@quine/plugin-sdk";
 import { openStorage, seedParents, task, tempDbPath } from "./helpers.js";
 
 const T0 = "2026-12-07T10:00:00.000Z";
@@ -141,5 +141,51 @@ describe("AuthStore", () => {
       }),
     ).rejects.toThrow("Abbruch");
     expect(await storage.auth.users.get("u9")).toBeUndefined();
+  });
+});
+
+describe("Passwort-Hashes (Entscheidung 0023)", () => {
+  const credential = (over: Partial<UserCredential> = {}): UserCredential => ({
+    id: "u1",
+    login: "ada",
+    hash: "$scrypt$ln=17,r=8,p=1$c2FsdA$aGFzaA",
+    mustChange: true,
+    updatedAt: T0,
+    ...over,
+  });
+
+  it("die Migration legt user_credentials an", async () => {
+    const path = tempDbPath();
+    await openStorage({ path });
+    const raw = new Database(path, { readonly: true });
+    const columns = raw.prepare("pragma table_info(user_credentials)").all().map((r) => (r as { name: string }).name);
+    expect(columns).toEqual(["id", "login", "hash", "must_change", "updated_at"]);
+    raw.close();
+  });
+
+  it("Repo: anlegen, ändern, mustChange als Boolean", async () => {
+    const auth = (await openStorage()).auth;
+    await auth.users.insert(user());
+    expect(await auth.credentials.insert(credential())).toEqual(credential());
+    expect(await auth.credentials.update("u1", { mustChange: false, updatedAt: T1 })).toEqual(credential({ mustChange: false, updatedAt: T1 }));
+    expect(await auth.credentials.get("u2")).toBeUndefined();
+  });
+
+  it("findCredentialByLogin: Groß-/Kleinschreibung egal, unbekannt = undefined", async () => {
+    const auth = (await openStorage()).auth;
+    await auth.users.insert(user());
+    await auth.credentials.insert(credential());
+    expect(await auth.findCredentialByLogin("ADA")).toEqual(credential());
+    expect(await auth.findCredentialByLogin("ada")).toEqual(credential());
+    expect(await auth.findCredentialByLogin("bob")).toBeUndefined();
+  });
+
+  it("der Login ist eindeutig; der Fremdschlüssel verlangt einen Benutzer", async () => {
+    const auth = (await openStorage()).auth;
+    await auth.users.insert(user());
+    await auth.users.insert(user({ id: "u2", displayName: "Bob" }));
+    await auth.credentials.insert(credential());
+    await expect(auth.credentials.insert(credential({ id: "u2" }))).rejects.toThrow(/UNIQUE/);
+    await expect(auth.credentials.insert(credential({ id: "nobody", login: "x" }))).rejects.toThrow(/FOREIGN KEY/);
   });
 });

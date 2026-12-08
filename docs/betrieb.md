@@ -125,6 +125,20 @@ docker compose ps                 # Zustand und Healthchecks
 - Nur `web` (3000) und der WebSocket `/events` (3001) sind veröffentlicht; der Server ist sonst nur im Compose-Netz erreichbar. Datenbank-Volume nur am Server.
 - Keine Secrets ins Repo: `deploy/.env` ist durch `.gitignore` ausgeschlossen.
 
+## 6b. Anmeldung mit eigenen Benutzern (auth-local)
+
+Für Umgebungen ohne GitHub (Entscheidung 0023). Das Plugin hat keine Secrets und wird deshalb nur aktiv, wenn es eingeschaltet ist: in `<QUINE_DATA_DIR>/plugins.json` (oder über die Plugin-Seite der Web-UI)
+
+```json
+{ "@quine/plugin-auth-local": { "enabled": true } }
+```
+
+1. `QUINE_BOOTSTRAP_ADMIN=<login>` in `deploy/.env` setzen (Buchstaben, Ziffern, `. _ @ -`) und den Server neu starten.
+2. Beim Start ohne Benutzer legt der Server den Admin an und schreibt das **Einmalpasswort einmal auf die Konsole** (`docker compose logs server`; Zeile „Einmalpasswort für <login>: …“). Es geht nicht ins Log-File des Servers und in keine Ereignisse, steht aber in der Ausgabe des Containers: Container-Logs entsprechend schützen und das Passwort gleich ändern.
+3. Mit dem Einmalpasswort anmelden; die Web-UI schickt sofort auf „Passwort ändern“ (12 bis 256 Zeichen).
+4. **Solange der Bootstrap-Admin sein Passwort nicht geändert hat, erzeugt jeder Start ein neues Einmalpasswort** (das alte wird ungültig, seine Sitzungen enden), damit kein Zugang verloren geht. Bei einem Neustart in Schleife erscheint es entsprechend oft in der Konsole. Nach dem Wechsel passiert beim Start nichts mehr.
+5. Weitere Benutzer legt ein Admin unter *Einstellungen → Benutzer* an („Benutzer anlegen“); das Einmalpasswort wird einmal angezeigt. Wer sein Passwort vergisst, bekommt von einem Admin ein neues („Passwort zurücksetzen“). Einen Weg per E-Mail gibt es noch nicht; ist kein Admin mehr erreichbar, hilft `QUINE_UI_TOKEN` (Admin-Schlüssel) oder das Entfernen von `enabled` aus `plugins.json`.
+
 ## 6a. Notausgang: Anmeldung über ein auth-Plugin klappt nicht
 
 Ist ein auth-Plugin aktiv (alle seine Secrets sind gesetzt), ist `QUINE_WEB_PASSWORD` abgeschaltet. Ist die OAuth App falsch eingerichtet (z. B. falsche Rückrufadresse), kommt man über die Web-UI nicht mehr hinein.
