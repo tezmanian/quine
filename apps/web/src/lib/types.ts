@@ -137,6 +137,20 @@ export interface ProviderInfo {
 
 export type UserRoleName = "viewer" | "member" | "admin";
 
+/** Aktionen der Oberfläche; die Namen kommen vom Server (`UI_ACTIONS` in `apps/server/src/roles.ts`). */
+export type UiActionName =
+  | "createTask"
+  | "decidePlan"
+  | "cancelTask"
+  | "retryTask"
+  | "startTask"
+  | "requestChanges"
+  | "manageProjects"
+  | "configurePlugins"
+  | "saveSettings"
+  | "deletePatch"
+  | "manageUsers";
+
 /** Wer ich bin (`GET /api/me`); ohne auth-Plugin `system`/`admin`. */
 export interface MeView {
   id: string;
@@ -145,6 +159,10 @@ export interface MeView {
   disabled?: boolean;
   createdAt?: string;
   lastLoginAt?: string;
+  /** Erlaubte UI-Aktionen aus `ROUTE_ACCESS` des Servers; fehlt das Feld, ist nichts erlaubt */
+  actions?: Partial<Record<UiActionName, boolean>>;
+  /** Je Aktion die nötige Rolle (für Hinweise) */
+  requiredRoles?: Partial<Record<UiActionName, UserRoleName>>;
 }
 
 /** Benutzer für die Verwaltung (`GET /api/users`, nur admin). */
