@@ -85,6 +85,10 @@ export interface WorkerSettingsReport {
     /** Harte Obergrenze des Agent-Plugins in ms */
     "agent.maxTimeoutMs"?: number | null;
   };
+  /** Laufende Jobs laut Meldung des Workers (der Server ordnet Jobs keinem Worker zu) */
+  jobs: { jobId: string; runId: string; taskId: string; kind: string; startedAt: string }[];
+  /** Vom Server berechnet: letzte Meldung jünger als 5 Minuten */
+  reachable: boolean;
 }
 
 export interface SettingsView {

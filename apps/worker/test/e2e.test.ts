@@ -1024,6 +1024,32 @@ describe("Ende-zu-Ende: Einstellungen der Web-UI (Entscheidung 0019, Baustein B)
     expect(w.effective["agent.timeoutMs"]).toEqual({ value: 1_800_000, source: "file" });
   });
 
+  it("runningJobs: belegt der Job einen Platz, steht er in der Liste, danach ist sie leer; der Server bekommt ihn mit der Meldung", async () => {
+    const flags = { started: false, cancelled: false };
+    const script = async function* (): AsyncGenerator<AgentEvent> {
+      yield { type: "message", text: "gestartet" };
+      flags.started = true;
+      for (let i = 0; i < 500 && !flags.cancelled; i++) await sleep(20);
+      yield { type: "done", ok: false, summary: "abgebrochen" };
+    };
+    const agent = { flags, script, onCancel: () => void (flags.cancelled = true) };
+    const s = await createStack({ agent: { script: agent.script, onCancel: agent.onCancel } });
+    const p = await s.project();
+    const t = await s.task(p.id);
+    expect(s.prepared.worker.runningJobs()).toEqual([]);
+    await s.start();
+    await waitFor(() => agent.flags.started, 5000, "Agent gestartet");
+    const running = s.prepared.worker.runningJobs();
+    expect(running).toHaveLength(1);
+    expect(running[0]).toMatchObject({ taskId: t.id, kind: expect.any(String) });
+    await s.prepared.settings.refresh();
+    const w = (await s.api<{ workers: { jobs: { jobId: string; taskId: string }[] }[] }>("GET", "/api/settings")).json.workers[0];
+    expect(w?.jobs.map((j) => j.taskId)).toEqual([t.id]);
+    await s.stop();
+    expect(s.outcomes).toHaveLength(1);
+    expect(s.prepared.worker.runningJobs()).toEqual([]);
+  });
+
   describe("Zeitlimit agent.timeoutMs", () => {
     function waiting() {
       const flags = { started: false, cancelled: false };

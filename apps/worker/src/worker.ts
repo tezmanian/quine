@@ -1,5 +1,5 @@
 import type { AgentAdapter, Logger, SandboxProvider, ScmProvider } from "@quine/plugin-sdk";
-import { HttpError, type ClaimResult, type ServerApi } from "./api.js";
+import { HttpError, type ClaimResult, type RunningJobInfo, type ServerApi } from "./api.js";
 import type { WorkerConfig } from "./config.js";
 import { JobRun, type JobOutcome } from "./job.js";
 import { MAX_UI_CONCURRENCY, fixedSettings, type SettingsReader } from "./settings.js";
@@ -63,6 +63,11 @@ export class Worker {
 
   constructor(private readonly deps: WorkerDeps) {
     this.settings = deps.settings ?? fixedSettings(deps.config.concurrency);
+  }
+
+  /** Die laufenden Jobs für die Meldung an den Server (`POST /worker/settings`) */
+  runningJobs(): RunningJobInfo[] {
+    return [...this.active].map((run) => run.info());
   }
 
   get activeJobs(): number {

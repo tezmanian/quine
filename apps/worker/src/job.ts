@@ -1,5 +1,5 @@
 import type { AgentAdapter, AgentEvent, Logger, SandboxProvider, ScmProvider, Workspace } from "@quine/plugin-sdk";
-import { HttpError, isTransient, type ClaimResult, type CompleteResult, type ServerApi } from "./api.js";
+import { HttpError, isTransient, type ClaimResult, type CompleteResult, type RunningJobInfo, type ServerApi } from "./api.js";
 import type { WorkerConfig } from "./config.js";
 import { changedFiles } from "./git-status.js";
 import { createPatch, type GitBufferRunner } from "./patch.js";
@@ -98,6 +98,7 @@ export class JobRun {
   private readonly heartbeat: Heartbeat;
   private readonly lockToken: string;
   private readonly runId: string;
+  private readonly startedAt = new Date().toISOString();
 
   constructor(
     private readonly deps: JobDeps,
@@ -129,6 +130,12 @@ export class JobRun {
       log: deps.log,
       ...(deps.sleep ? { sleep: deps.sleep } : {}),
     });
+  }
+
+  /** Kennzahlen für die Anzeige „laufende Jobs“ in der Web-UI */
+  info(): RunningJobInfo {
+    const { job, run, task } = this.result.claim;
+    return { jobId: job.id, runId: run.id, taskId: task.id, kind: job.kind, startedAt: this.startedAt };
   }
 
   get jobId(): string {

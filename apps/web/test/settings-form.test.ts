@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { describeOrigin, describeProjectOrigin, fieldOf, formatValue, parseInput, patchFromForm, resetPatch, sectionsFor, timeoutWarning, toDisplay } from "@/lib/settings-form";
-import { globalRows, projectRows } from "@/lib/settings-page";
+import { globalRows, projectRows, workerRows } from "@/lib/settings-page";
 import type { ProjectSettingEntry, SettingDef, SettingsView } from "@/lib/types";
 
 const form = (values: Record<string, string>): FormData => {
@@ -35,6 +35,8 @@ const view = (over: Partial<SettingsView> = {}): SettingsView => ({
 });
 const report = (over: Record<string, unknown> = {}) => ({
   workerId: "w",
+  jobs: [] as { jobId: string; runId: string; taskId: string; kind: string; startedAt: string }[],
+  reachable: true,
   reportedAt: "2026-12-07T10:00:00Z",
   effective: { "worker.concurrency": { value: 3, source: "env" as const }, "agent.timeoutMs": { value: 5_400_000, source: "file" as const }, "agent.maxTimeoutMs": 14_400_000 },
   ...over,
@@ -140,6 +142,30 @@ describe("resetPatch", () => {
   });
 });
 
+describe("workerRows", () => {
+  it("leer: keine Zeilen", () => {
+    expect(workerRows(view())).toEqual([]);
+  });
+  it("sortiert jüngste zuerst, bei Gleichstand nach Kennung", () => {
+    const rows = workerRows(
+      view({ workers: [report({ workerId: "b" }), report({ workerId: "a" }), report({ workerId: "neu", reportedAt: "2026-12-07T11:00:00Z" })] }),
+    );
+    expect(rows.map((r) => r.workerId)).toEqual(["neu", "a", "b"]);
+  });
+  it("Status als Text und Quelle je Wert", () => {
+    const [ok, tot] = workerRows(view({ workers: [report({ workerId: "ok" }), report({ workerId: "tot", reachable: false })] }));
+    expect(ok?.status).toBe("erreichbar");
+    expect(tot?.status).toBe("nicht erreichbar");
+    expect(ok?.values.map((v) => v.text)).toEqual(["3 (Umgebung des Workers)", "90 Minuten (worker-plugins.json)"]);
+    expect(ok?.reportedAt).toBe(new Date("2026-12-07T10:00:00Z").toLocaleString("de-DE"));
+  });
+  it("laufende Jobs verlinken auf die Aufgabe", () => {
+    const job = { jobId: "j1", runId: "r1", taskId: "t1", kind: "build", startedAt: "2026-12-07T10:00:00Z" };
+    const [row] = workerRows(view({ workers: [report({ jobs: [job] })] }));
+    expect(row?.jobs).toEqual([{ jobId: "j1", taskId: "t1", kind: "build", href: "/tasks/t1", startedAt: new Date(job.startedAt).toLocaleString("de-DE") }]);
+  });
+});
+
 describe("describeOrigin", () => {
   it("UI-Wert zuerst", () => {
     const v = view({ global: { ...view().global, "agent.timeoutMs": { ui: 3_600_000, default: 7_200_000 } }, workers: [report()] });
@@ -156,6 +182,15 @@ describe("describeOrigin", () => {
   });
   it("Sicherung ohne UI-Wert: Standard", () => {
     expect(describeOrigin(field("snapshot.intervalMs"), view())).toEqual({ kind: "default", text: "Standard: 600 Sekunden" });
+  });
+  it("ein nicht erreichbarer Worker gibt keine Werte vor", () => {
+    const v = view({ workers: [report({ reachable: false })] });
+    expect(describeOrigin(field("worker.concurrency"), v)).toMatchObject({ kind: "no-worker" });
+    expect(timeoutWarning(v)).toBeUndefined();
+  });
+  it("nimmt die jüngste erreichbare Meldung", () => {
+    const v = view({ workers: [report({ workerId: "tot", reachable: false, reportedAt: "2026-12-07T11:00:00Z", effective: { ...report().effective, "worker.concurrency": { value: 8, source: "env" } } }), report({ workerId: "ok" })] });
+    expect(describeOrigin(field("worker.concurrency"), v).text).toContain("3 (Umgebung");
   });
   it("nimmt die jüngste Meldung", () => {
     const v = view({ workers: [report({ reportedAt: "2026-12-07T09:00:00Z" }), report({ workerId: "neu", effective: { ...report().effective, "worker.concurrency": { value: 6, source: "default" } } })] });

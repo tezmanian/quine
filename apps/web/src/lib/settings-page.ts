@@ -1,5 +1,5 @@
 import type { SettingRow } from "@/components/settings-form";
-import { describeOrigin, describeProjectOrigin, fieldFromDef, timeoutWarning, toDisplay } from "./settings-form";
+import { SOURCE_LABELS, describeOrigin, describeProjectOrigin, fieldFromDef, formatValue, timeoutWarning, toDisplay } from "./settings-form";
 import type { ProjectSettingEntry, SettingsView } from "./types";
 
 /** Zeilen der globalen Seite für die Einträge eines Abschnitts (rein, damit es ohne Browser testbar ist). */
@@ -38,4 +38,34 @@ export function projectRows(entries: ProjectSettingEntry[], sectionId: string): 
         warning: undefined,
       };
     });
+}
+
+export interface WorkerRow {
+  workerId: string;
+  /** „zuletzt gemeldet“, de-DE */
+  reportedAt: string;
+  reachable: boolean;
+  /** Status als Text, nie nur als Farbe */
+  status: "erreichbar" | "nicht erreichbar";
+  values: { key: string; label: string; text: string }[];
+  jobs: { jobId: string; taskId: string; kind: string; startedAt: string; href: string }[];
+}
+
+/** Ein Eintrag je gemeldetem Worker, jüngste Meldung zuerst, bei Gleichstand nach Kennung. */
+export function workerRows(view: Pick<SettingsView, "workers" | "registry">): WorkerRow[] {
+  const sorted = [...view.workers].sort((a, b) => b.reportedAt.localeCompare(a.reportedAt) || a.workerId.localeCompare(b.workerId));
+  return sorted.map((w) => ({
+    workerId: w.workerId,
+    reportedAt: new Date(w.reportedAt).toLocaleString("de-DE"),
+    reachable: w.reachable,
+    status: w.reachable ? "erreichbar" : "nicht erreichbar",
+    values: (["worker.concurrency", "agent.timeoutMs"] as const).flatMap((key) => {
+      const def = view.registry.find((d) => d.key === key);
+      const effective = w.effective[key];
+      if (!def) return [];
+      const field = fieldFromDef(def);
+      return [{ key, label: field.label, text: `${formatValue(field, effective.value)} (${SOURCE_LABELS[effective.source]})` }];
+    }),
+    jobs: (w.jobs ?? []).map((j) => ({ jobId: j.jobId, taskId: j.taskId, kind: j.kind, startedAt: new Date(j.startedAt).toLocaleString("de-DE"), href: `/tasks/${encodeURIComponent(j.taskId)}` })),
+  }));
 }

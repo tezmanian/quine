@@ -80,6 +80,21 @@ describe("WorkerSettings", () => {
     });
   });
 
+  it("sendet die laufenden Jobs aus dem Lieferanten mit; ohne Lieferant bleibt die Meldung wie bisher", async () => {
+    const jobs = [{ jobId: "j1", runId: "r1", taskId: "t1", kind: "build", startedAt: "2026-12-07T10:00:00.000Z" }];
+    const seen: unknown[] = [];
+    const log: Logger = { debug() {}, info() {}, error() {}, warn() {} };
+    const api = { settings: async (_id: string, _e: unknown, j?: unknown) => (seen.push(j), {}) };
+    let current = jobs;
+    const withJobs = new WorkerSettings({ api: api as never, base, log, running: () => current });
+    await withJobs.refresh();
+    current = [];
+    await withJobs.refresh();
+    const without = new WorkerSettings({ api: api as never, base, log });
+    await without.refresh();
+    expect(seen).toEqual([jobs, [], undefined]);
+  });
+
   it("fragt alle 60 Sekunden", async () => {
     const { settings, calls } = setup([{ values: {} }]);
     settings.start();

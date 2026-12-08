@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import type { Logger } from "@quine/plugin-sdk";
-import type { ServerApi } from "./api.js";
+import type { RunningJobInfo, ServerApi } from "./api.js";
 
 /**
  * Einstellungen der Web-UI beim Worker (Entscheidung 0019, Baustein B).
@@ -68,7 +68,14 @@ export class WorkerSettings implements SettingsReader {
   private readonly intervalMs: number;
 
   constructor(
-    private readonly opts: { api: Pick<ServerApi, "settings">; base: SettingsBase; log: Logger; intervalMs?: number },
+    private readonly opts: {
+      api: Pick<ServerApi, "settings">;
+      base: SettingsBase;
+      log: Logger;
+      intervalMs?: number;
+      /** Laufende Jobs dieses Workers; wird bei jeder Meldung mitgesendet (ohne Angabe: keine `jobs`) */
+      running?: () => RunningJobInfo[];
+    },
   ) {
     this.intervalMs = opts.intervalMs ?? SETTINGS_POLL_MS;
   }
@@ -116,7 +123,7 @@ export class WorkerSettings implements SettingsReader {
         "worker.concurrency": base.concurrency,
         "agent.timeoutMs": base.timeoutMs,
         "agent.maxTimeoutMs": base.maxTimeoutMs,
-      });
+      }, this.opts.running?.());
       this.ui = this.parse(reply);
       if (this.failing) log.info("Einstellungen vom Server wieder abrufbar");
       this.failing = false;

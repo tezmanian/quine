@@ -185,8 +185,9 @@ export function describeProjectOrigin(field: SettingField, entry: Pick<ProjectSe
   }
 }
 
+/** Die jüngste Meldung eines erreichbaren Workers (ein toter Worker gibt keine Werte vor). */
 export const latestReport = (workers: WorkerSettingsReport[]): WorkerSettingsReport | undefined =>
-  [...workers].sort((a, b) => b.reportedAt.localeCompare(a.reportedAt))[0];
+  [...workers].filter((w) => w.reachable).sort((a, b) => b.reportedAt.localeCompare(a.reportedAt))[0];
 
 /**
  * Warnung, wenn das Zeitlimit über der harten Obergrenze des Agent-Plugins liegt: Dann greift die Obergrenze zuerst.

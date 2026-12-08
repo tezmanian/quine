@@ -170,7 +170,9 @@ export async function prepareWorker(options: StartOptions = {}): Promise<Prepare
     timeoutMs: typeof fileTimeout === "number" ? { value: fileTimeout, source: "file" } : { value: DEFAULT_AGENT_TIMEOUT_MS, source: "default" },
     maxTimeoutMs: typeof pluginMax === "number" ? pluginMax : null,
   };
-  const settings = new WorkerSettings({ api, base, log });
+  // Die Meldung enthält die laufenden Jobs; sie kennt nur der Worker, der selbst die Einstellungen braucht (daher der Verweis).
+  const self: { worker?: Worker } = {};
+  const settings = new WorkerSettings({ api, base, log, running: () => self.worker?.runningJobs() ?? [] });
   const worker = new Worker({
     api,
     settings,
@@ -187,5 +189,6 @@ export async function prepareWorker(options: StartOptions = {}): Promise<Prepare
     ...(options.sleep ? { sleep: options.sleep } : {}),
     ...(options.onJobFinished ? { onJobFinished: options.onJobFinished } : {}),
   });
+  self.worker = worker;
   return { worker, settings, config, host, api, agent, sandbox, scm, networkAllow, skipped, removedOrphans };
 }
