@@ -12,6 +12,7 @@ Gilt für jeden Agent, der in diesem Repo arbeitet (Claude Code, Codex, ACP-Agen
 - `packages/plugin-sdk/src/index.ts` nicht ändern. Wenn ein Interface nicht reicht: Vorschlag in `inbox/` schreiben.
 - Keine Secrets, Tokens oder Anmeldedaten in Code, Tests, Logs oder Commits.
 - Kein Zugriff auf Dateien außerhalb des Repos.
+- Nachträge in `docs/decisions` (bzw. dem Ordner `decisions.path` des Projekts) schreibt der Agent nur auf Anweisung im Prompt.
 - Nur der Server schreibt in die Datenbank. Worker und Plugins im Worker benutzen die API.
 - Keine neuen Abhängigkeiten ohne kurze Begründung im PR-Text.
 

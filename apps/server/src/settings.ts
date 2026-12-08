@@ -21,7 +21,7 @@ export type SettingScope = "global" | "project" | "both";
 /** Einheit der Eingabe in der UI; gespeichert wird immer die Basiseinheit (Anzahl bzw. Millisekunden). */
 export type SettingUnit = "count" | "minutes" | "seconds";
 
-/** Wert einer Einstellung: Zahl (`int`), Wahrheitswert (`bool`) oder eine von festen Optionen (`choice`) */
+/** Wert einer Einstellung: Zahl (`int`), Wahrheitswert (`bool`), Text (`string`) oder eine von festen Optionen (`choice`) */
 export type SettingValue = number | boolean | string;
 
 interface BaseDef {
@@ -55,6 +55,15 @@ export interface BoolSettingDef extends BaseDef {
   schema: z.ZodType<boolean>;
 }
 
+/** Text; mit `format: "repo-path"` ein streng geprüfter Pfad im Repo (`validateRepoPath`). */
+export interface StringSettingDef extends BaseDef {
+  type: "string";
+  default: string;
+  maxLength: number;
+  format?: "repo-path";
+  schema: z.ZodType<string>;
+}
+
 /** Auswahl aus festen Optionen (Text); der Wert muss eine der Optionen sein */
 export interface ChoiceSettingDef extends BaseDef {
   type: "choice";
@@ -70,10 +79,10 @@ export interface ChoiceSettingDef extends BaseDef {
  * `GET /api/settings`, `GET`/`PATCH /api/projects/:id/settings` und das Formular der Web-UI folgen daraus. Das Schema wird aus
  * `min`/`max` gebaut (`intSetting`) oder ist ein Wahrheitswert (`boolSetting`); so stammen Prüfung und Grenzen der UI aus einer Quelle.
  */
-export type SettingDef = IntSettingDef | BoolSettingDef | ChoiceSettingDef;
+export type SettingDef = IntSettingDef | BoolSettingDef | StringSettingDef | ChoiceSettingDef;
 
 /** Ein Eintrag ohne Schema, wie die API ihn ausliefert */
-export type PublicSettingDef = Omit<IntSettingDef, "schema"> | Omit<BoolSettingDef, "schema"> | Omit<ChoiceSettingDef, "schema">;
+export type PublicSettingDef = Omit<IntSettingDef, "schema"> | Omit<BoolSettingDef, "schema"> | Omit<StringSettingDef, "schema"> | Omit<ChoiceSettingDef, "schema">;
 
 export interface SettingsSectionDef {
   id: string;
@@ -91,6 +100,7 @@ export const SECTIONS: readonly SettingsSectionDef[] = [
   { id: "ci", title: "CI und Reparatur", description: "Wie Quine mit roter CI im eigenen Pull Request umgeht (Entscheidung 0022)." },
   { id: "security", title: "Sicherheit", description: "Prüfung der Änderungen auf Secrets, bevor der Worker pusht (Entscheidung 0011)." },
   { id: "deps", title: "Abhängigkeiten", description: "Wann Quine eine Aufgabe plant, die auf andere Aufgaben oder Tickets wartet (Entscheidung 0020)." },
+  { id: "decisions", title: "Entscheidungen", description: "Festlegungen des Betreibers im Repo festhalten (Entscheidung 0021, Baustein B)." },
 ];
 
 type IntInput = Omit<IntSettingDef, "schema" | "type"> & { messages?: { int?: string; min?: string; max?: string } };
@@ -111,6 +121,46 @@ type BoolInput = Omit<BoolSettingDef, "schema" | "type"> & { messages?: { bool?:
 export function boolSetting({ messages, ...def }: BoolInput): BoolSettingDef {
   const message = messages?.bool ?? `${def.key} muss true oder false sein`;
   return { ...def, type: "bool", schema: z.boolean({ invalid_type_error: message, required_error: message }) };
+}
+
+export const MAX_REPO_PATH_LENGTH = 200;
+
+/**
+ * Strenge Prüfung eines Pfads im Repo (relativ, nur `/`, Zeichen `A-Za-z0-9._-`). Lehnt ab, normalisiert nicht.
+ * Liefert die Meldung (Grund) oder `null`, wenn der Pfad gültig ist. Gespiegelt in Worker und Web.
+ */
+export function validateRepoPath(value: string): string | null {
+  if (value.length === 0) return "Der Pfad darf nicht leer sein";
+  if (value.length > MAX_REPO_PATH_LENGTH) return `Der Pfad darf höchstens ${MAX_REPO_PATH_LENGTH} Zeichen lang sein`;
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f]/.test(value)) return "Der Pfad darf keine Steuerzeichen enthalten";
+  if (value !== value.trim()) return "Der Pfad darf nicht mit Leerzeichen beginnen oder enden";
+  if (value.includes("\\")) return "Der Pfad darf nur / als Trenner verwenden (kein \\)";
+  if (value.startsWith("/") || /^[A-Za-z]:/.test(value)) return "Der Pfad muss relativ zum Repo sein";
+  if (value.endsWith("/")) return "Der Pfad darf nicht mit / enden";
+  for (const segment of value.split("/")) {
+    if (segment === "") return "Der Pfad darf keine leeren Segmente enthalten";
+    if (segment === "." || segment === "..") return "Der Pfad darf kein . oder .. enthalten";
+    if (!/^[A-Za-z0-9._-]+$/.test(segment)) return "Der Pfad darf je Segment nur die Zeichen A-Z, a-z, 0-9, . _ - enthalten";
+    if (segment === ".git" || segment === ".quine") return `Der Pfad darf kein Segment ${segment} enthalten`;
+  }
+  return null;
+}
+
+type StringInput = Omit<StringSettingDef, "schema" | "type" | "maxLength"> & { maxLength?: number; messages?: { string?: string; max?: string } };
+
+/** Text-Einstellung; mit `format: "repo-path"` zusätzlich `validateRepoPath` (Meldung nennt den Grund). */
+export function stringSetting({ messages, maxLength = MAX_REPO_PATH_LENGTH, ...def }: StringInput): StringSettingDef {
+  const message = messages?.string ?? `${def.key} muss ein Text sein`;
+  const base = z.string({ invalid_type_error: message, required_error: message }).max(maxLength, messages?.max ?? `${def.key} darf höchstens ${maxLength} Zeichen lang sein`);
+  const schema: z.ZodType<string> =
+    def.format === "repo-path"
+      ? base.superRefine((value, ctx) => {
+          const reason = validateRepoPath(value);
+          if (reason) ctx.addIssue({ code: z.ZodIssueCode.custom, message: `${def.key}: ${reason}` });
+        })
+      : base;
+  return { ...def, maxLength, type: "string", schema };
 }
 
 type ChoiceInput = Omit<ChoiceSettingDef, "schema" | "type"> & { messages?: { choice?: string } };
@@ -199,6 +249,27 @@ export const REGISTRY: readonly SettingDef[] = [
       "Aus (Standard): Quine plant eine Aufgabe erst, wenn alle Abhängigkeiten gemergt sind und kein offener Blocker außerhalb von Quine mehr wartet. An: Quine plant sofort und wartet nur mit dem Bau. Folge: Der Plan kann veralten, wenn der Vorgänger anders umgesetzt wird als gedacht; Quine erstellt ihn dann neu, solange der Bau noch nicht läuft.",
     section: "deps",
     messages: { bool: "deps.planEarly muss true oder false sein" },
+  }),
+  boolSetting({
+    key: "decisions.record",
+    scope: "project",
+    default: false,
+    label: "Festlegungen als Entscheidung festhalten",
+    description:
+      "An: Gibt es Ablehnungsgründe oder einen Hinweis bei der Freigabe, bekommt der Agent im Build den Auftrag, die Festlegungen des Betreibers als Nachtrag zu einer Entscheidung oder als neue Entscheidungsdatei im Repo festzuhalten. Aus (Standard): nichts.",
+    section: "decisions",
+    messages: { bool: "decisions.record muss true oder false sein" },
+  }),
+  stringSetting({
+    key: "decisions.path",
+    scope: "project",
+    default: "docs/decisions",
+    format: "repo-path",
+    label: "Ordner der Entscheidungen",
+    description:
+      "Relativer Pfad im Repo (nur A-Z, a-z, 0-9, . _ - und /). Der Agent schreibt dort nur Nachträge zu vorhandenen Entscheidungen und neue Dateien, sonst ändert er dort nichts.",
+    section: "decisions",
+    messages: { string: "decisions.path muss ein Text sein", max: "decisions.path: Der Pfad darf höchstens 200 Zeichen lang sein" },
   }),
 ];
 
@@ -397,6 +468,7 @@ export class SettingsService {
    */
   resolve(def: IntSettingDef, projectId?: Id): ResolvedSetting<number>;
   resolve(def: BoolSettingDef, projectId?: Id): ResolvedSetting<boolean>;
+  resolve(def: StringSettingDef, projectId?: Id): ResolvedSetting<string>;
   resolve(def: ChoiceSettingDef, projectId?: Id): ResolvedSetting<string>;
   resolve(def: SettingDef, projectId?: Id): ResolvedSetting<SettingValue>;
   resolve(def: SettingDef, projectId?: Id): ResolvedSetting<SettingValue> {
@@ -404,7 +476,7 @@ export class SettingsService {
     if (own !== undefined) return { value: own, source: "project" };
     const global = hasGlobal(def) ? this.state.global[def.key] : undefined;
     if (global !== undefined) return { value: global, source: "global" };
-    // Nur Zahlen meldet der Worker; Schalter und Auswahl haben keinen Wert des Workers.
+    // Nur Zahlen meldet der Worker; Schalter, Texte und Auswahl haben keinen Wert des Workers.
     if (def.type !== "int") return { value: def.default, source: "default" };
     const reported = (this.workers().find((w) => w.reachable)?.effective as Record<string, unknown> | undefined)?.[def.key];
     const parsed = effectiveValue.safeParse(reported);

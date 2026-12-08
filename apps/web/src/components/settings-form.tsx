@@ -73,10 +73,10 @@ function Row({ row, fieldErrors }: { row: SettingRow; fieldErrors: Record<string
             id={id}
             name={name}
             type="text"
-            inputMode="decimal"
+            {...(row.type === "string" ? {} : { inputMode: "decimal" as const })}
             defaultValue={row.value}
             placeholder="nicht gesetzt"
-            className="max-w-40"
+            className={row.type === "string" ? "max-w-md" : "max-w-40"}
             aria-describedby={`${id}-origin`}
           />
         )}
