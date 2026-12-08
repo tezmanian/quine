@@ -452,6 +452,14 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
     const view: RunView = { ...run, patch: await quine.patches.info(run.id) };
     return c.json(view);
   });
+  // Ergebnis eines Review-Laufs (Entscheidung 0022, Baustein C): Befunde oder Hinweis, liegt in review-agent.json
+  api.get("/runs/:id/review", async (c) => {
+    const run = await storage.runs.get(c.req.param("id"));
+    if (!run) throw notFound("Lauf", c.req.param("id"));
+    const result = await quine.reviewAgent.resultOf(run.id);
+    if (!result) throw notFound("Review", run.id);
+    return c.json({ runId: run.id, taskId: run.taskId, commit: result.commit, at: result.at, findings: result.findings, notice: result.notice ?? null });
+  });
   // Patch eines gescheiterten Laufs (Entscheidung 0019, Baustein A): liegt als Datei im Datenordner, nicht in der Datenbank.
   api.get("/runs/:id/patch", async (c) => {
     const run = await storage.runs.get(c.req.param("id"));

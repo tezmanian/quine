@@ -1,11 +1,11 @@
 import type { Id, Project, Run, StorageProvider, Task } from "@quine/plugin-sdk";
 
 /** Job-Arten = Phasen, die ein Worker übernehmen kann. */
-export const JOB_KINDS = ["plan", "build"] as const;
+export const JOB_KINDS = ["plan", "build", "review"] as const;
 export type JobKind = (typeof JOB_KINDS)[number];
 
 /** Aufgabenstatus, in dem ein Lauf der jeweiligen Phase sinnvoll ist. */
-const STATUS_FOR_KIND: Record<JobKind, Task["status"]> = { plan: "planning", build: "queued" };
+const STATUS_FOR_KIND: Record<JobKind, Task["status"]> = { plan: "planning", build: "queued", review: "in-review" };
 
 /** Läufe, die Platz in `maxParallelRuns` belegen. Pausierte Läufe (`limit-paused`) tun das nicht. */
 const OCCUPYING: ReadonlySet<Run["status"]> = new Set(["queued", "running"]);
@@ -26,6 +26,16 @@ export interface Candidate {
   task: Task;
   project: Project;
   kind: JobKind;
+  /** Nur bei `review`: der Commit, der geprüft werden soll */
+  commit?: string;
+}
+
+/** Woher der Scheduler die Kandidaten für `review` nimmt (Entscheidung 0022, Baustein C): der Review-Agent des Servers. */
+export interface ReviewSource {
+  /** Ist `review.agent` im Projekt an? */
+  enabled(projectId: Id): boolean;
+  /** Der Commit, der für die Aufgabe noch geprüft werden soll */
+  pendingCommit(taskId: Id): Promise<string | undefined>;
 }
 
 /**
@@ -36,15 +46,24 @@ export interface Candidate {
  * - `maxParallelRuns` je Projekt (Läufe `queued`/`running` zählen),
  * - Priorität (0 = höchste), bei Gleichstand die ältere Aufgabe,
  * - `isExternallyBlocked`: `plan` und `build` warten auch auf offene Blocker ohne Quine-Aufgabe;
+ * - `review` (Review-Agent): nur Aufgaben in `in-review` in Projekten mit `review.agent` ≠ `off` und einem noch nicht geprüften Commit;
+ *   Abhängigkeiten und Blocker spielen keine Rolle, `maxParallelRuns` und „kein Lauf in Arbeit“ gelten weiter;
  * - `dependsOn`: `plan` und `build` warten, bis alle Abhängigkeiten `done` sind (Entscheidung 0005, Punkt 7, geändert durch den
  *   Nachtrag zu 0020). Ist eine Abhängigkeit `cancelled` oder `failed`, bleibt die Aufgabe stehen.
  *   Ausnahme: Hat das Projekt `deps.planEarly` auf an, wird sofort geplant und nur der Build wartet (der Plan kann dann veralten).
  */
 export class Scheduler {
+  private reviewSource: ReviewSource | undefined;
+
   constructor(
     private externalBlocker?: ExternalBlocker,
     private planEarly?: PlanEarly,
   ) {}
+
+  /** Bindet die Kandidaten für `review` nachträglich (der Review-Agent entsteht nach dem Scheduler). */
+  setReviewSource(source: ReviewSource | undefined): void {
+    this.reviewSource = source;
+  }
 
   /** Bindet die Abfrage `deps.planEarly` nachträglich (sie kommt aus den Einstellungen). */
   setPlanEarly(fn: PlanEarly | undefined): void {
@@ -58,17 +77,28 @@ export class Scheduler {
 
   /** Wählt die nächste Aufgabe für eine der Phasen `kinds`, oder `undefined`. Schreibt nichts. */
   async pickNext(tx: StorageProvider, kinds: readonly JobKind[]): Promise<Candidate | undefined> {
-    const pending: { task: Task; kind: JobKind }[] = [];
+    const pending: { task: Task; kind: JobKind; commit?: string }[] = [];
     for (const kind of JOB_KINDS) {
       if (!kinds.includes(kind)) continue;
-      for (const task of await tx.tasks.list({ status: STATUS_FOR_KIND[kind] })) pending.push({ task, kind });
+      for (const task of await tx.tasks.list({ status: STATUS_FOR_KIND[kind] })) {
+        if (kind !== "review") {
+          pending.push({ task, kind });
+          continue;
+        }
+        const source = this.reviewSource;
+        if (!source) continue;
+        const project = await tx.projects.get(task.projectId);
+        if (!project || !source.enabled(project.id)) continue;
+        const commit = await source.pendingCommit(task.id);
+        if (commit !== undefined) pending.push({ task, kind, commit });
+      }
     }
     pending.sort((a, b) => a.task.priority - b.task.priority || a.task.createdAt.localeCompare(b.task.createdAt));
     if (pending.length === 0) return undefined;
 
     const load = await this.loadByProject(tx);
     const projects = new Map<Id, Project | undefined>();
-    for (const { task, kind } of pending) {
+    for (const { task, kind, commit } of pending) {
       let project = projects.get(task.projectId);
       if (!projects.has(task.projectId)) {
         project = await tx.projects.get(task.projectId);
@@ -78,6 +108,7 @@ export class Scheduler {
       if ((load.get(project.id) ?? 0) >= project.maxParallelRuns) continue;
       const runs = await tx.runs.list({ taskId: task.id });
       if (runs.some((r) => IN_PROGRESS.has(r.status))) continue;
+      if (kind === "review") return { task, project, kind, ...(commit === undefined ? {} : { commit }) };
       // Der Build wartet immer; die Planung nur, solange das Projekt nicht früh plant.
       if (kind === "plan" && this.planEarly?.(project.id)) return { task, project, kind };
       if (!(await this.dependenciesDone(tx, task))) continue;

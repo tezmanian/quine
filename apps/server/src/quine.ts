@@ -8,6 +8,7 @@ import { Intake, TrackerRegistry } from "./intake.js";
 import { consoleLogger } from "./log.js";
 import { PluginAdmin, type PluginEntry } from "./plugin-admin.js";
 import { PullRequests, ScmRegistry } from "./pull-requests.js";
+import { ReviewAgent } from "./review-agent.js";
 import { ReviewFeedbackIntake } from "./review-feedback.js";
 import { PluginsConfigStore } from "./plugins-config.js";
 import { PatchStore } from "./patch-store.js";
@@ -76,6 +77,8 @@ export interface Quine {
    * Fehler werden nur gemeldet, nie geworfen.
    */
   authMaintenance?: { cleanup(): Promise<void>; sweepSockets(): Promise<void> };
+  /** Review-Agent (Entscheidung 0022, Baustein C): Zustand in `<dataDir>/review-agent.json` */
+  reviewAgent: ReviewAgent;
   /** Einstellungen der Web-UI (`<dataDir>/settings.json`, Entscheidung 0019 B) */
   settings: SettingsService;
   /** Export von Projekten, Einstellungen, Aufgaben und Benutzern (Entscheidung 0024) */
@@ -218,7 +221,8 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     record: decisionsRecordDef ? settings.resolve(decisionsRecordDef, projectId).value : false,
     path: decisionsPathDef ? settings.resolve(decisionsPathDef, projectId).value : "docs/decisions",
   });
-  const worker = new WorkerService({ uow, scheduler, workflow, config, pullRequests, history, patches, ci, decisions, now, log });
+  const reviewAgent = new ReviewAgent({ uow, settings, scm, dataDir: config.dataDir, now, log });
+  const worker = new WorkerService({ uow, scheduler, workflow, config, pullRequests, history, patches, ci, decisions, review: reviewAgent, now, log });
   const tasks = new TaskService({ uow, workflow, worker, scm, trackers, log, now, autoTriage: options.autoTriage ?? true });
   // `deps.planEarly`: Plant das Projekt schon vor den Abhängigkeiten? Der Scheduler und die Ticket-Annahme fragen dasselbe.
   const planEarlyDef = REGISTRY.find((e): e is BoolSettingDef => e.key === "deps.planEarly" && e.type === "bool");
@@ -256,6 +260,11 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   });
   await exporter.cleanup(); // Reste eines Absturzes
   review.setTasks(tasks);
+  reviewAgent.setTasks(tasks);
+  tasks.setReviewAgent(reviewAgent);
+  scheduler.setReviewSource(reviewAgent);
+  // Verlässt eine Aufgabe `in-review`, werden offene Läufe des Review-Agenten abgebrochen.
+  workflow.setOnLeaveInReview((tx, taskId) => worker.cancelReviewRuns(tx, taskId));
   scheduler.setExternalBlocker((taskId, context) => intake.isExternallyBlocked(taskId, context));
   scheduler.setPlanEarly(planEarly);
 
@@ -278,6 +287,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     tickets,
     history,
     patches,
+    reviewAgent,
     ...(auth ? { auth } : {}),
     ...(authMaintenance ? { authMaintenance } : {}),
     settings,

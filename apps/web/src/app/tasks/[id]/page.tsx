@@ -5,8 +5,9 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { LiveLog } from "@/components/live-log";
 import { LiveRefresh } from "@/components/live-refresh";
 import { RunPatch } from "@/components/run-patch";
+import { RunReview } from "@/components/run-review";
 import { TaskControls } from "@/components/task-controls";
-import { getProject, getTask, getUserNames, listPlans, listRuns } from "@/lib/api";
+import { getProject, getRunReview, getTask, getUserNames, listPlans, listRuns } from "@/lib/api";
 import { displayUser } from "@/lib/user-names";
 import { ServerError } from "@/lib/server-client";
 import { showsPatch } from "@/lib/patch";
@@ -48,6 +49,8 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
   }
   // Namen zu Benutzer-IDs: nur mit auth-Plugin gefüllt; ein Fehler hier darf die Seite nicht verhindern.
   const [project, plans, runs, names] = await Promise.all([getProject(task.projectId), listPlans(id), listRuns(id), getUserNames().catch(() => [])]);
+  // Ergebnisse des Review-Agenten (Läufe der Phase review); ein Fehler hier darf die Seite nicht verhindern.
+  const reviews = (await Promise.all(runs.filter((r) => r.phase === "review" && r.status === "succeeded").map((r) => getRunReview(r.id).catch(() => undefined)))).filter((r): r is NonNullable<typeof r> => r !== undefined);
   const pendingPlan = [...plans].reverse().find((p) => p.approval === undefined);
 
   return (
@@ -120,6 +123,9 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
         <LiveLog runs={runs.map((r) => ({ id: r.id, phase: r.phase, status: r.status }))} />
         {runs.filter(showsPatch).map((r) => (
           <RunPatch key={r.id} taskId={id} run={r} />
+        ))}
+        {reviews.map((review) => (
+          <RunReview key={review.runId} review={review} />
         ))}
         {runs.some((r) => r.summary) && (
           <ul className="space-y-1 text-sm text-muted-foreground">

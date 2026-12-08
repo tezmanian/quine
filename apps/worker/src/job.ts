@@ -4,8 +4,8 @@ import type { WorkerConfig } from "./config.js";
 import { changedFiles } from "./git-status.js";
 import { createPatch, type GitBufferRunner } from "./patch.js";
 import { Heartbeat, estimateLockMs } from "./heartbeat.js";
-import { PLAN_FILE, planSchema, promptFor, type PlanResult } from "./prompts.js";
-import { SAFE_GIT_ARGS, baseGitEnv, commitAndPush, runGit, scrubSecrets, type GitRunner } from "./push.js";
+import { PLAN_FILE, REVIEW_FILE, planSchema, promptFor, reviewReport, reviewSchema, type PlanResult } from "./prompts.js";
+import { SAFE_GIT_ARGS, assertCloneConfig, baseGitEnv, commitAndPush, runGit, scrubSecrets, type GitRunner } from "./push.js";
 import { authSecrets, mergeSecrets, type NamedSecret, type SecretPatternMode } from "./secrets.js";
 import { EventSender, type CancelReason } from "./sender.js";
 import { GitQueue, Snapshotter } from "./snapshot.js";
@@ -96,6 +96,8 @@ export class JobRun {
   /** Alle Git-Befehle dieses Jobs im Klon laufen nacheinander (Sicherung, Wiederherstellen, Commit und Push, Patch, Löschen) */
   private readonly queue = new GitQueue();
   private snapshotter: Snapshotter | undefined;
+  /** Review: Kopf-Commit des Klons vor dem Agent (Zustand, auf den danach zurückgesetzt wird) */
+  private reviewHead: string | undefined;
   private readonly sender: EventSender;
   private readonly heartbeat: Heartbeat;
   private readonly lockToken: string;
@@ -191,14 +193,15 @@ export class JobRun {
         gitEnv: this.auth,
       });
       if (this.cancelReason === undefined) {
-        const phase = run.phase === "plan" ? "plan" : "build";
+        const phase = run.phase === "plan" ? "plan" : run.phase === "review" ? "review" : "build";
         if (phase === "build" && this.result.claim.fix) await this.assertPullRequestBranch(ws, this.result.claim.fix.headSha);
+        if (phase === "review") await this.prepareReview(ws);
         const resumed = phase === "build" ? await this.prepareSnapshots(ws, repoUrl) : false;
         const events = agent.run(
           {
             runId: run.id,
             phase: run.phase,
-            prompt: promptFor(phase, task, plans, resumed, phase === "build" ? this.result.claim.fix : undefined, this.result.claim.decisions),
+            prompt: promptFor(phase, task, plans, resumed, phase === "build" ? this.result.claim.fix : undefined, this.result.claim.decisions, this.result.claim.review),
             mcpServers: {},
             ...(this.deps.config.model === undefined ? {} : { model: this.deps.config.model }),
             ...(this.deps.config.effort === undefined ? {} : { effort: this.deps.config.effort }),
@@ -271,6 +274,36 @@ export class JobRun {
     if (result.code !== 0) {
       throw new Error(`Der Branch ${branchFor(this.result.claim.task.id)} hat den Stand des Pull Requests (${headSha.slice(0, 12)}) nicht: Der Klon stammt nicht vom Branch der Aufgabe, die Reparatur wird nicht von vorn begonnen`);
     }
+  }
+
+  /**
+   * Review-Agent (Entscheidung 0022, Baustein C), vor dem Agent: Der Klon muss den Branch der Aufgabe mit dem Kopf-Commit des Servers
+   * haben; dann holt der Worker `origin/<base>` ausdrücklich auf dem Host (mit den Zugangsdaten aus `gitAuth`, die nie in den
+   * Container kommen), damit der Diff gegen die aktuelle Basis möglich ist, und merkt sich den Kopf-Commit.
+   */
+  private async prepareReview(ws: { hostPath?: string | undefined }): Promise<void> {
+    const review = this.result.claim.review;
+    if (!review) throw new Error("Der Server hat bei einem review-Job keinen Commit und keinen Basis-Branch genannt");
+    const dir = ws.hostPath;
+    if (dir === undefined || dir === "") throw new Error("Das Sandbox-Plugin nennt den Ordner des Klons auf dem Host nicht (Workspace.hostPath): Der Review ist nicht möglich");
+    const { base } = review;
+    // Der Name geht in eine Refspec und in den Prompt: nur gewöhnliche Branch-Namen.
+    if (!/^[A-Za-z0-9._][A-Za-z0-9._/-]{0,199}$/.test(base) || base.includes("..") || base.endsWith("/") || base.endsWith(".lock")) {
+      throw new Error("Der Basis-Branch des Pull Requests hat keinen gültigen Namen");
+    }
+    await this.assertPullRequestBranch(ws, review.headSha);
+    const git = this.deps.git ?? runGit;
+    const fetched = await this.queue.run(() =>
+      git([...SAFE_GIT_ARGS, "fetch", "--no-tags", "--no-recurse-submodules", "origin", `+refs/heads/${base}:refs/remotes/origin/${base}`], { cwd: dir, env: { ...baseGitEnv(), ...this.auth }, timeoutMs: 180_000 }),
+    );
+    if (fetched.code !== 0) {
+      throw new Error(`origin/${base} konnte nicht geholt werden: ${this.scrub(firstLine(fetched.stderr) || firstLine(fetched.stdout) || `Code ${fetched.code}`)}`);
+    }
+    const head = await this.queue.run(() => git([...SAFE_GIT_ARGS, "rev-parse", "HEAD"], { cwd: dir, env: baseGitEnv(), timeoutMs: 60_000 }));
+    const sha = head.stdout.trim();
+    if (head.code !== 0 || !/^[0-9a-f]{40,64}$/.test(sha)) throw new Error("Der Kopf-Commit des Klons ist nicht lesbar");
+    this.reviewHead = sha;
+    if (sha !== review.headSha) this.sender.push({ type: "message", text: `Der Branch ist weiter als beim Einstellen des Reviews (${review.headSha.slice(0, 12)}, jetzt ${sha.slice(0, 12)}); geprüft wird der aktuelle Stand.` });
   }
 
   /**
@@ -481,6 +514,12 @@ export class JobRun {
   private async successResult(ws: Workspace & { id: string }, done: { summary: string }): Promise<CompleteResult> {
     const { run } = this.result.claim;
     if (run.phase === "plan") return { plan: await this.readPlan(ws), summary: done.summary };
+    if (run.phase === "review") {
+      const review = await this.readReview(ws);
+      await this.discardChanges(ws);
+      this.sender.push({ type: "message", text: review.notice !== undefined ? `Review ohne Befunde: ${review.notice}` : `Review fertig: ${review.findings?.length ?? 0} Befund(e)` });
+      return { summary: done.summary, review };
+    }
     const changed = await changedFiles(ws, this.deps.log);
     const paths = changed?.paths.filter((p) => p !== ".quine" && !p.startsWith(".quine/")) ?? [];
     // Ein Build ohne Änderungen ist kein Erfolg (Entscheidung 0010, Punkt 8). Ausnahme: Der Branch der Aufgabe hat schon
@@ -535,6 +574,58 @@ export class JobRun {
       }),
     );
     return { branch, ...result };
+  }
+
+  /**
+   * Befunde des Review-Agenten: `review.json` wird wie `plan.json` mit `ws.exec` in der Sandbox gelesen (nie über den Host-Pfad: Der
+   * Agent könnte dort einen Verweis hinterlegt haben), auf 200 kB begrenzt und mit zod geprüft. Fehlt sie oder ist sie ungültig,
+   * ist das kein Fehlschlag, sondern ein Hinweis (`notice`): Der Pull Request bleibt in Prüfung.
+   */
+  private async readReview(ws: Workspace): Promise<{ findings?: ReturnType<typeof reviewReport>["findings"]; notice?: string }> {
+    let read: { code: number; stdout: string };
+    try {
+      read = await ws.exec(["cat", REVIEW_FILE], { timeoutMs: 30_000 });
+    } catch (error) {
+      return { notice: `Die Befunde des Agenten waren nicht lesbar: ${firstLine(describeError(error), 200)}` };
+    }
+    if (read.code !== 0) return { notice: "Der Agent hat keine Befunde geschrieben (.quine/review.json fehlt)." };
+    if (read.stdout.length > 200_000) return { notice: "Die Datei .quine/review.json ist zu groß (über 200 kB) und wurde nicht gelesen." };
+    let json: unknown;
+    try {
+      json = JSON.parse(read.stdout);
+    } catch {
+      return { notice: "Die Datei .quine/review.json ist kein gültiges JSON." };
+    }
+    const parsed = reviewSchema.safeParse(json);
+    if (!parsed.success) {
+      const issues = parsed.error.issues.slice(0, 3).map((i) => `${i.path.join(".") || "(Wurzel)"}: ${i.message}`).join("; ");
+      return { notice: `Die Datei .quine/review.json ist ungültig: ${issues}`.slice(0, 480) };
+    }
+    return reviewReport(parsed.data);
+  }
+
+  /**
+   * Der Review ist nur lesend: Änderungen des Agenten (auch Commits) werden verworfen, bevor die Sandbox verschwindet; gepusht wird
+   * nie. Die Befehle laufen auf dem Host, deshalb zuerst die Prüfung der Git-Konfiguration (der Agent kann sie im eingehängten Klon
+   * ändern); ist sie verändert oder scheitert ein Schritt, wird nur gewarnt: Es geht nichts ins Repo, der Klon wird ohnehin gelöscht.
+   */
+  private async discardChanges(ws: { hostPath?: string | undefined }): Promise<void> {
+    const dir = ws.hostPath;
+    const before = this.reviewHead;
+    if (dir === undefined || dir === "" || before === undefined) return;
+    const git = this.deps.git ?? runGit;
+    const run = (args: string[]): ReturnType<GitRunner> => this.queue.run(() => git([...SAFE_GIT_ARGS, ...args], { cwd: dir, env: baseGitEnv(), timeoutMs: 120_000 }));
+    try {
+      await assertCloneConfig(run, "die Änderungen des Agenten werden nicht verworfen (es wird nichts gepusht)");
+      const reset = await run(["reset", "--hard", "--quiet", before]);
+      if (reset.code !== 0) throw new Error("git reset ist fehlgeschlagen");
+      const clean = await run(["clean", "-fd", "--quiet"]);
+      if (clean.code !== 0) throw new Error("git clean ist fehlgeschlagen");
+      const head = await run(["rev-parse", "HEAD"]);
+      if (head.stdout.trim() !== before) throw new Error("Der Kopf-Commit ist nach dem Zurücksetzen ein anderer");
+    } catch (error) {
+      this.deps.log.warn("Änderungen des Review-Agenten konnten nicht verworfen werden (es wird nichts gepusht)", { runId: this.runId, message: this.scrub(firstLine(describeError(error))) });
+    }
   }
 
   private async readPlan(ws: Workspace): Promise<PlanResult> {

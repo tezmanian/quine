@@ -7,6 +7,7 @@ import { uuidv7 } from "./ids.js";
 import type { PatchStore } from "./patch-store.js";
 import type { RunHistory } from "./run-history.js";
 import { latestPullRequest, type PullRequestRef, type PullRequests } from "./pull-requests.js";
+import { reviewResultSchema, type ReviewAgent, type ReviewResult } from "./review-agent.js";
 import { IN_PROGRESS, JOB_KINDS, STATUS_FOR_KIND, isJobKind, type JobKind, type Scheduler } from "./scheduler.js";
 import type { UnitOfWork } from "./unit.js";
 import type { EventQueue, TaskWorkflow } from "./workflow.js";
@@ -53,6 +54,8 @@ export const completeResultSchema = z
     files: z.array(z.string()).max(2000).optional(),
     /** Hinweise der Secret-Prüfung des Workers (nur Namen und Pfade, nie ein Wert); erscheinen im Text des Pull Requests */
     warnings: z.array(z.string().max(300)).max(20).optional(),
+    /** Ergebnis eines review-Jobs (Entscheidung 0022, Baustein C): Befunde oder ein Hinweis */
+    review: reviewResultSchema.optional(),
   })
   .strict();
 export type CompleteResult = z.infer<typeof completeResultSchema>;
@@ -65,6 +68,8 @@ const jobPayloadSchema = z.object({
   runId: z.string(),
   /** Reparatur der roten CI (Entscheidung 0022): nur bei build-Jobs, vom Server aus `ci.json` übernommen */
   fix: fixSchema.optional(),
+  /** Review-Agent (Entscheidung 0022, Baustein C): nur bei review-Jobs; Kopf-Commit und Basis-Branch für den Diff */
+  review: z.object({ headSha: z.string(), base: z.string() }).optional(),
 });
 type JobPayload = z.infer<typeof jobPayloadSchema>;
 
@@ -81,6 +86,8 @@ export interface ClaimResult {
   plans: Plan[];
   /** Nur bei build-Jobs zur Reparatur der roten CI: Kopf-Commit und Log-Auszüge der fehlgeschlagenen Läufe */
   fix?: Fix;
+  /** Nur bei review-Jobs: der Commit, der geprüft wird, und der Basis-Branch des Pull Requests */
+  review?: { headSha: string; base: string };
   /** Wirksame Einstellungen `decisions.*` des Projekts (Entscheidung 0021, Baustein B); bei jedem claim */
   decisions: DecisionsSettings;
 }
@@ -114,6 +121,8 @@ export interface WorkerServiceDeps {
   ci?: Pick<CiRepair, "pendingFor" | "consume">;
   /** Wirksame `decisions.record`/`decisions.path` des Projekts; ohne: aus und `docs/decisions` */
   decisions?: (projectId: Id) => DecisionsSettings;
+  /** Review-Agent (Entscheidung 0022, Baustein C); ohne: keine review-Jobs, keine Reaktion auf geöffnete PRs */
+  review?: Pick<ReviewAgent, "notePush" | "begin" | "complete" | "baseOf">;
   now: () => Date;
   log: Logger;
 }
@@ -147,6 +156,9 @@ export class WorkerService {
       this.jobByRun.set(step.result.run.id, step.result.job.id);
       const fix = step.result.fix;
       // Der Job hat den Auftrag im Payload: ihn jetzt aus ci.json räumen (idempotent über die Nummer des Versuchs).
+      const review = step.result.review;
+      // Der Commit ist vergeben: Er wird nicht noch einmal eingestellt (auch nicht, wenn der Job scheitert).
+      if (review) await this.deps.review?.begin(step.result.task.id, review.headSha).catch((error: unknown) => this.deps.log.warn("review-agent.json: Merker konnte nicht gesetzt werden", { message: error instanceof Error ? error.message : String(error) }));
       if (fix) await this.deps.ci?.consume(step.result.task.id, fix.attempt).catch((error: unknown) => this.deps.log.warn("ci.json: Reparaturauftrag konnte nicht geräumt werden", { message: error instanceof Error ? error.message : String(error) }));
       return step.result;
     }
@@ -178,12 +190,14 @@ export class WorkerService {
         status: "queued",
       });
       const fix = candidate.kind === "build" ? await this.deps.ci?.pendingFor(candidate.task.id) : undefined;
+      const review = candidate.kind === "review" && candidate.commit !== undefined ? { headSha: candidate.commit, base: this.deps.review?.baseOf(candidate.project) ?? "main" } : undefined;
       const payload: JobPayload = {
         taskId: candidate.task.id,
         projectId: candidate.project.id,
         phase: candidate.kind,
         runId: run.id,
         ...(fix ? { fix } : {}),
+        ...(review ? { review } : {}),
       };
       await tx.jobs.enqueue(candidate.kind, payload);
       job = await tx.jobs.claim(kinds, lockMs);
@@ -258,6 +272,7 @@ export class WorkerService {
         plans,
         decisions: this.deps.decisions?.(project.id) ?? { record: false, path: DEFAULT_DECISIONS_PATH },
         ...(p.phase === "build" && p.fix ? { fix: p.fix } : {}),
+        ...(p.phase === "review" && p.review ? { review: p.review } : {}),
       },
     };
   }
@@ -322,6 +337,9 @@ export class WorkerService {
       const payload = jobPayloadSchema.safeParse(job.payload);
       const run = payload.success ? await tx.runs.get(payload.data.runId) : undefined;
       return { lockedUntil: job.lockedUntil, cancel: run?.status === "cancelled" };
+    }).then((r) => {
+      if (r.cancel) this.forgetJob(jobId);
+      return r;
     });
   }
 
@@ -384,7 +402,10 @@ export class WorkerService {
   ): Promise<{ planId?: Id; pullRequest?: PullRequestRef }> {
     // Der Pull Request wird vor der Transaktion geöffnet: Der Aufruf an den Hoster dauert und gehört nicht in eine Datenbank-Transaktion.
     const pullRequest = await this.preparePullRequest(jobId, input);
+    /** Folgen nach dem Commit der Transaktion (Review-Agent): Fehler dort ändern den Ausgang nie */
+    let after: (() => Promise<void>) | undefined;
     const result = await this.deps.uow.run(async (tx, out) => {
+      after = undefined;
       const job = await tx.jobs.get(jobId);
       if (!job) throw notFound("Job", jobId);
       await tx.jobs.complete(jobId, input.lockToken); // LockLostError bei falschem Token; spätere Fehler rollen das zurück
@@ -405,6 +426,14 @@ export class WorkerService {
         ...(pullRequest === undefined ? {} : { pullRequest }),
       });
 
+      if (payload.data.phase === "review") {
+        // Ein Review ändert den Status der Aufgabe nie: Sie bleibt `in-review`, das Ergebnis geht an den Review-Agenten.
+        const reviewed: ReviewResult = input.result?.review ?? { notice: "Der Worker hat kein Ergebnis des Reviews gemeldet." };
+        const commit = payload.data.review?.headSha;
+        const review = this.deps.review;
+        if (review && commit !== undefined) after = () => review.complete({ runId: run.id, taskId: run.taskId, commit, result: reviewed });
+        return {};
+      }
       if (payload.data.phase === "plan") {
         const parsed = this.parsePlan(input.result?.plan);
         const created = await tx.plans.insert({
@@ -425,9 +454,18 @@ export class WorkerService {
         return { planId: created.id };
       }
       await this.deps.workflow.apply(tx, run.taskId, "run-succeeded", out, summary);
+      // Der PR ist offen: Der Commit soll vom Review-Agenten geprüft werden (nur mit `review.agent` ≠ `off`).
+      const push = input.result?.push;
+      const review = this.deps.review;
+      if (review && pullRequest !== undefined && push) after = () => review.notePush(run.taskId, push.commit);
       return pullRequest === undefined ? {} : { pullRequest };
     });
     this.forgetJob(jobId);
+    try {
+      await (after as (() => Promise<void>) | undefined)?.();
+    } catch (error) {
+      this.deps.log.warn("Review-Agent: Folge nach dem Abschluss des Jobs fehlgeschlagen", { jobId, message: error instanceof Error ? error.message : String(error) });
+    }
     return result;
   }
 
@@ -532,6 +570,8 @@ export class WorkerService {
     if (!FINISHED.has(f.run.status)) {
       await tx.runs.update(f.run.id, { status: "failed", finishedAt: this.deps.now().toISOString(), summary: f.error });
     }
+    // Ein gescheiterter Review ändert die Aufgabe nicht: Sie bleibt `in-review`, der Mensch prüft den PR wie sonst.
+    if (f.run.phase === "review") return;
     const event = f.run.phase === "plan" ? "step-failed" : "run-failed";
     await this.deps.workflow.tryApply(tx, f.taskId, event, out, f.error);
   }
@@ -560,6 +600,21 @@ export class WorkerService {
     return () => {
       for (const id of cancelled) this.jobByRun.delete(id);
     };
+  }
+
+  /**
+   * Die Aufgabe hat `in-review` verlassen (Hook von `TaskWorkflow`, läuft in dessen Transaktion): offene Läufe der Phase
+   * `review` werden abgebrochen und ihre Jobs geschlossen, soweit sie bekannt sind (sonst läuft die Sperre ab, `handleClaimed`
+   * verwirft den Job). Der Worker erfährt es über `cancel: true` bei Herzschlag und Ereignissen.
+   */
+  async cancelReviewRuns(tx: StorageProvider, taskId: Id): Promise<void> {
+    for (const run of await tx.runs.list({ taskId })) {
+      if (run.phase !== "review" || !IN_PROGRESS.has(run.status)) continue;
+      await tx.runs.update(run.id, { status: "cancelled", finishedAt: this.deps.now().toISOString(), summary: "Aufgabe nicht mehr in Prüfung" });
+      const jobId = this.jobByRun.get(run.id);
+      const job = jobId === undefined ? undefined : await tx.jobs.get(jobId);
+      if (job?.status === "locked" && job.lockToken !== undefined) await tx.jobs.complete(job.id, job.lockToken);
+    }
   }
 
   private forgetJob(jobId: Id): void {
