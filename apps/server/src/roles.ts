@@ -58,6 +58,8 @@ export const ROUTE_ACCESS: Readonly<Record<string, Access>> = {
   "PATCH /api/projects/:id/settings": "admin",
   "PUT /api/plugins/*": "admin",
   "DELETE /api/runs/:id/patch": "admin",
+  // Export (Entscheidung 0024): liest auch Benutzer und Plugin-Konfiguration
+  "POST /api/export": "admin",
 };
 
 const compiled = Object.entries(ROUTE_ACCESS).map(([key, access]) => {
@@ -101,6 +103,7 @@ export const UI_ACTIONS = {
   saveSettings: ["PATCH /api/settings"],
   deletePatch: ["DELETE /api/runs/:id/patch"],
   manageUsers: ["GET /api/users", "PATCH /api/users/:id"],
+  transferData: ["POST /api/export"],
 } as const satisfies Record<string, readonly string[]>;
 
 export type UiAction = keyof typeof UI_ACTIONS;

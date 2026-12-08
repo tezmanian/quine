@@ -1,4 +1,6 @@
+import { createReadStream } from "node:fs";
 import { appendFile, mkdir, readFile, stat } from "node:fs/promises";
+import { createInterface } from "node:readline";
 import { join } from "node:path";
 import type { AgentEvent, Id, Logger } from "@quine/plugin-sdk";
 
@@ -137,6 +139,26 @@ export class RunHistory {
     if (!SAFE_ID.test(runId)) return { events: [], truncated: false };
     await this.flush(runId);
     return this.readFile(runId);
+  }
+
+  /**
+   * Die Zeilen der Verlaufsdatei eines Laufs, eine nach der anderen (Export, Entscheidung 0024): nie die ganze Datei im
+   * Speicher. Leere Zeilen entfallen; ein Lauf ohne Datei ergibt nichts. Wartet vorher, bis alles Angenommene geschrieben ist.
+   */
+  async *readLines(runId: Id): AsyncGenerator<string> {
+    if (!SAFE_ID.test(runId)) return;
+    await this.flush(runId);
+    const input = createReadStream(this.file(runId), { encoding: "utf8" });
+    const lines = createInterface({ input, crlfDelay: Infinity });
+    try {
+      for await (const line of lines) if (line !== "") yield line;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+      throw error;
+    } finally {
+      lines.close();
+      input.destroy();
+    }
   }
 
   private async readFile(runId: Id): Promise<RunHistoryResult> {

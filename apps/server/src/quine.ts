@@ -15,6 +15,8 @@ import { RunHistory } from "./run-history.js";
 import { Scheduler } from "./scheduler.js";
 import { REGISTRY, SettingsService, type BoolSettingDef, type SettingDef } from "./settings.js";
 import { TaskService } from "./task-service.js";
+import { ExportService, readQuineVersion } from "./transfer/export.js";
+import type { KnownSecret } from "./transfer/secrets.js";
 import { TicketStore } from "./tickets.js";
 import { UnitOfWork } from "./unit.js";
 import { TaskWorkflow } from "./workflow.js";
@@ -76,6 +78,8 @@ export interface Quine {
   authMaintenance?: { cleanup(): Promise<void>; sweepSockets(): Promise<void> };
   /** Einstellungen der Web-UI (`<dataDir>/settings.json`, Entscheidung 0019 B) */
   settings: SettingsService;
+  /** Export von Projekten, Einstellungen, Aufgaben und Benutzern (Entscheidung 0024) */
+  exporter: ExportService;
   close(): Promise<void>;
 }
 
@@ -213,6 +217,37 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   const planEarlyDef = REGISTRY.find((e): e is BoolSettingDef => e.key === "deps.planEarly" && e.type === "bool");
   const planEarly = (projectId: string): boolean => (planEarlyDef ? settings.resolve(planEarlyDef, projectId).value : false);
   const intake = new Intake({ uow, tasks, workflow, trackers, bus, config, log, now, planEarly, reportError: (error, source) => reportError(error, source) });
+  // Bekannte Secrets für die Prüfung des Exports: Secrets der Plugins laut Manifest, Worker-Token, UI-Token, Passwort der Web-UI.
+  const known: KnownSecret[] = [];
+  for (const entry of entries) {
+    for (const name of entry.manifest?.permissions.secrets ?? []) known.push({ name, value: env[name] ?? "" });
+  }
+  known.push(
+    { name: "QUINE_WORKER_TOKEN", value: config.workerToken ?? "" },
+    { name: "QUINE_UI_TOKEN", value: config.uiToken ?? "" },
+    { name: "QUINE_WEB_PASSWORD", value: env["QUINE_WEB_PASSWORD"] ?? "" },
+  );
+  const pluginAdmin = new PluginAdmin(entries, pluginsStore, host, (name) => {
+    const value = env[name];
+    return value !== undefined && value !== "";
+  });
+  const exporter = new ExportService({
+    storage,
+    settings,
+    plugins: pluginAdmin,
+    history,
+    patches,
+    intake,
+    ci,
+    review,
+    auth,
+    dataDir: config.dataDir,
+    log,
+    now,
+    secrets: () => known,
+    quineVersion: readQuineVersion(),
+  });
+  await exporter.cleanup(); // Reste eines Absturzes
   review.setTasks(tasks);
   scheduler.setExternalBlocker((taskId, context) => intake.isExternallyBlocked(taskId, context));
   scheduler.setPlanEarly(planEarly);
@@ -225,10 +260,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     reportError: (error, source) => reportError(error, source),
     host,
     storage,
-    plugins: new PluginAdmin(entries, pluginsStore, host, (name) => {
-      const value = env[name];
-      return value !== undefined && value !== "";
-    }),
+    plugins: pluginAdmin,
     uow,
     workflow,
     scheduler,
@@ -242,6 +274,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     ...(auth ? { auth } : {}),
     ...(authMaintenance ? { authMaintenance } : {}),
     settings,
+    exporter,
     async close() {
       if (closed) return;
       closed = true;
