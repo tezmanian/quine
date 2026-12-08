@@ -77,8 +77,10 @@ export default function factory(ctx) {
           state.execCalls.push({ id, cmd, opts });
           return state.exec ? state.exec(cmd, id) : defaultExec(cmd, id);
         },
-        spawn: () => {
-          throw new Error("spawn wird vom Worker nicht benutzt");
+        // Der Worker startet selbst nichts; der Fake-Agent kann `ws.spawn` aufrufen, um die Umgebung zu prüfen, die der Wrapper mitgibt.
+        spawn: (cmd, opts) => {
+          (state.spawnCalls ??= []).push({ id, cmd, env: opts?.env });
+          return { lines: (async function* () {})(), stderr: () => "", wait: async () => ({ code: 0 }), kill: async () => undefined };
         },
       };
     },

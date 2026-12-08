@@ -137,6 +137,13 @@ export interface CommitAndPushInput {
   secrets: readonly NamedSecret[];
   /** Einstellung `secrets.patterns` des Projekts (Standard `block`): Muster und ignorierte Dateien; bekannte Werte blockieren immer */
   patternMode?: SecretPatternMode;
+  /**
+   * Commit, auf dem der Klon vor dem Start des Agents stand (HEAD; `origin/<Branch>` bzw. bei neuem Branch `origin/HEAD`). Der Worker
+   * hält ihn vor dem Agent fest: Aus dem Klon darf er nicht gelesen werden, der Agent kann dessen Referenzen verbiegen.
+   */
+  startSha: string;
+  /** Commit des Standard-Branches (`refs/remotes/origin/HEAD`), ebenfalls vor dem Agent festgehalten: Basis der Secret-Prüfung */
+  defaultSha: string;
   title: string;
   taskId: string;
   author: { name: string; email: string };
@@ -196,6 +203,10 @@ export interface CommitAndPushResult {
   files?: string[];
   /** Hinweise der Secret-Prüfung (`secrets.patterns` = `warn`, ignorierte Dateien bei `off`): nur Namen und Pfade, nie ein Wert */
   warnings?: string[];
+  /** Hinweise ohne Abbruch (z. B. abweichende Identität von Commits): ins Live-Log */
+  notices?: string[];
+  /** Es gab keine übrigen Änderungen, aber Commits des Agents: Sie wurden geprüft und gepusht */
+  agentCommits?: boolean;
 }
 
 /** Pfade in Meldungen: gekürzt, ohne Steuerzeichen (Pfade sind keine Secrets, können aber Zeilen vortäuschen). */
@@ -205,12 +216,22 @@ const pathLabel = (path: string): string => {
 };
 const pathList = (paths: readonly string[]): string => `${paths.slice(0, 5).map(pathLabel).join(", ")}${paths.length > 5 ? `, … (${paths.length} Dateien)` : ""}`;
 
+const SHA_RE = /^[0-9a-f]{40,64}$/;
+const isQuinePath = (path: string): boolean => {
+  const p = path.replace(/^\n+/, "").toLowerCase();
+  return p === ".quine" || p.startsWith(".quine/");
+};
+
 export async function commitAndPush(input: CommitAndPushInput): Promise<CommitAndPushResult> {
   const git = input.git ?? runGit;
   const gitBuffer = input.gitBuffer ?? runGitBuffer;
   const secrets = secretsOf(input.auth);
   const mode = input.patternMode ?? "block";
   const warnings = new Set<string>();
+  const notices: string[] = [];
+  // Basis aller Prüfungen: die Commits, die der Worker vor dem Start des Agents festgehalten hat; nie Refs aus dem Klon (der Agent kann sie verbiegen).
+  const { startSha, defaultSha } = input;
+  if (!SHA_RE.test(startSha) || !SHA_RE.test(defaultSha)) throw new PushError("Die Basis des Branches ist nicht bekannt; es wird nichts gepusht");
   const fail = (what: string, result?: GitResult): PushError =>
     new PushError(`${what}${result ? `: ${scrubSecrets(firstLine(result.stderr) || firstLine(result.stdout) || `Code ${result.code}`, secrets)}` : ""}`);
   const run = (args: string[], extra: Record<string, string> = {}, timeoutMs = 60_000): Promise<GitResult> =>
@@ -228,10 +249,15 @@ export async function commitAndPush(input: CommitAndPushInput): Promise<CommitAn
       for (const name of hit.patterns) warnings.add(`Secret-Muster in den Änderungen: ${name} (gepusht, weil secrets.patterns = warn)`);
     }
   };
-  const withWarnings = <T extends object>(result: T): T & { warnings?: string[] } => {
-    if (warnings.size === 0) return result;
-    for (const w of warnings) input.log.warn(w);
-    return { ...result, warnings: [...warnings] };
+  const withWarnings = <T extends object>(result: T): T & { warnings?: string[]; notices?: string[] } => {
+    for (const n of notices) input.log.warn(n);
+    const extra: { warnings?: string[]; notices?: string[] } = {};
+    if (warnings.size > 0) {
+      for (const w of warnings) input.log.warn(w);
+      extra.warnings = [...warnings];
+    }
+    if (notices.length > 0) extra.notices = [...notices];
+    return { ...result, ...extra };
   };
   // Neu aufgenommene Dateien (Status A gegenüber der Basis), die `.gitignore` erfasst: mit `git add -f` aufgenommen oder durch eine
   // geänderte `.gitignore` freigegeben. Geprüft werden die Regeln der Arbeitskopie (`--exclude-standard`) und die `.gitignore` aus HEAD.
@@ -239,7 +265,7 @@ export async function commitAndPush(input: CommitAndPushInput): Promise<CommitAn
   const checkIgnored = async (diffArgs: string[]): Promise<void> => {
     const added = await run(["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--name-only", "-z", "--diff-filter=A", ...diffArgs]);
     if (added.code !== 0) throw new PushError("Die neuen Dateien sind nicht lesbar; es wird nichts gepusht");
-    const addedFiles = new Set(added.stdout.split("\0").filter((f) => f !== "" && f !== ".quine" && !f.startsWith(".quine/")));
+    const addedFiles = new Set(added.stdout.split("\0").filter((f) => f !== "" && !isQuinePath(f)));
     if (addedFiles.size === 0) return;
     const ignoredBy = async (extra: string[]): Promise<string[]> => {
       const listed = await run(["ls-files", "-c", "-i", "-z", ...extra]);
@@ -265,7 +291,56 @@ export async function commitAndPush(input: CommitAndPushInput): Promise<CommitAn
   };
   // `--binary` liefert Binärdateien komprimiert (Base64 eines zlib-Stroms): Ein Secret darin sähe man nicht. Deshalb zusätzlich `--text` (Rohinhalt).
   const scanCommits = async (): Promise<void> => {
-    for (const mode of ["--binary", "--text"]) await scan(["format-patch", "--stdout", mode, "--no-ext-diff", "--no-textconv", "refs/remotes/origin/HEAD..HEAD"], "Der Verlauf des Branches");
+    for (const m of ["--binary", "--text"]) await scan(["format-patch", "--stdout", m, "--no-ext-diff", "--no-textconv", `${defaultSha}..HEAD`], "Der Verlauf des Branches");
+  };
+  const countCommits = async (range: string): Promise<number> => {
+    const counted = await run(["rev-list", "--count", range]);
+    if (counted.code !== 0) throw fail("Die Commits des Branches sind nicht lesbar", counted);
+    return Number(counted.stdout.trim());
+  };
+  const headCommit = async (): Promise<string> => {
+    const head = await run(["rev-parse", "HEAD"]);
+    const sha = head.stdout.trim();
+    if (head.code !== 0 || !SHA_RE.test(sha)) throw fail("Die Commit-ID ist nicht lesbar", head);
+    return sha;
+  };
+  const filesSince = async (base: string, dots = ""): Promise<string[]> => {
+    const diff = await run(["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--name-only", "-z", `${base}${dots}`, ...(dots === "" ? ["HEAD"] : [])]);
+    if (diff.code !== 0) throw fail("Die Dateiliste der Commits ist nicht lesbar", diff);
+    return diff.stdout.split("\0").filter((f) => f !== "" && !isQuinePath(f));
+  };
+
+  // Prüft alle neuen Commits seit dem Start des Agents (und auf Secrets alle seit dem Standard-Branch), bevor gepusht wird.
+  const verifyNewCommits = async (): Promise<void> => {
+    const ancestor = await run(["merge-base", "--is-ancestor", startSha, "HEAD"]);
+    if (ancestor.code === 1) throw new PushError("Die Basis des Branches wurde verändert (umgeschriebene Geschichte); es wird nichts gepusht");
+    if (ancestor.code !== 0) throw fail("Die Basis des Branches ist nicht prüfbar; es wird nichts gepusht", ancestor);
+    const merges = await run(["rev-list", "--merges", `${startSha}..HEAD`]);
+    if (merges.code !== 0) throw fail("Die Commits des Branches sind nicht lesbar; es wird nichts gepusht", merges);
+    if (merges.stdout.trim() !== "") throw new PushError("Der Branch enthält Merge-Commits; es wird nichts gepusht");
+    const names = await run(["log", "--no-renames", "--name-only", "-z", "--format=", `${startSha}..HEAD`]);
+    if (names.code !== 0) throw fail("Die Dateien der Commits sind nicht lesbar; es wird nichts gepusht", names);
+    if (names.stdout.split("\0").some(isQuinePath)) throw new PushError("Ein Commit enthält Dateien unter .quine/; es wird nichts gepusht");
+    await scanCommits();
+    const who = await run(["log", "--format=%an%x1f%ae%x1f%cn%x1f%ce%x1e", `${startSha}..HEAD`]);
+    if (who.code !== 0) throw fail("Die Autoren der Commits sind nicht lesbar; es wird nichts gepusht", who);
+    let other = 0;
+    for (const entry of who.stdout.split("\x1e")) {
+      const [an, ae, cn, ce] = entry.replace(/^\n+/, "").split("\x1f");
+      if (an === undefined || ae === undefined) continue;
+      if (an !== input.author.name || ae !== input.author.email || cn !== input.author.name || ce !== input.author.email) other++;
+    }
+    if (other > 0) notices.push(`${other} ${other === 1 ? "Commit hat" : "Commits haben"} eine andere Identität als QUINE_GIT_AUTHOR_NAME/EMAIL (gepusht)`);
+  };
+  const pushHead = async (sha: string): Promise<void> => {
+    // Nur dieser Branch, nur zu dieser URL, Zugangsdaten nur in der Umgebung dieses Prozesses
+    const push = await run(
+      ["-c", "push.followTags=false", "push", "--porcelain", "--no-verify", "--no-recurse-submodules", input.remoteUrl, `HEAD:refs/heads/${input.branch}`],
+      { ...input.auth },
+      180_000,
+    );
+    if (push.code !== 0) throw fail("Der Push ist fehlgeschlagen", push);
+    input.log.info("Branch gepusht", { branch: input.branch, commit: sha.slice(0, 12) });
   };
 
   // 1. Konfiguration des Klons: nur das, was `git clone` schreibt.
@@ -276,54 +351,52 @@ export async function commitAndPush(input: CommitAndPushInput): Promise<CommitAn
   const add = await run(["add", "-A"]);
   if (add.code !== 0) throw fail("git add ist fehlgeschlagen", add);
   const staged = await run(["diff", "--no-ext-diff", "--cached", "--quiet"]);
-  if (staged.code === 0) {
-    // Nichts Neues. Hat der Branch schon eigene Commits (früherer Lauf derselben Aufgabe), gelten diese als Ergebnis.
-    // Nur lesende Befehle, ohne externe Diff-Programme (die Konfiguration ist oben geprüft, aber sicher ist sicher).
-    const ahead = await run(["rev-list", "--count", "refs/remotes/origin/HEAD..HEAD"]);
-    if (ahead.code === 0 && Number(ahead.stdout.trim()) > 0) {
-      const headSha = await run(["rev-parse", "HEAD"]);
-      const sha = headSha.stdout.trim();
-      if (headSha.code !== 0 || !/^[0-9a-f]{40,64}$/.test(sha)) throw fail("Die Commit-ID ist nicht lesbar", headSha);
-      const diff = await run(["diff", "--no-ext-diff", "--no-textconv", "--name-only", "-z", "refs/remotes/origin/HEAD...HEAD"]);
-      const files = diff.code === 0 ? diff.stdout.split("\0").filter((f) => f !== "" && f !== ".quine" && !f.startsWith(".quine/")) : [];
-      if (files.length > 0) {
-        await scanCommits(); // der Server öffnet daraus den PR: auch ohne Push prüfen
-        await checkIgnored(["refs/remotes/origin/HEAD...HEAD"]);
-        input.log.info("Keine neuen Änderungen; der Branch enthält schon Commits eines früheren Laufs", { branch: input.branch, commit: sha.slice(0, 12), files: files.length });
-        return withWarnings({ commit: sha, reused: true, files });
-      }
-    }
-    throw new PushError("Der Build hat keine Dateien geändert");
+  if (staged.code === 1) {
+    await checkIgnored(["--cached", "HEAD"]);
+    // Vor dem Commit: Diff des Index (binärgenau wie in patch.ts), damit nichts mit Secret committet wird.
+    for (const m of ["--binary", "--text"]) await scan(["diff", "--cached", m, "--no-ext-diff", "--no-textconv"], "Der Diff der Änderungen");
+
+    // 3. Letzter Commit: Titel der Aufgabe, Leerzeile, Quine-Task
+    const title = input.title.replace(/\s+/g, " ").trim().slice(0, 200) || "Änderungen von Quine";
+    const identity = {
+      GIT_AUTHOR_NAME: input.author.name,
+      GIT_AUTHOR_EMAIL: input.author.email,
+      GIT_COMMITTER_NAME: input.author.name,
+      GIT_COMMITTER_EMAIL: input.author.email,
+    };
+    const commit = await run(["-c", "commit.gpgsign=false", "commit", "--quiet", "--no-verify", "-m", title, "-m", `Quine-Task: ${input.taskId}`], identity);
+    if (commit.code !== 0) throw fail("git commit ist fehlgeschlagen", commit);
+    const sha = await headCommit();
+    await verifyNewCommits();
+    const files = await filesSince(startSha);
+    await pushHead(sha);
+    return withWarnings({ commit: sha, files });
   }
-  if (staged.code !== 1) throw fail("git diff ist fehlgeschlagen", staged);
+  if (staged.code !== 0) throw fail("git diff ist fehlgeschlagen", staged);
 
-  await checkIgnored(["--cached", "HEAD"]);
-  // Vor dem Commit: Diff des Index (binärgenau wie in patch.ts) und schon vorhandene Commits des Branches (werden mitgepusht).
-  for (const mode of ["--binary", "--text"]) await scan(["diff", "--cached", mode, "--no-ext-diff", "--no-textconv"], "Der Diff der Änderungen");
-  const aheadNow = await run(["rev-list", "--count", "refs/remotes/origin/HEAD..HEAD"]);
-  if (aheadNow.code === 0 && Number(aheadNow.stdout.trim()) > 0) await scanCommits();
-
-  // 3. Commit: Titel der Aufgabe, Leerzeile, Quine-Task
-  const title = input.title.replace(/\s+/g, " ").trim().slice(0, 200) || "Änderungen von Quine";
-  const identity = {
-    GIT_AUTHOR_NAME: input.author.name,
-    GIT_AUTHOR_EMAIL: input.author.email,
-    GIT_COMMITTER_NAME: input.author.name,
-    GIT_COMMITTER_EMAIL: input.author.email,
-  };
-  const commit = await run(["-c", "commit.gpgsign=false", "commit", "--quiet", "--no-verify", "-m", title, "-m", `Quine-Task: ${input.taskId}`], identity);
-  if (commit.code !== 0) throw fail("git commit ist fehlgeschlagen", commit);
-  const head = await run(["rev-parse", "HEAD"]);
-  const sha = head.stdout.trim();
-  if (head.code !== 0 || !/^[0-9a-f]{40,64}$/.test(sha)) throw fail("Die Commit-ID ist nicht lesbar", head);
-
-  // 4. Push: nur dieser Branch, nur zu dieser URL, Zugangsdaten nur in der Umgebung dieses Prozesses
-  const push = await run(
-    ["-c", "push.followTags=false", "push", "--porcelain", "--no-verify", "--no-recurse-submodules", input.remoteUrl, `HEAD:refs/heads/${input.branch}`],
-    { ...input.auth },
-    180_000,
-  );
-  if (push.code !== 0) throw fail("Der Push ist fehlgeschlagen", push);
-  input.log.info("Branch gepusht", { branch: input.branch, commit: sha.slice(0, 12) });
-  return withWarnings({ commit: sha });
+  // Keine übrigen Änderungen. Hat der Agent committet, sind seine Commits das Ergebnis.
+  if ((await countCommits(`${startSha}..HEAD`)) > 0) {
+    const sha = await headCommit();
+    await verifyNewCommits();
+    const files = await filesSince(startSha);
+    if (files.length > 0) {
+      await checkIgnored([`${defaultSha}...HEAD`]);
+      await pushHead(sha);
+      return withWarnings({ commit: sha, files, agentCommits: true });
+    }
+  }
+  // Nichts Neues. Hat der Branch schon eigene Commits (früherer Lauf derselben Aufgabe), gelten diese als Ergebnis.
+  // Nur lesende Befehle, ohne externe Diff-Programme (die Konfiguration ist oben geprüft, aber sicher ist sicher).
+  const ahead = await run(["rev-list", "--count", `${defaultSha}..HEAD`]);
+  if (ahead.code === 0 && Number(ahead.stdout.trim()) > 0) {
+    const sha = await headCommit();
+    const files = await filesSince(defaultSha, "...HEAD");
+    if (files.length > 0) {
+      await verifyNewCommits(); // der Server öffnet daraus den PR: auch ohne Push prüfen
+      await checkIgnored([`${defaultSha}...HEAD`]);
+      input.log.info("Keine neuen Änderungen; der Branch enthält schon Commits eines früheren Laufs", { branch: input.branch, commit: sha.slice(0, 12), files: files.length });
+      return withWarnings({ commit: sha, reused: true, files });
+    }
+  }
+  throw new PushError("Der Build hat keine Dateien geändert");
 }

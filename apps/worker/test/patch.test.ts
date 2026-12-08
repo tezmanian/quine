@@ -8,7 +8,7 @@ import { baseGitEnv, runGit } from "../src/push.js";
 import { silentLogger } from "../src/log.js";
 import { authSecrets, buildKnownSecrets } from "../src/secrets.js";
 import { PATTERN_SAMPLES, VALUE, encodedSamples } from "./secret-samples.js";
-import { git, makeRemote, tempDir } from "./stack.js";
+import { basesOf, git, makeRemote, tempDir } from "./stack.js";
 
 /** Klon wie ihn die Sandbox anlegt, Branch quine/t. */
 function clone(): string {
@@ -18,7 +18,7 @@ function clone(): string {
   return dir;
 }
 
-const create = (dir: string, over: Partial<Parameters<typeof createPatch>[0]> = {}) => createPatch({ dir, secrets: [], maxBytes: 20 * 1024 * 1024, log: silentLogger, ...over });
+const create = (dir: string, over: Partial<Parameters<typeof createPatch>[0]> = {}) => createPatch({ dir, baseSha: basesOf(dir).startSha, secrets: [], maxBytes: 20 * 1024 * 1024, log: silentLogger, ...over });
 const write = (dir: string, rel: string, content: string | Buffer): void => {
   mkdirSync(join(dir, rel, ".."), { recursive: true });
   writeFileSync(join(dir, rel), content);
@@ -206,11 +206,34 @@ describe("createPatch", () => {
     expect(existsSync(marker)).toBe(false);
   });
 
-  it("ohne refs/remotes/origin/HEAD: no-base", async () => {
+  it("ungültige oder fehlende baseSha: no-base", async () => {
     const dir = clone();
     write(dir, "x.txt", "x\n");
-    git(dir, "remote", "set-head", "origin", "--delete");
-    expect(await create(dir)).toEqual({ kind: "no-base" });
+    expect(await create(dir, { baseSha: "" })).toEqual({ kind: "no-base" });
+    expect(await create(dir, { baseSha: "origin/HEAD" })).toEqual({ kind: "no-base" });
+    expect(await create(dir, { baseSha: "0".repeat(40) })).toEqual({ kind: "no-base" });
+  });
+
+  it("Commits des Agents sind im Patch, auch wenn er refs/remotes/origin/* auf seinen HEAD verbiegt; offene Änderungen kommen dazu", async () => {
+    const dir = clone();
+    const base = basesOf(dir).startSha;
+    write(dir, "eins.txt", "1\n");
+    git(dir, "add", "-A");
+    git(dir, "commit", "--quiet", "-m", "eins");
+    write(dir, "zwei.txt", "2\n");
+    git(dir, "add", "-A");
+    git(dir, "commit", "--quiet", "-m", "zwei");
+    git(dir, "update-ref", "refs/remotes/origin/HEAD", "HEAD");
+    git(dir, "update-ref", "refs/remotes/origin/quine/t", "HEAD");
+    write(dir, "offen.txt", "o\n");
+    const result = await create(dir, { baseSha: base });
+    expect(result.kind).toBe("ok");
+    if (result.kind !== "ok") return;
+    const text = result.data.toString("utf8");
+    expect(text).toContain("Subject: [PATCH 1/2] eins");
+    expect(text).toContain("Subject: [PATCH 2/2] zwei");
+    expect(text).toContain("offen.txt");
+    expect(git(dir, "rev-list", "--count", "HEAD").trim()).toBe(String(Number(git(dir, "rev-list", "--count", base).trim()) + 2));
   });
 
   it("alle Git-Aufrufe tragen die Schutz-Argumente und --no-ext-diff/--no-textconv, Umgebung ohne Secrets", async () => {

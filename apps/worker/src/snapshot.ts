@@ -355,6 +355,8 @@ export interface SnapshotterOptions extends Runners, KnownSecrets {
   taskId: string;
   maxBytes: number;
   author: { name: string; email: string };
+  /** Startstand des Klons, den der Worker vor dem Agent festgehalten hat (Eltern der Sicherung); ohne Angabe liest `init` HEAD */
+  startSha?: string;
   /** Aktueller Abstand in ms (0 = aus); wird bei jedem Durchlauf neu gelesen */
   intervalMs: () => number;
   /** `secrets.patterns` des Projekts; wird bei jedem Durchlauf neu gelesen (ohne: `block`) */
@@ -418,6 +420,14 @@ export class Snapshotter {
 
   /** Merkt sich den Startstand des Klons (Commit, auf dem die Sandbox angelegt wurde). Vor `restore` und `start` aufrufen. */
   async init(): Promise<void> {
+    if (this.opts.startSha !== undefined) {
+      if (SHA.test(this.opts.startSha)) this.base = this.opts.startSha;
+      else {
+        this.disabled = true;
+        this.failed("init", "Zwischenstand wird in diesem Lauf nicht gesichert", new Error("Der Startstand des Klons ist ungültig"));
+      }
+      return;
+    }
     try {
       const head = await this.opts.queue.run(async () => {
         const c = context(this.opts.dir, this.opts.auth, this.runners());
