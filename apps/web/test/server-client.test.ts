@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { forwardedForOf, publicWsUrl, serverFetch, serverFetchStream, ServerError, serverUrl } from "@/lib/server-client";
+import { resetAuthStateCache } from "@/lib/auth-mode";
+import { forwardedForOf, requireSession, publicWsUrl, serverFetch, serverFetchStream, ServerError, serverUrl } from "@/lib/server-client";
 
 // Cookies und Header der Anfrage: standardmäßig leer; Tests setzen `request`.
 const request = vi.hoisted(() => ({ cookies: {} as Record<string, string>, headers: {} as Record<string, string> }));
@@ -169,6 +170,50 @@ describe("server-client (nur im Next.js-Server)", () => {
       request.cookies["quine_auth"] = SESSION;
       mockFetch(() => Response.json({ error: { code: "forbidden", message: "Dafür fehlt die Rolle" } }, { status: 403 }));
       expect(await serverFetch("/api/projects", { method: "POST", body: {} }).catch((e: unknown) => e)).toMatchObject({ status: 403, message: "Dafür fehlt die Rolle" });
+    });
+
+    it("serverFetchStream: POST mit Strom als Body, Sitzungsheader, duplex half; Fehler ohne Token", async () => {
+      request.cookies["quine_auth"] = SESSION;
+      mockFetch(() => Response.json({ error: { code: "x", message: `Token ${TOKEN} und Sitzung ${SESSION}` } }, { status: 413 }));
+      const body = new ReadableStream<Uint8Array>({ start: (c) => (c.enqueue(new Uint8Array([1, 2])), c.close()) });
+      const error = (await serverFetchStream("/api/import/preview", { method: "POST", body, headers: { "content-type": "application/gzip" }, timeoutMs: 5000 }).catch((e: unknown) => e)) as ServerError;
+      expect(error).toMatchObject({ status: 413, code: "x" });
+      expect(error.message).not.toContain(TOKEN);
+      expect(error.message).not.toContain(SESSION);
+      const init = calls[0]?.init as RequestInit & { duplex?: string };
+      expect(init.method).toBe("POST");
+      expect(init.body).toBe(body);
+      expect(init.duplex).toBe("half");
+      const headers = init.headers as Record<string, string>;
+      expect(headers["x-quine-session"]).toBe(SESSION);
+      expect(headers["content-type"]).toBe("application/gzip");
+      expect(headers["authorization"]).toBe(`Bearer ${TOKEN}`);
+    });
+
+    it("serverFetchStream mit Text als Body setzt kein duplex; ohne init bleibt es ein GET", async () => {
+      mockFetch(() => new Response("ok"));
+      await serverFetchStream("/api/export", { method: "POST", body: "{}" });
+      await serverFetchStream("/api/x");
+      expect((calls[0]?.init as { duplex?: string }).duplex).toBeUndefined();
+      expect(calls[1]?.init.method).toBe("GET");
+    });
+
+    it("requireSession: bei aktiver Anmeldung ohne Cookie wird verweigert, ohne den Server für die Aktion aufzurufen", async () => {
+      resetAuthStateCache();
+      mockFetch((url) => (url.endsWith("/api/auth/providers") ? Response.json([{ id: "a" }]) : new Response("x")));
+      expect(await requireSession().catch((e: unknown) => e)).toMatchObject({ status: 401, code: "unauthenticated" });
+      expect(await serverFetchStream("/api/export", { method: "POST", requireSession: true }).catch((e: unknown) => e)).toMatchObject({ status: 401 });
+      expect(calls.every((c) => c.url.endsWith("/api/auth/providers"))).toBe(true);
+      request.cookies["quine_auth"] = SESSION;
+      expect(await requireSession()).toBe(SESSION);
+    });
+
+    it("requireSession ohne auth-Plugin: kein Cookie nötig, das UI-Token gilt wie bisher", async () => {
+      resetAuthStateCache();
+      mockFetch((url) => (url.endsWith("/api/auth/providers") ? Response.json([]) : new Response("x")));
+      expect(await requireSession()).toBeUndefined();
+      await serverFetchStream("/api/export", { method: "POST", requireSession: true });
+      expect(calls.at(-1)?.url).toContain("/api/export");
     });
   });
 });

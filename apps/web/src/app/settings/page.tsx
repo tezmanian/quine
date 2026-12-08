@@ -19,7 +19,7 @@ export default async function SettingsPage() {
 
   return (
     <div className="space-y-6">
-      <SettingsNav current="settings" showUsers={authState === "active" && me !== undefined && can(me, "manageUsers")} />
+      <SettingsNav current="settings" showUsers={authState === "active" && me !== undefined && can(me, "manageUsers")} showTransfer={me !== undefined && can(me, "transferData")} />
       <h1 className="text-2xl font-semibold">Einstellungen</h1>
       <p className="text-sm text-muted-foreground" data-testid="settings-hint">
         Hier gesetzte Werte haben Vorrang vor der Umgebung und vor <code>worker-plugins.json</code> des Workers. Ein leeres Feld oder „Zurücksetzen“
