@@ -163,12 +163,15 @@ async function main(): Promise<number> {
       if (sandboxId !== undefined) await sandbox.destroy(sandboxId).catch((e: unknown) => out("  Warnung: Sandbox nicht entfernt: " + (e instanceof Error ? e.message : String(e))));
       if (!results.at(-1)?.ok) return 1;
     }
+    const head = await git(["rev-parse", "HEAD"], {}, dir);
+    const baseSha = head.stdout.trim();
+    if (head.code !== 0 || !/^[0-9a-f]{40,64}$/.test(baseSha)) throw new Error("Startstand des Klons nicht lesbar");
     await git(["checkout", "--quiet", "-b", branch], {}, dir);
 
     mkdirSync(join(dir, "quine-try"), { recursive: true });
     writeFileSync(join(dir, "quine-try", `${stamp}.md`), `# Quine: Test des Pull-Request-Ablaufs\n\nErzeugt von try-pr am ${new Date().toISOString()}. Darf geschlossen und gelöscht werden.\n`);
     const pushed = await step(`Commit und Push von ${branch}`, async () => {
-      const r = await commitAndPush({ dir, branch, remoteUrl: cloneUrl, auth: auth.env, secrets: authSecrets(auth.env), title: "Quine: Test des Pull-Request-Ablaufs", taskId: `try-${stamp}`, author: { name: "Quine", email: "quine@localhost" }, log });
+      const r = await commitAndPush({ dir, branch, startSha: baseSha, defaultSha: baseSha, remoteUrl: cloneUrl, auth: auth.env, secrets: authSecrets(auth.env), title: "Quine: Test des Pull-Request-Ablaufs", taskId: `try-${stamp}`, author: { name: "Quine", email: "quine@localhost" }, log });
       out(`  Commit ${r.commit}`);
       return r;
     });
