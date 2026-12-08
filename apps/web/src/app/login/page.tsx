@@ -23,7 +23,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
   const state = await getAuthState();
   const error = params.error ? params.error.slice(0, 300) : undefined;
   return (
-    <div className="max-w-sm space-y-4">
+    <main className="mx-auto max-w-sm space-y-4 px-4 py-12">
       <h1 className="text-2xl font-semibold">Anmelden</h1>
       {error && (
         <Alert variant="destructive" data-testid="login-error">
@@ -37,7 +37,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
       )}
       {state === "inactive" && <LoginForm next={next} />}
       {state === "active" && <Providers next={next} />}
-    </div>
+    </main>
   );
 }
 

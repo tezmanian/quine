@@ -1,6 +1,7 @@
 import * as React from "react";
 import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
+import { statusChip } from "@/lib/status";
 
 const badgeVariants = cva("inline-flex items-center rounded-md border px-2 py-0.5 text-xs font-medium", {
   variants: {
@@ -16,6 +17,12 @@ const badgeVariants = cva("inline-flex items-center rounded-md border px-2 py-0.
   defaultVariants: { variant: "default" },
 });
 
-export function Badge({ className, variant, ...props }: React.HTMLAttributes<HTMLSpanElement> & VariantProps<typeof badgeVariants>) {
-  return <span className={cn(badgeVariants({ variant }), className)} {...props} />;
+type BadgeProps = React.HTMLAttributes<HTMLSpanElement> & VariantProps<typeof badgeVariants> & {
+  /** Aufgabenstatus: Farben aus `lib/status.ts` (Board und Aufgabenseite benutzen dieselbe Zuordnung); der Status steht weiter als Text im Inhalt. */
+  status?: string;
+};
+
+export function Badge({ className, variant, status, style, ...props }: BadgeProps) {
+  const chip = status === undefined ? undefined : statusChip(status);
+  return <span className={cn(badgeVariants({ variant: chip ? "secondary" : variant }), className)} style={chip ? { ...chip, ...style } : style} {...props} />;
 }
