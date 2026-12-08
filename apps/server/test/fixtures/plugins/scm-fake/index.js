@@ -55,5 +55,15 @@ export default function factory(ctx) {
       };
     }
   }
+  // Review (Entscheidung 0022, Baustein B) nur mit `withReviews` (Option scmWithReviews von setup).
+  // `reviews[number]` = Liste von ReviewFeedback; `reviewsError` stellt einen Fehler ein. `since` wird in den Aufrufen festgehalten (kein Filter).
+  if (state.withReviews) {
+    state.reviews ??= {};
+    scm.listReviewFeedback = async (repoUrl, number, opts) => {
+      state.calls.push({ method: "listReviewFeedback", repoUrl, number, since: opts?.since });
+      if (state.reviewsError) throw new Error(state.reviewsError);
+      return structuredClone(state.reviews[number] ?? []);
+    };
+  }
   return scm;
 }

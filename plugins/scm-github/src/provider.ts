@@ -1,5 +1,5 @@
 import { Octokit } from "@octokit/rest";
-import type { CheckRun, Logger, PullRequest, ScmProvider } from "@quine/plugin-sdk";
+import type { CheckRun, IsoDate, Logger, PullRequest, ReviewFeedback, ScmProvider } from "@quine/plugin-sdk";
 import { ScmError, parseRepoUrl, type RepoRef } from "./repo.js";
 
 export const TOKEN_SECRET = "GITHUB_TOKEN";
@@ -7,6 +7,13 @@ export const DEFAULT_BASE = "main";
 const REQUEST_TIMEOUT_MS = 30_000;
 /** Höchstzahl Seiten (je 100) bei Check-Runs und Workflow-Läufen. */
 const MAX_PAGES = 10;
+/** Nur diese `author_association` lässt das Plugin durch (Entscheidung 0022, Baustein B). */
+const TRUSTED_ASSOCIATIONS: readonly string[] = ["OWNER", "MEMBER", "COLLABORATOR"];
+const REVIEW_STATES: Readonly<Record<string, NonNullable<ReviewFeedback["state"]>>> = {
+  CHANGES_REQUESTED: "changes_requested",
+  APPROVED: "approved",
+  COMMENTED: "commented",
+};
 /** Hosts, zu denen GitHub beim Abruf eines Job-Logs weiterleitet (wie `permissions.network` im Manifest). Dorthin geht nie das Token. */
 const LOG_REDIRECT_HOSTS: readonly string[] = ["*.actions.githubusercontent.com", "*.blob.core.windows.net"];
 /** Mehr als so viele Bytes liest getCheckLog nie aus einer Antwort. */
@@ -124,7 +131,7 @@ export function describeError(error: unknown, action: string, token: string | un
     e.status === 401
       ? " – das Token ist ungültig oder abgelaufen (GITHUB_TOKEN)"
       : e.status === 403
-        ? " – dem Token fehlt die Berechtigung (nötig: Contents und Pull requests je „Read and write“, für die CI-Reparatur auch Checks „Read“ und Actions „Read and write“) oder das Limit der API ist erreicht"
+        ? " – dem Token fehlt die Berechtigung (nötig: Contents und Pull requests je „Read and write“, zum Lesen von Reviews genügt Pull requests „Read“, für die CI-Reparatur auch Checks „Read“ und Actions „Read and write“) oder das Limit der API ist erreicht"
         : e.status === 404
           ? " – Repo oder Pull Request nicht gefunden, oder das Token hat darauf keinen Zugriff"
           : "";
@@ -234,6 +241,53 @@ export class GithubProvider implements ScmProvider {
     const ref = parseRepoUrl(repoUrl);
     await this.call("Kommentar schreiben", async (octokit, signal) => {
       await octokit.rest.issues.createComment({ ...ref, issue_number: number, body, request: { signal } });
+    });
+  }
+
+  // ---- Review (Entscheidung 0022, Baustein B) ------------------------------
+
+  /**
+   * Reviews und Zeilen-Kommentare eines PR (je höchstens MAX_PAGES Seiten zu 100). Nur Beiträge mit `author_association`
+   * OWNER, MEMBER oder COLLABORATOR; PENDING und DISMISSED entfallen. `since` gilt nur für Reviews (`submitted_at`); Zeilen-Kommentare
+   * kommen nur zu Reviews im Ergebnis, mit id `<reviewId>:<commentId>`.
+   */
+  async listReviewFeedback(repoUrl: string, number: number, opts?: { since?: IsoDate }): Promise<ReviewFeedback[]> {
+    const ref = parseRepoUrl(repoUrl);
+    const since = opts?.since === undefined ? undefined : Date.parse(opts.since);
+    return this.call("Reviews abfragen", async (octokit, signal) => {
+      const reviews: ReviewFeedback[] = [];
+      for (let page = 1; page <= MAX_PAGES; page++) {
+        const res = await octokit.rest.pulls.listReviews({ ...ref, pull_number: number, per_page: 100, page, request: { signal } });
+        for (const r of res.data) {
+          const state = REVIEW_STATES[r.state];
+          if (!state || !r.user || !TRUSTED_ASSOCIATIONS.includes(r.author_association ?? "") || !r.submitted_at) continue;
+          if (since !== undefined && !(Date.parse(r.submitted_at) >= since)) continue;
+          reviews.push({ id: String(r.id), author: r.user.login, kind: "review", state, body: r.body ?? "", createdAt: r.submitted_at });
+        }
+        if (res.data.length < 100) break;
+      }
+      if (reviews.length === 0) return reviews;
+      const wanted = new Set(reviews.map((r) => r.id));
+      const comments: ReviewFeedback[] = [];
+      for (let page = 1; page <= MAX_PAGES; page++) {
+        const res = await octokit.rest.pulls.listReviewComments({ ...ref, pull_number: number, per_page: 100, page, request: { signal } });
+        for (const c of res.data) {
+          if (c.pull_request_review_id === null || c.pull_request_review_id === undefined) continue;
+          if (!wanted.has(String(c.pull_request_review_id)) || !c.user || !TRUSTED_ASSOCIATIONS.includes(c.author_association ?? "")) continue;
+          const line = c.line ?? c.original_line;
+          comments.push({
+            id: `${c.pull_request_review_id}:${c.id}`,
+            author: c.user.login,
+            kind: "comment",
+            body: c.body ?? "",
+            path: c.path,
+            ...(typeof line === "number" ? { line } : {}),
+            createdAt: c.created_at,
+          });
+        }
+        if (res.data.length < 100) break;
+      }
+      return [...reviews, ...comments];
     });
   }
 

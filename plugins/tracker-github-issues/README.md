@@ -44,6 +44,8 @@ Regeln: Es zählt nur ein Label, das **nach** dem Plan-Kommentar gesetzt wurde. 
 
 Liste von GitHub-Logins (Groß-/Kleinschreibung egal), Standard **leer**. **Leer heißt: jeder mit Triage-Recht darf per Label freigeben.** Ist die Liste gesetzt, zählen nur diese Logins; bei anderen kommentiert Quine einmal „@login darf nicht freigeben“ und entfernt das Label. Ein ungültiger Wert wird beim Laden abgelehnt. Der Server liest die Liste aus der geladenen Konfiguration dieses Plugins; ist sie dort ungültig, darf niemand per Label freigeben.
 
+`approvers` gilt auch für PR-Reviews: Ein Review „Changes requested“ am PR von Quine löst nur dann einen Änderungswunsch aus, wenn der Autor in der Liste steht (bei leerer Liste: jeder, den das GitHub-SCM-Plugin durchlässt, also OWNER, MEMBER oder COLLABORATOR). Projekte ohne dieses Tracker-Plugin übernehmen keine Änderungswünsche aus Reviews.
+
 ## Fehler
 
 Alle Fehler sind `TrackerError` mit deutscher Meldung. Das Token steht in keiner Meldung.

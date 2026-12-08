@@ -389,3 +389,114 @@ describe("Fehler", () => {
     expect(scrub("nichts", undefined)).toBe("nichts");
   });
 });
+
+describe("listReviewFeedback", () => {
+  const review = (id: number, over: Record<string, unknown> = {}) => ({
+    id,
+    user: { login: "alice" },
+    body: `Review ${id}`,
+    state: "CHANGES_REQUESTED",
+    author_association: "MEMBER",
+    submitted_at: "2026-12-07T10:00:00Z",
+    ...over,
+  });
+  const comment = (id: number, reviewId: number | null, over: Record<string, unknown> = {}) => ({
+    id,
+    pull_request_review_id: reviewId,
+    user: { login: "alice" },
+    body: `Kommentar ${id}`,
+    author_association: "OWNER",
+    path: "src/a.ts",
+    line: 12,
+    original_line: 10,
+    created_at: "2026-12-07T09:59:00Z",
+    ...over,
+  });
+  const serve = (reviews: unknown[] | ((page: number) => unknown[]), comments: unknown[] | ((page: number) => unknown[]) = []) =>
+    server.use(
+      http.get(`${API}/pulls/7/reviews`, async ({ request }) => {
+        await record(request);
+        const page = Number(new URL(request.url).searchParams.get("page") ?? "1");
+        return HttpResponse.json(typeof reviews === "function" ? reviews(page) : reviews);
+      }),
+      http.get(`${API}/pulls/7/comments`, async ({ request }) => {
+        await record(request);
+        const page = Number(new URL(request.url).searchParams.get("page") ?? "1");
+        return HttpResponse.json(typeof comments === "function" ? comments(page) : comments);
+      }),
+    );
+
+  it("lässt nur OWNER, MEMBER und COLLABORATOR durch (Reviews und Kommentare)", async () => {
+    const assoc = ["OWNER", "MEMBER", "COLLABORATOR", "NONE", "CONTRIBUTOR", "FIRST_TIME_CONTRIBUTOR", undefined];
+    serve(
+      assoc.map((a, i) => review(100 + i, { author_association: a })),
+      assoc.map((a, i) => comment(500 + i, 100 + i, { author_association: a })),
+    );
+    // Alle Reviews gehören zu einem berechtigten Autor nur, wenn auch ihre Zuordnung stimmt: Kommentare der anderen entfallen.
+    const result = await provider().listReviewFeedback!(REPO, 7);
+    expect(result.filter((r) => r.kind === "review").map((r) => r.id)).toEqual(["100", "101", "102"]);
+    expect(result.filter((r) => r.kind === "comment").map((r) => r.id)).toEqual(["100:500", "101:501", "102:502"]);
+  });
+
+  it("bildet Status ab; PENDING und DISMISSED entfallen", async () => {
+    serve(["CHANGES_REQUESTED", "APPROVED", "COMMENTED", "PENDING", "DISMISSED"].map((state, i) => review(i + 1, { state })));
+    const result = await provider().listReviewFeedback!(REPO, 7);
+    expect(result.map((r) => [r.id, r.state])).toEqual([
+      ["1", "changes_requested"],
+      ["2", "approved"],
+      ["3", "commented"],
+    ]);
+    expect(result[0]).toMatchObject({ author: "alice", kind: "review", body: "Review 1", createdAt: "2026-12-07T10:00:00Z" });
+  });
+
+  it("Zeilen-Kommentar: id <reviewId>:<commentId>, Datei und Zeile (auch original_line); ohne Review-ID entfällt er", async () => {
+    serve(
+      [review(9)],
+      [comment(1, 9), comment(2, 9, { line: null }), comment(3, null), comment(4, 77), comment(5, 9, { user: null })],
+    );
+    const result = await provider().listReviewFeedback!(REPO, 7);
+    expect(result.filter((r) => r.kind === "comment")).toEqual([
+      { id: "9:1", author: "alice", kind: "comment", body: "Kommentar 1", path: "src/a.ts", line: 12, createdAt: "2026-12-07T09:59:00Z" },
+      { id: "9:2", author: "alice", kind: "comment", body: "Kommentar 2", path: "src/a.ts", line: 10, createdAt: "2026-12-07T09:59:00Z" },
+    ]);
+  });
+
+  it("since filtert Reviews, nicht deren Kommentare", async () => {
+    serve(
+      [review(1, { submitted_at: "2026-12-06T10:00:00Z" }), review(2, { submitted_at: "2026-12-07T10:00:00Z" })],
+      [comment(10, 1), comment(20, 2, { created_at: "2026-12-01T00:00:00Z" })],
+    );
+    const result = await provider().listReviewFeedback!(REPO, 7, { since: "2026-12-07T00:00:00Z" });
+    expect(result.map((r) => r.id)).toEqual(["2", "2:20"]);
+  });
+
+  it("paginiert Reviews und Kommentare", async () => {
+    const many = (n: number, f: (i: number) => unknown) => Array.from({ length: n }, (_, i) => f(i + 1));
+    serve(
+      (page) => (page === 1 ? many(100, (i) => review(i)) : page === 2 ? [review(101)] : []),
+      (page) => (page === 1 ? many(100, (i) => comment(i, 1)) : page === 2 ? [comment(101, 101)] : []),
+    );
+    const result = await provider().listReviewFeedback!(REPO, 7);
+    expect(result.filter((r) => r.kind === "review")).toHaveLength(101);
+    expect(result.filter((r) => r.kind === "comment")).toHaveLength(101);
+  });
+
+  it("403: klare Meldung mit dem Recht, ohne Token", async () => {
+    server.use(http.get(`${API}/pulls/7/reviews`, () => HttpResponse.json({ message: `Forbidden ${TOKEN}` }, { status: 403 })));
+    const error = (await provider().listReviewFeedback!(REPO, 7).catch((e: unknown) => e)) as ScmError;
+    expect(error).toBeInstanceOf(ScmError);
+    expect(error.status).toBe(403);
+    expect(error.message).toMatch(/Pull requests/);
+    expect(error.message).not.toContain(TOKEN);
+  });
+
+  it("das Token geht als Authorization nur an api.github.com", async () => {
+    serve([review(1)], [comment(1, 1)]);
+    await provider().listReviewFeedback!(REPO, 7);
+    expect(seen.length).toBe(2);
+    for (const s of seen) {
+      expect(new URL(s.url).host).toBe("api.github.com");
+      expect(s.auth).toMatch(new RegExp(TOKEN));
+    }
+  });
+});
