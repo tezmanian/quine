@@ -43,7 +43,35 @@ export function secretsOf(env: Readonly<Record<string, string>>): string[] {
 }
 
 /**
- * Alle Formen je Secret. Werte unter `MIN_SECRET_LENGTH` Zeichen werden ignoriert und je Name einmal als Warnung geloggt
+ * Base64 des Werts allein in 3 Ausrichtungen (Versatz 0, 1, 2 Byte), jeweils auch als base64url. Wie im Worker (`encodingsOf`).
+ */
+function base64Forms(bytes: Buffer): string[] {
+  const out: string[] = [];
+  for (const offset of [0, 1, 2]) {
+    const encoded = Buffer.concat([Buffer.alloc(offset), bytes]).toString("base64").replace(/=+$/, "");
+    const dropEnd = (offset + bytes.length) % 3 === 0 ? 0 : 1;
+    const dropStart = offset === 0 ? 0 : offset + 1;
+    const form = encoded.slice(dropStart, encoded.length - dropEnd);
+    out.push(form, form.replace(/\+/g, "-").replace(/\//g, "_"));
+  }
+  return out;
+}
+
+/**
+ * Kodierungen eines Werts wie im Worker (#66): Wert, Hex (klein/groß), URL-Kodierung (`encodeURIComponent` und vollständig `%XX`,
+ * klein/groß), Base64 in 3 Ausrichtungen (auch base64url), JSON-Escape. Formen unter `MIN_SECRET_LENGTH` und Duplikate entfallen.
+ */
+export function encodingsOf(value: string): string[] {
+  if (value === "") return [];
+  const bytes = Buffer.from(value, "utf8");
+  const hex = bytes.toString("hex");
+  const percent = [...bytes].map((b) => `%${b.toString(16).padStart(2, "0")}`).join("");
+  const forms = [value, hex, hex.toUpperCase(), encodeURIComponent(value), percent, percent.toUpperCase(), ...base64Forms(bytes), JSON.stringify(value).slice(1, -1)];
+  return [...new Set(forms)].filter((f) => f.length >= MIN_SECRET_LENGTH);
+}
+
+/**
+ * Alle Formen je Secret (wie im Worker, #66). Werte unter `MIN_SECRET_LENGTH` Zeichen werden ignoriert und je Name einmal als Warnung geloggt
  * (ohne Wert). Zusätzlich zum Worker: die in JSON maskierte Form (`"` und `\` mit Rückstrich), weil die Datei JSON ist.
  */
 export function buildNamedSecrets(known: readonly KnownSecret[], log?: Pick<Logger, "warn">): NamedSecret[] {
@@ -58,9 +86,19 @@ export function buildNamedSecrets(known: readonly KnownSecret[], log?: Pick<Logg
       }
       continue;
     }
-    const forms = new Set(secretsOf({ [name]: value }).filter((v) => v.length >= MIN_SECRET_LENGTH));
-    for (const form of [...forms]) forms.add(JSON.stringify(form).slice(1, -1));
-    if (forms.size > 0) out.push({ name, values: [...forms] });
+    // Wie `formsOf` im Worker: je Grundform aus `secretsOf` alle Kodierungen, längste zuerst.
+    const base = new Set<string>();
+    for (const form of secretsOf({ [name]: value })) if (form.length >= MIN_SECRET_LENGTH) for (const e of encodingsOf(form)) base.add(e);
+    const values = [...base].sort((a, b) => b.length - a.length);
+    // Zusätzlich zum Worker: jede Form so, wie sie maskiert in einem JSON-Text steht (die Exportdatei ist JSON).
+    for (const form of [...values]) {
+      const escaped = JSON.stringify(form).slice(1, -1);
+      if (!base.has(escaped)) {
+        base.add(escaped);
+        values.push(escaped);
+      }
+    }
+    if (values.length > 0) out.push({ name, values });
   }
   return out;
 }

@@ -65,6 +65,22 @@ describe("WorkerSettings", () => {
     expect(settings.snapshotIntervalMs("kurz")).toBe(5_000);
   });
 
+  it("secretPatternMode: je Projekt, Standard block, ungültiger Wert → block (fail closed)", async () => {
+    const { settings } = setup([
+      { values: {}, projects: { warn: { "secrets.patterns": "warn" }, aus: { "secrets.patterns": "off" }, kaputt: { "secrets.patterns": "egal" }, zahl: { "secrets.patterns": 1 } } },
+      { values: {}, projects: {} },
+    ]);
+    expect(settings.secretPatternMode("warn")).toBe("block"); // vor der ersten Antwort: Standard
+    await settings.refresh();
+    expect(settings.secretPatternMode("warn")).toBe("warn");
+    expect(settings.secretPatternMode("aus")).toBe("off");
+    expect(settings.secretPatternMode("kaputt")).toBe("block");
+    expect(settings.secretPatternMode("zahl")).toBe("block");
+    expect(settings.secretPatternMode("unbekannt")).toBe("block");
+    await settings.refresh();
+    expect(settings.secretPatternMode("warn")).toBe("block"); // zurückgesetzt
+  });
+
   it("ignoriert Schlüssel, die er nicht kennt (z. B. den Schalter deps.planEarly des Servers)", async () => {
     const { settings } = setup([{ values: { "worker.concurrency": 4 }, projects: { p1: { "deps.planEarly": true, "snapshot.intervalMs": 5_000 }, p2: { "deps.planEarly": true } } as never }]);
     await settings.refresh();

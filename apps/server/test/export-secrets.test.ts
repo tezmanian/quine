@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { secretsOf as workerSecretsOf } from "../../worker/src/push.js";
-import { MIN_SECRET_LENGTH as WORKER_MIN, buildKnownSecrets } from "../../worker/src/secrets.js";
-import { MIN_SECRET_LENGTH, SecretScan, buildNamedSecrets, secretsOf } from "../src/transfer/secrets.js";
+import { MIN_SECRET_LENGTH as WORKER_MIN, buildKnownSecrets, encodingsOf as workerEncodingsOf } from "../../worker/src/secrets.js";
+import { MIN_SECRET_LENGTH, SecretScan, buildNamedSecrets, encodingsOf, secretsOf } from "../src/transfer/secrets.js";
 
 describe("Secret-Formen wie im Worker", () => {
   const samples = ["abcdefgh", "Bearer abcdefghij1234", `Basic ${Buffer.from("user:pw-token-xyz").toString("base64")}`, "kurz", "ghp_0123456789abcdef", "mit Leerzeichen und Ende12345"];
@@ -27,6 +27,21 @@ describe("Secret-Formen wie im Worker", () => {
     expect(out).toEqual([]);
     expect(warnings).toHaveLength(1);
     expect(JSON.stringify(warnings)).not.toContain("abc1234");
+  });
+
+  it("encodingsOf liefert dieselben Kodierungen wie im Worker (#66)", () => {
+    for (const value of [...samples, "tok_Geheim-4f1c9a7e/2b+6d?x", 'mit"Anführung\\und/Strich+']) expect(encodingsOf(value), value).toEqual(workerEncodingsOf(value));
+  });
+
+  it("findet hex-, URL- und Base64-kodierte Werte in der Datei", () => {
+    const value = "tok_Geheim-4f1c9a7e/2b+6d?x";
+    const known = buildNamedSecrets([{ name: "G", value }]);
+    const samplesEncoded = [Buffer.from(value).toString("hex"), encodeURIComponent(value), Buffer.from(`ab${value}!!`).toString("base64")];
+    for (const text of samplesEncoded) {
+      const scan = new SecretScan(known);
+      scan.feed(JSON.stringify({ note: `x ${text} y` }));
+      expect(scan.names(), text).toEqual(["G"]);
+    }
   });
 
   it("nimmt die in JSON maskierte Form mit", () => {

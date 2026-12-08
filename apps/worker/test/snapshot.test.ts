@@ -23,6 +23,8 @@ import {
   type GitRunner,
 } from "../src/index.js";
 import { silentLogger } from "../src/log.js";
+import { PATTERN_SAMPLES, VALUE, encodedSamples } from "./secret-samples.js";
+import { buildKnownSecrets } from "../src/secrets.js";
 import { cloneOf, createStack, fakeSandbox, git, makeRemote, sleep, tempDir, waitFor, type Stack } from "./stack.js";
 
 const TASK = "11111111-2222-3333-4444-555555555555";
@@ -1026,5 +1028,82 @@ describe("Im Job: letzte Sicherung im Fehlerfall und beim Beenden", () => {
     // Sicherung und Push sind beide dabei
     expect(calls.some((c) => c.args.includes("commit-tree"))).toBe(true);
     expect(calls.some((c) => c.args.includes("commit"))).toBe(true);
+  });
+});
+
+describe("createSnapshot: weitere Kodierungen und Muster (secrets.patterns)", () => {
+  for (const [name, text] of Object.entries(encodedSamples())) {
+    it(`${name}: Sicherung verweigert, nichts angelegt`, async () => {
+      const secrets = await buildKnownSecrets({ secretNames: ["MEIN_SECRET"], source: () => VALUE });
+      const dir = clone();
+      write(dir, "config.txt", text);
+      const before = refs(dir);
+      expect(await snap(dir, head(dir), { secrets })).toMatchObject({ kind: "secret" });
+      expect(refs(dir)).toBe(before);
+    });
+  }
+
+  it("der Name des Secrets steht im Log, nie der Wert", async () => {
+    const lines: string[] = [];
+    const log = { debug: () => undefined, info: () => undefined, warn: (m: string, d?: unknown) => lines.push(m + JSON.stringify(d)), error: () => undefined };
+    const dir = clone();
+    write(dir, "config.txt", `x=${VALUE}\n`);
+    await snap(dir, head(dir), { secrets: [{ name: "MEIN_SECRET", values: [VALUE] }], log });
+    expect(lines.join("\n")).toContain("MEIN_SECRET");
+    expect(lines.join("\n")).not.toContain(VALUE);
+  });
+
+  for (const [name, sample] of Object.entries(PATTERN_SAMPLES)) {
+    it(`Muster ${name}: block verweigert, warn sichert mit Hinweis, off sichert`, async () => {
+      const dir = clone();
+      write(dir, "k.txt", `key = ${sample}\n`);
+      const base = head(dir);
+      const before = refs(dir);
+      expect(await snap(dir, base)).toMatchObject({ kind: "secret" }); // Standard: block
+      expect(await snap(dir, base, { patternMode: "block" })).toMatchObject({ kind: "secret" });
+      expect(refs(dir)).toBe(before);
+      const warned = await snap(dir, base, { patternMode: "warn" });
+      expect(warned.kind).toBe("ok");
+      if (warned.kind === "ok") expect(warned.warnings?.join("\n")).toContain(name);
+      const off = await snap(dir, base, { patternMode: "off" });
+      expect(off.kind).toBe("ok");
+      if (off.kind === "ok") expect(off.warnings).toBeUndefined();
+    });
+  }
+
+  it("Snapshotter: bei warn ein Hinweis im Live-Log (einmal, nur der Name), bei block die Meldung „enthält ein Secret“", async () => {
+    const sample = PATTERN_SAMPLES["GitHub-Token (ghp_)"] as string;
+    for (const mode of ["warn", "block"] as const) {
+      const remote = makeRemote();
+      const dir = clone(remote);
+      write(dir, "k.txt", `key = ${sample}\n`);
+      const notes: string[] = [];
+      const snapshotter = new Snapshotter({
+        dir,
+        remoteUrl: remote,
+        auth: {},
+        taskId: TASK,
+        maxBytes: MAX,
+        author: AUTHOR,
+        intervalMs: () => 600_000,
+        patternMode: () => mode,
+        queue: new GitQueue(),
+        log: silentLogger,
+        notify: (text) => notes.push(text),
+      });
+      await snapshotter.init();
+      await snapshotter.snapshot();
+      await snapshotter.snapshot();
+      const text = notes.join("\n");
+      expect(text).not.toContain(sample);
+      if (mode === "warn") {
+        expect(text).toContain("GitHub-Token (ghp_)");
+        expect(notes.filter((n) => n.includes("Secret-Muster"))).toHaveLength(1);
+        expect(remoteSha(remote)).toMatch(SHA);
+      } else {
+        expect(text).toContain("Zwischenstand enthält ein Secret und wurde nicht gesichert");
+        expect(remoteSha(remote)).toBeUndefined();
+      }
+    }
   });
 });

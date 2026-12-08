@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { Logger } from "@quine/plugin-sdk";
 import type { RunningJobInfo, ServerApi } from "./api.js";
+import { DEFAULT_PATTERN_MODE, parsePatternMode, type SecretPatternMode } from "./secrets.js";
 
 /**
  * Einstellungen der Web-UI beim Worker (Entscheidung 0019, Baustein B).
@@ -35,6 +36,8 @@ export interface SettingsReader {
   readonly timeoutMs: number;
   /** Abstand der Zwischensicherung für ein Projekt in ms (0 = aus) */
   snapshotIntervalMs(projectId: string): number;
+  /** `secrets.patterns` für ein Projekt (Standard und bei ungültigem Wert `block`) */
+  secretPatternMode(projectId: string): SecretPatternMode;
   /**
    * Aktuellen Stand holen; wirft nie. Mit `maxAgeMs` nur, wenn die letzte Abfrage länger her ist (für Plätze, die gerade
    * nichts abholen dürfen); ohne Angabe immer (vor jedem `claim`).
@@ -45,8 +48,8 @@ export interface SettingsReader {
 }
 
 /** Feste Werte ohne Server-Abfrage (Standard, wenn kein `settings` übergeben wird). */
-export function fixedSettings(concurrency: number, timeoutMs: number = DEFAULT_AGENT_TIMEOUT_MS, snapshotIntervalMs = 0): SettingsReader {
-  return { concurrency, timeoutMs, snapshotIntervalMs: () => snapshotIntervalMs, refresh: async () => undefined, start() {}, stop() {} };
+export function fixedSettings(concurrency: number, timeoutMs: number = DEFAULT_AGENT_TIMEOUT_MS, snapshotIntervalMs = 0, patternMode: SecretPatternMode = DEFAULT_PATTERN_MODE): SettingsReader {
+  return { concurrency, timeoutMs, snapshotIntervalMs: () => snapshotIntervalMs, secretPatternMode: () => patternMode, refresh: async () => undefined, start() {}, stop() {} };
 }
 
 interface UiValues {
@@ -54,12 +57,14 @@ interface UiValues {
   timeoutMs: number | null;
   snapshotIntervalMs: number | null;
   projects: Record<string, number>;
+  /** `secrets.patterns` je Projekt (nur Werte des Servers; ungültige Werte werden zu `block`) */
+  patternModes: Record<string, SecretPatternMode>;
 }
 
 const isInt = (v: unknown, min: number, max = Number.MAX_SAFE_INTEGER): v is number => typeof v === "number" && Number.isInteger(v) && v >= min && v <= max;
 
 export class WorkerSettings implements SettingsReader {
-  private ui: UiValues = { concurrency: null, timeoutMs: null, snapshotIntervalMs: null, projects: {} };
+  private ui: UiValues = { concurrency: null, timeoutMs: null, snapshotIntervalMs: null, projects: {}, patternModes: {} };
   private timer: NodeJS.Timeout | undefined;
   private inflight: Promise<void> | undefined;
   private failing = false;
@@ -93,6 +98,11 @@ export class WorkerSettings implements SettingsReader {
   /** Abstand der Zwischensicherung für ein Projekt (0 = aus). Der Timer der Sicherung liest ihn bei jedem Durchlauf neu. */
   snapshotIntervalMs(projectId: string): number {
     return this.ui.projects[projectId] ?? this.ui.snapshotIntervalMs ?? DEFAULT_SNAPSHOT_INTERVAL_MS;
+  }
+
+  /** `secrets.patterns` des Projekts: Projektwert, sonst `block`. Ein unbekannter Wert zählt als `block` (fail closed). */
+  secretPatternMode(projectId: string): SecretPatternMode {
+    return this.ui.patternModes[projectId] ?? DEFAULT_PATTERN_MODE;
   }
 
   /** Fragt den Server alle `intervalMs`; ein Aufruf reicht. */
@@ -139,15 +149,18 @@ export class WorkerSettings implements SettingsReader {
   private parse(reply: { values?: Record<string, unknown>; projects?: Record<string, Record<string, unknown>> }): UiValues {
     const v = reply.values ?? {};
     const projects: Record<string, number> = {};
+    const patternModes: Record<string, SecretPatternMode> = {};
     for (const [id, values] of Object.entries(reply.projects ?? {})) {
       const interval = values["snapshot.intervalMs"];
       if (isInt(interval, 0)) projects[id] = interval;
+      if (values["secrets.patterns"] !== undefined) patternModes[id] = parsePatternMode(values["secrets.patterns"]);
     }
     return {
       concurrency: isInt(v["worker.concurrency"], 1, 1000) ? v["worker.concurrency"] : null,
       timeoutMs: isInt(v["agent.timeoutMs"], 1) ? v["agent.timeoutMs"] : null,
       snapshotIntervalMs: isInt(v["snapshot.intervalMs"], 0) ? v["snapshot.intervalMs"] : null,
       projects,
+      patternModes,
     };
   }
 }

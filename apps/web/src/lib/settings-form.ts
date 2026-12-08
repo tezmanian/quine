@@ -37,7 +37,42 @@ export interface BoolField extends FieldBase {
   type: "bool";
 }
 
-export type SettingField = IntField | BoolField;
+/** Text; mit `format: "repo-path"` wie auf dem Server geprüft (`validateRepoPath`) */
+export interface StringField extends FieldBase {
+  type: "string";
+  maxLength: number;
+  format?: "repo-path";
+}
+
+/** Auswahl aus festen Optionen; die erste Option (Wert `""`) ist „nicht gesetzt (Standard)“ */
+export interface ChoiceField extends FieldBase {
+  type: "choice";
+  options: { value: string; label: string }[];
+}
+
+export type SettingField = IntField | BoolField | StringField | ChoiceField;
+
+/**
+ * Gespiegelt aus `validateRepoPath` des Servers (maßgeblich): Formularhilfe, damit der Fehler vor dem Speichern erscheint.
+ * Liefert den Grund oder `null`.
+ */
+export function validateRepoPath(value: string): string | null {
+  if (value.length === 0) return "Der Pfad darf nicht leer sein";
+  if (value.length > 200) return "Der Pfad darf höchstens 200 Zeichen lang sein";
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f]/.test(value)) return "Der Pfad darf keine Steuerzeichen enthalten";
+  if (value !== value.trim()) return "Der Pfad darf nicht mit Leerzeichen beginnen oder enden";
+  if (value.includes("\\")) return "Der Pfad darf nur / als Trenner verwenden (kein \\)";
+  if (value.startsWith("/") || /^[A-Za-z]:/.test(value)) return "Der Pfad muss relativ zum Repo sein";
+  if (value.endsWith("/")) return "Der Pfad darf nicht mit / enden";
+  for (const segment of value.split("/")) {
+    if (segment === "") return "Der Pfad darf keine leeren Segmente enthalten";
+    if (segment === "." || segment === "..") return "Der Pfad darf kein . oder .. enthalten";
+    if (!/^[A-Za-z0-9._-]+$/.test(segment)) return "Der Pfad darf je Segment nur die Zeichen A-Z, a-z, 0-9, . _ - enthalten";
+    if (segment === ".git" || segment === ".quine") return `Der Pfad darf kein Segment ${segment} enthalten`;
+  }
+  return null;
+}
 
 /** Auswahl eines Schalters: Wert im Formular, Beschriftung. Ein Kontrollkästchen kann „nicht gesetzt“ nicht darstellen und fehlt ungesetzt im FormData. */
 export const BOOL_OPTIONS: readonly { value: string; label: string }[] = [
@@ -76,6 +111,14 @@ export function fieldFromDef(def: SettingDef): SettingField {
     global: def.scope !== "project",
   };
   if (def.type === "bool") return { type: "bool", ...common };
+  if (def.type === "string") return { type: "string", maxLength: def.maxLength, ...(def.format ? { format: def.format } : {}), ...common };
+  if (def.type === "choice") {
+    return {
+      type: "choice",
+      options: [{ value: "", label: "nicht gesetzt (Standard)" }, ...def.options.map((value) => ({ value, label: def.optionLabels?.[value] ?? value }))],
+      ...common,
+    };
+  }
   const factor = UNIT_FACTOR[def.unit];
   return {
     type: "int",
@@ -118,7 +161,7 @@ export function toDisplay(field: SettingField, value: number): string {
 
 /** Wert für das Eingabefeld: Zahl in der Einheit der Eingabe, Schalter als `true`/`false` (Wert der Auswahl). */
 export function inputValue(field: SettingField, value: SettingValue): string {
-  if (field.type === "bool" || typeof value === "boolean") return String(value);
+  if (field.type === "bool" || field.type === "choice" || typeof value !== "number") return String(value);
   return toDisplay(field, value);
 }
 
@@ -126,6 +169,9 @@ export function inputValue(field: SettingField, value: SettingValue): string {
 export function formatValue(field: SettingField, value: SettingValue): string {
   if (typeof value === "boolean") return value ? "an" : "aus";
   if (field.type === "bool") return String(value);
+  if (field.type === "choice") return field.options.find((o) => o.value === value)?.label ?? String(value);
+  if (typeof value === "string") return value;
+  if (field.type !== "int") return String(value);
   if (field.zeroMeansOff && value === 0) return "aus";
   const unit = UNIT_LABELS[field.unit];
   return unit === "" ? toDisplay(field, value) : `${toDisplay(field, value)} ${unit}`;
@@ -141,6 +187,12 @@ const FALSE_TEXTS = new Set(["false", "aus", "off", "0"]);
  * Dezimalkomma und -punkt sind erlaubt, bei Minuten und Sekunden auch Bruchteile.
  */
 export function parseInput(field: SettingField, raw: string): Parsed {
+  if (field.type === "string") {
+    if (raw.trim() === "") return { ok: true, value: null };
+    if (raw.length > field.maxLength) return { ok: false, error: `${field.label}: höchstens ${field.maxLength} Zeichen.` };
+    const reason = field.format === "repo-path" ? validateRepoPath(raw) : null;
+    return reason ? { ok: false, error: `${field.label}: ${reason}.` } : { ok: true, value: raw };
+  }
   const text = raw.trim().replace(",", ".");
   if (text === "") return { ok: true, value: null };
   if (field.type === "bool") {
@@ -148,6 +200,10 @@ export function parseInput(field: SettingField, raw: string): Parsed {
     if (TRUE_TEXTS.has(word)) return { ok: true, value: true };
     if (FALSE_TEXTS.has(word)) return { ok: true, value: false };
     return { ok: false, error: `${field.label}: Bitte „an“ oder „aus“ wählen.` };
+  }
+  if (field.type === "choice") {
+    const word = raw.trim().toLowerCase();
+    return field.options.some((o) => o.value === word) ? { ok: true, value: word } : { ok: false, error: `${field.label}: Bitte eine der Optionen wählen.` };
   }
   if (!/^\d+(\.\d+)?$/.test(text)) return { ok: false, error: `${field.label}: Bitte eine Zahl eingeben.` };
   const n = Number(text);

@@ -270,3 +270,31 @@ describe("Projekt anlegen: repoUrl gegen die Hosts des SCM-Plugins (Entscheidung
     expect(JSON.stringify(r.json)).not.toContain(TOKEN);
   });
 });
+
+describe("Hinweise der Secret-Prüfung im Text des Pull Requests", () => {
+  it("result.warnings erscheinen als eigener Abschnitt, neutralisiert und gekürzt; ohne Hinweise kein Abschnitt", async () => {
+    const h = await setup();
+    const { t, claim } = await building(h);
+    const r = await complete(h, claim, pushResult(t.id, { summary: "fertig", files: ["a.ts"], warnings: ["Secret-Muster in den Änderungen: GitHub-Token (ghp_) (gepusht, weil secrets.patterns = warn)", "Zeile\n## Falsche Überschrift @alle"] }));
+    expect(r.status).toBe(200);
+    const body = (h.scm.calls.find((c) => c["method"] === "openPullRequest")?.["input"] as { body: string }).body;
+    expect(body).toContain("## Hinweise zur Secret-Prüfung");
+    expect(body).toContain("- Secret-Muster in den Änderungen: GitHub-Token (ghp_)");
+    expect(body).not.toContain("\n## Falsche Überschrift"); // in eine Zeile gezogen
+    expect(body.indexOf("## Hinweise zur Secret-Prüfung")).toBeLessThan(body.indexOf("## Zusammenfassung des Agents"));
+
+    const h2 = await setup();
+    const second = await building(h2);
+    await complete(h2, second.claim, pushResult(second.t.id, { summary: "fertig", files: ["a.ts"] }));
+    expect((h2.scm.calls.find((c) => c["method"] === "openPullRequest")?.["input"] as { body: string }).body).not.toContain("Secret-Prüfung");
+  });
+
+  it("result.warnings: höchstens 20 Zeilen zu 300 Zeichen, nur Texte (sonst 400)", async () => {
+    const h = await setup();
+    const { t, claim } = await building(h);
+    for (const warnings of [Array.from({ length: 21 }, () => "x"), ["y".repeat(301)], [1], "text"]) {
+      const r = await complete(h, claim, pushResult(t.id, { warnings }));
+      expect(r.status).toBe(400);
+    }
+  });
+});

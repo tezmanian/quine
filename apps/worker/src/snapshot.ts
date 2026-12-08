@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { Logger } from "@quine/plugin-sdk";
 import { runGitBuffer, type BufferResult, type GitBufferRunner } from "./patch.js";
 import { SAFE_GIT_ARGS, assertCloneConfig, baseGitEnv, excludeWorkDir, runGit, scrubSecrets, secretsOf, type GitResult, type GitRunner } from "./push.js";
-import { findSecret, type NamedSecret } from "./secrets.js";
+import { authSecrets, mergeSecrets, scanForSecrets, type NamedSecret, type ScanResult, type SecretPatternMode } from "./secrets.js";
 
 /**
  * Zwischenstände eines laufenden Builds sichern und beim nächsten Lauf weitermachen (Entscheidung 0019, Baustein C).
@@ -89,9 +89,14 @@ interface KnownSecrets {
   secrets?: readonly NamedSecret[] | undefined;
 }
 
-/** Werte zum Schwärzen und Prüfen: Zugangsdaten (`secretsOf`) plus alle bekannten Secrets. */
+/** Zum Prüfen: Zugangsdaten und alle bekannten Secrets, je mit allen Formen (`secrets.ts`). */
+function namedSecrets(auth: Readonly<Record<string, string>>, known: readonly NamedSecret[] | undefined): NamedSecret[] {
+  return mergeSecrets(authSecrets(auth), known ?? []);
+}
+
+/** Werte zum Schwärzen von Meldungen: Zugangsdaten (`secretsOf`, auch kurze) plus alle Formen aller bekannten Secrets. */
 function secretValues(auth: Readonly<Record<string, string>>, known: readonly NamedSecret[] | undefined): string[] {
-  return [...new Set([...secretsOf(auth), ...(known ?? []).flatMap((s) => s.values)])];
+  return [...new Set([...secretsOf(auth), ...namedSecrets(auth, known).flatMap((s) => s.values)])];
 }
 
 interface Ctx {
@@ -120,7 +125,7 @@ function context(dir: string, auth: Readonly<Record<string, string>>, runners: R
 export type SnapshotResult =
   /** Keine Änderung seit der letzten Sicherung (oder gegenüber dem Startstand): nichts zu tun */
   | { kind: "none" }
-  | { kind: "ok"; commit: string; tree: string }
+  | { kind: "ok"; commit: string; tree: string; /** Hinweise (Muster bei `warn`): nur Namen */ warnings?: string[] }
   /** Diff zum Startstand größer als `maxBytes`; `tree` merkt sich der Aufrufer, um nicht jedes Mal neu zu prüfen */
   | { kind: "too-large"; bytes: number; tree: string }
   | { kind: "secret"; tree: string }
@@ -137,6 +142,8 @@ export interface CreateSnapshotInput extends Runners, KnownSecrets {
   /** Tree-Hashes, für die es nichts mehr zu tun gibt (zuletzt gesichert, oder abgelehnt als zu groß bzw. mit Secret) */
   skipTrees: readonly string[];
   maxBytes: number;
+  /** Einstellung `secrets.patterns` des Projekts (Standard `block`) */
+  patternMode?: SecretPatternMode;
   author: { name: string; email: string };
   log: Logger;
 }
@@ -174,21 +181,28 @@ export async function createSnapshot(input: CreateSnapshotInput): Promise<Snapsh
     const diff = await c.binary(["diff", "--binary", "--no-ext-diff", "--no-textconv", "--no-renames", input.base, tree]);
     if (diff.overflow || diff.stdout.length > input.maxBytes) return { kind: "too-large", bytes: Math.max(diff.stdout.length, input.maxBytes + 1), tree };
     if (diff.code !== 0) throw c.fail("git diff ist fehlgeschlagen", { code: diff.code, stdout: "", stderr: diff.stderr });
-    for (const secret of c.secrets) {
-      if (diff.stdout.includes(secret)) {
-        input.log.warn("Der Zwischenstand enthält einen bekannten Secret-Wert und wird nicht gesichert", { bytes: diff.stdout.length });
-        return { kind: "secret", tree };
-      }
+    const mode = input.patternMode ?? "block";
+    const known = namedSecrets(input.auth, input.secrets);
+    const first: ScanResult = scanForSecrets(diff.stdout, known, mode);
+    if (first.known !== undefined) {
+      input.log.warn("Der Zwischenstand enthält einen bekannten Secret-Wert und wird nicht gesichert", { secret: first.known, bytes: diff.stdout.length });
+      return { kind: "secret", tree };
     }
     // `--binary` komprimiert Binärdateien: Rohinhalt zusätzlich mit `--text` prüfen (fail closed wie beim Push).
     const raw = await c.binary(["diff", "--text", "--no-ext-diff", "--no-textconv", "--no-renames", input.base, tree]);
     if (raw.overflow) return { kind: "too-large", bytes: Math.max(raw.stdout.length, input.maxBytes + 1), tree };
     if (raw.code !== 0) throw c.fail("git diff ist fehlgeschlagen", { code: raw.code, stdout: "", stderr: raw.stderr });
-    const hit = c.secrets.find((secret) => raw.stdout.includes(secret));
-    if (hit !== undefined) {
-      input.log.warn("Der Zwischenstand enthält einen bekannten Secret-Wert und wird nicht gesichert", { secret: findSecret(raw.stdout, input.secrets ?? []) ?? "Git-Zugangsdaten", bytes: raw.stdout.length });
+    const second = scanForSecrets(raw.stdout, known, mode);
+    if (second.known !== undefined) {
+      input.log.warn("Der Zwischenstand enthält einen bekannten Secret-Wert und wird nicht gesichert", { secret: second.known, bytes: raw.stdout.length });
       return { kind: "secret", tree };
     }
+    const patterns = [...new Set([...first.patterns, ...second.patterns])];
+    if (patterns.length > 0 && mode === "block") {
+      input.log.warn("Der Zwischenstand enthält ein Secret-Muster und wird nicht gesichert", { patterns, bytes: raw.stdout.length });
+      return { kind: "secret", tree };
+    }
+    const warnings = patterns.map((name) => `Secret-Muster im Zwischenstand: ${name} (gesichert, weil secrets.patterns = warn)`);
 
     const identity = {
       GIT_AUTHOR_NAME: input.author.name,
@@ -199,7 +213,7 @@ export async function createSnapshot(input: CreateSnapshotInput): Promise<Snapsh
     const commit = await c.text(["-c", "commit.gpgsign=false", "commit-tree", tree, "-p", input.base, "-m", "Zwischenstand", "-m", `Quine-Task: ${input.taskId}`], identity);
     const sha = commit.stdout.trim();
     if (commit.code !== 0 || !SHA.test(sha)) throw c.fail("git commit-tree ist fehlgeschlagen", commit);
-    return { kind: "ok", commit: sha, tree };
+    return warnings.length > 0 ? { kind: "ok", commit: sha, tree, warnings } : { kind: "ok", commit: sha, tree };
   } finally {
     await rm(tmp, { recursive: true, force: true }).catch(() => undefined);
   }
@@ -343,6 +357,8 @@ export interface SnapshotterOptions extends Runners, KnownSecrets {
   author: { name: string; email: string };
   /** Aktueller Abstand in ms (0 = aus); wird bei jedem Durchlauf neu gelesen */
   intervalMs: () => number;
+  /** `secrets.patterns` des Projekts; wird bei jedem Durchlauf neu gelesen (ohne: `block`) */
+  patternMode?: () => SecretPatternMode;
   queue: GitQueue;
   log: Logger;
   /** Meldung in den Lauf (Ereignis `message`) */
@@ -370,6 +386,8 @@ export class Snapshotter {
   private lastAt = 0;
   private inflight: Promise<void> = Promise.resolve();
   private readonly reported = new Set<string>();
+  /** Hinweise zu Secret-Mustern (`warn`), die schon im Live-Log standen: einmal je Lauf */
+  private readonly warnedPatterns = new Set<string>();
   private readonly secrets: string[];
   private readonly checkMs: number;
 
@@ -498,6 +516,7 @@ export class Snapshotter {
     const created = await createSnapshot({
       ...this.opts,
       ...this.runners(),
+      patternMode: this.opts.patternMode?.() ?? "block",
       base: this.base,
       skipTrees: [...(this.lastTree === undefined ? [] : [this.lastTree]), ...this.rejectedTrees],
     });
@@ -519,6 +538,13 @@ export class Snapshotter {
         break;
     }
     await pushSnapshot({ ...this.opts, ...this.runners(), commit: created.commit, expected: this.expected });
+    for (const warning of created.warnings ?? []) {
+      this.opts.log.warn(warning);
+      if (!this.warnedPatterns.has(warning)) {
+        this.warnedPatterns.add(warning);
+        this.opts.notify(warning);
+      }
+    }
     this.expected = created.commit;
     this.lastTree = created.tree;
     this.reported.clear();

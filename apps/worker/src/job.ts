@@ -6,7 +6,7 @@ import { createPatch, type GitBufferRunner } from "./patch.js";
 import { Heartbeat, estimateLockMs } from "./heartbeat.js";
 import { PLAN_FILE, planSchema, promptFor, type PlanResult } from "./prompts.js";
 import { SAFE_GIT_ARGS, baseGitEnv, commitAndPush, runGit, scrubSecrets, type GitRunner } from "./push.js";
-import { authSecrets, mergeSecrets, type NamedSecret } from "./secrets.js";
+import { authSecrets, mergeSecrets, type NamedSecret, type SecretPatternMode } from "./secrets.js";
 import { EventSender, type CancelReason } from "./sender.js";
 import { GitQueue, Snapshotter } from "./snapshot.js";
 
@@ -54,6 +54,8 @@ export interface JobDeps {
    * ihn bei jedem Durchlauf neu. Ohne Angabe wird nicht zeitgesteuert gesichert.
    */
   snapshotIntervalMs?: () => number;
+  /** `secrets.patterns` des Projekts (ohne: `block`) */
+  patternMode?: () => SecretPatternMode;
 }
 
 /** Name des Arbeits-Branches einer Aufgabe: derselbe für Planung, Umsetzung und (später) den Push. */
@@ -196,7 +198,7 @@ export class JobRun {
           {
             runId: run.id,
             phase: run.phase,
-            prompt: promptFor(phase, task, plans, resumed, phase === "build" ? this.result.claim.fix : undefined),
+            prompt: promptFor(phase, task, plans, resumed, phase === "build" ? this.result.claim.fix : undefined, this.result.claim.decisions),
             mcpServers: {},
             ...(this.deps.config.model === undefined ? {} : { model: this.deps.config.model }),
             ...(this.deps.config.effort === undefined ? {} : { effort: this.deps.config.effort }),
@@ -289,6 +291,7 @@ export class JobRun {
       maxBytes: this.deps.config.patchMaxBytes,
       author: { name: this.deps.config.gitAuthorName, email: this.deps.config.gitAuthorEmail },
       intervalMs: () => this.deps.snapshotIntervalMs?.() ?? 0,
+      patternMode: () => this.deps.patternMode?.() ?? "block",
       queue: this.queue,
       git: this.deps.git,
       gitBuffer: this.deps.gitBuffer,
@@ -438,6 +441,7 @@ export class JobRun {
       createPatch({
         dir,
         secrets: this.allSecrets(),
+        patternMode: this.deps.patternMode?.() ?? "block",
         maxBytes: this.deps.config.patchMaxBytes,
         ...(this.deps.git ? { git: this.deps.git } : {}),
         ...(this.deps.gitBuffer ? { gitBuffer: this.deps.gitBuffer } : {}),
@@ -462,6 +466,7 @@ export class JobRun {
     const uploaded = await this.report(() => this.deps.api.patch(this.jobId, this.lockToken, result.data));
     if (state.abandoned) return;
     if (uploaded.status === "ok") {
+      for (const warning of result.warnings ?? []) notice(warning);
       notice(`Änderungen als Patch gesichert (${megabytes(result.data.length)})`);
     } else if (uploaded.status === "lock-lost") {
       this.requestCancel("lock-lost"); // die Sperre ist weg: wie sonst auch nichts mehr melden
@@ -481,6 +486,10 @@ export class JobRun {
     // Ein Build ohne Änderungen ist kein Erfolg (Entscheidung 0010, Punkt 8). Ausnahme: Der Branch der Aufgabe hat schon
     // Commits eines früheren Laufs (z. B. PR öffnen war fehlgeschlagen); das entscheidet commitAndPush.
     const pushed = await this.pushBranch(ws);
+    // Hinweise der Secret-Prüfung (nur Namen/Pfade): ins Live-Log und, gekürzt, in den Text des PR
+    const warnings = (pushed.warnings ?? []).slice(0, 20).map((w) => this.scrub(w).slice(0, 300));
+    for (const text of warnings) this.sender.push({ type: "message", text });
+    const withWarnings = warnings.length > 0 ? { warnings } : {};
     if (pushed.reused && this.result.claim.fix) {
       // Eine Reparatur ohne Änderung ist kein Erfolg (sonst Endlosschleife aus Neuabfragen, ohne dass sich etwas ändert).
       throw new Error("Die Reparatur der CI hat keine Dateien geändert");
@@ -489,20 +498,20 @@ export class JobRun {
       const files = pushed.files ?? [];
       this.sender.push({ type: "message", text: `Keine neuen Änderungen; der Branch enthält schon ${files.length} geänderte Datei(en) aus einem früheren Lauf.` });
       for (const path of files) this.sender.push({ type: "file_change", path });
-      return { summary: done.summary, push: { branch: pushed.branch, commit: pushed.commit }, files };
+      return { summary: done.summary, push: { branch: pushed.branch, commit: pushed.commit }, files, ...withWarnings };
     }
     if (changed) {
       for (const path of paths) this.sender.push({ type: "file_change", path });
       if (changed.truncated) this.sender.push({ type: "message", text: `Mehr als ${changed.paths.length} geänderte Dateien: Die Liste ist gekürzt.` });
     }
-    return { summary: done.summary, push: { branch: pushed.branch, commit: pushed.commit }, ...(changed ? { files: paths } : {}) };
+    return { summary: done.summary, push: { branch: pushed.branch, commit: pushed.commit }, ...(changed ? { files: paths } : {}), ...withWarnings };
   }
 
   /**
    * Nach einem erfolgreichen Build: `.quine/` ausnehmen, committen und den Branch `quine/<taskId>` pushen (Entscheidung 0011, Punkt 2).
    * Das läuft auf dem Host im Klon der Sandbox; die Zugangsdaten kommen nur als Umgebung des Push-Prozesses aus `ScmProvider.gitAuth`.
    */
-  private async pushBranch(ws: { hostPath?: string | undefined }): Promise<{ branch: string; commit: string; reused?: boolean; files?: string[] }> {
+  private async pushBranch(ws: { hostPath?: string | undefined }): Promise<{ branch: string; commit: string; reused?: boolean; files?: string[]; warnings?: string[] }> {
     const { task, project } = this.result.claim;
     const dir = ws.hostPath;
     if (dir === undefined || dir === "") throw new Error("Das Sandbox-Plugin nennt den Ordner des Klons auf dem Host nicht (Workspace.hostPath): Commit und Push sind nicht möglich");
@@ -516,6 +525,7 @@ export class JobRun {
         remoteUrl,
         auth: env,
         secrets: this.allSecrets(),
+        patternMode: this.deps.patternMode?.() ?? "block",
         title: task.title,
         taskId: task.id,
         author: { name: this.deps.config.gitAuthorName, email: this.deps.config.gitAuthorEmail },

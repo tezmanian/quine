@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BOOL_OPTIONS, describeOrigin, describeProjectOrigin, fieldFromDef, fieldOf, formatValue, parseInput, patchFromForm, resetPatch, sectionsFor, timeoutWarning, toDisplay } from "@/lib/settings-form";
+import { BOOL_OPTIONS, describeOrigin, describeProjectOrigin, fieldFromDef, fieldOf, formatValue, inputValue, parseInput, validateRepoPath, patchFromForm, resetPatch, sectionsFor, timeoutWarning, toDisplay } from "@/lib/settings-form";
 import { globalRows, projectRows, workerRows } from "@/lib/settings-page";
 import type { ProjectSettingEntry, SettingDef, SettingsView } from "@/lib/types";
 
@@ -311,5 +311,121 @@ describe("Typ bool", () => {
     expect(sectionsFor(v, "project").map((s) => s.id)).toContain("deps");
     expect(sectionsFor(v, "global").map((s) => s.id)).not.toContain("deps");
     expect(globalRows(v, "deps")).toEqual([]);
+  });
+});
+
+// ---- Typ string: decisions.path (Entscheidung 0021, Baustein B) -------------------
+
+const DECISIONS_PATH: SettingDef = {
+  key: "decisions.path",
+  scope: "project",
+  type: "string",
+  default: "docs/decisions",
+  maxLength: 200,
+  format: "repo-path",
+  label: "Ordner der Entscheidungen",
+  description: "Relativer Pfad im Repo.",
+  section: "decisions",
+};
+const DECISIONS_RECORD: SettingDef = { key: "decisions.record", scope: "project", type: "bool", default: false, label: "Festhalten", description: "Aus/an.", section: "decisions" };
+const WITH_TEXT = [...REGISTRY, DECISIONS_RECORD, DECISIONS_PATH];
+const textField = fieldOf(WITH_TEXT, "decisions.path")!;
+const pathEntry = (over: Partial<ProjectSettingEntry> = {}): ProjectSettingEntry => ({ ...DECISIONS_PATH, value: "docs/decisions", source: "default", own: null, global: null, ...over }) as ProjectSettingEntry;
+
+describe("Typ string", () => {
+  it("fieldFromDef: Textfeld mit Grenze und Format", () => {
+    expect(textField).toMatchObject({ type: "string", maxLength: 200, format: "repo-path", perProject: true, global: false });
+  });
+
+  it("Abschnitt „Entscheidungen“ nur für den Bereich project", () => {
+    const v = view({ registry: WITH_TEXT, sections: [...SECTIONS, { id: "decisions", title: "Entscheidungen", description: "Festhalten." }] });
+    expect(sectionsFor(v, "project").find((s) => s.id === "decisions")?.fields.map((f) => f.key)).toEqual(["decisions.record", "decisions.path"]);
+    expect(sectionsFor(v, "global").map((s) => s.id)).not.toContain("decisions");
+  });
+
+  it("parseInput: leer = null, gültig, ungültig mit Grund", () => {
+    expect(parseInput(textField, "")).toEqual({ ok: true, value: null });
+    expect(parseInput(textField, "   ")).toEqual({ ok: true, value: null });
+    expect(parseInput(textField, "doc/entscheidungen-2")).toEqual({ ok: true, value: "doc/entscheidungen-2" });
+    expect(parseInput(textField, "a,b")).toMatchObject({ ok: false });
+    for (const bad of ["/abs", "../x", "a/../b", "a//b", "a\\b", ".git/x", ".quine", "a/", "a\u0000b", " a", "a b", "ä", "x".repeat(201)]) {
+      const r = parseInput(textField, bad);
+      expect(r.ok, JSON.stringify(bad)).toBe(false);
+      expect(r.ok ? "" : r.error).toContain("Ordner der Entscheidungen");
+    }
+    expect(validateRepoPath("a/")).toContain("nicht mit /");
+    expect(validateRepoPath("docs/decisions")).toBeNull();
+  });
+
+  it("patchFromForm mit Text- und Schalterfeld; Fehler je Feld", () => {
+    expect(patchFromForm(form({ "decisions.record": "true", "decisions.path": "doc/x" }), WITH_TEXT, "project")).toEqual({ patch: { "decisions.record": true, "decisions.path": "doc/x" }, errors: {} });
+    expect(patchFromForm(form({ "decisions.path": "" }), WITH_TEXT, "project").patch).toEqual({ "decisions.path": null });
+    expect(Object.keys(patchFromForm(form({ "decisions.path": "../x" }), WITH_TEXT, "project").errors)).toEqual(["decisions.path"]);
+    expect(patchFromForm(form({ "decisions.path": "doc/x" }), WITH_TEXT, "global").patch).toEqual({}); // nur je Projekt
+    expect(resetPatch(WITH_TEXT, "decisions.path", "project")).toEqual({ "decisions.path": null });
+  });
+
+  it("formatValue/inputValue/describeProjectOrigin/projectRows", () => {
+    expect(formatValue(textField, "docs/decisions")).toBe("docs/decisions");
+    expect(inputValue(textField, "docs/decisions")).toBe("docs/decisions");
+    expect(describeProjectOrigin(textField, { source: "project", value: "doc/x" })).toEqual({ kind: "project", text: "für dieses Projekt gesetzt: doc/x" });
+    expect(describeProjectOrigin(textField, { source: "default", value: "docs/decisions" }).text).toBe("Standard: docs/decisions");
+    expect(projectRows([pathEntry()], "decisions")[0]).toMatchObject({ type: "string", value: "", isSet: false, originKind: "default" });
+    expect(projectRows([pathEntry({ source: "project", value: "doc/x", own: "doc/x" })], "decisions")[0]).toMatchObject({ value: "doc/x", isSet: true, originKind: "project" });
+  });
+});
+
+const PATTERNS: SettingDef = {
+  key: "secrets.patterns",
+  scope: "project",
+  type: "choice",
+  options: ["off", "warn", "block"],
+  optionLabels: { off: "Aus", warn: "Warnen", block: "Blockieren" },
+  default: "block",
+  label: "Typische Secret-Muster in Änderungen",
+  description: "Blockieren (Standard): kein Push.",
+  section: "security",
+};
+const WITH_CHOICE = [...REGISTRY, PATTERNS];
+const choiceField = fieldOf(WITH_CHOICE, "secrets.patterns")!;
+const patternEntry = (over: Partial<ProjectSettingEntry> = {}): ProjectSettingEntry => ({ ...PATTERNS, value: "block", source: "default", own: null, global: null, ...over }) as ProjectSettingEntry;
+
+describe("Typ choice (secrets.patterns)", () => {
+  it("fieldFromDef: Auswahl mit „nicht gesetzt (Standard)“ vorn und den Optionen mit Beschriftung", () => {
+    expect(choiceField).toMatchObject({ type: "choice", key: "secrets.patterns", perProject: true, global: false });
+    expect(choiceField.type === "choice" ? choiceField.options : []).toEqual([
+      { value: "", label: "nicht gesetzt (Standard)" },
+      { value: "off", label: "Aus" },
+      { value: "warn", label: "Warnen" },
+      { value: "block", label: "Blockieren" },
+    ]);
+    expect(choiceField).not.toHaveProperty("unit");
+  });
+
+  it("parseInput: leer = null, eine Option gilt, alles andere ein Fehler", () => {
+    expect(parseInput(choiceField, "")).toEqual({ ok: true, value: null });
+    for (const option of ["off", "warn", "block"]) expect(parseInput(choiceField, option)).toEqual({ ok: true, value: option });
+    for (const bad of ["an", "WARNX", "1"]) expect(parseInput(choiceField, bad).ok).toBe(false);
+  });
+
+  it("patchFromForm: nur im Projektbereich; resetPatch setzt auf null", () => {
+    expect(patchFromForm(form({ "secrets.patterns": "warn" }), WITH_CHOICE, "project")).toEqual({ patch: { "secrets.patterns": "warn" }, errors: {} });
+    expect(patchFromForm(form({ "secrets.patterns": "warn" }), WITH_CHOICE, "global").patch).toEqual({});
+    expect(Object.keys(patchFromForm(form({ "secrets.patterns": "x" }), WITH_CHOICE, "project").errors)).toEqual(["secrets.patterns"]);
+    expect(resetPatch(WITH_CHOICE, "secrets.patterns", "project")).toEqual({ "secrets.patterns": null });
+  });
+
+  it("formatValue und Herkunft: Beschriftung der Option", () => {
+    expect(formatValue(choiceField, "warn")).toBe("Warnen");
+    expect(describeProjectOrigin(choiceField, patternEntry())).toEqual({ kind: "default", text: "Standard: Blockieren" });
+    expect(describeProjectOrigin(choiceField, patternEntry({ source: "project", value: "off", own: "off" }))).toEqual({ kind: "project", text: "für dieses Projekt gesetzt: Aus" });
+  });
+
+  it("projectRows: Wert der Auswahl, Abschnitt „Sicherheit“ nur auf der Projektseite", () => {
+    expect(projectRows([patternEntry({ source: "project", value: "warn", own: "warn" })], "security")[0]).toMatchObject({ type: "choice", value: "warn", isSet: true, originKind: "project" });
+    expect(projectRows([patternEntry()], "security")[0]).toMatchObject({ value: "", isSet: false, origin: "Standard: Blockieren" });
+    const v = view({ registry: WITH_CHOICE, sections: [...SECTIONS, { id: "security", title: "Sicherheit", description: "" }] });
+    expect(sectionsFor(v, "project").map((s) => s.id)).toContain("security");
+    expect(sectionsFor(v, "global").map((s) => s.id)).not.toContain("security");
   });
 });

@@ -8,6 +8,12 @@ export interface FixInfo {
   failures: { name: string; url?: string; log: string }[];
 }
 
+/** Wirksame Einstellungen `decisions.*` des Projekts (Entscheidung 0021, Baustein B) */
+export interface DecisionsSettings {
+  record: boolean;
+  path: string;
+}
+
 export interface ClaimResponse {
   job: Job;
   run: Run;
@@ -16,6 +22,8 @@ export interface ClaimResponse {
   plans: Plan[];
   /** Nur bei build-Jobs, die die rote CI des PR beheben sollen */
   fix?: FixInfo;
+  /** Optional: ältere Server liefern es nicht (dann wie `record: false`) */
+  decisions?: DecisionsSettings;
 }
 
 export interface ClaimResult {
@@ -33,6 +41,8 @@ export interface CompleteResult {
   push?: { branch: string; commit: string };
   /** geänderte Dateien (für den Text des Pull Requests) */
   files?: string[];
+  /** Hinweise der Secret-Prüfung (nur Namen von Secrets und Mustern, Pfade; nie ein Wert) für den Text des Pull Requests */
+  warnings?: string[];
 }
 
 /** Wirksame Werte des Workers samt Quelle (Sicht des Workers: Umgebung, Datei oder Standard) */
@@ -55,8 +65,8 @@ export interface RunningJobInfo {
 
 /** Antwort `POST /worker/settings`: die UI-Werte (`null` = nicht gesetzt) und die Werte je Projekt */
 export interface SettingsReply {
-  values?: Record<string, number | null>;
-  projects?: Record<string, Record<string, number>>;
+  values?: Record<string, number | string | null>;
+  projects?: Record<string, Record<string, number | string>>;
 }
 
 /** Der Server hat mit einem Fehlerstatus geantwortet (`{ error: { code, message, details } }`). */
