@@ -86,6 +86,7 @@ describe("Rollenzuordnung", () => {
     expectAccess("PUT", "/api/plugins/x/config", "admin");
     expectAccess("DELETE", "/api/runs/x/patch", "admin");
     expectAccess("PATCH", "/api/users/x", "admin");
+    for (const p of ["/api/export", "/api/import/preview", "/api/import"]) expectAccess("POST", p, "admin");
     expect(roleAllows("viewer", "member")).toBe(false);
     expect(roleAllows("admin", "member")).toBe(true);
     expect(roleAllows("viewer", "public")).toBe(true);

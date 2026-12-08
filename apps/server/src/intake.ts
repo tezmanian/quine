@@ -391,6 +391,37 @@ export class Intake {
     return { since, tasks };
   }
 
+  /**
+   * Schreibend (Import, Entscheidung 0024): ergänzt den Zustand neu übernommener Aufgaben und den `since` neu übernommener
+   * Projekte. Läuft in der Warteschlange (`chain`), nie daran vorbei. Vorhandenes wird nie überschrieben und nichts doppelt
+   * eingetragen (Wiederholung ist harmlos); Fehler werden geworfen, nicht verschluckt.
+   */
+  async importState(input: { since: Record<Id, string>; tasks: Record<Id, TaskIntakeExport> }): Promise<void> {
+    const run = this.chain.then(async () => {
+      const state = await this.load();
+      for (const [projectId, at] of Object.entries(input.since)) if (state.since[projectId] === undefined) state.since[projectId] = at;
+      for (const [taskId, entry] of Object.entries(input.tasks)) {
+        const have = new Set(state.outbox.map((e) => JSON.stringify(e)));
+        for (const item of entry.outbox) {
+          const key = JSON.stringify(item);
+          if (have.has(key)) continue;
+          have.add(key);
+          // Je Aufgabe zählt nur der jüngste Status.
+          if (item.kind === "status") state.outbox = state.outbox.filter((e) => !(e.taskId === taskId && e.kind === "status"));
+          state.outbox.push(structuredClone(item));
+        }
+        for (const key of entry.reported) if (!state.reported.includes(key)) state.reported.push(key);
+        for (const [planId, at] of Object.entries(entry.planCommentAt)) if (state.planCommentAt[planId] === undefined) state.planCommentAt[planId] = at;
+        if (entry.externalBlockers.length > 0) state.externalBlockers[taskId] ??= [...entry.externalBlockers];
+        if (entry.ticketDeps.length > 0) state.ticketDeps[taskId] ??= [...entry.ticketDeps];
+        if (entry.planExternal.length > 0) state.planExternal[taskId] ??= [...entry.planExternal];
+      }
+      await this.save();
+    });
+    this.chain = run.catch(() => undefined);
+    await run;
+  }
+
   /** Offene externe Blocker einer Aufgabe (für die API); leer ab dem Start des Laufs. */
   async externalBlockersOf(taskId: Id): Promise<string[]> {
     return [...((await this.load()).externalBlockers[taskId] ?? [])];

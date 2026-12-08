@@ -60,6 +60,16 @@ export interface ExportedUser {
   identities: { provider: string; subject: string; login?: string }[];
 }
 
+/** Ergebnis von `importUsers`: Zahlen und übersprungene Benutzer (nur ID und Grund, nie Namen). */
+export interface UserImportOutcome {
+  created: number;
+  existing: number;
+  roleChanged: number;
+  skipped: { id: string; reason: string }[];
+  /** Benutzer, die durch den Import gesperrt wurden (ihre Sitzungen sind gelöscht) */
+  endedUsers: string[];
+}
+
 export interface ProviderInfo {
   id: string;
   displayName: string;
@@ -388,6 +398,93 @@ export class AuthService {
         .filter((i) => i.userId === u.id)
         .map((i) => ({ provider: i.provider, subject: i.subject, ...(i.login === undefined ? {} : { login: i.login }) })),
     }));
+  }
+
+  /**
+   * Import (Entscheidung 0024): legt Benutzer an und ändert Rollen, innerhalb der Transaktion `tx` des Imports. Gleiche Identität
+   * (Anbieter + Subject) = derselbe Benutzer. Neue Benutzer kommen mit ihren Identitäten, ohne Sitzung und ohne Passwort-Hash
+   * (auth-local: Zurücksetzen durch einen Admin). Bei vorhandenen ändert sich nur mit `role: true` etwas (Rolle und Sperre).
+   * Geschützt (übersprungen, im Ergebnis genannt): Dem importierenden Admin und dem letzten aktiven Admin wird die Admin-Rolle
+   * weder genommen noch werden sie gesperrt; nach jedem Wechsel wird neu gezählt.
+   */
+  async importUsers(
+    tx: StorageProvider,
+    users: readonly ExportedUser[],
+    decisions: Readonly<Record<string, { create: boolean; role: boolean }>>,
+    actor: Pick<Actor, "id">,
+  ): Promise<UserImportOutcome> {
+    const store = tx.auth as AuthStore;
+    const out: UserImportOutcome = { created: 0, existing: 0, roleChanged: 0, skipped: [], endedUsers: [] };
+    for (const file of users) {
+      const decision = decisions[file.id] ?? { create: false, role: false };
+      const owners = new Set<string>();
+      for (const identity of file.identities) {
+        const found = await store.findIdentity(identity.provider, identity.subject);
+        if (found) owners.add(found.userId);
+      }
+      if (owners.size > 1) {
+        out.skipped.push({ id: file.id, reason: "Die Identitäten gehören auf dem Ziel zu verschiedenen Benutzern" });
+        continue;
+      }
+      const ownerId = [...owners][0];
+      if (ownerId === undefined) {
+        if (!decision.create) {
+          out.skipped.push({ id: file.id, reason: "nicht angelegt (Entscheidung)" });
+          continue;
+        }
+        if (await store.users.get(file.id)) {
+          out.skipped.push({ id: file.id, reason: "ID-Kollision: Die Benutzer-ID gibt es auf dem Ziel schon mit anderen Identitäten" });
+          continue;
+        }
+        await store.users.insert({
+          id: file.id,
+          displayName: file.displayName,
+          role: file.role,
+          disabled: file.disabled,
+          createdAt: file.createdAt,
+          ...(file.lastLoginAt === undefined ? {} : { lastLoginAt: file.lastLoginAt }),
+        });
+        for (const identity of file.identities) {
+          await store.identities.insert({
+            id: uuidv7(),
+            provider: identity.provider,
+            subject: identity.subject,
+            userId: file.id,
+            ...(identity.login === undefined ? {} : { login: identity.login }),
+          });
+        }
+        out.created++;
+        continue;
+      }
+      out.existing++;
+      const current = await store.users.get(ownerId);
+      if (!current || !decision.role) continue;
+      if (current.role === file.role && current.disabled === file.disabled) continue;
+      const demotes = current.role === "admin" && !current.disabled && (file.role !== "admin" || file.disabled);
+      if (demotes) {
+        if (current.id === actor.id) {
+          out.skipped.push({ id: file.id, reason: "Rolle nicht übernommen: Dem importierenden Admin bleibt die Admin-Rolle" });
+          continue;
+        }
+        const others = (await store.users.list({ role: "admin", disabled: false })).filter((u) => u.id !== current.id);
+        if (others.length === 0) {
+          out.skipped.push({ id: file.id, reason: "Rolle nicht übernommen: Das ist der letzte aktive Admin" });
+          continue;
+        }
+      }
+      await store.users.update(current.id, { role: file.role, disabled: file.disabled });
+      if (file.disabled && !current.disabled) {
+        await store.deleteSessionsOf(current.id);
+        out.endedUsers.push(current.id);
+      }
+      out.roleChanged++;
+    }
+    return out;
+  }
+
+  /** Nach dem Commit eines Imports: Live-Verbindungen der gesperrten Benutzer schließen. */
+  endSessionsOf(userIds: readonly string[]): void {
+    for (const id of userIds) this.deps.onSessionEnded?.({ userId: id });
   }
 
   /** Nur Namen für die Anzeige (`createdBy`, `approval.by`): keine Rollen, keine Sperren; gesperrte Benutzer bleiben sichtbar. */

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { EXPORT_FORMAT, EXPORT_VERSION, MAX_EXPORT_BYTES, exportFileSchema, exportRequest } from "../src/transfer/format.js";
+import { EXPORT_FORMAT, EXPORT_VERSION, MAX_EXPORT_BYTES, exportFileSchema, exportRequest, importRequest } from "../src/transfer/format.js";
 
 const valid = () => ({
   format: "quine-export",
@@ -71,6 +71,28 @@ describe("Auswahl (exportRequest)", () => {
   it("lehnt leere Auswahl, Ereignisse ohne Aufgaben, Aufgaben ohne Projekt und doppelte Projekte ab", () => {
     for (const body of [{}, { projects: [] }, { global: false }, { projects: [{ id: "p", events: true }] }, { projects: [{ id: "p", tasks: false, events: true }] }, { tasks: true }, { projects: [{ id: "p" }, { id: "p" }] }]) {
       expect(exportRequest.safeParse(body).success, JSON.stringify(body)).toBe(false);
+    }
+  });
+});
+
+describe("Exportformat: Zustand des Review-Agents und Import-Entscheidungen", () => {
+  it("state.reviewAgent ist optional: alte Dateien ohne das Feld bleiben gültig, das Feld wird geprüft", () => {
+    const file = valid();
+    expect(exportFileSchema.safeParse(file).success).toBe(true);
+    const task = file.projects[0]?.tasks?.[0];
+    if (!task) throw new Error("fehlt");
+    Object.assign(task.state, { reviewAgent: { reviewed: ["a"], gated: [], gateRequests: 1, results: {} } });
+    expect(exportFileSchema.safeParse(file).success).toBe(true);
+    Object.assign(task.state, { reviewAgent: { reviewed: "a" } });
+    expect(exportFileSchema.safeParse(file).success).toBe(false);
+  });
+
+  it("importRequest: Muster der importId, Standardwerte „nein“, strenge Felder", () => {
+    const id = "a".repeat(32);
+    expect(importRequest.parse({ importId: id })).toEqual({ importId: id, decisions: { projects: {}, global: false, plugins: false, users: {} } });
+    expect(importRequest.parse({ importId: id, decisions: { projects: { p: "uebernehmen" }, users: { u: { create: true } } } }).decisions.users["u"]).toEqual({ create: true, role: false });
+    for (const bad of [{ importId: "../etc" }, { importId: id.toUpperCase() }, { importId: id, decisions: { projects: { p: "ja" } } }, { importId: id, decisions: { extra: 1 } }, { importId: id, extra: 1 }, {}]) {
+      expect(importRequest.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
     }
   });
 });

@@ -110,6 +110,14 @@ export class CiRepair {
     return out;
   }
 
+  /** Schreibend (Import, Entscheidung 0024): ergänzt den Zustand neu übernommener Aufgaben; Vorhandenes bleibt. Über die Schreibkette, atomar. */
+  async importState(entries: Record<Id, TaskState>): Promise<void> {
+    if (Object.keys(entries).length === 0) return;
+    await this.mutate((s) => {
+      for (const [id, entry] of Object.entries(entries)) s.tasks[id] ??= structuredClone(entry);
+    });
+  }
+
   // ---- Auswertung ------------------------------------------------------------
 
   /** Wertet die CI eines offenen PR aus. Fehler des SCM werfen (der Aufrufer warnt, die nächste Abfrage versucht es erneut). */

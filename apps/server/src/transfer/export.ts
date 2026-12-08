@@ -13,6 +13,7 @@ import { ApiError, notFound } from "../errors.js";
 import type { Intake } from "../intake.js";
 import type { PatchStore } from "../patch-store.js";
 import type { PluginAdmin } from "../plugin-admin.js";
+import type { ReviewAgent } from "../review-agent.js";
 import type { ReviewFeedbackIntake } from "../review-feedback.js";
 import type { RunHistory } from "../run-history.js";
 import type { SettingsService } from "../settings.js";
@@ -51,6 +52,7 @@ export interface ExportDeps {
   intake: Pick<Intake, "exportState">;
   ci: Pick<CiRepair, "exportState">;
   review: Pick<ReviewFeedbackIntake, "exportState">;
+  reviewAgent: Pick<ReviewAgent, "exportState">;
   /** Nur mit auth-Plugin */
   auth?: Pick<AuthService, "exportUsers"> | undefined;
   dataDir: string;
@@ -270,6 +272,7 @@ export class ExportService {
     const intake = await deps.intake.exportState({ tasks: tasks.map((t) => ({ id: t.id, planIds: (plans.get(t.id) ?? []).map((p) => p.id) })), projectIds: [project.id] });
     const ci = await deps.ci.exportState(ids);
     const reviews = await deps.review.exportState(ids);
+    const reviewAgent = await deps.reviewAgent.exportState(ids);
 
     if (intake.since[project.id] !== undefined) await w(`,"intakeSince":${JSON.stringify(intake.since[project.id])}`);
     await w(`,"tasks":[`);
@@ -280,6 +283,7 @@ export class ExportService {
         ...(intake.tasks[task.id] ? { intake: intake.tasks[task.id] } : {}),
         ...(ci[task.id] ? { ci: ci[task.id] } : {}),
         ...(reviews[task.id] ? { reviews: reviews[task.id] } : {}),
+        ...(reviewAgent[task.id] ? { reviewAgent: reviewAgent[task.id] } : {}),
       };
       await w(`${first ? "" : ","}{"task":${JSON.stringify(task)},"plans":${JSON.stringify(plans.get(task.id) ?? [])},"runs":${JSON.stringify(taskRuns)},"state":${JSON.stringify(state)}`);
       first = false;

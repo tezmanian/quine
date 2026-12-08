@@ -1,5 +1,6 @@
 import { createReadStream } from "node:fs";
-import { appendFile, mkdir, readFile, stat } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import { appendFile, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { createInterface } from "node:readline";
 import { join } from "node:path";
 import type { AgentEvent, Id, Logger } from "@quine/plugin-sdk";
@@ -159,6 +160,27 @@ export class RunHistory {
       lines.close();
       input.destroy();
     }
+  }
+
+  /**
+   * Import (Entscheidung 0024): schreibt den Verlauf eines Laufs aus fertigen Zeilen, atomar (temporäre Datei, dann `rename`).
+   * Hat der Lauf schon einen Verlauf, bleibt er unverändert (`false`). Die Zeilen sind geprüfte Objekte aus der Exportdatei.
+   */
+  async importLines(runId: Id, lines: readonly unknown[]): Promise<boolean> {
+    if (!SAFE_ID.test(runId)) return false;
+    await this.flush(runId);
+    await mkdir(this.dir, { recursive: true });
+    this.madeDir = true;
+    if ((await stat(this.file(runId)).catch(() => undefined)) !== undefined) return false;
+    const tmp = `${this.file(runId)}.${randomBytes(6).toString("hex")}.tmp`;
+    try {
+      await writeFile(tmp, lines.map((l) => `${JSON.stringify(l)}\n`).join(""), { mode: 0o600 });
+      await rename(tmp, this.file(runId));
+    } catch (error) {
+      await rm(tmp, { force: true }).catch(() => undefined);
+      throw error;
+    }
+    return true;
   }
 
   private async readFile(runId: Id): Promise<RunHistoryResult> {

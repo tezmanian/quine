@@ -58,6 +58,28 @@ export class PluginAdmin {
     return this.store.all();
   }
 
+  /**
+   * Schreibend (Import, Entscheidung 0024): übernimmt die Konfiguration je Plugin aus der Datei (ersetzt die des Plugins, andere
+   * Plugins bleiben). Vom Server verwaltete Schlüssel entfallen; bei geladenen Plugins muss die Konfiguration zum Schema passen,
+   * sonst wird das Plugin übersprungen (mit Grund). Nicht geladene Plugins werden ungeprüft übernommen (sie werden beim Laden geprüft).
+   */
+  importConfigs(configs: Record<string, Record<string, unknown>>): { applied: string[]; skipped: { name: string; reason: string }[] } {
+    const applied: string[] = [];
+    const skipped: { name: string; reason: string }[] = [];
+    for (const [name, raw] of Object.entries(configs)) {
+      const config = this.withoutManaged(name, raw);
+      const manifest = this.entries.find((e) => e.manifest?.name === name)?.manifest;
+      try {
+        if (manifest) this.validator.validate(manifest, config);
+        this.store.set(name, config);
+        applied.push(name);
+      } catch (error) {
+        skipped.push({ name, reason: error instanceof Error ? (error.message.split("\n")[0] ?? "ungültig") : "ungültig" });
+      }
+    }
+    return { applied, skipped };
+  }
+
   list(): PluginSummary[] {
     return this.entries.map((entry) => {
       const base: PluginSummary = { name: entry.manifest?.name ?? entry.dir, status: entry.status };
