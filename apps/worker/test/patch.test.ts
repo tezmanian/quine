@@ -7,6 +7,7 @@ import { createPatch, runGitBuffer, type GitBufferRunner } from "../src/patch.js
 import { baseGitEnv, runGit } from "../src/push.js";
 import { silentLogger } from "../src/log.js";
 import { authSecrets, buildKnownSecrets } from "../src/secrets.js";
+import { PATTERN_SAMPLES, VALUE, encodedSamples } from "./secret-samples.js";
 import { git, makeRemote, tempDir } from "./stack.js";
 
 /** Klon wie ihn die Sandbox anlegt, Branch quine/t. */
@@ -242,5 +243,54 @@ describe("createPatch", () => {
     for (const call of diffs) expect(call.args).toEqual(expect.arrayContaining(["--no-ext-diff", "--no-textconv"]));
     expect(calls.some((c) => c.env["GIT_INDEX_FILE"] !== undefined && !c.env["GIT_INDEX_FILE"].startsWith(dir))).toBe(true);
     void baseGitEnv;
+  });
+});
+
+describe("createPatch: weitere Kodierungen und Muster (secrets.patterns)", () => {
+  const logTo = (lines: string[]) => ({
+    debug: () => undefined,
+    info: (m: string, d?: unknown) => lines.push(m + JSON.stringify(d)),
+    warn: (m: string, d?: unknown) => lines.push(m + JSON.stringify(d)),
+    error: () => undefined,
+  });
+
+  for (const [name, text] of Object.entries(encodedSamples())) {
+    it(`${name}: Patch verworfen, das Log nennt nur den Namen`, async () => {
+      const secrets = await buildKnownSecrets({ secretNames: ["MEIN_SECRET"], source: () => VALUE });
+      const dir = clone();
+      write(dir, "config.txt", text);
+      const lines: string[] = [];
+      expect(await create(dir, { secrets, log: logTo(lines) })).toEqual({ kind: "secret" });
+      expect(lines.join("\n")).toContain("MEIN_SECRET");
+      expect(lines.join("\n")).not.toContain(VALUE);
+    });
+  }
+
+  for (const [name, sample] of Object.entries(PATTERN_SAMPLES)) {
+    it(`Muster ${name}: block verwirft, warn lädt mit Hinweis, off ignoriert`, async () => {
+      const content = `key = ${sample}\n`;
+      const lines: string[] = [];
+      const blocked = clone();
+      write(blocked, "k.txt", content);
+      expect(await create(blocked, { log: logTo(lines) })).toEqual({ kind: "secret" }); // Standard: block
+      expect(await create(blocked, { patternMode: "block", log: logTo(lines) })).toEqual({ kind: "secret" });
+
+      const warned = await create(blocked, { patternMode: "warn", log: logTo(lines) });
+      expect(warned.kind).toBe("ok");
+      if (warned.kind === "ok") expect(warned.warnings?.join("\n")).toContain(name);
+      const off = await create(blocked, { patternMode: "off", log: logTo(lines) });
+      expect(off.kind).toBe("ok");
+      if (off.kind === "ok") expect(off.warnings).toBeUndefined();
+      expect(lines.join("\n")).toContain(name);
+      expect(lines.join("\n")).not.toContain(sample);
+    });
+  }
+
+  it("Muster in einem Commit des Agents wird ebenfalls erkannt", async () => {
+    const dir = clone();
+    write(dir, "k.txt", `key = ${PATTERN_SAMPLES["GitHub-Token (ghp_)"]}\n`);
+    git(dir, "add", "-A");
+    git(dir, "-c", "user.name=a", "-c", "user.email=a@b", "commit", "--quiet", "-m", "x");
+    expect(await create(dir)).toEqual({ kind: "secret" });
   });
 });

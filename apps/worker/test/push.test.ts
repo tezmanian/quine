@@ -535,3 +535,39 @@ describe("commitAndPush", () => {
     await sleep(0);
   });
 });
+
+describe("Secret-Prüfung mit Einstellung secrets.patterns (Ende zu Ende, echter Server)", () => {
+  const sample = `ghp_${"a1B2".repeat(9)}`;
+  const withPattern = (): ReturnType<typeof agentWith> => agentWith((dir) => write(dir, "src/k.ts", `export const k = "${sample}";\n`));
+
+  it("Standard block: der Lauf scheitert mit dem Namen des Musters, es wird nichts gepusht, kein Wert in Meldungen", async () => {
+    const s = await createStack({ server: { maxAttempts: 1 }, agent: withPattern() });
+    const t = await runTask(s);
+    expect(t.status).toBe("failed");
+    expect(failMessages(s).at(-1)).toContain("Secret-Muster (GitHub-Token (ghp_))");
+    expect(refs(s.remote)).toEqual(["refs/heads/main"]);
+    expect(JSON.stringify(s.requests).includes(sample)).toBe(false);
+  });
+
+  it("Projekt auf warn: gepusht, Hinweis im Live-Log und im Text des Pull Requests (ohne Wert)", async () => {
+    const s = await createStack({ server: { maxAttempts: 1 }, agent: withPattern() });
+    const p = await s.project({ automation: "autopilot" });
+    const set = await s.api("PATCH", `/api/projects/${p.id}/settings`, { "secrets.patterns": "warn" });
+    expect(set.status).toBe(200);
+    const task = await s.task(p.id, { title: "Token", body: "" });
+    await s.start();
+    const status = await waitFor(async () => {
+      const st = await statusOf(s, task.id);
+      return st === "in-review" || st === "failed" ? st : false;
+    }, 15_000, "Aufgabe in Prüfung oder fehlgeschlagen");
+    expect(status).toBe("in-review");
+    expect(refs(s.remote)).toContain(`refs/heads/quine/${task.id}`);
+    const complete = s.calls("/complete").at(-1)?.body as { result: { warnings?: string[] } };
+    expect(complete.result.warnings?.join("\n")).toContain("GitHub-Token (ghp_)");
+    const open = s.scm.calls.find((c) => c.method === "openPullRequest")?.["input"] as { body: string };
+    expect(open.body).toContain("## Hinweise zur Secret-Prüfung");
+    expect(open.body).toContain("GitHub-Token (ghp_)");
+    expect(open.body).not.toContain(sample);
+    expect(JSON.stringify(s.requests).includes(sample)).toBe(false);
+  });
+});

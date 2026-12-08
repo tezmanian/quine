@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { Logger } from "@quine/plugin-sdk";
 import { runGitBuffer, type BufferResult, type GitBufferRunner } from "./git-buffer.js";
 import { SAFE_GIT_ARGS, assertCloneConfig, baseGitEnv, excludeWorkDir, runGit, type GitRunner } from "./push.js";
-import { findSecret, type NamedSecret } from "./secrets.js";
+import { scanForSecrets, type NamedSecret, type ScanResult, type SecretPatternMode } from "./secrets.js";
 
 export { runGitBuffer, type BufferResult, type GitBufferRunner };
 
@@ -20,10 +20,10 @@ export { runGitBuffer, type BufferResult, type GitBufferRunner };
 export type PatchResult =
   /** Keine Änderungen gegenüber dem Standard-Branch */
   | { kind: "none" }
-  | { kind: "ok"; data: Buffer }
+  | { kind: "ok"; data: Buffer; /** Hinweise (Muster bei `warn`): nur Namen */ warnings?: string[] }
   /** Größer als `maxBytes` (`bytes` ist dann mindestens die Grenze) */
   | { kind: "too-large"; bytes: number }
-  /** Enthält einen bekannten Secret-Wert */
+  /** Enthält einen bekannten Secret-Wert (alle Formen) oder, bei `block`, ein Secret-Muster */
   | { kind: "secret" }
   /** `refs/remotes/origin/HEAD` fehlt: Es gibt keine Basis */
   | { kind: "no-base" };
@@ -33,6 +33,8 @@ export interface CreatePatchInput {
   dir: string;
   /** Alle bekannten Secrets des Workers (`buildKnownSecrets`): Werte darin dürfen nicht im Patch stehen */
   secrets: readonly NamedSecret[];
+  /** Einstellung `secrets.patterns` des Projekts (Standard `block`) */
+  patternMode?: SecretPatternMode;
   git?: GitRunner;
   gitBuffer?: GitBufferRunner;
   maxBytes: number;
@@ -112,10 +114,23 @@ export async function createPatch(input: CreatePatchInput): Promise<PatchResult>
   if (total === 0) return { kind: "none" };
   if (total > input.maxBytes) return tooLarge();
   const data = Buffer.concat(parts);
-  const hit = findSecret(data, input.secrets) ?? findSecret(Buffer.concat(rawParts), input.secrets);
-  if (hit !== undefined) {
-    input.log.warn("Der Patch enthält ein bekanntes Secret und wird verworfen", { secret: hit, bytes: data.length });
+  const mode = input.patternMode ?? "block";
+  const first = scanForSecrets(data, input.secrets, mode);
+  const second: ScanResult = scanForSecrets(Buffer.concat(rawParts), input.secrets, mode);
+  const known = first.known ?? second.known;
+  if (known !== undefined) {
+    input.log.warn("Der Patch enthält ein bekanntes Secret und wird verworfen", { secret: known, bytes: data.length });
     return { kind: "secret" };
+  }
+  const patterns = [...new Set([...first.patterns, ...second.patterns])];
+  if (patterns.length > 0) {
+    if (mode === "block") {
+      input.log.warn("Der Patch enthält ein Secret-Muster und wird verworfen", { patterns, bytes: data.length });
+      return { kind: "secret" };
+    }
+    const warnings = patterns.map((name) => `Secret-Muster im Patch: ${name} (hochgeladen, weil secrets.patterns = warn)`);
+    input.log.warn("Der Patch enthält ein Secret-Muster; er wird trotzdem gesichert", { patterns, bytes: data.length });
+    return { kind: "ok", data, warnings };
   }
   return { kind: "ok", data };
 }

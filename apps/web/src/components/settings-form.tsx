@@ -51,7 +51,15 @@ function Row({ row, fieldErrors }: { row: SettingRow; fieldErrors: Record<string
     <div className="space-y-1" data-testid={`setting-${name}`}>
       <Label htmlFor={id}>{row.label}</Label>
       <div className="flex items-center gap-2">
-        {row.type === "bool" ? (
+        {row.type === "choice" ? (
+          <NativeSelect id={id} name={name} defaultValue={row.value} className="max-w-60" aria-describedby={`${id}-origin`}>
+            {row.options.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </NativeSelect>
+        ) : row.type === "bool" ? (
           // Auswahl statt Kontrollkästchen: Ein ungesetztes Kästchen fehlt im FormData und „nicht gesetzt“ ließe sich nicht darstellen.
           <NativeSelect id={id} name={name} defaultValue={row.value} className="max-w-60" aria-describedby={`${id}-origin`}>
             {BOOL_OPTIONS.map((option) => (

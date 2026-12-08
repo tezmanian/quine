@@ -33,6 +33,8 @@ export interface CompleteResult {
   push?: { branch: string; commit: string };
   /** geänderte Dateien (für den Text des Pull Requests) */
   files?: string[];
+  /** Hinweise der Secret-Prüfung (nur Namen von Secrets und Mustern, Pfade; nie ein Wert) für den Text des Pull Requests */
+  warnings?: string[];
 }
 
 /** Wirksame Werte des Workers samt Quelle (Sicht des Workers: Umgebung, Datei oder Standard) */
@@ -55,8 +57,8 @@ export interface RunningJobInfo {
 
 /** Antwort `POST /worker/settings`: die UI-Werte (`null` = nicht gesetzt) und die Werte je Projekt */
 export interface SettingsReply {
-  values?: Record<string, number | null>;
-  projects?: Record<string, Record<string, number>>;
+  values?: Record<string, number | string | null>;
+  projects?: Record<string, Record<string, number | string>>;
 }
 
 /** Der Server hat mit einem Fehlerstatus geantwortet (`{ error: { code, message, details } }`). */
