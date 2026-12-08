@@ -482,6 +482,9 @@ export class WorkerService {
     if (!payload.success || payload.data.phase !== "build") return undefined;
     const run = await read.runs.get(payload.data.runId);
     if (!run || run.status === "cancelled") return undefined; // die Transaktion meldet das Nötige
+    // Gemergt oder geschlossen (Abgleich der PRs): kein neuer PR. Die Transaktion meldet 409, der Worker verwirft den Lauf.
+    const current = await read.tasks.get(run.taskId);
+    if (current && (current.status === "done" || current.status === "cancelled")) return undefined;
 
     const push = input.result?.push;
     if (!push) throw new ApiError(400, "invalid_request", "result.push fehlt (bei build-Jobs erforderlich)");

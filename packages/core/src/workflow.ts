@@ -88,11 +88,17 @@ const NOT_AUTOPILOT_ELSE_QUEUED =
   ({ automation }: Input): TaskStatus =>
     automation === "autopilot" ? "queued" : other;
 
+/**
+ * PR gemergt oder ohne Merge geschlossen: gilt in jedem Zustand, in dem die Aufgabe schon einen PR haben kann, nicht nur in
+ * `in-review` (z. B. nach einem Änderungswunsch bei offenem PR). Aus `done` gibt es keinen Weg zurück.
+ */
+const PR_ENDED = { merged: "done", "pr-closed": "cancelled" } as const satisfies Partial<Record<WorkflowEvent, Target>>;
+
 const TRANSITIONS: Readonly<Record<TaskStatus, Partial<Record<WorkflowEvent, Target>>>> = {
   new: { triage: "triage" },
   triage: { "need-info": "waiting-for-info", triaged: "planning", "step-failed": "failed" },
   "waiting-for-info": { "info-received": "triage" },
-  planning: { "plan-ready": NOT_AUTOPILOT_ELSE_QUEUED("awaiting-approval"), "step-failed": "failed" },
+  planning: { "plan-ready": NOT_AUTOPILOT_ELSE_QUEUED("awaiting-approval"), "step-failed": "failed", ...PR_ENDED },
   "awaiting-approval": {
     // Autopilot erreicht awaiting-approval nur, wenn die Stufe nach plan-ready
     // umgestellt wurde; die Freigabe läuft dann wie semi-auto weiter (Entscheidung 0002).
@@ -100,12 +106,13 @@ const TRANSITIONS: Readonly<Record<TaskStatus, Partial<Record<WorkflowEvent, Tar
     "plan-rejected": "rejected",
     // Plan veraltet: eine Abhängigkeit wurde erst nach dem Plan erledigt (Entscheidung 0020, Nachtrag)
     replan: "planning",
+    ...PR_ENDED,
   },
-  approved: { "start-requested": "queued", replan: "planning" },
+  approved: { "start-requested": "queued", replan: "planning", ...PR_ENDED },
   rejected: { replan: "planning" },
   // replan nur, solange der Build nicht läuft; ab running gibt es es nicht mehr
-  queued: { "run-started": "running", replan: "planning" },
-  running: { "run-paused": "queued", "run-succeeded": "in-review", "run-failed": "failed" },
+  queued: { "run-started": "running", replan: "planning", ...PR_ENDED },
+  running: { "run-paused": "queued", "run-succeeded": "in-review", "run-failed": "failed", ...PR_ENDED },
   failed: {
     retry: ({ context, event }) => {
       if (context.hasApprovedPlan === undefined) throw new MissingWorkflowContextError(event, "hasApprovedPlan");
@@ -116,8 +123,7 @@ const TRANSITIONS: Readonly<Record<TaskStatus, Partial<Record<WorkflowEvent, Tar
     "changes-requested": NOT_AUTOPILOT_ELSE_QUEUED("planning"),
     // CI rot: Reparatur auf dem freigegebenen Plan, immer direkt nach queued (Entscheidung 0022).
     "checks-failed": "queued",
-    merged: "done",
-    "pr-closed": "cancelled",
+    ...PR_ENDED,
   },
   done: {},
   // Aus cancelled immer über einen neuen Plan, auch mit freigegebenem Plan (Entscheidung 0025).
