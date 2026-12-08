@@ -1411,9 +1411,18 @@ describe("Veralteter Plan: replan", () => {
       expect(ofType(h.events, "task.status").filter((e) => e.taskId === t2.id).at(-1)).toMatchObject({ via: "replan", status: "planning" });
 
       // Der alte Plan ist nicht mehr freigebbar (Status planning → 409); sein Kommentar kommt nicht noch einmal.
-      const stale = await h.api("POST", `/api/plans/${oldPlan}/approve`, {});
+      const stale = await h.api<{ error?: { code?: string } }>("POST", `/api/plans/${oldPlan}/approve`, {});
       expect(stale.status).toBe(409);
       expect((await fresh(h, t2.id)).status).toBe("planning");
+      // Der ersetzte Plan ist vom System abgelehnt, auch wenn er freigegeben war.
+      expect((await h.quine.storage.plans.get(oldPlan))?.approval).toMatchObject({ by: "system", decision: "rejected", comment: "veraltet: #1" });
+
+      // Scheitert die neue Planung, führt retry nicht mit dem alten Plan nach queued.
+      if (state !== "awaiting-approval") {
+        await h.quine.uow.run((tx, out) => h.quine.workflow.apply(tx, t2.id, "step-failed", out));
+        const retried = await h.api<Task>("POST", `/api/tasks/${t2.id}/retry`);
+        expect(retried.json.status).toBe("planning");
+      }
       const planComments = (): number => bodies(h).filter((b) => b.includes("<!-- quine:plan")).length;
       const before = planComments();
 
