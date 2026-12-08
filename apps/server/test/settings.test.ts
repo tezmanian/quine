@@ -2,7 +2,7 @@ import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { setup, tempDir, TOKEN } from "./helpers.js";
-import type { SettingsView, WorkerSettingsReply } from "../src/settings.js";
+import { REGISTRY, SettingsService, type SettingsView, type WorkerSettingsReply } from "../src/settings.js";
 
 type ErrorReply = { error: { code: string; message: string; details?: unknown } };
 
@@ -162,12 +162,67 @@ describe("POST /worker/settings", () => {
     expect(Date.parse(w1?.reportedAt ?? "")).not.toBeNaN();
   });
 
-  it("alte Meldungen fallen nach zehn Minuten weg", async () => {
+  it("alte Meldungen fallen nach einer Stunde weg, bis dahin bleiben sie sichtbar", async () => {
     let now = new Date("2026-12-07T10:00:00Z");
     const h = await setup({ now: () => now });
     await h.worker("/settings", report());
-    now = new Date("2026-12-07T10:11:00Z");
+    now = new Date("2026-12-07T10:59:00Z");
+    expect((await h.api<SettingsView>("GET", "/api/settings")).json.workers).toHaveLength(1);
+    now = new Date("2026-12-07T11:01:00Z");
     expect((await h.api<SettingsView>("GET", "/api/settings")).json.workers).toEqual([]);
+  });
+
+  it("reachable: bei 4:59 min wahr, bei 5:01 min falsch", async () => {
+    let now = new Date("2026-12-07T10:00:00Z");
+    const h = await setup({ now: () => now });
+    await h.worker("/settings", report());
+    now = new Date("2026-12-07T10:04:59Z");
+    expect((await h.api<SettingsView>("GET", "/api/settings")).json.workers[0]?.reachable).toBe(true);
+    now = new Date("2026-12-07T10:05:01Z");
+    expect((await h.api<SettingsView>("GET", "/api/settings")).json.workers[0]?.reachable).toBe(false);
+  });
+
+  it("mehrere Worker bleiben getrennt, jüngste zuerst, bei Gleichstand nach Kennung", async () => {
+    let now = new Date("2026-12-07T10:00:00Z");
+    const h = await setup({ now: () => now });
+    await h.worker("/settings", report({ workerId: "b" }));
+    await h.worker("/settings", report({ workerId: "a" }));
+    now = new Date("2026-12-07T10:01:00Z");
+    await h.worker("/settings", report({ workerId: "c" }));
+    const ids = (await h.api<SettingsView>("GET", "/api/settings")).json.workers.map((w) => w.workerId);
+    expect(ids).toEqual(["c", "a", "b"]);
+  });
+
+  it("jobs werden gespeichert und ausgegeben; ohne jobs ist die Liste leer", async () => {
+    const h = await setup();
+    const job = { jobId: "j1", runId: "r1", taskId: "t1", kind: "build", startedAt: "2026-12-07T10:00:00.000Z" };
+    expect((await h.worker("/settings", report({ jobs: [job] }))).status).toBe(200);
+    await h.worker("/settings", report({ workerId: "w2" }));
+    const workers = (await h.api<SettingsView>("GET", "/api/settings")).json.workers;
+    expect(workers.find((w) => w.workerId === "w1")?.jobs).toEqual([job]);
+    expect(workers.find((w) => w.workerId === "w2")?.jobs).toEqual([]);
+  });
+
+  it("ungültige jobs: 400 (zu viele, unbekannte Felder)", async () => {
+    const h = await setup();
+    const job = { jobId: "j", runId: "r", taskId: "t", kind: "build", startedAt: "2026-12-07T10:00:00.000Z" };
+    expect((await h.worker("/settings", report({ jobs: Array.from({ length: 101 }, () => job) }))).status).toBe(400);
+    expect((await h.worker("/settings", report({ jobs: [{ ...job, extra: 1 }] }))).status).toBe(400);
+  });
+
+  it("resolve nimmt nur erreichbare Worker (jüngster erreichbarer gilt)", async () => {
+    let now = new Date("2026-12-07T10:00:00Z");
+    const svc = new SettingsService(tempDir(), { debug() {}, info() {}, warn() {}, error() {} }, async () => true, () => now);
+    const def = REGISTRY.find((d) => d.key === "worker.concurrency")!;
+    const rep = (workerId: string, value: number) => ({ workerId, effective: { "worker.concurrency": { value, source: "env" as const }, "agent.timeoutMs": { value: 60_000, source: "env" as const } } });
+    await svc.report(rep("alt", 7));
+    now = new Date("2026-12-07T10:03:00Z");
+    await svc.report(rep("neu", 4));
+    expect(svc.resolve(def)).toEqual({ value: 4, source: "worker", workerSource: "env" });
+    now = new Date("2026-12-07T10:07:00Z"); // "alt" und "neu" (4:00 min) ... "neu" noch erreichbar
+    expect(svc.resolve(def).value).toBe(4);
+    now = new Date("2026-12-07T10:09:00Z"); // beide nicht mehr erreichbar
+    expect(svc.resolve(def)).toEqual({ value: 1, source: "default" });
   });
 
   it("ungültige Meldung: 400", async () => {

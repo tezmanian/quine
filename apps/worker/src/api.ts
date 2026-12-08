@@ -43,6 +43,16 @@ export interface SettingsEffective {
   "agent.maxTimeoutMs": number | null;
 }
 
+/** Ein laufender Job in der Meldung `POST /worker/settings` (der Server ordnet Jobs keinem Worker zu) */
+export interface RunningJobInfo {
+  jobId: string;
+  runId: string;
+  taskId: string;
+  kind: string;
+  /** ISO-Zeit */
+  startedAt: string;
+}
+
 /** Antwort `POST /worker/settings`: die UI-Werte (`null` = nicht gesetzt) und die Werte je Projekt */
 export interface SettingsReply {
   values?: Record<string, number | null>;
@@ -138,8 +148,8 @@ export class ServerApi {
    * Meldet die wirksamen Werte dieses Workers und holt die in der UI gesetzten Einstellungen
    * (`POST /worker/settings`, Entscheidung 0019 B). `null` = in der UI nicht gesetzt.
    */
-  async settings(workerId: string, effective: SettingsEffective): Promise<SettingsReply> {
-    const res = await this.request("POST", "/worker/settings", { workerId, effective });
+  async settings(workerId: string, effective: SettingsEffective, jobs?: RunningJobInfo[]): Promise<SettingsReply> {
+    const res = await this.request("POST", "/worker/settings", { workerId, effective, ...(jobs ? { jobs } : {}) });
     return (res.json ?? {}) as SettingsReply;
   }
 

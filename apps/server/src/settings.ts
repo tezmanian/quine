@@ -205,6 +205,17 @@ function buildSchemas(registry: readonly SettingDef[]) {
 /** Was der Worker meldet: der wirksame Wert und woher er kommt (Sicht des Workers). */
 const sourceSchema = z.enum(["env", "file", "default"]);
 const effectiveValue = z.object({ value: z.number().finite(), source: sourceSchema }).strict();
+/** Ein laufender Job, wie der Worker ihn meldet (der Server ordnet Jobs keinem Worker zu). */
+const runningJobSchema = z
+  .object({
+    jobId: z.string().min(1).max(200),
+    runId: z.string().min(1).max(200),
+    taskId: z.string().min(1).max(200),
+    kind: z.string().min(1).max(100),
+    startedAt: z.string().min(1).max(40),
+  })
+  .strict();
+export const MAX_REPORTED_JOBS = 100;
 export const workerReportSchema = z
   .object({
     workerId: z.string().trim().min(1).max(100).default("worker"),
@@ -215,15 +226,22 @@ export const workerReportSchema = z
         "agent.maxTimeoutMs": z.number().finite().nullable().optional(),
       })
       .strict(),
+    /** Laufende Jobs dieses Workers (optional; ältere Worker melden sie nicht) */
+    jobs: z.array(runningJobSchema).max(MAX_REPORTED_JOBS).optional(),
   })
   .strict();
 export type WorkerReport = z.infer<typeof workerReportSchema>;
+export type RunningJob = z.infer<typeof runningJobSchema>;
 
 export interface WorkerSettingsView {
   workerId: string;
   /** Zeitpunkt der letzten Meldung (ISO) */
   reportedAt: string;
   effective: WorkerReport["effective"];
+  /** Laufende Jobs laut Meldung des Workers (leer, wenn er keine meldet) */
+  jobs: RunningJob[];
+  /** Meldung jünger als `WORKER_UNREACHABLE_MS` (vom Server berechnet) */
+  reachable: boolean;
 }
 
 /** Antwort von `GET /api/settings` (rein additiv erweitert um `registry` und `sections`) */
@@ -232,7 +250,7 @@ export interface SettingsView {
   global: Record<string, { ui: SettingValue | null; default: SettingValue }>;
   /** Werte je Projekt; nur Projekte mit gesetztem Wert */
   projects: Record<Id, Values>;
-  /** Letzte Meldungen der Worker (nur Arbeitsspeicher; ältere als `WORKER_REPORT_TTL_MS` fallen weg) */
+  /** Letzte Meldungen der Worker (nur Arbeitsspeicher, jüngste zuerst; ältere als `WORKER_REPORT_TTL_MS` fallen weg) */
   workers: WorkerSettingsView[];
   /** Das Register ohne Schema (Typ und Grenzen stehen im Eintrag) */
   registry: PublicSettingDef[];
@@ -266,7 +284,10 @@ export interface ResolvedSetting<T extends SettingValue> {
   workerSource?: z.infer<typeof sourceSchema>;
 }
 
-export const WORKER_REPORT_TTL_MS = 10 * 60_000;
+/** Ohne Meldung seit so langer Zeit gilt ein Worker als nicht erreichbar */
+export const WORKER_UNREACHABLE_MS = 5 * 60_000;
+/** So lange hält der Server Meldungen im Arbeitsspeicher (länger als `WORKER_UNREACHABLE_MS`, damit „nicht erreichbar“ sichtbar bleibt) */
+export const WORKER_REPORT_TTL_MS = 60 * 60_000;
 
 const SAFE_PROJECT_ID = /^[A-Za-z0-9_-]{1,100}$/;
 
@@ -278,7 +299,7 @@ export class SettingsService {
   private loaded: Promise<void> | undefined;
   /** Schreibvorgänge nacheinander, damit sich gleichzeitige PATCH-Anfragen nicht überschreiben */
   private queue: Promise<unknown> = Promise.resolve();
-  private readonly reports = new Map<string, WorkerSettingsView>();
+  private readonly reports = new Map<string, Omit<WorkerSettingsView, "reachable">>();
   private readonly schemas: ReturnType<typeof buildSchemas>;
 
   constructor(
@@ -333,7 +354,7 @@ export class SettingsService {
 
   /** Merkt sich die Meldung eines Workers (nur im Arbeitsspeicher) und antwortet mit den UI-Werten. */
   async report(input: WorkerReport): Promise<WorkerSettingsReply> {
-    this.reports.set(input.workerId, { workerId: input.workerId, reportedAt: this.now().toISOString(), effective: input.effective });
+    this.reports.set(input.workerId, { workerId: input.workerId, reportedAt: this.now().toISOString(), effective: input.effective, jobs: input.jobs ?? [] });
     return this.forWorker();
   }
 
@@ -351,7 +372,7 @@ export class SettingsService {
     if (global !== undefined) return { value: global, source: "global" };
     // Nur Zahlen meldet der Worker; ein Schalter hat keinen Wert des Workers.
     if (def.type === "bool") return { value: def.default, source: "default" };
-    const reported = (this.workers()[0]?.effective as Record<string, unknown> | undefined)?.[def.key];
+    const reported = (this.workers().find((w) => w.reachable)?.effective as Record<string, unknown> | undefined)?.[def.key];
     const parsed = effectiveValue.safeParse(reported);
     if (parsed.success) return { value: parsed.data.value, source: "worker", workerSource: parsed.data.source };
     return { value: def.default, source: "default" };
@@ -441,7 +462,10 @@ export class SettingsService {
   private workers(): WorkerSettingsView[] {
     const cutoff = this.now().getTime() - WORKER_REPORT_TTL_MS;
     for (const [id, report] of this.reports) if (Date.parse(report.reportedAt) < cutoff) this.reports.delete(id);
-    return [...this.reports.values()].sort((a, b) => b.reportedAt.localeCompare(a.reportedAt));
+    const now = this.now().getTime();
+    return [...this.reports.values()]
+      .map((r) => ({ ...r, reachable: now - Date.parse(r.reportedAt) < WORKER_UNREACHABLE_MS }))
+      .sort((a, b) => b.reportedAt.localeCompare(a.reportedAt) || a.workerId.localeCompare(b.workerId));
   }
 }
 

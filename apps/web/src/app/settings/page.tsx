@@ -1,11 +1,12 @@
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { SettingsNav } from "@/components/settings-nav";
 import { SettingsForm } from "@/components/settings-form";
+import { WorkerList } from "@/components/worker-list";
 import { getSettings } from "@/lib/api";
 import { currentUser } from "@/lib/current";
 import { can } from "@/lib/permissions";
-import { latestReport, sectionsFor } from "@/lib/settings-form";
-import { globalRows } from "@/lib/settings-page";
+import { sectionsFor } from "@/lib/settings-form";
+import { globalRows, workerRows } from "@/lib/settings-page";
 
 export const dynamic = "force-dynamic";
 
@@ -15,7 +16,6 @@ export const dynamic = "force-dynamic";
  */
 export default async function SettingsPage() {
   const [view, { authState, me }] = await Promise.all([getSettings(), currentUser()]);
-  const report = latestReport(view.workers);
 
   return (
     <div className="space-y-6">
@@ -24,7 +24,6 @@ export default async function SettingsPage() {
       <p className="text-sm text-muted-foreground" data-testid="settings-hint">
         Hier gesetzte Werte haben Vorrang vor der Umgebung und vor <code>worker-plugins.json</code> des Workers. Ein leeres Feld oder „Zurücksetzen“
         nimmt den Wert zurück.
-        {report ? ` Letzte Meldung eines Workers: ${new Date(report.reportedAt).toLocaleString("de-DE")}.` : " Bisher hat sich kein Worker gemeldet."}
       </p>
       <p className="text-sm text-muted-foreground" data-testid="settings-projects-hint">
         Werte je Projekt: auf der Seite des Projekts.
@@ -40,6 +39,18 @@ export default async function SettingsPage() {
           </CardContent>
         </Card>
       ))}
+      <Card data-testid="settings-workers">
+        <CardHeader>
+          <CardTitle>Worker</CardTitle>
+          <CardDescription>
+            Alle gemeldeten Worker mit ihren wirksamen Werten. Ein Worker, der länger als 5 Minuten nichts gemeldet hat, gilt als nicht erreichbar. Laufende Jobs
+            meldet der Worker selbst und sind nur so aktuell wie seine letzte Meldung.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <WorkerList rows={workerRows(view)} />
+        </CardContent>
+      </Card>
     </div>
   );
 }
