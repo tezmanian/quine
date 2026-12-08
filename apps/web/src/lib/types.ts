@@ -232,3 +232,99 @@ export interface RunReview {
   findings: ReviewFinding[];
   notice: string | null;
 }
+
+// ---- Export und Import (Entscheidung 0024); gespiegelt von `apps/server/src/transfer/import.ts` und `format.ts`
+
+export type TransferState = "new" | "existing" | "conflict";
+
+export interface PreviewProject {
+  /** ID in der Datei (darauf beziehen sich die Entscheidungen) */
+  id: string;
+  name: string;
+  repoUrl: string;
+  state: TransferState;
+  existingId?: string;
+  tasks: number;
+  newTasks: number;
+  plans: number;
+  runs: number;
+  eventLines: number;
+  patches: number;
+  settings: number;
+  missingPlugins: string[];
+}
+
+export interface PreviewUser {
+  id: string;
+  displayName: string;
+  role: string;
+  state: TransferState;
+  roleDiffers: boolean;
+}
+
+export interface PreviewPlugin {
+  name: string;
+  loaded: boolean;
+  state: "new" | "same" | "different";
+  /** Schlüssel (nie Werte), die sich unterscheiden */
+  differingKeys: string[];
+}
+
+export interface ImportPreview {
+  importId: string;
+  expiresAt: string;
+  file: { exportedAt: string; quineVersion: string; included: string[]; packedBytes: number };
+  projects: PreviewProject[];
+  users?: { items: PreviewUser[]; authActive: boolean };
+  global?: { differences: { key: string; file: number | boolean; current: string | number | boolean | null }[]; onlyHere: string[] };
+  plugins?: PreviewPlugin[];
+  warnings: string[];
+}
+
+export type ProjectDecision = "uebernehmen" | "ueberspringen" | "einstellungen-ueberschreiben";
+
+/** Entscheidungen, wie der Server sie erwartet (`importDecisions`) */
+export interface ImportDecisions {
+  projects: Record<string, ProjectDecision>;
+  global: boolean;
+  plugins: boolean;
+  users: Record<string, { create: boolean; role: boolean }>;
+}
+
+export interface ImportCounts {
+  projects: number;
+  tasks: number;
+  plans: number;
+  runs: number;
+  patches: number;
+  eventLines: number;
+  users: number;
+  usersRoleChanged: number;
+  projectSettings: number;
+  global: boolean;
+  plugins: number;
+  interruptedTasks: number;
+  interruptedRuns: number;
+}
+
+export interface SkippedEntry {
+  kind: "project" | "task" | "plan" | "run" | "user" | "plugin";
+  id: string;
+  reason: string;
+}
+
+export interface ImportReport {
+  imported: ImportCounts;
+  skipped: SkippedEntry[];
+  skippedTotal: number;
+  warnings: string[];
+  filesIncomplete: boolean;
+}
+
+/** Anfrage des Exports (`exportRequest`) */
+export interface ExportRequest {
+  projects: { id: string; tasks: boolean; events: boolean }[];
+  global: boolean;
+  plugins: boolean;
+  users: boolean;
+}

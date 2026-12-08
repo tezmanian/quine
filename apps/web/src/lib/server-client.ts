@@ -2,6 +2,7 @@ import "server-only";
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { AUTH_COOKIE } from "./auth";
+import { getAuthState } from "./auth-mode";
 
 /**
  * Zugriff auf den Quine-Server, nur aus dem Next.js-Server heraus (Entscheidung 0013, Punkt 1). `QUINE_SERVER_URL` und das
@@ -75,16 +76,47 @@ function authHeaders(session: string | undefined): Record<string, string> {
 }
 
 /**
- * Wie `serverFetch`, gibt aber die Antwort als Strom zurück (Downloads). Das Zeitlimit von 30 s gilt nur bis die Antwort
- * beginnt, nicht für die Übertragung. Fehlerstatus werden zu `ServerError`.
+ * Sitzungstoken für Aufrufe, die Rechte brauchen. Bei aktiver Anmeldung (`authState` ≠ `inactive`) und fehlendem Cookie wird
+ * verweigert, bevor ein Aufruf an den Server geht: Ohne Sitzung gälte dort das UI-Token als Betreiber. Ohne auth-Plugin gibt es
+ * keine Sitzung (`undefined`), das UI-Token gilt wie bisher als Betreiber.
  */
-export async function serverFetchStream(path: string): Promise<Response> {
+export async function requireSession(): Promise<string | undefined> {
   const session = await sessionToken();
+  if (session !== undefined) return session;
+  if ((await getAuthState()) === "inactive") return undefined;
+  throw new ServerError(401, "unauthenticated", "Nicht angemeldet");
+}
+
+export interface StreamInit {
+  method?: string;
+  /** Als Strom gesendet (Upload) oder als Text; Ströme brauchen `duplex: "half"`, das setzt diese Funktion */
+  body?: ReadableStream<Uint8Array> | string;
+  headers?: Record<string, string>;
+  /** Zeitlimit bis die Antwort beginnt (Standard 30 s); beim Upload kann die Vorschau länger dauern */
+  timeoutMs?: number;
+  /** Ohne Sitzung bei aktiver Anmeldung gar nicht erst aufrufen (siehe `requireSession`) */
+  requireSession?: boolean;
+}
+
+/**
+ * Wie `serverFetch`, gibt aber die Antwort als Strom zurück (Downloads) und nimmt optional einen Strom als Body (Uploads). Das
+ * Zeitlimit gilt nur bis die Antwort beginnt, nicht für die Übertragung. Fehlerstatus werden zu `ServerError`.
+ */
+export async function serverFetchStream(path: string, init: StreamInit = {}): Promise<Response> {
+  const session = init.requireSession === true ? await requireSession() : await sessionToken();
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 30_000);
+  const timer = setTimeout(() => controller.abort(), init.timeoutMs ?? 30_000);
   let res: Response;
   try {
-    res = await fetch(`${serverUrl()}${path}`, { cache: "no-store", headers: authHeaders(session), signal: controller.signal });
+    res = await fetch(`${serverUrl()}${path}`, {
+      method: init.method ?? "GET",
+      cache: "no-store",
+      headers: { ...(init.headers ?? {}), ...authHeaders(session) },
+      signal: controller.signal,
+      ...(init.body === undefined ? {} : { body: init.body }),
+      // Node verlangt für einen Strom als Body `duplex: "half"`
+      ...(init.body !== undefined && typeof init.body !== "string" ? { duplex: "half" } : {}),
+    } as RequestInit);
   } catch (error) {
     throw new ServerError(0, "unreachable", `Der Server ist nicht erreichbar (${serverUrl()}): ${scrub(error instanceof Error ? error.message : String(error), session)}`);
   } finally {
@@ -98,8 +130,8 @@ export async function serverFetchStream(path: string): Promise<Response> {
     } catch {
       json = undefined;
     }
-    const e = (json as { error?: { code?: string; message?: string } } | undefined)?.error;
-    throw new ServerError(res.status, e?.code ?? "error", scrub(e?.message ?? `HTTP ${res.status}`, session));
+    const e = (json as { error?: { code?: string; message?: string; details?: unknown } } | undefined)?.error;
+    throw new ServerError(res.status, e?.code ?? "error", scrub(e?.message ?? `HTTP ${res.status}`, session), e?.details);
   }
   return res;
 }

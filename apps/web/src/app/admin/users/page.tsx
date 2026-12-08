@@ -31,7 +31,7 @@ export default async function UsersPage() {
   const users = await listUsers();
   return (
     <div className="space-y-4">
-      <SettingsNav current="users" showUsers />
+      <SettingsNav current="users" showUsers showTransfer={can(me, "transferData")} />
       <h1 className="text-2xl font-semibold">Benutzer</h1>
       <p className="text-sm text-muted-foreground">
         Neue Benutzer legt die Anmeldung an (Freigabe über <code>allowedUsers</code>/<code>allowedGroups</code> des auth-Plugins). Der letzte aktive Admin lässt sich weder herabstufen noch sperren.
