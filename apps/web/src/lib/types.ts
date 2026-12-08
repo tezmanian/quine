@@ -8,6 +8,10 @@ export type TaskView = Task & {
   /** Anzeigename, wenn `createdBy` die ID eines Benutzers ist (nur mit auth-Plugin) */
   createdByName?: string;
   pullRequest?: { number: number; url: string };
+  /** Start des laufenden Laufs (ISO); fehlt, wenn kein Lauf läuft */
+  runningSince?: string;
+  /** Archiviert nach `board.archiveAfterDays` (Regel im Server); fehlt bei älteren Servern */
+  archived?: boolean;
 };
 
 export interface HistoryEntry {

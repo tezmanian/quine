@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BOARD_ORDER, groupBoard } from "@/lib/board";
+import { BOARD_ORDER, groupBoard, maxCardsOf } from "@/lib/board";
 import type { TaskView } from "@/lib/types";
 
 let n = 0;
@@ -103,5 +103,50 @@ describe("groupBoard", () => {
     expect(list).toEqual(copy);
     expect(columns.flatMap((c) => c.tasks).length).toBe(list.length);
     expect(columns.map((c) => c.status)).toEqual([...BOARD_ORDER]);
+  });
+});
+
+describe("groupBoard: Archiv und board.maxCards", () => {
+  it("archivierte Aufgaben fehlen, auch in der Anzahl", () => {
+    const columns = groupBoard([task({ status: "done" }), task({ status: "done", archived: true }), task({ status: "failed", archived: true })]);
+    expect(columns.map((c) => c.status)).toEqual(["done"]);
+    expect(columns[0]).toMatchObject({ total: 1 });
+  });
+
+  it("kürzt Endzustände auf maxCards (wichtigste zuerst), total zählt alle", () => {
+    const tasks = Array.from({ length: 5 }, (_, i) => task({ status: "done", title: `D${i}`, priority: 5 - i }));
+    const column = groupBoard(tasks, { maxCards: () => 3 })[0];
+    expect(column?.tasks.map((t) => t.task.title)).toEqual(["D4", "D3", "D2"]);
+    expect(column?.total).toBe(5);
+  });
+
+  it("aktive Spalten werden nicht gekürzt", () => {
+    const tasks = Array.from({ length: 4 }, () => task({ status: "running" }));
+    const column = groupBoard(tasks, { maxCards: () => 1 })[0];
+    expect(column).toMatchObject({ total: 4 });
+    expect(column?.tasks).toHaveLength(4);
+  });
+
+  it("der Wert des Projekts der Aufgabe gilt", () => {
+    const tasks = [task({ status: "done", projectId: "a" }), task({ status: "done", projectId: "a" }), task({ status: "done", projectId: "b" }), task({ status: "done", projectId: "b" })];
+    const column = groupBoard(tasks, { maxCards: (id) => (id === "a" ? 1 : 2) })[0];
+    expect(column?.tasks.map((t) => t.task.projectId).sort()).toEqual(["a", "b", "b"]);
+    expect(column?.total).toBe(4);
+  });
+
+  it("ohne maxCards keine Kürzung; Blocker-Kurzbezeichnungen", () => {
+    expect(groupBoard(Array.from({ length: 30 }, () => task({ status: "done" })))[0]?.tasks).toHaveLength(30);
+    const dep = task({ status: "failed", source: { kind: "tracker", externalId: "owner/x#80" } });
+    const t = task({ status: "queued", dependsOn: [dep.id], blockedBy: [{ id: dep.id, status: "failed" }], externalBlockers: ["81"] });
+    const col = groupBoard([dep, t]).find((c) => c.status === "queued");
+    expect(col?.tasks[0]?.blockerRefs).toEqual(["#80", "#81"]);
+  });
+
+  it("maxCardsOf: Projekt vor global vor Standard", () => {
+    const view = { global: { "board.maxCards": { ui: 20, default: 10 } }, projects: { a: { "board.maxCards": 5 } } };
+    expect(maxCardsOf(view)("a")).toBe(5);
+    expect(maxCardsOf(view)("b")).toBe(20);
+    expect(maxCardsOf({ global: { "board.maxCards": { ui: null, default: 10 } }, projects: {} })("b")).toBe(10);
+    expect(maxCardsOf(undefined)("b")).toBe(10);
   });
 });
