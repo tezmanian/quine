@@ -185,9 +185,18 @@ export class TaskService {
     return { task: target.task, prCommented };
   }
 
-  /** `retry` aus `failed`: nach `queued`, wenn ein freigegebener Plan existiert, sonst nach `planning`. */
-  retryTask(id: Id): Promise<Task> {
-    return this.deps.uow.run((tx, out) => this.deps.workflow.apply(tx, id, "retry", out));
+  /**
+   * `retry` aus `failed`: nach `queued`, wenn ein freigegebener Plan existiert, sonst nach `planning`. Aus `cancelled` immer nach
+   * `planning` (neuer Plan, Entscheidung 0025). `note` (Hinweis beim Neustart aus dem Ticket, schon entschärft) wird als Abschnitt an den
+   * Text der Aufgabe gehängt, aber nur, wenn der Übergang gelingt.
+   */
+  retryTask(id: Id, note?: string): Promise<Task> {
+    return this.deps.uow.run(async (tx, out) => {
+      const task = await this.deps.workflow.apply(tx, id, "retry", out);
+      if (note === undefined || note.trim() === "") return task;
+      const body = `${task.body.trimEnd()}${task.body.trim() === "" ? "" : "\n\n"}---\nHinweis beim Neustart (${this.deps.now().toISOString()}): ${note}`;
+      return tx.tasks.update(id, { body });
+    });
   }
 
   /** Stufe `suggest`: Der Mensch startet den Build (`approved` → `queued`). */

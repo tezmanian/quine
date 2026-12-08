@@ -45,6 +45,7 @@ const TABLE: [from: TaskStatus | TaskStatus[], event: WorkflowEvent, to: TaskSta
   ["in-review", "checks-failed", "queued", "always"],
   ["in-review", "merged", "done", "always"],
   ["in-review", "pr-closed", "cancelled", "always"],
+  ["cancelled", "retry", "planning", "always"],
   [NOT_FINAL, "cancel", "cancelled", "always"],
 ];
 
@@ -207,15 +208,24 @@ describe("Workflow-Engine next() nach Entscheidung 0001", () => {
     expect(next({ status: "in-review" }, "changes-requested", "autopilot")).toBe("queued");
   });
 
-  it("failed ist kein Endzustand, done und cancelled schon", () => {
+  it("failed und cancelled sind kein Endzustand, done schon", () => {
     expect(isTerminal("failed")).toBe(false);
     expect(isTerminal("rejected")).toBe(false);
     expect(isTerminal("done")).toBe(true);
-    expect(isTerminal("cancelled")).toBe(true);
+    expect(isTerminal("cancelled")).toBe(false);
     for (const automation of AUTOMATION_LEVELS) {
       expect(allowedEvents("done", automation)).toEqual([]);
-      expect(allowedEvents("cancelled", automation)).toEqual([]);
+      expect(allowedEvents("cancelled", automation)).toEqual(["retry"]);
       expect(allowedEvents("failed", automation)).toEqual(["retry", "cancel"]);
+    }
+  });
+
+  it("retry aus cancelled geht immer nach planning, mit und ohne freigegebenen Plan", () => {
+    for (const automation of AUTOMATION_LEVELS) {
+      expect(next({ status: "cancelled" }, "retry", automation, { hasApprovedPlan: true })).toBe("planning");
+      expect(next({ status: "cancelled" }, "retry", automation, { hasApprovedPlan: false })).toBe("planning");
+      expect(next({ status: "cancelled" }, "retry", automation)).toBe("planning");
+      expect(tryNext({ status: "cancelled" }, "cancel", automation)).toBeUndefined();
     }
   });
 

@@ -58,3 +58,7 @@ Alle Fehler sind `TrackerError` mit deutscher Meldung. Das Token steht in keiner
 ## Tests
 
 `pnpm --filter @quine/plugin-tracker-github-issues test` (msw als gemockte API).
+
+## Neustart per Label
+
+Bei einer Aufgabe in `failed` oder `cancelled` schreibt Quine einmal je Ende „Neu starten mit dem Label `quine:neustart`“ ins Issue. Das Label **`quine:neustart`** startet die Aufgabe wie „Erneut versuchen“ in der Web-UI (aus `cancelled` immer mit neuem Plan). Es zählt nur ein Label, das **nach** dem Ende gesetzt wurde; es gelten dieselben `approvers` wie oben (sonst ein Hinweis „darf nicht neu starten“). Ein Kommentar desselben Logins nach dem Ende wird als „Hinweis beim Neustart“ an den Text der Aufgabe gehängt. Danach entfernt Quine das Label. Das Issue braucht weiterhin das Annahme-Label des Projekts (`quine`), sonst fragt Quine es nicht ab.

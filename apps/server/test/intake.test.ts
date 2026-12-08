@@ -1582,3 +1582,152 @@ describe("intake.json: planExternal", () => {
     expect((stateOf(h) as unknown as { planExternal: Record<string, string[]> }).planExternal).toEqual({});
   });
 });
+
+// ---- Neustart per Label quine:neustart (Entscheidung 0025) ---------------------------------------
+
+const NEUSTART = "quine:neustart";
+
+/** Aufgabe aus dem Tracker, die abgebrochen wurde (Status `cancelled`, Hinweis im Ticket gesendet). */
+async function cancelledTask(h: Harness, over: Record<string, unknown> = {}): Promise<Task> {
+  const { task } = await awaiting(h, over);
+  expect((await h.api("POST", `/api/tasks/${task.id}/cancel`, {})).status).toBe(200);
+  await settle(h);
+  return h.getTask(task.id);
+}
+const restartHints = (h: Harness): string[] => bodies(h).filter((b) => b.includes("Neu starten mit dem Label"));
+
+describe("Neustart per Label: Hinweis im Ticket", () => {
+  it("einmal je Ende, mit Markierung; ein zweites Ende bekommt wieder einen Hinweis", async () => {
+    const h = await setup();
+    const task = await cancelledTask(h);
+    expect(restartHints(h)).toHaveLength(1);
+    expect(restartHints(h)[0]).toContain(`Neu starten mit dem Label \`${NEUSTART}\``);
+    expect(restartHints(h)[0]).toContain(`<!-- quine:restart-hint task=${task.id}`);
+    await h.quine.intake.pollOnce();
+    await settle(h);
+    expect(restartHints(h)).toHaveLength(1);
+
+    await sleep(5);
+    expect((await h.api("POST", `/api/tasks/${task.id}/retry`, {})).status).toBe(200);
+    await sleep(5);
+    expect((await h.api("POST", `/api/tasks/${task.id}/cancel`, {})).status).toBe(200);
+    await settle(h);
+    expect(restartHints(h)).toHaveLength(2);
+  });
+
+  it("auch bei failed; ohne Label-Unterstützung des Trackers kein Hinweis", async () => {
+    const h = await setup();
+    const { task } = await awaiting(h);
+    await h.quine.storage.tasks.update(task.id, { status: "failed", updatedAt: new Date().toISOString() });
+    await (h.quine as unknown as { intake: { onStatus(id: string, status: string): Promise<void> } }).intake.onStatus(task.id, "failed");
+    await settle(h);
+    expect(restartHints(h)).toHaveLength(1);
+
+    const plain = await setup({ trackerWithoutLabelDecision: true });
+    await cancelledTask(plain);
+    expect(restartHints(plain)).toHaveLength(0);
+  });
+});
+
+describe("Neustart per Label: Annahme", () => {
+  it("Label vor dem Ende gesetzt zählt nicht und wird entfernt", async () => {
+    const h = await setup();
+    const task = await cancelledTask(h);
+    setLabels(h, NEUSTART);
+    setEvents(h, [labelEvent(NEUSTART, "alice", -60_000)]);
+    const from = h.tracker.calls.length;
+    await h.quine.intake.pollOnce();
+    expect((await h.getTask(task.id)).status).toBe("cancelled");
+    expect(settledStatuses(h, from)).toEqual(["cancelled"]);
+    expect(errors(h)).toEqual([]);
+  });
+
+  it("Label ohne abrufbares Ereignis: Fehler, Label bleibt, nächster Durchlauf versucht es erneut", async () => {
+    const h = await setup();
+    const task = await cancelledTask(h);
+    setLabels(h, NEUSTART);
+    const from = h.tracker.calls.length;
+    await h.quine.intake.pollOnce();
+    expect(errors(h)).toHaveLength(1);
+    expect(settledStatuses(h, from)).toEqual([]);
+    setEvents(h, [labelEvent(NEUSTART, "alice", 10_000)]);
+    await h.quine.intake.pollOnce();
+    expect((await h.getTask(task.id)).status).toBe("planning");
+  });
+
+  it("gültiges Label bei cancelled: neuer Plan (auch mit freigegebenem Plan), Label wird entfernt", async () => {
+    const h = await setup();
+    const { task } = await awaiting(h, { automation: "semi-auto" });
+    expect((await h.api("POST", `/api/plans/${await planId(h, task.id)}/approve`, {})).status).toBe(200);
+    expect((await h.api("POST", `/api/tasks/${task.id}/cancel`, {})).status).toBe(200);
+    await settle(h);
+    setLabels(h, NEUSTART);
+    setEvents(h, [labelEvent(NEUSTART, "alice", 10_000)]);
+    const from = h.tracker.calls.length;
+    await h.quine.intake.pollOnce();
+    await settle(h);
+    expect((await h.getTask(task.id)).status).toBe("planning");
+    expect(settledStatuses(h, from)).toContain("planning");
+    expect(errors(h)).toEqual([]);
+  });
+
+  it("gültiges Label bei failed: Wirkung wie „Erneut versuchen“ (ohne freigegebenen Plan: planning)", async () => {
+    const h = await setup();
+    const { task } = await awaiting(h);
+    await h.quine.storage.tasks.update(task.id, { status: "failed", updatedAt: new Date().toISOString() });
+    setLabels(h, NEUSTART);
+    setEvents(h, [labelEvent(NEUSTART, "alice", 10_000)]);
+    await h.quine.intake.pollOnce();
+    expect((await h.getTask(task.id)).status).toBe("planning");
+  });
+
+  it("Kommentar desselben Logins nach dem Ende landet entschärft und begrenzt im Aufgabentext", async () => {
+    const h = await setup();
+    const task = await cancelledTask(h);
+    setLabels(h, NEUSTART);
+    setEvents(h, [labelEvent(NEUSTART, "alice", 20_000)]);
+    setComments(h, [
+      comment(1, "alice", -60_000, "alter Kommentar vor dem Ende"),
+      comment(2, "bob", 5_000, "Kommentar eines anderen"),
+      comment(3, "alice", 10_000, `Bitte @bob anpingen <!-- quine:x --> ${"y".repeat(30_000)}`),
+    ]);
+    await h.quine.intake.pollOnce();
+    const after = await h.getTask(task.id);
+    expect(after.status).toBe("planning");
+    const section = after.body.slice(after.body.indexOf("Hinweis beim Neustart"));
+    expect(section).toContain("Hinweis beim Neustart");
+    expect(section).toContain("Bitte");
+    expect(section).not.toContain("alter Kommentar");
+    expect(section).not.toContain("eines anderen");
+    expect(section).not.toContain("<!-- quine:x");
+    expect(section).not.toMatch(/(^|\s)@bob/);
+    expect(section.length).toBeLessThan(20_300);
+  });
+
+  it("nicht berechtigt: Hinweis „darf nicht neu starten“ genau einmal, Label entfernt, Aufgabe bleibt", async () => {
+    const h = await setup(withApprovers(["Bob"]));
+    const task = await cancelledTask(h);
+    setLabels(h, NEUSTART);
+    setEvents(h, [labelEvent(NEUSTART, "mallory", 10_000)]);
+    const from = h.tracker.calls.length;
+    await h.quine.intake.pollOnce();
+    await h.quine.intake.pollOnce();
+    const denied = bodies(h).filter((b) => b.includes("darf nicht neu starten"));
+    expect(denied).toHaveLength(1);
+    expect(denied[0]).toContain("@mallory darf nicht neu starten.");
+    expect(settledStatuses(h, from)).toEqual(["cancelled", "cancelled"]);
+    expect((await h.getTask(task.id)).status).toBe("cancelled");
+  });
+
+  it("Label bei anderem Status wird nur entfernt", async () => {
+    const h = await setup();
+    const { task } = await awaiting(h);
+    setLabels(h, NEUSTART);
+    setEvents(h, [labelEvent(NEUSTART, "alice", 10_000)]);
+    const from = h.tracker.calls.length;
+    await h.quine.intake.pollOnce();
+    expect((await h.getTask(task.id)).status).toBe("awaiting-approval");
+    expect(settledStatuses(h, from)).toEqual(["awaiting-approval"]);
+    expect(callsOf(h, "listLabelEvents")).toHaveLength(0);
+  });
+});

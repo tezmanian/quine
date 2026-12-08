@@ -57,9 +57,9 @@ export function TaskControls({ taskId, status, pendingPlan }: { taskId: string; 
             Umsetzung starten
           </Button>
         )}
-        {mayRetry && status === "failed" && (
+        {mayRetry && (status === "failed" || status === "cancelled") && (
           <Button type="submit" name="action" value="retry" variant="secondary" disabled={pending} data-testid="retry-task">
-            Erneut versuchen
+            {status === "cancelled" ? "Wieder öffnen" : "Erneut versuchen"}
           </Button>
         )}
         {mayCancel && !final && (

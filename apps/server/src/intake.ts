@@ -1,6 +1,6 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import type { PluginHost, TypedEventBus } from "@quine/core";
+import { InvalidTransitionError, type PluginHost, type TypedEventBus } from "@quine/core";
 import type { Id, Logger, Project, Task, TaskStatus, TrackerBlocker, TrackerIssue, TrackerProvider } from "@quine/plugin-sdk";
 import { splitTitle } from "./app.js";
 import type { ServerConfig } from "./config.js";
@@ -29,7 +29,7 @@ import { latestPullRequest, pullRequestTitle } from "./pull-requests.js";
 import { IN_PROGRESS } from "./scheduler.js";
 import type { TaskService } from "./task-service.js";
 import { planComment, withMarker } from "./ticket-comment.js";
-import { DECISION_LABELS, NO_REASON_HINT, mayDecide, parseApprovers, pickDecision, rejectionReason, safeLogin, supportsLabelDecision, type LabelDecisionTracker } from "./ticket-decision.js";
+import { DECISION_LABELS, LABEL_RESTART, NO_REASON_HINT, mayDecide, parseApprovers, pickDecision, pickRestart, rejectionReason, restartNote, safeLogin, supportsLabelDecision, type LabelDecisionTracker } from "./ticket-decision.js";
 import type { UnitOfWork } from "./unit.js";
 import type { TaskWorkflow } from "./workflow.js";
 
@@ -306,6 +306,7 @@ export class Intake {
       try {
         await this.accept(project, issue);
         if (decider) await this.decideByLabel(project, pluginName, decider, issue);
+        if (decider) await this.restartByLabel(project, pluginName, decider, issue);
       } catch (error) {
         failed++;
         this.deps.reportError(error, "intake");
@@ -696,6 +697,50 @@ export class Intake {
     await this.decide(() => this.deps.tasks.rejectPlan(plan.id, { by, comment: reason }));
   }
 
+  /**
+   * Neustart per Label `quine:neustart` (Entscheidung 0025): nur bei `failed`/`cancelled`, nur ein Label-Ereignis nach dem letzten
+   * Statuswechsel (`task.updatedAt`, Zeitpunkt aus dem Server), Berechtigung wie bei der Freigabe. Ein Kommentar desselben Logins nach dem
+   * Ende kommt als Hinweis in den Text der Aufgabe. Das Label wird danach entfernt; in anderen Status wird es nur entfernt.
+   */
+  private async restartByLabel(project: Project, pluginName: string, tracker: LabelDecisionTracker, issue: TrackerIssue): Promise<void> {
+    if (!issue.labels.includes(LABEL_RESTART)) return;
+    const read = this.deps.uow.read;
+    const task = (await read.tasks.list({ projectId: project.id })).find((t) => t.source.kind === "tracker" && t.source.externalId === issue.externalId);
+    if (!task) return;
+    if (task.status !== "failed" && task.status !== "cancelled") {
+      await this.removeLabels(tracker, task);
+      return;
+    }
+    const endedAt = task.updatedAt;
+    const events = await tracker.listLabelEvents(issue.externalId, { since: endedAt });
+    const { winner, unseen } = pickRestart(events, endedAt);
+    if (!winner) {
+      if (unseen) throw new Error(`Label-Ereignis zu ${issue.externalId} noch nicht abrufbar, nächster Durchlauf versucht es erneut`);
+      await this.removeLabels(tracker, task); // gilt nicht: vor dem Ende gesetzt oder wieder entfernt
+      return;
+    }
+    const login = winner.actor;
+    if (!mayDecide(this.approversOf(pluginName), login)) {
+      const key = `denied-restart:${task.id}:${endedAt}:${login.toLowerCase()}`;
+      if (!(await this.load()).reported.includes(key)) {
+        await tracker.comment(issue.externalId, withMarker(`@${safeLogin(login)} darf nicht neu starten.`, "denied-restart", task.id));
+        await this.remember(key);
+      }
+      await this.removeLabels(tracker, task);
+      return;
+    }
+    const note = restartNote(await tracker.listComments(issue.externalId, { since: endedAt }), login, endedAt);
+    let current = task;
+    try {
+      current = await this.deps.tasks.retryTask(task.id, note);
+    } catch (error) {
+      // Die Web-UI war schneller: Die Aufgabe ist schon nicht mehr in failed/cancelled.
+      if (!(error instanceof InvalidTransitionError)) throw error;
+      current = (await read.tasks.get(task.id)) ?? task;
+    }
+    await this.removeLabels(tracker, current);
+  }
+
   /** Wendet eine Entscheidung an; ist der Plan schon entschieden (Web-UI war schneller), gilt das als erledigt. */
   private async decide(apply: () => Promise<unknown>): Promise<void> {
     try {
@@ -756,6 +801,10 @@ export class Intake {
     if (status === "in-review") {
       const pr = latestPullRequest(await read.runs.list({ taskId: task.id }));
       if (pr) this.once(state, `link:${task.id}:${pr.url}`, { taskId: task.id, kind: "link", value: pr.url, title: pullRequestTitle(task.title) });
+    }
+    if ((status === "failed" || status === "cancelled") && tracker !== undefined && supportsLabelDecision(tracker)) {
+      // Einmal je Ende: `updatedAt` ist der Zeitpunkt des Statuswechsels, ein zweites Ende hat einen anderen.
+      this.once(state, `restart-hint:${task.id}:${task.updatedAt}`, { taskId: task.id, kind: "comment", value: withMarker(`Neu starten mit dem Label \`${LABEL_RESTART}\``, "restart-hint", task.id) });
     }
     if (status === "awaiting-approval" || status === "approved") {
       const plan = (await read.plans.list({ taskId: task.id })).at(-1);

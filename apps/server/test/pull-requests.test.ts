@@ -145,6 +145,40 @@ describe("complete eines build-Jobs: Pull Request", () => {
   });
 });
 
+describe("Neustart nach geschlossenem Pull Request (Entscheidung 0025)", () => {
+  it("Abbruch durch geschlossenen PR → retry → neuer Plan (trotz freigegebenem Plan) → Bau → neuer PR, obwohl der Branch quine/<Aufgabe> schon besteht", async () => {
+    const h = await setup();
+    const { t, claim } = await building(h, { automation: "semi-auto" });
+    expect((await complete(h, claim, pushResult(t.id))).json.pullRequest?.number).toBe(1);
+    h.scm.prStates[1] = "closed";
+    await h.quine.pullRequests.pollOnce();
+    expect((await h.getTask(t.id)).status).toBe("cancelled");
+    expect((await h.quine.storage.plans.list({ taskId: t.id })).some((p) => p.approval?.decision === "approved")).toBe(true);
+
+    expect((await h.api("POST", `/api/tasks/${t.id}/retry`, {})).status).toBe(200);
+    expect((await h.getTask(t.id)).status).toBe("planning");
+    await h.queued(t.id); // neuer Plan, Freigabe, Start
+    const second = await h.claim({ kinds: ["build"] });
+    expect(second?.run.id).not.toBe(claim.run.id);
+    const r = await complete(h, second as NonNullable<typeof second>, pushResult(t.id, { push: { branch: `quine/${t.id}`, commit: "c".repeat(40) } }));
+    expect(r.status).toBe(200);
+    expect(r.json.pullRequest?.number).toBe(2);
+    const open = h.scm.calls.filter((c) => c["method"] === "openPullRequest");
+    expect(open).toHaveLength(2);
+    expect((open[1]?.["input"] as { branch: string }).branch).toBe(`quine/${t.id}`);
+    expect((await h.getTask(t.id)).status).toBe("in-review");
+  });
+
+  it("cancelled kann nicht noch einmal abgebrochen werden, done nicht neu gestartet", async () => {
+    const h = await setup();
+    const { t, claim } = await building(h);
+    await complete(h, claim, pushResult(t.id));
+    h.scm.prStates[1] = "closed";
+    await h.quine.pullRequests.pollOnce();
+    expect((await h.api("POST", `/api/tasks/${t.id}/cancel`, {})).status).toBe(409);
+  });
+});
+
 describe("Abfrage der Pull Requests", () => {
   async function inReview(h: Harness, over: Record<string, unknown> = {}) {
     const { t, claim } = await building(h, over);
