@@ -13,7 +13,7 @@ import { SYSTEM, type Actor } from "./auth.js";
 import { ApiError, notFound, toHttpError } from "./errors.js";
 import type { TicketBinding } from "./tickets.js";
 import type { Quine } from "./quine.js";
-import { accessFor, roleAllows } from "./roles.js";
+import { accessFor, roleAllows, uiActions } from "./roles.js";
 import { taskView as baseTaskView, taskViews as baseTaskViews, type RunView } from "./views.js";
 import { workerReportSchema } from "./settings.js";
 import { agentEventSchema, completeResultSchema } from "./worker-service.js";
@@ -337,7 +337,8 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
   });
   api.get("/me", async (c) => {
     const actor = actorOf(c);
-    return c.json(quine.auth ? await quine.auth.me(actor) : { ...actor });
+    const { actions, required } = uiActions(quine.auth ? actor.role : undefined);
+    return c.json({ ...(quine.auth ? await quine.auth.me(actor) : { ...actor }), actions, requiredRoles: required });
   });
   api.post("/auth/logout", async (c) => {
     const token = c.req.header("x-quine-session")?.trim();

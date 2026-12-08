@@ -31,7 +31,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
   return (
     <html lang="de">
       <body className="min-h-screen font-sans antialiased">
-        <CurrentUserProvider user={me ? { id: me.id, role: me.role } : {}}>
+        <CurrentUserProvider user={me ? { id: me.id, role: me.role, ...(me.actions ? { actions: me.actions } : {}), ...(me.requiredRoles ? { requiredRoles: me.requiredRoles } : {}) } : {}}>
         <EventsProvider>
           <header className="border-b">
             <nav className="mx-auto flex max-w-7xl items-center gap-6 px-4 py-3" aria-label="Hauptmenü">
@@ -43,7 +43,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
                   {item.label}
                 </Link>
               ))}
-              {me && <UserMenu name={me.displayName} role={me.role} avatarUrl={avatarUrl} />}
+              {authState === "active" && me && <UserMenu name={me.displayName} role={me.role} avatarUrl={avatarUrl} />}
               {withLogin && (
                 <form action={logoutAction} className="ml-auto">
                   <Button type="submit" variant="ghost" size="sm">

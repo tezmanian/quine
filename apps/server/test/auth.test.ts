@@ -426,7 +426,7 @@ describe("UI-Token, Sitzung, /api/me", () => {
 
   it("ohne auth-Plugin: /api/me ist system/admin, /api/users gibt es nicht, X-Quine-Session wird ignoriert", async () => {
     const h = await setup();
-    expect((await h.api("GET", "/api/me")).json).toEqual({ id: "system", displayName: "system", role: "admin" });
+    expect((await h.api("GET", "/api/me")).json).toMatchObject({ id: "system", displayName: "system", role: "admin" });
     expect((await h.api("GET", "/api/users")).status).toBe(404);
     expect((await h.request("GET", "/api/projects", undefined, { "x-quine-session": "egal" })).status).toBe(200);
   });
