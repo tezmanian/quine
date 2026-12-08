@@ -225,6 +225,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   });
   const reviewAgent = new ReviewAgent({ uow, settings, scm, dataDir: config.dataDir, now, log });
   const worker = new WorkerService({ uow, scheduler, workflow, config, pullRequests, history, patches, ci, decisions, review: reviewAgent, now, log });
+  pullRequests.setWorker(worker);
   const tasks = new TaskService({ uow, workflow, worker, scm, trackers, log, now, autoTriage: options.autoTriage ?? true });
   // `deps.planEarly`: Plant das Projekt schon vor den Abhängigkeiten? Der Scheduler und die Ticket-Annahme fragen dasselbe.
   const planEarlyDef = REGISTRY.find((e): e is BoolSettingDef => e.key === "deps.planEarly" && e.type === "bool");

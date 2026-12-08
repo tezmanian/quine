@@ -221,10 +221,14 @@ describe("Abfrage der Pull Requests", () => {
     expect((await h.getTask(t.id)).status).toBe("done");
   });
 
-  it("Aufgaben ohne PR und Aufgaben in anderen Zuständen werden nicht abgefragt", async () => {
+  it("Aufgaben ohne PR werden nicht abgefragt, auch nicht in planning oder queued", async () => {
     const h = await setup();
-    const p = await h.project({ automation: "autopilot" });
-    await h.task(p.id);
+    const p = await h.project({ automation: "autopilot", maxParallelRuns: 3 });
+    const planning = await h.task(p.id); // planning (Plan-Job offen)
+    const queued = await h.task(p.id);
+    await h.queued(planning.id); // erste Aufgabe: Plan fertig, im Autopilot queued
+    expect((await h.getTask(planning.id)).status).toBe("queued");
+    expect((await h.getTask(queued.id)).status).toBe("planning");
     await h.quine.pullRequests.pollOnce();
     expect(h.scm.calls).toEqual([]);
   });
@@ -330,5 +334,86 @@ describe("Hinweise der Secret-Prüfung im Text des Pull Requests", () => {
       const r = await complete(h, claim, pushResult(t.id, { warnings }));
       expect(r.status).toBe(400);
     }
+  });
+});
+
+describe("Abfrage: PR endet, während die Aufgabe nach einem Änderungswunsch wieder plant", () => {
+  type Stage = "planning" | "awaiting-approval" | "queued" | "running";
+
+  /** Aufgabe mit PR #1, danach Änderungswunsch und weiter bis `stage`. */
+  async function reopened(h: Harness, stage: Stage) {
+    const { t, claim } = await building(h, { automation: "semi-auto" });
+    await complete(h, claim, pushResult(t.id));
+    await h.quine.uow.run((tx, out) => h.quine.workflow.apply(tx, t.id, "changes-requested", out, "bitte ändern"));
+    let build: Awaited<ReturnType<Harness["claim"]>>;
+    if (stage === "awaiting-approval") await h.planned(t.id);
+    if (stage === "queued" || stage === "running") await h.queued(t.id);
+    if (stage === "running") build = await h.claim({ kinds: ["build"] });
+    expect((await h.getTask(t.id)).status).toBe(stage);
+    return { t, build };
+  }
+  const plans = (h: Harness, id: string) => h.quine.storage.plans.list({ taskId: id });
+
+  for (const stage of ["planning", "awaiting-approval", "queued", "running"] as const) {
+    it(`gemergt in ${stage} → done, Läufe abgebrochen, offener Plan veraltet (system)`, async () => {
+      const h = await setup();
+      const { t, build } = await reopened(h, stage);
+      const before = await plans(h, t.id);
+      h.scm.prStates[1] = "merged";
+      await h.quine.pullRequests.pollOnce();
+      expect((await h.getTask(t.id)).status).toBe("done");
+      expect(transitions(h.events, t.id).at(-1)).toBe("merged→done");
+      const runs = await h.quine.storage.runs.list({ taskId: t.id });
+      expect(runs.filter((r) => r.status === "running" || r.status === "queued")).toEqual([]);
+      if (build) expect((await h.getRun(build.run.id)).status).toBe("cancelled");
+      const open = (await plans(h, t.id)).filter((pl) => pl.approval?.by === "system");
+      if (stage === "awaiting-approval") {
+        expect(before.some((pl) => pl.approval === undefined)).toBe(true);
+        expect(open).toHaveLength(1);
+        expect(open[0]?.approval).toMatchObject({ by: "system", decision: "rejected", comment: "veraltet: Pull Request #1 wurde gemergt" });
+      }
+      expect((await plans(h, t.id)).filter((pl) => pl.approval === undefined && stage === "awaiting-approval")).toEqual([]);
+      // Keine zweite Umsetzung: Es gibt keinen Job mehr
+      expect(await h.claim({ kinds: ["build", "plan"] })).toBeUndefined();
+    });
+
+    it(`ohne Merge geschlossen in ${stage} → cancelled`, async () => {
+      const h = await setup();
+      const { t } = await reopened(h, stage);
+      h.scm.prStates[1] = "closed";
+      await h.quine.pullRequests.pollOnce();
+      expect((await h.getTask(t.id)).status).toBe("cancelled");
+      expect(transitions(h.events, t.id).at(-1)).toBe("pr-closed→cancelled");
+      if (stage === "awaiting-approval") {
+        expect((await plans(h, t.id)).at(-1)?.approval).toMatchObject({ by: "system", decision: "rejected", comment: "veraltet: Pull Request #1 wurde geschlossen" });
+      }
+      expect(await h.claim({ kinds: ["build", "plan"] })).toBeUndefined();
+    });
+  }
+
+  it("offen: je Runde genau eine Abfrage, keine Review- oder CI-Auswertung außerhalb von in-review", async () => {
+    const h = await setup();
+    const { t } = await reopened(h, "awaiting-approval");
+    h.scm.calls.length = 0;
+    await h.quine.pullRequests.pollOnce();
+    expect(h.scm.calls.map((c) => c.method)).toEqual(["getPullRequest"]);
+    expect((await h.getTask(t.id)).status).toBe("awaiting-approval");
+  });
+
+  it("Rennen: Lauf meldet den Push nach dem erkannten Merge → 409, Aufgabe bleibt done, kein neuer PR, Heartbeat meldet cancel", async () => {
+    const h = await setup();
+    const { t, build } = await reopened(h, "running");
+    const claim = build as NonNullable<typeof build>;
+    h.scm.prStates[1] = "merged";
+    await h.quine.pullRequests.pollOnce();
+    const hb = await h.worker<{ cancel: boolean }>(`/jobs/${claim.job.id}/heartbeat`, { lockToken: claim.job.lockToken });
+    if (hb.status === 200) expect(hb.json.cancel).toBe(true);
+    else expect(hb.status).toBe(409);
+    const opens = () => h.scm.calls.filter((c) => c["method"] === "openPullRequest").length;
+    const before = opens();
+    const r = await complete(h, claim, pushResult(t.id, { push: { branch: `quine/${t.id}`, commit: "d".repeat(40) } }));
+    expect(r.status).toBe(409);
+    expect(opens()).toBe(before);
+    expect((await h.getTask(t.id)).status).toBe("done");
   });
 });
