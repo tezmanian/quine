@@ -1,9 +1,16 @@
 import type { TrackerComment, TrackerLabelEvent, TrackerProvider } from "@quine/plugin-sdk";
+import { neutralize } from "./ticket-comment.js";
 
 /** Labels, mit denen man im Ticket entscheidet. Quine setzt sie nie selbst (Entscheidung 0018). */
 export const LABEL_APPROVE = "quine:freigeben";
 export const LABEL_REJECT = "quine:ablehnen";
 export const DECISION_LABELS: readonly string[] = [LABEL_APPROVE, LABEL_REJECT];
+
+/** Label für den Neustart einer Aufgabe in `failed` oder `cancelled` (Entscheidung 0025). Quine setzt es nie selbst. */
+export const LABEL_RESTART = "quine:neustart";
+
+/** Höchstlänge des Hinweises beim Neustart (fremde Eingabe, landet im Prompt des neuen Plans). */
+export const MAX_RESTART_NOTE = 20_000;
 
 /** Höchstlänge des Ablehnungsgrundes (fremde Eingabe, landet im Prompt des nächsten Plans). */
 export const MAX_REASON = 10_000;
@@ -78,7 +85,7 @@ export const hasQuineMarker = (body: string): boolean => /<!--\s*quine:/i.test(b
  * Ablehnungsgrund: der jüngste Kommentar desselben Logins ab `planAt`, ohne Quine-Markierung, auf `MAX_REASON` Zeichen begrenzt.
  * `undefined`, wenn es keinen (nichtleeren) gibt.
  */
-export function rejectionReason(comments: TrackerComment[], login: string, planAt: string): string | undefined {
+export function rejectionReason(comments: TrackerComment[], login: string, planAt: string, max: number = MAX_REASON): string | undefined {
   const from = Date.parse(planAt);
   const wanted = login.toLowerCase();
   let latest: TrackerComment | undefined;
@@ -89,9 +96,33 @@ export function rejectionReason(comments: TrackerComment[], login: string, planA
   }
   if (!latest) return undefined;
   let text = latest.body.trim();
-  if (text.length > MAX_REASON) {
-    text = text.slice(0, MAX_REASON);
+  if (text.length > max) {
+    text = text.slice(0, max);
     if (/[\ud800-\udbff]$/.test(text)) text = text.slice(0, -1); // keine halbe Surrogat-Paarung
+  }
+  return text;
+}
+
+/**
+ * Neustart per Label (Entscheidung 0025): Gilt das Label? Nur ein `added`-Ereignis nach dem letzten Statuswechsel (`statusAt`, Zeitpunkt aus
+ * dem Server) zählt. `unseen`: Das Label hängt, aber es gibt kein Ereignis (die API hinkt hinterher).
+ */
+export function pickRestart(events: TrackerLabelEvent[], statusAt: string): { winner?: Decision; unseen: boolean } {
+  const { winner, unseen } = pickDecision(events, statusAt, [LABEL_RESTART]);
+  return { ...(winner ? { winner } : {}), unseen: unseen.length > 0 };
+}
+
+/**
+ * Hinweis beim Neustart: der jüngste Kommentar desselben Logins nach dem Ende, entschärft (kein `@`, keine Markierung, kein HTML-Kommentar)
+ * und auf `MAX_RESTART_NOTE` Zeichen begrenzt. `undefined`, wenn es keinen gibt.
+ */
+export function restartNote(comments: TrackerComment[], login: string, endedAt: string): string | undefined {
+  const raw = rejectionReason(comments, login, endedAt, MAX_RESTART_NOTE);
+  if (raw === undefined) return undefined;
+  let text = neutralize(raw);
+  if (text.length > MAX_RESTART_NOTE) {
+    text = text.slice(0, MAX_RESTART_NOTE);
+    if (/[\ud800-\udbff]$/.test(text)) text = text.slice(0, -1);
   }
   return text;
 }

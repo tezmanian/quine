@@ -57,8 +57,11 @@ void allStatusesListed;
 
 export const AUTOMATION_LEVELS = ["suggest", "semi-auto", "autopilot"] as const satisfies readonly AutomationLevel[];
 
-/** Endzustände: kein Ereignis führt hinaus (`failed` ist über `retry` verlassbar). */
-export const TERMINAL_STATUSES: ReadonlySet<TaskStatus> = new Set<TaskStatus>(["done", "cancelled"]);
+/**
+ * Endzustände: kein Ereignis führt hinaus. `failed` und `cancelled` sind über
+ * `retry` verlassbar (Entscheidung 0025).
+ */
+export const TERMINAL_STATUSES: ReadonlySet<TaskStatus> = new Set<TaskStatus>(["done"]);
 
 /** Zusatzwissen, das manche Übergänge brauchen. */
 export interface WorkflowContext {
@@ -117,14 +120,15 @@ const TRANSITIONS: Readonly<Record<TaskStatus, Partial<Record<WorkflowEvent, Tar
     "pr-closed": "cancelled",
   },
   done: {},
-  cancelled: {},
+  // Aus cancelled immer über einen neuen Plan, auch mit freigegebenem Plan (Entscheidung 0025).
+  cancelled: { retry: "planning" },
 };
 
 function resolve(status: TaskStatus, input: Input): TaskStatus | undefined {
   const row = TRANSITIONS[status] as Partial<Record<WorkflowEvent, Target>> | undefined;
   if (row === undefined) return undefined; // unbekannter Zustand
-  // `cancel` ist aus jedem Nicht-Endzustand erlaubt.
-  if (input.event === "cancel") return TERMINAL_STATUSES.has(status) ? undefined : "cancelled";
+  // `cancel` ist aus jedem Nicht-Endzustand erlaubt, außer aus cancelled selbst.
+  if (input.event === "cancel") return TERMINAL_STATUSES.has(status) || status === "cancelled" ? undefined : "cancelled";
   const target = row[input.event];
   if (target === undefined) return undefined;
   return typeof target === "function" ? target(input) : target;

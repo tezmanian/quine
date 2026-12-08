@@ -1,9 +1,13 @@
 import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { CurrentUserProvider, useCan, type CurrentUser } from "@/components/current-user";
 import { NoPermission } from "@/components/no-permission";
+import { TaskControls } from "@/components/task-controls";
 import { can, requiredRole, type Action } from "@/lib/permissions";
+
+// Die Server-Action braucht Next; für die Darstellung der Knöpfe genügt ein Stub.
+vi.mock("@/app/actions", () => ({ taskControlAction: async () => undefined }));
 
 const ACTIONS: Action[] = ["createTask", "decidePlan", "cancelTask", "retryTask", "startTask", "requestChanges", "manageProjects", "configurePlugins", "saveSettings", "deletePatch", "manageUsers", "transferData"];
 
@@ -58,5 +62,29 @@ describe("useCan liest actions aus dem Kontext", () => {
     expect(render(user, createElement(Probe, { action: "startTask" }))).toContain("nein");
     expect(render(user, createElement(Probe, { action: "cancelTask" }))).toContain("nein");
     expect(renderToStaticMarkup(createElement(Probe, { action: "decidePlan" }))).toContain("nein");
+  });
+});
+
+describe("TaskControls: Neustart", () => {
+  const member: CurrentUser = { role: "member", actions: { retryTask: true, cancelTask: true } };
+  const controls = (status: string): string => render(member, createElement(TaskControls, { taskId: "t1", status, pendingPlan: undefined }));
+
+  it("bei cancelled: „Wieder öffnen“ mit derselben Aktion retry, ohne Abbrechen", () => {
+    const html = controls("cancelled");
+    expect(html).toContain("retry-task");
+    expect(html).toContain("Wieder öffnen");
+    expect(html).toContain('value="retry"');
+    expect(html).not.toContain("cancel-task");
+  });
+
+  it("bei failed bleibt es „Erneut versuchen“", () => {
+    const html = controls("failed");
+    expect(html).toContain("Erneut versuchen");
+    expect(html).not.toContain("Wieder öffnen");
+  });
+
+  it("bei done und ohne Recht gibt es keinen Knopf", () => {
+    expect(controls("done")).not.toContain("retry-task");
+    expect(render({ role: "viewer", actions: {} }, createElement(TaskControls, { taskId: "t1", status: "cancelled", pendingPlan: undefined }))).not.toContain("retry-task");
   });
 });
