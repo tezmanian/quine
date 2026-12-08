@@ -496,7 +496,10 @@ export class Intake {
       if (!reason) return undefined;
       const merged = reason.dependencies.map((d) => dependencyRef(task, d)).sort();
       const closed = reason.external.map((id) => shortRef(id, task.source.externalId)).sort();
-      await this.deps.workflow.apply(tx, taskId, "replan", out, `Plan veraltet: ${[...merged, ...closed].join(", ")}`);
+      const trigger = [...merged, ...closed].join(", ");
+      await this.deps.workflow.apply(tx, taskId, "replan", out, `Plan veraltet: ${trigger}`);
+      // Der ersetzte Plan gilt nicht mehr, auch wenn er freigegeben war (sonst zählt er für `retry` und den Build weiter).
+      await tx.plans.update(plan.id, { approval: { by: "system", at: this.deps.now().toISOString(), decision: "rejected", comment: `veraltet: ${trigger}` } });
       return { task, planId: plan.id, merged, closed, trigger: replanTrigger(reason) };
     });
     if (found) {
