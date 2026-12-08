@@ -1,0 +1,49 @@
+import { describe, expect, it } from "vitest";
+import type { Plan, Run } from "@quine/plugin-sdk";
+import { buildTimeline, planTimes } from "@/lib/task-timeline";
+import type { RunReview } from "@/lib/types";
+
+const task = { createdAt: "2026-01-01T09:00:00Z", createdBy: "system" };
+const run = (id: string, phase: Run["phase"], extra: Partial<Run> = {}): Run => ({ id, taskId: "t", phase, agent: "a", status: "succeeded", ...extra });
+const plan = (id: string, approval?: Plan["approval"]): Plan => ({ id, taskId: "t", summary: "s", steps: [], files: [], tests: [], risks: [], evidenceIds: [], author: { agent: "a" }, ...(approval ? { approval } : {}) });
+
+describe("Verlauf", () => {
+  it("beginnt mit der Aufgabe und sortiert nach Zeit", () => {
+    const runs = [run("r2", "build", { startedAt: "2026-01-01T11:00:00Z", finishedAt: "2026-01-01T12:00:00Z", pullRequest: { number: 3, url: "u" } }), run("r1", "plan", { startedAt: "2026-01-01T09:10:00Z", finishedAt: "2026-01-01T09:20:00Z" })];
+    const plans = [plan("p1", { by: "alice", at: "2026-01-01T10:00:00Z", decision: "approved", comment: "los" })];
+    const texts = buildTimeline(task, runs, plans, [], [{ id: "alice", displayName: "Alice" }]).map((e) => e.text);
+    expect(texts).toEqual([
+      "Aufgabe angelegt von system",
+      "Lauf Planung gestartet",
+      "Lauf Planung beendet",
+      "Plan 1 geschrieben",
+      "Plan 1 freigegeben von Alice: los",
+      "Lauf Umsetzung gestartet",
+      "Lauf Umsetzung beendet",
+      "Pull Request #3 geöffnet",
+    ]);
+  });
+
+  it("zeigt Ablehnung rot und Fehlschlag", () => {
+    const entries = buildTimeline(task, [run("r", "build", { status: "failed", finishedAt: "2026-01-01T10:00:00Z" })], [plan("p", { by: "x", at: "2026-01-01T09:30:00Z", decision: "rejected", comment: "nein" })], [], []);
+    expect(entries.find((e) => e.text.startsWith("Plan 1 abgelehnt"))?.color).toBe("#B91C1C");
+    expect(entries.some((e) => e.text === "Lauf Umsetzung fehlgeschlagen")).toBe(true);
+  });
+
+  it("nimmt das Review-Ergebnis auf", () => {
+    const review: RunReview = { runId: "r", taskId: "t", commit: "c", at: "2026-01-01T13:00:00Z", findings: [], notice: null };
+    expect(buildTimeline(task, [], [], [review], []).at(-1)?.text).toBe("Review-Agent: Keine Befunde.");
+  });
+
+  it("Plan ohne plan-Lauf hat keine Zeit und keinen Eintrag", () => {
+    expect(planTimes([plan("p")], []).size).toBe(0);
+    expect(buildTimeline(task, [], [plan("p")], [], [])).toHaveLength(1);
+  });
+
+  it("ordnet Pläne den plan-Läufen in Reihenfolge zu", () => {
+    const runs = [run("a", "plan", { startedAt: "2026-01-01T01:00:00Z", finishedAt: "2026-01-01T01:05:00Z" }), run("b", "plan", { startedAt: "2026-01-01T02:00:00Z", finishedAt: "2026-01-01T02:05:00Z" })];
+    const times = planTimes([plan("p1"), plan("p2")], runs);
+    expect(times.get("p1")).toBe("2026-01-01T01:05:00Z");
+    expect(times.get("p2")).toBe("2026-01-01T02:05:00Z");
+  });
+});

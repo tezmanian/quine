@@ -35,6 +35,18 @@ test("von der Aufgabe bis zur Prüfung", async ({ page }) => {
   await expect(page.getByTestId("task-status")).toHaveText("Plan wartet auf Freigabe");
   await expect(page.getByTestId("plan")).toContainText("Eine Begrüßungsdatei anlegen");
   await expect(page.getByTestId("plan")).toContainText("src/hallo.ts anlegen");
+
+  // ---- Ablehnen ohne Grund wird verhindert, mit Grund geht es durch (der Plan wird neu erstellt)
+  await page.getByTestId("reject-plan").click();
+  await expect(page.getByTestId("reject-missing")).toBeVisible();
+  await expect(page.getByTestId("task-status")).toHaveText("Plan wartet auf Freigabe");
+  await page.getByLabel("Hinweis oder Ablehnungsgrund").fill("Bitte mit Test");
+  await page.getByTestId("reject-plan").click();
+  await expect(page.getByTestId("plan-old")).toContainText("abgelehnt");
+  await expect(page.getByTestId("task-status")).toHaveText("Plan wartet auf Freigabe");
+  await expect(page.getByTestId("approve-plan")).toBeVisible();
+
+  // ---- Freigabe aus der Plan-Karte
   await page.getByTestId("approve-plan").click();
 
   // ---- Umsetzung: Live-Log zeigt die Meldungen des Agenten
@@ -42,6 +54,7 @@ test("von der Aufgabe bis zur Prüfung", async ({ page }) => {
   await expect(page.getByTestId("task-status")).toHaveText("In Prüfung");
 
   // ---- Geänderte Dateien ohne Doppelte (Agent und Worker melden dieselbe Datei), Link zum Pull Request
+  await page.getByText("Ganzes Log öffnen").click();
   const files = page.getByTestId("files-build").getByRole("listitem");
   await expect(files).toHaveCount(1);
   await expect(files.first()).toHaveText("src/hallo.ts");
