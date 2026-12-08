@@ -332,10 +332,17 @@ export class Intake {
   /**
    * Fragt der Scheduler vor jedem Build: Wartet die Aufgabe auf einen offenen Blocker, zu dem es keine Quine-Aufgabe gibt?
    * Fail closed: Ist die Aufgabe seit dem Start noch nie abgeglichen worden und hat ihr Tracker `listBlockers`, gilt sie als blockiert.
+   * Ist die Ticket-Annahme abgeschaltet (`intakePollMs <= 0`), wird nie abgeglichen: dann gibt es keine Blocker-Prüfung (immer `false`, ein Hinweis im Log).
    * Liest nur den zwischengespeicherten Zustand und die übergebenen Objekte, nie die Datenbank (der Aufruf kommt aus einer Transaktion).
    */
   async isExternallyBlocked(taskId: Id, context: { task: Task; project: Project }): Promise<boolean> {
     const { task, project } = context;
+    if (this.deps.config.intakePollMs <= 0) {
+      if (this.noteOnce("external-blockers-off")) {
+        this.deps.log.info("Ticket-Annahme ist abgeschaltet (QUINE_INTAKE_POLL_MS=0): externe Blocker werden nicht geprüft");
+      }
+      return false;
+    }
     if (task.source.kind !== "tracker" || !project.trackerPlugin) return false;
     if (!this.deps.trackers.get(project.trackerPlugin)?.listBlockers) return false;
     if (!this.synced.has(taskId)) return true;

@@ -1256,6 +1256,28 @@ describe("Abhängigkeiten aus dem Ticket: Sonderfälle", () => {
     await h.quine.intake.pollOnce();
     expect((await buildClaim(h))?.task.id).toBe(t1.id); // letzter erfolgreicher Stand: keine Blocker
   });
+
+  it("bei abgeschalteter Ticket-Annahme (intakePollMs=0) gibt es keine Blocker-Prüfung; der Hinweis im Log kommt einmal", async () => {
+    const lines: string[] = [];
+    const logger: Logger = { debug() {}, info: (m) => void lines.push(m), warn() {}, error() {} };
+    const dataDir = tempDir();
+    const config = { dataDir, dbPath: join(dataDir, "quine.db") };
+    const h1 = await setup({ config });
+    const p = await trackerProject(h1, { automation: "semi-auto", maxParallelRuns: 4 });
+    h1.tracker.issues.push(issue(1), issue(2));
+    await h1.quine.intake.pollOnce();
+    const t1 = await byNumber(h1, p.id, 1);
+    const t2 = await byNumber(h1, p.id, 2);
+    await h1.queued(t1.id);
+    await h1.queued(t2.id);
+    await h1.quine.close();
+
+    const h = await setup({ config: { ...config, intakePollMs: 0 }, logger });
+    h.tracker.blockers[id(1)] = [blocker("other/lib#9")];
+    expect((await buildClaim(h))?.task.id).toBe(t1.id); // nie abgeglichen, trotzdem nicht blockiert
+    expect((await buildClaim(h))?.task.id).toBe(t2.id);
+    expect(lines.filter((l) => /externe Blocker werden nicht geprüft/.test(l))).toHaveLength(1);
+  });
 });
 
 describe("intake.json: neue Felder", () => {
