@@ -21,34 +21,49 @@ export type SettingScope = "global" | "project" | "both";
 /** Einheit der Eingabe in der UI; gespeichert wird immer die Basiseinheit (Anzahl bzw. Millisekunden). */
 export type SettingUnit = "count" | "minutes" | "seconds";
 
-/**
- * Ein Eintrag im Register der Einstellungen. Eine neue Einstellung braucht nur einen Eintrag: Prüfung (zod), Standard,
- * `GET /api/settings`, `GET`/`PATCH /api/projects/:id/settings` und das Formular der Web-UI folgen daraus. Das Schema wird aus
- * `min`/`max` gebaut (`intSetting`); so stammen Prüfung und Grenzen der UI aus einer Quelle.
- */
-export interface SettingDef {
+/** Wert einer Einstellung: Zahl (`int`) oder Wahrheitswert (`bool`) */
+export type SettingValue = number | boolean;
+
+interface BaseDef {
   key: string;
   scope: SettingScope;
-  /** Zahl in der Basiseinheit; weitere Typen kämen hier dazu */
+  label: string;
+  description: string;
+  /** `id` eines Abschnitts aus `SECTIONS` */
+  section: string;
+  /** Der Wert wird gespeichert, wirkt aber noch nicht (Hinweis an der Eingabe) */
+  notYetEffective?: string;
+}
+
+/** Zahl in der Basiseinheit */
+export interface IntSettingDef extends BaseDef {
   type: "int";
   min: number;
   max?: number;
   /** Standard, wie der Worker ihn anwendet */
   default: number;
-  label: string;
-  description: string;
   unit: SettingUnit;
-  /** `id` eines Abschnitts aus `SECTIONS` */
-  section: string;
   /** Wert 0 bedeutet „aus“ */
   zeroMeansOff?: boolean;
-  /** Der Wert wird gespeichert, wirkt aber noch nicht (Hinweis an der Eingabe) */
-  notYetEffective?: string;
   schema: z.ZodType<number>;
 }
 
+/** Schalter: `true` = an. Ohne Einheit und Grenzen. */
+export interface BoolSettingDef extends BaseDef {
+  type: "bool";
+  default: boolean;
+  schema: z.ZodType<boolean>;
+}
+
+/**
+ * Ein Eintrag im Register der Einstellungen. Eine neue Einstellung braucht nur einen Eintrag: Prüfung (zod), Standard,
+ * `GET /api/settings`, `GET`/`PATCH /api/projects/:id/settings` und das Formular der Web-UI folgen daraus. Das Schema wird aus
+ * `min`/`max` gebaut (`intSetting`) oder ist ein Wahrheitswert (`boolSetting`); so stammen Prüfung und Grenzen der UI aus einer Quelle.
+ */
+export type SettingDef = IntSettingDef | BoolSettingDef;
+
 /** Ein Eintrag ohne Schema, wie die API ihn ausliefert */
-export type PublicSettingDef = Omit<SettingDef, "schema">;
+export type PublicSettingDef = Omit<IntSettingDef, "schema"> | Omit<BoolSettingDef, "schema">;
 
 export interface SettingsSectionDef {
   id: string;
@@ -64,18 +79,27 @@ export const SECTIONS: readonly SettingsSectionDef[] = [
   },
   { id: "snapshot", title: "Sicherung", description: "Zwischenstände laufender Aufgaben sichern, damit nach einem Abbruch nichts verloren geht." },
   { id: "ci", title: "CI und Reparatur", description: "Wie Quine mit roter CI im eigenen Pull Request umgeht (Entscheidung 0022)." },
+  { id: "deps", title: "Abhängigkeiten", description: "Wann Quine eine Aufgabe plant, die auf andere Aufgaben oder Tickets wartet (Entscheidung 0020)." },
 ];
 
-type IntInput = Omit<SettingDef, "schema" | "type"> & { messages?: { int?: string; min?: string; max?: string } };
+type IntInput = Omit<IntSettingDef, "schema" | "type"> & { messages?: { int?: string; min?: string; max?: string } };
 
 /** Ganzzahl-Einstellung: baut das zod-Schema aus den Grenzen und (deutschen) Meldungen. */
-export function intSetting({ messages, ...def }: IntInput): SettingDef {
+export function intSetting({ messages, ...def }: IntInput): IntSettingDef {
   let schema = z
     .number({ invalid_type_error: `${def.key} muss eine Zahl sein` })
     .int(messages?.int ?? `${def.key} muss eine ganze Zahl sein`)
     .min(def.min, messages?.min ?? `${def.key} muss mindestens ${def.min} sein`);
   if (def.max !== undefined) schema = schema.max(def.max, messages?.max ?? `${def.key} darf höchstens ${def.max} sein`);
   return { ...def, type: "int", schema };
+}
+
+type BoolInput = Omit<BoolSettingDef, "schema" | "type"> & { messages?: { bool?: string } };
+
+/** Schalter: nur `true` oder `false` (kein Text, keine Zahl), mit deutscher Meldung. */
+export function boolSetting({ messages, ...def }: BoolInput): BoolSettingDef {
+  const message = messages?.bool ?? `${def.key} muss true oder false sein`;
+  return { ...def, type: "bool", schema: z.boolean({ invalid_type_error: message, required_error: message }) };
 }
 
 export const MAX_CONCURRENCY = 8;
@@ -133,6 +157,16 @@ export const REGISTRY: readonly SettingDef[] = [
     zeroMeansOff: true,
     messages: { int: "ci.maxFixAttempts muss eine ganze Zahl sein", min: "ci.maxFixAttempts darf nicht negativ sein (0 = aus)", max: "ci.maxFixAttempts darf höchstens 10 sein" },
   }),
+  boolSetting({
+    key: "deps.planEarly",
+    scope: "project",
+    default: false,
+    label: "Früh planen, bevor Abhängigkeiten erledigt sind",
+    description:
+      "Aus (Standard): Quine plant eine Aufgabe erst, wenn alle Abhängigkeiten gemergt sind und kein offener Blocker außerhalb von Quine mehr wartet. An: Quine plant sofort und wartet nur mit dem Bau. Folge: Der Plan kann veralten, wenn der Vorgänger anders umgesetzt wird als gedacht; Quine erstellt ihn dann neu, solange der Bau noch nicht läuft.",
+    section: "deps",
+    messages: { bool: "deps.planEarly muss true oder false sein" },
+  }),
 ];
 
 /** Deutsche Meldungen auch für unbekannte Schlüssel. */
@@ -145,17 +179,17 @@ const hasGlobal = (e: Pick<SettingDef, "scope">): boolean => e.scope !== "projec
 const hasProject = (e: Pick<SettingDef, "scope">): boolean => e.scope !== "global";
 const publicDef = ({ schema: _schema, ...rest }: SettingDef): PublicSettingDef => rest;
 
-type Values = Record<string, number>;
+type Values = Record<string, SettingValue>;
 interface Stored {
   global: Values;
   projects: Record<Id, Values>;
 }
 /** Änderungen: `null` setzt zurück, `undefined` lässt unberührt */
-type Changes = Record<string, number | null | undefined>;
+type Changes = Record<string, SettingValue | null | undefined>;
 
 /** Alles, was aus dem Register folgt: Schemas für Datei, Änderung und Projektwerte (alle strict). */
 function buildSchemas(registry: readonly SettingDef[]) {
-  const shape = (pick: (e: SettingDef) => boolean, wrap: (s: z.ZodType<number>) => z.ZodTypeAny) =>
+  const shape = (pick: (e: SettingDef) => boolean, wrap: (s: z.ZodType<SettingValue>) => z.ZodTypeAny) =>
     Object.fromEntries(registry.filter(pick).map((e) => [e.key, wrap(e.schema)]));
   const stored = (pick: (e: SettingDef) => boolean) => shape(pick, (s) => s.optional());
   const patch = (pick: (e: SettingDef) => boolean) => shape(pick, (s) => s.nullable().optional());
@@ -213,7 +247,7 @@ export interface WorkerSettingsView {
 /** Antwort von `GET /api/settings` (rein additiv erweitert um `registry` und `sections`) */
 export interface SettingsView {
   /** In der UI gesetzte globale Werte (`null` = nicht gesetzt) und der Standard, je Einstellung mit Bereich global */
-  global: Record<string, { ui: number | null; default: number }>;
+  global: Record<string, { ui: SettingValue | null; default: SettingValue }>;
   /** Werte je Projekt; nur Projekte mit gesetztem Wert */
   projects: Record<Id, Values>;
   /** Letzte Meldungen der Worker (nur Arbeitsspeicher, jüngste zuerst; ältere als `WORKER_REPORT_TTL_MS` fallen weg) */
@@ -226,22 +260,28 @@ export interface SettingsView {
 /** Woher der wirksame Wert eines Projekts kommt (Vorrang von oben nach unten) */
 export type ValueSource = "project" | "global" | "worker" | "default";
 
-export interface ProjectSettingEntry extends PublicSettingDef {
+export type ProjectSettingEntry = PublicSettingDef & {
   /** Wirksamer Wert für das Projekt */
-  value: number;
+  value: SettingValue;
   source: ValueSource;
   /** Bei `source: "worker"`: woher der Worker den Wert hat */
   workerSource?: z.infer<typeof sourceSchema>;
   /** Projektwert (`null` = nicht gesetzt) */
-  own: number | null;
+  own: SettingValue | null;
   /** Globaler UI-Wert (`null` = nicht gesetzt oder Einstellung nur je Projekt) */
-  global: number | null;
-}
+  global: SettingValue | null;
+};
 
 /** Antwort von `POST /worker/settings`: nur die UI-Werte (`null` = nicht gesetzt) */
 export interface WorkerSettingsReply {
-  values: Record<string, number | null>;
+  values: Record<string, SettingValue | null>;
   projects: Record<Id, Values>;
+}
+
+export interface ResolvedSetting<T extends SettingValue> {
+  value: T;
+  source: ValueSource;
+  workerSource?: z.infer<typeof sourceSchema>;
 }
 
 /** Ohne Meldung seit so langer Zeit gilt ein Worker als nicht erreichbar */
@@ -322,11 +362,16 @@ export class SettingsService {
    * Wirksamer Wert und Quelle. Vorrang: Projektwert > globaler UI-Wert > Wert des Workers > Standard. Bei Einstellungen
    * nur mit Bereich `project` entfällt der globale Wert; bei nur globalen der Projektwert.
    */
-  resolve(def: SettingDef, projectId?: Id): { value: number; source: ValueSource; workerSource?: z.infer<typeof sourceSchema> } {
+  resolve(def: IntSettingDef, projectId?: Id): ResolvedSetting<number>;
+  resolve(def: BoolSettingDef, projectId?: Id): ResolvedSetting<boolean>;
+  resolve(def: SettingDef, projectId?: Id): ResolvedSetting<SettingValue>;
+  resolve(def: SettingDef, projectId?: Id): ResolvedSetting<SettingValue> {
     const own = projectId !== undefined && hasProject(def) ? this.state.projects[projectId]?.[def.key] : undefined;
     if (own !== undefined) return { value: own, source: "project" };
     const global = hasGlobal(def) ? this.state.global[def.key] : undefined;
     if (global !== undefined) return { value: global, source: "global" };
+    // Nur Zahlen meldet der Worker; ein Schalter hat keinen Wert des Workers.
+    if (def.type === "bool") return { value: def.default, source: "default" };
     const reported = (this.workers().find((w) => w.reachable)?.effective as Record<string, unknown> | undefined)?.[def.key];
     const parsed = effectiveValue.safeParse(reported);
     if (parsed.success) return { value: parsed.data.value, source: "worker", workerSource: parsed.data.source };

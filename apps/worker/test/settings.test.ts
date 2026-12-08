@@ -65,6 +65,14 @@ describe("WorkerSettings", () => {
     expect(settings.snapshotIntervalMs("kurz")).toBe(5_000);
   });
 
+  it("ignoriert Schlüssel, die er nicht kennt (z. B. den Schalter deps.planEarly des Servers)", async () => {
+    const { settings } = setup([{ values: { "worker.concurrency": 4 }, projects: { p1: { "deps.planEarly": true, "snapshot.intervalMs": 5_000 }, p2: { "deps.planEarly": true } } as never }]);
+    await settings.refresh();
+    expect(settings.concurrency).toBe(4);
+    expect(settings.snapshotIntervalMs("p1")).toBe(5_000);
+    expect(settings.snapshotIntervalMs("p2")).toBe(600_000);
+  });
+
   it("fixedSettings: Sicherung aus (0), außer es wird ein Abstand übergeben", () => {
     expect(fixedSettings(2).snapshotIntervalMs("p")).toBe(0);
     expect(fixedSettings(2, 1000, 30_000).snapshotIntervalMs("p")).toBe(30_000);

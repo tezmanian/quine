@@ -32,6 +32,7 @@ const TABLE: [from: TaskStatus | TaskStatus[], event: WorkflowEvent, to: TaskSta
   ["approved", "start-requested", "queued", "always"],
   ["awaiting-approval", "plan-rejected", "rejected", "always"],
   ["rejected", "replan", "planning", "always"],
+  [["awaiting-approval", "approved", "queued"], "replan", "planning", "always"],
   ["queued", "run-started", "running", "always"],
   ["running", "run-paused", "queued", "always"],
   ["running", "run-succeeded", "in-review", "always"],
@@ -129,6 +130,11 @@ describe("Workflow-Engine next() nach Entscheidung 0001", () => {
       expect(tryNext({ status }, event, automation, { hasApprovedPlan })).toBeUndefined();
     },
   );
+
+  it("replan ersetzt einen noch nicht gebauten Plan; ab running gibt es kein replan", () => {
+    for (const status of ["awaiting-approval", "approved", "queued"] as const) expect(next({ status }, "replan", "semi-auto")).toBe("planning");
+    for (const status of ["running", "in-review", "done", "failed", "cancelled"] as const) expect(tryNext({ status }, "replan", "autopilot")).toBeUndefined();
+  });
 
   it("Freigabe nach Umstellung auf autopilot läuft wie semi-auto weiter (Entscheidung 0002)", () => {
     expect(next({ status: "awaiting-approval" }, "plan-approved", "autopilot")).toBe("queued");

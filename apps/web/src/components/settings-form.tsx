@@ -6,9 +6,9 @@ import { Badge } from "@/components/ui/badge";
 import { useCan } from "@/components/current-user";
 import { NoPermission } from "@/components/no-permission";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { Input, NativeSelect } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { UNIT_LABELS, type Origin, type SettingField } from "@/lib/settings-form";
+import { BOOL_OPTIONS, UNIT_LABELS, type Origin, type SettingField } from "@/lib/settings-form";
 import { FormFeedback } from "./form-feedback";
 
 export type SettingRow = SettingField & {
@@ -45,22 +45,33 @@ function ResetButton({ row }: { row: SettingRow }) {
 function Row({ row, fieldErrors }: { row: SettingRow; fieldErrors: Record<string, string> }) {
   const name = row.key;
   const id = `setting-${name}`;
-  const unit = UNIT_LABELS[row.unit];
+  const unit = row.type === "int" ? UNIT_LABELS[row.unit] : "";
   const badge = BADGES[row.originKind];
   return (
     <div className="space-y-1" data-testid={`setting-${name}`}>
       <Label htmlFor={id}>{row.label}</Label>
       <div className="flex items-center gap-2">
-        <Input
-          id={id}
-          name={name}
-          type="text"
-          inputMode="decimal"
-          defaultValue={row.value}
-          placeholder="nicht gesetzt"
-          className="max-w-40"
-          aria-describedby={`${id}-origin`}
-        />
+        {row.type === "bool" ? (
+          // Auswahl statt Kontrollkästchen: Ein ungesetztes Kästchen fehlt im FormData und „nicht gesetzt“ ließe sich nicht darstellen.
+          <NativeSelect id={id} name={name} defaultValue={row.value} className="max-w-60" aria-describedby={`${id}-origin`}>
+            {BOOL_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </NativeSelect>
+        ) : (
+          <Input
+            id={id}
+            name={name}
+            type="text"
+            inputMode="decimal"
+            defaultValue={row.value}
+            placeholder="nicht gesetzt"
+            className="max-w-40"
+            aria-describedby={`${id}-origin`}
+          />
+        )}
         {unit !== "" && <span className="text-sm text-muted-foreground">{unit}</span>}
         <ResetButton row={row} />
       </div>

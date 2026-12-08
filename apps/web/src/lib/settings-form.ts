@@ -1,4 +1,4 @@
-import type { ProjectSettingEntry, SettingDef, SettingSource, SettingsView, SettingUnit, WorkerSettingsReport } from "./types";
+import type { ProjectSettingEntry, SettingDef, SettingSource, SettingsView, SettingUnit, SettingValue, WorkerSettingsReport } from "./types";
 
 /**
  * Einstellungen der Web-UI (Entscheidung 0019, Baustein B; Register: Entscheidung 0021, Baustein A): Aufbau der Seiten aus dem
@@ -9,16 +9,10 @@ import type { ProjectSettingEntry, SettingDef, SettingSource, SettingsView, Sett
 export type Unit = SettingUnit;
 export type Scope = "global" | "project";
 
-export interface SettingField {
+interface FieldBase {
   key: string;
   label: string;
-  unit: Unit;
-  /** kleinster erlaubter Wert in der Einheit der Eingabe */
-  min: number;
-  max?: number;
   description: string;
-  /** Wert 0 bedeutet „aus“ */
-  zeroMeansOff?: boolean;
   /** Der Wert wird gespeichert, wirkt aber noch nicht (Hinweis an der Eingabe) */
   notYetEffective?: string;
   /** Gibt es den Wert auch je Projekt? */
@@ -26,6 +20,34 @@ export interface SettingField {
   /** Gibt es den Wert global? */
   global: boolean;
 }
+
+/** Zahl mit Einheit und Grenzen */
+export interface IntField extends FieldBase {
+  type: "int";
+  unit: Unit;
+  /** kleinster erlaubter Wert in der Einheit der Eingabe */
+  min: number;
+  max?: number;
+  /** Wert 0 bedeutet „aus“ */
+  zeroMeansOff?: boolean;
+}
+
+/** Schalter: Auswahl „nicht gesetzt (Standard)“, „an“, „aus“; ohne Einheit und Grenzen */
+export interface BoolField extends FieldBase {
+  type: "bool";
+}
+
+export type SettingField = IntField | BoolField;
+
+/** Auswahl eines Schalters: Wert im Formular, Beschriftung. Ein Kontrollkästchen kann „nicht gesetzt“ nicht darstellen und fehlt ungesetzt im FormData. */
+export const BOOL_OPTIONS: readonly { value: string; label: string }[] = [
+  { value: "", label: "nicht gesetzt (Standard)" },
+  { value: "true", label: "an" },
+  { value: "false", label: "aus" },
+];
+
+/** Einheit zum Anzeigen; Schalter haben keine. */
+export const unitOf = (field: SettingField): Unit | undefined => (field.type === "int" ? field.unit : undefined);
 
 export interface SettingsSection {
   id: string;
@@ -45,18 +67,23 @@ export const SOURCE_LABELS: Record<SettingSource, string> = {
 
 /** Eintrag des Registers → Feld; Grenzen von der Basiseinheit in die Einheit der Eingabe umgerechnet. */
 export function fieldFromDef(def: SettingDef): SettingField {
-  const factor = UNIT_FACTOR[def.unit];
-  return {
+  const common = {
     key: def.key,
     label: def.label,
-    unit: def.unit,
-    min: def.min / factor,
-    ...(def.max === undefined ? {} : { max: def.max / factor }),
     description: def.description,
-    ...(def.zeroMeansOff ? { zeroMeansOff: true } : {}),
     ...(def.notYetEffective ? { notYetEffective: def.notYetEffective } : {}),
     perProject: def.scope !== "global",
     global: def.scope !== "project",
+  };
+  if (def.type === "bool") return { type: "bool", ...common };
+  const factor = UNIT_FACTOR[def.unit];
+  return {
+    type: "int",
+    unit: def.unit,
+    min: def.min / factor,
+    ...(def.max === undefined ? {} : { max: def.max / factor }),
+    ...(def.zeroMeansOff ? { zeroMeansOff: true } : {}),
+    ...common,
   };
 }
 
@@ -84,19 +111,30 @@ export function fieldOf(registry: SettingDef[], key: string, scope?: Scope): Set
 }
 
 /** Wert des Servers (ms bzw. Anzahl) in die Einheit der Eingabe, ohne unnötige Nachkommastellen. */
-export function toDisplay(field: Pick<SettingField, "unit">, value: number): string {
-  const n = value / UNIT_FACTOR[field.unit];
+export function toDisplay(field: SettingField, value: number): string {
+  const n = value / (field.type === "int" ? UNIT_FACTOR[field.unit] : 1);
   return String(Math.round(n * 100) / 100).replace(".", ",");
 }
 
-/** Wert mit Einheit für Texte: „120 Minuten“, „3“, „aus“. */
-export function formatValue(field: SettingField, value: number): string {
+/** Wert für das Eingabefeld: Zahl in der Einheit der Eingabe, Schalter als `true`/`false` (Wert der Auswahl). */
+export function inputValue(field: SettingField, value: SettingValue): string {
+  if (field.type === "bool" || typeof value === "boolean") return String(value);
+  return toDisplay(field, value);
+}
+
+/** Wert mit Einheit für Texte: „120 Minuten“, „3“, „aus“; Schalter: „an“ oder „aus“. */
+export function formatValue(field: SettingField, value: SettingValue): string {
+  if (typeof value === "boolean") return value ? "an" : "aus";
+  if (field.type === "bool") return String(value);
   if (field.zeroMeansOff && value === 0) return "aus";
   const unit = UNIT_LABELS[field.unit];
   return unit === "" ? toDisplay(field, value) : `${toDisplay(field, value)} ${unit}`;
 }
 
-export type Parsed = { ok: true; value: number | null } | { ok: false; error: string };
+export type Parsed = { ok: true; value: SettingValue | null } | { ok: false; error: string };
+
+const TRUE_TEXTS = new Set(["true", "an", "on", "1"]);
+const FALSE_TEXTS = new Set(["false", "aus", "off", "0"]);
 
 /**
  * Eingabe → Wert für den Server. Leer = nicht in der UI setzen (`null`, der Wert fällt auf Umgebung/Datei bzw. Standard zurück).
@@ -105,6 +143,12 @@ export type Parsed = { ok: true; value: number | null } | { ok: false; error: st
 export function parseInput(field: SettingField, raw: string): Parsed {
   const text = raw.trim().replace(",", ".");
   if (text === "") return { ok: true, value: null };
+  if (field.type === "bool") {
+    const word = text.toLowerCase();
+    if (TRUE_TEXTS.has(word)) return { ok: true, value: true };
+    if (FALSE_TEXTS.has(word)) return { ok: true, value: false };
+    return { ok: false, error: `${field.label}: Bitte „an“ oder „aus“ wählen.` };
+  }
   if (!/^\d+(\.\d+)?$/.test(text)) return { ok: false, error: `${field.label}: Bitte eine Zahl eingeben.` };
   const n = Number(text);
   if (field.unit === "count" && !Number.isInteger(n)) return { ok: false, error: `${field.label}: Bitte eine ganze Zahl eingeben.` };
@@ -159,7 +203,7 @@ const isReported = (key: string): key is (typeof REPORTED_KEYS)[number] => (REPO
  */
 export function describeOrigin(field: SettingField, view: SettingsView): Origin {
   const entry = view.global[field.key];
-  const fallback = view.registry.find((d) => d.key === field.key)?.default ?? 0;
+  const fallback: SettingValue = view.registry.find((d) => d.key === field.key)?.default ?? 0;
   const ui = entry?.ui ?? null;
   if (ui !== null) return { kind: "ui", text: `in der UI gesetzt: ${formatValue(field, ui)}` };
   const report = latestReport(view.workers);
@@ -198,7 +242,8 @@ export function timeoutWarning(view: SettingsView): string | undefined {
   if (!field) return undefined;
   const report = latestReport(view.workers);
   const max = report?.effective["agent.maxTimeoutMs"];
-  const value = view.global["agent.timeoutMs"]?.ui ?? report?.effective["agent.timeoutMs"].value;
+  const ui = view.global["agent.timeoutMs"]?.ui;
+  const value = typeof ui === "number" ? ui : report?.effective["agent.timeoutMs"].value;
   if (max === undefined || max === null || value === undefined || value <= max) return undefined;
   return `Das Zeitlimit (${formatValue(field, value)}) liegt über der Obergrenze des Agent-Plugins (${formatValue(field, max)}, timeoutMs in worker-plugins.json): Es greift die Obergrenze.`;
 }

@@ -10,7 +10,7 @@ export const dynamic = "force-dynamic";
 export default async function ChatPage({ searchParams }: { searchParams: Promise<{ projectId?: string }> }) {
   const [projects, params, current] = await Promise.all([listProjects(), searchParams, currentUser()]);
   // Zuerst die Rolle: Ein Betrachter bekommt den Hinweis, auch wenn es noch kein Projekt gibt.
-  const allowed = can(current.me?.role, "createTask");
+  const allowed = can(current.me, "createTask");
   return (
     <div className="max-w-2xl space-y-4">
       <h1 className="text-2xl font-semibold">Aufgabe senden</h1>

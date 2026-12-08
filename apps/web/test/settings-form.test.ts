@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { describeOrigin, describeProjectOrigin, fieldOf, formatValue, parseInput, patchFromForm, resetPatch, sectionsFor, timeoutWarning, toDisplay } from "@/lib/settings-form";
+import { BOOL_OPTIONS, describeOrigin, describeProjectOrigin, fieldFromDef, fieldOf, formatValue, parseInput, patchFromForm, resetPatch, sectionsFor, timeoutWarning, toDisplay } from "@/lib/settings-form";
 import { globalRows, projectRows, workerRows } from "@/lib/settings-page";
 import type { ProjectSettingEntry, SettingDef, SettingsView } from "@/lib/types";
 
@@ -198,7 +198,7 @@ describe("describeOrigin", () => {
   });
 });
 
-const entry = (over: Partial<ProjectSettingEntry>): ProjectSettingEntry => ({ ...REGISTRY[2]!, value: 600_000, source: "default", own: null, global: null, ...over });
+const entry = (over: Partial<ProjectSettingEntry>): ProjectSettingEntry => ({ ...REGISTRY[2]!, value: 600_000, source: "default", own: null, global: null, ...over }) as ProjectSettingEntry;
 
 describe("Quelle je Projekt (Projekt > global > Worker > Standard)", () => {
   const f = field("snapshot.intervalMs");
@@ -241,5 +241,75 @@ describe("timeoutWarning", () => {
     expect(timeoutWarning(withMax(3_600_000))).toBeUndefined();
     expect(timeoutWarning(view())).toBeUndefined();
     expect(timeoutWarning(view({ workers: [report({ effective: { ...report().effective, "agent.maxTimeoutMs": null } })] }))).toBeUndefined();
+  });
+});
+
+// ---- Typ bool: deps.planEarly (Nachtrag zu Entscheidung 0020) ---------------------
+
+const PLAN_EARLY: SettingDef = {
+  key: "deps.planEarly",
+  scope: "project",
+  type: "bool",
+  default: false,
+  label: "Früh planen, bevor Abhängigkeiten erledigt sind",
+  description: "Aus: erst planen, wenn alles gemergt ist.",
+  section: "deps",
+};
+const WITH_BOOL = [...REGISTRY, PLAN_EARLY];
+const boolField = fieldOf(WITH_BOOL, "deps.planEarly")!;
+const planEntry = (over: Partial<ProjectSettingEntry> = {}): ProjectSettingEntry => ({ ...PLAN_EARLY, value: false, source: "default", own: null, global: null, ...over }) as ProjectSettingEntry;
+
+describe("Typ bool", () => {
+  it("fieldFromDef: Feld ohne Einheit und Grenzen", () => {
+    const f = fieldFromDef(PLAN_EARLY);
+    expect(f).toMatchObject({ type: "bool", key: "deps.planEarly", perProject: true, global: false });
+    expect(f).not.toHaveProperty("unit");
+    expect(f).not.toHaveProperty("min");
+    expect(f).not.toHaveProperty("max");
+  });
+
+  it("Auswahl: nicht gesetzt (Standard), an, aus", () => {
+    expect(BOOL_OPTIONS.map((o) => o.label)).toEqual(["nicht gesetzt (Standard)", "an", "aus"]);
+    expect(BOOL_OPTIONS.map((o) => o.value)).toEqual(["", "true", "false"]);
+  });
+
+  it("parseInput: leer = null, an/true = true, aus/false = false, alles andere ein Fehler", () => {
+    expect(parseInput(boolField, "")).toEqual({ ok: true, value: null });
+    for (const on of ["true", "an", "on", "AN"]) expect(parseInput(boolField, on)).toEqual({ ok: true, value: true });
+    for (const off of ["false", "aus", "off", "0"]) expect(parseInput(boolField, off)).toEqual({ ok: true, value: false });
+    const bad = parseInput(boolField, "vielleicht");
+    expect(bad.ok).toBe(false);
+    expect(bad.ok ? "" : bad.error).toContain("an");
+  });
+
+  it("patchFromForm: im Projektbereich; im globalen Bereich nicht (nur je Projekt)", () => {
+    const f = form({ "deps.planEarly": "true", "snapshot.intervalMs": "0" });
+    expect(patchFromForm(f, WITH_BOOL, "project")).toEqual({ patch: { "deps.planEarly": true, "snapshot.intervalMs": 0 }, errors: {} });
+    expect(patchFromForm(form({ "deps.planEarly": "false" }), WITH_BOOL, "project").patch).toEqual({ "deps.planEarly": false });
+    expect(patchFromForm(form({ "deps.planEarly": "" }), WITH_BOOL, "project").patch).toEqual({ "deps.planEarly": null });
+    expect(patchFromForm(f, WITH_BOOL, "global").patch).toEqual({ "snapshot.intervalMs": 0 }); // deps.planEarly fehlt: nur je Projekt
+    expect(Object.keys(patchFromForm(form({ "deps.planEarly": "x" }), WITH_BOOL, "project").errors)).toEqual(["deps.planEarly"]);
+  });
+
+  it("resetPatch setzt auf null", () => {
+    expect(resetPatch(WITH_BOOL, "deps.planEarly", "project")).toEqual({ "deps.planEarly": null });
+    expect(resetPatch(WITH_BOOL, "deps.planEarly", "global")).toBeUndefined();
+  });
+
+  it("formatValue: an/aus; Herkunftstext je Projekt", () => {
+    expect(formatValue(boolField, true)).toBe("an");
+    expect(formatValue(boolField, false)).toBe("aus");
+    expect(describeProjectOrigin(boolField, planEntry({ source: "project", value: true, own: true }))).toEqual({ kind: "project", text: "für dieses Projekt gesetzt: an" });
+    expect(describeProjectOrigin(boolField, planEntry())).toEqual({ kind: "default", text: "Standard: aus" });
+  });
+
+  it("projectRows: Wert der Auswahl (true/false), leer = nicht gesetzt; Abschnitt „Abhängigkeiten“ nur auf der Projektseite", () => {
+    expect(projectRows([planEntry({ source: "project", value: true, own: true })], "deps")[0]).toMatchObject({ type: "bool", value: "true", isSet: true, originKind: "project" });
+    expect(projectRows([planEntry({ source: "project", value: false, own: false })], "deps")[0]).toMatchObject({ value: "false", isSet: true });
+    expect(projectRows([planEntry()], "deps")[0]).toMatchObject({ value: "", isSet: false, originKind: "default", origin: "Standard: aus" });
+    const v = view({ registry: WITH_BOOL, sections: [...SECTIONS, { id: "deps", title: "Abhängigkeiten", description: "Wann geplant wird." }] });
+    expect(sectionsFor(v, "project").map((s) => s.id)).toContain("deps");
+    expect(sectionsFor(v, "global").map((s) => s.id)).not.toContain("deps");
+    expect(globalRows(v, "deps")).toEqual([]);
   });
 });

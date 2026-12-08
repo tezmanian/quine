@@ -95,10 +95,13 @@ const TRANSITIONS: Readonly<Record<TaskStatus, Partial<Record<WorkflowEvent, Tar
     // umgestellt wurde; die Freigabe läuft dann wie semi-auto weiter (Entscheidung 0002).
     "plan-approved": ({ automation }) => (automation === "suggest" ? "approved" : "queued"),
     "plan-rejected": "rejected",
+    // Plan veraltet: eine Abhängigkeit wurde erst nach dem Plan erledigt (Entscheidung 0020, Nachtrag)
+    replan: "planning",
   },
-  approved: { "start-requested": "queued" },
+  approved: { "start-requested": "queued", replan: "planning" },
   rejected: { replan: "planning" },
-  queued: { "run-started": "running" },
+  // replan nur, solange der Build nicht läuft; ab running gibt es es nicht mehr
+  queued: { "run-started": "running", replan: "planning" },
   running: { "run-paused": "queued", "run-succeeded": "in-review", "run-failed": "failed" },
   failed: {
     retry: ({ context, event }) => {
