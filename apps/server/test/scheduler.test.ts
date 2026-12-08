@@ -145,10 +145,16 @@ describe("Scheduler: dependsOn", () => {
     expect((await h.getTask(taskId)).status).toBe("in-review");
   }
   const merge = (h: Harness, id: string) => h.quine.uow.run((tx, out) => h.quine.workflow.apply(tx, id, "merged", out));
+  /** `deps.planEarly` je Projekt an (Entscheidung 0020, Nachtrag): Es wird wie früher sofort geplant. */
+  const planEarly = async (h: Harness, projectId: string, value: boolean | null = true) => {
+    const r = await h.api("PATCH", `/api/projects/${projectId}/settings`, { "deps.planEarly": value });
+    if (r.status !== 200) throw new Error(`planEarly: ${r.status} ${JSON.stringify(r.json)}`);
+  };
 
-  it("planen darf vor den Abhängigkeiten laufen, der Build wartet bis alle done sind", async () => {
+  it("planEarly = on: planen darf vor den Abhängigkeiten laufen, der Build wartet bis alle done sind", async () => {
     const h = await setup();
     const p = await h.project({ automation: "autopilot", maxParallelRuns: 10 });
+    await planEarly(h, p.id);
     const a = await h.task(p.id, { title: "A" });
     const b = await h.task(p.id, { title: "B", dependsOn: [a.id], priority: 0 }); // wichtiger als A
     const c = await h.task(p.id, { title: "C", dependsOn: [a.id, b.id] });
@@ -167,18 +173,28 @@ describe("Scheduler: dependsOn", () => {
     await h.worker(`/jobs/${buildA?.job.id}/complete`, { lockToken: buildA?.job.lockToken, result: pushResult(a.id) });
     expect(await h.claim({ kinds: ["build"] })).toBeUndefined(); // A ist in-review, nicht done
 
+    // A ist erst nach den Plänen von B und C gemergt: deren Pläne gelten als veraltet und werden neu erstellt.
     await merge(h, a.id);
+    await h.quine.intake.idle();
+    for (const id of [b.id, c.id]) expect((await h.getTask(id)).status).toBe("planning");
+    expect(await h.claim({ kinds: ["build"] })).toBeUndefined();
+    for (const claim of [await h.claim({ kinds: ["plan"] }), await h.claim({ kinds: ["plan"] })]) await finishPlan(h, claim);
+
     const buildB = await h.claim({ kinds: ["build"] });
     expect(buildB?.task.id).toBe(b.id); // C wartet weiter auf B
     expect(await h.claim({ kinds: ["build"] })).toBeUndefined();
     await h.worker(`/jobs/${buildB?.job.id}/complete`, { lockToken: buildB?.job.lockToken, result: pushResult(b.id) });
     await merge(h, b.id);
+    await h.quine.intake.idle();
+    expect((await h.getTask(c.id)).status).toBe("planning"); // auch B wurde erst nach dem Plan von C gemergt
+    await finishPlan(h, await h.claim({ kinds: ["plan"] }));
     expect((await h.claim({ kinds: ["build"] }))?.task.id).toBe(c.id);
   });
 
-  it("eine Aufgabe mit offener Abhängigkeit wird geplant und kommt trotzdem nicht in den Build", async () => {
+  it("planEarly = on: eine Aufgabe mit offener Abhängigkeit wird geplant und kommt trotzdem nicht in den Build", async () => {
     const h = await setup();
     const p = await h.project({ automation: "semi-auto", maxParallelRuns: 10 });
+    await planEarly(h, p.id);
     const a = await h.task(p.id, { title: "A" });
     const b = await h.task(p.id, { title: "B", dependsOn: [a.id] });
     await h.queued(a.id); // A: geplant, freigegeben, wartet auf Build
@@ -200,9 +216,10 @@ describe("Scheduler: dependsOn", () => {
     expect((await h.claim({ kinds: ["build"] }))?.task.title).toBe("B");
   });
 
-  it("eine abgebrochene oder fehlgeschlagene Abhängigkeit hält den Build an; die API zeigt blockedBy, es wird nichts automatisch abgebrochen", async () => {
+  it("planEarly = on: eine abgebrochene oder fehlgeschlagene Abhängigkeit hält den Build an; die API zeigt blockedBy, es wird nichts automatisch abgebrochen", async () => {
     const h = await setup({ config: { maxAttempts: 1 } });
     const p = await h.project({ automation: "autopilot", maxParallelRuns: 10 });
+    await planEarly(h, p.id);
     const cancelled = await h.task(p.id, { title: "wird abgebrochen" });
     const failing = await h.task(p.id, { title: "scheitert" });
     const waiting = await h.task(p.id, { title: "wartet", dependsOn: [cancelled.id, failing.id] });
@@ -231,6 +248,97 @@ describe("Scheduler: dependsOn", () => {
     // Erst wenn die fehlgeschlagene Abhängigkeit wieder zum Ziel kommt, ändert sich das Bild.
     await h.api("POST", `/api/tasks/${failing.id}/retry`);
     expect((await h.getTask(waiting.id)).blockedBy).toEqual([{ id: cancelled.id, status: "cancelled" }]);
+  });
+});
+
+describe("Scheduler: Planung wartet auf Abhängigkeiten (Standard, deps.planEarly aus)", () => {
+  const merge = (h: Harness, id: string) => h.quine.uow.run((tx, out) => h.quine.workflow.apply(tx, id, "merged", out));
+  const setPlanEarly = async (h: Harness, projectId: string, value: boolean) => {
+    const r = await h.api("PATCH", `/api/projects/${projectId}/settings`, { "deps.planEarly": value });
+    if (r.status !== 200) throw new Error(`planEarly: ${r.status} ${JSON.stringify(r.json)}`);
+  };
+
+  it("geplant wird erst, wenn alle dependsOn done sind; der Standard ist aus", async () => {
+    const h = await setup();
+    const p = await h.project({ automation: "autopilot", maxParallelRuns: 10 });
+    const a = await h.task(p.id, { title: "A" });
+    const b = await h.task(p.id, { title: "B", dependsOn: [a.id] });
+
+    const first = await h.claim({ kinds: ["plan"] });
+    expect(first?.task.id).toBe(a.id);
+    expect(await h.claim({ kinds: ["plan"] })).toBeUndefined(); // B wartet
+    await finishPlan(h, first);
+    expect(await h.claim({ kinds: ["plan"] })).toBeUndefined(); // A ist geplant, aber nicht done
+
+    const build = await h.claim({ kinds: ["build"] });
+    await h.worker(`/jobs/${build?.job.id}/complete`, { lockToken: build?.job.lockToken, result: pushResult(a.id) });
+    expect(await h.claim({ kinds: ["plan"] })).toBeUndefined(); // in-review ist nicht done
+
+    await merge(h, a.id);
+    expect((await h.claim({ kinds: ["plan"] }))?.task.id).toBe(b.id);
+  });
+
+  it("eine abgebrochene oder fehlgeschlagene Abhängigkeit hält auch die Planung an", async () => {
+    const h = await setup({ config: { maxAttempts: 1 } });
+    const p = await h.project({ automation: "autopilot", maxParallelRuns: 10 });
+    const cancelled = await h.task(p.id, { title: "abgebrochen" });
+    const failing = await h.task(p.id, { title: "scheitert" });
+    const waiting = await h.task(p.id, { title: "wartet", dependsOn: [cancelled.id, failing.id] });
+    await h.api("POST", `/api/tasks/${cancelled.id}/cancel`);
+    await fail(h, await h.claim({ kinds: ["plan"] }));
+    expect((await h.getTask(failing.id)).status).toBe("failed");
+    expect(await h.claim({ kinds: ["plan"] })).toBeUndefined();
+    expect((await h.getTask(waiting.id)).status).toBe("planning");
+  });
+
+  it("offene externe Blocker halten die Planung an, auch wenn alle Abhängigkeiten done sind", async () => {
+    const h = await setup();
+    const p = await h.project({ automation: "autopilot" });
+    const t = await h.task(p.id, { title: "T" });
+    let blocked = true;
+    const seen: string[] = [];
+    h.quine.scheduler.setExternalBlocker((id) => {
+      seen.push(id);
+      return blocked;
+    });
+    expect(await h.claim({ kinds: ["plan"] })).toBeUndefined();
+    expect(seen).toContain(t.id);
+    blocked = false;
+    expect((await h.claim({ kinds: ["plan"] }))?.task.id).toBe(t.id);
+  });
+
+  it("deps.planEarly = on plant sofort, auch bei offenem externem Blocker; der Build wartet weiter; die Einstellung gilt nur je Projekt", async () => {
+    const h = await setup();
+    const early = await h.project({ name: "früh", automation: "autopilot", maxParallelRuns: 10 });
+    const late = await h.project({ name: "spät", automation: "autopilot", maxParallelRuns: 10 });
+    await setPlanEarly(h, early.id, true);
+    const a = await h.task(early.id, { title: "A" });
+    const b = await h.task(early.id, { title: "B", dependsOn: [a.id] });
+    const c = await h.task(late.id, { title: "C" });
+    const d = await h.task(late.id, { title: "D", dependsOn: [c.id] });
+    h.quine.scheduler.setExternalBlocker((id) => id === a.id || id === c.id);
+
+    // früh: A und B werden sofort geplant, trotz externem Blocker an A und offener Abhängigkeit von B (wie bisher)
+    // spät: C ist extern blockiert, D wartet auf C
+    const planned = [];
+    for (let i = 0; i < 4; i++) planned.push((await h.claim({ kinds: ["plan"] }))?.task.id);
+    expect(planned.filter(Boolean).sort()).toEqual([a.id, b.id].sort());
+    h.quine.scheduler.setExternalBlocker(() => false);
+    const rest = [(await h.claim({ kinds: ["plan"] }))?.task.id, (await h.claim({ kinds: ["plan"] }))?.task.id];
+    expect(rest).toEqual([c.id, undefined]); // D bleibt bei aus: C ist nicht done
+    expect(rest).not.toContain(d.id);
+  });
+
+  it("deps.planEarly lässt sich je Projekt zurücksetzen (null = Standard aus)", async () => {
+    const h = await setup();
+    const p = await h.project({ automation: "autopilot", maxParallelRuns: 10 });
+    const a = await h.task(p.id, { title: "A" });
+    const b = await h.task(p.id, { title: "B", dependsOn: [a.id] });
+    await setPlanEarly(h, p.id, true);
+    expect([(await h.claim({ kinds: ["plan"] }))?.task.id, (await h.claim({ kinds: ["plan"] }))?.task.id].sort()).toEqual([a.id, b.id].sort());
+    await h.api("PATCH", `/api/projects/${p.id}/settings`, { "deps.planEarly": null });
+    const entry = (await h.api<{ settings: { key: string; value: unknown; own: unknown }[] }>("GET", `/api/projects/${p.id}/settings`)).json.settings.find((e) => e.key === "deps.planEarly");
+    expect(entry).toMatchObject({ value: false, own: null });
   });
 });
 

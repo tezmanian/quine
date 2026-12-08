@@ -69,6 +69,27 @@ describe("groupBoard", () => {
     expect(run?.tasks[0]).toMatchObject({ blocked: false, blockedText: "", externalBlockers: [] });
   });
 
+  it("in der Spalte „Wird geplant“ steht „wartet auf …“: offene Abhängigkeiten und externe Blocker, nicht die erledigten", () => {
+    const dep = task({ title: "Teil 1", status: "running" });
+    const done = task({ title: "Teil 0", status: "done" });
+    const dead = task({ title: "Teil 9", status: "cancelled" });
+    const waiting = task({ title: "Teil 2", status: "planning", dependsOn: [dep.id, done.id], externalBlockers: ["owner/x#5"] });
+    const onlyDone = task({ title: "Teil 3", status: "planning", dependsOn: [done.id] });
+    const cancelledDep = task({ title: "Teil 4", status: "planning", dependsOn: [dead.id], blockedBy: [{ id: dead.id, status: "cancelled" }] });
+    const planning = groupBoard([dep, done, dead, waiting, onlyDone, cancelledDep]).find((c) => c.status === "planning");
+    expect(planning?.label).toBe("Wird geplant");
+    const byTitle = Object.fromEntries((planning?.tasks ?? []).map((t) => [t.task.title, t]));
+    expect(byTitle["Teil 2"]).toMatchObject({
+      blocked: true,
+      blockedText: "Teil 1 (Läuft), owner/x#5 (offen)",
+      externalBlockers: ["owner/x#5"],
+      waitingFor: [{ id: dep.id, title: "Teil 1", status: "running" }],
+    });
+    expect(byTitle["Teil 3"]).toMatchObject({ blocked: false, blockedText: "", waitingFor: [] });
+    expect(byTitle["Teil 4"]).toMatchObject({ blocked: true });
+    expect(byTitle["Teil 4"]?.blockedText).toContain("(Abgebrochen)");
+  });
+
   it("ein unbekannter Zustand (neuere Server-Version) bekommt eine eigene Spalte am Ende statt zu verschwinden", () => {
     const columns = groupBoard([task({ status: "done" }), task({ status: "zukunft" as never })]);
     expect(columns.map((c) => c.status)).toEqual(["done", "zukunft"]);

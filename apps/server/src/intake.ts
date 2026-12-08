@@ -4,13 +4,34 @@ import type { PluginHost, TypedEventBus } from "@quine/core";
 import type { Id, Logger, Project, Task, TaskStatus, TrackerBlocker, TrackerIssue, TrackerProvider } from "@quine/plugin-sdk";
 import { splitTitle } from "./app.js";
 import type { ServerConfig } from "./config.js";
-import { MAX_BLOCKER_CALLS, SETTLED_OR_RUNNING, SYNCABLE, cycleComment, findCycle, mapBlockers, mergeDependsOn, priorityFromLabels, waitComment, waitItems, waitKey } from "./dependencies.js";
+import {
+  MAX_BLOCKER_CALLS,
+  REPLANNABLE,
+  SETTLED_OR_RUNNING,
+  SYNCABLE,
+  cycleComment,
+  dependencyRef,
+  findCycle,
+  mapBlockers,
+  mergeDependsOn,
+  planWaitComment,
+  priorityFromLabels,
+  replanComment,
+  replanTrigger,
+  shortRef,
+  stalePlanReason,
+  waitComment,
+  waitItems,
+  waitKey,
+} from "./dependencies.js";
 import { ApiError } from "./errors.js";
 import { latestPullRequest, pullRequestTitle } from "./pull-requests.js";
+import { IN_PROGRESS } from "./scheduler.js";
 import type { TaskService } from "./task-service.js";
 import { planComment, withMarker } from "./ticket-comment.js";
 import { DECISION_LABELS, NO_REASON_HINT, mayDecide, parseApprovers, pickDecision, rejectionReason, safeLogin, supportsLabelDecision, type LabelDecisionTracker } from "./ticket-decision.js";
 import type { UnitOfWork } from "./unit.js";
+import type { TaskWorkflow } from "./workflow.js";
 
 export { priorityFromLabels };
 
@@ -95,9 +116,14 @@ interface IntakeState {
   externalBlockers: Record<Id, string[]>;
   /** Einträge in `dependsOn`, die aus dem Ticket stammen (alle anderen sind von Hand oder per API gesetzt und bleiben). */
   ticketDeps: Record<Id, Id[]>;
+  /** Offene externe Blocker zu dem Zeitpunkt, als der jüngste Plan der Aufgabe fertig war (fehlt das Feld: leer). Dient dem Erkennen veralteter Pläne. */
+  planExternal: Record<Id, string[]>;
 }
 
-const emptyState = (): IntakeState => ({ version: 1, since: {}, outbox: [], reported: [], planCommentAt: {}, externalBlockers: {}, ticketDeps: {} });
+const emptyState = (): IntakeState => ({ version: 1, since: {}, outbox: [], reported: [], planCommentAt: {}, externalBlockers: {}, ticketDeps: {}, planExternal: {} });
+
+/** Felder des Zustands, die je Aufgabe geführt und aufgeräumt werden */
+const PER_TASK_LISTS = ["externalBlockers", "ticketDeps", "planExternal"] as const;
 
 const stringList = (value: unknown): string[] | undefined =>
   Array.isArray(value) && value.every((v) => typeof v === "string") ? (value as string[]) : undefined;
@@ -125,7 +151,7 @@ function parseState(raw: unknown): IntakeState {
     for (const [key, value] of Object.entries(raw["planCommentAt"])) if (typeof value === "string" && !Number.isNaN(Date.parse(value))) state.planCommentAt[key] = value;
   }
   // Fehlende Felder (ältere Dateien) ergeben leere Werte.
-  for (const field of ["externalBlockers", "ticketDeps"] as const) {
+  for (const field of PER_TASK_LISTS) {
     const raw_ = raw[field];
     if (!isObject(raw_)) continue;
     for (const [key, value] of Object.entries(raw_)) {
@@ -136,14 +162,26 @@ function parseState(raw: unknown): IntakeState {
   return state;
 }
 
+interface ReplanFound {
+  task: Task;
+  planId: Id;
+  merged: string[];
+  closed: string[];
+  trigger: string;
+}
+
 export interface IntakeDeps {
   uow: UnitOfWork;
   tasks: TaskService;
+  /** Für das Ereignis `replan` (in der Transaktion, die auch den Status prüft) */
+  workflow: TaskWorkflow;
   trackers: TrackerRegistry;
   bus: TypedEventBus;
   config: Pick<ServerConfig, "intakePollMs" | "webPublicUrl" | "dataDir">;
   log: Logger;
   now: () => Date;
+  /** `deps.planEarly` des Projekts; ohne Angabe plant Quine erst, wenn alle Abhängigkeiten erledigt sind */
+  planEarly?: (projectId: Id) => boolean;
   reportError: (error: unknown, source: string) => void;
 }
 
@@ -169,7 +207,7 @@ export class Intake {
   constructor(private readonly deps: IntakeDeps) {
     this.file = join(deps.config.dataDir, "intake.json");
     this.off = deps.bus.on("task.status", (event) => {
-      this.enqueue(() => this.onStatus(event.taskId, event.status));
+      this.enqueue(() => this.onStatus(event.taskId, event.status, event.via));
     });
   }
 
@@ -400,15 +438,95 @@ export class Intake {
       if (current.status === "queued" || current.status === "approved") {
         const items = waitItems(current, outcome.dependencies, mapped.external);
         if (items.length > 0) this.once(st, waitKey(current.id, items), { taskId: current.id, kind: "comment", value: withMarker(waitComment(items), "waiting", current.id) });
+      } else if (current.status === "planning" && !this.planEarly(current.projectId)) {
+        // Die Planung wartet (kein `deps.planEarly`): schon vor dem Plan sagen, worauf.
+        const items = waitItems(current, outcome.dependencies, mapped.external);
+        if (items.length > 0) this.once(st, waitKey(current.id, items), { taskId: current.id, kind: "comment", value: withMarker(planWaitComment(items), "waiting", current.id) });
       }
       await this.save();
     });
+    await this.checkStalePlan(current);
+  }
+
+  private planEarly(projectId: Id): boolean {
+    return this.deps.planEarly?.(projectId) ?? false;
+  }
+
+  // ---- Veralteter Plan (Nachtrag zu Entscheidung 0020) ---------------------------
+
+  /**
+   * Wurde eine Abhängigkeit oder ein externer Blocker erst nach dem Plan erledigt, ersetzt `replan` den Plan einer noch nicht
+   * gebauten Aufgabe (`awaiting-approval`, `approved`, `queued`) und das Ticket bekommt einen Kommentar, einmal je Stand.
+   * Ab `running` ändert sich nichts. Gibt `true` zurück, wenn neu geplant wird. Nicht aus der Warteschlange (`chain`) aufrufen.
+   */
+  async checkStalePlan(task: Task): Promise<boolean> {
+    const found = await this.replanIfStale(task.id);
+    if (!found) return false;
+    await this.enqueue(async () => {
+      this.queueReplanComment(await this.load(), found);
+      await this.save();
+    });
+    return true;
+  }
+
+  /** Prüft und ersetzt den Plan in einer Transaktion: Status und Läufe werden dort gelesen, damit kein Start dazwischenkommt. */
+  private async replanIfStale(taskId: Id): Promise<ReplanFound | undefined> {
+    const state = await this.load();
+    const found = await this.deps.uow.run(async (tx, out) => {
+      const task = await tx.tasks.get(taskId);
+      if (!task || !REPLANNABLE.has(task.status)) return undefined;
+      const runs = await tx.runs.list({ taskId });
+      // Ein Lauf ist unterwegs (auch nur beansprucht) oder es gab schon einen Bau (z. B. Reparatur nach roter CI): nicht anfassen.
+      if (runs.some((r) => IN_PROGRESS.has(r.status) || r.phase === "build")) return undefined;
+      const plan = (await tx.plans.list({ taskId })).at(-1);
+      if (!plan) return undefined;
+      const planFinishedAt = runs
+        .filter((r) => r.phase === "plan" && r.status === "succeeded" && r.finishedAt !== undefined)
+        .map((r) => r.finishedAt as string)
+        .sort()
+        .at(-1);
+      const dependencies: Task[] = [];
+      for (const id of task.dependsOn) {
+        const dependency = await tx.tasks.get(id);
+        if (dependency) dependencies.push(dependency);
+      }
+      // Externe Blocker zählen erst, wenn sie seit dem Start abgeglichen wurden (sonst wäre „nicht mehr offen“ nur ein leerer Speicher).
+      const openExternal = this.synced.has(taskId) ? (state.externalBlockers[taskId] ?? []) : (state.planExternal[taskId] ?? []);
+      const reason = stalePlanReason({ dependencies, planFinishedAt, planExternal: state.planExternal[taskId] ?? [], openExternal });
+      if (!reason) return undefined;
+      const merged = reason.dependencies.map((d) => dependencyRef(task, d)).sort();
+      const closed = reason.external.map((id) => shortRef(id, task.source.externalId)).sort();
+      await this.deps.workflow.apply(tx, taskId, "replan", out, `Plan veraltet: ${[...merged, ...closed].join(", ")}`);
+      return { task, planId: plan.id, merged, closed, trigger: replanTrigger(reason) };
+    });
+    if (found) {
+      // Der neue Plan hat neue offene Blocker; `planExternal` gilt nur für den ersetzten.
+      delete state.planExternal[taskId];
+    }
+    return found;
+  }
+
+  private queueReplanComment(state: IntakeState, found: ReplanFound): void {
+    const { task, planId, merged, closed, trigger } = found;
+    this.once(state, `replan:${task.id}:${planId}:${trigger}`, { taskId: task.id, kind: "comment", value: withMarker(replanComment({ merged, closed }), "replan", task.id) });
+  }
+
+  /** Eine Abhängigkeit ist erledigt: Aufgaben, die davon abhängen und schon einen Plan haben, neu planen lassen (auch ohne Ticket-Abgleich). */
+  private async replanDependents(dependencyId: Id): Promise<void> {
+    const all = await this.deps.uow.read.tasks.list();
+    for (const task of all) {
+      if (!task.dependsOn.includes(dependencyId) || !REPLANNABLE.has(task.status)) continue;
+      const found = await this.replanIfStale(task.id);
+      if (!found) continue;
+      // Wir laufen schon in der Warteschlange: nicht erneut einreihen, sonst warten wir auf uns selbst.
+      this.queueReplanComment(await this.load(), found);
+    }
   }
 
   /** Räumt Einträge für Aufgaben auf, die laufen, erledigt oder verschwunden sind. */
   private async cleanState(): Promise<void> {
     const state = await this.load();
-    const ids = new Set([...Object.keys(state.externalBlockers), ...Object.keys(state.ticketDeps)]);
+    const ids = new Set(PER_TASK_LISTS.flatMap((field) => Object.keys(state[field])));
     if (ids.size === 0) return;
     const gone: Id[] = [];
     for (const id of ids) {
@@ -419,8 +537,7 @@ export class Intake {
     await this.enqueue(async () => {
       const st = await this.load();
       for (const id of gone) {
-        delete st.externalBlockers[id];
-        delete st.ticketDeps[id];
+        for (const field of PER_TASK_LISTS) delete st[field][id];
       }
       await this.save();
     });
@@ -529,13 +646,25 @@ export class Intake {
     return run;
   }
 
-  private async onStatus(taskId: Id, status: TaskStatus): Promise<void> {
+  private async onStatus(taskId: Id, status: TaskStatus, via?: string): Promise<void> {
     const read = this.deps.uow.read;
+    if (status === "done") {
+      // Läuft auch für Aufgaben ohne Ticket und ohne Abgleich: Wer davon abhängt und schon einen Plan hat, plant neu.
+      await this.replanDependents(taskId);
+      await this.save();
+      await this.flush();
+    }
     const task = await read.tasks.get(taskId);
     if (!task || task.source.kind !== "tracker" || task.source.externalId === undefined) return;
     const project = await read.projects.get(task.projectId);
     if (!project?.trackerPlugin) return;
     const state = await this.load();
+    // Plan fertig: merken, auf welche externen Blocker er gewartet hat (nur dann kann ein späteres Schließen ihn veralten lassen).
+    if (via === "plan-ready") {
+      const open = state.externalBlockers[taskId] ?? [];
+      if (open.length > 0) state.planExternal[taskId] = [...open];
+      else delete state.planExternal[taskId];
+    }
     // Je Aufgabe zählt nur der jüngste Status.
     const old = state.outbox.findIndex((e) => e.taskId === taskId && e.kind === "status");
     if (old >= 0) state.outbox.splice(old, 1);
@@ -636,7 +765,7 @@ export class Intake {
     if (this.state.reported.length > 5000) this.state.reported = this.state.reported.slice(-5000);
     const planKeys = Object.keys(this.state.planCommentAt);
     if (planKeys.length > 5000) for (const key of planKeys.slice(0, planKeys.length - 5000)) delete this.state.planCommentAt[key];
-    for (const field of ["externalBlockers", "ticketDeps"] as const) {
+    for (const field of PER_TASK_LISTS) {
       const keys = Object.keys(this.state[field]);
       if (keys.length > 5000) for (const key of keys.slice(0, keys.length - 5000)) delete this.state[field][key];
     }

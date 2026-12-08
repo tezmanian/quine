@@ -865,6 +865,11 @@ const fresh = async (h: Harness, taskId: string): Promise<Task> => {
 };
 const waitingComments = (h: Harness): string[] => bodies(h).filter((b) => b.includes("<!-- quine:waiting"));
 const cycleComments = (h: Harness): string[] => bodies(h).filter((b) => b.includes("<!-- quine:cycle"));
+/** `deps.planEarly` für das Projekt an: Es wird wie früher sofort geplant, nur der Build wartet (Nachtrag zu Entscheidung 0020). */
+const planEarly = async (h: Harness, projectId: string, value: boolean = true): Promise<void> => {
+  const r = await h.api("PATCH", `/api/projects/${projectId}/settings`, { "deps.planEarly": value });
+  if (r.status !== 200) throw new Error(`planEarly: ${r.status} ${JSON.stringify(r.json)}`);
+};
 const buildClaim = (h: Harness) => h.claim({ kinds: ["build"] });
 const finishBuild = async (h: Harness, claim: Awaited<ReturnType<typeof buildClaim>>): Promise<void> => {
   const r = await h.worker(`/jobs/${claim?.job.id}/complete`, { lockToken: claim?.job.lockToken, result: pushResult(claim?.task.id ?? "") });
@@ -911,9 +916,10 @@ describe("Priorität aus Labels", () => {
 });
 
 describe("Abhängigkeiten aus dem Ticket: Blocker mit Quine-Aufgabe", () => {
-  it("→ dependsOn und ticketDeps; geplant wird sofort, gebaut erst, wenn der Blocker done ist; Warte-Kommentar einmal", async () => {
+  it("→ dependsOn und ticketDeps (planEarly an); geplant wird sofort, gebaut erst, wenn der Blocker done ist; Warte-Kommentar einmal", async () => {
     const h = await setup();
     const p = await trackerProject(h, { automation: "semi-auto", maxParallelRuns: 4 });
+    await planEarly(h, p.id);
     h.tracker.issues.push(issue(1), issue(2));
     h.tracker.blockers[id(2)] = [blocker(id(1))];
     await h.quine.intake.pollOnce();
@@ -1003,6 +1009,7 @@ describe("Abhängigkeiten aus dem Ticket: Blocker mit Quine-Aufgabe", () => {
   it("Blocker mit abgebrochener Aufgabe blockiert weiter; Warte-Kommentar und API nennen den Zustand", async () => {
     const h = await setup();
     const p = await trackerProject(h, { automation: "semi-auto", maxParallelRuns: 4 });
+    await planEarly(h, p.id);
     h.tracker.issues.push(issue(1), issue(2));
     h.tracker.blockers[id(2)] = [blocker(id(1), true)];
     await h.quine.intake.pollOnce();
@@ -1022,6 +1029,7 @@ describe("Abhängigkeiten aus dem Ticket: externe Blocker", () => {
   it("geschlossen → erfüllt, der Build läuft; offen → externalBlockers in intake.json, kein Build, bis er geschlossen ist", async () => {
     const h = await setup();
     const p = await trackerProject(h, { automation: "semi-auto" });
+    await planEarly(h, p.id);
     h.tracker.issues.push(issue(1));
     h.tracker.blockers[id(1)] = [blocker("other/lib#9"), blocker("other/lib#8", true)];
     await h.quine.intake.pollOnce();
@@ -1042,6 +1050,9 @@ describe("Abhängigkeiten aus dem Ticket: externe Blocker", () => {
     await h.quine.intake.pollOnce();
     expect(stateOf(h).externalBlockers).toEqual({});
     expect((await h.getTask(t1.id)).externalBlockers).toEqual([]);
+    // Der Blocker wurde erst nach dem Plan geschlossen: der Plan wird neu erstellt (Nachtrag zu Entscheidung 0020), dann läuft der Build.
+    expect((await fresh(h, t1.id)).status).toBe("planning");
+    await h.queued(t1.id);
     expect((await buildClaim(h))?.task.id).toBe(t1.id);
     expect(errors(h)).toEqual([]);
   });
@@ -1049,6 +1060,7 @@ describe("Abhängigkeiten aus dem Ticket: externe Blocker", () => {
   it("Warte-Kommentar auch bei approved (Stufe suggest); Nummern im selben Repo verkürzt, fremde mit voller externalId, Mentions entschärft", async () => {
     const h = await setup();
     const p = await trackerProject(h, { automation: "suggest" });
+    await planEarly(h, p.id);
     h.tracker.issues.push(issue(1));
     h.tracker.blockers[id(1)] = [blocker(id(5)), blocker("owner/@evil#5")];
     await h.quine.intake.pollOnce();
@@ -1067,6 +1079,7 @@ describe("Abhängigkeiten aus dem Ticket: externe Blocker", () => {
     const config = { dataDir, dbPath: join(dataDir, "quine.db") };
     const h1 = await setup({ config });
     const p = await trackerProject(h1, { automation: "semi-auto" });
+    await planEarly(h1, p.id);
     h1.tracker.issues.push(issue(1));
     h1.tracker.blockers[id(1)] = [blocker("other/lib#9")];
     await h1.quine.intake.pollOnce();
@@ -1230,6 +1243,7 @@ describe("Abhängigkeiten aus dem Ticket: Sonderfälle", () => {
   it("fail closed: ein Fehler beim ersten Abgleich lässt die Aufgabe blockiert, bis er gelingt; ein Fehler danach behält den letzten Stand", async () => {
     const h = await setup();
     const p = await trackerProject(h, { automation: "semi-auto", maxParallelRuns: 4 });
+    await planEarly(h, p.id);
     h.tracker.issues.push(issue(1));
     h.tracker.listBlockersError = "weg";
     await h.quine.intake.pollOnce();
@@ -1291,5 +1305,271 @@ describe("intake.json: neue Felder", () => {
     expect(await h.quine.intake.externalBlockersOf("t1")).toEqual(["o/r#1"]);
     expect(await h.quine.intake.externalBlockersOf("t2")).toEqual([]);
     expect(await h.quine.intake.externalBlockersOf("t3")).toEqual([]);
+  });
+});
+
+// ---- Planung wartet, veralteter Plan (Nachtrag zu Entscheidung 0020) ---------------
+
+const replanComments = (h: Harness): string[] => bodies(h).filter((b) => b.includes("<!-- quine:replan"));
+const planWaitComments = (h: Harness): string[] => bodies(h).filter((b) => b.includes("Plane, sobald"));
+/** Die Abhängigkeit ist erst nach dem Plan erledigt: `done` mit späterem `updatedAt` (ohne Statusereignis, nur der Abgleich merkt es). */
+const finishLater = async (h: Harness, taskId: string) => {
+  await sleep(5); // sicher nach dem Ende des Plan-Laufs
+  await h.quine.storage.tasks.update(taskId, { status: "done", updatedAt: new Date().toISOString() });
+};
+
+describe("Planung wartet auf Abhängigkeiten: Warte-Kommentar vor dem Plan", () => {
+  it("genau einmal je Stand; ein geänderter Stand (abgebrochen) bringt einen neuen; die Aufgabe bleibt in planning", async () => {
+    const h = await setup();
+    const p = await trackerProject(h, { automation: "semi-auto", maxParallelRuns: 4 });
+    h.tracker.issues.push(issue(1), issue(2));
+    h.tracker.blockers[id(2)] = [blocker(id(1))];
+    await h.quine.intake.pollOnce();
+    await h.quine.intake.pollOnce();
+    const t1 = await byNumber(h, p.id, 1);
+    const t2 = await byNumber(h, p.id, 2);
+    expect(t2.status).toBe("planning");
+    expect(planWaitComments(h)).toHaveLength(1);
+    expect(planWaitComments(h)[0]).toContain("Plane, sobald #1 gemergt ist");
+    expect(planWaitComments(h)[0]).toContain(`task=${t2.id}`);
+    expect(callsOf(h, "comment").find((c) => String(c["body"]).includes("Plane, sobald"))?.["externalId"]).toBe(id(2));
+    expect((await h.claim({ kinds: ["plan"] }))?.task.id).toBe(t1.id); // nur #1 wird geplant
+    expect(await h.claim({ kinds: ["plan"] })).toBeUndefined();
+
+    await h.api("POST", `/api/tasks/${t1.id}/cancel`, {});
+    await h.quine.intake.pollOnce();
+    await h.quine.intake.pollOnce();
+    expect(planWaitComments(h)).toHaveLength(2);
+    expect(planWaitComments(h)[1]).toContain("Plane, sobald #1 gemergt ist (abgebrochen)");
+    expect(errors(h)).toEqual([]);
+  });
+
+  it("externe Blocker: „geschlossen ist“; kein Warte-Kommentar mit deps.planEarly = on", async () => {
+    const h = await setup();
+    const p = await trackerProject(h, { automation: "semi-auto" });
+    const early = await trackerProject(h, { automation: "semi-auto", name: "früh", repoUrl: "https://example.test/acme/early" });
+    await planEarly(h, early.id);
+    h.tracker.issues.push(issue(1), issue(7, { project: "acme/early", externalId: "acme/early#7", url: "https://example.test/acme/early/issues/7" }));
+    h.tracker.blockers[id(1)] = [blocker("other/lib#9")];
+    h.tracker.blockers["acme/early#7"] = [blocker("other/lib#9")];
+    await h.quine.intake.pollOnce();
+    expect(planWaitComments(h)).toHaveLength(1);
+    expect(planWaitComments(h)[0]).toContain("Plane, sobald other/lib#9 geschlossen ist");
+    expect(planWaitComments(h)[0]).toContain(`task=${(await byNumber(h, p.id, 1)).id}`);
+    expect(await h.claim({ kinds: ["plan"] })).toMatchObject({ task: { projectId: early.id } }); // früh: sofort geplant, kein Warte-Kommentar
+    expect(await h.claim({ kinds: ["plan"] })).toBeUndefined();
+  });
+
+  it("fail closed: bis zum ersten erfolgreichen Abgleich wird nicht geplant", async () => {
+    const h = await setup();
+    const p = await trackerProject(h, { automation: "semi-auto" });
+    h.tracker.issues.push(issue(1));
+    h.tracker.listBlockersError = "weg";
+    await h.quine.intake.pollOnce().catch(() => undefined);
+    const t1 = await byNumber(h, p.id, 1);
+    expect(await h.claim({ kinds: ["plan"] })).toBeUndefined();
+    h.tracker.listBlockersError = undefined;
+    await h.quine.intake.pollOnce();
+    expect((await h.claim({ kinds: ["plan"] }))?.task.id).toBe(t1.id);
+  });
+});
+
+describe("Veralteter Plan: replan", () => {
+  /** #2 hängt von #1 ab; #2 ist (deps.planEarly an) geplant und steht im Status `state`. */
+  async function planned(h: Harness, state: "awaiting-approval" | "approved" | "queued") {
+    const p = await trackerProject(h, { automation: state === "approved" ? "suggest" : "semi-auto", maxParallelRuns: 4 });
+    await planEarly(h, p.id);
+    h.tracker.issues.push(issue(1), issue(2));
+    h.tracker.blockers[id(2)] = [blocker(id(1))];
+    await h.quine.intake.pollOnce();
+    const t1 = await byNumber(h, p.id, 1);
+    const t2 = await byNumber(h, p.id, 2);
+    await h.planned(t1.id);
+    await h.planned(t2.id);
+    if (state !== "awaiting-approval") await h.api("POST", `/api/plans/${await planId(h, t2.id)}/approve`, {});
+    expect((await fresh(h, t2.id)).status).toBe(state);
+    return { p, t1, t2 };
+  }
+
+  for (const state of ["awaiting-approval", "approved", "queued"] as const) {
+    it(`${state}: Abhängigkeit erst nach dem Plan erledigt → replan, Kommentar genau einmal, neuer Plan bekommt neuen Plan-Kommentar`, async () => {
+      const h = await setup();
+      const { t1, t2 } = await planned(h, state);
+      const oldPlan = await planId(h, t2.id);
+      await h.quine.intake.pollOnce();
+      expect(replanComments(h)).toHaveLength(0); // #1 ist noch offen
+
+      await finishLater(h, t1.id);
+      await h.quine.intake.pollOnce();
+      await h.quine.intake.pollOnce();
+      expect((await fresh(h, t2.id)).status).toBe("planning");
+      expect(replanComments(h)).toHaveLength(1);
+      expect(replanComments(h)[0]).toContain("Plan wird neu erstellt, weil #1 inzwischen gemergt ist");
+      expect(replanComments(h)[0]).toContain(`task=${t2.id}`);
+      expect(callsOf(h, "comment").find((c) => String(c["body"]).includes("quine:replan"))?.["externalId"]).toBe(id(2));
+      expect(h.tracker.calls.filter((c) => c["method"] === "setStatus" && c["externalId"] === id(2)).at(-1)?.["status"]).toBe("planning");
+      expect(ofType(h.events, "task.status").filter((e) => e.taskId === t2.id).at(-1)).toMatchObject({ via: "replan", status: "planning" });
+
+      // Der alte Plan ist nicht mehr freigebbar (Status planning → 409); sein Kommentar kommt nicht noch einmal.
+      const stale = await h.api("POST", `/api/plans/${oldPlan}/approve`, {});
+      expect(stale.status).toBe(409);
+      expect((await fresh(h, t2.id)).status).toBe("planning");
+      const planComments = (): number => bodies(h).filter((b) => b.includes("<!-- quine:plan")).length;
+      const before = planComments();
+
+      await h.planned(t2.id);
+      await h.quine.intake.pollOnce();
+      expect((await fresh(h, t2.id)).status).toBe("awaiting-approval");
+      expect(planComments()).toBe(before + 1); // genau ein neuer Plan-Kommentar, zum neuen Plan
+      expect(await planId(h, t2.id)).not.toBe(oldPlan);
+      expect(replanComments(h)).toHaveLength(1); // der neue Plan ist nach #1 fertig: nichts mehr zu ersetzen
+      expect(errors(h)).toEqual([]);
+    });
+  }
+
+  it("über das Statusereignis done (ohne Abgleich): Aufgaben, die davon abhängen, planen neu, mit Kommentar; ein zweiter Auslöser ergibt einen zweiten", async () => {
+    const h = await setup();
+    const p = await trackerProject(h, { automation: "semi-auto", maxParallelRuns: 4 });
+    await planEarly(h, p.id);
+    h.tracker.issues.push(issue(1), issue(2), issue(3));
+    h.tracker.blockers[id(3)] = [blocker(id(1)), blocker(id(2))];
+    await h.quine.intake.pollOnce();
+    const [t1, t2, t3] = [await byNumber(h, p.id, 1), await byNumber(h, p.id, 2), await byNumber(h, p.id, 3)];
+    for (const t of [t1, t2, t3]) await h.queued(t.id);
+    const merge = (taskId: string) => h.quine.uow.run((tx, out) => h.quine.workflow.apply(tx, taskId, "merged", out));
+    // #1 und #2 bauen und mergen
+    for (const t of [t1, t2]) {
+      const claim = await buildClaim(h);
+      expect(claim?.task.id).toBe(t.id);
+      await finishBuild(h, claim);
+      await merge(t.id);
+      await settle(h);
+      await h.planned(t3.id).catch(() => undefined); // erst nach dem ersten Merge ist #3 wieder in planning
+      await settle(h);
+    }
+    expect(replanComments(h).length).toBeGreaterThanOrEqual(1);
+    expect(replanComments(h)[0]).toContain("Plan wird neu erstellt, weil #1 inzwischen gemergt ist");
+    expect(replanComments(h).at(-1)).toContain("Plan wird neu erstellt, weil #2 inzwischen gemergt ist");
+    expect(replanComments(h)).toHaveLength(2);
+  });
+
+  it("ohne Ticket-Abgleich und ohne Tracker: done der Abhängigkeit setzt eine geplante Aufgabe zurück nach planning", async () => {
+    const h = await setup();
+    const p = await h.project({ automation: "semi-auto", maxParallelRuns: 4 });
+    await planEarly(h, p.id);
+    const a = await h.task(p.id, { title: "A" });
+    const b = await h.task(p.id, { title: "B", dependsOn: [a.id] });
+    await h.queued(a.id);
+    await h.planned(b.id);
+    const claim = await buildClaim(h);
+    expect(claim?.task.id).toBe(a.id);
+    await finishBuild(h, claim);
+    expect((await fresh(h, b.id)).status).toBe("awaiting-approval");
+    await h.quine.uow.run((tx, out) => h.quine.workflow.apply(tx, a.id, "merged", out));
+    await settle(h);
+    expect((await fresh(h, b.id)).status).toBe("planning");
+  });
+
+  it("externer Blocker erst nach dem Plan geschlossen → replan mit Kommentar „… geschlossen ist“ beim Abgleich", async () => {
+    const h = await setup();
+    const p = await trackerProject(h, { automation: "semi-auto" });
+    await planEarly(h, p.id);
+    h.tracker.issues.push(issue(1));
+    h.tracker.blockers[id(1)] = [blocker("other/lib#9")];
+    await h.quine.intake.pollOnce();
+    const t1 = await byNumber(h, p.id, 1);
+    await h.planned(t1.id);
+    await settle(h);
+    expect(stateOf(h)).toMatchObject({ planExternal: { [t1.id]: ["other/lib#9"] } });
+    await h.quine.intake.pollOnce();
+    expect(replanComments(h)).toHaveLength(0);
+
+    h.tracker.blockers[id(1)] = [blocker("other/lib#9", true)];
+    await h.quine.intake.pollOnce();
+    await h.quine.intake.pollOnce();
+    expect((await fresh(h, t1.id)).status).toBe("planning");
+    expect(replanComments(h)).toHaveLength(1);
+    expect(replanComments(h)[0]).toContain("Plan wird neu erstellt, weil other/lib#9 inzwischen geschlossen ist");
+    expect((stateOf(h) as unknown as { planExternal: Record<string, string[]> }).planExternal).toEqual({});
+  });
+
+  it("ab running, in-review und done keine Änderung", async () => {
+    for (const status of ["running", "in-review", "done"] as const) {
+      const h = await setup();
+      const p = await trackerProject(h, { automation: "semi-auto", maxParallelRuns: 4 });
+      await planEarly(h, p.id);
+      h.tracker.issues.push(issue(1), issue(2));
+      await h.quine.intake.pollOnce();
+      const t1 = await byNumber(h, p.id, 1);
+      const t2 = await byNumber(h, p.id, 2);
+      await h.planned(t1.id);
+      await h.queued(t2.id);
+      await h.quine.storage.tasks.update(t2.id, { status, dependsOn: [t1.id] });
+      await finishLater(h, t1.id);
+      const task = await fresh(h, t2.id);
+      expect(await h.quine.intake.checkStalePlan(task)).toBe(false);
+      await h.quine.intake.pollOnce();
+      expect((await fresh(h, t2.id)).status).toBe(status);
+      expect(replanComments(h)).toHaveLength(0);
+    }
+  });
+
+  it("queued mit wartendem oder laufendem Build-Lauf bleibt unverändert", async () => {
+    for (const runStatus of ["queued", "running"] as const) {
+      const h = await setup();
+      const p = await trackerProject(h, { automation: "semi-auto", maxParallelRuns: 4 });
+      await planEarly(h, p.id);
+      h.tracker.issues.push(issue(1), issue(2));
+      await h.quine.intake.pollOnce();
+      const t1 = await byNumber(h, p.id, 1);
+      const t2 = await byNumber(h, p.id, 2);
+      await h.planned(t1.id);
+      await h.queued(t2.id);
+      const claim = await buildClaim(h); // Build-Lauf für #2 (claim ohne Start: Lauf queued)
+      expect(claim?.task.id).toBe(t2.id);
+      if (runStatus === "running") await h.quine.storage.runs.update(claim?.run.id ?? "", { status: "running" });
+      await h.quine.storage.tasks.update(t2.id, { dependsOn: [t1.id], status: "queued" });
+      await finishLater(h, t1.id);
+      await h.quine.intake.pollOnce();
+      expect((await fresh(h, t2.id)).status).toBe("queued");
+      expect(replanComments(h)).toHaveLength(0);
+    }
+  });
+
+  it("eine Abhängigkeit, die schon vor dem Plan erledigt war, löst kein replan aus", async () => {
+    const h = await setup();
+    const p = await trackerProject(h, { automation: "semi-auto" });
+    h.tracker.issues.push(issue(1), issue(2));
+    h.tracker.blockers[id(2)] = [blocker(id(1))];
+    await h.quine.intake.pollOnce();
+    const t1 = await byNumber(h, p.id, 1);
+    const t2 = await byNumber(h, p.id, 2);
+    await h.quine.storage.tasks.update(t1.id, { status: "done" });
+    await h.quine.intake.pollOnce();
+    await h.planned(t2.id);
+    await h.quine.intake.pollOnce();
+    await h.quine.intake.pollOnce();
+    expect((await fresh(h, t2.id)).status).toBe("awaiting-approval");
+    expect(replanComments(h)).toHaveLength(0);
+  });
+});
+
+describe("intake.json: planExternal", () => {
+  it("fehlt das Feld, gilt es als leer; ein vorhandenes wird geladen, Unbrauchbares ignoriert, Einträge erledigter Aufgaben werden aufgeräumt", async () => {
+    const dataDir = tempDir();
+    writeFileSync(join(dataDir, "intake.json"), JSON.stringify({ version: 1, since: {}, outbox: [], reported: [] }));
+    const h = await setup({ config: { dataDir, dbPath: join(dataDir, "quine.db") } });
+    const p = await trackerProject(h, { automation: "semi-auto" });
+    await planEarly(h, p.id);
+    h.tracker.issues.push(issue(1));
+    h.tracker.blockers[id(1)] = [blocker("other/lib#9")];
+    await h.quine.intake.pollOnce();
+    const t1 = await byNumber(h, p.id, 1);
+    await h.planned(t1.id);
+    await settle(h);
+    expect(stateOf(h)).toMatchObject({ planExternal: { [t1.id]: ["other/lib#9"] } });
+    await h.quine.storage.tasks.update(t1.id, { status: "cancelled" });
+    await h.quine.intake.pollOnce();
+    expect((stateOf(h) as unknown as { planExternal: Record<string, string[]> }).planExternal).toEqual({});
   });
 });
