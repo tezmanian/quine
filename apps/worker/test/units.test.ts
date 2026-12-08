@@ -329,7 +329,7 @@ describe("withGitIdentity (Entscheidung 0026)", () => {
       path: "/workspace",
       hostPath: "/tmp/klon",
       branch: "quine/t",
-      exec: async () => ({ code: 0, stdout: "ok", stderr: "" }),
+      exec: async (_cmd: string[]) => ({ code: 0, stdout: "ok", stderr: "" }),
       spawn: (cmd: string[], opts?: { env?: Record<string, string> }) => {
         spawned.push({ cmd, env: opts?.env });
         return { lines: (async function* () {})(), stderr: () => "", wait: async () => ({ code: 0 }), kill: async () => undefined };

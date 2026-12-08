@@ -164,6 +164,7 @@ describe("Commit und Push nach erfolgreichem Build (Entscheidung 0011, Punkt 2)"
     s.scm.token = token;
     const t = await runTask(s);
     expect(t.status).toBe("in-review");
+    const branch = `quine/${t.id}`;
 
     const push = s.gitCalls.filter((c) => c.args.includes("push") && c.args.includes(`HEAD:refs/heads/${branch}`));
     expect(push).toHaveLength(1);
