@@ -21,7 +21,7 @@ export type SettingScope = "global" | "project" | "both";
 /** Einheit der Eingabe in der UI; gespeichert wird immer die Basiseinheit (Anzahl bzw. Millisekunden). */
 export type SettingUnit = "count" | "minutes" | "seconds";
 
-/** Wert einer Einstellung: Zahl (`int`), Wahrheitswert (`bool`) oder Text (`string`) */
+/** Wert einer Einstellung: Zahl (`int`), Wahrheitswert (`bool`), Text (`string`) oder eine von festen Optionen (`choice`) */
 export type SettingValue = number | boolean | string;
 
 interface BaseDef {
@@ -64,15 +64,25 @@ export interface StringSettingDef extends BaseDef {
   schema: z.ZodType<string>;
 }
 
+/** Auswahl aus festen Optionen (Text); der Wert muss eine der Optionen sein */
+export interface ChoiceSettingDef extends BaseDef {
+  type: "choice";
+  options: readonly string[];
+  /** Beschriftung je Option für die UI (Schlüssel = Option) */
+  optionLabels?: Readonly<Record<string, string>>;
+  default: string;
+  schema: z.ZodType<string>;
+}
+
 /**
  * Ein Eintrag im Register der Einstellungen. Eine neue Einstellung braucht nur einen Eintrag: Prüfung (zod), Standard,
  * `GET /api/settings`, `GET`/`PATCH /api/projects/:id/settings` und das Formular der Web-UI folgen daraus. Das Schema wird aus
  * `min`/`max` gebaut (`intSetting`) oder ist ein Wahrheitswert (`boolSetting`); so stammen Prüfung und Grenzen der UI aus einer Quelle.
  */
-export type SettingDef = IntSettingDef | BoolSettingDef | StringSettingDef;
+export type SettingDef = IntSettingDef | BoolSettingDef | StringSettingDef | ChoiceSettingDef;
 
 /** Ein Eintrag ohne Schema, wie die API ihn ausliefert */
-export type PublicSettingDef = Omit<IntSettingDef, "schema"> | Omit<BoolSettingDef, "schema"> | Omit<StringSettingDef, "schema">;
+export type PublicSettingDef = Omit<IntSettingDef, "schema"> | Omit<BoolSettingDef, "schema"> | Omit<StringSettingDef, "schema"> | Omit<ChoiceSettingDef, "schema">;
 
 export interface SettingsSectionDef {
   id: string;
@@ -88,6 +98,7 @@ export const SECTIONS: readonly SettingsSectionDef[] = [
   },
   { id: "snapshot", title: "Sicherung", description: "Zwischenstände laufender Aufgaben sichern, damit nach einem Abbruch nichts verloren geht." },
   { id: "ci", title: "CI und Reparatur", description: "Wie Quine mit roter CI im eigenen Pull Request umgeht (Entscheidung 0022)." },
+  { id: "security", title: "Sicherheit", description: "Prüfung der Änderungen auf Secrets, bevor der Worker pusht (Entscheidung 0011)." },
   { id: "deps", title: "Abhängigkeiten", description: "Wann Quine eine Aufgabe plant, die auf andere Aufgaben oder Tickets wartet (Entscheidung 0020)." },
   { id: "decisions", title: "Entscheidungen", description: "Festlegungen des Betreibers im Repo festhalten (Entscheidung 0021, Baustein B)." },
 ];
@@ -152,6 +163,16 @@ export function stringSetting({ messages, maxLength = MAX_REPO_PATH_LENGTH, ...d
   return { ...def, maxLength, type: "string", schema };
 }
 
+type ChoiceInput = Omit<ChoiceSettingDef, "schema" | "type"> & { messages?: { choice?: string } };
+
+/** Auswahl: nur eine der Optionen (Text), mit deutscher Meldung. */
+export function choiceSetting({ messages, ...def }: ChoiceInput): ChoiceSettingDef {
+  const message = messages?.choice ?? `${def.key} muss einer von ${def.options.join(", ")} sein`;
+  const [first, ...rest] = def.options;
+  if (first === undefined) throw new Error(`${def.key}: keine Optionen`);
+  return { ...def, type: "choice", schema: z.enum([first, ...rest], { errorMap: () => ({ message }) }) };
+}
+
 export const MAX_CONCURRENCY = 8;
 export const MIN_TIMEOUT_MS = 60_000;
 
@@ -206,6 +227,18 @@ export const REGISTRY: readonly SettingDef[] = [
     section: "ci",
     zeroMeansOff: true,
     messages: { int: "ci.maxFixAttempts muss eine ganze Zahl sein", min: "ci.maxFixAttempts darf nicht negativ sein (0 = aus)", max: "ci.maxFixAttempts darf höchstens 10 sein" },
+  }),
+  choiceSetting({
+    key: "secrets.patterns",
+    scope: "project",
+    options: ["off", "warn", "block"],
+    optionLabels: { off: "Aus", warn: "Warnen", block: "Blockieren" },
+    default: "block",
+    label: "Typische Secret-Muster in Änderungen",
+    description:
+      "Der Worker prüft die Änderungen vor Commit und Push auf typische Muster (z. B. ghp_…, github_pat_…, sk-ant-…, AKIA…, PRIVATE KEY) und auf Dateien, die .gitignore ausschließt (z. B. .env per git add -f). Blockieren (Standard): kein Push, der Lauf scheitert. Warnen: Push mit Hinweis im Live-Log und im Pull Request. Aus: keine Muster, nur ein Hinweis zu ignorierten Dateien. Bekannte Secrets des Workers blockieren immer. Es erscheinen nur Namen, nie ein Wert.",
+    section: "security",
+    messages: { choice: "secrets.patterns muss off, warn oder block sein" },
   }),
   boolSetting({
     key: "deps.planEarly",
@@ -436,13 +469,14 @@ export class SettingsService {
   resolve(def: IntSettingDef, projectId?: Id): ResolvedSetting<number>;
   resolve(def: BoolSettingDef, projectId?: Id): ResolvedSetting<boolean>;
   resolve(def: StringSettingDef, projectId?: Id): ResolvedSetting<string>;
+  resolve(def: ChoiceSettingDef, projectId?: Id): ResolvedSetting<string>;
   resolve(def: SettingDef, projectId?: Id): ResolvedSetting<SettingValue>;
   resolve(def: SettingDef, projectId?: Id): ResolvedSetting<SettingValue> {
     const own = projectId !== undefined && hasProject(def) ? this.state.projects[projectId]?.[def.key] : undefined;
     if (own !== undefined) return { value: own, source: "project" };
     const global = hasGlobal(def) ? this.state.global[def.key] : undefined;
     if (global !== undefined) return { value: global, source: "global" };
-    // Nur Zahlen meldet der Worker; Schalter und Texte haben keinen Wert des Workers.
+    // Nur Zahlen meldet der Worker; Schalter, Texte und Auswahl haben keinen Wert des Workers.
     if (def.type !== "int") return { value: def.default, source: "default" };
     const reported = (this.workers().find((w) => w.reachable)?.effective as Record<string, unknown> | undefined)?.[def.key];
     const parsed = effectiveValue.safeParse(reported);

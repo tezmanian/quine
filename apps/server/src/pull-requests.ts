@@ -77,8 +77,9 @@ export function pullRequestTitle(taskTitle: string): string {
 }
 
 /** Text des Pull Requests (Entscheidung 0011, Punkt 2): Ziel, Plan, geänderte Dateien, Zusammenfassung des Agents, Hinweis. */
-export function pullRequestBody(input: { task: Task; plan: Plan | undefined; files: readonly string[]; summary: string | undefined }): string {
+export function pullRequestBody(input: { task: Task; plan: Plan | undefined; files: readonly string[]; summary: string | undefined; warnings?: readonly string[] }): string {
   const { task, plan, files, summary } = input;
+  const warnings = (input.warnings ?? []).map((w) => neutralize(w.replace(/\s+/g, " ").trim()).slice(0, 300)).filter((w) => w !== "").slice(0, 20);
   const parts: string[] = ["## Ziel", "", task.title];
   if (task.body.trim() !== "") parts.push("", task.body.trim());
   if (plan) {
@@ -90,6 +91,8 @@ export function pullRequestBody(input: { task: Task; plan: Plan | undefined; fil
     parts.push("", "## Geänderte Dateien", "", ...shown.map((f) => `- \`${f.replace(/`/g, "'")}\``));
     if (files.length > shown.length) parts.push(`- … und ${files.length - shown.length} weitere`);
   }
+  // Hinweise der Secret-Prüfung des Workers: nur Namen von Mustern und Pfade, nie ein Wert
+  if (warnings.length > 0) parts.push("", "## Hinweise zur Secret-Prüfung", "", ...warnings.map((w) => `- ${w}`));
   if (summary !== undefined && summary.trim() !== "") parts.push("", "## Zusammenfassung des Agents", "", summary.trim());
   parts.push("", "---", `Erstellt von Quine, Aufgabe ${task.id}`);
   return parts.join("\n");
@@ -131,6 +134,8 @@ export class PullRequests {
     push: { branch: string; commit: string };
     files: readonly string[];
     summary: string | undefined;
+    /** Hinweise der Secret-Prüfung (nur Namen und Pfade) */
+    warnings?: readonly string[];
     /** Der Lauf war eine Reparatur der roten CI (Entscheidung 0022) */
     repair?: { attempt: number };
   }): Promise<PullRequestRef> {
@@ -153,7 +158,7 @@ export class PullRequests {
         branch: push.branch,
         base: entry.defaultBase,
         title: pullRequestTitle(task.title),
-        body: pullRequestBody({ task, plan: input.plan, files: input.files, summary: input.summary }),
+        body: pullRequestBody({ task, plan: input.plan, files: input.files, summary: input.summary, warnings: input.warnings ?? [] }),
       });
       return { number: pr.number, url: pr.url };
     } catch (error) {

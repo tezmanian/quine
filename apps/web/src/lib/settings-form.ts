@@ -44,7 +44,13 @@ export interface StringField extends FieldBase {
   format?: "repo-path";
 }
 
-export type SettingField = IntField | BoolField | StringField;
+/** Auswahl aus festen Optionen; die erste Option (Wert `""`) ist „nicht gesetzt (Standard)“ */
+export interface ChoiceField extends FieldBase {
+  type: "choice";
+  options: { value: string; label: string }[];
+}
+
+export type SettingField = IntField | BoolField | StringField | ChoiceField;
 
 /**
  * Gespiegelt aus `validateRepoPath` des Servers (maßgeblich): Formularhilfe, damit der Fehler vor dem Speichern erscheint.
@@ -106,6 +112,13 @@ export function fieldFromDef(def: SettingDef): SettingField {
   };
   if (def.type === "bool") return { type: "bool", ...common };
   if (def.type === "string") return { type: "string", maxLength: def.maxLength, ...(def.format ? { format: def.format } : {}), ...common };
+  if (def.type === "choice") {
+    return {
+      type: "choice",
+      options: [{ value: "", label: "nicht gesetzt (Standard)" }, ...def.options.map((value) => ({ value, label: def.optionLabels?.[value] ?? value }))],
+      ...common,
+    };
+  }
   const factor = UNIT_FACTOR[def.unit];
   return {
     type: "int",
@@ -148,14 +161,15 @@ export function toDisplay(field: SettingField, value: number): string {
 
 /** Wert für das Eingabefeld: Zahl in der Einheit der Eingabe, Schalter als `true`/`false` (Wert der Auswahl). */
 export function inputValue(field: SettingField, value: SettingValue): string {
-  if (typeof value === "string") return value;
-  if (field.type === "bool" || typeof value === "boolean") return String(value);
+  if (field.type === "bool" || field.type === "choice" || typeof value !== "number") return String(value);
   return toDisplay(field, value);
 }
 
 /** Wert mit Einheit für Texte: „120 Minuten“, „3“, „aus“; Schalter: „an“ oder „aus“. */
 export function formatValue(field: SettingField, value: SettingValue): string {
   if (typeof value === "boolean") return value ? "an" : "aus";
+  if (field.type === "bool") return String(value);
+  if (field.type === "choice") return field.options.find((o) => o.value === value)?.label ?? String(value);
   if (typeof value === "string") return value;
   if (field.type !== "int") return String(value);
   if (field.zeroMeansOff && value === 0) return "aus";
@@ -186,6 +200,10 @@ export function parseInput(field: SettingField, raw: string): Parsed {
     if (TRUE_TEXTS.has(word)) return { ok: true, value: true };
     if (FALSE_TEXTS.has(word)) return { ok: true, value: false };
     return { ok: false, error: `${field.label}: Bitte „an“ oder „aus“ wählen.` };
+  }
+  if (field.type === "choice") {
+    const word = raw.trim().toLowerCase();
+    return field.options.some((o) => o.value === word) ? { ok: true, value: word } : { ok: false, error: `${field.label}: Bitte eine der Optionen wählen.` };
   }
   if (!/^\d+(\.\d+)?$/.test(text)) return { ok: false, error: `${field.label}: Bitte eine Zahl eingeben.` };
   const n = Number(text);

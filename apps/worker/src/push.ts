@@ -1,9 +1,11 @@
 import { execFile } from "node:child_process";
 import { lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Logger } from "@quine/plugin-sdk";
 import { runGitBuffer, type GitBufferRunner } from "./git-buffer.js";
-import { findSecret, type NamedSecret } from "./secrets.js";
+import { scanForSecrets, type NamedSecret, type SecretPatternMode } from "./secrets.js";
 
 /**
  * Commit und Push des Workers auf dem Host (Entscheidung 0011, Punkt 2).
@@ -133,6 +135,8 @@ export interface CommitAndPushInput {
   auth: Readonly<Record<string, string>>;
   /** Alle bekannten Secrets des Workers (`buildKnownSecrets` plus Zugangsdaten); Treffer in den Änderungen → kein Commit, kein Push */
   secrets: readonly NamedSecret[];
+  /** Einstellung `secrets.patterns` des Projekts (Standard `block`): Muster und ignorierte Dateien; bekannte Werte blockieren immer */
+  patternMode?: SecretPatternMode;
   title: string;
   taskId: string;
   author: { name: string; email: string };
@@ -190,12 +194,23 @@ export interface CommitAndPushResult {
   commit: string;
   reused?: boolean;
   files?: string[];
+  /** Hinweise der Secret-Prüfung (`secrets.patterns` = `warn`, ignorierte Dateien bei `off`): nur Namen und Pfade, nie ein Wert */
+  warnings?: string[];
 }
+
+/** Pfade in Meldungen: gekürzt, ohne Steuerzeichen (Pfade sind keine Secrets, können aber Zeilen vortäuschen). */
+const pathLabel = (path: string): string => {
+  const clean = path.replace(/[\u0000-\u001f\u007f\u2028\u2029`]/g, "?");
+  return clean.length > 100 ? `${clean.slice(0, 99)}…` : clean;
+};
+const pathList = (paths: readonly string[]): string => `${paths.slice(0, 5).map(pathLabel).join(", ")}${paths.length > 5 ? `, … (${paths.length} Dateien)` : ""}`;
 
 export async function commitAndPush(input: CommitAndPushInput): Promise<CommitAndPushResult> {
   const git = input.git ?? runGit;
   const gitBuffer = input.gitBuffer ?? runGitBuffer;
   const secrets = secretsOf(input.auth);
+  const mode = input.patternMode ?? "block";
+  const warnings = new Set<string>();
   const fail = (what: string, result?: GitResult): PushError =>
     new PushError(`${what}${result ? `: ${scrubSecrets(firstLine(result.stderr) || firstLine(result.stdout) || `Code ${result.code}`, secrets)}` : ""}`);
   const run = (args: string[], extra: Record<string, string> = {}, timeoutMs = 60_000): Promise<GitResult> =>
@@ -206,8 +221,47 @@ export async function commitAndPush(input: CommitAndPushInput): Promise<CommitAn
     const result = await gitBuffer([...SAFE_GIT_ARGS, ...args], { cwd: input.dir, env: baseGitEnv(), timeoutMs: 120_000, maxBuffer: input.maxScanBytes ?? DEFAULT_MAX_SCAN_BYTES });
     if (result.overflow) throw new PushError(`${what} ist zu groß für die Prüfung auf Secrets; es wird nichts gepusht`);
     if (result.code !== 0) throw new PushError(`${what} ist nicht lesbar (Code ${result.code}); es wird nichts gepusht`);
-    const hit = findSecret(result.stdout, input.secrets);
-    if (hit !== undefined) throw new PushError(`Die Änderungen enthalten ein Secret (${hit}); es wird nichts gepusht`);
+    const hit = scanForSecrets(result.stdout, input.secrets, mode);
+    if (hit.known !== undefined) throw new PushError(`Die Änderungen enthalten ein Secret (${hit.known}); es wird nichts gepusht`);
+    if (hit.patterns.length > 0) {
+      if (mode === "block") throw new PushError(`Die Änderungen enthalten ein Secret-Muster (${hit.patterns.join(", ")}); es wird nichts gepusht`);
+      for (const name of hit.patterns) warnings.add(`Secret-Muster in den Änderungen: ${name} (gepusht, weil secrets.patterns = warn)`);
+    }
+  };
+  const withWarnings = <T extends object>(result: T): T & { warnings?: string[] } => {
+    if (warnings.size === 0) return result;
+    for (const w of warnings) input.log.warn(w);
+    return { ...result, warnings: [...warnings] };
+  };
+  // Neu aufgenommene Dateien (Status A gegenüber der Basis), die `.gitignore` erfasst: mit `git add -f` aufgenommen oder durch eine
+  // geänderte `.gitignore` freigegeben. Geprüft werden die Regeln der Arbeitskopie (`--exclude-standard`) und die `.gitignore` aus HEAD.
+  // Bereits versionierte Dateien zählen nicht. Fail closed bei Git-Fehlern.
+  const checkIgnored = async (diffArgs: string[]): Promise<void> => {
+    const added = await run(["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--name-only", "-z", "--diff-filter=A", ...diffArgs]);
+    if (added.code !== 0) throw new PushError("Die neuen Dateien sind nicht lesbar; es wird nichts gepusht");
+    const addedFiles = new Set(added.stdout.split("\0").filter((f) => f !== "" && f !== ".quine" && !f.startsWith(".quine/")));
+    if (addedFiles.size === 0) return;
+    const ignoredBy = async (extra: string[]): Promise<string[]> => {
+      const listed = await run(["ls-files", "-c", "-i", "-z", ...extra]);
+      if (listed.code !== 0) throw new PushError("Die ignorierten Dateien sind nicht prüfbar; es wird nichts gepusht");
+      return listed.stdout.split("\0").filter((f) => addedFiles.has(f));
+    };
+    const hits = new Set(await ignoredBy(["--exclude-standard"]));
+    const headRules = await run(["show", "HEAD:.gitignore"]);
+    if (headRules.code === 0 && headRules.stdout !== "") {
+      const tmp = await mkdtemp(join(tmpdir(), "quine-ignore-"));
+      try {
+        const file = join(tmp, "rules");
+        await writeFile(file, headRules.stdout);
+        for (const f of await ignoredBy(["-X", file])) hits.add(f);
+      } finally {
+        await rm(tmp, { recursive: true, force: true }).catch(() => undefined);
+      }
+    }
+    if (hits.size === 0) return;
+    const names = pathList([...hits].sort());
+    if (mode === "block") throw new PushError(`Die Änderungen enthalten Dateien, die .gitignore ausschließt (${names}); es wird nichts gepusht`);
+    warnings.add(`Dateien in den Änderungen, die .gitignore ausschließt: ${names} (gepusht, weil secrets.patterns = ${mode})`);
   };
   // `--binary` liefert Binärdateien komprimiert (Base64 eines zlib-Stroms): Ein Secret darin sähe man nicht. Deshalb zusätzlich `--text` (Rohinhalt).
   const scanCommits = async (): Promise<void> => {
@@ -234,14 +288,16 @@ export async function commitAndPush(input: CommitAndPushInput): Promise<CommitAn
       const files = diff.code === 0 ? diff.stdout.split("\0").filter((f) => f !== "" && f !== ".quine" && !f.startsWith(".quine/")) : [];
       if (files.length > 0) {
         await scanCommits(); // der Server öffnet daraus den PR: auch ohne Push prüfen
+        await checkIgnored(["refs/remotes/origin/HEAD...HEAD"]);
         input.log.info("Keine neuen Änderungen; der Branch enthält schon Commits eines früheren Laufs", { branch: input.branch, commit: sha.slice(0, 12), files: files.length });
-        return { commit: sha, reused: true, files };
+        return withWarnings({ commit: sha, reused: true, files });
       }
     }
     throw new PushError("Der Build hat keine Dateien geändert");
   }
   if (staged.code !== 1) throw fail("git diff ist fehlgeschlagen", staged);
 
+  await checkIgnored(["--cached", "HEAD"]);
   // Vor dem Commit: Diff des Index (binärgenau wie in patch.ts) und schon vorhandene Commits des Branches (werden mitgepusht).
   for (const mode of ["--binary", "--text"]) await scan(["diff", "--cached", mode, "--no-ext-diff", "--no-textconv"], "Der Diff der Änderungen");
   const aheadNow = await run(["rev-list", "--count", "refs/remotes/origin/HEAD..HEAD"]);
@@ -269,5 +325,5 @@ export async function commitAndPush(input: CommitAndPushInput): Promise<CommitAn
   );
   if (push.code !== 0) throw fail("Der Push ist fehlgeschlagen", push);
   input.log.info("Branch gepusht", { branch: input.branch, commit: sha.slice(0, 12) });
-  return { commit: sha };
+  return withWarnings({ commit: sha });
 }

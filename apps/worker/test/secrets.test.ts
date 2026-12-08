@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { authSecrets, buildKnownSecrets, findSecret } from "../src/index.js";
+import { encodingsOf, parsePatternMode, scanForSecrets } from "../src/secrets.js";
+import { PATTERN_SAMPLES, VALUE, encodedSamples, knownValue } from "./secret-samples.js";
 
 const b64 = (s: string): string => Buffer.from(s).toString("base64");
 
@@ -42,5 +44,104 @@ describe("findSecret", () => {
     expect(findSecret(Buffer.concat([Buffer.from([0, 255, 1]), Buffer.from("geheim-wert-123"), Buffer.from([0])]), known)).toBe("S");
     expect(findSecret("a geheim-wert-123 b", known)).toBe("S");
     expect(findSecret(Buffer.from([0, 1, 2]), known)).toBeUndefined();
+  });
+});
+
+describe("encodingsOf", () => {
+  it("liefert Wert, Hex (klein/groß), URL, Base64 (Versatz 0/1/2, auch base64url) und JSON-Escape; verwirft Kurzes und Doppeltes", () => {
+    const forms = encodingsOf(VALUE);
+    expect(forms).toContain(VALUE);
+    expect(forms).toContain(Buffer.from(VALUE).toString("hex"));
+    expect(forms).toContain(Buffer.from(VALUE).toString("hex").toUpperCase());
+    expect(forms).toContain(encodeURIComponent(VALUE));
+    expect(new Set(forms).size).toBe(forms.length);
+    expect(forms.every((f) => f.length >= 8)).toBe(true);
+    expect(encodingsOf("kurz")).not.toContain("kurz"); // der Wert selbst unter 8 Zeichen entfällt; Formen werden nur für Werte ab 8 Zeichen gebildet (buildKnownSecrets)
+  });
+
+  it("JSON-Escape nur, wenn er sich vom Wert unterscheidet", () => {
+    expect(encodingsOf('abc"defghij\\k')).toContain('abc\\"defghij\\\\k');
+    expect(encodingsOf("abcdefghijkl").filter((f) => f === "abcdefghijkl")).toHaveLength(1);
+  });
+});
+
+describe("Kodierungen im Fund: je Form ein Treffer mit dem richtigen Namen, nie der Wert im Ergebnis", () => {
+  for (const [name, text] of Object.entries(encodedSamples())) {
+    it(name, async () => {
+      const known = await buildKnownSecrets({ secretNames: ["MEIN_SECRET"], source: () => VALUE });
+      expect(findSecret(text, known)).toBe("MEIN_SECRET");
+      const scanned = scanForSecrets(Buffer.from(text), known, "block");
+      expect(scanned.known).toBe("MEIN_SECRET");
+      expect(JSON.stringify(scanned)).not.toContain(VALUE);
+    });
+  }
+
+  it("Base64 mitten in einer Datei in allen Ausrichtungen (Präfix 0 bis 5, Suffix 0 bis 3 Zeichen)", () => {
+    for (let p = 0; p <= 5; p++) {
+      for (let s = 0; s <= 3; s++) {
+        const text = Buffer.from(`${"x".repeat(p)}${VALUE}${"y".repeat(s)}`).toString("base64");
+        expect(findSecret(text, knownValue), `Präfix ${p}, Suffix ${s}`).toBe("MEIN_SECRET");
+      }
+    }
+  });
+
+  it("base64url wird erkannt", () => {
+    const text = Buffer.from(`xx${VALUE}`).toString("base64url");
+    expect(findSecret(text, knownValue)).toBe("MEIN_SECRET");
+  });
+
+  it("harmloser Text und Werte unter 8 Zeichen: kein Treffer", async () => {
+    expect(findSecret("nichts Geheimes, auch nicht tok_Geheim", knownValue)).toBeUndefined();
+    const known = await buildKnownSecrets({ secretNames: ["KURZ"], source: () => "kurz123" });
+    expect(known).toEqual([]);
+    expect(findSecret("kurz123", known)).toBeUndefined();
+  });
+});
+
+describe("Muster ohne bekannten Wert (scanForSecrets)", () => {
+  for (const [name, sample] of Object.entries(PATTERN_SAMPLES)) {
+    it(`${name}: Treffer bei warn und block, nicht bei off; das Ergebnis enthält nur den Namen`, () => {
+      const data = Buffer.from(`config\n+token = "${sample}"\nende\n`);
+      for (const mode of ["warn", "block"] as const) {
+        const result = scanForSecrets(data, [], mode);
+        expect(result.patterns).toEqual([name]);
+        expect(JSON.stringify(result)).not.toContain(sample);
+      }
+      expect(scanForSecrets(data, [], "off")).toEqual({ patterns: [] });
+    });
+  }
+
+  it("kein Fehlalarm bei kurzen Präfixen, Erwähnungen und gewöhnlichem Text", () => {
+    const harmless = [
+      "ghp_ kurz",
+      "ghp_abc123",
+      "github_pat_ ist der Präfix",
+      "sk-ant- ist der Anfang",
+      "AKIA1234",
+      "xAKIAABCD1234ABCD1234",
+      "AKIAABCD1234ABCD12345678", // zu lang
+      "-----BEGIN RSA PRIVATE KEY----- steht in der Dokumentation",
+      "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "const x = 1; // normaler Code",
+    ];
+    for (const text of harmless) expect(scanForSecrets(text, [], "block").patterns, text).toEqual([]);
+  });
+
+  it("bekannter Wert und Muster zusammen: beides im Ergebnis", () => {
+    const result = scanForSecrets(`${VALUE} ${PATTERN_SAMPLES["GitHub-Token (ghp_)"]}`, knownValue, "block");
+    expect(result).toEqual({ known: "MEIN_SECRET", patterns: ["GitHub-Token (ghp_)"] });
+  });
+
+  it("Treffer an der Grenze großer Daten wird nicht übersehen (Fenster mit Überlappung)", () => {
+    const pad = Buffer.alloc(8 * 1024 * 1024 - 10, "a");
+    const data = Buffer.concat([pad, Buffer.from(` ${PATTERN_SAMPLES["GitHub-Token (ghp_)"]} `)]);
+    expect(scanForSecrets(data, [], "block").patterns).toEqual(["GitHub-Token (ghp_)"]);
+  });
+
+  it("parsePatternMode: ungültige Werte gelten als block", () => {
+    expect(parsePatternMode("warn")).toBe("warn");
+    expect(parsePatternMode("off")).toBe("off");
+    expect(parsePatternMode("irgendwas")).toBe("block");
+    expect(parsePatternMode(undefined)).toBe("block");
   });
 });
