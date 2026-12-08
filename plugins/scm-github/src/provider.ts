@@ -131,7 +131,7 @@ export function describeError(error: unknown, action: string, token: string | un
     e.status === 401
       ? " – das Token ist ungültig oder abgelaufen (GITHUB_TOKEN)"
       : e.status === 403
-        ? " – dem Token fehlt die Berechtigung (nötig: Contents und Pull requests je „Read and write“, zum Lesen von Reviews genügt Pull requests „Read“, für die CI-Reparatur auch Checks „Read“ und Actions „Read and write“) oder das Limit der API ist erreicht"
+        ? " – dem Token fehlt die Berechtigung (nötig: Contents und Pull requests je „Read and write“, zum Lesen von Reviews genügt Pull requests „Read“, für die CI-Reparatur auch Actions „Read and write“) oder das Limit der API ist erreicht"
         : e.status === 404
           ? " – Repo oder Pull Request nicht gefunden, oder das Token hat darauf keinen Zugriff"
           : "";
@@ -293,19 +293,50 @@ export class GithubProvider implements ScmProvider {
 
   // ---- CI (Entscheidung 0022) --------------------------------------------
 
-  /** Kopf-Commit des PR und alle Check-Runs dazu (höchstens MAX_PAGES Seiten je 100). */
+  /**
+   * Kopf-Commit des PR und alle Check-Runs dazu (höchstens MAX_PAGES Seiten je 100). Fein granulierte Tokens können die
+   * Check-Runs nicht lesen (das Recht „Checks“ gibt es dort nicht; GitHub antwortet mit 403). Dann kommen die Jobs der
+   * Workflow-Läufe zum Kopf-Commit über die Actions-API (Recht Actions „Read“); bei GitHub Actions ist die ID eines Jobs
+   * dieselbe wie die seines Check-Runs, `getCheckLog` funktioniert also mit beiden.
+   */
   async getChecks(repoUrl: string, number: number): Promise<{ headSha: string; runs: CheckRun[] }> {
     const ref = parseRepoUrl(repoUrl);
     return this.call("CI-Läufe abfragen", async (octokit, signal) => {
       const headSha = (await octokit.rest.pulls.get({ ...ref, pull_number: number, request: { signal } })).data.head.sha;
       const runs: CheckRun[] = [];
-      for (let page = 1; page <= MAX_PAGES; page++) {
-        const res = await octokit.rest.checks.listForRef({ ...ref, ref: headSha, per_page: 100, page, request: { signal } });
-        runs.push(...res.data.check_runs.map(toCheckRun));
-        if (res.data.check_runs.length < 100 || runs.length >= res.data.total_count) break;
+      try {
+        for (let page = 1; page <= MAX_PAGES; page++) {
+          const res = await octokit.rest.checks.listForRef({ ...ref, ref: headSha, per_page: 100, page, request: { signal } });
+          runs.push(...res.data.check_runs.map(toCheckRun));
+          if (res.data.check_runs.length < 100 || runs.length >= res.data.total_count) break;
+        }
+        return { headSha, runs };
+      } catch (error) {
+        // Octokit-Fehler tragen den HTTP-Status; nur 403 (fehlendes Recht) führt zum Weg über die Actions-API.
+        if ((error as { status?: unknown }).status !== 403) throw error;
+        this.deps.log.debug("GitHub: Check-Runs nicht lesbar (403), lese die Jobs der Workflow-Läufe über die Actions-API");
       }
-      return { headSha, runs };
+      return { headSha, runs: await this.workflowJobs(octokit, ref, headSha, signal) };
     });
+  }
+
+  /** Jobs aller Workflow-Läufe zum Commit (je Lauf der neueste Versuch), abgebildet auf `CheckRun`; höchstens MAX_PAGES Seiten je Liste. */
+  private async workflowJobs(octokit: Octokit, ref: RepoRef, headSha: string, signal: AbortSignal): Promise<CheckRun[]> {
+    const runIds: number[] = [];
+    for (let page = 1; page <= MAX_PAGES; page++) {
+      const res = await octokit.rest.actions.listWorkflowRunsForRepo({ ...ref, head_sha: headSha, per_page: 100, page, request: { signal } });
+      runIds.push(...res.data.workflow_runs.map((r) => r.id));
+      if (res.data.workflow_runs.length < 100) break;
+    }
+    const jobs: CheckRun[] = [];
+    for (const runId of runIds) {
+      for (let page = 1; page <= MAX_PAGES; page++) {
+        const res = await octokit.rest.actions.listJobsForWorkflowRun({ ...ref, run_id: runId, filter: "latest", per_page: 100, page, request: { signal } });
+        jobs.push(...res.data.jobs.map(toCheckRun));
+        if (res.data.jobs.length < 100) break;
+      }
+    }
+    return jobs;
   }
 
   /**

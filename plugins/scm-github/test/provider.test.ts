@@ -228,6 +228,61 @@ describe("getChecks", () => {
     expect(pages).toEqual(["1", "2"]);
   });
 
+  it("403 bei den Check-Runs (fein granuliertes Token): Jobs der Workflow-Läufe über die Actions-API", async () => {
+    const runsQuery: (string | null)[] = [];
+    const jobsQuery: (string | null)[] = [];
+    server.use(
+      http.get(`${API}/pulls/7`, () => HttpResponse.json({ ...prJson(), head: { sha: "abc123" } })),
+      http.get(`${API}/commits/abc123/check-runs`, () => HttpResponse.json({ message: "Resource not accessible by personal access token" }, { status: 403 })),
+      http.get(`${API}/actions/runs`, ({ request }) => {
+        runsQuery.push(new URL(request.url).searchParams.get("head_sha"));
+        return HttpResponse.json({ total_count: 2, workflow_runs: [{ id: 10 }, { id: 11 }] });
+      }),
+      http.get(`${API}/actions/runs/:runId/jobs`, ({ request, params }) => {
+        jobsQuery.push(new URL(request.url).searchParams.get("filter"));
+        const jobs = params.runId === "10" ? [checkJson(101, { conclusion: "failure" }), checkJson(102, { status: "waiting", conclusion: null })] : [checkJson(111)];
+        return HttpResponse.json({ total_count: jobs.length, jobs });
+      }),
+    );
+    const r = await provider().getChecks!(REPO, 7);
+    expect(r.headSha).toBe("abc123");
+    expect(r.runs).toEqual([
+      { id: "101", name: "job-101", status: "completed", conclusion: "failure", url: "https://github.com/acme/widgets/actions/runs/1/job/101" },
+      { id: "102", name: "job-102", status: "queued", url: "https://github.com/acme/widgets/actions/runs/1/job/102" },
+      { id: "111", name: "job-111", status: "completed", conclusion: "success", url: "https://github.com/acme/widgets/actions/runs/1/job/111" },
+    ]);
+    expect(runsQuery).toEqual(["abc123"]);
+    expect(jobsQuery).toEqual(["latest", "latest"]);
+  });
+
+  it("andere Fehler bei den Check-Runs: kein Weg über die Actions-API", async () => {
+    let actionsCalled = false;
+    server.use(
+      http.get(`${API}/pulls/7`, () => HttpResponse.json({ ...prJson(), head: { sha: "abc123" } })),
+      http.get(`${API}/commits/abc123/check-runs`, () => HttpResponse.json({ message: "Server Error" }, { status: 500 })),
+      http.get(`${API}/actions/runs`, () => {
+        actionsCalled = true;
+        return HttpResponse.json({ total_count: 0, workflow_runs: [] });
+      }),
+    );
+    const error = await provider().getChecks!(REPO, 7).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ScmError);
+    expect(actionsCalled).toBe(false);
+  });
+
+  it("403 auch bei der Actions-API: klare Meldung mit dem nötigen Recht, ohne Token", async () => {
+    server.use(
+      http.get(`${API}/pulls/7`, () => HttpResponse.json({ ...prJson(), head: { sha: "abc123" } })),
+      http.get(`${API}/commits/abc123/check-runs`, () => HttpResponse.json({ message: "Forbidden" }, { status: 403 })),
+      http.get(`${API}/actions/runs`, () => HttpResponse.json({ message: "Forbidden" }, { status: 403 })),
+    );
+    const error = await provider().getChecks!(REPO, 7).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ScmError);
+    expect((error as ScmError).status).toBe(403);
+    expect(String((error as ScmError).message)).toContain("Actions „Read and write“");
+    expect(String((error as ScmError).message)).not.toContain(TOKEN);
+  });
+
   it("Fehler: klare Meldung ohne Token", async () => {
     server.use(http.get(`${API}/pulls/7`, () => HttpResponse.json({ message: "Not Found" }, { status: 404 })));
     const error = await provider().getChecks!(REPO, 7).catch((e: unknown) => e);
