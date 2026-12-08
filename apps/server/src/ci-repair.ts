@@ -5,7 +5,7 @@ import type { CheckRun, Id, Logger, Project, ScmProvider, Task } from "@quine/pl
 import { MAX_EXCERPT, MAX_FAILURES, buildFailures, neutralizeLog, type Failure, type FailureInput } from "./ci-log.js";
 import type { TrackerRegistry } from "./intake.js";
 import type { PullRequestRef, ScmEntry } from "./pull-requests.js";
-import { REGISTRY, type SettingsService } from "./settings.js";
+import { REGISTRY, type IntSettingDef, type SettingsService } from "./settings.js";
 import { withMarker } from "./ticket-comment.js";
 import type { UnitOfWork } from "./unit.js";
 import type { TaskWorkflow } from "./workflow.js";
@@ -30,7 +30,7 @@ import type { TaskWorkflow } from "./workflow.js";
 /** Wartezeit nach dem Neustart, bis ohne neue Läufe trotzdem weitergemacht wird (Läufe gingen verloren oder der Neustart blieb aus). */
 export const RERUN_WAIT_MS = 30 * 60_000;
 
-const FIX_SETTING = REGISTRY.find((e) => e.key === "ci.maxFixAttempts");
+const FIX_SETTING = REGISTRY.find((e): e is IntSettingDef => e.key === "ci.maxFixAttempts" && e.type === "int");
 
 const failureSchema = z.object({ name: z.string(), url: z.string().optional(), log: z.string() });
 export const fixSchema = z.object({ attempt: z.number().int().min(1), headSha: z.string().regex(/^[0-9a-f]{40,64}$/, "Commit-ID (SHA) erwartet"), failures: z.array(failureSchema).max(MAX_FAILURES) });

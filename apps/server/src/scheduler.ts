@@ -19,6 +19,9 @@ const IN_PROGRESS: ReadonlySet<Run["status"]> = new Set(["queued", "running", "l
  */
 export type ExternalBlocker = (taskId: Id, context: { task: Task; project: Project }) => boolean | Promise<boolean>;
 
+/** Plant das Projekt schon vor den Abhängigkeiten (`deps.planEarly`)? */
+export type PlanEarly = (projectId: Id) => boolean;
+
 export interface Candidate {
   task: Task;
   project: Project;
@@ -32,12 +35,21 @@ export interface Candidate {
  *
  * - `maxParallelRuns` je Projekt (Läufe `queued`/`running` zählen),
  * - Priorität (0 = höchste), bei Gleichstand die ältere Aufgabe,
- * - `isExternallyBlocked`: `build` wartet auch auf offene Blocker ohne Quine-Aufgabe (planen darf Quine trotzdem);
- * - `dependsOn`: Nur `build` wartet, bis alle Abhängigkeiten `done` sind; geplant werden darf vorher
- *   (Entscheidung 0005, Punkt 7). Ist eine Abhängigkeit `cancelled` oder `failed`, bleibt der Build stehen.
+ * - `isExternallyBlocked`: `plan` und `build` warten auch auf offene Blocker ohne Quine-Aufgabe;
+ * - `dependsOn`: `plan` und `build` warten, bis alle Abhängigkeiten `done` sind (Entscheidung 0005, Punkt 7, geändert durch den
+ *   Nachtrag zu 0020). Ist eine Abhängigkeit `cancelled` oder `failed`, bleibt die Aufgabe stehen.
+ *   Ausnahme: Hat das Projekt `deps.planEarly` auf an, wird sofort geplant und nur der Build wartet (der Plan kann dann veralten).
  */
 export class Scheduler {
-  constructor(private externalBlocker?: ExternalBlocker) {}
+  constructor(
+    private externalBlocker?: ExternalBlocker,
+    private planEarly?: PlanEarly,
+  ) {}
+
+  /** Bindet die Abfrage `deps.planEarly` nachträglich (sie kommt aus den Einstellungen). */
+  setPlanEarly(fn: PlanEarly | undefined): void {
+    this.planEarly = fn;
+  }
 
   /** Bindet die Abfrage nachträglich (der Scheduler entsteht vor der Ticket-Annahme, die sie beantwortet). */
   setExternalBlocker(fn: ExternalBlocker | undefined): void {
@@ -66,8 +78,10 @@ export class Scheduler {
       if ((load.get(project.id) ?? 0) >= project.maxParallelRuns) continue;
       const runs = await tx.runs.list({ taskId: task.id });
       if (runs.some((r) => IN_PROGRESS.has(r.status))) continue;
-      if (kind === "build" && !(await this.dependenciesDone(tx, task))) continue;
-      if (kind === "build" && this.externalBlocker && (await this.externalBlocker(task.id, { task, project }))) continue;
+      // Der Build wartet immer; die Planung nur, solange das Projekt nicht früh plant.
+      if (kind === "plan" && this.planEarly?.(project.id)) return { task, project, kind };
+      if (!(await this.dependenciesDone(tx, task))) continue;
+      if (this.externalBlocker && (await this.externalBlocker(task.id, { task, project }))) continue;
       return { task, project, kind };
     }
     return undefined;
