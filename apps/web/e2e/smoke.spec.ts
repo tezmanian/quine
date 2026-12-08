@@ -61,6 +61,24 @@ test("von der Aufgabe bis zur Prüfung", async ({ page }) => {
   await expect(page.getByTestId("column-in-review")).toContainText("Begrüßung einbauen");
   await expect(page.getByTestId("column-in-review")).toContainText("Pull Request #1");
 
+  // ---- Seitenleiste mit Hauptmenü auf Board und Aufgabenseite (Board ist aktiv, auch auf der Aufgabenseite)
+  const menu = page.getByRole("navigation", { name: "Hauptmenü" });
+  await expect(menu).toBeVisible();
+  await expect(menu.getByRole("link", { name: "Board" })).toHaveAttribute("aria-current", "page");
+  await expect(page.getByTestId("worker-usage")).toContainText("Worker:");
+  await page.getByTestId("task-card").first().getByRole("link").first().click();
+  await expect(page).toHaveURL(/\/tasks\//);
+  await expect(menu).toBeVisible();
+  await expect(menu.getByRole("link", { name: "Board" })).toHaveAttribute("aria-current", "page");
+
+  // ---- Projektauswahl setzt ?project=<id>, „Alle Projekte“ entfernt es
+  await page.goto("/");
+  const select = page.getByTestId("project-select");
+  await select.selectOption({ label: "E2E-Projekt" });
+  await expect(page).toHaveURL(/[?&]project=/);
+  await select.selectOption({ label: "Alle Projekte" });
+  await expect(page).not.toHaveURL(/project=/);
+
   // ---- Das UI-Token gelangt nie in den Browser
   const html = await page.content();
   expect(html).not.toContain(UI_TOKEN);
@@ -75,4 +93,25 @@ test("Plugins: Liste, Formular aus dem Schema", async ({ page }) => {
   await form.getByRole("button", { name: "Speichern" }).click();
   await expect(form.getByTestId("form-ok")).toContainText("Gespeichert");
   expect(await page.content()).not.toContain(UI_TOKEN);
+});
+
+test("/login zeigt keine Seitenleiste und liefert keine Daten aus", async ({ request }) => {
+  const res = await request.get("/login");
+  const html = await res.text();
+  expect(html).not.toContain("E2E-Projekt");
+  expect(html).not.toContain("Worker:");
+  expect(html).not.toContain(UI_TOKEN);
+});
+
+test("schmales Fenster: Menü per Tastatur öffnen und mit Escape schließen", async ({ page }) => {
+  await page.setViewportSize({ width: 600, height: 800 });
+  await page.goto("/");
+  const toggle = page.getByRole("button", { name: "Menü" });
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByRole("navigation", { name: "Hauptmenü" })).toBeHidden();
+  await toggle.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("navigation", { name: "Hauptmenü" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("navigation", { name: "Hauptmenü" })).toBeHidden();
 });

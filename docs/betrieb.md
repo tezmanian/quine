@@ -32,7 +32,8 @@ cp worker-plugins.example.json worker-plugins.json
    - Tokens zufällig erzeugen: `openssl rand -hex 32` für `QUINE_WORKER_TOKEN` und `QUINE_UI_TOKEN`; dazu `QUINE_WEB_PASSWORD`.
    - Adressen so, wie der **Browser** sie erreicht (Pflicht, `localhost` funktioniert auf einem Server nicht), z. B. bei `192.168.1.50`: `QUINE_WEB_PUBLIC_URL=http://192.168.1.50:3000`,
      `QUINE_WEB_ORIGIN=http://192.168.1.50:3000`, `QUINE_SERVER_PUBLIC_URL=http://192.168.1.50:3001`.
-   - `GITHUB_TOKEN` (fein granuliert: Contents, Pull requests und Issues je „Read and write“; Workflows „Read and write“ nur, wenn Quine CI-Dateien ändern darf) und `CLAUDE_CODE_OAUTH_TOKEN` (`claude setup-token`).
+   - `GITHUB_TOKEN` (fein granuliert: Contents, Pull requests und Issues je „Read and write“; Workflows „Read and write“ nur, wenn Quine CI-Dateien ändern darf) und `CLAUDE_CODE_OAUTH_TOKEN` (`claude setup-token`). Für die Reparatur roter CI braucht das GitHub-Token zusätzlich Actions „Read and write“.
+   - `QUINE_NETWORK_EXTRA=registry.npmjs.org`: Die Sandbox des Agents erreicht sonst nur `api.anthropic.com`; ohne die npm-Registry kann der Agent kein `pnpm install` ausführen und baut ohne Tests und Typecheck.
 2. **Docker-GID** der Gruppe des Sockets auslesen und als `DOCKER_GID` eintragen (der Worker läuft nicht als root, `group_add` gibt ihm Zugriff):
    ```bash
    stat -c %g /var/run/docker.sock
@@ -113,6 +114,7 @@ docker compose ps                 # Zustand und Healthchecks
   Container nicht derselbe wie auf dem Host. In `deploy/docker-compose.yml` muss der Mount `<Pfad>:<Pfad>` lauten und `QUINE_WORK_DIR` denselben Pfad
   haben; der Docker-Socket muss eingehängt sein. Die Prüfung läuft zusammen mit der Prüfung der Image-Version (`QUINE_CHECK_IMAGE_VERSION`, Standard an).
 - **„… nicht beschreibbar“:** Das Verzeichnis gehört nicht UID/GID 1000 (Abschnitt 2, Punkt 3).
+- **Agent meldet, dass `pnpm install` scheitert oder Tests nicht laufen:** `QUINE_NETWORK_EXTRA` in `deploy/.env` fehlt (siehe oben); nach dem Eintragen `docker compose up -d worker`.
 - **Zugriff auf Docker verweigert:** `DOCKER_GID` stimmt nicht mit `stat -c %g /var/run/docker.sock` überein.
 - **Live-Anzeige bleibt leer:** Der Browser erreicht `QUINE_SERVER_PUBLIC_URL` nicht (Port 3001 offen?) oder `QUINE_WEB_ORIGIN` passt nicht zur Adresse der Web-UI.
 - **Compose meldet „… fehlt in deploy/.env“:** Pflichtwert nicht gesetzt (`QUINE_WORKER_TOKEN`, `QUINE_UI_TOKEN`, `QUINE_WEB_PASSWORD`, `DOCKER_GID`).

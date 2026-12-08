@@ -18,19 +18,21 @@ export { runGitBuffer, type BufferResult, type GitBufferRunner };
  */
 
 export type PatchResult =
-  /** Keine Änderungen gegenüber dem Standard-Branch */
+  /** Keine Änderungen gegenüber dem Startstand */
   | { kind: "none" }
   | { kind: "ok"; data: Buffer; /** Hinweise (Muster bei `warn`): nur Namen */ warnings?: string[] }
   /** Größer als `maxBytes` (`bytes` ist dann mindestens die Grenze) */
   | { kind: "too-large"; bytes: number }
   /** Enthält einen bekannten Secret-Wert (alle Formen) oder, bei `block`, ein Secret-Muster */
   | { kind: "secret" }
-  /** `refs/remotes/origin/HEAD` fehlt: Es gibt keine Basis */
+  /** Der Startstand des Klons (`baseSha`) fehlt oder ist ungültig: Es gibt keine Basis */
   | { kind: "no-base" };
 
 export interface CreatePatchInput {
   /** Klon auf dem Host */
   dir: string;
+  /** Startstand des Klons, den der Worker vor dem Agent festgehalten hat; Basis des Patches (nie eine Referenz aus dem Klon) */
+  baseSha: string;
   /** Alle bekannten Secrets des Workers (`buildKnownSecrets`): Werte darin dürfen nicht im Patch stehen */
   secrets: readonly NamedSecret[];
   /** Einstellung `secrets.patterns` des Projekts (Standard `block`) */
@@ -41,7 +43,6 @@ export interface CreatePatchInput {
   log: Logger;
 }
 
-const BASE = "refs/remotes/origin/HEAD";
 /** Alles unter `.quine/` gehört dem Worker (Plan, Notizen) und kommt nie in einen Patch. */
 const EXCLUDE_QUINE = [":(exclude).quine"];
 /** Zusatz zu `maxBytes` für `maxBuffer`: Ein Puffer knapp über der Grenze genügt, um „zu groß“ sicher zu erkennen. */
@@ -61,6 +62,8 @@ export async function createPatch(input: CreatePatchInput): Promise<PatchResult>
   await assertCloneConfig(async (args) => text(args), "es wird kein Patch erzeugt");
   excludeWorkDir(input.dir);
 
+  if (!/^[0-9a-f]{40,64}$/.test(input.baseSha)) return { kind: "no-base" };
+  const BASE = input.baseSha;
   const base = await text(["rev-parse", "--verify", "--quiet", `${BASE}^{commit}`]);
   if (base.code !== 0) return { kind: "no-base" };
   const ahead = await text(["rev-list", "--count", `${BASE}..HEAD`]);

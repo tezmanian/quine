@@ -178,7 +178,10 @@ describe("Ende-zu-Ende: Aufgabe von der Planung bis zur Prüfung", () => {
     const buildTask = s.agent.runs?.[1]?.task as AgentTask;
     expect(buildTask).toMatchObject({ runId: buildRun.id, phase: "build" });
     expect(buildTask.prompt).toContain("Login mit E-Mail"); // der freigegebene Plan
-    expect(buildTask.prompt).toContain("Committe nicht und pushe nicht");
+    expect(buildTask.prompt).toContain("Committe lokal in sinnvollen Schritten");
+    expect(buildTask.prompt).toContain("<paket>: <was>");
+    expect(buildTask.prompt).toContain("Pushe nie");
+    expect(buildTask.prompt).not.toContain("Committe nicht");
 
     // Ereignisse des Agenten kommen unverändert an, danach die Dateien aus git status
     const events = runEvents(s, buildRun.id);
@@ -384,7 +387,11 @@ describe("Ende-zu-Ende: Fehler", () => {
     await s.start();
     await waitFor(async () => (await statusOf(s, t.id)) === "in-review", 10_000);
     const build = (await s.runsOf(t.id)).find((r) => r.phase === "build") as Run;
-    expect(runEvents(s, build.id).filter((e) => e.type === "file_change")).toEqual([{ type: "file_change", path: "src/a.ts" }]); // nur das des Agenten
+    // das des Agenten und die Dateien aus den Commits (git status fällt aus)
+    expect(runEvents(s, build.id).filter((e) => e.type === "file_change")).toEqual([
+      { type: "file_change", path: "src/a.ts" },
+      { type: "file_change", path: "src/a.ts" },
+    ]);
   });
 
   it("Ergebnis lässt sich nicht melden (Server antwortet nicht): unreported, trotzdem aufgeräumt; der Server vergibt den Job nach Ablauf neu", async () => {

@@ -139,6 +139,13 @@ export function decisionsTask(plans: readonly Plan[], decisions: DecisionsSettin
   ].join("\n");
 }
 
+/** Auftrag zum Committen in build- und fix-Läufen (Entscheidung 0026); Plan und Review committen nichts. */
+const COMMIT_ORDER = [
+  "Committe lokal in sinnvollen Schritten: je abgeschlossenem Teilschritt ein Commit, die Tests sind dabei grün; die Nachricht ist kurz, auf Deutsch und im Stil `<paket>: <was>`.",
+  "Pushe nie (du hast keine Zugangsdaten), committe nie etwas unter `.quine/`, schreibe keine vorhandene Geschichte um (kein rebase, reset oder amend auf Commits vor dem Start, keine Merge-Commits) und greife nicht in `.git` oder Referenzen ein.",
+  "Übrige Änderungen committet der Worker nach dem Lauf.",
+].join(" ");
+
 /** Prompt für die Umsetzung eines freigegebenen Plans. */
 export function buildPrompt(
   task: Pick<Task, "title" | "body">,
@@ -165,7 +172,7 @@ export function buildPrompt(
     "",
     ...(resumed ? [RESUMED_NOTE, ""] : []),
     ...(decisionsText === "" ? [] : [decisionsText, ""]),
-    "Führe vorhandene Tests aus und stelle sicher, dass sie bestehen. Committe nicht und pushe nicht: Das übernimmt der Worker nach dem Lauf.",
+    `Führe vorhandene Tests aus und stelle sicher, dass sie bestehen. ${COMMIT_ORDER}`,
     "Antworte am Ende mit einer kurzen Zusammenfassung dessen, was du geändert hast.",
   ]
     .filter((line, i, all) => !(line === "" && all[i - 1] === ""))
@@ -221,7 +228,7 @@ export function fixPrompt(task: Pick<Task, "title" | "body">, plans: readonly Pl
     "",
     ...blocks,
     ...(resumed ? [RESUMED_NOTE, ""] : []),
-    "Führe die betroffenen Tests aus und stelle sicher, dass sie bestehen. Committe nicht und pushe nicht: Das übernimmt der Worker nach dem Lauf.",
+    `Führe die betroffenen Tests aus und stelle sicher, dass sie bestehen. ${COMMIT_ORDER}`,
     "Antworte am Ende mit einer kurzen Zusammenfassung: Was war die Ursache, was hast du geändert (und, falls du einen Test geändert hast, warum).",
   ]
     .filter((line, i, all) => !(line === "" && all[i - 1] === ""))

@@ -1,11 +1,15 @@
 @import "tailwindcss";
 
 @theme inline {
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
+
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
   --color-card-foreground: var(--card-foreground);
   --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
   --color-primary-foreground: var(--primary-foreground);
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
@@ -17,25 +21,53 @@
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-border: var(--border);
+
+  /* Status: Punktfarben (Planung nur als Punkt oder Rand, nie als Text auf Weiß) */
+  --color-status-plan: #a1a1aa;
+  --color-status-wait: #d97706;
+  --color-status-run: #2563eb;
+  --color-status-review: #7c3aed;
+  --color-status-done: #16a34a;
+  --color-status-error: #b91c1c;
+
+  /* Status-Chips: Hintergrund und Text */
+  --color-chip-plan: #f4f4f5;
+  --color-chip-plan-text: #3f3f46;
+  --color-chip-wait: #fef3c7;
+  --color-chip-wait-text: #92400e;
+  --color-chip-run: #dbeafe;
+  --color-chip-run-text: #1e40af;
+  --color-chip-review: #ede9fe;
+  --color-chip-review-text: #5b21b6;
+  --color-chip-done: #dcfce7;
+  --color-chip-done-text: #166534;
+  --color-chip-error: #fee2e2;
+  --color-chip-error-text: #991b1b;
+  --color-chip-prio0: #ffedd5;
+  --color-chip-prio0-text: #9a3412;
 }
 
 :root {
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.2 0 0);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.2 0 0);
-  --primary: oklch(0.25 0 0);
-  --primary-foreground: oklch(0.98 0 0);
-  --secondary: oklch(0.96 0 0);
-  --secondary-foreground: oklch(0.25 0 0);
-  --muted: oklch(0.96 0 0);
-  --muted-foreground: oklch(0.45 0 0);
-  --accent: oklch(0.94 0 0);
-  --accent-foreground: oklch(0.25 0 0);
-  --destructive: oklch(0.55 0.2 27);
-  --border: oklch(0.9 0 0);
-  --input: oklch(0.85 0 0);
-  --ring: oklch(0.55 0.1 250);
+  --background: #f4f4f5;
+  --foreground: #18181b;
+  --card: #ffffff;
+  --card-foreground: #18181b;
+  --primary: #1d4ed8;
+  --primary-hover: #1e3a8a;
+  --primary-foreground: #ffffff;
+  --secondary: #f4f4f5;
+  --secondary-foreground: #18181b;
+  --muted: #f4f4f5;
+  --muted-foreground: #52525b;
+  --accent: #e4e4e7;
+  --accent-foreground: #18181b;
+  --destructive: #b91c1c;
+  --border: #e4e4e7;
+  --input: #71717a;
+  --ring: #1d4ed8;
+  --sidebar: #fafafa;
 }
 
 @layer base {
@@ -45,5 +77,15 @@
   body {
     background: var(--background);
     color: var(--foreground);
+  }
+  /* Sichtbarer Fokusring für alle Bedienelemente */
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+  code,
+  pre,
+  kbd {
+    font-family: var(--font-mono);
   }
 }

@@ -1,6 +1,5 @@
 "use client";
 
-import { usePathname } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { FactoryEvent } from "@quine/plugin-sdk";
 import { afterClose, backoffMs, shouldStopOnTicketStatus } from "@/lib/events-retry";
@@ -13,7 +12,7 @@ interface EventsContextValue {
   connected: boolean;
   /** Zählt bei jedem (Wieder-)Aufbau der Verbindung hoch: Wer Verlauf geladen hat, lädt dann neu. */
   generation: number;
-  /** Schließt die Verbindung und verbindet nicht wieder (vor dem Abmelden); erst nach dem Verlassen von `/login` geht es weiter. */
+  /** Schließt die Verbindung und verbindet nicht wieder (vor dem Abmelden); der Provider liegt nur im Rahmen `(app)`, `/login` hat keinen. */
   disconnect(): void;
 }
 
@@ -37,9 +36,6 @@ export function EventsProvider({ children }: { children: ReactNode }) {
   const listeners = useRef(new Set<Listener>());
   const [connected, setConnected] = useState(false);
   const [generation, setGeneration] = useState(0);
-  // Auf `/login` gibt es keine Sitzung: keine Verbindung. Wer sich anmeldet und die Seite verlässt, verbindet neu.
-  const pathname = usePathname();
-  const onLogin = pathname === "/login";
   const stopCurrent = useRef<() => void>(() => undefined);
   const disconnect = useCallback(() => stopCurrent.current(), []);
 
@@ -51,10 +47,6 @@ export function EventsProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    if (onLogin) {
-      setConnected(false);
-      return undefined;
-    }
     let stopped = false;
     let socket: WebSocket | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -126,7 +118,7 @@ export function EventsProvider({ children }: { children: ReactNode }) {
       socket?.close();
       stopCurrent.current = () => undefined;
     };
-  }, [onLogin]);
+  }, []);
 
   const value = useMemo(() => ({ subscribe, connected, generation, disconnect }), [subscribe, connected, generation, disconnect]);
   return <EventsContext.Provider value={value}>{children}</EventsContext.Provider>;

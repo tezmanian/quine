@@ -90,7 +90,7 @@ export function LiveLog({ runs }: { runs: LogRun[] }) {
           </div>
         );
       })}
-      <div className="rounded-md border bg-muted/40 p-3" data-testid="live-log" aria-live="polite">
+      <div className="font-mono rounded-md border bg-muted/40 p-3" data-testid="live-log" aria-live="polite">
         <h3 className="mb-2 text-sm font-medium">Live-Log</h3>
         {loading && <p className="text-sm text-muted-foreground">Verlauf wird geladen …</p>}
         {!loading && lines.length === 0 && <p className="text-sm text-muted-foreground">Noch keine Ereignisse.</p>}
