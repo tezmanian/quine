@@ -83,6 +83,8 @@ services:
       QUINE_WORK_DIR: ${QUINE_WORK_DIR:-/srv/quine/work}
       GITHUB_TOKEN: ${GITHUB_TOKEN:-}
       CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
+      # Zusätzliche Hosts, die die Sandbox des Agents erreichen darf (Komma-getrennt), z. B. die npm-Registry für pnpm install
+      QUINE_NETWORK_EXTRA: ${QUINE_NETWORK_EXTRA:-}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - ${QUINE_WORK_DIR:-/srv/quine/work}:${QUINE_WORK_DIR:-/srv/quine/work}
