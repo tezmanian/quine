@@ -162,11 +162,14 @@ export class ReviewFeedbackIntake {
     this.deps.log.info("Änderungswunsch aus dem PR-Review übernommen", { taskId: task.id, review: review.id });
   }
 
-  /** Zeitpunkt des jüngsten Laufs mit PR (Ende, sonst Start); davor liegende Reviews gelten als behandelt. */
+  /**
+   * Start des jüngsten Laufs mit PR; davor liegende Reviews gelten als behandelt. Bewusst der Start, nicht das Ende: Ein Review,
+   * das während eines Laufs (z. B. einer CI-Reparatur) abgegeben wird, gilt dem neuen Stand und darf nicht verloren gehen.
+   */
   private async floorOf(task: Task): Promise<number | undefined> {
     const runs = (await this.deps.uow.read.runs.list({ taskId: task.id })).filter((r) => r.pullRequest !== undefined);
     runs.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-    const at = runs.at(-1)?.finishedAt ?? runs.at(-1)?.startedAt;
+    const at = runs.at(-1)?.startedAt ?? runs.at(-1)?.finishedAt;
     const ms = at === undefined ? Number.NaN : Date.parse(at);
     return Number.isNaN(ms) ? undefined : ms;
   }

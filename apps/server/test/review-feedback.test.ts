@@ -282,6 +282,16 @@ describe("Auslöser und Grenzen", () => {
     expect(typeof calls(h, "listReviewFeedback")[0]?.["since"]).toBe("string");
   });
 
+  it("ein Review, das während des jüngsten Laufs abgegeben wurde (nach dessen Start), zählt", async () => {
+    const h = await setup({ scmWithReviews: true, ...withApprovers([]) });
+    const { t, pr } = await inReview(h);
+    const run = (await h.quine.storage.runs.list({ taskId: t.id })).find((r) => r.pullRequest !== undefined);
+    if (!run?.startedAt) throw new Error("kein Lauf mit Start");
+    setReviews(h, pr, [review("alice", { createdAt: run.startedAt })]);
+    await poll(h);
+    expect((await h.getTask(t.id)).status).toBe("queued");
+  });
+
   it("Aufgabe nicht in-review: nichts, kein Aufruf des SCM", async () => {
     const h = await setup({ scmWithReviews: true, ...withApprovers([]) });
     const { t, pr } = await inReview(h);
