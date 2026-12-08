@@ -19,6 +19,10 @@ export interface ActionState {
   message?: string;
   error?: string;
   fieldErrors?: Record<string, string>;
+  /** Einmalpasswort (Entscheidung 0023): nur im Zustand der Aktion, einmal angezeigt; nie in Cookie, Speicher oder Adresse */
+  oneTimePassword?: string;
+  /** Login des Benutzers, zu dem das Einmalpasswort gehört */
+  oneTimeFor?: string;
 }
 
 const text = (form: FormData, key: string): string => {
@@ -164,16 +168,19 @@ export async function formLoginAction(_prev: ActionState | undefined, form: Form
   const provider = text(form, "provider");
   const next = safeNext(text(form, "next"));
   const input: Record<string, string> = {};
+  let mustChange = false;
   for (const [key, value] of form.entries()) {
     if (typeof value === "string" && !["provider", "next"].includes(key) && !key.startsWith("$ACTION")) input[key] = value;
   }
   try {
     const { url, secure } = await buildCallbackUrl(provider);
-    await setSessionCookie(await api.completeLogin(provider, input, url, forwardedForOf(await headers())), secure);
+    const session = await api.completeLogin(provider, input, url, forwardedForOf(await headers()));
+    await setSessionCookie(session, secure);
+    mustChange = session.mustChange === true;
   } catch (error) {
     return fail(error);
   }
-  redirect(next);
+  redirect(mustChange ? "/password" : next);
 }
 
 /** Abmelden: Sitzung beim Server beenden, Cookie löschen. Der Browser hat zuvor seinen WebSocket geschlossen (`useEvents().disconnect`). */
@@ -211,6 +218,51 @@ export async function updateUserAction(_prev: ActionState | undefined, form: For
   }
   revalidatePath("/admin/users");
   return { ok: true, message: patch.disabled === true ? "Benutzer gesperrt; seine Sitzungen sind beendet." : patch.disabled === false ? "Benutzer entsperrt." : "Rolle geändert." };
+}
+
+/** Eigenes Passwort ändern (Entscheidung 0023); danach bleibt nur diese Sitzung, alle anderen sind beendet. */
+export async function changePasswordAction(_prev: ActionState | undefined, form: FormData): Promise<ActionState> {
+  const oldPassword = text(form, "oldPassword");
+  const newPassword = text(form, "newPassword");
+  if (oldPassword === "" || newPassword === "") return { ok: false, error: "Bitte das bisherige und das neue Passwort eingeben." };
+  if (newPassword !== text(form, "confirmPassword")) return { ok: false, error: "Die beiden neuen Passwörter sind nicht gleich." };
+  try {
+    await api.changePassword({ oldPassword, newPassword });
+  } catch (error) {
+    return fail(error);
+  }
+  redirect("/");
+}
+
+/** Admin legt einen lokalen Benutzer an; das Einmalpasswort kommt einmal im Zustand der Aktion zurück. */
+export async function createLocalUserAction(_prev: ActionState | undefined, form: FormData): Promise<ActionState> {
+  const login = text(form, "login").trim();
+  const displayName = text(form, "displayName").trim();
+  const role = text(form, "role");
+  if (login === "") return { ok: false, error: "Bitte einen Login eingeben." };
+  if (role !== "viewer" && role !== "member" && role !== "admin") return { ok: false, error: "Unbekannte Rolle" };
+  let result;
+  try {
+    result = await api.createLocalUser({ login, ...(displayName === "" ? {} : { displayName }), role });
+  } catch (error) {
+    return fail(error);
+  }
+  revalidatePath("/admin/users");
+  return { ok: true, message: "Benutzer angelegt. Das Einmalpasswort wird nur jetzt angezeigt.", oneTimePassword: result.oneTimePassword, oneTimeFor: login.toLowerCase() };
+}
+
+/** Admin setzt das Passwort eines lokalen Benutzers zurück; seine Sitzungen sind danach beendet. */
+export async function resetPasswordAction(_prev: ActionState | undefined, form: FormData): Promise<ActionState> {
+  const id = text(form, "id");
+  if (id === "") return { ok: false, error: "Benutzer fehlt" };
+  let result;
+  try {
+    result = await api.resetUserPassword(id);
+  } catch (error) {
+    return fail(error);
+  }
+  revalidatePath("/admin/users");
+  return { ok: true, message: "Passwort zurückgesetzt; die Sitzungen des Benutzers sind beendet. Das Einmalpasswort wird nur jetzt angezeigt.", oneTimePassword: result.oneTimePassword, oneTimeFor: text(form, "login") };
 }
 
 /** Löscht den Patch eines gescheiterten Laufs (Entscheidung 0019, Baustein A). */

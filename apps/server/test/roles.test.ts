@@ -86,6 +86,12 @@ describe("Rollenzuordnung", () => {
     expectAccess("PUT", "/api/plugins/x/config", "admin");
     expectAccess("DELETE", "/api/runs/x/patch", "admin");
     expectAccess("PATCH", "/api/users/x", "admin");
+    // auth-local (Entscheidung 0023)
+    expectAccess("POST", "/api/users", "admin");
+    expectAccess("POST", "/api/users/x/password-reset", "admin");
+    expectAccess("POST", "/api/auth/local/password", "viewer");
+    for (const key of ["POST /api/users", "POST /api/users/:id/password-reset"]) expect(ROUTE_ACCESS[key]).toBe("admin");
+    expect(ROUTE_ACCESS["POST /api/auth/local/password"]).toBe("viewer");
     for (const p of ["/api/export", "/api/import/preview", "/api/import"]) expectAccess("POST", p, "admin");
     expect(roleAllows("viewer", "member")).toBe(false);
     expect(roleAllows("admin", "member")).toBe(true);

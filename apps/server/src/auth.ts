@@ -4,6 +4,7 @@ import type { LoadedPlugin } from "@quine/core";
 import type { ServerConfig } from "./config.js";
 import { ApiError, notFound } from "./errors.js";
 import { uuidv7 } from "./ids.js";
+import { LOCAL_PROVIDER } from "./credentials.js";
 
 /** Laufzeiten (Entscheidung 0017): Sitzung 7 Tage gleitend, höchstens 30 Tage; `state` 10 Minuten. */
 export const SESSION_TTL_MS = 7 * 24 * 60 * 60_000;
@@ -24,6 +25,8 @@ export interface Actor {
   role: UserRole;
   /** Sitzung, mit der die Anfrage kam (fehlt bei `system`) */
   sessionId?: string;
+  /** Lokales Passwort muss geändert werden (Entscheidung 0023): bis dahin sperrt der Server fast alle Routen */
+  mustChange?: boolean;
 }
 export const SYSTEM: Actor = { id: "system", displayName: "system", role: "admin" };
 
@@ -33,6 +36,8 @@ export type SessionEnd = { sessionId: string } | { userId: string };
 export interface SessionInfo {
   sessionToken: string;
   expiresAt: string;
+  /** Nur bei `true` gesetzt: Die Web-UI schickt sofort auf „Passwort ändern“ */
+  mustChange?: boolean;
   user: PublicUser;
 }
 
@@ -170,7 +175,8 @@ export class AuthService {
       return;
     }
     // Der Admin aus QUINE_BOOTSTRAP_ADMIN kommt immer herein (so bleibt der Betreiber nicht ausgesperrt).
-    if (users.length === 0 && groups.length === 0 && this.deps.config.bootstrapAdmin === undefined) {
+    // Lokale Benutzer legt ein Admin an und sind damit zugelassen (Entscheidung 0023): leere Listen sperren sie nicht aus.
+    if (plugin.instance.id !== LOCAL_PROVIDER && users.length === 0 && groups.length === 0 && this.deps.config.bootstrapAdmin === undefined) {
       throw new ApiError(
         403,
         "nobody_allowed",
@@ -253,7 +259,9 @@ export class AuthService {
             : "Es gibt noch keinen Benutzer: Zuerst muss sich der Admin aus QUINE_BOOTSTRAP_ADMIN anmelden.",
         );
       }
-      if (!isBootstrapLogin && !allowed) {
+      // Vom Admin angelegte lokale Benutzer (Identität vorhanden) sind automatisch zugelassen.
+      const isLocalMember = existing !== undefined && identity.provider === LOCAL_PROVIDER;
+      if (!isBootstrapLogin && !allowed && !isLocalMember) {
         throw new ApiError(403, "forbidden", "Dieses Konto ist nicht zur Anmeldung freigegeben (allowedUsers/allowedGroups des auth-Plugins).");
       }
       let current: User | undefined = existing ? await store.users.get(existing.userId) : undefined;
@@ -283,7 +291,8 @@ export class AuthService {
     const token = randomBytes(32).toString("base64url");
     const expiresAt = new Date(this.now.getTime() + SESSION_TTL_MS).toISOString();
     await this.deps.store.sessions.insert({ id: uuidv7(), tokenHash: hashToken(token), userId: user.id, createdAt: stamp, expiresAt, lastSeenAt: stamp });
-    return { sessionToken: token, expiresAt, user: toPublic(user) };
+    const mustChange = (await this.deps.store.credentials.get(user.id))?.mustChange === true;
+    return { sessionToken: token, expiresAt, user: toPublic(user), ...(mustChange ? { mustChange } : {}) };
   }
 
   /** 401 „Anmeldung fehlgeschlagen: <erste Zeile>“; nie Stacktrace, nie Token oder Code. */
@@ -336,7 +345,8 @@ export class AuthService {
     if (expiresAt !== session.expiresAt && nowMs - Date.parse(session.lastSeenAt) >= RENEW_AFTER_MS) {
       await store.sessions.update(session.id, { lastSeenAt: this.now.toISOString(), expiresAt });
     }
-    return { id: user.id, displayName: user.displayName, role: user.role, sessionId: session.id };
+    const mustChange = (await store.credentials.get(user.id))?.mustChange === true;
+    return { id: user.id, displayName: user.displayName, role: user.role, sessionId: session.id, ...(mustChange ? { mustChange } : {}) };
   }
 
   /** Meldet ab: löscht die Sitzung (auch eine schon abgelaufene) und schließt ihre Live-Verbindungen. */
@@ -360,10 +370,11 @@ export class AuthService {
     return user !== undefined && !user.disabled;
   }
 
-  async me(actor: Actor): Promise<PublicUser | { id: string; displayName: string; role: UserRole }> {
+  async me(actor: Actor): Promise<(PublicUser | { id: string; displayName: string; role: UserRole }) & { mustChange?: boolean }> {
     if (actor.id === SYSTEM.id) return { ...SYSTEM };
     const user = await this.deps.store.users.get(actor.id);
-    return user ? toPublic(user) : { ...actor };
+    const mustChange = actor.mustChange === true ? { mustChange: true } : {};
+    return user ? { ...toPublic(user), ...mustChange } : { ...actor };
   }
 
   async listUsers(): Promise<UserView[]> {

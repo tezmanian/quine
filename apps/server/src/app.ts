@@ -181,6 +181,18 @@ const userPatch = z
   })
   .strict();
 
+const newLocalUser = z
+  .object({
+    login: z.string().trim().min(1).max(200),
+    displayName: z.string().trim().min(1).max(200).optional(),
+    role: z.enum(["admin", "member", "viewer"]),
+  })
+  .strict();
+const passwordBody = z.object({ oldPassword: z.string().max(10_000), newPassword: z.string().max(10_000) }).strict();
+
+/** Solange `mustChange` gilt (Entscheidung 0023), sind nur diese Routen offen. */
+const MUST_CHANGE_ALLOWED = new Set(["POST /api/auth/local/password", "GET /api/me", "POST /api/auth/logout"]);
+
 const claimBody = z
   .object({ kinds: z.array(z.string()).optional(), agent: z.string().trim().min(1).optional() })
   .strict();
@@ -243,6 +255,9 @@ export function createApp(quine: Quine): Hono {
     if (!actor) {
       return c.json({ error: { code: "unauthorized", message: "Sitzung fehlt, ist ungültig oder abgelaufen" } }, 401);
     }
+    if (actor.mustChange === true && !MUST_CHANGE_ALLOWED.has(`${c.req.method.toUpperCase()} ${c.req.path.replace(/\/+$/, "")}`)) {
+      return c.json({ error: { code: "password_change_required", message: "Das Passwort muss zuerst geändert werden" } }, 403);
+    }
     if (!roleAllows(actor.role, access)) {
       return c.json({ error: { code: "forbidden", message: "Dafür fehlt die Rolle" } }, 403);
     }
@@ -264,6 +279,10 @@ export function createApp(quine: Quine): Hono {
     if (/^Bearer\s+/i.test(c.req.header("authorization") ?? "")) return bearerForEvents(c, next);
     const binding = quine.tickets.consume(c.req.query("ticket"));
     if (binding !== undefined) {
+      // Wer sein Passwort ändern muss, darf auch mit einem älteren Ticket nicht mitlauschen.
+      if (binding.userId !== undefined && (await quine.credentials?.mustChange(binding.userId)) === true) {
+        return c.json({ error: { code: "password_change_required", message: "Das Passwort muss zuerst geändert werden" } }, 403);
+      }
       bindings.set(c.req.raw, binding);
       return next();
     }
@@ -350,6 +369,29 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
   api.get("/users", async (c) => c.json(await authService().listUsers()));
   // Ohne auth-Plugin leer (alle Aufrufer sind `system`). Schlanke Liste für die Anzeige von `createdBy`/`approval.by`.
   api.get("/users/names", async (c) => c.json(quine.auth ? await quine.auth.userNames() : []));
+  // Lokale Benutzer (Entscheidung 0023): Einmalpasswörter stehen nur in dieser einen Antwort, nie im Log.
+  const localService = (): NonNullable<Quine["credentials"]> => {
+    if (!quine.auth || !quine.credentials) throw new ApiError(404, "local_disabled", "Das Plugin auth-local ist nicht aktiv");
+    return quine.credentials;
+  };
+  api.post("/users", async (c) => {
+    const body = await readBody(c, newLocalUser);
+    const { user, oneTimePassword } = await localService().createUser(body);
+    c.header("Cache-Control", "no-store");
+    return c.json({ user: { id: user.id, login: body.login.trim().toLowerCase(), displayName: user.displayName, role: user.role, disabled: user.disabled, createdAt: user.createdAt }, oneTimePassword, mustChange: true }, 201);
+  });
+  api.post("/users/:id/password-reset", async (c) => {
+    const { oneTimePassword } = await localService().resetPassword(c.req.param("id"));
+    c.header("Cache-Control", "no-store");
+    return c.json({ oneTimePassword, mustChange: true });
+  });
+  api.post("/auth/local/password", async (c) => {
+    const { oldPassword, newPassword } = await readBody(c, passwordBody);
+    const actor = actorOf(c);
+    await localService().changePassword(actor.id, oldPassword, newPassword, actor.sessionId);
+    c.header("Cache-Control", "no-store");
+    return c.body(null, 204);
+  });
   api.patch("/users/:id", async (c) => c.json(await authService().updateUser(c.req.param("id"), await readBody(c, userPatch))));
 
   // ---- Projekte
