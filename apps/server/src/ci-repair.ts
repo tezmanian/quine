@@ -44,14 +44,14 @@ const commitSchema = z.object({
   /** IDs aller Läufe, die beim Neustart schon sichtbar waren */
   seenRunIds: z.array(z.string()).optional(),
 });
-const taskSchema = z.object({
+export const taskSchema = z.object({
   handledCommits: z.record(commitSchema).default({}),
   fixAttempts: z.number().int().min(0).default(0),
   pendingFix: fixSchema.optional(),
 });
 const stateSchema = z.object({ tasks: z.record(taskSchema).default({}) });
 type State = z.infer<typeof stateSchema>;
-type TaskState = z.infer<typeof taskSchema>;
+export type TaskState = z.infer<typeof taskSchema>;
 
 export interface CiRepairDeps {
   uow: UnitOfWork;
@@ -99,6 +99,15 @@ export class CiRepair {
 
   constructor(private readonly deps: CiRepairDeps) {
     this.file = join(deps.dataDir, "ci.json");
+  }
+
+  /** Nur lesend (Export, Entscheidung 0024): der aktuelle Zustand der gegebenen Aufgaben aus `ci.json`; kaputte Datei = leer. */
+  async exportState(taskIds: readonly Id[]): Promise<Record<Id, TaskState>> {
+    await this.chain;
+    const state = await this.load();
+    const out: Record<Id, TaskState> = {};
+    for (const id of taskIds) if (state.tasks[id] !== undefined) out[id] = structuredClone(state.tasks[id]);
+    return out;
   }
 
   // ---- Auswertung ------------------------------------------------------------

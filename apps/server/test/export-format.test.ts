@@ -1,0 +1,76 @@
+import { describe, expect, it } from "vitest";
+import { EXPORT_FORMAT, EXPORT_VERSION, MAX_EXPORT_BYTES, exportFileSchema, exportRequest } from "../src/transfer/format.js";
+
+const valid = () => ({
+  format: "quine-export",
+  version: 1,
+  exportedAt: "2026-12-08T10:00:00.000Z",
+  source: { quineVersion: "0.1.0" },
+  included: ["projects", "tasks", "users"],
+  users: [{ id: "u1", displayName: "Ada", role: "admin", disabled: false, createdAt: "2026-12-01T00:00:00.000Z", identities: [{ provider: "github", subject: "1", login: "ada" }] }],
+  projects: [
+    {
+      project: { id: "p1", name: "P", repoUrl: "https://example.test/r.git", scmPlugin: "@quine/plugin-scm-fake", automation: "suggest", intakeLabel: "quine", maxParallelRuns: 2 },
+      settings: { "agent.timeoutMs": 60000 },
+      tasks: [
+        {
+          task: { id: "t1", projectId: "p1", title: "T", body: "", source: { kind: "api" }, status: "new", priority: 1, dependsOn: [], createdAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-01T00:00:00.000Z" },
+          plans: [],
+          runs: [],
+          state: {},
+        },
+      ],
+    },
+  ],
+});
+
+describe("Exportformat", () => {
+  it("Konstanten", () => {
+    expect(EXPORT_FORMAT).toBe("quine-export");
+    expect(EXPORT_VERSION).toBe(1);
+    expect(MAX_EXPORT_BYTES).toBe(200 * 1024 * 1024);
+  });
+
+  it("akzeptiert eine gültige Datei", () => {
+    expect(exportFileSchema.safeParse(valid()).success).toBe(true);
+  });
+
+  it("lehnt eine unbekannte Version mit klarer Meldung ab", () => {
+    const r = exportFileSchema.safeParse({ ...valid(), version: 2 });
+    expect(r.success).toBe(false);
+    expect(JSON.stringify(r.error?.issues)).toContain("Unbekannte Version 2");
+  });
+
+  it("lehnt ein fehlendes oder falsches format ab", () => {
+    const { format: _format, ...without } = valid();
+    expect(exportFileSchema.safeParse(without).success).toBe(false);
+    const wrong = exportFileSchema.safeParse({ ...valid(), format: "etwas-anderes" });
+    expect(wrong.success).toBe(false);
+    expect(JSON.stringify(wrong.error?.issues)).toContain("Keine Quine-Exportdatei");
+  });
+
+  it("lehnt unbekannte Felder bei Benutzern ab (Passwort-Hash, Sitzung)", () => {
+    for (const extra of [{ passwordHash: "x" }, { tokenHash: "y" }, { sessions: [] }]) {
+      const file = valid();
+      Object.assign(file.users[0] as object, extra);
+      expect(exportFileSchema.safeParse(file).success, JSON.stringify(extra)).toBe(false);
+    }
+    const file = valid();
+    Object.assign(file.users[0]?.identities[0] as object, { passwordHash: "x" });
+    expect(exportFileSchema.safeParse(file).success).toBe(false);
+  });
+});
+
+describe("Auswahl (exportRequest)", () => {
+  it("akzeptiert jede Auswahl einzeln und kombiniert", () => {
+    for (const body of [{ projects: [{ id: "p" }] }, { global: true }, { plugins: true }, { users: true }, { projects: [{ id: "p", tasks: true, events: true }], global: true, plugins: true, users: true }]) {
+      expect(exportRequest.safeParse(body).success, JSON.stringify(body)).toBe(true);
+    }
+  });
+
+  it("lehnt leere Auswahl, Ereignisse ohne Aufgaben, Aufgaben ohne Projekt und doppelte Projekte ab", () => {
+    for (const body of [{}, { projects: [] }, { global: false }, { projects: [{ id: "p", events: true }] }, { projects: [{ id: "p", tasks: false, events: true }] }, { tasks: true }, { projects: [{ id: "p" }, { id: "p" }] }]) {
+      expect(exportRequest.safeParse(body).success, JSON.stringify(body)).toBe(false);
+    }
+  });
+});

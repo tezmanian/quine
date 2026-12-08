@@ -49,6 +49,17 @@ export interface UserView extends PublicUser {
   identities: { provider: string; login?: string; email?: string; avatarUrl?: string }[];
 }
 
+/** Ein Benutzer im Export: nur diese Felder. */
+export interface ExportedUser {
+  id: string;
+  displayName: string;
+  role: UserRole;
+  disabled: boolean;
+  createdAt: string;
+  lastLoginAt?: string;
+  identities: { provider: string; subject: string; login?: string }[];
+}
+
 export interface ProviderInfo {
   id: string;
   displayName: string;
@@ -357,6 +368,25 @@ export class AuthService {
           ...(i.email === undefined ? {} : { email: i.email }),
           ...(i.avatarUrl === undefined ? {} : { avatarUrl: i.avatarUrl }),
         })),
+    }));
+  }
+
+  /**
+   * Benutzer für den Export (Entscheidung 0024). Whitelist: nur Felder des SDK (`User`, `UserIdentity`) werden einzeln
+   * kopiert, nie ganze Zeilen; Sitzungen, Login-States und Passwort-Hashes (auth-local) bleiben außen vor.
+   */
+  async exportUsers(): Promise<ExportedUser[]> {
+    const identities = await this.deps.store.identities.list();
+    return (await this.deps.store.users.list()).map((u) => ({
+      id: u.id,
+      displayName: u.displayName,
+      role: u.role,
+      disabled: u.disabled,
+      createdAt: u.createdAt,
+      ...(u.lastLoginAt === undefined ? {} : { lastLoginAt: u.lastLoginAt }),
+      identities: identities
+        .filter((i) => i.userId === u.id)
+        .map((i) => ({ provider: i.provider, subject: i.subject, ...(i.login === undefined ? {} : { login: i.login }) })),
     }));
   }
 

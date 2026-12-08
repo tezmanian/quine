@@ -5,7 +5,7 @@ import { CurrentUserProvider, useCan, type CurrentUser } from "@/components/curr
 import { NoPermission } from "@/components/no-permission";
 import { can, requiredRole, type Action } from "@/lib/permissions";
 
-const ACTIONS: Action[] = ["createTask", "decidePlan", "cancelTask", "retryTask", "startTask", "requestChanges", "manageProjects", "configurePlugins", "saveSettings", "deletePatch", "manageUsers"];
+const ACTIONS: Action[] = ["createTask", "decidePlan", "cancelTask", "retryTask", "startTask", "requestChanges", "manageProjects", "configurePlugins", "saveSettings", "deletePatch", "manageUsers", "transferData"];
 
 describe("can(): liest nur die Antwort von /api/me", () => {
   it("erlaubt nur, was actions mit true meldet", () => {

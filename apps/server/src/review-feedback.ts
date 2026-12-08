@@ -1,7 +1,7 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { z } from "zod";
-import type { Logger, Project, ReviewFeedback, ScmProvider, Task } from "@quine/plugin-sdk";
+import type { Id, Logger, Project, ReviewFeedback, ScmProvider, Task } from "@quine/plugin-sdk";
 import { ApiError } from "./errors.js";
 import type { TrackerRegistry } from "./intake.js";
 import type { PullRequestRef, ScmEntry } from "./pull-requests.js";
@@ -28,9 +28,10 @@ import type { UnitOfWork } from "./unit.js";
 export const MAX_REVIEW_TEXT = 20_000;
 export const TRUNCATED_NOTE = "[gekürzt]";
 
-const taskSchema = z.object({ handled: z.record(z.string()).default({}) });
+export const taskSchema = z.object({ handled: z.record(z.string()).default({}) });
 const stateSchema = z.object({ tasks: z.record(taskSchema).default({}) });
 type State = z.infer<typeof stateSchema>;
+export type ReviewTaskState = z.infer<typeof taskSchema>;
 
 export interface ReviewFeedbackDeps {
   uow: UnitOfWork;
@@ -91,6 +92,15 @@ export class ReviewFeedbackIntake {
 
   constructor(private readonly deps: ReviewFeedbackDeps) {
     this.file = join(deps.dataDir, "reviews.json");
+  }
+
+  /** Nur lesend (Export, Entscheidung 0024): der aktuelle Zustand der gegebenen Aufgaben aus `reviews.json`; kaputte Datei = leer. */
+  async exportState(taskIds: readonly Id[]): Promise<Record<Id, ReviewTaskState>> {
+    await this.chain;
+    const state = await this.load();
+    const out: Record<Id, ReviewTaskState> = {};
+    for (const id of taskIds) if (state.tasks[id] !== undefined) out[id] = structuredClone(state.tasks[id]);
+    return out;
   }
 
   /** `TaskService` entsteht nach `PullRequests` und wird nachgereicht. */

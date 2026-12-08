@@ -53,6 +53,11 @@ export class PluginAdmin {
     private readonly isSecretSet: (name: string) => boolean = () => false,
   ) {}
 
+  /** Nur lesend (Export, Entscheidung 0024): der Inhalt von `plugins.json` (Konfiguration je Plugin, ohne Secrets). */
+  exportConfigs(): Record<string, Record<string, unknown>> {
+    return this.store.all();
+  }
+
   list(): PluginSummary[] {
     return this.entries.map((entry) => {
       const base: PluginSummary = { name: entry.manifest?.name ?? entry.dir, status: entry.status };

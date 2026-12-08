@@ -96,7 +96,7 @@ export function taskFromIssue(issue: Pick<TrackerIssue, "title" | "body" | "exte
 
 // ---- Zustand (intake.json) --------------------------------------------------
 
-type OutboxEntry =
+export type OutboxEntry =
   | { taskId: Id; kind: "status"; value: TaskStatus }
   | { taskId: Id; kind: "link"; value: string; title: string }
   /** `planId`: Plan-Kommentar; nach dem Senden wird der Zeitpunkt in `planCommentAt` gemerkt. */
@@ -160,6 +160,20 @@ function parseState(raw: unknown): IntakeState {
     }
   }
   return state;
+}
+
+/** Zustand einer Aufgabe in `intake.json`, wie ihn der Export mitnimmt. */
+export interface TaskIntakeExport {
+  outbox: OutboxEntry[];
+  reported: string[];
+  planCommentAt: Record<Id, string>;
+  externalBlockers: string[];
+  ticketDeps: Id[];
+  planExternal: string[];
+}
+export interface IntakeExport {
+  since: Record<Id, string>;
+  tasks: Record<Id, TaskIntakeExport>;
 }
 
 interface ReplanFound {
@@ -347,6 +361,34 @@ export class Intake {
     if (!this.deps.trackers.get(project.trackerPlugin)?.listBlockers) return false;
     if (!this.synced.has(taskId)) return true;
     return ((await this.load()).externalBlockers[taskId]?.length ?? 0) > 0;
+  }
+
+  /**
+   * Nur lesend (Export, Entscheidung 0024): der aktuelle Zustand aus `intake.json` zu den gegebenen Aufgaben und Projekten.
+   * Wartet auf die Warteschlange, damit nichts Angenommenes fehlt; verändert nichts. `since` je Projekt, alles andere je Aufgabe
+   * (`planIds`: Pläne der Aufgabe, zu denen `planCommentAt` und Schlüssel in `reported` gehören).
+   */
+  async exportState(scope: { tasks: readonly { id: Id; planIds: readonly Id[] }[]; projectIds: readonly Id[] }): Promise<IntakeExport> {
+    await this.chain;
+    const state = await this.load();
+    const since: Record<Id, string> = {};
+    for (const id of scope.projectIds) if (state.since[id] !== undefined) since[id] = state.since[id];
+    const tasks: Record<Id, TaskIntakeExport> = {};
+    for (const { id, planIds } of scope.tasks) {
+      const own = new Set<Id>([id, ...planIds]);
+      const mentions = (key: string): boolean => key.split(":").some((part) => own.has(part));
+      const entry: TaskIntakeExport = {
+        outbox: structuredClone(state.outbox.filter((e) => e.taskId === id)),
+        reported: state.reported.filter(mentions),
+        planCommentAt: Object.fromEntries(planIds.filter((p) => state.planCommentAt[p] !== undefined).map((p) => [p, state.planCommentAt[p] as string])),
+        externalBlockers: [...(state.externalBlockers[id] ?? [])],
+        ticketDeps: [...(state.ticketDeps[id] ?? [])],
+        planExternal: [...(state.planExternal[id] ?? [])],
+      };
+      const empty = entry.outbox.length === 0 && entry.reported.length === 0 && Object.keys(entry.planCommentAt).length === 0 && entry.externalBlockers.length === 0 && entry.ticketDeps.length === 0 && entry.planExternal.length === 0;
+      if (!empty) tasks[id] = entry;
+    }
+    return { since, tasks };
   }
 
   /** Offene externe Blocker einer Aufgabe (für die API); leer ab dem Start des Laufs. */

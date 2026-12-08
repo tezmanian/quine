@@ -172,7 +172,8 @@ export type UiActionName =
   | "configurePlugins"
   | "saveSettings"
   | "deletePatch"
-  | "manageUsers";
+  | "manageUsers"
+  | "transferData";
 
 /** Wer ich bin (`GET /api/me`); ohne auth-Plugin `system`/`admin`. */
 export interface MeView {

@@ -484,6 +484,12 @@ export class SettingsService {
     return { value: def.default, source: "default" };
   }
 
+  /** Nur lesend (Export, Entscheidung 0024): die in der UI gesetzten Werte, global und je Projekt (Kopie, ohne Meldungen der Worker). */
+  async exportValues(): Promise<{ global: Record<string, SettingValue>; projects: Record<Id, Record<string, SettingValue>> }> {
+    await this.load();
+    return structuredClone({ global: this.state.global, projects: this.state.projects });
+  }
+
   /** Einträge mit Bereich `project` samt Werten und Quelle (für `GET /api/projects/:id/settings`). */
   async projectEntries(projectId: Id): Promise<ProjectSettingEntry[]> {
     await this.load();

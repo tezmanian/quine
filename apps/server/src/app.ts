@@ -1,4 +1,5 @@
 import { createHash, timingSafeEqual } from "node:crypto";
+import { createReadStream } from "node:fs";
 import { isIP } from "node:net";
 import { Readable } from "node:stream";
 import { upgradeWebSocket } from "@hono/node-server";
@@ -17,6 +18,7 @@ import { accessFor, roleAllows, uiActions } from "./roles.js";
 import { taskView as baseTaskView, taskViews as baseTaskViews, type RunView } from "./views.js";
 import { workerReportSchema } from "./settings.js";
 import { agentEventSchema, completeResultSchema } from "./worker-service.js";
+import { exportRequest } from "./transfer/format.js";
 
 // ---------------------------------------------------------------------------
 // Hilfen
@@ -477,6 +479,22 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
   // ---- Einstellungen (Entscheidung 0019, Baustein B): nur die in der UI gesetzten Werte; `null` setzt zurück
   api.get("/settings", async (c) => c.json(await quine.settings.view()));
   api.patch("/settings", async (c) => c.json(await quine.settings.update(await readBody(c, z.unknown()))));
+
+  // ---- Export (Entscheidung 0024): fertige, auf Secrets geprüfte Datei als Download; die Temp-Datei verschwindet danach, auch bei Abbruch
+  api.post("/export", async (c) => {
+    const result = await quine.exporter.run(await readBody(c, exportRequest), actorOf(c));
+    const file = createReadStream(result.file);
+    file.once("close", () => void result.remove());
+    return new Response(Readable.toWeb(file) as unknown as ReadableStream<Uint8Array>, {
+      headers: {
+        "content-type": "application/gzip",
+        "content-length": String(result.bytes),
+        "content-disposition": `attachment; filename="${result.name}"`,
+        "x-content-type-options": "nosniff",
+        "cache-control": "no-store",
+      },
+    });
+  });
 
   // ---- Plugins (Namen enthalten "/", deshalb Pfad von Hand zerlegen; %2F wird ebenfalls verstanden)
   api.get("/plugins", (c) => c.json(plugins.list()));
