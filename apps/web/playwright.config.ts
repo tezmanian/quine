@@ -12,6 +12,8 @@ import { defineConfig } from "@playwright/test";
  */
 export const WEB_PORT = 3100;
 export const SERVER_PORT = 3101;
+/** Steuer-Port des e2e-Stacks (setzt den Fake-Zustand zwischen Tests zurück) */
+export const CONTROL_PORT = 3104;
 export const UI_TOKEN = "e2e-ui-token-not-secret";
 export const WORKER_TOKEN = "e2e-worker-token-not-secret";
 

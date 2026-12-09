@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { createServer, type Server } from "node:http";
 import { cpSync, mkdirSync, readFileSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -6,13 +7,15 @@ import { fileURLToPath } from "node:url";
 import { listen, startQuine, type Quine, type RunningServer } from "@quine/server";
 import { prepareWorker, type PreparedWorker } from "@quine/worker";
 import type { AgentEvent, AgentTask, Workspace } from "@quine/plugin-sdk";
-import { SERVER_PORT, UI_TOKEN, WEB_PORT, WORKER_TOKEN } from "../playwright.config";
+import { CONTROL_PORT, SERVER_PORT, UI_TOKEN, WEB_PORT, WORKER_TOKEN } from "../playwright.config";
 
 export interface StackOptions {
   serverPort: number;
   webPort: number;
   /** Mit Test-Anbietern (redirect und form), Bootstrap-Admin `ada` und Freigabe von ada, bob, carol und dave */
   auth?: boolean;
+  /** Port eines kleinen Steuer-Servers (nur 127.0.0.1): `POST /reset` setzt den Fake-Zustand zurück (siehe `resetFakeState`) */
+  controlPort?: number;
 }
 
 /**
@@ -47,8 +50,25 @@ function makeRemote(base: string): string {
   return bare;
 }
 
+/**
+ * Setzt den geteilten Zustand der Fakes zurück, damit ein Test nichts von einem früheren erbt: Aufrufe, Ausführungen,
+ * angelegte Sandboxen und die Plan-Datei. Remote, Klone und PR-Nummern bleiben (Nummern dürfen nicht doppelt vergeben werden).
+ */
+export function resetFakeState(): void {
+  const g = globalThis as unknown as Record<string, Record<string, unknown> | undefined>;
+  const scm = g["__fakeScm"];
+  if (scm) scm["calls"] = [];
+  const sbx = g["__fakeSandbox"];
+  if (sbx) {
+    sbx["created"] = [];
+    sbx["destroyed"] = [];
+    sbx["execCalls"] = [];
+    delete sbx["planFile"];
+  }
+}
+
 /** Startet Server und Worker; die Rückgabe baut alles wieder ab. */
-export async function startStack({ serverPort, webPort, auth = false }: StackOptions): Promise<() => Promise<void>> {
+export async function startStack({ serverPort, webPort, auth = false, controlPort }: StackOptions): Promise<() => Promise<void>> {
   const base = mkdtempSync(join(tmpdir(), "quine-e2e-"));
   const links: string[] = [];
 
@@ -104,6 +124,8 @@ export async function startStack({ serverPort, webPort, auth = false }: StackOpt
         yield { type: "done", ok: true, summary: "Plan geschrieben" };
         return;
       }
+      // Die Plan-Datei gehört zur Planung; ein früherer Plan darf in der Umsetzung nicht mehr herumliegen.
+      delete (g["__fakeSandbox"] as { planFile?: string }).planFile;
       yield { type: "message", text: "Ich setze den Plan um" };
       await sleep(300);
       const dir = (ws as { hostPath?: string }).hostPath;
@@ -154,8 +176,18 @@ export async function startStack({ serverPort, webPort, auth = false }: StackOpt
     pluginLogger: () => silent,
   });
   const running = prepared.worker.run().catch(() => undefined);
+  let control: Server | undefined;
+  if (controlPort !== undefined) {
+    control = createServer((req, res) => {
+      if (req.method === "POST" && req.url === "/reset") resetFakeState();
+      res.statusCode = req.method === "POST" && req.url === "/reset" ? 204 : 404;
+      res.end();
+    });
+    await new Promise<void>((ok) => control!.listen(controlPort, "127.0.0.1", ok));
+  }
 
   return async () => {
+    if (control) await new Promise<void>((ok) => control!.close(() => ok()));
     await prepared.worker.stop();
     await running;
     await server.close();
@@ -172,5 +204,5 @@ export async function startStack({ serverPort, webPort, auth = false }: StackOpt
 }
 
 export default async function globalSetup(): Promise<() => Promise<void>> {
-  return startStack({ serverPort: SERVER_PORT, webPort: WEB_PORT });
+  return startStack({ serverPort: SERVER_PORT, webPort: WEB_PORT, controlPort: CONTROL_PORT });
 }

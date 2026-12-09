@@ -3,9 +3,6 @@ import { expect, test } from "@playwright/test";
 import { SERVER_PORT, UI_TOKEN } from "../playwright.config";
 
 /**
- * Läuft bewusst nach smoke.spec.ts (Dateiname „zz-“): Der Smoke-Test schlägt fehl, wenn vorher ein anderer Test lief (Ursache offen).
- *
- *
  * Archiv (`/tasks`): über die Seitenleiste öffnen, nach Titel und nach Ticketnummer (`#123`) suchen, auf die nächste Seite blättern.
  * Alle Aufgaben (60 Chat-Aufgaben, 2 mit Tracker-Quelle) kommen über den Import (`/api/import/preview` und `/api/import`)
  * in ein Projekt. Importierte, abgeschlossene Aufgaben starten keinen Lauf und belegen so den Worker des Smoke-Tests nicht.
@@ -66,6 +63,8 @@ test("Archiv öffnen, suchen, blättern", async ({ page, request }) => {
   await page.getByRole("navigation", { name: "Hauptmenü" }).getByRole("link", { name: "Archiv" }).click();
   await expect(page).toHaveURL(/\/tasks$/);
   await expect(page.getByRole("heading", { name: "Archiv" })).toBeVisible();
+  // Andere e2e-Tests hinterlassen eigene abgeschlossene Aufgaben: nur das Archiv-Projekt zählen.
+  await page.goto(`/tasks?project=${project.id}`);
   await expect(page.getByTestId("archive-row")).toHaveCount(50);
   await expect(page.getByTestId("archive-count")).toContainText("von 62");
   await expect(page.getByRole("columnheader", { name: "Abgeschlossen am" })).toHaveAttribute("aria-sort", "descending");
