@@ -689,6 +689,15 @@ export class JobRun {
     // Ein Build ohne Änderungen ist kein Erfolg (Entscheidung 0010, Punkt 8). Ausnahmen: Der Agent hat committet (Entscheidung 0026)
     // oder der Branch der Aufgabe hat schon Commits eines früheren Laufs (z. B. PR öffnen war fehlgeschlagen); das entscheidet commitAndPush.
     // Dateien: offene Änderungen laut git status (vor dem letzten Commit) und Dateien aller neuen Commits (auch die des Agents).
+    const feedback = this.result.claim.fix?.kind === "feedback";
+    if (feedback) {
+      // Aufträge per Kommentar (Entscheidung 0027, B): Verlangen sie mehr als der Plan, schreibt der Agent die Begründung nach .quine/needs-plan.md: kein Push.
+      const needsPlan = await this.readNeedsPlan(ws);
+      if (needsPlan !== undefined) {
+        this.sender.push({ type: "message", text: "Aufträge: Sie gehen über den freigegebenen Plan hinaus, es wird nichts gepusht" });
+        return { summary: done.summary, fixOutcome: { kind: "needs-plan", text: needsPlan } };
+      }
+    }
     const changed = await changedFiles(ws, this.deps.log);
     const pushed = await this.pushBranch(ws);
     for (const text of (pushed.notices ?? []).slice(0, 20)) this.sender.push({ type: "message", text: this.scrub(text).slice(0, 300) });
@@ -696,6 +705,11 @@ export class JobRun {
     const warnings = (pushed.warnings ?? []).slice(0, 20).map((w) => this.scrub(w).slice(0, 300));
     for (const text of warnings) this.sender.push({ type: "message", text });
     const withWarnings = warnings.length > 0 ? { warnings } : {};
+    if (pushed.reused && feedback) {
+      // Ein Auftrag, der nichts ändern musste, ist kein Fehlschlag: Der Server antwortet im PR mit der Zusammenfassung (die Aufträge sind gemerkt, nichts läuft doppelt).
+      this.sender.push({ type: "message", text: "Aufträge: Der Agent hat nichts geändert; es wird nichts gepusht" });
+      return { summary: done.summary, fixOutcome: { kind: "up-to-date" } };
+    }
     if (pushed.reused && this.result.claim.fix) {
       // Eine Reparatur ohne Änderung ist kein Erfolg (sonst Endlosschleife aus Neuabfragen, ohne dass sich etwas ändert).
       throw new Error("Die Reparatur der CI hat keine Dateien geändert");
