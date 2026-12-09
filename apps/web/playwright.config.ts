@@ -13,6 +13,7 @@ import { defineConfig } from "@playwright/test";
 export const WEB_PORT = 3100;
 export const SERVER_PORT = 3101;
 export const UI_TOKEN = "e2e-ui-token-not-secret";
+export const WORKER_TOKEN = "e2e-worker-token-not-secret";
 
 export default defineConfig({
   testDir: "./e2e",
