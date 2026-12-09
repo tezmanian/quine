@@ -187,6 +187,10 @@ In Phase 1 gilt der Zeitplan (Pull, ohne Webhooks):
 - **Umfang:** feste Texte der Web-UI (Menü, Seiten, Knöpfe, Hilfetexte, Fehlermeldungen, leere Zustände, Status-Bezeichnungen, Titel, `aria-label`s); Datum, Uhrzeit, Zahlen und Dauern nach der gewählten Sprache (`Intl`). Texte, die der Server fertig auf Deutsch liefert (Meldungen der API, Beschreibungen der Einstellungen, Ereignisse), werden übersetzt: Fehler der API über ihren Code, Einstellungen über ihre Kennung; fehlt ein Schlüssel (oder trägt die Meldung Namen/IDs), erscheint der deutsche Text des Servers. Ereignisse und Verlaufstexte des Servers bleiben deutsch, bis API/SDK Schlüssel liefern.
 - **Nicht dazu gehören:** Sprache der Plan-Kommentare im Ticket, der Prompts und der Pläne des Agents sowie der Texte in `docs/` (eigenes Ticket).
 
+## Tests in der Sandbox (noexec-`/tmp`)
+
+In der Sandbox ist `/tmp` ein tmpfs ohne `exec`. Tests, die ausführbare Git-Hooks anlegen (Worker: `push.test.ts` u. a.), prüfen deshalb einmal je Basisordner (`execTmpBase` in `apps/worker/test/stack.ts`, Probeskript mit Shebang), ob `os.tmpdir()` Ausführung erlaubt. Bei `EACCES`/`EPERM` legt `tempDir()` seine Ordner unter `<git-common-dir>/quine-test-tmp` an (liegt nie im Diff). Die Aussage der Tests bleibt gleich, es gibt kein `skip`. Die Umgehung über `TMPDIR` in `checks.command` ist nicht mehr nötig.
+
 ## Nicht im Scope von Phase 1
 
 Weitere Agents, GitLab, Jira/Linear, Craft-Anything-Analyzer, Evals, Rechte pro Projekt, Postgres. (Benutzer und Rollen: siehe „Benutzer, Anmeldung und Rollen“.)

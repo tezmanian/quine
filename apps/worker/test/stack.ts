@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -28,8 +28,47 @@ afterEach(async () => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
+type ProbeRunner = (file: string) => void;
+const runProbe: ProbeRunner = (file) => void execFileSync(file, [], { stdio: "ignore" });
+const execCache = new Map<string, boolean>();
+
+/**
+ * Erlaubt `probeDir` das Ausführen von Dateien? Probe: ein Skript mit Shebang anlegen und starten.
+ * Nur EACCES/EPERM gelten als „noexec“ (z. B. `/tmp` als tmpfs in der Sandbox); bei anderen Fehlern bleibt es beim Ordner.
+ * Das Ergebnis wird je Ordner zwischengespeichert (nur mit dem echten Runner).
+ */
+export function execTmpBase(probeDir: string = tmpdir(), run?: ProbeRunner): boolean {
+  if (!run) {
+    const cached = execCache.get(probeDir);
+    if (cached !== undefined) return cached;
+  }
+  const script = join(mkdtempSync(join(probeDir, "quine-exec-probe-")), "probe.sh");
+  let allowed = true;
+  try {
+    writeFileSync(script, "#!/bin/sh\nexit 0\n");
+    chmodSync(script, 0o755);
+    (run ?? runProbe)(script);
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    if (code === "EACCES" || code === "EPERM") allowed = false;
+  } finally {
+    rmSync(dirname(script), { recursive: true, force: true });
+  }
+  if (!run) execCache.set(probeDir, allowed);
+  return allowed;
+}
+
+/** Basisordner für Test-Ordner mit ausführbaren Dateien (Hooks): `tmpdir()`, bei noexec `<git-common-dir>/quine-test-tmp` (nie im Diff). */
+export function testBase(probeDir: string = tmpdir(), run?: ProbeRunner): string {
+  if (execTmpBase(probeDir, run)) return probeDir;
+  const common = execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd: dirname(fileURLToPath(import.meta.url)), encoding: "utf8" }).trim();
+  const base = join(common, "quine-test-tmp");
+  mkdirSync(base, { recursive: true });
+  return base;
+}
+
 export function tempDir(prefix = "quine-worker-test-"): string {
-  const dir = mkdtempSync(join(tmpdir(), prefix));
+  const dir = mkdtempSync(join(testBase(), prefix));
   dirs.push(dir);
   return dir;
 }
