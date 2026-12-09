@@ -16,6 +16,7 @@ import type { TicketBinding } from "./tickets.js";
 import type { Quine } from "./quine.js";
 import { accessFor, roleAllows, uiActions } from "./roles.js";
 import { isArchived } from "./archive.js";
+import { filterTasks, filterViews, isPaged, pageTasks, sortViews, taskListQuery } from "./task-query.js";
 import { taskView as baseTaskView, taskViews as baseTaskViews, type RunView } from "./views.js";
 import { workerReportSchema } from "./settings.js";
 import { agentEventSchema, completeResultSchema } from "./worker-service.js";
@@ -438,10 +439,16 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
 
   // ---- Aufgaben
   api.get("/tasks", async (c) => {
-    const q = query(c, z.object({ projectId: z.string().optional(), status: taskStatus.optional(), archived: z.enum(["true", "false"]).optional() }));
-    const list = await storage.tasks.list({ ...(q.projectId ? { projectId: q.projectId } : {}), ...(q.status ? { status: q.status } : {}) });
-    const views = await taskViews(storage, list);
-    return c.json(q.archived === undefined ? views : views.filter((v) => v.archived === (q.archived === "true")));
+    const q = query(c, taskListQuery);
+    const list = filterTasks(await storage.tasks.list(q.projectId ? { projectId: q.projectId } : {}), q);
+    // Views (Läufe, Einstellungen) erst für die vorgefilterte Menge.
+    let views = filterViews(await taskViews(storage, list), q);
+    // Ohne Seiten und Sortierung bleibt die Reihenfolge des Speichers wie bisher.
+    if (isPaged(q) || q.sort !== undefined || q.dir !== undefined) {
+      const names = q.sort === "project" ? new Map((await storage.projects.list()).map((p) => [p.id, p.name])) : undefined;
+      views = sortViews(views, q, (id) => names?.get(id) ?? id);
+    }
+    return c.json(isPaged(q) ? pageTasks(views, q) : views);
   });
   api.post("/tasks", async (c) => c.json(await taskView(storage, await tasks.createTask(await readBody(c, newTask), createdByOf(c))), 201));
   api.get("/tasks/:id", async (c) => {
