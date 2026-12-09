@@ -2,11 +2,18 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
+import { parseChecksLine, summarizeChecks, type ChecksState } from "@/lib/checks-log";
 import { summarizeFileChanges } from "@/lib/file-changes";
 import { describeEvent, formatTime, mergeHistory, sortLines, type LogLine } from "@/lib/merge-history";
 import { PHASE_LABELS, RUN_STATUS_LABELS } from "@/lib/status";
 import type { HistoryEntry, RunHistory } from "@/lib/types";
 import { useEvents, useQuineEvents } from "./events-provider";
+
+const CHECKS_STYLE: Record<ChecksState, string> = {
+  green: "text-green-800 font-medium",
+  red: "text-red-800 font-medium",
+  info: "text-muted-foreground",
+};
 
 export interface LogRun {
   id: string;
@@ -71,12 +78,22 @@ export function LiveLog({ runs }: { runs: LogRun[] }) {
     <div className="space-y-4">
       {runs.map((run) => {
         const files = summarizeFileChanges(byRun(run.id));
+        const checks = summarizeChecks(byRun(run.id));
         return (
           <div key={run.id} data-testid={`run-${run.phase}`} className="space-y-1">
             <h3 className="text-sm font-medium">
               {PHASE_LABELS[run.phase] ?? run.phase}{" "}
               <Badge variant="outline">{RUN_STATUS_LABELS[run.status] ?? run.status}</Badge>
             </h3>
+            {checks.length > 0 && (
+              <ul className="text-sm" data-testid={`checks-${run.phase}`}>
+                {checks.map((c, i) => (
+                  <li key={i} className={CHECKS_STYLE[c.state]}>
+                    Prüfung vor dem Push: {c.text}
+                  </li>
+                ))}
+              </ul>
+            )}
             {files.length > 0 && (
               <div data-testid={`files-${run.phase}`}>
                 <p className="text-xs text-muted-foreground">Geänderte Dateien ({files.length}):</p>
@@ -97,6 +114,7 @@ export function LiveLog({ runs }: { runs: LogRun[] }) {
         <ol className="max-h-96 space-y-1 overflow-y-auto text-sm">
           {lines.map((line, i) => {
             const d = describeEvent(line.event);
+            const check = parseChecksLine(line.event);
             const run = runs.find((r) => r.id === line.runId);
             return (
               <li key={i} className="flex gap-2">
@@ -105,7 +123,7 @@ export function LiveLog({ runs }: { runs: LogRun[] }) {
                 </time>
                 <span className="w-24 shrink-0 text-xs text-muted-foreground">{run ? (PHASE_LABELS[run.phase] ?? run.phase) : ""}</span>
                 <span className="w-28 shrink-0 text-xs font-medium">{d.kind}</span>
-                <span className="whitespace-pre-wrap break-words">{d.text}</span>
+                <span className={`whitespace-pre-wrap break-words ${check ? CHECKS_STYLE[check.state] : ""}`}>{d.text}</span>
               </li>
             );
           })}

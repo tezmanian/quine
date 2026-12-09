@@ -36,7 +36,7 @@ describe("Register: neue Einstellung nur per Eintrag", () => {
     expect(entry).not.toHaveProperty("schema");
     expect(r.json.global["test.retries"]).toEqual({ ui: null, default: 3 });
     expect(r.json.global).not.toHaveProperty("test.budget"); // nur je Projekt
-    expect(r.json.sections.map((s) => s.id)).toEqual(["worker", "snapshot", "ci", "security", "deps", "decisions", "review"]);
+    expect(r.json.sections.map((s) => s.id)).toEqual(["worker", "snapshot", "checks", "ci", "security", "deps", "decisions", "review"]);
   });
 
   it("erscheint in GET /api/projects/:id/settings, PATCH prüft Grenzen und setzt mit null zurück", async () => {
@@ -464,5 +464,43 @@ describe("review.agent: Typ choice (Entscheidung 0022, Baustein C)", () => {
     expect(h.quine.settings.resolve(def, p.id)).toEqual({ value: "gate", source: "project" });
     await h.api("PATCH", `/api/projects/${p.id}/settings`, { "review.agent": null });
     expect(h.quine.settings.resolve(def, p.id)).toEqual({ value: "off", source: "default" });
+  });
+});
+
+describe("checks.*: Prüfungen vor dem Push", () => {
+  const def = (key: string) => REGISTRY.find((e) => e.key === key)!;
+  const patch = async (h: Awaited<ReturnType<typeof setup>>, id: string, body: Record<string, unknown>) => h.api<ErrorReply>("PATCH", `/api/projects/${id}/settings`, body);
+
+  it("stehen im Register: nur je Projekt, Standardwerte, Grenzen, Abschnitt checks", async () => {
+    const h = await setup();
+    const r = await h.api<SettingsView>("GET", "/api/settings");
+    expect(r.json.sections.find((s) => s.id === "checks")?.title).toBe("Prüfungen vor dem Push");
+    expect(r.json.registry.find((e) => e.key === "checks.mode")).toMatchObject({ scope: "project", type: "choice", default: "agent", options: ["off", "agent", "enforce"], section: "checks" });
+    expect(r.json.registry.find((e) => e.key === "checks.command")).toMatchObject({ scope: "project", type: "string", default: "", maxLength: 1000, section: "checks" });
+    expect(r.json.registry.find((e) => e.key === "checks.maxRounds")).toMatchObject({ scope: "project", type: "int", min: 0, max: 3, default: 1, section: "checks" });
+    expect(r.json.registry.find((e) => e.key === "checks.timeoutMinutes")).toMatchObject({ scope: "project", type: "int", min: 1, max: 120, default: 20, section: "checks" });
+    for (const k of ["checks.mode", "checks.command", "checks.maxRounds", "checks.timeoutMinutes"]) expect(r.json.global).not.toHaveProperty(k);
+    expect(def("checks.mode").schema.safeParse("enforce").success).toBe(true);
+  });
+
+  it("ungültige Werte: 400 mit deutscher Meldung; gültige Grenzen werden gespeichert", async () => {
+    const h = await setup();
+    const p = await h.project();
+    for (const [key, bad, text] of [
+      ["checks.mode", "streng", "checks.mode muss off, agent oder enforce sein"],
+      ["checks.maxRounds", 4, "checks.maxRounds darf höchstens 3 sein"],
+      ["checks.maxRounds", -1, "checks.maxRounds darf nicht negativ sein"],
+      ["checks.timeoutMinutes", 0, "checks.timeoutMinutes muss mindestens 1 sein"],
+      ["checks.timeoutMinutes", 121, "checks.timeoutMinutes darf höchstens 120 sein"],
+      ["checks.command", "x".repeat(1001), "checks.command darf höchstens 1000 Zeichen lang sein"],
+      ["checks.command", 5, "checks.command muss ein Text sein"],
+    ] as const) {
+      const r = await patch(h, p.id, { [key]: bad });
+      expect(r.status).toBe(400);
+      expect(r.json.error.message).toContain(text);
+    }
+    const ok = await patch(h, p.id, { "checks.mode": "enforce", "checks.command": "x".repeat(1000), "checks.maxRounds": 0, "checks.timeoutMinutes": 120 });
+    expect(ok.status).toBe(200);
+    expect(h.quine.settings.resolve(def("checks.maxRounds") as never, p.id)).toEqual({ value: 0, source: "project" });
   });
 });

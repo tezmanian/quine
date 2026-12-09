@@ -67,6 +67,9 @@ export interface FakeSandboxState {
   execCalls: { id: string; cmd: string[]; opts?: { timeoutMs?: number } }[];
   /** `ws.spawn`-Aufrufe des Fake-Agenten mit der Umgebung, die beim Sandbox-Plugin ankam */
   spawnCalls?: { id: string; cmd: string[]; env: Record<string, string> | undefined }[];
+  /** Ausgabe des Prüfbefehls des Workers (`bash -c`); je Aufruf neu ausgewertet */
+  checks?: (timeoutMs: number | undefined) => { lines?: string[]; stderr?: string; code?: number; hang?: boolean };
+  checksKilled?: number;
   config?: Record<string, unknown>;
   orphans?: string[];
   destroyFails?: string[];

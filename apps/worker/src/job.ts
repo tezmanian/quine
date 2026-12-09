@@ -4,7 +4,9 @@ import type { WorkerConfig } from "./config.js";
 import { MAX_CHANGED_FILES, changedFiles } from "./git-status.js";
 import { createPatch, type GitBufferRunner } from "./patch.js";
 import { Heartbeat, estimateLockMs } from "./heartbeat.js";
-import { PLAN_FILE, REVIEW_FILE, planSchema, promptFor, reviewReport, reviewSchema, type PlanResult } from "./prompts.js";
+import { runChecks, type ChecksRun } from "./checks.js";
+import { DEFAULT_CHECKS, type ChecksSettings } from "./settings.js";
+import { PLAN_FILE, REVIEW_FILE, checksFixPrompt, planSchema, promptFor, reviewReport, reviewSchema, type PlanResult } from "./prompts.js";
 import { SAFE_GIT_ARGS, assertCloneConfig, baseGitEnv, commitAndPush, runGit, scrubSecrets, type GitRunner } from "./push.js";
 import { authSecrets, mergeSecrets, type NamedSecret, type SecretPatternMode } from "./secrets.js";
 import { EventSender, type CancelReason } from "./sender.js";
@@ -56,7 +58,19 @@ export interface JobDeps {
   snapshotIntervalMs?: () => number;
   /** `secrets.patterns` des Projekts (ohne: `block`) */
   patternMode?: () => SecretPatternMode;
+  /** `checks.*` des Projekts (ohne: Standard `agent`, keine Prüfung durch den Worker); wird beim Start des Jobs gelesen */
+  checks?: () => ChecksSettings;
 }
+
+type DoneEvent = Extract<AgentEvent, { type: "done" }>;
+
+/** Präfix der Zeilen im Live-Log, die das Ergebnis der Prüfung vor dem Push zeigen (die Web-UI erkennt es) */
+export const CHECKS_PREFIX = "Prüfung vor dem Push:";
+
+const formatDuration = (ms: number): string => {
+  const s = Math.max(0, Math.round(ms / 1000));
+  return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`;
+};
 
 /** Name des Arbeits-Branches einer Aufgabe: derselbe für Planung, Umsetzung und (später) den Push. */
 /** Beim Beenden des Workers darf die Sicherung des Patches höchstens so lange dauern (Freigabe zu Entscheidung 0019). */
@@ -113,6 +127,10 @@ export class JobRun {
   private timeoutMs: number | undefined;
   private timeoutTimer: NodeJS.Timeout | undefined;
   private limit = false;
+  /** Rot nach allen Runden (oder Zeitgrenze): Meldung des Fehlschlags; es gibt keinen Push */
+  private checksFailure: string | undefined;
+  /** Bricht einen laufenden Prüfbefehl ab (Abbruch, Beenden des Workers) */
+  private readonly abortChecks = new AbortController();
   private cancelSentToRunning = false;
   /** `ScmProvider.gitAuth` dieses Jobs: Umgebung für Klon und Push, nie geloggt */
   private auth: Record<string, string> = {};
@@ -187,6 +205,7 @@ export class JobRun {
     this.cancelReason = reason;
     this.deps.log.info("Lauf wird abgebrochen", { runId: this.runId, grund: reason });
     this.clearTimeoutTimer();
+    this.abortChecks.abort();
     if (reason === "server-cancel" || reason === "lock-lost") {
       this.sender.close(); // der Server will nichts mehr hören
       this.heartbeat.stop();
@@ -223,42 +242,14 @@ export class JobRun {
         if (phase === "review") await this.prepareReview(ws);
         if (phase === "build") await this.captureBase(ws);
         const resumed = phase === "build" ? await this.prepareSnapshots(ws, repoUrl) : false;
-        const events = agent.run(
-          {
-            runId: run.id,
-            phase: run.phase,
-            prompt: promptFor(phase, task, plans, resumed, phase === "build" ? this.result.claim.fix : undefined, this.result.claim.decisions, this.result.claim.review),
-            mcpServers: {},
-            ...(this.deps.config.model === undefined ? {} : { model: this.deps.config.model }),
-            ...(this.deps.config.effort === undefined ? {} : { effort: this.deps.config.effort }),
-          },
-          phase === "build" ? withGitIdentity(ws, this.deps.config) : ws,
-        );
-        this.startTimeout();
-        this.snapshotter?.start();
-        for await (const event of events) {
-          // Nach Abbruch oder Limit wird nur noch zu Ende gelesen, damit der Adapter aufräumen kann.
-          if (this.cancelReason !== undefined) {
-            if (!this.cancelSentToRunning) {
-              this.cancelSentToRunning = true;
-              void agent.cancel(run.id).catch(() => undefined); // falls der erste Aufruf kam, bevor der Lauf angemeldet war
-            }
-            continue;
-          }
-          if (this.limit) continue;
-          this.sender.push(event);
-          if (event.type === "done") {
-            done = event;
-            this.clearTimeoutTimer(); // Der Agent ist fertig; ein Zeitlimit darf das Ergebnis nicht mehr verändern.
-          }
-          if (event.type === "usage" && event.limitHit === true) {
-            // Zuerst an den Server (er pausiert den Lauf und reiht den Job mit runAfter neu ein), danach nichts mehr senden.
-            this.limit = true;
-            await this.sender.flush();
-            this.sender.close();
-            this.heartbeat.stop();
-          }
-        }
+        const agentWs = phase === "build" ? withGitIdentity(ws, this.deps.config) : ws;
+        const checks = phase === "build" ? (this.deps.checks?.() ?? DEFAULT_CHECKS) : DEFAULT_CHECKS;
+        // enforce ohne Befehl verhält sich wie agent (Hinweis einmal im Live-Log)
+        const enforce = checks.mode === "enforce" && checks.command.trim() !== "";
+        if (checks.mode === "enforce" && !enforce) this.sender.push({ type: "message", text: `${CHECKS_PREFIX} checks.command ist leer: Es wird nicht erzwungen (der Agent prüft selbst)` });
+        const mode = checks.mode === "enforce" && !enforce ? "agent" : checks.mode;
+        done = await this.runAgent(promptFor(phase, task, plans, resumed, phase === "build" ? this.result.claim.fix : undefined, this.result.claim.decisions, this.result.claim.review, mode), agentWs);
+        if (enforce && done?.ok === true && this.cancelReason === undefined && !this.limit) done = await this.enforceChecks(ws, agentWs, done, checks);
       }
       agentFinished = true;
     } catch (error) {
@@ -284,6 +275,105 @@ export class JobRun {
     }
     log.info("Job beendet", { jobId: job.id, ergebnis: outcome.kind });
     return outcome;
+  }
+
+  /**
+   * Ein Lauf des Agents (Erst- und Nachbesserungslauf): Ereignisse an den Server, Zeitlimit je Lauf neu, Abbruch und Limit wie immer.
+   * Gibt das `done`-Ereignis des Laufs zurück (`undefined`, wenn keines kam).
+   */
+  private async runAgent(prompt: string, ws: Workspace): Promise<DoneEvent | undefined> {
+    const { run } = this.result.claim;
+    const { agent } = this.deps;
+    let done: DoneEvent | undefined;
+    const events = agent.run(
+      {
+        runId: run.id,
+        phase: run.phase,
+        prompt,
+        mcpServers: {},
+        ...(this.deps.config.model === undefined ? {} : { model: this.deps.config.model }),
+        ...(this.deps.config.effort === undefined ? {} : { effort: this.deps.config.effort }),
+      },
+      ws,
+    );
+    this.startTimeout();
+    this.snapshotter?.start();
+    for await (const event of events) {
+      // Nach Abbruch oder Limit wird nur noch zu Ende gelesen, damit der Adapter aufräumen kann.
+      if (this.cancelReason !== undefined) {
+        if (!this.cancelSentToRunning) {
+          this.cancelSentToRunning = true;
+          void agent.cancel(run.id).catch(() => undefined); // falls der erste Aufruf kam, bevor der Lauf angemeldet war
+        }
+        continue;
+      }
+      if (this.limit) continue;
+      this.sender.push(event);
+      if (event.type === "done") {
+        done = event;
+        this.clearTimeoutTimer(); // Der Agent ist fertig; ein Zeitlimit darf das Ergebnis nicht mehr verändern.
+      }
+      if (event.type === "usage" && event.limitHit === true) {
+        // Zuerst an den Server (er pausiert den Lauf und reiht den Job mit runAfter neu ein), danach nichts mehr senden.
+        this.limit = true;
+        await this.sender.flush();
+        this.sender.close();
+        this.heartbeat.stop();
+      }
+    }
+    this.clearTimeoutTimer();
+    return done;
+  }
+
+  /**
+   * Prüfung vor dem Push (`checks.mode` = enforce): Nach dem Agent läuft `checks.command` in der Sandbox. Rot und Runden übrig: Der
+   * Agent bessert im selben Klon nach (Ausgabe entschärft als Daten), danach wird wieder geprüft. Rot nach allen Runden oder bei
+   * Zeitgrenze: `checksFailure` wird gesetzt; `finish` meldet den Fehlschlag und sichert den Patch, es gibt keinen Push.
+   * Gibt das `done` des letzten Agent-Laufs zurück.
+   */
+  private async enforceChecks(ws: Workspace, agentWs: Workspace, first: DoneEvent, checks: ChecksSettings): Promise<DoneEvent | undefined> {
+    const { task, plans } = this.result.claim;
+    let done: DoneEvent | undefined = first;
+    let hinted = false;
+    const say = (text: string): void => this.sender.push({ type: "message", text: `${CHECKS_PREFIX} ${text}` });
+    for (let round = 0; ; round++) {
+      await this.snapshotter?.stop(); // der Prüflauf verändert den Klon; die Sicherung wartet bis zum nächsten Agent-Lauf
+      if (this.cancelReason !== undefined || this.limit) return done;
+      say(`läuft (Runde ${round} von ${checks.maxRounds}): ${this.scrub(firstLine(checks.command, 120))}`);
+      let result: ChecksRun;
+      try {
+        result = await runChecks(ws, checks.command, checks.timeoutMs, (line) => this.sender.push({ type: "message", text: line }), {
+          scrub: (t) => this.scrub(t),
+          signal: this.abortChecks.signal,
+        });
+      } catch (error) {
+        if (this.cancelReason !== undefined) return done;
+        this.checksFailure = `Prüfung vor dem Push konnte nicht ausgeführt werden: ${this.scrub(firstLine(describeError(error)))}`;
+        say(`nicht ausführbar: ${this.scrub(firstLine(describeError(error), 200))}`);
+        return done;
+      }
+      if (this.cancelReason !== undefined || this.limit) return done;
+      const where = `Runde ${round} von ${checks.maxRounds}, ${formatDuration(result.durationMs)}`;
+      if (result.ok) {
+        say(`grün (${where})`);
+        return done;
+      }
+      if (result.registryUnreachable && !hinted) {
+        hinted = true;
+        say("Die Registry ist nicht erreichbar: QUINE_NETWORK_EXTRA prüfen");
+      }
+      const minutes = Math.max(1, Math.round(checks.timeoutMs / 60_000));
+      say(result.timedOut ? `rot: Zeitgrenze von ${minutes} min erreicht (${where})` : `rot: Code ${result.code} (${where})`);
+      if (round >= checks.maxRounds || result.timedOut) {
+        this.checksFailure = result.timedOut
+          ? `Prüfung vor dem Push rot: Zeitgrenze von ${minutes} min erreicht (Einstellung checks.timeoutMinutes)`
+          : `Prüfung vor dem Push rot (nach ${round} von ${checks.maxRounds} Nachbesserungen), kein Push`;
+        return done;
+      }
+      say(`Nachbesserung ${round + 1} von ${checks.maxRounds}`);
+      done = await this.runAgent(checksFixPrompt(task, plans, result.tail, round + 1, checks.maxRounds), agentWs);
+      if (this.cancelReason !== undefined || this.limit || done?.ok !== true) return done;
+    }
   }
 
   /**
@@ -431,6 +521,7 @@ export class JobRun {
     else if (runError !== undefined) error = `Fehler im Worker: ${firstLine(describeError(runError))}`;
     else if (done === undefined) error = "Der Agent hat den Lauf ohne done-Ereignis beendet";
     else if (!done.ok) error = done.summary;
+    else if (this.checksFailure !== undefined) error = this.checksFailure;
 
     let result: CompleteResult | undefined;
     if (error === undefined && done !== undefined && ws !== undefined) {

@@ -80,6 +80,23 @@ export default function factory(ctx) {
         // Der Worker startet selbst nichts; der Fake-Agent kann `ws.spawn` aufrufen, um die Umgebung zu prüfen, die der Wrapper mitgibt.
         spawn: (cmd, opts) => {
           (state.spawnCalls ??= []).push({ id, cmd, env: opts?.env });
+          // Prüfbefehl des Workers (bash -c): Der Test legt mit `state.checks` fest, was er ausgibt und wie er endet.
+          if (cmd[0] === "bash" && state.checks) {
+            const r = state.checks(opts?.timeoutMs);
+            let killed = false;
+            return {
+              lines: (async function* () {
+                for (const l of r.lines ?? []) yield l;
+                while (r.hang && !killed) await new Promise((res) => setTimeout(res, 5));
+              })(),
+              stderr: () => r.stderr ?? "",
+              wait: async () => ({ code: killed ? 143 : (r.code ?? 0) }),
+              kill: async () => {
+                killed = true;
+                state.checksKilled = (state.checksKilled ?? 0) + 1;
+              },
+            };
+          }
           return { lines: (async function* () {})(), stderr: () => "", wait: async () => ({ code: 0 }), kill: async () => undefined };
         },
       };
