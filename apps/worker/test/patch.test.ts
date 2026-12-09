@@ -39,6 +39,19 @@ const savePatch = (data: Buffer): string => {
 };
 
 describe("createPatch", () => {
+  it("ungetracktes node_modules/ ohne .gitignore kommt nicht in den Patch; eine echte Änderung daneben schon", async () => {
+    const dir = clone();
+    write(dir, "node_modules/pkg/index.js", "x\n");
+    write(dir, "packages/a/node_modules/pkg/index.js", "x\n");
+    write(dir, "src/neu.ts", "export const x = 1;\n");
+    const result = await create(dir);
+    expect(result.kind).toBe("ok");
+    if (result.kind !== "ok") return;
+    const text = result.data.toString("utf8");
+    expect(text).toContain("src/neu.ts");
+    expect(text).not.toContain("node_modules");
+  });
+
   it("offene Änderungen (neu, geändert, gelöscht, Binärdatei): git apply gelingt Byte-genau", async () => {
     const dir = clone();
     write(dir, "README.md", "# Test\ngeändert\n");

@@ -48,6 +48,26 @@ export function parseChecks(values: Record<string, unknown>): ChecksSettings {
   };
 }
 
+/** Vorbereitung der Sandbox vor dem Agent (`sandbox.setup*`, je Projekt) */
+export interface SetupSettings {
+  /** Shell-Befehl; leer (auch nur Leerraum) = keine Vorbereitung */
+  command: string;
+  /** Zeitgrenze in ms (die UI-Einstellung `sandbox.setupTimeoutMinutes` in Minuten) */
+  timeoutMs: number;
+}
+export const MAX_SETUP_COMMAND_LENGTH = 1000;
+export const DEFAULT_SETUP: SetupSettings = { command: "", timeoutMs: 10 * 60_000 };
+
+/** Werte der Projekte prüfen (Grenzen wie im Register des Servers); Ungültiges wird zum Standard. */
+export function parseSetup(values: Record<string, unknown>): SetupSettings {
+  const command = values["sandbox.setupCommand"];
+  const minutes = values["sandbox.setupTimeoutMinutes"];
+  return {
+    command: typeof command === "string" && command.length <= MAX_SETUP_COMMAND_LENGTH ? command : DEFAULT_SETUP.command,
+    timeoutMs: isInt(minutes, 1, 120) ? minutes * 60_000 : DEFAULT_SETUP.timeoutMs,
+  };
+}
+
 /** Werte, die der Worker ohne UI hat. */
 export interface SettingsBase {
   concurrency: { value: number; source: SettingSource };
@@ -66,6 +86,8 @@ export interface SettingsReader {
   secretPatternMode(projectId: string): SecretPatternMode;
   /** `checks.*` für ein Projekt (ohne Wert: Standard `agent`) */
   checks(projectId: string): ChecksSettings;
+  /** `sandbox.setup*` für ein Projekt (ohne Wert: Standard, keine Vorbereitung) */
+  setup(projectId: string): SetupSettings;
   /**
    * Aktuellen Stand holen; wirft nie. Mit `maxAgeMs` nur, wenn die letzte Abfrage länger her ist (für Plätze, die gerade
    * nichts abholen dürfen); ohne Angabe immer (vor jedem `claim`).
@@ -77,7 +99,7 @@ export interface SettingsReader {
 
 /** Feste Werte ohne Server-Abfrage (Standard, wenn kein `settings` übergeben wird). */
 export function fixedSettings(concurrency: number, timeoutMs: number = DEFAULT_AGENT_TIMEOUT_MS, snapshotIntervalMs = 0, patternMode: SecretPatternMode = DEFAULT_PATTERN_MODE): SettingsReader {
-  return { concurrency, timeoutMs, snapshotIntervalMs: () => snapshotIntervalMs, secretPatternMode: () => patternMode, checks: () => DEFAULT_CHECKS, refresh: async () => undefined, start() {}, stop() {} };
+  return { concurrency, timeoutMs, snapshotIntervalMs: () => snapshotIntervalMs, secretPatternMode: () => patternMode, checks: () => DEFAULT_CHECKS, setup: () => DEFAULT_SETUP, refresh: async () => undefined, start() {}, stop() {} };
 }
 
 interface UiValues {
@@ -88,12 +110,13 @@ interface UiValues {
   /** `secrets.patterns` je Projekt (nur Werte des Servers; ungültige Werte werden zu `block`) */
   patternModes: Record<string, SecretPatternMode>;
   checks: Record<string, ChecksSettings>;
+  setup: Record<string, SetupSettings>;
 }
 
 const isInt = (v: unknown, min: number, max = Number.MAX_SAFE_INTEGER): v is number => typeof v === "number" && Number.isInteger(v) && v >= min && v <= max;
 
 export class WorkerSettings implements SettingsReader {
-  private ui: UiValues = { concurrency: null, timeoutMs: null, snapshotIntervalMs: null, projects: {}, patternModes: {}, checks: {} };
+  private ui: UiValues = { concurrency: null, timeoutMs: null, snapshotIntervalMs: null, projects: {}, patternModes: {}, checks: {}, setup: {} };
   private timer: NodeJS.Timeout | undefined;
   private inflight: Promise<void> | undefined;
   private failing = false;
@@ -137,6 +160,11 @@ export class WorkerSettings implements SettingsReader {
   /** `checks.*` des Projekts: Projektwerte, sonst Standard (`agent`) */
   checks(projectId: string): ChecksSettings {
     return this.ui.checks[projectId] ?? DEFAULT_CHECKS;
+  }
+
+  /** `sandbox.setup*` des Projekts: Projektwerte, sonst Standard (keine Vorbereitung) */
+  setup(projectId: string): SetupSettings {
+    return this.ui.setup[projectId] ?? DEFAULT_SETUP;
   }
 
   /** Fragt den Server alle `intervalMs`; ein Aufruf reicht. */
@@ -185,11 +213,13 @@ export class WorkerSettings implements SettingsReader {
     const projects: Record<string, number> = {};
     const patternModes: Record<string, SecretPatternMode> = {};
     const checks: Record<string, ChecksSettings> = {};
+    const setup: Record<string, SetupSettings> = {};
     for (const [id, values] of Object.entries(reply.projects ?? {})) {
       const interval = values["snapshot.intervalMs"];
       if (isInt(interval, 0)) projects[id] = interval;
       if (values["secrets.patterns"] !== undefined) patternModes[id] = parsePatternMode(values["secrets.patterns"]);
       if (Object.keys(values).some((k) => k.startsWith("checks."))) checks[id] = parseChecks(values);
+      if (Object.keys(values).some((k) => k.startsWith("sandbox."))) setup[id] = parseSetup(values);
     }
     return {
       concurrency: isInt(v["worker.concurrency"], 1, 1000) ? v["worker.concurrency"] : null,
@@ -198,6 +228,7 @@ export class WorkerSettings implements SettingsReader {
       projects,
       patternModes,
       checks,
+      setup,
     };
   }
 }

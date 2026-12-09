@@ -1,0 +1,9 @@
+# Fragen zu `sandbox.setupCommand`
+
+Stand der Umsetzung: siehe SPEC.md („Vorbereitung der Sandbox“) und ARCHITECTURE.md.
+
+1. **Einheit von `sandbox.setupTimeoutMinutes`:** Wie `checks.timeoutMinutes` mit Einheit `count` (Minuten im Namen, gespeichert in Minuten). Die offene Frage dazu steht schon in `inbox/2026-12-08-pruefungen-vor-dem-push.md`.
+2. **`enforce` und fehlgeschlagene Vorbereitung:** Umgesetzt: Der Agent startet im Bau nicht, der Lauf endet vor dem Push wie bei roter Prüfung. Alternative: Agent trotzdem starten und nur den Push verhindern. Bei Plan, Review und Konfliktlösung ohne Prüfbefehl (enforce wirkt dort nicht) läuft der Agent immer weiter.
+3. **Kein Lauf der Vorbereitung ohne Agent:** Bei einem Konflikt, der ohne Konfliktdateien gemergt wird, läuft kein Agent und deshalb auch keine Vorbereitung (die erzwungene Prüfung bringt ihre Installation selbst mit).
+4. **`node_modules` im Arbeitsbaum – umgesetzt (Antwort auf den Review-Befund):** `excludeWorkDir` schreibt `node_modules/` zusätzlich in `.git/info/exclude`; Zwischensicherung, Patch, Merge-Commit und Push nehmen es nie auf, auch ohne Eintrag in `.gitignore`. Bereits versionierte Dateien bleiben unberührt; ein bewusstes Einchecken über den Worker ist nicht mehr möglich.
+5. **Cache für den pnpm-Store (optional) – nicht umgesetzt:** `SandboxProvider.create` kennt nur `mounts` mit Host-Pfad. Ein beschreibbarer Store je Projekt, den der Agent in der Sandbox ebenfalls sieht, könnte vom Agent (oder vom Setup-Befehl) manipuliert werden und spätere Läufe vergiften; das würde die Sandbox-Grenzen aufweichen. Vorschlag für das SDK (`packages/plugin-sdk/src/index.ts` darf ich nicht ändern): ein benanntes Volume je Projekt nur für den Store-Pfad, das nur während der Vorbereitung beschreibbar und für den Agent nur lesbar ist. Bis dahin lädt jeder Lauf neu.

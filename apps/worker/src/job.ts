@@ -5,8 +5,9 @@ import { MAX_CHANGED_FILES, changedFiles } from "./git-status.js";
 import { createPatch, type GitBufferRunner } from "./patch.js";
 import { Heartbeat, estimateLockMs } from "./heartbeat.js";
 import { runChecks, type ChecksRun } from "./checks.js";
-import { DEFAULT_CHECKS, type ChecksSettings } from "./settings.js";
-import { NEEDS_PLAN_FILE, PLAN_FILE, REVIEW_FILE, checksFixPrompt, conflictPrompt, planSchema, promptFor, reviewReport, reviewSchema, type PlanResult } from "./prompts.js";
+import { runSetup } from "./setup.js";
+import { DEFAULT_CHECKS, DEFAULT_SETUP, type ChecksSettings, type SetupSettings } from "./settings.js";
+import { NEEDS_PLAN_FILE, PLAN_FILE, REVIEW_FILE, checksFixPrompt, conflictPrompt, planSchema, promptFor, reviewReport, reviewSchema, type PlanResult, type SetupState } from "./prompts.js";
 import { finishMerge, startMerge, type MergeEnv, type MergeStart } from "./merge.js";
 import { PushError, SAFE_GIT_ARGS, assertCloneConfig, baseGitEnv, commitAndPush, runGit, scrubSecrets, type GitRunner } from "./push.js";
 import { authSecrets, mergeSecrets, type NamedSecret, type SecretPatternMode } from "./secrets.js";
@@ -61,12 +62,16 @@ export interface JobDeps {
   patternMode?: () => SecretPatternMode;
   /** `checks.*` des Projekts (ohne: Standard `agent`, keine Prüfung durch den Worker); wird beim Start des Jobs gelesen */
   checks?: () => ChecksSettings;
+  /** `sandbox.setup*` des Projekts (ohne: Standard, keine Vorbereitung); wird beim Start des Jobs gelesen */
+  setup?: () => SetupSettings;
 }
 
 type DoneEvent = Extract<AgentEvent, { type: "done" }>;
 
 /** Präfix der Zeilen im Live-Log, die das Ergebnis der Prüfung vor dem Push zeigen (die Web-UI erkennt es) */
 export const CHECKS_PREFIX = "Prüfung vor dem Push:";
+/** Präfix der Zeilen im Live-Log zur Vorbereitung der Sandbox (`sandbox.setupCommand`) */
+export const SETUP_PREFIX = "Vorbereitung:";
 
 const formatDuration = (ms: number): string => {
   const s = Math.max(0, Math.round(ms / 1000));
@@ -130,6 +135,8 @@ export class JobRun {
   private limit = false;
   /** Rot nach allen Runden (oder Zeitgrenze): Meldung des Fehlschlags; es gibt keinen Push */
   private checksFailure: string | undefined;
+  /** Grund (eine Zeile, von Secrets bereinigt), wenn die Vorbereitung der Sandbox fehlgeschlagen ist */
+  private setupFailure: string | undefined;
   /** Bricht einen laufenden Prüfbefehl ab (Abbruch, Beenden des Workers) */
   private readonly abortChecks = new AbortController();
   private cancelSentToRunning = false;
@@ -256,6 +263,9 @@ export class JobRun {
         if (checks.mode === "enforce" && !enforce) this.sender.push({ type: "message", text: `${CHECKS_PREFIX} checks.command ist leer: Es wird nicht erzwungen (der Agent prüft selbst)` });
         const mode = checks.mode === "enforce" && !enforce ? "agent" : checks.mode;
         const merge = this.merge;
+        const agentRuns = !(conflictFix && (merge?.start.kind === "up-to-date" || (merge?.start.kind === "merge" && merge.start.conflicts.length === 0)));
+        // Vorbereitung nach Klon, Checkout, Merge und Wiederherstellung, vor dem Agent; läuft nur, wenn der Agent läuft
+        const setup = agentRuns ? await this.prepareSandbox(ws) : "none";
         if (conflictFix && merge?.start.kind === "up-to-date") {
           done = { type: "done", ok: true, summary: `Der Branch enthält ${merge.base} schon (Already up to date).` };
           this.sender.push({ type: "message", text: `Konflikte: Der Branch enthält ${merge.base} schon; es gibt nichts zu mergen` });
@@ -264,11 +274,16 @@ export class JobRun {
           done = { type: "done", ok: true, summary: `${merge.base} ohne Konflikt in den Branch gemergt.` };
           this.sender.push({ type: "message", text: `Konflikte: Merge von ${merge.base} ohne Konflikt, der Agent läuft nicht` });
           if (enforce && this.cancelReason === undefined && !this.limit) done = await this.enforceChecks(ws, agentWs, done, { ...checks, maxRounds: 0 });
-        } else {
+        } else if (enforce && typeof setup === "object" && this.cancelReason === undefined && !this.limit) {
+          // Ohne Abhängigkeiten ist die erzwungene Prüfung nicht aussagekräftig: Der Agent läuft nicht, es gibt keinen Push.
+          this.checksFailure = `Vorbereitung fehlgeschlagen (${setup.failed}), kein Push (checks.mode = enforce)`;
+          done = { type: "done", ok: true, summary: "Die Vorbereitung der Sandbox ist fehlgeschlagen; der Agent wurde nicht gestartet." };
+          this.sender.push({ type: "message", text: `${SETUP_PREFIX} fehlgeschlagen, der Agent läuft nicht (checks.mode = enforce)` });
+        } else if (this.cancelReason === undefined) {
           const prompt =
             conflictFix && merge?.start.kind === "merge"
-              ? conflictPrompt(task, plans, conflictFix, merge.start.conflicts, undefined, mode)
-              : promptFor(phase, task, plans, resumed, fix, this.result.claim.decisions, this.result.claim.review, mode);
+              ? conflictPrompt(task, plans, conflictFix, merge.start.conflicts, undefined, mode, setup)
+              : promptFor(phase, task, plans, resumed, fix, this.result.claim.decisions, this.result.claim.review, mode, setup);
           if (conflictFix && merge?.start.kind === "merge") this.sender.push({ type: "message", text: `Konflikte: ${merge.start.conflicts.length} ${merge.start.conflicts.length === 1 ? "Konfliktdatei" : "Konfliktdateien"}, der Agent löst die Konfliktstellen` });
           done = await this.runAgent(prompt, agentWs);
           if (enforce && done?.ok === true && this.cancelReason === undefined && !this.limit) done = await this.enforceChecks(ws, agentWs, done, checks);
@@ -298,6 +313,38 @@ export class JobRun {
     }
     log.info("Job beendet", { jobId: job.id, ergebnis: outcome.kind });
     return outcome;
+  }
+
+  /**
+   * Vorbereitung der Sandbox (`sandbox.setupCommand`) vor dem Agent, für alle Phasen (auch review). Leerer Befehl: nichts. Schlägt der
+   * Befehl fehl, läuft der Lauf weiter; `setupFailure` und der Rückgabewert sagen es dem Agent, dem Live-Log und dem PR-Text. Das
+   * Zeitlimit des Agents startet erst in `runAgent`; ein Abbruch beendet den Befehl.
+   */
+  private async prepareSandbox(ws: Workspace): Promise<SetupState> {
+    const setup = this.deps.setup?.() ?? DEFAULT_SETUP;
+    if (setup.command.trim() === "" || this.cancelReason !== undefined || this.limit) return "none";
+    const say = (text: string): void => this.sender.push({ type: "message", text: `${SETUP_PREFIX} ${text}` });
+    say(`läuft: ${this.scrub(firstLine(setup.command, 120))}`);
+    const result = await runSetup(ws, setup.command, setup.timeoutMs, (line) => this.sender.push({ type: "message", text: `${SETUP_PREFIX} ${line}` }), {
+      scrub: (t) => this.scrub(t),
+      signal: this.abortChecks.signal,
+    });
+    if (this.cancelReason !== undefined || this.limit || result.aborted) return "none";
+    if (result.registryUnreachable) say("Die Registry ist nicht erreichbar: QUINE_NETWORK_EXTRA prüfen");
+    const took = `${Math.max(0, Math.round(result.durationMs / 1000))} s`;
+    if (result.status === "ok") {
+      say(`fertig (${took})`);
+      return "ok";
+    }
+    const reason = this.scrub(firstLine(result.reason, 200));
+    this.setupFailure = reason;
+    say(`fehlgeschlagen: ${reason} (${took}); der Lauf geht weiter, Tests sind ggf. nicht ausführbar`);
+    return { failed: reason };
+  }
+
+  /** Warnung für den PR-Text bei fehlgeschlagener Vorbereitung (das Live-Log hat die Meldung schon) */
+  private setupWarnings(): string[] {
+    return this.setupFailure === undefined ? [] : [`Vorbereitung fehlgeschlagen (Grund: ${this.setupFailure}): Tests wurden ggf. nicht ausgeführt`];
   }
 
   /**
@@ -693,8 +740,9 @@ export class JobRun {
     const pushed = await this.pushBranch(ws);
     for (const text of (pushed.notices ?? []).slice(0, 20)) this.sender.push({ type: "message", text: this.scrub(text).slice(0, 300) });
     // Hinweise der Secret-Prüfung (nur Namen/Pfade): ins Live-Log und, gekürzt, in den Text des PR
-    const warnings = (pushed.warnings ?? []).slice(0, 20).map((w) => this.scrub(w).slice(0, 300));
-    for (const text of warnings) this.sender.push({ type: "message", text });
+    const found = (pushed.warnings ?? []).slice(0, 20).map((w) => this.scrub(w).slice(0, 300));
+    for (const text of found) this.sender.push({ type: "message", text });
+    const warnings = [...this.setupWarnings(), ...found];
     const withWarnings = warnings.length > 0 ? { warnings } : {};
     if (pushed.reused && this.result.claim.fix) {
       // Eine Reparatur ohne Änderung ist kein Erfolg (sonst Endlosschleife aus Neuabfragen, ohne dass sich etwas ändert).
@@ -804,8 +852,9 @@ export class JobRun {
       throw error;
     }
     for (const text of (pushed.notices ?? []).slice(0, 20)) this.sender.push({ type: "message", text: this.scrub(text).slice(0, 300) });
-    const warnings = (pushed.warnings ?? []).slice(0, 20).map((w) => this.scrub(w).slice(0, 300));
-    for (const text of warnings) this.sender.push({ type: "message", text });
+    const found = (pushed.warnings ?? []).slice(0, 20).map((w) => this.scrub(w).slice(0, 300));
+    for (const text of found) this.sender.push({ type: "message", text });
+    const warnings = [...this.setupWarnings(), ...found];
     const all = (pushed.files ?? []).filter((p) => p !== ".quine" && !p.startsWith(".quine/"));
     const paths = all.slice(0, MAX_CHANGED_FILES);
     for (const path of paths) this.sender.push({ type: "file_change", path });
