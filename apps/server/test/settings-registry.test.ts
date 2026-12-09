@@ -56,6 +56,38 @@ describe("Register: neue Einstellung nur per Eintrag", () => {
     expect(back.json.settings.find((s) => s.key === "test.retries")).toMatchObject({ own: null, value: 3, source: "default" });
   });
 
+  it("board.*: Standardwerte, Grenzen und Projektwert", async () => {
+    const h = await setup();
+    const p = await h.project();
+    const global = (await h.api<SettingsView>("GET", "/api/settings")).json;
+    expect(global.global["board.archiveAfterDays"]?.default).toBe(7);
+    expect(global.global["board.maxCards"]?.default).toBe(10);
+    for (const s of ["done", "failed", "cancelled", "rejected"]) expect(global.global[`board.archive.${s}`]?.default).toBe(true);
+    for (const e of global.registry.filter((e) => e.key.startsWith("board."))) expect(e.section).toBe("board");
+
+    for (const path of ["/api/settings", `/api/projects/${p.id}/settings`]) {
+      for (const [key, value, text] of [
+        ["board.archiveAfterDays", -1, "nicht negativ"],
+        ["board.archiveAfterDays", 366, "höchstens 365"],
+        ["board.maxCards", 0, "mindestens 1"],
+        ["board.maxCards", 101, "höchstens 100"],
+      ] as const) {
+        const bad = await h.api<ErrorReply>("PATCH", path, { [key]: value });
+        expect(bad.status).toBe(400);
+        expect(bad.json.error.message).toContain(text);
+      }
+      expect((await h.api("PATCH", path, { "board.archiveAfterDays": 0 })).status).toBe(200);
+      expect((await h.api("PATCH", path, { "board.maxCards": 100 })).status).toBe(200);
+      expect((await h.api("PATCH", path, { "board.archiveAfterDays": 365 })).status).toBe(200);
+    }
+    const set = await h.api<ProjectSettings>("PATCH", `/api/projects/${p.id}/settings`, { "board.maxCards": 5, "board.archive.done": false });
+    expect(set.json.settings.find((s) => s.key === "board.maxCards")).toMatchObject({ own: 5, value: 5, source: "project" });
+    expect(set.json.settings.find((s) => s.key === "board.archive.done")).toMatchObject({ own: false, value: false });
+    const back = await h.api<ProjectSettings>("PATCH", `/api/projects/${p.id}/settings`, { "board.maxCards": null, "board.archive.done": null });
+    expect(back.json.settings.find((s) => s.key === "board.maxCards")).toMatchObject({ own: null, value: 100, source: "global" });
+    expect(back.json.settings.find((s) => s.key === "board.archive.done")).toMatchObject({ own: null, value: true });
+  });
+
   it("globales PATCH kennt nur Einstellungen mit globalem Bereich", async () => {
     const h = await setup({ settingsRegistry: registry });
     expect((await h.api("PATCH", "/api/settings", { "test.retries": 4 })).status).toBe(200);

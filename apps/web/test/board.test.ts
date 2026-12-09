@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BOARD_ORDER, groupBoard, maxCardsOf } from "@/lib/board";
+import { BOARD_ORDER, archiveLink, groupBoard, maxCardsOf } from "@/lib/board";
 import type { TaskView } from "@/lib/types";
 
 let n = 0;
@@ -148,5 +148,16 @@ describe("groupBoard: Archiv und board.maxCards", () => {
     expect(maxCardsOf(view)("b")).toBe(20);
     expect(maxCardsOf({ global: { "board.maxCards": { ui: null, default: 10 } }, projects: {} })("b")).toBe(10);
     expect(maxCardsOf(undefined)("b")).toBe(10);
+  });
+});
+
+describe("archiveLink", () => {
+  it("nur bei gekürzter Spalte", () => {
+    const done = Array.from({ length: 12 }, () => task({ status: "done" }));
+    const cut = groupBoard(done, { maxCards: () => 10 }).find((c) => c.status === "done");
+    expect(cut && archiveLink(cut)).toBe("/tasks?status=done");
+    const full = groupBoard(done.slice(0, 10), { maxCards: () => 10 }).find((c) => c.status === "done");
+    expect(full && archiveLink(full)).toBeUndefined();
+    expect(archiveLink({ status: "planning", total: 0, tasks: [] })).toBeUndefined();
   });
 });

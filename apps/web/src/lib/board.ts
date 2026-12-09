@@ -18,6 +18,11 @@ export function maxCardsOf(settings: Pick<SettingsView, "global" | "projects"> |
   };
 }
 
+/** Link „Alle anzeigen“ zum Archiv (`/tasks?status=<status>`), wenn die Spalte gekürzt ist (mehr Aufgaben als gezeigte Karten); sonst nichts. */
+export function archiveLink(column: Pick<BoardColumn, "status" | "total" | "tasks">): string | undefined {
+  return column.total > column.tasks.length ? `/tasks?status=${encodeURIComponent(column.status)}` : undefined;
+}
+
 /** Reihenfolge der Spalten des Boards: der Weg einer Aufgabe von links nach rechts, Endzustände zuletzt. */
 export const BOARD_ORDER: readonly TaskStatus[] = [
   "new",

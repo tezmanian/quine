@@ -431,3 +431,36 @@ describe("Plugins", () => {
     expect(existsSync(h.quine.config.dbPath)).toBe(true);
   });
 });
+
+describe("GET /api/tasks: archived", () => {
+  type Row = { id: string; archived: boolean };
+  const DAY = 24 * 60 * 60_000;
+  const ago = (days: number): string => new Date(Date.now() - days * DAY).toISOString();
+
+  it("liefert archived je Aufgabe; Endzustand alt = true, jung und aktive = false; Filter und ungültiger Wert", async () => {
+    const h = await setup();
+    const p = await h.project();
+    const old = await h.task(p.id, { title: "alt" });
+    const young = await h.task(p.id, { title: "jung" });
+    const active = await h.task(p.id, { title: "aktiv" });
+    await h.quine.storage.tasks.update(old.id, { status: "done", updatedAt: ago(30) });
+    await h.quine.storage.tasks.update(young.id, { status: "done", updatedAt: ago(1) });
+    await h.quine.storage.tasks.update(active.id, { updatedAt: ago(300) });
+
+    const list = (await h.api<Row[]>("GET", "/api/tasks")).json;
+    const byId = new Map(list.map((t) => [t.id, t.archived]));
+    expect(byId.get(old.id)).toBe(true);
+    expect(byId.get(young.id)).toBe(false);
+    expect(byId.get(active.id)).toBe(false); // aktive Zustände nie
+
+    expect((await h.api<Row[]>("GET", "/api/tasks?archived=true")).json.map((t) => t.id)).toEqual([old.id]);
+    expect((await h.api<Row[]>("GET", "/api/tasks?archived=false")).json.map((t) => t.id).sort()).toEqual([young.id, active.id].sort());
+    expect((await h.api<ErrorReply>("GET", "/api/tasks?archived=vielleicht")).status).toBe(400);
+
+    // Projektwert vor globalem: 60 Tage im Projekt, global 0
+    await h.api("PATCH", "/api/settings", { "board.archiveAfterDays": 0 });
+    expect((await h.api<Row>("GET", `/api/tasks/${young.id}`)).json.archived).toBe(true);
+    await h.api("PATCH", `/api/projects/${p.id}/settings`, { "board.archiveAfterDays": 60 });
+    expect((await h.api<Row>("GET", `/api/tasks/${old.id}`)).json.archived).toBe(false);
+  });
+});
