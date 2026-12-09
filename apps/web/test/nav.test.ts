@@ -23,6 +23,7 @@ describe("Hauptmenü", () => {
     expect(activeFor("/tasks?status=done")).toEqual(["/tasks"]);
     expect(activeFor("/admin/users")).toEqual(["/settings"]);
     expect(activeFor("/admin/transfer")).toEqual(["/settings"]);
+    expect(activeFor("/workers")).toEqual(["/settings"]);
   });
 
   it("Präfix nur an Pfadgrenzen", () => {

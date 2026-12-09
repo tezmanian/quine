@@ -292,6 +292,16 @@ export const REGISTRY: readonly SettingDef[] = [
     messages: { choice: "secrets.patterns muss off, warn oder block sein" },
   }),
   boolSetting({
+    key: "project.paused",
+    scope: "project",
+    default: false,
+    label: "Projekt pausiert",
+    description:
+      "An: Für Aufgaben dieses Projekts vergibt Quine keine neuen Jobs (Planen, Bauen, Reparieren, Prüfen). Wartende Jobs bleiben in der Warteschlange und starten nach dem Fortsetzen von selbst. Laufende Jobs laufen zu Ende. Ticket-Annahme, Abfrage der Pull Requests und Freigaben laufen weiter. Aus (Standard): normaler Betrieb.",
+    section: "general",
+    messages: { bool: "project.paused muss true oder false sein" },
+  }),
+  boolSetting({
     key: "deps.planEarly",
     scope: "project",
     default: false,

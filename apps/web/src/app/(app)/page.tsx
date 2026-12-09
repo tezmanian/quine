@@ -3,6 +3,9 @@ import { LiveRefresh } from "@/components/live-refresh";
 import { getSettings, listProjects, listTasks } from "@/lib/api";
 import { archiveLink, groupBoard, maxCardsOf } from "@/lib/board";
 import { cardNote, priorityChip, statusChipText, ticketNumber } from "@/lib/board-card";
+import { JobNote } from "@/components/job-runtime";
+import { jobsByTask, workerInfos } from "@/lib/worker-jobs";
+import { pausedOf } from "@/lib/pause";
 import { GROUP_CHIP, statusChip, statusColor } from "@/lib/status";
 
 export const dynamic = "force-dynamic";
@@ -15,8 +18,9 @@ export const dynamic = "force-dynamic";
 export default async function BoardPage() {
   const [tasks, projects, settings] = await Promise.all([listTasks(), listProjects(), getSettings().catch(() => undefined)]);
   const projectName = new Map(projects.map((p) => [p.id, p.name]));
-  const columns = groupBoard(tasks, { keep: ["planning", "awaiting-approval", "running", "in-review", "done"], maxCards: maxCardsOf(settings) });
+  const columns = groupBoard(tasks, { keep: ["planning", "awaiting-approval", "running", "in-review", "done"], maxCards: maxCardsOf(settings), paused: pausedOf(settings) });
   const now = new Date();
+  const jobs = jobsByTask(settings ? workerInfos(settings.workers, tasks, projects) : []);
 
   return (
     <div className="space-y-4">
@@ -47,6 +51,7 @@ export default async function BoardPage() {
               const ticket = ticketNumber(task);
               const prio = priorityChip(task.priority);
               const note = cardNote(entry, now);
+              const job = jobs.get(task.id);
               return (
                 <Link
                   key={task.id}
@@ -68,10 +73,16 @@ export default async function BoardPage() {
                     <span className="shrink-0 rounded-md px-1.5 py-0.5 font-medium" style={statusChip(task.status)}>
                       {statusChipText(task, blocked)}
                     </span>
-                    {note !== "" && (
-                      <span className="truncate" data-testid={blocked ? "task-waiting" : undefined} title={blocked ? `Wartet auf: ${blockedText}` : undefined}>
-                        {note}
+                    {job ? (
+                      <span className="truncate" data-testid="task-worker">
+                        <JobNote kindText={job.job.kindText} shortName={job.worker.shortName} startedAt={job.job.startedAt} />
                       </span>
+                    ) : (
+                      note !== "" && (
+                        <span className="truncate" data-testid={blocked ? "task-waiting" : undefined} title={blocked ? `Wartet auf: ${blockedText}` : undefined}>
+                          {note}
+                        </span>
+                      )
                     )}
                   </div>
                 </Link>

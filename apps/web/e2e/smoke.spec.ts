@@ -1,5 +1,5 @@
-import { expect, test } from "@playwright/test";
-import { UI_TOKEN } from "../playwright.config";
+import { expect, test, type WebSocketRoute } from "@playwright/test";
+import { SERVER_PORT, UI_TOKEN, WORKER_TOKEN } from "../playwright.config";
 
 /**
  * Smoke-Test (Entscheidung 0013, Punkt 5): Projekt anlegen, Aufgabe senden, Plan freigeben, Live-Log sehen, Aufgabe wird
@@ -64,6 +64,85 @@ test("von der Aufgabe bis zur Prüfung", async ({ page }) => {
   // ---- Uhrzeiten im Log (seq und at vom Server, Entscheidung 0014)
   await expect(page.getByTestId("log-time").first()).toHaveText(/^[0-9]{2}:[0-9]{2}:[0-9]{2}$/);
 
+  // ---- Reihenfolge: „Letzter Lauf“ in der Hauptspalte (links), „Verlauf“ rechts unter „Details“
+  const lastRun = page.getByRole("region", { name: "Letzter Lauf" });
+  const timeline = page.getByRole("region", { name: "Verlauf" });
+  const details = page.getByRole("region", { name: "Details" });
+  const [lr, tl, dt] = await Promise.all([lastRun.boundingBox(), timeline.boundingBox(), details.boundingBox()]);
+  expect(lr && tl && dt).toBeTruthy();
+  expect(lr!.x).toBeLessThan(tl!.x);
+  expect(tl!.x).toBeCloseTo(dt!.x, 0);
+  expect(tl!.y).toBeGreaterThan(dt!.y);
+
+  // ---- Die Box hat eine feste Höhe und eine eigene Scrollleiste; die Seite scrollt nicht mit.
+  // Neue Zeilen kommen echt über den Live-Kanal: Der WebSocket läuft über den echten Server, `routeWebSocket` schickt
+  // zusätzlich `run.event`-Nachrichten an die Seite (der Server nimmt nach Laufende keine Ereignisse mehr an).
+  const box = page.getByTestId("last-run");
+  await expect(box).toHaveAttribute("role", "log");
+  await expect(box).toHaveCSS("overflow-y", "auto");
+  const sockets: WebSocketRoute[] = [];
+  await page.routeWebSocket(/\/events(\?|$)/, (ws) => {
+    ws.connectToServer(); // alles zwischen Seite und Server durchreichen
+    sockets.push(ws);
+  });
+  const [historyRequest] = await Promise.all([page.waitForRequest(/\/api\/runs\/[^/]+\/events/), page.reload()]);
+  const runId = /\/api\/runs\/([^/]+)\/events/.exec(historyRequest.url())![1]!;
+  await expect(box).toContainText("Ich setze den Plan um");
+  await expect.poll(() => sockets.length).toBeGreaterThan(0);
+  let seq = 100000; // deutlich über dem Verlauf
+  const send = async (count: number, label: string): Promise<void> => {
+    for (let i = 0; i < count; i++) {
+      seq += 1;
+      const msg = { type: "run.event", runId, seq, at: new Date().toISOString(), event: { type: "message", text: `${label} ${seq}` } };
+      sockets.at(-1)!.send(JSON.stringify(msg));
+    }
+    await expect(box).toContainText(`${label} ${seq}`);
+  };
+  const metrics = () => box.evaluate((el) => ({ top: el.scrollTop, gap: el.scrollHeight - el.clientHeight - el.scrollTop, overflow: el.scrollHeight > el.clientHeight }));
+  const height = (await box.boundingBox())!.height;
+  const pageY = await page.evaluate(() => window.scrollY);
+
+  // Fall A: unten – die Box scrollt selbst mit, „Zum Ende“ bleibt aus, die Seite bleibt stehen
+  await box.evaluate((el) => (el.scrollTop = el.scrollHeight));
+  await send(60, "Unten");
+  await expect.poll(async () => (await metrics()).gap).toBeLessThanOrEqual(2);
+  expect((await metrics()).overflow).toBe(true);
+  await expect(page.getByTestId("log-to-end")).toBeHidden();
+  expect((await box.boundingBox())!.height).toBe(height);
+  expect(await page.evaluate(() => window.scrollY)).toBe(pageY);
+
+  // Fall B: hochgescrollt – nichts reißt die Box weg, „Zum Ende“ erscheint, die Seite bleibt stehen
+  // Das Scroll-Ereignis kommt erst im nächsten Frame; erst danach darf der Browser „nicht unten“ kennen, sonst läuft
+  // das Mitscrollen bei sofort eintreffenden Zeilen noch einmal an.
+  await box.evaluate(
+    (el) =>
+      new Promise<void>((resolve) => {
+        el.scrollTop = 0;
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+      }),
+  );
+  await send(30, "Oben");
+  await expect(page.getByTestId("log-to-end")).toBeVisible();
+  expect((await metrics()).top).toBeLessThanOrEqual(2);
+  expect(await page.evaluate(() => window.scrollY)).toBe(pageY);
+  await page.getByTestId("log-to-end").click();
+  await expect(page.getByTestId("log-to-end")).toBeHidden();
+  expect((await metrics()).gap).toBeLessThanOrEqual(2);
+  expect(await page.evaluate(() => window.scrollY)).toBe(pageY);
+
+  // danach wird wieder automatisch mitgescrollt
+  await send(1, "Wieder unten");
+  await expect.poll(async () => (await metrics()).gap).toBeLessThanOrEqual(2);
+  await expect(page.getByTestId("log-to-end")).toBeHidden();
+  expect(await page.evaluate(() => window.scrollY)).toBe(pageY);
+
+  // ---- Schmales Fenster: eine Spalte, Reihenfolge Plan, Letzter Lauf, Ergebnisse/Details, Verlauf
+  await page.setViewportSize({ width: 600, height: 800 });
+  const ys = await Promise.all([lastRun.boundingBox(), details.boundingBox(), timeline.boundingBox()]);
+  expect(ys[0]!.y).toBeLessThan(ys[1]!.y);
+  expect(ys[1]!.y).toBeLessThan(ys[2]!.y);
+  await page.setViewportSize({ width: 1280, height: 720 });
+
   // ---- Nach dem Neuladen steht der Verlauf noch da (Verlauf vom Server)
   await page.reload();
   await expect(page.getByTestId("live-log")).toContainText("Ich setze den Plan um");
@@ -127,4 +206,71 @@ test("schmales Fenster: Menü per Tastatur öffnen und mit Escape schließen", a
   await expect(page.getByRole("navigation", { name: "Hauptmenü" })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("navigation", { name: "Hauptmenü" })).toBeHidden();
+});
+
+test("Worker: Panel in der Seitenleiste per Klick und Tastatur, Escape schließt, Link zur Aufgabe, Seite /workers", async ({ page, request }) => {
+  // ---- Eine Aufgabe mit eindeutigem Titel (Projekt „E2E-Projekt“ aus dem ersten Test)
+  const title = `Worker-Sicht ${Date.now()}`;
+  await page.goto("/chat");
+  await page.getByLabel("Was soll gemacht werden?").fill(title);
+  await page.getByRole("button", { name: "Aufgabe senden" }).click();
+  await expect(page).toHaveURL(/\/tasks\/[0-9a-f-]{36}$/);
+  await expect(page.getByTestId("task-title")).toHaveText(title);
+  const taskId = /\/tasks\/([0-9a-f-]{36})$/.exec(page.url())?.[1] ?? "";
+
+  // ---- Ein fester Fake-Worker mit einem Job auf dieser Aufgabe (eigene workerId, der echte Worker überschreibt ihn nicht)
+  const report = (jobs: unknown[]) => ({
+    headers: { authorization: `Bearer ${WORKER_TOKEN}` },
+    data: {
+      workerId: "worker-e2e-fake",
+      effective: { "worker.concurrency": { value: 1, source: "default" }, "agent.timeoutMs": { value: 600000, source: "default" } },
+      jobs,
+    },
+  });
+  const res = await request.post(
+    `http://127.0.0.1:${SERVER_PORT}/worker/settings`,
+    report([{ jobId: "e2e-fake-job", runId: "e2e-fake-run", taskId, kind: "plan", startedAt: new Date().toISOString() }]),
+  );
+  expect(res.ok()).toBe(true);
+
+  // ---- Panel: Klick, Escape, Tastatur
+  await page.goto("/");
+  const toggle = page.getByTestId("worker-usage");
+  await expect(toggle).toContainText(/Worker: \d+ von \d+ Plätzen belegt/);
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect(page.getByTestId("worker-panel")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("worker-panel")).toBeHidden();
+  await expect(toggle).toBeFocused();
+  await page.keyboard.press("Enter"); // per Tastatur öffnen
+  const panel = page.getByTestId("worker-panel");
+  await expect(panel).toBeVisible();
+  await expect(panel).toContainText("worker-e2e-fake");
+
+  // ---- Der Link führt zur Aufgabe
+  // Nur in der Zeile des Fake-Workers suchen: Der echte Worker plant die neue Aufgabe womöglich gerade und meldet sie auch.
+  const link = panel.getByTestId("worker-row-worker-e2e-fake").getByTestId("worker-job-link").filter({ hasText: title });
+  await expect(link).toBeVisible();
+  await link.click();
+  await expect(page).toHaveURL(new RegExp(`/tasks/${taskId}$`));
+  await expect(page.getByTestId("task-title")).toHaveText(title);
+
+  // ---- „Alle Worker“ führt zu /workers
+  await page.goto("/");
+  await toggle.click();
+  await page.getByTestId("worker-panel-all").click();
+  await expect(page).toHaveURL(/\/workers$/);
+
+  // ---- Seite /workers: derselbe Job samt Link
+  await expect(page.getByRole("heading", { name: "Worker" })).toBeVisible();
+  await expect(page.getByTestId("workers-list")).toContainText("worker-e2e-fake");
+  await expect(page.getByTestId("workers-list").getByRole("link", { name: new RegExp(title) })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Hauptmenü" }).getByRole("link", { name: "Einstellungen" })).toHaveAttribute("aria-current", "page");
+  await page.goto("/settings");
+  await expect(page.getByTestId("settings-workers-link")).toHaveAttribute("href", "/workers");
+
+  // ---- Fake-Worker ohne Jobs erneut melden, damit er die Zählung nicht dauerhaft belegt
+  await request.post(`http://127.0.0.1:${SERVER_PORT}/worker/settings`, report([]));
 });

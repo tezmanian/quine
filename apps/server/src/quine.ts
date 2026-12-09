@@ -271,7 +271,11 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     path: decisionsPathDef ? settings.resolve(decisionsPathDef, projectId).value : "docs/decisions",
   });
   const reviewAgent = new ReviewAgent({ uow, settings, scm, dataDir: config.dataDir, now, log });
-  const worker = new WorkerService({ uow, scheduler, workflow, config, pullRequests, history, patches, ci, decisions, review: reviewAgent, now, log });
+  // `project.paused`: Pausierte Projekte bekommen keine neuen Jobs (Scheduler und `WorkerService.claim`); alles andere läuft weiter.
+  const pausedDef = REGISTRY.find((e): e is BoolSettingDef => e.key === "project.paused" && e.type === "bool");
+  const isPaused = (projectId: string): boolean => (pausedDef ? settings.resolve(pausedDef, projectId).value : false);
+  scheduler.setIsPaused(isPaused);
+  const worker = new WorkerService({ uow, scheduler, paused: isPaused, workflow, config, pullRequests, history, patches, ci, decisions, review: reviewAgent, now, log });
   pullRequests.setWorker(worker);
   const tasks = new TaskService({ uow, workflow, worker, scm, trackers, log, now, autoTriage: options.autoTriage ?? true });
   // `deps.planEarly`: Plant das Projekt schon vor den Abhängigkeiten? Der Scheduler und die Ticket-Annahme fragen dasselbe.
