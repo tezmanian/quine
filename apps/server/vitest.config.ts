@@ -6,5 +6,10 @@ export default defineConfig({
   ssr: { resolve: { conditions: ["source"] } },
   test: {
     include: ["test/**/*.test.ts"],
+    // Die Suite läuft in der Sandbox des Workers (Prüfung vor dem Push) mit vielen Dateien parallel und deutlich langsamer als in der
+    // CI (~335 s). Der jeweils erste Test einer Datei trägt dann den Aufbau (Plugins laden, Datenbank) und riss das Standardlimit von
+    // 5 s, obwohl er allein in Millisekunden läuft. 20 s lassen Luft; hängende Tests fallen weiterhin auf.
+    testTimeout: 20_000,
+    hookTimeout: 20_000,
   },
 });
