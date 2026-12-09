@@ -488,7 +488,7 @@ export class WorkerService {
       const outcome = input.result?.fixOutcome;
       const fix = payload.data.fix;
       const fixes = this.deps.fixes;
-      if (outcome && fix && fixes) after = () => fixes.reportOutcome({ taskId: run.taskId, fix, outcome });
+      if (outcome && fix && fixes) after = () => fixes.reportOutcome({ taskId: run.taskId, fix, outcome, summary });
       return pullRequest === undefined ? {} : { pullRequest };
     });
     this.forgetJob(jobId);
@@ -550,7 +550,7 @@ export class WorkerService {
       files: input.result?.files ?? [],
       warnings: input.result?.warnings ?? [],
       summary: input.result?.summary,
-      ...(fix ? { repair: { kind: fix.kind, attempt: fix.attempt } } : {}),
+      ...(fix ? { repair: { kind: fix.kind, attempt: fix.attempt, ...(fix.kind === "feedback" ? { refs: fix.refs } : {}) } } : {}),
     });
   }
 

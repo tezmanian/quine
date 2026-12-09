@@ -71,6 +71,8 @@ export interface Quine {
   /** Pull Requests öffnen und (alle `prPollMs`) abfragen; `start()` macht `main.ts` */
   pullRequests: PullRequests;
   conflicts: Conflicts;
+  /** CI-Reparatur und Nachbesserungsaufträge (`<dataDir>/ci.json`) */
+  ci: CiRepair;
   /** Ticket-Annahme (Issues abfragen, Rückmeldung an den Tracker); `start()` macht `main.ts` */
   intake: Intake;
   /** Tickets für den WebSocket `/events` (60 s, einmal nutzbar) */
@@ -263,7 +265,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   const scm = new ScmRegistry(host);
   const trackers = new TrackerRegistry(host);
   const ci = new CiRepair({ uow, workflow, settings, trackers, dataDir: config.dataDir, now, log });
-  const review = new ReviewFeedbackIntake({ uow, trackers, dataDir: config.dataDir, now, log });
+  const review = new ReviewFeedbackIntake({ uow, trackers, dataDir: config.dataDir, now, log, ci, settings });
   const conflicts = new Conflicts({ uow, ci, settings, scm, log });
   const pullRequests = new PullRequests({ uow, workflow, scm, config, log, reportError: (error, source) => reportError(error, source), ci, review, conflicts });
   // `decisions.record`/`decisions.path` je Projekt: gehen im claim an den Worker (Entscheidung 0021, Baustein B)
@@ -360,6 +362,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     tasks,
     pullRequests,
     conflicts,
+    ci,
     intake,
     tickets,
     history,

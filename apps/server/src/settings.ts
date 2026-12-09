@@ -287,7 +287,7 @@ export const REGISTRY: readonly SettingDef[] = [
     default: 6,
     label: "Nachbesserungen je Aufgabe",
     description:
-      "Obergrenze aller automatischen Nachbesserungen im Pull Request einer Aufgabe zusammen (Merge-Konflikte, später Aufträge per Kommentar und Review-Agent). Ist sie erreicht, kommentiert Quine einmal „bitte ansehen“ und die Aufgabe bleibt in der Prüfung. Die Reparatur der roten CI zählt mit, wird aber nur von „Reparaturversuche bei roter CI“ begrenzt. 0 schaltet die automatischen Nachbesserungen außer der CI-Reparatur aus.",
+      "Obergrenze aller automatischen Nachbesserungen im Pull Request einer Aufgabe zusammen (Merge-Konflikte; Aufträge per /quine-Kommentar zählen nicht mit: Sie setzen den Zähler zurück und werden von dieser Obergrenze nicht begrenzt). Ist sie erreicht, kommentiert Quine einmal „bitte ansehen“ und die Aufgabe bleibt in der Prüfung. Die Reparatur der roten CI zählt mit, wird aber nur von „Reparaturversuche bei roter CI“ begrenzt. 0 schaltet die automatischen Nachbesserungen außer der CI-Reparatur aus.",
     unit: "count",
     section: "ci",
     zeroMeansOff: true,
@@ -367,6 +367,18 @@ export const REGISTRY: readonly SettingDef[] = [
       "Nach dem Öffnen des Pull Requests prüft ein Agent den Branch nur lesend (Plan, docs/decisions, AGENTS.md, Sicherheit, Tests) und schreibt das Ergebnis als Kommentar in den Pull Request und in die Web-UI. Hinweis: nur Kommentar, die Aufgabe bleibt in Prüfung. Änderungswunsch: Wichtige Befunde wirken wie ein Änderungswunsch (einmal je Commit, höchstens einmal je Aufgabe ohne menschliches Zutun). Aus (Standard): kein Review-Agent.",
     section: "review",
     messages: { choice: "review.agent muss off, advise oder gate sein" },
+  }),
+  choiceSetting({
+    key: "review.changes",
+    scope: "project",
+    options: ["replan", "fix"],
+    optionLabels: { replan: "Neuer Plan", fix: "Im Pull Request nachbessern" },
+    default: "replan",
+    label: "Review „Changes requested“",
+    description:
+      "Neuer Plan (Standard): Ein Review mit Änderungswünschen von Berechtigten führt zu einem neuen Plan, den du freigibst. Im Pull Request nachbessern: Der Review wirkt wie ein /quine-Auftrag; Quine bessert im PR-Branch nach, ohne neuen Plan (nur im Rahmen des freigegebenen Plans, sonst neuer Plan). Kommentare im Pull Request, die mit /quine beginnen (von Berechtigten), lösen unabhängig davon eine Nachbesserung aus.",
+    section: "review",
+    messages: { choice: "review.changes muss replan oder fix sein" },
   }),
   intSetting({
     key: "board.archiveAfterDays",
