@@ -43,7 +43,7 @@ describe("Register: neue Einstellung nur per Eintrag", () => {
     const h = await setup({ settingsRegistry: registry });
     const p = await h.project();
     const get = await h.api<ProjectSettings>("GET", `/api/projects/${p.id}/settings`);
-    expect(get.json.settings.map((s) => s.key)).toEqual(["snapshot.intervalMs", "ci.maxFixAttempts", "secrets.patterns", "deps.planEarly", "decisions.record", "decisions.path", "review.agent", "test.retries", "test.budget"]);
+    expect(get.json.settings.map((s) => s.key)).toEqual(["snapshot.intervalMs", "checks.mode", "checks.command", "checks.maxRounds", "checks.timeoutMinutes", "ci.maxFixAttempts", "secrets.patterns", "deps.planEarly", "decisions.record", "decisions.path", "review.agent", "test.retries", "test.budget"]);
 
     for (const [value, text] of [[1, "mindestens 2"], [6, "höchstens 5"], [2.5, "ganze Zahl"], ["3", "muss eine Zahl sein"]] as const) {
       const bad = await h.api<ErrorReply>("PATCH", `/api/projects/${p.id}/settings`, { "test.retries": value });
@@ -202,7 +202,7 @@ describe("GET/PATCH /api/projects/:id/settings", () => {
     const r = await h.api<ProjectSettings>("GET", `/api/projects/${p.id}/settings`);
     expect(r.status).toBe(200);
     expect(r.json.project).toEqual({ name: "Alpha", automation: "autopilot", intakeLabel: "bitte", trackerPlugin: null, maxParallelRuns: 5 });
-    expect(r.json.settings.map((s) => s.key)).toEqual(["snapshot.intervalMs", "ci.maxFixAttempts", "secrets.patterns", "deps.planEarly", "decisions.record", "decisions.path", "review.agent"]); // worker.* nur global
+    expect(r.json.settings.map((s) => s.key)).toEqual(["snapshot.intervalMs", "checks.mode", "checks.command", "checks.maxRounds", "checks.timeoutMinutes", "ci.maxFixAttempts", "secrets.patterns", "deps.planEarly", "decisions.record", "decisions.path", "review.agent"]); // worker.* nur global
   });
 
   it("ändert Projektfelder über updateProject und Registerwerte in einem Aufruf", async () => {
