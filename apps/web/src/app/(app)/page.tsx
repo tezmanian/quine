@@ -2,6 +2,10 @@ import Link from "next/link";
 import { LiveRefresh } from "@/components/live-refresh";
 import { getSettings, listProjects, listTasks } from "@/lib/api";
 import { archiveLink, groupBoard, maxCardsOf } from "@/lib/board";
+import { BoardHeader } from "@/components/board-header";
+import { NeedsYouBar } from "@/components/needs-you-bar";
+import { filterTasks, needsYou, parseBoardQuery, resetHref } from "@/lib/board-filter";
+import { selectedProjectId } from "@/lib/project-select";
 import { cardNote, priorityChip, statusChipText, ticketNumber } from "@/lib/board-card";
 import { GROUP_CHIP, statusChip, statusColor } from "@/lib/status";
 
@@ -12,24 +16,30 @@ export const dynamic = "force-dynamic";
  * Archivierte Aufgaben fehlen (`archived`, Regel im Server); Endzustände zeigen höchstens `board.maxCards` Karten.
  * Blockierte Aufgaben sind markiert (`blockedBy`, Entscheidung 0005, Punkt 7).
  */
-export default async function BoardPage() {
+export default async function BoardPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  const raw = await searchParams;
+  const param = { get: (name: string): string | null => (Array.isArray(raw[name]) ? ((raw[name] as string[])[0] ?? null) : ((raw[name] as string | undefined) ?? null)) };
   const [tasks, projects, settings] = await Promise.all([listTasks(), listProjects(), getSettings().catch(() => undefined)]);
   const projectName = new Map(projects.map((p) => [p.id, p.name]));
-  const columns = groupBoard(tasks, { keep: ["planning", "awaiting-approval", "running", "in-review", "done"], maxCards: maxCardsOf(settings) });
+  const query = parseBoardQuery(param, selectedProjectId(param, projects));
+  const shown = filterTasks(tasks, query);
+  const hits = shown.filter((t) => t.archived !== true).length;
+  const columns = groupBoard(shown, { keep: ["planning", "awaiting-approval", "running", "in-review", "done"], maxCards: maxCardsOf(settings) });
   const now = new Date();
 
   return (
     <div className="space-y-4">
       <LiveRefresh />
-      <div className="flex items-baseline justify-between">
-        <h1 className="text-2xl font-semibold">Board</h1>
-        <Link href="/chat" className="text-sm underline">
-          Neue Aufgabe senden
-        </Link>
-      </div>
+      <BoardHeader query={query} />
+      <NeedsYouBar entries={needsYou(tasks, query.projectId)} />
       {tasks.length === 0 && (
         <p className="text-muted-foreground" data-testid="board-empty">
           Noch keine Aufgaben. {projects.length === 0 ? <Link href="/projects" className="underline">Zuerst ein Projekt anlegen.</Link> : <Link href="/chat" className="underline">Eine Aufgabe senden.</Link>}
+        </p>
+      )}
+      {tasks.length > 0 && hits === 0 && (
+        <p className="text-muted-foreground" data-testid="board-no-match">
+          Keine Aufgabe passt. <Link href={resetHref(query)} className="underline">Filter zurücksetzen</Link>
         </p>
       )}
       <div className="flex gap-3 overflow-x-auto pb-2" data-testid="board">
