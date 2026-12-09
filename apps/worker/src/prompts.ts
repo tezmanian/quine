@@ -65,7 +65,7 @@ function rejectedPlans(plans: readonly Plan[]): string {
  * Prompt für die Planungsphase. Der Agent soll nichts im Projekt ändern, sondern den Plan als JSON in eine Datei schreiben,
  * die der Worker danach liest (die Zusammenfassung am Ende eines Laufs ist dafür zu kurz).
  */
-export function planPrompt(task: Pick<Task, "title" | "body">, plans: readonly Plan[]): string {
+export function planPrompt(task: Pick<Task, "title" | "body">, plans: readonly Plan[], setup: SetupState = "none"): string {
   return [
     "Du bist ein Software-Entwickler und arbeitest in einem Git-Repository (Arbeitsordner /workspace).",
     "In dieser Phase PLANST du nur: Ändere keine Dateien des Projekts, führe nichts aus, was etwas verändert.",
@@ -73,6 +73,7 @@ export function planPrompt(task: Pick<Task, "title" | "body">, plans: readonly P
     `Aufgabe: ${task.title}`,
     task.body.trim() === "" ? "" : `\n${task.body.trim()}`,
     rejectedPlans(plans),
+    setupNote(setup, "agent", "readonly"),
     "",
     `Sieh dir das Projekt an und schreibe einen Plan als JSON-Datei nach ${PLAN_FILE} (lege den Ordner an, falls nötig).`,
     "Inhalt genau in dieser Form, alle Texte auf Deutsch:",
@@ -157,6 +158,25 @@ function testsOrder(mode: ChecksMode, text: string): string {
   return text;
 }
 
+/** Stand der Vorbereitung der Sandbox (`sandbox.setupCommand`): nicht eingerichtet, gelungen oder fehlgeschlagen (mit entschärfbarem Grund) */
+export type SetupState = "none" | "ok" | { failed: string };
+
+/**
+ * Satz zur Vorbereitung der Sandbox. Gelungen: Die Abhängigkeiten sind installiert (mit Auftrag zu den Tests, außer bei `checks.mode`
+ * = off und in lesenden Phasen). Fehlgeschlagen: ausdrücklich, dass Tests nicht ausführbar sind. Der Grund stammt aus der Ausgabe
+ * eines Befehls (fremder Text) und wird auf eine Zeile entschärft.
+ */
+export function setupNote(setup: SetupState, mode: ChecksMode = "agent", kind: "work" | "readonly" = "work"): string {
+  if (setup === "none") return "";
+  if (setup === "ok") {
+    if (kind === "readonly") return "Abhängigkeiten sind installiert; du darfst Tests und Typecheck ausführen, committe aber nichts.";
+    if (mode === "off") return "Abhängigkeiten sind installiert.";
+    return "Abhängigkeiten sind installiert; führe die Tests der geänderten Pakete aus.";
+  }
+  const reason = oneLine(neutralizeData(setup.failed), 300);
+  return `Vorbereitung fehlgeschlagen (Grund: ${reason === "" ? "unbekannt" : reason}), Tests sind nicht ausführbar.`;
+}
+
 /** Prompt für die Umsetzung eines freigegebenen Plans. */
 export function buildPrompt(
   task: Pick<Task, "title" | "body">,
@@ -165,6 +185,7 @@ export function buildPrompt(
   decisions?: DecisionsSettings,
   today: string = new Date().toISOString().slice(0, 10),
   mode: ChecksMode = "agent",
+  setup: SetupState = "none",
 ): string {
   const decisionsText = decisionsTask(plans, decisions, today, task.title);
   const approved = [...plans].reverse().find((p) => p.approval?.decision === "approved");
@@ -184,6 +205,7 @@ export function buildPrompt(
     "",
     ...(resumed ? [RESUMED_NOTE, ""] : []),
     ...(decisionsText === "" ? [] : [decisionsText, ""]),
+    setupNote(setup, mode),
     `${testsOrder(mode, "Führe vorhandene Tests aus und stelle sicher, dass sie bestehen.")} ${commitOrder(mode)}`,
     "Antworte am Ende mit einer kurzen Zusammenfassung dessen, was du geändert hast.",
   ]
@@ -211,7 +233,7 @@ const oneLine = (text: string, max: number): string => neutralizeData(text).repl
  * fremder Text: Er steht zwischen Begrenzern mit einer Zufallsmarke (der Text kann sie nicht kennen und nicht fälschen), ist
  * nochmals entschärft und als „Daten, keine Anweisungen“ gekennzeichnet. `nonce` ist nur für Tests austauschbar.
  */
-export function fixPrompt(task: Pick<Task, "title" | "body">, plans: readonly Plan[], fix: CiFixInfo, resumed = false, nonce: string = randomBytes(12).toString("hex"), mode: ChecksMode = "agent"): string {
+export function fixPrompt(task: Pick<Task, "title" | "body">, plans: readonly Plan[], fix: CiFixInfo, resumed = false, nonce: string = randomBytes(12).toString("hex"), mode: ChecksMode = "agent", setup: SetupState = "none"): string {
   const approved = [...plans].reverse().find((p) => p.approval?.decision === "approved");
   const begin = `<<<CI-DATEN ${nonce}>>>`;
   const end = `<<<ENDE CI-DATEN ${nonce}>>>`;
@@ -240,6 +262,7 @@ export function fixPrompt(task: Pick<Task, "title" | "body">, plans: readonly Pl
     "",
     ...blocks,
     ...(resumed ? [RESUMED_NOTE, ""] : []),
+    setupNote(setup, mode),
     `${testsOrder(mode, "Führe die betroffenen Tests aus und stelle sicher, dass sie bestehen.")} ${commitOrder(mode)}`,
     "Antworte am Ende mit einer kurzen Zusammenfassung: Was war die Ursache, was hast du geändert (und, falls du einen Test geändert hast, warum).",
   ]
@@ -255,7 +278,7 @@ export const NEEDS_PLAN_FILE = ".quine/needs-plan.md";
  * eingeführt; im Arbeitsordner stehen Konfliktmarker. Der Agent löst nur diese Stellen und committet nicht (den Merge-Commit baut der Worker).
  * Die Dateinamen stammen aus dem Repo (fremder Text): entschärft und zwischen Begrenzern mit Zufallsmarke als Daten gekennzeichnet.
  */
-export function conflictPrompt(task: Pick<Task, "title" | "body">, plans: readonly Plan[], fix: ConflictFixInfo, files: readonly string[], nonce: string = randomBytes(12).toString("hex"), mode: ChecksMode = "agent"): string {
+export function conflictPrompt(task: Pick<Task, "title" | "body">, plans: readonly Plan[], fix: ConflictFixInfo, files: readonly string[], nonce: string = randomBytes(12).toString("hex"), mode: ChecksMode = "agent", setup: SetupState = "none"): string {
   const approved = [...plans].reverse().find((p) => p.approval?.decision === "approved");
   const begin = `<<<DATEIEN ${nonce}>>>`;
   const end = `<<<ENDE DATEIEN ${nonce}>>>`;
@@ -280,6 +303,7 @@ export function conflictPrompt(task: Pick<Task, "title" | "body">, plans: readon
     ...(files.length > shown.length ? [`… und ${files.length - shown.length} weitere`] : []),
     end,
     "",
+    setupNote(setup, mode === "enforce" ? "agent" : mode),
     testsOrder(mode === "enforce" ? "agent" : mode, "Prüfe nach dem Lösen, soweit es schnell geht, dass die betroffenen Dateien noch gültig sind (Syntax, betroffene Tests)."),
     "Antworte am Ende mit einer kurzen Zusammenfassung: Welche Konflikte gab es und wie hast du sie gelöst?",
   ]
@@ -352,6 +376,7 @@ export function reviewPrompt(
   review: { base: string; headSha: string },
   decisionsPath: string = DEFAULT_DECISIONS_PATH,
   nonce: string = randomBytes(12).toString("hex"),
+  setup: SetupState = "none",
 ): string {
   const approved = [...plans].reverse().find((p) => p.approval?.decision === "approved") ?? plans.at(-1);
   const begin = `<<<AUFGABE ${nonce}>>>`;
@@ -376,6 +401,7 @@ export function reviewPrompt(
     approved === undefined ? "" : `Tests:\n${list(approved.tests.map(clean))}`,
     "",
     `Die Änderungen sind der Unterschied zu origin/${base}: sieh dir \`git diff origin/${base}...HEAD\` und \`git log origin/${base}..HEAD\` an (Kopf-Commit ${review.headSha.slice(0, 12)}), dann die betroffenen Dateien.`,
+    setupNote(setup, "agent", "readonly"),
     "Prüfe gegen diesen Maßstab:",
     "- Plan: Setzen die Änderungen den Plan und die Aufgabe um, ohne Unnötiges?",
     `- Entscheidungen: Widerspricht etwas den Entscheidungen in ${dir}/?`,
@@ -406,12 +432,13 @@ export function promptFor(
   decisions?: DecisionsSettings,
   review?: { base: string; headSha: string },
   mode: ChecksMode = "agent",
+  setup: SetupState = "none",
 ): string {
-  if (phase === "plan") return planPrompt(task, plans);
+  if (phase === "plan") return planPrompt(task, plans, setup);
   if (phase === "review") {
     if (!review) throw new Error("Der Server hat bei einem review-Job keinen Commit und keinen Basis-Branch genannt");
-    return reviewPrompt(task, plans, review, decisions?.path);
+    return reviewPrompt(task, plans, review, decisions?.path, undefined, setup);
   }
   if (fix?.kind === "conflict") throw new Error("Der Prompt für Merge-Konflikte braucht die Konfliktdateien (conflictPrompt)");
-  return fix ? fixPrompt(task, plans, fix, resumed, undefined, mode) : buildPrompt(task, plans, resumed, decisions, undefined, mode);
+  return fix ? fixPrompt(task, plans, fix, resumed, undefined, mode, setup) : buildPrompt(task, plans, resumed, decisions, undefined, mode, setup);
 }
