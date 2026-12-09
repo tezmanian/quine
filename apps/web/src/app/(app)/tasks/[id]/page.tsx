@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { JobRuntime } from "@/components/job-runtime";
 import { LastRun } from "@/components/last-run";
 import { LiveRefresh } from "@/components/live-refresh";
 import { OlderPlan, PlanCard } from "@/components/plan-card";
@@ -8,7 +9,7 @@ import { RunReview } from "@/components/run-review";
 import { TaskControls } from "@/components/task-controls";
 import { TaskSteps } from "@/components/task-steps";
 import { TaskTimeline } from "@/components/task-timeline";
-import { getProject, getRunReview, getTask, getUserNames, listPlans, listRuns, listTasks } from "@/lib/api";
+import { getProject, getRunReview, getSettings, getTask, getUserNames, listPlans, listRuns, listTasks } from "@/lib/api";
 import { externalBlockerText } from "@/lib/board";
 import { showsPatch } from "@/lib/patch";
 import { ServerError } from "@/lib/server-client";
@@ -16,6 +17,7 @@ import { AUTOMATION_LABELS, GROUP_CHIP, statusChip, statusLabel } from "@/lib/st
 import { blockedTasks } from "@/lib/task-blocking";
 import { buildSteps, taskRef } from "@/lib/task-steps";
 import { buildTimeline, planTimes } from "@/lib/task-timeline";
+import { jobsByTask, workerInfos } from "@/lib/worker-jobs";
 import { displayUser } from "@/lib/user-names";
 
 export const dynamic = "force-dynamic";
@@ -34,12 +36,13 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
   }
   // Namen zu Benutzer-IDs: nur mit auth-Plugin gefüllt; ein Fehler hier darf die Seite nicht verhindern.
   // Dasselbe gilt für die Aufgabenliste (für „Blockiert“).
-  const [project, plans, runs, names, allTasks] = await Promise.all([
+  const [project, plans, runs, names, allTasks, settings] = await Promise.all([
     getProject(task.projectId),
     listPlans(id),
     listRuns(id),
     getUserNames().catch(() => []),
     listTasks().catch(() => []),
+    getSettings().catch(() => undefined),
   ]);
   // Ergebnisse des Review-Agenten (Läufe der Phase review); ein Fehler hier darf die Seite nicht verhindern.
   const reviews = (await Promise.all(runs.filter((r) => r.phase === "review" && r.status === "succeeded").map((r) => getRunReview(r.id).catch(() => undefined)))).filter((r): r is NonNullable<typeof r> => r !== undefined);
@@ -56,6 +59,8 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
   const creator = task.createdBy !== undefined && task.createdBy !== "" ? (task.createdByName ?? displayUser(task.createdBy, names)) : undefined;
   const logRuns = runs.map((r) => ({ id: r.id, phase: r.phase, status: r.status }));
   const chip = statusChip(task.status);
+  // Läuft ein Job der Aufgabe, steht er in den Details (Meldung des Workers, höchstens 60 s alt).
+  const running = jobsByTask(settings ? workerInfos(settings.workers, [task], [project]) : []).get(id);
 
   return (
     <div className="space-y-6">
@@ -146,6 +151,14 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
               <dd>{project.name}</dd>
               <dt className="text-muted-foreground">Stufe</dt>
               <dd>{AUTOMATION_LABELS[project.automation] ?? project.automation}</dd>
+              {running && (
+                <>
+                  <dt className="text-muted-foreground">Worker</dt>
+                  <dd data-testid="task-running-on">
+                    Läuft auf {running.worker.shortName} (<JobRuntime startedAt={running.job.startedAt} />)
+                  </dd>
+                </>
+              )}
               <dt className="text-muted-foreground">Pull Request</dt>
               <dd>
                 {task.pullRequest ? (

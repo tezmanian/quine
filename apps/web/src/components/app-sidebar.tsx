@@ -12,7 +12,8 @@ import { useEvents } from "@/components/events-provider";
 import { NAV_ITEMS, isActive } from "@/lib/nav";
 import type { ProjectOption } from "@/lib/project-select";
 import type { UserRoleName } from "@/lib/types";
-import { workerUsageText, type WorkerUsage } from "@/lib/worker-usage";
+import { SidebarRefresh } from "@/components/sidebar-refresh";
+import { WorkerPanel, type WorkerPanelData } from "@/components/worker-panel";
 
 export interface SidebarUser {
   name: string;
@@ -23,7 +24,7 @@ export interface SidebarUser {
 export interface AppSidebarProps {
   projects: ProjectOption[];
   /** `undefined`: Server nicht erreichbar */
-  workers: WorkerUsage | undefined;
+  workers: WorkerPanelData | undefined;
   user?: SidebarUser | undefined;
   /** `auth`: Benutzermenü (auth-Plugin), `password`: nur „Abmelden“ (Passwort-Modus), `none`: offen */
   login: "auth" | "password" | "none";
@@ -108,10 +109,8 @@ export function AppSidebar({ projects, workers, user, login }: AppSidebarProps) 
             </ul>
           </nav>
           <div className="space-y-3 border-t border-sidebar-border pt-3">
-            <p className="flex items-center gap-2 text-sm text-muted-foreground" data-testid="worker-usage">
-              <span aria-hidden="true" className={`h-2 w-2 rounded-full ${workers && workers.total > 0 ? "bg-status-done" : "bg-status-plan"}`} />
-              {workerUsageText(workers)}
-            </p>
+            <WorkerPanel data={workers} />
+            <SidebarRefresh />
             {login === "auth" && user && <UserMenu name={user.name} role={user.role} avatarUrl={user.avatarUrl} />}
             {login === "password" && <PasswordLogout user={user} />}
           </div>
