@@ -250,7 +250,8 @@ test("Worker: Panel in der Seitenleiste per Klick und Tastatur, Escape schließt
   await expect(panel).toContainText("worker-e2e-fake");
 
   // ---- Der Link führt zur Aufgabe
-  const link = panel.getByTestId("worker-job-link").filter({ hasText: title });
+  // Nur in der Zeile des Fake-Workers suchen: Der echte Worker plant die neue Aufgabe womöglich gerade und meldet sie auch.
+  const link = panel.getByTestId("worker-row-worker-e2e-fake").getByTestId("worker-job-link").filter({ hasText: title });
   await expect(link).toBeVisible();
   await link.click();
   await expect(page).toHaveURL(new RegExp(`/tasks/${taskId}$`));
