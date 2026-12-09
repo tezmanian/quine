@@ -24,7 +24,8 @@ export default function factory(ctx) {
     getPullRequest: async (repoUrl, number) => {
       state.calls.push({ method: "getPullRequest", repoUrl, number });
       if (state.getError) throw new Error(state.getError);
-      return { number, url: url(number), state: state.prStates[number] ?? "open" };
+      const mergeable = state.mergeable?.[number];
+      return { number, url: url(number), state: state.prStates[number] ?? "open", ...(mergeable === undefined ? {} : { mergeable }) };
     },
     comment: async (repoUrl, number, body) => {
       state.calls.push({ method: "comment", repoUrl, number, body });

@@ -70,6 +70,7 @@ export interface Quine {
   tasks: TaskService;
   /** Pull Requests öffnen und (alle `prPollMs`) abfragen; `start()` macht `main.ts` */
   pullRequests: PullRequests;
+  conflicts: Conflicts;
   /** Ticket-Annahme (Issues abfragen, Rückmeldung an den Tracker); `start()` macht `main.ts` */
   intake: Intake;
   /** Tickets für den WebSocket `/events` (60 s, einmal nutzbar) */
@@ -358,6 +359,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     worker,
     tasks,
     pullRequests,
+    conflicts,
     intake,
     tickets,
     history,

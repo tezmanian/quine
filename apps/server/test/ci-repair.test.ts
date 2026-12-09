@@ -2,7 +2,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { CheckRun, Logger } from "@quine/plugin-sdk";
-import { CiRepair, RERUN_WAIT_MS, latestRuns } from "../src/ci-repair.js";
+import { CiRepair, RERUN_WAIT_MS, latestRuns, taskSchema } from "../src/ci-repair.js";
 import { TrackerRegistry } from "../src/intake.js";
 import type { ClaimResult } from "../src/worker-service.js";
 import { silentLogger } from "../src/log.js";
@@ -128,6 +128,34 @@ describe("rot → rot: Reparatur", () => {
     expect(JSON.parse(readFileSync(join(h.dataDir, "ci.json"), "utf8")).tasks[t.id].pendingFix).toBeUndefined();
     // derselbe Commit wird nie ein zweites Mal behandelt
     expect(await h.claim({ kinds: ["build"] })).toBeUndefined();
+  });
+
+  it("nutzt fix-requested (nicht checks-failed) und zählt fixRuns mit", async () => {
+    const h = await setup({ scmWithChecks: true, scmWithoutRerun: true });
+    const { t, pr } = await inReview(h);
+    const via: string[] = [];
+    h.quine.bus.onAny((e) => {
+      if (e.type === "task.status" && e.taskId === t.id) via.push(`${e.via}:${e.status}`);
+    });
+    checks(h, pr, SHA1, [run(1, "build", "failure")]);
+    await poll(h);
+    expect(via).toEqual(["fix-requested:queued"]);
+    expect(JSON.parse(readFileSync(join(h.dataDir, "ci.json"), "utf8")).tasks[t.id]).toMatchObject({ fixAttempts: 1, fixRuns: 1 });
+  });
+
+  it("ci.json aus alter Version (ohne fixRuns, conflictHeads, kind) bleibt lesbar; Export/Import tragen die neuen Felder", async () => {
+    const h = await setup({ scmWithChecks: true });
+    const { t } = await inReview(h);
+    writeFileSync(join(h.dataDir, "ci.json"), JSON.stringify({ tasks: { [t.id]: { handledCommits: { [SHA1]: { state: "repaired" } }, fixAttempts: 1, pendingFix: { attempt: 1, headSha: SHA1, failures: [] } } } }));
+    const ci = new CiRepair({ uow: h.quine.uow, workflow: h.quine.workflow, settings: h.quine.settings, trackers: new TrackerRegistry(h.quine.host), dataDir: h.dataDir, now: () => new Date(), log: silentLogger });
+    const state = (await ci.exportState([t.id]))[t.id];
+    expect(state).toMatchObject({ fixAttempts: 1, fixRuns: 0, conflictHeads: {}, pendingFix: { kind: "ci", attempt: 1 } });
+    const next = { ...state!, fixRuns: 3, conflictHeads: { [SHA2]: "commented" as const } };
+    expect(taskSchema.parse(JSON.parse(JSON.stringify(next)))).toEqual(next);
+    const other = await setup({ scmWithChecks: true });
+    const copy = new CiRepair({ uow: other.quine.uow, workflow: other.quine.workflow, settings: other.quine.settings, trackers: new TrackerRegistry(other.quine.host), dataDir: other.dataDir, now: () => new Date(), log: silentLogger });
+    await copy.importState({ [t.id]: next });
+    expect((await copy.exportState([t.id]))[t.id]).toEqual(next);
   });
 
   it("entschärft den Auszug im Payload (@, HTML-Kommentare, Farbsequenzen, Zeilen mit Token)", async () => {
