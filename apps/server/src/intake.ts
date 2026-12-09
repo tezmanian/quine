@@ -29,11 +29,14 @@ import { latestPullRequest, pullRequestTitle } from "./pull-requests.js";
 import { IN_PROGRESS } from "./scheduler.js";
 import type { TaskService } from "./task-service.js";
 import { planComment, withMarker } from "./ticket-comment.js";
-import { DECISION_LABELS, LABEL_RESTART, NO_REASON_HINT, mayDecide, parseApprovers, pickDecision, pickRestart, rejectionReason, restartNote, safeLogin, supportsLabelDecision, type LabelDecisionTracker } from "./ticket-decision.js";
+import { DECISION_LABELS, LABEL_RESTART, NO_REASON_HINT, mayDecide, parseApprovers, pickDecision, pickRestart, rejectionReason, restartNote, safeLogin, statusLabelMatches, CONTROL_LABELS, supportsLabelDecision, type LabelDecisionTracker } from "./ticket-decision.js";
 import type { UnitOfWork } from "./unit.js";
 import type { TaskWorkflow } from "./workflow.js";
 
 export { priorityFromLabels };
+
+/** Abstand des vollen Abgleichs der Status-Labels (Abfrage ohne `since`). */
+export const FULL_CHECK_MS = 30 * 60 * 1000;
 
 /** Höchstlänge des Issue-Textes, der übernommen wird (Issue-Texte sind fremde Eingaben und landen in Prompts). */
 export const MAX_ISSUE_BODY = 20_000;
@@ -217,6 +220,8 @@ export class Intake {
   /** Nur im Speicher: Aufgaben, deren Blocker seit dem Start erfolgreich abgeglichen wurden, und wann zuletzt. */
   private readonly synced = new Map<Id, number>();
   private loading: Promise<IntakeState> | undefined;
+  /** Nur im Speicher: Zeitpunkt (ms) des letzten vollen Abgleichs je Projekt; nach dem Start läuft sofort einer. */
+  private readonly lastFullCheck = new Map<Id, number>();
 
   constructor(private readonly deps: IntakeDeps) {
     this.file = join(deps.config.dataDir, "intake.json");
@@ -283,9 +288,11 @@ export class Intake {
     if (!tracker) throw new Error(`Tracker-Plugin ${pluginName} ist nicht geladen (oder kein tracker-Plugin), Projekt ${project.name}`);
     const trackerProject = trackerProjectFromRepoUrl(project.repoUrl);
     const state = await this.load();
-    const since = state.since[project.id];
+    const fullCheck = this.deps.now().getTime() - (this.lastFullCheck.get(project.id) ?? Number.NEGATIVE_INFINITY) >= FULL_CHECK_MS;
+    const since = fullCheck ? undefined : state.since[project.id];
     // `since` ist der Zeitpunkt VOR der Abfrage: Was währenddessen geändert wird, kommt beim nächsten Mal wieder (Duplikate fängt `externalId` ab).
-    const startedAt = this.deps.now().toISOString();
+    const startedAtMs = this.deps.now().getTime();
+    const startedAt = new Date(startedAtMs).toISOString();
     let issues: TrackerIssue[] = [];
     let listError: unknown;
     try {
@@ -307,6 +314,7 @@ export class Intake {
         await this.accept(project, issue);
         if (decider) await this.decideByLabel(project, pluginName, decider, issue);
         if (decider) await this.restartByLabel(project, pluginName, decider, issue);
+        await this.reconcileStatusLabel(project, issue, startedAtMs); // zuletzt: setStatus entfernt alle anderen quine:-Labels
       } catch (error) {
         failed++;
         this.deps.reportError(error, "intake");
@@ -321,6 +329,7 @@ export class Intake {
       (await this.load()).since[project.id] = startedAt;
       await this.save();
     });
+    if (fullCheck && syncFailed === 0) this.lastFullCheck.set(project.id, startedAtMs);
     if (syncFailed > 0) throw new Error(`Abgleich der Blocker für ${syncFailed} Aufgabe(n) von ${project.name} fehlgeschlagen, nächster Durchlauf versucht es erneut`);
   }
 
@@ -330,6 +339,7 @@ export class Intake {
    * schon in der `since`-Abfrage waren. Gibt die Zahl der fehlgeschlagenen Aufgaben zurück (der Fehler ist gemeldet).
    */
   private async checkPendingLabels(project: Project, pluginName: string, decider: LabelDecisionTracker, trackerProject: string, handled: Set<string>): Promise<number> {
+    const snapshotAt = this.deps.now().getTime();
     const read = this.deps.uow.read;
     const pending = new Set<string>();
     try {
@@ -360,12 +370,34 @@ export class Intake {
       try {
         await this.decideByLabel(project, pluginName, decider, issue);
         await this.restartByLabel(project, pluginName, decider, issue);
+        await this.reconcileStatusLabel(project, issue, snapshotAt);
       } catch (error) {
         failed++;
         this.deps.reportError(error, "intake");
       }
     }
     return failed;
+  }
+
+  /**
+   * Gleicht das Status-Label des Issues mit dem Status der Aufgabe ab (Absturz vor dem Flush, von Hand entfernte Labels).
+   * Passt es nicht, kommt `setStatus` in die Warteschlange; sonst passiert nichts. Der Status wird erst in der Warteschlange gelesen.
+   */
+  private reconcileStatusLabel(project: Project, issue: TrackerIssue, snapshotAt: number): Promise<void> {
+    // Ein Entscheidungs-Label ist noch nicht verarbeitet (oder bleibt bewusst stehen): `setStatus` würde es entfernen.
+    if (issue.labels.some((l) => CONTROL_LABELS.includes(l))) return Promise.resolve();
+    return this.enqueue(async () => {
+      const task = (await this.deps.uow.read.tasks.list({ projectId: project.id })).find((t) => t.source.kind === "tracker" && t.source.externalId === issue.externalId);
+      if (!task) return;
+      // Hat sich der Status seit der Abfrage geändert, ist der Labelstand veraltet; die Rückmeldung zur Änderung läuft über `onStatus`.
+      if (Date.parse(task.updatedAt) > snapshotAt) return;
+      const state = await this.load();
+      if (state.outbox.some((e) => e.taskId === task.id && e.kind === "status")) return; // kommt ohnehin
+      if (statusLabelMatches(issue.labels, task.status)) return;
+      state.outbox.push({ taskId: task.id, kind: "status", value: task.status });
+      await this.save();
+      await this.flush();
+    });
   }
 
   /** Warnung zu einem vorhandenen, aber nicht geltenden Entscheidungslabel; je Aufgabe, Bezug, Label und Grund einmal. */

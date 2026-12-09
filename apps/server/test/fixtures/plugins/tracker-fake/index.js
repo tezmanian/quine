@@ -1,5 +1,6 @@
 // Fake-Tracker: liefert die Issues aus globalThis.__fakeTracker.issues und hält fest, was der Server von ihm will.
 // Fehler lassen sich je Methode einstellen (`listError`, `setStatusError`, `linkError`, `commentError`, `listCommentsError`, `listLabelEventsError`), ein Fehler je Projekt über `listErrorFor`.
+// setStatus ändert die Labels der Issues wie das GitHub-Plugin; `applyStatusLabels = false` schaltet das ab.
 // `blockers` (je externalId: [{ externalId, closed }]) liefert listBlockers, Fehler über `listBlockersError`; `noListBlockers = true` entfernt die Methode ganz.
 // `comments` und `labelEvents` (je externalId) liefern listComments/listLabelEvents; `noLabelDecision = true` entfernt beide Methoden ganz.
 export default function factory() {
@@ -25,6 +26,13 @@ export default function factory() {
     setStatus: async (externalId, status) => {
       state.calls.push({ method: "setStatus", externalId, status });
       if (state.setStatusError) throw new Error(state.setStatusError);
+      if (state.applyStatusLabels !== false) {
+        // wie das GitHub-Plugin: alle anderen quine:-Labels weg, `quine:<status>` dran
+        for (const issue of state.issues) {
+          if (issue.externalId !== externalId) continue;
+          issue.labels = [...issue.labels.filter((l) => !l.startsWith("quine:")), `quine:${status}`];
+        }
+      }
     },
     link: async (externalId, url, title) => {
       state.calls.push({ method: "link", externalId, url, title });
