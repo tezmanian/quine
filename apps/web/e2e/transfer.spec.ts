@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { gunzipSync, gzipSync } from "node:zlib";
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures/isolated";
 
 /**
  * Smoke-Test Import/Export (Entscheidung 0024, Web-UI): Projekt anlegen, über das Formular exportieren (Download), „nichts
