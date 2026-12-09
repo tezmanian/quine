@@ -164,7 +164,10 @@ export interface CommitAndPushInput {
 /** Standard für `maxScanBytes`: 256 MB */
 export const DEFAULT_MAX_SCAN_BYTES = 256 * 1024 * 1024;
 
-/** `.quine/` gehört dem Worker (Plan, Notizen) und wird nie committet. Schreibt nur in echte Ordner, nie über Verknüpfungen. */
+/**
+ * `.quine/` gehört dem Worker (Plan, Notizen) und wird nie committet. `node_modules/` (jede Tiefe) legt `sandbox.setupCommand` an und
+ * gehört ebenfalls nie in Zwischensicherung, Merge-Commit oder Push, auch wenn die `.gitignore` des Projekts es nicht nennt (bereits
+ * versionierte Dateien bleiben unberührt). Schreibt nur in echte Ordner, nie über Verknüpfungen. */
 export function excludeWorkDir(dir: string): void {
   const gitDir = join(dir, ".git");
   const isRealDir = (p: string): boolean => {
@@ -192,7 +195,9 @@ export function excludeWorkDir(dir: string): void {
   } catch (error) {
     if (error instanceof PushError) throw error;
   }
-  if (!current.split(/\r?\n/).includes(".quine/")) writeFileSync(file, `${current}${current === "" || current.endsWith("\n") ? "" : "\n"}.quine/\n`);
+  const lines = current.split(/\r?\n/);
+  const missing = [".quine/", "node_modules/"].filter((entry) => !lines.includes(entry));
+  if (missing.length > 0) writeFileSync(file, `${current}${current === "" || current.endsWith("\n") ? "" : "\n"}${missing.join("\n")}\n`);
 }
 
 /**

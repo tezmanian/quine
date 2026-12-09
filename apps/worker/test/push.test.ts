@@ -508,8 +508,43 @@ describe("commitAndPush", () => {
     writeFileSync(join(dir, ".git", "info", "exclude"), "*.log");
     excludeWorkDir(dir);
     excludeWorkDir(dir);
-    expect(readFileSync(join(dir, ".git", "info", "exclude"), "utf8")).toBe("*.log\n.quine/\n");
+    expect(readFileSync(join(dir, ".git", "info", "exclude"), "utf8")).toBe("*.log\n.quine/\nnode_modules/\n");
     expect(statSync(join(dir, ".git", "info", "exclude")).isFile()).toBe(true);
+  });
+
+  it("excludeWorkDir ergänzt nur fehlende Einträge", () => {
+    const dir = tempDir("quine-push-exclude-");
+    mkdirSync(join(dir, ".git", "info"), { recursive: true });
+    writeFileSync(join(dir, ".git", "info", "exclude"), ".quine/\n");
+    excludeWorkDir(dir);
+    excludeWorkDir(dir);
+    expect(readFileSync(join(dir, ".git", "info", "exclude"), "utf8")).toBe(".quine/\nnode_modules/\n");
+  });
+
+  it("ungetracktes node_modules/ (auch verschachtelt) ohne .gitignore kommt nicht in den Commit; eine echte Änderung daneben schon", async () => {
+    const s = await createStack({
+      agent: agentWith((dir) => {
+        write(dir, "node_modules/pkg/index.js", "x\n");
+        write(dir, "packages/a/node_modules/pkg/index.js", "x\n");
+        write(dir, "src/x.ts", "x\n");
+      }),
+    });
+    const t = await runTask(s);
+    expect(t.status).toBe("in-review");
+    expect(git(s.remote, "ls-tree", "-r", "--name-only", `quine/${t.id}`).split("\n").filter(Boolean)).toEqual(["README.md", "src/x.ts"]);
+  });
+
+  it("ein im Repo bereits versioniertes node_modules wird weiter normal behandelt", () => {
+    const dir = tempDir("quine-push-tracked-");
+    git(dir, "init", "--quiet");
+    mkdirSync(join(dir, "node_modules"));
+    writeFileSync(join(dir, "node_modules", "a.js"), "1\n");
+    git(dir, "add", "-f", "node_modules/a.js");
+    git(dir, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "--quiet", "-m", "x");
+    excludeWorkDir(dir);
+    writeFileSync(join(dir, "node_modules", "a.js"), "2\n");
+    writeFileSync(join(dir, "node_modules", "neu.js"), "3\n");
+    expect(git(dir, "status", "--porcelain").trim()).toBe("M node_modules/a.js");
   });
 
   it("secretsOf und scrubSecrets: Wert, Token im Header, Base64 und Klartext", () => {

@@ -155,6 +155,19 @@ describe("createSnapshot", () => {
     expect(existsSync(join(dir, ".quine/plan.json"))).toBe(true);
   });
 
+  it("ungetracktes node_modules/ ohne .gitignore wird nicht gesichert, eine echte Änderung daneben schon", async () => {
+    const dir = clone();
+    const base = head(dir);
+    write(dir, "node_modules/pkg/index.js", "x\n");
+    write(dir, "packages/a/node_modules/pkg/index.js", "x\n");
+    write(dir, "src/neu.ts", "export const x = 1;\n");
+    const result = await snap(dir, base);
+    if (result.kind !== "ok") throw new Error(result.kind);
+    const files = git(dir, "ls-tree", "-r", "--name-only", result.commit).split("\n").filter(Boolean);
+    expect(files).toEqual(expect.arrayContaining(["src/neu.ts"]));
+    expect(files.some((f) => f.includes("node_modules"))).toBe(false);
+  });
+
   it("keine Sicherung ohne Änderung: gleich dem Startstand oder dem letzten gesicherten Tree", async () => {
     const dir = clone();
     const base = head(dir);

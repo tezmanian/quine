@@ -156,6 +156,21 @@ describe("Vorbereitung im Worker", () => {
     expect(spawn?.env ?? {}).toEqual({});
   });
 
+  it("Vorbereitung legt node_modules mit vielen Dateien an: kein Secret- oder Limit-Fehler, der Push enthält es nicht", async () => {
+    const { s, t } = await run({ "sandbox.setupCommand": SETUP }, () => {
+      const dir = Object.values(fakeSandbox().clones ?? {}).at(-1) as string;
+      for (let i = 0; i < 300; i++) {
+        mkdirSync(join(dir, "node_modules", `p${i}`), { recursive: true });
+        writeFileSync(join(dir, "node_modules", `p${i}`, "index.js"), `module.exports = ${i};\n`);
+      }
+      return { code: 0 };
+    });
+    expect(pushed(s, t.id)).toBe(true);
+    const files = git(s.remote, "ls-tree", "-r", "--name-only", `quine/${t.id}`).split("\n").filter(Boolean);
+    expect(files).toContain("src/a.ts");
+    expect(files.some((f) => f.includes("node_modules"))).toBe(false);
+  });
+
   it("leerer Befehl: nichts (kein spawn, keine Prompt-Zeile)", async () => {
     const { seen } = await run({ "sandbox.setupCommand": "   " }, () => ({ code: 0 }));
     expect(bash()).toBe(0);
