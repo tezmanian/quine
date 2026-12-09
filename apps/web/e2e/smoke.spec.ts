@@ -128,3 +128,33 @@ test("schmales Fenster: Menü per Tastatur öffnen und mit Escape schließen", a
   await page.keyboard.press("Escape");
   await expect(page.getByRole("navigation", { name: "Hauptmenü" })).toBeHidden();
 });
+
+test("Worker: Panel in der Seitenleiste per Klick und Tastatur, Escape schließt, Seite /workers", async ({ page }) => {
+  await page.goto("/");
+  const toggle = page.getByTestId("worker-usage");
+  await expect(toggle).toContainText(/Worker: (\d+ von \d+ Plätzen belegt|keiner gemeldet)/);
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect(page.getByTestId("worker-panel")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("worker-panel")).toBeHidden();
+  await expect(toggle).toBeFocused();
+  await page.keyboard.press("Enter"); // per Tastatur öffnen
+  await expect(page.getByTestId("worker-panel")).toBeVisible();
+  // Läuft gerade ein Job, führt sein Link zur Aufgabe
+  const link = page.getByTestId("worker-job-link").first();
+  if (await link.count()) {
+    await link.click();
+    await expect(page).toHaveURL(/\/tasks\//);
+  } else {
+    await page.getByTestId("worker-panel-all").click();
+    await expect(page).toHaveURL(/\/workers$/);
+  }
+  await page.goto("/workers");
+  await expect(page.getByRole("heading", { name: "Worker" })).toBeVisible();
+  await expect(page.getByTestId("workers-list").or(page.getByTestId("workers-empty"))).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Hauptmenü" }).getByRole("link", { name: "Einstellungen" })).toHaveAttribute("aria-current", "page");
+  await page.goto("/settings");
+  await expect(page.getByTestId("settings-workers-link")).toHaveAttribute("href", "/workers");
+});
