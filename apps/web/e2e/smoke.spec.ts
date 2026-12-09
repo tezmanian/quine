@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type WebSocketRoute } from "@playwright/test";
 import { UI_TOKEN } from "../playwright.config";
 
 /**
@@ -63,6 +63,77 @@ test("von der Aufgabe bis zur Prüfung", async ({ page }) => {
 
   // ---- Uhrzeiten im Log (seq und at vom Server, Entscheidung 0014)
   await expect(page.getByTestId("log-time").first()).toHaveText(/^[0-9]{2}:[0-9]{2}:[0-9]{2}$/);
+
+  // ---- Reihenfolge: „Letzter Lauf“ in der Hauptspalte (links), „Verlauf“ rechts unter „Details“
+  const lastRun = page.getByRole("region", { name: "Letzter Lauf" });
+  const timeline = page.getByRole("region", { name: "Verlauf" });
+  const details = page.getByRole("region", { name: "Details" });
+  const [lr, tl, dt] = await Promise.all([lastRun.boundingBox(), timeline.boundingBox(), details.boundingBox()]);
+  expect(lr && tl && dt).toBeTruthy();
+  expect(lr!.x).toBeLessThan(tl!.x);
+  expect(tl!.x).toBeCloseTo(dt!.x, 0);
+  expect(tl!.y).toBeGreaterThan(dt!.y);
+
+  // ---- Die Box hat eine feste Höhe und eine eigene Scrollleiste; die Seite scrollt nicht mit.
+  // Neue Zeilen kommen echt über den Live-Kanal: Der WebSocket läuft über den echten Server, `routeWebSocket` schickt
+  // zusätzlich `run.event`-Nachrichten an die Seite (der Server nimmt nach Laufende keine Ereignisse mehr an).
+  const box = page.getByTestId("last-run");
+  await expect(box).toHaveAttribute("role", "log");
+  await expect(box).toHaveCSS("overflow-y", "auto");
+  const sockets: WebSocketRoute[] = [];
+  await page.routeWebSocket(/\/events(\?|$)/, (ws) => {
+    ws.connectToServer(); // alles zwischen Seite und Server durchreichen
+    sockets.push(ws);
+  });
+  const [historyRequest] = await Promise.all([page.waitForRequest(/\/api\/runs\/[^/]+\/events/), page.reload()]);
+  const runId = /\/api\/runs\/([^/]+)\/events/.exec(historyRequest.url())![1]!;
+  await expect(box).toContainText("Ich setze den Plan um");
+  await expect.poll(() => sockets.length).toBeGreaterThan(0);
+  let seq = 100000; // deutlich über dem Verlauf
+  const send = async (count: number, label: string): Promise<void> => {
+    for (let i = 0; i < count; i++) {
+      seq += 1;
+      const msg = { type: "run.event", runId, seq, at: new Date().toISOString(), event: { type: "message", text: `${label} ${seq}` } };
+      sockets.at(-1)!.send(JSON.stringify(msg));
+    }
+    await expect(box).toContainText(`${label} ${seq}`);
+  };
+  const metrics = () => box.evaluate((el) => ({ top: el.scrollTop, gap: el.scrollHeight - el.clientHeight - el.scrollTop, overflow: el.scrollHeight > el.clientHeight }));
+  const height = (await box.boundingBox())!.height;
+  const pageY = await page.evaluate(() => window.scrollY);
+
+  // Fall A: unten – die Box scrollt selbst mit, „Zum Ende“ bleibt aus, die Seite bleibt stehen
+  await box.evaluate((el) => (el.scrollTop = el.scrollHeight));
+  await send(60, "Unten");
+  await expect.poll(async () => (await metrics()).gap).toBeLessThanOrEqual(2);
+  expect((await metrics()).overflow).toBe(true);
+  await expect(page.getByTestId("log-to-end")).toBeHidden();
+  expect((await box.boundingBox())!.height).toBe(height);
+  expect(await page.evaluate(() => window.scrollY)).toBe(pageY);
+
+  // Fall B: hochgescrollt – nichts reißt die Box weg, „Zum Ende“ erscheint, die Seite bleibt stehen
+  await box.evaluate((el) => (el.scrollTop = 0));
+  await send(30, "Oben");
+  await expect(page.getByTestId("log-to-end")).toBeVisible();
+  expect((await metrics()).top).toBeLessThanOrEqual(2);
+  expect(await page.evaluate(() => window.scrollY)).toBe(pageY);
+  await page.getByTestId("log-to-end").click();
+  await expect(page.getByTestId("log-to-end")).toBeHidden();
+  expect((await metrics()).gap).toBeLessThanOrEqual(2);
+  expect(await page.evaluate(() => window.scrollY)).toBe(pageY);
+
+  // danach wird wieder automatisch mitgescrollt
+  await send(1, "Wieder unten");
+  await expect.poll(async () => (await metrics()).gap).toBeLessThanOrEqual(2);
+  await expect(page.getByTestId("log-to-end")).toBeHidden();
+  expect(await page.evaluate(() => window.scrollY)).toBe(pageY);
+
+  // ---- Schmales Fenster: eine Spalte, Reihenfolge Plan, Letzter Lauf, Ergebnisse/Details, Verlauf
+  await page.setViewportSize({ width: 600, height: 800 });
+  const ys = await Promise.all([lastRun.boundingBox(), details.boundingBox(), timeline.boundingBox()]);
+  expect(ys[0]!.y).toBeLessThan(ys[1]!.y);
+  expect(ys[1]!.y).toBeLessThan(ys[2]!.y);
+  await page.setViewportSize({ width: 1280, height: 720 });
 
   // ---- Nach dem Neuladen steht der Verlauf noch da (Verlauf vom Server)
   await page.reload();

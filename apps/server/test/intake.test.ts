@@ -1731,3 +1731,151 @@ describe("Neustart per Label: Annahme", () => {
     expect(callsOf(h, "listLabelEvents")).toHaveLength(0);
   });
 });
+
+describe("Entscheidung per Label: aktueller Labelstand in jeder Runde", () => {
+  const capture = () => {
+    const lines: { level: string; message: string }[] = [];
+    const logger: Logger = {
+      debug() {},
+      info: (message) => void lines.push({ level: "info", message }),
+      warn: (message) => void lines.push({ level: "warn", message }),
+      error: (message) => void lines.push({ level: "error", message }),
+    };
+    return { lines, logger };
+  };
+  /** Issue ändert `updatedAt` nicht (wie ein Label-Ereignis, das `since` verpasst hat): die `since`-Abfrage liefert es nicht. */
+  const quiet = async (opts: Record<string, unknown> = {}) => {
+    const log = capture();
+    const h = await setup({ logger: log.logger, ...opts });
+    h.tracker.respectSince = true;
+    return { h, ...log };
+  };
+
+  it("Label gesetzt, `since` liefert das Issue nicht mehr: die Runde übernimmt die Freigabe trotzdem (Info-Log), ohne `since` abgefragt", async () => {
+    const { h, lines } = await quiet();
+    const { task } = await awaiting(h, { automation: "semi-auto" });
+    await h.quine.intake.pollOnce(); // `since` rückt über das Issue hinaus
+    setLabels(h, FREIGEBEN);
+    setEvents(h, [labelEvent(FREIGEBEN, "alice", 10_000)]);
+    await h.quine.intake.pollOnce();
+    await settle(h);
+    expect(await approvalOf(h, task.id)).toMatchObject({ by: "github:alice", decision: "approved" });
+    expect(listCalls(h).at(-1)?.["query"]).not.toHaveProperty("since");
+    expect(lines.filter((l) => l.level === "info" && l.message.includes(FREIGEBEN))).toHaveLength(1);
+  });
+
+  it("keine zusätzliche Abfrage ohne Aufgaben, die auf eine Entscheidung warten", async () => {
+    const { h } = await quiet();
+    await trackerProject(h);
+    h.tracker.issues.push(issue(1));
+    await h.quine.intake.pollOnce();
+    await h.quine.intake.pollOnce();
+    expect(listCalls(h).filter((c) => !("since" in (c["query"] as object)))).toHaveLength(1); // nur die allererste Runde
+  });
+
+  it("eine Runde schlägt fehl (listLabelEvents wirft): die nächste Runde übernimmt die Freigabe", async () => {
+    const { h } = await quiet();
+    const { task } = await awaiting(h, { automation: "semi-auto" });
+    setLabels(h, FREIGEBEN);
+    setEvents(h, [labelEvent(FREIGEBEN, "alice", 10_000)]);
+    h.tracker.listLabelEventsError = "kaputt";
+    await h.quine.intake.pollOnce();
+    expect(errors(h).length).toBeGreaterThan(0);
+    expect(await approvalOf(h, task.id)).toBeUndefined();
+    h.tracker.listLabelEventsError = undefined;
+    await h.quine.intake.pollOnce();
+    await settle(h);
+    expect(await approvalOf(h, task.id)).toMatchObject({ decision: "approved" });
+  });
+
+  it("eine Runde schlägt bei listIssues fehl: die nächste Runde übernimmt das Label", async () => {
+    const { h } = await quiet();
+    const { task } = await awaiting(h, { automation: "semi-auto" });
+    await h.quine.intake.pollOnce();
+    setLabels(h, FREIGEBEN);
+    setEvents(h, [labelEvent(FREIGEBEN, "alice", 10_000)]);
+    h.tracker.listError = "Netz weg";
+    await h.quine.intake.pollOnce();
+    h.tracker.listError = undefined;
+    expect(await approvalOf(h, task.id)).toBeUndefined();
+    await h.quine.intake.pollOnce();
+    expect(await approvalOf(h, task.id)).toMatchObject({ decision: "approved" });
+  });
+
+  it("Label vor dem Plan gesetzt: gilt nicht, Warnung mit Grund (einmal), keine Entscheidung", async () => {
+    const { h, lines } = await quiet();
+    const { task } = await awaiting(h);
+    setLabels(h, FREIGEBEN);
+    setEvents(h, [labelEvent(FREIGEBEN, "alice", -60_000)]);
+    await h.quine.intake.pollOnce();
+    await h.quine.intake.pollOnce();
+    expect(await approvalOf(h, task.id)).toBeUndefined();
+    const warns = lines.filter((l) => l.level === "warn" && l.message.includes(FREIGEBEN));
+    expect(warns).toHaveLength(1);
+    expect(warns[0]?.message).toContain("vor dem Plan gesetzt");
+  });
+
+  it("Label da, aber kein Plan-Kommentar gesendet: bleibt stehen (Warnung), nach dem Senden übernommen", async () => {
+    const { h, lines } = await quiet();
+    h.tracker.commentError = "kaputt";
+    const { task } = await awaiting(h, { automation: "semi-auto" });
+    setLabels(h, FREIGEBEN);
+    setEvents(h, [labelEvent(FREIGEBEN, "alice", 10_000)]);
+    h.tracker.commentError = undefined;
+    const from = h.tracker.calls.length;
+    await h.quine.intake.pollOnce(); // Entscheidung scheitert noch, danach geht der Plan-Kommentar raus
+    expect(await approvalOf(h, task.id)).toBeUndefined();
+    expect(lines.some((l) => l.level === "warn" && l.message.includes("kein Plan-Kommentar"))).toBe(true);
+    await h.quine.intake.pollOnce();
+    await settle(h);
+    expect(await approvalOf(h, task.id)).toMatchObject({ decision: "approved" });
+  });
+
+  it("mehrere Runden nacheinander: genau eine Entscheidung, ein Start, kein doppelter Kommentar", async () => {
+    const { h } = await quiet();
+    const { task } = await awaiting(h, { automation: "semi-auto" });
+    setLabels(h, FREIGEBEN);
+    setEvents(h, [labelEvent(FREIGEBEN, "alice", 10_000)]);
+    for (let i = 0; i < 4; i++) await h.quine.intake.pollOnce();
+    await settle(h);
+    expect(ofType(h.events, "task.status").filter((e) => e.via === "plan-approved")).toHaveLength(1);
+    expect(bodies(h).filter((b) => b.includes("quine:plan"))).toHaveLength(1);
+    expect((await h.getTask(task.id)).status).toBe("queued");
+    expect(errors(h)).toEqual([]);
+  });
+
+  it("quine:ablehnen mit Grund: Plan abgelehnt, auch wenn `since` das Issue nicht mehr liefert", async () => {
+    const { h, lines } = await quiet();
+    const { task } = await awaiting(h);
+    await h.quine.intake.pollOnce();
+    setComments(h, [comment(1, "alice", 1_000, "Bitte anders")]);
+    setLabels(h, ABLEHNEN);
+    setEvents(h, [labelEvent(ABLEHNEN, "alice", 10_000)]);
+    await h.quine.intake.pollOnce();
+    await h.quine.intake.pollOnce();
+    expect((await h.quine.storage.plans.list({ taskId: task.id }))[0]?.approval).toMatchObject({ decision: "rejected", comment: "Bitte anders" });
+    expect(lines.filter((l) => l.level === "info" && l.message.includes(ABLEHNEN))).toHaveLength(1);
+  });
+
+  it("quine:ablehnen ohne Grund: Warnung mit Grund", async () => {
+    const { h, lines } = await quiet();
+    const { task } = await awaiting(h);
+    setLabels(h, ABLEHNEN);
+    setEvents(h, [labelEvent(ABLEHNEN, "alice", 10_000)]);
+    await h.quine.intake.pollOnce();
+    expect(await approvalOf(h, task.id)).toBeUndefined();
+    expect(lines.some((l) => l.level === "warn" && l.message.includes("kein Ablehnungsgrund"))).toBe(true);
+  });
+
+  it("quine:neustart: wird übernommen, auch wenn `since` das Issue nicht mehr liefert; nur einmal", async () => {
+    const { h, lines } = await quiet();
+    const task = await cancelledTask(h);
+    await h.quine.intake.pollOnce();
+    setLabels(h, NEUSTART);
+    setEvents(h, [labelEvent(NEUSTART, "alice", 10_000)]);
+    await h.quine.intake.pollOnce();
+    await h.quine.intake.pollOnce();
+    expect((await h.getTask(task.id)).status).toBe("planning");
+    expect(lines.filter((l) => l.level === "info" && l.message.includes(NEUSTART))).toHaveLength(1);
+  });
+});

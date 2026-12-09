@@ -7,6 +7,7 @@ import { NeedsYouBar } from "@/components/needs-you-bar";
 import { filterTasks, needsYou, parseBoardQuery, resetHref } from "@/lib/board-filter";
 import { selectedProjectId } from "@/lib/project-select";
 import { cardNote, priorityChip, statusChipText, ticketNumber } from "@/lib/board-card";
+import { pausedOf } from "@/lib/pause";
 import { GROUP_CHIP, statusChip, statusColor } from "@/lib/status";
 
 export const dynamic = "force-dynamic";
@@ -24,7 +25,7 @@ export default async function BoardPage({ searchParams }: { searchParams: Promis
   const query = parseBoardQuery(param, selectedProjectId(param, projects));
   const shown = filterTasks(tasks, query);
   const hits = shown.filter((t) => t.archived !== true).length;
-  const columns = groupBoard(tasks, { include: new Set(shown.map((t) => t.id)), keep: ["planning", "awaiting-approval", "running", "in-review", "done"], maxCards: maxCardsOf(settings) });
+  const columns = groupBoard(tasks, { include: new Set(shown.map((t) => t.id)), keep: ["planning", "awaiting-approval", "running", "in-review", "done"], maxCards: maxCardsOf(settings), paused: pausedOf(settings) });
   const now = new Date();
 
   return (

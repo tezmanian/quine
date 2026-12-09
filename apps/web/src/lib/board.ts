@@ -61,6 +61,8 @@ export interface BoardTask {
   waitingFor: { id: string; title: string; status: string }[];
   /** Kurzbezeichnungen der Blocker für die Karte: Ticketnummer (`#80`), sonst die gekürzte ID */
   blockerRefs: string[];
+  /** Das Projekt der Aufgabe ist pausiert (`project.paused`): neue Jobs warten */
+  paused?: boolean;
 }
 
 /** Zustände, in denen die Aufgabe noch auf ihre Abhängigkeiten wartet (vor dem Start des Laufs). In `planning` wartet die Planung selbst (Nachtrag zu Entscheidung 0020). */
@@ -82,7 +84,7 @@ const compare = (a: TaskView, b: TaskView): number => a.priority - b.priority ||
  */
 export function groupBoard(
   tasks: readonly TaskView[],
-  options: { keep?: readonly string[]; maxCards?: (projectId: string) => number; include?: ReadonlySet<string> } = {},
+  options: { keep?: readonly string[]; maxCards?: (projectId: string) => number; include?: ReadonlySet<string>; paused?: (projectId: string) => boolean } = {},
 ): BoardColumn[] {
   const byId = new Map(tasks.map((t) => [t.id, t]));
   const keep = new Set(options.keep ?? []);
@@ -135,7 +137,7 @@ export function groupBoard(
           return (dep && ticketNumber(dep)) ?? id.slice(0, 8);
         };
         const blockerRefs = [...new Set([...blockers.map((b) => ref(b.id)), ...waitingFor.map((w) => ref(w.id)), ...external.map((e) => (/^\d+$/.test(e) ? `#${e}` : e))])];
-        return { task, blocked: blockers.length > 0 || external.length > 0, blockedText: parts.join(", "), externalBlockers: external, waitingFor, blockerRefs };
+        return { task, blocked: blockers.length > 0 || external.length > 0, blockedText: parts.join(", "), externalBlockers: external, waitingFor, blockerRefs, ...(options.paused?.(task.projectId) ? { paused: true } : {}) };
       }),
     });
   }
