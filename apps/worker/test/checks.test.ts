@@ -36,7 +36,9 @@ describe("Prompts je Modus (checks.mode)", () => {
   it("plan und review bleiben vom Modus unberührt", () => {
     expect(promptFor("plan", task, plans, false, undefined, undefined, undefined, "off")).toBe(promptFor("plan", task, plans));
     const review = { base: "main", headSha: "b".repeat(40) };
-    expect(promptFor("review", task, plans, false, undefined, undefined, review, "off")).toBe(promptFor("review", task, plans, false, undefined, undefined, review));
+    // Der Review-Prompt trägt eine zufällige Marke je Aufruf: zum Vergleich ausblenden.
+    const noNonce = (p: string): string => p.replace(/[0-9a-f]{24}/g, "MARKE");
+    expect(noNonce(promptFor("review", task, plans, false, undefined, undefined, review, "off"))).toBe(noNonce(promptFor("review", task, plans, false, undefined, undefined, review)));
   });
 
   it("checksFixPrompt: Ausgabe entschärft, gekürzt und zwischen Begrenzern mit Marke als Daten", () => {
@@ -174,7 +176,10 @@ describe("Prüfung vor dem Push im Worker (enforce)", () => {
     const { s, t, status, seen } = await run(enforce, () => ({ lines: ["FAIL"], code: 1 }));
     expect(status).toBe("failed");
     expect(pushed(s, t.id)).toBe(false);
-    expect(s.gitCalls.some((c) => c.args.includes("push"))).toBe(false);
+    // Erlaubt ist nur die Sicherung auf quine-wip/* (Zwischenstand bei Fehlschlag), kein Push auf den Branch der Aufgabe.
+    const pushes = s.gitCalls.filter((c) => c.args.includes("push"));
+    expect(pushes.every((c) => c.args.some((a) => a.includes(":refs/heads/quine-wip/")))).toBe(true);
+    expect(pushes.some((c) => c.args.some((a) => /:refs\/heads\/quine\//.test(a)))).toBe(false);
     expect(seen.builds).toBe(2);
     expect(bashCalls()).toBe(2);
     const fail = s.calls("/fail").at(-1)?.body as { error: string };
