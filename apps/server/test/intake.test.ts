@@ -321,6 +321,47 @@ describe("Ticket-Annahme: Rückmeldung an den Tracker", () => {
     expect(callsOf(h, "comment")).toEqual([]);
   });
 
+  it("dauerhaft scheiternde Rückmeldung: einmal gemeldet (neu bei anderem Text oder nach 1 h), bei Zustellung Info, Eintrag verlässt die Warteschlange", async () => {
+    const infos: string[] = [];
+    const logger = { debug() {}, info: (m: string) => void infos.push(m), warn() {}, error() {} };
+    let clock = Date.parse("2026-12-09T10:00:00Z");
+    const h = await setup({ logger, now: () => new Date(clock) });
+    const p = await trackerProject(h, { automation: "autopilot" });
+    h.tracker.issues.push(issue(1), issue(2));
+    await h.quine.intake.pollOnce();
+    const tasks = await tasksOf(h, p.id);
+    expect(tasks).toHaveLength(2);
+    h.tracker.setStatusError = "HTTP 403: kein Recht";
+    for (const t of tasks) await h.queued(t.id);
+    await settle(h);
+    await h.quine.intake.pollOnce();
+    await h.quine.intake.pollOnce();
+    // zwei Aufgaben melden getrennt, je einmal
+    expect(errors(h)).toHaveLength(2);
+
+    h.tracker.setStatusError = "HTTP 500";
+    await h.quine.intake.pollOnce();
+    expect(errors(h)).toHaveLength(4);
+    await h.quine.intake.pollOnce();
+    expect(errors(h)).toHaveLength(4);
+
+    clock += 60 * 60 * 1000;
+    await h.quine.intake.pollOnce();
+    expect(errors(h)).toHaveLength(6);
+
+    const recovered = () => infos.filter((m) => m.includes("Rückmeldung an den Tracker funktioniert wieder")).length;
+    expect(recovered()).toBe(0);
+    h.tracker.setStatusError = undefined;
+    h.tracker.calls.length = 0;
+    await h.quine.intake.pollOnce();
+    expect(callsOf(h, "setStatus")).toHaveLength(2);
+    expect(recovered()).toBe(2);
+    await h.quine.intake.pollOnce();
+    expect(callsOf(h, "setStatus")).toHaveLength(2);
+    expect(recovered()).toBe(2);
+    expect(errors(h)).toHaveLength(6);
+  });
+
   it("die Warteschlange überlebt einen Neustart; schon gemeldete Kommentare kommen danach nicht noch einmal", async () => {
     const dataDir = tempDir();
     const config = { dataDir, dbPath: join(dataDir, "quine.db") };
@@ -388,6 +429,31 @@ describe("Ticket-Annahme: Fehler und Sonderfälle", () => {
     expect(await tasksOf(h, a.id)).toHaveLength(1);
     expect(await tasksOf(h, b.id)).toHaveLength(1);
     expect(errors(h)).toHaveLength(1);
+  });
+
+  it("dauerhaft scheiternde Abfrage: je Projekt nur einmal gemeldet, zweites Projekt unabhängig, Info nach Erfolg", async () => {
+    const infos: string[] = [];
+    const logger = { debug() {}, info: (m: string) => void infos.push(m), warn() {}, error() {} };
+    const h = await setup({ logger });
+    await trackerProject(h, { name: "A" });
+    await trackerProject(h, { name: "B", repoUrl: "https://example.test/acme/other" });
+    h.tracker.listErrorFor = { "acme/widgets": "HTTP 403" };
+    await h.quine.intake.pollOnce();
+    await h.quine.intake.pollOnce();
+    await h.quine.intake.pollOnce();
+    expect(errors(h)).toHaveLength(1);
+    h.tracker.listErrorFor = { "acme/widgets": "HTTP 403", "acme/other": "HTTP 403" };
+    await h.quine.intake.pollOnce();
+    expect(errors(h)).toHaveLength(2);
+    h.tracker.listErrorFor = { "acme/widgets": "HTTP 404", "acme/other": "HTTP 403" };
+    await h.quine.intake.pollOnce();
+    expect(errors(h)).toHaveLength(3);
+    expect(infos.filter((m) => m.includes("Abfrage des Trackers funktioniert wieder"))).toHaveLength(0);
+    h.tracker.listErrorFor = {};
+    await h.quine.intake.pollOnce();
+    await h.quine.intake.pollOnce();
+    expect(infos.filter((m) => m.includes("Abfrage des Trackers funktioniert wieder"))).toHaveLength(2);
+    expect(errors(h)).toHaveLength(3);
   });
 
   it("Projekt ohne Tracker wird übersprungen", async () => {
