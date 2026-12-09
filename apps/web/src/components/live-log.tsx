@@ -79,11 +79,6 @@ export function useRunLog(runs: LogRun[]): RunLogState {
 /** Live-Log der Läufe einer Aufgabe; darüber je Lauf die geänderten Dateien, jede nur einmal (Entscheidung 0010, Punkt 6). */
 export function LiveLog({ runs, log }: { runs: LogRun[]; log: RunLogState }) {
   const { lines, truncated, loading } = log;
-  const bottom = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    bottom.current?.scrollIntoView({ block: "nearest" });
-  }, [lines.length]);
-
   const byRun = (runId: string): HistoryEntry[] => lines.filter((l) => l.runId === runId).map((l, i) => ({ at: l.at, seq: l.seq ?? i + 1, event: l.event }));
 
   return (
@@ -140,7 +135,6 @@ export function LiveLog({ runs, log }: { runs: LogRun[]; log: RunLogState }) {
             );
           })}
         </ol>
-        <div ref={bottom} />
         {truncated.length > 0 && <p className="mt-2 text-xs text-amber-800">Der Verlauf ist gekürzt (Größengrenze des Servers erreicht).</p>}
       </div>
     </div>
