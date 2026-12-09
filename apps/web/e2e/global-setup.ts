@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { listen, startQuine, type Quine, type RunningServer } from "@quine/server";
 import { prepareWorker, type PreparedWorker } from "@quine/worker";
 import type { AgentEvent, AgentTask, Workspace } from "@quine/plugin-sdk";
-import { SERVER_PORT, UI_TOKEN, WEB_PORT } from "../playwright.config";
+import { SERVER_PORT, UI_TOKEN, WEB_PORT, WORKER_TOKEN } from "../playwright.config";
 
 export interface StackOptions {
   serverPort: number;
@@ -23,7 +23,6 @@ export interface StackOptions {
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(here, "..", "..", "..");
 const fixtures = join(repoRoot, "apps", "worker", "test", "fixtures", "plugins");
-const WORKER_TOKEN = "e2e-worker-token-not-secret";
 
 const silent = { debug() {}, info() {}, warn() {}, error() {} };
 

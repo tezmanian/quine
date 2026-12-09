@@ -7,6 +7,8 @@ import { NeedsYouBar } from "@/components/needs-you-bar";
 import { filterTasks, needsYou, parseBoardQuery, resetHref } from "@/lib/board-filter";
 import { selectedProjectId } from "@/lib/project-select";
 import { cardNote, priorityChip, statusChipText, ticketNumber } from "@/lib/board-card";
+import { JobNote } from "@/components/job-runtime";
+import { jobsByTask, workerInfos } from "@/lib/worker-jobs";
 import { pausedOf } from "@/lib/pause";
 import { GROUP_CHIP, statusChip, statusColor } from "@/lib/status";
 
@@ -27,6 +29,7 @@ export default async function BoardPage({ searchParams }: { searchParams: Promis
   const hits = shown.filter((t) => t.archived !== true).length;
   const columns = groupBoard(tasks, { include: new Set(shown.map((t) => t.id)), keep: ["planning", "awaiting-approval", "running", "in-review", "done"], maxCards: maxCardsOf(settings), paused: pausedOf(settings) });
   const now = new Date();
+  const jobs = jobsByTask(settings ? workerInfos(settings.workers, tasks, projects) : []);
 
   return (
     <div className="space-y-4">
@@ -58,6 +61,7 @@ export default async function BoardPage({ searchParams }: { searchParams: Promis
               const ticket = ticketNumber(task);
               const prio = priorityChip(task.priority);
               const note = cardNote(entry, now);
+              const job = jobs.get(task.id);
               return (
                 <Link
                   key={task.id}
@@ -79,10 +83,16 @@ export default async function BoardPage({ searchParams }: { searchParams: Promis
                     <span className="shrink-0 rounded-md px-1.5 py-0.5 font-medium" style={statusChip(task.status)}>
                       {statusChipText(task, blocked)}
                     </span>
-                    {note !== "" && (
-                      <span className="truncate" data-testid={blocked ? "task-waiting" : undefined} title={blocked ? `Wartet auf: ${blockedText}` : undefined}>
-                        {note}
+                    {job ? (
+                      <span className="truncate" data-testid="task-worker">
+                        <JobNote kindText={job.job.kindText} shortName={job.worker.shortName} startedAt={job.job.startedAt} />
                       </span>
+                    ) : (
+                      note !== "" && (
+                        <span className="truncate" data-testid={blocked ? "task-waiting" : undefined} title={blocked ? `Wartet auf: ${blockedText}` : undefined}>
+                          {note}
+                        </span>
+                      )
                     )}
                   </div>
                 </Link>

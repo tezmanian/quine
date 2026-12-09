@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cardNote, priorityChip, shortDuration, statusChipText, ticketNumber } from "@/lib/board-card";
+import { cardNote, jobNote, priorityChip, shortDuration, statusChipText, ticketNumber } from "@/lib/board-card";
 import type { BoardTask } from "@/lib/board";
 import type { TaskView } from "@/lib/types";
 
@@ -85,5 +85,14 @@ describe("cardNote", () => {
     expect(shortDuration(59 * MIN)).toBe("59 min");
     expect(shortDuration(5 * H)).toBe("5 h");
     expect(shortDuration(72 * H)).toBe("3 d");
+  });
+});
+
+describe("jobNote", () => {
+  it("Art · Worker · Laufzeit", () => {
+    const now = new Date("2026-12-09T12:00:00Z");
+    const job = { kindText: "baut", shortName: "worker-ab12", startedAt: "2026-12-09T11:48:00Z" };
+    expect(jobNote(job, now)).toBe("baut · worker-ab12 · 12 min");
+    expect(jobNote(job, undefined)).toBe("baut · worker-ab12");
   });
 });

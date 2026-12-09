@@ -17,11 +17,11 @@ export const NAV_ITEMS: readonly NavItem[] = [
 
 /**
  * Ist der Eintrag aktiv? „/“ nur genau, sonst Pfadpräfix. Die Aufgabenseite (`/tasks/<id>`) gehört zum Board;
- * `/admin/*` (Benutzer, Import/Export) zu den Einstellungen.
+ * `/admin/*` (Benutzer, Import/Export) und `/workers` zu den Einstellungen.
  */
 export function isActive(href: string, pathname: string): boolean {
   const path = pathname.split(/[?#]/)[0] ?? "/";
   if (href === "/") return path === "/" || path === "/tasks" || path.startsWith("/tasks/");
-  if (href === "/settings") return path === href || path.startsWith(`${href}/`) || path === "/admin" || path.startsWith("/admin/");
+  if (href === "/settings") return path === href || path.startsWith(`${href}/`) || path === "/admin" || path.startsWith("/admin/") || path === "/workers";
   return path === href || path.startsWith(`${href}/`);
 }

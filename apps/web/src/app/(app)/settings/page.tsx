@@ -1,12 +1,12 @@
+import Link from "next/link";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { SettingsNav } from "@/components/settings-nav";
 import { SettingsForm } from "@/components/settings-form";
-import { WorkerList } from "@/components/worker-list";
 import { getSettings } from "@/lib/api";
 import { currentUser } from "@/lib/current";
 import { can } from "@/lib/permissions";
 import { sectionsFor } from "@/lib/settings-form";
-import { globalRows, workerRows } from "@/lib/settings-page";
+import { globalRows } from "@/lib/settings-page";
 
 export const dynamic = "force-dynamic";
 
@@ -37,12 +37,13 @@ export default async function SettingsPage() {
             <CardHeader>
               <CardTitle>Worker</CardTitle>
               <CardDescription>
-                Alle gemeldeten Worker mit ihren wirksamen Werten. Ein Worker, der länger als 5 Minuten nichts gemeldet hat, gilt als nicht erreichbar. Laufende Jobs
-                meldet der Worker selbst und sind nur so aktuell wie seine letzte Meldung.
+                Welche Worker sich gemeldet haben, woran sie gerade arbeiten und mit welchen Werten, steht auf der Seite „Worker“.
               </CardDescription>
             </CardHeader>
             <CardContent>
-              <WorkerList rows={workerRows(view)} />
+              <Link href="/workers" className="text-sm underline" data-testid="settings-workers-link">
+                Zur Seite „Worker“
+              </Link>
             </CardContent>
           </Card>
         }
