@@ -103,6 +103,7 @@ export const SECTIONS: readonly SettingsSectionDef[] = [
   { id: "deps", title: "Abhängigkeiten", description: "Wann Quine eine Aufgabe plant, die auf andere Aufgaben oder Tickets wartet (Entscheidung 0020)." },
   { id: "decisions", title: "Entscheidungen", description: "Festlegungen des Betreibers im Repo festhalten (Entscheidung 0021, Baustein B)." },
   { id: "review", title: "Review durch den Agenten", description: "Ein Agent prüft den Pull Request, bevor ein Mensch ihn sieht (Entscheidung 0022, Baustein C)." },
+  { id: "board", title: "Board", description: "Welche erledigten Aufgaben das Board noch zeigt und wie viele Karten je Spalte; der Rest steht im Archiv." },
 ];
 
 type IntInput = Omit<IntSettingDef, "schema" | "type"> & { messages?: { int?: string; min?: string; max?: string } };
@@ -333,6 +334,47 @@ export const REGISTRY: readonly SettingDef[] = [
     section: "review",
     messages: { choice: "review.agent muss off, advise oder gate sein" },
   }),
+  intSetting({
+    key: "board.archiveAfterDays",
+    scope: "both",
+    min: 0,
+    max: 365,
+    default: 7,
+    label: "Archiv nach Tagen",
+    description: "Aufgaben in einem archivierbaren Endzustand verschwinden vom Board, wenn sie so viele Tage in diesem Zustand stehen. 0 archiviert sofort. Die Aufgaben bleiben erhalten.",
+    unit: "count",
+    section: "board",
+    messages: { int: "board.archiveAfterDays muss eine ganze Zahl sein", min: "board.archiveAfterDays darf nicht negativ sein (0 = sofort)", max: "board.archiveAfterDays darf höchstens 365 sein" },
+  }),
+  intSetting({
+    key: "board.maxCards",
+    scope: "both",
+    min: 1,
+    max: 100,
+    default: 10,
+    label: "Höchstzahl Karten je Spalte",
+    description: "Höchstzahl der Karten in den Spalten der Endzustände (Erledigt, Fehlgeschlagen, Abgebrochen, Abgelehnt); der Spaltenkopf nennt dann die Gesamtzahl.",
+    unit: "count",
+    section: "board",
+    messages: { int: "board.maxCards muss eine ganze Zahl sein", min: "board.maxCards muss mindestens 1 sein", max: "board.maxCards darf höchstens 100 sein" },
+  }),
+  ...(
+    [
+      ["done", "Erledigt"],
+      ["failed", "Fehlgeschlagen"],
+      ["cancelled", "Abgebrochen"],
+      ["rejected", "Plan abgelehnt"],
+    ] as const
+  ).map(([status, name]) =>
+    boolSetting({
+      key: `board.archive.${status}`,
+      scope: "both",
+      default: true,
+      label: `Archivieren: ${name}`,
+      description: "Aus: Aufgaben in diesem Zustand bleiben auf dem Board (nur durch die Kartenzahl begrenzt).",
+      section: "board",
+    }),
+  ),
 ];
 
 /** Deutsche Meldungen auch für unbekannte Schlüssel. */

@@ -69,3 +69,15 @@ export function workerRows(view: Pick<SettingsView, "workers" | "registry">): Wo
     jobs: (w.jobs ?? []).map((j) => ({ jobId: j.jobId, taskId: j.taskId, kind: j.kind, startedAt: new Date(j.startedAt).toLocaleString("de-DE"), href: `/tasks/${encodeURIComponent(j.taskId)}` })),
   }));
 }
+
+/** Ticketquelle für den Projektkopf: „GitHub Issues · Label quine“; ohne Tracker „keine Ticketquelle“. */
+export function ticketSource(project: { trackerPlugin?: string | null; intakeLabel: string }, plugins: { name: string; displayName?: string }[]): string {
+  if (!project.trackerPlugin) return "keine Ticketquelle";
+  const name = plugins.find((p) => p.name === project.trackerPlugin)?.displayName ?? project.trackerPlugin;
+  return `${name} · Label ${project.intakeLabel}`;
+}
+
+/** Der Abschnitt „Allgemein“ steht auf der Projektseite zuerst; ein gleichnamiger Registerabschnitt geht darin auf (keine zwei Karten). */
+export function projectSections<S extends { id: string }>(sections: S[]): { general: boolean; others: S[] } {
+  return { general: sections.some((s) => s.id === "general"), others: sections.filter((s) => s.id !== "general") };
+}

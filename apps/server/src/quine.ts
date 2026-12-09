@@ -1,6 +1,9 @@
 import { PluginHost, TypedEventBus, envSecretSource, type DiscoveredPlugin } from "@quine/core";
 import type { Logger, StorageProvider } from "@quine/plugin-sdk";
 import { AuthService } from "./auth.js";
+import { CredentialService, LOCAL_PROVIDER, type CredentialDeps } from "./credentials.js";
+
+const LOCAL_PLUGIN = "@quine/plugin-auth-local";
 import { CiRepair } from "./ci-repair.js";
 import { loadConfig, type Env, type ServerConfig } from "./config.js";
 import { EventHub } from "./hub.js";
@@ -38,6 +41,10 @@ export interface QuineOptions {
   autoTriage?: boolean;
   /** Register der Einstellungen (Standard: `REGISTRY`); Tests erweitern es um eigene Einträge. */
   settingsRegistry?: readonly SettingDef[];
+  /** Ausgabe der Konsole für Einmalpasswörter (Standard: `process.stdout`). Nie der Logger, nie die Logdatei, nie ein Ereignis. */
+  consoleOut?: (text: string) => void;
+  /** Nur für Tests: andere scrypt-Parameter bzw. -Funktion für lokale Passwörter (schnellere Läufe, Zähler) */
+  credentialOptions?: Pick<CredentialDeps, "params" | "scrypt">;
 }
 
 /** Alles, was der laufende Server braucht, verdrahtet. */
@@ -78,6 +85,8 @@ export interface Quine {
    * Fehler werden nur gemeldet, nie geworfen.
    */
   authMaintenance?: { cleanup(): Promise<void>; sweepSockets(): Promise<void> };
+  /** Lokale Passwörter (Entscheidung 0023); nur vorhanden, wenn das Plugin auth-local aktiv ist */
+  credentials?: CredentialService;
   /** Review-Agent (Entscheidung 0022, Baustein C): Zustand in `<dataDir>/review-agent.json` */
   reviewAgent: ReviewAgent;
   /** Einstellungen der Web-UI (`<dataDir>/settings.json`, Entscheidung 0019 B) */
@@ -124,7 +133,22 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     secrets: envSecretSource(env),
     events: bus,
     logger: pluginLogger,
+    // Verzögert: Das Storage-Plugin wird zuerst geladen, erst dann gibt es einen Zugang zu den Passwörtern (Entscheidung 0023).
+    credentials: () => credentialService(),
   });
+  let credentials: CredentialService | undefined;
+  const credentialService = (): CredentialService | undefined => {
+    const loaded = host.get(config.storagePlugin)?.instance as StorageProvider | undefined;
+    if (!loaded?.auth) return undefined;
+    credentials ??= new CredentialService({
+      storage: loaded,
+      now,
+      log,
+      onSessionEnded: (end) => ("sessionId" in end ? hub.closeSession(end.sessionId) : hub.closeUser(end.userId)),
+      ...options.credentialOptions,
+    });
+    return credentials;
+  };
 
   const entries = await loadPlugins(host, pluginsStore, config, log);
   for (const entry of entries) {
@@ -150,6 +174,11 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   // schon das Vorhandensein eines Plugins im Ordner plugins/ die Anmeldung einschalten und lokale Installationen ohne UI-Token aussperren.
   const isSet = (name: string): boolean => (env[name] ?? "") !== "";
   const authPlugins = host.list("auth").filter((p) => {
+    // auth-local ist nur mit `enabled: true` in plugins.json aktiv (Entscheidung 0023): Es hat keine Secrets, die das sonst entscheiden.
+    if (p.manifest.name === LOCAL_PLUGIN && p.config["enabled"] !== true) {
+      log.info("auth-Plugin geladen, aber nicht aktiv: enabled fehlt in plugins.json", { plugin: p.manifest.name });
+      return false;
+    }
     const missing = (p.manifest.permissions.secrets ?? []).filter((name) => !isSet(name));
     if (missing.length > 0) log.info("auth-Plugin geladen, aber nicht aktiv: Secrets fehlen", { plugin: p.manifest.name, fehlend: missing });
     return missing.length === 0;
@@ -165,6 +194,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   }
   let auth: AuthService | undefined;
   let authMaintenance: Quine["authMaintenance"];
+  let localCredentials: CredentialService | undefined;
   const timers: NodeJS.Timeout[] = [];
   if (authPlugins.length > 0) {
     if (!storage.auth) {
@@ -183,6 +213,23 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
       sanitize: (error, extra) => sanitizeMessage(error, [...secretValues, ...extra]),
     });
     const service = auth;
+    if (authPlugins.some((p) => p.instance.id === LOCAL_PROVIDER)) {
+      const local = credentialService();
+      if (!local) {
+        (storage as StorageProvider & { close?: () => void }).close?.();
+        throw new Error("Das Plugin auth-local braucht ein Storage-Plugin mit auth-Unterstützung");
+      }
+      localCredentials = local;
+      if (config.bootstrapAdmin !== undefined) {
+        const created = await local.bootstrap(config.bootstrapAdmin);
+        // Einmalpasswort nur auf die Konsole: nicht durch den Logger, nicht ins Log-File, nicht in Ereignisse.
+        if (created) {
+          const out = options.consoleOut ?? ((text: string) => void process.stdout.write(text));
+          out(`\nEinmalpasswort für ${created.login}: ${created.oneTimePassword}\nEs gilt bis zur ersten Anmeldung mit Passwortwechsel und wird nirgends gespeichert; solange der Wechsel aussteht, erzeugt jeder Start ein neues.\n\n`);
+          log.info("Einmalpasswort für den Bootstrap-Admin auf der Konsole ausgegeben", { login: created.login });
+        }
+      }
+    }
     authMaintenance = {
       cleanup: async () => {
         try {
@@ -225,6 +272,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   });
   const reviewAgent = new ReviewAgent({ uow, settings, scm, dataDir: config.dataDir, now, log });
   const worker = new WorkerService({ uow, scheduler, workflow, config, pullRequests, history, patches, ci, decisions, review: reviewAgent, now, log });
+  pullRequests.setWorker(worker);
   const tasks = new TaskService({ uow, workflow, worker, scm, trackers, log, now, autoTriage: options.autoTriage ?? true });
   // `deps.planEarly`: Plant das Projekt schon vor den Abhängigkeiten? Der Scheduler und die Ticket-Annahme fragen dasselbe.
   const planEarlyDef = REGISTRY.find((e): e is BoolSettingDef => e.key === "deps.planEarly" && e.type === "bool");
@@ -309,6 +357,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     patches,
     reviewAgent,
     ...(auth ? { auth } : {}),
+    ...(localCredentials ? { credentials: localCredentials } : {}),
     ...(authMaintenance ? { authMaintenance } : {}),
     settings,
     exporter,

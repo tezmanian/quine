@@ -28,11 +28,17 @@ async function loadHistory(runId: string): Promise<{ lines: LogLine[]; truncated
   return { lines: history.events.map((e) => ({ runId, at: e.at, seq: e.seq, event: e.event })), truncated: history.truncated };
 }
 
+export interface RunLogState {
+  lines: LogLine[];
+  truncated: string[];
+  loading: boolean;
+}
+
 /**
- * Live-Log der Läufe einer Aufgabe: zuerst der Verlauf vom Server (auch nach Neuladen oder Neustart), dann neue Ereignisse
- * über den WebSocket. Darüber je Lauf die geänderten Dateien, jede nur einmal (Entscheidung 0010, Punkt 6).
+ * Verlauf der Läufe einer Aufgabe: zuerst vom Server (auch nach Neuladen oder Neustart), dann neue Ereignisse über den
+ * WebSocket. Ein Aufruf je Seite; „Letzter Lauf“ und das volle Live-Log teilen sich das Ergebnis.
  */
-export function LiveLog({ runs }: { runs: LogRun[] }) {
+export function useRunLog(runs: LogRun[]): RunLogState {
   const { generation } = useEvents();
   const runKey = runs.map((r) => r.id).join(",");
   const ids = useMemo(() => new Set(runKey === "" ? [] : runKey.split(",")), [runKey]);
@@ -40,7 +46,6 @@ export function LiveLog({ runs }: { runs: LogRun[] }) {
   const [truncated, setTruncated] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const buffer = useRef<LogLine[] | undefined>(undefined);
-  const bottom = useRef<HTMLDivElement>(null);
 
   useQuineEvents((event) => {
     if (event.type !== "run.event" || !ids.has(event.runId)) return;
@@ -68,6 +73,13 @@ export function LiveLog({ runs }: { runs: LogRun[] }) {
     };
   }, [ids, generation]);
 
+  return { lines, truncated, loading };
+}
+
+/** Live-Log der Läufe einer Aufgabe; darüber je Lauf die geänderten Dateien, jede nur einmal (Entscheidung 0010, Punkt 6). */
+export function LiveLog({ runs, log }: { runs: LogRun[]; log: RunLogState }) {
+  const { lines, truncated, loading } = log;
+  const bottom = useRef<HTMLDivElement>(null);
   useEffect(() => {
     bottom.current?.scrollIntoView({ block: "nearest" });
   }, [lines.length]);

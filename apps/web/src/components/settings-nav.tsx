@@ -1,6 +1,15 @@
-import Link from "next/link";
+import { Tabs, type TabItem } from "@/components/tabs";
 
 type Key = "settings" | "users" | "transfer";
+
+/** Reiter der globalen Einstellungen; reine Liste, damit die Sichtbarkeit ohne Browser testbar ist. */
+export function settingsTabs(showUsers: boolean, showTransfer: boolean): TabItem[] {
+  return [
+    { id: "settings", label: "Allgemein", href: "/settings" },
+    ...(showUsers ? [{ id: "users", label: "Benutzer", href: "/admin/users" }] : []),
+    ...(showTransfer ? [{ id: "transfer", label: "Import/Export", href: "/admin/transfer" }] : []),
+  ];
+}
 
 /**
  * Unterpunkte der Einstellungen: „Benutzer“ nur für Admins (Entscheidung 0017), „Import/Export“ nur mit der UI-Aktion
@@ -8,16 +17,5 @@ type Key = "settings" | "users" | "transfer";
  */
 export function SettingsNav({ current, showUsers, showTransfer = false }: { current: Key; showUsers: boolean; showTransfer?: boolean }) {
   if (!showUsers && !showTransfer) return null;
-  const item = (key: Key, href: string, label: string) => (
-    <Link href={href} aria-current={current === key ? "page" : undefined} className={current === key ? "font-medium" : "text-muted-foreground hover:text-foreground"}>
-      {label}
-    </Link>
-  );
-  return (
-    <nav className="flex gap-4 border-b pb-2 text-sm" aria-label="Einstellungen" data-testid="settings-nav">
-      {item("settings", "/settings", "Allgemein")}
-      {showUsers && item("users", "/admin/users", "Benutzer")}
-      {showTransfer && item("transfer", "/admin/transfer", "Import/Export")}
-    </nav>
-  );
+  return <Tabs items={settingsTabs(showUsers, showTransfer)} current={current} label="Einstellungen" testId="settings-nav" />;
 }

@@ -95,7 +95,7 @@ export const UI_TOKEN = "test-ui-token";
 const here = dirname(fileURLToPath(import.meta.url));
 
 /** Plugin-Ordner für die Tests: das echte Storage-Plugin und das Fake-SCM-Plugin. */
-export function pluginsDir(withAuth: boolean, extra: readonly string[] = []): string {
+export function pluginsDir(withAuth: boolean, extra: readonly string[] = [], withLocal = false): string {
   const dir = mkdtempSync(join(tmpdir(), "quine-server-plugins-"));
   dirs.push(dir);
   // Der Plugin-Host folgt keinen Verknüpfungen: das Storage-Plugin wird kopiert, nur seine Abhängigkeiten (node_modules) verknüpft.
@@ -108,6 +108,11 @@ export function pluginsDir(withAuth: boolean, extra: readonly string[] = []): st
   cpSync(join(here, "fixtures", "plugins", "scm-fake"), join(dir, "scm-fake"), { recursive: true });
   cpSync(join(here, "fixtures", "plugins", "tracker-fake"), join(dir, "tracker-fake"), { recursive: true });
   for (const name of extra) cpSync(join(here, "fixtures", "plugins", name), join(dir, name), { recursive: true });
+  if (withLocal) {
+    // Das echte Plugin auth-local (gebaut, wie das Storage-Plugin); es braucht außer den SDK-Typen nichts.
+    const local = resolve(here, "..", "..", "..", "plugins", "auth-local");
+    for (const name of ["quine-plugin.json", "package.json", "dist"]) cpSync(join(local, name), join(dir, "auth-local", name), { recursive: true });
+  }
   if (withAuth) cpSync(join(here, "fixtures", "plugins", "auth-fake"), join(dir, "auth-fake"), { recursive: true });
   return dir;
 }
@@ -153,6 +158,8 @@ export interface Harness {
   tracker: FakeTrackerState;
   /** Alle Ereignisse des Event-Bus seit dem Start */
   events: FactoryEvent[];
+  /** Alles, was der Server auf die Konsole geschrieben hat (Einmalpasswörter), nicht der Logger */
+  consoleOutput: string[];
   /** Beliebiger Aufruf mit eigenen Headern. */
   request<T = unknown>(method: string, path: string, body?: unknown, headers?: Record<string, string>): Promise<Reply<T>>;
   /** Ruft die REST-API auf (ohne Token). */
@@ -205,6 +212,11 @@ export interface SetupOptions {
    * falls keins gegeben ist. Ohne diese Option ist kein auth-Plugin aktiv.
    */
   auth?: { variant?: "redirect" | "form"; allowedUsers?: string[]; allowedGroups?: string[] };
+  /**
+   * Das echte Plugin auth-local liegt im Plugin-Ordner (setzt ein UI-Token). `entry` ist sein Eintrag in plugins.json
+   * (ohne `entry` gibt es keinen Eintrag); `params` sind schnellere scrypt-Parameter.
+   */
+  local?: { entry?: Record<string, unknown>; params?: { ln: number; r: number; p: number } };
 }
 
 /** Startet den Server-Kern mit echtem Storage-Plugin (SQLite im Speicher) und baut daraus die HTTP-App. */
@@ -215,21 +227,29 @@ export async function setup(options: SetupOptions = {}): Promise<Harness> {
     const current = existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>) : {};
     writeFileSync(file, JSON.stringify({ ...current, "@quine/plugin-auth-fake": { variant: "redirect", ...options.auth } }));
   }
+  if (options.local?.entry) {
+    const file = join(dataDir, "plugins.json");
+    const current = existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>) : {};
+    writeFileSync(file, JSON.stringify({ ...current, "@quine/plugin-auth-local": options.local.entry }));
+  }
+  const consoleOutput: string[] = [];
   (globalThis as unknown as { __fakeAuth?: FakeAuthState }).__fakeAuth = { accounts: {}, calls: [], counter: 0 };
   (globalThis as unknown as { __fakeScm?: FakeScmState }).__fakeScm = { calls: [], prStates: {}, nextNumber: 1, ...(options.scmWithChecks ? { withChecks: true } : {}), ...(options.scmWithoutRerun ? { noRerun: true } : {}), ...(options.scmWithReviews ? { withReviews: true } : {}) };
   (globalThis as unknown as { __fakeTracker?: FakeTrackerState }).__fakeTracker = { issues: [], calls: [], comments: {}, labelEvents: {}, blockers: {}, ...(options.trackerWithoutLabelDecision ? { noLabelDecision: true } : {}), ...(options.trackerWithoutBlockers ? { noListBlockers: true } : {}) };
   const quine = await startQuine({
     // Mit auth-Plugin auch dessen Secret: ohne seine Secrets ist ein auth-Plugin nicht aktiv.
-    env: { QUINE_WORKER_TOKEN: TOKEN, QUINE_PLUGINS_DIR: pluginsDir(options.auth !== undefined, options.extraPlugins), ...(options.auth ? { AUTH_FAKE_SECRET: "fake-secret-fuer-tests" } : {}), ...options.env },
+    env: { QUINE_WORKER_TOKEN: TOKEN, QUINE_PLUGINS_DIR: pluginsDir(options.auth !== undefined, options.extraPlugins, options.local !== undefined), ...(options.auth ? { AUTH_FAKE_SECRET: "fake-secret-fuer-tests" } : {}), ...options.env },
     config: {
       dataDir,
       dbPath: ":memory:",
       retryDelayMs: 0,
-      ...(options.auth ? { uiToken: UI_TOKEN, authFailDelayMs: 0 } : {}),
+      ...(options.auth || options.local ? { uiToken: UI_TOKEN, authFailDelayMs: 0 } : {}),
       ...options.config,
     },
     logger: options.logger ?? silentLogger,
     pluginLogger: () => silentLogger,
+    consoleOut: (text) => consoleOutput.push(text),
+    ...(options.local?.params ? { credentialOptions: { params: options.local.params } } : {}),
     ...(options.now ? { now: options.now } : {}),
     ...(options.settingsRegistry ? { settingsRegistry: options.settingsRegistry } : {}),
   });
@@ -256,6 +276,7 @@ export async function setup(options: SetupOptions = {}): Promise<Harness> {
     scm: scmState(),
     tracker: trackerState(),
     events,
+    consoleOutput,
     // Ist ein UI-Token gesetzt, hängt `api` es an; `request` und `worker` schicken genau das, was man ihnen gibt.
     api: (method, path, body) =>
       request(method, path, body, quine.config.uiToken === undefined ? {} : { authorization: `Bearer ${quine.config.uiToken}` }),

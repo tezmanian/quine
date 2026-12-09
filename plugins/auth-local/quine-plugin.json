@@ -1,0 +1,31 @@
+{
+  "name": "@quine/plugin-auth-local",
+  "version": "0.1.0",
+  "extensionPoint": "auth",
+  "displayName": "Benutzer und Passwort",
+  "description": "Anmeldung mit eigenen Benutzern und Passwort (Formular); Hashen, Speichern und Prüfen liegen im Server (Entscheidung 0023)",
+  "permissions": {},
+  "configSchema": {
+    "type": "object",
+    "properties": {
+      "enabled": {
+        "type": "boolean",
+        "default": false,
+        "description": "Schaltet die Anmeldung mit Passwort ein; ohne enabled: true bleibt das Plugin inaktiv"
+      },
+      "allowedUsers": {
+        "type": "array",
+        "items": { "type": "string", "minLength": 1 },
+        "default": [],
+        "description": "Logins, die sich zusätzlich zu den vom Admin angelegten Benutzern anmelden dürfen; wertet der Server aus"
+      },
+      "allowedGroups": {
+        "type": "array",
+        "items": { "type": "string", "minLength": 1 },
+        "default": [],
+        "description": "Gruppen, die sich anmelden dürfen (lokale Benutzer haben keine); wertet der Server aus"
+      }
+    },
+    "additionalProperties": false
+  }
+}

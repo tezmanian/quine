@@ -1,17 +1,22 @@
 import Link from "next/link";
-import { Badge } from "@/components/ui/badge";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { LiveRefresh } from "@/components/live-refresh";
-import { listProjects, listTasks } from "@/lib/api";
-import { groupBoard } from "@/lib/board";
+import { getSettings, listProjects, listTasks } from "@/lib/api";
+import { archiveLink, groupBoard, maxCardsOf } from "@/lib/board";
+import { cardNote, priorityChip, statusChipText, ticketNumber } from "@/lib/board-card";
+import { GROUP_CHIP, statusChip, statusColor } from "@/lib/status";
 
 export const dynamic = "force-dynamic";
 
-/** Board: Spalten nach Zustand, blockierte Aufgaben markiert (`blockedBy`, Entscheidung 0005, Punkt 7). */
+/**
+ * Board: Spalten nach Zustand (mindestens 272 px breit, das Board scrollt waagerecht), kompakte Karten ohne Fließtext.
+ * Archivierte Aufgaben fehlen (`archived`, Regel im Server); Endzustände zeigen höchstens `board.maxCards` Karten.
+ * Blockierte Aufgaben sind markiert (`blockedBy`, Entscheidung 0005, Punkt 7).
+ */
 export default async function BoardPage() {
-  const [tasks, projects] = await Promise.all([listTasks(), listProjects()]);
+  const [tasks, projects, settings] = await Promise.all([listTasks(), listProjects(), getSettings().catch(() => undefined)]);
   const projectName = new Map(projects.map((p) => [p.id, p.name]));
-  const columns = groupBoard(tasks, { keep: ["planning", "awaiting-approval", "running", "in-review", "done"] });
+  const columns = groupBoard(tasks, { keep: ["planning", "awaiting-approval", "running", "in-review", "done"], maxCards: maxCardsOf(settings) });
+  const now = new Date();
 
   return (
     <div className="space-y-4">
@@ -29,36 +34,54 @@ export default async function BoardPage() {
       )}
       <div className="flex gap-3 overflow-x-auto pb-2" data-testid="board">
         {columns.map((column) => (
-          <section key={column.status} className="w-64 shrink-0 space-y-2" aria-label={column.label} data-testid={`column-${column.status}`}>
-            <h2 className="text-sm font-semibold">
-              {column.label} <span className="text-muted-foreground">({column.tasks.length})</span>
+          <section key={column.status} className="min-w-[272px] flex-1 space-y-2" aria-label={column.label} data-testid={`column-${column.status}`}>
+            <h2 className="flex items-center gap-2 text-xs font-semibold tracking-wide">
+              <span aria-hidden className="inline-block size-2.5 rounded-[2px]" style={{ backgroundColor: statusColor(column.status) }} />
+              <span className="uppercase">{column.label}</span>
+              <span className="ml-auto font-normal text-muted-foreground" data-testid="column-count">
+                {column.total > column.tasks.length ? `${column.tasks.length} von ${column.total}` : column.total}
+              </span>
             </h2>
-            {column.tasks.map(({ task, blocked, blockedText }) => (
-              <Card key={task.id} data-testid={`task-card`}>
-                <CardHeader className="p-3">
-                  <CardTitle className="text-sm">
-                    <Link href={`/tasks/${task.id}`} className="hover:underline">
-                      {task.title}
-                    </Link>
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-1 p-3 pt-0 text-xs text-muted-foreground">
-                  <p>{projectName.get(task.projectId) ?? "unbekanntes Projekt"}</p>
-                  {blockedText !== "" && (
-                    <p data-testid="task-waiting">
-                      {blocked && <Badge variant="warning">Blockiert</Badge>} Wartet auf: {blockedText}
-                    </p>
-                  )}
-                  {task.pullRequest && (
-                    <p>
-                      <a href={task.pullRequest.url} className="underline" target="_blank" rel="noreferrer">
-                        Pull Request #{task.pullRequest.number}
-                      </a>
-                    </p>
-                  )}
-                </CardContent>
-              </Card>
-            ))}
+            {column.tasks.map((entry) => {
+              const { task, blocked, blockedText } = entry;
+              const ticket = ticketNumber(task);
+              const prio = priorityChip(task.priority);
+              const note = cardNote(entry, now);
+              return (
+                <Link
+                  key={task.id}
+                  href={`/tasks/${task.id}`}
+                  data-testid="task-card"
+                  className="block space-y-1.5 rounded-lg border bg-card p-3 text-card-foreground shadow-sm hover:border-zinc-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
+                >
+                  <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                    {ticket && <span className="font-mono">{ticket}</span>}
+                    <span className="truncate">{projectName.get(task.projectId) ?? "unbekanntes Projekt"}</span>
+                    {prio && (
+                      <span className="ml-auto shrink-0 rounded-md px-1.5 py-0.5 font-medium" style={task.priority === 0 ? GROUP_CHIP.prio0 : GROUP_CHIP.plan}>
+                        {prio}
+                      </span>
+                    )}
+                  </div>
+                  <p className="line-clamp-2 text-sm font-semibold">{task.title}</p>
+                  <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                    <span className="shrink-0 rounded-md px-1.5 py-0.5 font-medium" style={statusChip(task.status)}>
+                      {statusChipText(task, blocked)}
+                    </span>
+                    {note !== "" && (
+                      <span className="truncate" data-testid={blocked ? "task-waiting" : undefined} title={blocked ? `Wartet auf: ${blockedText}` : undefined}>
+                        {note}
+                      </span>
+                    )}
+                  </div>
+                </Link>
+              );
+            })}
+            {archiveLink(column) && (
+              <Link href={archiveLink(column) as string} className="block text-xs underline text-muted-foreground" data-testid="column-all">
+                Alle anzeigen
+              </Link>
+            )}
           </section>
         ))}
       </div>

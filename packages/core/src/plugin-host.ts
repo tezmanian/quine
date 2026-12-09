@@ -5,6 +5,7 @@ import type {
   AgentAdapter,
   AnalyzerProvider,
   AuthProvider,
+  CredentialCheck,
   EventBus,
   ExtensionPoint,
   Logger,
@@ -73,6 +74,11 @@ export interface PluginHostOptions {
   logger?: (pluginName: string) => Logger;
   /** Lädt das Modul eines Plugins. Standard: dynamisches `import()`. */
   importModule?: ModuleImporter;
+  /**
+   * Prüf-Schnittstelle für Passwörter (Entscheidung 0023). Wird beim Laden aufgerufen, nicht im Konstruktor,
+   * weil das Storage-Plugin zuerst geladen wird. Nur Plugins mit `extensionPoint: "auth"` bekommen das Ergebnis.
+   */
+  credentials?: () => CredentialCheck | undefined;
 }
 
 const defaultImporter: ModuleImporter = (path) => import(pathToFileURL(path).href);
@@ -141,6 +147,7 @@ export class PluginHost {
   private readonly secretSource: SecretSource;
   private readonly makeLogger: (pluginName: string) => Logger;
   private readonly importModule: ModuleImporter;
+  private readonly credentials: (() => CredentialCheck | undefined) | undefined;
   private readonly validator = new ConfigValidator();
   private readonly byName = new Map<string, LoadedPlugin>();
 
@@ -150,6 +157,7 @@ export class PluginHost {
     this.secretSource = options.secrets ?? noSecrets;
     this.makeLogger = options.logger ?? consoleLogger;
     this.importModule = options.importModule ?? defaultImporter;
+    this.credentials = options.credentials;
   }
 
   /**
@@ -223,6 +231,10 @@ export class PluginHost {
       log,
       events: this.events,
     };
+    if (manifest.extensionPoint === "auth" && this.credentials !== undefined) {
+      const credentials = this.credentials();
+      if (credentials !== undefined) ctx.credentials = credentials;
+    }
 
     let instance: unknown;
     try {

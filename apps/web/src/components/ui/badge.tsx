@@ -11,6 +11,7 @@ const badgeVariants = cva("inline-flex items-center rounded-md border px-2 py-0.
       outline: "text-foreground",
       destructive: "border-transparent bg-destructive text-white",
       warning: "border-amber-300 bg-amber-50 text-amber-900",
+      info: "border-blue-300 bg-blue-50 text-blue-900",
       success: "border-emerald-300 bg-emerald-50 text-emerald-900",
     },
   },

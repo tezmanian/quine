@@ -61,6 +61,21 @@ async function expired(): Promise<never> {
 }
 
 /**
+ * 403 `password_change_required` (Entscheidung 0023): zur Seite „Passwort ändern“. Auf dieser Seite selbst nicht (Schleife);
+ * dort sind die nötigen Aufrufe erlaubt.
+ */
+async function passwordChangeRequired(): Promise<void> {
+  let path = "/";
+  try {
+    path = (await headers()).get("x-quine-path") ?? "/";
+  } catch {
+    // außerhalb einer Anfrage
+  }
+  if (path === "/password" || path.startsWith("/password?")) return;
+  redirect("/password");
+}
+
+/**
  * `X-Forwarded-For` der Anfrage an die Web-UI, nur wenn `QUINE_TRUST_PROXY=1` gesetzt ist (wie beim Server); sonst `undefined`.
  * Ohne die Variable könnte jeder Browser die Quelle seiner Fehlversuche fälschen.
  */
@@ -131,6 +146,7 @@ export async function serverFetchStream(path: string, init: StreamInit = {}): Pr
       json = undefined;
     }
     const e = (json as { error?: { code?: string; message?: string; details?: unknown } } | undefined)?.error;
+    if (res.status === 403 && e?.code === "password_change_required") await passwordChangeRequired();
     throw new ServerError(res.status, e?.code ?? "error", scrub(e?.message ?? `HTTP ${res.status}`, session), e?.details);
   }
   return res;
@@ -165,6 +181,7 @@ export async function serverFetch<T>(path: string, init: { method?: string; body
   if (!res.ok) {
     if (res.status === 401 && session && init.redirectOn401 !== false) await expired();
     const e = (json as { error?: { code?: string; message?: string; details?: unknown } } | undefined)?.error;
+    if (res.status === 403 && e?.code === "password_change_required") await passwordChangeRequired();
     throw new ServerError(res.status, e?.code ?? "error", scrub(e?.message ?? `HTTP ${res.status}`, session), e?.details);
   }
   return json as T;

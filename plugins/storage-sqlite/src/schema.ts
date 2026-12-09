@@ -161,6 +161,22 @@ export const userIdentities = sqliteTable(
   (t) => [uniqueIndex("user_identities_provider_subject_idx").on(t.provider, t.subject), index("user_identities_user_idx").on(t.userId)],
 );
 
+/** Passwort-Hashes (Entscheidung 0023): `id` = Benutzer, `login` klein geschrieben und eindeutig. */
+export const userCredentials = sqliteTable(
+  "user_credentials",
+  {
+    id: text("id")
+      .primaryKey()
+      .references(() => users.id),
+    login: text("login").notNull(),
+    hash: text("hash").notNull(),
+    /** 0/1 */
+    mustChange: integer("must_change", { mode: "boolean" }).notNull().default(false),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => [uniqueIndex("user_credentials_login_idx").on(t.login)],
+);
+
 /** Sitzungen: nur der SHA-256 (hex) des Tokens, nie das Token selbst. */
 export const sessions = sqliteTable(
   "sessions",

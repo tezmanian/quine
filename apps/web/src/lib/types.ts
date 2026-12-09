@@ -7,7 +7,12 @@ export type TaskView = Task & {
   externalBlockers?: string[];
   /** Anzeigename, wenn `createdBy` die ID eines Benutzers ist (nur mit auth-Plugin) */
   createdByName?: string;
-  pullRequest?: { number: number; url: string };
+  /** `ci`: letzter bekannter CI-Zustand des PR; fehlt, solange der Server ihn nicht liefert */
+  pullRequest?: { number: number; url: string; ci?: "running" | "failed" | "passed" };
+  /** Start des laufenden Laufs (ISO); fehlt, wenn kein Lauf läuft */
+  runningSince?: string;
+  /** Archiviert nach `board.archiveAfterDays` (Regel im Server); fehlt bei älteren Servern */
+  archived?: boolean;
 };
 
 export interface HistoryEntry {
@@ -183,6 +188,8 @@ export interface MeView {
   disabled?: boolean;
   createdAt?: string;
   lastLoginAt?: string;
+  /** Lokales Passwort muss geändert werden (Entscheidung 0023); fehlt, wenn nicht nötig */
+  mustChange?: boolean;
   /** Erlaubte UI-Aktionen aus `ROUTE_ACCESS` des Servers; fehlt das Feld, ist nichts erlaubt */
   actions?: Partial<Record<UiActionName, boolean>>;
   /** Je Aktion die nötige Rolle (für Hinweise) */
@@ -212,6 +219,8 @@ export type StartLoginResult = { kind: "redirect"; url: string; state: string } 
 export interface SessionResult {
   sessionToken: string;
   expiresAt: string;
+  /** Nur bei `true` gesetzt: sofort zu „Passwort ändern“ */
+  mustChange?: boolean;
   user: MeView;
 }
 
@@ -327,4 +336,11 @@ export interface ExportRequest {
   global: boolean;
   plugins: boolean;
   users: boolean;
+}
+
+/** Antwort von `POST /api/users` und `POST /api/users/:id/password-reset`: das Einmalpasswort steht nur hier, einmal. */
+export interface OneTimePasswordResult {
+  oneTimePassword: string;
+  mustChange: boolean;
+  user?: { id: string; login: string; displayName: string; role: UserRoleName };
 }

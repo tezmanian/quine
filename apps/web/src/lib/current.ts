@@ -1,6 +1,7 @@
 import "server-only";
 import { cache } from "react";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
+import { redirect } from "next/navigation";
 import { getMe, getUserNames } from "./api";
 import { AUTH_COOKIE } from "./auth";
 import { getAuthState } from "./auth-mode";
@@ -37,6 +38,12 @@ export const currentUser = cache(async (): Promise<Current> => {
   // Ein 401 (Sitzung beendet) leitet `serverFetch` über `/auth/expired` zur Anmeldung um.
   try {
     const me = await getMe();
+    if (me.mustChange === true) {
+      // Pflichtwechsel (Entscheidung 0023): alles andere ist gesperrt, auch die Namensliste.
+      const path = (await headers()).get("x-quine-path") ?? "/";
+      if (path !== "/password" && !path.startsWith("/password?")) redirect("/password");
+      return { authState, me };
+    }
     const names: UserName[] = await getUserNames().catch(() => []);
     const avatarUrl = names.find((n) => n.id === me.id)?.avatarUrl;
     return { authState, me, ...(avatarUrl === undefined ? {} : { avatarUrl }) };

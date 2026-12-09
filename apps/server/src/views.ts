@@ -16,7 +16,14 @@ export type TaskView = Task & {
   /** Pull Request des jüngsten Laufs, der einen hat */ pullRequest?: PullRequestRef;
   /** Anzeigename, wenn `createdBy` die ID eines Benutzers ist */
   createdByName?: string;
+  /** Start des laufenden Laufs (für die Laufzeit auf der Karte); fehlt, wenn kein Lauf läuft */
+  runningSince?: string;
+  /** Archiviert nach `board.archiveAfterDays` (Regel: archive.ts); das Board blendet solche Aufgaben aus */
+  archived: boolean;
 };
+
+/** Ist die Aufgabe archiviert? */
+export type ArchivedOf = (task: Task) => boolean;
 
 /** Liefert die externen Blocker einer Aufgabe (Zustand der Ticket-Annahme). */
 export type ExternalBlockersOf = (taskId: Id) => Promise<string[]>;
@@ -30,7 +37,7 @@ const SETTLED: ReadonlySet<TaskStatus> = new Set(["done", "cancelled"]);
  * automatisch abgebrochen; die UI zeigt, woran es hängt. Erledigte und abgebrochene
  * Aufgaben sind nicht mehr blockiert.
  */
-export async function taskViews(storage: StorageProvider, tasks: Task[], externalBlockers?: ExternalBlockersOf): Promise<TaskView[]> {
+export async function taskViews(storage: StorageProvider, tasks: Task[], externalBlockers?: ExternalBlockersOf, archived: ArchivedOf = () => false): Promise<TaskView[]> {
   const known = new Map<Id, TaskStatus | undefined>();
   const statusOf = async (id: Id): Promise<TaskStatus | undefined> => {
     if (!known.has(id)) known.set(id, (await storage.tasks.get(id))?.status);
@@ -45,12 +52,16 @@ export async function taskViews(storage: StorageProvider, tasks: Task[], externa
         if (status !== undefined && DEAD_ENDS.has(status)) blockedBy.push({ id, status });
       }
     }
-    const pullRequest = latestPullRequest(await storage.runs.list({ taskId: task.id }));
+    const runs = await storage.runs.list({ taskId: task.id });
+    const pullRequest = latestPullRequest(runs);
+    const runningSince = task.status === "running" ? runs.find((r) => r.status === "running" && r.startedAt !== undefined)?.startedAt : undefined;
     const external = externalBlockers && SYNCABLE.has(task.status) ? await externalBlockers(task.id) : [];
     const creator = task.createdBy !== undefined && storage.auth ? await storage.auth.users.get(task.createdBy) : undefined;
     views.push({
       ...task,
       blockedBy,
+      archived: archived(task),
+      ...(runningSince ? { runningSince } : {}),
       externalBlockers: external,
       ...(pullRequest ? { pullRequest } : {}),
       ...(creator ? { createdByName: creator.displayName } : {}),
@@ -59,8 +70,8 @@ export async function taskViews(storage: StorageProvider, tasks: Task[], externa
   return views;
 }
 
-export async function taskView(storage: StorageProvider, task: Task, externalBlockers?: ExternalBlockersOf): Promise<TaskView> {
-  return (await taskViews(storage, [task], externalBlockers))[0] as TaskView;
+export async function taskView(storage: StorageProvider, task: Task, externalBlockers?: ExternalBlockersOf, archived?: ArchivedOf): Promise<TaskView> {
+  return (await taskViews(storage, [task], externalBlockers, archived))[0] as TaskView;
 }
 
 /** Lauf, wie `GET /api/runs/:id` ihn ausliefert: mit Angabe zum Patch (aus der Datei, nicht aus der Datenbank). */

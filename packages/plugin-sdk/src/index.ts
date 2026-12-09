@@ -50,6 +50,8 @@ export interface PluginContext {
   secrets: (name: string) => Promise<string | undefined>;
   log: Logger;
   events: EventBus;
+  /** Nur für Plugins mit `extensionPoint: "auth"`, wenn der Server Passwörter verwaltet (Entscheidung 0023). */
+  credentials?: CredentialCheck;
 }
 
 export interface Logger {
@@ -450,6 +452,9 @@ export interface AuthStore {
   identities: Repo<UserIdentity>;
   sessions: Repo<Session>;
   states: Repo<AuthState>;
+  /** Passwort-Hashes; nur der Server greift darauf zu (Entscheidung 0023). */
+  credentials: Repo<UserCredential>;
+  findCredentialByLogin(login: string): Promise<UserCredential | undefined>;
   findIdentity(provider: string, subject: string): Promise<UserIdentity | undefined>;
   findSessionByHash(tokenHash: string): Promise<Session | undefined>;
   /** Atomar und einmalig: löscht den State und gibt ihn zurück, wenn er existiert, zum Anbieter passt und nicht abgelaufen ist; sonst `undefined`. */
@@ -460,6 +465,24 @@ export interface AuthStore {
   deleteSession(id: Id): Promise<void>;
   /** Löscht alle Sitzungen und States, deren `expiresAt` nicht nach `now` liegt (Aufräumen). */
   deleteExpired(now: IsoDate): Promise<void>;
+}
+
+/** Passwort eines Benutzers; der Hash verlässt den Server nie (Entscheidung 0023). */
+export interface UserCredential {
+  id: Id; // = userId
+  login: string; // eindeutig, in Kleinbuchstaben gespeichert
+  hash: string; // PHC-Format: $scrypt$ln=17,r=8,p=1$<salt b64>$<hash b64>
+  mustChange: boolean;
+  updatedAt: IsoDate;
+}
+
+/** Schmale Prüf-Schnittstelle für auth-Plugins; das Passwort wird im Server geprüft. */
+export interface CredentialCheck {
+  /** Prüft Login und Passwort gegen die im Server gespeicherten Daten. Unbekannt oder falsch: undefined (gleiche Antwortzeit). */
+  verify(
+    login: string,
+    password: string,
+  ): Promise<{ subject: string; login: string; name?: string; mustChange: boolean } | undefined>;
 }
 
 export interface ExternalIdentity {

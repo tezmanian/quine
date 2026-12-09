@@ -35,6 +35,18 @@ test("von der Aufgabe bis zur Prüfung", async ({ page }) => {
   await expect(page.getByTestId("task-status")).toHaveText("Plan wartet auf Freigabe");
   await expect(page.getByTestId("plan")).toContainText("Eine Begrüßungsdatei anlegen");
   await expect(page.getByTestId("plan")).toContainText("src/hallo.ts anlegen");
+
+  // ---- Ablehnen ohne Grund wird verhindert, mit Grund geht es durch (der Plan wird neu erstellt)
+  await page.getByTestId("reject-plan").click();
+  await expect(page.getByTestId("reject-missing")).toBeVisible();
+  await expect(page.getByTestId("task-status")).toHaveText("Plan wartet auf Freigabe");
+  await page.getByLabel("Hinweis oder Ablehnungsgrund").fill("Bitte mit Test");
+  await page.getByTestId("reject-plan").click();
+  await expect(page.getByTestId("plan-old")).toContainText("abgelehnt");
+  await expect(page.getByTestId("task-status")).toHaveText("Plan wartet auf Freigabe");
+  await expect(page.getByTestId("approve-plan")).toBeVisible();
+
+  // ---- Freigabe aus der Plan-Karte
   await page.getByTestId("approve-plan").click();
 
   // ---- Umsetzung: Live-Log zeigt die Meldungen des Agenten
@@ -42,6 +54,7 @@ test("von der Aufgabe bis zur Prüfung", async ({ page }) => {
   await expect(page.getByTestId("task-status")).toHaveText("In Prüfung");
 
   // ---- Geänderte Dateien ohne Doppelte (Agent und Worker melden dieselbe Datei), Link zum Pull Request
+  await page.getByText("Ganzes Log öffnen").click();
   const files = page.getByTestId("files-build").getByRole("listitem");
   await expect(files).toHaveCount(1);
   await expect(files.first()).toHaveText("src/hallo.ts");
@@ -59,14 +72,14 @@ test("von der Aufgabe bis zur Prüfung", async ({ page }) => {
   // ---- Board: die Aufgabe steht in der Spalte „In Prüfung“
   await page.goto("/");
   await expect(page.getByTestId("column-in-review")).toContainText("Begrüßung einbauen");
-  await expect(page.getByTestId("column-in-review")).toContainText("Pull Request #1");
+  await expect(page.getByTestId("column-in-review")).toContainText("PR #1");
 
   // ---- Seitenleiste mit Hauptmenü auf Board und Aufgabenseite (Board ist aktiv, auch auf der Aufgabenseite)
   const menu = page.getByRole("navigation", { name: "Hauptmenü" });
   await expect(menu).toBeVisible();
   await expect(menu.getByRole("link", { name: "Board" })).toHaveAttribute("aria-current", "page");
   await expect(page.getByTestId("worker-usage")).toContainText("Worker:");
-  await page.getByTestId("task-card").first().getByRole("link").first().click();
+  await page.getByTestId("task-card").first().click(); // die ganze Karte ist der Link
   await expect(page).toHaveURL(/\/tasks\//);
   await expect(menu).toBeVisible();
   await expect(menu.getByRole("link", { name: "Board" })).toHaveAttribute("aria-current", "page");

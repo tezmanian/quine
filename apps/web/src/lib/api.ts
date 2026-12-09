@@ -1,6 +1,6 @@
 import "server-only";
 import { ServerError, serverFetch } from "./server-client";
-import type { MeView, Plan, ProviderInfo, SessionResult, StartLoginResult, UserName, UserView, UserRoleName, PluginConfigView, PluginSummary, Project, Run, RunHistory, RunReview, RunView, ProjectSettingsView, SettingsView, TaskView } from "./types";
+import type { MeView, Plan, ProviderInfo, SessionResult, StartLoginResult, UserName, UserView, UserRoleName, PluginConfigView, PluginSummary, Project, Run, RunHistory, RunReview, RunView, ProjectSettingsView, SettingsView, TaskView, OneTimePasswordResult } from "./types";
 
 const enc = encodeURIComponent;
 
@@ -65,4 +65,9 @@ export const getMe = (): Promise<MeView> => serverFetch("/api/me");
 export const logout = (token: string): Promise<void> => serverFetch("/api/auth/logout", { method: "POST", session: token, redirectOn401: false });
 export const listUsers = (): Promise<UserView[]> => serverFetch("/api/users");
 export const patchUser = (id: string, body: { role?: UserRoleName; disabled?: boolean }): Promise<UserView> => serverFetch(`/api/users/${enc(id)}`, { method: "PATCH", body });
+/** Admin legt einen lokalen Benutzer an (Entscheidung 0023); die Antwort enthält das Einmalpasswort. */
+export const createLocalUser = (body: { login: string; displayName?: string; role: UserRoleName }): Promise<OneTimePasswordResult> =>
+  serverFetch("/api/users", { method: "POST", body });
+export const resetUserPassword = (id: string): Promise<OneTimePasswordResult> => serverFetch(`/api/users/${enc(id)}/password-reset`, { method: "POST" });
+export const changePassword = (body: { oldPassword: string; newPassword: string }): Promise<void> => serverFetch("/api/auth/local/password", { method: "POST", body });
 export const getUserNames = (): Promise<UserName[]> => serverFetch("/api/users/names");

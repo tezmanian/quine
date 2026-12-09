@@ -1,5 +1,6 @@
 import { isHostAllowed, type PluginHost } from "@quine/core";
 import type { Id, Logger, Plan, Project, Run, ScmProvider, StorageProvider, Task } from "@quine/plugin-sdk";
+import type { WorkerService } from "./worker-service.js";
 import type { CiRepair } from "./ci-repair.js";
 import type { ReviewFeedbackIntake } from "./review-feedback.js";
 import type { ServerConfig } from "./config.js";
@@ -98,6 +99,9 @@ export function pullRequestBody(input: { task: Task; plan: Plan | undefined; fil
   return parts.join("\n");
 }
 
+/** Zustände, in denen eine Aufgabe schon einen PR haben kann und der Abgleich ihn abfragt (alle nicht beendeten außer `new`, `triage`, `waiting-for-info`, `failed`, `rejected`). */
+export const PR_POLL_STATUSES = ["planning", "awaiting-approval", "approved", "queued", "running", "in-review"] as const satisfies readonly Task["status"][];
+
 export interface PullRequestDeps {
   uow: UnitOfWork;
   workflow: TaskWorkflow;
@@ -120,7 +124,14 @@ export class PullRequests {
   private timer: NodeJS.Timeout | undefined;
   private polling: Promise<void> | undefined;
 
+  /** Der Worker-Dienst bricht Läufe ab, wenn der PR beendet ist; er braucht selbst `openFor`, daher nachgereicht. */
+  private worker: Pick<WorkerService, "cancelRuns"> | undefined;
+
   constructor(private readonly deps: PullRequestDeps) {}
+
+  setWorker(worker: Pick<WorkerService, "cancelRuns"> | undefined): void {
+    this.worker = worker;
+  }
 
   /**
    * Öffnet den Pull Request für einen gepushten Branch. Gibt es für die Aufgabe schon einen offenen (frühere Umsetzung,
@@ -182,7 +193,7 @@ export class PullRequests {
     await this.polling?.catch(() => undefined);
   }
 
-  /** Eine Abfragerunde über alle Aufgaben in `in-review`. Läuft schon eine, wartet der Aufruf auf diese. */
+  /** Eine Abfragerunde über alle nicht beendeten Aufgaben mit PR (`PR_POLL_STATUSES`). Läuft schon eine, wartet der Aufruf auf diese. */
   pollOnce(): Promise<void> {
     this.polling ??= this.poll().finally(() => {
       this.polling = undefined;
@@ -193,7 +204,8 @@ export class PullRequests {
   private async poll(): Promise<void> {
     let tasks: Task[];
     try {
-      tasks = await this.deps.uow.read.tasks.list({ status: "in-review" });
+      tasks = [];
+      for (const status of PR_POLL_STATUSES) tasks.push(...(await this.deps.uow.read.tasks.list({ status })));
     } catch (error) {
       this.deps.reportError(error, "pr-poll");
       return;
@@ -217,6 +229,8 @@ export class PullRequests {
     if (!project || !entry) return;
     const state = (await entry.scm.getPullRequest(project.repoUrl, pr.number)).state;
     if (state === "open") {
+      // Review- und CI-Auswertung nur in `in-review`: in den anderen Zuständen wartet die Aufgabe auf Plan oder Lauf.
+      if (task.status !== "in-review") return;
       // Der PR gehört zu einem Lauf dieser Aufgabe und damit zum Branch quine/<Aufgabe> (siehe `WorkerService.preparePullRequest`).
       // Zuerst das Review: Wechselt die Aufgabe dadurch ihren Zustand, darf die CI-Auswertung nichts mehr tun.
       const current = await this.evaluateReview(task, project, entry, pr);
@@ -224,7 +238,7 @@ export class PullRequests {
       return;
     }
     const event = state === "merged" ? "merged" : "pr-closed";
-    await this.apply(task.id, event, state === "merged" ? "Pull Request gemergt" : "Pull Request ohne Merge geschlossen");
+    await this.apply(task.id, event, pr.number);
   }
 
   /** Die Review-Auswertung ist Zusatz (Fehler nur warnen). Gibt die Aufgabe zurück, wenn sie noch `in-review` ist, sonst `undefined`. */
@@ -249,8 +263,25 @@ export class PullRequests {
     }
   }
 
-  private async apply(taskId: Id, event: "merged" | "pr-closed", reason: string): Promise<void> {
-    // Der Mensch kann die Aufgabe inzwischen anders bewegt haben: dann gilt `merged` bzw. `pr-closed` nicht mehr.
-    await this.deps.uow.run((tx, out) => this.deps.workflow.tryApply(tx, taskId, event, out, reason));
+  /**
+   * Merge bzw. Schließen: Statuswechsel, Abbruch laufender Läufe und Ablehnen offener Pläne in einer Transaktion.
+   * Hat der Mensch die Aufgabe inzwischen anders bewegt (Übergang verboten), bleibt alles unverändert.
+   */
+  private async apply(taskId: Id, event: "merged" | "pr-closed", prNumber: number): Promise<void> {
+    const merged = event === "merged";
+    const reason = merged ? "Pull Request gemergt" : "Pull Request ohne Merge geschlossen";
+    let release: () => void = () => {};
+    await this.deps.uow.run(async (tx, out) => {
+      const updated = await this.deps.workflow.tryApply(tx, taskId, event, out, reason);
+      if (!updated) return;
+      if (this.worker) release = await this.worker.cancelRuns(tx, taskId);
+      // Ein offener Plan ist veraltet (die Arbeit steht schon im Branch): Eine spätere Freigabe würde sie ein zweites Mal bauen.
+      for (const plan of await tx.plans.list({ taskId })) {
+        if (plan.approval !== undefined) continue;
+        const comment = `veraltet: Pull Request #${prNumber} wurde ${merged ? "gemergt" : "geschlossen"}`;
+        await tx.plans.update(plan.id, { approval: { by: "system", at: new Date().toISOString(), decision: "rejected", comment } });
+      }
+    });
+    release();
   }
 }
