@@ -58,3 +58,9 @@ export interface PullRequest {
 ## Dokumentation
 
 SPEC.md (Ablauf in-review, `fix-requested`, Einstellungen `fix.maxRuns`, `conflicts.autoResolve`, `review.changes`, `review.fixRounds`, `review.agent = fix`, `/quine`-Aufträge), ARCHITECTURE.md, README des GitHub-Plugins (Kommentare der Unterhaltung, `mergeable`).
+
+## Nachtrag (2026-12-09): Ereignis im SDK
+
+Beim Plan zu #140 fiel auf: `WorkflowEvent` steht in `packages/plugin-sdk/src/index.ts`. **Hiermit freigegeben:** `WorkflowEvent` bekommt `"fix-requested"` (Kommentar: „Nachbesserung auf dem PR-Branch: in-review → queued, Entscheidung 0027“). `checks-failed` bleibt für bestehende Daten und Ereignisse gültig; neue CI-Reparaturen nutzen `fix-requested` mit `fix.kind = "ci"`.
+
+Den Schlüssel „Kopf des Ziel-Branches“ aus Baustein A, Punkt 1 muss der Server nicht kennen: Es genügt der Kopf-Commit des PR (aus `getChecks`). Ist der PR nach einem Konfliktlauf mit demselben Kopf weiter nicht mergebar, versucht Quine es nicht erneut, sondern kommentiert „bitte ansehen“; ein `/quine`-Auftrag (B) startet einen neuen Versuch. Findet der Worker beim Merge nichts zu tun („Already up to date“), endet der Lauf ohne Push als Erfolg.
