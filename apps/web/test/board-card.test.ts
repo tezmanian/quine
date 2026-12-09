@@ -69,8 +69,16 @@ describe("cardNote", () => {
   it("„seit 4 h“ bei wartender Freigabe", () => {
     expect(cardNote(entry(task({ status: "awaiting-approval", updatedAt: ago(4 * H + 10 * MIN) })), NOW)).toBe("seit 4 h");
   });
-  it("sonst leer (CI-Zustand liefert die API noch nicht)", () => {
+  it("ohne CI-Wert leer", () => {
     expect(cardNote(entry(task({ status: "in-review", pullRequest: { number: 1, url: "u" } })), NOW)).toBe("");
+  });
+  it("CI läuft/rot bei offenem PR in Prüfung; grün und andere Zustände nichts", () => {
+    const pr = (ci: "running" | "failed" | "passed") => ({ number: 1, url: "u", ci });
+    expect(cardNote(entry(task({ status: "in-review", pullRequest: pr("running") })), NOW)).toBe("CI läuft");
+    expect(cardNote(entry(task({ status: "in-review", pullRequest: pr("failed") })), NOW)).toBe("CI rot");
+    expect(cardNote(entry(task({ status: "in-review", pullRequest: pr("passed") })), NOW)).toBe("");
+    expect(cardNote(entry(task({ status: "done", pullRequest: pr("failed") })), NOW)).toBe("");
+    expect(cardNote(entry(task({ status: "in-review", pullRequest: pr("failed") }), ["#80"]), NOW)).toBe("auf #80");
   });
   it("Dauer: min, h, d", () => {
     expect(shortDuration(5_000)).toBe("1 min");

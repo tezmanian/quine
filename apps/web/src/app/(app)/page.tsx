@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { LiveRefresh } from "@/components/live-refresh";
 import { getSettings, listProjects, listTasks } from "@/lib/api";
-import { groupBoard, maxCardsOf } from "@/lib/board";
+import { archiveLink, groupBoard, maxCardsOf } from "@/lib/board";
 import { cardNote, priorityChip, statusChipText, ticketNumber } from "@/lib/board-card";
 import { GROUP_CHIP, statusChip, statusColor } from "@/lib/status";
 
@@ -77,6 +77,11 @@ export default async function BoardPage() {
                 </Link>
               );
             })}
+            {archiveLink(column) && (
+              <Link href={archiveLink(column) as string} className="block text-xs underline text-muted-foreground" data-testid="column-all">
+                Alle anzeigen
+              </Link>
+            )}
           </section>
         ))}
       </div>

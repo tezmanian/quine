@@ -7,7 +7,8 @@ export type TaskView = Task & {
   externalBlockers?: string[];
   /** Anzeigename, wenn `createdBy` die ID eines Benutzers ist (nur mit auth-Plugin) */
   createdByName?: string;
-  pullRequest?: { number: number; url: string };
+  /** `ci`: letzter bekannter CI-Zustand des PR; fehlt, solange der Server ihn nicht liefert */
+  pullRequest?: { number: number; url: string; ci?: "running" | "failed" | "passed" };
   /** Start des laufenden Laufs (ISO); fehlt, wenn kein Lauf läuft */
   runningSince?: string;
   /** Archiviert nach `board.archiveAfterDays` (Regel im Server); fehlt bei älteren Servern */

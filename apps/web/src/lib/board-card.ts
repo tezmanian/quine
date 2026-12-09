@@ -58,7 +58,8 @@ export function shortDuration(ms: number): string {
 
 /**
  * Kurze Notiz auf der Karte: „auf #80, #81“ bei Blockern, Laufzeit bei laufendem Lauf („23 min“), „seit 4 h“ bei
- * wartender Freigabe. Den CI-Zustand des PR liefert die API noch nicht; dann bleibt die Notiz leer.
+ * wartender Freigabe, „CI läuft“/„CI rot“ bei offenem PR in „In Prüfung“. Reihenfolge: Blocker, Laufzeit, Freigabe-Alter, CI.
+ * Fehlt `pullRequest.ci` (der Server liefert es nicht), bleibt die Notiz leer.
  */
 export function cardNote(entry: Pick<BoardTask, "task" | "blocked" | "blockerRefs">, now: Date): string {
   const { task } = entry;
@@ -71,5 +72,7 @@ export function cardNote(entry: Pick<BoardTask, "task" | "blocked" | "blockerRef
     const ms = now.getTime() - Date.parse(task.updatedAt);
     if (Number.isFinite(ms)) return `seit ${shortDuration(Math.max(0, ms))}`;
   }
+  if (task.status === "in-review" && task.pullRequest?.ci === "running") return "CI läuft";
+  if (task.status === "in-review" && task.pullRequest?.ci === "failed") return "CI rot";
   return "";
 }
