@@ -776,6 +776,10 @@
       "board": {
         "title": "Board",
         "description": "Which finished tasks the board still shows and how many cards per column; the rest is in the archive."
+      },
+      "sandbox": {
+        "title": "Sandbox preparation",
+        "description": "A command that runs in the sandbox before the agent, e.g. to install dependencies."
       }
     },
     "title": "Settings",
@@ -855,6 +859,30 @@
       "dots": "The path must not contain . or ..",
       "chars": "Each path segment may only contain the characters A-Z, a-z, 0-9, . _ -",
       "reserved": "The path must not contain a segment {segment}"
+    },
+    "sandbox_setupCommand": {
+      "label": "Setup command",
+      "description": "Shell command that runs in the sandbox after cloning and before the agent, e.g. pnpm install --frozen-lockfile, so the agent can run tests and the typecheck. Empty: no setup. Runs only in the sandbox, without credentials. If it fails, the run continues (with “Worker enforces checks” it ends before the push). Only people who may change project settings can set it."
+    },
+    "sandbox_setupTimeoutMinutes": {
+      "label": "Setup time limit (minutes)",
+      "description": "If the setup command takes longer, the worker stops it and the setup counts as failed. Stored in minutes."
+    },
+    "fix_maxRuns": {
+      "label": "Follow-up fixes per task",
+      "description": "Upper limit for all automatic follow-up fixes in a task's pull request combined (merge conflicts; requests via /quine comment do not count: they reset the counter and are not limited by this). When it is reached, Quine comments “please take a look” once and the task stays in review. Repairs of a red CI count too, but are only limited by “Repair attempts on red CI”. 0 turns off automatic follow-up fixes except the CI repair."
+    },
+    "conflicts_autoResolve": {
+      "label": "Resolve merge conflicts automatically",
+      "description": "On (default): if Quine's pull request cannot be merged because it conflicts with the target branch, Quine merges the target branch into the PR branch; an agent resolves only the conflicting parts. The push is made without force, with exactly one merge commit. Off: Quine leaves conflicts alone."
+    },
+    "review_changes": {
+      "label": "Review “Changes requested”",
+      "description": "New plan (default): a review requesting changes from an authorized person leads to a new plan for you to approve. Fix in the pull request: the review acts like a /quine request; Quine fixes on the PR branch without a new plan (only within the approved plan, otherwise a new plan). Comments in the pull request that start with /quine (from authorized people) trigger a follow-up fix either way.",
+      "options": {
+        "replan": "New plan",
+        "fix": "Fix in the pull request"
+      }
     }
   },
   "plugins": {
