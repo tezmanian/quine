@@ -19,18 +19,18 @@ export function CreateUserForm() {
   const [state, action, pending] = useActionState(createLocalUserAction, undefined);
   return (
     <form action={action} className="space-y-3 rounded-md border p-4" data-testid="create-user-form">
-      <h2 className="text-lg font-medium">Benutzer anlegen</h2>
+      <h2 className="text-lg font-medium">{t("admin.users.createTitle")}</h2>
       <div className="grid gap-3 sm:grid-cols-3">
         <div className="space-y-1">
-          <Label htmlFor="new-login">Login</Label>
+          <Label htmlFor="new-login">{t("admin.users.login")}</Label>
           <Input id="new-login" name="login" required maxLength={64} autoComplete="off" />
         </div>
         <div className="space-y-1">
-          <Label htmlFor="new-displayName">Anzeigename (optional)</Label>
+          <Label htmlFor="new-displayName">{t("admin.users.displayName")}</Label>
           <Input id="new-displayName" name="displayName" maxLength={200} autoComplete="off" />
         </div>
         <div className="space-y-1">
-          <Label htmlFor="new-role">Rolle</Label>
+          <Label htmlFor="new-role">{t("admin.users.role")}</Label>
           <NativeSelect id="new-role" name="role" defaultValue="viewer">
             {ROLES.map((r) => (
               <option key={r} value={r}>
@@ -41,7 +41,7 @@ export function CreateUserForm() {
         </div>
       </div>
       <Button type="submit" disabled={pending} data-testid="create-user">
-        {pending ? "Wird angelegt …" : "Benutzer anlegen"}
+        {pending ? t("admin.users.creating") : t("admin.users.create")}
       </Button>
       <FormFeedback state={state} />
       <OneTimePassword state={state} />

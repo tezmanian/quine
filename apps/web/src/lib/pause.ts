@@ -1,10 +1,8 @@
+import type { TFunction } from "@/i18n/translate";
 import type { SettingsView } from "./types";
 
 /** Schlüssel der Einstellung (Register des Servers, Bereich `project`, Standard `false`). */
 export const PAUSED_KEY = "project.paused";
-
-/** Zusatz hinter dem Projektnamen in der Projektauswahl. */
-export const PAUSED_SUFFIX = "(pausiert)";
 
 /** Ist das Projekt pausiert? Aus `GET /api/settings` (`projects[id]["project.paused"]`); ohne Angabe: nein. */
 export function isPaused(settings: Pick<SettingsView, "projects"> | undefined, projectId: string): boolean {
@@ -17,13 +15,11 @@ export function pausedOf(settings: Pick<SettingsView, "projects"> | undefined): 
 }
 
 /** Beschriftung des Knopfs: im pausierten Projekt „Fortsetzen“, sonst „Pausieren“. */
-export function pauseButtonLabel(paused: boolean): string {
-  return paused ? "Fortsetzen" : "Pausieren";
+export function pauseButtonLabel(paused: boolean, t: TFunction): string {
+  return paused ? t("pause.resumeButton") : t("pause.pauseButton");
 }
 
-/** Hinweis auf der Projektseite. */
-export const PAUSED_HINT =
-  "Pausiert: Für dieses Projekt vergibt Quine keine neuen Jobs. Laufende Jobs laufen zu Ende, wartende starten nach dem Fortsetzen von selbst. Neue Tickets werden angenommen, Freigaben und die Abfrage der Pull Requests laufen weiter.";
+/** Hinweis auf der Projektseite: Schlüssel `pause.hint`. */
 
 /** Inhalt der Änderung: Fortsetzen nimmt den Projektwert zurück (`null`), Pausieren setzt ihn. */
 export function pausePatch(paused: boolean): Record<string, boolean | null> {

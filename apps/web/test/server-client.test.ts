@@ -95,6 +95,8 @@ describe("server-client (nur im Next.js-Server)", () => {
     expect(unreachable).toMatchObject({ status: 0, code: "unreachable" });
     expect(unreachable.message).not.toContain(TOKEN);
     expect(unreachable.message).toContain("nicht erreichbar");
+    expect(unreachable.details).toEqual({ address: serverUrl() });
+    expect(JSON.stringify(unreachable.details)).not.toContain(TOKEN);
   });
 
   it("Antwort ohne JSON bei Fehler: Meldung mit Statuscode", async () => {

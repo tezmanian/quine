@@ -1,8 +1,7 @@
-import { PAUSED_SUFFIX } from "./pause";
+import type { TFunction } from "@/i18n/translate";
 
 /** Projektauswahl der Seitenleiste: `?project=<id>` (gilt für das Board, andere Seiten ignorieren es). */
 export const PROJECT_PARAM = "project";
-export const ALL_PROJECTS_LABEL = "Alle Projekte";
 
 export interface ProjectOption {
   id: string;
@@ -33,12 +32,12 @@ export function projectHref(pathname: string, current: string | URLSearchParams,
 }
 
 /** Name in der Auswahl: bei pausierten Projekten mit „(pausiert)“ dahinter. */
-export function optionName(project: ProjectOption): string {
-  return project.paused === true ? `${project.name} ${PAUSED_SUFFIX}` : project.name;
+export function optionName(project: ProjectOption, t: TFunction): string {
+  return project.paused === true ? `${project.name} ${t("pause.suffix")}` : project.name;
 }
 
 /** Text der Auswahl. */
-export function projectLabel(projects: readonly ProjectOption[], selected: string | undefined): string {
+export function projectLabel(projects: readonly ProjectOption[], selected: string | undefined, t: TFunction): string {
   const project = projects.find((p) => p.id === selected);
-  return project ? optionName(project) : ALL_PROJECTS_LABEL;
+  return project ? optionName(project, t) : t("projectSelect.all");
 }

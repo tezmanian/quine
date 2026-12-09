@@ -53,7 +53,7 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
           {project.repoUrl}
         </p>
         <p className="text-sm text-muted-foreground" data-testid="project-ticket-source">
-          {ticketSource(project, plugins)}
+          {ticketSource(project, plugins, t)}
         </p>
       </div>
       <ProjectPause projectId={id} paused={isPaused(settings, id)} />
@@ -119,24 +119,26 @@ async function Overview({ projectId, project }: { projectId: string; project: Aw
 }
 
 async function ProjectSettings({ projectId }: { projectId: string }) {
+  const ctx = await getT();
+  const { t } = ctx;
   const [view, global, plugins] = await Promise.all([getProjectSettings(projectId), getSettings(), listPlugins()]);
   const trackerPlugins = plugins.filter((p) => p.extensionPoint === "tracker" && p.status === "loaded").map((p) => p.name);
   const target = { kind: "project" as const, projectId };
-  const { others } = projectSections(sectionsFor({ registry: view.settings, sections: global.sections }, "project"));
+  const { others } = projectSections(sectionsFor({ registry: view.settings, sections: global.sections }, "project", t));
   const sections: FormSection[] = [
     {
       id: "general",
-      title: "Allgemein",
-      description: "Name, Stufe, Ticketsystem und parallele Läufe des Projekts.",
-      rows: projectRows(view.settings, "general"),
+      title: t("projects.general.title"),
+      description: t("projects.general.description"),
+      rows: projectRows(view.settings, "general", ctx),
       extra: <ProjectGeneralFields project={view.project} trackerPlugins={trackerPlugins} />,
     },
-    ...others.map((section) => ({ id: section.id, title: section.title, description: section.description, rows: projectRows(view.settings, section.id) })),
+    ...others.map((section) => ({ id: section.id, title: section.title, description: section.description, rows: projectRows(view.settings, section.id, ctx) })),
   ];
   return (
     <div className="space-y-4" data-testid="project-settings">
       <p className="text-sm text-muted-foreground" data-testid="project-settings-hint">
-        Hier gesetzte Werte gelten nur für dieses Projekt und haben Vorrang vor den globalen Einstellungen. „Zurücksetzen“ nimmt den Wert zurück.
+        {t("projects.general.hint")}
       </p>
       <SettingsForm sections={sections} target={target} />
     </div>

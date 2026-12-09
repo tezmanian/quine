@@ -122,7 +122,11 @@
     "runningOn": "Läuft auf {worker}"
   },
   "pause": {
-    "note": "Projekt pausiert"
+    "note": "Projekt pausiert",
+    "pauseButton": "Pausieren",
+    "resumeButton": "Fortsetzen",
+    "suffix": "(pausiert)",
+    "hint": "Pausiert: Für dieses Projekt vergibt Quine keine neuen Jobs. Laufende Jobs laufen zu Ende, wartende starten nach dem Fortsetzen von selbst. Neue Tickets werden angenommen, Freigaben und die Abfrage der Pull Requests laufen weiter."
   },
   "card": {
     "priority": "Prio {priority}",
@@ -177,7 +181,46 @@
     "needsRole": "Für {what} ist die Rolle „{role}“ nötig. Bitte einen Admin um die Rolle bitten."
   },
   "admin": {
-    "neverLoggedIn": "noch nie"
+    "neverLoggedIn": "noch nie",
+    "users": {
+      "title": "Benutzer",
+      "noAuthPlugin": "Es ist kein auth-Plugin aktiv: Es gibt keine Benutzer, alle Zugriffe laufen als Betreiber.",
+      "forbidden": "Keine Berechtigung: Die Benutzerverwaltung ist nur für Admins.",
+      "intro": "Neue Benutzer legt die Anmeldung an (Freigabe über allowedUsers/allowedGroups des auth-Plugins). Der letzte aktive Admin lässt sich weder herabstufen noch sperren.",
+      "colName": "Name",
+      "colLogins": "Anmeldungen",
+      "colRole": "Rolle",
+      "colStatus": "Status",
+      "colLastLogin": "Letzte Anmeldung",
+      "colAction": "Aktion",
+      "you": "Das sind Sie",
+      "confirmOwn": "Das ist Ihr eigenes Konto. {what} Wirklich ändern?",
+      "ownRoleWarning": "Die Rolle ändert Ihre Rechte.",
+      "ownLockWarning": "Sie sperren sich selbst aus.",
+      "avatarOf": "Avatar von {name}",
+      "roleOf": "Rolle von {name}",
+      "saveRole": "Rolle speichern",
+      "disabled": "gesperrt",
+      "active": "aktiv",
+      "lock": "Sperren",
+      "unlock": "Entsperren",
+      "confirmUnlock": "{name} entsperren?",
+      "confirmLock": "{name} sperren? Alle Sitzungen werden beendet.",
+      "resetPassword": "Passwort zurücksetzen",
+      "confirmReset": "Passwort von {name} zurücksetzen? Alle Sitzungen werden beendet.",
+      "createTitle": "Benutzer anlegen",
+      "login": "Login",
+      "displayName": "Anzeigename (optional)",
+      "role": "Rolle",
+      "creating": "Wird angelegt …",
+      "create": "Benutzer anlegen"
+    },
+    "oneTime": {
+      "withUser": "Einmalpasswort für {user}: wird nur jetzt angezeigt. Bitte sicher weitergeben; der Benutzer muss es bei der ersten Anmeldung ändern.",
+      "withoutUser": "Einmalpasswort: wird nur jetzt angezeigt. Bitte sicher weitergeben; der Benutzer muss es bei der ersten Anmeldung ändern.",
+      "copy": "Kopieren",
+      "copied": "Kopiert"
+    }
   },
   "auth": {
     "signIn": "Anmelden",
@@ -259,12 +302,43 @@
     "tasks": "Aufgaben",
     "noTasks": "Noch keine Aufgaben in diesem Projekt.",
     "taskCount_one": "{count} Aufgabe",
-    "taskCount_other": "{count} Aufgaben"
+    "taskCount_other": "{count} Aufgaben",
+    "form": {
+      "permCreate": "das Anlegen von Projekten",
+      "name": "Name",
+      "namePlaceholder": "Mein Projekt",
+      "repoUrl": "Adresse des Repos",
+      "repoUrlHint": "Der Server prüft die Adresse gegen die Hosts des Repo-Plugins.",
+      "scmPlugin": "Repo-Plugin",
+      "trackerHint": "Issues mit dem Label werden alle paar Minuten als Aufgaben übernommen.",
+      "intakeLabel": "Label für Tickets",
+      "creating": "Wird angelegt …",
+      "repoUrlPlaceholder": "https://github.com/besitzer/repo"
+    },
+    "general": {
+      "title": "Allgemein",
+      "description": "Name, Stufe, Ticketsystem und parallele Läufe des Projekts.",
+      "hint": "Hier gesetzte Werte gelten nur für dieses Projekt und haben Vorrang vor den globalen Einstellungen. „Zurücksetzen“ nimmt den Wert zurück."
+    }
   },
   "workers": {
     "title": "Worker",
     "hint": "Alle gemeldeten Worker mit ihren wirksamen Werten. Ein Worker, der länger als 5 Minuten nichts gemeldet hat, gilt als nicht erreichbar. Laufende Jobs meldet der Worker selbst (alle 60 Sekunden und vor jedem Abholen); sie sind nur so aktuell wie seine letzte Meldung. Die Werte stellen Sie in den {settings} ein.",
-    "settingsLink": "Einstellungen"
+    "settingsLink": "Einstellungen",
+    "col": {
+      "worker": "Worker",
+      "status": "Status",
+      "slots": "Plätze",
+      "values": "Wirksame Werte",
+      "jobs": "Jobs"
+    },
+    "status": {
+      "reachable": "erreichbar",
+      "unreachable": "nicht erreichbar"
+    },
+    "lastReported": "zuletzt gemeldet: {at}",
+    "slotsUsed": "{used} von {capacity} belegt",
+    "noJobs": "Keine laufenden Jobs."
   },
   "run": {
     "noEvents": "Noch keine Ereignisse."
@@ -277,6 +351,540 @@
     "empty_upload": "Der Upload ist leer: Es fehlt die Exportdatei im Body",
     "busy": "Die Anmeldung ist gerade überlastet. Bitte gleich noch einmal versuchen.",
     "login_taken": "Dieser Login ist schon vergeben.",
-    "no_changes": "Die Reparatur hat den Branch nicht verändert (der Kopf-Commit ist derselbe wie bei der roten CI)"
+    "no_changes": "Die Reparatur hat den Branch nicht verändert (der Kopf-Commit ist derselbe wie bei der roten CI)",
+    "upload_failed": "Der Upload wurde abgebrochen oder ist unvollständig",
+    "invalid_gzip": "Die Datei ist keine gültige gzip-Datei (oder beschädigt). Erwartet wird eine Exportdatei quine-export-….json.gz",
+    "auth_disabled": "Es ist kein auth-Plugin aktiv",
+    "local_disabled": "Das Plugin auth-local ist nicht aktiv",
+    "invalid_upload": "Die Datei muss roh gesendet werden (Content-Type application/gzip), nicht als multipart-Formular",
+    "no_local_account": "Dieses Konto hat kein lokales Passwort.",
+    "wrong_password": "Das bisherige Passwort stimmt nicht.",
+    "last_admin": "Das ist der letzte aktive Admin: Er lässt sich weder herabstufen noch sperren.",
+    "origin_not_allowed": "Dieser Ursprung darf sich nicht mit /events verbinden (QUINE_WEB_ORIGIN)",
+    "internal": "Interner Fehler",
+    "unreachable": "Der Server ist nicht erreichbar ({address})",
+    "unavailable": "Der Server ist nicht erreichbar",
+    "unauthenticated": "Nicht angemeldet",
+    "forbidden_origin": "Anfrage von einem fremden Ursprung",
+    "invalid_body": "Ungültige Anfrage"
+  },
+  "ga": {
+    "plan": {
+      "aria": "Plan {number}",
+      "title": "Plan",
+      "titleForApproval": "Plan zur Freigabe",
+      "header": "Plan {number}",
+      "headerAt": "Plan {number} · erstellt {time}",
+      "steps": "Schritte",
+      "files": "Betroffene Dateien",
+      "risks": "Risiken",
+      "tests": "Tests",
+      "approved": "freigegeben",
+      "rejected": "abgelehnt",
+      "noDecision": "ohne Entscheidung",
+      "by": " von {name}",
+      "comment": "Kommentar: {comment}",
+      "commentLabel": "Hinweis oder Ablehnungsgrund",
+      "commentPlaceholder": "Bei Ablehnung Pflicht; bei Freigabe optional.",
+      "rejectMissing": "Beim Ablehnen ist ein Grund Pflicht: Er hilft dem nächsten Plan.",
+      "approve": "Freigeben",
+      "reject": "Ablehnen",
+      "viaTicket": "Geht auch im Ticket: Label quine:freigeben"
+    },
+    "controls": {
+      "requestChanges": "Änderungen anfordern",
+      "requestPlaceholder": "Was soll anders werden? Der Kommentar geht an den nächsten Plan und an den Pull Request.",
+      "start": "Umsetzung starten",
+      "reopen": "Wieder öffnen",
+      "retry": "Erneut versuchen",
+      "cancel": "Aufgabe abbrechen"
+    },
+    "steps": {
+      "aria": "Fortschritt der Aufgabe",
+      "chat": "Chat",
+      "ticket": "Ticket",
+      "task": "Aufgabe",
+      "plan": "Planung",
+      "approval": "Freigabe",
+      "build": "Bau",
+      "review": "Prüfung",
+      "done": "Erledigt",
+      "stateDone": "Erledigt",
+      "stateCurrent": "Aktuell",
+      "stateTodo": "Offen",
+      "failed": "Fehlgeschlagen",
+      "cancelled": "Abgebrochen",
+      "rejected": "Abgelehnt"
+    },
+    "lastRun": {
+      "loading": "Verlauf wird geladen …",
+      "toEnd": "Zum Ende",
+      "openFull": "Ganzes Log öffnen"
+    },
+    "patch": {
+      "download": "Änderungen als Patch herunterladen",
+      "saved": "({size}, gesichert am {at})",
+      "howBefore": "Im Klon des Projekts auf dem Stand des Standard-Branches: ",
+      "howMiddle": " (enthält der Patch Commits) oder ",
+      "howAfter": " (nur offene Änderungen).",
+      "confirm": "Den Patch dieses Laufs unwiderruflich löschen?",
+      "delete": "Patch löschen"
+    },
+    "chat": {
+      "title": "Aufgabe senden",
+      "permissionWhat": "das Senden von Aufgaben",
+      "project": "Projekt",
+      "what": "Was soll gemacht werden?",
+      "whatPlaceholder": "Kurz: z. B. Login mit E-Mail einbauen",
+      "details": "Einzelheiten (optional)",
+      "detailsPlaceholder": "Was ist wichtig? Was soll nicht angefasst werden?",
+      "sending": "Wird gesendet …",
+      "send": "Aufgabe senden",
+      "noProject": "Es gibt noch kein Projekt. ",
+      "createProject": "Zuerst ein Projekt anlegen."
+    },
+    "archive": {
+      "title": "Archiv",
+      "filtersAria": "Archiv durchsuchen",
+      "search": "Suche",
+      "searchPlaceholder": "Titel, #123, PR #45",
+      "project": "Projekt",
+      "allProjects": "Alle Projekte",
+      "result": "Ergebnis",
+      "all": "Alle",
+      "from": "Von",
+      "to": "Bis",
+      "onlyArchived": "nur archivierte",
+      "filter": "Filtern",
+      "reset": "Zurücksetzen",
+      "colTicket": "Ticket",
+      "colTitle": "Titel",
+      "colProject": "Projekt",
+      "colResult": "Ergebnis",
+      "colPr": "Pull Request",
+      "colClosed": "Abgeschlossen am",
+      "unknownProject": "unbekanntes Projekt",
+      "pr": "PR #{number}",
+      "done": "Erledigt",
+      "merged": "Gemergt",
+      "failed": "Fehlgeschlagen",
+      "cancelled": "Abgebrochen",
+      "rejected": "Abgelehnt",
+      "loadError": "Die Aufgaben konnten nicht geladen werden. Bitte die Seite neu laden.",
+      "pageEmpty": "Diese Seite ist leer. ",
+      "toLast": "Zur letzten Seite",
+      "none": "Keine abgeschlossenen Aufgaben für diese Filter.",
+      "pagerAria": "Seiten",
+      "prev": "Zurück",
+      "next": "Weiter",
+      "count": "{from}–{to} von {total} · Seite {page} von {pages}"
+    },
+    "events": {
+      "agent": "Agent",
+      "tool": "Werkzeug",
+      "approvalHigh": "Freigabe nötig (hohes Risiko)",
+      "approval": "Freigabe nötig",
+      "file": "Datei",
+      "limit": "Abo-Limit",
+      "limitReached": "erreicht",
+      "limitResets": "erreicht, weiter ab {at}",
+      "usage": "Verbrauch",
+      "tokens": "{count} Token",
+      "tokens_one": "{count} Token",
+      "tokens_other": "{count} Token",
+      "doneOk": "Fertig",
+      "doneFailed": "Fehlgeschlagen"
+    },
+    "liveLog": {
+      "checks": "Prüfung vor dem Push: {text}",
+      "changedFiles": "Geänderte Dateien ({count}):",
+      "title": "Live-Log",
+      "truncated": "Der Verlauf ist gekürzt (Größengrenze des Servers erreicht)."
+    }
+  },
+  "projectSelect": {
+    "label": "Projekt",
+    "all": "Alle Projekte"
+  },
+  "banner": {
+    "live": "Live-Verbindung zum Server fehlt oder wird aufgebaut. Die Seite aktualisiert sich dann nicht von selbst.",
+    "error": "Fehler im Server:",
+    "errorSource": "Fehler im Server ({source}):"
+  },
+  "appError": {
+    "message": "Die Seite konnte nicht geladen werden. Läuft der Quine-Server, und stimmen QUINE_SERVER_URL und QUINE_UI_TOKEN?",
+    "digest": "(Kennung {digest})",
+    "retry": "Noch einmal versuchen"
+  },
+  "transfer": {
+    "page": {
+      "title": "Import/Export",
+      "intro": "Projekte, Einstellungen und Verlauf auf eine andere Quine-Instanz umziehen. Secrets sind nie in der Datei.",
+      "unreachable": "Der Server ist nicht erreichbar.",
+      "forbidden": "Keine Berechtigung: Import und Export sind nur für Admins.",
+      "exportTitle": "Exportieren",
+      "exportDescription": "Auswählen, was in die Datei soll. Die Datei wird als quine-export-<Datum>.json.gz heruntergeladen.",
+      "exportFailed": "Export fehlgeschlagen.",
+      "projects": "Projekte",
+      "noProjects": "Es gibt noch keine Projekte.",
+      "project": "Projekt {name}",
+      "withTasks": "{name}: mit Aufgaben",
+      "withEvents": "{name}: mit Lauf-Ereignissen (nur zusammen mit Aufgaben)",
+      "more": "Weitere Bereiche",
+      "global": "Globale Einstellungen",
+      "plugins": "Plugin-Konfiguration",
+      "users": "Benutzer und Rollen",
+      "note": "Lauf-Ereignisse (das Live-Log der Läufe) können sehr groß werden; ohne sie ist die Datei meist klein. Unterhaken zählen nur bei gewähltem Projekt. Der Server prüft die fertige Datei auf bekannte Secrets; bei einem Treffer gibt es keine Datei.",
+      "exportSubmit": "Exportieren",
+      "importTitle": "Importieren",
+      "importDescription": "Exportdatei wählen, Vorschau prüfen, je Eintrag entscheiden. Erst „Importieren“ schreibt etwas."
+    },
+    "exportError": {
+      "nothing_selected": "Nichts ausgewählt: Bitte mindestens ein Projekt, die globalen Einstellungen, die Plugin-Konfiguration oder Benutzer und Rollen wählen.",
+      "invalid_form": "Die Auswahl ist ungültig. Bitte die Seite neu laden und noch einmal wählen.",
+      "export_too_large": "Der Export ist zu groß. Bitte ohne Lauf-Ereignisse erneut exportieren.",
+      "export_running": "Es läuft schon ein Export. Bitte warten, bis er fertig ist.",
+      "secret_in_export": "Der Export wurde abgebrochen, weil die Datei ein Secret enthalten würde. Es wird nie ein Export mit Secrets ausgeliefert.",
+      "unreachable": "Der Server ist nicht erreichbar.",
+      "forbidden": "Keine Berechtigung für Import und Export.",
+      "unauthenticated": "Nicht angemeldet.",
+      "failed": "Der Export ist fehlgeschlagen.",
+      "affected": "Betroffen: {secret}."
+    },
+    "error": {
+      "expired": "Die Importdatei ist abgelaufen oder unbekannt (sie wird 30 Minuten gehalten). Bitte die Datei erneut hochladen.",
+      "busy": "Es läuft schon ein Upload oder Import. Bitte warten, bis er fertig ist, und es dann noch einmal versuchen.",
+      "tooLarge": "Die Datei ist zu groß (erlaubt sind 200 MB gepackt). Bitte ohne Lauf-Ereignisse erneut exportieren.",
+      "unauthenticated": "Nicht angemeldet. Bitte die Seite neu laden und anmelden.",
+      "forbidden": "Keine Berechtigung für Import und Export.",
+      "http": "Fehler (HTTP {status}).",
+      "fileTooLarge": "Die Datei ist {size} groß; erlaubt sind {max} (gepackt). Bitte ohne Lauf-Ereignisse erneut exportieren.",
+      "uploadFailed": "Die Datei konnte nicht hochgeladen werden. Bitte noch einmal versuchen.",
+      "importNoAnswer": "Der Import ist fehlgeschlagen (keine Antwort). Bitte die Datei erneut hochladen.",
+      "sessionExpired": "Die Sitzung ist abgelaufen",
+      "importFailed": "Der Import ist fehlgeschlagen",
+      "previewFailed": "Die Vorschau ist fehlgeschlagen"
+    },
+    "state": {
+      "new": "Neu",
+      "existing": "Existiert schon",
+      "conflict": "Konflikt"
+    },
+    "projectChoice": {
+      "uebernehmen": "Übernehmen",
+      "ueberspringen": "Überspringen",
+      "einstellungen-ueberschreiben": "Einstellungen überschreiben"
+    },
+    "userChoice": {
+      "anlegen": "Anlegen",
+      "rolle": "Rolle übernehmen",
+      "ueberspringen": "Überspringen"
+    },
+    "summary": "{adopt} übernehmen, {overwrite} Einstellungen überschreiben, {skip} überspringen",
+    "warning": {
+      "intake": "Doppelte Ticket-Annahme",
+      "auth-local": "Benutzer ohne Passwort",
+      "plugins": "Fehlende Plugins",
+      "conflict": "Konflikt",
+      "no-auth": "Kein auth-Plugin",
+      "other": "Hinweis"
+    },
+    "report": {
+      "projects": "Projekte",
+      "projectSettings": "Einstellungen von Projekten",
+      "tasks": "Aufgaben",
+      "plans": "Pläne",
+      "runs": "Läufe",
+      "patches": "Patches",
+      "eventLines": "Ereigniszeilen",
+      "users": "Benutzer",
+      "usersRoleChanged": "Rollen geändert",
+      "plugins": "Plugin-Konfigurationen",
+      "interruptedTasks": "Als unterbrochen übernommene Aufgaben",
+      "interruptedRuns": "Als unterbrochen übernommene Läufe"
+    },
+    "skippedKind": {
+      "project": "Projekt",
+      "task": "Aufgabe",
+      "plan": "Plan",
+      "run": "Lauf",
+      "user": "Benutzer",
+      "plugin": "Plugin"
+    },
+    "import": {
+      "fileLabel": "Exportdatei (.json.gz)",
+      "uploading": "Datei wird hochgeladen und geprüft …",
+      "importing": "Import läuft …",
+      "fileInfo": "Datei von {at}, Quine {version}, {size} gepackt. Enthält: {included}. Die Vorschau gilt bis {until} (30 Minuten).",
+      "warningsHeading": "Bitte vor dem Importieren lesen ({count})",
+      "tableCaption": "Einträge der Exportdatei mit Entscheidung",
+      "colEntry": "Eintrag",
+      "colState": "Zustand",
+      "colContent": "Inhalt",
+      "colDecision": "Entscheidung",
+      "project": "Projekt {name}",
+      "counts": "{tasks} Aufgaben ({newTasks} neu), {plans} Pläne, {runs} Läufe, {eventLines} Ereigniszeilen, {patches} Patches, {settings} Einstellungen",
+      "missingPlugins": "Plugins fehlen: {plugins}",
+      "decisionProject": "Entscheidung für Projekt {name}",
+      "conflictNote": "Gleiche ID, anderes Repo: wird übersprungen.",
+      "global": "Globale Einstellungen",
+      "unchanged": "＝ Unverändert",
+      "differences": "≠ {count} Unterschiede",
+      "differingKeys": "Abweichende Schlüssel: {keys}",
+      "noDifferences": "Keine Unterschiede",
+      "onlyHere": "Nur hier gesetzt (bleiben): {keys}",
+      "decisionGlobal": "Entscheidung für globale Einstellungen",
+      "skip": "Überspringen",
+      "adopt": "Übernehmen",
+      "plugins": "Plugin-Konfiguration",
+      "pluginsDiffer": "≠ Unterschiede",
+      "pluginNew": "neu",
+      "pluginSame": "gleich",
+      "pluginDiffers": "anders ({keys})",
+      "pluginNotLoaded": "Plugin hier nicht geladen",
+      "decisionPlugins": "Entscheidung für Plugin-Konfiguration",
+      "user": "Benutzer {name}",
+      "userRole": "Rolle {role}",
+      "roleDiffers": "(weicht von der vorhandenen ab)",
+      "decisionUser": "Entscheidung für Benutzer {name}",
+      "submit": "Importieren",
+      "cancel": "Abbrechen",
+      "donePartial": "Import teilweise abgeschlossen.",
+      "done": "Import abgeschlossen.",
+      "partialNote": "Die Datenbank ist übernommen, einzelne Dateien konnten nicht geschrieben werden. Die Datei bleibt bis zum Ablauf (30 Minuten) erhalten; „Importieren“ mit denselben Entscheidungen noch einmal versuchen oder die Datei erneut hochladen.",
+      "imported": "Übernommen",
+      "skipped": "Übersprungen ({count})",
+      "nothingSkipped": "Nichts übersprungen.",
+      "moreSkipped": "… und {count} weitere",
+      "warnings": "Warnungen",
+      "another": "Weitere Datei importieren"
+    }
+  },
+  "settings": {
+    "worker_concurrency": {
+      "label": "Gleichzeitige Jobs je Worker",
+      "description": "Gilt sofort für neue Jobs. Laufende Jobs werden nie abgebrochen, auch wenn der Wert sinkt."
+    },
+    "agent_timeoutMs": {
+      "label": "Zeitlimit eines Agent-Laufs",
+      "description": "Zählt ab dem Start des Agents und gilt ab dem nächsten Lauf. Danach bricht der Worker den Lauf ab und meldet ihn als gescheitert."
+    },
+    "snapshot_intervalMs": {
+      "label": "Abstand der Zwischensicherung",
+      "description": "Der Worker sichert den Stand eines laufenden Builds alle so viele Sekunden, aber nur bei Änderungen, auf dem Branch quine-wip/<Aufgabe>; der nächste Lauf der Aufgabe macht damit weiter. 0 schaltet die Sicherung aus. Je Projekt lässt sich ein eigener Wert setzen; Änderungen wirken ohne Neustart."
+    },
+    "checks_mode": {
+      "label": "Prüfungen vor dem Push",
+      "description": "Keine lokalen Prüfungen: Der Agent führt keine Tests und keinen Typecheck aus, die CI prüft (schnell, mehr rote Pull Requests). Agent prüft selbst (Standard): Der Agent lässt die Tests der geänderten Pakete laufen, wie in AGENTS.md beschrieben. Worker erzwingt Prüfung: wie „Agent prüft selbst“; zusätzlich führt der Worker nach dem Lauf den Prüfbefehl in der Sandbox aus, lässt bei Rot nachbessern und pusht bei bleibendem Rot nicht. Gilt für Bau und CI-Reparatur, nicht für Plan und Review.",
+      "options": {
+        "off": "Keine lokalen Prüfungen",
+        "agent": "Agent prüft selbst",
+        "enforce": "Worker erzwingt Prüfung"
+      }
+    },
+    "checks_command": {
+      "label": "Prüfbefehl",
+      "description": "Shell-Befehl, z. B. pnpm install --frozen-lockfile && pnpm -r typecheck && pnpm -r test. Pflicht bei „Worker erzwingt Prüfung“; ist er leer, verhält sich der Lauf wie „Agent prüft selbst“. Läuft nur in der Sandbox, ohne Zugangsdaten. Nur wer Projekteinstellungen ändern darf, kann ihn setzen."
+    },
+    "checks_maxRounds": {
+      "label": "Nachbesserungen bei roter Prüfung",
+      "description": "Wie oft der Agent bei roter Prüfung nachbessern darf, bevor der Lauf scheitert. 0: sofort scheitern, keine Nachbesserung."
+    },
+    "checks_timeoutMinutes": {
+      "label": "Zeitgrenze der Prüfung (Minuten)",
+      "description": "Dauert ein Prüflauf länger, bricht der Worker ihn ab; die Prüfung gilt dann als rot. Gespeichert wird in Minuten."
+    },
+    "ci_maxFixAttempts": {
+      "label": "Reparaturversuche bei roter CI",
+      "description": "Ist die CI im Pull Request von Quine nach einem Neustart weiter rot, setzt Quine bis zu so viele Reparatur-Jobs auf den Branch an. Danach kommt ein Kommentar „bitte ansehen“ (einmal je Commit). 0 schaltet die Reparatur aus."
+    },
+    "secrets_patterns": {
+      "label": "Typische Secret-Muster in Änderungen",
+      "description": "Der Worker prüft die Änderungen vor Commit und Push auf typische Muster (z. B. ghp_…, github_pat_…, sk-ant-…, AKIA…, PRIVATE KEY) und auf Dateien, die .gitignore ausschließt (z. B. .env per git add -f). Blockieren (Standard): kein Push, der Lauf scheitert. Warnen: Push mit Hinweis im Live-Log und im Pull Request. Aus: keine Muster, nur ein Hinweis zu ignorierten Dateien. Bekannte Secrets des Workers blockieren immer. Es erscheinen nur Namen, nie ein Wert.",
+      "options": {
+        "off": "Aus",
+        "warn": "Warnen",
+        "block": "Blockieren"
+      }
+    },
+    "project_paused": {
+      "label": "Projekt pausiert",
+      "description": "An: Für Aufgaben dieses Projekts vergibt Quine keine neuen Jobs (Planen, Bauen, Reparieren, Prüfen). Wartende Jobs bleiben in der Warteschlange und starten nach dem Fortsetzen von selbst. Laufende Jobs laufen zu Ende. Ticket-Annahme, Abfrage der Pull Requests und Freigaben laufen weiter. Aus (Standard): normaler Betrieb."
+    },
+    "deps_planEarly": {
+      "label": "Früh planen, bevor Abhängigkeiten erledigt sind",
+      "description": "Aus (Standard): Quine plant eine Aufgabe erst, wenn alle Abhängigkeiten gemergt sind und kein offener Blocker außerhalb von Quine mehr wartet. An: Quine plant sofort und wartet nur mit dem Bau. Folge: Der Plan kann veralten, wenn der Vorgänger anders umgesetzt wird als gedacht; Quine erstellt ihn dann neu, solange der Bau noch nicht läuft."
+    },
+    "decisions_record": {
+      "label": "Festlegungen als Entscheidung festhalten",
+      "description": "An: Gibt es Ablehnungsgründe oder einen Hinweis bei der Freigabe, bekommt der Agent im Build den Auftrag, die Festlegungen des Betreibers als Nachtrag zu einer Entscheidung oder als neue Entscheidungsdatei im Repo festzuhalten. Aus (Standard): nichts."
+    },
+    "decisions_path": {
+      "label": "Ordner der Entscheidungen",
+      "description": "Relativer Pfad im Repo (nur A-Z, a-z, 0-9, . _ - und /). Der Agent schreibt dort nur Nachträge zu vorhandenen Entscheidungen und neue Dateien, sonst ändert er dort nichts."
+    },
+    "review_agent": {
+      "label": "Review-Agent prüft den Pull Request",
+      "description": "Nach dem Öffnen des Pull Requests prüft ein Agent den Branch nur lesend (Plan, docs/decisions, AGENTS.md, Sicherheit, Tests) und schreibt das Ergebnis als Kommentar in den Pull Request und in die Web-UI. Hinweis: nur Kommentar, die Aufgabe bleibt in Prüfung. Änderungswunsch: Wichtige Befunde wirken wie ein Änderungswunsch (einmal je Commit, höchstens einmal je Aufgabe ohne menschliches Zutun). Aus (Standard): kein Review-Agent.",
+      "options": {
+        "off": "Aus",
+        "advise": "Hinweis",
+        "gate": "Änderungswunsch"
+      }
+    },
+    "board_archiveAfterDays": {
+      "label": "Archiv nach Tagen",
+      "description": "Aufgaben in einem archivierbaren Endzustand verschwinden vom Board, wenn sie so viele Tage in diesem Zustand stehen. 0 archiviert sofort. Die Aufgaben bleiben erhalten."
+    },
+    "board_maxCards": {
+      "label": "Höchstzahl Karten je Spalte",
+      "description": "Höchstzahl der Karten in den Spalten der Endzustände (Erledigt, Fehlgeschlagen, Abgebrochen, Abgelehnt); der Spaltenkopf nennt dann die Gesamtzahl."
+    },
+    "group": {
+      "worker": {
+        "title": "Worker und Agent",
+        "description": "Gilt für alle Worker; Änderungen wirken ohne Neustart (der Worker fragt mindestens jede Minute und vor jedem Abholen eines Jobs)."
+      },
+      "snapshot": {
+        "title": "Sicherung",
+        "description": "Zwischenstände laufender Aufgaben sichern, damit nach einem Abbruch nichts verloren geht."
+      },
+      "checks": {
+        "title": "Prüfungen vor dem Push",
+        "description": "Ob und wie streng Tests und Typecheck vor dem Push laufen (lokal in der Sandbox statt erst in der CI)."
+      },
+      "ci": {
+        "title": "CI und Reparatur",
+        "description": "Wie Quine mit roter CI im eigenen Pull Request umgeht (Entscheidung 0022)."
+      },
+      "security": {
+        "title": "Sicherheit",
+        "description": "Prüfung der Änderungen auf Secrets, bevor der Worker pusht (Entscheidung 0011)."
+      },
+      "deps": {
+        "title": "Abhängigkeiten",
+        "description": "Wann Quine eine Aufgabe plant, die auf andere Aufgaben oder Tickets wartet (Entscheidung 0020)."
+      },
+      "decisions": {
+        "title": "Entscheidungen",
+        "description": "Festlegungen des Betreibers im Repo festhalten (Entscheidung 0021, Baustein B)."
+      },
+      "review": {
+        "title": "Review durch den Agenten",
+        "description": "Ein Agent prüft den Pull Request, bevor ein Mensch ihn sieht (Entscheidung 0022, Baustein C)."
+      },
+      "board": {
+        "title": "Board",
+        "description": "Welche erledigten Aufgaben das Board noch zeigt und wie viele Karten je Spalte; der Rest steht im Archiv."
+      }
+    },
+    "title": "Einstellungen",
+    "hint": "Hier gesetzte Werte haben Vorrang vor der Umgebung und vor {file} des Workers. Ein leeres Feld oder „Zurücksetzen“ nimmt den Wert zurück.",
+    "projectsHint": "Werte je Projekt: auf der Seite des Projekts.",
+    "workersTitle": "Worker",
+    "workersDescription": "Welche Worker sich gemeldet haben, woran sie gerade arbeiten und mit welchen Werten, steht auf der Seite „Worker“.",
+    "workersLink": "Zur Seite „Worker“",
+    "sectionsLabel": "Abschnitte",
+    "save": "Speichern",
+    "saving": "Wird gespeichert …",
+    "saveHint": "Neue Werte gelten ab dem nächsten Lauf, ohne Neustart.",
+    "reset": "Zurücksetzen",
+    "notSet": "nicht gesetzt",
+    "notSetDefault": "nicht gesetzt (Standard)",
+    "permission": {
+      "save": "das Speichern der Einstellungen",
+      "project": "das Ändern von Projekten"
+    },
+    "state": {
+      "default": "Standard",
+      "on": "an",
+      "off": "aus"
+    },
+    "unit": {
+      "minutes": "Minuten",
+      "seconds": "Sekunden"
+    },
+    "source": {
+      "env": "Umgebung des Workers",
+      "file": "worker-plugins.json",
+      "default": "Standard"
+    },
+    "origin": {
+      "ui": "in der UI gesetzt: {value}",
+      "worker": "wirksam beim Worker: {value}",
+      "workerWithSource": "wirksam beim Worker: {value} ({source})",
+      "default": "Standard: {value}",
+      "noWorker": "kein Worker gemeldet (Standard ohne Angabe: {value})",
+      "project": "für dieses Projekt gesetzt: {value}",
+      "global": "wie global (in der UI gesetzt): {value}"
+    },
+    "chip": {
+      "project": "Projekt",
+      "global": "Global",
+      "worker": "Worker",
+      "default": "Standard",
+      "unknown": "unbekannt"
+    },
+    "timeoutWarning": "Das Zeitlimit ({value}) liegt über der Obergrenze des Agent-Plugins ({max}, timeoutMs in worker-plugins.json): Es greift die Obergrenze.",
+    "tabs": {
+      "general": "Allgemein",
+      "users": "Benutzer",
+      "transfer": "Import/Export"
+    },
+    "noTicketSource": "keine Ticketquelle",
+    "ticketSource": "{name} · Label {label}",
+    "error": {
+      "maxLength": "{label}: höchstens {max} Zeichen.",
+      "reason": "{label}: {reason}.",
+      "bool": "{label}: Bitte „an“ oder „aus“ wählen.",
+      "choice": "{label}: Bitte eine der Optionen wählen.",
+      "number": "{label}: Bitte eine Zahl eingeben.",
+      "integer": "{label}: Bitte eine ganze Zahl eingeben.",
+      "min": "{label}: mindestens {min}.",
+      "max": "{label}: höchstens {max}."
+    },
+    "pathError": {
+      "empty": "Der Pfad darf nicht leer sein",
+      "tooLong": "Der Pfad darf höchstens {max} Zeichen lang sein",
+      "control": "Der Pfad darf keine Steuerzeichen enthalten",
+      "whitespace": "Der Pfad darf nicht mit Leerzeichen beginnen oder enden",
+      "backslash": "Der Pfad darf nur / als Trenner verwenden (kein \\)",
+      "absolute": "Der Pfad muss relativ zum Repo sein",
+      "trailingSlash": "Der Pfad darf nicht mit / enden",
+      "emptySegment": "Der Pfad darf keine leeren Segmente enthalten",
+      "dots": "Der Pfad darf kein . oder .. enthalten",
+      "chars": "Der Pfad darf je Segment nur die Zeichen A-Z, a-z, 0-9, . _ - enthalten",
+      "reserved": "Der Pfad darf kein Segment {segment} enthalten"
+    }
+  },
+  "plugins": {
+    "title": "Plugins",
+    "status": {
+      "loaded": "geladen",
+      "failed": "Ladefehler",
+      "skipped": "übersprungen"
+    },
+    "loadError": "Ladefehler ({code}): {message}",
+    "network": "Netzwerk:",
+    "secretSet": "gesetzt",
+    "secretNotSet": "nicht gesetzt",
+    "secretsNote": "Secrets werden nur in {env} oder der Umgebung des Servers gesetzt, nie hier.",
+    "restartRequired": "Die gespeicherte Konfiguration gilt erst nach einem Neustart des Servers.",
+    "noSettings": "Keine Einstellungen.",
+    "permission": "die Plugin-Konfiguration",
+    "defaultOption": "(Standard)",
+    "defaultPlaceholder": "Standard: {value}",
+    "listHint": "Ein Eintrag je Zeile.",
+    "error": {
+      "required": "Pflichtfeld",
+      "pattern": "Passt nicht zum Muster {pattern}",
+      "enum": "Bitte einen der angebotenen Werte wählen",
+      "number": "Bitte eine Zahl eingeben",
+      "integer": "Bitte eine ganze Zahl eingeben",
+      "min": "Mindestens {min}",
+      "max": "Höchstens {max}",
+      "list": "Jede Zeile muss eine Zahl sein",
+      "json": "Kein gültiges JSON"
+    }
   }
 }

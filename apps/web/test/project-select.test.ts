@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { ALL_PROJECTS_LABEL, projectHref, projectLabel, projectQuery, selectedProjectId } from "@/lib/project-select";
+import { tDe, tEn } from "./helpers/i18n";
+import { projectHref, projectLabel, projectQuery, selectedProjectId } from "@/lib/project-select";
 
 const projects = [
   { id: "p1", name: "Alpha" },
@@ -35,8 +36,9 @@ describe("Projektauswahl", () => {
   });
 
   it("Anzeige-Text", () => {
-    expect(projectLabel(projects, "p1")).toBe("Alpha");
-    expect(projectLabel(projects, undefined)).toBe(ALL_PROJECTS_LABEL);
-    expect(projectLabel(projects, "nope")).toBe(ALL_PROJECTS_LABEL);
+    expect(projectLabel(projects, "p1", tDe)).toBe("Alpha");
+    expect(projectLabel(projects, undefined, tDe)).toBe("Alle Projekte");
+    expect(projectLabel(projects, "nope", tDe)).toBe("Alle Projekte");
+    expect(projectLabel(projects, undefined, tEn)).toBe("All projects");
   });
 });

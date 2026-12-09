@@ -21,21 +21,21 @@ export function UserRow({ user, own }: { user: UserView; own: boolean }) {
   const [resetState, resetAction, resetPending] = useActionState(resetPasswordAction, undefined);
   const local = user.identities.find((i) => i.provider === "local");
   const avatar = user.identities.find((i) => i.avatarUrl)?.avatarUrl;
-  const confirmOwn = (what: string): boolean => !own || window.confirm(`Das ist Ihr eigenes Konto. ${what} Wirklich ändern?`);
+  const confirmOwn = (what: string): boolean => !own || window.confirm(t("admin.users.confirmOwn", { what }));
   return (
     <tr className="border-b align-top" data-testid={`user-row-${user.displayName}`} aria-current={own ? "true" : undefined}>
       <td className="py-2 pr-3">
         <span className="flex items-center gap-2">
           {avatar ? (
             // eslint-disable-next-line @next/next/no-img-element -- fremder Host, ohne Referrer
-            <img src={avatar} alt={`Avatar von ${user.displayName}`} width={24} height={24} referrerPolicy="no-referrer" className="h-6 w-6 rounded-full" />
+            <img src={avatar} alt={t("admin.users.avatarOf", { name: user.displayName })} width={24} height={24} referrerPolicy="no-referrer" className="h-6 w-6 rounded-full" />
           ) : (
             <span aria-hidden="true" className="flex h-6 w-6 items-center justify-center rounded-full bg-muted text-xs">
               {initials(user.displayName)}
             </span>
           )}
           <span className="font-medium">{user.displayName}</span>
-          {own && <Badge variant="secondary">Das sind Sie</Badge>}
+          {own && <Badge variant="secondary">{t("admin.users.you")}</Badge>}
         </span>
       </td>
       <td className="py-2 pr-3 text-sm text-muted-foreground">
@@ -46,11 +46,11 @@ export function UserRow({ user, own }: { user: UserView; own: boolean }) {
           action={action}
           className="flex items-center gap-2"
           onSubmit={(event) => {
-            if (!confirmOwn("Die Rolle ändert Ihre Rechte.")) event.preventDefault();
+            if (!confirmOwn(t("admin.users.ownRoleWarning"))) event.preventDefault();
           }}
         >
           <input type="hidden" name="id" value={user.id} />
-          <NativeSelect name="role" defaultValue={user.role} aria-label={`Rolle von ${user.displayName}`} className="h-8 w-32">
+          <NativeSelect name="role" defaultValue={user.role} aria-label={t("admin.users.roleOf", { name: user.displayName })} className="h-8 w-32">
             {ROLES.map((r) => (
               <option key={r} value={r}>
                 {roleLabel(r, t)}
@@ -58,13 +58,13 @@ export function UserRow({ user, own }: { user: UserView; own: boolean }) {
             ))}
           </NativeSelect>
           <Button type="submit" size="sm" variant="secondary" disabled={pending} data-testid="save-role">
-            Rolle speichern
+            {t("admin.users.saveRole")}
           </Button>
         </form>
       </td>
       <td className="py-2 pr-3">
         <Badge variant={user.disabled ? "destructive" : "success"} data-testid="user-status">
-          {user.disabled ? "gesperrt" : "aktiv"}
+          {user.disabled ? t("admin.users.disabled") : t("admin.users.active")}
         </Badge>
       </td>
       <td className="py-2 pr-3 text-sm text-muted-foreground">{user.lastLoginAt ? format.dateTime(user.lastLoginAt) : t("admin.neverLoggedIn")}</td>
@@ -72,14 +72,14 @@ export function UserRow({ user, own }: { user: UserView; own: boolean }) {
         <form
           action={action}
           onSubmit={(event) => {
-            const text = user.disabled ? `${user.displayName} entsperren?` : `${user.displayName} sperren? Alle Sitzungen werden beendet.`;
-            if (!window.confirm(text) || !confirmOwn(user.disabled ? "" : "Sie sperren sich selbst aus.")) event.preventDefault();
+            const text = user.disabled ? t("admin.users.confirmUnlock", { name: user.displayName }) : t("admin.users.confirmLock", { name: user.displayName });
+            if (!window.confirm(text) || !confirmOwn(user.disabled ? "" : t("admin.users.ownLockWarning"))) event.preventDefault();
           }}
         >
           <input type="hidden" name="id" value={user.id} />
           <input type="hidden" name="disabled" value={user.disabled ? "false" : "true"} />
           <Button type="submit" size="sm" variant={user.disabled ? "outline" : "destructive"} disabled={pending} data-testid="toggle-disabled">
-            {user.disabled ? "Entsperren" : "Sperren"}
+            {user.disabled ? t("admin.users.unlock") : t("admin.users.lock")}
           </Button>
         </form>
         {local && (
@@ -87,13 +87,13 @@ export function UserRow({ user, own }: { user: UserView; own: boolean }) {
             action={resetAction}
             className="mt-2"
             onSubmit={(event) => {
-              if (!window.confirm(`Passwort von ${user.displayName} zurücksetzen? Alle Sitzungen werden beendet.`)) event.preventDefault();
+              if (!window.confirm(t("admin.users.confirmReset", { name: user.displayName }))) event.preventDefault();
             }}
           >
             <input type="hidden" name="id" value={user.id} />
             <input type="hidden" name="login" value={local.login ?? ""} />
             <Button type="submit" size="sm" variant="outline" disabled={resetPending} data-testid="reset-password">
-              Passwort zurücksetzen
+              {t("admin.users.resetPassword")}
             </Button>
           </form>
         )}

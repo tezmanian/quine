@@ -1,3 +1,5 @@
+import type { I18nCtx } from "@/i18n/ctx";
+import { tOr, type TFunction } from "@/i18n/translate";
 import type {
   ExportRequest,
   ImportDecisions,
@@ -130,26 +132,16 @@ export function fromFormFields(entries: Iterable<[string, unknown]>): ParsedExpo
   return { ok: true, request };
 }
 
-/** Feste Codes der Weiterleitung nach einem fehlgeschlagenen Export (`?exportError=`); nie Werte, nie freier Text. */
-const EXPORT_ERRORS: Record<string, string> = {
-  nothing_selected: "Nichts ausgewählt: Bitte mindestens ein Projekt, die globalen Einstellungen, die Plugin-Konfiguration oder Benutzer und Rollen wählen.",
-  invalid_form: "Die Auswahl ist ungültig. Bitte die Seite neu laden und noch einmal wählen.",
-  export_too_large: "Der Export ist zu groß. Bitte ohne Lauf-Ereignisse erneut exportieren.",
-  export_running: "Es läuft schon ein Export. Bitte warten, bis er fertig ist.",
-  secret_in_export: "Der Export wurde abgebrochen, weil die Datei ein Secret enthalten würde. Es wird nie ein Export mit Secrets ausgeliefert.",
-  unreachable: "Der Server ist nicht erreichbar.",
-  forbidden: "Keine Berechtigung für Import und Export.",
-  unauthenticated: "Nicht angemeldet.",
-  failed: "Der Export ist fehlgeschlagen.",
-};
+/** Feste Codes der Weiterleitung nach einem fehlgeschlagenen Export (`?exportError=`); nie Werte, nie freier Text. Text: `transfer.exportError.<code>`. */
+const EXPORT_ERROR_CODES = ["nothing_selected", "invalid_form", "export_too_large", "export_running", "secret_in_export", "unreachable", "forbidden", "unauthenticated", "failed"] as const;
 
-export const isExportErrorCode = (code: string): boolean => Object.hasOwn(EXPORT_ERRORS, code);
+export const isExportErrorCode = (code: string): boolean => (EXPORT_ERROR_CODES as readonly string[]).includes(code);
 
 /** Meldung zu einem Code; Unbekanntes wird zur allgemeinen Meldung. `secret` ist der vom Server genannte Name (nie ein Wert). */
-export function exportErrorMessage(code: string | null | undefined, secret?: string | null): string {
+export function exportErrorMessage(t: TFunction, code: string | null | undefined, secret?: string | null): string {
   const known = code !== null && code !== undefined && isExportErrorCode(code) ? code : "failed";
-  const base = EXPORT_ERRORS[known] as string;
-  if (known === "secret_in_export" && secret !== null && secret !== undefined && /^[\w.:@/ ,-]{1,200}$/.test(secret)) return `${base} Betroffen: ${secret}.`;
+  const base = t(`transfer.exportError.${known}`);
+  if (known === "secret_in_export" && secret !== null && secret !== undefined && /^[\w.:@/ ,-]{1,200}$/.test(secret)) return `${base} ${t("transfer.exportError.affected", { secret })}`;
   return base;
 }
 
@@ -171,7 +163,7 @@ export function exportErrorCode(status: number, serverCode: string): string {
 
 export const MAX_UPLOAD_BYTES = 200 * 1024 * 1024;
 
-export function formatBytes(bytes: number): string {
+export function formatBytes(bytes: number, format: Pick<I18nCtx["format"], "number">): string {
   if (!Number.isFinite(bytes) || bytes < 0) return "?";
   if (bytes < 1024) return `${bytes} B`;
   const units = ["KB", "MB", "GB"];
@@ -181,11 +173,11 @@ export function formatBytes(bytes: number): string {
     value /= 1024;
     i++;
   }
-  return `${value.toLocaleString("de-DE", { maximumFractionDigits: 1 })} ${units[i]}`;
+  return `${format.number(value, 1)} ${units[i]}`;
 }
 
-export const tooLargeMessage = (bytes: number): string =>
-  `Die Datei ist ${formatBytes(bytes)} groß; erlaubt sind ${formatBytes(MAX_UPLOAD_BYTES)} (gepackt). Bitte ohne Lauf-Ereignisse erneut exportieren.`;
+export const tooLargeMessage = ({ t, format }: I18nCtx, bytes: number): string =>
+  t("transfer.error.fileTooLarge", { size: formatBytes(bytes, format), max: formatBytes(MAX_UPLOAD_BYTES, format) });
 
 // ---------------------------------------------------------------------------
 // Import: Entscheidungen
@@ -200,18 +192,12 @@ export interface DecisionState {
   users: Record<string, UserChoice>;
 }
 
-export const STATE_LABEL: Record<TransferState, { symbol: string; text: string }> = {
-  new: { symbol: "＋", text: "Neu" },
-  existing: { symbol: "＝", text: "Existiert schon" },
-  conflict: { symbol: "⚠", text: "Konflikt" },
-};
+/** Symbol und Text zum Zustand eines Eintrags der Importvorschau. */
+const STATE_SYMBOL: Record<TransferState, string> = { new: "＋", existing: "＝", conflict: "⚠" };
+export const stateLabel = (state: TransferState, t: TFunction): { symbol: string; text: string } => ({ symbol: STATE_SYMBOL[state], text: t(`transfer.state.${state}`) });
 
-export const PROJECT_CHOICE_LABEL: Record<ProjectDecision, string> = {
-  uebernehmen: "Übernehmen",
-  ueberspringen: "Überspringen",
-  "einstellungen-ueberschreiben": "Einstellungen überschreiben",
-};
-export const USER_CHOICE_LABEL: Record<UserChoice, string> = { anlegen: "Anlegen", rolle: "Rolle übernehmen", ueberspringen: "Überspringen" };
+export const projectChoiceLabel = (choice: ProjectDecision, t: TFunction): string => t(`transfer.projectChoice.${choice}`);
+export const userChoiceLabel = (choice: UserChoice, t: TFunction): string => t(`transfer.userChoice.${choice}`);
 
 /** Zulässige Optionen je Zustand (der Server lehnt anderes mit 422 ab). Konflikt: nur überspringen. */
 export function projectOptions(state: TransferState): ProjectDecision[] {
@@ -288,8 +274,7 @@ export function summarize(preview: ImportPreview, state: DecisionState): Decisio
   return sum;
 }
 
-export const summaryText = (s: DecisionSummary): string =>
-  `${s.adopt} übernehmen, ${s.overwrite} Einstellungen überschreiben, ${s.skip} überspringen`;
+export const summaryText = (s: DecisionSummary, t: TFunction): string => t("transfer.summary", { adopt: s.adopt, overwrite: s.overwrite, skip: s.skip });
 
 // ---------------------------------------------------------------------------
 // Warnungen
@@ -304,13 +289,13 @@ export interface ClassifiedWarning {
   text: string;
 }
 
-const WARNING_META: Record<WarningKind, { rank: number; symbol: string; title: string }> = {
-  intake: { rank: 0, symbol: "⚠", title: "Doppelte Ticket-Annahme" },
-  "auth-local": { rank: 1, symbol: "⚠", title: "Benutzer ohne Passwort" },
-  plugins: { rank: 2, symbol: "⚠", title: "Fehlende Plugins" },
-  conflict: { rank: 3, symbol: "⚠", title: "Konflikt" },
-  "no-auth": { rank: 4, symbol: "ℹ", title: "Kein auth-Plugin" },
-  other: { rank: 5, symbol: "ℹ", title: "Hinweis" },
+const WARNING_META: Record<WarningKind, { rank: number; symbol: string }> = {
+  intake: { rank: 0, symbol: "⚠" },
+  "auth-local": { rank: 1, symbol: "⚠" },
+  plugins: { rank: 2, symbol: "⚠" },
+  conflict: { rank: 3, symbol: "⚠" },
+  "no-auth": { rank: 4, symbol: "ℹ" },
+  other: { rank: 5, symbol: "ℹ" },
 };
 
 export function warningKind(text: string): WarningKind {
@@ -323,25 +308,25 @@ export function warningKind(text: string): WarningKind {
 }
 
 /** Warnungen des Servers mit Titel und Symbol, wichtigste zuerst (doppelte Ticket-Annahme vor dem Rest). */
-export function classifyWarnings(warnings: readonly string[]): ClassifiedWarning[] {
+export function classifyWarnings(warnings: readonly string[], t: TFunction): ClassifiedWarning[] {
   return warnings
     .map((text, i) => ({ text, i, kind: warningKind(text) }))
     .sort((a, b) => WARNING_META[a.kind].rank - WARNING_META[b.kind].rank || a.i - b.i)
-    .map(({ text, kind }) => ({ kind, symbol: WARNING_META[kind].symbol, title: WARNING_META[kind].title, text }));
+    .map(({ text, kind }) => ({ kind, symbol: WARNING_META[kind].symbol, title: t(`transfer.warning.${kind}`), text }));
 }
 
 // ---------------------------------------------------------------------------
 // Fehler beim Hochladen und Importieren
 // ---------------------------------------------------------------------------
 
-/** Meldung zu einer Fehlerantwort der Route Handler (`{ error: { code, message } }`). */
-export function transferErrorMessage(status: number, code: string | undefined, message: string | undefined): string {
-  if (code === "import_expired" || status === 404) return "Die Importdatei ist abgelaufen oder unbekannt (sie wird 30 Minuten gehalten). Bitte die Datei erneut hochladen.";
-  if (status === 409) return "Es läuft schon ein Upload oder Import. Bitte warten, bis er fertig ist, und es dann noch einmal versuchen.";
-  if (status === 413) return "Die Datei ist zu groß (erlaubt sind 200 MB gepackt). Bitte ohne Lauf-Ereignisse erneut exportieren.";
-  if (status === 401) return "Nicht angemeldet. Bitte die Seite neu laden und anmelden.";
-  if (status === 403) return "Keine Berechtigung für Import und Export.";
-  return message !== undefined && message !== "" ? message : `Fehler (HTTP ${status}).`;
+/** Meldung zu einer Fehlerantwort der Route Handler (`{ error: { code, message } }`; die Meldung ist dort schon in der Sprache der Anfrage). */
+export function transferErrorMessage(t: TFunction, status: number, code: string | undefined, message: string | undefined): string {
+  if (code === "import_expired" || status === 404) return t("transfer.error.expired");
+  if (status === 409) return t("transfer.error.busy");
+  if (status === 413) return t("transfer.error.tooLarge");
+  if (status === 401) return t("transfer.error.unauthenticated");
+  if (status === 403) return t("transfer.error.forbidden");
+  return message !== undefined && message !== "" ? message : t("transfer.error.http", { status });
 }
 
 export interface ReportLine {
@@ -350,25 +335,26 @@ export interface ReportLine {
 }
 
 /** Zeilen des Berichts (nur Zahlen ungleich 0, außer Projekte). */
-export function reportLines(report: ImportReport): ReportLine[] {
+export function reportLines(report: ImportReport, t: TFunction): ReportLine[] {
   const c = report.imported;
   const lines: ReportLine[] = [
-    { label: "Projekte", value: c.projects },
-    { label: "Einstellungen von Projekten", value: c.projectSettings },
-    { label: "Aufgaben", value: c.tasks },
-    { label: "Pläne", value: c.plans },
-    { label: "Läufe", value: c.runs },
-    { label: "Patches", value: c.patches },
-    { label: "Ereigniszeilen", value: c.eventLines },
-    { label: "Benutzer", value: c.users },
-    { label: "Rollen geändert", value: c.usersRoleChanged },
-    { label: "Plugin-Konfigurationen", value: c.plugins },
-    { label: "Als unterbrochen übernommene Aufgaben", value: c.interruptedTasks },
-    { label: "Als unterbrochen übernommene Läufe", value: c.interruptedRuns },
+    { label: t("transfer.report.projects"), value: c.projects },
+    { label: t("transfer.report.projectSettings"), value: c.projectSettings },
+    { label: t("transfer.report.tasks"), value: c.tasks },
+    { label: t("transfer.report.plans"), value: c.plans },
+    { label: t("transfer.report.runs"), value: c.runs },
+    { label: t("transfer.report.patches"), value: c.patches },
+    { label: t("transfer.report.eventLines"), value: c.eventLines },
+    { label: t("transfer.report.users"), value: c.users },
+    { label: t("transfer.report.usersRoleChanged"), value: c.usersRoleChanged },
+    { label: t("transfer.report.plugins"), value: c.plugins },
+    { label: t("transfer.report.interruptedTasks"), value: c.interruptedTasks },
+    { label: t("transfer.report.interruptedRuns"), value: c.interruptedRuns },
   ];
   return lines.filter((l, i) => i === 0 || l.value > 0);
 }
 
-export const SKIPPED_KIND_LABEL: Record<string, string> = { project: "Projekt", task: "Aufgabe", plan: "Plan", run: "Lauf", user: "Benutzer", plugin: "Plugin" };
+/** Art eines übersprungenen Eintrags; Unbekanntes bleibt, wie es der Server nennt. */
+export const skippedKindLabel = (kind: string, t: TFunction): string => tOr(t, `transfer.skippedKind.${kind}`, kind);
 
 export type { PreviewPlugin, PreviewProject, PreviewUser };

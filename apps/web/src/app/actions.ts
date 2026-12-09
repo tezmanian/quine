@@ -120,7 +120,7 @@ export async function savePluginConfigAction(_prev: ActionState | undefined, for
     const fields = fieldsFromSchema(plugin.configSchema);
     const values: FormValues = {};
     for (const field of fields) values[field.key] = field.kind === "boolean" ? (form.get(field.key) === null ? "false" : "true") : text(form, field.key);
-    const { config, errors } = parseFormValues(fields, values);
+    const { config, errors } = parseFormValues(fields, values, (await getT()).t);
     if (Object.keys(errors).length > 0) return { ok: false, error: await tr("actions.checkFields"), fieldErrors: errors };
     // Werte, die das Schema nicht kennt (z. B. vom Betreiber von Hand eingetragen), bleiben erhalten.
     const current = await api.getPluginConfig(name);
@@ -302,7 +302,7 @@ export async function saveSettingsAction(prev: ActionState | undefined, form: Fo
     target.set("key", reset);
     return resetSettingAction(prev, target);
   }
-  const { patch, errors } = patchFromForm(form, registry);
+  const { patch, errors } = patchFromForm(form, registry, (await getT()).t);
   if (Object.keys(errors).length > 0) return { ok: false, error: Object.values(errors).join(" "), fieldErrors: errors };
   if (Object.keys(patch).length === 0) return { ok: false, error: await tr("actions.nothingToSave") };
   try {
@@ -347,7 +347,7 @@ export async function saveProjectSettingsAction(_prev: ActionState | undefined, 
     if (!patch) return { ok: false, error: await tr("actions.unknownSetting") };
     body = patch;
   } else {
-    const { patch, errors } = patchFromForm(form, registry, "project");
+    const { patch, errors } = patchFromForm(form, registry, (await getT()).t, "project");
     if (Object.keys(errors).length > 0) return { ok: false, error: Object.values(errors).join(" "), fieldErrors: errors };
     body = form.has("name") ? { ...patch, ...updateProjectBody(form) } : patch;
     if (Object.keys(body).length === 0) return { ok: false, error: await tr("actions.nothingToSave") };

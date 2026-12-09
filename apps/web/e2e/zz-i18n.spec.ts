@@ -39,6 +39,15 @@ test("Sprache auf Englisch umschalten und zurück", async ({ page, request }) =>
   await expect(page.getByRole("heading", { name: "Details" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "History" })).toBeVisible();
 
+  // Archiv, Einstellungen und Admin-Seite auf Englisch
+  await page.goto("/tasks");
+  await expect(page.getByRole("heading", { name: "Archive", level: 1 })).toBeVisible();
+  await page.goto("/settings");
+  await expect(page.getByRole("heading", { name: "Settings", level: 1 })).toBeVisible();
+  await page.goto("/admin/users");
+  await expect(page.getByRole("heading", { name: "Users", level: 1 }).first()).toBeVisible();
+
+  await page.goto(`/tasks/${task.id}`);
   await page.getByTestId("language-de").click();
   await expect(page.locator("html")).toHaveAttribute("lang", "de");
   await expect(page.getByRole("heading", { name: "Verlauf" })).toBeVisible();

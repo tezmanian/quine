@@ -28,9 +28,17 @@ export function tOr(t: TFunction, key: string, fallback: string, params?: Params
   return text === key ? fallback : text;
 }
 
-/** Fehlertext: `errors.<code>` aus der Sprachdatei, sonst die (deutsche) Meldung des Servers. */
+/** Platzhalter aus `details` eines Fehlers, wenn das ein einfaches Objekt mit Text- oder Zahlenwerten ist (z. B. `{ address }`). */
+function paramsOf(details: unknown): Params | undefined {
+  if (typeof details !== "object" || details === null || Array.isArray(details)) return undefined;
+  const out: Record<string, string | number> = {};
+  for (const [k, v] of Object.entries(details)) if (typeof v === "string" || typeof v === "number") out[k] = v;
+  return out;
+}
+
+/** Fehlertext: `errors.<code>` aus der Sprachdatei (Platzhalter aus `details`), sonst die (deutsche) Meldung des Servers. */
 export function errorText(error: unknown, t: TFunction): string {
-  const e = error as { code?: unknown; message?: unknown } | null | undefined;
+  const e = error as { code?: unknown; message?: unknown; details?: unknown } | null | undefined;
   const message = typeof e?.message === "string" ? e.message : String(error);
-  return typeof e?.code === "string" ? tOr(t, `errors.${e.code}`, message) : message;
+  return typeof e?.code === "string" ? tOr(t, `errors.${e.code}`, message, paramsOf(e.details)) : message;
 }
