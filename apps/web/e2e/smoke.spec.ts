@@ -64,6 +64,47 @@ test("von der Aufgabe bis zur Prüfung", async ({ page }) => {
   // ---- Uhrzeiten im Log (seq und at vom Server, Entscheidung 0014)
   await expect(page.getByTestId("log-time").first()).toHaveText(/^[0-9]{2}:[0-9]{2}:[0-9]{2}$/);
 
+  // ---- Reihenfolge: „Letzter Lauf“ in der Hauptspalte (links), „Verlauf“ rechts unter „Details“
+  const lastRun = page.getByRole("region", { name: "Letzter Lauf" });
+  const timeline = page.getByRole("region", { name: "Verlauf" });
+  const details = page.getByRole("region", { name: "Details" });
+  const [lr, tl, dt] = await Promise.all([lastRun.boundingBox(), timeline.boundingBox(), details.boundingBox()]);
+  expect(lr && tl && dt).toBeTruthy();
+  expect(lr!.x).toBeLessThan(tl!.x);
+  expect(tl!.x).toBeCloseTo(dt!.x, 0);
+  expect(tl!.y).toBeGreaterThan(dt!.y);
+
+  // ---- Die Box hat eine feste Höhe und eine eigene Scrollleiste; die Seite scrollt nicht mit
+  const box = page.getByTestId("last-run");
+  await expect(box).toHaveAttribute("role", "log");
+  await expect(box).toHaveCSS("overflow-y", "auto");
+  const height = (await box.boundingBox())!.height;
+  await box.evaluate((el) => {
+    const ol = el.querySelector("ol")!;
+    for (let i = 0; i < 80; i++) {
+      const li = document.createElement("li");
+      li.textContent = `Füllzeile ${i}`;
+      ol.appendChild(li);
+    }
+    el.scrollTop = el.scrollHeight;
+  });
+  expect((await box.boundingBox())!.height).toBe(height);
+  expect(await box.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+  const pageY = await page.evaluate(() => window.scrollY);
+  await box.evaluate((el) => (el.scrollTop = 0));
+  expect(await page.evaluate(() => window.scrollY)).toBe(pageY);
+  await expect(page.getByTestId("log-to-end")).toBeVisible();
+  await page.getByTestId("log-to-end").click();
+  await expect(page.getByTestId("log-to-end")).toBeHidden();
+  expect(await page.evaluate(() => window.scrollY)).toBe(pageY);
+
+  // ---- Schmales Fenster: eine Spalte, Reihenfolge Plan, Letzter Lauf, Ergebnisse/Details, Verlauf
+  await page.setViewportSize({ width: 600, height: 800 });
+  const ys = await Promise.all([lastRun.boundingBox(), details.boundingBox(), timeline.boundingBox()]);
+  expect(ys[0]!.y).toBeLessThan(ys[1]!.y);
+  expect(ys[1]!.y).toBeLessThan(ys[2]!.y);
+  await page.setViewportSize({ width: 1280, height: 720 });
+
   // ---- Nach dem Neuladen steht der Verlauf noch da (Verlauf vom Server)
   await page.reload();
   await expect(page.getByTestId("live-log")).toContainText("Ich setze den Plan um");
