@@ -1,4 +1,5 @@
 import type { UserRole } from "@quine/plugin-sdk";
+import { tOr, type TFunction } from "@/i18n/translate";
 import type { MeView, UiActionName } from "@/lib/types";
 
 /**
@@ -8,7 +9,8 @@ import type { MeView, UiActionName } from "@/lib/types";
  */
 export type Action = UiActionName;
 
-export const ROLE_LABEL: Record<UserRole, string> = { viewer: "Betrachter", member: "Mitglied", admin: "Admin" };
+/** Bezeichnung einer Rolle in der gewählten Sprache (`role.<rolle>`). */
+export const roleLabel = (role: string, t: TFunction): string => tOr(t, `role.${role}`, role);
 
 /** Darf der Benutzer die Aktion? Nur `actions[action] === true` zählt. */
 export function can(me: Pick<MeView, "actions"> | undefined, action: Action): boolean {

@@ -2,23 +2,25 @@
 
 import { useActionState, useState } from "react";
 import { formLoginAction, loginAction } from "@/app/actions";
+import { useT } from "@/i18n/provider";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { FormFeedback } from "./form-feedback";
 
 export function LoginForm({ next }: { next: string }) {
+  const t = useT();
   const [state, action, pending] = useActionState(loginAction, undefined);
   return (
     <form action={action} className="space-y-3" data-testid="login-form">
       <input type="hidden" name="next" value={next} />
       <div className="space-y-1">
-        <Label htmlFor="password">Passwort</Label>
+        <Label htmlFor="password">{t("auth.password")}</Label>
         <Input id="password" name="password" type="password" required autoComplete="current-password" autoFocus />
       </div>
       <FormFeedback state={state} />
       <Button type="submit" disabled={pending}>
-        {pending ? "Wird geprüft …" : "Anmelden"}
+        {pending ? t("auth.checking") : t("auth.signIn")}
       </Button>
     </form>
   );
@@ -26,6 +28,7 @@ export function LoginForm({ next }: { next: string }) {
 
 /** Anbieter mit `kind: form`: die Felder kommen aus `start`; Ziel der Aktion ist `complete`. */
 export function ProviderForm({ provider, title, fields, next }: { provider: string; title: string; fields: { name: string; label: string; type: "text" | "password" }[]; next: string }) {
+  const t = useT();
   const [state, action, pending] = useActionState(formLoginAction, undefined);
   // React setzt ein Formular nach einer Aktion zurück. Textfelder (Benutzername) sind deshalb kontrolliert und bleiben nach einem
   // Fehlversuch stehen; Passwortfelder bleiben unkontrolliert und werden geleert.
@@ -54,7 +57,7 @@ export function ProviderForm({ provider, title, fields, next }: { provider: stri
       ))}
       <FormFeedback state={state} />
       <Button type="submit" disabled={pending}>
-        {pending ? "Wird geprüft …" : `Mit ${title} anmelden`}
+        {pending ? t("auth.checking") : t("auth.signInWith", { provider: title })}
       </Button>
     </form>
   );

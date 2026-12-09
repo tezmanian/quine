@@ -7,16 +7,18 @@ import { NoPermission } from "@/components/no-permission";
 import { Button } from "@/components/ui/button";
 import { Input, NativeSelect } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { AUTOMATION_LABELS } from "@/lib/status";
+import { useT } from "@/i18n/provider";
+import { AUTOMATIONS, automationLabel } from "@/lib/status";
 import type { ProjectSettingsView } from "@/lib/types";
 import { FormFeedback } from "./form-feedback";
 
 function AutomationSelect({ id, name, defaultValue }: { id: string; name: string; defaultValue: string }) {
+  const t = useT();
   return (
     <NativeSelect id={id} name={name} defaultValue={defaultValue}>
-      {Object.entries(AUTOMATION_LABELS).map(([value, label]) => (
+      {AUTOMATIONS.map((value) => (
         <option key={value} value={value}>
-          {label}
+          {automationLabel(value, t)}
         </option>
       ))}
     </NativeSelect>

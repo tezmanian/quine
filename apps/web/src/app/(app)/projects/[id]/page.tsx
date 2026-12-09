@@ -11,13 +11,14 @@ import { isPaused } from "@/lib/pause";
 import { sectionsFor } from "@/lib/settings-form";
 import { projectRows, projectSections, ticketSource } from "@/lib/settings-page";
 import { ServerError } from "@/lib/server-client";
-import { AUTOMATION_LABELS, statusLabel } from "@/lib/status";
+import { getT } from "@/i18n/server";
+import { automationLabel, statusLabel } from "@/lib/status";
 
 export const dynamic = "force-dynamic";
 
 const TABS = [
-  { id: "overview", label: "Übersicht" },
-  { id: "settings", label: "Einstellungen" },
+  { id: "overview", label: "projects.tabOverview" },
+  { id: "settings", label: "projects.tabSettings" },
 ] as const;
 
 /**
@@ -26,6 +27,7 @@ const TABS = [
  * „Allgemein“ enthält die Projektfelder aus der Datenbank.
  */
 export default async function ProjectPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ tab?: string }> }) {
+  const { t } = await getT();
   const { id } = await params;
   const tab = (await searchParams).tab === "settings" ? "settings" : "overview";
   let project;
@@ -42,7 +44,7 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
     <div className="space-y-6">
       <div className="space-y-1">
         <Link href="/projects" className="text-sm text-muted-foreground hover:underline">
-          Projekte
+          {t("projects.title")}
         </Link>
         <h1 className="text-[26px] font-semibold leading-tight" data-testid="project-title">
           {project.name}
@@ -56,10 +58,10 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
       </div>
       <ProjectPause projectId={id} paused={isPaused(settings, id)} />
       <Tabs
-        label="Projekt"
+        label={t("projects.tabs")}
         testId="project-tabs"
         current={tab}
-        items={TABS.map((t) => ({ id: t.id, label: t.label, href: t.id === "overview" ? `/projects/${id}` : `/projects/${id}?tab=${t.id}` }))}
+        items={TABS.map((tab) => ({ id: tab.id, label: t(tab.label), href: tab.id === "overview" ? `/projects/${id}` : `/projects/${id}?tab=${tab.id}` }))}
       />
       {tab === "overview" ? <Overview projectId={id} project={project} /> : <ProjectSettings projectId={id} />}
     </div>
@@ -67,34 +69,35 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
 }
 
 async function Overview({ projectId, project }: { projectId: string; project: Awaited<ReturnType<typeof getProject>> }) {
-  const tasks = (await listTasks()).filter((t) => t.projectId === projectId);
+  const { t } = await getT();
+  const tasks = (await listTasks()).filter((x) => x.projectId === projectId);
   return (
     <div className="space-y-6" data-testid="project-overview">
       <Card>
         <CardHeader>
-          <CardTitle>Projekt</CardTitle>
+          <CardTitle>{t("task.project")}</CardTitle>
         </CardHeader>
         <CardContent>
           <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm">
-            <dt className="text-muted-foreground">Repo</dt>
+            <dt className="text-muted-foreground">{t("projects.repo")}</dt>
             <dd>
               {project.repoUrl} · {project.scmPlugin}
             </dd>
-            <dt className="text-muted-foreground">Ticketsystem</dt>
-            <dd>{project.trackerPlugin ? `${project.trackerPlugin} (Label „${project.intakeLabel}“)` : "keines"}</dd>
-            <dt className="text-muted-foreground">Stufe</dt>
+            <dt className="text-muted-foreground">{t("projects.ticketSystem")}</dt>
+            <dd>{project.trackerPlugin ? t("projects.trackerLabel", { plugin: project.trackerPlugin, label: project.intakeLabel }) : t("projects.noTracker")}</dd>
+            <dt className="text-muted-foreground">{t("projects.level")}</dt>
             <dd>
-              <Badge variant="secondary">{AUTOMATION_LABELS[project.automation]}</Badge>
+              <Badge variant="secondary">{automationLabel(project.automation, t)}</Badge>
             </dd>
-            <dt className="text-muted-foreground">Parallele Läufe</dt>
+            <dt className="text-muted-foreground">{t("projects.parallelRuns")}</dt>
             <dd>{project.maxParallelRuns}</dd>
           </dl>
         </CardContent>
       </Card>
       <Card>
         <CardHeader>
-          <CardTitle>Aufgaben</CardTitle>
-          <CardDescription>{tasks.length === 0 ? "Noch keine Aufgaben in diesem Projekt." : `${tasks.length} Aufgabe${tasks.length === 1 ? "" : "n"}`}</CardDescription>
+          <CardTitle>{t("projects.tasks")}</CardTitle>
+          <CardDescription>{tasks.length === 0 ? t("projects.noTasks") : t("projects.taskCount", { count: tasks.length })}</CardDescription>
         </CardHeader>
         {tasks.length > 0 && (
           <CardContent>
@@ -104,7 +107,7 @@ async function Overview({ projectId, project }: { projectId: string; project: Aw
                   <Link href={`/tasks/${task.id}`} className="hover:underline">
                     {task.title}
                   </Link>
-                  <Badge variant="secondary">{statusLabel(task.status)}</Badge>
+                  <Badge variant="secondary">{statusLabel(task.status, t)}</Badge>
                 </li>
               ))}
             </ul>

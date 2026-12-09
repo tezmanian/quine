@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { getT } from "@/i18n/server";
 import { LiveRefresh } from "@/components/live-refresh";
 import { getSettings, listProjects, listTasks } from "@/lib/api";
 import { archiveLink, groupBoard, maxCardsOf } from "@/lib/board";
@@ -20,6 +21,8 @@ export const dynamic = "force-dynamic";
  * Blockierte Aufgaben sind markiert (`blockedBy`, Entscheidung 0005, Punkt 7).
  */
 export default async function BoardPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  const ctx = await getT();
+  const { t } = ctx;
   const raw = await searchParams;
   const param = { get: (name: string): string | null => (Array.isArray(raw[name]) ? ((raw[name] as string[])[0] ?? null) : ((raw[name] as string | undefined) ?? null)) };
   const [tasks, projects, settings] = await Promise.all([listTasks(), listProjects(), getSettings().catch(() => undefined)]);
@@ -27,23 +30,35 @@ export default async function BoardPage({ searchParams }: { searchParams: Promis
   const query = parseBoardQuery(param, selectedProjectId(param, projects));
   const shown = filterTasks(tasks, query);
   const hits = shown.filter((t) => t.archived !== true).length;
-  const columns = groupBoard(tasks, { include: new Set(shown.map((t) => t.id)), keep: ["planning", "awaiting-approval", "running", "in-review", "done"], maxCards: maxCardsOf(settings), paused: pausedOf(settings) });
+  const columns = groupBoard(tasks, { include: new Set(shown.map((t) => t.id)), t, keep: ["planning", "awaiting-approval", "running", "in-review", "done"], maxCards: maxCardsOf(settings), paused: pausedOf(settings) });
   const now = new Date();
-  const jobs = jobsByTask(settings ? workerInfos(settings.workers, tasks, projects) : []);
+  const jobs = jobsByTask(settings ? workerInfos(ctx, settings.workers, tasks, projects) : []);
 
   return (
     <div className="space-y-4">
       <LiveRefresh />
       <BoardHeader query={query} />
-      <NeedsYouBar entries={needsYou(tasks, query.projectId)} />
+      <NeedsYouBar entries={needsYou(t, tasks, query.projectId)} />
       {tasks.length === 0 && (
         <p className="text-muted-foreground" data-testid="board-empty">
-          Noch keine Aufgaben. {projects.length === 0 ? <Link href="/projects" className="underline">Zuerst ein Projekt anlegen.</Link> : <Link href="/chat" className="underline">Eine Aufgabe senden.</Link>}
+          {t("board.empty")}{" "}
+          {projects.length === 0 ? (
+            <Link href="/projects" className="underline">
+              {t("board.emptyCreateProject")}
+            </Link>
+          ) : (
+            <Link href="/chat" className="underline">
+              {t("board.emptySendTask")}
+            </Link>
+          )}
         </p>
       )}
       {tasks.length > 0 && hits === 0 && (
         <p className="text-muted-foreground" data-testid="board-no-match">
-          Keine Aufgabe passt. <Link href={resetHref(query)} className="underline">Filter zurücksetzen</Link>
+          {t("board.noMatch")}{" "}
+          <Link href={resetHref(query)} className="underline">
+            {t("board.resetFilter")}
+          </Link>
         </p>
       )}
       <div className="flex gap-3 overflow-x-auto pb-2" data-testid="board">
@@ -53,14 +68,14 @@ export default async function BoardPage({ searchParams }: { searchParams: Promis
               <span aria-hidden className="inline-block size-2.5 rounded-[2px]" style={{ backgroundColor: statusColor(column.status) }} />
               <span className="uppercase">{column.label}</span>
               <span className="ml-auto font-normal text-muted-foreground" data-testid="column-count">
-                {column.total > column.tasks.length ? `${column.tasks.length} von ${column.total}` : column.total}
+                {column.total > column.tasks.length ? t("board.countOf", { shown: column.tasks.length, total: column.total }) : column.total}
               </span>
             </h2>
             {column.tasks.map((entry) => {
               const { task, blocked, blockedText } = entry;
               const ticket = ticketNumber(task);
-              const prio = priorityChip(task.priority);
-              const note = cardNote(entry, now);
+              const prio = priorityChip(t, task.priority);
+              const note = cardNote(t, entry, now);
               const job = jobs.get(task.id);
               return (
                 <Link
@@ -71,7 +86,7 @@ export default async function BoardPage({ searchParams }: { searchParams: Promis
                 >
                   <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
                     {ticket && <span className="font-mono">{ticket}</span>}
-                    <span className="truncate">{projectName.get(task.projectId) ?? "unbekanntes Projekt"}</span>
+                    <span className="truncate">{projectName.get(task.projectId) ?? t("common.unknownProject")}</span>
                     {prio && (
                       <span className="ml-auto shrink-0 rounded-md px-1.5 py-0.5 font-medium" style={task.priority === 0 ? GROUP_CHIP.prio0 : GROUP_CHIP.plan}>
                         {prio}
@@ -81,7 +96,7 @@ export default async function BoardPage({ searchParams }: { searchParams: Promis
                   <p className="line-clamp-2 text-sm font-semibold">{task.title}</p>
                   <div className="flex items-center gap-2 text-xs text-muted-foreground">
                     <span className="shrink-0 rounded-md px-1.5 py-0.5 font-medium" style={statusChip(task.status)}>
-                      {statusChipText(task, blocked)}
+                      {statusChipText(t, task, blocked)}
                     </span>
                     {job ? (
                       <span className="truncate" data-testid="task-worker">
@@ -89,7 +104,7 @@ export default async function BoardPage({ searchParams }: { searchParams: Promis
                       </span>
                     ) : (
                       note !== "" && (
-                        <span className="truncate" data-testid={blocked ? "task-waiting" : undefined} title={blocked ? `Wartet auf: ${blockedText}` : undefined}>
+                        <span className="truncate" data-testid={blocked ? "task-waiting" : undefined} title={blocked ? t("card.waitingFor", { text: blockedText }) : undefined}>
                           {note}
                         </span>
                       )
@@ -100,7 +115,7 @@ export default async function BoardPage({ searchParams }: { searchParams: Promis
             })}
             {archiveLink(column) && (
               <Link href={archiveLink(column) as string} className="block text-xs underline text-muted-foreground" data-testid="column-all">
-                Alle anzeigen
+                {t("board.showAll")}
               </Link>
             )}
           </section>

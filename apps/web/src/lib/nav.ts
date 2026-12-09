@@ -2,18 +2,19 @@ export type NavIcon = "board" | "archive" | "send" | "projects" | "plugins" | "s
 
 export interface NavItem {
   href: string;
-  label: string;
+  /** Schlüssel der Bezeichnung in den Sprachdateien */
+  labelKey: string;
   icon: NavIcon;
 }
 
 /** Hauptmenü wie bisher. */
 export const NAV_ITEMS: readonly NavItem[] = [
-  { href: "/", label: "Board", icon: "board" },
-  { href: "/tasks", label: "Archiv", icon: "archive" },
-  { href: "/chat", label: "Aufgabe senden", icon: "send" },
-  { href: "/projects", label: "Projekte", icon: "projects" },
-  { href: "/plugins", label: "Plugins", icon: "plugins" },
-  { href: "/settings", label: "Einstellungen", icon: "settings" },
+  { href: "/", labelKey: "nav.board", icon: "board" },
+  { href: "/tasks", labelKey: "nav.archive", icon: "archive" },
+  { href: "/chat", labelKey: "nav.send", icon: "send" },
+  { href: "/projects", labelKey: "nav.projects", icon: "projects" },
+  { href: "/plugins", labelKey: "nav.plugins", icon: "plugins" },
+  { href: "/settings", labelKey: "nav.settings", icon: "settings" },
 ];
 
 /**

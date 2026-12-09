@@ -35,10 +35,10 @@ export function sortLines(lines: readonly LogLine[]): LogLine[] {
 }
 
 /** Uhrzeit für das Log (`HH:MM:SS`); `timeZone` nur für Tests. */
-export function formatTime(at: string, timeZone?: string): string {
+export function formatTime(at: string, timeZone?: string, locale = "de"): string {
   const date = new Date(at);
   if (Number.isNaN(date.getTime())) return "";
-  return new Intl.DateTimeFormat("de-DE", { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false, ...(timeZone ? { timeZone } : {}) }).format(date);
+  return new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false, ...(timeZone ? { timeZone } : {}) }).format(date);
 }
 
 function mergeUnnumbered(history: readonly LogLine[], buffered: readonly LogLine[]): LogLine[] {

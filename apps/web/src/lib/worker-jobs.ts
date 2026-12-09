@@ -1,3 +1,5 @@
+import type { I18nCtx } from "@/i18n/ctx";
+import type { TFunction } from "@/i18n/translate";
 import { ticketNumber } from "./board-card";
 import type { TaskView, WorkerSettingsReport } from "./types";
 
@@ -43,48 +45,57 @@ export function workerShortName(workerId: string): string {
  * Art des Jobs. Der Worker meldet nur plan/build/review; ein Bau-Job für eine Aufgabe „In Prüfung“ ist eine Reparatur der CI
  * (Näherung ohne SDK-Änderung, siehe inbox).
  */
-export function jobKindText(kind: string, taskStatus?: string): string {
+export function jobKindText(t: TFunction, kind: string, taskStatus?: string): string {
   switch (kind) {
     case "plan":
-      return "plant";
+      return t("worker.kind.plan");
     case "build":
-      return taskStatus === "in-review" ? "repariert CI" : "baut";
+      return taskStatus === "in-review" ? t("worker.kind.repairCi") : t("worker.kind.build");
     case "review":
-      return "prüft";
+      return t("worker.kind.review");
     default:
       return kind;
   }
 }
 
-/** „gerade gestartet“, „seit 12 min“, „seit 1 h 5 min“, „seit 3 h“; ab 48 h „seit 2 d“. */
-export function runtimeText(startedAt: string, now: Date): string {
+/** Laufzeit kurz: „12 min“, „1 h 5 min“, „3 h“; ab 48 h „2 d“; unter einer Minute leer. Die Einheiten gelten in beiden Sprachen. */
+function runtimeDuration(startedAt: string, now: Date): string | undefined {
   const ms = now.getTime() - Date.parse(startedAt);
-  if (!Number.isFinite(ms)) return "";
+  if (!Number.isFinite(ms)) return undefined;
   const minutes = Math.floor(Math.max(0, ms) / 60_000);
-  if (minutes < 1) return "gerade gestartet";
-  if (minutes < 60) return `seit ${minutes} min`;
+  if (minutes < 1) return "";
+  if (minutes < 60) return `${minutes} min`;
   const hours = Math.floor(minutes / 60);
-  if (hours >= 48) return `seit ${Math.floor(hours / 24)} d`;
+  if (hours >= 48) return `${Math.floor(hours / 24)} d`;
   const rest = minutes % 60;
-  return rest === 0 ? `seit ${hours} h` : `seit ${hours} h ${rest} min`;
+  return rest === 0 ? `${hours} h` : `${hours} h ${rest} min`;
+}
+
+/** „gerade gestartet“, „seit 12 min“, „seit 1 h 5 min“, „seit 3 h“; ab 48 h „seit 2 d“ (englisch „for …“). */
+export function runtimeText(t: TFunction, startedAt: string, now: Date): string {
+  const duration = runtimeDuration(startedAt, now);
+  if (duration === undefined) return "";
+  return duration === "" ? t("worker.justStarted") : t("worker.since", { duration });
 }
 
 /** Laufzeit ohne „seit“ für die Karte („12 min“). */
-export function runtimeShort(startedAt: string, now: Date): string {
-  const text = runtimeText(startedAt, now);
-  return text === "gerade gestartet" ? "< 1 min" : text.replace(/^seit /, "");
+export function runtimeShort(t: TFunction, startedAt: string, now: Date): string {
+  const duration = runtimeDuration(startedAt, now);
+  if (duration === undefined) return "";
+  return duration === "" ? t("worker.lessThanMinute") : duration;
 }
 
-/** „nicht erreichbar seit 08.12.2026, 10:00“ (de-DE); leer, wenn erreichbar. */
-export function unreachableText(worker: Pick<WorkerSettingsReport, "reachable" | "reportedAt">): string {
+/** „nicht erreichbar seit 08.12.2026, 10:00“ (in der gewählten Sprache); leer, wenn erreichbar. */
+export function unreachableText({ t, format }: I18nCtx, worker: Pick<WorkerSettingsReport, "reachable" | "reportedAt">): string {
   if (worker.reachable) return "";
   const at = new Date(worker.reportedAt);
-  if (Number.isNaN(at.getTime())) return "nicht erreichbar";
-  return `nicht erreichbar seit ${new Intl.DateTimeFormat("de-DE", { dateStyle: "short", timeStyle: "short" }).format(at)}`;
+  if (Number.isNaN(at.getTime())) return t("worker.unreachable");
+  return t("worker.unreachableSince", { at: format.dateTime(at) });
 }
 
 /** Ordnet die Jobs aller Worker den bekannten Aufgaben und Projekten zu. Unbekannte Aufgaben bleiben ohne Titel und Link. */
 export function workerInfos(
+  ctx: I18nCtx,
   workers: readonly Pick<WorkerSettingsReport, "workerId" | "reachable" | "reportedAt" | "effective" | "jobs">[],
   tasks: readonly KnownTask[],
   projects: readonly { id: string; name: string }[],
@@ -98,17 +109,17 @@ export function workerInfos(
       shortName: workerShortName(w.workerId),
       reachable: w.reachable,
       reportedAt: w.reportedAt,
-      unreachable: unreachableText(w),
+      unreachable: unreachableText(ctx, w),
       capacity: w.effective?.["worker.concurrency"]?.value ?? 1,
       jobs: (w.jobs ?? []).map((j) => {
         const task = taskById.get(j.taskId);
         return {
           jobId: j.jobId,
-          kindText: jobKindText(j.kind, task?.status),
+          kindText: jobKindText(ctx.t, j.kind, task?.status),
           taskId: j.taskId,
           ticket: task ? ticketNumber(task) : undefined,
           title: task?.title,
-          project: task ? (projectName.get(task.projectId) ?? "unbekanntes Projekt") : undefined,
+          project: task ? (projectName.get(task.projectId) ?? ctx.t("common.unknownProject")) : undefined,
           href: task ? `/tasks/${encodeURIComponent(task.id)}` : undefined,
           startedAt: j.startedAt,
         };

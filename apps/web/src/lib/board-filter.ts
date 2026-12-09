@@ -1,14 +1,12 @@
+import type { TFunction } from "@/i18n/translate";
 import { ticketNumber } from "./board-card";
 import { groupBoard } from "./board";
 import { PROJECT_PARAM } from "./project-select";
 import type { TaskView } from "./types";
 
 export type BoardFilter = "all" | "tickets" | "blocked";
-export const FILTERS: readonly { value: BoardFilter; label: string }[] = [
-  { value: "all", label: "Alle" },
-  { value: "tickets", label: "Aus Tickets" },
-  { value: "blocked", label: "Blockiert" },
-];
+/** Filterknöpfe; die Bezeichnung steht unter `board.filter.<wert>`. */
+export const FILTERS: readonly { value: BoardFilter }[] = [{ value: "all" }, { value: "tickets" }, { value: "blocked" }];
 
 export interface BoardQuery {
   q: string;
@@ -86,7 +84,7 @@ export interface NeedsYouEntry {
 }
 
 /** Leiste „Braucht dich“: Pläne zur Freigabe und Pull Requests zu prüfen; unabhängig von Suche und Filter, ohne archivierte. */
-export function needsYou(tasks: readonly TaskView[], projectId?: string): NeedsYouEntry[] {
+export function needsYou(t: TFunction, tasks: readonly TaskView[], projectId?: string): NeedsYouEntry[] {
   const live = tasks.filter((t) => t.archived !== true && (!projectId || t.projectId === projectId));
   const entry = (key: NeedsYouEntry["key"], status: string, text: (n: number) => string): NeedsYouEntry[] => {
     const list = live.filter((t) => t.status === status);
@@ -95,7 +93,7 @@ export function needsYou(tasks: readonly TaskView[], projectId?: string): NeedsY
     return [{ key, text: text(list.length), href: list.length === 1 && first ? `/tasks/${first.id}` : boardHref({ projectId, status }) }];
   };
   return [
-    ...entry("plans", "awaiting-approval", (n) => (n === 1 ? "1 Plan wartet auf Freigabe" : `${n} Pläne warten auf Freigabe`)),
-    ...entry("reviews", "in-review", (n) => (n === 1 ? "1 Pull Request zu prüfen" : `${n} Pull Requests zu prüfen`)),
+    ...entry("plans", "awaiting-approval", (n) => t("board.needsPlans", { count: n })),
+    ...entry("reviews", "in-review", (n) => t("board.needsReviews", { count: n })),
   ];
 }

@@ -6,6 +6,7 @@ import { ServerErrorBanner } from "@/components/server-error-banner";
 import { getSettings, listProjects, listTasks } from "@/lib/api";
 import { pausedOf } from "@/lib/pause";
 import { currentUser } from "@/lib/current";
+import { getT } from "@/i18n/server";
 import { accessMode } from "@/lib/session";
 import { workerInfos } from "@/lib/worker-jobs";
 import { workerUsage } from "@/lib/worker-usage";
@@ -17,6 +18,7 @@ export const dynamic = "force-dynamic";
  * Seitenleiste, Live-Verbindung, Hinweise des Servers. Fällt eine Abfrage aus, bleibt die Leiste benutzbar.
  */
 export default async function AppLayout({ children }: { children: ReactNode }) {
+  const ctx = await getT();
   const [{ authState, me, avatarUrl }, projectList, tasks, settings] = await Promise.all([
     currentUser(),
     listProjects().catch(() => []),
@@ -26,7 +28,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   ]);
   const paused = pausedOf(settings);
   const projects = projectList.map((p) => ({ id: p.id, name: p.name, ...(paused(p.id) ? { paused: true } : {}) }));
-  const workers = settings ? { usage: workerUsage(settings.workers), workers: workerInfos(settings.workers, tasks, projects) } : undefined;
+  const workers = settings ? { usage: workerUsage(settings.workers), workers: workerInfos(ctx, settings.workers, tasks, projects) } : undefined;
   // Das Passwort gilt nur ohne auth-Plugin; mit Plugin zeigt die Leiste den Benutzer.
   const withLogin = authState === "inactive" && accessMode(process.env).mode === "password";
   const user: SidebarUser | undefined = me ? { name: me.displayName, role: me.role, avatarUrl } : undefined;

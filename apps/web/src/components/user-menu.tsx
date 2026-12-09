@@ -3,7 +3,8 @@
 import { useState } from "react";
 import { logoutAction } from "@/app/actions";
 import { Button } from "@/components/ui/button";
-import { ROLE_LABEL } from "@/lib/permissions";
+import { useT } from "@/i18n/provider";
+import { roleLabel } from "@/lib/permissions";
 import type { UserRoleName } from "@/lib/types";
 import { useEvents } from "./events-provider";
 
@@ -23,6 +24,7 @@ export const initials = (name: string): string =>
  */
 export function UserMenu({ name, role, avatarUrl, withTestIds = true }: { name: string; role: UserRoleName; avatarUrl?: string | undefined; withTestIds?: boolean }) {
   const { disconnect } = useEvents();
+  const t = useT();
   const [broken, setBroken] = useState(false);
   const id = (value: string): { "data-testid": string } | Record<string, never> => (withTestIds ? { "data-testid": value } : {});
   return (
@@ -31,7 +33,7 @@ export function UserMenu({ name, role, avatarUrl, withTestIds = true }: { name: 
         {avatarUrl && !broken ? (
           // Fremder Host (z. B. avatars.githubusercontent.com): ohne Referrer laden, bei Fehler Initialen zeigen.
           // eslint-disable-next-line @next/next/no-img-element -- bewusst kein next/image: keine Hostliste nötig
-          <img src={avatarUrl} alt={`Avatar von ${name}`} width={32} height={32} referrerPolicy="no-referrer" className="h-8 w-8 shrink-0 rounded-full" onError={() => setBroken(true)} />
+          <img src={avatarUrl} alt={t("nav.avatarOf", { name })} width={32} height={32} referrerPolicy="no-referrer" className="h-8 w-8 shrink-0 rounded-full" onError={() => setBroken(true)} />
         ) : (
           <span aria-hidden="true" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-border text-xs font-medium">
             {initials(name)}
@@ -42,13 +44,13 @@ export function UserMenu({ name, role, avatarUrl, withTestIds = true }: { name: 
             {name}
           </span>
           <span className="block text-muted-foreground" {...id("user-role")}>
-            {ROLE_LABEL[role]}
+            {roleLabel(role, t)}
           </span>
         </span>
       </div>
       <form action={logoutAction} onSubmit={() => disconnect()}>
         <Button type="submit" variant="outline" size="sm" className="w-full" {...id("logout")}>
-          Abmelden
+          {t("common.logout")}
         </Button>
       </form>
     </div>

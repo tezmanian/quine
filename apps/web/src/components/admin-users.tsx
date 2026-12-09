@@ -5,7 +5,8 @@ import { resetPasswordAction, updateUserAction } from "@/app/actions";
 import { Button } from "@/components/ui/button";
 import { NativeSelect } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
-import { ROLE_LABEL } from "@/lib/permissions";
+import { useI18n } from "@/i18n/provider";
+import { roleLabel } from "@/lib/permissions";
 import type { UserRoleName, UserView } from "@/lib/types";
 import { FormFeedback } from "./form-feedback";
 import { OneTimePassword } from "./one-time-password";
@@ -15,6 +16,7 @@ const ROLES: UserRoleName[] = ["viewer", "member", "admin"];
 
 /** Eine Zeile der Benutzerverwaltung: Rolle ändern, sperren/entsperren (mit Bestätigung). Der Server schützt den letzten Admin. */
 export function UserRow({ user, own }: { user: UserView; own: boolean }) {
+  const { t, format } = useI18n();
   const [state, action, pending] = useActionState(updateUserAction, undefined);
   const [resetState, resetAction, resetPending] = useActionState(resetPasswordAction, undefined);
   const local = user.identities.find((i) => i.provider === "local");
@@ -51,7 +53,7 @@ export function UserRow({ user, own }: { user: UserView; own: boolean }) {
           <NativeSelect name="role" defaultValue={user.role} aria-label={`Rolle von ${user.displayName}`} className="h-8 w-32">
             {ROLES.map((r) => (
               <option key={r} value={r}>
-                {ROLE_LABEL[r]}
+                {roleLabel(r, t)}
               </option>
             ))}
           </NativeSelect>
@@ -65,7 +67,7 @@ export function UserRow({ user, own }: { user: UserView; own: boolean }) {
           {user.disabled ? "gesperrt" : "aktiv"}
         </Badge>
       </td>
-      <td className="py-2 pr-3 text-sm text-muted-foreground">{user.lastLoginAt ? new Date(user.lastLoginAt).toLocaleString("de-DE") : "noch nie"}</td>
+      <td className="py-2 pr-3 text-sm text-muted-foreground">{user.lastLoginAt ? format.dateTime(user.lastLoginAt) : t("admin.neverLoggedIn")}</td>
       <td className="py-2">
         <form
           action={action}

@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { Plan, Run, TaskStatus } from "@quine/plugin-sdk";
-import { STATUS_LABELS } from "@/lib/status";
+import { TASK_STATUSES } from "@/lib/status";
 import { buildSteps, taskRef } from "@/lib/task-steps";
 
-const ALL = Object.keys(STATUS_LABELS) as TaskStatus[];
+const ALL = [...TASK_STATUSES];
 const run = (phase: Run["phase"], startedAt: string): Run => ({ id: phase + startedAt, taskId: "t", phase, agent: "a", status: "failed", startedAt });
 const states = (status: string, runs: Run[] = [], plans: Plan[] = []) => buildSteps({ status, sourceKind: "chat", runs, plans }).map((s) => s.state);
 

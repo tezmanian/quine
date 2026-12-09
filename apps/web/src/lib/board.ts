@@ -1,5 +1,6 @@
 import type { TaskStatus } from "@quine/plugin-sdk";
 import { ticketNumber } from "./board-card";
+import type { TFunction } from "@/i18n/translate";
 import { statusLabel } from "./status";
 import type { SettingsView, TaskView } from "./types";
 
@@ -69,8 +70,8 @@ export interface BoardTask {
 const NOT_STARTED: ReadonlySet<string> = new Set(["new", "triage", "waiting-for-info", "planning", "awaiting-approval", "approved", "queued", "rejected"]);
 
 /** Lesbarer Text zu den externen Blockern: `owner/x#5 (offen)`. */
-export function externalBlockerText(blockers: readonly string[]): string {
-  return blockers.map((b) => `${b} (offen)`).join(", ");
+export function externalBlockerText(t: TFunction, blockers: readonly string[]): string {
+  return blockers.map((b) => t("board.externalOpen", { blocker: b })).join(", ");
 }
 
 const compare = (a: TaskView, b: TaskView): number => a.priority - b.priority || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id);
@@ -84,8 +85,9 @@ const compare = (a: TaskView, b: TaskView): number => a.priority - b.priority ||
  */
 export function groupBoard(
   tasks: readonly TaskView[],
-  options: { keep?: readonly string[]; maxCards?: (projectId: string) => number; include?: ReadonlySet<string>; paused?: (projectId: string) => boolean } = {},
+  options: { t?: TFunction; keep?: readonly string[]; maxCards?: (projectId: string) => number; include?: ReadonlySet<string>; paused?: (projectId: string) => boolean } = {},
 ): BoardColumn[] {
+  const tr: TFunction = options.t ?? ((key) => key); // ohne Übersetzung (nur Filtern): Bezeichnungen bleiben die Rohwerte
   const byId = new Map(tasks.map((t) => [t.id, t]));
   const keep = new Set(options.keep ?? []);
   const known = new Set<string>(BOARD_ORDER);
@@ -114,7 +116,7 @@ export function groupBoard(
     }
     columns.push({
       status,
-      label: statusLabel(status),
+      label: statusLabel(status, tr),
       total: all.length,
       tasks: list.map((task) => {
         const blockers = task.blockedBy ?? [];
@@ -128,9 +130,9 @@ export function groupBoard(
               .map((dep) => ({ id: dep.id, title: dep.title, status: dep.status }))
           : [];
         const parts = [
-          ...blockers.map((b) => `${b.id.slice(0, 8)} (${statusLabel(b.status)})`),
-          ...waitingFor.map((w) => `${w.title} (${statusLabel(w.status)})`),
-          ...(external.length > 0 ? [externalBlockerText(external)] : []),
+          ...blockers.map((b) => `${b.id.slice(0, 8)} (${statusLabel(b.status, tr)})`),
+          ...waitingFor.map((w) => `${w.title} (${statusLabel(w.status, tr)})`),
+          ...(external.length > 0 ? [externalBlockerText(tr, external)] : []),
         ];
         const ref = (id: string): string => {
           const dep = byId.get(id);

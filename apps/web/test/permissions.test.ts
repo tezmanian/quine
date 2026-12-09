@@ -1,3 +1,5 @@
+import { I18nProvider } from "@/i18n/provider";
+import { catalogWithFallback } from "@/i18n/messages";
 import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
@@ -39,7 +41,8 @@ describe("requiredRole()", () => {
   });
 });
 
-const render = (user: CurrentUser, child: ReactElement): string => renderToStaticMarkup(createElement(CurrentUserProvider, { user, children: child }));
+const render = (user: CurrentUser, child: ReactElement): string =>
+  renderToStaticMarkup(createElement(I18nProvider, { locale: "de", catalog: catalogWithFallback("de"), children: createElement(CurrentUserProvider, { user, children: child }) }));
 
 describe("NoPermission nutzt nur den Kontext", () => {
   it("zeigt die nötige Rolle aus requiredRoles", () => {

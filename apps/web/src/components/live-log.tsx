@@ -5,7 +5,8 @@ import { Badge } from "@/components/ui/badge";
 import { parseChecksLine, summarizeChecks, type ChecksState } from "@/lib/checks-log";
 import { summarizeFileChanges } from "@/lib/file-changes";
 import { describeEvent, formatTime, mergeHistory, sortLines, type LogLine } from "@/lib/merge-history";
-import { PHASE_LABELS, RUN_STATUS_LABELS } from "@/lib/status";
+import { useLocale, useT } from "@/i18n/provider";
+import { phaseLabel, runStatusLabel } from "@/lib/status";
 import type { HistoryEntry, RunHistory } from "@/lib/types";
 import { useEvents, useQuineEvents } from "./events-provider";
 
@@ -78,6 +79,8 @@ export function useRunLog(runs: LogRun[]): RunLogState {
 
 /** Live-Log der Läufe einer Aufgabe; darüber je Lauf die geänderten Dateien, jede nur einmal (Entscheidung 0010, Punkt 6). */
 export function LiveLog({ runs, log }: { runs: LogRun[]; log: RunLogState }) {
+  const t = useT();
+  const locale = useLocale();
   const { lines, truncated, loading } = log;
   const byRun = (runId: string): HistoryEntry[] => lines.filter((l) => l.runId === runId).map((l, i) => ({ at: l.at, seq: l.seq ?? i + 1, event: l.event }));
 
@@ -89,8 +92,8 @@ export function LiveLog({ runs, log }: { runs: LogRun[]; log: RunLogState }) {
         return (
           <div key={run.id} data-testid={`run-${run.phase}`} className="space-y-1">
             <h3 className="text-sm font-medium">
-              {PHASE_LABELS[run.phase] ?? run.phase}{" "}
-              <Badge variant="outline">{RUN_STATUS_LABELS[run.status] ?? run.status}</Badge>
+              {phaseLabel(run.phase, t)}{" "}
+              <Badge variant="outline">{runStatusLabel(run.status, t)}</Badge>
             </h3>
             {checks.length > 0 && (
               <ul className="text-sm" data-testid={`checks-${run.phase}`}>
@@ -117,7 +120,7 @@ export function LiveLog({ runs, log }: { runs: LogRun[]; log: RunLogState }) {
       <div className="font-mono rounded-md border bg-muted/40 p-3" data-testid="live-log" aria-live="polite">
         <h3 className="mb-2 text-sm font-medium">Live-Log</h3>
         {loading && <p className="text-sm text-muted-foreground">Verlauf wird geladen …</p>}
-        {!loading && lines.length === 0 && <p className="text-sm text-muted-foreground">Noch keine Ereignisse.</p>}
+        {!loading && lines.length === 0 && <p className="text-sm text-muted-foreground">{t("run.noEvents")}</p>}
         <ol className="max-h-96 space-y-1 overflow-y-auto text-sm">
           {lines.map((line, i) => {
             const d = describeEvent(line.event);
@@ -126,9 +129,9 @@ export function LiveLog({ runs, log }: { runs: LogRun[]; log: RunLogState }) {
             return (
               <li key={i} className="flex gap-2">
                 <time dateTime={line.at} className="w-16 shrink-0 font-mono text-xs text-muted-foreground" data-testid="log-time">
-                  {formatTime(line.at)}
+                  {formatTime(line.at, undefined, locale)}
                 </time>
-                <span className="w-24 shrink-0 text-xs text-muted-foreground">{run ? (PHASE_LABELS[run.phase] ?? run.phase) : ""}</span>
+                <span className="w-24 shrink-0 text-xs text-muted-foreground">{run ? phaseLabel(run.phase, t) : ""}</span>
                 <span className="w-28 shrink-0 text-xs font-medium">{d.kind}</span>
                 <span className={`whitespace-pre-wrap break-words ${check ? CHECKS_STYLE[check.state] : ""}`}>{d.text}</span>
               </li>

@@ -1,53 +1,25 @@
 import type { TaskStatus } from "@quine/plugin-sdk";
+import { tOr, type TFunction } from "@/i18n/translate";
 
-/** Deutsche Namen der Zustände einer Aufgabe. Status wird immer als Text gezeigt, nie nur als Farbe. */
-export const STATUS_LABELS: Record<TaskStatus, string> = {
-  new: "Neu",
-  triage: "Einordnung",
-  "waiting-for-info": "Wartet auf Angaben",
-  planning: "Wird geplant",
-  "awaiting-approval": "Plan wartet auf Freigabe",
-  approved: "Freigegeben, wartet auf Start",
-  queued: "In der Warteschlange",
-  running: "Läuft",
-  "in-review": "In Prüfung",
-  rejected: "Plan abgelehnt",
-  done: "Erledigt",
-  failed: "Fehlgeschlagen",
-  cancelled: "Abgebrochen",
-};
+/** Alle Zustände einer Aufgabe; Bezeichnungen stehen in den Sprachdateien (`status.<zustand>`). Status wird immer als Text gezeigt, nie nur als Farbe. */
+export const TASK_STATUSES: readonly TaskStatus[] = ["new", "triage", "waiting-for-info", "planning", "awaiting-approval", "approved", "queued", "running", "in-review", "rejected", "done", "failed", "cancelled"];
 
-export function statusLabel(status: string): string {
-  return (STATUS_LABELS as Record<string, string>)[status] ?? status;
-}
+/** Bezeichnung eines Zustands in der gewählten Sprache; Unbekanntes bleibt unverändert. */
+export const statusLabel = (status: string, t: TFunction): string => tOr(t, `status.${status}`, status);
 
 /** Zustände ohne Weg zurück (außer `failed`, das sich mit „Erneut versuchen“ verlassen lässt). */
 export const FINAL_STATUSES: readonly string[] = ["done", "cancelled"];
 
-export const AUTOMATION_LABELS = {
-  suggest: "Vorschlag (Freigabe und Start von Hand)",
-  "semi-auto": "Halbautomatisch (Freigabe von Hand, Start automatisch)",
-  autopilot: "Autopilot (ohne Freigabe)",
-} as const;
+export const AUTOMATIONS = ["suggest", "semi-auto", "autopilot"] as const;
+export type Automation = (typeof AUTOMATIONS)[number];
 
-export type Automation = keyof typeof AUTOMATION_LABELS;
+export const automationLabel = (automation: string, t: TFunction): string => tOr(t, `automation.${automation}`, automation);
 
-export const RUN_STATUS_LABELS: Record<string, string> = {
-  queued: "wartet",
-  running: "läuft",
-  succeeded: "erfolgreich",
-  failed: "fehlgeschlagen",
-  cancelled: "abgebrochen",
-  "limit-paused": "pausiert (Abo-Limit)",
-};
+export const RUN_STATUSES: readonly string[] = ["queued", "running", "succeeded", "failed", "cancelled", "limit-paused"];
+export const runStatusLabel = (status: string, t: TFunction): string => tOr(t, `runStatus.${status}`, status);
 
-export const PHASE_LABELS: Record<string, string> = {
-  analyze: "Analyse",
-  plan: "Planung",
-  build: "Umsetzung",
-  check: "Prüfung",
-  review: "Review",
-};
+export const PHASES: readonly string[] = ["analyze", "plan", "build", "check", "review"];
+export const phaseLabel = (phase: string, t: TFunction): string => tOr(t, `phase.${phase}`, phase);
 
 /** Gruppen der Zustände für Farbe und Chip (Board und Aufgabenseite benutzen dieselbe Zuordnung). */
 export type StatusGroup = "plan" | "wait" | "run" | "review" | "done" | "error" | "prio0";

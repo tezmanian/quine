@@ -3,9 +3,6 @@ import type { SettingsView } from "./types";
 /** Schlüssel der Einstellung (Register des Servers, Bereich `project`, Standard `false`). */
 export const PAUSED_KEY = "project.paused";
 
-/** Notiz auf Karten pausierter Projekte. */
-export const PAUSED_NOTE = "Projekt pausiert";
-
 /** Zusatz hinter dem Projektnamen in der Projektauswahl. */
 export const PAUSED_SUFFIX = "(pausiert)";
 

@@ -4,6 +4,8 @@ import { Button } from "@/components/ui/button";
 import { getProviders, startLogin } from "@/lib/api";
 import { callbackUrl, safeNext } from "@/lib/auth";
 import { getAuthState } from "@/lib/auth-mode";
+import { LanguageSwitch } from "@/components/language-switch";
+import { getT } from "@/i18n/server";
 import { headers } from "next/headers";
 import type { ProviderInfo, StartLoginResult } from "@/lib/types";
 
@@ -18,13 +20,14 @@ async function formFields(provider: ProviderInfo): Promise<Extract<StartLoginRes
 }
 
 export default async function LoginPage({ searchParams }: { searchParams: Promise<{ next?: string; error?: string }> }) {
+  const { t } = await getT();
   const params = await searchParams;
   const next = safeNext(params.next);
   const state = await getAuthState();
   const error = params.error ? params.error.slice(0, 300) : undefined;
   return (
     <main className="mx-auto max-w-sm space-y-4 px-4 py-12">
-      <h1 className="text-2xl font-semibold">Anmelden</h1>
+      <h1 className="text-2xl font-semibold">{t("auth.signIn")}</h1>
       {error && (
         <Alert variant="destructive" data-testid="login-error">
           {error}
@@ -32,21 +35,23 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
       )}
       {state === "unknown" && (
         <Alert variant="warning" data-testid="login-unreachable">
-          Der Server ist nicht erreichbar. Die Anmeldung ist möglich, sobald er antwortet; bitte die Seite danach neu laden.
+          {t("auth.serverUnreachable")}
         </Alert>
       )}
       {state === "inactive" && <LoginForm next={next} />}
       {state === "active" && <Providers next={next} />}
+      <LanguageSwitch />
     </main>
   );
 }
 
 async function Providers({ next }: { next: string }) {
+  const { t } = await getT();
   let providers: ProviderInfo[];
   try {
     providers = await getProviders();
   } catch {
-    return <Alert variant="warning">Die Anmeldeanbieter konnten nicht geladen werden. Bitte die Seite neu laden.</Alert>;
+    return <Alert variant="warning">{t("auth.providersFailed")}</Alert>;
   }
   const entries = await Promise.all(providers.map(async (p) => ({ p, fields: p.kind === "form" ? await formFields(p).catch(() => []) : [] })));
   return (
@@ -57,14 +62,14 @@ async function Providers({ next }: { next: string }) {
           <form key={p.id} method="get" action={`/auth/start/${encodeURIComponent(p.id)}`}>
             <input type="hidden" name="next" value={next} />
             <Button type="submit" data-testid={`login-${p.id}`}>
-              Mit {p.displayName} anmelden
+              {t("auth.signInWith", { provider: p.displayName })}
             </Button>
           </form>
         ) : (
           <ProviderForm key={p.id} provider={p.id} title={p.displayName} fields={fields} next={next} />
         ),
       )}
-      {entries.length === 0 && <p className="text-sm text-muted-foreground">Kein Anmeldeanbieter verfügbar.</p>}
+      {entries.length === 0 && <p className="text-sm text-muted-foreground">{t("auth.noProvider")}</p>}
     </div>
   );
 }

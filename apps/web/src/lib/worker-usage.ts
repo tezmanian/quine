@@ -1,3 +1,4 @@
+import type { TFunction } from "@/i18n/translate";
 import type { WorkerSettingsReport } from "./types";
 
 export interface WorkerUsage {
@@ -20,8 +21,8 @@ export function workerUsage(workers: readonly Pick<WorkerSettingsReport, "reacha
 }
 
 /** Text der Seitenleiste; `undefined` = Server nicht erreichbar. */
-export function workerUsageText(usage: WorkerUsage | undefined): string {
-  if (!usage) return "Worker: unbekannt";
-  if (usage.workers === 0) return "Worker: keiner gemeldet";
-  return `Worker: ${usage.used} von ${usage.capacity} Plätzen belegt`;
+export function workerUsageText(t: TFunction, usage: WorkerUsage | undefined): string {
+  if (!usage) return t("worker.usageUnknown");
+  if (usage.workers === 0) return t("worker.usageNone");
+  return t("worker.usage", { used: usage.used, capacity: usage.capacity });
 }

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { tDe } from "./helpers/i18n";
 import { workerUsage, workerUsageText } from "@/lib/worker-usage";
 
 const job = { jobId: "j", runId: "r", taskId: "t", kind: "build", startedAt: "2026-01-01T00:00:00Z" };
@@ -11,7 +12,7 @@ describe("Worker-Belegung", () => {
       { reachable: true, jobs: [], effective: eff(1) },
     ]);
     expect(usage).toEqual({ used: 2, capacity: 4, workers: 2 });
-    expect(workerUsageText(usage)).toBe("Worker: 2 von 4 Plätzen belegt");
+    expect(workerUsageText(tDe, usage)).toBe("Worker: 2 von 4 Plätzen belegt");
   });
 
   it("nicht erreichbare Worker zählen weder Jobs noch Plätze", () => {
@@ -28,8 +29,8 @@ describe("Worker-Belegung", () => {
   });
 
   it("Texte ohne Worker und ohne Daten", () => {
-    expect(workerUsageText(workerUsage([]))).toBe("Worker: keiner gemeldet");
-    expect(workerUsageText(workerUsage([{ reachable: false, jobs: [], effective: eff(2) }]))).toBe("Worker: keiner gemeldet");
-    expect(workerUsageText(undefined)).toBe("Worker: unbekannt");
+    expect(workerUsageText(tDe, workerUsage([]))).toBe("Worker: keiner gemeldet");
+    expect(workerUsageText(tDe, workerUsage([{ reachable: false, jobs: [], effective: eff(2) }]))).toBe("Worker: keiner gemeldet");
+    expect(workerUsageText(tDe, undefined)).toBe("Worker: unbekannt");
   });
 });

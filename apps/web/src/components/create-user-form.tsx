@@ -5,7 +5,8 @@ import { createLocalUserAction } from "@/app/actions";
 import { Button } from "@/components/ui/button";
 import { Input, NativeSelect } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { ROLE_LABEL } from "@/lib/permissions";
+import { useT } from "@/i18n/provider";
+import { roleLabel } from "@/lib/permissions";
 import type { UserRoleName } from "@/lib/types";
 import { FormFeedback } from "./form-feedback";
 import { OneTimePassword } from "./one-time-password";
@@ -14,6 +15,7 @@ const ROLES: UserRoleName[] = ["viewer", "member", "admin"];
 
 /** „Benutzer anlegen“ (Entscheidung 0023): Login, Anzeigename, Rolle; das Einmalpasswort erscheint einmal. */
 export function CreateUserForm() {
+  const t = useT();
   const [state, action, pending] = useActionState(createLocalUserAction, undefined);
   return (
     <form action={action} className="space-y-3 rounded-md border p-4" data-testid="create-user-form">
@@ -32,7 +34,7 @@ export function CreateUserForm() {
           <NativeSelect id="new-role" name="role" defaultValue="viewer">
             {ROLES.map((r) => (
               <option key={r} value={r}>
-                {ROLE_LABEL[r]}
+                {roleLabel(r, t)}
               </option>
             ))}
           </NativeSelect>

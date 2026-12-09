@@ -1,0 +1,282 @@
+{
+  "actions": {
+    "projectCreated": "Project created",
+    "rejectNeedsComment": "A comment is required when rejecting: it helps the next plan.",
+    "changesNeedText": "Please describe what should be changed.",
+    "changesRequestedPr": "Changes requested; the comment is also on the pull request.",
+    "changesRequested": "Changes requested.",
+    "unknownAction": "Unknown action",
+    "done": "Done",
+    "checkFields": "Please check the marked fields.",
+    "savedRestart": "Saved. Takes effect after the next server start.",
+    "saved": "Saved.",
+    "passwordLoginOff": "Password login is turned off: sign in through the provider instead.",
+    "serverUnreachableLogin": "The server is unreachable; signing in is possible again once it responds.",
+    "loginNotConfigured": "Login is not set up (QUINE_WEB_PASSWORD is missing).",
+    "wrongPassword": "The password is wrong.",
+    "unknownRole": "Unknown role",
+    "nothingToChange": "There is nothing to change.",
+    "userDisabled": "User disabled; their sessions have ended.",
+    "userEnabled": "User enabled.",
+    "roleChanged": "Role changed.",
+    "needBothPasswords": "Please enter the current and the new password.",
+    "passwordsDiffer": "The two new passwords do not match.",
+    "needLogin": "Please enter a login.",
+    "userCreated": "User created. The one-time password is shown only now.",
+    "userMissing": "User is missing",
+    "passwordReset": "Password reset; the user's sessions have ended. The one-time password is shown only now.",
+    "patchDeleted": "Patch deleted",
+    "nothingToSave": "There is nothing to save.",
+    "savedWorkers": "Saved. The workers pick up the values without a restart.",
+    "unknownSetting": "Unknown setting",
+    "projectMissing": "Project is missing",
+    "resetDone": "Reset",
+    "projectPaused": "Project paused",
+    "projectResumed": "Project resumed",
+    "unexpected": "Unexpected error in the web interface",
+    "pluginNotFound": "Plugin {name} not found"
+  },
+  "meta": {
+    "description": "Give tasks to coding agents, approve plans, review results"
+  },
+  "language": {
+    "label": "Language"
+  },
+  "common": {
+    "logout": "Log out",
+    "close": "Close",
+    "none": "–",
+    "unknownProject": "unknown project"
+  },
+  "status": {
+    "new": "New",
+    "triage": "Triage",
+    "waiting-for-info": "Waiting for information",
+    "planning": "Being planned",
+    "awaiting-approval": "Plan awaiting approval",
+    "approved": "Approved, waiting to start",
+    "queued": "Queued",
+    "running": "Running",
+    "in-review": "In review",
+    "rejected": "Plan rejected",
+    "done": "Done",
+    "failed": "Failed",
+    "cancelled": "Cancelled"
+  },
+  "runStatus": {
+    "queued": "waiting",
+    "running": "running",
+    "succeeded": "succeeded",
+    "failed": "failed",
+    "cancelled": "cancelled",
+    "limit-paused": "paused (plan limit)"
+  },
+  "phase": {
+    "analyze": "Analysis",
+    "plan": "Planning",
+    "build": "Implementation",
+    "check": "Checks",
+    "review": "Review"
+  },
+  "automation": {
+    "suggest": "Suggest (manual approval and start)",
+    "semi-auto": "Semi-automatic (manual approval, automatic start)",
+    "autopilot": "Autopilot (no approval)"
+  },
+  "role": {
+    "viewer": "Viewer",
+    "member": "Member",
+    "admin": "Admin"
+  },
+  "nav": {
+    "board": "Board",
+    "archive": "Archive",
+    "send": "Send task",
+    "projects": "Projects",
+    "plugins": "Plugins",
+    "settings": "Settings",
+    "main": "Main menu",
+    "skip": "Skip to content",
+    "menu": "Menu",
+    "menuClose": "Close menu",
+    "avatarOf": "Avatar of {name}"
+  },
+  "worker": {
+    "usageUnknown": "Workers: unknown",
+    "usageNone": "Workers: none reported",
+    "usage": "Workers: {used} of {capacity} slots busy",
+    "none": "No worker has reported in yet.",
+    "slots": "{used} of {capacity} busy, {free} free",
+    "all": "All workers",
+    "kind": {
+      "plan": "planning",
+      "build": "building",
+      "repairCi": "fixing CI",
+      "review": "reviewing"
+    },
+    "justStarted": "just started",
+    "since": "for {duration}",
+    "lessThanMinute": "< 1 min",
+    "unreachable": "unreachable",
+    "unreachableSince": "unreachable since {at}",
+    "runningOn": "Running on {worker}"
+  },
+  "pause": {
+    "note": "Project paused"
+  },
+  "card": {
+    "priority": "Priority {priority}",
+    "on": "on {refs}",
+    "for": "for {duration}",
+    "ciRunning": "CI running",
+    "ciFailed": "CI failing",
+    "waitingFor": "Waiting for: {text}",
+    "chip": {
+      "new": "New",
+      "triage": "Triage",
+      "waiting": "Waiting",
+      "planning": "Planning",
+      "planReady": "Plan ready",
+      "ready": "Ready",
+      "building": "Building",
+      "inReview": "In review",
+      "rejected": "Rejected",
+      "merged": "Merged",
+      "done": "Done",
+      "failed": "Failed",
+      "cancelled": "Cancelled"
+    },
+    "chipPr": "PR #{number}"
+  },
+  "board": {
+    "externalOpen": "{blocker} (open)",
+    "filter": {
+      "all": "All",
+      "tickets": "From tickets",
+      "blocked": "Blocked"
+    },
+    "needsPlans_one": "{count} plan is waiting for approval",
+    "needsPlans_other": "{count} plans are waiting for approval",
+    "needsReviews_one": "{count} pull request to review",
+    "needsReviews_other": "{count} pull requests to review",
+    "needsYou": "Needs you",
+    "title": "Board",
+    "searchLabel": "Search tasks",
+    "searchPlaceholder": "Title, #ticket, PR #",
+    "filterLabel": "Filter",
+    "newTask": "New task",
+    "empty": "No tasks yet.",
+    "emptyCreateProject": "Create a project first.",
+    "emptySendTask": "Send a task.",
+    "noMatch": "No task matches.",
+    "resetFilter": "Reset filters",
+    "countOf": "{shown} of {total}",
+    "showAll": "Show all"
+  },
+  "permission": {
+    "needsRole": "{what} requires the role “{role}”. Please ask an admin for the role."
+  },
+  "admin": {
+    "neverLoggedIn": "never"
+  },
+  "auth": {
+    "signIn": "Sign in",
+    "password": "Password",
+    "checking": "Checking …",
+    "serverUnreachable": "The server is unreachable. Signing in is possible as soon as it responds; please reload the page afterwards.",
+    "providersFailed": "The sign-in providers could not be loaded. Please reload the page.",
+    "signInWith": "Sign in with {provider}",
+    "noProvider": "No sign-in provider available."
+  },
+  "password": {
+    "title": "Change password",
+    "noSession": "The password can only be changed when signing in through an auth plugin.",
+    "mustChange": "Your password is a one-time password. Please choose your own now; all other pages are locked until then.",
+    "old": "Current password",
+    "new": "New password (12 to 256 characters)",
+    "confirm": "Repeat new password",
+    "changing": "Changing …"
+  },
+  "review": {
+    "noFindings": "No findings.",
+    "findings_one": "{count} finding, {important} important.",
+    "findings_other": "{count} findings, {important} important.",
+    "severity": {
+      "important": "important",
+      "minor": "minor"
+    },
+    "title": "Agent review",
+    "commit": "(commit {commit})"
+  },
+  "timeline": {
+    "created": "Task created",
+    "createdBy": "Task created by {name}",
+    "runStarted": "Run {phase} started",
+    "runSucceeded": "Run {phase} finished",
+    "runFailed": "Run {phase} failed",
+    "runCancelled": "Run {phase} cancelled",
+    "pullRequest": "Pull request #{number} opened",
+    "planWritten": "Plan {number} written",
+    "planApproved": "Plan {number} approved",
+    "planRejected": "Plan {number} rejected",
+    "by": " by {name}",
+    "reviewAgent": "Review agent: {headline}"
+  },
+  "task": {
+    "board": "Board",
+    "createdBy": "Created by {name} · {at}",
+    "ticketOnGithub": "Ticket {ref} on GitHub",
+    "ticketOnGithubShort": "Ticket on GitHub",
+    "priority": "Priority {priority}",
+    "noPlan": "No plan yet.",
+    "olderPlans": "Older plans",
+    "lastRun": "Last run",
+    "results": "Results",
+    "details": "Details",
+    "project": "Project",
+    "level": "Level",
+    "worker": "Worker",
+    "pullRequest": "Pull request",
+    "openPr": "Open pull request #{number} on the repo host (the diff is there)",
+    "waitingFor": "Waiting for",
+    "blocking": "Blocking",
+    "history": "History"
+  },
+  "projects": {
+    "title": "Projects",
+    "none": "No project yet. Create one on the right.",
+    "overviewLink": "Overview and settings",
+    "create": "Create project",
+    "tabOverview": "Overview",
+    "tabSettings": "Settings",
+    "tabs": "Project",
+    "repo": "Repo",
+    "ticketSystem": "Ticket system",
+    "trackerLabel": "{plugin} (label “{label}”)",
+    "noTracker": "none",
+    "level": "Level",
+    "parallelRuns": "Parallel runs",
+    "tasks": "Tasks",
+    "noTasks": "No tasks in this project yet.",
+    "taskCount_one": "{count} task",
+    "taskCount_other": "{count} tasks"
+  },
+  "workers": {
+    "title": "Workers",
+    "hint": "All reported workers with their effective values. A worker that has not reported for more than 5 minutes counts as unreachable. Running jobs are reported by the worker itself (every 60 seconds and before each pickup); they are only as current as its last report. You set the values in the {settings}.",
+    "settingsLink": "settings"
+  },
+  "run": {
+    "noEvents": "No events yet."
+  },
+  "errors": {
+    "password_change_required": "The password must be changed first",
+    "import_expired": "The import file has expired or is unknown, please upload it again",
+    "export_running": "An export is already running; please wait until it has finished",
+    "import_running": "An import is already running; please wait until it has finished",
+    "empty_upload": "The upload is empty: the export file is missing from the body",
+    "busy": "Signing in is overloaded right now. Please try again in a moment.",
+    "login_taken": "This login is already taken.",
+    "no_changes": "The repair did not change the branch (the head commit is the same as with the failing CI)"
+  }
+}

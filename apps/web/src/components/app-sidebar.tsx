@@ -5,6 +5,8 @@ import { usePathname } from "next/navigation";
 import { Suspense, useEffect, useRef, useState } from "react";
 import { logoutAction } from "@/app/actions";
 import { Button } from "@/components/ui/button";
+import { LanguageSwitch } from "@/components/language-switch";
+import { useT } from "@/i18n/provider";
 import { Logo, NavIconSvg } from "@/components/nav-icons";
 import { ProjectSelect } from "@/components/project-select";
 import { UserMenu } from "@/components/user-menu";
@@ -32,11 +34,12 @@ export interface AppSidebarProps {
 
 function PasswordLogout({ user }: { user: SidebarUser | undefined }) {
   const { disconnect } = useEvents();
+  const t = useT();
   if (user) return <UserMenu name={user.name} role={user.role} avatarUrl={user.avatarUrl} withTestIds={false} />;
   return (
     <form action={logoutAction} onSubmit={() => disconnect()}>
       <Button type="submit" variant="outline" size="sm" className="w-full">
-        Abmelden
+        {t("common.logout")}
       </Button>
     </form>
   );
@@ -47,6 +50,7 @@ function PasswordLogout({ user }: { user: SidebarUser | undefined }) {
  * Benutzer ohnehin sieht. Das Menü schließt mit Escape und bei jeder Navigation; alles bleibt per Tastatur bedienbar.
  */
 export function AppSidebar({ projects, workers, user, login }: AppSidebarProps) {
+  const t = useT();
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
   const toggle = useRef<HTMLButtonElement>(null);
@@ -66,7 +70,7 @@ export function AppSidebar({ projects, workers, user, login }: AppSidebarProps) 
   return (
     <aside className="border-b border-sidebar-border bg-sidebar md:sticky md:top-0 md:h-screen md:w-60 md:shrink-0 md:border-b-0 md:border-r" data-testid="sidebar">
       <a href="#inhalt" className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:rounded-md focus:bg-card focus:px-3 focus:py-2 focus:text-sm focus:shadow">
-        Zum Inhalt
+        {t("nav.skip")}
       </a>
       <div className="flex h-full flex-col">
         <div className="flex items-center justify-between gap-2 px-4 py-3">
@@ -82,14 +86,14 @@ export function AppSidebar({ projects, workers, user, login }: AppSidebarProps) 
             aria-controls="sidebar-panel"
             onClick={() => setOpen((v) => !v)}
           >
-            {open ? "Menü schließen" : "Menü"}
+            {open ? t("nav.menuClose") : t("nav.menu")}
           </button>
         </div>
         <div id="sidebar-panel" className={`${open ? "flex" : "hidden"} min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-3 pb-4 md:flex`}>
           <Suspense fallback={null}>
             <ProjectSelect projects={projects} />
           </Suspense>
-          <nav aria-label="Hauptmenü" className="flex-1">
+          <nav aria-label={t("nav.main")} className="flex-1">
             <ul className="space-y-1">
               {NAV_ITEMS.map((item) => {
                 const active = isActive(item.href, pathname);
@@ -101,7 +105,7 @@ export function AppSidebar({ projects, workers, user, login }: AppSidebarProps) 
                       className={`flex h-10 items-center gap-3 rounded-md px-3 text-sm ${active ? "bg-border font-medium text-foreground" : "text-muted-foreground hover:bg-accent hover:text-foreground"}`}
                     >
                       <NavIconSvg icon={item.icon} />
-                      {item.label}
+                      {t(item.labelKey)}
                     </Link>
                   </li>
                 );
@@ -111,6 +115,7 @@ export function AppSidebar({ projects, workers, user, login }: AppSidebarProps) 
           <div className="space-y-3 border-t border-sidebar-border pt-3">
             <WorkerPanel data={workers} />
             <SidebarRefresh />
+            <LanguageSwitch />
             {login === "auth" && user && <UserMenu name={user.name} role={user.role} avatarUrl={user.avatarUrl} />}
             {login === "password" && <PasswordLogout user={user} />}
           </div>

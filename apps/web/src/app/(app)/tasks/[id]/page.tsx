@@ -8,12 +8,13 @@ import { RunPatch } from "@/components/run-patch";
 import { RunReview } from "@/components/run-review";
 import { TaskControls } from "@/components/task-controls";
 import { TaskSteps } from "@/components/task-steps";
+import { getT } from "@/i18n/server";
 import { TaskTimeline } from "@/components/task-timeline";
 import { getProject, getRunReview, getSettings, getTask, getUserNames, listPlans, listRuns, listTasks } from "@/lib/api";
 import { externalBlockerText } from "@/lib/board";
 import { showsPatch } from "@/lib/patch";
 import { ServerError } from "@/lib/server-client";
-import { AUTOMATION_LABELS, GROUP_CHIP, statusChip, statusLabel } from "@/lib/status";
+import { GROUP_CHIP, automationLabel, statusChip, statusLabel } from "@/lib/status";
 import { blockedTasks } from "@/lib/task-blocking";
 import { buildSteps, taskRef } from "@/lib/task-steps";
 import { buildTimeline, planTimes } from "@/lib/task-timeline";
@@ -23,9 +24,10 @@ import { displayUser } from "@/lib/user-names";
 export const dynamic = "force-dynamic";
 
 const chipClass = "inline-flex items-center rounded-md px-2 py-0.5 text-xs font-medium";
-const dateTime = (at: string): string => new Intl.DateTimeFormat("de-DE", { dateStyle: "short", timeStyle: "short" }).format(new Date(at));
 
 export default async function TaskPage({ params }: { params: Promise<{ id: string }> }) {
+  const ctx = await getT();
+  const { t, format } = ctx;
   const { id } = await params;
   let task;
   try {
@@ -49,7 +51,7 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
 
   const ref = taskRef(task);
   const steps = buildSteps({ status: task.status, sourceKind: task.source.kind, runs, plans });
-  const timeline = buildTimeline(task, runs, plans, reviews, names);
+  const timeline = buildTimeline(t, task, runs, plans, reviews, names);
   const times = planTimes(plans, runs);
   const blocking = blockedTasks(id, allTasks);
   const current = plans.at(-1);
@@ -60,7 +62,7 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
   const logRuns = runs.map((r) => ({ id: r.id, phase: r.phase, status: r.status }));
   const chip = statusChip(task.status);
   // Läuft ein Job der Aufgabe, steht er in den Details (Meldung des Workers, höchstens 60 s alt).
-  const running = jobsByTask(settings ? workerInfos(settings.workers, [task], [project]) : []).get(id);
+  const running = jobsByTask(settings ? workerInfos(ctx, settings.workers, [task], [project]) : []).get(id);
 
   return (
     <div className="space-y-6">
@@ -69,7 +71,7 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
       <header className="space-y-3">
         <p className="text-sm text-muted-foreground">
           <Link href="/" className="underline">
-            Board
+            {t("task.board")}
           </Link>{" "}
           / {project.name} / {ref.text}
         </p>
@@ -78,21 +80,21 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
         </h1>
         <div className="flex flex-wrap items-center gap-3">
           <span className={chipClass} style={chip} data-testid="task-status">
-            {statusLabel(task.status)}
+            {statusLabel(task.status, t)}
           </span>
           {task.priority <= 1 && (
             <span className={chipClass} style={GROUP_CHIP.prio0} data-testid="task-priority">
-              Prio {task.priority}
+              {t("task.priority", { priority: task.priority })}
             </span>
           )}
           {task.source.url && (
             <a href={task.source.url} target="_blank" rel="noreferrer" className="text-sm underline" data-testid="ticket-link">
-              {ref.ticket ? `Ticket ${ref.text} auf GitHub` : "Ticket auf GitHub"}
+              {ref.ticket ? t("task.ticketOnGithub", { ref: ref.text }) : t("task.ticketOnGithubShort")}
             </a>
           )}
           {creator !== undefined && (
             <span className="text-xs text-muted-foreground" data-testid="task-created-by">
-              Angelegt von {creator} · {dateTime(task.createdAt)}
+              {t("task.createdBy", { name: creator, at: format.dateTime(task.createdAt) })}
             </span>
           )}
           <div className="ml-auto">
@@ -105,23 +107,23 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
 
       <div className="grid gap-6 min-[1100px]:grid-cols-[minmax(0,1fr)_320px]">
         <div className="min-w-0 space-y-6">
-          {current ? <PlanCard taskId={id} plan={current} number={plans.length} createdAt={times.get(current.id)} status={task.status} sourceKind={task.source.kind} /> : <p className="text-sm text-muted-foreground">Noch kein Plan.</p>}
+          {current ? <PlanCard taskId={id} plan={current} number={plans.length} createdAt={times.get(current.id)} status={task.status} sourceKind={task.source.kind} /> : <p className="text-sm text-muted-foreground">{t("task.noPlan")}</p>}
           {older.length > 0 && (
-            <section className="space-y-2" aria-label="Ältere Pläne">
-              <h2 className="text-sm font-semibold">Ältere Pläne</h2>
+            <section className="space-y-2" aria-label={t("task.olderPlans")}>
+              <h2 className="text-sm font-semibold">{t("task.olderPlans")}</h2>
               {older.map((plan, i) => (
                 <OlderPlan key={plan.id} plan={plan} number={i + 1} createdAt={times.get(plan.id)} names={names} />
               ))}
             </section>
           )}
 
-          <section className="space-y-2" aria-label="Letzter Lauf">
-            <h2 className="text-sm font-semibold">Letzter Lauf</h2>
+          <section className="space-y-2" aria-label={t("task.lastRun")}>
+            <h2 className="text-sm font-semibold">{t("task.lastRun")}</h2>
             <LastRun runs={logRuns} />
           </section>
 
           {(runs.some(showsPatch) || reviews.length > 0 || runs.some((r) => r.summary)) && (
-            <section className="space-y-3" aria-label="Ergebnisse">
+            <section className="space-y-3" aria-label={t("task.results")}>
               {runs.filter(showsPatch).map((r) => (
                 <RunPatch key={r.id} taskId={id} run={r} />
               ))}
@@ -144,32 +146,32 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
         </div>
 
         <aside className="min-w-0 space-y-6">
-          <section className="space-y-2 rounded-lg border p-4" aria-label="Details">
-            <h2 className="text-sm font-semibold">Details</h2>
+          <section className="space-y-2 rounded-lg border p-4" aria-label={t("task.details")}>
+            <h2 className="text-sm font-semibold">{t("task.details")}</h2>
             <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-2 text-sm">
-              <dt className="text-muted-foreground">Projekt</dt>
+              <dt className="text-muted-foreground">{t("task.project")}</dt>
               <dd>{project.name}</dd>
-              <dt className="text-muted-foreground">Stufe</dt>
-              <dd>{AUTOMATION_LABELS[project.automation] ?? project.automation}</dd>
+              <dt className="text-muted-foreground">{t("task.level")}</dt>
+              <dd>{automationLabel(project.automation, t)}</dd>
               {running && (
                 <>
-                  <dt className="text-muted-foreground">Worker</dt>
+                  <dt className="text-muted-foreground">{t("task.worker")}</dt>
                   <dd data-testid="task-running-on">
-                    Läuft auf {running.worker.shortName} (<JobRuntime startedAt={running.job.startedAt} />)
+                    {t("worker.runningOn", { worker: running.worker.shortName })} (<JobRuntime startedAt={running.job.startedAt} />)
                   </dd>
                 </>
               )}
-              <dt className="text-muted-foreground">Pull Request</dt>
+              <dt className="text-muted-foreground">{t("task.pullRequest")}</dt>
               <dd>
                 {task.pullRequest ? (
                   <a href={task.pullRequest.url} target="_blank" rel="noreferrer" className="underline" data-testid="pr-link">
-                    Pull Request #{task.pullRequest.number} auf dem Repo-Hoster öffnen (dort steht der Diff)
+                    {t("task.openPr", { number: task.pullRequest.number })}
                   </a>
                 ) : (
                   "–"
                 )}
               </dd>
-              <dt className="text-muted-foreground">Wartet auf</dt>
+              <dt className="text-muted-foreground">{t("task.waitingFor")}</dt>
               <dd data-testid={waiting ? "task-blocked" : undefined}>
                 {!waiting && "–"}
                 <ul className="space-y-0.5">
@@ -178,24 +180,24 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
                       <Link href={`/tasks/${b.id}`} className="underline">
                         {b.id.slice(0, 8)}
                       </Link>{" "}
-                      ({statusLabel(b.status)})
+                      ({statusLabel(b.status, t)})
                     </li>
                   ))}
                   {external.map((e) => (
-                    <li key={e}>{externalBlockerText([e])}</li>
+                    <li key={e}>{externalBlockerText(t, [e])}</li>
                   ))}
                 </ul>
               </dd>
-              <dt className="text-muted-foreground">Blockiert</dt>
+              <dt className="text-muted-foreground">{t("task.blocking")}</dt>
               <dd data-testid="task-blocking">
                 {blocking.length === 0 && "–"}
                 <ul className="space-y-0.5">
-                  {blocking.map((t) => (
-                    <li key={t.id}>
-                      <Link href={`/tasks/${t.id}`} className="underline">
-                        {t.title}
+                  {blocking.map((x) => (
+                    <li key={x.id}>
+                      <Link href={`/tasks/${x.id}`} className="underline">
+                        {x.title}
                       </Link>{" "}
-                      ({statusLabel(t.status)})
+                      ({statusLabel(x.status, t)})
                     </li>
                   ))}
                 </ul>
@@ -203,8 +205,8 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
             </dl>
           </section>
 
-          <section className="space-y-3" aria-label="Verlauf">
-            <h2 className="text-lg font-semibold">Verlauf</h2>
+          <section className="space-y-3" aria-label={t("task.history")}>
+            <h2 className="text-lg font-semibold">{t("task.history")}</h2>
             <TaskTimeline entries={timeline} />
           </section>
         </aside>

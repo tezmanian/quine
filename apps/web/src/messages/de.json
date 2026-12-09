@@ -1,0 +1,282 @@
+{
+  "actions": {
+    "projectCreated": "Projekt angelegt",
+    "rejectNeedsComment": "Beim Ablehnen ist ein Kommentar Pflicht: Er hilft dem nächsten Plan.",
+    "changesNeedText": "Bitte beschreiben, was geändert werden soll.",
+    "changesRequestedPr": "Änderungen angefordert; der Kommentar steht auch am Pull Request.",
+    "changesRequested": "Änderungen angefordert.",
+    "unknownAction": "Unbekannte Aktion",
+    "done": "Erledigt",
+    "checkFields": "Bitte die markierten Felder prüfen.",
+    "savedRestart": "Gespeichert. Gilt nach dem nächsten Start des Servers.",
+    "saved": "Gespeichert.",
+    "passwordLoginOff": "Die Anmeldung mit Passwort ist abgeschaltet: Es gilt die Anmeldung über den Anbieter.",
+    "serverUnreachableLogin": "Der Server ist nicht erreichbar; die Anmeldung ist erst wieder möglich, wenn er antwortet.",
+    "loginNotConfigured": "Die Anmeldung ist nicht eingerichtet (QUINE_WEB_PASSWORD fehlt).",
+    "wrongPassword": "Das Passwort stimmt nicht.",
+    "unknownRole": "Unbekannte Rolle",
+    "nothingToChange": "Es gibt nichts zu ändern.",
+    "userDisabled": "Benutzer gesperrt; seine Sitzungen sind beendet.",
+    "userEnabled": "Benutzer entsperrt.",
+    "roleChanged": "Rolle geändert.",
+    "needBothPasswords": "Bitte das bisherige und das neue Passwort eingeben.",
+    "passwordsDiffer": "Die beiden neuen Passwörter sind nicht gleich.",
+    "needLogin": "Bitte einen Login eingeben.",
+    "userCreated": "Benutzer angelegt. Das Einmalpasswort wird nur jetzt angezeigt.",
+    "userMissing": "Benutzer fehlt",
+    "passwordReset": "Passwort zurückgesetzt; die Sitzungen des Benutzers sind beendet. Das Einmalpasswort wird nur jetzt angezeigt.",
+    "patchDeleted": "Patch gelöscht",
+    "nothingToSave": "Es gibt nichts zu speichern.",
+    "savedWorkers": "Gespeichert. Die Worker übernehmen die Werte ohne Neustart.",
+    "unknownSetting": "Unbekannte Einstellung",
+    "projectMissing": "Projekt fehlt",
+    "resetDone": "Zurückgesetzt",
+    "projectPaused": "Projekt pausiert",
+    "projectResumed": "Projekt fortgesetzt",
+    "unexpected": "Unerwarteter Fehler in der Web-Oberfläche",
+    "pluginNotFound": "Plugin {name} nicht gefunden"
+  },
+  "meta": {
+    "description": "Aufgaben an Coding-Agenten geben, Pläne freigeben, Ergebnisse prüfen"
+  },
+  "language": {
+    "label": "Sprache"
+  },
+  "common": {
+    "logout": "Abmelden",
+    "close": "Schließen",
+    "none": "–",
+    "unknownProject": "unbekanntes Projekt"
+  },
+  "status": {
+    "new": "Neu",
+    "triage": "Einordnung",
+    "waiting-for-info": "Wartet auf Angaben",
+    "planning": "Wird geplant",
+    "awaiting-approval": "Plan wartet auf Freigabe",
+    "approved": "Freigegeben, wartet auf Start",
+    "queued": "In der Warteschlange",
+    "running": "Läuft",
+    "in-review": "In Prüfung",
+    "rejected": "Plan abgelehnt",
+    "done": "Erledigt",
+    "failed": "Fehlgeschlagen",
+    "cancelled": "Abgebrochen"
+  },
+  "runStatus": {
+    "queued": "wartet",
+    "running": "läuft",
+    "succeeded": "erfolgreich",
+    "failed": "fehlgeschlagen",
+    "cancelled": "abgebrochen",
+    "limit-paused": "pausiert (Abo-Limit)"
+  },
+  "phase": {
+    "analyze": "Analyse",
+    "plan": "Planung",
+    "build": "Umsetzung",
+    "check": "Prüfung",
+    "review": "Review"
+  },
+  "automation": {
+    "suggest": "Vorschlag (Freigabe und Start von Hand)",
+    "semi-auto": "Halbautomatisch (Freigabe von Hand, Start automatisch)",
+    "autopilot": "Autopilot (ohne Freigabe)"
+  },
+  "role": {
+    "viewer": "Betrachter",
+    "member": "Mitglied",
+    "admin": "Admin"
+  },
+  "nav": {
+    "board": "Board",
+    "archive": "Archiv",
+    "send": "Aufgabe senden",
+    "projects": "Projekte",
+    "plugins": "Plugins",
+    "settings": "Einstellungen",
+    "main": "Hauptmenü",
+    "skip": "Zum Inhalt",
+    "menu": "Menü",
+    "menuClose": "Menü schließen",
+    "avatarOf": "Avatar von {name}"
+  },
+  "worker": {
+    "usageUnknown": "Worker: unbekannt",
+    "usageNone": "Worker: keiner gemeldet",
+    "usage": "Worker: {used} von {capacity} Plätzen belegt",
+    "none": "Bisher hat sich kein Worker gemeldet.",
+    "slots": "{used} von {capacity} belegt, {free} frei",
+    "all": "Alle Worker",
+    "kind": {
+      "plan": "plant",
+      "build": "baut",
+      "repairCi": "repariert CI",
+      "review": "prüft"
+    },
+    "justStarted": "gerade gestartet",
+    "since": "seit {duration}",
+    "lessThanMinute": "< 1 min",
+    "unreachable": "nicht erreichbar",
+    "unreachableSince": "nicht erreichbar seit {at}",
+    "runningOn": "Läuft auf {worker}"
+  },
+  "pause": {
+    "note": "Projekt pausiert"
+  },
+  "card": {
+    "priority": "Prio {priority}",
+    "on": "auf {refs}",
+    "for": "seit {duration}",
+    "ciRunning": "CI läuft",
+    "ciFailed": "CI rot",
+    "waitingFor": "Wartet auf: {text}",
+    "chip": {
+      "new": "Neu",
+      "triage": "Einordnung",
+      "waiting": "Wartet",
+      "planning": "Plant",
+      "planReady": "Plan bereit",
+      "ready": "Bereit",
+      "building": "Baut",
+      "inReview": "In Prüfung",
+      "rejected": "Abgelehnt",
+      "merged": "Gemergt",
+      "done": "Erledigt",
+      "failed": "Fehlgeschlagen",
+      "cancelled": "Abgebrochen"
+    },
+    "chipPr": "PR #{number}"
+  },
+  "board": {
+    "externalOpen": "{blocker} (offen)",
+    "filter": {
+      "all": "Alle",
+      "tickets": "Aus Tickets",
+      "blocked": "Blockiert"
+    },
+    "needsPlans_one": "{count} Plan wartet auf Freigabe",
+    "needsPlans_other": "{count} Pläne warten auf Freigabe",
+    "needsReviews_one": "{count} Pull Request zu prüfen",
+    "needsReviews_other": "{count} Pull Requests zu prüfen",
+    "needsYou": "Braucht dich",
+    "title": "Board",
+    "searchLabel": "Aufgaben suchen",
+    "searchPlaceholder": "Titel, #Ticket, PR #",
+    "filterLabel": "Filter",
+    "newTask": "Neue Aufgabe",
+    "empty": "Noch keine Aufgaben.",
+    "emptyCreateProject": "Zuerst ein Projekt anlegen.",
+    "emptySendTask": "Eine Aufgabe senden.",
+    "noMatch": "Keine Aufgabe passt.",
+    "resetFilter": "Filter zurücksetzen",
+    "countOf": "{shown} von {total}",
+    "showAll": "Alle anzeigen"
+  },
+  "permission": {
+    "needsRole": "Für {what} ist die Rolle „{role}“ nötig. Bitte einen Admin um die Rolle bitten."
+  },
+  "admin": {
+    "neverLoggedIn": "noch nie"
+  },
+  "auth": {
+    "signIn": "Anmelden",
+    "password": "Passwort",
+    "checking": "Wird geprüft …",
+    "serverUnreachable": "Der Server ist nicht erreichbar. Die Anmeldung ist möglich, sobald er antwortet; bitte die Seite danach neu laden.",
+    "providersFailed": "Die Anmeldeanbieter konnten nicht geladen werden. Bitte die Seite neu laden.",
+    "signInWith": "Mit {provider} anmelden",
+    "noProvider": "Kein Anmeldeanbieter verfügbar."
+  },
+  "password": {
+    "title": "Passwort ändern",
+    "noSession": "Das Passwort lässt sich nur mit einer Anmeldung über ein auth-Plugin ändern.",
+    "mustChange": "Ihr Passwort ist ein Einmalpasswort. Bitte wählen Sie jetzt ein eigenes; bis dahin sind alle anderen Seiten gesperrt.",
+    "old": "Bisheriges Passwort",
+    "new": "Neues Passwort (12 bis 256 Zeichen)",
+    "confirm": "Neues Passwort wiederholen",
+    "changing": "Wird geändert …"
+  },
+  "review": {
+    "noFindings": "Keine Befunde.",
+    "findings_one": "{count} Befund, davon {important} wichtig.",
+    "findings_other": "{count} Befunde, davon {important} wichtig.",
+    "severity": {
+      "important": "wichtig",
+      "minor": "gering"
+    },
+    "title": "Review des Agenten",
+    "commit": "(Commit {commit})"
+  },
+  "timeline": {
+    "created": "Aufgabe angelegt",
+    "createdBy": "Aufgabe angelegt von {name}",
+    "runStarted": "Lauf {phase} gestartet",
+    "runSucceeded": "Lauf {phase} beendet",
+    "runFailed": "Lauf {phase} fehlgeschlagen",
+    "runCancelled": "Lauf {phase} abgebrochen",
+    "pullRequest": "Pull Request #{number} geöffnet",
+    "planWritten": "Plan {number} geschrieben",
+    "planApproved": "Plan {number} freigegeben",
+    "planRejected": "Plan {number} abgelehnt",
+    "by": " von {name}",
+    "reviewAgent": "Review-Agent: {headline}"
+  },
+  "task": {
+    "board": "Board",
+    "createdBy": "Angelegt von {name} · {at}",
+    "ticketOnGithub": "Ticket {ref} auf GitHub",
+    "ticketOnGithubShort": "Ticket auf GitHub",
+    "priority": "Prio {priority}",
+    "noPlan": "Noch kein Plan.",
+    "olderPlans": "Ältere Pläne",
+    "lastRun": "Letzter Lauf",
+    "results": "Ergebnisse",
+    "details": "Details",
+    "project": "Projekt",
+    "level": "Stufe",
+    "worker": "Worker",
+    "pullRequest": "Pull Request",
+    "openPr": "Pull Request #{number} auf dem Repo-Hoster öffnen (dort steht der Diff)",
+    "waitingFor": "Wartet auf",
+    "blocking": "Blockiert",
+    "history": "Verlauf"
+  },
+  "projects": {
+    "title": "Projekte",
+    "none": "Noch kein Projekt. Rechts eines anlegen.",
+    "overviewLink": "Übersicht und Einstellungen",
+    "create": "Projekt anlegen",
+    "tabOverview": "Übersicht",
+    "tabSettings": "Einstellungen",
+    "tabs": "Projekt",
+    "repo": "Repo",
+    "ticketSystem": "Ticketsystem",
+    "trackerLabel": "{plugin} (Label „{label}“)",
+    "noTracker": "keines",
+    "level": "Stufe",
+    "parallelRuns": "Parallele Läufe",
+    "tasks": "Aufgaben",
+    "noTasks": "Noch keine Aufgaben in diesem Projekt.",
+    "taskCount_one": "{count} Aufgabe",
+    "taskCount_other": "{count} Aufgaben"
+  },
+  "workers": {
+    "title": "Worker",
+    "hint": "Alle gemeldeten Worker mit ihren wirksamen Werten. Ein Worker, der länger als 5 Minuten nichts gemeldet hat, gilt als nicht erreichbar. Laufende Jobs meldet der Worker selbst (alle 60 Sekunden und vor jedem Abholen); sie sind nur so aktuell wie seine letzte Meldung. Die Werte stellen Sie in den {settings} ein.",
+    "settingsLink": "Einstellungen"
+  },
+  "run": {
+    "noEvents": "Noch keine Ereignisse."
+  },
+  "errors": {
+    "password_change_required": "Das Passwort muss zuerst geändert werden",
+    "import_expired": "Die Importdatei ist abgelaufen oder unbekannt, bitte erneut hochladen",
+    "export_running": "Es läuft schon ein Export; bitte warten, bis er fertig ist",
+    "import_running": "Es läuft schon ein Import; bitte warten, bis er fertig ist",
+    "empty_upload": "Der Upload ist leer: Es fehlt die Exportdatei im Body",
+    "busy": "Die Anmeldung ist gerade überlastet. Bitte gleich noch einmal versuchen.",
+    "login_taken": "Dieser Login ist schon vergeben.",
+    "no_changes": "Die Reparatur hat den Branch nicht verändert (der Kopf-Commit ist derselbe wie bei der roten CI)"
+  }
+}
