@@ -17,7 +17,7 @@ const task = (over: Partial<TaskView> = {}): TaskView => ({
   blockedBy: [],
   ...over,
 });
-const ticket = (id: string, over: Partial<TaskView> = {}) => task({ source: { kind: "github", externalId: `acme/x#${id}` } as TaskView["source"], ...over });
+const ticket = (id: string, over: Partial<TaskView> = {}) => task({ source: { kind: "tracker", externalId: `acme/x#${id}` }, ...over });
 const titles = (list: TaskView[]) => list.map((t) => t.title);
 
 describe("filterTasks: Suche", () => {

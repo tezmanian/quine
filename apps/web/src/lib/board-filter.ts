@@ -91,7 +91,8 @@ export function needsYou(tasks: readonly TaskView[], projectId?: string): NeedsY
   const entry = (key: NeedsYouEntry["key"], status: string, text: (n: number) => string): NeedsYouEntry[] => {
     const list = live.filter((t) => t.status === status);
     if (list.length === 0) return [];
-    return [{ key, text: text(list.length), href: list.length === 1 ? `/tasks/${list[0].id}` : boardHref({ projectId, status }) }];
+    const first = list[0];
+    return [{ key, text: text(list.length), href: list.length === 1 && first ? `/tasks/${first.id}` : boardHref({ projectId, status }) }];
   };
   return [
     ...entry("plans", "awaiting-approval", (n) => (n === 1 ? "1 Plan wartet auf Freigabe" : `${n} Pläne warten auf Freigabe`)),
