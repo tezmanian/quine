@@ -6,7 +6,6 @@ test.afterEach(async () => {
   await cleanup?.();
 });
 
-// Läuft bewusst nach smoke.spec.ts (Dateiname „zz-“): Der Smoke-Test scheitert, wenn vorher ein anderer e2e-Test lief (#154).
 /** Board-Kopf: Filter „Blockiert“ zeigt nur die blockierte Karte. Aufgaben entstehen über die Server-API, nicht über die UI. */
 test("Filter „Blockiert“ zeigt nur blockierte Karten", async ({ page, request }) => {
   const api = `http://127.0.0.1:${SERVER_PORT}`;
