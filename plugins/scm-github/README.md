@@ -16,7 +16,7 @@
 | `cloneUrl(repoUrl)` | `https://github.com/<owner>/<repo>.git`, nie mit Zugangsdaten |
 | `gitAuth(repoUrl)` | `GIT_CONFIG_COUNT=1`, `GIT_CONFIG_KEY_0=http.https://github.com/.extraheader`, `GIT_CONFIG_VALUE_0=AUTHORIZATION: basic <base64(x-access-token:TOKEN)>`; nur für einen Git-Prozess, nie loggen |
 | `openPullRequest` | `pulls.create`; gibt es für den Branch schon einen offenen PR (422), wird er zurückgegeben |
-| `getPullRequest` | `open`, `closed` oder `merged` |
+| `getPullRequest` | `open`, `closed` oder `merged`; dazu `mergeable` (Entscheidung 0027): `false` nur bei echten Konflikten mit dem Ziel-Branch (`mergeable: false` bei GitHub, nicht `mergeable_state` wie `blocked` oder `behind`), `true` wenn mergebar, fehlt, solange GitHub noch rechnet (`null`) |
 | `comment` | Kommentar unter dem PR (`issues.createComment`) |
 | `getChecks` | Kopf-Commit des PR und die Check-Runs dazu (paginiert), abgebildet auf `CheckRun`; bei 403 (fein granuliertes Token) die Jobs der Workflow-Läufe zum Kopf-Commit über die Actions-API |
 | `getCheckLog` | Ende des Job-Logs (höchstens `maxBytes`), ohne ANSI-Sequenzen und ohne Token. GitHub leitet auf einen anderen Host weiter (vorab signierte Adresse): Das Plugin folgt von Hand, nur über https und nur zu `*.actions.githubusercontent.com` und `*.blob.core.windows.net`, und schickt dorthin **keinen** Authorization-Header |

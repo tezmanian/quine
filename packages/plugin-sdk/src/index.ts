@@ -106,6 +106,7 @@ export type WorkflowEvent =
   | "retry"
   | "changes-requested" // Review: Änderungen angefordert
   | "checks-failed" // CI des PR ist rot: in-review → queued (Reparatur, Entscheidung 0022)
+  | "fix-requested" // Nachbesserung auf dem PR-Branch: in-review → queued, Entscheidung 0027
   | "merged"
   | "pr-closed"
   | "cancel";
@@ -246,6 +247,8 @@ export interface PullRequest {
   number: number;
   url: string;
   state: "open" | "merged" | "closed";
+  /** false = nicht mergebar wegen Konflikten mit dem Ziel-Branch; undefined = unbekannt (Hoster rechnet noch) */
+  mergeable?: boolean;
 }
 
 /** Ein CI-Lauf zum Kopf-Commit eines Pull Requests (Entscheidung 0022). */

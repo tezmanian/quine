@@ -139,9 +139,12 @@ export function describeError(error: unknown, action: string, token: string | un
   return new ScmError(scrub(text, token), e.status);
 }
 
-function toPullRequest(data: { number: number; html_url: string; state: string; merged?: boolean | null; merged_at?: string | null }): PullRequest {
+function toPullRequest(data: { number: number; html_url: string; state: string; merged?: boolean | null; merged_at?: string | null; mergeable?: boolean | null }): PullRequest {
   const merged = data.merged === true || (data.merged_at !== null && data.merged_at !== undefined);
-  return { number: data.number, url: data.html_url, state: merged ? "merged" : data.state === "open" ? "open" : "closed" };
+  const pr: PullRequest = { number: data.number, url: data.html_url, state: merged ? "merged" : data.state === "open" ? "open" : "closed" };
+  // `mergeable` sagt nur etwas über Konflikte (nicht über Checks oder Regeln). `null`/fehlend: GitHub rechnet noch → unbekannt.
+  if (typeof data.mergeable === "boolean") pr.mergeable = data.mergeable;
+  return pr;
 }
 
 /** GitHub als Repo-Hoster (`ScmProvider`), Zugriff über Octokit mit dem Token aus dem Secret `GITHUB_TOKEN`. */
