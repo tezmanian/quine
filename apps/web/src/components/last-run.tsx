@@ -16,10 +16,24 @@ export function LastRun({ runs }: { runs: LogRun[] }) {
   const box = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true); // Ref statt State: kein Rennen mit dem Effekt
   const [showEnd, setShowEnd] = useState(false);
+  const autoTop = useRef<number | null>(null); // Position nach unserem eigenen Scrollen
+
+  // Das Scroll-Ereignis eines programmatischen Scrollens kommt asynchron. Wächst der Inhalt bis dahin, ergäbe die Messung
+  // „nicht unten“ und das Mitscrollen wäre dauerhaft aus. Solche Ereignisse werden übergangen.
+  const scrollToEnd = (el: HTMLDivElement) => {
+    const before = el.scrollTop;
+    el.scrollTop = el.scrollHeight;
+    autoTop.current = el.scrollTop !== before ? el.scrollTop : null;
+  };
 
   const onScroll = () => {
     const el = box.current;
     if (!el) return;
+    if (autoTop.current !== null && el.scrollTop === autoTop.current) {
+      autoTop.current = null;
+      return;
+    }
+    autoTop.current = null;
     atBottom.current = isAtBottom(el);
     setShowEnd(showJumpToEnd(atBottom.current, lines.length > 0));
   };
@@ -27,14 +41,14 @@ export function LastRun({ runs }: { runs: LogRun[] }) {
   useEffect(() => {
     const el = box.current;
     if (!el) return;
-    if (atBottom.current) el.scrollTop = el.scrollHeight;
+    if (atBottom.current) scrollToEnd(el);
     setShowEnd(showJumpToEnd(atBottom.current, lines.length > 0));
   }, [lines.length]);
 
   const toEnd = () => {
     const el = box.current;
     if (!el) return;
-    el.scrollTop = el.scrollHeight;
+    scrollToEnd(el);
     atBottom.current = true;
     setShowEnd(false);
   };
