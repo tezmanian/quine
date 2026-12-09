@@ -9,6 +9,7 @@ import { createGunzip, createGzip } from "node:zlib";
 import type { Id, Logger, Plan, Project, Run, StorageProvider, Task } from "@quine/plugin-sdk";
 import type { Actor, AuthService } from "../auth.js";
 import type { CiRepair } from "../ci-repair.js";
+import type { DependencyIgnoreLog } from "../dependency-ignore-log.js";
 import { ApiError, notFound } from "../errors.js";
 import type { Intake } from "../intake.js";
 import type { PatchStore } from "../patch-store.js";
@@ -51,6 +52,8 @@ export interface ExportDeps {
   patches: Pick<PatchStore, "info" | "read" | "maxBytes">;
   intake: Pick<Intake, "exportState">;
   ci: Pick<CiRepair, "exportState">;
+  /** Verlauf des Ignorierens von Abhängigkeiten (Entscheidung 0028) */
+  ignoreLog?: Pick<DependencyIgnoreLog, "exportState">;
   review: Pick<ReviewFeedbackIntake, "exportState">;
   reviewAgent: Pick<ReviewAgent, "exportState">;
   /** Nur mit auth-Plugin */
@@ -271,6 +274,7 @@ export class ExportService {
     const ids = tasks.map((t) => t.id);
     const intake = await deps.intake.exportState({ tasks: tasks.map((t) => ({ id: t.id, planIds: (plans.get(t.id) ?? []).map((p) => p.id) })), projectIds: [project.id] });
     const ci = await deps.ci.exportState(ids);
+    const ignored = (await deps.ignoreLog?.exportState(ids)) ?? {};
     const reviews = await deps.review.exportState(ids);
     const reviewAgent = await deps.reviewAgent.exportState(ids);
 
@@ -282,6 +286,7 @@ export class ExportService {
       const state = {
         ...(intake.tasks[task.id] ? { intake: intake.tasks[task.id] } : {}),
         ...(ci[task.id] ? { ci: ci[task.id] } : {}),
+        ...(ignored[task.id] ? { ignoredLog: ignored[task.id] } : {}),
         ...(reviews[task.id] ? { reviews: reviews[task.id] } : {}),
         ...(reviewAgent[task.id] ? { reviewAgent: reviewAgent[task.id] } : {}),
       };

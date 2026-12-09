@@ -5,6 +5,7 @@ import { CredentialService, LOCAL_PROVIDER, type CredentialDeps } from "./creden
 
 const LOCAL_PLUGIN = "@quine/plugin-auth-local";
 import { CiRepair } from "./ci-repair.js";
+import { DependencyIgnoreLog } from "./dependency-ignore-log.js";
 import { Conflicts } from "./conflicts.js";
 import { loadConfig, type Env, type ServerConfig } from "./config.js";
 import { EventHub } from "./hub.js";
@@ -73,6 +74,8 @@ export interface Quine {
   conflicts: Conflicts;
   /** CI-Reparatur und Nachbesserungsaufträge (`<dataDir>/ci.json`) */
   ci: CiRepair;
+  /** Verlauf des Ignorierens von Abhängigkeiten (`<dataDir>/ignored-dependencies.json`, Entscheidung 0028) */
+  ignoreLog: DependencyIgnoreLog;
   /** Ticket-Annahme (Issues abfragen, Rückmeldung an den Tracker); `start()` macht `main.ts` */
   intake: Intake;
   /** Tickets für den WebSocket `/events` (60 s, einmal nutzbar) */
@@ -282,7 +285,8 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   scheduler.setIsPaused(isPaused);
   const worker = new WorkerService({ uow, scheduler, paused: isPaused, workflow, config, pullRequests, history, patches, ci, fixes: conflicts, decisions, review: reviewAgent, now, log });
   pullRequests.setWorker(worker);
-  const tasks = new TaskService({ uow, workflow, worker, scm, trackers, log, now, autoTriage: options.autoTriage ?? true });
+  const ignoreLog = new DependencyIgnoreLog({ dataDir: config.dataDir, log });
+  const tasks = new TaskService({ uow, workflow, worker, scm, trackers, log, now, ignoreLog, autoTriage: options.autoTriage ?? true });
   // `deps.planEarly`: Plant das Projekt schon vor den Abhängigkeiten? Der Scheduler und die Ticket-Annahme fragen dasselbe.
   const planEarlyDef = REGISTRY.find((e): e is BoolSettingDef => e.key === "deps.planEarly" && e.type === "bool");
   const planEarly = (projectId: string): boolean => (planEarlyDef ? settings.resolve(planEarlyDef, projectId).value : false);
@@ -309,6 +313,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     patches,
     intake,
     ci,
+    ignoreLog,
     review,
     reviewAgent,
     auth,
@@ -327,6 +332,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     patches,
     intake,
     ci,
+    ignoreLog,
     review,
     reviewAgent,
     auth,
@@ -344,6 +350,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   // Verlässt eine Aufgabe `in-review`, werden offene Läufe des Review-Agenten abgebrochen.
   workflow.setOnLeaveInReview((tx, taskId) => worker.cancelReviewRuns(tx, taskId));
   scheduler.setExternalBlocker((taskId, context) => intake.isExternallyBlocked(taskId, context));
+  scheduler.setDependencySatisfied((taskId, dependencyId) => intake.isDependencyClosedCompleted(taskId, dependencyId));
   scheduler.setPlanEarly(planEarly);
 
   return {
@@ -363,6 +370,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     pullRequests,
     conflicts,
     ci,
+    ignoreLog,
     intake,
     tickets,
     history,

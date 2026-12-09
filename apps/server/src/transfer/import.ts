@@ -8,6 +8,7 @@ import { createGunzip } from "node:zlib";
 import type { Id, Logger, Plan, Project, Run, StorageProvider, Task } from "@quine/plugin-sdk";
 import type { Actor, AuthService } from "../auth.js";
 import type { CiRepair } from "../ci-repair.js";
+import type { DependencyIgnoreLog } from "../dependency-ignore-log.js";
 import { ApiError } from "../errors.js";
 import type { Intake, TaskIntakeExport } from "../intake.js";
 import type { PatchStore } from "../patch-store.js";
@@ -131,6 +132,8 @@ export interface ImportDeps {
   patches: Pick<PatchStore, "import">;
   intake: Pick<Intake, "importState">;
   ci: Pick<CiRepair, "importState">;
+  /** Verlauf des Ignorierens von Abhängigkeiten (Entscheidung 0028) */
+  ignoreLog?: Pick<DependencyIgnoreLog, "importState">;
   review: Pick<ReviewFeedbackIntake, "importState">;
   reviewAgent: Pick<ReviewAgent, "importState">;
   /** Nur mit auth-Plugin */
@@ -221,6 +224,7 @@ interface FilePlan {
   patches: { runId: Id; data: string }[];
   intake: { since: Record<Id, string>; tasks: Record<Id, TaskIntakeExport> };
   ci: Record<Id, NonNullable<ExportedTask["state"]["ci"]>>;
+  ignored: Record<Id, NonNullable<ExportedTask["state"]["ignoredLog"]>>;
   reviews: Record<Id, NonNullable<ExportedTask["state"]["reviews"]>>;
   reviewAgent: Record<Id, NonNullable<ExportedTask["state"]["reviewAgent"]>>;
   settings: Record<Id, Record<string, number | boolean>>;
@@ -570,7 +574,7 @@ export class ImportService {
     const skipped: SkippedEntry[] = [];
     const warnings: string[] = [];
     const skip = (kind: SkippedEntry["kind"], id: string, reason: string): void => void skipped.push({ kind, id, reason });
-    const plan: FilePlan = { events: [], patches: [], intake: { since: {}, tasks: {} }, ci: {}, reviews: {}, reviewAgent: {}, settings: {} };
+    const plan: FilePlan = { events: [], patches: [], intake: { since: {}, tasks: {} }, ci: {}, ignored: {}, reviews: {}, reviewAgent: {}, settings: {} };
     let ended: string[] = [];
     let incomplete = false;
     const missing = new Set<string>();
@@ -668,6 +672,7 @@ export class ImportService {
     }
     await step("Zustand der Ticket-Annahme (intake.json)", () => deps.intake.importState(plan.intake));
     await step("ci.json", () => deps.ci.importState(plan.ci));
+    if (deps.ignoreLog) await step("ignored-dependencies.json", () => deps.ignoreLog?.importState(plan.ignored) ?? Promise.resolve());
     await step("reviews.json", () => deps.review.importState(plan.reviews));
     await step("review-agent.json", () => deps.reviewAgent.importState(plan.reviewAgent));
     const values = { projects: plan.settings, ...(decisions.global && file.global ? { global: file.global.settings } : {}) };
@@ -728,7 +733,8 @@ export class ImportService {
       // Abhängigkeiten, die es hier nicht gibt (nicht übernommen und nicht vorhanden), entfallen.
       const deps: Id[] = [];
       for (const d of arrived.dependsOn) if (adopting.has(d) || (await tx.tasks.get(d))) deps.push(d);
-      await tx.tasks.insert({ ...arrived, dependsOn: deps });
+      const ignored = (arrived.ignoredDependencies ?? []).filter((d) => deps.includes(d));
+      await tx.tasks.insert({ ...arrived, dependsOn: deps, ...(ignored.length > 0 ? { ignoredDependencies: ignored } : {}) });
       counts.tasks++;
       if (arrived.status !== incoming.status) counts.interruptedTasks++;
     }
@@ -768,6 +774,7 @@ export class ImportService {
       plan.intake.tasks[t.task.id] = { ...t.state.intake, outbox } as TaskIntakeExport;
     }
     if (t.state.ci) plan.ci[t.task.id] = t.state.ci;
+    if (t.state.ignoredLog && adopt) plan.ignored[t.task.id] = t.state.ignoredLog;
     if (t.state.reviews) plan.reviews[t.task.id] = t.state.reviews;
     if (t.state.reviewAgent) plan.reviewAgent[t.task.id] = t.state.reviewAgent;
   }

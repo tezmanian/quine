@@ -73,7 +73,7 @@ export interface FakeTrackerState {
   listCommentsError?: string | undefined;
   listLabelEventsError?: string | undefined;
   /** Blocker je externalId (für listBlockers) und ein Fehler dafür */
-  blockers: Record<string, { externalId: string; closed: boolean }[]>;
+  blockers: Record<string, { externalId: string; closed: boolean; closeReason?: "completed" | "not_planned" }[]>;
   listBlockersError?: string | undefined;
   /** Der Tracker hat listBlockers nicht (muss vor dem Start von `setup` gelten: siehe `SetupOptions.trackerWithoutBlockers`) */
   noListBlockers?: boolean;

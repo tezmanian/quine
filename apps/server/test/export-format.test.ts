@@ -87,6 +87,17 @@ describe("Exportformat: Zustand des Review-Agents und Import-Entscheidungen", ()
     expect(exportFileSchema.safeParse(file).success).toBe(false);
   });
 
+  it("Entscheidung 0028: ignoredDependencies, ignoredLog, ticketDone und planDone sind optional (ältere Dateien) und werden geprüft", () => {
+    const file = valid();
+    const task = file.projects[0]?.tasks?.[0];
+    if (!task) throw new Error("fehlt");
+    Object.assign(task.task, { ignoredDependencies: ["11111111-1111-7111-8111-111111111111"] });
+    Object.assign(task.state, { ignoredLog: [{ dependencyId: "11111111-1111-7111-8111-111111111111", by: "ada", at: "2026-12-08T09:45:00.000Z" }] });
+    expect(exportFileSchema.safeParse(file).success).toBe(true);
+    Object.assign(task.state, { ignoredLog: [{ dependencyId: "x" }] });
+    expect(exportFileSchema.safeParse(file).success).toBe(false);
+  });
+
   it("importRequest: Muster der importId, Standardwerte „nein“, strenge Felder", () => {
     const id = "a".repeat(32);
     expect(importRequest.parse({ importId: id })).toEqual({ importId: id, decisions: { projects: {}, global: false, plugins: false, users: {} } });

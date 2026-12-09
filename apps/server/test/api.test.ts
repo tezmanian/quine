@@ -464,3 +464,60 @@ describe("GET /api/tasks: archived", () => {
     expect((await h.api<Row>("GET", `/api/tasks/${old.id}`)).json.archived).toBe(false);
   });
 });
+
+describe("POST /api/tasks/:id/ignore-dependency (Entscheidung 0028)", () => {
+  async function pair(blockerStatus: Task["status"]) {
+    const h = await setup();
+    const p = await h.project();
+    const blocker = await h.task(p.id, { title: "Blocker" });
+    const waiting = await h.task(p.id, { title: "wartet", dependsOn: [blocker.id] });
+    await h.quine.storage.tasks.update(blocker.id, { status: blockerStatus });
+    return { h, blocker, waiting };
+  }
+  type View = Task & { blockedBy: { id: string; status: string; ignorable: boolean }[]; ignoredLog: { dependencyId: string; by: string; at: string }[] };
+
+  it.each(["cancelled", "rejected", "failed"] as const)("Blocker %s: Ansicht zeigt blockedBy mit ignorable; Ignorieren speichert, vermerkt Person und Zeit und leert blockedBy", async (status) => {
+    const { h, blocker, waiting } = await pair(status);
+    expect((await h.api<View>("GET", `/api/tasks/${waiting.id}`)).json.blockedBy).toEqual([{ id: blocker.id, status, ignorable: true }]);
+    const r = await h.api<View>("POST", `/api/tasks/${waiting.id}/ignore-dependency`, { dependencyId: blocker.id, by: "ada" });
+    expect(r.status).toBe(200);
+    expect(r.json.ignoredDependencies).toEqual([blocker.id]);
+    expect(r.json.dependsOn).toEqual([blocker.id]); // das Ticket und die Abhängigkeit selbst bleiben
+    expect(r.json.blockedBy).toEqual([]);
+    expect(r.json.ignoredLog).toEqual([{ dependencyId: blocker.id, by: "ada", at: expect.stringMatching(/^\d{4}-\d\d-\d\dT/) }]);
+    expect((await h.quine.storage.tasks.get(waiting.id))?.ignoredDependencies).toEqual([blocker.id]);
+    expect((await h.api<View>("GET", `/api/tasks/${waiting.id}`)).json.ignoredLog).toHaveLength(1);
+  });
+
+  it("doppelt ist idempotent: ein Eintrag in der Aufgabe und im Verlauf", async () => {
+    const { h, blocker, waiting } = await pair("cancelled");
+    await h.api("POST", `/api/tasks/${waiting.id}/ignore-dependency`, { dependencyId: blocker.id, by: "ada" });
+    const again = await h.api<View>("POST", `/api/tasks/${waiting.id}/ignore-dependency`, { dependencyId: blocker.id, by: "bob" });
+    expect(again.status).toBe(200);
+    expect(again.json.ignoredDependencies).toEqual([blocker.id]);
+    expect(again.json.ignoredLog.map((e) => e.by)).toEqual(["ada"]);
+  });
+
+  it.each(["running", "done", "queued", "in-review"] as const)("Blocker %s: 409 dependency_not_ignorable, nichts geändert", async (status) => {
+    const { h, blocker, waiting } = await pair(status);
+    const r = await h.api<ErrorReply>("POST", `/api/tasks/${waiting.id}/ignore-dependency`, { dependencyId: blocker.id });
+    expect(r.status).toBe(409);
+    expect(r.json.error.code).toBe("dependency_not_ignorable");
+    expect((await h.quine.storage.tasks.get(waiting.id))?.ignoredDependencies).toBeUndefined();
+  });
+
+  it("fremde Abhängigkeit: 400; unbekannte Aufgabe: 404; Body mit Unbekanntem oder ohne dependencyId: 400", async () => {
+    const { h, blocker, waiting } = await pair("cancelled");
+    const other = await h.task((await h.quine.storage.projects.list())[0]?.id ?? "", { title: "fremd" });
+    expect((await h.api<ErrorReply>("POST", `/api/tasks/${waiting.id}/ignore-dependency`, { dependencyId: other.id })).status).toBe(400);
+    expect((await h.api<ErrorReply>("POST", `/api/tasks/gibt-es-nicht/ignore-dependency`, { dependencyId: blocker.id })).status).toBe(404);
+    expect((await h.api<ErrorReply>("POST", `/api/tasks/${waiting.id}/ignore-dependency`, {})).status).toBe(400);
+    expect((await h.api<ErrorReply>("POST", `/api/tasks/${waiting.id}/ignore-dependency`, { dependencyId: blocker.id, x: 1 })).status).toBe(400);
+  });
+
+  it("läuft die Aufgabe schon: 409", async () => {
+    const { h, blocker, waiting } = await pair("cancelled");
+    await h.quine.storage.tasks.update(waiting.id, { status: "running" });
+    expect((await h.api<ErrorReply>("POST", `/api/tasks/${waiting.id}/ignore-dependency`, { dependencyId: blocker.id })).status).toBe(409);
+  });
+});
