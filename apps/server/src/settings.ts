@@ -279,6 +279,30 @@ export const REGISTRY: readonly SettingDef[] = [
     zeroMeansOff: true,
     messages: { int: "ci.maxFixAttempts muss eine ganze Zahl sein", min: "ci.maxFixAttempts darf nicht negativ sein (0 = aus)", max: "ci.maxFixAttempts darf höchstens 10 sein" },
   }),
+  intSetting({
+    key: "fix.maxRuns",
+    scope: "project",
+    min: 0,
+    max: 50,
+    default: 6,
+    label: "Nachbesserungen je Aufgabe",
+    description:
+      "Obergrenze aller automatischen Nachbesserungen im Pull Request einer Aufgabe zusammen (Merge-Konflikte, später Aufträge per Kommentar und Review-Agent). Ist sie erreicht, kommentiert Quine einmal „bitte ansehen“ und die Aufgabe bleibt in der Prüfung. Die Reparatur der roten CI zählt mit, wird aber nur von „Reparaturversuche bei roter CI“ begrenzt. 0 schaltet die automatischen Nachbesserungen außer der CI-Reparatur aus.",
+    unit: "count",
+    section: "ci",
+    zeroMeansOff: true,
+    messages: { int: "fix.maxRuns muss eine ganze Zahl sein", min: "fix.maxRuns darf nicht negativ sein (0 = aus)", max: "fix.maxRuns darf höchstens 50 sein" },
+  }),
+  boolSetting({
+    key: "conflicts.autoResolve",
+    scope: "project",
+    default: true,
+    label: "Merge-Konflikte selbst lösen",
+    description:
+      "An (Standard): Ist der Pull Request von Quine nicht mergebar, weil er Konflikte mit dem Ziel-Branch hat, führt Quine den Ziel-Branch per Merge in den PR-Branch ein; ein Agent löst dabei nur die Konfliktstellen. Gepusht wird ohne Force, mit genau einem Merge-Commit. Aus: Quine fasst Konflikte nicht an.",
+    section: "ci",
+    messages: { bool: "conflicts.autoResolve muss true oder false sein" },
+  }),
   choiceSetting({
     key: "secrets.patterns",
     scope: "project",

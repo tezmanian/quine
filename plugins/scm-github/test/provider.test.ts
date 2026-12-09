@@ -162,6 +162,17 @@ describe("getPullRequest", () => {
     server.use(http.get("https://api.github.com/repos/acme/widgets/pulls/7", () => HttpResponse.json(prJson(over))));
     expect((await provider().getPullRequest(REPO, 7)).state).toBe(state);
   });
+
+  it.each([
+    [{ mergeable: false, mergeable_state: "dirty" }, false],
+    [{ mergeable: true, mergeable_state: "clean" }, true],
+    [{ mergeable: true, mergeable_state: "blocked" }, true],
+    [{ mergeable: null }, undefined],
+    [{}, undefined],
+  ])("mergeable aus %j ergibt %s", async (over, mergeable) => {
+    server.use(http.get("https://api.github.com/repos/acme/widgets/pulls/7", () => HttpResponse.json(prJson({ state: "open", ...over }))));
+    expect((await provider().getPullRequest(REPO, 7)).mergeable).toBe(mergeable);
+  });
 });
 
 describe("comment", () => {

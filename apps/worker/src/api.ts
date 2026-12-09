@@ -2,11 +2,27 @@ import type { AgentEvent, Job, Plan, Project, Run, Task } from "@quine/plugin-sd
 
 /** Antwort `POST /worker/claim`: der Job samt Lauf, Aufgabe, Projekt und allen Plänen der Aufgabe. */
 /** Reparatur einer roten CI (Entscheidung 0022): Kopf-Commit des PR und Log-Auszüge der fehlgeschlagenen Läufe (vom Server entschärft). */
-export interface FixInfo {
+export interface CiFixInfo {
+  /** Fehlt bei älteren Servern; dann gilt `ci` */
+  kind?: "ci";
   attempt: number;
   headSha: string;
   failures: { name: string; url?: string; log: string }[];
 }
+
+/** Merge-Konflikt des PR mit dem Ziel-Branch (Entscheidung 0027, Baustein A): `base` ist der Name des Ziel-Branches. */
+export interface ConflictFixInfo {
+  kind: "conflict";
+  attempt: number;
+  headSha: string;
+  base: string;
+}
+
+/** Nachbesserung auf dem PR-Branch (Entscheidung 0027): `kind` = `ci` (fehlt bei älteren Servern) oder `conflict` */
+export type FixInfo = CiFixInfo | ConflictFixInfo;
+
+/** Ergebnis einer Nachbesserung ohne Push (Entscheidung 0027): nichts zu tun, nicht gelöst (nur Pfade) oder über dem Plan */
+export type FixOutcome = { kind: "up-to-date" } | { kind: "unresolved"; files: string[]; reason: string } | { kind: "needs-plan"; text: string };
 
 /** Wirksame Einstellungen `decisions.*` des Projekts (Entscheidung 0021, Baustein B) */
 export interface DecisionsSettings {
@@ -55,6 +71,8 @@ export interface CompleteResult {
   plan?: unknown;
   summary?: string;
   push?: { branch: string; commit: string };
+  /** Nachbesserung ohne Push; schließt `push` aus */
+  fixOutcome?: FixOutcome;
   /** geänderte Dateien (für den Text des Pull Requests) */
   files?: string[];
   /** Hinweise der Secret-Prüfung (nur Namen von Secrets und Mustern, Pfade; nie ein Wert) für den Text des Pull Requests */

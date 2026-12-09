@@ -18,7 +18,7 @@ import type { TaskWorkflow } from "./workflow.js";
  *  1. je Lauf-Name zählt nur der neueste Check-Run (höchste ID); ausgewertet wird erst, wenn alle zählenden Läufe abgeschlossen sind;
  *  2. erster Fehlschlag: einmal `rerunFailedChecks`; danach erst wieder auswerten, wenn es neue Läufe gibt (IDs der Läufe vom
  *     Zeitpunkt des Neustarts stehen in `ci.json`) und alle neuen abgeschlossen sind;
- *  3. weiter rot: bis `ci.maxFixAttempts` (je Projekt) Reparatur-Jobs (`checks-failed` → `queued`, `fix` im Payload);
+ *  3. weiter rot: bis `ci.maxFixAttempts` (je Projekt) Reparatur-Jobs (`fix-requested` → `queued`, `fix` mit `kind: "ci"` im Payload);
  *  4. danach ein Kommentar „bitte ansehen“, einmal je Commit.
  *
  * Reihenfolge gegen Doppeltes: Erst der Merker in `<dataDir>/ci.json` (atomar), dann die Aktion. Stürzt der Server dazwischen ab,
@@ -33,9 +33,18 @@ export const RERUN_WAIT_MS = 30 * 60_000;
 const FIX_SETTING = REGISTRY.find((e): e is IntSettingDef => e.key === "ci.maxFixAttempts" && e.type === "int");
 
 const failureSchema = z.object({ name: z.string(), url: z.string().optional(), log: z.string() });
-export const fixSchema = z.object({ attempt: z.number().int().min(1), headSha: z.string().regex(/^[0-9a-f]{40,64}$/, "Commit-ID (SHA) erwartet"), failures: z.array(failureSchema).max(MAX_FAILURES) });
-/** Was der Reparatur-Job im Payload bekommt (`fix`). */
+const headShaSchema = z.string().regex(/^[0-9a-f]{40,64}$/, "Commit-ID (SHA) erwartet");
+const ciFixSchema = z.object({ kind: z.literal("ci"), attempt: z.number().int().min(1), headSha: headShaSchema, failures: z.array(failureSchema).max(MAX_FAILURES) });
+const conflictFixSchema = z.object({ kind: z.literal("conflict"), attempt: z.number().int().min(1), headSha: headShaSchema, base: z.string().min(1).max(250) });
+/**
+ * Der Nachbesserungsauftrag eines build-Jobs (`fix`, Entscheidung 0027): `kind` = `ci` (rote CI, Entscheidung 0022) oder `conflict`
+ * (Merge-Konflikt mit dem Ziel-Branch). Ältere Daten (ci.json, Job-Payloads) haben kein `kind` und gelten als `ci`.
+ */
+export const fixSchema = z.preprocess((v) => (typeof v === "object" && v !== null && !Array.isArray(v) && !("kind" in v) ? { ...v, kind: "ci" } : v), z.discriminatedUnion("kind", [ciFixSchema, conflictFixSchema]));
+/** Was der Nachbesserungs-Job im Payload bekommt (`fix`). */
 export type Fix = z.infer<typeof fixSchema>;
+export type CiFix = z.infer<typeof ciFixSchema>;
+export type ConflictFix = z.infer<typeof conflictFixSchema>;
 
 const commitSchema = z.object({
   state: z.enum(["rerun-requested", "repaired", "commented"]),
@@ -47,6 +56,10 @@ const commitSchema = z.object({
 export const taskSchema = z.object({
   handledCommits: z.record(commitSchema).default({}),
   fixAttempts: z.number().int().min(0).default(0),
+  /** Zähler aller automatischen Nachbesserungen der Aufgabe (CI und Konflikte; Entscheidung 0027, `fix.maxRuns`) */
+  fixRuns: z.number().int().min(0).default(0),
+  /** Konflikte: Kopf-Commit → Auftrag gestellt (`requested`) bzw. „bitte ansehen“ geschrieben (`commented`) */
+  conflictHeads: z.record(z.enum(["requested", "commented"])).default({}),
   pendingFix: fixSchema.optional(),
 });
 const stateSchema = z.object({ tasks: z.record(taskSchema).default({}) });
@@ -201,12 +214,13 @@ export class CiRepair {
 
     if (attempts < max) {
       const failures = buildFailures(await this.collectLogs(scm, project, failed));
-      const fix: Fix = { attempt: attempts + 1, headSha, failures };
+      const fix: CiFix = { kind: "ci", attempt: attempts + 1, headSha, failures };
       // Erst der Merker (Commit behandelt, Versuch gezählt, Auftrag gemerkt), dann die Umstellung nach `queued`.
       await this.mutate((s) => {
         const t = this.taskOf(s, task.id);
         t.handledCommits[headSha] = { state: "repaired" };
         t.fixAttempts = fix.attempt;
+        t.fixRuns += 1;
         t.pendingFix = fix;
       });
       this.deps.log.info("CI ist weiter rot: Reparatur-Job wird eingestellt", { taskId: task.id, versuch: fix.attempt, von: max, commit: headSha.slice(0, 12) });
@@ -221,8 +235,21 @@ export class CiRepair {
     await this.comment(scm, task, project, pr, headSha, attempts, failed);
   }
 
-  private async queueFix(taskId: Id, fix: Fix): Promise<void> {
-    await this.deps.uow.run((tx, out) => this.deps.workflow.tryApply(tx, taskId, "checks-failed", out, `CI rot, Reparatur ${fix.attempt}`));
+  /** `fix-requested` (`in-review` → `queued`, Plan bleibt freigegeben); verboten (nicht mehr `in-review`) = keine Änderung. */
+  async queueFix(taskId: Id, fix: Fix): Promise<void> {
+    const reason = fix.kind === "ci" ? `CI rot, Reparatur ${fix.attempt}` : `Merge-Konflikt mit ${fix.base}, Nachbesserung ${fix.attempt}`;
+    await this.deps.uow.run((tx, out) => this.deps.workflow.tryApply(tx, taskId, "fix-requested", out, reason));
+  }
+
+  /** Der gemerkte Zustand einer Aufgabe (Kopie), für den Konflikt-Auslöser. */
+  async taskState(taskId: Id): Promise<TaskState | undefined> {
+    const t = (await this.load()).tasks[taskId];
+    return t === undefined ? undefined : structuredClone(t);
+  }
+
+  /** Ändert den Zustand einer Aufgabe atomar über die Schreibkette (nur der Server schreibt `ci.json`). */
+  updateTask(taskId: Id, fn: (task: TaskState) => void): Promise<void> {
+    return this.mutate((s) => fn(this.taskOf(s, taskId)));
   }
 
   /** Log-Auszüge der ersten Läufe; ein nicht lesbares Log ist kein Grund, die Reparatur abzubrechen. */
@@ -284,7 +311,7 @@ export class CiRepair {
   // ---- Datei ------------------------------------------------------------------
 
   private taskOf(state: State, taskId: Id): TaskState {
-    return (state.tasks[taskId] ??= { handledCommits: {}, fixAttempts: 0 });
+    return (state.tasks[taskId] ??= { handledCommits: {}, fixAttempts: 0, fixRuns: 0, conflictHeads: {} });
   }
 
   private load(): Promise<State> {

@@ -144,6 +144,13 @@ export interface CommitAndPushInput {
   startSha: string;
   /** Commit des Standard-Branches (`refs/remotes/origin/HEAD`), ebenfalls vor dem Agent festgehalten: Basis der Secret-Prüfung */
   defaultSha: string;
+  /**
+   * Ausnahme zu 0026 (Entscheidung 0027, Baustein A): genau ein Merge-Commit ist erlaubt, wenn sein erster Elternteil `startSha` und sein
+   * zweiter `targetSha` ist (vom Worker geholter Kopf des Ziel-Branches, vor dem Agent festgehalten). Jeder andere Merge wird abgelehnt.
+   * Die Commits des Ziel-Branches (`targetSha` und davor) gelten als schon veröffentlicht und werden einzeln nicht geprüft; der Merge selbst
+   * wird über alle Änderungen gegenüber dem ersten Elternteil auf Secrets geprüft.
+   */
+  allowedMerge?: { targetSha: string };
   title: string;
   taskId: string;
   author: { name: string; email: string };
@@ -290,8 +297,21 @@ export async function commitAndPush(input: CommitAndPushInput): Promise<CommitAn
     warnings.add(`Dateien in den Änderungen, die .gitignore ausschließt: ${names} (gepusht, weil secrets.patterns = ${mode})`);
   };
   // `--binary` liefert Binärdateien komprimiert (Base64 eines zlib-Stroms): Ein Secret darin sähe man nicht. Deshalb zusätzlich `--text` (Rohinhalt).
+  const targetSha = input.allowedMerge?.targetSha;
+  if (targetSha !== undefined && !SHA_RE.test(targetSha)) throw new PushError("Der Kopf des Ziel-Branches ist nicht bekannt; es wird nichts gepusht");
+  /** Revisionen, die aus dem Bereich fallen: bei erlaubtem Merge der Ziel-Branch (schon veröffentlicht) */
+  const notTarget = targetSha === undefined ? [] : [`^${targetSha}`];
   const scanCommits = async (): Promise<void> => {
-    for (const m of ["--binary", "--text"]) await scan(["format-patch", "--stdout", m, "--no-ext-diff", "--no-textconv", `${defaultSha}..HEAD`], "Der Verlauf des Branches");
+    for (const m of ["--binary", "--text"]) await scan(["format-patch", "--stdout", m, "--no-ext-diff", "--no-textconv", `${defaultSha}..HEAD`, ...notTarget], "Der Verlauf des Branches");
+  };
+  // format-patch lässt Merge-Commits aus: Ein Secret in der Auflösung einer Konfliktstelle stünde nur im Merge. Deshalb zusätzlich alle
+  // Änderungen gegenüber dem ersten Elternteil (Diff, `.quine/`, ignorierte Dateien). Fail closed wie jede andere Prüfung.
+  const verifyMerge = async (): Promise<void> => {
+    const diffNames = await run(["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--name-only", "-z", startSha, "HEAD"]);
+    if (diffNames.code !== 0) throw fail("Die Änderungen des Merges sind nicht lesbar; es wird nichts gepusht", diffNames);
+    if (diffNames.stdout.split("\0").some(isQuinePath)) throw new PushError("Der Merge enthält Dateien unter .quine/; es wird nichts gepusht");
+    for (const m of ["--binary", "--text"]) await scan(["diff", m, "--no-ext-diff", "--no-textconv", startSha, "HEAD"], "Der Diff des Merges");
+    await checkIgnored([startSha, "HEAD"]);
   };
   const countCommits = async (range: string): Promise<number> => {
     const counted = await run(["rev-list", "--count", range]);
@@ -315,14 +335,24 @@ export async function commitAndPush(input: CommitAndPushInput): Promise<CommitAn
     const ancestor = await run(["merge-base", "--is-ancestor", startSha, "HEAD"]);
     if (ancestor.code === 1) throw new PushError("Die Basis des Branches wurde verändert (umgeschriebene Geschichte); es wird nichts gepusht");
     if (ancestor.code !== 0) throw fail("Die Basis des Branches ist nicht prüfbar; es wird nichts gepusht", ancestor);
-    const merges = await run(["rev-list", "--merges", `${startSha}..HEAD`]);
+    const merges = await run(["rev-list", "--merges", `${startSha}..HEAD`, ...notTarget]);
     if (merges.code !== 0) throw fail("Die Commits des Branches sind nicht lesbar; es wird nichts gepusht", merges);
-    if (merges.stdout.trim() !== "") throw new PushError("Der Branch enthält Merge-Commits; es wird nichts gepusht");
-    const names = await run(["log", "--no-renames", "--name-only", "-z", "--format=", `${startSha}..HEAD`]);
+    const mergeIds = merges.stdout.split(/\s+/).filter((l) => l !== "");
+    let allowed: string | undefined;
+    if (mergeIds.length > 0) {
+      // Höchstens ein Merge, direkt auf dem Startstand, mit dem Kopf des Ziel-Branches als zweitem Elternteil und sonst keinem.
+      const only = mergeIds.length === 1 ? mergeIds[0] : undefined;
+      const parents = only === undefined || targetSha === undefined ? undefined : await run(["rev-list", "--parents", "-n", "1", only]);
+      const ids = parents?.code === 0 ? parents.stdout.trim().split(/\s+/) : [];
+      if (only === undefined || ids.length !== 3 || ids[0] !== only || ids[1] !== startSha || ids[2] !== targetSha) throw new PushError("Der Branch enthält Merge-Commits; es wird nichts gepusht");
+      allowed = only;
+    }
+    const names = await run(["log", "--no-renames", "--name-only", "-z", "--format=", `${startSha}..HEAD`, ...notTarget]);
     if (names.code !== 0) throw fail("Die Dateien der Commits sind nicht lesbar; es wird nichts gepusht", names);
     if (names.stdout.split("\0").some(isQuinePath)) throw new PushError("Ein Commit enthält Dateien unter .quine/; es wird nichts gepusht");
     await scanCommits();
-    const who = await run(["log", "--format=%an%x1f%ae%x1f%cn%x1f%ce%x1e", `${startSha}..HEAD`]);
+    if (allowed !== undefined) await verifyMerge();
+    const who = await run(["log", "--format=%an%x1f%ae%x1f%cn%x1f%ce%x1e", `${startSha}..HEAD`, ...notTarget]);
     if (who.code !== 0) throw fail("Die Autoren der Commits sind nicht lesbar; es wird nichts gepusht", who);
     let other = 0;
     for (const entry of who.stdout.split("\x1e")) {
@@ -380,7 +410,7 @@ export async function commitAndPush(input: CommitAndPushInput): Promise<CommitAn
     await verifyNewCommits();
     const files = await filesSince(startSha);
     if (files.length > 0) {
-      await checkIgnored([`${defaultSha}...HEAD`]);
+      if (targetSha === undefined) await checkIgnored([`${defaultSha}...HEAD`]); // mit Merge hat `verifyMerge` schon geprüft
       await pushHead(sha);
       return withWarnings({ commit: sha, files, agentCommits: true });
     }
