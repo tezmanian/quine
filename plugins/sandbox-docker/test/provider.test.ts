@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { DockerSandboxProvider, IMAGE_DIR, clampCpus, resolveConfig } from "../src/provider.js";
+import { DockerSandboxProvider, IMAGE_DIR, IMAGE_REVISION, clampCpus, resolveConfig } from "../src/provider.js";
 import { SandboxError } from "../src/errors.js";
 import { ID1, ID2, fakeDocker, makeRepo, setupProvider, tempDir } from "./helpers.js";
 
@@ -560,5 +560,33 @@ describe("Konfiguration", () => {
     const p = new DockerSandboxProvider(resolveConfig({}), { runner: fakeDocker().runner });
     expect(p.id).toBe("docker");
     void makeRepo;
+  });
+});
+
+describe("Image-Stand", () => {
+  const inspectWith = (label: string, state: { built: boolean }): ((args: string[]) => { code?: number; stdout?: string } | undefined) => (args) => {
+    if (args[0] === "image" && args[1] === "inspect") return { code: 0, stdout: state.built ? `${IMAGE_REVISION}\n` : `${label}\n` };
+    if (args[0] === "build") {
+      state.built = true;
+      return {};
+    }
+    return undefined;
+  };
+
+  it("ein altes Image ohne Kennzeichnung (ohne Chromium) gilt als veraltet und wird neu gebaut", async () => {
+    const { provider, calls, repo } = await setupProvider({ ids: [ID1], handler: inspectWith("", { built: false }) });
+    await provider.create({ repoUrl: repo, branch: "b", networkAllow: ALLOW });
+    expect(calls.filter((c) => c[0] === "build")).toEqual([["build", "--tag", "quine-sandbox:latest", IMAGE_DIR]]);
+    const inspect = calls.find((c) => c[0] === "image" && c[1] === "inspect") as string[];
+    expect(inspect.join(" ")).toContain("quine.image.version");
+  });
+
+  it("ein Image mit anderer Version wird neu gebaut, mit aktueller Version nicht", async () => {
+    const old = await setupProvider({ ids: [ID1], handler: inspectWith("1", { built: false }) });
+    await old.provider.create({ repoUrl: old.repo, branch: "b", networkAllow: ALLOW });
+    expect(old.calls.filter((c) => c[0] === "build")).toHaveLength(1);
+    const current = await setupProvider({ ids: [ID1], handler: inspectWith(IMAGE_REVISION, { built: false }) });
+    await current.provider.create({ repoUrl: current.repo, branch: "b", networkAllow: ALLOW });
+    expect(current.calls.filter((c) => c[0] === "build")).toHaveLength(0);
   });
 });

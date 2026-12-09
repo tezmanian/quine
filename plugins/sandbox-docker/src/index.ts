@@ -6,6 +6,8 @@ export {
   DEFAULT_IMAGE,
   DockerSandboxProvider,
   IMAGE_DIR,
+  IMAGE_REVISION,
+  IMAGE_REVISION_LABEL,
   resolveConfig,
   validateEnv,
   type DockerSandboxConfig,

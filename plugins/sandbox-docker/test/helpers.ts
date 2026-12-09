@@ -6,7 +6,7 @@ import { PassThrough } from "node:stream";
 import type { Logger } from "@quine/plugin-sdk";
 import { afterEach } from "vitest";
 import type { ChildLike, StreamRunner } from "../src/process.js";
-import { DockerSandboxProvider, resolveConfig, type DockerSandboxConfig } from "../src/provider.js";
+import { DockerSandboxProvider, IMAGE_REVISION, resolveConfig, type DockerSandboxConfig } from "../src/provider.js";
 import { spawnRunner, type CommandRunner, type RunResult } from "../src/runner.js";
 
 const dirs: string[] = [];
@@ -74,6 +74,8 @@ export function fakeDocker(handler: DockerHandler = () => undefined): { runner: 
     const defaults: RunResult = { code: 0, stdout: "", stderr: "", timedOut: false };
     if (list[0] === "version") defaults.stdout = "27.3.1\n";
     if (list[0] === "inspect") defaults.stdout = "true\n";
+    // vorhandenes Standard-Image mit aktuellem Label (sonst gälte es als veraltet und würde neu gebaut)
+    if (list[0] === "image" && list[1] === "inspect") defaults.stdout = `${IMAGE_REVISION}\n`;
     return { ...defaults, ...custom };
   };
   return {

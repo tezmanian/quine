@@ -24,6 +24,13 @@ import { WORKSPACE_PATH, normalizeAllowList, validateImage, validateMounts, type
 /** Ordner mit Dockerfile und Egress-Proxy (neben `src/` bzw. `dist/`). */
 export const IMAGE_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..", "image");
 export const DEFAULT_IMAGE = "quine-sandbox:latest";
+/**
+ * Stand des Images (Label `quine.image.version`, `ARG IMAGE_VERSION` im Dockerfile; image.test.ts prüft, dass beide gleich sind).
+ * Bei jeder inhaltlichen Änderung am Image hochzählen: Ein vorhandenes Standard-Image mit anderem oder fehlendem Label gilt als
+ * veraltet und wird beim nächsten `create` neu gebaut. 2: Chromium für Playwright (e2e-Tests des Agents).
+ */
+export const IMAGE_REVISION = "2";
+export const IMAGE_REVISION_LABEL = "quine.image.version";
 
 export interface DockerSandboxConfig {
   workDir: string;
@@ -404,9 +411,14 @@ export class DockerSandboxProvider implements SandboxProvider {
     let build = this.builds.get(image);
     if (!build) {
       build = (async () => {
-        const present = await this.docker(["image", "inspect", image], FAST_MS);
-        if (present.code === 0) return;
-        this.log.info("Sandbox-Image fehlt, wird gebaut (dauert beim ersten Mal einige Minuten)", { image });
+        const present = await this.docker(["image", "inspect", "--format", `{{index .Config.Labels "${IMAGE_REVISION_LABEL}"}}`, image], FAST_MS);
+        if (present.code === 0) {
+          const found = present.stdout.trim();
+          if (found === IMAGE_REVISION) return;
+          this.log.warn("Sandbox-Image ist veraltet (ohne Chromium für Playwright), wird neu gebaut", { image, gefunden: found === "" ? "(ohne Kennzeichnung)" : found, erwartet: IMAGE_REVISION });
+        } else {
+          this.log.info("Sandbox-Image fehlt, wird gebaut (dauert beim ersten Mal einige Minuten)", { image });
+        }
         const r = await this.docker(["build", "--tag", image, IMAGE_DIR], BUILD_MS);
         if (r.code !== 0) throw new SandboxError("image_failed", `Image ${image} konnte nicht gebaut werden: ${excerpt(r.stderr || r.stdout)}`);
       })().finally(() => this.builds.delete(image));

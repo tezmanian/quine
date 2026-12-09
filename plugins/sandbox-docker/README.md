@@ -6,6 +6,10 @@ Ein Docker-Container je Lauf mit eigenem Klon des Repos und Egress-Proxy mit Hos
 
 `image/Dockerfile` (Basis `node:22-bookworm-slim` per Digest): Node, Git, Claude Code, Codex und `pnpm`. pnpm wird beim Bauen per corepack in der Version aus `packageManager` der Wurzel-`package.json` vorbereitet (`ARG PNPM_VERSION`, `COREPACK_HOME=/opt/corepack`), damit `pnpm` im Container ohne Netz-Download läuft, auch mit schreibgeschütztem Dateisystem. Der Test `test/image.test.ts` prüft, dass beide Versionen übereinstimmen.
 
+Chromium für Playwright: Das Image enthält Playwright in der Version aus dem Lockfile (`ARG PLAYWRIGHT_VERSION`, der Test vergleicht beide) und den Browser samt apt-Abhängigkeiten, installiert beim Bauen (`playwright install chromium --with-deps`) nach `/opt/playwright` (`PLAYWRIGHT_BROWSERS_PATH`, für alle lesbar). Der Agent führt e2e-Specs damit ohne Netz selbst aus. Kein `--no-sandbox` im Image. Selbsttest: `docker run --rm quine-sandbox sh /opt/quine/selftest.sh` (`playwright --version`, Chromium headless mit einer `data:`-Seite).
+
+Stand des Images: Label `quine.image.version` (`ARG IMAGE_VERSION`, gleich `IMAGE_REVISION` in `src/provider.ts`). Ein vorhandenes Standard-Image mit anderem oder fehlendem Label (z. B. ein altes ohne Chromium) gilt als veraltet; `create` baut es neu. Bei Änderungen am Image beide Werte hochzählen.
+
 Bauen: `pnpm --filter @quine/plugin-sandbox-docker image:build` (oder automatisch beim ersten `create`, `autoBuildImage`).
 
 ## Standardgrenzen
