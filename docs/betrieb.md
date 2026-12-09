@@ -68,6 +68,10 @@ Das Sandbox-Image `quine-sandbox` enthält seit Image-Stand 2 Playwright und Chr
 - **Neubau:** Ein vorhandenes Image ohne Label `quine.image.version` oder mit älterem Stand erkennt das Sandbox-Plugin als veraltet und baut es beim nächsten Start neu. Von Hand: `docker rmi quine-sandbox` (oder `pnpm --filter @quine/plugin-sandbox-docker image:build`), danach `docker compose up -d worker`. Neu bauen ist auch nötig, wenn `@playwright/test` im Repo aktualisiert wird (`ARG PLAYWRIGHT_VERSION` im Dockerfile mitziehen).
 - **Prüfung:** `docker run --rm quine-sandbox playwright --version` und `docker run --rm quine-sandbox sh /opt/quine/selftest.sh`.
 
+### `/tmp` ist `noexec`: Tests mit Git-Hooks
+
+Die Sandbox mountet `/tmp` als tmpfs mit `noexec` (`docker-args.ts`, Härtung). Die Worker-Tests mit Git-Hooks erkennen das (Probeskript) und weichen auf `<git-common-dir>/quine-test-tmp` im Repo aus; der Ordner ist ausführbar (Bind-Mount von `/workspace`) und liegt nie im Diff. Bleibt er nach einem abgebrochenen Lauf liegen, kann er gelöscht werden (`rm -rf .git/quine-test-tmp`). Die frühere Umgehung `TMPDIR=.git/…` in `checks.command` ist nicht mehr nötig. `/tmp` auf `exec` umzustellen bleibt eine Härtungsentscheidung und ist nicht Teil dieser Änderung.
+
 ### Sandbox-Limits
 
 `worker-plugins.json` setzt für kleine Rechner `"memory": "4g", "cpus": "2"` beim Sandbox-Plugin. Anpassen und `docker compose up -d worker`
