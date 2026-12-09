@@ -58,6 +58,8 @@ export interface FakeTrackerState {
   issues: FakeIssue[];
   calls: ({ method: string } & Record<string, unknown>)[];
   listError?: string | undefined;
+  /** listIssues liefert mit `since` nur Issues, deren updatedAt ab `since` liegt (wie der echte Tracker) */
+  respectSince?: boolean;
   /** Fehler nur für ein Tracker-Projekt (`owner/name`) */
   listErrorFor?: Record<string, string>;
   setStatusError?: string | undefined;

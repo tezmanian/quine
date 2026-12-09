@@ -312,6 +312,8 @@ export class Intake {
         this.deps.reportError(error, "intake");
       }
     }
+    // Der aktuelle Labelstand offener Entscheidungen wird in jeder Runde geprüft, nicht nur bei Issues aus der `since`-Abfrage.
+    if (decider) failed += await this.checkPendingLabels(project, pluginName, decider, trackerProject, new Set(issues.map((i) => i.externalId)));
     // Der Abgleich der Blocker darf `since` nicht blockieren, meldet aber den Durchlauf als fehlgeschlagen (wie `accept`).
     const syncFailed = await this.syncDependencies(project, tracker);
     if (failed > 0) return; // `since` bleibt: der nächste Durchlauf holt alles erneut
@@ -320,6 +322,60 @@ export class Intake {
       await this.save();
     });
     if (syncFailed > 0) throw new Error(`Abgleich der Blocker für ${syncFailed} Aufgabe(n) von ${project.name} fehlgeschlagen, nächster Durchlauf versucht es erneut`);
+  }
+
+  /**
+   * Aufgaben des Projekts, die auf eine Entscheidung per Label warten (`awaiting-approval` mit offenem Plan, `failed`, `cancelled`):
+   * ihre Issues werden ohne `since` abgefragt (nur wenn es solche gibt, höchstens ein Aufruf je Projekt und Runde), sofern sie nicht
+   * schon in der `since`-Abfrage waren. Gibt die Zahl der fehlgeschlagenen Aufgaben zurück (der Fehler ist gemeldet).
+   */
+  private async checkPendingLabels(project: Project, pluginName: string, decider: LabelDecisionTracker, trackerProject: string, handled: Set<string>): Promise<number> {
+    const read = this.deps.uow.read;
+    const pending = new Set<string>();
+    try {
+      for (const t of await read.tasks.list({ projectId: project.id })) {
+        const externalId = t.source.externalId;
+        if (t.source.kind !== "tracker" || externalId === undefined || handled.has(externalId)) continue;
+        if (t.status === "failed" || t.status === "cancelled") pending.add(externalId);
+        else if (t.status === "awaiting-approval") {
+          const plan = (await read.plans.list({ taskId: t.id })).at(-1);
+          if (plan && !plan.approval) pending.add(externalId);
+        }
+      }
+    } catch (error) {
+      this.deps.reportError(error, "intake");
+      return 1;
+    }
+    if (pending.size === 0) return 0;
+    let current: TrackerIssue[];
+    try {
+      current = await decider.listIssues({ project: trackerProject, label: project.intakeLabel });
+    } catch (error) {
+      this.deps.reportError(error, "intake");
+      return 1;
+    }
+    let failed = 0;
+    for (const issue of current) {
+      if (!pending.has(issue.externalId)) continue;
+      try {
+        await this.decideByLabel(project, pluginName, decider, issue);
+        await this.restartByLabel(project, pluginName, decider, issue);
+      } catch (error) {
+        failed++;
+        this.deps.reportError(error, "intake");
+      }
+    }
+    return failed;
+  }
+
+  /** Warnung zu einem vorhandenen, aber nicht geltenden Entscheidungslabel; je Aufgabe, Bezug, Label und Grund einmal. */
+  private warnLabel(task: Task, ref: string, label: string, reason: string): void {
+    if (!this.noteOnce(`label-ignored:${task.id}:${ref}:${label}:${reason}`)) return;
+    this.deps.log.warn(`Label ${label} gilt nicht: ${reason}`, { taskId: task.id, externalId: task.source.externalId, label });
+  }
+
+  private infoLabel(task: Task, label: string, login: string): void {
+    this.deps.log.info(`Entscheidung per Label ${label} übernommen`, { taskId: task.id, externalId: task.source.externalId, label, login });
   }
 
   /** Legt die Aufgabe an, wenn es zu `externalId` im Projekt noch keine gibt (Prüfung und Insert in derselben Transaktion). */
@@ -648,24 +704,36 @@ export class Intake {
     const read = this.deps.uow.read;
     const task = (await read.tasks.list({ projectId: project.id })).find((t) => t.source.kind === "tracker" && t.source.externalId === issue.externalId);
     if (!task) return;
+    const first = present[0] as string;
     if (task.status !== "awaiting-approval") {
+      this.warnLabel(task, task.status, first, `Aufgabe ist nicht in awaiting-approval (Status ${task.status})`);
       await this.removeLabels(tracker, task);
       return;
     }
     const plan = (await read.plans.list({ taskId: task.id })).at(-1);
-    if (!plan || plan.approval) return;
+    if (!plan) {
+      this.warnLabel(task, "no-plan", first, "es gibt keinen Plan");
+      return;
+    }
+    if (plan.approval) return; // schon entschieden: nichts zu tun
     // Der Zeitpunkt kommt aus dem Zustand des Servers (Plan-Kommentar erfolgreich gesendet), nicht aus dem Ticket: Markierungen im Ticket kann jeder fälschen.
     const planAt = (await this.load()).planCommentAt[plan.id];
-    if (planAt === undefined) return; // älterer Plan oder Kommentar noch nicht gesendet: nicht per Label entscheiden
+    if (planAt === undefined) {
+      // älterer Plan oder Kommentar noch nicht gesendet: nicht per Label entscheiden; das Label bleibt, die nächste Runde prüft erneut
+      this.warnLabel(task, plan.id, first, "kein Plan-Kommentar gesendet (Zeitpunkt unbekannt)");
+      return;
+    }
     const events = await tracker.listLabelEvents(issue.externalId, { since: planAt });
     const { winner, unseen } = pickDecision(events, planAt, present);
     if (!winner) {
       if (unseen.length > 0) throw new Error(`Label-Ereignis zu ${issue.externalId} noch nicht abrufbar, nächster Durchlauf versucht es erneut`);
+      this.warnLabel(task, plan.id, first, "vor dem Plan gesetzt oder wieder entfernt");
       await this.removeLabels(tracker, task); // gilt nicht: vor dem Plan gesetzt oder wieder entfernt
       return;
     }
     const login = winner.actor;
     if (!mayDecide(this.approversOf(pluginName), login)) {
+      this.warnLabel(task, plan.id, winner.label, `${login} ist nicht berechtigt`);
       const key = `denied:${task.id}:${plan.id}:${login.toLowerCase()}`;
       if (!(await this.load()).reported.includes(key)) {
         // Bewusst mit @: Der Betroffene soll es erfahren.
@@ -677,6 +745,7 @@ export class Intake {
     }
     const by = `github:${login}`;
     if (winner.label === DECISION_LABELS[0]) {
+      this.infoLabel(task, winner.label, login);
       await this.decide(() => this.deps.tasks.approvePlan(plan.id, { by }));
       // Stufe suggest: Die Freigabe per Label ist eine bewusste Handlung im Ticket, der Lauf startet gleich.
       const after = await read.tasks.get(task.id);
@@ -686,6 +755,7 @@ export class Intake {
     }
     const reason = rejectionReason(await tracker.listComments(issue.externalId, { since: planAt }), login, planAt);
     if (reason === undefined) {
+      this.warnLabel(task, plan.id, winner.label, "kein Ablehnungsgrund (Kommentar vor dem Label fehlt)");
       const key = `reason:${task.id}:${plan.id}:${login.toLowerCase()}:${winner.at}`;
       if (!(await this.load()).reported.includes(key)) {
         await tracker.comment(issue.externalId, withMarker(NO_REASON_HINT, "hint", task.id, plan.id));
@@ -694,6 +764,7 @@ export class Intake {
       await this.removeLabels(tracker, task);
       return;
     }
+    this.infoLabel(task, winner.label, login);
     await this.decide(() => this.deps.tasks.rejectPlan(plan.id, { by, comment: reason }));
   }
 
@@ -708,6 +779,7 @@ export class Intake {
     const task = (await read.tasks.list({ projectId: project.id })).find((t) => t.source.kind === "tracker" && t.source.externalId === issue.externalId);
     if (!task) return;
     if (task.status !== "failed" && task.status !== "cancelled") {
+      this.warnLabel(task, task.status, LABEL_RESTART, `Aufgabe ist nicht in failed/cancelled (Status ${task.status})`);
       await this.removeLabels(tracker, task);
       return;
     }
@@ -716,11 +788,13 @@ export class Intake {
     const { winner, unseen } = pickRestart(events, endedAt);
     if (!winner) {
       if (unseen) throw new Error(`Label-Ereignis zu ${issue.externalId} noch nicht abrufbar, nächster Durchlauf versucht es erneut`);
+      this.warnLabel(task, endedAt, LABEL_RESTART, "vor dem Ende der Aufgabe gesetzt oder wieder entfernt");
       await this.removeLabels(tracker, task); // gilt nicht: vor dem Ende gesetzt oder wieder entfernt
       return;
     }
     const login = winner.actor;
     if (!mayDecide(this.approversOf(pluginName), login)) {
+      this.warnLabel(task, endedAt, LABEL_RESTART, `${login} ist nicht berechtigt`);
       const key = `denied-restart:${task.id}:${endedAt}:${login.toLowerCase()}`;
       if (!(await this.load()).reported.includes(key)) {
         await tracker.comment(issue.externalId, withMarker(`@${safeLogin(login)} darf nicht neu starten.`, "denied-restart", task.id));
@@ -731,6 +805,7 @@ export class Intake {
     }
     const note = restartNote(await tracker.listComments(issue.externalId, { since: endedAt }), login, endedAt);
     let current = task;
+    this.infoLabel(task, LABEL_RESTART, login);
     try {
       current = await this.deps.tasks.retryTask(task.id, note);
     } catch (error) {
