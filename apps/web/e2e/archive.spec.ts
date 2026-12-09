@@ -1,11 +1,8 @@
 import { gzipSync } from "node:zlib";
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures/isolated";
 import { SERVER_PORT, UI_TOKEN } from "../playwright.config";
 
 /**
- * Läuft bewusst nach smoke.spec.ts (Dateiname „zz-“): Der Smoke-Test schlägt fehl, wenn vorher ein anderer Test lief (Ursache offen).
- *
- *
  * Archiv (`/tasks`): über die Seitenleiste öffnen, nach Titel und nach Ticketnummer (`#123`) suchen, auf die nächste Seite blättern.
  * Alle Aufgaben (60 Chat-Aufgaben, 2 mit Tracker-Quelle) kommen über den Import (`/api/import/preview` und `/api/import`)
  * in ein Projekt. Importierte, abgeschlossene Aufgaben starten keinen Lauf und belegen so den Worker des Smoke-Tests nicht.
