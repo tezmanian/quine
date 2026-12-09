@@ -16,7 +16,7 @@ export class TaskWorkflow {
   constructor(private readonly now: () => Date) {}
 
   /**
-   * Hook: Die Aufgabe verlässt `in-review` (Änderungswunsch, `checks-failed`, Merge, PR geschlossen, Abbruch). Läuft in der
+   * Hook: Die Aufgabe verlässt `in-review` (Änderungswunsch, `checks-failed`, `fix-requested`, Merge, PR geschlossen, Abbruch). Läuft in der
    * Transaktion der Statusänderung; der Worker-Dienst bricht damit offene Läufe der Phase `review` ab (Entscheidung 0022, Baustein C).
    */
   setOnLeaveInReview(fn: ((tx: StorageProvider, taskId: Id) => Promise<void>) | undefined): void {

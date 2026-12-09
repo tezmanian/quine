@@ -6,8 +6,9 @@ import { createPatch, type GitBufferRunner } from "./patch.js";
 import { Heartbeat, estimateLockMs } from "./heartbeat.js";
 import { runChecks, type ChecksRun } from "./checks.js";
 import { DEFAULT_CHECKS, type ChecksSettings } from "./settings.js";
-import { PLAN_FILE, REVIEW_FILE, checksFixPrompt, planSchema, promptFor, reviewReport, reviewSchema, type PlanResult } from "./prompts.js";
-import { SAFE_GIT_ARGS, assertCloneConfig, baseGitEnv, commitAndPush, runGit, scrubSecrets, type GitRunner } from "./push.js";
+import { NEEDS_PLAN_FILE, PLAN_FILE, REVIEW_FILE, checksFixPrompt, conflictPrompt, planSchema, promptFor, reviewReport, reviewSchema, type PlanResult } from "./prompts.js";
+import { finishMerge, startMerge, type MergeEnv, type MergeStart } from "./merge.js";
+import { PushError, SAFE_GIT_ARGS, assertCloneConfig, baseGitEnv, commitAndPush, runGit, scrubSecrets, type GitRunner } from "./push.js";
 import { authSecrets, mergeSecrets, type NamedSecret, type SecretPatternMode } from "./secrets.js";
 import { EventSender, type CancelReason } from "./sender.js";
 import { GitQueue, Snapshotter } from "./snapshot.js";
@@ -141,6 +142,8 @@ export class JobRun {
   private base: { startSha: string; defaultSha: string } | undefined;
   /** Review: Kopf-Commit des Klons vor dem Agent (Zustand, auf den danach zurückgesetzt wird) */
   private reviewHead: string | undefined;
+  /** Konfliktlauf (Entscheidung 0027, Baustein A): der vor dem Agent gestartete Merge samt Ziel-Branch */
+  private merge: { start: MergeStart; base: string } | undefined;
   private readonly sender: EventSender;
   private readonly heartbeat: Heartbeat;
   private readonly lockToken: string;
@@ -241,15 +244,35 @@ export class JobRun {
         if (phase === "build" && this.result.claim.fix) await this.assertPullRequestBranch(ws, this.result.claim.fix.headSha);
         if (phase === "review") await this.prepareReview(ws);
         if (phase === "build") await this.captureBase(ws);
-        const resumed = phase === "build" ? await this.prepareSnapshots(ws, repoUrl) : false;
+        const fix = phase === "build" ? this.result.claim.fix : undefined;
+        const conflictFix = fix?.kind === "conflict" ? fix : undefined;
+        if (conflictFix) await this.beginMerge(ws, conflictFix.base);
+        // Ein Konfliktlauf hat keine Zwischensicherung: Der Klon steht mitten im Merge und der Lauf beginnt immer von vorn.
+        const resumed = phase === "build" && !conflictFix ? await this.prepareSnapshots(ws, repoUrl) : false;
         const agentWs = phase === "build" ? withGitIdentity(ws, this.deps.config) : ws;
         const checks = phase === "build" ? (this.deps.checks?.() ?? DEFAULT_CHECKS) : DEFAULT_CHECKS;
         // enforce ohne Befehl verhält sich wie agent (Hinweis einmal im Live-Log)
         const enforce = checks.mode === "enforce" && checks.command.trim() !== "";
         if (checks.mode === "enforce" && !enforce) this.sender.push({ type: "message", text: `${CHECKS_PREFIX} checks.command ist leer: Es wird nicht erzwungen (der Agent prüft selbst)` });
         const mode = checks.mode === "enforce" && !enforce ? "agent" : checks.mode;
-        done = await this.runAgent(promptFor(phase, task, plans, resumed, phase === "build" ? this.result.claim.fix : undefined, this.result.claim.decisions, this.result.claim.review, mode), agentWs);
-        if (enforce && done?.ok === true && this.cancelReason === undefined && !this.limit) done = await this.enforceChecks(ws, agentWs, done, checks);
+        const merge = this.merge;
+        if (conflictFix && merge?.start.kind === "up-to-date") {
+          done = { type: "done", ok: true, summary: `Der Branch enthält ${merge.base} schon (Already up to date).` };
+          this.sender.push({ type: "message", text: `Konflikte: Der Branch enthält ${merge.base} schon; es gibt nichts zu mergen` });
+        } else if (conflictFix && merge?.start.kind === "merge" && merge.start.conflicts.length === 0) {
+          // Sauberer Merge: Der Agent läuft nicht. Eine erzwungene Prüfung läuft trotzdem, aber ohne Nachbesserung durch den Agent.
+          done = { type: "done", ok: true, summary: `${merge.base} ohne Konflikt in den Branch gemergt.` };
+          this.sender.push({ type: "message", text: `Konflikte: Merge von ${merge.base} ohne Konflikt, der Agent läuft nicht` });
+          if (enforce && this.cancelReason === undefined && !this.limit) done = await this.enforceChecks(ws, agentWs, done, { ...checks, maxRounds: 0 });
+        } else {
+          const prompt =
+            conflictFix && merge?.start.kind === "merge"
+              ? conflictPrompt(task, plans, conflictFix, merge.start.conflicts, undefined, mode)
+              : promptFor(phase, task, plans, resumed, fix, this.result.claim.decisions, this.result.claim.review, mode);
+          if (conflictFix && merge?.start.kind === "merge") this.sender.push({ type: "message", text: `Konflikte: ${merge.start.conflicts.length} ${merge.start.conflicts.length === 1 ? "Konfliktdatei" : "Konfliktdateien"}, der Agent löst die Konfliktstellen` });
+          done = await this.runAgent(prompt, agentWs);
+          if (enforce && done?.ok === true && this.cancelReason === undefined && !this.limit) done = await this.enforceChecks(ws, agentWs, done, checks);
+        }
       }
       agentFinished = true;
     } catch (error) {
@@ -521,7 +544,7 @@ export class JobRun {
     else if (runError !== undefined) error = `Fehler im Worker: ${firstLine(describeError(runError))}`;
     else if (done === undefined) error = "Der Agent hat den Lauf ohne done-Ereignis beendet";
     else if (!done.ok) error = done.summary;
-    else if (this.checksFailure !== undefined) error = this.checksFailure;
+    else if (this.checksFailure !== undefined && this.merge === undefined) error = this.checksFailure; // beim Konfliktlauf: „nicht gelöst“ statt Fehlschlag
 
     let result: CompleteResult | undefined;
     if (error === undefined && done !== undefined && ws !== undefined) {
@@ -568,6 +591,7 @@ export class JobRun {
   private async savePatch(ws: (Workspace & { id: string }) | undefined): Promise<void> {
     const dir = ws?.hostPath;
     if (this.result.claim.run.phase !== "build" || dir === undefined || dir === "") return;
+    if (this.merge !== undefined) return; // der Klon steht mitten im Merge: kein Patch (Entscheidung 0027)
     const state = { abandoned: false };
     const work = this.lastSnapshotAndPatch(dir, state).catch((error: unknown) => {
       this.deps.log.warn("Patch konnte nicht gesichert werden", { runId: this.runId, message: this.scrub(firstLine(describeError(error))) });
@@ -661,6 +685,7 @@ export class JobRun {
       this.sender.push({ type: "message", text: review.notice !== undefined ? `Review ohne Befunde: ${review.notice}` : `Review fertig: ${review.findings?.length ?? 0} Befund(e)` });
       return { summary: done.summary, review };
     }
+    if (this.merge !== undefined) return this.mergeResult(ws, done);
     // Ein Build ohne Änderungen ist kein Erfolg (Entscheidung 0010, Punkt 8). Ausnahmen: Der Agent hat committet (Entscheidung 0026)
     // oder der Branch der Aufgabe hat schon Commits eines früheren Laufs (z. B. PR öffnen war fehlgeschlagen); das entscheidet commitAndPush.
     // Dateien: offene Änderungen laut git status (vor dem letzten Commit) und Dateien aller neuen Commits (auch die des Agents).
@@ -693,7 +718,7 @@ export class JobRun {
    * Nach einem erfolgreichen Build: `.quine/` ausnehmen, committen und den Branch `quine/<taskId>` pushen (Entscheidung 0011, Punkt 2).
    * Das läuft auf dem Host im Klon der Sandbox; die Zugangsdaten kommen nur als Umgebung des Push-Prozesses aus `ScmProvider.gitAuth`.
    */
-  private async pushBranch(ws: { hostPath?: string | undefined }): Promise<{ branch: string; commit: string; reused?: boolean; files?: string[]; warnings?: string[]; notices?: string[] }> {
+  private async pushBranch(ws: { hostPath?: string | undefined }, allowedMerge?: { targetSha: string }): Promise<{ branch: string; commit: string; reused?: boolean; files?: string[]; warnings?: string[]; notices?: string[] }> {
     const { task, project } = this.result.claim;
     const dir = ws.hostPath;
     if (dir === undefined || dir === "") throw new Error("Das Sandbox-Plugin nennt den Ordner des Klons auf dem Host nicht (Workspace.hostPath): Commit und Push sind nicht möglich");
@@ -712,6 +737,7 @@ export class JobRun {
         patternMode: this.deps.patternMode?.() ?? "block",
         startSha: base.startSha,
         defaultSha: base.defaultSha,
+        ...(allowedMerge ? { allowedMerge } : {}),
         title: task.title,
         taskId: task.id,
         author: { name: this.deps.config.gitAuthorName, email: this.deps.config.gitAuthorEmail },
@@ -721,6 +747,83 @@ export class JobRun {
       }),
     );
     return { branch, ...result };
+  }
+
+  private mergeEnv(dir: string): MergeEnv {
+    return {
+      dir,
+      auth: this.auth,
+      git: this.deps.git,
+      queue: this.queue,
+      author: { name: this.deps.config.gitAuthorName, email: this.deps.config.gitAuthorEmail },
+      scrub: (text) => this.scrub(text),
+    };
+  }
+
+  /**
+   * Konfliktlauf, vor dem Agent (Entscheidung 0027, Baustein A): `origin/<Ziel>` auf dem Host holen, dessen Kopf (`targetSha`) festhalten
+   * und `git merge --no-ff --no-commit` ausführen. Das Ergebnis steht in `this.merge`.
+   */
+  private async beginMerge(ws: { hostPath?: string | undefined }, base: string): Promise<void> {
+    const dir = ws.hostPath;
+    if (dir === undefined || dir === "") throw new Error("Das Sandbox-Plugin nennt den Ordner des Klons auf dem Host nicht (Workspace.hostPath): Der Merge ist nicht möglich");
+    if (this.base === undefined) throw new Error("Der Startstand des Klons wurde vor dem Agent nicht festgehalten: Der Merge ist nicht möglich");
+    const start = await startMerge(this.mergeEnv(dir), { base, startSha: this.base.startSha });
+    this.merge = { start, base };
+  }
+
+  /**
+   * Ergebnis eines Konfliktlaufs: nichts zu tun, über dem Plan (`.quine/needs-plan.md`), nicht gelöst (kein Push, nur die Pfade der
+   * Konfliktdateien) oder der vom Worker gebaute Merge-Commit, gepusht mit der einen erlaubten Ausnahme (`allowedMerge`).
+   */
+  private async mergeResult(ws: Workspace & { id: string }, done: { summary: string }): Promise<CompleteResult> {
+    const merge = this.merge;
+    if (merge === undefined) throw new Error("Kein Merge gestartet");
+    if (merge.start.kind === "up-to-date") return { summary: done.summary, fixOutcome: { kind: "up-to-date" } };
+    const { start, base } = merge;
+    const files = start.conflicts.map((p) => p.replace(/[\u0000-\u001f\u007f]/g, "?").slice(0, 300)).slice(0, 50);
+    const unresolved = (reason: string): CompleteResult => {
+      this.sender.push({ type: "message", text: `Konflikte nicht gelöst: ${this.scrub(reason).slice(0, 300)}` });
+      return { summary: done.summary, fixOutcome: { kind: "unresolved", files, reason: this.scrub(reason).slice(0, 500) } };
+    };
+    if (start.conflicts.length > 0) {
+      const needsPlan = await this.readNeedsPlan(ws);
+      if (needsPlan !== undefined) return { summary: done.summary, fixOutcome: { kind: "needs-plan", text: needsPlan } };
+    }
+    if (this.checksFailure !== undefined) return unresolved(this.checksFailure);
+    const dir = ws.hostPath;
+    if (dir === undefined || dir === "" || this.base === undefined) throw new Error("Der Klon ist auf dem Host nicht erreichbar: Commit und Push sind nicht möglich");
+    const { task } = this.result.claim;
+    const finished = await finishMerge(this.mergeEnv(dir), { startSha: this.base.startSha, targetSha: start.targetSha, base, taskId: task.id, conflicts: start.conflicts, before: start.before });
+    if (!finished.ok) return unresolved(finished.reason);
+    let pushed: Awaited<ReturnType<JobRun["pushBranch"]>>;
+    try {
+      pushed = await this.pushBranch(ws, { targetSha: start.targetSha });
+    } catch (error) {
+      if (error instanceof PushError) return unresolved(error.message);
+      throw error;
+    }
+    for (const text of (pushed.notices ?? []).slice(0, 20)) this.sender.push({ type: "message", text: this.scrub(text).slice(0, 300) });
+    const warnings = (pushed.warnings ?? []).slice(0, 20).map((w) => this.scrub(w).slice(0, 300));
+    for (const text of warnings) this.sender.push({ type: "message", text });
+    const all = (pushed.files ?? []).filter((p) => p !== ".quine" && !p.startsWith(".quine/"));
+    const paths = all.slice(0, MAX_CHANGED_FILES);
+    for (const path of paths) this.sender.push({ type: "file_change", path });
+    if (all.length > paths.length) this.sender.push({ type: "message", text: `Mehr als ${paths.length} geänderte Dateien: Die Liste ist gekürzt.` });
+    return { summary: done.summary, push: { branch: pushed.branch, commit: pushed.commit }, files: paths, ...(warnings.length > 0 ? { warnings } : {}) };
+  }
+
+  /** `.quine/needs-plan.md` wie `plan.json` mit `ws.exec` lesen (nie über den Host-Pfad), höchstens 20 kB; leer oder fehlend: `undefined`. */
+  private async readNeedsPlan(ws: Workspace): Promise<string | undefined> {
+    let read: { code: number; stdout: string };
+    try {
+      read = await ws.exec(["cat", NEEDS_PLAN_FILE], { timeoutMs: 30_000 });
+    } catch {
+      return undefined;
+    }
+    const text = read.stdout.trim();
+    if (read.code !== 0 || text === "") return undefined;
+    return this.scrub(text.slice(0, 20_000));
   }
 
   /**

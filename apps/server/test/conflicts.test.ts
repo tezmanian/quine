@@ -1,0 +1,260 @@
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
+import { CiRepair } from "../src/ci-repair.js";
+import { Conflicts } from "../src/conflicts.js";
+import { TrackerRegistry } from "../src/intake.js";
+import { silentLogger } from "../src/log.js";
+import { pushResult, setup, type Harness } from "./helpers.js";
+
+vi.setConfig({ testTimeout: 30_000 });
+
+const SHA1 = "1".repeat(40);
+const SHA2 = "2".repeat(40);
+const SHA3 = "3".repeat(40);
+
+const checks = (h: Harness, number: number, headSha: string): void => {
+  (h.scm.checks ??= {})[number] = { headSha, runs: [] };
+};
+const mergeable = (h: Harness, number: number, value: boolean | undefined): void => {
+  h.scm.mergeable ??= {};
+  if (value === undefined) delete h.scm.mergeable[number];
+  else h.scm.mergeable[number] = value;
+};
+const comments = (h: Harness) => h.scm.calls.filter((c) => c["method"] === "comment").map((c) => String(c["body"]));
+const fixComments = (h: Harness) => comments(h).filter((b) => b.includes("quine:fix task="));
+const poll = (h: Harness) => h.quine.pullRequests.pollOnce();
+const ciJson = (h: Harness) => { try { return JSON.parse(readFileSync(join(h.dataDir, "ci.json"), "utf8")).tasks as Record<string, Record<string, unknown>>; } catch { return {} as Record<string, Record<string, unknown>>; } };
+const set = async (h: Harness, projectId: string, values: Record<string, unknown>) => {
+  expect((await h.api("PATCH", `/api/projects/${projectId}/settings`, values)).status).toBe(200);
+};
+
+/** Aufgabe bis `in-review` bringen (Autopilot), PR mit Kopf-Commit `SHA1`. */
+async function inReview(h: Harness) {
+  const p = await h.project({ automation: "autopilot" });
+  const t = await h.task(p.id, { title: "Login bauen" });
+  await h.queued(t.id);
+  const claim = await h.claim({ kinds: ["build"] });
+  if (!claim) throw new Error("kein Build-Job");
+  const r = await h.worker<{ pullRequest: { number: number } }>(`/jobs/${claim.job.id}/complete`, { lockToken: claim.job.lockToken, result: pushResult(t.id, { summary: "fertig" }) });
+  if (r.status !== 200) throw new Error(`complete: ${r.status}`);
+  const pr = r.json.pullRequest.number;
+  checks(h, pr, SHA1);
+  return { p, t, pr };
+}
+
+describe("Auslöser", () => {
+  it("mergeable === false: einmal je Kopf-Commit ein Konflikt-Job (fix-requested, kind conflict), Plan bleibt", async () => {
+    const h = await setup({ scmWithChecks: true });
+    const { t, pr } = await inReview(h);
+    mergeable(h, pr, false);
+    await poll(h);
+    expect((await h.getTask(t.id)).status).toBe("queued");
+    const claim = await h.claim({ kinds: ["build"] });
+    expect(claim?.fix).toEqual({ kind: "conflict", attempt: 1, headSha: SHA1, base: "main" });
+    expect((await h.quine.storage.jobs.get(claim?.job.id ?? ""))?.payload).toMatchObject({ fix: { kind: "conflict", base: "main" } });
+    expect(ciJson(h)[t.id]).toMatchObject({ fixRuns: 1, conflictHeads: { [SHA1]: "requested" } });
+    expect(ciJson(h)[t.id]?.["pendingFix"]).toBeUndefined();
+  });
+
+  it("derselbe Kopf nach dem Lauf weiter nicht mergebar: kein neuer Versuch, genau ein Kommentar „bitte ansehen“", async () => {
+    const h = await setup({ scmWithChecks: true });
+    const { t, pr } = await inReview(h);
+    mergeable(h, pr, false);
+    await poll(h);
+    const claim = await h.claim({ kinds: ["build"] });
+    const done = await h.worker(`/jobs/${claim?.job.id}/complete`, { lockToken: claim?.job.lockToken, result: { fixOutcome: { kind: "up-to-date" }, summary: "nichts zu tun" } });
+    expect(done.status).toBe(200);
+    expect((await h.getTask(t.id)).status).toBe("in-review");
+    expect(fixComments(h)).toEqual([]); // up-to-date allein schreibt nichts
+    await poll(h);
+    await poll(h);
+    expect(await h.claim({ kinds: ["build"] })).toBeUndefined();
+    expect(fixComments(h)).toHaveLength(1);
+    expect(fixComments(h)[0]).toContain("Bitte ansehen");
+    expect(ciJson(h)[t.id]).toMatchObject({ fixRuns: 1, conflictHeads: { [SHA1]: "commented" } });
+  });
+
+  it("ein neuer Kopf darf einen neuen Versuch auslösen", async () => {
+    const h = await setup({ scmWithChecks: true });
+    const { t, pr } = await inReview(h);
+    mergeable(h, pr, false);
+    await poll(h);
+    const first = await h.claim({ kinds: ["build"] });
+    await h.worker(`/jobs/${first?.job.id}/complete`, { lockToken: first?.job.lockToken, result: pushResult(t.id, { push: { branch: `quine/${t.id}`, commit: SHA2 } }) });
+    expect((await h.getTask(t.id)).status).toBe("in-review");
+    expect(comments(h).some((b) => b.includes("Konflikt mit main gelöst (Merge-Commit 222222222222"))).toBe(true);
+    checks(h, pr, SHA2);
+    await poll(h);
+    const second = await h.claim({ kinds: ["build"] });
+    expect(second?.fix).toMatchObject({ kind: "conflict", attempt: 2, headSha: SHA2 });
+  });
+
+  it("conflicts.autoResolve aus: nichts", async () => {
+    const h = await setup({ scmWithChecks: true });
+    const { p, t, pr } = await inReview(h);
+    await set(h, p.id, { "conflicts.autoResolve": false });
+    mergeable(h, pr, false);
+    await poll(h);
+    expect((await h.getTask(t.id)).status).toBe("in-review");
+    expect(fixComments(h)).toEqual([]);
+  });
+
+  it("mergeable undefined oder true: nichts", async () => {
+    const h = await setup({ scmWithChecks: true });
+    const { t, pr } = await inReview(h);
+    await poll(h);
+    mergeable(h, pr, true);
+    await poll(h);
+    expect((await h.getTask(t.id)).status).toBe("in-review");
+  });
+
+  it("ohne getChecks im SCM-Plugin löst nichts aus", async () => {
+    const h = await setup();
+    const { t, pr } = await inReview(h);
+    mergeable(h, pr, false);
+    await poll(h);
+    expect((await h.getTask(t.id)).status).toBe("in-review");
+  });
+
+  it("Aufgabe nicht in-review: nichts", async () => {
+    const h = await setup({ scmWithChecks: true });
+    const { t, pr } = await inReview(h);
+    mergeable(h, pr, false);
+    const task = (await h.quine.storage.tasks.get(t.id))!;
+    const project = (await h.quine.storage.projects.get(task.projectId))!;
+    await h.quine.uow.run((tx, out) => h.quine.workflow.apply(tx, t.id, "cancel", out));
+    const entry = h.quine.pullRequests["deps"].scm.get(project.scmPlugin)!;
+    await h.quine.conflicts.evaluate(task, project, entry, { number: pr, url: "x" }, false);
+    expect(ciJson(h)[t.id]?.["pendingFix"]).toBeUndefined();
+    expect(ciJson(h)[t.id]?.["conflictHeads"] ?? {}).toEqual({});
+  });
+});
+
+describe("fix.maxRuns", () => {
+  it("erreicht: Kommentar statt Job, einmal je Kopf", async () => {
+    const h = await setup({ scmWithChecks: true });
+    const { p, t, pr } = await inReview(h);
+    await set(h, p.id, { "fix.maxRuns": 1 });
+    mergeable(h, pr, false);
+    await poll(h);
+    const first = await h.claim({ kinds: ["build"] });
+    await h.worker(`/jobs/${first?.job.id}/complete`, { lockToken: first?.job.lockToken, result: pushResult(t.id, { push: { branch: `quine/${t.id}`, commit: SHA2 } }) });
+    checks(h, pr, SHA2);
+    await poll(h);
+    await poll(h);
+    expect(await h.claim({ kinds: ["build"] })).toBeUndefined();
+    expect((await h.getTask(t.id)).status).toBe("in-review");
+    expect(fixComments(h).filter((b) => b.includes("Obergrenze"))).toHaveLength(1);
+  });
+
+  it("0: kein Job, ein Kommentar", async () => {
+    const h = await setup({ scmWithChecks: true });
+    const { p, t, pr } = await inReview(h);
+    await set(h, p.id, { "fix.maxRuns": 0 });
+    mergeable(h, pr, false);
+    await poll(h);
+    await poll(h);
+    expect((await h.getTask(t.id)).status).toBe("in-review");
+    expect(fixComments(h).filter((b) => b.includes("Obergrenze"))).toHaveLength(1);
+  });
+
+  it("die CI-Reparatur zählt mit, wird aber von fix.maxRuns nicht blockiert", async () => {
+    const h = await setup({ scmWithChecks: true, scmWithoutRerun: true });
+    const { p, t, pr } = await inReview(h);
+    await set(h, p.id, { "fix.maxRuns": 0 });
+    h.scm.checks![pr] = { headSha: SHA1, runs: [{ id: "1", name: "build", status: "completed", conclusion: "failure" }] };
+    await poll(h);
+    expect((await h.getTask(t.id)).status).toBe("queued");
+    expect(ciJson(h)[t.id]).toMatchObject({ fixAttempts: 1, fixRuns: 1 });
+  });
+});
+
+describe("Absturz zwischen Merker und Aktion", () => {
+  it("pendingFix (conflict) wird nachgeholt", async () => {
+    const h = await setup({ scmWithChecks: true });
+    const { t, pr } = await inReview(h);
+    writeFileSync(
+      join(h.dataDir, "ci.json"),
+      JSON.stringify({ tasks: { [t.id]: { handledCommits: {}, fixAttempts: 0, fixRuns: 1, conflictHeads: { [SHA1]: "requested" }, pendingFix: { kind: "conflict", attempt: 1, headSha: SHA1, base: "main" } } } }),
+    );
+    const ci = new CiRepair({ uow: h.quine.uow, workflow: h.quine.workflow, settings: h.quine.settings, trackers: new TrackerRegistry(h.quine.host), dataDir: h.dataDir, now: () => new Date(), log: silentLogger });
+    const conflicts = new Conflicts({ uow: h.quine.uow, ci, settings: h.quine.settings, scm: h.quine.pullRequests["deps"].scm, log: silentLogger });
+    const task = (await h.quine.storage.tasks.get(t.id))!;
+    const project = (await h.quine.storage.projects.get(task.projectId))!;
+    await conflicts.evaluate(task, project, h.quine.pullRequests["deps"].scm.get(project.scmPlugin)!, { number: pr, url: "x" }, undefined);
+    expect((await h.getTask(t.id)).status).toBe("queued");
+    expect(await ci.pendingFor(t.id)).toMatchObject({ kind: "conflict", attempt: 1, headSha: SHA1 });
+  });
+});
+
+describe("Ergebnis ohne Push", () => {
+  async function conflictJob(h: Harness) {
+    const ctx = await inReview(h);
+    mergeable(h, ctx.pr, false);
+    await poll(h);
+    const claim = await h.claim({ kinds: ["build"] });
+    if (!claim) throw new Error("kein Konflikt-Job");
+    return { ...ctx, claim };
+  }
+  const complete = (h: Harness, claim: Awaited<ReturnType<typeof conflictJob>>["claim"], result: unknown) =>
+    h.worker(`/jobs/${claim.job.id}/complete`, { lockToken: claim.job.lockToken, result });
+
+  it("unresolved: Kommentar mit den Konfliktdateien, kein Push, Aufgabe in-review, kein zweiter Kommentar „bitte ansehen“", async () => {
+    const h = await setup({ scmWithChecks: true });
+    const { t, claim } = await conflictJob(h);
+    const r = await complete(h, claim, { fixOutcome: { kind: "unresolved", files: ["src/a.ts", "src/`b`@x.ts"], reason: "Marker übrig" }, summary: "offen" });
+    expect(r.status).toBe(200);
+    expect((await h.getTask(t.id)).status).toBe("in-review");
+    expect(h.scm.calls.filter((c) => c["method"] === "openPullRequest")).toHaveLength(1); // nur der erste Lauf
+    const [text] = fixComments(h);
+    expect(text).toContain("`src/a.ts`");
+    expect(text).toContain("src/ b @");
+    expect(text).toContain("nichts gepusht");
+    await poll(h);
+    await poll(h);
+    expect(fixComments(h)).toHaveLength(1);
+    expect(await h.claim({ kinds: ["build"] })).toBeUndefined();
+  });
+
+  it("up-to-date: Erfolg ohne Push, in-review, kein Kommentar", async () => {
+    const h = await setup({ scmWithChecks: true });
+    const { t, claim } = await conflictJob(h);
+    const r = await complete(h, claim, { fixOutcome: { kind: "up-to-date" } });
+    expect(r.status).toBe(200);
+    expect((await h.getTask(t.id)).status).toBe("in-review");
+    expect(fixComments(h)).toEqual([]);
+    expect((await h.quine.storage.runs.get(claim.run.id))?.status).toBe("succeeded");
+  });
+
+  it("needs-plan: Kommentar, changes-requested → neuer Plan (Autopilot: queued), ohne Doppelereignis", async () => {
+    const h = await setup({ scmWithChecks: true });
+    const { t, claim } = await conflictJob(h);
+    const events: string[] = [];
+    h.quine.bus.onAny((e) => {
+      if (e.type === "task.status" && e.taskId === t.id) events.push(`${e.via}:${e.status}`);
+    });
+    const r = await complete(h, claim, { fixOutcome: { kind: "needs-plan", text: "Braucht Änderungen im SDK @boss" } });
+    expect(r.status).toBe(200);
+    expect(events).toEqual(["run-succeeded:in-review", "changes-requested:queued"]);
+    const note = comments(h).find((b) => b.includes("Änderungen angefordert"));
+    expect(note).toContain("SDK @​boss");
+    expect(note).toContain("quine:fix task=");
+    expect((await h.getTask(t.id)).body).toContain("Änderungswunsch");
+  });
+
+  it("fixOutcome zusammen mit push oder ohne fix wird abgelehnt", async () => {
+    const h = await setup({ scmWithChecks: true });
+    const { claim } = await conflictJob(h);
+    const both = await complete(h, claim, { ...pushResult(claim.task.id), fixOutcome: { kind: "up-to-date" } });
+    expect(both.status).toBe(400);
+  });
+
+  it("Payload ohne kind (ältere Jobs) wird als ci gelesen", async () => {
+    const h = await setup({ scmWithChecks: true });
+    const { fixSchema } = await import("../src/ci-repair.js");
+    expect(fixSchema.parse({ attempt: 1, headSha: SHA3, failures: [] })).toEqual({ kind: "ci", attempt: 1, headSha: SHA3, failures: [] });
+    expect(fixSchema.safeParse({ kind: "conflict", attempt: 1, headSha: SHA3 }).success).toBe(false);
+    void h;
+  });
+});

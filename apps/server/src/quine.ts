@@ -5,6 +5,7 @@ import { CredentialService, LOCAL_PROVIDER, type CredentialDeps } from "./creden
 
 const LOCAL_PLUGIN = "@quine/plugin-auth-local";
 import { CiRepair } from "./ci-repair.js";
+import { Conflicts } from "./conflicts.js";
 import { loadConfig, type Env, type ServerConfig } from "./config.js";
 import { EventHub } from "./hub.js";
 import { Intake, TrackerRegistry } from "./intake.js";
@@ -69,6 +70,7 @@ export interface Quine {
   tasks: TaskService;
   /** Pull Requests öffnen und (alle `prPollMs`) abfragen; `start()` macht `main.ts` */
   pullRequests: PullRequests;
+  conflicts: Conflicts;
   /** Ticket-Annahme (Issues abfragen, Rückmeldung an den Tracker); `start()` macht `main.ts` */
   intake: Intake;
   /** Tickets für den WebSocket `/events` (60 s, einmal nutzbar) */
@@ -262,7 +264,8 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   const trackers = new TrackerRegistry(host);
   const ci = new CiRepair({ uow, workflow, settings, trackers, dataDir: config.dataDir, now, log });
   const review = new ReviewFeedbackIntake({ uow, trackers, dataDir: config.dataDir, now, log });
-  const pullRequests = new PullRequests({ uow, workflow, scm, config, log, reportError: (error, source) => reportError(error, source), ci, review });
+  const conflicts = new Conflicts({ uow, ci, settings, scm, log });
+  const pullRequests = new PullRequests({ uow, workflow, scm, config, log, reportError: (error, source) => reportError(error, source), ci, review, conflicts });
   // `decisions.record`/`decisions.path` je Projekt: gehen im claim an den Worker (Entscheidung 0021, Baustein B)
   const decisionsRecordDef = REGISTRY.find((e): e is BoolSettingDef => e.key === "decisions.record" && e.type === "bool");
   const decisionsPathDef = REGISTRY.find((e): e is StringSettingDef => e.key === "decisions.path" && e.type === "string");
@@ -275,7 +278,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   const pausedDef = REGISTRY.find((e): e is BoolSettingDef => e.key === "project.paused" && e.type === "bool");
   const isPaused = (projectId: string): boolean => (pausedDef ? settings.resolve(pausedDef, projectId).value : false);
   scheduler.setIsPaused(isPaused);
-  const worker = new WorkerService({ uow, scheduler, paused: isPaused, workflow, config, pullRequests, history, patches, ci, decisions, review: reviewAgent, now, log });
+  const worker = new WorkerService({ uow, scheduler, paused: isPaused, workflow, config, pullRequests, history, patches, ci, fixes: conflicts, decisions, review: reviewAgent, now, log });
   pullRequests.setWorker(worker);
   const tasks = new TaskService({ uow, workflow, worker, scm, trackers, log, now, autoTriage: options.autoTriage ?? true });
   // `deps.planEarly`: Plant das Projekt schon vor den Abhängigkeiten? Der Scheduler und die Ticket-Annahme fragen dasselbe.
@@ -332,6 +335,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   });
   await importer.cleanup(); // verwaiste Uploads eines früheren Laufs
   review.setTasks(tasks);
+  conflicts.setTasks(tasks);
   reviewAgent.setTasks(tasks);
   tasks.setReviewAgent(reviewAgent);
   scheduler.setReviewSource(reviewAgent);
@@ -355,6 +359,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     worker,
     tasks,
     pullRequests,
+    conflicts,
     intake,
     tickets,
     history,

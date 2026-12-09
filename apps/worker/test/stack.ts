@@ -93,6 +93,8 @@ export interface FakeSandboxState {
 export interface FakeScmState {
   calls: ({ method: string } & Record<string, unknown>)[];
   prStates: Record<number, "open" | "merged" | "closed">;
+  /** `PullRequest.mergeable` je PR-Nummer (Entscheidung 0027) */
+  mergeable?: Record<number, boolean>;
   nextNumber: number;
   /** Lokaler Git-Remote (bare repo), den `cloneUrl` liefert */
   remote?: string;

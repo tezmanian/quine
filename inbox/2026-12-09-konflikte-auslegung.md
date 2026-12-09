@@ -1,0 +1,11 @@
+# Konflikte lösen (0027 A): Auslegung zur Bestätigung
+
+Beim Umsetzen von Entscheidung 0027, Baustein A, habe ich folgende Stellen so ausgelegt. Bitte prüfen; bei Abweichung genügt eine kleine Änderung.
+
+1. **`fix.maxRuns` und die CI-Reparatur:** Die CI-Reparatur zählt in `fixRuns` mit, wird aber nur von `ci.maxFixAttempts` begrenzt (0027, Punkt 4: „außer CI nach `ci.maxFixAttempts`“). `fix.maxRuns = 0` schaltet sie also nicht ab. Der Konflikt-Auslöser prüft `fixRuns < fix.maxRuns`; nach mehreren CI-Reparaturen kann das Budget für Konflikte dadurch schon aufgebraucht sein. Obergrenze der Einstellung: 50 (in 0027 nicht genannt).
+2. **`fix.maxRuns = 0` bei Konflikten:** Statt eines Jobs gibt es einmal je Kopf-Commit den Kommentar „bitte ansehen“ (wie bei erreichter Grenze). Alternative wäre Schweigen.
+3. **Nach einem Lauf ohne Lösung:** Bei `unresolved` kommentiert der Server sofort mit den Konfliktdateien und markiert den Kopf-Commit als `commented`; danach kein weiterer Versuch und kein zweiter Kommentar für denselben Kopf. Bei `up-to-date` (Lauf ohne Push) bleibt der Kopf auf `requested`; ist der PR bei der nächsten Abfrage weiter nicht mergebar, kommt einmal „bitte ansehen“.
+4. **Clean-Merge mit `checks.mode = enforce`:** Die Prüfung läuft einmal ohne Nachbesserung durch den Agenten (der Agent läuft bei einem Merge ohne Konflikt nie). Ist sie rot, gilt der Lauf als `unresolved` (kein Push).
+5. **Secret-Prüfung des Merges** erfasst alle Änderungen gegenüber dem ersten Elternteil, also auch Dateien, die der Ziel-Branch mitbringt. Enthält `main` selbst ein Secret-Muster (bei `secrets.patterns = block`), blockiert das den Merge-Push. Das ist fail closed wie in 0027 gefordert; ein Hinweis darauf steht im Kommentar („Secret-Muster“, ohne Wert).
+6. **`needs-plan`:** Der Server übergibt die Begründung (entschärft, höchstens 2000 Zeichen) an `TaskService.requestChanges` mit der neuen Quelle `"fix"`: PR-Kommentar mit Markierung `fix`, Text wird wie jeder Änderungswunsch an den Aufgabentext angehängt, der Zähler des Review-Agent-Gates wird nicht zurückgesetzt.
+7. **Ohne `getChecks` im SCM-Plugin** gibt es keinen Kopf-Commit und damit keinen Konflikt-Auslöser (steht in der Doku). Das GitHub-Plugin hat die Methode.

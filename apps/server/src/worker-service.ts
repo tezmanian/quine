@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { AgentEvent, Id, Job, Logger, Plan, Project, Run, StorageProvider, Task } from "@quine/plugin-sdk";
 import { fixSchema, type CiRepair, type Fix } from "./ci-repair.js";
+import type { Conflicts } from "./conflicts.js";
 import type { ServerConfig } from "./config.js";
 import { ApiError, lockLost, notFound } from "./errors.js";
 import { uuidv7 } from "./ids.js";
@@ -45,11 +46,24 @@ export const pushResultSchema = z.object({
   commit: z.string().regex(/^[0-9a-f]{40,64}$/, "Commit-ID (SHA) erwartet"),
 });
 
+/**
+ * Ergebnis eines Nachbesserungs-Jobs (`fix`) ohne Push (Entscheidung 0027): nichts zu tun (`up-to-date`), nicht gelöst
+ * (`unresolved`, mit den Konfliktdateien; nur Pfade, nie Inhalte) oder die Nachbesserung überschreitet den Plan (`needs-plan`).
+ */
+export const fixOutcomeSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("up-to-date") }).strict(),
+  z.object({ kind: z.literal("unresolved"), files: z.array(z.string().max(300)).max(50), reason: z.string().max(500) }).strict(),
+  z.object({ kind: z.literal("needs-plan"), text: z.string().min(1).max(20_000) }).strict(),
+]);
+export type FixOutcome = z.infer<typeof fixOutcomeSchema>;
+
 export const completeResultSchema = z
   .object({
     plan: z.unknown().optional(),
     summary: z.string().optional(),
     push: pushResultSchema.optional(),
+    /** Nachbesserung ohne Push (Entscheidung 0027); schließt `push` aus */
+    fixOutcome: fixOutcomeSchema.optional(),
     /** geänderte Dateien (nur für den Text des Pull Requests) */
     files: z.array(z.string()).max(2000).optional(),
     /** Hinweise der Secret-Prüfung des Workers (nur Namen und Pfade, nie ein Wert); erscheinen im Text des Pull Requests */
@@ -119,6 +133,8 @@ export interface WorkerServiceDeps {
   patches: Pick<PatchStore, "save">;
   /** Reparaturaufträge der roten CI (Entscheidung 0022); ohne: Jobs bekommen nie `fix` */
   ci?: Pick<CiRepair, "pendingFor" | "consume">;
+  /** Ergebnisse von Nachbesserungen ohne Push (Entscheidung 0027): Kommentar im PR, Rückfall auf einen neuen Plan; ohne: nichts */
+  fixes?: Pick<Conflicts, "reportOutcome">;
   /** Wirksame `decisions.record`/`decisions.path` des Projekts; ohne: aus und `docs/decisions` */
   decisions?: (projectId: Id) => DecisionsSettings;
   /** Review-Agent (Entscheidung 0022, Baustein C); ohne: keine review-Jobs, keine Reaktion auf geöffnete PRs */
@@ -469,6 +485,10 @@ export class WorkerService {
       const push = input.result?.push;
       const review = this.deps.review;
       if (review && pullRequest !== undefined && push) after = () => review.notePush(run.taskId, push.commit);
+      const outcome = input.result?.fixOutcome;
+      const fix = payload.data.fix;
+      const fixes = this.deps.fixes;
+      if (outcome && fix && fixes) after = () => fixes.reportOutcome({ taskId: run.taskId, fix, outcome });
       return pullRequest === undefined ? {} : { pullRequest };
     });
     this.forgetJob(jobId);
@@ -498,6 +518,13 @@ export class WorkerService {
     if (current && (current.status === "done" || current.status === "cancelled")) return undefined;
 
     const push = input.result?.push;
+    const outcome = input.result?.fixOutcome;
+    if (outcome) {
+      // Nachbesserung ohne Push: kein PR, keine Prüfung des Branches; gilt nur für Jobs mit `fix`.
+      if (!payload.data.fix) throw new ApiError(400, "invalid_request", "result.fixOutcome gibt es nur bei Nachbesserungs-Jobs (fix)");
+      if (push) throw new ApiError(400, "invalid_request", "result.push und result.fixOutcome schließen sich aus");
+      return undefined;
+    }
     if (!push) throw new ApiError(400, "invalid_request", "result.push fehlt (bei build-Jobs erforderlich)");
     const task = await read.tasks.get(run.taskId);
     if (!task) throw notFound("Aufgabe", run.taskId);
@@ -506,7 +533,7 @@ export class WorkerService {
     }
     // Eine Reparatur ohne Änderung am Branch ist ein Fehlschlag, kein Erfolg: sonst gäbe es eine Endlosschleife aus Neuabfragen.
     const fix = payload.data.fix;
-    if (fix && push.commit === fix.headSha) {
+    if (fix?.kind === "ci" && push.commit === fix.headSha) {
       throw new ApiError(400, "no_changes", "Die Reparatur hat den Branch nicht verändert (der Kopf-Commit ist derselbe wie bei der roten CI)");
     }
     const project = await read.projects.get(task.projectId);
@@ -523,7 +550,7 @@ export class WorkerService {
       files: input.result?.files ?? [],
       warnings: input.result?.warnings ?? [],
       summary: input.result?.summary,
-      ...(fix ? { repair: { attempt: fix.attempt } } : {}),
+      ...(fix ? { repair: { kind: fix.kind, attempt: fix.attempt } } : {}),
     });
   }
 

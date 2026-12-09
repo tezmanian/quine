@@ -801,3 +801,152 @@ describe("Commits des Agents (Entscheidung 0026)", () => {
     expect(git(remote, "branch", "--list", "quine/t1").trim()).toBe("");
   });
 });
+
+describe("commitAndPush: genau ein Merge-Commit mit dem Ziel-Branch (Entscheidung 0027, Baustein A)", () => {
+  const ghp = PATTERN_SAMPLES["GitHub-Token (ghp_)"] as string;
+  const KNOWN = "bekanntes-geheimnis-9f8e7d6c5b4a";
+
+  interface Setup {
+    remote: string;
+    dir: string;
+    startSha: string;
+    defaultSha: string;
+    targetSha: string;
+  }
+  /** Branch `quine/t1` mit einem Commit (Konfliktdatei `konflikt.txt`, neue Datei), `main` ist inzwischen weiter (gleiche Datei geändert). */
+  function setup(): Setup {
+    const remote = makeRemote();
+    const seed = join(tempDir("quine-merge-seed-"), "seed");
+    git(".", "clone", "--quiet", remote, seed);
+    write(seed, "konflikt.txt", "a\nb\nc\n");
+    git(seed, "add", ".");
+    git(seed, "commit", "--quiet", "-m", "Basis");
+    git(seed, "push", "--quiet", "origin", "main");
+    const dir = join(tempDir("quine-merge-clone-"), "klon");
+    git(".", "clone", "--quiet", "--config", "core.autocrlf=false", "--config", "core.eol=lf", remote, dir);
+    git(dir, "checkout", "--quiet", "-b", "quine/t1");
+    const defaultSha = git(dir, "rev-parse", "refs/remotes/origin/HEAD").trim();
+    write(dir, "konflikt.txt", "a\nBRANCH\nc\n");
+    write(dir, "neu.txt", "neu\n");
+    git(dir, "add", ".");
+    git(dir, "commit", "--quiet", "-m", "Branch");
+    const startSha = git(dir, "rev-parse", "HEAD").trim();
+    write(seed, "konflikt.txt", "a\nMAIN\nc\n");
+    write(seed, "haupt.txt", "haupt\n");
+    git(seed, "add", ".");
+    git(seed, "commit", "--quiet", "-m", "Haupt");
+    git(seed, "push", "--quiet", "origin", "main");
+    git(dir, "fetch", "--quiet", "origin");
+    const targetSha = git(dir, "rev-parse", "refs/remotes/origin/main").trim();
+    return { remote, dir, startSha, defaultSha, targetSha };
+  }
+  const push = (s: Setup, over: Partial<Parameters<typeof commitAndPush>[0]> = {}) =>
+    commitAndPush({
+      dir: s.dir,
+      branch: "quine/t1",
+      remoteUrl: s.remote,
+      auth: {},
+      secrets: [],
+      startSha: s.startSha,
+      defaultSha: s.defaultSha,
+      allowedMerge: { targetSha: s.targetSha },
+      title: "Titel",
+      taskId: "t1",
+      author: { name: "Test", email: "test@example.test" },
+      log: silentLogger,
+      ...over,
+    });
+  /** Merge mit Konflikt, aufgelöst mit `resolution`, als Merge-Commit (Eltern: startSha, targetSha) */
+  function mergeWith(s: Setup, resolution: string): string {
+    try {
+      git(s.dir, "merge", "--no-ff", "--no-commit", s.targetSha);
+    } catch {
+      // Konflikt erwartet
+    }
+    write(s.dir, "konflikt.txt", resolution);
+    git(s.dir, "add", "-A");
+    git(s.dir, "commit", "--quiet", "--no-edit");
+    return git(s.dir, "rev-parse", "HEAD").trim();
+  }
+
+  it("ein erlaubter Merge-Commit wird gepusht; die Dateiliste kommt aus dem Diff gegen den ersten Elternteil", async () => {
+    const s = setup();
+    const merge = mergeWith(s, "a\nBRANCH und MAIN\nc\n");
+    const result = await push(s);
+    expect(result.commit).toBe(merge);
+    expect(git(s.remote, "rev-parse", "refs/heads/quine/t1").trim()).toBe(merge);
+    expect(git(s.remote, "rev-list", "--parents", "-n", "1", merge).trim()).toBe(`${merge} ${s.startSha} ${s.targetSha}`);
+    expect([...(result.files ?? [])].sort()).toEqual(["haupt.txt", "konflikt.txt"]);
+  });
+
+  it("derselbe Merge ohne allowedMerge: weiter abgelehnt", async () => {
+    const s = setup();
+    mergeWith(s, "a\nx\nc\n");
+    await expect(push(s, { allowedMerge: undefined })).rejects.toThrow(/Merge-Commits/);
+    expect(git(s.remote, "branch", "--list", "quine/t1").trim()).toBe("");
+  });
+
+  it("falscher zweiter Elternteil: abgelehnt", async () => {
+    const s = setup();
+    mergeWith(s, "a\nx\nc\n");
+    await expect(push(s, { allowedMerge: { targetSha: s.defaultSha } })).rejects.toThrow(/Merge-Commits/);
+    expect(git(s.remote, "branch", "--list", "quine/t1").trim()).toBe("");
+  });
+
+  it("zweiter Merge-Commit des Agents (zusätzlich zum erlaubten): abgelehnt", async () => {
+    const s = setup();
+    mergeWith(s, "a\nx\nc\n");
+    const own = git(s.dir, "rev-parse", "--abbrev-ref", "HEAD").trim();
+    git(s.dir, "checkout", "--quiet", "-b", "seite", s.startSha);
+    write(s.dir, "seite.txt", "s\n");
+    git(s.dir, "add", ".");
+    git(s.dir, "commit", "--quiet", "-m", "Seite");
+    git(s.dir, "checkout", "--quiet", own);
+    git(s.dir, "merge", "--no-ff", "--no-edit", "seite");
+    await expect(push(s)).rejects.toThrow(/Merge-Commits/);
+    expect(git(s.remote, "branch", "--list", "quine/t1").trim()).toBe("");
+  });
+
+  it("Merge, der nicht direkt auf dem Startstand liegt (erster Elternteil ein Zwischen-Commit): abgelehnt", async () => {
+    const s = setup();
+    write(s.dir, "zwischen.txt", "z\n");
+    git(s.dir, "add", ".");
+    git(s.dir, "commit", "--quiet", "-m", "Zwischen");
+    mergeWith(s, "a\nx\nc\n");
+    await expect(push(s)).rejects.toThrow(/Merge-Commits/);
+  });
+
+  it("bekanntes Secret nur in der Auflösung der Konfliktstelle: kein Push (der Merge fehlt in format-patch)", async () => {
+    const s = setup();
+    mergeWith(s, `a\nkey=${KNOWN}\nc\n`);
+    const error = await push(s, { secrets: [{ name: "TEST_SECRET", values: [KNOWN] }] }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(PushError);
+    expect((error as Error).message).toMatch(/Secret \(TEST_SECRET\)/);
+    expect((error as Error).message).not.toContain(KNOWN);
+    expect(git(s.remote, "branch", "--list", "quine/t1").trim()).toBe("");
+  });
+
+  it("Secret-Muster nur in der Auflösung: bei block kein Push, bei warn ein Hinweis", async () => {
+    const s = setup();
+    mergeWith(s, `a\ntoken=${ghp}\nc\n`);
+    await expect(push(s, { patternMode: "block" })).rejects.toThrow(/Secret-Muster/);
+    expect(git(s.remote, "branch", "--list", "quine/t1").trim()).toBe("");
+    const warned = await push(s, { patternMode: "warn" });
+    expect(warned.warnings?.join(" ")).toMatch(/Secret-Muster/);
+  });
+
+  it("Secret in einer Datei, die der Merge von main mitbringt: ebenfalls kein Push (alle Änderungen gegenüber dem ersten Elternteil)", async () => {
+    const s = setup();
+    const seed = join(tempDir("quine-merge-seed2-"), "seed");
+    git(".", "clone", "--quiet", s.remote, seed);
+    write(seed, "haupt2.txt", `key=${KNOWN}\n`);
+    git(seed, "add", ".");
+    git(seed, "commit", "--quiet", "-m", "Haupt 2");
+    git(seed, "push", "--quiet", "origin", "main");
+    git(s.dir, "fetch", "--quiet", "origin");
+    const target = git(s.dir, "rev-parse", "refs/remotes/origin/main").trim();
+    const moved = { ...s, targetSha: target };
+    mergeWith(moved, "a\nx\nc\n");
+    await expect(push(moved, { secrets: [{ name: "TEST_SECRET", values: [KNOWN] }] })).rejects.toThrow(/Secret \(TEST_SECRET\)/);
+  });
+});

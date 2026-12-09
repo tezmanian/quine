@@ -2,6 +2,7 @@ import { isHostAllowed, type PluginHost } from "@quine/core";
 import type { Id, Logger, Plan, Project, Run, ScmProvider, StorageProvider, Task } from "@quine/plugin-sdk";
 import type { WorkerService } from "./worker-service.js";
 import type { CiRepair } from "./ci-repair.js";
+import type { Conflicts } from "./conflicts.js";
 import type { ReviewFeedbackIntake } from "./review-feedback.js";
 import type { ServerConfig } from "./config.js";
 import { ApiError } from "./errors.js";
@@ -113,6 +114,8 @@ export interface PullRequestDeps {
   ci?: Pick<CiRepair, "evaluate">;
   /** Änderungswünsche aus dem PR-Review übernehmen (Entscheidung 0022, Baustein B); ohne: wie bisher */
   review?: Pick<ReviewFeedbackIntake, "evaluate">;
+  /** Merge-Konflikte selbst lösen (Entscheidung 0027, Baustein A); ohne: wie bisher */
+  conflicts?: Pick<Conflicts, "evaluate">;
 }
 
 /**
@@ -147,8 +150,8 @@ export class PullRequests {
     summary: string | undefined;
     /** Hinweise der Secret-Prüfung (nur Namen und Pfade) */
     warnings?: readonly string[];
-    /** Der Lauf war eine Reparatur der roten CI (Entscheidung 0022) */
-    repair?: { attempt: number };
+    /** Der Lauf war eine Nachbesserung auf dem PR-Branch (Entscheidung 0022: rote CI, 0027: Konflikt) */
+    repair?: { kind: "ci" | "conflict"; attempt: number };
   }): Promise<PullRequestRef> {
     const { project, task, push } = input;
     const entry = this.deps.scm.get(project.scmPlugin);
@@ -158,6 +161,11 @@ export class PullRequests {
         const existing = await entry.scm.getPullRequest(project.repoUrl, input.previous.number).catch(() => undefined);
         if (existing?.state === "open") {
           // Die Zusammenfassung schrieb ein Agent, der fremden Text gelesen hat: entschärft und mit Markierung.
+          if (input.repair?.kind === "conflict") {
+            const text = `Konflikt mit ${neutralize(entry.defaultBase).slice(0, 100)} gelöst (Merge-Commit ${push.commit.slice(0, 12)}, Versuch ${input.repair.attempt}).${input.summary ? `\n\n${neutralize(input.summary.trim())}` : ""}`;
+            await entry.scm.comment(project.repoUrl, existing.number, withMarker(text, "fix", task.id));
+            return { number: existing.number, url: existing.url };
+          }
           const repair = input.repair ? `, Reparatur der roten CI, Versuch ${input.repair.attempt}` : "";
           const note = withMarker(`Neue Umsetzung gepusht (Commit ${push.commit.slice(0, 12)}${repair}).${input.summary ? `\n\n${neutralize(input.summary.trim())}` : ""}`, "run", task.id);
           await entry.scm.comment(project.repoUrl, existing.number, note);
@@ -227,7 +235,8 @@ export class PullRequests {
     const project = await storage.projects.get(task.projectId);
     const entry = project ? this.deps.scm.get(project.scmPlugin) : undefined;
     if (!project || !entry) return;
-    const state = (await entry.scm.getPullRequest(project.repoUrl, pr.number)).state;
+    const info = await entry.scm.getPullRequest(project.repoUrl, pr.number);
+    const state = info.state;
     if (state === "open") {
       // Review- und CI-Auswertung nur in `in-review`: in den anderen Zuständen wartet die Aufgabe auf Plan oder Lauf.
       if (task.status !== "in-review") return;
@@ -235,6 +244,7 @@ export class PullRequests {
       // Zuerst das Review: Wechselt die Aufgabe dadurch ihren Zustand, darf die CI-Auswertung nichts mehr tun.
       const current = await this.evaluateReview(task, project, entry, pr);
       if (current) await this.evaluateCi(current, project, entry, pr);
+      if (current) await this.evaluateConflicts(current, project, entry, pr, info.mergeable);
       return;
     }
     const event = state === "merged" ? "merged" : "pr-closed";
@@ -260,6 +270,16 @@ export class PullRequests {
       await this.deps.ci.evaluate(task, project, entry, pr);
     } catch (error) {
       this.deps.log.warn("CI des Pull Requests konnte nicht ausgewertet werden", { taskId: task.id, message: firstLine(error instanceof Error ? error.message : String(error)) });
+    }
+  }
+
+  /** Konflikte (Entscheidung 0027): ebenfalls Zusatz, Fehler nur warnen. */
+  private async evaluateConflicts(task: Task, project: Project, entry: ScmEntry, pr: PullRequestRef, mergeable: boolean | undefined): Promise<void> {
+    if (!this.deps.conflicts) return;
+    try {
+      await this.deps.conflicts.evaluate(task, project, entry, pr, mergeable);
+    } catch (error) {
+      this.deps.log.warn("Konflikte des Pull Requests konnten nicht ausgewertet werden", { taskId: task.id, message: firstLine(error instanceof Error ? error.message : String(error)) });
     }
   }
 
