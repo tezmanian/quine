@@ -1,30 +1,36 @@
-import { expect, test, type WebSocketRoute } from "@playwright/test";
+import type { WebSocketRoute } from "@playwright/test";
+import { expect, test } from "./fixtures/isolated";
 import { SERVER_PORT, UI_TOKEN, WORKER_TOKEN } from "../playwright.config";
+
+/** Eindeutiger Name: Projekte anderer e2e-Tests dürfen nie mit diesem verwechselt werden. */
+const NAME = `Smoke-Projekt-${Math.random().toString(36).slice(2, 8)}`;
 
 /**
  * Smoke-Test (Entscheidung 0013, Punkt 5): Projekt anlegen, Aufgabe senden, Plan freigeben, Live-Log sehen, Aufgabe wird
  * `in-review`. Dahinter läuft ein echter Server mit Worker, Fake-Agent und lokalem Git-Remote.
  */
-test("von der Aufgabe bis zur Prüfung", async ({ page }) => {
+test("von der Aufgabe bis zur Prüfung", async ({ page, request }) => {
   // ---- Projekt: eine Adresse auf einem fremden Host wird vom Server abgelehnt, die Meldung steht in der Oberfläche
   await page.goto("/projects");
   await expect(page.getByRole("heading", { name: "Projekte" })).toBeVisible();
-  await page.getByLabel("Name").first().fill("E2E-Projekt");
+  await page.getByLabel("Name").first().fill(NAME);
   await page.getByLabel("Adresse des Repos").fill("https://evil.test/acme/widgets");
   await page.getByLabel("Stufe").first().selectOption("semi-auto");
   await page.getByRole("button", { name: "Projekt anlegen" }).click();
   await expect(page.getByTestId("form-error")).toContainText("evil.test");
 
   // ---- Projekt anlegen (Halbautomatisch: Plan wartet auf Freigabe). Nach jeder Aktion setzt React das Formular zurück.
-  await page.getByLabel("Name").first().fill("E2E-Projekt");
+  await page.getByLabel("Name").first().fill(NAME);
   await page.getByLabel("Adresse des Repos").fill("https://example.test/acme/widgets");
   await page.getByLabel("Stufe").first().selectOption("semi-auto");
   await page.getByRole("button", { name: "Projekt anlegen" }).click();
   await expect(page.getByTestId("form-ok")).toContainText("Projekt angelegt");
-  await expect(page.getByTestId("project-list")).toContainText("E2E-Projekt");
+  await expect(page.getByTestId("project-list")).toContainText(NAME);
 
   // ---- Aufgabe senden
   await page.goto("/chat");
+  // Das Projekt ausdrücklich wählen: andere e2e-Tests legen eigene Projekte an, der Standard (erstes der Liste) wäre dann ein fremdes.
+  await page.getByTestId("chat-form").getByLabel("Projekt", { exact: true }).selectOption({ label: NAME });
   await page.getByLabel("Was soll gemacht werden?").fill("Begrüßung einbauen");
   await page.getByLabel("Einzelheiten (optional)").fill("Eine Datei src/hallo.ts mit einer Begrüßung.");
   await page.getByRole("button", { name: "Aufgabe senden" }).click();
@@ -50,7 +56,13 @@ test("von der Aufgabe bis zur Prüfung", async ({ page }) => {
   await page.getByTestId("approve-plan").click();
 
   // ---- Umsetzung: Live-Log zeigt die Meldungen des Agenten
-  await expect(page.getByTestId("live-log")).toContainText("Ich setze den Plan um");
+  try {
+    await expect(page.getByTestId("live-log")).toContainText("Ich setze den Plan um");
+  } catch (error) {
+    // Bei Rot den Zustand des Servers mitgeben (Läufe und Aufgaben), statt zu raten
+    const state = await Promise.all(["runs", "tasks"].map(async (what) => (await request.get(`http://127.0.0.1:3101/api/${what}`, { headers: { authorization: `Bearer ${UI_TOKEN}` } })).text()));
+    throw new Error(`Umsetzung startet nicht: ${String(error)}\nruns: ${state[0]}\ntasks: ${state[1]}`);
+  }
   await expect(page.getByTestId("task-status")).toHaveText("In Prüfung");
 
   // ---- Geänderte Dateien ohne Doppelte (Agent und Worker melden dieselbe Datei), Link zum Pull Request
@@ -58,7 +70,7 @@ test("von der Aufgabe bis zur Prüfung", async ({ page }) => {
   const files = page.getByTestId("files-build").getByRole("listitem");
   await expect(files).toHaveCount(1);
   await expect(files.first()).toHaveText("src/hallo.ts");
-  await expect(page.getByTestId("pr-link")).toContainText("Pull Request #1");
+  await expect(page.getByTestId("pr-link")).toContainText(/Pull Request #\d+/);
   await expect(page.getByTestId("live-log")).toContainText("Datei angelegt");
 
   // ---- Uhrzeiten im Log (seq und at vom Server, Entscheidung 0014)
@@ -151,7 +163,7 @@ test("von der Aufgabe bis zur Prüfung", async ({ page }) => {
   // ---- Board: die Aufgabe steht in der Spalte „In Prüfung“
   await page.goto("/");
   await expect(page.getByTestId("column-in-review")).toContainText("Begrüßung einbauen");
-  await expect(page.getByTestId("column-in-review")).toContainText("PR #1");
+  await expect(page.getByTestId("column-in-review")).toContainText(/PR #\d+/);
 
   // ---- Seitenleiste mit Hauptmenü auf Board und Aufgabenseite (Board ist aktiv, auch auf der Aufgabenseite)
   const menu = page.getByRole("navigation", { name: "Hauptmenü" });
@@ -166,7 +178,7 @@ test("von der Aufgabe bis zur Prüfung", async ({ page }) => {
   // ---- Projektauswahl setzt ?project=<id>, „Alle Projekte“ entfernt es
   await page.goto("/");
   const select = page.getByTestId("project-select");
-  await select.selectOption({ label: "E2E-Projekt" });
+  await select.selectOption({ label: NAME });
   await expect(page).toHaveURL(/[?&]project=/);
   await select.selectOption({ label: "Alle Projekte" });
   await expect(page).not.toHaveURL(/project=/);
@@ -190,7 +202,7 @@ test("Plugins: Liste, Formular aus dem Schema", async ({ page }) => {
 test("/login zeigt keine Seitenleiste und liefert keine Daten aus", async ({ request }) => {
   const res = await request.get("/login");
   const html = await res.text();
-  expect(html).not.toContain("E2E-Projekt");
+  expect(html).not.toContain("Smoke-Projekt");
   // Der Sprachkatalog im Seitenquelltext enthält Texte wie „Worker: …“; geprüft wird die Seitenleiste selbst.
   expect(html).not.toContain("data-testid=\"sidebar\"");
   expect(html).not.toContain("data-testid=\"worker-usage\"");
