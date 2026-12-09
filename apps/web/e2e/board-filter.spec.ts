@@ -1,6 +1,11 @@
 import { expect, test } from "@playwright/test";
 import { SERVER_PORT, UI_TOKEN } from "../playwright.config";
 
+let cleanup: (() => Promise<void>) | undefined;
+test.afterEach(async () => {
+  await cleanup?.();
+});
+
 /** Board-Kopf: Filter „Blockiert“ zeigt nur die blockierte Karte. Aufgaben entstehen über die Server-API, nicht über die UI. */
 test("Filter „Blockiert“ zeigt nur blockierte Karten", async ({ page, request }) => {
   const api = `http://127.0.0.1:${SERVER_PORT}`;
@@ -18,8 +23,12 @@ test("Filter „Blockiert“ zeigt nur blockierte Karten", async ({ page, reques
   const create = async (data: object) => ((await (await request.post(`${api}/api/tasks`, { headers, data: { projectId, ...data } })).json()) as { id: string });
   const dead = await create({ title: "Abgebrochene Vorarbeit" });
   expect((await request.post(`${api}/api/tasks/${dead.id}/cancel`, { headers, data: {} })).ok()).toBe(true);
-  await create({ title: "Wartende Aufgabe", dependsOn: [dead.id] });
-  await create({ title: "Freie Aufgabe" });
+  const waiting = await create({ title: "Wartende Aufgabe", dependsOn: [dead.id] });
+  const free = await create({ title: "Freie Aufgabe" });
+  // Der Worker hat nur einen Platz: Aufgaben dieses Tests dürfen den Smoke-Test danach nicht aufhalten
+  cleanup = async () => {
+    for (const id of [waiting.id, free.id]) await request.post(`${api}/api/tasks/${id}/cancel`, { headers, data: {} });
+  };
 
   await page.goto("/");
   const blocked = page.getByTestId("filter-blocked");
