@@ -164,3 +164,35 @@ describe("WorkerSettings", () => {
     expect([settings.concurrency, settings.timeoutMs]).toEqual([2, 7_200_000]);
   });
 });
+
+describe("WorkerSettings: checks.* (Prüfungen vor dem Push)", () => {
+  it("ohne Werte gilt der Standard: agent, kein Befehl, 1 Runde, 20 min", () => {
+    const { settings } = setup([{ values: {} }]);
+    expect(settings.checks("p1")).toEqual({ mode: "agent", command: "", maxRounds: 1, timeoutMs: 20 * 60_000 });
+    expect(fixedSettings(1).checks("p1").mode).toBe("agent");
+  });
+
+  it("übernimmt die Projektwerte (Minuten werden zu ms)", async () => {
+    const { settings } = setup([{ values: {}, projects: { p1: { "checks.mode": "enforce", "checks.command": "pnpm test", "checks.maxRounds": 3, "checks.timeoutMinutes": 120 } } }]);
+    await settings.refresh();
+    expect(settings.checks("p1")).toEqual({ mode: "enforce", command: "pnpm test", maxRounds: 3, timeoutMs: 120 * 60_000 });
+    expect(settings.checks("p2").mode).toBe("agent");
+  });
+
+  it("ungültige Werte → Standard; ungültiger Modus → agent; Grenzen", async () => {
+    const { settings } = setup([
+      {
+        values: {},
+        projects: {
+          p1: { "checks.mode": "streng", "checks.command": "x".repeat(1001), "checks.maxRounds": 4, "checks.timeoutMinutes": 121 },
+          p2: { "checks.mode": "off", "checks.maxRounds": -1, "checks.timeoutMinutes": 0 },
+          p3: { "checks.maxRounds": 0, "checks.timeoutMinutes": 1, "checks.command": "x".repeat(1000), "checks.mode": 5 },
+        },
+      },
+    ]);
+    await settings.refresh();
+    expect(settings.checks("p1")).toEqual({ mode: "agent", command: "", maxRounds: 1, timeoutMs: 20 * 60_000 });
+    expect(settings.checks("p2")).toEqual({ mode: "off", command: "", maxRounds: 1, timeoutMs: 20 * 60_000 });
+    expect(settings.checks("p3")).toEqual({ mode: "agent", command: "x".repeat(1000), maxRounds: 0, timeoutMs: 60_000 });
+  });
+});

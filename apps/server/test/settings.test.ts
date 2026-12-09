@@ -238,3 +238,15 @@ describe("POST /worker/settings", () => {
     expect((await h.worker("/settings", report())).status).toBe(200);
   });
 });
+
+describe("checks.* im Worker-Abruf", () => {
+  it("Projektwerte der Prüfungen kommen mit POST /worker/settings beim Worker an", async () => {
+    const h = await setup();
+    const p = await h.project();
+    const set = await h.api("PATCH", `/api/projects/${p.id}/settings`, { "checks.mode": "enforce", "checks.command": "pnpm test", "checks.maxRounds": 2, "checks.timeoutMinutes": 30 });
+    expect(set.status).toBe(200);
+    const r = await h.worker<WorkerSettingsReply>("/settings", report());
+    expect(r.json.projects[p.id]).toEqual({ "checks.mode": "enforce", "checks.command": "pnpm test", "checks.maxRounds": 2, "checks.timeoutMinutes": 30 });
+    expect(r.json.values).not.toHaveProperty("checks.mode");
+  });
+});
