@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { IMAGE_DIR } from "../src/provider.js";
+import { IMAGE_DIR, IMAGE_REVISION, IMAGE_REVISION_LABEL } from "../src/provider.js";
 
 /** Das Dockerfile liegt fest: Basis-Image per Digest, Agent-CLIs mit festen Versionen (Entscheidung 0008, Punkt 5). */
 const dockerfile = readFileSync(join(IMAGE_DIR, "Dockerfile"), "utf8").replace(/\r\n/g, "\n");
@@ -40,5 +40,51 @@ describe("image/Dockerfile: pnpm", () => {
     expect(dockerfile).toContain("corepack prepare pnpm@${PNPM_VERSION} --activate");
     expect(dockerfile).toMatch(/^ENV COREPACK_HOME=\/opt\/corepack$/m);
     expect(dockerfile.indexOf("corepack prepare")).toBeLessThan(dockerfile.indexOf("USER agent"));
+  });
+});
+
+describe("image/Dockerfile: Playwright", () => {
+  const web = JSON.parse(readFileSync(join(IMAGE_DIR, "..", "..", "..", "apps", "web", "package.json"), "utf8")) as { devDependencies?: Record<string, string>; dependencies?: Record<string, string> };
+  const range = web.devDependencies?.["@playwright/test"] ?? web.dependencies?.["@playwright/test"];
+  const lock = readFileSync(join(IMAGE_DIR, "..", "..", "..", "pnpm-lock.yaml"), "utf8");
+  const locked = /^ {2}'@playwright\/test@(\d+\.\d+\.\d+)':$/m.exec(lock)?.[1];
+  const pinned = /^ARG PLAYWRIGHT_VERSION=(\d+\.\d+\.\d+)$/m.exec(dockerfile)?.[1];
+  const runs = dockerfile.split("\n").filter((l) => !l.trimStart().startsWith("#")).join("\n");
+
+  it("PLAYWRIGHT_VERSION ist fest und gleich der Version von @playwright/test im Lockfile (und passt zur Spanne in apps/web)", () => {
+    expect(range).toBeDefined();
+    expect(locked).toBeDefined();
+    expect(pinned).toBe(locked);
+    const [major, minor] = (pinned ?? "").split(".");
+    expect(range).toMatch(new RegExp(`^\\^${major}\\.${minor}\\.`));
+  });
+
+  it("Browser beim Bauen in festen Pfad, vor USER agent, ohne --no-sandbox und ohne latest", () => {
+    expect(runs).toMatch(/^ENV PLAYWRIGHT_BROWSERS_PATH=\/opt\/playwright\b/m);
+    expect(runs).toContain('npm install -g "playwright@${PLAYWRIGHT_VERSION}"');
+    expect(runs).toContain("playwright install chromium --with-deps");
+    expect(runs).toContain("chmod -R a+rX /opt/playwright");
+    expect(dockerfile.indexOf("playwright install chromium --with-deps")).toBeLessThan(dockerfile.indexOf("USER agent"));
+    expect(runs).not.toContain("--no-sandbox");
+    expect(runs).not.toMatch(/playwright@latest/);
+  });
+
+  it("selftest.sh liegt im Image und prüft Version und Minimal-Seite", () => {
+    const selftest = readFileSync(join(IMAGE_DIR, "selftest.sh"), "utf8");
+    expect(dockerfile).toContain("COPY selftest.sh /opt/quine/selftest.sh");
+    expect(selftest).toContain("playwright --version");
+    expect(selftest).toContain("PLAYWRIGHT_VERSION");
+    expect(selftest).toContain("data:text/html");
+    expect(selftest).toContain("chromium.launch()");
+    expect(selftest).toContain("exit 1");
+    expect(selftest).not.toContain("--no-sandbox");
+  });
+});
+
+describe("image/Dockerfile: Stand des Images", () => {
+  it("Label quine.image.version aus ARG IMAGE_VERSION, gleich IMAGE_REVISION des Plugins", () => {
+    expect(IMAGE_REVISION_LABEL).toBe("quine.image.version");
+    expect(dockerfile).toContain(`ARG IMAGE_VERSION=${IMAGE_REVISION}\n`);
+    expect(dockerfile).toContain('LABEL quine.image.version="${IMAGE_VERSION}"');
   });
 });
