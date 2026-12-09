@@ -1,3 +1,6 @@
+"use client";
+
+import { useT } from "@/i18n/provider";
 import type { Step, StepState } from "@/lib/task-steps";
 
 const STYLE: Record<StepState, { dot: string; text: string }> = {
@@ -9,8 +12,9 @@ const STYLE: Record<StepState, { dot: string; text: string }> = {
 
 /** Schrittleiste der Aufgabe: Zustand als Farbe und als Text; die aktuelle Stufe trägt `aria-current="step"`. */
 export function TaskSteps({ steps }: { steps: Step[] }) {
+  const t = useT();
   return (
-    <ol className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6" aria-label="Fortschritt der Aufgabe" data-testid="task-steps">
+    <ol className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6" aria-label={t("ga.steps.aria")} data-testid="task-steps">
       {steps.map((step, i) => {
         const s = STYLE[step.state];
         return (

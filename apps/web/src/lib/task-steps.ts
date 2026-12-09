@@ -1,3 +1,4 @@
+import type { TFunction } from "@/i18n/translate";
 import type { Plan, Run, TaskView } from "./types";
 
 export type StepState = "done" | "current" | "todo" | "failed";
@@ -11,12 +12,12 @@ export interface Step {
 }
 
 const KEYS: Step["key"][] = ["source", "plan", "approval", "build", "review", "done"];
-const END_TEXT: Record<string, string> = { failed: "Fehlgeschlagen", cancelled: "Abgebrochen", rejected: "Abgelehnt" };
-const STATE_TEXT: Record<Exclude<StepState, "failed">, string> = { done: "Erledigt", current: "Aktuell", todo: "Offen" };
+const END_KEYS = ["failed", "cancelled", "rejected"];
+const STATE_KEYS: Record<Exclude<StepState, "failed">, string> = { done: "ga.steps.stateDone", current: "ga.steps.stateCurrent", todo: "ga.steps.stateTodo" };
 
 /** Bezeichnung der ersten Stufe nach der Herkunft der Aufgabe. */
-export function sourceLabel(kind: TaskView["source"]["kind"]): string {
-  return kind === "chat" ? "Chat" : kind === "tracker" ? "Ticket" : "Aufgabe";
+export function sourceLabel(kind: TaskView["source"]["kind"], t: TFunction): string {
+  return t(kind === "chat" ? "ga.steps.chat" : kind === "tracker" ? "ga.steps.ticket" : "ga.steps.task");
 }
 
 /** Phase des zuletzt gestarteten Laufs (nach `startedAt`, sonst nach Reihenfolge). */
@@ -59,16 +60,16 @@ function currentIndex(status: string): number {
 }
 
 /** Die sechs Stufen der Schrittleiste: erledigt, aktuell, offen; bei failed/cancelled/rejected die Endstufe als `failed`. */
-export function buildSteps(input: { status: string; sourceKind: TaskView["source"]["kind"]; runs: readonly Run[]; plans: readonly Plan[] }): Step[] {
+export function buildSteps(input: { status: string; sourceKind: TaskView["source"]["kind"]; runs: readonly Run[]; plans: readonly Plan[] }, t: TFunction): Step[] {
   const { status, sourceKind, runs, plans } = input;
-  const ended = status in END_TEXT;
+  const ended = END_KEYS.includes(status);
   const index = ended ? endIndex(status, runs, plans) : currentIndex(status);
-  const labels = [sourceLabel(sourceKind), "Planung", "Freigabe", "Bau", "Prüfung", "Erledigt"];
+  const labels = [sourceLabel(sourceKind, t), t("ga.steps.plan"), t("ga.steps.approval"), t("ga.steps.build"), t("ga.steps.review"), t("ga.steps.done")];
   return KEYS.map((key, i) => {
     const label = labels[i] ?? key;
-    if (ended && i === index) return { key, label, state: "failed", text: END_TEXT[status] ?? "Fehlgeschlagen" };
+    if (ended && i === index) return { key, label, state: "failed", text: t(`ga.steps.${status}`) };
     const state: Exclude<StepState, "failed"> = i < index ? "done" : i === index ? "current" : "todo";
-    return { key, label, state, text: STATE_TEXT[state] };
+    return { key, label, state, text: t(STATE_KEYS[state]) };
   });
 }
 

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GET } from "@/app/api/runs/[id]/patch/route";
 import { getRun, listRuns } from "@/lib/api";
+import { ctxDe, ctxEn } from "./helpers/i18n";
 import { formatBytes, patchFileName, patchInstructions, showsPatch } from "@/lib/patch";
 import { ServerError, serverFetchStream } from "@/lib/server-client";
 
@@ -32,12 +33,13 @@ describe("Hilfen für den Patch", () => {
   });
 
   it("Größenformat", () => {
-    expect(formatBytes(0)).toBe("0 B");
-    expect(formatBytes(512)).toBe("512 B");
-    expect(formatBytes(1536)).toBe("1,5 kB");
-    expect(formatBytes(2.5 * 1024 * 1024)).toBe("2,5 MB");
-    expect(formatBytes(-1)).toBe("?");
-    expect(formatBytes(Number.NaN)).toBe("?");
+    expect(formatBytes(0, ctxDe.format)).toBe("0 B");
+    expect(formatBytes(512, ctxDe.format)).toBe("512 B");
+    expect(formatBytes(1536, ctxDe.format)).toBe("1,5 kB");
+    expect(formatBytes(1536, ctxEn.format)).toBe("1.5 kB");
+    expect(formatBytes(2.5 * 1024 * 1024, ctxDe.format)).toBe("2,5 MB");
+    expect(formatBytes(-1, ctxDe.format)).toBe("?");
+    expect(formatBytes(Number.NaN, ctxDe.format)).toBe("?");
   });
 
   it("angezeigt wird nur bei gescheiterten Läufen mit Patch", () => {

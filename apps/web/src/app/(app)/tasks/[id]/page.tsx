@@ -50,7 +50,7 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
   const reviews = (await Promise.all(runs.filter((r) => r.phase === "review" && r.status === "succeeded").map((r) => getRunReview(r.id).catch(() => undefined)))).filter((r): r is NonNullable<typeof r> => r !== undefined);
 
   const ref = taskRef(task);
-  const steps = buildSteps({ status: task.status, sourceKind: task.source.kind, runs, plans });
+  const steps = buildSteps({ status: task.status, sourceKind: task.source.kind, runs, plans }, t);
   const timeline = buildTimeline(t, task, runs, plans, reviews, names);
   const times = planTimes(plans, runs);
   const blocking = blockedTasks(id, allTasks);

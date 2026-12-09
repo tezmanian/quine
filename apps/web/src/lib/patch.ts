@@ -1,3 +1,4 @@
+import type { Format } from "@/i18n/format";
 import type { RunView } from "./types";
 
 /** Dateiname des Downloads, wie der Server ihn setzt (`quine-<taskId>-<runId>.patch`). Nur sichere Zeichen. */
@@ -6,11 +7,11 @@ export function patchFileName(taskId: string, runId: string): string {
   return `quine-${safe(taskId)}-${safe(runId)}.patch`;
 }
 
-/** Größe für Menschen: „512 B“, „1,5 kB“, „2,3 MB“. */
-export function formatBytes(bytes: number): string {
+/** Größe für Menschen: „512 B“, „1,5 kB“, „2,3 MB“ (englisch „1.5 kB“). */
+export function formatBytes(bytes: number, format: Format): string {
   if (!Number.isFinite(bytes) || bytes < 0) return "?";
   if (bytes < 1024) return `${bytes} B`;
-  const num = (v: number): string => v.toFixed(1).replace(".", ",");
+  const num = (v: number): string => format.number(v, 1);
   if (bytes < 1024 * 1024) return `${num(bytes / 1024)} kB`;
   return `${num(bytes / (1024 * 1024))} MB`;
 }
