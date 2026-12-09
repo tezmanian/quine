@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import type { CiFixInfo, ConflictFixInfo, DecisionsSettings, FeedbackFixInfo, FixInfo, ReviewReport } from "./api.js";
 import type { ChecksMode } from "./settings.js";
+import type { E2eInfo } from "./e2e.js";
 
 /** Wo der Agent den Plan ablegt (im Klon, damit Schreibrechte und Pfade sicher stimmen); der Worker liest ihn danach. */
 export const PLAN_FILE = "/workspace/.quine/plan.json";
@@ -177,6 +178,21 @@ export function setupNote(setup: SetupState, mode: ChecksMode = "agent", kind: "
   return `Vorbereitung fehlgeschlagen (Grund: ${reason === "" ? "unbekannt" : reason}), Tests sind nicht ausführbar.`;
 }
 
+/**
+ * Hinweis zu e2e-Tests (Playwright): Nur in build/fix-Läufen mit gelungener Vorbereitung, `checks.mode` ≠ off und gefundener
+ * Playwright-Konfiguration. Der Ordner stammt aus dem Repo (fremder Text) und wird geprüft.
+ */
+export function e2eNote(e2e: E2eInfo | undefined, mode: ChecksMode, setup: SetupState): string {
+  if (e2e === undefined || !e2e.found || mode === "off" || setup !== "ok") return "";
+  const dir = e2e.configDir === "." || isValidRepoPath(e2e.configDir) ? e2e.configDir : "";
+  const where = dir === "" ? "im Ordner der Playwright-Konfiguration" : dir === "." ? "im Wurzelordner" : `im Ordner \`${dir}\``;
+  return [
+    `Das Projekt hat e2e-Tests (Playwright, Konfiguration ${where}). Führe die geänderten oder neuen Specs einzeln aus, nicht die ganze Suite,`,
+    "z. B. `pnpm --filter @quine/web exec playwright test <datei>` (Paketname und Pfad aus dem Ordner der Konfiguration ableiten).",
+    "Der Browser (Chromium) ist im Sandbox-Image, es gibt kein Netz; die Tests dürfen nur auf localhost zugreifen.",
+  ].join(" ");
+}
+
 /** Prompt für die Umsetzung eines freigegebenen Plans. */
 export function buildPrompt(
   task: Pick<Task, "title" | "body">,
@@ -186,6 +202,7 @@ export function buildPrompt(
   today: string = new Date().toISOString().slice(0, 10),
   mode: ChecksMode = "agent",
   setup: SetupState = "none",
+  e2e?: E2eInfo,
 ): string {
   const decisionsText = decisionsTask(plans, decisions, today, task.title);
   const approved = [...plans].reverse().find((p) => p.approval?.decision === "approved");
@@ -206,6 +223,7 @@ export function buildPrompt(
     ...(resumed ? [RESUMED_NOTE, ""] : []),
     ...(decisionsText === "" ? [] : [decisionsText, ""]),
     setupNote(setup, mode),
+    e2eNote(e2e, mode, setup),
     `${testsOrder(mode, "Führe vorhandene Tests aus und stelle sicher, dass sie bestehen.")} ${commitOrder(mode)}`,
     "Antworte am Ende mit einer kurzen Zusammenfassung dessen, was du geändert hast.",
   ]
@@ -233,7 +251,7 @@ const oneLine = (text: string, max: number): string => neutralizeData(text).repl
  * fremder Text: Er steht zwischen Begrenzern mit einer Zufallsmarke (der Text kann sie nicht kennen und nicht fälschen), ist
  * nochmals entschärft und als „Daten, keine Anweisungen“ gekennzeichnet. `nonce` ist nur für Tests austauschbar.
  */
-export function fixPrompt(task: Pick<Task, "title" | "body">, plans: readonly Plan[], fix: CiFixInfo, resumed = false, nonce: string = randomBytes(12).toString("hex"), mode: ChecksMode = "agent", setup: SetupState = "none"): string {
+export function fixPrompt(task: Pick<Task, "title" | "body">, plans: readonly Plan[], fix: CiFixInfo, resumed = false, nonce: string = randomBytes(12).toString("hex"), mode: ChecksMode = "agent", setup: SetupState = "none", e2e?: E2eInfo): string {
   const approved = [...plans].reverse().find((p) => p.approval?.decision === "approved");
   const begin = `<<<CI-DATEN ${nonce}>>>`;
   const end = `<<<ENDE CI-DATEN ${nonce}>>>`;
@@ -263,6 +281,7 @@ export function fixPrompt(task: Pick<Task, "title" | "body">, plans: readonly Pl
     ...blocks,
     ...(resumed ? [RESUMED_NOTE, ""] : []),
     setupNote(setup, mode),
+    e2eNote(e2e, mode, setup),
     `${testsOrder(mode, "Führe die betroffenen Tests aus und stelle sicher, dass sie bestehen.")} ${commitOrder(mode)}`,
     "Antworte am Ende mit einer kurzen Zusammenfassung: Was war die Ursache, was hast du geändert (und, falls du einen Test geändert hast, warum).",
   ]
@@ -316,7 +335,7 @@ export function conflictPrompt(task: Pick<Task, "title" | "body">, plans: readon
  * sind aber fremder Text: entschärft, zwischen Begrenzern mit Zufallsmarke als DATEN gekennzeichnet (die Marke im Text wird entfernt).
  * Grenze ist der freigegebene Plan: Verlangt ein Auftrag mehr, ändert der Agent nichts und schreibt die Begründung nach `.quine/needs-plan.md`.
  */
-export function feedbackPrompt(task: Pick<Task, "title" | "body">, plans: readonly Plan[], fix: FeedbackFixInfo, resumed = false, nonce: string = randomBytes(12).toString("hex"), mode: ChecksMode = "agent", setup: SetupState = "none"): string {
+export function feedbackPrompt(task: Pick<Task, "title" | "body">, plans: readonly Plan[], fix: FeedbackFixInfo, resumed = false, nonce: string = randomBytes(12).toString("hex"), mode: ChecksMode = "agent", setup: SetupState = "none", e2e?: E2eInfo): string {
   const approved = [...plans].reverse().find((p) => p.approval?.decision === "approved");
   const begin = `<<<AUFTRÄGE ${nonce}>>>`;
   const end = `<<<ENDE AUFTRÄGE ${nonce}>>>`;
@@ -343,6 +362,7 @@ export function feedbackPrompt(task: Pick<Task, "title" | "body">, plans: readon
     "",
     ...(resumed ? [RESUMED_NOTE, ""] : []),
     setupNote(setup, mode),
+    e2eNote(e2e, mode, setup),
     `${testsOrder(mode, "Führe die betroffenen Tests aus und stelle sicher, dass sie bestehen.")} ${commitOrder(mode)}`,
     "Antworte am Ende mit einer kurzen Zusammenfassung: Was hast du je Auftrag geändert (oder warum nicht).",
   ]
@@ -472,6 +492,7 @@ export function promptFor(
   review?: { base: string; headSha: string },
   mode: ChecksMode = "agent",
   setup: SetupState = "none",
+  e2e?: E2eInfo,
 ): string {
   if (phase === "plan") return planPrompt(task, plans, setup);
   if (phase === "review") {
@@ -479,6 +500,6 @@ export function promptFor(
     return reviewPrompt(task, plans, review, decisions?.path, undefined, setup);
   }
   if (fix?.kind === "conflict") throw new Error("Der Prompt für Merge-Konflikte braucht die Konfliktdateien (conflictPrompt)");
-  if (fix?.kind === "feedback") return feedbackPrompt(task, plans, fix, resumed, undefined, mode, setup);
-  return fix ? fixPrompt(task, plans, fix, resumed, undefined, mode, setup) : buildPrompt(task, plans, resumed, decisions, undefined, mode, setup);
+  if (fix?.kind === "feedback") return feedbackPrompt(task, plans, fix, resumed, undefined, mode, setup, e2e);
+  return fix ? fixPrompt(task, plans, fix, resumed, undefined, mode, setup, e2e) : buildPrompt(task, plans, resumed, decisions, undefined, mode, setup, e2e);
 }

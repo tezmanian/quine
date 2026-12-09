@@ -7,6 +7,7 @@ import { Heartbeat, estimateLockMs } from "./heartbeat.js";
 import { runChecks, type ChecksRun } from "./checks.js";
 import { runSetup } from "./setup.js";
 import { DEFAULT_CHECKS, DEFAULT_SETUP, type ChecksSettings, type SetupSettings } from "./settings.js";
+import { detectE2e } from "./e2e.js";
 import { NEEDS_PLAN_FILE, PLAN_FILE, REVIEW_FILE, checksFixPrompt, conflictPrompt, planSchema, promptFor, reviewReport, reviewSchema, type PlanResult, type SetupState } from "./prompts.js";
 import { finishMerge, startMerge, type MergeEnv, type MergeStart } from "./merge.js";
 import { PushError, SAFE_GIT_ARGS, assertCloneConfig, baseGitEnv, commitAndPush, runGit, scrubSecrets, type GitRunner } from "./push.js";
@@ -266,6 +267,8 @@ export class JobRun {
         const agentRuns = !(conflictFix && (merge?.start.kind === "up-to-date" || (merge?.start.kind === "merge" && merge.start.conflicts.length === 0)));
         // Vorbereitung nach Klon, Checkout, Merge und Wiederherstellung, vor dem Agent; läuft nur, wenn der Agent läuft
         const setup = agentRuns ? await this.prepareSandbox(ws) : "none";
+        // e2e-Erkennung nur für build/fix, wenn der Hinweis in Frage kommt (Vorbereitung gelungen, Tests nicht verboten)
+        const e2e = phase === "build" && !conflictFix && setup === "ok" && mode !== "off" && this.cancelReason === undefined && !this.limit ? await detectE2e(ws) : undefined;
         if (conflictFix && merge?.start.kind === "up-to-date") {
           done = { type: "done", ok: true, summary: `Der Branch enthält ${merge.base} schon (Already up to date).` };
           this.sender.push({ type: "message", text: `Konflikte: Der Branch enthält ${merge.base} schon; es gibt nichts zu mergen` });
@@ -283,7 +286,7 @@ export class JobRun {
           const prompt =
             conflictFix && merge?.start.kind === "merge"
               ? conflictPrompt(task, plans, conflictFix, merge.start.conflicts, undefined, mode, setup)
-              : promptFor(phase, task, plans, resumed, fix, this.result.claim.decisions, this.result.claim.review, mode, setup);
+              : promptFor(phase, task, plans, resumed, fix, this.result.claim.decisions, this.result.claim.review, mode, setup, e2e);
           if (conflictFix && merge?.start.kind === "merge") this.sender.push({ type: "message", text: `Konflikte: ${merge.start.conflicts.length} ${merge.start.conflicts.length === 1 ? "Konfliktdatei" : "Konfliktdateien"}, der Agent löst die Konfliktstellen` });
           done = await this.runAgent(prompt, agentWs);
           if (enforce && done?.ok === true && this.cancelReason === undefined && !this.limit) done = await this.enforceChecks(ws, agentWs, done, checks);
