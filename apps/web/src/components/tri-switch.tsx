@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { BOOL_STATE_LABELS, ariaCheckedOf, hiddenBoolValue, nextBoolState, toBoolState } from "@/lib/settings-form";
+import { useT } from "@/i18n/provider";
+import { BOOL_STATE_KEYS, ariaCheckedOf, hiddenBoolValue, nextBoolState, toBoolState } from "@/lib/settings-form";
 import { Button } from "@/components/ui/button";
 
 /**
@@ -9,6 +10,7 @@ import { Button } from "@/components/ui/button";
  * (`""`, `"true"`, `"false"`) ins FormData, die Server-Aktion bleibt unverändert. Leertaste/Enter schalten (nativer Button).
  */
 export function TriSwitch({ id, name, label, defaultValue, describedBy }: { id: string; name: string; label: string; defaultValue: string; describedBy: string }) {
+  const t = useT();
   const [state, setState] = useState(toBoolState(defaultValue));
   const on = state === "true";
   return (
@@ -27,11 +29,11 @@ export function TriSwitch({ id, name, label, defaultValue, describedBy }: { id: 
         <span className={`inline-block h-4 w-4 rounded-full bg-white shadow transition-transform ${on ? "translate-x-6" : state === "" ? "translate-x-3" : "translate-x-1"}`} />
       </button>
       <span className="text-sm" data-testid={`${id}-state`}>
-        {BOOL_STATE_LABELS[state]}
+        {t(BOOL_STATE_KEYS[state])}
       </span>
       {state !== "" && (
         <Button type="button" variant="ghost" size="sm" onClick={() => setState("")}>
-          Standard
+          {t("settings.state.default")}
         </Button>
       )}
     </div>

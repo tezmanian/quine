@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { tDe } from "./helpers/i18n";
 import { fieldsFromSchema, parseFormValues, toInputValue, unknownKeys } from "@/lib/config-form";
 
 const schema = {
@@ -61,7 +62,7 @@ describe("parseFormValues", () => {
       hosts: "a.test\n\n  b.test  \n",
       ports: "80\n443",
       nested: '{"x":"y"}',
-    });
+    }, tDe);
     expect(errors).toEqual({});
     expect(config).toEqual({ imageVersion: "2.2.0", timeoutMs: 120000, verbose: true, mode: "b", hosts: ["a.test", "b.test"], ports: [80, 443], nested: { x: "y" } });
   });
@@ -74,7 +75,7 @@ describe("parseFormValues", () => {
       mode: "c",
       ports: "80\nacht",
       nested: "{kaputt",
-    });
+    }, tDe);
     expect(errors).toMatchObject({
       imageVersion: expect.stringContaining("Muster"),
       timeoutMs: "Pflichtfeld",
@@ -83,26 +84,26 @@ describe("parseFormValues", () => {
       ports: expect.stringContaining("Zahl"),
       nested: "Kein gültiges JSON",
     });
-    expect(parseFormValues(fields, { timeoutMs: "abc" }).errors["timeoutMs"]).toBe("Bitte eine Zahl eingeben");
-    expect(parseFormValues(fields, { timeoutMs: "1.5" }).errors["timeoutMs"]).toBe("Bitte eine ganze Zahl eingeben");
-    expect(parseFormValues(fields, { timeoutMs: "10" }).errors["timeoutMs"]).toBe("Mindestens 60000");
-    expect(parseFormValues(fields, { timeoutMs: "99999999" }).errors["timeoutMs"]).toBe("Höchstens 7200000");
+    expect(parseFormValues(fields, { timeoutMs: "abc" }, tDe).errors["timeoutMs"]).toBe("Bitte eine Zahl eingeben");
+    expect(parseFormValues(fields, { timeoutMs: "1.5" }, tDe).errors["timeoutMs"]).toBe("Bitte eine ganze Zahl eingeben");
+    expect(parseFormValues(fields, { timeoutMs: "10" }, tDe).errors["timeoutMs"]).toBe("Mindestens 60000");
+    expect(parseFormValues(fields, { timeoutMs: "99999999" }, tDe).errors["timeoutMs"]).toBe("Höchstens 7200000");
   });
 
   it("Ja/Nein: nur ein gesetztes Häkchen ist wahr; ein Feld ohne Wert und ohne Standard entfällt", () => {
     const bool = fieldsFromSchema({ properties: { a: { type: "boolean" }, b: { type: "boolean", default: true } } });
-    expect(parseFormValues(bool, { a: "true", b: "false" }).config).toEqual({ a: true, b: false });
-    expect(parseFormValues(bool, {}).config).toEqual({ b: false });
+    expect(parseFormValues(bool, { a: "true", b: "false" }, tDe).config).toEqual({ a: true, b: false });
+    expect(parseFormValues(bool, {}, tDe).config).toEqual({ b: false });
   });
 
   it("Zeichenketten behalten ihre Leerzeichen (z. B. ein Präfix), Zahlen und Listen werden getrimmt", () => {
     const f = fieldsFromSchema({ properties: { prefix: { type: "string" }, n: { type: "integer" } } });
-    expect(parseFormValues(f, { prefix: " x ", n: " 5 " }).config).toEqual({ prefix: " x ", n: 5 });
+    expect(parseFormValues(f, { prefix: " x ", n: " 5 " }, tDe).config).toEqual({ prefix: " x ", n: 5 });
   });
 
   it("ein ungültiges Muster im Schema stoppt das Formular nicht (der Server entscheidet)", () => {
     const f = fieldsFromSchema({ properties: { x: { type: "string", pattern: "(" } } });
-    expect(parseFormValues(f, { x: "a" })).toEqual({ config: { x: "a" }, errors: {} });
+    expect(parseFormValues(f, { x: "a" }, tDe)).toEqual({ config: { x: "a" }, errors: {} });
   });
 });
 

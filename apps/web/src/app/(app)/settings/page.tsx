@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { getT } from "@/i18n/server";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { SettingsNav } from "@/components/settings-nav";
 import { SettingsForm } from "@/components/settings-form";
@@ -15,34 +16,35 @@ export const dynamic = "force-dynamic";
  * (Entscheidung 0021, Baustein A); eine neue Einstellung braucht dort nur einen Eintrag. Werte je Projekt stehen auf der Seite des Projekts.
  */
 export default async function SettingsPage() {
+  const ctx = await getT();
+  const { t } = ctx;
   const [view, { authState, me }] = await Promise.all([getSettings(), currentUser()]);
 
   return (
     <div className="space-y-6">
       <SettingsNav current="settings" showUsers={authState === "active" && me !== undefined && can(me, "manageUsers")} showTransfer={me !== undefined && can(me, "transferData")} />
-      <h1 className="text-[26px] font-semibold leading-tight">Einstellungen</h1>
+      <h1 className="text-[26px] font-semibold leading-tight">{t("settings.title")}</h1>
       <p className="text-sm text-muted-foreground" data-testid="settings-hint">
-        Hier gesetzte Werte haben Vorrang vor der Umgebung und vor <code>worker-plugins.json</code> des Workers. Ein leeres Feld oder „Zurücksetzen“
-        nimmt den Wert zurück.
+        {t("settings.hint", { file: "\u0000" })
+          .split("\u0000")
+          .flatMap((part, i) => [part, i === 0 ? <code key="file">worker-plugins.json</code> : null])}
       </p>
       <p className="text-sm text-muted-foreground" data-testid="settings-projects-hint">
-        Werte je Projekt: auf der Seite des Projekts.
+        {t("settings.projectsHint")}
       </p>
       <SettingsForm
         target={{ kind: "global" }}
-        sections={sectionsFor(view, "global").map((section) => ({ id: section.id, title: section.title, description: section.description, rows: globalRows(view, section.id) }))}
-        afterNav={[{ id: "workers", title: "Worker" }]}
+        sections={sectionsFor(view, "global", t).map((section) => ({ id: section.id, title: section.title, description: section.description, rows: globalRows(view, section.id, ctx) }))}
+        afterNav={[{ id: "workers", title: t("settings.workersTitle") }]}
         after={
           <Card id="settings-workers" className="scroll-mt-4" data-testid="settings-workers">
             <CardHeader>
-              <CardTitle>Worker</CardTitle>
-              <CardDescription>
-                Welche Worker sich gemeldet haben, woran sie gerade arbeiten und mit welchen Werten, steht auf der Seite „Worker“.
-              </CardDescription>
+              <CardTitle>{t("settings.workersTitle")}</CardTitle>
+              <CardDescription>{t("settings.workersDescription")}</CardDescription>
             </CardHeader>
             <CardContent>
               <Link href="/workers" className="text-sm underline" data-testid="settings-workers-link">
-                Zur Seite „Worker“
+                {t("settings.workersLink")}
               </Link>
             </CardContent>
           </Card>

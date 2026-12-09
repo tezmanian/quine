@@ -33,7 +33,7 @@ export default async function WorkersPage() {
             ) : null,
           ])}
       </p>
-      <WorkerList rows={workerRows(view)} infos={workerInfos(ctx, view.workers, tasks, projects)} />
+      <WorkerList rows={workerRows(view, ctx)} infos={workerInfos(ctx, view.workers, tasks, projects)} />
     </div>
   );
 }

@@ -10,7 +10,8 @@ import type { NavSection } from "@/components/section-nav";
 import { Button } from "@/components/ui/button";
 import { Input, NativeSelect } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { UNIT_LABELS, canReset, sourceChip, type Origin, type SettingField } from "@/lib/settings-form";
+import { useT } from "@/i18n/provider";
+import { canReset, unitLabel, sourceChip, type Origin, type SettingField } from "@/lib/settings-form";
 import { TriSwitch } from "./tri-switch";
 import { FormFeedback } from "./form-feedback";
 
@@ -29,18 +30,20 @@ export type SettingsTarget = { kind: "global" } | { kind: "project"; projectId: 
 
 /** Knopf im selben Formular (kein verschachteltes Formular): `reset` nennt das Feld, die Aktion wertet es vor allen anderen Feldern aus. */
 function ResetButton({ row }: { row: SettingRow }) {
+  const t = useT();
   return (
     <Button type="submit" name="reset" value={row.key} variant="ghost" size="sm" formNoValidate>
-      Zurücksetzen
+      {t("settings.reset")}
     </Button>
   );
 }
 
 function Row({ row, fieldErrors }: { row: SettingRow; fieldErrors: Record<string, string> }) {
+  const t = useT();
   const name = row.key;
   const id = `setting-${name}`;
-  const unit = row.type === "int" ? UNIT_LABELS[row.unit] : "";
-  const chip = sourceChip(row.originKind);
+  const unit = row.type === "int" ? unitLabel(row.unit, t) : "";
+  const chip = sourceChip(row.originKind, t);
   return (
     <div className="grid gap-2 py-4 sm:grid-cols-[1fr_minmax(0,22rem)] sm:gap-6" data-testid={`setting-${name}`}>
       <div className="space-y-1">
@@ -78,7 +81,7 @@ function Row({ row, fieldErrors }: { row: SettingRow; fieldErrors: Record<string
               type="text"
               {...(row.type === "string" ? {} : { inputMode: "decimal" as const })}
               defaultValue={row.value}
-              placeholder="nicht gesetzt"
+              placeholder={t("settings.notSet")}
               className={row.type === "string" ? "" : "max-w-40"}
               aria-describedby={`${id}-origin`}
             />
@@ -110,6 +113,7 @@ export interface FormSection {
  * Karten ohne Formular (z. B. die Worker), `afterNav` ihre Einträge in der Abschnittsnavigation.
  */
 export function SettingsForm({ sections, target, after, afterNav = [] }: { sections: FormSection[]; target: SettingsTarget; after?: ReactNode; afterNav?: NavSection[] }) {
+  const t = useT();
   const [state, action, pending] = useActionState(target.kind === "global" ? saveSettingsAction : saveProjectSettingsAction, undefined);
   const fieldErrors = state && !state.ok ? (state.fieldErrors ?? {}) : {};
   const global = target.kind === "global";
@@ -118,7 +122,7 @@ export function SettingsForm({ sections, target, after, afterNav = [] }: { secti
   return (
     <SettingsLayout sections={nav}>
       {!allowed ? (
-        global ? <NoPermission action="saveSettings" what="das Speichern der Einstellungen" /> : <NoPermission action="manageProjects" what="das Ändern von Projekten" />
+        global ? <NoPermission action="saveSettings" what={t("settings.permission.save")} /> : <NoPermission action="manageProjects" what={t("settings.permission.project")} />
       ) : (
         <form action={action} className="space-y-6" data-testid="settings-form">
           {target.kind === "project" && <input type="hidden" name="projectId" value={target.projectId} />}
@@ -133,10 +137,10 @@ export function SettingsForm({ sections, target, after, afterNav = [] }: { secti
           <FormFeedback state={state} />
           <div className="flex items-center gap-4">
             <Button type="submit" size="sm" disabled={pending}>
-              {pending ? "Wird gespeichert …" : "Speichern"}
+              {pending ? t("settings.saving") : t("settings.save")}
             </Button>
             <p className="text-sm text-muted-foreground" data-testid="settings-save-hint">
-              Neue Werte gelten ab dem nächsten Lauf, ohne Neustart.
+              {t("settings.saveHint")}
             </p>
           </div>
         </form>
