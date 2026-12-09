@@ -6,6 +6,7 @@ import type { Conflicts } from "./conflicts.js";
 import type { ReviewFeedbackIntake } from "./review-feedback.js";
 import type { ServerConfig } from "./config.js";
 import { ApiError } from "./errors.js";
+import { plainName } from "./quine-commands.js";
 import { neutralize, withMarker } from "./ticket-comment.js";
 import type { UnitOfWork } from "./unit.js";
 import type { TaskWorkflow } from "./workflow.js";
@@ -151,7 +152,7 @@ export class PullRequests {
     /** Hinweise der Secret-Prüfung (nur Namen und Pfade) */
     warnings?: readonly string[];
     /** Der Lauf war eine Nachbesserung auf dem PR-Branch (Entscheidung 0022: rote CI, 0027: Konflikt) */
-    repair?: { kind: "ci" | "conflict"; attempt: number };
+    repair?: { kind: "ci" | "conflict" | "feedback"; attempt: number; refs?: readonly { author: string; excerpt: string }[] };
   }): Promise<PullRequestRef> {
     const { project, task, push } = input;
     const entry = this.deps.scm.get(project.scmPlugin);
@@ -163,6 +164,13 @@ export class PullRequests {
           // Die Zusammenfassung schrieb ein Agent, der fremden Text gelesen hat: entschärft und mit Markierung.
           if (input.repair?.kind === "conflict") {
             const text = `Konflikt mit ${neutralize(entry.defaultBase).slice(0, 100)} gelöst (Merge-Commit ${push.commit.slice(0, 12)}, Versuch ${input.repair.attempt}).${input.summary ? `\n\n${neutralize(input.summary.trim())}` : ""}`;
+            await entry.scm.comment(project.repoUrl, existing.number, withMarker(text, "fix", task.id));
+            return { number: existing.number, url: existing.url };
+          }
+          if (input.repair?.kind === "feedback") {
+            // Verweis auf die Kommentare nur über Autor und Auszug (das SDK liefert keine Kommentar-URL).
+            const refs = (input.repair.refs ?? []).map((r) => `- ${plainName(r.author)}: „${plainName(r.excerpt)}“`).join("\n");
+            const text = `Auftrag aus dem Pull Request umgesetzt (Commit ${push.commit.slice(0, 12)}).${refs === "" ? "" : `\n\nAufträge von:\n${refs}`}${input.summary ? `\n\n${neutralize(input.summary.trim())}` : ""}`;
             await entry.scm.comment(project.repoUrl, existing.number, withMarker(text, "fix", task.id));
             return { number: existing.number, url: existing.url };
           }
@@ -238,11 +246,16 @@ export class PullRequests {
     const info = await entry.scm.getPullRequest(project.repoUrl, pr.number);
     const state = info.state;
     if (state === "open") {
-      // Review- und CI-Auswertung nur in `in-review`: in den anderen Zuständen wartet die Aufgabe auf Plan oder Lauf.
+      // In `queued`/`running` werden nur neue /quine-Aufträge gesammelt (Entscheidung 0027, B); sonst wartet die Aufgabe auf Plan oder Lauf.
+      if (task.status === "queued" || task.status === "running") {
+        await this.evaluateReview(task, project, entry, pr, info.mergeable);
+        return;
+      }
+      // Review-, CI- und Konflikt-Auswertung nur in `in-review`.
       if (task.status !== "in-review") return;
       // Der PR gehört zu einem Lauf dieser Aufgabe und damit zum Branch quine/<Aufgabe> (siehe `WorkerService.preparePullRequest`).
       // Zuerst das Review: Wechselt die Aufgabe dadurch ihren Zustand, darf die CI-Auswertung nichts mehr tun.
-      const current = await this.evaluateReview(task, project, entry, pr);
+      const current = await this.evaluateReview(task, project, entry, pr, info.mergeable);
       if (current) await this.evaluateCi(current, project, entry, pr);
       if (current) await this.evaluateConflicts(current, project, entry, pr, info.mergeable);
       return;
@@ -251,11 +264,11 @@ export class PullRequests {
     await this.apply(task.id, event, pr.number);
   }
 
-  /** Die Review-Auswertung ist Zusatz (Fehler nur warnen). Gibt die Aufgabe zurück, wenn sie noch `in-review` ist, sonst `undefined`. */
-  private async evaluateReview(task: Task, project: Project, entry: ScmEntry, pr: PullRequestRef): Promise<Task | undefined> {
+  /** Die Review-Auswertung ist Zusatz (Fehler nur warnen). Gibt die Aufgabe zurück, wenn sie noch `in-review` ist, sonst `undefined`. In `queued`/`running` wird nur gesammelt. */
+  private async evaluateReview(task: Task, project: Project, entry: ScmEntry, pr: PullRequestRef, mergeable?: boolean): Promise<Task | undefined> {
     if (!this.deps.review) return task;
     try {
-      await this.deps.review.evaluate(task, project, entry, pr);
+      await this.deps.review.evaluate(task, project, entry, pr, mergeable);
     } catch (error) {
       this.deps.log.warn("Review des Pull Requests konnte nicht ausgewertet werden", { taskId: task.id, message: firstLine(error instanceof Error ? error.message : String(error)) });
     }

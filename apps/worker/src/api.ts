@@ -18,8 +18,17 @@ export interface ConflictFixInfo {
   base: string;
 }
 
-/** Nachbesserung auf dem PR-Branch (Entscheidung 0027): `kind` = `ci` (fehlt bei älteren Servern) oder `conflict` */
-export type FixInfo = CiFixInfo | ConflictFixInfo;
+/** Aufträge per `/quine`-Kommentar im PR (Entscheidung 0027, Baustein B): `text` ist der gesammelte Auftragstext (vom Server entschärft), `refs` Autor und Auszug je Kommentar */
+export interface FeedbackFixInfo {
+  kind: "feedback";
+  attempt: number;
+  headSha: string;
+  text: string;
+  refs: { author: string; excerpt: string }[];
+}
+
+/** Nachbesserung auf dem PR-Branch (Entscheidung 0027): `kind` = `ci` (fehlt bei älteren Servern), `conflict` oder `feedback` */
+export type FixInfo = CiFixInfo | ConflictFixInfo | FeedbackFixInfo;
 
 /** Ergebnis einer Nachbesserung ohne Push (Entscheidung 0027): nichts zu tun, nicht gelöst (nur Pfade) oder über dem Plan */
 export type FixOutcome = { kind: "up-to-date" } | { kind: "unresolved"; files: string[]; reason: string } | { kind: "needs-plan"; text: string };

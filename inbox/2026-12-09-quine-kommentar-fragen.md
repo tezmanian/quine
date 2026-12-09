@@ -1,0 +1,10 @@
+# Offene Punkte: Aufträge per /quine-Kommentar (0027 B)
+
+Bei der Umsetzung entschieden und zur Prüfung vorgelegt:
+
+1. **Erkennung des Konflikt-Auftrags per Stichwort.** Ein Auftrag gilt als Konflikt-Auftrag, wenn sein Text „Konflikt“, „conflict“ oder das Wort „merge“ enthält (`isConflictOrder` in `apps/server/src/quine-commands.ts`) und der PR nicht mergebar ist. Fehlklassifizierung ist möglich (z. B. „Test für den Konflikt-Fall ergänzen“ bei zufällig nicht mergebarem PR). Folge ist harmlos: Der Konfliktlauf löst nur die Konfliktstellen, der Auftrag selbst bleibt dann aber verbraucht. Alternative: ein ausdrücklicher Befehl wie `/quine konflikt`. Bitte entscheiden.
+2. **Zählerverhalten des menschlichen Laufs.** Ein Auftrag setzt `fixRuns` auf 0 und prüft `fix.maxRuns` nicht; der Lauf selbst zählt nicht mit (`attempt` ist immer 1). Danach darf die automatische Konfliktlösung wieder bis `fix.maxRuns` laufen. Wäre gewollt, dass der menschliche Lauf als 1 zählt?
+3. **Kein Link auf den Kommentar.** `ReviewFeedback` im SDK hat kein Feld `url`; die Antwort im PR verweist deshalb nur über Autor und Auszug. Vorschlag: additives optionales Feld `ReviewFeedback.url?: string` (das SDK wurde nicht geändert).
+4. **Veralteter SDK-Kommentar.** Der Kommentar zu `listReviewFeedback` im SDK erwähnt nur Reviews und Zeilen-Kommentare. Das Plugin liefert jetzt auch Kommentare der Unterhaltung (`kind: "comment"`, id `issue:<id>`, ohne `path`). Vorschlag: Kommentar im SDK anpassen und die Konvention `issue:` festschreiben (der Server erkennt Unterhaltungs-Kommentare an diesem Präfix).
+5. **Kopf-Commit nötig.** Aufträge werden nur ausgeführt, wenn das SCM-Plugin `getChecks` hat (Kopf-Commit für die Prüfung des Branches im Worker). Ohne die Methode werden sie gesammelt, aber nicht ausgeführt (einmal im Log).
+6. **Fix-Aufträge anderer Art im Weg.** Liegt ein noch nicht eingestellter `pendingFix` (CI oder Konflikt) mit demselben Kopf-Commit vor, wartet der Auftrag auf die nächste Abfrage. Ein veralteter `pendingFix` (anderer Kopf) blockiert nicht, sondern wird überschrieben.

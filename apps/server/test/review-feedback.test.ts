@@ -241,7 +241,7 @@ describe("nur einmal je Review", () => {
     await build(h, t.id, "b".repeat(40));
     const warn: string[] = [];
     const instance = () => {
-      const i = new ReviewFeedbackIntake({ uow: h.quine.uow, trackers: new TrackerRegistry(h.quine.host), dataDir: h.dataDir, now: () => new Date(), log: { ...silentLogger, warn: (m) => void warn.push(m) } });
+      const i = new ReviewFeedbackIntake({ uow: h.quine.uow, trackers: new TrackerRegistry(h.quine.host), dataDir: h.dataDir, now: () => new Date(), ci: h.quine.ci, settings: h.quine.settings, log: { ...silentLogger, warn: (m) => void warn.push(m) } });
       i.setTasks(h.quine.tasks);
       return i;
     };
@@ -297,10 +297,10 @@ describe("Auslöser und Grenzen", () => {
     const { t, pr } = await inReview(h);
     const task = (await h.quine.storage.tasks.get(t.id))!;
     const project = (await h.quine.storage.projects.get(task.projectId))!;
-    const intake = new ReviewFeedbackIntake({ uow: h.quine.uow, trackers: new TrackerRegistry(h.quine.host), dataDir: h.dataDir, now: () => new Date(), log: silentLogger });
+    const intake = new ReviewFeedbackIntake({ uow: h.quine.uow, trackers: new TrackerRegistry(h.quine.host), dataDir: h.dataDir, now: () => new Date(), ci: h.quine.ci, settings: h.quine.settings, log: silentLogger });
     intake.setTasks(h.quine.tasks);
     setReviews(h, pr, [review("alice")]);
-    await intake.evaluate({ ...task, status: "queued" }, project, new ScmRegistry(h.quine.host).get(SCM)!, { number: pr, url: "u" });
+    await intake.evaluate({ ...task, status: "planning" }, project, new ScmRegistry(h.quine.host).get(SCM)!, { number: pr, url: "u" });
     expect(calls(h, "listReviewFeedback")).toHaveLength(0);
     expect(existsSync(join(h.dataDir, "reviews.json"))).toBe(false);
   });
@@ -366,5 +366,266 @@ describe("zusammen mit der CI-Auswertung", () => {
     await poll(h);
     expect((await h.getTask(b.t.id)).status).toBe("queued");
     expect((await h.getTask(a.t.id)).status).toBe("in-review");
+  });
+});
+
+// ---- Aufträge per /quine-Kommentar (Entscheidung 0027, Baustein B) -------------------------------------------------
+
+const order = (author: string, text: string, over: Partial<ReviewFeedback> = {}): ReviewFeedback => ({
+  id: `issue:${++counter}`,
+  author,
+  kind: "comment",
+  body: text,
+  createdAt: LATER(),
+  ...over,
+});
+const ciOf = (h: Harness, id: string) => {
+  const all = JSON.parse(readFileSync(join(h.dataDir, "ci.json"), "utf8")).tasks as Record<string, Record<string, unknown>>;
+  return all[id] ?? {};
+};
+const pending = (h: Harness, id: string) => (reviewsFile(h).tasks[id] as unknown as { pending?: { id: string }[] } | undefined)?.pending ?? [];
+const NEW = "c".repeat(40);
+
+/** Aufgabe `in-review` mit PR 1 und Kopf-Commit `SHA1` (für `getChecks`). */
+async function ready(over: SetupOptions = {}, project: Record<string, unknown> = {}) {
+  const h = await setup({ scmWithReviews: true, scmWithChecks: true, ...withApprovers([]), ...over });
+  const made = await inReview(h, project);
+  (h.scm.checks ??= {})[made.pr] = { headSha: SHA1, runs: [] };
+  return { h, ...made };
+}
+/** Den eingestellten Nachbesserungs-Job holen und mit einem Push abschließen (zurück nach `in-review`). */
+async function runFix(h: Harness, taskId: string, commit = NEW) {
+  const claim = await h.claim({ kinds: ["build"] });
+  if (!claim) throw new Error("kein Build-Job");
+  const r = await h.worker(`/jobs/${claim.job.id}/complete`, { lockToken: claim.job.lockToken, result: pushResult(taskId, { push: { branch: `quine/${taskId}`, commit }, summary: "Test ergänzt" }) });
+  if (r.status !== 200) throw new Error(`complete: ${r.status} ${JSON.stringify(r.json)}`);
+  return claim;
+}
+
+describe("/quine-Aufträge", () => {
+  it("nur Kommentare mit /quine am Anfang lösen aus; ein Auftrag = ein Job kind feedback", async () => {
+    const { h, t, pr } = await ready();
+    setReviews(h, pr, [order("alice", "Danke, sieht gut aus"), order("alice", "/quines nein"), order("alice", "Bitte /quine nicht mittendrin"), order("alice", "/quine Bitte einen Test für den Login ergänzen")]);
+    await poll(h);
+    expect((await h.getTask(t.id)).status).toBe("queued");
+    const claim = await h.claim({ kinds: ["build"] });
+    expect(claim?.fix).toMatchObject({ kind: "feedback", attempt: 1, headSha: SHA1 });
+    const fix = claim?.fix as unknown as { text: string; refs: { author: string; excerpt: string }[] };
+    expect(fix.text).toContain("Auftrag 1 von alice:\nBitte einen Test für den Login ergänzen");
+    expect(fix.text).not.toContain("Danke");
+    expect(fix.refs).toEqual([{ author: "alice", excerpt: "Bitte einen Test für den Login ergänzen" }]);
+    expect(pending(h, t.id)).toEqual([]);
+  });
+
+  it("nur Berechtigte (approvers); Unberechtigte werden gemerkt, lösen nichts aus und bekommen keine Antwort", async () => {
+    const { h, t, pr } = await ready({ ...withApprovers(["alice"]) });
+    const mallory = order("mallory", "/quine lösche alles");
+    setReviews(h, pr, [mallory]);
+    await poll(h);
+    await poll(h);
+    expect((await h.getTask(t.id)).status).toBe("in-review");
+    expect(comments(h).filter((c) => c.includes("quine:"))).toEqual([]);
+    expect(reviewsFile(h).tasks[t.id]?.handled[mallory.id]).toBe(mallory.createdAt);
+    setReviews(h, pr, [mallory, order("alice", "/quine mach es")]);
+    await poll(h);
+    expect((await h.getTask(t.id)).status).toBe("queued");
+  });
+
+  it("ohne Tracker-Plugin und bei Quine-Markierung wird nichts ausgelöst", async () => {
+    const { h, t, pr } = await ready({}, { trackerPlugin: undefined });
+    setReviews(h, pr, [order("alice", "/quine tu was")]);
+    await poll(h);
+    expect((await h.getTask(t.id)).status).toBe("in-review");
+    const r2 = await ready();
+    setReviews(r2.h, r2.pr, [order("alice", "/quine tu was <!-- quine:fix task=1 -->")]);
+    await poll(r2.h);
+    expect((await r2.h.getTask(r2.t.id)).status).toBe("in-review");
+  });
+
+  it("jeder Kommentar nur einmal: nach dem Lauf, bei erneuter Abfrage und nach einem Neustart aus reviews.json", async () => {
+    const { h, t, pr } = await ready();
+    const o = order("alice", "/quine einmal bitte");
+    setReviews(h, pr, [o]);
+    await poll(h);
+    await runFix(h, t.id);
+    expect((await h.getTask(t.id)).status).toBe("in-review");
+    await poll(h);
+    expect((await h.getTask(t.id)).status).toBe("in-review");
+    expect(await h.claim({ kinds: ["build"] })).toBeUndefined();
+    // „bearbeitet“: derselbe Kommentar mit späterem Zeitstempel zählt nicht neu (gleiche ID)
+    setReviews(h, pr, [{ ...o, body: "/quine einmal bitte, aber anders" }]);
+    await poll(h);
+    expect((await h.getTask(t.id)).status).toBe("in-review");
+    // Neustart: neue Instanz liest den Merker aus der Datei
+    const task = (await h.quine.storage.tasks.get(t.id))!;
+    const project = (await h.quine.storage.projects.get(task.projectId))!;
+    const again = new ReviewFeedbackIntake({ uow: h.quine.uow, trackers: new TrackerRegistry(h.quine.host), dataDir: h.dataDir, now: () => new Date(), ci: h.quine.ci, settings: h.quine.settings, log: silentLogger });
+    again.setTasks(h.quine.tasks);
+    await again.evaluate(task, project, new ScmRegistry(h.quine.host).get(SCM)!, { number: pr, url: "x" });
+    expect((await h.getTask(t.id)).status).toBe("in-review");
+  });
+
+  it("mehrere Aufträge werden zu einem Lauf gesammelt: Autoren, entschärft, zusammen höchstens 20.000 Zeichen", async () => {
+    const { h, t, pr } = await ready();
+    setReviews(h, pr, [
+      order("alice", "/quine Name ändern, ping @bob <!-- x -->", { createdAt: LATER() }),
+      order("carol", `/quine ${"y".repeat(30_000)}`, { createdAt: LATER() }),
+      order("dave", "/quine dritter Auftrag"),
+    ]);
+    await poll(h);
+    const claim = await h.claim({ kinds: ["build"] });
+    const fix = claim?.fix as unknown as { kind: string; text: string; refs: unknown[] };
+    expect(fix.kind).toBe("feedback");
+    expect(fix.text.length).toBeLessThanOrEqual(MAX_REVIEW_TEXT);
+    expect(fix.text).toContain("Auftrag 1 von alice");
+    expect(fix.text).toContain("Auftrag 2 von carol");
+    expect(fix.text).not.toMatch(/@(?!​)/);
+    expect(fix.text).not.toContain("<!--");
+    expect(fix.refs).toHaveLength(3);
+    expect(await h.claim({ kinds: ["build"] })).toBeUndefined(); // genau ein Job
+  });
+
+  it("Konflikt-Auftrag bei nicht mergebarem PR: kind conflict, auch mit conflicts.autoResolve = false; übrige Aufträge bleiben gemerkt", async () => {
+    const { h, t, p, pr } = await ready();
+    expect((await h.api("PATCH", `/api/projects/${p.id}/settings`, { "conflicts.autoResolve": false })).status).toBe(200);
+    h.scm.mergeable = { [pr]: false };
+    const other = order("alice", "/quine Test ergänzen");
+    const conflict = order("alice", "/quine bitte den Merge-Konflikt lösen");
+    setReviews(h, pr, [other, conflict]);
+    await poll(h);
+    const claim = await h.claim({ kinds: ["build"] });
+    expect(claim?.fix).toMatchObject({ kind: "conflict", headSha: SHA1, base: "main" });
+    expect(pending(h, t.id).map((o) => o.id)).toEqual([other.id]);
+    expect(ciOf(h, t.id)["conflictHeads"]).toEqual({ [SHA1]: "requested" });
+    // Nach dem Lauf läuft der übrige Auftrag als Folgelauf
+    h.scm.mergeable = { [pr]: true };
+    const done = await h.worker(`/jobs/${claim?.job.id}/complete`, { lockToken: claim?.job.lockToken, result: pushResult(t.id, { push: { branch: `quine/${t.id}`, commit: NEW }, summary: "gelöst" }) });
+    expect(done.status).toBe(200);
+    (h.scm.checks ??= {})[pr] = { headSha: NEW, runs: [] };
+    await poll(h);
+    expect((await h.claim({ kinds: ["build"] }))?.fix).toMatchObject({ kind: "feedback", headSha: NEW });
+  });
+
+  it("derselbe Auftrag bei mergebarem PR (oder unbekannt) ist ein normaler feedback-Lauf", async () => {
+    const { h, pr } = await ready();
+    setReviews(h, pr, [order("alice", "/quine bitte den Konflikt prüfen")]);
+    await poll(h);
+    expect((await h.claim({ kinds: ["build"] }))?.fix).toMatchObject({ kind: "feedback" });
+  });
+
+  it("Zähler fixRuns wird zurückgesetzt, auch bei erreichter Obergrenze und fix.maxRuns = 0", async () => {
+    const { h, t, p, pr } = await ready();
+    expect((await h.api("PATCH", `/api/projects/${p.id}/settings`, { "fix.maxRuns": 0 })).status).toBe(200);
+    await h.quine.ci.updateTask(t.id, (s) => {
+      s.fixRuns = 6;
+    });
+    setReviews(h, pr, [order("alice", "/quine weiter")]);
+    await poll(h);
+    expect((await h.getTask(t.id)).status).toBe("queued");
+    expect(ciOf(h, t.id)["fixRuns"]).toBe(0);
+    expect((await h.claim({ kinds: ["build"] }))?.fix).toMatchObject({ kind: "feedback" });
+  });
+
+  it("während der Lauf läuft, wird gemerkt und nach dem Lauf in in-review ausgeführt", async () => {
+    const { h, t, pr } = await ready();
+    setReviews(h, pr, [order("alice", "/quine erster")]);
+    await poll(h);
+    const claim = await h.claim({ kinds: ["build"] });
+    expect((await h.getTask(t.id)).status).toBe("running");
+    const second = order("bob", "/quine zweiter");
+    setReviews(h, pr, [second]);
+    await poll(h);
+    expect(pending(h, t.id).map((o) => o.id)).toEqual([second.id]);
+    expect(await h.claim({ kinds: ["build"] })).toBeUndefined();
+    await h.worker(`/jobs/${claim?.job.id}/complete`, { lockToken: claim?.job.lockToken, result: pushResult(t.id, { push: { branch: `quine/${t.id}`, commit: NEW }, summary: "ok" }) });
+    (h.scm.checks ??= {})[pr] = { headSha: NEW, runs: [] };
+    await poll(h);
+    const next = await h.claim({ kinds: ["build"] });
+    expect((next?.fix as unknown as { text: string }).text).toContain("zweiter");
+    expect(pending(h, t.id)).toEqual([]);
+  });
+
+  it("Antwort im PR: Verweis auf die Kommentare (Autor und Auszug) und Zusammenfassung, mit Markierung", async () => {
+    const { h, t, pr } = await ready();
+    setReviews(h, pr, [order("alice", "/quine Test für den Login ergänzen")]);
+    await poll(h);
+    await runFix(h, t.id);
+    const reply = comments(h).find((c) => c.includes("Auftrag aus dem Pull Request umgesetzt"));
+    expect(reply).toContain("alice: „Test für den Login ergänzen“");
+    expect(reply).toContain("Test ergänzt");
+    expect(reply).toContain(`<!-- quine:fix task=${t.id} -->`);
+  });
+
+  it("Rückfall: needs-plan wird zu changes-requested (neuer Plan) mit Kommentar im PR", async () => {
+    const { h, t, pr } = await ready();
+    setReviews(h, pr, [order("alice", "/quine baue ein neues Modul")]);
+    await poll(h);
+    const claim = await h.claim({ kinds: ["build"] });
+    const done = await h.worker(`/jobs/${claim?.job.id}/complete`, { lockToken: claim?.job.lockToken, result: { fixOutcome: { kind: "needs-plan", text: "Braucht ein neues Paket" }, summary: "x" } });
+    expect(done.status).toBe(200);
+    expect((await h.getTask(t.id)).status).not.toBe("in-review");
+    expect(comments(h).some((c) => c.includes("geht über den freigegebenen Plan hinaus: Braucht ein neues Paket"))).toBe(true);
+  });
+
+  it("up-to-date bei feedback: Antwort im PR mit der Zusammenfassung statt still zu enden", async () => {
+    const { h, t, pr } = await ready();
+    setReviews(h, pr, [order("alice", "/quine prüfe die Datei")]);
+    await poll(h);
+    const claim = await h.claim({ kinds: ["build"] });
+    const done = await h.worker(`/jobs/${claim?.job.id}/complete`, { lockToken: claim?.job.lockToken, result: { fixOutcome: { kind: "up-to-date" }, summary: "Schon in Ordnung so." } });
+    expect(done.status).toBe(200);
+    expect((await h.getTask(t.id)).status).toBe("in-review");
+    expect(comments(h).some((c) => c.includes("keine Änderung nötig") && c.includes("Schon in Ordnung so."))).toBe(true);
+  });
+
+  it("Absturz nach dem Merker, vor queueFix: pendingFix wird nachgeholt, kein doppelter Job", async () => {
+    const { h, t, pr } = await ready();
+    const o = order("alice", "/quine wiederaufnehmen");
+    setReviews(h, pr, [o]);
+    // Zustand nach Absturz: Auftrag gemerkt, pendingFix gesetzt, Umstellung nach queued fehlt
+    await h.quine.ci.updateTask(t.id, (s) => {
+      s.pendingFix = { kind: "feedback", attempt: 1, headSha: SHA1, text: "Auftrag 1 von alice:\nwiederaufnehmen", refs: [{ author: "alice", excerpt: "wiederaufnehmen" }], orderIds: [o.id] };
+    });
+    writeFileSync(join(h.dataDir, "reviews.json"), JSON.stringify({ tasks: { [t.id]: { handled: { [o.id]: o.createdAt }, pending: [{ id: o.id, author: "alice", text: "wiederaufnehmen", createdAt: o.createdAt }] } } }));
+    const fresh = new ReviewFeedbackIntake({ uow: h.quine.uow, trackers: new TrackerRegistry(h.quine.host), dataDir: h.dataDir, now: () => new Date(), ci: h.quine.ci, settings: h.quine.settings, log: silentLogger });
+    fresh.setTasks(h.quine.tasks);
+    const task = (await h.quine.storage.tasks.get(t.id))!;
+    const project = (await h.quine.storage.projects.get(task.projectId))!;
+    await fresh.evaluate(task, project, new ScmRegistry(h.quine.host).get(SCM)!, { number: pr, url: "x" });
+    expect((await h.getTask(t.id)).status).toBe("queued");
+    const claim = await h.claim({ kinds: ["build"] });
+    expect(claim?.fix).toMatchObject({ kind: "feedback", attempt: 1 });
+    expect(await h.claim({ kinds: ["build"] })).toBeUndefined();
+    const file = JSON.parse(readFileSync(join(h.dataDir, "reviews.json"), "utf8")) as { tasks: Record<string, { pending: unknown[] }> };
+    expect(file.tasks[t.id]?.pending).toEqual([]);
+  });
+
+  it("reviews.json ohne pending (älteres Format) wird gelesen; Export/Import-Zustand bleibt gültig", async () => {
+    const { h, t, pr } = await ready();
+    writeFileSync(join(h.dataDir, "reviews.json"), JSON.stringify({ tasks: { [t.id]: { handled: { old: "2026-01-01T00:00:00Z" } } } }));
+    const intake = new ReviewFeedbackIntake({ uow: h.quine.uow, trackers: new TrackerRegistry(h.quine.host), dataDir: h.dataDir, now: () => new Date(), ci: h.quine.ci, settings: h.quine.settings, log: silentLogger });
+    expect(await intake.exportState([t.id])).toEqual({ [t.id]: { handled: { old: "2026-01-01T00:00:00Z" }, pending: [] } });
+    await intake.importState({ other: { handled: { x: "2026-01-02T00:00:00Z" } } as never });
+    void pr;
+  });
+
+  it("review.changes = fix: Review „Changes requested“ wirkt wie ein /quine-Auftrag (kein neuer Plan); replan bleibt Standard", async () => {
+    const { h, t, p, pr } = await ready();
+    expect((await h.api("PATCH", `/api/projects/${p.id}/settings`, { "review.changes": "fix" })).status).toBe(200);
+    setReviews(h, pr, [review("alice", { id: "9101", body: "Bitte Fehlerfall testen." }), lineComment("9101", "src/a.ts", 3, "hier fehlt etwas")]);
+    await poll(h);
+    expect((await h.getTask(t.id)).status).toBe("queued");
+    const claim = await h.claim({ kinds: ["build"] });
+    const fix = claim?.fix as unknown as { kind: string; text: string };
+    expect(fix.kind).toBe("feedback");
+    expect(fix.text).toContain("Änderungswunsch aus dem PR-Review von alice (Review 9101)");
+    expect(fix.text).toContain("- src/a.ts:3: hier fehlt etwas");
+    expect(comments(h).filter((c) => c.includes("Änderungen angefordert"))).toEqual([]);
+    // unberechtigt: kein Auftrag
+    const r2 = await ready({ ...withApprovers(["bob"]) });
+    expect((await r2.h.api("PATCH", `/api/projects/${r2.p.id}/settings`, { "review.changes": "fix" })).status).toBe(200);
+    setReviews(r2.h, r2.pr, [review("mallory")]);
+    await poll(r2.h);
+    expect((await r2.h.getTask(r2.t.id)).status).toBe("in-review");
   });
 });

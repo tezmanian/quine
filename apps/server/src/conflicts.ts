@@ -115,14 +115,27 @@ export class Conflicts {
 
   // ---- Ergebnis ohne Push -----------------------------------------------------
 
+  /** Auftrag per Kommentar ohne nötige Änderung: Statt still zu enden, antwortet Quine im PR mit der Zusammenfassung des Agenten. */
+  private async answerWithoutChange(taskId: Id, summary: string | undefined): Promise<void> {
+    const read = this.deps.uow.read;
+    const task = await read.tasks.get(taskId);
+    const project = task ? await read.projects.get(task.projectId) : undefined;
+    const entry = project ? this.deps.scm.get(project.scmPlugin) : undefined;
+    const pr = latestPullRequest(await read.runs.list({ taskId }));
+    if (!task || !project || !entry || !pr) return;
+    const detail = summary !== undefined && summary.trim() !== "" ? `\n\n${neutralize(summary.trim()).slice(0, 4000)}` : "";
+    await entry.scm.comment(project.repoUrl, pr.number, withMarker(`Auftrag aus dem Pull Request geprüft: Es war keine Änderung nötig, es wurde nichts gepusht.${detail}`, "fix", taskId));
+  }
+
   /**
    * Folgen eines Nachbesserungs-Jobs ohne Push (nach dem Abschluss des Jobs; Fehler wirft der Aufrufer nur als Warnung):
-   * `up-to-date`: nichts; `unresolved`: Kommentar mit den Konfliktdateien; `needs-plan`: Kommentar und `changes-requested`.
+   * `up-to-date`: nichts (bei Aufträgen per Kommentar eine Antwort im PR); `unresolved`: Kommentar mit den Konfliktdateien; `needs-plan`: Kommentar und `changes-requested`.
    */
-  async reportOutcome(input: { taskId: Id; fix: { kind: "ci" | "conflict"; headSha: string; attempt: number; base?: string }; outcome: FixOutcome }): Promise<void> {
+  async reportOutcome(input: { taskId: Id; fix: { kind: "ci" | "conflict" | "feedback"; headSha: string; attempt: number; base?: string }; outcome: FixOutcome; summary?: string | undefined }): Promise<void> {
     const { taskId, fix, outcome } = input;
     if (outcome.kind === "up-to-date") {
       this.deps.log.info("Nachbesserung ohne Änderung (nichts zu tun)", { taskId, kind: fix.kind });
+      if (fix.kind === "feedback") await this.answerWithoutChange(taskId, input.summary);
       return;
     }
     if (outcome.kind === "needs-plan") {
