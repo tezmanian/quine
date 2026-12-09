@@ -60,6 +60,14 @@ cp worker-plugins.example.json worker-plugins.json
 
 In den Projekteinstellungen (Abschnitt „Vorbereitung der Sandbox“) lässt sich ein Befehl setzen, den der Worker nach dem Klonen und vor dem Agent in der Sandbox ausführt. Empfehlung für pnpm-Repos: `pnpm install --frozen-lockfile`. So hat der Agent (auch der Review-Agent) `node_modules` und kann Tests und Typecheck ausführen, statt darauf zu hoffen, dass er selbst installiert. Der Befehl läuft ohne Zugangsdaten und nur mit den Netz-Grenzen der Sandbox; die Registry muss über `QUINE_NETWORK_EXTRA` erreichbar sein (sonst steht im Live-Log ein Hinweis). Die Zeitgrenze `sandbox.setupTimeoutMinutes` (Standard 10 Minuten) gilt je Lauf. Scheitert der Befehl, läuft der Lauf weiter, der Agent erfährt es, und der Pull Request nennt es; bei „Worker erzwingt Prüfung“ endet der Lauf vor dem Push. Der Worker schließt `node_modules/` selbst von Zwischensicherung, Patch und Push aus (nur im Klon des Workers); der Eintrag in `.gitignore` bleibt als Zusatz für lokale Entwickler empfohlen. Wer `node_modules` bewusst einchecken will, kann das über den Worker nicht.
 
+### Sandbox-Image mit Chromium (e2e-Tests des Agents)
+
+Das Sandbox-Image `quine-sandbox` enthält seit Image-Stand 2 Playwright und Chromium (beim Bauen installiert, kein Netz zur Laufzeit), damit der Agent geänderte oder neue e2e-Specs einzeln ausführen kann (`pnpm --filter @quine/web exec playwright test <datei>`). Der Hinweis im Prompt erscheint nur, wenn das Projekt eine `playwright.config.*` hat, die Vorbereitung gelungen ist und `checks.mode` nicht `off` ist. Der Browser läuft mit denselben Grenzen wie der Agent (Egress-Proxy, keine Zugangsdaten); er braucht nur localhost.
+
+- **Größe und Bauzeit:** nicht gemessen (die Entwicklungs-Sandbox hat kein Docker). Erwartet: Chromium und die apt-Abhängigkeiten machen das Image um grob 400 bis 700 MB größer, der Bau dauert einige Minuten länger. Nach dem Bau messen: `docker image inspect --format '{{.Size}}' quine-sandbox` und hier eintragen.
+- **Neubau:** Ein vorhandenes Image ohne Label `quine.image.version` oder mit älterem Stand erkennt das Sandbox-Plugin als veraltet und baut es beim nächsten Start neu. Von Hand: `docker rmi quine-sandbox` (oder `pnpm --filter @quine/plugin-sandbox-docker image:build`), danach `docker compose up -d worker`. Neu bauen ist auch nötig, wenn `@playwright/test` im Repo aktualisiert wird (`ARG PLAYWRIGHT_VERSION` im Dockerfile mitziehen).
+- **Prüfung:** `docker run --rm quine-sandbox playwright --version` und `docker run --rm quine-sandbox sh /opt/quine/selftest.sh`.
+
 ### Sandbox-Limits
 
 `worker-plugins.json` setzt für kleine Rechner `"memory": "4g", "cpus": "2"` beim Sandbox-Plugin. Anpassen und `docker compose up -d worker`
