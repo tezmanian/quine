@@ -73,7 +73,7 @@ test("Archiv öffnen, suchen, blättern", async ({ page, request }) => {
   await page.getByRole("link", { name: "Weiter" }).click();
   await expect(page).toHaveURL(/page=2/);
   await expect(page.getByTestId("archive-row")).toHaveCount(12);
-  await page.getByRole("link", { name: "Zurück" }).click();
+  await page.getByTestId("archive-pager").getByRole("link", { name: "Zurück", exact: true }).click();
   await expect(page.getByTestId("archive-row")).toHaveCount(50);
 
   // Suche nach Titel
