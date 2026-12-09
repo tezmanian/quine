@@ -169,6 +169,13 @@ In Phase 1 gilt der Zeitplan (Pull, ohne Webhooks):
   - **Fehler** beim Lesen der Blocker: `server.error`, die bisherigen Abhängigkeiten bleiben, der nächste Durchlauf versucht es erneut.
 - Fehler des Ticketsystems (z. B. 403, Netz) brechen nichts ab: Sie erscheinen als `server.error`, und der nächste Durchlauf versucht es erneut, ohne dass etwas doppelt entsteht.
 
+## Mehrsprachigkeit der Web-UI
+
+- Die Web-UI gibt es auf **Deutsch** (Standard, Referenz) und **Englisch**. Weitere Sprachen brauchen nur eine neue Sprachdatei (`apps/web/src/messages/<code>.json`, siehe ARCHITECTURE.md, „Mehrsprachigkeit“).
+- **Sprachwahl:** ausdrückliche Wahl des Benutzers (Cookie `quine-lang`) → `Accept-Language` des Browsers → Deutsch. Der Umschalter DE/EN sitzt in der Seitenleiste (auch im Passwort-Modus ohne Benutzer), auf der Anmeldeseite und auf „Passwort ändern“. Die Adressen bleiben ohne Sprachpräfix; der Wechsel rendert die Seite neu, ohne die Daten neu zu laden. `<html lang>` folgt der Sprache.
+- **Umfang:** feste Texte der Web-UI (Menü, Seiten, Knöpfe, Hilfetexte, Fehlermeldungen, leere Zustände, Status-Bezeichnungen, Titel, `aria-label`s); Datum, Uhrzeit, Zahlen und Dauern nach der gewählten Sprache (`Intl`). Texte, die der Server fertig auf Deutsch liefert (Meldungen der API, Beschreibungen der Einstellungen, Ereignisse), werden übersetzt, sobald es einen stabilen Schlüssel gibt (Stand siehe ARCHITECTURE.md); bis dahin erscheint der deutsche Text.
+- **Nicht dazu gehören:** Sprache der Plan-Kommentare im Ticket, der Prompts und der Pläne des Agents sowie der Texte in `docs/` (eigenes Ticket).
+
 ## Nicht im Scope von Phase 1
 
 Weitere Agents, GitLab, Jira/Linear, Craft-Anything-Analyzer, Evals, Rechte pro Projekt, Postgres. (Benutzer und Rollen: siehe „Benutzer, Anmeldung und Rollen“.)
