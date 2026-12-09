@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Run, Task } from "@quine/plugin-sdk";
 import type { TaskView } from "../src/views.js";
 import type { ClaimResult } from "../src/worker-service.js";
+import { exportAll, runImport, upload } from "./import-helpers.js";
 import { ofType, pushResult, setup, sleep, transitions, type Harness } from "./helpers.js";
 
 const PLAN = { summary: "Plan" };
@@ -610,23 +611,47 @@ describe("Scheduler: isExternallyBlocked (Entscheidung 0020)", () => {
 });
 
 describe("Scheduler: zweites Projekt mit Altlasten (e2e-Reihenfolge)", () => {
-  it("planen, ablehnen, neu planen, freigeben vergibt den build-Job, auch wenn ein anderes Projekt abgebrochene und abhängige Aufgaben hat", async () => {
-    const h = await setup();
-    const old = await h.project({ name: "Alt", stage: "semi-auto" });
-    const cancelled = await h.task(old.id, { title: "abgebrochen" });
-    await h.api("POST", `/api/tasks/${cancelled.id}/cancel`);
-    await h.task(old.id, { title: "abhängig", dependsOn: [cancelled.id] });
-    const set = await h.api("PUT", `/api/projects/${old.id}/settings`, { "board.archiveAfterDays": 0 });
-    expect(set.status).toBeLessThan(500);
+  it("planen, ablehnen, neu planen, freigeben vergibt den build-Job, auch wenn andere Projekte abgebrochene, abhängige und importierte Aufgaben haben", async () => {
+    // Quelle für den Import: ein Projekt mit zwei abgeschlossenen Aufgaben
+    const src = await setup();
+    const srcProject = await src.project({ name: "Quelle" });
+    const doneIds: string[] = [];
+    for (const title of ["fertig 1", "fertig 2"]) {
+      const t = await src.task(srcProject.id, { title });
+      await src.quine.storage.tasks.update(t.id, { status: "done" });
+      doneIds.push(t.id);
+    }
+    const exported = await exportAll(src, { projects: [{ id: srcProject.id, tasks: true, events: true }] });
 
-    const p = await h.project({ name: "E2E-Projekt", stage: "semi-auto" });
+    const h = await setup();
+    const preview = await upload(h, exported);
+    expect(preview.status).toBe(200);
+    const imported = await runImport(h, preview.json.importId, { projects: { [srcProject.id]: "uebernehmen" } });
+    expect(imported.status).toBe(200);
+    for (const id of doneIds) expect((await h.getTask(id)).status).toBe("done");
+
+    // Altlast-Projekt: abgebrochene und davon abhängige Aufgabe, Archiv-Einstellung gesetzt
+    const old = await h.project({ name: "Alt", automation: "semi-auto" });
+    const cancelled = await h.task(old.id, { title: "abgebrochen" });
+    expect((await h.api("POST", `/api/tasks/${cancelled.id}/cancel`)).status).toBe(200);
+    expect((await h.getTask(cancelled.id)).status).toBe("cancelled");
+    const dependent = await h.task(old.id, { title: "abhängig", dependsOn: [cancelled.id] });
+    expect((await h.getTask(dependent.id)).blockedBy).toEqual([{ id: cancelled.id, status: "cancelled" }]);
+    expect((await h.api("PATCH", `/api/projects/${old.id}/settings`, { "board.archiveAfterDays": 0 })).status).toBe(200);
+    const read = await h.api("GET", `/api/projects/${old.id}/settings`);
+    expect(JSON.stringify(read.json)).toContain("board.archiveAfterDays");
+
+    // Das Projekt des e2e-Tests
+    const p = await h.project({ name: "E2E-Projekt", automation: "semi-auto" });
     const t = await h.task(p.id, { title: "Begrüßung einbauen" });
+    // Die Altlast-Aufgaben stehen vor dieser Aufgabe in der Reihe; sie dürfen sie nicht aufhalten.
     const first = await h.planned(t.id);
     expect((await h.api("POST", `/api/plans/${first.plan?.id}/reject`, { reason: "Bitte mit Test" })).status).toBe(200);
     expect((await h.getTask(t.id)).status).toBe("planning");
     const second = await h.planned(t.id);
+    expect((await h.getTask(t.id)).status).toBe("awaiting-approval");
     expect((await h.api("POST", `/api/plans/${second.plan?.id}/approve`, {})).status).toBe(200);
-    const build = await h.claim();
+    const build = await h.claim({ kinds: ["build"] });
     expect(build?.job.kind).toBe("build");
     expect(build?.task.id).toBe(t.id);
   });
