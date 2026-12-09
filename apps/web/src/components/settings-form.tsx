@@ -10,7 +10,8 @@ import type { NavSection } from "@/components/section-nav";
 import { Button } from "@/components/ui/button";
 import { Input, NativeSelect } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { BOOL_OPTIONS, UNIT_LABELS, canReset, sourceChip, type Origin, type SettingField } from "@/lib/settings-form";
+import { UNIT_LABELS, canReset, sourceChip, type Origin, type SettingField } from "@/lib/settings-form";
+import { TriSwitch } from "./tri-switch";
 import { FormFeedback } from "./form-feedback";
 
 export type SettingRow = SettingField & {
@@ -40,7 +41,6 @@ function Row({ row, fieldErrors }: { row: SettingRow; fieldErrors: Record<string
   const id = `setting-${name}`;
   const unit = row.type === "int" ? UNIT_LABELS[row.unit] : "";
   const chip = sourceChip(row.originKind);
-  const options = row.type === "choice" ? row.options : BOOL_OPTIONS;
   return (
     <div className="grid gap-2 py-4 sm:grid-cols-[1fr_minmax(0,22rem)] sm:gap-6" data-testid={`setting-${name}`}>
       <div className="space-y-1">
@@ -61,10 +61,11 @@ function Row({ row, fieldErrors }: { row: SettingRow; fieldErrors: Record<string
       </div>
       <div className="space-y-1">
         <div className="flex items-center gap-2">
-          {row.type === "choice" || row.type === "bool" ? (
-            // Auswahl auch für Schalter: Ein ungesetztes Kästchen fehlt im FormData und „nicht gesetzt“ ließe sich nicht darstellen.
+          {row.type === "bool" ? (
+            <TriSwitch id={id} name={name} label={row.label} defaultValue={row.value} describedBy={`${id}-origin`} />
+          ) : row.type === "choice" ? (
             <NativeSelect id={id} name={name} defaultValue={row.value} aria-describedby={`${id}-origin`}>
-              {options.map((option) => (
+              {row.options.map((option) => (
                 <option key={option.value} value={option.value}>
                   {option.label}
                 </option>

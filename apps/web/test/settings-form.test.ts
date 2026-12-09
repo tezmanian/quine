@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BOOL_OPTIONS, canReset, sourceChip, describeOrigin, describeProjectOrigin, fieldFromDef, fieldOf, formatValue, inputValue, parseInput, validateRepoPath, patchFromForm, resetPatch, sectionsFor, timeoutWarning, toDisplay } from "@/lib/settings-form";
+import { BOOL_STATE_LABELS, ariaCheckedOf, hiddenBoolValue, nextBoolState, toBoolState, canReset, sourceChip, describeOrigin, describeProjectOrigin, fieldFromDef, fieldOf, formatValue, inputValue, parseInput, validateRepoPath, patchFromForm, resetPatch, sectionsFor, timeoutWarning, toDisplay } from "@/lib/settings-form";
 import { globalRows, projectRows, projectSections, ticketSource, workerRows } from "@/lib/settings-page";
 import type { ProjectSettingEntry, SettingDef, SettingsView } from "@/lib/types";
 
@@ -268,9 +268,31 @@ describe("Typ bool", () => {
     expect(f).not.toHaveProperty("max");
   });
 
-  it("Auswahl: nicht gesetzt (Standard), an, aus", () => {
-    expect(BOOL_OPTIONS.map((o) => o.label)).toEqual(["nicht gesetzt (Standard)", "an", "aus"]);
-    expect(BOOL_OPTIONS.map((o) => o.value)).toEqual(["", "true", "false"]);
+  it("nextBoolState: nicht gesetzt → an → aus → nicht gesetzt", () => {
+    expect(nextBoolState("")).toBe("true");
+    expect(nextBoolState("true")).toBe("false");
+    expect(nextBoolState("false")).toBe("");
+  });
+
+  it("Hidden-Wert, aria-checked und Beschriftung je Zustand", () => {
+    expect(hiddenBoolValue("")).toBe("");
+    expect(hiddenBoolValue("true")).toBe("true");
+    expect(hiddenBoolValue("false")).toBe("false");
+    expect(ariaCheckedOf("")).toBe("mixed");
+    expect(ariaCheckedOf("true")).toBe("true");
+    expect(ariaCheckedOf("false")).toBe("false");
+    expect(Object.values(BOOL_STATE_LABELS)).toEqual(["Standard", "an", "aus"]);
+  });
+
+  it("toBoolState: Unbekanntes = nicht gesetzt; Hidden-Wert wird von parseInput gelesen", () => {
+    expect(toBoolState("true")).toBe("true");
+    expect(toBoolState("false")).toBe("false");
+    expect(toBoolState("")).toBe("");
+    expect(toBoolState("x")).toBe("");
+    for (const state of ["", "true", "false"] as const) {
+      const expected = state === "" ? null : state === "true";
+      expect(parseInput(boolField, hiddenBoolValue(state))).toEqual({ ok: true, value: expected });
+    }
   });
 
   it("parseInput: leer = null, an/true = true, aus/false = false, alles andere ein Fehler", () => {

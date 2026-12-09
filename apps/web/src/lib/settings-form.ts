@@ -32,7 +32,7 @@ export interface IntField extends FieldBase {
   zeroMeansOff?: boolean;
 }
 
-/** Schalter: Auswahl „nicht gesetzt (Standard)“, „an“, „aus“; ohne Einheit und Grenzen */
+/** Schalter: Dreizustands-Schalter „nicht gesetzt (Standard)“, „an“, „aus“; ohne Einheit und Grenzen */
 export interface BoolField extends FieldBase {
   type: "bool";
 }
@@ -74,12 +74,25 @@ export function validateRepoPath(value: string): string | null {
   return null;
 }
 
-/** Auswahl eines Schalters: Wert im Formular, Beschriftung. Ein Kontrollkästchen kann „nicht gesetzt“ nicht darstellen und fehlt ungesetzt im FormData. */
-export const BOOL_OPTIONS: readonly { value: string; label: string }[] = [
-  { value: "", label: "nicht gesetzt (Standard)" },
-  { value: "true", label: "an" },
-  { value: "false", label: "aus" },
-];
+/** Zustand eines Schalters im Formular: `""` = nicht gesetzt (Standard), sonst `"true"` / `"false"`; so steht er im versteckten Feld. */
+export type BoolState = "" | "true" | "false";
+
+/** Beschriftung je Zustand neben dem Schalter. */
+export const BOOL_STATE_LABELS: Record<BoolState, string> = { "": "Standard", true: "an", false: "aus" };
+
+/** Zustand aus dem Wert des Formulars; alles Unbekannte gilt als „nicht gesetzt“. */
+export const toBoolState = (value: string): BoolState => (value === "true" || value === "false" ? value : "");
+
+/** Klick auf den Schalter: nicht gesetzt → an → aus → nicht gesetzt. Ein Kontrollkästchen könnte „nicht gesetzt“ nicht darstellen (fehlt im FormData). */
+export function nextBoolState(state: BoolState): BoolState {
+  return state === "" ? "true" : state === "true" ? "false" : "";
+}
+
+/** Wert des versteckten Feldes (`""`, `"true"`, `"false"`) – derselbe Text, den `parseInput` für bool liest. */
+export const hiddenBoolValue = (state: BoolState): string => state;
+
+/** Wert für `aria-checked` des Schalters: nicht gesetzt = `mixed`. */
+export const ariaCheckedOf = (state: BoolState): "true" | "false" | "mixed" => (state === "" ? "mixed" : state);
 
 /** Einheit zum Anzeigen; Schalter haben keine. */
 export const unitOf = (field: SettingField): Unit | undefined => (field.type === "int" ? field.unit : undefined);
@@ -159,7 +172,7 @@ export function toDisplay(field: SettingField, value: number): string {
   return String(Math.round(n * 100) / 100).replace(".", ",");
 }
 
-/** Wert für das Eingabefeld: Zahl in der Einheit der Eingabe, Schalter als `true`/`false` (Wert der Auswahl). */
+/** Wert für das Eingabefeld: Zahl in der Einheit der Eingabe, Schalter als `true`/`false` (Wert des versteckten Feldes). */
 export function inputValue(field: SettingField, value: SettingValue): string {
   if (field.type === "bool" || field.type === "choice" || typeof value !== "number") return String(value);
   return toDisplay(field, value);
