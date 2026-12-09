@@ -30,7 +30,7 @@ test("von der Aufgabe bis zur Prüfung", async ({ page, request }) => {
   // ---- Aufgabe senden
   await page.goto("/chat");
   // Das Projekt ausdrücklich wählen: andere e2e-Tests legen eigene Projekte an, der Standard (erstes der Liste) wäre dann ein fremdes.
-  await page.getByLabel("Projekt", { exact: true }).selectOption({ label: NAME });
+  await page.getByTestId("chat-form").getByLabel("Projekt", { exact: true }).selectOption({ label: NAME });
   await page.getByLabel("Was soll gemacht werden?").fill("Begrüßung einbauen");
   await page.getByLabel("Einzelheiten (optional)").fill("Eine Datei src/hallo.ts mit einer Begrüßung.");
   await page.getByRole("button", { name: "Aufgabe senden" }).click();

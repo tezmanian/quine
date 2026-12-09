@@ -66,6 +66,8 @@ test("Archiv öffnen, suchen, blättern", async ({ page, request }) => {
   await page.getByRole("navigation", { name: "Hauptmenü" }).getByRole("link", { name: "Archiv" }).click();
   await expect(page).toHaveURL(/\/tasks$/);
   await expect(page.getByRole("heading", { name: "Archiv" })).toBeVisible();
+  // Andere e2e-Tests hinterlassen eigene abgeschlossene Aufgaben: nur das Archiv-Projekt zählen.
+  await page.goto(`/tasks?project=${project.id}`);
   await expect(page.getByTestId("archive-row")).toHaveCount(50);
   await expect(page.getByTestId("archive-count")).toContainText("von 62");
   await expect(page.getByRole("columnheader", { name: "Abgeschlossen am" })).toHaveAttribute("aria-sort", "descending");

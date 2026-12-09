@@ -637,7 +637,8 @@ describe("Scheduler: zweites Projekt mit Altlasten (e2e-Reihenfolge)", () => {
     expect((await h.getTask(cancelled.id)).status).toBe("cancelled");
     const dependent = await h.task(old.id, { title: "abhängig", dependsOn: [cancelled.id] });
     expect((await h.getTask(dependent.id)).blockedBy).toEqual([{ id: cancelled.id, status: "cancelled" }]);
-    expect((await h.api("PATCH", `/api/projects/${old.id}/settings`, { "board.archiveAfterDays": 0 })).status).toBe(200);
+    const patched = await h.api("PATCH", `/api/projects/${old.id}/settings`, { "board.archiveAfterDays": 0 });
+    expect(patched.status, JSON.stringify(patched.json)).toBe(200);
     const read = await h.api("GET", `/api/projects/${old.id}/settings`);
     expect(JSON.stringify(read.json)).toContain("board.archiveAfterDays");
 
@@ -646,7 +647,7 @@ describe("Scheduler: zweites Projekt mit Altlasten (e2e-Reihenfolge)", () => {
     const t = await h.task(p.id, { title: "Begrüßung einbauen" });
     // Die Altlast-Aufgaben stehen vor dieser Aufgabe in der Reihe; sie dürfen sie nicht aufhalten.
     const first = await h.planned(t.id);
-    expect((await h.api("POST", `/api/plans/${first.plan?.id}/reject`, { reason: "Bitte mit Test" })).status).toBe(200);
+    expect((await h.api("POST", `/api/plans/${first.plan?.id}/reject`, { comment: "Bitte mit Test" })).status).toBe(200);
     expect((await h.getTask(t.id)).status).toBe("planning");
     const second = await h.planned(t.id);
     expect((await h.getTask(t.id)).status).toBe("awaiting-approval");
