@@ -608,3 +608,26 @@ describe("Scheduler: isExternallyBlocked (Entscheidung 0020)", () => {
     expect((await h.claim({ kinds: ["build"] }))?.task.id).toBe(second.id);
   });
 });
+
+describe("Scheduler: zweites Projekt mit Altlasten (e2e-Reihenfolge)", () => {
+  it("planen, ablehnen, neu planen, freigeben vergibt den build-Job, auch wenn ein anderes Projekt abgebrochene und abhängige Aufgaben hat", async () => {
+    const h = await setup();
+    const old = await h.project({ name: "Alt", stage: "semi-auto" });
+    const cancelled = await h.task(old.id, { title: "abgebrochen" });
+    await h.api("POST", `/api/tasks/${cancelled.id}/cancel`);
+    await h.task(old.id, { title: "abhängig", dependsOn: [cancelled.id] });
+    const set = await h.api("PUT", `/api/projects/${old.id}/settings`, { "board.archiveAfterDays": 0 });
+    expect(set.status).toBeLessThan(500);
+
+    const p = await h.project({ name: "E2E-Projekt", stage: "semi-auto" });
+    const t = await h.task(p.id, { title: "Begrüßung einbauen" });
+    const first = await h.planned(t.id);
+    expect((await h.api("POST", `/api/plans/${first.plan?.id}/reject`, { reason: "Bitte mit Test" })).status).toBe(200);
+    expect((await h.getTask(t.id)).status).toBe("planning");
+    const second = await h.planned(t.id);
+    expect((await h.api("POST", `/api/plans/${second.plan?.id}/approve`, {})).status).toBe(200);
+    const build = await h.claim();
+    expect(build?.job.kind).toBe("build");
+    expect(build?.task.id).toBe(t.id);
+  });
+});
