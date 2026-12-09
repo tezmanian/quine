@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { ctxDe, ctxEn, tDe, tEn } from "./helpers/i18n";
 import {
   MAX_UPLOAD_BYTES,
   classifyWarnings,
@@ -9,7 +10,9 @@ import {
   formatBytes,
   fromFormFields,
   isEmptySelection,
+  projectChoiceLabel,
   projectOptions,
+  reportLines,
   selectAll,
   selectNone,
   setEvents,
@@ -17,11 +20,16 @@ import {
   setProjectChoice,
   setTasks,
   setUserChoice,
+  skippedKindLabel,
+  stateLabel,
   summarize,
+  summaryText,
+  tooLargeMessage,
   toExportRequest,
   toFormFields,
   toImportDecisions,
   transferErrorMessage,
+  userChoiceLabel,
   userOptions,
 } from "@/lib/transfer";
 import type { ImportPreview, PreviewProject } from "@/lib/types";
@@ -159,15 +167,15 @@ describe("Warnungen", () => {
     "Sonstiges",
   ];
   it("Einstufung, Reihenfolge, Titel und Symbol", () => {
-    const w = classifyWarnings(server);
+    const w = classifyWarnings(server, tDe);
     expect(w.map((x) => x.kind)).toEqual(["intake", "auth-local", "plugins", "no-auth", "other"]);
     expect(w[0]?.title).toBe("Doppelte Ticket-Annahme");
     expect(w[0]?.text).toContain("Quelle danach stoppen oder dort die Ticket-Annahme abschalten (QUINE_INTAKE_POLL_MS=0)");
     expect(w.every((x) => x.symbol !== "" && x.title !== "")).toBe(true);
   });
   it("Text bleibt unverändert; leere Liste", () => {
-    expect(classifyWarnings(["Sonstiges"])[0]?.text).toBe("Sonstiges");
-    expect(classifyWarnings([])).toEqual([]);
+    expect(classifyWarnings(["Sonstiges"], tDe)[0]?.text).toBe("Sonstiges");
+    expect(classifyWarnings([], tDe)).toEqual([]);
   });
 });
 
@@ -181,24 +189,49 @@ describe("Fehlercodes und Größen", () => {
     expect(exportErrorCode(500, "boom")).toBe("failed");
   });
   it("Meldungen deutsch, Unbekanntes wird allgemein, Secret nur als Name", () => {
-    expect(exportErrorMessage("nothing_selected")).toContain("Nichts ausgewählt");
-    expect(exportErrorMessage("<script>")).toBe(exportErrorMessage("failed"));
-    expect(exportErrorMessage(null)).toBe(exportErrorMessage("failed"));
-    expect(exportErrorMessage("secret_in_export", "QUINE_UI_TOKEN")).toContain("Betroffen: QUINE_UI_TOKEN.");
-    expect(exportErrorMessage("secret_in_export", "<b>x</b>")).not.toContain("Betroffen");
-    expect(exportErrorMessage("export_running", "QUINE_UI_TOKEN")).not.toContain("QUINE_UI_TOKEN");
+    expect(exportErrorMessage(tDe, "nothing_selected")).toContain("Nichts ausgewählt");
+    expect(exportErrorMessage(tDe, "<script>")).toBe(exportErrorMessage(tDe, "failed"));
+    expect(exportErrorMessage(tDe, null)).toBe(exportErrorMessage(tDe, "failed"));
+    expect(exportErrorMessage(tDe, "secret_in_export", "QUINE_UI_TOKEN")).toContain("Betroffen: QUINE_UI_TOKEN.");
+    expect(exportErrorMessage(tDe, "secret_in_export", "<b>x</b>")).not.toContain("Betroffen");
+    expect(exportErrorMessage(tDe, "export_running", "QUINE_UI_TOKEN")).not.toContain("QUINE_UI_TOKEN");
   });
   it("Meldungen beim Hochladen", () => {
-    expect(transferErrorMessage(404, "import_expired", undefined)).toContain("erneut hochladen");
-    expect(transferErrorMessage(409, "import_running", "x")).toContain("läuft schon");
-    expect(transferErrorMessage(413, undefined, undefined)).toContain("ohne Lauf-Ereignisse");
-    expect(transferErrorMessage(422, "invalid_format", "Keine Quine-Exportdatei")).toBe("Keine Quine-Exportdatei");
-    expect(transferErrorMessage(500, undefined, undefined)).toContain("500");
+    expect(transferErrorMessage(tDe, 404, "import_expired", undefined)).toContain("erneut hochladen");
+    expect(transferErrorMessage(tDe, 409, "import_running", "x")).toContain("läuft schon");
+    expect(transferErrorMessage(tDe, 413, undefined, undefined)).toContain("ohne Lauf-Ereignisse");
+    expect(transferErrorMessage(tDe, 422, "invalid_format", "Keine Quine-Exportdatei")).toBe("Keine Quine-Exportdatei");
+    expect(transferErrorMessage(tDe, 500, undefined, undefined)).toContain("500");
   });
   it("Größen", () => {
-    expect(formatBytes(10)).toBe("10 B");
-    expect(formatBytes(2048)).toMatch(/^2 KB$/);
-    expect(formatBytes(MAX_UPLOAD_BYTES)).toMatch(/^200 MB$/);
-    expect(formatBytes(-1)).toBe("?");
+    expect(formatBytes(10, ctxDe.format)).toBe("10 B");
+    expect(formatBytes(2048, ctxDe.format)).toMatch(/^2 KB$/);
+    expect(formatBytes(MAX_UPLOAD_BYTES, ctxDe.format)).toMatch(/^200 MB$/);
+    expect(formatBytes(-1, ctxDe.format)).toBe("?");
+    expect(formatBytes(1536, ctxDe.format)).toBe("1,5 KB");
+    expect(formatBytes(1536, ctxEn.format)).toBe("1.5 KB");
+  });
+  it("Englisch: Meldungen, Zustände, Auswahl, Zusammenfassung", () => {
+    expect(exportErrorMessage(tEn, "nothing_selected")).toContain("Nothing selected");
+    expect(exportErrorMessage(tEn, "secret_in_export", "X_TOKEN")).toContain("Affected: X_TOKEN.");
+    expect(exportErrorMessage(tDe, "secret_in_export", "X_TOKEN")).toContain("Betroffen: X_TOKEN.");
+    expect(transferErrorMessage(tEn, 409, undefined, undefined)).toContain("already running");
+    expect(transferErrorMessage(tEn, 500, undefined, undefined)).toBe("Error (HTTP 500).");
+    expect(transferErrorMessage(tEn, 422, "invalid_format", "Server text")).toBe("Server text");
+    expect(tooLargeMessage(ctxEn, 300 * 1024 * 1024)).toBe("The file is 300 MB; 200 MB (packed) are allowed. Please export again without run events.");
+    expect(tooLargeMessage(ctxDe, 300 * 1024 * 1024)).toContain("300 MB groß; erlaubt sind 200 MB");
+    expect(stateLabel("conflict", tDe)).toEqual({ symbol: "⚠", text: "Konflikt" });
+    expect(stateLabel("new", tEn).text).toBe("New");
+    expect(projectChoiceLabel("einstellungen-ueberschreiben", tDe)).toBe("Einstellungen überschreiben");
+    expect(projectChoiceLabel("einstellungen-ueberschreiben", tEn)).toBe("Overwrite settings");
+    expect(userChoiceLabel("rolle", tEn)).toBe("Adopt role");
+    expect(summaryText({ adopt: 2, overwrite: 1, skip: 3 }, tDe)).toBe("2 übernehmen, 1 Einstellungen überschreiben, 3 überspringen");
+    expect(summaryText({ adopt: 2, overwrite: 1, skip: 3 }, tEn)).toBe("2 to adopt, 1 to overwrite settings, 3 to skip");
+    expect(classifyWarnings(["Sonstiges"], tEn)[0]?.title).toBe("Note");
+    expect(skippedKindLabel("run", tEn)).toBe("Run");
+    expect(skippedKindLabel("unbekannt", tEn)).toBe("unbekannt");
+    const report = { imported: { projects: 1, projectSettings: 0, tasks: 4, plans: 0, runs: 0, patches: 0, eventLines: 0, users: 0, usersRoleChanged: 0, plugins: 0, interruptedTasks: 0, interruptedRuns: 0 } } as unknown as Parameters<typeof reportLines>[0];
+    expect(reportLines(report, tEn)).toEqual([{ label: "Projects", value: 1 }, { label: "Tasks", value: 4 }]);
+    expect(reportLines(report, tDe).map((l) => l.label)).toEqual(["Projekte", "Aufgaben"]);
   });
 });

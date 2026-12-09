@@ -1,3 +1,4 @@
+import { tDe } from "./helpers/i18n";
 import { describe, expect, it } from "vitest";
 import { NAV_ITEMS, isActive } from "@/lib/nav";
 
@@ -5,7 +6,7 @@ const activeFor = (path: string): string[] => NAV_ITEMS.filter((i) => isActive(i
 
 describe("Hauptmenü", () => {
   it("hat die Einträge, Archiv unter Board", () => {
-    expect(NAV_ITEMS.map((i) => i.label)).toEqual(["Board", "Archiv", "Aufgabe senden", "Projekte", "Plugins", "Einstellungen"]);
+    expect(NAV_ITEMS.map((i) => tDe(i.labelKey))).toEqual(["Board", "Archiv", "Aufgabe senden", "Projekte", "Plugins", "Einstellungen"]);
   });
 
   it("genau ein Eintrag ist aktiv", () => {

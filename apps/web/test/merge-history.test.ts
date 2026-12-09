@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { tDe, tEn } from "./helpers/i18n";
 import { describeEvent, formatTime, mergeHistory, type LogLine } from "@/lib/merge-history";
 
 const msg = (runId: string, text: string): LogLine => ({ runId, at: "t", event: { type: "message", text } });
@@ -37,16 +38,16 @@ describe("mergeHistory", () => {
 
 describe("describeEvent", () => {
   it("kurze deutsche Beschriftung je Ereignisart", () => {
-    expect(describeEvent({ type: "message", text: "Hallo" })).toEqual({ kind: "Agent", text: "Hallo" });
-    expect(describeEvent({ type: "tool_call", name: "Read", input: { file_path: "/workspace/a.ts" } })).toEqual({ kind: "Werkzeug", text: "Read /workspace/a.ts" });
-    expect(describeEvent({ type: "tool_call", name: "Bash", input: { command: "npm test" } }).text).toBe("Bash npm test");
-    expect(describeEvent({ type: "tool_call", name: "X", input: undefined }).text).toBe("X");
-    expect(describeEvent({ type: "approval_request", action: "git push", risk: "high" }).kind).toContain("hohes Risiko");
-    expect(describeEvent({ type: "file_change", path: "a.ts" })).toEqual({ kind: "Datei", text: "a.ts" });
-    expect(describeEvent({ type: "usage", tokens: 12 })).toEqual({ kind: "Verbrauch", text: "12 Token" });
-    expect(describeEvent({ type: "usage", limitHit: true, resetsAt: "2026-12-07T00:00:00Z" })).toEqual({ kind: "Abo-Limit", text: "erreicht, weiter ab 2026-12-07T00:00:00Z" });
-    expect(describeEvent({ type: "done", ok: true, summary: "fertig" })).toEqual({ kind: "Fertig", text: "fertig" });
-    expect(describeEvent({ type: "done", ok: false, summary: "kaputt" }).kind).toBe("Fehlgeschlagen");
+    expect(describeEvent({ type: "message", text: "Hallo" }, tDe)).toEqual({ kind: "Agent", text: "Hallo" });
+    expect(describeEvent({ type: "tool_call", name: "Read", input: { file_path: "/workspace/a.ts" } }, tDe)).toEqual({ kind: "Werkzeug", text: "Read /workspace/a.ts" });
+    expect(describeEvent({ type: "tool_call", name: "Bash", input: { command: "npm test" } }, tDe).text).toBe("Bash npm test");
+    expect(describeEvent({ type: "tool_call", name: "X", input: undefined }, tDe).text).toBe("X");
+    expect(describeEvent({ type: "approval_request", action: "git push", risk: "high" }, tDe).kind).toContain("hohes Risiko");
+    expect(describeEvent({ type: "file_change", path: "a.ts" }, tDe)).toEqual({ kind: "Datei", text: "a.ts" });
+    expect(describeEvent({ type: "usage", tokens: 12 }, tDe)).toEqual({ kind: "Verbrauch", text: "12 Token" });
+    expect(describeEvent({ type: "usage", limitHit: true, resetsAt: "2026-12-07T00:00:00Z" }, tDe)).toEqual({ kind: "Abo-Limit", text: "erreicht, weiter ab 2026-12-07T00:00:00Z" });
+    expect(describeEvent({ type: "done", ok: true, summary: "fertig" }, tDe)).toEqual({ kind: "Fertig", text: "fertig" });
+    expect(describeEvent({ type: "done", ok: false, summary: "kaputt" }, tDe).kind).toBe("Fehlgeschlagen");
   });
 });
 
@@ -77,6 +78,15 @@ describe("mergeHistory mit seq (Entscheidung 0014, Punkt 7)", () => {
   it("Zeilen ohne seq (alter Server) fallen auf die Überlappung zurück", () => {
     const old = (text: string): LogLine => ({ runId: "r", at: "t", event: { type: "message", text } });
     expect(texts(mergeHistory([old("1"), old("2")], [old("2"), old("3")]))).toEqual(["1", "2", "3"]);
+  });
+});
+
+describe("describeEvent englisch", () => {
+  it("Beschriftungen", () => {
+    expect(describeEvent({ type: "usage", tokens: 1 }, tEn)).toEqual({ kind: "Usage", text: "1 token" });
+    expect(describeEvent({ type: "usage", tokens: 12 }, tEn).text).toBe("12 tokens");
+    expect(describeEvent({ type: "done", ok: false, summary: "x" }, tEn).kind).toBe("Failed");
+    expect(describeEvent({ type: "approval_request", action: "a", risk: "high" }, tEn).kind).toBe("Approval needed (high risk)");
   });
 });
 

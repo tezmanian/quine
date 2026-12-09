@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { LiveLog, useRunLog, type LogRun } from "./live-log";
 import { isAtBottom, showJumpToEnd } from "@/lib/log-scroll";
 import { describeEvent, formatTime } from "@/lib/merge-history";
+import { useLocale, useT } from "@/i18n/provider";
 
 /**
  * „Letzter Lauf“: alle Zeilen des Live-Logs in einer dunklen Box mit eigenem Scrollen. Neue Zeilen scrollen nur dann ans
@@ -11,6 +12,8 @@ import { describeEvent, formatTime } from "@/lib/merge-history";
  * „Ganzes Log öffnen“ klappt das volle Live-Log auf. Ein gemeinsamer Abruf.
  */
 export function LastRun({ runs }: { runs: LogRun[] }) {
+  const t = useT();
+  const locale = useLocale();
   const log = useRunLog(runs);
   const lines = log.lines;
   const box = useRef<HTMLDivElement>(null);
@@ -62,20 +65,20 @@ export function LastRun({ runs }: { runs: LogRun[] }) {
           tabIndex={0}
           role="log"
           aria-live="polite"
-          aria-label="Letzter Lauf"
+          aria-label={t("task.lastRun")}
           className="h-80 overflow-y-auto rounded-md p-3 font-mono text-xs text-zinc-100 min-[1100px]:h-[28rem]"
           style={{ background: "#18181B", overscrollBehavior: "contain" }}
           data-testid="last-run"
         >
-          {log.loading && <p className="text-zinc-400">Verlauf wird geladen …</p>}
-          {!log.loading && lines.length === 0 && <p className="text-zinc-400">Noch keine Ereignisse.</p>}
+          {log.loading && <p className="text-zinc-400">{t("ga.lastRun.loading")}</p>}
+          {!log.loading && lines.length === 0 && <p className="text-zinc-400">{t("run.noEvents")}</p>}
           <ol className="space-y-1">
             {lines.map((line, i) => {
-              const d = describeEvent(line.event);
+              const d = describeEvent(line.event, t);
               return (
                 <li key={i} className="flex gap-2">
                   <time dateTime={line.at} className="shrink-0 text-zinc-400">
-                    {formatTime(line.at)}
+                    {formatTime(line.at, undefined, locale)}
                   </time>
                   <span className="break-words">
                     {d.kind}: {d.text}
@@ -87,12 +90,12 @@ export function LastRun({ runs }: { runs: LogRun[] }) {
         </div>
         {showEnd && (
           <button type="button" onClick={toEnd} data-testid="log-to-end" className="absolute bottom-3 right-5 rounded-md bg-zinc-100 px-2 py-1 text-xs font-medium text-zinc-900 shadow">
-            Zum Ende
+            {t("ga.lastRun.toEnd")}
           </button>
         )}
       </div>
       <details data-testid="full-log">
-        <summary className="cursor-pointer text-sm underline">Ganzes Log öffnen</summary>
+        <summary className="cursor-pointer text-sm underline">{t("ga.lastRun.openFull")}</summary>
         <div className="mt-3">
           <LiveLog runs={runs} log={log} />
         </div>

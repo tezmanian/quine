@@ -4,24 +4,26 @@ import { useRef, useState } from "react";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { NativeSelect } from "@/components/ui/input";
+import { useI18n } from "@/i18n/provider";
+import type { TFunction } from "@/i18n/translate";
 import {
   MAX_UPLOAD_BYTES,
-  PROJECT_CHOICE_LABEL,
-  SKIPPED_KIND_LABEL,
-  STATE_LABEL,
-  USER_CHOICE_LABEL,
   classifyWarnings,
   defaultDecisions,
   formatBytes,
+  projectChoiceLabel,
   projectOptions,
   reportLines,
   setProjectChoice,
   setUserChoice,
+  skippedKindLabel,
+  stateLabel,
   summarize,
   summaryText,
   toImportDecisions,
   tooLargeMessage,
   transferErrorMessage,
+  userChoiceLabel,
   userOptions,
   type DecisionState,
   type UserChoice,
@@ -30,7 +32,7 @@ import type { ImportPreview, ImportReport, ProjectDecision, TransferState } from
 
 type Phase = "idle" | "uploading" | "preview" | "importing" | "done";
 
-async function readError(res: Response): Promise<string> {
+async function readError(res: Response, t: TFunction): Promise<string> {
   let code: string | undefined;
   let message: string | undefined;
   try {
@@ -43,18 +45,23 @@ async function readError(res: Response): Promise<string> {
   } catch {
     // keine JSON-Antwort
   }
-  return transferErrorMessage(res.status, code, message);
+  return transferErrorMessage(t, res.status, code, message);
 }
 
-const StateCell = ({ state }: { state: TransferState }) => (
-  <span data-testid="state">
-    <span aria-hidden="true">{STATE_LABEL[state].symbol} </span>
-    {STATE_LABEL[state].text}
-  </span>
-);
+const StateCell = ({ state, t }: { state: TransferState; t: TFunction }) => {
+  const label = stateLabel(state, t);
+  return (
+    <span data-testid="state">
+      <span aria-hidden="true">{label.symbol} </span>
+      {label.text}
+    </span>
+  );
+};
 
 /** Import: Datei wählen → Vorschau mit Entscheidung je Eintrag → Importieren → Bericht. Alles läuft über `/api/transfer/*`. */
 export function TransferImport() {
+  const i18n = useI18n();
+  const { t, format } = i18n;
   const [phase, setPhase] = useState<Phase>("idle");
   const [error, setError] = useState<string>();
   const [preview, setPreview] = useState<ImportPreview>();
@@ -78,7 +85,7 @@ export function TransferImport() {
     setPreview(undefined);
     setReport(undefined);
     if (file.size > MAX_UPLOAD_BYTES) {
-      setError(tooLargeMessage(file.size));
+      setError(tooLargeMessage(i18n, file.size));
       setPhase("idle");
       return;
     }
@@ -88,7 +95,7 @@ export function TransferImport() {
       // Die Datei geht als Strom (kein Einlesen in den Speicher) an den Route Handler
       const res = await fetch("/api/transfer/preview", { method: "POST", headers: { "content-type": "application/gzip" }, body: file });
       if (!res.ok) {
-        setError(await readError(res));
+        setError(await readError(res, t));
         setPhase("idle");
         return;
       }
@@ -97,7 +104,7 @@ export function TransferImport() {
       setDecisions(defaultDecisions(p));
       setPhase("preview");
     } catch {
-      setError("Die Datei konnte nicht hochgeladen werden. Bitte noch einmal versuchen.");
+      setError(t("transfer.error.uploadFailed"));
       setPhase("idle");
     } finally {
       busy.current = false;
@@ -116,7 +123,7 @@ export function TransferImport() {
         body: JSON.stringify({ importId: preview.importId, decisions: toImportDecisions(preview, decisions) }),
       });
       if (!res.ok) {
-        const message = await readError(res);
+        const message = await readError(res, t);
         setError(message);
         // Abgelaufene Datei: neu hochladen; sonst bleibt die Vorschau für einen neuen Versuch stehen
         if (res.status === 404) {
@@ -129,7 +136,7 @@ export function TransferImport() {
       setReport((await res.json()) as ImportReport);
       setPhase("done");
     } catch {
-      setError("Der Import ist fehlgeschlagen (keine Antwort). Bitte die Datei erneut hochladen.");
+      setError(t("transfer.error.importNoAnswer"));
       setPhase("preview");
     } finally {
       busy.current = false;
@@ -138,13 +145,13 @@ export function TransferImport() {
 
   const working = phase === "uploading" || phase === "importing";
   const summary = preview && decisions ? summarize(preview, decisions) : undefined;
-  const warnings = classifyWarnings(preview?.warnings ?? []);
+  const warnings = classifyWarnings(preview?.warnings ?? [], t);
 
   return (
     <div className="space-y-4">
       <div className="space-y-1">
         <label htmlFor="import-file" className="text-sm font-medium">
-          Exportdatei (.json.gz)
+          {t("transfer.import.fileLabel")}
         </label>
         <input
           id="import-file"
@@ -159,8 +166,8 @@ export function TransferImport() {
       </div>
 
       <div aria-live="polite" data-testid="import-status" className="text-sm">
-        {phase === "uploading" && <p>Datei wird hochgeladen und geprüft …</p>}
-        {phase === "importing" && <p>Import läuft …</p>}
+        {phase === "uploading" && <p>{t("transfer.import.uploading")}</p>}
+        {phase === "importing" && <p>{t("transfer.import.importing")}</p>}
       </div>
 
       {error !== undefined && (
@@ -173,14 +180,19 @@ export function TransferImport() {
       {preview && decisions && (phase === "preview" || phase === "importing") && (
         <div className="space-y-4" data-testid="import-preview">
           <p className="text-sm text-muted-foreground">
-            Datei von {new Date(preview.file.exportedAt).toLocaleString("de-DE")}, Quine {preview.file.quineVersion}, {formatBytes(preview.file.packedBytes)} gepackt. Enthält:{" "}
-            {preview.file.included.join(", ") || "–"}. Die Vorschau gilt bis {new Date(preview.expiresAt).toLocaleTimeString("de-DE")} (30 Minuten).
+            {t("transfer.import.fileInfo", {
+              at: format.dateTime(preview.file.exportedAt),
+              version: preview.file.quineVersion,
+              size: formatBytes(preview.file.packedBytes, format),
+              included: preview.file.included.join(", ") || "–",
+              until: format.time(preview.expiresAt),
+            })}
           </p>
 
           {warnings.length > 0 && (
             <div role="alert" className="space-y-2 rounded-lg border-2 border-amber-500 bg-amber-50 p-4 text-amber-950" data-testid="import-warnings">
               <p className="font-semibold">
-                <span aria-hidden="true">⚠ </span>Bitte vor dem Importieren lesen ({warnings.length})
+                <span aria-hidden="true">⚠ </span>{t("transfer.import.warningsHeading", { count: warnings.length })}
               </p>
               <ul className="space-y-1">
                 {warnings.map((w, i) => (
@@ -194,36 +206,36 @@ export function TransferImport() {
           )}
 
           <table className="w-full text-left text-sm" data-testid="import-table">
-            <caption className="sr-only">Einträge der Exportdatei mit Entscheidung</caption>
+            <caption className="sr-only">{t("transfer.import.tableCaption")}</caption>
             <thead>
               <tr className="border-b text-muted-foreground">
-                <th scope="col" className="py-2 pr-3 font-medium">Eintrag</th>
-                <th scope="col" className="py-2 pr-3 font-medium">Zustand</th>
-                <th scope="col" className="py-2 pr-3 font-medium">Inhalt</th>
-                <th scope="col" className="py-2 font-medium">Entscheidung</th>
+                <th scope="col" className="py-2 pr-3 font-medium">{t("transfer.import.colEntry")}</th>
+                <th scope="col" className="py-2 pr-3 font-medium">{t("transfer.import.colState")}</th>
+                <th scope="col" className="py-2 pr-3 font-medium">{t("transfer.import.colContent")}</th>
+                <th scope="col" className="py-2 font-medium">{t("transfer.import.colDecision")}</th>
               </tr>
             </thead>
             <tbody>
               {preview.projects.map((p) => (
                 <tr key={`p-${p.id}`} className="border-b align-top" data-testid={`row-project-${p.name}`}>
                   <th scope="row" className="py-2 pr-3 font-medium">
-                    Projekt {p.name}
+                    {t("transfer.import.project", { name: p.name })}
                     <span className="block text-xs font-normal text-muted-foreground">{p.repoUrl}</span>
                   </th>
                   <td className="py-2 pr-3">
-                    <StateCell state={p.state} />
+                    <StateCell state={p.state} t={t} />
                   </td>
                   <td className="py-2 pr-3 text-xs">
-                    {p.tasks} Aufgaben ({p.newTasks} neu), {p.plans} Pläne, {p.runs} Läufe, {p.eventLines} Ereigniszeilen, {p.patches} Patches, {p.settings} Einstellungen
+                    {t("transfer.import.counts", { tasks: p.tasks, newTasks: p.newTasks, plans: p.plans, runs: p.runs, eventLines: p.eventLines, patches: p.patches, settings: p.settings })}
                     {p.missingPlugins.length > 0 && (
                       <span className="block">
-                        <span aria-hidden="true">⚠ </span>Plugins fehlen: {p.missingPlugins.join(", ")}
+                        <span aria-hidden="true">⚠ </span>{t("transfer.import.missingPlugins", { plugins: p.missingPlugins.join(", ") })}
                       </span>
                     )}
                   </td>
                   <td className="py-2">
                     <NativeSelect
-                      aria-label={`Entscheidung für Projekt ${p.name}`}
+                      aria-label={t("transfer.import.decisionProject", { name: p.name })}
                       value={decisions.projects[p.id] ?? "ueberspringen"}
                       disabled={working || projectOptions(p.state).length < 2}
                       onChange={(e) => setDecisions(setProjectChoice(decisions, preview, p.id, e.target.value as ProjectDecision))}
@@ -231,27 +243,27 @@ export function TransferImport() {
                     >
                       {projectOptions(p.state).map((o) => (
                         <option key={o} value={o}>
-                          {PROJECT_CHOICE_LABEL[o]}
+                          {projectChoiceLabel(o, t)}
                         </option>
                       ))}
                     </NativeSelect>
-                    {p.state === "conflict" && <span className="block text-xs">Gleiche ID, anderes Repo: wird übersprungen.</span>}
+                    {p.state === "conflict" && <span className="block text-xs">{t("transfer.import.conflictNote")}</span>}
                   </td>
                 </tr>
               ))}
 
               {preview.global && (
                 <tr className="border-b align-top" data-testid="row-global">
-                  <th scope="row" className="py-2 pr-3 font-medium">Globale Einstellungen</th>
-                  <td className="py-2 pr-3">{preview.global.differences.length === 0 ? "＝ Unverändert" : `≠ ${preview.global.differences.length} Unterschiede`}</td>
+                  <th scope="row" className="py-2 pr-3 font-medium">{t("transfer.import.global")}</th>
+                  <td className="py-2 pr-3">{preview.global.differences.length === 0 ? t("transfer.import.unchanged") : t("transfer.import.differences", { count: preview.global.differences.length })}</td>
                   <td className="py-2 pr-3 text-xs">
-                    {preview.global.differences.length > 0 ? `Abweichende Schlüssel: ${preview.global.differences.map((d) => d.key).join(", ")}` : "Keine Unterschiede"}
-                    {preview.global.onlyHere.length > 0 && <span className="block">Nur hier gesetzt (bleiben): {preview.global.onlyHere.join(", ")}</span>}
+                    {preview.global.differences.length > 0 ? t("transfer.import.differingKeys", { keys: preview.global.differences.map((d) => d.key).join(", ") }) : t("transfer.import.noDifferences")}
+                    {preview.global.onlyHere.length > 0 && <span className="block">{t("transfer.import.onlyHere", { keys: preview.global.onlyHere.join(", ") })}</span>}
                   </td>
                   <td className="py-2">
-                    <NativeSelect aria-label="Entscheidung für globale Einstellungen" value={decisions.global ? "ja" : "nein"} disabled={working} onChange={(e) => setDecisions({ ...decisions, global: e.target.value === "ja" })} className="h-8 w-56">
-                      <option value="nein">Überspringen</option>
-                      <option value="ja">Übernehmen</option>
+                    <NativeSelect aria-label={t("transfer.import.decisionGlobal")} value={decisions.global ? "ja" : "nein"} disabled={working} onChange={(e) => setDecisions({ ...decisions, global: e.target.value === "ja" })} className="h-8 w-56">
+                      <option value="nein">{t("transfer.import.skip")}</option>
+                      <option value="ja">{t("transfer.import.adopt")}</option>
                     </NativeSelect>
                   </td>
                 </tr>
@@ -259,17 +271,17 @@ export function TransferImport() {
 
               {preview.plugins && (
                 <tr className="border-b align-top" data-testid="row-plugins">
-                  <th scope="row" className="py-2 pr-3 font-medium">Plugin-Konfiguration</th>
-                  <td className="py-2 pr-3">{preview.plugins.some((p) => p.state !== "same") ? "≠ Unterschiede" : "＝ Unverändert"}</td>
+                  <th scope="row" className="py-2 pr-3 font-medium">{t("transfer.import.plugins")}</th>
+                  <td className="py-2 pr-3">{preview.plugins.some((p) => p.state !== "same") ? t("transfer.import.pluginsDiffer") : t("transfer.import.unchanged")}</td>
                   <td className="py-2 pr-3 text-xs">
                     <ul>
                       {preview.plugins.map((pl) => (
                         <li key={pl.name}>
-                          {pl.name}: {pl.state === "new" ? "neu" : pl.state === "same" ? "gleich" : `anders (${pl.differingKeys.join(", ")})`}
+                          {pl.name}: {pl.state === "new" ? t("transfer.import.pluginNew") : pl.state === "same" ? t("transfer.import.pluginSame") : t("transfer.import.pluginDiffers", { keys: pl.differingKeys.join(", ") })}
                           {!pl.loaded && (
                             <>
                               {" "}
-                              <span aria-hidden="true">⚠ </span>Plugin hier nicht geladen
+                              <span aria-hidden="true">⚠ </span>{t("transfer.import.pluginNotLoaded")}
                             </>
                           )}
                         </li>
@@ -277,9 +289,9 @@ export function TransferImport() {
                     </ul>
                   </td>
                   <td className="py-2">
-                    <NativeSelect aria-label="Entscheidung für Plugin-Konfiguration" value={decisions.plugins ? "ja" : "nein"} disabled={working} onChange={(e) => setDecisions({ ...decisions, plugins: e.target.value === "ja" })} className="h-8 w-56">
-                      <option value="nein">Überspringen</option>
-                      <option value="ja">Übernehmen</option>
+                    <NativeSelect aria-label={t("transfer.import.decisionPlugins")} value={decisions.plugins ? "ja" : "nein"} disabled={working} onChange={(e) => setDecisions({ ...decisions, plugins: e.target.value === "ja" })} className="h-8 w-56">
+                      <option value="nein">{t("transfer.import.skip")}</option>
+                      <option value="ja">{t("transfer.import.adopt")}</option>
                     </NativeSelect>
                   </td>
                 </tr>
@@ -287,17 +299,17 @@ export function TransferImport() {
 
               {preview.users?.items.map((u) => (
                 <tr key={`u-${u.id}`} className="border-b align-top" data-testid={`row-user-${u.displayName}`}>
-                  <th scope="row" className="py-2 pr-3 font-medium">Benutzer {u.displayName}</th>
+                  <th scope="row" className="py-2 pr-3 font-medium">{t("transfer.import.user", { name: u.displayName })}</th>
                   <td className="py-2 pr-3">
-                    <StateCell state={u.state} />
+                    <StateCell state={u.state} t={t} />
                   </td>
                   <td className="py-2 pr-3 text-xs">
-                    Rolle {u.role}
-                    {u.roleDiffers && " (weicht von der vorhandenen ab)"}
+                    {t("transfer.import.userRole", { role: u.role })}
+                    {u.roleDiffers && ` ${t("transfer.import.roleDiffers")}`}
                   </td>
                   <td className="py-2">
                     <NativeSelect
-                      aria-label={`Entscheidung für Benutzer ${u.displayName}`}
+                      aria-label={t("transfer.import.decisionUser", { name: u.displayName })}
                       value={decisions.users[u.id] ?? "ueberspringen"}
                       disabled={working || preview.users?.authActive !== true || userOptions(u.state).length < 2}
                       onChange={(e) => setDecisions(setUserChoice(decisions, preview, u.id, e.target.value as UserChoice))}
@@ -305,7 +317,7 @@ export function TransferImport() {
                     >
                       {userOptions(u.state).map((o) => (
                         <option key={o} value={o}>
-                          {USER_CHOICE_LABEL[o]}
+                          {userChoiceLabel(o, t)}
                         </option>
                       ))}
                     </NativeSelect>
@@ -317,14 +329,14 @@ export function TransferImport() {
 
           <div className="flex flex-wrap items-center gap-3">
             <Button type="button" onClick={() => void onImport()} disabled={working} data-testid="import-submit">
-              Importieren
+              {t("transfer.import.submit")}
             </Button>
             <Button type="button" variant="outline" onClick={reset} disabled={working}>
-              Abbrechen
+              {t("transfer.import.cancel")}
             </Button>
             {summary && (
               <span className="text-sm" data-testid="import-summary">
-                {summaryText(summary)}
+                {summaryText(summary, t)}
               </span>
             )}
           </div>
@@ -335,35 +347,35 @@ export function TransferImport() {
         <div className="space-y-3" data-testid="import-report" aria-live="polite">
           <Alert variant={report.filesIncomplete ? "warning" : "success"}>
             <span aria-hidden="true">{report.filesIncomplete ? "⚠ " : "✔ "}</span>
-            <strong>{report.filesIncomplete ? "Import teilweise abgeschlossen." : "Import abgeschlossen."}</strong>
-            {report.filesIncomplete && " Die Datenbank ist übernommen, einzelne Dateien konnten nicht geschrieben werden. Die Datei bleibt bis zum Ablauf (30 Minuten) erhalten; „Importieren“ mit denselben Entscheidungen noch einmal versuchen oder die Datei erneut hochladen."}
+            <strong>{report.filesIncomplete ? t("transfer.import.donePartial") : t("transfer.import.done")}</strong>
+            {report.filesIncomplete && ` ${t("transfer.import.partialNote")}`}
           </Alert>
-          <h3 className="font-medium">Übernommen</h3>
+          <h3 className="font-medium">{t("transfer.import.imported")}</h3>
           <ul className="text-sm" data-testid="report-imported">
-            {reportLines(report).map((l) => (
+            {reportLines(report, t).map((l) => (
               <li key={l.label}>
                 {l.label}: {l.value}
               </li>
             ))}
           </ul>
-          <h3 className="font-medium">Übersprungen ({report.skippedTotal})</h3>
+          <h3 className="font-medium">{t("transfer.import.skipped", { count: report.skippedTotal })}</h3>
           {report.skipped.length === 0 ? (
-            <p className="text-sm">Nichts übersprungen.</p>
+            <p className="text-sm">{t("transfer.import.nothingSkipped")}</p>
           ) : (
             <ul className="text-sm" data-testid="report-skipped">
               {report.skipped.map((s, i) => (
                 <li key={i}>
-                  {SKIPPED_KIND_LABEL[s.kind] ?? s.kind} {s.id}: {s.reason}
+                  {skippedKindLabel(s.kind, t)} {s.id}: {s.reason}
                 </li>
               ))}
-              {report.skippedTotal > report.skipped.length && <li>… und {report.skippedTotal - report.skipped.length} weitere</li>}
+              {report.skippedTotal > report.skipped.length && <li>{t("transfer.import.moreSkipped", { count: report.skippedTotal - report.skipped.length })}</li>}
             </ul>
           )}
           {report.warnings.length > 0 && (
             <div className="space-y-1" data-testid="report-warnings">
-              <h3 className="font-medium">Warnungen</h3>
+              <h3 className="font-medium">{t("transfer.import.warnings")}</h3>
               <ul className="text-sm">
-                {classifyWarnings(report.warnings).map((w, i) => (
+                {classifyWarnings(report.warnings, t).map((w, i) => (
                   <li key={i}>
                     <span aria-hidden="true">{w.symbol} </span>
                     {w.text}
@@ -373,7 +385,7 @@ export function TransferImport() {
             </div>
           )}
           <Button type="button" variant="outline" onClick={reset}>
-            Weitere Datei importieren
+            {t("transfer.import.another")}
           </Button>
         </div>
       )}

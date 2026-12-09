@@ -203,7 +203,9 @@ test("/login zeigt keine Seitenleiste und liefert keine Daten aus", async ({ req
   const res = await request.get("/login");
   const html = await res.text();
   expect(html).not.toContain("Smoke-Projekt");
-  expect(html).not.toContain("Worker:");
+  // Der Sprachkatalog im Seitenquelltext enthält Texte wie „Worker: …“; geprüft wird die Seitenleiste selbst.
+  expect(html).not.toContain("data-testid=\"sidebar\"");
+  expect(html).not.toContain("data-testid=\"worker-usage\"");
   expect(html).not.toContain(UI_TOKEN);
 });
 

@@ -1,3 +1,6 @@
+import type { I18nCtx } from "@/i18n/ctx";
+import type { Format } from "@/i18n/format";
+import { tOr, type TFunction } from "@/i18n/translate";
 import type { ProjectSettingEntry, SettingDef, SettingSource, SettingsView, SettingUnit, SettingValue, WorkerSettingsReport } from "./types";
 
 /**
@@ -56,20 +59,20 @@ export type SettingField = IntField | BoolField | StringField | ChoiceField;
  * Gespiegelt aus `validateRepoPath` des Servers (maßgeblich): Formularhilfe, damit der Fehler vor dem Speichern erscheint.
  * Liefert den Grund oder `null`.
  */
-export function validateRepoPath(value: string): string | null {
-  if (value.length === 0) return "Der Pfad darf nicht leer sein";
-  if (value.length > 200) return "Der Pfad darf höchstens 200 Zeichen lang sein";
+export function validateRepoPath(value: string, t: TFunction): string | null {
+  if (value.length === 0) return t("settings.pathError.empty");
+  if (value.length > 200) return t("settings.pathError.tooLong", { max: 200 });
   // eslint-disable-next-line no-control-regex
-  if (/[\u0000-\u001f\u007f]/.test(value)) return "Der Pfad darf keine Steuerzeichen enthalten";
-  if (value !== value.trim()) return "Der Pfad darf nicht mit Leerzeichen beginnen oder enden";
-  if (value.includes("\\")) return "Der Pfad darf nur / als Trenner verwenden (kein \\)";
-  if (value.startsWith("/") || /^[A-Za-z]:/.test(value)) return "Der Pfad muss relativ zum Repo sein";
-  if (value.endsWith("/")) return "Der Pfad darf nicht mit / enden";
+  if (/[\u0000-\u001f\u007f]/.test(value)) return t("settings.pathError.control");
+  if (value !== value.trim()) return t("settings.pathError.whitespace");
+  if (value.includes("\\")) return t("settings.pathError.backslash");
+  if (value.startsWith("/") || /^[A-Za-z]:/.test(value)) return t("settings.pathError.absolute");
+  if (value.endsWith("/")) return t("settings.pathError.trailingSlash");
   for (const segment of value.split("/")) {
-    if (segment === "") return "Der Pfad darf keine leeren Segmente enthalten";
-    if (segment === "." || segment === "..") return "Der Pfad darf kein . oder .. enthalten";
-    if (!/^[A-Za-z0-9._-]+$/.test(segment)) return "Der Pfad darf je Segment nur die Zeichen A-Z, a-z, 0-9, . _ - enthalten";
-    if (segment === ".git" || segment === ".quine") return `Der Pfad darf kein Segment ${segment} enthalten`;
+    if (segment === "") return t("settings.pathError.emptySegment");
+    if (segment === "." || segment === "..") return t("settings.pathError.dots");
+    if (!/^[A-Za-z0-9._-]+$/.test(segment)) return t("settings.pathError.chars");
+    if (segment === ".git" || segment === ".quine") return t("settings.pathError.reserved", { segment });
   }
   return null;
 }
@@ -77,8 +80,8 @@ export function validateRepoPath(value: string): string | null {
 /** Zustand eines Schalters im Formular: `""` = nicht gesetzt (Standard), sonst `"true"` / `"false"`; so steht er im versteckten Feld. */
 export type BoolState = "" | "true" | "false";
 
-/** Beschriftung je Zustand neben dem Schalter. */
-export const BOOL_STATE_LABELS: Record<BoolState, string> = { "": "Standard", true: "an", false: "aus" };
+/** Schlüssel der Beschriftung je Zustand neben dem Schalter. */
+export const BOOL_STATE_KEYS: Record<BoolState, string> = { "": "settings.state.default", true: "settings.state.on", false: "settings.state.off" };
 
 /** Zustand aus dem Wert des Formulars; alles Unbekannte gilt als „nicht gesetzt“. */
 export const toBoolState = (value: string): BoolState => (value === "true" || value === "false" ? value : "");
@@ -104,22 +107,30 @@ export interface SettingsSection {
   fields: SettingField[];
 }
 
-export const UNIT_LABELS: Record<Unit, string> = { count: "", minutes: "Minuten", seconds: "Sekunden" };
+/** Einheit zum Anzeigen hinter dem Wert; eine Anzahl hat keine. */
+export const unitLabel = (unit: Unit, t: TFunction): string => (unit === "count" ? "" : t(`settings.unit.${unit}`));
 const UNIT_FACTOR: Record<Unit, number> = { count: 1, minutes: 60_000, seconds: 1000 };
 
-export const SOURCE_LABELS: Record<SettingSource, string> = {
-  env: "Umgebung des Workers",
-  file: "worker-plugins.json",
-  default: "Standard",
-};
+/** Quelle eines Werts des Workers: Umgebung, Datei oder Standard. */
+export const sourceLabel = (source: SettingSource, t: TFunction): string => t(`settings.source.${source}`);
+
+/**
+ * Schlüssel der Texte zu einer Einstellung der Registry. Die Kennung enthält Punkte („agent.timeoutMs“), die `flatten()`
+ * (i18n/messages.ts) als Pfadtrenner liest; deshalb wird jeder Punkt der Kennung zu `_`: `settings.agent_timeoutMs.label`,
+ * `.description`, `.notYetEffective`, `.options.<wert>`. Fehlt der Schlüssel, gilt der Text des Servers (`tOr`).
+ */
+export const settingMessageKey = (settingKey: string, part: string): string => `settings.${settingKey.replaceAll(".", "_")}.${part}`;
+
+/** Schlüssel für Titel/Beschreibung eines Abschnitts: `settings.group.<id>.title` bzw. `.description` (ohne Schlüssel: Text des Servers). */
+export const groupMessageKey = (sectionId: string, part: "title" | "description"): string => `settings.group.${sectionId}.${part}`;
 
 /** Eintrag des Registers → Feld; Grenzen von der Basiseinheit in die Einheit der Eingabe umgerechnet. */
-export function fieldFromDef(def: SettingDef): SettingField {
+export function fieldFromDef(def: SettingDef, t: TFunction): SettingField {
   const common = {
     key: def.key,
-    label: def.label,
-    description: def.description,
-    ...(def.notYetEffective ? { notYetEffective: def.notYetEffective } : {}),
+    label: tOr(t, settingMessageKey(def.key, "label"), def.label),
+    description: tOr(t, settingMessageKey(def.key, "description"), def.description),
+    ...(def.notYetEffective ? { notYetEffective: tOr(t, settingMessageKey(def.key, "notYetEffective"), def.notYetEffective) } : {}),
     perProject: def.scope !== "global",
     global: def.scope !== "project",
   };
@@ -128,7 +139,10 @@ export function fieldFromDef(def: SettingDef): SettingField {
   if (def.type === "choice") {
     return {
       type: "choice",
-      options: [{ value: "", label: "nicht gesetzt (Standard)" }, ...def.options.map((value) => ({ value, label: def.optionLabels?.[value] ?? value }))],
+      options: [
+        { value: "", label: t("settings.notSetDefault") },
+        ...def.options.map((value) => ({ value, label: tOr(t, settingMessageKey(def.key, `options.${value}`), def.optionLabels?.[value] ?? value) })),
+      ],
       ...common,
     };
   }
@@ -146,11 +160,16 @@ export function fieldFromDef(def: SettingDef): SettingField {
 const inScope = (def: Pick<SettingDef, "scope">, scope: Scope): boolean => def.scope === "both" || def.scope === scope;
 
 /** Abschnitte der Seite für einen Bereich: nur Abschnitte mit mindestens einem Feld, in der Reihenfolge des Servers. */
-export function sectionsFor(view: Pick<SettingsView, "registry" | "sections">, scope: Scope): SettingsSection[] {
+export function sectionsFor(view: Pick<SettingsView, "registry" | "sections">, scope: Scope, t: TFunction): SettingsSection[] {
   const known = new Set(view.sections.map((s) => s.id));
   const all = [...view.sections, ...unknownSections(view.registry, known)];
   return all
-    .map((section) => ({ ...section, fields: view.registry.filter((d) => d.section === section.id && inScope(d, scope)).map(fieldFromDef) }))
+    .map((section) => ({
+      id: section.id,
+      title: tOr(t, groupMessageKey(section.id, "title"), section.title),
+      description: tOr(t, groupMessageKey(section.id, "description"), section.description),
+      fields: view.registry.filter((d) => d.section === section.id && inScope(d, scope)).map((d) => fieldFromDef(d, t)),
+    }))
     .filter((section) => section.fields.length > 0);
 }
 
@@ -161,33 +180,35 @@ function unknownSections(registry: SettingDef[], known: Set<string>): { id: stri
 }
 
 /** Feld zum Schlüssel; mit `scope` nur, wenn die Einstellung dort gilt. */
-export function fieldOf(registry: SettingDef[], key: string, scope?: Scope): SettingField | undefined {
+export function fieldOf(registry: SettingDef[], key: string, t: TFunction, scope?: Scope): SettingField | undefined {
   const def = registry.find((d) => d.key === key);
-  return def && (scope === undefined || inScope(def, scope)) ? fieldFromDef(def) : undefined;
+  return def && (scope === undefined || inScope(def, scope)) ? fieldFromDef(def, t) : undefined;
 }
 
 /** Wert des Servers (ms bzw. Anzahl) in die Einheit der Eingabe, ohne unnötige Nachkommastellen. */
-export function toDisplay(field: SettingField, value: number): string {
+export function toDisplay(field: SettingField, value: number, format: Format): string {
   const n = value / (field.type === "int" ? UNIT_FACTOR[field.unit] : 1);
-  return String(Math.round(n * 100) / 100).replace(".", ",");
+  // Dezimaltrennzeichen der Sprache, aber ohne Tausendertrennung: Der Wert wird im Eingabefeld wieder gelesen (`parseInput`).
+  const separator = format.number(1.5).replace(/\d/g, "").charAt(0) || ".";
+  return String(Math.round(n * 100) / 100).replace(".", separator);
 }
 
 /** Wert für das Eingabefeld: Zahl in der Einheit der Eingabe, Schalter als `true`/`false` (Wert des versteckten Feldes). */
-export function inputValue(field: SettingField, value: SettingValue): string {
+export function inputValue(field: SettingField, value: SettingValue, format: Format): string {
   if (field.type === "bool" || field.type === "choice" || typeof value !== "number") return String(value);
-  return toDisplay(field, value);
+  return toDisplay(field, value, format);
 }
 
 /** Wert mit Einheit für Texte: „120 Minuten“, „3“, „aus“; Schalter: „an“ oder „aus“. */
-export function formatValue(field: SettingField, value: SettingValue): string {
-  if (typeof value === "boolean") return value ? "an" : "aus";
+export function formatValue(field: SettingField, value: SettingValue, { t, format }: I18nCtx): string {
+  if (typeof value === "boolean") return t(value ? "settings.state.on" : "settings.state.off");
   if (field.type === "bool") return String(value);
   if (field.type === "choice") return field.options.find((o) => o.value === value)?.label ?? String(value);
   if (typeof value === "string") return value;
   if (field.type !== "int") return String(value);
-  if (field.zeroMeansOff && value === 0) return "aus";
-  const unit = UNIT_LABELS[field.unit];
-  return unit === "" ? toDisplay(field, value) : `${toDisplay(field, value)} ${unit}`;
+  if (field.zeroMeansOff && value === 0) return t("settings.state.off");
+  const unit = unitLabel(field.unit, t);
+  return unit === "" ? toDisplay(field, value, format) : `${toDisplay(field, value, format)} ${unit}`;
 }
 
 export type Parsed = { ok: true; value: SettingValue | null } | { ok: false; error: string };
@@ -199,12 +220,13 @@ const FALSE_TEXTS = new Set(["false", "aus", "off", "0"]);
  * Eingabe → Wert für den Server. Leer = nicht in der UI setzen (`null`, der Wert fällt auf Umgebung/Datei bzw. Standard zurück).
  * Dezimalkomma und -punkt sind erlaubt, bei Minuten und Sekunden auch Bruchteile.
  */
-export function parseInput(field: SettingField, raw: string): Parsed {
+export function parseInput(field: SettingField, raw: string, t: TFunction): Parsed {
+  const label = field.label;
   if (field.type === "string") {
     if (raw.trim() === "") return { ok: true, value: null };
-    if (raw.length > field.maxLength) return { ok: false, error: `${field.label}: höchstens ${field.maxLength} Zeichen.` };
-    const reason = field.format === "repo-path" ? validateRepoPath(raw) : null;
-    return reason ? { ok: false, error: `${field.label}: ${reason}.` } : { ok: true, value: raw };
+    if (raw.length > field.maxLength) return { ok: false, error: t("settings.error.maxLength", { label, max: field.maxLength }) };
+    const reason = field.format === "repo-path" ? validateRepoPath(raw, t) : null;
+    return reason ? { ok: false, error: t("settings.error.reason", { label, reason }) } : { ok: true, value: raw };
   }
   const text = raw.trim().replace(",", ".");
   if (text === "") return { ok: true, value: null };
@@ -212,17 +234,17 @@ export function parseInput(field: SettingField, raw: string): Parsed {
     const word = text.toLowerCase();
     if (TRUE_TEXTS.has(word)) return { ok: true, value: true };
     if (FALSE_TEXTS.has(word)) return { ok: true, value: false };
-    return { ok: false, error: `${field.label}: Bitte „an“ oder „aus“ wählen.` };
+    return { ok: false, error: t("settings.error.bool", { label }) };
   }
   if (field.type === "choice") {
     const word = raw.trim().toLowerCase();
-    return field.options.some((o) => o.value === word) ? { ok: true, value: word } : { ok: false, error: `${field.label}: Bitte eine der Optionen wählen.` };
+    return field.options.some((o) => o.value === word) ? { ok: true, value: word } : { ok: false, error: t("settings.error.choice", { label }) };
   }
-  if (!/^\d+(\.\d+)?$/.test(text)) return { ok: false, error: `${field.label}: Bitte eine Zahl eingeben.` };
+  if (!/^\d+(\.\d+)?$/.test(text)) return { ok: false, error: t("settings.error.number", { label }) };
   const n = Number(text);
-  if (field.unit === "count" && !Number.isInteger(n)) return { ok: false, error: `${field.label}: Bitte eine ganze Zahl eingeben.` };
-  if (n < field.min) return { ok: false, error: `${field.label}: mindestens ${field.min}${field.unit === "count" ? "" : ` ${UNIT_LABELS[field.unit]}`}.` };
-  if (field.max !== undefined && n > field.max) return { ok: false, error: `${field.label}: höchstens ${field.max}.` };
+  if (field.unit === "count" && !Number.isInteger(n)) return { ok: false, error: t("settings.error.integer", { label }) };
+  if (n < field.min) return { ok: false, error: t("settings.error.min", { label, min: `${field.min}${field.unit === "count" ? "" : ` ${unitLabel(field.unit, t)}`}` }) };
+  if (field.max !== undefined && n > field.max) return { ok: false, error: t("settings.error.max", { label, max: field.max }) };
   return { ok: true, value: Math.round(n * UNIT_FACTOR[field.unit]) };
 }
 
@@ -236,14 +258,14 @@ export interface PatchResult {
  * (`scope: "project"`) aus einem Formular. Berücksichtigt nur Felder, die im Formular vorkommen und im Register für den Bereich
  * stehen (Feldname = Schlüssel).
  */
-export function patchFromForm(form: FormData, registry: SettingDef[], scope: Scope = "global"): PatchResult {
+export function patchFromForm(form: FormData, registry: SettingDef[], t: TFunction, scope: Scope = "global"): PatchResult {
   const patch: Record<string, unknown> = {};
   const errors: Record<string, string> = {};
   for (const [name, raw] of form.entries()) {
     if (typeof raw !== "string") continue;
-    const field = fieldOf(registry, name, scope);
+    const field = fieldOf(registry, name, t, scope);
     if (!field) continue;
-    const parsed = parseInput(field, raw);
+    const parsed = parseInput(field, raw, t);
     if (!parsed.ok) errors[name] = parsed.error;
     else patch[field.key] = parsed.value;
   }
@@ -252,8 +274,8 @@ export function patchFromForm(form: FormData, registry: SettingDef[], scope: Sco
 
 /** Body für „Zurücksetzen“ eines Werts; `undefined`, wenn der Schlüssel im Bereich unbekannt ist. */
 export function resetPatch(registry: SettingDef[], key: string, scope: Scope = "global"): Record<string, unknown> | undefined {
-  const field = fieldOf(registry, key, scope);
-  return field ? { [field.key]: null } : undefined;
+  const def = registry.find((d) => d.key === key);
+  return def && inScope(def, scope) ? { [def.key]: null } : undefined;
 }
 
 export interface Origin {
@@ -270,31 +292,34 @@ const isReported = (key: string): key is (typeof REPORTED_KEYS)[number] => (REPO
  * Woher ein globaler Wert kommt: zuerst der UI-Wert; sonst der wirksame Wert, den ein Worker gemeldet hat („wirksam beim Worker:
  * 120 Minuten (Standard)“), sonst „kein Worker gemeldet“. Werte ohne Meldung des Workers (z. B. Sicherung) zeigen den Standard.
  */
-export function describeOrigin(field: SettingField, view: SettingsView): Origin {
+export function describeOrigin(field: SettingField, view: SettingsView, ctx: I18nCtx): Origin {
+  const { t } = ctx;
+  const value = (v: SettingValue) => formatValue(field, v, ctx);
   const entry = view.global[field.key];
   const fallback: SettingValue = view.registry.find((d) => d.key === field.key)?.default ?? 0;
   const ui = entry?.ui ?? null;
-  if (ui !== null) return { kind: "ui", text: `in der UI gesetzt: ${formatValue(field, ui)}` };
+  if (ui !== null) return { kind: "ui", text: t("settings.origin.ui", { value: value(ui) }) };
   const report = latestReport(view.workers);
   const effective = report && isReported(field.key) ? report.effective[field.key] : undefined;
-  if (effective) return { kind: "worker", text: `wirksam beim Worker: ${formatValue(field, effective.value)} (${SOURCE_LABELS[effective.source]})` };
+  if (effective) return { kind: "worker", text: t("settings.origin.workerWithSource", { value: value(effective.value), source: sourceLabel(effective.source, t) }) };
   const standard = entry?.default ?? fallback;
-  if (!isReported(field.key)) return { kind: "default", text: `Standard: ${formatValue(field, standard)}` };
-  return { kind: "no-worker", text: `kein Worker gemeldet (Standard ohne Angabe: ${formatValue(field, standard)})` };
+  if (!isReported(field.key)) return { kind: "default", text: t("settings.origin.default", { value: value(standard) }) };
+  return { kind: "no-worker", text: t("settings.origin.noWorker", { value: value(standard) }) };
 }
 
 /** Woher der wirksame Wert für ein Projekt kommt (Quelle vom Server: Projekt > global > Worker > Standard). */
-export function describeProjectOrigin(field: SettingField, entry: Pick<ProjectSettingEntry, "source" | "value" | "workerSource">): Origin {
-  const value = formatValue(field, entry.value);
+export function describeProjectOrigin(field: SettingField, entry: Pick<ProjectSettingEntry, "source" | "value" | "workerSource">, ctx: I18nCtx): Origin {
+  const { t } = ctx;
+  const value = formatValue(field, entry.value, ctx);
   switch (entry.source) {
     case "project":
-      return { kind: "project", text: `für dieses Projekt gesetzt: ${value}` };
+      return { kind: "project", text: t("settings.origin.project", { value }) };
     case "global":
-      return { kind: "global", text: `wie global (in der UI gesetzt): ${value}` };
+      return { kind: "global", text: t("settings.origin.global", { value }) };
     case "worker":
-      return { kind: "worker", text: `wirksam beim Worker: ${value}${entry.workerSource ? ` (${SOURCE_LABELS[entry.workerSource]})` : ""}` };
+      return { kind: "worker", text: entry.workerSource ? t("settings.origin.workerWithSource", { value, source: sourceLabel(entry.workerSource, t) }) : t("settings.origin.worker", { value }) };
     default:
-      return { kind: "default", text: `Standard: ${value}` };
+      return { kind: "default", text: t("settings.origin.default", { value }) };
   }
 }
 
@@ -306,15 +331,15 @@ export const latestReport = (workers: WorkerSettingsReport[]): WorkerSettingsRep
  * Warnung, wenn das Zeitlimit über der harten Obergrenze des Agent-Plugins liegt: Dann greift die Obergrenze zuerst.
  * `value` ist der Wert, der gelten soll (UI-Wert oder wirksamer Wert des Workers).
  */
-export function timeoutWarning(view: SettingsView): string | undefined {
-  const field = fieldOf(view.registry, "agent.timeoutMs");
+export function timeoutWarning(view: SettingsView, ctx: I18nCtx): string | undefined {
+  const field = fieldOf(view.registry, "agent.timeoutMs", ctx.t);
   if (!field) return undefined;
   const report = latestReport(view.workers);
   const max = report?.effective["agent.maxTimeoutMs"];
   const ui = view.global["agent.timeoutMs"]?.ui;
   const value = typeof ui === "number" ? ui : report?.effective["agent.timeoutMs"].value;
   if (max === undefined || max === null || value === undefined || value <= max) return undefined;
-  return `Das Zeitlimit (${formatValue(field, value)}) liegt über der Obergrenze des Agent-Plugins (${formatValue(field, max)}, timeoutMs in worker-plugins.json): Es greift die Obergrenze.`;
+  return ctx.t("settings.timeoutWarning", { value: formatValue(field, value, ctx), max: formatValue(field, max, ctx) });
 }
 
 export interface SourceChip {
@@ -324,19 +349,19 @@ export interface SourceChip {
 }
 
 /** Chip „woher der Wert kommt“. Ein in der UI gesetzter globaler Wert heißt „Global“; ohne Worker-Meldung „unbekannt“. */
-export function sourceChip(kind: Origin["kind"]): SourceChip {
+export function sourceChip(kind: Origin["kind"], t: TFunction): SourceChip {
   switch (kind) {
     case "project":
-      return { label: "Projekt", tone: "blue" };
+      return { label: t("settings.chip.project"), tone: "blue" };
     case "ui":
     case "global":
-      return { label: "Global", tone: "gray" };
+      return { label: t("settings.chip.global"), tone: "gray" };
     case "worker":
-      return { label: "Worker", tone: "gray" };
+      return { label: t("settings.chip.worker"), tone: "gray" };
     case "default":
-      return { label: "Standard", tone: "gray" };
+      return { label: t("settings.chip.default"), tone: "gray" };
     default:
-      return { label: "unbekannt", tone: "gray" };
+      return { label: t("settings.chip.unknown"), tone: "gray" };
   }
 }
 

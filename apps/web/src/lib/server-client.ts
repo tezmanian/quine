@@ -133,7 +133,7 @@ export async function serverFetchStream(path: string, init: StreamInit = {}): Pr
       ...(init.body !== undefined && typeof init.body !== "string" ? { duplex: "half" } : {}),
     } as RequestInit);
   } catch (error) {
-    throw new ServerError(0, "unreachable", `Der Server ist nicht erreichbar (${serverUrl()}): ${scrub(error instanceof Error ? error.message : String(error), session)}`);
+    throw new ServerError(0, "unreachable", `Der Server ist nicht erreichbar (${serverUrl()}): ${scrub(error instanceof Error ? error.message : String(error), session)}`, { address: serverUrl() });
   } finally {
     clearTimeout(timer);
   }
@@ -169,7 +169,7 @@ export async function serverFetch<T>(path: string, init: { method?: string; body
       signal: AbortSignal.timeout(30_000),
     });
   } catch (error) {
-    throw new ServerError(0, "unreachable", `Der Server ist nicht erreichbar (${serverUrl()}): ${scrub(error instanceof Error ? error.message : String(error), session)}`);
+    throw new ServerError(0, "unreachable", `Der Server ist nicht erreichbar (${serverUrl()}): ${scrub(error instanceof Error ? error.message : String(error), session)}`, { address: serverUrl() });
   }
   const text = await res.text();
   let json: unknown;

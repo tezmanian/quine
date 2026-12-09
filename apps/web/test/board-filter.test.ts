@@ -1,3 +1,4 @@
+import { tDe } from "./helpers/i18n";
 import { describe, expect, it } from "vitest";
 import { groupBoard } from "@/lib/board";
 import { boardHref, filterTasks, needsYou, parseBoardQuery, resetHref } from "@/lib/board-filter";
@@ -74,17 +75,17 @@ describe("Parameter und Links", () => {
 
 describe("needsYou", () => {
   it("leer, wenn nichts anliegt; archivierte zählen nicht", () => {
-    expect(needsYou([task(), task({ status: "in-review", archived: true })])).toEqual([]);
+    expect(needsYou(tDe, [task(), task({ status: "in-review", archived: true })])).toEqual([]);
   });
   it("Singular führt direkt zur Aufgabe, Plural zur Spalte", () => {
     const one = task({ status: "awaiting-approval" });
-    expect(needsYou([one])).toEqual([{ key: "plans", text: "1 Plan wartet auf Freigabe", href: `/tasks/${one.id}` }]);
-    const list = needsYou([task({ status: "awaiting-approval" }), task({ status: "awaiting-approval" }), task({ status: "in-review" }), task({ status: "in-review" })], "p1");
+    expect(needsYou(tDe, [one])).toEqual([{ key: "plans", text: "1 Plan wartet auf Freigabe", href: `/tasks/${one.id}` }]);
+    const list = needsYou(tDe, [task({ status: "awaiting-approval" }), task({ status: "awaiting-approval" }), task({ status: "in-review" }), task({ status: "in-review" })], "p1");
     expect(list.map((e) => e.text)).toEqual(["2 Pläne warten auf Freigabe", "2 Pull Requests zu prüfen"]);
     expect(list[0]?.href).toBe("/?project=p1&status=awaiting-approval");
   });
   it("gilt nur für das gewählte Projekt", () => {
-    expect(needsYou([task({ status: "in-review", projectId: "p2" })], "p1")).toEqual([]);
+    expect(needsYou(tDe, [task({ status: "in-review", projectId: "p2" })], "p1")).toEqual([]);
   });
 });
 
@@ -95,7 +96,7 @@ describe("filterTasks zusammen mit groupBoard(include)", () => {
     const all = [dep, waiting];
     for (const query of [{ filter: "tickets" as const }, { q: "#7" }]) {
       const shown = filterTasks(all, query);
-      const entries = groupBoard(all, { include: new Set(shown.map((t) => t.id)) }).flatMap((c) => c.tasks);
+      const entries = groupBoard(all, { t: tDe, include: new Set(shown.map((t) => t.id)) }).flatMap((c) => c.tasks);
       expect(entries.map((e) => e.task.id)).toEqual([waiting.id]);
       expect(entries[0]?.waitingFor.map((w) => w.id)).toEqual([dep.id]);
     }

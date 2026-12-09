@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { useT } from "@/i18n/provider";
 import { useEvents, useQuineEvents } from "./events-provider";
 
 interface Notice {
@@ -13,6 +14,7 @@ interface Notice {
 
 /** Fehler des Servers (`server.error`) als Hinweis in der Oberfläche; dazu ein Hinweis, wenn die Live-Verbindung fehlt. */
 export function ServerErrorBanner() {
+  const t = useT();
   const [notices, setNotices] = useState<Notice[]>([]);
   const { connected } = useEvents();
 
@@ -25,16 +27,16 @@ export function ServerErrorBanner() {
     <div className="space-y-2" data-testid="server-notices">
       {!connected && (
         <p className="text-xs text-muted-foreground" data-testid="live-status">
-          Live-Verbindung zum Server fehlt oder wird aufgebaut. Die Seite aktualisiert sich dann nicht von selbst.
+          {t("banner.live")}
         </p>
       )}
       {notices.map((n) => (
         <Alert key={n.id} variant="destructive" className="flex items-start justify-between gap-4">
           <span>
-            <strong>Fehler im Server{n.source ? ` (${n.source})` : ""}:</strong> {n.message}
+            <strong>{n.source ? t("banner.errorSource", { source: n.source }) : t("banner.error")}</strong> {n.message}
           </span>
           <Button variant="ghost" size="sm" onClick={() => setNotices((list) => list.filter((x) => x.id !== n.id))}>
-            Schließen
+            {t("common.close")}
           </Button>
         </Alert>
       ))}

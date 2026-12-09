@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { tDe } from "./helpers/i18n";
 import { findingPlace, reviewHeadline, sortFindings } from "@/lib/review";
 import type { ReviewFinding } from "@/lib/types";
 
@@ -17,9 +18,9 @@ describe("Anzeige der Befunde des Review-Agenten", () => {
   });
 
   it("Überschrift: Hinweis, keine Befunde, Zahl mit wichtigen", () => {
-    expect(reviewHeadline({ findings: [], notice: "Datei fehlt" })).toBe("Datei fehlt");
-    expect(reviewHeadline({ findings: [], notice: null })).toBe("Keine Befunde.");
-    expect(reviewHeadline({ findings: [f("important")], notice: null })).toBe("1 Befund, davon 1 wichtig.");
-    expect(reviewHeadline({ findings: [f("important"), f("minor"), f("minor")], notice: null })).toBe("3 Befunde, davon 1 wichtig.");
+    expect(reviewHeadline(tDe, { findings: [], notice: "Datei fehlt" })).toBe("Datei fehlt");
+    expect(reviewHeadline(tDe, { findings: [], notice: null })).toBe("Keine Befunde.");
+    expect(reviewHeadline(tDe, { findings: [f("important")], notice: null })).toBe("1 Befund, davon 1 wichtig.");
+    expect(reviewHeadline(tDe, { findings: [f("important"), f("minor"), f("minor")], notice: null })).toBe("3 Befunde, davon 1 wichtig.");
   });
 });

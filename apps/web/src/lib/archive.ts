@@ -1,3 +1,5 @@
+import type { Locale } from "@/i18n/locales";
+import type { TFunction } from "@/i18n/translate";
 import type { TaskView } from "./types";
 
 /** Abgeschlossene Zustände: das, was das Archiv zeigt. */
@@ -97,12 +99,13 @@ export function apiParams(p: ArchiveParams): Record<string, string> {
   };
 }
 
-export const RESULT_LABELS: Record<FinishedStatus, string> = { done: "Erledigt", failed: "Fehlgeschlagen", cancelled: "Abgebrochen", rejected: "Abgelehnt" };
+/** Bezeichnung eines Ergebnisses (Filter und Chip). */
+export const resultLabel = (status: FinishedStatus, t: TFunction): string => t(`ga.archive.${status}`);
 
 /** Text im Ergebnis-Chip: „Gemergt“ bei erledigter Aufgabe mit Pull Request, sonst „Erledigt“ usw. */
-export function resultText(task: Pick<TaskView, "status" | "pullRequest">): string {
-  if (task.status === "done") return task.pullRequest ? "Gemergt" : "Erledigt";
-  return RESULT_LABELS[task.status as FinishedStatus] ?? task.status;
+export function resultText(task: Pick<TaskView, "status" | "pullRequest">, t: TFunction): string {
+  if (task.status === "done") return task.pullRequest ? t("ga.archive.merged") : t("ga.archive.done");
+  return (FINISHED_STATUSES as readonly string[]).includes(task.status) ? resultLabel(task.status as FinishedStatus, t) : task.status;
 }
 
 export interface PageInfo {
@@ -142,8 +145,9 @@ export function sortHref(p: ArchiveParams, column: SortKey): string {
 }
 
 
-/** Datum für die Tabelle: `08.12.2026` (UTC, wie der Zeitraumfilter). */
-export function dayText(iso: string): string {
+/** Datum für die Tabelle: `08.12.2026` bzw. `12/08/2026` (UTC, wie der Zeitraumfilter). */
+export function dayText(iso: string, locale: Locale = "de"): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
-  return m ? `${m[3]}.${m[2]}.${m[1]}` : iso;
+  if (!m) return iso;
+  return new Intl.DateTimeFormat(locale, { day: "2-digit", month: "2-digit", year: "numeric", timeZone: "UTC" }).format(new Date(`${m[1]}-${m[2]}-${m[3]}T00:00:00Z`));
 }

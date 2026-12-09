@@ -1,6 +1,7 @@
+import { tDe, tEn } from "./helpers/i18n";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { can } from "@/lib/permissions";
-import { PAUSED_NOTE, isPaused, pauseButtonLabel, pausePatch, pausedOf } from "@/lib/pause";
+import { isPaused, pauseButtonLabel, pausePatch, pausedOf } from "@/lib/pause";
 import { groupBoard } from "@/lib/board";
 import { cardNote } from "@/lib/board-card";
 import { optionName, projectLabel } from "@/lib/project-select";
@@ -42,8 +43,10 @@ beforeEach(() => {
 
 describe("Projekt pausieren: Knopf und Aktion", () => {
   it("Knopf schaltet um: Beschriftung und Wert", () => {
-    expect(pauseButtonLabel(false)).toBe("Pausieren");
-    expect(pauseButtonLabel(true)).toBe("Fortsetzen");
+    expect(pauseButtonLabel(false, tDe)).toBe("Pausieren");
+    expect(pauseButtonLabel(true, tDe)).toBe("Fortsetzen");
+    expect(pauseButtonLabel(false, tEn)).toBe("Pause");
+    expect(pauseButtonLabel(true, tEn)).toBe("Resume");
     expect(pausePatch(true)).toEqual({ "project.paused": true });
     expect(pausePatch(false)).toEqual({ "project.paused": null });
   });
@@ -83,17 +86,18 @@ describe("Projekt pausieren: Anzeige", () => {
   });
 
   it("Board-Notiz „Projekt pausiert“ nur für wartende Aufgaben pausierter Projekte", () => {
-    const [column] = groupBoard([task(), task({ id: "t2", projectId: "p2" })], { paused: pausedOf(settings) });
-    expect(column?.tasks.map((e) => cardNote(e, NOW))).toEqual([PAUSED_NOTE, ""]);
+    const [column] = groupBoard([task(), task({ id: "t2", projectId: "p2" })], { t: tDe, paused: pausedOf(settings) });
+    expect(column?.tasks.map((e) => cardNote(tDe, e, NOW))).toEqual([tDe("pause.note"), ""]);
     const entry = (status: TaskView["status"]) => ({ task: task({ status }), blocked: false, blockerRefs: [], paused: true });
-    expect(cardNote(entry("running"), NOW)).not.toBe(PAUSED_NOTE);
-    expect(cardNote(entry("done"), NOW)).toBe("");
+    expect(cardNote(tDe, entry("running"), NOW)).not.toBe(tDe("pause.note"));
+    expect(cardNote(tDe, entry("done"), NOW)).toBe("");
   });
 
   it("Projektauswahl: „(pausiert)“ hinter dem Namen", () => {
     const projects = [{ id: "p1", name: "Alpha", paused: true }, { id: "p2", name: "Beta" }];
-    expect(optionName(projects[0] as (typeof projects)[0])).toBe("Alpha (pausiert)");
-    expect(optionName(projects[1] as (typeof projects)[0])).toBe("Beta");
-    expect(projectLabel(projects, "p1")).toBe("Alpha (pausiert)");
+    expect(optionName(projects[0] as (typeof projects)[0], tDe)).toBe("Alpha (pausiert)");
+    expect(optionName(projects[0] as (typeof projects)[0], tEn)).toBe("Alpha (paused)");
+    expect(optionName(projects[1] as (typeof projects)[0], tDe)).toBe("Beta");
+    expect(projectLabel(projects, "p1", tDe)).toBe("Alpha (pausiert)");
   });
 });

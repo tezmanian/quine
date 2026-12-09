@@ -2,6 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { SettingsNav, settingsTabs } from "@/components/settings-nav";
+import { tDe, tEn } from "./helpers/i18n";
 import { Tabs } from "@/components/tabs";
 
 const html = (el: Parameters<typeof renderToStaticMarkup>[0]): string => renderToStaticMarkup(el);
@@ -26,15 +27,19 @@ describe("Tabs", () => {
 
 describe("SettingsNav", () => {
   it("Sichtbarkeit: Benutzer nur für Admins, Import/Export nur mit transferData", () => {
-    expect(settingsTabs(false, false).map((t) => t.label)).toEqual(["Allgemein"]);
-    expect(settingsTabs(true, false).map((t) => t.label)).toEqual(["Allgemein", "Benutzer"]);
-    expect(settingsTabs(false, true).map((t) => t.label)).toEqual(["Allgemein", "Import/Export"]);
-    expect(settingsTabs(true, true).map((t) => t.label)).toEqual(["Allgemein", "Benutzer", "Import/Export"]);
+    expect(settingsTabs(false, false, tDe).map((t) => t.label)).toEqual(["Allgemein"]);
+    expect(settingsTabs(true, false, tDe).map((t) => t.label)).toEqual(["Allgemein", "Benutzer"]);
+    expect(settingsTabs(false, true, tDe).map((t) => t.label)).toEqual(["Allgemein", "Import/Export"]);
+    expect(settingsTabs(true, true, tDe).map((t) => t.label)).toEqual(["Allgemein", "Benutzer", "Import/Export"]);
   });
 
-  it("ohne beide Rechte keine Navigation; sonst data-testid und Links", () => {
-    expect(html(createElement(SettingsNav, { current: "settings", showUsers: false }))).toBe("");
-    const out = html(createElement(SettingsNav, { current: "transfer", showUsers: false, showTransfer: true }));
+  it("englische Beschriftung", () => {
+    expect(settingsTabs(true, true, tEn).map((t) => t.label)).toEqual(["General", "Users", "Import/Export"]);
+  });
+
+  it("ohne beide Rechte keine Navigation; sonst data-testid und Links", async () => {
+    expect(html(await SettingsNav({ current: "settings", showUsers: false }))).toBe("");
+    const out = html(await SettingsNav({ current: "transfer", showUsers: false, showTransfer: true }));
     expect(out).toContain('data-testid="settings-nav"');
     expect(out).toContain('role="tablist"');
     expect(out).toMatch(/<a [^>]*href="\/admin\/transfer"[^>]*>Import\/Export<\/a>/);

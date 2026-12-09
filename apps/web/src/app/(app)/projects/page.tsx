@@ -3,11 +3,13 @@ import { Badge } from "@/components/ui/badge";
 import Link from "next/link";
 import { CreateProjectForm } from "@/components/project-forms";
 import { listPlugins, listProjects } from "@/lib/api";
-import { AUTOMATION_LABELS } from "@/lib/status";
+import { getT } from "@/i18n/server";
+import { automationLabel } from "@/lib/status";
 
 export const dynamic = "force-dynamic";
 
 export default async function ProjectsPage() {
+  const { t } = await getT();
   const [projects, plugins] = await Promise.all([listProjects(), listPlugins()]);
   const scmPlugins = plugins.filter((p) => p.extensionPoint === "scm" && p.status === "loaded").map((p) => p.name);
 
@@ -15,10 +17,10 @@ export default async function ProjectsPage() {
 
   return (
     <div className="space-y-6">
-      <h1 className="text-2xl font-semibold">Projekte</h1>
+      <h1 className="text-2xl font-semibold">{t("projects.title")}</h1>
       <div className="grid gap-6 lg:grid-cols-[2fr_1fr]">
         <div className="space-y-4" data-testid="project-list">
-          {projects.length === 0 && <p className="text-muted-foreground">Noch kein Projekt. Rechts eines anlegen.</p>}
+          {projects.length === 0 && <p className="text-muted-foreground">{t("projects.none")}</p>}
           {projects.map((project) => (
             <Card key={project.id}>
               <CardHeader>
@@ -32,12 +34,12 @@ export default async function ProjectsPage() {
                   {project.trackerPlugin ? ` · ${project.trackerPlugin}` : ""}
                 </CardDescription>
                 <div>
-                  <Badge variant="secondary">{AUTOMATION_LABELS[project.automation]}</Badge>
+                  <Badge variant="secondary">{automationLabel(project.automation, t)}</Badge>
                 </div>
               </CardHeader>
               <CardContent>
                 <Link href={`/projects/${project.id}`} className="text-sm underline" data-testid={`project-link-${project.name}`}>
-                  Übersicht und Einstellungen
+                  {t("projects.overviewLink")}
                 </Link>
               </CardContent>
             </Card>
@@ -45,7 +47,7 @@ export default async function ProjectsPage() {
         </div>
         <Card>
           <CardHeader>
-            <CardTitle>Projekt anlegen</CardTitle>
+            <CardTitle>{t("projects.create")}</CardTitle>
           </CardHeader>
           <CardContent>
             <CreateProjectForm scmPlugins={scmPlugins} trackerPlugins={trackerPlugins} />

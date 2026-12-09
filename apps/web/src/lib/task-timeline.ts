@@ -1,5 +1,6 @@
 import { GROUP_COLOR } from "./status";
-import { PHASE_LABELS } from "./status";
+import type { TFunction } from "@/i18n/translate";
+import { phaseLabel } from "./status";
 import { reviewHeadline } from "./review";
 import { displayUser } from "./user-names";
 import type { Plan, Run, RunReview, TaskView, UserName } from "./types";
@@ -10,7 +11,6 @@ export interface TimelineEntry {
   text: string;
 }
 
-const phase = (run: Run): string => PHASE_LABELS[run.phase] ?? run.phase;
 const byTime = (a: Run, b: Run): number => (a.startedAt ?? a.finishedAt ?? "").localeCompare(b.startedAt ?? b.finishedAt ?? "");
 
 /** Pläne haben kein Datum: Der n-te Plan gehört zum n-ten erfolgreich beendeten plan-Lauf. Fehlt der Lauf, fehlt die Zeit. */
@@ -27,38 +27,46 @@ export function planTimes(plans: readonly Plan[], runs: readonly Run[]): Map<str
   return times;
 }
 
-const RUN_END: Record<string, { word: string; color: string }> = {
-  succeeded: { word: "beendet", color: GROUP_COLOR.done },
-  failed: { word: "fehlgeschlagen", color: GROUP_COLOR.error },
-  cancelled: { word: "abgebrochen", color: GROUP_COLOR.plan },
+const RUN_END: Record<string, { key: string; color: string }> = {
+  succeeded: { key: "timeline.runSucceeded", color: GROUP_COLOR.done },
+  failed: { key: "timeline.runFailed", color: GROUP_COLOR.error },
+  cancelled: { key: "timeline.runCancelled", color: GROUP_COLOR.plan },
 };
 
 /** Verlauf der Aufgabe aus den vorhandenen Daten, nach Zeit sortiert (bei gleicher Zeit bleibt die Reihenfolge der Entstehung). */
-export function buildTimeline(task: Pick<TaskView, "createdAt" | "createdBy" | "createdByName">, runs: readonly Run[], plans: readonly Plan[], reviews: readonly RunReview[], names: readonly UserName[]): TimelineEntry[] {
+export function buildTimeline(
+  t: TFunction,
+  task: Pick<TaskView, "createdAt" | "createdBy" | "createdByName">,
+  runs: readonly Run[],
+  plans: readonly Plan[],
+  reviews: readonly RunReview[],
+  names: readonly UserName[],
+): TimelineEntry[] {
+  const phase = (run: Run): string => phaseLabel(run.phase, t);
   const entries: TimelineEntry[] = [];
   const creator = task.createdByName ?? displayUser(task.createdBy, names);
-  entries.push({ at: task.createdAt, color: GROUP_COLOR.plan, text: creator ? `Aufgabe angelegt von ${creator}` : "Aufgabe angelegt" });
+  entries.push({ at: task.createdAt, color: GROUP_COLOR.plan, text: creator ? t("timeline.createdBy", { name: creator }) : t("timeline.created") });
 
   for (const run of runs) {
-    if (run.startedAt) entries.push({ at: run.startedAt, color: GROUP_COLOR.run, text: `Lauf ${phase(run)} gestartet` });
+    if (run.startedAt) entries.push({ at: run.startedAt, color: GROUP_COLOR.run, text: t("timeline.runStarted", { phase: phase(run) }) });
     const end = RUN_END[run.status];
-    if (run.finishedAt && end) entries.push({ at: run.finishedAt, color: end.color, text: `Lauf ${phase(run)} ${end.word}` });
-    if (run.pullRequest) entries.push({ at: run.finishedAt ?? run.startedAt ?? task.createdAt, color: GROUP_COLOR.review, text: `Pull Request #${run.pullRequest.number} geöffnet` });
+    if (run.finishedAt && end) entries.push({ at: run.finishedAt, color: end.color, text: t(end.key, { phase: phase(run) }) });
+    if (run.pullRequest) entries.push({ at: run.finishedAt ?? run.startedAt ?? task.createdAt, color: GROUP_COLOR.review, text: t("timeline.pullRequest", { number: run.pullRequest.number }) });
   }
 
   const times = planTimes(plans, runs);
   plans.forEach((plan, i) => {
     const at = times.get(plan.id);
-    if (at) entries.push({ at, color: GROUP_COLOR.wait, text: `Plan ${i + 1} geschrieben` });
+    if (at) entries.push({ at, color: GROUP_COLOR.wait, text: t("timeline.planWritten", { number: i + 1 }) });
     const a = plan.approval;
     if (a) {
       const who = displayUser(a.by, names);
-      const verb = a.decision === "approved" ? "freigegeben" : "abgelehnt";
-      entries.push({ at: a.at, color: a.decision === "approved" ? GROUP_COLOR.done : GROUP_COLOR.error, text: `Plan ${i + 1} ${verb}${who ? ` von ${who}` : ""}${a.comment ? `: ${a.comment}` : ""}` });
+      const verb = t(a.decision === "approved" ? "timeline.planApproved" : "timeline.planRejected", { number: i + 1 });
+      entries.push({ at: a.at, color: a.decision === "approved" ? GROUP_COLOR.done : GROUP_COLOR.error, text: `${verb}${who ? t("timeline.by", { name: who }) : ""}${a.comment ? `: ${a.comment}` : ""}` });
     }
   });
 
-  for (const review of reviews) entries.push({ at: review.at, color: GROUP_COLOR.review, text: `Review-Agent: ${reviewHeadline(review)}` });
+  for (const review of reviews) entries.push({ at: review.at, color: GROUP_COLOR.review, text: t("timeline.reviewAgent", { headline: reviewHeadline(t, review) }) });
 
   return entries.map((e, i) => ({ e, i })).sort((x, y) => x.e.at.localeCompare(y.e.at) || x.i - y.i).map((x) => x.e);
 }

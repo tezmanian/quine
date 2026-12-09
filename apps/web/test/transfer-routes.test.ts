@@ -216,6 +216,12 @@ describe("Vorschau und Import", () => {
     transfer = () => Response.json({ error: { code: "import_expired", message: "abgelaufen" } }, { status: 404 });
     const res = await importPost(importReq());
     expect(res.status).toBe(404);
-    expect(await res.json()).toEqual({ error: { code: "import_expired", message: "abgelaufen" } });
+    // Text zum Code in der Sprache der Anfrage (Deutsch ohne Cookie)
+    expect(await res.json()).toEqual({ error: { code: "import_expired", message: "Die Importdatei ist abgelaufen oder unbekannt, bitte erneut hochladen" } });
+    request.cookies["quine-lang"] = "en";
+    expect(await (await importPost(importReq())).json()).toEqual({ error: { code: "import_expired", message: "The import file has expired or is unknown, please upload it again" } });
+    // unbekannter Code: Text des Servers
+    transfer = () => Response.json({ error: { code: "etwas_neues", message: "Servertext" } }, { status: 422 });
+    expect(await (await importPost(importReq())).json()).toEqual({ error: { code: "etwas_neues", message: "Servertext" } });
   });
 });

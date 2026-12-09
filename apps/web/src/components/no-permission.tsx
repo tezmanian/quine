@@ -2,14 +2,16 @@
 
 import { Alert } from "@/components/ui/alert";
 import { useCurrentUser } from "@/components/current-user";
-import { ROLE_LABEL, requiredRole, type Action } from "@/lib/permissions";
+import { useT } from "@/i18n/provider";
+import { roleLabel, requiredRole, type Action } from "@/lib/permissions";
 
 /** Hinweis statt Formular, wenn die Antwort von `/api/me` die Aktion nicht erlaubt (der Server würde mit 403 antworten). */
 export function NoPermission({ action, what }: { action: Action; what: string }) {
   const user = useCurrentUser();
+  const t = useT();
   return (
     <Alert variant="warning" data-testid="no-permission">
-      Für {what} ist die Rolle „{ROLE_LABEL[requiredRole(user, action)]}“ nötig. Bitte einen Admin um die Rolle bitten.
+      {t("permission.needsRole", { what, role: roleLabel(requiredRole(user, action), t) })}
     </Alert>
   );
 }

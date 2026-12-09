@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Plan, Run } from "@quine/plugin-sdk";
+import { tDe } from "./helpers/i18n";
 import { buildTimeline, planTimes } from "@/lib/task-timeline";
 import type { RunReview } from "@/lib/types";
 
@@ -11,7 +12,7 @@ describe("Verlauf", () => {
   it("beginnt mit der Aufgabe und sortiert nach Zeit", () => {
     const runs = [run("r2", "build", { startedAt: "2026-01-01T11:00:00Z", finishedAt: "2026-01-01T12:00:00Z", pullRequest: { number: 3, url: "u" } }), run("r1", "plan", { startedAt: "2026-01-01T09:10:00Z", finishedAt: "2026-01-01T09:20:00Z" })];
     const plans = [plan("p1", { by: "alice", at: "2026-01-01T10:00:00Z", decision: "approved", comment: "los" })];
-    const texts = buildTimeline(task, runs, plans, [], [{ id: "alice", displayName: "Alice" }]).map((e) => e.text);
+    const texts = buildTimeline(tDe, task, runs, plans, [], [{ id: "alice", displayName: "Alice" }]).map((e) => e.text);
     expect(texts).toEqual([
       "Aufgabe angelegt von system",
       "Lauf Planung gestartet",
@@ -25,19 +26,19 @@ describe("Verlauf", () => {
   });
 
   it("zeigt Ablehnung rot und Fehlschlag", () => {
-    const entries = buildTimeline(task, [run("r", "build", { status: "failed", finishedAt: "2026-01-01T10:00:00Z" })], [plan("p", { by: "x", at: "2026-01-01T09:30:00Z", decision: "rejected", comment: "nein" })], [], []);
+    const entries = buildTimeline(tDe, task, [run("r", "build", { status: "failed", finishedAt: "2026-01-01T10:00:00Z" })], [plan("p", { by: "x", at: "2026-01-01T09:30:00Z", decision: "rejected", comment: "nein" })], [], []);
     expect(entries.find((e) => e.text.startsWith("Plan 1 abgelehnt"))?.color).toBe("#B91C1C");
     expect(entries.some((e) => e.text === "Lauf Umsetzung fehlgeschlagen")).toBe(true);
   });
 
   it("nimmt das Review-Ergebnis auf", () => {
     const review: RunReview = { runId: "r", taskId: "t", commit: "c", at: "2026-01-01T13:00:00Z", findings: [], notice: null };
-    expect(buildTimeline(task, [], [], [review], []).at(-1)?.text).toBe("Review-Agent: Keine Befunde.");
+    expect(buildTimeline(tDe, task, [], [], [review], []).at(-1)?.text).toBe("Review-Agent: Keine Befunde.");
   });
 
   it("Plan ohne plan-Lauf hat keine Zeit und keinen Eintrag", () => {
     expect(planTimes([plan("p")], []).size).toBe(0);
-    expect(buildTimeline(task, [], [plan("p")], [], [])).toHaveLength(1);
+    expect(buildTimeline(tDe, task, [], [plan("p")], [], [])).toHaveLength(1);
   });
 
   it("ordnet Pläne den plan-Läufen in Reihenfolge zu", () => {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { PAGE_SIZE, apiParams, ariaSort, archiveHref, archiveQuery, dayText, pageInfo, parseArchiveParams, resultText, sortHref } from "@/lib/archive";
 
+import { tDe, tEn } from "./helpers/i18n";
 const parse = (q: string) => parseArchiveParams(new URLSearchParams(q));
 
 describe("URL-Parameter", () => {
@@ -64,13 +65,17 @@ describe("Sortierung", () => {
 
 describe("Ergebnis", () => {
   it("Chip-Texte", () => {
-    expect(resultText({ status: "done", pullRequest: { number: 1, url: "u" } })).toBe("Gemergt");
-    expect(resultText({ status: "done" })).toBe("Erledigt");
-    expect(resultText({ status: "failed" })).toBe("Fehlgeschlagen");
-    expect(resultText({ status: "cancelled" })).toBe("Abgebrochen");
-    expect(resultText({ status: "rejected" })).toBe("Abgelehnt");
+    expect(resultText({ status: "done", pullRequest: { number: 1, url: "u" } }, tDe)).toBe("Gemergt");
+    expect(resultText({ status: "done", pullRequest: { number: 1, url: "u" } }, tEn)).toBe("Merged");
+    expect(resultText({ status: "rejected" }, tEn)).toBe("Rejected");
+    expect(resultText({ status: "done" }, tDe)).toBe("Erledigt");
+    expect(resultText({ status: "failed" }, tDe)).toBe("Fehlgeschlagen");
+    expect(resultText({ status: "cancelled" }, tDe)).toBe("Abgebrochen");
+    expect(resultText({ status: "rejected" }, tDe)).toBe("Abgelehnt");
   });
   it("Datum", () => {
     expect(dayText("2026-12-08T10:00:00.000Z")).toBe("08.12.2026");
+    expect(dayText("2026-12-08T10:00:00.000Z", "de")).toBe("08.12.2026");
+    expect(dayText("2026-12-08T10:00:00.000Z", "en")).toBe("12/08/2026");
   });
 });

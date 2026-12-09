@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { useNow } from "@/components/use-now";
+import { useT } from "@/i18n/provider";
 import { runtimeText, type WorkerInfo } from "@/lib/worker-jobs";
 import { workerUsageText, type WorkerUsage } from "@/lib/worker-usage";
 
@@ -18,6 +19,7 @@ export interface WorkerPanelData {
  */
 export function WorkerPanel({ data }: { data: WorkerPanelData | undefined }) {
   const pathname = usePathname();
+  const t = useT();
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
   const root = useRef<HTMLDivElement>(null);
@@ -49,7 +51,7 @@ export function WorkerPanel({ data }: { data: WorkerPanelData | undefined }) {
     return (
       <p className="flex items-center gap-2 text-sm text-muted-foreground" data-testid="worker-usage">
         {dot}
-        {workerUsageText(undefined)}
+        {workerUsageText(t, undefined)}
       </p>
     );
   }
@@ -66,18 +68,18 @@ export function WorkerPanel({ data }: { data: WorkerPanelData | undefined }) {
         onClick={() => setOpen((v) => !v)}
       >
         {dot}
-        {workerUsageText(data.usage)}
+        {workerUsageText(t, data.usage)}
       </button>
       {open && (
         <div id="worker-panel" className="mt-2 space-y-3 rounded-md border bg-card p-3 text-xs text-card-foreground shadow-sm" data-testid="worker-panel">
-          {data.workers.length === 0 && <p className="text-muted-foreground">Bisher hat sich kein Worker gemeldet.</p>}
+          {data.workers.length === 0 && <p className="text-muted-foreground">{t("worker.none")}</p>}
           {data.workers.map((w) => {
             const used = w.jobs.length;
             return (
               <section key={w.workerId} className="space-y-1" aria-label={w.shortName} data-testid={`worker-row-${w.workerId}`}>
                 <p className="flex flex-wrap items-baseline gap-x-2">
                   <span className="font-mono font-medium">{w.shortName}</span>
-                  <span className="text-muted-foreground">{w.reachable ? `${used} von ${w.capacity} belegt, ${Math.max(0, w.capacity - used)} frei` : w.unreachable}</span>
+                  <span className="text-muted-foreground">{w.reachable ? t("worker.slots", { used, capacity: w.capacity, free: Math.max(0, w.capacity - used) }) : w.unreachable}</span>
                 </p>
                 {w.jobs.length > 0 && (
                   <ul className="space-y-1.5 border-l pl-2">
@@ -93,7 +95,7 @@ export function WorkerPanel({ data }: { data: WorkerPanelData | undefined }) {
                           <span className="font-mono">{j.taskId.slice(0, 8)}</span>
                         )}
                         <span className="block text-muted-foreground">
-                          {[j.project, now ? runtimeText(j.startedAt, now) : undefined].filter((x) => x).join(" · ")}
+                          {[j.project, now ? runtimeText(t, j.startedAt, now) : undefined].filter((x) => x).join(" · ")}
                         </span>
                       </li>
                     ))}
@@ -103,7 +105,7 @@ export function WorkerPanel({ data }: { data: WorkerPanelData | undefined }) {
             );
           })}
           <Link href="/workers" className="block underline" data-testid="worker-panel-all">
-            Alle Worker
+            {t("worker.all")}
           </Link>
         </div>
       )}

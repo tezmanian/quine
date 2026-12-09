@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { tDe } from "./helpers/i18n";
 import { cardNote, jobNote, priorityChip, shortDuration, statusChipText, ticketNumber } from "@/lib/board-card";
 import type { BoardTask } from "@/lib/board";
 import type { TaskView } from "@/lib/types";
@@ -37,48 +38,48 @@ describe("ticketNumber", () => {
 
 describe("priorityChip", () => {
   it("nur Priorität 0 und 1", () => {
-    expect(priorityChip(0)).toBe("Prio 0");
-    expect(priorityChip(1)).toBe("Prio 1");
-    expect(priorityChip(2)).toBeUndefined();
-    expect(priorityChip(9)).toBeUndefined();
+    expect(priorityChip(tDe, 0)).toBe("Prio 0");
+    expect(priorityChip(tDe, 1)).toBe("Prio 1");
+    expect(priorityChip(tDe, 2)).toBeUndefined();
+    expect(priorityChip(tDe, 9)).toBeUndefined();
   });
 });
 
 describe("statusChipText", () => {
   it("kurze Texte je Zustand", () => {
-    expect(statusChipText({ status: "awaiting-approval" })).toBe("Plan bereit");
-    expect(statusChipText({ status: "running" })).toBe("Baut");
-    expect(statusChipText({ status: "in-review", pullRequest: { number: 84, url: "u" } })).toBe("PR #84");
-    expect(statusChipText({ status: "in-review" })).toBe("In Prüfung");
-    expect(statusChipText({ status: "done", pullRequest: { number: 84, url: "u" } })).toBe("Gemergt");
-    expect(statusChipText({ status: "done" })).toBe("Erledigt");
-    expect(statusChipText({ status: "waiting-for-info" })).toBe("Wartet");
-    expect(statusChipText({ status: "queued" }, true)).toBe("Wartet");
-    expect(statusChipText({ status: "queued" })).toBe("Bereit");
+    expect(statusChipText(tDe, { status: "awaiting-approval" })).toBe("Plan bereit");
+    expect(statusChipText(tDe, { status: "running" })).toBe("Baut");
+    expect(statusChipText(tDe, { status: "in-review", pullRequest: { number: 84, url: "u" } })).toBe("PR #84");
+    expect(statusChipText(tDe, { status: "in-review" })).toBe("In Prüfung");
+    expect(statusChipText(tDe, { status: "done", pullRequest: { number: 84, url: "u" } })).toBe("Gemergt");
+    expect(statusChipText(tDe, { status: "done" })).toBe("Erledigt");
+    expect(statusChipText(tDe, { status: "waiting-for-info" })).toBe("Wartet");
+    expect(statusChipText(tDe, { status: "queued" }, true)).toBe("Wartet");
+    expect(statusChipText(tDe, { status: "queued" })).toBe("Bereit");
   });
 });
 
 describe("cardNote", () => {
   it("Blocker: „auf #80, #81“", () => {
-    expect(cardNote(entry(task({ status: "queued" }), ["#80", "#81"]), NOW)).toBe("auf #80, #81");
+    expect(cardNote(tDe, entry(task({ status: "queued" }), ["#80", "#81"]), NOW)).toBe("auf #80, #81");
   });
   it("Laufzeit bei laufendem Lauf", () => {
-    expect(cardNote(entry(task({ status: "running", runningSince: ago(23 * MIN + 5000) })), NOW)).toBe("23 min");
-    expect(cardNote(entry(task({ status: "running" })), NOW)).toBe("");
+    expect(cardNote(tDe, entry(task({ status: "running", runningSince: ago(23 * MIN + 5000) })), NOW)).toBe("23 min");
+    expect(cardNote(tDe, entry(task({ status: "running" })), NOW)).toBe("");
   });
   it("„seit 4 h“ bei wartender Freigabe", () => {
-    expect(cardNote(entry(task({ status: "awaiting-approval", updatedAt: ago(4 * H + 10 * MIN) })), NOW)).toBe("seit 4 h");
+    expect(cardNote(tDe, entry(task({ status: "awaiting-approval", updatedAt: ago(4 * H + 10 * MIN) })), NOW)).toBe("seit 4 h");
   });
   it("ohne CI-Wert leer", () => {
-    expect(cardNote(entry(task({ status: "in-review", pullRequest: { number: 1, url: "u" } })), NOW)).toBe("");
+    expect(cardNote(tDe, entry(task({ status: "in-review", pullRequest: { number: 1, url: "u" } })), NOW)).toBe("");
   });
   it("CI läuft/rot bei offenem PR in Prüfung; grün und andere Zustände nichts", () => {
     const pr = (ci: "running" | "failed" | "passed") => ({ number: 1, url: "u", ci });
-    expect(cardNote(entry(task({ status: "in-review", pullRequest: pr("running") })), NOW)).toBe("CI läuft");
-    expect(cardNote(entry(task({ status: "in-review", pullRequest: pr("failed") })), NOW)).toBe("CI rot");
-    expect(cardNote(entry(task({ status: "in-review", pullRequest: pr("passed") })), NOW)).toBe("");
-    expect(cardNote(entry(task({ status: "done", pullRequest: pr("failed") })), NOW)).toBe("");
-    expect(cardNote(entry(task({ status: "in-review", pullRequest: pr("failed") }), ["#80"]), NOW)).toBe("auf #80");
+    expect(cardNote(tDe, entry(task({ status: "in-review", pullRequest: pr("running") })), NOW)).toBe("CI läuft");
+    expect(cardNote(tDe, entry(task({ status: "in-review", pullRequest: pr("failed") })), NOW)).toBe("CI rot");
+    expect(cardNote(tDe, entry(task({ status: "in-review", pullRequest: pr("passed") })), NOW)).toBe("");
+    expect(cardNote(tDe, entry(task({ status: "done", pullRequest: pr("failed") })), NOW)).toBe("");
+    expect(cardNote(tDe, entry(task({ status: "in-review", pullRequest: pr("failed") }), ["#80"]), NOW)).toBe("auf #80");
   });
   it("Dauer: min, h, d", () => {
     expect(shortDuration(5_000)).toBe("1 min");

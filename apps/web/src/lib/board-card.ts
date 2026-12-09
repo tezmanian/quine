@@ -1,5 +1,5 @@
 import type { BoardTask } from "./board";
-import { PAUSED_NOTE } from "./pause";
+import type { TFunction } from "@/i18n/translate";
 import type { TaskView } from "./types";
 
 /** Ticketnummer für die Karte: `#80` aus `source.externalId` (`80`, `#80`, `owner/repo#80`); bei Chat-Aufgaben nichts. */
@@ -10,39 +10,39 @@ export function ticketNumber(task: Pick<TaskView, "source">): string | undefined
 }
 
 /** Chip „Prio 0“ bzw. „Prio 1“; ab Priorität 2 nichts. */
-export function priorityChip(priority: number): string | undefined {
-  return priority === 0 || priority === 1 ? `Prio ${priority}` : undefined;
+export function priorityChip(t: TFunction, priority: number): string | undefined {
+  return priority === 0 || priority === 1 ? t("card.priority", { priority }) : undefined;
 }
 
 /** Kurzer Text im Status-Chip der Karte („Plan bereit“, „Baut“, „PR #84“, „Gemergt“, „Wartet“). */
-export function statusChipText(task: Pick<TaskView, "status" | "pullRequest">, blocked = false): string {
+export function statusChipText(t: TFunction, task: Pick<TaskView, "status" | "pullRequest">, blocked = false): string {
   const pr = task.pullRequest;
   switch (task.status) {
     case "new":
-      return "Neu";
+      return t("card.chip.new");
     case "triage":
-      return "Einordnung";
+      return t("card.chip.triage");
     case "waiting-for-info":
-      return "Wartet";
+      return t("card.chip.waiting");
     case "planning":
-      return blocked ? "Wartet" : "Plant";
+      return blocked ? t("card.chip.waiting") : t("card.chip.planning");
     case "awaiting-approval":
-      return "Plan bereit";
+      return t("card.chip.planReady");
     case "approved":
     case "queued":
-      return blocked ? "Wartet" : "Bereit";
+      return blocked ? t("card.chip.waiting") : t("card.chip.ready");
     case "running":
-      return "Baut";
+      return t("card.chip.building");
     case "in-review":
-      return pr ? `PR #${pr.number}` : "In Prüfung";
+      return pr ? t("card.chipPr", { number: pr.number }) : t("card.chip.inReview");
     case "rejected":
-      return "Abgelehnt";
+      return t("card.chip.rejected");
     case "done":
-      return pr ? "Gemergt" : "Erledigt";
+      return pr ? t("card.chip.merged") : t("card.chip.done");
     case "failed":
-      return "Fehlgeschlagen";
+      return t("card.chip.failed");
     case "cancelled":
-      return "Abgebrochen";
+      return t("card.chip.cancelled");
     default:
       return task.status;
   }
@@ -65,21 +65,21 @@ const WAITS_FOR_JOB: ReadonlySet<string> = new Set(["planning", "awaiting-approv
  * wartender Freigabe, „CI läuft“/„CI rot“ bei offenem PR in „In Prüfung“. Reihenfolge: Blocker, Laufzeit, Freigabe-Alter, CI.
  * Fehlt `pullRequest.ci` (der Server liefert es nicht), bleibt die Notiz leer.
  */
-export function cardNote(entry: Pick<BoardTask, "task" | "blocked" | "blockerRefs" | "paused">, now: Date): string {
+export function cardNote(t: TFunction, entry: Pick<BoardTask, "task" | "blocked" | "blockerRefs" | "paused">, now: Date): string {
   const { task } = entry;
-  if (entry.blockerRefs.length > 0) return `auf ${entry.blockerRefs.join(", ")}`;
+  if (entry.blockerRefs.length > 0) return t("card.on", { refs: entry.blockerRefs.join(", ") });
   if (task.status === "running" && task.runningSince) {
     const ms = now.getTime() - Date.parse(task.runningSince);
     if (Number.isFinite(ms)) return shortDuration(Math.max(0, ms));
   }
   // Pausiertes Projekt: Aufgaben, die auf einen neuen Job warten, zeigen das statt der Wartezeit (laufende und beendete nicht).
-  if (entry.paused === true && WAITS_FOR_JOB.has(task.status)) return PAUSED_NOTE;
+  if (entry.paused === true && WAITS_FOR_JOB.has(task.status)) return t("pause.note");
   if (task.status === "awaiting-approval") {
     const ms = now.getTime() - Date.parse(task.updatedAt);
-    if (Number.isFinite(ms)) return `seit ${shortDuration(Math.max(0, ms))}`;
+    if (Number.isFinite(ms)) return t("card.for", { duration: shortDuration(Math.max(0, ms)) });
   }
-  if (task.status === "in-review" && task.pullRequest?.ci === "running") return "CI läuft";
-  if (task.status === "in-review" && task.pullRequest?.ci === "failed") return "CI rot";
+  if (task.status === "in-review" && task.pullRequest?.ci === "running") return t("card.ciRunning");
+  if (task.status === "in-review" && task.pullRequest?.ci === "failed") return t("card.ciFailed");
   return "";
 }
 

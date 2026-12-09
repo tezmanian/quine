@@ -4,6 +4,8 @@
  * JSON-Feld angeboten. Geprüft wird am Ende immer vom Server (`PUT /api/plugins/<name>/config`).
  */
 
+import type { TFunction } from "@/i18n/translate";
+
 export type FieldKind = "string" | "integer" | "number" | "boolean" | "enum" | "list" | "json";
 
 export interface FormField {
@@ -80,7 +82,7 @@ export interface ParsedConfig {
  * Macht aus den Texten des Formulars die Konfiguration. Leere optionale Felder entfallen (dann gilt der Standard des
  * Schemas), leere Pflichtfelder sind ein Fehler. Zahlen werden geprüft (ganz, Grenzen), JSON wird geparst.
  */
-export function parseFormValues(fields: readonly FormField[], values: FormValues): ParsedConfig {
+export function parseFormValues(fields: readonly FormField[], values: FormValues, t: TFunction): ParsedConfig {
   const config: Record<string, unknown> = {};
   const errors: Record<string, string> = {};
   for (const field of fields) {
@@ -92,14 +94,14 @@ export function parseFormValues(fields: readonly FormField[], values: FormValues
       continue;
     }
     if (text === "") {
-      if (field.required) errors[field.key] = "Pflichtfeld";
+      if (field.required) errors[field.key] = t("plugins.error.required");
       continue;
     }
     switch (field.kind) {
       case "string": {
         if (field.pattern !== undefined) {
           try {
-            if (!new RegExp(field.pattern).test(text)) errors[field.key] = `Passt nicht zum Muster ${field.pattern}`;
+            if (!new RegExp(field.pattern).test(text)) errors[field.key] = t("plugins.error.pattern", { pattern: field.pattern });
           } catch {
             // ungültiges Muster im Schema: der Server entscheidet
           }
@@ -108,17 +110,17 @@ export function parseFormValues(fields: readonly FormField[], values: FormValues
         break;
       }
       case "enum": {
-        if (!field.options?.includes(text)) errors[field.key] = "Bitte einen der angebotenen Werte wählen";
+        if (!field.options?.includes(text)) errors[field.key] = t("plugins.error.enum");
         else config[field.key] = text;
         break;
       }
       case "integer":
       case "number": {
         const num = Number(text);
-        if (!Number.isFinite(num)) errors[field.key] = "Bitte eine Zahl eingeben";
-        else if (field.kind === "integer" && !Number.isInteger(num)) errors[field.key] = "Bitte eine ganze Zahl eingeben";
-        else if (field.min !== undefined && num < field.min) errors[field.key] = `Mindestens ${field.min}`;
-        else if (field.max !== undefined && num > field.max) errors[field.key] = `Höchstens ${field.max}`;
+        if (!Number.isFinite(num)) errors[field.key] = t("plugins.error.number");
+        else if (field.kind === "integer" && !Number.isInteger(num)) errors[field.key] = t("plugins.error.integer");
+        else if (field.min !== undefined && num < field.min) errors[field.key] = t("plugins.error.min", { min: field.min });
+        else if (field.max !== undefined && num > field.max) errors[field.key] = t("plugins.error.max", { max: field.max });
         else config[field.key] = num;
         break;
       }
@@ -127,7 +129,7 @@ export function parseFormValues(fields: readonly FormField[], values: FormValues
         if (field.itemKind === "string") config[field.key] = items;
         else {
           const nums = items.map(Number);
-          if (nums.some((n) => !Number.isFinite(n) || (field.itemKind === "integer" && !Number.isInteger(n)))) errors[field.key] = "Jede Zeile muss eine Zahl sein";
+          if (nums.some((n) => !Number.isFinite(n) || (field.itemKind === "integer" && !Number.isInteger(n)))) errors[field.key] = t("plugins.error.list");
           else config[field.key] = nums;
         }
         break;
@@ -136,7 +138,7 @@ export function parseFormValues(fields: readonly FormField[], values: FormValues
         try {
           config[field.key] = JSON.parse(text) as unknown;
         } catch {
-          errors[field.key] = "Kein gültiges JSON";
+          errors[field.key] = t("plugins.error.json");
         }
         break;
       }

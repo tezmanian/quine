@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { TaskStatus } from "@quine/plugin-sdk";
-import { GROUP_CHIP, GROUP_COLOR, STATUS_LABELS, contrastRatio, statusChip, statusColor, statusGroup } from "@/lib/status";
+import { GROUP_CHIP, GROUP_COLOR, TASK_STATUSES, contrastRatio, statusChip, statusColor, statusGroup } from "@/lib/status";
 
-const ALL = Object.keys(STATUS_LABELS) as TaskStatus[];
+const ALL = [...TASK_STATUSES];
 
 describe("Status → Farbe", () => {
   it("jeder Status hat Punktfarbe und Chip-Paar", () => {

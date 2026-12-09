@@ -4,6 +4,9 @@ import { revalidatePath } from "next/cache";
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import * as api from "@/lib/api";
+import { getT } from "@/i18n/server";
+import { LOCALE_COOKIE, isLocale } from "@/i18n/locales";
+import { errorText, type Params } from "@/i18n/translate";
 import { fieldsFromSchema, parseFormValues, unknownKeys, type FormValues } from "@/lib/config-form";
 import { pausePatch } from "@/lib/pause";
 import { createProjectBody, updateProjectBody } from "@/lib/project-form";
@@ -26,6 +29,9 @@ export interface ActionState {
   oneTimeFor?: string;
 }
 
+/** Text in der Sprache der Anfrage. */
+const tr = async (key: string, params?: Params): Promise<string> => (await getT()).t(key, params);
+
 const text = (form: FormData, key: string): string => {
   const v = form.get(key);
   return typeof v === "string" ? v : "";
@@ -34,23 +40,23 @@ const text = (form: FormData, key: string): string => {
 /** Weiterleitungen von Next.js (`redirect()`) sind Ausnahmen und müssen weiter nach oben, nicht als Fehler angezeigt werden. */
 const isRedirect = (error: unknown): boolean => typeof error === "object" && error !== null && String((error as { digest?: unknown }).digest ?? "").startsWith("NEXT_REDIRECT");
 
-function fail(error: unknown): ActionState {
+async function fail(error: unknown): Promise<ActionState> {
   if (isRedirect(error)) throw error;
   if (error instanceof ServerError) {
     const details = Array.isArray(error.details) && error.details.length > 0 ? ` (${error.details.map(String).join("; ")})` : "";
-    return { ok: false, error: `${error.message}${details}` };
+    return { ok: false, error: `${errorText(error, (await getT()).t)}${details}` };
   }
-  return { ok: false, error: "Unerwarteter Fehler in der Web-Oberfläche" };
+  return { ok: false, error: await tr("actions.unexpected") };
 }
 
 export async function createProjectAction(_prev: ActionState | undefined, form: FormData): Promise<ActionState> {
   try {
     await api.createProject(createProjectBody(form));
   } catch (error) {
-    return fail(error);
+    return await fail(error);
   }
   revalidatePath("/projects");
-  return { ok: true, message: "Projekt angelegt" };
+  return { ok: true, message: await tr("actions.projectCreated") };
 }
 
 export async function createTaskAction(_prev: ActionState | undefined, form: FormData): Promise<ActionState> {
@@ -63,7 +69,7 @@ export async function createTaskAction(_prev: ActionState | undefined, form: For
     });
     id = task.id;
   } catch (error) {
-    return fail(error);
+    return await fail(error);
   }
   revalidatePath("/");
   redirect(`/tasks/${id}`);
@@ -85,24 +91,24 @@ export async function taskControlAction(_prev: ActionState | undefined, form: Fo
         await api.approvePlan(text(form, "planId"), comment ? { comment } : {});
         break;
       case "reject":
-        if (comment === "") return { ok: false, error: "Beim Ablehnen ist ein Kommentar Pflicht: Er hilft dem nächsten Plan." };
+        if (comment === "") return { ok: false, error: await tr("actions.rejectNeedsComment") };
         await api.rejectPlan(text(form, "planId"), { comment });
         break;
       case "request-changes": {
-        if (comment === "") return { ok: false, error: "Bitte beschreiben, was geändert werden soll." };
+        if (comment === "") return { ok: false, error: await tr("actions.changesNeedText") };
         const r = await api.requestChanges(taskId, comment);
         revalidatePath(`/tasks/${taskId}`);
-        return { ok: true, message: r.prCommented ? "Änderungen angefordert; der Kommentar steht auch am Pull Request." : "Änderungen angefordert." };
+        return { ok: true, message: r.prCommented ? await tr("actions.changesRequestedPr") : await tr("actions.changesRequested") };
       }
       default:
-        return { ok: false, error: "Unbekannte Aktion" };
+        return { ok: false, error: await tr("actions.unknownAction") };
     }
   } catch (error) {
-    return fail(error);
+    return await fail(error);
   }
   revalidatePath(`/tasks/${taskId}`);
   revalidatePath("/");
-  return { ok: true, message: "Erledigt" };
+  return { ok: true, message: await tr("actions.done") };
 }
 
 export async function savePluginConfigAction(_prev: ActionState | undefined, form: FormData): Promise<ActionState> {
@@ -110,20 +116,20 @@ export async function savePluginConfigAction(_prev: ActionState | undefined, for
   try {
     // Das Schema holt die Web-Oberfläche selbst vom Server; dem Formular wird nicht vertraut.
     const plugin = (await api.listPlugins()).find((p) => p.name === name);
-    if (!plugin) return { ok: false, error: `Plugin ${name} nicht gefunden` };
+    if (!plugin) return { ok: false, error: await tr("actions.pluginNotFound", { name }) };
     const fields = fieldsFromSchema(plugin.configSchema);
     const values: FormValues = {};
     for (const field of fields) values[field.key] = field.kind === "boolean" ? (form.get(field.key) === null ? "false" : "true") : text(form, field.key);
-    const { config, errors } = parseFormValues(fields, values);
-    if (Object.keys(errors).length > 0) return { ok: false, error: "Bitte die markierten Felder prüfen.", fieldErrors: errors };
+    const { config, errors } = parseFormValues(fields, values, (await getT()).t);
+    if (Object.keys(errors).length > 0) return { ok: false, error: await tr("actions.checkFields"), fieldErrors: errors };
     // Werte, die das Schema nicht kennt (z. B. vom Betreiber von Hand eingetragen), bleiben erhalten.
     const current = await api.getPluginConfig(name);
     for (const key of unknownKeys(fields, current.config)) config[key] = current.config[key];
     const saved = await api.setPluginConfig(name, config);
     revalidatePath("/plugins");
-    return { ok: true, message: saved.restartRequired ? "Gespeichert. Gilt nach dem nächsten Start des Servers." : "Gespeichert." };
+    return { ok: true, message: saved.restartRequired ? await tr("actions.savedRestart") : await tr("actions.saved") };
   } catch (error) {
-    return fail(error);
+    return await fail(error);
   }
 }
 
@@ -134,14 +140,14 @@ let failedLogins = 0;
 export async function loginAction(_prev: ActionState | undefined, form: FormData): Promise<ActionState> {
   // Mit auth-Plugin ist das Passwort abgeschaltet; ist unklar, ob eins aktiv ist, wird nichts angenommen (fail closed).
   const authState = await getAuthState();
-  if (authState === "active") return { ok: false, error: "Die Anmeldung mit Passwort ist abgeschaltet: Es gilt die Anmeldung über den Anbieter." };
-  if (authState === "unknown") return { ok: false, error: "Der Server ist nicht erreichbar; die Anmeldung ist erst wieder möglich, wenn er antwortet." };
+  if (authState === "active") return { ok: false, error: await tr("actions.passwordLoginOff") };
+  if (authState === "unknown") return { ok: false, error: await tr("actions.serverUnreachableLogin") };
   const password = process.env["QUINE_WEB_PASSWORD"] ?? "";
-  if (password.trim() === "") return { ok: false, error: "Die Anmeldung ist nicht eingerichtet (QUINE_WEB_PASSWORD fehlt)." };
+  if (password.trim() === "") return { ok: false, error: await tr("actions.loginNotConfigured") };
   if (!checkPassword(text(form, "password"), password)) {
     failedLogins += 1;
     await new Promise((resolve) => setTimeout(resolve, Math.min(5000, 400 * failedLogins)));
-    return { ok: false, error: "Das Passwort stimmt nicht." };
+    return { ok: false, error: await tr("actions.wrongPassword") };
   }
   failedLogins = 0;
   const secure = (await headers()).get("x-forwarded-proto") === "https";
@@ -179,7 +185,7 @@ export async function formLoginAction(_prev: ActionState | undefined, form: Form
     await setSessionCookie(session, secure);
     mustChange = session.mustChange === true;
   } catch (error) {
-    return fail(error);
+    return await fail(error);
   }
   redirect(mustChange ? "/password" : next);
 }
@@ -206,31 +212,31 @@ export async function updateUserAction(_prev: ActionState | undefined, form: For
   const patch: { role?: UserRoleName; disabled?: boolean } = {};
   const role = text(form, "role");
   if (role !== "") {
-    if (role !== "viewer" && role !== "member" && role !== "admin") return { ok: false, error: "Unbekannte Rolle" };
+    if (role !== "viewer" && role !== "member" && role !== "admin") return { ok: false, error: await tr("actions.unknownRole") };
     patch.role = role;
   }
   const disabled = text(form, "disabled");
   if (disabled !== "") patch.disabled = disabled === "true";
-  if (id === "" || Object.keys(patch).length === 0) return { ok: false, error: "Es gibt nichts zu ändern." };
+  if (id === "" || Object.keys(patch).length === 0) return { ok: false, error: await tr("actions.nothingToChange") };
   try {
     await api.patchUser(id, patch);
   } catch (error) {
-    return fail(error);
+    return await fail(error);
   }
   revalidatePath("/admin/users");
-  return { ok: true, message: patch.disabled === true ? "Benutzer gesperrt; seine Sitzungen sind beendet." : patch.disabled === false ? "Benutzer entsperrt." : "Rolle geändert." };
+  return { ok: true, message: patch.disabled === true ? await tr("actions.userDisabled") : patch.disabled === false ? await tr("actions.userEnabled") : await tr("actions.roleChanged") };
 }
 
 /** Eigenes Passwort ändern (Entscheidung 0023); danach bleibt nur diese Sitzung, alle anderen sind beendet. */
 export async function changePasswordAction(_prev: ActionState | undefined, form: FormData): Promise<ActionState> {
   const oldPassword = text(form, "oldPassword");
   const newPassword = text(form, "newPassword");
-  if (oldPassword === "" || newPassword === "") return { ok: false, error: "Bitte das bisherige und das neue Passwort eingeben." };
-  if (newPassword !== text(form, "confirmPassword")) return { ok: false, error: "Die beiden neuen Passwörter sind nicht gleich." };
+  if (oldPassword === "" || newPassword === "") return { ok: false, error: await tr("actions.needBothPasswords") };
+  if (newPassword !== text(form, "confirmPassword")) return { ok: false, error: await tr("actions.passwordsDiffer") };
   try {
     await api.changePassword({ oldPassword, newPassword });
   } catch (error) {
-    return fail(error);
+    return await fail(error);
   }
   redirect("/");
 }
@@ -240,30 +246,30 @@ export async function createLocalUserAction(_prev: ActionState | undefined, form
   const login = text(form, "login").trim();
   const displayName = text(form, "displayName").trim();
   const role = text(form, "role");
-  if (login === "") return { ok: false, error: "Bitte einen Login eingeben." };
-  if (role !== "viewer" && role !== "member" && role !== "admin") return { ok: false, error: "Unbekannte Rolle" };
+  if (login === "") return { ok: false, error: await tr("actions.needLogin") };
+  if (role !== "viewer" && role !== "member" && role !== "admin") return { ok: false, error: await tr("actions.unknownRole") };
   let result;
   try {
     result = await api.createLocalUser({ login, ...(displayName === "" ? {} : { displayName }), role });
   } catch (error) {
-    return fail(error);
+    return await fail(error);
   }
   revalidatePath("/admin/users");
-  return { ok: true, message: "Benutzer angelegt. Das Einmalpasswort wird nur jetzt angezeigt.", oneTimePassword: result.oneTimePassword, oneTimeFor: login.toLowerCase() };
+  return { ok: true, message: await tr("actions.userCreated"), oneTimePassword: result.oneTimePassword, oneTimeFor: login.toLowerCase() };
 }
 
 /** Admin setzt das Passwort eines lokalen Benutzers zurück; seine Sitzungen sind danach beendet. */
 export async function resetPasswordAction(_prev: ActionState | undefined, form: FormData): Promise<ActionState> {
   const id = text(form, "id");
-  if (id === "") return { ok: false, error: "Benutzer fehlt" };
+  if (id === "") return { ok: false, error: await tr("actions.userMissing") };
   let result;
   try {
     result = await api.resetUserPassword(id);
   } catch (error) {
-    return fail(error);
+    return await fail(error);
   }
   revalidatePath("/admin/users");
-  return { ok: true, message: "Passwort zurückgesetzt; die Sitzungen des Benutzers sind beendet. Das Einmalpasswort wird nur jetzt angezeigt.", oneTimePassword: result.oneTimePassword, oneTimeFor: text(form, "login") };
+  return { ok: true, message: await tr("actions.passwordReset"), oneTimePassword: result.oneTimePassword, oneTimeFor: text(form, "login") };
 }
 
 /** Löscht den Patch eines gescheiterten Laufs (Entscheidung 0019, Baustein A). */
@@ -272,10 +278,10 @@ export async function deletePatchAction(_prev: ActionState | undefined, form: Fo
   try {
     await api.deleteRunPatch(text(form, "runId"));
   } catch (error) {
-    return fail(error);
+    return await fail(error);
   }
   revalidatePath(`/tasks/${taskId}`);
-  return { ok: true, message: "Patch gelöscht" };
+  return { ok: true, message: await tr("actions.patchDeleted") };
 }
 
 /**
@@ -287,7 +293,7 @@ export async function saveSettingsAction(prev: ActionState | undefined, form: Fo
   try {
     registry = (await api.getSettings()).registry;
   } catch (error) {
-    return fail(error);
+    return await fail(error);
   }
   // „Zurücksetzen“ ist ein Knopf im selben Formular (Formulare lassen sich nicht verschachteln): `reset` nennt das Feld.
   const reset = text(form, "reset");
@@ -296,29 +302,29 @@ export async function saveSettingsAction(prev: ActionState | undefined, form: Fo
     target.set("key", reset);
     return resetSettingAction(prev, target);
   }
-  const { patch, errors } = patchFromForm(form, registry);
+  const { patch, errors } = patchFromForm(form, registry, (await getT()).t);
   if (Object.keys(errors).length > 0) return { ok: false, error: Object.values(errors).join(" "), fieldErrors: errors };
-  if (Object.keys(patch).length === 0) return { ok: false, error: "Es gibt nichts zu speichern." };
+  if (Object.keys(patch).length === 0) return { ok: false, error: await tr("actions.nothingToSave") };
   try {
     await api.patchSettings(patch);
   } catch (error) {
-    return fail(error);
+    return await fail(error);
   }
   revalidatePath("/settings");
-  return { ok: true, message: "Gespeichert. Die Worker übernehmen die Werte ohne Neustart." };
+  return { ok: true, message: await tr("actions.savedWorkers") };
 }
 
 /** „Zurücksetzen“: nimmt den in der UI gesetzten Wert zurück; dann gilt wieder Umgebung/Datei bzw. der Standard. */
 export async function resetSettingAction(_prev: ActionState | undefined, form: FormData): Promise<ActionState> {
   try {
     const patch = resetPatch((await api.getSettings()).registry, text(form, "key"));
-    if (!patch) return { ok: false, error: "Unbekannte Einstellung" };
+    if (!patch) return { ok: false, error: await tr("actions.unknownSetting") };
     await api.patchSettings(patch);
   } catch (error) {
-    return fail(error);
+    return await fail(error);
   }
   revalidatePath("/settings");
-  return { ok: true, message: "Zurückgesetzt" };
+  return { ok: true, message: await tr("actions.resetDone") };
 }
 
 /**
@@ -327,33 +333,33 @@ export async function resetSettingAction(_prev: ActionState | undefined, form: F
  */
 export async function saveProjectSettingsAction(_prev: ActionState | undefined, form: FormData): Promise<ActionState> {
   const projectId = text(form, "projectId");
-  if (projectId === "") return { ok: false, error: "Projekt fehlt" };
+  if (projectId === "") return { ok: false, error: await tr("actions.projectMissing") };
   let registry: SettingDef[];
   try {
     registry = (await api.getSettings()).registry;
   } catch (error) {
-    return fail(error);
+    return await fail(error);
   }
   const reset = text(form, "reset");
   let body: Record<string, unknown>;
   if (reset !== "") {
     const patch = resetPatch(registry, reset, "project");
-    if (!patch) return { ok: false, error: "Unbekannte Einstellung" };
+    if (!patch) return { ok: false, error: await tr("actions.unknownSetting") };
     body = patch;
   } else {
-    const { patch, errors } = patchFromForm(form, registry, "project");
+    const { patch, errors } = patchFromForm(form, registry, (await getT()).t, "project");
     if (Object.keys(errors).length > 0) return { ok: false, error: Object.values(errors).join(" "), fieldErrors: errors };
     body = form.has("name") ? { ...patch, ...updateProjectBody(form) } : patch;
-    if (Object.keys(body).length === 0) return { ok: false, error: "Es gibt nichts zu speichern." };
+    if (Object.keys(body).length === 0) return { ok: false, error: await tr("actions.nothingToSave") };
   }
   try {
     await api.patchProjectSettings(projectId, body);
   } catch (error) {
-    return fail(error);
+    return await fail(error);
   }
   revalidatePath(`/projects/${projectId}`);
   revalidatePath("/projects");
-  return { ok: true, message: reset !== "" ? "Zurückgesetzt" : "Gespeichert. Die Worker übernehmen die Werte ohne Neustart." };
+  return { ok: true, message: reset !== "" ? await tr("actions.resetDone") : await tr("actions.savedWorkers") };
 }
 
 /**
@@ -362,15 +368,22 @@ export async function saveProjectSettingsAction(_prev: ActionState | undefined, 
  */
 export async function setProjectPausedAction(_prev: ActionState | undefined, form: FormData): Promise<ActionState> {
   const projectId = text(form, "projectId");
-  if (projectId === "") return { ok: false, error: "Projekt fehlt" };
+  if (projectId === "") return { ok: false, error: await tr("actions.projectMissing") };
   const paused = text(form, "paused") === "true";
   try {
     await api.patchProjectSettings(projectId, pausePatch(paused));
   } catch (error) {
-    return fail(error);
+    return await fail(error);
   }
   revalidatePath(`/projects/${projectId}`);
   revalidatePath("/projects");
   revalidatePath("/");
-  return { ok: true, message: paused ? "Projekt pausiert" : "Projekt fortgesetzt" };
+  return { ok: true, message: paused ? await tr("actions.projectPaused") : await tr("actions.projectResumed") };
+}
+
+/** Sprache wählen (Cookie, ein Jahr, ohne Sprachpräfix in der Adresse); die Seite wird danach neu gerendert, die Daten bleiben. */
+export async function setLocaleAction(locale: string): Promise<void> {
+  if (!isLocale(locale)) return;
+  (await cookies()).set(LOCALE_COOKIE, locale, { sameSite: "lax", maxAge: 60 * 60 * 24 * 365, path: "/", httpOnly: false });
+  revalidatePath("/", "layout");
 }

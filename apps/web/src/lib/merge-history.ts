@@ -1,4 +1,5 @@
 import type { AgentEvent } from "@quine/plugin-sdk";
+import type { TFunction } from "@/i18n/translate";
 
 export interface LogLine {
   runId: string;
@@ -35,10 +36,10 @@ export function sortLines(lines: readonly LogLine[]): LogLine[] {
 }
 
 /** Uhrzeit für das Log (`HH:MM:SS`); `timeZone` nur für Tests. */
-export function formatTime(at: string, timeZone?: string): string {
+export function formatTime(at: string, timeZone?: string, locale = "de"): string {
   const date = new Date(at);
   if (Number.isNaN(date.getTime())) return "";
-  return new Intl.DateTimeFormat("de-DE", { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false, ...(timeZone ? { timeZone } : {}) }).format(date);
+  return new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false, ...(timeZone ? { timeZone } : {}) }).format(date);
 }
 
 function mergeUnnumbered(history: readonly LogLine[], buffered: readonly LogLine[]): LogLine[] {
@@ -60,22 +61,22 @@ function mergeUnnumbered(history: readonly LogLine[], buffered: readonly LogLine
 }
 
 /** Kurzer Text für eine Zeile im Log. */
-export function describeEvent(event: AgentEvent): { kind: string; text: string } {
+export function describeEvent(event: AgentEvent, t: TFunction): { kind: string; text: string } {
   switch (event.type) {
     case "message":
-      return { kind: "Agent", text: event.text };
+      return { kind: t("ga.events.agent"), text: event.text };
     case "tool_call":
-      return { kind: "Werkzeug", text: `${event.name} ${briefInput(event.input)}`.trim() };
+      return { kind: t("ga.events.tool"), text: `${event.name} ${briefInput(event.input)}`.trim() };
     case "approval_request":
-      return { kind: event.risk === "high" ? "Freigabe nötig (hohes Risiko)" : "Freigabe nötig", text: event.action };
+      return { kind: t(event.risk === "high" ? "ga.events.approvalHigh" : "ga.events.approval"), text: event.action };
     case "file_change":
-      return { kind: "Datei", text: event.path };
+      return { kind: t("ga.events.file"), text: event.path };
     case "usage":
       return event.limitHit === true
-        ? { kind: "Abo-Limit", text: event.resetsAt ? `erreicht, weiter ab ${event.resetsAt}` : "erreicht" }
-        : { kind: "Verbrauch", text: event.tokens === undefined ? "" : `${event.tokens} Token` };
+        ? { kind: t("ga.events.limit"), text: event.resetsAt ? t("ga.events.limitResets", { at: event.resetsAt }) : t("ga.events.limitReached") }
+        : { kind: t("ga.events.usage"), text: event.tokens === undefined ? "" : t("ga.events.tokens", { count: event.tokens }) };
     case "done":
-      return { kind: event.ok ? "Fertig" : "Fehlgeschlagen", text: event.summary };
+      return { kind: t(event.ok ? "ga.events.doneOk" : "ga.events.doneFailed"), text: event.summary };
   }
 }
 

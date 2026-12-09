@@ -1,5 +1,7 @@
 import "server-only";
 import { NextResponse } from "next/server";
+import { getT } from "@/i18n/server";
+import { errorText } from "@/i18n/translate";
 import { getMe } from "./api";
 import { getAuthState } from "./auth-mode";
 import { can } from "./permissions";
@@ -34,17 +36,18 @@ export function isSameOrigin(request: Pick<Request, "headers">): boolean {
 }
 
 export async function guardTransfer(request: Pick<Request, "headers">): Promise<Guard> {
-  if (!isSameOrigin(request)) return fail(403, "forbidden_origin", "Anfrage von einem fremden Ursprung");
+  const { t } = await getT();
+  if (!isSameOrigin(request)) return fail(403, "forbidden_origin", t("errors.forbidden_origin"));
   const authState = await getAuthState();
-  if (authState === "unknown") return fail(503, "unavailable", "Der Server ist nicht erreichbar");
+  if (authState === "unknown") return fail(503, "unavailable", t("errors.unavailable"));
   try {
     await requireSession(); // wirft 401 bei aktiver Anmeldung ohne Cookie, bevor der Server gefragt wird
     const me = await getMe();
-    if (!can(me, "transferData")) return fail(403, "forbidden", "Keine Berechtigung für Import und Export");
+    if (!can(me, "transferData")) return fail(403, "forbidden", t("transfer.error.forbidden"));
   } catch (error) {
-    if (error instanceof ServerError) return fail(error.status === 0 ? 502 : error.status === 401 || error.status === 403 ? error.status : 502, error.code, error.message);
+    if (error instanceof ServerError) return fail(error.status === 0 ? 502 : error.status === 401 || error.status === 403 ? error.status : 502, error.code, errorText(error, t));
     // abgelaufene Sitzung: `serverFetch` leitet um (Next-Weiterleitung als Fehler) → hier als 401
-    if (String((error as { digest?: unknown }).digest ?? "").startsWith("NEXT_REDIRECT")) return fail(401, "unauthenticated", "Die Sitzung ist abgelaufen");
+    if (String((error as { digest?: unknown }).digest ?? "").startsWith("NEXT_REDIRECT")) return fail(401, "unauthenticated", t("transfer.error.sessionExpired"));
     throw error;
   }
   return { ok: true };
