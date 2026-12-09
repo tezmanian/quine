@@ -249,4 +249,12 @@ describe("checks.* im Worker-Abruf", () => {
     expect(r.json.projects[p.id]).toEqual({ "checks.mode": "enforce", "checks.command": "pnpm test", "checks.maxRounds": 2, "checks.timeoutMinutes": 30 });
     expect(r.json.values).not.toHaveProperty("checks.mode");
   });
+  it("Projektwerte der Vorbereitung kommen mit POST /worker/settings beim Worker an", async () => {
+    const h = await setup();
+    const p = await h.project();
+    const set = await h.api("PATCH", `/api/projects/${p.id}/settings`, { "sandbox.setupCommand": "pnpm install --frozen-lockfile", "sandbox.setupTimeoutMinutes": 15 });
+    expect(set.status).toBe(200);
+    const r = await h.worker<WorkerSettingsReply>("/settings", report());
+    expect(r.json.projects[p.id]).toEqual({ "sandbox.setupCommand": "pnpm install --frozen-lockfile", "sandbox.setupTimeoutMinutes": 15 });
+  });
 });

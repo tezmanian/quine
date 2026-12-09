@@ -36,14 +36,14 @@ describe("Register: neue Einstellung nur per Eintrag", () => {
     expect(entry).not.toHaveProperty("schema");
     expect(r.json.global["test.retries"]).toEqual({ ui: null, default: 3 });
     expect(r.json.global).not.toHaveProperty("test.budget"); // nur je Projekt
-    expect(r.json.sections.map((s) => s.id)).toEqual(["worker", "snapshot", "checks", "ci", "security", "deps", "decisions", "review", "board"]);
+    expect(r.json.sections.map((s) => s.id)).toEqual(["worker", "snapshot", "checks", "sandbox", "ci", "security", "deps", "decisions", "review", "board"]);
   });
 
   it("erscheint in GET /api/projects/:id/settings, PATCH prüft Grenzen und setzt mit null zurück", async () => {
     const h = await setup({ settingsRegistry: registry });
     const p = await h.project();
     const get = await h.api<ProjectSettings>("GET", `/api/projects/${p.id}/settings`);
-    expect(get.json.settings.map((s) => s.key)).toEqual(["snapshot.intervalMs", "checks.mode", "checks.command", "checks.maxRounds", "checks.timeoutMinutes", "ci.maxFixAttempts", "fix.maxRuns", "conflicts.autoResolve", "secrets.patterns", "project.paused", "deps.planEarly", "decisions.record", "decisions.path", "review.agent", "review.changes", "board.archiveAfterDays", "board.maxCards", "board.archive.done", "board.archive.failed", "board.archive.cancelled", "board.archive.rejected", "test.retries", "test.budget"]);
+    expect(get.json.settings.map((s) => s.key)).toEqual(["snapshot.intervalMs", "checks.mode", "checks.command", "checks.maxRounds", "checks.timeoutMinutes", "sandbox.setupCommand", "sandbox.setupTimeoutMinutes", "ci.maxFixAttempts", "fix.maxRuns", "conflicts.autoResolve", "secrets.patterns", "project.paused", "deps.planEarly", "decisions.record", "decisions.path", "review.agent", "review.changes", "board.archiveAfterDays", "board.maxCards", "board.archive.done", "board.archive.failed", "board.archive.cancelled", "board.archive.rejected", "test.retries", "test.budget"]);
 
     for (const [value, text] of [[1, "mindestens 2"], [6, "höchstens 5"], [2.5, "ganze Zahl"], ["3", "muss eine Zahl sein"]] as const) {
       const bad = await h.api<ErrorReply>("PATCH", `/api/projects/${p.id}/settings`, { "test.retries": value });
@@ -250,7 +250,7 @@ describe("GET/PATCH /api/projects/:id/settings", () => {
     const r = await h.api<ProjectSettings>("GET", `/api/projects/${p.id}/settings`);
     expect(r.status).toBe(200);
     expect(r.json.project).toEqual({ name: "Alpha", automation: "autopilot", intakeLabel: "bitte", trackerPlugin: null, maxParallelRuns: 5 });
-    expect(r.json.settings.map((s) => s.key)).toEqual(["snapshot.intervalMs", "checks.mode", "checks.command", "checks.maxRounds", "checks.timeoutMinutes", "ci.maxFixAttempts", "fix.maxRuns", "conflicts.autoResolve", "secrets.patterns", "project.paused", "deps.planEarly", "decisions.record", "decisions.path", "review.agent", "review.changes", "board.archiveAfterDays", "board.maxCards", "board.archive.done", "board.archive.failed", "board.archive.cancelled", "board.archive.rejected"]); // worker.* nur global
+    expect(r.json.settings.map((s) => s.key)).toEqual(["snapshot.intervalMs", "checks.mode", "checks.command", "checks.maxRounds", "checks.timeoutMinutes", "sandbox.setupCommand", "sandbox.setupTimeoutMinutes", "ci.maxFixAttempts", "fix.maxRuns", "conflicts.autoResolve", "secrets.patterns", "project.paused", "deps.planEarly", "decisions.record", "decisions.path", "review.agent", "review.changes", "board.archiveAfterDays", "board.maxCards", "board.archive.done", "board.archive.failed", "board.archive.cancelled", "board.archive.rejected"]); // worker.* nur global
   });
 
   it("ändert Projektfelder über updateProject und Registerwerte in einem Aufruf", async () => {
@@ -572,6 +572,36 @@ describe("checks.*: Prüfungen vor dem Push", () => {
     const ok = await patch(h, p.id, { "checks.mode": "enforce", "checks.command": "x".repeat(1000), "checks.maxRounds": 0, "checks.timeoutMinutes": 120 });
     expect(ok.status).toBe(200);
     expect(h.quine.settings.resolve(def("checks.maxRounds") as never, p.id)).toEqual({ value: 0, source: "project" });
+  });
+});
+
+describe("sandbox.*", () => {
+  const patch = async (h: Awaited<ReturnType<typeof setup>>, id: string, body: Record<string, unknown>) => h.api<ErrorReply>("PATCH", `/api/projects/${id}/settings`, body);
+
+  it("stehen im Register: nur je Projekt, Standardwerte, Grenzen, Abschnitt sandbox", async () => {
+    const h = await setup();
+    const r = await h.api<SettingsView>("GET", "/api/settings");
+    expect(r.json.sections.find((s) => s.id === "sandbox")?.title).toBe("Vorbereitung der Sandbox");
+    expect(r.json.registry.find((e) => e.key === "sandbox.setupCommand")).toMatchObject({ scope: "project", type: "string", default: "", maxLength: 1000, section: "sandbox" });
+    expect(r.json.registry.find((e) => e.key === "sandbox.setupTimeoutMinutes")).toMatchObject({ scope: "project", type: "int", min: 1, max: 120, default: 10, unit: "count", section: "sandbox" });
+    for (const k of ["sandbox.setupCommand", "sandbox.setupTimeoutMinutes"]) expect(r.json.global).not.toHaveProperty(k);
+  });
+
+  it("ungültige Werte: 400; Grenzen werden gespeichert", async () => {
+    const h = await setup();
+    const p = await h.project();
+    for (const [key, bad, text] of [
+      ["sandbox.setupTimeoutMinutes", 0, "sandbox.setupTimeoutMinutes muss mindestens 1 sein"],
+      ["sandbox.setupTimeoutMinutes", 121, "sandbox.setupTimeoutMinutes darf höchstens 120 sein"],
+      ["sandbox.setupCommand", "x".repeat(1001), "sandbox.setupCommand darf höchstens 1000 Zeichen lang sein"],
+      ["sandbox.setupCommand", 5, "sandbox.setupCommand muss ein Text sein"],
+    ] as const) {
+      const r = await patch(h, p.id, { [key]: bad });
+      expect(r.status).toBe(400);
+      expect(r.json.error.message).toContain(text);
+    }
+    const ok = await patch(h, p.id, { "sandbox.setupCommand": "x".repeat(1000), "sandbox.setupTimeoutMinutes": 120 });
+    expect(ok.status).toBe(200);
   });
 });
 
