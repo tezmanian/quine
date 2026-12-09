@@ -25,6 +25,8 @@ test("von der Aufgabe bis zur Prüfung", async ({ page }) => {
 
   // ---- Aufgabe senden
   await page.goto("/chat");
+  // Das Projekt ausdrücklich wählen: andere e2e-Tests legen eigene Projekte an, der Standard (erstes der Liste) wäre dann ein fremdes.
+  await page.getByLabel("Projekt", { exact: true }).selectOption({ label: "E2E-Projekt" });
   await page.getByLabel("Was soll gemacht werden?").fill("Begrüßung einbauen");
   await page.getByLabel("Einzelheiten (optional)").fill("Eine Datei src/hallo.ts mit einer Begrüßung.");
   await page.getByRole("button", { name: "Aufgabe senden" }).click();
@@ -58,7 +60,7 @@ test("von der Aufgabe bis zur Prüfung", async ({ page }) => {
   const files = page.getByTestId("files-build").getByRole("listitem");
   await expect(files).toHaveCount(1);
   await expect(files.first()).toHaveText("src/hallo.ts");
-  await expect(page.getByTestId("pr-link")).toContainText("Pull Request #1");
+  await expect(page.getByTestId("pr-link")).toContainText(/Pull Request #\d+/);
   await expect(page.getByTestId("live-log")).toContainText("Datei angelegt");
 
   // ---- Uhrzeiten im Log (seq und at vom Server, Entscheidung 0014)
@@ -143,7 +145,7 @@ test("von der Aufgabe bis zur Prüfung", async ({ page }) => {
   // ---- Board: die Aufgabe steht in der Spalte „In Prüfung“
   await page.goto("/");
   await expect(page.getByTestId("column-in-review")).toContainText("Begrüßung einbauen");
-  await expect(page.getByTestId("column-in-review")).toContainText("PR #1");
+  await expect(page.getByTestId("column-in-review")).toContainText(/PR #\d+/);
 
   // ---- Seitenleiste mit Hauptmenü auf Board und Aufgabenseite (Board ist aktiv, auch auf der Aufgabenseite)
   const menu = page.getByRole("navigation", { name: "Hauptmenü" });
