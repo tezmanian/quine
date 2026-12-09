@@ -133,6 +133,8 @@ export interface Task {
   status: TaskStatus;
   priority: number; // 0 = höchste
   dependsOn: Id[];
+  /** Abhängigkeiten, die ein Mensch bewusst ignoriert (abgebrochener, abgelehnter oder fehlgeschlagener Blocker). */
+  ignoredDependencies?: Id[];
   /** Wer die Aufgabe angelegt hat: Benutzer-ID, `system` oder `github:<login>` (Entscheidung 0017). */
   createdBy?: string;
   createdAt: IsoDate;
@@ -335,6 +337,8 @@ export interface TrackerLabelEvent {
 export interface TrackerBlocker {
   externalId: string; // wie TrackerIssue.externalId, z. B. "owner/name#31"
   closed: boolean;
+  /** Grund beim Schließen, wenn der Tracker ihn kennt (GitHub: state_reason). Fehlt er, gilt das Ticket nicht als erledigt. */
+  closeReason?: "completed" | "not_planned";
 }
 
 export interface TrackerProvider {
