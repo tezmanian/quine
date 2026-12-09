@@ -478,8 +478,25 @@ describe("listReviewFeedback", () => {
     created_at: "2026-12-07T09:59:00Z",
     ...over,
   });
-  const serve = (reviews: unknown[] | ((page: number) => unknown[]), comments: unknown[] | ((page: number) => unknown[]) = []) =>
+  const talk = (id: number, over: Record<string, unknown> = {}) => ({
+    id,
+    user: { login: "bob" },
+    body: `/quine Auftrag ${id}`,
+    author_association: "MEMBER",
+    created_at: "2026-12-07T11:00:00Z",
+    ...over,
+  });
+  const serve = (
+    reviews: unknown[] | ((page: number) => unknown[]),
+    comments: unknown[] | ((page: number) => unknown[]) = [],
+    conversation: unknown[] | ((page: number) => unknown[]) = [],
+  ) =>
     server.use(
+      http.get(`${API}/issues/7/comments`, async ({ request }) => {
+        await record(request);
+        const page = Number(new URL(request.url).searchParams.get("page") ?? "1");
+        return HttpResponse.json(typeof conversation === "function" ? conversation(page) : conversation);
+      }),
       http.get(`${API}/pulls/7/reviews`, async ({ request }) => {
         await record(request);
         const page = Number(new URL(request.url).searchParams.get("page") ?? "1");
@@ -547,6 +564,32 @@ describe("listReviewFeedback", () => {
     expect(result.filter((r) => r.kind === "comment")).toHaveLength(101);
   });
 
+  it("Unterhaltungs-Kommentare: kind comment, ohne Datei, id issue:<id>, nur OWNER/MEMBER/COLLABORATOR, auch ohne Reviews", async () => {
+    const assoc = ["OWNER", "MEMBER", "COLLABORATOR", "NONE", "CONTRIBUTOR", undefined];
+    serve([], [], [...assoc.map((a, i) => talk(30 + i, { author_association: a })), talk(40, { user: null })]);
+    const result = await provider().listReviewFeedback!(REPO, 7);
+    expect(result.map((r) => r.id)).toEqual(["issue:30", "issue:31", "issue:32"]);
+    expect(result[0]).toEqual({ id: "issue:30", author: "bob", kind: "comment", body: "/quine Auftrag 30", createdAt: "2026-12-07T11:00:00Z" });
+    expect(result[0]).not.toHaveProperty("path");
+  });
+
+  it("Unterhaltungs-Kommentare: since filtert nach Erstellzeit (Bearbeitung zählt nicht)", async () => {
+    serve(
+      [],
+      [],
+      [talk(1, { created_at: "2026-12-06T10:00:00Z", updated_at: "2026-12-08T10:00:00Z" }), talk(2, { created_at: "2026-12-07T10:00:00Z" })],
+    );
+    const result = await provider().listReviewFeedback!(REPO, 7, { since: "2026-12-07T00:00:00Z" });
+    expect(result.map((r) => r.id)).toEqual(["issue:2"]);
+  });
+
+  it("Unterhaltungs-Kommentare werden paginiert", async () => {
+    serve([], [], (page) => (page === 1 ? Array.from({ length: 100 }, (_, i) => talk(i + 1)) : page === 2 ? [talk(101)] : []));
+    const result = await provider().listReviewFeedback!(REPO, 7);
+    expect(result).toHaveLength(101);
+    expect(result.at(-1)?.id).toBe("issue:101");
+  });
+
   it("403: klare Meldung mit dem Recht, ohne Token", async () => {
     server.use(http.get(`${API}/pulls/7/reviews`, () => HttpResponse.json({ message: `Forbidden ${TOKEN}` }, { status: 403 })));
     const error = (await provider().listReviewFeedback!(REPO, 7).catch((e: unknown) => e)) as ScmError;
@@ -559,7 +602,7 @@ describe("listReviewFeedback", () => {
   it("das Token geht als Authorization nur an api.github.com", async () => {
     serve([review(1)], [comment(1, 1)]);
     await provider().listReviewFeedback!(REPO, 7);
-    expect(seen.length).toBe(2);
+    expect(seen.length).toBe(3);
     for (const s of seen) {
       expect(new URL(s.url).host).toBe("api.github.com");
       expect(s.auth).toMatch(new RegExp(TOKEN));
