@@ -112,7 +112,15 @@ test("von der Aufgabe bis zur Prüfung", async ({ page }) => {
   expect(await page.evaluate(() => window.scrollY)).toBe(pageY);
 
   // Fall B: hochgescrollt – nichts reißt die Box weg, „Zum Ende“ erscheint, die Seite bleibt stehen
-  await box.evaluate((el) => (el.scrollTop = 0));
+  // Das Scroll-Ereignis kommt erst im nächsten Frame; erst danach darf der Browser „nicht unten“ kennen, sonst läuft
+  // das Mitscrollen bei sofort eintreffenden Zeilen noch einmal an.
+  await box.evaluate(
+    (el) =>
+      new Promise<void>((resolve) => {
+        el.scrollTop = 0;
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+      }),
+  );
   await send(30, "Oben");
   await expect(page.getByTestId("log-to-end")).toBeVisible();
   expect((await metrics()).top).toBeLessThanOrEqual(2);
