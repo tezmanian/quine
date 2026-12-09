@@ -1,6 +1,6 @@
 # Entscheidung 0028: Abhängigkeiten – Schließgrund des Tickets und Ignorieren
 
-Stand: 2026-12-09 · Entwurf, Freigabe durch den Betreiber steht aus. Anlass: #117/#144. Die Arbeit von #117 war über #125 gemergt, die Quine-Aufgabe aber abgebrochen. Alle davon abhängigen Aufgaben (#49, #118, #119, #120, #123, #130) hätten für immer gewartet, weil eine Abhängigkeit nur bei `done` als erfüllt gilt.
+Stand: 2026-12-09 · freigegeben durch den Betreiber (9.12., 18:31). Anlass: #117/#144. Die Arbeit von #117 war über #125 gemergt, die Quine-Aufgabe aber abgebrochen. Alle davon abhängigen Aufgaben (#49, #118, #119, #120, #123, #130) hätten für immer gewartet, weil eine Abhängigkeit nur bei `done` als erfüllt gilt.
 
 ## SDK-Änderungen (mit Freigabe dieser Entscheidung freigegeben)
 

@@ -1,6 +1,6 @@
 # Entscheidung 0029: Planung mit Prüfern, anpassbare Prompts, Skills aus dem Repo
 
-Stand: 2026-12-09 · Entwurf, Freigabe durch den Betreiber steht aus. Anlass: Die Freigabe von Plänen ist der größte Engpass (Nachtlauf 8./9.12.: alles stand, bis ein Mensch freigab). Der Betreiber wünscht (9.12.): mehrere Agenten planen und prüfen sich gegenseitig, ab einem einstellbaren Schwellwert gilt der Plan als freigegeben, sonst entscheidet ein Mensch; Prompts aller Rollen anpassbar; Skills aus dem Repo nutzbar.
+Stand: 2026-12-09 · freigegeben durch den Betreiber (9.12., 18:31). Anlass: Die Freigabe von Plänen ist der größte Engpass (Nachtlauf 8./9.12.: alles stand, bis ein Mensch freigab). Der Betreiber wünscht (9.12.): mehrere Agenten planen und prüfen sich gegenseitig, ab einem einstellbaren Schwellwert gilt der Plan als freigegeben, sonst entscheidet ein Mensch; Prompts aller Rollen anpassbar; Skills aus dem Repo nutzbar.
 
 Drei Bausteine, je ein Pull Request, in dieser Reihenfolge (C baut auf A und B auf). Meilenstein „Review und CI“.
 
