@@ -151,6 +151,28 @@ describe("groupBoard: Archiv und board.maxCards", () => {
   });
 });
 
+describe("groupBoard: include", () => {
+  it("behält Notizen und Blocker-Kürzel, auch wenn die Abhängigkeit ausgeblendet ist", () => {
+    const dep = task({ status: "running", title: "Basis" });
+    const waiting = task({ status: "planning", dependsOn: [dep.id] });
+    const columns = groupBoard([dep, waiting], { include: new Set([waiting.id]) });
+    const entry = columns.flatMap((c) => c.tasks).find((e) => e.task.id === waiting.id);
+    expect(entry?.waitingFor.map((w) => w.id)).toEqual([dep.id]);
+    expect(entry?.blockerRefs).toEqual([dep.id.slice(0, 8)]);
+    expect(entry?.blockedText).toContain("Basis");
+  });
+
+  it("ausgeblendete Aufgaben erscheinen nicht und zählen nicht in total", () => {
+    const a = task({ status: "done" });
+    const b = task({ status: "done" });
+    const c = task({ status: "running" });
+    const columns = groupBoard([a, b, c], { include: new Set([a.id]), maxCards: () => 10 });
+    expect(columns.map((x) => x.status)).toEqual(["done"]);
+    expect(columns[0]?.total).toBe(1);
+    expect(columns[0]?.tasks.map((e) => e.task.id)).toEqual([a.id]);
+  });
+});
+
 describe("archiveLink", () => {
   it("nur bei gekürzter Spalte", () => {
     const done = Array.from({ length: 12 }, () => task({ status: "done" }));
