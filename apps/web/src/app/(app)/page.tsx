@@ -5,6 +5,7 @@ import { archiveLink, groupBoard, maxCardsOf } from "@/lib/board";
 import { cardNote, priorityChip, statusChipText, ticketNumber } from "@/lib/board-card";
 import { JobNote } from "@/components/job-runtime";
 import { jobsByTask, workerInfos } from "@/lib/worker-jobs";
+import { pausedOf } from "@/lib/pause";
 import { GROUP_CHIP, statusChip, statusColor } from "@/lib/status";
 
 export const dynamic = "force-dynamic";
@@ -17,7 +18,7 @@ export const dynamic = "force-dynamic";
 export default async function BoardPage() {
   const [tasks, projects, settings] = await Promise.all([listTasks(), listProjects(), getSettings().catch(() => undefined)]);
   const projectName = new Map(projects.map((p) => [p.id, p.name]));
-  const columns = groupBoard(tasks, { keep: ["planning", "awaiting-approval", "running", "in-review", "done"], maxCards: maxCardsOf(settings) });
+  const columns = groupBoard(tasks, { keep: ["planning", "awaiting-approval", "running", "in-review", "done"], maxCards: maxCardsOf(settings), paused: pausedOf(settings) });
   const now = new Date();
   const jobs = jobsByTask(settings ? workerInfos(settings.workers, tasks, projects) : []);
 

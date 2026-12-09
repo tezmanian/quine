@@ -123,6 +123,8 @@ export interface WorkerServiceDeps {
   decisions?: (projectId: Id) => DecisionsSettings;
   /** Review-Agent (Entscheidung 0022, Baustein C); ohne: keine review-Jobs, keine Reaktion auf geöffnete PRs */
   review?: Pick<ReviewAgent, "notePush" | "begin" | "complete" | "baseOf">;
+  /** Ist das Projekt pausiert (`project.paused`)? Dann werden fällige Jobs seiner Aufgaben zurückgestellt; ohne: nie */
+  paused?: (projectId: Id) => boolean;
   now: () => Date;
   log: Logger;
 }
@@ -245,6 +247,15 @@ export class WorkerService {
 
     const project = await tx.projects.get(task.projectId);
     if (!project) throw notFound("Projekt", task.projectId);
+
+    if (this.deps.paused?.(project.id)) {
+      // Projekt pausiert (`project.paused`): der fällige Job bleibt in der Warteschlange, ohne Versuch und ohne den Lauf anzutasten.
+      await tx.jobs.complete(job.id, token);
+      await tx.jobs.enqueue(job.kind, job.payload, {
+        runAfter: new Date(this.deps.now().getTime() + resumeDelayMs).toISOString(),
+      });
+      return { kind: "again" };
+    }
 
     if (run.status === "limit-paused") {
       // Fortsetzung nach Limit-Pause: nur, wenn im Projekt wieder Platz ist.

@@ -1,4 +1,5 @@
 import type { BoardTask } from "./board";
+import { PAUSED_NOTE } from "./pause";
 import type { TaskView } from "./types";
 
 /** Ticketnummer für die Karte: `#80` aus `source.externalId` (`80`, `#80`, `owner/repo#80`); bei Chat-Aufgaben nichts. */
@@ -56,18 +57,23 @@ export function shortDuration(ms: number): string {
   return `${Math.floor(hours / 24)} d`;
 }
 
+/** Zustände, in denen die Aufgabe auf einen neuen Job wartet (Plan, Build, Review). */
+const WAITS_FOR_JOB: ReadonlySet<string> = new Set(["planning", "awaiting-approval", "approved", "queued", "in-review"]);
+
 /**
  * Kurze Notiz auf der Karte: „auf #80, #81“ bei Blockern, Laufzeit bei laufendem Lauf („23 min“), „seit 4 h“ bei
  * wartender Freigabe, „CI läuft“/„CI rot“ bei offenem PR in „In Prüfung“. Reihenfolge: Blocker, Laufzeit, Freigabe-Alter, CI.
  * Fehlt `pullRequest.ci` (der Server liefert es nicht), bleibt die Notiz leer.
  */
-export function cardNote(entry: Pick<BoardTask, "task" | "blocked" | "blockerRefs">, now: Date): string {
+export function cardNote(entry: Pick<BoardTask, "task" | "blocked" | "blockerRefs" | "paused">, now: Date): string {
   const { task } = entry;
   if (entry.blockerRefs.length > 0) return `auf ${entry.blockerRefs.join(", ")}`;
   if (task.status === "running" && task.runningSince) {
     const ms = now.getTime() - Date.parse(task.runningSince);
     if (Number.isFinite(ms)) return shortDuration(Math.max(0, ms));
   }
+  // Pausiertes Projekt: Aufgaben, die auf einen neuen Job warten, zeigen das statt der Wartezeit (laufende und beendete nicht).
+  if (entry.paused === true && WAITS_FOR_JOB.has(task.status)) return PAUSED_NOTE;
   if (task.status === "awaiting-approval") {
     const ms = now.getTime() - Date.parse(task.updatedAt);
     if (Number.isFinite(ms)) return `seit ${shortDuration(Math.max(0, ms))}`;

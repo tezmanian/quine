@@ -3,9 +3,11 @@ import { notFound } from "next/navigation";
 import { Badge } from "@/components/ui/badge";
 import { Tabs } from "@/components/tabs";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { ProjectPause } from "@/components/project-pause";
 import { ProjectGeneralFields } from "@/components/project-forms";
 import { SettingsForm, type FormSection } from "@/components/settings-form";
 import { getProject, getProjectSettings, getSettings, listPlugins, listTasks } from "@/lib/api";
+import { isPaused } from "@/lib/pause";
 import { sectionsFor } from "@/lib/settings-form";
 import { projectRows, projectSections, ticketSource } from "@/lib/settings-page";
 import { ServerError } from "@/lib/server-client";
@@ -28,6 +30,7 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
   const tab = (await searchParams).tab === "settings" ? "settings" : "overview";
   let project;
   let plugins: Awaited<ReturnType<typeof listPlugins>> = [];
+  const settings = await getSettings().catch(() => undefined);
   try {
     [project, plugins] = await Promise.all([getProject(id), listPlugins().catch(() => [])]);
   } catch (error) {
@@ -51,6 +54,7 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
           {ticketSource(project, plugins)}
         </p>
       </div>
+      <ProjectPause projectId={id} paused={isPaused(settings, id)} />
       <Tabs
         label="Projekt"
         testId="project-tabs"

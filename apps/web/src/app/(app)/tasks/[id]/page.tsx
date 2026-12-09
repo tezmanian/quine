@@ -115,9 +115,9 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
             </section>
           )}
 
-          <section className="space-y-3" aria-label="Verlauf">
-            <h2 className="text-lg font-semibold">Verlauf</h2>
-            <TaskTimeline entries={timeline} />
+          <section className="space-y-2" aria-label="Letzter Lauf">
+            <h2 className="text-sm font-semibold">Letzter Lauf</h2>
+            <LastRun runs={logRuns} />
           </section>
 
           {(runs.some(showsPatch) || reviews.length > 0 || runs.some((r) => r.summary)) && (
@@ -203,9 +203,9 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
             </dl>
           </section>
 
-          <section className="space-y-2" aria-label="Letzter Lauf">
-            <h2 className="text-sm font-semibold">Letzter Lauf</h2>
-            <LastRun runs={logRuns} />
+          <section className="space-y-3" aria-label="Verlauf">
+            <h2 className="text-lg font-semibold">Verlauf</h2>
+            <TaskTimeline entries={timeline} />
           </section>
         </aside>
       </div>
