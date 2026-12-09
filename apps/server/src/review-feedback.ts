@@ -3,12 +3,17 @@ import { dirname, join } from "node:path";
 import { z } from "zod";
 import type { Id, Logger, Project, ReviewFeedback, ScmProvider, Task } from "@quine/plugin-sdk";
 import { ApiError } from "./errors.js";
+import type { CiRepair, ConflictFix, FeedbackFix } from "./ci-repair.js";
 import type { TrackerRegistry } from "./intake.js";
 import type { PullRequestRef, ScmEntry } from "./pull-requests.js";
+import { MAX_PENDING, MAX_REVIEW_TEXT, TRUNCATED_NOTE, buildOrdersText, buildRefs, isConflictOrder, limitText, orderFromComment, plainName, type Order } from "./quine-commands.js";
+import { REGISTRY, type ChoiceSettingDef, type SettingsService } from "./settings.js";
 import type { TaskService } from "./task-service.js";
 import { neutralize } from "./ticket-comment.js";
 import { hasQuineMarker, mayDecide, parseApprovers } from "./ticket-decision.js";
 import type { UnitOfWork } from "./unit.js";
+
+export { MAX_REVIEW_TEXT, TRUNCATED_NOTE, limitText };
 
 /**
  * Änderungswünsche aus dem PR-Review übernehmen (Entscheidung 0022, Baustein B).
@@ -19,16 +24,24 @@ import type { UnitOfWork } from "./unit.js";
  * Review-Text und den Zeilen-Kommentaren (Datei:Zeile). Fremder Text wird entschärft und auf `MAX_REVIEW_TEXT` Zeichen begrenzt.
  * Beiträge mit Quine-Markierung zählen nie. Projekte ohne Tracker-Plugin lösen nichts aus.
  *
+ * Aufträge per `/quine`-Kommentar (Entscheidung 0027, Baustein B): Kommentare der Unterhaltung des PR (`kind: "comment"`, id `issue:<id>`),
+ * die mit `/quine` beginnen, von Berechtigten (gleiche Regeln; Quine-Markierung zählt nie) werden gemerkt (`pending` in `reviews.json`,
+ * schon entschärft) und in `in-review` zu **einem** Nachbesserungs-Job `fix.kind = "feedback"` gebündelt. Das Sammeln läuft auch in
+ * `queued`/`running`; ausgeführt wird erst in `in-review`. Ein Auftrag zum Konflikt bei nicht mergebarem PR wird allein als
+ * `kind: "conflict"` ausgeführt (auch bei `conflicts.autoResolve = false`). Ein Auftrag setzt `fixRuns` zurück und ignoriert `fix.maxRuns`.
+ * Mit `review.changes = fix` wirkt auch ein Review „Changes requested“ wie ein Auftrag.
+ *
  * Reihenfolge gegen Doppeltes: Erst der Merker der Review-ID in `<dataDir>/reviews.json` (atomar), dann `requestChanges`.
  * Ist die Aufgabe inzwischen nicht mehr `in-review` (409), bleibt der Merker; scheitert die Aktion anders, wird er zurückgenommen.
  * Eine kaputte Datei gilt als „nichts gemerkt“ (mit Warnung). Nur der Server schreibt sie.
  */
 
-/** Höchstlänge des Änderungswunsches aus einem Review (Zeichen, inklusive Hinweis „[gekürzt]“). */
-export const MAX_REVIEW_TEXT = 20_000;
-export const TRUNCATED_NOTE = "[gekürzt]";
-
-export const taskSchema = z.object({ handled: z.record(z.string()).default({}) });
+const orderSchema = z.object({ id: z.string(), author: z.string(), text: z.string(), createdAt: z.string() });
+export const taskSchema = z.object({
+  handled: z.record(z.string()).default({}),
+  /** Gesammelte, noch nicht ausgeführte Aufträge (schon entschärft); fehlt in älteren Dateien */
+  pending: z.array(orderSchema).default([]),
+});
 const stateSchema = z.object({ tasks: z.record(taskSchema).default({}) });
 type State = z.infer<typeof stateSchema>;
 export type ReviewTaskState = z.infer<typeof taskSchema>;
@@ -39,25 +52,18 @@ export interface ReviewFeedbackDeps {
   dataDir: string;
   now: () => Date;
   log: Logger;
+  /** Merker und Einstellen der Nachbesserung (`ci.json`, Besitzer `CiRepair`) */
+  ci: Pick<CiRepair, "taskState" | "updateTask" | "queueFix">;
+  settings: Pick<SettingsService, "resolve">;
 }
+
+const CHANGES = REGISTRY.find((e): e is ChoiceSettingDef => e.key === "review.changes" && e.type === "choice");
 
 type Listing = ScmProvider & Required<Pick<ScmProvider, "listReviewFeedback">>;
 const canList = (scm: ScmProvider): scm is Listing => typeof scm.listReviewFeedback === "function";
 
 const firstLine = (text: string): string => (text.split(/\r?\n/, 1)[0] ?? "").slice(0, 300);
 const message = (error: unknown): string => firstLine(error instanceof Error ? error.message : String(error));
-
-/** Kürzt auf höchstens `max` Zeichen (inklusive Hinweis), ohne ein Surrogat-Paar zu zerreißen. */
-export function limitText(text: string, max: number = MAX_REVIEW_TEXT): string {
-  if (text.length <= max) return text;
-  const note = `\n${TRUNCATED_NOTE}`;
-  let cut = text.slice(0, Math.max(0, max - note.length));
-  if (/[\ud800-\udbff]$/.test(cut)) cut = cut.slice(0, -1);
-  return `${cut}${note}`;
-}
-
-/** Aus fremdem Text einen Namen für eine Zeile machen: keine Backticks, keine Zeilenumbrüche, entschärft. */
-const plainName = (text: string): string => neutralize(text.replace(/[`\r\n]+/g, " ").trim());
 
 /** Eine Zeile je Zeilen-Kommentar; weitere Zeilen des Kommentars werden eingerückt. */
 function commentLine(c: ReviewFeedback): string {
@@ -80,6 +86,8 @@ export function buildReviewText(review: ReviewFeedback, comments: readonly Revie
 }
 
 const reviewOf = (c: ReviewFeedback): string => c.id.split(":", 1)[0] ?? "";
+/** Präfix der id eines Kommentars der Unterhaltung des PR (kein Review): `issue:<id>` */
+const CONVERSATION = "issue";
 
 export class ReviewFeedbackIntake {
   private tasks: Pick<TaskService, "requestChanges"> | undefined;
@@ -122,24 +130,29 @@ export class ReviewFeedbackIntake {
     return true;
   }
 
-  /** Wertet die Reviews eines offenen PR aus. Fehler des SCM werfen (der Aufrufer warnt, die nächste Abfrage versucht es erneut). */
-  async evaluate(task: Task, project: Project, entry: ScmEntry, pr: PullRequestRef): Promise<void> {
+  /**
+   * Wertet Reviews und Kommentare eines offenen PR aus. In `queued`/`running` wird nur gesammelt, in `in-review` auch ausgelöst.
+   * `mergeable` kommt aus `getPullRequest` (`undefined`: unbekannt). Fehler des SCM werfen (der Aufrufer warnt, die nächste Abfrage versucht es erneut).
+   */
+  async evaluate(task: Task, project: Project, entry: ScmEntry, pr: PullRequestRef, mergeable?: boolean): Promise<void> {
     const scm = entry.scm;
     if (!canList(scm)) return; // wie bisher
-    if (task.status !== "in-review" || !this.tasks) return;
+    if (!this.tasks) return;
+    const inReview = task.status === "in-review";
+    if (!inReview && task.status !== "queued" && task.status !== "running") return;
 
     // Ohne Tracker-Plugin gibt es keine `approvers`: nichts auslösen.
     const trackerName = project.trackerPlugin;
     const config = trackerName ? this.deps.trackers.configOf(trackerName) : undefined;
     if (!trackerName || !config) {
       if (this.noteOnce(`no-tracker:${project.id}`)) {
-        this.deps.log.info("Projekt ohne geladenes Tracker-Plugin: Änderungswünsche aus PR-Reviews werden nicht übernommen (approvers fehlt)", { projectId: project.id });
+        this.deps.log.info("Projekt ohne geladenes Tracker-Plugin: Änderungswünsche und /quine-Aufträge aus dem Pull Request werden nicht übernommen (approvers fehlt)", { projectId: project.id });
       }
       return;
     }
     const approvers = parseApprovers(config["approvers"]);
     if (approvers === undefined && this.noteOnce(`approvers-invalid:${trackerName}`)) {
-      this.deps.log.warn(`Konfiguration approvers von ${trackerName} ist ungültig (erwartet: Liste von Logins): niemand darf per PR-Review Änderungen anfordern`);
+      this.deps.log.warn(`Konfiguration approvers von ${trackerName} ist ungültig (erwartet: Liste von Logins): niemand darf per Pull Request Änderungen anfordern`);
     }
 
     const state = await this.load();
@@ -148,24 +161,105 @@ export class ReviewFeedbackIntake {
     const remembered = Object.values(handled).map((t) => Date.parse(t)).filter((t) => !Number.isNaN(t));
     const sinceMs = Math.max(floor ?? Number.NEGATIVE_INFINITY, ...remembered);
     const items = await scm.listReviewFeedback(project.repoUrl, pr.number, Number.isFinite(sinceMs) ? { since: new Date(sinceMs).toISOString() } : undefined);
+    const asFix = (CHANGES ? this.deps.settings.resolve(CHANGES, project.id).value : "replan") === "fix";
 
-    const wishes = items
-      .filter((i) => i.kind === "review" && i.state === "changes_requested" && handled[i.id] === undefined && !hasQuineMarker(i.body))
+    const fresh = items
+      .filter((i) => handled[i.id] === undefined && !hasQuineMarker(i.body))
+      .filter((i) => floor === undefined || !(Date.parse(i.createdAt) < floor)) // auch ohne `since` im Plugin: Was vor dem jüngsten Lauf liegt, gilt als erledigt
       .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
-    for (const review of wishes) {
-      // Auch ohne `since` im Plugin: Was vor dem jüngsten Lauf liegt, gilt als erledigt.
-      if (floor !== undefined && Date.parse(review.createdAt) < floor) continue;
-      if (!mayDecide(approvers, review.author)) {
-        await this.remember(task.id, review);
-        if (this.noteOnce(`denied:${task.id}:${review.id}`)) {
-          this.deps.log.info("Review mit Änderungswünschen von jemandem ohne Berechtigung (approvers) wird nicht übernommen", { taskId: task.id, review: review.id, author: plainName(review.author) });
+    const orders: { item: ReviewFeedback; order: Order }[] = [];
+    let replan: ReviewFeedback | undefined;
+    for (const item of fresh) {
+      const isReview = item.kind === "review" && item.state === "changes_requested";
+      const isOrder = item.kind === "comment" && reviewOf(item) === CONVERSATION && orderFromComment(item) !== undefined;
+      if (!isReview && !isOrder) continue;
+      if (!mayDecide(approvers, item.author)) {
+        await this.remember(task.id, item);
+        if (this.noteOnce(`denied:${task.id}:${item.id}`)) {
+          this.deps.log.info("Änderungswunsch oder /quine-Auftrag von jemandem ohne Berechtigung (approvers) wird nicht übernommen", { taskId: task.id, id: item.id, author: plainName(item.author) });
         }
         continue;
       }
-      const comments = items.filter((i) => i.kind === "comment" && reviewOf(i) === review.id);
-      await this.request(task, review, buildReviewText(review, comments));
-      return; // nach dem Übergang ist die Aufgabe nicht mehr in-review; höchstens ein Review je Abfrage
+      if (isOrder) {
+        const order = orderFromComment(item);
+        if (order) orders.push({ item, order });
+      } else if (asFix) {
+        const comments = items.filter((i) => i.kind === "comment" && reviewOf(i) === item.id);
+        orders.push({ item, order: { id: item.id, author: item.author, text: buildReviewText(item, comments), createdAt: item.createdAt } });
+      } else if (inReview) {
+        replan ??= item; // höchstens ein Review je Abfrage
+      }
     }
+    // Erst der Merker (und die gesammelten Aufträge, in einem Schritt), dann die Aktion.
+    if (orders.length > 0) {
+      await this.mutate((st) => {
+        const t = (st.tasks[task.id] ??= { handled: {}, pending: [] });
+        for (const { item, order } of orders) {
+          t.handled[item.id] = item.createdAt;
+          t.pending.push(order);
+        }
+        t.pending = t.pending.slice(-MAX_PENDING);
+      });
+      this.deps.log.info("Aufträge aus dem Pull Request gemerkt", { taskId: task.id, anzahl: orders.length });
+    }
+    if (replan) {
+      const comments = items.filter((i) => i.kind === "comment" && reviewOf(i) === replan.id);
+      await this.request(task, replan, buildReviewText(replan, comments));
+      return; // nach dem Übergang ist die Aufgabe nicht mehr in-review
+    }
+    if (inReview) await this.trigger(task, project, entry, pr, mergeable);
+  }
+
+  /** In `in-review`: gemerkte Aufträge als **einen** Nachbesserungs-Job einstellen (oder einen beschlossenen Job nachholen). */
+  private async trigger(task: Task, project: Project, entry: ScmEntry, pr: PullRequestRef, mergeable: boolean | undefined): Promise<void> {
+    const scm = entry.scm;
+    const taskState = (await this.load()).tasks[task.id];
+    const pending = taskState?.pending ?? [];
+    const open = await this.deps.ci.taskState(task.id);
+    const stuck = open?.pendingFix;
+    // Ein Auftrag war beschlossen, der Rest (Aufräumen, Umstellung nach `queued`) kam nicht an (Absturz dazwischen): nachholen.
+    if (stuck?.kind === "feedback" || (stuck?.kind === "conflict" && stuck.orderIds !== undefined)) {
+      const done = new Set(stuck.orderIds ?? []);
+      await this.dropPending(task.id, done);
+      if (stuck.kind === "feedback") await this.deps.ci.queueFix(task.id, stuck);
+      return;
+    }
+    if (pending.length === 0) return;
+    if (typeof scm.getChecks !== "function") {
+      if (this.noteOnce(`no-checks:${project.id}`)) this.deps.log.warn("Das SCM-Plugin kann den Kopf-Commit nicht nennen (getChecks): /quine-Aufträge werden nicht ausgeführt", { projectId: project.id });
+      return;
+    }
+    const { headSha } = await scm.getChecks(project.repoUrl, pr.number);
+    // Ein anderer beschlossener, aber noch nicht eingestellter Job (CI, Konflikt) hat Vorrang, solange sein Kopf-Commit noch stimmt.
+    if (stuck && stuck.headSha === headSha) return;
+
+    const conflict = mergeable === false ? pending.find(isConflictOrder) : undefined;
+    let fix: ConflictFix | FeedbackFix;
+    let used: Order[];
+    if (conflict) {
+      used = [conflict]; // der Konflikt-Auftrag läuft allein, die übrigen bleiben für den Folgelauf
+      fix = { kind: "conflict", attempt: 1, headSha, base: entry.defaultBase, orderIds: [conflict.id] };
+    } else {
+      used = pending;
+      fix = { kind: "feedback", attempt: 1, headSha, text: buildOrdersText(pending), refs: buildRefs(pending), orderIds: pending.map((o) => o.id) };
+    }
+    const baseSha = headSha;
+    // Ein Auftrag setzt den Zähler zurück und prüft `fix.maxRuns` nicht: ein Mensch hat ihn gegeben.
+    await this.deps.ci.updateTask(task.id, (t) => {
+      t.fixRuns = 0;
+      if (fix.kind === "conflict") t.conflictHeads[baseSha] = "requested";
+      t.pendingFix = fix;
+    });
+    await this.dropPending(task.id, new Set(used.map((o) => o.id)));
+    this.deps.log.info("Aufträge aus dem Pull Request: Nachbesserungs-Job wird eingestellt", { taskId: task.id, art: fix.kind, anzahl: used.length, commit: headSha.slice(0, 12) });
+    await this.deps.ci.queueFix(task.id, fix);
+  }
+
+  private dropPending(taskId: string, ids: ReadonlySet<string>): Promise<void> {
+    return this.mutate((st) => {
+      const t = st.tasks[taskId];
+      if (t) t.pending = t.pending.filter((o) => !ids.has(o.id));
+    });
   }
 
   private async request(task: Task, review: ReviewFeedback, text: string): Promise<void> {
@@ -196,7 +290,7 @@ export class ReviewFeedbackIntake {
 
   private remember(taskId: string, review: ReviewFeedback): Promise<void> {
     return this.mutate((s) => {
-      (s.tasks[taskId] ??= { handled: {} }).handled[review.id] = review.createdAt;
+      (s.tasks[taskId] ??= { handled: {}, pending: [] }).handled[review.id] = review.createdAt;
     });
   }
 

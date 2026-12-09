@@ -56,6 +56,10 @@ cp worker-plugins.example.json worker-plugins.json
    ```
    Die Web-UI ist danach unter `http://<Server>:3000` erreichbar. Beim ersten Start baut der Worker das Sandbox-Image `quine-sandbox` selbst (mehrere Minuten).
 
+### Abhängigkeiten vor dem Agent installieren (`sandbox.setupCommand`)
+
+In den Projekteinstellungen (Abschnitt „Vorbereitung der Sandbox“) lässt sich ein Befehl setzen, den der Worker nach dem Klonen und vor dem Agent in der Sandbox ausführt. Empfehlung für pnpm-Repos: `pnpm install --frozen-lockfile`. So hat der Agent (auch der Review-Agent) `node_modules` und kann Tests und Typecheck ausführen, statt darauf zu hoffen, dass er selbst installiert. Der Befehl läuft ohne Zugangsdaten und nur mit den Netz-Grenzen der Sandbox; die Registry muss über `QUINE_NETWORK_EXTRA` erreichbar sein (sonst steht im Live-Log ein Hinweis). Die Zeitgrenze `sandbox.setupTimeoutMinutes` (Standard 10 Minuten) gilt je Lauf. Scheitert der Befehl, läuft der Lauf weiter, der Agent erfährt es, und der Pull Request nennt es; bei „Worker erzwingt Prüfung“ endet der Lauf vor dem Push. Der Worker schließt `node_modules/` selbst von Zwischensicherung, Patch und Push aus (nur im Klon des Workers); der Eintrag in `.gitignore` bleibt als Zusatz für lokale Entwickler empfohlen. Wer `node_modules` bewusst einchecken will, kann das über den Worker nicht.
+
 ### Sandbox-Limits
 
 `worker-plugins.json` setzt für kleine Rechner `"memory": "4g", "cpus": "2"` beim Sandbox-Plugin. Anpassen und `docker compose up -d worker`

@@ -5,6 +5,7 @@ import type { CheckRun, Id, Logger, Project, ScmProvider, Task } from "@quine/pl
 import { MAX_EXCERPT, MAX_FAILURES, buildFailures, neutralizeLog, type Failure, type FailureInput } from "./ci-log.js";
 import type { TrackerRegistry } from "./intake.js";
 import type { PullRequestRef, ScmEntry } from "./pull-requests.js";
+import { MAX_PENDING, MAX_REFS, MAX_REVIEW_TEXT } from "./quine-commands.js";
 import { REGISTRY, type IntSettingDef, type SettingsService } from "./settings.js";
 import { withMarker } from "./ticket-comment.js";
 import type { UnitOfWork } from "./unit.js";
@@ -35,16 +36,28 @@ const FIX_SETTING = REGISTRY.find((e): e is IntSettingDef => e.key === "ci.maxFi
 const failureSchema = z.object({ name: z.string(), url: z.string().optional(), log: z.string() });
 const headShaSchema = z.string().regex(/^[0-9a-f]{40,64}$/, "Commit-ID (SHA) erwartet");
 const ciFixSchema = z.object({ kind: z.literal("ci"), attempt: z.number().int().min(1), headSha: headShaSchema, failures: z.array(failureSchema).max(MAX_FAILURES) });
-const conflictFixSchema = z.object({ kind: z.literal("conflict"), attempt: z.number().int().min(1), headSha: headShaSchema, base: z.string().min(1).max(250) });
+/** IDs der Aufträge (`/quine`-Kommentare), aus denen der Job entstand; nur für das Aufräumen nach einem Absturz (Entscheidung 0027, B) */
+const orderIdsSchema = z.array(z.string().max(200)).max(MAX_PENDING).optional();
+const conflictFixSchema = z.object({ kind: z.literal("conflict"), attempt: z.number().int().min(1), headSha: headShaSchema, base: z.string().min(1).max(250), orderIds: orderIdsSchema });
+/** Aufträge per `/quine`-Kommentar (Entscheidung 0027, B): `text` ist der gesammelte, entschärfte Auftragstext, `refs` Autor und Auszug je Kommentar */
+const feedbackFixSchema = z.object({
+  kind: z.literal("feedback"),
+  attempt: z.number().int().min(1),
+  headSha: headShaSchema,
+  text: z.string().min(1).max(MAX_REVIEW_TEXT),
+  refs: z.array(z.object({ author: z.string().max(200), excerpt: z.string().max(200) })).max(MAX_REFS),
+  orderIds: orderIdsSchema,
+});
 /**
- * Der Nachbesserungsauftrag eines build-Jobs (`fix`, Entscheidung 0027): `kind` = `ci` (rote CI, Entscheidung 0022) oder `conflict`
- * (Merge-Konflikt mit dem Ziel-Branch). Ältere Daten (ci.json, Job-Payloads) haben kein `kind` und gelten als `ci`.
+ * Der Nachbesserungsauftrag eines build-Jobs (`fix`, Entscheidung 0027): `kind` = `ci` (rote CI, Entscheidung 0022), `conflict`
+ * (Merge-Konflikt mit dem Ziel-Branch) oder `feedback` (Aufträge per `/quine`-Kommentar bzw. Review). Ältere Daten (ci.json, Job-Payloads) haben kein `kind` und gelten als `ci`.
  */
-export const fixSchema = z.preprocess((v) => (typeof v === "object" && v !== null && !Array.isArray(v) && !("kind" in v) ? { ...v, kind: "ci" } : v), z.discriminatedUnion("kind", [ciFixSchema, conflictFixSchema]));
+export const fixSchema = z.preprocess((v) => (typeof v === "object" && v !== null && !Array.isArray(v) && !("kind" in v) ? { ...v, kind: "ci" } : v), z.discriminatedUnion("kind", [ciFixSchema, conflictFixSchema, feedbackFixSchema]));
 /** Was der Nachbesserungs-Job im Payload bekommt (`fix`). */
 export type Fix = z.infer<typeof fixSchema>;
 export type CiFix = z.infer<typeof ciFixSchema>;
 export type ConflictFix = z.infer<typeof conflictFixSchema>;
+export type FeedbackFix = z.infer<typeof feedbackFixSchema>;
 
 const commitSchema = z.object({
   state: z.enum(["rerun-requested", "repaired", "commented"]),
@@ -237,7 +250,7 @@ export class CiRepair {
 
   /** `fix-requested` (`in-review` → `queued`, Plan bleibt freigegeben); verboten (nicht mehr `in-review`) = keine Änderung. */
   async queueFix(taskId: Id, fix: Fix): Promise<void> {
-    const reason = fix.kind === "ci" ? `CI rot, Reparatur ${fix.attempt}` : `Merge-Konflikt mit ${fix.base}, Nachbesserung ${fix.attempt}`;
+    const reason = fix.kind === "ci" ? `CI rot, Reparatur ${fix.attempt}` : fix.kind === "feedback" ? "Auftrag aus dem Pull Request, Nachbesserung" : `Merge-Konflikt mit ${fix.base}, Nachbesserung ${fix.attempt}`;
     await this.deps.uow.run((tx, out) => this.deps.workflow.tryApply(tx, taskId, "fix-requested", out, reason));
   }
 

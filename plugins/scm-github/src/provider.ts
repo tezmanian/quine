@@ -250,9 +250,11 @@ export class GithubProvider implements ScmProvider {
   // ---- Review (Entscheidung 0022, Baustein B) ------------------------------
 
   /**
-   * Reviews und Zeilen-Kommentare eines PR (je höchstens MAX_PAGES Seiten zu 100). Nur Beiträge mit `author_association`
-   * OWNER, MEMBER oder COLLABORATOR; PENDING und DISMISSED entfallen. `since` gilt nur für Reviews (`submitted_at`); Zeilen-Kommentare
-   * kommen nur zu Reviews im Ergebnis, mit id `<reviewId>:<commentId>`.
+   * Reviews, Zeilen-Kommentare und Kommentare der Unterhaltung eines PR (je höchstens MAX_PAGES Seiten zu 100). Nur Beiträge mit
+   * `author_association` OWNER, MEMBER oder COLLABORATOR; PENDING und DISMISSED entfallen. `since` gilt für Reviews
+   * (`submitted_at`) und Unterhaltungs-Kommentare (`created_at`; ein bearbeiteter alter Kommentar kommt nicht neu). Zeilen-Kommentare
+   * kommen nur zu Reviews im Ergebnis, mit id `<reviewId>:<commentId>`. Unterhaltungs-Kommentare (`issues.listComments`) haben
+   * `kind: "comment"`, keine Datei und die id `issue:<commentId>`; sie kommen auch, wenn es keine Reviews gibt (Entscheidung 0027, B).
    */
   async listReviewFeedback(repoUrl: string, number: number, opts?: { since?: IsoDate }): Promise<ReviewFeedback[]> {
     const ref = parseRepoUrl(repoUrl);
@@ -269,28 +271,39 @@ export class GithubProvider implements ScmProvider {
         }
         if (res.data.length < 100) break;
       }
-      if (reviews.length === 0) return reviews;
-      const wanted = new Set(reviews.map((r) => r.id));
       const comments: ReviewFeedback[] = [];
+      if (reviews.length > 0) {
+        const wanted = new Set(reviews.map((r) => r.id));
+        for (let page = 1; page <= MAX_PAGES; page++) {
+          const res = await octokit.rest.pulls.listReviewComments({ ...ref, pull_number: number, per_page: 100, page, request: { signal } });
+          for (const c of res.data) {
+            if (c.pull_request_review_id === null || c.pull_request_review_id === undefined) continue;
+            if (!wanted.has(String(c.pull_request_review_id)) || !c.user || !TRUSTED_ASSOCIATIONS.includes(c.author_association ?? "")) continue;
+            const line = c.line ?? c.original_line;
+            comments.push({
+              id: `${c.pull_request_review_id}:${c.id}`,
+              author: c.user.login,
+              kind: "comment",
+              body: c.body ?? "",
+              path: c.path,
+              ...(typeof line === "number" ? { line } : {}),
+              createdAt: c.created_at,
+            });
+          }
+          if (res.data.length < 100) break;
+        }
+      }
+      const conversation: ReviewFeedback[] = [];
       for (let page = 1; page <= MAX_PAGES; page++) {
-        const res = await octokit.rest.pulls.listReviewComments({ ...ref, pull_number: number, per_page: 100, page, request: { signal } });
+        const res = await octokit.rest.issues.listComments({ ...ref, issue_number: number, per_page: 100, page, request: { signal } });
         for (const c of res.data) {
-          if (c.pull_request_review_id === null || c.pull_request_review_id === undefined) continue;
-          if (!wanted.has(String(c.pull_request_review_id)) || !c.user || !TRUSTED_ASSOCIATIONS.includes(c.author_association ?? "")) continue;
-          const line = c.line ?? c.original_line;
-          comments.push({
-            id: `${c.pull_request_review_id}:${c.id}`,
-            author: c.user.login,
-            kind: "comment",
-            body: c.body ?? "",
-            path: c.path,
-            ...(typeof line === "number" ? { line } : {}),
-            createdAt: c.created_at,
-          });
+          if (!c.user || !TRUSTED_ASSOCIATIONS.includes(c.author_association ?? "")) continue;
+          if (since !== undefined && !(Date.parse(c.created_at) >= since)) continue;
+          conversation.push({ id: `issue:${c.id}`, author: c.user.login, kind: "comment", body: c.body ?? "", createdAt: c.created_at });
         }
         if (res.data.length < 100) break;
       }
-      return [...reviews, ...comments];
+      return [...reviews, ...comments, ...conversation];
     });
   }
 
