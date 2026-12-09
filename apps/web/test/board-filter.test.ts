@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { groupBoard } from "@/lib/board";
 import { boardHref, filterTasks, needsYou, parseBoardQuery, resetHref } from "@/lib/board-filter";
 import type { TaskView } from "@/lib/types";
 
@@ -84,5 +85,19 @@ describe("needsYou", () => {
   });
   it("gilt nur für das gewählte Projekt", () => {
     expect(needsYou([task({ status: "in-review", projectId: "p2" })], "p1")).toEqual([]);
+  });
+});
+
+describe("filterTasks zusammen mit groupBoard(include)", () => {
+  it("Aus Tickets und Suche behalten die Notiz der Karte", () => {
+    const dep = task({ title: "Basis", status: "running" });
+    const waiting = ticket("7", { title: "Folge", dependsOn: [dep.id] });
+    const all = [dep, waiting];
+    for (const query of [{ filter: "tickets" as const }, { q: "#7" }]) {
+      const shown = filterTasks(all, query);
+      const entries = groupBoard(all, { include: new Set(shown.map((t) => t.id)) }).flatMap((c) => c.tasks);
+      expect(entries.map((e) => e.task.id)).toEqual([waiting.id]);
+      expect(entries[0]?.waitingFor.map((w) => w.id)).toEqual([dep.id]);
+    }
   });
 });

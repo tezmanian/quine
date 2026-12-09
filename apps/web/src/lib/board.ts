@@ -77,15 +77,20 @@ const compare = (a: TaskView, b: TaskView): number => a.priority - b.priority ||
  * Gruppiert Aufgaben in Spalten nach Zustand. Innerhalb einer Spalte steht die wichtigste zuerst (kleinere Zahl = höhere
  * Priorität, bei Gleichstand die ältere). Blockierte Aufgaben (`blockedBy`, Entscheidung 0005, Punkt 7) sind markiert.
  * Archivierte Aufgaben (`archived`) fehlen. In den Endzuständen zeigt die Spalte je Projekt höchstens `maxCards` Karten
- * (Wert des Projekts der Aufgabe); `total` zählt alle. Leere Spalten bleiben nur, wenn sie zu `keep` gehören; Zustände, die das Board nicht kennt, kommen ans Ende.
+ * (Wert des Projekts der Aufgabe); `total` zählt alle. `include` (Aufgaben-IDs) bestimmt, welche Aufgaben als Karten erscheinen;
+ * Abhängigkeiten (`waitingFor`, `blockerRefs`) werden trotzdem in allen übergebenen Aufgaben nachgeschlagen. Leere Spalten bleiben nur, wenn sie zu `keep` gehören; Zustände, die das Board nicht kennt, kommen ans Ende.
  */
-export function groupBoard(tasks: readonly TaskView[], options: { keep?: readonly string[]; maxCards?: (projectId: string) => number } = {}): BoardColumn[] {
+export function groupBoard(
+  tasks: readonly TaskView[],
+  options: { keep?: readonly string[]; maxCards?: (projectId: string) => number; include?: ReadonlySet<string> } = {},
+): BoardColumn[] {
   const byId = new Map(tasks.map((t) => [t.id, t]));
   const keep = new Set(options.keep ?? []);
   const known = new Set<string>(BOARD_ORDER);
   const byStatus = new Map<string, TaskView[]>();
   for (const task of tasks) {
     if (task.archived === true) continue;
+    if (options.include && !options.include.has(task.id)) continue;
     const list = byStatus.get(task.status) ?? [];
     list.push(task);
     byStatus.set(task.status, list);

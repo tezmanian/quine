@@ -24,7 +24,7 @@ export default async function BoardPage({ searchParams }: { searchParams: Promis
   const query = parseBoardQuery(param, selectedProjectId(param, projects));
   const shown = filterTasks(tasks, query);
   const hits = shown.filter((t) => t.archived !== true).length;
-  const columns = groupBoard(shown, { keep: ["planning", "awaiting-approval", "running", "in-review", "done"], maxCards: maxCardsOf(settings) });
+  const columns = groupBoard(tasks, { include: new Set(shown.map((t) => t.id)), keep: ["planning", "awaiting-approval", "running", "in-review", "done"], maxCards: maxCardsOf(settings) });
   const now = new Date();
 
   return (
