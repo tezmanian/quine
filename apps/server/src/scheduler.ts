@@ -22,6 +22,9 @@ export type ExternalBlocker = (taskId: Id, context: { task: Task; project: Proje
 /** Plant das Projekt schon vor den Abhängigkeiten (`deps.planEarly`)? */
 export type PlanEarly = (projectId: Id) => boolean;
 
+/** Ist das Projekt pausiert (`project.paused`)? Dann vergibt der Scheduler keine neuen Jobs für seine Aufgaben. */
+export type IsPaused = (projectId: Id) => boolean;
+
 export interface Candidate {
   task: Task;
   project: Project;
@@ -43,6 +46,7 @@ export interface ReviewSource {
  * „auf Zug“: Erst wenn ein Worker `claim` ruft, wird die beste Aufgabe zu einem
  * Job. Dadurch gilt zum Zeitpunkt der Vergabe immer der aktuelle Stand:
  *
+ * - pausierte Projekte (`project.paused`) bekommen keine neuen Jobs; ihre Aufgaben warten unverändert,
  * - `maxParallelRuns` je Projekt (Läufe `queued`/`running` zählen),
  * - Priorität (0 = höchste), bei Gleichstand die ältere Aufgabe,
  * - `isExternallyBlocked`: `plan` und `build` warten auch auf offene Blocker ohne Quine-Aufgabe;
@@ -58,7 +62,13 @@ export class Scheduler {
   constructor(
     private externalBlocker?: ExternalBlocker,
     private planEarly?: PlanEarly,
+    private isPaused?: IsPaused,
   ) {}
+
+  /** Bindet die Abfrage `project.paused` nachträglich (sie kommt aus den Einstellungen). */
+  setIsPaused(fn: IsPaused | undefined): void {
+    this.isPaused = fn;
+  }
 
   /** Bindet die Kandidaten für `review` nachträglich (der Review-Agent entsteht nach dem Scheduler). */
   setReviewSource(source: ReviewSource | undefined): void {
@@ -105,6 +115,7 @@ export class Scheduler {
         projects.set(task.projectId, project);
       }
       if (!project) continue;
+      if (this.isPaused?.(project.id)) continue;
       if ((load.get(project.id) ?? 0) >= project.maxParallelRuns) continue;
       const runs = await tx.runs.list({ taskId: task.id });
       if (runs.some((r) => IN_PROGRESS.has(r.status))) continue;
