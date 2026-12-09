@@ -389,6 +389,11 @@ export class Intake {
     return this.enqueue(async () => {
       const task = (await this.deps.uow.read.tasks.list({ projectId: project.id })).find((t) => t.source.kind === "tracker" && t.source.externalId === issue.externalId);
       if (!task) return;
+      // Endzustand: ein von Hand wieder geöffnetes Issue nicht wieder schließen und nicht umlabeln.
+      if (task.status === "done" || task.status === "cancelled") {
+        this.deps.log.debug("Status-Label nicht abgeglichen: Aufgabe im Endzustand", { taskId: task.id, status: task.status });
+        return;
+      }
       // Hat sich der Status seit der Abfrage geändert, ist der Labelstand veraltet; die Rückmeldung zur Änderung läuft über `onStatus`.
       if (Date.parse(task.updatedAt) > snapshotAt) return;
       const state = await this.load();

@@ -1962,6 +1962,19 @@ describe("Ticket-Annahme: Abgleich der Status-Labels", () => {
     expect((listCalls(h)[1]?.["query"] as { since?: string }).since).toBeUndefined();
   });
 
+  it.each(["done", "cancelled"] as const)("von Hand wieder geöffnetes Issue einer Aufgabe im Endzustand (%s): kein setStatus", async (status) => {
+    const h = await setup();
+    const { task } = await awaiting(h);
+    await h.quine.storage.tasks.update(task.id, { status, updatedAt: "2020-01-01T00:00:00.000Z" });
+    await settle(h);
+    h.tracker.issues[0]!.labels = ["quine"];
+    h.tracker.calls.length = 0;
+    await h.quine.intake.pollOnce();
+    await h.quine.intake.pollOnce();
+    expect(statusCalls(h)).toEqual([]);
+    expect(errors(h)).toEqual([]);
+  });
+
   it("offener status-Eintrag in der outbox, Chat-Aufgaben und Issues ohne Aufgabe: kein Abgleich-Aufruf", async () => {
     const h = await setup();
     const { project, task } = await awaiting(h);

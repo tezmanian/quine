@@ -12,7 +12,6 @@ export const LABEL_RESTART = "quine:neustart";
 /** Höchstlänge des Hinweises beim Neustart (fremde Eingabe, landet im Prompt des neuen Plans). */
 export const MAX_RESTART_NOTE = 20_000;
 
-/** Höchstlänge des Ablehnungsgrundes (fremde Eingabe, landet im Prompt des nächsten Plans). */
 /** Präfix der Status-Labels, die der Tracker-Adapter setzt (`quine:<status>`). */
 export const STATUS_LABEL_PREFIX = "quine:";
 
@@ -27,6 +26,7 @@ export function statusLabelMatches(labels: readonly string[], status: string): b
   return own.length === 1 && own[0] === `${STATUS_LABEL_PREFIX}${status}`;
 }
 
+/** Höchstlänge des Ablehnungsgrundes (fremde Eingabe, landet im Prompt des nächsten Plans). */
 export const MAX_REASON = 10_000;
 
 export const NO_REASON_HINT = "Bitte zuerst den Grund als Kommentar schreiben, dann das Label erneut setzen.";
