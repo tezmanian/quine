@@ -82,3 +82,9 @@ export function cardNote(entry: Pick<BoardTask, "task" | "blocked" | "blockerRef
   if (task.status === "in-review" && task.pullRequest?.ci === "failed") return "CI rot";
   return "";
 }
+
+/** Notiz einer Karte mit laufendem Job: „baut · worker-ab12 · 12 min“; ohne `now` (vor dem Mount im Browser) ohne Laufzeit. */
+export function jobNote(job: { kindText: string; shortName: string; startedAt: string }, now: Date | undefined): string {
+  const ms = now ? now.getTime() - Date.parse(job.startedAt) : Number.NaN;
+  return [job.kindText, job.shortName, Number.isFinite(ms) ? shortDuration(Math.max(0, ms)) : undefined].filter((x) => x !== undefined).join(" · ");
+}
