@@ -28,6 +28,7 @@ const checks = (h: Harness, number: number, headSha: string, runs: CheckState["r
 const calls = (h: Harness, method: string) => h.scm.calls.filter((c) => c["method"] === method);
 const comments = (h: Harness) => calls(h, "comment").map((c) => String(c["body"]));
 const ciComments = (h: Harness) => comments(h).filter((b) => b.includes("quine:ci-failed"));
+const ciFix = (c: ClaimResult | undefined) => (c?.fix?.kind === "ci" ? c.fix : undefined);
 const poll = (h: Harness) => h.quine.pullRequests.pollOnce();
 const setMax = async (h: Harness, projectId: string, value: number | null) => {
   expect((await h.api("PATCH", `/api/projects/${projectId}/settings`, { "ci.maxFixAttempts": value })).status).toBe(200);
@@ -115,9 +116,9 @@ describe("rot → rot: Reparatur", () => {
     expect(calls(h, "rerunFailedChecks")).toHaveLength(1);
 
     const claim = await h.claim({ kinds: ["build"] });
-    expect(claim?.fix).toMatchObject({ attempt: 1, headSha: SHA1 });
-    expect(claim?.fix?.failures).toHaveLength(1);
-    const failure = claim?.fix?.failures[0];
+    expect(claim?.fix).toMatchObject({ kind: "ci", attempt: 1, headSha: SHA1 });
+    expect(ciFix(claim)?.failures).toHaveLength(1);
+    const failure = ciFix(claim)?.failures[0];
     expect(failure).toMatchObject({ name: "build", url: "https://example.test/acme/widgets/actions/runs/3" });
     expect(failure?.log).toContain("FAIL test/login.test.ts (3)");
     expect(failure?.log).not.toContain("\u001b");
@@ -136,7 +137,7 @@ describe("rot → rot: Reparatur", () => {
     checks(h, pr, SHA1, [run(1, "build", "failure")]);
     await poll(h); // ohne rerunFailedChecks direkt Reparatur
     const claim = await h.claim({ kinds: ["build"] });
-    const log = claim?.fix?.failures[0]?.log ?? "";
+    const log = ciFix(claim)?.failures[0]?.log ?? "";
     expect(log).toContain("boss@​example.test");
     expect(log).not.toContain("<!--");
     expect(log).toContain("&lt;!--");
@@ -205,7 +206,7 @@ describe("rot → rot: Reparatur", () => {
     checks(h, pr, SHA1, [run(1, "build", "failure")]);
     await poll(h);
     expect((await h.getTask(t.id)).status).toBe("queued");
-    expect((await h.claim({ kinds: ["build"] }))?.fix?.failures[0]?.log).toContain("nicht lesbar");
+    expect(ciFix(await h.claim({ kinds: ["build"] }))?.failures[0]?.log).toContain("nicht lesbar");
   });
 
   it("höchstens drei Läufe im Payload", async () => {
@@ -213,7 +214,7 @@ describe("rot → rot: Reparatur", () => {
     const { pr } = await inReview(h);
     checks(h, pr, SHA1, [1, 2, 3, 4, 5].map((i) => run(i, `job${i}`, "failure")));
     await poll(h);
-    expect((await h.claim({ kinds: ["build"] }))?.fix?.failures.map((f) => f.name)).toEqual(["job1", "job2", "job3"]);
+    expect(ciFix(await h.claim({ kinds: ["build"] }))?.failures.map((f) => f.name)).toEqual(["job1", "job2", "job3"]);
   });
 
   it("holt eine nicht angekommene Umstellung nach queued nach (Absturz zwischen Merker und Aktion)", async () => {
@@ -230,7 +231,7 @@ describe("rot → rot: Reparatur", () => {
     const project = (await h.quine.storage.projects.get(task.projectId))!;
     await ci.evaluate(task, project, h.quine.pullRequests["deps"].scm.get(project.scmPlugin)!, { number: pr, url: "x" });
     expect((await h.getTask(t.id)).status).toBe("queued");
-    expect(await ci.pendingFor(t.id)).toMatchObject({ attempt: 1, headSha: SHA1 });
+    expect(await ci.pendingFor(t.id)).toMatchObject({ kind: "ci", attempt: 1, headSha: SHA1 });
   });
 });
 
@@ -408,7 +409,7 @@ describe("Worker-API: fix im Payload", () => {
   it("claim meldet fix; ein Job ohne Reparatur hat keins", async () => {
     const h = await setup({ scmWithChecks: true, scmWithoutRerun: true });
     const { claim } = await repairClaim(h);
-    expect(claim.fix).toMatchObject({ attempt: 1, headSha: SHA1 });
+    expect(claim.fix).toMatchObject({ kind: "ci", attempt: 1, headSha: SHA1 });
     const plain = await setup();
     const p = await plain.project({ automation: "autopilot" });
     await plain.queued((await plain.task(p.id)).id);

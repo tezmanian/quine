@@ -152,9 +152,10 @@ export class TaskService {
    * `source: "review"` (Änderungswunsch aus dem PR-Review, Entscheidung 0022): Der Text ist schon entschärft, und der Kommentar im PR
    * bekommt eine Quine-Markierung, damit er nie als Feedback gelesen wird.
    * `source: "review-agent"` (Review-Agent mit `gate`, Baustein C): wie `review`, aber mit eigener Markierung `review-agent`. Nur die
-   * anderen Quellen (Web-UI, PR-Review) sind menschlich und setzen den Zähler des Gates zurück; der Review-Agent nie.
+   * `source: "fix"` (Nachbesserung über den Plan hinaus, Entscheidung 0027): Markierung `fix`, setzt den Zähler des Gates ebenfalls nie zurück.
+   * Die anderen Quellen (Web-UI, PR-Review) sind menschlich und setzen den Zähler des Gates zurück; der Review-Agent nie.
    */
-  async requestChanges(id: Id, comment: string, source?: "review" | "review-agent"): Promise<{ task: Task; prCommented: boolean }> {
+  async requestChanges(id: Id, comment: string, source?: "review" | "review-agent" | "fix"): Promise<{ task: Task; prCommented: boolean }> {
     const stamp = this.deps.now().toISOString();
     const target = await this.deps.uow.run(async (tx, out) => {
       const task = await tx.tasks.get(id);
@@ -167,7 +168,7 @@ export class TaskService {
       const updated = await tx.tasks.update(id, { body });
       return { task: updated, project, pr };
     });
-    if (source !== "review-agent") {
+    if (source !== "review-agent" && source !== "fix") {
       // Ein Mensch hat Änderungen verlangt: Der Review-Agent darf wieder einmal Änderungen verlangen.
       await this.reviewAgent?.resetGate(id).catch((error: unknown) => this.deps.log.warn("review-agent.json: Zähler konnte nicht zurückgesetzt werden", { taskId: id, message: (error instanceof Error ? error.message : String(error)).split("\n")[0] }));
     }
@@ -176,7 +177,7 @@ export class TaskService {
     if (target.project && entry && target.pr) {
       try {
         const text = `Änderungen angefordert: ${comment}`;
-        await entry.scm.comment(target.project.repoUrl, target.pr.number, source === "review" ? withMarker(text, "review-feedback", id) : source === "review-agent" ? withMarker(text, "review-agent", id) : text);
+        await entry.scm.comment(target.project.repoUrl, target.pr.number, source === "review" ? withMarker(text, "review-feedback", id) : source === "review-agent" ? withMarker(text, "review-agent", id) : source === "fix" ? withMarker(text, "fix", id) : text);
         prCommented = true;
       } catch (error) {
         this.deps.log.warn("Kommentar am Pull Request fehlgeschlagen", { taskId: id, message: (error instanceof Error ? error.message : String(error)).split("\n")[0] });
