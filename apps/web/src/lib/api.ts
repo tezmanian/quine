@@ -71,3 +71,6 @@ export const createLocalUser = (body: { login: string; displayName?: string; rol
 export const resetUserPassword = (id: string): Promise<OneTimePasswordResult> => serverFetch(`/api/users/${enc(id)}/password-reset`, { method: "POST" });
 export const changePassword = (body: { oldPassword: string; newPassword: string }): Promise<void> => serverFetch("/api/auth/local/password", { method: "POST", body });
 export const getUserNames = (): Promise<UserName[]> => serverFetch("/api/users/names");
+/** Eine Seite der Aufgabenliste mit Filtern (`status`, `projectId`, `q`, `from`, `to`, `archived`, `sort`, `dir`, `limit`, `offset`); `total` zählt nach dem Filtern. */
+export const listTasksPage = (params: Record<string, string>): Promise<{ items: TaskView[]; total: number }> =>
+  serverFetch(`/api/tasks?${new URLSearchParams(params).toString()}`);

@@ -2,6 +2,7 @@ import type { NavIcon } from "@/lib/nav";
 
 const PATHS: Record<NavIcon, string> = {
   board: "M3 4h5v16H3zM10 4h5v10h-5zM17 4h4v13h-4z",
+  archive: "M3 4h18v4H3zM5 8v11h14V8M10 12h4",
   send: "M22 2 11 13M22 2l-7 20-4-9-9-4z",
   projects: "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
   plugins: "M9 2v4M15 2v4M6 6h12v5a6 6 0 0 1-12 0zM12 17v5",
