@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { UI_TOKEN } from "../playwright.config";
+import { SERVER_PORT, UI_TOKEN, WORKER_TOKEN } from "../playwright.config";
 
 /**
  * Smoke-Test (Entscheidung 0013, Punkt 5): Projekt anlegen, Aufgabe senden, Plan freigeben, Live-Log sehen, Aufgabe wird
@@ -129,10 +129,35 @@ test("schmales Fenster: Menü per Tastatur öffnen und mit Escape schließen", a
   await expect(page.getByRole("navigation", { name: "Hauptmenü" })).toBeHidden();
 });
 
-test("Worker: Panel in der Seitenleiste per Klick und Tastatur, Escape schließt, Seite /workers", async ({ page }) => {
+test("Worker: Panel in der Seitenleiste per Klick und Tastatur, Escape schließt, Link zur Aufgabe, Seite /workers", async ({ page, request }) => {
+  // ---- Eine Aufgabe mit eindeutigem Titel (Projekt „E2E-Projekt“ aus dem ersten Test)
+  const title = `Worker-Sicht ${Date.now()}`;
+  await page.goto("/chat");
+  await page.getByLabel("Was soll gemacht werden?").fill(title);
+  await page.getByRole("button", { name: "Aufgabe senden" }).click();
+  await expect(page).toHaveURL(/\/tasks\/[0-9a-f-]{36}$/);
+  await expect(page.getByTestId("task-title")).toHaveText(title);
+  const taskId = /\/tasks\/([0-9a-f-]{36})$/.exec(page.url())?.[1] ?? "";
+
+  // ---- Ein fester Fake-Worker mit einem Job auf dieser Aufgabe (eigene workerId, der echte Worker überschreibt ihn nicht)
+  const report = (jobs: unknown[]) => ({
+    headers: { authorization: `Bearer ${WORKER_TOKEN}` },
+    data: {
+      workerId: "worker-e2e-fake",
+      effective: { "worker.concurrency": { value: 1, source: "default" }, "agent.timeoutMs": { value: 600000, source: "default" } },
+      jobs,
+    },
+  });
+  const res = await request.post(
+    `http://127.0.0.1:${SERVER_PORT}/worker/settings`,
+    report([{ jobId: "e2e-fake-job", runId: "e2e-fake-run", taskId, kind: "plan", startedAt: new Date().toISOString() }]),
+  );
+  expect(res.ok()).toBe(true);
+
+  // ---- Panel: Klick, Escape, Tastatur
   await page.goto("/");
   const toggle = page.getByTestId("worker-usage");
-  await expect(toggle).toContainText(/Worker: (\d+ von \d+ Plätzen belegt|keiner gemeldet)/);
+  await expect(toggle).toContainText(/Worker: \d+ von \d+ Plätzen belegt/);
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
   await toggle.click();
   await expect(toggle).toHaveAttribute("aria-expanded", "true");
@@ -141,20 +166,31 @@ test("Worker: Panel in der Seitenleiste per Klick und Tastatur, Escape schließt
   await expect(page.getByTestId("worker-panel")).toBeHidden();
   await expect(toggle).toBeFocused();
   await page.keyboard.press("Enter"); // per Tastatur öffnen
-  await expect(page.getByTestId("worker-panel")).toBeVisible();
-  // Läuft gerade ein Job, führt sein Link zur Aufgabe
-  const link = page.getByTestId("worker-job-link").first();
-  if (await link.count()) {
-    await link.click();
-    await expect(page).toHaveURL(/\/tasks\//);
-  } else {
-    await page.getByTestId("worker-panel-all").click();
-    await expect(page).toHaveURL(/\/workers$/);
-  }
-  await page.goto("/workers");
+  const panel = page.getByTestId("worker-panel");
+  await expect(panel).toBeVisible();
+  await expect(panel).toContainText("worker-e2e-fake");
+
+  // ---- Der Link führt zur Aufgabe
+  const link = panel.getByTestId("worker-job-link").filter({ hasText: title });
+  await expect(link).toBeVisible();
+  await link.click();
+  await expect(page).toHaveURL(new RegExp(`/tasks/${taskId}$`));
+  await expect(page.getByTestId("task-title")).toHaveText(title);
+
+  // ---- „Alle Worker“ führt zu /workers
+  await page.goto("/");
+  await toggle.click();
+  await page.getByTestId("worker-panel-all").click();
+  await expect(page).toHaveURL(/\/workers$/);
+
+  // ---- Seite /workers: derselbe Job samt Link
   await expect(page.getByRole("heading", { name: "Worker" })).toBeVisible();
-  await expect(page.getByTestId("workers-list").or(page.getByTestId("workers-empty"))).toBeVisible();
+  await expect(page.getByTestId("workers-list")).toContainText("worker-e2e-fake");
+  await expect(page.getByTestId("workers-list").getByRole("link", { name: new RegExp(title) })).toBeVisible();
   await expect(page.getByRole("navigation", { name: "Hauptmenü" }).getByRole("link", { name: "Einstellungen" })).toHaveAttribute("aria-current", "page");
   await page.goto("/settings");
   await expect(page.getByTestId("settings-workers-link")).toHaveAttribute("href", "/workers");
+
+  // ---- Fake-Worker ohne Jobs erneut melden, damit er die Zählung nicht dauerhaft belegt
+  await request.post(`http://127.0.0.1:${SERVER_PORT}/worker/settings`, report([]));
 });
