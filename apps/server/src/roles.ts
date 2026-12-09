@@ -20,12 +20,15 @@ export const ROUTE_ACCESS: Readonly<Record<string, Access>> = {
   "POST /api/auth/:provider/start": "public",
   "POST /api/auth/:provider/complete": "public",
   "POST /api/auth/logout": "viewer",
+  "POST /api/auth/local/password": "viewer",
   "GET /api/me": "viewer",
   "POST /api/events-ticket": "viewer",
   // Benutzer verwalten
   "GET /api/users": "admin",
   "GET /api/users/names": "viewer",
   "PATCH /api/users/:id": "admin",
+  "POST /api/users": "admin",
+  "POST /api/users/:id/password-reset": "admin",
   // Ansehen
   "GET /api/projects": "viewer",
   "GET /api/projects/:id": "viewer",
@@ -106,7 +109,7 @@ export const UI_ACTIONS = {
   configurePlugins: ["PUT /api/plugins/*"],
   saveSettings: ["PATCH /api/settings"],
   deletePatch: ["DELETE /api/runs/:id/patch"],
-  manageUsers: ["GET /api/users", "PATCH /api/users/:id"],
+  manageUsers: ["GET /api/users", "PATCH /api/users/:id", "POST /api/users", "POST /api/users/:id/password-reset"],
   transferData: ["POST /api/export", "POST /api/import/preview", "POST /api/import"],
 } as const satisfies Record<string, readonly string[]>;
 
@@ -117,6 +120,7 @@ export const UI_ACTION_EXCEPTIONS: Readonly<Record<string, string>> = {
   "POST /api/auth/:provider/start": "Anmeldung, ohne Sitzung (public)",
   "POST /api/auth/:provider/complete": "Anmeldung, ohne Sitzung (public)",
   "POST /api/auth/logout": "jeder angemeldete Benutzer darf sich abmelden",
+  "POST /api/auth/local/password": "jeder angemeldete Benutzer darf sein eigenes Passwort ändern (Entscheidung 0023)",
   "POST /api/events-ticket": "technisch: Ticket für die Live-Verbindung, kein Knopf",
 };
 

@@ -67,7 +67,7 @@ describe("useCan liest actions aus dem Kontext", () => {
 
 describe("TaskControls: Neustart", () => {
   const member: CurrentUser = { role: "member", actions: { retryTask: true, cancelTask: true } };
-  const controls = (status: string): string => render(member, createElement(TaskControls, { taskId: "t1", status, pendingPlan: undefined }));
+  const controls = (status: string): string => render(member, createElement(TaskControls, { taskId: "t1", status }));
 
   it("bei cancelled: „Wieder öffnen“ mit derselben Aktion retry, ohne Abbrechen", () => {
     const html = controls("cancelled");
@@ -85,6 +85,6 @@ describe("TaskControls: Neustart", () => {
 
   it("bei done und ohne Recht gibt es keinen Knopf", () => {
     expect(controls("done")).not.toContain("retry-task");
-    expect(render({ role: "viewer", actions: {} }, createElement(TaskControls, { taskId: "t1", status: "cancelled", pendingPlan: undefined }))).not.toContain("retry-task");
+    expect(render({ role: "viewer", actions: {} }, createElement(TaskControls, { taskId: "t1", status: "cancelled" }))).not.toContain("retry-task");
   });
 });

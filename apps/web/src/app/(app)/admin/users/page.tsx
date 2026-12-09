@@ -1,7 +1,8 @@
 import { UserRow } from "@/components/admin-users";
 import { SettingsNav } from "@/components/settings-nav";
 import { Alert } from "@/components/ui/alert";
-import { listUsers } from "@/lib/api";
+import { CreateUserForm } from "@/components/create-user-form";
+import { getProviders, listUsers } from "@/lib/api";
 import { currentUser } from "@/lib/current";
 import { can } from "@/lib/permissions";
 
@@ -29,6 +30,8 @@ export default async function UsersPage() {
     );
   }
   const users = await listUsers();
+  // „Benutzer anlegen“ gibt es nur, wenn ein Formular-Anbieter (auth-local) aktiv ist.
+  const hasLocal = (await getProviders().catch(() => [])).some((p) => p.id === "local" && p.kind === "form");
   return (
     <div className="space-y-4">
       <SettingsNav current="users" showUsers showTransfer={can(me, "transferData")} />
@@ -36,6 +39,7 @@ export default async function UsersPage() {
       <p className="text-sm text-muted-foreground">
         Neue Benutzer legt die Anmeldung an (Freigabe über <code>allowedUsers</code>/<code>allowedGroups</code> des auth-Plugins). Der letzte aktive Admin lässt sich weder herabstufen noch sperren.
       </p>
+      {hasLocal && <CreateUserForm />}
       <table className="w-full text-left" data-testid="user-table">
         <thead>
           <tr className="border-b text-sm text-muted-foreground">
