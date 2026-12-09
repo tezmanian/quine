@@ -1,3 +1,5 @@
+import { PAUSED_SUFFIX } from "./pause";
+
 /** Projektauswahl der Seitenleiste: `?project=<id>` (gilt für das Board, andere Seiten ignorieren es). */
 export const PROJECT_PARAM = "project";
 export const ALL_PROJECTS_LABEL = "Alle Projekte";
@@ -5,6 +7,8 @@ export const ALL_PROJECTS_LABEL = "Alle Projekte";
 export interface ProjectOption {
   id: string;
   name: string;
+  /** Das Projekt ist pausiert (`project.paused`); die Auswahl hängt „(pausiert)“ an den Namen */
+  paused?: boolean;
 }
 
 /** Die gewählte Projekt-ID; fehlend, leer oder unbekannt heißt „Alle Projekte“ (`undefined`). */
@@ -28,7 +32,13 @@ export function projectHref(pathname: string, current: string | URLSearchParams,
   return query === "" ? pathname : `${pathname}?${query}`;
 }
 
+/** Name in der Auswahl: bei pausierten Projekten mit „(pausiert)“ dahinter. */
+export function optionName(project: ProjectOption): string {
+  return project.paused === true ? `${project.name} ${PAUSED_SUFFIX}` : project.name;
+}
+
 /** Text der Auswahl. */
 export function projectLabel(projects: readonly ProjectOption[], selected: string | undefined): string {
-  return projects.find((p) => p.id === selected)?.name ?? ALL_PROJECTS_LABEL;
+  const project = projects.find((p) => p.id === selected);
+  return project ? optionName(project) : ALL_PROJECTS_LABEL;
 }

@@ -2,7 +2,7 @@
 
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { NativeSelect } from "@/components/ui/input";
-import { ALL_PROJECTS_LABEL, projectHref, selectedProjectId, type ProjectOption } from "@/lib/project-select";
+import { ALL_PROJECTS_LABEL, optionName, projectHref, selectedProjectId, type ProjectOption } from "@/lib/project-select";
 
 /** Projektauswahl: setzt `?project=<id>` (gilt für das Board, andere Seiten ignorieren sie); „Alle Projekte“ entfernt den Parameter. */
 export function ProjectSelect({ projects }: { projects: ProjectOption[] }) {
@@ -24,7 +24,7 @@ export function ProjectSelect({ projects }: { projects: ProjectOption[] }) {
         <option value="">{ALL_PROJECTS_LABEL}</option>
         {projects.map((p) => (
           <option key={p.id} value={p.id}>
-            {p.name}
+            {optionName(p)}
           </option>
         ))}
       </NativeSelect>

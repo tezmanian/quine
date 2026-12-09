@@ -5,6 +5,7 @@ import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import * as api from "@/lib/api";
 import { fieldsFromSchema, parseFormValues, unknownKeys, type FormValues } from "@/lib/config-form";
+import { pausePatch } from "@/lib/pause";
 import { createProjectBody, updateProjectBody } from "@/lib/project-form";
 import { patchFromForm, resetPatch } from "@/lib/settings-form";
 import { ServerError, forwardedForOf } from "@/lib/server-client";
@@ -353,4 +354,23 @@ export async function saveProjectSettingsAction(_prev: ActionState | undefined, 
   revalidatePath(`/projects/${projectId}`);
   revalidatePath("/projects");
   return { ok: true, message: reset !== "" ? "Zurückgesetzt" : "Gespeichert. Die Worker übernehmen die Werte ohne Neustart." };
+}
+
+/**
+ * Pausiert ein Projekt oder setzt es fort (`project.paused`, Feld `paused` = `true`/`false`). Es entsteht kein Kommentar in den
+ * Tickets; die Wirkung (keine neuen Jobs) liegt allein im Server. Das Recht prüft der Server wie bei den Projekteinstellungen.
+ */
+export async function setProjectPausedAction(_prev: ActionState | undefined, form: FormData): Promise<ActionState> {
+  const projectId = text(form, "projectId");
+  if (projectId === "") return { ok: false, error: "Projekt fehlt" };
+  const paused = text(form, "paused") === "true";
+  try {
+    await api.patchProjectSettings(projectId, pausePatch(paused));
+  } catch (error) {
+    return fail(error);
+  }
+  revalidatePath(`/projects/${projectId}`);
+  revalidatePath("/projects");
+  revalidatePath("/");
+  return { ok: true, message: paused ? "Projekt pausiert" : "Projekt fortgesetzt" };
 }
