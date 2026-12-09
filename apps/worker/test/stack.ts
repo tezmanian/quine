@@ -70,6 +70,9 @@ export interface FakeSandboxState {
   /** Ausgabe des Prüfbefehls des Workers (`bash -c`); je Aufruf neu ausgewertet */
   checks?: (timeoutMs: number | undefined) => { lines?: string[]; stderr?: string; code?: number; hang?: boolean };
   checksKilled?: number;
+  /** Ausgabe und Code von `find` (e2e-Erkennung des Workers) */
+  findLines?: string[];
+  findCode?: number;
   config?: Record<string, unknown>;
   orphans?: string[];
   destroyFails?: string[];

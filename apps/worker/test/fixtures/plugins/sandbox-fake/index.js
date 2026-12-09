@@ -97,6 +97,10 @@ export default function factory(ctx) {
               },
             };
           }
+          // e2e-Erkennung des Workers (`find`): Der Test legt mit `state.findLines` fest, was gefunden wird (Standard: nichts).
+          if (cmd[0] === "find") {
+            return { lines: (async function* () { for (const l of state.findLines ?? []) yield l; })(), stderr: () => "", wait: async () => ({ code: state.findCode ?? 0 }), kill: async () => undefined };
+          }
           return { lines: (async function* () {})(), stderr: () => "", wait: async () => ({ code: 0 }), kill: async () => undefined };
         },
       };
