@@ -4,8 +4,8 @@ import { SERVER_PORT, UI_TOKEN } from "../playwright.config";
 
 /**
  * Archiv (`/tasks`): über die Seitenleiste öffnen, nach Titel und nach Ticketnummer (`#123`) suchen, auf die nächste Seite blättern.
- * 60 Chat-Aufgaben entstehen über die API des Servers (alle abgebrochen = abgeschlossen). Aufgaben mit Tracker-Quelle kann die API
- * nicht anlegen; sie kommen über den Import (`/api/import/preview` und `/api/import`) in dasselbe Projekt (gleiche ID und Repo).
+ * Alle Aufgaben (60 Chat-Aufgaben, 2 mit Tracker-Quelle) kommen über den Import (`/api/import/preview` und `/api/import`)
+ * in ein Projekt. Importierte, abgeschlossene Aufgaben starten keinen Lauf und belegen so den Worker des Smoke-Tests nicht.
  */
 const api = `http://127.0.0.1:${SERVER_PORT}/api`;
 const headers = { authorization: `Bearer ${UI_TOKEN}` };
@@ -14,21 +14,15 @@ test("Archiv öffnen, suchen, blättern", async ({ page, request }) => {
   const project = await (await request.post(`${api}/projects`, { headers, data: { name: "Archiv-Projekt", repoUrl: "https://example.test/acme/archiv", scmPlugin: "@quine/plugin-scm-fake" } })).json();
   // Die Aufgaben sollen das Board der anderen Tests nicht füllen: sofort archiviert.
   expect((await request.patch(`${api}/projects/${project.id}/settings`, { headers, data: { "board.archiveAfterDays": 0 } })).ok()).toBe(true);
-  for (let i = 1; i <= 60; i++) {
-    const task = await (await request.post(`${api}/tasks`, { headers, data: { projectId: project.id, title: `Archivfall ${String(i).padStart(2, "0")}`, body: "x" } })).json();
-    expect((await request.post(`${api}/tasks/${task.id}/cancel`, { headers, data: {} })).ok()).toBe(true);
-  }
-
-  // Zwei abgeschlossene Tracker-Aufgaben (Ticket #123 und #124) per Import.
-  const exported = (id: string, number: number, status: string) => {
-    const at = `2026-01-0${number - 122}T10:00:00.000Z`;
+  // Abgeschlossene Aufgaben per Import: 60 Chat-Aufgaben und zwei Tracker-Aufgaben (Ticket #123 und #124).
+  const exported = (id: string, title: string, source: object, at: string, status: string) => {
     return {
       task: {
         id,
         projectId: project.id,
-        title: `Ticketfall ${number}`,
+        title,
         body: "x",
-        source: { kind: "tracker", externalId: `acme/archiv#${number}`, url: `https://example.test/acme/archiv/issues/${number}` },
+        source,
         status,
         priority: 2,
         dependsOn: [],
@@ -40,6 +34,10 @@ test("Archiv öffnen, suchen, blättern", async ({ page, request }) => {
       state: {},
     };
   };
+  const ticket = (number: number) => ({ kind: "tracker", externalId: `acme/archiv#${number}`, url: `https://example.test/acme/archiv/issues/${number}` });
+  const chatTasks = Array.from({ length: 60 }, (_, i) =>
+    exported(`e2e-chat-${i + 1}`, `Archivfall ${String(i + 1).padStart(2, "0")}`, { kind: "chat" }, new Date(Date.UTC(2026, 2, 1, 0, i)).toISOString(), "cancelled"),
+  );
   const file = {
     format: "quine-export",
     version: 1,
@@ -50,7 +48,7 @@ test("Archiv öffnen, suchen, blättern", async ({ page, request }) => {
       {
         project: { id: project.id, name: project.name, repoUrl: project.repoUrl, scmPlugin: project.scmPlugin, automation: project.automation, intakeLabel: project.intakeLabel, maxParallelRuns: project.maxParallelRuns },
         settings: {},
-        tasks: [exported("e2e-ticket-123", 123, "cancelled"), exported("e2e-ticket-124", 124, "done")],
+        tasks: [...chatTasks, exported("e2e-ticket-123", "Ticketfall 123", ticket(123), "2026-01-01T10:00:00.000Z", "cancelled"), exported("e2e-ticket-124", "Ticketfall 124", ticket(124), "2026-01-02T10:00:00.000Z", "done")],
       },
     ],
   };
@@ -59,7 +57,7 @@ test("Archiv öffnen, suchen, blättern", async ({ page, request }) => {
   const { importId } = await preview.json();
   const applied = await request.post(`${api}/import`, { headers, data: { importId, decisions: { projects: { [project.id]: "uebernehmen" } } } });
   expect(applied.ok()).toBe(true);
-  expect((await applied.json()).imported.tasks).toBe(2);
+  expect((await applied.json()).imported.tasks).toBe(62);
 
   await page.goto("/");
   await page.getByRole("navigation", { name: "Hauptmenü" }).getByRole("link", { name: "Archiv" }).click();
