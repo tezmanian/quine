@@ -11,7 +11,8 @@ export const SORT_KEYS = ["updatedAt", "ticket", "title", "project", "status", "
 /** Abfrage der Aufgabenliste (`GET /api/tasks`). `limit` oder `offset` schalten die Antwort auf `{ items, total }`. */
 export const taskListQuery = z.object({
   projectId: z.string().optional(),
-  status: z.enum(TASK_STATUSES).optional(),
+  /** Ein Zustand oder mehrere, durch Komma getrennt (`done,failed`) */
+  status: z.string().transform((s) => s.split(",").filter((x) => x !== "")).pipe(z.array(z.enum(TASK_STATUSES)).min(1)).optional(),
   archived: z.enum(["true", "false"]).optional(),
   q: z.string().max(200).optional(),
   from: date.optional(),
@@ -48,7 +49,7 @@ export function filterTasks<T extends Task>(tasks: readonly T[], q: TaskListQuer
   const lower = text.toLowerCase();
   const digits = /^#?(\d+)$/.exec(text)?.[1];
   return tasks.filter((t) => {
-    if (q.status && t.status !== q.status) return false;
+    if (q.status && !q.status.includes(t.status)) return false;
     if (q.projectId && t.projectId !== q.projectId) return false;
     const at = Date.parse(t.updatedAt);
     if (at < from || at > to) return false;

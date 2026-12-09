@@ -440,7 +440,7 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
   // ---- Aufgaben
   api.get("/tasks", async (c) => {
     const q = query(c, taskListQuery);
-    const list = filterTasks(await storage.tasks.list({ ...(q.projectId ? { projectId: q.projectId } : {}), ...(q.status ? { status: q.status } : {}) }), q);
+    const list = filterTasks(await storage.tasks.list(q.projectId ? { projectId: q.projectId } : {}), q);
     // Views (Läufe, Einstellungen) erst für die vorgefilterte Menge.
     let views = filterViews(await taskViews(storage, list), q);
     // Ohne Seiten und Sortierung bleibt die Reihenfolge des Speichers wie bisher.

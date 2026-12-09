@@ -104,3 +104,12 @@ describe("GET /api/tasks mit Filtern und Seiten", () => {
     expect((await h.api("GET", "/api/tasks?from=gestern")).status).toBe(400);
   });
 });
+
+describe("status als Liste", () => {
+  it("mehrere Zustände durch Komma", () => {
+    const list = [task("a"), task("b", { status: "failed" }), task("c", { status: "running" })];
+    expect(filterTasks(list, parse({ status: "done,failed" })).map((t) => t.id)).toEqual(["a", "b"]);
+    expect(() => parse({ status: "done,kaputt" })).toThrow();
+    expect(() => parse({ status: "" })).toThrow();
+  });
+});
