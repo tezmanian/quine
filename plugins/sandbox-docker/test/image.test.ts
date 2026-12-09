@@ -7,6 +7,17 @@ import { IMAGE_DIR, IMAGE_REVISION, IMAGE_REVISION_LABEL } from "../src/provider
 const dockerfile = readFileSync(join(IMAGE_DIR, "Dockerfile"), "utf8").replace(/\r\n/g, "\n");
 
 describe("image/Dockerfile", () => {
+  it("jede Quelle eines COPY ist im Build-Kontext (.dockerignore lässt sie zu)", () => {
+    // .dockerignore schließt alles aus (`*`) und lässt einzelne Dateien mit `!` zu; fehlt eine, scheitert der Bau sofort.
+    const allowed = readFileSync(join(IMAGE_DIR, ".dockerignore"), "utf8")
+      .split(/\r?\n/)
+      .filter((l) => l.startsWith("!"))
+      .map((l) => l.slice(1).trim());
+    const sources = [...dockerfile.matchAll(/^COPY\s+(?:--\S+\s+)*(.+)\s+\S+$/gm)].flatMap((m) => (m[1] ?? "").trim().split(/\s+/));
+    expect(sources.length).toBeGreaterThan(0);
+    for (const src of sources) expect(allowed, src).toContain(src);
+  });
+
   it("das Basis-Image ist auf einen Digest festgelegt", () => {
     const from = dockerfile.split("\n").find((l) => l.startsWith("FROM "));
     expect(from).toMatch(/^FROM node:22-bookworm-slim@sha256:[0-9a-f]{64}$/);
