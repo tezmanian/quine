@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import type { AgentEvent, AgentTask, Plan, Workspace } from "@quine/plugin-sdk";
 import { runChecks, looksLikeRegistryFailure, TAIL_CHARS } from "../src/checks.js";
 import { buildPrompt, checksFixPrompt, fixPrompt, promptFor, tailLines } from "../src/prompts.js";
-import { cloneOf, createStack, fakeSandbox, git, waitFor, type Stack } from "./stack.js";
+import { cloneOf, createStack, fakeSandbox, fakeScm, git, waitFor, type Stack } from "./stack.js";
 
 const PLAN = JSON.stringify({ summary: "Plan", steps: ["a"], files: [], tests: [], risks: [] });
 const task = { title: "Login bauen", body: "mit E-Mail" };
@@ -240,5 +240,122 @@ describe("Prüfung vor dem Push im Worker (enforce)", () => {
   it("plan-Läufe führen keine Prüfung aus (nur der build-Lauf)", async () => {
     const { calls } = await run(enforce, () => ({ code: 0 }));
     expect(calls.n).toBe(1);
+  });
+});
+
+// ---- fix-Lauf, Abbruch, Limit und Beenden während der Prüfung ----------------------------------------------------------
+
+const statusOf = async (s: Stack, id: string): Promise<string> => (await s.getTask(id)).status;
+const REPO = "https://example.test/owner/repo.git";
+
+async function setup(opts: { settings: Record<string, unknown>; checks: (n: number) => Spec; script?: (seen: Seen) => ReturnType<typeof script>; scmChecks?: boolean }) {
+  const seen: Seen = { builds: 0, prompts: [] };
+  const calls = { n: 0 };
+  const s = await createStack({
+    server: { maxAttempts: 1 },
+    workerEnv: { QUINE_HEARTBEAT_MS: "40" },
+    ...(opts.scmChecks ? { scmChecks: true } : {}),
+    agent: { script: (opts.script ?? script)(seen) },
+    sandbox: { checks: () => opts.checks(++calls.n) },
+  });
+  const p = await s.project({ automation: "autopilot", repoUrl: REPO });
+  expect((await s.api("PATCH", `/api/projects/${p.id}/settings`, opts.settings)).status).toBe(200);
+  const t = await s.task(p.id, { title: "Login bauen", body: "" });
+  await s.start();
+  return { s, t, seen, calls };
+}
+
+describe("fix-Lauf (CI-Reparatur) mit enforce", () => {
+  const enforce = { "checks.mode": "enforce", "checks.command": CMD };
+
+  async function repair(checks: (n: number) => Spec) {
+    const ctx = await setup({ settings: enforce, checks, scmChecks: true });
+    const { s, t } = ctx;
+    await waitFor(async () => (await statusOf(s, t.id)) === "in-review", 20_000, "Aufgabe in Prüfung");
+    const headSha = git(s.remote, "rev-parse", `refs/heads/quine/${t.id}`).trim();
+    fakeScm().checks = { 1: { headSha, runs: [{ id: "7", name: "build", status: "completed", conclusion: "failure" }] } };
+    fakeScm().logs = { "7": "FAIL test/login.test.ts" };
+    await s.quine.pullRequests.pollOnce();
+    return { ...ctx, headSha };
+  }
+
+  it("grün: die Prüfung läuft auch im Reparatur-Lauf, der Prompt nennt sie, Push", async () => {
+    const { s, t, seen, headSha, calls } = await repair(() => ({ code: 0 }));
+    await waitFor(() => seen.builds === 2 && calls.n === 2 && git(s.remote, "rev-parse", `refs/heads/quine/${t.id}`).trim() !== headSha, 20_000, "Reparatur gepusht");
+    expect(seen.prompts[1]).toContain("die CI ist rot");
+    expect(seen.prompts[1]).toContain("Der Worker führt nach deinem Lauf");
+    expect(messages(s).filter((m) => /^Prüfung vor dem Push: grün/.test(m))).toHaveLength(2);
+  });
+
+  it("rot nach allen Runden: kein weiterer Push, fail, Patch gesichert", async () => {
+    const { s, t, seen, headSha } = await repair((n) => (n === 1 ? { code: 0 } : { lines: ["FAIL"], code: 1 }));
+    await waitFor(() => s.outcomes.some((o) => o.outcome.kind === "failed"), 20_000, "Reparatur scheitert");
+    expect(seen.builds).toBe(3); // Build, Reparatur, eine Nachbesserung
+    expect(seen.prompts[2]).toContain("Nachbesserung 1 von 1");
+    expect(git(s.remote, "rev-parse", `refs/heads/quine/${t.id}`).trim()).toBe(headSha);
+    expect((s.calls("/fail").at(-1)?.body as { error: string }).error).toContain("Prüfung vor dem Push rot");
+    expect(s.calls("/patch").length).toBeGreaterThan(0);
+  });
+});
+
+describe("Abbruch, Beenden und Limit während der Prüfung", () => {
+  const enforce = { "checks.mode": "enforce", "checks.command": CMD };
+  const hanging = (): Spec => ({ hang: true });
+
+  it("Server bricht ab: Prüfbefehl wird beendet, cancelled, kein Push, kein complete, keine Nachbesserung", async () => {
+    const { s, t, seen } = await setup({ settings: enforce, checks: hanging });
+    await waitFor(() => bashCalls() >= 1, 20_000, "Prüfung läuft");
+    const completesBefore = s.calls("/complete").length;
+    expect((await s.api("POST", `/api/tasks/${t.id}/cancel`)).status).toBe(200);
+    await waitFor(() => s.outcomes.some((o) => o.outcome.kind === "cancelled"), 10_000, "cancelled");
+    expect(s.outcomes.at(-1)?.outcome).toEqual({ kind: "cancelled", reason: "server-cancel" });
+    expect(fakeSandbox().checksKilled ?? 0).toBeGreaterThanOrEqual(1);
+    expect(pushed(s, t.id)).toBe(false);
+    expect(s.calls("/complete").length).toBe(completesBefore);
+    expect(s.calls("/fail")).toEqual([]);
+    expect(seen.builds).toBe(1);
+    expect(bashCalls()).toBe(1);
+    await waitFor(() => fakeSandbox().destroyed.length >= fakeSandbox().created.length, 5000, "Sandbox entfernt");
+  });
+
+  it("Worker wird beendet: Prüfung abgebrochen, fail „Worker wurde beendet“, kein Push, kein „rot“ als Ergebnis", async () => {
+    const { s, t, seen } = await setup({ settings: enforce, checks: hanging });
+    await waitFor(() => bashCalls() >= 1, 20_000, "Prüfung läuft");
+    await s.stop();
+    expect(s.outcomes.at(-1)?.outcome).toMatchObject({ kind: "failed", error: "Worker wurde beendet" });
+    expect(fakeSandbox().checksKilled ?? 0).toBeGreaterThanOrEqual(1);
+    expect(pushed(s, t.id)).toBe(false);
+    expect(seen.builds).toBe(1);
+    expect((s.calls("/fail").at(-1)?.body as { error: string }).error).toBe("Worker wurde beendet");
+    expect(messages(s).some((m) => m.startsWith("Prüfung vor dem Push: rot"))).toBe(false);
+  });
+
+  it("Limit während der Nachbesserung: Outcome limit, keine weitere Prüfung, kein Push, kein fail", async () => {
+    const limitScript = (seen: Seen) =>
+      async function* (t: AgentTask, ws: Workspace): AsyncGenerator<AgentEvent> {
+        if (t.phase === "plan") {
+          fakeSandbox().planFile = PLAN;
+          yield { type: "done", ok: true, summary: "Plan geschrieben" };
+          return;
+        }
+        seen.builds++;
+        seen.prompts.push(t.prompt);
+        const path = join(cloneOf(ws), "src/a.ts");
+        mkdirSync(join(path, ".."), { recursive: true });
+        writeFileSync(path, `export const a = ${seen.builds};\n`);
+        if (seen.builds >= 2) {
+          yield { type: "usage", limitHit: true, resetsAt: new Date(Date.now() + 3_600_000).toISOString() };
+          yield { type: "done", ok: false, summary: "Abo-Limit erreicht" };
+          return;
+        }
+        yield { type: "done", ok: true, summary: "Umgesetzt" };
+      };
+    const { s, t, seen } = await setup({ settings: enforce, checks: () => ({ lines: ["FAIL"], code: 1 }), script: limitScript });
+    await waitFor(() => s.outcomes.some((o) => o.outcome.kind === "limit"), 20_000, "limit");
+    expect(seen.builds).toBe(2);
+    expect(seen.prompts[1]).toContain("Nachbesserung 1 von 1");
+    expect(bashCalls()).toBe(1);
+    expect(pushed(s, t.id)).toBe(false);
+    expect(s.calls("/fail")).toEqual([]);
   });
 });
