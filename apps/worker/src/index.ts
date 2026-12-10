@@ -5,7 +5,7 @@
 export { prepareWorker, StartupError, type PreparedWorker, type StartOptions } from "./startup.js";
 export { Worker, type WorkerDeps } from "./worker.js";
 export { JobRun, branchFor, type JobDeps, type JobOutcome } from "./job.js";
-export { ServerApi, HttpError, NetworkError, isTransient, type ClaimResponse, type ClaimResult, type FixInfo, type CiFixInfo, type ConflictFixInfo, type FixOutcome, type ReviewFinding, type ReviewReport } from "./api.js";
+export { ServerApi, HttpError, NetworkError, isTransient, type ClaimResponse, type ClaimResult, type FixInfo, type CiFixInfo, type ConflictFixInfo, type FixOutcome, type ReviewFinding, type ReviewChecked, type ReviewReport } from "./api.js";
 export { WorkerSettings, fixedSettings, DEFAULT_AGENT_TIMEOUT_MS, DEFAULT_SNAPSHOT_INTERVAL_MS, SETTINGS_POLL_MS, MAX_UI_CONCURRENCY, type SettingsBase, type SettingsReader, type SettingSource, type ChecksSettings, type ChecksMode, type PromptSettings, parsePrompts, type SkillSettings, type SkillRule, parseSkills, parseSkillRule } from "./settings.js";
 export { EventSender, type CancelReason } from "./sender.js";
 export { Heartbeat, estimateLockMs, HEARTBEAT_FRACTION } from "./heartbeat.js";
