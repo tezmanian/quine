@@ -204,8 +204,8 @@ export class ServerApi {
     await this.request("POST", `/worker/jobs/${encodeURIComponent(jobId)}/complete`, { lockToken, ...(result === undefined ? {} : { result }) });
   }
 
-  async fail(jobId: string, lockToken: string, error: string): Promise<{ retry: boolean; attempts: number }> {
-    const res = await this.request("POST", `/worker/jobs/${encodeURIComponent(jobId)}/fail`, { lockToken, error });
+  async fail(jobId: string, lockToken: string, error: string, retry?: boolean): Promise<{ retry: boolean; attempts: number }> {
+    const res = await this.request("POST", `/worker/jobs/${encodeURIComponent(jobId)}/fail`, { lockToken, error, ...(retry === false ? { retry } : {}) });
     return res.json as { retry: boolean; attempts: number };
   }
 
