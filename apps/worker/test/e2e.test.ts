@@ -552,7 +552,8 @@ describe("Ende-zu-Ende: Abbruch, Sperre, Herzschlag", () => {
     await s.start();
     await waitFor(async () => (await statusOf(s, t.id)) === "awaiting-approval", 8000);
     // Während der Agent Ereignisse liefert, braucht es keinen Herzschlag. Davor (Klon der Sandbox anlegen) kann einer nötig sein.
-    const firstEvents = s.requests.findIndex((r) => r.path.endsWith("/events"));
+    // Vor dem Agent melden Worker-Hinweise („Prompts: …“, „Skills: …“) schon Ereignisse; maßgeblich sind die des Agents.
+    const firstEvents = s.requests.findIndex((r) => r.path.endsWith("/events") && JSON.stringify(r.body).includes("schritt 0"));
     const lateBeats = s.requests.map((r, i) => (r.path.endsWith("/heartbeat") && i > firstEvents ? i : -1)).filter((i) => i >= 0);
     expect(firstEvents).toBeGreaterThanOrEqual(0);
     expect(lateBeats).toEqual([]);
