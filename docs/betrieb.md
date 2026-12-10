@@ -78,7 +78,7 @@ pnpm --filter @quine/plugin-sandbox-docker image:build   # falls das Image fehlt
 scripts/sandbox-suite.sh
 ```
 
-- **Ablauf:** Arbeitskopie (`git ls-files` plus `.git`, ohne `node_modules`) nach `data/sandbox-suite/<id>`; Netze, Proxy und Container wie bei `create`; Diagnose (`scripts/sandbox-diagnose.sh`: noexec, tmpfs-Größen, `/dev/shm`, pids/CPU/Speicher, TZ/LANG, Schreibtests, Werkzeuge, Netz erlaubt/nicht erlaubt, Chromium-Selbsttest); danach jeder Schritt einzeln, ein roter Schritt hält die übrigen nicht auf.
+- **Ablauf:** Arbeitskopie nach `data/sandbox-suite/<id>`: eigener Git-Stand per `git clone --local --no-hardlinks` (keine gemeinsamen Objekte mit dem Host), darüber der Arbeitsstand (`git ls-files`, geänderte und ungetrackte Dateien, ohne `node_modules`); Netze, Proxy und Container wie bei `create`; Diagnose (`scripts/sandbox-diagnose.sh`: noexec, tmpfs-Größen, `/dev/shm`, pids/CPU/Speicher, TZ/LANG, Schreibtests, Werkzeuge, Netz erlaubt/nicht erlaubt, Chromium-Selbsttest); danach jeder Schritt einzeln, ein roter Schritt hält die übrigen nicht auf.
 - **Ausgabe:** `data/sandbox-suite/<id>.log` und `<id>.summary.md` (Exit-Codes, Dauer, rote Tests). Exit-Code 0 nur, wenn alle Schritte grün sind. Die Auswertung (Ursache, Gruppe a/b/c) steht von Hand in `inbox/<datum>-sandbox-suite.md`.
 - **Optionen (Umgebung):** `QUINE_SUITE_IMAGE`, `QUINE_SUITE_ALLOW` (Komma), `QUINE_SUITE_MEMORY`, `QUINE_SUITE_CPUS`, `QUINE_SUITE_PIDS`, `QUINE_SUITE_STEP_TIMEOUT_MS`, `QUINE_SUITE_KEEP=1` (nicht aufräumen).
 - **Aufräumen:** per `trap` am Ende (auch bei Fehlern): Container, Proxy, beide Netze; Ordner erst im Container leeren, dann entfernen. Das Log bleibt.

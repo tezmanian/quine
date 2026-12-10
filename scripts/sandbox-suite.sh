@@ -38,9 +38,10 @@ export QUINE_SUITE_HOST_CPUS="${QUINE_SUITE_HOST_CPUS:-$(docker info --format '{
 plan() { node "$plan_js" "$work" "$id" "$@"; }
 read_args() { mapfile -d '' -t ARGS < <(plan "$@"); }
 
+# shellcheck disable=SC2329  # cleanup wird nur über den trap EXIT aufgerufen
 cleanup() {
   local rc=$?
-  if [[ "${QUINE_SUITE_KEEP:-}" == "1" ]]; then echo "Nicht aufgeräumt (QUINE_SUITE_KEEP=1): Sandbox $id, Ordner $work" >&2; return $rc; fi
+  if [[ "${QUINE_SUITE_KEEP:-}" == "1" ]]; then echo "Nicht aufgeräumt (QUINE_SUITE_KEEP=1): Sandbox $id, Ordner $work" >&2; return "$rc"; fi
   set +e
   local n i
   n="$(plan teardown)"
@@ -48,14 +49,16 @@ cleanup() {
   # Ordner im Container leeren (Dateien gehören dem Benutzer der Sandbox), dann auf dem Host entfernen
   mapfile -d '' -t ARGS < <(plan cleanupFolder); docker "${ARGS[@]}" >/dev/null 2>&1
   rm -rf "$work"
-  return $rc
+  return "$rc"
 }
 trap cleanup EXIT
 
 echo "Sandbox-Suite $id (Image $image)"
-echo "Arbeitskopie nach $work (ohne node_modules; mit .git) …"
+echo "Arbeitskopie nach $work (eigener Git-Klon, darüber der Arbeitsstand; ohne node_modules) …"
+# git clone --local --no-hardlinks: eigener Git-Stand ohne gemeinsame Objekte mit dem Host (leerer Zielordner genügt)
+git clone --quiet --local --no-hardlinks "$root" "$work" >>"$log" 2>&1 || die "git clone fehlgeschlagen (siehe $log)"
+# Arbeitsstand (geänderte und ungetrackte, nicht ignorierte Dateien) darüberlegen
 (cd "$root" && git ls-files -z --cached --others --exclude-standard | tar --null -T - --ignore-failed-read -cf - 2>/dev/null) | tar -xf - -C "$work"
-cp -a "$root/.git" "$work/.git"
 
 # Anlegen wie DockerSandboxProvider.create: Netze, Proxy (bereit abwarten), Container
 n="$(plan setup)"

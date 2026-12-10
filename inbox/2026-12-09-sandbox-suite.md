@@ -2,7 +2,7 @@
 
 Werkzeug: `scripts/sandbox-suite.sh` (Anleitung in `docs/betrieb.md`, „Test-Suite in der Sandbox“).
 
-## Stand: noch kein echter Lauf
+## Stand: noch kein echter Lauf (offener Punkt für den Betreiber)
 
 Die Entwicklungsumgebung, in der dieser PR entstand, hat **kein Docker**. Das Skript, die Diagnose und der Plan sind deshalb nur
 auf Syntax (`bash -n`) und gegen den Provider-Ablauf (Test `suite-plan.test.ts`, vergleicht mit den Aufrufen von `create`) geprüft,
@@ -16,9 +16,9 @@ Grundlage der Vermutungen: Docker legt `--tmpfs` ohne `exec` als **noexec** an (
 
 | # | Verdacht | Betroffen | Ursache | Gruppe | Beleg |
 |---|---|---|---|---|---|
-| 1 | `/tmp` noexec | `apps/worker/test/push.test.ts` („Hooks im Klon…“ mit Gegenprobe, „Push scheitert“ mit `pre-receive`-Hook), `patch.test.ts` („Hooks des Klons laufen nicht“) | Hook-Skripte in `os.tmpdir()` laufen nicht: die Gegenprobe wird rot, der Remote lehnt nicht ab; „Hooks laufen nicht“ wäre ohne Gegenprobe **grün ohne Aussage** | **(a) in diesem PR behoben**: `tempDir` im Worker-Testhelfer (`stack.ts`) prüft per Probe, ob `os.tmpdir()` ausführbar ist, und weicht sonst nach `node_modules/.cache/quine-test-tmp` aus. In der CI ändert sich nichts. | offen |
+| 1 | `/tmp` noexec | `apps/worker/test/push.test.ts`, `patch.test.ts` (Tests mit Git-Hooks) | Hook-Skripte in `os.tmpdir()` laufen nicht (Docker legt `--tmpfs` ohne `exec` als noexec an) | **(a) erledigt durch #185**: `testBase()` in `apps/worker/test/stack.ts` prüft per Probe, ob `os.tmpdir()` ausführbar ist, Test `tmp-exec.test.ts`. Dieser PR ändert dort nichts. | erledigt (#185) |
 | 2 | `patch.test.ts` „Hooks des Klons laufen nicht“ ohne Gegenprobe | `apps/worker/test/patch.test.ts` | Selbst mit ausführbarem Ordner beweist ein leerer Marker nichts, wenn der Hook gar nicht lauffähig wäre | **(a) Folge-Ticket** (klein): Gegenprobe wie in `push.test.ts` ergänzen | – |
-| 3 | Zeitlimits unter `--cpus 4`/`--memory 8g` | `apps/worker/test/stack.ts` `waitFor` (8 s), Tests mit `sleep`/festen Fristen, `plugins/sandbox-docker/test/spawn.test.ts`, `runner.test.ts` (300 ms) | Viele Pakete parallel (pnpm -r, vitest-Worker) auf 4 CPUs; #171 hat nur `apps/server` auf 20 s gesetzt | **(a) Folge-Ticket**: erst messen (`summary.md`, Zeilen „timed out“), dann nur die tatsächlich roten Fristen relativ zur Last (z. B. Faktor aus `QUINE_TEST_TIMEOUT_FACTOR`) anheben; Aussage der Tests nicht abschwächen | offen |
+| 3 | Zeitlimits unter `--cpus 4`/`--memory 8g` | `apps/worker/test/stack.ts` `waitFor` (8 s), Tests mit `sleep`/festen Fristen, `plugins/sandbox-docker/test/spawn.test.ts`, `runner.test.ts` (300 ms) | Viele Pakete parallel (pnpm -r, vitest-Worker) auf 4 CPUs; `intake.test.ts` ist durch #171 erledigt (Gruppe a, erledigt) | **(a) Folge-Ticket**: erst messen (`summary.md`, Zeilen „timed out“), dann nur die tatsächlich roten Fristen relativ zur Last (z. B. Faktor aus `QUINE_TEST_TIMEOUT_FACTOR`) anheben; Aussage der Tests nicht abschwächen | offen |
 | 4 | `--pids-limit 4096` | Suite mit vielen Vitest-Workern, Next.js-Build | Eher unkritisch (Standard 4096); `pids.max` steht in der Diagnose | (b) nur falls die Diagnose Werte < 1000 zeigt | offen |
 | 5 | tmpfs je 1 GB (ENOSPC) | `pnpm install` (Store in HOME/`~/.local/share/pnpm`), Next-Build, Playwright-Artefakte in `/tmp` | pnpm-Store (mehrere 100 MB) liegt standardmäßig unter HOME = tmpfs 1 GB | (b) Vorschlag: `PNPM_HOME`/`store-dir` im Arbeitsordner (`.pnpm-store`, ist gitignored/ausgeschlossen) statt neue Größen; erst bei ENOSPC im Log | offen |
 | 6 | Read-only Wurzel | Schreiben nach `~/.cache`, `/root`, `/etc` | HOME ist tmpfs, daher schreibbar; alles andere nicht. Die Diagnose misst es | (c) bewusst so (Härtung) | offen |
@@ -38,4 +38,8 @@ Grundlage der Vermutungen: Docker legt `--tmpfs` ohne `exec` als **noexec** an (
 ## Offene Fragen
 
 1. Soll der Schritt „test“ des Skripts `pnpm test` unverändert sein? Umgesetzt ist `pnpm -r --no-bail --if-present test`, weil `pnpm test` (`pnpm -r`) nach dem ersten roten Paket abbricht und die Liste sonst unvollständig bliebe.
-2. Das Skript kopiert den Arbeitsbaum (`git ls-files` + `.git`) nach `data/sandbox-suite/<id>`, damit der Hauptordner unberührt bleibt. Ungespeicherte Änderungen sind enthalten, gelöschte Dateien nicht.
+2. Das Skript legt den Git-Stand per `git clone --local --no-hardlinks` nach `data/sandbox-suite/<id>` (keine gemeinsamen Objekte mit dem Host) und legt geänderte sowie ungetrackte Dateien darüber (`git ls-files` + tar). Gelöschte, nicht committete Dateien sind in der Kopie noch vorhanden.
+
+## Offener Punkt für den Betreiber
+
+Der echte Lauf in einer Docker-Sandbox steht aus (diese Umgebung hat kein Docker). Einmal `scripts/sandbox-suite.sh` ausführen und die Spalte „Beleg“ sowie die Zeilen „Rote Tests“ der Zusammenfassung hier eintragen. Das ist kein Hindernis für den Merge: das Skript ist durch `bash -n`, ShellCheck (Test in `suite-plan.test.ts`, in der CI aktiv) und die Plan-Tests gegen den Provider abgesichert. Der e2e-Teil hängt am Image mit Chromium (#160).

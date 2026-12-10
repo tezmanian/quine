@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { sandboxRunArgs } from "../src/docker-args.js";
@@ -95,16 +95,35 @@ describe("buildSuitePlan", () => {
 
 describe("scripts/sandbox-suite.sh", () => {
   const script = fileURLToPath(new URL("../../../scripts/sandbox-suite.sh", import.meta.url));
+  const diagnose = fileURLToPath(new URL("../../../scripts/sandbox-diagnose.sh", import.meta.url));
   it("hat gültige Bash-Syntax", () => {
     expect(existsSync(script)).toBe(true);
     execFileSync("bash", ["-n", script]);
   });
-  it("ShellCheck, falls vorhanden", (ctx) => {
+  it("ShellCheck, falls vorhanden (Befund als Text)", (ctx) => {
     try {
       execFileSync("shellcheck", ["--version"], { stdio: "ignore" });
     } catch {
-      ctx.skip(); // sichtbar als übersprungen: shellcheck fehlt in dieser Umgebung
+      ctx.skip(); // sichtbar als übersprungen: shellcheck fehlt in dieser Umgebung (auf ubuntu-latest in der CI vorinstalliert)
     }
-    execFileSync("shellcheck", [script]);
+    let ausgabe = "";
+    try {
+      execFileSync("shellcheck", ["-f", "gcc", script, diagnose], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    } catch (e) {
+      const err = e as { stdout?: string; stderr?: string };
+      ausgabe = `${err.stdout ?? ""}${err.stderr ?? ""}` || String(e);
+    }
+    expect(ausgabe).toBe("");
+  });
+  it("legt den Git-Stand mit git clone --local --no-hardlinks an, nicht per cp -a .git", () => {
+    const text = readFileSync(script, "utf8");
+    expect(text).toContain("git clone --quiet --local --no-hardlinks");
+    expect(text).not.toMatch(/cp -a .*\.git/);
+  });
+  it("enthält keine eigene Kopie der Docker-Optionen", () => {
+    const text = readFileSync(script, "utf8");
+    for (const opt of ["--cap-drop", "--security-opt", "--read-only", "--tmpfs", "--pids-limit", "--memory", "--cpus", "--user"]) {
+      expect(text, opt).not.toContain(opt);
+    }
   });
 });
