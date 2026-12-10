@@ -417,6 +417,27 @@ export const REGISTRY: readonly SettingDef[] = [
     zeroMeansOff: true,
     messages: { int: "ci.maxFixAttempts muss eine ganze Zahl sein", min: "ci.maxFixAttempts darf nicht negativ sein (0 = aus)", max: "ci.maxFixAttempts darf höchstens 10 sein" },
   }),
+  boolSetting({
+    key: "ci.foreignRerun",
+    scope: "project",
+    default: true,
+    label: "Rote CI an fremden Paketen nur neu starten",
+    description:
+      "An (Standard): Sind alle roten CI-Läufe eines Pull Requests von Quine Läufe zu Paketen, die der PR nicht ändert, und ist derselbe Lauf auf dem letzten Commit des Standard-Branches grün, repariert Quine nicht, sondern startet die Läufe einmal neu und schreibt einen Hinweis in den PR. Wird derselbe Lauf wieder rot, gilt die normale Reparatur. Aus: jede rote CI wird wie bisher behandelt.",
+    section: "ci",
+    messages: { bool: "ci.foreignRerun muss true oder false sein" },
+  }),
+  stringSetting({
+    key: "ci.packageDirs",
+    scope: "project",
+    default: "apps/*, packages/*, plugins/*",
+    maxLength: 500,
+    label: "Paketordner des Repos",
+    description:
+      "Kommagetrennte Muster der Paketwurzeln (z. B. apps/*, packages/*). Quine ordnet damit geänderte Dateien und rote CI-Läufe Paketen zu, um fremde, wackelnde Tests zu erkennen. Ist ein roter Lauf keinem Paket zuzuordnen, gilt er als eigener.",
+    section: "ci",
+    messages: { string: "ci.packageDirs muss ein Text sein", max: "ci.packageDirs darf höchstens 500 Zeichen lang sein" },
+  }),
   intSetting({
     key: "fix.maxRuns",
     scope: "project",

@@ -83,6 +83,14 @@ export default function factory(ctx) {
       if (state.commitChecksError) throw new Error(state.commitChecksError);
       return structuredClone(state.commitChecks[sha] ?? []);
     };
+    // Kopf des Standard-Branches (noch nicht im SDK): `mainHead` (SHA, Standard 40 × a); `noMainHead` lässt die Methode weg, `mainHeadError` stellt einen Fehler ein
+    if (!state.noMainHead) {
+      scm.getBranchHead = async (repoUrl, branch) => {
+        state.calls.push({ method: "getBranchHead", repoUrl, branch });
+        if (state.mainHeadError) throw new Error(state.mainHeadError);
+        return { sha: state.mainHead ?? "a".repeat(40) };
+      };
+    }
     scm.commitsBehindBase = async (repoUrl, number) => {
       state.calls.push({ method: "commitsBehindBase", repoUrl, number });
       return { headSha: state.checks?.[number]?.headSha ?? "0".repeat(40), behindBy: state.behind[number] ?? 0 };
