@@ -250,7 +250,8 @@ export class ReviewAgent {
     let best: StoredReview | undefined;
     for (const stored of Object.values((await this.load()).results)) {
       if (stored.taskId !== taskId || stored.commit !== commit) continue;
-      if (best === undefined || stored.at > best.at) best = stored;
+      // Bei gleicher Zeit (gleiche Millisekunde) gewinnt das zuletzt gespeicherte Ergebnis (Reihenfolge der Einträge = Reihenfolge von `complete`).
+      if (best === undefined || stored.at >= best.at) best = stored;
     }
     return best === undefined ? undefined : structuredClone(best);
   }

@@ -673,3 +673,15 @@ describe("Review-Agent: review.agent = fix (Entscheidung 0027, Baustein C)", () 
     expect((await fresh.exportState([t.id]))[t.id]).toMatchObject({ fixRounds: 0, fixed: [] });
   });
 });
+
+describe("reviewFor (Auto-Merge, Entscheidung 0030)", () => {
+  it("bei gleicher Zeit gilt das zuletzt gespeicherte Ergebnis", async () => {
+    const fixed = new Date("2026-12-10T08:00:00.000Z");
+    const h = await setup({ now: () => fixed });
+    const { t } = await inReview(h, "advise");
+    const commit = COMMIT("a");
+    await h.quine.reviewAgent.complete({ runId: "r-ok", taskId: t.id, commit, result: { findings: [] } });
+    await h.quine.reviewAgent.complete({ runId: "r-imp", taskId: t.id, commit, result: { findings: [important()] } });
+    expect((await h.quine.reviewAgent.reviewFor(t.id, commit))?.findings).toHaveLength(1);
+  });
+});
