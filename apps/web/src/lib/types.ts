@@ -14,6 +14,8 @@ export type TaskView = Task & {
   pullRequest?: { number: number; url: string; ci?: "running" | "failed" | "passed" };
   /** Start des laufenden Laufs (ISO); fehlt, wenn kein Lauf läuft */
   runningSince?: string;
+  /** Auto-Merge (Entscheidung 0030): warum der PR in der Prüfung (noch) nicht automatisch gemergt wird; fehlt ohne Grund und bei älteren Servern */
+  autoMerge?: { code: string; text: string };
   /** Archiviert nach `board.archiveAfterDays` (Regel im Server); fehlt bei älteren Servern */
   archived?: boolean;
 };
