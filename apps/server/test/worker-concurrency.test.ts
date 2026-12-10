@@ -114,6 +114,23 @@ describe("Migration des globalen worker.concurrency", () => {
     expect((file(dir).workers as Record<string, unknown>)["neu"]).toEqual({ "worker.concurrency": 6 });
   });
 
+  it("Zurücksetzen während der Vormerkung wird bei der nächsten Meldung nicht rückgängig gemacht", async () => {
+    const dir = seed(3);
+    const svc = new SettingsService(dir, capture().log, async () => true);
+    const rep = (id: string) => svc.report({ workerId: id, effective: report(id).effective as never });
+    expect((await rep("gemeldet")).values["worker.concurrency"]).toBe(3);
+    await svc.setWorkerConcurrency("gemeldet", { "worker.concurrency": null });
+    expect((await rep("gemeldet")).values["worker.concurrency"]).toBeNull();
+    expect((await svc.view()).workerConcurrency.ui).not.toHaveProperty("gemeldet");
+    expect(file(dir).workers ?? {}).not.toHaveProperty("gemeldet");
+    // noch nie gemeldet, Vormerkung offen: Zurücksetzen markiert die Kennung ebenfalls
+    await svc.setWorkerConcurrency("nie", { "worker.concurrency": null });
+    expect((await rep("nie")).values["worker.concurrency"]).toBeNull();
+    expect(file(dir).workers ?? {}).not.toHaveProperty("nie");
+    // ein anderer, noch nicht gemeldeter Worker bekommt den Wert weiterhin einmalig
+    expect((await rep("anderer")).values["worker.concurrency"]).toBe(3);
+  });
+
   it("zweiter Start ändert nichts (kein neuer Log-Eintrag, Werte bleiben)", async () => {
     const dir = seed(2);
     const first = capture();

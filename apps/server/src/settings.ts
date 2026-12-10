@@ -662,6 +662,8 @@ interface WorkerValues {
 interface Legacy {
   workerConcurrency: number;
   until: string;
+  /** Kennungen, die per UI zurückgesetzt wurden und die Vormerkung nicht mehr bekommen */
+  handled?: string[];
 }
 interface Stored {
   global: Values;
@@ -672,7 +674,7 @@ interface Stored {
 
 const concurrencyValue = z.number().int().min(1).max(MAX_CONCURRENCY);
 const workerValuesSchema = z.object({ [WORKER_CONCURRENCY_KEY]: concurrencyValue.optional() }).strict();
-const legacySchema = z.object({ workerConcurrency: concurrencyValue, until: z.string() }).strict();
+const legacySchema = z.object({ workerConcurrency: concurrencyValue, until: z.string(), handled: z.array(z.string()).optional() }).strict();
 const workerIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,100}$/, "Ungültige Worker-Kennung (1 bis 100 Zeichen: A-Z, a-z, 0-9, _ und -)");
 const workerConcurrencyPatchSchema = z
   .object({
@@ -928,13 +930,14 @@ export class SettingsService {
 
   private async adoptForReporter(workerId: string): Promise<void> {
     const legacy = this.state.legacy;
-    if (!legacy || !workerIdSchema.safeParse(workerId).success) return;
+    if (!legacy || legacy.handled?.includes(workerId) || !workerIdSchema.safeParse(workerId).success) return;
     const expired = Date.parse(legacy.until) <= this.now().getTime();
     if (!expired && this.state.workers[workerId]?.[WORKER_CONCURRENCY_KEY] !== undefined) return;
     try {
       await this.change((next) => {
         if (!next.legacy) return;
         if (Date.parse(next.legacy.until) <= this.now().getTime()) delete next.legacy;
+        else if (next.legacy.handled?.includes(workerId)) return;
         else if (next.workers[workerId]?.[WORKER_CONCURRENCY_KEY] === undefined) next.workers[workerId] = { ...next.workers[workerId], [WORKER_CONCURRENCY_KEY]: next.legacy.workerConcurrency };
       });
     } catch (error) {
@@ -952,6 +955,7 @@ export class SettingsService {
     await this.change((next) => {
       if (value === null) {
         delete next.workers[workerId];
+        if (next.legacy && !next.legacy.handled?.includes(workerId)) next.legacy.handled = [...(next.legacy.handled ?? []), workerId];
       } else {
         next.workers[workerId] = { [WORKER_CONCURRENCY_KEY]: value };
       }
