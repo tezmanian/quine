@@ -711,3 +711,86 @@ describe("commitsBehindBase", () => {
     expect(await provider().commitsBehindBase(REPO, 7)).toEqual({ headSha: SHA, behindBy: 3 });
   });
 });
+
+describe("deleteBranch (Entscheidung 0031)", () => {
+  it("löscht den Ref des Branches", async () => {
+    server.use(http.delete(`${API}/git/refs/heads/quine-wip/abc-1`, async ({ request }) => { await record(request); return new HttpResponse(null, { status: 204 }); }));
+    await provider().deleteBranch!(REPO, "quine-wip/abc-1");
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.method).toBe("DELETE");
+    expect(seen[0]?.auth).toContain(TOKEN);
+  });
+
+  it.each([404, 422])("HTTP %i gilt als Erfolg (Branch ist schon weg)", async (status) => {
+    server.use(http.delete(`${API}/git/refs/heads/quine-wip/abc-1`, () => HttpResponse.json({ message: "Reference does not exist" }, { status })));
+    await expect(provider().deleteBranch!(REPO, "quine-wip/abc-1")).resolves.toBeUndefined();
+  });
+
+  it.each(["main", "quine/abc", "quine-wip/../x", "quine-wip/", "quine-wip/a/b", "refs/heads/quine-wip/a", "quine-wip/-a", `quine-wip/${"a".repeat(101)}`])("lehnt %s ab, ohne Aufruf an GitHub", async (branch) => {
+    await expect(provider().deleteBranch!(REPO, branch)).rejects.toBeInstanceOf(ScmError);
+    expect(seen).toEqual([]);
+  });
+
+  it("sonstige Fehler (403, 500) enthalten das Token nicht", async () => {
+    for (const status of [403, 500]) {
+      server.use(http.delete(`${API}/git/refs/heads/quine-wip/abc-1`, () => HttpResponse.json({ message: `Protected ${TOKEN}` }, { status })));
+      const error = (await provider().deleteBranch!(REPO, "quine-wip/abc-1").catch((e: unknown) => e)) as ScmError;
+      expect(error).toBeInstanceOf(ScmError);
+      expect(error.status).toBe(status);
+      expect(error.message).not.toContain(TOKEN);
+    }
+  });
+});
+
+describe("listBranches (Entscheidung 0031)", () => {
+  const ref = (i: number) => ({ ref: `refs/heads/quine-wip/t${i}`, object: { sha: `sha${i}` } });
+  const commit = (date?: string) => HttpResponse.json({ sha: "x", committer: date ? { date } : null });
+
+  it("liefert Namen mit Datum des letzten Commits; fehlt das Datum, bleibt es leer", async () => {
+    server.use(
+      http.get(`${API}/git/matching-refs/heads/quine-wip/`, () => HttpResponse.json([ref(1), ref(2), ref(3)])),
+      http.get(`${API}/git/commits/sha1`, () => commit("2026-12-01T10:00:00Z")),
+      http.get(`${API}/git/commits/sha2`, () => commit()),
+      http.get(`${API}/git/commits/sha3`, () => HttpResponse.json({ message: "weg" }, { status: 404 })),
+    );
+    expect(await provider().listBranches!(REPO, "quine-wip/")).toEqual([{ name: "quine-wip/t1", committedAt: "2026-12-01T10:00:00Z" }, { name: "quine-wip/t2" }, { name: "quine-wip/t3" }]);
+  });
+
+  it("paginiert über mehrere Seiten", async () => {
+    const pages: string[] = [];
+    server.use(
+      http.get(`${API}/git/matching-refs/heads/quine-wip/`, ({ request }) => {
+        const page = Number(new URL(request.url).searchParams.get("page") ?? "1");
+        pages.push(String(page));
+        return HttpResponse.json(page === 1 ? Array.from({ length: 100 }, (_, i) => ref(i)) : [ref(100)]);
+      }),
+      http.get(`${API}/git/commits/:sha`, () => commit("2026-12-01T10:00:00Z")),
+    );
+    const out = await provider().listBranches!(REPO, "quine-wip/");
+    expect(pages).toEqual(["1", "2"]);
+    expect(out).toHaveLength(101);
+  });
+
+  it("liefert höchstens 1000 Branches", async () => {
+    server.use(
+      http.get(`${API}/git/matching-refs/heads/quine-wip/`, ({ request }) => {
+        const page = Number(new URL(request.url).searchParams.get("page") ?? "1");
+        return HttpResponse.json(Array.from({ length: 100 }, (_, i) => ref(page * 100 + i)));
+      }),
+      http.get(`${API}/git/commits/:sha`, () => commit("2026-12-01T10:00:00Z")),
+    );
+    expect(await provider().listBranches!(REPO, "quine-wip/")).toHaveLength(1000);
+  });
+
+  it("anderes Präfix wird abgelehnt, ohne Aufruf", async () => {
+    await expect(provider().listBranches!(REPO, "quine/")).rejects.toBeInstanceOf(ScmError);
+    expect(seen).toEqual([]);
+  });
+
+  it("Fehler beim Auflisten: Meldung ohne Token", async () => {
+    server.use(http.get(`${API}/git/matching-refs/heads/quine-wip/`, () => HttpResponse.json({ message: TOKEN }, { status: 403 })));
+    const error = (await provider().listBranches!(REPO, "quine-wip/").catch((e: unknown) => e)) as ScmError;
+    expect(error).toBeInstanceOf(ScmError);
+    expect(error.message).not.toContain(TOKEN);
+  });
+});

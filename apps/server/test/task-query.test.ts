@@ -24,6 +24,17 @@ describe("filterTasks", () => {
     expect(ids({ projectId: "p2" })).toEqual(["b"]);
     expect(ids({})).toEqual(["a", "b", "c"]);
   });
+  it("Priorität: ein Wert oder Liste, Sortierung", () => {
+    const prio = [task("x", { priority: 0 }), task("y", { priority: 1 }), task("z", { priority: 2 })];
+    const pick = (q: Record<string, string>) => filterTasks(prio, parse(q)).map((t) => t.id);
+    expect(pick({ priority: "1" })).toEqual(["y"]);
+    expect(pick({ priority: "0,2" })).toEqual(["x", "z"]);
+    expect(() => parse({ priority: "hoch" })).toThrow();
+    expect(() => parse({ priority: "-1" })).toThrow();
+    const views = [view("y", { priority: 1 }), view("z", { priority: 2 }), view("x", { priority: 0 })];
+    expect(sortViews(views, parse({ sort: "priority" })).map((v) => v.id)).toEqual(["x", "y", "z"]);
+    expect(sortViews(views, parse({ sort: "priority", dir: "desc" })).map((v) => v.id)).toEqual(["z", "y", "x"]);
+  });
   it("Titel ohne Groß-/Kleinschreibung, Ticketnummer", () => {
     expect(ids({ q: "LOGIN" })).toEqual(["a"]);
     expect(ids({ q: "#80" })).toEqual(["a"]);

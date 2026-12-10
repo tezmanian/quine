@@ -36,14 +36,14 @@ describe("Register: neue Einstellung nur per Eintrag", () => {
     expect(entry).not.toHaveProperty("schema");
     expect(r.json.global["test.retries"]).toEqual({ ui: null, default: 3 });
     expect(r.json.global).not.toHaveProperty("test.budget"); // nur je Projekt
-    expect(r.json.sections.map((s) => s.id)).toEqual(["worker", "snapshot", "checks", "sandbox", "ci", "security", "deps", "decisions", "review", "prompts", "merge", "board"]);
+    expect(r.json.sections.map((s) => s.id)).toEqual(["worker", "snapshot", "checks", "sandbox", "ci", "security", "deps", "decisions", "review", "prompts", "skills", "merge", "board"]);
   });
 
   it("erscheint in GET /api/projects/:id/settings, PATCH prüft Grenzen und setzt mit null zurück", async () => {
     const h = await setup({ settingsRegistry: registry });
     const p = await h.project();
     const get = await h.api<ProjectSettings>("GET", `/api/projects/${p.id}/settings`);
-    expect(get.json.settings.map((s) => s.key)).toEqual(["snapshot.intervalMs", "checks.mode", "checks.command", "checks.maxRounds", "checks.timeoutMinutes", "sandbox.setupCommand", "sandbox.setupTimeoutMinutes", "ci.maxFixAttempts", "fix.maxRuns", "conflicts.autoResolve", "secrets.patterns", "project.paused", "deps.planEarly", "decisions.record", "decisions.path", "prompts.planner", "prompts.implementer", "prompts.reviewer", "review.agent", "review.changes", "review.fixRounds", "merge.auto", "merge.maxPerDay", "merge.alwaysHuman", "board.archiveAfterDays", "board.maxCards", "board.archive.done", "board.archive.failed", "board.archive.cancelled", "board.archive.rejected", "test.retries", "test.budget"]);
+    expect(get.json.settings.map((s) => s.key)).toEqual(["snapshot.intervalMs", "snapshot.retentionDays", "snapshot.retentionDaysFailed", "snapshot.cleanup", "checks.mode", "checks.command", "checks.maxRounds", "checks.timeoutMinutes", "sandbox.setupCommand", "sandbox.setupTimeoutMinutes", "ci.maxFixAttempts", "fix.maxRuns", "conflicts.autoResolve", "secrets.patterns", "project.paused", "deps.planEarly", "decisions.record", "decisions.path", "prompts.planner", "prompts.implementer", "prompts.reviewer", "skills.planner", "skills.implementer", "skills.reviewer", "review.agent", "review.changes", "review.fixRounds", "merge.auto", "merge.maxPerDay", "merge.alwaysHuman", "board.archiveAfterDays", "board.maxCards", "board.archive.done", "board.archive.failed", "board.archive.cancelled", "board.archive.rejected", "test.retries", "test.budget"]);
 
     for (const [value, text] of [[1, "mindestens 2"], [6, "höchstens 5"], [2.5, "ganze Zahl"], ["3", "muss eine Zahl sein"]] as const) {
       const bad = await h.api<ErrorReply>("PATCH", `/api/projects/${p.id}/settings`, { "test.retries": value });
@@ -238,7 +238,7 @@ describe("deps.planEarly (Nachtrag zu Entscheidung 0020): Typ bool", () => {
     await h.api("PATCH", `/api/projects/${p.id}/settings`, { "deps.planEarly": true, "snapshot.intervalMs": 5_000 });
     const r = await h.worker<{ values: Record<string, unknown>; projects: Record<string, Record<string, unknown>> }>("/settings", { workerId: "w", effective: { "worker.concurrency": { value: 3, source: "env" }, "agent.timeoutMs": { value: 7_200_000, source: "default" } } });
     expect(r.status).toBe(200);
-    expect(r.json.values).toEqual({ "worker.concurrency": null, "agent.timeoutMs": null, "snapshot.intervalMs": null, "board.archiveAfterDays": null, "board.maxCards": null, "board.archive.done": null, "board.archive.failed": null, "board.archive.cancelled": null, "board.archive.rejected": null });
+    expect(r.json.values).toEqual({ "worker.concurrency": null, "agent.timeoutMs": null, "snapshot.intervalMs": null, "snapshot.retentionDays": null, "snapshot.retentionDaysFailed": null, "snapshot.cleanup": null, "board.archiveAfterDays": null, "board.maxCards": null, "board.archive.done": null, "board.archive.failed": null, "board.archive.cancelled": null, "board.archive.rejected": null });
     expect(r.json.projects[p.id]).toEqual({ "snapshot.intervalMs": 5_000, "deps.planEarly": true });
   });
 });
@@ -250,7 +250,7 @@ describe("GET/PATCH /api/projects/:id/settings", () => {
     const r = await h.api<ProjectSettings>("GET", `/api/projects/${p.id}/settings`);
     expect(r.status).toBe(200);
     expect(r.json.project).toEqual({ name: "Alpha", automation: "autopilot", intakeLabel: "bitte", trackerPlugin: null, maxParallelRuns: 5 });
-    expect(r.json.settings.map((s) => s.key)).toEqual(["snapshot.intervalMs", "checks.mode", "checks.command", "checks.maxRounds", "checks.timeoutMinutes", "sandbox.setupCommand", "sandbox.setupTimeoutMinutes", "ci.maxFixAttempts", "fix.maxRuns", "conflicts.autoResolve", "secrets.patterns", "project.paused", "deps.planEarly", "decisions.record", "decisions.path", "prompts.planner", "prompts.implementer", "prompts.reviewer", "review.agent", "review.changes", "review.fixRounds", "merge.auto", "merge.maxPerDay", "merge.alwaysHuman", "board.archiveAfterDays", "board.maxCards", "board.archive.done", "board.archive.failed", "board.archive.cancelled", "board.archive.rejected"]); // worker.* nur global
+    expect(r.json.settings.map((s) => s.key)).toEqual(["snapshot.intervalMs", "snapshot.retentionDays", "snapshot.retentionDaysFailed", "snapshot.cleanup", "checks.mode", "checks.command", "checks.maxRounds", "checks.timeoutMinutes", "sandbox.setupCommand", "sandbox.setupTimeoutMinutes", "ci.maxFixAttempts", "fix.maxRuns", "conflicts.autoResolve", "secrets.patterns", "project.paused", "deps.planEarly", "decisions.record", "decisions.path", "prompts.planner", "prompts.implementer", "prompts.reviewer", "skills.planner", "skills.implementer", "skills.reviewer", "review.agent", "review.changes", "review.fixRounds", "merge.auto", "merge.maxPerDay", "merge.alwaysHuman", "board.archiveAfterDays", "board.maxCards", "board.archive.done", "board.archive.failed", "board.archive.cancelled", "board.archive.rejected"]); // worker.* nur global
   });
 
   it("ändert Projektfelder über updateProject und Registerwerte in einem Aufruf", async () => {
@@ -326,7 +326,7 @@ describe("settings.json bleibt rückwärtskompatibel", () => {
     expect(view.global["snapshot.intervalMs"]?.ui).toBe(0);
     expect(view.projects).toEqual({ p1: { "snapshot.intervalMs": 30_000 } });
     expect(await service.forWorker()).toEqual({
-      values: { "worker.concurrency": 2, "agent.timeoutMs": null, "snapshot.intervalMs": 0, "board.archiveAfterDays": null, "board.maxCards": null, "board.archive.done": null, "board.archive.failed": null, "board.archive.cancelled": null, "board.archive.rejected": null },
+      values: { "worker.concurrency": 2, "agent.timeoutMs": null, "snapshot.intervalMs": 0, "snapshot.retentionDays": null, "snapshot.retentionDaysFailed": null, "snapshot.cleanup": null, "board.archiveAfterDays": null, "board.maxCards": null, "board.archive.done": null, "board.archive.failed": null, "board.archive.cancelled": null, "board.archive.rejected": null },
       projects: { p1: { "snapshot.intervalMs": 30_000 } },
     });
   });
@@ -663,5 +663,24 @@ describe("merge.* (Entscheidung 0030): Abschnitt „Mergen“", () => {
     await patch({ "merge.auto": null, "merge.maxPerDay": null, "merge.alwaysHuman": null });
     expect(h.quine.settings.resolve(find("merge.auto") as never, p.id)).toEqual({ value: false, source: "default" });
     expect(h.quine.settings.resolve(find("merge.maxPerDay") as never, p.id)).toEqual({ value: 10, source: "default" });
+  });
+});
+
+describe("Sicherungs-Branches aufräumen (Entscheidung 0031)", () => {
+  it("snapshot.retentionDays, retentionDaysFailed und cleanup: Standardwerte und Grenzen 1–365", async () => {
+    const h = await setup();
+    const p = await h.project();
+    const view = async () => (await h.api<ProjectSettings>("GET", `/api/projects/${p.id}/settings`)).json.settings;
+    const get = async (key: string) => (await view()).find((s) => s.key === key);
+    expect(await get("snapshot.retentionDays")).toMatchObject({ value: 7, source: "default", min: 1, max: 365 });
+    expect(await get("snapshot.retentionDaysFailed")).toMatchObject({ value: 30, source: "default", min: 1, max: 365 });
+    expect(await get("snapshot.cleanup")).toMatchObject({ value: true, source: "default" });
+    for (const key of ["snapshot.retentionDays", "snapshot.retentionDaysFailed"]) {
+      for (const bad of [0, 366, 1.5, "7"]) expect((await h.api("PATCH", `/api/projects/${p.id}/settings`, { [key]: bad })).status).toBe(400);
+      for (const ok of [1, 365]) expect((await h.api("PATCH", `/api/projects/${p.id}/settings`, { [key]: ok })).status).toBe(200);
+    }
+    expect((await h.api("PATCH", `/api/projects/${p.id}/settings`, { "snapshot.cleanup": "nein" })).status).toBe(400);
+    expect((await h.api("PATCH", "/api/settings", { "snapshot.retentionDays": 0 })).status).toBe(400);
+    expect((await h.api("PATCH", "/api/settings", { "snapshot.cleanup": false })).status).toBe(200);
   });
 });

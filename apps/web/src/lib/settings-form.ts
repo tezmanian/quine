@@ -44,7 +44,7 @@ export interface BoolField extends FieldBase {
 export interface StringField extends FieldBase {
   type: "string";
   maxLength: number;
-  format?: "repo-path";
+  format?: "repo-path" | "skill-list";
   /** Mehrzeiliger Text: Textarea mit Zeichenzähler */
   multiline?: boolean;
 }
@@ -371,3 +371,12 @@ export function sourceChip(kind: Origin["kind"], t: TFunction): SourceChip {
 
 /** „Zurücksetzen“ gibt es nur für Werte, die hier selbst gesetzt sind: Projektwert (Projektseite) bzw. UI-Wert (globale Seite). */
 export const canReset = (kind: Origin["kind"]): boolean => kind === "project" || kind === "ui";
+
+/**
+ * Version der Werte eines Formulars der Einstellungen (je Zeile Schlüssel, Wert, gesetzt; dazu `extra`, z. B. die Projektfelder).
+ * Sie dient als `key` des Formulars: Ändern sich die Server-Werte (nach Speichern, Zurücksetzen), baut React die unkontrollierten
+ * Felder (`defaultValue`), den Dreifach-Schalter und den Zeichenzähler neu auf, statt die zurückgesetzten alten Werte zu behalten.
+ */
+export function settingsVersion(sections: { id: string; rows: { key: string; value: string; isSet: boolean }[] }[], extra: unknown = null): string {
+  return JSON.stringify([sections.map((s) => [s.id, s.rows.map((r) => [r.key, r.value, r.isSet])]), extra]);
+}

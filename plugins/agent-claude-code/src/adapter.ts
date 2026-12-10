@@ -1,5 +1,6 @@
 import type { AgentAdapter, AgentEvent, AgentTask, Id, Logger, SpawnedProcess, Workspace } from "@quine/plugin-sdk";
 import { ArgumentError, buildClaudeArgs, buildEnv, isUuid, mcpConfigJson } from "./args.js";
+import { prepareSkills } from "./skills.js";
 import { StreamTranslator } from "./translate.js";
 
 export const TOKEN_SECRET = "CLAUDE_CODE_OAUTH_TOKEN";
@@ -91,8 +92,13 @@ export class ClaudeCodeAdapter implements AgentAdapter {
       const mcpConfig = servers === 0 ? mcpConfigJson({}) : await writeMcpConfig(ws, configDir, mcpConfigJson(task.mcpServers));
       if (entry.cancelled) return void (yield failed("Lauf abgebrochen"));
 
-      const args = buildClaudeArgs(task, mcpConfig);
-      this.log.info("Claude-Code-Lauf startet", { runId: task.runId, phase: task.phase, mcpServers: servers, model: task.model, effort: task.effort });
+      // Skills aus dem Standard-Branch (Entscheidung 0029, Baustein B); schlägt etwas fehl, gilt none (fail closed)
+      const skills = await prepareSkills(ws, configDir, task.skills);
+      for (const note of skills.notes) yield { type: "message", text: `Skills: ${redact(note)}` };
+      if (entry.cancelled) return void (yield failed("Lauf abgebrochen"));
+
+      const args = buildClaudeArgs(task, mcpConfig, skills.args);
+      this.log.info("Claude-Code-Lauf startet", { runId: task.runId, phase: task.phase, mcpServers: servers, model: task.model, effort: task.effort, skills: task.skills?.mode, skillNames: skills.args?.names?.length });
       proc = ws.spawn(["claude", ...args], { env: buildEnv(token, configDir), stdin: task.prompt, timeoutMs: this.timeoutMs });
       entry.proc = proc;
 

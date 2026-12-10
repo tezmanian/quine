@@ -1,9 +1,10 @@
 import Link from "next/link";
 import { ArchiveFilters } from "@/components/archive-filters";
+import { TaskPager } from "@/components/task-pager";
 import { ArchiveTable } from "@/components/archive-table";
 import { listProjects, listTasksPage } from "@/lib/api";
 import { getT } from "@/i18n/server";
-import { apiParams, archiveHref, pageInfo, parseArchiveParams } from "@/lib/archive";
+import { apiParams, archiveHref, pageInfo, parseArchiveParams, sortHref, type SortKey } from "@/lib/archive";
 
 export const dynamic = "force-dynamic";
 
@@ -47,26 +48,8 @@ export default async function ArchivePage({ searchParams }: { searchParams: Prom
       )}
       {result && info && result.items.length > 0 && (
         <>
-          <ArchiveTable tasks={result.items} params={params} projectName={projectName} />
-          <nav aria-label={t("ga.archive.pagerAria")} className="flex items-center gap-4 text-sm" data-testid="archive-pager">
-            {info.prev ? (
-              <Link href={archiveHref({ ...params, page: info.prev })} rel="prev" className="underline">
-                {t("ga.archive.prev")}
-              </Link>
-            ) : (
-              <span className="text-muted-foreground">{t("ga.archive.prev")}</span>
-            )}
-            <span data-testid="archive-count">
-              {t("ga.archive.count", { from: info.from, to: info.to, total: info.total, page: info.page, pages: info.pages })}
-            </span>
-            {info.next ? (
-              <Link href={archiveHref({ ...params, page: info.next })} rel="next" className="underline">
-                {t("ga.archive.next")}
-              </Link>
-            ) : (
-              <span className="text-muted-foreground">{t("ga.archive.next")}</span>
-            )}
-          </nav>
+          <ArchiveTable tasks={result.items} sort={params} sortHref={(key) => sortHref(params, key as SortKey)} projectName={projectName} />
+          <TaskPager info={info} href={(page) => archiveHref({ ...params, page })} />
         </>
       )}
     </div>

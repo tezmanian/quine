@@ -87,6 +87,48 @@ export function parsePrompts(values: Record<string, unknown>): PromptSettings {
   return { planner: text("prompts.planner"), implementer: text("prompts.implementer"), reviewer: text("prompts.reviewer") };
 }
 
+/** Skills je Rolle (`skills.<rolle>`, je Projekt; Entscheidung 0029, Baustein B) */
+export interface SkillRule {
+  mode: "all" | "none" | "list";
+  /** Nur bei `list`: die gewünschten Skill-Namen (ohne Duplikate, in der Reihenfolge der Einstellung) */
+  names: string[];
+  /** Der Wert war nicht lesbar; es gilt `none` (fail closed) und das Live-Log sagt es */
+  invalid?: true;
+}
+export interface SkillSettings {
+  planner: SkillRule;
+  implementer: SkillRule;
+  reviewer: SkillRule;
+}
+export const MAX_SKILLS_LENGTH = 1000;
+/** Gültiger Skill-Name (Ordnername unter `.claude/skills/`); gespiegelt aus dem Server und im Agent-Plugin */
+export const SKILL_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+export const DEFAULT_SKILL_RULE: SkillRule = { mode: "all", names: [] };
+export const DEFAULT_SKILLS: SkillSettings = { planner: DEFAULT_SKILL_RULE, implementer: DEFAULT_SKILL_RULE, reviewer: DEFAULT_SKILL_RULE };
+
+/**
+ * Eine Einstellung `skills.<rolle>` lesen: `all`, `none` oder Komma-Liste (Leerraum getrimmt, leere Teile verworfen,
+ * Duplikate entfernt; `all`/`none` nur allein). Nicht gesetzt (`undefined`) = Standard `all`. Alles Ungültige (kein Text, zu lang,
+ * ungültiger Name, `all` in einer Liste, nichts übrig) wird zu `none` mit `invalid`: Der Server prüft die Form schon; ein Wert,
+ * den der Worker nicht versteht, soll nicht mehr öffnen als gewollt.
+ */
+export function parseSkillRule(raw: unknown): SkillRule {
+  if (raw === undefined) return DEFAULT_SKILL_RULE;
+  const bad: SkillRule = { mode: "none", names: [], invalid: true };
+  if (typeof raw !== "string" || raw.length > MAX_SKILLS_LENGTH) return bad;
+  const parts = [...new Set(raw.split(",").map((p) => p.trim()).filter((p) => p !== ""))];
+  if (parts.length === 0) return bad;
+  if (parts.length === 1 && parts[0] === "all") return DEFAULT_SKILL_RULE;
+  if (parts.length === 1 && parts[0] === "none") return { mode: "none", names: [] };
+  if (parts.some((p) => p === "all" || p === "none" || !SKILL_NAME.test(p))) return bad;
+  return { mode: "list", names: parts };
+}
+
+/** Werte der Projekte prüfen; fehlende Werte gelten als `all`. */
+export function parseSkills(values: Record<string, unknown>): SkillSettings {
+  return { planner: parseSkillRule(values["skills.planner"]), implementer: parseSkillRule(values["skills.implementer"]), reviewer: parseSkillRule(values["skills.reviewer"]) };
+}
+
 /** Werte, die der Worker ohne UI hat. */
 export interface SettingsBase {
   concurrency: { value: number; source: SettingSource };
@@ -109,6 +151,8 @@ export interface SettingsReader {
   setup(projectId: string): SetupSettings;
   /** `prompts.*` für ein Projekt (ohne Wert: leer) */
   prompts(projectId: string): PromptSettings;
+  /** `skills.*` für ein Projekt (ohne Wert: `all`) */
+  skills(projectId: string): SkillSettings;
   /**
    * Aktuellen Stand holen; wirft nie. Mit `maxAgeMs` nur, wenn die letzte Abfrage länger her ist (für Plätze, die gerade
    * nichts abholen dürfen); ohne Angabe immer (vor jedem `claim`).
@@ -120,7 +164,7 @@ export interface SettingsReader {
 
 /** Feste Werte ohne Server-Abfrage (Standard, wenn kein `settings` übergeben wird). */
 export function fixedSettings(concurrency: number, timeoutMs: number = DEFAULT_AGENT_TIMEOUT_MS, snapshotIntervalMs = 0, patternMode: SecretPatternMode = DEFAULT_PATTERN_MODE): SettingsReader {
-  return { concurrency, timeoutMs, snapshotIntervalMs: () => snapshotIntervalMs, secretPatternMode: () => patternMode, checks: () => DEFAULT_CHECKS, setup: () => DEFAULT_SETUP, prompts: () => DEFAULT_PROMPTS, refresh: async () => undefined, start() {}, stop() {} };
+  return { concurrency, timeoutMs, snapshotIntervalMs: () => snapshotIntervalMs, secretPatternMode: () => patternMode, checks: () => DEFAULT_CHECKS, setup: () => DEFAULT_SETUP, prompts: () => DEFAULT_PROMPTS, skills: () => DEFAULT_SKILLS, refresh: async () => undefined, start() {}, stop() {} };
 }
 
 interface UiValues {
@@ -133,12 +177,13 @@ interface UiValues {
   checks: Record<string, ChecksSettings>;
   setup: Record<string, SetupSettings>;
   prompts: Record<string, PromptSettings>;
+  skills: Record<string, SkillSettings>;
 }
 
 const isInt = (v: unknown, min: number, max = Number.MAX_SAFE_INTEGER): v is number => typeof v === "number" && Number.isInteger(v) && v >= min && v <= max;
 
 export class WorkerSettings implements SettingsReader {
-  private ui: UiValues = { concurrency: null, timeoutMs: null, snapshotIntervalMs: null, projects: {}, patternModes: {}, checks: {}, setup: {}, prompts: {} };
+  private ui: UiValues = { concurrency: null, timeoutMs: null, snapshotIntervalMs: null, projects: {}, patternModes: {}, checks: {}, setup: {}, prompts: {}, skills: {} };
   private timer: NodeJS.Timeout | undefined;
   private inflight: Promise<void> | undefined;
   private failing = false;
@@ -202,6 +247,11 @@ export class WorkerSettings implements SettingsReader {
   /** `prompts.*` des Projekts: Projektwerte, sonst leer */
   prompts(projectId: string): PromptSettings {
     return this.ui.prompts[projectId] ?? DEFAULT_PROMPTS;
+  }
+
+  /** `skills.*` des Projekts: Projektwerte, sonst `all` */
+  skills(projectId: string): SkillSettings {
+    return this.ui.skills[projectId] ?? DEFAULT_SKILLS;
   }
 
   /** Letztes Ergebnis des Selbsttests des Sandbox-Netzes */
@@ -293,6 +343,7 @@ export class WorkerSettings implements SettingsReader {
     const checks: Record<string, ChecksSettings> = {};
     const setup: Record<string, SetupSettings> = {};
     const prompts: Record<string, PromptSettings> = {};
+    const skills: Record<string, SkillSettings> = {};
     for (const [id, values] of Object.entries(reply.projects ?? {})) {
       const interval = values["snapshot.intervalMs"];
       if (isInt(interval, 0)) projects[id] = interval;
@@ -300,6 +351,7 @@ export class WorkerSettings implements SettingsReader {
       if (Object.keys(values).some((k) => k.startsWith("checks."))) checks[id] = parseChecks(values);
       if (Object.keys(values).some((k) => k.startsWith("sandbox."))) setup[id] = parseSetup(values);
       if (Object.keys(values).some((k) => k.startsWith("prompts."))) prompts[id] = parsePrompts(values);
+      if (Object.keys(values).some((k) => k.startsWith("skills."))) skills[id] = parseSkills(values);
     }
     return {
       concurrency: isInt(v["worker.concurrency"], 1, 1000) ? v["worker.concurrency"] : null,
@@ -310,6 +362,7 @@ export class WorkerSettings implements SettingsReader {
       checks,
       setup,
       prompts,
+      skills,
     };
   }
 }
