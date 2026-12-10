@@ -27,7 +27,7 @@ describe("Gesundheit und Fehlerformat", () => {
 
 describe("Projekte", () => {
   it("anlegen mit Standardwerten, lesen, auflisten", async () => {
-    const h = await setup();
+    const h = await setup({ seedProjectDefaults: true });
     const created = await h.api<Project>("POST", "/api/projects", {
       name: "Demo",
       repoUrl: "https://example.test/demo.git",

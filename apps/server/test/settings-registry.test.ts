@@ -226,7 +226,7 @@ describe("deps.planEarly (Nachtrag zu Entscheidung 0020): Typ bool", () => {
     expect((await h.api<SettingsView>("GET", "/api/settings")).json.global["board.maxCards"]?.ui).toBe(2);
     const p = await h.project();
     await h.api("PATCH", `/api/projects/${p.id}/settings`, { "deps.planEarly": true });
-    expect(JSON.parse(readFileSync(join(dataDir, "settings.json"), "utf8")).projects[p.id]).toEqual({ "deps.planEarly": true, "review.changes": "auto" });
+    expect(JSON.parse(readFileSync(join(dataDir, "settings.json"), "utf8")).projects[p.id]).toEqual({ "deps.planEarly": true });
     await h.quine.close();
     const again = await setup({ config: { dataDir, dbPath: join(dataDir, "quine.db") } });
     expect(again.quine.settings.resolve(def, p.id)).toEqual({ value: true, source: "project" });
@@ -239,7 +239,7 @@ describe("deps.planEarly (Nachtrag zu Entscheidung 0020): Typ bool", () => {
     const r = await h.worker<{ values: Record<string, unknown>; projects: Record<string, Record<string, unknown>> }>("/settings", { workerId: "w", effective: { "worker.concurrency": { value: 3, source: "env" }, "agent.timeoutMs": { value: 7_200_000, source: "default" } } });
     expect(r.status).toBe(200);
     expect(r.json.values).toEqual({ "worker.concurrency": null, "agent.timeoutMs": null, "snapshot.intervalMs": null, "snapshot.retentionDays": null, "snapshot.retentionDaysFailed": null, "snapshot.cleanup": null, "board.archiveAfterDays": null, "board.maxCards": null, "board.archive.done": null, "board.archive.failed": null, "board.archive.cancelled": null, "board.archive.rejected": null });
-    expect(r.json.projects[p.id]).toEqual({ "snapshot.intervalMs": 5_000, "deps.planEarly": true, "review.changes": "auto" });
+    expect(r.json.projects[p.id]).toEqual({ "snapshot.intervalMs": 5_000, "deps.planEarly": true });
   });
 });
 
@@ -261,7 +261,7 @@ describe("GET/PATCH /api/projects/:id/settings", () => {
     expect(r.status).toBe(200);
     expect(r.json.project).toMatchObject({ name: "Neu", automation: "semi-auto", maxParallelRuns: 4 });
     expect(r.json.settings[0]).toMatchObject({ own: 60_000, source: "project" });
-    expect(JSON.parse(readFileSync(join(dataDir, "settings.json"), "utf8"))).toEqual({ global: {}, projects: { [p.id]: { "snapshot.intervalMs": 60_000, "review.changes": "auto" } } });
+    expect(JSON.parse(readFileSync(join(dataDir, "settings.json"), "utf8"))).toEqual({ global: {}, projects: { [p.id]: { "snapshot.intervalMs": 60_000 } } });
     expect((await h.api<{ name: string }>("GET", `/api/projects/${p.id}`)).json.name).toBe("Neu");
   });
 
@@ -302,7 +302,7 @@ describe("GET/PATCH /api/projects/:id/settings", () => {
     expect((await h.api("PATCH", `/api/projects/${p.id}/settings`, { name: "Neu", "snapshot.intervalMs": 5, trackerPlugin: "@quine/plugin-gibt-es-nicht" })).status).toBe(400);
     expect((await h.api<{ name: string }>("GET", `/api/projects/${p.id}`)).json.name).toBe("Alt");
     const view = await h.api<SettingsView>("GET", "/api/settings");
-    expect(view.json.projects).toEqual({ [p.id]: { "review.changes": "auto" } }); // nur der Standard des neuen Projekts
+    expect(view.json.projects).toEqual({});
   });
 
   it("leerer Body ändert nichts; null setzt Registerwert zurück", async () => {
@@ -311,7 +311,7 @@ describe("GET/PATCH /api/projects/:id/settings", () => {
     expect((await h.api("PATCH", `/api/projects/${p.id}/settings`, {})).status).toBe(200);
     await h.api("PATCH", `/api/projects/${p.id}/settings`, { "snapshot.intervalMs": 5 });
     await h.api("PATCH", `/api/projects/${p.id}/settings`, { "snapshot.intervalMs": null });
-    expect((await h.api<SettingsView>("GET", "/api/settings")).json.projects).toEqual({ [p.id]: { "review.changes": "auto" } });
+    expect((await h.api<SettingsView>("GET", "/api/settings")).json.projects).toEqual({});
   });
 });
 
@@ -470,9 +470,9 @@ describe("secrets.patterns: Typ choice", () => {
       workerId: "w",
       effective: { "worker.concurrency": { value: 1, source: "default" }, "agent.timeoutMs": { value: 7_200_000, source: "default" } },
     });
-    expect(reply.json.projects[p.id]).toEqual({ "secrets.patterns": "off", "review.changes": "auto" });
+    expect(reply.json.projects[p.id]).toEqual({ "secrets.patterns": "off" });
     expect(reply.json.values).not.toHaveProperty("secrets.patterns");
-    expect(JSON.parse(readFileSync(join(h.dataDir, "settings.json"), "utf8")).projects[p.id]).toEqual({ "secrets.patterns": "off", "review.changes": "auto" });
+    expect(JSON.parse(readFileSync(join(h.dataDir, "settings.json"), "utf8")).projects[p.id]).toEqual({ "secrets.patterns": "off" });
   });
 
   it("settings.json mit ungültigem Wert wird ignoriert (Standard block)", async () => {
@@ -548,8 +548,8 @@ describe("review.changes: Typ choice (Entscheidung 0027, Baustein B)", () => {
     expect(r.json.global).not.toHaveProperty("review.changes");
   });
 
-  it("ungültiger Wert: 400; fix setzen und zurücksetzen", async () => {
-    const h = await setup();
+  it("ungültiger Wert: 400; fix setzen und zurücksetzen; neue Projekte starten mit auto", async () => {
+    const h = await setup({ seedProjectDefaults: true });
     const p = await h.project();
     const bad = await h.api<ErrorReply>("PATCH", `/api/projects/${p.id}/settings`, { "review.changes": "nein" });
     expect(bad.status).toBe(400);

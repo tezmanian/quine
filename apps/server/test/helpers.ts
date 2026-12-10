@@ -233,6 +233,8 @@ export interface SetupOptions {
   logger?: Logger;
   /** Register der Einstellungen (Standard: das echte) */
   settingsRegistry?: readonly SettingDef[];
+  /** Neue Projekte bekommen `review.changes = auto` (im Test Standard: aus) */
+  seedProjectDefaults?: boolean;
   /**
    * Lädt das Fake-Auth-Plugin mit dieser Konfiguration (`variant`, `allowedUsers`, `allowedGroups`); setzt ein UI-Token,
    * falls keins gegeben ist. Ohne diese Option ist kein auth-Plugin aktiv.
@@ -278,6 +280,7 @@ export async function setup(options: SetupOptions = {}): Promise<Harness> {
     ...(options.local?.params ? { credentialOptions: { params: options.local.params } } : {}),
     ...(options.now ? { now: options.now } : {}),
     ...(options.settingsRegistry ? { settingsRegistry: options.settingsRegistry } : {}),
+    seedProjectDefaults: options.seedProjectDefaults ?? false,
   });
   started.push(quine);
   const events: FactoryEvent[] = [];
