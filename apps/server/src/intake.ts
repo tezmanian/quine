@@ -27,6 +27,7 @@ import {
   waitItems,
   waitKey,
 } from "./dependencies.js";
+import type { DependencyIgnoreLog, IgnoredEntry } from "./dependency-ignore-log.js";
 import { ApiError } from "./errors.js";
 import { latestPullRequest, pullRequestTitle } from "./pull-requests.js";
 import { IN_PROGRESS } from "./scheduler.js";
@@ -193,6 +194,7 @@ interface ReplanFound {
   planId: Id;
   merged: string[];
   closed: string[];
+  ignored: string[];
   trigger: string;
 }
 
@@ -211,6 +213,8 @@ export interface IntakeDeps {
   now: () => Date;
   /** `deps.planEarly` des Projekts; ohne Angabe plant Quine erst, wenn alle Abhängigkeiten erledigt sind */
   planEarly?: (projectId: Id) => boolean;
+  /** Verlauf des Ignorierens (Entscheidung 0028): Zeitpunkt, um ein Ignorieren nach dem Plan zu erkennen */
+  ignoreLog?: Pick<DependencyIgnoreLog, "list">;
   reportError: (error: unknown, source: string) => void;
 }
 
@@ -666,10 +670,10 @@ export class Intake {
   /**
    * Wurde eine Abhängigkeit oder ein externer Blocker erst nach dem Plan erledigt, ersetzt `replan` den Plan einer noch nicht
    * gebauten Aufgabe (`awaiting-approval`, `approved`, `queued`) und das Ticket bekommt einen Kommentar, einmal je Stand.
-   * Ab `running` ändert sich nichts. Gibt `true` zurück, wenn neu geplant wird. Nicht aus der Warteschlange (`chain`) aufrufen.
+   * Ab `running` ändert sich nichts. `justIgnored`: gerade ignorierte Abhängigkeiten, falls der Verlauf den Zeitpunkt nicht kennt. Gibt `true` zurück, wenn neu geplant wird. Nicht aus der Warteschlange (`chain`) aufrufen.
    */
-  async checkStalePlan(task: Task): Promise<boolean> {
-    const found = await this.replanIfStale(task.id);
+  async checkStalePlan(task: Task, justIgnored: readonly Id[] = []): Promise<boolean> {
+    const found = await this.replanIfStale(task.id, justIgnored);
     if (!found) return false;
     await this.enqueue(async () => {
       this.queueReplanComment(await this.load(), found);
@@ -679,7 +683,7 @@ export class Intake {
   }
 
   /** Prüft und ersetzt den Plan in einer Transaktion: Status und Läufe werden dort gelesen, damit kein Start dazwischenkommt. */
-  private async replanIfStale(taskId: Id): Promise<ReplanFound | undefined> {
+  private async replanIfStale(taskId: Id, justIgnored: readonly Id[] = []): Promise<ReplanFound | undefined> {
     const state = await this.load();
     const found = await this.deps.uow.run(async (tx, out) => {
       const task = await tx.tasks.get(taskId);
@@ -702,15 +706,30 @@ export class Intake {
       // Externe Blocker zählen erst, wenn sie seit dem Start abgeglichen wurden (sonst wäre „nicht mehr offen“ nur ein leerer Speicher).
       const openExternal = this.synced.has(taskId) ? (state.externalBlockers[taskId] ?? []) : (state.planExternal[taskId] ?? []);
       const ticketCompleted = new Set(state.ticketDone[taskId] ?? []);
-      const reason = stalePlanReason({ dependencies, planFinishedAt, planExternal: state.planExternal[taskId] ?? [], openExternal, ticketCompleted, planTicketCompleted: state.planDone[taskId] ?? [] });
+      // Ignoriert nach dem Plan: Eintrag im Verlauf mit `at` nach dem Plan-Lauf; fehlt der Eintrag, gilt der Rückfall `justIgnored`.
+      const own = task.ignoredDependencies ?? [];
+      const ignoredAfterPlan = new Set<Id>(justIgnored.filter((id) => own.includes(id)));
+      if (planFinishedAt !== undefined && own.length > 0) {
+        let entries: IgnoredEntry[] = [];
+        try {
+          entries = (await this.deps.ignoreLog?.list(taskId)) ?? [];
+        } catch {
+          entries = [];
+        }
+        const planAt = Date.parse(planFinishedAt);
+        for (const e of entries) if (own.includes(e.dependencyId) && Date.parse(e.at) > planAt) ignoredAfterPlan.add(e.dependencyId);
+      }
+      const reason = stalePlanReason({ dependencies, planFinishedAt, planExternal: state.planExternal[taskId] ?? [], openExternal, ticketCompleted, planTicketCompleted: state.planDone[taskId] ?? [], ignoredAfterPlan });
       if (!reason) return undefined;
-      const merged = reason.dependencies.map((d) => dependencyRef(task, d)).sort();
+      const isIgnored = (d: Task): boolean => d.status !== "done" && ignoredAfterPlan.has(d.id);
+      const merged = reason.dependencies.filter((d) => !isIgnored(d)).map((d) => dependencyRef(task, d)).sort();
+      const ignored = reason.dependencies.filter(isIgnored).map((d) => dependencyRef(task, d)).sort();
       const closed = reason.external.map((id) => shortRef(id, task.source.externalId)).sort();
-      const trigger = [...merged, ...closed].join(", ");
+      const trigger = [...merged, ...ignored, ...closed].join(", ");
       await this.deps.workflow.apply(tx, taskId, "replan", out, `Plan veraltet: ${trigger}`);
       // Der ersetzte Plan gilt nicht mehr, auch wenn er freigegeben war (sonst zählt er für `retry` und den Build weiter).
       await tx.plans.update(plan.id, { approval: { by: "system", at: this.deps.now().toISOString(), decision: "rejected", comment: `veraltet: ${trigger}` } });
-      return { task, planId: plan.id, merged, closed, trigger: replanTrigger(reason) };
+      return { task, planId: plan.id, merged, closed, ignored, trigger: replanTrigger(reason) };
     });
     if (found) {
       // Der neue Plan hat neue offene Blocker; `planExternal` gilt nur für den ersetzten.
@@ -721,8 +740,8 @@ export class Intake {
   }
 
   private queueReplanComment(state: IntakeState, found: ReplanFound): void {
-    const { task, planId, merged, closed, trigger } = found;
-    this.once(state, `replan:${task.id}:${planId}:${trigger}`, { taskId: task.id, kind: "comment", value: withMarker(replanComment({ merged, closed }), "replan", task.id) });
+    const { task, planId, merged, closed, ignored, trigger } = found;
+    this.once(state, `replan:${task.id}:${planId}:${trigger}`, { taskId: task.id, kind: "comment", value: withMarker(replanComment({ merged, closed, ignored }), "replan", task.id) });
   }
 
   /** Eine Abhängigkeit ist erledigt: Aufgaben, die davon abhängen und schon einen Plan haben, neu planen lassen (auch ohne Ticket-Abgleich). */

@@ -184,7 +184,7 @@ export interface StaleReason {
 /**
  * Welche Abhängigkeiten oder externen Blocker wurden erst nach dem Plan erledigt? Dann passt der Plan womöglich nicht mehr zur
  * Umsetzung des Vorgängers. Abhängigkeit: Status `done` und `updatedAt` später als `planFinishedAt` (Ende des letzten erfolgreichen
- * `plan`-Laufs). Externer Blocker: stand beim Plan in `planExternal` und ist jetzt nicht mehr offen. Ohne Plan-Zeitpunkt: `undefined`.
+ * `plan`-Laufs), oder per Ticket erfüllt bzw. nach dem Plan ignoriert (`ignoredAfterPlan`), ohne `done` zu sein. Externer Blocker: stand beim Plan in `planExternal` und ist jetzt nicht mehr offen. Ohne Plan-Zeitpunkt: `undefined`.
  */
 export function stalePlanReason(input: {
   dependencies: readonly Task[];
@@ -195,6 +195,8 @@ export function stalePlanReason(input: {
   ticketCompleted?: ReadonlySet<Id>;
   /** Abhängigkeiten, die beim Plan schon per Ticket erfüllt waren */
   planTicketCompleted?: readonly Id[];
+  /** Ignorierte Abhängigkeiten, deren Ignorieren nach dem Ende des Plan-Laufs liegt (Entscheidung 0028, Regel 4) */
+  ignoredAfterPlan?: ReadonlySet<Id>;
 }): StaleReason | undefined {
   if (input.planFinishedAt === undefined) return undefined;
   const planAt = Date.parse(input.planFinishedAt);
@@ -202,7 +204,10 @@ export function stalePlanReason(input: {
   const open = new Set(input.openExternal);
   const atPlan = new Set(input.planTicketCompleted ?? []);
   const dependencies = input.dependencies.filter(
-    (d) => (d.status === "done" && Date.parse(d.updatedAt) > planAt) || (d.status !== "done" && (input.ticketCompleted?.has(d.id) ?? false) && !atPlan.has(d.id)),
+    (d) =>
+      d.status === "done"
+        ? Date.parse(d.updatedAt) > planAt
+        : ((input.ticketCompleted?.has(d.id) ?? false) && !atPlan.has(d.id)) || (input.ignoredAfterPlan?.has(d.id) ?? false),
   );
   const external = input.planExternal.filter((id) => !open.has(id));
   if (dependencies.length === 0 && external.length === 0) return undefined;
@@ -219,6 +224,8 @@ export interface ReplanRefs {
   merged: readonly string[];
   /** Inzwischen geschlossene externe Blocker (Kurzform) */
   closed: readonly string[];
+  /** Inzwischen ignorierte Abhängigkeiten (Kurzform) */
+  ignored?: readonly string[];
 }
 
 const list = (refs: readonly string[]): string => refs.map((r) => neutralize(r)).join(", ");
@@ -228,6 +235,7 @@ export function replanComment(refs: ReplanRefs): string {
   const parts: string[] = [];
   if (refs.merged.length > 0) parts.push(`${list(refs.merged)} inzwischen gemergt ${refs.merged.length > 1 ? "sind" : "ist"}`);
   if (refs.closed.length > 0) parts.push(`${list(refs.closed)} inzwischen geschlossen ${refs.closed.length > 1 ? "sind" : "ist"}`);
+  if (refs.ignored && refs.ignored.length > 0) parts.push(`${list(refs.ignored)} inzwischen ignoriert ${refs.ignored.length > 1 ? "wurden" : "wurde"}`);
   return `Plan wird neu erstellt, weil ${parts.join(" und ")}`;
 }
 

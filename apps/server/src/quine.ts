@@ -290,7 +290,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   // `deps.planEarly`: Plant das Projekt schon vor den Abhängigkeiten? Der Scheduler und die Ticket-Annahme fragen dasselbe.
   const planEarlyDef = REGISTRY.find((e): e is BoolSettingDef => e.key === "deps.planEarly" && e.type === "bool");
   const planEarly = (projectId: string): boolean => (planEarlyDef ? settings.resolve(planEarlyDef, projectId).value : false);
-  const intake = new Intake({ uow, tasks, workflow, trackers, bus, config, log, now, planEarly, reportError: (error, source) => reportError(error, source) });
+  const intake = new Intake({ uow, tasks, workflow, trackers, bus, config, log, now, planEarly, ignoreLog, reportError: (error, source) => reportError(error, source) });
   // Bekannte Secrets für die Prüfung des Exports: Secrets der Plugins laut Manifest, Worker-Token, UI-Token, Passwort der Web-UI.
   const known: KnownSecret[] = [];
   for (const entry of entries) {

@@ -2023,8 +2023,38 @@ describe("Abhängigkeit: Schließgrund des Tickets und Ignorieren (Entscheidung 
     expect(r.status).toBe(200);
     await h.quine.intake.pollOnce();
     expect(endedComments(h)).toHaveLength(1);
+    // Ignoriert nach dem Plan: der Plan wird ersetzt, danach läuft der Build.
+    expect((await fresh(h, t2.id)).status).toBe("planning");
+    await h.queued(t2.id);
     expect((await buildClaim(h))?.task.id).toBe(t2.id);
     expect(errors(h)).toEqual([]);
+  });
+
+  it("Ignorieren nach dem Plan: Route ersetzt den Plan (Antwort: planning), Kommentar „ignoriert“ genau einmal", async () => {
+    const h = await setup();
+    const { t1, t2 } = await cancelledBlocker(h);
+    const r = await h.api("POST", `/api/tasks/${t2.id}/ignore-dependency`, { dependencyId: t1.id });
+    expect(r.status).toBe(200);
+    expect((r.json as { status: string }).status).toBe("planning");
+    await h.api("POST", `/api/tasks/${t2.id}/ignore-dependency`, { dependencyId: t1.id });
+    await h.quine.intake.pollOnce();
+    expect(replanComments(h)).toHaveLength(1);
+    expect(replanComments(h)[0]).toContain("Plan wird neu erstellt, weil #1 inzwischen ignoriert wurde");
+    expect((await fresh(h, t2.id)).status).toBe("planning");
+  });
+
+  it("Ignorieren ab running: kein Replan", async () => {
+    const h = await setup();
+    const { t1, t2 } = await cancelledBlocker(h);
+    // Ticket „completed“ erfüllt die Abhängigkeit; der Build läuft an, danach wird ignoriert (Status running → 409, kein Replan).
+    await h.api("POST", `/api/tasks/${t2.id}/ignore-dependency`, { dependencyId: t1.id });
+    await h.queued(t2.id);
+    expect((await buildClaim(h))?.task.id).toBe(t2.id);
+    const r = await h.api("POST", `/api/tasks/${t2.id}/ignore-dependency`, { dependencyId: t1.id });
+    expect(r.status).toBe(200); // schon ignoriert: wirkungslos
+    await h.quine.intake.pollOnce();
+    expect(replanComments(h)).toHaveLength(1);
+    expect((await fresh(h, t2.id)).status).toBe("running");
   });
 
   it("Ticket schon „completed“ geschlossen oder ignoriert → kein Kommentar zum Endzustand", async () => {

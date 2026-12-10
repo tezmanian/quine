@@ -127,6 +127,24 @@ describe("stalePlanReason", () => {
 });
 
 describe("replanComment, replanTrigger, planWaitComment", () => {
+  it("ignoriert nach dem Plan (nicht done) → veraltet; ohne ignoredAfterPlan, ohne Plan-Zeitpunkt oder doppelt mit done → keine Doppelzählung", () => {
+    const dep = task("1", { status: "cancelled", updatedAt: "2026-12-07T13:00:00.000Z" });
+    const input = { dependencies: [dep], planFinishedAt: "2026-12-07T12:00:00.000Z", planExternal: [], openExternal: [] };
+    const done = (id: string, updatedAt: string) => task(id, { status: "done", updatedAt });
+    expect(stalePlanReason({ ...input, ignoredAfterPlan: new Set(["1"]) })).toEqual({ dependencies: [dep], external: [] });
+    expect(stalePlanReason({ ...input, ignoredAfterPlan: new Set() })).toBeUndefined();
+    expect(stalePlanReason({ ...input, planFinishedAt: undefined, ignoredAfterPlan: new Set(["1"]) })).toBeUndefined();
+    const both = task("2", { status: "cancelled" });
+    expect(stalePlanReason({ ...input, dependencies: [both], ticketCompleted: new Set(["2"]), ignoredAfterPlan: new Set(["2"]) })?.dependencies).toEqual([both]);
+    const merged = done("3", "2026-12-07T13:00:00.000Z");
+    expect(stalePlanReason({ ...input, dependencies: [merged], ignoredAfterPlan: new Set(["3"]) })?.dependencies).toEqual([merged]);
+  });
+
+  it("replanComment nennt ignorierte Abhängigkeiten", () => {
+    expect(replanComment({ merged: [], closed: [], ignored: ["#117"] })).toBe("Plan wird neu erstellt, weil #117 inzwischen ignoriert wurde");
+    expect(replanComment({ merged: [], closed: [], ignored: ["#1", "#2"] })).toBe("Plan wird neu erstellt, weil #1, #2 inzwischen ignoriert wurden");
+  });
+
   it("replanComment nennt gemergte Abhängigkeiten und geschlossene externe Blocker", () => {
     expect(replanComment({ merged: ["#31"], closed: [] })).toBe("Plan wird neu erstellt, weil #31 inzwischen gemergt ist");
     expect(replanComment({ merged: [], closed: ["other/lib#9"] })).toBe("Plan wird neu erstellt, weil other/lib#9 inzwischen geschlossen ist");

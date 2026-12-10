@@ -472,8 +472,11 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
   // Abhängigkeit ignorieren (Entscheidung 0028): Recht wie Freigeben, `by` aus der Sitzung
   api.post("/tasks/:id/ignore-dependency", async (c) => {
     const body = await readBody(c, ignoreDependencyBody);
+    const before = await storage.tasks.get(c.req.param("id"));
     const task = await tasks.ignoreDependency(c.req.param("id"), body.dependencyId, deciderOf(c, body.by));
-    return c.json(await taskView(storage, task));
+    // Neu ignoriert nach dem Plan: wie beim Schließen eines Blockers prüfen, ob der Plan veraltet ist (Regel 4 der Entscheidung 0028).
+    if (!(before?.ignoredDependencies ?? []).includes(body.dependencyId)) await quine.intake.checkStalePlan(task, [body.dependencyId]);
+    return c.json(await taskView(storage, (await storage.tasks.get(task.id)) ?? task));
   });
   api.post("/tasks/:id/start", async (c) => c.json(await taskView(storage, await tasks.startTask(c.req.param("id")))));
   api.get("/tasks/:id/plans", async (c) => {
