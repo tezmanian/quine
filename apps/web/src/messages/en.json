@@ -320,6 +320,32 @@
     "noTasks": "No tasks in this project yet.",
     "taskCount_one": "{count} task",
     "taskCount_other": "{count} tasks",
+    "table": {
+      "filtersAria": "Search the project's tasks",
+      "search": "Search",
+      "searchPlaceholder": "Title, #123, PR #45",
+      "status": "Status",
+      "allActive": "All except archived",
+      "priority": "Priority",
+      "allPriorities": "All",
+      "colTicket": "No./Source",
+      "colTitle": "Title",
+      "colStatus": "Status",
+      "colPriority": "Priority",
+      "colUpdated": "Last changed",
+      "colPr": "Pull request",
+      "loadError": "The tasks could not be loaded. Please reload the page.",
+      "pageEmpty": "This page is empty. ",
+      "toLast": "Go to last page",
+      "none": "No tasks match these filters.",
+      "group": {
+        "open": "Open",
+        "running": "Running",
+        "review": "In review",
+        "done": "Done",
+        "cancelled": "Cancelled"
+      }
+    },
     "form": {
       "permCreate": "creating projects",
       "name": "Name",

@@ -134,7 +134,7 @@ export function pageInfo(page: number, total: number, size = PAGE_SIZE): PageInf
 }
 
 /** `aria-sort` einer Spalte. */
-export function ariaSort(p: Pick<ArchiveParams, "sort" | "dir">, column: SortKey): "ascending" | "descending" | "none" {
+export function ariaSort(p: { sort: string; dir: SortDir }, column: string): "ascending" | "descending" | "none" {
   return p.sort !== column ? "none" : p.dir === "asc" ? "ascending" : "descending";
 }
 

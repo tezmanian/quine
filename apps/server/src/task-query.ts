@@ -6,13 +6,15 @@ import type { TaskView } from "./views.js";
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const date = z.string().regex(DATE, "Datum als JJJJ-MM-TT").refine((s) => !Number.isNaN(Date.parse(`${s}T00:00:00Z`)), "Ungültiges Datum");
 
-export const SORT_KEYS = ["updatedAt", "ticket", "title", "project", "status", "pr"] as const;
+export const SORT_KEYS = ["updatedAt", "ticket", "title", "project", "status", "pr", "priority"] as const;
 
 /** Abfrage der Aufgabenliste (`GET /api/tasks`). `limit` oder `offset` schalten die Antwort auf `{ items, total }`. */
 export const taskListQuery = z.object({
   projectId: z.string().optional(),
   /** Ein Zustand oder mehrere, durch Komma getrennt (`done,failed`) */
   status: z.string().transform((s) => s.split(",").filter((x) => x !== "")).pipe(z.array(z.enum(TASK_STATUSES)).min(1)).optional(),
+  /** Eine Priorität oder mehrere, durch Komma getrennt (`0,1`) */
+  priority: z.string().transform((s) => s.split(",").filter((x) => x !== "").map(Number)).pipe(z.array(z.number().int().min(0)).min(1)).optional(),
   archived: z.enum(["true", "false"]).optional(),
   q: z.string().max(200).optional(),
   from: date.optional(),
@@ -41,7 +43,7 @@ function prNumber(q: string): number | undefined {
   return m ? Number(m[1]) : undefined;
 }
 
-/** Filter, die ohne Views (Läufe) auskommen: Zustand, Projekt, Zeitraum (`updatedAt`) und Titel/Ticket (nicht die PR-Suche). */
+/** Filter, die ohne Views (Läufe) auskommen: Zustand, Projekt, Priorität, Zeitraum (`updatedAt`) und Titel/Ticket (nicht die PR-Suche). */
 export function filterTasks<T extends Task>(tasks: readonly T[], q: TaskListQuery): T[] {
   const { from, to } = range(q);
   const text = q.q?.trim() ?? "";
@@ -51,6 +53,7 @@ export function filterTasks<T extends Task>(tasks: readonly T[], q: TaskListQuer
   return tasks.filter((t) => {
     if (q.status && !q.status.includes(t.status)) return false;
     if (q.projectId && t.projectId !== q.projectId) return false;
+    if (q.priority && !q.priority.includes(t.priority)) return false;
     const at = Date.parse(t.updatedAt);
     if (at < from || at > to) return false;
     if (text === "" || pr !== undefined) return true; // PR-Suche braucht die Views
@@ -78,6 +81,7 @@ export function sortViews(views: readonly TaskView[], q: Pick<TaskListQuery, "so
       case "title": return v.title.toLowerCase();
       case "project": return projectName(v.projectId).toLowerCase();
       case "status": return v.status;
+      case "priority": return v.priority;
       case "pr": return v.pullRequest?.number ?? -1;
       default: return Date.parse(v.updatedAt);
     }
