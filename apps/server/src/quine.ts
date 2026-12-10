@@ -316,7 +316,9 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   await taskPauses.load();
   await taskPauses.prune(async (id) => (await storage.tasks.get(id)) !== undefined);
   scheduler.setIsTaskPaused((id) => taskPauses.isPaused(id));
-  const worker = new WorkerService({ uow, scheduler, paused: isPaused, taskPaused: (id) => taskPauses.isPaused(id), workflow, config, pullRequests, history, patches, ci, fixes: conflicts, decisions, review: reviewAgent, now, log });
+  const allowedWorkers = (projectId: string): string[] => settings.allowedWorkers(projectId);
+  scheduler.setAllowedWorkers(allowedWorkers);
+  const worker = new WorkerService({ uow, scheduler, paused: isPaused, allowedWorkers, taskPaused: (id) => taskPauses.isPaused(id), workflow, config, pullRequests, history, patches, ci, fixes: conflicts, decisions, review: reviewAgent, now, log });
   pullRequests.setWorker(worker);
   const ignoreLog = new DependencyIgnoreLog({ dataDir: config.dataDir, log });
   const tasks = new TaskService({ uow, workflow, worker, scm, trackers, log, now, ignoreLog, pauses: taskPauses, autoTriage: options.autoTriage ?? true });

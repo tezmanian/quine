@@ -32,6 +32,14 @@ export type IsPaused = (projectId: Id) => boolean;
 /** Ist die einzelne Aufgabe pausiert (`TaskPauseStore`)? Dann vergibt der Scheduler keinen Job für sie. */
 export type IsTaskPaused = (taskId: Id) => boolean;
 
+/** Erlaubte Worker des Projekts (`workers.allowed`); leere Liste = jeder Worker */
+export type AllowedWorkers = (projectId: Id) => readonly string[];
+
+/** Darf der Worker `workerId` Jobs des Projekts bekommen? Ohne Kennung (alter Worker) nur Projekte ohne Liste. */
+export function workerMayServe(allowed: readonly string[], workerId: string | undefined): boolean {
+  return allowed.length === 0 || (workerId !== undefined && allowed.includes(workerId));
+}
+
 export interface Candidate {
   task: Task;
   project: Project;
@@ -76,6 +84,12 @@ export class Scheduler {
   ) {}
 
   private isTaskPaused: IsTaskPaused | undefined;
+  private allowedWorkers: AllowedWorkers | undefined;
+
+  /** Bindet die Abfrage `workers.allowed` nachträglich (sie kommt aus den Einstellungen). */
+  setAllowedWorkers(fn: AllowedWorkers | undefined): void {
+    this.allowedWorkers = fn;
+  }
 
   /** Bindet die Abfrage der Aufgabenpause nachträglich. */
   setIsTaskPaused(fn: IsTaskPaused | undefined): void {
@@ -107,8 +121,11 @@ export class Scheduler {
     this.externalBlocker = fn;
   }
 
-  /** Wählt die nächste Aufgabe für eine der Phasen `kinds`, oder `undefined`. Schreibt nichts. */
-  async pickNext(tx: StorageProvider, kinds: readonly JobKind[]): Promise<Candidate | undefined> {
+  /**
+   * Wählt die nächste Aufgabe für eine der Phasen `kinds`, oder `undefined`. Schreibt nichts.
+   * Mit `worker` bekommt nur Projekte, die diesen Worker erlauben (`workers.allowed`); ohne `worker` wird nicht nach Worker gefiltert.
+   */
+  async pickNext(tx: StorageProvider, kinds: readonly JobKind[], worker?: { id: string | undefined }): Promise<Candidate | undefined> {
     const pending: { task: Task; kind: JobKind; commit?: string }[] = [];
     for (const kind of JOB_KINDS) {
       if (!kinds.includes(kind)) continue;
@@ -139,6 +156,7 @@ export class Scheduler {
       if (!project) continue;
       if (this.isPaused?.(project.id)) continue;
       if (this.isTaskPaused?.(task.id)) continue;
+      if (worker && this.allowedWorkers && !workerMayServe(this.allowedWorkers(project.id), worker.id)) continue;
       if ((load.get(project.id) ?? 0) >= project.maxParallelRuns) continue;
       const runs = await tx.runs.list({ taskId: task.id });
       if (runs.some((r) => IN_PROGRESS.has(r.status))) continue;

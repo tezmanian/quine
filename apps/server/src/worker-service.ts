@@ -9,7 +9,7 @@ import type { PatchStore } from "./patch-store.js";
 import type { RunHistory } from "./run-history.js";
 import { latestPullRequest, type PullRequestRef, type PullRequests } from "./pull-requests.js";
 import { reviewResultSchema, type ReviewAgent, type ReviewResult } from "./review-agent.js";
-import { IN_PROGRESS, JOB_KINDS, STATUS_FOR_KIND, isJobKind, type JobKind, type Scheduler } from "./scheduler.js";
+import { workerMayServe, IN_PROGRESS, JOB_KINDS, STATUS_FOR_KIND, isJobKind, type JobKind, type Scheduler } from "./scheduler.js";
 import type { UnitOfWork } from "./unit.js";
 import type { EventQueue, TaskWorkflow } from "./workflow.js";
 
@@ -119,6 +119,9 @@ const DEFAULT_DECISIONS_PATH = "docs/decisions";
 
 type ClaimStep = { kind: "none" } | { kind: "again" } | { kind: "claimed"; result: ClaimResult };
 
+/** Frist, nach der ein für einen anderen Worker bestimmter fälliger Job wieder vergeben werden kann (kurz, damit kein erlaubter Worker lange wartet) */
+const FOREIGN_JOB_DELAY_MS = 5_000;
+
 /** Obergrenze für verworfene Jobs in einem `claim`, damit eine kaputte Warteschlange nicht endlos dreht. */
 const MAX_CLAIM_STEPS = 50;
 
@@ -146,6 +149,8 @@ export interface WorkerServiceDeps {
   paused?: (projectId: Id) => boolean;
   /** Ist die einzelne Aufgabe pausiert? Dann werden fällige Jobs der Aufgabe zurückgestellt; ohne: nie */
   taskPaused?: (taskId: Id) => boolean;
+  /** Erlaubte Worker des Projekts (`workers.allowed`); leer = jeder Worker; ohne: keine Einschränkung */
+  allowedWorkers?: (projectId: Id) => readonly string[];
   now: () => Date;
   log: Logger;
 }
@@ -169,11 +174,14 @@ export class WorkerService {
   // ---- claim -------------------------------------------------------------
 
   /** Gibt den nächsten Job (inklusive `lockToken`) oder `undefined`. */
-  async claim(input: { kinds?: readonly string[] | undefined; agent?: string | undefined } = {}): Promise<ClaimResult | undefined> {
+  async claim(input: { kinds?: readonly string[] | undefined; agent?: string | undefined; workerId?: string | undefined } = {}): Promise<ClaimResult | undefined> {
     const kinds = this.parseKinds(input.kinds);
     const agent = input.agent ?? "worker";
+    const worker = { id: input.workerId };
+    // Läufe, deren fälliger Job in diesem claim schon für einen anderen Worker zurückgestellt wurde
+    const deferred = new Set<Id>();
     for (let i = 0; i < MAX_CLAIM_STEPS; i++) {
-      const step = await this.deps.uow.run((tx, out) => this.claimStep(tx, out, kinds, agent));
+      const step = await this.deps.uow.run((tx, out) => this.claimStep(tx, out, kinds, agent, worker, deferred));
       if (step.kind === "none") return undefined;
       if (step.kind === "again") continue;
       this.jobByRun.set(step.result.run.id, step.result.job.id);
@@ -198,12 +206,12 @@ export class WorkerService {
     return kinds.filter(isJobKind);
   }
 
-  private async claimStep(tx: StorageProvider, out: EventQueue, kinds: JobKind[], agent: string): Promise<ClaimStep> {
+  private async claimStep(tx: StorageProvider, out: EventQueue, kinds: JobKind[], agent: string, worker: { id: string | undefined }, deferred: Set<Id>): Promise<ClaimStep> {
     const { lockMs } = this.deps.config;
     let job = await tx.jobs.claim(kinds, lockMs);
     if (!job) {
       // Keine fälligen Jobs: die beste Aufgabe wird jetzt zum Job.
-      const candidate = await this.deps.scheduler.pickNext(tx, kinds);
+      const candidate = await this.deps.scheduler.pickNext(tx, kinds, worker);
       if (!candidate) return { kind: "none" };
       const run = await tx.runs.insert({
         id: uuidv7(),
@@ -226,10 +234,10 @@ export class WorkerService {
       job = await tx.jobs.claim(kinds, lockMs);
       if (!job) return { kind: "none" };
     }
-    return this.handleClaimed(tx, out, job, agent);
+    return this.handleClaimed(tx, out, job, agent, worker, deferred);
   }
 
-  private async handleClaimed(tx: StorageProvider, out: EventQueue, job: Job, agent: string): Promise<ClaimStep> {
+  private async handleClaimed(tx: StorageProvider, out: EventQueue, job: Job, agent: string, worker: { id: string | undefined }, deferred: Set<Id>): Promise<ClaimStep> {
     const token = job.lockToken;
     if (token === undefined) throw new Error("Storage hat einen Job ohne lockToken vergeben");
     const { maxAttempts, resumeDelayMs } = this.deps.config;
@@ -275,6 +283,17 @@ export class WorkerService {
       await tx.jobs.enqueue(job.kind, job.payload, {
         runAfter: new Date(this.deps.now().getTime() + resumeDelayMs).toISOString(),
       });
+      return { kind: "again" };
+    }
+
+    if (this.deps.allowedWorkers && !workerMayServe(this.deps.allowedWorkers(project.id), worker.id)) {
+      // Projekt erlaubt diesen Worker nicht: der fällige Job (Wiederholung, Wiederaufnahme, Limit-Pause) bleibt für einen erlaubten Worker
+      // in der Warteschlange, ohne Versuch und ohne den Lauf anzutasten. Das Projekt blockiert andere Projekte nicht: der claim geht weiter.
+      await tx.jobs.complete(job.id, token);
+      await tx.jobs.enqueue(job.kind, job.payload, { runAfter: new Date(this.deps.now().getTime() + FOREIGN_JOB_DELAY_MS).toISOString() });
+      // Trifft derselbe Lauf im selben claim noch einmal ein, gibt es für diesen Worker nichts (kein Kreiseln).
+      if (deferred.has(run.id)) return { kind: "none" };
+      deferred.add(run.id);
       return { kind: "again" };
     }
 
