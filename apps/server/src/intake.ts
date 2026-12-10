@@ -33,7 +33,7 @@ import { latestPullRequest, pullRequestTitle } from "./pull-requests.js";
 import { IN_PROGRESS } from "./scheduler.js";
 import type { TaskService } from "./task-service.js";
 import { marker, planComment, withMarker } from "./ticket-comment.js";
-import { DECISION_LABELS, LABEL_RESTART, NO_REASON_HINT, mayDecide, parseApprovers, pickDecision, pickRestart, rejectionReason, restartNote, safeLogin, statusLabelMatches, CONTROL_LABELS, supportsLabelDecision, type LabelDecisionTracker } from "./ticket-decision.js";
+import { DECISION_LABELS, approvalNote, LABEL_RESTART, NO_REASON_HINT, mayDecide, parseApprovers, pickDecision, pickRestart, rejectionReason, restartNote, safeLogin, statusLabelMatches, CONTROL_LABELS, supportsLabelDecision, type LabelDecisionTracker } from "./ticket-decision.js";
 import type { UnitOfWork } from "./unit.js";
 import type { TaskWorkflow } from "./workflow.js";
 
@@ -846,7 +846,14 @@ export class Intake {
     const by = `github:${login}`;
     if (winner.label === DECISION_LABELS[0]) {
       this.infoLabel(task, winner.label, login);
-      await this.decide(() => this.deps.tasks.approvePlan(plan.id, { by }));
+      // Vorgabe des Betreibers: Kommentar vor/mit dem Label. Ein Lesefehler verhindert die Freigabe nicht.
+      let comment: string | undefined;
+      try {
+        comment = approvalNote(await tracker.listComments(issue.externalId, { since: planAt }), login, planAt, winner.at);
+      } catch (err) {
+        this.deps.log.warn("Kommentare nicht lesbar: Freigabe ohne Vorgabe", { taskId: task.id, externalId: issue.externalId, error: err instanceof Error ? err.message : String(err) });
+      }
+      await this.decide(() => this.deps.tasks.approvePlan(plan.id, { by, ...(comment !== undefined ? { comment } : {}) }));
       // Stufe suggest: Die Freigabe per Label ist eine bewusste Handlung im Ticket, der Lauf startet gleich.
       const after = await read.tasks.get(task.id);
       const decided = await read.plans.get(plan.id);
