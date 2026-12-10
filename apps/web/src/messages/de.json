@@ -263,6 +263,7 @@
     "planApproved": "Plan {number} freigegeben",
     "planRejected": "Plan {number} abgelehnt",
     "by": " von {name}",
+    "reviewFix": "Nachbesserung nach Review-Agent (Runde {round} von {of})",
     "reviewAgent": "Review-Agent: {headline}"
   },
   "task": {
@@ -725,11 +726,12 @@
     },
     "review_agent": {
       "label": "Review-Agent prüft den Pull Request",
-      "description": "Nach dem Öffnen des Pull Requests prüft ein Agent den Branch nur lesend (Plan, docs/decisions, AGENTS.md, Sicherheit, Tests) und schreibt das Ergebnis als Kommentar in den Pull Request und in die Web-UI. Hinweis: nur Kommentar, die Aufgabe bleibt in Prüfung. Änderungswunsch: Wichtige Befunde wirken wie ein Änderungswunsch (einmal je Commit, höchstens einmal je Aufgabe ohne menschliches Zutun). Aus (Standard): kein Review-Agent.",
+      "description": "Nach dem Öffnen des Pull Requests prüft ein Agent den Branch nur lesend (Plan, docs/decisions, AGENTS.md, Sicherheit, Tests) und schreibt das Ergebnis als Kommentar in den Pull Request und in die Web-UI. Hinweis: nur Kommentar, die Aufgabe bleibt in Prüfung. Änderungswunsch: Wichtige Befunde wirken wie ein Änderungswunsch (einmal je Commit, höchstens einmal je Aufgabe ohne menschliches Zutun) und führen über einen neuen Plan. Befunde direkt nachbessern: Wichtige Befunde lösen eine Nachbesserung im Pull Request aus (ohne neuen Plan, im Rahmen des freigegebenen Plans; bis zu „Nachbesserungsrunden nach Review“), danach prüft der Review-Agent den neuen Commit erneut. Aus (Standard): kein Review-Agent.",
       "options": {
         "off": "Aus",
         "advise": "Hinweis",
-        "gate": "Änderungswunsch"
+        "gate": "Änderungswunsch",
+        "fix": "Befunde direkt nachbessern"
       }
     },
     "board_archiveAfterDays": {
@@ -875,6 +877,10 @@
     "conflicts_autoResolve": {
       "label": "Merge-Konflikte selbst lösen",
       "description": "An (Standard): Ist der Pull Request von Quine nicht mergebar, weil er Konflikte mit dem Ziel-Branch hat, führt Quine den Ziel-Branch per Merge in den PR-Branch ein; ein Agent löst dabei nur die Konfliktstellen. Gepusht wird ohne Force, mit genau einem Merge-Commit. Aus: Quine fasst Konflikte nicht an."
+    },
+    "review_fixRounds": {
+      "label": "Nachbesserungsrunden nach Review",
+      "description": "Gilt bei „Befunde direkt nachbessern“: Höchstens so viele Nachbesserungen je Aufgabe, die der Review-Agent auslöst. Bleiben danach wichtige Befunde, kommentiert Quine im Pull Request und die Aufgabe bleibt in der Prüfung. Die Runden zählen bei den Nachbesserungen je Aufgabe mit. Ein Änderungswunsch oder /quine-Auftrag von einem Menschen setzt den Zähler zurück. 0 = der Review-Agent löst keine Nachbesserung aus (nur Kommentar)."
     },
     "review_changes": {
       "label": "Review „Changes requested“",

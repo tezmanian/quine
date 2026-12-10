@@ -66,7 +66,10 @@ export function buildTimeline(
     }
   });
 
-  for (const review of reviews) entries.push({ at: review.at, color: GROUP_COLOR.review, text: t("timeline.reviewAgent", { headline: reviewHeadline(t, review) }) });
+  for (const review of reviews) {
+    entries.push({ at: review.at, color: GROUP_COLOR.review, text: t("timeline.reviewAgent", { headline: reviewHeadline(t, review) }) });
+    if (review.fix) entries.push({ at: review.at, color: GROUP_COLOR.review, text: t("timeline.reviewFix", { round: review.fix.round, of: review.fix.of }) });
+  }
 
   return entries.map((e, i) => ({ e, i })).sort((x, y) => x.e.at.localeCompare(y.e.at) || x.i - y.i).map((x) => x.e);
 }

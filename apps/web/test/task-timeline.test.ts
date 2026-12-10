@@ -36,6 +36,13 @@ describe("Verlauf", () => {
     expect(buildTimeline(tDe, task, [], [], [review], []).at(-1)?.text).toBe("Review-Agent: Keine Befunde.");
   });
 
+  it("zeigt die Nachbesserung nach dem Review-Agent mit Runde (Entscheidung 0027, C)", () => {
+    const review: RunReview = { runId: "r", taskId: "t", commit: "c", at: "2026-01-01T13:00:00Z", findings: [], notice: null, fix: { round: 1, of: 2 } };
+    const texts = buildTimeline(tDe, task, [], [], [review], []).map((e) => e.text);
+    expect(texts.at(-1)).toBe("Nachbesserung nach Review-Agent (Runde 1 von 2)");
+    expect(texts.at(-2)).toBe("Review-Agent: Keine Befunde.");
+  });
+
   it("Plan ohne plan-Lauf hat keine Zeit und keinen Eintrag", () => {
     expect(planTimes([plan("p")], []).size).toBe(0);
     expect(buildTimeline(tDe, task, [], [plan("p")], [], [])).toHaveLength(1);
