@@ -17,10 +17,10 @@ Alternative: `getCommitChecks` akzeptiert zusätzlich einen Branch-Namen (`ref`)
 
 Bis zur Entscheidung ruft der Server `getBranchHead` per Duck-Typing (`(scm as { getBranchHead? })`) mit `branch` weggelassen auf.
 
-## Verhalten ohne die Methode (so umgesetzt)
+## Verhalten ohne die Methode (so umgesetzt; bitte Entscheidung zu `getBranchHead?`)
 
 - Rote Läufe, die **nicht** zweifelsfrei fremd sind (Paket unbekannt oder geändert): bisheriges Verhalten (Neustart, dann Reparatur).
-- Alle roten Läufe liegen außerhalb der geänderten Pakete (Fremd-Kandidat), aber der Main-Kopf ist unbekannt: keine Reparatur, kein Neustart, nur ein PR-Hinweis „Reparatur ausgelassen, CI-Neustart/Prüfung nicht möglich“. Das heißt: Mit dem GitHub-Plugin ohne `getBranchHead` wird bei fremden Fehlern nicht repariert. Wer das nicht will, schaltet `ci.foreignRerun` je Projekt aus.
+- Alle roten Läufe liegen außerhalb der geänderten Pakete (Fremd-Kandidat), aber der Main-Kopf ist unbekannt: Die Fremd-Prüfung ist nicht möglich, es gilt das bisherige Verhalten (Neustart, danach Reparatur); einmal Warnung im Log. Das heißt: Mit den echten Plugins (ohne `getBranchHead`) greift die Fremd-Prüfung erst nach der Entscheidung des Betreibers; bis dahin bleibt alles wie vor dieser Aufgabe.
 
 ## `rerunFailedChecks`
 

@@ -29,7 +29,7 @@ import type { TaskWorkflow } from "./workflow.js";
  * im PR (Zustand `rerun-foreign`; die Wackler-Liste `flaky.json` zählt mit). Wird derselbe Lauf danach wieder rot, gilt die normale
  * Reparatur; ein zweiter Neustart je Commit findet nie statt. Fehlt dem SCM-Plugin eine Methode (`listPullRequestFiles`,
  * `getCommitChecks`) oder wirft es, bleibt es beim bisherigen Verhalten. `getBranchHead?(repoUrl, branch?)` ist (noch) nicht im SDK
- * (Vorschlag in inbox/): Fehlt sie bei einem Fremd-Kandidaten, wird die Reparatur nur ausgelassen und ein Hinweis geschrieben.
+ * (Vorschlag in inbox/): Fehlt sie, ist die Fremd-Prüfung nicht möglich: es bleibt beim bisherigen Verhalten (Neustart, danach Reparatur).
  *
  * Reihenfolge gegen Doppeltes: Erst der Merker in `<dataDir>/ci.json` (atomar), dann die Aktion. Stürzt der Server dazwischen ab,
  * fehlt höchstens ein Kommentar oder ein Neustart; nie läuft etwas doppelt. Ein Reparatur-Job geht nicht verloren: Der Merker
@@ -290,9 +290,8 @@ export class CiRepair {
       // Ab hier ist es ein Fremd-Kandidat; Läufe auf main prüfen
       const getHead = (scm as WithBranchHead).getBranchHead;
       if (typeof getHead !== "function") {
-        warnOnce("Fremd-Prüfung der roten CI: dem SCM-Plugin fehlt getBranchHead (Kopf des Standard-Branches); die Reparatur wird ausgelassen");
-        await this.skipWithNote(scm, task, project, pr, headSha, failed, "Reparatur ausgelassen, CI-Neustart/Prüfung nicht möglich (Kopf des Standard-Branches unbekannt).");
-        return "handled";
+        warnOnce("Fremd-Prüfung der roten CI nicht möglich: dem SCM-Plugin fehlt getBranchHead (Kopf des Standard-Branches); es gilt das bisherige Verhalten");
+        return "own";
       }
       const head = await getHead.call(scm, project.repoUrl);
       const mainRuns = await scm.getCommitChecks(project.repoUrl, head.sha);
@@ -306,7 +305,7 @@ export class CiRepair {
     const list = names.slice(0, 10).map((n) => `\`${neutralizeLog(n).replace(/[`\r\n]/g, " ").slice(0, 100)}\``).join(", ");
     const canRerun = allowRerun && typeof scm.rerunFailedChecks === "function";
     if (!canRerun) {
-      await this.skipWithNote(scm, task, project, pr, headSha, failed, `Rot an ${list}, nicht Teil dieses PR${allowRerun ? "; Reparatur ausgelassen, CI-Neustart nicht möglich" : "; die CI wurde für diesen Commit schon einmal neu gestartet, Reparatur ausgelassen"}.`, true);
+      await this.skipWithNote(scm, task, project, pr, headSha, failed, `Rot an ${list}, nicht Teil dieses PR${allowRerun ? "; Reparatur ausgelassen, CI-Neustart nicht möglich" : "; die CI wurde für diesen Commit schon einmal neu gestartet, Reparatur ausgelassen"}.`);
       return "handled";
     }
     await this.mutate((s) => {
@@ -317,7 +316,7 @@ export class CiRepair {
     } catch (error) {
       if ((error as { status?: unknown }).status === 403) {
         this.deps.log.warn("CI kann nicht neu gestartet werden (Token ohne Actions-Recht); die Reparatur wird ausgelassen", { taskId: task.id, message: message(error) });
-        await this.skipWithNote(scm, task, project, pr, headSha, failed, `Rot an ${list}, nicht Teil dieses PR; Reparatur ausgelassen (CI-Neustart nicht erlaubt).`, true);
+        await this.skipWithNote(scm, task, project, pr, headSha, failed, `Rot an ${list}, nicht Teil dieses PR; Reparatur ausgelassen (CI-Neustart nicht erlaubt).`);
         return "handled";
       }
       await this.mutate((s) => {
@@ -331,12 +330,12 @@ export class CiRepair {
     return "handled";
   }
 
-  /** Commit als behandelt merken (`commented`), dann Hinweis; `count`: die Wackler-Liste zählt mit (nur bei geprüftem Fremd-Fall). */
-  private async skipWithNote(scm: Checking, task: Task, project: Project, pr: PullRequestRef, headSha: string, failed: readonly CheckRun[], text: string, count = false): Promise<void> {
+  /** Commit als behandelt merken (`commented`), dann Hinweis; die Wackler-Liste zählt mit. */
+  private async skipWithNote(scm: Checking, task: Task, project: Project, pr: PullRequestRef, headSha: string, failed: readonly CheckRun[], text: string): Promise<void> {
     await this.mutate((s) => {
       this.taskOf(s, task.id).handledCommits[headSha] = { state: "commented", failedNames: failed.map((r) => r.name) };
     });
-    if (count) await this.deps.flaky?.record(project.id, failed.map((r) => r.name));
+    await this.deps.flaky?.record(project.id, failed.map((r) => r.name));
     await this.noteInPr(scm, task, pr, project, `${text} (Commit ${headSha.slice(0, 12)})`);
   }
 
