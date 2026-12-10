@@ -21,6 +21,16 @@ const LOG_REDIRECT_HOSTS: readonly string[] = ["*.actions.githubusercontent.com"
 /** Mehr als so viele Bytes liest getCheckLog nie aus einer Antwort. */
 const MAX_LOG_READ_BYTES = 64 * 1024 * 1024;
 
+/** Sicherungs-Branches des Workers (Entscheidung 0031); nur diese darf das Plugin löschen. */
+export const WIP_PREFIX = "quine-wip/";
+const WIP_BRANCH = /^quine-wip\/[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/;
+/** Höchstzahl Branches, die `listBranches` liefert. */
+export const MAX_BRANCHES = 1000;
+
+function assertWipBranch(branch: string): void {
+  if (!WIP_BRANCH.test(branch)) throw new ScmError("GitHub: Branch löschen nur für quine-wip/<Aufgabe> (ungültiger Branch-Name)");
+}
+
 /** Entfernt ANSI-Escape-Sequenzen (Farben, Cursor, OSC) aus einem Text. */
 export function stripAnsi(text: string): string {
   return text
@@ -384,6 +394,55 @@ export class GithubProvider implements ScmProvider {
       if (reason === undefined) throw error;
       throw new ScmError(scrub(`GitHub: Pull Request mergen nicht möglich (HTTP ${error.status}): ${reason}`, token), error.status);
     }
+  }
+
+// ---- Sicherungs-Branches aufräumen (Entscheidung 0031) ----------------------
+
+  /** Löscht `refs/heads/<branch>`; nur `quine-wip/*`. Ein fehlender Branch (404/422) gilt als gelöscht. */
+  async deleteBranch(repoUrl: string, branch: string): Promise<void> {
+    const ref = parseRepoUrl(repoUrl);
+    assertWipBranch(branch);
+    try {
+      await this.call("Branch löschen", async (octokit, signal) => {
+        await octokit.rest.git.deleteRef({ ...ref, ref: `heads/${branch}`, request: { signal } });
+      });
+    } catch (error) {
+      if (error instanceof ScmError && (error.status === 404 || error.status === 422)) return;
+      throw error;
+    }
+  }
+
+  /**
+   * Branches mit dem Präfix `quine-wip/` (höchstens `MAX_BRANCHES`) und dem Datum des letzten Commits (`committer.date`). Ein
+   * Aufruf je Branch für das Datum; schlägt er fehl oder fehlt das Datum, bleibt `committedAt` leer.
+   */
+  async listBranches(repoUrl: string, prefix: string): Promise<{ name: string; committedAt?: string }[]> {
+    const ref = parseRepoUrl(repoUrl);
+    if (prefix !== WIP_PREFIX) throw new ScmError(`GitHub: Branches auflisten nur mit dem Präfix ${WIP_PREFIX}`);
+    return this.call("Branches abfragen", async (octokit, signal) => {
+      const heads: { name: string; sha: string }[] = [];
+      for (let page = 1; page <= MAX_BRANCHES / 100 && heads.length < MAX_BRANCHES; page++) {
+        const res: { data: { ref: string; object: { sha: string } }[] } = await octokit.rest.git.listMatchingRefs({ ...ref, ref: `heads/${prefix}`, per_page: 100, page, request: { signal } });
+        for (const r of res.data) {
+          const name = r.ref.replace(/^refs\/heads\//, "");
+          if (name.startsWith(prefix)) heads.push({ name, sha: r.object.sha });
+        }
+        if (res.data.length < 100) break;
+      }
+      const out: { name: string; committedAt?: string }[] = [];
+      for (const h of heads.slice(0, MAX_BRANCHES)) {
+        let committedAt: string | undefined;
+        try {
+          const commit = await octokit.rest.git.getCommit({ ...ref, commit_sha: h.sha, request: { signal } });
+          const date = commit.data.committer?.date;
+          if (typeof date === "string" && !Number.isNaN(Date.parse(date))) committedAt = date;
+        } catch {
+          // Datum unbekannt: der Server löscht dann nicht.
+        }
+        out.push({ name: h.name, ...(committedAt === undefined ? {} : { committedAt }) });
+      }
+      return out;
+    });
   }
 
   /** Geänderte Dateien eines PR, höchstens `MAX_PR_FILES` (GitHub liefert ohnehin nicht mehr). Bei Umbenennungen auch der alte Pfad. */

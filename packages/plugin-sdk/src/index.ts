@@ -311,6 +311,10 @@ export interface ScmProvider {
   listPullRequestFiles?(repoUrl: string, number: number): Promise<string[]>;
   /** CI-Läufe zu einem Commit, z. B. dem Merge-Commit auf dem Standard-Branch (Entscheidung 0030). */
   getCommitChecks?(repoUrl: string, sha: string): Promise<CheckRun[]>;
+  /** Löscht einen Branch. Idempotent: ein fehlender Branch gilt als gelöscht. Nur für `quine-wip/*` (Entscheidung 0031). */
+  deleteBranch?(repoUrl: string, branch: string): Promise<void>;
+  /** Branches mit diesem Präfix, mit Datum des letzten Commits; höchstens 1000 (Entscheidung 0031). */
+  listBranches?(repoUrl: string, prefix: string): Promise<{ name: string; committedAt?: string }[]>;
 }
 
 // ---------------------------------------------------------------------------
