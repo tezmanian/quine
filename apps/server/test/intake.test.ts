@@ -1698,6 +1698,25 @@ describe("Neustart per Label: Hinweis im Ticket", () => {
   });
 });
 
+describe("Neustart per Label: Merge nach failed", () => {
+  it("failed → done über merged: ein noch nicht gesendeter Hinweis „Neu starten“ entfällt, der Status wird nachgezogen", async () => {
+    const h = await setup();
+    const { task } = await awaiting(h);
+    const intake = (h.quine as unknown as { intake: { onStatus(id: string, status: string): Promise<void> } }).intake;
+    h.tracker.commentError = "HTTP 500"; // der Hinweis bleibt in der Warteschlange liegen
+    await h.quine.storage.tasks.update(task.id, { status: "failed", updatedAt: new Date().toISOString() });
+    await intake.onStatus(task.id, "failed");
+    const attempts = restartHints(h).length; // der Fake zeichnet auch den gescheiterten Versuch auf
+    expect(attempts).toBe(1);
+    h.tracker.commentError = undefined;
+    await h.quine.storage.tasks.update(task.id, { status: "done", updatedAt: new Date().toISOString() });
+    await intake.onStatus(task.id, "done");
+    await settle(h);
+    expect(restartHints(h)).toHaveLength(attempts); // nicht erneut gesendet
+    expect(settledStatuses(h, 0).at(-1)).toBe("done");
+  });
+});
+
 describe("Neustart per Label: Annahme", () => {
   it("Label vor dem Ende gesetzt zählt nicht und wird entfernt", async () => {
     const h = await setup();

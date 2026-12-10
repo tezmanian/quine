@@ -38,6 +38,9 @@ export interface ConflictsDeps {
   log: Logger;
 }
 
+/** Kommentar im PR, wenn der Lauf verworfen wurde, weil sich der Branch bewegt hat */
+export const BRANCH_MOVED_TEXT = "Der Branch wurde inzwischen geändert; mein Lauf wurde verworfen. Bei Bedarf `/quine …` oder die CI-Reparatur übernimmt.";
+
 export class Conflicts {
   private tasks: Pick<TaskService, "requestChanges"> | undefined;
 
@@ -128,11 +131,32 @@ export class Conflicts {
   }
 
   /**
+   * Der Hoster hat den Push abgelehnt, weil der PR-Branch inzwischen neuere Commits hat: Der Lauf ist verworfen (kein Force, kein Rebase).
+   * Nur ein Kommentar im PR. Der Kopf wird nicht als `commented` markiert und kein Zähler erhöht: CI-Reparatur und Konfliktlauf laufen
+   * auf dem neuen Kopf ganz normal weiter.
+   */
+  private async answerBranchMoved(taskId: Id): Promise<void> {
+    this.deps.log.info("Lauf verworfen: der PR-Branch hat sich bewegt", { taskId });
+    const read = this.deps.uow.read;
+    const task = await read.tasks.get(taskId);
+    const project = task ? await read.projects.get(task.projectId) : undefined;
+    const entry = project ? this.deps.scm.get(project.scmPlugin) : undefined;
+    const pr = latestPullRequest(await read.runs.list({ taskId }));
+    if (!task || !project || !entry || !pr) return;
+    await entry.scm.comment(project.repoUrl, pr.number, withMarker(BRANCH_MOVED_TEXT, "fix", taskId));
+  }
+
+  /**
    * Folgen eines Nachbesserungs-Jobs ohne Push (nach dem Abschluss des Jobs; Fehler wirft der Aufrufer nur als Warnung):
    * `up-to-date`: nichts (bei Aufträgen per Kommentar eine Antwort im PR); `unresolved`: Kommentar mit den Konfliktdateien; `needs-plan`: Kommentar und `changes-requested`.
    */
-  async reportOutcome(input: { taskId: Id; fix: { kind: "ci" | "conflict" | "feedback" | "review-agent"; headSha: string; attempt: number; base?: string }; outcome: FixOutcome; summary?: string | undefined }): Promise<void> {
+  async reportOutcome(input: { taskId: Id; fix?: { kind: "ci" | "conflict" | "feedback" | "review-agent"; headSha: string; attempt: number; base?: string }; outcome: FixOutcome; summary?: string | undefined }): Promise<void> {
     const { taskId, fix, outcome } = input;
+    if (outcome.kind === "branch-moved") {
+      await this.answerBranchMoved(taskId);
+      return;
+    }
+    if (!fix) return;
     if (outcome.kind === "up-to-date") {
       this.deps.log.info("Nachbesserung ohne Änderung (nichts zu tun)", { taskId, kind: fix.kind });
       if (fix.kind === "feedback" || fix.kind === "review-agent") await this.answerWithoutChange(taskId, input.summary, fix.kind);

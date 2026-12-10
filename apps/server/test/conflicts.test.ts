@@ -250,6 +250,51 @@ describe("Ergebnis ohne Push", () => {
     expect(both.status).toBe(400);
   });
 
+  it("branch-moved zusammen mit push wird abgelehnt (400), die Aufgabe bleibt running", async () => {
+    const h = await setup({ scmWithChecks: true });
+    const { t, claim } = await conflictJob(h);
+    const r = await complete(h, claim, { ...pushResult(t.id), fixOutcome: { kind: "branch-moved" } });
+    expect(r.status).toBe(400);
+    expect((await h.getTask(t.id)).status).toBe("running");
+  });
+
+  it("branch-moved (Konflikt-Job): verworfen, in-review, Plan freigegeben, ein Kommentar, Kopf nicht commented, kein failed", async () => {
+    const h = await setup({ scmWithChecks: true });
+    const { t, claim } = await conflictJob(h);
+    const events: string[] = [];
+    h.quine.bus.onAny((e) => {
+      if (e.type === "task.status" && e.taskId === t.id) events.push(`${e.via}:${e.status}`);
+    });
+    const r = await complete(h, claim, { fixOutcome: { kind: "branch-moved" }, summary: "Push abgelehnt" });
+    expect(r.status).toBe(200);
+    expect((await h.getTask(t.id)).status).toBe("in-review");
+    expect(events).not.toContain("run-failed:failed");
+    expect(events.some((e) => e.endsWith(":failed"))).toBe(false);
+    const plans = await h.quine.storage.plans.list({ taskId: t.id });
+    expect(plans.at(-1)?.approval?.decision).toBe("approved");
+    expect(fixComments(h)).toHaveLength(1);
+    expect(fixComments(h)[0]).toContain("Der Branch wurde inzwischen geändert; mein Lauf wurde verworfen.");
+    expect(h.scm.calls.filter((c) => c["method"] === "openPullRequest")).toHaveLength(1);
+    expect(Object.values(ciJson(h)[t.id]?.["conflictHeads"] as Record<string, string>)).not.toContain("commented");
+    expect((await h.quine.storage.runs.get(claim.run.id))?.status).not.toBe("failed");
+  });
+
+  it("branch-moved (CI-Reparatur): Zähler unverändert, kein Kommentar „bitte ansehen“, in-review", async () => {
+    const h = await setup({ scmWithChecks: true, scmWithoutRerun: true });
+    const { t, pr } = await inReview(h);
+    h.scm.checks![pr] = { headSha: SHA1, runs: [{ id: "1", name: "build", status: "completed", conclusion: "failure" }] };
+    await poll(h);
+    const claim = await h.claim({ kinds: ["build"] });
+    if (!claim) throw new Error("kein CI-Job");
+    const before = ciJson(h)[t.id];
+    const r = await complete(h, claim, { fixOutcome: { kind: "branch-moved" } });
+    expect(r.status).toBe(200);
+    expect((await h.getTask(t.id)).status).toBe("in-review");
+    expect(fixComments(h)).toHaveLength(1);
+    expect(fixComments(h)[0]).toContain("mein Lauf wurde verworfen");
+    expect(ciJson(h)[t.id]).toMatchObject({ fixAttempts: before?.["fixAttempts"], fixRuns: before?.["fixRuns"] });
+  });
+
   it("Payload ohne kind (ältere Jobs) wird als ci gelesen", async () => {
     const h = await setup({ scmWithChecks: true });
     const { fixSchema } = await import("../src/ci-repair.js");
