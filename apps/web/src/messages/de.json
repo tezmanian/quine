@@ -33,6 +33,8 @@
     "resetDone": "Zurückgesetzt",
     "projectPaused": "Projekt pausiert",
     "projectResumed": "Projekt fortgesetzt",
+    "taskPaused": "Aufgabe pausiert",
+    "taskResumed": "Aufgabe fortgesetzt",
     "unexpected": "Unerwarteter Fehler in der Web-Oberfläche",
     "pluginNotFound": "Plugin {name} nicht gefunden"
   },
@@ -126,6 +128,12 @@
     "pauseButton": "Pausieren",
     "resumeButton": "Fortsetzen",
     "suffix": "(pausiert)",
+    "taskNote": "Aufgabe pausiert",
+    "taskPauseButton": "Aufgabe pausieren",
+    "taskResumeButton": "Aufgabe fortsetzen",
+    "taskHint": "Pausiert seit {at} von {by}: Für diese Aufgabe vergibt Quine keine neuen Jobs (kein Plan, kein Build, keine Nachbesserung, keine CI-Reparatur, keine Wiederholung). Ein laufender Job läuft zu Ende; nach dem Fortsetzen macht die Aufgabe dort weiter, wo sie stand.",
+    "cardPause": "Pausieren",
+    "cardResume": "Fortsetzen",
     "hint": "Pausiert: Für dieses Projekt vergibt Quine keine neuen Jobs. Laufende Jobs laufen zu Ende, wartende starten nach dem Fortsetzen von selbst. Neue Tickets werden angenommen, Freigaben und die Abfrage der Pull Requests laufen weiter."
   },
   "card": {
@@ -163,7 +171,8 @@
     "filter": {
       "all": "Alle",
       "tickets": "Aus Tickets",
-      "blocked": "Blockiert"
+      "blocked": "Blockiert",
+      "paused": "Pausiert"
     },
     "needsPlans_one": "{count} Plan wartet auf Freigabe",
     "needsPlans_other": "{count} Pläne warten auf Freigabe",

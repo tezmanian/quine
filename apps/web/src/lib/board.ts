@@ -67,6 +67,8 @@ export interface BoardTask {
   warnings: DependencyWarning[];
   /** Das Projekt der Aufgabe ist pausiert (`project.paused`): neue Jobs warten */
   paused?: boolean;
+  /** Die Aufgabe selbst ist pausiert (`TaskView.paused`), unabhängig von der Projektpause */
+  taskPaused?: boolean;
 }
 
 /** Zustände, in denen die Aufgabe noch auf ihre Abhängigkeiten wartet (vor dem Start des Laufs). In `planning` wartet die Planung selbst (Nachtrag zu Entscheidung 0020). */
@@ -142,7 +144,7 @@ export function groupBoard(
           return (dep && ticketNumber(dep)) ?? id.slice(0, 8);
         };
         const blockerRefs = [...new Set([...blockers.map((b) => ref(b.id)), ...waitingFor.map((w) => ref(w.id)), ...external.map((e) => (/^\d+$/.test(e) ? `#${e}` : e))])];
-        return { task, blocked: blockers.length > 0 || external.length > 0, blockedText: parts.join(", "), externalBlockers: external, waitingFor, blockerRefs, warnings: NOT_STARTED.has(task.status) ? dependencyWarnings(tr, task, byId) : [], ...(options.paused?.(task.projectId) ? { paused: true } : {}) };
+        return { task, blocked: blockers.length > 0 || external.length > 0, blockedText: parts.join(", "), externalBlockers: external, waitingFor, blockerRefs, warnings: NOT_STARTED.has(task.status) ? dependencyWarnings(tr, task, byId) : [], ...(options.paused?.(task.projectId) ? { paused: true } : {}), ...(task.paused ? { taskPaused: true } : {}) };
       }),
     });
   }

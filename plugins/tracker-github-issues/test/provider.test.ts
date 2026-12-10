@@ -263,6 +263,12 @@ describe("setStatus", () => {
     return { issue, repoLabels };
   }
 
+  it("lässt das Schalter-Label quine:pause stehen, entfernt aber andere quine:-Labels", async () => {
+    const { issue } = mockRepo({ labels: ["bug", "quine:pause", "quine:freigeben", "quine:planning"], existing: ["quine:running"] });
+    await provider().setStatus("acme/widgets#4", "running");
+    expect(issue.labels.sort()).toEqual(["bug", "quine:pause", "quine:running"]);
+  });
+
   it("legt das fehlende Label an, setzt es und lässt fremde Labels stehen", async () => {
     const { issue, repoLabels } = mockRepo({ labels: ["bug"] });
     await provider().setStatus("acme/widgets#4", "planning");

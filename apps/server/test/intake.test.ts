@@ -2179,6 +2179,7 @@ describe("statusLabelMatches", () => {
   it("genau das Status-Label zählt; Entscheidungs-Labels, quine-prio und fremde Labels nicht", () => {
     expect(statusLabelMatches(["quine", "quine:planning"], "planning")).toBe(true);
     expect(statusLabelMatches(["bug", "quine", "quine-prio:1", "quine:planning", "quine:freigeben", "quine:ablehnen", "quine:neustart"], "planning")).toBe(true);
+    expect(statusLabelMatches(["quine", "quine:planning", "quine:pause"], "planning")).toBe(true);
     expect(statusLabelMatches(["quine"], "planning")).toBe(false);
     expect(statusLabelMatches(["quine", "quine:awaiting-approval"], "planning")).toBe(false);
     expect(statusLabelMatches(["quine", "quine:planning", "quine:approved"], "planning")).toBe(false);
@@ -2293,5 +2294,56 @@ describe("Ticket-Annahme: Abgleich der Status-Labels", () => {
     expect(h.tracker.issues[0]?.labels).toContain("quine:awaiting-approval");
     expect(statusCalls(h).some((c) => c["externalId"] === "acme/widgets#2")).toBe(false);
     expect(task.id).not.toBe(chat.id);
+  });
+});
+
+// ---- Pause per Label quine:pause ---------------------------------------------------------------
+
+const PAUSE = "quine:pause";
+
+describe("Pause per Label quine:pause", () => {
+  it("Label setzt die Pause (Urheber github:<login>), Entfernen setzt fort; Quine entfernt das Label nie", async () => {
+    const h = await setup();
+    const { task } = await awaiting(h);
+    const from = h.tracker.calls.length;
+    setLabels(h, PAUSE);
+    setEvents(h, [labelEvent(PAUSE, "alice", -1000)]);
+    await h.quine.intake.pollOnce();
+    await settle(h);
+    expect((await h.getTask(task.id) as { paused?: { by: string } }).paused?.by).toBe("github:alice");
+    expect(h.quine.taskPauses.get(task.id)?.via).toBe("label");
+    expect(settledStatuses(h, from)).not.toContain("planning"); // setStatus lief nicht und entfernte das Label nicht
+    expect(h.tracker.issues[0]?.labels).toContain(PAUSE);
+
+    setLabels(h);
+    await h.quine.intake.pollOnce();
+    await settle(h);
+    expect(h.quine.taskPauses.isPaused(task.id)).toBe(false);
+  });
+
+  it("nicht berechtigter Login: keine Pause, einmaliger Hinweis", async () => {
+    const h = await setup(withApprovers(["alice"]));
+    const { task } = await awaiting(h);
+    setLabels(h, PAUSE);
+    setEvents(h, [labelEvent(PAUSE, "mallory", -1000)]);
+    await h.quine.intake.pollOnce();
+    await h.quine.intake.pollOnce();
+    await settle(h);
+    expect(h.quine.taskPauses.isPaused(task.id)).toBe(false);
+    expect(bodies(h).filter((b) => b.includes("darf nicht pausieren"))).toHaveLength(1);
+  });
+
+  it("Web-Pause bleibt trotz fehlendem Label", async () => {
+    const h = await setup();
+    const { task } = await awaiting(h);
+    expect((await h.api("POST", `/api/tasks/${task.id}/pause`)).status).toBe(200);
+    setLabels(h);
+    await h.quine.intake.pollOnce();
+    await settle(h);
+    expect(h.quine.taskPauses.get(task.id)?.via).toBe("web");
+    setLabels(h, PAUSE);
+    setEvents(h, [labelEvent(PAUSE, "alice", -1000)]);
+    await h.quine.intake.pollOnce();
+    expect(h.quine.taskPauses.get(task.id)?.via).toBe("web");
   });
 });
