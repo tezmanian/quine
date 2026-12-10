@@ -1,6 +1,7 @@
 import { isHostAllowed, type PluginHost } from "@quine/core";
-import type { Id, Logger, Plan, Project, Run, ScmProvider, StorageProvider, Task } from "@quine/plugin-sdk";
+import type { Id, Logger, Plan, Project, PullRequest, Run, ScmProvider, StorageProvider, Task } from "@quine/plugin-sdk";
 import type { WorkerService } from "./worker-service.js";
+import type { AutoMerge } from "./auto-merge.js";
 import type { CiRepair } from "./ci-repair.js";
 import type { Conflicts } from "./conflicts.js";
 import type { ReviewFeedbackIntake } from "./review-feedback.js";
@@ -117,6 +118,8 @@ export interface PullRequestDeps {
   review?: Pick<ReviewFeedbackIntake, "evaluate">;
   /** Merge-Konflikte selbst lösen (Entscheidung 0027, Baustein A); ohne: wie bisher */
   conflicts?: Pick<Conflicts, "evaluate">;
+  /** Automatisch mergen (Entscheidung 0030) und die CI des Merge-Commits beobachten; ohne: wie bisher */
+  autoMerge?: Pick<AutoMerge, "evaluate" | "observe">;
 }
 
 /**
@@ -135,6 +138,11 @@ export class PullRequests {
 
   setWorker(worker: Pick<WorkerService, "cancelRuns"> | undefined): void {
     this.worker = worker;
+  }
+
+  /** Der Auto-Merge braucht `recordMerged` dieses Objekts und wird deshalb nachgereicht (Entscheidung 0030). */
+  setAutoMerge(autoMerge: Pick<AutoMerge, "evaluate" | "observe"> | undefined): void {
+    this.deps.autoMerge = autoMerge;
   }
 
   /**
@@ -240,6 +248,12 @@ export class PullRequests {
         this.deps.log.warn("Pull Request konnte nicht abgefragt werden", { taskId: task.id, message: firstLine(error instanceof Error ? error.message : String(error)) });
       }
     }
+    // Die CI der Merge-Commits nach einem Auto-Merge (Aufgaben sind dann schon `done`); Fehler halten nichts auf.
+    try {
+      await this.deps.autoMerge?.observe();
+    } catch (error) {
+      this.deps.log.warn("CI nach dem Auto-Merge konnte nicht beobachtet werden", { message: firstLine(error instanceof Error ? error.message : String(error)) });
+    }
   }
 
   private async check(task: Task): Promise<void> {
@@ -269,6 +283,7 @@ export class PullRequests {
       const current = await this.evaluateReview(task, project, entry, pr, info.mergeable);
       if (current) await this.evaluateCi(current, project, entry, pr);
       if (current) await this.evaluateConflicts(current, project, entry, pr, info.mergeable);
+      await this.evaluateAutoMerge(task.id, project, entry, pr, info);
       return;
     }
     const event = state === "merged" ? "merged" : "pr-closed";
@@ -307,13 +322,30 @@ export class PullRequests {
     }
   }
 
+  /** Auto-Merge (Entscheidung 0030) nur, wenn die Aufgabe nach Review, CI und Konflikten noch `in-review` ist; Zusatz, Fehler nur warnen. */
+  private async evaluateAutoMerge(taskId: Id, project: Project, entry: ScmEntry, pr: PullRequestRef, info: PullRequest): Promise<void> {
+    if (!this.deps.autoMerge) return;
+    try {
+      const fresh = await this.deps.uow.read.tasks.get(taskId);
+      if (fresh?.status !== "in-review") return;
+      await this.deps.autoMerge.evaluate(fresh, project, entry, pr, info);
+    } catch (error) {
+      this.deps.log.warn("Auto-Merge des Pull Requests konnte nicht ausgewertet werden", { taskId, message: firstLine(error instanceof Error ? error.message : String(error)) });
+    }
+  }
+
+  /** Der Server hat den PR selbst gemergt (Auto-Merge): Aufgabe nach `done`, Grund im Verlauf. Ist der Übergang verboten, bucht die nächste Abfrage den Merge. */
+  recordMerged(taskId: Id, prNumber: number, reason: string): Promise<void> {
+    return this.apply(taskId, "merged", prNumber, reason);
+  }
+
   /**
    * Merge bzw. Schließen: Statuswechsel, Abbruch laufender Läufe und Ablehnen offener Pläne in einer Transaktion.
    * Hat der Mensch die Aufgabe inzwischen anders bewegt (Übergang verboten), bleibt alles unverändert.
    */
-  private async apply(taskId: Id, event: "merged" | "pr-closed", prNumber: number): Promise<void> {
+  private async apply(taskId: Id, event: "merged" | "pr-closed", prNumber: number, why?: string): Promise<void> {
     const merged = event === "merged";
-    const reason = merged ? "Pull Request gemergt" : "Pull Request ohne Merge geschlossen";
+    const reason = why ?? (merged ? "Pull Request gemergt" : "Pull Request ohne Merge geschlossen");
     let release: () => void = () => {};
     await this.deps.uow.run(async (tx, out) => {
       const updated = await this.deps.workflow.tryApply(tx, taskId, event, out, reason);
