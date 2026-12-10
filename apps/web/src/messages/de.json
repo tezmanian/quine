@@ -431,7 +431,11 @@
       "toEnd": "Zum Ende",
       "openFull": "Ganzes Log öffnen"
     },
+    "log": {
+      "download": "Log herunterladen"
+    },
     "patch": {
+      "downloadShort": "Patch herunterladen",
       "download": "Änderungen als Patch herunterladen",
       "saved": "({size}, gesichert am {at})",
       "howBefore": "Im Klon des Projekts auf dem Stand des Standard-Branches: ",
@@ -506,6 +510,8 @@
       "doneFailed": "Fehlgeschlagen"
     },
     "liveLog": {
+      "attempt": "Versuch {n} · {time}",
+      "checksLine": "{time} Prüfung vor dem Push: {text}",
       "checks": "Prüfung vor dem Push: {text}",
       "changedFiles": "Geänderte Dateien ({count}):",
       "title": "Live-Log",

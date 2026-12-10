@@ -112,3 +112,29 @@ describe("Download-Route /api/runs/:id/patch", () => {
     expect(await down.text()).not.toContain(TOKEN);
   });
 });
+
+describe("logFileName", () => {
+  it("quine-<Aufgabe>-<Lauf>.log.txt, unsichere Zeichen werden ersetzt", async () => {
+    const { logFileName } = await import("@/lib/run-log");
+    expect(logFileName("t1", "r-2")).toBe("quine-t1-r-2.log.txt");
+    expect(logFileName('a/../"b', "c d")).toBe("quine-a_____b-c_d.log.txt");
+  });
+});
+
+describe("GET /api/runs/[id]/log (Web-Route)", () => {
+  it("reicht Text und Header durch; das UI-Token bleibt im Next-Server", async () => {
+    const { GET: LOG } = await import("@/app/api/runs/[id]/log/route");
+    mockFetch(() => new Response("zeile\n", { headers: { "content-disposition": 'attachment; filename="x.log.txt"', "content-type": "text/plain" } }));
+    const res = await LOG(undefined as never, { params: Promise.resolve({ id: "r1" }) });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toBe("text/plain; charset=utf-8");
+    expect(res.headers.get("content-disposition")).toBe('attachment; filename="x.log.txt"');
+    expect(await res.text()).toBe("zeile\n");
+    expect(calls[0]?.url).toBe("http://server.test:3001/api/runs/r1/log");
+  });
+  it("Verbindungsfehler: 502", async () => {
+    const { GET: LOG } = await import("@/app/api/runs/[id]/log/route");
+    mockFetch(() => { throw new Error("down"); });
+    expect((await LOG(undefined as never, { params: Promise.resolve({ id: "r1" }) })).status).toBe(502);
+  });
+});

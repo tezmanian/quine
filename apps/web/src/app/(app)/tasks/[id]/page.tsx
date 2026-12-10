@@ -4,6 +4,7 @@ import { JobRuntime } from "@/components/job-runtime";
 import { LastRun } from "@/components/last-run";
 import { LiveRefresh } from "@/components/live-refresh";
 import { OlderPlan, PlanCard } from "@/components/plan-card";
+import { RunDownloads } from "@/components/run-downloads";
 import { RunPatch } from "@/components/run-patch";
 import { RunReview } from "@/components/run-review";
 import { TaskControls } from "@/components/task-controls";
@@ -16,6 +17,7 @@ import { externalBlockerText } from "@/lib/board";
 import { dependencyWarnings } from "@/lib/dependency-warning";
 import { ticketNumber } from "@/lib/board-card";
 import { showsPatch } from "@/lib/patch";
+import { phaseLabel } from "@/lib/status";
 import { ServerError } from "@/lib/server-client";
 import { GROUP_CHIP, automationLabel, statusChip, statusLabel } from "@/lib/status";
 import { blockedTasks } from "@/lib/task-blocking";
@@ -129,6 +131,16 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
 
           <section className="space-y-2" aria-label={t("task.lastRun")}>
             <h2 className="text-sm font-semibold">{t("task.lastRun")}</h2>
+            {runs.length > 0 && (
+              <ul className="space-y-1" data-testid="run-downloads">
+                {runs.map((r) => (
+                  <li key={r.id} className="flex flex-wrap items-center gap-3 text-sm">
+                    <span className="text-muted-foreground">{phaseLabel(r.phase, t)}</span>
+                    <RunDownloads taskId={id} run={r} t={t} />
+                  </li>
+                ))}
+              </ul>
+            )}
             <LastRun runs={logRuns} />
           </section>
 
