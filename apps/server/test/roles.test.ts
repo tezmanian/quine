@@ -162,6 +162,13 @@ describe("Rollen je Route", () => {
     expect((await asSession(h, tokens.admin)("GET", "/api/me")).status).toBe(200);
   });
 
+  it("das Log eines Laufs darf schon ein viewer laden; ohne Sitzung 401", async () => {
+    const { h, tokens } = await withRoles();
+    expect(ROUTE_ACCESS["GET /api/runs/:id/log"]).toBe("viewer");
+    expect((await asSession(h, tokens.viewer)("GET", "/api/runs/gibt-es-nicht/log")).status).toBe(404);
+    expect((await asSession(h, "ungueltig")("GET", "/api/runs/x/log")).status).toBe(401);
+  });
+
   it("ein member legt Aufgaben an und entscheidet Pläne; ein viewer darf nur ansehen", async () => {
     const { h, tokens } = await withRoles();
     const project = await h.project();
