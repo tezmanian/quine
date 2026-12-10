@@ -141,6 +141,8 @@ export class JobRun {
   private limit = false;
   /** Rot nach allen Runden (oder Zeitgrenze): Meldung des Fehlschlags; es gibt keinen Push */
   private checksFailure: string | undefined;
+  /** Rot, weil die Nachbesserung nichts geändert hat und die Wiederholung wieder rot war: Der Server soll den Job nicht neu einreihen */
+  private checksNoChange = false;
   /** Ende der Ausgabe der roten Prüfung (entschärft, maskiert, im Codeblock) für den Fehlerkommentar; nicht für `unresolved` */
   private checksTail: string | undefined;
   /** Grund (eine Zeile, von Secrets bereinigt), wenn die Vorbereitung der Sandbox fehlgeschlagen ist */
@@ -422,6 +424,7 @@ export class JobRun {
     const { task, plans } = this.result.claim;
     let done: DoneEvent | undefined = first;
     let hinted = false;
+    let flakeRerun = false;
     const say = (text: string): void => this.sender.push({ type: "message", text: `${CHECKS_PREFIX} ${text}` });
     for (let round = 0; ; round++) {
       await this.snapshotter?.stop(); // der Prüflauf verändert den Klon; die Sicherung wartet bis zum nächsten Agent-Lauf
@@ -457,6 +460,14 @@ export class JobRun {
         this.sender.push({ type: "message", text: `Ende der Ausgabe (letzte ${tailOut.length} Zeilen):` });
         for (const l of tailOut) this.sender.push({ type: "message", text: `  ${l}` });
       }
+      if (flakeRerun) {
+        // Die Wiederholung nach einer Nachbesserung ohne Änderung ist wieder rot: weder weiter nachbessern noch weiter prüfen.
+        const why = this.scrub(firstLine(done?.summary ?? "", 300)) || "keine Angabe";
+        this.checksFailure = `Prüfung vor dem Push rot, Agent sieht Ursache außerhalb der Aufgabe: ${why}`;
+        this.checksNoChange = true;
+        say(`rot, Agent sieht Ursache außerhalb der Aufgabe: ${why}; keine weitere Nachbesserung, kein weiterer Prüflauf`);
+        return done;
+      }
       if (round >= checks.maxRounds || result.timedOut) {
         this.checksFailure = result.timedOut
           ? `Prüfung vor dem Push rot: Zeitgrenze von ${minutes} min erreicht (Einstellung checks.timeoutMinutes)`
@@ -468,8 +479,43 @@ export class JobRun {
         return done;
       }
       say(`Nachbesserung ${round + 1} von ${checks.maxRounds}`);
+      const before = await this.fingerprint(agentWs);
       done = await this.runAgent(checksFixPrompt(task, plans, result.tail, round + 1, checks.maxRounds, undefined, this.roleParts), agentWs);
       if (this.cancelReason !== undefined || this.limit || done?.ok !== true) return done;
+      if (before !== undefined && before === (await this.fingerprint(agentWs))) {
+        flakeRerun = true;
+        say("Nachbesserung ohne Änderung: höchstens ein weiterer Prüflauf (Wiederholung), danach Ende");
+      }
+    }
+  }
+
+  /**
+   * Stand des Klons als Text (HEAD, `status --porcelain`, Diff gegen HEAD, Hashes ungetrackter Dateien), um eine Nachbesserung ohne Änderung zu erkennen.
+   * Ohne Host-Klon oder bei einem Git-Fehler `undefined`: Der Stand gilt dann als geändert (altes Verhalten).
+   */
+  private async fingerprint(ws: { hostPath?: string | undefined }): Promise<string | undefined> {
+    const dir = ws.hostPath;
+    if (dir === undefined || dir === "") return undefined;
+    const git = this.deps.git ?? runGit;
+    try {
+      const parts: string[] = [];
+      for (const args of [["rev-parse", "HEAD"], ["status", "--porcelain"], ["diff", "HEAD"]]) {
+        const r = await this.queue.run(() => git([...SAFE_GIT_ARGS, ...args], { cwd: dir, env: baseGitEnv(), timeoutMs: 120_000 }));
+        if (r.code !== 0) return undefined;
+        parts.push(r.stdout);
+      }
+      // Inhalt ungetrackter Dateien (status zeigt nur den Namen)
+      const untracked = await this.queue.run(() => git([...SAFE_GIT_ARGS, "ls-files", "-o", "--exclude-standard", "-z"], { cwd: dir, env: baseGitEnv(), timeoutMs: 120_000 }));
+      if (untracked.code !== 0) return undefined;
+      const files = untracked.stdout.split("\u0000").filter((f) => f !== "");
+      for (let i = 0; i < files.length; i += 200) {
+        const hashed = await this.queue.run(() => git([...SAFE_GIT_ARGS, "hash-object", "--", ...files.slice(i, i + 200)], { cwd: dir, env: baseGitEnv(), timeoutMs: 120_000 }));
+        if (hashed.code !== 0) return undefined;
+        parts.push(hashed.stdout);
+      }
+      return parts.join("\u0000");
+    } catch {
+      return undefined;
     }
   }
 
@@ -691,7 +737,8 @@ export class JobRun {
       if (afterPatch !== undefined) return { kind: "cancelled", reason: afterPatch };
     }
     const message = this.checksTail !== undefined && error.endsWith(this.checksTail) ? `${firstLine(error)}\n\n${this.checksTail}` : firstLine(error); // der Fehlerkommentar bekommt das Ende der Prüfausgabe (mehrzeilig)
-    const reported = await this.report(() => this.deps.api.fail(job.id, this.lockToken, message));
+    const noRetry = this.checksNoChange && this.merge === undefined && error === this.checksFailure;
+    const reported = await this.report(() => this.deps.api.fail(job.id, this.lockToken, message, noRetry ? false : undefined));
     if (reported.status === "lock-lost") return { kind: "cancelled", reason: "lock-lost" };
     if (reported.status !== "ok") return { kind: "unreported", error: message };
     return { kind: "failed", error: message, retry: (reported.value as { retry?: boolean } | undefined)?.retry };

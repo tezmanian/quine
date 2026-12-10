@@ -579,7 +579,7 @@ export class WorkerService {
    */
   async fail(
     jobId: Id,
-    input: { lockToken: string; error: string },
+    input: { lockToken: string; error: string; retry?: boolean },
   ): Promise<{ retry: boolean; attempts: number; retryAfter?: string }> {
     const { maxAttempts, retryDelayMs } = this.deps.config;
     const result = await this.deps.uow.run(async (tx, out) => {
@@ -594,7 +594,8 @@ export class WorkerService {
       }
       const run = await tx.runs.get(payload.data.runId);
       if (!run) throw notFound("Lauf", payload.data.runId);
-      if (attempts < maxAttempts) {
+      // `retry: false` (Worker): Ein neuer Versuch würde dieselben Prüfrunden wiederholen; der Job endet sofort.
+      if (attempts < maxAttempts && input.retry !== false) {
         const retryAfter = new Date(this.deps.now().getTime() + retryDelayMs).toISOString();
         await tx.jobs.fail(jobId, input.lockToken, input.error, retryAfter);
         if (!FINISHED.has(run.status)) await tx.runs.update(run.id, { status: "queued", summary: input.error });

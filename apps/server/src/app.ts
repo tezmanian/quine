@@ -211,7 +211,7 @@ const completeBody = z
     result: completeResultSchema.optional(),
   })
   .strict();
-const failBody = z.object({ lockToken: z.string().min(1), error: z.string().min(1) }).strict();
+const failBody = z.object({ lockToken: z.string().min(1), error: z.string().min(1), retry: z.boolean().optional() }).strict();
 const heartbeatBody = z.object({ lockToken: z.string().min(1) }).strict();
 
 // ---------------------------------------------------------------------------
