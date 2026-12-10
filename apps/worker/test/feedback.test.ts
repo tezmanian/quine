@@ -1,5 +1,5 @@
 import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { AgentEvent, AgentTask, Workspace } from "@quine/plugin-sdk";
 import { feedbackPrompt, promptFor } from "../src/prompts.js";
@@ -115,3 +115,33 @@ describe("Ende-zu-Ende: Aufträge per Kommentar (Entscheidung 0027, Baustein B)"
     await waitFor(async () => (await statusOf(s, t.id)) === "in-review", 8000, "in-review");
   });
 });
+
+describe("Ende-zu-Ende: der PR-Branch bewegt sich unter dem Lauf", () => {
+  it("Push abgelehnt wegen fremder Commits: complete mit branch-moved, Patch gesichert, kein fail, Aufgabe in-review", async () => {
+    let branch = "";
+    const { s, t, headSha } = await setup((dir) => {
+      write(dir, "test.txt", "Test\n");
+      // Ein Mensch schiebt währenddessen einen Commit auf denselben Branch
+      const other = join(dirname(dir), "andere");
+      git(dirname(dir), "clone", "--quiet", s_remote(), other);
+      git(other, "checkout", "--quiet", branch);
+      write(other, "fremd.txt", "f\n");
+      git(other, "add", "-A");
+      git(other, "-c", "user.name=m", "-c", "user.email=m@example.test", "commit", "--quiet", "-m", "von Hand");
+      git(other, "push", "--quiet", "origin", `HEAD:refs/heads/${branch}`);
+    });
+    branch = `quine/${t.id}`;
+    remoteOf = s.remote;
+    await order(s, t.id, headSha, "Auftrag 1 von alice:\nTest ergänzen");
+    await waitFor(() => s.calls("/complete").length >= 3 || undefined, 20000, "Abschluss des Auftrags");
+    expect(lastResult(s).fixOutcome).toEqual({ kind: "branch-moved" });
+    expect(lastResult(s).push).toBeUndefined();
+    expect(s.calls("/fail")).toEqual([]);
+    expect(s.calls("/patch").length).toBeGreaterThan(0);
+    await waitFor(async () => (await statusOf(s, t.id)) === "in-review", 8000, "in-review");
+    expect(git(s.remote, "show", `${branch}:fremd.txt`)).toBe("f\n"); // der Stand des Menschen blieb
+    await waitFor(() => comments().some((b) => b.includes("mein Lauf wurde verworfen")) || undefined, 8000, "Kommentar im PR");
+  });
+});
+let remoteOf = "";
+const s_remote = (): string => remoteOf;

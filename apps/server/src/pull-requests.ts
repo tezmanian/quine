@@ -101,8 +101,8 @@ export function pullRequestBody(input: { task: Task; plan: Plan | undefined; fil
   return parts.join("\n");
 }
 
-/** Zustände, in denen eine Aufgabe schon einen PR haben kann und der Abgleich ihn abfragt (alle nicht beendeten außer `new`, `triage`, `waiting-for-info`, `failed`, `rejected`). */
-export const PR_POLL_STATUSES = ["planning", "awaiting-approval", "approved", "queued", "running", "in-review"] as const satisfies readonly Task["status"][];
+/** Zustände, in denen eine Aufgabe schon einen PR haben kann und der Abgleich ihn abfragt (alle nicht beendeten außer `new`, `triage`, `waiting-for-info`, `rejected`). In `failed` wird nur ein Merge ausgewertet. */
+export const PR_POLL_STATUSES = ["planning", "awaiting-approval", "approved", "queued", "running", "in-review", "failed"] as const satisfies readonly Task["status"][];
 
 export interface PullRequestDeps {
   uow: UnitOfWork;
@@ -245,6 +245,11 @@ export class PullRequests {
     if (!project || !entry) return;
     const info = await entry.scm.getPullRequest(project.repoUrl, pr.number);
     const state = info.state;
+    // Fehlgeschlagene Aufgabe: Nur ein Merge zählt (die Arbeit ist dann trotzdem fertig, z. B. von Hand). Offen oder ohne Merge geschlossen: bleibt `failed`.
+    if (task.status === "failed") {
+      if (state === "merged") await this.apply(task.id, "merged", pr.number);
+      return;
+    }
     if (state === "open") {
       // In `queued`/`running` werden nur neue /quine-Aufträge gesammelt (Entscheidung 0027, B); sonst wartet die Aufgabe auf Plan oder Lauf.
       if (task.status === "queued" || task.status === "running") {

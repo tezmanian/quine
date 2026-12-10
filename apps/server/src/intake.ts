@@ -29,7 +29,7 @@ import { ApiError } from "./errors.js";
 import { latestPullRequest, pullRequestTitle } from "./pull-requests.js";
 import { IN_PROGRESS } from "./scheduler.js";
 import type { TaskService } from "./task-service.js";
-import { planComment, withMarker } from "./ticket-comment.js";
+import { marker, planComment, withMarker } from "./ticket-comment.js";
 import { DECISION_LABELS, LABEL_RESTART, NO_REASON_HINT, mayDecide, parseApprovers, pickDecision, pickRestart, rejectionReason, restartNote, safeLogin, statusLabelMatches, CONTROL_LABELS, supportsLabelDecision, type LabelDecisionTracker } from "./ticket-decision.js";
 import type { UnitOfWork } from "./unit.js";
 import type { TaskWorkflow } from "./workflow.js";
@@ -894,6 +894,10 @@ export class Intake {
   private async onStatus(taskId: Id, status: TaskStatus, via?: string): Promise<void> {
     const read = this.deps.uow.read;
     if (status === "done") {
+      // Gemergt trotz früherem Fehlschlag (`failed` → `done`): Ein noch nicht gesendeter Hinweis „Neu starten“ ist überholt (vor dem flush).
+      const hint = marker("restart-hint", taskId);
+      const pending = await this.load();
+      pending.outbox = pending.outbox.filter((e) => !(e.taskId === taskId && e.kind === "comment" && e.value.includes(hint)));
       // Läuft auch für Aufgaben ohne Ticket und ohne Abgleich: Wer davon abhängt und schon einen Plan hat, plant neu.
       await this.replanDependents(taskId);
       await this.save();

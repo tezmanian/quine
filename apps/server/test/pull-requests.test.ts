@@ -337,6 +337,67 @@ describe("Hinweise der Secret-Prüfung im Text des Pull Requests", () => {
   });
 });
 
+describe("Abfrage: fehlgeschlagene Aufgabe mit PR", () => {
+  /** Aufgabe mit PR #1, danach ein Lauf, der scheitert: `failed`. */
+  async function failedWithPr(h: Harness) {
+    const { t, claim } = await building(h);
+    await complete(h, claim, pushResult(t.id));
+    for (const event of ["changes-requested", "run-started", "run-failed"] as const) await h.quine.uow.run((tx, out) => h.quine.workflow.apply(tx, t.id, event, out, "test"));
+    expect((await h.getTask(t.id)).status).toBe("failed");
+    return t;
+  }
+
+  it("PR gemergt → done (failed → done über merged)", async () => {
+    const h = await setup();
+    const t = await failedWithPr(h);
+    h.scm.prStates[1] = "merged";
+    await h.quine.pullRequests.pollOnce();
+    expect((await h.getTask(t.id)).status).toBe("done");
+    expect(transitions(h.events, t.id).at(-1)).toBe("merged→done");
+  });
+
+  it("PR ohne Merge geschlossen → bleibt failed; offen → unverändert", async () => {
+    const h = await setup();
+    const t = await failedWithPr(h);
+    await h.quine.pullRequests.pollOnce();
+    expect((await h.getTask(t.id)).status).toBe("failed");
+    h.scm.prStates[1] = "closed";
+    await h.quine.pullRequests.pollOnce();
+    expect((await h.getTask(t.id)).status).toBe("failed");
+  });
+});
+
+describe("complete: Lauf verworfen, weil sich der PR-Branch bewegt hat (fixOutcome branch-moved)", () => {
+  it("Aufgabe mit PR: zurück nach in-review, Plan bleibt freigegeben, PR-Kommentar, kein failed", async () => {
+    const h = await setup();
+    const { t, claim } = await building(h);
+    await complete(h, claim, pushResult(t.id));
+    await h.quine.uow.run((tx, out) => h.quine.workflow.apply(tx, t.id, "changes-requested", out, "bitte ändern"));
+    const second = await h.claim({ kinds: ["build"] });
+    expect(second).toBeDefined();
+    const r = await complete(h, second as NonNullable<typeof second>, { summary: "x", fixOutcome: { kind: "branch-moved" } });
+    expect(r.status).toBe(200);
+    expect((await h.getTask(t.id)).status).toBe("in-review");
+    expect(transitions(h.events, t.id)).not.toContain("run-failed→failed");
+    const plans = await h.quine.storage.plans.list({ taskId: t.id });
+    expect(plans.at(-1)?.approval?.decision).toBe("approved");
+    const comments = h.scm.calls.filter((c) => c["method"] === "comment");
+    expect(comments).toHaveLength(1);
+    expect(comments[0]).toMatchObject({ number: 1 });
+    expect(String(comments[0]?.["body"])).toContain("Der Branch wurde inzwischen geändert; mein Lauf wurde verworfen.");
+    expect(h.scm.calls.filter((c) => c["method"] === "openPullRequest")).toHaveLength(1);
+  });
+
+  it("ohne fix und ohne früheren PR: 400, der Worker scheitert wie bisher", async () => {
+    const h = await setup();
+    const { t, claim } = await building(h);
+    const r = await complete(h, claim, { summary: "x", fixOutcome: { kind: "branch-moved" } });
+    expect(r.status).toBe(400);
+    expect((await h.getTask(t.id)).status).toBe("running");
+    expect(h.scm.calls).toEqual([]);
+  });
+});
+
 describe("Abfrage: PR endet, während die Aufgabe nach einem Änderungswunsch wieder plant", () => {
   type Stage = "planning" | "awaiting-approval" | "queued" | "running";
 

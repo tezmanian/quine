@@ -48,12 +48,15 @@ export const pushResultSchema = z.object({
 
 /**
  * Ergebnis eines Nachbesserungs-Jobs (`fix`) ohne Push (Entscheidung 0027): nichts zu tun (`up-to-date`), nicht gelöst
- * (`unresolved`, mit den Konfliktdateien; nur Pfade, nie Inhalte) oder die Nachbesserung überschreitet den Plan (`needs-plan`).
+ * (`unresolved`, mit den Konfliktdateien; nur Pfade, nie Inhalte), die Nachbesserung überschreitet den Plan (`needs-plan`) oder der Lauf
+ * wurde verworfen, weil der Hoster den Push ablehnte (der PR-Branch hat inzwischen fremde neue Commits: `branch-moved`; auch bei Läufen
+ * ohne `fix`, wenn die Aufgabe schon einen PR hat).
  */
 export const fixOutcomeSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("up-to-date") }).strict(),
   z.object({ kind: z.literal("unresolved"), files: z.array(z.string().max(300)).max(50), reason: z.string().max(500) }).strict(),
   z.object({ kind: z.literal("needs-plan"), text: z.string().min(1).max(20_000) }).strict(),
+  z.object({ kind: z.literal("branch-moved") }).strict(),
 ]);
 export type FixOutcome = z.infer<typeof fixOutcomeSchema>;
 
@@ -488,7 +491,7 @@ export class WorkerService {
       const outcome = input.result?.fixOutcome;
       const fix = payload.data.fix;
       const fixes = this.deps.fixes;
-      if (outcome && fix && fixes) after = () => fixes.reportOutcome({ taskId: run.taskId, fix, outcome, summary });
+      if (outcome && (fix || outcome.kind === "branch-moved") && fixes) after = () => fixes.reportOutcome({ taskId: run.taskId, fix, outcome, summary });
       return pullRequest === undefined ? {} : { pullRequest };
     });
     this.forgetJob(jobId);
@@ -520,8 +523,10 @@ export class WorkerService {
     const push = input.result?.push;
     const outcome = input.result?.fixOutcome;
     if (outcome) {
-      // Nachbesserung ohne Push: kein PR, keine Prüfung des Branches; gilt nur für Jobs mit `fix`.
-      if (!payload.data.fix) throw new ApiError(400, "invalid_request", "result.fixOutcome gibt es nur bei Nachbesserungs-Jobs (fix)");
+      // Nachbesserung ohne Push: kein PR, keine Prüfung des Branches; gilt nur für Jobs mit `fix`. Verworfen (`branch-moved`) kann
+      // auch ein Lauf sein, der auf dem Branch eines früheren PR arbeitet.
+      const movedOnPr = outcome.kind === "branch-moved" && latestPullRequest(await read.runs.list({ taskId: run.taskId })) !== undefined;
+      if (!payload.data.fix && !movedOnPr) throw new ApiError(400, "invalid_request", "result.fixOutcome gibt es nur bei Nachbesserungs-Jobs (fix)");
       if (push) throw new ApiError(400, "invalid_request", "result.push und result.fixOutcome schließen sich aus");
       return undefined;
     }
