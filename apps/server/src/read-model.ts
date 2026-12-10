@@ -1,0 +1,67 @@
+import type { Id, StorageProvider, Task } from "@quine/plugin-sdk";
+import { isArchived } from "./archive.js";
+import { notFound } from "./errors.js";
+import type { Quine } from "./quine.js";
+import { taskView as baseTaskView, taskViews as baseTaskViews } from "./views.js";
+
+/**
+ * Die lesenden Ansichten, die REST-Routen (`app.ts`) und MCP-Werkzeuge (`mcp/`) gemeinsam benutzen: Aufgaben mit Läufen,
+ * Archiv, Pause und Auto-Merge, Projekt mit Hinweisen und Einstellungen. Eine Quelle, damit beide Wege dasselbe zeigen.
+ */
+export function createReadModel(quine: Quine): {
+  taskView: (s: StorageProvider, task: Task) => ReturnType<typeof baseTaskView>;
+  taskViews: (s: StorageProvider, list: Task[]) => ReturnType<typeof baseTaskViews>;
+  project: (id: Id) => Promise<Record<string, unknown>>;
+  projectSettings: (id: Id) => Promise<Record<string, unknown>>;
+} {
+  const { storage } = quine;
+  // Die Ansicht einer Aufgabe enthält auch die externen Blocker aus dem Zustand der Ticket-Annahme.
+  const externalBlockers = (id: string): Promise<string[]> => quine.intake.externalBlockersOf(id);
+  // Verlauf des Ignorierens und Ticket-Zustand „completed“ (Entscheidung 0028)
+  const ignoredLog = (id: string): ReturnType<typeof quine.ignoreLog.list> => quine.ignoreLog.list(id);
+  const ticketCompleted = (taskId: string, depId: string): boolean => quine.intake.isDependencyClosedCompleted(taskId, depId);
+  const pausedOf = (id: string): { at: string; by: string } | undefined => {
+    const entry = quine.taskPauses.get(id);
+    return entry ? { at: entry.at, by: entry.by } : undefined;
+  };
+  // Auto-Merge (Entscheidung 0030): warum ein PR in `in-review` (noch) nicht automatisch gemergt wird
+  const withMerge = async (views: Awaited<ReturnType<typeof baseTaskViews>>): ReturnType<typeof baseTaskViews> => {
+    for (const view of views) {
+      const assignment = quine.settings.assignmentOf(view.projectId);
+      if (assignment.allowed.length > 0) view.workerAssignment = assignment;
+      if (view.status !== "in-review") continue;
+      const b = await quine.autoMerge.blockerOf(view.id);
+      if (b) view.autoMerge = { code: b.code, text: b.text };
+    }
+    return views;
+  };
+  // `archived`: die Regel aus archive.ts mit den Einstellungen (Projektwert vor globalem), Zeitpunkt einmal je Anfrage
+  const taskView = async (s: StorageProvider, task: Task): ReturnType<typeof baseTaskView> => {
+    await quine.settings.load();
+    const now = new Date();
+    const [view] = await withMerge([await baseTaskView(s, task, externalBlockers, (t) => isArchived(t, quine.settings, now), ignoredLog, ticketCompleted, pausedOf)]);
+    return view as Awaited<ReturnType<typeof baseTaskView>>;
+  };
+  const taskViews = async (s: StorageProvider, list: Task[]): ReturnType<typeof baseTaskViews> => {
+    await quine.settings.load();
+    const now = new Date();
+    return withMerge(await baseTaskViews(s, list, externalBlockers, (t) => isArchived(t, quine.settings, now), ignoredLog, ticketCompleted, pausedOf));
+  };
+  const project = async (id: Id): Promise<Record<string, unknown>> => {
+    const found = await storage.projects.get(id);
+    if (!found) throw notFound("Projekt", id);
+    // Meldung „main rot nach Auto-Merge“ (Entscheidung 0030), solange das Projekt pausiert ist
+    await quine.settings.load();
+    const autoMergeAlert = await quine.autoMerge.alertOf(found.id);
+    const assignment = quine.settings.assignmentOf(found.id);
+    return { ...found, ...(autoMergeAlert ? { autoMergeAlert } : {}), ...(assignment.allowed.length > 0 ? { workerAssignment: assignment } : {}) };
+  };
+  // Einstellungen eines Projekts (Entscheidung 0021 A): Registerwerte (settings.json) und Projektfelder (Datenbank) an einem Ort.
+  const projectSettings = async (id: Id): Promise<Record<string, unknown>> => {
+    const found = await storage.projects.get(id);
+    if (!found) throw notFound("Projekt", id);
+    const { name, automation, intakeLabel, trackerPlugin, maxParallelRuns } = found;
+    return { projectId: id, project: { name, automation, intakeLabel, trackerPlugin: trackerPlugin ?? null, maxParallelRuns }, settings: await quine.settings.projectEntries(id) };
+  };
+  return { taskView, taskViews, project, projectSettings };
+}
