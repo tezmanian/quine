@@ -11,6 +11,7 @@ import type { GitRunner } from "./push.js";
 import type { GitBufferRunner } from "./patch.js";
 import { buildKnownSecrets } from "./secrets.js";
 import { Worker } from "./worker.js";
+import { SKILLS_AGENT_IDS } from "./skills.js";
 
 export { StartupError } from "./probe.js";
 
@@ -133,6 +134,9 @@ export async function prepareWorker(options: StartOptions = {}): Promise<Prepare
     throw new StartupError(
       `Der Agent ${agent.id} ist nicht einsatzbereit (installed: false, Anmeldung: ${detected.auth}). Bei claude-code fehlt CLAUDE_CODE_OAUTH_TOKEN (claude setup-token, Ablage in ${config.dataDir}/.env).`,
     );
+  }
+  if (!SKILLS_AGENT_IDS.includes(agent.id)) {
+    log.warn("Der Agent setzt skills.* nicht um: Skills aus dem Repo (Entscheidung 0029, Baustein B) werden ignoriert", { agent: agent.id });
   }
   log.info("Agent bereit", { agent: agent.id, version: detected.version, anmeldung: detected.auth });
 
