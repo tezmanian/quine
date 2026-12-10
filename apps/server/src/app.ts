@@ -445,6 +445,12 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
     return { projectId: id, project: { name, automation, intakeLabel, trackerPlugin: trackerPlugin ?? null, maxParallelRuns }, settings: await quine.settings.projectEntries(id) };
   };
   api.get("/projects/:id/settings", async (c) => c.json(await projectSettings(c.req.param("id"))));
+  // Bekannte Wackler des Projekts (flaky.json): Name, erstes/letztes Auftreten, Zähler; nur lesend
+  api.get("/projects/:id/flaky-tests", async (c) => {
+    const id = c.req.param("id");
+    if (!(await storage.projects.get(id))) throw notFound("Projekt", id);
+    return c.json({ projectId: id, entries: await quine.flaky.list(id) });
+  });
   // Verlauf der Änderungen an prompts.* (wer, wann; nie der Text), neueste zuerst
   api.get("/projects/:id/settings/history", async (c) => {
     const id = c.req.param("id");

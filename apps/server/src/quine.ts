@@ -7,6 +7,7 @@ const LOCAL_PLUGIN = "@quine/plugin-auth-local";
 import { AutoMerge } from "./auto-merge.js";
 import { WIP_CLEANUP_DELAY_MS, WIP_CLEANUP_INTERVAL_MS, WipCleanup } from "./wip-cleanup.js";
 import { CiRepair } from "./ci-repair.js";
+import { FlakyTests } from "./flaky-tests.js";
 import { DependencyIgnoreLog } from "./dependency-ignore-log.js";
 import { Conflicts } from "./conflicts.js";
 import { loadConfig, type Env, type ServerConfig } from "./config.js";
@@ -79,6 +80,8 @@ export interface Quine {
   conflicts: Conflicts;
   /** CI-Reparatur und Nachbesserungsaufträge (`<dataDir>/ci.json`) */
   ci: CiRepair;
+  /** Bekannte Wackler je Projekt (flaky.json) */
+  flaky: FlakyTests;
   /** Verlauf des Ignorierens von Abhängigkeiten (`<dataDir>/ignored-dependencies.json`, Entscheidung 0028) */
   ignoreLog: DependencyIgnoreLog;
   /** Pause einzelner Aufgaben (`<dataDir>/task-pause.json`); kein Teil der Datenbank */
@@ -278,7 +281,8 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   });
   const scm = new ScmRegistry(host);
   const trackers = new TrackerRegistry(host);
-  const ci = new CiRepair({ uow, workflow, settings, trackers, dataDir: config.dataDir, now, log });
+  const flaky = new FlakyTests({ dataDir: config.dataDir, now, log });
+  const ci = new CiRepair({ uow, workflow, settings, trackers, dataDir: config.dataDir, now, log, flaky });
   const review = new ReviewFeedbackIntake({ uow, trackers, dataDir: config.dataDir, now, log, ci, settings });
   const conflicts = new Conflicts({ uow, ci, settings, scm, log });
   const pullRequests = new PullRequests({ uow, workflow, scm, config, log, reportError: (error, source) => reportError(error, source), ci, review, conflicts });
@@ -413,6 +417,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     pullRequests,
     conflicts,
     ci,
+    flaky,
     ignoreLog,
     taskPauses,
     intake,

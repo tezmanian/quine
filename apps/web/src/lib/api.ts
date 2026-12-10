@@ -1,7 +1,7 @@
 import "server-only";
 import { ServerError, serverFetch } from "./server-client";
 import type { MainRedAlert } from "./auto-merge";
-import type { MeView, Plan, ProviderInfo, SessionResult, StartLoginResult, UserName, UserView, UserRoleName, PluginConfigView, PluginSummary, Project, Run, RunHistory, RunReview, RunView, PlanReviewView, ProjectSettingsView, SettingsHistoryEntry, SettingsView, TaskView, OneTimePasswordResult } from "./types";
+import type { MeView, Plan, ProviderInfo, SessionResult, StartLoginResult, UserName, UserView, UserRoleName, PluginConfigView, PluginSummary, Project, Run, RunHistory, RunReview, RunView, PlanReviewView, ProjectSettingsView, FlakyTestEntry, SettingsHistoryEntry, SettingsView, TaskView, OneTimePasswordResult } from "./types";
 
 const enc = encodeURIComponent;
 
@@ -61,6 +61,8 @@ export const patchWorkerSettings = (workerId: string, body: { "worker.concurrenc
 export const getProjectSettings = (id: string): Promise<ProjectSettingsView> => serverFetch(`/api/projects/${enc(id)}/settings`);
 /** Verlauf der Änderungen an den Prompts eines Projekts (wer, wann; neueste zuerst) */
 export const getProjectSettingsHistory = (id: string): Promise<{ projectId: string; entries: SettingsHistoryEntry[] }> => serverFetch(`/api/projects/${enc(id)}/settings/history`);
+/** Bekannte Wackler eines Projekts (häufigste zuerst) */
+export const getFlakyTests = (id: string): Promise<{ projectId: string; entries: FlakyTestEntry[] }> => serverFetch(`/api/projects/${enc(id)}/flaky-tests`);
 /** Registerwerte (`null` setzt zurück) und Projektfelder in einem Aufruf; der Server schreibt alles oder nichts. */
 export const patchProjectSettings = (id: string, body: Record<string, unknown>): Promise<ProjectSettingsView> =>
   serverFetch(`/api/projects/${enc(id)}/settings`, { method: "PATCH", body });
