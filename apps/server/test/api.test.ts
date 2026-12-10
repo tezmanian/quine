@@ -27,7 +27,7 @@ describe("Gesundheit und Fehlerformat", () => {
 
 describe("Projekte", () => {
   it("anlegen mit Standardwerten, lesen, auflisten", async () => {
-    const h = await setup();
+    const h = await setup({ seedProjectDefaults: true });
     const created = await h.api<Project>("POST", "/api/projects", {
       name: "Demo",
       repoUrl: "https://example.test/demo.git",
@@ -44,6 +44,9 @@ describe("Projekte", () => {
       maxParallelRuns: 2,
     });
     const id = created.json.id;
+    // neue Projekte starten mit review.changes = auto (die Registry behält replan für bestehende Projekte)
+    const view = await h.api<{ projects: Record<string, Record<string, unknown>> }>("GET", "/api/settings");
+    expect(view.json.projects[id]).toEqual({ "review.changes": "auto" });
     expect((await h.api("GET", `/api/projects/${id}`)).json).toEqual(created.json);
     expect((await h.api<Project[]>("GET", "/api/projects")).json).toEqual([created.json]);
   });

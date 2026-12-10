@@ -8,6 +8,9 @@ export function sortFindings(findings: readonly ReviewFinding[]): ReviewFinding[
 
 export const severityLabel = (severity: ReviewFinding["severity"], t: TFunction): string => t(`review.severity.${severity}`);
 
+/** Beschriftung der Einordnung (`scope`); `undefined` ohne Einordnung. */
+export const scopeLabel = (scope: ReviewFinding["scope"], t: TFunction): string | undefined => (scope === undefined ? undefined : t(`review.scope.${scope}`));
+
 /** Ort eines Befunds: `Datei:Zeile`, nur `Datei` oder leer. */
 export function findingPlace(finding: Pick<ReviewFinding, "file" | "line">): string {
   if (finding.file === "") return "";

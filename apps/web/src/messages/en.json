@@ -269,6 +269,10 @@
       "important": "important",
       "minor": "minor"
     },
+    "scope": {
+      "plan": "within plan",
+      "beyond": "beyond plan"
+    },
     "title": "Agent review",
     "commit": "(commit {commit})"
   },
@@ -1049,14 +1053,15 @@
     },
     "review_fixRounds": {
       "label": "Fix rounds after review",
-      "description": "Applies to “Fix findings directly”: at most this many fixes per task triggered by the review agent. If important findings remain, Quine comments in the pull request and the task stays in review. The rounds count towards the fixes per task. A change request or /quine order from a human resets the counter. 0 = the review agent triggers no fix (comment only)."
+      "description": "Applies to “Fix findings directly” and to “Review “Changes requested” = Automatic”: at most this many fixes per task triggered by the review agent. If important findings remain, Quine comments in the pull request and the task stays in review. The rounds count towards the fixes per task. A change request or /quine order from a human resets the counter. 0 = the review agent triggers no fix (comment only)."
     },
     "review_changes": {
       "label": "Review “Changes requested”",
-      "description": "New plan (default): a review requesting changes from an authorized person leads to a new plan for you to approve. Fix in the pull request: the review acts like a /quine request; Quine fixes on the PR branch without a new plan (only within the approved plan, otherwise a new plan). Comments in the pull request that start with /quine (from authorized people) trigger a follow-up fix either way.",
+      "description": "New plan (setting default): a review requesting changes from an authorized person leads to a new plan for you to approve. Fix in the pull request: the review acts like a /quine request; Quine fixes on the PR branch without a new plan (only within the approved plan, otherwise a new plan). Automatic (default for new projects): works with the review agent set to “Change request” or “Fix findings directly”: important findings the review agent classifies as within the approved plan (tests, docs, scope) are fixed directly in the pull request (up to “Fix rounds after review”); everything else, including a missing classification, leads to a new plan. Without a review agent or with “Advise” nothing changes; a “Changes requested” review from a human also leads to a new plan under Automatic. Comments in the pull request that start with /quine (from authorized people) trigger a follow-up fix either way.",
       "options": {
         "replan": "New plan",
-        "fix": "Fix in the pull request"
+        "fix": "Fix in the pull request",
+        "auto": "Automatic (fix small things, otherwise new plan)"
       }
     },
     "charCount": "{count} of {max} characters",

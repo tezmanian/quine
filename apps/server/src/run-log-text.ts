@@ -23,8 +23,11 @@ function describe(event: AgentEvent): { kind: string; text: string } {
   }
 }
 
+/** Kopf der Log-Datei: alle Zeiten sind UTC. */
+export const LOG_HEADER = "# Zeiten: UTC (ISO 8601 mit Z)";
+
 /**
- * Textdatei zu einem Lauf: je Ereignis eine Zeile `<ISO-Zeit> <Phase> <Art> <Text>`, Folgezeilen mehrzeiliger Texte eingerückt.
+ * Textdatei zu einem Lauf: Kopfzeile `# Zeiten: UTC (ISO 8601 mit Z)` (maschinenlesbar, unabhängig von der Zeitzone des Nutzers), dann je Ereignis eine Zeile `<ISO-Zeit> <Phase> <Art> <Text>`, Folgezeilen mehrzeiliger Texte eingerückt.
  * Der Verlauf ist beim Schreiben schon maskiert (Secrets), hier kommt nichts dazu.
  */
 export function formatRunLog(run: { phase: string }, entries: readonly HistoryEntry[], truncated: boolean): string {
@@ -33,6 +36,7 @@ export function formatRunLog(run: { phase: string }, entries: readonly HistoryEn
     const [first = "", ...rest] = d.text.split(/\r?\n/);
     return [`${e.at} ${run.phase} ${d.kind} ${first}`.trimEnd(), ...rest.map((l) => `    ${l}`)].join("\n");
   });
+  if (lines.length > 0) lines.unshift(LOG_HEADER);
   if (truncated) lines.push("# Verlauf gekürzt: Größengrenze je Lauf erreicht");
   return lines.length === 0 ? "" : `${lines.join("\n")}\n`;
 }
