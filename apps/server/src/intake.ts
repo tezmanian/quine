@@ -113,6 +113,8 @@ interface IntakeState {
   version: 1;
   /** Zeitpunkt der letzten vollständig erfolgreichen Abfrage je Projekt */
   since: Record<Id, string>;
+  /** Bereich (Tracker-Plugin und Label, als JSON-Schlüssel), mit dem `since` je Projekt ermittelt wurde. Fehlt er (alte Datei), gilt `since` weiter. */
+  sinceScope: Record<Id, string>;
   /** Noch nicht angekommene Rückmeldungen */
   outbox: OutboxEntry[];
   /** Schon gemeldete Links und Kommentare (damit nichts doppelt ankommt, auch nach Neustart) */
@@ -131,7 +133,7 @@ interface IntakeState {
   planDone: Record<Id, Id[]>;
 }
 
-const emptyState = (): IntakeState => ({ version: 1, since: {}, outbox: [], reported: [], planCommentAt: {}, externalBlockers: {}, ticketDeps: {}, planExternal: {}, ticketDone: {}, planDone: {} });
+const emptyState = (): IntakeState => ({ version: 1, since: {}, sinceScope: {}, outbox: [], reported: [], planCommentAt: {}, externalBlockers: {}, ticketDeps: {}, planExternal: {}, ticketDone: {}, planDone: {} });
 
 /** Felder des Zustands, die je Aufgabe geführt und aufgeräumt werden */
 const PER_TASK_LISTS = ["externalBlockers", "ticketDeps", "planExternal", "ticketDone", "planDone"] as const;
@@ -148,6 +150,9 @@ function parseState(raw: unknown): IntakeState {
   const state = emptyState();
   if (isObject(raw["since"])) {
     for (const [key, value] of Object.entries(raw["since"])) if (typeof value === "string") state.since[key] = value;
+  }
+  if (isObject(raw["sinceScope"])) {
+    for (const [key, value] of Object.entries(raw["sinceScope"])) if (typeof value === "string") state.sinceScope[key] = value;
   }
   if (Array.isArray(raw["outbox"])) {
     for (const e of raw["outbox"] as unknown[]) {
@@ -311,7 +316,22 @@ export class Intake {
     if (!tracker) throw new Error(`Tracker-Plugin ${pluginName} ist nicht geladen (oder kein tracker-Plugin), Projekt ${project.name}`);
     const trackerProject = trackerProjectFromRepoUrl(project.repoUrl);
     const state = await this.load();
-    const fullCheck = this.deps.now().getTime() - (this.lastFullCheck.get(project.id) ?? Number.NEGATIVE_INFINITY) >= FULL_CHECK_MS;
+    // Bereich, mit dem abgefragt wird (zu Beginn gelesen). Weicht er vom gespeicherten ab, gilt `since` nicht mehr: Neubeginn ohne `since`.
+    const scope = JSON.stringify([pluginName, project.intakeLabel]);
+    const storedScope = state.sinceScope[project.id];
+    const scopeChanged = storedScope !== undefined && storedScope !== scope;
+    if (scopeChanged) {
+      this.deps.log.info("Tracker oder Label des Projekts geändert: Abfrage beginnt ohne since", { project: project.name });
+      this.lastFullCheck.delete(project.id);
+      // Vor der Abfrage speichern, damit ein Fehler den alten `since` nicht wieder gültig macht.
+      await this.enqueue(async () => {
+        const current = await this.load();
+        delete current.since[project.id];
+        delete current.sinceScope[project.id];
+        await this.save();
+      });
+    }
+    const fullCheck = scopeChanged || this.deps.now().getTime() - (this.lastFullCheck.get(project.id) ?? Number.NEGATIVE_INFINITY) >= FULL_CHECK_MS;
     const since = fullCheck ? undefined : state.since[project.id];
     // `since` ist der Zeitpunkt VOR der Abfrage: Was währenddessen geändert wird, kommt beim nächsten Mal wieder (Duplikate fängt `externalId` ab).
     const startedAtMs = this.deps.now().getTime();
@@ -349,7 +369,9 @@ export class Intake {
     const syncFailed = await this.syncDependencies(project, tracker);
     if (failed > 0) return false; // `since` bleibt: der nächste Durchlauf holt alles erneut
     await this.enqueue(async () => {
-      (await this.load()).since[project.id] = startedAt;
+      const current = await this.load();
+      current.since[project.id] = startedAt;
+      current.sinceScope[project.id] = scope;
       await this.save();
     });
     if (fullCheck && syncFailed === 0) this.lastFullCheck.set(project.id, startedAtMs);
