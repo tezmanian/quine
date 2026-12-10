@@ -10,7 +10,7 @@ import { DEFAULT_CHECKS, DEFAULT_SETUP, type ChecksSettings, type SetupSettings 
 import { detectE2e } from "./e2e.js";
 import { NEEDS_PLAN_FILE, PLAN_FILE, REVIEW_FILE, checksFixPrompt, conflictPrompt, planSchema, promptFor, reviewReport, reviewSchema, type PlanResult, type SetupState } from "./prompts.js";
 import { finishMerge, startMerge, type MergeEnv, type MergeStart } from "./merge.js";
-import { PushError, SAFE_GIT_ARGS, assertCloneConfig, baseGitEnv, commitAndPush, runGit, scrubSecrets, type GitRunner } from "./push.js";
+import { PushError, PushRejectedError, SAFE_GIT_ARGS, assertCloneConfig, baseGitEnv, commitAndPush, runGit, scrubSecrets, type GitRunner } from "./push.js";
 import { authSecrets, mergeSecrets, type NamedSecret, type SecretPatternMode } from "./secrets.js";
 import { EventSender, type CancelReason } from "./sender.js";
 import { GitQueue, Snapshotter } from "./snapshot.js";
@@ -152,6 +152,8 @@ export class JobRun {
   private reviewHead: string | undefined;
   /** Konfliktlauf (Entscheidung 0027, Baustein A): der vor dem Agent gestartete Merge samt Ziel-Branch */
   private merge: { start: MergeStart; base: string } | undefined;
+  /** Der Push wurde abgelehnt, weil der PR-Branch neuere Commits hat: Der Lauf wird verworfen (Patch sichern, `fixOutcome` `branch-moved`) */
+  private branchMovedResult = false;
   private readonly sender: EventSender;
   private readonly heartbeat: Heartbeat;
   private readonly lockToken: string;
@@ -606,8 +608,8 @@ export class JobRun {
     }
 
     // Gescheiterter Build: Änderungen als Patch sichern, bevor die Sandbox verschwindet (Entscheidung 0019). Die Hinweise
-    // dazu kommen vor dem flush() ins Live-Log.
-    if (error !== undefined) await this.savePatch(ws);
+    // dazu kommen vor dem flush() ins Live-Log. Ebenso bei einem verworfenen Lauf (Branch bewegt): der Patch ist das Einzige, was bleibt.
+    if (error !== undefined || this.branchMovedResult) await this.savePatch(ws);
 
     // Alles, was bisher gesammelt wurde (auch die file_change-Ereignisse), zuerst: Reihenfolge im Live-Log.
     await this.sender.flush();
@@ -749,7 +751,13 @@ export class JobRun {
       }
     }
     const changed = await changedFiles(ws, this.deps.log);
-    const pushed = await this.pushBranch(ws);
+    let pushed: Awaited<ReturnType<JobRun["pushBranch"]>>;
+    try {
+      pushed = await this.pushBranch(ws);
+    } catch (error) {
+      if (error instanceof PushRejectedError) return this.branchMoved(done);
+      throw error;
+    }
     for (const text of (pushed.notices ?? []).slice(0, 20)) this.sender.push({ type: "message", text: this.scrub(text).slice(0, 300) });
     // Hinweise der Secret-Prüfung (nur Namen/Pfade): ins Live-Log und, gekürzt, in den Text des PR
     const found = (pushed.warnings ?? []).slice(0, 20).map((w) => this.scrub(w).slice(0, 300));
@@ -777,6 +785,13 @@ export class JobRun {
     for (const path of paths) this.sender.push({ type: "file_change", path });
     if (all.length > paths.length || changed?.truncated === true) this.sender.push({ type: "message", text: `Mehr als ${paths.length} geänderte Dateien: Die Liste ist gekürzt.` });
     return { summary: done.summary, push: { branch: pushed.branch, commit: pushed.commit }, files: paths, ...withWarnings };
+  }
+
+  /** Der Hoster hat den Push abgelehnt, weil der PR-Branch neuere Commits hat: Der Lauf gilt als verworfen, nicht als Fehler. */
+  private branchMoved(done: { summary: string }): CompleteResult {
+    this.sender.push({ type: "message", text: "Der Branch wurde inzwischen geändert (der Push wurde abgelehnt); der Lauf wird verworfen, es wird nichts überschrieben" });
+    this.branchMovedResult = true;
+    return { summary: done.summary, fixOutcome: { kind: "branch-moved" } };
   }
 
   /**
@@ -865,6 +880,7 @@ export class JobRun {
     try {
       pushed = await this.pushBranch(ws, { targetSha: start.targetSha });
     } catch (error) {
+      if (error instanceof PushRejectedError) return this.branchMoved(done);
       if (error instanceof PushError) return unresolved(error.message);
       throw error;
     }

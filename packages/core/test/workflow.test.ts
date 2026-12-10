@@ -38,6 +38,7 @@ const TABLE: [from: TaskStatus | TaskStatus[], event: WorkflowEvent, to: TaskSta
   ["running", "run-succeeded", "in-review", "always"],
   ["running", "run-failed", "failed", "always"],
   [["triage", "planning"], "step-failed", "failed", "always"],
+  ["failed", "merged", "done", "always"],
   ["failed", "retry", "queued", "approved-plan"],
   ["failed", "retry", "planning", "no-approved-plan"],
   ["in-review", "changes-requested", "planning", "not-autopilot"],
@@ -227,8 +228,12 @@ describe("Workflow-Engine next() nach Entscheidung 0001", () => {
     for (const automation of AUTOMATION_LEVELS) {
       expect(allowedEvents("done", automation)).toEqual([]);
       expect(allowedEvents("cancelled", automation)).toEqual(["retry"]);
-      expect(allowedEvents("failed", automation)).toEqual(["retry", "cancel"]);
+      expect(allowedEvents("failed", automation)).toEqual(["retry", "merged", "cancel"]);
     }
+  });
+
+  it("failed + pr-closed bleibt verboten (nur merged führt aus failed zu done)", () => {
+    for (const automation of AUTOMATION_LEVELS) expect(tryNext({ status: "failed" }, "pr-closed", automation)).toBeUndefined();
   });
 
   it("retry aus cancelled geht immer nach planning, mit und ohne freigegebenen Plan", () => {
