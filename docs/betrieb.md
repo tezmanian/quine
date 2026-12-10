@@ -84,6 +84,10 @@ scripts/sandbox-suite.sh
 - **Aufräumen:** per `trap` am Ende (auch bei Fehlern): Container, Proxy, beide Netze; Ordner erst im Container leeren, dann entfernen. Das Log bleibt.
 - **Grenzen:** braucht Docker, das gebaute Plugin und das Image (sonst klare Fehlermeldung). Der Bind-Mount-Pfad muss auf dem Docker-Host gelten (kein Docker-in-Docker ohne gleiche Pfade). Die e2e-Specs (Playwright) laufen nicht mit; ihre Voraussetzung (Chromium) prüft die Diagnose. Gelöschte, noch nicht committete Dateien sind in der Kopie noch vorhanden.
 
+### `/tmp` ist `noexec`: Tests mit Git-Hooks
+
+Die Sandbox mountet `/tmp` als tmpfs mit `noexec` (`docker-args.ts`, Härtung). Die Worker-Tests mit Git-Hooks erkennen das (Probeskript) und weichen auf `<git-common-dir>/quine-test-tmp` im Repo aus; der Ordner ist ausführbar (Bind-Mount von `/workspace`) und liegt nie im Diff. Bleibt er nach einem abgebrochenen Lauf liegen, kann er gelöscht werden (`rm -rf .git/quine-test-tmp`). Die frühere Umgehung `TMPDIR=.git/…` in `checks.command` ist nicht mehr nötig. `/tmp` auf `exec` umzustellen bleibt eine Härtungsentscheidung und ist nicht Teil dieser Änderung.
+
 ### Sandbox-Limits
 
 `worker-plugins.json` setzt für kleine Rechner `"memory": "4g", "cpus": "2"` beim Sandbox-Plugin. Anpassen und `docker compose up -d worker`

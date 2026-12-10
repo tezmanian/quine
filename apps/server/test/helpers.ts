@@ -79,6 +79,8 @@ export interface FakeTrackerState {
   noListBlockers?: boolean;
   /** Der Tracker hat listComments und listLabelEvents nicht (muss vor dem Start von `setup` gelten: siehe `SetupOptions.trackerWithoutLabelDecision`) */
   noLabelDecision?: boolean;
+  /** setStatus ändert die Labels der Issues wie das GitHub-Plugin (`quine:<status>`); Standard an, `false` schaltet es ab */
+  applyStatusLabels?: boolean;
 }
 export const trackerState = (): FakeTrackerState => (globalThis as unknown as { __fakeTracker: FakeTrackerState }).__fakeTracker;
 
