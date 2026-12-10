@@ -7,6 +7,7 @@ import { NoPermission } from "@/components/no-permission";
 import { Button } from "@/components/ui/button";
 import { Input, NativeSelect, Textarea } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { FieldHelp, LabelWithHelp, helpId } from "@/components/field-help";
 import { useT } from "@/i18n/provider";
 import type { Project } from "@/lib/types";
 import { FormFeedback } from "./form-feedback";
@@ -19,8 +20,10 @@ export function ChatForm({ projects, selected }: { projects: Project[]; selected
   return (
     <form action={action} className="space-y-3" data-testid="chat-form">
       <div className="space-y-1">
-        <Label htmlFor="projectId">{t("ga.chat.project")}</Label>
-        <NativeSelect id="projectId" name="projectId" defaultValue={selected ?? projects[0]?.id} required>
+        <LabelWithHelp help={<FieldHelp id={helpId("projectId")}>{t("ga.chat.help.project")}</FieldHelp>}>
+          <Label htmlFor="projectId">{t("ga.chat.project")}</Label>
+        </LabelWithHelp>
+        <NativeSelect id="projectId" name="projectId" defaultValue={selected ?? projects[0]?.id} required aria-describedby={helpId("projectId")}>
           {projects.map((p) => (
             <option key={p.id} value={p.id}>
               {p.name}
@@ -29,12 +32,16 @@ export function ChatForm({ projects, selected }: { projects: Project[]; selected
         </NativeSelect>
       </div>
       <div className="space-y-1">
-        <Label htmlFor="title">{t("ga.chat.what")}</Label>
-        <Input id="title" name="title" required placeholder={t("ga.chat.whatPlaceholder")} />
+        <LabelWithHelp help={<FieldHelp id={helpId("title")}>{t("ga.chat.help.what")}</FieldHelp>}>
+          <Label htmlFor="title">{t("ga.chat.what")}</Label>
+        </LabelWithHelp>
+        <Input id="title" name="title" required placeholder={t("ga.chat.whatPlaceholder")} aria-describedby={helpId("title")} />
       </div>
       <div className="space-y-1">
-        <Label htmlFor="body">{t("ga.chat.details")}</Label>
-        <Textarea id="body" name="body" rows={6} placeholder={t("ga.chat.detailsPlaceholder")} />
+        <LabelWithHelp help={<FieldHelp id={helpId("body")}>{t("ga.chat.help.details")}</FieldHelp>}>
+          <Label htmlFor="body">{t("ga.chat.details")}</Label>
+        </LabelWithHelp>
+        <Textarea id="body" name="body" rows={6} placeholder={t("ga.chat.detailsPlaceholder")} aria-describedby={helpId("body")} />
       </div>
       <FormFeedback state={state} />
       <Button type="submit" disabled={pending}>
