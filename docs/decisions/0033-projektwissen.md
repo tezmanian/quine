@@ -1,6 +1,6 @@
 # Entscheidung 0033: Projektwissen – Learnings je Projekt
 
-Stand: 2026-12-10 · **Entwurf, wartet auf Freigabe durch den Betreiber.** Anlass: Gespräch am 10.12. In einem Projekt wiederholen sich dieselben Fehler. Beispiele: Texte in de/en vergessen (#158, #170, #211), Tests nur für den Glücksfall, neue Umgebungsvariable nicht in `deploy/` eingetragen (#220), e2e-Spec wartet nicht auf das Ergebnis (#215). Freigaben, Reviews und CI-Reparaturen enthalten dieses Wissen, Quine nutzt es beim nächsten Mal aber nicht.
+Stand: 2026-12-10 · freigegeben durch den Betreiber (10.12., 21:21). Anlass: Gespräch am 10.12. In einem Projekt wiederholen sich dieselben Fehler. Beispiele: Texte in de/en vergessen (#158, #170, #211), Tests nur für den Glücksfall, neue Umgebungsvariable nicht in `deploy/` eingetragen (#220), e2e-Spec wartet nicht auf das Ergebnis (#215). Freigaben, Reviews und CI-Reparaturen enthalten dieses Wissen, Quine nutzt es beim nächsten Mal aber nicht.
 
 Zwei Bausteine, je ein Pull Request. Meilenstein „Review und CI“. Keine Änderung an `packages/plugin-sdk`. Die neue Phase läuft über das vorhandene `Run.phase` `"review"` mit eigener Job-Art im Server. Reicht das nicht, kommt ein Vorschlag in `inbox/`.
 

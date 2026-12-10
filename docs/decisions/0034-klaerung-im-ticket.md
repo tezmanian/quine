@@ -1,6 +1,6 @@
 # Entscheidung 0034: Klärung im Ticket – Rückfragen vor dem Plan
 
-Stand: 2026-12-10 · **Entwurf, wartet auf Freigabe durch den Betreiber.** Anlass: Gespräch am 10.12. Planungs-Skills wie `egm-brainstorm` sind interaktiv: Sie stellen über mehrere Runden Fragen. Quines Planer kann heute nicht zurückfragen. Unklare Tickets werden deshalb geraten und später per Ablehnung oder Neuplanung korrigiert. Der Betreiber wünscht, dass Rückfragen und Antworten im Ticket stattfinden, bis der Plan zur Freigabe kommt, mit einem eigenen Status. Dazu einen vollautomatischen Modus, in dem ein Agent die Fragen beantwortet und alles im Ticket nachvollziehbar steht.
+Stand: 2026-12-10 · freigegeben durch den Betreiber (10.12., 21:21). Anlass: Gespräch am 10.12. Planungs-Skills wie `egm-brainstorm` sind interaktiv: Sie stellen über mehrere Runden Fragen. Quines Planer kann heute nicht zurückfragen. Unklare Tickets werden deshalb geraten und später per Ablehnung oder Neuplanung korrigiert. Der Betreiber wünscht, dass Rückfragen und Antworten im Ticket stattfinden, bis der Plan zur Freigabe kommt, mit einem eigenen Status. Dazu einen vollautomatischen Modus, in dem ein Agent die Fragen beantwortet und alles im Ticket nachvollziehbar steht.
 
 Zwei Bausteine, je ein Pull Request. Meilenstein „Ticket-Annahme und Freigabe“. Baut auf 0029 (Prompts, Skills, Prüfer) auf. #240 (Skills ausdrücklich aufrufen) nutzt diesen Weg für interaktive Skills.
 
