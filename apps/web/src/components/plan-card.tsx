@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { FieldHelp, LabelWithHelp, helpId } from "@/components/field-help";
 import { useFormat, useT } from "@/i18n/provider";
 import type { Format } from "@/i18n/format";
 import type { TFunction } from "@/i18n/translate";
@@ -75,8 +76,10 @@ export function PlanCard({ taskId, plan, number, createdAt, status, sourceKind }
         <form action={action} className="space-y-2 border-t pt-4" data-testid="plan-decision">
           <input type="hidden" name="taskId" value={taskId} />
           <input type="hidden" name="planId" value={plan.id} />
-          <Label htmlFor="comment">{t("ga.plan.commentLabel")}</Label>
-          <Textarea id="comment" name="comment" rows={3} placeholder={t("ga.plan.commentPlaceholder")} onChange={() => setMissing(false)} />
+          <LabelWithHelp help={<FieldHelp id={helpId("comment")}>{t("ga.help.planComment")}</FieldHelp>}>
+            <Label htmlFor="comment">{t("ga.plan.commentLabel")}</Label>
+          </LabelWithHelp>
+          <Textarea id="comment" name="comment" rows={3} placeholder={t("ga.plan.commentPlaceholder")} aria-describedby={helpId("comment")} onChange={() => setMissing(false)} />
           {missing && (
             <p role="alert" className="text-sm text-red-700" data-testid="reject-missing">
               {t("ga.plan.rejectMissing")}
