@@ -120,10 +120,10 @@ function script(seen: Seen) {
 
 type Spec = ReturnType<NonNullable<ReturnType<typeof fakeSandbox>["checks"]>>;
 
-async function run(settings: Record<string, unknown>, checks: (n: number) => Spec | undefined, extra: { token?: string } = {}) {
+async function run(settings: Record<string, unknown>, checks: (n: number) => Spec | undefined, extra: { token?: string; script?: (seen: Seen) => ReturnType<typeof script> } = {}) {
   const seen: Seen = { builds: 0, prompts: [] };
   const calls = { n: 0 };
-  const s = await createStack({ server: { maxAttempts: 1 }, agent: { script: script(seen) }, sandbox: { checks: () => checks(++calls.n) ?? { code: 0 } } });
+  const s = await createStack({ server: { maxAttempts: 1 }, agent: { script: (extra.script ?? script)(seen) }, sandbox: { checks: () => checks(++calls.n) ?? { code: 0 } } });
   if (extra.token) s.scm.token = extra.token;
   const p = await s.project({ automation: "autopilot" });
   const set = await s.api("PATCH", `/api/projects/${p.id}/settings`, settings);
@@ -185,6 +185,50 @@ describe("Prüfung vor dem Push im Worker (enforce)", () => {
     const fail = s.calls("/fail").at(-1)?.body as { error: string };
     expect(fail.error).toContain("Prüfung vor dem Push rot");
     expect(s.calls("/patch").length).toBeGreaterThan(0);
+  });
+
+  // Erster Lauf schreibt eine Datei; jede Nachbesserung ändert nichts und meldet „nicht meine Änderung“.
+  const idleFix = (seen: Seen) => {
+    const base = script(seen);
+    return async function* (t: AgentTask, ws: Workspace): AsyncGenerator<AgentEvent> {
+      if (t.phase === "plan" || seen.builds === 0) {
+        yield* base(t, ws);
+        return;
+      }
+      seen.builds++;
+      seen.prompts.push(t.prompt);
+      yield { type: "done", ok: true, summary: "Nicht meine Änderung: Timeout in apps/web token=GEHEIM" };
+    };
+  };
+
+  it("Nachbesserung ohne Änderung: genau eine Wiederholung, dann Ende ohne Push und ohne Neustart", async () => {
+    const { s, t, status, seen, calls } = await run({ ...enforce, "checks.maxRounds": 3 }, () => ({ lines: ["FAIL"], code: 1 }), { script: idleFix });
+    expect(status).toBe("failed");
+    expect(pushed(s, t.id)).toBe(false);
+    expect(calls.n).toBe(2); // Runde 0 und die Wiederholung; trotz maxRounds 3 keine weitere
+    expect(seen.builds).toBe(2); // build + eine (leere) Nachbesserung
+    expect(bashCalls()).toBe(2);
+    const fail = s.calls("/fail").at(-1)?.body as { error: string; retry?: boolean };
+    expect(fail.error).toContain("rot, Agent sieht Ursache außerhalb der Aufgabe: Nicht meine Änderung: Timeout in apps/web");
+    expect(fail.retry).toBe(false);
+    expect(messages(s).some((m) => m.includes("Nachbesserung ohne Änderung"))).toBe(true);
+    expect(s.calls("/patch").length).toBeGreaterThan(0);
+  });
+
+  it("Nachbesserung ohne Änderung, Wiederholung grün (Flake): Push", async () => {
+    const { s, t, status, calls } = await run({ ...enforce, "checks.maxRounds": 3 }, (n) => (n === 1 ? { code: 1 } : { code: 0 }), { script: idleFix });
+    expect(status).toBe("in-review");
+    expect(pushed(s, t.id)).toBe(true);
+    expect(calls.n).toBe(2);
+    expect(s.calls("/fail")).toEqual([]);
+  });
+
+  it("Nachbesserung mit Änderung: weiter wie bisher, fail ohne retry-Feld", async () => {
+    const { s, calls } = await run({ ...enforce, "checks.maxRounds": 2 }, () => ({ code: 1 }));
+    expect(calls.n).toBe(3);
+    const fail = s.calls("/fail").at(-1)?.body as { error: string; retry?: boolean };
+    expect(fail.error).toContain("Prüfung vor dem Push rot (nach 2 von 2");
+    expect(fail.retry).toBeUndefined();
   });
 
   it("maxRounds 0: sofort rot ohne Nachbesserung", async () => {
