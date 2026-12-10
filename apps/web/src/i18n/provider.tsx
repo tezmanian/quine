@@ -17,7 +17,10 @@ interface I18n {
 const Context = createContext<I18n | undefined>(undefined);
 
 /** Reicht Sprache und den Katalog der gewählten Sprache an Client-Komponenten weiter (nur diese eine Sprache geht an den Browser). */
-export function I18nProvider({ locale, catalog, timeZone, isFallbackUtc = false, children }: { locale: Locale; catalog: Catalog; timeZone: string; isFallbackUtc?: boolean; children: ReactNode }) {
+export function I18nProvider({ locale, catalog, timeZone: zone, isFallbackUtc: fallback, children }: { locale: Locale; catalog: Catalog; timeZone?: string; isFallbackUtc?: boolean; children: ReactNode }) {
+  // Ohne Angabe: UTC mit Kennzeichnung (kein Rückgriff auf die Prozess-TZ).
+  const timeZone = zone ?? "UTC";
+  const isFallbackUtc = fallback ?? zone === undefined;
   const value = useMemo(() => ({ locale, t: createT(locale, catalog), format: createFormat(locale, timeZone, isFallbackUtc), timeZone, isFallbackUtc }), [locale, catalog, timeZone, isFallbackUtc]);
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }
