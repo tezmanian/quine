@@ -1,4 +1,4 @@
-import type { AgentAdapter, AgentEvent, Logger, SandboxProvider, ScmProvider, Workspace } from "@quine/plugin-sdk";
+import type { AgentAdapter, AgentEvent, AgentTask, Logger, SandboxProvider, ScmProvider, Workspace } from "@quine/plugin-sdk";
 import { HttpError, isTransient, type ClaimResult, type CompleteResult, type RunningJobInfo, type ServerApi } from "./api.js";
 import type { WorkerConfig } from "./config.js";
 import { MAX_CHANGED_FILES, changedFiles } from "./git-status.js";
@@ -6,7 +6,8 @@ import { createPatch, type GitBufferRunner } from "./patch.js";
 import { Heartbeat, estimateLockMs } from "./heartbeat.js";
 import { lastLines, runChecks, type ChecksRun } from "./checks.js";
 import { runSetup } from "./setup.js";
-import { DEFAULT_CHECKS, DEFAULT_PROMPTS, DEFAULT_SETUP, type ChecksSettings, type PromptSettings, type SetupSettings } from "./settings.js";
+import { DEFAULT_CHECKS, DEFAULT_PROMPTS, DEFAULT_SETUP, DEFAULT_SKILLS, type ChecksSettings, type PromptSettings, type SetupSettings, type SkillSettings } from "./settings.js";
+import { SKILLS_DIR, SKILLS_REF, resolveSkills, skillNamesFromLsTree } from "./skills.js";
 import { detectE2e } from "./e2e.js";
 import { MAX_REPO_PROMPT_BYTES, NEEDS_PLAN_FILE, PLAN_FILE, REVIEW_FILE, checksFixPrompt, conflictPrompt, neutralizeData, planSchema, promptFor, reviewReport, reviewSchema, repoPromptPath, type PlanResult, type PromptRole, type RoleParts, type SetupState } from "./prompts.js";
 import { finishMerge, startMerge, type MergeEnv, type MergeStart } from "./merge.js";
@@ -67,6 +68,8 @@ export interface JobDeps {
   setup?: () => SetupSettings;
   /** `prompts.*` des Projekts (ohne: leer); wird beim Start des Jobs gelesen */
   prompts?: () => PromptSettings;
+  /** `skills.*` des Projekts (ohne: `all`); wird beim Start des Jobs gelesen */
+  skills?: () => SkillSettings;
 }
 
 type DoneEvent = Extract<AgentEvent, { type: "done" }>;
@@ -76,6 +79,8 @@ export const CHECKS_PREFIX = "Prüfung vor dem Push:";
 /** Präfix der Zeilen im Live-Log zur Vorbereitung der Sandbox (`sandbox.setupCommand`) */
 /** Präfix der Zeilen im Live-Log zu den Projektteilen der Prompts */
 export const PROMPTS_PREFIX = "Prompts:";
+/** Präfix der Zeilen im Live-Log zu den Skills aus dem Repo */
+export const SKILLS_PREFIX = "Skills:";
 
 export const SETUP_PREFIX = "Vorbereitung:";
 
@@ -156,6 +161,8 @@ export class JobRun {
   private readonly queue = new GitQueue();
   /** Projektteile der Prompts (von `loadRoleParts`), auch für die Nachbesserung nach roter Prüfung */
   private roleParts: RoleParts | undefined;
+  /** Skills dieses Jobs (von `loadSkills`): `AgentTask.skills` und der Stand des Standard-Branches, auf den `SKILLS_REF` vor jedem Lauf zeigt */
+  private skills: { task: NonNullable<AgentTask["skills"]>; dir?: string; sha?: string } = { task: { mode: "none" } };
   private snapshotter: Snapshotter | undefined;
   /** build/fix: Commits des Klons vor dem Start des Agents (Basis aller Prüfungen, von Patch und Sicherung); nie aus dem Klon nach dem Lauf gelesen */
   private base: { startSha: string; defaultSha: string } | undefined;
@@ -268,6 +275,7 @@ export class JobRun {
         // Projektteile der Prompts: vor dem Agent aus dem Standard-Branch lesen (der Agent kann die Referenzen im Klon danach ändern)
         const roleParts = await this.loadRoleParts(ws, phase === "plan" ? "planner" : phase === "review" ? "reviewer" : "implementer");
         this.roleParts = roleParts;
+        await this.loadSkills(ws, phase === "plan" ? "planner" : phase === "review" ? "reviewer" : "implementer");
         const fix = phase === "build" ? this.result.claim.fix : undefined;
         const conflictFix = fix?.kind === "conflict" ? fix : undefined;
         if (conflictFix) await this.beginMerge(ws, conflictFix.base);
@@ -374,12 +382,14 @@ export class JobRun {
     const { run } = this.result.claim;
     const { agent } = this.deps;
     let done: DoneEvent | undefined;
+    const skills = await this.skillsForRun();
     const events = agent.run(
       {
         runId: run.id,
         phase: run.phase,
         prompt,
         mcpServers: {},
+        ...(skills === undefined ? {} : { skills }),
         ...(this.deps.config.model === undefined ? {} : { model: this.deps.config.model }),
         ...(this.deps.config.effort === undefined ? {} : { effort: this.deps.config.effort }),
       },
@@ -603,6 +613,55 @@ export class JobRun {
       return { setting };
     }
     return { repo: blob.stdout, setting };
+  }
+
+  /**
+   * Skills aus dem Repo (Entscheidung 0029, Baustein B): Namen im Standard-Branch (`refs/remotes/origin/HEAD` des Klons auf dem Host,
+   * `.claude/skills/<name>/SKILL.md`, nie Arbeitsbaum oder PR-Branch) geschnitten mit `skills.<rolle>`. Das Ergebnis geht als
+   * `AgentTask.skills` an jeden Lauf des Jobs. Ohne Klon auf dem Host, bei unlesbarem Standard-Branch oder unlesbarer Einstellung
+   * gilt `none` (fail closed: nie Skills aus dem PR-Branch). Fehlende gewünschte Skills sind nur ein Hinweis im Live-Log.
+   * Läuft vor dem Agent, einmal je Job.
+   */
+  private async loadSkills(ws: { hostPath?: string | undefined }, role: PromptRole): Promise<void> {
+    const say = (text: string): void => this.sender.push({ type: "message", text: `${SKILLS_PREFIX} ${text}` });
+    const rule = (this.deps.skills?.() ?? DEFAULT_SKILLS)[role];
+    const none = (why: string): void => {
+      this.skills = { task: { mode: "none" } };
+      say(`keine; ${why}`);
+    };
+    if (rule.mode === "none" && !rule.invalid) return none(`skills.${role} = none`);
+    const dir = ws.hostPath;
+    if (dir === undefined || dir === "") return none("kein Klon auf dem Host, der Standard-Branch ist nicht lesbar");
+    const git = this.deps.git ?? runGit;
+    const run = (args: string[]): ReturnType<GitRunner> => this.queue.run(() => git([...SAFE_GIT_ARGS, ...args], { cwd: dir, env: baseGitEnv(), timeoutMs: 60_000 }));
+    try {
+      const head = await run(["rev-parse", "--verify", "--quiet", "refs/remotes/origin/HEAD^{commit}"]);
+      const sha = head.stdout.trim();
+      if (head.code !== 0 || !/^[0-9a-f]{40,64}$/.test(sha)) return none("der Standard-Branch (origin/HEAD) ist im Klon nicht lesbar");
+      const tree = await run(["ls-tree", "-r", "-z", sha, "--", SKILLS_DIR]);
+      if (tree.code !== 0) return none(`${SKILLS_DIR} im Standard-Branch ist nicht lesbar`);
+      const resolved = resolveSkills(role, rule, skillNamesFromLsTree(tree.stdout));
+      this.skills = { task: resolved.task, dir, sha };
+      for (const note of resolved.notes) say(note);
+    } catch (error) {
+      none(`Lesen des Standard-Branches fehlgeschlagen (${error instanceof Error ? error.message.slice(0, 120) : "Fehler"})`);
+    }
+  }
+
+  /**
+   * Vor jedem Lauf des Agents: `SKILLS_REF` im Klon auf den festgehaltenen Standard-Branch setzen. Der Agent des vorigen Laufs kann
+   * Referenzen im Klon geändert haben; das Plugin liest die Skills nur von `SKILLS_REF`. Scheitert das Setzen, gilt für diesen Lauf `none`.
+   */
+  private async skillsForRun(): Promise<AgentTask["skills"]> {
+    const { task, dir, sha } = this.skills;
+    if (task.mode === "none" || dir === undefined || sha === undefined) return { mode: "none" };
+    const git = this.deps.git ?? runGit;
+    const r = await this.queue
+      .run(() => git([...SAFE_GIT_ARGS, "update-ref", SKILLS_REF, sha], { cwd: dir, env: baseGitEnv(), timeoutMs: 60_000 }))
+      .catch(() => undefined);
+    if (r?.code === 0) return task;
+    this.sender.push({ type: "message", text: `${SKILLS_PREFIX} keine; ${SKILLS_REF} lässt sich im Klon nicht setzen` });
+    return { mode: "none" };
   }
 
   /**
