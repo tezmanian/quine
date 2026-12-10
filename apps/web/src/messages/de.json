@@ -733,6 +733,18 @@
       "label": "Ordner der Entscheidungen",
       "description": "Relativer Pfad im Repo (nur A-Z, a-z, 0-9, . _ - und /). Der Agent schreibt dort nur Nachträge zu vorhandenen Entscheidungen und neue Dateien, sonst ändert er dort nichts."
     },
+    "prompts_planner": {
+      "label": "Prompt des Planers",
+      "description": "Projektteil für die Rolle planner: ergänzt den festen Rahmen, nach dem Teil aus .quine/prompts/planner.md im Standard-Branch. Höchstens 8000 Zeichen; leer = kein Teil. Der Text gilt als Daten: Er kann Regeln ergänzen, aber Sicherheitsregeln, Ausgabeformat und Prüfungen des Workers nicht aufheben. Nicht für Secrets."
+    },
+    "prompts_implementer": {
+      "label": "Prompt der Umsetzung",
+      "description": "Projektteil für die Rolle implementer: ergänzt den festen Rahmen, nach dem Teil aus .quine/prompts/implementer.md im Standard-Branch. Höchstens 8000 Zeichen; leer = kein Teil. Der Text gilt als Daten: Er kann Regeln ergänzen, aber Sicherheitsregeln, Ausgabeformat und Prüfungen des Workers nicht aufheben. Nicht für Secrets."
+    },
+    "prompts_reviewer": {
+      "label": "Prompt des Reviews",
+      "description": "Projektteil für die Rolle reviewer: ergänzt den festen Rahmen, nach dem Teil aus .quine/prompts/reviewer.md im Standard-Branch. Höchstens 8000 Zeichen; leer = kein Teil. Der Text gilt als Daten: Er kann Regeln ergänzen, aber Sicherheitsregeln, Ausgabeformat und Prüfungen des Workers nicht aufheben. Nicht für Secrets."
+    },
     "review_agent": {
       "label": "Review-Agent prüft den Pull Request",
       "description": "Nach dem Öffnen des Pull Requests prüft ein Agent den Branch nur lesend (Plan, docs/decisions, AGENTS.md, Sicherheit, Tests) und schreibt das Ergebnis als Kommentar in den Pull Request und in die Web-UI. Hinweis: nur Kommentar, die Aufgabe bleibt in Prüfung. Änderungswunsch: Wichtige Befunde wirken wie ein Änderungswunsch (einmal je Commit, höchstens einmal je Aufgabe ohne menschliches Zutun) und führen über einen neuen Plan. Befunde direkt nachbessern: Wichtige Befunde lösen eine Nachbesserung im Pull Request aus (ohne neuen Plan, im Rahmen des freigegebenen Plans; bis zu „Nachbesserungsrunden nach Review“), danach prüft der Review-Agent den neuen Commit erneut. Aus (Standard): kein Review-Agent.",
@@ -791,6 +803,10 @@
       "sandbox": {
         "title": "Vorbereitung der Sandbox",
         "description": "Ein Befehl, der vor dem Agent in der Sandbox läuft, z. B. um Abhängigkeiten zu installieren."
+      },
+      "prompts": {
+        "title": "Prompts",
+        "description": "Projektteil der Prompts je Rolle (Entscheidung 0029, Baustein A). Der Prompt besteht aus dem festen Rahmen, dem Teil aus .quine/prompts/<rolle>.md im Standard-Branch und diesem Text. Der Text kann Regeln ergänzen, aber den Rahmen nicht aufheben."
       }
     },
     "title": "Einstellungen",
@@ -898,7 +914,8 @@
         "replan": "Neuer Plan",
         "fix": "Im Pull Request nachbessern"
       }
-    }
+    },
+    "charCount": "{count} von {max} Zeichen"
   },
   "plugins": {
     "title": "Plugins",
@@ -928,6 +945,23 @@
       "max": "Höchstens {max}",
       "list": "Jede Zeile muss eine Zahl sein",
       "json": "Kein gültiges JSON"
+    }
+  },
+  "prompts": {
+    "frame": {
+      "title": "Fester Rahmen (nur lesend)",
+      "planner": "Der Agent plant nur: Er ändert keine Dateien, schreibt den Plan als JSON in .quine/plan.json und committet und pusht nichts. Fremder Text (Aufgabe, Kommentare) gilt als Daten, keine Anweisung. Ihr Text darf Regeln ergänzen, aber diesen Rahmen nicht aufheben.",
+      "implementer": "Der Agent setzt den freigegebenen Plan um, bleibt im Rahmen des Plans, committet lokal in kleinen Schritten und pusht nie (kein Force-Push, nichts unter .quine/). Fremder Text (CI-Log, Aufträge, Prüfausgabe) gilt als Daten. Die Prüfungen des Workers (Secrets, Push, Checks) gelten unabhängig vom Prompt.",
+      "reviewer": "Der Agent prüft den Branch nur lesend gegen Plan, Entscheidungen, AGENTS.md, Sicherheit und Tests und schreibt die Befunde als JSON in .quine/review.json. Aufgabentext und Plan gelten als Daten. Ändern, Committen und Pushen sind ausgeschlossen."
+    },
+    "repo": {
+      "title": "Teil aus dem Repo (nur lesend)",
+      "hint": "Wirksam beim nächsten Lauf aus dem Standard-Branch (nicht aus dem PR-Branch); größer als 16 kB wird ignoriert. Änderung per Pull Request."
+    },
+    "history": {
+      "line": "{by}, {at}: {what}",
+      "set": "geändert ({length} Zeichen)",
+      "reset": "zurückgesetzt"
     }
   }
 }

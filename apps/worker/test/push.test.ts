@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, 
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { AgentEvent, AgentTask, Run, Workspace } from "@quine/plugin-sdk";
-import { PushError, baseGitEnv, commitAndPush, excludeWorkDir, runGit, scrubSecrets, secretsOf } from "../src/index.js";
+import { PushError, PushRejectedError, baseGitEnv, commitAndPush, excludeWorkDir, runGit, scrubSecrets, secretsOf, type GitRunner } from "../src/index.js";
 import { silentLogger } from "../src/log.js";
 import { authSecrets, buildKnownSecrets } from "../src/secrets.js";
 import { PATTERN_SAMPLES } from "./secret-samples.js";
@@ -375,6 +375,39 @@ describe("commitAndPush", () => {
     write(dir, "drei.txt", "3\n");
     await expect(commitAndPush(input(dir, remote))).rejects.toThrow(/Der Push ist fehlgeschlagen/);
     expect(git(remote, "rev-parse", "refs/heads/quine/t1").trim()).toBe(fremd);
+  });
+
+  it("Branch hat fremde neue Commits (fetch first / non-fast-forward): PushRejectedError, kein Force", async () => {
+    const remote = makeRemote();
+    const dir = clone(remote);
+    const other = clone(remote);
+    write(other, "fremd.txt", "f\n");
+    git(other, "add", "-A");
+    git(other, "commit", "--quiet", "-m", "fremd");
+    git(other, "push", "--quiet", remote, "HEAD:refs/heads/quine/t1");
+    write(dir, "eigen.txt", "e\n");
+    const calls: string[] = [];
+    const git2: GitRunner = (args, options) => {
+      calls.push(args.join(" "));
+      return runGit(args, options);
+    };
+    const error = await commitAndPush(input(dir, remote, { git: git2 })).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(PushRejectedError);
+    expect(error).toBeInstanceOf(PushError);
+    expect((error as Error).message).toMatch(/^Der Push ist fehlgeschlagen/);
+    for (const c of calls) expect(c).not.toMatch(/--force|\+HEAD|--delete/);
+  });
+
+  it("Ablehnung aus anderem Grund (Hook des Remotes): normaler PushError, nicht PushRejectedError", async () => {
+    const remote = makeRemote();
+    const dir = clone(remote);
+    const hook = join(remote, "hooks", "pre-receive");
+    writeFileSync(hook, "#!/bin/sh\necho nein >&2\nexit 1\n");
+    chmodSync(hook, 0o755);
+    write(dir, "eigen.txt", "e\n");
+    const error = await commitAndPush(input(dir, remote)).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(PushError);
+    expect(error).not.toBeInstanceOf(PushRejectedError);
   });
 
   describe("Prüfung auf bekannte Secrets", () => {

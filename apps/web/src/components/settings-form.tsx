@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, type ReactNode } from "react";
+import { useActionState, useState, type ReactNode } from "react";
 import { saveProjectSettingsAction, saveSettingsAction } from "@/app/actions";
 import { Badge } from "@/components/ui/badge";
 import { useCan } from "@/components/current-user";
@@ -8,7 +8,7 @@ import { NoPermission } from "@/components/no-permission";
 import { SectionCard, SettingsLayout } from "@/components/settings-layout";
 import type { NavSection } from "@/components/section-nav";
 import { Button } from "@/components/ui/button";
-import { Input, NativeSelect } from "@/components/ui/input";
+import { Input, NativeSelect, Textarea } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useT } from "@/i18n/provider";
 import { canReset, unitLabel, sourceChip, type Origin, type SettingField } from "@/lib/settings-form";
@@ -23,7 +23,33 @@ export type SettingRow = SettingField & {
   origin: string;
   originKind: Origin["kind"];
   warning: string | undefined;
+  /** Weitere Anzeige unter der Beschreibung (z. B. Rahmen, Repo-Teil und Verlauf der Prompts) */
+  below?: ReactNode;
 };
+
+/** Mehrzeiliges Textfeld mit Zeichenzähler (die Grenze prüft der Server nochmals) */
+function MultilineInput({ id, name, defaultValue, maxLength }: { id: string; name: string; defaultValue: string; maxLength: number }) {
+  const t = useT();
+  const [length, setLength] = useState(defaultValue.length);
+  return (
+    <div className="w-full space-y-1">
+      <Textarea
+        id={id}
+        name={name}
+        rows={8}
+        defaultValue={defaultValue}
+        placeholder={t("settings.notSet")}
+        maxLength={maxLength}
+        onChange={(e) => setLength(e.target.value.length)}
+        aria-describedby={`${id}-origin ${id}-count`}
+        className="font-mono text-xs"
+      />
+      <p id={`${id}-count`} className="text-right text-xs text-muted-foreground" data-testid={`count-${name}`}>
+        {t("settings.charCount", { count: length, max: maxLength })}
+      </p>
+    </div>
+  );
+}
 
 /** Wohin das Formular speichert: die globale Seite oder ein Projekt (dieselbe Komponente, Entscheidung 0021 A). */
 export type SettingsTarget = { kind: "global" } | { kind: "project"; projectId: string };
@@ -61,6 +87,7 @@ function Row({ row, fieldErrors }: { row: SettingRow; fieldErrors: Record<string
             {row.warning}
           </p>
         )}
+        {row.below}
       </div>
       <div className="space-y-1">
         <div className="flex items-center gap-2">
@@ -74,6 +101,8 @@ function Row({ row, fieldErrors }: { row: SettingRow; fieldErrors: Record<string
                 </option>
               ))}
             </NativeSelect>
+          ) : row.type === "string" && row.multiline ? (
+            <MultilineInput id={id} name={name} defaultValue={row.value} maxLength={row.maxLength} />
           ) : (
             <Input
               id={id}

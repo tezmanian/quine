@@ -40,8 +40,8 @@ export interface ReviewAgentFixInfo {
 /** Nachbesserung auf dem PR-Branch (Entscheidung 0027): `kind` = `ci` (fehlt bei älteren Servern), `conflict`, `feedback` oder `review-agent` */
 export type FixInfo = CiFixInfo | ConflictFixInfo | FeedbackFixInfo | ReviewAgentFixInfo;
 
-/** Ergebnis einer Nachbesserung ohne Push (Entscheidung 0027): nichts zu tun, nicht gelöst (nur Pfade) oder über dem Plan */
-export type FixOutcome = { kind: "up-to-date" } | { kind: "unresolved"; files: string[]; reason: string } | { kind: "needs-plan"; text: string };
+/** Ergebnis einer Nachbesserung ohne Push (Entscheidung 0027): nichts zu tun, nicht gelöst (nur Pfade), über dem Plan oder verworfen, weil sich der PR-Branch während des Laufs bewegt hat */
+export type FixOutcome = { kind: "up-to-date" } | { kind: "unresolved"; files: string[]; reason: string } | { kind: "needs-plan"; text: string } | { kind: "branch-moved" };
 
 /** Wirksame Einstellungen `decisions.*` des Projekts (Entscheidung 0021, Baustein B) */
 export interface DecisionsSettings {

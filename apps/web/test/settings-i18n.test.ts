@@ -5,6 +5,7 @@ import { getCatalog } from "@/i18n/messages";
 import { fieldFromDef, groupMessageKey, settingMessageKey, sectionsFor } from "@/lib/settings-form";
 import type { SettingDef } from "@/lib/types";
 import { tDe, tEn } from "./helpers/i18n";
+import { formatMissing, missingSettingKeys } from "./helpers/settings-keys";
 
 /**
  * Das Register des Servers (apps/server/src/settings.ts) lässt sich hier nicht importieren (zod, Pfade des Servers); deshalb liest
@@ -46,29 +47,11 @@ describe("Texte der Einstellungen in beiden Sprachen", () => {
     expect(groupMessageKey("worker", "title")).toBe("settings.group.worker.title");
   });
 
-  it("jede Einstellung hat Label und Beschreibung (und Optionen) in Deutsch und Englisch; Deutsch gleich dem Servertext", () => {
-    for (const d of defs) {
-      for (const part of ["label", "description"] as const) {
-        const key = settingMessageKey(d.key, part);
-        expect(de[key], key).toBe(d[part]);
-        expect(en[key], key).toBeTruthy();
-      }
-      for (const [value, text] of Object.entries(d.optionLabels ?? {})) {
-        const key = settingMessageKey(d.key, `options.${value}`);
-        expect(de[key], key).toBe(text);
-        expect(en[key], key).toBeTruthy();
-      }
-    }
-  });
-
-  it("jeder Abschnitt hat Titel und Beschreibung in beiden Sprachen; Deutsch gleich dem Servertext", () => {
-    for (const s of sections) {
-      for (const part of ["title", "description"] as const) {
-        const key = groupMessageKey(s.id, part);
-        expect(de[key], key).toBe(s[part]);
-        expect(en[key], key).toBeTruthy();
-      }
-    }
+  it("jede Einstellung und jeder Abschnitt hat Texte in Deutsch und Englisch (Deutsch gleich dem Servertext); alle fehlenden Schlüssel auf einmal", () => {
+    expect(defs.length, "Register nicht gelesen").toBeGreaterThan(0);
+    expect(sections.length, "Abschnitte nicht gelesen").toBeGreaterThan(0);
+    const missing = missingSettingKeys(defs, sections, { de, en });
+    expect(missing, formatMissing(missing)).toEqual([]);
   });
 
   it("Platzhalter stimmen in beiden Sprachen überein, Englisch ist übersetzt", () => {
@@ -92,5 +75,23 @@ describe("Texte der Einstellungen in beiden Sprachen", () => {
     const def: SettingDef = { key: "secrets.patterns", scope: "project", type: "choice", options: ["off", "warn", "other"], optionLabels: { other: "Sonstiges" }, default: "off", label: "x", description: "y", section: "security" };
     const field = fieldFromDef(def, tEn);
     expect(field.type === "choice" && field.options.map((o) => o.label)).toEqual(["not set (default)", "Off", "Warn", "Sonstiges"]);
+  });
+});
+
+describe("Prompts je Rolle (Entscheidung 0029, Baustein A): Texte in beiden Sprachen", () => {
+  const roles = ["planner", "implementer", "reviewer"];
+
+  it("Register: drei Einträge mit mehrzeiligem Text im Abschnitt prompts, Abschnitt hat Titel und Beschreibung", () => {
+    expect(defs.filter((d) => d.key.startsWith("prompts.")).map((d) => d.key)).toEqual(roles.map((r) => `prompts.${r}`));
+    expect(sections.find((s) => s.id === "prompts")?.title).toBe("Prompts");
+  });
+
+  it("Schlüssel der Anzeige (Rahmen, Repo-Teil, Verlauf, Zähler) sind in beiden Sprachen da", () => {
+    for (const t of [tDe, tEn]) {
+      for (const role of roles) expect(t(`prompts.frame.${role}`)).not.toBe(`prompts.frame.${role}`);
+      for (const key of ["prompts.frame.title", "prompts.repo.title", "prompts.repo.hint", "prompts.history.set", "prompts.history.reset", "prompts.history.line"]) expect(t(key)).not.toBe(key);
+      expect(t("settings.charCount", { count: 3, max: 8000 })).toContain("8000");
+      expect(t(groupMessageKey("prompts", "title"))).toBe("Prompts");
+    }
   });
 });
