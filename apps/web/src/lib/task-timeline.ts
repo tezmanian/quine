@@ -36,11 +36,13 @@ const RUN_END: Record<string, { key: string; color: string }> = {
 /** Verlauf der Aufgabe aus den vorhandenen Daten, nach Zeit sortiert (bei gleicher Zeit bleibt die Reihenfolge der Entstehung). */
 export function buildTimeline(
   t: TFunction,
-  task: Pick<TaskView, "createdAt" | "createdBy" | "createdByName">,
+  task: Pick<TaskView, "createdAt" | "createdBy" | "createdByName" | "ignoredLog">,
   runs: readonly Run[],
   plans: readonly Plan[],
   reviews: readonly RunReview[],
   names: readonly UserName[],
+  /** Bezeichnung einer Abhängigkeit (`#117`); ohne Angabe die gekürzte ID */
+  refOf: (dependencyId: string) => string = (id) => id.slice(0, 8),
 ): TimelineEntry[] {
   const phase = (run: Run): string => phaseLabel(run.phase, t);
   const entries: TimelineEntry[] = [];
@@ -65,6 +67,11 @@ export function buildTimeline(
       entries.push({ at: a.at, color: a.decision === "approved" ? GROUP_COLOR.done : GROUP_COLOR.error, text: `${verb}${who ? t("timeline.by", { name: who }) : ""}${a.comment ? `: ${a.comment}` : ""}` });
     }
   });
+
+  for (const e of task.ignoredLog ?? []) {
+    const who = displayUser(e.by, names);
+    entries.push({ at: e.at, color: GROUP_COLOR.wait, text: `${t("timeline.dependencyIgnored", { ref: refOf(e.dependencyId) })}${who ? t("timeline.by", { name: who }) : ""}` });
+  }
 
   for (const review of reviews) entries.push({ at: review.at, color: GROUP_COLOR.review, text: t("timeline.reviewAgent", { headline: reviewHeadline(t, review) }) });
 

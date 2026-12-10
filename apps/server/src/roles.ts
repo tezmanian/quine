@@ -53,6 +53,7 @@ export const ROUTE_ACCESS: Readonly<Record<string, Access>> = {
   "POST /api/tasks/:id/retry": "member",
   "POST /api/tasks/:id/request-changes": "member",
   "POST /api/tasks/:id/start": "member",
+  "POST /api/tasks/:id/ignore-dependency": "member",
   "POST /api/plans/:id/approve": "member",
   "POST /api/plans/:id/reject": "member",
   // Projekte, Einstellungen, Plugin-Konfiguration, Patch löschen
@@ -101,6 +102,7 @@ export function hasAccessRule(method: string, path: string): boolean {
 export const UI_ACTIONS = {
   createTask: ["POST /api/tasks"],
   decidePlan: ["POST /api/plans/:id/approve", "POST /api/plans/:id/reject"],
+  ignoreDependency: ["POST /api/tasks/:id/ignore-dependency"],
   cancelTask: ["POST /api/tasks/:id/cancel"],
   retryTask: ["POST /api/tasks/:id/retry"],
   startTask: ["POST /api/tasks/:id/start"],

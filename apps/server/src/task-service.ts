@@ -1,4 +1,6 @@
 import type { AutomationLevel, Id, Logger, Plan, Project, StorageProvider, Task } from "@quine/plugin-sdk";
+import { SYNCABLE, canIgnore } from "./dependencies.js";
+import type { DependencyIgnoreLog } from "./dependency-ignore-log.js";
 import { ApiError, notFound } from "./errors.js";
 import { uuidv7 } from "./ids.js";
 import type { TrackerRegistry } from "./intake.js";
@@ -50,6 +52,8 @@ export class TaskService {
       trackers: TrackerRegistry;
       log: Logger;
       now: () => Date;
+      /** Verlauf des Ignorierens von Abhängigkeiten (Entscheidung 0028) */
+      ignoreLog?: Pick<DependencyIgnoreLog, "record">;
       /** Phase 1 hat keinen Triage-Agenten: neue Aufgaben gehen direkt weiter nach `planning`. */
       autoTriage: boolean;
     },
@@ -198,6 +202,35 @@ export class TaskService {
       const body = `${task.body.trimEnd()}${task.body.trim() === "" ? "" : "\n\n"}---\nHinweis beim Neustart (${this.deps.now().toISOString()}): ${note}`;
       return tx.tasks.update(id, { body });
     });
+  }
+
+  /**
+   * Ignoriert die Abhängigkeit `dependencyId` der Aufgabe (Entscheidung 0028): Sie zählt danach als erfüllt. Nur bei Blockern im Endzustand
+   * `cancelled`, `rejected` oder `failed` (sonst 409 `dependency_not_ignorable`) und solange die Aufgabe noch nicht gebaut wird
+   * (`new` bis `queued`, sonst 409). Doppeltes Ignorieren ist wirkungslos. Ändert nichts am Ticket; der Verlauf vermerkt `by` und die Zeit.
+   */
+  async ignoreDependency(taskId: Id, dependencyId: Id, by: string): Promise<Task> {
+    const stamp = this.deps.now().toISOString();
+    const { task, added } = await this.deps.uow.run(async (tx) => {
+      const current = await tx.tasks.get(taskId);
+      if (!current) throw notFound("Aufgabe", taskId);
+      if (!current.dependsOn.includes(dependencyId)) throw new ApiError(400, "unknown_dependency", `Aufgabe ${taskId} hängt nicht von ${dependencyId} ab`);
+      const own = current.ignoredDependencies ?? [];
+      if (own.includes(dependencyId)) return { task: current, added: false };
+      if (!SYNCABLE.has(current.status)) throw new ApiError(409, "task_not_waiting", `Die Aufgabe ist im Status ${current.status}: Abhängigkeiten lassen sich nur vor dem Start ignorieren`);
+      const dependency = await tx.tasks.get(dependencyId);
+      if (!dependency) throw notFound("Aufgabe", dependencyId);
+      if (!canIgnore(dependency.status)) throw new ApiError(409, "dependency_not_ignorable", `Die Abhängigkeit ist im Status ${dependency.status}: ignorieren geht nur bei cancelled, rejected oder failed`);
+      return { task: await tx.tasks.update(taskId, { ignoredDependencies: [...own, dependencyId] }), added: true };
+    });
+    if (added) {
+      try {
+        await this.deps.ignoreLog?.record(taskId, { dependencyId, by, at: stamp });
+      } catch (error) {
+        this.deps.log.warn("Verlauf: Ignorieren der Abhängigkeit konnte nicht vermerkt werden", { taskId, message: (error instanceof Error ? error.message : String(error)).split("\n")[0] });
+      }
+    }
+    return task;
   }
 
   /** Stufe `suggest`: Der Mensch startet den Build (`approved` → `queued`). */

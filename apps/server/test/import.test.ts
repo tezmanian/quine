@@ -68,6 +68,9 @@ export async function seed(options: SetupOptions = {}): Promise<Seed> {
   if (!planClaim || planClaim.task.id !== t2.id) throw new Error("Plan-Job nicht vergeben");
   expect((await h.getTask(t2.id)).status).toBe("planning");
   expect(planClaim.run.status).toBe("running");
+  // eine ignorierte Abhängigkeit mit Verlauf-Eintrag (Entscheidung 0028)
+  await h.quine.storage.tasks.update(t.id, { dependsOn: [t2.id], ignoredDependencies: [t2.id] });
+  await priv(deps["ignoreLog"], "record", t.id, { dependencyId: t2.id, by: "ada", at: "2026-12-08T09:45:00.000Z" });
   // globale Einstellung, Projektwert, Plugin-Konfiguration
   expect((await h.api("PATCH", "/api/settings", { "agent.timeoutMs": 7_200_000 })).status).toBe(200);
   expect((await h.api("PATCH", `/api/projects/${p.id}/settings`, { "ci.maxFixAttempts": 4 })).status).toBe(200);
@@ -145,6 +148,8 @@ describe("Import: Rundreise", () => {
     // Patch, Ereignisse, Dateien
     expect(Buffer.from((await target.quine.patches.info(src.buildRunId)) ? readFileSync(join(target.dataDir, "runs", src.buildRunId, "changes.patch")) : Buffer.alloc(0)).equals(DIFF)).toBe(true);
     expect(readFileSync(join(target.dataDir, "runs", `${src.buildRunId}.jsonl`), "utf8").trim().split("\n")).toHaveLength(3);
+    expect((await target.quine.storage.tasks.get(src.taskId))?.ignoredDependencies).toEqual([src.planningTaskId]);
+    expect(JSON.parse(readFileSync(join(target.dataDir, "ignored-dependencies.json"), "utf8"))).toEqual({ tasks: { [src.taskId]: [{ dependencyId: src.planningTaskId, by: "ada", at: "2026-12-08T09:45:00.000Z" }] } });
     expect(JSON.parse(readFileSync(join(target.dataDir, "review-agent.json"), "utf8"))).toMatchObject({ tasks: { [src.taskId]: { gateRequests: 1 } }, results: { [src.buildRunId]: { taskId: src.taskId } } });
     expect(JSON.parse(readFileSync(join(target.dataDir, "settings.json"), "utf8"))).toMatchObject({ projects: { [src.projectId]: { "ci.maxFixAttempts": 4 } } });
     expect(JSON.parse(readFileSync(join(target.dataDir, "plugins.json"), "utf8"))["@quine/plugin-scm-fake"]).toEqual({ defaultBase: "develop" });

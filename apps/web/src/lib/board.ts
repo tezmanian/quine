@@ -1,6 +1,7 @@
 import type { TaskStatus } from "@quine/plugin-sdk";
 import { ticketNumber } from "./board-card";
 import type { TFunction } from "@/i18n/translate";
+import { dependencyWarnings, type DependencyWarning } from "./dependency-warning";
 import { statusLabel } from "./status";
 import type { SettingsView, TaskView } from "./types";
 
@@ -62,6 +63,8 @@ export interface BoardTask {
   waitingFor: { id: string; title: string; status: string }[];
   /** Kurzbezeichnungen der Blocker für die Karte: Ticketnummer (`#80`), sonst die gekürzte ID */
   blockerRefs: string[];
+  /** Warnungen zu Abhängigkeiten im Endzustand: „wartet auf #117 – abgebrochen“ (Entscheidung 0028) */
+  warnings: DependencyWarning[];
   /** Das Projekt der Aufgabe ist pausiert (`project.paused`): neue Jobs warten */
   paused?: boolean;
 }
@@ -121,12 +124,12 @@ export function groupBoard(
       tasks: list.map((task) => {
         const blockers = task.blockedBy ?? [];
         const external = NOT_STARTED.has(task.status) ? (task.externalBlockers ?? []) : [];
-        const dead = new Set(blockers.map((b) => b.id));
+        const dead = new Set([...blockers.map((b) => b.id), ...(task.ignoredDependencies ?? [])]);
         const waitingFor = NOT_STARTED.has(task.status)
           ? task.dependsOn
               .filter((id) => !dead.has(id))
               .map((id) => byId.get(id))
-              .filter((dep): dep is TaskView => dep !== undefined && dep.status !== "done" && dep.status !== "cancelled" && dep.status !== "failed")
+              .filter((dep): dep is TaskView => dep !== undefined && dep.status !== "done" && dep.status !== "cancelled" && dep.status !== "rejected" && dep.status !== "failed")
               .map((dep) => ({ id: dep.id, title: dep.title, status: dep.status }))
           : [];
         const parts = [
@@ -139,7 +142,7 @@ export function groupBoard(
           return (dep && ticketNumber(dep)) ?? id.slice(0, 8);
         };
         const blockerRefs = [...new Set([...blockers.map((b) => ref(b.id)), ...waitingFor.map((w) => ref(w.id)), ...external.map((e) => (/^\d+$/.test(e) ? `#${e}` : e))])];
-        return { task, blocked: blockers.length > 0 || external.length > 0, blockedText: parts.join(", "), externalBlockers: external, waitingFor, blockerRefs, ...(options.paused?.(task.projectId) ? { paused: true } : {}) };
+        return { task, blocked: blockers.length > 0 || external.length > 0, blockedText: parts.join(", "), externalBlockers: external, waitingFor, blockerRefs, warnings: NOT_STARTED.has(task.status) ? dependencyWarnings(tr, task, byId) : [], ...(options.paused?.(task.projectId) ? { paused: true } : {}) };
       }),
     });
   }

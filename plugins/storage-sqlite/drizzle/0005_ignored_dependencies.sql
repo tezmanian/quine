@@ -1,0 +1,1 @@
+ALTER TABLE `tasks` ADD `ignored_dependencies` text;

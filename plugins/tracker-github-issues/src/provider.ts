@@ -267,10 +267,13 @@ export class GithubIssuesProvider implements TrackerProvider {
         request: { signal },
       });
       const out: TrackerBlocker[] = [];
-      for (const item of items as { number?: unknown; state?: unknown; repository_url?: unknown }[]) {
+      for (const item of items as { number?: unknown; state?: unknown; state_reason?: unknown; repository_url?: unknown }[]) {
         const id = blockerExternalId(item, this.deps.apiUrl);
         if (id === undefined) throw new TrackerError(`GitHub: Blocker lesen: Antwort enthält einen Blocker ohne gültige Repo-Adresse oder Nummer (zu ${externalId})`);
-        out.push({ externalId: id, closed: item.state === "closed" });
+        const closed = item.state === "closed";
+        // Nur „completed“ und „not_planned“ sind bekannt; alles andere (auch `reopened`, fehlend) lässt das Feld weg: gilt nicht als erledigt.
+        const closeReason = closed && (item.state_reason === "completed" || item.state_reason === "not_planned") ? item.state_reason : undefined;
+        out.push(closeReason === undefined ? { externalId: id, closed } : { externalId: id, closed, closeReason });
       }
       return out;
     });

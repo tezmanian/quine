@@ -74,6 +74,8 @@ async function seed(options: SetupOptions = {}): Promise<Seed> {
   await priv(deps["ci"], "mutate", (s: { tasks: Record<string, unknown> }) => {
     s.tasks[t.id] = { handledCommits: { [`${"a".repeat(40)}`]: { state: "commented" } }, fixAttempts: 2 };
   });
+  await h.quine.storage.tasks.update(t.id, { ignoredDependencies: ["dep-1"] });
+  await priv(deps["ignoreLog"], "record", t.id, { dependencyId: "dep-1", by: "ada", at: "2026-12-08T09:45:00.000Z" });
   const intake = deps["intake"] as unknown as { chain: Promise<void>; load(): Promise<Record<string, unknown>>; save(): Promise<void> };
   const st = (await intake.load()) as { since: Record<string, string>; reported: string[]; externalBlockers: Record<string, string[]>; planCommentAt: Record<string, string> };
   st.since[p.id] = "2026-12-08T08:00:00.000Z";
@@ -165,6 +167,8 @@ describe("POST /api/export: Auswahl", () => {
     expect(file.projects[0]?.intakeSince).toBe("2026-12-08T08:00:00.000Z");
     expect(entry?.state.reviews?.handled).toEqual({ rev1: "2026-12-08T09:00:00.000Z" });
     expect(entry?.state.ci).toMatchObject({ fixAttempts: 2 });
+    expect(entry?.task.ignoredDependencies).toEqual(["dep-1"]);
+    expect(entry?.state.ignoredLog).toEqual([{ dependencyId: "dep-1", by: "ada", at: "2026-12-08T09:45:00.000Z" }]);
     expect(entry?.state.intake?.reported).toEqual([`replan:${taskId}:${planId}:x`]); // nur Einträge dieser Aufgabe
     expect(entry?.state.intake?.externalBlockers).toEqual(["#12"]);
     expect(entry?.state.intake?.planCommentAt).toEqual({ [planId]: "2026-12-08T08:30:00.000Z" });
