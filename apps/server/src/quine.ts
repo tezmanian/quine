@@ -19,6 +19,7 @@ import { PluginsConfigStore } from "./plugins-config.js";
 import { PatchStore } from "./patch-store.js";
 import { RunHistory } from "./run-history.js";
 import { Scheduler } from "./scheduler.js";
+import { SettingsHistory } from "./settings-history.js";
 import { REGISTRY, SettingsService, type BoolSettingDef, type SettingDef, type StringSettingDef } from "./settings.js";
 import { TaskService } from "./task-service.js";
 import { ExportService, readQuineVersion } from "./transfer/export.js";
@@ -260,7 +261,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
       plugins: authPlugins.map((p) => p.manifest.name),
     });
   }
-  const settings = new SettingsService(config.dataDir, log, async (id) => (await storage.projects.get(id)) !== undefined, now, options.settingsRegistry);
+  const settings = new SettingsService(config.dataDir, log, async (id) => (await storage.projects.get(id)) !== undefined, now, options.settingsRegistry ?? REGISTRY, new SettingsHistory({ dataDir: config.dataDir, log }));
   await settings.load();
   bus.onAny((event) => {
     if (event.type === "run.event") history.append(event.runId, event.event, { seq: event.seq, at: event.at });
