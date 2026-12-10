@@ -1069,6 +1069,16 @@
       "reset": "reset"
     }
   },
+  "flaky": {
+    "title": "Known flaky tests",
+    "description": "Red CI runs that were not part of the pull request or turned green after a restart. If you see an entry often, it is worth opening a ticket.",
+    "none": "No flaky tests known yet.",
+    "loadError": "The list of flaky tests could not be loaded.",
+    "name": "Test / run",
+    "firstSeen": "First seen",
+    "lastSeen": "Last seen",
+    "count": "Count"
+  },
   "autoMerge": {
     "title": "Auto-merge",
     "pending": "Not (yet) merged automatically:",

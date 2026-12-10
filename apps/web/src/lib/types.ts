@@ -188,6 +188,14 @@ export interface SettingsHistoryEntry {
   at: string;
 }
 
+/** Ein bekannter Wackler eines Projekts (`GET /api/projects/:id/flaky-tests`) */
+export interface FlakyTestEntry {
+  name: string;
+  firstSeen: string;
+  lastSeen: string;
+  count: number;
+}
+
 export interface ProjectSettingsView {
   projectId: string;
   project: { name: string; automation: Project["automation"]; intakeLabel: string; trackerPlugin: string | null; maxParallelRuns: number };

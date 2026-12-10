@@ -1069,6 +1069,16 @@
       "reset": "zurückgesetzt"
     }
   },
+  "flaky": {
+    "title": "Bekannte Wackler",
+    "description": "Rote CI-Läufe, die nicht zum Pull Request gehörten oder nach einem Neustart grün wurden. Wer einen Eintrag oft sieht, legt am besten ein Ticket an.",
+    "none": "Noch keine Wackler bekannt.",
+    "loadError": "Die Liste der Wackler konnte nicht geladen werden.",
+    "name": "Test / Lauf",
+    "firstSeen": "Erstes Auftreten",
+    "lastSeen": "Letztes Auftreten",
+    "count": "Anzahl"
+  },
   "autoMerge": {
     "title": "Automatisch mergen",
     "pending": "Wird (noch) nicht automatisch gemergt:",
