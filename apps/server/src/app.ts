@@ -613,6 +613,11 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
   // ---- Einstellungen (Entscheidung 0019, Baustein B): nur die in der UI gesetzten Werte; `null` setzt zurück
   api.get("/settings", async (c) => c.json(await quine.settings.view()));
   api.patch("/settings", async (c) => c.json(await quine.settings.update(await readBody(c, z.unknown()), actorOf(c))));
+  // Kapazität (gleichzeitige Jobs) je Worker: nur im Server unter workers.<id>; null setzt zurück
+  api.patch("/workers/:id/settings", async (c) => c.json(await quine.settings.setWorkerConcurrency(c.req.param("id"), await readBody(c, z.unknown()))));
+
+  // Selbsttest des Sandbox-Netzes auf Knopfdruck: die Worker holen die Anforderung mit ihrer nächsten Abfrage (bis 60 s)
+  api.post("/workers/net-check", (c) => c.json({ requestedAt: quine.settings.requestSelfTest() }, 202));
 
   // ---- Export (Entscheidung 0024): fertige, auf Secrets geprüfte Datei als Download; die Temp-Datei verschwindet danach, auch bei Abbruch
   api.post("/export", async (c) => {

@@ -98,7 +98,8 @@ export const SECTIONS: readonly SettingsSectionDef[] = [
   {
     id: "worker",
     title: "Worker und Agent",
-    description: "Gilt für alle Worker; Änderungen wirken ohne Neustart (der Worker fragt mindestens jede Minute und vor jedem Abholen eines Jobs).",
+    description:
+      "Gilt für alle Worker; Änderungen wirken ohne Neustart (der Worker fragt mindestens jede Minute und vor jedem Abholen eines Jobs). Die Zahl gleichzeitiger Jobs stellst du je Worker auf der Seite „Worker“ ein.",
   },
   { id: "snapshot", title: "Sicherung", description: "Zwischenstände laufender Aufgaben sichern, damit nach einem Abbruch nichts verloren geht. Übrig gebliebene Sicherungs-Branches räumt Quine nach einer Frist täglich auf." },
   { id: "checks", title: "Prüfungen vor dem Push", description: "Ob und wie streng Tests und Typecheck vor dem Push laufen (lokal in der Sandbox statt erst in der CI)." },
@@ -225,23 +226,15 @@ export function choiceSetting({ messages, ...def }: ChoiceInput): ChoiceSettingD
 export const DEFAULT_ALWAYS_HUMAN = ["packages/plugin-sdk/**", ".github/**", "docs/decisions/**", "AGENTS.md", "CLAUDE.md", ".quine/**", "deploy/**"].join("\n");
 export const MAX_ALWAYS_HUMAN_LENGTH = 4000;
 
+/** Schlüssel der Kapazität eines Workers (`workers.<id>` in settings.json; nicht im Register, kein globaler Wert) */
+export const WORKER_CONCURRENCY_KEY = "worker.concurrency";
 export const MAX_CONCURRENCY = 8;
+/** Standard der Kapazität eines Workers ohne UI-Wert, Umgebung und Datei */
+export const DEFAULT_WORKER_CONCURRENCY = 1;
 export const MIN_TIMEOUT_MS = 60_000;
 
 /** Das Register. Standardwerte entsprechen denen des Workers (für die Anzeige in der UI). */
 export const REGISTRY: readonly SettingDef[] = [
-  intSetting({
-    key: "worker.concurrency",
-    scope: "global",
-    min: 1,
-    max: MAX_CONCURRENCY,
-    default: 1,
-    label: "Gleichzeitige Jobs je Worker",
-    description: "Gilt sofort für neue Jobs. Laufende Jobs werden nie abgebrochen, auch wenn der Wert sinkt.",
-    unit: "count",
-    section: "worker",
-    messages: { int: "worker.concurrency muss eine ganze Zahl sein" },
-  }),
   intSetting({
     key: "agent.timeoutMs",
     scope: "global",
@@ -661,10 +654,38 @@ const hasProject = (e: Pick<SettingDef, "scope">): boolean => e.scope !== "globa
 const publicDef = ({ schema: _schema, ...rest }: SettingDef): PublicSettingDef => rest;
 
 type Values = Record<string, SettingValue>;
+/** Wert je Worker (nur im Server, `workers.<id>`) */
+interface WorkerValues {
+  "worker.concurrency"?: number;
+}
+/** Vorgemerkter alter globaler Wert von `worker.concurrency` (Migration); `until` = ISO-Zeitpunkt, bis zu dem sich Worker ihn abholen */
+interface Legacy {
+  workerConcurrency: number;
+  until: string;
+  /** Kennungen, die per UI zurückgesetzt wurden und die Vormerkung nicht mehr bekommen */
+  handled?: string[];
+}
 interface Stored {
   global: Values;
   projects: Record<Id, Values>;
+  workers: Record<Id, WorkerValues>;
+  legacy?: Legacy;
 }
+
+const concurrencyValue = z.number().int().min(1).max(MAX_CONCURRENCY);
+const workerValuesSchema = z.object({ [WORKER_CONCURRENCY_KEY]: concurrencyValue.optional() }).strict();
+const legacySchema = z.object({ workerConcurrency: concurrencyValue, until: z.string(), handled: z.array(z.string()).optional() }).strict();
+const workerIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,100}$/, "Ungültige Worker-Kennung (1 bis 100 Zeichen: A-Z, a-z, 0-9, _ und -)");
+const workerConcurrencyPatchSchema = z
+  .object({
+    [WORKER_CONCURRENCY_KEY]: z
+      .number({ invalid_type_error: "worker.concurrency muss eine Zahl sein", required_error: "worker.concurrency fehlt (Zahl oder null)" })
+      .int("worker.concurrency muss eine ganze Zahl sein")
+      .min(1, "worker.concurrency muss mindestens 1 sein")
+      .max(MAX_CONCURRENCY, `worker.concurrency darf höchstens ${MAX_CONCURRENCY} sein`)
+      .nullable(),
+  })
+  .strict();
 /** Änderungen: `null` setzt zurück, `undefined` lässt unberührt */
 type Changes = Record<string, SettingValue | null | undefined>;
 
@@ -676,7 +697,12 @@ function buildSchemas(registry: readonly SettingDef[]) {
   const patch = (pick: (e: SettingDef) => boolean) => shape(pick, (s) => s.nullable().optional());
   return {
     stored: z
-      .object({ global: z.object(stored(hasGlobal)).strict().default({}), projects: z.record(z.object(stored(hasProject)).strict()).default({}) })
+      .object({
+        global: z.object(stored(hasGlobal)).strict().default({}),
+        projects: z.record(z.object(stored(hasProject)).strict()).default({}),
+        workers: z.record(workerValuesSchema).default({}),
+        legacy: legacySchema.optional(),
+      })
       .strict(),
     patch: z.object({ ...patch(hasGlobal), projects: z.record(z.object(patch(hasProject)).strict()).optional() }).strict(),
     projectPatch: z.object(patch(hasProject)).strict(),
@@ -697,18 +723,35 @@ const runningJobSchema = z
   })
   .strict();
 export const MAX_REPORTED_JOBS = 100;
+/** Gründe im Selbsttest des Sandbox-Netzes (fester Wertevorrat; Hostnamen und Gründe kommen vom Worker und erscheinen in der Web-UI) */
+export const NET_REASONS = ["not-allowed", "not-public", "dns", "timeout", "port", "error", "not-checked"] as const;
+export const MAX_NET_HOSTS = 100;
+const sandboxNetSchema = z
+  .object({
+    checkedAt: z.string().min(1).max(40),
+    ok: z.boolean(),
+    npmAllowed: z.boolean(),
+    hosts: z
+      .array(z.object({ host: z.string().min(1).max(255), ok: z.boolean(), reason: z.enum(NET_REASONS).optional() }).strict())
+      .max(MAX_NET_HOSTS),
+    error: z.string().max(300).optional(),
+  })
+  .strict();
+export type SandboxNetReport = z.infer<typeof sandboxNetSchema>;
 export const workerReportSchema = z
   .object({
     workerId: z.string().trim().min(1).max(100).default("worker"),
     effective: z
       .object({
-        "worker.concurrency": effectiveValue,
+        [WORKER_CONCURRENCY_KEY]: effectiveValue,
         "agent.timeoutMs": effectiveValue,
         "agent.maxTimeoutMs": z.number().finite().nullable().optional(),
       })
       .strict(),
     /** Laufende Jobs dieses Workers (optional; ältere Worker melden sie nicht) */
     jobs: z.array(runningJobSchema).max(MAX_REPORTED_JOBS).optional(),
+    /** Ergebnis des Selbsttests des Sandbox-Netzes (optional; ältere Worker melden es nicht) */
+    sandboxNet: sandboxNetSchema.optional(),
   })
   .strict();
 export type WorkerReport = z.infer<typeof workerReportSchema>;
@@ -721,6 +764,10 @@ export interface WorkerSettingsView {
   effective: WorkerReport["effective"];
   /** Laufende Jobs laut Meldung des Workers (leer, wenn er keine meldet) */
   jobs: RunningJob[];
+  /** Letztes Ergebnis des Selbsttests des Sandbox-Netzes (fehlt, solange der Worker keins gemeldet hat) */
+  sandboxNet?: SandboxNetReport;
+  /** In der UI für diesen Worker gesetzte Kapazität (`null` = nicht gesetzt; dann gilt Umgebung/Datei, sonst 1) */
+  concurrencyUi: number | null;
   /** Meldung jünger als `WORKER_UNREACHABLE_MS` (vom Server berechnet) */
   reachable: boolean;
 }
@@ -733,6 +780,8 @@ export interface SettingsView {
   projects: Record<Id, Values>;
   /** Letzte Meldungen der Worker (nur Arbeitsspeicher, jüngste zuerst; ältere als `WORKER_REPORT_TTL_MS` fallen weg) */
   workers: WorkerSettingsView[];
+  /** Kapazität je Worker: UI-Werte aller Kennungen mit gesetztem Wert (auch nicht gemeldeter), Standard und Grenzen */
+  workerConcurrency: { ui: Record<Id, number>; default: number; min: number; max: number };
   /** Das Register ohne Schema (Typ und Grenzen stehen im Eintrag) */
   registry: PublicSettingDef[];
   sections: SettingsSectionDef[];
@@ -757,6 +806,8 @@ export type ProjectSettingEntry = PublicSettingDef & {
 export interface WorkerSettingsReply {
   values: Record<string, SettingValue | null>;
   projects: Record<Id, Values>;
+  /** Die Web-UI hat den Selbsttest des Sandbox-Netzes angefordert (ISO); fehlt, wenn nie angefordert */
+  selfTestRequestedAt?: string;
 }
 
 export interface ResolvedSetting<T extends SettingValue> {
@@ -776,11 +827,12 @@ const issueDetails = (error: z.ZodError): string[] => error.issues.map((i) => `$
 
 export class SettingsService {
   private readonly path: string;
-  private state: Stored = { global: {}, projects: {} };
+  private state: Stored = { global: {}, projects: {}, workers: {} };
   private loaded: Promise<void> | undefined;
   /** Schreibvorgänge nacheinander, damit sich gleichzeitige PATCH-Anfragen nicht überschreiben */
   private queue: Promise<unknown> = Promise.resolve();
-  private readonly reports = new Map<string, Omit<WorkerSettingsView, "reachable">>();
+  private selfTestRequestedAt: string | undefined;
+  private readonly reports = new Map<string, Omit<WorkerSettingsView, "reachable" | "concurrencyUi">>();
   private readonly schemas: ReturnType<typeof buildSchemas>;
 
   constructor(
@@ -812,33 +864,144 @@ export class SettingsService {
       return;
     }
     try {
-      const parsed = this.schemas.stored.safeParse(JSON.parse(text), { errorMap });
+      const raw: unknown = JSON.parse(text);
+      // Alter globaler Wert von worker.concurrency: vor der strengen Prüfung herausnehmen, sonst verwürfe sie die ganze Datei.
+      let old: unknown;
+      let hadOld = false;
+      const rawGlobal = raw !== null && typeof raw === "object" ? (raw as { global?: unknown }).global : undefined;
+      if (rawGlobal !== null && typeof rawGlobal === "object" && WORKER_CONCURRENCY_KEY in rawGlobal) {
+        old = (rawGlobal as Record<string, unknown>)[WORKER_CONCURRENCY_KEY];
+        delete (rawGlobal as Record<string, unknown>)[WORKER_CONCURRENCY_KEY];
+        hadOld = true;
+      }
+      const parsed = this.schemas.stored.safeParse(raw, { errorMap });
       if (!parsed.success) throw new Error(parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; "));
       this.state = parsed.data as Stored;
+      if (hadOld) await this.migrateLegacy(old);
     } catch (error) {
       this.log.warn("settings.json ist ungültig und wird ignoriert; es gelten die Standardwerte", { message: error instanceof Error ? error.message : String(error) });
     }
+  }
+
+  /**
+   * Migration: der alte globale Wert `worker.concurrency` wird für jeden Worker übernommen und gelöscht. Beim Start ist kein Worker
+   * gemeldet (Meldungen nur im Arbeitsspeicher): Kennungen aus `workers` ohne Wert bekommen ihn sofort, der Rest als Vormerkung
+   * (`legacy`) für Worker, die sich innerhalb von `WORKER_REPORT_TTL_MS` melden (einmal je Kennung).
+   */
+  private async migrateLegacy(old: unknown): Promise<void> {
+    const parsed = concurrencyValue.safeParse(old);
+    if (!parsed.success) {
+      this.log.warn("Globaler Wert worker.concurrency ist ungültig und wird gelöscht, ohne ihn für Worker zu übernehmen", { wert: String(old) });
+    } else {
+      this.log.info(`Globaler Wert worker.concurrency=${parsed.data} wird für jeden Worker übernommen und gelöscht`, { wert: parsed.data });
+      this.adoptLegacy(this.state, parsed.data, this.now());
+    }
+    try {
+      await this.write(this.state);
+    } catch (error) {
+      this.log.warn("settings.json konnte nach der Migration nicht geschrieben werden", { message: error instanceof Error ? error.message : String(error) });
+    }
+  }
+
+  /** Setzt `value` für alle Kennungen ohne eigenen Wert und merkt ihn für später meldende Worker vor. */
+  private adoptLegacy(target: Stored, value: number, at: Date): void {
+    for (const [id, own] of Object.entries(target.workers)) if (own[WORKER_CONCURRENCY_KEY] === undefined) target.workers[id] = { ...own, [WORKER_CONCURRENCY_KEY]: value };
+    target.legacy = { workerConcurrency: value, until: new Date(at.getTime() + WORKER_REPORT_TTL_MS).toISOString() };
   }
 
   async view(): Promise<SettingsView> {
     await this.load();
     const global: SettingsView["global"] = {};
     for (const def of this.registry.filter(hasGlobal)) global[def.key] = { ui: this.state.global[def.key] ?? null, default: def.default };
-    return { global, projects: this.projectValues(), workers: this.workers(), registry: this.registry.map(publicDef), sections: SECTIONS.map((s) => ({ ...s })) };
+    const ui: Record<Id, number> = {};
+    for (const [id, own] of Object.entries(this.state.workers)) if (own[WORKER_CONCURRENCY_KEY] !== undefined) ui[id] = own[WORKER_CONCURRENCY_KEY];
+    return {
+      global,
+      projects: this.projectValues(),
+      workers: this.workers(),
+      workerConcurrency: { ui, default: DEFAULT_WORKER_CONCURRENCY, min: 1, max: MAX_CONCURRENCY },
+      registry: this.registry.map(publicDef),
+      sections: SECTIONS.map((s) => ({ ...s })),
+    };
   }
 
-  /** Nur die UI-Werte, für den Worker. */
-  async forWorker(): Promise<WorkerSettingsReply> {
+  /** In der UI gesetzte Kapazität dieses Workers (`null` = nicht gesetzt) */
+  workerConcurrency(workerId: string): number | null {
+    return this.state.workers[workerId]?.[WORKER_CONCURRENCY_KEY] ?? null;
+  }
+
+  /** Nur die UI-Werte, für den Worker mit dieser Kennung (`worker.concurrency` ist sein eigener Wert). */
+  async forWorker(workerId?: string): Promise<WorkerSettingsReply> {
     await this.load();
     const values: WorkerSettingsReply["values"] = {};
     for (const def of this.registry.filter(hasGlobal)) values[def.key] = this.state.global[def.key] ?? null;
-    return { values, projects: this.projectValues() };
+    values[WORKER_CONCURRENCY_KEY] = workerId === undefined ? null : this.workerConcurrency(workerId);
+    return { values, projects: this.projectValues(), ...(this.selfTestRequestedAt !== undefined ? { selfTestRequestedAt: this.selfTestRequestedAt } : {}) };
   }
 
-  /** Merkt sich die Meldung eines Workers (nur im Arbeitsspeicher) und antwortet mit den UI-Werten. */
+  /** „Netz jetzt prüfen“: merkt den Zeitpunkt; die Worker holen ihn mit der nächsten Abfrage (nur Arbeitsspeicher). */
+  requestSelfTest(): string {
+    this.selfTestRequestedAt = this.now().toISOString();
+    return this.selfTestRequestedAt;
+  }
+
+  /**
+   * Merkt sich die Meldung eines Workers (nur im Arbeitsspeicher) und antwortet mit den UI-Werten. Ein Worker ohne eigenen Wert
+   * bekommt einmal den vorgemerkten alten globalen Wert (Migration), solange die Frist läuft.
+   */
   async report(input: WorkerReport): Promise<WorkerSettingsReply> {
-    this.reports.set(input.workerId, { workerId: input.workerId, reportedAt: this.now().toISOString(), effective: input.effective, jobs: input.jobs ?? [] });
-    return this.forWorker();
+    await this.load();
+    this.reports.set(input.workerId, { workerId: input.workerId, reportedAt: this.now().toISOString(), effective: input.effective, jobs: input.jobs ?? [], ...(input.sandboxNet ? { sandboxNet: input.sandboxNet } : {}) });
+    await this.adoptForReporter(input.workerId);
+    return this.forWorker(input.workerId);
+  }
+
+  private async adoptForReporter(workerId: string): Promise<void> {
+    const legacy = this.state.legacy;
+    if (!legacy || legacy.handled?.includes(workerId) || !workerIdSchema.safeParse(workerId).success) return;
+    const expired = Date.parse(legacy.until) <= this.now().getTime();
+    if (!expired && this.state.workers[workerId]?.[WORKER_CONCURRENCY_KEY] !== undefined) return;
+    try {
+      await this.change((next) => {
+        if (!next.legacy) return;
+        if (Date.parse(next.legacy.until) <= this.now().getTime()) delete next.legacy;
+        else if (next.legacy.handled?.includes(workerId)) return;
+        else if (next.workers[workerId]?.[WORKER_CONCURRENCY_KEY] === undefined) next.workers[workerId] = { ...next.workers[workerId], [WORKER_CONCURRENCY_KEY]: next.legacy.workerConcurrency };
+      });
+    } catch (error) {
+      this.log.warn("Migration von worker.concurrency konnte nicht gespeichert werden", { message: error instanceof Error ? error.message : String(error) });
+    }
+  }
+
+  /** Setzt (1 bis 8) oder löscht (`null`) die Kapazität eines Workers; atomar über die Schreib-Warteschlange. Antwort: neue Sicht. */
+  async setWorkerConcurrency(workerId: string, raw: unknown): Promise<SettingsView> {
+    const id = workerIdSchema.safeParse(workerId);
+    if (!id.success) throw new ApiError(400, "invalid_worker_id", id.error.issues[0]?.message ?? "Ungültige Worker-Kennung");
+    const parsed = workerConcurrencyPatchSchema.safeParse(raw, { errorMap });
+    if (!parsed.success) throw this.invalid(parsed.error);
+    const value = parsed.data[WORKER_CONCURRENCY_KEY];
+    await this.change((next) => {
+      if (value === null) {
+        delete next.workers[workerId];
+        if (next.legacy && !next.legacy.handled?.includes(workerId)) next.legacy.handled = [...(next.legacy.handled ?? []), workerId];
+      } else {
+        next.workers[workerId] = { [WORKER_CONCURRENCY_KEY]: value };
+      }
+    });
+    return this.view();
+  }
+
+  /** Ändert den Stand in der Schreib-Warteschlange (Kopie, schreiben, dann übernehmen). */
+  private async change(mutate: (next: Stored) => void): Promise<void> {
+    const job = this.queue.then(async () => {
+      await this.load();
+      const next: Stored = structuredClone(this.state);
+      mutate(next);
+      await this.write(next);
+      this.state = next;
+    });
+    this.queue = job.catch(() => undefined);
+    await job;
   }
 
   /**
@@ -864,9 +1027,9 @@ export class SettingsService {
   }
 
   /** Nur lesend (Export, Entscheidung 0024): die in der UI gesetzten Werte, global und je Projekt (Kopie, ohne Meldungen der Worker). */
-  async exportValues(): Promise<{ global: Record<string, SettingValue>; projects: Record<Id, Record<string, SettingValue>> }> {
+  async exportValues(): Promise<{ global: Record<string, SettingValue>; projects: Record<Id, Record<string, SettingValue>>; workers: Record<Id, Record<string, number>> }> {
     await this.load();
-    return structuredClone({ global: this.state.global, projects: this.state.projects });
+    return structuredClone({ global: this.state.global, projects: this.state.projects, workers: this.state.workers as Record<Id, Record<string, number>> });
   }
 
   /**
@@ -874,8 +1037,29 @@ export class SettingsService {
    * durch die der Datei. Nicht gesetzte Teile (`global` fehlt) bleiben. Werte, die das Register dieser Version nicht kennt oder
    * nicht annimmt, entfallen und werden zurückgegeben (`dropped`, nur Schlüssel). Schreibt über dieselbe Warteschlange wie die API, atomar.
    */
-  async importValues(input: { global?: Record<string, SettingValue>; projects: Record<Id, Record<string, SettingValue>> }): Promise<{ dropped: string[] }> {
+  async importValues(input: {
+    global?: Record<string, SettingValue>;
+    projects: Record<Id, Record<string, SettingValue>>;
+    /** Kapazität je Worker (nur Kennungen und Werte, die diese Version annimmt) */
+    workers?: Record<Id, Record<string, SettingValue>>;
+  }): Promise<{ dropped: string[] }> {
     const dropped: string[] = [];
+    // Alter globaler Schlüssel (Datei einer älteren Version): Migration statt Verwerfen (siehe `migrateLegacy`).
+    let legacyValue: number | undefined;
+    let globalInput = input.global;
+    if (globalInput !== undefined && WORKER_CONCURRENCY_KEY in globalInput) {
+      const { [WORKER_CONCURRENCY_KEY]: old, ...rest } = globalInput;
+      globalInput = rest;
+      const parsedOld = concurrencyValue.safeParse(old);
+      if (parsedOld.success) legacyValue = parsedOld.data;
+      else dropped.push(WORKER_CONCURRENCY_KEY);
+    }
+    const workers: Record<Id, WorkerValues> = {};
+    for (const [id, values] of Object.entries(input.workers ?? {})) {
+      const parsedValues = workerIdSchema.safeParse(id).success ? workerValuesSchema.safeParse(values) : undefined;
+      if (parsedValues?.success) workers[id] = parsedValues.data;
+      else dropped.push(`${id}:${Object.keys(values).join(",")}`);
+    }
     const valid = (values: Record<string, SettingValue>, schema: z.ZodTypeAny, where: string): Values => {
       const out: Values = {};
       for (const [key, value] of Object.entries(values)) {
@@ -884,7 +1068,7 @@ export class SettingsService {
       }
       return out;
     };
-    const global = input.global === undefined ? undefined : valid(input.global, this.schemas.patch, "");
+    const global = globalInput === undefined ? undefined : valid(globalInput, this.schemas.patch, "");
     const projects: Record<Id, Values> = {};
     for (const [id, values] of Object.entries(input.projects)) {
       if (!SAFE_PROJECT_ID.test(id)) {
@@ -897,6 +1081,11 @@ export class SettingsService {
       await this.load();
       const next: Stored = structuredClone(this.state);
       if (global !== undefined) next.global = global;
+      if (input.workers !== undefined) next.workers = workers;
+      if (legacyValue !== undefined) {
+        this.adoptLegacy(next, legacyValue, this.now());
+        this.log.info(`Globaler Wert worker.concurrency=${legacyValue} aus dem Import wird für jeden Worker übernommen und gelöscht`, { wert: legacyValue });
+      }
       for (const [id, values] of Object.entries(projects)) {
         if (Object.keys(values).length === 0) delete next.projects[id];
         else next.projects[id] = values;
@@ -1000,7 +1189,10 @@ export class SettingsService {
   private async write(state: Stored): Promise<void> {
     const tmp = `${this.path}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
     try {
-      await writeFile(tmp, `${JSON.stringify(state, null, 2)}\n`, "utf8");
+      // Leeres `workers` bleibt weg: Die Datei bleibt für ältere Versionen lesbar, solange niemand eine Kapazität je Worker setzt.
+      const { workers, ...rest } = state;
+      const out = { ...rest, ...(Object.keys(workers).length > 0 ? { workers } : {}) };
+      await writeFile(tmp, `${JSON.stringify(out, null, 2)}\n`, "utf8");
       await rename(tmp, this.path);
     } catch (error) {
       await rm(tmp, { force: true }).catch(() => undefined);
@@ -1017,7 +1209,7 @@ export class SettingsService {
     for (const [id, report] of this.reports) if (Date.parse(report.reportedAt) < cutoff) this.reports.delete(id);
     const now = this.now().getTime();
     return [...this.reports.values()]
-      .map((r) => ({ ...r, reachable: now - Date.parse(r.reportedAt) < WORKER_UNREACHABLE_MS }))
+      .map((r) => ({ ...r, concurrencyUi: this.workerConcurrency(r.workerId), reachable: now - Date.parse(r.reportedAt) < WORKER_UNREACHABLE_MS }))
       .sort((a, b) => b.reportedAt.localeCompare(a.reportedAt) || a.workerId.localeCompare(b.workerId));
   }
 }

@@ -2,6 +2,7 @@ import type { I18nCtx } from "@/i18n/ctx";
 import type { TFunction } from "@/i18n/translate";
 import { ticketNumber } from "./board-card";
 import type { TaskView, WorkerSettingsReport } from "./types";
+import { workerConcurrency } from "./worker-concurrency";
 
 /** Aufgabe und Projekt, wie sie dem Benutzer ohnehin gezeigt werden (Aufgabenliste der Web-UI, schon nach Rechten gefiltert). */
 export type KnownTask = Pick<TaskView, "id" | "title" | "projectId" | "source" | "status">;
@@ -26,7 +27,7 @@ export interface WorkerInfo {
   workerId: string;
   shortName: string;
   reachable: boolean;
-  /** `worker.concurrency` (Fallback 1) */
+  /** Kapazität des Workers (UI-Wert dieses Workers, sonst Meldung, sonst 1) */
   capacity: number;
   jobs: WorkerJobInfo[];
   /** ISO der letzten Meldung */
@@ -96,7 +97,7 @@ export function unreachableText({ t, format }: I18nCtx, worker: Pick<WorkerSetti
 /** Ordnet die Jobs aller Worker den bekannten Aufgaben und Projekten zu. Unbekannte Aufgaben bleiben ohne Titel und Link. */
 export function workerInfos(
   ctx: I18nCtx,
-  workers: readonly Pick<WorkerSettingsReport, "workerId" | "reachable" | "reportedAt" | "effective" | "jobs">[],
+  workers: readonly Pick<WorkerSettingsReport, "workerId" | "reachable" | "reportedAt" | "effective" | "jobs" | "concurrencyUi">[],
   tasks: readonly KnownTask[],
   projects: readonly { id: string; name: string }[],
 ): WorkerInfo[] {
@@ -110,7 +111,7 @@ export function workerInfos(
       reachable: w.reachable,
       reportedAt: w.reportedAt,
       unreachable: unreachableText(ctx, w),
-      capacity: w.effective?.["worker.concurrency"]?.value ?? 1,
+      capacity: workerConcurrency(w).effective,
       jobs: (w.jobs ?? []).map((j) => {
         const task = taskById.get(j.taskId);
         return {

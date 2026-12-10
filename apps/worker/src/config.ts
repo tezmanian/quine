@@ -1,3 +1,4 @@
+import { WORKER_ID_PATTERN } from "./settings.js";
 import { mkdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -35,6 +36,8 @@ export interface WorkerConfig {
   gitAuthorEmail: string;
   /** Wie viele Jobs gleichzeitig laufen, ohne UI-Wert (`QUINE_WORKER_CONCURRENCY`, Standard 1); die Web-UI hat Vorrang (Entscheidung 0019 B) */
   concurrency: number;
+  /** Stabile Kennung dieses Workers (`QUINE_WORKER_ID`); der Server speichert Werte je Kennung (z. B. Kapazität). Ohne Angabe: zufällig je Prozessstart */
+  workerId?: string;
   /** Wartezeit zwischen zwei Abfragen, wenn es nichts zu tun gibt */
   pollMs: number;
   /** Obergrenze der Wartezeit nach Fehlern beim Abfragen */
@@ -117,6 +120,9 @@ export function loadWorkerConfig(processEnv: Env = process.env, overrides: Parti
   const effort = env["QUINE_EFFORT"];
   if (effort !== undefined && !["low", "medium", "high"].includes(effort)) throw new Error("QUINE_EFFORT muss low, medium oder high sein");
 
+  const workerId = (env["QUINE_WORKER_ID"] ?? "").trim();
+  if (workerId !== "" && !WORKER_ID_PATTERN.test(workerId)) throw new Error("QUINE_WORKER_ID muss 1 bis 100 Zeichen lang sein und darf nur A-Z, a-z, 0-9, _ und - enthalten");
+
   const config: WorkerConfig = {
     serverUrl: serverUrl.replace(/\/+$/, ""),
     workerToken,
@@ -131,6 +137,7 @@ export function loadWorkerConfig(processEnv: Env = process.env, overrides: Parti
     gitAuthorName: env["QUINE_GIT_AUTHOR_NAME"] ?? "Quine",
     gitAuthorEmail: env["QUINE_GIT_AUTHOR_EMAIL"] ?? "quine@localhost",
     concurrency: intFrom(env, "QUINE_WORKER_CONCURRENCY", 1, 1),
+    ...(workerId !== "" ? { workerId } : {}),
     pollMs: intFrom(env, "QUINE_POLL_MS", 2000, 10),
     pollMaxMs: intFrom(env, "QUINE_POLL_MAX_MS", 30_000, 10),
     eventRetries: intFrom(env, "QUINE_EVENT_RETRIES", 3, 0),

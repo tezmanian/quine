@@ -282,7 +282,22 @@ test("Worker: Panel in der Seitenleiste per Klick und Tastatur, Escape schließt
   await expect(page.getByTestId("workers-list")).toContainText("worker-e2e-fake");
   await expect(page.getByTestId("workers-list").getByRole("link", { name: new RegExp(title) })).toBeVisible();
   await expect(page.getByRole("navigation", { name: "Hauptmenü" }).getByRole("link", { name: "Einstellungen" })).toHaveAttribute("aria-current", "page");
+
+  // ---- Kapazität je Worker: Feld „Gleichzeitige Jobs“ mit Quelle, speichern, zurücksetzen
+  const row = page.getByTestId("worker-worker-e2e-fake");
+  await expect(row.getByTestId("worker-concurrency-effective")).toContainText("Wirksam: 1 (Standard)");
+  await expect(row.getByTestId("worker-random-id")).toHaveCount(0); // feste Kennung: kein Hinweis
+  await row.getByLabel("Gleichzeitige Jobs").fill("3");
+  await row.getByRole("button", { name: "Speichern" }).click();
+  await expect(row.getByTestId("worker-concurrency-effective")).toContainText("Wirksam: 3 (UI dieses Workers)");
+  await expect(row.getByTestId("form-ok")).toContainText("Gespeichert");
+  await row.getByTestId("worker-concurrency-reset").click();
+  await expect(row.getByTestId("form-ok")).toContainText("Zurückgesetzt");
+  await expect(row.getByTestId("worker-concurrency-effective")).toContainText("Wirksam: 1 (Standard)");
+
+  // ---- Die globalen Einstellungen haben das Feld nicht mehr, aber den Link auf /workers
   await page.goto("/settings");
+  await expect(page.getByLabel("Gleichzeitige Jobs")).toHaveCount(0);
   await expect(page.getByTestId("settings-workers-link")).toHaveAttribute("href", "/workers");
 
   // ---- Fake-Worker ohne Jobs erneut melden, damit er die Zählung nicht dauerhaft belegt

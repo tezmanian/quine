@@ -1,20 +1,25 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Badge } from "@/components/ui/badge";
+import { ProjectTaskFilters } from "@/components/archive-filters";
+import { ArchiveTable, PROJECT_COLUMNS, taskStatusText } from "@/components/archive-table";
+import { TaskPager } from "@/components/task-pager";
 import { Tabs } from "@/components/tabs";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { MainRedBanner } from "@/components/auto-merge-hint";
 import { ProjectPause } from "@/components/project-pause";
 import { ProjectGeneralFields } from "@/components/project-forms";
 import { SettingsForm, type FormSection } from "@/components/settings-form";
-import { getProject, getProjectSettings, getProjectSettingsHistory, getSettings, listPlugins, listTasks } from "@/lib/api";
+import { getProject, getProjectSettings, getProjectSettingsHistory, getSettings, listPlugins, listTasksPage } from "@/lib/api";
 import { isPaused } from "@/lib/pause";
+import { pageInfo } from "@/lib/archive";
+import { PAGE_SIZE, parseProjectTaskParams, projectApiParams, projectSortHref, projectTasksHref, type ProjectSortKey } from "@/lib/project-tasks";
 import { historyLine, historyOfRole, repoPromptLink, repoPromptPath, roleOfKey, type PromptRole } from "@/lib/prompts";
 import { sectionsFor } from "@/lib/settings-form";
 import { projectRows, projectSections, ticketSource } from "@/lib/settings-page";
 import { ServerError } from "@/lib/server-client";
 import { getT } from "@/i18n/server";
-import { automationLabel, statusLabel } from "@/lib/status";
+import { automationLabel } from "@/lib/status";
 
 export const dynamic = "force-dynamic";
 
@@ -28,10 +33,11 @@ const TABS = [
  * Die Einstellungen bauen dieselbe Formular-Komponente wie die globale Seite aus dem Register des Servers auf; der Abschnitt
  * „Allgemein“ enthält die Projektfelder aus der Datenbank.
  */
-export default async function ProjectPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ tab?: string }> }) {
+export default async function ProjectPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const { t } = await getT();
   const { id } = await params;
-  const tab = (await searchParams).tab === "settings" ? "settings" : "overview";
+  const query = await searchParams;
+  const tab = query.tab === "settings" ? "settings" : "overview";
   let project;
   let plugins: Awaited<ReturnType<typeof listPlugins>> = [];
   const settings = await getSettings().catch(() => undefined);
@@ -66,14 +72,23 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
         current={tab}
         items={TABS.map((tab) => ({ id: tab.id, label: t(tab.label), href: tab.id === "overview" ? `/projects/${id}` : `/projects/${id}?tab=${tab.id}` }))}
       />
-      {tab === "overview" ? <Overview projectId={id} project={project} /> : <ProjectSettings projectId={id} repoUrl={project.repoUrl} />}
+      {tab === "overview" ? <Overview projectId={id} project={project} query={query} /> : <ProjectSettings projectId={id} repoUrl={project.repoUrl} />}
     </div>
   );
 }
 
-async function Overview({ projectId, project }: { projectId: string; project: Awaited<ReturnType<typeof getProject>> }) {
+async function Overview({ projectId, project, query }: { projectId: string; project: Awaited<ReturnType<typeof getProject>>; query: Record<string, string | string[] | undefined> }) {
   const { t } = await getT();
-  const tasks = (await listTasks()).filter((x) => x.projectId === projectId);
+  const params = parseProjectTaskParams(query);
+  let result: Awaited<ReturnType<typeof listTasksPage>> | undefined;
+  let failed = false;
+  try {
+    result = await listTasksPage(projectApiParams(projectId, params));
+  } catch {
+    failed = true;
+  }
+  const info = result ? pageInfo(params.page, result.total, PAGE_SIZE) : undefined;
+  const filtered = params.status !== undefined || params.q !== undefined || params.priority !== undefined;
   return (
     <div className="space-y-6" data-testid="project-overview">
       <Card>
@@ -97,25 +112,52 @@ async function Overview({ projectId, project }: { projectId: string; project: Aw
           </dl>
         </CardContent>
       </Card>
-      <Card>
+      <Card id="aufgaben" data-testid="project-tasks">
         <CardHeader>
           <CardTitle>{t("projects.tasks")}</CardTitle>
-          <CardDescription>{tasks.length === 0 ? t("projects.noTasks") : t("projects.taskCount", { count: tasks.length })}</CardDescription>
+          {result && (
+            <CardDescription data-testid="project-task-total">
+              {result.total === 0 && !filtered ? t("projects.noTasks") : t("projects.taskCount", { count: result.total })}
+            </CardDescription>
+          )}
         </CardHeader>
-        {tasks.length > 0 && (
-          <CardContent>
-            <ul className="divide-y text-sm" data-testid="project-tasks">
-              {tasks.map((task) => (
-                <li key={task.id} className="flex items-baseline justify-between gap-4 py-2">
-                  <Link href={`/tasks/${task.id}`} className="hover:underline">
-                    {task.title}
+        <CardContent className="space-y-4">
+          <ProjectTaskFilters projectId={projectId} params={params} />
+          {failed && (
+            <p role="alert" className="text-sm text-red-700" data-testid="project-tasks-error">
+              {t("projects.table.loadError")}
+            </p>
+          )}
+          {result && info && result.items.length === 0 && (
+            <p className="text-muted-foreground" data-testid="project-tasks-empty">
+              {result.total > 0 ? (
+                <>
+                  {t("projects.table.pageEmpty")}
+                  <Link href={projectTasksHref(projectId, { ...params, page: info.pages })} className="underline">
+                    {t("projects.table.toLast")}
                   </Link>
-                  <Badge variant="secondary">{statusLabel(task.status, t)}</Badge>
-                </li>
-              ))}
-            </ul>
-          </CardContent>
-        )}
+                </>
+              ) : (
+                t("projects.table.none")
+              )}
+            </p>
+          )}
+          {result && info && result.items.length > 0 && (
+            <>
+              <ArchiveTable
+                tasks={result.items}
+                sort={params}
+                sortHref={(key) => projectSortHref(projectId, params, key as ProjectSortKey)}
+                columns={PROJECT_COLUMNS}
+                statusText={taskStatusText}
+                truncateTitle
+                tableTestId="project-task-table"
+                rowTestId="project-task-row"
+              />
+              <TaskPager info={info} href={(page) => projectTasksHref(projectId, { ...params, page })} testId="project-task" />
+            </>
+          )}
+        </CardContent>
       </Card>
     </div>
   );

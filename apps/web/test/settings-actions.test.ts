@@ -4,6 +4,7 @@ import type { SettingDef } from "@/lib/types";
 const patchSettings = vi.fn();
 const patchProjectSettings = vi.fn();
 const getSettings = vi.fn();
+const patchWorkerSettings = vi.fn();
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("next/headers", () => ({ cookies: vi.fn(), headers: vi.fn() }));
 vi.mock("next/navigation", () => ({ redirect: vi.fn() }));
@@ -11,13 +12,14 @@ vi.mock("@/lib/api", () => ({
   patchSettings: (...args: unknown[]) => patchSettings(...args),
   patchProjectSettings: (...args: unknown[]) => patchProjectSettings(...args),
   getSettings: () => getSettings(),
+  patchWorkerSettings: (...args: unknown[]) => patchWorkerSettings(...args),
 }));
 
-const { saveSettingsAction, resetSettingAction, saveProjectSettingsAction } = await import("@/app/actions");
+const { saveSettingsAction, resetSettingAction, saveProjectSettingsAction, saveWorkerConcurrencyAction } = await import("@/app/actions");
 const { ServerError } = await import("@/lib/server-client");
 
 const registry: SettingDef[] = [
-  { key: "worker.concurrency", scope: "global", type: "int", min: 1, max: 8, default: 1, label: "Gleichzeitige Jobs je Worker", description: "", unit: "count", section: "worker" },
+  { key: "board.maxCards", scope: "global", type: "int", min: 1, max: 8, default: 1, label: "Höchstzahl Karten", description: "", unit: "count", section: "worker" },
   { key: "agent.timeoutMs", scope: "global", type: "int", min: 60_000, default: 7_200_000, label: "Zeitlimit eines Agent-Laufs", description: "", unit: "minutes", section: "worker" },
   { key: "snapshot.intervalMs", scope: "both", type: "int", min: 0, default: 600_000, label: "Abstand der Zwischensicherung", description: "", unit: "seconds", section: "snapshot", zeroMeansOff: true },
 ];
@@ -32,15 +34,16 @@ beforeEach(() => {
   patchSettings.mockReset();
   patchProjectSettings.mockReset();
   getSettings.mockReset();
+  patchWorkerSettings.mockReset();
   getSettings.mockResolvedValue({ registry });
 });
 
 describe("saveSettingsAction", () => {
   it("prüft die Eingabe vor dem Aufruf des Servers", async () => {
-    const r = await saveSettingsAction(undefined, form({ "worker.concurrency": "99" }));
+    const r = await saveSettingsAction(undefined, form({ "board.maxCards": "99" }));
     expect(r.ok).toBe(false);
     expect(r.error).toContain("höchstens 8");
-    expect(r.fieldErrors).toHaveProperty(["worker.concurrency"]);
+    expect(r.fieldErrors).toHaveProperty(["board.maxCards"]);
     expect(patchSettings).not.toHaveBeenCalled();
   });
 
@@ -109,7 +112,7 @@ describe("saveProjectSettingsAction", () => {
 
   it("globale Einstellungen werden im Projekt nicht geschickt", async () => {
     patchProjectSettings.mockResolvedValue({});
-    const r = await saveProjectSettingsAction(undefined, form({ projectId: "p1", "worker.concurrency": "2" }));
+    const r = await saveProjectSettingsAction(undefined, form({ projectId: "p1", "board.maxCards": "2" }));
     expect(r.ok).toBe(false);
     expect(patchProjectSettings).not.toHaveBeenCalled();
   });
@@ -118,7 +121,7 @@ describe("saveProjectSettingsAction", () => {
     patchProjectSettings.mockResolvedValue({});
     await saveProjectSettingsAction(undefined, form({ projectId: "p1", reset: "snapshot.intervalMs", "snapshot.intervalMs": "5" }));
     expect(patchProjectSettings).toHaveBeenLastCalledWith("p1", { "snapshot.intervalMs": null });
-    expect(await saveProjectSettingsAction(undefined, form({ projectId: "p1", reset: "worker.concurrency" }))).toEqual({ ok: false, error: "Unbekannte Einstellung" });
+    expect(await saveProjectSettingsAction(undefined, form({ projectId: "p1", reset: "board.maxCards" }))).toEqual({ ok: false, error: "Unbekannte Einstellung" });
     const bad = await saveProjectSettingsAction(undefined, form({ projectId: "p1", "snapshot.intervalMs": "x" }));
     expect(bad.ok).toBe(false);
     patchProjectSettings.mockImplementation(async () => {
@@ -126,5 +129,46 @@ describe("saveProjectSettingsAction", () => {
     });
     expect(await saveProjectSettingsAction(undefined, form({ projectId: "x", "snapshot.intervalMs": "5" }))).toEqual({ ok: false, error: "Projekt x nicht gefunden" });
     expect((await saveProjectSettingsAction(undefined, form({ "snapshot.intervalMs": "5" }))).ok).toBe(false);
+  });
+});
+
+describe("saveWorkerConcurrencyAction", () => {
+  it("speichert 1 bis 8 für die Kennung dieses Workers", async () => {
+    patchWorkerSettings.mockResolvedValue({});
+    expect(await saveWorkerConcurrencyAction(undefined, form({ workerId: "w1", value: "4" }))).toMatchObject({ ok: true });
+    expect(patchWorkerSettings).toHaveBeenCalledWith("w1", { "worker.concurrency": 4 });
+    await saveWorkerConcurrencyAction(undefined, form({ workerId: "w1", value: "8" }));
+    expect(patchWorkerSettings).toHaveBeenLastCalledWith("w1", { "worker.concurrency": 8 });
+  });
+
+  it("leeres Feld und „Zurücksetzen“ setzen zurück (null)", async () => {
+    patchWorkerSettings.mockResolvedValue({});
+    expect(await saveWorkerConcurrencyAction(undefined, form({ workerId: "w1", value: "" }))).toMatchObject({ ok: true, message: "Zurückgesetzt" });
+    expect(patchWorkerSettings).toHaveBeenLastCalledWith("w1", { "worker.concurrency": null });
+    await saveWorkerConcurrencyAction(undefined, form({ workerId: "w2", value: "3", reset: "1" }));
+    expect(patchWorkerSettings).toHaveBeenLastCalledWith("w2", { "worker.concurrency": null });
+  });
+
+  it.each([
+    ["0", "mindestens 1"],
+    ["9", "höchstens 8"],
+    ["1,5", "Zahl"],
+    ["1.5", "ganze Zahl"],
+    ["abc", "Zahl"],
+  ])("lehnt %s ab, ohne den Server aufzurufen", async (value, text) => {
+    const r = await saveWorkerConcurrencyAction(undefined, form({ workerId: "w1", value }));
+    expect(r.ok).toBe(false);
+    expect(r.error).toContain("Gleichzeitige Jobs");
+    expect(r.error).toContain(text);
+    expect(patchWorkerSettings).not.toHaveBeenCalled();
+  });
+
+  it("ohne Kennung kein Aufruf; Meldung des Servers im Klartext", async () => {
+    expect((await saveWorkerConcurrencyAction(undefined, form({ value: "2" }))).ok).toBe(false);
+    patchWorkerSettings.mockImplementation(async () => {
+      throw new ServerError(403, "forbidden", "Keine Berechtigung");
+    });
+    const r = await saveWorkerConcurrencyAction(undefined, form({ workerId: "w1", value: "2" }));
+    expect(r.ok).toBe(false);
   });
 });

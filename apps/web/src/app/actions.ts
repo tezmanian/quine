@@ -11,6 +11,7 @@ import { fieldsFromSchema, parseFormValues, unknownKeys, type FormValues } from 
 import { pausePatch } from "@/lib/pause";
 import { createProjectBody, updateProjectBody } from "@/lib/project-form";
 import { patchFromForm, resetPatch } from "@/lib/settings-form";
+import { parseConcurrencyInput } from "@/lib/worker-concurrency";
 import { ServerError, forwardedForOf } from "@/lib/server-client";
 import { AUTH_COOKIE, NEXT_COOKIE, authCookieOptions, callbackUrl, isSecure, nextCookieOptions, packNext, safeNext } from "@/lib/auth";
 import { getAuthState } from "@/lib/auth-mode";
@@ -317,6 +318,27 @@ export async function saveSettingsAction(prev: ActionState | undefined, form: Fo
   return { ok: true, message: await tr("actions.savedWorkers") };
 }
 
+/**
+ * Kapazität („Gleichzeitige Jobs“) eines Workers speichern oder zurücksetzen (`PATCH /api/workers/:id/settings`). Felder: `workerId`,
+ * `value` (1 bis 8; leer setzt zurück) und `reset` (Knopf „Zurücksetzen“). Der Server prüft nochmals und verlangt dieselbe Rolle wie `saveSettings`.
+ */
+export async function saveWorkerConcurrencyAction(_prev: ActionState | undefined, form: FormData): Promise<ActionState> {
+  const workerId = text(form, "workerId");
+  if (workerId === "") return { ok: false, error: await tr("actions.unknownSetting") };
+  const { t } = await getT();
+  const reset = text(form, "reset") !== "";
+  const parsed = reset ? ({ ok: true, value: null } as const) : parseConcurrencyInput(text(form, "value"), t);
+  if (!parsed.ok) return { ok: false, error: parsed.error, fieldErrors: { value: parsed.error } };
+  try {
+    await api.patchWorkerSettings(workerId, { "worker.concurrency": parsed.value });
+  } catch (error) {
+    return await fail(error);
+  }
+  revalidatePath("/workers");
+  revalidatePath("/settings");
+  return { ok: true, message: await tr(parsed.value === null ? "actions.resetDone" : "actions.savedWorkers") };
+}
+
 /** „Zurücksetzen“: nimmt den in der UI gesetzten Wert zurück; dann gilt wieder Umgebung/Datei bzw. der Standard. */
 export async function resetSettingAction(_prev: ActionState | undefined, form: FormData): Promise<ActionState> {
   try {
@@ -382,6 +404,17 @@ export async function setProjectPausedAction(_prev: ActionState | undefined, for
   revalidatePath("/projects");
   revalidatePath("/");
   return { ok: true, message: paused ? await tr("actions.projectPaused") : await tr("actions.projectResumed") };
+}
+
+/** „Netz jetzt prüfen“ (Selbsttest des Sandbox-Netzes): Der Worker führt ihn bei seiner nächsten Abfrage aus (bis 60 s). */
+export async function requestNetCheckAction(): Promise<ActionState> {
+  try {
+    await api.requestNetCheck();
+  } catch (error) {
+    return await fail(error);
+  }
+  revalidatePath("/workers");
+  return { ok: true, message: await tr("actions.netCheckRequested") };
 }
 
 /** Sprache wählen (Cookie, ein Jahr, ohne Sprachpräfix in der Adresse); die Seite wird danach neu gerendert, die Daten bleiben. */

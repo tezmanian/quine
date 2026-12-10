@@ -1,18 +1,22 @@
 import { randomBytes } from "node:crypto";
 import type { Logger } from "@quine/plugin-sdk";
+import type { NetCheckResult } from "./net-check.js";
 import type { RunningJobInfo, ServerApi } from "./api.js";
 import { DEFAULT_PATTERN_MODE, parsePatternMode, type SecretPatternMode } from "./secrets.js";
 
 /**
  * Einstellungen der Web-UI beim Worker (Entscheidung 0019, Baustein B).
  *
- * Der Server kennt nur die in der UI gesetzten Werte. Den wirksamen Wert bildet der Worker selbst:
+ * Der Server kennt nur die in der UI gesetzten Werte. Die Kapazität (`worker.concurrency`) gilt je Worker: Der Server antwortet mit dem Wert für die gemeldete Kennung (`QUINE_WORKER_ID`, sonst zufällig). Den wirksamen Wert bildet der Worker selbst:
  * UI-Wert (vom Server) > eigene Umgebung/Datei (`QUINE_WORKER_CONCURRENCY`, `timeoutMs` aus `worker-plugins.json`) > Standard.
  * Er fragt alle 60 s und vor jedem `claim` (`POST /worker/settings`, meldet dabei seine wirksamen Werte) und behält bei einem
  * Fehler den letzten bekannten Stand.
  */
 
 export type SettingSource = "env" | "file" | "default";
+
+/** Zulässige Kennung eines Workers (wie die Regel des Servers) */
+export const WORKER_ID_PATTERN = /^[A-Za-z0-9_-]{1,100}$/;
 
 /** Standard von `agent.timeoutMs`: 2 Stunden */
 export const DEFAULT_AGENT_TIMEOUT_MS = 2 * 60 * 60_000;
@@ -187,8 +191,15 @@ export class WorkerSettings implements SettingsReader {
   private inflight: Promise<void> | undefined;
   private failing = false;
   private lastAttemptAt = Number.NEGATIVE_INFINITY;
-  private readonly workerId = `worker-${randomBytes(4).toString("hex")}`;
+  /** Stabile Kennung aus `QUINE_WORKER_ID`, sonst zufällig je Prozessstart (dann gilt ein UI-Wert nur bis zum Neustart) */
+  readonly workerId: string;
   private readonly intervalMs: number;
+  private netResult: NetCheckResult | undefined;
+  private netRunning: Promise<void> | undefined;
+  private netStartedAt = Number.NEGATIVE_INFINITY;
+  private handledRequest = Number.NEGATIVE_INFINITY;
+  /** Angeforderter, aber noch nicht gestarteter Test (Abstand oder laufender Test stand im Weg) */
+  private pendingRequest = false;
 
   constructor(
     private readonly opts: {
@@ -198,12 +209,19 @@ export class WorkerSettings implements SettingsReader {
       intervalMs?: number;
       /** Laufende Jobs dieses Workers; wird bei jeder Meldung mitgesendet (ohne Angabe: keine `jobs`) */
       running?: () => RunningJobInfo[];
+      /** Selbsttest des Sandbox-Netzes (ohne Angabe: keiner); das Ergebnis geht mit jeder Meldung als `sandboxNet` an den Server */
+      selfTest?: () => Promise<NetCheckResult>;
+      /** Mindestabstand zweier Selbsttests in ms */
+      selfTestMinGapMs?: number;
+      /** Stabile Kennung (`QUINE_WORKER_ID`); ohne Angabe zufällig */
+      workerId?: string;
     },
   ) {
+    this.workerId = opts.workerId ?? `worker-${randomBytes(4).toString("hex")}`;
     this.intervalMs = opts.intervalMs ?? SETTINGS_POLL_MS;
   }
 
-  /** Gleichzeitige Jobs: UI-Wert vor Umgebung vor Standard */
+  /** Gleichzeitige Jobs: UI-Wert für diesen Worker (der Server antwortet je Kennung) vor Umgebung/Datei vor Standard */
   get concurrency(): number {
     return this.ui.concurrency ?? this.opts.base.concurrency.value;
   }
@@ -243,6 +261,38 @@ export class WorkerSettings implements SettingsReader {
     return this.ui.skills[projectId] ?? DEFAULT_SKILLS;
   }
 
+  /** Letztes Ergebnis des Selbsttests des Sandbox-Netzes */
+  get sandboxNet(): NetCheckResult | undefined {
+    return this.netResult;
+  }
+
+  /**
+   * Startet den Selbsttest (höchstens einen zugleich, Mindestabstand `selfTestMinGapMs`, Standard 30 s; mit `force` ohne Abstand).
+   * Eine Anforderung (`pendingRequest`) gilt erst als erledigt, wenn ein danach gestarteter Test läuft; sie wird bei den
+   * nächsten Abrufen und am Ende eines Tests nachgeholt.
+   * Wirft nie. Das Ergebnis geht gleich danach an den Server; die Zusage ist erfüllt, wenn der Test durch ist.
+   */
+  runSelfTest(force = false): Promise<void> {
+    const { selfTest, log } = this.opts;
+    if (!selfTest) return Promise.resolve();
+    if (this.netRunning) return this.netRunning;
+    if (!force && Date.now() - this.netStartedAt < (this.opts.selfTestMinGapMs ?? 30_000)) return Promise.resolve();
+    this.netStartedAt = Date.now();
+    this.pendingRequest = false;
+    this.netRunning = selfTest()
+      .then((result) => {
+        this.netResult = result;
+        if (!result.ok) log.warn("Selbsttest des Sandbox-Netzes: nicht alles erreichbar", { hosts: result.hosts.filter((h) => !h.ok).map((h) => `${h.host} (${h.reason ?? "?"})`).join(", "), fehler: result.error });
+        else log.info("Selbsttest des Sandbox-Netzes bestanden", { hosts: result.hosts.length });
+      })
+      .catch((error: unknown) => log.warn("Selbsttest des Sandbox-Netzes fehlgeschlagen", { message: error instanceof Error ? error.message : String(error) }))
+      .finally(() => {
+        this.netRunning = undefined;
+        if (this.pendingRequest) void this.runSelfTest();
+      });
+    return this.netRunning.then(() => this.refresh());
+  }
+
   /** Fragt den Server alle `intervalMs`; ein Aufruf reicht. */
   start(): void {
     this.timer ??= setInterval(() => void this.refresh(), this.intervalMs);
@@ -271,8 +321,17 @@ export class WorkerSettings implements SettingsReader {
         "worker.concurrency": base.concurrency,
         "agent.timeoutMs": base.timeoutMs,
         "agent.maxTimeoutMs": base.maxTimeoutMs,
-      }, this.opts.running?.());
+      }, this.opts.running?.(), this.netResult);
       this.ui = this.parse(reply);
+      // Hat die Web-UI den Test angefordert (neuer als das letzte Ergebnis), wird die Anforderung gemerkt und nachgeholt,
+      // sobald kein Test läuft und der Mindestabstand abgelaufen ist. Jede Anforderung wird nur einmal ausgewertet;
+      // erledigt ist sie erst, wenn ein danach gestarteter Test läuft (bei Uhrzeitabweichung keine Schleife).
+      const requested = Date.parse(reply.selfTestRequestedAt ?? "");
+      if (this.opts.selfTest && Number.isFinite(requested) && requested > this.handledRequest) {
+        this.handledRequest = requested;
+        if (!(requested <= Date.parse(this.netResult?.checkedAt ?? ""))) this.pendingRequest = true;
+      }
+      if (this.opts.selfTest && this.pendingRequest) void this.runSelfTest();
       if (this.failing) log.info("Einstellungen vom Server wieder abrufbar");
       this.failing = false;
     } catch (error) {

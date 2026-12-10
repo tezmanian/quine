@@ -976,11 +976,13 @@ describe("Ende-zu-Ende: Einstellungen der Web-UI (Entscheidung 0019, Baustein B)
     return { state, script };
   }
 
-  const patchSettings = (s: Stack, body: unknown) => s.api("PATCH", "/api/settings", body);
+  /** Die Kapazität gilt je Worker: Wert für die feste Kennung dieses Workers setzen. */
+  const WID = "worker-e2e";
+  const patchSettings = (s: Stack, body: unknown) => s.api("PATCH", `/api/workers/${WID}/settings`, body);
 
   it("Erhöhen von worker.concurrency gilt sofort für neue Jobs, ohne Neustart", async () => {
     const g = gated();
-    const s = await createStack({ workerEnv: { QUINE_WORKER_CONCURRENCY: "1" }, agent: { script: g.script } });
+    const s = await createStack({ workerEnv: { QUINE_WORKER_CONCURRENCY: "1", QUINE_WORKER_ID: WID }, agent: { script: g.script } });
     const p = await s.project({ maxParallelRuns: 5 });
     const tasks = [await s.task(p.id, { title: "A" }), await s.task(p.id, { title: "B" }), await s.task(p.id, { title: "C" })];
     await s.start();
@@ -995,7 +997,7 @@ describe("Ende-zu-Ende: Einstellungen der Web-UI (Entscheidung 0019, Baustein B)
 
   it("Senken bricht laufende Jobs nie ab; neue Jobs halten die neue Grenze ein", async () => {
     const g = gated();
-    const s = await createStack({ agent: { script: g.script } });
+    const s = await createStack({ workerEnv: { QUINE_WORKER_ID: WID }, agent: { script: g.script } });
     const p = await s.project({ maxParallelRuns: 5 });
     expect((await patchSettings(s, { "worker.concurrency": 3 })).status).toBe(200);
     for (const title of ["A", "B", "C"]) await s.task(p.id, { title });
@@ -1119,7 +1121,7 @@ describe("Ende-zu-Ende: Einstellungen der Web-UI (Entscheidung 0019, Baustein B)
     it("ohne UI-Wert gilt der Standard von 2 Stunden", async () => {
       const s = await createStack();
       expect(s.prepared.settings.timeoutMs).toBe(2 * 60 * 60_000);
-      await patchSettings(s, { "agent.timeoutMs": 90 * 60_000 });
+      await s.api("PATCH", "/api/settings", { "agent.timeoutMs": 90 * 60_000 });
       await s.prepared.settings.refresh();
       expect(s.prepared.settings.timeoutMs).toBe(90 * 60_000);
     });

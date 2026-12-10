@@ -36,7 +36,8 @@
     "taskPaused": "Aufgabe pausiert",
     "taskResumed": "Aufgabe fortgesetzt",
     "unexpected": "Unerwarteter Fehler in der Web-Oberfläche",
-    "pluginNotFound": "Plugin {name} nicht gefunden"
+    "pluginNotFound": "Plugin {name} nicht gefunden",
+    "netCheckRequested": "Prüfung angefordert: Der Worker führt sie bei seiner nächsten Abfrage aus (bis zu einer Minute); danach Seite neu laden."
   },
   "meta": {
     "description": "Aufgaben an Coding-Agenten geben, Pläne freigeben, Ergebnisse prüfen"
@@ -318,6 +319,32 @@
     "noTasks": "Noch keine Aufgaben in diesem Projekt.",
     "taskCount_one": "{count} Aufgabe",
     "taskCount_other": "{count} Aufgaben",
+    "table": {
+      "filtersAria": "Aufgaben des Projekts durchsuchen",
+      "search": "Suche",
+      "searchPlaceholder": "Titel, #123, PR #45",
+      "status": "Status",
+      "allActive": "Alle außer archivierten",
+      "priority": "Priorität",
+      "allPriorities": "Alle",
+      "colTicket": "Nr./Quelle",
+      "colTitle": "Titel",
+      "colStatus": "Status",
+      "colPriority": "Priorität",
+      "colUpdated": "Zuletzt geändert",
+      "colPr": "Pull Request",
+      "loadError": "Die Aufgaben konnten nicht geladen werden. Bitte die Seite neu laden.",
+      "pageEmpty": "Diese Seite ist leer. ",
+      "toLast": "Zur letzten Seite",
+      "none": "Keine Aufgaben für diese Filter.",
+      "group": {
+        "open": "Offen",
+        "running": "Läuft",
+        "review": "Prüfung",
+        "done": "Erledigt",
+        "cancelled": "Abgebrochen"
+      }
+    },
     "form": {
       "permCreate": "das Anlegen von Projekten",
       "name": "Name",
@@ -334,7 +361,8 @@
       "title": "Allgemein",
       "description": "Name, Stufe, Ticketsystem und parallele Läufe des Projekts.",
       "hint": "Hier gesetzte Werte gelten nur für dieses Projekt und haben Vorrang vor den globalen Einstellungen. „Zurücksetzen“ nimmt den Wert zurück."
-    }
+    },
+    "parallelRunsHelp": "Grenze des Projekts: Höchstens so viele Läufe dieses Projekts gleichzeitig. Sie gilt unabhängig von der Kapazität der Worker („Gleichzeitige Jobs“ auf der Seite „Worker“); es läuft das Minimum aus beidem."
   },
   "workers": {
     "title": "Worker",
@@ -345,7 +373,9 @@
       "status": "Status",
       "slots": "Plätze",
       "values": "Wirksame Werte",
-      "jobs": "Jobs"
+      "jobs": "Jobs",
+      "net": "Sandbox-Netz",
+      "concurrency": "Gleichzeitige Jobs"
     },
     "status": {
       "reachable": "erreichbar",
@@ -353,7 +383,19 @@
     },
     "lastReported": "zuletzt gemeldet: {at}",
     "slotsUsed": "{used} von {capacity} belegt",
-    "noJobs": "Keine laufenden Jobs."
+    "noJobs": "Keine laufenden Jobs.",
+    "concurrency": {
+      "label": "Gleichzeitige Jobs",
+      "help": "Wie viele Jobs dieser Worker gleichzeitig ausführt ({min} bis {max}). Gilt für neue Jobs ohne Neustart; laufende Jobs werden nie abgebrochen. Leer lassen und „Zurücksetzen“: es gilt die Umgebung des Workers (QUINE_WORKER_CONCURRENCY), sonst 1.",
+      "effective": "Wirksam: {value} ({source})",
+      "randomId": "Zufällige Kennung: Der Wert gilt nur bis zum Neustart dieses Workers. Mit QUINE_WORKER_ID eine feste Kennung vergeben.",
+      "source": {
+        "ui": "UI dieses Workers",
+        "env": "Umgebung",
+        "file": "Datei",
+        "default": "Standard"
+      }
+    }
   },
   "run": {
     "noEvents": "Noch keine Ereignisse."
@@ -684,10 +726,6 @@
     }
   },
   "settings": {
-    "worker_concurrency": {
-      "label": "Gleichzeitige Jobs je Worker",
-      "description": "Gilt sofort für neue Jobs. Laufende Jobs werden nie abgebrochen, auch wenn der Wert sinkt."
-    },
     "agent_timeoutMs": {
       "label": "Zeitlimit eines Agent-Laufs",
       "description": "Zählt ab dem Start des Agents und gilt ab dem nächsten Lauf. Danach bricht der Worker den Lauf ab und meldet ihn als gescheitert."
@@ -803,7 +841,7 @@
     "group": {
       "worker": {
         "title": "Worker und Agent",
-        "description": "Gilt für alle Worker; Änderungen wirken ohne Neustart (der Worker fragt mindestens jede Minute und vor jedem Abholen eines Jobs)."
+        "description": "Gilt für alle Worker; Änderungen wirken ohne Neustart (der Worker fragt mindestens jede Minute und vor jedem Abholen eines Jobs). Die Zahl gleichzeitiger Jobs stellst du je Worker auf der Seite „Worker“ ein."
       },
       "snapshot": {
         "title": "Sicherung",
@@ -858,7 +896,7 @@
     "hint": "Hier gesetzte Werte haben Vorrang vor der Umgebung und vor {file} des Workers. Ein leeres Feld oder „Zurücksetzen“ nimmt den Wert zurück.",
     "projectsHint": "Werte je Projekt: auf der Seite des Projekts.",
     "workersTitle": "Worker",
-    "workersDescription": "Welche Worker sich gemeldet haben, woran sie gerade arbeiten und mit welchen Werten, steht auf der Seite „Worker“.",
+    "workersDescription": "Welche Worker sich gemeldet haben, woran sie gerade arbeiten und mit welchen Werten, steht auf der Seite „Worker“. Dort stellst du auch die gleichzeitigen Jobs je Worker ein.",
     "workersLink": "Zur Seite „Worker“",
     "sectionsLabel": "Abschnitte",
     "save": "Speichern",
@@ -1051,6 +1089,25 @@
       "update-limit": "Der Pull Request ist nicht aktuell, aber die Obergrenze für Nachbesserungen ist erreicht.",
       "head-changed": "Der Kopf des Pull Requests hat sich geändert; die Prüfung beginnt von vorn.",
       "branch-protection": "Der Hoster erlaubt den Merge nicht (Schutzregeln, Freigabe oder Rechte); ein Mensch muss mergen."
+    }
+  },
+  "net": {
+    "check": "Netz jetzt prüfen",
+    "ok": "Alle freigegebenen Hosts erreichbar",
+    "unknown": "Noch nicht geprüft",
+    "warn": "Sandbox: {host} nicht erreichbar ({reason})",
+    "warnError": "Sandbox: Netz-Selbsttest nicht möglich ({error})",
+    "hintNoRegistry": "Hinweis: registry.npmjs.org ist für die Sandbox nicht freigegeben. Projekte mit einer package.json können dann keine Pakete installieren (QUINE_NETWORK_EXTRA des Workers).",
+    "notChecked": "Nicht geprüft (Wildcard): {hosts}",
+    "checkedAt": "geprüft: {at}",
+    "reason": {
+      "not-allowed": "Host nicht freigegeben",
+      "not-public": "Adresse nicht öffentlich",
+      "dns": "Name nicht auflösbar",
+      "timeout": "Zeitüberschreitung",
+      "port": "Port nicht freigegeben",
+      "error": "Fehler",
+      "not-checked": "nicht geprüft"
     }
   }
 }
