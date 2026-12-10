@@ -12,7 +12,8 @@ const form = (values: Record<string, string>): FormData => {
 
 /** Das Register des Servers (`GET /api/settings`), wie es heute aussieht */
 export const REGISTRY: SettingDef[] = [
-  { key: "worker.concurrency", scope: "global", type: "int", min: 1, max: 8, default: 1, label: "Gleichzeitige Jobs je Worker", description: "Gilt sofort.", unit: "count", section: "worker" },
+  // Allgemeine Zahl-Einstellung für die Prüfungen von Eingabe und Grenzen (die Kapazität je Worker ist keine globale Einstellung mehr)
+  { key: "board.maxCards", scope: "global", type: "int", min: 1, max: 8, default: 1, label: "Höchstzahl Karten", description: "Gilt sofort.", unit: "count", section: "worker" },
   { key: "agent.timeoutMs", scope: "global", type: "int", min: 60_000, default: 7_200_000, label: "Zeitlimit eines Agent-Laufs", description: "Zählt ab dem Start.", unit: "minutes", section: "worker" },
   { key: "snapshot.intervalMs", scope: "both", type: "int", min: 0, default: 600_000, label: "Abstand der Zwischensicherung", description: "Sichert alle so viele Sekunden.", unit: "seconds", section: "snapshot", zeroMeansOff: true },
 ];
@@ -24,7 +25,7 @@ const field = (key: string) => fieldOf(REGISTRY, key, tDe)!;
 
 const view = (over: Partial<SettingsView> = {}): SettingsView => ({
   global: {
-    "worker.concurrency": { ui: null, default: 1 },
+    "board.maxCards": { ui: null, default: 1 },
     "agent.timeoutMs": { ui: null, default: 7_200_000 },
     "snapshot.intervalMs": { ui: null, default: 600_000 },
   },
@@ -47,9 +48,9 @@ describe("Aufbau der Seiten aus dem Register", () => {
   it("globale Seite: „Worker und Agent“ und „Sicherung“, Grenzen in der Einheit der Eingabe", () => {
     const sections = sectionsFor(view(), "global", tDe);
     expect(sections.map((s) => s.title)).toEqual(["Worker und Agent", "Sicherung"]);
-    expect(sections.flatMap((s) => s.fields.map((f) => f.key))).toEqual(["worker.concurrency", "agent.timeoutMs", "snapshot.intervalMs"]);
+    expect(sections.flatMap((s) => s.fields.map((f) => f.key))).toEqual(["board.maxCards", "agent.timeoutMs", "snapshot.intervalMs"]);
     expect(field("agent.timeoutMs")).toMatchObject({ unit: "minutes", min: 1 });
-    expect(field("worker.concurrency")).toMatchObject({ min: 1, max: 8 });
+    expect(field("board.maxCards")).toMatchObject({ min: 1, max: 8 });
     expect(field("snapshot.intervalMs")).toMatchObject({ perProject: true, global: true, zeroMeansOff: true, min: 0 });
   });
 
@@ -79,7 +80,7 @@ describe("parseInput", () => {
     expect(parseInput(field("agent.timeoutMs"), " 1,5 ", tDe)).toEqual({ ok: true, value: 90_000 });
     expect(parseInput(field("snapshot.intervalMs"), "600", tDe)).toEqual({ ok: true, value: 600_000 });
     expect(parseInput(field("snapshot.intervalMs"), "0", tDe)).toEqual({ ok: true, value: 0 });
-    expect(parseInput(field("worker.concurrency"), "4", tDe)).toEqual({ ok: true, value: 4 });
+    expect(parseInput(field("board.maxCards"), "4", tDe)).toEqual({ ok: true, value: 4 });
   });
 
   it("leer heißt: nicht setzen (null)", () => {
@@ -87,9 +88,9 @@ describe("parseInput", () => {
   });
 
   it.each([
-    ["worker.concurrency", "0", "mindestens 1"],
-    ["worker.concurrency", "9", "höchstens 8"],
-    ["worker.concurrency", "1,5", "ganze Zahl"],
+    ["board.maxCards", "0", "mindestens 1"],
+    ["board.maxCards", "9", "höchstens 8"],
+    ["board.maxCards", "1,5", "ganze Zahl"],
     ["agent.timeoutMs", "0,5", "mindestens 1 Minuten"],
     ["agent.timeoutMs", "-3", "Bitte eine Zahl"],
     ["agent.timeoutMs", "abc", "Bitte eine Zahl"],
@@ -108,26 +109,26 @@ describe("Anzeige", () => {
     expect(formatValue(field("agent.timeoutMs"), 7_200_000, ctxDe)).toBe("120 Minuten");
     expect(formatValue(field("snapshot.intervalMs"), 0, ctxDe)).toBe("aus");
     expect(formatValue(field("snapshot.intervalMs"), 600_000, ctxDe)).toBe("600 Sekunden");
-    expect(formatValue(field("worker.concurrency"), 3, ctxDe)).toBe("3");
+    expect(formatValue(field("board.maxCards"), 3, ctxDe)).toBe("3");
   });
 });
 
 describe("patchFromForm", () => {
   it("globale Werte und Zurücksetzen durch leere Felder", () => {
-    const { patch, errors } = patchFromForm(form({ "worker.concurrency": "2", "agent.timeoutMs": "", "snapshot.intervalMs": "300" }), REGISTRY, tDe);
+    const { patch, errors } = patchFromForm(form({ "board.maxCards": "2", "agent.timeoutMs": "", "snapshot.intervalMs": "300" }), REGISTRY, tDe);
     expect(errors).toEqual({});
-    expect(patch).toEqual({ "worker.concurrency": 2, "agent.timeoutMs": null, "snapshot.intervalMs": 300_000 });
+    expect(patch).toEqual({ "board.maxCards": 2, "agent.timeoutMs": null, "snapshot.intervalMs": 300_000 });
   });
 
   it("Projektbereich: nur Einstellungen mit Bereich project; Projektfelder und Unbekanntes bleiben weg", () => {
-    const { patch, errors } = patchFromForm(form({ "snapshot.intervalMs": "0", "worker.concurrency": "2", name: "x", gibtsnicht: "1" }), REGISTRY, tDe, "project");
+    const { patch, errors } = patchFromForm(form({ "snapshot.intervalMs": "0", "board.maxCards": "2", name: "x", gibtsnicht: "1" }), REGISTRY, tDe, "project");
     expect(errors).toEqual({});
     expect(patch).toEqual({ "snapshot.intervalMs": 0 });
   });
 
   it("meldet Fehler je Feld und lässt unbekannte Felder weg", () => {
-    const { patch, errors } = patchFromForm(form({ "worker.concurrency": "x", "agent.timeoutMs": "30", gibtsnicht: "1" }), REGISTRY, tDe);
-    expect(Object.keys(errors)).toEqual(["worker.concurrency"]);
+    const { patch, errors } = patchFromForm(form({ "board.maxCards": "x", "agent.timeoutMs": "30", gibtsnicht: "1" }), REGISTRY, tDe);
+    expect(Object.keys(errors)).toEqual(["board.maxCards"]);
     expect(patch).toEqual({ "agent.timeoutMs": 1_800_000 });
   });
 });
@@ -155,7 +156,7 @@ describe("workerRows", () => {
     const [ok, tot] = workerRows(view({ workers: [report({ workerId: "ok" }), report({ workerId: "tot", reachable: false })] }), ctxDe);
     expect(ok?.status).toBe("reachable");
     expect(tot?.status).toBe("unreachable");
-    expect(ok?.values.map((v) => v.text)).toEqual(["3 (Umgebung des Workers)", "90 Minuten (worker-plugins.json)"]);
+    expect(ok?.values.map((v) => v.text)).toEqual(["90 Minuten (worker-plugins.json)"]); // die Kapazität steht in `concurrency`, nicht in den Werten
     expect(ok?.reportedAt).toBe(ctxDe.format.dateTime("2026-12-07T10:00:00Z"));
   });
   it("laufende Jobs verlinken auf die Aufgabe", () => {
@@ -173,27 +174,26 @@ describe("describeOrigin", () => {
   it("sonst der wirksame Wert des Workers mit Quelle", () => {
     const v = view({ workers: [report()] });
     expect(describeOrigin(field("agent.timeoutMs"), v, ctxDe).text).toBe("wirksam beim Worker: 90 Minuten (worker-plugins.json)");
-    expect(describeOrigin(field("worker.concurrency"), v, ctxDe).text).toBe("wirksam beim Worker: 3 (Umgebung des Workers)");
   });
   it("sonst: kein Worker gemeldet", () => {
-    expect(describeOrigin(field("worker.concurrency"), view(), ctxDe)).toMatchObject({ kind: "no-worker" });
-    expect(describeOrigin(field("worker.concurrency"), view(), ctxDe).text).toContain("kein Worker gemeldet");
+    expect(describeOrigin(field("agent.timeoutMs"), view(), ctxDe)).toMatchObject({ kind: "no-worker" });
+    expect(describeOrigin(field("agent.timeoutMs"), view(), ctxDe).text).toContain("kein Worker gemeldet");
   });
   it("Sicherung ohne UI-Wert: Standard", () => {
     expect(describeOrigin(field("snapshot.intervalMs"), view(), ctxDe)).toEqual({ kind: "default", text: "Standard: 600 Sekunden" });
   });
   it("ein nicht erreichbarer Worker gibt keine Werte vor", () => {
     const v = view({ workers: [report({ reachable: false })] });
-    expect(describeOrigin(field("worker.concurrency"), v, ctxDe)).toMatchObject({ kind: "no-worker" });
+    expect(describeOrigin(field("agent.timeoutMs"), v, ctxDe)).toMatchObject({ kind: "no-worker" });
     expect(timeoutWarning(v, ctxDe)).toBeUndefined();
   });
   it("nimmt die jüngste erreichbare Meldung", () => {
-    const v = view({ workers: [report({ workerId: "tot", reachable: false, reportedAt: "2026-12-07T11:00:00Z", effective: { ...report().effective, "worker.concurrency": { value: 8, source: "env" } } }), report({ workerId: "ok" })] });
-    expect(describeOrigin(field("worker.concurrency"), v, ctxDe).text).toContain("3 (Umgebung");
+    const v = view({ workers: [report({ workerId: "tot", reachable: false, reportedAt: "2026-12-07T11:00:00Z", effective: { ...report().effective, "agent.timeoutMs": { value: 480_000, source: "env" } } }), report({ workerId: "ok" })] });
+    expect(describeOrigin(field("agent.timeoutMs"), v, ctxDe).text).toContain("90 Minuten (worker-plugins.json)");
   });
   it("nimmt die jüngste Meldung", () => {
-    const v = view({ workers: [report({ reportedAt: "2026-12-07T09:00:00Z" }), report({ workerId: "neu", effective: { ...report().effective, "worker.concurrency": { value: 6, source: "default" } } })] });
-    expect(describeOrigin(field("worker.concurrency"), v, ctxDe).text).toContain("6 (Standard)");
+    const v = view({ workers: [report({ reportedAt: "2026-12-07T09:00:00Z" }), report({ workerId: "neu", effective: { ...report().effective, "agent.timeoutMs": { value: 360_000, source: "default" } } })] });
+    expect(describeOrigin(field("agent.timeoutMs"), v, ctxDe).text).toContain("6 Minuten (Standard)");
   });
 });
 
@@ -212,8 +212,9 @@ describe("Quelle je Projekt (Projekt > global > Worker > Standard)", () => {
 describe("Zeilen der Seiten", () => {
   it("globale Seite: UI-Wert in der Einheit der Eingabe, Warnung nur am Zeitlimit", () => {
     const v = view({ global: { ...view().global, "agent.timeoutMs": { ui: 18_000_000, default: 7_200_000 } }, workers: [report()] });
-    const [concurrency, timeout] = globalRows(v, "worker", ctxDe);
-    expect(concurrency).toMatchObject({ key: "worker.concurrency", value: "", isSet: false, originKind: "worker", warning: undefined });
+    const rows = globalRows(v, "worker", ctxDe);
+    expect(rows.map((r) => r.key)).not.toContain("worker.concurrency"); // Kapazität je Worker auf /workers
+    const [, timeout] = rows;
     expect(timeout).toMatchObject({ key: "agent.timeoutMs", value: "300", isSet: true, originKind: "ui" });
     expect(timeout?.warning).toContain("Obergrenze");
   });

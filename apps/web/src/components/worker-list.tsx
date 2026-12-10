@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { getT } from "@/i18n/server";
 import { JobRuntime } from "@/components/job-runtime";
+import { WorkerConcurrencyForm } from "@/components/worker-concurrency-form";
 import type { WorkerRow } from "@/lib/settings-page";
 import type { WorkerInfo } from "@/lib/worker-jobs";
 
@@ -23,6 +24,7 @@ export async function WorkerList({ rows, infos }: { rows: WorkerRow[]; infos: Wo
             <th scope="col" className="py-2 pr-4 font-medium">{t("workers.col.worker")}</th>
             <th scope="col" className="py-2 pr-4 font-medium">{t("workers.col.status")}</th>
             <th scope="col" className="py-2 pr-4 font-medium">{t("workers.col.slots")}</th>
+            <th scope="col" className="py-2 pr-4 font-medium">{t("workers.col.concurrency")}</th>
             <th scope="col" className="py-2 pr-4 font-medium">{t("workers.col.values")}</th>
             <th scope="col" className="py-2 font-medium">{t("workers.col.jobs")}</th>
           </tr>
@@ -40,6 +42,9 @@ export async function WorkerList({ rows, infos }: { rows: WorkerRow[]; infos: Wo
                   <span className="block text-xs text-muted-foreground">{w.reachable ? t("workers.lastReported", { at: w.reportedAt }) : (i?.unreachable ?? "")}</span>
                 </td>
                 <td className="py-2 pr-4">{i ? t("workers.slotsUsed", { used: i.jobs.length, capacity: i.capacity }) : "–"}</td>
+                <td className="py-2 pr-4">
+                  <WorkerConcurrencyForm workerId={w.workerId} concurrency={w.concurrency} />
+                </td>
                 <td className="py-2 pr-4 text-muted-foreground">
                   <ul>
                     {w.values.map((v) => (

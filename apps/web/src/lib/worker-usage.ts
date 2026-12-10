@@ -1,21 +1,22 @@
 import type { TFunction } from "@/i18n/translate";
 import type { WorkerSettingsReport } from "./types";
+import { workerConcurrency } from "./worker-concurrency";
 
 export interface WorkerUsage {
   /** laufende Jobs erreichbarer Worker */
   used: number;
-  /** Summe `worker.concurrency` erreichbarer Worker (Fallback 1) */
+  /** Summe der Kapazität erreichbarer Worker (UI-Wert dieses Workers, sonst Meldung, sonst 1) */
   capacity: number;
   /** erreichbare Worker */
   workers: number;
 }
 
 /** Belegung aus den Meldungen der Worker. Nicht erreichbare Worker zählen nicht mit (weder Jobs noch Plätze). */
-export function workerUsage(workers: readonly Pick<WorkerSettingsReport, "reachable" | "jobs" | "effective">[]): WorkerUsage {
+export function workerUsage(workers: readonly Pick<WorkerSettingsReport, "reachable" | "jobs" | "effective" | "concurrencyUi">[]): WorkerUsage {
   const reachable = workers.filter((w) => w.reachable);
   return {
     used: reachable.reduce((n, w) => n + (w.jobs ?? []).length, 0),
-    capacity: reachable.reduce((n, w) => n + (w.effective?.["worker.concurrency"]?.value ?? 1), 0),
+    capacity: reachable.reduce((n, w) => n + workerConcurrency(w).effective, 0),
     workers: reachable.length,
   };
 }
