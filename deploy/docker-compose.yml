@@ -48,6 +48,7 @@ services:
     command: ["node", "scripts/run.mjs"]
     environment:
       QUINE_WEB_HOST: 0.0.0.0
+      QUINE_TIMEZONE: ${QUINE_TIMEZONE:-}
       QUINE_WEB_PORT: "3000"
       QUINE_SERVER_URL: http://server:3001
       QUINE_UI_TOKEN: ${QUINE_UI_TOKEN:?QUINE_UI_TOKEN fehlt in deploy/.env}
