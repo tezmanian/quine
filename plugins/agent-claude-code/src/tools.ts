@@ -10,10 +10,20 @@ import type { AgentEvent } from "@quine/plugin-sdk";
  * - `Bash`: Tests, Build, Git (alles im Container)
  *
  * Nicht freigegeben und deshalb bei `--permission-prompts none` automatisch abgelehnt: `WebFetch` und
- * `WebSearch` (das Netz ist ohnehin gesperrt), `Task` (Unteragenten), `Skill`, `Workflow`, Cron-Werkzeuge
+ * `WebSearch` (das Netz ist ohnehin gesperrt), `Task` (Unteragenten), `Workflow`, Cron-Werkzeuge
  * und alles Weitere. Die Werkzeuge der MCP-Server der Aufgabe (`mcp__<name>`) kommen dazu.
+ *
+ * `Skill` ist nur für die Skills freigegeben, die `AgentTask.skills` erlaubt (Entscheidung 0029, Baustein B): je Skill eine Regel
+ * `Skill(quine-skills:<name>)` (`allowedTools(servers, skills)` in args.ts), nie das bloße `Skill`. Bei `none` bleibt das Werkzeug
+ * abgelehnt und alle Skills sind abgeschaltet.
  */
 export const BASE_ALLOWED_TOOLS = ["Read", "Glob", "Grep", "Edit", "Write", "NotebookEdit", "Bash"] as const;
+
+/** Name des Plugins mit den Skills aus dem Repo: Claude Code nennt sie `quine-skills:<name>` */
+export const SKILLS_PLUGIN_NAME = "quine-skills";
+
+/** `Skill(<plugin>:<name>)` für `--allowedTools` */
+export const skillRule = (name: string): string => `Skill(${SKILLS_PLUGIN_NAME}:${name})`;
 
 /** Werkzeuge, die Dateien ändern: nach erfolgreicher Ausführung meldet das Plugin ein `file_change`. */
 export const FILE_TOOLS: Record<string, "file_path" | "notebook_path"> = {

@@ -1,0 +1,79 @@
+import { expect, test, type Page } from "@playwright/test";
+import { SERVER_PORT, UI_TOKEN } from "../playwright.config";
+
+/**
+ * Einstellungen zweimal hintereinander speichern, ohne die Seite neu zu laden: Nach der Server-Aktion setzt React das Formular
+ * zurück; die Felder müssen dann die frisch gespeicherten Werte zeigen, sonst geht der zweite Patch ins Leere oder zurück auf den
+ * alten Wert. Gilt für die globale Seite und die Projektseite (gleiche Komponente) und für „Zurücksetzen“.
+ * Die Specs bleiben auf ein eigenes Projekt (`?project=`) bzw. auf einen eigenen Schlüssel beschränkt.
+ */
+const api = `http://127.0.0.1:${SERVER_PORT}/api`;
+const headers = { authorization: `Bearer ${UI_TOKEN}` };
+const KEY = "prompts.planner";
+
+const save = (page: Page) => page.getByTestId("settings-form").getByRole("button", { name: "Speichern" }).click();
+
+test("Projekt: speichern, ändern, erneut speichern, zurücksetzen", async ({ page, request }) => {
+  const project = await (await request.post(`${api}/projects`, { headers, data: { name: "Resave-Projekt", repoUrl: "https://example.test/acme/resave", scmPlugin: "@quine/plugin-scm-fake" } })).json();
+  await page.goto(`/projects/${project.id}?tab=settings&project=${project.id}`);
+  const field = page.getByTestId(`setting-${KEY}`).locator("textarea");
+  const name = page.locator("#project-name");
+  const stored = async () => (await (await request.get(`${api}/projects/${project.id}/settings`, { headers })).json()) as { settings: { key: string; value: unknown }[] };
+
+  await field.fill("Erster Text");
+  await name.fill("Resave-Projekt A");
+  await save(page);
+  await expect(page.getByText("Gespeichert", { exact: false }).first()).toBeVisible();
+  await expect(field).toHaveValue("Erster Text");
+  await expect(name).toHaveValue("Resave-Projekt A");
+
+  // ohne Neuladen ändern und erneut speichern
+  await field.fill("Zweiter Text, länger");
+  await name.fill("Resave-Projekt B");
+  await save(page);
+  await expect(page.getByTestId("count-" + KEY)).toContainText("20");
+  await expect.poll(async () => (await (await request.get(`${api}/projects/${project.id}`, { headers })).json()).name).toBe("Resave-Projekt B");
+  expect(JSON.stringify(await stored())).toContain("Zweiter Text, länger");
+  await expect(field).toHaveValue("Zweiter Text, länger");
+  await expect(name).toHaveValue("Resave-Projekt B");
+
+  // Zurücksetzen, danach erneut speichern
+  await page.getByTestId(`origin-${KEY}`).getByRole("button", { name: "Zurücksetzen" }).click();
+  await expect(field).toHaveValue("");
+  await field.fill("Dritter Text");
+  await save(page);
+  await expect.poll(async () => JSON.stringify(await stored())).toContain("Dritter Text");
+  await expect(field).toHaveValue("Dritter Text");
+  await page.getByTestId(`origin-${KEY}`).getByRole("button", { name: "Zurücksetzen" }).click();
+  await expect(field).toHaveValue("");
+});
+
+test("global: speichern, ändern, erneut speichern, zurücksetzen", async ({ page, request }) => {
+  const GK = "worker.concurrency";
+  await page.goto("/settings");
+  const field = page.locator(`[id="setting-${GK}"]`);
+  const stored = async () => {
+    const view = (await (await request.get(`${api}/settings`, { headers })).json()) as { global: Record<string, { ui: unknown }> };
+    return String(view.global[GK]?.ui);
+  };
+
+  await field.fill("3");
+  await save(page);
+  await expect.poll(stored).toBe("3");
+  await expect(field).toHaveValue("3");
+  await field.fill("4");
+  await save(page);
+  await expect.poll(stored).toBe("4");
+  await expect(field).toHaveValue("4");
+
+  await page.getByTestId(`origin-${GK}`).getByRole("button", { name: "Zurücksetzen" }).click();
+  await expect(field).toHaveValue("");
+  await field.fill("2");
+  await save(page);
+  await expect.poll(stored).toBe("2");
+  await expect(field).toHaveValue("2");
+
+  // aufräumen: den eigenen Schlüssel wieder zurücksetzen
+  await page.getByTestId(`origin-${GK}`).getByRole("button", { name: "Zurücksetzen" }).click();
+  await expect(field).toHaveValue("");
+});

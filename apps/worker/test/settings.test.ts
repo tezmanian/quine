@@ -234,3 +234,20 @@ describe("WorkerSettings: prompts.* (Entscheidung 0029, Baustein A)", () => {
     expect(settings.prompts("p3").implementer).toBe("");
   });
 });
+
+describe("WorkerSettings: skills.* (Entscheidung 0029, Baustein B)", () => {
+  it("ohne Werte all für alle Rollen", async () => {
+    const { settings } = setup([{ values: {}, projects: { p1: { "snapshot.intervalMs": 5000 } } }]);
+    await settings.refresh();
+    expect(settings.skills("p1").planner).toEqual({ mode: "all", names: [] });
+    expect(settings.skills("unbekannt").reviewer).toEqual({ mode: "all", names: [] });
+  });
+
+  it("übernimmt Projektwerte aus POST /worker/settings; Ungültiges wird none", async () => {
+    const { settings } = setup([{ values: {}, projects: { p1: { "skills.planner": "none", "skills.implementer": " a, b ,a" }, p2: { "skills.reviewer": "../x", "skills.planner": 3 } } }]);
+    await settings.refresh();
+    expect(settings.skills("p1")).toEqual({ planner: { mode: "none", names: [] }, implementer: { mode: "list", names: ["a", "b"] }, reviewer: { mode: "all", names: [] } });
+    expect(settings.skills("p2").reviewer).toEqual({ mode: "none", names: [], invalid: true });
+    expect(settings.skills("p2").planner.invalid).toBe(true);
+  });
+});

@@ -200,6 +200,12 @@ export interface AgentTask {
   mcpServers: Record<string, { command: string; args?: string[]; env?: Record<string, string> }>;
   model?: string;
   effort?: "low" | "medium" | "high";
+  /**
+   * Skills aus dem Repo (Entscheidung 0029, Baustein B), die der Agent sehen darf. Ohne Angabe: wie bisher, keine Skills freigegeben.
+   * `names` (nur bei `list`) sind die erlaubten Skill-Namen; der Worker hat sie schon mit den Skills im Standard-Branch
+   * geschnitten. Skills des PR-Branches gelten nie. Agent-Plugins ohne Skills dürfen das Feld ignorieren.
+   */
+  skills?: { mode: "all" | "none" | "list"; names?: string[] };
 }
 
 export interface Workspace {
@@ -311,6 +317,10 @@ export interface ScmProvider {
   listPullRequestFiles?(repoUrl: string, number: number): Promise<string[]>;
   /** CI-Läufe zu einem Commit, z. B. dem Merge-Commit auf dem Standard-Branch (Entscheidung 0030). */
   getCommitChecks?(repoUrl: string, sha: string): Promise<CheckRun[]>;
+  /** Löscht einen Branch. Idempotent: ein fehlender Branch gilt als gelöscht. Nur für `quine-wip/*` (Entscheidung 0031). */
+  deleteBranch?(repoUrl: string, branch: string): Promise<void>;
+  /** Branches mit diesem Präfix, mit Datum des letzten Commits; höchstens 1000 (Entscheidung 0031). */
+  listBranches?(repoUrl: string, prefix: string): Promise<{ name: string; committedAt?: string }[]>;
 }
 
 // ---------------------------------------------------------------------------

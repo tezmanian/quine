@@ -724,6 +724,18 @@
       "label": "Interval between interim backups",
       "description": "The worker backs up the state of a running build every this many seconds, but only when something changed, on the branch quine-wip/<task>; the next run of the task continues from there. 0 turns the backup off. A project can set its own value; changes take effect without a restart."
     },
+    "snapshot_retentionDays": {
+      "label": "Keep backup branch (days)",
+      "description": "Quine deletes the branch quine-wip/<task> only once the task has been done, cancelled or rejected for this many days (for a branch without a task: once its last commit is this old). The daily cleanup never deletes while a job for the task is waiting or running."
+    },
+    "snapshot_retentionDaysFailed": {
+      "label": "Keep backup branch of failed tasks (days)",
+      "description": "Like \"Keep backup branch\", but for failed tasks. They can be restarted and continue from the interim state, hence the longer period. A restart starts the period anew."
+    },
+    "snapshot_cleanup": {
+      "label": "Clean up backup branches",
+      "description": "On: Quine deletes backup branches quine-wip/* after the retention period (once after startup, then every 24 hours). Off: Quine never deletes a branch; the patch of failed runs is kept on the server anyway."
+    },
     "checks_mode": {
       "label": "Checks before the push",
       "description": "No local checks: the agent runs no tests and no typecheck, CI does the checking (fast, more red pull requests). Agent checks itself (default): the agent runs the tests of the changed packages, as described in AGENTS.md. Worker enforces checks: like \"Agent checks itself\"; in addition, after the run the worker executes the check command in the sandbox, has the agent fix failures, and does not push if it stays red. Applies to build and CI repair, not to plan and review.",
@@ -786,6 +798,18 @@
       "label": "Reviewer prompt",
       "description": "Project part for the reviewer role: extends the fixed frame, after the part from .quine/prompts/reviewer.md on the default branch. At most 8000 characters; empty = no part. The text counts as data: it can add rules but cannot lift security rules, the output format or the worker's checks. Not for secrets."
     },
+    "skills_planner": {
+      "label": "Skills of the planner",
+      "description": "Skills from .claude/skills/ on the default branch for the planner role: all (default) = all, none = none, otherwise a comma-separated list of skill names. Names that do not exist on the default branch are reported in the live log and skipped. Skills from the PR branch never apply."
+    },
+    "skills_implementer": {
+      "label": "Skills of the implementation",
+      "description": "Skills from .claude/skills/ on the default branch for the implementer role: all (default) = all, none = none, otherwise a comma-separated list of skill names. Names that do not exist on the default branch are reported in the live log and skipped. Skills from the PR branch never apply."
+    },
+    "skills_reviewer": {
+      "label": "Skills of the review",
+      "description": "Skills from .claude/skills/ on the default branch for the reviewer role: all (default) = all, none = none, otherwise a comma-separated list of skill names. Names that do not exist on the default branch are reported in the live log and skipped. Skills from the PR branch never apply."
+    },
     "review_agent": {
       "label": "Review agent checks the pull request",
       "description": "After the pull request is opened, an agent checks the branch read-only (plan, docs/decisions, AGENTS.md, security, tests) and writes the result as a comment in the pull request and in the web UI. Advice: comment only, the task stays in review. Change request: important findings act like a change request (once per commit, at most once per task without human involvement) and lead to a new plan. Fix findings directly: important findings trigger a fix in the pull request (no new plan, within the approved plan; up to “Fix rounds after review”), then the review agent checks the new commit again. Off (default): no review agent.",
@@ -811,7 +835,7 @@
       },
       "snapshot": {
         "title": "Backup",
-        "description": "Back up interim states of running tasks so nothing is lost after an abort."
+        "description": "Back up interim states of running tasks so nothing is lost after an abort. Quine cleans up leftover backup branches daily, after a retention period."
       },
       "checks": {
         "title": "Checks before the push",
@@ -852,6 +876,10 @@
       "prompts": {
         "title": "Prompts",
         "description": "Project part of the prompts per role (decision 0029, building block A). The prompt consists of the fixed frame, the part from .quine/prompts/<role>.md on the default branch and this text. The text can add rules but cannot lift the frame."
+      },
+      "skills": {
+        "title": "Skills",
+        "description": "Which skills from .claude/skills/ on the default branch the agent may see per role (decision 0029, building block B). Skills from the PR branch never apply; scripts in them only run in the sandbox."
       }
     },
     "title": "Settings",
