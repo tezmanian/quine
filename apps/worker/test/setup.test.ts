@@ -25,7 +25,7 @@ describe("parseSetup", () => {
   });
 
   it("sandbox.setupFor: gültige Werte, Ungültiges wird zum Standard", () => {
-    expect(parseSetup({ "sandbox.setupFor": "all" }).phases).toEqual(["plan", "build", "review"]);
+    expect(parseSetup({ "sandbox.setupFor": "all" }).phases).toEqual(["plan", "plan-review", "build", "review"]);
     expect(parseSetup({ "sandbox.setupFor": "build_only" }).phases).toEqual(["build"]);
     expect(parseSetup({ "sandbox.setupFor": "without_review" }).phases).toEqual(["plan", "build"]);
     for (const bad of ["review", "", 5, null, "toString", "__proto__"]) expect(parseSetup({ "sandbox.setupFor": bad }).phases).toEqual(DEFAULT_SETUP.phases);
@@ -110,6 +110,11 @@ function script(seen: Seen) {
       yield { type: "done", ok: true, summary: "Plan geschrieben" };
       return;
     }
+    if (t.phase === "plan-review") {
+      delete fakeSandbox().planFile;
+      yield { type: "done", ok: true, summary: "Bewertet" };
+      return;
+    }
     if (t.phase === "review") {
       delete fakeSandbox().planFile;
       const path = join(cloneOf(ws), ".quine/review.json");
@@ -127,7 +132,7 @@ function script(seen: Seen) {
 
 type Spec = ReturnType<NonNullable<FakeSandboxState["checks"]>>;
 
-async function run(settings: Record<string, unknown>, spec: (seen: Seen) => Spec, terminal: "in-review" | "failed" = "in-review") {
+async function run(settings: Record<string, unknown>, spec: (seen: Seen) => Spec, terminal: "in-review" | "failed" | "none" = "in-review") {
   const seen: Seen = { order: [], prompts: {} };
   const s = await createStack({
     server: { maxAttempts: 1 },
@@ -139,7 +144,7 @@ async function run(settings: Record<string, unknown>, spec: (seen: Seen) => Spec
   expect((await s.api("PATCH", `/api/projects/${p.id}/settings`, settings)).status).toBe(200);
   const t = await s.task(p.id, { title: "Login bauen", body: "" });
   await s.start();
-  await waitFor(async () => (await s.getTask(t.id)).status === terminal, 20_000, `Aufgabe ${terminal}`);
+  if (terminal !== "none") await waitFor(async () => (await s.getTask(t.id)).status === terminal, 20_000, `Aufgabe ${terminal}`);
   return { s, t, seen };
 }
 
@@ -156,6 +161,22 @@ describe("Vorbereitung im Worker", () => {
     await waitFor(() => messages(s).includes("Vorbereitung übersprungen (Review liest nur)"), 10_000, "Live-Log-Zeile");
     expect(seen.prompts["review"]).not.toContain("Abhängigkeiten sind installiert");
     expect(seen.prompts["review"]).not.toContain("Vorbereitung fehlgeschlagen");
+  });
+
+  it("Plan-Prüfer (plan-review) liest nur: Standard ohne Vorbereitung, Live-Log-Zeile, Prompt ohne Behauptung", async () => {
+    const { s, seen } = await run({ "sandbox.setupCommand": SETUP, "planning.critics": 1, "planning.maxRounds": 0 }, () => ({ code: 0 }), "none");
+    await waitFor(() => seen.order.includes("agent:plan-review"), 15_000, "Prüfer-Agent");
+    expect(seen.order.slice(0, 3)).toEqual(["setup", "agent:plan", "agent:plan-review"]);
+    await waitFor(() => messages(s).includes("Vorbereitung übersprungen (Plan-Prüfer liest nur)"), 10_000, "Live-Log-Zeile");
+    expect(seen.prompts["plan-review"]).not.toContain("Abhängigkeiten sind installiert");
+    expect(seen.prompts["plan-review"]).not.toContain("Vorbereitung fehlgeschlagen");
+  });
+
+  it("sandbox.setupFor = all: Vorbereitung läuft auch vor dem Plan-Prüfer", async () => {
+    const { seen } = await run({ "sandbox.setupCommand": SETUP, "sandbox.setupFor": "all", "planning.critics": 1, "planning.maxRounds": 0 }, () => ({ code: 0 }), "none");
+    await waitFor(() => seen.order.includes("agent:plan-review"), 15_000, "Prüfer-Agent");
+    expect(seen.order.slice(0, 4)).toEqual(["setup", "agent:plan", "setup", "agent:plan-review"]);
+    expect(seen.prompts["plan-review"]).toContain("Abhängigkeiten sind installiert");
   });
 
   it("sandbox.setupFor = build_only: auch die Planung ohne Vorbereitung", async () => {

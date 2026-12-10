@@ -354,11 +354,12 @@ export class JobRun {
     const setup = this.deps.setup?.() ?? DEFAULT_SETUP;
     if (setup.command.trim() === "" || this.cancelReason !== undefined || this.limit) return "none";
     const say = (text: string): void => this.sender.push({ type: "message", text: `${SETUP_PREFIX} ${text}` });
-    // Andere Phasen als plan und review (build, auch Fix und Konflikte) zählen wie bisher zum Bauen
+    // Andere Phasen als plan, plan-review und review (build, auch Fix und Konflikte) zählen wie bisher zum Bauen
     const runPhase = this.result.claim.run.phase;
-    const phase: SetupPhase = runPhase === "plan" || runPhase === "review" ? runPhase : "build";
+    const phase: SetupPhase = runPhase === "plan" || runPhase === "plan-review" || runPhase === "review" ? runPhase : "build";
     if (!setup.phases.includes(phase)) {
-      this.sender.push({ type: "message", text: `Vorbereitung übersprungen (${phase === "review" ? "Review liest nur" : "sandbox.setupFor"})` });
+      const why = phase === "review" ? "Review liest nur" : phase === "plan-review" ? "Plan-Prüfer liest nur" : "sandbox.setupFor";
+      this.sender.push({ type: "message", text: `Vorbereitung übersprungen (${why})` });
       return "none";
     }
     say(`läuft: ${this.scrub(firstLine(setup.command, 120))}`);
