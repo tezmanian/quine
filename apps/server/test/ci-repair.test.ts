@@ -35,8 +35,12 @@ const setMax = async (h: Harness, projectId: string, value: number | null) => {
 };
 
 /** Aufgabe bis `in-review` bringen (Autopilot), PR 1 (oder die nächste Nummer) mit dem Kopf-Commit `SHA1`. */
-async function inReview(h: Harness, over: Record<string, unknown> = {}) {
+async function inReview(h: Harness, over: Record<string, unknown> = {}, settings: Record<string, unknown> = {}) {
   const p = await h.project({ automation: "autopilot", ...over });
+  if (Object.keys(settings).length > 0) {
+    const r = await h.api("PATCH", `/api/projects/${p.id}/settings`, settings);
+    if (r.status !== 200) throw new Error(`Einstellung: ${r.status} ${JSON.stringify(r.json)}`);
+  }
   const t = await h.task(p.id, { title: "Login bauen" });
   await h.queued(t.id);
   const claim = await h.claim({ kinds: ["build"] });
@@ -474,15 +478,20 @@ describe("Worker-API: fix im Payload", () => {
     const stateOf = (h: Harness, taskId: string) => JSON.parse(readFileSync(join(h.dataDir, "ci.json"), "utf8")).tasks[taskId];
     async function queuedRepair() {
       const h = await setup({ scmWithChecks: true, scmWithoutRerun: true });
-      const { t, pr } = await inReview(h);
+      const { t, pr } = await inReview(h, {}, { "review.agent": "advise" });
       checks(h, pr, SHA1, [run(1, "build", "failure")]);
       await poll(h);
       expect((await h.getTask(t.id)).status).toBe("queued");
       expect(stateOf(h, t.id)).toMatchObject({ fixAttempts: 1, fixRuns: 1 });
+      // der Reparatur-Job blockiert das Review
+      expect(await h.claim({ kinds: ["review"] })).toBeUndefined();
       return { h, t, pr };
     }
     async function expectDiscarded(h: Harness, taskId: string) {
       expect(await h.claim({ kinds: ["build"] })).toBeUndefined();
+      const review = await h.claim({ kinds: ["review"] });
+      expect(review?.task.id).toBe(taskId);
+      expect(review?.job.kind).toBe("review");
       expect((await h.getTask(taskId)).status).toBe("in-review");
       const s = stateOf(h, taskId);
       expect(s).toMatchObject({ fixAttempts: 0, fixRuns: 0 });
