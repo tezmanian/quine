@@ -11,13 +11,14 @@ interface I18n {
   t: TFunction;
   format: Format;
   timeZone: string;
+  isFallbackUtc: boolean;
 }
 
 const Context = createContext<I18n | undefined>(undefined);
 
 /** Reicht Sprache und den Katalog der gewählten Sprache an Client-Komponenten weiter (nur diese eine Sprache geht an den Browser). */
 export function I18nProvider({ locale, catalog, timeZone, isFallbackUtc = false, children }: { locale: Locale; catalog: Catalog; timeZone: string; isFallbackUtc?: boolean; children: ReactNode }) {
-  const value = useMemo(() => ({ locale, t: createT(locale, catalog), format: createFormat(locale, timeZone, isFallbackUtc), timeZone }), [locale, catalog, timeZone, isFallbackUtc]);
+  const value = useMemo(() => ({ locale, t: createT(locale, catalog), format: createFormat(locale, timeZone, isFallbackUtc), timeZone, isFallbackUtc }), [locale, catalog, timeZone, isFallbackUtc]);
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }
 
@@ -31,3 +32,5 @@ export const useT = (): TFunction => useI18n().t;
 export const useFormat = (): Format => useI18n().format;
 export const useLocale = (): Locale => useI18n().locale;
 export const useTimeZone = (): string => useI18n().timeZone;
+/** UTC nur als Rückfall (keine Browser-Zone, kein `QUINE_TIMEZONE`): Uhrzeiten werden dann mit „UTC“ gekennzeichnet. */
+export const useIsFallbackUtc = (): boolean => useI18n().isFallbackUtc;

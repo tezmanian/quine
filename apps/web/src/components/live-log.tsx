@@ -5,7 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { groupChecksByAttempt, parseChecksLine, type ChecksState } from "@/lib/checks-log";
 import { summarizeFileChanges } from "@/lib/file-changes";
 import { describeEvent, formatTime, mergeHistory, sortLines, type LogLine } from "@/lib/merge-history";
-import { useFormat, useLocale, useT, useTimeZone } from "@/i18n/provider";
+import { useFormat, useIsFallbackUtc, useLocale, useT, useTimeZone } from "@/i18n/provider";
 import { phaseLabel, runStatusLabel } from "@/lib/status";
 import type { HistoryEntry, RunHistory, RunView } from "@/lib/types";
 import { RunDownloads } from "./run-downloads";
@@ -84,6 +84,7 @@ export function LiveLog({ taskId, runs, log }: { taskId: string; runs: LogRun[];
   const t = useT();
   const locale = useLocale();
   const timeZone = useTimeZone();
+  const isFallbackUtc = useIsFallbackUtc();
   const format = useFormat();
   const { lines, truncated, loading } = log;
   const byRun = (runId: string): HistoryEntry[] => lines.filter((l) => l.runId === runId).map((l, i) => ({ at: l.at, seq: l.seq ?? i + 1, event: l.event }));
@@ -144,8 +145,8 @@ export function LiveLog({ taskId, runs, log }: { taskId: string; runs: LogRun[];
             const run = runs.find((r) => r.id === line.runId);
             return (
               <li key={i} className="flex gap-2">
-                <time dateTime={line.at} className="w-16 shrink-0 font-mono text-xs text-muted-foreground" data-testid="log-time">
-                  {formatTime(line.at, timeZone, locale)}
+                <time dateTime={line.at} className="shrink-0 whitespace-nowrap font-mono text-xs text-muted-foreground" data-testid="log-time">
+                  {formatTime(line.at, timeZone, locale, isFallbackUtc)}
                 </time>
                 <span className="w-24 shrink-0 text-xs text-muted-foreground">{run ? phaseLabel(run.phase, t) : ""}</span>
                 <span className="w-28 shrink-0 text-xs font-medium">{d.kind}</span>

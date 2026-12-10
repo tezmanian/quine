@@ -42,3 +42,19 @@ describe("Anzeige in der Nutzer-Zeitzone (Prozess-TZ UTC)", () => {
     expect(dateTimeText("2026-12-10T23:30:00Z", "Europe/Berlin")).toBe("11.12.2026, 00:30");
   });
 });
+
+describe("Kennzeichnung des UTC-Rückfalls", () => {
+  const at = "2026-12-10T14:04:30Z";
+  for (const locale of ["de", "en"] as const) {
+    it(`formatTime/dateTimeText (${locale})`, () => {
+      expect(formatTime(at, "Europe/Berlin", locale, false)).not.toMatch(/UTC/);
+      expect(formatTime(at, "UTC", locale, true)).toMatch(/UTC$/);
+      expect(dateTimeText(at, "Europe/Berlin", locale, false)).not.toMatch(/UTC/);
+      expect(dateTimeText(at, "UTC", locale, true)).toMatch(/UTC$/);
+    });
+  }
+  it("de: genaue Form", () => {
+    expect(formatTime(at, "UTC", "de", true)).toMatch(/^14:04:30\s?UTC$/);
+    expect(dateTimeText(at, "UTC", "de", true)).toMatch(/^10\.12\.2026, 14:04\s?UTC$/);
+  });
+});

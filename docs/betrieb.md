@@ -148,7 +148,7 @@ Der Worker sichert den Stand laufender Builds alle `snapshot.intervalMs` (Einste
 
 ## 4b. Zeitzone der Anzeige (`QUINE_TIMEZONE`)
 
-Die Web-UI zeigt Uhrzeiten in der Zeitzone des Browsers (Cookie `quine-tz`, wird beim ersten Laden gesetzt). Ohne Cookie gilt `QUINE_TIMEZONE` (IANA-Name, z. B. `Europe/Berlin`), sonst UTC; dann steht „UTC“ hinter der Uhrzeit. Die Browser-Zone hat Vorrang. Ungültige Namen werden ignoriert. Log-Downloads (.txt) sind immer UTC mit `Z`.
+Die Web-UI zeigt Uhrzeiten in der Zeitzone des Browsers (Cookie `quine-tz`, wird beim ersten Laden gesetzt). Ohne Cookie gilt `QUINE_TIMEZONE` (IANA-Name, z. B. `Europe/Berlin`), sonst UTC; dann steht „UTC“ hinter jeder Uhrzeit (Verlauf, Live-Log, Laufkarte, Tabellen, Plan-Karte). Die Browser-Zone hat Vorrang. Ungültige Namen werden ignoriert. Log-Downloads (.txt) sind immer UTC mit `Z`.
 
 ## 5. Logs und Fehlersuche
 
