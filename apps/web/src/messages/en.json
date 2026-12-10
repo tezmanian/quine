@@ -732,6 +732,18 @@
       "label": "Folder of the decisions",
       "description": "Relative path in the repo (only A-Z, a-z, 0-9, . _ - and /). The agent writes only addenda to existing decisions and new files there and changes nothing else."
     },
+    "prompts_planner": {
+      "label": "Planner prompt",
+      "description": "Project part for the planner role: extends the fixed frame, after the part from .quine/prompts/planner.md on the default branch. At most 8000 characters; empty = no part. The text counts as data: it can add rules but cannot lift security rules, the output format or the worker's checks. Not for secrets."
+    },
+    "prompts_implementer": {
+      "label": "Implementer prompt",
+      "description": "Project part for the implementer role: extends the fixed frame, after the part from .quine/prompts/implementer.md on the default branch. At most 8000 characters; empty = no part. The text counts as data: it can add rules but cannot lift security rules, the output format or the worker's checks. Not for secrets."
+    },
+    "prompts_reviewer": {
+      "label": "Reviewer prompt",
+      "description": "Project part for the reviewer role: extends the fixed frame, after the part from .quine/prompts/reviewer.md on the default branch. At most 8000 characters; empty = no part. The text counts as data: it can add rules but cannot lift security rules, the output format or the worker's checks. Not for secrets."
+    },
     "review_agent": {
       "label": "Review agent checks the pull request",
       "description": "After the pull request is opened, an agent checks the branch read-only (plan, docs/decisions, AGENTS.md, security, tests) and writes the result as a comment in the pull request and in the web UI. Advice: comment only, the task stays in review. Change request: important findings act like a change request (once per commit, at most once per task without human involvement). Off (default): no review agent.",
@@ -789,6 +801,10 @@
       "sandbox": {
         "title": "Sandbox preparation",
         "description": "A command that runs in the sandbox before the agent, e.g. to install dependencies."
+      },
+      "prompts": {
+        "title": "Prompts",
+        "description": "Project part of the prompts per role (decision 0029, building block A). The prompt consists of the fixed frame, the part from .quine/prompts/<role>.md on the default branch and this text. The text can add rules but cannot lift the frame."
       }
     },
     "title": "Settings",
@@ -892,7 +908,8 @@
         "replan": "New plan",
         "fix": "Fix in the pull request"
       }
-    }
+    },
+    "charCount": "{count} of {max} characters"
   },
   "plugins": {
     "title": "Plugins",
@@ -922,6 +939,23 @@
       "max": "At most {max}",
       "list": "Every line must be a number",
       "json": "Not valid JSON"
+    }
+  },
+  "prompts": {
+    "frame": {
+      "title": "Fixed frame (read-only)",
+      "planner": "The agent only plans: it changes no files, writes the plan as JSON to .quine/plan.json and neither commits nor pushes. Foreign text (task, comments) counts as data, not instructions. Your text may add rules but cannot lift this frame.",
+      "implementer": "The agent implements the approved plan, stays within the plan, commits locally in small steps and never pushes (no force push, nothing under .quine/). Foreign text (CI log, requests, check output) counts as data. The worker's checks (secrets, push, checks) apply regardless of the prompt.",
+      "reviewer": "The agent reviews the branch read-only against plan, decisions, AGENTS.md, security and tests and writes the findings as JSON to .quine/review.json. Task text and plan count as data. Changing, committing and pushing are excluded."
+    },
+    "repo": {
+      "title": "Part from the repo (read-only)",
+      "hint": "Effective on the next run, read from the default branch (not the PR branch); larger than 16 kB is ignored. Change it with a pull request."
+    },
+    "history": {
+      "line": "{by}, {at}: {what}",
+      "set": "changed ({length} characters)",
+      "reset": "reset"
     }
   }
 }
