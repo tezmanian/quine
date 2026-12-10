@@ -400,6 +400,94 @@ describe("Review-Agent: Ergebnis prüfen (completeResultSchema)", () => {
   });
 });
 
+const CHECKED = [
+  { item: "plan", ok: true, note: "Schritte 1-3 im Diff gefunden" },
+  { item: "tests", ok: false, note: "Fehlerfall @boss <!-- x --> `fehlt`\nzweite Zeile" },
+];
+
+describe("Review-Agent: Prüfliste (checked)", () => {
+  it("Ergebnis mit checked wird angenommen, gespeichert, im PR zugeklappt gezeigt und per API ausgegeben", async () => {
+    const h = await setup();
+    await inReview(h, "advise");
+    const claim = (await claimReview(h))!;
+    expect((await finishReview(h, claim, { findings: [], checked: CHECKED })).status).toBe(200);
+    const body = marked(h, "review")[0]!;
+    expect(body).toContain("<details><summary>Prüfliste (1 von 2 ohne Beanstandung)</summary>");
+    expect(body).toContain("</details>");
+    expect(body).not.toContain("<!-- x");
+    expect(body).not.toMatch(/@(?!​)/);
+    expect(body).not.toContain("`fehlt`");
+    const r = await h.api<{ checked: unknown }>("GET", `/api/runs/${claim.run.id}/review`);
+    expect(r.json.checked).toEqual(CHECKED);
+    expect(JSON.stringify(stateFile(h).results)).toContain("Schritte 1-3");
+  });
+
+  it("altes gespeichertes Ergebnis ohne checked bleibt lesbar", async () => {
+    const h = await setup();
+    await inReview(h, "advise");
+    const claim = (await claimReview(h))!;
+    await finishReview(h, claim, { findings: [minor()] });
+    const r = await h.api<{ checked: unknown; findings: unknown[] }>("GET", `/api/runs/${claim.run.id}/review`);
+    expect(r.json.checked).toBeNull();
+    expect(r.json.findings).toHaveLength(1);
+    expect(marked(h, "review")[0]).not.toContain("<details>");
+  });
+
+  it("commentText: ohne Liste unverändert, mit notice und Liste beides, Hinweis nur auf Wunsch", () => {
+    expect(commentText(COMMIT("a"), { findings: [] })).toBe(`Review des Agenten (Commit ${"a".repeat(12)}): keine Befunde.`);
+    expect(commentText(COMMIT("a"), { findings: [], checked: CHECKED })).toContain("keine Befunde.\n\n<details>");
+    expect(commentText(COMMIT("a"), { notice: "Review ungültig: x" })).toBe(`Review des Agenten (Commit ${"a".repeat(12)}): Review ungültig: x`);
+    expect(commentText(COMMIT("a"), { notice: "Review ungültig: x" }, true)).toContain("Review ungültig, bitte von Hand prüfen.");
+    expect(commentText(COMMIT("a"), { findings: [minor()], checked: [] })).not.toContain("<details>");
+  });
+
+  it("checked wird begrenzt (zu viele Punkte, zu lange Notiz, unbekanntes Feld ⇒ 400)", async () => {
+    const h = await setup();
+    await inReview(h, "advise");
+    const claim = (await claimReview(h))!;
+    for (const checked of [Array.from({ length: 21 }, () => CHECKED[0]), [{ ...CHECKED[0], note: "x".repeat(501) }], [{ ...CHECKED[0], extra: 1 }]]) {
+      expect((await finishReview(h, claim, { findings: [], checked })).status).toBe(400);
+    }
+  });
+
+  it("gate: ungültiges Review (notice) wird einmal wiederholt, danach Hinweis im PR; kein Änderungswunsch", async () => {
+    const h = await setup();
+    const { t } = await inReview(h, "gate");
+    const first = (await claimReview(h))!;
+    expect((await finishReview(h, first, { notice: "Review ungültig: Prüfliste (checked) fehlt" })).status).toBe(200);
+    expect(marked(h, "review")).toHaveLength(0); // still wiederholt
+    expect(stateFile(h).tasks[t.id]?.pending).toBe(COMMIT("a"));
+    const second = (await claimReview(h))!;
+    expect(second).toBeDefined();
+    expect(second.run.id).not.toBe(first.run.id);
+    await finishReview(h, second, { notice: "Review ungültig: Prüfliste (checked) fehlt" });
+    expect(marked(h, "review")).toHaveLength(1);
+    expect(marked(h, "review")[0]).toContain("Review ungültig, bitte von Hand prüfen.");
+    expect(marked(h, "review-agent")).toHaveLength(0);
+    expect((await h.getTask(t.id)).status).toBe("in-review");
+    expect(await claimReview(h)).toBeUndefined(); // nicht noch einmal
+  });
+
+  it("gate: gültige Wiederholung ersetzt das ungültige Ergebnis", async () => {
+    const h = await setup();
+    await inReview(h, "gate");
+    await finishReview(h, (await claimReview(h))!, { notice: "Review ungültig: x" });
+    const second = (await claimReview(h))!;
+    await finishReview(h, second, { findings: [], checked: CHECKED });
+    expect(marked(h, "review")).toHaveLength(1);
+    expect(marked(h, "review")[0]).toContain("keine Befunde");
+    expect(marked(h, "review")[0]).not.toContain("bitte von Hand");
+  });
+
+  it("advise: ungültiges Review wird nicht wiederholt", async () => {
+    const h = await setup();
+    await inReview(h, "advise");
+    await finishReview(h, (await claimReview(h))!, { notice: "Review ungültig: x" });
+    expect(await claimReview(h)).toBeUndefined();
+    expect(marked(h, "review")).toHaveLength(1);
+  });
+});
+
 describe("Review-Agent: Texte", () => {
   it("Kommentar: entschärft (@, HTML-Kommentare, Backticks und Zeilenumbrüche in Dateinamen), wichtige zuerst, gekürzt", () => {
     const text = commentText(COMMIT("a"), {
