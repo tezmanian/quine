@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import type { Logger } from "@quine/plugin-sdk";
+import type { NetCheckResult } from "./net-check.js";
 import type { RunningJobInfo, ServerApi } from "./api.js";
 import { DEFAULT_PATTERN_MODE, parsePatternMode, type SecretPatternMode } from "./secrets.js";
 
@@ -144,6 +145,10 @@ export class WorkerSettings implements SettingsReader {
   private lastAttemptAt = Number.NEGATIVE_INFINITY;
   private readonly workerId = `worker-${randomBytes(4).toString("hex")}`;
   private readonly intervalMs: number;
+  private netResult: NetCheckResult | undefined;
+  private netRunning: Promise<void> | undefined;
+  private netStartedAt = Number.NEGATIVE_INFINITY;
+  private handledRequest = Number.NEGATIVE_INFINITY;
 
   constructor(
     private readonly opts: {
@@ -153,6 +158,10 @@ export class WorkerSettings implements SettingsReader {
       intervalMs?: number;
       /** Laufende Jobs dieses Workers; wird bei jeder Meldung mitgesendet (ohne Angabe: keine `jobs`) */
       running?: () => RunningJobInfo[];
+      /** Selbsttest des Sandbox-Netzes (ohne Angabe: keiner); das Ergebnis geht mit jeder Meldung als `sandboxNet` an den Server */
+      selfTest?: () => Promise<NetCheckResult>;
+      /** Mindestabstand zweier Selbsttests in ms */
+      selfTestMinGapMs?: number;
     },
   ) {
     this.intervalMs = opts.intervalMs ?? SETTINGS_POLL_MS;
@@ -193,6 +202,34 @@ export class WorkerSettings implements SettingsReader {
     return this.ui.prompts[projectId] ?? DEFAULT_PROMPTS;
   }
 
+  /** Letztes Ergebnis des Selbsttests des Sandbox-Netzes */
+  get sandboxNet(): NetCheckResult | undefined {
+    return this.netResult;
+  }
+
+  /**
+   * Startet den Selbsttest (höchstens einen zugleich, Mindestabstand `selfTestMinGapMs`, Standard 30 s; mit `force` ohne Abstand).
+   * Wirft nie. Das Ergebnis geht gleich danach an den Server; die Zusage ist erfüllt, wenn der Test durch ist.
+   */
+  runSelfTest(force = false): Promise<void> {
+    const { selfTest, log } = this.opts;
+    if (!selfTest) return Promise.resolve();
+    if (this.netRunning) return this.netRunning;
+    if (!force && Date.now() - this.netStartedAt < (this.opts.selfTestMinGapMs ?? 30_000)) return Promise.resolve();
+    this.netStartedAt = Date.now();
+    this.netRunning = selfTest()
+      .then((result) => {
+        this.netResult = result;
+        if (!result.ok) log.warn("Selbsttest des Sandbox-Netzes: nicht alles erreichbar", { hosts: result.hosts.filter((h) => !h.ok).map((h) => `${h.host} (${h.reason ?? "?"})`).join(", "), fehler: result.error });
+        else log.info("Selbsttest des Sandbox-Netzes bestanden", { hosts: result.hosts.length });
+      })
+      .catch((error: unknown) => log.warn("Selbsttest des Sandbox-Netzes fehlgeschlagen", { message: error instanceof Error ? error.message : String(error) }))
+      .finally(() => {
+        this.netRunning = undefined;
+      });
+    return this.netRunning.then(() => this.refresh());
+  }
+
   /** Fragt den Server alle `intervalMs`; ein Aufruf reicht. */
   start(): void {
     this.timer ??= setInterval(() => void this.refresh(), this.intervalMs);
@@ -221,8 +258,15 @@ export class WorkerSettings implements SettingsReader {
         "worker.concurrency": base.concurrency,
         "agent.timeoutMs": base.timeoutMs,
         "agent.maxTimeoutMs": base.maxTimeoutMs,
-      }, this.opts.running?.());
+      }, this.opts.running?.(), this.netResult);
       this.ui = this.parse(reply);
+      // Hat die Web-UI den Test angefordert (neuer als das letzte Ergebnis), läuft er im Hintergrund erneut.
+      // Jede Anforderung zählt einmal (auch bei Uhrzeitabweichung zwischen Server und Worker keine Schleife).
+      const requested = Date.parse(reply.selfTestRequestedAt ?? "");
+      if (this.opts.selfTest && Number.isFinite(requested) && requested > this.handledRequest) {
+        this.handledRequest = requested;
+        if (!(requested <= Date.parse(this.netResult?.checkedAt ?? ""))) void this.runSelfTest();
+      }
       if (this.failing) log.info("Einstellungen vom Server wieder abrufbar");
       this.failing = false;
     } catch (error) {
