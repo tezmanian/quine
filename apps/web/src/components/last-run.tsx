@@ -11,7 +11,7 @@ import { useLocale, useT } from "@/i18n/provider";
  * Ende, wenn man schon unten war; sonst erscheint „Zum Ende“. Es wird nur die Box gescrollt, nie die Seite.
  * „Ganzes Log öffnen“ klappt das volle Live-Log auf. Ein gemeinsamer Abruf.
  */
-export function LastRun({ runs }: { runs: LogRun[] }) {
+export function LastRun({ taskId, runs }: { taskId: string; runs: LogRun[] }) {
   const t = useT();
   const locale = useLocale();
   const log = useRunLog(runs);
@@ -97,7 +97,7 @@ export function LastRun({ runs }: { runs: LogRun[] }) {
       <details data-testid="full-log">
         <summary className="cursor-pointer text-sm underline">{t("ga.lastRun.openFull")}</summary>
         <div className="mt-3">
-          <LiveLog runs={runs} log={log} />
+          <LiveLog taskId={taskId} runs={runs} log={log} />
         </div>
       </details>
     </div>

@@ -4,7 +4,6 @@ import { JobRuntime } from "@/components/job-runtime";
 import { LastRun } from "@/components/last-run";
 import { LiveRefresh } from "@/components/live-refresh";
 import { OlderPlan, PlanCard } from "@/components/plan-card";
-import { RunDownloads } from "@/components/run-downloads";
 import { RunPatch } from "@/components/run-patch";
 import { RunReview } from "@/components/run-review";
 import { TaskControls } from "@/components/task-controls";
@@ -17,7 +16,6 @@ import { externalBlockerText } from "@/lib/board";
 import { dependencyWarnings } from "@/lib/dependency-warning";
 import { ticketNumber } from "@/lib/board-card";
 import { showsPatch } from "@/lib/patch";
-import { phaseLabel } from "@/lib/status";
 import { ServerError } from "@/lib/server-client";
 import { GROUP_CHIP, automationLabel, statusChip, statusLabel } from "@/lib/status";
 import { blockedTasks } from "@/lib/task-blocking";
@@ -69,7 +67,7 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
   const external = task.externalBlockers ?? [];
   const waiting = task.blockedBy.length > 0 || external.length > 0;
   const creator = task.createdBy !== undefined && task.createdBy !== "" ? (task.createdByName ?? displayUser(task.createdBy, names)) : undefined;
-  const logRuns = runs.map((r) => ({ id: r.id, phase: r.phase, status: r.status }));
+  const logRuns = runs.map((r) => ({ id: r.id, phase: r.phase, status: r.status, patch: r.patch }));
   const chip = statusChip(task.status);
   // Läuft ein Job der Aufgabe, steht er in den Details (Meldung des Workers, höchstens 60 s alt).
   const running = jobsByTask(settings ? workerInfos(ctx, settings.workers, [task], [project]) : []).get(id);
@@ -131,17 +129,7 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
 
           <section className="space-y-2" aria-label={t("task.lastRun")}>
             <h2 className="text-sm font-semibold">{t("task.lastRun")}</h2>
-            {runs.length > 0 && (
-              <ul className="space-y-1" data-testid="run-downloads">
-                {runs.map((r) => (
-                  <li key={r.id} className="flex flex-wrap items-center gap-3 text-sm">
-                    <span className="text-muted-foreground">{phaseLabel(r.phase, t)}</span>
-                    <RunDownloads taskId={id} run={r} t={t} />
-                  </li>
-                ))}
-              </ul>
-            )}
-            <LastRun runs={logRuns} />
+            <LastRun taskId={id} runs={logRuns} />
           </section>
 
           {(runs.some(showsPatch) || reviews.length > 0 || runs.some((r) => r.summary)) && (
@@ -229,7 +217,7 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
 
           <section className="space-y-3" aria-label={t("task.history")}>
             <h2 className="text-lg font-semibold">{t("task.history")}</h2>
-            <TaskTimeline entries={timeline} />
+            <TaskTimeline taskId={id} runs={runs} entries={timeline} />
           </section>
         </aside>
       </div>

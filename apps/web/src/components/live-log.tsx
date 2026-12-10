@@ -7,7 +7,8 @@ import { summarizeFileChanges } from "@/lib/file-changes";
 import { describeEvent, formatTime, mergeHistory, sortLines, type LogLine } from "@/lib/merge-history";
 import { useFormat, useLocale, useT } from "@/i18n/provider";
 import { phaseLabel, runStatusLabel } from "@/lib/status";
-import type { HistoryEntry, RunHistory } from "@/lib/types";
+import type { HistoryEntry, RunHistory, RunView } from "@/lib/types";
+import { RunDownloads } from "./run-downloads";
 import { useEvents, useQuineEvents } from "./events-provider";
 
 const CHECKS_STYLE: Record<ChecksState, string> = {
@@ -20,6 +21,7 @@ export interface LogRun {
   id: string;
   phase: string;
   status: string;
+  patch?: RunView["patch"];
 }
 
 async function loadHistory(runId: string): Promise<{ lines: LogLine[]; truncated: boolean }> {
@@ -78,7 +80,7 @@ export function useRunLog(runs: LogRun[]): RunLogState {
 }
 
 /** Live-Log der Läufe einer Aufgabe; darüber je Lauf die geänderten Dateien, jede nur einmal (Entscheidung 0010, Punkt 6). */
-export function LiveLog({ runs, log }: { runs: LogRun[]; log: RunLogState }) {
+export function LiveLog({ taskId, runs, log }: { taskId: string; runs: LogRun[]; log: RunLogState }) {
   const t = useT();
   const locale = useLocale();
   const format = useFormat();
@@ -95,9 +97,7 @@ export function LiveLog({ runs, log }: { runs: LogRun[]; log: RunLogState }) {
             <h3 className="text-sm font-medium">
               {phaseLabel(run.phase, t)}{" "}
               <Badge variant="outline">{runStatusLabel(run.status, t)}</Badge>{" "}
-              <a href={`/api/runs/${encodeURIComponent(run.id)}/log`} className="text-xs font-normal underline" data-testid="log-download-run">
-                {t("ga.log.download")}
-              </a>
+              <RunDownloads taskId={taskId} run={{ id: run.id, status: run.status as RunView["status"], patch: run.patch ?? null }} />
             </h3>
             {attempts.length > 0 && (
               <div className="text-sm" data-testid={`checks-${run.phase}`}>
