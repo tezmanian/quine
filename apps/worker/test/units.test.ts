@@ -143,6 +143,18 @@ describe("ServerApi", () => {
     expect(calls.some((c) => c.url.includes("geheim-token"))).toBe(false);
   });
 
+  it("claim: nennt die workerId im Body, sonst lässt er sie weg", async () => {
+    const bodies: unknown[] = [];
+    const fetchFn: typeof fetch = async (_input, init) => {
+      bodies.push(JSON.parse(String(init?.body)));
+      return new Response(null, { status: 204 });
+    };
+    const api = new ServerApi({ baseUrl: "http://s:1/", token: "t", fetch: fetchFn });
+    await api.claim(["plan"], "claude-code", "starker-server");
+    await api.claim(["plan"], "claude-code");
+    expect(bodies).toEqual([{ kinds: ["plan"], agent: "claude-code", workerId: "starker-server" }, { kinds: ["plan"], agent: "claude-code" }]);
+  });
+
   it("events: beide Header; Antwort cancel; Fehlerstatus wird HttpError, ohne Token in der Meldung", async () => {
     let seen: Record<string, string> = {};
     const fetchFn: typeof fetch = async (_u, init) => {
