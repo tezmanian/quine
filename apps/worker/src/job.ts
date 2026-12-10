@@ -4,11 +4,11 @@ import type { WorkerConfig } from "./config.js";
 import { MAX_CHANGED_FILES, changedFiles } from "./git-status.js";
 import { createPatch, type GitBufferRunner } from "./patch.js";
 import { Heartbeat, estimateLockMs } from "./heartbeat.js";
-import { runChecks, type ChecksRun } from "./checks.js";
+import { lastLines, runChecks, type ChecksRun } from "./checks.js";
 import { runSetup } from "./setup.js";
 import { DEFAULT_CHECKS, DEFAULT_PROMPTS, DEFAULT_SETUP, type ChecksSettings, type PromptSettings, type SetupSettings } from "./settings.js";
 import { detectE2e } from "./e2e.js";
-import { MAX_REPO_PROMPT_BYTES, NEEDS_PLAN_FILE, PLAN_FILE, REVIEW_FILE, checksFixPrompt, conflictPrompt, planSchema, promptFor, reviewReport, reviewSchema, repoPromptPath, type PlanResult, type PromptRole, type RoleParts, type SetupState } from "./prompts.js";
+import { MAX_REPO_PROMPT_BYTES, NEEDS_PLAN_FILE, PLAN_FILE, REVIEW_FILE, checksFixPrompt, conflictPrompt, neutralizeData, planSchema, promptFor, reviewReport, reviewSchema, repoPromptPath, type PlanResult, type PromptRole, type RoleParts, type SetupState } from "./prompts.js";
 import { finishMerge, startMerge, type MergeEnv, type MergeStart } from "./merge.js";
 import { PushError, PushRejectedError, SAFE_GIT_ARGS, assertCloneConfig, baseGitEnv, commitAndPush, runGit, scrubSecrets, type GitRunner } from "./push.js";
 import { authSecrets, mergeSecrets, type NamedSecret, type SecretPatternMode } from "./secrets.js";
@@ -141,6 +141,8 @@ export class JobRun {
   private limit = false;
   /** Rot nach allen Runden (oder Zeitgrenze): Meldung des Fehlschlags; es gibt keinen Push */
   private checksFailure: string | undefined;
+  /** Ende der Ausgabe der roten Prüfung (entschärft, maskiert, im Codeblock) für den Fehlerkommentar; nicht für `unresolved` */
+  private checksTail: string | undefined;
   /** Grund (eine Zeile, von Secrets bereinigt), wenn die Vorbereitung der Sandbox fehlgeschlagen ist */
   private setupFailure: string | undefined;
   /** Bricht einen laufenden Prüfbefehl ab (Abbruch, Beenden des Workers) */
@@ -449,10 +451,20 @@ export class JobRun {
       }
       const minutes = Math.max(1, Math.round(checks.timeoutMs / 60_000));
       say(result.timedOut ? `rot: Zeitgrenze von ${minutes} min erreicht (${where})` : `rot: Code ${result.code} (${where})`);
+      // Ende der Ausgabe ins Live-Log (ohne Präfix, sonst läse die Web-UI es als Status); die Live-Zeilen sind auf 400 begrenzt
+      const tailOut = lastLines(this.scrub(result.tail)).map((l) => neutralizeData(this.scrub(l)));
+      if (tailOut.length > 0) {
+        this.sender.push({ type: "message", text: `Ende der Ausgabe (letzte ${tailOut.length} Zeilen):` });
+        for (const l of tailOut) this.sender.push({ type: "message", text: `  ${l}` });
+      }
       if (round >= checks.maxRounds || result.timedOut) {
         this.checksFailure = result.timedOut
           ? `Prüfung vor dem Push rot: Zeitgrenze von ${minutes} min erreicht (Einstellung checks.timeoutMinutes)`
           : `Prüfung vor dem Push rot (nach ${round} von ${checks.maxRounds} Nachbesserungen), kein Push`;
+        if (tailOut.length > 0) {
+          const block = tailOut.join("\n").replaceAll("```", "ʼʼʼ");
+          this.checksTail = `Ende der Ausgabe (letzte ${tailOut.length} Zeilen):\n\`\`\`\n${block.length > 4000 ? `…${block.slice(-3999)}` : block}\n\`\`\``;
+        }
         return done;
       }
       say(`Nachbesserung ${round + 1} von ${checks.maxRounds}`);
@@ -646,7 +658,7 @@ export class JobRun {
     else if (runError !== undefined) error = `Fehler im Worker: ${firstLine(describeError(runError))}`;
     else if (done === undefined) error = "Der Agent hat den Lauf ohne done-Ereignis beendet";
     else if (!done.ok) error = done.summary;
-    else if (this.checksFailure !== undefined && this.merge === undefined) error = this.checksFailure; // beim Konfliktlauf: „nicht gelöst“ statt Fehlschlag
+    else if (this.checksFailure !== undefined && this.merge === undefined) error = this.checksTail === undefined ? this.checksFailure : `${this.checksFailure}\n\n${this.checksTail}`; // beim Konfliktlauf: „nicht gelöst“ statt Fehlschlag
 
     let result: CompleteResult | undefined;
     if (error === undefined && done !== undefined && ws !== undefined) {
@@ -678,7 +690,7 @@ export class JobRun {
       const afterPatch = this.cancelledByServer();
       if (afterPatch !== undefined) return { kind: "cancelled", reason: afterPatch };
     }
-    const message = firstLine(error);
+    const message = this.checksTail !== undefined && error.endsWith(this.checksTail) ? `${firstLine(error)}\n\n${this.checksTail}` : firstLine(error); // der Fehlerkommentar bekommt das Ende der Prüfausgabe (mehrzeilig)
     const reported = await this.report(() => this.deps.api.fail(job.id, this.lockToken, message));
     if (reported.status === "lock-lost") return { kind: "cancelled", reason: "lock-lost" };
     if (reported.status !== "ok") return { kind: "unreported", error: message };
