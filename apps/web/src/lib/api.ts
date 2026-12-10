@@ -1,7 +1,7 @@
 import "server-only";
 import { ServerError, serverFetch } from "./server-client";
 import type { MainRedAlert } from "./auto-merge";
-import type { MeView, Plan, ProviderInfo, SessionResult, StartLoginResult, UserName, UserView, UserRoleName, PluginConfigView, PluginSummary, Project, Run, RunHistory, RunReview, RunView, PlanReviewView, ProjectSettingsView, FlakyTestEntry, SettingsHistoryEntry, SettingsView, TaskView, OneTimePasswordResult, WorkerAssignment } from "./types";
+import type { MeView, Plan, ProviderInfo, SessionResult, StartLoginResult, UserName, UserView, UserRoleName, PluginConfigView, PluginSummary, Project, Run, RunHistory, RunReview, RunView, PlanReviewView, ProjectSettingsView, FlakyTestEntry, SettingsHistoryEntry, SettingsView, TaskView, ClarificationView, OneTimePasswordResult, WorkerAssignment } from "./types";
 
 const enc = encodeURIComponent;
 
@@ -37,6 +37,19 @@ export const updateProject = (id: string, body: Record<string, unknown>): Promis
 export const createTask = (body: Record<string, unknown>): Promise<TaskView> => serverFetch("/api/tasks", { method: "POST", body });
 export const taskAction = (id: string, action: "cancel" | "retry" | "start" | "pause" | "resume", body?: unknown): Promise<TaskView> =>
   serverFetch(`/api/tasks/${enc(id)}/${action}`, { method: "POST", body: body ?? {} });
+/** Verlauf der Klärung; `undefined`, wenn es keinen gibt oder der Server ihn nicht liefert (älterer Server). */
+export async function getClarification(taskId: string): Promise<ClarificationView | undefined> {
+  try {
+    return (await serverFetch<ClarificationView | null>(`/api/tasks/${enc(taskId)}/clarification`)) ?? undefined;
+  } catch (error) {
+    if (error instanceof ServerError && error.status === 404) return undefined;
+    throw error;
+  }
+}
+export const answerQuestions = (taskId: string, answers: { number: number | null; text: string }[]): Promise<TaskView> =>
+  serverFetch(`/api/tasks/${enc(taskId)}/answers`, { method: "POST", body: { answers } });
+export const clarificationAction = (taskId: string, action: "proceed" | "abort"): Promise<TaskView> =>
+  serverFetch(`/api/tasks/${enc(taskId)}/${action}`, { method: "POST", body: {} });
 export const ignoreDependency = (taskId: string, dependencyId: string): Promise<TaskView> =>
   serverFetch(`/api/tasks/${enc(taskId)}/ignore-dependency`, { method: "POST", body: { dependencyId } });
 export const approvePlan = (planId: string, body: Record<string, unknown>): Promise<unknown> => serverFetch(`/api/plans/${enc(planId)}/approve`, { method: "POST", body });

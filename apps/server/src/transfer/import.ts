@@ -10,6 +10,7 @@ import type { Actor, AuthService } from "../auth.js";
 import type { CiRepair } from "../ci-repair.js";
 import type { DependencyIgnoreLog } from "../dependency-ignore-log.js";
 import { ApiError } from "../errors.js";
+import type { Clarifications } from "../clarifications.js";
 import type { Intake, TaskIntakeExport } from "../intake.js";
 import type { PatchStore } from "../patch-store.js";
 import type { PluginAdmin } from "../plugin-admin.js";
@@ -136,6 +137,8 @@ export interface ImportDeps {
   ignoreLog?: Pick<DependencyIgnoreLog, "importState">;
   review: Pick<ReviewFeedbackIntake, "importState">;
   reviewAgent: Pick<ReviewAgent, "importState">;
+  /** Verlauf der Klärung (Entscheidung 0034); ohne: wird nicht übernommen */
+  clarifications?: Pick<Clarifications, "importState">;
   /** Nur mit auth-Plugin */
   auth?: Pick<AuthService, "importUsers" | "endSessionsOf"> | undefined;
   /** Ist das Plugin geladen? */
@@ -227,6 +230,7 @@ interface FilePlan {
   ignored: Record<Id, NonNullable<ExportedTask["state"]["ignoredLog"]>>;
   reviews: Record<Id, NonNullable<ExportedTask["state"]["reviews"]>>;
   reviewAgent: Record<Id, NonNullable<ExportedTask["state"]["reviewAgent"]>>;
+  clarifications: Record<Id, NonNullable<ExportedTask["state"]["clarifications"]>>;
   settings: Record<Id, Record<string, number | boolean>>;
 }
 
@@ -574,7 +578,7 @@ export class ImportService {
     const skipped: SkippedEntry[] = [];
     const warnings: string[] = [];
     const skip = (kind: SkippedEntry["kind"], id: string, reason: string): void => void skipped.push({ kind, id, reason });
-    const plan: FilePlan = { events: [], patches: [], intake: { since: {}, tasks: {} }, ci: {}, ignored: {}, reviews: {}, reviewAgent: {}, settings: {} };
+    const plan: FilePlan = { events: [], patches: [], intake: { since: {}, tasks: {} }, ci: {}, ignored: {}, reviews: {}, reviewAgent: {}, clarifications: {}, settings: {} };
     let ended: string[] = [];
     let incomplete = false;
     const missing = new Set<string>();
@@ -675,6 +679,7 @@ export class ImportService {
     if (deps.ignoreLog) await step("ignored-dependencies.json", () => deps.ignoreLog?.importState(plan.ignored) ?? Promise.resolve());
     await step("reviews.json", () => deps.review.importState(plan.reviews));
     await step("review-agent.json", () => deps.reviewAgent.importState(plan.reviewAgent));
+    if (deps.clarifications) await step("clarifications.json", () => deps.clarifications?.importState(plan.clarifications) ?? Promise.resolve());
     const values = { projects: plan.settings, ...(decisions.global && file.global ? { global: file.global.settings, ...(file.global.workers ? { workers: file.global.workers } : {}) } : {}) };
     if (Object.keys(values.projects).length > 0 || "global" in values) {
       await step("settings.json", async () => {
@@ -777,5 +782,6 @@ export class ImportService {
     if (t.state.ignoredLog && adopt) plan.ignored[t.task.id] = t.state.ignoredLog;
     if (t.state.reviews) plan.reviews[t.task.id] = t.state.reviews;
     if (t.state.reviewAgent) plan.reviewAgent[t.task.id] = t.state.reviewAgent;
+    if (t.state.clarifications) plan.clarifications[t.task.id] = t.state.clarifications;
   }
 }

@@ -60,6 +60,11 @@ export const ROUTE_ACCESS: Readonly<Record<string, Access>> = {
   "POST /api/tasks/:id/pause": "member",
   "POST /api/tasks/:id/resume": "member",
   "POST /api/tasks/:id/ignore-dependency": "member",
+  // Klärung im Ticket (Entscheidung 0034): Antworten, mit Annahmen weiter, abbrechen
+  "GET /api/tasks/:id/clarification": "viewer",
+  "POST /api/tasks/:id/answers": "member",
+  "POST /api/tasks/:id/proceed": "member",
+  "POST /api/tasks/:id/abort": "member",
   "POST /api/plans/:id/approve": "member",
   "POST /api/plans/:id/reject": "member",
   // Projekte, Einstellungen, Plugin-Konfiguration, Patch löschen
@@ -111,6 +116,7 @@ export const UI_ACTIONS = {
   createTask: ["POST /api/tasks"],
   decidePlan: ["POST /api/plans/:id/approve", "POST /api/plans/:id/reject"],
   ignoreDependency: ["POST /api/tasks/:id/ignore-dependency"],
+  answerQuestions: ["POST /api/tasks/:id/answers", "POST /api/tasks/:id/proceed", "POST /api/tasks/:id/abort"],
   cancelTask: ["POST /api/tasks/:id/cancel"],
   retryTask: ["POST /api/tasks/:id/retry"],
   startTask: ["POST /api/tasks/:id/start"],

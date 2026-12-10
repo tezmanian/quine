@@ -219,6 +219,31 @@ export interface ProviderInfo {
   kind: "redirect" | "form";
 }
 
+/** Eine Frage der Klärung (Entscheidung 0034) */
+export interface ClarificationQuestion {
+  number: number;
+  text: string;
+  options: string[];
+  assumption: string;
+  requiresHuman: boolean;
+}
+
+/** Verlauf der Klärung einer Aufgabe (`GET /api/tasks/:id/clarification`); `null`, wenn es keinen gibt */
+export interface ClarificationView {
+  open: boolean;
+  round?: { n: number; askedAt: string; questions: ClarificationQuestion[]; remindedAt?: string };
+  history: {
+    round: number;
+    askedAt: string;
+    resolvedAt?: string;
+    resolution: "open" | "answers" | "proceed" | "timeout" | "cancelled";
+    questions: ClarificationQuestion[];
+    answers: { number: number | null; text: string }[];
+  }[];
+  maxRounds: number;
+  unverified: number;
+}
+
 export type UserRoleName = "viewer" | "member" | "admin";
 
 /** Aktionen der Oberfläche; die Namen kommen vom Server (`UI_ACTIONS` in `apps/server/src/roles.ts`). */
@@ -226,6 +251,7 @@ export type UiActionName =
   | "createTask"
   | "decidePlan"
   | "ignoreDependency"
+  | "answerQuestions"
   | "cancelTask"
   | "retryTask"
   | "startTask"

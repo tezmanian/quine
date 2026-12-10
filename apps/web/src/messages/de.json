@@ -37,7 +37,10 @@
     "taskResumed": "Aufgabe fortgesetzt",
     "unexpected": "Unerwarteter Fehler in der Web-Oberfläche",
     "pluginNotFound": "Plugin {name} nicht gefunden",
-    "netCheckRequested": "Prüfung angefordert: Der Worker führt sie bei seiner nächsten Abfrage aus (bis zu einer Minute); danach Seite neu laden."
+    "netCheckRequested": "Prüfung angefordert: Der Worker führt sie bei seiner nächsten Abfrage aus (bis zu einer Minute); danach Seite neu laden.",
+    "answered": "Antwort gespeichert: Quine plant weiter",
+    "proceeded": "Quine plant mit den Annahmen weiter",
+    "aborted": "Aufgabe abgebrochen"
   },
   "meta": {
     "description": "Aufgaben an Coding-Agenten geben, Pläne freigeben, Ergebnisse prüfen"
@@ -54,7 +57,7 @@
   "status": {
     "new": "Neu",
     "triage": "Einordnung",
-    "waiting-for-info": "Wartet auf Angaben",
+    "waiting-for-info": "Rückfrage",
     "planning": "Wird geplant",
     "awaiting-approval": "Plan wartet auf Freigabe",
     "approved": "Freigegeben, wartet auf Start",
@@ -1088,6 +1091,27 @@
     "planningLimit": {
       "off": "Prüfer aus: Der Plan geht wie bisher direkt zur Freigabe.",
       "text": "Höchstens {runs} Prüfläufe je Aufgabe ({critics} × ({rounds} + 1)); bei Überarbeitungen kommen bis zu {planRuns} Planer-Läufe dazu."
+    },
+    "planning_qa_mode": {
+      "label": "Rückfragen vor dem Plan",
+      "description": "Ob der Planer vor dem Plan zurückfragen darf (Entscheidung 0034). Aus: Der Planer fragt nicht, wie bisher. Bei Bedarf fragen (Standard): Ist etwas unklar, stellt er Fragen; die Aufgabe geht in „Rückfrage“, die Fragen stehen im Ticket und in der Web-UI, und Berechtigte antworten dort. Immer mindestens eine Runde: Der Planer muss mindestens einmal fragen (z. B. für Brainstorm-Skills).",
+      "options": {
+        "off": "Aus",
+        "ask": "Bei Bedarf fragen",
+        "always": "Immer mindestens eine Runde"
+      }
+    },
+    "planning_qa_maxRounds": {
+      "label": "Höchstzahl der Rückfrage-Runden",
+      "description": "Wie viele Runden Fragen und Antworten es je Aufgabe höchstens gibt. Danach fragt der Planer nicht mehr zurück, sondern plant und nennt offene Punkte unter „Risiken“."
+    },
+    "planning_qa_remindAfterDays": {
+      "label": "Erinnerung an offene Fragen (Tage)",
+      "description": "Nach so vielen Tagen ohne Antwort schreibt Quine einmal eine Erinnerung ins Ticket. 0 = keine Erinnerung. Eine Pause der Aufgabe hält die Zeit an."
+    },
+    "planning_qa_timeoutDays": {
+      "label": "Frist für Antworten (Tage)",
+      "description": "Nach so vielen Tagen ohne Antwort plant Quine mit den Annahmen des Planers weiter und vermerkt das im Ticket. 0 = nie. Offene Fragen, die nur ein Mensch beantworten darf, haben keine Frist: Die Aufgabe bleibt in „Rückfrage“. Eine Pause der Aufgabe hält die Zeit an."
     }
   },
   "plugins": {
@@ -1220,5 +1244,33 @@
       "neverReported": "Zugewiesen, aber noch nie gemeldet",
       "neverReportedHint": "Diese Kennungen stehen in der Liste eines Projekts, haben sich aber seit dem Start des Servers nicht gemeldet."
     }
+  },
+  "clarification": {
+    "title": "Rückfrage",
+    "round": "Runde {n} von höchstens {max}",
+    "intro": "Quine braucht Angaben, bevor ein Plan entsteht. Antworte zu einer oder mehreren Fragen; mit der ersten Antwort wird weitergeplant. Unbeantwortete Fragen gelten mit der Annahme.",
+    "assumption": "Annahme ohne Antwort: {text}",
+    "noAssumption": "keine Annahme",
+    "options": "Antwortmöglichkeiten: {list}",
+    "requiresHuman": "Nur ein Mensch darf diese Frage beantworten (keine Frist)",
+    "answerLabel": "Antwort zu Frage {number}",
+    "freeLabel": "Freie Antwort (optional)",
+    "send": "Antworten senden",
+    "proceed": "Mit Annahmen weiter",
+    "abort": "Abbrechen",
+    "noAnswer": "Bitte mindestens eine Antwort eingeben",
+    "noPermission": "Antworten dürfen nur Berechtigte. Du kannst die Fragen lesen.",
+    "reminded": "Erinnerung am {at} gesendet",
+    "unverified": "{count} Kommentar(e) im Ticket von nicht berechtigten Personen wurden nicht berücksichtigt.",
+    "history": "Verlauf der Klärung",
+    "historyRound": "Runde {n}",
+    "resolution_open": "offen",
+    "resolution_answers": "beantwortet",
+    "resolution_proceed": "weiter mit Annahmen",
+    "resolution_timeout": "Frist abgelaufen, weiter mit Annahmen",
+    "resolution_cancelled": "abgebrochen",
+    "answerText": "Antwort: {text}",
+    "answerAssumed": "Keine Antwort, die Annahme gilt",
+    "freeAnswer": "Freie Antwort: {text}"
   }
 }

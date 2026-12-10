@@ -37,7 +37,10 @@
     "taskResumed": "Task resumed",
     "unexpected": "Unexpected error in the web interface",
     "pluginNotFound": "Plugin {name} not found",
-    "netCheckRequested": "Check requested: the worker runs it on its next poll (up to a minute); reload the page afterwards."
+    "netCheckRequested": "Check requested: the worker runs it on its next poll (up to a minute); reload the page afterwards.",
+    "answered": "Answer saved: Quine keeps planning",
+    "proceeded": "Quine keeps planning with the assumptions",
+    "aborted": "Task cancelled"
   },
   "meta": {
     "description": "Give tasks to coding agents, approve plans, review results"
@@ -54,7 +57,7 @@
   "status": {
     "new": "New",
     "triage": "Triage",
-    "waiting-for-info": "Waiting for information",
+    "waiting-for-info": "Question",
     "planning": "Being planned",
     "awaiting-approval": "Plan awaiting approval",
     "approved": "Approved, waiting to start",
@@ -1088,6 +1091,27 @@
     "planningLimit": {
       "off": "Reviewers off: the plan goes straight to approval as before.",
       "text": "At most {runs} review runs per task ({critics} × ({rounds} + 1)); with revisions up to {planRuns} planner runs are added."
+    },
+    "planning_qa_mode": {
+      "label": "Questions before the plan",
+      "description": "Whether the planner may ask questions before the plan (decision 0034). Off: the planner does not ask, as before. Ask when needed (default): if something is unclear it asks; the task moves to “Question”, the questions appear in the ticket and in the web UI, and authorised people answer there. Always at least one round: the planner must ask at least once (e.g. for brainstorming skills).",
+      "options": {
+        "off": "Off",
+        "ask": "Ask when needed",
+        "always": "Always at least one round"
+      }
+    },
+    "planning_qa_maxRounds": {
+      "label": "Maximum question rounds",
+      "description": "How many rounds of questions and answers there are per task at most. After that the planner no longer asks but plans and lists open points under “Risks”."
+    },
+    "planning_qa_remindAfterDays": {
+      "label": "Reminder for open questions (days)",
+      "description": "After this many days without an answer Quine writes one reminder in the ticket. 0 = no reminder. Pausing the task stops the clock."
+    },
+    "planning_qa_timeoutDays": {
+      "label": "Deadline for answers (days)",
+      "description": "After this many days without an answer Quine plans on with the planner’s assumptions and notes it in the ticket. 0 = never. Open questions that only a human may answer have no deadline: the task stays in “Question”. Pausing the task stops the clock."
     }
   },
   "plugins": {
@@ -1220,5 +1244,33 @@
       "neverReported": "Assigned but never reported",
       "neverReportedHint": "These identifiers are in a project's list but have not reported since the server started."
     }
+  },
+  "clarification": {
+    "title": "Question",
+    "round": "Round {n} of at most {max}",
+    "intro": "Quine needs some information before a plan is made. Answer one or more questions; the first answer lets planning continue. Unanswered questions use the assumption.",
+    "assumption": "Assumption without an answer: {text}",
+    "noAssumption": "no assumption",
+    "options": "Possible answers: {list}",
+    "requiresHuman": "Only a human may answer this question (no deadline)",
+    "answerLabel": "Answer to question {number}",
+    "freeLabel": "Free answer (optional)",
+    "send": "Send answers",
+    "proceed": "Continue with assumptions",
+    "abort": "Cancel",
+    "noAnswer": "Please enter at least one answer",
+    "noPermission": "Only authorised people may answer. You can read the questions.",
+    "reminded": "Reminder sent on {at}",
+    "unverified": "{count} comment(s) in the ticket from people who are not authorised were not taken into account.",
+    "history": "History of the clarification",
+    "historyRound": "Round {n}",
+    "resolution_open": "open",
+    "resolution_answers": "answered",
+    "resolution_proceed": "continued with assumptions",
+    "resolution_timeout": "deadline passed, continued with assumptions",
+    "resolution_cancelled": "cancelled",
+    "answerText": "Answer: {text}",
+    "answerAssumed": "No answer, the assumption applies",
+    "freeAnswer": "Free answer: {text}"
   }
 }

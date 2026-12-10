@@ -46,6 +46,14 @@ Liste von GitHub-Logins (Groß-/Kleinschreibung egal), Standard **leer**. **Leer
 
 `approvers` gilt auch für PR-Reviews: Ein Review „Changes requested“ am PR von Quine löst nur dann einen Änderungswunsch aus, wenn der Autor in der Liste steht (bei leerer Liste: jeder, den das GitHub-SCM-Plugin durchlässt, also OWNER, MEMBER oder COLLABORATOR). Projekte ohne dieses Tracker-Plugin übernehmen keine Änderungswünsche aus Reviews.
 
+### Konfiguration `requesters` und `botLogins` (Rückfragen, Entscheidung 0034)
+
+```json
+{ "requesters": ["carol"], "botLogins": ["ci-helper"] }
+```
+
+Antworten auf Rückfragen von Quine im Ticket (`1: …`, freier Text, `/quine weiter`, `/quine abbrechen`) zählen nur von Logins aus `requesters` und `approvers` zusammen. **Sind beide leer, antwortet im Ticket niemand** (nur die Web-UI); das ist Absicht (fail closed). Kommentare von Quine selbst, mit Quine-Markierung und von Bot-Konten zählen nie, auch wenn das Konto in einer der Listen steht: Logins auf `[bot]` und die in `botLogins` gelten als Bot.
+
 ## Fehler
 
 Alle Fehler sind `TrackerError` mit deutscher Meldung. Das Token steht in keiner Meldung.

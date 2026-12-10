@@ -133,13 +133,14 @@ export const LABEL_INSTRUCTIONS = [
 ].join("\n");
 
 /** Kommentar mit dem Plan zur Freigabe. Reine Funktion; Länge höchstens `MAX_COMMENT`, Kopf, Link und Markierung bleiben immer. */
-export function planComment(plan: Plan, task: Pick<Task, "id">, webPublicUrl: string, labelDecision = false, reviews = ""): string {
+export function planComment(plan: Plan, task: Pick<Task, "id">, webPublicUrl: string, labelDecision = false, reviews = "", clarified = false): string {
   const url = `${webPublicUrl.replace(/\/+$/, "")}/tasks/${task.id}`;
   // Hat die Planprüfung den Plan automatisch freigegeben (Entscheidung 0029 C), gibt es nichts mehr zu entscheiden.
   const byReviewers = plan.approval?.by === "system" && plan.approval.decision === "approved";
   const head = byReviewers ? "## Plan, freigegeben durch Prüfer\n\n" : "## Plan zur Freigabe\n\n";
   const approvalNote = byReviewers ? `\n\nFreigegeben durch Prüfer (${oneLine(plan.approval?.comment ?? "")}).` : "";
-  const tail = `${approvalNote}${labelDecision && !byReviewers ? `\n\n${LABEL_INSTRUCTIONS}` : ""}\n\nAufgabe in der Web-UI: ${url}\n\n${marker("plan", task.id, plan.id)}`;
+  const clarifiedNote = clarified ? "\n\nDer Plan beruht auf der Klärung (Rückfragen und Antworten) in den Kommentaren oben; der Verlauf steht auch in der Web-UI." : "";
+  const tail = `${approvalNote}${clarifiedNote}${labelDecision && !byReviewers ? `\n\n${LABEL_INSTRUCTIONS}` : ""}\n\nAufgabe in der Web-UI: ${url}\n\n${marker("plan", task.id, plan.id)}`;
   const summary = neutralize(plan.summary).trim();
   const content = [
     `### Zusammenfassung\n\n${summary === "" ? "–" : summary}`,

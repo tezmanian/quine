@@ -165,6 +165,8 @@ const taskStatus = z.enum(TASK_STATUSES);
 const runStatus = z.enum(["queued", "running", "succeeded", "failed", "cancelled", "limit-paused"]);
 
 const reasonBody = z.object({ reason: z.string().optional() }).strict();
+/** Antworten auf Rückfragen (Entscheidung 0034): `number` null = freier Text; Länge und Nummern prüft `Clarifications.answerFromWeb` */
+const answersBody = z.object({ answers: z.array(z.object({ number: z.number().int().nullable(), text: z.string() }).strict()).max(50) }).strict();
 const ignoreDependencyBody = z.object({ dependencyId: z.string().trim().min(1), by: z.string().trim().min(1).default("operator") }).strict();
 const approveBody = z.object({ by: z.string().trim().min(1).default("operator"), comment: z.string().optional() }).strict();
 const rejectBody = z
@@ -519,6 +521,32 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
     return c.json(await taskView(storage, (await storage.tasks.get(task.id)) ?? task));
   });
   api.post("/tasks/:id/start", async (c) => c.json(await taskView(storage, await tasks.startTask(c.req.param("id")))));
+  // Klärung im Ticket (Entscheidung 0034): dieselbe Prüfung wie im Ticket läuft im Dienst (Status, Runde, Nummern, Längen, Entschärfung)
+  api.get("/tasks/:id/clarification", async (c) => {
+    const task = await storage.tasks.get(c.req.param("id"));
+    if (!task) throw notFound("Aufgabe", c.req.param("id"));
+    return c.json((await quine.clarifications.view(task)) ?? null);
+  });
+  api.post("/tasks/:id/answers", async (c) => {
+    const { answers } = await readBody(c, answersBody);
+    const id = c.req.param("id");
+    await requireTask(quine, id);
+    await quine.clarifications.answerFromWeb(id, { answers, by: actorOf(c).displayName });
+    return c.json(await taskView(storage, (await storage.tasks.get(id)) as Task));
+  });
+  api.post("/tasks/:id/proceed", async (c) => {
+    const id = c.req.param("id");
+    await requireTask(quine, id);
+    await quine.clarifications.proceedFromWeb(id, actorOf(c).displayName);
+    return c.json(await taskView(storage, (await storage.tasks.get(id)) as Task));
+  });
+  api.post("/tasks/:id/abort", async (c) => {
+    const id = c.req.param("id");
+    const task = await storage.tasks.get(id);
+    if (!task) throw notFound("Aufgabe", id);
+    if (task.status !== "waiting-for-info") throw new ApiError(409, "invalid_state", `Die Aufgabe ist im Status ${task.status}: Abbrechen der Rückfrage geht nur in „Rückfrage“`);
+    return c.json(await taskView(storage, await tasks.cancelTask(id, `abgebrochen in der Web-UI (${actorOf(c).displayName})`)));
+  });
   api.post("/tasks/:id/pause", async (c) => {
     await tasks.pauseTask(c.req.param("id"), actorOf(c).displayName);
     return c.json(await taskView(storage, (await storage.tasks.get(c.req.param("id"))) as Task));
