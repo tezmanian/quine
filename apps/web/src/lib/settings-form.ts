@@ -288,8 +288,8 @@ export interface Origin {
   text: string;
 }
 
-/** Schlüssel, die der Worker mit `POST /worker/settings` meldet */
-const REPORTED_KEYS = ["worker.concurrency", "agent.timeoutMs"] as const;
+/** Globale Schlüssel, die der Worker mit `POST /worker/settings` meldet (die Kapazität gilt je Worker, nicht global) */
+const REPORTED_KEYS = ["agent.timeoutMs"] as const;
 const isReported = (key: string): key is (typeof REPORTED_KEYS)[number] => (REPORTED_KEYS as readonly string[]).includes(key);
 
 /**

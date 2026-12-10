@@ -3,6 +3,7 @@ import type { I18nCtx } from "@/i18n/ctx";
 import type { TFunction } from "@/i18n/translate";
 import { describeOrigin, describeProjectOrigin, fieldFromDef, formatValue, inputValue, sourceLabel, timeoutWarning } from "./settings-form";
 import type { ProjectSettingEntry, SettingsView } from "./types";
+import { RANDOM_WORKER_ID, CONCURRENCY_MAX, CONCURRENCY_MIN, concurrencySourceLabel, workerConcurrency, type ConcurrencySource } from "./worker-concurrency";
 
 /*
  * Texte der Einstellungen: Der Server liefert deutsche Texte (Register in apps/server/src/settings.ts). Die Web-UI übersetzt sie über
@@ -58,18 +59,27 @@ export interface WorkerRow {
   /** Status als Schlüssel (`workers.status.<status>`), angezeigt als Text, nie nur als Farbe */
   status: "reachable" | "unreachable";
   values: { key: string; label: string; text: string }[];
+  /** Kapazität dieses Workers: Eingabe (`ui`), wirksamer Wert und Quelle (Text) */
+  concurrency: { ui: number | null; effective: number; source: ConcurrencySource; sourceText: string; min: number; max: number; randomId: boolean };
   jobs: { jobId: string; taskId: string; kind: string; startedAt: string; href: string }[];
 }
 
 /** Ein Eintrag je gemeldetem Worker, jüngste Meldung zuerst, bei Gleichstand nach Kennung. */
-export function workerRows(view: Pick<SettingsView, "workers" | "registry">, ctx: I18nCtx): WorkerRow[] {
+export function workerRows(view: Pick<SettingsView, "workers" | "registry" | "workerConcurrency">, ctx: I18nCtx): WorkerRow[] {
   const sorted = [...view.workers].sort((a, b) => b.reportedAt.localeCompare(a.reportedAt) || a.workerId.localeCompare(b.workerId));
   return sorted.map((w) => ({
     workerId: w.workerId,
     reportedAt: ctx.format.dateTime(w.reportedAt),
     reachable: w.reachable,
     status: w.reachable ? "reachable" : "unreachable",
-    values: (["worker.concurrency", "agent.timeoutMs"] as const).flatMap((key) => {
+    concurrency: {
+      ...workerConcurrency(w),
+      sourceText: concurrencySourceLabel(workerConcurrency(w).source, ctx.t),
+      min: view.workerConcurrency?.min ?? CONCURRENCY_MIN,
+      max: view.workerConcurrency?.max ?? CONCURRENCY_MAX,
+      randomId: RANDOM_WORKER_ID.test(w.workerId),
+    },
+    values: (["agent.timeoutMs"] as const).flatMap((key) => {
       const def = view.registry.find((d) => d.key === key);
       const effective = w.effective[key];
       if (!def) return [];

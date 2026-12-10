@@ -181,6 +181,7 @@ export async function prepareWorker(options: StartOptions = {}): Promise<Prepare
     api,
     base,
     log,
+    ...(config.workerId ? { workerId: config.workerId } : {}),
     running: () => self.worker?.runningJobs() ?? [],
     selfTest: () => runNetSelfTest({ sandbox, networkAllow, probeDir: config.probeDir, log }),
   });

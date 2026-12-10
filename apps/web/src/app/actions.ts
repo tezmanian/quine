@@ -11,6 +11,7 @@ import { fieldsFromSchema, parseFormValues, unknownKeys, type FormValues } from 
 import { pausePatch } from "@/lib/pause";
 import { createProjectBody, updateProjectBody } from "@/lib/project-form";
 import { patchFromForm, resetPatch } from "@/lib/settings-form";
+import { parseConcurrencyInput } from "@/lib/worker-concurrency";
 import { ServerError, forwardedForOf } from "@/lib/server-client";
 import { AUTH_COOKIE, NEXT_COOKIE, authCookieOptions, callbackUrl, isSecure, nextCookieOptions, packNext, safeNext } from "@/lib/auth";
 import { getAuthState } from "@/lib/auth-mode";
@@ -315,6 +316,27 @@ export async function saveSettingsAction(prev: ActionState | undefined, form: Fo
   }
   revalidatePath("/settings");
   return { ok: true, message: await tr("actions.savedWorkers") };
+}
+
+/**
+ * Kapazität („Gleichzeitige Jobs“) eines Workers speichern oder zurücksetzen (`PATCH /api/workers/:id/settings`). Felder: `workerId`,
+ * `value` (1 bis 8; leer setzt zurück) und `reset` (Knopf „Zurücksetzen“). Der Server prüft nochmals und verlangt dieselbe Rolle wie `saveSettings`.
+ */
+export async function saveWorkerConcurrencyAction(_prev: ActionState | undefined, form: FormData): Promise<ActionState> {
+  const workerId = text(form, "workerId");
+  if (workerId === "") return { ok: false, error: await tr("actions.unknownSetting") };
+  const { t } = await getT();
+  const reset = text(form, "reset") !== "";
+  const parsed = reset ? ({ ok: true, value: null } as const) : parseConcurrencyInput(text(form, "value"), t);
+  if (!parsed.ok) return { ok: false, error: parsed.error, fieldErrors: { value: parsed.error } };
+  try {
+    await api.patchWorkerSettings(workerId, { "worker.concurrency": parsed.value });
+  } catch (error) {
+    return await fail(error);
+  }
+  revalidatePath("/workers");
+  revalidatePath("/settings");
+  return { ok: true, message: await tr(parsed.value === null ? "actions.resetDone" : "actions.savedWorkers") };
 }
 
 /** „Zurücksetzen“: nimmt den in der UI gesetzten Wert zurück; dann gilt wieder Umgebung/Datei bzw. der Standard. */

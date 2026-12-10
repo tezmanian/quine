@@ -139,6 +139,8 @@ export interface WorkerSettingsReport {
   sandboxNet?: SandboxNetReport;
   /** Vom Server berechnet: letzte Meldung jünger als 5 Minuten */
   reachable: boolean;
+  /** In der UI für diesen Worker gesetzte Kapazität (`null` = nicht gesetzt; fehlt bei älteren Servern) */
+  concurrencyUi?: number | null;
 }
 
 export type SandboxNetReason = "not-allowed" | "not-public" | "dns" | "timeout" | "port" | "error" | "not-checked";
@@ -161,6 +163,8 @@ export interface SettingsView {
   projects: Record<string, Record<string, SettingValue>>;
   /** Letzte Meldungen der Worker (nur Arbeitsspeicher des Servers) */
   workers: WorkerSettingsReport[];
+  /** Kapazität je Worker (`worker.concurrency` ist keine globale Einstellung): UI-Werte je Kennung, Standard und Grenzen */
+  workerConcurrency?: { ui: Record<string, number>; default: number; min: number; max: number };
   registry: SettingDef[];
   sections: SettingsSectionDef[];
 }

@@ -363,7 +363,8 @@
       "title": "Allgemein",
       "description": "Name, Stufe, Ticketsystem und parallele Läufe des Projekts.",
       "hint": "Hier gesetzte Werte gelten nur für dieses Projekt und haben Vorrang vor den globalen Einstellungen. „Zurücksetzen“ nimmt den Wert zurück."
-    }
+    },
+    "parallelRunsHelp": "Grenze des Projekts: Höchstens so viele Läufe dieses Projekts gleichzeitig. Sie gilt unabhängig von der Kapazität der Worker („Gleichzeitige Jobs“ auf der Seite „Worker“); es läuft das Minimum aus beidem."
   },
   "workers": {
     "title": "Worker",
@@ -375,7 +376,8 @@
       "slots": "Plätze",
       "values": "Wirksame Werte",
       "jobs": "Jobs",
-      "net": "Sandbox-Netz"
+      "net": "Sandbox-Netz",
+      "concurrency": "Gleichzeitige Jobs"
     },
     "status": {
       "reachable": "erreichbar",
@@ -383,7 +385,19 @@
     },
     "lastReported": "zuletzt gemeldet: {at}",
     "slotsUsed": "{used} von {capacity} belegt",
-    "noJobs": "Keine laufenden Jobs."
+    "noJobs": "Keine laufenden Jobs.",
+    "concurrency": {
+      "label": "Gleichzeitige Jobs",
+      "help": "Wie viele Jobs dieser Worker gleichzeitig ausführt ({min} bis {max}). Gilt für neue Jobs ohne Neustart; laufende Jobs werden nie abgebrochen. Leer lassen und „Zurücksetzen“: es gilt die Umgebung des Workers (QUINE_WORKER_CONCURRENCY), sonst 1.",
+      "effective": "Wirksam: {value} ({source})",
+      "randomId": "Zufällige Kennung: Der Wert gilt nur bis zum Neustart dieses Workers. Mit QUINE_WORKER_ID eine feste Kennung vergeben.",
+      "source": {
+        "ui": "UI dieses Workers",
+        "env": "Umgebung",
+        "file": "Datei",
+        "default": "Standard"
+      }
+    }
   },
   "run": {
     "noEvents": "Noch keine Ereignisse."
@@ -714,10 +728,6 @@
     }
   },
   "settings": {
-    "worker_concurrency": {
-      "label": "Gleichzeitige Jobs je Worker",
-      "description": "Gilt sofort für neue Jobs. Laufende Jobs werden nie abgebrochen, auch wenn der Wert sinkt."
-    },
     "agent_timeoutMs": {
       "label": "Zeitlimit eines Agent-Laufs",
       "description": "Zählt ab dem Start des Agents und gilt ab dem nächsten Lauf. Danach bricht der Worker den Lauf ab und meldet ihn als gescheitert."
@@ -833,7 +843,7 @@
     "group": {
       "worker": {
         "title": "Worker und Agent",
-        "description": "Gilt für alle Worker; Änderungen wirken ohne Neustart (der Worker fragt mindestens jede Minute und vor jedem Abholen eines Jobs)."
+        "description": "Gilt für alle Worker; Änderungen wirken ohne Neustart (der Worker fragt mindestens jede Minute und vor jedem Abholen eines Jobs). Die Zahl gleichzeitiger Jobs stellst du je Worker auf der Seite „Worker“ ein."
       },
       "snapshot": {
         "title": "Sicherung",
@@ -888,7 +898,7 @@
     "hint": "Hier gesetzte Werte haben Vorrang vor der Umgebung und vor {file} des Workers. Ein leeres Feld oder „Zurücksetzen“ nimmt den Wert zurück.",
     "projectsHint": "Werte je Projekt: auf der Seite des Projekts.",
     "workersTitle": "Worker",
-    "workersDescription": "Welche Worker sich gemeldet haben, woran sie gerade arbeiten und mit welchen Werten, steht auf der Seite „Worker“.",
+    "workersDescription": "Welche Worker sich gemeldet haben, woran sie gerade arbeiten und mit welchen Werten, steht auf der Seite „Worker“. Dort stellst du auch die gleichzeitigen Jobs je Worker ein.",
     "workersLink": "Zur Seite „Worker“",
     "sectionsLabel": "Abschnitte",
     "save": "Speichern",
