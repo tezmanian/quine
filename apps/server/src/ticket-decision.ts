@@ -9,6 +9,12 @@ export const DECISION_LABELS: readonly string[] = [LABEL_APPROVE, LABEL_REJECT];
 /** Label für den Neustart einer Aufgabe in `failed` oder `cancelled` (Entscheidung 0025). Quine setzt es nie selbst. */
 export const LABEL_RESTART = "quine:neustart";
 
+/**
+ * Schalter-Label: pausiert die Aufgabe, solange es am Issue steht (Entfernen setzt fort). Quine setzt und entfernt es nie; es ist
+ * kein Status-Label und nicht in `CONTROL_LABELS` (es bleibt als Schalter stehen), `statusLabelMatches` übergeht es.
+ */
+export const LABEL_PAUSE = "quine:pause";
+
 /** Höchstlänge des Hinweises beim Neustart (fremde Eingabe, landet im Prompt des neuen Plans). */
 export const MAX_RESTART_NOTE = 20_000;
 
@@ -22,7 +28,7 @@ export const CONTROL_LABELS: readonly string[] = [LABEL_APPROVE, LABEL_REJECT, L
  * `quine:<status>` stehen und kein anderes Status-Label. Fremde Labels und `quine-prio:*` zählen nicht.
  */
 export function statusLabelMatches(labels: readonly string[], status: string): boolean {
-  const own = labels.filter((l) => l.startsWith(STATUS_LABEL_PREFIX) && !CONTROL_LABELS.includes(l));
+  const own = labels.filter((l) => l.startsWith(STATUS_LABEL_PREFIX) && !CONTROL_LABELS.includes(l) && l !== LABEL_PAUSE);
   return own.length === 1 && own[0] === `${STATUS_LABEL_PREFIX}${status}`;
 }
 
@@ -96,17 +102,17 @@ export function pickDecision(events: TrackerLabelEvent[], planAt: string, presen
 export const hasQuineMarker = (body: string): boolean => /<!--\s*quine:/i.test(body);
 
 /**
- * Ablehnungsgrund: der jüngste Kommentar desselben Logins ab `planAt`, ohne Quine-Markierung, auf `MAX_REASON` Zeichen begrenzt.
- * `undefined`, wenn es keinen (nichtleeren) gibt.
+ * Kommentar eines Logins im Zeitfenster [from, until] (beide Grenzen eingeschlossen): der jüngste nichtleere ohne Quine-Markierung,
+ * auf `max` Zeichen gekürzt. `undefined`, wenn es keinen gibt.
  */
-export function rejectionReason(comments: TrackerComment[], login: string, planAt: string, max: number = MAX_REASON): string | undefined {
-  const from = Date.parse(planAt);
+function latestComment(comments: TrackerComment[], login: string, from: number, until: number, max: number): string | undefined {
   const wanted = login.toLowerCase();
   let latest: TrackerComment | undefined;
   for (const c of comments) {
     if (c.author.toLowerCase() !== wanted || hasQuineMarker(c.body) || c.body.trim() === "") continue;
-    if (Date.parse(c.createdAt) < from) continue;
-    if (latest === undefined || Date.parse(c.createdAt) >= Date.parse(latest.createdAt)) latest = c;
+    const at = Date.parse(c.createdAt);
+    if (at < from || at > until) continue;
+    if (latest === undefined || at >= Date.parse(latest.createdAt)) latest = c;
   }
   if (!latest) return undefined;
   let text = latest.body.trim();
@@ -115,6 +121,24 @@ export function rejectionReason(comments: TrackerComment[], login: string, planA
     if (/[\ud800-\udbff]$/.test(text)) text = text.slice(0, -1); // keine halbe Surrogat-Paarung
   }
   return text;
+}
+
+/**
+ * Ablehnungsgrund: der jüngste Kommentar desselben Logins ab `planAt`, ohne Quine-Markierung, auf `MAX_REASON` Zeichen begrenzt.
+ * `undefined`, wenn es keinen (nichtleeren) gibt.
+ */
+export function rejectionReason(comments: TrackerComment[], login: string, planAt: string, max: number = MAX_REASON): string | undefined {
+  return latestComment(comments, login, Date.parse(planAt), Number.POSITIVE_INFINITY, max);
+}
+
+/**
+ * Vorgabe bei der Freigabe per Label: der jüngste Kommentar des Freigebenden (ohne Beachtung der Schreibweise) im Fenster
+ * `planAt` … `labelAt`, beide Grenzen eingeschlossen (die API kennt nur Sekunden): vor oder mit dem Label, nie danach, und nur zum
+ * aktuellen Plan. Ohne Quine-Markierung, auf `max` Zeichen gekürzt. `undefined`, wenn es keinen gibt.
+ */
+export function approvalNote(comments: TrackerComment[], login: string, planAt: string, labelAt: string, max: number = MAX_REASON): string | undefined {
+  const until = Date.parse(labelAt);
+  return latestComment(comments, login, Date.parse(planAt), Number.isNaN(until) ? Number.NEGATIVE_INFINITY : until, max);
 }
 
 /**

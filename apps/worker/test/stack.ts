@@ -271,6 +271,8 @@ export interface StackOptions {
   scmChecks?: boolean;
   /** Git-Aufrufe, für die der Runner einen Fehler (Code 1, ohne Ausgabe) liefert, ohne Git zu starten */
   failGit?: (args: readonly string[]) => boolean;
+  /** Der Push des Branches scheitert (Remote-URL zeigt ins Leere); Clone, Fetch und Sicherungs-Pushes bleiben unberührt */
+  failPush?: boolean;
 }
 
 /** Server (echtes Storage-Plugin, Datenbank im Speicher, echtes HTTP) plus Worker mit Fake-Agent und Fake-Sandbox. */
@@ -303,9 +305,15 @@ export async function createStack(options: StackOptions = {}): Promise<Stack> {
   const gitCalls: Stack["gitCalls"] = [];
   const recordingGit: GitRunner = async (args, opts) => {
     const start = performance.now();
-    const result = options.failGit?.(args) ? { code: 1, stdout: "", stderr: "simulierter Git-Fehler" } : await runGit(args, opts);
+    const result = options.failGit?.(args) ? { code: 1, stdout: "", stderr: "simulierter Git-Fehler" } : await runGit(pushTarget(args), opts);
     gitCalls.push({ args: [...args], cwd: opts.cwd, env: { ...opts.env }, code: result.code, start, end: performance.now() });
     return result;
+  };
+  /** `failPush`: Der Push des Branches (`HEAD:refs/heads/…`) geht an ein nicht existierendes Ziel, unabhängig von Dateirechten (auch als root). */
+  const pushTarget = (args: readonly string[]): readonly string[] => {
+    const last = args.length - 1;
+    if (!options.failPush || !args.includes("push") || !args[last]?.startsWith("HEAD:refs/heads/")) return args;
+    return args.map((a, i) => (i === last - 1 ? join(workerDir, "gibt-es-nicht.git") : a));
   };
   const recordingGitBuffer: GitBufferRunner = async (args, opts) => {
     const start = performance.now();

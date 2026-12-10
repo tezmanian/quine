@@ -27,10 +27,10 @@ export default function factory() {
       state.calls.push({ method: "setStatus", externalId, status });
       if (state.setStatusError) throw new Error(state.setStatusError);
       if (state.applyStatusLabels !== false) {
-        // wie das GitHub-Plugin: alle anderen quine:-Labels weg, `quine:<status>` dran
+        // wie das GitHub-Plugin: alle anderen quine:-Labels weg, `quine:<status>` dran (außer dem Schalter-Label quine:pause)
         for (const issue of state.issues) {
           if (issue.externalId !== externalId) continue;
-          issue.labels = [...issue.labels.filter((l) => !l.startsWith("quine:")), `quine:${status}`];
+          issue.labels = [...issue.labels.filter((l) => (!l.startsWith("quine:") || l === "quine:pause")), `quine:${status}`];
         }
       }
     },
