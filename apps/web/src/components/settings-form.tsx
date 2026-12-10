@@ -13,6 +13,7 @@ import { Label } from "@/components/ui/label";
 import { FieldHelp, LabelWithHelp, helpId, splitDescription } from "@/components/field-help";
 import { useT } from "@/i18n/provider";
 import { appliedFormVersion, canReset, settingsVersion, unitLabel, sourceChip, type Origin, type SettingField } from "@/lib/settings-form";
+import { WorkerPicker } from "./worker-picker";
 import { TriSwitch } from "./tri-switch";
 import { FormFeedback } from "./form-feedback";
 import { PlanningLimit } from "./planning-limit";
@@ -27,6 +28,8 @@ export type SettingRow = SettingField & {
   warning: string | undefined;
   /** Weitere Anzeige unter der Beschreibung (z. B. Rahmen, Repo-Teil und Verlauf der Prompts) */
   below?: ReactNode;
+  /** Bei `format: "worker-list"`: Kennungen der gemeldeten Worker für die Auswahl */
+  knownWorkers?: string[];
 };
 
 /** Mehrzeiliges Textfeld mit Zeichenzähler (die Grenze prüft der Server nochmals) */
@@ -107,6 +110,8 @@ function Row({ row, fieldErrors }: { row: SettingRow; fieldErrors: Record<string
                 </option>
               ))}
             </NativeSelect>
+          ) : row.type === "string" && row.format === "worker-list" ? (
+            <WorkerPicker id={id} name={name} defaultValue={row.value} known={row.knownWorkers ?? []} />
           ) : row.type === "string" && row.multiline ? (
             <MultilineInput id={id} name={name} defaultValue={row.value} maxLength={row.maxLength} />
           ) : (

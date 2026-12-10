@@ -62,7 +62,7 @@ export interface StringSettingDef extends BaseDef {
   type: "string";
   default: string;
   maxLength: number;
-  format?: "repo-path" | "skill-list";
+  format?: "repo-path" | "skill-list" | "worker-list";
   /** Mehrzeiliger Text (Textarea in der UI); nicht getrimmt oder verändert */
   multiline?: boolean;
   schema: z.ZodType<string>;
@@ -132,6 +132,12 @@ export const SECTIONS: readonly SettingsSectionDef[] = [
     title: "Mergen",
     description: "Quine mergt Pull Requests selbst, wenn alle Voraussetzungen erfüllt sind (Entscheidung 0030). Erst zusammen mit dem Review-Agenten und erzwungenen Prüfungen einschalten.",
   },
+  {
+    id: "workers",
+    title: "Worker",
+    description:
+      "Auf welchen Workern die Aufgaben dieses Projekts laufen dürfen. Ohne Eintrag darf jeder Worker. Die Kennung stellt der Worker mit QUINE_WORKER_ID ein; ohne sie ändert sie sich bei jedem Neustart.",
+  },
   { id: "board", title: "Board", description: "Welche erledigten Aufgaben das Board noch zeigt und wie viele Karten je Spalte; der Rest steht im Archiv." },
 ];
 
@@ -180,6 +186,33 @@ export function validateSkillList(value: string): string | null {
   return null;
 }
 
+/** Gültige Worker-Kennung (gleiche Regel wie `workerId` der Meldung) */
+export const WORKER_ID_PATTERN = /^[A-Za-z0-9_-]{1,100}$/;
+export const WORKER_ID_MESSAGE = "Ungültige Worker-Kennung (1 bis 100 Zeichen: A-Z, a-z, 0-9, _ und -)";
+/** Höchstzahl der Kennungen in `workers.allowed` und Höchstlänge des Textes */
+export const MAX_ALLOWED_WORKERS = 50;
+export const MAX_ALLOWED_WORKERS_LENGTH = 5200;
+
+/** Zeilenliste `workers.allowed` → Kennungen: Zeilen trimmen, leere und doppelte weg (Reihenfolge bleibt). */
+export function parseAllowedWorkers(text: string): string[] {
+  const out: string[] = [];
+  for (const line of text.split(/\r?\n/)) {
+    const id = line.trim();
+    if (id !== "" && !out.includes(id)) out.push(id);
+  }
+  return out;
+}
+
+/** Prüft die Zeilenliste von `workers.allowed`: jede nicht leere Zeile eine gültige Kennung. Liefert die Meldung (mit Zeilennummer) oder `null`. */
+export function validateWorkerList(value: string): string | null {
+  for (const [index, line] of value.split(/\r?\n/).entries()) {
+    const id = line.trim();
+    if (id !== "" && !WORKER_ID_PATTERN.test(id)) return `Zeile ${index + 1}: ${WORKER_ID_MESSAGE}`;
+  }
+  if (parseAllowedWorkers(value).length > MAX_ALLOWED_WORKERS) return `Höchstens ${MAX_ALLOWED_WORKERS} Worker je Projekt`;
+  return null;
+}
+
 /**
  * Strenge Prüfung eines Pfads im Repo (relativ, nur `/`, Zeichen `A-Za-z0-9._-`). Lehnt ab, normalisiert nicht.
  * Liefert die Meldung (Grund) oder `null`, wenn der Pfad gültig ist. Gespiegelt in Worker und Web.
@@ -209,9 +242,9 @@ export function stringSetting({ messages, maxLength = MAX_REPO_PATH_LENGTH, ...d
   const message = messages?.string ?? `${def.key} muss ein Text sein`;
   const base = z.string({ invalid_type_error: message, required_error: message }).max(maxLength, messages?.max ?? `${def.key} darf höchstens ${maxLength} Zeichen lang sein`);
   const schema: z.ZodType<string> =
-    def.format === "repo-path" || def.format === "skill-list"
+    def.format === "repo-path" || def.format === "skill-list" || def.format === "worker-list"
       ? base.superRefine((value, ctx) => {
-          const reason = def.format === "skill-list" ? validateSkillList(value) : validateRepoPath(value);
+          const reason = def.format === "skill-list" ? validateSkillList(value) : def.format === "worker-list" ? validateWorkerList(value) : validateRepoPath(value);
           if (reason) ctx.addIssue({ code: z.ZodIssueCode.custom, message: `${def.key}: ${reason}` });
         })
       : base;
@@ -719,6 +752,19 @@ export const REGISTRY: readonly SettingDef[] = [
     section: "merge",
     messages: { string: "merge.alwaysHuman muss ein Text sein" },
   }),
+  stringSetting({
+    key: "workers.allowed",
+    scope: "project",
+    default: "",
+    maxLength: MAX_ALLOWED_WORKERS_LENGTH,
+    multiline: true,
+    format: "worker-list",
+    label: "Erlaubte Worker",
+    description:
+      "Worker-Kennungen, eine Zeile je Worker. Nur diese Worker bekommen Aufgaben dieses Projekts; leer = jeder Worker. Laufende Jobs laufen zu Ende. Ein Lauf, der auf einem Zwischenstand aufsetzt, darf auf jedem erlaubten Worker weitermachen.",
+    section: "workers",
+    messages: { string: "workers.allowed muss ein Text sein" },
+  }),
   intSetting({
     key: "board.archiveAfterDays",
     scope: "both",
@@ -794,7 +840,7 @@ interface Stored {
 const concurrencyValue = z.number().int().min(1).max(MAX_CONCURRENCY);
 const workerValuesSchema = z.object({ [WORKER_CONCURRENCY_KEY]: concurrencyValue.optional() }).strict();
 const legacySchema = z.object({ workerConcurrency: concurrencyValue, until: z.string(), handled: z.array(z.string()).optional() }).strict();
-const workerIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,100}$/, "Ungültige Worker-Kennung (1 bis 100 Zeichen: A-Z, a-z, 0-9, _ und -)");
+const workerIdSchema = z.string().regex(WORKER_ID_PATTERN, WORKER_ID_MESSAGE);
 const workerConcurrencyPatchSchema = z
   .object({
     [WORKER_CONCURRENCY_KEY]: z
@@ -901,6 +947,8 @@ export interface SettingsView {
   workers: WorkerSettingsView[];
   /** Kapazität je Worker: UI-Werte aller Kennungen mit gesetztem Wert (auch nicht gemeldeter), Standard und Grenzen */
   workerConcurrency: { ui: Record<Id, number>; default: number; min: number; max: number };
+  /** Zuweisung: je Worker-Kennung die Projekte, die ihn ausdrücklich erlauben (auch Kennungen, die nie gemeldet haben) */
+  workerAssignments: Record<string, Id[]>;
   /** Das Register ohne Schema (Typ und Grenzen stehen im Eintrag) */
   registry: PublicSettingDef[];
   sections: SettingsSectionDef[];
@@ -937,6 +985,8 @@ export interface ResolvedSetting<T extends SettingValue> {
 
 /** Ohne Meldung seit so langer Zeit gilt ein Worker als nicht erreichbar */
 export const WORKER_UNREACHABLE_MS = 5 * 60_000;
+/** Ohne Meldung seit so langer Zeit gilt ein Worker für den Hinweis „Kein zugewiesener Worker erreichbar“ als nicht erreichbar (bewusst getrennt von `WORKER_UNREACHABLE_MS`) */
+export const WORKER_ASSIGN_STALE_MS = 10 * 60_000;
 /** So lange hält der Server Meldungen im Arbeitsspeicher (länger als `WORKER_UNREACHABLE_MS`, damit „nicht erreichbar“ sichtbar bleibt) */
 export const WORKER_REPORT_TTL_MS = 60 * 60_000;
 
@@ -1039,9 +1089,35 @@ export class SettingsService {
       projects: this.projectValues(),
       workers: this.workers(),
       workerConcurrency: { ui, default: DEFAULT_WORKER_CONCURRENCY, min: 1, max: MAX_CONCURRENCY },
+      workerAssignments: this.workerAssignments(),
       registry: this.registry.map(publicDef),
       sections: SECTIONS.map((s) => ({ ...s })),
     };
+  }
+
+  /** Erlaubte Worker des Projekts (wirksamer Wert von `workers.allowed`); leer = jeder Worker */
+  allowedWorkers(projectId: Id): string[] {
+    const def = this.registry.find((d) => d.key === "workers.allowed");
+    return parseAllowedWorkers(def?.type === "string" ? this.resolve(def, projectId).value : "");
+  }
+
+  /** Zuweisung des Projekts und ob mindestens ein erlaubter Worker innerhalb von `WORKER_ASSIGN_STALE_MS` gemeldet hat (leere Liste = immer erreichbar) */
+  assignmentOf(projectId: Id): { allowed: string[]; reachable: boolean } {
+    const allowed = this.allowedWorkers(projectId);
+    if (allowed.length === 0) return { allowed, reachable: true };
+    const now = this.now().getTime();
+    const reachable = allowed.some((id) => {
+      const report = this.reports.get(id);
+      return report !== undefined && now - Date.parse(report.reportedAt) < WORKER_ASSIGN_STALE_MS;
+    });
+    return { allowed, reachable };
+  }
+
+  /** Je Worker-Kennung die Projekte, die ihn ausdrücklich nennen */
+  workerAssignments(): Record<string, Id[]> {
+    const out: Record<string, Id[]> = {};
+    for (const projectId of Object.keys(this.state.projects)) for (const id of this.allowedWorkers(projectId)) (out[id] ??= []).push(projectId);
+    return out;
   }
 
   /** In der UI gesetzte Kapazität dieses Workers (`null` = nicht gesetzt) */

@@ -34,7 +34,7 @@ export function globalRows(view: SettingsView, sectionId: string, ctx: I18nCtx):
 }
 
 /** Zeilen der Projektseite für die Einträge eines Abschnitts. */
-export function projectRows(entries: ProjectSettingEntry[], sectionId: string, ctx: I18nCtx): SettingRow[] {
+export function projectRows(entries: ProjectSettingEntry[], sectionId: string, ctx: I18nCtx, knownWorkers: string[] = []): SettingRow[] {
   return entries
     .filter((entry) => entry.section === sectionId)
     .map((entry) => {
@@ -47,6 +47,7 @@ export function projectRows(entries: ProjectSettingEntry[], sectionId: string, c
         origin: origin.text,
         originKind: origin.kind,
         warning: undefined,
+        ...(field.type === "string" && field.format === "worker-list" ? { knownWorkers } : {}),
       };
     });
 }
