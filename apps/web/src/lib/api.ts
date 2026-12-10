@@ -1,6 +1,6 @@
 import "server-only";
 import { ServerError, serverFetch } from "./server-client";
-import type { MeView, Plan, ProviderInfo, SessionResult, StartLoginResult, UserName, UserView, UserRoleName, PluginConfigView, PluginSummary, Project, Run, RunHistory, RunReview, RunView, ProjectSettingsView, SettingsView, TaskView, OneTimePasswordResult } from "./types";
+import type { MeView, Plan, ProviderInfo, SessionResult, StartLoginResult, UserName, UserView, UserRoleName, PluginConfigView, PluginSummary, Project, Run, RunHistory, RunReview, RunView, ProjectSettingsView, SettingsHistoryEntry, SettingsView, TaskView, OneTimePasswordResult } from "./types";
 
 const enc = encodeURIComponent;
 
@@ -51,6 +51,8 @@ export const patchSettings = (body: Record<string, unknown>): Promise<SettingsVi
 
 /** Einstellungen eines Projekts: Registerwerte mit Quelle und Projektfelder (Entscheidung 0021, Baustein A) */
 export const getProjectSettings = (id: string): Promise<ProjectSettingsView> => serverFetch(`/api/projects/${enc(id)}/settings`);
+/** Verlauf der Änderungen an den Prompts eines Projekts (wer, wann; neueste zuerst) */
+export const getProjectSettingsHistory = (id: string): Promise<{ projectId: string; entries: SettingsHistoryEntry[] }> => serverFetch(`/api/projects/${enc(id)}/settings/history`);
 /** Registerwerte (`null` setzt zurück) und Projektfelder in einem Aufruf; der Server schreibt alles oder nichts. */
 export const patchProjectSettings = (id: string, body: Record<string, unknown>): Promise<ProjectSettingsView> =>
   serverFetch(`/api/projects/${enc(id)}/settings`, { method: "PATCH", body });

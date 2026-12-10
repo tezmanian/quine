@@ -6,8 +6,9 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { ProjectPause } from "@/components/project-pause";
 import { ProjectGeneralFields } from "@/components/project-forms";
 import { SettingsForm, type FormSection } from "@/components/settings-form";
-import { getProject, getProjectSettings, getSettings, listPlugins, listTasks } from "@/lib/api";
+import { getProject, getProjectSettings, getProjectSettingsHistory, getSettings, listPlugins, listTasks } from "@/lib/api";
 import { isPaused } from "@/lib/pause";
+import { historyLine, historyOfRole, repoPromptLink, repoPromptPath, roleOfKey, type PromptRole } from "@/lib/prompts";
 import { sectionsFor } from "@/lib/settings-form";
 import { projectRows, projectSections, ticketSource } from "@/lib/settings-page";
 import { ServerError } from "@/lib/server-client";
@@ -63,7 +64,7 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
         current={tab}
         items={TABS.map((tab) => ({ id: tab.id, label: t(tab.label), href: tab.id === "overview" ? `/projects/${id}` : `/projects/${id}?tab=${tab.id}` }))}
       />
-      {tab === "overview" ? <Overview projectId={id} project={project} /> : <ProjectSettings projectId={id} />}
+      {tab === "overview" ? <Overview projectId={id} project={project} /> : <ProjectSettings projectId={id} repoUrl={project.repoUrl} />}
     </div>
   );
 }
@@ -118,10 +119,48 @@ async function Overview({ projectId, project }: { projectId: string; project: Aw
   );
 }
 
-async function ProjectSettings({ projectId }: { projectId: string }) {
+/** Rahmen (nur lesend), Repo-Teil (Pfad mit Link) und Verlauf zu einem Prompt (Entscheidung 0029, Baustein A) */
+function PromptInfo({ role, repoUrl, history, ctx }: { role: PromptRole; repoUrl: string; history: Parameters<typeof historyOfRole>[0]; ctx: Awaited<ReturnType<typeof getT>> }) {
+  const { t } = ctx;
+  const link = repoPromptLink(repoUrl, role);
+  const path = repoPromptPath(role);
+  const entries = historyOfRole(history, role);
+  return (
+    <div className="space-y-2 pt-2 text-xs" data-testid={`prompt-info-${role}`}>
+      <div>
+        <p className="font-semibold">{t("prompts.frame.title")}</p>
+        <p className="whitespace-pre-line rounded-md bg-muted p-2 text-muted-foreground" data-testid={`prompt-frame-${role}`}>
+          {t(`prompts.frame.${role}`)}
+        </p>
+      </div>
+      <div>
+        <p className="font-semibold">{t("prompts.repo.title")}</p>
+        <p className="text-muted-foreground" data-testid={`prompt-repo-${role}`}>
+          {link ? (
+            <a href={link} target="_blank" rel="noreferrer" className="font-mono underline">
+              {path}
+            </a>
+          ) : (
+            <span className="font-mono">{path}</span>
+          )}{" "}
+          {t("prompts.repo.hint")}
+        </p>
+      </div>
+      {entries.length > 0 && (
+        <ul className="list-disc pl-4 text-muted-foreground" data-testid={`prompt-history-${role}`}>
+          {entries.map((e) => (
+            <li key={`${e.at}-${e.key}`}>{historyLine(e, ctx)}</li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+async function ProjectSettings({ projectId, repoUrl }: { projectId: string; repoUrl: string }) {
   const ctx = await getT();
   const { t } = ctx;
-  const [view, global, plugins] = await Promise.all([getProjectSettings(projectId), getSettings(), listPlugins()]);
+  const [view, global, plugins, history] = await Promise.all([getProjectSettings(projectId), getSettings(), listPlugins(), getProjectSettingsHistory(projectId).then((h) => h.entries).catch(() => [])]);
   const trackerPlugins = plugins.filter((p) => p.extensionPoint === "tracker" && p.status === "loaded").map((p) => p.name);
   const target = { kind: "project" as const, projectId };
   const { others } = projectSections(sectionsFor({ registry: view.settings, sections: global.sections }, "project", t));
@@ -133,7 +172,10 @@ async function ProjectSettings({ projectId }: { projectId: string }) {
       rows: projectRows(view.settings, "general", ctx),
       extra: <ProjectGeneralFields project={view.project} trackerPlugins={trackerPlugins} />,
     },
-    ...others.map((section) => ({ id: section.id, title: section.title, description: section.description, rows: projectRows(view.settings, section.id, ctx) })),
+    ...others.map((section) => ({ id: section.id, title: section.title, description: section.description, rows: projectRows(view.settings, section.id, ctx).map((row) => {
+        const role = roleOfKey(row.key);
+        return role ? { ...row, below: <PromptInfo role={role} repoUrl={repoUrl} history={history} ctx={ctx} /> } : row;
+      }) })),
   ];
   return (
     <div className="space-y-4" data-testid="project-settings">
