@@ -689,6 +689,18 @@
       "label": "Abstand der Zwischensicherung",
       "description": "Der Worker sichert den Stand eines laufenden Builds alle so viele Sekunden, aber nur bei Änderungen, auf dem Branch quine-wip/<Aufgabe>; der nächste Lauf der Aufgabe macht damit weiter. 0 schaltet die Sicherung aus. Je Projekt lässt sich ein eigener Wert setzen; Änderungen wirken ohne Neustart."
     },
+    "snapshot_retentionDays": {
+      "label": "Sicherungs-Branch behalten (Tage)",
+      "description": "Quine löscht den Branch quine-wip/<Aufgabe> erst, wenn die Aufgabe so viele Tage erledigt, abgebrochen oder abgelehnt ist (bei einem Branch ohne Aufgabe: sein letzter Commit so alt ist). Der tägliche Abgleich löscht nie, solange ein Job für die Aufgabe wartet oder läuft."
+    },
+    "snapshot_retentionDaysFailed": {
+      "label": "Sicherungs-Branch gescheiterter Aufgaben behalten (Tage)",
+      "description": "Wie „Sicherungs-Branch behalten“, aber für gescheiterte Aufgaben. Sie lassen sich neu starten und setzen auf dem Zwischenstand auf; deshalb die längere Frist. Ein Neustart beginnt die Frist neu."
+    },
+    "snapshot_cleanup": {
+      "label": "Sicherungs-Branches aufräumen",
+      "description": "An: Quine löscht Sicherungs-Branches quine-wip/* nach der Frist (einmal nach dem Start, dann alle 24 Stunden). Aus: Quine löscht nie einen Branch; der Patch gescheiterter Läufe liegt ohnehin beim Server."
+    },
     "checks_mode": {
       "label": "Prüfungen vor dem Push",
       "description": "Keine lokalen Prüfungen: Der Agent führt keine Tests und keinen Typecheck aus, die CI prüft (schnell, mehr rote Pull Requests). Agent prüft selbst (Standard): Der Agent lässt die Tests der geänderten Pakete laufen, wie in AGENTS.md beschrieben. Worker erzwingt Prüfung: wie „Agent prüft selbst“; zusätzlich führt der Worker nach dem Lauf den Prüfbefehl in der Sandbox aus, lässt bei Rot nachbessern und pusht bei bleibendem Rot nicht. Gilt für Bau und CI-Reparatur, nicht für Plan und Review.",
@@ -776,7 +788,7 @@
       },
       "snapshot": {
         "title": "Sicherung",
-        "description": "Zwischenstände laufender Aufgaben sichern, damit nach einem Abbruch nichts verloren geht."
+        "description": "Zwischenstände laufender Aufgaben sichern, damit nach einem Abbruch nichts verloren geht. Übrig gebliebene Sicherungs-Branches räumt Quine nach einer Frist täglich auf."
       },
       "checks": {
         "title": "Prüfungen vor dem Push",
