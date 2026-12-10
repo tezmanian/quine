@@ -71,11 +71,12 @@ export function parseSetup(values: Record<string, unknown>): SetupSettings {
 /** Projektteile der Prompts je Rolle (`prompts.<rolle>`, je Projekt); leer = kein Teil */
 export interface PromptSettings {
   planner: string;
+  "plan-critic": string;
   implementer: string;
   reviewer: string;
 }
 export const MAX_PROMPT_LENGTH = 8000;
-export const DEFAULT_PROMPTS: PromptSettings = { planner: "", implementer: "", reviewer: "" };
+export const DEFAULT_PROMPTS: PromptSettings = { planner: "", "plan-critic": "", implementer: "", reviewer: "" };
 
 /** Werte der Projekte prüfen (Grenze wie im Register des Servers); Ungültiges oder Zulanges wird zu "". */
 export function parsePrompts(values: Record<string, unknown>): PromptSettings {
@@ -83,7 +84,7 @@ export function parsePrompts(values: Record<string, unknown>): PromptSettings {
     const v = values[key];
     return typeof v === "string" && v.length <= MAX_PROMPT_LENGTH ? v : "";
   };
-  return { planner: text("prompts.planner"), implementer: text("prompts.implementer"), reviewer: text("prompts.reviewer") };
+  return { planner: text("prompts.planner"), "plan-critic": text("prompts.plan-critic"), implementer: text("prompts.implementer"), reviewer: text("prompts.reviewer") };
 }
 
 /** Skills je Rolle (`skills.<rolle>`, je Projekt; Entscheidung 0029, Baustein B) */
@@ -96,6 +97,7 @@ export interface SkillRule {
 }
 export interface SkillSettings {
   planner: SkillRule;
+  "plan-critic": SkillRule;
   implementer: SkillRule;
   reviewer: SkillRule;
 }
@@ -103,7 +105,7 @@ export const MAX_SKILLS_LENGTH = 1000;
 /** Gültiger Skill-Name (Ordnername unter `.claude/skills/`); gespiegelt aus dem Server und im Agent-Plugin */
 export const SKILL_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 export const DEFAULT_SKILL_RULE: SkillRule = { mode: "all", names: [] };
-export const DEFAULT_SKILLS: SkillSettings = { planner: DEFAULT_SKILL_RULE, implementer: DEFAULT_SKILL_RULE, reviewer: DEFAULT_SKILL_RULE };
+export const DEFAULT_SKILLS: SkillSettings = { planner: DEFAULT_SKILL_RULE, "plan-critic": DEFAULT_SKILL_RULE, implementer: DEFAULT_SKILL_RULE, reviewer: DEFAULT_SKILL_RULE };
 
 /**
  * Eine Einstellung `skills.<rolle>` lesen: `all`, `none` oder Komma-Liste (Leerraum getrimmt, leere Teile verworfen,
@@ -125,7 +127,7 @@ export function parseSkillRule(raw: unknown): SkillRule {
 
 /** Werte der Projekte prüfen; fehlende Werte gelten als `all`. */
 export function parseSkills(values: Record<string, unknown>): SkillSettings {
-  return { planner: parseSkillRule(values["skills.planner"]), implementer: parseSkillRule(values["skills.implementer"]), reviewer: parseSkillRule(values["skills.reviewer"]) };
+  return { planner: parseSkillRule(values["skills.planner"]), "plan-critic": parseSkillRule(values["skills.plan-critic"]), implementer: parseSkillRule(values["skills.implementer"]), reviewer: parseSkillRule(values["skills.reviewer"]) };
 }
 
 /** Werte, die der Worker ohne UI hat. */

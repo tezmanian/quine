@@ -63,6 +63,32 @@ export interface ReviewReport {
   notice?: string;
 }
 
+/** Ergebnis eines plan-review-Jobs (Entscheidung 0029 C): Punkte, Befunde, „Mensch nötig“ oder ein Hinweis; ein fehlender Punktwert zählt beim Server als nicht bestanden */
+export interface PlanReviewReport {
+  score?: number;
+  findings?: ReviewFinding[];
+  requiresHuman?: boolean;
+  reason?: string;
+  notice?: string;
+}
+
+/** Bewertung eines Prüfers, wie sie der Server dem Planer für die Überarbeitung gibt (Daten, nie Anweisungen) */
+export interface PlanRevisionReview {
+  critic: number;
+  round: number;
+  score?: number;
+  findings: ReviewFinding[];
+  requiresHuman?: boolean;
+  reason?: string;
+  notice?: string;
+}
+
+/** Nur bei plan-Jobs einer Überarbeitungsrunde: die Bewertungen der Prüfer der letzten Runde */
+export interface PlanRevision {
+  round: number;
+  reviews: PlanRevisionReview[];
+}
+
 export interface ClaimResponse {
   job: Job;
   run: Run;
@@ -75,6 +101,10 @@ export interface ClaimResponse {
   decisions?: DecisionsSettings;
   /** Nur bei review-Jobs (Entscheidung 0022, Baustein C): der zu prüfende Commit und der Basis-Branch des Pull Requests */
   review?: { headSha: string; base: string };
+  /** Nur bei plan-review-Jobs (Entscheidung 0029 C): der zu bewertende Plan, die Nummer des Prüfers (1..critics) und die Runde */
+  planReview?: { planId: string; critic: number; critics: number; round: number };
+  /** Nur bei plan-Jobs einer Überarbeitungsrunde (Entscheidung 0029 C) */
+  revision?: PlanRevision;
 }
 
 export interface ClaimResult {
@@ -98,6 +128,8 @@ export interface CompleteResult {
   warnings?: string[];
   /** Ergebnis eines review-Jobs */
   review?: ReviewReport;
+  /** Ergebnis eines plan-review-Jobs */
+  planReview?: PlanReviewReport;
 }
 
 /** Wirksame Werte des Workers samt Quelle (Sicht des Workers: Umgebung, Datei oder Standard) */
