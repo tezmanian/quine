@@ -367,3 +367,40 @@ export interface OneTimePasswordResult {
   mustChange: boolean;
   user?: { id: string; login: string; displayName: string; role: UserRoleName };
 }
+
+// ---- Planung mit Prüfern (Entscheidung 0029, Baustein C); gespiegelt von `apps/server/src/plan-review.ts`
+
+export interface PlanReviewFinding {
+  severity: "important" | "minor";
+  file: string;
+  line?: number;
+  reason: string;
+}
+
+export interface PlanReviewEntry {
+  round: number;
+  critic: number;
+  /** Schwerpunkt des Prüfers (Name der Datei oder Standard-Schwerpunkt) */
+  focus?: string;
+  /** Fehlt, wenn der Lauf scheiterte oder kein gültiges Ergebnis lieferte (zählt als nicht bestanden) */
+  score?: number;
+  findings: PlanReviewFinding[];
+  requiresHuman: boolean;
+  reason?: string;
+  notice?: string;
+  at: string;
+}
+
+export interface PlanReviewView {
+  planId: string;
+  status: "reviewing" | "revising" | "done";
+  /** aktuelle bzw. letzte Runde (ab 1) */
+  round: number;
+  /** höchste Rundenzahl = `planning.maxRounds` + 1 */
+  maxRounds: number;
+  critics: number;
+  threshold: number;
+  outcome?: "accepted" | "auto-approved" | "human";
+  humanReasons: string[];
+  reviews: PlanReviewEntry[];
+}

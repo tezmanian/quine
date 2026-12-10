@@ -14,6 +14,7 @@ import { useT } from "@/i18n/provider";
 import { canReset, settingsVersion, unitLabel, sourceChip, type Origin, type SettingField } from "@/lib/settings-form";
 import { TriSwitch } from "./tri-switch";
 import { FormFeedback } from "./form-feedback";
+import { PlanningLimit } from "./planning-limit";
 
 export type SettingRow = SettingField & {
   /** Wert in der Einheit der Eingabe; leer = nicht gesetzt */
@@ -158,6 +159,7 @@ export function SettingsForm({ sections, target, after, afterNav = [], version }
           {sections.map((section) => (
             <SectionCard key={section.id} id={section.id} title={section.title} description={section.description}>
               {section.extra}
+              {section.id === "planning" && <PlanningLimit critics={section.rows.find((r) => r.key === "planning.critics")?.value ?? ""} maxRounds={section.rows.find((r) => r.key === "planning.maxRounds")?.value ?? ""} />}
               {section.rows.map((row) => (
                 <Row key={row.key} row={row} fieldErrors={fieldErrors} />
               ))}
