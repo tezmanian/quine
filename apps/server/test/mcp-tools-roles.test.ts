@@ -27,6 +27,12 @@ describe("MCP-Werkzeuge und Rollen (Entscheidung 0032, Regel 1)", () => {
     }
   });
 
+  it("list_inbox ist lesend, viewer-Rolle, Route GET /api/projects/:id", () => {
+    const tool = TOOLS.find((t) => t.name === "list_inbox");
+    expect(tool?.routes).toEqual(["GET /api/projects/:id"]);
+    expect(toolAccess(tool as never)).toBe("viewer");
+  });
+
   it("die Werkzeugliste des Servers hat nur readOnly-Werkzeuge, mit mcp.write an oder aus", async () => {
     const m = await mcpSetup();
     const t = await m.token(m.carol);
@@ -34,6 +40,7 @@ describe("MCP-Werkzeuge und Rollen (Entscheidung 0032, Regel 1)", () => {
       await m.h.quine.settings.update({ "mcp.write": write });
       const list = (await m.rpc(t.token, "tools/list")).json.result.tools as { name: string; annotations: Record<string, unknown> }[];
       expect(list.map((x) => x.name).sort()).toEqual(TOOLS.map((x) => x.name).sort());
+      expect(list.map((x) => x.name)).toContain("list_inbox");
       for (const tool of list) {
         expect(tool.annotations["readOnlyHint"], tool.name).toBe(true);
         expect(tool.annotations["destructiveHint"], tool.name).toBe(false);

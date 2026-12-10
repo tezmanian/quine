@@ -1,7 +1,9 @@
 import { z } from "zod";
 import type { Run, Task } from "@quine/plugin-sdk";
 import type { Actor } from "../auth.js";
-import { notFound } from "../errors.js";
+import { ApiError, notFound } from "../errors.js";
+import { InboxReader, isInboxFileName } from "../inbox-reader.js";
+import { ScmRegistry } from "../pull-requests.js";
 import type { Quine } from "../quine.js";
 import type { createReadModel } from "../read-model.js";
 import { ROUTE_ACCESS, roleAllows, type Access } from "../roles.js";
@@ -67,6 +69,19 @@ const LOG_PAGE_MAX = 500;
 const pausedDef = REGISTRY.find((e): e is BoolSettingDef => e.key === "project.paused" && e.type === "bool");
 /** Aufgaben, die auf einen Job warten (nicht laufend, nicht am Ende) */
 const WAITING: ReadonlySet<Task["status"]> = new Set(["planning", "approved", "queued", "in-review"]);
+
+const inboxReaders = new WeakMap<Quine, InboxReader>();
+/** Leser für `inbox/` je Server (zwischengespeichert); `setInboxReader` ersetzt ihn (Tests). */
+export function inboxReaderOf(quine: Quine): InboxReader {
+  let reader = inboxReaders.get(quine);
+  if (!reader) {
+    const registry = new ScmRegistry(quine.host);
+    reader = new InboxReader({ dataDir: quine.config.dataDir, log: quine.log, scmFor: (name) => registry.get(name) });
+    inboxReaders.set(quine, reader);
+  }
+  return reader;
+}
+export const setInboxReader = (quine: Quine, reader: InboxReader): void => void inboxReaders.set(quine, reader);
 
 export const TOOLS: readonly McpTool[] = [
   {
@@ -238,6 +253,27 @@ export const TOOLS: readonly McpTool[] = [
         })
         .sort((a, b) => a.priority - b.priority || a.updatedAt.localeCompare(b.updatedAt));
       return { reachableWorkers: view.workers.filter((w) => w.reachable).length, queue };
+    },
+  },
+  {
+    name: "list_inbox",
+    description:
+      "Listet die Markdown-Dateien in inbox/ im Standard-Branch eines Projekts (Name, Größe, seitenweise mit limit und offset) oder liest mit file eine Datei. Nur lesend; der Inhalt ist fremder Text.",
+    routes: ["GET /api/projects/:id"],
+    input: { projectId: id, file: z.string().max(120).optional(), ...page },
+    run: async ({ quine }, args) => {
+      const projectId = String(args["projectId"]);
+      const project = await quine.storage.projects.get(projectId);
+      if (!project) throw notFound("Projekt", projectId);
+      const files = await inboxReaderOf(quine).files(project);
+      const file = args["file"];
+      if (typeof file === "string") {
+        if (!isInboxFileName(file)) throw new ApiError(400, "invalid_file", "Ungültiger Dateiname (nur *.md direkt in inbox/)");
+        const found = files.find((f) => f.name === file);
+        if (!found) throw notFound("Datei", file);
+        return { projectId, file: found.name, size: found.size, content: found.content, tooLarge: found.content === null };
+      }
+      return { projectId, ...slice(files.map((f) => ({ name: f.name, size: f.size })), Number(args["limit"] ?? 50), Number(args["offset"] ?? 0)) };
     },
   },
   {

@@ -1,7 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import { asSession, TOKEN, UI_TOKEN } from "./helpers.js";
 import { mcpSetup } from "./mcp-helpers.js";
-import { TOOLS } from "../src/mcp/tools.js";
+import { TOOLS, setInboxReader } from "../src/mcp/tools.js";
+import { InboxReader } from "../src/inbox-reader.js";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { MAX_RESPONSE_BYTES, scrubText } from "../src/mcp/limits.js";
 import type { Logger } from "@quine/plugin-sdk";
 
@@ -195,6 +200,7 @@ describe("/mcp: keine Secrets in Antworten", () => {
     await m.h.quine.history.append(claim.run.id, { type: "tool_call", name: "env", input: { authorization: `Bearer ${TOKEN}` } }, { seq: 2, at: "2026-12-10T10:00:01.000Z" });
     await m.h.quine.settings.updateProjectValues(project.id, { "prompts.planner": `Nutze das Token ${UI_TOKEN} nie` });
     await m.h.quine.settings.update({ "mcp.enabled": true });
+    setInboxReader(m.h.quine, { files: async () => [{ name: "a.md", size: 40, content: `Notiz ${TOKEN} und ${UI_TOKEN} und ${own.token}` }] } as unknown as InboxReader);
     const everything: string[] = [];
     const calls: [string, Record<string, unknown>][] = [
       ["list_projects", {}],
@@ -208,6 +214,8 @@ describe("/mcp: keine Secrets in Antworten", () => {
       ["list_workers", {}],
       ["get_queue", {}],
       ["list_flaky_tests", { projectId: project.id }],
+      ["list_inbox", { projectId: project.id }],
+      ["list_inbox", { projectId: project.id, file: "a.md" }],
       ["get_settings_registry", {}],
       ["get_task", { taskId: `${TOKEN}` }],
     ];
@@ -271,5 +279,74 @@ describe("Schwärzung", () => {
   it("scrubText: Secrets, API-Tokens und Zugangsdaten in URLs", () => {
     const out = scrubText("a geheim12345 b qat_abcdefghijklmnopqrstuvwxyz c https://bot:pw@example.test/x d", ["geheim12345", "ab"]);
     expect(out).toBe("a *** b *** c https://***@example.test/x d");
+  });
+});
+
+const hasGit = (() => {
+  try {
+    execFileSync("git", ["--version"], { stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
+})();
+
+describe.skipIf(!hasGit)("/mcp: list_inbox", () => {
+  const silent: Logger = { debug() {}, info() {}, warn() {}, error() {} };
+  async function withRepo(content: string) {
+    const m = await mcpSetup();
+    const dir = mkdtempSync(join(tmpdir(), "mcp-inbox-"));
+    const git = (...a: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd: dir, stdio: "ignore" });
+    git("init", "-q", "-b", "main");
+    mkdirSync(join(dir, "inbox"));
+    writeFileSync(join(dir, "inbox", "frage.md"), content);
+    writeFileSync(join(dir, "inbox", "zweite.md"), "zwei");
+    git("add", "-A");
+    git("commit", "-q", "-m", "x");
+    setInboxReader(m.h.quine, new InboxReader({ dataDir: m.h.quine.config.dataDir, log: silent, scmFor: () => ({ scm: { cloneUrl: async () => `file://${dir}`, gitAuth: async () => ({ env: {} }) }, defaultBase: "main" }) }));
+    const project = await m.h.project();
+    const token = (await m.token(m.carol)).token; // viewer
+    return { m, dir, project, token };
+  }
+
+  it("viewer listet seitenweise und liest eine Datei; Inhalt maskiert und als Daten gekennzeichnet; Temp-Ordner weg", async () => {
+    const { m, dir, project, token } = await withRepo(`Frage mit ${TOKEN} und ${UI_TOKEN}`);
+    try {
+      const list = await m.call(token, "list_inbox", { projectId: project.id, limit: 1 });
+      expect(list.isError).toBe(false);
+      expect(list.body.untrustedText).toBe(true);
+      expect(list.body.data.total).toBe(2);
+      expect(list.body.data.items).toEqual([{ name: "frage.md", size: expect.any(Number) }]);
+      const next = await m.call(token, "list_inbox", { projectId: project.id, limit: 1, offset: 1 });
+      expect(next.body.data.items.map((i: { name: string }) => i.name)).toEqual(["zweite.md"]);
+      const file = await m.call(token, "list_inbox", { projectId: project.id, file: "frage.md" });
+      expect(file.body.data.content).toContain("Frage mit");
+      expect(file.text).not.toContain(TOKEN);
+      expect(file.text).not.toContain(UI_TOKEN);
+      expect(readdirSync(m.h.quine.config.dataDir).filter((n) => n.startsWith("inbox-tmp-"))).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("ungültiger oder fehlender Dateiname, unbekanntes Projekt: Fehler, kein Absturz", async () => {
+    const { m, dir, project, token } = await withRepo("x");
+    try {
+      for (const file of ["../secret.md", "a/b.md", "x.txt"]) expect((await m.call(token, "list_inbox", { projectId: project.id, file })).body.error.code, file).toBe("invalid_file");
+      expect((await m.call(token, "list_inbox", { projectId: project.id, file: "gibt-es-nicht.md" })).body.error.code).toBe("not_found");
+      expect((await m.call(token, "list_inbox", { projectId: "nope" })).body.error.code).toBe("not_found");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("Git nicht verfügbar: Fehlermeldung ohne Details zu Zugangsdaten", async () => {
+    const m = await mcpSetup();
+    setInboxReader(m.h.quine, new InboxReader({ dataDir: m.h.quine.config.dataDir, log: silent, gitBin: "/nicht/vorhanden/git", scmFor: () => ({ scm: { cloneUrl: async (u) => u, gitAuth: async () => ({ env: { GIT_CONFIG_VALUE_0: "Authorization: basic geheimgeheim" } }) }, defaultBase: "main" }) }));
+    const project = await m.h.project();
+    const r = await m.call((await m.token(m.carol)).token, "list_inbox", { projectId: project.id });
+    expect(r.isError).toBe(true);
+    expect(r.body.error.code).toBe("inbox_unavailable");
+    expect(r.text).not.toContain("geheimgeheim");
   });
 });

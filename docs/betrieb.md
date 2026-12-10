@@ -271,7 +271,7 @@ Cloudflare Access kann den Hostnamen zusätzlich schützen: eine Access-Anwendun
 - **Rate:** höchstens 60 Aufrufe je Token und Minute (`429` mit `Retry-After`; nach einem Neustart beginnt das Fenster neu).
 - **Größe:** Antworten sind höchstens 200 kB (sonst gekürzt, Feld `truncated`); Logs kommen seitenweise (`get_run_log` mit `offset` und `limit`).
 - **Agents:** Die Sandbox der Worker erreicht `/mcp` nicht (Egress-Allowlist); `QUINE_MCP_PORT` darf nie in `QUINE_NETWORK_EXTRA`.
-- **Nicht in dieser Fassung:** `list_inbox` (Dateien in `inbox/` des Standard-Branches) fehlt, weil das Plugin-SDK kein Lesen von Dateien im Repo anbietet (siehe `inbox/2026-12-10-mcp-offene-punkte.md`).
+- **`list_inbox`:** Listet die `.md`-Dateien in `inbox/` im Standard-Branch eines Projekts oder liest eine (`file`). Dafür ruft der Server `git` auf (nur lesend, flacher Fetch ohne Blobs in einen temporären Ordner unter `QUINE_DATA_DIR`, danach gelöscht; Zugangsdaten nur über die Umgebung aus dem SCM-Plugin). `git` muss im Server-Image vorhanden sein und der Hoster erreichbar; sonst meldet das Werkzeug `inbox_unavailable`. Ergebnisse werden 60 s zwischengespeichert, Dateien über 100 kB werden nur mit Größe gelistet.
 - Die Anleitung für Cloudflare ist nicht auf dem Zielsystem erprobt (kein Zugang zu Cloudflare in der Entwicklungsumgebung).
 
 ## 7. Ausblick: HTTPS mit Caddy oder Traefik
