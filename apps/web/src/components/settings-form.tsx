@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Input, NativeSelect, Textarea } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useT } from "@/i18n/provider";
-import { canReset, unitLabel, sourceChip, type Origin, type SettingField } from "@/lib/settings-form";
+import { canReset, settingsVersion, unitLabel, sourceChip, type Origin, type SettingField } from "@/lib/settings-form";
 import { TriSwitch } from "./tri-switch";
 import { FormFeedback } from "./form-feedback";
 
@@ -141,7 +141,7 @@ export interface FormSection {
  * Die globale Seite und die Seite eines Projekts benutzen dieselbe Komponente; `target` wählt die Server-Aktion. `after` sind
  * Karten ohne Formular (z. B. die Worker), `afterNav` ihre Einträge in der Abschnittsnavigation.
  */
-export function SettingsForm({ sections, target, after, afterNav = [] }: { sections: FormSection[]; target: SettingsTarget; after?: ReactNode; afterNav?: NavSection[] }) {
+export function SettingsForm({ sections, target, after, afterNav = [], version }: { sections: FormSection[]; target: SettingsTarget; after?: ReactNode; afterNav?: NavSection[]; version?: unknown }) {
   const t = useT();
   const [state, action, pending] = useActionState(target.kind === "global" ? saveSettingsAction : saveProjectSettingsAction, undefined);
   const fieldErrors = state && !state.ok ? (state.fieldErrors ?? {}) : {};
@@ -153,7 +153,7 @@ export function SettingsForm({ sections, target, after, afterNav = [] }: { secti
       {!allowed ? (
         global ? <NoPermission action="saveSettings" what={t("settings.permission.save")} /> : <NoPermission action="manageProjects" what={t("settings.permission.project")} />
       ) : (
-        <form action={action} className="space-y-6" data-testid="settings-form">
+        <form key={settingsVersion(sections, version)} action={action} className="space-y-6" data-testid="settings-form">
           {target.kind === "project" && <input type="hidden" name="projectId" value={target.projectId} />}
           {sections.map((section) => (
             <SectionCard key={section.id} id={section.id} title={section.title} description={section.description}>
