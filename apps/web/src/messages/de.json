@@ -877,6 +877,10 @@
         "title": "Mergen",
         "description": "Quine mergt Pull Requests selbst, wenn alle Voraussetzungen erfüllt sind (Entscheidung 0030). Erst zusammen mit dem Review-Agenten und erzwungenen Prüfungen einschalten."
       },
+      "workers": {
+        "title": "Worker",
+        "description": "Auf welchen Workern die Aufgaben dieses Projekts laufen dürfen. Ohne Eintrag darf jeder Worker. Die Kennung stellt der Worker mit QUINE_WORKER_ID ein; ohne sie ändert sie sich bei jedem Neustart."
+      },
       "board": {
         "title": "Board",
         "description": "Welche erledigten Aufgaben das Board noch zeigt und wie viele Karten je Spalte; der Rest steht im Archiv."
@@ -1012,6 +1016,10 @@
     "merge_alwaysHuman": {
       "label": "Immer von Menschen prüfen",
       "description": "Glob-Muster, eine Zeile je Muster (** für beliebig viele Ordner, * innerhalb eines Ordners). Ändert ein Pull Request eine passende Datei oder mehr als 3000 Dateien, mergt Quine ihn nie automatisch. Der Standard schützt SDK, CI-Konfiguration, Entscheidungen, Regeln für Agents, .quine und deploy. Leer: keine Einschränkung (nicht empfohlen)."
+    },
+    "workers_allowed": {
+      "label": "Erlaubte Worker",
+      "description": "Worker-Kennungen, eine Zeile je Worker. Nur diese Worker bekommen Aufgaben dieses Projekts; leer = jeder Worker. Laufende Jobs laufen zu Ende. Ein Lauf, der auf einem Zwischenstand aufsetzt, darf auf jedem erlaubten Worker weitermachen."
     }
   },
   "plugins": {
@@ -1110,6 +1118,28 @@
       "port": "Port nicht freigegeben",
       "error": "Fehler",
       "not-checked": "nicht geprüft"
+    }
+  },
+  "workerAssignment": {
+    "hint": "Kein zugewiesener Worker erreichbar: {workers}. Jobs bleiben in der Warteschlange, bis sich einer davon wieder meldet (Maßstab: letzte Meldung nicht älter als 10 Minuten).",
+    "picker": {
+      "known": "Bekannte Worker",
+      "none": "Noch kein Worker hat sich gemeldet.",
+      "unreported": "nicht gemeldet",
+      "extra": "Weitere Kennungen (eine Zeile je Kennung)",
+      "extraHelp": "Für Worker, die sich noch nicht gemeldet haben. Erlaubt: A-Z, a-z, 0-9, _ und -, höchstens 100 Zeichen.",
+      "allHint": "Nichts ausgewählt: jeder Worker darf Aufgaben dieses Projekts übernehmen."
+    },
+    "error": {
+      "line": "Zeile {line}: Ungültige Worker-Kennung (1 bis 100 Zeichen: A-Z, a-z, 0-9, _ und -)",
+      "count": "Höchstens {max} Worker je Projekt"
+    },
+    "worker": {
+      "col": "Zugewiesene Projekte",
+      "none": "Keine ausdrückliche Zuweisung (Projekte ohne Liste dürfen jeden Worker nutzen).",
+      "randomId": "Zufällige Kennung: Zuweisungen bleiben nur mit fester Kennung (QUINE_WORKER_ID) über einen Neustart hinweg gültig.",
+      "neverReported": "Zugewiesen, aber noch nie gemeldet",
+      "neverReportedHint": "Diese Kennungen stehen in der Liste eines Projekts, haben sich aber seit dem Start des Servers nicht gemeldet."
     }
   }
 }
