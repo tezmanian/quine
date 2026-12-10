@@ -37,7 +37,7 @@ describe("Exportformat", () => {
 
   it("akzeptiert Auswahl-Einstellungen als Text (review.changes = auto)", () => {
     const file = valid();
-    file.projects[0]!.settings = { "review.changes": "auto", "agent.timeoutMs": 60000 };
+    (file.projects[0]!.settings as Record<string, string | number>) = { "review.changes": "auto", "agent.timeoutMs": 60000 };
     expect(exportFileSchema.safeParse(file).success).toBe(true);
   });
 
