@@ -105,6 +105,18 @@ docker compose up -d
 
 Daten bleiben im Volume `quine-data` erhalten. Datenbank-Migrationen laufen beim Start des Servers.
 
+## 3a. Automatisch mergen einschalten (`merge.auto`)
+
+Entscheidung 0030. Quine mergt dann Pull Requests selbst (Squash), wenn CI grün, der Review-Agent für genau diesen Commit ohne wichtige Befunde und der PR aktuell ist (Einzelheiten: SPEC.md, „Automatisch mergen“). **Empfehlung:** erst einschalten, wenn
+
+1. `review.agent` läuft (ohne ihn gibt es nie einen Auto-Merge; `gate` oder `fix` sind sinnvoller als `advise`),
+2. `checks.mode = enforce` mit Prüfbefehl gilt (Prüfungen vor dem Push),
+3. das Qualitätstor aus Entscheidung 0029 C (Plan-Prüfung, `planning.alwaysHuman`) steht,
+4. `merge.alwaysHuman` zum Projekt passt (Standard: SDK, `.github/`, `docs/decisions/`, `AGENTS.md`, `CLAUDE.md`, `.quine/`, `deploy/`) und
+5. der Branch Schutzregeln hat, die Quine nicht umgehen kann (Quine mergt als der Token-Inhaber; 403/405 heißt: Quine kommentiert einmal je Commit und wartet auf einen Menschen).
+
+Beginne mit `merge.maxPerDay` klein (z. B. 2). **Wenn `main` nach einem Auto-Merge rot wird:** Quine pausiert das Projekt (`project.paused`), zeigt am Projekt ein rotes Banner mit den fehlgeschlagenen Läufen und schreibt einen Kommentar am Quell-Ticket der Aufgabe. Es gibt keinen automatischen Revert: Behebe `main` (Revert oder Korrektur, von Hand) und setze das Projekt in der Web-UI fort. Wo Quine sich gemerkt hat, was gemergt und beobachtet wird, steht in `<QUINE_DATA_DIR>/auto-merge.json` (nicht Teil des Exports; nach einem Umzug beginnt der Tageszähler bei 0). Das Token braucht Contents und Pull requests „Read and write“.
+
 ## 4. Sicherung
 
 Die SQLite-Datenbank liegt im Volume `quine-data` (`/data` im Server-Container). Zwei Wege:
