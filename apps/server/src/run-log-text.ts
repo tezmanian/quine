@@ -1,0 +1,38 @@
+import type { AgentEvent } from "@quine/plugin-sdk";
+import type { HistoryEntry } from "./run-history.js";
+
+/** Dateiname des Log-Downloads (`quine-<taskId>-<runId>.log.txt`). */
+export function logFileName(taskId: string, runId: string): string {
+  return `quine-${taskId}-${runId}.log.txt`;
+}
+
+function describe(event: AgentEvent): { kind: string; text: string } {
+  switch (event.type) {
+    case "message":
+      return { kind: "message", text: event.text };
+    case "tool_call":
+      return { kind: "tool_call", text: `${event.name} ${event.input === undefined ? "" : JSON.stringify(event.input)}`.trim() };
+    case "approval_request":
+      return { kind: "approval_request", text: event.action };
+    case "file_change":
+      return { kind: "file_change", text: event.path };
+    case "usage":
+      return { kind: event.limitHit === true ? "limit" : "usage", text: event.limitHit === true ? (event.resetsAt ?? "") : event.tokens === undefined ? "" : `${event.tokens} tokens` };
+    case "done":
+      return { kind: event.ok ? "done" : "failed", text: event.summary };
+  }
+}
+
+/**
+ * Textdatei zu einem Lauf: je Ereignis eine Zeile `<ISO-Zeit> <Phase> <Art> <Text>`, Folgezeilen mehrzeiliger Texte eingerückt.
+ * Der Verlauf ist beim Schreiben schon maskiert (Secrets), hier kommt nichts dazu.
+ */
+export function formatRunLog(run: { phase: string }, entries: readonly HistoryEntry[], truncated: boolean): string {
+  const lines = entries.map((e) => {
+    const d = describe(e.event);
+    const [first = "", ...rest] = d.text.split(/\r?\n/);
+    return [`${e.at} ${run.phase} ${d.kind} ${first}`.trimEnd(), ...rest.map((l) => `    ${l}`)].join("\n");
+  });
+  if (truncated) lines.push("# Verlauf gekürzt: Größengrenze je Lauf erreicht");
+  return lines.length === 0 ? "" : `${lines.join("\n")}\n`;
+}

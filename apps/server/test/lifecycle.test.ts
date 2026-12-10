@@ -220,6 +220,18 @@ describe("Neustart des Servers (neue Instanz auf derselben Datenbank)", () => {
     expect(await second.claim()).toBeUndefined();
   });
 
+  it("fail mit retry:false ist endgültig, auch wenn Versuche übrig sind", async () => {
+    const { first } = await twoLives(); // maxAttempts 3
+    const p = await first.project();
+    const t = await first.task(p.id);
+    const claim: ClaimResult | undefined = await first.claim();
+    const r = await first.worker<{ retry: boolean; attempts: number }>(`/jobs/${claim?.job.id}/fail`, { lockToken: claim?.job.lockToken, error: "rot", retry: false });
+    expect(r.json).toMatchObject({ retry: false, attempts: 1 });
+    expect((await first.getTask(t.id)).status).toBe("failed");
+    expect(await first.getRun(claim?.run.id ?? "")).toMatchObject({ status: "failed", summary: "rot" });
+    expect(await first.claim()).toBeUndefined();
+  });
+
   it("fail im dritten Versuch gleich nach dem Neustart ist endgültig (Versuchszahl aus dem Job)", async () => {
     const { first, restart } = await twoLives({ config: { maxAttempts: 2 } });
     const p = await first.project();

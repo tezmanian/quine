@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { Badge } from "@/components/ui/badge";
 import { Tabs } from "@/components/tabs";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { MainRedBanner } from "@/components/auto-merge-hint";
 import { ProjectPause } from "@/components/project-pause";
 import { ProjectGeneralFields } from "@/components/project-forms";
 import { SettingsForm, type FormSection } from "@/components/settings-form";
@@ -57,6 +58,7 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
           {ticketSource(project, plugins, t)}
         </p>
       </div>
+      <MainRedBanner alert={project.autoMergeAlert} />
       <ProjectPause projectId={id} paused={isPaused(settings, id)} />
       <Tabs
         label={t("projects.tabs")}

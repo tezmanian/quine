@@ -13,6 +13,7 @@ import { TaskSteps } from "@/components/task-steps";
 import { getT } from "@/i18n/server";
 import { TaskTimeline } from "@/components/task-timeline";
 import { getProject, getRunReview, getSettings, getTask, getUserNames, listPlans, listRuns, listTasks } from "@/lib/api";
+import { AutoMergeHint } from "@/components/auto-merge-hint";
 import { DependencyWarnings } from "@/components/dependency-warnings";
 import { externalBlockerText } from "@/lib/board";
 import { dependencyWarnings } from "@/lib/dependency-warning";
@@ -69,7 +70,7 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
   const external = task.externalBlockers ?? [];
   const waiting = task.blockedBy.length > 0 || external.length > 0;
   const creator = task.createdBy !== undefined && task.createdBy !== "" ? (task.createdByName ?? displayUser(task.createdBy, names)) : undefined;
-  const logRuns = runs.map((r) => ({ id: r.id, phase: r.phase, status: r.status }));
+  const logRuns = runs.map((r) => ({ id: r.id, phase: r.phase, status: r.status, patch: r.patch }));
   const chip = statusChip(task.status);
   // Läuft ein Job der Aufgabe, steht er in den Details (Meldung des Workers, höchstens 60 s alt).
   const running = jobsByTask(settings ? workerInfos(ctx, settings.workers, [task], [project]) : []).get(id);
@@ -115,6 +116,7 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
         </div>
         <TaskPause taskId={id} paused={task.paused ? { at: format.dateTime(task.paused.at), by: task.paused.by } : undefined} canPause={canPauseTask(task)} />
         <TaskSteps steps={steps} />
+        {task.status === "in-review" && <AutoMergeHint blocker={task.autoMerge} />}
         {task.body.trim() !== "" && <p className="whitespace-pre-wrap text-sm">{task.body}</p>}
       </header>
 
@@ -132,7 +134,7 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
 
           <section className="space-y-2" aria-label={t("task.lastRun")}>
             <h2 className="text-sm font-semibold">{t("task.lastRun")}</h2>
-            <LastRun runs={logRuns} />
+            <LastRun taskId={id} runs={logRuns} />
           </section>
 
           {(runs.some(showsPatch) || reviews.length > 0 || runs.some((r) => r.summary)) && (
@@ -220,7 +222,7 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
 
           <section className="space-y-3" aria-label={t("task.history")}>
             <h2 className="text-lg font-semibold">{t("task.history")}</h2>
-            <TaskTimeline entries={timeline} />
+            <TaskTimeline taskId={id} runs={runs} entries={timeline} />
           </section>
         </aside>
       </div>

@@ -66,5 +66,38 @@ export default function factory(ctx) {
       return structuredClone(state.reviews[number] ?? []);
     };
   }
+  // Auto-Merge (Entscheidung 0030) nur mit `withMerge` (Option scmWithMerge von setup).
+  // `files[number]` = Pfade; `commitChecks[sha]` = Läufe; `behind[number]` = Commits hinter dem Basis-Branch; `mergeError` = { status, message };
+  // `onMerge(number)` darf den Zustand verändern; `headAtMerge[number]` = Kopf, den der Hoster beim Merge sieht (sonst der von `checks`).
+  if (state.withMerge) {
+    state.files ??= {};
+    state.commitChecks ??= {};
+    state.behind ??= {};
+    state.merged ??= [];
+    scm.listPullRequestFiles = async (repoUrl, number) => {
+      state.calls.push({ method: "listPullRequestFiles", repoUrl, number });
+      return [...(state.files[number] ?? ["src/a.ts"])];
+    };
+    scm.getCommitChecks = async (repoUrl, sha) => {
+      state.calls.push({ method: "getCommitChecks", repoUrl, sha });
+      if (state.commitChecksError) throw new Error(state.commitChecksError);
+      return structuredClone(state.commitChecks[sha] ?? []);
+    };
+    scm.commitsBehindBase = async (repoUrl, number) => {
+      state.calls.push({ method: "commitsBehindBase", repoUrl, number });
+      return { headSha: state.checks?.[number]?.headSha ?? "0".repeat(40), behindBy: state.behind[number] ?? 0 };
+    };
+    scm.mergePullRequest = async (repoUrl, number, opts) => {
+      state.calls.push({ method: "mergePullRequest", repoUrl, number, opts });
+      state.onMerge?.(number);
+      if (state.mergeError) throw Object.assign(new Error(state.mergeError.message), { status: state.mergeError.status });
+      const head = state.headAtMerge?.[number] ?? state.checks?.[number]?.headSha;
+      if (head !== opts.expectedHeadSha) throw Object.assign(new Error("Head branch was modified"), { status: 409 });
+      state.prStates[number] = "merged";
+      const sha = (state.mergeSha ?? "f").repeat(40).slice(0, 40);
+      state.merged.push(number);
+      return { sha };
+    };
+  }
   return scm;
 }

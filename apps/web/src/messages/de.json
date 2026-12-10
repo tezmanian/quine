@@ -440,7 +440,11 @@
       "toEnd": "Zum Ende",
       "openFull": "Ganzes Log öffnen"
     },
+    "log": {
+      "download": "Log herunterladen"
+    },
     "patch": {
+      "downloadShort": "Patch herunterladen",
       "download": "Änderungen als Patch herunterladen",
       "saved": "({size}, gesichert am {at})",
       "howBefore": "Im Klon des Projekts auf dem Stand des Standard-Branches: ",
@@ -515,6 +519,8 @@
       "doneFailed": "Fehlgeschlagen"
     },
     "liveLog": {
+      "attempt": "Versuch {n} · {time}",
+      "checksLine": "{time} Prüfung vor dem Push: {text}",
       "checks": "Prüfung vor dem Push: {text}",
       "changedFiles": "Geänderte Dateien ({count}):",
       "title": "Live-Log",
@@ -805,6 +811,10 @@
         "title": "Review durch den Agenten",
         "description": "Ein Agent prüft den Pull Request, bevor ein Mensch ihn sieht (Entscheidung 0022, Baustein C)."
       },
+      "merge": {
+        "title": "Mergen",
+        "description": "Quine mergt Pull Requests selbst, wenn alle Voraussetzungen erfüllt sind (Entscheidung 0030). Erst zusammen mit dem Review-Agenten und erzwungenen Prüfungen einschalten."
+      },
       "board": {
         "title": "Board",
         "description": "Welche erledigten Aufgaben das Board noch zeigt und wie viele Karten je Spalte; der Rest steht im Archiv."
@@ -924,7 +934,19 @@
         "fix": "Im Pull Request nachbessern"
       }
     },
-    "charCount": "{count} von {max} Zeichen"
+    "charCount": "{count} von {max} Zeichen",
+    "merge_auto": {
+      "label": "Automatisch mergen",
+      "description": "An: Quine mergt den Pull Request einer Aufgabe in der Prüfung per Squash, wenn alles zusammenpasst: CI grün, Review-Agent ohne wichtige Befunde für genau diesen Commit (ohne Review-Agent kein Auto-Merge), kein offener Änderungswunsch oder /quine-Auftrag, Pull Request aktuell zum Standard-Branch, keine Datei aus „Immer von Menschen prüfen“, Tageslimit nicht erreicht und Projekt nicht pausiert. Danach beobachtet Quine die CI des Merge-Commits; ist sie rot, pausiert das Projekt. Aus (Standard): Gemergt wird von Hand."
+    },
+    "merge_maxPerDay": {
+      "label": "Automatische Merges je Tag",
+      "description": "Höchstzahl der automatischen Merges je Projekt und Kalendertag (UTC). Ist sie erreicht, wartet Quine bis zum nächsten Tag; ein Mensch kann weiter von Hand mergen. 0 schaltet den Auto-Merge aus."
+    },
+    "merge_alwaysHuman": {
+      "label": "Immer von Menschen prüfen",
+      "description": "Glob-Muster, eine Zeile je Muster (** für beliebig viele Ordner, * innerhalb eines Ordners). Ändert ein Pull Request eine passende Datei oder mehr als 3000 Dateien, mergt Quine ihn nie automatisch. Der Standard schützt SDK, CI-Konfiguration, Entscheidungen, Regeln für Agents, .quine und deploy. Leer: keine Einschränkung (nicht empfohlen)."
+    }
   },
   "plugins": {
     "title": "Plugins",
@@ -971,6 +993,38 @@
       "line": "{by}, {at}: {what}",
       "set": "geändert ({length} Zeichen)",
       "reset": "zurückgesetzt"
+    }
+  },
+  "autoMerge": {
+    "title": "Automatisch mergen",
+    "pending": "Wird (noch) nicht automatisch gemergt:",
+    "mainRedTitle": "main ist nach Auto-Merge von #{number} rot",
+    "mainRedBody": "Quine hat das Projekt pausiert und merged nichts mehr, bis du es fortsetzt. Es gibt keinen automatischen Revert. Fehlgeschlagene Läufe:",
+    "blocker": {
+      "paused": "Das Projekt ist pausiert.",
+      "unsupported": "Das SCM-Plugin kann nicht mergen.",
+      "review-off": "Der Review-Agent ist aus; ohne ihn mergt Quine nie automatisch.",
+      "limit-off": "„Automatische Merges je Tag“ steht auf 0.",
+      "mergeable-unknown": "Der Hoster berechnet noch, ob der Pull Request mergebar ist.",
+      "conflict": "Der Pull Request hat Konflikte mit dem Standard-Branch.",
+      "review-missing": "Der Review-Agent hat den aktuellen Commit noch nicht geprüft.",
+      "review-invalid": "Der Review-Agent hat kein gültiges Ergebnis geliefert.",
+      "review-findings": "Der Review-Agent hat wichtige Befunde gemeldet.",
+      "ci-none": "Zum Commit gibt es noch keine CI-Läufe.",
+      "ci-pending": "Die CI läuft noch.",
+      "ci-failed": "Die CI ist nicht grün.",
+      "fix-pending": "Eine Nachbesserung ist beschlossen und noch nicht erledigt.",
+      "order-pending": "Ein /quine-Auftrag im Pull Request ist noch nicht erledigt.",
+      "changes-requested": "Ein Review mit Änderungswunsch ist offen.",
+      "protected-files": "Der Pull Request ändert eine Datei, die ein Mensch prüft.",
+      "too-many-files": "Der Pull Request ändert sehr viele Dateien; solche prüft ein Mensch.",
+      "daily-limit": "Das Tageslimit für automatische Merges ist erreicht.",
+      "other-merge": "Ein anderer Merge im Projekt läuft noch oder seine CI auf dem Standard-Branch ist noch offen.",
+      "freshness-unknown": "Das SCM-Plugin kann nicht prüfen, ob der Pull Request aktuell ist.",
+      "update-requested": "Der Pull Request ist nicht aktuell; ein Lauf aktualisiert ihn, danach läuft die CI neu.",
+      "update-limit": "Der Pull Request ist nicht aktuell, aber die Obergrenze für Nachbesserungen ist erreicht.",
+      "head-changed": "Der Kopf des Pull Requests hat sich geändert; die Prüfung beginnt von vorn.",
+      "branch-protection": "Der Hoster erlaubt den Merge nicht (Schutzregeln, Freigabe oder Rechte); ein Mensch muss mergen."
     }
   }
 }

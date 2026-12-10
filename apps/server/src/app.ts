@@ -8,6 +8,7 @@ import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { HTTPException } from "hono/http-exception";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { z } from "zod";
+import { formatRunLog, logFileName } from "./run-log-text.js";
 import { TASK_STATUSES } from "@quine/core";
 import type { AgentEvent, Task } from "@quine/plugin-sdk";
 import { SYSTEM, type Actor } from "./auth.js";
@@ -210,7 +211,7 @@ const completeBody = z
     result: completeResultSchema.optional(),
   })
   .strict();
-const failBody = z.object({ lockToken: z.string().min(1), error: z.string().min(1) }).strict();
+const failBody = z.object({ lockToken: z.string().min(1), error: z.string().min(1), retry: z.boolean().optional() }).strict();
 const heartbeatBody = z.object({ lockToken: z.string().min(1) }).strict();
 
 // ---------------------------------------------------------------------------
@@ -331,15 +332,25 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
     return entry ? { at: entry.at, by: entry.by } : undefined;
   };
   // `archived`: die Regel aus archive.ts mit den Einstellungen (Projektwert vor globalem), Zeitpunkt einmal je Anfrage
+  // Auto-Merge (Entscheidung 0030): warum ein PR in `in-review` (noch) nicht automatisch gemergt wird
+  const withMerge = async (views: Awaited<ReturnType<typeof baseTaskViews>>): ReturnType<typeof baseTaskViews> => {
+    for (const view of views) {
+      if (view.status !== "in-review") continue;
+      const b = await quine.autoMerge.blockerOf(view.id);
+      if (b) view.autoMerge = { code: b.code, text: b.text };
+    }
+    return views;
+  };
   const taskView = async (s: typeof storage, task: Task): ReturnType<typeof baseTaskView> => {
     await quine.settings.load();
     const now = new Date();
-    return baseTaskView(s, task, externalBlockers, (t) => isArchived(t, quine.settings, now), ignoredLog, ticketCompleted, pausedOf);
+    const [view] = await withMerge([await baseTaskView(s, task, externalBlockers, (t) => isArchived(t, quine.settings, now), ignoredLog, ticketCompleted, pausedOf)]);
+    return view as Awaited<ReturnType<typeof baseTaskView>>;
   };
   const taskViews = async (s: typeof storage, list: Task[]): ReturnType<typeof baseTaskViews> => {
     await quine.settings.load();
     const now = new Date();
-    return baseTaskViews(s, list, externalBlockers, (t) => isArchived(t, quine.settings, now), ignoredLog, ticketCompleted, pausedOf);
+    return withMerge(await baseTaskViews(s, list, externalBlockers, (t) => isArchived(t, quine.settings, now), ignoredLog, ticketCompleted, pausedOf));
   };
   const api = new Hono();
   // Wer legt an bzw. entscheidet? Mit auth-Plugin zählt die Sitzung (das Feld `by` im Body wird ignoriert, niemand
@@ -419,7 +430,10 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
   api.get("/projects/:id", async (c) => {
     const project = await storage.projects.get(c.req.param("id"));
     if (!project) throw notFound("Projekt", c.req.param("id"));
-    return c.json(project);
+    // Meldung „main rot nach Auto-Merge“ (Entscheidung 0030), solange das Projekt pausiert ist
+    await quine.settings.load();
+    const autoMergeAlert = await quine.autoMerge.alertOf(project.id);
+    return c.json(autoMergeAlert ? { ...project, autoMergeAlert } : project);
   });
   api.patch("/projects/:id", async (c) => c.json(await tasks.updateProject(c.req.param("id"), await readBody(c, projectPatch))));
 
@@ -543,6 +557,20 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
     const id = c.req.param("id");
     if (!(await storage.runs.get(id))) throw notFound("Lauf", id);
     return c.json(await quine.history.read(id));
+  });
+  // Log eines Laufs als Textdatei (der Verlauf ist schon maskiert)
+  api.get("/runs/:id/log", async (c) => {
+    const run = await storage.runs.get(c.req.param("id"));
+    if (!run) throw notFound("Lauf", c.req.param("id"));
+    const history = await quine.history.read(run.id);
+    return new Response(formatRunLog(run, history.events, history.truncated), {
+      headers: {
+        "content-type": "text/plain; charset=utf-8",
+        "content-disposition": `attachment; filename="${logFileName(run.taskId, run.id)}"`,
+        "x-content-type-options": "nosniff",
+        "cache-control": "no-store",
+      },
+    });
   });
   api.get("/runs/:id", async (c) => {
     const run = await storage.runs.get(c.req.param("id"));

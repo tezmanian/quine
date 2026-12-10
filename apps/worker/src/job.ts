@@ -4,11 +4,11 @@ import type { WorkerConfig } from "./config.js";
 import { MAX_CHANGED_FILES, changedFiles } from "./git-status.js";
 import { createPatch, type GitBufferRunner } from "./patch.js";
 import { Heartbeat, estimateLockMs } from "./heartbeat.js";
-import { runChecks, type ChecksRun } from "./checks.js";
+import { lastLines, runChecks, type ChecksRun } from "./checks.js";
 import { runSetup } from "./setup.js";
 import { DEFAULT_CHECKS, DEFAULT_PROMPTS, DEFAULT_SETUP, type ChecksSettings, type PromptSettings, type SetupSettings } from "./settings.js";
 import { detectE2e } from "./e2e.js";
-import { MAX_REPO_PROMPT_BYTES, NEEDS_PLAN_FILE, PLAN_FILE, REVIEW_FILE, checksFixPrompt, conflictPrompt, planSchema, promptFor, reviewReport, reviewSchema, repoPromptPath, type PlanResult, type PromptRole, type RoleParts, type SetupState } from "./prompts.js";
+import { MAX_REPO_PROMPT_BYTES, NEEDS_PLAN_FILE, PLAN_FILE, REVIEW_FILE, checksFixPrompt, conflictPrompt, neutralizeData, planSchema, promptFor, reviewReport, reviewSchema, repoPromptPath, type PlanResult, type PromptRole, type RoleParts, type SetupState } from "./prompts.js";
 import { finishMerge, startMerge, type MergeEnv, type MergeStart } from "./merge.js";
 import { PushError, PushRejectedError, SAFE_GIT_ARGS, assertCloneConfig, baseGitEnv, commitAndPush, runGit, scrubSecrets, type GitRunner } from "./push.js";
 import { authSecrets, mergeSecrets, type NamedSecret, type SecretPatternMode } from "./secrets.js";
@@ -141,6 +141,10 @@ export class JobRun {
   private limit = false;
   /** Rot nach allen Runden (oder Zeitgrenze): Meldung des Fehlschlags; es gibt keinen Push */
   private checksFailure: string | undefined;
+  /** Rot, weil die Nachbesserung nichts geändert hat und die Wiederholung wieder rot war: Der Server soll den Job nicht neu einreihen */
+  private checksNoChange = false;
+  /** Ende der Ausgabe der roten Prüfung (entschärft, maskiert, im Codeblock) für den Fehlerkommentar; nicht für `unresolved` */
+  private checksTail: string | undefined;
   /** Grund (eine Zeile, von Secrets bereinigt), wenn die Vorbereitung der Sandbox fehlgeschlagen ist */
   private setupFailure: string | undefined;
   /** Bricht einen laufenden Prüfbefehl ab (Abbruch, Beenden des Workers) */
@@ -420,6 +424,7 @@ export class JobRun {
     const { task, plans } = this.result.claim;
     let done: DoneEvent | undefined = first;
     let hinted = false;
+    let flakeRerun = false;
     const say = (text: string): void => this.sender.push({ type: "message", text: `${CHECKS_PREFIX} ${text}` });
     for (let round = 0; ; round++) {
       await this.snapshotter?.stop(); // der Prüflauf verändert den Klon; die Sicherung wartet bis zum nächsten Agent-Lauf
@@ -449,15 +454,68 @@ export class JobRun {
       }
       const minutes = Math.max(1, Math.round(checks.timeoutMs / 60_000));
       say(result.timedOut ? `rot: Zeitgrenze von ${minutes} min erreicht (${where})` : `rot: Code ${result.code} (${where})`);
+      // Ende der Ausgabe ins Live-Log (ohne Präfix, sonst läse die Web-UI es als Status); die Live-Zeilen sind auf 400 begrenzt
+      const tailOut = lastLines(this.scrub(result.tail)).map((l) => neutralizeData(this.scrub(l)));
+      if (tailOut.length > 0) {
+        this.sender.push({ type: "message", text: `Ende der Ausgabe (letzte ${tailOut.length} Zeilen):` });
+        for (const l of tailOut) this.sender.push({ type: "message", text: `  ${l}` });
+      }
+      if (flakeRerun) {
+        // Die Wiederholung nach einer Nachbesserung ohne Änderung ist wieder rot: weder weiter nachbessern noch weiter prüfen.
+        const why = this.scrub(firstLine(done?.summary ?? "", 300)) || "keine Angabe";
+        this.checksFailure = `Prüfung vor dem Push rot, Agent sieht Ursache außerhalb der Aufgabe: ${why}`;
+        this.checksNoChange = true;
+        say(`rot, Agent sieht Ursache außerhalb der Aufgabe: ${why}; keine weitere Nachbesserung, kein weiterer Prüflauf`);
+        return done;
+      }
       if (round >= checks.maxRounds || result.timedOut) {
         this.checksFailure = result.timedOut
           ? `Prüfung vor dem Push rot: Zeitgrenze von ${minutes} min erreicht (Einstellung checks.timeoutMinutes)`
           : `Prüfung vor dem Push rot (nach ${round} von ${checks.maxRounds} Nachbesserungen), kein Push`;
+        if (tailOut.length > 0) {
+          const block = tailOut.join("\n").replaceAll("```", "ʼʼʼ");
+          this.checksTail = `Ende der Ausgabe (letzte ${tailOut.length} Zeilen):\n\`\`\`\n${block.length > 4000 ? `…${block.slice(-3999)}` : block}\n\`\`\``;
+        }
         return done;
       }
       say(`Nachbesserung ${round + 1} von ${checks.maxRounds}`);
+      const before = await this.fingerprint(agentWs);
       done = await this.runAgent(checksFixPrompt(task, plans, result.tail, round + 1, checks.maxRounds, undefined, this.roleParts), agentWs);
       if (this.cancelReason !== undefined || this.limit || done?.ok !== true) return done;
+      if (before !== undefined && before === (await this.fingerprint(agentWs))) {
+        flakeRerun = true;
+        say("Nachbesserung ohne Änderung: höchstens ein weiterer Prüflauf (Wiederholung), danach Ende");
+      }
+    }
+  }
+
+  /**
+   * Stand des Klons als Text (HEAD, `status --porcelain`, Diff gegen HEAD, Hashes ungetrackter Dateien), um eine Nachbesserung ohne Änderung zu erkennen.
+   * Ohne Host-Klon oder bei einem Git-Fehler `undefined`: Der Stand gilt dann als geändert (altes Verhalten).
+   */
+  private async fingerprint(ws: { hostPath?: string | undefined }): Promise<string | undefined> {
+    const dir = ws.hostPath;
+    if (dir === undefined || dir === "") return undefined;
+    const git = this.deps.git ?? runGit;
+    try {
+      const parts: string[] = [];
+      for (const args of [["rev-parse", "HEAD"], ["status", "--porcelain"], ["diff", "HEAD"]]) {
+        const r = await this.queue.run(() => git([...SAFE_GIT_ARGS, ...args], { cwd: dir, env: baseGitEnv(), timeoutMs: 120_000 }));
+        if (r.code !== 0) return undefined;
+        parts.push(r.stdout);
+      }
+      // Inhalt ungetrackter Dateien (status zeigt nur den Namen)
+      const untracked = await this.queue.run(() => git([...SAFE_GIT_ARGS, "ls-files", "-o", "--exclude-standard", "-z"], { cwd: dir, env: baseGitEnv(), timeoutMs: 120_000 }));
+      if (untracked.code !== 0) return undefined;
+      const files = untracked.stdout.split("\u0000").filter((f) => f !== "");
+      for (let i = 0; i < files.length; i += 200) {
+        const hashed = await this.queue.run(() => git([...SAFE_GIT_ARGS, "hash-object", "--", ...files.slice(i, i + 200)], { cwd: dir, env: baseGitEnv(), timeoutMs: 120_000 }));
+        if (hashed.code !== 0) return undefined;
+        parts.push(hashed.stdout);
+      }
+      return parts.join("\u0000");
+    } catch {
+      return undefined;
     }
   }
 
@@ -646,7 +704,7 @@ export class JobRun {
     else if (runError !== undefined) error = `Fehler im Worker: ${firstLine(describeError(runError))}`;
     else if (done === undefined) error = "Der Agent hat den Lauf ohne done-Ereignis beendet";
     else if (!done.ok) error = done.summary;
-    else if (this.checksFailure !== undefined && this.merge === undefined) error = this.checksFailure; // beim Konfliktlauf: „nicht gelöst“ statt Fehlschlag
+    else if (this.checksFailure !== undefined && this.merge === undefined) error = this.checksTail === undefined ? this.checksFailure : `${this.checksFailure}\n\n${this.checksTail}`; // beim Konfliktlauf: „nicht gelöst“ statt Fehlschlag
 
     let result: CompleteResult | undefined;
     if (error === undefined && done !== undefined && ws !== undefined) {
@@ -678,8 +736,9 @@ export class JobRun {
       const afterPatch = this.cancelledByServer();
       if (afterPatch !== undefined) return { kind: "cancelled", reason: afterPatch };
     }
-    const message = firstLine(error);
-    const reported = await this.report(() => this.deps.api.fail(job.id, this.lockToken, message));
+    const message = this.checksTail !== undefined && error.endsWith(this.checksTail) ? `${firstLine(error)}\n\n${this.checksTail}` : firstLine(error); // der Fehlerkommentar bekommt das Ende der Prüfausgabe (mehrzeilig)
+    const noRetry = this.checksNoChange && this.merge === undefined && error === this.checksFailure;
+    const reported = await this.report(() => this.deps.api.fail(job.id, this.lockToken, message, noRetry ? false : undefined));
     if (reported.status === "lock-lost") return { kind: "cancelled", reason: "lock-lost" };
     if (reported.status !== "ok") return { kind: "unreported", error: message };
     return { kind: "failed", error: message, retry: (reported.value as { retry?: boolean } | undefined)?.retry };

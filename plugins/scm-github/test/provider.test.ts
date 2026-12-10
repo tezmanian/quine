@@ -609,3 +609,105 @@ describe("listReviewFeedback", () => {
     }
   });
 });
+
+// ---- Auto-Merge (Entscheidung 0030) ---------------------------------------------------
+
+const SHA = "a".repeat(40);
+const MERGE_SHA = "b".repeat(40);
+
+describe("mergePullRequest", () => {
+  it("mergt per Squash mit dem erwarteten Kopf als sha und liefert den Merge-Commit", async () => {
+    server.use(
+      http.put(`${API}/pulls/7/merge`, async ({ request }) => {
+        await record(request);
+        return HttpResponse.json({ merged: true, sha: MERGE_SHA, message: "Pull Request successfully merged" });
+      }),
+    );
+    const r = await provider().mergePullRequest!(REPO, 7, { method: "squash", expectedHeadSha: SHA, title: "plugin: Merge" });
+    expect(r).toEqual({ sha: MERGE_SHA });
+    expect(seen[0]?.body).toEqual({ merge_method: "squash", sha: SHA, commit_title: "plugin: Merge" });
+    expect(seen[0]?.auth).toContain(TOKEN);
+  });
+
+  it.each([
+    [403, "Berechtigung"],
+    [405, "nicht mergebar"],
+    [409, "Kopf des Pull Requests hat sich geändert"],
+    [422, "abgelehnt"],
+  ])("HTTP %i: verständliche Meldung mit Status, ohne Token", async (status, text) => {
+    server.use(http.put(`${API}/pulls/7/merge`, () => HttpResponse.json({ message: `Fehler ${TOKEN}` }, { status })));
+    const error = await provider().mergePullRequest!(REPO, 7, { method: "squash", expectedHeadSha: SHA }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ScmError);
+    expect((error as ScmError).status).toBe(status);
+    expect((error as ScmError).message).toContain(text);
+    expect((error as ScmError).message).not.toContain(TOKEN);
+  });
+
+  it("merged: false gilt als Fehler", async () => {
+    server.use(http.put(`${API}/pulls/7/merge`, () => HttpResponse.json({ merged: false, message: "nein" })));
+    await expect(provider().mergePullRequest!(REPO, 7, { method: "squash", expectedHeadSha: SHA })).rejects.toBeInstanceOf(ScmError);
+  });
+});
+
+describe("listPullRequestFiles", () => {
+  const file = (i: number, over: Record<string, unknown> = {}) => ({ filename: `src/f${i}.ts`, status: "modified", ...over });
+
+  it("liest mehrere Seiten und nennt bei Umbenennung auch den alten Pfad", async () => {
+    const pages: string[] = [];
+    server.use(
+      http.get(`${API}/pulls/7/files`, ({ request }) => {
+        const page = new URL(request.url).searchParams.get("page") ?? "1";
+        pages.push(page);
+        if (page === "1") return HttpResponse.json(Array.from({ length: 100 }, (_, i) => file(i)));
+        return HttpResponse.json([file(100, { status: "renamed", previous_filename: "old/name.ts" })]);
+      }),
+    );
+    const files = await provider().listPullRequestFiles!(REPO, 7);
+    expect(pages).toEqual(["1", "2"]);
+    expect(files).toHaveLength(102);
+    expect(files).toContain("old/name.ts");
+  });
+
+  it("schneidet bei 3000 Pfaden ab", async () => {
+    server.use(http.get(`${API}/pulls/7/files`, ({ request }) => {
+      const page = Number(new URL(request.url).searchParams.get("page") ?? "1");
+      return HttpResponse.json(Array.from({ length: 100 }, (_, i) => file(page * 100 + i)));
+    }));
+    expect(await provider().listPullRequestFiles!(REPO, 7)).toHaveLength(3000);
+  });
+});
+
+describe("getCommitChecks", () => {
+  it("liefert die Läufe eines Commits", async () => {
+    server.use(http.get(`${API}/commits/${MERGE_SHA}/check-runs`, () => HttpResponse.json({ total_count: 1, check_runs: [checkJson(1, { conclusion: "success" })] })));
+    const runs = await provider().getCommitChecks!(REPO, MERGE_SHA);
+    expect(runs).toEqual([{ id: "1", name: "job-1", status: "completed", conclusion: "success", url: "https://github.com/acme/widgets/actions/runs/1/job/1" }]);
+  });
+
+  it("403 bei den Check-Runs: Rückfall auf die Actions-API", async () => {
+    server.use(
+      http.get(`${API}/commits/${MERGE_SHA}/check-runs`, () => HttpResponse.json({ message: "Resource not accessible" }, { status: 403 })),
+      http.get(`${API}/actions/runs`, ({ request }) => {
+        expect(new URL(request.url).searchParams.get("head_sha")).toBe(MERGE_SHA);
+        return HttpResponse.json({ total_count: 1, workflow_runs: [{ id: 10 }] });
+      }),
+      http.get(`${API}/actions/runs/10/jobs`, () => HttpResponse.json({ total_count: 1, jobs: [checkJson(101, { conclusion: "failure" })] })),
+    );
+    const runs = await provider().getCommitChecks!(REPO, MERGE_SHA);
+    expect(runs.map((r) => [r.id, r.conclusion])).toEqual([["101", "failure"]]);
+  });
+
+  it("lehnt eine ungültige Commit-ID ab", async () => {
+    await expect(provider().getCommitChecks!(REPO, "../x")).rejects.toBeInstanceOf(ScmError);
+  });
+});
+
+describe("commitsBehindBase", () => {
+  it("vergleicht Basis-Branch und Kopf", async () => {
+    server.use(
+      http.get(`${API}/pulls/7`, () => HttpResponse.json({ ...prJson(), head: { sha: SHA }, base: { ref: "main" } })),
+      http.get(`${API}/compare/main...${SHA}`, () => HttpResponse.json({ behind_by: 3, ahead_by: 1 })),
+    );
+    expect(await provider().commitsBehindBase(REPO, 7)).toEqual({ headSha: SHA, behindBy: 3 });
+  });
+});

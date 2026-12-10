@@ -1,0 +1,319 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
+import type { CheckRun } from "@quine/plugin-sdk";
+import { AutoMerge, openChangeRequests } from "../src/auto-merge.js";
+import { silentLogger } from "../src/log.js";
+import { pushResult, setup, trackerState, type Harness } from "./helpers.js";
+
+vi.setConfig({ testTimeout: 30_000 });
+
+const SHA1 = "1".repeat(40);
+const SHA2 = "2".repeat(40);
+const MERGE_SHA = "f".repeat(40);
+
+const green = (id: number): CheckRun => ({ id: String(id), name: `job-${id}`, status: "completed", conclusion: "success", url: `https://ci.example/${id}` });
+const poll = (h: Harness) => h.quine.pullRequests.pollOnce();
+const comments = (h: Harness) => h.scm.calls.filter((c) => c["method"] === "comment").map((c) => String(c["body"]));
+const merges = (h: Harness) => h.scm.calls.filter((c) => c["method"] === "mergePullRequest");
+const set = async (h: Harness, projectId: string, values: Record<string, unknown>) => {
+  expect((await h.api("PATCH", `/api/projects/${projectId}/settings`, values)).status).toBe(200);
+};
+const stateFile = (h: Harness) => JSON.parse(readFileSync(join(h.dataDir, "auto-merge.json"), "utf8")) as { tasks: Record<string, Record<string, unknown>>; days: Record<string, { day: string; count: number }>; alerts: Record<string, unknown> };
+const blocker = async (h: Harness, taskId: string) => (await h.quine.autoMerge.blockerOf(taskId))?.code;
+
+/** Aufgabe bis `in-review` bringen, PR mit Kopf `head`, grüne CI, Review ohne Befunde, alles erfüllt. */
+async function addTask(h: Harness, p: { id: string }, head: string, title: string) {
+  const t = await h.task(p.id, { title });
+  await h.queued(t.id);
+  const claim = await h.claim({ kinds: ["build"] });
+  if (!claim) throw new Error("kein Build-Job");
+  const r = await h.worker<{ pullRequest: { number: number } }>(`/jobs/${claim.job.id}/complete`, { lockToken: claim.job.lockToken, result: pushResult(t.id, { summary: "fertig" }) });
+  if (r.status !== 200) throw new Error(`complete: ${r.status}`);
+  const pr = r.json.pullRequest.number;
+  h.scm.checks![pr] = { headSha: head, runs: [green(pr * 10)] };
+  h.scm.mergeable ??= {};
+  h.scm.mergeable[pr] = true;
+  await h.quine.reviewAgent.complete({ runId: `review-${pr}`, taskId: t.id, commit: head, result: { findings: [] } });
+  return { t, pr };
+}
+
+async function ready(over: Record<string, unknown> = {}, projectOver: Record<string, unknown> = {}) {
+  const h = await setup({ scmWithMerge: true });
+  const p = await h.project({ automation: "autopilot", ...projectOver });
+  await set(h, p.id, { "merge.auto": true, "review.agent": "advise", "conflicts.autoResolve": false, ...over });
+  const { t, pr } = await addTask(h, p, SHA1, "Login bauen");
+  return { h, p, t, pr };
+}
+
+describe("Voraussetzungen: fehlt eine, gibt es keinen Merge (mit Grund)", () => {
+  const cases: [string, string, (c: Awaited<ReturnType<typeof ready>>) => Promise<void>][] = [
+    ["paused", "Projekt pausiert", async ({ h, p }) => set(h, p.id, { "project.paused": true })],
+    ["review-off", "Review-Agent aus", async ({ h, p }) => set(h, p.id, { "review.agent": "off" })],
+    ["limit-off", "merge.maxPerDay = 0", async ({ h, p }) => set(h, p.id, { "merge.maxPerDay": 0 })],
+    ["review-missing", "kein Review für genau diesen Kopf", async ({ h, pr }) => void (h.scm.checks![pr] = { headSha: SHA2, runs: [green(1)] })],
+    ["review-findings", "wichtiger Befund", async ({ h, t }) => h.quine.reviewAgent.complete({ runId: "r-imp", taskId: t.id, commit: SHA1, result: { findings: [{ severity: "important", file: "a.ts", reason: "kaputt" }] } })],
+    ["review-invalid", "Review ohne gültiges Ergebnis", async ({ h, t }) => h.quine.reviewAgent.complete({ runId: "r-bad", taskId: t.id, commit: SHA1, result: { notice: "Datei fehlte" } })],
+    ["ci-pending", "CI läuft", async ({ h, pr }) => void (h.scm.checks![pr] = { headSha: SHA1, runs: [{ id: "1", name: "x", status: "in_progress" }] })],
+    ["ci-failed", "CI rot", async ({ h, pr }) => void (h.scm.checks![pr] = { headSha: SHA1, runs: [{ id: "1", name: "x", status: "completed", conclusion: "failure" }] })],
+    ["ci-none", "keine CI-Läufe", async ({ h, pr }) => void (h.scm.checks![pr] = { headSha: SHA1, runs: [] })],
+    ["changes-requested", "offener Änderungswunsch", async ({ h, pr }) => void ((h.scm.reviews ??= {})[pr] = [{ id: "9", author: "alice", kind: "review", state: "changes_requested", body: "nein", createdAt: new Date().toISOString() }])],
+    ["fix-pending", "beschlossene Nachbesserung", async ({ h, t }) => h.quine.ci.updateTask(t.id, (s) => void (s.pendingFix = { kind: "conflict", attempt: 1, headSha: SHA2, base: "main" }))],
+    ["conflict", "nicht mergebar", async ({ h, pr }) => void (h.scm.mergeable![pr] = false)],
+    ["mergeable-unknown", "mergeable unbekannt", async ({ h, pr }) => void delete h.scm.mergeable![pr]],
+    ["protected-files", "Datei aus alwaysHuman", async ({ h, pr }) => void (h.scm.files = { [pr]: ["src/a.ts", "docs/decisions/0030-x.md"] })],
+    ["protected-files", "AGENTS.md im Wurzelordner", async ({ h, pr }) => void (h.scm.files = { [pr]: ["agents.md"] })],
+    ["too-many-files", "3000 Dateien", async ({ h, pr }) => void (h.scm.files = { [pr]: Array.from({ length: 3000 }, (_, i) => `src/f${i}.ts`) })],
+  ];
+  it.each(cases)("%s (%s)", async (code, _name, breakIt) => {
+    const c = await ready();
+    await breakIt(c);
+    await poll(c.h);
+    expect(merges(c.h)).toHaveLength(0);
+    expect((await c.h.getTask(c.t.id)).status).toBe("in-review");
+    expect(await blocker(c.h, c.t.id)).toBe(code);
+    // Der Grund erscheint in der Ansicht der Aufgabe
+    const view = await c.h.api<{ autoMerge?: { code: string; text: string } }>("GET", `/api/tasks/${c.t.id}`);
+    expect(view.json.autoMerge?.code).toBe(code);
+    expect(view.json.autoMerge?.text).not.toBe("");
+  });
+
+  it("merge.auto aus: kein Merge, kein Grund", async () => {
+    const c = await ready({ "merge.auto": false });
+    await poll(c.h);
+    expect(merges(c.h)).toHaveLength(0);
+    expect(await blocker(c.h, c.t.id)).toBeUndefined();
+  });
+
+  it("ein geringer Befund hindert den Merge nicht", async () => {
+    const c = await ready();
+    await c.h.quine.reviewAgent.complete({ runId: "r-minor", taskId: c.t.id, commit: SHA1, result: { findings: [{ severity: "minor", file: "a.ts", reason: "Stil" }] } });
+    await poll(c.h);
+    expect(merges(c.h)).toHaveLength(1);
+  });
+
+  it("eigener Eintrag in merge.alwaysHuman und leere Liste", async () => {
+    const c = await ready({ "merge.alwaysHuman": "src/**" });
+    await poll(c.h);
+    expect(await blocker(c.h, c.t.id)).toBe("protected-files");
+    await set(c.h, c.p.id, { "merge.alwaysHuman": "" });
+    await poll(c.h);
+    expect(merges(c.h)).toHaveLength(1);
+  });
+
+  it("Tageslimit: der zweite PR wartet", async () => {
+    const c = await ready({ "merge.maxPerDay": 1 });
+    const second = await addTask(c.h, c.p, SHA2, "Zweite Aufgabe");
+    await poll(c.h);
+    expect(merges(c.h)).toHaveLength(1);
+    await poll(c.h);
+    expect(merges(c.h)).toHaveLength(1);
+    expect(await blocker(c.h, second.t.id)).toBe("daily-limit");
+    expect(stateFile(c.h).days[c.p.id]?.count).toBe(1);
+  });
+});
+
+describe("Merge", () => {
+  it("alles erfüllt: genau ein Squash-Merge mit erwartetem Kopf, Kommentar, Verlauf; weitere Abfragen mergen nichts", async () => {
+    const c = await ready();
+    const events: { status: string; reason?: string }[] = [];
+    c.h.quine.bus.on("task.status", (e) => events.push({ status: e.status, ...(e.reason === undefined ? {} : { reason: e.reason }) }));
+    await poll(c.h);
+    await poll(c.h);
+    expect(merges(c.h)).toHaveLength(1);
+    expect(merges(c.h)[0]).toMatchObject({ number: c.pr, opts: { method: "squash", expectedHeadSha: SHA1 } });
+    expect((await c.h.getTask(c.t.id)).status).toBe("done");
+    expect(events.find((e) => e.status === "done")?.reason).toMatch(/^Automatisch gemergt \(CI grün, Review ohne wichtige Befunde, Kopf 111111111111\)/);
+    expect(comments(c.h).filter((b) => b.includes("Automatisch gemergt") && b.includes("quine:auto-merge task="))).toHaveLength(1);
+    expect(await blocker(c.h, c.t.id)).toBeUndefined();
+    expect(await c.h.quine.autoMerge.mergeOf(c.t.id)).toMatchObject({ status: "watching", mergeSha: MERGE_SHA, headSha: SHA1 });
+  });
+
+  it("zwei PRs im Projekt: erst nach der CI des ersten Merge-Commits der zweite", async () => {
+    const c = await ready();
+    const second = await addTask(c.h, c.p, SHA2, "Zweite Aufgabe");
+    await poll(c.h);
+    await poll(c.h);
+    expect(merges(c.h)).toHaveLength(1);
+    expect(await blocker(c.h, second.t.id)).toBe("other-merge");
+    c.h.scm.commitChecks![MERGE_SHA] = [green(500)];
+    await poll(c.h); // beobachtet: grün
+    await poll(c.h);
+    expect(merges(c.h)).toHaveLength(2);
+  });
+
+  it("nicht aktuell: Aktualisierungs-Lauf (conflict) statt Merge, einmal je Kopf", async () => {
+    const c = await ready();
+    c.h.scm.behind![c.pr] = 4;
+    await poll(c.h);
+    expect(merges(c.h)).toHaveLength(0);
+    expect((await c.h.getTask(c.t.id)).status).toBe("queued");
+    const claim = await c.h.claim({ kinds: ["build"] });
+    expect(claim?.fix).toEqual({ kind: "conflict", attempt: 1, headSha: SHA1, base: "main" });
+    // Lauf ohne Änderung: derselbe Kopf wird nicht noch einmal aktualisiert
+    await c.h.worker(`/jobs/${claim?.job.id}/complete`, { lockToken: claim?.job.lockToken, result: { fixOutcome: { kind: "up-to-date" }, summary: "nichts" } });
+    expect((await c.h.getTask(c.t.id)).status).toBe("in-review");
+    await poll(c.h);
+    expect(await c.h.claim({ kinds: ["build"] })).toBeUndefined();
+    expect(await blocker(c.h, c.t.id)).toBe("update-requested");
+    expect(merges(c.h)).toHaveLength(0);
+  });
+
+  it("nach dem Aktualisieren (neuer Kopf, neues Review, neue CI) wird gemergt", async () => {
+    const c = await ready();
+    c.h.scm.behind![c.pr] = 1;
+    await poll(c.h);
+    const claim = await c.h.claim({ kinds: ["build"] });
+    await c.h.worker(`/jobs/${claim?.job.id}/complete`, { lockToken: claim?.job.lockToken, result: pushResult(c.t.id, { push: { branch: `quine/${c.t.id}`, commit: SHA2 } }) });
+    c.h.scm.behind![c.pr] = 0;
+    c.h.scm.checks![c.pr] = { headSha: SHA2, runs: [green(77)] };
+    await poll(c.h);
+    expect(await blocker(c.h, c.t.id)).toBe("review-missing"); // das Review gilt nur für den alten Kopf
+    expect(merges(c.h)).toHaveLength(0);
+    await c.h.quine.reviewAgent.complete({ runId: "r2", taskId: c.t.id, commit: SHA2, result: { findings: [] } });
+    await poll(c.h);
+    expect(merges(c.h)).toHaveLength(1);
+    expect(merges(c.h)[0]).toMatchObject({ opts: { expectedHeadSha: SHA2 } });
+  });
+
+  it("Kopf hat sich zwischen Prüfung und Merge geändert (409): kein Merge, Zähler zurückgenommen", async () => {
+    const c = await ready();
+    c.h.scm.headAtMerge = { [c.pr]: SHA2 };
+    await poll(c.h);
+    expect(merges(c.h)).toHaveLength(1); // der Versuch ging mit dem geprüften Kopf raus, der Hoster lehnte ab
+    expect(c.h.scm.merged).toEqual([]);
+    expect((await c.h.getTask(c.t.id)).status).toBe("in-review");
+    expect(await blocker(c.h, c.t.id)).toBe("head-changed");
+    expect(stateFile(c.h).days[c.p.id]?.count).toBe(0);
+    expect(await c.h.quine.autoMerge.mergeOf(c.t.id)).toBeUndefined();
+  });
+
+  it("Branch-Schutz (403/405): kein Merge, ein Kommentar je Kopf", async () => {
+    const c = await ready();
+    c.h.scm.mergeError = { status: 405, message: "Required status check is expected" };
+    await poll(c.h);
+    await poll(c.h);
+    await poll(c.h);
+    expect(c.h.scm.merged).toEqual([]);
+    expect(comments(c.h).filter((b) => b.includes("Automatischer Merge nicht möglich"))).toHaveLength(1);
+    expect(await blocker(c.h, c.t.id)).toBe("branch-protection");
+    expect(stateFile(c.h).days[c.p.id]?.count).toBe(0);
+    // ein neuer Kopf bekommt wieder einen Kommentar
+    c.h.scm.checks![c.pr] = { headSha: SHA2, runs: [green(5)] };
+    await c.h.quine.reviewAgent.complete({ runId: "r3", taskId: c.t.id, commit: SHA2, result: { findings: [] } });
+    await poll(c.h);
+    expect(comments(c.h).filter((b) => b.includes("Automatischer Merge nicht möglich"))).toHaveLength(2);
+  });
+
+  it("Fehler des Hosters (z. B. 500): Warnung, der Merker wird zurückgenommen, die nächste Abfrage versucht es erneut", async () => {
+    const c = await ready();
+    c.h.scm.mergeError = { status: 500, message: "kaputt" };
+    await poll(c.h);
+    expect(c.h.scm.merged).toEqual([]);
+    expect(stateFile(c.h).days[c.p.id]?.count).toBe(0);
+    delete c.h.scm.mergeError;
+    await poll(c.h);
+    expect(c.h.scm.merged).toEqual([c.pr]);
+  });
+});
+
+describe("Nachbeobachtung der CI auf dem Standard-Branch", () => {
+  it("rot: Projekt pausiert, Meldung in der Projektansicht, Kommentar am Quell-Ticket, kein Revert, nichts mehr gemergt", async () => {
+    const c = await ready({}, { trackerPlugin: "@quine/plugin-tracker-fake" });
+    await c.h.quine.storage.tasks.update(c.t.id, { source: { kind: "tracker", externalId: "acme/widgets#5" } });
+    const errors: string[] = [];
+    c.h.quine.bus.on("server.error", (e) => errors.push(e.message));
+    const next = await addTask(c.h, c.p, SHA2, "Nächste Aufgabe");
+    await poll(c.h);
+    expect(merges(c.h)).toHaveLength(1);
+    c.h.scm.commitChecks![MERGE_SHA] = [{ id: "9", name: "tests", status: "completed", conclusion: "failure", url: "https://ci.example/9" }];
+    await poll(c.h);
+    await poll(c.h);
+    const project = await c.h.api<{ autoMergeAlert?: { prNumber: number; runs: { name: string; url?: string }[] } }>("GET", `/api/projects/${c.p.id}`);
+    expect(project.json.autoMergeAlert).toMatchObject({ prNumber: c.pr, runs: [{ name: "tests", url: "https://ci.example/9" }] });
+    const settings = await c.h.api<{ settings: { key: string; value: unknown }[] }>("GET", `/api/projects/${c.p.id}/settings`);
+    expect(settings.json.settings.find((s) => s.key === "project.paused")?.value).toBe(true);
+    expect(errors.some((e) => e.includes(`main ist nach Auto-Merge von #${c.pr} rot`))).toBe(true);
+    expect(await c.h.quine.autoMerge.mergeOf(c.t.id)).toMatchObject({ status: "red" });
+    // einmalig: ein Kommentar am Ticket, nie ein Revert
+    const trackerComments = trackerState().calls.filter((x) => x.method === "comment");
+    expect(trackerComments).toHaveLength(1);
+    expect(String(trackerComments[0]?.["body"])).toContain(`main ist nach Auto-Merge von #${c.pr} rot`);
+    // ein weiterer PR wird nicht mehr gemergt
+    await poll(c.h);
+    expect(merges(c.h)).toHaveLength(1);
+    expect(await blocker(c.h, next.t.id)).toBe("paused");
+    // Fortsetzen nimmt die Meldung zurück
+    await set(c.h, c.p.id, { "project.paused": false });
+    expect((await c.h.api<{ autoMergeAlert?: unknown }>("GET", `/api/projects/${c.p.id}`)).json.autoMergeAlert).toBeUndefined();
+  });
+
+  it("grün: keine Pause; offen: es wird gewartet", async () => {
+    const c = await ready();
+    await poll(c.h);
+    c.h.scm.commitChecks![MERGE_SHA] = [{ id: "9", name: "tests", status: "in_progress" }];
+    await poll(c.h);
+    expect(await c.h.quine.autoMerge.mergeOf(c.t.id)).toMatchObject({ status: "watching" });
+    c.h.scm.commitChecks![MERGE_SHA] = [green(9)];
+    await poll(c.h);
+    expect(await c.h.quine.autoMerge.mergeOf(c.t.id)).toMatchObject({ status: "green" });
+    const settings = await c.h.api<{ settings: { key: string; value: unknown }[] }>("GET", `/api/projects/${c.p.id}/settings`);
+    expect(settings.json.settings.find((s) => s.key === "project.paused")?.value).toBe(false);
+    expect((await c.h.api<{ autoMergeAlert?: unknown }>("GET", `/api/projects/${c.p.id}`)).json.autoMergeAlert).toBeUndefined();
+  });
+
+  it("die Zeitgrenze beendet das Warten auf eine nie fertige CI", async () => {
+    let now = new Date();
+    const h = await setup({ scmWithMerge: true, now: () => now });
+    const p = await h.project({ automation: "autopilot" });
+    await set(h, p.id, { "merge.auto": true, "review.agent": "advise", "conflicts.autoResolve": false });
+    const { t } = await addTask(h, p, SHA1, "Login bauen");
+    await poll(h);
+    h.scm.commitChecks![MERGE_SHA] = [{ id: "9", name: "tests", status: "queued" }];
+    now = new Date(now.getTime() + 3 * 60 * 60_000);
+    await poll(h);
+    expect(await h.quine.autoMerge.mergeOf(t.id)).toMatchObject({ status: "timeout" });
+  });
+});
+
+describe("Zustand im Datenordner", () => {
+  it("Merker und Tageszähler überleben einen Neustart", async () => {
+    const c = await ready();
+    await poll(c.h);
+    expect(stateFile(c.h).days[c.p.id]).toMatchObject({ count: 1 });
+    const again = new AutoMerge({
+      uow: c.h.quine.uow,
+      ci: c.h.quine.ci,
+      review: { pendingOrders: async () => 0 },
+      reviewAgent: c.h.quine.reviewAgent,
+      settings: c.h.quine.settings,
+      scm: c.h.quine.pullRequests["deps"].scm,
+      trackers: c.h.quine.intake["deps"].trackers,
+      dataDir: c.h.dataDir,
+      now: () => new Date(),
+      log: silentLogger,
+      reportError: () => undefined,
+      markMerged: async () => undefined,
+    });
+    expect(await again.mergeOf(c.t.id)).toMatchObject({ status: "watching", mergeSha: MERGE_SHA });
+  });
+
+  it("ein Merker `merging` bei weiter offenem PR (Absturz mitten im Merge) blockiert nicht für immer", async () => {
+    const c = await ready();
+    c.h.scm.mergeError = { status: 500, message: "kaputt" };
+    await poll(c.h);
+    delete c.h.scm.mergeError;
+    await poll(c.h);
+    expect(c.h.scm.merged).toEqual([c.pr]);
+  });
+});
+
+describe("openChangeRequests", () => {
+  const r = (author: string, state: string, at: string) => ({ kind: "review", author, state, createdAt: at });
+  it("zählt das letzte entscheidende Review je Person", () => {
+    expect(openChangeRequests([r("a", "changes_requested", "2026-01-01T00:00:00Z"), r("a", "approved", "2026-01-02T00:00:00Z")])).toEqual([]);
+    expect(openChangeRequests([r("a", "approved", "2026-01-01T00:00:00Z"), r("a", "changes_requested", "2026-01-02T00:00:00Z")])).toEqual(["a"]);
+    expect(openChangeRequests([r("a", "changes_requested", "2026-01-01T00:00:00Z"), r("b", "approved", "2026-01-02T00:00:00Z")])).toEqual(["a"]);
+    expect(openChangeRequests([r("a", "changes_requested", "2026-01-01T00:00:00Z"), r("a", "commented", "2026-01-02T00:00:00Z")])).toEqual(["a"]);
+  });
+});
