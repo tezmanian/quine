@@ -11,7 +11,14 @@ const api = `http://127.0.0.1:${SERVER_PORT}/api`;
 const headers = { authorization: `Bearer ${UI_TOKEN}` };
 const KEY = "prompts.planner";
 
-const save = (page: Page) => page.getByTestId("settings-form").getByRole("button", { name: "Speichern" }).click();
+/** Speichern und warten, bis die Server-Aktion samt neuer Seite zurück ist (das Formular wird dabei neu aufgebaut; vorher nichts tippen). */
+const save = async (page: Page) => {
+  const form = page.getByTestId("settings-form");
+  const done = page.waitForResponse((r) => r.request().method() === "POST" && r.request().headers()["next-action"] !== undefined);
+  await form.getByRole("button", { name: "Speichern" }).click();
+  await done;
+  await expect(form.getByRole("button", { name: "Speichern" })).toBeEnabled();
+};
 
 test("Projekt: speichern, ändern, erneut speichern, zurücksetzen", async ({ page, request }) => {
   const project = await (await request.post(`${api}/projects`, { headers, data: { name: "Resave-Projekt", repoUrl: "https://example.test/acme/resave", scmPlugin: "@quine/plugin-scm-fake" } })).json();
