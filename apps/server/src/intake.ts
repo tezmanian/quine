@@ -32,8 +32,9 @@ import { ApiError } from "./errors.js";
 import { latestPullRequest, pullRequestTitle } from "./pull-requests.js";
 import { IN_PROGRESS } from "./scheduler.js";
 import type { TaskService } from "./task-service.js";
+import type { TaskPauseStore } from "./task-pause.js";
 import { marker, planComment, withMarker } from "./ticket-comment.js";
-import { DECISION_LABELS, LABEL_RESTART, NO_REASON_HINT, mayDecide, parseApprovers, pickDecision, pickRestart, rejectionReason, restartNote, safeLogin, statusLabelMatches, CONTROL_LABELS, supportsLabelDecision, type LabelDecisionTracker } from "./ticket-decision.js";
+import { DECISION_LABELS, LABEL_PAUSE, LABEL_RESTART, NO_REASON_HINT, mayDecide, parseApprovers, pickDecision, pickRestart, rejectionReason, restartNote, safeLogin, statusLabelMatches, CONTROL_LABELS, supportsLabelDecision, type LabelDecisionTracker } from "./ticket-decision.js";
 import type { UnitOfWork } from "./unit.js";
 import type { TaskWorkflow } from "./workflow.js";
 
@@ -215,6 +216,8 @@ export interface IntakeDeps {
   planEarly?: (projectId: Id) => boolean;
   /** Verlauf des Ignorierens (Entscheidung 0028): Zeitpunkt, um ein Ignorieren nach dem Plan zu erkennen */
   ignoreLog?: Pick<DependencyIgnoreLog, "list">;
+  /** Pause einzelner Aufgaben: wer und wie (Web oder Label) pausiert hat; für `quine:pause` */
+  pauses?: Pick<TaskPauseStore, "get">;
   reportError: (error: unknown, source: string) => void;
 }
 
@@ -337,6 +340,7 @@ export class Intake {
         await this.accept(project, issue);
         if (decider) await this.decideByLabel(project, pluginName, decider, issue);
         if (decider) await this.restartByLabel(project, pluginName, decider, issue);
+        if (decider) await this.pauseByLabel(project, pluginName, decider, issue);
         await this.reconcileStatusLabel(project, issue, startedAtMs); // zuletzt: setStatus entfernt alle anderen quine:-Labels
       } catch (error) {
         failed++;
@@ -394,6 +398,7 @@ export class Intake {
       try {
         await this.decideByLabel(project, pluginName, decider, issue);
         await this.restartByLabel(project, pluginName, decider, issue);
+        await this.pauseByLabel(project, pluginName, decider, issue);
         await this.reconcileStatusLabel(project, issue, snapshotAt);
       } catch (error) {
         failed++;
@@ -914,6 +919,47 @@ export class Intake {
       current = (await read.tasks.get(task.id)) ?? task;
     }
     await this.removeLabels(tracker, current);
+  }
+
+  /**
+   * Pause per Label `quine:pause`: Label vorhanden → Aufgabe pausieren (Urheber `github:<login>` aus dem jüngsten `added`-Ereignis,
+   * Rechte wie bei den anderen Labels über `approvers`); Label fehlt und die Pause stammt vom Label → fortsetzen. Eine Pause per
+   * Web bleibt trotz fehlendem Label. Das Label bleibt als Schalter stehen; Quine setzt und entfernt es nie.
+   */
+  private async pauseByLabel(project: Project, pluginName: string, tracker: LabelDecisionTracker, issue: TrackerIssue): Promise<void> {
+    const read = this.deps.uow.read;
+    const pauses = this.deps.pauses;
+    if (!pauses) return;
+    const task = (await read.tasks.list({ projectId: project.id })).find((t) => t.source.kind === "tracker" && t.source.externalId === issue.externalId);
+    if (!task) return;
+    const entry = pauses.get(task.id);
+    if (!issue.labels.includes(LABEL_PAUSE)) {
+      if (entry?.via === "label") await this.deps.tasks.resumeTask(task.id);
+      return;
+    }
+    if (entry) return; // schon pausiert (per Label oder Web)
+    if (task.status === "done" || task.status === "cancelled") {
+      this.warnLabel(task, task.status, LABEL_PAUSE, `Aufgabe ist im Endzustand (Status ${task.status})`);
+      return;
+    }
+    const events = await tracker.listLabelEvents(issue.externalId, {});
+    const { winner, unseen } = pickDecision(events, new Date(0).toISOString(), [LABEL_PAUSE]);
+    if (!winner) {
+      if (unseen.length > 0) throw new Error(`Label-Ereignis zu ${issue.externalId} noch nicht abrufbar, nächster Durchlauf versucht es erneut`);
+      return;
+    }
+    const login = winner.actor;
+    if (!mayDecide(this.approversOf(pluginName), login)) {
+      this.warnLabel(task, winner.at, LABEL_PAUSE, `${login} ist nicht berechtigt`);
+      const key = `denied-pause:${task.id}:${winner.at}:${login.toLowerCase()}`;
+      if (!(await this.load()).reported.includes(key)) {
+        await tracker.comment(issue.externalId, withMarker(`@${safeLogin(login)} darf nicht pausieren.`, "denied-pause", task.id));
+        await this.remember(key);
+      }
+      return;
+    }
+    this.infoLabel(task, LABEL_PAUSE, login);
+    await this.deps.tasks.pauseTask(task.id, `github:${login}`, "label");
   }
 
   /** Wendet eine Entscheidung an; ist der Plan schon entschieden (Web-UI war schneller), gilt das als erledigt. */

@@ -144,6 +144,8 @@ export interface WorkerServiceDeps {
   review?: Pick<ReviewAgent, "notePush" | "begin" | "complete" | "baseOf">;
   /** Ist das Projekt pausiert (`project.paused`)? Dann werden fällige Jobs seiner Aufgaben zurückgestellt; ohne: nie */
   paused?: (projectId: Id) => boolean;
+  /** Ist die einzelne Aufgabe pausiert? Dann werden fällige Jobs der Aufgabe zurückgestellt; ohne: nie */
+  taskPaused?: (taskId: Id) => boolean;
   now: () => Date;
   log: Logger;
 }
@@ -267,8 +269,8 @@ export class WorkerService {
     const project = await tx.projects.get(task.projectId);
     if (!project) throw notFound("Projekt", task.projectId);
 
-    if (this.deps.paused?.(project.id)) {
-      // Projekt pausiert (`project.paused`): der fällige Job bleibt in der Warteschlange, ohne Versuch und ohne den Lauf anzutasten.
+    if (this.deps.paused?.(project.id) || this.deps.taskPaused?.(task.id)) {
+      // Projekt (`project.paused`) oder Aufgabe pausiert: der fällige Job bleibt in der Warteschlange, ohne Versuch und ohne den Lauf anzutasten.
       await tx.jobs.complete(job.id, token);
       await tx.jobs.enqueue(job.kind, job.payload, {
         runAfter: new Date(this.deps.now().getTime() + resumeDelayMs).toISOString(),

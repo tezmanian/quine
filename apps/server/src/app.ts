@@ -326,16 +326,20 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
   // Verlauf des Ignorierens und Ticket-Zustand „completed“ (Entscheidung 0028)
   const ignoredLog = (id: string): ReturnType<typeof quine.ignoreLog.list> => quine.ignoreLog.list(id);
   const ticketCompleted = (taskId: string, depId: string): boolean => quine.intake.isDependencyClosedCompleted(taskId, depId);
+  const pausedOf = (id: string): { at: string; by: string } | undefined => {
+    const entry = quine.taskPauses.get(id);
+    return entry ? { at: entry.at, by: entry.by } : undefined;
+  };
   // `archived`: die Regel aus archive.ts mit den Einstellungen (Projektwert vor globalem), Zeitpunkt einmal je Anfrage
   const taskView = async (s: typeof storage, task: Task): ReturnType<typeof baseTaskView> => {
     await quine.settings.load();
     const now = new Date();
-    return baseTaskView(s, task, externalBlockers, (t) => isArchived(t, quine.settings, now), ignoredLog, ticketCompleted);
+    return baseTaskView(s, task, externalBlockers, (t) => isArchived(t, quine.settings, now), ignoredLog, ticketCompleted, pausedOf);
   };
   const taskViews = async (s: typeof storage, list: Task[]): ReturnType<typeof baseTaskViews> => {
     await quine.settings.load();
     const now = new Date();
-    return baseTaskViews(s, list, externalBlockers, (t) => isArchived(t, quine.settings, now), ignoredLog, ticketCompleted);
+    return baseTaskViews(s, list, externalBlockers, (t) => isArchived(t, quine.settings, now), ignoredLog, ticketCompleted, pausedOf);
   };
   const api = new Hono();
   // Wer legt an bzw. entscheidet? Mit auth-Plugin zählt die Sitzung (das Feld `by` im Body wird ignoriert, niemand
@@ -492,6 +496,14 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
     return c.json(await taskView(storage, (await storage.tasks.get(task.id)) ?? task));
   });
   api.post("/tasks/:id/start", async (c) => c.json(await taskView(storage, await tasks.startTask(c.req.param("id")))));
+  api.post("/tasks/:id/pause", async (c) => {
+    await tasks.pauseTask(c.req.param("id"), actorOf(c).displayName);
+    return c.json(await taskView(storage, (await storage.tasks.get(c.req.param("id"))) as Task));
+  });
+  api.post("/tasks/:id/resume", async (c) => {
+    await tasks.resumeTask(c.req.param("id"));
+    return c.json(await taskView(storage, (await storage.tasks.get(c.req.param("id"))) as Task));
+  });
   api.get("/tasks/:id/plans", async (c) => {
     await requireTask(quine, c.req.param("id"));
     return c.json(await storage.plans.list({ taskId: c.req.param("id") }));

@@ -4,6 +4,8 @@ import { TrackerError, formatExternalId, parseExternalId, parseProject, type Iss
 
 export const TOKEN_SECRET = "GITHUB_TOKEN";
 export const STATUS_PREFIX = "quine:";
+/** Schalter-Label „Aufgabe pausieren“: kein Status-Label, `setStatus` lässt es stehen (Quine setzt und entfernt es nie). */
+export const PAUSE_LABEL = "quine:pause";
 const REQUEST_TIMEOUT_MS = 30_000;
 const LABEL_COLOR = "5319e7";
 
@@ -301,7 +303,7 @@ export class GithubIssuesProvider implements TrackerProvider {
         await this.ensureLabel(octokit, base, target, signal);
         await octokit.rest.issues.addLabels({ ...base, issue_number: ref.number, labels: [target], request: { signal } });
       }
-      for (const name of current.filter((n) => n.startsWith(STATUS_PREFIX) && n !== target)) {
+      for (const name of current.filter((n) => n.startsWith(STATUS_PREFIX) && n !== target && n !== PAUSE_LABEL)) {
         try {
           await octokit.rest.issues.removeLabel({ ...base, issue_number: ref.number, name, request: { signal } });
         } catch (error) {
