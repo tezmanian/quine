@@ -37,7 +37,9 @@
     "taskResumed": "Task resumed",
     "unexpected": "Unexpected error in the web interface",
     "pluginNotFound": "Plugin {name} not found",
-    "netCheckRequested": "Check requested: the worker runs it on its next poll (up to a minute); reload the page afterwards."
+    "netCheckRequested": "Check requested: the worker runs it on its next poll (up to a minute); reload the page afterwards.",
+    "taskArchived": "Task archived",
+    "taskRestored": "Task restored"
   },
   "meta": {
     "description": "Give tasks to coding agents, approve plans, review results"
@@ -425,7 +427,10 @@
     "unavailable": "The server is unreachable",
     "unauthenticated": "Not signed in",
     "forbidden_origin": "Request from a foreign origin",
-    "invalid_body": "Invalid request"
+    "invalid_body": "Invalid request",
+    "task_active": "The task is still active: cancel or pause it first and let the running job finish",
+    "task_needs_human": "The task still needs a decision (plan approval or open pull request): decide or cancel it first",
+    "archive_unavailable": "Manual archiving is not available"
   },
   "ga": {
     "plan": {
@@ -1111,5 +1116,24 @@
       "error": "error",
       "not-checked": "not checked"
     }
+  },
+  "taskArchive": {
+    "archiveButton": "Archive task",
+    "restoreButton": "Restore task",
+    "originManual": "manually by {by} on {at}",
+    "originAuto": "automatically on {at}",
+    "hintManual": "Archived manually ({by}, {at}). Restoring shows the task again.",
+    "hintAuto": "Archived automatically on {at}. Restoring shows the task again; the period then starts anew.",
+    "colOrigin": "Archived",
+    "selectAll": "Select all",
+    "selectRow": "Select task",
+    "selected": "{count} selected",
+    "bulkAria": "Edit selection",
+    "bulkArchive": "Archive selection",
+    "bulkRestore": "Restore selection",
+    "noneSelected": "Please select tasks first.",
+    "bulkArchived": "{count} tasks archived.",
+    "bulkRestored": "{count} tasks restored.",
+    "bulkPartial": "{ok} of {total} tasks processed, {failed} not: {reasons}"
   }
 }

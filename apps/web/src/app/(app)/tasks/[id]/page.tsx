@@ -7,6 +7,7 @@ import { OlderPlan, PlanCard } from "@/components/plan-card";
 import { RunPatch } from "@/components/run-patch";
 import { RunReview } from "@/components/run-review";
 import { TaskControls } from "@/components/task-controls";
+import { TaskArchive } from "@/components/task-archive";
 import { TaskPause } from "@/components/task-pause";
 import { canPauseTask } from "@/lib/pause";
 import { TaskSteps } from "@/components/task-steps";
@@ -115,6 +116,11 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
           </div>
         </div>
         <TaskPause taskId={id} paused={task.paused ? { at: format.dateTime(task.paused.at), by: task.paused.by } : undefined} canPause={canPauseTask(task)} />
+        <TaskArchive
+          taskId={id}
+          archived={task.archived === true}
+          hint={task.archive ? (task.archive.mode === "manual" ? t("taskArchive.hintManual", { by: task.archive.by ?? "?", at: format.dateTime(task.archive.at) }) : t("taskArchive.hintAuto", { at: format.dateTime(task.archive.at) })) : undefined}
+        />
         <TaskSteps steps={steps} />
         {task.status === "in-review" && <AutoMergeHint blocker={task.autoMerge} />}
         {task.body.trim() !== "" && <p className="whitespace-pre-wrap text-sm">{task.body}</p>}

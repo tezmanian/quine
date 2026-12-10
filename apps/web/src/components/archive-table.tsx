@@ -1,5 +1,6 @@
 import Link from "next/link";
-import { ariaSort, dayText, resultText, type SortDir } from "@/lib/archive";
+import { RowCheck } from "@/components/archive-selection";
+import { ariaSort, dayText, originText, resultText, type SortDir } from "@/lib/archive";
 import { ticketNumber } from "@/lib/board-card";
 import { getT } from "@/i18n/server";
 import { statusChip, statusLabel } from "@/lib/status";
@@ -13,6 +14,9 @@ export interface TableColumn {
   /** Übersetzungsschlüssel der Überschrift */
   label: string;
 }
+
+/** Zusätzliche Spalte „Archiviert“ (von Hand oder automatisch, mit Datum); nicht sortierbar */
+export const ORIGIN_COLUMN: TableColumn = { key: "archive", label: "taskArchive.colOrigin" };
 
 /** Spalten des Archivs */
 export const ARCHIVE_COLUMNS: TableColumn[] = [
@@ -36,6 +40,8 @@ interface Props {
   statusText?: (task: TaskView, t: TFunction) => string;
   /** Titel einzeilig mit Ellipse (voller Titel als `title`) statt Umbruch */
   truncateTitle?: boolean;
+  /** Auswahlspalte: ID des Formulars der Leiste (`ArchiveSelection`) */
+  selectionFormId?: string;
   tableTestId?: string;
   rowTestId?: string;
 }
@@ -43,7 +49,7 @@ interface Props {
 const dash = <span className="text-muted-foreground">–</span>;
 
 /** Tabelle von Aufgaben (Archiv und Projektseite); die Spaltenköpfe sind Links, die Sortierung steht in der URL (`aria-sort`). */
-export async function ArchiveTable({ tasks, sort, sortHref, columns = ARCHIVE_COLUMNS, projectName = new Map(), statusText = resultText, truncateTitle = false, tableTestId = "archive-table", rowTestId = "archive-row" }: Props) {
+export async function ArchiveTable({ tasks, sort, sortHref, columns = ARCHIVE_COLUMNS, projectName = new Map(), statusText = resultText, truncateTitle = false, selectionFormId, tableTestId = "archive-table", rowTestId = "archive-row" }: Props) {
   const { t, locale } = await getT();
   const cell = (task: TaskView, key: string) => {
     switch (key) {
@@ -65,6 +71,8 @@ export async function ArchiveTable({ tasks, sort, sortHref, columns = ARCHIVE_CO
             {statusText(task, t)}
           </span>
         );
+      case "archive":
+        return originText(task, t, locale) || dash;
       case "priority":
         return task.priority;
       case "pr":
@@ -85,11 +93,16 @@ export async function ArchiveTable({ tasks, sort, sortHref, columns = ARCHIVE_CO
       <table className="w-full text-left text-sm" data-testid={tableTestId}>
         <thead className="bg-muted/50 text-xs uppercase tracking-wide text-muted-foreground">
           <tr>
+            {selectionFormId && <th scope="col" className="w-8 px-3 py-2" />}
             {columns.map((c) => (
               <th key={c.key} scope="col" aria-sort={ariaSort(sort, c.key)} className="px-3 py-2 font-semibold">
-                <Link href={sortHref(c.key)} className="underline-offset-2 hover:underline">
-                  {t(c.label)}
-                </Link>
+                {c.key === "archive" ? (
+                  t(c.label)
+                ) : (
+                  <Link href={sortHref(c.key)} className="underline-offset-2 hover:underline">
+                    {t(c.label)}
+                  </Link>
+                )}
               </th>
             ))}
           </tr>
@@ -97,6 +110,11 @@ export async function ArchiveTable({ tasks, sort, sortHref, columns = ARCHIVE_CO
         <tbody>
           {tasks.map((task) => (
             <tr key={task.id} className="border-t" data-testid={rowTestId}>
+              {selectionFormId && (
+                <td className="px-3 py-2">
+                  <RowCheck formId={selectionFormId} taskId={task.id} />
+                </td>
+              )}
               {columns.map((c) => (
                 <td key={c.key} className={cellClass(c.key)}>
                   {cell(task, c.key)}

@@ -20,6 +20,8 @@ export type TaskView = Task & {
   archived?: boolean;
   /** Aufgabe pausiert seit `at` von `by` (nur der Server speichert das); fehlt, wenn nicht pausiert oder bei älteren Servern */
   paused?: { at: string; by: string };
+  /** Herkunft der Archivierung (nur wenn `archived`): von Hand (`at`, `by`) oder automatisch (`at` = Ende der Frist); fehlt bei älteren Servern */
+  archive?: { mode: "manual" | "auto"; at: string; by?: string };
 };
 
 export interface HistoryEntry {
@@ -212,6 +214,7 @@ export type UiActionName =
   | "retryTask"
   | "startTask"
   | "pauseTask"
+  | "archiveTask"
   | "requestChanges"
   | "manageProjects"
   | "configurePlugins"

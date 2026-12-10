@@ -1,5 +1,6 @@
 import type { Locale } from "@/i18n/locales";
-import type { TFunction } from "@/i18n/translate";
+import { errorText, type TFunction } from "@/i18n/translate";
+import { statusLabel } from "./status";
 import type { TaskView } from "./types";
 
 /** Abgeschlossene Zustände: das, was das Archiv zeigt. */
@@ -86,7 +87,8 @@ export const archiveHref = (p: Partial<ArchiveParams>): string => {
 /** Parameter für `GET /api/tasks`. Ohne Ergebnis-Filter alle abgeschlossenen Zustände. */
 export function apiParams(p: ArchiveParams): Record<string, string> {
   return {
-    status: p.status ?? FINISHED_STATUSES.join(","),
+    // Nur „archivierte“ ohne Ergebnis-Filter: alle, auch von Hand archivierte Aufgaben in anderen Zuständen
+    ...(p.status ? { status: p.status } : p.archived ? {} : { status: FINISHED_STATUSES.join(",") }),
     ...(p.project ? { projectId: p.project } : {}),
     ...(p.q ? { q: p.q } : {}),
     ...(p.from ? { from: p.from } : {}),
@@ -105,7 +107,7 @@ export const resultLabel = (status: FinishedStatus, t: TFunction): string => t(`
 /** Text im Ergebnis-Chip: „Gemergt“ bei erledigter Aufgabe mit Pull Request, sonst „Erledigt“ usw. */
 export function resultText(task: Pick<TaskView, "status" | "pullRequest">, t: TFunction): string {
   if (task.status === "done") return task.pullRequest ? t("ga.archive.merged") : t("ga.archive.done");
-  return (FINISHED_STATUSES as readonly string[]).includes(task.status) ? resultLabel(task.status as FinishedStatus, t) : task.status;
+  return (FINISHED_STATUSES as readonly string[]).includes(task.status) ? resultLabel(task.status as FinishedStatus, t) : statusLabel(task.status, t);
 }
 
 export interface PageInfo {
@@ -150,4 +152,25 @@ export function dayText(iso: string, locale: Locale = "de"): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
   if (!m) return iso;
   return new Intl.DateTimeFormat(locale, { day: "2-digit", month: "2-digit", year: "numeric", timeZone: "UTC" }).format(new Date(`${m[1]}-${m[2]}-${m[3]}T00:00:00Z`));
+}
+
+/** Herkunft der Archivierung als Text („von Hand von Ada am 08.12.2026“ / „automatisch am 08.12.2026“); leer, wenn nicht archiviert oder unbekannt. */
+export function originText(task: Pick<TaskView, "archived" | "archive">, t: TFunction, locale: Locale = "de"): string {
+  const a = task.archive;
+  if (!task.archived || !a) return "";
+  return a.mode === "manual" ? t("taskArchive.originManual", { by: a.by ?? "?", at: dayText(a.at, locale) }) : t("taskArchive.originAuto", { at: dayText(a.at, locale) });
+}
+
+/** Die ausgewählten IDs eines Formulars (Felder `ids`), ohne Leeres und Doppelte. */
+export function selectedIds(form: FormData): string[] {
+  return [...new Set(form.getAll("ids").filter((v): v is string => typeof v === "string" && v !== ""))];
+}
+
+/** Zusammenfassung einer Sammelaktion: alles gut, oder Teilerfolg mit den Gründen (je Grund einmal). */
+export function bulkSummary(results: { ok: boolean; error?: { code: string; message: string } }[], mode: "archive" | "unarchive", t: TFunction): { ok: boolean; text: string } {
+  const failed = results.filter((r) => !r.ok);
+  const okCount = results.length - failed.length;
+  if (failed.length === 0) return { ok: true, text: t(mode === "archive" ? "taskArchive.bulkArchived" : "taskArchive.bulkRestored", { count: okCount }) };
+  const reasons = [...new Set(failed.map((r) => (r.error ? errorText(r.error, t) : "?")))].join("; ");
+  return { ok: false, text: t("taskArchive.bulkPartial", { ok: okCount, total: results.length, failed: failed.length, reasons }) };
 }

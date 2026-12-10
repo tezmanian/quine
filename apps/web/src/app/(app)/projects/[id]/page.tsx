@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Badge } from "@/components/ui/badge";
 import { ProjectTaskFilters } from "@/components/archive-filters";
+import { ArchiveSelection } from "@/components/archive-selection";
 import { ArchiveTable, PROJECT_COLUMNS, taskStatusText } from "@/components/archive-table";
 import { TaskPager } from "@/components/task-pager";
 import { Tabs } from "@/components/tabs";
@@ -144,6 +145,7 @@ async function Overview({ projectId, project, query }: { projectId: string; proj
           )}
           {result && info && result.items.length > 0 && (
             <>
+              <ArchiveSelection formId="project-bulk" modes={["archive"]}>
               <ArchiveTable
                 tasks={result.items}
                 sort={params}
@@ -153,7 +155,9 @@ async function Overview({ projectId, project, query }: { projectId: string; proj
                 truncateTitle
                 tableTestId="project-task-table"
                 rowTestId="project-task-row"
+                selectionFormId="project-bulk"
               />
+              </ArchiveSelection>
               <TaskPager info={info} href={(page) => projectTasksHref(projectId, { ...params, page })} testId="project-task" />
             </>
           )}
