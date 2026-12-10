@@ -1,6 +1,6 @@
 # Entscheidung 0032: MCP-Zugang zu Quine
 
-Stand: 2026-12-10 · **Entwurf, wartet auf Freigabe durch den Betreiber.** Anlass: Gespräch am 10.12. Wer Quine überwacht und prüft (der Betreiber oder ein Assistent wie Claude), sieht den inneren Zustand heute nur über die Web-UI. Gemeint sind Läufe, Live-Logs, Warteschlange, Worker und Einstellungen. Über GitHub sieht man nur Labels und Kommentare. Fehlersuche lief deshalb über Screenshots und heruntergeladene Logs.
+Stand: 2026-12-10 · freigegeben durch den Betreiber (10.12., 20:59; Erreichbarkeit: Cloudflare Tunnel). Anlass: Gespräch am 10.12. Wer Quine überwacht und prüft (der Betreiber oder ein Assistent wie Claude), sieht den inneren Zustand heute nur über die Web-UI. Gemeint sind Läufe, Live-Logs, Warteschlange, Worker und Einstellungen. Über GitHub sieht man nur Labels und Kommentare. Fehlersuche lief deshalb über Screenshots und heruntergeladene Logs.
 
 Zwei Bausteine, je ein Pull Request. Meilenstein „Wartung und Bedienung“. Keine Änderung an `packages/plugin-sdk`.
 
