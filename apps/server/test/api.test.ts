@@ -515,6 +515,46 @@ describe("POST /api/tasks/:id/ignore-dependency (Entscheidung 0028)", () => {
     expect((await h.api<ErrorReply>("POST", `/api/tasks/${waiting.id}/ignore-dependency`, { dependencyId: blocker.id, x: 1 })).status).toBe(400);
   });
 
+  async function planned() {
+    const h = await setup();
+    const p = await h.project({ automation: "suggest" });
+    const blocker = await h.task(p.id, { title: "Blocker" });
+    const waiting = await h.task(p.id, { title: "wartet", dependsOn: [blocker.id] });
+    await h.api("PATCH", `/api/projects/${p.id}/settings`, { "deps.planEarly": true });
+    await h.api("POST", `/api/tasks/${blocker.id}/cancel`, {});
+    await h.planned(waiting.id);
+    expect((await h.getTask(waiting.id)).status).toBe("awaiting-approval");
+    return { h, blocker, waiting };
+  }
+
+  it("Aufgabe mit Plan (awaiting-approval): Ignorieren löst den Replan aus, die Antwort zeigt planning", async () => {
+    const { h, blocker, waiting } = await planned();
+    const r = await h.api<View>("POST", `/api/tasks/${waiting.id}/ignore-dependency`, { dependencyId: blocker.id, by: "ada" });
+    expect(r.status).toBe(200);
+    expect(r.json.status).toBe("planning");
+    expect(r.json.ignoredDependencies).toEqual([blocker.id]);
+    expect(transitions(h.events, waiting.id).at(-1)).toBe("replan→planning");
+  });
+
+  it("Aufgabe ab running: Ignorieren löst keinen Replan aus", async () => {
+    const { h, blocker, waiting } = await planned();
+    await h.quine.storage.tasks.update(waiting.id, { status: "running" });
+    const r = await h.api<ErrorReply>("POST", `/api/tasks/${waiting.id}/ignore-dependency`, { dependencyId: blocker.id });
+    expect(r.status).toBe(409);
+    expect((await h.getTask(waiting.id)).status).toBe("running");
+    expect(transitions(h.events, waiting.id).at(-1)).not.toBe("replan→planning");
+  });
+
+  it("Fehler in checkStalePlan: Ignorieren bleibt gespeichert, Antwort 200 mit Ansicht, server.error gemeldet", async () => {
+    const { h, blocker, waiting } = await pair("cancelled");
+    h.quine.intake.checkStalePlan = () => Promise.reject(new Error("Prüfung kaputt"));
+    const r = await h.api<View>("POST", `/api/tasks/${waiting.id}/ignore-dependency`, { dependencyId: blocker.id, by: "ada" });
+    expect(r.status).toBe(200);
+    expect(r.json.ignoredDependencies).toEqual([blocker.id]);
+    expect((await h.quine.storage.tasks.get(waiting.id))?.ignoredDependencies).toEqual([blocker.id]);
+    expect(ofType(h.events, "server.error").some((e) => e.source === "api" && e.message.includes("Prüfung kaputt"))).toBe(true);
+  });
+
   it("läuft die Aufgabe schon: 409", async () => {
     const { h, blocker, waiting } = await pair("cancelled");
     await h.quine.storage.tasks.update(waiting.id, { status: "running" });
