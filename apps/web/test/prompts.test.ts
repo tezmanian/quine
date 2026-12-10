@@ -38,16 +38,18 @@ const form = (values: Record<string, string>): FormData => {
 
 describe("Prompts: Rollen, Pfade, Link", () => {
   it("Schlüssel und Rolle gehören zusammen", () => {
-    expect(PROMPT_ROLES.map(promptKey)).toEqual(["prompts.planner", "prompts.implementer", "prompts.reviewer"]);
+    expect(PROMPT_ROLES.map(promptKey)).toEqual(["prompts.planner", "prompts.plan-critic", "prompts.implementer", "prompts.reviewer"]);
     expect(roleOfKey("prompts.reviewer")).toBe("reviewer");
-    expect(roleOfKey("prompts.plan-critic")).toBeUndefined();
+    expect(roleOfKey("prompts.plan-critic")).toBe("plan-critic");
     expect(roleOfKey("checks.mode")).toBeUndefined();
     expect(repoPromptPath("implementer")).toBe(".quine/prompts/implementer.md");
+    expect(repoPromptPath("plan-critic")).toBe(".quine/prompts/plan-critic-<name>.md");
   });
 
   it("Link zur Datei im Repo; ohne http(s)-URL nur der Pfad", () => {
     expect(repoPromptLink("https://github.com/acme/app.git", "planner")).toBe("https://github.com/acme/app/blob/HEAD/.quine/prompts/planner.md");
     expect(repoPromptLink("https://git.example.test/team/app/", "reviewer")).toBe("https://git.example.test/team/app/blob/HEAD/.quine/prompts/reviewer.md");
+    expect(repoPromptLink("https://github.com/acme/app", "plan-critic")).toBe("https://github.com/acme/app/tree/HEAD/.quine/prompts");
     expect(repoPromptLink("git@github.com:acme/app.git", "planner")).toBeUndefined();
     expect(repoPromptLink("ssh://git@example.test/acme/app.git", "planner")).toBeUndefined();
     expect(repoPromptLink("", "planner")).toBeUndefined();
@@ -59,8 +61,8 @@ describe("Prompts: Anzeige", () => {
   it("Feld ist mehrzeilig, Grenze 8000; Zeile zeigt den Wert aus der Einstellung", () => {
     const f = fieldFromDef(DEFS[0]!, tDe);
     expect(f).toMatchObject({ type: "string", maxLength: 8000, multiline: true });
-    const rows = projectRows([entry(DEFS[0]!, "Zeile 1\nZeile 2"), entry(DEFS[1]!, null), entry(DEFS[2]!, null)], "prompts", ctxDe);
-    expect(rows.map((r) => r.key)).toEqual(["prompts.planner", "prompts.implementer", "prompts.reviewer"]);
+    const rows = projectRows([entry(DEFS[0]!, "Zeile 1\nZeile 2"), entry(DEFS[1]!, null), entry(DEFS[2]!, null), entry(DEFS[3]!, null)], "prompts", ctxDe);
+    expect(rows.map((r) => r.key)).toEqual(["prompts.planner", "prompts.plan-critic", "prompts.implementer", "prompts.reviewer"]);
     expect(rows[0]).toMatchObject({ value: "Zeile 1\nZeile 2", isSet: true });
     expect(rows[1]).toMatchObject({ value: "", isSet: false });
     expect(rows.every((r) => r.type === "string" && r.multiline === true)).toBe(true);
