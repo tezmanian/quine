@@ -135,8 +135,8 @@ describe("Ende-zu-Ende: Reparatur der roten CI (Entscheidung 0022)", () => {
 });
 
 const statusOf = async (s: Stack, id: string): Promise<string> => (await s.getTask(id)).status;
-// Hinweise zu den Prompt-Dateien (Prompts: …) sind hier nicht Gegenstand der Prüfung
-const runEvents = (s: Stack, runId: string) => s.events.flatMap((e) => (e.type === "run.event" && e.runId === runId && !(e.event.type === "message" && e.event.text.startsWith("Prompts:")) ? [e.event] : []));
+// Hinweise zu den Prompt-Dateien (Prompts: …) und zu den Skills (Skills: …) sind hier nicht Gegenstand der Prüfung
+const runEvents = (s: Stack, runId: string) => s.events.flatMap((e) => (e.type === "run.event" && e.runId === runId && !(e.event.type === "message" && (e.event.text.startsWith("Prompts:") || e.event.text.startsWith("Skills:"))) ? [e.event] : []));
 
 describe("Ende-zu-Ende: Aufgabe von der Planung bis zur Prüfung", () => {
   it("plan-Job und build-Job laufen mit Fake-Agent und Fake-Sandbox gegen den Test-Server", async () => {

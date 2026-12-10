@@ -27,10 +27,12 @@ Der Prompt kommt über **stdin** (nicht auf die Befehlszeile). Alle Flags gibt e
 | `--setting-sources project` | Nur die Einstellungen des Projekts im Klon, nicht die des Benutzers im Container |
 | `--permission-prompts none` | Was nachfragen würde, wird automatisch abgelehnt (es gibt in Phase 1 niemanden, der antworten könnte) |
 | `--allowedTools` | Feste Liste, siehe unten |
+| `--disable-slash-commands` | Nur bei `AgentTask.skills.mode = "none"`: alle Skills und Befehle aus |
+| `--plugin-dir <Konfig>/skills-plugin`, `--settings <JSON>` | Nur bei `all`/`list`: die erlaubten Skills aus dem Standard-Branch; die JSON-Einstellung blendet Skills des Arbeitsbaums und mitgelieferte aus (siehe „Skills“) |
 | `--model`, `--effort` | Nur wenn die Aufgabe sie angibt (`effort`: `low`, `medium`, `high`) |
 
 **Nie benutzt:** `--bare` (liest nur `ANTHROPIC_API_KEY`, kein Abo-Token), `--dangerously-skip-permissions`,
-`--permission-mode`, `--add-dir`, `--settings`, `--resume`.
+`--permission-mode`, `--add-dir`, `--resume`. `--settings` nur mit Skills (ohne `AgentTask.skills` wie bisher nicht).
 
 ## Anmeldung
 
@@ -59,12 +61,37 @@ der Sandbox mit Rückkanal zum Server; das kommt in Phase 2). Die **Sicherheitsg
 den Host, nur der eigene Klon. Die Liste hält den Agenten bei der Arbeit am Code:
 
 - **Lesen und Suchen** (`Read`, `Glob`, `Grep`), **Ändern** (`Edit`, `Write`, `NotebookEdit`) und **`Bash`** für Tests, Build und Git: alles im Container.
-- **Nicht freigegeben, also abgelehnt:** `WebFetch`, `WebSearch` (das Netz ist ohnehin gesperrt), `Task` (Unteragenten), `Skill`, `Workflow`, Cron- und Worktree-Werkzeuge
+- **Nicht freigegeben, also abgelehnt:** `WebFetch`, `WebSearch` (das Netz ist ohnehin gesperrt), `Task` (Unteragenten), `Workflow`, Cron- und Worktree-Werkzeuge
   und alles Weitere. Jeder abgelehnte Aufruf erscheint als `approval_request` im Live-Log, ist aber kein Fehler.
+- **`Skill` nur je erlaubtem Skill:** mit `AgentTask.skills` (`all`/`list`) kommt je Skill eine Regel `Skill(quine-skills:<name>)` dazu, nie das bloße `Skill`; bei `none` bleibt das Werkzeug abgelehnt (siehe „Skills“).
 - Werkzeuge der MCP-Server der Aufgabe (`mcp__<name>`) sind freigegeben, weil sie der Server selbst bereitstellt.
 - In 2.1.330 melden `system/init` keine eigenen Werkzeuge `Glob`/`Grep`; die Namen in der Liste schaden nicht (sie sind nur Regeln). Gesucht wird dann über `Bash`.
 
 Die menschlichen Tore bleiben Plan-Freigabe und Merge.
+
+## Skills (Entscheidung 0029, Baustein B)
+
+`AgentTask.skills` (`{ mode: "all" | "none" | "list"; names? }`) legt fest, welche Skills aus `.claude/skills/` des Repos der Agent sieht. Der Worker bestimmt sie je Rolle aus
+den Projekt-Einstellungen `skills.planner|implementer|reviewer` und den Skills im **Standard-Branch**; das SDK trägt nur Namen und Modus.
+
+- **Quelle:** Der Worker setzt vor jedem Lauf die Referenz `refs/quine/default-branch` im Klon auf den Stand des Standard-Branches (der Klon ist im Container gemountet; der Agent
+  kann `origin/HEAD` ändern, die Referenz wird vor jedem Lauf neu gesetzt). Das Plugin liest dort mit `git ls-tree` und `git archive` die Skills (nur reguläre Dateien; Symlinks,
+  Submodule und Ordner ohne `SKILL.md` fehlen; höchstens 100 Skills, 1000 Dateien, 1 MiB je Datei, 4 MiB je Skill, 16 MiB insgesamt) und legt sie als Claude-Code-Plugin
+  `quine-skills` unter `<Konfigurationsverzeichnis>/skills-plugin/` ab (tmpfs, wird nach dem Lauf mit dem Konfigurationsverzeichnis gelöscht). Die Skills heißen dort `quine-skills:<name>`.
+  Fehlt die Referenz oder scheitert das Anlegen, gilt `none` mit Hinweis im Live-Log (fail closed).
+- **Namen** werden gegen `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$` geprüft; ein ungültiger Name in `list` (z. B. `../x`) lässt den Lauf vor dem Start scheitern.
+- **Argumente:** `all`/`list` → `--plugin-dir`, `--settings` und je Skill `Skill(quine-skills:<name>)` in `--allowedTools`. `none` → `--disable-slash-commands`, `Skill` bleibt abgelehnt.
+  Ohne das Feld (älterer Worker) bleibt alles wie bisher.
+- **Skills des PR-Branches werden nicht geladen.** Warum diese Methode (mit der echten CLI 2.1.330 geprüft, `test/skills.test.ts`, Init-Meldung `skills`):
+  - `--setting-sources project` lädt `.claude/skills` des Arbeitsbaums mit; das Weglassen von `project` würde die Skills ausblenden, schaltet aber auch das Projekt-Gedächtnis
+    (`CLAUDE.md`/`AGENTS.md`) ab ("project memory is off") und kam deshalb nicht in Frage.
+  - `--disable-slash-commands` schaltet alle Skills ab, auch die erlaubten; es wird nur für `none` benutzt.
+  - Gewählt: Einstellung `skillOverrides` (`{"<name>": "off"}`) über `--settings` für jeden Namen unter `.claude/skills/` und `.claude/commands/` des Arbeitsbaums, dazu
+    `disableBundledSkills: true` und `off` für die beiden Skills der eingebauten Plugins (`doctor`, `plugin-authoring`). Die erlaubten Skills sind namensräumlich (`quine-skills:…`) und
+    kollidieren nicht mit gleichnamigen Skills des PR-Branches. Das Gate ist zusätzlich `--allowedTools`: ohne Regel ist jeder andere Skill bei `--permission-prompts none` abgelehnt.
+  - Nicht benutzt: Skills aus dem Arbeitsbaum löschen oder verschieben (das landete im Diff und im Commit).
+  - Grenze: Skills, die der Agent selbst während des Laufs anlegt oder in Unterordnern, sind nicht ausgeblendet; die Regeln in `--allowedTools` lassen sie nicht ausführen.
+- **Skripte** in Skills laufen wie alles andere nur in der Sandbox mit denselben Grenzen (kein Netz außer der Allowlist).
 
 ## Netz (`permissions.network`)
 
