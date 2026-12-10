@@ -6,7 +6,7 @@ import { TASK_STATUSES } from "@quine/core";
 import type { Logger, Project, Task } from "@quine/plugin-sdk";
 import { MAX_ISSUE_BODY, TRUNCATED_NOTE, priorityFromLabels, taskFromIssue, trackerProjectFromRepoUrl } from "../src/intake.js";
 import { pullRequestTitle } from "../src/pull-requests.js";
-import { MAX_REASON, hasQuineMarker, mayDecide, parseApprovers, pickDecision, rejectionReason, statusLabelMatches } from "../src/ticket-decision.js";
+import { MAX_REASON, approvalNote, hasQuineMarker, mayDecide, parseApprovers, pickDecision, rejectionReason, statusLabelMatches } from "../src/ticket-decision.js";
 import { ofType, pushResult, setup, sleep, tempDir, type FakeIssue, type Harness } from "./helpers.js";
 
 const TRACKER = "@quine/plugin-tracker-fake";
@@ -808,6 +808,22 @@ describe("Freigabe per Label: ablehnen", () => {
     await h2.quine.intake.pollOnce();
     const [p2] = await h2.quine.storage.plans.list({ taskId: t2.task.id });
     expect(p2?.approval).toMatchObject({ decision: "rejected" });
+  });
+
+  it("approvalNote: nur Freigebender, nur Fenster planAt bis Label, jüngster gewinnt, Kürzung ohne halbes Surrogat-Paar", () => {
+    const planAt = "2026-12-07T10:00:00Z";
+    const labelAt = "2026-12-07T11:00:00Z";
+    const c = (author: string, body: string, createdAt: string) => ({ id: createdAt + author + body, author, body, createdAt });
+    const note = (comments: ReturnType<typeof c>[], max?: number) => approvalNote(comments, "Alice", planAt, labelAt, max);
+    expect(note([c("alice", "  Vorgabe  ", "2026-12-07T10:30:00Z")])).toBe("Vorgabe");
+    expect(note([c("bob", "fremd", "2026-12-07T10:30:00Z")])).toBeUndefined();
+    expect(note([c("alice", "<!-- quine:plan -->", "2026-12-07T10:30:00Z"), c("alice", "   ", "2026-12-07T10:40:00Z")])).toBeUndefined();
+    expect(note([c("alice", "alt", "2026-12-07T09:59:59Z")])).toBeUndefined(); // vor dem aktuellen Plan
+    expect(note([c("alice", "spät", "2026-12-07T11:00:01Z")])).toBeUndefined(); // nach dem Label
+    expect(note([c("alice", "mit Plan", planAt)])).toBe("mit Plan"); // Grenzen zählen mit
+    expect(note([c("alice", "mit Label", labelAt)])).toBe("mit Label");
+    expect(note([c("alice", "erst", "2026-12-07T10:10:00Z"), c("alice", "dann", "2026-12-07T10:20:00Z"), c("alice", "danach", "2026-12-07T11:30:00Z")])).toBe("dann");
+    expect(note([c("alice", "ab😀cd", "2026-12-07T10:30:00Z")], 3)).toBe("ab");
   });
 
   it("pickDecision und rejectionReason: Gleichstand lehnt ab, Ereignisse ohne Treffer werden gemeldet", () => {
@@ -1931,6 +1947,44 @@ describe("Entscheidung per Label: aktueller Labelstand in jeder Runde", () => {
     expect(bodies(h).filter((b) => b.includes("quine:plan"))).toHaveLength(1);
     expect((await h.getTask(task.id)).status).toBe("queued");
     expect(errors(h)).toEqual([]);
+  });
+
+  it("Freigabe per Label speichert den Kommentar vor dem Label in plan.approval.comment", async () => {
+    const { h } = await quiet();
+    const { task } = await awaiting(h, { automation: "semi-auto" });
+    setComments(h, [comment(1, "alice", 1_000, "Skript nie in Sandbox ausgeführt: akzeptiert")]);
+    setLabels(h, FREIGEBEN);
+    setEvents(h, [labelEvent(FREIGEBEN, "alice", 10_000)]);
+    await h.quine.intake.pollOnce();
+    await settle(h);
+    expect(await approvalOf(h, task.id)).toMatchObject({ decision: "approved", comment: "Skript nie in Sandbox ausgeführt: akzeptiert" });
+  });
+
+  it("Freigabe per Label ohne Kommentar: comment bleibt leer", async () => {
+    const { h } = await quiet();
+    const { task } = await awaiting(h, { automation: "semi-auto" });
+    setComments(h, [comment(1, "bob", 1_000, "Fremder Kommentar")]);
+    setLabels(h, FREIGEBEN);
+    setEvents(h, [labelEvent(FREIGEBEN, "alice", 10_000)]);
+    await h.quine.intake.pollOnce();
+    await settle(h);
+    const approval = await approvalOf(h, task.id);
+    expect(approval).toMatchObject({ decision: "approved" });
+    expect(approval?.comment).toBeUndefined();
+  });
+
+  it("Fehler von listComments verhindert die Freigabe nicht", async () => {
+    const { h, lines } = await quiet();
+    const { task } = await awaiting(h, { automation: "semi-auto" });
+    setLabels(h, FREIGEBEN);
+    setEvents(h, [labelEvent(FREIGEBEN, "alice", 10_000)]);
+    h.tracker.listCommentsError = "403 Kommentare";
+    await h.quine.intake.pollOnce();
+    await settle(h);
+    const approval = await approvalOf(h, task.id);
+    expect(approval).toMatchObject({ decision: "approved" });
+    expect(approval?.comment).toBeUndefined();
+    expect(lines.some((l) => l.level === "warn" && l.message.includes("Freigabe ohne Vorgabe"))).toBe(true);
   });
 
   it("quine:ablehnen mit Grund: Plan abgelehnt, auch wenn `since` das Issue nicht mehr liefert", async () => {
