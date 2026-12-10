@@ -111,11 +111,22 @@ Entscheidung 0030. Quine mergt dann Pull Requests selbst (Squash), wenn CI grün
 
 1. `review.agent` läuft (ohne ihn gibt es nie einen Auto-Merge; `gate` oder `fix` sind sinnvoller als `advise`),
 2. `checks.mode = enforce` mit Prüfbefehl gilt (Prüfungen vor dem Push),
-3. das Qualitätstor aus Entscheidung 0029 C (Plan-Prüfung, `planning.alwaysHuman`) steht,
+3. das Qualitätstor aus Entscheidung 0029 C steht (siehe Abschnitt 3b): `planning.critics` ≥ 1 mit sinnvollem `planning.threshold`, und `planning.alwaysHuman` passt zum Projekt (die Plan-Prüfung schützt dieselben Pfade wie `merge.alwaysHuman`),
 4. `merge.alwaysHuman` zum Projekt passt (Standard: SDK, `.github/`, `docs/decisions/`, `AGENTS.md`, `CLAUDE.md`, `.quine/`, `deploy/`) und
 5. der Branch Schutzregeln hat, die Quine nicht umgehen kann (Quine mergt als der Token-Inhaber; 403/405 heißt: Quine kommentiert einmal je Commit und wartet auf einen Menschen).
 
 Beginne mit `merge.maxPerDay` klein (z. B. 2). **Wenn `main` nach einem Auto-Merge rot wird:** Quine pausiert das Projekt (`project.paused`), zeigt am Projekt ein rotes Banner mit den fehlgeschlagenen Läufen und schreibt einen Kommentar am Quell-Ticket der Aufgabe. Es gibt keinen automatischen Revert: Behebe `main` (Revert oder Korrektur, von Hand) und setze das Projekt in der Web-UI fort. Wo Quine sich gemerkt hat, was gemergt und beobachtet wird, steht in `<QUINE_DATA_DIR>/auto-merge.json` (nicht Teil des Exports; nach einem Umzug beginnt der Tageszähler bei 0). Das Token braucht Contents und Pull requests „Read and write“.
+
+## 3b. Planung mit Prüfern (`planning.*`)
+
+Entscheidung 0029, Baustein C. Standard: aus (`planning.critics = 0`), alles läuft wie vorher. Mit Prüfern bewerten 1–3 nur lesende Agenten den Plan; die Freigabe kann ab einem Schwellwert automatisch erfolgen.
+
+- **Kosten:** Jeder Prüfer ist ein eigener Agent-Lauf (Tokens, Dauer; sie zählen auf `maxParallelRuns`). Obergrenze der Prüfläufe je Aufgabe: `critics × (maxRounds + 1)`, dazu bis zu `maxRounds` weitere Planer-Läufe für Überarbeitungen. Beispiel: 2 Prüfer und 1 Überarbeitung = höchstens 4 Prüfläufe + 1 zusätzlicher Planer-Lauf. Die Web-UI zeigt die Obergrenze neben den Einstellungen.
+- **Empfohlene Werte zum Start:** `planning.critics = 2`, `planning.threshold = 85`, `planning.maxRounds = 1`, beide Schalter `planning.autoApprove.*` **aus**: Die Bewertungen helfen erst einmal dem Menschen. Schalte die automatische Freigabe zuerst nur für `semiAuto` ein, wenn die Bewertungen über einige Aufgaben zu deiner eigenen Einschätzung passen. Der Autopilot braucht ohne Schalter keine Sonderbehandlung: Mit Prüfern wartet er auf einen Menschen.
+- **Immer ein Mensch:** Nennt der Plan Dateien aus `planning.alwaysHuman` (Standard: SDK, `.github/`, `docs/decisions/`, `AGENTS.md`, `CLAUDE.md`, `.quine/`, `deploy/`), bei `requiresHuman` eines Prüfers, bei einem Plan ohne Dateiliste und bei einem gescheiterten Prüfer-Lauf. Ein Prüfer kann einen manipulierten Plan zu gut bewerten; die Sperren hängen deshalb nicht von den Punkten ab.
+- **Prüfer-Schwerpunkte:** Je Datei `.quine/prompts/plan-critic-<name>.md` im Standard-Branch ein Prüfer (nach Name sortiert); ohne Dateien: Sicherheit, Umfang und Tests, Architektur.
+- **Worker:** Er muss die Art `plan-review` kennen (Standard) und den Server in dieser Version erreichen; ein älterer Worker, der `plan-review` nicht anfordert, lässt die Aufgabe in `planning` warten.
+- **Zustand:** `<QUINE_DATA_DIR>/plan-review.json` (nicht Teil des Exports). Wird sie gelöscht, plant eine Aufgabe in `planning` neu.
 
 ## 4. Sicherung
 
@@ -159,6 +170,7 @@ docker compose ps                 # Zustand und Healthchecks
   haben; der Docker-Socket muss eingehängt sein. Die Prüfung läuft zusammen mit der Prüfung der Image-Version (`QUINE_CHECK_IMAGE_VERSION`, Standard an).
 - **„… nicht beschreibbar“:** Das Verzeichnis gehört nicht UID/GID 1000 (Abschnitt 2, Punkt 3).
 - **Agent meldet, dass `pnpm install` scheitert oder Tests nicht laufen:** `QUINE_NETWORK_EXTRA` in `deploy/.env` fehlt (siehe oben); nach dem Eintragen `docker compose up -d worker`.
+- **Warnung „Sandbox: <Host> nicht erreichbar (…)“ in der Seitenleiste oder auf `/workers`:** Der Selbsttest des Worker (beim Start und auf Knopfdruck „Netz jetzt prüfen“, Wirkung bis 60 s später) hat den Host über den Egress-Proxy nicht erreicht. Der Grund steht in Klammern: *Host nicht freigegeben* → der Host fehlt in der Freigabe, in `deploy/.env` `QUINE_NETWORK_EXTRA` ergänzen (z. B. `registry.npmjs.org`) und `docker compose up -d worker`; *Adresse nicht öffentlich* → der Name löst im Worker-Netz auf eine private oder interne Adresse auf (DNS, Split-Horizon, Proxy des Hosts), die der Egress-Proxy bewusst sperrt; *Name nicht auflösbar* → DNS des Docker-Hosts prüfen; *Zeitüberschreitung* → Firewall oder Docker lahm, Test mit dem Knopf wiederholen. Ohne Freigabe von `registry.npmjs.org` steht dort außerdem ein Hinweis. Der Worker läuft weiter; die Warnung verschwindet, sobald ein neuer Test alles erreicht. Wildcard-Einträge (`*.npmjs.org`) werden nicht geprüft.
 - **Zugriff auf Docker verweigert:** `DOCKER_GID` stimmt nicht mit `stat -c %g /var/run/docker.sock` überein.
 - **Live-Anzeige bleibt leer:** Der Browser erreicht `QUINE_SERVER_PUBLIC_URL` nicht (Port 3001 offen?) oder `QUINE_WEB_ORIGIN` passt nicht zur Adresse der Web-UI.
 - **Compose meldet „… fehlt in deploy/.env“:** Pflichtwert nicht gesetzt (`QUINE_WORKER_TOKEN`, `QUINE_UI_TOKEN`, `QUINE_WEB_PASSWORD`, `DOCKER_GID`).

@@ -110,6 +110,12 @@ export const SECTIONS: readonly SettingsSectionDef[] = [
   { id: "decisions", title: "Entscheidungen", description: "Festlegungen des Betreibers im Repo festhalten (Entscheidung 0021, Baustein B)." },
   { id: "review", title: "Review durch den Agenten", description: "Ein Agent prüft den Pull Request, bevor ein Mensch ihn sieht (Entscheidung 0022, Baustein C)." },
   {
+    id: "planning",
+    title: "Planung mit Prüfern",
+    description:
+      "Prüfer bewerten den Plan, bevor er zur Freigabe geht, und geben ihn ab einem Schwellwert automatisch frei (Entscheidung 0029, Baustein C). Standard: aus.",
+  },
+  {
     id: "prompts",
     title: "Prompts",
     description:
@@ -378,6 +384,27 @@ export const REGISTRY: readonly SettingDef[] = [
     zeroMeansOff: true,
     messages: { int: "ci.maxFixAttempts muss eine ganze Zahl sein", min: "ci.maxFixAttempts darf nicht negativ sein (0 = aus)", max: "ci.maxFixAttempts darf höchstens 10 sein" },
   }),
+  boolSetting({
+    key: "ci.foreignRerun",
+    scope: "project",
+    default: true,
+    label: "Rote CI an fremden Paketen nur neu starten",
+    description:
+      "An (Standard): Sind alle roten CI-Läufe eines Pull Requests von Quine Läufe zu Paketen, die der PR nicht ändert, und ist derselbe Lauf auf dem letzten Commit des Standard-Branches grün, repariert Quine nicht, sondern startet die Läufe einmal neu und schreibt einen Hinweis in den PR. Wird derselbe Lauf wieder rot, gilt die normale Reparatur. Aus: jede rote CI wird wie bisher behandelt.",
+    section: "ci",
+    messages: { bool: "ci.foreignRerun muss true oder false sein" },
+  }),
+  stringSetting({
+    key: "ci.packageDirs",
+    scope: "project",
+    default: "apps/*, packages/*, plugins/*",
+    maxLength: 500,
+    label: "Paketordner des Repos",
+    description:
+      "Kommagetrennte Muster der Paketwurzeln (z. B. apps/*, packages/*). Quine ordnet damit geänderte Dateien und rote CI-Läufe Paketen zu, um fremde, wackelnde Tests zu erkennen. Ist ein roter Lauf keinem Paket zuzuordnen, gilt er als eigener.",
+    section: "ci",
+    messages: { string: "ci.packageDirs muss ein Text sein", max: "ci.packageDirs darf höchstens 500 Zeichen lang sein" },
+  }),
   intSetting({
     key: "fix.maxRuns",
     scope: "project",
@@ -492,6 +519,18 @@ export const REGISTRY: readonly SettingDef[] = [
     messages: { string: "prompts.reviewer muss ein Text sein" },
   }),
   stringSetting({
+    key: "prompts.plan-critic",
+    scope: "project",
+    default: "",
+    maxLength: MAX_PROMPT_LENGTH,
+    multiline: true,
+    label: "Prompt der Planprüfung",
+    description:
+      "Projektteil für die Rolle plan-critic (Prüfer des Plans): ergänzt den festen Rahmen, nach dem Teil aus .quine/prompts/plan-critic-<name>.md im Standard-Branch. Höchstens 8000 Zeichen; leer = kein Teil. Der Text gilt als Daten: Er kann Regeln ergänzen, aber Sicherheitsregeln, Ausgabeformat und Prüfungen des Workers nicht aufheben. Nicht für Secrets.",
+    section: "prompts",
+    messages: { string: "prompts.plan-critic muss ein Text sein" },
+  }),
+  stringSetting({
     key: "skills.planner",
     scope: "project",
     default: "all",
@@ -526,6 +565,86 @@ export const REGISTRY: readonly SettingDef[] = [
       "Skills aus .claude/skills/ im Standard-Branch für die Rolle reviewer: all (Standard) = alle, none = keine, sonst eine Komma-Liste von Skill-Namen. Namen, die es im Standard-Branch nicht gibt, werden im Live-Log gemeldet und übergangen. Skills aus dem PR-Branch gelten nie.",
     section: "skills",
     messages: { string: "skills.reviewer muss ein Text sein", max: "skills.reviewer darf höchstens 1000 Zeichen lang sein" },
+  }),
+  stringSetting({
+    key: "skills.plan-critic",
+    scope: "project",
+    default: "all",
+    maxLength: MAX_SKILLS_LENGTH,
+    format: "skill-list",
+    label: "Skills der Planprüfung",
+    description:
+      "Skills aus .claude/skills/ im Standard-Branch für die Rolle plan-critic: all (Standard) = alle, none = keine, sonst eine Komma-Liste von Skill-Namen. Namen, die es im Standard-Branch nicht gibt, werden im Live-Log gemeldet und übergangen. Skills aus dem PR-Branch gelten nie.",
+    section: "skills",
+    messages: { string: "skills.plan-critic muss ein Text sein", max: "skills.plan-critic darf höchstens 1000 Zeichen lang sein" },
+  }),
+  intSetting({
+    key: "planning.critics",
+    scope: "project",
+    min: 0,
+    max: 3,
+    default: 0,
+    label: "Prüfer des Plans",
+    description:
+      "Wie viele Prüfer den Plan bewerten, bevor er zur Freigabe geht (0 = aus, Plan wie bisher; höchstens 3). Jeder Prüfer ist ein eigener, nur lesender Lauf. Obergrenze der Prüfläufe je Aufgabe: Prüfer × (Überarbeitungsrunden + 1); bei Überarbeitungen kommen bis zu so viele Planer-Läufe dazu, wie es Überarbeitungsrunden gibt.",
+    unit: "count",
+    section: "planning",
+    messages: { int: "planning.critics muss eine ganze Zahl sein", min: "planning.critics darf nicht negativ sein (0 = aus)", max: "planning.critics darf höchstens 3 sein" },
+  }),
+  intSetting({
+    key: "planning.threshold",
+    scope: "project",
+    min: 0,
+    max: 100,
+    default: 85,
+    label: "Schwellwert der Planprüfung",
+    description: "Mindestpunkte (0–100), die jeder Prüfer vergeben muss. Angenommen ist der Plan nur, wenn jeder Prüfer die Schwelle erreicht und keiner einen wichtigen Befund meldet; es gibt keinen Durchschnitt.",
+    unit: "count",
+    section: "planning",
+    messages: { int: "planning.threshold muss eine ganze Zahl sein", min: "planning.threshold darf nicht negativ sein", max: "planning.threshold darf höchstens 100 sein" },
+  }),
+  intSetting({
+    key: "planning.maxRounds",
+    scope: "project",
+    min: 0,
+    max: 3,
+    default: 1,
+    label: "Überarbeitungsrunden des Plans",
+    description:
+      "Wie oft der Planer den Plan nach den Befunden der Prüfer überarbeiten darf (0 = nie). Danach entscheidet ein Mensch. Obergrenze der Prüfläufe je Aufgabe: Prüfer × (Überarbeitungsrunden + 1).",
+    unit: "count",
+    section: "planning",
+    messages: { int: "planning.maxRounds muss eine ganze Zahl sein", min: "planning.maxRounds darf nicht negativ sein (0 = keine Überarbeitung)", max: "planning.maxRounds darf höchstens 3 sein" },
+  }),
+  boolSetting({
+    key: "planning.autoApprove.autopilot",
+    scope: "project",
+    default: false,
+    label: "Plan automatisch freigeben (Autopilot)",
+    description: "An: Ein angenommener Plan wird im Autopilot ohne Mensch freigegeben (durch „system“, Verlauf: freigegeben durch Prüfer). Aus: Der Plan wartet auf einen Menschen. Nie automatisch bei Dateien aus „Immer von Menschen prüfen (Plan)“, bei einem Hinweis eines Prüfers oder ohne Dateiliste im Plan.",
+    section: "planning",
+    messages: { bool: "planning.autoApprove.autopilot muss true oder false sein" },
+  }),
+  boolSetting({
+    key: "planning.autoApprove.semiAuto",
+    scope: "project",
+    default: false,
+    label: "Plan automatisch freigeben (halbautomatisch)",
+    description: "Wie beim Autopilot, aber für die Stufe halbautomatisch (Aufgaben aus einem Ticketsystem im Autopilot zählen als halbautomatisch). In der Stufe Vorschlag gibt Quine nie automatisch frei.",
+    section: "planning",
+    messages: { bool: "planning.autoApprove.semiAuto muss true oder false sein" },
+  }),
+  stringSetting({
+    key: "planning.alwaysHuman",
+    scope: "project",
+    default: DEFAULT_ALWAYS_HUMAN,
+    maxLength: MAX_ALWAYS_HUMAN_LENGTH,
+    multiline: true,
+    label: "Immer von Menschen prüfen (Plan)",
+    description:
+      "Glob-Muster, eine Zeile je Muster (** für beliebig viele Ordner, * innerhalb eines Ordners). Nennt der Plan eine passende Datei, gibt Quine ihn nie automatisch frei, egal wie gut die Punkte sind. Der Standard schützt SDK, CI-Konfiguration, Entscheidungen, Regeln für Agents, .quine und deploy. Leer: keine Einschränkung (nicht empfohlen).",
+    section: "planning",
+    messages: { string: "planning.alwaysHuman muss ein Text sein" },
   }),
   choiceSetting({
     key: "review.agent",
@@ -723,6 +842,21 @@ const runningJobSchema = z
   })
   .strict();
 export const MAX_REPORTED_JOBS = 100;
+/** Gründe im Selbsttest des Sandbox-Netzes (fester Wertevorrat; Hostnamen und Gründe kommen vom Worker und erscheinen in der Web-UI) */
+export const NET_REASONS = ["not-allowed", "not-public", "dns", "timeout", "port", "error", "not-checked"] as const;
+export const MAX_NET_HOSTS = 100;
+const sandboxNetSchema = z
+  .object({
+    checkedAt: z.string().min(1).max(40),
+    ok: z.boolean(),
+    npmAllowed: z.boolean(),
+    hosts: z
+      .array(z.object({ host: z.string().min(1).max(255), ok: z.boolean(), reason: z.enum(NET_REASONS).optional() }).strict())
+      .max(MAX_NET_HOSTS),
+    error: z.string().max(300).optional(),
+  })
+  .strict();
+export type SandboxNetReport = z.infer<typeof sandboxNetSchema>;
 export const workerReportSchema = z
   .object({
     workerId: z.string().trim().min(1).max(100).default("worker"),
@@ -735,6 +869,8 @@ export const workerReportSchema = z
       .strict(),
     /** Laufende Jobs dieses Workers (optional; ältere Worker melden sie nicht) */
     jobs: z.array(runningJobSchema).max(MAX_REPORTED_JOBS).optional(),
+    /** Ergebnis des Selbsttests des Sandbox-Netzes (optional; ältere Worker melden es nicht) */
+    sandboxNet: sandboxNetSchema.optional(),
   })
   .strict();
 export type WorkerReport = z.infer<typeof workerReportSchema>;
@@ -747,6 +883,8 @@ export interface WorkerSettingsView {
   effective: WorkerReport["effective"];
   /** Laufende Jobs laut Meldung des Workers (leer, wenn er keine meldet) */
   jobs: RunningJob[];
+  /** Letztes Ergebnis des Selbsttests des Sandbox-Netzes (fehlt, solange der Worker keins gemeldet hat) */
+  sandboxNet?: SandboxNetReport;
   /** In der UI für diesen Worker gesetzte Kapazität (`null` = nicht gesetzt; dann gilt Umgebung/Datei, sonst 1) */
   concurrencyUi: number | null;
   /** Meldung jünger als `WORKER_UNREACHABLE_MS` (vom Server berechnet) */
@@ -787,6 +925,8 @@ export type ProjectSettingEntry = PublicSettingDef & {
 export interface WorkerSettingsReply {
   values: Record<string, SettingValue | null>;
   projects: Record<Id, Values>;
+  /** Die Web-UI hat den Selbsttest des Sandbox-Netzes angefordert (ISO); fehlt, wenn nie angefordert */
+  selfTestRequestedAt?: string;
 }
 
 export interface ResolvedSetting<T extends SettingValue> {
@@ -810,6 +950,7 @@ export class SettingsService {
   private loaded: Promise<void> | undefined;
   /** Schreibvorgänge nacheinander, damit sich gleichzeitige PATCH-Anfragen nicht überschreiben */
   private queue: Promise<unknown> = Promise.resolve();
+  private selfTestRequestedAt: string | undefined;
   private readonly reports = new Map<string, Omit<WorkerSettingsView, "reachable" | "concurrencyUi">>();
   private readonly schemas: ReturnType<typeof buildSchemas>;
 
@@ -914,7 +1055,13 @@ export class SettingsService {
     const values: WorkerSettingsReply["values"] = {};
     for (const def of this.registry.filter(hasGlobal)) values[def.key] = this.state.global[def.key] ?? null;
     values[WORKER_CONCURRENCY_KEY] = workerId === undefined ? null : this.workerConcurrency(workerId);
-    return { values, projects: this.projectValues() };
+    return { values, projects: this.projectValues(), ...(this.selfTestRequestedAt !== undefined ? { selfTestRequestedAt: this.selfTestRequestedAt } : {}) };
+  }
+
+  /** „Netz jetzt prüfen“: merkt den Zeitpunkt; die Worker holen ihn mit der nächsten Abfrage (nur Arbeitsspeicher). */
+  requestSelfTest(): string {
+    this.selfTestRequestedAt = this.now().toISOString();
+    return this.selfTestRequestedAt;
   }
 
   /**
@@ -923,7 +1070,7 @@ export class SettingsService {
    */
   async report(input: WorkerReport): Promise<WorkerSettingsReply> {
     await this.load();
-    this.reports.set(input.workerId, { workerId: input.workerId, reportedAt: this.now().toISOString(), effective: input.effective, jobs: input.jobs ?? [] });
+    this.reports.set(input.workerId, { workerId: input.workerId, reportedAt: this.now().toISOString(), effective: input.effective, jobs: input.jobs ?? [], ...(input.sandboxNet ? { sandboxNet: input.sandboxNet } : {}) });
     await this.adoptForReporter(input.workerId);
     return this.forWorker(input.workerId);
   }

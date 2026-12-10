@@ -527,15 +527,34 @@ describe("GitQueue: nie zwei Git-Befehle gleichzeitig", () => {
 });
 
 describe("Snapshotter: Timer mit Fake-Zeit", () => {
-  beforeEach(() => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] }));
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    stats.pushes = 0;
+    stats.writeTrees = 0;
+  });
   afterEach(() => vi.useRealTimers());
+
+  /** Zähler für die Diagnose bei Zeitüberschreitung und für „ein Durchlauf hat wirklich stattgefunden“. */
+  const stats = { pushes: 0, writeTrees: 0 };
 
   /** Echte Git-Befehle brauchen echte Zeit: auf Ereignisse warten, ohne die Fake-Uhr zu benutzen. */
   async function settle(cond: () => boolean, what: string): Promise<void> {
     const end = performance.now() + 15_000;
     while (!cond()) {
-      if (performance.now() > end) throw new Error(`nicht erfüllt: ${what}`);
+      if (performance.now() > end) throw new Error(`nicht erfüllt: ${what} (Fake-Timer: ${vi.getTimerCount()}, Pushes: ${stats.pushes}, write-tree: ${stats.writeTrees})`);
       await new Promise<void>((r) => setImmediate(r));
+    }
+  }
+
+  /** Wartet, bis kein Durchlauf mehr läuft: tick() ist fertig und schedule() hat den nächsten Fake-Timer gesetzt. */
+  const idle = (what = "Leerlauf"): Promise<void> => settle(() => vi.getTimerCount() > 0, what);
+
+  /** Schiebt die Fake-Uhr in Schritten von checkMs (100) vor und wartet nach jedem Schritt auf den Leerlauf. */
+  async function advance(ms: number): Promise<void> {
+    await idle();
+    for (let left = ms; left > 0; left -= 100) {
+      await vi.advanceTimersByTimeAsync(Math.min(100, left));
+      await idle();
     }
   }
 
@@ -545,7 +564,11 @@ describe("Snapshotter: Timer mit Fake-Zeit", () => {
     const pushes: string[][] = [];
     const notes: string[] = [];
     const recording: GitRunner = async (args, o) => {
-      if (args.includes("push")) pushes.push([...args]);
+      if (args.includes("push")) {
+        pushes.push([...args]);
+        stats.pushes++;
+      }
+      if (args.includes("write-tree")) stats.writeTrees++;
       return runGit(args, o);
     };
     const snapshotter = new Snapshotter({
@@ -576,10 +599,11 @@ describe("Snapshotter: Timer mit Fake-Zeit", () => {
     const before = state(dir);
     snapshotter.start();
 
-    await vi.advanceTimersByTimeAsync(900);
+    await advance(900);
     expect(remoteSha(remote)).toBeUndefined(); // vor Ablauf des Intervalls nichts
-    await vi.advanceTimersByTimeAsync(200);
+    await advance(200);
     await settle(() => remoteSha(remote) !== undefined, "erste Sicherung");
+    await idle();
     const first = remoteSha(remote) as string;
     expect(git(remote, "rev-parse", `${first}^`).trim()).toBe(base);
     expect(git(remote, "ls-tree", "-r", "--name-only", first).split("\n").filter(Boolean)).toEqual(["README.md", "a.txt"]); // ohne .quine/
@@ -588,15 +612,17 @@ describe("Snapshotter: Timer mit Fake-Zeit", () => {
     expect(pushes[0]).toContain(`--force-with-lease=refs/heads/quine-wip/${TASK}:`);
 
     // nichts geändert: nächster Durchlauf pusht nicht
-    await vi.advanceTimersByTimeAsync(1100);
-    await vi.advanceTimersByTimeAsync(1100);
-    for (let i = 0; i < 200; i++) await new Promise<void>((r) => setImmediate(r));
+    const treesBefore = stats.writeTrees;
+    await advance(1100);
+    await advance(1100);
+    expect(stats.writeTrees).toBeGreaterThan(treesBefore); // es lief wirklich ein Durchlauf, er hat nur nichts gepusht
     expect(pushes).toHaveLength(1);
     expect(remoteSha(remote)).toBe(first);
 
     write(dir, "a.txt", "2\n");
-    await vi.advanceTimersByTimeAsync(1100);
+    await advance(1100);
     await settle(() => remoteSha(remote) !== first, "zweite Sicherung");
+    await idle();
     const second = remoteSha(remote) as string;
     expect(git(remote, "rev-parse", `${second}^`).trim()).toBe(base);
     expect(git(remote, "cat-file", "-p", `${second}:a.txt`)).toBe("2\n");
@@ -611,24 +637,27 @@ describe("Snapshotter: Timer mit Fake-Zeit", () => {
     await snapshotter.init();
     write(dir, "a.txt", "1\n");
     snapshotter.start();
+    await idle();
     await vi.advanceTimersByTimeAsync(3_600_000);
-    for (let i = 0; i < 100; i++) await new Promise<void>((r) => setImmediate(r));
+    await idle();
     expect(pushes).toEqual([]);
     expect(remoteSha(remote)).toBeUndefined();
 
     interval.value = 60_000; // eingeschaltet
-    await vi.advanceTimersByTimeAsync(30_000);
+    await advance(30_000);
     expect(pushes).toEqual([]);
     interval.value = 1000; // verkürzt, während der Timer noch auf 60 s wartet
-    await vi.advanceTimersByTimeAsync(1500);
+    await advance(1500);
     await settle(() => remoteSha(remote) !== undefined, "Sicherung nach geändertem Abstand");
+    await idle();
     expect(pushes).toHaveLength(1);
 
     interval.value = 0; // wieder aus: Änderungen werden nicht mehr gesichert
     write(dir, "a.txt", "2\n");
     const sha = remoteSha(remote);
+    await idle();
     await vi.advanceTimersByTimeAsync(600_000);
-    for (let i = 0; i < 100; i++) await new Promise<void>((r) => setImmediate(r));
+    await idle();
     expect(remoteSha(remote)).toBe(sha);
     await snapshotter.snapshot(); // auch die „letzte Sicherung“ respektiert 0
     expect(remoteSha(remote)).toBe(sha);
@@ -642,8 +671,9 @@ describe("Snapshotter: Timer mit Fake-Zeit", () => {
     write(dir, "a.txt", "1\n");
     snapshotter.start();
     await snapshotter.stop();
+    expect(vi.getTimerCount()).toBe(0); // Kette angehalten, kein Durchlauf mehr offen
     await vi.advanceTimersByTimeAsync(10_000);
-    for (let i = 0; i < 100; i++) await new Promise<void>((r) => setImmediate(r));
+    expect(vi.getTimerCount()).toBe(0);
     expect(remoteSha(remote)).toBeUndefined();
   });
 

@@ -1,3 +1,4 @@
+import type { NetCheckResult } from "./net-check.js";
 import type { AgentEvent, Job, Plan, Project, Run, Task } from "@quine/plugin-sdk";
 
 /** Antwort `POST /worker/claim`: der Job samt Lauf, Aufgabe, Projekt und allen Plänen der Aufgabe. */
@@ -63,6 +64,32 @@ export interface ReviewReport {
   notice?: string;
 }
 
+/** Ergebnis eines plan-review-Jobs (Entscheidung 0029 C): Punkte, Befunde, „Mensch nötig“ oder ein Hinweis; ein fehlender Punktwert zählt beim Server als nicht bestanden */
+export interface PlanReviewReport {
+  score?: number;
+  findings?: ReviewFinding[];
+  requiresHuman?: boolean;
+  reason?: string;
+  notice?: string;
+}
+
+/** Bewertung eines Prüfers, wie sie der Server dem Planer für die Überarbeitung gibt (Daten, nie Anweisungen) */
+export interface PlanRevisionReview {
+  critic: number;
+  round: number;
+  score?: number;
+  findings: ReviewFinding[];
+  requiresHuman?: boolean;
+  reason?: string;
+  notice?: string;
+}
+
+/** Nur bei plan-Jobs einer Überarbeitungsrunde: die Bewertungen der Prüfer der letzten Runde */
+export interface PlanRevision {
+  round: number;
+  reviews: PlanRevisionReview[];
+}
+
 export interface ClaimResponse {
   job: Job;
   run: Run;
@@ -75,6 +102,10 @@ export interface ClaimResponse {
   decisions?: DecisionsSettings;
   /** Nur bei review-Jobs (Entscheidung 0022, Baustein C): der zu prüfende Commit und der Basis-Branch des Pull Requests */
   review?: { headSha: string; base: string };
+  /** Nur bei plan-review-Jobs (Entscheidung 0029 C): der zu bewertende Plan, die Nummer des Prüfers (1..critics) und die Runde */
+  planReview?: { planId: string; critic: number; critics: number; round: number };
+  /** Nur bei plan-Jobs einer Überarbeitungsrunde (Entscheidung 0029 C) */
+  revision?: PlanRevision;
 }
 
 export interface ClaimResult {
@@ -98,6 +129,8 @@ export interface CompleteResult {
   warnings?: string[];
   /** Ergebnis eines review-Jobs */
   review?: ReviewReport;
+  /** Ergebnis eines plan-review-Jobs */
+  planReview?: PlanReviewReport;
 }
 
 /** Wirksame Werte des Workers samt Quelle (Sicht des Workers: Umgebung, Datei oder Standard) */
@@ -122,6 +155,8 @@ export interface RunningJobInfo {
 export interface SettingsReply {
   values?: Record<string, number | string | null>;
   projects?: Record<string, Record<string, number | string>>;
+  /** ISO-Zeit: Die Web-UI hat den Selbsttest des Sandbox-Netzes angefordert (neuer als das letzte Ergebnis = erneut ausführen) */
+  selfTestRequestedAt?: string;
 }
 
 /** Der Server hat mit einem Fehlerstatus geantwortet (`{ error: { code, message, details } }`). */
@@ -213,8 +248,8 @@ export class ServerApi {
    * Meldet die wirksamen Werte dieses Workers und holt die in der UI gesetzten Einstellungen
    * (`POST /worker/settings`, Entscheidung 0019 B). `null` = in der UI nicht gesetzt.
    */
-  async settings(workerId: string, effective: SettingsEffective, jobs?: RunningJobInfo[]): Promise<SettingsReply> {
-    const res = await this.request("POST", "/worker/settings", { workerId, effective, ...(jobs ? { jobs } : {}) });
+  async settings(workerId: string, effective: SettingsEffective, jobs?: RunningJobInfo[], sandboxNet?: NetCheckResult): Promise<SettingsReply> {
+    const res = await this.request("POST", "/worker/settings", { workerId, effective, ...(jobs ? { jobs } : {}), ...(sandboxNet ? { sandboxNet } : {}) });
     return (res.json ?? {}) as SettingsReply;
   }
 

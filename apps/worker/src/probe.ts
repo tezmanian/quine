@@ -26,7 +26,7 @@ export function parseVersion(output: string): string | undefined {
  * Ein winziges Git-Repo, das die Sandbox klonen kann: Ohne Repo lässt sich keine Sandbox anlegen.
  * Liegt unter `probeDir` (das das Sandbox-Plugin dafür als `localRepoRoots` freigibt) und wird danach gelöscht.
  */
-async function makeProbeRepo(probeDir: string): Promise<{ path: string; remove: () => void }> {
+export async function makeProbeRepo(probeDir: string): Promise<{ path: string; remove: () => void }> {
   mkdirSync(probeDir, { recursive: true });
   const path = mkdtempSync(join(probeDir, "repo-"));
   const git = (...args: string[]) => run("git", ["-c", "user.name=Quine", "-c", "user.email=quine@localhost", ...args], { cwd: path, windowsHide: true });

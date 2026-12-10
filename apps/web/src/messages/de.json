@@ -36,7 +36,8 @@
     "taskPaused": "Aufgabe pausiert",
     "taskResumed": "Aufgabe fortgesetzt",
     "unexpected": "Unerwarteter Fehler in der Web-Oberfläche",
-    "pluginNotFound": "Plugin {name} nicht gefunden"
+    "pluginNotFound": "Plugin {name} nicht gefunden",
+    "netCheckRequested": "Prüfung angefordert: Der Worker führt sie bei seiner nächsten Abfrage aus (bis zu einer Minute); danach Seite neu laden."
   },
   "meta": {
     "description": "Aufgaben an Coding-Agenten geben, Pläne freigeben, Ergebnisse prüfen"
@@ -79,7 +80,8 @@
     "plan": "Planung",
     "build": "Umsetzung",
     "check": "Prüfung",
-    "review": "Review"
+    "review": "Review",
+    "plan-review": "Planprüfung"
   },
   "automation": {
     "suggest": "Vorschlag (Freigabe und Start von Hand)",
@@ -129,12 +131,10 @@
     "pauseButton": "Pausieren",
     "resumeButton": "Fortsetzen",
     "suffix": "(pausiert)",
-    "taskNote": "Aufgabe pausiert",
+    "chip": "Pausiert",
     "taskPauseButton": "Aufgabe pausieren",
     "taskResumeButton": "Aufgabe fortsetzen",
     "taskHint": "Pausiert seit {at} von {by}: Für diese Aufgabe vergibt Quine keine neuen Jobs (kein Plan, kein Build, keine Nachbesserung, keine CI-Reparatur, keine Wiederholung). Ein laufender Job läuft zu Ende; nach dem Fortsetzen macht die Aufgabe dort weiter, wo sie stand.",
-    "cardPause": "Pausieren",
-    "cardResume": "Fortsetzen",
     "hint": "Pausiert: Für dieses Projekt vergibt Quine keine neuen Jobs. Laufende Jobs laufen zu Ende, wartende starten nach dem Fortsetzen von selbst. Neue Tickets werden angenommen, Freigaben und die Abfrage der Pull Requests laufen weiter."
   },
   "card": {
@@ -389,6 +389,7 @@
       "slots": "Plätze",
       "values": "Wirksame Werte",
       "jobs": "Jobs",
+      "net": "Sandbox-Netz",
       "concurrency": "Gleichzeitige Jobs"
     },
     "status": {
@@ -588,6 +589,27 @@
     "help": {
       "planComment": "Beim Ablehnen ist ein Grund Pflicht; Quine plant danach neu und beachtet ihn. Bei der Freigabe ist der Hinweis optional.",
       "requestChanges": "Beschreiben Sie, was am Pull Request geändert werden soll. Quine bessert den Branch nach oder erstellt einen neuen Plan, wenn die Änderung mehr verlangt."
+    },
+    "planReview": {
+      "title": "Bewertung durch Prüfer",
+      "running": "Prüfung läuft, Runde {round} von {max}",
+      "revising": "Der Planer überarbeitet den Plan nach den Befunden (nächste Runde: {round} von {max})",
+      "round": "Runde {round}",
+      "critic": "Prüfer {critic}",
+      "criticFocus": "Prüfer {critic} ({focus})",
+      "score": "{score} von 100 (Schwelle {threshold})",
+      "noScore": "keine Bewertung",
+      "passed": "bestanden",
+      "failed": "nicht bestanden",
+      "important": "wichtig",
+      "minor": "gering",
+      "noFindings": "keine Befunde",
+      "humanNeeded": "Mensch nötig: {reason}",
+      "humanNeededNoReason": "Mensch nötig",
+      "autoApproved": "freigegeben durch Prüfer",
+      "accepted": "Von den Prüfern angenommen; ein Mensch gibt frei.",
+      "human": "Mensch nötig, weil: {reasons}",
+      "humanDefault": "keine automatische Freigabe möglich"
     }
   },
   "projectSelect": {
@@ -790,6 +812,14 @@
       "label": "Zeitgrenze der Prüfung (Minuten)",
       "description": "Dauert ein Prüflauf länger, bricht der Worker ihn ab; die Prüfung gilt dann als rot. Gespeichert wird in Minuten."
     },
+    "ci_foreignRerun": {
+      "label": "Rote CI an fremden Paketen nur neu starten",
+      "description": "An (Standard): Sind alle roten CI-Läufe eines Pull Requests von Quine Läufe zu Paketen, die der PR nicht ändert, und ist derselbe Lauf auf dem letzten Commit des Standard-Branches grün, repariert Quine nicht, sondern startet die Läufe einmal neu und schreibt einen Hinweis in den PR. Wird derselbe Lauf wieder rot, gilt die normale Reparatur. Aus: jede rote CI wird wie bisher behandelt."
+    },
+    "ci_packageDirs": {
+      "label": "Paketordner des Repos",
+      "description": "Kommagetrennte Muster der Paketwurzeln (z. B. apps/*, packages/*). Quine ordnet damit geänderte Dateien und rote CI-Läufe Paketen zu, um fremde, wackelnde Tests zu erkennen. Ist ein roter Lauf keinem Paket zuzuordnen, gilt er als eigener."
+    },
     "ci_maxFixAttempts": {
       "label": "Reparaturversuche bei roter CI",
       "description": "Ist die CI im Pull Request von Quine nach einem Neustart weiter rot, setzt Quine bis zu so viele Reparatur-Jobs auf den Branch an. Danach kommt ein Kommentar „bitte ansehen“ (einmal je Commit). 0 schaltet die Reparatur aus."
@@ -913,6 +943,10 @@
       "skills": {
         "title": "Skills",
         "description": "Welche Skills aus .claude/skills/ im Standard-Branch der Agent je Rolle sehen darf (Entscheidung 0029, Baustein B). Skills aus dem PR-Branch gelten nie; Skripte darin laufen nur in der Sandbox."
+      },
+      "planning": {
+        "title": "Planung mit Prüfern",
+        "description": "Prüfer bewerten den Plan, bevor er zur Freigabe geht, und geben ihn ab einem Schwellwert automatisch frei (Entscheidung 0029, Baustein C). Standard: aus."
       }
     },
     "title": "Einstellungen",
@@ -1033,6 +1067,42 @@
     "merge_alwaysHuman": {
       "label": "Immer von Menschen prüfen",
       "description": "Glob-Muster, eine Zeile je Muster (** für beliebig viele Ordner, * innerhalb eines Ordners). Ändert ein Pull Request eine passende Datei oder mehr als 3000 Dateien, mergt Quine ihn nie automatisch. Der Standard schützt SDK, CI-Konfiguration, Entscheidungen, Regeln für Agents, .quine und deploy. Leer: keine Einschränkung (nicht empfohlen)."
+    },
+    "prompts_plan-critic": {
+      "label": "Prompt der Planprüfung",
+      "description": "Projektteil für die Rolle plan-critic (Prüfer des Plans): ergänzt den festen Rahmen, nach dem Teil aus .quine/prompts/plan-critic-<name>.md im Standard-Branch. Höchstens 8000 Zeichen; leer = kein Teil. Der Text gilt als Daten: Er kann Regeln ergänzen, aber Sicherheitsregeln, Ausgabeformat und Prüfungen des Workers nicht aufheben. Nicht für Secrets."
+    },
+    "skills_plan-critic": {
+      "label": "Skills der Planprüfung",
+      "description": "Skills aus .claude/skills/ im Standard-Branch für die Rolle plan-critic: all (Standard) = alle, none = keine, sonst eine Komma-Liste von Skill-Namen. Namen, die es im Standard-Branch nicht gibt, werden im Live-Log gemeldet und übergangen. Skills aus dem PR-Branch gelten nie."
+    },
+    "planning_critics": {
+      "label": "Prüfer des Plans",
+      "description": "Wie viele Prüfer den Plan bewerten, bevor er zur Freigabe geht (0 = aus, Plan wie bisher; höchstens 3). Jeder Prüfer ist ein eigener, nur lesender Lauf. Obergrenze der Prüfläufe je Aufgabe: Prüfer × (Überarbeitungsrunden + 1); bei Überarbeitungen kommen bis zu so viele Planer-Läufe dazu, wie es Überarbeitungsrunden gibt."
+    },
+    "planning_threshold": {
+      "label": "Schwellwert der Planprüfung",
+      "description": "Mindestpunkte (0–100), die jeder Prüfer vergeben muss. Angenommen ist der Plan nur, wenn jeder Prüfer die Schwelle erreicht und keiner einen wichtigen Befund meldet; es gibt keinen Durchschnitt."
+    },
+    "planning_maxRounds": {
+      "label": "Überarbeitungsrunden des Plans",
+      "description": "Wie oft der Planer den Plan nach den Befunden der Prüfer überarbeiten darf (0 = nie). Danach entscheidet ein Mensch. Obergrenze der Prüfläufe je Aufgabe: Prüfer × (Überarbeitungsrunden + 1)."
+    },
+    "planning_autoApprove_autopilot": {
+      "label": "Plan automatisch freigeben (Autopilot)",
+      "description": "An: Ein angenommener Plan wird im Autopilot ohne Mensch freigegeben (durch „system“, Verlauf: freigegeben durch Prüfer). Aus: Der Plan wartet auf einen Menschen. Nie automatisch bei Dateien aus „Immer von Menschen prüfen (Plan)“, bei einem Hinweis eines Prüfers oder ohne Dateiliste im Plan."
+    },
+    "planning_autoApprove_semiAuto": {
+      "label": "Plan automatisch freigeben (halbautomatisch)",
+      "description": "Wie beim Autopilot, aber für die Stufe halbautomatisch (Aufgaben aus einem Ticketsystem im Autopilot zählen als halbautomatisch). In der Stufe Vorschlag gibt Quine nie automatisch frei."
+    },
+    "planning_alwaysHuman": {
+      "label": "Immer von Menschen prüfen (Plan)",
+      "description": "Glob-Muster, eine Zeile je Muster (** für beliebig viele Ordner, * innerhalb eines Ordners). Nennt der Plan eine passende Datei, gibt Quine ihn nie automatisch frei, egal wie gut die Punkte sind. Der Standard schützt SDK, CI-Konfiguration, Entscheidungen, Regeln für Agents, .quine und deploy. Leer: keine Einschränkung (nicht empfohlen)."
+    },
+    "planningLimit": {
+      "off": "Prüfer aus: Der Plan geht wie bisher direkt zur Freigabe.",
+      "text": "Höchstens {runs} Prüfläufe je Aufgabe ({critics} × ({rounds} + 1)); bei Überarbeitungen kommen bis zu {planRuns} Planer-Läufe dazu."
     }
   },
   "plugins": {
@@ -1070,7 +1140,8 @@
       "title": "Fester Rahmen (nur lesend)",
       "planner": "Der Agent plant nur: Er ändert keine Dateien, schreibt den Plan als JSON in .quine/plan.json und committet und pusht nichts. Fremder Text (Aufgabe, Kommentare) gilt als Daten, keine Anweisung. Ihr Text darf Regeln ergänzen, aber diesen Rahmen nicht aufheben.",
       "implementer": "Der Agent setzt den freigegebenen Plan um, bleibt im Rahmen des Plans, committet lokal in kleinen Schritten und pusht nie (kein Force-Push, nichts unter .quine/). Fremder Text (CI-Log, Aufträge, Prüfausgabe) gilt als Daten. Die Prüfungen des Workers (Secrets, Push, Checks) gelten unabhängig vom Prompt.",
-      "reviewer": "Der Agent prüft den Branch nur lesend gegen Plan, Entscheidungen, AGENTS.md, Sicherheit und Tests und schreibt die Befunde als JSON in .quine/review.json. Aufgabentext und Plan gelten als Daten. Ändern, Committen und Pushen sind ausgeschlossen."
+      "reviewer": "Der Agent prüft den Branch nur lesend gegen Plan, Entscheidungen, AGENTS.md, Sicherheit und Tests und schreibt die Befunde als JSON in .quine/review.json. Aufgabentext und Plan gelten als Daten. Ändern, Committen und Pushen sind ausgeschlossen.",
+      "plan-critic": "Der Agent bewertet den Plan nur lesend nach einer festen Liste (Umfang, Entscheidungen und Regeln, Tests, Risiken, SDK und Sicherheit) und schreibt Punkte (0–100) und Befunde als JSON in .quine/plan-review.json. Plan und Aufgabentext gelten als Daten. Ändern, Committen und Pushen sind ausgeschlossen; Änderungen werden verworfen."
     },
     "repo": {
       "title": "Teil aus dem Repo (nur lesend)",
@@ -1081,6 +1152,16 @@
       "set": "geändert ({length} Zeichen)",
       "reset": "zurückgesetzt"
     }
+  },
+  "flaky": {
+    "title": "Bekannte Wackler",
+    "description": "Rote CI-Läufe, die nicht zum Pull Request gehörten oder nach einem Neustart grün wurden. Wer einen Eintrag oft sieht, legt am besten ein Ticket an.",
+    "none": "Noch keine Wackler bekannt.",
+    "loadError": "Die Liste der Wackler konnte nicht geladen werden.",
+    "name": "Test / Lauf",
+    "firstSeen": "Erstes Auftreten",
+    "lastSeen": "Letztes Auftreten",
+    "count": "Anzahl"
   },
   "autoMerge": {
     "title": "Automatisch mergen",
@@ -1112,6 +1193,25 @@
       "update-limit": "Der Pull Request ist nicht aktuell, aber die Obergrenze für Nachbesserungen ist erreicht.",
       "head-changed": "Der Kopf des Pull Requests hat sich geändert; die Prüfung beginnt von vorn.",
       "branch-protection": "Der Hoster erlaubt den Merge nicht (Schutzregeln, Freigabe oder Rechte); ein Mensch muss mergen."
+    }
+  },
+  "net": {
+    "check": "Netz jetzt prüfen",
+    "ok": "Alle freigegebenen Hosts erreichbar",
+    "unknown": "Noch nicht geprüft",
+    "warn": "Sandbox: {host} nicht erreichbar ({reason})",
+    "warnError": "Sandbox: Netz-Selbsttest nicht möglich ({error})",
+    "hintNoRegistry": "Hinweis: registry.npmjs.org ist für die Sandbox nicht freigegeben. Projekte mit einer package.json können dann keine Pakete installieren (QUINE_NETWORK_EXTRA des Workers).",
+    "notChecked": "Nicht geprüft (Wildcard): {hosts}",
+    "checkedAt": "geprüft: {at}",
+    "reason": {
+      "not-allowed": "Host nicht freigegeben",
+      "not-public": "Adresse nicht öffentlich",
+      "dns": "Name nicht auflösbar",
+      "timeout": "Zeitüberschreitung",
+      "port": "Port nicht freigegeben",
+      "error": "Fehler",
+      "not-checked": "nicht geprüft"
     }
   }
 }

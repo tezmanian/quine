@@ -406,6 +406,17 @@ export async function setProjectPausedAction(_prev: ActionState | undefined, for
   return { ok: true, message: paused ? await tr("actions.projectPaused") : await tr("actions.projectResumed") };
 }
 
+/** „Netz jetzt prüfen“ (Selbsttest des Sandbox-Netzes): Der Worker führt ihn bei seiner nächsten Abfrage aus (bis 60 s). */
+export async function requestNetCheckAction(): Promise<ActionState> {
+  try {
+    await api.requestNetCheck();
+  } catch (error) {
+    return await fail(error);
+  }
+  revalidatePath("/workers");
+  return { ok: true, message: await tr("actions.netCheckRequested") };
+}
+
 /** Sprache wählen (Cookie, ein Jahr, ohne Sprachpräfix in der Adresse); die Seite wird danach neu gerendert, die Daten bleiben. */
 export async function setLocaleAction(locale: string): Promise<void> {
   if (!isLocale(locale)) return;

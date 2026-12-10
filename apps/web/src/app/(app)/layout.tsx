@@ -9,6 +9,7 @@ import { currentUser } from "@/lib/current";
 import { getT } from "@/i18n/server";
 import { accessMode } from "@/lib/session";
 import { workerInfos } from "@/lib/worker-jobs";
+import { netWarnings } from "@/lib/worker-net";
 import { workerUsage } from "@/lib/worker-usage";
 
 export const dynamic = "force-dynamic";
@@ -28,7 +29,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   ]);
   const paused = pausedOf(settings);
   const projects = projectList.map((p) => ({ id: p.id, name: p.name, ...(paused(p.id) ? { paused: true } : {}) }));
-  const workers = settings ? { usage: workerUsage(settings.workers), workers: workerInfos(ctx, settings.workers, tasks, projects) } : undefined;
+  const workers = settings ? { usage: workerUsage(settings.workers), workers: workerInfos(ctx, settings.workers, tasks, projects), net: netWarnings(ctx.t, settings.workers, projects.length > 0) } : undefined;
   // Das Passwort gilt nur ohne auth-Plugin; mit Plugin zeigt die Leiste den Benutzer.
   const withLogin = authState === "inactive" && accessMode(process.env).mode === "password";
   const user: SidebarUser | undefined = me ? { name: me.displayName, role: me.role, avatarUrl } : undefined;

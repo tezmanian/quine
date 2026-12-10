@@ -11,13 +11,37 @@ const api = `http://127.0.0.1:${SERVER_PORT}/api`;
 const headers = { authorization: `Bearer ${UI_TOKEN}` };
 const KEY = "prompts.planner";
 
-/** Speichern und warten, bis die Server-Aktion samt neuer Seite zurück ist (das Formular wird dabei neu aufgebaut; vorher nichts tippen). */
-const save = async (page: Page) => {
-  const form = page.getByTestId("settings-form");
-  const done = page.waitForResponse((r) => r.request().method() === "POST" && r.request().headers()["next-action"] !== undefined);
-  await form.getByRole("button", { name: "Speichern" }).click();
-  await done;
-  await expect(form.getByRole("button", { name: "Speichern" })).toBeEnabled();
+const escape = (v: string) => v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const form = (page: Page) => page.getByTestId("settings-form");
+const saveButton = (page: Page) => form(page).getByRole("button", { name: "Speichern", exact: true });
+const isAction = (r: { request(): { method(): string; headers(): Record<string, string> } }) => r.request().method() === "POST" && "next-action" in r.request().headers();
+
+/**
+ * Speichern und auf das Ergebnis des gerade ausgelösten Laufs warten, bevor weiter getippt wird (sonst überschreibt ein verspäteter
+ * Neuaufbau die nächste Eingabe). Maßgeblich ist die Herkunftsanzeige: `origin-<key>` zeigt den neuen Wert erst aus dem neuen
+ * Server-Stand; `form-ok` kann noch vom vorigen Speichern stammen und reicht allein nicht. Zusätzlich wird die Antwort der
+ * Server-Aktion dieses Klicks abgewartet.
+ */
+const saveAndSettle = async (page: Page, key: string, expected: string) => {
+  await expect(saveButton(page)).toBeEnabled();
+  const response = page.waitForResponse(isAction);
+  await saveButton(page).click();
+  await response;
+  await expect(page.getByTestId(`origin-${key}`)).toContainText(new RegExp(`gesetzt: ${escape(expected)}(?!\\d)`));
+  await expect(saveButton(page)).toBeEnabled();
+  await expect(page.getByTestId("form-ok")).toBeVisible();
+};
+
+/** „Zurücksetzen“ und warten, bis die Herkunft wieder Standard bzw. „wie global“ zeigt und der Knopf weg ist; erst dann weitertippen. */
+const resetAndSettle = async (page: Page, key: string) => {
+  const origin = page.getByTestId(`origin-${key}`);
+  const response = page.waitForResponse(isAction);
+  await origin.getByRole("button", { name: "Zurücksetzen" }).click();
+  await response;
+  await expect(origin.getByRole("button", { name: "Zurücksetzen" })).toHaveCount(0);
+  await expect(origin).toContainText(/Standard: |wie global/);
+  await expect(origin).not.toContainText(/in der UI gesetzt|für dieses Projekt gesetzt/);
+  await expect(saveButton(page)).toBeEnabled();
 };
 
 test("Projekt: speichern, ändern, erneut speichern, zurücksetzen", async ({ page, request }) => {
@@ -29,7 +53,7 @@ test("Projekt: speichern, ändern, erneut speichern, zurücksetzen", async ({ pa
 
   await field.fill("Erster Text");
   await name.fill("Resave-Projekt A");
-  await save(page);
+  await saveAndSettle(page, KEY, "Erster Text");
   await expect(page.getByText("Gespeichert", { exact: false }).first()).toBeVisible();
   await expect(field).toHaveValue("Erster Text");
   await expect(name).toHaveValue("Resave-Projekt A");
@@ -37,7 +61,7 @@ test("Projekt: speichern, ändern, erneut speichern, zurücksetzen", async ({ pa
   // ohne Neuladen ändern und erneut speichern
   await field.fill("Zweiter Text, länger");
   await name.fill("Resave-Projekt B");
-  await save(page);
+  await saveAndSettle(page, KEY, "Zweiter Text, länger");
   await expect(page.getByTestId("count-" + KEY)).toContainText("20");
   await expect.poll(async () => (await (await request.get(`${api}/projects/${project.id}`, { headers })).json()).name).toBe("Resave-Projekt B");
   expect(JSON.stringify(await stored())).toContain("Zweiter Text, länger");
@@ -45,13 +69,13 @@ test("Projekt: speichern, ändern, erneut speichern, zurücksetzen", async ({ pa
   await expect(name).toHaveValue("Resave-Projekt B");
 
   // Zurücksetzen, danach erneut speichern
-  await page.getByTestId(`origin-${KEY}`).getByRole("button", { name: "Zurücksetzen" }).click();
+  await resetAndSettle(page, KEY);
   await expect(field).toHaveValue("");
   await field.fill("Dritter Text");
-  await save(page);
+  await saveAndSettle(page, KEY, "Dritter Text");
   await expect.poll(async () => JSON.stringify(await stored())).toContain("Dritter Text");
   await expect(field).toHaveValue("Dritter Text");
-  await page.getByTestId(`origin-${KEY}`).getByRole("button", { name: "Zurücksetzen" }).click();
+  await resetAndSettle(page, KEY);
   await expect(field).toHaveValue("");
 });
 
@@ -66,22 +90,22 @@ test("global: speichern, ändern, erneut speichern, zurücksetzen", async ({ pag
   };
 
   await field.fill("3");
-  await save(page);
+  await saveAndSettle(page, GK, "3");
   await expect.poll(stored).toBe("3");
   await expect(field).toHaveValue("3");
   await field.fill("4");
-  await save(page);
+  await saveAndSettle(page, GK, "4");
   await expect.poll(stored).toBe("4");
   await expect(field).toHaveValue("4");
 
-  await page.getByTestId(`origin-${GK}`).getByRole("button", { name: "Zurücksetzen" }).click();
+  await resetAndSettle(page, GK);
   await expect(field).toHaveValue("");
   await field.fill("2");
-  await save(page);
+  await saveAndSettle(page, GK, "2");
   await expect.poll(stored).toBe("2");
   await expect(field).toHaveValue("2");
 
   // aufräumen: den eigenen Schlüssel wieder zurücksetzen
-  await page.getByTestId(`origin-${GK}`).getByRole("button", { name: "Zurücksetzen" }).click();
+  await resetAndSettle(page, GK);
   await expect(field).toHaveValue("");
 });

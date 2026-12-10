@@ -445,6 +445,12 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
     return { projectId: id, project: { name, automation, intakeLabel, trackerPlugin: trackerPlugin ?? null, maxParallelRuns }, settings: await quine.settings.projectEntries(id) };
   };
   api.get("/projects/:id/settings", async (c) => c.json(await projectSettings(c.req.param("id"))));
+  // Bekannte Wackler des Projekts (flaky.json): Name, erstes/letztes Auftreten, Zähler; nur lesend
+  api.get("/projects/:id/flaky-tests", async (c) => {
+    const id = c.req.param("id");
+    if (!(await storage.projects.get(id))) throw notFound("Projekt", id);
+    return c.json({ projectId: id, entries: await quine.flaky.list(id) });
+  });
   // Verlauf der Änderungen an prompts.* (wer, wann; nie der Text), neueste zuerst
   api.get("/projects/:id/settings/history", async (c) => {
     const id = c.req.param("id");
@@ -537,6 +543,12 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
     if (!plan) throw notFound("Plan", c.req.param("id"));
     return c.json(plan);
   });
+  // Bewertungen der Prüfer (Entscheidung 0029, Baustein C); `review` fehlt, wenn die Aufgabe keine Planprüfung hatte
+  api.get("/plans/:id/reviews", async (c) => {
+    const plan = await storage.plans.get(c.req.param("id"));
+    if (!plan) throw notFound("Plan", c.req.param("id"));
+    return c.json({ review: await quine.planReviews.viewOf(plan.taskId) });
+  });
   api.post("/plans/:id/approve", async (c) => {
     const body = await readBody(c, approveBody, true);
     const { plan, task } = await tasks.approvePlan(c.req.param("id"), { ...body, by: deciderOf(c, body.by) });
@@ -615,6 +627,9 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
   api.patch("/settings", async (c) => c.json(await quine.settings.update(await readBody(c, z.unknown()), actorOf(c))));
   // Kapazität (gleichzeitige Jobs) je Worker: nur im Server unter workers.<id>; null setzt zurück
   api.patch("/workers/:id/settings", async (c) => c.json(await quine.settings.setWorkerConcurrency(c.req.param("id"), await readBody(c, z.unknown()))));
+
+  // Selbsttest des Sandbox-Netzes auf Knopfdruck: die Worker holen die Anforderung mit ihrer nächsten Abfrage (bis 60 s)
+  api.post("/workers/net-check", (c) => c.json({ requestedAt: quine.settings.requestSelfTest() }, 202));
 
   // ---- Export (Entscheidung 0024): fertige, auf Secrets geprüfte Datei als Download; die Temp-Datei verschwindet danach, auch bei Abbruch
   api.post("/export", async (c) => {

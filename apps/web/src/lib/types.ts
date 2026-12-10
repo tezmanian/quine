@@ -135,10 +135,25 @@ export interface WorkerSettingsReport {
   };
   /** Laufende Jobs laut Meldung des Workers (der Server ordnet Jobs keinem Worker zu) */
   jobs: { jobId: string; runId: string; taskId: string; kind: string; startedAt: string }[];
+  /** Ergebnis des Selbsttests des Sandbox-Netzes; fehlt, solange der Worker keins gemeldet hat (ältere Worker nie) */
+  sandboxNet?: SandboxNetReport;
   /** Vom Server berechnet: letzte Meldung jünger als 5 Minuten */
   reachable: boolean;
   /** In der UI für diesen Worker gesetzte Kapazität (`null` = nicht gesetzt; fehlt bei älteren Servern) */
   concurrencyUi?: number | null;
+}
+
+export type SandboxNetReason = "not-allowed" | "not-public" | "dns" | "timeout" | "port" | "error" | "not-checked";
+
+/** Selbsttest des Sandbox-Netzes (Meldung des Workers, Werte vom Server begrenzt, in der UI nur als Text ausgeben) */
+export interface SandboxNetReport {
+  /** ISO */
+  checkedAt: string;
+  ok: boolean;
+  /** `registry.npmjs.org` ist freigegeben */
+  npmAllowed: boolean;
+  hosts: { host: string; ok: boolean; reason?: SandboxNetReason }[];
+  error?: string;
 }
 
 export interface SettingsView {
@@ -173,6 +188,14 @@ export interface SettingsHistoryEntry {
   at: string;
 }
 
+/** Ein bekannter Wackler eines Projekts (`GET /api/projects/:id/flaky-tests`) */
+export interface FlakyTestEntry {
+  name: string;
+  firstSeen: string;
+  lastSeen: string;
+  count: number;
+}
+
 export interface ProjectSettingsView {
   projectId: string;
   project: { name: string; automation: Project["automation"]; intakeLabel: string; trackerPlugin: string | null; maxParallelRuns: number };
@@ -201,6 +224,7 @@ export type UiActionName =
   | "manageProjects"
   | "configurePlugins"
   | "saveSettings"
+  | "checkNetwork"
   | "deletePatch"
   | "manageUsers"
   | "transferData";
@@ -370,4 +394,41 @@ export interface OneTimePasswordResult {
   oneTimePassword: string;
   mustChange: boolean;
   user?: { id: string; login: string; displayName: string; role: UserRoleName };
+}
+
+// ---- Planung mit Prüfern (Entscheidung 0029, Baustein C); gespiegelt von `apps/server/src/plan-review.ts`
+
+export interface PlanReviewFinding {
+  severity: "important" | "minor";
+  file: string;
+  line?: number;
+  reason: string;
+}
+
+export interface PlanReviewEntry {
+  round: number;
+  critic: number;
+  /** Schwerpunkt des Prüfers (Name der Datei oder Standard-Schwerpunkt) */
+  focus?: string;
+  /** Fehlt, wenn der Lauf scheiterte oder kein gültiges Ergebnis lieferte (zählt als nicht bestanden) */
+  score?: number;
+  findings: PlanReviewFinding[];
+  requiresHuman: boolean;
+  reason?: string;
+  notice?: string;
+  at: string;
+}
+
+export interface PlanReviewView {
+  planId: string;
+  status: "reviewing" | "revising" | "done";
+  /** aktuelle bzw. letzte Runde (ab 1) */
+  round: number;
+  /** höchste Rundenzahl = `planning.maxRounds` + 1 */
+  maxRounds: number;
+  critics: number;
+  threshold: number;
+  outcome?: "accepted" | "auto-approved" | "human";
+  humanReasons: string[];
+  reviews: PlanReviewEntry[];
 }

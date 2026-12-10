@@ -5,6 +5,7 @@ import { WorkerList } from "@/components/worker-list";
 import { getSettings, listProjects, listTasks } from "@/lib/api";
 import { workerRows } from "@/lib/settings-page";
 import { workerInfos } from "@/lib/worker-jobs";
+import { workerNetInfo } from "@/lib/worker-net";
 
 export const dynamic = "force-dynamic";
 
@@ -33,7 +34,11 @@ export default async function WorkersPage() {
             ) : null,
           ])}
       </p>
-      <WorkerList rows={workerRows(view, ctx)} infos={workerInfos(ctx, view.workers, tasks, projects)} />
+      <WorkerList
+        rows={workerRows(view, ctx)}
+        infos={workerInfos(ctx, view.workers, tasks, projects)}
+        nets={Object.fromEntries(view.workers.map((w) => [w.workerId, workerNetInfo(ctx, w.sandboxNet, projects.length > 0)]))}
+      />
     </div>
   );
 }

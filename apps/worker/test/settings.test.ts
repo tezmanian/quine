@@ -219,23 +219,133 @@ describe("WorkerSettings: sandbox.* (Vorbereitung der Sandbox)", () => {
 
 describe("WorkerSettings: prompts.* (Entscheidung 0029, Baustein A)", () => {
   it("parsePrompts: nur Texte bis 8000 Zeichen, sonst leer", () => {
-    expect(parsePrompts({})).toEqual({ planner: "", implementer: "", reviewer: "" });
-    expect(parsePrompts({ "prompts.planner": "a", "prompts.implementer": "x".repeat(8000), "prompts.reviewer": "x".repeat(8001) })).toEqual({ planner: "a", implementer: "x".repeat(8000), reviewer: "" });
-    expect(parsePrompts({ "prompts.planner": 5, "prompts.implementer": null, "prompts.reviewer": ["x"] })).toEqual({ planner: "", implementer: "", reviewer: "" });
+    expect(parsePrompts({})).toEqual({ planner: "", "plan-critic": "", implementer: "", reviewer: "" });
+    expect(parsePrompts({ "prompts.planner": "a", "prompts.implementer": "x".repeat(8000), "prompts.reviewer": "x".repeat(8001) })).toEqual({ planner: "a", "plan-critic": "", implementer: "x".repeat(8000), reviewer: "" });
+    expect(parsePrompts({ "prompts.planner": 5, "prompts.implementer": null, "prompts.reviewer": ["x"] })).toEqual({ planner: "", "plan-critic": "", implementer: "", reviewer: "" });
   });
 
   it("ohne Werte leer (auch bei fixedSettings)", () => {
     const { settings } = setup([{ values: {} }]);
-    expect(settings.prompts("p1")).toEqual({ planner: "", implementer: "", reviewer: "" });
+    expect(settings.prompts("p1")).toEqual({ planner: "", "plan-critic": "", implementer: "", reviewer: "" });
     expect(fixedSettings(1).prompts("p1").planner).toBe("");
   });
 
   it("übernimmt Projektwerte aus POST /worker/settings; ungültige oder zu lange Werte werden ignoriert", async () => {
     const { settings } = setup([{ values: {}, projects: { p1: { "prompts.planner": "Plane klein.", "prompts.reviewer": "Achte auf Tests.", "snapshot.intervalMs": 5000 }, p2: { "prompts.implementer": "x".repeat(8001), "prompts.planner": 3 } } }]);
     await settings.refresh();
-    expect(settings.prompts("p1")).toEqual({ planner: "Plane klein.", implementer: "", reviewer: "Achte auf Tests." });
-    expect(settings.prompts("p2")).toEqual({ planner: "", implementer: "", reviewer: "" });
+    expect(settings.prompts("p1")).toEqual({ planner: "Plane klein.", "plan-critic": "", implementer: "", reviewer: "Achte auf Tests." });
+    expect(settings.prompts("p2")).toEqual({ planner: "", "plan-critic": "", implementer: "", reviewer: "" });
     expect(settings.prompts("p3").implementer).toBe("");
+  });
+});
+
+describe("Selbsttest des Sandbox-Netzes", () => {
+  beforeEach(() => vi.useRealTimers());
+  const result = (checkedAt: string) => ({ checkedAt, ok: false, npmAllowed: true, hosts: [{ host: "registry.npmjs.org", ok: false, reason: "not-public" as const }] });
+
+  function withNet(replies: SettingsReply[], selfTest: () => Promise<ReturnType<typeof result>>, gapMs = 0) {
+    const reports: unknown[] = [];
+    let i = 0;
+    const log: Logger = { debug() {}, info() {}, error() {}, warn() {} };
+    const api = {
+      settings: async (_id: string, _eff: unknown, _jobs: unknown, net: unknown) => {
+        reports.push(net);
+        return replies[Math.min(i++, replies.length - 1)] ?? {};
+      },
+    };
+    const settings = new WorkerSettings({ api: api as never, base, log, selfTest, selfTestMinGapMs: gapMs });
+    return { settings, reports };
+  }
+
+  it("das Ergebnis geht mit der Meldung an den Server (Feld sandboxNet)", async () => {
+    const { settings, reports } = withNet([{}], async () => result("2026-12-10T10:00:00.000Z"));
+    await settings.refresh();
+    expect(reports[0]).toBeUndefined(); // noch kein Ergebnis
+    await settings.runSelfTest(true);
+    expect(reports.at(-1)).toEqual(result("2026-12-10T10:00:00.000Z"));
+    expect(settings.sandboxNet?.hosts[0]?.reason).toBe("not-public");
+  });
+
+  it("erneut bei neuerem selfTestRequestedAt, nicht bei älterem, nie doppelt", async () => {
+    let runs = 0;
+    const { settings } = withNet(
+      [{ selfTestRequestedAt: "2020-01-01T00:00:00.000Z" }, { selfTestRequestedAt: "2020-01-01T00:00:00.000Z" }, { selfTestRequestedAt: "2020-01-01T00:00:00.000Z" }, { selfTestRequestedAt: "2999-01-01T00:00:00.000Z" }],
+      async () => {
+        runs++;
+        await new Promise((r) => setTimeout(r, 10));
+        return result(new Date().toISOString());
+      },
+    );
+    await settings.refresh(); // neue Anforderung, noch kein Ergebnis -> Test läuft
+    await new Promise((r) => setTimeout(r, 60));
+    expect(runs).toBe(1);
+    await settings.refresh(); // dieselbe Anforderung -> kein neuer Test
+    await new Promise((r) => setTimeout(r, 60));
+    expect(runs).toBe(1);
+    const a = settings.refresh(); // Anforderung neuer -> genau ein weiterer Test
+    await new Promise((r) => setTimeout(r, 60));
+    await a;
+    expect(runs).toBe(2);
+  });
+
+  it("Anforderung im Mindestabstand wird nachgeholt, genau einmal", async () => {
+    let runs = 0;
+    const { settings } = withNet([{ selfTestRequestedAt: "2999-01-01T00:00:00.000Z" }], async () => {
+      runs++;
+      return result("2026-12-10T10:00:00.000Z"); // checkedAt vor requested (Uhrzeitabweichung)
+    }, 200);
+    await settings.runSelfTest(true);
+    expect(runs).toBe(1); // Anforderung im Abstand: noch offen
+    await settings.refresh();
+    expect(runs).toBe(1);
+    await new Promise((r) => setTimeout(r, 250));
+    await settings.refresh();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(runs).toBe(2);
+    await new Promise((r) => setTimeout(r, 250));
+    await settings.refresh();
+    await settings.refresh();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(runs).toBe(2); // keine Schleife
+  });
+
+  it("Anforderung während eines laufenden Tests: danach läuft ein zweiter, sein Ergebnis geht an den Server", async () => {
+    let runs = 0;
+    let release: (() => void) | undefined;
+    const { settings, reports } = withNet([{}, { selfTestRequestedAt: "2999-01-01T00:00:00.000Z" }], async () => {
+      const n = ++runs;
+      if (n === 1) await new Promise<void>((r) => (release = r));
+      return result(`2026-12-10T10:00:0${n}.000Z`);
+    });
+    const first = settings.runSelfTest(true);
+    await settings.refresh(); // Anforderung trifft ein, Test 1 hängt
+    expect(runs).toBe(1);
+    release?.();
+    await first;
+    await new Promise((r) => setTimeout(r, 20));
+    expect(runs).toBe(2);
+    await settings.refresh();
+    expect(reports.at(-1)).toEqual(result("2026-12-10T10:00:02.000Z"));
+  });
+
+  it("Anforderung nicht neuer als das Ergebnis löst nichts aus", async () => {
+    let runs = 0;
+    const { settings } = withNet([{ selfTestRequestedAt: "2020-01-01T00:00:00.000Z" }], async () => {
+      runs++;
+      return result("2026-12-10T10:00:00.000Z");
+    });
+    await settings.runSelfTest(true);
+    await settings.refresh();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(runs).toBe(1);
+  });
+
+  it("ein fehlschlagender Selbsttest wirft nicht", async () => {
+    const { settings } = withNet([{}], async () => {
+      throw new Error("kaputt");
+    });
+    await expect(settings.runSelfTest(true)).resolves.toBeUndefined();
+    expect(settings.sandboxNet).toBeUndefined();
   });
 });
 
@@ -307,7 +417,7 @@ describe("WorkerSettings: skills.* (Entscheidung 0029, Baustein B)", () => {
   it("übernimmt Projektwerte aus POST /worker/settings; Ungültiges wird none", async () => {
     const { settings } = setup([{ values: {}, projects: { p1: { "skills.planner": "none", "skills.implementer": " a, b ,a" }, p2: { "skills.reviewer": "../x", "skills.planner": 3 } } }]);
     await settings.refresh();
-    expect(settings.skills("p1")).toEqual({ planner: { mode: "none", names: [] }, implementer: { mode: "list", names: ["a", "b"] }, reviewer: { mode: "all", names: [] } });
+    expect(settings.skills("p1")).toEqual({ planner: { mode: "none", names: [] }, implementer: { mode: "list", names: ["a", "b"] }, reviewer: { mode: "all", names: [] }, "plan-critic": { mode: "all", names: [] } });
     expect(settings.skills("p2").reviewer).toEqual({ mode: "none", names: [], invalid: true });
     expect(settings.skills("p2").planner.invalid).toBe(true);
   });
