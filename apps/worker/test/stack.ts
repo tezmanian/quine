@@ -269,6 +269,8 @@ export interface StackOptions {
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
   /** Das Fake-SCM hat `getChecks` und `getCheckLog` (Reparatur der roten CI) */
   scmChecks?: boolean;
+  /** Git-Aufrufe, für die der Runner einen Fehler (Code 1, ohne Ausgabe) liefert, ohne Git zu starten */
+  failGit?: (args: readonly string[]) => boolean;
 }
 
 /** Server (echtes Storage-Plugin, Datenbank im Speicher, echtes HTTP) plus Worker mit Fake-Agent und Fake-Sandbox. */
@@ -301,7 +303,7 @@ export async function createStack(options: StackOptions = {}): Promise<Stack> {
   const gitCalls: Stack["gitCalls"] = [];
   const recordingGit: GitRunner = async (args, opts) => {
     const start = performance.now();
-    const result = await runGit(args, opts);
+    const result = options.failGit?.(args) ? { code: 1, stdout: "", stderr: "simulierter Git-Fehler" } : await runGit(args, opts);
     gitCalls.push({ args: [...args], cwd: opts.cwd, env: { ...opts.env }, code: result.code, start, end: performance.now() });
     return result;
   };

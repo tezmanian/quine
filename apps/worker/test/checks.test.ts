@@ -120,10 +120,10 @@ function script(seen: Seen) {
 
 type Spec = ReturnType<NonNullable<ReturnType<typeof fakeSandbox>["checks"]>>;
 
-async function run(settings: Record<string, unknown>, checks: (n: number) => Spec | undefined, extra: { token?: string; script?: (seen: Seen) => ReturnType<typeof script> } = {}) {
+async function run(settings: Record<string, unknown>, checks: (n: number) => Spec | undefined, extra: { token?: string; failGit?: (args: readonly string[]) => boolean; script?: (seen: Seen) => ReturnType<typeof script> } = {}) {
   const seen: Seen = { builds: 0, prompts: [] };
   const calls = { n: 0 };
-  const s = await createStack({ server: { maxAttempts: 1 }, agent: { script: (extra.script ?? script)(seen) }, sandbox: { checks: () => checks(++calls.n) ?? { code: 0 } } });
+  const s = await createStack({ server: { maxAttempts: 1 }, agent: { script: (extra.script ?? script)(seen) }, sandbox: { checks: () => checks(++calls.n) ?? { code: 0 } }, ...(extra.failGit ? { failGit: extra.failGit } : {}) });
   if (extra.token) s.scm.token = extra.token;
   const p = await s.project({ automation: "autopilot" });
   const set = await s.api("PATCH", `/api/projects/${p.id}/settings`, settings);
@@ -197,12 +197,12 @@ describe("Prüfung vor dem Push im Worker (enforce)", () => {
       }
       seen.builds++;
       seen.prompts.push(t.prompt);
-      yield { type: "done", ok: true, summary: "Nicht meine Änderung: Timeout in apps/web token=GEHEIM" };
+      yield { type: "done", ok: true, summary: "Nicht meine Änderung: Timeout in apps/web token=tok_geheim_4f1c9a7e2b6d" };
     };
   };
 
   it("Nachbesserung ohne Änderung: genau eine Wiederholung, dann Ende ohne Push und ohne Neustart", async () => {
-    const { s, t, status, seen, calls } = await run({ ...enforce, "checks.maxRounds": 3 }, () => ({ lines: ["FAIL"], code: 1 }), { script: idleFix });
+    const { s, t, status, seen, calls } = await run({ ...enforce, "checks.maxRounds": 3 }, () => ({ lines: ["FAIL"], code: 1 }), { script: idleFix, token: "tok_geheim_4f1c9a7e2b6d" });
     expect(status).toBe("failed");
     expect(pushed(s, t.id)).toBe(false);
     expect(calls.n).toBe(2); // Runde 0 und die Wiederholung; trotz maxRounds 3 keine weitere
@@ -211,8 +211,21 @@ describe("Prüfung vor dem Push im Worker (enforce)", () => {
     const fail = s.calls("/fail").at(-1)?.body as { error: string; retry?: boolean };
     expect(fail.error).toContain("rot, Agent sieht Ursache außerhalb der Aufgabe: Nicht meine Änderung: Timeout in apps/web");
     expect(fail.retry).toBe(false);
+    expect(fail.error).not.toContain("tok_geheim_4f1c9a7e2b6d");
+    expect(messages(s).some((m) => m.includes("tok_geheim_4f1c9a7e2b6d"))).toBe(false);
     expect(messages(s).some((m) => m.includes("Nachbesserung ohne Änderung"))).toBe(true);
     expect(s.calls("/patch").length).toBeGreaterThan(0);
+  });
+
+  it("Git-Fehler beim Fingerabdruck: fail open, altes Verhalten mit allen Runden", async () => {
+    const { s, status, seen, calls } = await run({ ...enforce, "checks.maxRounds": 2 }, () => ({ lines: ["FAIL"], code: 1 }), { script: idleFix, failGit: (a) => a.includes("ls-files") && a.includes("-o") });
+    expect(status).toBe("failed");
+    expect(calls.n).toBe(3);
+    expect(seen.builds).toBe(3);
+    const fail = s.calls("/fail").at(-1)?.body as { error: string; retry?: boolean };
+    expect(fail.error).toContain("(nach 2 von 2 Nachbesserungen)");
+    expect(fail.retry).toBeUndefined();
+    expect(messages(s).some((m) => m.includes("Nachbesserung ohne Änderung"))).toBe(false);
   });
 
   it("Nachbesserung ohne Änderung, Wiederholung grün (Flake): Push", async () => {
