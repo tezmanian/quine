@@ -12,6 +12,20 @@ export const LABEL_RESTART = "quine:neustart";
 /** Höchstlänge des Hinweises beim Neustart (fremde Eingabe, landet im Prompt des neuen Plans). */
 export const MAX_RESTART_NOTE = 20_000;
 
+/** Präfix der Status-Labels, die der Tracker-Adapter setzt (`quine:<status>`). */
+export const STATUS_LABEL_PREFIX = "quine:";
+
+export const CONTROL_LABELS: readonly string[] = [LABEL_APPROVE, LABEL_REJECT, LABEL_RESTART];
+
+/**
+ * Passt das Status-Label im Ticket zum Status? Unter den Labels mit Präfix `quine:` (ohne die Labels zum Entscheiden) muss genau
+ * `quine:<status>` stehen und kein anderes Status-Label. Fremde Labels und `quine-prio:*` zählen nicht.
+ */
+export function statusLabelMatches(labels: readonly string[], status: string): boolean {
+  const own = labels.filter((l) => l.startsWith(STATUS_LABEL_PREFIX) && !CONTROL_LABELS.includes(l));
+  return own.length === 1 && own[0] === `${STATUS_LABEL_PREFIX}${status}`;
+}
+
 /** Höchstlänge des Ablehnungsgrundes (fremde Eingabe, landet im Prompt des nächsten Plans). */
 export const MAX_REASON = 10_000;
 

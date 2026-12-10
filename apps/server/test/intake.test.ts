@@ -6,7 +6,7 @@ import { TASK_STATUSES } from "@quine/core";
 import type { Logger, Project, Task } from "@quine/plugin-sdk";
 import { MAX_ISSUE_BODY, TRUNCATED_NOTE, priorityFromLabels, taskFromIssue, trackerProjectFromRepoUrl } from "../src/intake.js";
 import { pullRequestTitle } from "../src/pull-requests.js";
-import { MAX_REASON, hasQuineMarker, mayDecide, parseApprovers, pickDecision, rejectionReason } from "../src/ticket-decision.js";
+import { MAX_REASON, hasQuineMarker, mayDecide, parseApprovers, pickDecision, rejectionReason, statusLabelMatches } from "../src/ticket-decision.js";
 import { ofType, pushResult, setup, sleep, tempDir, type FakeIssue, type Harness } from "./helpers.js";
 
 const TRACKER = "@quine/plugin-tracker-fake";
@@ -174,7 +174,8 @@ describe("Ticket-Annahme: keine Doppelten nach Neustart, since", () => {
     const h2 = await setup({ config, now });
     clock += 120_000;
     await h2.quine.intake.pollOnce();
-    expect((listCalls(h2)[0]?.["query"] as { since?: string }).since).toBe("2026-12-07T10:06:00.000Z");
+    // Nach dem Neustart läuft sofort ein voller Abgleich (ohne since); since bleibt in der Datei.
+    expect((listCalls(h2)[0]?.["query"] as { since?: string }).since).toBeUndefined();
   });
 
   it("ein Issue, dessen Aufgabe nicht angelegt werden kann, lässt since stehen; die anderen Issues kommen trotzdem an", async () => {
@@ -321,6 +322,47 @@ describe("Ticket-Annahme: Rückmeldung an den Tracker", () => {
     expect(callsOf(h, "comment")).toEqual([]);
   });
 
+  it("dauerhaft scheiternde Rückmeldung: einmal gemeldet (neu bei anderem Text oder nach 1 h), bei Zustellung Info, Eintrag verlässt die Warteschlange", async () => {
+    const infos: string[] = [];
+    const logger = { debug() {}, info: (m: string) => void infos.push(m), warn() {}, error() {} };
+    let clock = Date.parse("2026-12-09T10:00:00Z");
+    const h = await setup({ logger, now: () => new Date(clock) });
+    const p = await trackerProject(h, { automation: "autopilot" });
+    h.tracker.issues.push(issue(1), issue(2));
+    await h.quine.intake.pollOnce();
+    const tasks = await tasksOf(h, p.id);
+    expect(tasks).toHaveLength(2);
+    h.tracker.setStatusError = "HTTP 403: kein Recht";
+    for (const t of tasks) await h.queued(t.id);
+    await settle(h);
+    await h.quine.intake.pollOnce();
+    await h.quine.intake.pollOnce();
+    // zwei Aufgaben melden getrennt, je einmal
+    expect(errors(h)).toHaveLength(2);
+
+    h.tracker.setStatusError = "HTTP 500";
+    await h.quine.intake.pollOnce();
+    expect(errors(h)).toHaveLength(4);
+    await h.quine.intake.pollOnce();
+    expect(errors(h)).toHaveLength(4);
+
+    clock += 60 * 60 * 1000;
+    await h.quine.intake.pollOnce();
+    expect(errors(h)).toHaveLength(6);
+
+    const recovered = () => infos.filter((m) => m.includes("Rückmeldung an den Tracker funktioniert wieder")).length;
+    expect(recovered()).toBe(0);
+    h.tracker.setStatusError = undefined;
+    h.tracker.calls.length = 0;
+    await h.quine.intake.pollOnce();
+    expect(callsOf(h, "setStatus")).toHaveLength(2);
+    expect(recovered()).toBe(2);
+    await h.quine.intake.pollOnce();
+    expect(callsOf(h, "setStatus")).toHaveLength(2);
+    expect(recovered()).toBe(2);
+    expect(errors(h)).toHaveLength(6);
+  });
+
   it("die Warteschlange überlebt einen Neustart; schon gemeldete Kommentare kommen danach nicht noch einmal", async () => {
     const dataDir = tempDir();
     const config = { dataDir, dbPath: join(dataDir, "quine.db") };
@@ -388,6 +430,31 @@ describe("Ticket-Annahme: Fehler und Sonderfälle", () => {
     expect(await tasksOf(h, a.id)).toHaveLength(1);
     expect(await tasksOf(h, b.id)).toHaveLength(1);
     expect(errors(h)).toHaveLength(1);
+  });
+
+  it("dauerhaft scheiternde Abfrage: je Projekt nur einmal gemeldet, zweites Projekt unabhängig, Info nach Erfolg", async () => {
+    const infos: string[] = [];
+    const logger = { debug() {}, info: (m: string) => void infos.push(m), warn() {}, error() {} };
+    const h = await setup({ logger });
+    await trackerProject(h, { name: "A" });
+    await trackerProject(h, { name: "B", repoUrl: "https://example.test/acme/other" });
+    h.tracker.listErrorFor = { "acme/widgets": "HTTP 403" };
+    await h.quine.intake.pollOnce();
+    await h.quine.intake.pollOnce();
+    await h.quine.intake.pollOnce();
+    expect(errors(h)).toHaveLength(1);
+    h.tracker.listErrorFor = { "acme/widgets": "HTTP 403", "acme/other": "HTTP 403" };
+    await h.quine.intake.pollOnce();
+    expect(errors(h)).toHaveLength(2);
+    h.tracker.listErrorFor = { "acme/widgets": "HTTP 404", "acme/other": "HTTP 403" };
+    await h.quine.intake.pollOnce();
+    expect(errors(h)).toHaveLength(3);
+    expect(infos.filter((m) => m.includes("Abfrage des Trackers funktioniert wieder"))).toHaveLength(0);
+    h.tracker.listErrorFor = {};
+    await h.quine.intake.pollOnce();
+    await h.quine.intake.pollOnce();
+    expect(infos.filter((m) => m.includes("Abfrage des Trackers funktioniert wieder"))).toHaveLength(2);
+    expect(errors(h)).toHaveLength(3);
   });
 
   it("Projekt ohne Tracker wird übersprungen", async () => {
@@ -618,6 +685,7 @@ describe("Freigabe per Label: freigeben", () => {
 describe("Freigabe per Label: approvers", () => {
   it("Fremde werden einmal mit @login angesprochen, das Label wird entfernt, der Plan bleibt offen; Groß-/Kleinschreibung zählt nicht", async () => {
     const h = await setup(withApprovers(["Bob"]));
+    h.tracker.applyStatusLabels = false; // das Label bleibt stehen: Der Test zählt die setStatus-Aufrufe
     const { task, plan } = await awaiting(h);
     setLabels(h, FREIGEBEN);
     setEvents(h, [labelEvent(FREIGEBEN, "mallory", 10_000)]);
@@ -702,6 +770,7 @@ describe("Freigabe per Label: ablehnen", () => {
 
   it("ohne Grund: ein Hinweis-Kommentar (einmal), das Label wird entfernt, der Plan bleibt offen; mit neuem Label und Grund klappt es", async () => {
     const h = await setup();
+    h.tracker.applyStatusLabels = false; // das Label bleibt stehen: Der Test zählt die setStatus-Aufrufe
     const { task, plan } = await awaiting(h);
     setComments(h, [comment(1, "bob", 1_000, "nicht von alice")]);
     setLabels(h, ABLEHNEN);
@@ -1706,6 +1775,7 @@ describe("Neustart per Label: Annahme", () => {
 
   it("nicht berechtigt: Hinweis „darf nicht neu starten“ genau einmal, Label entfernt, Aufgabe bleibt", async () => {
     const h = await setup(withApprovers(["Bob"]));
+    h.tracker.applyStatusLabels = false; // das Label bleibt stehen: Der Test zählt die setStatus-Aufrufe
     const task = await cancelledTask(h);
     setLabels(h, NEUSTART);
     setEvents(h, [labelEvent(NEUSTART, "mallory", 10_000)]);
@@ -1999,5 +2069,126 @@ describe("Abhängigkeit: Schließgrund des Tickets und Ignorieren (Entscheidung 
     expect((await fresh(h, t2.id)).status).toBe("planning");
     expect(replanComments(h)).toHaveLength(1);
     expect(replanComments(h)[0]).toContain("Plan wird neu erstellt, weil #1 inzwischen gemergt ist");
+  });
+});
+
+describe("statusLabelMatches", () => {
+  it("genau das Status-Label zählt; Entscheidungs-Labels, quine-prio und fremde Labels nicht", () => {
+    expect(statusLabelMatches(["quine", "quine:planning"], "planning")).toBe(true);
+    expect(statusLabelMatches(["bug", "quine", "quine-prio:1", "quine:planning", "quine:freigeben", "quine:ablehnen", "quine:neustart"], "planning")).toBe(true);
+    expect(statusLabelMatches(["quine"], "planning")).toBe(false);
+    expect(statusLabelMatches(["quine", "quine:awaiting-approval"], "planning")).toBe(false);
+    expect(statusLabelMatches(["quine", "quine:planning", "quine:approved"], "planning")).toBe(false);
+    expect(statusLabelMatches(["quine", "quine:freigeben"], "planning")).toBe(false);
+  });
+});
+
+describe("Ticket-Annahme: Abgleich der Status-Labels", () => {
+  const FULL = 30 * 60_000;
+  const statusCalls = (h: Harness) => callsOf(h, "setStatus");
+
+  it("das Label passt zum Status: kein setStatus", async () => {
+    const h = await setup();
+    await awaiting(h);
+    expect(h.tracker.issues[0]?.labels).toContain("quine:awaiting-approval");
+    h.tracker.calls.length = 0;
+    await h.quine.intake.pollOnce();
+    await h.quine.intake.pollOnce();
+    expect(statusCalls(h)).toEqual([]);
+    expect(errors(h)).toEqual([]);
+  });
+
+  it("von Hand entferntes oder falsches Status-Label: die nächste Runde ruft setStatus mit dem aktuellen Status auf", async () => {
+    const h = await setup();
+    await awaiting(h);
+    h.tracker.issues[0]!.labels = ["quine", "bug"];
+    h.tracker.calls.length = 0;
+    await h.quine.intake.pollOnce();
+    expect(statusCalls(h)).toEqual([{ method: "setStatus", externalId: ID, status: "awaiting-approval" }]);
+    expect(h.tracker.issues[0]?.labels).toEqual(["quine", "bug", "quine:awaiting-approval"]);
+
+    h.tracker.issues[0]!.labels = ["quine", "quine:planning"];
+    h.tracker.calls.length = 0;
+    await h.quine.intake.pollOnce();
+    expect(statusCalls(h)).toEqual([{ method: "setStatus", externalId: ID, status: "awaiting-approval" }]);
+    h.tracker.calls.length = 0;
+    await h.quine.intake.pollOnce();
+    expect(statusCalls(h)).toEqual([]);
+  });
+
+  it("Absturz vor dem Flush (outbox leer, Label alt): nach dem Neustart zieht der erste Durchlauf nach", async () => {
+    const dataDir = tempDir();
+    const config = { dataDir, dbPath: join(dataDir, "quine.db") };
+    const h = await setup({ config });
+    await awaiting(h);
+    await h.quine.close();
+    const h2 = await setup({ config });
+    h2.tracker.issues.push(issue(1, { labels: ["quine", "quine:planning"] }));
+    await h2.quine.intake.pollOnce();
+    expect(statusCalls(h2)).toEqual([{ method: "setStatus", externalId: ID, status: "awaiting-approval" }]);
+    await h2.quine.close();
+  });
+
+  it("voller Abgleich alle 30 Minuten über denselben listIssues-Aufruf; vorher sieht ihn since nicht", async () => {
+    let clock = Date.parse("2026-12-07T10:00:00.000Z");
+    const h = await setup({ now: () => new Date(clock) });
+    const { task } = await awaiting(h, { automation: "semi-auto" });
+    await h.api("POST", `/api/plans/${await planId(h, task.id)}/approve`, {}); // nicht mehr offen für die Entscheidung: nur der volle Abgleich erreicht das Issue
+    await settle(h);
+    h.tracker.respectSince = true;
+    h.tracker.issues[0]!.updatedAt = "2026-12-01T10:00:00.000Z"; // seit langem unverändert
+    h.tracker.issues[0]!.labels = ["quine"]; // von Hand entfernt
+    h.tracker.calls.length = 0;
+    await h.quine.intake.pollOnce();
+    expect(statusCalls(h)).toEqual([]); // since filtert das Issue weg
+    expect(listCalls(h)).toHaveLength(1);
+
+    clock += FULL;
+    await h.quine.intake.pollOnce();
+    expect(statusCalls(h)).toEqual([{ method: "setStatus", externalId: ID, status: (await h.getTask(task.id)).status }]);
+    expect(listCalls(h)).toHaveLength(2);
+    expect((listCalls(h)[1]?.["query"] as { since?: string }).since).toBeUndefined();
+  });
+
+  it.each(["done", "cancelled"] as const)("von Hand wieder geöffnetes Issue einer Aufgabe im Endzustand (%s): kein setStatus", async (status) => {
+    const h = await setup();
+    const { task } = await awaiting(h);
+    await h.quine.storage.tasks.update(task.id, { status, updatedAt: "2020-01-01T00:00:00.000Z" });
+    await settle(h);
+    h.tracker.issues[0]!.labels = ["quine"];
+    h.tracker.calls.length = 0;
+    await h.quine.intake.pollOnce();
+    await h.quine.intake.pollOnce();
+    expect(statusCalls(h)).toEqual([]);
+    expect(errors(h)).toEqual([]);
+  });
+
+  it("offener status-Eintrag in der outbox, Chat-Aufgaben und Issues ohne Aufgabe: kein Abgleich-Aufruf", async () => {
+    const h = await setup();
+    const { project, task } = await awaiting(h);
+    const chat = await h.task(project.id, { title: "Aus dem Chat" });
+    await settle(h);
+    h.tracker.calls.length = 0;
+    // Issue ohne Aufgabe, das nicht angelegt werden kann
+    const real = h.quine.tasks.createTaskFrom.bind(h.quine.tasks);
+    h.quine.tasks.createTaskFrom = (async () => {
+      throw new Error("nein");
+    }) as typeof real;
+    h.tracker.issues.push(issue(2, { labels: ["quine"] }));
+    h.tracker.issues[0]!.labels = ["quine"];
+    h.tracker.setStatusError = "Netz weg";
+    await h.quine.intake.pollOnce(); // setStatus scheitert: Eintrag bleibt in der outbox
+    expect(errors(h).some((e) => String(e.message).includes("Netz weg"))).toBe(true);
+    const before = statusCalls(h).length;
+    expect(before).toBeGreaterThan(0);
+    await h.quine.intake.pollOnce();
+    // je Runde nur der Flush des vorhandenen Eintrags, kein zweiter Abgleich-Eintrag
+    expect(statusCalls(h).length).toBeLessThanOrEqual(before + 1);
+    expect(statusCalls(h).every((c) => c["externalId"] === ID)).toBe(true);
+    h.tracker.setStatusError = undefined;
+    await h.quine.intake.pollOnce();
+    expect(h.tracker.issues[0]?.labels).toContain("quine:awaiting-approval");
+    expect(statusCalls(h).some((c) => c["externalId"] === "acme/widgets#2")).toBe(false);
+    expect(task.id).not.toBe(chat.id);
   });
 });

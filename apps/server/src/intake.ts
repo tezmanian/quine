@@ -2,6 +2,7 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { InvalidTransitionError, type PluginHost, type TypedEventBus } from "@quine/core";
 import type { Id, Logger, Project, Task, TaskStatus, TrackerBlocker, TrackerIssue, TrackerProvider } from "@quine/plugin-sdk";
+import { FailureThrottle } from "./failure-throttle.js";
 import { splitTitle } from "./app.js";
 import type { ServerConfig } from "./config.js";
 import {
@@ -31,11 +32,14 @@ import { latestPullRequest, pullRequestTitle } from "./pull-requests.js";
 import { IN_PROGRESS } from "./scheduler.js";
 import type { TaskService } from "./task-service.js";
 import { planComment, withMarker } from "./ticket-comment.js";
-import { DECISION_LABELS, LABEL_RESTART, NO_REASON_HINT, mayDecide, parseApprovers, pickDecision, pickRestart, rejectionReason, restartNote, safeLogin, supportsLabelDecision, type LabelDecisionTracker } from "./ticket-decision.js";
+import { DECISION_LABELS, LABEL_RESTART, NO_REASON_HINT, mayDecide, parseApprovers, pickDecision, pickRestart, rejectionReason, restartNote, safeLogin, statusLabelMatches, CONTROL_LABELS, supportsLabelDecision, type LabelDecisionTracker } from "./ticket-decision.js";
 import type { UnitOfWork } from "./unit.js";
 import type { TaskWorkflow } from "./workflow.js";
 
 export { priorityFromLabels };
+
+/** Abstand des vollen Abgleichs der Status-Labels (Abfrage ohne `since`). */
+export const FULL_CHECK_MS = 30 * 60 * 1000;
 
 /** Höchstlänge des Issue-Textes, der übernommen wird (Issue-Texte sind fremde Eingaben und landen in Prompts). */
 export const MAX_ISSUE_BODY = 20_000;
@@ -192,6 +196,9 @@ interface ReplanFound {
   trigger: string;
 }
 
+/** Schlüssel eines Eintrags der Warteschlange für die Drosselung von Fehlermeldungen. */
+const outboxKey = (entry: OutboxEntry): string => `outbox:${entry.taskId}:${entry.kind}${entry.kind === "status" ? "" : `:${entry.value}`}`;
+
 export interface IntakeDeps {
   uow: UnitOfWork;
   tasks: TaskService;
@@ -225,8 +232,13 @@ export class Intake {
   /** Nur im Speicher: Aufgaben, deren Blocker seit dem Start erfolgreich abgeglichen wurden, und wann zuletzt. */
   private readonly synced = new Map<Id, number>();
   private loading: Promise<IntakeState> | undefined;
+  /** Nur im Speicher: Zeitpunkt (ms) des letzten vollen Abgleichs je Projekt; nach dem Start läuft sofort einer. */
+  private readonly lastFullCheck = new Map<Id, number>();
+  /** Nur im Speicher: dauerhaft wiederkehrende Tracker-Fehler werden je Schlüssel und Text nur einmal gemeldet. */
+  private readonly failures: FailureThrottle;
 
   constructor(private readonly deps: IntakeDeps) {
+    this.failures = new FailureThrottle(deps.now);
     this.file = join(deps.config.dataDir, "intake.json");
     this.off = deps.bus.on("task.status", (event) => {
       this.enqueue(() => this.onStatus(event.taskId, event.status, event.via));
@@ -275,10 +287,13 @@ export class Intake {
     for (const project of projects) {
       if (project.trackerPlugin === undefined || project.trackerPlugin === "") continue;
       try {
-        await this.pollProject(project, project.trackerPlugin);
+        const ok = await this.pollProject(project, project.trackerPlugin);
+        if (ok && this.failures.recoveredPrefix(`poll:${project.id}`)) {
+          this.deps.log.info("Abfrage des Trackers funktioniert wieder", { project: project.name });
+        }
       } catch (error) {
         // Ein Fehler bei einem Projekt (Token, 403, Netz) hält die anderen nicht auf; `since` bleibt, der nächste Durchlauf holt dasselbe.
-        this.deps.reportError(error, "intake");
+        this.reportThrottled(`poll:${project.id}`, error);
       }
     }
     await this.enqueue(() => this.flush());
@@ -286,14 +301,17 @@ export class Intake {
 
   // ---- Abfrage ----------------------------------------------------------
 
-  private async pollProject(project: Project, pluginName: string): Promise<void> {
+  /** Gibt `true` zurück, wenn der Durchlauf des Projekts ohne Fehler war. */
+  private async pollProject(project: Project, pluginName: string): Promise<boolean> {
     const tracker = this.deps.trackers.get(pluginName);
     if (!tracker) throw new Error(`Tracker-Plugin ${pluginName} ist nicht geladen (oder kein tracker-Plugin), Projekt ${project.name}`);
     const trackerProject = trackerProjectFromRepoUrl(project.repoUrl);
     const state = await this.load();
-    const since = state.since[project.id];
+    const fullCheck = this.deps.now().getTime() - (this.lastFullCheck.get(project.id) ?? Number.NEGATIVE_INFINITY) >= FULL_CHECK_MS;
+    const since = fullCheck ? undefined : state.since[project.id];
     // `since` ist der Zeitpunkt VOR der Abfrage: Was währenddessen geändert wird, kommt beim nächsten Mal wieder (Duplikate fängt `externalId` ab).
-    const startedAt = this.deps.now().toISOString();
+    const startedAtMs = this.deps.now().getTime();
+    const startedAt = new Date(startedAtMs).toISOString();
     let issues: TrackerIssue[] = [];
     let listError: unknown;
     try {
@@ -315,21 +333,24 @@ export class Intake {
         await this.accept(project, issue);
         if (decider) await this.decideByLabel(project, pluginName, decider, issue);
         if (decider) await this.restartByLabel(project, pluginName, decider, issue);
+        await this.reconcileStatusLabel(project, issue, startedAtMs); // zuletzt: setStatus entfernt alle anderen quine:-Labels
       } catch (error) {
         failed++;
-        this.deps.reportError(error, "intake");
+        this.reportThrottled(`poll:${project.id}:${issue.externalId}`, error);
       }
     }
     // Der aktuelle Labelstand offener Entscheidungen wird in jeder Runde geprüft, nicht nur bei Issues aus der `since`-Abfrage.
     if (decider) failed += await this.checkPendingLabels(project, pluginName, decider, trackerProject, new Set(issues.map((i) => i.externalId)));
     // Der Abgleich der Blocker darf `since` nicht blockieren, meldet aber den Durchlauf als fehlgeschlagen (wie `accept`).
     const syncFailed = await this.syncDependencies(project, tracker);
-    if (failed > 0) return; // `since` bleibt: der nächste Durchlauf holt alles erneut
+    if (failed > 0) return false; // `since` bleibt: der nächste Durchlauf holt alles erneut
     await this.enqueue(async () => {
       (await this.load()).since[project.id] = startedAt;
       await this.save();
     });
+    if (fullCheck && syncFailed === 0) this.lastFullCheck.set(project.id, startedAtMs);
     if (syncFailed > 0) throw new Error(`Abgleich der Blocker für ${syncFailed} Aufgabe(n) von ${project.name} fehlgeschlagen, nächster Durchlauf versucht es erneut`);
+    return true;
   }
 
   /**
@@ -338,6 +359,7 @@ export class Intake {
    * schon in der `since`-Abfrage waren. Gibt die Zahl der fehlgeschlagenen Aufgaben zurück (der Fehler ist gemeldet).
    */
   private async checkPendingLabels(project: Project, pluginName: string, decider: LabelDecisionTracker, trackerProject: string, handled: Set<string>): Promise<number> {
+    const snapshotAt = this.deps.now().getTime();
     const read = this.deps.uow.read;
     const pending = new Set<string>();
     try {
@@ -351,7 +373,7 @@ export class Intake {
         }
       }
     } catch (error) {
-      this.deps.reportError(error, "intake");
+      this.reportThrottled(`poll:${project.id}:pending`, error);
       return 1;
     }
     if (pending.size === 0) return 0;
@@ -359,7 +381,7 @@ export class Intake {
     try {
       current = await decider.listIssues({ project: trackerProject, label: project.intakeLabel });
     } catch (error) {
-      this.deps.reportError(error, "intake");
+      this.reportThrottled(`poll:${project.id}:pending-list`, error);
       return 1;
     }
     let failed = 0;
@@ -368,12 +390,39 @@ export class Intake {
       try {
         await this.decideByLabel(project, pluginName, decider, issue);
         await this.restartByLabel(project, pluginName, decider, issue);
+        await this.reconcileStatusLabel(project, issue, snapshotAt);
       } catch (error) {
         failed++;
-        this.deps.reportError(error, "intake");
+        this.reportThrottled(`poll:${project.id}:${issue.externalId}`, error);
       }
     }
     return failed;
+  }
+
+  /**
+   * Gleicht das Status-Label des Issues mit dem Status der Aufgabe ab (Absturz vor dem Flush, von Hand entfernte Labels).
+   * Passt es nicht, kommt `setStatus` in die Warteschlange; sonst passiert nichts. Der Status wird erst in der Warteschlange gelesen.
+   */
+  private reconcileStatusLabel(project: Project, issue: TrackerIssue, snapshotAt: number): Promise<void> {
+    // Ein Entscheidungs-Label ist noch nicht verarbeitet (oder bleibt bewusst stehen): `setStatus` würde es entfernen.
+    if (issue.labels.some((l) => CONTROL_LABELS.includes(l))) return Promise.resolve();
+    return this.enqueue(async () => {
+      const task = (await this.deps.uow.read.tasks.list({ projectId: project.id })).find((t) => t.source.kind === "tracker" && t.source.externalId === issue.externalId);
+      if (!task) return;
+      // Endzustand: ein von Hand wieder geöffnetes Issue nicht wieder schließen und nicht umlabeln.
+      if (task.status === "done" || task.status === "cancelled") {
+        this.deps.log.debug("Status-Label nicht abgeglichen: Aufgabe im Endzustand", { taskId: task.id, status: task.status });
+        return;
+      }
+      // Hat sich der Status seit der Abfrage geändert, ist der Labelstand veraltet; die Rückmeldung zur Änderung läuft über `onStatus`.
+      if (Date.parse(task.updatedAt) > snapshotAt) return;
+      const state = await this.load();
+      if (state.outbox.some((e) => e.taskId === task.id && e.kind === "status")) return; // kommt ohnehin
+      if (statusLabelMatches(issue.labels, task.status)) return;
+      state.outbox.push({ taskId: task.id, kind: "status", value: task.status });
+      await this.save();
+      await this.flush();
+    });
   }
 
   /** Warnung zu einem vorhandenen, aber nicht geltenden Entscheidungslabel; je Aufgabe, Bezug, Label und Grund einmal. */
@@ -937,6 +986,12 @@ export class Intake {
     state.outbox.push(entry);
   }
 
+  /** Meldet einen Tracker-Fehler als `server.error`, aber je Schlüssel und Text nur einmal (erneut nach Änderung oder einer Stunde). */
+  private reportThrottled(key: string, error: unknown): void {
+    const message = (error instanceof Error ? error.message : String(error)).split("\n")[0] ?? "";
+    if (this.failures.shouldReport(key, message)) this.deps.reportError(error, "intake");
+  }
+
   /** Arbeitet die Warteschlange ab; was scheitert, bleibt liegen und wird gemeldet. */
   private async flush(): Promise<void> {
     const state = await this.load();
@@ -953,7 +1008,10 @@ export class Intake {
         const task = await read.tasks.get(entry.taskId);
         const project = task ? await read.projects.get(task.projectId) : undefined;
         const externalId = task?.source.externalId;
-        if (!task || !project?.trackerPlugin || externalId === undefined) continue; // Aufgabe oder Tracker ist weg: nichts mehr zu melden
+        if (!task || !project?.trackerPlugin || externalId === undefined) {
+          this.failures.recovered(outboxKey(entry)); // Aufgabe oder Tracker ist weg: nichts mehr zu melden
+          continue;
+        }
         const tracker = this.deps.trackers.get(project.trackerPlugin);
         if (!tracker) throw new Error(`Tracker-Plugin ${project.trackerPlugin} ist nicht geladen (oder kein tracker-Plugin)`);
         if (entry.kind === "status") await tracker.setStatus(externalId, entry.value);
@@ -962,8 +1020,11 @@ export class Intake {
           await tracker.comment(externalId, entry.value);
           if (entry.planId !== undefined) state.planCommentAt[entry.planId] = this.deps.now().toISOString();
         }
+        if (this.failures.recovered(outboxKey(entry))) {
+          this.deps.log.info("Rückmeldung an den Tracker funktioniert wieder", { taskId: entry.taskId });
+        }
       } catch (error) {
-        this.deps.reportError(error, "intake");
+        this.reportThrottled(outboxKey(entry), error);
         skipFor.add(entry.taskId);
         rest.push(entry);
       }
