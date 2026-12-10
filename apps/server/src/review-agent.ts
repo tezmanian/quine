@@ -3,6 +3,7 @@ import { dirname, join } from "node:path";
 import { z } from "zod";
 import { InvalidTransitionError } from "@quine/core";
 import type { CiRepair, ReviewAgentFix } from "./ci-repair.js";
+import type { LearningEvents } from "./learning-events.js";
 import { limitText, MAX_REVIEW_TEXT } from "./quine-commands.js";
 import type { ChoiceSettingDef, IntSettingDef, SettingsService } from "./settings.js";
 import { REGISTRY } from "./settings.js";
@@ -103,6 +104,8 @@ export interface ReviewAgentDeps {
   dataDir: string;
   now: () => Date;
   log: Logger;
+  /** Rohdaten für den Lernlauf (Entscheidung 0033): wichtige Befunde mit Ausgang; ohne: nichts */
+  learning?: Pick<LearningEvents, "record">;
 }
 
 const firstLine = (text: string): string => (text.split(/\r?\n/, 1)[0] ?? "").slice(0, 300);
@@ -277,8 +280,22 @@ export class ReviewAgent {
     if (!task || !project) return;
     await this.comment(task, project, commit, result);
     const mode = this.mode(project.id);
+    await this.learn(task, project, mode, result.findings ?? []);
     if (mode === "gate") await this.gate(task, commit, result.findings ?? []);
     else if (mode === "fix") await this.fixRound(input.runId, task, project, commit, result.findings ?? []);
+  }
+
+  /** Rohdaten für den Lernlauf: wichtige Befunde mit Ausgang (Änderungswunsch, Nachbesserung oder nur Hinweis). Wirft nie. */
+  private async learn(task: Task, project: Project, mode: ReviewMode, findings: readonly Finding[]): Promise<void> {
+    const outcome = mode === "gate" ? "Ausgang: Änderungswunsch (Neuplanung)" : mode === "fix" ? "Ausgang: Nachbesserung im Pull Request" : "Ausgang: nur Hinweis, nicht erzwungen";
+    try {
+      const pr = latestPullRequest(await this.deps.uow.read.runs.list({ taskId: task.id }));
+      for (const f of findings.filter((x) => x.severity === "important").slice(0, 5)) {
+        await this.deps.learning?.record(project.id, { source: "review-finding", text: `${f.file === "" ? "" : `${f.file}: `}${f.reason} (${outcome})`, ref: { taskId: task.id, ...(pr ? { pr: pr.number } : {}) } });
+      }
+    } catch (error) {
+      this.deps.log.warn("Rohdaten für den Lernlauf konnten nicht festgehalten werden", { taskId: task.id, message: message(error) });
+    }
   }
 
   private async comment(task: Task, project: Project, commit: string, result: ReviewResult): Promise<void> {

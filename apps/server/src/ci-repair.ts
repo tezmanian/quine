@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { CheckRun, Id, Logger, Project, ScmProvider, Task } from "@quine/plugin-sdk";
 import { allOutside, changedPackages, classify, packagesOfRun, parsePackageDirs, type FailedRun } from "./ci-foreign.js";
 import type { FlakyTests } from "./flaky-tests.js";
+import type { LearningEvents } from "./learning-events.js";
 import { MAX_EXCERPT, MAX_FAILURES, buildFailures, neutralizeLog, type Failure, type FailureInput } from "./ci-log.js";
 import type { TrackerRegistry } from "./intake.js";
 import type { PullRequestRef, ScmEntry } from "./pull-requests.js";
@@ -114,10 +115,18 @@ export interface CiRepairDeps {
   rerunWaitMs?: number;
   /** Liste bekannter Wackler; ohne sie wird nicht gezählt */
   flaky?: Pick<FlakyTests, "record">;
+  /** Rohdaten für den Lernlauf (Entscheidung 0033): Ursachen roter CI und Aufträge aus dem PR; ohne: nichts */
+  learning?: Pick<LearningEvents, "record">;
 }
 
 const firstLine = (text: string): string => (text.split(/\r?\n/, 1)[0] ?? "").slice(0, 300);
 const message = (error: unknown): string => firstLine(error instanceof Error ? error.message : String(error));
+
+/** Erste Zeile des Logs mit einem Hinweis auf den Fehler (sonst die erste nicht leere), gekürzt; der Rest passiert beim Festhalten. */
+function firstErrorLine(log: string): string {
+  const lines = log.split(/\r?\n/).map((l) => l.trim()).filter((l) => l !== "");
+  return (lines.find((l) => /FAIL|Error|error TS|✘|##\[error\]/.test(l)) ?? lines[0] ?? "").slice(0, 200);
+}
 
 /** IDs vergleichen wie Zahlen (GitHub vergibt aufsteigende IDs), ohne bei langen Ziffernfolgen zu runden. */
 function compareIds(a: string, b: string): number {
@@ -379,7 +388,26 @@ export class CiRepair {
   /** `fix-requested` (`in-review` → `queued`, Plan bleibt freigegeben); verboten (nicht mehr `in-review`) = keine Änderung. */
   async queueFix(taskId: Id, fix: Fix): Promise<void> {
     const reason = fix.kind === "ci" ? `CI rot, Reparatur ${fix.attempt}` : fix.kind === "feedback" ? "Auftrag aus dem Pull Request, Nachbesserung" : fix.kind === "review-agent" ? `Befunde des Review-Agenten, Nachbesserung ${fix.attempt}` : `Merge-Konflikt mit ${fix.base}, Nachbesserung ${fix.attempt}`;
-    await this.deps.uow.run((tx, out) => this.deps.workflow.tryApply(tx, taskId, "fix-requested", out, reason));
+    const moved = await this.deps.uow.run((tx, out) => this.deps.workflow.tryApply(tx, taskId, "fix-requested", out, reason));
+    if (moved) await this.learn(taskId, fix);
+  }
+
+  /** Rohdaten für den Lernlauf: Ursache der roten CI bzw. Auftrag aus dem PR. Befunde des Review-Agenten hält dieser selbst fest. Wirft nie. */
+  private async learn(taskId: Id, fix: Fix): Promise<void> {
+    try {
+      const learning = this.deps.learning;
+      if (!learning || (fix.kind !== "ci" && fix.kind !== "feedback")) return;
+      const task = await this.deps.uow.read.tasks.get(taskId);
+      if (!task) return;
+      if (fix.kind === "feedback") {
+        await learning.record(task.projectId, { source: "feedback", text: `Auftrag im Pull Request: ${fix.text}`, ref: { taskId } });
+        return;
+      }
+      const causes = fix.failures.map((f) => `${f.name}: ${firstErrorLine(f.log)}`).join(" | ");
+      await learning.record(task.projectId, { source: "ci", text: `CI rot, Reparatur nötig: ${causes}`, ref: { taskId } });
+    } catch (error) {
+      this.deps.log.warn("Rohdaten für den Lernlauf konnten nicht festgehalten werden", { taskId, message: message(error) });
+    }
   }
 
   /** Der gemerkte Zustand einer Aufgabe (Kopie), für den Konflikt-Auslöser. */
