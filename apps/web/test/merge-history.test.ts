@@ -94,6 +94,6 @@ describe("formatTime", () => {
   it("HH:MM:SS in der gewünschten Zeitzone; ungültige Zeit ergibt leeren Text", () => {
     expect(formatTime("2026-12-06T10:05:09.000Z", "UTC")).toBe("10:05:09");
     expect(formatTime("2026-12-06T10:05:09.000Z", "Europe/Berlin")).toBe("11:05:09");
-    expect(formatTime("kaputt")).toBe("");
+    expect(formatTime("kaputt", "UTC")).toBe("");
   });
 });

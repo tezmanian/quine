@@ -55,7 +55,7 @@ export type ExportRequest = z.infer<typeof exportRequest>;
 // ---------------------------------------------------------------------------
 
 const id = z.string().min(1);
-const settingValues = z.record(z.union([z.number(), z.boolean()]));
+const settingValues = z.record(z.union([z.number(), z.boolean(), z.string()]));
 
 const projectSchema = z.object({
   id,

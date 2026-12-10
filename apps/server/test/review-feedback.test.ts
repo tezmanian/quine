@@ -609,6 +609,16 @@ describe("/quine-Aufträge", () => {
     void pr;
   });
 
+  it("review.changes = auto (Standard neuer Projekte): ein menschliches Review „Changes requested“ führt zu einem neuen Plan, nicht zu einer Nachbesserung", async () => {
+    const { h, t, p, pr } = await ready();
+    expect((await h.api("PATCH", `/api/projects/${p.id}/settings`, { "review.changes": "auto" })).status).toBe(200);
+    setReviews(h, pr, [review("alice", { id: "9201", body: "Bitte ändern." })]);
+    await poll(h);
+    expect(comments(h).filter((c) => c.includes("Änderungen angefordert"))).toHaveLength(1);
+    expect(((await h.claim({ kinds: ["build"] }))?.fix as unknown as { kind?: string } | undefined)?.kind).not.toBe("feedback");
+    expect((await h.getTask(t.id)).status).not.toBe("in-review");
+  });
+
   it("review.changes = fix: Review „Changes requested“ wirkt wie ein /quine-Auftrag (kein neuer Plan); replan bleibt Standard", async () => {
     const { h, t, p, pr } = await ready();
     expect((await h.api("PATCH", `/api/projects/${p.id}/settings`, { "review.changes": "fix" })).status).toBe(200);

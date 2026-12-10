@@ -87,7 +87,7 @@ export interface ImportPreview {
   file: { exportedAt: string; quineVersion: string; included: string[]; packedBytes: number };
   projects: PreviewProject[];
   users?: { items: PreviewUser[]; authActive: boolean };
-  global?: { differences: { key: string; file: number | boolean; current: string | number | boolean | null }[]; onlyHere: string[] };
+  global?: { differences: { key: string; file: string | number | boolean; current: string | number | boolean | null }[]; onlyHere: string[] };
   plugins?: PreviewPlugin[];
   warnings: string[];
 }
@@ -231,7 +231,7 @@ interface FilePlan {
   reviews: Record<Id, NonNullable<ExportedTask["state"]["reviews"]>>;
   reviewAgent: Record<Id, NonNullable<ExportedTask["state"]["reviewAgent"]>>;
   clarifications: Record<Id, NonNullable<ExportedTask["state"]["clarifications"]>>;
-  settings: Record<Id, Record<string, number | boolean>>;
+  settings: Record<Id, Record<string, string | number | boolean>>;
 }
 
 const emptyCounts = (): ImportCounts => ({

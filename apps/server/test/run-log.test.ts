@@ -42,10 +42,19 @@ describe("formatRunLog", () => {
       { seq: 1, at, event: { type: "message", text: "a\nb" } },
       { seq: 2, at, event: { type: "done", ok: true, summary: "fertig" } },
     ], false);
-    expect(text).toBe(`${at} build message a\n    b\n${at} build done fertig\n`);
+    expect(text).toBe(`# Zeiten: UTC (ISO 8601 mit Z)\n${at} build message a\n    b\n${at} build done fertig\n`);
   });
   it("gekürzter Verlauf bekommt eine Hinweiszeile", () => {
     expect(formatRunLog({ phase: "build" }, [], true)).toContain("# Verlauf gekürzt");
   });
   it("Dateiname", () => expect(logFileName("t1", "r1")).toBe("quine-t1-r1.log.txt"));
+});
+
+describe("formatRunLog Kopf", () => {
+  it("nennt UTC im Kopf, Zeilen bleiben ISO mit Z", () => {
+    const at = "2026-12-10T14:04:30.000Z";
+    const text = formatRunLog({ phase: "review" }, [{ seq: 1, at, event: { type: "done", ok: true, summary: "ok" } }], false);
+    expect(text.split("\n")[0]).toBe("# Zeiten: UTC (ISO 8601 mit Z)");
+    expect(text).toContain(`${at} review done ok`);
+  });
 });

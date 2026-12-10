@@ -37,6 +37,8 @@ export const reviewSchema = z.object({
       file: z.string().default(""),
       line: z.number().int().min(1).max(10_000_000).nullish(),
       reason: z.string().trim().min(1, "reason fehlt oder ist leer"),
+      /** Einordnung (`review.changes = auto`); ein ungültiger Wert zählt als fehlend */
+      scope: z.enum(["plan", "beyond"]).optional().catch(undefined),
     }),
   ),
 });
@@ -48,6 +50,7 @@ export function reviewReport(parsed: z.infer<typeof reviewSchema>): ReviewReport
     file: f.file.slice(0, MAX_FILE),
     ...(f.line === null || f.line === undefined ? {} : { line: f.line }),
     reason: f.reason.slice(0, MAX_REASON),
+    ...("scope" in f && f.scope !== undefined ? { scope: f.scope } : {}),
   }));
   return { findings };
 }
@@ -754,10 +757,11 @@ export function reviewPrompt(
     `Schreibe die Befunde als JSON nach ${REVIEW_FILE} (lege den Ordner an, falls nötig), alle Texte auf Deutsch, genau in dieser Form:`,
     "{",
     '  "findings": [',
-    '    { "severity": "important", "file": "pfad/zur/datei.ts", "line": 12, "reason": "Begründung in ein bis zwei Sätzen" }',
+    '    { "severity": "important", "file": "pfad/zur/datei.ts", "line": 12, "scope": "plan", "reason": "Begründung in ein bis zwei Sätzen" }',
     "  ]",
     "}",
     'severity ist "important" (muss vor dem Merge behoben werden: Fehler, Sicherheitsproblem, Verstoß gegen Plan, Entscheidung, AGENTS.md oder eine Vorgabe des Betreibers, fehlende Tests) oder "minor" (Hinweis, Verbesserung, von einer Vorgabe ausdrücklich Erlaubtes). "line" darf fehlen. Gibt es nichts zu beanstanden, schreibe { "findings": [] }. Melde nur echte Befunde, höchstens 50.',
+    'scope ordnet jeden "important"-Befund ein: "plan" = die Behebung betrifft nur Tests, Markdown-Dateien (*.md) oder Umfang INNERHALB des freigegebenen Plans (nichts Neues außerhalb der Dateien und Schritte des Plans); "beyond" = neue Dateien außerhalb des Plans, andere Architektur, Sicherheitsfragen oder alles, was ein neuer Plan klären müsste. Im Zweifel "beyond". Bei "minor" darf scope fehlen.',
     "Antworte danach mit einem einzigen Satz.",
   ]
     .filter((line, i, all) => !(line === "" && all[i - 1] === ""))
