@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { DockerSandboxProvider, IMAGE_DIR, IMAGE_REVISION, clampCpus, resolveConfig } from "../src/provider.js";
+import { DockerSandboxProvider, IMAGE_DIR, IMAGE_REVISION, REBUILD_BACKOFF_MS, clampCpus, resolveConfig } from "../src/provider.js";
 import { SandboxError } from "../src/errors.js";
 import { ID1, ID2, fakeDocker, makeRepo, setupProvider, tempDir } from "./helpers.js";
 
@@ -609,11 +609,20 @@ describe("Rückfall beim Image-Bau", () => {
     expect(full).not.toContain("tok@");
   });
 
-  it("das nächste create versucht den Bau erneut", async () => {
-    const { provider, calls, repo } = await setupProvider({ ids: [ID1, ID2], handler: failing("1") });
+  it("Sperrzeit: innerhalb von 30 min baut das nächste create nicht (Warnung einmal), danach wieder", async () => {
+    let t = 1_000_000;
+    const { provider, calls, repo, logLines } = await setupProvider({ ids: [ID1, ID2, "00000000-0000-7000-8000-000000000003"], handler: failing("1"), now: () => t });
+    const builds = () => calls.filter((c) => c[0] === "build").length;
+    const warns = () => logLines.filter((l) => l.startsWith("warn Neubau fehlgeschlagen")).length;
     await provider.create({ repoUrl: repo, branch: "b", networkAllow: [] });
+    expect([builds(), warns()]).toEqual([1, 1]);
+    t += REBUILD_BACKOFF_MS - 1;
     await provider.create({ repoUrl: repo, branch: "b", networkAllow: [] });
-    expect(calls.filter((c) => c[0] === "build")).toHaveLength(2);
+    expect([builds(), warns()]).toEqual([1, 1]);
+    expect(calls.filter((c) => c[0] === "run")).toHaveLength(2);
+    t += 1;
+    await provider.create({ repoUrl: repo, branch: "b", networkAllow: [] });
+    expect([builds(), warns()]).toEqual([2, 2]);
   });
 
   it("fehlendes Image + Baufehler: image_failed mit dem Ende der Ausgabe, nichts bleibt zurück", async () => {

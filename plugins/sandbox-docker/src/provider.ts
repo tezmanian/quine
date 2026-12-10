@@ -89,6 +89,8 @@ export interface DockerSandboxDeps {
   killGraceMs?: number;
   log?: Logger;
   newId?: () => Id;
+  /** Uhr in ms (Standard `Date.now`); Tests steuern damit die Sperrzeit nach einem gescheiterten Neubau. */
+  now?: () => number;
 }
 
 const quiet: Logger = { debug() {}, info() {}, warn() {}, error() {} };
@@ -100,6 +102,8 @@ type ExecResult = { code: number; stdout: string; stderr: string };
 const SLOW_MS = 10 * 60_000;
 const FAST_MS = 60_000;
 const BUILD_MS = 30 * 60_000;
+/** Nach gescheitertem Neubau eines veralteten Images wird so lange nicht erneut gebaut (je Image, nur im Speicher). */
+export const REBUILD_BACKOFF_MS = 30 * 60_000;
 
 /**
  * `SandboxProvider` mit Docker. Je Lauf entstehen:
@@ -125,6 +129,9 @@ export class DockerSandboxProvider implements SandboxProvider {
   private readonly killGraceMs: number;
   private readonly destroyed = new Set<Id>();
   private readonly builds = new Map<string, Promise<void>>();
+  private readonly now: () => number;
+  /** Image → Zeitpunkt, bis zu dem nach gescheitertem Neubau mit dem vorhandenen Image gearbeitet wird */
+  private readonly rebuildBlockedUntil = new Map<string, number>();
 
   constructor(config: DockerSandboxConfig, deps: DockerSandboxDeps = {}) {
     this.config = config;
@@ -132,6 +139,7 @@ export class DockerSandboxProvider implements SandboxProvider {
     this.run = deps.runner ?? spawnRunner;
     this.log = deps.log ?? quiet;
     this.newId = deps.newId ?? (() => uuidv7());
+    this.now = deps.now ?? Date.now;
     this.readiness = deps.readiness ?? { attempts: 30, delayMs: 300 };
     this.stream = deps.streamRunner ?? nodeStreamRunner;
     this.spawnGraceMs = deps.spawnGraceMs ?? 20_000;
@@ -408,6 +416,12 @@ export class DockerSandboxProvider implements SandboxProvider {
   /** Das Standard-Image wird bei Bedarf aus `image/` gebaut, einmal gleichzeitig. Andere Images holt Docker selbst. */
   private async ensureImage(image: string): Promise<void> {
     if (image !== DEFAULT_IMAGE || !this.config.autoBuildImage) return;
+    // Sperrzeit nach gescheitertem Neubau: direkt mit dem vorhandenen Image weiterarbeiten, ohne Bau und ohne weitere Warnung.
+    const blockedUntil = this.rebuildBlockedUntil.get(image);
+    if (blockedUntil !== undefined) {
+      if (this.now() < blockedUntil) return;
+      this.rebuildBlockedUntil.delete(image);
+    }
     let build = this.builds.get(image);
     if (!build) {
       build = (async () => {
@@ -431,7 +445,8 @@ export class DockerSandboxProvider implements SandboxProvider {
         // Ende-Auszug: Bei Docker steht die Ursache am Ende der Ausgabe.
         const cause = excerpt(r.stderr || r.stdout, 3, 500, END);
         if (outdated) {
-          // Rückfall: mit dem vorhandenen Image weiterarbeiten. Nichts wird gemerkt, der nächste create baut erneut.
+          // Rückfall: mit dem vorhandenen Image weiterarbeiten; erst nach der Sperrzeit wird erneut gebaut.
+          this.rebuildBlockedUntil.set(image, this.now() + REBUILD_BACKOFF_MS);
           this.log.warn("Neubau fehlgeschlagen, arbeite mit vorhandenem Image weiter", { image, gefunden: outdated.found, erwartet: IMAGE_REVISION, ursache: cause });
           return;
         }
