@@ -135,10 +135,25 @@ export interface WorkerSettingsReport {
   };
   /** Laufende Jobs laut Meldung des Workers (der Server ordnet Jobs keinem Worker zu) */
   jobs: { jobId: string; runId: string; taskId: string; kind: string; startedAt: string }[];
+  /** Ergebnis des Selbsttests des Sandbox-Netzes; fehlt, solange der Worker keins gemeldet hat (ältere Worker nie) */
+  sandboxNet?: SandboxNetReport;
   /** Vom Server berechnet: letzte Meldung jünger als 5 Minuten */
   reachable: boolean;
   /** In der UI für diesen Worker gesetzte Kapazität (`null` = nicht gesetzt; fehlt bei älteren Servern) */
   concurrencyUi?: number | null;
+}
+
+export type SandboxNetReason = "not-allowed" | "not-public" | "dns" | "timeout" | "port" | "error" | "not-checked";
+
+/** Selbsttest des Sandbox-Netzes (Meldung des Workers, Werte vom Server begrenzt, in der UI nur als Text ausgeben) */
+export interface SandboxNetReport {
+  /** ISO */
+  checkedAt: string;
+  ok: boolean;
+  /** `registry.npmjs.org` ist freigegeben */
+  npmAllowed: boolean;
+  hosts: { host: string; ok: boolean; reason?: SandboxNetReason }[];
+  error?: string;
 }
 
 export interface SettingsView {
@@ -201,6 +216,7 @@ export type UiActionName =
   | "manageProjects"
   | "configurePlugins"
   | "saveSettings"
+  | "checkNetwork"
   | "deletePatch"
   | "manageUsers"
   | "transferData";

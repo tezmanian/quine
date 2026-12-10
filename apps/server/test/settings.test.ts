@@ -2,6 +2,7 @@ import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { setup, tempDir, TOKEN } from "./helpers.js";
+import { ROUTE_ACCESS } from "../src/roles.js";
 import { REGISTRY, SettingsService, type SettingsView, type WorkerSettingsReply } from "../src/settings.js";
 
 type ErrorReply = { error: { code: string; message: string; details?: unknown } };
@@ -255,5 +256,53 @@ describe("checks.* im Worker-Abruf", () => {
     expect(set.status).toBe(200);
     const r = await h.worker<WorkerSettingsReply>("/settings", report());
     expect(r.json.projects[p.id]).toEqual({ "sandbox.setupCommand": "pnpm install --frozen-lockfile", "sandbox.setupTimeoutMinutes": 15 });
+  });
+});
+
+describe("Selbsttest des Sandbox-Netzes (sandboxNet)", () => {
+  const net = (over: Record<string, unknown> = {}) => ({
+    checkedAt: "2026-12-10T10:00:00.000Z",
+    ok: false,
+    npmAllowed: true,
+    hosts: [
+      { host: "registry.npmjs.org", ok: false, reason: "not-public" },
+      { host: "api.github.com", ok: true },
+    ],
+    ...over,
+  });
+
+  it("wird angenommen und in GET /api/settings je Worker ausgegeben", async () => {
+    const h = await setup();
+    expect((await h.worker("/settings", report({ sandboxNet: net() }))).status).toBe(200);
+    const w = (await h.api<SettingsView>("GET", "/api/settings")).json.workers[0];
+    expect(w?.sandboxNet).toEqual(net());
+  });
+
+  it("ältere Worker ohne das Feld funktionieren; die Meldung ohne Feld löscht nichts Falsches", async () => {
+    const h = await setup();
+    expect((await h.worker("/settings", report())).status).toBe(200);
+    expect((await h.api<SettingsView>("GET", "/api/settings")).json.workers[0]?.sandboxNet).toBeUndefined();
+  });
+
+  it.each([
+    [{ hosts: [{ host: "a.example", ok: false, reason: "kaputt" }] }],
+    [{ hosts: [{ host: "x".repeat(256), ok: true }] }],
+    [{ hosts: Array.from({ length: 101 }, (_, i) => ({ host: `h${i}.example`, ok: true })) }],
+    [{ extra: 1 }],
+    [{ error: "e".repeat(301) }],
+  ])("ungültiges Feld wird mit 400 abgelehnt (%#)", async (over) => {
+    const h = await setup();
+    expect((await h.worker("/settings", report({ sandboxNet: net(over) }))).status).toBe(400);
+    expect((await h.api<SettingsView>("GET", "/api/settings")).json.workers).toEqual([]);
+  });
+
+  it("POST /api/workers/net-check merkt die Anforderung; der Worker bekommt selfTestRequestedAt", async () => {
+    const h = await setup({ now: () => new Date("2026-12-10T11:00:00Z") });
+    expect((await h.worker<WorkerSettingsReply>("/settings", report())).json.selfTestRequestedAt).toBeUndefined();
+    const r = await h.api<{ requestedAt: string }>("POST", "/api/workers/net-check", {});
+    expect(r.status).toBe(202);
+    expect(ROUTE_ACCESS["POST /api/workers/net-check"]).toBe("admin"); // Rollenprüfung je Route: roles.test.ts
+    expect(r.json.requestedAt).toBe("2026-12-10T11:00:00.000Z");
+    expect((await h.worker<WorkerSettingsReply>("/settings", report())).json.selfTestRequestedAt).toBe("2026-12-10T11:00:00.000Z");
   });
 });

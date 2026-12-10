@@ -11,7 +11,7 @@ import { can, requiredRole, type Action } from "@/lib/permissions";
 // Die Server-Action braucht Next; für die Darstellung der Knöpfe genügt ein Stub.
 vi.mock("@/app/actions", () => ({ taskControlAction: async () => undefined }));
 
-const ACTIONS: Action[] = ["createTask", "decidePlan", "ignoreDependency", "cancelTask", "retryTask", "startTask", "pauseTask", "requestChanges", "manageProjects", "configurePlugins", "saveSettings", "deletePatch", "manageUsers", "transferData"];
+const ACTIONS: Action[] = ["createTask", "decidePlan", "ignoreDependency", "cancelTask", "retryTask", "startTask", "pauseTask", "requestChanges", "manageProjects", "configurePlugins", "saveSettings", "checkNetwork", "deletePatch", "manageUsers", "transferData"];
 
 describe("can(): liest nur die Antwort von /api/me", () => {
   it("erlaubt nur, was actions mit true meldet", () => {

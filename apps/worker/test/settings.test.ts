@@ -239,6 +239,116 @@ describe("WorkerSettings: prompts.* (Entscheidung 0029, Baustein A)", () => {
   });
 });
 
+describe("Selbsttest des Sandbox-Netzes", () => {
+  beforeEach(() => vi.useRealTimers());
+  const result = (checkedAt: string) => ({ checkedAt, ok: false, npmAllowed: true, hosts: [{ host: "registry.npmjs.org", ok: false, reason: "not-public" as const }] });
+
+  function withNet(replies: SettingsReply[], selfTest: () => Promise<ReturnType<typeof result>>, gapMs = 0) {
+    const reports: unknown[] = [];
+    let i = 0;
+    const log: Logger = { debug() {}, info() {}, error() {}, warn() {} };
+    const api = {
+      settings: async (_id: string, _eff: unknown, _jobs: unknown, net: unknown) => {
+        reports.push(net);
+        return replies[Math.min(i++, replies.length - 1)] ?? {};
+      },
+    };
+    const settings = new WorkerSettings({ api: api as never, base, log, selfTest, selfTestMinGapMs: gapMs });
+    return { settings, reports };
+  }
+
+  it("das Ergebnis geht mit der Meldung an den Server (Feld sandboxNet)", async () => {
+    const { settings, reports } = withNet([{}], async () => result("2026-12-10T10:00:00.000Z"));
+    await settings.refresh();
+    expect(reports[0]).toBeUndefined(); // noch kein Ergebnis
+    await settings.runSelfTest(true);
+    expect(reports.at(-1)).toEqual(result("2026-12-10T10:00:00.000Z"));
+    expect(settings.sandboxNet?.hosts[0]?.reason).toBe("not-public");
+  });
+
+  it("erneut bei neuerem selfTestRequestedAt, nicht bei älterem, nie doppelt", async () => {
+    let runs = 0;
+    const { settings } = withNet(
+      [{ selfTestRequestedAt: "2020-01-01T00:00:00.000Z" }, { selfTestRequestedAt: "2020-01-01T00:00:00.000Z" }, { selfTestRequestedAt: "2020-01-01T00:00:00.000Z" }, { selfTestRequestedAt: "2999-01-01T00:00:00.000Z" }],
+      async () => {
+        runs++;
+        await new Promise((r) => setTimeout(r, 10));
+        return result(new Date().toISOString());
+      },
+    );
+    await settings.refresh(); // neue Anforderung, noch kein Ergebnis -> Test läuft
+    await new Promise((r) => setTimeout(r, 60));
+    expect(runs).toBe(1);
+    await settings.refresh(); // dieselbe Anforderung -> kein neuer Test
+    await new Promise((r) => setTimeout(r, 60));
+    expect(runs).toBe(1);
+    const a = settings.refresh(); // Anforderung neuer -> genau ein weiterer Test
+    await new Promise((r) => setTimeout(r, 60));
+    await a;
+    expect(runs).toBe(2);
+  });
+
+  it("Anforderung im Mindestabstand wird nachgeholt, genau einmal", async () => {
+    let runs = 0;
+    const { settings } = withNet([{ selfTestRequestedAt: "2999-01-01T00:00:00.000Z" }], async () => {
+      runs++;
+      return result("2026-12-10T10:00:00.000Z"); // checkedAt vor requested (Uhrzeitabweichung)
+    }, 200);
+    await settings.runSelfTest(true);
+    expect(runs).toBe(1); // Anforderung im Abstand: noch offen
+    await settings.refresh();
+    expect(runs).toBe(1);
+    await new Promise((r) => setTimeout(r, 250));
+    await settings.refresh();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(runs).toBe(2);
+    await new Promise((r) => setTimeout(r, 250));
+    await settings.refresh();
+    await settings.refresh();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(runs).toBe(2); // keine Schleife
+  });
+
+  it("Anforderung während eines laufenden Tests: danach läuft ein zweiter, sein Ergebnis geht an den Server", async () => {
+    let runs = 0;
+    let release: (() => void) | undefined;
+    const { settings, reports } = withNet([{}, { selfTestRequestedAt: "2999-01-01T00:00:00.000Z" }], async () => {
+      const n = ++runs;
+      if (n === 1) await new Promise<void>((r) => (release = r));
+      return result(`2026-12-10T10:00:0${n}.000Z`);
+    });
+    const first = settings.runSelfTest(true);
+    await settings.refresh(); // Anforderung trifft ein, Test 1 hängt
+    expect(runs).toBe(1);
+    release?.();
+    await first;
+    await new Promise((r) => setTimeout(r, 20));
+    expect(runs).toBe(2);
+    await settings.refresh();
+    expect(reports.at(-1)).toEqual(result("2026-12-10T10:00:02.000Z"));
+  });
+
+  it("Anforderung nicht neuer als das Ergebnis löst nichts aus", async () => {
+    let runs = 0;
+    const { settings } = withNet([{ selfTestRequestedAt: "2020-01-01T00:00:00.000Z" }], async () => {
+      runs++;
+      return result("2026-12-10T10:00:00.000Z");
+    });
+    await settings.runSelfTest(true);
+    await settings.refresh();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(runs).toBe(1);
+  });
+
+  it("ein fehlschlagender Selbsttest wirft nicht", async () => {
+    const { settings } = withNet([{}], async () => {
+      throw new Error("kaputt");
+    });
+    await expect(settings.runSelfTest(true)).resolves.toBeUndefined();
+    expect(settings.sandboxNet).toBeUndefined();
+  });
+});
+
 describe("Kapazität je Worker", () => {
   const withReplies = (replies: (SettingsReply | Error)[], workerId?: string, b: SettingsBase = base) => {
     const calls: string[] = [];
