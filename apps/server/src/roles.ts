@@ -42,6 +42,7 @@ export const ROUTE_ACCESS: Readonly<Record<string, Access>> = {
   "GET /api/runs/:id": "viewer",
   "GET /api/runs/:id/events": "viewer",
   "GET /api/runs/:id/patch": "viewer",
+  "GET /api/runs/:id/log": "viewer",
   "GET /api/runs/:id/review": "viewer",
   "GET /api/settings": "viewer",
   "GET /api/projects/:id/settings": "viewer",

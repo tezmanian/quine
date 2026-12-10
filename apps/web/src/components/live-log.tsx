@@ -2,12 +2,13 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
-import { parseChecksLine, summarizeChecks, type ChecksState } from "@/lib/checks-log";
+import { groupChecksByAttempt, parseChecksLine, type ChecksState } from "@/lib/checks-log";
 import { summarizeFileChanges } from "@/lib/file-changes";
 import { describeEvent, formatTime, mergeHistory, sortLines, type LogLine } from "@/lib/merge-history";
-import { useLocale, useT } from "@/i18n/provider";
+import { useFormat, useLocale, useT } from "@/i18n/provider";
 import { phaseLabel, runStatusLabel } from "@/lib/status";
-import type { HistoryEntry, RunHistory } from "@/lib/types";
+import type { HistoryEntry, RunHistory, RunView } from "@/lib/types";
+import { RunDownloads } from "./run-downloads";
 import { useEvents, useQuineEvents } from "./events-provider";
 
 const CHECKS_STYLE: Record<ChecksState, string> = {
@@ -20,6 +21,7 @@ export interface LogRun {
   id: string;
   phase: string;
   status: string;
+  patch?: RunView["patch"];
 }
 
 async function loadHistory(runId: string): Promise<{ lines: LogLine[]; truncated: boolean }> {
@@ -78,9 +80,10 @@ export function useRunLog(runs: LogRun[]): RunLogState {
 }
 
 /** Live-Log der Läufe einer Aufgabe; darüber je Lauf die geänderten Dateien, jede nur einmal (Entscheidung 0010, Punkt 6). */
-export function LiveLog({ runs, log }: { runs: LogRun[]; log: RunLogState }) {
+export function LiveLog({ taskId, runs, log }: { taskId: string; runs: LogRun[]; log: RunLogState }) {
   const t = useT();
   const locale = useLocale();
+  const format = useFormat();
   const { lines, truncated, loading } = log;
   const byRun = (runId: string): HistoryEntry[] => lines.filter((l) => l.runId === runId).map((l, i) => ({ at: l.at, seq: l.seq ?? i + 1, event: l.event }));
 
@@ -88,21 +91,33 @@ export function LiveLog({ runs, log }: { runs: LogRun[]; log: RunLogState }) {
     <div className="space-y-4">
       {runs.map((run) => {
         const files = summarizeFileChanges(byRun(run.id));
-        const checks = summarizeChecks(byRun(run.id));
+        const attempts = groupChecksByAttempt(byRun(run.id));
         return (
           <div key={run.id} data-testid={`run-${run.phase}`} className="space-y-1">
             <h3 className="text-sm font-medium">
               {phaseLabel(run.phase, t)}{" "}
-              <Badge variant="outline">{runStatusLabel(run.status, t)}</Badge>
+              <Badge variant="outline">{runStatusLabel(run.status, t)}</Badge>{" "}
+              <RunDownloads taskId={taskId} run={{ id: run.id, status: run.status as RunView["status"], patch: run.patch ?? null }} />
             </h3>
-            {checks.length > 0 && (
-              <ul className="text-sm" data-testid={`checks-${run.phase}`}>
-                {checks.map((c, i) => (
-                  <li key={i} className={CHECKS_STYLE[c.state]}>
-                    {t("ga.liveLog.checks", { text: c.text })}
-                  </li>
+            {attempts.length > 0 && (
+              <div className="text-sm" data-testid={`checks-${run.phase}`}>
+                {attempts.map((a) => (
+                  <div key={a.attempt} data-testid="checks-attempt">
+                    {attempts.length > 1 && (
+                      <p className="mt-1 text-xs font-medium text-muted-foreground">
+                        {t("ga.liveLog.attempt", { n: a.attempt, time: a.startedAt ? format.time(a.startedAt, false) : "" })}
+                      </p>
+                    )}
+                    <ul>
+                      {a.lines.map((c, i) => (
+                        <li key={i} className={CHECKS_STYLE[c.state]}>
+                          {c.at ? t("ga.liveLog.checksLine", { time: format.time(c.at), text: c.text }) : t("ga.liveLog.checks", { text: c.text })}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
                 ))}
-              </ul>
+              </div>
             )}
             {files.length > 0 && (
               <div data-testid={`files-${run.phase}`}>

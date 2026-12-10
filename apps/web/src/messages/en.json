@@ -431,7 +431,11 @@
       "toEnd": "Jump to end",
       "openFull": "Open full log"
     },
+    "log": {
+      "download": "Download log"
+    },
     "patch": {
+      "downloadShort": "Download patch",
       "download": "Download changes as patch",
       "saved": "({size}, saved on {at})",
       "howBefore": "In the project clone at the state of the default branch: ",
@@ -506,6 +510,8 @@
       "doneFailed": "Failed"
     },
     "liveLog": {
+      "attempt": "Attempt {n} · {time}",
+      "checksLine": "{time} Check before push: {text}",
       "checks": "Check before push: {text}",
       "changedFiles": "Changed files ({count}):",
       "title": "Live log",

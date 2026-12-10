@@ -8,6 +8,7 @@ import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { HTTPException } from "hono/http-exception";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { z } from "zod";
+import { formatRunLog, logFileName } from "./run-log-text.js";
 import { TASK_STATUSES } from "@quine/core";
 import type { AgentEvent, Task } from "@quine/plugin-sdk";
 import { SYSTEM, type Actor } from "./auth.js";
@@ -544,6 +545,20 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
     const id = c.req.param("id");
     if (!(await storage.runs.get(id))) throw notFound("Lauf", id);
     return c.json(await quine.history.read(id));
+  });
+  // Log eines Laufs als Textdatei (der Verlauf ist schon maskiert)
+  api.get("/runs/:id/log", async (c) => {
+    const run = await storage.runs.get(c.req.param("id"));
+    if (!run) throw notFound("Lauf", c.req.param("id"));
+    const history = await quine.history.read(run.id);
+    return new Response(formatRunLog(run, history.events, history.truncated), {
+      headers: {
+        "content-type": "text/plain; charset=utf-8",
+        "content-disposition": `attachment; filename="${logFileName(run.taskId, run.id)}"`,
+        "x-content-type-options": "nosniff",
+        "cache-control": "no-store",
+      },
+    });
   });
   api.get("/runs/:id", async (c) => {
     const run = await storage.runs.get(c.req.param("id"));

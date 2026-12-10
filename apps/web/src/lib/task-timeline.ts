@@ -9,6 +9,8 @@ export interface TimelineEntry {
   at: string;
   color: string;
   text: string;
+  /** gesetzt bei Einträgen zu einem Lauf (für die Download-Links) */
+  runId?: string;
 }
 
 const byTime = (a: Run, b: Run): number => (a.startedAt ?? a.finishedAt ?? "").localeCompare(b.startedAt ?? b.finishedAt ?? "");
@@ -50,9 +52,9 @@ export function buildTimeline(
   entries.push({ at: task.createdAt, color: GROUP_COLOR.plan, text: creator ? t("timeline.createdBy", { name: creator }) : t("timeline.created") });
 
   for (const run of runs) {
-    if (run.startedAt) entries.push({ at: run.startedAt, color: GROUP_COLOR.run, text: t("timeline.runStarted", { phase: phase(run) }) });
+    if (run.startedAt) entries.push({ at: run.startedAt, color: GROUP_COLOR.run, text: t("timeline.runStarted", { phase: phase(run) }), runId: run.id });
     const end = RUN_END[run.status];
-    if (run.finishedAt && end) entries.push({ at: run.finishedAt, color: end.color, text: t(end.key, { phase: phase(run) }) });
+    if (run.finishedAt && end) entries.push({ at: run.finishedAt, color: end.color, text: t(end.key, { phase: phase(run) }), runId: run.id });
     if (run.pullRequest) entries.push({ at: run.finishedAt ?? run.startedAt ?? task.createdAt, color: GROUP_COLOR.review, text: t("timeline.pullRequest", { number: run.pullRequest.number }) });
   }
 
