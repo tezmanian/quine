@@ -182,7 +182,7 @@ export const exportFileSchema = z
     exportedAt: z.string(),
     source: z.object({ quineVersion: z.string() }),
     included: z.array(z.enum(INCLUDED)),
-    global: z.object({ settings: settingValues }).optional(),
+    global: z.object({ settings: settingValues, workers: z.record(z.record(z.number())).optional() }).optional(),
     plugins: z.record(z.record(z.unknown())).optional(),
     users: z.array(exportedUserSchema).optional(),
     projects: z.array(exportedProjectSchema),

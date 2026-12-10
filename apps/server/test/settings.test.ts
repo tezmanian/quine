@@ -21,7 +21,8 @@ describe("GET/PATCH /api/settings", () => {
     const h = await setup();
     const r = await h.api<SettingsView>("GET", "/api/settings");
     expect(r.status).toBe(200);
-    expect(r.json.global["worker.concurrency"]).toEqual({ ui: null, default: 1 });
+    expect(r.json.global["worker.concurrency"]).toBeUndefined(); // je Worker, nicht global
+    expect(r.json.workerConcurrency).toEqual({ ui: {}, default: 1, min: 1, max: 8 });
     expect(r.json.global["agent.timeoutMs"]).toEqual({ ui: null, default: 7_200_000 });
     expect(r.json.global["snapshot.intervalMs"]).toEqual({ ui: null, default: 600_000 });
     expect(r.json.projects).toEqual({});
@@ -31,21 +32,20 @@ describe("GET/PATCH /api/settings", () => {
 
   it("setzt Werte, schreibt die Datei und setzt mit null zurück", async () => {
     const h = await setup();
-    const r = await h.api<SettingsView>("PATCH", "/api/settings", { "worker.concurrency": 4, "agent.timeoutMs": 3_600_000 });
+    const r = await h.api<SettingsView>("PATCH", "/api/settings", { "snapshot.intervalMs": 4_000, "agent.timeoutMs": 3_600_000 });
     expect(r.status).toBe(200);
-    expect(r.json.global["worker.concurrency"]?.ui).toBe(4);
-    expect(JSON.parse(readFileSync(join(h.dataDir, "settings.json"), "utf8")).global).toEqual({ "worker.concurrency": 4, "agent.timeoutMs": 3_600_000 });
+    expect(r.json.global["snapshot.intervalMs"]?.ui).toBe(4_000);
+    expect(JSON.parse(readFileSync(join(h.dataDir, "settings.json"), "utf8")).global).toEqual({ "snapshot.intervalMs": 4_000, "agent.timeoutMs": 3_600_000 });
 
-    const reset = await h.api<SettingsView>("PATCH", "/api/settings", { "worker.concurrency": null });
-    expect(reset.json.global["worker.concurrency"]?.ui).toBeNull();
+    const reset = await h.api<SettingsView>("PATCH", "/api/settings", { "snapshot.intervalMs": null });
+    expect(reset.json.global["snapshot.intervalMs"]?.ui).toBeNull();
     expect(reset.json.global["agent.timeoutMs"]?.ui).toBe(3_600_000); // unberührt
   });
 
   it.each([
-    [{ "worker.concurrency": 0 }, "worker.concurrency muss mindestens 1 sein"],
-    [{ "worker.concurrency": 9 }, "worker.concurrency darf höchstens 8 sein"],
-    [{ "worker.concurrency": 1.5 }, "ganze Zahl"],
-    [{ "worker.concurrency": "2" }, "muss eine Zahl sein"],
+    [{ "worker.concurrency": 2 }, "Unbekannte Einstellung: worker.concurrency"], // nur je Worker (PATCH /api/workers/:id/settings)
+    [{ "agent.timeoutMs": 1.5 }, "ganze Zahl"],
+    [{ "agent.timeoutMs": "2" }, "muss eine Zahl sein"],
     [{ "agent.timeoutMs": 59_999 }, "mindestens 1 Minute"],
     [{ "snapshot.intervalMs": -1 }, "nicht negativ"],
     [{ "gibtsnicht": 1 }, "Unbekannte Einstellung: gibtsnicht"],
@@ -62,11 +62,10 @@ describe("GET/PATCH /api/settings", () => {
   it("0 bei snapshot.intervalMs ist erlaubt (aus); alles oder nichts bei Fehlern", async () => {
     const h = await setup();
     expect((await h.api("PATCH", "/api/settings", { "snapshot.intervalMs": 0 })).status).toBe(200);
-    const bad = await h.api("PATCH", "/api/settings", { "worker.concurrency": 2, "agent.timeoutMs": 1 });
+    const bad = await h.api("PATCH", "/api/settings", { "snapshot.intervalMs": 2, "agent.timeoutMs": 1 });
     expect(bad.status).toBe(400);
     const r = await h.api<SettingsView>("GET", "/api/settings");
     expect(r.json.global["snapshot.intervalMs"]?.ui).toBe(0);
-    expect(r.json.global["worker.concurrency"]?.ui).toBeNull();
   });
 
   it("Werte je Projekt; unbekanntes Projekt: 404", async () => {
@@ -91,22 +90,22 @@ describe("GET/PATCH /api/settings", () => {
   it("schreibt atomar: kein Rest der temporären Datei, gleichzeitige Änderungen überschreiben sich nicht", async () => {
     const h = await setup();
     const results = await Promise.all([
-      h.api("PATCH", "/api/settings", { "worker.concurrency": 2 }),
+      h.api("PATCH", "/api/settings", { "board.maxCards": 2 }),
       h.api("PATCH", "/api/settings", { "agent.timeoutMs": 120_000 }),
       h.api("PATCH", "/api/settings", { "snapshot.intervalMs": 5 }),
     ]);
     expect(results.map((r) => r.status)).toEqual([200, 200, 200]);
-    expect(JSON.parse(readFileSync(join(h.dataDir, "settings.json"), "utf8")).global).toEqual({ "worker.concurrency": 2, "agent.timeoutMs": 120_000, "snapshot.intervalMs": 5 });
+    expect(JSON.parse(readFileSync(join(h.dataDir, "settings.json"), "utf8")).global).toEqual({ "board.maxCards": 2, "agent.timeoutMs": 120_000, "snapshot.intervalMs": 5 });
     expect(readdirSync(h.dataDir).filter((f) => f.endsWith(".tmp"))).toEqual([]);
   });
 
   it("Neustart behält die Werte", async () => {
     const dataDir = tempDir();
     const a = await setup({ config: { dataDir } });
-    await a.api("PATCH", "/api/settings", { "worker.concurrency": 5 });
+    await a.api("PATCH", "/api/settings", { "board.maxCards": 5 });
     await a.quine.close();
     const b = await setup({ config: { dataDir } });
-    expect((await b.api<SettingsView>("GET", "/api/settings")).json.global["worker.concurrency"]?.ui).toBe(5);
+    expect((await b.api<SettingsView>("GET", "/api/settings")).json.global["board.maxCards"]?.ui).toBe(5);
   });
 
   it("kaputte settings.json: Standardwerte, Warnung, Datei bleibt bis zum nächsten PATCH", async () => {
@@ -116,17 +115,17 @@ describe("GET/PATCH /api/settings", () => {
     const warnings: string[] = [];
     const h = await setup({ config: { dataDir }, logger: { debug() {}, info() {}, error() {}, warn: (m) => void warnings.push(m) } });
     expect(warnings.some((w) => w.includes("settings.json"))).toBe(true);
-    expect((await h.api<SettingsView>("GET", "/api/settings")).json.global["worker.concurrency"]?.ui).toBeNull();
+    expect((await h.api<SettingsView>("GET", "/api/settings")).json.global["board.maxCards"]?.ui).toBeNull();
     expect(readFileSync(file, "utf8")).toBe("{ kaputt");
-    expect((await h.api("PATCH", "/api/settings", { "worker.concurrency": 2 })).status).toBe(200);
-    expect(JSON.parse(readFileSync(file, "utf8")).global).toEqual({ "worker.concurrency": 2 });
+    expect((await h.api("PATCH", "/api/settings", { "board.maxCards": 2 })).status).toBe(200);
+    expect(JSON.parse(readFileSync(file, "utf8")).global).toEqual({ "board.maxCards": 2 });
   });
 
   it("settings.json mit ungültigem Wert wird ignoriert", async () => {
     const dataDir = tempDir();
-    writeFileSync(join(dataDir, "settings.json"), JSON.stringify({ global: { "worker.concurrency": 99 } }));
+    writeFileSync(join(dataDir, "settings.json"), JSON.stringify({ global: { "board.maxCards": 999 } }));
     const h = await setup({ config: { dataDir } });
-    expect((await h.api<SettingsView>("GET", "/api/settings")).json.global["worker.concurrency"]?.ui).toBeNull();
+    expect((await h.api<SettingsView>("GET", "/api/settings")).json.global["board.maxCards"]?.ui).toBeNull();
   });
 });
 
@@ -213,16 +212,16 @@ describe("POST /worker/settings", () => {
   it("resolve nimmt nur erreichbare Worker (jüngster erreichbarer gilt)", async () => {
     let now = new Date("2026-12-07T10:00:00Z");
     const svc = new SettingsService(tempDir(), { debug() {}, info() {}, warn() {}, error() {} }, async () => true, () => now);
-    const def = REGISTRY.find((d) => d.key === "worker.concurrency")!;
-    const rep = (workerId: string, value: number) => ({ workerId, effective: { "worker.concurrency": { value, source: "env" as const }, "agent.timeoutMs": { value: 60_000, source: "env" as const } } });
-    await svc.report(rep("alt", 7));
+    const def = REGISTRY.find((d) => d.key === "agent.timeoutMs")!;
+    const rep = (workerId: string, value: number) => ({ workerId, effective: { "worker.concurrency": { value: 1, source: "env" as const }, "agent.timeoutMs": { value, source: "env" as const } } });
+    await svc.report(rep("alt", 70_000));
     now = new Date("2026-12-07T10:03:00Z");
-    await svc.report(rep("neu", 4));
-    expect(svc.resolve(def)).toEqual({ value: 4, source: "worker", workerSource: "env" });
-    now = new Date("2026-12-07T10:07:00Z"); // "alt" und "neu" (4:00 min) ... "neu" noch erreichbar
-    expect(svc.resolve(def).value).toBe(4);
+    await svc.report(rep("neu", 80_000));
+    expect(svc.resolve(def)).toEqual({ value: 80_000, source: "worker", workerSource: "env" });
+    now = new Date("2026-12-07T10:07:00Z"); // "neu" (4:00 min) noch erreichbar
+    expect(svc.resolve(def).value).toBe(80_000);
     now = new Date("2026-12-07T10:09:00Z"); // beide nicht mehr erreichbar
-    expect(svc.resolve(def)).toEqual({ value: 1, source: "default" });
+    expect(svc.resolve(def)).toEqual({ value: 7_200_000, source: "default" });
   });
 
   it("ungültige Meldung: 400", async () => {

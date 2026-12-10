@@ -172,7 +172,7 @@ export async function prepareWorker(options: StartOptions = {}): Promise<Prepare
   };
   // Die Meldung enthält die laufenden Jobs; sie kennt nur der Worker, der selbst die Einstellungen braucht (daher der Verweis).
   const self: { worker?: Worker } = {};
-  const settings = new WorkerSettings({ api, base, log, running: () => self.worker?.runningJobs() ?? [] });
+  const settings = new WorkerSettings({ api, base, log, ...(config.workerId ? { workerId: config.workerId } : {}), running: () => self.worker?.runningJobs() ?? [] });
   const worker = new Worker({
     api,
     settings,
