@@ -256,6 +256,8 @@ export interface RunReview {
   at: string;
   findings: ReviewFinding[];
   notice: string | null;
+  /** Dieses Review löste eine Nachbesserung aus: Runde `round` von `of` (`review.agent` = `fix`, Entscheidung 0027 C) */
+  fix?: { round: number; of: number } | null;
 }
 
 // ---- Export und Import (Entscheidung 0024); gespiegelt von `apps/server/src/transfer/import.ts` und `format.ts`

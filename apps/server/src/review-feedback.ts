@@ -91,6 +91,7 @@ const CONVERSATION = "issue";
 
 export class ReviewFeedbackIntake {
   private tasks: Pick<TaskService, "requestChanges"> | undefined;
+  private onOrder: ((taskId: string) => Promise<void>) | undefined;
   private state: State | undefined;
   private loading: Promise<State> | undefined;
   /** Schreibvorgänge nacheinander */
@@ -122,6 +123,11 @@ export class ReviewFeedbackIntake {
   /** `TaskService` entsteht nach `PullRequests` und wird nachgereicht. */
   setTasks(tasks: Pick<TaskService, "requestChanges">): void {
     this.tasks = tasks;
+  }
+
+  /** Der Review-Agent (Zähler der Nachbesserungsrunden, Entscheidung 0027 C) entsteht nach diesem Objekt; ein /quine-Auftrag setzt ihn zurück. */
+  setOnOrder(fn: ((taskId: string) => Promise<void>) | undefined): void {
+    this.onOrder = fn;
   }
 
   private noteOnce(key: string): boolean {
@@ -250,6 +256,7 @@ export class ReviewFeedbackIntake {
       if (fix.kind === "conflict") t.conflictHeads[baseSha] = "requested";
       t.pendingFix = fix;
     });
+    await this.onOrder?.(task.id).catch((error: unknown) => this.deps.log.warn("review-agent.json: Zähler konnte nicht zurückgesetzt werden", { taskId: task.id, message: (error instanceof Error ? error.message : String(error)).split("\n")[0] }));
     await this.dropPending(task.id, new Set(used.map((o) => o.id)));
     this.deps.log.info("Aufträge aus dem Pull Request: Nachbesserungs-Job wird eingestellt", { taskId: task.id, art: fix.kind, anzahl: used.length, commit: headSha.slice(0, 12) });
     await this.deps.ci.queueFix(task.id, fix);

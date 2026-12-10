@@ -43,7 +43,7 @@ describe("Register: neue Einstellung nur per Eintrag", () => {
     const h = await setup({ settingsRegistry: registry });
     const p = await h.project();
     const get = await h.api<ProjectSettings>("GET", `/api/projects/${p.id}/settings`);
-    expect(get.json.settings.map((s) => s.key)).toEqual(["snapshot.intervalMs", "checks.mode", "checks.command", "checks.maxRounds", "checks.timeoutMinutes", "sandbox.setupCommand", "sandbox.setupTimeoutMinutes", "ci.maxFixAttempts", "fix.maxRuns", "conflicts.autoResolve", "secrets.patterns", "project.paused", "deps.planEarly", "decisions.record", "decisions.path", "prompts.planner", "prompts.implementer", "prompts.reviewer", "review.agent", "review.changes", "board.archiveAfterDays", "board.maxCards", "board.archive.done", "board.archive.failed", "board.archive.cancelled", "board.archive.rejected", "test.retries", "test.budget"]);
+    expect(get.json.settings.map((s) => s.key)).toEqual(["snapshot.intervalMs", "checks.mode", "checks.command", "checks.maxRounds", "checks.timeoutMinutes", "sandbox.setupCommand", "sandbox.setupTimeoutMinutes", "ci.maxFixAttempts", "fix.maxRuns", "conflicts.autoResolve", "secrets.patterns", "project.paused", "deps.planEarly", "decisions.record", "decisions.path", "prompts.planner", "prompts.implementer", "prompts.reviewer", "review.agent", "review.changes", "review.fixRounds", "board.archiveAfterDays", "board.maxCards", "board.archive.done", "board.archive.failed", "board.archive.cancelled", "board.archive.rejected", "test.retries", "test.budget"]);
 
     for (const [value, text] of [[1, "mindestens 2"], [6, "höchstens 5"], [2.5, "ganze Zahl"], ["3", "muss eine Zahl sein"]] as const) {
       const bad = await h.api<ErrorReply>("PATCH", `/api/projects/${p.id}/settings`, { "test.retries": value });
@@ -250,7 +250,7 @@ describe("GET/PATCH /api/projects/:id/settings", () => {
     const r = await h.api<ProjectSettings>("GET", `/api/projects/${p.id}/settings`);
     expect(r.status).toBe(200);
     expect(r.json.project).toEqual({ name: "Alpha", automation: "autopilot", intakeLabel: "bitte", trackerPlugin: null, maxParallelRuns: 5 });
-    expect(r.json.settings.map((s) => s.key)).toEqual(["snapshot.intervalMs", "checks.mode", "checks.command", "checks.maxRounds", "checks.timeoutMinutes", "sandbox.setupCommand", "sandbox.setupTimeoutMinutes", "ci.maxFixAttempts", "fix.maxRuns", "conflicts.autoResolve", "secrets.patterns", "project.paused", "deps.planEarly", "decisions.record", "decisions.path", "prompts.planner", "prompts.implementer", "prompts.reviewer", "review.agent", "review.changes", "board.archiveAfterDays", "board.maxCards", "board.archive.done", "board.archive.failed", "board.archive.cancelled", "board.archive.rejected"]); // worker.* nur global
+    expect(r.json.settings.map((s) => s.key)).toEqual(["snapshot.intervalMs", "checks.mode", "checks.command", "checks.maxRounds", "checks.timeoutMinutes", "sandbox.setupCommand", "sandbox.setupTimeoutMinutes", "ci.maxFixAttempts", "fix.maxRuns", "conflicts.autoResolve", "secrets.patterns", "project.paused", "deps.planEarly", "decisions.record", "decisions.path", "prompts.planner", "prompts.implementer", "prompts.reviewer", "review.agent", "review.changes", "review.fixRounds", "board.archiveAfterDays", "board.maxCards", "board.archive.done", "board.archive.failed", "board.archive.cancelled", "board.archive.rejected"]); // worker.* nur global
   });
 
   it("ändert Projektfelder über updateProject und Registerwerte in einem Aufruf", async () => {
@@ -492,7 +492,7 @@ describe("review.agent: Typ choice (Entscheidung 0022, Baustein C)", () => {
     const h = await setup();
     const r = await h.api<SettingsView>("GET", "/api/settings");
     const entry = r.json.registry.find((e) => e.key === "review.agent");
-    expect(entry).toMatchObject({ scope: "project", type: "choice", default: "off", options: ["off", "advise", "gate"], section: "review" });
+    expect(entry).toMatchObject({ scope: "project", type: "choice", default: "off", options: ["off", "advise", "gate", "fix"], section: "review" });
     expect(entry).not.toHaveProperty("schema");
     expect(r.json.global).not.toHaveProperty("review.agent");
   });
@@ -504,7 +504,7 @@ describe("review.agent: Typ choice (Entscheidung 0022, Baustein C)", () => {
     for (const bad of ["GATE", "an", "", 1, true, {}]) {
       const r = await h.api<ErrorReply>("PATCH", `/api/projects/${p.id}/settings`, { "review.agent": bad });
       expect(r.status).toBe(400);
-      expect(r.json.error.message).toContain("review.agent muss off, advise oder gate sein");
+      expect(r.json.error.message).toContain("review.agent muss off, advise, gate oder fix sein");
     }
     expect(h.quine.settings.resolve(def, p.id)).toEqual({ value: "off", source: "default" });
     const gate = await h.api<ProjectSettings>("PATCH", `/api/projects/${p.id}/settings`, { "review.agent": "gate" });
@@ -512,6 +512,29 @@ describe("review.agent: Typ choice (Entscheidung 0022, Baustein C)", () => {
     expect(h.quine.settings.resolve(def, p.id)).toEqual({ value: "gate", source: "project" });
     await h.api("PATCH", `/api/projects/${p.id}/settings`, { "review.agent": null });
     expect(h.quine.settings.resolve(def, p.id)).toEqual({ value: "off", source: "default" });
+  });
+});
+
+describe("review.fixRounds: Zahl 0–3 (Entscheidung 0027, Baustein C)", () => {
+  const def = REGISTRY.find((e) => e.key === "review.fixRounds")!;
+
+  it("Register: int, nur je Projekt, Standard 1, 0–3, Abschnitt review", async () => {
+    const h = await setup();
+    const r = await h.api<SettingsView>("GET", "/api/settings");
+    expect(r.json.registry.find((e) => e.key === "review.fixRounds")).toMatchObject({ scope: "project", type: "int", default: 1, min: 0, max: 3, section: "review", zeroMeansOff: true });
+    expect(h.quine.settings.resolve(def, (await h.project()).id)).toEqual({ value: 1, source: "default" });
+  });
+
+  it("ungültige Werte: 400 mit deutscher Meldung; 0 und 3 gelten", async () => {
+    const h = await setup();
+    const p = await h.project();
+    const patch = (v: unknown) => h.api<ErrorReply>("PATCH", `/api/projects/${p.id}/settings`, { "review.fixRounds": v });
+    expect((await patch(4)).json.error.message).toContain("review.fixRounds darf höchstens 3 sein");
+    expect((await patch(-1)).json.error.message).toContain("review.fixRounds darf nicht negativ sein");
+    expect((await patch(1.5)).json.error.message).toContain("review.fixRounds muss eine ganze Zahl sein");
+    expect((await patch(0)).status).toBe(200);
+    expect(h.quine.settings.resolve(def, p.id)).toEqual({ value: 0, source: "project" });
+    expect((await patch(3)).status).toBe(200);
   });
 });
 

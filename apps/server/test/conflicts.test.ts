@@ -257,4 +257,15 @@ describe("Ergebnis ohne Push", () => {
     expect(fixSchema.safeParse({ kind: "conflict", attempt: 1, headSha: SHA3 }).success).toBe(false);
     void h;
   });
+
+  it("kind review-agent (Entscheidung 0027, C): gültig, zu langer text und fehlende Felder werden abgelehnt", async () => {
+    const { fixSchema } = await import("../src/ci-repair.js");
+    const { MAX_REVIEW_TEXT } = await import("../src/quine-commands.js");
+    const ok = { kind: "review-agent", attempt: 1, headSha: SHA3, text: "- [wichtig] a.ts: x", round: 1, rounds: 2 };
+    expect(fixSchema.parse(ok)).toEqual(ok);
+    expect(fixSchema.safeParse({ ...ok, text: "x".repeat(MAX_REVIEW_TEXT + 1) }).success).toBe(false);
+    expect(fixSchema.safeParse({ ...ok, text: "" }).success).toBe(false);
+    expect(fixSchema.safeParse({ ...ok, round: undefined }).success).toBe(false);
+    expect(fixSchema.safeParse({ ...ok, headSha: "abc" }).success).toBe(false);
+  });
 });

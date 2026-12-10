@@ -346,6 +346,8 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   review.setTasks(tasks);
   conflicts.setTasks(tasks);
   reviewAgent.setTasks(tasks);
+  reviewAgent.setFixes(ci);
+  review.setOnOrder((taskId) => reviewAgent.resetGate(taskId));
   tasks.setReviewAgent(reviewAgent);
   scheduler.setReviewSource(reviewAgent);
   // Verlässt eine Aufgabe `in-review`, werden offene Läufe des Review-Agenten abgebrochen.
