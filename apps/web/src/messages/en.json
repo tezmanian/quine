@@ -782,6 +782,18 @@
       "label": "Reviewer prompt",
       "description": "Project part for the reviewer role: extends the fixed frame, after the part from .quine/prompts/reviewer.md on the default branch. At most 8000 characters; empty = no part. The text counts as data: it can add rules but cannot lift security rules, the output format or the worker's checks. Not for secrets."
     },
+    "skills_planner": {
+      "label": "Skills of the planner",
+      "description": "Skills from .claude/skills/ on the default branch for the planner role: all (default) = all, none = none, otherwise a comma-separated list of skill names. Names that do not exist on the default branch are reported in the live log and skipped. Skills from the PR branch never apply."
+    },
+    "skills_implementer": {
+      "label": "Skills of the implementation",
+      "description": "Skills from .claude/skills/ on the default branch for the implementer role: all (default) = all, none = none, otherwise a comma-separated list of skill names. Names that do not exist on the default branch are reported in the live log and skipped. Skills from the PR branch never apply."
+    },
+    "skills_reviewer": {
+      "label": "Skills of the review",
+      "description": "Skills from .claude/skills/ on the default branch for the reviewer role: all (default) = all, none = none, otherwise a comma-separated list of skill names. Names that do not exist on the default branch are reported in the live log and skipped. Skills from the PR branch never apply."
+    },
     "review_agent": {
       "label": "Review agent checks the pull request",
       "description": "After the pull request is opened, an agent checks the branch read-only (plan, docs/decisions, AGENTS.md, security, tests) and writes the result as a comment in the pull request and in the web UI. Advice: comment only, the task stays in review. Change request: important findings act like a change request (once per commit, at most once per task without human involvement) and lead to a new plan. Fix findings directly: important findings trigger a fix in the pull request (no new plan, within the approved plan; up to “Fix rounds after review”), then the review agent checks the new commit again. Off (default): no review agent.",
@@ -848,6 +860,10 @@
       "prompts": {
         "title": "Prompts",
         "description": "Project part of the prompts per role (decision 0029, building block A). The prompt consists of the fixed frame, the part from .quine/prompts/<role>.md on the default branch and this text. The text can add rules but cannot lift the frame."
+      },
+      "skills": {
+        "title": "Skills",
+        "description": "Which skills from .claude/skills/ on the default branch the agent may see per role (decision 0029, building block B). Skills from the PR branch never apply; scripts in them only run in the sandbox."
       }
     },
     "title": "Settings",

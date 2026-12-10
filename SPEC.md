@@ -77,6 +77,16 @@ Entscheidung 0029, Baustein A. Der Prompt jeder Rolle besteht aus drei Teilen in
 - **Einstellungs-Teil:** `prompts.<rolle>`, höchstens 8000 Zeichen, nur je Projekt. Jede Änderung steht im Verlauf (Benutzer, Zeit, gesetzt oder zurückgesetzt, Länge); der **Text selbst wird nicht protokolliert**, weil dort Secrets stehen könnten. Eintragen sollte man dort keine.
 - **Web-UI:** Auf der Projektseite (Einstellungen, Abschnitt „Prompts“) zeigt jede Rolle den festen Rahmen (lesend, als Zusammenfassung), den Repo-Teil als Pfad mit Link (der Inhalt wird nicht angezeigt) und den Einstellungs-Teil als mehrzeiliges Feld mit Zeichenzähler und dem Verlauf darunter.
 
+## Skills aus dem Repo
+
+Entscheidung 0029, Baustein B. Skills (Format von Claude Code) liegen im Repo unter `.claude/skills/<name>/SKILL.md`. Welche davon der Agent einer Rolle sieht, steht je Projekt in `skills.planner`, `skills.implementer` und `skills.reviewer`.
+
+- **Werte:** `all` (Standard, alle Skills im Standard-Branch), `none` (keine) oder eine Komma-Liste von Skill-Namen (`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`, höchstens 1000 Zeichen; `all`/`none` nur allein). Leerraum, leere Teile und Duplikate werden ignoriert. Der Server prüft nur die Form (er kennt das Repo nicht); Namen, die es im Standard-Branch nicht gibt, werden im Live-Log gemeldet (Zeile mit „Skills:“) und übergangen, kein Abbruch. Ist keiner der gewünschten Skills vorhanden, gilt `none`.
+- **Rollen:** plan → `planner`, build (auch Nachbesserung, Konflikt, CI-Reparatur, Prüfungen vor dem Push) → `implementer`, review → `reviewer`.
+- **Quelle:** nur der **Standard-Branch** (`origin/HEAD`), nie der PR-Branch oder der Arbeitsbaum: Ein PR kann seine eigenen Skills nicht ändern. Gelesen wird einmal je Job, vor dem Agent. Ohne Klon auf dem Host oder bei nicht lesbarem Standard-Branch gilt `none` mit Hinweis (fail closed). Ein Wert, den der Worker nicht versteht, gilt als `none` (nicht als `all`), mit Hinweis.
+- **Vertrauen:** wie bei `AGENTS.md`: Skills gehören zum Projekt. Skripte darin laufen nur in der Sandbox mit denselben Grenzen. Erlaubt ist nur das Werkzeug `Skill` für die erlaubten Skills; bei `none` bleibt es abgelehnt.
+- **Agent-Plugins:** Das Plugin Claude Code setzt es um (siehe sein README); andere Plugins dürfen `AgentTask.skills` ignorieren, der Worker meldet das beim Start einmal als Warnung.
+
 ## Gescheiterte Builds: Patch statt verlorener Arbeit
 
 Scheitert ein Build, nachdem die Sandbox angelegt wurde (Agent, Zeitlimit, Commit, Push, Pull Request, Beenden des Workers), geht seine Arbeit nicht mit der Sandbox verloren: Der Worker sichert die Änderungen im Klon als Patch (ohne `.quine/`, höchstens `QUINE_PATCH_MAX_BYTES`, 20 MiB; ein Patch mit bekannten Secret-Werten oder, bei `secrets.patterns` = `block`, Secret-Mustern wird verworfen) und lädt ihn beim Server hoch. Der Server hebt ihn pro Lauf auf, bis ihn jemand in der Web-UI löscht; dort gibt es beim gescheiterten Lauf den Download, das Löschen und eine kurze Anleitung (`git am` / `git apply`). Bricht der Mensch die Aufgabe ab, entsteht kein Patch. Ein neuer Versuch desselben Laufs überschreibt den Patch. Verbindlich: [Entscheidung 0019](docs/decisions/0019-einstellungen-und-sicherung-von-laeufen.md), Baustein A.
@@ -114,6 +124,7 @@ Der Menüpunkt „Einstellungen“ der Web-UI (Entscheidung 0019, Baustein B) st
 | `merge.alwaysHuman` | Glob-Liste (eine Zeile je Muster, `**` über Ordner, `*` und `?` nie über `/`, Groß-/Kleinschreibung egal): Pull Requests, die eine passende Datei ändern, mergt nie Quine; nur je Projekt, mehrzeiliges Feld | Text, höchstens 4000 Zeichen | `packages/plugin-sdk/**`, `.github/**`, `docs/decisions/**`, `AGENTS.md`, `CLAUDE.md`, `.quine/**`, `deploy/**` |
 | `review.fixRounds` | Bei `review.agent = fix`: Nachbesserungen je Aufgabe, die der Review-Agent auslöst (zählen in `fix.maxRuns` mit; ein Mensch setzt zurück); nur je Projekt | 0–3 (0 = nie) | `1` |
 | `prompts.planner`, `prompts.implementer`, `prompts.reviewer` | Projektteil des Prompts der Rolle (Abschnitt „Prompts je Rolle“); nur je Projekt, Abschnitt „Prompts“, mehrzeiliges Feld | Text, höchstens 8000 Zeichen; leer = kein Teil; wird nicht verändert (kein Trimmen) | leer |
+| `skills.planner`, `skills.implementer`, `skills.reviewer` | Skills aus `.claude/skills/` des Standard-Branches je Rolle (Abschnitt „Skills aus dem Repo“); nur je Projekt, Abschnitt „Skills“ | `all`, `none` oder Komma-Liste gültiger Skill-Namen, höchstens 1000 Zeichen | `all` |
 | `checks.mode` | Prüfungen vor dem Push (Abschnitt „Prüfungen vor dem Push“); nur je Projekt | `off` (keine lokalen Prüfungen), `agent` (Agent prüft selbst), `enforce` (Worker erzwingt) | `agent` |
 | `checks.command` | Prüfbefehl für `enforce`, läuft nur in der Sandbox; nur je Projekt | Text, höchstens 1000 Zeichen | leer |
 | `checks.maxRounds` | Nachbesserungen des Agents bei roter Prüfung, 0 = keine; nur je Projekt | ganze Zahl 0 bis 3 | 1 |

@@ -782,6 +782,18 @@
       "label": "Prompt des Reviews",
       "description": "Projektteil für die Rolle reviewer: ergänzt den festen Rahmen, nach dem Teil aus .quine/prompts/reviewer.md im Standard-Branch. Höchstens 8000 Zeichen; leer = kein Teil. Der Text gilt als Daten: Er kann Regeln ergänzen, aber Sicherheitsregeln, Ausgabeformat und Prüfungen des Workers nicht aufheben. Nicht für Secrets."
     },
+    "skills_planner": {
+      "label": "Skills des Planers",
+      "description": "Skills aus .claude/skills/ im Standard-Branch für die Rolle planner: all (Standard) = alle, none = keine, sonst eine Komma-Liste von Skill-Namen. Namen, die es im Standard-Branch nicht gibt, werden im Live-Log gemeldet und übergangen. Skills aus dem PR-Branch gelten nie."
+    },
+    "skills_implementer": {
+      "label": "Skills der Umsetzung",
+      "description": "Skills aus .claude/skills/ im Standard-Branch für die Rolle implementer: all (Standard) = alle, none = keine, sonst eine Komma-Liste von Skill-Namen. Namen, die es im Standard-Branch nicht gibt, werden im Live-Log gemeldet und übergangen. Skills aus dem PR-Branch gelten nie."
+    },
+    "skills_reviewer": {
+      "label": "Skills des Reviews",
+      "description": "Skills aus .claude/skills/ im Standard-Branch für die Rolle reviewer: all (Standard) = alle, none = keine, sonst eine Komma-Liste von Skill-Namen. Namen, die es im Standard-Branch nicht gibt, werden im Live-Log gemeldet und übergangen. Skills aus dem PR-Branch gelten nie."
+    },
     "review_agent": {
       "label": "Review-Agent prüft den Pull Request",
       "description": "Nach dem Öffnen des Pull Requests prüft ein Agent den Branch nur lesend (Plan, docs/decisions, AGENTS.md, Sicherheit, Tests) und schreibt das Ergebnis als Kommentar in den Pull Request und in die Web-UI. Hinweis: nur Kommentar, die Aufgabe bleibt in Prüfung. Änderungswunsch: Wichtige Befunde wirken wie ein Änderungswunsch (einmal je Commit, höchstens einmal je Aufgabe ohne menschliches Zutun) und führen über einen neuen Plan. Befunde direkt nachbessern: Wichtige Befunde lösen eine Nachbesserung im Pull Request aus (ohne neuen Plan, im Rahmen des freigegebenen Plans; bis zu „Nachbesserungsrunden nach Review“), danach prüft der Review-Agent den neuen Commit erneut. Aus (Standard): kein Review-Agent.",
@@ -848,6 +860,10 @@
       "prompts": {
         "title": "Prompts",
         "description": "Projektteil der Prompts je Rolle (Entscheidung 0029, Baustein A). Der Prompt besteht aus dem festen Rahmen, dem Teil aus .quine/prompts/<rolle>.md im Standard-Branch und diesem Text. Der Text kann Regeln ergänzen, aber den Rahmen nicht aufheben."
+      },
+      "skills": {
+        "title": "Skills",
+        "description": "Welche Skills aus .claude/skills/ im Standard-Branch der Agent je Rolle sehen darf (Entscheidung 0029, Baustein B). Skills aus dem PR-Branch gelten nie; Skripte darin laufen nur in der Sandbox."
       }
     },
     "title": "Einstellungen",

@@ -98,7 +98,7 @@ export interface StringSettingDef extends SettingDefBase {
   type: "string";
   default: string;
   maxLength: number;
-  format?: "repo-path";
+  format?: "repo-path" | "skill-list";
   /** Mehrzeiliger Text (Textarea) */
   multiline?: boolean;
 }

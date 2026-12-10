@@ -135,8 +135,8 @@ describe("Ende-zu-Ende: Reparatur der roten CI (Entscheidung 0022)", () => {
 });
 
 const statusOf = async (s: Stack, id: string): Promise<string> => (await s.getTask(id)).status;
-// Hinweise zu den Prompt-Dateien (Prompts: …) sind hier nicht Gegenstand der Prüfung
-const runEvents = (s: Stack, runId: string) => s.events.flatMap((e) => (e.type === "run.event" && e.runId === runId && !(e.event.type === "message" && e.event.text.startsWith("Prompts:")) ? [e.event] : []));
+// Hinweise zu den Prompt-Dateien (Prompts: …) und zu den Skills (Skills: …) sind hier nicht Gegenstand der Prüfung
+const runEvents = (s: Stack, runId: string) => s.events.flatMap((e) => (e.type === "run.event" && e.runId === runId && !(e.event.type === "message" && (e.event.text.startsWith("Prompts:") || e.event.text.startsWith("Skills:"))) ? [e.event] : []));
 
 describe("Ende-zu-Ende: Aufgabe von der Planung bis zur Prüfung", () => {
   it("plan-Job und build-Job laufen mit Fake-Agent und Fake-Sandbox gegen den Test-Server", async () => {
@@ -552,7 +552,8 @@ describe("Ende-zu-Ende: Abbruch, Sperre, Herzschlag", () => {
     await s.start();
     await waitFor(async () => (await statusOf(s, t.id)) === "awaiting-approval", 8000);
     // Während der Agent Ereignisse liefert, braucht es keinen Herzschlag. Davor (Klon der Sandbox anlegen) kann einer nötig sein.
-    const firstEvents = s.requests.findIndex((r) => r.path.endsWith("/events"));
+    // Vor dem Agent melden Worker-Hinweise („Prompts: …“, „Skills: …“) schon Ereignisse; maßgeblich sind die des Agents.
+    const firstEvents = s.requests.findIndex((r) => r.path.endsWith("/events") && JSON.stringify(r.body).includes("schritt 0"));
     const lateBeats = s.requests.map((r, i) => (r.path.endsWith("/heartbeat") && i > firstEvents ? i : -1)).filter((i) => i >= 0);
     expect(firstEvents).toBeGreaterThanOrEqual(0);
     expect(lateBeats).toEqual([]);
