@@ -93,6 +93,20 @@ export class PushError extends Error {
   }
 }
 
+/**
+ * Der Hoster hat den Push abgelehnt, weil der Branch inzwischen neuere Commits hat, die der Klon nicht kennt (`fetch first`,
+ * `non-fast-forward`, `stale info`). Der Lauf ist dann überholt: kein Force, kein Rebase. Jede andere Ablehnung bleibt ein `PushError`.
+ */
+export class PushRejectedError extends PushError {
+  constructor(message: string) {
+    super(message);
+    this.name = "PushRejectedError";
+  }
+}
+
+/** Marker der Ablehnung wegen eines bewegten Branches (Ausgabe von `git push`, `LC_ALL=C`); `[remote rejected]` (Hook, Berechtigung) zählt nicht. */
+const MOVED_RE = /\[rejected\]\s*\((fetch first|non-fast-forward|stale info)\)/;
+
 const firstLine = (text: string, max = 400): string => {
   const line = text.split(/\r?\n/).map((l) => l.trim()).find((l) => l !== "") ?? "";
   return line.length > max ? `${line.slice(0, max - 1)}…` : line;
@@ -374,7 +388,11 @@ export async function commitAndPush(input: CommitAndPushInput): Promise<CommitAn
       { ...input.auth },
       180_000,
     );
-    if (push.code !== 0) throw fail("Der Push ist fehlgeschlagen", push);
+    if (push.code !== 0) {
+      const error = fail("Der Push ist fehlgeschlagen", push);
+      if (MOVED_RE.test(`${push.stdout}\n${push.stderr}`)) throw new PushRejectedError(error.message);
+      throw error;
+    }
     input.log.info("Branch gepusht", { branch: input.branch, commit: sha.slice(0, 12) });
   };
 

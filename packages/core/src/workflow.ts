@@ -60,7 +60,8 @@ export const AUTOMATION_LEVELS = ["suggest", "semi-auto", "autopilot"] as const 
 
 /**
  * Endzustände: kein Ereignis führt hinaus. `failed` und `cancelled` sind über
- * `retry` verlassbar (Entscheidung 0025).
+ * `retry` verlassbar (Entscheidung 0025). `failed` ist zusätzlich über `merged` verlassbar: Wurde der PR trotz Fehlschlag
+ * gemergt (z. B. von Hand fertiggestellt), ist die Aufgabe erledigt.
  */
 export const TERMINAL_STATUSES: ReadonlySet<TaskStatus> = new Set<TaskStatus>(["done"]);
 
@@ -115,6 +116,8 @@ const TRANSITIONS: Readonly<Record<TaskStatus, Partial<Record<WorkflowEvent, Tar
   queued: { "run-started": "running", replan: "planning", ...PR_ENDED },
   running: { "run-paused": "queued", "run-succeeded": "in-review", "run-failed": "failed", ...PR_ENDED },
   failed: {
+    // Nur `merged`, nicht `pr-closed`: Ein ohne Merge geschlossener PR ändert an einer fehlgeschlagenen Aufgabe nichts.
+    merged: "done",
     retry: ({ context, event }) => {
       if (context.hasApprovedPlan === undefined) throw new MissingWorkflowContextError(event, "hasApprovedPlan");
       return context.hasApprovedPlan ? "queued" : "planning";

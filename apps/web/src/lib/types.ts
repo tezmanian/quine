@@ -95,6 +95,8 @@ export interface StringSettingDef extends SettingDefBase {
   default: string;
   maxLength: number;
   format?: "repo-path";
+  /** Mehrzeiliger Text (Textarea) */
+  multiline?: boolean;
 }
 
 
@@ -152,6 +154,16 @@ export type ProjectSettingEntry = SettingDef & {
   own: SettingValue | null;
   global: SettingValue | null;
 };
+
+/** Eintrag im Verlauf der Prompt-Änderungen (nie der Text, nur Länge); neueste zuerst */
+export interface SettingsHistoryEntry {
+  key: string;
+  action: "set" | "reset";
+  length?: number;
+  by: string;
+  byId: string;
+  at: string;
+}
 
 export interface ProjectSettingsView {
   projectId: string;

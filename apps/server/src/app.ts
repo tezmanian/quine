@@ -427,6 +427,12 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
     return { projectId: id, project: { name, automation, intakeLabel, trackerPlugin: trackerPlugin ?? null, maxParallelRuns }, settings: await quine.settings.projectEntries(id) };
   };
   api.get("/projects/:id/settings", async (c) => c.json(await projectSettings(c.req.param("id"))));
+  // Verlauf der Änderungen an prompts.* (wer, wann; nie der Text), neueste zuerst
+  api.get("/projects/:id/settings/history", async (c) => {
+    const id = c.req.param("id");
+    if (!(await storage.projects.get(id))) throw notFound("Projekt", id);
+    return c.json({ projectId: id, entries: await quine.settings.historyOf(id) });
+  });
   api.patch("/projects/:id/settings", async (c) => {
     const id = c.req.param("id");
     if (!(await storage.projects.get(id))) throw notFound("Projekt", id);
@@ -437,7 +443,7 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
     const values = quine.settings.parseProjectValues(Object.fromEntries(Object.entries(body).filter(([k]) => !fieldKeys.includes(k))));
     tasks.checkProjectPatch(fields);
     if (Object.keys(fields).length > 0) await tasks.updateProject(id, fields);
-    if (Object.keys(values).length > 0) await quine.settings.updateProjectValues(id, values);
+    if (Object.keys(values).length > 0) await quine.settings.updateProjectValues(id, values, actorOf(c));
     return c.json(await projectSettings(id));
   });
 
@@ -566,7 +572,7 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
 
   // ---- Einstellungen (Entscheidung 0019, Baustein B): nur die in der UI gesetzten Werte; `null` setzt zurück
   api.get("/settings", async (c) => c.json(await quine.settings.view()));
-  api.patch("/settings", async (c) => c.json(await quine.settings.update(await readBody(c, z.unknown()))));
+  api.patch("/settings", async (c) => c.json(await quine.settings.update(await readBody(c, z.unknown()), actorOf(c))));
 
   // ---- Export (Entscheidung 0024): fertige, auf Secrets geprüfte Datei als Download; die Temp-Datei verschwindet danach, auch bei Abbruch
   api.post("/export", async (c) => {
