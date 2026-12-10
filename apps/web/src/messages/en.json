@@ -34,7 +34,8 @@
     "projectPaused": "Project paused",
     "projectResumed": "Project resumed",
     "unexpected": "Unexpected error in the web interface",
-    "pluginNotFound": "Plugin {name} not found"
+    "pluginNotFound": "Plugin {name} not found",
+    "netCheckRequested": "Check requested: the worker runs it on its next poll (up to a minute); reload the page afterwards."
   },
   "meta": {
     "description": "Give tasks to coding agents, approve plans, review results"
@@ -338,7 +339,8 @@
       "status": "Status",
       "slots": "Slots",
       "values": "Effective values",
-      "jobs": "Jobs"
+      "jobs": "Jobs",
+      "net": "Sandbox network"
     },
     "status": {
       "reachable": "reachable",
@@ -1016,6 +1018,25 @@
       "update-limit": "The pull request is not up to date, but the limit for fixes is reached.",
       "head-changed": "The head of the pull request changed; the check starts over.",
       "branch-protection": "The host does not allow the merge (protection rules, approval or permissions); a human has to merge."
+    }
+  },
+  "net": {
+    "check": "Check network now",
+    "ok": "All allowed hosts reachable",
+    "unknown": "Not checked yet",
+    "warn": "Sandbox: {host} not reachable ({reason})",
+    "warnError": "Sandbox: network self-test not possible ({error})",
+    "hintNoRegistry": "Note: registry.npmjs.org is not allowed for the sandbox. Projects with a package.json cannot install packages then (QUINE_NETWORK_EXTRA of the worker).",
+    "notChecked": "Not checked (wildcard): {hosts}",
+    "checkedAt": "checked: {at}",
+    "reason": {
+      "not-allowed": "host not allowed",
+      "not-public": "address not public",
+      "dns": "name not resolvable",
+      "timeout": "timeout",
+      "port": "port not allowed",
+      "error": "error",
+      "not-checked": "not checked"
     }
   }
 }

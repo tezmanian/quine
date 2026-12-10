@@ -34,7 +34,8 @@
     "projectPaused": "Projekt pausiert",
     "projectResumed": "Projekt fortgesetzt",
     "unexpected": "Unerwarteter Fehler in der Web-Oberfläche",
-    "pluginNotFound": "Plugin {name} nicht gefunden"
+    "pluginNotFound": "Plugin {name} nicht gefunden",
+    "netCheckRequested": "Prüfung angefordert: Der Worker führt sie bei seiner nächsten Abfrage aus (bis zu einer Minute); danach Seite neu laden."
   },
   "meta": {
     "description": "Aufgaben an Coding-Agenten geben, Pläne freigeben, Ergebnisse prüfen"
@@ -338,7 +339,8 @@
       "status": "Status",
       "slots": "Plätze",
       "values": "Wirksame Werte",
-      "jobs": "Jobs"
+      "jobs": "Jobs",
+      "net": "Sandbox-Netz"
     },
     "status": {
       "reachable": "erreichbar",
@@ -1016,6 +1018,25 @@
       "update-limit": "Der Pull Request ist nicht aktuell, aber die Obergrenze für Nachbesserungen ist erreicht.",
       "head-changed": "Der Kopf des Pull Requests hat sich geändert; die Prüfung beginnt von vorn.",
       "branch-protection": "Der Hoster erlaubt den Merge nicht (Schutzregeln, Freigabe oder Rechte); ein Mensch muss mergen."
+    }
+  },
+  "net": {
+    "check": "Netz jetzt prüfen",
+    "ok": "Alle freigegebenen Hosts erreichbar",
+    "unknown": "Noch nicht geprüft",
+    "warn": "Sandbox: {host} nicht erreichbar ({reason})",
+    "warnError": "Sandbox: Netz-Selbsttest nicht möglich ({error})",
+    "hintNoRegistry": "Hinweis: registry.npmjs.org ist für die Sandbox nicht freigegeben. Projekte mit einer package.json können dann keine Pakete installieren (QUINE_NETWORK_EXTRA des Workers).",
+    "notChecked": "Nicht geprüft (Wildcard): {hosts}",
+    "checkedAt": "geprüft: {at}",
+    "reason": {
+      "not-allowed": "Host nicht freigegeben",
+      "not-public": "Adresse nicht öffentlich",
+      "dns": "Name nicht auflösbar",
+      "timeout": "Zeitüberschreitung",
+      "port": "Port nicht freigegeben",
+      "error": "Fehler",
+      "not-checked": "nicht geprüft"
     }
   }
 }

@@ -6,11 +6,14 @@ import { useEffect, useRef, useState } from "react";
 import { useNow } from "@/components/use-now";
 import { useT } from "@/i18n/provider";
 import { runtimeText, type WorkerInfo } from "@/lib/worker-jobs";
+import type { NetWarnings } from "@/lib/worker-net";
 import { workerUsageText, type WorkerUsage } from "@/lib/worker-usage";
 
 export interface WorkerPanelData {
   usage: WorkerUsage;
   workers: WorkerInfo[];
+  /** Warnungen des Selbsttests des Sandbox-Netzes (leer = nichts zu melden) */
+  net: NetWarnings;
 }
 
 /**
@@ -44,8 +47,9 @@ export function WorkerPanel({ data }: { data: WorkerPanelData | undefined }) {
     };
   }, [open]);
 
+  const netWarn = data && data.net.lines.length > 0;
   const dot = (
-    <span aria-hidden="true" className={`h-2 w-2 shrink-0 rounded-full ${data && data.usage.workers > 0 ? "bg-status-done" : "bg-status-plan"}`} />
+    <span aria-hidden="true" className={`h-2 w-2 shrink-0 rounded-full ${netWarn ? "bg-destructive" : data && data.usage.workers > 0 ? "bg-status-done" : "bg-status-plan"}`} />
   );
   if (!data) {
     return (
@@ -70,6 +74,16 @@ export function WorkerPanel({ data }: { data: WorkerPanelData | undefined }) {
         {dot}
         {workerUsageText(t, data.usage)}
       </button>
+      {(data.net.lines.length > 0 || data.net.hint) && (
+        <div className="mt-1 space-y-1 text-xs" role="status" data-testid="worker-net-warning">
+          {data.net.lines.map((line) => (
+            <p key={line} className="font-medium text-destructive">
+              {line}
+            </p>
+          ))}
+          {data.net.hint && <p className="text-muted-foreground">{data.net.hint}</p>}
+        </div>
+      )}
       {open && (
         <div id="worker-panel" className="mt-2 space-y-3 rounded-md border bg-card p-3 text-xs text-card-foreground shadow-sm" data-testid="worker-panel">
           {data.workers.length === 0 && <p className="text-muted-foreground">{t("worker.none")}</p>}

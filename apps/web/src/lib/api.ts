@@ -50,6 +50,9 @@ export const getSettings = (): Promise<SettingsView> => serverFetch("/api/settin
 /** Teilmenge der Einstellungen ändern; `null` setzt einen Wert zurück. */
 export const patchSettings = (body: Record<string, unknown>): Promise<SettingsView> => serverFetch("/api/settings", { method: "PATCH", body });
 
+/** Selbsttest des Sandbox-Netzes bei den Workern anfordern (sie holen die Anforderung mit ihrer nächsten Abfrage, bis 60 s) */
+export const requestNetCheck = (): Promise<{ requestedAt: string }> => serverFetch("/api/workers/net-check", { method: "POST", body: {} });
+
 /** Einstellungen eines Projekts: Registerwerte mit Quelle und Projektfelder (Entscheidung 0021, Baustein A) */
 export const getProjectSettings = (id: string): Promise<ProjectSettingsView> => serverFetch(`/api/projects/${enc(id)}/settings`);
 /** Verlauf der Änderungen an den Prompts eines Projekts (wer, wann; neueste zuerst) */
