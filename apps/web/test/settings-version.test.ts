@@ -16,3 +16,18 @@ describe("settingsVersion", () => {
     expect(settingsVersion(rows("1", true), { name: "A" })).not.toBe(settingsVersion(rows("1", true), { name: "B" }));
   });
 });
+
+import { appliedFormVersion } from "@/lib/settings-form";
+
+describe("appliedFormVersion", () => {
+  it("baut neu auf, wenn sich die Version ändert und nichts eingegeben wurde", () => {
+    expect(appliedFormVersion("a", "b", false)).toBe("b");
+  });
+  it("behält die Version bei Eingabe seit dem Absenden (auch bei geänderten Server-Werten per Live-Refresh)", () => {
+    expect(appliedFormVersion("a", "b", true)).toBe("a");
+  });
+  it("bleibt bei gleicher Version", () => {
+    expect(appliedFormVersion("a", "a", true)).toBe("a");
+    expect(appliedFormVersion("a", "a", false)).toBe("a");
+  });
+});
