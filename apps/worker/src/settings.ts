@@ -149,6 +149,8 @@ export class WorkerSettings implements SettingsReader {
   private netRunning: Promise<void> | undefined;
   private netStartedAt = Number.NEGATIVE_INFINITY;
   private handledRequest = Number.NEGATIVE_INFINITY;
+  /** Angeforderter, aber noch nicht gestarteter Test (Abstand oder laufender Test stand im Weg) */
+  private pendingRequest = false;
 
   constructor(
     private readonly opts: {
@@ -209,6 +211,8 @@ export class WorkerSettings implements SettingsReader {
 
   /**
    * Startet den Selbsttest (höchstens einen zugleich, Mindestabstand `selfTestMinGapMs`, Standard 30 s; mit `force` ohne Abstand).
+   * Eine Anforderung (`pendingRequest`) gilt erst als erledigt, wenn ein danach gestarteter Test läuft; sie wird bei den
+   * nächsten Abrufen und am Ende eines Tests nachgeholt.
    * Wirft nie. Das Ergebnis geht gleich danach an den Server; die Zusage ist erfüllt, wenn der Test durch ist.
    */
   runSelfTest(force = false): Promise<void> {
@@ -217,6 +221,7 @@ export class WorkerSettings implements SettingsReader {
     if (this.netRunning) return this.netRunning;
     if (!force && Date.now() - this.netStartedAt < (this.opts.selfTestMinGapMs ?? 30_000)) return Promise.resolve();
     this.netStartedAt = Date.now();
+    this.pendingRequest = false;
     this.netRunning = selfTest()
       .then((result) => {
         this.netResult = result;
@@ -226,6 +231,7 @@ export class WorkerSettings implements SettingsReader {
       .catch((error: unknown) => log.warn("Selbsttest des Sandbox-Netzes fehlgeschlagen", { message: error instanceof Error ? error.message : String(error) }))
       .finally(() => {
         this.netRunning = undefined;
+        if (this.pendingRequest) void this.runSelfTest();
       });
     return this.netRunning.then(() => this.refresh());
   }
@@ -260,13 +266,15 @@ export class WorkerSettings implements SettingsReader {
         "agent.maxTimeoutMs": base.maxTimeoutMs,
       }, this.opts.running?.(), this.netResult);
       this.ui = this.parse(reply);
-      // Hat die Web-UI den Test angefordert (neuer als das letzte Ergebnis), läuft er im Hintergrund erneut.
-      // Jede Anforderung zählt einmal (auch bei Uhrzeitabweichung zwischen Server und Worker keine Schleife).
+      // Hat die Web-UI den Test angefordert (neuer als das letzte Ergebnis), wird die Anforderung gemerkt und nachgeholt,
+      // sobald kein Test läuft und der Mindestabstand abgelaufen ist. Jede Anforderung wird nur einmal ausgewertet;
+      // erledigt ist sie erst, wenn ein danach gestarteter Test läuft (bei Uhrzeitabweichung keine Schleife).
       const requested = Date.parse(reply.selfTestRequestedAt ?? "");
       if (this.opts.selfTest && Number.isFinite(requested) && requested > this.handledRequest) {
         this.handledRequest = requested;
-        if (!(requested <= Date.parse(this.netResult?.checkedAt ?? ""))) void this.runSelfTest();
+        if (!(requested <= Date.parse(this.netResult?.checkedAt ?? ""))) this.pendingRequest = true;
       }
+      if (this.opts.selfTest && this.pendingRequest) void this.runSelfTest();
       if (this.failing) log.info("Einstellungen vom Server wieder abrufbar");
       this.failing = false;
     } catch (error) {
