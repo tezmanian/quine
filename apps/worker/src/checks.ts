@@ -43,6 +43,20 @@ export interface RunChecksOptions {
   signal?: AbortSignal;
 }
 
+/** Anzahl Zeilen vom Ende der Ausgabe, die bei roter Prüfung ins Live-Log und in den Fehlerkommentar gehen */
+export const FAILURE_TAIL_LINES = 80;
+
+/** Die letzten `max` Zeilen (ohne leere am Ende), jede auf `MAX_LINE_CHARS` gekürzt */
+export function lastLines(text: string, max: number = FAILURE_TAIL_LINES): string[] {
+  const trimmed = text.replace(/\s+$/, "");
+  if (trimmed === "") return [];
+  return trimmed
+    .split("\n")
+    .slice(-max)
+    .map((l) => l.replace(/\r$/, ""))
+    .map((l) => (l.length > MAX_LINE_CHARS ? `${l.slice(0, MAX_LINE_CHARS - 1)}…` : l));
+}
+
 function keepTail(parts: string[], size: { n: number }, add: string): void {
   parts.push(add);
   size.n += add.length + 1;

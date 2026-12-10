@@ -45,6 +45,8 @@ export interface StringField extends FieldBase {
   type: "string";
   maxLength: number;
   format?: "repo-path";
+  /** Mehrzeiliger Text: Textarea mit Zeichenzähler */
+  multiline?: boolean;
 }
 
 /** Auswahl aus festen Optionen; die erste Option (Wert `""`) ist „nicht gesetzt (Standard)“ */
@@ -135,7 +137,7 @@ export function fieldFromDef(def: SettingDef, t: TFunction): SettingField {
     global: def.scope !== "project",
   };
   if (def.type === "bool") return { type: "bool", ...common };
-  if (def.type === "string") return { type: "string", maxLength: def.maxLength, ...(def.format ? { format: def.format } : {}), ...common };
+  if (def.type === "string") return { type: "string", maxLength: def.maxLength, ...(def.format ? { format: def.format } : {}), ...(def.multiline ? { multiline: true } : {}), ...common };
   if (def.type === "choice") {
     return {
       type: "choice",
@@ -223,6 +225,8 @@ const FALSE_TEXTS = new Set(["false", "aus", "off", "0"]);
 export function parseInput(field: SettingField, raw: string, t: TFunction): Parsed {
   const label = field.label;
   if (field.type === "string") {
+    // Browser senden Zeilenumbrüche aus Textfeldern als CRLF; gespeichert wird LF (die Zählung stimmt dann mit dem Zähler der UI überein).
+    if (field.multiline) raw = raw.replace(/\r\n?/g, "\n");
     if (raw.trim() === "") return { ok: true, value: null };
     if (raw.length > field.maxLength) return { ok: false, error: t("settings.error.maxLength", { label, max: field.maxLength }) };
     const reason = field.format === "repo-path" ? validateRepoPath(raw, t) : null;

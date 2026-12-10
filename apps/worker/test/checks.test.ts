@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { AgentEvent, AgentTask, Plan, Workspace } from "@quine/plugin-sdk";
-import { runChecks, looksLikeRegistryFailure, TAIL_CHARS } from "../src/checks.js";
+import { lastLines, runChecks, looksLikeRegistryFailure, MAX_LINE_CHARS, TAIL_CHARS } from "../src/checks.js";
 import { buildPrompt, checksFixPrompt, fixPrompt, promptFor, tailLines } from "../src/prompts.js";
 import { cloneOf, createStack, fakeSandbox, fakeScm, git, waitFor, type Stack } from "./stack.js";
 
@@ -57,6 +57,13 @@ describe("Prompts je Modus (checks.mode)", () => {
   it("tailLines kürzt an der Zeilengrenze", () => {
     expect(tailLines("aaa\nbbb\nccc", 8)).toBe("bbb\nccc");
     expect(tailLines("kurz", 100)).toBe("kurz");
+  });
+
+  it("lastLines: letzte n Zeilen, lange Zeilen gekürzt, leer → keine", () => {
+    expect(lastLines("a\nb\nc\n\n", 2)).toEqual(["b", "c"]);
+    expect(lastLines("")).toEqual([]);
+    expect(lastLines("x".repeat(MAX_LINE_CHARS + 50))[0]).toHaveLength(MAX_LINE_CHARS);
+    expect(lastLines(Array.from({ length: 200 }, (_, i) => String(i)).join("\n"))).toHaveLength(80);
   });
 });
 
@@ -195,6 +202,25 @@ describe("Prüfung vor dem Push im Worker (enforce)", () => {
     expect((s.calls("/fail").at(-1)?.body as { error: string }).error).toContain("Prüfung vor dem Push rot");
   });
 
+  it("rot: Ende der Ausgabe (letzte 80 Zeilen, maskiert) im Live-Log und im fail-Text", async () => {
+    const lines = Array.from({ length: 500 }, (_, i) => `zeile ${i}`);
+    lines[497] = "Fehler: Schlüssel fehlt, token=GEHEIMTOKEN99 mail @boss";
+    const { s, status } = await run({ ...enforce, "checks.maxRounds": 0 }, () => ({ lines, code: 1 }), { token: "GEHEIMTOKEN99" });
+    expect(status).toBe("failed");
+    const live = messages(s);
+    expect(live).toContain("Ende der Ausgabe (letzte 80 Zeilen):");
+    expect(live).toContain("  zeile 499");
+    expect(live).toContain("  zeile 420");
+    expect(live).not.toContain("  zeile 419");
+    expect(live.some((m) => m.startsWith("Prüfung vor dem Push:") && m.includes("zeile"))).toBe(false);
+    const error = (s.calls("/fail").at(-1)?.body as { error: string }).error;
+    expect(error.startsWith("Prüfung vor dem Push rot")).toBe(true);
+    expect(error).toContain("Ende der Ausgabe (letzte 80 Zeilen):");
+    expect(error).toContain("zeile 499");
+    expect(error).not.toContain("zeile 419");
+    expect(error).toContain("@​boss");
+    expect(JSON.stringify(s.calls("/events")) + error).not.toContain("GEHEIMTOKEN99");
+  });
   it("Zeitgrenze (Exit 124): rot mit Meldung, keine Nachbesserung", async () => {
     const { s, status, seen } = await run({ ...enforce, "checks.timeoutMinutes": 5 }, () => ({ code: 124 }));
     expect(status).toBe("failed");

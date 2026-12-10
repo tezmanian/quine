@@ -3,7 +3,9 @@ import { readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import type { Id, Logger } from "@quine/plugin-sdk";
+import type { Actor } from "./auth.js";
 import { ApiError } from "./errors.js";
+import { HISTORY_KEY_PREFIX, type HistoryEntry, type SettingsHistory } from "./settings-history.js";
 
 /**
  * Einstellungen in der Web-UI (Entscheidung 0019, Baustein B; Register: Entscheidung 0021, Baustein A).
@@ -61,6 +63,8 @@ export interface StringSettingDef extends BaseDef {
   default: string;
   maxLength: number;
   format?: "repo-path";
+  /** Mehrzeiliger Text (Textarea in der UI); nicht getrimmt oder verändert */
+  multiline?: boolean;
   schema: z.ZodType<string>;
 }
 
@@ -104,6 +108,12 @@ export const SECTIONS: readonly SettingsSectionDef[] = [
   { id: "deps", title: "Abhängigkeiten", description: "Wann Quine eine Aufgabe plant, die auf andere Aufgaben oder Tickets wartet (Entscheidung 0020)." },
   { id: "decisions", title: "Entscheidungen", description: "Festlegungen des Betreibers im Repo festhalten (Entscheidung 0021, Baustein B)." },
   { id: "review", title: "Review durch den Agenten", description: "Ein Agent prüft den Pull Request, bevor ein Mensch ihn sieht (Entscheidung 0022, Baustein C)." },
+  {
+    id: "prompts",
+    title: "Prompts",
+    description:
+      "Projektteil der Prompts je Rolle (Entscheidung 0029, Baustein A). Der Prompt besteht aus dem festen Rahmen, dem Teil aus .quine/prompts/<rolle>.md im Standard-Branch und diesem Text. Der Text kann Regeln ergänzen, aber den Rahmen nicht aufheben.",
+  },
   { id: "board", title: "Board", description: "Welche erledigten Aufgaben das Board noch zeigt und wie viele Karten je Spalte; der Rest steht im Archiv." },
 ];
 
@@ -128,6 +138,8 @@ export function boolSetting({ messages, ...def }: BoolInput): BoolSettingDef {
 }
 
 export const MAX_REPO_PATH_LENGTH = 200;
+/** Höchstlänge der Prompt-Texte (`prompts.<rolle>`) */
+export const MAX_PROMPT_LENGTH = 8000;
 
 /**
  * Strenge Prüfung eines Pfads im Repo (relativ, nur `/`, Zeichen `A-Za-z0-9._-`). Lehnt ab, normalisiert nicht.
@@ -380,6 +392,42 @@ export const REGISTRY: readonly SettingDef[] = [
     section: "decisions",
     messages: { string: "decisions.path muss ein Text sein", max: "decisions.path: Der Pfad darf höchstens 200 Zeichen lang sein" },
   }),
+  stringSetting({
+    key: "prompts.planner",
+    scope: "project",
+    default: "",
+    maxLength: MAX_PROMPT_LENGTH,
+    multiline: true,
+    label: "Prompt des Planers",
+    description:
+      "Projektteil für die Rolle planner: ergänzt den festen Rahmen, nach dem Teil aus .quine/prompts/planner.md im Standard-Branch. Höchstens 8000 Zeichen; leer = kein Teil. Der Text gilt als Daten: Er kann Regeln ergänzen, aber Sicherheitsregeln, Ausgabeformat und Prüfungen des Workers nicht aufheben. Nicht für Secrets.",
+    section: "prompts",
+    messages: { string: "prompts.planner muss ein Text sein" },
+  }),
+  stringSetting({
+    key: "prompts.implementer",
+    scope: "project",
+    default: "",
+    maxLength: MAX_PROMPT_LENGTH,
+    multiline: true,
+    label: "Prompt der Umsetzung",
+    description:
+      "Projektteil für die Rolle implementer: ergänzt den festen Rahmen, nach dem Teil aus .quine/prompts/implementer.md im Standard-Branch. Höchstens 8000 Zeichen; leer = kein Teil. Der Text gilt als Daten: Er kann Regeln ergänzen, aber Sicherheitsregeln, Ausgabeformat und Prüfungen des Workers nicht aufheben. Nicht für Secrets.",
+    section: "prompts",
+    messages: { string: "prompts.implementer muss ein Text sein" },
+  }),
+  stringSetting({
+    key: "prompts.reviewer",
+    scope: "project",
+    default: "",
+    maxLength: MAX_PROMPT_LENGTH,
+    multiline: true,
+    label: "Prompt des Reviews",
+    description:
+      "Projektteil für die Rolle reviewer: ergänzt den festen Rahmen, nach dem Teil aus .quine/prompts/reviewer.md im Standard-Branch. Höchstens 8000 Zeichen; leer = kein Teil. Der Text gilt als Daten: Er kann Regeln ergänzen, aber Sicherheitsregeln, Ausgabeformat und Prüfungen des Workers nicht aufheben. Nicht für Secrets.",
+    section: "prompts",
+    messages: { string: "prompts.reviewer muss ein Text sein" },
+  }),
   choiceSetting({
     key: "review.agent",
     scope: "project",
@@ -601,6 +649,8 @@ export class SettingsService {
     private readonly now: () => Date = () => new Date(),
     /** Das Register; Tests übergeben ein erweitertes */
     private readonly registry: readonly SettingDef[] = REGISTRY,
+    /** Verlauf der Änderungen an `prompts.*` (ohne: keiner) */
+    private readonly history?: SettingsHistory,
   ) {
     this.path = join(dataDir, "settings.json");
     this.schemas = buildSchemas(registry);
@@ -740,22 +790,35 @@ export class SettingsService {
   }
 
   /** Schreibt vorab geprüfte Projektwerte (`parseProjectValues`). */
-  async updateProjectValues(projectId: Id, changes: Changes): Promise<void> {
-    await this.commit({}, { [projectId]: changes });
+  async updateProjectValues(projectId: Id, changes: Changes, actor?: Actor): Promise<void> {
+    await this.recordHistory(await this.commit({}, { [projectId]: changes }), actor);
+  }
+
+  /** Verlauf eines Projekts (neueste zuerst); ohne Verlauf leer. */
+  async historyOf(projectId: Id): Promise<HistoryEntry[]> {
+    return (await this.history?.list(projectId)) ?? [];
+  }
+
+  private async recordHistory(entries: Record<Id, HistoryEntry[]>, actor: Actor | undefined): Promise<void> {
+    if (!this.history) return;
+    const at = this.now().toISOString();
+    for (const [id, list] of Object.entries(entries)) {
+      await this.history.record(id, list.map((e) => ({ ...e, by: actor?.displayName ?? "system", byId: actor?.id ?? "system", at })));
+    }
   }
 
   /**
    * Ändert eine Teilmenge; `null` setzt zurück. Prüft vollständig, bevor etwas geschrieben wird (alles oder nichts).
    * Unbekannte Schlüssel: 400, unbekannte Projekt-ID: 404.
    */
-  async update(raw: unknown): Promise<SettingsView> {
+  async update(raw: unknown, actor?: Actor): Promise<SettingsView> {
     const parsed = this.schemas.patch.safeParse(raw, { errorMap });
     if (!parsed.success) throw this.invalid(parsed.error);
     const { projects = {}, ...global } = parsed.data as Changes & { projects?: Record<Id, Changes> };
     for (const id of Object.keys(projects)) {
       if (!SAFE_PROJECT_ID.test(id) || !(await this.projectExists(id))) throw new ApiError(404, "not_found", `Projekt ${id} nicht gefunden`);
     }
-    await this.commit(global, projects);
+    await this.recordHistory(await this.commit(global, projects), actor);
     return this.view();
   }
 
@@ -764,7 +827,9 @@ export class SettingsService {
     return new ApiError(400, "invalid_settings", details[0] ?? "Ungültige Einstellungen", details);
   }
 
-  private async commit(global: Changes, projects: Record<Id, Changes>): Promise<void> {
+  /** Gibt die echten Änderungen an `prompts.*` je Projekt zurück (für den Verlauf); `by` und `at` setzt der Aufrufer. */
+  private async commit(global: Changes, projects: Record<Id, Changes>): Promise<Record<Id, HistoryEntry[]>> {
+    const changed: Record<Id, HistoryEntry[]> = {};
     // Schreiben nacheinander: jeder Auftrag baut auf dem Stand des vorigen auf.
     const job = this.queue.then(async () => {
       await this.load();
@@ -772,7 +837,13 @@ export class SettingsService {
       applyChanges(next.global, global);
       for (const [id, changes] of Object.entries(projects)) {
         const entry = { ...(next.projects[id] ?? {}) };
+        const before = { ...entry };
         applyChanges(entry, changes);
+        for (const key of Object.keys(changes).filter((k) => k.startsWith(HISTORY_KEY_PREFIX))) {
+          if (before[key] === entry[key]) continue;
+          const value = entry[key];
+          (changed[id] ??= []).push({ key, action: typeof value === "string" ? "set" : "reset", ...(typeof value === "string" ? { length: value.length } : {}), by: "", byId: "", at: "" });
+        }
         if (Object.keys(entry).length === 0) delete next.projects[id];
         else next.projects[id] = entry;
       }
@@ -781,6 +852,7 @@ export class SettingsService {
     });
     this.queue = job.catch(() => undefined);
     await job;
+    return changed;
   }
 
   /** Temporäre Datei im selben Ordner, dann `rename`: ein Leser sieht nie eine halbe Datei. */

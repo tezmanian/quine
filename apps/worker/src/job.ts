@@ -4,11 +4,11 @@ import type { WorkerConfig } from "./config.js";
 import { MAX_CHANGED_FILES, changedFiles } from "./git-status.js";
 import { createPatch, type GitBufferRunner } from "./patch.js";
 import { Heartbeat, estimateLockMs } from "./heartbeat.js";
-import { runChecks, type ChecksRun } from "./checks.js";
+import { lastLines, runChecks, type ChecksRun } from "./checks.js";
 import { runSetup } from "./setup.js";
-import { DEFAULT_CHECKS, DEFAULT_SETUP, type ChecksSettings, type SetupSettings } from "./settings.js";
+import { DEFAULT_CHECKS, DEFAULT_PROMPTS, DEFAULT_SETUP, type ChecksSettings, type PromptSettings, type SetupSettings } from "./settings.js";
 import { detectE2e } from "./e2e.js";
-import { NEEDS_PLAN_FILE, PLAN_FILE, REVIEW_FILE, checksFixPrompt, conflictPrompt, planSchema, promptFor, reviewReport, reviewSchema, type PlanResult, type SetupState } from "./prompts.js";
+import { MAX_REPO_PROMPT_BYTES, NEEDS_PLAN_FILE, PLAN_FILE, REVIEW_FILE, checksFixPrompt, conflictPrompt, neutralizeData, planSchema, promptFor, reviewReport, reviewSchema, repoPromptPath, type PlanResult, type PromptRole, type RoleParts, type SetupState } from "./prompts.js";
 import { finishMerge, startMerge, type MergeEnv, type MergeStart } from "./merge.js";
 import { PushError, PushRejectedError, SAFE_GIT_ARGS, assertCloneConfig, baseGitEnv, commitAndPush, runGit, scrubSecrets, type GitRunner } from "./push.js";
 import { authSecrets, mergeSecrets, type NamedSecret, type SecretPatternMode } from "./secrets.js";
@@ -65,6 +65,8 @@ export interface JobDeps {
   checks?: () => ChecksSettings;
   /** `sandbox.setup*` des Projekts (ohne: Standard, keine Vorbereitung); wird beim Start des Jobs gelesen */
   setup?: () => SetupSettings;
+  /** `prompts.*` des Projekts (ohne: leer); wird beim Start des Jobs gelesen */
+  prompts?: () => PromptSettings;
 }
 
 type DoneEvent = Extract<AgentEvent, { type: "done" }>;
@@ -72,6 +74,9 @@ type DoneEvent = Extract<AgentEvent, { type: "done" }>;
 /** Präfix der Zeilen im Live-Log, die das Ergebnis der Prüfung vor dem Push zeigen (die Web-UI erkennt es) */
 export const CHECKS_PREFIX = "Prüfung vor dem Push:";
 /** Präfix der Zeilen im Live-Log zur Vorbereitung der Sandbox (`sandbox.setupCommand`) */
+/** Präfix der Zeilen im Live-Log zu den Projektteilen der Prompts */
+export const PROMPTS_PREFIX = "Prompts:";
+
 export const SETUP_PREFIX = "Vorbereitung:";
 
 const formatDuration = (ms: number): string => {
@@ -136,6 +141,8 @@ export class JobRun {
   private limit = false;
   /** Rot nach allen Runden (oder Zeitgrenze): Meldung des Fehlschlags; es gibt keinen Push */
   private checksFailure: string | undefined;
+  /** Ende der Ausgabe der roten Prüfung (entschärft, maskiert, im Codeblock) für den Fehlerkommentar; nicht für `unresolved` */
+  private checksTail: string | undefined;
   /** Grund (eine Zeile, von Secrets bereinigt), wenn die Vorbereitung der Sandbox fehlgeschlagen ist */
   private setupFailure: string | undefined;
   /** Bricht einen laufenden Prüfbefehl ab (Abbruch, Beenden des Workers) */
@@ -145,6 +152,8 @@ export class JobRun {
   private auth: Record<string, string> = {};
   /** Alle Git-Befehle dieses Jobs im Klon laufen nacheinander (Sicherung, Wiederherstellen, Commit und Push, Patch, Löschen) */
   private readonly queue = new GitQueue();
+  /** Projektteile der Prompts (von `loadRoleParts`), auch für die Nachbesserung nach roter Prüfung */
+  private roleParts: RoleParts | undefined;
   private snapshotter: Snapshotter | undefined;
   /** build/fix: Commits des Klons vor dem Start des Agents (Basis aller Prüfungen, von Patch und Sicherung); nie aus dem Klon nach dem Lauf gelesen */
   private base: { startSha: string; defaultSha: string } | undefined;
@@ -254,6 +263,9 @@ export class JobRun {
         if (phase === "build" && this.result.claim.fix) await this.assertPullRequestBranch(ws, this.result.claim.fix.headSha);
         if (phase === "review") await this.prepareReview(ws);
         if (phase === "build") await this.captureBase(ws);
+        // Projektteile der Prompts: vor dem Agent aus dem Standard-Branch lesen (der Agent kann die Referenzen im Klon danach ändern)
+        const roleParts = await this.loadRoleParts(ws, phase === "plan" ? "planner" : phase === "review" ? "reviewer" : "implementer");
+        this.roleParts = roleParts;
         const fix = phase === "build" ? this.result.claim.fix : undefined;
         const conflictFix = fix?.kind === "conflict" ? fix : undefined;
         if (conflictFix) await this.beginMerge(ws, conflictFix.base);
@@ -287,8 +299,8 @@ export class JobRun {
         } else if (this.cancelReason === undefined) {
           const prompt =
             conflictFix && merge?.start.kind === "merge"
-              ? conflictPrompt(task, plans, conflictFix, merge.start.conflicts, undefined, mode, setup)
-              : promptFor(phase, task, plans, resumed, fix, this.result.claim.decisions, this.result.claim.review, mode, setup, e2e);
+              ? conflictPrompt(task, plans, conflictFix, merge.start.conflicts, undefined, mode, setup, roleParts)
+              : promptFor(phase, task, plans, resumed, fix, this.result.claim.decisions, this.result.claim.review, mode, setup, e2e, roleParts);
           if (conflictFix && merge?.start.kind === "merge") this.sender.push({ type: "message", text: `Konflikte: ${merge.start.conflicts.length} ${merge.start.conflicts.length === 1 ? "Konfliktdatei" : "Konfliktdateien"}, der Agent löst die Konfliktstellen` });
           done = await this.runAgent(prompt, agentWs);
           if (enforce && done?.ok === true && this.cancelReason === undefined && !this.limit) done = await this.enforceChecks(ws, agentWs, done, checks);
@@ -439,14 +451,24 @@ export class JobRun {
       }
       const minutes = Math.max(1, Math.round(checks.timeoutMs / 60_000));
       say(result.timedOut ? `rot: Zeitgrenze von ${minutes} min erreicht (${where})` : `rot: Code ${result.code} (${where})`);
+      // Ende der Ausgabe ins Live-Log (ohne Präfix, sonst läse die Web-UI es als Status); die Live-Zeilen sind auf 400 begrenzt
+      const tailOut = lastLines(this.scrub(result.tail)).map((l) => neutralizeData(this.scrub(l)));
+      if (tailOut.length > 0) {
+        this.sender.push({ type: "message", text: `Ende der Ausgabe (letzte ${tailOut.length} Zeilen):` });
+        for (const l of tailOut) this.sender.push({ type: "message", text: `  ${l}` });
+      }
       if (round >= checks.maxRounds || result.timedOut) {
         this.checksFailure = result.timedOut
           ? `Prüfung vor dem Push rot: Zeitgrenze von ${minutes} min erreicht (Einstellung checks.timeoutMinutes)`
           : `Prüfung vor dem Push rot (nach ${round} von ${checks.maxRounds} Nachbesserungen), kein Push`;
+        if (tailOut.length > 0) {
+          const block = tailOut.join("\n").replaceAll("```", "ʼʼʼ");
+          this.checksTail = `Ende der Ausgabe (letzte ${tailOut.length} Zeilen):\n\`\`\`\n${block.length > 4000 ? `…${block.slice(-3999)}` : block}\n\`\`\``;
+        }
         return done;
       }
       say(`Nachbesserung ${round + 1} von ${checks.maxRounds}`);
-      done = await this.runAgent(checksFixPrompt(task, plans, result.tail, round + 1, checks.maxRounds), agentWs);
+      done = await this.runAgent(checksFixPrompt(task, plans, result.tail, round + 1, checks.maxRounds, undefined, this.roleParts), agentWs);
       if (this.cancelReason !== undefined || this.limit || done?.ok !== true) return done;
     }
   }
@@ -495,6 +517,46 @@ export class JobRun {
     if (head.code !== 0 || !/^[0-9a-f]{40,64}$/.test(sha)) throw new Error("Der Kopf-Commit des Klons ist nicht lesbar");
     this.reviewHead = sha;
     if (sha !== review.headSha) this.sender.push({ type: "message", text: `Der Branch ist weiter als beim Einstellen des Reviews (${review.headSha.slice(0, 12)}, jetzt ${sha.slice(0, 12)}); geprüft wird der aktuelle Stand.` });
+  }
+
+  /**
+   * Projektteile des Prompts (Entscheidung 0029, Baustein A): die Datei `.quine/prompts/<rolle>.md` aus dem Standard-Branch
+   * (`refs/remotes/origin/HEAD` des Klons auf dem Host, nie der Arbeitsbaum, nie der PR-Branch, nie der Pfad in der Sandbox) und
+   * der Text der Einstellung `prompts.<rolle>`. Fehlt die Datei, ist sie größer als 16 kB oder kein gültiger UTF-8-Text, läuft der
+   * Job ohne sie weiter; das Live-Log sagt es. Läuft vor dem Agent, einmal je Job.
+   */
+  private async loadRoleParts(ws: { hostPath?: string | undefined }, role: PromptRole): Promise<RoleParts> {
+    const setting = (this.deps.prompts?.() ?? DEFAULT_PROMPTS)[role];
+    const path = repoPromptPath(role);
+    const say = (text: string): void => this.sender.push({ type: "message", text: `${PROMPTS_PREFIX} ${text}` });
+    const dir = ws.hostPath;
+    if (dir === undefined || dir === "") {
+      say(`${path} kann nicht gelesen werden (kein Klon auf dem Host); es gilt nur die Einstellung prompts.${role}`);
+      return { setting };
+    }
+    const git = this.deps.git ?? runGit;
+    const spec = `refs/remotes/origin/HEAD:${path}`;
+    const run = (args: string[]): ReturnType<GitRunner> => this.queue.run(() => git([...SAFE_GIT_ARGS, ...args], { cwd: dir, env: baseGitEnv(), timeoutMs: 60_000 }));
+    const size = await run(["cat-file", "-s", spec]);
+    if (size.code !== 0) {
+      say(`${path} fehlt im Standard-Branch; es gilt nur die Einstellung prompts.${role}`);
+      return { setting };
+    }
+    const bytes = Number(size.stdout.trim());
+    if (!Number.isInteger(bytes) || bytes < 0) {
+      say(`${path} ist nicht lesbar und wird ignoriert`);
+      return { setting };
+    }
+    if (bytes > MAX_REPO_PROMPT_BYTES) {
+      say(`${path} ist größer als 16 kB und wird ignoriert`);
+      return { setting };
+    }
+    const blob = await run(["cat-file", "blob", spec]);
+    if (blob.code !== 0 || blob.stdout.includes("\uFFFD")) {
+      say(`${path} ist nicht lesbar (kein gültiger UTF-8-Text) und wird ignoriert`);
+      return { setting };
+    }
+    return { repo: blob.stdout, setting };
   }
 
   /**
@@ -596,7 +658,7 @@ export class JobRun {
     else if (runError !== undefined) error = `Fehler im Worker: ${firstLine(describeError(runError))}`;
     else if (done === undefined) error = "Der Agent hat den Lauf ohne done-Ereignis beendet";
     else if (!done.ok) error = done.summary;
-    else if (this.checksFailure !== undefined && this.merge === undefined) error = this.checksFailure; // beim Konfliktlauf: „nicht gelöst“ statt Fehlschlag
+    else if (this.checksFailure !== undefined && this.merge === undefined) error = this.checksTail === undefined ? this.checksFailure : `${this.checksFailure}\n\n${this.checksTail}`; // beim Konfliktlauf: „nicht gelöst“ statt Fehlschlag
 
     let result: CompleteResult | undefined;
     if (error === undefined && done !== undefined && ws !== undefined) {
@@ -628,7 +690,7 @@ export class JobRun {
       const afterPatch = this.cancelledByServer();
       if (afterPatch !== undefined) return { kind: "cancelled", reason: afterPatch };
     }
-    const message = firstLine(error);
+    const message = this.checksTail !== undefined && error.endsWith(this.checksTail) ? `${firstLine(error)}\n\n${this.checksTail}` : firstLine(error); // der Fehlerkommentar bekommt das Ende der Prüfausgabe (mehrzeilig)
     const reported = await this.report(() => this.deps.api.fail(job.id, this.lockToken, message));
     if (reported.status === "lock-lost") return { kind: "cancelled", reason: "lock-lost" };
     if (reported.status !== "ok") return { kind: "unreported", error: message };
