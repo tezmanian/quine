@@ -8,8 +8,11 @@ import { prepareWorker } from "./startup.js";
  */
 async function main(): Promise<void> {
   const log = consoleLogger("worker");
-  const { worker, config } = await prepareWorker({ logger: log });
-  log.info("Worker läuft", { server: config.serverUrl, parallel: config.concurrency });
+  const { worker, config, settings } = await prepareWorker({ logger: log });
+  log.info("Worker läuft", { server: config.serverUrl, parallel: config.concurrency, ...(config.workerId ? { workerId: config.workerId } : {}) });
+
+  // Selbsttest des Sandbox-Netzes im Hintergrund: blockiert den Start nicht, ein Fehlschlag ist nur eine Warnung (Web-UI zeigt sie).
+  void settings.runSelfTest(true);
 
   let stopping = false;
   const stop = (signal: string): void => {

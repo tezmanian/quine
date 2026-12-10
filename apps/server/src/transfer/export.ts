@@ -232,7 +232,7 @@ export class ExportService {
     await w(`{"format":${json(EXPORT_FORMAT)},"version":${EXPORT_VERSION},"exportedAt":${json(deps.now().toISOString())},"source":${json({ quineVersion: deps.quineVersion })},"included":${json(included)}`);
 
     const values = await deps.settings.exportValues();
-    if (request.global === true) await w(`,"global":${json({ settings: values.global })}`);
+    if (request.global === true) await w(`,"global":${json({ settings: values.global, workers: values.workers })}`);
     if (request.plugins === true) {
       const text = json(deps.plugins.exportConfigs());
       const scan = new SecretScan(known);

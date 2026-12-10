@@ -1,6 +1,10 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Logger } from "@quine/plugin-sdk";
 import { NetworkError, type SettingsReply } from "../src/api.js";
+import { loadWorkerConfig } from "../src/config.js";
 import { WorkerSettings, fixedSettings, parsePrompts, type SettingsBase } from "../src/settings.js";
 
 const base: SettingsBase = {
@@ -232,6 +236,173 @@ describe("WorkerSettings: prompts.* (Entscheidung 0029, Baustein A)", () => {
     expect(settings.prompts("p1")).toEqual({ planner: "Plane klein.", "plan-critic": "", implementer: "", reviewer: "Achte auf Tests." });
     expect(settings.prompts("p2")).toEqual({ planner: "", "plan-critic": "", implementer: "", reviewer: "" });
     expect(settings.prompts("p3").implementer).toBe("");
+  });
+});
+
+describe("Selbsttest des Sandbox-Netzes", () => {
+  beforeEach(() => vi.useRealTimers());
+  const result = (checkedAt: string) => ({ checkedAt, ok: false, npmAllowed: true, hosts: [{ host: "registry.npmjs.org", ok: false, reason: "not-public" as const }] });
+
+  function withNet(replies: SettingsReply[], selfTest: () => Promise<ReturnType<typeof result>>, gapMs = 0) {
+    const reports: unknown[] = [];
+    let i = 0;
+    const log: Logger = { debug() {}, info() {}, error() {}, warn() {} };
+    const api = {
+      settings: async (_id: string, _eff: unknown, _jobs: unknown, net: unknown) => {
+        reports.push(net);
+        return replies[Math.min(i++, replies.length - 1)] ?? {};
+      },
+    };
+    const settings = new WorkerSettings({ api: api as never, base, log, selfTest, selfTestMinGapMs: gapMs });
+    return { settings, reports };
+  }
+
+  it("das Ergebnis geht mit der Meldung an den Server (Feld sandboxNet)", async () => {
+    const { settings, reports } = withNet([{}], async () => result("2026-12-10T10:00:00.000Z"));
+    await settings.refresh();
+    expect(reports[0]).toBeUndefined(); // noch kein Ergebnis
+    await settings.runSelfTest(true);
+    expect(reports.at(-1)).toEqual(result("2026-12-10T10:00:00.000Z"));
+    expect(settings.sandboxNet?.hosts[0]?.reason).toBe("not-public");
+  });
+
+  it("erneut bei neuerem selfTestRequestedAt, nicht bei älterem, nie doppelt", async () => {
+    let runs = 0;
+    const { settings } = withNet(
+      [{ selfTestRequestedAt: "2020-01-01T00:00:00.000Z" }, { selfTestRequestedAt: "2020-01-01T00:00:00.000Z" }, { selfTestRequestedAt: "2020-01-01T00:00:00.000Z" }, { selfTestRequestedAt: "2999-01-01T00:00:00.000Z" }],
+      async () => {
+        runs++;
+        await new Promise((r) => setTimeout(r, 10));
+        return result(new Date().toISOString());
+      },
+    );
+    await settings.refresh(); // neue Anforderung, noch kein Ergebnis -> Test läuft
+    await new Promise((r) => setTimeout(r, 60));
+    expect(runs).toBe(1);
+    await settings.refresh(); // dieselbe Anforderung -> kein neuer Test
+    await new Promise((r) => setTimeout(r, 60));
+    expect(runs).toBe(1);
+    const a = settings.refresh(); // Anforderung neuer -> genau ein weiterer Test
+    await new Promise((r) => setTimeout(r, 60));
+    await a;
+    expect(runs).toBe(2);
+  });
+
+  it("Anforderung im Mindestabstand wird nachgeholt, genau einmal", async () => {
+    let runs = 0;
+    const { settings } = withNet([{ selfTestRequestedAt: "2999-01-01T00:00:00.000Z" }], async () => {
+      runs++;
+      return result("2026-12-10T10:00:00.000Z"); // checkedAt vor requested (Uhrzeitabweichung)
+    }, 200);
+    await settings.runSelfTest(true);
+    expect(runs).toBe(1); // Anforderung im Abstand: noch offen
+    await settings.refresh();
+    expect(runs).toBe(1);
+    await new Promise((r) => setTimeout(r, 250));
+    await settings.refresh();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(runs).toBe(2);
+    await new Promise((r) => setTimeout(r, 250));
+    await settings.refresh();
+    await settings.refresh();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(runs).toBe(2); // keine Schleife
+  });
+
+  it("Anforderung während eines laufenden Tests: danach läuft ein zweiter, sein Ergebnis geht an den Server", async () => {
+    let runs = 0;
+    let release: (() => void) | undefined;
+    const { settings, reports } = withNet([{}, { selfTestRequestedAt: "2999-01-01T00:00:00.000Z" }], async () => {
+      const n = ++runs;
+      if (n === 1) await new Promise<void>((r) => (release = r));
+      return result(`2026-12-10T10:00:0${n}.000Z`);
+    });
+    const first = settings.runSelfTest(true);
+    await settings.refresh(); // Anforderung trifft ein, Test 1 hängt
+    expect(runs).toBe(1);
+    release?.();
+    await first;
+    await new Promise((r) => setTimeout(r, 20));
+    expect(runs).toBe(2);
+    await settings.refresh();
+    expect(reports.at(-1)).toEqual(result("2026-12-10T10:00:02.000Z"));
+  });
+
+  it("Anforderung nicht neuer als das Ergebnis löst nichts aus", async () => {
+    let runs = 0;
+    const { settings } = withNet([{ selfTestRequestedAt: "2020-01-01T00:00:00.000Z" }], async () => {
+      runs++;
+      return result("2026-12-10T10:00:00.000Z");
+    });
+    await settings.runSelfTest(true);
+    await settings.refresh();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(runs).toBe(1);
+  });
+
+  it("ein fehlschlagender Selbsttest wirft nicht", async () => {
+    const { settings } = withNet([{}], async () => {
+      throw new Error("kaputt");
+    });
+    await expect(settings.runSelfTest(true)).resolves.toBeUndefined();
+    expect(settings.sandboxNet).toBeUndefined();
+  });
+});
+
+describe("Kapazität je Worker", () => {
+  const withReplies = (replies: (SettingsReply | Error)[], workerId?: string, b: SettingsBase = base) => {
+    const calls: string[] = [];
+    let i = 0;
+    const api = {
+      settings: async (id: string) => {
+        calls.push(id);
+        const next = replies[Math.min(i++, replies.length - 1)] ?? {};
+        if (next instanceof Error) throw next;
+        return next;
+      },
+    };
+    const log: Logger = { debug() {}, info() {}, error() {}, warn() {} };
+    return { settings: new WorkerSettings({ api: api as never, base: b, log, ...(workerId ? { workerId } : {}) }), calls };
+  };
+
+  it("Vorrang: Wert dieses Workers vom Server > Umgebung/Datei > Standard 1", async () => {
+    const { settings } = withReplies([{ values: { "worker.concurrency": 6 } }, { values: { "worker.concurrency": null } }]);
+    expect(settings.concurrency).toBe(2); // Umgebung
+    await settings.refresh();
+    expect(settings.concurrency).toBe(6); // UI dieses Workers, ohne Neustart
+    await settings.refresh();
+    expect(settings.concurrency).toBe(2); // zurückgesetzt
+    const dflt = withReplies([{ values: {} }], undefined, { ...base, concurrency: { value: 1, source: "default" } });
+    await dflt.settings.refresh();
+    expect(dflt.settings.concurrency).toBe(1);
+  });
+
+  it("stabile Kennung aus der Konfiguration, sonst zufällig je Prozess", async () => {
+    const fixed = withReplies([{ values: {} }], "labor-1");
+    await fixed.settings.refresh();
+    expect(fixed.calls).toEqual(["labor-1"]);
+    expect(fixed.settings.workerId).toBe("labor-1");
+    const a = withReplies([{ values: {} }]).settings.workerId;
+    const b = withReplies([{ values: {} }]).settings.workerId;
+    expect(a).toMatch(/^worker-[0-9a-f]{8}$/);
+    expect(a).not.toBe(b);
+  });
+
+  it("Fehler des Servers behält den letzten Stand", async () => {
+    const { settings } = withReplies([{ values: { "worker.concurrency": 4 } }, new NetworkError("weg")]);
+    await settings.refresh();
+    await settings.refresh();
+    expect(settings.concurrency).toBe(4);
+  });
+});
+
+describe("QUINE_WORKER_ID", () => {
+  const env = (extra: Record<string, string> = {}) => ({ QUINE_SERVER_URL: "http://127.0.0.1:3001", QUINE_WORKER_TOKEN: "t", QUINE_DATA_DIR: mkdtempSync(join(tmpdir(), "qw-")), ...extra });
+  it("ohne Angabe keine feste Kennung; gültige Kennung wird übernommen; ungültige bricht den Start ab", () => {
+    expect(loadWorkerConfig(env()).config.workerId).toBeUndefined();
+    expect(loadWorkerConfig(env({ QUINE_WORKER_ID: "labor-1" })).config.workerId).toBe("labor-1");
+    expect(() => loadWorkerConfig(env({ QUINE_WORKER_ID: "a b" }))).toThrow("QUINE_WORKER_ID");
+    expect(() => loadWorkerConfig(env({ QUINE_WORKER_ID: "x".repeat(101) }))).toThrow("QUINE_WORKER_ID");
   });
 });
 

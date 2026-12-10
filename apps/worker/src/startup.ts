@@ -5,6 +5,7 @@ import { ServerApi } from "./api.js";
 import { loadWorkerConfig, type Env, type WorkerConfig } from "./config.js";
 import type { JobOutcome } from "./job.js";
 import { consoleLogger } from "./log.js";
+import { runNetSelfTest } from "./net-check.js";
 import { StartupError, checkImageVersion } from "./probe.js";
 import { DEFAULT_AGENT_TIMEOUT_MS, WorkerSettings, type SettingsBase } from "./settings.js";
 import type { GitRunner } from "./push.js";
@@ -176,7 +177,14 @@ export async function prepareWorker(options: StartOptions = {}): Promise<Prepare
   };
   // Die Meldung enthält die laufenden Jobs; sie kennt nur der Worker, der selbst die Einstellungen braucht (daher der Verweis).
   const self: { worker?: Worker } = {};
-  const settings = new WorkerSettings({ api, base, log, running: () => self.worker?.runningJobs() ?? [] });
+  const settings = new WorkerSettings({
+    api,
+    base,
+    log,
+    ...(config.workerId ? { workerId: config.workerId } : {}),
+    running: () => self.worker?.runningJobs() ?? [],
+    selfTest: () => runNetSelfTest({ sandbox, networkAllow, probeDir: config.probeDir, log }),
+  });
   const worker = new Worker({
     api,
     settings,

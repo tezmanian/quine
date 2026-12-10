@@ -1,3 +1,4 @@
+import type { NetCheckResult } from "./net-check.js";
 import type { AgentEvent, Job, Plan, Project, Run, Task } from "@quine/plugin-sdk";
 
 /** Antwort `POST /worker/claim`: der Job samt Lauf, Aufgabe, Projekt und allen Plänen der Aufgabe. */
@@ -154,6 +155,8 @@ export interface RunningJobInfo {
 export interface SettingsReply {
   values?: Record<string, number | string | null>;
   projects?: Record<string, Record<string, number | string>>;
+  /** ISO-Zeit: Die Web-UI hat den Selbsttest des Sandbox-Netzes angefordert (neuer als das letzte Ergebnis = erneut ausführen) */
+  selfTestRequestedAt?: string;
 }
 
 /** Der Server hat mit einem Fehlerstatus geantwortet (`{ error: { code, message, details } }`). */
@@ -245,8 +248,8 @@ export class ServerApi {
    * Meldet die wirksamen Werte dieses Workers und holt die in der UI gesetzten Einstellungen
    * (`POST /worker/settings`, Entscheidung 0019 B). `null` = in der UI nicht gesetzt.
    */
-  async settings(workerId: string, effective: SettingsEffective, jobs?: RunningJobInfo[]): Promise<SettingsReply> {
-    const res = await this.request("POST", "/worker/settings", { workerId, effective, ...(jobs ? { jobs } : {}) });
+  async settings(workerId: string, effective: SettingsEffective, jobs?: RunningJobInfo[], sandboxNet?: NetCheckResult): Promise<SettingsReply> {
+    const res = await this.request("POST", "/worker/settings", { workerId, effective, ...(jobs ? { jobs } : {}), ...(sandboxNet ? { sandboxNet } : {}) });
     return (res.json ?? {}) as SettingsReply;
   }
 

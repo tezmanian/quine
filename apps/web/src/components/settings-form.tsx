@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useState, type ReactNode } from "react";
+import { useActionState, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { saveProjectSettingsAction, saveSettingsAction } from "@/app/actions";
 import { Badge } from "@/components/ui/badge";
 import { useCan } from "@/components/current-user";
@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Input, NativeSelect, Textarea } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useT } from "@/i18n/provider";
-import { canReset, settingsVersion, unitLabel, sourceChip, type Origin, type SettingField } from "@/lib/settings-form";
+import { appliedFormVersion, canReset, settingsVersion, unitLabel, sourceChip, type Origin, type SettingField } from "@/lib/settings-form";
 import { TriSwitch } from "./tri-switch";
 import { FormFeedback } from "./form-feedback";
 import { PlanningLimit } from "./planning-limit";
@@ -149,12 +149,37 @@ export function SettingsForm({ sections, target, after, afterNav = [], version }
   const global = target.kind === "global";
   const allowed = useCan(global ? "saveSettings" : "manageProjects");
   const nav = [...sections.map((s) => ({ id: s.id, title: s.title })), ...afterNav];
+  // Neuaufbau nur ohne Eingabe seit dem letzten Absenden: sonst überschreibt eine verspätete Server-Antwort (revalidatePath,
+  // Live-Refresh) die Eingabe. Der Merker ist ein Ref (kein Rendern nötig), die angezeigte Version ein State.
+  const dirty = useRef(false);
+  const incoming = settingsVersion(sections, version);
+  const [applied, setApplied] = useState(incoming);
+  const shown = appliedFormVersion(applied, incoming, dirty.current);
+  if (shown !== applied) setApplied(shown);
+  const markDirty = () => {
+    dirty.current = true;
+  };
+  // React setzt das Formular nach der Aktion auf defaultValue zurück; das würde Eingaben nach dem Absenden verwerfen.
+  const onReset = (e: FormEvent<HTMLFormElement>) => {
+    if (dirty.current) e.preventDefault();
+  };
   return (
     <SettingsLayout sections={nav}>
       {!allowed ? (
         global ? <NoPermission action="saveSettings" what={t("settings.permission.save")} /> : <NoPermission action="manageProjects" what={t("settings.permission.project")} />
       ) : (
-        <form key={settingsVersion(sections, version)} action={action} className="space-y-6" data-testid="settings-form">
+        <form
+          key={shown}
+          action={action}
+          onInput={markDirty}
+          onChange={markDirty}
+          onClick={(e) => {
+            if ((e.target as HTMLElement).closest('button[type="button"]')) markDirty();
+          }}
+          onSubmit={() => {
+            dirty.current = false;
+          }}
+          onReset={onReset} className="space-y-6" data-testid="settings-form">
           {target.kind === "project" && <input type="hidden" name="projectId" value={target.projectId} />}
           {sections.map((section) => (
             <SectionCard key={section.id} id={section.id} title={section.title} description={section.description}>

@@ -86,7 +86,10 @@ export function CreateProjectForm({ scmPlugins, trackerPlugins }: { scmPlugins: 
       </div>
       <div className="space-y-1">
         <Label htmlFor="maxParallelRuns">{t("projects.parallelRuns")}</Label>
-        <Input id="maxParallelRuns" name="maxParallelRuns" type="number" min={1} max={100} defaultValue={2} />
+        <Input id="maxParallelRuns" name="maxParallelRuns" type="number" min={1} max={100} defaultValue={2} aria-describedby="maxParallelRuns-help" />
+        <p id="maxParallelRuns-help" className="text-xs text-muted-foreground" data-testid="parallel-runs-help">
+          {t("projects.parallelRunsHelp")}
+        </p>
       </div>
       <FormFeedback state={state} />
       <Button type="submit" disabled={pending}>
@@ -114,7 +117,10 @@ export function ProjectGeneralFields({ project, trackerPlugins }: { project: Pro
       </div>
       <div className="space-y-1">
         <Label htmlFor="project-max">{t("projects.parallelRuns")}</Label>
-        <Input id="project-max" name="maxParallelRuns" type="number" min={1} max={100} defaultValue={project.maxParallelRuns} />
+        <Input id="project-max" name="maxParallelRuns" type="number" min={1} max={100} defaultValue={project.maxParallelRuns} aria-describedby="project-max-help" />
+        <p id="project-max-help" className="text-xs text-muted-foreground" data-testid="parallel-runs-help">
+          {t("projects.parallelRunsHelp")}
+        </p>
       </div>
       <div className="space-y-1">
         <Label htmlFor="project-label">{t("projects.form.intakeLabel")}</Label>

@@ -36,7 +36,8 @@
     "taskPaused": "Task paused",
     "taskResumed": "Task resumed",
     "unexpected": "Unexpected error in the web interface",
-    "pluginNotFound": "Plugin {name} not found"
+    "pluginNotFound": "Plugin {name} not found",
+    "netCheckRequested": "Check requested: the worker runs it on its next poll (up to a minute); reload the page afterwards."
   },
   "meta": {
     "description": "Give tasks to coding agents, approve plans, review results"
@@ -129,12 +130,10 @@
     "pauseButton": "Pause",
     "resumeButton": "Resume",
     "suffix": "(paused)",
-    "taskNote": "Task paused",
+    "chip": "Paused",
     "taskPauseButton": "Pause task",
     "taskResumeButton": "Resume task",
     "taskHint": "Paused since {at} by {by}: Quine hands out no new jobs for this task (no plan, build, follow-up fix, CI repair or retry). A running job finishes; after resuming the task continues where it stood.",
-    "cardPause": "Pause",
-    "cardResume": "Resume",
     "hint": "Paused: Quine hands out no new jobs for this project. Running jobs finish, waiting jobs start on their own after resuming. New tickets are still accepted; approvals and pull request polling continue."
   },
   "card": {
@@ -363,7 +362,8 @@
       "title": "General",
       "description": "Name, level, ticket system and parallel runs of the project.",
       "hint": "Values set here apply to this project only and take precedence over the global settings. “Reset” reverts the value."
-    }
+    },
+    "parallelRunsHelp": "Limit of the project: at most this many runs of this project at the same time. It applies independently of the capacity of the workers (“Concurrent jobs” on the “Workers” page); the minimum of both applies."
   },
   "workers": {
     "title": "Workers",
@@ -374,7 +374,9 @@
       "status": "Status",
       "slots": "Slots",
       "values": "Effective values",
-      "jobs": "Jobs"
+      "jobs": "Jobs",
+      "net": "Sandbox network",
+      "concurrency": "Concurrent jobs"
     },
     "status": {
       "reachable": "reachable",
@@ -382,7 +384,19 @@
     },
     "lastReported": "last reported: {at}",
     "slotsUsed": "{used} of {capacity} in use",
-    "noJobs": "No running jobs."
+    "noJobs": "No running jobs.",
+    "concurrency": {
+      "label": "Concurrent jobs",
+      "help": "How many jobs this worker runs at the same time ({min} to {max}). Applies to new jobs without a restart; running jobs are never aborted. Leave empty and press “Reset”: the worker’s environment (QUINE_WORKER_CONCURRENCY) applies, otherwise 1.",
+      "effective": "Effective: {value} ({source})",
+      "randomId": "Random ID: the value only applies until this worker restarts. Set a fixed ID with QUINE_WORKER_ID.",
+      "source": {
+        "ui": "This worker’s UI value",
+        "env": "Environment",
+        "file": "File",
+        "default": "Default"
+      }
+    }
   },
   "run": {
     "noEvents": "No events yet."
@@ -734,10 +748,6 @@
     }
   },
   "settings": {
-    "worker_concurrency": {
-      "label": "Concurrent jobs per worker",
-      "description": "Applies immediately to new jobs. Running jobs are never aborted, even if the value drops."
-    },
     "agent_timeoutMs": {
       "label": "Time limit of an agent run",
       "description": "Counted from the start of the agent and applies from the next run. After that the worker aborts the run and reports it as failed."
@@ -853,7 +863,7 @@
     "group": {
       "worker": {
         "title": "Worker and agent",
-        "description": "Applies to all workers; changes take effect without a restart (the worker asks at least every minute and before picking up each job)."
+        "description": "Applies to all workers; changes take effect without a restart (the worker polls at least every minute and before claiming a job). Set the number of concurrent jobs per worker on the “Workers” page."
       },
       "snapshot": {
         "title": "Backup",
@@ -912,7 +922,7 @@
     "hint": "Values set here take precedence over the environment and over the worker's {file}. An empty field or \"Reset\" takes the value back.",
     "projectsHint": "Values per project: on the project's page.",
     "workersTitle": "Workers",
-    "workersDescription": "Which workers have reported in, what they are working on and with which values is shown on the \"Workers\" page.",
+    "workersDescription": "Which workers have reported in, what they are working on and with which values is shown on the “Workers” page. You also set the concurrent jobs per worker there.",
     "workersLink": "Go to the \"Workers\" page",
     "sectionsLabel": "Sections",
     "save": "Save",
@@ -1142,6 +1152,25 @@
       "update-limit": "The pull request is not up to date, but the limit for fixes is reached.",
       "head-changed": "The head of the pull request changed; the check starts over.",
       "branch-protection": "The host does not allow the merge (protection rules, approval or permissions); a human has to merge."
+    }
+  },
+  "net": {
+    "check": "Check network now",
+    "ok": "All allowed hosts reachable",
+    "unknown": "Not checked yet",
+    "warn": "Sandbox: {host} not reachable ({reason})",
+    "warnError": "Sandbox: network self-test not possible ({error})",
+    "hintNoRegistry": "Note: registry.npmjs.org is not allowed for the sandbox. Projects with a package.json cannot install packages then (QUINE_NETWORK_EXTRA of the worker).",
+    "notChecked": "Not checked (wildcard): {hosts}",
+    "checkedAt": "checked: {at}",
+    "reason": {
+      "not-allowed": "host not allowed",
+      "not-public": "address not public",
+      "dns": "name not resolvable",
+      "timeout": "timeout",
+      "port": "port not allowed",
+      "error": "error",
+      "not-checked": "not checked"
     }
   }
 }
