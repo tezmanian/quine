@@ -385,3 +385,12 @@ export const canReset = (kind: Origin["kind"]): boolean => kind === "project" ||
 export function settingsVersion(sections: { id: string; rows: { key: string; value: string; isSet: boolean }[] }[], extra: unknown = null): string {
   return JSON.stringify([sections.map((s) => [s.id, s.rows.map((r) => [r.key, r.value, r.isSet])]), extra]);
 }
+
+/**
+ * Welche Version des Formulars (`key`) gilt? Neue Server-Werte (nach Speichern, Zurücksetzen, Live-Refresh, anderer Nutzer) bauen
+ * das Formular nur dann neu auf, wenn seit dem letzten Absenden nichts eingegeben wurde; sonst bleibt die angezeigte Version stehen
+ * und die Eingabe erhalten. Beim nächsten Absenden (dirty = false) wird die neueste Version übernommen.
+ */
+export function appliedFormVersion(applied: string, incoming: string, dirty: boolean): string {
+  return incoming === applied || dirty ? applied : incoming;
+}
