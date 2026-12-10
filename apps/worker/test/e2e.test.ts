@@ -750,19 +750,14 @@ describe("Ende-zu-Ende: Patch gescheiterter Läufe (Entscheidung 0019, Baustein 
     const s0 = await createStack({
       server: { maxAttempts: 1 },
       agent: { script: failing(async function* (_task, ws) { changeFile(ws, "src/a.ts", FILE); yield { type: "done", ok: true, summary: "fertig" }; }) },
+      // Der Push geht ins Leere (ohne Dateirechte: als root wäre ein schreibgeschützter Remote wirkungslos).
+      failPush: true,
     });
-    // Der Remote lehnt jeden Push ab: Er ist nicht beschreibbar (ein Hook ginge nicht überall: /tmp kann `noexec` sein).
     const p = await s0.project({ automation: "autopilot" });
     const t = await s0.task(p.id);
-    execFileSync("chmod", ["-R", "a-w", s0.remote]);
-    let run: Run;
-    try {
-      await s0.start();
-      await waitFor(async () => (await statusOf(s0, t.id)) === "failed", 15_000);
-      run = await buildRun(s0, t.id);
-    } finally {
-      execFileSync("chmod", ["-R", "u+w", s0.remote]);
-    }
+    await s0.start();
+    await waitFor(async () => (await statusOf(s0, t.id)) === "failed", 15_000);
+    const run = await buildRun(s0, t.id);
     expect(s0.outcomes.at(-1)?.outcome).toMatchObject({ kind: "failed", error: expect.stringContaining("Der Push ist fehlgeschlagen") });
     expect(order(s0)).toEqual(["patch", "fail"]);
     const text = (await patchOf(s0, run.id)) ?? "";
