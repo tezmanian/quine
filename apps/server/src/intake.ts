@@ -10,7 +10,9 @@ import {
   REPLANNABLE,
   SETTLED_OR_RUNNING,
   SYNCABLE,
+  IGNORABLE,
   cycleComment,
+  dependencyEndedComment,
   dependencyRef,
   findCycle,
   mapBlockers,
@@ -25,6 +27,7 @@ import {
   waitItems,
   waitKey,
 } from "./dependencies.js";
+import type { DependencyIgnoreLog, IgnoredEntry } from "./dependency-ignore-log.js";
 import { ApiError } from "./errors.js";
 import { latestPullRequest, pullRequestTitle } from "./pull-requests.js";
 import { IN_PROGRESS } from "./scheduler.js";
@@ -122,12 +125,16 @@ interface IntakeState {
   ticketDeps: Record<Id, Id[]>;
   /** Offene externe Blocker zu dem Zeitpunkt, als der jüngste Plan der Aufgabe fertig war (fehlt das Feld: leer). Dient dem Erkennen veralteter Pläne. */
   planExternal: Record<Id, string[]>;
+  /** Blocker-Aufgaben je Aufgabe, deren Ticket „completed“ geschlossen ist (aus dem Abgleich; Entscheidung 0028). Der Scheduler liest nur das. */
+  ticketDone: Record<Id, Id[]>;
+  /** `ticketDone` zu dem Zeitpunkt, als der jüngste Plan der Aufgabe fertig war. Dient dem Erkennen veralteter Pläne. */
+  planDone: Record<Id, Id[]>;
 }
 
-const emptyState = (): IntakeState => ({ version: 1, since: {}, outbox: [], reported: [], planCommentAt: {}, externalBlockers: {}, ticketDeps: {}, planExternal: {} });
+const emptyState = (): IntakeState => ({ version: 1, since: {}, outbox: [], reported: [], planCommentAt: {}, externalBlockers: {}, ticketDeps: {}, planExternal: {}, ticketDone: {}, planDone: {} });
 
 /** Felder des Zustands, die je Aufgabe geführt und aufgeräumt werden */
-const PER_TASK_LISTS = ["externalBlockers", "ticketDeps", "planExternal"] as const;
+const PER_TASK_LISTS = ["externalBlockers", "ticketDeps", "planExternal", "ticketDone", "planDone"] as const;
 
 const stringList = (value: unknown): string[] | undefined =>
   Array.isArray(value) && value.every((v) => typeof v === "string") ? (value as string[]) : undefined;
@@ -174,6 +181,8 @@ export interface TaskIntakeExport {
   externalBlockers: string[];
   ticketDeps: Id[];
   planExternal: string[];
+  ticketDone: Id[];
+  planDone: Id[];
 }
 export interface IntakeExport {
   since: Record<Id, string>;
@@ -185,6 +194,7 @@ interface ReplanFound {
   planId: Id;
   merged: string[];
   closed: string[];
+  ignored: string[];
   trigger: string;
 }
 
@@ -203,6 +213,8 @@ export interface IntakeDeps {
   now: () => Date;
   /** `deps.planEarly` des Projekts; ohne Angabe plant Quine erst, wenn alle Abhängigkeiten erledigt sind */
   planEarly?: (projectId: Id) => boolean;
+  /** Verlauf des Ignorierens (Entscheidung 0028): Zeitpunkt, um ein Ignorieren nach dem Plan zu erkennen */
+  ignoreLog?: Pick<DependencyIgnoreLog, "list">;
   reportError: (error: unknown, source: string) => void;
 }
 
@@ -490,8 +502,10 @@ export class Intake {
         externalBlockers: [...(state.externalBlockers[id] ?? [])],
         ticketDeps: [...(state.ticketDeps[id] ?? [])],
         planExternal: [...(state.planExternal[id] ?? [])],
+        ticketDone: [...(state.ticketDone[id] ?? [])],
+        planDone: [...(state.planDone[id] ?? [])],
       };
-      const empty = entry.outbox.length === 0 && entry.reported.length === 0 && Object.keys(entry.planCommentAt).length === 0 && entry.externalBlockers.length === 0 && entry.ticketDeps.length === 0 && entry.planExternal.length === 0;
+      const empty = entry.outbox.length === 0 && entry.reported.length === 0 && Object.keys(entry.planCommentAt).length === 0 && entry.externalBlockers.length === 0 && entry.ticketDeps.length === 0 && entry.planExternal.length === 0 && entry.ticketDone.length === 0 && entry.planDone.length === 0;
       if (!empty) tasks[id] = entry;
     }
     return { since, tasks };
@@ -521,11 +535,22 @@ export class Intake {
         if (entry.externalBlockers.length > 0) state.externalBlockers[taskId] ??= [...entry.externalBlockers];
         if (entry.ticketDeps.length > 0) state.ticketDeps[taskId] ??= [...entry.ticketDeps];
         if (entry.planExternal.length > 0) state.planExternal[taskId] ??= [...entry.planExternal];
+        if (entry.ticketDone.length > 0) state.ticketDone[taskId] ??= [...entry.ticketDone];
+        if (entry.planDone.length > 0) state.planDone[taskId] ??= [...entry.planDone];
       }
       await this.save();
     });
     this.chain = run.catch(() => undefined);
     await run;
+  }
+
+  /**
+   * Ist das Ticket der Abhängigkeit `depId` (Blocker von `taskId`) mit Grund „completed“ geschlossen? Nur lesend aus dem
+   * Zwischenspeicher des Abgleichs, nie die Datenbank (der Aufruf kommt aus einer Transaktion). Vor dem ersten Abgleich nach dem
+   * Start und bei abgeschalteter Annahme: `false` (fail closed).
+   */
+  isDependencyClosedCompleted(taskId: Id, depId: Id): boolean {
+    return this.state?.ticketDone[taskId]?.includes(depId) ?? false;
   }
 
   /** Offene externe Blocker einer Aufgabe (für die API); leer ab dem Start des Laufs. */
@@ -612,15 +637,24 @@ export class Intake {
       else delete st.externalBlockers[task.id];
       if (merged.ticketDeps.length > 0) st.ticketDeps[task.id] = merged.ticketDeps;
       else delete st.ticketDeps[task.id];
+      const done = mapped.completed.filter((id) => merged.dependsOn.includes(id));
+      if (done.length > 0) st.ticketDone[task.id] = done;
+      else delete st.ticketDone[task.id];
+      const completedSet = new Set(done);
       this.synced.set(task.id, this.deps.now().getTime());
       // Wartet die Aufgabe nur noch auf Abhängigkeiten, einmal je Stand ein Kommentar.
       if (current.status === "queued" || current.status === "approved") {
-        const items = waitItems(current, outcome.dependencies, mapped.external);
+        const items = waitItems(current, outcome.dependencies, mapped.external, completedSet);
         if (items.length > 0) this.once(st, waitKey(current.id, items), { taskId: current.id, kind: "comment", value: withMarker(waitComment(items), "waiting", current.id) });
       } else if (current.status === "planning" && !this.planEarly(current.projectId)) {
         // Die Planung wartet (kein `deps.planEarly`): schon vor dem Plan sagen, worauf.
-        const items = waitItems(current, outcome.dependencies, mapped.external);
+        const items = waitItems(current, outcome.dependencies, mapped.external, completedSet);
         if (items.length > 0) this.once(st, waitKey(current.id, items), { taskId: current.id, kind: "comment", value: withMarker(planWaitComment(items), "waiting", current.id) });
+      }
+      // Ein Blocker ist abgebrochen, abgelehnt oder fehlgeschlagen und weder per Ticket erfüllt noch ignoriert: einmal je Endzustand sagen, was zu tun ist.
+      for (const dep of outcome.dependencies) {
+        if (!IGNORABLE.has(dep.status) || completedSet.has(dep.id) || (current.ignoredDependencies ?? []).includes(dep.id)) continue;
+        this.once(st, `dep-ended:${current.id}:${dep.id}:${dep.status}`, { taskId: current.id, kind: "comment", value: withMarker(dependencyEndedComment(dependencyRef(current, dep), dep.status), "dependency-ended", current.id) });
       }
       await this.save();
     });
@@ -636,10 +670,10 @@ export class Intake {
   /**
    * Wurde eine Abhängigkeit oder ein externer Blocker erst nach dem Plan erledigt, ersetzt `replan` den Plan einer noch nicht
    * gebauten Aufgabe (`awaiting-approval`, `approved`, `queued`) und das Ticket bekommt einen Kommentar, einmal je Stand.
-   * Ab `running` ändert sich nichts. Gibt `true` zurück, wenn neu geplant wird. Nicht aus der Warteschlange (`chain`) aufrufen.
+   * Ab `running` ändert sich nichts. `justIgnored`: gerade ignorierte Abhängigkeiten, falls der Verlauf den Zeitpunkt nicht kennt. Gibt `true` zurück, wenn neu geplant wird. Nicht aus der Warteschlange (`chain`) aufrufen.
    */
-  async checkStalePlan(task: Task): Promise<boolean> {
-    const found = await this.replanIfStale(task.id);
+  async checkStalePlan(task: Task, justIgnored: readonly Id[] = []): Promise<boolean> {
+    const found = await this.replanIfStale(task.id, justIgnored);
     if (!found) return false;
     await this.enqueue(async () => {
       this.queueReplanComment(await this.load(), found);
@@ -649,7 +683,7 @@ export class Intake {
   }
 
   /** Prüft und ersetzt den Plan in einer Transaktion: Status und Läufe werden dort gelesen, damit kein Start dazwischenkommt. */
-  private async replanIfStale(taskId: Id): Promise<ReplanFound | undefined> {
+  private async replanIfStale(taskId: Id, justIgnored: readonly Id[] = []): Promise<ReplanFound | undefined> {
     const state = await this.load();
     const found = await this.deps.uow.run(async (tx, out) => {
       const task = await tx.tasks.get(taskId);
@@ -671,26 +705,43 @@ export class Intake {
       }
       // Externe Blocker zählen erst, wenn sie seit dem Start abgeglichen wurden (sonst wäre „nicht mehr offen“ nur ein leerer Speicher).
       const openExternal = this.synced.has(taskId) ? (state.externalBlockers[taskId] ?? []) : (state.planExternal[taskId] ?? []);
-      const reason = stalePlanReason({ dependencies, planFinishedAt, planExternal: state.planExternal[taskId] ?? [], openExternal });
+      const ticketCompleted = new Set(state.ticketDone[taskId] ?? []);
+      // Ignoriert nach dem Plan: Eintrag im Verlauf mit `at` nach dem Plan-Lauf; fehlt der Eintrag, gilt der Rückfall `justIgnored`.
+      const own = task.ignoredDependencies ?? [];
+      const ignoredAfterPlan = new Set<Id>(justIgnored.filter((id) => own.includes(id)));
+      if (planFinishedAt !== undefined && own.length > 0) {
+        let entries: IgnoredEntry[] = [];
+        try {
+          entries = (await this.deps.ignoreLog?.list(taskId)) ?? [];
+        } catch {
+          entries = [];
+        }
+        const planAt = Date.parse(planFinishedAt);
+        for (const e of entries) if (own.includes(e.dependencyId) && Date.parse(e.at) > planAt) ignoredAfterPlan.add(e.dependencyId);
+      }
+      const reason = stalePlanReason({ dependencies, planFinishedAt, planExternal: state.planExternal[taskId] ?? [], openExternal, ticketCompleted, planTicketCompleted: state.planDone[taskId] ?? [], ignoredAfterPlan });
       if (!reason) return undefined;
-      const merged = reason.dependencies.map((d) => dependencyRef(task, d)).sort();
+      const isIgnored = (d: Task): boolean => d.status !== "done" && ignoredAfterPlan.has(d.id);
+      const merged = reason.dependencies.filter((d) => !isIgnored(d)).map((d) => dependencyRef(task, d)).sort();
+      const ignored = reason.dependencies.filter(isIgnored).map((d) => dependencyRef(task, d)).sort();
       const closed = reason.external.map((id) => shortRef(id, task.source.externalId)).sort();
-      const trigger = [...merged, ...closed].join(", ");
+      const trigger = [...merged, ...ignored, ...closed].join(", ");
       await this.deps.workflow.apply(tx, taskId, "replan", out, `Plan veraltet: ${trigger}`);
       // Der ersetzte Plan gilt nicht mehr, auch wenn er freigegeben war (sonst zählt er für `retry` und den Build weiter).
       await tx.plans.update(plan.id, { approval: { by: "system", at: this.deps.now().toISOString(), decision: "rejected", comment: `veraltet: ${trigger}` } });
-      return { task, planId: plan.id, merged, closed, trigger: replanTrigger(reason) };
+      return { task, planId: plan.id, merged, closed, ignored, trigger: replanTrigger(reason) };
     });
     if (found) {
       // Der neue Plan hat neue offene Blocker; `planExternal` gilt nur für den ersetzten.
       delete state.planExternal[taskId];
+      delete state.planDone[taskId];
     }
     return found;
   }
 
   private queueReplanComment(state: IntakeState, found: ReplanFound): void {
-    const { task, planId, merged, closed, trigger } = found;
-    this.once(state, `replan:${task.id}:${planId}:${trigger}`, { taskId: task.id, kind: "comment", value: withMarker(replanComment({ merged, closed }), "replan", task.id) });
+    const { task, planId, merged, closed, ignored, trigger } = found;
+    this.once(state, `replan:${task.id}:${planId}:${trigger}`, { taskId: task.id, kind: "comment", value: withMarker(replanComment({ merged, closed, ignored }), "replan", task.id) });
   }
 
   /** Eine Abhängigkeit ist erledigt: Aufgaben, die davon abhängen und schon einen Plan haben, neu planen lassen (auch ohne Ticket-Abgleich). */
@@ -909,6 +960,9 @@ export class Intake {
       const open = state.externalBlockers[taskId] ?? [];
       if (open.length > 0) state.planExternal[taskId] = [...open];
       else delete state.planExternal[taskId];
+      const doneNow = state.ticketDone[taskId] ?? [];
+      if (doneNow.length > 0) state.planDone[taskId] = [...doneNow];
+      else delete state.planDone[taskId];
     }
     // Je Aufgabe zählt nur der jüngste Status.
     const old = state.outbox.findIndex((e) => e.taskId === taskId && e.kind === "status");

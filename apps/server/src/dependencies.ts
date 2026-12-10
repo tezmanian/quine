@@ -34,11 +34,29 @@ export interface Mapped {
   deps: Id[];
   /** Offene Blocker ohne Quine-Aufgabe (`externalId`) */
   external: string[];
+  /** Davon die Blocker-Aufgaben, deren Ticket mit Grund „completed“ geschlossen ist (Entscheidung 0028) */
+  completed: Id[];
+}
+
+/** Endzustände eines Blockers, bei denen ein Mensch die Abhängigkeit ignorieren darf (Entscheidung 0028). */
+export const IGNORABLE: ReadonlySet<TaskStatus> = new Set<TaskStatus>(["cancelled", "rejected", "failed"]);
+
+export function canIgnore(status: TaskStatus): boolean {
+  return IGNORABLE.has(status);
+}
+
+/**
+ * Ist die Abhängigkeit erfüllt (Entscheidung 0028)? Ja, wenn die Aufgabe `done` ist, ihr Ticket mit Grund „completed“ geschlossen
+ * ist (`ticketCompleted`: Blocker-Aufgaben, aus dem Abgleich) oder ein Mensch sie ignoriert hat (`self.ignoredDependencies`).
+ */
+export function isDependencySatisfied(self: Pick<Task, "ignoredDependencies">, dep: Pick<Task, "id" | "status">, ticketCompleted: ReadonlySet<Id>): boolean {
+  return dep.status === "done" || ticketCompleted.has(dep.id) || (self.ignoredDependencies?.includes(dep.id) ?? false);
 }
 
 /**
  * Bildet die Blocker eines Tickets ab: mit Quine-Aufgabe (gleiche `externalId`) → Abhängigkeit; sonst offen → externer Blocker,
  * geschlossen → erfüllt. Ein Blocker, der das Ticket selbst ist, wird ignoriert. Reihenfolge und Duplikate werden bereinigt.
+ * `completed`: Blocker mit Quine-Aufgabe, deren Ticket geschlossen ist und den Grund „completed“ hat („not planned“ und fehlender Grund zählen nicht).
  */
 export function mapBlockers(self: Task, blockers: readonly TrackerBlocker[], tasks: readonly Task[]): Mapped {
   const byExternal = new Map<string, Task>();
@@ -47,13 +65,16 @@ export function mapBlockers(self: Task, blockers: readonly TrackerBlocker[], tas
   }
   const deps = new Set<Id>();
   const external = new Set<string>();
+  const completed = new Set<Id>();
   for (const b of blockers) {
     if (b.externalId === self.source.externalId) continue;
     const task = byExternal.get(b.externalId);
-    if (task) deps.add(task.id);
-    else if (!b.closed) external.add(b.externalId);
+    if (task) {
+      deps.add(task.id);
+      if (b.closed && b.closeReason === "completed") completed.add(task.id);
+    } else if (!b.closed) external.add(b.externalId);
   }
-  return { deps: [...deps], external: [...external].sort() };
+  return { deps: [...deps], external: [...external].sort(), completed: [...completed] };
 }
 
 /**
@@ -100,7 +121,7 @@ export function shortRef(externalId: string, ownExternalId: string | undefined):
   return externalId;
 }
 
-const STATE_TEXT: Partial<Record<TaskStatus, string>> = { cancelled: "abgebrochen", failed: "fehlgeschlagen" };
+const STATE_TEXT: Partial<Record<TaskStatus, string>> = { cancelled: "abgebrochen", rejected: "abgelehnt", failed: "fehlgeschlagen" };
 
 /** Zustand einer Abhängigkeit, wie ihn das Ticket liest: „noch nicht gemergt“, „abgebrochen“ oder „fehlgeschlagen“. */
 export function dependencyState(status: TaskStatus): string {
@@ -112,11 +133,14 @@ export interface WaitItem {
   state: string;
 }
 
-/** Eintrag je offener Abhängigkeit (Quine-Aufgabe nicht `done`) und je externem Blocker, sortiert, damit der Schlüssel stabil ist. */
-export function waitItems(self: Task, dependencies: readonly Task[], external: readonly string[]): WaitItem[] {
+/**
+ * Eintrag je offener Abhängigkeit (nicht erfüllt: Aufgabe nicht `done`, Ticket nicht „completed“ geschlossen, nicht ignoriert) und
+ * je externem Blocker, sortiert, damit der Schlüssel stabil ist.
+ */
+export function waitItems(self: Task, dependencies: readonly Task[], external: readonly string[], ticketCompleted: ReadonlySet<Id> = new Set()): WaitItem[] {
   const items: WaitItem[] = [];
   for (const dep of dependencies) {
-    if (dep.status === "done") continue;
+    if (isDependencySatisfied(self, dep, ticketCompleted)) continue;
     const ref = dependencyRef(self, dep);
     items.push({ ref, state: dependencyState(dep.status) });
   }
@@ -132,6 +156,12 @@ export function waitKey(taskId: Id, items: readonly WaitItem[]): string {
 /** „Wartet auf #31 (noch nicht gemergt), owner/x#5 (offen).“ Texte aus Tickets werden entschärft. */
 export function waitComment(items: readonly WaitItem[]): string {
   return `Wartet auf ${items.map((i) => neutralize(`${i.ref} (${i.state})`)).join(", ")}.`;
+}
+
+/** „#117 wurde abgebrochen; ignorieren in der Web-UI oder Ticket schließen“ (Entscheidung 0028). Die Referenz stammt aus Ticket-Texten und wird entschärft. */
+export function dependencyEndedComment(ref: string, status: TaskStatus): string {
+  const verb = status === "failed" ? "ist fehlgeschlagen" : status === "rejected" ? "wurde abgelehnt" : "wurde abgebrochen";
+  return `${neutralize(ref)} ${verb}; ignorieren in der Web-UI oder Ticket schließen`;
 }
 
 /** Kommentar bei einem Kreis. */
@@ -154,19 +184,31 @@ export interface StaleReason {
 /**
  * Welche Abhängigkeiten oder externen Blocker wurden erst nach dem Plan erledigt? Dann passt der Plan womöglich nicht mehr zur
  * Umsetzung des Vorgängers. Abhängigkeit: Status `done` und `updatedAt` später als `planFinishedAt` (Ende des letzten erfolgreichen
- * `plan`-Laufs). Externer Blocker: stand beim Plan in `planExternal` und ist jetzt nicht mehr offen. Ohne Plan-Zeitpunkt: `undefined`.
+ * `plan`-Laufs), oder per Ticket erfüllt bzw. nach dem Plan ignoriert (`ignoredAfterPlan`), ohne `done` zu sein. Externer Blocker: stand beim Plan in `planExternal` und ist jetzt nicht mehr offen. Ohne Plan-Zeitpunkt: `undefined`.
  */
 export function stalePlanReason(input: {
   dependencies: readonly Task[];
   planFinishedAt: string | undefined;
   planExternal: readonly string[];
   openExternal: readonly string[];
+  /** Abhängigkeiten, deren Ticket jetzt „completed“ geschlossen ist (Entscheidung 0028) */
+  ticketCompleted?: ReadonlySet<Id>;
+  /** Abhängigkeiten, die beim Plan schon per Ticket erfüllt waren */
+  planTicketCompleted?: readonly Id[];
+  /** Ignorierte Abhängigkeiten, deren Ignorieren nach dem Ende des Plan-Laufs liegt (Entscheidung 0028, Regel 4) */
+  ignoredAfterPlan?: ReadonlySet<Id>;
 }): StaleReason | undefined {
   if (input.planFinishedAt === undefined) return undefined;
   const planAt = Date.parse(input.planFinishedAt);
   if (Number.isNaN(planAt)) return undefined;
   const open = new Set(input.openExternal);
-  const dependencies = input.dependencies.filter((d) => d.status === "done" && Date.parse(d.updatedAt) > planAt);
+  const atPlan = new Set(input.planTicketCompleted ?? []);
+  const dependencies = input.dependencies.filter(
+    (d) =>
+      d.status === "done"
+        ? Date.parse(d.updatedAt) > planAt
+        : ((input.ticketCompleted?.has(d.id) ?? false) && !atPlan.has(d.id)) || (input.ignoredAfterPlan?.has(d.id) ?? false),
+  );
   const external = input.planExternal.filter((id) => !open.has(id));
   if (dependencies.length === 0 && external.length === 0) return undefined;
   return { dependencies, external };
@@ -182,6 +224,8 @@ export interface ReplanRefs {
   merged: readonly string[];
   /** Inzwischen geschlossene externe Blocker (Kurzform) */
   closed: readonly string[];
+  /** Inzwischen ignorierte Abhängigkeiten (Kurzform) */
+  ignored?: readonly string[];
 }
 
 const list = (refs: readonly string[]): string => refs.map((r) => neutralize(r)).join(", ");
@@ -191,6 +235,7 @@ export function replanComment(refs: ReplanRefs): string {
   const parts: string[] = [];
   if (refs.merged.length > 0) parts.push(`${list(refs.merged)} inzwischen gemergt ${refs.merged.length > 1 ? "sind" : "ist"}`);
   if (refs.closed.length > 0) parts.push(`${list(refs.closed)} inzwischen geschlossen ${refs.closed.length > 1 ? "sind" : "ist"}`);
+  if (refs.ignored && refs.ignored.length > 0) parts.push(`${list(refs.ignored)} inzwischen ignoriert ${refs.ignored.length > 1 ? "wurden" : "wurde"}`);
   return `Plan wird neu erstellt, weil ${parts.join(" und ")}`;
 }
 

@@ -87,6 +87,9 @@ export async function taskControlAction(_prev: ActionState | undefined, form: Fo
       case "start":
         await api.taskAction(taskId, action, action === "cancel" && comment ? { reason: comment } : {});
         break;
+      case "ignore-dependency":
+        await api.ignoreDependency(taskId, text(form, "dependencyId"));
+        break;
       case "approve":
         await api.approvePlan(text(form, "planId"), comment ? { comment } : {});
         break;

@@ -143,7 +143,7 @@ export interface ProviderSetup {
 }
 
 /** Provider mit Fake-Docker, echtem Git und einem lokalen Test-Repo. */
-export async function setupProvider(options: { config?: Partial<DockerSandboxConfig>; handler?: DockerHandler; branches?: string[]; ids?: string[]; readiness?: { attempts: number; delayMs: number }; onSpawn?: (call: StreamCall) => void; killGraceMs?: number; spawnGraceMs?: number } = {}): Promise<ProviderSetup> {
+export async function setupProvider(options: { config?: Partial<DockerSandboxConfig>; handler?: DockerHandler; branches?: string[]; ids?: string[]; readiness?: { attempts: number; delayMs: number }; onSpawn?: (call: StreamCall) => void; killGraceMs?: number; spawnGraceMs?: number; now?: () => number } = {}): Promise<ProviderSetup> {
   const workDir = tempDir("quine-sbx-work-");
   const repo = await makeRepo(options.branches ?? []);
   const fake = fakeDocker(options.handler);
@@ -168,6 +168,7 @@ export async function setupProvider(options: { config?: Partial<DockerSandboxCon
     log,
     ...(options.killGraceMs !== undefined ? { killGraceMs: options.killGraceMs } : {}),
     ...(options.spawnGraceMs !== undefined ? { spawnGraceMs: options.spawnGraceMs } : {}),
+    ...(options.now ? { now: options.now } : {}),
     ...(options.readiness ? { readiness: options.readiness } : {}),
     ...(ids.length > 0 ? { newId: () => ids.shift() ?? "00000000-0000-7000-8000-00000000ffff" } : {}),
   });

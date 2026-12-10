@@ -239,8 +239,8 @@ describe("Scheduler: dependsOn", () => {
 
     const view = await h.getTask(waiting.id);
     expect(view.blockedBy).toEqual([
-      { id: cancelled.id, status: "cancelled" },
-      { id: failing.id, status: "failed" },
+      { id: cancelled.id, status: "cancelled", ignorable: true },
+      { id: failing.id, status: "failed", ignorable: true },
     ]);
     expect(view.status).toBe("queued"); // bleibt stehen, nicht automatisch abgebrochen
     const listed = (await h.api<TaskView[]>("GET", "/api/tasks?status=queued")).json;
@@ -248,7 +248,7 @@ describe("Scheduler: dependsOn", () => {
 
     // Erst wenn die fehlgeschlagene Abhängigkeit wieder zum Ziel kommt, ändert sich das Bild.
     await h.api("POST", `/api/tasks/${failing.id}/retry`);
-    expect((await h.getTask(waiting.id)).blockedBy).toEqual([{ id: cancelled.id, status: "cancelled" }]);
+    expect((await h.getTask(waiting.id)).blockedBy).toEqual([{ id: cancelled.id, status: "cancelled", ignorable: true }]);
   });
 });
 
@@ -636,7 +636,7 @@ describe("Scheduler: zweites Projekt mit Altlasten (e2e-Reihenfolge)", () => {
     expect((await h.api("POST", `/api/tasks/${cancelled.id}/cancel`)).status).toBe(200);
     expect((await h.getTask(cancelled.id)).status).toBe("cancelled");
     const dependent = await h.task(old.id, { title: "abhängig", dependsOn: [cancelled.id] });
-    expect((await h.getTask(dependent.id)).blockedBy).toEqual([{ id: cancelled.id, status: "cancelled" }]);
+    expect((await h.getTask(dependent.id)).blockedBy).toEqual([{ id: cancelled.id, status: "cancelled", ignorable: true }]);
     const patched = await h.api("PATCH", `/api/projects/${old.id}/settings`, { "board.archiveAfterDays": 0 });
     expect(patched.status, JSON.stringify(patched.json)).toBe(200);
     const read = await h.api("GET", `/api/projects/${old.id}/settings`);
@@ -655,5 +655,42 @@ describe("Scheduler: zweites Projekt mit Altlasten (e2e-Reihenfolge)", () => {
     const build = await h.claim({ kinds: ["build"] });
     expect(build?.job.kind).toBe("build");
     expect(build?.task.id).toBe(t.id);
+  });
+});
+
+describe("Scheduler: Abhängigkeit erfüllt per Ticket oder ignoriert (Entscheidung 0028)", () => {
+  async function waitingOnCancelled() {
+    const h = await setup();
+    const p = await h.project({ automation: "autopilot", maxParallelRuns: 10 });
+    const blocker = await h.task(p.id, { title: "Blocker" });
+    const waiting = await h.task(p.id, { title: "wartet", dependsOn: [blocker.id] });
+    await h.api("POST", `/api/tasks/${blocker.id}/cancel`);
+    return { h, blocker, waiting };
+  }
+
+  it("Blocker cancelled, Ticket „completed“ geschlossen → erfüllt, Planung startet", async () => {
+    const { h, blocker, waiting } = await waitingOnCancelled();
+    expect(await h.claim({ kinds: ["plan"] })).toBeUndefined();
+    h.quine.scheduler.setDependencySatisfied((taskId, dep) => taskId === waiting.id && dep === blocker.id);
+    expect((await h.claim({ kinds: ["plan"] }))?.task.id).toBe(waiting.id);
+  });
+
+  it("Ticket „not planned“ geschlossen → nicht erfüllt (die Abfrage liefert dafür false)", async () => {
+    const { h } = await waitingOnCancelled();
+    h.quine.scheduler.setDependencySatisfied(() => false);
+    expect(await h.claim({ kinds: ["plan"] })).toBeUndefined();
+  });
+
+  it("Blocker cancelled: Warnung, Ignorieren → Planung startet, Verlauf-Eintrag", async () => {
+    const { h, blocker, waiting } = await waitingOnCancelled();
+    expect((await h.getTask(waiting.id)).blockedBy).toEqual([{ id: blocker.id, status: "cancelled", ignorable: true }]);
+    expect(await h.claim({ kinds: ["plan"] })).toBeUndefined();
+    const r = await h.api<TaskView>("POST", `/api/tasks/${waiting.id}/ignore-dependency`, { dependencyId: blocker.id, by: "ada" });
+    if (r.status !== 200) throw new Error(JSON.stringify(r.json));
+    expect(r.status).toBe(200);
+    expect(r.json.ignoredDependencies).toEqual([blocker.id]);
+    expect(r.json.blockedBy).toEqual([]);
+    expect(r.json.ignoredLog).toEqual([{ dependencyId: blocker.id, by: "ada", at: expect.any(String) }]);
+    expect((await h.claim({ kinds: ["plan"] }))?.task.id).toBe(waiting.id);
   });
 });

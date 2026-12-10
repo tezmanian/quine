@@ -1,4 +1,5 @@
 import type { Id, Project, Run, StorageProvider, Task } from "@quine/plugin-sdk";
+import { isDependencySatisfied } from "./dependencies.js";
 
 /** Job-Arten = Phasen, die ein Worker übernehmen kann. */
 export const JOB_KINDS = ["plan", "build", "review"] as const;
@@ -18,6 +19,9 @@ const IN_PROGRESS: ReadonlySet<Run["status"]> = new Set(["queued", "running", "l
  * schreiben oder lesen, sie kommt aus der Transaktion der Vergabe; die Aufgabe und ihr Projekt bekommt sie mit.
  */
 export type ExternalBlocker = (taskId: Id, context: { task: Task; project: Project }) => boolean | Promise<boolean>;
+
+/** Ist das Ticket der Abhängigkeit `dependencyId` (Blocker von `taskId`) mit Grund „completed“ geschlossen? Nur lesend, nie die Datenbank (Entscheidung 0028). */
+export type DependencySatisfied = (taskId: Id, dependencyId: Id) => boolean;
 
 /** Plant das Projekt schon vor den Abhängigkeiten (`deps.planEarly`)? */
 export type PlanEarly = (projectId: Id) => boolean;
@@ -52,12 +56,14 @@ export interface ReviewSource {
  * - `isExternallyBlocked`: `plan` und `build` warten auch auf offene Blocker ohne Quine-Aufgabe;
  * - `review` (Review-Agent): nur Aufgaben in `in-review` in Projekten mit `review.agent` ≠ `off` und einem noch nicht geprüften Commit;
  *   Abhängigkeiten und Blocker spielen keine Rolle, `maxParallelRuns` und „kein Lauf in Arbeit“ gelten weiter;
- * - `dependsOn`: `plan` und `build` warten, bis alle Abhängigkeiten `done` sind (Entscheidung 0005, Punkt 7, geändert durch den
- *   Nachtrag zu 0020). Ist eine Abhängigkeit `cancelled` oder `failed`, bleibt die Aufgabe stehen.
+ * - `dependsOn`: `plan` und `build` warten, bis alle Abhängigkeiten erfüllt sind (Entscheidung 0005, Punkt 7, geändert durch den
+ *   Nachtrag zu 0020 und Entscheidung 0028): Aufgabe `done`, Ticket „completed“ geschlossen oder von Hand ignoriert. Ist eine
+ *   Abhängigkeit `cancelled`, `rejected` oder `failed`, bleibt die Aufgabe stehen, bis jemand ignoriert.
  *   Ausnahme: Hat das Projekt `deps.planEarly` auf an, wird sofort geplant und nur der Build wartet (der Plan kann dann veralten).
  */
 export class Scheduler {
   private reviewSource: ReviewSource | undefined;
+  private dependencySatisfied: DependencySatisfied | undefined;
 
   constructor(
     private externalBlocker?: ExternalBlocker,
@@ -78,6 +84,11 @@ export class Scheduler {
   /** Bindet die Abfrage `deps.planEarly` nachträglich (sie kommt aus den Einstellungen). */
   setPlanEarly(fn: PlanEarly | undefined): void {
     this.planEarly = fn;
+  }
+
+  /** Bindet die Abfrage „Ticket der Abhängigkeit completed geschlossen“ nachträglich (sie kommt aus der Ticket-Annahme). Ohne Abfrage zählen nur `done` und ignoriert. */
+  setDependencySatisfied(fn: DependencySatisfied | undefined): void {
+    this.dependencySatisfied = fn;
   }
 
   /** Bindet die Abfrage nachträglich (der Scheduler entsteht vor der Ticket-Annahme, die sie beantwortet). */
@@ -152,7 +163,9 @@ export class Scheduler {
   private async dependenciesDone(tx: StorageProvider, task: Task): Promise<boolean> {
     for (const id of task.dependsOn) {
       const dependency = await tx.tasks.get(id);
-      if (dependency?.status !== "done") return false;
+      if (!dependency) return false;
+      const ticketDone = new Set<Id>(this.dependencySatisfied?.(task.id, id) ? [id] : []);
+      if (!isDependencySatisfied(task, dependency, ticketDone)) return false;
     }
     return true;
   }

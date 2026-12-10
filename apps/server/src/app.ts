@@ -164,6 +164,7 @@ const taskStatus = z.enum(TASK_STATUSES);
 const runStatus = z.enum(["queued", "running", "succeeded", "failed", "cancelled", "limit-paused"]);
 
 const reasonBody = z.object({ reason: z.string().optional() }).strict();
+const ignoreDependencyBody = z.object({ dependencyId: z.string().trim().min(1), by: z.string().trim().min(1).default("operator") }).strict();
 const approveBody = z.object({ by: z.string().trim().min(1).default("operator"), comment: z.string().optional() }).strict();
 const rejectBody = z
   .object({ by: z.string().trim().min(1).default("operator"), comment: z.string().trim().min(1, "Kommentar ist Pflicht") })
@@ -322,16 +323,19 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
   const { storage, tasks, plugins } = quine;
   // Die Ansicht einer Aufgabe enthält auch die externen Blocker aus dem Zustand der Ticket-Annahme.
   const externalBlockers = (id: string): Promise<string[]> => quine.intake.externalBlockersOf(id);
+  // Verlauf des Ignorierens und Ticket-Zustand „completed“ (Entscheidung 0028)
+  const ignoredLog = (id: string): ReturnType<typeof quine.ignoreLog.list> => quine.ignoreLog.list(id);
+  const ticketCompleted = (taskId: string, depId: string): boolean => quine.intake.isDependencyClosedCompleted(taskId, depId);
   // `archived`: die Regel aus archive.ts mit den Einstellungen (Projektwert vor globalem), Zeitpunkt einmal je Anfrage
   const taskView = async (s: typeof storage, task: Task): ReturnType<typeof baseTaskView> => {
     await quine.settings.load();
     const now = new Date();
-    return baseTaskView(s, task, externalBlockers, (t) => isArchived(t, quine.settings, now));
+    return baseTaskView(s, task, externalBlockers, (t) => isArchived(t, quine.settings, now), ignoredLog, ticketCompleted);
   };
   const taskViews = async (s: typeof storage, list: Task[]): ReturnType<typeof baseTaskViews> => {
     await quine.settings.load();
     const now = new Date();
-    return baseTaskViews(s, list, externalBlockers, (t) => isArchived(t, quine.settings, now));
+    return baseTaskViews(s, list, externalBlockers, (t) => isArchived(t, quine.settings, now), ignoredLog, ticketCompleted);
   };
   const api = new Hono();
   // Wer legt an bzw. entscheidet? Mit auth-Plugin zählt die Sitzung (das Feld `by` im Body wird ignoriert, niemand
@@ -464,6 +468,22 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
     const { comment } = await readBody(c, requestChangesBody);
     const { task, prCommented } = await tasks.requestChanges(c.req.param("id"), comment);
     return c.json({ task: await taskView(storage, task), prCommented });
+  });
+  // Abhängigkeit ignorieren (Entscheidung 0028): Recht wie Freigeben, `by` aus der Sitzung
+  api.post("/tasks/:id/ignore-dependency", async (c) => {
+    const body = await readBody(c, ignoreDependencyBody);
+    const before = await storage.tasks.get(c.req.param("id"));
+    const task = await tasks.ignoreDependency(c.req.param("id"), body.dependencyId, deciderOf(c, body.by));
+    // Neu ignoriert nach dem Plan: wie beim Schließen eines Blockers prüfen, ob der Plan veraltet ist (Regel 4 der Entscheidung 0028).
+    // Ein Fehler hier macht das gespeicherte Ignorieren nicht rückgängig: melden, trotzdem antworten.
+    if (!(before?.ignoredDependencies ?? []).includes(body.dependencyId)) {
+      try {
+        await quine.intake.checkStalePlan(task, [body.dependencyId]);
+      } catch (error) {
+        quine.reportError(error, "api");
+      }
+    }
+    return c.json(await taskView(storage, (await storage.tasks.get(task.id)) ?? task));
   });
   api.post("/tasks/:id/start", async (c) => c.json(await taskView(storage, await tasks.startTask(c.req.param("id")))));
   api.get("/tasks/:id/plans", async (c) => {

@@ -154,6 +154,12 @@
   },
   "board": {
     "externalOpen": "{blocker} (open)",
+    "waitingEnded": "waiting on {ref} – {state}",
+    "deadState": {
+      "cancelled": "cancelled",
+      "rejected": "rejected",
+      "failed": "failed"
+    },
     "filter": {
       "all": "All",
       "tickets": "From tickets",
@@ -264,6 +270,7 @@
     "planRejected": "Plan {number} rejected",
     "by": " by {name}",
     "reviewFix": "Fix after review agent (round {round} of {of})",
+    "dependencyIgnored": "Dependency {ref} ignored",
     "reviewAgent": "Review agent: {headline}"
   },
   "task": {
@@ -398,7 +405,9 @@
       "start": "Start implementation",
       "reopen": "Reopen",
       "retry": "Try again",
-      "cancel": "Cancel task"
+      "cancel": "Cancel task",
+      "ignoreDependency": "Ignore dependency",
+      "ignoreHint": "Only changes Quine, not the ticket. Alternatively close the blocker's ticket as completed."
     },
     "steps": {
       "aria": "Task progress",

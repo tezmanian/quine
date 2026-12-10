@@ -94,6 +94,11 @@ export default async function BoardPage({ searchParams }: { searchParams: Promis
                     )}
                   </div>
                   <p className="line-clamp-2 text-sm font-semibold">{task.title}</p>
+                  {entry.warnings.map((w) => (
+                    <p key={w.id} className="truncate text-xs font-medium text-amber-700" data-testid="task-dependency-warning" title={w.text}>
+                      ⚠ {w.text}
+                    </p>
+                  ))}
                   <div className="flex items-center gap-2 text-xs text-muted-foreground">
                     <span className="shrink-0 rounded-md px-1.5 py-0.5 font-medium" style={statusChip(task.status)}>
                       {statusChipText(t, task, blocked)}

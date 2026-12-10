@@ -36,6 +36,8 @@ export const updateProject = (id: string, body: Record<string, unknown>): Promis
 export const createTask = (body: Record<string, unknown>): Promise<TaskView> => serverFetch("/api/tasks", { method: "POST", body });
 export const taskAction = (id: string, action: "cancel" | "retry" | "start", body?: unknown): Promise<TaskView> =>
   serverFetch(`/api/tasks/${enc(id)}/${action}`, { method: "POST", body: body ?? {} });
+export const ignoreDependency = (taskId: string, dependencyId: string): Promise<TaskView> =>
+  serverFetch(`/api/tasks/${enc(taskId)}/ignore-dependency`, { method: "POST", body: { dependencyId } });
 export const approvePlan = (planId: string, body: Record<string, unknown>): Promise<unknown> => serverFetch(`/api/plans/${enc(planId)}/approve`, { method: "POST", body });
 export const rejectPlan = (planId: string, body: Record<string, unknown>): Promise<unknown> => serverFetch(`/api/plans/${enc(planId)}/reject`, { method: "POST", body });
 export const requestChanges = (taskId: string, comment: string): Promise<{ task: TaskView; prCommented: boolean }> =>

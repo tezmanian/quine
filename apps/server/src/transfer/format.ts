@@ -76,6 +76,8 @@ const taskSchema = z.object({
   status: z.enum(TASK_STATUSES),
   priority: z.number(),
   dependsOn: z.array(id),
+  /** Ältere Exporte kennen das Feld nicht (Entscheidung 0028). */
+  ignoredDependencies: z.array(id).optional(),
   createdBy: z.string().optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
@@ -120,6 +122,9 @@ export const intakeStateSchema = z.object({
   externalBlockers: z.array(z.string()),
   ticketDeps: z.array(id),
   planExternal: z.array(z.string()),
+  /** Ältere Exporte kennen die Felder nicht (Entscheidung 0028). */
+  ticketDone: z.array(id).default([]),
+  planDone: z.array(id).default([]),
 });
 
 /** `reviewAgent` (aus `review-agent.json`) ist optional: Dateien ohne das Feld (ältere Exporte) bleiben gültig. */
@@ -128,6 +133,8 @@ const stateSchema = z.object({
   ci: ciTaskSchema.optional(),
   reviews: reviewTaskSchema.optional(),
   reviewAgent: exportedReviewAgentSchema.optional(),
+  /** Verlauf des Ignorierens von Abhängigkeiten (`ignored-dependencies.json`, Entscheidung 0028); fehlt in älteren Exporten */
+  ignoredLog: z.array(z.object({ dependencyId: id, by: z.string(), at: z.string() })).optional(),
 });
 
 const patchSchema = z.object({ runId: id, dataBase64: z.string() });
