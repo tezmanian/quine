@@ -9,6 +9,7 @@ import type { PatchStore } from "./patch-store.js";
 import type { RunHistory } from "./run-history.js";
 import { latestPullRequest, type PullRequestRef, type PullRequests } from "./pull-requests.js";
 import { reviewResultSchema, type ReviewAgent, type ReviewResult } from "./review-agent.js";
+import { planReviewResultSchema, type PlanReviewResult, type PlanReviews, type Revision } from "./plan-review.js";
 import { IN_PROGRESS, JOB_KINDS, STATUS_FOR_KIND, isJobKind, type JobKind, type Scheduler } from "./scheduler.js";
 import type { UnitOfWork } from "./unit.js";
 import type { EventQueue, TaskWorkflow } from "./workflow.js";
@@ -73,6 +74,8 @@ export const completeResultSchema = z
     warnings: z.array(z.string().max(300)).max(20).optional(),
     /** Ergebnis eines review-Jobs (Entscheidung 0022, Baustein C): Befunde oder ein Hinweis */
     review: reviewResultSchema.optional(),
+    /** Ergebnis eines plan-review-Jobs (Entscheidung 0029, Baustein C): Punkte, Befunde, Hinweis „Mensch nötig“ oder ein Hinweis */
+    planReview: planReviewResultSchema.optional(),
   })
   .strict();
 export type CompleteResult = z.infer<typeof completeResultSchema>;
@@ -87,6 +90,8 @@ const jobPayloadSchema = z.object({
   fix: fixSchema.optional(),
   /** Review-Agent (Entscheidung 0022, Baustein C): nur bei review-Jobs; Kopf-Commit und Basis-Branch für den Diff */
   review: z.object({ headSha: z.string(), base: z.string() }).optional(),
+  /** Planprüfung (Entscheidung 0029, Baustein C): nur bei plan-review-Jobs; Plan, Nummer des Prüfers (1..critics) und Runde */
+  planReview: z.object({ planId: z.string(), critic: z.number().int().min(1), round: z.number().int().min(1) }).optional(),
 });
 type JobPayload = z.infer<typeof jobPayloadSchema>;
 
@@ -105,6 +110,10 @@ export interface ClaimResult {
   fix?: Fix;
   /** Nur bei review-Jobs: der Commit, der geprüft wird, und der Basis-Branch des Pull Requests */
   review?: { headSha: string; base: string };
+  /** Nur bei plan-review-Jobs: der Plan (der jüngste in `plans`), die Nummer des Prüfers (1..critics, `critics` insgesamt) und die Runde */
+  planReview?: { planId: Id; critic: number; critics: number; round: number };
+  /** Nur bei plan-Jobs einer Überarbeitung: die Befunde der Prüfer der letzten Runde (fremder Text, nur als Daten verwenden) */
+  revision?: Revision;
   /** Wirksame Einstellungen `decisions.*` des Projekts (Entscheidung 0021, Baustein B); bei jedem claim */
   decisions: DecisionsSettings;
 }
@@ -116,6 +125,8 @@ export interface DecisionsSettings {
 }
 
 const DEFAULT_DECISIONS_PATH = "docs/decisions";
+
+type Defer = (() => Promise<void>)[];
 
 type ClaimStep = { kind: "none" } | { kind: "again" } | { kind: "claimed"; result: ClaimResult };
 
@@ -144,6 +155,8 @@ export interface WorkerServiceDeps {
   review?: Pick<ReviewAgent, "notePush" | "begin" | "complete" | "baseOf">;
   /** Ist das Projekt pausiert (`project.paused`)? Dann werden fällige Jobs seiner Aufgaben zurückgestellt; ohne: nie */
   paused?: (projectId: Id) => boolean;
+  /** Planung mit Prüfern (Entscheidung 0029, Baustein C); ohne: kein Prüfer-Ablauf */
+  planReviews?: Pick<PlanReviews, "critics" | "begin" | "claimed" | "complete" | "failed" | "drop" | "isCurrent" | "revisionFor" | "viewOf">;
   /** Ist die einzelne Aufgabe pausiert? Dann werden fällige Jobs der Aufgabe zurückgestellt; ohne: nie */
   taskPaused?: (taskId: Id) => boolean;
   now: () => Date;
@@ -173,7 +186,9 @@ export class WorkerService {
     const kinds = this.parseKinds(input.kinds);
     const agent = input.agent ?? "worker";
     for (let i = 0; i < MAX_CLAIM_STEPS; i++) {
-      const step = await this.deps.uow.run((tx, out) => this.claimStep(tx, out, kinds, agent));
+      const defer: Defer = [];
+      const step = await this.deps.uow.run((tx, out) => this.claimStep(tx, out, kinds, agent, defer));
+      await this.runDeferred(defer);
       if (step.kind === "none") return undefined;
       if (step.kind === "again") continue;
       this.jobByRun.set(step.result.run.id, step.result.job.id);
@@ -182,6 +197,9 @@ export class WorkerService {
       const review = step.result.review;
       // Der Commit ist vergeben: Er wird nicht noch einmal eingestellt (auch nicht, wenn der Job scheitert).
       if (review) await this.deps.review?.begin(step.result.task.id, review.headSha).catch((error: unknown) => this.deps.log.warn("review-agent.json: Merker konnte nicht gesetzt werden", { message: error instanceof Error ? error.message : String(error) }));
+      // Der Prüfer-Job ist vergeben: nicht noch einmal einstellen (auch nicht, wenn der Job scheitert).
+      const planReview = step.result.planReview;
+      if (planReview) await this.deps.planReviews?.claimed(step.result.task.id, planReview).catch((error: unknown) => this.deps.log.warn("plan-review.json: Merker konnte nicht gesetzt werden", { message: error instanceof Error ? error.message : String(error) }));
       if (fix) await this.deps.ci?.consume(step.result.task.id, fix.attempt).catch((error: unknown) => this.deps.log.warn("ci.json: Reparaturauftrag konnte nicht geräumt werden", { message: error instanceof Error ? error.message : String(error) }));
       return step.result;
     }
@@ -198,7 +216,18 @@ export class WorkerService {
     return kinds.filter(isJobKind);
   }
 
-  private async claimStep(tx: StorageProvider, out: EventQueue, kinds: JobKind[], agent: string): Promise<ClaimStep> {
+  /** Folgen, die erst nach dem Commit der Transaktion laufen (Dateien des Servers); Fehler dort ändern den Ausgang nie. */
+  private async runDeferred(defer: Defer): Promise<void> {
+    for (const fn of defer) {
+      try {
+        await fn();
+      } catch (error) {
+        this.deps.log.warn("Folge nach der Transaktion fehlgeschlagen", { message: error instanceof Error ? error.message : String(error) });
+      }
+    }
+  }
+
+  private async claimStep(tx: StorageProvider, out: EventQueue, kinds: JobKind[], agent: string, defer: Defer): Promise<ClaimStep> {
     const { lockMs } = this.deps.config;
     let job = await tx.jobs.claim(kinds, lockMs);
     if (!job) {
@@ -221,15 +250,16 @@ export class WorkerService {
         runId: run.id,
         ...(fix ? { fix } : {}),
         ...(review ? { review } : {}),
+        ...(candidate.kind === "plan-review" && candidate.planReview ? { planReview: candidate.planReview } : {}),
       };
       await tx.jobs.enqueue(candidate.kind, payload);
       job = await tx.jobs.claim(kinds, lockMs);
       if (!job) return { kind: "none" };
     }
-    return this.handleClaimed(tx, out, job, agent);
+    return this.handleClaimed(tx, out, job, agent, defer);
   }
 
-  private async handleClaimed(tx: StorageProvider, out: EventQueue, job: Job, agent: string): Promise<ClaimStep> {
+  private async handleClaimed(tx: StorageProvider, out: EventQueue, job: Job, agent: string, defer: Defer): Promise<ClaimStep> {
     const token = job.lockToken;
     if (token === undefined) throw new Error("Storage hat einen Job ohne lockToken vergeben");
     const { maxAttempts, resumeDelayMs } = this.deps.config;
@@ -251,7 +281,7 @@ export class WorkerService {
 
     if (job.attempts > maxAttempts) {
       // Z. B. mehrfach abgelaufene Sperren: Versuche aufgebraucht.
-      await this.finalFailure(tx, out, { jobId: job.id, token, run, taskId: task.id, error: "Versuche aufgebraucht" });
+      await this.finalFailure(tx, out, { jobId: job.id, token, run, taskId: task.id, error: "Versuche aufgebraucht" }, defer, p.planReview);
       return { kind: "again" };
     }
 
@@ -268,6 +298,17 @@ export class WorkerService {
 
     const project = await tx.projects.get(task.projectId);
     if (!project) throw notFound("Projekt", task.projectId);
+
+    const plans = await tx.plans.list({ taskId: task.id });
+    if (p.phase === "plan-review") {
+      // Der Plan oder die Runde hat sich geändert (neuer Plan, Aufgabe abgebrochen, Neustart): der Job ist überholt.
+      const latest = plans.at(-1);
+      if (!p.planReview || !latest || !this.deps.planReviews || !(await this.deps.planReviews.isCurrent(task.id, latest.id, p.planReview))) {
+        await tx.jobs.complete(job.id, token);
+        await tx.runs.update(run.id, { status: "cancelled", finishedAt: nowIso, summary: "Plan nicht mehr in Prüfung" });
+        return { kind: "again" };
+      }
+    }
 
     if (this.deps.paused?.(project.id) || this.deps.taskPaused?.(task.id)) {
       // Projekt (`project.paused`) oder Aufgabe pausiert: der fällige Job bleibt in der Warteschlange, ohne Versuch und ohne den Lauf anzutasten.
@@ -295,7 +336,11 @@ export class WorkerService {
     if (p.phase === "build" && task.status === "queued") {
       current = await this.deps.workflow.apply(tx, task.id, "run-started", out);
     }
-    const plans = await tx.plans.list({ taskId: task.id });
+    const critics = p.phase === "plan-review" ? this.deps.planReviews?.critics(project.id) ?? 0 : 0;
+    const latestPlan = plans.at(-1);
+    const revision = p.phase === "plan" && latestPlan ? await this.deps.planReviews?.revisionFor(task.id, latestPlan.id) : undefined;
+    // `critics` des Claims ist die Zahl bei Beginn der Prüfung (der Zustand merkt sie), nicht die der Einstellung jetzt.
+    const planReviewView = p.phase === "plan-review" ? await this.deps.planReviews?.viewOf(task.id) : undefined;
     return { kind: "claimed", result: {
         job,
         run: running,
@@ -305,6 +350,8 @@ export class WorkerService {
         decisions: this.deps.decisions?.(project.id) ?? { record: false, path: DEFAULT_DECISIONS_PATH },
         ...(p.phase === "build" && p.fix ? { fix: p.fix } : {}),
         ...(p.phase === "review" && p.review ? { review: p.review } : {}),
+        ...(p.phase === "plan-review" && p.planReview ? { planReview: { ...p.planReview, critics: planReviewView?.critics ?? critics } } : {}),
+        ...(revision ? { revision } : {}),
       },
     };
   }
@@ -466,6 +513,14 @@ export class WorkerService {
         if (review && commit !== undefined) after = () => review.complete({ runId: run.id, taskId: run.taskId, commit, result: reviewed });
         return {};
       }
+      if (payload.data.phase === "plan-review") {
+        // Eine Planprüfung ändert den Status der Aufgabe nie: Sie bleibt `planning`, das Ergebnis geht an die Planprüfung.
+        const pr = payload.data.planReview;
+        const planReviews = this.deps.planReviews;
+        const result: PlanReviewResult = input.result?.planReview ?? { notice: "Der Worker hat kein Ergebnis der Planprüfung gemeldet." };
+        if (planReviews && pr) after = () => planReviews.complete({ taskId: run.taskId, planId: pr.planId, round: pr.round, critic: pr.critic, runId: run.id, result });
+        return {};
+      }
       if (payload.data.phase === "plan") {
         const parsed = this.parsePlan(input.result?.plan);
         const created = await tx.plans.insert({
@@ -474,6 +529,18 @@ export class WorkerService {
           ...parsed,
           author: { agent: run.agent },
         });
+        const owner = await tx.tasks.get(run.taskId);
+        const planReviews = this.deps.planReviews;
+        if (owner && planReviews && planReviews.critics(owner.projectId) > 0) {
+          // Mit Prüfern (Entscheidung 0029, Baustein C): Der Plan bleibt in `planning`, bis die Prüfer bewertet haben; erst dann
+          // `plan-ready` (und ggf. die automatische Freigabe). Ein überarbeiteter Plan ersetzt den vorigen, der als überholt abgelehnt wird.
+          const previous = (await tx.plans.list({ taskId: run.taskId })).filter((p) => p.id !== created.id).at(-1);
+          if (previous && previous.approval === undefined && (await planReviews.revisionFor(run.taskId, previous.id)) !== undefined) {
+            await tx.plans.update(previous.id, { approval: { by: "system", at: this.deps.now().toISOString(), decision: "rejected", comment: "überarbeitet nach der Planprüfung" } });
+          }
+          await planReviews.begin(run.taskId, created.id, { id: owner.projectId });
+          return { planId: created.id };
+        }
         out.push({ type: "plan.ready", plan: created });
         const task = await this.deps.workflow.apply(tx, run.taskId, "plan-ready", out);
         if (task.status === "queued") {
@@ -584,7 +651,9 @@ export class WorkerService {
     input: { lockToken: string; error: string; retry?: boolean },
   ): Promise<{ retry: boolean; attempts: number; retryAfter?: string }> {
     const { maxAttempts, retryDelayMs } = this.deps.config;
+    const defer: Defer = [];
     const result = await this.deps.uow.run(async (tx, out) => {
+      defer.length = 0;
       const job = await tx.jobs.get(jobId);
       if (!job) throw notFound("Job", jobId);
       const attempts = job.attempts;
@@ -603,9 +672,10 @@ export class WorkerService {
         if (!FINISHED.has(run.status)) await tx.runs.update(run.id, { status: "queued", summary: input.error });
         return { retry: true, attempts, retryAfter };
       }
-      await this.finalFailure(tx, out, { jobId, token: input.lockToken, run, taskId: run.taskId, error: input.error });
+      await this.finalFailure(tx, out, { jobId, token: input.lockToken, run, taskId: run.taskId, error: input.error }, defer, payload.data.planReview);
       return { retry: false, attempts };
     });
+    await this.runDeferred(defer);
     this.forgetJob(jobId);
     return result;
   }
@@ -614,6 +684,8 @@ export class WorkerService {
     tx: StorageProvider,
     out: EventQueue,
     f: { jobId: Id; token: string; run: Run; taskId: Id; error: string },
+    defer: Defer,
+    planReview?: { planId: Id; critic: number; round: number },
   ): Promise<void> {
     await tx.jobs.fail(f.jobId, f.token, f.error);
     if (!FINISHED.has(f.run.status)) {
@@ -621,6 +693,12 @@ export class WorkerService {
     }
     // Ein gescheiterter Review ändert die Aufgabe nicht: Sie bleibt `in-review`, der Mensch prüft den PR wie sonst.
     if (f.run.phase === "review") return;
+    // Ein gescheiterter Prüfer zählt als nicht bestanden (Hinweis), die Aufgabe bleibt `planning`: Die Planprüfung entscheidet, nie eine Endlosschleife.
+    if (f.run.phase === "plan-review") {
+      const planReviews = this.deps.planReviews;
+      if (planReviews && planReview) defer.push(() => planReviews.failed({ taskId: f.taskId, planId: planReview.planId, round: planReview.round, critic: planReview.critic, runId: f.run.id, error: f.error }));
+      return;
+    }
     const event = f.run.phase === "plan" ? "step-failed" : "run-failed";
     await this.deps.workflow.tryApply(tx, f.taskId, event, out, f.error);
   }
@@ -648,6 +726,8 @@ export class WorkerService {
     }
     return () => {
       for (const id of cancelled) this.jobByRun.delete(id);
+      // Die Aufgabe ist abgebrochen: Eine laufende Planprüfung ist erledigt.
+      if (cancelled.length > 0) void this.deps.planReviews?.drop(taskId).catch((error: unknown) => this.deps.log.warn("plan-review.json: Zustand konnte nicht entfernt werden", { taskId, message: error instanceof Error ? error.message : String(error) }));
     };
   }
 

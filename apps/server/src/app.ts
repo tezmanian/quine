@@ -543,6 +543,12 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
     if (!plan) throw notFound("Plan", c.req.param("id"));
     return c.json(plan);
   });
+  // Bewertungen der Prüfer (Entscheidung 0029, Baustein C); `review` fehlt, wenn die Aufgabe keine Planprüfung hatte
+  api.get("/plans/:id/reviews", async (c) => {
+    const plan = await storage.plans.get(c.req.param("id"));
+    if (!plan) throw notFound("Plan", c.req.param("id"));
+    return c.json({ review: await quine.planReviews.viewOf(plan.taskId) });
+  });
   api.post("/plans/:id/approve", async (c) => {
     const body = await readBody(c, approveBody, true);
     const { plan, task } = await tasks.approvePlan(c.req.param("id"), { ...body, by: deciderOf(c, body.by) });

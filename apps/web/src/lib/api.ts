@@ -1,7 +1,7 @@
 import "server-only";
 import { ServerError, serverFetch } from "./server-client";
 import type { MainRedAlert } from "./auto-merge";
-import type { MeView, Plan, ProviderInfo, SessionResult, StartLoginResult, UserName, UserView, UserRoleName, PluginConfigView, PluginSummary, Project, Run, RunHistory, RunReview, RunView, ProjectSettingsView, FlakyTestEntry, SettingsHistoryEntry, SettingsView, TaskView, OneTimePasswordResult } from "./types";
+import type { MeView, Plan, ProviderInfo, SessionResult, StartLoginResult, UserName, UserView, UserRoleName, PluginConfigView, PluginSummary, Project, Run, RunHistory, RunReview, RunView, PlanReviewView, ProjectSettingsView, FlakyTestEntry, SettingsHistoryEntry, SettingsView, TaskView, OneTimePasswordResult } from "./types";
 
 const enc = encodeURIComponent;
 
@@ -88,3 +88,13 @@ export const getUserNames = (): Promise<UserName[]> => serverFetch("/api/users/n
 /** Eine Seite der Aufgabenliste mit Filtern (`status`, `projectId`, `q`, `from`, `to`, `archived`, `sort`, `dir`, `limit`, `offset`); `total` zählt nach dem Filtern. */
 export const listTasksPage = (params: Record<string, string>): Promise<{ items: TaskView[]; total: number }> =>
   serverFetch(`/api/tasks?${new URLSearchParams(params).toString()}`);
+
+/** Bewertungen der Prüfer zu einem Plan (`GET /api/plans/:id/reviews`); `undefined`, wenn es keine gibt oder der Server sie nicht liefert. */
+export async function getPlanReview(planId: string): Promise<PlanReviewView | undefined> {
+  try {
+    return (await serverFetch<{ review?: PlanReviewView }>(`/api/plans/${enc(planId)}/reviews`)).review;
+  } catch (error) {
+    if (error instanceof ServerError && error.status === 404) return undefined;
+    throw error;
+  }
+}
