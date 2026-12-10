@@ -7,12 +7,11 @@ import { BoardHeader } from "@/components/board-header";
 import { NeedsYouBar } from "@/components/needs-you-bar";
 import { filterTasks, needsYou, parseBoardQuery, resetHref } from "@/lib/board-filter";
 import { selectedProjectId } from "@/lib/project-select";
-import { cardNote, priorityChip, statusChipText, ticketNumber } from "@/lib/board-card";
+import { cardNote, cardPauseControl, priorityChip, taskPausedChip, statusChipText, ticketNumber } from "@/lib/board-card";
 import { JobNote } from "@/components/job-runtime";
 import { jobsByTask, workerInfos } from "@/lib/worker-jobs";
-import { pausedOf } from "@/lib/pause";
+import { isPaused, pausedOf } from "@/lib/pause";
 import { TaskPause } from "@/components/task-pause";
-import { canPauseTask } from "@/lib/pause";
 import { GROUP_CHIP, statusChip, statusColor } from "@/lib/status";
 
 export const dynamic = "force-dynamic";
@@ -33,6 +32,7 @@ export default async function BoardPage({ searchParams }: { searchParams: Promis
   const shown = filterTasks(tasks, query);
   const hits = shown.filter((t) => t.archived !== true).length;
   const columns = groupBoard(tasks, { include: new Set(shown.map((t) => t.id)), t, keep: ["planning", "awaiting-approval", "running", "in-review", "done"], maxCards: maxCardsOf(settings), paused: pausedOf(settings) });
+  const pausedProjects = projects.filter((p) => isPaused(settings, p.id) && (query.projectId === undefined || p.id === query.projectId));
   const now = new Date();
   const jobs = jobsByTask(settings ? workerInfos(ctx, settings.workers, tasks, projects) : []);
 
@@ -41,6 +41,19 @@ export default async function BoardPage({ searchParams }: { searchParams: Promis
       <LiveRefresh />
       <BoardHeader query={query} />
       <NeedsYouBar entries={needsYou(t, tasks, query.projectId)} />
+      {pausedProjects.length > 0 && (
+        <p className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900" role="status" data-testid="board-project-paused">
+          {t("pause.note")}:{" "}
+          {pausedProjects.map((p, i) => (
+            <span key={p.id}>
+              {i > 0 && ", "}
+              <Link href={`/projects/${p.id}`} className="underline">
+                {p.name}
+              </Link>
+            </span>
+          ))}
+        </p>
+      )}
       {tasks.length === 0 && (
         <p className="text-muted-foreground" data-testid="board-empty">
           {t("board.empty")}{" "}
@@ -79,23 +92,31 @@ export default async function BoardPage({ searchParams }: { searchParams: Promis
               const prio = priorityChip(t, task.priority);
               const note = cardNote(t, entry, now);
               const job = jobs.get(task.id);
+              const control = cardPauseControl(task, entry.paused === true);
+              const pausedChip = taskPausedChip(t, entry);
               return (
-                <div key={task.id} className="relative" data-testid="task-card-wrap">
-                <Link
-                  href={`/tasks/${task.id}`}
-                  data-testid="task-card"
-                  className="block space-y-1.5 rounded-lg border bg-card p-3 text-card-foreground shadow-sm hover:border-zinc-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
-                >
+                <div key={task.id} className="group/card relative space-y-1.5 rounded-lg border bg-card p-3 text-card-foreground shadow-sm hover:border-zinc-400 focus-within:border-zinc-400" data-testid="task-card-wrap">
                   <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
                     {ticket && <span className="font-mono">{ticket}</span>}
-                    <span className="truncate">{projectName.get(task.projectId) ?? t("common.unknownProject")}</span>
+                    <span className="min-w-0 truncate">{projectName.get(task.projectId) ?? t("common.unknownProject")}</span>
                     {prio && (
                       <span className="ml-auto shrink-0 rounded-md px-1.5 py-0.5 font-medium" style={task.priority === 0 ? GROUP_CHIP.prio0 : GROUP_CHIP.plan}>
                         {prio}
                       </span>
                     )}
+                    {control && (
+                      <div className={`relative z-10 shrink-0 ${prio ? "" : "ml-auto"}`} data-testid="card-pause">
+                        <TaskPause taskId={task.id} paused={task.paused ? { at: task.paused.at, by: task.paused.by } : undefined} compact />
+                      </div>
+                    )}
                   </div>
-                  <p className="line-clamp-2 text-sm font-semibold">{task.title}</p>
+                  <Link
+                    href={`/tasks/${task.id}`}
+                    data-testid="task-card"
+                    className="line-clamp-2 text-sm font-semibold after:absolute after:inset-0 after:rounded-lg after:content-[''] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
+                  >
+                    {task.title}
+                  </Link>
                   {entry.warnings.map((w) => (
                     <p key={w.id} className="truncate text-xs font-medium text-amber-700" data-testid="task-dependency-warning" title={w.text}>
                       ⚠ {w.text}
@@ -105,6 +126,11 @@ export default async function BoardPage({ searchParams }: { searchParams: Promis
                     <span className="shrink-0 rounded-md px-1.5 py-0.5 font-medium" style={statusChip(task.status)}>
                       {statusChipText(t, task, blocked)}
                     </span>
+                    {pausedChip && (
+                      <span className="shrink-0 rounded-md border border-amber-300 bg-amber-100 px-1.5 py-0.5 font-medium text-amber-900" data-testid="task-paused-chip">
+                        {pausedChip}
+                      </span>
+                    )}
                     {job ? (
                       <span className="truncate" data-testid="task-worker">
                         <JobNote kindText={job.job.kindText} shortName={job.worker.shortName} startedAt={job.job.startedAt} />
@@ -117,12 +143,6 @@ export default async function BoardPage({ searchParams }: { searchParams: Promis
                       )
                     )}
                   </div>
-                </Link>
-                {canPauseTask(task) && (
-                  <div className="absolute right-2 bottom-2 scale-90 origin-bottom-right" data-testid="card-pause">
-                    <TaskPause taskId={task.id} paused={task.paused ? { at: task.paused.at, by: task.paused.by } : undefined} compact />
-                  </div>
-                )}
                 </div>
               );
             })}

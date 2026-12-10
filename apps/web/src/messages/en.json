@@ -129,12 +129,10 @@
     "pauseButton": "Pause",
     "resumeButton": "Resume",
     "suffix": "(paused)",
-    "taskNote": "Task paused",
+    "chip": "Paused",
     "taskPauseButton": "Pause task",
     "taskResumeButton": "Resume task",
     "taskHint": "Paused since {at} by {by}: Quine hands out no new jobs for this task (no plan, build, follow-up fix, CI repair or retry). A running job finishes; after resuming the task continues where it stood.",
-    "cardPause": "Pause",
-    "cardResume": "Resume",
     "hint": "Paused: Quine hands out no new jobs for this project. Running jobs finish, waiting jobs start on their own after resuming. New tickets are still accepted; approvals and pull request polling continue."
   },
   "card": {
