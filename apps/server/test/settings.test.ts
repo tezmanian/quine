@@ -144,7 +144,7 @@ describe("POST /worker/settings", () => {
     await h.api("PATCH", "/api/settings", { "agent.timeoutMs": 600_000, projects: { [p.id]: { "snapshot.intervalMs": 0 } } });
     const r = await h.worker<WorkerSettingsReply>("/settings", report());
     expect(r.json).toEqual({
-      values: { "worker.concurrency": null, "agent.timeoutMs": 600_000, "snapshot.intervalMs": null, "snapshot.retentionDays": null, "snapshot.retentionDaysFailed": null, "snapshot.cleanup": null, "board.archiveAfterDays": null, "board.maxCards": null, "board.archive.done": null, "board.archive.failed": null, "board.archive.cancelled": null, "board.archive.rejected": null },
+      values: { "worker.concurrency": null, "agent.timeoutMs": 600_000, "snapshot.intervalMs": null, "snapshot.retentionDays": null, "snapshot.retentionDaysFailed": null, "snapshot.cleanup": null, "board.archiveAfterDays": null, "board.maxCards": null, "board.archive.done": null, "board.archive.failed": null, "board.archive.cancelled": null, "board.archive.rejected": null, "mcp.enabled": null, "mcp.write": null },
       projects: { [p.id]: { "snapshot.intervalMs": 0 } },
     });
   });
