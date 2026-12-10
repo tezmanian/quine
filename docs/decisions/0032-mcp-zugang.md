@@ -29,11 +29,13 @@ Der Server bietet unter `/mcp` einen MCP-Server an (Model Context Protocol, Tran
    - `mcp.enabled` (global, Standard **aus**).
    - `mcp.write` (global, Standard **aus**, erst ab Baustein B wirksam).
    - Ist `mcp.enabled` aus, antwortet `/mcp` mit 404.
-8. **Erreichbarkeit.** Ein Connector in Claude verbindet sich aus der Cloud von Anthropic. `/mcp` muss also über **HTTPS aus dem Internet** erreichbar sein. Der Betreiber wählt einen Weg:
-   - (a) eigene Domain mit Reverse-Proxy (#60, Caddy oder Traefik) und nur `/mcp` nach außen,
-   - (b) einen Tunnel ohne offene Ports, etwa Cloudflare Tunnel.
-
-   In beiden Fällen bleiben Web-UI und `/api` intern, nach außen geht nur `/mcp`. Die Anleitung steht in `docs/betrieb.md`.
+8. **Erreichbarkeit: Cloudflare Tunnel** (Wahl des Betreibers, 10.12.). Ein Connector in Claude verbindet sich aus der Cloud von Anthropic. `/mcp` muss also über HTTPS aus dem Internet erreichbar sein.
+   - Dienst `cloudflared` als **optionales** Compose-Profil (`docker compose --profile tunnel up -d`), Token des Tunnels nur in `deploy/.env` (`CLOUDFLARE_TUNNEL_TOKEN`).
+   - Keine offenen Ports am Rechner.
+   - Der Tunnel leitet **nur** den Pfad `/mcp` an den Server weiter. Web-UI, `/api`, `/worker` und `/events` bleiben intern. Der Server prüft das zusätzlich selbst: Anfragen über den Tunnel (eigener Port bzw. Header des Tunnels) dürfen nur `/mcp` erreichen.
+   - Optional: Cloudflare Access mit Service-Token als zweite Schranke. Claude kann feste Header mitsenden, das Quine-Token bleibt trotzdem Pflicht.
+   - Ein späterer Wechsel auf eigene Domain mit Reverse-Proxy (#60) ändert nur den Weg, nicht diese Regeln.
+   - Die Anleitung steht in `docs/betrieb.md`: Tunnel anlegen, öffentlichen Hostnamen nur für `/mcp`, Connector in Claude hinzufügen, Token hinterlegen.
 
 ## Baustein A: lesend
 
