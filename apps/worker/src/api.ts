@@ -27,8 +27,18 @@ export interface FeedbackFixInfo {
   refs: { author: string; excerpt: string }[];
 }
 
-/** Nachbesserung auf dem PR-Branch (Entscheidung 0027): `kind` = `ci` (fehlt bei älteren Servern), `conflict` oder `feedback` */
-export type FixInfo = CiFixInfo | ConflictFixInfo | FeedbackFixInfo;
+/** Wichtige Befunde des Review-Agenten (Entscheidung 0027, Baustein C): `text` sind die Befunde (vom Server entschärft), `round` von `rounds` */
+export interface ReviewAgentFixInfo {
+  kind: "review-agent";
+  attempt: number;
+  headSha: string;
+  text: string;
+  round: number;
+  rounds: number;
+}
+
+/** Nachbesserung auf dem PR-Branch (Entscheidung 0027): `kind` = `ci` (fehlt bei älteren Servern), `conflict`, `feedback` oder `review-agent` */
+export type FixInfo = CiFixInfo | ConflictFixInfo | FeedbackFixInfo | ReviewAgentFixInfo;
 
 /** Ergebnis einer Nachbesserung ohne Push (Entscheidung 0027): nichts zu tun, nicht gelöst (nur Pfade), über dem Plan oder verworfen, weil sich der PR-Branch während des Laufs bewegt hat */
 export type FixOutcome = { kind: "up-to-date" } | { kind: "unresolved"; files: string[]; reason: string } | { kind: "needs-plan"; text: string } | { kind: "branch-moved" };

@@ -383,14 +383,14 @@ export const REGISTRY: readonly SettingDef[] = [
   choiceSetting({
     key: "review.agent",
     scope: "project",
-    options: ["off", "advise", "gate"],
-    optionLabels: { off: "Aus", advise: "Hinweis", gate: "Änderungswunsch" },
+    options: ["off", "advise", "gate", "fix"],
+    optionLabels: { off: "Aus", advise: "Hinweis", gate: "Änderungswunsch", fix: "Befunde direkt nachbessern" },
     default: "off",
     label: "Review-Agent prüft den Pull Request",
     description:
-      "Nach dem Öffnen des Pull Requests prüft ein Agent den Branch nur lesend (Plan, docs/decisions, AGENTS.md, Sicherheit, Tests) und schreibt das Ergebnis als Kommentar in den Pull Request und in die Web-UI. Hinweis: nur Kommentar, die Aufgabe bleibt in Prüfung. Änderungswunsch: Wichtige Befunde wirken wie ein Änderungswunsch (einmal je Commit, höchstens einmal je Aufgabe ohne menschliches Zutun). Aus (Standard): kein Review-Agent.",
+      "Nach dem Öffnen des Pull Requests prüft ein Agent den Branch nur lesend (Plan, docs/decisions, AGENTS.md, Sicherheit, Tests) und schreibt das Ergebnis als Kommentar in den Pull Request und in die Web-UI. Hinweis: nur Kommentar, die Aufgabe bleibt in Prüfung. Änderungswunsch: Wichtige Befunde wirken wie ein Änderungswunsch (einmal je Commit, höchstens einmal je Aufgabe ohne menschliches Zutun) und führen über einen neuen Plan. Befunde direkt nachbessern: Wichtige Befunde lösen eine Nachbesserung im Pull Request aus (ohne neuen Plan, im Rahmen des freigegebenen Plans; bis zu „Nachbesserungsrunden nach Review“), danach prüft der Review-Agent den neuen Commit erneut. Aus (Standard): kein Review-Agent.",
     section: "review",
-    messages: { choice: "review.agent muss off, advise oder gate sein" },
+    messages: { choice: "review.agent muss off, advise, gate oder fix sein" },
   }),
   choiceSetting({
     key: "review.changes",
@@ -403,6 +403,20 @@ export const REGISTRY: readonly SettingDef[] = [
       "Neuer Plan (Standard): Ein Review mit Änderungswünschen von Berechtigten führt zu einem neuen Plan, den du freigibst. Im Pull Request nachbessern: Der Review wirkt wie ein /quine-Auftrag; Quine bessert im PR-Branch nach, ohne neuen Plan (nur im Rahmen des freigegebenen Plans, sonst neuer Plan). Kommentare im Pull Request, die mit /quine beginnen (von Berechtigten), lösen unabhängig davon eine Nachbesserung aus.",
     section: "review",
     messages: { choice: "review.changes muss replan oder fix sein" },
+  }),
+  intSetting({
+    key: "review.fixRounds",
+    scope: "project",
+    min: 0,
+    max: 3,
+    default: 1,
+    label: "Nachbesserungsrunden nach Review",
+    description:
+      "Gilt bei „Befunde direkt nachbessern“: Höchstens so viele Nachbesserungen je Aufgabe, die der Review-Agent auslöst. Bleiben danach wichtige Befunde, kommentiert Quine im Pull Request und die Aufgabe bleibt in der Prüfung. Die Runden zählen bei den Nachbesserungen je Aufgabe mit. Ein Änderungswunsch oder /quine-Auftrag von einem Menschen setzt den Zähler zurück. 0 = der Review-Agent löst keine Nachbesserung aus (nur Kommentar).",
+    unit: "count",
+    section: "review",
+    zeroMeansOff: true,
+    messages: { int: "review.fixRounds muss eine ganze Zahl sein", min: "review.fixRounds darf nicht negativ sein (0 = aus)", max: "review.fixRounds darf höchstens 3 sein" },
   }),
   intSetting({
     key: "board.archiveAfterDays",

@@ -741,7 +741,7 @@ export class JobRun {
     // Ein Build ohne Änderungen ist kein Erfolg (Entscheidung 0010, Punkt 8). Ausnahmen: Der Agent hat committet (Entscheidung 0026)
     // oder der Branch der Aufgabe hat schon Commits eines früheren Laufs (z. B. PR öffnen war fehlgeschlagen); das entscheidet commitAndPush.
     // Dateien: offene Änderungen laut git status (vor dem letzten Commit) und Dateien aller neuen Commits (auch die des Agents).
-    const feedback = this.result.claim.fix?.kind === "feedback";
+    const feedback = this.result.claim.fix?.kind === "feedback" || this.result.claim.fix?.kind === "review-agent";
     if (feedback) {
       // Aufträge per Kommentar (Entscheidung 0027, B): Verlangen sie mehr als der Plan, schreibt der Agent die Begründung nach .quine/needs-plan.md: kein Push.
       const needsPlan = await this.readNeedsPlan(ws);

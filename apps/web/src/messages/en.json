@@ -269,6 +269,7 @@
     "planApproved": "Plan {number} approved",
     "planRejected": "Plan {number} rejected",
     "by": " by {name}",
+    "reviewFix": "Fix after review agent (round {round} of {of})",
     "dependencyIgnored": "Dependency {ref} ignored",
     "reviewAgent": "Review agent: {headline}"
   },
@@ -734,11 +735,12 @@
     },
     "review_agent": {
       "label": "Review agent checks the pull request",
-      "description": "After the pull request is opened, an agent checks the branch read-only (plan, docs/decisions, AGENTS.md, security, tests) and writes the result as a comment in the pull request and in the web UI. Advice: comment only, the task stays in review. Change request: important findings act like a change request (once per commit, at most once per task without human involvement). Off (default): no review agent.",
+      "description": "After the pull request is opened, an agent checks the branch read-only (plan, docs/decisions, AGENTS.md, security, tests) and writes the result as a comment in the pull request and in the web UI. Advice: comment only, the task stays in review. Change request: important findings act like a change request (once per commit, at most once per task without human involvement) and lead to a new plan. Fix findings directly: important findings trigger a fix in the pull request (no new plan, within the approved plan; up to “Fix rounds after review”), then the review agent checks the new commit again. Off (default): no review agent.",
       "options": {
         "off": "Off",
         "advise": "Advice",
-        "gate": "Change request"
+        "gate": "Change request",
+        "fix": "Fix findings directly"
       }
     },
     "board_archiveAfterDays": {
@@ -884,6 +886,10 @@
     "conflicts_autoResolve": {
       "label": "Resolve merge conflicts automatically",
       "description": "On (default): if Quine's pull request cannot be merged because it conflicts with the target branch, Quine merges the target branch into the PR branch; an agent resolves only the conflicting parts. The push is made without force, with exactly one merge commit. Off: Quine leaves conflicts alone."
+    },
+    "review_fixRounds": {
+      "label": "Fix rounds after review",
+      "description": "Applies to “Fix findings directly”: at most this many fixes per task triggered by the review agent. If important findings remain, Quine comments in the pull request and the task stays in review. The rounds count towards the fixes per task. A change request or /quine order from a human resets the counter. 0 = the review agent triggers no fix (comment only)."
     },
     "review_changes": {
       "label": "Review “Changes requested”",

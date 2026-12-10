@@ -85,6 +85,12 @@ describe("Exportformat: Zustand des Review-Agents und Import-Entscheidungen", ()
     expect(exportFileSchema.safeParse(file).success).toBe(true);
     Object.assign(task.state, { reviewAgent: { reviewed: "a" } });
     expect(exportFileSchema.safeParse(file).success).toBe(false);
+    // Entscheidung 0027 C: neue Felder mit Standardwerten, alte Dateien (ohne fixRounds/fixed) bleiben gültig
+    Object.assign(task.state, { reviewAgent: { reviewed: ["a"], gated: [], gateRequests: 1, results: {} } });
+    const parsed = exportFileSchema.parse(file).projects[0]?.tasks?.[0]?.state.reviewAgent;
+    expect(parsed).toMatchObject({ fixRounds: 0, fixed: [] });
+    Object.assign(task.state, { reviewAgent: { reviewed: [], gated: [], gateRequests: 0, fixRounds: 2, fixed: ["a"], results: {} } });
+    expect(exportFileSchema.safeParse(file).success).toBe(true);
   });
 
   it("Entscheidung 0028: ignoredDependencies, ignoredLog, ticketDone und planDone sind optional (ältere Dateien) und werden geprüft", () => {
