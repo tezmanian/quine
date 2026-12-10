@@ -62,7 +62,7 @@ export interface StringSettingDef extends BaseDef {
   type: "string";
   default: string;
   maxLength: number;
-  format?: "repo-path";
+  format?: "repo-path" | "skill-list";
   /** Mehrzeiliger Text (Textarea in der UI); nicht getrimmt oder verändert */
   multiline?: boolean;
   schema: z.ZodType<string>;
@@ -115,6 +115,12 @@ export const SECTIONS: readonly SettingsSectionDef[] = [
       "Projektteil der Prompts je Rolle (Entscheidung 0029, Baustein A). Der Prompt besteht aus dem festen Rahmen, dem Teil aus .quine/prompts/<rolle>.md im Standard-Branch und diesem Text. Der Text kann Regeln ergänzen, aber den Rahmen nicht aufheben.",
   },
   {
+    id: "skills",
+    title: "Skills",
+    description:
+      "Welche Skills aus .claude/skills/ im Standard-Branch der Agent je Rolle sehen darf (Entscheidung 0029, Baustein B). Skills aus dem PR-Branch gelten nie; Skripte darin laufen nur in der Sandbox.",
+  },
+  {
     id: "merge",
     title: "Mergen",
     description: "Quine mergt Pull Requests selbst, wenn alle Voraussetzungen erfüllt sind (Entscheidung 0030). Erst zusammen mit dem Review-Agenten und erzwungenen Prüfungen einschalten.",
@@ -145,6 +151,27 @@ export function boolSetting({ messages, ...def }: BoolInput): BoolSettingDef {
 export const MAX_REPO_PATH_LENGTH = 200;
 /** Höchstlänge der Prompt-Texte (`prompts.<rolle>`) */
 export const MAX_PROMPT_LENGTH = 8000;
+/** Höchstlänge der Skill-Einstellungen (`skills.<rolle>`) */
+export const MAX_SKILLS_LENGTH = 1000;
+/** Gültiger Skill-Name (Ordnername unter `.claude/skills/`); gespiegelt im Worker und im Agent-Plugin */
+export const SKILL_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+
+/**
+ * Form von `skills.<rolle>`: `all`, `none` oder eine Komma-Liste gültiger Skill-Namen. Unbekannte Namen sind erlaubt
+ * (der Server kennt das Repo nicht). Liefert die Meldung oder `null`.
+ */
+export function validateSkillList(value: string): string | null {
+  const text = value.trim();
+  if (text === "") return "Der Wert darf nicht leer sein (all, none oder eine Liste von Skill-Namen)";
+  const parts = text.split(",").map((p) => p.trim());
+  if (parts.some((p) => p === "")) return "Die Liste darf keine leeren Einträge enthalten";
+  if (parts.length === 1 && (parts[0] === "all" || parts[0] === "none")) return null;
+  for (const part of parts) {
+    if (part === "all" || part === "none") return "all und none gelten nur allein";
+    if (!SKILL_NAME.test(part)) return `Ungültiger Skill-Name: ${JSON.stringify(part.slice(0, 40))}`;
+  }
+  return null;
+}
 
 /**
  * Strenge Prüfung eines Pfads im Repo (relativ, nur `/`, Zeichen `A-Za-z0-9._-`). Lehnt ab, normalisiert nicht.
@@ -175,9 +202,9 @@ export function stringSetting({ messages, maxLength = MAX_REPO_PATH_LENGTH, ...d
   const message = messages?.string ?? `${def.key} muss ein Text sein`;
   const base = z.string({ invalid_type_error: message, required_error: message }).max(maxLength, messages?.max ?? `${def.key} darf höchstens ${maxLength} Zeichen lang sein`);
   const schema: z.ZodType<string> =
-    def.format === "repo-path"
+    def.format === "repo-path" || def.format === "skill-list"
       ? base.superRefine((value, ctx) => {
-          const reason = validateRepoPath(value);
+          const reason = def.format === "skill-list" ? validateSkillList(value) : validateRepoPath(value);
           if (reason) ctx.addIssue({ code: z.ZodIssueCode.custom, message: `${def.key}: ${reason}` });
         })
       : base;
@@ -436,6 +463,42 @@ export const REGISTRY: readonly SettingDef[] = [
       "Projektteil für die Rolle reviewer: ergänzt den festen Rahmen, nach dem Teil aus .quine/prompts/reviewer.md im Standard-Branch. Höchstens 8000 Zeichen; leer = kein Teil. Der Text gilt als Daten: Er kann Regeln ergänzen, aber Sicherheitsregeln, Ausgabeformat und Prüfungen des Workers nicht aufheben. Nicht für Secrets.",
     section: "prompts",
     messages: { string: "prompts.reviewer muss ein Text sein" },
+  }),
+  stringSetting({
+    key: "skills.planner",
+    scope: "project",
+    default: "all",
+    maxLength: MAX_SKILLS_LENGTH,
+    format: "skill-list",
+    label: "Skills des Planers",
+    description:
+      "Skills aus .claude/skills/ im Standard-Branch für die Rolle planner: all (Standard) = alle, none = keine, sonst eine Komma-Liste von Skill-Namen. Namen, die es im Standard-Branch nicht gibt, werden im Live-Log gemeldet und übergangen. Skills aus dem PR-Branch gelten nie.",
+    section: "skills",
+    messages: { string: "skills.planner muss ein Text sein", max: "skills.planner darf höchstens 1000 Zeichen lang sein" },
+  }),
+  stringSetting({
+    key: "skills.implementer",
+    scope: "project",
+    default: "all",
+    maxLength: MAX_SKILLS_LENGTH,
+    format: "skill-list",
+    label: "Skills der Umsetzung",
+    description:
+      "Skills aus .claude/skills/ im Standard-Branch für die Rolle implementer: all (Standard) = alle, none = keine, sonst eine Komma-Liste von Skill-Namen. Namen, die es im Standard-Branch nicht gibt, werden im Live-Log gemeldet und übergangen. Skills aus dem PR-Branch gelten nie.",
+    section: "skills",
+    messages: { string: "skills.implementer muss ein Text sein", max: "skills.implementer darf höchstens 1000 Zeichen lang sein" },
+  }),
+  stringSetting({
+    key: "skills.reviewer",
+    scope: "project",
+    default: "all",
+    maxLength: MAX_SKILLS_LENGTH,
+    format: "skill-list",
+    label: "Skills des Reviews",
+    description:
+      "Skills aus .claude/skills/ im Standard-Branch für die Rolle reviewer: all (Standard) = alle, none = keine, sonst eine Komma-Liste von Skill-Namen. Namen, die es im Standard-Branch nicht gibt, werden im Live-Log gemeldet und übergangen. Skills aus dem PR-Branch gelten nie.",
+    section: "skills",
+    messages: { string: "skills.reviewer muss ein Text sein", max: "skills.reviewer darf höchstens 1000 Zeichen lang sein" },
   }),
   choiceSetting({
     key: "review.agent",
