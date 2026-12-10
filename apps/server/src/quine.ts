@@ -47,6 +47,8 @@ export interface QuineOptions {
   now?: () => Date;
   /** Neue Aufgaben gehen sofort von `new` über `triage` nach `planning` (Standard `true`, Phase 1 hat keinen Triage-Agenten). */
   autoTriage?: boolean;
+  /** Neue Projekte bekommen `review.changes = auto` (Standard: an); Tests schalten es aus, damit leere Projektwerte leer bleiben */
+  seedProjectDefaults?: boolean;
   /** Register der Einstellungen (Standard: `REGISTRY`); Tests erweitern es um eigene Einträge. */
   settingsRegistry?: readonly SettingDef[];
   /** Ausgabe der Konsole für Einmalpasswörter (Standard: `process.stdout`). Nie der Logger, nie die Logdatei, nie ein Ereignis. */
@@ -393,6 +395,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   reviewAgent.setFixes(ci);
   review.setOnOrder((taskId) => reviewAgent.resetGate(taskId));
   tasks.setReviewAgent(reviewAgent);
+  tasks.setProjectDefaults(options.seedProjectDefaults === false ? undefined : settings);
   scheduler.setReviewSource(reviewAgent);
   // Verlässt eine Aufgabe `in-review`, werden offene Läufe des Review-Agenten abgebrochen.
   workflow.setOnLeaveInReview((tx, taskId) => worker.cancelReviewRuns(tx, taskId));

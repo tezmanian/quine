@@ -694,14 +694,14 @@ export const REGISTRY: readonly SettingDef[] = [
   choiceSetting({
     key: "review.changes",
     scope: "project",
-    options: ["replan", "fix"],
-    optionLabels: { replan: "Neuer Plan", fix: "Im Pull Request nachbessern" },
+    options: ["replan", "fix", "auto"],
+    optionLabels: { replan: "Neuer Plan", fix: "Im Pull Request nachbessern", auto: "Automatisch (klein nachbessern, sonst neuer Plan)" },
     default: "replan",
     label: "Review „Changes requested“",
     description:
-      "Neuer Plan (Standard): Ein Review mit Änderungswünschen von Berechtigten führt zu einem neuen Plan, den du freigibst. Im Pull Request nachbessern: Der Review wirkt wie ein /quine-Auftrag; Quine bessert im PR-Branch nach, ohne neuen Plan (nur im Rahmen des freigegebenen Plans, sonst neuer Plan). Kommentare im Pull Request, die mit /quine beginnen (von Berechtigten), lösen unabhängig davon eine Nachbesserung aus.",
+      "Neuer Plan (Standard der Einstellung): Ein Review mit Änderungswünschen von Berechtigten führt zu einem neuen Plan, den du freigibst. Im Pull Request nachbessern: Der Review wirkt wie ein /quine-Auftrag; Quine bessert im PR-Branch nach, ohne neuen Plan (nur im Rahmen des freigegebenen Plans, sonst neuer Plan). Automatisch (Standard für neue Projekte): Wirkt mit dem Review-Agenten „Änderungswunsch“ oder „Befunde direkt nachbessern“: Wichtige Befunde, die der Review-Agent als innerhalb des freigegebenen Plans einordnet (Tests, Doku, Umfang), werden direkt im Pull Request nachgebessert (bis zu „Nachbesserungsrunden nach Review“); alles andere, auch eine fehlende Einordnung, führt zu einem neuen Plan. Ohne Review-Agent oder mit „Hinweis“ ändert sich nichts; ein Review „Changes requested“ von Menschen führt auch unter Automatisch zu einem neuen Plan. Kommentare im Pull Request, die mit /quine beginnen (von Berechtigten), lösen unabhängig davon eine Nachbesserung aus.",
     section: "review",
-    messages: { choice: "review.changes muss replan oder fix sein" },
+    messages: { choice: "review.changes muss replan, fix oder auto sein" },
   }),
   intSetting({
     key: "review.fixRounds",
@@ -711,7 +711,7 @@ export const REGISTRY: readonly SettingDef[] = [
     default: 1,
     label: "Nachbesserungsrunden nach Review",
     description:
-      "Gilt bei „Befunde direkt nachbessern“: Höchstens so viele Nachbesserungen je Aufgabe, die der Review-Agent auslöst. Bleiben danach wichtige Befunde, kommentiert Quine im Pull Request und die Aufgabe bleibt in der Prüfung. Die Runden zählen bei den Nachbesserungen je Aufgabe mit. Ein Änderungswunsch oder /quine-Auftrag von einem Menschen setzt den Zähler zurück. 0 = der Review-Agent löst keine Nachbesserung aus (nur Kommentar).",
+      "Gilt bei „Befunde direkt nachbessern“ und bei „Review „Changes requested“ = Automatisch“: Höchstens so viele Nachbesserungen je Aufgabe, die der Review-Agent auslöst. Bleiben danach wichtige Befunde, kommentiert Quine im Pull Request und die Aufgabe bleibt in der Prüfung. Die Runden zählen bei den Nachbesserungen je Aufgabe mit. Ein Änderungswunsch oder /quine-Auftrag von einem Menschen setzt den Zähler zurück. 0 = der Review-Agent löst keine Nachbesserung aus (nur Kommentar).",
     unit: "count",
     section: "review",
     zeroMeansOff: true,

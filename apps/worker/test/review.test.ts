@@ -368,4 +368,27 @@ describe("Prompts des Review-Agenten", () => {
     expect(reviewSchema.safeParse({ findings: [{ severity: "minor", file: "a", reason: "  " }] }).success).toBe(false);
     expect(reviewSchema.safeParse({}).success).toBe(false);
   });
+
+  it("scope: plan/beyond wird übernommen, ungültiger oder fehlender Wert wird weggelassen", () => {
+    const parsed = reviewSchema.parse({
+      findings: [
+        { severity: "important", file: "a", reason: "x", scope: "plan" },
+        { severity: "important", file: "b", reason: "y", scope: "beyond" },
+        { severity: "important", file: "c", reason: "z", scope: "egal" },
+        { severity: "important", file: "d", reason: "w" },
+      ],
+    });
+    expect(reviewReport(parsed).findings).toEqual([
+      { severity: "important", file: "a", reason: "x", scope: "plan" },
+      { severity: "important", file: "b", reason: "y", scope: "beyond" },
+      { severity: "important", file: "c", reason: "z" },
+      { severity: "important", file: "d", reason: "w" },
+    ]);
+  });
+
+  it("Prompt des Reviewers erklärt die Einordnung (scope), im Zweifel beyond", () => {
+    const text = reviewPrompt(task, plan, { base: "main", headSha: "a".repeat(40) }, undefined, "NONCE1");
+    expect(text).toContain('"scope": "plan"');
+    expect(text).toContain("Im Zweifel \"beyond\"");
+  });
 });
