@@ -675,7 +675,7 @@ export class ImportService {
     if (deps.ignoreLog) await step("ignored-dependencies.json", () => deps.ignoreLog?.importState(plan.ignored) ?? Promise.resolve());
     await step("reviews.json", () => deps.review.importState(plan.reviews));
     await step("review-agent.json", () => deps.reviewAgent.importState(plan.reviewAgent));
-    const values = { projects: plan.settings, ...(decisions.global && file.global ? { global: file.global.settings } : {}) };
+    const values = { projects: plan.settings, ...(decisions.global && file.global ? { global: file.global.settings, ...(file.global.workers ? { workers: file.global.workers } : {}) } : {}) };
     if (Object.keys(values.projects).length > 0 || "global" in values) {
       await step("settings.json", async () => {
         const { dropped } = await deps.settings.importValues(values);

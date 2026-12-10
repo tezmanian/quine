@@ -6,13 +6,16 @@ import { DEFAULT_PATTERN_MODE, parsePatternMode, type SecretPatternMode } from "
 /**
  * Einstellungen der Web-UI beim Worker (Entscheidung 0019, Baustein B).
  *
- * Der Server kennt nur die in der UI gesetzten Werte. Den wirksamen Wert bildet der Worker selbst:
+ * Der Server kennt nur die in der UI gesetzten Werte. Die Kapazität (`worker.concurrency`) gilt je Worker: Der Server antwortet mit dem Wert für die gemeldete Kennung (`QUINE_WORKER_ID`, sonst zufällig). Den wirksamen Wert bildet der Worker selbst:
  * UI-Wert (vom Server) > eigene Umgebung/Datei (`QUINE_WORKER_CONCURRENCY`, `timeoutMs` aus `worker-plugins.json`) > Standard.
  * Er fragt alle 60 s und vor jedem `claim` (`POST /worker/settings`, meldet dabei seine wirksamen Werte) und behält bei einem
  * Fehler den letzten bekannten Stand.
  */
 
 export type SettingSource = "env" | "file" | "default";
+
+/** Zulässige Kennung eines Workers (wie die Regel des Servers) */
+export const WORKER_ID_PATTERN = /^[A-Za-z0-9_-]{1,100}$/;
 
 /** Standard von `agent.timeoutMs`: 2 Stunden */
 export const DEFAULT_AGENT_TIMEOUT_MS = 2 * 60 * 60_000;
@@ -187,7 +190,8 @@ export class WorkerSettings implements SettingsReader {
   private inflight: Promise<void> | undefined;
   private failing = false;
   private lastAttemptAt = Number.NEGATIVE_INFINITY;
-  private readonly workerId = `worker-${randomBytes(4).toString("hex")}`;
+  /** Stabile Kennung aus `QUINE_WORKER_ID`, sonst zufällig je Prozessstart (dann gilt ein UI-Wert nur bis zum Neustart) */
+  readonly workerId: string;
   private readonly intervalMs: number;
 
   constructor(
@@ -198,12 +202,15 @@ export class WorkerSettings implements SettingsReader {
       intervalMs?: number;
       /** Laufende Jobs dieses Workers; wird bei jeder Meldung mitgesendet (ohne Angabe: keine `jobs`) */
       running?: () => RunningJobInfo[];
+      /** Stabile Kennung (`QUINE_WORKER_ID`); ohne Angabe zufällig */
+      workerId?: string;
     },
   ) {
+    this.workerId = opts.workerId ?? `worker-${randomBytes(4).toString("hex")}`;
     this.intervalMs = opts.intervalMs ?? SETTINGS_POLL_MS;
   }
 
-  /** Gleichzeitige Jobs: UI-Wert vor Umgebung vor Standard */
+  /** Gleichzeitige Jobs: UI-Wert für diesen Worker (der Server antwortet je Kennung) vor Umgebung/Datei vor Standard */
   get concurrency(): number {
     return this.ui.concurrency ?? this.opts.base.concurrency.value;
   }

@@ -1,6 +1,10 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Logger } from "@quine/plugin-sdk";
 import { NetworkError, type SettingsReply } from "../src/api.js";
+import { loadWorkerConfig } from "../src/config.js";
 import { WorkerSettings, fixedSettings, parsePrompts, type SettingsBase } from "../src/settings.js";
 
 const base: SettingsBase = {
@@ -232,6 +236,63 @@ describe("WorkerSettings: prompts.* (Entscheidung 0029, Baustein A)", () => {
     expect(settings.prompts("p1")).toEqual({ planner: "Plane klein.", implementer: "", reviewer: "Achte auf Tests." });
     expect(settings.prompts("p2")).toEqual({ planner: "", implementer: "", reviewer: "" });
     expect(settings.prompts("p3").implementer).toBe("");
+  });
+});
+
+describe("Kapazität je Worker", () => {
+  const withReplies = (replies: (SettingsReply | Error)[], workerId?: string, b: SettingsBase = base) => {
+    const calls: string[] = [];
+    let i = 0;
+    const api = {
+      settings: async (id: string) => {
+        calls.push(id);
+        const next = replies[Math.min(i++, replies.length - 1)] ?? {};
+        if (next instanceof Error) throw next;
+        return next;
+      },
+    };
+    const log: Logger = { debug() {}, info() {}, error() {}, warn() {} };
+    return { settings: new WorkerSettings({ api: api as never, base: b, log, ...(workerId ? { workerId } : {}) }), calls };
+  };
+
+  it("Vorrang: Wert dieses Workers vom Server > Umgebung/Datei > Standard 1", async () => {
+    const { settings } = withReplies([{ values: { "worker.concurrency": 6 } }, { values: { "worker.concurrency": null } }]);
+    expect(settings.concurrency).toBe(2); // Umgebung
+    await settings.refresh();
+    expect(settings.concurrency).toBe(6); // UI dieses Workers, ohne Neustart
+    await settings.refresh();
+    expect(settings.concurrency).toBe(2); // zurückgesetzt
+    const dflt = withReplies([{ values: {} }], undefined, { ...base, concurrency: { value: 1, source: "default" } });
+    await dflt.settings.refresh();
+    expect(dflt.settings.concurrency).toBe(1);
+  });
+
+  it("stabile Kennung aus der Konfiguration, sonst zufällig je Prozess", async () => {
+    const fixed = withReplies([{ values: {} }], "labor-1");
+    await fixed.settings.refresh();
+    expect(fixed.calls).toEqual(["labor-1"]);
+    expect(fixed.settings.workerId).toBe("labor-1");
+    const a = withReplies([{ values: {} }]).settings.workerId;
+    const b = withReplies([{ values: {} }]).settings.workerId;
+    expect(a).toMatch(/^worker-[0-9a-f]{8}$/);
+    expect(a).not.toBe(b);
+  });
+
+  it("Fehler des Servers behält den letzten Stand", async () => {
+    const { settings } = withReplies([{ values: { "worker.concurrency": 4 } }, new NetworkError("weg")]);
+    await settings.refresh();
+    await settings.refresh();
+    expect(settings.concurrency).toBe(4);
+  });
+});
+
+describe("QUINE_WORKER_ID", () => {
+  const env = (extra: Record<string, string> = {}) => ({ QUINE_SERVER_URL: "http://127.0.0.1:3001", QUINE_WORKER_TOKEN: "t", QUINE_DATA_DIR: mkdtempSync(join(tmpdir(), "qw-")), ...extra });
+  it("ohne Angabe keine feste Kennung; gültige Kennung wird übernommen; ungültige bricht den Start ab", () => {
+    expect(loadWorkerConfig(env()).config.workerId).toBeUndefined();
+    expect(loadWorkerConfig(env({ QUINE_WORKER_ID: "labor-1" })).config.workerId).toBe("labor-1");
+    expect(() => loadWorkerConfig(env({ QUINE_WORKER_ID: "a b" }))).toThrow("QUINE_WORKER_ID");
+    expect(() => loadWorkerConfig(env({ QUINE_WORKER_ID: "x".repeat(101) }))).toThrow("QUINE_WORKER_ID");
   });
 });
 

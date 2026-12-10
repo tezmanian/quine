@@ -49,7 +49,8 @@ test("Projekt: speichern, ändern, erneut speichern, zurücksetzen", async ({ pa
 });
 
 test("global: speichern, ändern, erneut speichern, zurücksetzen", async ({ page, request }) => {
-  const GK = "worker.concurrency";
+  // worker.concurrency ist kein globaler Wert mehr (gilt je Worker); ein anderer globaler Zahlenwert tut es hier auch
+  const GK = "snapshot.retentionDays";
   await page.goto("/settings");
   const field = page.locator(`[id="setting-${GK}"]`);
   const stored = async () => {

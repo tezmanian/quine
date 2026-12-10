@@ -130,15 +130,15 @@ describe("Vorrang Projekt > global > Worker > Standard", () => {
     expect(await entry("snapshot.intervalMs")).toMatchObject({ source: "global", value: 300_000 });
   });
 
-  it("Wert des Workers liegt zwischen globalem Wert und Standard", async () => {
+  it("Wert des Workers liegt zwischen globalem Wert und Standard (agent.timeoutMs)", async () => {
     const h = await setup({ settingsRegistry: registry });
     const p = await h.project();
     const service = h.quine.settings;
-    await h.worker("/settings", workerReport);
-    const concurrency = REGISTRY.find((e) => e.key === "worker.concurrency")!;
-    expect(service.resolve(concurrency, p.id)).toEqual({ value: 3, source: "worker", workerSource: "env" });
-    await h.api("PATCH", "/api/settings", { "worker.concurrency": 5 });
-    expect(service.resolve(concurrency, p.id)).toEqual({ value: 5, source: "global" });
+    await h.worker("/settings", { ...workerReport, effective: { ...workerReport.effective, "agent.timeoutMs": { value: 90_000, source: "env" } } });
+    const timeout = REGISTRY.find((e) => e.key === "agent.timeoutMs")!;
+    expect(service.resolve(timeout, p.id)).toEqual({ value: 90_000, source: "worker", workerSource: "env" });
+    await h.api("PATCH", "/api/settings", { "agent.timeoutMs": 120_000 });
+    expect(service.resolve(timeout, p.id)).toEqual({ value: 120_000, source: "global" });
     // Einstellung ohne Meldung des Workers: Standard
     expect(service.resolve(REGISTRY.find((e) => e.key === "snapshot.intervalMs")!, p.id)).toMatchObject({ source: "default" });
   });
@@ -221,9 +221,9 @@ describe("deps.planEarly (Nachtrag zu Entscheidung 0020): Typ bool", () => {
 
   it("gilt nur je Projekt; die Datei bleibt gültig (alte Dateien ohne den Schlüssel, neue mit boolschem Wert)", async () => {
     const dataDir = tempDir();
-    writeFileSync(join(dataDir, "settings.json"), JSON.stringify({ global: { "worker.concurrency": 2 }, projects: { a: { "snapshot.intervalMs": 0 } } }));
+    writeFileSync(join(dataDir, "settings.json"), JSON.stringify({ global: { "board.maxCards": 2 }, projects: { a: { "snapshot.intervalMs": 0 } } }));
     const h = await setup({ config: { dataDir, dbPath: join(dataDir, "quine.db") } });
-    expect((await h.api<SettingsView>("GET", "/api/settings")).json.global["worker.concurrency"]?.ui).toBe(2);
+    expect((await h.api<SettingsView>("GET", "/api/settings")).json.global["board.maxCards"]?.ui).toBe(2);
     const p = await h.project();
     await h.api("PATCH", `/api/projects/${p.id}/settings`, { "deps.planEarly": true });
     expect(JSON.parse(readFileSync(join(dataDir, "settings.json"), "utf8")).projects[p.id]).toEqual({ "deps.planEarly": true });
@@ -280,7 +280,7 @@ describe("GET/PATCH /api/projects/:id/settings", () => {
     const unknown = await h.api<ErrorReply>("PATCH", `/api/projects/${p.id}/settings`, { gibtsnicht: 1 });
     expect(unknown.status).toBe(400);
     expect(unknown.json.error.message).toContain("Unbekannte Einstellung: gibtsnicht");
-    expect((await h.api("PATCH", `/api/projects/${p.id}/settings`, { "worker.concurrency": 2 })).status).toBe(400); // nur global
+    expect((await h.api("PATCH", `/api/projects/${p.id}/settings`, { "agent.timeoutMs": 120_000 })).status).toBe(400); // nur global
     expect((await h.api("PATCH", "/api/projects/gibtsnicht/settings", { name: "x" })).status).toBe(404);
     expect((await h.api("GET", "/api/projects/gibtsnicht/settings")).status).toBe(404);
     expect((await h.api("PATCH", `/api/projects/${p.id}/settings`, { maxParallelRuns: 0 })).status).toBe(400);
@@ -318,25 +318,25 @@ describe("GET/PATCH /api/projects/:id/settings", () => {
 describe("settings.json bleibt rückwärtskompatibel", () => {
   it("liest die bisherige Form (global.* und projects.<id>.snapshot.intervalMs)", async () => {
     const dataDir = tempDir();
-    writeFileSync(join(dataDir, "settings.json"), JSON.stringify({ global: { "worker.concurrency": 2, "snapshot.intervalMs": 0 }, projects: { p1: { "snapshot.intervalMs": 30_000 } } }));
+    writeFileSync(join(dataDir, "settings.json"), JSON.stringify({ global: { "board.maxCards": 2, "snapshot.intervalMs": 0 }, projects: { p1: { "snapshot.intervalMs": 30_000 } } }));
     const service = new SettingsService(dataDir, silentLogger, async () => true);
     const view = await service.view().then(async (v) => v);
     await service.load();
-    expect(view.global["worker.concurrency"]?.ui).toBe(2);
+    expect(view.global["board.maxCards"]?.ui).toBe(2);
     expect(view.global["snapshot.intervalMs"]?.ui).toBe(0);
     expect(view.projects).toEqual({ p1: { "snapshot.intervalMs": 30_000 } });
     expect(await service.forWorker()).toEqual({
-      values: { "worker.concurrency": 2, "agent.timeoutMs": null, "snapshot.intervalMs": 0, "snapshot.retentionDays": null, "snapshot.retentionDaysFailed": null, "snapshot.cleanup": null, "board.archiveAfterDays": null, "board.maxCards": null, "board.archive.done": null, "board.archive.failed": null, "board.archive.cancelled": null, "board.archive.rejected": null },
+      values: { "worker.concurrency": null, "agent.timeoutMs": null, "snapshot.intervalMs": 0, "snapshot.retentionDays": null, "snapshot.retentionDaysFailed": null, "snapshot.cleanup": null, "board.archiveAfterDays": null, "board.maxCards": 2, "board.archive.done": null, "board.archive.failed": null, "board.archive.cancelled": null, "board.archive.rejected": null },
       projects: { p1: { "snapshot.intervalMs": 30_000 } },
     });
   });
 
   it("unbekannter Schlüssel in der Datei: Warnung, nichts gesetzt", async () => {
     const dataDir = tempDir();
-    writeFileSync(join(dataDir, "settings.json"), JSON.stringify({ global: { "worker.concurrency": 2, "alt.gibtsnicht": 1 } }));
+    writeFileSync(join(dataDir, "settings.json"), JSON.stringify({ global: { "board.maxCards": 2, "alt.gibtsnicht": 1 } }));
     const warnings: string[] = [];
     const service = new SettingsService(dataDir, { debug() {}, info() {}, error() {}, warn: (m) => void warnings.push(m) }, async () => true);
-    expect((await service.view()).global["worker.concurrency"]?.ui).toBeNull();
+    expect((await service.view()).global["board.maxCards"]?.ui).toBeNull();
     expect(warnings.some((w) => w.includes("settings.json"))).toBe(true);
   });
 });

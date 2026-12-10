@@ -9,7 +9,7 @@ import { prepareWorker } from "./startup.js";
 async function main(): Promise<void> {
   const log = consoleLogger("worker");
   const { worker, config } = await prepareWorker({ logger: log });
-  log.info("Worker läuft", { server: config.serverUrl, parallel: config.concurrency });
+  log.info("Worker läuft", { server: config.serverUrl, parallel: config.concurrency, ...(config.workerId ? { workerId: config.workerId } : {}) });
 
   let stopping = false;
   const stop = (signal: string): void => {
