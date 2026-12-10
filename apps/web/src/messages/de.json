@@ -320,6 +320,32 @@
     "noTasks": "Noch keine Aufgaben in diesem Projekt.",
     "taskCount_one": "{count} Aufgabe",
     "taskCount_other": "{count} Aufgaben",
+    "table": {
+      "filtersAria": "Aufgaben des Projekts durchsuchen",
+      "search": "Suche",
+      "searchPlaceholder": "Titel, #123, PR #45",
+      "status": "Status",
+      "allActive": "Alle außer archivierten",
+      "priority": "Priorität",
+      "allPriorities": "Alle",
+      "colTicket": "Nr./Quelle",
+      "colTitle": "Titel",
+      "colStatus": "Status",
+      "colPriority": "Priorität",
+      "colUpdated": "Zuletzt geändert",
+      "colPr": "Pull Request",
+      "loadError": "Die Aufgaben konnten nicht geladen werden. Bitte die Seite neu laden.",
+      "pageEmpty": "Diese Seite ist leer. ",
+      "toLast": "Zur letzten Seite",
+      "none": "Keine Aufgaben für diese Filter.",
+      "group": {
+        "open": "Offen",
+        "running": "Läuft",
+        "review": "Prüfung",
+        "done": "Erledigt",
+        "cancelled": "Abgebrochen"
+      }
+    },
     "form": {
       "permCreate": "das Anlegen von Projekten",
       "name": "Name",
