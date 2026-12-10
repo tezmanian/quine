@@ -202,3 +202,25 @@ describe("SettingsForm: verspäteter Neuaufbau verliert keine Eingabe", () => {
     expect(field("prompts.planner").value).toBe("neu");
   });
 });
+
+describe("SettingsForm: Live-Refresh (SidebarRefresh/router.refresh) mit neuer version", () => {
+  const mountProject = (version: string, text: string) => mount(createElement(SettingsForm, { sections: sectionsOf({ text, flag: "", name: version }), target: { kind: "project", projectId: "p1" }, version }));
+
+  it("neue version und sections während einer Eingabe behalten die Eingabe", async () => {
+    await mountProject("v1", "alt");
+    await setValue(field("prompts.planner"), "getippt");
+    await mountProject("v2", "neu vom Server");
+    expect(field("prompts.planner").value).toBe("getippt");
+  });
+
+  it("nach erneutem Absenden wird die neueste Version übernommen", async () => {
+    await mountProject("v1", "alt");
+    await setValue(field("prompts.planner"), "getippt");
+    await mountProject("v2", "zwischenstand");
+    await submit();
+    expect(calls.project.at(-1)?.["prompts.planner"]).toBe("getippt");
+    await mountProject("v3", "getippt");
+    expect(field("prompts.planner").value).toBe("getippt");
+    expect(field("name").value).toBe("v3");
+  });
+});
