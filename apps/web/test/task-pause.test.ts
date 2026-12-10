@@ -43,7 +43,7 @@ const NOW = new Date("2026-12-08T12:00:00.000Z");
 const PAUSED = { at: "2026-12-10T09:00:00.000Z", by: "Ada" };
 
 const render = (locale: "de" | "en", user: CurrentUser, child: ReactElement): string =>
-  renderToStaticMarkup(createElement(I18nProvider, { locale, catalog: catalogWithFallback(locale), children: createElement(CurrentUserProvider, { user, children: child }) }));
+  renderToStaticMarkup(createElement(I18nProvider, { locale, catalog: catalogWithFallback(locale), timeZone: "UTC", children: createElement(CurrentUserProvider, { user, children: child }) }));
 
 beforeEach(() => {
   taskAction.mockReset();

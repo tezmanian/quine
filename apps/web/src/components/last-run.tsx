@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { LiveLog, useRunLog, type LogRun } from "./live-log";
 import { isAtBottom, showJumpToEnd } from "@/lib/log-scroll";
 import { describeEvent, formatTime } from "@/lib/merge-history";
-import { useLocale, useT } from "@/i18n/provider";
+import { useLocale, useT, useTimeZone } from "@/i18n/provider";
 
 /**
  * „Letzter Lauf“: alle Zeilen des Live-Logs in einer dunklen Box mit eigenem Scrollen. Neue Zeilen scrollen nur dann ans
@@ -14,6 +14,7 @@ import { useLocale, useT } from "@/i18n/provider";
 export function LastRun({ taskId, runs }: { taskId: string; runs: LogRun[] }) {
   const t = useT();
   const locale = useLocale();
+  const timeZone = useTimeZone();
   const log = useRunLog(runs);
   const lines = log.lines;
   const box = useRef<HTMLDivElement>(null);
@@ -78,7 +79,7 @@ export function LastRun({ taskId, runs }: { taskId: string; runs: LogRun[] }) {
               return (
                 <li key={i} className="flex gap-2">
                   <time dateTime={line.at} className="shrink-0 text-zinc-400">
-                    {formatTime(line.at, undefined, locale)}
+                    {formatTime(line.at, timeZone, locale)}
                   </time>
                   <span className="break-words">
                     {d.kind}: {d.text}

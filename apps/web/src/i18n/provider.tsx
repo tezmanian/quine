@@ -10,13 +10,14 @@ interface I18n {
   locale: Locale;
   t: TFunction;
   format: Format;
+  timeZone: string;
 }
 
 const Context = createContext<I18n | undefined>(undefined);
 
 /** Reicht Sprache und den Katalog der gewählten Sprache an Client-Komponenten weiter (nur diese eine Sprache geht an den Browser). */
-export function I18nProvider({ locale, catalog, children }: { locale: Locale; catalog: Catalog; children: ReactNode }) {
-  const value = useMemo(() => ({ locale, t: createT(locale, catalog), format: createFormat(locale) }), [locale, catalog]);
+export function I18nProvider({ locale, catalog, timeZone, isFallbackUtc = false, children }: { locale: Locale; catalog: Catalog; timeZone: string; isFallbackUtc?: boolean; children: ReactNode }) {
+  const value = useMemo(() => ({ locale, t: createT(locale, catalog), format: createFormat(locale, timeZone, isFallbackUtc), timeZone }), [locale, catalog, timeZone, isFallbackUtc]);
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }
 
@@ -29,3 +30,4 @@ export function useI18n(): I18n {
 export const useT = (): TFunction => useI18n().t;
 export const useFormat = (): Format => useI18n().format;
 export const useLocale = (): Locale => useI18n().locale;
+export const useTimeZone = (): string => useI18n().timeZone;
