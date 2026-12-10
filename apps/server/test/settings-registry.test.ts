@@ -557,20 +557,20 @@ describe("review.fixRounds: Zahl 0–3 (Entscheidung 0027, Baustein C)", () => {
 describe("review.changes: Typ choice (Entscheidung 0027, Baustein B)", () => {
   const def = REGISTRY.find((e) => e.key === "review.changes")!;
 
-  it("steht im Register: Typ choice, nur je Projekt, Standard replan, Optionen replan/fix, Abschnitt review", async () => {
+  it("steht im Register: Typ choice, nur je Projekt, Standard replan, Optionen replan/fix/auto, Abschnitt review", async () => {
     const h = await setup();
     const r = await h.api<SettingsView>("GET", "/api/settings");
-    expect(r.json.registry.find((e) => e.key === "review.changes")).toMatchObject({ scope: "project", type: "choice", default: "replan", options: ["replan", "fix"], section: "review" });
+    expect(r.json.registry.find((e) => e.key === "review.changes")).toMatchObject({ scope: "project", type: "choice", default: "replan", options: ["replan", "fix", "auto"], section: "review" });
     expect(r.json.global).not.toHaveProperty("review.changes");
   });
 
-  it("ungültiger Wert: 400; fix setzen und zurücksetzen", async () => {
-    const h = await setup();
+  it("ungültiger Wert: 400; fix setzen und zurücksetzen; neue Projekte starten mit auto", async () => {
+    const h = await setup({ seedProjectDefaults: true });
     const p = await h.project();
     const bad = await h.api<ErrorReply>("PATCH", `/api/projects/${p.id}/settings`, { "review.changes": "nein" });
     expect(bad.status).toBe(400);
-    expect(bad.json.error.message).toContain("review.changes muss replan oder fix sein");
-    expect(h.quine.settings.resolve(def, p.id)).toEqual({ value: "replan", source: "default" });
+    expect(bad.json.error.message).toContain("review.changes muss replan, fix oder auto sein");
+    expect(h.quine.settings.resolve(def, p.id)).toEqual({ value: "auto", source: "project" }); // neue Projekte starten mit auto
     expect((await h.api("PATCH", `/api/projects/${p.id}/settings`, { "review.changes": "fix" })).status).toBe(200);
     expect(h.quine.settings.resolve(def, p.id)).toEqual({ value: "fix", source: "project" });
   });

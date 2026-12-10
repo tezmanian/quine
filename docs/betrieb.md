@@ -159,6 +159,10 @@ Der Worker sichert den Stand laufender Builds alle `snapshot.intervalMs` (Einste
 - **Inhalt:** Der Branch enthält den **Quelltext des Agents** im Repo (ohne Historie des Agents; ohne `.quine/`). Der Worker prüft den Stand nur auf die **bekannten** Zugangsdaten des Git-Tokens; fremde Secrets des Projekts (z. B. aus einer `.env`, die der Agent anlegt und die nicht ignoriert wird) erkennt er nicht. Wer Repos mit Secrets im Arbeitsbaum hat, schaltet die Sicherung für das Projekt aus (0).
 - **Übrig gebliebene Branches:** Wird eine Aufgabe ohne laufenden Job abgebrochen oder ein PR ohne Worker geschlossen, bleibt der Branch zunächst stehen. Der Server räumt ihn selbst auf (Entscheidung 0031): einmal kurz nach dem Start und dann täglich, bei erledigten, abgebrochenen und abgelehnten Aufgaben nach `snapshot.retentionDays` Tagen (Standard 7), bei gescheiterten nach `snapshot.retentionDaysFailed` Tagen (Standard 30), bei Branches ohne Aufgabe nach `snapshot.retentionDays` Tagen seit dem letzten Commit. `snapshot.cleanup` schaltet das ab. Von Hand löschen Sie nur in Eilfällen: `git push origin --delete quine-wip/<Aufgaben-ID>` (oder in der Weboberfläche des SCM). Fehlt dem Token das Recht „Contents: Read and write“ oder ist der Branch geschützt, warnt der Server (einmal je Branch und Tag im Log) und ändert nichts an der Aufgabe. Ein gescheiterter Lauf lässt den Branch absichtlich stehen.
 
+## 4b. Zeitzone der Anzeige (`QUINE_TIMEZONE`)
+
+Die Web-UI zeigt Uhrzeiten in der Zeitzone des Browsers (Cookie `quine-tz`, wird beim ersten Laden gesetzt). Ohne Cookie gilt `QUINE_TIMEZONE` (IANA-Name, z. B. `Europe/Berlin`), sonst UTC; dann steht „UTC“ hinter jeder Uhrzeit (Verlauf, Live-Log, Laufkarte, Tabellen, Plan-Karte). Die Browser-Zone hat Vorrang. Ungültige Namen werden ignoriert. Log-Downloads (.txt) sind immer UTC mit `Z`.
+
 ## 5. Logs und Fehlersuche
 
 ```bash

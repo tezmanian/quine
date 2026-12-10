@@ -42,7 +42,7 @@ describe("requiredRole()", () => {
 });
 
 const render = (user: CurrentUser, child: ReactElement): string =>
-  renderToStaticMarkup(createElement(I18nProvider, { locale: "de", catalog: catalogWithFallback("de"), children: createElement(CurrentUserProvider, { user, children: child }) }));
+  renderToStaticMarkup(createElement(I18nProvider, { locale: "de", catalog: catalogWithFallback("de"), timeZone: "UTC", children: createElement(CurrentUserProvider, { user, children: child }) }));
 
 describe("NoPermission nutzt nur den Kontext", () => {
   it("zeigt die nötige Rolle aus requiredRoles", () => {

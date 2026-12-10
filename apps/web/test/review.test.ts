@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { tDe } from "./helpers/i18n";
-import { findingPlace, reviewHeadline, sortFindings } from "@/lib/review";
+import { findingPlace, reviewHeadline, scopeLabel, sortFindings } from "@/lib/review";
 import type { ReviewFinding } from "@/lib/types";
 
 const f = (severity: ReviewFinding["severity"], over: Partial<ReviewFinding> = {}): ReviewFinding => ({ severity, file: "src/a.ts", line: 3, reason: "Grund", ...over });
@@ -22,5 +22,11 @@ describe("Anzeige der Befunde des Review-Agenten", () => {
     expect(reviewHeadline(tDe, { findings: [], notice: null })).toBe("Keine Befunde.");
     expect(reviewHeadline(tDe, { findings: [f("important")], notice: null })).toBe("1 Befund, davon 1 wichtig.");
     expect(reviewHeadline(tDe, { findings: [f("important"), f("minor"), f("minor")], notice: null })).toBe("3 Befunde, davon 1 wichtig.");
+  });
+
+  it("scopeLabel: Einordnung als Text, ohne Einordnung nichts", () => {
+    expect(scopeLabel("plan", tDe)).toBe("im Plan");
+    expect(scopeLabel("beyond", tDe)).toBe("über den Plan hinaus");
+    expect(scopeLabel(undefined, tDe)).toBeUndefined();
   });
 });
