@@ -1,0 +1,34 @@
+{
+  "autoMerge": {
+    "title": "Auto-merge",
+    "pending": "Not (yet) merged automatically:",
+    "mainRedTitle": "main is red after auto-merge of #{number}",
+    "mainRedBody": "Quine has paused the project and merges nothing more until you resume it. There is no automatic revert. Failed runs:",
+    "blocker": {
+      "paused": "The project is paused.",
+      "unsupported": "The SCM plugin cannot merge.",
+      "review-off": "The review agent is off; without it Quine never merges automatically.",
+      "limit-off": "“Automatic merges per day” is 0.",
+      "mergeable-unknown": "The host is still working out whether the pull request can be merged.",
+      "conflict": "The pull request has conflicts with the default branch.",
+      "review-missing": "The review agent has not yet reviewed the current commit.",
+      "review-invalid": "The review agent did not deliver a valid result.",
+      "review-findings": "The review agent reported important findings.",
+      "ci-none": "There are no CI runs for the commit yet.",
+      "ci-pending": "CI is still running.",
+      "ci-failed": "CI is not green.",
+      "fix-pending": "A fix has been decided and is not done yet.",
+      "order-pending": "A /quine order in the pull request is not done yet.",
+      "changes-requested": "A review with a change request is open.",
+      "protected-files": "The pull request changes a file that a human reviews.",
+      "too-many-files": "The pull request changes very many files; a human reviews those.",
+      "daily-limit": "The daily limit for automatic merges is reached.",
+      "other-merge": "Another merge in the project is still running or its CI on the default branch is still open.",
+      "freshness-unknown": "The SCM plugin cannot check whether the pull request is up to date.",
+      "update-requested": "The pull request is not up to date; a run updates it, then CI runs again.",
+      "update-limit": "The pull request is not up to date, but the limit for fixes is reached.",
+      "head-changed": "The head of the pull request changed; the check starts over.",
+      "branch-protection": "The host does not allow the merge (protection rules, approval or permissions); a human has to merge."
+    }
+  }
+}

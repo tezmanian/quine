@@ -24,7 +24,7 @@ describe("Auto-Merge in der Web-UI (Entscheidung 0030)", () => {
   it("jeder Grund des Servers hat einen deutschen und einen englischen Text", () => {
     expect(CODES.length).toBeGreaterThan(15);
     for (const lang of ["de", "en"]) {
-      const file = JSON.parse(readFileSync(resolve(__dirname, `../src/messages/${lang}.json`), "utf8")) as { autoMerge: { blocker: Record<string, string> } };
+      const file = JSON.parse(readFileSync(resolve(__dirname, `../src/messages/${lang}/autoMerge.json`), "utf8")) as { autoMerge: { blocker: Record<string, string> } };
       expect(CODES.filter((c) => !file.autoMerge.blocker[c]), lang).toEqual([]);
       expect(Object.keys(file.autoMerge.blocker).filter((c) => !CODES.includes(c)), lang).toEqual([]);
     }

@@ -1,0 +1,87 @@
+{
+  "worker": {
+    "usageUnknown": "Workers: unknown",
+    "usageNone": "Workers: none reported",
+    "usage": "Workers: {used} of {capacity} slots busy",
+    "none": "No worker has reported in yet.",
+    "slots": "{used} of {capacity} busy, {free} free",
+    "all": "All workers",
+    "kind": {
+      "plan": "planning",
+      "build": "building",
+      "repairCi": "fixing CI",
+      "review": "reviewing"
+    },
+    "justStarted": "just started",
+    "since": "for {duration}",
+    "lessThanMinute": "< 1 min",
+    "unreachable": "unreachable",
+    "unreachableSince": "unreachable since {at}",
+    "runningOn": "Running on {worker}"
+  },
+  "workers": {
+    "title": "Workers",
+    "hint": "All reported workers with their effective values. A worker that has not reported for more than 5 minutes counts as unreachable. Running jobs are reported by the worker itself (every 60 seconds and before each pickup); they are only as current as its last report. You set the values in the {settings}.",
+    "settingsLink": "settings",
+    "col": {
+      "worker": "Worker",
+      "status": "Status",
+      "slots": "Slots",
+      "values": "Effective values",
+      "jobs": "Jobs",
+      "net": "Sandbox network",
+      "concurrency": "Concurrent jobs"
+    },
+    "status": {
+      "reachable": "reachable",
+      "unreachable": "unreachable"
+    },
+    "lastReported": "last reported: {at}",
+    "slotsUsed": "{used} of {capacity} in use",
+    "noJobs": "No running jobs.",
+    "concurrency": {
+      "label": "Concurrent jobs",
+      "help": "How many jobs this worker runs at the same time ({min} to {max}). Applies to new jobs without a restart; running jobs are never aborted. Leave empty and press “Reset”: the worker’s environment (QUINE_WORKER_CONCURRENCY) applies, otherwise 1.",
+      "effective": "Effective: {value} ({source})",
+      "randomId": "Random ID: the value only applies until this worker restarts. Set a fixed ID with QUINE_WORKER_ID.",
+      "source": {
+        "ui": "This worker’s UI value",
+        "env": "Environment",
+        "file": "File",
+        "default": "Default"
+      }
+    }
+  },
+  "run": {
+    "noEvents": "No events yet."
+  },
+  "runStatus": {
+    "queued": "waiting",
+    "running": "running",
+    "succeeded": "succeeded",
+    "failed": "failed",
+    "cancelled": "cancelled",
+    "limit-paused": "paused (plan limit)"
+  },
+  "pause": {
+    "note": "Project paused",
+    "pauseButton": "Pause",
+    "resumeButton": "Resume",
+    "suffix": "(paused)",
+    "chip": "Paused",
+    "taskPauseButton": "Pause task",
+    "taskResumeButton": "Resume task",
+    "taskHint": "Paused since {at} by {by}: Quine hands out no new jobs for this task (no plan, build, follow-up fix, CI repair or retry). A running job finishes; after resuming the task continues where it stood.",
+    "hint": "Paused: Quine hands out no new jobs for this project. Running jobs finish, waiting jobs start on their own after resuming. New tickets are still accepted; approvals and pull request polling continue."
+  },
+  "flaky": {
+    "title": "Known flaky tests",
+    "description": "Red CI runs that were not part of the pull request or turned green after a restart. If you see an entry often, it is worth opening a ticket.",
+    "none": "No flaky tests known yet.",
+    "loadError": "The list of flaky tests could not be loaded.",
+    "name": "Test / run",
+    "firstSeen": "First seen",
+    "lastSeen": "Last seen",
+    "count": "Count"
+  }
+}

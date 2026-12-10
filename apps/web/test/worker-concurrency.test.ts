@@ -4,8 +4,8 @@ import { workerUsage } from "@/lib/worker-usage";
 import { workerInfos } from "@/lib/worker-jobs";
 import { parseConcurrencyInput, workerConcurrency } from "@/lib/worker-concurrency";
 import type { SettingsView, WorkerSettingsReport } from "@/lib/types";
-import de from "@/messages/de.json";
-import en from "@/messages/en.json";
+import de from "@/messages/de";
+import en from "@/messages/en";
 import { ctxDe, ctxEn, tDe } from "./helpers/i18n";
 
 const report = (over: Partial<WorkerSettingsReport> = {}): WorkerSettingsReport => ({

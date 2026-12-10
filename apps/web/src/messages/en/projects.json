@@ -1,0 +1,69 @@
+{
+  "projects": {
+    "title": "Projects",
+    "none": "No project yet. Create one on the right.",
+    "overviewLink": "Overview and settings",
+    "create": "Create project",
+    "tabOverview": "Overview",
+    "tabSettings": "Settings",
+    "tabs": "Project",
+    "repo": "Repo",
+    "ticketSystem": "Ticket system",
+    "trackerLabel": "{plugin} (label “{label}”)",
+    "noTracker": "none",
+    "level": "Level",
+    "parallelRuns": "Parallel runs",
+    "tasks": "Tasks",
+    "noTasks": "No tasks in this project yet.",
+    "taskCount_one": "{count} task",
+    "taskCount_other": "{count} tasks",
+    "table": {
+      "filtersAria": "Search the project's tasks",
+      "search": "Search",
+      "searchPlaceholder": "Title, #123, PR #45",
+      "status": "Status",
+      "allActive": "All except archived",
+      "priority": "Priority",
+      "allPriorities": "All",
+      "colTicket": "No./Source",
+      "colTitle": "Title",
+      "colStatus": "Status",
+      "colPriority": "Priority",
+      "colUpdated": "Last changed",
+      "colPr": "Pull request",
+      "loadError": "The tasks could not be loaded. Please reload the page.",
+      "pageEmpty": "This page is empty. ",
+      "toLast": "Go to last page",
+      "none": "No tasks match these filters.",
+      "group": {
+        "open": "Open",
+        "running": "Running",
+        "review": "In review",
+        "done": "Done",
+        "cancelled": "Cancelled"
+      }
+    },
+    "form": {
+      "permCreate": "creating projects",
+      "name": "Name",
+      "namePlaceholder": "My project",
+      "repoUrl": "Repo URL",
+      "repoUrlHint": "The server checks the URL against the hosts of the repo plugin.",
+      "scmPlugin": "Repo plugin",
+      "trackerHint": "Issues with the label are picked up as tasks every few minutes.",
+      "intakeLabel": "Ticket label",
+      "creating": "Creating …",
+      "repoUrlPlaceholder": "https://github.com/owner/repo"
+    },
+    "general": {
+      "title": "General",
+      "description": "Name, level, ticket system and parallel runs of the project.",
+      "hint": "Values set here apply to this project only and take precedence over the global settings. “Reset” reverts the value."
+    },
+    "parallelRunsHelp": "Limit of the project: at most this many runs of this project at the same time. It applies independently of the capacity of the workers (“Concurrent jobs” on the “Workers” page); the minimum of both applies."
+  },
+  "projectSelect": {
+    "label": "Project",
+    "all": "All projects"
+  }
+}

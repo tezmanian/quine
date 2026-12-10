@@ -21,9 +21,9 @@ export function missingSettingKeys(defs: RegistryDef[], sections: RegistrySectio
   const problems: string[] = [];
   const check = (key: string, serverText: string): void => {
     const de = catalogs.de[key];
-    if (de === undefined || de === "") problems.push(`de.json: ${key} fehlt`);
-    else if (de !== serverText) problems.push(`de.json: ${key} weicht vom Servertext ab (erwartet „${serverText}“, ist „${de}“)`);
-    if (!catalogs.en[key]) problems.push(`en.json: ${key} fehlt`);
+    if (de === undefined || de === "") problems.push(`messages/de/settings.json: ${key} fehlt`);
+    else if (de !== serverText) problems.push(`messages/de/settings.json: ${key} weicht vom Servertext ab (erwartet „${serverText}“, ist „${de}“)`);
+    if (!catalogs.en[key]) problems.push(`messages/en/settings.json: ${key} fehlt`);
   };
   for (const d of defs) {
     for (const part of ["label", "description"] as const) check(settingMessageKey(d.key, part), d[part]);
@@ -33,4 +33,4 @@ export function missingSettingKeys(defs: RegistryDef[], sections: RegistrySectio
   return problems;
 }
 
-export const formatMissing = (problems: string[]): string => `Fehlende Schlüssel (apps/web/src/messages/de.json und en.json ergänzen):\n${problems.map((p) => `- ${p}`).join("\n")}`;
+export const formatMissing = (problems: string[]): string => `Fehlende Schlüssel (in apps/web/src/messages/<sprache>/settings.json ergänzen):\n${problems.map((p) => `- ${p}`).join("\n")}`;

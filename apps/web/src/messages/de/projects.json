@@ -1,0 +1,69 @@
+{
+  "projects": {
+    "title": "Projekte",
+    "none": "Noch kein Projekt. Rechts eines anlegen.",
+    "overviewLink": "Übersicht und Einstellungen",
+    "create": "Projekt anlegen",
+    "tabOverview": "Übersicht",
+    "tabSettings": "Einstellungen",
+    "tabs": "Projekt",
+    "repo": "Repo",
+    "ticketSystem": "Ticketsystem",
+    "trackerLabel": "{plugin} (Label „{label}“)",
+    "noTracker": "keines",
+    "level": "Stufe",
+    "parallelRuns": "Parallele Läufe",
+    "tasks": "Aufgaben",
+    "noTasks": "Noch keine Aufgaben in diesem Projekt.",
+    "taskCount_one": "{count} Aufgabe",
+    "taskCount_other": "{count} Aufgaben",
+    "table": {
+      "filtersAria": "Aufgaben des Projekts durchsuchen",
+      "search": "Suche",
+      "searchPlaceholder": "Titel, #123, PR #45",
+      "status": "Status",
+      "allActive": "Alle außer archivierten",
+      "priority": "Priorität",
+      "allPriorities": "Alle",
+      "colTicket": "Nr./Quelle",
+      "colTitle": "Titel",
+      "colStatus": "Status",
+      "colPriority": "Priorität",
+      "colUpdated": "Zuletzt geändert",
+      "colPr": "Pull Request",
+      "loadError": "Die Aufgaben konnten nicht geladen werden. Bitte die Seite neu laden.",
+      "pageEmpty": "Diese Seite ist leer. ",
+      "toLast": "Zur letzten Seite",
+      "none": "Keine Aufgaben für diese Filter.",
+      "group": {
+        "open": "Offen",
+        "running": "Läuft",
+        "review": "Prüfung",
+        "done": "Erledigt",
+        "cancelled": "Abgebrochen"
+      }
+    },
+    "form": {
+      "permCreate": "das Anlegen von Projekten",
+      "name": "Name",
+      "namePlaceholder": "Mein Projekt",
+      "repoUrl": "Adresse des Repos",
+      "repoUrlHint": "Der Server prüft die Adresse gegen die Hosts des Repo-Plugins.",
+      "scmPlugin": "Repo-Plugin",
+      "trackerHint": "Issues mit dem Label werden alle paar Minuten als Aufgaben übernommen.",
+      "intakeLabel": "Label für Tickets",
+      "creating": "Wird angelegt …",
+      "repoUrlPlaceholder": "https://github.com/besitzer/repo"
+    },
+    "general": {
+      "title": "Allgemein",
+      "description": "Name, Stufe, Ticketsystem und parallele Läufe des Projekts.",
+      "hint": "Hier gesetzte Werte gelten nur für dieses Projekt und haben Vorrang vor den globalen Einstellungen. „Zurücksetzen“ nimmt den Wert zurück."
+    },
+    "parallelRunsHelp": "Grenze des Projekts: Höchstens so viele Läufe dieses Projekts gleichzeitig. Sie gilt unabhängig von der Kapazität der Worker („Gleichzeitige Jobs“ auf der Seite „Worker“); es läuft das Minimum aus beidem."
+  },
+  "projectSelect": {
+    "label": "Projekt",
+    "all": "Alle Projekte"
+  }
+}

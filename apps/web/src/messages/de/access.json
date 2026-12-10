@@ -1,0 +1,70 @@
+{
+  "auth": {
+    "signIn": "Anmelden",
+    "password": "Passwort",
+    "checking": "Wird geprüft …",
+    "serverUnreachable": "Der Server ist nicht erreichbar. Die Anmeldung ist möglich, sobald er antwortet; bitte die Seite danach neu laden.",
+    "providersFailed": "Die Anmeldeanbieter konnten nicht geladen werden. Bitte die Seite neu laden.",
+    "signInWith": "Mit {provider} anmelden",
+    "noProvider": "Kein Anmeldeanbieter verfügbar."
+  },
+  "password": {
+    "title": "Passwort ändern",
+    "noSession": "Das Passwort lässt sich nur mit einer Anmeldung über ein auth-Plugin ändern.",
+    "mustChange": "Ihr Passwort ist ein Einmalpasswort. Bitte wählen Sie jetzt ein eigenes; bis dahin sind alle anderen Seiten gesperrt.",
+    "old": "Bisheriges Passwort",
+    "new": "Neues Passwort (12 bis 256 Zeichen)",
+    "confirm": "Neues Passwort wiederholen",
+    "changing": "Wird geändert …"
+  },
+  "admin": {
+    "neverLoggedIn": "noch nie",
+    "users": {
+      "title": "Benutzer",
+      "noAuthPlugin": "Es ist kein auth-Plugin aktiv: Es gibt keine Benutzer, alle Zugriffe laufen als Betreiber.",
+      "forbidden": "Keine Berechtigung: Die Benutzerverwaltung ist nur für Admins.",
+      "intro": "Neue Benutzer legt die Anmeldung an (Freigabe über allowedUsers/allowedGroups des auth-Plugins). Der letzte aktive Admin lässt sich weder herabstufen noch sperren.",
+      "colName": "Name",
+      "colLogins": "Anmeldungen",
+      "colRole": "Rolle",
+      "colStatus": "Status",
+      "colLastLogin": "Letzte Anmeldung",
+      "colAction": "Aktion",
+      "you": "Das sind Sie",
+      "confirmOwn": "Das ist Ihr eigenes Konto. {what} Wirklich ändern?",
+      "ownRoleWarning": "Die Rolle ändert Ihre Rechte.",
+      "ownLockWarning": "Sie sperren sich selbst aus.",
+      "avatarOf": "Avatar von {name}",
+      "roleOf": "Rolle von {name}",
+      "saveRole": "Rolle speichern",
+      "disabled": "gesperrt",
+      "active": "aktiv",
+      "lock": "Sperren",
+      "unlock": "Entsperren",
+      "confirmUnlock": "{name} entsperren?",
+      "confirmLock": "{name} sperren? Alle Sitzungen werden beendet.",
+      "resetPassword": "Passwort zurücksetzen",
+      "confirmReset": "Passwort von {name} zurücksetzen? Alle Sitzungen werden beendet.",
+      "createTitle": "Benutzer anlegen",
+      "login": "Login",
+      "displayName": "Anzeigename (optional)",
+      "role": "Rolle",
+      "creating": "Wird angelegt …",
+      "create": "Benutzer anlegen"
+    },
+    "oneTime": {
+      "withUser": "Einmalpasswort für {user}: wird nur jetzt angezeigt. Bitte sicher weitergeben; der Benutzer muss es bei der ersten Anmeldung ändern.",
+      "withoutUser": "Einmalpasswort: wird nur jetzt angezeigt. Bitte sicher weitergeben; der Benutzer muss es bei der ersten Anmeldung ändern.",
+      "copy": "Kopieren",
+      "copied": "Kopiert"
+    }
+  },
+  "permission": {
+    "needsRole": "Für {what} ist die Rolle „{role}“ nötig. Bitte einen Admin um die Rolle bitten."
+  },
+  "role": {
+    "viewer": "Betrachter",
+    "member": "Mitglied",
+    "admin": "Admin"
+  }
+}
