@@ -905,6 +905,10 @@
         "title": "Merging",
         "description": "Quine merges pull requests itself when all conditions are met (decision 0030). Only switch it on together with the review agent and enforced checks."
       },
+      "workers": {
+        "title": "Workers",
+        "description": "Which workers may run the tasks of this project. Without an entry, any worker may. The worker sets its identifier with QUINE_WORKER_ID; without it the identifier changes on every restart."
+      },
       "board": {
         "title": "Board",
         "description": "Which finished tasks the board still shows and how many cards per column; the rest is in the archive."
@@ -1044,6 +1048,10 @@
     "merge_alwaysHuman": {
       "label": "Always reviewed by humans",
       "description": "Glob patterns, one per line (** for any number of folders, * within one folder). If a pull request changes a matching file or more than 3000 files, Quine never merges it automatically. The default protects the SDK, CI configuration, decisions, rules for agents, .quine and deploy. Empty: no restriction (not recommended)."
+    },
+    "workers_allowed": {
+      "label": "Allowed workers",
+      "description": "Worker identifiers, one per line. Only these workers get tasks of this project; empty = any worker. Running jobs finish. A run that resumes from an intermediate state may continue on any allowed worker."
     },
     "prompts_plan-critic": {
       "label": "Prompt of the plan review",
@@ -1189,6 +1197,28 @@
       "port": "port not allowed",
       "error": "error",
       "not-checked": "not checked"
+    }
+  },
+  "workerAssignment": {
+    "hint": "No assigned worker reachable: {workers}. Jobs stay in the queue until one of them reports again (last report no older than 10 minutes).",
+    "picker": {
+      "known": "Known workers",
+      "none": "No worker has reported yet.",
+      "unreported": "not reported",
+      "extra": "More identifiers (one per line)",
+      "extraHelp": "For workers that have not reported yet. Allowed: A-Z, a-z, 0-9, _ and -, at most 100 characters.",
+      "allHint": "Nothing selected: any worker may take tasks of this project."
+    },
+    "error": {
+      "line": "Line {line}: Invalid worker identifier (1 to 100 characters: A-Z, a-z, 0-9, _ and -)",
+      "count": "At most {max} workers per project"
+    },
+    "worker": {
+      "col": "Assigned projects",
+      "none": "No explicit assignment (projects without a list may use any worker).",
+      "randomId": "Random identifier: assignments only survive a restart with a fixed identifier (QUINE_WORKER_ID).",
+      "neverReported": "Assigned but never reported",
+      "neverReportedHint": "These identifiers are in a project's list but have not reported since the server started."
     }
   }
 }
