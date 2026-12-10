@@ -210,3 +210,25 @@ describe("Rollen: Aufgabe pausieren", () => {
     }
   });
 });
+
+describe("Rollen: Aufgabe archivieren", () => {
+  it("viewer 403 (nichts ändert sich), member und admin dürfen archivieren und zurückholen", async () => {
+    const { h, tokens } = await withRoles();
+    const project = await h.project();
+    const task = await h.task(project.id, { title: "archivierbar" });
+    const viewer = asSession(h, tokens.viewer);
+    for (const path of [`/api/tasks/${task.id}/archive`, `/api/tasks/${task.id}/unarchive`, "/api/tasks/archive", "/api/tasks/unarchive"]) {
+      const res = await viewer("POST", path, { ids: [task.id] });
+      expect(res.status).toBe(403);
+    }
+    expect(h.quine.taskArchive.get(task.id)).toBeUndefined();
+    for (const role of ["member", "admin"] as const) {
+      const call = asSession(h, tokens[role]);
+      expect((await call("POST", `/api/tasks/${task.id}/archive`)).status).toBe(200);
+      expect(h.quine.taskArchive.get(task.id)?.state).toBe("archived");
+      expect((await viewer("POST", `/api/tasks/${task.id}/unarchive`)).status).toBe(403);
+      expect((await call("POST", "/api/tasks/unarchive", { ids: [task.id] })).status).toBe(200);
+      expect(h.quine.taskArchive.get(task.id)?.state).toBe("restored");
+    }
+  });
+});

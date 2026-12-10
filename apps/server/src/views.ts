@@ -29,10 +29,14 @@ export type TaskView = Task & {
   archived: boolean;
   /** Pausiert seit `at` von `by` (Aufgabenpause, nur vom Server gespeichert); fehlt, wenn nicht pausiert */
   paused?: { at: string; by: string };
+  /** Herkunft der Archivierung (nur wenn `archived`): von Hand (`at`, `by`) oder automatisch (`at` = Ende der Frist) */
+  archive?: ArchiveInfo;
 };
 
-/** Ist die Aufgabe archiviert? */
-export type ArchivedOf = (task: Task) => boolean;
+export type ArchiveInfo = { mode: "manual" | "auto"; at: string; by?: string };
+
+/** Ist die Aufgabe archiviert, und woher? `undefined` = nicht archiviert. */
+export type ArchivedOf = (task: Task) => ArchiveInfo | undefined | boolean;
 
 /** Liefert, wer wann welche Abhängigkeit einer Aufgabe ignoriert hat. */
 export type IgnoredLogOf = (taskId: Id) => Promise<IgnoredEntry[]>;
@@ -77,12 +81,14 @@ export async function taskViews(storage: StorageProvider, tasks: Task[], externa
     const runningSince = task.status === "running" ? runs.find((r) => r.status === "running" && r.startedAt !== undefined)?.startedAt : undefined;
     const external = externalBlockers && SYNCABLE.has(task.status) ? await externalBlockers(task.id) : [];
     const pause = pausedOf?.(task.id);
+    const archiveState = archived(task);
     const creator = task.createdBy !== undefined && storage.auth ? await storage.auth.users.get(task.createdBy) : undefined;
     views.push({
       ...task,
       blockedBy,
       ignoredLog: ignoredLog ? await ignoredLog(task.id) : [],
-      archived: archived(task),
+      archived: archiveState !== undefined && archiveState !== false,
+      ...(typeof archiveState === "object" ? { archive: archiveState } : {}),
       ...(runningSince ? { runningSince } : {}),
       ...(pause ? { paused: { at: pause.at, by: pause.by } } : {}),
       externalBlockers: external,

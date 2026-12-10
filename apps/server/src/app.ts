@@ -16,7 +16,7 @@ import { ApiError, notFound, toHttpError } from "./errors.js";
 import type { TicketBinding } from "./tickets.js";
 import type { Quine } from "./quine.js";
 import { accessFor, roleAllows, uiActions } from "./roles.js";
-import { isArchived } from "./archive.js";
+import { archiveOrigin } from "./archive.js";
 import { filterTasks, filterViews, isPaged, pageTasks, sortViews, taskListQuery } from "./task-query.js";
 import { taskView as baseTaskView, taskViews as baseTaskViews, type RunView } from "./views.js";
 import { workerReportSchema } from "./settings.js";
@@ -320,6 +320,9 @@ export function createApp(quine: Quine): Hono {
   return app;
 }
 
+/** Obergrenze für die Sammelaktionen Archivieren/Zurückholen */
+const MAX_BULK_IDS = 200;
+
 function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void {
   const { storage, tasks, plugins } = quine;
   // Die Ansicht einer Aufgabe enthält auch die externen Blocker aus dem Zustand der Ticket-Annahme.
@@ -331,6 +334,7 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
     const entry = quine.taskPauses.get(id);
     return entry ? { at: entry.at, by: entry.by } : undefined;
   };
+  const archivedOf = (now: Date) => (t: Task) => archiveOrigin(t, quine.settings, now, quine.taskArchive.get(t.id));
   // `archived`: die Regel aus archive.ts mit den Einstellungen (Projektwert vor globalem), Zeitpunkt einmal je Anfrage
   // Auto-Merge (Entscheidung 0030): warum ein PR in `in-review` (noch) nicht automatisch gemergt wird
   const withMerge = async (views: Awaited<ReturnType<typeof baseTaskViews>>): ReturnType<typeof baseTaskViews> => {
@@ -344,13 +348,13 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
   const taskView = async (s: typeof storage, task: Task): ReturnType<typeof baseTaskView> => {
     await quine.settings.load();
     const now = new Date();
-    const [view] = await withMerge([await baseTaskView(s, task, externalBlockers, (t) => isArchived(t, quine.settings, now), ignoredLog, ticketCompleted, pausedOf)]);
+    const [view] = await withMerge([await baseTaskView(s, task, externalBlockers, archivedOf(now), ignoredLog, ticketCompleted, pausedOf)]);
     return view as Awaited<ReturnType<typeof baseTaskView>>;
   };
   const taskViews = async (s: typeof storage, list: Task[]): ReturnType<typeof baseTaskViews> => {
     await quine.settings.load();
     const now = new Date();
-    return withMerge(await baseTaskViews(s, list, externalBlockers, (t) => isArchived(t, quine.settings, now), ignoredLog, ticketCompleted, pausedOf));
+    return withMerge(await baseTaskViews(s, list, externalBlockers, archivedOf(now), ignoredLog, ticketCompleted, pausedOf));
   };
   const api = new Hono();
   // Wer legt an bzw. entscheidet? Mit auth-Plugin zählt die Sitzung (das Feld `by` im Body wird ignoriert, niemand
@@ -518,6 +522,32 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
     await tasks.resumeTask(c.req.param("id"));
     return c.json(await taskView(storage, (await storage.tasks.get(c.req.param("id"))) as Task));
   });
+  api.post("/tasks/:id/archive", async (c) => {
+    await tasks.archiveTask(c.req.param("id"), actorOf(c).displayName);
+    return c.json(await taskView(storage, (await storage.tasks.get(c.req.param("id"))) as Task));
+  });
+  api.post("/tasks/:id/unarchive", async (c) => {
+    await tasks.restoreTask(c.req.param("id"), actorOf(c).displayName);
+    return c.json(await taskView(storage, (await storage.tasks.get(c.req.param("id"))) as Task));
+  });
+  // Sammelaktionen: Teilerfolg, kein Alles-oder-nichts; je ID `ok` oder Fehler
+  const bulk = (action: "archive" | "unarchive") => async (c: Context): Promise<Response> => {
+    const body = await readBody(c, z.object({ ids: z.array(z.string().min(1)).min(1).max(MAX_BULK_IDS) }));
+    const by = actorOf(c).displayName;
+    const results: { id: string; ok: boolean; error?: { code: string; message: string } }[] = [];
+    for (const id of [...new Set(body.ids)]) {
+      try {
+        await (action === "archive" ? tasks.archiveTask(id, by) : tasks.restoreTask(id, by));
+        results.push({ id, ok: true });
+      } catch (error) {
+        if (!(error instanceof ApiError)) throw error;
+        results.push({ id, ok: false, error: { code: error.code, message: error.message } });
+      }
+    }
+    return c.json({ results });
+  };
+  api.post("/tasks/archive", bulk("archive"));
+  api.post("/tasks/unarchive", bulk("unarchive"));
   api.get("/tasks/:id/plans", async (c) => {
     await requireTask(quine, c.req.param("id"));
     return c.json(await storage.plans.list({ taskId: c.req.param("id") }));
