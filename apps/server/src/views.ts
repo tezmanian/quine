@@ -23,6 +23,8 @@ export type TaskView = Task & {
   runningSince?: string;
   /** Wer wann welche Abhängigkeit ignoriert hat (Entscheidung 0028), älteste zuerst */
   ignoredLog: IgnoredEntry[];
+  /** Auto-Merge (Entscheidung 0030): warum der PR in `in-review` (noch) nicht automatisch gemergt wird; nur gesetzt, solange `merge.auto` an ist und ein Grund vorliegt */
+  autoMerge?: { code: string; text: string };
   /** Archiviert nach `board.archiveAfterDays` (Regel: archive.ts); das Board blendet solche Aufgaben aus */
   archived: boolean;
 };

@@ -36,14 +36,14 @@ describe("Register: neue Einstellung nur per Eintrag", () => {
     expect(entry).not.toHaveProperty("schema");
     expect(r.json.global["test.retries"]).toEqual({ ui: null, default: 3 });
     expect(r.json.global).not.toHaveProperty("test.budget"); // nur je Projekt
-    expect(r.json.sections.map((s) => s.id)).toEqual(["worker", "snapshot", "checks", "sandbox", "ci", "security", "deps", "decisions", "review", "prompts", "board"]);
+    expect(r.json.sections.map((s) => s.id)).toEqual(["worker", "snapshot", "checks", "sandbox", "ci", "security", "deps", "decisions", "review", "prompts", "merge", "board"]);
   });
 
   it("erscheint in GET /api/projects/:id/settings, PATCH prüft Grenzen und setzt mit null zurück", async () => {
     const h = await setup({ settingsRegistry: registry });
     const p = await h.project();
     const get = await h.api<ProjectSettings>("GET", `/api/projects/${p.id}/settings`);
-    expect(get.json.settings.map((s) => s.key)).toEqual(["snapshot.intervalMs", "checks.mode", "checks.command", "checks.maxRounds", "checks.timeoutMinutes", "sandbox.setupCommand", "sandbox.setupTimeoutMinutes", "ci.maxFixAttempts", "fix.maxRuns", "conflicts.autoResolve", "secrets.patterns", "project.paused", "deps.planEarly", "decisions.record", "decisions.path", "prompts.planner", "prompts.implementer", "prompts.reviewer", "review.agent", "review.changes", "review.fixRounds", "board.archiveAfterDays", "board.maxCards", "board.archive.done", "board.archive.failed", "board.archive.cancelled", "board.archive.rejected", "test.retries", "test.budget"]);
+    expect(get.json.settings.map((s) => s.key)).toEqual(["snapshot.intervalMs", "checks.mode", "checks.command", "checks.maxRounds", "checks.timeoutMinutes", "sandbox.setupCommand", "sandbox.setupTimeoutMinutes", "ci.maxFixAttempts", "fix.maxRuns", "conflicts.autoResolve", "secrets.patterns", "project.paused", "deps.planEarly", "decisions.record", "decisions.path", "prompts.planner", "prompts.implementer", "prompts.reviewer", "review.agent", "review.changes", "review.fixRounds", "merge.auto", "merge.maxPerDay", "merge.alwaysHuman", "board.archiveAfterDays", "board.maxCards", "board.archive.done", "board.archive.failed", "board.archive.cancelled", "board.archive.rejected", "test.retries", "test.budget"]);
 
     for (const [value, text] of [[1, "mindestens 2"], [6, "höchstens 5"], [2.5, "ganze Zahl"], ["3", "muss eine Zahl sein"]] as const) {
       const bad = await h.api<ErrorReply>("PATCH", `/api/projects/${p.id}/settings`, { "test.retries": value });
@@ -250,7 +250,7 @@ describe("GET/PATCH /api/projects/:id/settings", () => {
     const r = await h.api<ProjectSettings>("GET", `/api/projects/${p.id}/settings`);
     expect(r.status).toBe(200);
     expect(r.json.project).toEqual({ name: "Alpha", automation: "autopilot", intakeLabel: "bitte", trackerPlugin: null, maxParallelRuns: 5 });
-    expect(r.json.settings.map((s) => s.key)).toEqual(["snapshot.intervalMs", "checks.mode", "checks.command", "checks.maxRounds", "checks.timeoutMinutes", "sandbox.setupCommand", "sandbox.setupTimeoutMinutes", "ci.maxFixAttempts", "fix.maxRuns", "conflicts.autoResolve", "secrets.patterns", "project.paused", "deps.planEarly", "decisions.record", "decisions.path", "prompts.planner", "prompts.implementer", "prompts.reviewer", "review.agent", "review.changes", "review.fixRounds", "board.archiveAfterDays", "board.maxCards", "board.archive.done", "board.archive.failed", "board.archive.cancelled", "board.archive.rejected"]); // worker.* nur global
+    expect(r.json.settings.map((s) => s.key)).toEqual(["snapshot.intervalMs", "checks.mode", "checks.command", "checks.maxRounds", "checks.timeoutMinutes", "sandbox.setupCommand", "sandbox.setupTimeoutMinutes", "ci.maxFixAttempts", "fix.maxRuns", "conflicts.autoResolve", "secrets.patterns", "project.paused", "deps.planEarly", "decisions.record", "decisions.path", "prompts.planner", "prompts.implementer", "prompts.reviewer", "review.agent", "review.changes", "review.fixRounds", "merge.auto", "merge.maxPerDay", "merge.alwaysHuman", "board.archiveAfterDays", "board.maxCards", "board.archive.done", "board.archive.failed", "board.archive.cancelled", "board.archive.rejected"]); // worker.* nur global
   });
 
   it("ändert Projektfelder über updateProject und Registerwerte in einem Aufruf", async () => {
@@ -633,5 +633,35 @@ describe("project.paused", () => {
     const h = await setup();
     const r = await h.api<SettingsView>("GET", "/api/settings");
     expect(r.json.registry.find((e) => e.key === "project.paused")).toMatchObject({ scope: "project", type: "bool", default: false, section: "general" });
+  });
+});
+
+describe("merge.* (Entscheidung 0030): Abschnitt „Mergen“", () => {
+  const find = (key: string) => REGISTRY.find((e) => e.key === key)!;
+
+  it("stehen im Register: nur je Projekt, Abschnitt merge, Standardwerte, Grenzen", async () => {
+    const h = await setup();
+    const r = await h.api<SettingsView>("GET", "/api/settings");
+    expect(r.json.registry.find((e) => e.key === "merge.auto")).toMatchObject({ scope: "project", type: "bool", default: false, section: "merge" });
+    expect(r.json.registry.find((e) => e.key === "merge.maxPerDay")).toMatchObject({ scope: "project", type: "int", min: 0, max: 50, default: 10, section: "merge", zeroMeansOff: true });
+    const human = r.json.registry.find((e) => e.key === "merge.alwaysHuman");
+    expect(human).toMatchObject({ scope: "project", type: "string", multiline: true, section: "merge" });
+    expect((human as { default: string }).default.split("\n")).toEqual(["packages/plugin-sdk/**", ".github/**", "docs/decisions/**", "AGENTS.md", "CLAUDE.md", ".quine/**", "deploy/**"]);
+    expect(r.json.sections.find((s) => s.id === "merge")?.title).toBe("Mergen");
+    for (const key of ["merge.auto", "merge.maxPerDay", "merge.alwaysHuman"]) expect(r.json.global).not.toHaveProperty(key);
+  });
+
+  it("globales PATCH lehnt sie ab; Projekt-PATCH prüft Grenzen und Typen, null setzt zurück", async () => {
+    const h = await setup();
+    const p = await h.project();
+    expect((await h.api("PATCH", "/api/settings", { "merge.auto": true })).status).toBe(400);
+    const patch = (values: Record<string, unknown>) => h.api("PATCH", `/api/projects/${p.id}/settings`, values);
+    for (const bad of [{ "merge.auto": "ja" }, { "merge.maxPerDay": -1 }, { "merge.maxPerDay": 51 }, { "merge.maxPerDay": 1.5 }, { "merge.alwaysHuman": 5 }, { "merge.alwaysHuman": "x".repeat(4001) }]) expect((await patch(bad)).status).toBe(400);
+    expect((await patch({ "merge.auto": true, "merge.maxPerDay": 0, "merge.alwaysHuman": "" })).status).toBe(200);
+    expect(h.quine.settings.resolve(find("merge.auto") as never, p.id)).toEqual({ value: true, source: "project" });
+    expect(h.quine.settings.resolve(find("merge.alwaysHuman") as never, p.id)).toEqual({ value: "", source: "project" });
+    await patch({ "merge.auto": null, "merge.maxPerDay": null, "merge.alwaysHuman": null });
+    expect(h.quine.settings.resolve(find("merge.auto") as never, p.id)).toEqual({ value: false, source: "default" });
+    expect(h.quine.settings.resolve(find("merge.maxPerDay") as never, p.id)).toEqual({ value: 10, source: "default" });
   });
 });

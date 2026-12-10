@@ -802,6 +802,10 @@
         "title": "Review by the agent",
         "description": "An agent reviews the pull request before a human sees it (decision 0022, part C)."
       },
+      "merge": {
+        "title": "Merging",
+        "description": "Quine merges pull requests itself when all conditions are met (decision 0030). Only switch it on together with the review agent and enforced checks."
+      },
       "board": {
         "title": "Board",
         "description": "Which finished tasks the board still shows and how many cards per column; the rest is in the archive."
@@ -921,7 +925,19 @@
         "fix": "Fix in the pull request"
       }
     },
-    "charCount": "{count} of {max} characters"
+    "charCount": "{count} of {max} characters",
+    "merge_auto": {
+      "label": "Merge automatically",
+      "description": "On: Quine squash-merges the pull request of a task in review when everything fits: CI green, review agent without important findings for exactly this commit (no auto-merge without a review agent), no open change request or /quine order, pull request up to date with the default branch, no file from “Always reviewed by humans”, daily limit not reached and project not paused. Afterwards Quine watches the CI of the merge commit; if it is red, the project is paused. Off (default): merging is done by hand."
+    },
+    "merge_maxPerDay": {
+      "label": "Automatic merges per day",
+      "description": "Maximum number of automatic merges per project and calendar day (UTC). Once reached, Quine waits until the next day; a human can still merge by hand. 0 switches auto-merge off."
+    },
+    "merge_alwaysHuman": {
+      "label": "Always reviewed by humans",
+      "description": "Glob patterns, one per line (** for any number of folders, * within one folder). If a pull request changes a matching file or more than 3000 files, Quine never merges it automatically. The default protects the SDK, CI configuration, decisions, rules for agents, .quine and deploy. Empty: no restriction (not recommended)."
+    }
   },
   "plugins": {
     "title": "Plugins",
@@ -968,6 +984,38 @@
       "line": "{by}, {at}: {what}",
       "set": "changed ({length} characters)",
       "reset": "reset"
+    }
+  },
+  "autoMerge": {
+    "title": "Auto-merge",
+    "pending": "Not (yet) merged automatically:",
+    "mainRedTitle": "main is red after auto-merge of #{number}",
+    "mainRedBody": "Quine has paused the project and merges nothing more until you resume it. There is no automatic revert. Failed runs:",
+    "blocker": {
+      "paused": "The project is paused.",
+      "unsupported": "The SCM plugin cannot merge.",
+      "review-off": "The review agent is off; without it Quine never merges automatically.",
+      "limit-off": "“Automatic merges per day” is 0.",
+      "mergeable-unknown": "The host is still working out whether the pull request can be merged.",
+      "conflict": "The pull request has conflicts with the default branch.",
+      "review-missing": "The review agent has not yet reviewed the current commit.",
+      "review-invalid": "The review agent did not deliver a valid result.",
+      "review-findings": "The review agent reported important findings.",
+      "ci-none": "There are no CI runs for the commit yet.",
+      "ci-pending": "CI is still running.",
+      "ci-failed": "CI is not green.",
+      "fix-pending": "A fix has been decided and is not done yet.",
+      "order-pending": "A /quine order in the pull request is not done yet.",
+      "changes-requested": "A review with a change request is open.",
+      "protected-files": "The pull request changes a file that a human reviews.",
+      "too-many-files": "The pull request changes very many files; a human reviews those.",
+      "daily-limit": "The daily limit for automatic merges is reached.",
+      "other-merge": "Another merge in the project is still running or its CI on the default branch is still open.",
+      "freshness-unknown": "The SCM plugin cannot check whether the pull request is up to date.",
+      "update-requested": "The pull request is not up to date; a run updates it, then CI runs again.",
+      "update-limit": "The pull request is not up to date, but the limit for fixes is reached.",
+      "head-changed": "The head of the pull request changed; the check starts over.",
+      "branch-protection": "The host does not allow the merge (protection rules, approval or permissions); a human has to merge."
     }
   }
 }

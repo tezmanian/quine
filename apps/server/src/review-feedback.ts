@@ -120,6 +120,11 @@ export class ReviewFeedbackIntake {
     });
   }
 
+  /** Anzahl der gemerkten, noch nicht ausgeführten /quine-Aufträge der Aufgabe (für den Auto-Merge, Entscheidung 0030). */
+  async pendingOrders(taskId: Id): Promise<number> {
+    return (await this.load()).tasks[taskId]?.pending.length ?? 0;
+  }
+
   /** `TaskService` entsteht nach `PullRequests` und wird nachgereicht. */
   setTasks(tasks: Pick<TaskService, "requestChanges">): void {
     this.tasks = tasks;

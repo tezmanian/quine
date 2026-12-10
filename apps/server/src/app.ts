@@ -328,15 +328,25 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
   const ignoredLog = (id: string): ReturnType<typeof quine.ignoreLog.list> => quine.ignoreLog.list(id);
   const ticketCompleted = (taskId: string, depId: string): boolean => quine.intake.isDependencyClosedCompleted(taskId, depId);
   // `archived`: die Regel aus archive.ts mit den Einstellungen (Projektwert vor globalem), Zeitpunkt einmal je Anfrage
+  // Auto-Merge (Entscheidung 0030): warum ein PR in `in-review` (noch) nicht automatisch gemergt wird
+  const withMerge = async (views: Awaited<ReturnType<typeof baseTaskViews>>): ReturnType<typeof baseTaskViews> => {
+    for (const view of views) {
+      if (view.status !== "in-review") continue;
+      const b = await quine.autoMerge.blockerOf(view.id);
+      if (b) view.autoMerge = { code: b.code, text: b.text };
+    }
+    return views;
+  };
   const taskView = async (s: typeof storage, task: Task): ReturnType<typeof baseTaskView> => {
     await quine.settings.load();
     const now = new Date();
-    return baseTaskView(s, task, externalBlockers, (t) => isArchived(t, quine.settings, now), ignoredLog, ticketCompleted);
+    const [view] = await withMerge([await baseTaskView(s, task, externalBlockers, (t) => isArchived(t, quine.settings, now), ignoredLog, ticketCompleted)]);
+    return view as Awaited<ReturnType<typeof baseTaskView>>;
   };
   const taskViews = async (s: typeof storage, list: Task[]): ReturnType<typeof baseTaskViews> => {
     await quine.settings.load();
     const now = new Date();
-    return baseTaskViews(s, list, externalBlockers, (t) => isArchived(t, quine.settings, now), ignoredLog, ticketCompleted);
+    return withMerge(await baseTaskViews(s, list, externalBlockers, (t) => isArchived(t, quine.settings, now), ignoredLog, ticketCompleted));
   };
   const api = new Hono();
   // Wer legt an bzw. entscheidet? Mit auth-Plugin zählt die Sitzung (das Feld `by` im Body wird ignoriert, niemand
@@ -416,7 +426,10 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
   api.get("/projects/:id", async (c) => {
     const project = await storage.projects.get(c.req.param("id"));
     if (!project) throw notFound("Projekt", c.req.param("id"));
-    return c.json(project);
+    // Meldung „main rot nach Auto-Merge“ (Entscheidung 0030), solange das Projekt pausiert ist
+    await quine.settings.load();
+    const autoMergeAlert = await quine.autoMerge.alertOf(project.id);
+    return c.json(autoMergeAlert ? { ...project, autoMergeAlert } : project);
   });
   api.patch("/projects/:id", async (c) => c.json(await tasks.updateProject(c.req.param("id"), await readBody(c, projectPatch))));
 

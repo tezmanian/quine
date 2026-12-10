@@ -7,6 +7,8 @@ export const DEFAULT_BASE = "main";
 const REQUEST_TIMEOUT_MS = 30_000;
 /** Höchstzahl Seiten (je 100) bei Check-Runs und Workflow-Läufen. */
 const MAX_PAGES = 10;
+/** Höchstzahl Dateien eines PR (GitHub liefert nicht mehr; Entscheidung 0030). */
+export const MAX_PR_FILES = 3000;
 /** Nur diese `author_association` lässt das Plugin durch (Entscheidung 0022, Baustein B). */
 const TRUSTED_ASSOCIATIONS: readonly string[] = ["OWNER", "MEMBER", "COLLABORATOR"];
 const REVIEW_STATES: Readonly<Record<string, NonNullable<ReviewFeedback["state"]>>> = {
@@ -319,20 +321,98 @@ export class GithubProvider implements ScmProvider {
     const ref = parseRepoUrl(repoUrl);
     return this.call("CI-Läufe abfragen", async (octokit, signal) => {
       const headSha = (await octokit.rest.pulls.get({ ...ref, pull_number: number, request: { signal } })).data.head.sha;
-      const runs: CheckRun[] = [];
-      try {
-        for (let page = 1; page <= MAX_PAGES; page++) {
-          const res = await octokit.rest.checks.listForRef({ ...ref, ref: headSha, per_page: 100, page, request: { signal } });
-          runs.push(...res.data.check_runs.map(toCheckRun));
-          if (res.data.check_runs.length < 100 || runs.length >= res.data.total_count) break;
-        }
-        return { headSha, runs };
-      } catch (error) {
-        // Octokit-Fehler tragen den HTTP-Status; nur 403 (fehlendes Recht) führt zum Weg über die Actions-API.
-        if ((error as { status?: unknown }).status !== 403) throw error;
-        this.deps.log.debug("GitHub: Check-Runs nicht lesbar (403), lese die Jobs der Workflow-Läufe über die Actions-API");
+      return { headSha, runs: await this.checksForSha(octokit, ref, headSha, signal) };
+    });
+  }
+
+  /** CI-Läufe zu einem beliebigen Commit (z. B. dem Merge-Commit auf dem Standard-Branch; Entscheidung 0030), mit demselben Rückfall wie `getChecks`. */
+  async getCommitChecks(repoUrl: string, sha: string): Promise<CheckRun[]> {
+    const ref = parseRepoUrl(repoUrl);
+    if (!/^[0-9a-f]{40,64}$/i.test(sha)) throw new ScmError("GitHub: ungültige Commit-ID");
+    return this.call("CI-Läufe des Commits abfragen", (octokit, signal) => this.checksForSha(octokit, ref, sha, signal));
+  }
+
+  /** Check-Runs zu einem Commit; bei 403 (fein granuliertes Token) die Jobs der Workflow-Läufe über die Actions-API. */
+  private async checksForSha(octokit: Octokit, ref: RepoRef, sha: string, signal: AbortSignal): Promise<CheckRun[]> {
+    const runs: CheckRun[] = [];
+    try {
+      for (let page = 1; page <= MAX_PAGES; page++) {
+        const res = await octokit.rest.checks.listForRef({ ...ref, ref: sha, per_page: 100, page, request: { signal } });
+        runs.push(...res.data.check_runs.map(toCheckRun));
+        if (res.data.check_runs.length < 100 || runs.length >= res.data.total_count) break;
       }
-      return { headSha, runs: await this.workflowJobs(octokit, ref, headSha, signal) };
+      return runs;
+    } catch (error) {
+      // Octokit-Fehler tragen den HTTP-Status; nur 403 (fehlendes Recht) führt zum Weg über die Actions-API.
+      if ((error as { status?: unknown }).status !== 403) throw error;
+      this.deps.log.debug("GitHub: Check-Runs nicht lesbar (403), lese die Jobs der Workflow-Läufe über die Actions-API");
+    }
+    return this.workflowJobs(octokit, ref, sha, signal);
+  }
+
+  // ---- Auto-Merge (Entscheidung 0030) -----------------------------------------
+
+  /**
+   * Squash-Merge. `expectedHeadSha` geht als `sha` mit: Ist der Kopf des PR ein anderer, lehnt GitHub mit 409 ab. Schutzregeln des
+   * Branches (fehlende Checks, Reviews, „aktuell halten“) liefern 405, fehlende Rechte 403, ein ungültiger Aufruf 422.
+   */
+  async mergePullRequest(repoUrl: string, number: number, opts: { method: "squash"; expectedHeadSha: string; title?: string }): Promise<{ sha: string }> {
+    const ref = parseRepoUrl(repoUrl);
+    const token = await this.token();
+    try {
+      return await this.call("Pull Request mergen", async (octokit, signal) => {
+        const res = await octokit.rest.pulls.merge({
+          ...ref,
+          pull_number: number,
+          merge_method: "squash",
+          sha: opts.expectedHeadSha,
+          ...(opts.title === undefined ? {} : { commit_title: opts.title }),
+          request: { signal },
+        });
+        if (res.data.merged !== true || typeof res.data.sha !== "string" || res.data.sha === "") throw new ScmError("GitHub: Pull Request mergen: GitHub meldet keinen Merge");
+        return { sha: res.data.sha };
+      });
+    } catch (error) {
+      if (!(error instanceof ScmError)) throw error;
+      const why: Readonly<Record<number, string>> = {
+        403: "dem Token fehlt die Berechtigung (Contents und Pull requests „Read and write“)",
+        405: "der Pull Request ist nicht mergebar (Schutzregeln des Branches, fehlende Freigabe oder Checks, Konflikt)",
+        409: "der Kopf des Pull Requests hat sich geändert",
+        422: "der Merge wurde abgelehnt (ungültige Anfrage)",
+      };
+      const reason = error.status === undefined ? undefined : why[error.status];
+      if (reason === undefined) throw error;
+      throw new ScmError(scrub(`GitHub: Pull Request mergen nicht möglich (HTTP ${error.status}): ${reason}`, token), error.status);
+    }
+  }
+
+  /** Geänderte Dateien eines PR, höchstens `MAX_PR_FILES` (GitHub liefert ohnehin nicht mehr). Bei Umbenennungen auch der alte Pfad. */
+  async listPullRequestFiles(repoUrl: string, number: number): Promise<string[]> {
+    const ref = parseRepoUrl(repoUrl);
+    return this.call("Dateien des Pull Requests abfragen", async (octokit, signal) => {
+      const files: string[] = [];
+      for (let page = 1; page <= MAX_PR_FILES / 100; page++) {
+        const res = await octokit.rest.pulls.listFiles({ ...ref, pull_number: number, per_page: 100, page, request: { signal } });
+        for (const f of res.data) {
+          files.push(f.filename);
+          if (f.status === "renamed" && typeof f.previous_filename === "string") files.push(f.previous_filename);
+        }
+        if (res.data.length < 100) break;
+      }
+      return files.slice(0, MAX_PR_FILES);
+    });
+  }
+
+  /**
+   * Zusatz außerhalb des SDK (Entscheidung 0030, „aktuell zum Standard-Branch“): Wie viele Commits des Basis-Branchs dem Kopf des PR
+   * fehlen (`behind_by` des Vergleichs) und welcher Kopf das war. 0 = der Basis-Branch ist Vorfahr des Kopfes.
+   */
+  async commitsBehindBase(repoUrl: string, number: number): Promise<{ headSha: string; behindBy: number }> {
+    const ref = parseRepoUrl(repoUrl);
+    return this.call("Abstand zum Basis-Branch abfragen", async (octokit, signal) => {
+      const pr = (await octokit.rest.pulls.get({ ...ref, pull_number: number, request: { signal } })).data;
+      const res = await octokit.rest.repos.compareCommitsWithBasehead({ ...ref, basehead: `${pr.base.ref}...${pr.head.sha}`, per_page: 1, request: { signal } });
+      return { headSha: pr.head.sha, behindBy: res.data.behind_by };
     });
   }
 
