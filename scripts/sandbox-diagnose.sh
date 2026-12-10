@@ -25,6 +25,8 @@ line "pids.max" "$(cat /sys/fs/cgroup/pids.max 2>/dev/null || echo unbekannt)"
 line "cpu.max" "$(cat /sys/fs/cgroup/cpu.max 2>/dev/null || echo unbekannt)"
 line "memory.max" "$(cat /sys/fs/cgroup/memory.max 2>/dev/null || echo unbekannt)"
 line "nproc" "$(nproc 2>/dev/null || echo unbekannt)"
+# ulimit -u fehlt in POSIX sh, ist aber in dash/busybox des Images vorhanden; ein Fehlschlag wird mit "unbekannt" abgefangen.
+# shellcheck disable=SC3045
 line "ulimit -u" "$(ulimit -u 2>/dev/null || echo unbekannt)"
 line "TZ" "${TZ:-nicht gesetzt}"
 line "LANG" "${LANG:-nicht gesetzt}"
