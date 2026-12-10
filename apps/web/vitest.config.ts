@@ -6,5 +6,5 @@ export default defineConfig({
     alias: { "@": resolve(import.meta.dirname, "src"), "server-only": resolve(import.meta.dirname, "test/stubs/server-only.ts") },
     conditions: ["source"],
   },
-  test: { include: ["test/**/*.test.ts"], testTimeout: 15_000 },
+  test: { include: ["test/**/*.test.{ts,tsx}"], testTimeout: 15_000 },
 });
