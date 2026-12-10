@@ -694,3 +694,92 @@ describe("Scheduler: Abhängigkeit erfüllt per Ticket oder ignoriert (Entscheid
     expect((await h.claim({ kinds: ["plan"] }))?.task.id).toBe(waiting.id);
   });
 });
+
+describe("Scheduler: Aufgabenpause", () => {
+  const pause = (h: Harness, id: string) => h.api("POST", `/api/tasks/${id}/pause`);
+  const resume = (h: Harness, id: string) => h.api("POST", `/api/tasks/${id}/resume`);
+
+  it("pausierte Aufgabe bekommt keinen Plan-Job, andere im selben Projekt schon; nach dem Fortsetzen wird vergeben", async () => {
+    const h = await setup();
+    const p = await h.project({ maxParallelRuns: 10 });
+    const a = await h.task(p.id, { title: "a", priority: 0 });
+    await h.task(p.id, { title: "b", priority: 5 });
+    await pause(h, a.id);
+    expect((await h.claim())?.task.title).toBe("b");
+    expect(await h.claim()).toBeUndefined();
+    expect((await h.getTask(a.id)).status).toBe("planning");
+    await resume(h, a.id);
+    const claim = await h.claim();
+    expect(claim?.task.id).toBe(a.id);
+    expect(claim?.job.kind).toBe("plan");
+  });
+
+  it("pausierte Aufgabe bekommt keinen Build-Job, nach dem Fortsetzen schon; der Status bleibt", async () => {
+    const h = await setup();
+    const p = await h.project({ automation: "autopilot", maxParallelRuns: 10 });
+    const t = await h.task(p.id, { title: "bau" });
+    await finishPlan(h, await h.claim({ kinds: ["plan"] }));
+    expect((await h.getTask(t.id)).status).toBe("queued");
+    await pause(h, t.id);
+    expect(await h.claim({ kinds: ["build"] })).toBeUndefined();
+    expect((await h.getTask(t.id)).status).toBe("queued");
+    await resume(h, t.id);
+    const claim = await h.claim({ kinds: ["build"] });
+    expect(claim?.task.id).toBe(t.id);
+    expect(claim?.job.kind).toBe("build");
+  });
+
+  it("pausierte Aufgabe bekommt keinen Review-Job (Nachbesserung)", async () => {
+    const h = await setup();
+    const p = await h.project({ automation: "autopilot", maxParallelRuns: 10 });
+    await h.api("PATCH", `/api/projects/${p.id}/settings`, { "review.agent": "advise" });
+    const t = await h.task(p.id, { title: "review" });
+    await finishPlan(h, await h.claim({ kinds: ["plan"] }));
+    const build = await h.claim({ kinds: ["build"] });
+    await h.worker(`/jobs/${build?.job.id}/complete`, { lockToken: build?.job.lockToken, result: pushResult(t.id, { push: { branch: `quine/${t.id}`, commit: "a".repeat(40) } }) });
+    await pause(h, t.id);
+    const kinds = ["review"];
+    expect(await h.claim({ kinds })).toBeUndefined();
+    await resume(h, t.id);
+    const claim = await h.claim({ kinds });
+    expect(claim?.task.id).toBe(t.id);
+    expect(claim?.job.kind).toBe("review");
+  });
+
+  it("ein laufender Job endet normal; Ergebnis wird verarbeitet, der Folgejob wartet bis zum Fortsetzen", async () => {
+    const h = await setup();
+    const p = await h.project({ automation: "autopilot", maxParallelRuns: 10 });
+    const t = await h.task(p.id);
+    const claim = await h.claim({ kinds: ["plan"] });
+    await pause(h, t.id);
+    expect((await h.worker(`/jobs/${claim?.job.id}/heartbeat`, { lockToken: claim?.job.lockToken })).status).toBe(200);
+    const done = await h.worker(`/jobs/${claim?.job.id}/complete`, { lockToken: claim?.job.lockToken, result: { plan: PLAN } });
+    expect(done.status).toBe(200);
+    expect((await h.getRun(claim?.run.id as string)).status).toBe("succeeded");
+    expect((await h.getTask(t.id)).status).toBe("queued");
+    expect(await h.claim()).toBeUndefined();
+    await resume(h, t.id);
+    expect((await h.claim())?.task.id).toBe(t.id);
+  });
+
+  it("Abhängige warten weiter auf ihren Blocker, auch wenn dieser pausiert ist", async () => {
+    const h = await setup();
+    const p = await h.project({ maxParallelRuns: 10 });
+    const blocker = await h.task(p.id, { title: "Blocker" });
+    await h.task(p.id, { title: "wartet", dependsOn: [blocker.id] });
+    await pause(h, blocker.id);
+    expect(await h.claim({ kinds: ["plan"] })).toBeUndefined();
+    await resume(h, blocker.id);
+    expect((await h.claim({ kinds: ["plan"] }))?.task.title).toBe("Blocker");
+    expect(await h.claim({ kinds: ["plan"] })).toBeUndefined();
+  });
+
+  it("eine pausierte Aufgabe blockiert andere Aufgaben nicht und zählt nicht gegen maxParallelRuns", async () => {
+    const h = await setup();
+    const p = await h.project({ maxParallelRuns: 1 });
+    const a = await h.task(p.id, { title: "a" });
+    await h.task(p.id, { title: "b" });
+    await pause(h, a.id);
+    expect((await h.claim())?.task.title).toBe("b");
+  });
+});
