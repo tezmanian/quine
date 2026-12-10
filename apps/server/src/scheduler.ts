@@ -2,11 +2,11 @@ import type { Id, Project, Run, StorageProvider, Task } from "@quine/plugin-sdk"
 import { isDependencySatisfied } from "./dependencies.js";
 
 /** Job-Arten = Phasen, die ein Worker übernehmen kann. */
-export const JOB_KINDS = ["plan", "build", "review"] as const;
+export const JOB_KINDS = ["plan", "plan-review", "build", "review"] as const;
 export type JobKind = (typeof JOB_KINDS)[number];
 
 /** Aufgabenstatus, in dem ein Lauf der jeweiligen Phase sinnvoll ist. */
-const STATUS_FOR_KIND: Record<JobKind, Task["status"]> = { plan: "planning", build: "queued", review: "in-review" };
+const STATUS_FOR_KIND: Record<JobKind, Task["status"]> = { plan: "planning", "plan-review": "planning", build: "queued", review: "in-review" };
 
 /** Läufe, die Platz in `maxParallelRuns` belegen. Pausierte Läufe (`limit-paused`) tun das nicht. */
 const OCCUPYING: ReadonlySet<Run["status"]> = new Set(["queued", "running"]);
@@ -46,6 +46,16 @@ export interface Candidate {
   kind: JobKind;
   /** Nur bei `review`: der Commit, der geprüft werden soll */
   commit?: string;
+  /** Nur bei `plan-review`: Plan, Prüfer-Nummer und Runde (Entscheidung 0029, Baustein C) */
+  planReview?: { planId: Id; critic: number; round: number };
+}
+
+/** Woher der Scheduler weiß, ob ein Plan geprüft wird (Entscheidung 0029, Baustein C): die Planprüfung des Servers. */
+export interface PlanReviewSource {
+  /** Läuft die Prüfung des jüngsten Plans (der Planer wartet dann)? */
+  isReviewing(taskId: Id, latestPlanId: Id): Promise<boolean>;
+  /** Der nächste Prüfer, für den noch ein Job zu vergeben ist */
+  pendingCritic(taskId: Id, latestPlanId: Id): Promise<{ planId: Id; critic: number; round: number } | undefined>;
 }
 
 /** Woher der Scheduler die Kandidaten für `review` nimmt (Entscheidung 0022, Baustein C): der Review-Agent des Servers. */
@@ -75,6 +85,7 @@ export interface ReviewSource {
  */
 export class Scheduler {
   private reviewSource: ReviewSource | undefined;
+  private planReviewSource: PlanReviewSource | undefined;
   private dependencySatisfied: DependencySatisfied | undefined;
 
   constructor(
@@ -106,6 +117,11 @@ export class Scheduler {
     this.reviewSource = source;
   }
 
+  /** Bindet die Planprüfung nachträglich (Entscheidung 0029, Baustein C); ohne sie gibt es keine `plan-review`-Jobs. */
+  setPlanReviewSource(source: PlanReviewSource | undefined): void {
+    this.planReviewSource = source;
+  }
+
   /** Bindet die Abfrage `deps.planEarly` nachträglich (sie kommt aus den Einstellungen). */
   setPlanEarly(fn: PlanEarly | undefined): void {
     this.planEarly = fn;
@@ -126,10 +142,22 @@ export class Scheduler {
    * Mit `worker` bekommt nur Projekte, die diesen Worker erlauben (`workers.allowed`); ohne `worker` wird nicht nach Worker gefiltert.
    */
   async pickNext(tx: StorageProvider, kinds: readonly JobKind[], worker?: { id: string | undefined }): Promise<Candidate | undefined> {
-    const pending: { task: Task; kind: JobKind; commit?: string }[] = [];
+    const pending: { task: Task; kind: JobKind; commit?: string; planReview?: { planId: Id; critic: number; round: number } }[] = [];
     for (const kind of JOB_KINDS) {
       if (!kinds.includes(kind)) continue;
       for (const task of await tx.tasks.list({ status: STATUS_FOR_KIND[kind] })) {
+        if (kind === "plan" || kind === "plan-review") {
+          // Mit Prüfern: Der jüngste Plan wird geprüft (`plan-review`, je Prüfer ein Job) statt neu geplant.
+          const source = this.planReviewSource;
+          const latest = source ? (await tx.plans.list({ taskId: task.id })).at(-1) : undefined;
+          if (kind === "plan-review") {
+            const critic = source && latest ? await source.pendingCritic(task.id, latest.id) : undefined;
+            if (critic) pending.push({ task, kind, planReview: critic });
+          } else if (!(source && latest && (await source.isReviewing(task.id, latest.id)))) {
+            pending.push({ task, kind });
+          }
+          continue;
+        }
         if (kind !== "review") {
           pending.push({ task, kind });
           continue;
@@ -147,7 +175,7 @@ export class Scheduler {
 
     const load = await this.loadByProject(tx);
     const projects = new Map<Id, Project | undefined>();
-    for (const { task, kind, commit } of pending) {
+    for (const { task, kind, commit, planReview } of pending) {
       let project = projects.get(task.projectId);
       if (!projects.has(task.projectId)) {
         project = await tx.projects.get(task.projectId);
@@ -161,6 +189,8 @@ export class Scheduler {
       const runs = await tx.runs.list({ taskId: task.id });
       if (runs.some((r) => IN_PROGRESS.has(r.status))) continue;
       if (kind === "review") return { task, project, kind, ...(commit === undefined ? {} : { commit }) };
+      // Die Prüfung des Plans hängt nicht von Abhängigkeiten ab: der Plan ist da, der Prüfer liest ihn nur.
+      if (kind === "plan-review") return { task, project, kind, ...(planReview ? { planReview } : {}) };
       // Der Build wartet immer; die Planung nur, solange das Projekt nicht früh plant.
       if (kind === "plan" && this.planEarly?.(project.id)) return { task, project, kind };
       if (!(await this.dependenciesDone(tx, task))) continue;

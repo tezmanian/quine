@@ -689,6 +689,60 @@ describe("Freigabe per Label: Plan-Kommentar", () => {
   });
 });
 
+/** Tracker-Aufgabe mit zwei Prüfern; Plan und Prüfer-Ergebnisse laufen über die Worker-API. */
+async function reviewed(h: Harness, settings: Record<string, unknown>, results: unknown[], automation = "autopilot"): Promise<Task> {
+  const project = await trackerProject(h, { automation });
+  const r = await h.api("PATCH", `/api/projects/${project.id}/settings`, { "planning.critics": 2, "planning.maxRounds": 1, ...settings });
+  if (r.status !== 200) throw new Error(`Einstellung: ${r.status}`);
+  h.tracker.issues.push(issue(1));
+  await h.quine.intake.pollOnce();
+  const [task] = await tasksOf(h, project.id);
+  if (!task) throw new Error("keine Aufgabe");
+  const claim = await h.claim({ kinds: ["plan"] });
+  await h.worker(`/jobs/${claim?.job.id}/complete`, { lockToken: claim?.job.lockToken, result: { plan: { summary: "Plan", steps: ["a"], files: ["src/a.ts"], tests: ["test/a.test.ts"] } } });
+  for (const result of results) {
+    const c = await h.claim({ kinds: ["plan-review"] });
+    await h.worker(`/jobs/${c?.job.id}/complete`, { lockToken: c?.job.lockToken, result: { summary: "geprüft", planReview: result } });
+  }
+  await settle(h);
+  return task;
+}
+
+describe("Planprüfung: Kommentar im Ticket über Intake", () => {
+  it("automatische Freigabe durch Prüfer: ein Kommentar „freigegeben durch Prüfer“ mit Bewertungen, ohne Anleitung und ohne Start-Hinweis", async () => {
+    const h = await setup();
+    const task = await reviewed(h, { "planning.autoApprove.semiAuto": true }, [{ score: 90 }, { score: 88 }]);
+    expect((await h.getTask(task.id)).status).toBe("queued");
+    const plans = bodies(h).filter((b) => b.includes("<!-- quine:plan"));
+    expect(plans).toHaveLength(1);
+    expect(plans[0]).toContain("## Plan, freigegeben durch Prüfer");
+    expect(plans[0]).toContain("Freigegeben durch Prüfer (");
+    expect(plans[0]).toContain("Bewertungen der Prüfer");
+    expect(plans[0]).not.toContain("Label `quine:freigeben`");
+    expect(bodies(h).some((b) => b.includes("Start nötig"))).toBe(false);
+    expect(errors(h)).toEqual([]);
+  });
+
+  it("Gegenprobe: ohne Auto-Freigabe oder bei Ablehnung bleibt es bei „Plan zur Freigabe“ mit Bewertungen und Anleitung", async () => {
+    const h = await setup();
+    await reviewed(h, {}, [{ score: 90 }, { score: 88 }]);
+    const plans = bodies(h).filter((b) => b.includes("<!-- quine:plan"));
+    expect(plans).toHaveLength(1);
+    expect(plans[0]).toContain("## Plan zur Freigabe");
+    expect(plans[0]).not.toContain("freigegeben durch Prüfer");
+    expect(plans[0]).toContain("Bewertungen der Prüfer");
+    expect(plans[0]).toContain("Label `quine:freigeben`");
+
+    const h2 = await setup();
+    const task = await reviewed(h2, { "planning.maxRounds": 0, "planning.autoApprove.semiAuto": true }, [{ score: 90 }, { score: 40 }]);
+    expect((await h2.getTask(task.id)).status).toBe("awaiting-approval");
+    const rejected = bodies(h2).filter((b) => b.includes("<!-- quine:plan"));
+    expect(rejected).toHaveLength(1);
+    expect(rejected[0]).toContain("## Plan zur Freigabe");
+    expect(rejected[0]).toContain("Label `quine:freigeben`");
+  });
+});
+
 describe("Freigabe per Label: freigeben", () => {
   it("approvePlan mit by github:<login>; die Aufgabe geht weiter; ein zweiter Durchlauf wendet nichts doppelt an", async () => {
     const h = await setup();

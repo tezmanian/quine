@@ -168,7 +168,8 @@ export interface EvidenceRecord {
 export interface Run {
   id: Id;
   taskId: Id;
-  phase: "analyze" | "plan" | "build" | "check" | "review";
+  /** `plan-review`: Ein Prüfer bewertet den Plan nur lesend (Entscheidung 0029, Baustein C) */
+  phase: "analyze" | "plan" | "plan-review" | "build" | "check" | "review";
   agent: string;
   status: "queued" | "running" | "succeeded" | "failed" | "cancelled" | "limit-paused";
   startedAt?: IsoDate;

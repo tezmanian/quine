@@ -219,22 +219,22 @@ describe("WorkerSettings: sandbox.* (Vorbereitung der Sandbox)", () => {
 
 describe("WorkerSettings: prompts.* (Entscheidung 0029, Baustein A)", () => {
   it("parsePrompts: nur Texte bis 8000 Zeichen, sonst leer", () => {
-    expect(parsePrompts({})).toEqual({ planner: "", implementer: "", reviewer: "" });
-    expect(parsePrompts({ "prompts.planner": "a", "prompts.implementer": "x".repeat(8000), "prompts.reviewer": "x".repeat(8001) })).toEqual({ planner: "a", implementer: "x".repeat(8000), reviewer: "" });
-    expect(parsePrompts({ "prompts.planner": 5, "prompts.implementer": null, "prompts.reviewer": ["x"] })).toEqual({ planner: "", implementer: "", reviewer: "" });
+    expect(parsePrompts({})).toEqual({ planner: "", "plan-critic": "", implementer: "", reviewer: "" });
+    expect(parsePrompts({ "prompts.planner": "a", "prompts.implementer": "x".repeat(8000), "prompts.reviewer": "x".repeat(8001) })).toEqual({ planner: "a", "plan-critic": "", implementer: "x".repeat(8000), reviewer: "" });
+    expect(parsePrompts({ "prompts.planner": 5, "prompts.implementer": null, "prompts.reviewer": ["x"] })).toEqual({ planner: "", "plan-critic": "", implementer: "", reviewer: "" });
   });
 
   it("ohne Werte leer (auch bei fixedSettings)", () => {
     const { settings } = setup([{ values: {} }]);
-    expect(settings.prompts("p1")).toEqual({ planner: "", implementer: "", reviewer: "" });
+    expect(settings.prompts("p1")).toEqual({ planner: "", "plan-critic": "", implementer: "", reviewer: "" });
     expect(fixedSettings(1).prompts("p1").planner).toBe("");
   });
 
   it("übernimmt Projektwerte aus POST /worker/settings; ungültige oder zu lange Werte werden ignoriert", async () => {
     const { settings } = setup([{ values: {}, projects: { p1: { "prompts.planner": "Plane klein.", "prompts.reviewer": "Achte auf Tests.", "snapshot.intervalMs": 5000 }, p2: { "prompts.implementer": "x".repeat(8001), "prompts.planner": 3 } } }]);
     await settings.refresh();
-    expect(settings.prompts("p1")).toEqual({ planner: "Plane klein.", implementer: "", reviewer: "Achte auf Tests." });
-    expect(settings.prompts("p2")).toEqual({ planner: "", implementer: "", reviewer: "" });
+    expect(settings.prompts("p1")).toEqual({ planner: "Plane klein.", "plan-critic": "", implementer: "", reviewer: "Achte auf Tests." });
+    expect(settings.prompts("p2")).toEqual({ planner: "", "plan-critic": "", implementer: "", reviewer: "" });
     expect(settings.prompts("p3").implementer).toBe("");
   });
 });
@@ -417,7 +417,7 @@ describe("WorkerSettings: skills.* (Entscheidung 0029, Baustein B)", () => {
   it("übernimmt Projektwerte aus POST /worker/settings; Ungültiges wird none", async () => {
     const { settings } = setup([{ values: {}, projects: { p1: { "skills.planner": "none", "skills.implementer": " a, b ,a" }, p2: { "skills.reviewer": "../x", "skills.planner": 3 } } }]);
     await settings.refresh();
-    expect(settings.skills("p1")).toEqual({ planner: { mode: "none", names: [] }, implementer: { mode: "list", names: ["a", "b"] }, reviewer: { mode: "all", names: [] } });
+    expect(settings.skills("p1")).toEqual({ planner: { mode: "none", names: [] }, implementer: { mode: "list", names: ["a", "b"] }, reviewer: { mode: "all", names: [] }, "plan-critic": { mode: "all", names: [] } });
     expect(settings.skills("p2").reviewer).toEqual({ mode: "none", names: [], invalid: true });
     expect(settings.skills("p2").planner.invalid).toBe(true);
   });

@@ -79,10 +79,10 @@ describe("Texte der Einstellungen in beiden Sprachen", () => {
 });
 
 describe("Prompts je Rolle (Entscheidung 0029, Baustein A): Texte in beiden Sprachen", () => {
-  const roles = ["planner", "implementer", "reviewer"];
+  const roles = ["planner", "plan-critic", "implementer", "reviewer"];
 
-  it("Register: drei Einträge mit mehrzeiligem Text im Abschnitt prompts, Abschnitt hat Titel und Beschreibung", () => {
-    expect(defs.filter((d) => d.key.startsWith("prompts.")).map((d) => d.key)).toEqual(roles.map((r) => `prompts.${r}`));
+  it("Register: vier Einträge mit mehrzeiligem Text im Abschnitt prompts, Abschnitt hat Titel und Beschreibung", () => {
+    expect(defs.filter((d) => d.key.startsWith("prompts.")).map((d) => d.key).sort()).toEqual(roles.map((r) => `prompts.${r}`).sort());
     expect(sections.find((s) => s.id === "prompts")?.title).toBe("Prompts");
   });
 
