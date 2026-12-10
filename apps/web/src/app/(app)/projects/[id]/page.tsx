@@ -184,7 +184,7 @@ async function ProjectSettings({ projectId, repoUrl }: { projectId: string; repo
       <p className="text-sm text-muted-foreground" data-testid="project-settings-hint">
         {t("projects.general.hint")}
       </p>
-      <SettingsForm sections={sections} target={target} />
+      <SettingsForm sections={sections} target={target} version={view.project} />
     </div>
   );
 }

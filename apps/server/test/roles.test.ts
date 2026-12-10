@@ -75,7 +75,7 @@ describe("Rollenzuordnung", () => {
     const expectAccess = (method: string, path: string, role: UserRole): void => expect([method, path, accessFor(method, path)]).toEqual([method, path, role]);
     for (const p of ["/api/projects", "/api/tasks", "/api/plans", "/api/runs", "/api/runs/x/events", "/api/tasks/x/runs"]) expectAccess("GET", p, "viewer");
     expectAccess("GET", "/api/users", "admin");
-    for (const p of ["/api/tasks", "/api/tasks/x/cancel", "/api/tasks/x/request-changes", "/api/tasks/x/retry", "/api/tasks/x/start", "/api/tasks/x/ignore-dependency", "/api/plans/x/approve", "/api/plans/x/reject"]) {
+    for (const p of ["/api/tasks", "/api/tasks/x/cancel", "/api/tasks/x/request-changes", "/api/tasks/x/retry", "/api/tasks/x/start", "/api/tasks/x/pause", "/api/tasks/x/resume", "/api/tasks/x/ignore-dependency", "/api/plans/x/approve", "/api/plans/x/reject"]) {
       expectAccess("POST", p, "member");
     }
     expectAccess("POST", "/api/projects", "admin");
@@ -178,5 +178,35 @@ describe("Rollen je Route", () => {
     expect((await viewer("POST", "/api/tasks", { projectId: project.id, title: "x" })).status).toBe(403);
     expect((await member("POST", "/api/tasks", { projectId: project.id, title: "x" })).status).toBe(201);
     expect((await member("POST", "/api/projects", { name: "p", repoUrl: "https://example.test/r.git", scmPlugin: "@quine/plugin-scm-fake" })).status).toBe(403);
+  });
+});
+
+type TaskPaused = { paused?: { at: string; by: string } };
+
+describe("Rollen: Aufgabe pausieren", () => {
+  it("viewer 403 (nichts ändert sich), member und admin dürfen pausieren und fortsetzen", async () => {
+    const { h, tokens } = await withRoles();
+    const project = await h.project();
+    const task = await h.task(project.id, { title: "pausierbar" });
+    const viewer = asSession(h, tokens.viewer);
+    for (const action of ["pause", "resume"]) {
+      const r = await viewer("POST", `/api/tasks/${task.id}/${action}`);
+      expect(r.status).toBe(403);
+      expect(r.json).toMatchObject({ error: { code: "forbidden" } });
+    }
+    expect(h.quine.taskPauses.isPaused(task.id)).toBe(false);
+    for (const role of ["member", "admin"] as const) {
+      const call = asSession(h, tokens[role]);
+      const paused = await call<TaskPaused>("POST", `/api/tasks/${task.id}/pause`);
+      expect(paused.status).toBe(200);
+      expect(paused.json.paused).toBeDefined();
+      expect(h.quine.taskPauses.isPaused(task.id)).toBe(true);
+      // Ein viewer darf die Pause nicht aufheben.
+      expect((await viewer("POST", `/api/tasks/${task.id}/resume`)).status).toBe(403);
+      expect(h.quine.taskPauses.isPaused(task.id)).toBe(true);
+      const resumed = await call<TaskPaused>("POST", `/api/tasks/${task.id}/resume`);
+      expect(resumed.status).toBe(200);
+      expect(resumed.json.paused).toBeUndefined();
+    }
   });
 });

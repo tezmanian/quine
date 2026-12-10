@@ -18,6 +18,8 @@ export type TaskView = Task & {
   autoMerge?: { code: string; text: string };
   /** Archiviert nach `board.archiveAfterDays` (Regel im Server); fehlt bei älteren Servern */
   archived?: boolean;
+  /** Aufgabe pausiert seit `at` von `by` (nur der Server speichert das); fehlt, wenn nicht pausiert oder bei älteren Servern */
+  paused?: { at: string; by: string };
 };
 
 export interface HistoryEntry {
@@ -190,6 +192,7 @@ export type UiActionName =
   | "cancelTask"
   | "retryTask"
   | "startTask"
+  | "pauseTask"
   | "requestChanges"
   | "manageProjects"
   | "configurePlugins"

@@ -9,6 +9,12 @@ export const DECISION_LABELS: readonly string[] = [LABEL_APPROVE, LABEL_REJECT];
 /** Label für den Neustart einer Aufgabe in `failed` oder `cancelled` (Entscheidung 0025). Quine setzt es nie selbst. */
 export const LABEL_RESTART = "quine:neustart";
 
+/**
+ * Schalter-Label: pausiert die Aufgabe, solange es am Issue steht (Entfernen setzt fort). Quine setzt und entfernt es nie; es ist
+ * kein Status-Label und nicht in `CONTROL_LABELS` (es bleibt als Schalter stehen), `statusLabelMatches` übergeht es.
+ */
+export const LABEL_PAUSE = "quine:pause";
+
 /** Höchstlänge des Hinweises beim Neustart (fremde Eingabe, landet im Prompt des neuen Plans). */
 export const MAX_RESTART_NOTE = 20_000;
 
@@ -22,7 +28,7 @@ export const CONTROL_LABELS: readonly string[] = [LABEL_APPROVE, LABEL_REJECT, L
  * `quine:<status>` stehen und kein anderes Status-Label. Fremde Labels und `quine-prio:*` zählen nicht.
  */
 export function statusLabelMatches(labels: readonly string[], status: string): boolean {
-  const own = labels.filter((l) => l.startsWith(STATUS_LABEL_PREFIX) && !CONTROL_LABELS.includes(l));
+  const own = labels.filter((l) => l.startsWith(STATUS_LABEL_PREFIX) && !CONTROL_LABELS.includes(l) && l !== LABEL_PAUSE);
   return own.length === 1 && own[0] === `${STATUS_LABEL_PREFIX}${status}`;
 }
 

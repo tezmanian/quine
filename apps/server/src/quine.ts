@@ -5,6 +5,7 @@ import { CredentialService, LOCAL_PROVIDER, type CredentialDeps } from "./creden
 
 const LOCAL_PLUGIN = "@quine/plugin-auth-local";
 import { AutoMerge } from "./auto-merge.js";
+import { WIP_CLEANUP_DELAY_MS, WIP_CLEANUP_INTERVAL_MS, WipCleanup } from "./wip-cleanup.js";
 import { CiRepair } from "./ci-repair.js";
 import { DependencyIgnoreLog } from "./dependency-ignore-log.js";
 import { Conflicts } from "./conflicts.js";
@@ -23,6 +24,7 @@ import { Scheduler } from "./scheduler.js";
 import { SettingsHistory } from "./settings-history.js";
 import { REGISTRY, SettingsService, type BoolSettingDef, type SettingDef, type StringSettingDef } from "./settings.js";
 import { TaskService } from "./task-service.js";
+import { TaskPauseStore } from "./task-pause.js";
 import { ExportService, readQuineVersion } from "./transfer/export.js";
 import { ImportService } from "./transfer/import.js";
 import type { KnownSecret } from "./transfer/secrets.js";
@@ -78,6 +80,8 @@ export interface Quine {
   ci: CiRepair;
   /** Verlauf des Ignorierens von Abhängigkeiten (`<dataDir>/ignored-dependencies.json`, Entscheidung 0028) */
   ignoreLog: DependencyIgnoreLog;
+  /** Pause einzelner Aufgaben (`<dataDir>/task-pause.json`); kein Teil der Datenbank */
+  taskPauses: TaskPauseStore;
   /** Ticket-Annahme (Issues abfragen, Rückmeldung an den Tracker); `start()` macht `main.ts` */
   intake: Intake;
   /** Tickets für den WebSocket `/events` (60 s, einmal nutzbar) */
@@ -298,18 +302,28 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     markMerged: (taskId, prNumber, reason) => pullRequests.recordMerged(taskId, prNumber, reason),
   });
   pullRequests.setAutoMerge(autoMerge);
+  // Sicherungs-Branches quine-wip/* aufräumen (Entscheidung 0031): einmal kurz nach dem Start, dann alle 24 Stunden; nie blockierend
+  const wipCleanup = new WipCleanup({ uow, settings, scm, now, log, reportError: (error, source) => reportError(error, source) });
+  const runWipCleanup = (): void => void wipCleanup.run().catch((error: unknown) => reportError(error, "wip-cleanup"));
+  timers.push(setTimeout(runWipCleanup, WIP_CLEANUP_DELAY_MS), setInterval(runWipCleanup, WIP_CLEANUP_INTERVAL_MS));
+  for (const t of timers) t.unref();
   // `project.paused`: Pausierte Projekte bekommen keine neuen Jobs (Scheduler und `WorkerService.claim`); alles andere läuft weiter.
   const pausedDef = REGISTRY.find((e): e is BoolSettingDef => e.key === "project.paused" && e.type === "bool");
   const isPaused = (projectId: string): boolean => (pausedDef ? settings.resolve(pausedDef, projectId).value : false);
   scheduler.setIsPaused(isPaused);
-  const worker = new WorkerService({ uow, scheduler, paused: isPaused, workflow, config, pullRequests, history, patches, ci, fixes: conflicts, decisions, review: reviewAgent, now, log });
+  // Pause einzelner Aufgaben: server-eigene Datei, weil `Task`/`TaskStatus` im SDK nicht erweitert werden (inbox/2026-12-10-aufgabenpause-speicher.md)
+  const taskPauses = new TaskPauseStore({ dataDir: config.dataDir, log, now });
+  await taskPauses.load();
+  await taskPauses.prune(async (id) => (await storage.tasks.get(id)) !== undefined);
+  scheduler.setIsTaskPaused((id) => taskPauses.isPaused(id));
+  const worker = new WorkerService({ uow, scheduler, paused: isPaused, taskPaused: (id) => taskPauses.isPaused(id), workflow, config, pullRequests, history, patches, ci, fixes: conflicts, decisions, review: reviewAgent, now, log });
   pullRequests.setWorker(worker);
   const ignoreLog = new DependencyIgnoreLog({ dataDir: config.dataDir, log });
-  const tasks = new TaskService({ uow, workflow, worker, scm, trackers, log, now, ignoreLog, autoTriage: options.autoTriage ?? true });
+  const tasks = new TaskService({ uow, workflow, worker, scm, trackers, log, now, ignoreLog, pauses: taskPauses, autoTriage: options.autoTriage ?? true });
   // `deps.planEarly`: Plant das Projekt schon vor den Abhängigkeiten? Der Scheduler und die Ticket-Annahme fragen dasselbe.
   const planEarlyDef = REGISTRY.find((e): e is BoolSettingDef => e.key === "deps.planEarly" && e.type === "bool");
   const planEarly = (projectId: string): boolean => (planEarlyDef ? settings.resolve(planEarlyDef, projectId).value : false);
-  const intake = new Intake({ uow, tasks, workflow, trackers, bus, config, log, now, planEarly, ignoreLog, reportError: (error, source) => reportError(error, source) });
+  const intake = new Intake({ uow, tasks, workflow, trackers, bus, config, log, now, planEarly, ignoreLog, pauses: taskPauses, reportError: (error, source) => reportError(error, source) });
   // Bekannte Secrets für die Prüfung des Exports: Secrets der Plugins laut Manifest, Worker-Token, UI-Token, Passwort der Web-UI.
   const known: KnownSecret[] = [];
   for (const entry of entries) {
@@ -392,6 +406,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     conflicts,
     ci,
     ignoreLog,
+    taskPauses,
     intake,
     tickets,
     history,

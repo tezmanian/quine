@@ -95,3 +95,85 @@ describe("Projekt pausieren (project.paused)", () => {
     expect((await h.getTask(t.id)).status).toBe("done");
   });
 });
+
+const pauseTask = (h: Harness, id: string) => h.api("POST", `/api/tasks/${id}/pause`);
+const resumeTask = (h: Harness, id: string) => h.api("POST", `/api/tasks/${id}/resume`);
+
+describe("Aufgabe pausieren", () => {
+  it("API: paused {at,by} in der Ansicht, idempotent, 404 und 409 bei Endzustand", async () => {
+    const h = await setup();
+    const p = await h.project();
+    const t = await h.task(p.id);
+    const r = await pauseTask(h, t.id);
+    expect(r.status).toBe(200);
+    const view = r.json as { paused?: { at: string; by: string }; status: string };
+    expect(view.status).toBe("planning");
+    expect(view.paused?.by).toBeTruthy();
+    const again = (await pauseTask(h, t.id)).json as { paused?: { at: string } };
+    expect(again.paused?.at).toBe(view.paused?.at);
+    expect(((await h.getTask(t.id)) as { paused?: unknown }).paused).toBeTruthy();
+    expect(((await resumeTask(h, t.id)).json as { paused?: unknown }).paused).toBeUndefined();
+    expect((await resumeTask(h, t.id)).status).toBe(200);
+    expect((await pauseTask(h, "gibt-es-nicht")).status).toBe(404);
+    await h.quine.storage.tasks.update(t.id, { status: "cancelled" });
+    const done = await pauseTask(h, t.id);
+    expect(done.status).toBe(409);
+  });
+
+  it("pausierte Aufgabe bekommt keinen Job, andere Aufgaben im Projekt schon; nach dem Fortsetzen wird sie vergeben", async () => {
+    const h = await setup();
+    const p = await h.project({ maxParallelRuns: 3 });
+    const a = await h.task(p.id, { title: "a", priority: 0 });
+    await h.task(p.id, { title: "b", priority: 5 });
+    await pauseTask(h, a.id);
+    expect((await h.claim())?.task.title).toBe("b");
+    expect(await h.claim()).toBeUndefined();
+    await resumeTask(h, a.id);
+    const claim = await h.claim();
+    expect(claim?.task.id).toBe(a.id);
+    expect((await h.getTask(a.id)).status).toBe("planning");
+  });
+
+  it("fälliger Job wird ohne Versuch zurückgestellt und nach dem Fortsetzen vergeben", async () => {
+    const h = await setup({ config: { resumeDelayMs: 30 } });
+    const p = await h.project();
+    const t = await h.task(p.id);
+    const first = await h.claim();
+    await h.worker(`/jobs/${first?.job.id}/fail`, { lockToken: first?.job.lockToken, error: "kaputt" });
+    await pauseTask(h, t.id);
+    await new Promise((r) => setTimeout(r, 400));
+    expect(await h.claim()).toBeUndefined();
+    expect((await h.getRun(first?.run.id as string)).status).not.toBe("cancelled");
+    await resumeTask(h, t.id);
+    await new Promise((r) => setTimeout(r, 100));
+    const again = await h.claim();
+    expect(again?.task.id).toBe(t.id);
+    expect(again?.job.attempts).toBeLessThanOrEqual(2);
+  });
+
+  it("laufender Job endet normal; der Folgejob wartet bis zum Fortsetzen, der Status bleibt", async () => {
+    const h = await setup();
+    const p = await h.project({ automation: "autopilot" });
+    const t = await h.task(p.id);
+    const claim = await h.claim({ kinds: ["plan"] });
+    await pauseTask(h, t.id);
+    expect((await h.worker(`/jobs/${claim?.job.id}/heartbeat`, { lockToken: claim?.job.lockToken })).status).toBe(200);
+    const done = await h.worker(`/jobs/${claim?.job.id}/complete`, { lockToken: claim?.job.lockToken, result: { plan: { summary: "Plan" } } });
+    expect(done.status).toBe(200);
+    expect((await h.getRun(claim?.run.id as string)).status).toBe("succeeded");
+    expect((await h.getTask(t.id)).status).toBe("queued");
+    expect(await h.claim()).toBeUndefined();
+    expect((await h.getTask(t.id)).status).toBe("queued");
+    await resumeTask(h, t.id);
+    expect((await h.claim())?.task.id).toBe(t.id);
+  });
+
+  it("Abhängige Aufgaben warten weiter, solange die pausierte Abhängigkeit nicht erledigt ist", async () => {
+    const h = await setup({ config: { resumeDelayMs: 30 } });
+    const p = await h.project({ maxParallelRuns: 3 });
+    const a = await h.task(p.id, { title: "a" });
+    await h.task(p.id, { title: "b", dependsOn: [a.id] });
+    await pauseTask(h, a.id);
+    expect(await h.claim()).toBeUndefined();
+  });
+});

@@ -6,6 +6,7 @@ import { uuidv7 } from "./ids.js";
 import type { TrackerRegistry } from "./intake.js";
 import { latestPullRequest, type ScmRegistry } from "./pull-requests.js";
 import type { ReviewAgent } from "./review-agent.js";
+import type { PauseEntry, TaskPauseStore } from "./task-pause.js";
 import { withMarker } from "./ticket-comment.js";
 import type { UnitOfWork } from "./unit.js";
 import type { EventQueue, TaskWorkflow } from "./workflow.js";
@@ -54,6 +55,8 @@ export class TaskService {
       now: () => Date;
       /** Verlauf des Ignorierens von Abhängigkeiten (Entscheidung 0028) */
       ignoreLog?: Pick<DependencyIgnoreLog, "record">;
+      /** Pause einzelner Aufgaben (`<dataDir>/task-pause.json`) */
+      pauses?: TaskPauseStore;
       /** Phase 1 hat keinen Triage-Agenten: neue Aufgaben gehen direkt weiter nach `planning`. */
       autoTriage: boolean;
     },
@@ -231,6 +234,30 @@ export class TaskService {
       }
     }
     return task;
+  }
+
+
+  /**
+   * Pausiert die Aufgabe (Status bleibt, es gibt keinen neuen Job; ein laufender Job endet normal). Idempotent: Ist sie schon
+   * pausiert, bleibt der erste Eintrag. Endzustände (`done`, `cancelled`) lassen sich nicht pausieren, `failed` schon.
+   */
+  async pauseTask(id: Id, by: string, via: "web" | "label" = "web"): Promise<PauseEntry> {
+    const task = await this.deps.uow.read.tasks.get(id);
+    if (!task) throw notFound("Aufgabe", id);
+    if (task.status === "done" || task.status === "cancelled") throw new ApiError(409, "invalid_state", `Die Aufgabe ist im Status ${task.status}: pausieren geht nicht mehr`);
+    return this.requirePauses().pause(id, by, via);
+  }
+
+  /** Setzt die Aufgabe fort; sie macht dort weiter, wo sie stand. Idempotent. */
+  async resumeTask(id: Id): Promise<boolean> {
+    const task = await this.deps.uow.read.tasks.get(id);
+    if (!task) throw notFound("Aufgabe", id);
+    return this.requirePauses().resume(id);
+  }
+
+  private requirePauses(): TaskPauseStore {
+    if (!this.deps.pauses) throw new ApiError(503, "pause_unavailable", "Aufgabenpause ist nicht verfügbar");
+    return this.deps.pauses;
   }
 
   /** Stufe `suggest`: Der Mensch startet den Build (`approved` → `queued`). */

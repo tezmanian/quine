@@ -102,3 +102,24 @@ describe("filterTasks zusammen mit groupBoard(include)", () => {
     }
   });
 });
+
+describe("filterTasks: Filter „paused“", () => {
+  const paused = { at: "2026-12-10T09:00:00.000Z", by: "ada" };
+  const a = task({ title: "Alpha", projectId: "p1", status: "planning", paused });
+  const b = task({ title: "Beta", projectId: "p2", status: "planning", paused });
+  const c = task({ title: "Gamma", projectId: "p1", status: "running", paused });
+  const d = task({ title: "Delta", projectId: "p1", status: "planning" });
+  const all = [a, b, c, d];
+  it("zeigt nur pausierte Aufgaben", () => expect(titles(filterTasks(all, { filter: "paused" }))).toEqual(["Alpha", "Beta", "Gamma"]));
+  it("kombiniert mit Projekt, Spalte und Suche", () => {
+    expect(titles(filterTasks(all, { filter: "paused", projectId: "p1" }))).toEqual(["Alpha", "Gamma"]);
+    expect(titles(filterTasks(all, { filter: "paused", status: "planning" }))).toEqual(["Alpha", "Beta"]);
+    expect(titles(filterTasks(all, { filter: "paused", projectId: "p1", status: "planning", q: "alp" }))).toEqual(["Alpha"]);
+    expect(titles(filterTasks(all, { filter: "paused", q: "delta" }))).toEqual([]);
+  });
+  it("Parameter-Roundtrip", () => {
+    const href = boardHref({ filter: "paused", q: "alp" });
+    expect(href).toBe("/?q=alp&filter=paused");
+    expect(parseBoardQuery(new URLSearchParams(href.slice(2)))).toMatchObject({ filter: "paused", q: "alp" });
+  });
+});

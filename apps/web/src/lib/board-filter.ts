@@ -4,9 +4,9 @@ import { groupBoard } from "./board";
 import { PROJECT_PARAM } from "./project-select";
 import type { TaskView } from "./types";
 
-export type BoardFilter = "all" | "tickets" | "blocked";
+export type BoardFilter = "all" | "tickets" | "blocked" | "paused";
 /** Filterknöpfe; die Bezeichnung steht unter `board.filter.<wert>`. */
-export const FILTERS: readonly { value: BoardFilter }[] = [{ value: "all" }, { value: "tickets" }, { value: "blocked" }];
+export const FILTERS: readonly { value: BoardFilter }[] = [{ value: "all" }, { value: "tickets" }, { value: "blocked" }, { value: "paused" }];
 
 export interface BoardQuery {
   q: string;
@@ -23,7 +23,7 @@ export function parseBoardQuery(params: Params, projectId?: string): BoardQuery 
   const filter = params.get("filter");
   return {
     q: (params.get("q") ?? "").trim(),
-    filter: filter === "tickets" || filter === "blocked" ? filter : "all",
+    filter: filter === "tickets" || filter === "blocked" || filter === "paused" ? filter : "all",
     status: params.get("status")?.trim() || undefined,
     projectId,
   };
@@ -51,6 +51,7 @@ export function filterTasks(tasks: readonly TaskView[], query: Partial<BoardQuer
     if (query.projectId && t.projectId !== query.projectId) return false;
     if (query.status && t.status !== query.status) return false;
     if (query.filter === "tickets" && t.source.kind === "chat") return false;
+    if (query.filter === "paused" && t.paused === undefined) return false;
     if (blockedIds && !blockedIds.has(t.id)) return false;
     return matchesSearch(t, query.q ?? "");
   });

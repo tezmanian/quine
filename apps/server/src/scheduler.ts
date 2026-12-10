@@ -29,6 +29,9 @@ export type PlanEarly = (projectId: Id) => boolean;
 /** Ist das Projekt pausiert (`project.paused`)? Dann vergibt der Scheduler keine neuen Jobs für seine Aufgaben. */
 export type IsPaused = (projectId: Id) => boolean;
 
+/** Ist die einzelne Aufgabe pausiert (`TaskPauseStore`)? Dann vergibt der Scheduler keinen Job für sie. */
+export type IsTaskPaused = (taskId: Id) => boolean;
+
 export interface Candidate {
   task: Task;
   project: Project;
@@ -51,6 +54,7 @@ export interface ReviewSource {
  * Job. Dadurch gilt zum Zeitpunkt der Vergabe immer der aktuelle Stand:
  *
  * - pausierte Projekte (`project.paused`) bekommen keine neuen Jobs; ihre Aufgaben warten unverändert,
+ * - pausierte Aufgaben (`TaskPauseStore`) bekommen keine neuen Jobs (plan, build, review); sie behalten ihren Status,
  * - `maxParallelRuns` je Projekt (Läufe `queued`/`running` zählen),
  * - Priorität (0 = höchste), bei Gleichstand die ältere Aufgabe,
  * - `isExternallyBlocked`: `plan` und `build` warten auch auf offene Blocker ohne Quine-Aufgabe;
@@ -70,6 +74,13 @@ export class Scheduler {
     private planEarly?: PlanEarly,
     private isPaused?: IsPaused,
   ) {}
+
+  private isTaskPaused: IsTaskPaused | undefined;
+
+  /** Bindet die Abfrage der Aufgabenpause nachträglich. */
+  setIsTaskPaused(fn: IsTaskPaused | undefined): void {
+    this.isTaskPaused = fn;
+  }
 
   /** Bindet die Abfrage `project.paused` nachträglich (sie kommt aus den Einstellungen). */
   setIsPaused(fn: IsPaused | undefined): void {
@@ -127,6 +138,7 @@ export class Scheduler {
       }
       if (!project) continue;
       if (this.isPaused?.(project.id)) continue;
+      if (this.isTaskPaused?.(task.id)) continue;
       if ((load.get(project.id) ?? 0) >= project.maxParallelRuns) continue;
       const runs = await tx.runs.list({ taskId: task.id });
       if (runs.some((r) => IN_PROGRESS.has(r.status))) continue;

@@ -33,6 +33,8 @@
     "resetDone": "Zurückgesetzt",
     "projectPaused": "Projekt pausiert",
     "projectResumed": "Projekt fortgesetzt",
+    "taskPaused": "Aufgabe pausiert",
+    "taskResumed": "Aufgabe fortgesetzt",
     "unexpected": "Unerwarteter Fehler in der Web-Oberfläche",
     "pluginNotFound": "Plugin {name} nicht gefunden"
   },
@@ -126,6 +128,12 @@
     "pauseButton": "Pausieren",
     "resumeButton": "Fortsetzen",
     "suffix": "(pausiert)",
+    "taskNote": "Aufgabe pausiert",
+    "taskPauseButton": "Aufgabe pausieren",
+    "taskResumeButton": "Aufgabe fortsetzen",
+    "taskHint": "Pausiert seit {at} von {by}: Für diese Aufgabe vergibt Quine keine neuen Jobs (kein Plan, kein Build, keine Nachbesserung, keine CI-Reparatur, keine Wiederholung). Ein laufender Job läuft zu Ende; nach dem Fortsetzen macht die Aufgabe dort weiter, wo sie stand.",
+    "cardPause": "Pausieren",
+    "cardResume": "Fortsetzen",
     "hint": "Pausiert: Für dieses Projekt vergibt Quine keine neuen Jobs. Laufende Jobs laufen zu Ende, wartende starten nach dem Fortsetzen von selbst. Neue Tickets werden angenommen, Freigaben und die Abfrage der Pull Requests laufen weiter."
   },
   "card": {
@@ -163,7 +171,8 @@
     "filter": {
       "all": "Alle",
       "tickets": "Aus Tickets",
-      "blocked": "Blockiert"
+      "blocked": "Blockiert",
+      "paused": "Pausiert"
     },
     "needsPlans_one": "{count} Plan wartet auf Freigabe",
     "needsPlans_other": "{count} Pläne warten auf Freigabe",
@@ -689,6 +698,18 @@
       "label": "Abstand der Zwischensicherung",
       "description": "Der Worker sichert den Stand eines laufenden Builds alle so viele Sekunden, aber nur bei Änderungen, auf dem Branch quine-wip/<Aufgabe>; der nächste Lauf der Aufgabe macht damit weiter. 0 schaltet die Sicherung aus. Je Projekt lässt sich ein eigener Wert setzen; Änderungen wirken ohne Neustart."
     },
+    "snapshot_retentionDays": {
+      "label": "Sicherungs-Branch behalten (Tage)",
+      "description": "Quine löscht den Branch quine-wip/<Aufgabe> erst, wenn die Aufgabe so viele Tage erledigt, abgebrochen oder abgelehnt ist (bei einem Branch ohne Aufgabe: sein letzter Commit so alt ist). Der tägliche Abgleich löscht nie, solange ein Job für die Aufgabe wartet oder läuft."
+    },
+    "snapshot_retentionDaysFailed": {
+      "label": "Sicherungs-Branch gescheiterter Aufgaben behalten (Tage)",
+      "description": "Wie „Sicherungs-Branch behalten“, aber für gescheiterte Aufgaben. Sie lassen sich neu starten und setzen auf dem Zwischenstand auf; deshalb die längere Frist. Ein Neustart beginnt die Frist neu."
+    },
+    "snapshot_cleanup": {
+      "label": "Sicherungs-Branches aufräumen",
+      "description": "An: Quine löscht Sicherungs-Branches quine-wip/* nach der Frist (einmal nach dem Start, dann alle 24 Stunden). Aus: Quine löscht nie einen Branch; der Patch gescheiterter Läufe liegt ohnehin beim Server."
+    },
     "checks_mode": {
       "label": "Prüfungen vor dem Push",
       "description": "Keine lokalen Prüfungen: Der Agent führt keine Tests und keinen Typecheck aus, die CI prüft (schnell, mehr rote Pull Requests). Agent prüft selbst (Standard): Der Agent lässt die Tests der geänderten Pakete laufen, wie in AGENTS.md beschrieben. Worker erzwingt Prüfung: wie „Agent prüft selbst“; zusätzlich führt der Worker nach dem Lauf den Prüfbefehl in der Sandbox aus, lässt bei Rot nachbessern und pusht bei bleibendem Rot nicht. Gilt für Bau und CI-Reparatur, nicht für Plan und Review.",
@@ -788,7 +809,7 @@
       },
       "snapshot": {
         "title": "Sicherung",
-        "description": "Zwischenstände laufender Aufgaben sichern, damit nach einem Abbruch nichts verloren geht."
+        "description": "Zwischenstände laufender Aufgaben sichern, damit nach einem Abbruch nichts verloren geht. Übrig gebliebene Sicherungs-Branches räumt Quine nach einer Frist täglich auf."
       },
       "checks": {
         "title": "Prüfungen vor dem Push",
