@@ -85,9 +85,10 @@ describe("Projekt pausieren: Anzeige", () => {
     expect(pausedOf(settings)("p1")).toBe(true);
   });
 
-  it("Board-Notiz „Projekt pausiert“ nur für wartende Aufgaben pausierter Projekte", () => {
+  it("Karten pausierter Projekte tragen die Markierung, aber keine Notiz je Karte", () => {
     const [column] = groupBoard([task(), task({ id: "t2", projectId: "p2" })], { t: tDe, paused: pausedOf(settings) });
-    expect(column?.tasks.map((e) => cardNote(tDe, e, NOW))).toEqual([tDe("pause.note"), ""]);
+    expect(column?.tasks.map((e) => cardNote(tDe, e, NOW))).toEqual(["", ""]);
+    expect(column?.tasks.map((e) => e.paused)).toEqual([true, undefined]);
     const entry = (status: TaskView["status"]) => ({ task: task({ status }), blocked: false, blockerRefs: [], paused: true });
     expect(cardNote(tDe, entry("running"), NOW)).not.toBe(tDe("pause.note"));
     expect(cardNote(tDe, entry("done"), NOW)).toBe("");

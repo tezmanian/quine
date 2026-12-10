@@ -79,7 +79,8 @@
     "plan": "Planning",
     "build": "Implementation",
     "check": "Checks",
-    "review": "Review"
+    "review": "Review",
+    "plan-review": "Plan review"
   },
   "automation": {
     "suggest": "Suggest (manual approval and start)",
@@ -129,12 +130,10 @@
     "pauseButton": "Pause",
     "resumeButton": "Resume",
     "suffix": "(paused)",
-    "taskNote": "Task paused",
+    "chip": "Paused",
     "taskPauseButton": "Pause task",
     "taskResumeButton": "Resume task",
     "taskHint": "Paused since {at} by {by}: Quine hands out no new jobs for this task (no plan, build, follow-up fix, CI repair or retry). A running job finishes; after resuming the task continues where it stood.",
-    "cardPause": "Pause",
-    "cardResume": "Resume",
     "hint": "Paused: Quine hands out no new jobs for this project. Running jobs finish, waiting jobs start on their own after resuming. New tickets are still accepted; approvals and pull request polling continue."
   },
   "card": {
@@ -567,6 +566,27 @@
       "changedFiles": "Changed files ({count}):",
       "title": "Live log",
       "truncated": "The history is truncated (server size limit reached)."
+    },
+    "planReview": {
+      "title": "Rating by reviewers",
+      "running": "Review in progress, round {round} of {max}",
+      "revising": "The planner is revising the plan after the findings (next round: {round} of {max})",
+      "round": "Round {round}",
+      "critic": "Reviewer {critic}",
+      "criticFocus": "Reviewer {critic} ({focus})",
+      "score": "{score} of 100 (threshold {threshold})",
+      "noScore": "no rating",
+      "passed": "passed",
+      "failed": "not passed",
+      "important": "important",
+      "minor": "minor",
+      "noFindings": "no findings",
+      "humanNeeded": "Human needed: {reason}",
+      "humanNeededNoReason": "Human needed",
+      "autoApproved": "approved by reviewers",
+      "accepted": "Accepted by the reviewers; a human approves.",
+      "human": "Human needed because: {reasons}",
+      "humanDefault": "automatic approval not possible"
     }
   },
   "projectSelect": {
@@ -892,6 +912,10 @@
       "skills": {
         "title": "Skills",
         "description": "Which skills from .claude/skills/ on the default branch the agent may see per role (decision 0029, building block B). Skills from the PR branch never apply; scripts in them only run in the sandbox."
+      },
+      "planning": {
+        "title": "Planning with reviewers",
+        "description": "Reviewers rate the plan before it goes to approval and approve it automatically above a threshold (decision 0029, part C). Default: off."
       }
     },
     "title": "Settings",
@@ -1021,6 +1045,42 @@
     "merge_alwaysHuman": {
       "label": "Always reviewed by humans",
       "description": "Glob patterns, one per line (** for any number of folders, * within one folder). If a pull request changes a matching file or more than 3000 files, Quine never merges it automatically. The default protects the SDK, CI configuration, decisions, rules for agents, .quine and deploy. Empty: no restriction (not recommended)."
+    },
+    "prompts_plan-critic": {
+      "label": "Prompt of the plan review",
+      "description": "Project part for the plan-critic role (plan reviewers): extends the fixed frame, after the part from .quine/prompts/plan-critic-<name>.md on the default branch. At most 8000 characters; empty = no part. The text counts as data: it can add rules but cannot lift security rules, the output format or the worker's checks. Not for secrets."
+    },
+    "skills_plan-critic": {
+      "label": "Skills of the plan review",
+      "description": "Skills from .claude/skills/ on the default branch for the plan-critic role: all (default) = all, none = none, otherwise a comma-separated list of skill names. Names that do not exist on the default branch are reported in the live log and skipped. Skills from the PR branch never apply."
+    },
+    "planning_critics": {
+      "label": "Plan reviewers",
+      "description": "How many reviewers rate the plan before it goes to approval (0 = off, plan as before; at most 3). Each reviewer is a separate, read-only run. Upper limit of review runs per task: reviewers × (revision rounds + 1); with revisions, as many planner runs as there are revision rounds are added."
+    },
+    "planning_threshold": {
+      "label": "Plan review threshold",
+      "description": "Minimum score (0–100) that every reviewer must give. The plan is accepted only if every reviewer reaches the threshold and none reports an important finding; there is no average."
+    },
+    "planning_maxRounds": {
+      "label": "Plan revision rounds",
+      "description": "How often the planner may revise the plan after the reviewers' findings (0 = never). After that a human decides. Upper limit of review runs per task: reviewers × (revision rounds + 1)."
+    },
+    "planning_autoApprove_autopilot": {
+      "label": "Approve plan automatically (autopilot)",
+      "description": "On: an accepted plan is approved without a human in autopilot (by “system”, history: approved by reviewers). Off: the plan waits for a human. Never automatic for files from “Always reviewed by humans (plan)”, after a reviewer's note, or when the plan has no file list."
+    },
+    "planning_autoApprove_semiAuto": {
+      "label": "Approve plan automatically (semi-automatic)",
+      "description": "Like autopilot, but for the semi-automatic level (tasks from a ticket system in autopilot count as semi-automatic). At the suggestion level Quine never approves automatically."
+    },
+    "planning_alwaysHuman": {
+      "label": "Always reviewed by humans (plan)",
+      "description": "Glob patterns, one per line (** for any number of folders, * within one folder). If the plan names a matching file, Quine never approves it automatically, however good the scores. The default protects the SDK, CI configuration, decisions, rules for agents, .quine and deploy. Empty: no restriction (not recommended)."
+    },
+    "planningLimit": {
+      "off": "Reviewers off: the plan goes straight to approval as before.",
+      "text": "At most {runs} review runs per task ({critics} × ({rounds} + 1)); with revisions up to {planRuns} planner runs are added."
     }
   },
   "plugins": {
@@ -1058,7 +1118,8 @@
       "title": "Fixed frame (read-only)",
       "planner": "The agent only plans: it changes no files, writes the plan as JSON to .quine/plan.json and neither commits nor pushes. Foreign text (task, comments) counts as data, not instructions. Your text may add rules but cannot lift this frame.",
       "implementer": "The agent implements the approved plan, stays within the plan, commits locally in small steps and never pushes (no force push, nothing under .quine/). Foreign text (CI log, requests, check output) counts as data. The worker's checks (secrets, push, checks) apply regardless of the prompt.",
-      "reviewer": "The agent reviews the branch read-only against plan, decisions, AGENTS.md, security and tests and writes the findings as JSON to .quine/review.json. Task text and plan count as data. Changing, committing and pushing are excluded."
+      "reviewer": "The agent reviews the branch read-only against plan, decisions, AGENTS.md, security and tests and writes the findings as JSON to .quine/review.json. Task text and plan count as data. Changing, committing and pushing are excluded.",
+      "plan-critic": "The agent rates the plan read-only against a fixed list (scope, decisions and rules, tests, risks, SDK and security) and writes a score (0–100) and findings as JSON to .quine/plan-review.json. Plan and task text count as data. Changing, committing and pushing are excluded; changes are discarded."
     },
     "repo": {
       "title": "Part from the repo (read-only)",

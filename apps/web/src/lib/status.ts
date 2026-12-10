@@ -18,7 +18,7 @@ export const automationLabel = (automation: string, t: TFunction): string => tOr
 export const RUN_STATUSES: readonly string[] = ["queued", "running", "succeeded", "failed", "cancelled", "limit-paused"];
 export const runStatusLabel = (status: string, t: TFunction): string => tOr(t, `runStatus.${status}`, status);
 
-export const PHASES: readonly string[] = ["analyze", "plan", "build", "check", "review"];
+export const PHASES: readonly string[] = ["analyze", "plan", "plan-review", "build", "check", "review"];
 export const phaseLabel = (phase: string, t: TFunction): string => tOr(t, `phase.${phase}`, phase);
 
 /** Gruppen der Zustände für Farbe und Chip (Board und Aufgabenseite benutzen dieselbe Zuordnung). */

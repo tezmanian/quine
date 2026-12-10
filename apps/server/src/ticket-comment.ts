@@ -133,10 +133,13 @@ export const LABEL_INSTRUCTIONS = [
 ].join("\n");
 
 /** Kommentar mit dem Plan zur Freigabe. Reine Funktion; Länge höchstens `MAX_COMMENT`, Kopf, Link und Markierung bleiben immer. */
-export function planComment(plan: Plan, task: Pick<Task, "id">, webPublicUrl: string, labelDecision = false): string {
+export function planComment(plan: Plan, task: Pick<Task, "id">, webPublicUrl: string, labelDecision = false, reviews = ""): string {
   const url = `${webPublicUrl.replace(/\/+$/, "")}/tasks/${task.id}`;
-  const head = "## Plan zur Freigabe\n\n";
-  const tail = `${labelDecision ? `\n\n${LABEL_INSTRUCTIONS}` : ""}\n\nAufgabe in der Web-UI: ${url}\n\n${marker("plan", task.id, plan.id)}`;
+  // Hat die Planprüfung den Plan automatisch freigegeben (Entscheidung 0029 C), gibt es nichts mehr zu entscheiden.
+  const byReviewers = plan.approval?.by === "system" && plan.approval.decision === "approved";
+  const head = byReviewers ? "## Plan, freigegeben durch Prüfer\n\n" : "## Plan zur Freigabe\n\n";
+  const approvalNote = byReviewers ? `\n\nFreigegeben durch Prüfer (${oneLine(plan.approval?.comment ?? "")}).` : "";
+  const tail = `${approvalNote}${labelDecision && !byReviewers ? `\n\n${LABEL_INSTRUCTIONS}` : ""}\n\nAufgabe in der Web-UI: ${url}\n\n${marker("plan", task.id, plan.id)}`;
   const summary = neutralize(plan.summary).trim();
   const content = [
     `### Zusammenfassung\n\n${summary === "" ? "–" : summary}`,
@@ -144,6 +147,7 @@ export function planComment(plan: Plan, task: Pick<Task, "id">, webPublicUrl: st
     `### Betroffene Dateien\n\n${list(plan.files, false)}`,
     `### Tests\n\n${list(plan.tests, false)}`,
     `### Risiken\n\n${list(plan.risks, false)}`,
+    ...(reviews.trim() === "" ? [] : [`### Bewertungen der Prüfer\n\n${reviews}`]),
   ].join("\n\n");
   if (head.length + content.length + tail.length <= MAX_COMMENT) return `${head}${content}${tail}`;
   const note = `\n\n${PLAN_TRUNCATED_NOTE}`;

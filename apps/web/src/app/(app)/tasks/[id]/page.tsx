@@ -12,7 +12,7 @@ import { canPauseTask } from "@/lib/pause";
 import { TaskSteps } from "@/components/task-steps";
 import { getT } from "@/i18n/server";
 import { TaskTimeline } from "@/components/task-timeline";
-import { getProject, getRunReview, getSettings, getTask, getUserNames, listPlans, listRuns, listTasks } from "@/lib/api";
+import { getPlanReview, getProject, getRunReview, getSettings, getTask, getUserNames, listPlans, listRuns, listTasks } from "@/lib/api";
 import { AutoMergeHint } from "@/components/auto-merge-hint";
 import { DependencyWarnings } from "@/components/dependency-warnings";
 import { externalBlockerText } from "@/lib/board";
@@ -54,6 +54,10 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
   ]);
   // Ergebnisse des Review-Agenten (Läufe der Phase review); ein Fehler hier darf die Seite nicht verhindern.
   const reviews = (await Promise.all(runs.filter((r) => r.phase === "review" && r.status === "succeeded").map((r) => getRunReview(r.id).catch(() => undefined)))).filter((r): r is NonNullable<typeof r> => r !== undefined);
+
+  // Bewertungen der Prüfer zum aktuellen Plan (Entscheidung 0029 C); ein Fehler hier darf die Seite nicht verhindern.
+  const lastPlan = plans.at(-1);
+  const planReview = lastPlan ? await getPlanReview(lastPlan.id).catch(() => undefined) : undefined;
 
   const ref = taskRef(task);
   const steps = buildSteps({ status: task.status, sourceKind: task.source.kind, runs, plans }, t);
@@ -122,7 +126,7 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
 
       <div className="grid gap-6 min-[1100px]:grid-cols-[minmax(0,1fr)_320px]">
         <div className="min-w-0 space-y-6">
-          {current ? <PlanCard taskId={id} plan={current} number={plans.length} createdAt={times.get(current.id)} status={task.status} sourceKind={task.source.kind} /> : <p className="text-sm text-muted-foreground">{t("task.noPlan")}</p>}
+          {current ? <PlanCard taskId={id} plan={current} review={planReview} number={plans.length} createdAt={times.get(current.id)} status={task.status} sourceKind={task.source.kind} /> : <p className="text-sm text-muted-foreground">{t("task.noPlan")}</p>}
           {older.length > 0 && (
             <section className="space-y-2" aria-label={t("task.olderPlans")}>
               <h2 className="text-sm font-semibold">{t("task.olderPlans")}</h2>

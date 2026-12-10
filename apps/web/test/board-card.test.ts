@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { tDe } from "./helpers/i18n";
-import { cardNote, jobNote, priorityChip, shortDuration, statusChipText, ticketNumber } from "@/lib/board-card";
+import { tDe, tEn } from "./helpers/i18n";
+import { cardNote, cardPauseControl, jobNote, taskPausedChip, priorityChip, shortDuration, statusChipText, ticketNumber } from "@/lib/board-card";
 import type { BoardTask } from "@/lib/board";
 import type { TaskView } from "@/lib/types";
 
@@ -101,9 +101,25 @@ describe("jobNote", () => {
 describe("cardNote: pausierte Aufgabe", () => {
   const paused = { at: "2026-12-10T09:00:00.000Z", by: "ada" };
   const e = (t: TaskView) => ({ ...entry(t), taskPaused: true as const });
-  it("zeigt „Aufgabe pausiert“ statt Wartezeit", () => {
-    expect(cardNote(tDe, e(task({ status: "awaiting-approval", updatedAt: ago(3 * H), paused })), NOW)).toBe("Aufgabe pausiert");
-    expect(cardNote(tDe, e(task({ status: "failed", paused })), NOW)).toBe("Aufgabe pausiert");
+  it("zeigt keine Wartezeit und keinen Text doppelt (der Chip „Pausiert“ sagt es)", () => {
+    expect(cardNote(tDe, e(task({ status: "awaiting-approval", updatedAt: ago(3 * H), paused })), NOW)).toBe("");
+    expect(cardNote(tDe, e(task({ status: "failed", paused })), NOW)).toBe("");
+  });
+  it("Chip „Pausiert“ je Zustand, de und en", () => {
+    expect(taskPausedChip(tDe, e(task({ status: "queued", paused })))).toBe("Pausiert");
+    expect(taskPausedChip(tEn, e(task({ status: "running", paused })))).toBe("Paused");
+    expect(taskPausedChip(tDe, e(task({ status: "done", paused })))).toBeUndefined();
+    expect(taskPausedChip(tDe, entry(task({ status: "queued" })))).toBeUndefined();
+  });
+  it("Knopf je Zustand: pause, resume, keiner (Endzustand, Projekt pausiert)", () => {
+    expect(cardPauseControl(task({ status: "queued" }), false)).toBe("pause");
+    expect(cardPauseControl(task({ status: "queued", paused }), false)).toBe("resume");
+    expect(cardPauseControl(task({ status: "done" }), false)).toBeUndefined();
+    expect(cardPauseControl(task({ status: "queued" }), true)).toBeUndefined();
+    expect(cardPauseControl(task({ status: "queued", paused }), true)).toBeUndefined();
+  });
+  it("Projektpause: keine Notiz „Projekt pausiert“ je Karte", () => {
+    expect(cardNote(tDe, { ...entry(task({ status: "queued" })), paused: true }, NOW)).toBe("");
   });
   it("ein laufender Job zeigt weiter die Laufzeit; Endzustände zeigen nichts", () => {
     expect(cardNote(tDe, e(task({ status: "running", runningSince: ago(5 * MIN), paused })), NOW)).toBe("5 min");

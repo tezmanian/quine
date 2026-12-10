@@ -7,7 +7,7 @@ import type { SettingsHistoryEntry } from "./types";
  * Repo nicht) und dem Teil aus der Einstellung `prompts.<rolle>` (bearbeitbar).
  */
 
-export const PROMPT_ROLES = ["planner", "implementer", "reviewer"] as const;
+export const PROMPT_ROLES = ["planner", "plan-critic", "implementer", "reviewer"] as const;
 export type PromptRole = (typeof PROMPT_ROLES)[number];
 
 /** Schlüssel der Einstellung zur Rolle */
@@ -18,7 +18,8 @@ export function roleOfKey(key: string): PromptRole | undefined {
   return PROMPT_ROLES.find((r) => promptKey(r) === key);
 }
 
-export const repoPromptPath = (role: PromptRole): string => `.quine/prompts/${role}.md`;
+/** Pfad der Repo-Datei; Prüfer des Plans haben je Datei einen Prüfer: `plan-critic-<name>.md` (Entscheidung 0029 C) */
+export const repoPromptPath = (role: PromptRole): string => (role === "plan-critic" ? ".quine/prompts/plan-critic-<name>.md" : `.quine/prompts/${role}.md`);
 
 /** Link zur Datei im Repo (`<url>/blob/HEAD/<pfad>`, wie GitHub und GitLab ihn kennen); ohne http(s)-URL `undefined`. */
 export function repoPromptLink(repoUrl: string | undefined, role: PromptRole): string | undefined {
@@ -32,6 +33,8 @@ export function repoPromptLink(repoUrl: string | undefined, role: PromptRole): s
   if (url.protocol !== "https:" && url.protocol !== "http:") return undefined;
   const path = url.pathname.replace(/\/+$/, "").replace(/\.git$/, "");
   if (path === "") return undefined;
+  // Für Prüfer gibt es keine feste Datei: Link auf den Ordner
+  if (role === "plan-critic") return `${url.origin}${path}/tree/HEAD/.quine/prompts`;
   return `${url.origin}${path}/blob/HEAD/${repoPromptPath(role)}`;
 }
 
