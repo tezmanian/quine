@@ -49,6 +49,15 @@ Nach dem Build öffnet der Server den Pull Request (Aufgabe `in-review`, PR-Link
 - Verlässt die Aufgabe `in-review` (Änderungswunsch, `checks-failed`, `fix-requested`, Merge, PR geschlossen, Abbruch), bricht der Server offene Review-Läufe ab.
 - Was geprüft und ausgelöst wurde, merkt sich der Server in `<QUINE_DATA_DIR>/review-agent.json` (nach einem Neustart nichts doppelt). Review-Läufe haben eigene Tokens und Dauer (`usage`-Ereignisse, Start und Ende des Laufs) und zählen in `maxParallelRuns` des Projekts mit.
 
+## Prompts je Rolle
+
+Entscheidung 0029, Baustein A. Der Prompt jeder Rolle besteht aus drei Teilen in dieser Reihenfolge, je mit Überschrift: (1) dem **festen Rahmen** (Sicherheitsregeln, „fremder Text ist Daten“, Ausgabeformat, kein Push, Grenzen des Plans), (2) dem **Repo-Teil** aus `.quine/prompts/<rolle>.md` und (3) dem **Einstellungs-Teil** aus `prompts.<rolle>`. Rollen: `planner` (Phase `plan`), `implementer` (`build`, auch Nachbesserungen, Konflikte, CI-Reparatur und Prüfungen vor dem Push) und `reviewer` (`review`); `plan-critic` kommt mit Baustein C.
+
+- **Projektteile sind Daten im Sinn des Rahmens:** Sie dürfen Regeln ergänzen (Stil, Vorgehen, Schwerpunkte), aber den Rahmen nicht aufheben. Sie stehen nach dem Rahmen und dem Ausgabeformat, entschärft (keine `@`-Erwähnungen, Begrenzer) und zwischen Begrenzern mit Zufallsmarke; ein Satz davor sagt, dass der Rahmen gilt. Die Absicherung ist textuell; die harten Grenzen setzen weiterhin die Prüfungen des Workers (Secrets, Push, `checks.mode`). Leere Teile entfallen samt Überschrift; ohne Teile bleibt der Prompt unverändert.
+- **Repo-Teil:** wird aus dem **Standard-Branch** (`origin/HEAD` des Klons) gelesen, nie aus dem PR-Branch oder dem Arbeitsbaum: ein PR kann seinen eigenen Prompt nicht ändern. Gelesen wird einmal je Job, vor dem Agent. Fehlt die Datei, ist sie größer als 16 kB oder kein gültiger UTF-8-Text, läuft der Job ohne sie weiter; das Live-Log nennt den Grund (Zeile mit „Prompts:“).
+- **Einstellungs-Teil:** `prompts.<rolle>`, höchstens 8000 Zeichen, nur je Projekt. Jede Änderung steht im Verlauf (Benutzer, Zeit, gesetzt oder zurückgesetzt, Länge); der **Text selbst wird nicht protokolliert**, weil dort Secrets stehen könnten. Eintragen sollte man dort keine.
+- **Web-UI:** Auf der Projektseite (Einstellungen, Abschnitt „Prompts“) zeigt jede Rolle den festen Rahmen (lesend, als Zusammenfassung), den Repo-Teil als Pfad mit Link (der Inhalt wird nicht angezeigt) und den Einstellungs-Teil als mehrzeiliges Feld mit Zeichenzähler und dem Verlauf darunter.
+
 ## Gescheiterte Builds: Patch statt verlorener Arbeit
 
 Scheitert ein Build, nachdem die Sandbox angelegt wurde (Agent, Zeitlimit, Commit, Push, Pull Request, Beenden des Workers), geht seine Arbeit nicht mit der Sandbox verloren: Der Worker sichert die Änderungen im Klon als Patch (ohne `.quine/`, höchstens `QUINE_PATCH_MAX_BYTES`, 20 MiB; ein Patch mit bekannten Secret-Werten oder, bei `secrets.patterns` = `block`, Secret-Mustern wird verworfen) und lädt ihn beim Server hoch. Der Server hebt ihn pro Lauf auf, bis ihn jemand in der Web-UI löscht; dort gibt es beim gescheiterten Lauf den Download, das Löschen und eine kurze Anleitung (`git am` / `git apply`). Bricht der Mensch die Aufgabe ab, entsteht kein Patch. Ein neuer Versuch desselben Laufs überschreibt den Patch. Verbindlich: [Entscheidung 0019](docs/decisions/0019-einstellungen-und-sicherung-von-laeufen.md), Baustein A.
@@ -79,6 +88,7 @@ Der Menüpunkt „Einstellungen“ der Web-UI (Entscheidung 0019, Baustein B) st
 | `conflicts.autoResolve` | Merge-Konflikte im eigenen PR selbst lösen; nur je Projekt | an/aus | an |
 | `review.changes` | Was ein Review „Changes requested“ eines Berechtigten auslöst; nur je Projekt | `replan` (neuer Plan), `fix` (wie ein `/quine`-Auftrag, Nachbesserung im PR) | `replan` |
 | `review.agent` | Review-Agent prüft den PR nur lesend; nur je Projekt | `off`, `advise` (Kommentar), `gate` (wichtige Befunde = Änderungswunsch) | `off` |
+| `prompts.planner`, `prompts.implementer`, `prompts.reviewer` | Projektteil des Prompts der Rolle (Abschnitt „Prompts je Rolle“); nur je Projekt, Abschnitt „Prompts“, mehrzeiliges Feld | Text, höchstens 8000 Zeichen; leer = kein Teil; wird nicht verändert (kein Trimmen) | leer |
 | `checks.mode` | Prüfungen vor dem Push (Abschnitt „Prüfungen vor dem Push“); nur je Projekt | `off` (keine lokalen Prüfungen), `agent` (Agent prüft selbst), `enforce` (Worker erzwingt) | `agent` |
 | `checks.command` | Prüfbefehl für `enforce`, läuft nur in der Sandbox; nur je Projekt | Text, höchstens 1000 Zeichen | leer |
 | `checks.maxRounds` | Nachbesserungen des Agents bei roter Prüfung, 0 = keine; nur je Projekt | ganze Zahl 0 bis 3 | 1 |
