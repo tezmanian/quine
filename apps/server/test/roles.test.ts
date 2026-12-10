@@ -75,7 +75,7 @@ describe("Rollenzuordnung", () => {
     const expectAccess = (method: string, path: string, role: UserRole): void => expect([method, path, accessFor(method, path)]).toEqual([method, path, role]);
     for (const p of ["/api/projects", "/api/tasks", "/api/plans", "/api/runs", "/api/runs/x/events", "/api/tasks/x/runs"]) expectAccess("GET", p, "viewer");
     expectAccess("GET", "/api/users", "admin");
-    for (const p of ["/api/tasks", "/api/tasks/x/cancel", "/api/tasks/x/request-changes", "/api/tasks/x/retry", "/api/tasks/x/start", "/api/plans/x/approve", "/api/plans/x/reject"]) {
+    for (const p of ["/api/tasks", "/api/tasks/x/cancel", "/api/tasks/x/request-changes", "/api/tasks/x/retry", "/api/tasks/x/start", "/api/tasks/x/ignore-dependency", "/api/plans/x/approve", "/api/plans/x/reject"]) {
       expectAccess("POST", p, "member");
     }
     expectAccess("POST", "/api/projects", "admin");

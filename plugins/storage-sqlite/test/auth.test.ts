@@ -189,3 +189,21 @@ describe("Passwort-Hashes (Entscheidung 0023)", () => {
     await expect(auth.credentials.insert(credential({ id: "nobody", login: "x" }))).rejects.toThrow(/FOREIGN KEY/);
   });
 });
+
+describe("Task.ignoredDependencies", () => {
+  it("Round-Trip; ältere Aufgaben haben keins; Spalte ist angelegt", async () => {
+    const path = tempDbPath();
+    const storage = await openStorage({ path });
+    await seedParents(storage);
+    const without = await storage.tasks.insert(task({ id: "t-old" }));
+    expect("ignoredDependencies" in without).toBe(false);
+    const withIgnored = await storage.tasks.insert(task({ id: "t-ign", ignoredDependencies: ["d1", "d2"] }));
+    expect(withIgnored.ignoredDependencies).toEqual(["d1", "d2"]);
+    const updated = await storage.tasks.update("t-old", { ignoredDependencies: ["d3"] });
+    expect(updated.ignoredDependencies).toEqual(["d3"]);
+    expect((await storage.tasks.get("t-old"))?.ignoredDependencies).toEqual(["d3"]);
+    const raw = new Database(path, { readonly: true });
+    const cols = raw.prepare("pragma table_info(tasks)").all().map((r) => (r as { name: string }).name);
+    expect(cols).toContain("ignored_dependencies");
+  });
+});

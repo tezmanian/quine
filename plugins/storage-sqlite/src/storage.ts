@@ -85,7 +85,7 @@ class Provider implements SqliteStorage {
     this.scope = inTransaction ? (work) => Promise.resolve().then(work) : (work) => mutex.run(work);
     const json = (...keys: string[]): ReadonlySet<string> => new Set(keys);
     this.projects = new SqliteRepo<Project>("Projekt", db, projects, json(), this.scope);
-    this.tasks = new SqliteRepo<Task>("Aufgabe", db, tasks, json("source", "dependsOn"), this.scope);
+    this.tasks = new SqliteRepo<Task>("Aufgabe", db, tasks, json("source", "dependsOn", "ignoredDependencies"), this.scope);
     this.plans = new SqliteRepo<Plan>(
       "Plan",
       db,

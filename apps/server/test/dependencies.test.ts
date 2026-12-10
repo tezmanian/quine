@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Task } from "@quine/plugin-sdk";
-import { cycleComment, dependencyRef, dependencyState, findCycle, mapBlockers, mergeDependsOn, planWaitComment, priorityFromLabels, replanComment, replanTrigger, shortRef, stalePlanReason, waitComment, waitItems, waitKey } from "../src/dependencies.js";
+import { canIgnore, cycleComment, dependencyEndedComment, dependencyRef, isDependencySatisfied, dependencyState, findCycle, mapBlockers, mergeDependsOn, planWaitComment, priorityFromLabels, replanComment, replanTrigger, shortRef, stalePlanReason, waitComment, waitItems, waitKey } from "../src/dependencies.js";
 
 const task = (id: string, over: Partial<Task> = {}): Task => ({
   id,
@@ -38,10 +38,10 @@ describe("mapBlockers", () => {
       { externalId: "x/y#8", closed: true },
       { externalId: "x/y#9", closed: false },
     ], all);
-    expect(mapped).toEqual({ deps: ["2"], external: ["x/y#9"] });
+    expect(mapped).toEqual({ deps: ["2"], external: ["x/y#9"], completed: [] });
   });
   it("Aufgaben ohne Tracker-Quelle zählen nicht", () => {
-    expect(mapBlockers(all[0] as Task, [{ externalId: "a/b#3", closed: false }], all)).toEqual({ deps: [], external: ["a/b#3"] });
+    expect(mapBlockers(all[0] as Task, [{ externalId: "a/b#3", closed: false }], all)).toEqual({ deps: [], external: ["a/b#3"], completed: [] });
   });
 });
 
@@ -127,6 +127,24 @@ describe("stalePlanReason", () => {
 });
 
 describe("replanComment, replanTrigger, planWaitComment", () => {
+  it("ignoriert nach dem Plan (nicht done) → veraltet; ohne ignoredAfterPlan, ohne Plan-Zeitpunkt oder doppelt mit done → keine Doppelzählung", () => {
+    const dep = task("1", { status: "cancelled", updatedAt: "2026-12-07T13:00:00.000Z" });
+    const input = { dependencies: [dep], planFinishedAt: "2026-12-07T12:00:00.000Z", planExternal: [], openExternal: [] };
+    const done = (id: string, updatedAt: string) => task(id, { status: "done", updatedAt });
+    expect(stalePlanReason({ ...input, ignoredAfterPlan: new Set(["1"]) })).toEqual({ dependencies: [dep], external: [] });
+    expect(stalePlanReason({ ...input, ignoredAfterPlan: new Set() })).toBeUndefined();
+    expect(stalePlanReason({ ...input, planFinishedAt: undefined, ignoredAfterPlan: new Set(["1"]) })).toBeUndefined();
+    const both = task("2", { status: "cancelled" });
+    expect(stalePlanReason({ ...input, dependencies: [both], ticketCompleted: new Set(["2"]), ignoredAfterPlan: new Set(["2"]) })?.dependencies).toEqual([both]);
+    const merged = done("3", "2026-12-07T13:00:00.000Z");
+    expect(stalePlanReason({ ...input, dependencies: [merged], ignoredAfterPlan: new Set(["3"]) })?.dependencies).toEqual([merged]);
+  });
+
+  it("replanComment nennt ignorierte Abhängigkeiten", () => {
+    expect(replanComment({ merged: [], closed: [], ignored: ["#117"] })).toBe("Plan wird neu erstellt, weil #117 inzwischen ignoriert wurde");
+    expect(replanComment({ merged: [], closed: [], ignored: ["#1", "#2"] })).toBe("Plan wird neu erstellt, weil #1, #2 inzwischen ignoriert wurden");
+  });
+
   it("replanComment nennt gemergte Abhängigkeiten und geschlossene externe Blocker", () => {
     expect(replanComment({ merged: ["#31"], closed: [] })).toBe("Plan wird neu erstellt, weil #31 inzwischen gemergt ist");
     expect(replanComment({ merged: [], closed: ["other/lib#9"] })).toBe("Plan wird neu erstellt, weil other/lib#9 inzwischen geschlossen ist");
@@ -162,5 +180,55 @@ describe("replanComment, replanTrigger, planWaitComment", () => {
     const items = waitItems(self, [task("31", { status: "in-review" }), task("32", { status: "done" })], ["o/l#9"]);
     expect(planWaitComment(items)).toBe("Plane, sobald #31 gemergt ist und o/l#9 geschlossen ist");
     expect(waitKey("self", items)).toBe("waiting:self:#31 (noch nicht gemergt),o/l#9 (offen)");
+  });
+});
+
+describe("Entscheidung 0028: Schließgrund und Ignorieren", () => {
+  const all = [task("1"), task("2"), task("3")];
+  it("mapBlockers: `completed` nur bei geschlossen und Grund „completed“; „not_planned“, fehlender Grund und offen zählen nicht", () => {
+    const mapped = mapBlockers(all[0] as Task, [
+      { externalId: "a/b#2", closed: true, closeReason: "completed" },
+      { externalId: "a/b#3", closed: true, closeReason: "not_planned" },
+    ], all);
+    expect(mapped.deps).toEqual(["2", "3"]);
+    expect(mapped.completed).toEqual(["2"]);
+    expect(mapBlockers(all[0] as Task, [{ externalId: "a/b#2", closed: true }], all).completed).toEqual([]);
+    expect(mapBlockers(all[0] as Task, [{ externalId: "a/b#2", closed: false, closeReason: "completed" }], all).completed).toEqual([]);
+  });
+
+  it("isDependencySatisfied: done, Ticket completed oder ignoriert; abgebrochen allein nicht", () => {
+    const none = new Set<string>();
+    expect(isDependencySatisfied(task("s"), task("d", { status: "done" }), none)).toBe(true);
+    expect(isDependencySatisfied(task("s"), task("d", { status: "cancelled" }), new Set(["d"]))).toBe(true);
+    expect(isDependencySatisfied(task("s", { ignoredDependencies: ["d"] }), task("d", { status: "failed" }), none)).toBe(true);
+    expect(isDependencySatisfied(task("s"), task("d", { status: "cancelled" }), none)).toBe(false);
+    expect(isDependencySatisfied(task("s", { ignoredDependencies: ["x"] }), task("d", { status: "cancelled" }), none)).toBe(false);
+  });
+
+  it("canIgnore: nur cancelled, rejected, failed", () => {
+    expect(["cancelled", "rejected", "failed"].every((s) => canIgnore(s as Task["status"]))).toBe(true);
+    expect(["new", "planning", "queued", "running", "in-review", "done"].some((s) => canIgnore(s as Task["status"]))).toBe(false);
+  });
+
+  it("waitItems: erfüllte und ignorierte Abhängigkeiten erzeugen keinen Eintrag", () => {
+    const self = task("s", { ignoredDependencies: ["c"] });
+    const deps = [task("a", { status: "done" }), task("b", { status: "cancelled" }), task("c", { status: "failed" }), task("d", { status: "rejected" })];
+    expect(waitItems(self, deps, [], new Set(["b"]))).toEqual([{ ref: "#d", state: "abgelehnt" }]);
+    expect(waitItems(self, deps, []).map((i) => i.ref)).toEqual(["#b", "#d"]);
+  });
+
+  it("stalePlanReason: per Ticket erfüllte Abhängigkeit nach dem Plan zählt, schon beim Plan erfüllte nicht", () => {
+    const dep = task("d", { status: "cancelled", updatedAt: "2026-12-07T09:00:00.000Z" });
+    const base = { dependencies: [dep], planFinishedAt: "2026-12-07T10:00:00.000Z", planExternal: [], openExternal: [] };
+    expect(stalePlanReason({ ...base, ticketCompleted: new Set(["d"]), planTicketCompleted: [] })?.dependencies).toEqual([dep]);
+    expect(stalePlanReason({ ...base, ticketCompleted: new Set(["d"]), planTicketCompleted: ["d"] })).toBeUndefined();
+    expect(stalePlanReason(base)).toBeUndefined();
+  });
+
+  it("dependencyEndedComment: Zustandswort je Status, Referenz entschärft", () => {
+    expect(dependencyEndedComment("#117", "cancelled")).toBe("#117 wurde abgebrochen; ignorieren in der Web-UI oder Ticket schließen");
+    expect(dependencyEndedComment("#117", "rejected")).toContain("wurde abgelehnt");
+    expect(dependencyEndedComment("#117", "failed")).toContain("ist fehlgeschlagen");
+    expect(dependencyEndedComment("@evil/x#1", "cancelled")).not.toContain("@evil");
   });
 });

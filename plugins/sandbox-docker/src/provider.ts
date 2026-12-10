@@ -89,6 +89,8 @@ export interface DockerSandboxDeps {
   killGraceMs?: number;
   log?: Logger;
   newId?: () => Id;
+  /** Uhr in ms (Standard `Date.now`); Tests steuern damit die Sperrzeit nach einem gescheiterten Neubau. */
+  now?: () => number;
 }
 
 const quiet: Logger = { debug() {}, info() {}, warn() {}, error() {} };
@@ -100,6 +102,8 @@ type ExecResult = { code: number; stdout: string; stderr: string };
 const SLOW_MS = 10 * 60_000;
 const FAST_MS = 60_000;
 const BUILD_MS = 30 * 60_000;
+/** Nach gescheitertem Neubau eines veralteten Images wird so lange nicht erneut gebaut (je Image, nur im Speicher). */
+export const REBUILD_BACKOFF_MS = 30 * 60_000;
 
 /**
  * `SandboxProvider` mit Docker. Je Lauf entstehen:
@@ -125,6 +129,9 @@ export class DockerSandboxProvider implements SandboxProvider {
   private readonly killGraceMs: number;
   private readonly destroyed = new Set<Id>();
   private readonly builds = new Map<string, Promise<void>>();
+  private readonly now: () => number;
+  /** Image → Zeitpunkt, bis zu dem nach gescheitertem Neubau mit dem vorhandenen Image gearbeitet wird */
+  private readonly rebuildBlockedUntil = new Map<string, number>();
 
   constructor(config: DockerSandboxConfig, deps: DockerSandboxDeps = {}) {
     this.config = config;
@@ -132,6 +139,7 @@ export class DockerSandboxProvider implements SandboxProvider {
     this.run = deps.runner ?? spawnRunner;
     this.log = deps.log ?? quiet;
     this.newId = deps.newId ?? (() => uuidv7());
+    this.now = deps.now ?? Date.now;
     this.readiness = deps.readiness ?? { attempts: 30, delayMs: 300 };
     this.stream = deps.streamRunner ?? nodeStreamRunner;
     this.spawnGraceMs = deps.spawnGraceMs ?? 20_000;
@@ -383,7 +391,7 @@ export class DockerSandboxProvider implements SandboxProvider {
   /** Führt `docker …` aus und wirft bei Fehlern mit der Ausgabe (geschwärzt). */
   private async must(args: string[], timeoutMs: number, what: string): Promise<RunResult> {
     const r = await this.docker(args, timeoutMs);
-    if (r.code !== 0) throw new SandboxError("create_failed", `${what} fehlgeschlagen: ${excerpt(r.stderr || r.stdout)}`);
+    if (r.code !== 0) throw new SandboxError("create_failed", `${what} fehlgeschlagen: ${excerpt(r.stderr || r.stdout, 3, 500, END)}`);
     return r;
   }
 
@@ -408,19 +416,41 @@ export class DockerSandboxProvider implements SandboxProvider {
   /** Das Standard-Image wird bei Bedarf aus `image/` gebaut, einmal gleichzeitig. Andere Images holt Docker selbst. */
   private async ensureImage(image: string): Promise<void> {
     if (image !== DEFAULT_IMAGE || !this.config.autoBuildImage) return;
+    // Sperrzeit nach gescheitertem Neubau: direkt mit dem vorhandenen Image weiterarbeiten, ohne Bau und ohne weitere Warnung.
+    const blockedUntil = this.rebuildBlockedUntil.get(image);
+    if (blockedUntil !== undefined) {
+      if (this.now() < blockedUntil) return;
+      this.rebuildBlockedUntil.delete(image);
+    }
     let build = this.builds.get(image);
     if (!build) {
       build = (async () => {
         const present = await this.docker(["image", "inspect", "--format", `{{index .Config.Labels "${IMAGE_REVISION_LABEL}"}}`, image], FAST_MS);
+        let outdated: { found: string } | undefined;
         if (present.code === 0) {
           const found = present.stdout.trim();
           if (found === IMAGE_REVISION) return;
-          this.log.warn("Sandbox-Image ist veraltet (ohne Chromium für Playwright), wird neu gebaut", { image, gefunden: found === "" ? "(ohne Kennzeichnung)" : found, erwartet: IMAGE_REVISION });
+          outdated = { found: found === "" ? "(ohne Kennzeichnung)" : found };
+          this.log.warn("Sandbox-Image ist veraltet (ohne Chromium für Playwright), wird neu gebaut", { image, gefunden: outdated.found, erwartet: IMAGE_REVISION });
         } else {
           this.log.info("Sandbox-Image fehlt, wird gebaut (dauert beim ersten Mal einige Minuten)", { image });
         }
         const r = await this.docker(["build", "--tag", image, IMAGE_DIR], BUILD_MS);
-        if (r.code !== 0) throw new SandboxError("image_failed", `Image ${image} konnte nicht gebaut werden: ${excerpt(r.stderr || r.stdout)}`);
+        const output = buildLog(r);
+        if (r.code === 0) {
+          this.log.info("Sandbox-Image gebaut", { image, ausgabe: output });
+          return;
+        }
+        this.log.warn("Bau des Sandbox-Images fehlgeschlagen", { image, code: r.code, ausgabe: output });
+        // Ende-Auszug: Bei Docker steht die Ursache am Ende der Ausgabe.
+        const cause = excerpt(r.stderr || r.stdout, 3, 500, END);
+        if (outdated) {
+          // Rückfall: mit dem vorhandenen Image weiterarbeiten; erst nach der Sperrzeit wird erneut gebaut.
+          this.rebuildBlockedUntil.set(image, this.now() + REBUILD_BACKOFF_MS);
+          this.log.warn("Neubau fehlgeschlagen, arbeite mit vorhandenem Image weiter", { image, gefunden: outdated.found, erwartet: IMAGE_REVISION, ursache: cause });
+          return;
+        }
+        throw new SandboxError("image_failed", `Image ${image} konnte nicht gebaut werden: ${cause}`);
       })().finally(() => this.builds.delete(image));
       this.builds.set(image, build);
     }
@@ -442,10 +472,20 @@ export class DockerSandboxProvider implements SandboxProvider {
     const r = await this.docker(["inspect", "--format", "{{.State.Running}}", container], FAST_MS);
     if (r.code !== 0 || r.stdout.trim() !== "true") {
       const logs = await this.docker(["logs", "--tail", "20", container], FAST_MS);
-      throw new SandboxError("create_failed", `Container läuft nicht: ${excerpt(logs.stderr || logs.stdout || r.stderr)}`);
+      throw new SandboxError("create_failed", `Container läuft nicht: ${excerpt(logs.stderr || logs.stdout || r.stderr, 3, 500, END)}`);
     }
   }
 }
+
+/** Ausgabe von `docker build` (stdout und stderr) fürs Log: geschwärzt, höchstens die letzten 200 Zeilen und 20 KB. */
+function buildLog(r: RunResult): string {
+  const lines = redact([r.stdout, r.stderr].filter((t) => t.trim() !== "").join("\n")).split(/\r?\n/);
+  const tail = lines.slice(-200).join("\n");
+  return tail.length > 20_000 ? `...${tail.slice(-20_000)}` : tail;
+}
+
+/** Docker-Ausgaben: Auszug vom Ende (siehe `excerpt`). Vorn bleibt es dort, wo eine kurze Meldung vorn steht (Erreichbarkeit, Proxy, Aufräumen, git). */
+const END = { from: "end" } as const;
 
 /** Namen, die der Docker-Client selbst auswertet: Wer sie setzt, würde nicht nur den Prozess im Container, sondern den Client verändern. */
 const RESERVED_ENV = /^(DOCKER_.*|PATH|PATHEXT|HOME|USERPROFILE|APPDATA|LOCALAPPDATA|SYSTEMROOT|SYSTEMDRIVE|WINDIR|COMSPEC|TEMP|TMP|TMPDIR|XDG_.*|SSH_.*|HTTP_PROXY|HTTPS_PROXY|NO_PROXY|http_proxy|https_proxy|no_proxy|LD_.*)$/;

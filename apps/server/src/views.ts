@@ -1,11 +1,14 @@
 import type { Id, Run, StorageProvider, Task, TaskStatus } from "@quine/plugin-sdk";
-import { SYNCABLE } from "./dependencies.js";
+import { SYNCABLE, canIgnore } from "./dependencies.js";
+import type { IgnoredEntry } from "./dependency-ignore-log.js";
 import { latestPullRequest, type PullRequestRef } from "./pull-requests.js";
 
 /** Eine Abhängigkeit, die nicht mehr `done` werden kann, solange niemand eingreift. */
 export interface BlockedBy {
   id: Id;
   status: TaskStatus;
+  /** Darf ein Mensch die Abhängigkeit ignorieren (Blocker `cancelled`, `rejected` oder `failed`; Entscheidung 0028)? */
+  ignorable: boolean;
 }
 
 /** Aufgabe, wie die API sie ausliefert: mit `blockedBy`. */
@@ -18,6 +21,8 @@ export type TaskView = Task & {
   createdByName?: string;
   /** Start des laufenden Laufs (für die Laufzeit auf der Karte); fehlt, wenn kein Lauf läuft */
   runningSince?: string;
+  /** Wer wann welche Abhängigkeit ignoriert hat (Entscheidung 0028), älteste zuerst */
+  ignoredLog: IgnoredEntry[];
   /** Archiviert nach `board.archiveAfterDays` (Regel: archive.ts); das Board blendet solche Aufgaben aus */
   archived: boolean;
 };
@@ -25,19 +30,25 @@ export type TaskView = Task & {
 /** Ist die Aufgabe archiviert? */
 export type ArchivedOf = (task: Task) => boolean;
 
+/** Liefert, wer wann welche Abhängigkeit einer Aufgabe ignoriert hat. */
+export type IgnoredLogOf = (taskId: Id) => Promise<IgnoredEntry[]>;
+
+/** Ist das Ticket der Abhängigkeit `depId` (Blocker von `taskId`) „completed“ geschlossen? */
+export type TicketCompletedOf = (taskId: Id, depId: Id) => boolean;
+
 /** Liefert die externen Blocker einer Aufgabe (Zustand der Ticket-Annahme). */
 export type ExternalBlockersOf = (taskId: Id) => Promise<string[]>;
 
-const DEAD_ENDS: ReadonlySet<TaskStatus> = new Set(["cancelled", "failed"]);
+const DEAD_ENDS: ReadonlySet<TaskStatus> = new Set(["cancelled", "rejected", "failed"]);
 const SETTLED: ReadonlySet<TaskStatus> = new Set(["done", "cancelled"]);
 
 /**
- * Ergänzt `blockedBy`: die Abhängigkeiten mit Status `cancelled` oder `failed`.
- * Solche Aufgaben bleiben stehen (der Build wartet auf `done`) und werden nicht
- * automatisch abgebrochen; die UI zeigt, woran es hängt. Erledigte und abgebrochene
- * Aufgaben sind nicht mehr blockiert.
+ * Ergänzt `blockedBy`: die Abhängigkeiten mit Status `cancelled`, `rejected` oder `failed`, die weder ignoriert noch per Ticket
+ * („completed“ geschlossen) erfüllt sind. Solche Aufgaben bleiben stehen und werden nicht automatisch abgebrochen; die UI zeigt,
+ * woran es hängt, und bietet „Abhängigkeit ignorieren“ an (`ignorable`, Entscheidung 0028). Erledigte und abgebrochene Aufgaben
+ * sind nicht mehr blockiert.
  */
-export async function taskViews(storage: StorageProvider, tasks: Task[], externalBlockers?: ExternalBlockersOf, archived: ArchivedOf = () => false): Promise<TaskView[]> {
+export async function taskViews(storage: StorageProvider, tasks: Task[], externalBlockers?: ExternalBlockersOf, archived: ArchivedOf = () => false, ignoredLog?: IgnoredLogOf, ticketCompleted?: TicketCompletedOf): Promise<TaskView[]> {
   const known = new Map<Id, TaskStatus | undefined>();
   const statusOf = async (id: Id): Promise<TaskStatus | undefined> => {
     if (!known.has(id)) known.set(id, (await storage.tasks.get(id))?.status);
@@ -49,7 +60,9 @@ export async function taskViews(storage: StorageProvider, tasks: Task[], externa
     if (!SETTLED.has(task.status)) {
       for (const id of task.dependsOn) {
         const status = await statusOf(id);
-        if (status !== undefined && DEAD_ENDS.has(status)) blockedBy.push({ id, status });
+        if (status === undefined || !DEAD_ENDS.has(status)) continue;
+        if (task.ignoredDependencies?.includes(id) || ticketCompleted?.(task.id, id)) continue;
+        blockedBy.push({ id, status, ignorable: canIgnore(status) });
       }
     }
     const runs = await storage.runs.list({ taskId: task.id });
@@ -60,6 +73,7 @@ export async function taskViews(storage: StorageProvider, tasks: Task[], externa
     views.push({
       ...task,
       blockedBy,
+      ignoredLog: ignoredLog ? await ignoredLog(task.id) : [],
       archived: archived(task),
       ...(runningSince ? { runningSince } : {}),
       externalBlockers: external,
@@ -70,8 +84,8 @@ export async function taskViews(storage: StorageProvider, tasks: Task[], externa
   return views;
 }
 
-export async function taskView(storage: StorageProvider, task: Task, externalBlockers?: ExternalBlockersOf, archived?: ArchivedOf): Promise<TaskView> {
-  return (await taskViews(storage, [task], externalBlockers, archived))[0] as TaskView;
+export async function taskView(storage: StorageProvider, task: Task, externalBlockers?: ExternalBlockersOf, archived?: ArchivedOf, ignoredLog?: IgnoredLogOf, ticketCompleted?: TicketCompletedOf): Promise<TaskView> {
+  return (await taskViews(storage, [task], externalBlockers, archived, ignoredLog, ticketCompleted))[0] as TaskView;
 }
 
 /** Lauf, wie `GET /api/runs/:id` ihn ausliefert: mit Angabe zum Patch (aus der Datei, nicht aus der Datenbank). */

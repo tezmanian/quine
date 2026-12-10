@@ -11,7 +11,10 @@ import { TaskSteps } from "@/components/task-steps";
 import { getT } from "@/i18n/server";
 import { TaskTimeline } from "@/components/task-timeline";
 import { getProject, getRunReview, getSettings, getTask, getUserNames, listPlans, listRuns, listTasks } from "@/lib/api";
+import { DependencyWarnings } from "@/components/dependency-warnings";
 import { externalBlockerText } from "@/lib/board";
+import { dependencyWarnings } from "@/lib/dependency-warning";
+import { ticketNumber } from "@/lib/board-card";
 import { showsPatch } from "@/lib/patch";
 import { ServerError } from "@/lib/server-client";
 import { GROUP_CHIP, automationLabel, statusChip, statusLabel } from "@/lib/status";
@@ -51,7 +54,12 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
 
   const ref = taskRef(task);
   const steps = buildSteps({ status: task.status, sourceKind: task.source.kind, runs, plans }, t);
-  const timeline = buildTimeline(t, task, runs, plans, reviews, names);
+  const byId = new Map(allTasks.map((x) => [x.id, x]));
+  const warnings = dependencyWarnings(t, task, byId);
+  const timeline = buildTimeline(t, task, runs, plans, reviews, names, (depId) => {
+    const dep = byId.get(depId);
+    return (dep && ticketNumber(dep)) ?? depId.slice(0, 8);
+  });
   const times = planTimes(plans, runs);
   const blocking = blockedTasks(id, allTasks);
   const current = plans.at(-1);
@@ -67,6 +75,8 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
   return (
     <div className="space-y-6">
       <LiveRefresh taskId={id} />
+
+      <DependencyWarnings taskId={id} warnings={warnings} />
 
       <header className="space-y-3">
         <p className="text-sm text-muted-foreground">

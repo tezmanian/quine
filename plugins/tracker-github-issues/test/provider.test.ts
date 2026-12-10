@@ -395,6 +395,26 @@ describe("listBlockers", () => {
     expect(seen[0]?.auth).toBe(`token ${TOKEN}`);
   });
 
+  it.each([
+    ["completed", { closeReason: "completed" }],
+    ["not_planned", { closeReason: "not_planned" }],
+  ])("geschlossen mit state_reason %s: closeReason", async (reason, expected) => {
+    server.use(http.get(PATH, () => HttpResponse.json([blocker(1, { state: "closed", state_reason: reason })])));
+    expect(await provider().listBlockers("acme/widgets#5")).toEqual([{ externalId: "acme/widgets#1", closed: true, ...expected }]);
+  });
+
+  it.each([
+    ["reopened", { state: "closed", state_reason: "reopened" }],
+    ["fehlend", { state: "closed" }],
+    ["unbekannt", { state: "closed", state_reason: "duplicate" }],
+    ["offen mit completed", { state: "open", state_reason: "completed" }],
+  ])("state_reason %s: kein closeReason (gilt nicht als erledigt)", async (_name, over) => {
+    server.use(http.get(PATH, () => HttpResponse.json([blocker(1, over)])));
+    const [b] = await provider().listBlockers("acme/widgets#5");
+    expect(b).toBeDefined();
+    expect("closeReason" in (b ?? {})).toBe(false);
+  });
+
   it("folgt dem Seitenumbruch", async () => {
     server.use(
       http.get(PATH, async ({ request }) => {

@@ -26,7 +26,7 @@ describe("Verbindung und Migration", () => {
       .all()
       .map((r) => (r as { name: string }).name);
     expect(names).toEqual(["auth_states", "evidence", "jobs", "plans", "projects", "runs", "sessions", "tasks", "user_credentials", "user_identities", "users"]);
-    expect(raw.prepare("select count(*) as n from __drizzle_migrations").get()).toEqual({ n: 5 });
+    expect(raw.prepare("select count(*) as n from __drizzle_migrations").get()).toEqual({ n: 6 });
     raw.close();
   });
 

@@ -42,6 +42,8 @@ export const tasks = sqliteTable(
     priority: integer("priority").notNull(),
     /** JSON: Id[] */
     dependsOn: text("depends_on").notNull(),
+    /** JSON: Id[]; NULL = keine ignorierten Abhängigkeiten (ältere Aufgaben) */
+    ignoredDependencies: text("ignored_dependencies"),
     /** Wer die Aufgabe angelegt hat (Benutzer-ID, `system`, `github:<login>`); NULL bei älteren Aufgaben */
     createdBy: text("created_by"),
     createdAt: text("created_at").notNull(),

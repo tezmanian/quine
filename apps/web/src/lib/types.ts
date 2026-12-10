@@ -2,7 +2,10 @@ import type { AgentEvent, Plan, Project, Run, Task } from "@quine/plugin-sdk";
 
 /** Aufgabe, wie die API des Servers sie ausliefert (`blockedBy`, `externalBlockers` und der PR des jüngsten Laufs kommen dazu). */
 export type TaskView = Task & {
-  blockedBy: { id: string; status: string }[];
+  /** `ignorable`: Der Blocker ist abgebrochen, abgelehnt oder fehlgeschlagen und darf ignoriert werden (Entscheidung 0028); fehlt bei älteren Servern */
+  blockedBy: { id: string; status: string; ignorable?: boolean }[];
+  /** Wer wann welche Abhängigkeit ignoriert hat; fehlt bei älteren Servern */
+  ignoredLog?: { dependencyId: string; by: string; at: string }[];
   /** Offene Blocker aus dem Ticket ohne Quine-Aufgabe (`externalId`s); fehlt bei älteren Servern */
   externalBlockers?: string[];
   /** Anzeigename, wenn `createdBy` die ID eines Benutzers ist (nur mit auth-Plugin) */
@@ -169,6 +172,7 @@ export type UserRoleName = "viewer" | "member" | "admin";
 export type UiActionName =
   | "createTask"
   | "decidePlan"
+  | "ignoreDependency"
   | "cancelTask"
   | "retryTask"
   | "startTask"
