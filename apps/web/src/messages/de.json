@@ -769,6 +769,14 @@
       "label": "Zeitgrenze der Prüfung (Minuten)",
       "description": "Dauert ein Prüflauf länger, bricht der Worker ihn ab; die Prüfung gilt dann als rot. Gespeichert wird in Minuten."
     },
+    "ci_foreignRerun": {
+      "label": "Rote CI an fremden Paketen nur neu starten",
+      "description": "An (Standard): Sind alle roten CI-Läufe eines Pull Requests von Quine Läufe zu Paketen, die der PR nicht ändert, und ist derselbe Lauf auf dem letzten Commit des Standard-Branches grün, repariert Quine nicht, sondern startet die Läufe einmal neu und schreibt einen Hinweis in den PR. Wird derselbe Lauf wieder rot, gilt die normale Reparatur. Aus: jede rote CI wird wie bisher behandelt."
+    },
+    "ci_packageDirs": {
+      "label": "Paketordner des Repos",
+      "description": "Kommagetrennte Muster der Paketwurzeln (z. B. apps/*, packages/*). Quine ordnet damit geänderte Dateien und rote CI-Läufe Paketen zu, um fremde, wackelnde Tests zu erkennen. Ist ein roter Lauf keinem Paket zuzuordnen, gilt er als eigener."
+    },
     "ci_maxFixAttempts": {
       "label": "Reparaturversuche bei roter CI",
       "description": "Ist die CI im Pull Request von Quine nach einem Neustart weiter rot, setzt Quine bis zu so viele Reparatur-Jobs auf den Branch an. Danach kommt ein Kommentar „bitte ansehen“ (einmal je Commit). 0 schaltet die Reparatur aus."

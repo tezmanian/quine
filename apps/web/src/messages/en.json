@@ -769,6 +769,14 @@
       "label": "Time limit of the check (minutes)",
       "description": "If a check run takes longer, the worker aborts it; the check then counts as red. Stored in minutes."
     },
+    "ci_foreignRerun": {
+      "label": "Only restart red CI on foreign packages",
+      "description": "On (default): if every red CI run of a Quine pull request belongs to a package the PR does not change, and the same run is green on the latest commit of the default branch, Quine does not repair but restarts the runs once and leaves a note in the PR. If the same run turns red again, the normal repair applies. Off: every red CI is handled as before."
+    },
+    "ci_packageDirs": {
+      "label": "Package folders of the repo",
+      "description": "Comma-separated patterns of package roots (e.g. apps/*, packages/*). Quine uses them to assign changed files and red CI runs to packages in order to spot foreign, flaky tests. A red run that cannot be assigned to a package counts as the PR's own."
+    },
     "ci_maxFixAttempts": {
       "label": "Repair attempts on red CI",
       "description": "If CI in Quine's pull request is still red after a restart, Quine schedules up to this many repair jobs on the branch. After that a \"please take a look\" comment follows (once per commit). 0 turns repair off."

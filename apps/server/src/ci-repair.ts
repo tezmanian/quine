@@ -2,11 +2,13 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import type { CheckRun, Id, Logger, Project, ScmProvider, Task } from "@quine/plugin-sdk";
+import { allOutside, changedPackages, classify, packagesOfRun, parsePackageDirs, type FailedRun } from "./ci-foreign.js";
+import type { FlakyTests } from "./flaky-tests.js";
 import { MAX_EXCERPT, MAX_FAILURES, buildFailures, neutralizeLog, type Failure, type FailureInput } from "./ci-log.js";
 import type { TrackerRegistry } from "./intake.js";
 import type { PullRequestRef, ScmEntry } from "./pull-requests.js";
 import { MAX_PENDING, MAX_REFS, MAX_REVIEW_TEXT } from "./quine-commands.js";
-import { REGISTRY, type IntSettingDef, type SettingsService } from "./settings.js";
+import { REGISTRY, type BoolSettingDef, type IntSettingDef, type SettingsService, type StringSettingDef } from "./settings.js";
 import { withMarker } from "./ticket-comment.js";
 import type { UnitOfWork } from "./unit.js";
 import type { TaskWorkflow } from "./workflow.js";
@@ -22,6 +24,13 @@ import type { TaskWorkflow } from "./workflow.js";
  *  3. weiter rot: bis `ci.maxFixAttempts` (je Projekt) Reparatur-Jobs (`fix-requested` → `queued`, `fix` mit `kind: "ci"` im Payload);
  *  4. danach ein Kommentar „bitte ansehen“, einmal je Commit.
  *
+ * Vorher (Fremd-Prüfung, `ci.foreignRerun`): Liegen ALLE roten Läufe außerhalb der vom PR geänderten Pakete (`ci.packageDirs`) und ist
+ * derselbe Lauf auf dem letzten Commit des Standard-Branches grün, gibt es keine Reparatur: einmal `rerunFailedChecks` und ein Hinweis
+ * im PR (Zustand `rerun-foreign`; die Wackler-Liste `flaky.json` zählt mit). Wird derselbe Lauf danach wieder rot, gilt die normale
+ * Reparatur; ein zweiter Neustart je Commit findet nie statt. Fehlt dem SCM-Plugin eine Methode (`listPullRequestFiles`,
+ * `getCommitChecks`) oder wirft es, bleibt es beim bisherigen Verhalten. `getBranchHead?(repoUrl, branch?)` ist (noch) nicht im SDK
+ * (Vorschlag in inbox/): Fehlt sie bei einem Fremd-Kandidaten, wird die Reparatur nur ausgelassen und ein Hinweis geschrieben.
+ *
  * Reihenfolge gegen Doppeltes: Erst der Merker in `<dataDir>/ci.json` (atomar), dann die Aktion. Stürzt der Server dazwischen ab,
  * fehlt höchstens ein Kommentar oder ein Neustart; nie läuft etwas doppelt. Ein Reparatur-Job geht nicht verloren: Der Merker
  * `pendingFix` bleibt, bis der Job vergeben ist, und die Umstellung nach `queued` wird bei der nächsten Abfrage nachgeholt.
@@ -31,6 +40,8 @@ import type { TaskWorkflow } from "./workflow.js";
 /** Wartezeit nach dem Neustart, bis ohne neue Läufe trotzdem weitergemacht wird (Läufe gingen verloren oder der Neustart blieb aus). */
 export const RERUN_WAIT_MS = 30 * 60_000;
 
+const FOREIGN_SETTING = REGISTRY.find((e): e is BoolSettingDef => e.key === "ci.foreignRerun" && e.type === "bool");
+const PACKAGE_DIRS_SETTING = REGISTRY.find((e): e is StringSettingDef => e.key === "ci.packageDirs" && e.type === "string");
 const FIX_SETTING = REGISTRY.find((e): e is IntSettingDef => e.key === "ci.maxFixAttempts" && e.type === "int");
 
 const failureSchema = z.object({ name: z.string(), url: z.string().optional(), log: z.string() });
@@ -70,11 +81,13 @@ export type FeedbackFix = z.infer<typeof feedbackFixSchema>;
 export type ReviewAgentFix = z.infer<typeof reviewAgentFixSchema>;
 
 const commitSchema = z.object({
-  state: z.enum(["rerun-requested", "repaired", "commented"]),
+  state: z.enum(["rerun-requested", "repaired", "commented", "rerun-foreign", "cleared"]),
   /** Zeitpunkt des Neustarts (Uhr des Servers) */
   rerunAt: z.string().optional(),
   /** IDs aller Läufe, die beim Neustart schon sichtbar waren */
   seenRunIds: z.array(z.string()).optional(),
+  /** Namen der roten Läufe beim Neustart (`rerun-requested`, `rerun-foreign`) */
+  failedNames: z.array(z.string()).optional(),
 });
 export const taskSchema = z.object({
   handledCommits: z.record(commitSchema).default({}),
@@ -99,6 +112,8 @@ export interface CiRepairDeps {
   log: Logger;
   /** Nur für Tests: andere Wartezeit nach dem Neustart */
   rerunWaitMs?: number;
+  /** Liste bekannter Wackler; ohne sie wird nicht gezählt */
+  flaky?: Pick<FlakyTests, "record">;
 }
 
 const firstLine = (text: string): string => (text.split(/\r?\n/, 1)[0] ?? "").slice(0, 300);
@@ -121,6 +136,9 @@ export function latestRuns(runs: readonly CheckRun[]): CheckRun[] {
 }
 
 const isFailure = (run: CheckRun): boolean => run.status === "completed" && (run.conclusion === "failure" || run.conclusion === "timed_out");
+
+/** Zusatzmethode, die (noch) nicht im SDK steht (Vorschlag in inbox/2026-12-10-ci-wackler-main-kopf.md) */
+type WithBranchHead = { getBranchHead?: (repoUrl: string, branch?: string) => Promise<{ sha: string }> };
 
 type Checking = ScmProvider & Required<Pick<ScmProvider, "getChecks">>;
 const hasChecks = (scm: ScmProvider): scm is Checking => typeof scm.getChecks === "function";
@@ -175,9 +193,9 @@ export class CiRepair {
     if (counted.length === 0) return;
     if (counted.some((r) => r.status !== "completed")) return; // erst auswerten, wenn alles durch ist
     const commit = taskState?.handledCommits[headSha];
-    if (commit?.state === "repaired" || commit?.state === "commented") return;
+    if (commit?.state === "repaired" || commit?.state === "commented" || commit?.state === "cleared") return;
 
-    if (commit?.state === "rerun-requested") {
+    if (commit?.state === "rerun-requested" || commit?.state === "rerun-foreign") {
       const seen = new Set(commit.seenRunIds ?? []);
       const fresh = counted.filter((r) => !seen.has(r.id));
       if (fresh.length === 0) {
@@ -193,19 +211,35 @@ export class CiRepair {
     }
 
     const failed = counted.filter(isFailure);
-    if (failed.length === 0) return; // grün (auch nach dem Neustart): erledigt
+    if (failed.length === 0) {
+      // grün (auch nach dem Neustart): erledigt; ein Lauf, der nach dem Neustart grün wurde, ist ein Wackler (bei `rerun-foreign` schon gezählt)
+      if (commit !== undefined) {
+        const fresh = counted.some((r) => !(commit.seenRunIds ?? []).includes(r.id));
+        await this.mutate((s) => {
+          const c = this.taskOf(s, task.id).handledCommits[headSha];
+          if (c) c.state = "cleared";
+        });
+        if (commit.state === "rerun-requested" && fresh) await this.deps.flaky?.record(project.id, commit.failedNames ?? []);
+      }
+      return;
+    }
+
+    // Fremde, wackelnde Tests: nicht reparieren (einmal neu starten, nur ohne bisherigen Neustart je Commit)
+    if (commit === undefined || (commit.state === "rerun-foreign" && failed.some((r) => !(commit.failedNames ?? []).includes(r.name)))) {
+      if ((await this.checkForeign(scm, task, project, pr, headSha, runs, failed, commit === undefined)) === "handled") return;
+    }
 
     if (commit === undefined && typeof scm.rerunFailedChecks === "function") {
-      if (await this.requestRerun(scm, task, project, pr, headSha, runs)) return;
+      if (await this.requestRerun(scm, task, project, pr, headSha, runs, failed)) return;
     }
     await this.repairOrComment(scm, task, project, pr, headSha, failed);
   }
 
   /** Erster Fehlschlag: Merker, dann Neustart. `true`, wenn der Neustart läuft; `false`, wenn er nicht möglich ist (weiter mit Reparatur). */
-  private async requestRerun(scm: Checking, task: Task, project: Project, pr: PullRequestRef, headSha: string, runs: readonly CheckRun[]): Promise<boolean> {
+  private async requestRerun(scm: Checking, task: Task, project: Project, pr: PullRequestRef, headSha: string, runs: readonly CheckRun[], failed: readonly CheckRun[]): Promise<boolean> {
     await this.mutate((s) => {
       const t = this.taskOf(s, task.id);
-      t.handledCommits[headSha] = { state: "rerun-requested", rerunAt: this.deps.now().toISOString(), seenRunIds: runs.map((r) => r.id) };
+      t.handledCommits[headSha] = { state: "rerun-requested", rerunAt: this.deps.now().toISOString(), seenRunIds: runs.map((r) => r.id), failedNames: failed.map((r) => r.name) };
     });
     try {
       await scm.rerunFailedChecks?.(project.repoUrl, pr.number);
@@ -228,6 +262,91 @@ export class CiRepair {
     // Ein Ereignis im Verlauf der Aufgabe gibt es im SDK nicht (kein Status ändert sich): Log und Merker (`rerunAt`) in ci.json.
     this.deps.log.info("CI ist rot: fehlgeschlagene Läufe werden einmal neu gestartet", { taskId: task.id, pr: pr.number, commit: headSha.slice(0, 12) });
     return true;
+  }
+
+  /**
+   * Fremd-Prüfung (siehe Kopfkommentar). `handled`: Der Commit ist behandelt (Hinweis geschrieben, ggf. neu gestartet), keine Reparatur.
+   * `own`: normales Verhalten. Merker zuerst, dann Neustart, dann Hinweis.
+   */
+  private async checkForeign(scm: Checking, task: Task, project: Project, pr: PullRequestRef, headSha: string, runs: readonly CheckRun[], failed: readonly CheckRun[], allowRerun: boolean): Promise<"handled" | "own"> {
+    if (!FOREIGN_SETTING || !this.deps.settings.resolve(FOREIGN_SETTING, project.id).value) return "own";
+    const key = `${project.id}:foreign`;
+    const warnOnce = (text: string, extra: Record<string, unknown> = {}): void => {
+      if (this.warnedStale.has(key)) return;
+      this.warnedStale.add(key);
+      this.deps.log.warn(text, { taskId: task.id, ...extra });
+    };
+    if (typeof scm.listPullRequestFiles !== "function" || typeof scm.getCommitChecks !== "function") {
+      warnOnce("Fremd-Prüfung der roten CI nicht möglich: dem SCM-Plugin fehlt listPullRequestFiles oder getCommitChecks");
+      return "own";
+    }
+    let candidates: FailedRun[];
+    try {
+      const dirs = parsePackageDirs(PACKAGE_DIRS_SETTING ? this.deps.settings.resolve(PACKAGE_DIRS_SETTING, project.id).value : "");
+      const changed = changedPackages(await scm.listPullRequestFiles(project.repoUrl, pr.number), dirs);
+      const logs = await this.collectLogs(scm, project, failed);
+      candidates = failed.map((r) => ({ name: r.name, packages: packagesOfRun(r.name, logs.find((l) => l.name === r.name)?.log ?? "", dirs) }));
+      if (!allOutside(candidates, changed)) return "own";
+      // Ab hier ist es ein Fremd-Kandidat; Läufe auf main prüfen
+      const getHead = (scm as WithBranchHead).getBranchHead;
+      if (typeof getHead !== "function") {
+        warnOnce("Fremd-Prüfung der roten CI: dem SCM-Plugin fehlt getBranchHead (Kopf des Standard-Branches); die Reparatur wird ausgelassen");
+        await this.skipWithNote(scm, task, project, pr, headSha, failed, "Reparatur ausgelassen, CI-Neustart/Prüfung nicht möglich (Kopf des Standard-Branches unbekannt).");
+        return "handled";
+      }
+      const head = await getHead.call(scm, project.repoUrl);
+      const mainRuns = await scm.getCommitChecks(project.repoUrl, head.sha);
+      if (classify(candidates, changed, mainRuns) !== "foreign") return "own";
+    } catch (error) {
+      warnOnce("Fremd-Prüfung der roten CI ist gescheitert; es gilt das bisherige Verhalten", { message: message(error) });
+      return "own";
+    }
+
+    const names = failed.map((r) => r.name);
+    const list = names.slice(0, 10).map((n) => `\`${neutralizeLog(n).replace(/[`\r\n]/g, " ").slice(0, 100)}\``).join(", ");
+    const canRerun = allowRerun && typeof scm.rerunFailedChecks === "function";
+    if (!canRerun) {
+      await this.skipWithNote(scm, task, project, pr, headSha, failed, `Rot an ${list}, nicht Teil dieses PR${allowRerun ? "; Reparatur ausgelassen, CI-Neustart nicht möglich" : "; die CI wurde für diesen Commit schon einmal neu gestartet, Reparatur ausgelassen"}.`, true);
+      return "handled";
+    }
+    await this.mutate((s) => {
+      this.taskOf(s, task.id).handledCommits[headSha] = { state: "rerun-foreign", rerunAt: this.deps.now().toISOString(), seenRunIds: runs.map((r) => r.id), failedNames: names };
+    });
+    try {
+      await scm.rerunFailedChecks?.(project.repoUrl, pr.number);
+    } catch (error) {
+      if ((error as { status?: unknown }).status === 403) {
+        this.deps.log.warn("CI kann nicht neu gestartet werden (Token ohne Actions-Recht); die Reparatur wird ausgelassen", { taskId: task.id, message: message(error) });
+        await this.skipWithNote(scm, task, project, pr, headSha, failed, `Rot an ${list}, nicht Teil dieses PR; Reparatur ausgelassen (CI-Neustart nicht erlaubt).`, true);
+        return "handled";
+      }
+      await this.mutate((s) => {
+        delete this.taskOf(s, task.id).handledCommits[headSha];
+      }).catch(() => undefined);
+      throw error;
+    }
+    this.deps.log.info("CI ist an fremden Paketen rot: keine Reparatur, fehlgeschlagene Läufe werden einmal neu gestartet", { taskId: task.id, pr: pr.number, commit: headSha.slice(0, 12) });
+    await this.deps.flaky?.record(project.id, names);
+    await this.noteInPr(scm, task, pr, project, `Rot an ${list}, nicht Teil dieses PR, CI neu gestartet. (Commit ${headSha.slice(0, 12)})`);
+    return "handled";
+  }
+
+  /** Commit als behandelt merken (`commented`), dann Hinweis; `count`: die Wackler-Liste zählt mit (nur bei geprüftem Fremd-Fall). */
+  private async skipWithNote(scm: Checking, task: Task, project: Project, pr: PullRequestRef, headSha: string, failed: readonly CheckRun[], text: string, count = false): Promise<void> {
+    await this.mutate((s) => {
+      this.taskOf(s, task.id).handledCommits[headSha] = { state: "commented", failedNames: failed.map((r) => r.name) };
+    });
+    if (count) await this.deps.flaky?.record(project.id, failed.map((r) => r.name));
+    await this.noteInPr(scm, task, pr, project, `${text} (Commit ${headSha.slice(0, 12)})`);
+  }
+
+  /** Hinweis im PR; ein Fehler dabei ist kein Grund, die Auswertung abzubrechen (der Merker steht schon). */
+  private async noteInPr(scm: Checking, task: Task, pr: PullRequestRef, project: Project, text: string): Promise<void> {
+    try {
+      await scm.comment(project.repoUrl, pr.number, withMarker(text, "ci-foreign", task.id));
+    } catch (error) {
+      this.deps.log.warn("Hinweis zur fremden roten CI konnte nicht in den PR geschrieben werden", { taskId: task.id, message: message(error) });
+    }
   }
 
   private async repairOrComment(scm: Checking, task: Task, project: Project, pr: PullRequestRef, headSha: string, failed: readonly CheckRun[]): Promise<void> {
