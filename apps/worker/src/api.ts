@@ -60,9 +60,17 @@ export interface ReviewFinding {
   scope?: "plan" | "beyond";
 }
 
+/** Ein Punkt der Prüfliste des Review-Agenten */
+export interface ReviewChecked {
+  item: string;
+  ok: boolean;
+  note: string;
+}
+
 /** Ergebnis eines review-Jobs: Befunde, oder ein Hinweis, wenn die Datei des Agenten fehlte oder ungültig war */
 export interface ReviewReport {
   findings?: ReviewFinding[];
+  checked?: ReviewChecked[];
   notice?: string;
 }
 
