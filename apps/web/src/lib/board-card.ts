@@ -65,13 +65,15 @@ const WAITS_FOR_JOB: ReadonlySet<string> = new Set(["planning", "awaiting-approv
  * wartender Freigabe, „CI läuft“/„CI rot“ bei offenem PR in „In Prüfung“. Reihenfolge: Blocker, Laufzeit, Freigabe-Alter, CI.
  * Fehlt `pullRequest.ci` (der Server liefert es nicht), bleibt die Notiz leer.
  */
-export function cardNote(t: TFunction, entry: Pick<BoardTask, "task" | "blocked" | "blockerRefs" | "paused">, now: Date): string {
+export function cardNote(t: TFunction, entry: Pick<BoardTask, "task" | "blocked" | "blockerRefs" | "paused" | "taskPaused">, now: Date): string {
   const { task } = entry;
   if (entry.blockerRefs.length > 0) return t("card.on", { refs: entry.blockerRefs.join(", ") });
   if (task.status === "running" && task.runningSince) {
     const ms = now.getTime() - Date.parse(task.runningSince);
     if (Number.isFinite(ms)) return shortDuration(Math.max(0, ms));
   }
+  // Pausierte Aufgabe (nicht in Endzuständen): zeigt das statt der Wartezeit; ein laufender Job läuft zu Ende und zeigt seine Laufzeit.
+  if (entry.taskPaused === true && task.status !== "done" && task.status !== "cancelled") return t("pause.taskNote");
   // Pausiertes Projekt: Aufgaben, die auf einen neuen Job warten, zeigen das statt der Wartezeit (laufende und beendete nicht).
   if (entry.paused === true && WAITS_FOR_JOB.has(task.status)) return t("pause.note");
   if (task.status === "awaiting-approval") {
