@@ -46,9 +46,21 @@ export const findingSchema = z
     file: z.string().max(MAX_FILE),
     line: z.number().int().min(1).max(10_000_000).optional(),
     reason: z.string().max(MAX_REASON),
+    /** Einordnung (`review.changes = auto`): `plan` = nur Tests, Doku oder Umfang innerhalb des freigegebenen Plans, `beyond` = darüber hinaus; fehlt = `beyond` */
+    scope: z.enum(["plan", "beyond"]).optional(),
   })
   .strict();
 export type Finding = z.infer<typeof findingSchema>;
+
+/**
+ * Einordnung der wichtigen Befunde für `review.changes = auto`: `fix` = alle wichtigen Befunde sind `scope: "plan"` (direkt nachbessern),
+ * `replan` = mindestens einer ist `beyond` oder ohne Einordnung (sicher: neuer Plan), `none` = keine wichtigen Befunde. Reine Funktion.
+ */
+export function classifyFindings(findings: readonly Pick<Finding, "severity" | "scope">[]): "fix" | "replan" | "none" {
+  const important = findings.filter((f) => f.severity === "important");
+  if (important.length === 0) return "none";
+  return important.every((f) => f.scope === "plan") ? "fix" : "replan";
+}
 
 /** `review` im Ergebnis eines review-Jobs: Befunde, oder ein Hinweis, wenn die Datei des Agenten fehlte oder ungültig war */
 export const reviewResultSchema = z
@@ -93,6 +105,7 @@ export type ReviewMode = "off" | "advise" | "gate" | "fix";
 
 const MODE_DEF = REGISTRY.find((e): e is ChoiceSettingDef => e.key === "review.agent" && e.type === "choice");
 const ROUNDS_DEF = REGISTRY.find((e): e is IntSettingDef => e.key === "review.fixRounds" && e.type === "int");
+const CHANGES_DEF = REGISTRY.find((e): e is ChoiceSettingDef => e.key === "review.changes" && e.type === "choice");
 const MAX_RUNS_DEF = REGISTRY.find((e): e is IntSettingDef => e.key === "fix.maxRuns" && e.type === "int");
 const COMMIT_RE = /^[0-9a-f]{40,64}$/;
 
@@ -201,6 +214,11 @@ export class ReviewAgent {
     return value === "advise" || value === "gate" || value === "fix" ? value : "off";
   }
 
+  /** Ist `review.changes` = `auto`? Nur dann ordnet der Review-Agent die Befunde ein. */
+  private autoChanges(projectId: Id): boolean {
+    return CHANGES_DEF !== undefined && this.deps.settings.resolve(CHANGES_DEF, projectId).value === "auto";
+  }
+
   /** Ist der Review-Agent für das Projekt an? (Für den Scheduler.) */
   enabled(projectId: Id): boolean {
     return this.mode(projectId) !== "off";
@@ -277,7 +295,8 @@ export class ReviewAgent {
     if (!task || !project) return;
     await this.comment(task, project, commit, result);
     const mode = this.mode(project.id);
-    if (mode === "gate") await this.gate(task, commit, result.findings ?? []);
+    if ((mode === "gate" || mode === "fix") && this.autoChanges(project.id)) await this.autoRound(input.runId, task, project, commit, result.findings ?? []);
+    else if (mode === "gate") await this.gate(task, commit, result.findings ?? []);
     else if (mode === "fix") await this.fixRound(input.runId, task, project, commit, result.findings ?? []);
   }
 
@@ -290,6 +309,28 @@ export class ReviewAgent {
     } catch (error) {
       this.deps.log.warn("Kommentar des Review-Agenten am Pull Request fehlgeschlagen", { taskId: task.id, message: message(error) });
     }
+  }
+
+  /**
+   * `review.changes = auto` (bei `gate` und `fix`): Sind alle wichtigen Befunde `scope: "plan"` und Runden frei, wird nachgebessert
+   * (`fixRound`); sonst (mindestens ein Befund `beyond` oder ohne Einordnung, Runden oder Läufe verbraucht) läuft `gate` (neuer Plan,
+   * einmal je Aufgabe ohne Mensch; danach nur der Kommentar).
+   */
+  private async autoRound(runId: Id, task: Task, project: Project, commit: string, findings: readonly Finding[]): Promise<void> {
+    const kind = classifyFindings(findings);
+    if (kind === "none") return;
+    if (kind === "fix" && this.ci) {
+      const own = (await this.load()).tasks[task.id];
+      if (own?.fixed.includes(commit)) return;
+      const rounds = ROUNDS_DEF ? this.deps.settings.resolve(ROUNDS_DEF, project.id).value : 1;
+      const maxRuns = MAX_RUNS_DEF ? this.deps.settings.resolve(MAX_RUNS_DEF, project.id).value : 6;
+      const runs = (await this.ci.taskState(task.id))?.fixRuns ?? 0;
+      if ((own?.fixRounds ?? 0) < rounds && runs < maxRuns) {
+        await this.fixRound(runId, task, project, commit, findings);
+        return;
+      }
+    }
+    await this.gate(task, commit, findings);
   }
 
   /**

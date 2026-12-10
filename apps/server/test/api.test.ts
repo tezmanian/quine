@@ -44,6 +44,9 @@ describe("Projekte", () => {
       maxParallelRuns: 2,
     });
     const id = created.json.id;
+    // neue Projekte starten mit review.changes = auto (die Registry behält replan für bestehende Projekte)
+    const view = await h.api<{ projects: Record<string, Record<string, unknown>> }>("GET", "/api/settings");
+    expect(view.json.projects[id]).toEqual({ "review.changes": "auto" });
     expect((await h.api("GET", `/api/projects/${id}`)).json).toEqual(created.json);
     expect((await h.api<Project[]>("GET", "/api/projects")).json).toEqual([created.json]);
   });
