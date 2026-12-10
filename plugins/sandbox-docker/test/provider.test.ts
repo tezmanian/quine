@@ -590,3 +590,55 @@ describe("Image-Stand", () => {
     expect(current.calls.filter((c) => c[0] === "build")).toHaveLength(0);
   });
 });
+
+describe("Rückfall beim Image-Bau", () => {
+  const BUILD_OUT = '#0 building with "default" instance\n#5 ERROR: failed to compute cache key: "/selftest.sh": not found';
+  const failing = (label: string | undefined) => (args: string[]) => {
+    if (args[0] === "image" && args[1] === "inspect") return label === undefined ? { code: 1, stderr: "Error: No such image" } : { code: 0, stdout: `${label}\n` };
+    if (args[0] === "build") return { code: 1, stdout: "https://tok@host/x ok", stderr: BUILD_OUT };
+    return undefined;
+  };
+
+  it("veraltetes Image + Baufehler: create gelingt mit Warnung, Container startet", async () => {
+    const { provider, calls, repo, logLines } = await setupProvider({ ids: [ID1], handler: failing("1") });
+    await provider.create({ repoUrl: repo, branch: "b", networkAllow: [] });
+    expect(calls.some((c) => c[0] === "run")).toBe(true);
+    expect(logLines.some((l) => l.startsWith("warn Neubau fehlgeschlagen, arbeite mit vorhandenem Image weiter"))).toBe(true);
+    const full = logLines.find((l) => l.startsWith("warn Bau des Sandbox-Images fehlgeschlagen")) as string;
+    expect(full).toContain("building with");
+    expect(full).not.toContain("tok@");
+  });
+
+  it("das nächste create versucht den Bau erneut", async () => {
+    const { provider, calls, repo } = await setupProvider({ ids: [ID1, ID2], handler: failing("1") });
+    await provider.create({ repoUrl: repo, branch: "b", networkAllow: [] });
+    await provider.create({ repoUrl: repo, branch: "b", networkAllow: [] });
+    expect(calls.filter((c) => c[0] === "build")).toHaveLength(2);
+  });
+
+  it("fehlendes Image + Baufehler: image_failed mit dem Ende der Ausgabe, nichts bleibt zurück", async () => {
+    const { provider, workDir, repo, calls } = await setupProvider({ ids: [ID1], handler: failing(undefined) });
+    await expect(provider.create({ repoUrl: repo, branch: "b", networkAllow: [] })).rejects.toMatchObject({ code: "image_failed", message: expect.stringContaining("selftest.sh") });
+    expect(existsSync(join(workDir, ID1))).toBe(false);
+    expect(calls.some((c) => c[0] === "run")).toBe(false);
+  });
+
+  it("erfolgreicher Bau: volle Ausgabe im Log (info)", async () => {
+    let built = false;
+    const { provider, repo, logLines } = await setupProvider({
+      ids: [ID1],
+      handler: (args) => {
+        if (args[0] === "image" && args[1] === "inspect") return { code: built ? 0 : 1 };
+        if (args[0] === "build") {
+          built = true;
+          return { stdout: "Step 1 ok https://tok@host/x" };
+        }
+        return undefined;
+      },
+    });
+    await provider.create({ repoUrl: repo, branch: "b", networkAllow: [] });
+    const line = logLines.find((l) => l.startsWith("info Sandbox-Image gebaut")) as string;
+    expect(line).toContain("Step 1 ok");
+    expect(line).not.toContain("tok@");
+  });
+});
