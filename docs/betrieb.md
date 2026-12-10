@@ -68,6 +68,22 @@ Das Sandbox-Image `quine-sandbox` enthält seit Image-Stand 2 Playwright und Chr
 - **Neubau:** Ein vorhandenes Image ohne Label `quine.image.version` oder mit älterem Stand erkennt das Sandbox-Plugin als veraltet und baut es beim nächsten Start neu. Von Hand: `docker rmi quine-sandbox` (oder `pnpm --filter @quine/plugin-sandbox-docker image:build`), danach `docker compose up -d worker`. Neu bauen ist auch nötig, wenn `@playwright/test` im Repo aktualisiert wird (`ARG PLAYWRIGHT_VERSION` im Dockerfile mitziehen).
 - **Prüfung:** `docker run --rm quine-sandbox playwright --version` und `docker run --rm quine-sandbox sh /opt/quine/selftest.sh`.
 
+### Test-Suite in der Sandbox
+
+`scripts/sandbox-suite.sh` lässt `pnpm install --frozen-lockfile`, `pnpm typecheck`, `pnpm -r build` und `pnpm -r --no-bail --if-present test` in einem Container laufen, der wie eine Agent-Sandbox gestartet wird (cap-drop ALL, no-new-privileges, read-only, tmpfs `/tmp` und HOME, Limits, Egress-Proxy mit Allowlist `registry.npmjs.org`, Benutzer wie der Provider). Die Docker-Optionen kommen aus `plugins/sandbox-docker/src/docker-args.ts` (über `dist/suite-plan.js`); das Skript enthält keine Kopie. So werden Unterschiede zwischen Sandbox und CI auf einmal sichtbar, statt einzeln beim Push.
+
+```bash
+pnpm --filter @quine/plugin-sandbox-docker build
+pnpm --filter @quine/plugin-sandbox-docker image:build   # falls das Image fehlt
+scripts/sandbox-suite.sh
+```
+
+- **Ablauf:** Arbeitskopie nach `data/sandbox-suite/<id>`: eigener Git-Stand per `git clone --local --no-hardlinks` (keine gemeinsamen Objekte mit dem Host), darüber der Arbeitsstand (`git ls-files`, geänderte und ungetrackte Dateien, ohne `node_modules`); Netze, Proxy und Container wie bei `create`; Diagnose (`scripts/sandbox-diagnose.sh`: noexec, tmpfs-Größen, `/dev/shm`, pids/CPU/Speicher, TZ/LANG, Schreibtests, Werkzeuge, Netz erlaubt/nicht erlaubt, Chromium-Selbsttest); danach jeder Schritt einzeln, ein roter Schritt hält die übrigen nicht auf.
+- **Ausgabe:** `data/sandbox-suite/<id>.log` und `<id>.summary.md` (Exit-Codes, Dauer, rote Tests). Exit-Code 0 nur, wenn alle Schritte grün sind. Die Auswertung (Ursache, Gruppe a/b/c) steht von Hand in `inbox/<datum>-sandbox-suite.md`.
+- **Optionen (Umgebung):** `QUINE_SUITE_IMAGE`, `QUINE_SUITE_ALLOW` (Komma), `QUINE_SUITE_MEMORY`, `QUINE_SUITE_CPUS`, `QUINE_SUITE_PIDS`, `QUINE_SUITE_STEP_TIMEOUT_MS`, `QUINE_SUITE_KEEP=1` (nicht aufräumen).
+- **Aufräumen:** per `trap` am Ende (auch bei Fehlern): Container, Proxy, beide Netze; Ordner erst im Container leeren, dann entfernen. Das Log bleibt.
+- **Grenzen:** braucht Docker, das gebaute Plugin und das Image (sonst klare Fehlermeldung). Der Bind-Mount-Pfad muss auf dem Docker-Host gelten (kein Docker-in-Docker ohne gleiche Pfade). Die e2e-Specs (Playwright) laufen nicht mit; ihre Voraussetzung (Chromium) prüft die Diagnose. Gelöschte, noch nicht committete Dateien sind in der Kopie noch vorhanden.
+
 ### `/tmp` ist `noexec`: Tests mit Git-Hooks
 
 Die Sandbox mountet `/tmp` als tmpfs mit `noexec` (`docker-args.ts`, Härtung). Die Worker-Tests mit Git-Hooks erkennen das (Probeskript) und weichen auf `<git-common-dir>/quine-test-tmp` im Repo aus; der Ordner ist ausführbar (Bind-Mount von `/workspace`) und liegt nie im Diff. Bleibt er nach einem abgebrochenen Lauf liegen, kann er gelöscht werden (`rm -rf .git/quine-test-tmp`). Die frühere Umgehung `TMPDIR=.git/…` in `checks.command` ist nicht mehr nötig. `/tmp` auf `exec` umzustellen bleibt eine Härtungsentscheidung und ist nicht Teil dieser Änderung.
