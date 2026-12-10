@@ -142,6 +142,8 @@ export interface SettingsBase {
 
 /** Das, was Worker und Aufträge brauchen (Tests ersetzen es durch einen festen Wert). */
 export interface SettingsReader {
+  /** Kennung dieses Worker-Prozesses (der claim nennt sie dem Server); fehlt bei festen Test-Werten */
+  readonly workerId?: string;
   readonly concurrency: number;
   readonly timeoutMs: number;
   /** Abstand der Zwischensicherung für ein Projekt in ms (0 = aus) */
