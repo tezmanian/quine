@@ -30,16 +30,21 @@ export class TaskWorkflow {
     return this.store(tx, task, target, event, out, reason);
   }
 
-  /** Wie `apply`, aber `undefined` (und keine Änderung), wenn der Übergang verboten ist. */
+  /**
+   * Wie `apply`, aber `undefined` (und keine Änderung), wenn der Übergang verboten ist. `automation` überschreibt die Stufe für diesen
+   * Übergang: Die Planprüfung (Entscheidung 0029 C) schickt `plan-ready` mit `semi-auto`, damit der Autopilot den Plan nicht an der
+   * automatischen Freigabe (`planning.autoApprove.*`) vorbei nach `queued` bringt; freigegeben wird danach ausdrücklich durch `system`.
+   */
   async tryApply(
     tx: StorageProvider,
     taskId: Id,
     event: WorkflowEvent,
     out: EventQueue,
     reason?: string,
+    automation?: AutomationLevel,
   ): Promise<Task | undefined> {
     const task = await this.load(tx, taskId);
-    const target = tryNext(task, event, await this.automation(tx, task), await this.context(tx, task, event));
+    const target = tryNext(task, event, automation ?? (await this.automation(tx, task)), await this.context(tx, task, event));
     return target === undefined ? undefined : this.store(tx, task, target, event, out, reason);
   }
 
