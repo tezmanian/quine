@@ -12,8 +12,10 @@ import { Input, NativeSelect, Textarea } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useT } from "@/i18n/provider";
 import { appliedFormVersion, canReset, settingsVersion, unitLabel, sourceChip, type Origin, type SettingField } from "@/lib/settings-form";
+import { WorkerPicker } from "./worker-picker";
 import { TriSwitch } from "./tri-switch";
 import { FormFeedback } from "./form-feedback";
+import { PlanningLimit } from "./planning-limit";
 
 export type SettingRow = SettingField & {
   /** Wert in der Einheit der Eingabe; leer = nicht gesetzt */
@@ -25,6 +27,8 @@ export type SettingRow = SettingField & {
   warning: string | undefined;
   /** Weitere Anzeige unter der Beschreibung (z. B. Rahmen, Repo-Teil und Verlauf der Prompts) */
   below?: ReactNode;
+  /** Bei `format: "worker-list"`: Kennungen der gemeldeten Worker für die Auswahl */
+  knownWorkers?: string[];
 };
 
 /** Mehrzeiliges Textfeld mit Zeichenzähler (die Grenze prüft der Server nochmals) */
@@ -101,6 +105,8 @@ function Row({ row, fieldErrors }: { row: SettingRow; fieldErrors: Record<string
                 </option>
               ))}
             </NativeSelect>
+          ) : row.type === "string" && row.format === "worker-list" ? (
+            <WorkerPicker id={id} name={name} defaultValue={row.value} known={row.knownWorkers ?? []} />
           ) : row.type === "string" && row.multiline ? (
             <MultilineInput id={id} name={name} defaultValue={row.value} maxLength={row.maxLength} />
           ) : (
@@ -183,6 +189,7 @@ export function SettingsForm({ sections, target, after, afterNav = [], version }
           {sections.map((section) => (
             <SectionCard key={section.id} id={section.id} title={section.title} description={section.description}>
               {section.extra}
+              {section.id === "planning" && <PlanningLimit critics={section.rows.find((r) => r.key === "planning.critics")?.value ?? ""} maxRounds={section.rows.find((r) => r.key === "planning.maxRounds")?.value ?? ""} />}
               {section.rows.map((row) => (
                 <Row key={row.key} row={row} fieldErrors={fieldErrors} />
               ))}

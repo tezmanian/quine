@@ -1,5 +1,6 @@
 import type { BoardTask } from "./board";
 import type { TFunction } from "@/i18n/translate";
+import { canPauseTask, isTaskPaused } from "./pause";
 import type { TaskView } from "./types";
 
 /** Ticketnummer für die Karte: `#80` aus `source.externalId` (`80`, `#80`, `owner/repo#80`); bei Chat-Aufgaben nichts. */
@@ -72,10 +73,10 @@ export function cardNote(t: TFunction, entry: Pick<BoardTask, "task" | "blocked"
     const ms = now.getTime() - Date.parse(task.runningSince);
     if (Number.isFinite(ms)) return shortDuration(Math.max(0, ms));
   }
-  // Pausierte Aufgabe (nicht in Endzuständen): zeigt das statt der Wartezeit; ein laufender Job läuft zu Ende und zeigt seine Laufzeit.
-  if (entry.taskPaused === true && task.status !== "done" && task.status !== "cancelled") return t("pause.taskNote");
-  // Pausiertes Projekt: Aufgaben, die auf einen neuen Job warten, zeigen das statt der Wartezeit (laufende und beendete nicht).
-  if (entry.paused === true && WAITS_FOR_JOB.has(task.status)) return t("pause.note");
+  // Pausierte Aufgabe (nicht in Endzuständen): statt der Wartezeit keine Notiz, der Chip „Pausiert“ sagt es schon.
+  if (entry.taskPaused === true && task.status !== "done" && task.status !== "cancelled") return "";
+  // Pausiertes Projekt: Aufgaben, die auf einen neuen Job warten, zeigen keine Wartezeit (das Board hat dafür ein Banner je Projekt).
+  if (entry.paused === true && WAITS_FOR_JOB.has(task.status)) return "";
   if (task.status === "awaiting-approval") {
     const ms = now.getTime() - Date.parse(task.updatedAt);
     if (Number.isFinite(ms)) return t("card.for", { duration: shortDuration(Math.max(0, ms)) });
@@ -83,6 +84,22 @@ export function cardNote(t: TFunction, entry: Pick<BoardTask, "task" | "blocked"
   if (task.status === "in-review" && task.pullRequest?.ci === "running") return t("card.ciRunning");
   if (task.status === "in-review" && task.pullRequest?.ci === "failed") return t("card.ciFailed");
   return "";
+}
+
+/** Chip „Pausiert“ der Karte: nur bei pausierter Aufgabe, nicht in den Endzuständen `done` und `cancelled`. */
+export function taskPausedChip(t: TFunction, entry: Pick<BoardTask, "task" | "taskPaused">): string | undefined {
+  const { status } = entry.task;
+  return entry.taskPaused === true && status !== "done" && status !== "cancelled" ? t("pause.chip") : undefined;
+}
+
+/**
+ * Knopf in der Kopfzeile der Karte: `pause`, `resume` oder keiner. Ist das Projekt pausiert, hat der Knopf keine Wirkung
+ * und entfällt; eine pausierte Aufgabe zeigt „fortsetzen“, Endzustände keinen Knopf.
+ */
+export function cardPauseControl(task: { status: string; paused?: unknown }, projectPaused: boolean): "pause" | "resume" | undefined {
+  if (projectPaused) return undefined;
+  if (isTaskPaused(task)) return "resume";
+  return canPauseTask(task) ? "pause" : undefined;
 }
 
 /** Notiz einer Karte mit laufendem Job: „baut · worker-ab12 · 12 min“; ohne `now` (vor dem Mount im Browser) ohne Laufzeit. */

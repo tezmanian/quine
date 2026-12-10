@@ -8,9 +8,11 @@ import type { WorkerInfo } from "@/lib/worker-jobs";
 import type { WorkerNetInfo } from "@/lib/worker-net";
 
 /** Seite „Worker“: je gemeldetem Worker eine Zeile mit Status, Plätzen, wirksamen Werten mit Quelle und den laufenden Jobs. */
-export async function WorkerList({ rows, infos, nets }: { rows: WorkerRow[]; infos: WorkerInfo[]; nets: Record<string, WorkerNetInfo> }) {
+export async function WorkerList({ rows, infos, nets, assigned = {} }: { rows: WorkerRow[]; infos: WorkerInfo[]; nets: Record<string, WorkerNetInfo>; assigned?: Record<string, { id: string; name: string }[]> }) {
   const { t } = await getT();
-  if (rows.length === 0) {
+  const reported = new Set(rows.map((r) => r.workerId));
+  const silent = Object.keys(assigned).filter((id) => !reported.has(id) && (assigned[id]?.length ?? 0) > 0).sort();
+  if (rows.length === 0 && silent.length === 0) {
     return (
       <p className="text-sm text-muted-foreground" data-testid="workers-empty">
         {t("worker.none")}
@@ -20,6 +22,7 @@ export async function WorkerList({ rows, infos, nets }: { rows: WorkerRow[]; inf
   const info = new Map(infos.map((i) => [i.workerId, i]));
   return (
     <div className="space-y-4">
+    {rows.length > 0 && (
     <div className="overflow-x-auto">
       <table className="w-full text-left text-sm" data-testid="workers-list">
         <thead>
@@ -30,6 +33,7 @@ export async function WorkerList({ rows, infos, nets }: { rows: WorkerRow[]; inf
             <th scope="col" className="py-2 pr-4 font-medium">{t("workers.col.concurrency")}</th>
             <th scope="col" className="py-2 pr-4 font-medium">{t("workers.col.values")}</th>
             <th scope="col" className="py-2 pr-4 font-medium">{t("workers.col.jobs")}</th>
+            <th scope="col" className="py-2 pr-4 font-medium">{t("workerAssignment.worker.col")}</th>
             <th scope="col" className="py-2 font-medium">{t("workers.col.net")}</th>
           </tr>
         </thead>
@@ -83,6 +87,14 @@ export async function WorkerList({ rows, infos, nets }: { rows: WorkerRow[]; inf
                     </ul>
                   )}
                 </td>
+                <td className="py-2 pr-4" data-testid="worker-projects">
+                  <ProjectLinks projects={assigned[w.workerId]} />
+                  {w.concurrency.randomId && (assigned[w.workerId]?.length ?? 0) > 0 && (
+                    <p className="text-xs text-muted-foreground" data-testid="worker-random-id-hint">
+                      {t("workerAssignment.worker.randomId")}
+                    </p>
+                  )}
+                </td>
                 <td className="py-2" data-testid="worker-net">
                   <NetCell net={nets[w.workerId]} />
                 </td>
@@ -92,8 +104,39 @@ export async function WorkerList({ rows, infos, nets }: { rows: WorkerRow[]; inf
         </tbody>
       </table>
     </div>
+    )}
+    {silent.length > 0 && (
+      <div className="space-y-1" data-testid="workers-never-reported">
+        <h2 className="text-sm font-semibold">{t("workerAssignment.worker.neverReported")}</h2>
+        <p className="text-xs text-muted-foreground">{t("workerAssignment.worker.neverReportedHint")}</p>
+        <ul className="text-sm">
+          {silent.map((id) => (
+            <li key={id} data-testid={`worker-silent-${id}`}>
+              <span className="font-mono font-medium">{id}</span>: <ProjectLinks projects={assigned[id]} />
+            </li>
+          ))}
+        </ul>
+      </div>
+    )}
     <NetCheckButton />
     </div>
+  );
+}
+
+/** Projekte, die einen Worker ausdrücklich zuweisen (Links zur Projektseite); ohne: Hinweis, dass jedes Projekt ihn nutzen darf */
+async function ProjectLinks({ projects }: { projects: { id: string; name: string }[] | undefined }) {
+  const { t } = await getT();
+  if (!projects || projects.length === 0) return <span className="text-muted-foreground">{t("workerAssignment.worker.none")}</span>;
+  return (
+    <ul className="space-y-1">
+      {projects.map((p) => (
+        <li key={p.id}>
+          <Link href={`/projects/${encodeURIComponent(p.id)}`} className="underline" data-testid="worker-project-link">
+            {p.name}
+          </Link>
+        </li>
+      ))}
+    </ul>
   );
 }
 

@@ -80,6 +80,15 @@ describe("Aufgabe pausieren: Knopf und Hinweis", () => {
     expect(render("en", member, createElement(TaskPause, { taskId: "t1", paused: PAUSED }))).toContain("Resume task");
   });
 
+  it("kompakt: Icon-Knopf ⏸/▶ mit aria-label und title, de und en", () => {
+    const html = (locale: "de" | "en", paused: typeof PAUSED | undefined) => render(locale, member, createElement(TaskPause, { taskId: "t1", paused, compact: true }));
+    expect(html("de", undefined)).toContain('aria-label="Aufgabe pausieren" title="Aufgabe pausieren"');
+    expect(html("de", undefined)).toContain("⏸");
+    expect(html("en", PAUSED)).toContain('aria-label="Resume task" title="Resume task"');
+    expect(html("en", PAUSED)).toContain("▶");
+    expect(html("de", PAUSED)).not.toContain("task-paused-hint");
+  });
+
   it("Hinweis „seit … von …“; ohne Recht nur der Hinweis, ohne Knopf", () => {
     const html = render("de", viewer, createElement(TaskPause, { taskId: "t1", paused: { at: "10.12.2026, 09:00", by: "Ada" } }));
     expect(html).toContain("Pausiert seit 10.12.2026, 09:00 von Ada");
@@ -104,10 +113,10 @@ describe("Aufgabe pausieren: Board", () => {
     expect(first?.taskPaused).toBe(true);
     expect(first?.paused).toBeUndefined();
     expect(second?.taskPaused).toBeUndefined();
-    expect(cardNote(tDe, first as never, NOW)).toBe("Aufgabe pausiert");
-    expect(cardNote(tEn, first as never, NOW)).toBe("Task paused");
+    expect(cardNote(tDe, first as never, NOW)).toBe("");
+    expect(cardNote(tEn, first as never, NOW)).toBe("");
     const running = { task: task({ status: "running", paused: PAUSED, runningSince: "2026-12-08T11:00:00.000Z" }), blocked: false, blockerRefs: [], taskPaused: true };
-    expect(cardNote(tDe, running as never, NOW)).not.toBe("Aufgabe pausiert");
+    expect(cardNote(tDe, running as never, NOW)).not.toBe("");
   });
 
   it("Filter „Pausiert“", () => {

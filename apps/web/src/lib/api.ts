@@ -1,12 +1,12 @@
 import "server-only";
 import { ServerError, serverFetch } from "./server-client";
 import type { MainRedAlert } from "./auto-merge";
-import type { MeView, Plan, ProviderInfo, SessionResult, StartLoginResult, UserName, UserView, UserRoleName, PluginConfigView, PluginSummary, Project, Run, RunHistory, RunReview, RunView, ProjectSettingsView, SettingsHistoryEntry, SettingsView, TaskView, OneTimePasswordResult } from "./types";
+import type { MeView, Plan, ProviderInfo, SessionResult, StartLoginResult, UserName, UserView, UserRoleName, PluginConfigView, PluginSummary, Project, Run, RunHistory, RunReview, RunView, PlanReviewView, ProjectSettingsView, FlakyTestEntry, SettingsHistoryEntry, SettingsView, TaskView, OneTimePasswordResult, WorkerAssignment } from "./types";
 
 const enc = encodeURIComponent;
 
 export const listProjects = (): Promise<Project[]> => serverFetch("/api/projects");
-export const getProject = (id: string): Promise<Project & { autoMergeAlert?: MainRedAlert }> => serverFetch(`/api/projects/${enc(id)}`);
+export const getProject = (id: string): Promise<Project & { autoMergeAlert?: MainRedAlert; workerAssignment?: WorkerAssignment }> => serverFetch(`/api/projects/${enc(id)}`);
 export const listTasks = (): Promise<TaskView[]> => serverFetch("/api/tasks");
 export const getTask = (id: string): Promise<TaskView> => serverFetch(`/api/tasks/${enc(id)}`);
 export const listPlans = (taskId: string): Promise<Plan[]> => serverFetch(`/api/tasks/${enc(taskId)}/plans`);
@@ -61,6 +61,8 @@ export const patchWorkerSettings = (workerId: string, body: { "worker.concurrenc
 export const getProjectSettings = (id: string): Promise<ProjectSettingsView> => serverFetch(`/api/projects/${enc(id)}/settings`);
 /** Verlauf der Änderungen an den Prompts eines Projekts (wer, wann; neueste zuerst) */
 export const getProjectSettingsHistory = (id: string): Promise<{ projectId: string; entries: SettingsHistoryEntry[] }> => serverFetch(`/api/projects/${enc(id)}/settings/history`);
+/** Bekannte Wackler eines Projekts (häufigste zuerst) */
+export const getFlakyTests = (id: string): Promise<{ projectId: string; entries: FlakyTestEntry[] }> => serverFetch(`/api/projects/${enc(id)}/flaky-tests`);
 /** Registerwerte (`null` setzt zurück) und Projektfelder in einem Aufruf; der Server schreibt alles oder nichts. */
 export const patchProjectSettings = (id: string, body: Record<string, unknown>): Promise<ProjectSettingsView> =>
   serverFetch(`/api/projects/${enc(id)}/settings`, { method: "PATCH", body });
@@ -86,3 +88,13 @@ export const getUserNames = (): Promise<UserName[]> => serverFetch("/api/users/n
 /** Eine Seite der Aufgabenliste mit Filtern (`status`, `projectId`, `q`, `from`, `to`, `archived`, `sort`, `dir`, `limit`, `offset`); `total` zählt nach dem Filtern. */
 export const listTasksPage = (params: Record<string, string>): Promise<{ items: TaskView[]; total: number }> =>
   serverFetch(`/api/tasks?${new URLSearchParams(params).toString()}`);
+
+/** Bewertungen der Prüfer zu einem Plan (`GET /api/plans/:id/reviews`); `undefined`, wenn es keine gibt oder der Server sie nicht liefert. */
+export async function getPlanReview(planId: string): Promise<PlanReviewView | undefined> {
+  try {
+    return (await serverFetch<{ review?: PlanReviewView }>(`/api/plans/${enc(planId)}/reviews`)).review;
+  } catch (error) {
+    if (error instanceof ServerError && error.status === 404) return undefined;
+    throw error;
+  }
+}

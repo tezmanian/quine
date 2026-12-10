@@ -19,7 +19,7 @@ import { accessFor, roleAllows, uiActions } from "./roles.js";
 import { isArchived } from "./archive.js";
 import { filterTasks, filterViews, isPaged, pageTasks, sortViews, taskListQuery } from "./task-query.js";
 import { taskView as baseTaskView, taskViews as baseTaskViews, type RunView } from "./views.js";
-import { workerReportSchema } from "./settings.js";
+import { WORKER_ID_MESSAGE, WORKER_ID_PATTERN, workerReportSchema } from "./settings.js";
 import { agentEventSchema, completeResultSchema } from "./worker-service.js";
 import { exportRequest, importRequest } from "./transfer/format.js";
 
@@ -198,7 +198,7 @@ const passwordBody = z.object({ oldPassword: z.string().max(10_000), newPassword
 const MUST_CHANGE_ALLOWED = new Set(["POST /api/auth/local/password", "GET /api/me", "POST /api/auth/logout"]);
 
 const claimBody = z
-  .object({ kinds: z.array(z.string()).optional(), agent: z.string().trim().min(1).optional() })
+  .object({ kinds: z.array(z.string()).optional(), agent: z.string().trim().min(1).optional(), workerId: z.string().regex(WORKER_ID_PATTERN, WORKER_ID_MESSAGE).optional() })
   .strict();
 const eventsBody = z.union([
   agentEventSchema,
@@ -335,6 +335,8 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
   // Auto-Merge (Entscheidung 0030): warum ein PR in `in-review` (noch) nicht automatisch gemergt wird
   const withMerge = async (views: Awaited<ReturnType<typeof baseTaskViews>>): ReturnType<typeof baseTaskViews> => {
     for (const view of views) {
+      const assignment = quine.settings.assignmentOf(view.projectId);
+      if (assignment.allowed.length > 0) view.workerAssignment = assignment;
       if (view.status !== "in-review") continue;
       const b = await quine.autoMerge.blockerOf(view.id);
       if (b) view.autoMerge = { code: b.code, text: b.text };
@@ -433,7 +435,8 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
     // Meldung „main rot nach Auto-Merge“ (Entscheidung 0030), solange das Projekt pausiert ist
     await quine.settings.load();
     const autoMergeAlert = await quine.autoMerge.alertOf(project.id);
-    return c.json(autoMergeAlert ? { ...project, autoMergeAlert } : project);
+    const assignment = quine.settings.assignmentOf(project.id);
+    return c.json({ ...project, ...(autoMergeAlert ? { autoMergeAlert } : {}), ...(assignment.allowed.length > 0 ? { workerAssignment: assignment } : {}) });
   });
   api.patch("/projects/:id", async (c) => c.json(await tasks.updateProject(c.req.param("id"), await readBody(c, projectPatch))));
 
@@ -445,6 +448,12 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
     return { projectId: id, project: { name, automation, intakeLabel, trackerPlugin: trackerPlugin ?? null, maxParallelRuns }, settings: await quine.settings.projectEntries(id) };
   };
   api.get("/projects/:id/settings", async (c) => c.json(await projectSettings(c.req.param("id"))));
+  // Bekannte Wackler des Projekts (flaky.json): Name, erstes/letztes Auftreten, Zähler; nur lesend
+  api.get("/projects/:id/flaky-tests", async (c) => {
+    const id = c.req.param("id");
+    if (!(await storage.projects.get(id))) throw notFound("Projekt", id);
+    return c.json({ projectId: id, entries: await quine.flaky.list(id) });
+  });
   // Verlauf der Änderungen an prompts.* (wer, wann; nie der Text), neueste zuerst
   api.get("/projects/:id/settings/history", async (c) => {
     const id = c.req.param("id");
@@ -536,6 +545,12 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
     const plan = await storage.plans.get(c.req.param("id"));
     if (!plan) throw notFound("Plan", c.req.param("id"));
     return c.json(plan);
+  });
+  // Bewertungen der Prüfer (Entscheidung 0029, Baustein C); `review` fehlt, wenn die Aufgabe keine Planprüfung hatte
+  api.get("/plans/:id/reviews", async (c) => {
+    const plan = await storage.plans.get(c.req.param("id"));
+    if (!plan) throw notFound("Plan", c.req.param("id"));
+    return c.json({ review: await quine.planReviews.viewOf(plan.taskId) });
   });
   api.post("/plans/:id/approve", async (c) => {
     const body = await readBody(c, approveBody, true);

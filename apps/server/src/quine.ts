@@ -7,6 +7,7 @@ const LOCAL_PLUGIN = "@quine/plugin-auth-local";
 import { AutoMerge } from "./auto-merge.js";
 import { WIP_CLEANUP_DELAY_MS, WIP_CLEANUP_INTERVAL_MS, WipCleanup } from "./wip-cleanup.js";
 import { CiRepair } from "./ci-repair.js";
+import { FlakyTests } from "./flaky-tests.js";
 import { DependencyIgnoreLog } from "./dependency-ignore-log.js";
 import { Conflicts } from "./conflicts.js";
 import { loadConfig, type Env, type ServerConfig } from "./config.js";
@@ -15,6 +16,7 @@ import { Intake, TrackerRegistry } from "./intake.js";
 import { consoleLogger } from "./log.js";
 import { PluginAdmin, type PluginEntry } from "./plugin-admin.js";
 import { PullRequests, ScmRegistry } from "./pull-requests.js";
+import { PlanReviews } from "./plan-review.js";
 import { ReviewAgent } from "./review-agent.js";
 import { ReviewFeedbackIntake } from "./review-feedback.js";
 import { PluginsConfigStore } from "./plugins-config.js";
@@ -78,6 +80,8 @@ export interface Quine {
   conflicts: Conflicts;
   /** CI-Reparatur und Nachbesserungsaufträge (`<dataDir>/ci.json`) */
   ci: CiRepair;
+  /** Bekannte Wackler je Projekt (flaky.json) */
+  flaky: FlakyTests;
   /** Verlauf des Ignorierens von Abhängigkeiten (`<dataDir>/ignored-dependencies.json`, Entscheidung 0028) */
   ignoreLog: DependencyIgnoreLog;
   /** Pause einzelner Aufgaben (`<dataDir>/task-pause.json`); kein Teil der Datenbank */
@@ -104,6 +108,8 @@ export interface Quine {
   autoMerge: AutoMerge;
   /** Review-Agent (Entscheidung 0022, Baustein C): Zustand in `<dataDir>/review-agent.json` */
   reviewAgent: ReviewAgent;
+  /** Planung mit Prüfern (Entscheidung 0029, Baustein C) */
+  planReviews: PlanReviews;
   /** Einstellungen der Web-UI (`<dataDir>/settings.json`, Entscheidung 0019 B) */
   settings: SettingsService;
   /** Export von Projekten, Einstellungen, Aufgaben und Benutzern (Entscheidung 0024) */
@@ -275,7 +281,8 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   });
   const scm = new ScmRegistry(host);
   const trackers = new TrackerRegistry(host);
-  const ci = new CiRepair({ uow, workflow, settings, trackers, dataDir: config.dataDir, now, log });
+  const flaky = new FlakyTests({ dataDir: config.dataDir, now, log });
+  const ci = new CiRepair({ uow, workflow, settings, trackers, dataDir: config.dataDir, now, log, flaky });
   const review = new ReviewFeedbackIntake({ uow, trackers, dataDir: config.dataDir, now, log, ci, settings });
   const conflicts = new Conflicts({ uow, ci, settings, scm, log });
   const pullRequests = new PullRequests({ uow, workflow, scm, config, log, reportError: (error, source) => reportError(error, source), ci, review, conflicts });
@@ -316,14 +323,19 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   await taskPauses.load();
   await taskPauses.prune(async (id) => (await storage.tasks.get(id)) !== undefined);
   scheduler.setIsTaskPaused((id) => taskPauses.isPaused(id));
-  const worker = new WorkerService({ uow, scheduler, paused: isPaused, taskPaused: (id) => taskPauses.isPaused(id), workflow, config, pullRequests, history, patches, ci, fixes: conflicts, decisions, review: reviewAgent, now, log });
+  const allowedWorkers = (projectId: string): string[] => settings.allowedWorkers(projectId);
+  scheduler.setAllowedWorkers(allowedWorkers);
+  // Planung mit Prüfern (Entscheidung 0029, Baustein C): Zustand in plan-review.json, Jobs der Phase plan-review
+  const planReviews = new PlanReviews({ uow, settings, workflow, dataDir: config.dataDir, now, log });
+  scheduler.setPlanReviewSource(planReviews);
+  const worker = new WorkerService({ uow, scheduler, planReviews, paused: isPaused, allowedWorkers, taskPaused: (id) => taskPauses.isPaused(id), workflow, config, pullRequests, history, patches, ci, fixes: conflicts, decisions, review: reviewAgent, now, log });
   pullRequests.setWorker(worker);
   const ignoreLog = new DependencyIgnoreLog({ dataDir: config.dataDir, log });
   const tasks = new TaskService({ uow, workflow, worker, scm, trackers, log, now, ignoreLog, pauses: taskPauses, autoTriage: options.autoTriage ?? true });
   // `deps.planEarly`: Plant das Projekt schon vor den Abhängigkeiten? Der Scheduler und die Ticket-Annahme fragen dasselbe.
   const planEarlyDef = REGISTRY.find((e): e is BoolSettingDef => e.key === "deps.planEarly" && e.type === "bool");
   const planEarly = (projectId: string): boolean => (planEarlyDef ? settings.resolve(planEarlyDef, projectId).value : false);
-  const intake = new Intake({ uow, tasks, workflow, trackers, bus, config, log, now, planEarly, ignoreLog, pauses: taskPauses, reportError: (error, source) => reportError(error, source) });
+  const intake = new Intake({ uow, tasks, workflow, planReviews, trackers, bus, config, log, now, planEarly, ignoreLog, pauses: taskPauses, reportError: (error, source) => reportError(error, source) });
   // Bekannte Secrets für die Prüfung des Exports: Secrets der Plugins laut Manifest, Worker-Token, UI-Token, Passwort der Web-UI.
   const known: KnownSecret[] = [];
   for (const entry of entries) {
@@ -387,6 +399,8 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   scheduler.setExternalBlocker((taskId, context) => intake.isExternallyBlocked(taskId, context));
   scheduler.setDependencySatisfied((taskId, dependencyId) => intake.isDependencyClosedCompleted(taskId, dependencyId));
   scheduler.setPlanEarly(planEarly);
+  // Nach einem Neustart: Prüfrunden nachholen, die vollständig bewertet, aber nicht entschieden sind
+  void planReviews.recover().catch((error: unknown) => reportError(error, "plan-review"));
 
   return {
     config,
@@ -405,6 +419,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     pullRequests,
     conflicts,
     ci,
+    flaky,
     ignoreLog,
     taskPauses,
     intake,
@@ -412,6 +427,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     history,
     patches,
     reviewAgent,
+    planReviews,
     autoMerge,
     ...(auth ? { auth } : {}),
     ...(localCredentials ? { credentials: localCredentials } : {}),

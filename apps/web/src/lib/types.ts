@@ -20,7 +20,15 @@ export type TaskView = Task & {
   archived?: boolean;
   /** Aufgabe pausiert seit `at` von `by` (nur der Server speichert das); fehlt, wenn nicht pausiert oder bei älteren Servern */
   paused?: { at: string; by: string };
+  /** Zugewiesene Worker des Projekts und ob einer erreichbar ist (letzte Meldung höchstens 10 Minuten alt); fehlt ohne Zuweisung und bei älteren Servern */
+  workerAssignment?: WorkerAssignment;
 };
+
+/** Zuweisung eines Projekts an Worker (`workers.allowed`) */
+export interface WorkerAssignment {
+  allowed: string[];
+  reachable: boolean;
+}
 
 export interface HistoryEntry {
   /** Fortlaufende Nummer je Lauf, ab 1 */
@@ -98,7 +106,7 @@ export interface StringSettingDef extends SettingDefBase {
   type: "string";
   default: string;
   maxLength: number;
-  format?: "repo-path" | "skill-list";
+  format?: "repo-path" | "skill-list" | "worker-list";
   /** Mehrzeiliger Text (Textarea) */
   multiline?: boolean;
 }
@@ -165,6 +173,8 @@ export interface SettingsView {
   workers: WorkerSettingsReport[];
   /** Kapazität je Worker (`worker.concurrency` ist keine globale Einstellung): UI-Werte je Kennung, Standard und Grenzen */
   workerConcurrency?: { ui: Record<string, number>; default: number; min: number; max: number };
+  /** Je Worker-Kennung die Projekte (IDs), die ihn ausdrücklich erlauben, auch nie gemeldete Kennungen; fehlt bei älteren Servern */
+  workerAssignments?: Record<string, string[]>;
   registry: SettingDef[];
   sections: SettingsSectionDef[];
 }
@@ -186,6 +196,14 @@ export interface SettingsHistoryEntry {
   by: string;
   byId: string;
   at: string;
+}
+
+/** Ein bekannter Wackler eines Projekts (`GET /api/projects/:id/flaky-tests`) */
+export interface FlakyTestEntry {
+  name: string;
+  firstSeen: string;
+  lastSeen: string;
+  count: number;
 }
 
 export interface ProjectSettingsView {
@@ -386,4 +404,41 @@ export interface OneTimePasswordResult {
   oneTimePassword: string;
   mustChange: boolean;
   user?: { id: string; login: string; displayName: string; role: UserRoleName };
+}
+
+// ---- Planung mit Prüfern (Entscheidung 0029, Baustein C); gespiegelt von `apps/server/src/plan-review.ts`
+
+export interface PlanReviewFinding {
+  severity: "important" | "minor";
+  file: string;
+  line?: number;
+  reason: string;
+}
+
+export interface PlanReviewEntry {
+  round: number;
+  critic: number;
+  /** Schwerpunkt des Prüfers (Name der Datei oder Standard-Schwerpunkt) */
+  focus?: string;
+  /** Fehlt, wenn der Lauf scheiterte oder kein gültiges Ergebnis lieferte (zählt als nicht bestanden) */
+  score?: number;
+  findings: PlanReviewFinding[];
+  requiresHuman: boolean;
+  reason?: string;
+  notice?: string;
+  at: string;
+}
+
+export interface PlanReviewView {
+  planId: string;
+  status: "reviewing" | "revising" | "done";
+  /** aktuelle bzw. letzte Runde (ab 1) */
+  round: number;
+  /** höchste Rundenzahl = `planning.maxRounds` + 1 */
+  maxRounds: number;
+  critics: number;
+  threshold: number;
+  outcome?: "accepted" | "auto-approved" | "human";
+  humanReasons: string[];
+  reviews: PlanReviewEntry[];
 }
