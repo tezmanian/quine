@@ -76,25 +76,59 @@ describe("claim mit workers.allowed", () => {
     const a = await h.project({ name: "A" });
     const b = await h.project({ name: "B" });
     const ta = await h.task(a.id, { title: "a" });
-    const first = await claimAs(h, "w1");
+    const first = await claimAs(h, "w1", { agent: "agent-w1" });
     expect(first?.task.id).toBe(ta.id);
+    expect(first?.job.attempts).toBe(1);
+    expect(first?.run.agent).toBe("agent-w1");
     // Job zurück in die Warteschlange (wie bei einer Wiederholung), dann Zuweisung ändern: nur noch w2 darf.
     await h.worker(`/jobs/${first?.job.id}/fail`, { lockToken: first?.job.lockToken, error: "kaputt" });
     await allow(h, a.id, "w2");
     await h.task(b.id, { title: "b" });
     await sleep(300);
+    const runBefore = await h.getRun(first?.run.id as string);
+    expect(runBefore.status).toBe("queued");
+    expect(runBefore.summary).toBe("kaputt");
     // w1 darf A nicht mehr, bekommt aber B (der fällige Job von A blockiert nicht); A bleibt unangetastet.
     expect((await claimAs(h, "w1"))?.task.title).toBe("b");
     expect(await claimAs(h, "w1")).toBeUndefined();
-    expect((await h.getRun(first?.run.id as string)).status).not.toBe("cancelled");
+    // Das Zurückstellen verändert den Lauf nicht (Status, Zusammenfassung, Agent, Start) und beendet nur den alten Job, ohne Fehlschlag.
+    const runAfter = await h.getRun(first?.run.id as string);
+    expect(runAfter.status).toBe("queued");
+    expect(runAfter.summary).toBe("kaputt");
+    expect(runAfter.agent).toBe(runBefore.agent);
+    expect(runAfter.startedAt).toBe(runBefore.startedAt);
+    expect((await h.quine.storage.jobs.get(first?.job.id as string))?.status).toBe("done");
     expect((await h.getTask(ta.id)).status).toBe("planning");
     expect((await claimAs(h, "w2"))).toBeUndefined(); // noch in der Frist des Zurückstellens
     await sleep(5_400);
-    const again = await claimAs(h, "w2");
+    const again = await claimAs(h, "w2", { agent: "agent-w2" });
     expect(again?.task.id).toBe(ta.id);
-    // Wiederaufnahme auf anderem Worker: derselbe Lauf, kein Versuch zusätzlich gezählt, Agent des Laufs neu gesetzt
+    // Wiederaufnahme auf anderem Worker: derselbe Lauf, neuer Job (das Zurückstellen hat nichts gezählt: erster echter Versuch), Agent neu gesetzt
     expect(again?.run.id).toBe(first?.run.id);
-    expect(again?.job.attempts).toBeLessThanOrEqual(2);
+    expect(again?.job.id).not.toBe(first?.job.id);
+    expect(again?.job.attempts).toBe(1);
+    expect(again?.run.agent).toBe("agent-w2");
+    expect(again?.run.agent).not.toBe(first?.run.agent);
+    expect(again?.run.status).toBe("running");
+  });
+
+  it("zwei zugewiesene Projekte mit fälligen Wiederholungs-Jobs: jeder Worker bekommt den eigenen Job", async () => {
+    const h = await setup({ config: { retryDelayMs: 10, resumeDelayMs: 10 } });
+    const a = await h.project({ name: "A" });
+    const b = await h.project({ name: "B" });
+    const ta = await h.task(a.id, { title: "a" });
+    const tb = await h.task(b.id, { title: "b" });
+    for (const w of ["w1", "w2"]) {
+      const c = await claimAs(h, w);
+      await h.worker(`/jobs/${c?.job.id}/fail`, { lockToken: c?.job.lockToken, error: "kaputt" });
+    }
+    await allow(h, a.id, "w1");
+    await allow(h, b.id, "w2");
+    await sleep(300);
+    expect((await claimAs(h, "w2"))?.task.id).toBe(tb.id);
+    // w2 hat A beim Durchsehen für 5 s zurückgestellt (Frist des Zurückstellens); danach bekommt w1 seinen Job.
+    await sleep(5_400);
+    expect((await claimAs(h, "w1"))?.task.id).toBe(ta.id);
   });
 });
 
