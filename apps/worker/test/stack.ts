@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, cpSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -28,38 +28,8 @@ afterEach(async () => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
-let tmpBase: string | undefined;
-
-/**
- * Ordner für temporäre Testdaten, in dem Programme ausführbar sind. Tests mit Git-Hooks brauchen das: Auf einem `noexec`-Mount
- * (Sandbox: tmpfs `/tmp`) liefen die Hooks nicht, und "Hooks laufen nicht" wäre grün, ohne etwas zu beweisen (bzw. "Remote lehnt ab" rot).
- * Ist `os.tmpdir()` ausführbar (CI, Entwicklerrechner), ändert sich nichts; sonst weicht der Test in `node_modules/.cache` des Pakets aus.
- */
-function execTmpBase(): string {
-  if (tmpBase !== undefined) return tmpBase;
-  const canExec = (base: string): boolean => {
-    const probe = mkdtempSync(join(base, "quine-exec-probe-"));
-    try {
-      const file = join(probe, "probe.sh");
-      writeFileSync(file, "#!/bin/sh\nexit 0\n");
-      chmodSync(file, 0o755);
-      execFileSync(file, { stdio: "ignore" });
-      return true;
-    } catch {
-      return false;
-    } finally {
-      rmSync(probe, { recursive: true, force: true });
-    }
-  };
-  if (process.platform === "win32" || canExec(tmpdir())) return (tmpBase = tmpdir());
-  const fallback = join(process.cwd(), "node_modules", ".cache", "quine-test-tmp");
-  mkdirSync(fallback, { recursive: true });
-  if (!canExec(fallback)) throw new Error(`Weder ${tmpdir()} noch ${fallback} erlauben das Ausführen von Programmen (noexec); die Hook-Tests brauchen das`);
-  return (tmpBase = fallback);
-}
-
 export function tempDir(prefix = "quine-worker-test-"): string {
-  const dir = mkdtempSync(join(execTmpBase(), prefix));
+  const dir = mkdtempSync(join(tmpdir(), prefix));
   dirs.push(dir);
   return dir;
 }
