@@ -13,6 +13,12 @@ const KEY = "prompts.planner";
 
 const save = (page: Page) => page.getByTestId("settings-form").getByRole("button", { name: "Speichern" }).click();
 
+/** Nach dem Absenden warten, bis die Aktion fertig ist (Knopf wieder frei, Erfolgsmeldung), bevor weiter getippt wird: sonst überschreibt der verspätete Neuaufbau die Eingabe. */
+const settled = async (page: Page) => {
+  await expect(page.getByTestId("settings-form").getByRole("button", { name: "Speichern", exact: true })).toBeEnabled();
+  await expect(page.getByTestId("form-ok")).toBeVisible();
+};
+
 test("Projekt: speichern, ändern, erneut speichern, zurücksetzen", async ({ page, request }) => {
   const project = await (await request.post(`${api}/projects`, { headers, data: { name: "Resave-Projekt", repoUrl: "https://example.test/acme/resave", scmPlugin: "@quine/plugin-scm-fake" } })).json();
   await page.goto(`/projects/${project.id}?tab=settings&project=${project.id}`);
@@ -23,6 +29,7 @@ test("Projekt: speichern, ändern, erneut speichern, zurücksetzen", async ({ pa
   await field.fill("Erster Text");
   await name.fill("Resave-Projekt A");
   await save(page);
+  await settled(page);
   await expect(page.getByText("Gespeichert", { exact: false }).first()).toBeVisible();
   await expect(field).toHaveValue("Erster Text");
   await expect(name).toHaveValue("Resave-Projekt A");
@@ -31,6 +38,7 @@ test("Projekt: speichern, ändern, erneut speichern, zurücksetzen", async ({ pa
   await field.fill("Zweiter Text, länger");
   await name.fill("Resave-Projekt B");
   await save(page);
+  await settled(page);
   await expect(page.getByTestId("count-" + KEY)).toContainText("20");
   await expect.poll(async () => (await (await request.get(`${api}/projects/${project.id}`, { headers })).json()).name).toBe("Resave-Projekt B");
   expect(JSON.stringify(await stored())).toContain("Zweiter Text, länger");
@@ -42,6 +50,7 @@ test("Projekt: speichern, ändern, erneut speichern, zurücksetzen", async ({ pa
   await expect(field).toHaveValue("");
   await field.fill("Dritter Text");
   await save(page);
+  await settled(page);
   await expect.poll(async () => JSON.stringify(await stored())).toContain("Dritter Text");
   await expect(field).toHaveValue("Dritter Text");
   await page.getByTestId(`origin-${KEY}`).getByRole("button", { name: "Zurücksetzen" }).click();
@@ -60,10 +69,12 @@ test("global: speichern, ändern, erneut speichern, zurücksetzen", async ({ pag
 
   await field.fill("3");
   await save(page);
+  await settled(page);
   await expect.poll(stored).toBe("3");
   await expect(field).toHaveValue("3");
   await field.fill("4");
   await save(page);
+  await settled(page);
   await expect.poll(stored).toBe("4");
   await expect(field).toHaveValue("4");
 
@@ -71,6 +82,7 @@ test("global: speichern, ändern, erneut speichern, zurücksetzen", async ({ pag
   await expect(field).toHaveValue("");
   await field.fill("2");
   await save(page);
+  await settled(page);
   await expect.poll(stored).toBe("2");
   await expect(field).toHaveValue("2");
 
