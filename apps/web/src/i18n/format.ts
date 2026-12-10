@@ -22,7 +22,12 @@ export function createFormat(locale: Locale, timeZone: string, showZone = false)
   const zone: Intl.DateTimeFormatOptions = showZone ? { timeZoneName: "short" } : {};
   const dtf = (o: Intl.DateTimeFormatOptions, withZone = false) => new Intl.DateTimeFormat(locale, { ...o, timeZone, ...(withZone ? zone : {}) });
   return {
-    dateTime: (at) => dtf({ dateStyle: "short", timeStyle: "short" }, true).format(toDate(at)),
+    // dateStyle/timeStyle lassen sich nicht mit timeZoneName kombinieren (TypeError); im Rückfall also einzelne Felder.
+    dateTime: (at) =>
+      (showZone
+        ? dtf({ year: "2-digit", month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" }, true)
+        : dtf({ dateStyle: "short", timeStyle: "short" })
+      ).format(toDate(at)),
     date: (at) => dtf({ dateStyle: "short" }).format(toDate(at)),
     time: (at, withSeconds = true) => dtf({ hour: "2-digit", minute: "2-digit", ...(withSeconds ? { second: "2-digit" } : {}) }, true).format(toDate(at)),
     number: (value, maximumFractionDigits = 1) => new Intl.NumberFormat(locale, { maximumFractionDigits }).format(value),

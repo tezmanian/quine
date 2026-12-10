@@ -36,6 +36,8 @@ describe("Anzeige in der Nutzer-Zeitzone (Prozess-TZ UTC)", () => {
   it("UTC-Rückfall wird gekennzeichnet", () => {
     expect(createFormat("de", "UTC", true).time(at)).toMatch(/^14:04:30\s?UTC$/);
     expect(createFormat("de", "UTC").time(at)).toBe("14:04:30");
+    expect(createFormat("de", "UTC", true).dateTime(at)).toMatch(/^10\.12\.26, 14:04\s?UTC$/);
+    expect(createFormat("de", "Europe/Berlin").dateTime(at)).toBe("10.12.26, 15:04");
   });
   it("Tabellen: Datum und Uhrzeit in der Nutzer-Zone", () => {
     expect(dateTimeText(at, "Europe/Berlin")).toBe("10.12.2026, 15:04");
