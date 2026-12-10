@@ -305,6 +305,12 @@ export interface ScmProvider {
    * Das Plugin liefert nur Beiträge von Personen, die der Hoster als berechtigt einstuft (bei GitHub: OWNER, MEMBER, COLLABORATOR).
    */
   listReviewFeedback?(repoUrl: string, number: number, opts?: { since?: IsoDate }): Promise<ReviewFeedback[]>;
+  /** PR mergen (Squash; Entscheidung 0030). Scheitert, wenn der Kopf nicht mehr `expectedHeadSha` ist. Gibt den Merge-Commit zurück. */
+  mergePullRequest?(repoUrl: string, number: number, opts: { method: "squash"; expectedHeadSha: string; title?: string }): Promise<{ sha: string }>;
+  /** Geänderte Dateien eines PR (Pfade, höchstens die ersten 3000; Entscheidung 0030). */
+  listPullRequestFiles?(repoUrl: string, number: number): Promise<string[]>;
+  /** CI-Läufe zu einem Commit, z. B. dem Merge-Commit auf dem Standard-Branch (Entscheidung 0030). */
+  getCommitChecks?(repoUrl: string, sha: string): Promise<CheckRun[]>;
 }
 
 // ---------------------------------------------------------------------------

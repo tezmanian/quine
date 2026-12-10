@@ -45,6 +45,8 @@ Auffällig, aber harmlos: Octokit schreibt beim erwarteten 422 des zweiten `open
 - Laden über den Plugin-Host: Rechte genau `api.github.com`, `github.com`, `GITHUB_TOKEN`; `defaultBase` mit Standard `main`; andere Secrets sind unerreichbar.
 - Im Worker mit einem echten lokalen Git-Remote (bare repo): nur der Arbeits-Branch wird gepusht, `.quine/` nicht, Hooks im Klon laufen nicht, das Token steht weder in Argumenten noch in `.git/config`, ein verändertes Git-Konfigurations-Verzeichnis bricht ab. Der Header aus `gitAuth` selbst (`http.https://github.com/.extraheader`) ist **nicht** gegen GitHub getestet: Das ist der Zweck des echten Laufs.
 
+- Auto-Merge (Entscheidung 0030) gegen die gemockte API: Squash-Merge mit `sha` und Commit-SHA im Ergebnis, Fehler 403/405/409/422 mit Status und ohne Token, Dateien paginiert und bei 3000 abgeschnitten, Commit-Checks mit Rückfall auf die Actions-API, `commitsBehindBase`. Gegen echtes GitHub **nicht** geprüft (kein Token in der Sandbox).
+
 ## Nicht belegt
 
 - Verhalten bei Ratenbegrenzung (HTTP 403/429 mit `retry-after`): Die Meldung nennt „Limit erreicht“, das Plugin wartet nicht.

@@ -4,6 +4,7 @@ import { AuthService } from "./auth.js";
 import { CredentialService, LOCAL_PROVIDER, type CredentialDeps } from "./credentials.js";
 
 const LOCAL_PLUGIN = "@quine/plugin-auth-local";
+import { AutoMerge } from "./auto-merge.js";
 import { CiRepair } from "./ci-repair.js";
 import { DependencyIgnoreLog } from "./dependency-ignore-log.js";
 import { Conflicts } from "./conflicts.js";
@@ -95,6 +96,8 @@ export interface Quine {
   authMaintenance?: { cleanup(): Promise<void>; sweepSockets(): Promise<void> };
   /** Lokale Passwörter (Entscheidung 0023); nur vorhanden, wenn das Plugin auth-local aktiv ist */
   credentials?: CredentialService;
+  /** Auto-Merge (Entscheidung 0030): Zustand in `<dataDir>/auto-merge.json` */
+  autoMerge: AutoMerge;
   /** Review-Agent (Entscheidung 0022, Baustein C): Zustand in `<dataDir>/review-agent.json` */
   reviewAgent: ReviewAgent;
   /** Einstellungen der Web-UI (`<dataDir>/settings.json`, Entscheidung 0019 B) */
@@ -280,6 +283,21 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     path: decisionsPathDef ? settings.resolve(decisionsPathDef, projectId).value : "docs/decisions",
   });
   const reviewAgent = new ReviewAgent({ uow, settings, scm, dataDir: config.dataDir, now, log });
+  const autoMerge = new AutoMerge({
+    uow,
+    ci,
+    review,
+    reviewAgent,
+    settings,
+    scm,
+    trackers,
+    dataDir: config.dataDir,
+    now,
+    log,
+    reportError: (error, source) => reportError(error, source),
+    markMerged: (taskId, prNumber, reason) => pullRequests.recordMerged(taskId, prNumber, reason),
+  });
+  pullRequests.setAutoMerge(autoMerge);
   // `project.paused`: Pausierte Projekte bekommen keine neuen Jobs (Scheduler und `WorkerService.claim`); alles andere läuft weiter.
   const pausedDef = REGISTRY.find((e): e is BoolSettingDef => e.key === "project.paused" && e.type === "bool");
   const isPaused = (projectId: string): boolean => (pausedDef ? settings.resolve(pausedDef, projectId).value : false);
@@ -379,6 +397,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     history,
     patches,
     reviewAgent,
+    autoMerge,
     ...(auth ? { auth } : {}),
     ...(localCredentials ? { credentials: localCredentials } : {}),
     ...(authMaintenance ? { authMaintenance } : {}),

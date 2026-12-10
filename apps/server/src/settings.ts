@@ -114,6 +114,11 @@ export const SECTIONS: readonly SettingsSectionDef[] = [
     description:
       "Projektteil der Prompts je Rolle (Entscheidung 0029, Baustein A). Der Prompt besteht aus dem festen Rahmen, dem Teil aus .quine/prompts/<rolle>.md im Standard-Branch und diesem Text. Der Text kann Regeln ergänzen, aber den Rahmen nicht aufheben.",
   },
+  {
+    id: "merge",
+    title: "Mergen",
+    description: "Quine mergt Pull Requests selbst, wenn alle Voraussetzungen erfüllt sind (Entscheidung 0030). Erst zusammen mit dem Review-Agenten und erzwungenen Prüfungen einschalten.",
+  },
   { id: "board", title: "Board", description: "Welche erledigten Aufgaben das Board noch zeigt und wie viele Karten je Spalte; der Rest steht im Archiv." },
 ];
 
@@ -188,6 +193,10 @@ export function choiceSetting({ messages, ...def }: ChoiceInput): ChoiceSettingD
   if (first === undefined) throw new Error(`${def.key}: keine Optionen`);
   return { ...def, type: "choice", schema: z.enum([first, ...rest], { errorMap: () => ({ message }) }) };
 }
+
+/** Standard von `merge.alwaysHuman`: Dateien, die nie automatisch gemergt werden (eine Glob-Zeile je Eintrag) */
+export const DEFAULT_ALWAYS_HUMAN = ["packages/plugin-sdk/**", ".github/**", "docs/decisions/**", "AGENTS.md", "CLAUDE.md", ".quine/**", "deploy/**"].join("\n");
+export const MAX_ALWAYS_HUMAN_LENGTH = 4000;
 
 export const MAX_CONCURRENCY = 8;
 export const MIN_TIMEOUT_MS = 60_000;
@@ -465,6 +474,41 @@ export const REGISTRY: readonly SettingDef[] = [
     section: "review",
     zeroMeansOff: true,
     messages: { int: "review.fixRounds muss eine ganze Zahl sein", min: "review.fixRounds darf nicht negativ sein (0 = aus)", max: "review.fixRounds darf höchstens 3 sein" },
+  }),
+  boolSetting({
+    key: "merge.auto",
+    scope: "project",
+    default: false,
+    label: "Automatisch mergen",
+    description:
+      "An: Quine mergt den Pull Request einer Aufgabe in der Prüfung per Squash, wenn alles zusammenpasst: CI grün, Review-Agent ohne wichtige Befunde für genau diesen Commit (ohne Review-Agent kein Auto-Merge), kein offener Änderungswunsch oder /quine-Auftrag, Pull Request aktuell zum Standard-Branch, keine Datei aus „Immer von Menschen prüfen“, Tageslimit nicht erreicht und Projekt nicht pausiert. Danach beobachtet Quine die CI des Merge-Commits; ist sie rot, pausiert das Projekt. Aus (Standard): Gemergt wird von Hand.",
+    section: "merge",
+    messages: { bool: "merge.auto muss true oder false sein" },
+  }),
+  intSetting({
+    key: "merge.maxPerDay",
+    scope: "project",
+    min: 0,
+    max: 50,
+    default: 10,
+    label: "Automatische Merges je Tag",
+    description: "Höchstzahl der automatischen Merges je Projekt und Kalendertag (UTC). Ist sie erreicht, wartet Quine bis zum nächsten Tag; ein Mensch kann weiter von Hand mergen. 0 schaltet den Auto-Merge aus.",
+    unit: "count",
+    section: "merge",
+    zeroMeansOff: true,
+    messages: { int: "merge.maxPerDay muss eine ganze Zahl sein", min: "merge.maxPerDay darf nicht negativ sein (0 = aus)", max: "merge.maxPerDay darf höchstens 50 sein" },
+  }),
+  stringSetting({
+    key: "merge.alwaysHuman",
+    scope: "project",
+    default: DEFAULT_ALWAYS_HUMAN,
+    maxLength: MAX_ALWAYS_HUMAN_LENGTH,
+    multiline: true,
+    label: "Immer von Menschen prüfen",
+    description:
+      "Glob-Muster, eine Zeile je Muster (** für beliebig viele Ordner, * innerhalb eines Ordners). Ändert ein Pull Request eine passende Datei oder mehr als 3000 Dateien, mergt Quine ihn nie automatisch. Der Standard schützt SDK, CI-Konfiguration, Entscheidungen, Regeln für Agents, .quine und deploy. Leer: keine Einschränkung (nicht empfohlen).",
+    section: "merge",
+    messages: { string: "merge.alwaysHuman muss ein Text sein" },
   }),
   intSetting({
     key: "board.archiveAfterDays",

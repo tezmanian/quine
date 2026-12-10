@@ -242,6 +242,19 @@ export class ReviewAgent {
 
   // ---- Ergebnis --------------------------------------------------------------
 
+  /**
+   * Für den Auto-Merge (Entscheidung 0030), nur lesend: das jüngste Ergebnis eines Review-Laufs der Aufgabe für genau diesen Commit,
+   * oder `undefined`, wenn es keines gibt (noch nicht geprüft, Lauf läuft oder scheiterte).
+   */
+  async reviewFor(taskId: Id, commit: string): Promise<StoredReview | undefined> {
+    let best: StoredReview | undefined;
+    for (const stored of Object.values((await this.load()).results)) {
+      if (stored.taskId !== taskId || stored.commit !== commit) continue;
+      if (best === undefined || stored.at > best.at) best = stored;
+    }
+    return best === undefined ? undefined : structuredClone(best);
+  }
+
   /** Das gemerkte Ergebnis eines Review-Laufs, oder `undefined`. */
   async resultOf(runId: Id): Promise<StoredReview | undefined> {
     const stored = (await this.load()).results[runId];
