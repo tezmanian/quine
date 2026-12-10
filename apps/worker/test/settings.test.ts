@@ -204,15 +204,15 @@ describe("WorkerSettings: checks.* (Prüfungen vor dem Push)", () => {
 describe("WorkerSettings: sandbox.* (Vorbereitung der Sandbox)", () => {
   it("ohne Werte: kein Befehl, 10 min; fixedSettings ebenso", () => {
     const { settings } = setup([{ values: {} }]);
-    expect(settings.setup("p1")).toEqual({ command: "", timeoutMs: 10 * 60_000 });
+    expect(settings.setup("p1")).toEqual({ command: "", timeoutMs: 10 * 60_000, phases: ["plan", "build"] });
     expect(fixedSettings(1).setup("p1").command).toBe("");
   });
 
   it("übernimmt Projektwerte aus POST /worker/settings; ungültige Werte werden zum Standard", async () => {
     const { settings } = setup([{ values: {}, projects: { p1: { "sandbox.setupCommand": "pnpm install --frozen-lockfile", "sandbox.setupTimeoutMinutes": 30 }, p2: { "sandbox.setupCommand": "x".repeat(1001), "sandbox.setupTimeoutMinutes": 121 } } }]);
     await settings.refresh();
-    expect(settings.setup("p1")).toEqual({ command: "pnpm install --frozen-lockfile", timeoutMs: 30 * 60_000 });
-    expect(settings.setup("p2")).toEqual({ command: "", timeoutMs: 10 * 60_000 });
+    expect(settings.setup("p1")).toEqual({ command: "pnpm install --frozen-lockfile", timeoutMs: 30 * 60_000, phases: ["plan", "build"] });
+    expect(settings.setup("p2")).toEqual({ command: "", timeoutMs: 10 * 60_000, phases: ["plan", "build"] });
     expect(settings.setup("p3").command).toBe("");
   });
 });

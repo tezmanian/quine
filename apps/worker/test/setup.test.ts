@@ -15,13 +15,20 @@ const task = { title: "Login bauen", body: "" };
 
 describe("parseSetup", () => {
   it("gültig, Standard und Grenzen", () => {
-    expect(DEFAULT_SETUP).toEqual({ command: "", timeoutMs: 600_000 });
+    expect(DEFAULT_SETUP).toEqual({ command: "", timeoutMs: 600_000, phases: ["plan", "build"] });
     expect(parseSetup({})).toEqual(DEFAULT_SETUP);
-    expect(parseSetup({ "sandbox.setupCommand": SETUP, "sandbox.setupTimeoutMinutes": 15 })).toEqual({ command: SETUP, timeoutMs: 900_000 });
+    expect(parseSetup({ "sandbox.setupCommand": SETUP, "sandbox.setupTimeoutMinutes": 15 })).toEqual({ command: SETUP, timeoutMs: 900_000, phases: ["plan", "build"] });
     expect(parseSetup({ "sandbox.setupCommand": "x".repeat(1000), "sandbox.setupTimeoutMinutes": 120 }).timeoutMs).toBe(7_200_000);
     expect(parseSetup({ "sandbox.setupCommand": "x".repeat(1001), "sandbox.setupTimeoutMinutes": 121 })).toEqual(DEFAULT_SETUP);
     expect(parseSetup({ "sandbox.setupCommand": 5, "sandbox.setupTimeoutMinutes": 0 })).toEqual(DEFAULT_SETUP);
     expect(parseSetup({ "sandbox.setupTimeoutMinutes": 1.5 }).timeoutMs).toBe(DEFAULT_SETUP.timeoutMs);
+  });
+
+  it("sandbox.setupFor: gültige Werte, Ungültiges wird zum Standard", () => {
+    expect(parseSetup({ "sandbox.setupFor": "all" }).phases).toEqual(["plan", "build", "review"]);
+    expect(parseSetup({ "sandbox.setupFor": "build_only" }).phases).toEqual(["build"]);
+    expect(parseSetup({ "sandbox.setupFor": "without_review" }).phases).toEqual(["plan", "build"]);
+    for (const bad of ["review", "", 5, null, "toString", "__proto__"]) expect(parseSetup({ "sandbox.setupFor": bad }).phases).toEqual(DEFAULT_SETUP.phases);
   });
 });
 
@@ -142,8 +149,22 @@ const pushed = (s: Stack, id: string): boolean => git(s.remote, "for-each-ref", 
 const bash = (): number => (fakeSandbox().spawnCalls ?? []).filter((c) => c.cmd[0] === "bash").length;
 
 describe("Vorbereitung im Worker", () => {
-  it("läuft vor jedem Agent (plan, build, review), Ausgabe mit Präfix im Live-Log, Prompt nennt installierte Abhängigkeiten", async () => {
-    const { s, seen } = await run({ "sandbox.setupCommand": SETUP, "review.agent": "advise" }, () => ({ lines: ["Packages: +231"], code: 0 }));
+  it("läuft vor plan und build, nicht vor review (Standard): Live-Log-Zeile, Prompt ohne Behauptung zur Vorbereitung", async () => {
+    const { s, seen } = await run({ "sandbox.setupCommand": SETUP, "review.agent": "advise" }, () => ({ code: 0 }));
+    await waitFor(() => seen.order.includes("agent:review"), 15_000, "Review-Agent");
+    expect(seen.order).toEqual(["setup", "agent:plan", "setup", "agent:build", "agent:review"]);
+    await waitFor(() => messages(s).includes("Vorbereitung übersprungen (Review liest nur)"), 10_000, "Live-Log-Zeile");
+    expect(seen.prompts["review"]).not.toContain("Abhängigkeiten sind installiert");
+    expect(seen.prompts["review"]).not.toContain("Vorbereitung fehlgeschlagen");
+  });
+
+  it("sandbox.setupFor = build_only: auch die Planung ohne Vorbereitung", async () => {
+    const { seen } = await run({ "sandbox.setupCommand": SETUP, "sandbox.setupFor": "build_only" }, () => ({ code: 0 }));
+    expect(seen.order).toEqual(["agent:plan", "setup", "agent:build"]);
+  });
+
+  it("läuft mit sandbox.setupFor = all vor jedem Agent (plan, build, review), Ausgabe mit Präfix im Live-Log, Prompt nennt installierte Abhängigkeiten", async () => {
+    const { s, seen } = await run({ "sandbox.setupCommand": SETUP, "sandbox.setupFor": "all", "review.agent": "advise" }, () => ({ lines: ["Packages: +231"], code: 0 }));
     await waitFor(() => seen.order.includes("agent:review"), 15_000, "Review-Agent");
     expect(seen.order).toEqual(["setup", "agent:plan", "setup", "agent:build", "setup", "agent:review"]);
     expect(messages(s)).toContain(`${SETUP_PREFIX} Packages: +231`);
