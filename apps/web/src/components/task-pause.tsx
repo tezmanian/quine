@@ -24,7 +24,7 @@ export function TaskPause({ taskId, paused, canPause = true, compact = false }: 
   const t = useT();
   const isPaused = paused !== undefined;
   const showButton = allowed && canPause;
-  const label = compact ? (isPaused ? t("pause.cardResume") : t("pause.cardPause")) : isPaused ? t("pause.taskResumeButton") : t("pause.taskPauseButton");
+  const label = isPaused ? t("pause.taskResumeButton") : t("pause.taskPauseButton");
   return (
     <div className={compact ? undefined : "space-y-2"} data-testid="task-pause">
       {!compact && paused && (
@@ -33,12 +33,27 @@ export function TaskPause({ taskId, paused, canPause = true, compact = false }: 
         </p>
       )}
       {showButton && (
-        <form action={action} className="flex items-center gap-3">
+        <form action={action} className={compact ? "flex" : "flex items-center gap-3"}>
           <input type="hidden" name="taskId" value={taskId} />
           <input type="hidden" name="paused" value={isPaused ? "false" : "true"} />
-          <Button type="submit" variant={isPaused ? "default" : "outline"} size={compact ? "sm" : undefined} disabled={pending} data-testid="task-pause-button">
-            {label}
-          </Button>
+          {compact ? (
+            <Button
+              type="submit"
+              variant={isPaused ? "default" : "outline"}
+              size="icon"
+              disabled={pending}
+              aria-label={label}
+              title={label}
+              data-testid="task-pause-button"
+              className={isPaused ? undefined : "opacity-0 focus-visible:opacity-100 group-focus-within/card:opacity-100 group-hover/card:opacity-100 [@media(hover:none)]:opacity-100"}
+            >
+              <span aria-hidden>{isPaused ? "▶" : "⏸"}</span>
+            </Button>
+          ) : (
+            <Button type="submit" variant={isPaused ? "default" : "outline"} disabled={pending} data-testid="task-pause-button">
+              {label}
+            </Button>
+          )}
           {!compact && <FormFeedback state={state} />}
         </form>
       )}
