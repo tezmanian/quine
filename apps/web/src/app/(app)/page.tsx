@@ -11,6 +11,8 @@ import { cardNote, priorityChip, statusChipText, ticketNumber } from "@/lib/boar
 import { JobNote } from "@/components/job-runtime";
 import { jobsByTask, workerInfos } from "@/lib/worker-jobs";
 import { pausedOf } from "@/lib/pause";
+import { TaskPause } from "@/components/task-pause";
+import { canPauseTask } from "@/lib/pause";
 import { GROUP_CHIP, statusChip, statusColor } from "@/lib/status";
 
 export const dynamic = "force-dynamic";
@@ -78,8 +80,8 @@ export default async function BoardPage({ searchParams }: { searchParams: Promis
               const note = cardNote(t, entry, now);
               const job = jobs.get(task.id);
               return (
+                <div key={task.id} className="relative" data-testid="task-card-wrap">
                 <Link
-                  key={task.id}
                   href={`/tasks/${task.id}`}
                   data-testid="task-card"
                   className="block space-y-1.5 rounded-lg border bg-card p-3 text-card-foreground shadow-sm hover:border-zinc-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
@@ -116,6 +118,12 @@ export default async function BoardPage({ searchParams }: { searchParams: Promis
                     )}
                   </div>
                 </Link>
+                {canPauseTask(task) && (
+                  <div className="absolute right-2 bottom-2 scale-90 origin-bottom-right" data-testid="card-pause">
+                    <TaskPause taskId={task.id} paused={task.paused ? { at: task.paused.at, by: task.paused.by } : undefined} compact />
+                  </div>
+                )}
+                </div>
               );
             })}
             {archiveLink(column) && (

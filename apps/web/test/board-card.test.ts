@@ -97,3 +97,20 @@ describe("jobNote", () => {
     expect(jobNote(job, undefined)).toBe("baut · worker-ab12");
   });
 });
+
+describe("cardNote: pausierte Aufgabe", () => {
+  const paused = { at: "2026-12-10T09:00:00.000Z", by: "ada" };
+  const e = (t: TaskView) => ({ ...entry(t), taskPaused: true as const });
+  it("zeigt „Aufgabe pausiert“ statt Wartezeit", () => {
+    expect(cardNote(tDe, e(task({ status: "awaiting-approval", updatedAt: ago(3 * H), paused })), NOW)).toBe("Aufgabe pausiert");
+    expect(cardNote(tDe, e(task({ status: "failed", paused })), NOW)).toBe("Aufgabe pausiert");
+  });
+  it("ein laufender Job zeigt weiter die Laufzeit; Endzustände zeigen nichts", () => {
+    expect(cardNote(tDe, e(task({ status: "running", runningSince: ago(5 * MIN), paused })), NOW)).toBe("5 min");
+    expect(cardNote(tDe, e(task({ status: "done", paused })), NOW)).toBe("");
+    expect(cardNote(tDe, e(task({ status: "cancelled", paused })), NOW)).toBe("");
+  });
+  it("ohne Pause bleibt die Notiz leer", () => {
+    expect(cardNote(tDe, entry(task({ status: "planning" })), NOW)).toBe("");
+  });
+});

@@ -401,3 +401,21 @@ export async function setLocaleAction(locale: string): Promise<void> {
   (await cookies()).set(LOCALE_COOKIE, locale, { sameSite: "lax", maxAge: 60 * 60 * 24 * 365, path: "/", httpOnly: false });
   revalidatePath("/", "layout");
 }
+
+/**
+ * Pausiert eine einzelne Aufgabe oder setzt sie fort (Feld `paused` = `true`/`false`). Der Status der Aufgabe ändert sich nicht;
+ * das Recht prüft der Server wie bei Starten und Abbrechen (Rolle member).
+ */
+export async function setTaskPausedAction(_prev: ActionState | undefined, form: FormData): Promise<ActionState> {
+  const taskId = text(form, "taskId");
+  if (taskId === "") return { ok: false, error: await tr("actions.unknownAction") };
+  const paused = text(form, "paused") === "true";
+  try {
+    await api.taskAction(taskId, paused ? "pause" : "resume");
+  } catch (error) {
+    return await fail(error);
+  }
+  revalidatePath(`/tasks/${taskId}`);
+  revalidatePath("/");
+  return { ok: true, message: paused ? await tr("actions.taskPaused") : await tr("actions.taskResumed") };
+}

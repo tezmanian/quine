@@ -184,3 +184,22 @@ describe("archiveLink", () => {
     expect(archiveLink({ status: "planning", total: 0, tasks: [] })).toBeUndefined();
   });
 });
+
+describe("groupBoard: Pause", () => {
+  const paused = { at: "2026-12-10T09:00:00.000Z", by: "ada" };
+  it("markiert Karten pausierter Aufgaben mit taskPaused, andere nicht", () => {
+    const [column] = groupBoard([task({ title: "P", paused }), task({ title: "N" })], { t: tDe });
+    const byTitle = (title: string) => column?.tasks.find((c) => c.task.title === title);
+    expect(byTitle("P")?.taskPaused).toBe(true);
+    expect(byTitle("P")?.paused).toBeUndefined();
+    expect(byTitle("N")?.taskPaused).toBeUndefined();
+  });
+
+  it("Projektpause und Aufgabenpause sind unabhängig", () => {
+    const [column] = groupBoard([task({ title: "A", projectId: "p1", paused }), task({ title: "B", projectId: "p2" })], { t: tDe, paused: (id) => id === "p2" });
+    const a = column?.tasks.find((c) => c.task.title === "A");
+    const b = column?.tasks.find((c) => c.task.title === "B");
+    expect([a?.taskPaused, a?.paused]).toEqual([true, undefined]);
+    expect([b?.taskPaused, b?.paused]).toEqual([undefined, true]);
+  });
+});

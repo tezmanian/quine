@@ -211,6 +211,110 @@ describe("Ticket-Annahme: keine Doppelten nach Neustart, since", () => {
     expect(errors(h)).toEqual([]);
     expect(JSON.parse(readFileSync(join(dataDir, "intake.json"), "utf8")).since).toHaveProperty(p.id);
   });
+
+  describe("Bereich von since (Tracker-Plugin und Label)", () => {
+    const sinceOf = (h: Harness): (string | undefined)[] => listCalls(h).map((c) => (c["query"] as { since?: string }).since);
+    const fileOf = (dataDir: string): { since: Record<string, string>; sinceScope?: Record<string, string> } => JSON.parse(readFileSync(join(dataDir, "intake.json"), "utf8"));
+    const start = async (): Promise<{ h: Harness; p: Project; dataDir: string; tick: () => void }> => {
+      const dataDir = tempDir();
+      let clock = Date.parse("2026-12-07T10:00:00.000Z");
+      const h = await setup({ config: { dataDir, dbPath: join(dataDir, "quine.db") }, now: () => new Date(clock) });
+      const p = await trackerProject(h);
+      return { h, p, dataDir, tick: () => void (clock += 60_000) };
+    };
+
+    it("Label geändert: nächste Abfrage ohne since, vorhandene Issues werden übernommen, keine Doppelten; danach wieder since", async () => {
+      const { h, p, dataDir, tick } = await start();
+      h.tracker.respectSince = true;
+      h.tracker.issues.push(issue(1, { labels: ["quine"] }), issue(2, { labels: ["factory"] }));
+      await h.quine.intake.pollOnce();
+      expect((await tasksOf(h, p.id)).map((t) => t.source.externalId)).toEqual(["acme/widgets#1"]);
+      expect(fileOf(dataDir).sinceScope).toEqual({ [p.id]: JSON.stringify([TRACKER, "quine"]) });
+
+      await h.quine.tasks.updateProject(p.id, { intakeLabel: "factory" });
+      tick();
+      await h.quine.intake.pollOnce();
+      expect(sinceOf(h)).toEqual([undefined, undefined]);
+      expect(listCalls(h)[1]?.["query"]).toMatchObject({ label: "factory" });
+      expect((await tasksOf(h, p.id)).map((t) => t.source.externalId).sort()).toEqual(["acme/widgets#1", "acme/widgets#2"]);
+      expect(fileOf(dataDir).sinceScope).toEqual({ [p.id]: JSON.stringify([TRACKER, "factory"]) });
+
+      tick();
+      await h.quine.intake.pollOnce();
+      expect(sinceOf(h)[2]).toBe("2026-12-07T10:01:00.000Z");
+      expect(await tasksOf(h, p.id)).toHaveLength(2);
+      expect(errors(h)).toEqual([]);
+    });
+
+    it("trackerPlugin geändert: Abfrage ohne since", async () => {
+      const { h, p, dataDir, tick } = await start();
+      await h.quine.intake.pollOnce();
+      // Der Bereich zählt, nicht die Erreichbarkeit: gespeicherten Bereich auf ein anderes Plugin setzen.
+      const file = fileOf(dataDir);
+      expect(file.sinceScope).toBeDefined();
+      const other = JSON.stringify(["@quine/plugin-tracker-anders", "quine"]);
+      const state = h.quine.intake as unknown as { state?: { sinceScope: Record<string, string> } };
+      if (state.state) state.state.sinceScope[p.id] = other;
+      tick();
+      await h.quine.intake.pollOnce();
+      expect(sinceOf(h)).toEqual([undefined, undefined]);
+      expect(fileOf(dataDir).sinceScope).toEqual({ [p.id]: JSON.stringify([TRACKER, "quine"]) });
+    });
+
+    it("unverändert: since bleibt wirksam", async () => {
+      const { h, tick } = await start();
+      await h.quine.intake.pollOnce();
+      tick();
+      await h.quine.intake.pollOnce();
+      expect(sinceOf(h)).toEqual([undefined, "2026-12-07T10:00:00.000Z"]);
+    });
+
+    it("alte intake.json ohne sinceScope: since gilt, danach steht der Bereich in der Datei", async () => {
+      const dataDir = tempDir();
+      const h = await setup({ config: { dataDir, dbPath: join(dataDir, "quine.db") } });
+      const p = await trackerProject(h);
+      await h.quine.close();
+      writeFileSync(join(dataDir, "intake.json"), JSON.stringify({ version: 1, since: { [p.id]: "2026-12-01T00:00:00.000Z" }, outbox: [], reported: [], planCommentAt: {} }));
+      const h2 = await setup({ config: { dataDir, dbPath: join(dataDir, "quine.db") }, now: () => new Date("2026-12-07T10:00:00.000Z") });
+      await h2.quine.intake.pollOnce(); // erster Durchlauf nach dem Start ist ein voller Abgleich
+      expect(fileOf(dataDir).since[p.id]).toBe("2026-12-07T10:00:00.000Z");
+      expect(fileOf(dataDir).sinceScope).toEqual({ [p.id]: JSON.stringify([TRACKER, "quine"]) });
+    });
+
+    it("alter Eintrag ohne Bereich bleibt für since gültig (kein Verwerfen)", async () => {
+      const dataDir = tempDir();
+      let clock = Date.parse("2026-12-07T10:00:00.000Z");
+      const h = await setup({ config: { dataDir, dbPath: join(dataDir, "quine.db") }, now: () => new Date(clock) });
+      const p = await trackerProject(h);
+      await h.quine.intake.pollOnce();
+      const raw = fileOf(dataDir);
+      delete raw.sinceScope;
+      await h.quine.close();
+      writeFileSync(join(dataDir, "intake.json"), JSON.stringify({ version: 1, ...raw, outbox: [], reported: [], planCommentAt: {} }));
+      const h2 = await setup({ config: { dataDir, dbPath: join(dataDir, "quine.db") }, now: () => new Date(clock) });
+      await h2.quine.intake.pollOnce(); // voller Abgleich nach Start
+      clock += 60_000;
+      await h2.quine.intake.pollOnce();
+      expect(sinceOf(h2)).toEqual([undefined, "2026-12-07T10:00:00.000Z"]);
+      expect(fileOf(dataDir).sinceScope).toHaveProperty(p.id);
+    });
+
+    it("Fehler nach dem Label-Wechsel: since bleibt verworfen, der nächste Durchlauf fragt wieder ohne since", async () => {
+      const { h, p, dataDir, tick } = await start();
+      await h.quine.intake.pollOnce();
+      await h.quine.tasks.updateProject(p.id, { intakeLabel: "factory" });
+      h.tracker.listError = "HTTP 403";
+      tick();
+      await h.quine.intake.pollOnce();
+      expect(fileOf(dataDir).since[p.id]).toBeUndefined();
+      expect(fileOf(dataDir).sinceScope?.[p.id]).toBeUndefined();
+      h.tracker.listError = undefined;
+      tick();
+      await h.quine.intake.pollOnce();
+      expect(sinceOf(h)).toEqual([undefined, undefined, undefined]);
+      expect(fileOf(dataDir).sinceScope).toEqual({ [p.id]: JSON.stringify([TRACKER, "factory"]) });
+    });
+  });
 });
 
 describe("Ticket-Annahme: Rückmeldung an den Tracker", () => {
@@ -2179,6 +2283,7 @@ describe("statusLabelMatches", () => {
   it("genau das Status-Label zählt; Entscheidungs-Labels, quine-prio und fremde Labels nicht", () => {
     expect(statusLabelMatches(["quine", "quine:planning"], "planning")).toBe(true);
     expect(statusLabelMatches(["bug", "quine", "quine-prio:1", "quine:planning", "quine:freigeben", "quine:ablehnen", "quine:neustart"], "planning")).toBe(true);
+    expect(statusLabelMatches(["quine", "quine:planning", "quine:pause"], "planning")).toBe(true);
     expect(statusLabelMatches(["quine"], "planning")).toBe(false);
     expect(statusLabelMatches(["quine", "quine:awaiting-approval"], "planning")).toBe(false);
     expect(statusLabelMatches(["quine", "quine:planning", "quine:approved"], "planning")).toBe(false);
@@ -2293,5 +2398,56 @@ describe("Ticket-Annahme: Abgleich der Status-Labels", () => {
     expect(h.tracker.issues[0]?.labels).toContain("quine:awaiting-approval");
     expect(statusCalls(h).some((c) => c["externalId"] === "acme/widgets#2")).toBe(false);
     expect(task.id).not.toBe(chat.id);
+  });
+});
+
+// ---- Pause per Label quine:pause ---------------------------------------------------------------
+
+const PAUSE = "quine:pause";
+
+describe("Pause per Label quine:pause", () => {
+  it("Label setzt die Pause (Urheber github:<login>), Entfernen setzt fort; Quine entfernt das Label nie", async () => {
+    const h = await setup();
+    const { task } = await awaiting(h);
+    const from = h.tracker.calls.length;
+    setLabels(h, PAUSE);
+    setEvents(h, [labelEvent(PAUSE, "alice", -1000)]);
+    await h.quine.intake.pollOnce();
+    await settle(h);
+    expect((await h.getTask(task.id) as { paused?: { by: string } }).paused?.by).toBe("github:alice");
+    expect(h.quine.taskPauses.get(task.id)?.via).toBe("label");
+    expect(settledStatuses(h, from)).not.toContain("planning"); // setStatus lief nicht und entfernte das Label nicht
+    expect(h.tracker.issues[0]?.labels).toContain(PAUSE);
+
+    setLabels(h);
+    await h.quine.intake.pollOnce();
+    await settle(h);
+    expect(h.quine.taskPauses.isPaused(task.id)).toBe(false);
+  });
+
+  it("nicht berechtigter Login: keine Pause, einmaliger Hinweis", async () => {
+    const h = await setup(withApprovers(["alice"]));
+    const { task } = await awaiting(h);
+    setLabels(h, PAUSE);
+    setEvents(h, [labelEvent(PAUSE, "mallory", -1000)]);
+    await h.quine.intake.pollOnce();
+    await h.quine.intake.pollOnce();
+    await settle(h);
+    expect(h.quine.taskPauses.isPaused(task.id)).toBe(false);
+    expect(bodies(h).filter((b) => b.includes("darf nicht pausieren"))).toHaveLength(1);
+  });
+
+  it("Web-Pause bleibt trotz fehlendem Label", async () => {
+    const h = await setup();
+    const { task } = await awaiting(h);
+    expect((await h.api("POST", `/api/tasks/${task.id}/pause`)).status).toBe(200);
+    setLabels(h);
+    await h.quine.intake.pollOnce();
+    await settle(h);
+    expect(h.quine.taskPauses.get(task.id)?.via).toBe("web");
+    setLabels(h, PAUSE);
+    setEvents(h, [labelEvent(PAUSE, "alice", -1000)]);
+    await h.quine.intake.pollOnce();
+    expect(h.quine.taskPauses.get(task.id)?.via).toBe("web");
   });
 });

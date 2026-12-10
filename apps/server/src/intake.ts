@@ -32,8 +32,9 @@ import { ApiError } from "./errors.js";
 import { latestPullRequest, pullRequestTitle } from "./pull-requests.js";
 import { IN_PROGRESS } from "./scheduler.js";
 import type { TaskService } from "./task-service.js";
+import type { TaskPauseStore } from "./task-pause.js";
 import { marker, planComment, withMarker } from "./ticket-comment.js";
-import { DECISION_LABELS, approvalNote, LABEL_RESTART, NO_REASON_HINT, mayDecide, parseApprovers, pickDecision, pickRestart, rejectionReason, restartNote, safeLogin, statusLabelMatches, CONTROL_LABELS, supportsLabelDecision, type LabelDecisionTracker } from "./ticket-decision.js";
+import { DECISION_LABELS, LABEL_PAUSE, approvalNote, LABEL_RESTART, NO_REASON_HINT, mayDecide, parseApprovers, pickDecision, pickRestart, rejectionReason, restartNote, safeLogin, statusLabelMatches, CONTROL_LABELS, supportsLabelDecision, type LabelDecisionTracker } from "./ticket-decision.js";
 import type { UnitOfWork } from "./unit.js";
 import type { TaskWorkflow } from "./workflow.js";
 
@@ -113,6 +114,8 @@ interface IntakeState {
   version: 1;
   /** Zeitpunkt der letzten vollständig erfolgreichen Abfrage je Projekt */
   since: Record<Id, string>;
+  /** Bereich (Tracker-Plugin und Label, als JSON-Schlüssel), mit dem `since` je Projekt ermittelt wurde. Fehlt er (alte Datei), gilt `since` weiter. */
+  sinceScope: Record<Id, string>;
   /** Noch nicht angekommene Rückmeldungen */
   outbox: OutboxEntry[];
   /** Schon gemeldete Links und Kommentare (damit nichts doppelt ankommt, auch nach Neustart) */
@@ -131,7 +134,7 @@ interface IntakeState {
   planDone: Record<Id, Id[]>;
 }
 
-const emptyState = (): IntakeState => ({ version: 1, since: {}, outbox: [], reported: [], planCommentAt: {}, externalBlockers: {}, ticketDeps: {}, planExternal: {}, ticketDone: {}, planDone: {} });
+const emptyState = (): IntakeState => ({ version: 1, since: {}, sinceScope: {}, outbox: [], reported: [], planCommentAt: {}, externalBlockers: {}, ticketDeps: {}, planExternal: {}, ticketDone: {}, planDone: {} });
 
 /** Felder des Zustands, die je Aufgabe geführt und aufgeräumt werden */
 const PER_TASK_LISTS = ["externalBlockers", "ticketDeps", "planExternal", "ticketDone", "planDone"] as const;
@@ -148,6 +151,9 @@ function parseState(raw: unknown): IntakeState {
   const state = emptyState();
   if (isObject(raw["since"])) {
     for (const [key, value] of Object.entries(raw["since"])) if (typeof value === "string") state.since[key] = value;
+  }
+  if (isObject(raw["sinceScope"])) {
+    for (const [key, value] of Object.entries(raw["sinceScope"])) if (typeof value === "string") state.sinceScope[key] = value;
   }
   if (Array.isArray(raw["outbox"])) {
     for (const e of raw["outbox"] as unknown[]) {
@@ -215,6 +221,8 @@ export interface IntakeDeps {
   planEarly?: (projectId: Id) => boolean;
   /** Verlauf des Ignorierens (Entscheidung 0028): Zeitpunkt, um ein Ignorieren nach dem Plan zu erkennen */
   ignoreLog?: Pick<DependencyIgnoreLog, "list">;
+  /** Pause einzelner Aufgaben: wer und wie (Web oder Label) pausiert hat; für `quine:pause` */
+  pauses?: Pick<TaskPauseStore, "get">;
   reportError: (error: unknown, source: string) => void;
 }
 
@@ -311,7 +319,22 @@ export class Intake {
     if (!tracker) throw new Error(`Tracker-Plugin ${pluginName} ist nicht geladen (oder kein tracker-Plugin), Projekt ${project.name}`);
     const trackerProject = trackerProjectFromRepoUrl(project.repoUrl);
     const state = await this.load();
-    const fullCheck = this.deps.now().getTime() - (this.lastFullCheck.get(project.id) ?? Number.NEGATIVE_INFINITY) >= FULL_CHECK_MS;
+    // Bereich, mit dem abgefragt wird (zu Beginn gelesen). Weicht er vom gespeicherten ab, gilt `since` nicht mehr: Neubeginn ohne `since`.
+    const scope = JSON.stringify([pluginName, project.intakeLabel]);
+    const storedScope = state.sinceScope[project.id];
+    const scopeChanged = storedScope !== undefined && storedScope !== scope;
+    if (scopeChanged) {
+      this.deps.log.info("Tracker oder Label des Projekts geändert: Abfrage beginnt ohne since", { project: project.name });
+      this.lastFullCheck.delete(project.id);
+      // Vor der Abfrage speichern, damit ein Fehler den alten `since` nicht wieder gültig macht.
+      await this.enqueue(async () => {
+        const current = await this.load();
+        delete current.since[project.id];
+        delete current.sinceScope[project.id];
+        await this.save();
+      });
+    }
+    const fullCheck = scopeChanged || this.deps.now().getTime() - (this.lastFullCheck.get(project.id) ?? Number.NEGATIVE_INFINITY) >= FULL_CHECK_MS;
     const since = fullCheck ? undefined : state.since[project.id];
     // `since` ist der Zeitpunkt VOR der Abfrage: Was währenddessen geändert wird, kommt beim nächsten Mal wieder (Duplikate fängt `externalId` ab).
     const startedAtMs = this.deps.now().getTime();
@@ -337,6 +360,7 @@ export class Intake {
         await this.accept(project, issue);
         if (decider) await this.decideByLabel(project, pluginName, decider, issue);
         if (decider) await this.restartByLabel(project, pluginName, decider, issue);
+        if (decider) await this.pauseByLabel(project, pluginName, decider, issue);
         await this.reconcileStatusLabel(project, issue, startedAtMs); // zuletzt: setStatus entfernt alle anderen quine:-Labels
       } catch (error) {
         failed++;
@@ -349,7 +373,9 @@ export class Intake {
     const syncFailed = await this.syncDependencies(project, tracker);
     if (failed > 0) return false; // `since` bleibt: der nächste Durchlauf holt alles erneut
     await this.enqueue(async () => {
-      (await this.load()).since[project.id] = startedAt;
+      const current = await this.load();
+      current.since[project.id] = startedAt;
+      current.sinceScope[project.id] = scope;
       await this.save();
     });
     if (fullCheck && syncFailed === 0) this.lastFullCheck.set(project.id, startedAtMs);
@@ -394,6 +420,7 @@ export class Intake {
       try {
         await this.decideByLabel(project, pluginName, decider, issue);
         await this.restartByLabel(project, pluginName, decider, issue);
+        await this.pauseByLabel(project, pluginName, decider, issue);
         await this.reconcileStatusLabel(project, issue, snapshotAt);
       } catch (error) {
         failed++;
@@ -921,6 +948,47 @@ export class Intake {
       current = (await read.tasks.get(task.id)) ?? task;
     }
     await this.removeLabels(tracker, current);
+  }
+
+  /**
+   * Pause per Label `quine:pause`: Label vorhanden → Aufgabe pausieren (Urheber `github:<login>` aus dem jüngsten `added`-Ereignis,
+   * Rechte wie bei den anderen Labels über `approvers`); Label fehlt und die Pause stammt vom Label → fortsetzen. Eine Pause per
+   * Web bleibt trotz fehlendem Label. Das Label bleibt als Schalter stehen; Quine setzt und entfernt es nie.
+   */
+  private async pauseByLabel(project: Project, pluginName: string, tracker: LabelDecisionTracker, issue: TrackerIssue): Promise<void> {
+    const read = this.deps.uow.read;
+    const pauses = this.deps.pauses;
+    if (!pauses) return;
+    const task = (await read.tasks.list({ projectId: project.id })).find((t) => t.source.kind === "tracker" && t.source.externalId === issue.externalId);
+    if (!task) return;
+    const entry = pauses.get(task.id);
+    if (!issue.labels.includes(LABEL_PAUSE)) {
+      if (entry?.via === "label") await this.deps.tasks.resumeTask(task.id);
+      return;
+    }
+    if (entry) return; // schon pausiert (per Label oder Web)
+    if (task.status === "done" || task.status === "cancelled") {
+      this.warnLabel(task, task.status, LABEL_PAUSE, `Aufgabe ist im Endzustand (Status ${task.status})`);
+      return;
+    }
+    const events = await tracker.listLabelEvents(issue.externalId, {});
+    const { winner, unseen } = pickDecision(events, new Date(0).toISOString(), [LABEL_PAUSE]);
+    if (!winner) {
+      if (unseen.length > 0) throw new Error(`Label-Ereignis zu ${issue.externalId} noch nicht abrufbar, nächster Durchlauf versucht es erneut`);
+      return;
+    }
+    const login = winner.actor;
+    if (!mayDecide(this.approversOf(pluginName), login)) {
+      this.warnLabel(task, winner.at, LABEL_PAUSE, `${login} ist nicht berechtigt`);
+      const key = `denied-pause:${task.id}:${winner.at}:${login.toLowerCase()}`;
+      if (!(await this.load()).reported.includes(key)) {
+        await tracker.comment(issue.externalId, withMarker(`@${safeLogin(login)} darf nicht pausieren.`, "denied-pause", task.id));
+        await this.remember(key);
+      }
+      return;
+    }
+    this.infoLabel(task, LABEL_PAUSE, login);
+    await this.deps.tasks.pauseTask(task.id, `github:${login}`, "label");
   }
 
   /** Wendet eine Entscheidung an; ist der Plan schon entschieden (Web-UI war schneller), gilt das als erledigt. */
