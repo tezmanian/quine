@@ -28,34 +28,41 @@ export function WorkerConcurrencyForm({ workerId, concurrency }: { workerId: str
   return (
     <div className="space-y-1" data-testid="worker-concurrency">
       {allowed ? (
-        <form action={action} className="space-y-1">
-          <input type="hidden" name="workerId" value={workerId} />
+        <div className="space-y-1">
           <Label htmlFor={inputId} className="text-xs">
             {t("workers.concurrency.label")}
           </Label>
+          {/* Zwei Formulare mit derselben Aktion: „Zurücksetzen“ schickt nur Kennung und `reset`, unabhängig vom Eingabefeld. */}
           <div className="flex items-center gap-2">
-            <Input
-              id={inputId}
-              name="value"
-              type="number"
-              inputMode="numeric"
-              min={concurrency.min}
-              max={concurrency.max}
-              step={1}
-              defaultValue={concurrency.ui ?? ""}
-              placeholder={String(concurrency.effective)}
-              className="w-20"
-              aria-describedby={`${inputId}-help`}
-            />
-            <Button type="submit" size="sm" disabled={pending}>
-              {t("settings.save")}
-            </Button>
-            <Button type="submit" size="sm" variant="outline" name="reset" value="1" disabled={pending || concurrency.ui === null} data-testid="worker-concurrency-reset">
-              {t("settings.reset")}
-            </Button>
+            <form action={action} className="flex items-center gap-2">
+              <input type="hidden" name="workerId" value={workerId} />
+              <Input
+                id={inputId}
+                name="value"
+                type="number"
+                inputMode="numeric"
+                min={concurrency.min}
+                max={concurrency.max}
+                step={1}
+                defaultValue={concurrency.ui ?? ""}
+                placeholder={String(concurrency.effective)}
+                className="w-20"
+                aria-describedby={`${inputId}-help`}
+              />
+              <Button type="submit" size="sm" disabled={pending}>
+                {t("settings.save")}
+              </Button>
+            </form>
+            <form action={action}>
+              <input type="hidden" name="workerId" value={workerId} />
+              <input type="hidden" name="reset" value="1" />
+              <Button type="submit" size="sm" variant="outline" disabled={pending || concurrency.ui === null} data-testid="worker-concurrency-reset">
+                {t("settings.reset")}
+              </Button>
+            </form>
           </div>
           <FormFeedback state={state} />
-        </form>
+        </div>
       ) : (
         <p className="text-xs">
           {t("workers.concurrency.label")}: <span className="font-medium">{concurrency.effective}</span>
