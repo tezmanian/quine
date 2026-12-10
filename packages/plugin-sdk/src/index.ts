@@ -201,7 +201,7 @@ export interface AgentTask {
   model?: string;
   effort?: "low" | "medium" | "high";
   /**
-   * Skills aus dem Repo (Entscheidung 0029, Baustein B), die der Agent sehen darf. Ohne Angabe gilt `all`.
+   * Skills aus dem Repo (Entscheidung 0029, Baustein B), die der Agent sehen darf. Ohne Angabe: wie bisher, keine Skills freigegeben.
    * `names` (nur bei `list`) sind die erlaubten Skill-Namen; der Worker hat sie schon mit den Skills im Standard-Branch
    * geschnitten. Skills des PR-Branches gelten nie. Agent-Plugins ohne Skills dürfen das Feld ignorieren.
    */

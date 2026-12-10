@@ -1,5 +1,6 @@
 import type { AgentTask } from "@quine/plugin-sdk";
-import { BASE_ALLOWED_TOOLS } from "./tools.js";
+import type { SkillArgs } from "./skills.js";
+import { BASE_ALLOWED_TOOLS, skillRule } from "./tools.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SERVER_NAME = /^[A-Za-z0-9_-]{1,64}$/;
@@ -34,8 +35,8 @@ export function mcpConfigJson(servers: AgentTask["mcpServers"]): string {
 }
 
 /** Freigegebene Werkzeuge: die feste Liste plus alle Werkzeuge der MCP-Server dieser Aufgabe. */
-export function allowedTools(servers: AgentTask["mcpServers"]): string[] {
-  return [...BASE_ALLOWED_TOOLS, ...Object.keys(servers).map((name) => `mcp__${name}`)];
+export function allowedTools(servers: AgentTask["mcpServers"], skills: readonly string[] = []): string[] {
+  return [...BASE_ALLOWED_TOOLS, ...skills.map(skillRule), ...Object.keys(servers).map((name) => `mcp__${name}`)];
 }
 
 /**
@@ -47,10 +48,10 @@ export function allowedTools(servers: AgentTask["mcpServers"]): string[] {
  *   --permission-prompts none --allowedTools <Liste> [--model <m>] [--effort <low|medium|high>]
  * ```
  *
- * Der Prompt kommt über stdin. `mcpConfig` ist der Pfad einer Datei im Container oder (ohne Server) ein JSON-Text.
+ * Mit `skills` kommen `--disable-slash-commands` oder `--plugin-dir`/`--settings` vor `--allowedTools` dazu. Der Prompt kommt über stdin. `mcpConfig` ist der Pfad einer Datei im Container oder (ohne Server) ein JSON-Text.
  * Nie dabei: `--bare` (liest nur `ANTHROPIC_API_KEY`, kein Abo-Token) und `--dangerously-skip-permissions`.
  */
-export function buildClaudeArgs(task: Pick<AgentTask, "runId" | "mcpServers" | "model" | "effort">, mcpConfig: string): string[] {
+export function buildClaudeArgs(task: Pick<AgentTask, "runId" | "mcpServers" | "model" | "effort">, mcpConfig: string, skills?: SkillArgs): string[] {
   if (!isUuid(task.runId)) throw new ArgumentError("runId muss eine UUID sein (wird als --session-id benutzt)");
   const args = [
     "-p",
@@ -67,8 +68,9 @@ export function buildClaudeArgs(task: Pick<AgentTask, "runId" | "mcpServers" | "
     "project",
     "--permission-prompts",
     "none",
+    ...skillArgs(skills),
     "--allowedTools",
-    allowedTools(task.mcpServers).join(","),
+    allowedTools(task.mcpServers, skills?.names).join(","),
   ];
   if (task.model !== undefined) {
     if (!MODEL.test(task.model)) throw new ArgumentError(`Modellname ungültig: ${JSON.stringify(task.model).slice(0, 60)}`);
@@ -79,6 +81,17 @@ export function buildClaudeArgs(task: Pick<AgentTask, "runId" | "mcpServers" | "
     args.push("--effort", task.effort);
   }
   return args;
+}
+
+/**
+ * Argumente für die Skills (Entscheidung 0029, Baustein B): `--disable-slash-commands` schaltet alle Skills ab; sonst
+ * `--plugin-dir` mit den erlaubten Skills und `--settings` (blendet die Skills des Arbeitsbaums und die mitgelieferten Skills von Claude Code aus).
+ * Ohne Angabe nichts (wie bisher).
+ */
+function skillArgs(skills: SkillArgs | undefined): string[] {
+  if (skills === undefined) return [];
+  if (skills.disable || skills.pluginDir === undefined) return ["--disable-slash-commands"];
+  return ["--plugin-dir", skills.pluginDir, ...(skills.settings === undefined ? [] : ["--settings", skills.settings])];
 }
 
 /** Umgebung des Prozesses: Anmeldung, frisches Konfigurationsverzeichnis und zwei Schalter gegen unnötigen Netzverkehr. */
