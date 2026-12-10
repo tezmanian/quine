@@ -2,7 +2,9 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import { InvalidTransitionError } from "@quine/core";
-import type { ChoiceSettingDef, SettingsService } from "./settings.js";
+import type { CiRepair, ReviewAgentFix } from "./ci-repair.js";
+import { limitText, MAX_REVIEW_TEXT } from "./quine-commands.js";
+import type { ChoiceSettingDef, IntSettingDef, SettingsService } from "./settings.js";
 import { REGISTRY } from "./settings.js";
 import type { Id, Logger, Project, Task } from "@quine/plugin-sdk";
 import { ApiError } from "./errors.js";
@@ -21,6 +23,10 @@ import type { UnitOfWork } from "./unit.js";
  *  - `gateRequests`: Zähler der Änderungswünsche des Review-Agenten ohne menschliches Zutun. Höchstens einer; nur ein Mensch
  *    (Web-UI oder PR-Review) setzt ihn zurück (`resetGate`), der Review-Agent nie.
  * und je Lauf das Ergebnis (Befunde oder Hinweis), weil das SDK am Lauf kein Feld dafür hat.
+ *
+ *  - `fixRounds` / `fixed` (`review.agent` = `fix`, Entscheidung 0027 C): Zähler der Nachbesserungen, die der Review-Agent ausgelöst hat (nur
+ *    ein Mensch setzt ihn zurück, `resetGate`), und Commits, für die schon nachgebessert bzw. „bitte ansehen“ kommentiert wurde.
+ *    Die Läufe zählen in `fixRuns` (`ci.json`, Besitzer: `CiRepair`) und `fix.maxRuns` mit.
  *
  * Reihenfolge gegen Doppeltes: Erst der Merker, dann die Aktion (Kommentar, Änderungswunsch). Stürzt der Server dazwischen ab,
  * fehlt höchstens ein Kommentar bzw. Änderungswunsch; nie entsteht einer doppelt. Eine kaputte Datei gilt als „nichts gemerkt“
@@ -59,6 +65,8 @@ const storedResultSchema = z.object({
   at: z.string(),
   findings: z.array(findingSchema).default([]),
   notice: z.string().optional(),
+  /** Dieses Ergebnis löste eine Nachbesserung aus: Runde `round` von `of` (`review.agent` = `fix`) */
+  fix: z.object({ round: z.number().int().min(1), of: z.number().int().min(1) }).optional(),
 });
 export type StoredReview = z.infer<typeof storedResultSchema>;
 
@@ -67,6 +75,9 @@ const taskStateSchema = z.object({
   reviewed: z.array(z.string()).default([]),
   gated: z.array(z.string()).default([]),
   gateRequests: z.number().int().min(0).default(0),
+  /** Nachbesserungen, die der Review-Agent ausgelöst hat (`review.agent` = `fix`); fehlt in älteren Dateien */
+  fixRounds: z.number().int().min(0).default(0),
+  fixed: z.array(z.string()).default([]),
 });
 export type ReviewTaskState = z.infer<typeof taskStateSchema>;
 /** Zustand einer Aufgabe im Export (Entscheidung 0024): der Zustand je Aufgabe plus die Ergebnisse ihrer Läufe (je Lauf-ID). */
@@ -78,9 +89,12 @@ const stateSchema = z.object({
 });
 type State = z.infer<typeof stateSchema>;
 
-export type ReviewMode = "off" | "advise" | "gate";
+export type ReviewMode = "off" | "advise" | "gate" | "fix";
 
 const MODE_DEF = REGISTRY.find((e): e is ChoiceSettingDef => e.key === "review.agent" && e.type === "choice");
+const ROUNDS_DEF = REGISTRY.find((e): e is IntSettingDef => e.key === "review.fixRounds" && e.type === "int");
+const MAX_RUNS_DEF = REGISTRY.find((e): e is IntSettingDef => e.key === "fix.maxRuns" && e.type === "int");
+const COMMIT_RE = /^[0-9a-f]{40,64}$/;
 
 export interface ReviewAgentDeps {
   uow: UnitOfWork;
@@ -128,6 +142,7 @@ export function gateText(commit: string, findings: readonly Finding[]): string {
 
 export class ReviewAgent {
   private tasks: Pick<TaskService, "requestChanges"> | undefined;
+  private ci: Pick<CiRepair, "taskState" | "updateTask" | "queueFix"> | undefined;
   private state: State | undefined;
   private loading: Promise<State> | undefined;
   /** Schreibvorgänge nacheinander */
@@ -141,6 +156,11 @@ export class ReviewAgent {
   /** `TaskService` entsteht nach diesem Dienst und wird nachgereicht. */
   setTasks(tasks: Pick<TaskService, "requestChanges">): void {
     this.tasks = tasks;
+  }
+
+  /** `CiRepair` (Besitzer von `ci.json`) für `review.agent` = `fix`; per Setter, damit kein Zyklus entsteht. */
+  setFixes(ci: Pick<CiRepair, "taskState" | "updateTask" | "queueFix"> | undefined): void {
+    this.ci = ci;
   }
 
   /** Nur lesend (Export, Entscheidung 0024): Zustand und Lauf-Ergebnisse der gegebenen Aufgaben aus `review-agent.json`; kaputte Datei = leer. */
@@ -158,7 +178,7 @@ export class ReviewAgent {
       const own = state.tasks[id];
       const results = byTask.get(id);
       if (own === undefined && results === undefined) continue;
-      out[id] = structuredClone({ ...(own ?? { reviewed: [], gated: [], gateRequests: 0 }), results: results ?? {} });
+      out[id] = structuredClone({ ...(own ?? { reviewed: [], gated: [], gateRequests: 0, fixRounds: 0, fixed: [] }), results: results ?? {} });
     }
     return out;
   }
@@ -178,7 +198,7 @@ export class ReviewAgent {
   /** Wirksames `review.agent` des Projekts. */
   mode(projectId: Id): ReviewMode {
     const value = MODE_DEF ? this.deps.settings.resolve(MODE_DEF, projectId).value : "off";
-    return value === "advise" || value === "gate" ? value : "off";
+    return value === "advise" || value === "gate" || value === "fix" ? value : "off";
   }
 
   /** Ist der Review-Agent für das Projekt an? (Für den Scheduler.) */
@@ -242,7 +262,9 @@ export class ReviewAgent {
     const project = task ? await this.deps.uow.read.projects.get(task.projectId) : undefined;
     if (!task || !project) return;
     await this.comment(task, project, commit, result);
-    if (this.mode(project.id) === "gate") await this.gate(task, commit, result.findings ?? []);
+    const mode = this.mode(project.id);
+    if (mode === "gate") await this.gate(task, commit, result.findings ?? []);
+    else if (mode === "fix") await this.fixRound(input.runId, task, project, commit, result.findings ?? []);
   }
 
   private async comment(task: Task, project: Project, commit: string, result: ReviewResult): Promise<void> {
@@ -286,18 +308,100 @@ export class ReviewAgent {
     this.deps.log.info("Review-Agent verlangt Änderungen", { taskId: task.id, commit: commit.slice(0, 12) });
   }
 
-  /** Ein Mensch hat Änderungen verlangt (Web-UI, PR-Review): Der Review-Agent darf wieder einmal Änderungen verlangen. */
-  async resetGate(taskId: Id): Promise<void> {
-    if (((await this.load()).tasks[taskId]?.gateRequests ?? 0) === 0) return;
+  /**
+   * `fix`: Mindestens ein wichtiger Befund löst eine Nachbesserung auf dem PR-Branch aus (`fix.kind = "review-agent"`), je Commit
+   * höchstens einmal, solange `fixRounds` < `review.fixRounds` und `fixRuns` < `fix.maxRuns`. Sonst einmal je Commit ein Kommentar
+   * „bitte ansehen“; die Aufgabe bleibt `in-review`. Erst die Merker, dann `queueFix`; verbotener Übergang (409) = Merker bleibt.
+   */
+  private async fixRound(runId: Id, task: Task, project: Project, commit: string, findings: readonly Finding[]): Promise<void> {
+    const important = findings.filter((f) => f.severity === "important");
+    if (!this.ci || important.length === 0) return;
+    const ci = this.ci;
+    const own = (await this.load()).tasks[task.id];
+    if (own?.fixed.includes(commit)) return;
+    if (!COMMIT_RE.test(commit)) {
+      this.deps.log.warn("Review-Agent: Commit-ID ist keine SHA, keine Nachbesserung", { taskId: task.id });
+      return;
+    }
+    const rounds = ROUNDS_DEF ? this.deps.settings.resolve(ROUNDS_DEF, project.id).value : 1;
+    const maxRuns = MAX_RUNS_DEF ? this.deps.settings.resolve(MAX_RUNS_DEF, project.id).value : 6;
+    const done = own?.fixRounds ?? 0;
+    const runs = (await ci.taskState(task.id))?.fixRuns ?? 0;
+    if (done >= rounds || runs >= maxRuns) {
+      const why = done >= rounds ? `die Nachbesserungsrunden nach dem Review (${rounds}) sind verbraucht` : `die Obergrenze für automatische Nachbesserungen (${maxRuns}) ist erreicht`;
+      await this.fixComment(task, project, commit, `Der Review-Agent hat wichtige Befunde (Commit ${commit.slice(0, 12)}), aber ${why}. Bitte ansehen.`);
+      return;
+    }
+    const shown = important.map(findingLine);
+    const fix: ReviewAgentFix = { kind: "review-agent", attempt: runs + 1, headSha: commit, text: limitText(shown.join("\n"), MAX_REVIEW_TEXT), round: done + 1, rounds };
     await this.mutate((s) => {
-      this.taskOf(s, taskId).gateRequests = 0;
+      const t = this.taskOf(s, task.id);
+      t.fixed.push(commit);
+      t.fixRounds += 1;
+      const stored = s.results[runId];
+      if (stored) stored.fix = { round: fix.round, of: rounds };
+    });
+    await ci.updateTask(task.id, (t) => {
+      t.fixRuns += 1;
+      t.pendingFix = fix;
+    });
+    try {
+      await ci.queueFix(task.id, fix);
+    } catch (error) {
+      if (error instanceof InvalidTransitionError || (error instanceof ApiError && error.status === 409)) return;
+      await this.mutate((s) => {
+        const t = this.taskOf(s, task.id);
+        t.fixed = t.fixed.filter((c) => c !== commit);
+        t.fixRounds = Math.max(0, t.fixRounds - 1);
+        const stored = s.results[runId];
+        if (stored) delete stored.fix;
+      }).catch(() => undefined);
+      await ci
+        .updateTask(task.id, (t) => {
+          t.fixRuns = Math.max(0, t.fixRuns - 1);
+          if (t.pendingFix?.kind === "review-agent" && t.pendingFix.attempt === fix.attempt) delete t.pendingFix;
+        })
+        .catch(() => undefined);
+      this.deps.log.warn("Nachbesserung des Review-Agenten konnte nicht eingestellt werden", { taskId: task.id, message: message(error) });
+      return;
+    }
+    this.deps.log.info("Review-Agent löst Nachbesserung aus", { taskId: task.id, runde: fix.round, von: rounds, commit: commit.slice(0, 12) });
+  }
+
+  /** Einmal je Commit „bitte ansehen“ im PR: erst der Merker, dann der Kommentar; scheitert er, wird der Merker zurückgenommen. */
+  private async fixComment(task: Task, project: Project, commit: string, text: string): Promise<void> {
+    await this.mutate((s) => {
+      this.taskOf(s, task.id).fixed.push(commit);
+    });
+    try {
+      const entry = this.deps.scm.get(project.scmPlugin);
+      const pr = latestPullRequest(await this.deps.uow.read.runs.list({ taskId: task.id }));
+      if (!entry || !pr) return;
+      await entry.scm.comment(project.repoUrl, pr.number, withMarker(text, "fix", task.id));
+    } catch (error) {
+      await this.mutate((s) => {
+        const t = this.taskOf(s, task.id);
+        t.fixed = t.fixed.filter((c) => c !== commit);
+      }).catch(() => undefined);
+      this.deps.log.warn("Kommentar des Review-Agenten zu den Nachbesserungen fehlgeschlagen", { taskId: task.id, message: message(error) });
+    }
+  }
+
+  /** Ein Mensch hat Änderungen verlangt (Web-UI, PR-Review, /quine-Auftrag): Der Review-Agent darf wieder Änderungen verlangen bzw. nachbessern. */
+  async resetGate(taskId: Id): Promise<void> {
+    const own = (await this.load()).tasks[taskId];
+    if ((own?.gateRequests ?? 0) === 0 && (own?.fixRounds ?? 0) === 0) return;
+    await this.mutate((s) => {
+      const t = this.taskOf(s, taskId);
+      t.gateRequests = 0;
+      t.fixRounds = 0;
     });
   }
 
   // ---- Datei -----------------------------------------------------------------
 
   private taskOf(state: State, taskId: Id): ReviewTaskState {
-    return (state.tasks[taskId] ??= { reviewed: [], gated: [], gateRequests: 0 });
+    return (state.tasks[taskId] ??= { reviewed: [], gated: [], gateRequests: 0, fixRounds: 0, fixed: [] });
   }
 
   private load(): Promise<State> {

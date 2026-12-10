@@ -550,7 +550,7 @@ export class WorkerService {
       files: input.result?.files ?? [],
       warnings: input.result?.warnings ?? [],
       summary: input.result?.summary,
-      ...(fix ? { repair: { kind: fix.kind, attempt: fix.attempt, ...(fix.kind === "feedback" ? { refs: fix.refs } : {}) } } : {}),
+      ...(fix ? { repair: { kind: fix.kind, attempt: fix.attempt, ...(fix.kind === "feedback" ? { refs: fix.refs } : {}), ...(fix.kind === "review-agent" ? { round: fix.round, rounds: fix.rounds } : {}) } } : {}),
     });
   }
 

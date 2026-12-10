@@ -73,7 +73,10 @@ export function buildTimeline(
     entries.push({ at: e.at, color: GROUP_COLOR.wait, text: `${t("timeline.dependencyIgnored", { ref: refOf(e.dependencyId) })}${who ? t("timeline.by", { name: who }) : ""}` });
   }
 
-  for (const review of reviews) entries.push({ at: review.at, color: GROUP_COLOR.review, text: t("timeline.reviewAgent", { headline: reviewHeadline(t, review) }) });
+  for (const review of reviews) {
+    entries.push({ at: review.at, color: GROUP_COLOR.review, text: t("timeline.reviewAgent", { headline: reviewHeadline(t, review) }) });
+    if (review.fix) entries.push({ at: review.at, color: GROUP_COLOR.review, text: t("timeline.reviewFix", { round: review.fix.round, of: review.fix.of }) });
+  }
 
   return entries.map((e, i) => ({ e, i })).sort((x, y) => x.e.at.localeCompare(y.e.at) || x.i - y.i).map((x) => x.e);
 }

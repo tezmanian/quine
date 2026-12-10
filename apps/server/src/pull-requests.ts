@@ -152,7 +152,7 @@ export class PullRequests {
     /** Hinweise der Secret-Prüfung (nur Namen und Pfade) */
     warnings?: readonly string[];
     /** Der Lauf war eine Nachbesserung auf dem PR-Branch (Entscheidung 0022: rote CI, 0027: Konflikt) */
-    repair?: { kind: "ci" | "conflict" | "feedback"; attempt: number; refs?: readonly { author: string; excerpt: string }[] };
+    repair?: { kind: "ci" | "conflict" | "feedback" | "review-agent"; attempt: number; refs?: readonly { author: string; excerpt: string }[]; round?: number; rounds?: number };
   }): Promise<PullRequestRef> {
     const { project, task, push } = input;
     const entry = this.deps.scm.get(project.scmPlugin);
@@ -171,6 +171,12 @@ export class PullRequests {
             // Verweis auf die Kommentare nur über Autor und Auszug (das SDK liefert keine Kommentar-URL).
             const refs = (input.repair.refs ?? []).map((r) => `- ${plainName(r.author)}: „${plainName(r.excerpt)}“`).join("\n");
             const text = `Auftrag aus dem Pull Request umgesetzt (Commit ${push.commit.slice(0, 12)}).${refs === "" ? "" : `\n\nAufträge von:\n${refs}`}${input.summary ? `\n\n${neutralize(input.summary.trim())}` : ""}`;
+            await entry.scm.comment(project.repoUrl, existing.number, withMarker(text, "fix", task.id));
+            return { number: existing.number, url: existing.url };
+          }
+          if (input.repair?.kind === "review-agent") {
+            const round = input.repair.round !== undefined && input.repair.rounds !== undefined ? ` (Runde ${input.repair.round} von ${input.repair.rounds})` : "";
+            const text = `Nachbesserung nach Review-Agent${round}: Commit ${push.commit.slice(0, 12)}.${input.summary ? `\n\n${neutralize(input.summary.trim())}` : ""}`;
             await entry.scm.comment(project.repoUrl, existing.number, withMarker(text, "fix", task.id));
             return { number: existing.number, url: existing.url };
           }

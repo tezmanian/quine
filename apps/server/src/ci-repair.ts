@@ -48,16 +48,26 @@ const feedbackFixSchema = z.object({
   refs: z.array(z.object({ author: z.string().max(200), excerpt: z.string().max(200) })).max(MAX_REFS),
   orderIds: orderIdsSchema,
 });
+/** Befunde des Review-Agenten (Entscheidung 0027, C): `text` sind nur die wichtigen Befunde, entschärft; `round` von `rounds` (`review.fixRounds`) */
+const reviewAgentFixSchema = z.object({
+  kind: z.literal("review-agent"),
+  attempt: z.number().int().min(1),
+  headSha: headShaSchema,
+  text: z.string().min(1).max(MAX_REVIEW_TEXT),
+  round: z.number().int().min(1),
+  rounds: z.number().int().min(1),
+});
 /**
  * Der Nachbesserungsauftrag eines build-Jobs (`fix`, Entscheidung 0027): `kind` = `ci` (rote CI, Entscheidung 0022), `conflict`
- * (Merge-Konflikt mit dem Ziel-Branch) oder `feedback` (Aufträge per `/quine`-Kommentar bzw. Review). Ältere Daten (ci.json, Job-Payloads) haben kein `kind` und gelten als `ci`.
+ * (Merge-Konflikt mit dem Ziel-Branch) oder `feedback` (Aufträge per `/quine`-Kommentar bzw. Review) oder `review-agent` (wichtige Befunde des Review-Agenten). Ältere Daten (ci.json, Job-Payloads) haben kein `kind` und gelten als `ci`.
  */
-export const fixSchema = z.preprocess((v) => (typeof v === "object" && v !== null && !Array.isArray(v) && !("kind" in v) ? { ...v, kind: "ci" } : v), z.discriminatedUnion("kind", [ciFixSchema, conflictFixSchema, feedbackFixSchema]));
+export const fixSchema = z.preprocess((v) => (typeof v === "object" && v !== null && !Array.isArray(v) && !("kind" in v) ? { ...v, kind: "ci" } : v), z.discriminatedUnion("kind", [ciFixSchema, conflictFixSchema, feedbackFixSchema, reviewAgentFixSchema]));
 /** Was der Nachbesserungs-Job im Payload bekommt (`fix`). */
 export type Fix = z.infer<typeof fixSchema>;
 export type CiFix = z.infer<typeof ciFixSchema>;
 export type ConflictFix = z.infer<typeof conflictFixSchema>;
 export type FeedbackFix = z.infer<typeof feedbackFixSchema>;
+export type ReviewAgentFix = z.infer<typeof reviewAgentFixSchema>;
 
 const commitSchema = z.object({
   state: z.enum(["rerun-requested", "repaired", "commented"]),
@@ -250,7 +260,7 @@ export class CiRepair {
 
   /** `fix-requested` (`in-review` → `queued`, Plan bleibt freigegeben); verboten (nicht mehr `in-review`) = keine Änderung. */
   async queueFix(taskId: Id, fix: Fix): Promise<void> {
-    const reason = fix.kind === "ci" ? `CI rot, Reparatur ${fix.attempt}` : fix.kind === "feedback" ? "Auftrag aus dem Pull Request, Nachbesserung" : `Merge-Konflikt mit ${fix.base}, Nachbesserung ${fix.attempt}`;
+    const reason = fix.kind === "ci" ? `CI rot, Reparatur ${fix.attempt}` : fix.kind === "feedback" ? "Auftrag aus dem Pull Request, Nachbesserung" : fix.kind === "review-agent" ? `Befunde des Review-Agenten, Nachbesserung ${fix.attempt}` : `Merge-Konflikt mit ${fix.base}, Nachbesserung ${fix.attempt}`;
     await this.deps.uow.run((tx, out) => this.deps.workflow.tryApply(tx, taskId, "fix-requested", out, reason));
   }
 
