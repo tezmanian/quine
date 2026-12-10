@@ -600,6 +600,21 @@ const runningJobSchema = z
   })
   .strict();
 export const MAX_REPORTED_JOBS = 100;
+/** Gründe im Selbsttest des Sandbox-Netzes (fester Wertevorrat; Hostnamen und Gründe kommen vom Worker und erscheinen in der Web-UI) */
+export const NET_REASONS = ["not-allowed", "not-public", "dns", "timeout", "port", "error", "not-checked"] as const;
+export const MAX_NET_HOSTS = 100;
+const sandboxNetSchema = z
+  .object({
+    checkedAt: z.string().min(1).max(40),
+    ok: z.boolean(),
+    npmAllowed: z.boolean(),
+    hosts: z
+      .array(z.object({ host: z.string().min(1).max(255), ok: z.boolean(), reason: z.enum(NET_REASONS).optional() }).strict())
+      .max(MAX_NET_HOSTS),
+    error: z.string().max(300).optional(),
+  })
+  .strict();
+export type SandboxNetReport = z.infer<typeof sandboxNetSchema>;
 export const workerReportSchema = z
   .object({
     workerId: z.string().trim().min(1).max(100).default("worker"),
@@ -612,6 +627,8 @@ export const workerReportSchema = z
       .strict(),
     /** Laufende Jobs dieses Workers (optional; ältere Worker melden sie nicht) */
     jobs: z.array(runningJobSchema).max(MAX_REPORTED_JOBS).optional(),
+    /** Ergebnis des Selbsttests des Sandbox-Netzes (optional; ältere Worker melden es nicht) */
+    sandboxNet: sandboxNetSchema.optional(),
   })
   .strict();
 export type WorkerReport = z.infer<typeof workerReportSchema>;
@@ -624,6 +641,8 @@ export interface WorkerSettingsView {
   effective: WorkerReport["effective"];
   /** Laufende Jobs laut Meldung des Workers (leer, wenn er keine meldet) */
   jobs: RunningJob[];
+  /** Letztes Ergebnis des Selbsttests des Sandbox-Netzes (fehlt, solange der Worker keins gemeldet hat) */
+  sandboxNet?: SandboxNetReport;
   /** Meldung jünger als `WORKER_UNREACHABLE_MS` (vom Server berechnet) */
   reachable: boolean;
 }
@@ -660,6 +679,8 @@ export type ProjectSettingEntry = PublicSettingDef & {
 export interface WorkerSettingsReply {
   values: Record<string, SettingValue | null>;
   projects: Record<Id, Values>;
+  /** Die Web-UI hat den Selbsttest des Sandbox-Netzes angefordert (ISO); fehlt, wenn nie angefordert */
+  selfTestRequestedAt?: string;
 }
 
 export interface ResolvedSetting<T extends SettingValue> {
@@ -683,6 +704,7 @@ export class SettingsService {
   private loaded: Promise<void> | undefined;
   /** Schreibvorgänge nacheinander, damit sich gleichzeitige PATCH-Anfragen nicht überschreiben */
   private queue: Promise<unknown> = Promise.resolve();
+  private selfTestRequestedAt: string | undefined;
   private readonly reports = new Map<string, Omit<WorkerSettingsView, "reachable">>();
   private readonly schemas: ReturnType<typeof buildSchemas>;
 
@@ -735,12 +757,18 @@ export class SettingsService {
     await this.load();
     const values: WorkerSettingsReply["values"] = {};
     for (const def of this.registry.filter(hasGlobal)) values[def.key] = this.state.global[def.key] ?? null;
-    return { values, projects: this.projectValues() };
+    return { values, projects: this.projectValues(), ...(this.selfTestRequestedAt !== undefined ? { selfTestRequestedAt: this.selfTestRequestedAt } : {}) };
+  }
+
+  /** „Netz jetzt prüfen“: merkt den Zeitpunkt; die Worker holen ihn mit der nächsten Abfrage (nur Arbeitsspeicher). */
+  requestSelfTest(): string {
+    this.selfTestRequestedAt = this.now().toISOString();
+    return this.selfTestRequestedAt;
   }
 
   /** Merkt sich die Meldung eines Workers (nur im Arbeitsspeicher) und antwortet mit den UI-Werten. */
   async report(input: WorkerReport): Promise<WorkerSettingsReply> {
-    this.reports.set(input.workerId, { workerId: input.workerId, reportedAt: this.now().toISOString(), effective: input.effective, jobs: input.jobs ?? [] });
+    this.reports.set(input.workerId, { workerId: input.workerId, reportedAt: this.now().toISOString(), effective: input.effective, jobs: input.jobs ?? [], ...(input.sandboxNet ? { sandboxNet: input.sandboxNet } : {}) });
     return this.forWorker();
   }
 

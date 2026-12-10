@@ -602,6 +602,9 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
   api.get("/settings", async (c) => c.json(await quine.settings.view()));
   api.patch("/settings", async (c) => c.json(await quine.settings.update(await readBody(c, z.unknown()), actorOf(c))));
 
+  // Selbsttest des Sandbox-Netzes auf Knopfdruck: die Worker holen die Anforderung mit ihrer nächsten Abfrage (bis 60 s)
+  api.post("/workers/net-check", (c) => c.json({ requestedAt: quine.settings.requestSelfTest() }, 202));
+
   // ---- Export (Entscheidung 0024): fertige, auf Secrets geprüfte Datei als Download; die Temp-Datei verschwindet danach, auch bei Abbruch
   api.post("/export", async (c) => {
     const result = await quine.exporter.run(await readBody(c, exportRequest), actorOf(c));
