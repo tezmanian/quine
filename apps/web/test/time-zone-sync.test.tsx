@@ -70,6 +70,14 @@ describe("TimeZoneSync", () => {
     expect(refresh).not.toHaveBeenCalled();
   });
 
+  it("Browser in UTC: setzt das Cookie auch beim UTC-Rückfall (dann ohne Kennzeichnung)", async () => {
+    browserZone("UTC");
+    const root = createRoot(container);
+    await act(async () => root.render(<TimeZoneSync current="UTC" isFallback />));
+    expect(document.cookie).toContain("quine-tz=UTC");
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
   it("keine Schleife, wenn sessionStorage nicht geht", async () => {
     browserZone("Europe/Berlin");
     vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {

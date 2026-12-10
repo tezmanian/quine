@@ -8,7 +8,7 @@ import { isValidTimeZone, TIMEZONE_COOKIE } from "@/i18n/timezone";
  * Setzt die Zeitzone des Browsers als Cookie, wenn sie fehlt oder abweicht, und lädt die Seite einmal neu, damit der Server
  * in dieser Zone rendert. Läuft nur einmal je Sitzung (sessionStorage), damit nie eine Schleife entsteht.
  */
-export function TimeZoneSync({ current }: { current: string }) {
+export function TimeZoneSync({ current, isFallback = false }: { current: string; isFallback?: boolean }) {
   const router = useRouter();
   useEffect(() => {
     let zone: string | undefined;
@@ -17,7 +17,8 @@ export function TimeZoneSync({ current }: { current: string }) {
     } catch {
       return;
     }
-    if (!isValidTimeZone(zone) || zone === current) return;
+    // Gleiche Zone nur dann überspringen, wenn sie nicht bloß der UTC-Rückfall ist (Browser in UTC: Cookie trotzdem setzen).
+    if (!isValidTimeZone(zone) || (zone === current && !isFallback)) return;
     const has = document.cookie.split("; ").some((c) => c === `${TIMEZONE_COOKIE}=${encodeURIComponent(zone)}`);
     document.cookie = `${TIMEZONE_COOKIE}=${encodeURIComponent(zone)}; path=/; max-age=31536000; samesite=lax`;
     let tried = false;
@@ -28,6 +29,6 @@ export function TimeZoneSync({ current }: { current: string }) {
       tried = has;
     }
     if (!tried) router.refresh();
-  }, [current, router]);
+  }, [current, isFallback, router]);
   return null;
 }

@@ -21,7 +21,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
     <html lang={locale} className={`${inter.variable} ${jetbrainsMono.variable}`}>
       <body className="min-h-screen font-sans antialiased">
         <I18nProvider locale={locale} catalog={clientCatalog(locale)} timeZone={timeZone} isFallbackUtc={isFallbackUtc}>
-          <TimeZoneSync current={timeZone} />
+          <TimeZoneSync current={timeZone} isFallback={isFallbackUtc} />
           {children}
         </I18nProvider>
       </body>
