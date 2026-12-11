@@ -47,6 +47,9 @@ export interface AgentOptions {
   prompt?: string;
   skills?: string;
   invokeSkills?: boolean;
+  /** Subagents (Entscheidung 0036 E): `off` bei fehlender Fähigkeit des Plugins; `maxSubagents` 1–8 */
+  subagents?: "off" | "on";
+  maxSubagents?: number;
   hash?: string;
 }
 
