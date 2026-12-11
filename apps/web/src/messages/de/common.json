@@ -50,7 +50,9 @@
     "taskResumed": "Aufgabe fortgesetzt",
     "unexpected": "Unerwarteter Fehler in der Web-Oberfläche",
     "pluginNotFound": "Plugin {name} nicht gefunden",
-    "netCheckRequested": "Prüfung angefordert: Der Worker führt sie bei seiner nächsten Abfrage aus (bis zu einer Minute); danach Seite neu laden."
+    "netCheckRequested": "Prüfung angefordert: Der Worker führt sie bei seiner nächsten Abfrage aus (bis zu einer Minute); danach Seite neu laden.",
+    "taskArchived": "Aufgabe archiviert",
+    "taskRestored": "Aufgabe zurückgeholt"
   },
   "nav": {
     "board": "Board",
@@ -98,6 +100,9 @@
     "unavailable": "Der Server ist nicht erreichbar",
     "unauthenticated": "Nicht angemeldet",
     "forbidden_origin": "Anfrage von einem fremden Ursprung",
-    "invalid_body": "Ungültige Anfrage"
+    "invalid_body": "Ungültige Anfrage",
+    "archive_unavailable": "Die Handarchivierung ist nicht verfügbar",
+    "task_needs_human": "Die Aufgabe braucht noch eine Entscheidung (Plan-Freigabe oder offener Pull Request): erst entscheiden oder abbrechen",
+    "task_active": "Die Aufgabe ist noch aktiv: erst abbrechen oder pausieren und den laufenden Lauf beenden"
   }
 }

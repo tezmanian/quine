@@ -31,6 +31,7 @@ import { Scheduler } from "./scheduler.js";
 import { SettingsHistory } from "./settings-history.js";
 import { REGISTRY, SettingsService, type BoolSettingDef, type ChoiceSettingDef, type SettingDef, type StringSettingDef } from "./settings.js";
 import { TaskService } from "./task-service.js";
+import { TaskArchiveStore } from "./task-archive.js";
 import { TaskPauseStore } from "./task-pause.js";
 import { ExportService, readQuineVersion } from "./transfer/export.js";
 import { ImportService } from "./transfer/import.js";
@@ -97,6 +98,8 @@ export interface Quine {
   ignoreLog: DependencyIgnoreLog;
   /** Pause einzelner Aufgaben (`<dataDir>/task-pause.json`); kein Teil der Datenbank */
   taskPauses: TaskPauseStore;
+  /** Handarchivierung einzelner Aufgaben (`<dataDir>/task-archive.json`); kein Teil der Datenbank */
+  taskArchive: TaskArchiveStore;
   /** Modell und Aufwand je Lauf (`<dataDir>/run-agent.json`) für die Laufkarte; kein Teil der Datenbank */
   runAgents: RunAgentStore;
   /** Ticket-Annahme (Issues abfragen, Rückmeldung an den Tracker); `start()` macht `main.ts` */
@@ -396,6 +399,10 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   const taskPauses = new TaskPauseStore({ dataDir: config.dataDir, log, now });
   await taskPauses.load();
   await taskPauses.prune(async (id) => (await storage.tasks.get(id)) !== undefined);
+  // Handarchivierung: ebenfalls server-eigene Datei (inbox/2026-12-10-aufgabenarchiv-speicher.md)
+  const taskArchive = new TaskArchiveStore({ dataDir: config.dataDir, log, now });
+  await taskArchive.load();
+  await taskArchive.prune(async (id) => (await storage.tasks.get(id)) !== undefined);
   scheduler.setIsTaskPaused((id) => taskPauses.isPaused(id));
   const allowedWorkers = (projectId: string): string[] => settings.allowedWorkers(projectId);
   scheduler.setAllowedWorkers(allowedWorkers);
@@ -406,7 +413,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   const worker = new WorkerService({ uow, scheduler, planReviews, learning, paused: isPaused, allowedWorkers, taskPaused: (id) => taskPauses.isPaused(id), workflow, config, pullRequests, history, patches, ci, fixes: conflicts, decisions, agentOptions, runAgents, review: reviewAgent, now, log });
   pullRequests.setWorker(worker);
   const ignoreLog = new DependencyIgnoreLog({ dataDir: config.dataDir, log });
-  const tasks = new TaskService({ uow, workflow, worker, scm, trackers, log, now, ignoreLog, pauses: taskPauses, learning: learningEvents, autoTriage: options.autoTriage ?? true });
+  const tasks = new TaskService({ uow, workflow, worker, scm, trackers, log, now, ignoreLog, pauses: taskPauses, archive: taskArchive, learning: learningEvents, autoTriage: options.autoTriage ?? true });
   // `deps.planEarly`: Plant das Projekt schon vor den Abhängigkeiten? Der Scheduler und die Ticket-Annahme fragen dasselbe.
   const planEarlyDef = REGISTRY.find((e): e is BoolSettingDef => e.key === "deps.planEarly" && e.type === "bool");
   const planEarly = (projectId: string): boolean => (planEarlyDef ? settings.resolve(planEarlyDef, projectId).value : false);
@@ -500,6 +507,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     learning,
     ignoreLog,
     taskPauses,
+    taskArchive,
     runAgents,
     intake,
     tickets,

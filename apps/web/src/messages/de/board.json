@@ -133,5 +133,24 @@
     "suggest": "Vorschlag (Freigabe und Start von Hand)",
     "semi-auto": "Halbautomatisch (Freigabe von Hand, Start automatisch)",
     "autopilot": "Autopilot (ohne Freigabe)"
+  },
+  "taskArchive": {
+    "originManual": "von Hand von {by} am {at}",
+    "archiveButton": "Aufgabe archivieren",
+    "selected": "{count} ausgewählt",
+    "selectAll": "Alle auswählen",
+    "bulkPartial": "{ok} von {total} Aufgaben verarbeitet, {failed} nicht: {reasons}",
+    "bulkAria": "Auswahl bearbeiten",
+    "bulkRestore": "Auswahl zurückholen",
+    "bulkRestored": "{count} Aufgaben zurückgeholt.",
+    "noneSelected": "Bitte zuerst Aufgaben auswählen.",
+    "hintAuto": "Automatisch archiviert am {at}. Zurückholen blendet die Aufgabe wieder ein; die Frist zählt dann neu.",
+    "colOrigin": "Archiviert",
+    "bulkArchive": "Auswahl archivieren",
+    "selectRow": "Aufgabe auswählen",
+    "hintManual": "Von Hand archiviert ({by}, {at}). Zurückholen blendet die Aufgabe wieder ein.",
+    "bulkArchived": "{count} Aufgaben archiviert.",
+    "restoreButton": "Aufgabe zurückholen",
+    "originAuto": "automatisch am {at}"
   }
 }

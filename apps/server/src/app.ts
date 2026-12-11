@@ -323,6 +323,9 @@ export function createApp(quine: Quine): Hono {
   return app;
 }
 
+/** Obergrenze für die Sammelaktionen Archivieren/Zurückholen */
+const MAX_BULK_IDS = 200;
+
 function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void {
   const { storage, tasks, plugins } = quine;
   const { taskView, taskViews, project: projectDetail, projectSettings } = createReadModel(quine);
@@ -507,6 +510,32 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
     await tasks.resumeTask(c.req.param("id"));
     return c.json(await taskView(storage, (await storage.tasks.get(c.req.param("id"))) as Task));
   });
+  api.post("/tasks/:id/archive", async (c) => {
+    await tasks.archiveTask(c.req.param("id"), actorOf(c).displayName);
+    return c.json(await taskView(storage, (await storage.tasks.get(c.req.param("id"))) as Task));
+  });
+  api.post("/tasks/:id/unarchive", async (c) => {
+    await tasks.restoreTask(c.req.param("id"), actorOf(c).displayName);
+    return c.json(await taskView(storage, (await storage.tasks.get(c.req.param("id"))) as Task));
+  });
+  // Sammelaktionen: Teilerfolg, kein Alles-oder-nichts; je ID `ok` oder Fehler
+  const bulk = (action: "archive" | "unarchive") => async (c: Context): Promise<Response> => {
+    const body = await readBody(c, z.object({ ids: z.array(z.string().min(1)).min(1).max(MAX_BULK_IDS) }));
+    const by = actorOf(c).displayName;
+    const results: { id: string; ok: boolean; error?: { code: string; message: string } }[] = [];
+    for (const id of [...new Set(body.ids)]) {
+      try {
+        await (action === "archive" ? tasks.archiveTask(id, by) : tasks.restoreTask(id, by));
+        results.push({ id, ok: true });
+      } catch (error) {
+        if (!(error instanceof ApiError)) throw error;
+        results.push({ id, ok: false, error: { code: error.code, message: error.message } });
+      }
+    }
+    return c.json({ results });
+  };
+  api.post("/tasks/archive", bulk("archive"));
+  api.post("/tasks/unarchive", bulk("unarchive"));
   api.get("/tasks/:id/plans", async (c) => {
     await requireTask(quine, c.req.param("id"));
     return c.json(await storage.plans.list({ taskId: c.req.param("id") }));

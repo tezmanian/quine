@@ -36,8 +36,14 @@ export const issueTicket = (): Promise<{ ticket: string; expiresAt: string }> =>
 export const createProject = (body: Record<string, unknown>): Promise<Project> => serverFetch("/api/projects", { method: "POST", body });
 export const updateProject = (id: string, body: Record<string, unknown>): Promise<Project> => serverFetch(`/api/projects/${enc(id)}`, { method: "PATCH", body });
 export const createTask = (body: Record<string, unknown>): Promise<TaskView> => serverFetch("/api/tasks", { method: "POST", body });
-export const taskAction = (id: string, action: "cancel" | "retry" | "start" | "pause" | "resume", body?: unknown): Promise<TaskView> =>
+export const taskAction = (id: string, action: "cancel" | "retry" | "start" | "pause" | "resume" | "archive" | "unarchive", body?: unknown): Promise<TaskView> =>
   serverFetch(`/api/tasks/${enc(id)}/${action}`, { method: "POST", body: body ?? {} });
+/** Ergebnis der Sammelaktion je ID (Teilerfolg möglich) */
+export interface BulkArchiveResult {
+  results: { id: string; ok: boolean; error?: { code: string; message: string } }[];
+}
+export const bulkArchive = (action: "archive" | "unarchive", ids: string[]): Promise<BulkArchiveResult> =>
+  serverFetch(`/api/tasks/${action}`, { method: "POST", body: { ids } });
 export const ignoreDependency = (taskId: string, dependencyId: string): Promise<TaskView> =>
   serverFetch(`/api/tasks/${enc(taskId)}/ignore-dependency`, { method: "POST", body: { dependencyId } });
 export const approvePlan = (planId: string, body: Record<string, unknown>): Promise<unknown> => serverFetch(`/api/plans/${enc(planId)}/approve`, { method: "POST", body });

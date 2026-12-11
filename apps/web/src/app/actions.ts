@@ -8,6 +8,7 @@ import { getT } from "@/i18n/server";
 import { LOCALE_COOKIE, isLocale } from "@/i18n/locales";
 import { errorText, type Params } from "@/i18n/translate";
 import { fieldsFromSchema, parseFormValues, unknownKeys, type FormValues } from "@/lib/config-form";
+import { bulkSummary, selectedIds } from "@/lib/archive";
 import { pausePatch } from "@/lib/pause";
 import { createProjectBody, updateProjectBody } from "@/lib/project-form";
 import { patchFromForm, resetPatch } from "@/lib/settings-form";
@@ -422,6 +423,41 @@ export async function setLocaleAction(locale: string): Promise<void> {
   if (!isLocale(locale)) return;
   (await cookies()).set(LOCALE_COOKIE, locale, { sameSite: "lax", maxAge: 60 * 60 * 24 * 365, path: "/", httpOnly: false });
   revalidatePath("/", "layout");
+}
+
+/** Archiviert eine Aufgabe von Hand oder holt sie zurück (Feld `archived` = `true`/`false`); der Server nennt den Grund, wenn es nicht geht. */
+export async function setTaskArchivedAction(_prev: ActionState | undefined, form: FormData): Promise<ActionState> {
+  const taskId = text(form, "taskId");
+  if (taskId === "") return { ok: false, error: await tr("actions.unknownAction") };
+  const archived = text(form, "archived") === "true";
+  try {
+    await api.taskAction(taskId, archived ? "archive" : "unarchive");
+  } catch (error) {
+    return await fail(error);
+  }
+  revalidatePath(`/tasks/${taskId}`);
+  revalidatePath("/tasks");
+  revalidatePath("/");
+  return { ok: true, message: archived ? await tr("actions.taskArchived") : await tr("actions.taskRestored") };
+}
+
+/** Sammelaktion: mehrere Aufgaben (Felder `ids`) archivieren oder zurückholen (Feld `mode` = `archive`/`unarchive`). Teilerfolg wird gemeldet. */
+export async function bulkArchiveAction(_prev: ActionState | undefined, form: FormData): Promise<ActionState> {
+  const ids = selectedIds(form);
+  const mode = text(form, "mode") === "unarchive" ? "unarchive" : "archive";
+  const { t } = await getT();
+  if (ids.length === 0) return { ok: false, error: t("taskArchive.noneSelected") };
+  let result: Awaited<ReturnType<typeof api.bulkArchive>>;
+  try {
+    result = await api.bulkArchive(mode, ids);
+  } catch (error) {
+    return await fail(error);
+  }
+  revalidatePath("/tasks");
+  revalidatePath("/projects/[id]", "page");
+  revalidatePath("/");
+  const summary = bulkSummary(result.results, mode, t);
+  return summary.ok ? { ok: true, message: summary.text } : { ok: false, error: summary.text };
 }
 
 /**
