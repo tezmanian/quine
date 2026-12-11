@@ -1,4 +1,5 @@
-import { AGENT_FIELDS, AGENT_ROLE_IDS, type AgentField, type AgentFields, type AgentRoleId, type AgentView, type AgentsView, type PluginCapabilities, type PluginSummary, type ProjectAgentEntry, type SkillsCheck } from "./types";
+import type { I18nCtx } from "@/i18n/ctx";
+import { AGENT_FIELDS, AGENT_ROLE_IDS, type AgentField, type AgentFields, type AgentHistoryEntry, type AgentRoleId, type AgentView, type AgentsView, type PluginCapabilities, type PluginSummary, type ProjectAgentEntry, type SkillsCheck } from "./types";
 
 /*
  * Reine Logik des Reiters „Agenten“ und der Seite „Agenten-Standards“ (Entscheidung 0036, Baustein B); ohne Browser testbar.
@@ -299,4 +300,25 @@ export function withoutLegacyAgentSettings<T extends { key: string }>(items: rea
 /** Wie viele Projekte erben die Standards (keine eigene Liste)? Der Server nennt das nicht; die Seite zeigt es nur, wenn es bekannt ist. */
 export function inheritingCount(views: readonly Pick<AgentsView, "inherited">[]): number {
   return views.filter((v) => v.inherited).length;
+}
+
+/**
+ * Zeile im Verlauf eines Agenten: „Ada, 11.12.2026 14:03: Feld Prompt: „alt…“ → „neu…““. Alte Einträge ohne Feld zeigen nur die
+ * Prompt-Länge bzw. „Agent entfernt“; fehlt ein Wert (nicht gespeichert), steht „nicht angezeigt“, ein leerer Wert heißt „leer“.
+ */
+export function historyLine(entry: AgentHistoryEntry, { t, format }: I18nCtx): string {
+  const quote = (v: string): string => (v === "" ? t("agents.history.empty") : t("agents.history.quote", { value: v }));
+  let what: string;
+  if (entry.field === undefined) {
+    if (entry.action === "reset") what = t("agents.history.removed");
+    else what = entry.length === undefined ? t("agents.history.unknown") : t("agents.history.legacySet", { length: entry.length });
+  } else {
+    const field = (AGENT_FIELDS as readonly string[]).includes(entry.field) ? t(`agents.field.${entry.field}`) : entry.field;
+    const old = entry.old === undefined ? t("agents.history.hidden") : quote(entry.old);
+    what =
+      entry.action === "reset"
+        ? t("agents.history.reset", { field, old })
+        : t("agents.history.set", { field, old, new: entry.new === undefined ? t("agents.history.hidden") : quote(entry.new) });
+  }
+  return t("agents.history.line", { by: entry.by, at: format.dateTime(entry.at), what });
 }

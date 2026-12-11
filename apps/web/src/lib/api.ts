@@ -2,7 +2,7 @@ import "server-only";
 import { ServerError, serverFetch } from "./server-client";
 import type { MainRedAlert } from "./auto-merge";
 import type { ApiTokenView, CreatedApiToken } from "./api-tokens";
-import type { MeView, Plan, ProviderInfo, SessionResult, StartLoginResult, UserName, UserView, UserRoleName, PluginConfigView, PluginSummary, Project, Run, RunHistory, RunReview, RunView, PlanReviewView, ProjectSettingsView, FlakyTestEntry, ProjectUsageView, VersionInfo, LearningOverview, SettingsHistoryEntry, SettingsView, TaskView, ClarificationView, OneTimePasswordResult, AgentDefaultsView, AgentFields, AgentRoleId, AgentsView, ProjectAgentEntry, AgentField, WorkerAssignment, QueueView } from "./types";
+import type { MeView, Plan, ProviderInfo, SessionResult, StartLoginResult, UserName, UserView, UserRoleName, PluginConfigView, PluginSummary, Project, Run, RunHistory, RunReview, RunView, PlanReviewView, ProjectSettingsView, FlakyTestEntry, ProjectUsageView, VersionInfo, LearningOverview, AgentHistoryEntry, SettingsView, TaskView, ClarificationView, OneTimePasswordResult, AgentDefaultsView, AgentFields, AgentRoleId, AgentsView, ProjectAgentEntry, AgentField, WorkerAssignment, QueueView } from "./types";
 
 const enc = encodeURIComponent;
 
@@ -86,7 +86,6 @@ export const patchWorkerSettings = (workerId: string, body: { "worker.concurrenc
 /** Einstellungen eines Projekts: Registerwerte mit Quelle und Projektfelder (Entscheidung 0021, Baustein A) */
 export const getProjectSettings = (id: string): Promise<ProjectSettingsView> => serverFetch(`/api/projects/${enc(id)}/settings`);
 /** Verlauf der Änderungen an den Prompts eines Projekts (wer, wann; neueste zuerst) */
-export const getProjectSettingsHistory = (id: string): Promise<{ projectId: string; entries: SettingsHistoryEntry[] }> => serverFetch(`/api/projects/${enc(id)}/settings/history`);
 /** Bekannte Wackler eines Projekts (häufigste zuerst) */
 export const getLearning = (id: string): Promise<LearningOverview> => serverFetch(`/api/projects/${enc(id)}/learning`);
 export const getFlakyTests = (id: string): Promise<{ projectId: string; entries: FlakyTestEntry[] }> => serverFetch(`/api/projects/${enc(id)}/flaky-tests`);
@@ -156,6 +155,9 @@ export const getAgentDefaults = (): Promise<AgentDefaultsView> => serverFetch("/
 export const putAgentDefaults = (defaults: Partial<Record<AgentRoleId, Partial<AgentFields>>>, version?: string): Promise<AgentDefaultsView> =>
   serverFetch("/api/agent-defaults", { method: "PUT", body: { defaults, ...(version ? { version } : {}) } });
 /** Agenten eines Projekts mit Vererbung, Skill-Abgleich und Hinweisen */
+/** Verlauf eines Agenten (neueste zuerst, höchstens `limit` Einträge) */
+export const getAgentHistory = (projectId: string, agentId: string, limit = 50): Promise<{ projectId: string; agentId: string; entries: AgentHistoryEntry[] }> =>
+  serverFetch(`/api/projects/${enc(projectId)}/agents/${enc(agentId)}/history?limit=${limit}`);
 export const getProjectAgents = (projectId: string): Promise<AgentsView> => serverFetch(`/api/projects/${enc(projectId)}/agents`);
 /** Ersetzt die ganze Liste des Projekts (Reihenfolge, Überschreibungen) */
 export const putProjectAgents = (projectId: string, agents: ProjectAgentEntry[], version?: string): Promise<AgentsView> =>
