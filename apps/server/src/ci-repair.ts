@@ -46,6 +46,8 @@ const FOREIGN_SETTING = REGISTRY.find((e): e is BoolSettingDef => e.key === "ci.
 const PACKAGE_DIRS_SETTING = REGISTRY.find((e): e is StringSettingDef => e.key === "ci.packageDirs" && e.type === "string");
 const FIX_SETTING = REGISTRY.find((e): e is IntSettingDef => e.key === "ci.maxFixAttempts" && e.type === "int");
 
+/** GitHub liefert höchstens 3000 PR-Dateien; ab dieser Zahl ist die Liste möglicherweise abgeschnitten und der Vergleich nicht verlässlich. */
+const MAX_RELIABLE_PR_FILES = 3000;
 const failureSchema = z.object({ name: z.string(), url: z.string().optional(), log: z.string() });
 const headShaSchema = z.string().regex(/^[0-9a-f]{40,64}$/, "Commit-ID (SHA) erwartet");
 const ciFixSchema = z.object({ kind: z.literal("ci"), attempt: z.number().int().min(1), headSha: headShaSchema, failures: z.array(failureSchema).max(MAX_FAILURES) });
@@ -165,7 +167,7 @@ export class CiRepair {
   private chain: Promise<unknown> = Promise.resolve();
   private readonly file: string;
   private readonly warnedStale = new Set<string>();
-  private review: Pick<ReviewAgent, "noteForeignHead" | "lastReviewed" | "markReviewedUnchanged"> | undefined;
+  private review: Pick<ReviewAgent, "noteForeignHead" | "lastReviewed" | "markReviewedUnchanged" | "prFiles" | "savePrFiles"> | undefined;
 
   constructor(private readonly deps: CiRepairDeps) {
     this.file = join(deps.dataDir, "ci.json");
@@ -253,7 +255,7 @@ export class CiRepair {
   }
 
   /** `ReviewAgent` entsteht nach diesem Dienst und wird nachgereicht (kein Zyklus). */
-  setReview(review: Pick<ReviewAgent, "noteForeignHead" | "lastReviewed" | "markReviewedUnchanged"> | undefined): void {
+  setReview(review: Pick<ReviewAgent, "noteForeignHead" | "lastReviewed" | "markReviewedUnchanged" | "prFiles" | "savePrFiles"> | undefined): void {
     this.review = review;
   }
 
@@ -269,10 +271,24 @@ export class CiRepair {
       const previous = await review.lastReviewed(task.id);
       let unchanged = false;
       const compare = (scm as WithCompare).compareCommits;
-      if (previous !== undefined && previous !== headSha && typeof compare === "function" && typeof scm.listPullRequestFiles === "function") {
-        const changed = await compare.call(scm, project.repoUrl, previous, headSha);
-        const own = new Set(await scm.listPullRequestFiles(project.repoUrl, pr.number));
-        unchanged = !changed.some((f) => own.has(f));
+      // Dateien, die der PR früher änderte und der Push löscht oder zurücknimmt, kennt listPullRequestFiles am neuen Kopf nicht mehr:
+      // Darum zählt die Vereinigung mit dem gespeicherten Stand. Fehlt er, oder ist die Liste möglicherweise abgeschnitten, gilt: Review.
+      let current: string[] | undefined;
+      if (typeof scm.listPullRequestFiles === "function") {
+        try {
+          current = await scm.listPullRequestFiles(project.repoUrl, pr.number);
+        } catch (error) {
+          this.deps.log.warn("PR-Dateien für den Vergleich nicht lesbar", { taskId: task.id, message: message(error) });
+        }
+      }
+      if (previous !== undefined && previous !== headSha && typeof compare === "function" && current !== undefined) {
+        const stored = await review.prFiles(task.id);
+        if (stored !== undefined && current.length < MAX_RELIABLE_PR_FILES) {
+          const changed = await compare.call(scm, project.repoUrl, previous, headSha);
+          const own = new Set([...current, ...stored]);
+          unchanged = !changed.some((f) => own.has(f));
+          if (unchanged) await review.savePrFiles(task.id, [...own]);
+        }
       }
       const short = headSha.slice(0, 12);
       if (unchanged && previous !== undefined) {
@@ -280,6 +296,10 @@ export class CiRepair {
         this.deps.log.info("Fremder Push ohne Änderung am PR: kein Review nötig", { taskId: task.id, commit: short });
         await this.noteReview(scm, task, project, pr, `Fremder Push ohne Änderung an den Dateien des PR, kein Review nötig. (Commit ${short})`);
         return;
+      }
+      if (current !== undefined) {
+        const stored = (await review.prFiles(task.id)) ?? [];
+        await review.savePrFiles(task.id, previous !== undefined && previous !== headSha ? [...current, ...stored] : current);
       }
       if (!(await review.noteForeignHead(task.id, headSha))) return;
       this.deps.log.info("Review für fremden Push angestoßen", { taskId: task.id, commit: short });
