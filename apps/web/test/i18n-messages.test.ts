@@ -106,10 +106,12 @@ describe("Sprachdateien", () => {
  * Schlüssel sind erlaubt. Wer einen Text bewusst ändert oder entfernt, trägt den Schlüssel hier ein (statt die
  * Fixture umzubauen), damit parallele PRs nicht an der Fixture kollidieren.
  */
+/** Entscheidung 0036 B: Rahmen und Verlauf der Prompts stehen jetzt im Bearbeiten-Formular (agents.rolePart.frame.*, agents.history.*) */
+const PROMPTS_MOVED = ["prompts.frame.title", "prompts.frame.planner", "prompts.frame.implementer", "prompts.frame.reviewer", "prompts.frame.plan-critic", "prompts.repo.title", "prompts.repo.hint", "prompts.history.line", "prompts.history.set", "prompts.history.reset"];
 const INTENTIONAL_CHANGES: Record<string, string[]> = {
   // <sprache>: ["<schlüssel>", …] – mit Kommentar, warum
-  de: ["status.waiting-for-info"], // Entscheidung 0034: „Wartet auf Angaben“ heißt jetzt „Rückfrage“
-  en: ["status.waiting-for-info"], // Entscheidung 0034: „Waiting for information“ heißt jetzt „Question“
+  de: ["status.waiting-for-info", ...PROMPTS_MOVED], // Entscheidung 0034: „Wartet auf Angaben“ heißt jetzt „Rückfrage“
+  en: ["status.waiting-for-info", ...PROMPTS_MOVED], // Entscheidung 0034: „Waiting for information“ heißt jetzt „Question“
 };
 const baselineOf = baseline as Record<string, Record<string, string>>;
 

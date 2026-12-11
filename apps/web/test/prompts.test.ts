@@ -1,8 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { PROMPT_ROLES, historyLine, historyOfRole, promptKey, repoPromptLink, repoPromptPath, roleOfKey } from "@/lib/prompts";
 import { fieldFromDef, parseInput, patchFromForm, resetPatch } from "@/lib/settings-form";
 import { projectRows } from "@/lib/settings-page";
-import type { ProjectSettingEntry, SettingDef, SettingsHistoryEntry } from "@/lib/types";
+import type { ProjectSettingEntry, SettingDef } from "@/lib/types";
 import { ctxDe, ctxEn, tDe } from "./helpers/i18n";
 
 const patchProjectSettings = vi.fn();
@@ -16,6 +15,7 @@ vi.mock("@/lib/api", () => ({
 }));
 const { saveProjectSettingsAction } = await import("@/app/actions");
 
+const PROMPT_ROLES = ["planner", "plan-critic", "implementer", "reviewer"] as const;
 const DEFS: SettingDef[] = PROMPT_ROLES.map((role) => ({
   key: `prompts.${role}`,
   scope: "project",
@@ -36,27 +36,6 @@ const form = (values: Record<string, string>): FormData => {
   return f;
 };
 
-describe("Prompts: Rollen, Pfade, Link", () => {
-  it("Schlüssel und Rolle gehören zusammen", () => {
-    expect(PROMPT_ROLES.map(promptKey)).toEqual(["prompts.planner", "prompts.plan-critic", "prompts.implementer", "prompts.reviewer"]);
-    expect(roleOfKey("prompts.reviewer")).toBe("reviewer");
-    expect(roleOfKey("prompts.plan-critic")).toBe("plan-critic");
-    expect(roleOfKey("checks.mode")).toBeUndefined();
-    expect(repoPromptPath("implementer")).toBe(".quine/prompts/implementer.md");
-    expect(repoPromptPath("plan-critic")).toBe(".quine/prompts/plan-critic-<name>.md");
-  });
-
-  it("Link zur Datei im Repo; ohne http(s)-URL nur der Pfad", () => {
-    expect(repoPromptLink("https://github.com/acme/app.git", "planner")).toBe("https://github.com/acme/app/blob/HEAD/.quine/prompts/planner.md");
-    expect(repoPromptLink("https://git.example.test/team/app/", "reviewer")).toBe("https://git.example.test/team/app/blob/HEAD/.quine/prompts/reviewer.md");
-    expect(repoPromptLink("https://github.com/acme/app", "plan-critic")).toBe("https://github.com/acme/app/tree/HEAD/.quine/prompts");
-    expect(repoPromptLink("git@github.com:acme/app.git", "planner")).toBeUndefined();
-    expect(repoPromptLink("ssh://git@example.test/acme/app.git", "planner")).toBeUndefined();
-    expect(repoPromptLink("", "planner")).toBeUndefined();
-    expect(repoPromptLink(undefined, "planner")).toBeUndefined();
-  });
-});
-
 describe("Prompts: Anzeige", () => {
   it("Feld ist mehrzeilig, Grenze 8000; Zeile zeigt den Wert aus der Einstellung", () => {
     const f = fieldFromDef(DEFS[0]!, tDe);
@@ -71,21 +50,6 @@ describe("Prompts: Anzeige", () => {
   it("Pfad-Felder bleiben einzeilig", () => {
     const path: SettingDef = { key: "decisions.path", scope: "project", type: "string", default: "docs/decisions", maxLength: 200, format: "repo-path", label: "Ordner", description: "", section: "decisions" };
     expect(fieldFromDef(path, tDe)).not.toHaveProperty("multiline");
-  });
-
-  it("Verlauf: wer, wann, was – ohne Text; je Rolle gefiltert, neueste zuerst, begrenzt", () => {
-    const entries: SettingsHistoryEntry[] = [
-      { key: "prompts.planner", action: "reset", by: "Ada", byId: "u1", at: "2026-12-10T14:03:00.000Z" },
-      { key: "prompts.reviewer", action: "set", length: 5, by: "Bob", byId: "u2", at: "2026-12-10T13:00:00.000Z" },
-      { key: "prompts.planner", action: "set", length: 123, by: "Ada", byId: "u1", at: "2026-12-10T12:00:00.000Z" },
-    ];
-    const planner = historyOfRole(entries, "planner");
-    expect(planner.map((e) => e.action)).toEqual(["reset", "set"]);
-    expect(historyOfRole(entries, "planner", 1)).toHaveLength(1);
-    expect(historyLine(planner[1]!, ctxDe)).toContain("Ada");
-    expect(historyLine(planner[1]!, ctxDe)).toContain("geändert (123 Zeichen)");
-    expect(historyLine(planner[0]!, ctxDe)).toContain("zurückgesetzt");
-    expect(historyLine(planner[1]!, ctxEn)).toContain("changed (123 characters)");
   });
 });
 
