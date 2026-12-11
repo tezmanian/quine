@@ -65,9 +65,16 @@ export class TaskService {
     },
   ) {}
 
+  private projectDefaults: { updateProjectValues(projectId: Id, changes: Record<string, string>): Promise<void> } | undefined;
+
   /** Der Review-Agent entsteht vor dem Dienst, braucht ihn aber selbst (Änderungswunsch bei `gate`): wird nachgereicht. */
   setReviewAgent(reviewAgent: Pick<ReviewAgent, "resetGate"> | undefined): void {
     this.reviewAgent = reviewAgent;
+  }
+
+  /** Einstellungen für das Seeding neuer Projekte (`review.changes = auto`); per Setter, weil sie nach dem Dienst entstehen können. */
+  setProjectDefaults(settings: { updateProjectValues(projectId: Id, changes: Record<string, string>): Promise<void> } | undefined): void {
+    this.projectDefaults = settings;
   }
 
   async createProject(input: NewProject): Promise<Project> {
@@ -84,7 +91,14 @@ export class TaskService {
       maxParallelRuns: input.maxParallelRuns,
       ...(input.trackerPlugin === undefined ? {} : { trackerPlugin: input.trackerPlugin }),
     };
-    return this.deps.uow.run((tx) => tx.projects.insert(project));
+    const created = await this.deps.uow.run((tx) => tx.projects.insert(project));
+    // Neue Projekte starten mit `review.changes = auto`; die Registry behält `replan`, damit bestehende Projekte unverändert bleiben. Fehler nur gewarnt.
+    try {
+      await this.projectDefaults?.updateProjectValues(created.id, { "review.changes": "auto" });
+    } catch (error) {
+      this.deps.log.warn("Standard review.changes = auto konnte für das neue Projekt nicht gesetzt werden", { projectId: created.id, message: error instanceof Error ? error.message : String(error) });
+    }
+    return created;
   }
 
   /** Prüfung vor dem Schreiben (Ticketsystem muss geladen sein); wirft 400, ändert nichts. */

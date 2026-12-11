@@ -601,7 +601,7 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
     if (!run) throw notFound("Lauf", c.req.param("id"));
     const result = await quine.reviewAgent.resultOf(run.id);
     if (!result) throw notFound("Review", run.id);
-    return c.json({ runId: run.id, taskId: run.taskId, commit: result.commit, at: result.at, findings: result.findings, notice: result.notice ?? null, fix: result.fix ?? null });
+    return c.json({ runId: run.id, taskId: run.taskId, commit: result.commit, at: result.at, findings: result.findings, checked: result.checked ?? null, notice: result.notice ?? null, fix: result.fix ?? null });
   });
   // Patch eines gescheiterten Laufs (Entscheidung 0019, Baustein A): liegt als Datei im Datenordner, nicht in der Datenbank.
   api.get("/runs/:id/patch", async (c) => {

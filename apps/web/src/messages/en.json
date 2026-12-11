@@ -49,7 +49,8 @@
     "logout": "Log out",
     "close": "Close",
     "none": "–",
-    "unknownProject": "unknown project"
+    "unknownProject": "unknown project",
+    "help": "Show explanation"
   },
   "status": {
     "new": "New",
@@ -228,7 +229,12 @@
       "displayName": "Display name (optional)",
       "role": "Role",
       "creating": "Creating …",
-      "create": "Create user"
+      "create": "Create user",
+      "help": {
+        "login": "Name used to sign in. It cannot be changed later; at most 64 characters.",
+        "displayName": "Name shown in the web UI. If empty, the login is shown.",
+        "role": "Viewers can only look. Members can also create tasks, approve or reject plans and control runs. Admins additionally manage users, settings and plugins."
+      }
     },
     "oneTime": {
       "withUser": "One-time password for {user}: shown only now. Please pass it on securely; the user must change it at first sign-in.",
@@ -262,6 +268,10 @@
     "severity": {
       "important": "important",
       "minor": "minor"
+    },
+    "scope": {
+      "plan": "within plan",
+      "beyond": "beyond plan"
     },
     "title": "Agent review",
     "commit": "(commit {commit})"
@@ -363,7 +373,15 @@
       "description": "Name, level, ticket system and parallel runs of the project.",
       "hint": "Values set here apply to this project only and take precedence over the global settings. “Reset” reverts the value."
     },
-    "parallelRunsHelp": "Limit of the project: at most this many runs of this project at the same time. It applies independently of the capacity of the workers (“Concurrent jobs” on the “Workers” page); the minimum of both applies."
+    "parallelRunsHelp": "Limit of the project: how many runs of this project may be queued or in progress at the same time (planning, build, rework). Paused runs do not count. It applies independently of the capacity per worker (`worker.concurrency`, “Concurrent jobs” on the “Workers” page): the minimum of the project limit and the free slots of the workers applies.",
+    "help": {
+      "name": "Display name of the project on the board, in lists and in selections. It does not have to match the name of the repo.",
+      "repoUrl": "Address of the Git repo Quine works in. The server rejects addresses whose host the repo plugin does not know.",
+      "scmPlugin": "Plugin for the repo host (e.g. GitHub). It opens branches and pull requests and reads their state.",
+      "automation": "How much Quine does without asking. Suggest: a human approves the plan and starts the build. Semi-automatic: the plan is approved by hand, the build then starts automatically. Autopilot: plan, approval and build run without a human.",
+      "trackerPlugin": "Ticket system Quine takes tasks from and reports back to. “none”: you create tasks only in the web UI.",
+      "intakeLabel": "Quine only takes tickets with this label as tasks. You set the label in the ticket system itself."
+    }
   },
   "workers": {
     "title": "Workers",
@@ -505,7 +523,12 @@
       "sending": "Sending …",
       "send": "Send task",
       "noProject": "There is no project yet. ",
-      "createProject": "Create a project first."
+      "createProject": "Create a project first.",
+      "help": {
+        "project": "The project whose repo the task is implemented in.",
+        "what": "A short title of the task. Quine turns it into a plan that a human approves.",
+        "details": "Extra context for the plan: requirements, constraints and what must not be changed."
+      }
     },
     "archive": {
       "title": "Archive",
@@ -566,6 +589,10 @@
       "changedFiles": "Changed files ({count}):",
       "title": "Live log",
       "truncated": "The history is truncated (server size limit reached)."
+    },
+    "help": {
+      "planComment": "A reason is required when rejecting; Quine re-plans and takes it into account. When approving, the note is optional.",
+      "requestChanges": "Describe what should change in the pull request. Quine amends the branch, or makes a new plan if the change needs more than that."
     },
     "planReview": {
       "title": "Rating by reviewers",
@@ -1030,14 +1057,15 @@
     },
     "review_fixRounds": {
       "label": "Fix rounds after review",
-      "description": "Applies to “Fix findings directly”: at most this many fixes per task triggered by the review agent. If important findings remain, Quine comments in the pull request and the task stays in review. The rounds count towards the fixes per task. A change request or /quine order from a human resets the counter. 0 = the review agent triggers no fix (comment only)."
+      "description": "Applies to “Fix findings directly” and to “Review “Changes requested” = Automatic”: at most this many fixes per task triggered by the review agent. If important findings remain, Quine comments in the pull request and the task stays in review. The rounds count towards the fixes per task. A change request or /quine order from a human resets the counter. 0 = the review agent triggers no fix (comment only)."
     },
     "review_changes": {
       "label": "Review “Changes requested”",
-      "description": "New plan (default): a review requesting changes from an authorized person leads to a new plan for you to approve. Fix in the pull request: the review acts like a /quine request; Quine fixes on the PR branch without a new plan (only within the approved plan, otherwise a new plan). Comments in the pull request that start with /quine (from authorized people) trigger a follow-up fix either way.",
+      "description": "New plan (setting default): a review requesting changes from an authorized person leads to a new plan for you to approve. Fix in the pull request: the review acts like a /quine request; Quine fixes on the PR branch without a new plan (only within the approved plan, otherwise a new plan). Automatic (default for new projects): works with the review agent set to “Change request” or “Fix findings directly”: important findings the review agent classifies as within the approved plan (tests, docs, scope) are fixed directly in the pull request (up to “Fix rounds after review”); everything else, including a missing classification, leads to a new plan. Without a review agent or with “Advise” nothing changes; a “Changes requested” review from a human also leads to a new plan under Automatic. Comments in the pull request that start with /quine (from authorized people) trigger a follow-up fix either way.",
       "options": {
         "replan": "New plan",
-        "fix": "Fix in the pull request"
+        "fix": "Fix in the pull request",
+        "auto": "Automatic (fix small things, otherwise new plan)"
       }
     },
     "charCount": "{count} of {max} characters",

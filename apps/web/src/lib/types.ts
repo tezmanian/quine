@@ -289,6 +289,8 @@ export interface ReviewFinding {
   file: string;
   line?: number;
   reason: string;
+  /** Einordnung (`review.changes = auto`): innerhalb des freigegebenen Plans oder darüber hinaus; fehlt bei älteren Ergebnissen */
+  scope?: "plan" | "beyond";
 }
 
 /** Antwort von `GET /api/runs/:id/review`: Befunde oder ein Hinweis (`notice`) */
@@ -298,6 +300,8 @@ export interface RunReview {
   commit: string;
   at: string;
   findings: ReviewFinding[];
+  /** Prüfliste des Agenten (fehlt bei älteren Ergebnissen und ungültigen Reviews) */
+  checked?: { item: string; ok: boolean; note: string }[] | null;
   notice: string | null;
   /** Dieses Review löste eine Nachbesserung aus: Runde `round` von `of` (`review.agent` = `fix`, Entscheidung 0027 C) */
   fix?: { round: number; of: number } | null;

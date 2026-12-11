@@ -2,11 +2,12 @@ import { writeFileSync, mkdirSync, readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { AgentEvent, AgentTask, Run, Workspace } from "@quine/plugin-sdk";
-import { PLAN_FILE, REVIEW_FILE, planPrompt, promptFor, reviewPrompt, reviewReport, reviewSchema } from "../src/prompts.js";
+import { PLAN_FILE, REVIEW_CHECKLIST, REVIEW_FILE, checklistProblem, planPrompt, promptFor, reviewPrompt, reviewReport, reviewSchema } from "../src/prompts.js";
 import { cloneOf, createStack, fakeSandbox, git, tempDir, waitFor, type FakeSandboxState, type Stack } from "./stack.js";
 
 const PLAN = JSON.stringify({ summary: "Login mit E-Mail", steps: ["Formular", "Route"], files: ["src/login.ts"], tests: ["test/login.test.ts"], risks: [] });
-const GOOD = { findings: [{ severity: "important", file: "src/a.ts", line: 3, reason: "Test fehlt" }, { severity: "minor", file: "src/b.ts", reason: "Name unklar" }] };
+const CHECKED = REVIEW_CHECKLIST.map((c) => ({ item: c.key, ok: true, note: `angesehen: ${c.key}` }));
+const GOOD = { checked: CHECKED, findings: [{ severity: "important", file: "src/a.ts", line: 3, reason: "Test fehlt" }, { severity: "minor", file: "src/b.ts", reason: "Name unklar" }] };
 
 function writeIn(ws: unknown, rel: string, content: string): void {
   const path = join(cloneOf(ws), rel);
@@ -106,6 +107,7 @@ describe("Review-Agent im Worker (Entscheidung 0022, Baustein C)", () => {
     expect(prompt).toContain("Login mit E-Mail"); // Plan
     expect(prompt).not.toContain("tok_fake_9f8e7d6c5b4a");
     expect(prompt).not.toContain("GIT_CONFIG");
+    expect(prompt).toContain("Verbindliche Prüfliste");
   });
 
   it("gültige Befunde kommen beim Server an (Lauf succeeded, Aufgabe bleibt in-review, PR-Kommentar mit Markierung review)", async () => {
@@ -159,8 +161,8 @@ describe("Review-Agent im Worker (Entscheidung 0022, Baustein C)", () => {
   });
 
   it("liest review.json mit ws.exec in der Sandbox, nie über den Host-Pfad", async () => {
-    const hostFile = JSON.stringify({ findings: [{ severity: "important", file: "vom-host.ts", reason: "HOST" }] });
-    const fromSandbox = JSON.stringify({ findings: [{ severity: "minor", file: "aus-der-sandbox.ts", reason: "SANDBOX" }] });
+    const hostFile = JSON.stringify({ checked: CHECKED, findings: [{ severity: "important", file: "vom-host.ts", reason: "HOST" }] });
+    const fromSandbox = JSON.stringify({ checked: CHECKED, findings: [{ severity: "minor", file: "aus-der-sandbox.ts", reason: "SANDBOX" }] });
     const exec = (cmd: string[]): { code: number; stdout: string; stderr: string } => {
       if (cmd.includes("--version")) return { code: 0, stdout: "2.1.330 (Claude Code)\n", stderr: "" };
       if (cmd.includes("status")) return { code: 0, stdout: " M src/a.ts\0", stderr: "" };
@@ -182,7 +184,9 @@ describe("Review-Agent im Worker (Entscheidung 0022, Baustein C)", () => {
     ["ungültiges JSON", (ws: Workspace) => writeIn(ws, ".quine/review.json", "{ nope"), /kein gültiges JSON/],
     ["falsche Form", (ws: Workspace) => writeIn(ws, ".quine/review.json", JSON.stringify({ findings: [{ severity: "blocker", file: "a", reason: "x" }] })), /ungültig/],
     ["fehlende Datei", () => undefined, /fehlt/],
-    ["zu große Datei", (ws: Workspace) => writeIn(ws, ".quine/review.json", JSON.stringify({ findings: [], filler: "x".repeat(250_000) })), /zu groß/],
+    ["Prüfliste fehlt", (ws: Workspace) => writeIn(ws, ".quine/review.json", JSON.stringify({ findings: [] })), /Review ungültig: Prüfliste \(checked\) fehlt/],
+    ["Prüfliste unvollständig", (ws: Workspace) => writeIn(ws, ".quine/review.json", JSON.stringify({ checked: CHECKED.slice(1), findings: [{ severity: "important", file: "a", reason: "x" }] })), /Review ungültig: Prüfliste unvollständig \(fehlt: plan\)/],
+    ["zu große Datei", (ws: Workspace) => writeIn(ws, ".quine/review.json", JSON.stringify({ checked: CHECKED, findings: [], filler: "x".repeat(250_000) })), /zu groß/],
   ])("%s: Hinweis (notice) statt Absturz, Lauf erfolgreich, Aufgabe bleibt in-review", async (_name, write, notice) => {
     const { s, t } = await runReview(write as ReviewScript);
     const run = await reviewRun(s, t.id);
@@ -197,7 +201,7 @@ describe("Review-Agent im Worker (Entscheidung 0022, Baustein C)", () => {
 
   it("zu lange Texte und zu viele Befunde werden gekürzt, der Server nimmt sie an; null als line ist erlaubt", async () => {
     const many = Array.from({ length: 60 }, (_, i) => ({ severity: "minor", file: `f${i}.ts`, line: null, reason: "r".repeat(2500) }));
-    const { s, t } = await runReview((ws) => writeIn(ws, ".quine/review.json", JSON.stringify({ findings: many, unbekannt: true })));
+    const { s, t } = await runReview((ws) => writeIn(ws, ".quine/review.json", JSON.stringify({ checked: CHECKED, findings: many, unbekannt: true })));
     const run = await reviewRun(s, t.id);
     expect(run.status).toBe("succeeded");
     const r = (await reviewOf(s, run.id)) as { findings: { reason: string; line?: number }[]; notice: string | null };
@@ -323,11 +327,68 @@ describe("Prompts des Review-Agenten", () => {
     expect(promptFor("build", task, [])).toContain("Setze die folgende Aufgabe nach dem freigegebenen Plan um.");
   });
 
+  it("reviewPrompt: Prüfliste mit allen fünf Punkten, checked im JSON-Beispiel, nur lesen, kein Testlauf", () => {
+    const text = reviewPrompt(task, plan, { base: "main", headSha: "a".repeat(40) }, undefined, "NONCE1");
+    expect(text).toContain("Verbindliche Prüfliste");
+    for (const c of REVIEW_CHECKLIST) {
+      expect(text).toContain(`- ${c.key}: ${c.text}`);
+      expect(text).toContain(`"item": "${c.key}"`);
+    }
+    expect(text).toContain('"checked": [');
+    expect(text).toContain(".env.example");
+    expect(text).toContain("deploy/");
+    expect(text).toMatch(/Zeitzone/);
+    expect(text).toMatch(/ungültig/);
+    expect(text).toContain("NUR LESEN");
+    expect(text).not.toMatch(/pnpm (test|install)/);
+  });
+
+  it("checklistProblem: vollständig gültig; fehlt, unvollständig, doppelt, unbekannt oder leere Notiz ungültig", () => {
+    expect(checklistProblem(CHECKED)).toBeUndefined();
+    expect(checklistProblem(undefined)).toMatch(/fehlt/);
+    expect(checklistProblem([])).toMatch(/fehlt/);
+    expect(checklistProblem(CHECKED.slice(0, 3))).toMatch(/fehlt: technik, doku/);
+    expect(checklistProblem([...CHECKED, CHECKED[0]!])).toMatch(/doppelt: plan/);
+    expect(checklistProblem([...CHECKED, { item: "sonstiges", ok: true, note: "x" }])).toMatch(/unbekannt: sonstiges/);
+    expect(checklistProblem(CHECKED.map((c, i) => (i === 2 ? { ...c, note: "  " } : c)))).toMatch(/Notiz leer: tests/);
+  });
+
+  it("reviewReport reicht checked durch und kürzt Notizen", () => {
+    const parsed = reviewSchema.parse({ checked: [{ item: "plan", ok: false, note: "n".repeat(900) }], findings: [] });
+    const report = reviewReport(parsed);
+    expect(report.checked).toHaveLength(1);
+    expect(report.checked?.[0]?.note).toHaveLength(500);
+    expect(reviewReport(reviewSchema.parse({ findings: [] }))).toEqual({ findings: [] });
+  });
+
   it("reviewSchema und reviewReport: Grenzen, null als Zeile, unbekannte Felder werden ignoriert", () => {
     const parsed = reviewSchema.parse({ findings: [{ severity: "minor", file: "a", line: null, reason: " grund ", extra: 1 }], zusatz: 1 });
     expect(reviewReport(parsed)).toEqual({ findings: [{ severity: "minor", file: "a", reason: "grund" }] });
     expect(reviewSchema.safeParse({ findings: [{ severity: "x", file: "a", reason: "b" }] }).success).toBe(false);
     expect(reviewSchema.safeParse({ findings: [{ severity: "minor", file: "a", reason: "  " }] }).success).toBe(false);
     expect(reviewSchema.safeParse({}).success).toBe(false);
+  });
+
+  it("scope: plan/beyond wird übernommen, ungültiger oder fehlender Wert wird weggelassen", () => {
+    const parsed = reviewSchema.parse({
+      findings: [
+        { severity: "important", file: "a", reason: "x", scope: "plan" },
+        { severity: "important", file: "b", reason: "y", scope: "beyond" },
+        { severity: "important", file: "c", reason: "z", scope: "egal" },
+        { severity: "important", file: "d", reason: "w" },
+      ],
+    });
+    expect(reviewReport(parsed).findings).toEqual([
+      { severity: "important", file: "a", reason: "x", scope: "plan" },
+      { severity: "important", file: "b", reason: "y", scope: "beyond" },
+      { severity: "important", file: "c", reason: "z" },
+      { severity: "important", file: "d", reason: "w" },
+    ]);
+  });
+
+  it("Prompt des Reviewers erklärt die Einordnung (scope), im Zweifel beyond", () => {
+    const text = reviewPrompt(task, plan, { base: "main", headSha: "a".repeat(40) }, undefined, "NONCE1");
+    expect(text).toContain('"scope": "plan"');
+    expect(text).toContain("Im Zweifel \"beyond\"");
   });
 });

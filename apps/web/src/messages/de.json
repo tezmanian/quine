@@ -49,7 +49,8 @@
     "logout": "Abmelden",
     "close": "Schließen",
     "none": "–",
-    "unknownProject": "unbekanntes Projekt"
+    "unknownProject": "unbekanntes Projekt",
+    "help": "Erklärung anzeigen"
   },
   "status": {
     "new": "Neu",
@@ -228,7 +229,12 @@
       "displayName": "Anzeigename (optional)",
       "role": "Rolle",
       "creating": "Wird angelegt …",
-      "create": "Benutzer anlegen"
+      "create": "Benutzer anlegen",
+      "help": {
+        "login": "Name für die Anmeldung. Er lässt sich später nicht ändern; höchstens 64 Zeichen.",
+        "displayName": "Name, der in der Web-UI angezeigt wird. Ohne Angabe wird der Login gezeigt.",
+        "role": "Betrachter dürfen nur ansehen. Mitglieder dürfen zusätzlich Aufgaben anlegen, Pläne freigeben oder ablehnen und Läufe steuern. Admins verwalten außerdem Benutzer, Einstellungen und Plugins."
+      }
     },
     "oneTime": {
       "withUser": "Einmalpasswort für {user}: wird nur jetzt angezeigt. Bitte sicher weitergeben; der Benutzer muss es bei der ersten Anmeldung ändern.",
@@ -262,6 +268,10 @@
     "severity": {
       "important": "wichtig",
       "minor": "gering"
+    },
+    "scope": {
+      "plan": "im Plan",
+      "beyond": "über den Plan hinaus"
     },
     "title": "Review des Agenten",
     "commit": "(Commit {commit})"
@@ -363,7 +373,15 @@
       "description": "Name, Stufe, Ticketsystem und parallele Läufe des Projekts.",
       "hint": "Hier gesetzte Werte gelten nur für dieses Projekt und haben Vorrang vor den globalen Einstellungen. „Zurücksetzen“ nimmt den Wert zurück."
     },
-    "parallelRunsHelp": "Grenze des Projekts: Höchstens so viele Läufe dieses Projekts gleichzeitig. Sie gilt unabhängig von der Kapazität der Worker („Gleichzeitige Jobs“ auf der Seite „Worker“); es läuft das Minimum aus beidem."
+    "parallelRunsHelp": "Grenze des Projekts: Wie viele Läufe dieses Projekts gleichzeitig in der Warteschlange oder in Arbeit sein dürfen (Planung, Umsetzung, Nachbesserung). Pausierte Läufe zählen nicht. Sie gilt unabhängig von der Kapazität je Worker (`worker.concurrency`, „Gleichzeitige Jobs“ auf der Seite „Worker“): Es läuft das Minimum aus Projektgrenze und freien Plätzen der Worker.",
+    "help": {
+      "name": "Anzeigename des Projekts in Board, Listen und Auswahl. Er muss nicht dem Namen des Repos entsprechen.",
+      "repoUrl": "Adresse des Git-Repos, in dem Quine arbeitet. Der Server lehnt Adressen ab, deren Host das Repo-Plugin nicht kennt.",
+      "scmPlugin": "Plugin für den Repo-Hoster (z. B. GitHub). Es öffnet Branches und Pull Requests und liest deren Stand.",
+      "automation": "Wie viel Quine ohne Rückfrage tut. Vorschlag: Plan und Start gibt ein Mensch frei. Halbautomatisch: Der Plan wird von Hand freigegeben, der Bau startet danach automatisch. Autopilot: Plan, Freigabe und Bau laufen ohne Mensch.",
+      "trackerPlugin": "Ticketsystem, aus dem Quine Aufgaben übernimmt und in das es Rückmeldungen schreibt. „keines“: Aufgaben legen Sie nur in der Web-UI an.",
+      "intakeLabel": "Nur Tickets mit diesem Label übernimmt Quine als Aufgaben. Das Label setzen Sie im Ticketsystem selbst."
+    }
   },
   "workers": {
     "title": "Worker",
@@ -505,7 +523,12 @@
       "sending": "Wird gesendet …",
       "send": "Aufgabe senden",
       "noProject": "Es gibt noch kein Projekt. ",
-      "createProject": "Zuerst ein Projekt anlegen."
+      "createProject": "Zuerst ein Projekt anlegen.",
+      "help": {
+        "project": "Das Projekt, in dessen Repo die Aufgabe umgesetzt wird.",
+        "what": "Ein kurzer Titel der Aufgabe. Quine erstellt daraus einen Plan, den ein Mensch freigibt.",
+        "details": "Zusätzlicher Kontext für den Plan: Anforderungen, Randbedingungen und was nicht verändert werden soll."
+      }
     },
     "archive": {
       "title": "Archiv",
@@ -566,6 +589,10 @@
       "changedFiles": "Geänderte Dateien ({count}):",
       "title": "Live-Log",
       "truncated": "Der Verlauf ist gekürzt (Größengrenze des Servers erreicht)."
+    },
+    "help": {
+      "planComment": "Beim Ablehnen ist ein Grund Pflicht; Quine plant danach neu und beachtet ihn. Bei der Freigabe ist der Hinweis optional.",
+      "requestChanges": "Beschreiben Sie, was am Pull Request geändert werden soll. Quine bessert den Branch nach oder erstellt einen neuen Plan, wenn die Änderung mehr verlangt."
     },
     "planReview": {
       "title": "Bewertung durch Prüfer",
@@ -1030,14 +1057,15 @@
     },
     "review_fixRounds": {
       "label": "Nachbesserungsrunden nach Review",
-      "description": "Gilt bei „Befunde direkt nachbessern“: Höchstens so viele Nachbesserungen je Aufgabe, die der Review-Agent auslöst. Bleiben danach wichtige Befunde, kommentiert Quine im Pull Request und die Aufgabe bleibt in der Prüfung. Die Runden zählen bei den Nachbesserungen je Aufgabe mit. Ein Änderungswunsch oder /quine-Auftrag von einem Menschen setzt den Zähler zurück. 0 = der Review-Agent löst keine Nachbesserung aus (nur Kommentar)."
+      "description": "Gilt bei „Befunde direkt nachbessern“ und bei „Review „Changes requested“ = Automatisch“: Höchstens so viele Nachbesserungen je Aufgabe, die der Review-Agent auslöst. Bleiben danach wichtige Befunde, kommentiert Quine im Pull Request und die Aufgabe bleibt in der Prüfung. Die Runden zählen bei den Nachbesserungen je Aufgabe mit. Ein Änderungswunsch oder /quine-Auftrag von einem Menschen setzt den Zähler zurück. 0 = der Review-Agent löst keine Nachbesserung aus (nur Kommentar)."
     },
     "review_changes": {
       "label": "Review „Changes requested“",
-      "description": "Neuer Plan (Standard): Ein Review mit Änderungswünschen von Berechtigten führt zu einem neuen Plan, den du freigibst. Im Pull Request nachbessern: Der Review wirkt wie ein /quine-Auftrag; Quine bessert im PR-Branch nach, ohne neuen Plan (nur im Rahmen des freigegebenen Plans, sonst neuer Plan). Kommentare im Pull Request, die mit /quine beginnen (von Berechtigten), lösen unabhängig davon eine Nachbesserung aus.",
+      "description": "Neuer Plan (Standard der Einstellung): Ein Review mit Änderungswünschen von Berechtigten führt zu einem neuen Plan, den du freigibst. Im Pull Request nachbessern: Der Review wirkt wie ein /quine-Auftrag; Quine bessert im PR-Branch nach, ohne neuen Plan (nur im Rahmen des freigegebenen Plans, sonst neuer Plan). Automatisch (Standard für neue Projekte): Wirkt mit dem Review-Agenten „Änderungswunsch“ oder „Befunde direkt nachbessern“: Wichtige Befunde, die der Review-Agent als innerhalb des freigegebenen Plans einordnet (Tests, Doku, Umfang), werden direkt im Pull Request nachgebessert (bis zu „Nachbesserungsrunden nach Review“); alles andere, auch eine fehlende Einordnung, führt zu einem neuen Plan. Ohne Review-Agent oder mit „Hinweis“ ändert sich nichts; ein Review „Changes requested“ von Menschen führt auch unter Automatisch zu einem neuen Plan. Kommentare im Pull Request, die mit /quine beginnen (von Berechtigten), lösen unabhängig davon eine Nachbesserung aus.",
       "options": {
         "replan": "Neuer Plan",
-        "fix": "Im Pull Request nachbessern"
+        "fix": "Im Pull Request nachbessern",
+        "auto": "Automatisch (klein nachbessern, sonst neuer Plan)"
       }
     },
     "charCount": "{count} von {max} Zeichen",

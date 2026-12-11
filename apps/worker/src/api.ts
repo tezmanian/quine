@@ -57,11 +57,21 @@ export interface ReviewFinding {
   file: string;
   line?: number;
   reason: string;
+  /** Einordnung (`review.changes = auto`): innerhalb des freigegebenen Plans oder darüber hinaus; fehlt = darüber hinaus */
+  scope?: "plan" | "beyond";
+}
+
+/** Ein Punkt der Prüfliste des Review-Agenten */
+export interface ReviewChecked {
+  item: string;
+  ok: boolean;
+  note: string;
 }
 
 /** Ergebnis eines review-Jobs: Befunde, oder ein Hinweis, wenn die Datei des Agenten fehlte oder ungültig war */
 export interface ReviewReport {
   findings?: ReviewFinding[];
+  checked?: ReviewChecked[];
   notice?: string;
 }
 
