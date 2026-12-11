@@ -1,6 +1,6 @@
 # Entscheidung 0035: Kosten je Lauf und je Ticket
 
-Stand: 2026-12-11 · Vorschlag, wartet auf Freigabe durch den Betreiber. Anlass: Gespräch am 11.12. Der Betreiber möchte zu jeder Stufe (Planung, Bau, Review …) den „API-Preis“ sehen und am Ende eine Zusammenfassung, was ein Ticket gekostet hat.
+Stand: 2026-12-11 · freigegeben durch den Betreiber (11.12., 08:50). Anlass: Gespräch am 11.12. Der Betreiber möchte zu jeder Stufe (Planung, Bau, Review …) den „API-Preis“ sehen und am Ende eine Zusammenfassung, was ein Ticket gekostet hat.
 
 ## Ausgangslage
 
