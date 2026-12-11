@@ -6,6 +6,7 @@ import { CredentialService, LOCAL_PROVIDER, type CredentialDeps } from "./creden
 
 const LOCAL_PLUGIN = "@quine/plugin-auth-local";
 import { AutoMerge } from "./auto-merge.js";
+import { StaleBranch } from "./stale-branch.js";
 import { WIP_CLEANUP_DELAY_MS, WIP_CLEANUP_INTERVAL_MS, WipCleanup } from "./wip-cleanup.js";
 import { CiRepair } from "./ci-repair.js";
 import { FlakyTests } from "./flaky-tests.js";
@@ -128,6 +129,8 @@ export interface Quine {
   credentials?: CredentialService;
   /** Auto-Merge (Entscheidung 0030): Zustand in `<dataDir>/auto-merge.json` */
   autoMerge: AutoMerge;
+  /** Veraltete Pull Requests nachziehen (`merge.updateBranch`): Zustand in `<dataDir>/stale-branch.json` */
+  staleBranch: StaleBranch;
   /** Review-Agent (Entscheidung 0022, Baustein C): Zustand in `<dataDir>/review-agent.json` */
   reviewAgent: ReviewAgent;
   /** Kosten je Lauf (Entscheidung 0035, Baustein A): Zustand in `<dataDir>/run-usage.json` */
@@ -356,7 +359,8 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   });
   const review = new ReviewFeedbackIntake({ uow, trackers, dataDir: config.dataDir, now, log, ci, settings });
   const conflicts = new Conflicts({ uow, ci, settings, scm, log });
-  const pullRequests = new PullRequests({ uow, workflow, scm, config, log, reportError: (error, source) => reportError(error, source), ci, review, conflicts });
+  const staleBranch = new StaleBranch({ ci, settings, dataDir: config.dataDir, log });
+  const pullRequests = new PullRequests({ uow, workflow, scm, config, log, reportError: (error, source) => reportError(error, source), ci, review, conflicts, stale: staleBranch });
   // `decisions.record`/`decisions.path` je Projekt: gehen im claim an den Worker (Entscheidung 0021, Baustein B)
   const decisionsRecordDef = REGISTRY.find((e): e is BoolSettingDef => e.key === "decisions.record" && e.type === "bool");
   const decisionsPathDef = REGISTRY.find((e): e is StringSettingDef => e.key === "decisions.path" && e.type === "string");
@@ -381,6 +385,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     uow,
     ci,
     review,
+    stale: staleBranch,
     reviewAgent,
     settings,
     scm,
@@ -535,6 +540,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     runUsage,
     planReviews,
     autoMerge,
+    staleBranch,
     ...(auth ? { auth } : {}),
     ...(apiTokens ? { apiTokens } : {}),
     secrets: () => secretValues,

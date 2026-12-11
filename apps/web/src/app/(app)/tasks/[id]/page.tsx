@@ -16,7 +16,7 @@ import { TaskSteps } from "@/components/task-steps";
 import { getT } from "@/i18n/server";
 import { TaskTimeline } from "@/components/task-timeline";
 import { getClarification, getPlanReview, getProject, getRunReview, getSettings, getTask, getUserNames, listPlans, listRuns, listTasks } from "@/lib/api";
-import { AutoMergeHint } from "@/components/auto-merge-hint";
+import { AutoMergeHint, StaleHint } from "@/components/auto-merge-hint";
 import { DependencyWarnings } from "@/components/dependency-warnings";
 import { externalBlockerText } from "@/lib/board";
 import { dependencyWarnings } from "@/lib/dependency-warning";
@@ -134,6 +134,7 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
         />
         {WAITING_FOR_WORKER.has(task.status) && <WorkerAssignmentHint assignment={task.workerAssignment} scope="task" />}
         <TaskSteps steps={steps} />
+        <StaleHint stale={task.stale} />
         {task.status === "in-review" && <AutoMergeHint blocker={task.autoMerge} />}
         {task.body.trim() !== "" && <p className="whitespace-pre-wrap text-sm">{task.body}</p>}
       </header>

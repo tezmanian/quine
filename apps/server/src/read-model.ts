@@ -33,6 +33,9 @@ export function createReadModel(quine: Quine): {
     for (const view of views) {
       const assignment = quine.settings.assignmentOf(view.projectId);
       if (assignment.allowed.length > 0) view.workerAssignment = assignment;
+      // Nachziehen (`merge.updateBranch`) läuft in `queued`/`running` weiter; der Hinweis bleibt bis zur grünen CI
+      const stale = await quine.staleBranch.stateOf(view.id, view.status);
+      if (stale) view.stale = stale;
       if (view.status !== "in-review") continue;
       const b = await quine.autoMerge.blockerOf(view.id);
       if (b) view.autoMerge = { code: b.code, text: b.text };
