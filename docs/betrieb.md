@@ -198,6 +198,13 @@ Für Umgebungen ohne GitHub (Entscheidung 0023). Das Plugin hat keine Secrets un
 { "@quine/plugin-auth-local": { "enabled": true } }
 ```
 
+**Zuerst den Admin, dann das Plugin.** Das Plugin wird beim Start nur wirksam, wenn es mindestens einen aktiven Admin gibt oder `QUINE_BOOTSTRAP_ADMIN` gesetzt ist. Sonst bleibt `QUINE_WEB_PASSWORD` gültig, und Log und Plugin-Seite melden „auth-local eingeschaltet, aber noch kein Admin“. So sperrt man sich nicht aus. Gleiches gilt für andere auth-Plugins: Ohne aktiven Admin (und ohne Bootstrap-Admin) werden auch sie nicht wirksam.
+
+Es gibt zwei Wege:
+
+- **Web-UI:** Auf der Plugin-Seite bei auth-local „enabled“ anhaken. Ohne Admin erscheinen Felder für Login und Passwort (mindestens 12 Zeichen, mit Wiederholung); beim Speichern legt die Web-UI zuerst diesen Admin an (ohne Einmalpasswort, ohne Passwortwechsel) und schaltet erst danach das Plugin ein. Schlägt das Anlegen fehl, wird nichts eingeschaltet. Das geht nur, solange es noch **keinen** Benutzer gibt. Danach den Server neu starten; ab dann gilt die Anmeldung mit diesem Admin.
+- **Bootstrap-Admin** (Schritte 1 bis 4).
+
 1. `QUINE_BOOTSTRAP_ADMIN=<login>` in `deploy/.env` setzen (Buchstaben, Ziffern, `. _ @ -`) und den Server neu starten.
 2. Beim Start ohne Benutzer legt der Server den Admin an und schreibt das **Einmalpasswort einmal auf die Konsole** (`docker compose logs server`; Zeile „Einmalpasswort für <login>: …“). Es geht nicht ins Log-File des Servers und in keine Ereignisse, steht aber in der Ausgabe des Containers: Container-Logs entsprechend schützen und das Passwort gleich ändern.
 3. Mit dem Einmalpasswort anmelden; die Web-UI schickt sofort auf „Passwort ändern“ (12 bis 256 Zeichen).
@@ -212,7 +219,7 @@ Ist ein auth-Plugin aktiv (alle seine Secrets sind gesetzt), ist `QUINE_WEB_PASS
 
 1. Die Secrets des auth-Plugins aus der `.env` entfernen. Bei `auth-github` sind das `GITHUB_OAUTH_CLIENT_ID` und `GITHUB_OAUTH_CLIENT_SECRET`. Sie stehen als Umgebungsvariablen oder als Zeilen in `<QUINE_DATA_DIR>/.env` (in Compose: `/data/.env` im Volume `quine-data`, zum Beispiel `docker compose exec server sed -i '/^GITHUB_OAUTH_/d' /data/.env`); nicht verwechseln mit `GITHUB_TOKEN` der Repos.
 2. Den Server neu starten (`docker compose restart server`). Fehlen Secrets, ist das Plugin geladen, aber **nicht aktiv**; das Log sagt „auth-Plugin geladen, aber nicht aktiv: Secrets fehlen“.
-3. Es gilt wieder `QUINE_WEB_PASSWORD` (in Compose Pflicht, also noch gesetzt). Die Web-UI merkt den Wechsel nach höchstens 30 Sekunden.
+3. Es gilt wieder `QUINE_WEB_PASSWORD` (in Compose Pflicht, also noch gesetzt). Dasselbe passiert, wenn es keinen aktiven Admin mehr gibt: Ohne Admin (und ohne `QUINE_BOOTSTRAP_ADMIN`) wird das Plugin nicht wirksam; das Log sagt „eingeschaltet, aber noch kein Admin“. Für auth-local geht es auch mit `QUINE_BOOTSTRAP_ADMIN=<login>` und Neustart (nur wenn es noch gar keinen Benutzer gibt). Die Web-UI merkt den Wechsel nach höchstens 30 Sekunden.
 4. Die OAuth App richtigstellen, die Secrets wieder eintragen, neu starten.
 
 **Hinweise:**
