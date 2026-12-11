@@ -111,6 +111,8 @@ const taskStateSchema = z.object({
   /** Nachbesserungen, die der Review-Agent ausgelöst hat (`review.agent` = `fix`); fehlt in älteren Dateien */
   fixRounds: z.number().int().min(0).default(0),
   fixed: z.array(z.string()).default([]),
+  /** Dateien des PR (inklusive später gelöschter oder zurückgenommener) beim zuletzt geprüften Commit; fehlt in älteren Dateien */
+  prFiles: z.array(z.string()).optional(),
 });
 export type ReviewTaskState = z.infer<typeof taskStateSchema>;
 /** Zustand einer Aufgabe im Export (Entscheidung 0024): der Zustand je Aufgabe plus die Ergebnisse ihrer Läufe (je Lauf-ID). */
@@ -301,6 +303,19 @@ export class ReviewAgent {
     return (await this.load()).tasks[taskId]?.reviewed.at(-1);
   }
 
+  /** Der gespeicherte PR-Dateistand beim zuletzt geprüften Commit; `undefined`, wenn keiner bekannt ist (ältere Zustände). */
+  async prFiles(taskId: Id): Promise<string[] | undefined> {
+    const files = (await this.load()).tasks[taskId]?.prFiles;
+    return files ? [...files] : undefined;
+  }
+
+  /** Speichert den PR-Dateistand für den Vergleich mit dem nächsten fremden Push. */
+  async savePrFiles(taskId: Id, files: readonly string[]): Promise<void> {
+    await this.mutate((s) => {
+      this.taskOf(s, taskId).prFiles = [...new Set(files)].sort();
+    });
+  }
+
   /**
    * Ein Commit ohne Änderung am PR (Merge von main): kein Review-Job. Der Commit gilt als geprüft (`reviewed`, `pending` weg); das
    * jüngste Ergebnis des zuletzt geprüften Commits gilt mit Vermerk auch für ihn (für den Auto-Merge). `true`, wenn neu übernommen.
@@ -333,6 +348,23 @@ export class ReviewAgent {
       if (t.pending === commit) delete t.pending;
       if (!t.reviewed.includes(commit)) t.reviewed.push(commit);
     });
+    await this.snapshotFiles(taskId);
+  }
+
+  /** Best effort: den PR-Dateistand beim vergebenen Review festhalten (Vergleichsbasis für fremde Pushes). Ohne Stand gilt später: Review. */
+  private async snapshotFiles(taskId: Id): Promise<void> {
+    try {
+      const task = await this.deps.uow.read.tasks.get(taskId);
+      const project = task ? await this.deps.uow.read.projects.get(task.projectId) : undefined;
+      const entry = project ? this.deps.scm.get(project.scmPlugin) : undefined;
+      const pr = latestPullRequest(await this.deps.uow.read.runs.list({ taskId }));
+      if (!project || !entry || !pr || typeof entry.scm.listPullRequestFiles !== "function") return;
+      const files = await entry.scm.listPullRequestFiles(project.repoUrl, pr.number);
+      const known = (await this.load()).tasks[taskId]?.prFiles ?? [];
+      await this.savePrFiles(taskId, [...files, ...known]);
+    } catch (error) {
+      this.deps.log.warn("PR-Dateistand konnte nicht festgehalten werden", { taskId, message: message(error) });
+    }
   }
 
   // ---- Ergebnis --------------------------------------------------------------
