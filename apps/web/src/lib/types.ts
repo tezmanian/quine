@@ -413,17 +413,34 @@ export interface ClarificationQuestion {
   requiresHuman: boolean;
 }
 
+/** Antwort eines Beantworters (Modus auto, Entscheidung 0034 B): Sicherheit 0–100, Quellen, Begründung; fremder Text */
+export interface ClarificationAutoInfo {
+  confidence: number;
+  sources: string[];
+  reason: string;
+}
+
+export interface ClarificationAnswer {
+  number: number | null;
+  text: string;
+  /** Nur bei automatischer Antwort */
+  auto?: ClarificationAutoInfo;
+}
+
 /** Verlauf der Klärung einer Aufgabe (`GET /api/tasks/:id/clarification`); `null`, wenn es keinen gibt */
 export interface ClarificationView {
   open: boolean;
-  round?: { n: number; askedAt: string; questions: ClarificationQuestion[]; remindedAt?: string };
+  /** Modus auto: Ein Agent beantwortet die Fragen gerade (die Aufgabe bleibt in der Planung) */
+  answering?: boolean;
+  /** `suggestions`: Antworten des Beantworters unter der Schwelle (nur Vorschläge, zählen nicht) */
+  round?: { n: number; askedAt: string; questions: ClarificationQuestion[]; remindedAt?: string; suggestions?: ClarificationAnswer[] };
   history: {
     round: number;
     askedAt: string;
     resolvedAt?: string;
     resolution: "open" | "answers" | "proceed" | "timeout" | "cancelled";
     questions: ClarificationQuestion[];
-    answers: { number: number | null; text: string }[];
+    answers: ClarificationAnswer[];
   }[];
   maxRounds: number;
   unverified: number;
