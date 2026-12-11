@@ -103,6 +103,32 @@ describe.skipIf(!hasGit)("InboxReader mit lokalem Git-Repo", () => {
     ]);
   });
 
+  it("große Datei neben kleiner (Grenzfall size == Limit): kein Fehler, Spiegel bleibt, zweiter Abruf geht", async () => {
+    let now = 0;
+    const { r, dataDir } = reader(repo({ "inbox/big.md": "x".repeat(5000), "inbox/edge.md": "e".repeat(100), "inbox/small.md": "s" }), { maxFileBytes: 100, now: () => now });
+    const expected = [
+      { name: "big.md", size: 5000, content: null },
+      { name: "edge.md", size: 100, content: "e".repeat(100) },
+      { name: "small.md", size: 1, content: "s" },
+    ];
+    const first = await r.files(project);
+    expect(first.stale).toBe(false);
+    expect(first.files).toEqual(expected);
+    expect(existsSync(join(dataDir, "inbox-mirror", project.id))).toBe(true);
+    now += 120_000;
+    const second = await r.files(project);
+    expect(second.stale).toBe(false);
+    expect(second.files).toEqual(expected);
+  });
+
+  it("nur große Dateien: alle mit content null", async () => {
+    const { r } = reader(repo({ "inbox/a.md": "a".repeat(300), "inbox/b.md": "b".repeat(400) }), { maxFileBytes: 100 });
+    expect((await r.files(project)).files).toEqual([
+      { name: "a.md", size: 300, content: null },
+      { name: "b.md", size: 400, content: null },
+    ]);
+  });
+
   it("zwischengespeichert (60 s) und höchstens ein Abruf gleichzeitig", async () => {
     let now = 0;
     const { r, calls } = reader(repo({ "inbox/a.md": "a" }), { now: () => now });

@@ -8,7 +8,7 @@ import { scrubText } from "./mcp/limits.js";
 /**
  * Lesender Zugriff auf `inbox/` im Standard-Branch eines Projekts (MCP-Werkzeug `list_inbox`, Entscheidung 0032). Der Server ruft
  * dafür Git selbst auf, nur lesend: `git ls-remote --symref`, ein flacher Fetch ohne Blobs in einen dauerhaften, schlanken Spiegel
- * je Projekt (`<dataDir>/inbox-mirror/<projectId>`, Bare-Repo), `ls-tree` und ein gebündeltes `cat-file --batch`. Kein Push, keine
+ * je Projekt (`<dataDir>/inbox-mirror/<projectId>`, Bare-Repo), `ls-tree`, die Größenprüfung per `cat-file --batch-check` und ein gebündeltes `cat-file --batch` nur für Blobs bis zum Limit. Kein Push, keine
  * Schreiboperation auf das Repo. Zugangsdaten kommen allein aus `ScmProvider.gitAuth` als Umgebung des Prozesses, nie als URL oder
  * Argument; die Remote-URL steht nie in der Git-Config des Spiegels, sondern wird je Aufruf per Umgebung übergeben. Fehlertexte von
  * Git sind vor der Ausgabe maskiert. Ein Gesamtzeitlimit gilt über alle Schritte; schlägt eine Aktualisierung fehl, wird der letzte
@@ -183,26 +183,49 @@ export class InboxReader {
         const shas = [...new Set(chosen.map((c) => c.sha))];
         const noLazy = { ...env, GIT_NO_LAZY_FETCH: "1" };
         const check = (await run("blobs-check", () => git(["cat-file", "--batch-check"], { input: shas.map((s) => `${s}\n`).join(""), env: noLazy }))).toString("utf8");
-        const missing = check
-          .split("\n")
-          .filter((l) => l.endsWith(" missing"))
-          .map((l) => l.slice(0, l.indexOf(" ")))
-          .filter((s) => /^[0-9a-f]{40,64}$/.test(s));
-        if (missing.length > 0) await run("blobs-fetch", () => git(["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "origin", ...missing]));
-        const out = await run("cat-file", () =>
-          git(["cat-file", "--batch"], { input: chosen.map((c) => `${c.sha}\n`).join(""), max: chosen.length * (this.maxFileBytes + 1024) + 1024, env: noLazy }),
-        );
-        let pos = 0;
-        for (const c of chosen) {
-          const nl = out.indexOf(0x0a, pos);
-          if (nl < 0) throw new Error("Unerwartete Ausgabe von cat-file");
-          const header = out.subarray(pos, nl).toString("utf8").split(" ");
-          const size = Number(header[2]);
-          if (header[1] !== "blob" || !Number.isFinite(size)) throw new Error("Unerwartete Ausgabe von cat-file");
-          const body = out.subarray(nl + 1, nl + 1 + size);
-          pos = nl + 1 + size + 1;
-          files.push({ name: c.name, size, content: size > this.maxFileBytes ? null : body.toString("utf8") });
+        const sizes = new Map<string, number>();
+        const missing: string[] = [];
+        // Ausgabe von --batch-check: "<sha> blob <size>" oder "<sha> missing"
+        const parseSizes = (text: string, allowMissing: boolean): void => {
+          const lines = text.split("\n").filter((l) => l !== "");
+          for (const line of lines) {
+            const parts = line.split(" ");
+            if (allowMissing && parts.length === 2 && parts[1] === "missing" && /^[0-9a-f]{40,64}$/.test(parts[0] ?? "")) {
+              missing.push(parts[0] as string);
+              continue;
+            }
+            const size = Number(parts[2]);
+            if (parts.length !== 3 || parts[1] !== "blob" || !/^[0-9a-f]{40,64}$/.test(parts[0] ?? "") || !/^\d+$/.test(parts[2] ?? "") || !Number.isSafeInteger(size)) {
+              throw new Error("Unerwartete Ausgabe von cat-file");
+            }
+            sizes.set(parts[0] as string, size);
+          }
+        };
+        parseSizes(check, true);
+        if (missing.length > 0) {
+          await run("blobs-fetch", () => git(["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "origin", ...missing]));
+          const again = (await run("blobs-size", () => git(["cat-file", "--batch-check"], { input: missing.map((s) => `${s}\n`).join(""), env: noLazy }))).toString("utf8");
+          parseSizes(again, false);
         }
+        for (const s of shas) if (!sizes.has(s)) throw new Error("Unerwartete Ausgabe von cat-file");
+        // Nur kleine Blobs lesen: große Dateien werden nur mit Größe gelistet
+        const small = shas.filter((s) => (sizes.get(s) as number) <= this.maxFileBytes);
+        const contents = new Map<string, string>();
+        if (small.length > 0) {
+          const total = small.reduce((sum, s) => sum + (sizes.get(s) as number), 0);
+          const out = await run("cat-file", () => git(["cat-file", "--batch"], { input: small.map((s) => `${s}\n`).join(""), max: total + small.length * 256 + 1024, env: noLazy }));
+          let pos = 0;
+          for (const sha of small) {
+            const nl = out.indexOf(0x0a, pos);
+            if (nl < 0) throw new Error("Unerwartete Ausgabe von cat-file");
+            const header = out.subarray(pos, nl).toString("utf8").split(" ");
+            const size = Number(header[2]);
+            if (header[1] !== "blob" || !Number.isFinite(size)) throw new Error("Unerwartete Ausgabe von cat-file");
+            contents.set(sha, out.subarray(nl + 1, nl + 1 + size).toString("utf8"));
+            pos = nl + 1 + size + 1;
+          }
+        }
+        for (const c of chosen) files.push({ name: c.name, size: sizes.get(c.sha) as number, content: contents.get(c.sha) ?? null });
       }
       return files;
     } catch (error) {
@@ -210,7 +233,7 @@ export class InboxReader {
       const text = this.mask(error, secrets);
       this.options.log.warn("inbox/ konnte nicht gelesen werden", { project: project.id, step, ms: Math.round(performance.now() - started), error: text });
       // Möglicherweise beschädigter Spiegel: nur bei Fehlern beim Lesen/Parsen löschen (kein Zeitlimit, nicht bei Netz-/Auth-Fehlern in ls-remote/fetch)
-      const readSteps = ["ls-tree", "blobs-check", "cat-file"];
+      const readSteps = ["ls-tree", "blobs-check", "blobs-size", "cat-file"];
       if (mirror !== undefined && !timedOut && !(error instanceof ApiError) && readSteps.includes(step)) await rm(mirror, { recursive: true, force: true }).catch(() => undefined);
       if (error instanceof ApiError) throw error;
       throw unavailable(`inbox/ konnte nicht gelesen werden (${text})`);
