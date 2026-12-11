@@ -1,15 +1,16 @@
 "use client";
 
 import { createContext, useContext, type ReactNode } from "react";
-import type { UserRole } from "@quine/plugin-sdk";
 import { can, type Action } from "@/lib/permissions";
-import type { MeView } from "@/lib/types";
+import type { MeView, UserRoleName } from "@/lib/types";
 
 /** Der Benutzer und seine Rechte für Client-Komponenten, aus `GET /api/me`. Ohne Antwort ist `actions` leer: nichts ist erlaubt. */
 export interface CurrentUser {
   id?: string;
-  role?: UserRole;
+  role?: UserRoleName;
   actions?: MeView["actions"];
+  /** Rechte je Projekt (Entscheidung 0038) */
+  projects?: MeView["projects"];
   requiredRoles?: MeView["requiredRoles"];
 }
 
@@ -21,5 +22,18 @@ export function CurrentUserProvider({ user, children }: { user: CurrentUser; chi
 
 export const useCurrentUser = (): CurrentUser => useContext(CurrentUserContext);
 
-/** Darf der angemeldete Benutzer das? Nur Komfort (Knöpfe ausblenden); der Server prüft trotzdem. */
-export const useCan = (action: Action): boolean => can(useContext(CurrentUserContext), action);
+const ProjectScopeContext = createContext<string | undefined>(undefined);
+
+/** Setzt das Projekt für alle `useCan`-Aufrufe darunter (Projekt- und Aufgabenseite), damit niemand die ID durchreichen muss. */
+export function ProjectScope({ projectId, children }: { projectId: string; children: ReactNode }) {
+  return <ProjectScopeContext.Provider value={projectId}>{children}</ProjectScopeContext.Provider>;
+}
+
+/**
+ * Darf der angemeldete Benutzer das? Nur Komfort (Knöpfe ausblenden); der Server prüft trotzdem. Mit `projectId` (oder unter
+ * `ProjectScope`) zählen die Rechte in diesem Projekt, sonst die globalen.
+ */
+export const useCan = (action: Action, projectId?: string): boolean => {
+  const scope = useContext(ProjectScopeContext);
+  return can(useContext(CurrentUserContext), action, projectId ?? scope);
+};

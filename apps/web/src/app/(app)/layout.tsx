@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { AppSidebar, type SidebarUser } from "@/components/app-sidebar";
 import { CurrentUserProvider } from "@/components/current-user";
 import { EventsProvider } from "@/components/events-provider";
+import { RoleMigrationNotice } from "@/components/role-migration-notice";
 import { ServerErrorBanner } from "@/components/server-error-banner";
 import { UpdateBanner } from "@/components/update-banner";
 import { getSettings, getVersionInfo, listProjects, listTasks } from "@/lib/api";
@@ -38,12 +39,13 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   const withLogin = authState === "inactive" && accessMode(process.env).mode === "password";
   const user: SidebarUser | undefined = me ? { name: me.displayName, role: me.role, avatarUrl } : undefined;
   return (
-    <CurrentUserProvider user={me ? { id: me.id, role: me.role, ...(me.actions ? { actions: me.actions } : {}), ...(me.requiredRoles ? { requiredRoles: me.requiredRoles } : {}) } : {}}>
+    <CurrentUserProvider user={me ? { id: me.id, role: me.role, ...(me.actions ? { actions: me.actions } : {}), ...(me.projects ? { projects: me.projects } : {}), ...(me.requiredRoles ? { requiredRoles: me.requiredRoles } : {}) } : {}}>
       <EventsProvider>
         <div className="min-h-screen md:flex">
           <AppSidebar projects={projects} workers={workers} user={user} login={authState === "active" && me ? "auth" : withLogin ? "password" : "none"} />
           <main id="inhalt" tabIndex={-1} className="min-w-0 flex-1 space-y-4 px-4 py-6 md:px-8">
             <ServerErrorBanner />
+            <RoleMigrationNotice show={me?.role === "admin" && me.roleMigrationNotice === true} />
             <UpdateBanner info={version} t={ctx.t} format={ctx.format} />
             {children}
           </main>

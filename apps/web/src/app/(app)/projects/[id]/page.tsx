@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { ProjectScope } from "@/components/current-user";
 import { Badge } from "@/components/ui/badge";
 import { ProjectTaskFilters } from "@/components/archive-filters";
 import { ArchiveSelection } from "@/components/archive-selection";
@@ -8,6 +9,8 @@ import { TaskPager } from "@/components/task-pager";
 import { Tabs } from "@/components/tabs";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { FlakyTestsCard } from "@/components/flaky-tests";
+import { ProjectMembers } from "@/components/project-members";
+import { NoPermission } from "@/components/no-permission";
 import { ProjectUsage } from "@/components/project-usage";
 import { LearningImpactCard } from "@/components/learning-impact";
 import { MainRedBanner } from "@/components/auto-merge-hint";
@@ -19,7 +22,7 @@ import { AgentsBoard, type CopyOption } from "@/components/agents-board";
 import { AgentForm } from "@/components/agent-form";
 import { agentPluginNames, capabilitiesOf, withoutLegacyAgentSettings } from "@/lib/agents";
 import { AGENT_ROLE_IDS, type AgentRoleId } from "@/lib/types";
-import { getFlakyTests, getLearning, getProject, getProjectAgents, listProjects, getProjectSettings, getProjectSettingsHistory, getSettings, listPlugins, listTasksPage } from "@/lib/api";
+import { getFlakyTests, getLearning, getProject, getProjectAgents, listProjects, getProjectSettings, getProjectSettingsHistory, getProjectMembers, getProjectMembersHistory, getSettings, listPlugins, listTasksPage } from "@/lib/api";
 import { isPaused } from "@/lib/pause";
 import { pageInfo } from "@/lib/archive";
 import { PAGE_SIZE, parseProjectTaskParams, projectApiParams, projectSortHref, projectTasksHref, type ProjectSortKey } from "@/lib/project-tasks";
@@ -28,6 +31,8 @@ import { sectionsFor } from "@/lib/settings-form";
 import { projectRows, projectSections, ticketSource } from "@/lib/settings-page";
 import { ServerError } from "@/lib/server-client";
 import { getT } from "@/i18n/server";
+import { currentUser } from "@/lib/current";
+import { can } from "@/lib/permissions";
 import { automationLabel } from "@/lib/status";
 
 export const dynamic = "force-dynamic";
@@ -36,6 +41,7 @@ const TABS = [
   { id: "overview", label: "projects.tabOverview" },
   { id: "settings", label: "projects.tabSettings" },
   { id: "agents", label: "agents.tab" },
+  { id: "members", label: "members.tab" },
 ] as const;
 
 /**
@@ -47,7 +53,10 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
   const { t } = await getT();
   const { id } = await params;
   const query = await searchParams;
-  const tab = query.tab === "settings" ? "settings" : query.tab === "agents" ? "agents" : "overview";
+  const tab = query.tab === "settings" ? "settings" : query.tab === "agents" ? "agents" : query.tab === "members" ? "members" : "overview";
+  const { me } = await currentUser();
+  // Reiter „Mitglieder“ nur mit dem Recht in diesem Projekt (ein direkter Aufruf ohne Recht zeigt den Hinweis)
+  const mayManageMembers = can(me, "manageMembers", id);
   let project;
   let plugins: Awaited<ReturnType<typeof listPlugins>> = [];
   const settings = await getSettings().catch(() => undefined);
@@ -59,6 +68,7 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
   }
 
   return (
+    <ProjectScope projectId={id}>
     <div className="space-y-6">
       <div className="space-y-1">
         <Link href="/projects" className="text-sm text-muted-foreground hover:underline">
@@ -81,10 +91,11 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
         label={t("projects.tabs")}
         testId="project-tabs"
         current={tab}
-        items={TABS.map((tab) => ({ id: tab.id, label: t(tab.label), href: tab.id === "overview" ? `/projects/${id}` : `/projects/${id}?tab=${tab.id}` }))}
+        items={TABS.filter((tab) => tab.id !== "members" || mayManageMembers).map((tab) => ({ id: tab.id, label: t(tab.label), href: tab.id === "overview" ? `/projects/${id}` : `/projects/${id}?tab=${tab.id}` }))}
       />
-      {tab === "overview" ? <Overview projectId={id} project={project} query={query} /> : tab === "agents" ? <AgentsTab projectId={id} query={query} plugins={plugins} /> : <ProjectSettings projectId={id} repoUrl={project.repoUrl} />}
+      {tab === "overview" ? <Overview projectId={id} project={project} query={query} /> : tab === "agents" ? <AgentsTab projectId={id} query={query} plugins={plugins} /> : tab === "members" ? <MembersTab projectId={id} allowed={mayManageMembers} /> : <ProjectSettings projectId={id} repoUrl={project.repoUrl} />}
     </div>
+    </ProjectScope>
   );
 }
 
@@ -256,6 +267,24 @@ async function ProjectSettings({ projectId, repoUrl }: { projectId: string; repo
       <SettingsForm sections={sections} target={target} version={view.project} />
     </div>
   );
+}
+
+/** Reiter „Mitglieder“ (Entscheidung 0038, Baustein B): Liste und Verlauf vom Server; ohne Recht nur der Hinweis. */
+async function MembersTab({ projectId, allowed }: { projectId: string; allowed: boolean }) {
+  const { t } = await getT();
+  if (!allowed) return <NoPermission action="manageMembers" what={t("members.permissionWhat")} />;
+  let members;
+  try {
+    members = (await getProjectMembers(projectId)).members;
+  } catch {
+    return (
+      <p role="alert" className="text-sm text-red-700" data-testid="members-error">
+        {t("members.loadError")}
+      </p>
+    );
+  }
+  const history = await getProjectMembersHistory(projectId).then((h) => h.entries).catch(() => undefined);
+  return <ProjectMembers projectId={projectId} members={members} history={history} />;
 }
 
 const first = (v: string | string[] | undefined): string | undefined => (Array.isArray(v) ? v[0] : v);

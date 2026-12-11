@@ -108,8 +108,8 @@ describe("Sprachdateien", () => {
  */
 const INTENTIONAL_CHANGES: Record<string, string[]> = {
   // <sprache>: ["<schlüssel>", …] – mit Kommentar, warum
-  de: ["status.waiting-for-info"], // Entscheidung 0034: „Wartet auf Angaben“ heißt jetzt „Rückfrage“
-  en: ["status.waiting-for-info"], // Entscheidung 0034: „Waiting for information“ heißt jetzt „Question“
+  de: ["status.waiting-for-info", "admin.users.help.role"], // 0034: „Wartet auf Angaben“ heißt jetzt „Rückfrage“; 0038: Rollenhilfe nennt Maintainer
+  en: ["status.waiting-for-info", "admin.users.help.role"], // 0034: „Waiting for information“ heißt jetzt „Question“; 0038: role help mentions maintainer
 };
 const baselineOf = baseline as Record<string, Record<string, string>>;
 

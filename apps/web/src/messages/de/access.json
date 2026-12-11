@@ -54,7 +54,7 @@
       "help": {
         "login": "Name für die Anmeldung. Er lässt sich später nicht ändern; höchstens 64 Zeichen.",
         "displayName": "Name, der in der Web-UI angezeigt wird. Ohne Angabe wird der Login gezeigt.",
-        "role": "Betrachter dürfen nur ansehen. Mitglieder dürfen zusätzlich Aufgaben anlegen, Pläne freigeben oder ablehnen und Läufe steuern. Admins verwalten außerdem Benutzer, Einstellungen und Plugins."
+        "role": "Betrachter dürfen nur ansehen. Mitglieder dürfen zusätzlich Aufgaben anlegen und Läufe steuern. Maintainer dürfen außerdem Pläne freigeben oder ablehnen, mergen, Projekte konfigurieren und Projektrollen bis Maintainer vergeben. Admins verwalten zusätzlich Benutzer, Einstellungen und Plugins."
       }
     },
     "oneTime": {
@@ -66,11 +66,6 @@
   },
   "permission": {
     "needsRole": "Für {what} ist die Rolle „{role}“ nötig. Bitte einen Admin um die Rolle bitten."
-  },
-  "role": {
-    "viewer": "Betrachter",
-    "member": "Mitglied",
-    "admin": "Admin"
   },
   "apiTokens": {
     "menu": "API-Tokens",
