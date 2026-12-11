@@ -54,6 +54,7 @@ export const ROUTE_ACCESS: Readonly<Record<string, Access>> = {
   "GET /api/projects/:id/settings/history": "viewer",
   "GET /api/projects/:id/flaky-tests": "viewer",
   "GET /api/projects/:id/learning": "viewer",
+  "GET /api/projects/:id/usage": "viewer",
   "GET /api/plugins": "viewer",
   "GET /api/plugins/*": "viewer",
   // Hinweis auf neue Version: nur admin (löst höchstens alle 15 min einen Abruf beim SCM aus)

@@ -16,6 +16,7 @@ import type { Clarifications } from "../clarifications.js";
 import type { Intake } from "../intake.js";
 import type { PatchStore } from "../patch-store.js";
 import type { PluginAdmin } from "../plugin-admin.js";
+import type { RunUsage } from "../run-usage.js";
 import type { ReviewAgent } from "../review-agent.js";
 import type { ReviewFeedbackIntake } from "../review-feedback.js";
 import type { RunHistory } from "../run-history.js";
@@ -58,6 +59,8 @@ export interface ExportDeps {
   ignoreLog?: Pick<DependencyIgnoreLog, "exportState">;
   review: Pick<ReviewFeedbackIntake, "exportState">;
   reviewAgent: Pick<ReviewAgent, "exportState">;
+  /** Kosten je Lauf (Entscheidung 0035) */
+  runUsage?: Pick<RunUsage, "exportState">;
   /** Verlauf der Klärung (Entscheidung 0034); ohne: nichts */
   clarifications?: Pick<Clarifications, "exportState">;
   /** Nur mit auth-Plugin */
@@ -281,6 +284,7 @@ export class ExportService {
     const ignored = (await deps.ignoreLog?.exportState(ids)) ?? {};
     const reviews = await deps.review.exportState(ids);
     const reviewAgent = await deps.reviewAgent.exportState(ids);
+    const runUsage = (await deps.runUsage?.exportState(ids)) ?? {};
     const clarifications = (await deps.clarifications?.exportState(ids)) ?? {};
 
     if (intake.since[project.id] !== undefined) await w(`,"intakeSince":${JSON.stringify(intake.since[project.id])}`);
@@ -294,6 +298,7 @@ export class ExportService {
         ...(ignored[task.id] ? { ignoredLog: ignored[task.id] } : {}),
         ...(reviews[task.id] ? { reviews: reviews[task.id] } : {}),
         ...(reviewAgent[task.id] ? { reviewAgent: reviewAgent[task.id] } : {}),
+        ...(runUsage[task.id] ? { runUsage: runUsage[task.id] } : {}),
         ...(clarifications[task.id] ? { clarifications: clarifications[task.id] } : {}),
       };
       await w(`${first ? "" : ","}{"task":${JSON.stringify(task)},"plans":${JSON.stringify(plans.get(task.id) ?? [])},"runs":${JSON.stringify(taskRuns)},"state":${JSON.stringify(state)}`);
