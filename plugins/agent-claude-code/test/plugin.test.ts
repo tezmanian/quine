@@ -20,6 +20,15 @@ describe("quine-plugin.json", () => {
     expect(manifest.permissions.filesystem).toBeUndefined();
   });
 
+  it("capabilities (Entscheidung 0036): Modell-Muster, Aufwand, Skills; Subagents noch nicht", () => {
+    const caps = (manifest as { capabilities?: { models?: string[]; efforts?: string[]; skills?: boolean; subagents?: boolean } }).capabilities;
+    expect(caps).toMatchObject({ efforts: ["low", "medium", "high"], skills: true, subagents: false });
+    const pattern = new RegExp(caps?.models?.[0] ?? "(?!)");
+    expect(pattern.test("claude-sonnet-4-5")).toBe(true);
+    expect(pattern.test("a[1m]")).toBe(true);
+    expect(pattern.test("has space")).toBe(false);
+  });
+
   it("Konfiguration: Zeitlimit mit Standard eine Stunde, Unbekanntes und Zu-Kleines werden abgelehnt", () => {
     const v = new ConfigValidator();
     expect(v.validate(manifest, {})).toEqual({ imageVersion: "2.1.330", timeoutMs: 14_400_000 });
