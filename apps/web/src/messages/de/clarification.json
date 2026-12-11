@@ -1,0 +1,30 @@
+{
+  "clarification": {
+    "title": "Rückfrage",
+    "round": "Runde {n} von höchstens {max}",
+    "intro": "Quine braucht Angaben, bevor ein Plan entsteht. Antworte zu einer oder mehreren Fragen; mit der ersten Antwort wird weitergeplant. Unbeantwortete Fragen gelten mit der Annahme.",
+    "assumption": "Annahme ohne Antwort: {text}",
+    "noAssumption": "keine Annahme",
+    "options": "Antwortmöglichkeiten: {list}",
+    "requiresHuman": "Nur ein Mensch darf diese Frage beantworten (keine Frist)",
+    "answerLabel": "Antwort zu Frage {number}",
+    "freeLabel": "Freie Antwort (optional)",
+    "send": "Antworten senden",
+    "proceed": "Mit Annahmen weiter",
+    "abort": "Abbrechen",
+    "noAnswer": "Bitte mindestens eine Antwort eingeben",
+    "reminded": "Erinnerung am {at} gesendet",
+    "unverified": "{count} Kommentar(e) im Ticket von nicht berechtigten Personen wurden nicht berücksichtigt.",
+    "history": "Verlauf der Klärung",
+    "historyRound": "Runde {n}",
+    "resolution_open": "offen",
+    "resolution_answers": "beantwortet",
+    "resolution_proceed": "weiter mit Annahmen",
+    "resolution_timeout": "Frist abgelaufen, weiter mit Annahmen",
+    "resolution_cancelled": "abgebrochen",
+    "answerText": "Antwort: {text}",
+    "answerAssumed": "Keine Antwort, die Annahme gilt",
+    "freeAnswer": "Freie Antwort: {text}",
+    "readOnly": "Du hast nur Leserechte: Antworten, Weiter und Abbrechen sind für dich nicht verfügbar. Du kannst die Fragen lesen."
+  }
+}

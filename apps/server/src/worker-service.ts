@@ -13,6 +13,7 @@ import type { LearnerClaim, LearnerJob, Learning } from "./learning.js";
 import type { LearningMode } from "./learning-events.js";
 import { reviewResultSchema, type ReviewAgent, type ReviewResult } from "./review-agent.js";
 import { planReviewResultSchema, type PlanReviewResult, type PlanReviews, type Revision } from "./plan-review.js";
+import { parseQuestionsFile, type ClarificationClaim, type Clarifications } from "./clarifications.js";
 import { workerMayServe, IN_PROGRESS, JOB_KINDS, STATUS_FOR_KIND, isJobKind, type JobKind, type Scheduler } from "./scheduler.js";
 import type { UnitOfWork } from "./unit.js";
 import type { EventQueue, TaskWorkflow } from "./workflow.js";
@@ -79,6 +80,8 @@ export const completeResultSchema = z
     review: reviewResultSchema.optional(),
     /** Ergebnis eines plan-review-Jobs (Entscheidung 0029, Baustein C): Punkte, Befunde, Hinweis „Mensch nötig“ oder ein Hinweis */
     planReview: planReviewResultSchema.optional(),
+    /** Inhalt von `questions.json` des Planers (Entscheidung 0034): nur ohne gültigen Plan; der Server prüft und entschärft ihn */
+    questions: z.unknown().optional(),
     /** Ergebnis eines learner-Jobs der Art `analyze` (Entscheidung 0033): rohe Regeln (der Server validiert jede einzeln) oder ein Hinweis */
     learning: z
       .object({
@@ -135,6 +138,8 @@ export interface ClaimResult {
   revision?: Revision;
   /** Wirksame Einstellungen `decisions.*` des Projekts (Entscheidung 0021, Baustein B); bei jedem claim */
   decisions: DecisionsSettings;
+  /** Nur bei plan-Jobs: Verlauf und Regeln der Klärung (Entscheidung 0034); fehlt bei Modus `off` ohne Verlauf (Verhalten wie bisher) */
+  clarification?: ClarificationClaim;
   /** Wirksame Werte `agent.model.<rolle>`/`agent.effort.<rolle>` für die Rolle dieses Jobs (Projekt vor global); leer = Feld fehlt; bei jedem claim */
   agentOptions: AgentOptions;
   /** Projektwissen (Entscheidung 0033): wirksamer `learning.mode`; bei `off` nimmt der Worker keine Learnings in die Prompts */
@@ -200,6 +205,8 @@ export interface WorkerServiceDeps {
   paused?: (projectId: Id) => boolean;
   /** Planung mit Prüfern (Entscheidung 0029, Baustein C); ohne: kein Prüfer-Ablauf */
   planReviews?: Pick<PlanReviews, "critics" | "begin" | "claimed" | "complete" | "failed" | "drop" | "isCurrent" | "revisionFor" | "viewOf">;
+  /** Klärung im Ticket (Entscheidung 0034, Baustein A); ohne: der Planer fragt nie zurück */
+  clarifications?: Pick<Clarifications, "claimFor" | "mayAsk" | "ask" | "planCreated">;
   /** Lernlauf und Vorschlag per Pull Request (Entscheidung 0033, Baustein A); ohne: keine learner-Jobs, `learning.mode` gilt als aus */
   learning?: Pick<Learning, "mode" | "stillWanted" | "claimInfo" | "completeAnalysis" | "completeProposal" | "failed">;
   /** Ist die einzelne Aufgabe pausiert? Dann werden fällige Jobs der Aufgabe zurückgestellt; ohne: nie */
@@ -447,6 +454,7 @@ export class WorkerService {
     const latestPlan = plans.at(-1);
     const revision = p.phase === "plan" && latestPlan ? await this.deps.planReviews?.revisionFor(task.id, latestPlan.id) : undefined;
     // `critics` des Claims ist die Zahl bei Beginn der Prüfung (der Zustand merkt sie), nicht die der Einstellung jetzt.
+    const clarification = p.phase === "plan" ? await this.deps.clarifications?.claimFor(task) : undefined;
     const planReviewView = p.phase === "plan-review" ? await this.deps.planReviews?.viewOf(task.id) : undefined;
     const learner = p.phase === "learner" && p.learner ? await this.deps.learning?.claimInfo(project.id, p.learner) : undefined;
     if (p.phase === "learner" && !learner) {
@@ -470,6 +478,7 @@ export class WorkerService {
         ...(p.phase === "review" && p.review ? { review: p.review } : {}),
         ...(p.phase === "plan-review" && p.planReview ? { planReview: { ...p.planReview, critics: planReviewView?.critics ?? critics } } : {}),
         ...(revision ? { revision } : {}),
+        ...(clarification ? { clarification } : {}),
       },
     };
   }
@@ -657,6 +666,23 @@ export class WorkerService {
         return {};
       }
       if (payload.data.phase === "plan") {
+        // Fragen statt Plan (Entscheidung 0034): nur ohne gültigen Plan (plan.json gewinnt), nur wenn der Modus es erlaubt und die
+        // Rundengrenze nicht erreicht ist. Alles andere verhält sich wie bisher (ein älterer Worker liefert nie `questions`).
+        const clarifications = this.deps.clarifications;
+        const questions = input.result?.questions;
+        if (clarifications && questions !== undefined && !planResultSchema.safeParse(input.result?.plan).success) {
+          const asking = await tx.tasks.get(run.taskId);
+          if (asking && (await clarifications.mayAsk(asking))) {
+            const file = parseQuestionsFile(questions);
+            if (file.ok) {
+              after = await clarifications.ask(tx, out, asking, file.data);
+              return {};
+            }
+            this.deps.log.warn("questions.json ungültig und kein gültiger Plan: Planungsfehler", { taskId: run.taskId, issues: file.issues.slice(0, 5) });
+          } else {
+            this.deps.log.warn("questions.json verworfen (Modus aus oder Rundengrenze erreicht) und kein gültiger Plan: Planungsfehler", { taskId: run.taskId });
+          }
+        }
         const parsed = this.parsePlan(input.result?.plan);
         const created = await tx.plans.insert({
           id: uuidv7(),
@@ -676,6 +702,7 @@ export class WorkerService {
           await planReviews.begin(run.taskId, created.id, { id: owner.projectId });
           return { planId: created.id };
         }
+        await this.deps.clarifications?.planCreated(run.taskId);
         out.push({ type: "plan.ready", plan: created });
         const task = await this.deps.workflow.apply(tx, run.taskId, "plan-ready", out);
         if (task.status === "queued") {

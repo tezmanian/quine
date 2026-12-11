@@ -12,6 +12,7 @@ import type { CiRepair } from "../ci-repair.js";
 import type { DependencyIgnoreLog } from "../dependency-ignore-log.js";
 import { isSystemTask } from "../learning-system.js";
 import { ApiError, notFound } from "../errors.js";
+import type { Clarifications } from "../clarifications.js";
 import type { Intake } from "../intake.js";
 import type { PatchStore } from "../patch-store.js";
 import type { PluginAdmin } from "../plugin-admin.js";
@@ -57,6 +58,8 @@ export interface ExportDeps {
   ignoreLog?: Pick<DependencyIgnoreLog, "exportState">;
   review: Pick<ReviewFeedbackIntake, "exportState">;
   reviewAgent: Pick<ReviewAgent, "exportState">;
+  /** Verlauf der Klärung (Entscheidung 0034); ohne: nichts */
+  clarifications?: Pick<Clarifications, "exportState">;
   /** Nur mit auth-Plugin */
   auth?: Pick<AuthService, "exportUsers"> | undefined;
   dataDir: string;
@@ -278,6 +281,7 @@ export class ExportService {
     const ignored = (await deps.ignoreLog?.exportState(ids)) ?? {};
     const reviews = await deps.review.exportState(ids);
     const reviewAgent = await deps.reviewAgent.exportState(ids);
+    const clarifications = (await deps.clarifications?.exportState(ids)) ?? {};
 
     if (intake.since[project.id] !== undefined) await w(`,"intakeSince":${JSON.stringify(intake.since[project.id])}`);
     await w(`,"tasks":[`);
@@ -290,6 +294,7 @@ export class ExportService {
         ...(ignored[task.id] ? { ignoredLog: ignored[task.id] } : {}),
         ...(reviews[task.id] ? { reviews: reviews[task.id] } : {}),
         ...(reviewAgent[task.id] ? { reviewAgent: reviewAgent[task.id] } : {}),
+        ...(clarifications[task.id] ? { clarifications: clarifications[task.id] } : {}),
       };
       await w(`${first ? "" : ","}{"task":${JSON.stringify(task)},"plans":${JSON.stringify(plans.get(task.id) ?? [])},"runs":${JSON.stringify(taskRuns)},"state":${JSON.stringify(state)}`);
       first = false;

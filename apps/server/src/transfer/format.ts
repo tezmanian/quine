@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { TASK_STATUSES } from "@quine/core";
 import { taskSchema as ciTaskSchema } from "../ci-repair.js";
+import { clarificationsExportSchema } from "../clarifications.js";
 import { exportedReviewAgentSchema } from "../review-agent.js";
 import { taskSchema as reviewTaskSchema } from "../review-feedback.js";
 
@@ -133,6 +134,8 @@ const stateSchema = z.object({
   ci: ciTaskSchema.optional(),
   reviews: reviewTaskSchema.optional(),
   reviewAgent: exportedReviewAgentSchema.optional(),
+  /** Verlauf der Klärung (aus `clarifications.json`, Entscheidung 0034); ältere Exporte kennen das Feld nicht */
+  clarifications: clarificationsExportSchema.optional(),
   /** Verlauf des Ignorierens von Abhängigkeiten (`ignored-dependencies.json`, Entscheidung 0028); fehlt in älteren Exporten */
   ignoredLog: z.array(z.object({ dependencyId: id, by: z.string(), at: z.string() })).optional(),
 });

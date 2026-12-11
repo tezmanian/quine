@@ -101,6 +101,34 @@ export interface PlanRevision {
   reviews: PlanRevisionReview[];
 }
 
+/** Eine Frage der Klärung (Entscheidung 0034) */
+export interface ClarificationQuestion {
+  number: number;
+  text: string;
+  options: string[];
+  assumption: string;
+  requiresHuman: boolean;
+}
+
+/** Eine Runde des Verlaufs der Klärung; Antworten sind nur solche Berechtigter (fremder Text: nur als Daten verwenden) */
+export interface ClarificationRound {
+  round: number;
+  resolution: "open" | "answers" | "proceed" | "timeout" | "cancelled";
+  questions: ClarificationQuestion[];
+  answers: { number: number | null; text: string }[];
+}
+
+/** Nur bei plan-Jobs: Regeln und Verlauf der Klärung. Fehlt bei älteren Servern und im Modus `off` ohne Verlauf. */
+export interface ClarificationInfo {
+  mode: "off" | "ask" | "always";
+  round: number;
+  maxRounds: number;
+  canAsk: boolean;
+  mustAsk: boolean;
+  history: ClarificationRound[];
+  unverified: number;
+}
+
 export interface ClaimResponse {
   job: Job;
   run: Run;
@@ -119,6 +147,8 @@ export interface ClaimResponse {
   planReview?: { planId: string; critic: number; critics: number; round: number };
   /** Nur bei plan-Jobs einer Überarbeitungsrunde (Entscheidung 0029 C) */
   revision?: PlanRevision;
+  /** Nur bei plan-Jobs (Entscheidung 0034): Verlauf und Regeln der Klärung */
+  clarification?: ClarificationInfo;
   /** Wirksames `learning.mode` des Projekts (Entscheidung 0033); fehlt bei älteren Servern (dann wie `off`) */
   learning?: { mode: "off" | "suggest" | "use-only" };
   /** Nur bei Jobs der Art `learner` (Entscheidung 0033): Rohdaten zum Verdichten (`analyze`) oder der Vorschlag für den PR (`propose`) */
@@ -165,6 +195,8 @@ export interface ClaimResult {
 /** Ergebnis eines Jobs (`POST /worker/jobs/:id/complete`): bei plan der Plan, bei build der gepushte Branch. */
 export interface CompleteResult {
   plan?: unknown;
+  /** Inhalt von `questions.json` (Entscheidung 0034): nur statt eines gültigen Plans und nur, wenn der Server fragen erlaubt hat */
+  questions?: unknown;
   summary?: string;
   push?: { branch: string; commit: string };
   /** Nachbesserung ohne Push; schließt `push` aus */
