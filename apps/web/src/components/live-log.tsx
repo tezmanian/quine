@@ -6,6 +6,7 @@ import { groupChecksByAttempt, parseChecksLine, type ChecksState } from "@/lib/c
 import { summarizeFileChanges } from "@/lib/file-changes";
 import { describeEvent, formatTime, mergeHistory, sortLines, type LogLine } from "@/lib/merge-history";
 import { useFormat, useIsFallbackUtc, useLocale, useT, useTimeZone } from "@/i18n/provider";
+import { agentLabel } from "@/lib/run-agent";
 import { phaseLabel, runStatusLabel } from "@/lib/status";
 import type { HistoryEntry, RunHistory, RunView } from "@/lib/types";
 import { RunDownloads } from "./run-downloads";
@@ -22,6 +23,8 @@ export interface LogRun {
   phase: string;
   status: string;
   patch?: RunView["patch"];
+  model?: string | undefined;
+  effort?: string | undefined;
 }
 
 async function loadHistory(runId: string): Promise<{ lines: LogLine[]; truncated: boolean }> {
@@ -94,11 +97,19 @@ export function LiveLog({ taskId, runs, log }: { taskId: string; runs: LogRun[];
       {runs.map((run) => {
         const files = summarizeFileChanges(byRun(run.id));
         const attempts = groupChecksByAttempt(byRun(run.id));
+        const agent = agentLabel(run, t);
         return (
           <div key={run.id} data-testid={`run-${run.phase}`} className="space-y-1">
             <h3 className="text-sm font-medium">
               {phaseLabel(run.phase, t)}{" "}
               <Badge variant="outline">{runStatusLabel(run.status, t)}</Badge>{" "}
+              {agent && (
+                <>
+                  <Badge variant="secondary" data-testid={`run-agent-${run.phase}`}>
+                    {agent}
+                  </Badge>{" "}
+                </>
+              )}
               <RunDownloads taskId={taskId} run={{ id: run.id, status: run.status as RunView["status"], patch: run.patch ?? null }} />
             </h3>
             {attempts.length > 0 && (

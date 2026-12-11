@@ -1,4 +1,5 @@
 import type { AgentAdapter, AgentEvent, AgentTask, Logger, SandboxProvider, ScmProvider, Workspace } from "@quine/plugin-sdk";
+import { describeAgentOptions, effectiveAgentOptions } from "./agent-options.js";
 import { HttpError, isTransient, type ClaimResponse, type ClaimResult, type CompleteResult, type RunningJobInfo, type ServerApi } from "./api.js";
 import type { WorkerConfig } from "./config.js";
 import { MAX_CHANGED_FILES, changedFiles } from "./git-status.js";
@@ -398,6 +399,8 @@ export class JobRun {
     const { agent } = this.deps;
     let done: DoneEvent | undefined;
     const skills = await this.skillsForRun();
+    const options = effectiveAgentOptions(this.result.claim, this.deps.config);
+    this.sender.push({ type: "message", text: describeAgentOptions(options) });
     const events = agent.run(
       {
         runId: run.id,
@@ -405,8 +408,7 @@ export class JobRun {
         prompt,
         mcpServers: {},
         ...(skills === undefined ? {} : { skills }),
-        ...(this.deps.config.model === undefined ? {} : { model: this.deps.config.model }),
-        ...(this.deps.config.effort === undefined ? {} : { effort: this.deps.config.effort }),
+        ...options,
       },
       ws,
     );

@@ -143,7 +143,9 @@
       "checks": "Check before push: {text}",
       "changedFiles": "Changed files ({count}):",
       "title": "Live log",
-      "truncated": "The history is truncated (server size limit reached)."
+      "truncated": "The history is truncated (server size limit reached).",
+      "agent": "Model: {model} · Effort: {effort}",
+      "agentDefault": "agent default"
     },
     "help": {
       "planComment": "A reason is required when rejecting; Quine re-plans and takes it into account. When approving, the note is optional.",

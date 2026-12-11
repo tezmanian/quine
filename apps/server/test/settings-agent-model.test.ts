@@ -1,0 +1,211 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import type { Run } from "@quine/plugin-sdk";
+import { AGENT_ROLES, RunAgentStore, roleForPhase, toAgentOptions } from "../src/agent-options.js";
+import { AGENT_MODEL_PATTERN, REGISTRY, SECTIONS, type SettingsView } from "../src/settings.js";
+import { silentLogger } from "../src/log.js";
+import { setup, tempDir } from "./helpers.js";
+
+type ErrorReply = { error: { code: string; message: string } };
+const entry = (key: string) => {
+  const def = REGISTRY.find((e) => e.key === key);
+  if (!def) throw new Error(`fehlt im Register: ${key}`);
+  return def;
+};
+const parses = (key: string, value: unknown): boolean => entry(key).schema.safeParse(value).success;
+
+describe("Register: Modell und Aufwand je Rolle", () => {
+  it("je Rolle ein Modell und ein Aufwand, global und je Projekt, Standard leer, Abschnitt models", () => {
+    expect(SECTIONS.map((s) => s.id)).toContain("models");
+    expect(AGENT_ROLES).toEqual(["planner", "plan-critic", "implementer", "reviewer"]);
+    for (const role of AGENT_ROLES) {
+      expect(entry(`agent.model.${role}`)).toMatchObject({ type: "string", scope: "both", default: "", section: "models" });
+      expect(entry(`agent.effort.${role}`)).toMatchObject({ type: "choice", scope: "both", default: "", section: "models", options: ["low", "medium", "high"] });
+    }
+    expect(entry("agent.model.planner").description).toContain("Kosten und Limits");
+    expect(SECTIONS.find((s) => s.id === "models")?.description).toMatch(/Empfehlung.*starkes Modell.*Planer.*schnelleres/);
+  });
+
+  it("gleiche Regel wie MODEL in plugins/agent-claude-code/src/args.ts", () => {
+    const args = readFileSync(join(__dirname, "../../../plugins/agent-claude-code/src/args.ts"), "utf8");
+    const source = /const MODEL = (\/.*\/);/.exec(args)?.[1];
+    expect(source).toBe(String(AGENT_MODEL_PATTERN));
+  });
+
+  it.each(["", "opus", "claude-sonnet-4-5", "model.v1:latest", "a[1m]", "a".repeat(128)])("gültiger Modellname: %j", (name) => {
+    expect(parses("agent.model.planner", name)).toBe(true);
+  });
+
+  it.each(["has space", "a;b", "$(x)", ".opus", "-opus", "ö", "a\nb", "a".repeat(129), " opus"])("ungültiger Modellname: %j", (name) => {
+    expect(parses("agent.model.reviewer", name)).toBe(false);
+  });
+
+  it("Aufwand: low, medium, high gültig, sonst Fehler", () => {
+    for (const v of ["low", "medium", "high"]) expect(parses("agent.effort.implementer", v)).toBe(true);
+    for (const v of ["", "max", "HIGH", 3]) expect(parses("agent.effort.implementer", v)).toBe(false);
+  });
+
+  it("Rolle je Phase wie im Worker", () => {
+    const roles: Record<Run["phase"], string> = { analyze: "implementer", plan: "planner", "plan-review": "plan-critic", build: "implementer", check: "implementer", review: "reviewer" };
+    for (const [phase, role] of Object.entries(roles)) expect([phase, roleForPhase(phase as Run["phase"])]).toEqual([phase, role]);
+  });
+
+  it("toAgentOptions: leer und ungültig entfallen", () => {
+    expect(toAgentOptions("", "")).toEqual({});
+    expect(toAgentOptions(undefined, undefined)).toEqual({});
+    expect(toAgentOptions("opus", "high")).toEqual({ model: "opus", effort: "high" });
+    expect(toAgentOptions("a b", "max")).toEqual({});
+  });
+});
+
+describe("API: Prüfung und Vorrang", () => {
+  it("PATCH global und je Projekt: ungültige Namen und Aufwände werden mit 400 abgelehnt", async () => {
+    const h = await setup();
+    const p = await h.project();
+    for (const path of ["/api/settings", `/api/projects/${p.id}/settings`]) {
+      const bad = await h.api<ErrorReply>("PATCH", path, { "agent.model.planner": "ungültig mit Leerzeichen" });
+      expect([path, bad.status]).toEqual([path, 400]);
+      expect(bad.json.error.message).toContain("agent.model.planner");
+      expect((await h.api<ErrorReply>("PATCH", path, { "agent.effort.reviewer": "max" })).status).toBe(400);
+      expect((await h.api("PATCH", path, { "agent.model.planner": "opus", "agent.effort.reviewer": "low" })).status).toBe(200);
+      expect((await h.api("PATCH", path, { "agent.model.planner": null, "agent.effort.reviewer": null })).status).toBe(200);
+    }
+  });
+
+  it("Vorrang Projekt > global > leer, je Rolle getrennt", async () => {
+    const h = await setup();
+    const p = await h.project();
+    const q = await h.project({ name: "Zweites" });
+    await h.api("PATCH", "/api/settings", { "agent.model.planner": "global-planer", "agent.model.reviewer": "global-reviewer" });
+    await h.api("PATCH", `/api/projects/${p.id}/settings`, { "agent.model.planner": "projekt-planer" });
+    const get = async (id: string, key: string) => {
+      const r = await h.api<{ settings: { key: string; value: unknown; source?: string }[] }>("GET", `/api/projects/${id}/settings`);
+      return r.json.settings.find((s) => s.key === key)?.value;
+    };
+    expect(await get(p.id, "agent.model.planner")).toBe("projekt-planer");
+    expect(await get(p.id, "agent.model.reviewer")).toBe("global-reviewer");
+    expect(await get(q.id, "agent.model.planner")).toBe("global-planer");
+    expect(await get(q.id, "agent.model.implementer")).toBe("");
+    const view = await h.api<SettingsView>("GET", "/api/settings");
+    expect(view.json.global["agent.model.planner"]).toEqual({ ui: "global-planer", default: "" });
+  });
+});
+
+const ALL = {
+  "agent.model.planner": "m-planner",
+  "agent.effort.planner": "high",
+  "agent.model.plan-critic": "m-critic",
+  "agent.effort.plan-critic": "medium",
+  "agent.model.implementer": "m-impl",
+  "agent.effort.implementer": "low",
+  "agent.model.reviewer": "m-review",
+  "agent.effort.reviewer": "low",
+};
+
+describe("claim: Modell und Aufwand der Rolle", () => {
+  it("ohne Einstellung: agentOptions ist leer", async () => {
+    const h = await setup();
+    const p = await h.project();
+    await h.task(p.id);
+    const claim = await h.claim({ kinds: ["plan"] });
+    expect(claim?.agentOptions).toEqual({});
+    expect(h.worker).toBeDefined();
+  });
+
+  it("plan → planner; Antwort der Worker-API enthält agentOptions; Lauf zeigt die Werte", async () => {
+    const h = await setup();
+    const p = await h.project();
+    await h.api("PATCH", `/api/projects/${p.id}/settings`, ALL);
+    const t = await h.task(p.id);
+    const r = await h.worker<{ run: Run; agentOptions: unknown }>("/claim", { kinds: ["plan"] });
+    expect(r.status).toBe(200);
+    expect(r.json.agentOptions).toEqual({ model: "m-planner", effort: "high" });
+    const run = await h.api<Run & { model?: string; effort?: string }>("GET", `/api/runs/${r.json.run.id}`);
+    expect(run.json).toMatchObject({ id: r.json.run.id, model: "m-planner", effort: "high" });
+    const list = await h.api<(Run & { model?: string })[]>("GET", `/api/tasks/${t.id}/runs`);
+    expect(list.json[0]).toMatchObject({ model: "m-planner", effort: "high" });
+    const all = await h.api<(Run & { model?: string })[]>("GET", "/api/runs");
+    expect(all.json[0]).toMatchObject({ model: "m-planner" });
+    // gemerkt in der Datei im Datenordner, auch nach Neuladen
+    const store = new RunAgentStore({ dataDir: h.dataDir, log: silentLogger });
+    await store.load();
+    expect(store.get(r.json.run.id)).toEqual({ model: "m-planner", effort: "high" });
+  });
+
+  it("build → implementer (auch Nachbesserung und CI-Reparatur laufen als build)", async () => {
+    const h = await setup();
+    const p = await h.project({ automation: "semi-auto" });
+    await h.api("PATCH", `/api/projects/${p.id}/settings`, ALL);
+    const t = await h.task(p.id);
+    await h.queued(t.id);
+    const claim = await h.claim({ kinds: ["build"] });
+    expect(claim?.run.phase).toBe("build");
+    expect(claim?.agentOptions).toEqual({ model: "m-impl", effort: "low" });
+  });
+
+  it("plan-review → plan-critic", async () => {
+    const h = await setup();
+    const p = await h.project({ automation: "semi-auto" });
+    await h.api("PATCH", `/api/projects/${p.id}/settings`, { ...ALL, "planning.critics": 1, "planning.maxRounds": 1 });
+    const t = await h.task(p.id);
+    const plan = await h.claim({ kinds: ["plan"] });
+    expect(plan?.agentOptions).toEqual({ model: "m-planner", effort: "high" });
+    await h.worker(`/jobs/${plan?.job.id}/complete`, { lockToken: plan?.job.lockToken, result: { plan: { summary: "Plan", steps: ["a"], files: ["src/a.ts"], tests: ["t"], risks: ["x"] } } });
+    const critic = await h.claim({ kinds: ["plan-review"] });
+    expect(critic?.task.id).toBe(t.id);
+    expect(critic?.agentOptions).toEqual({ model: "m-critic", effort: "medium" });
+  });
+
+  it("Projektwert schlägt globalen Wert; leerer Wert fehlt; nur ein Feld gesetzt", async () => {
+    const h = await setup();
+    await h.api("PATCH", "/api/settings", { "agent.model.planner": "global", "agent.effort.planner": "low" });
+    const p = await h.project();
+    await h.api("PATCH", `/api/projects/${p.id}/settings`, { "agent.model.planner": "projekt" });
+    await h.task(p.id);
+    const claim = await h.claim({ kinds: ["plan"] });
+    expect(claim?.agentOptions).toEqual({ model: "projekt", effort: "low" });
+    const raw = await h.worker<Record<string, unknown>>("/claim", {});
+    expect(raw.status).toBe(204);
+  });
+
+  it("globaler Wert gilt für Projekte ohne eigenen Wert; ohne Wert keine Datei-Einträge", async () => {
+    const h = await setup();
+    await h.api("PATCH", "/api/settings", { "agent.model.planner": "global" });
+    const p = await h.project();
+    const t = await h.task(p.id);
+    const claim = await h.claim({ kinds: ["plan"] });
+    expect(claim?.agentOptions).toEqual({ model: "global" });
+    const none = await setup();
+    const p2 = await none.project();
+    await none.task(p2.id);
+    const c2 = await none.claim({ kinds: ["plan"] });
+    expect(c2?.agentOptions).toEqual({});
+    const run = await none.api<Run & { model?: string }>("GET", `/api/runs/${c2?.run.id}`);
+    expect(run.json).not.toHaveProperty("model");
+    expect(run.json).not.toHaveProperty("effort");
+    expect(t.id).toBeDefined();
+  });
+});
+
+describe("RunAgentStore", () => {
+  it("merkt, überschreibt, entfernt bei leer; kaputte Datei gilt als leer", async () => {
+    const dir = tempDir();
+    const store = new RunAgentStore({ dataDir: dir, log: silentLogger });
+    await store.load();
+    await store.set("r1", { model: "a", effort: "low" });
+    await store.set("r1", { model: "b" });
+    await store.set("r2", {});
+    const again = new RunAgentStore({ dataDir: dir, log: silentLogger });
+    await again.load();
+    expect(again.get("r1")).toEqual({ model: "b" });
+    expect(again.get("r2")).toEqual({});
+    await again.set("r1", {});
+    expect(JSON.parse(readFileSync(join(dir, "run-agent.json"), "utf8")).runs).toEqual({});
+    const { writeFileSync } = await import("node:fs");
+    writeFileSync(join(dir, "run-agent.json"), "{kaputt");
+    const broken = new RunAgentStore({ dataDir: dir, log: silentLogger });
+    await broken.load();
+    expect(broken.get("r1")).toEqual({});
+  });
+});

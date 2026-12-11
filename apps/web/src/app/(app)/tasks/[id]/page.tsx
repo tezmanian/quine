@@ -78,7 +78,7 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
   const external = task.externalBlockers ?? [];
   const waiting = task.blockedBy.length > 0 || external.length > 0;
   const creator = task.createdBy !== undefined && task.createdBy !== "" ? (task.createdByName ?? displayUser(task.createdBy, names)) : undefined;
-  const logRuns = runs.map((r) => ({ id: r.id, phase: r.phase, status: r.status, patch: r.patch }));
+  const logRuns = runs.map((r) => ({ id: r.id, phase: r.phase, status: r.status, patch: r.patch, model: r.model, effort: r.effort }));
   const chip = statusChip(task.status);
   // Läuft ein Job der Aufgabe, steht er in den Details (Meldung des Workers, höchstens 60 s alt).
   const running = jobsByTask(settings ? workerInfos(ctx, settings.workers, [task], [project]) : []).get(id);

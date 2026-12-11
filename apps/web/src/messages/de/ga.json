@@ -143,7 +143,9 @@
       "checks": "Prüfung vor dem Push: {text}",
       "changedFiles": "Geänderte Dateien ({count}):",
       "title": "Live-Log",
-      "truncated": "Der Verlauf ist gekürzt (Größengrenze des Servers erreicht)."
+      "truncated": "Der Verlauf ist gekürzt (Größengrenze des Servers erreicht).",
+      "agent": "Modell: {model} · Aufwand: {effort}",
+      "agentDefault": "Standard des Agents"
     },
     "help": {
       "planComment": "Beim Ablehnen ist ein Grund Pflicht; Quine plant danach neu und beachtet ihn. Bei der Freigabe ist der Hinweis optional.",
