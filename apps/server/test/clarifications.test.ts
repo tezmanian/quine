@@ -59,6 +59,8 @@ async function env(options: { plugin?: Record<string, unknown>; logger?: Logger;
 
 const tracked = async (e: Env, n = 1): Promise<Task> => {
   e.h.tracker.issues.push(issue(n));
+  // `requesters` ist gesetzt: die Annahme prüft, wer das Intake-Label gesetzt hat
+  ((e.h.tracker.labelEvents ??= {})[`acme/widgets#${n}`] ??= []).push({ label: "quine", actor: "alice", action: "added", at: "2026-12-01T09:00:00.000Z" });
   await e.h.quine.intake.pollOnce();
   const task = (await e.h.quine.storage.tasks.list({ projectId: e.project.id })).find((t) => t.source.externalId === `acme/widgets#${n}`);
   if (!task) throw new Error("keine Aufgabe");
@@ -689,6 +691,7 @@ describe("Herkunftsmerker und sicherer Rückfall", () => {
       const h1 = await setup({ config: { dataDir, dbPath: join(dataDir, "quine.db") }, logger });
       const project = await h1.project({ repoUrl: "https://example.test/acme/widgets", trackerPlugin: TRACKER });
       h1.tracker.issues.push(issue(1));
+      ((h1.tracker.labelEvents ??= {})["acme/widgets#1"] ??= []).push({ label: "quine", actor: "alice", action: "added", at: "2026-12-01T09:00:00.000Z" });
       await h1.quine.intake.pollOnce();
       const task = (await h1.quine.storage.tasks.list({ projectId: project.id }))[0]!;
       await complete(h1, { questions: questionsFile() });
