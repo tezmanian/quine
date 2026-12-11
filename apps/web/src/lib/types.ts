@@ -450,7 +450,8 @@ export type UiActionName =
   | "checkNetwork"
   | "deletePatch"
   | "manageUsers"
-  | "transferData";
+  | "transferData"
+  | "viewSystem";
 
 /** Wer ich bin (`GET /api/me`); ohne auth-Plugin `system`/`admin`. */
 export interface MeView {
@@ -658,6 +659,25 @@ export interface PlanReviewView {
   outcome?: "accepted" | "auto-approved" | "human";
   humanReasons: string[];
   reviews: PlanReviewEntry[];
+}
+
+/** Antwort von `GET /api/system/version` (nur admin): Stand von Server und Workern und der Vergleich mit main */
+export interface VersionInfo {
+  server: { sha: string | null };
+  /** `matchesServer: null` = unbekannt (älterer Worker oder Server ohne Stand), nicht abweichend */
+  workers: { workerId: string; sha: string | null; matchesServer: boolean | null }[];
+  update: {
+    state: "current" | "behind" | "diverged" | "unknown" | "not-configured";
+    reason?: "no-build-sha" | "unsupported" | "error";
+    checkedAt?: string;
+    deployedSha?: string;
+    mainSha?: string;
+    behind: number;
+    changes: { number: number; title: string; url: string; notes: { kind: "env" | "restart-worker" | "migration" | "other"; text: string }[] }[];
+    notes: { kind: "env" | "restart-worker" | "migration" | "other"; text: string; number: number }[];
+    commands: string[];
+    error?: string;
+  };
 }
 
 /** Abgleich der Skills eines Agenten mit dem Repo (Entscheidung 0036 A): Stand des zuletzt gelaufenen Jobs im Standard-Branch; `known: false` = noch nicht geprüft */
