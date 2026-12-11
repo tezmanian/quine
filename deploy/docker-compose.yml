@@ -7,6 +7,9 @@ x-quine: &quine
   build:
     context: ..
     dockerfile: deploy/Dockerfile
+    args:
+      # Build-Commit für den Hinweis auf neue Version: QUINE_BUILD_SHA=$(git rev-parse HEAD) docker compose build
+      QUINE_BUILD_SHA: ${QUINE_BUILD_SHA:-}
   restart: unless-stopped
 
 services:
@@ -32,6 +35,9 @@ services:
       # MCP-Zugang (Entscheidung 0032): eigener Port, der nur /mcp bedient. Leer = kein MCP-Port. Er wird nicht veröffentlicht (kein ports:),
       # nur der Tunnel (Profil tunnel) erreicht ihn im Compose-Netz. Zusätzlich muss die Einstellung mcp.enabled an sein.
       QUINE_MCP_PORT: ${QUINE_MCP_PORT:-}
+      # Hinweis auf neue Version: Quine-Repo (https-Adresse) und SCM-Plugin dafür (Standard github); leer = kein Hinweis
+      QUINE_REPO_URL: ${QUINE_REPO_URL:-}
+      QUINE_REPO_SCM: ${QUINE_REPO_SCM:-}
     volumes:
       # Datenbank und Daten: nur der Server bekommt dieses Volume
       - quine-data:/data

@@ -105,6 +105,23 @@ docker compose up -d
 
 Daten bleiben im Volume `quine-data` erhalten. Datenbank-Migrationen laufen beim Start des Servers.
 
+### Hinweis auf neue Version
+
+Die Web-UI zeigt Admins einen Hinweis „N Änderungen seit dem Deploy“, wenn `main` des Quine-Repos weiter ist als der laufende Stand. Dazu:
+
+1. Beim Bauen den Stand mitgeben (die `.git` ist im Image nicht vorhanden):
+
+   ```bash
+   cd /opt/quine/deploy
+   QUINE_BUILD_SHA=$(git rev-parse HEAD) docker compose build
+   docker compose up -d
+   ```
+
+   Alternativ `QUINE_BUILD_SHA=<sha>` in `deploy/.env` eintragen. Ohne den Wert zeigt die Web-UI „Stand unbekannt“ (kein Vergleich). Ein alter Docker-Cache behält den SHA nur, wenn sich der Wert nicht ändert; der Parameter steht bewusst nach den teuren Schichten.
+2. In `deploy/.env` das Quine-Repo eintragen: `QUINE_REPO_URL=https://github.com/<owner>/<repo>` (und ggf. `QUINE_REPO_SCM`, Standard `github`). Das GitHub-Token (`GITHUB_TOKEN`) muss dieses Repo lesen dürfen. Ohne `QUINE_REPO_URL` gibt es keinen Hinweis.
+
+Der Banner listet die gemergten PRs, Hinweise aus deren Text (Abschnitt `## Deploy` mit Aufzählungspunkten, z. B. „- Neue Umgebungsvariable `QUINE_X`“ oder „- Worker neu starten“) und die Befehle `git pull` und `docker compose up -d`. Weichen Worker im Stand vom Server ab, stehen sie ebenfalls im Banner. Der Server fragt den Hoster höchstens alle 15 Minuten. Die Web-UI führt kein Update aus.
+
 ## 3a. Automatisch mergen einschalten (`merge.auto`)
 
 Entscheidung 0030. Quine mergt dann Pull Requests selbst (Squash), wenn CI grün, der Review-Agent für genau diesen Commit ohne wichtige Befunde und der PR aktuell ist (Einzelheiten: SPEC.md, „Automatisch mergen“). **Empfehlung:** erst einschalten, wenn
