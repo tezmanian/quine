@@ -84,6 +84,8 @@
     "history": "Verlauf"
   },
   "timeline": {
+    "usageTokens": "{tokens} Tokens",
+    "usageCost": "API-Preis (Schätzung) ≈ {cost}",
     "created": "Aufgabe angelegt",
     "createdBy": "Aufgabe angelegt von {name}",
     "runStarted": "Lauf {phase} gestartet",
