@@ -146,3 +146,66 @@ describe("API-Tokens: Liste, Widerruf, Sperre", () => {
     expect((list[0] as { lastUsedAt?: string }).lastUsedAt).toBe("2026-12-10T10:02:00.000Z");
   });
 });
+
+describe("API-Tokens und Rollen je Projekt (Entscheidung 0038)", () => {
+  const SYSTEM_REF = { id: "test", displayName: "test" };
+
+  it("maintainer ist wählbar; die Obergrenze ist die höchste eigene Rolle (global oder in einem Projekt)", async () => {
+    const m = await mcpSetup();
+    const viewer = asSession(m.h, m.carol.session);
+    const member = asSession(m.h, m.bob.session);
+    const admin = asSession(m.h, m.ada.session);
+    expect((await member("POST", "/api/api-tokens", { name: "x", role: "maintainer" })).status).toBe(403);
+    expect((await viewer("POST", "/api/api-tokens", { name: "x", role: "maintainer" })).status).toBe(403);
+    expect((await admin("POST", "/api/api-tokens", { name: "x", role: "maintainer" })).status).toBe(201);
+    // ein viewer mit Projektrolle maintainer darf ein Token bis maintainer anlegen, aber nicht admin
+    const project = await m.h.project();
+    await m.h.quine.projectRoles.set(project.id, m.carol.id, "maintainer", SYSTEM_REF);
+    expect((await viewer("POST", "/api/api-tokens", { name: "x", role: "maintainer" })).status).toBe(201);
+    expect((await viewer("POST", "/api/api-tokens", { name: "x", role: "admin" })).status).toBe(403);
+    // ein globaler maintainer
+    await m.h.quine.storage.auth?.users.update(m.bob.id, { role: "maintainer" as never });
+    expect((await member("POST", "/api/api-tokens", { name: "y", role: "maintainer" })).status).toBe(201);
+    expect((await member("POST", "/api/api-tokens", { name: "y", role: "admin" })).status).toBe(403);
+  });
+
+  it("wirksame Rolle je Projekt: kleinere von Token-Höchstrolle und Rolle des Benutzers im Projekt", async () => {
+    const m = await mcpSetup();
+    await m.h.quine.storage.auth?.users.update(m.bob.id, { role: "maintainer" as never });
+    const a = await m.h.project({ name: "A" });
+    const b = await m.h.project({ name: "B" });
+    await m.h.quine.projectRoles.set(b.id, m.bob.id, "viewer", SYSTEM_REF);
+    const full = await m.token(m.bob, { name: "voll", role: "maintainer" });
+    const low = await m.token(m.bob, { name: "klein", role: "member" });
+    const store = m.h.quine.apiTokens;
+    const full1 = await store?.authenticate(full.token);
+    const low1 = await store?.authenticate(low.token);
+    if (!full1 || !low1) throw new Error("Token ungültig");
+    const access = m.h.quine.access;
+    expect(access.roleIn(full1.actor, a.id)).toBe("maintainer");
+    expect(access.roleIn(full1.actor, b.id)).toBe("viewer"); // Projektrolle begrenzt nach unten
+    expect(access.roleIn(low1.actor, a.id)).toBe("member"); // Token begrenzt nach unten
+    expect(access.roleIn(low1.actor, b.id)).toBe("viewer");
+    expect(access.can(full1.actor, "plan.approve", a.id)).toBe(true);
+    expect(access.can(low1.actor, "plan.approve", a.id)).toBe(false);
+    expect(access.can(low1.actor, "task.create", a.id)).toBe(true);
+    expect(access.can(full1.actor, "task.create", b.id)).toBe(false);
+    // ein Admin-Token mit Höchstrolle member wirkt nur als member
+    const adminToken = await store?.authenticate((await m.token(m.ada, { name: "a", role: "member" })).token);
+    expect(adminToken && access.roleIn(adminToken.actor, a.id)).toBe("member");
+    expect(adminToken && access.can(adminToken.actor, "users.manage")).toBe(false);
+  });
+
+  it("MCP prüft dieselben Rechte und Projektrollen wie die REST-API (none, auch mit Token-Höchstrolle maintainer)", async () => {
+    const m = await mcpSetup();
+    await m.h.quine.storage.auth?.users.update(m.bob.id, { role: "maintainer" as never });
+    const p = await m.h.project({ name: "Nur-Admin" });
+    const q = await m.h.project({ name: "Offen" });
+    await m.h.quine.projectRoles.set(p.id, m.bob.id, "none", SYSTEM_REF);
+    const t = (await m.token(m.bob, { name: "voll", role: "maintainer" })).token;
+    const ids = ((await m.call(t, "list_projects")).body.data as { id: string }[]).map((x) => x.id);
+    expect(ids).toEqual([q.id]);
+    expect((await m.call(t, "get_project", { projectId: p.id })).isError).toBe(true);
+    expect((await m.call(t, "get_project", { projectId: q.id })).isError).toBe(false);
+  });
+});

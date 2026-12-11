@@ -13,10 +13,12 @@ import { TaskArchive } from "@/components/task-archive";
 import { TaskPause } from "@/components/task-pause";
 import { canPauseTask } from "@/lib/pause";
 import { TaskSteps } from "@/components/task-steps";
+import { TaskStageGraph } from "@/components/task-stage-graph";
 import { getT } from "@/i18n/server";
 import { TaskTimeline } from "@/components/task-timeline";
 import { getClarification, getPlanReview, getProject, getRunReview, getSettings, getTask, getUserNames, listPlans, listRuns, listTasks } from "@/lib/api";
 import { AutoMergeHint, StaleHint } from "@/components/auto-merge-hint";
+import { WaitReasonHint } from "@/components/wait-reason-hint";
 import { DependencyWarnings } from "@/components/dependency-warnings";
 import { externalBlockerText } from "@/lib/board";
 import { dependencyWarnings } from "@/lib/dependency-warning";
@@ -25,6 +27,7 @@ import { showsPatch } from "@/lib/patch";
 import { ServerError } from "@/lib/server-client";
 import { GROUP_CHIP, automationLabel, statusChip, statusLabel } from "@/lib/status";
 import { blockedTasks } from "@/lib/task-blocking";
+import { buildStageGraph } from "@/lib/task-stages";
 import { buildSteps, taskRef } from "@/lib/task-steps";
 import { buildTimeline, planTimes } from "@/lib/task-timeline";
 import { jobsByTask, workerInfos } from "@/lib/worker-jobs";
@@ -69,6 +72,7 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
 
   const ref = taskRef(task);
   const steps = buildSteps({ status: task.status, sourceKind: task.source.kind, runs, plans }, t);
+  const stages = buildStageGraph({ taskId: id, status: task.status, sourceKind: task.source.kind, runs, plans, planReview, clarification, pullRequest: task.pullRequest, prGroup: task.prGroup }, t);
   const byId = new Map(allTasks.map((x) => [x.id, x]));
   const warnings = dependencyWarnings(t, task, byId);
   const timeline = buildTimeline(t, task, runs, plans, reviews, names, (depId) => {
@@ -133,7 +137,9 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
           hint={task.archive ? (task.archive.mode === "manual" ? t("taskArchive.hintManual", { by: task.archive.by ?? "?", at: format.dateTime(task.archive.at) }) : t("taskArchive.hintAuto", { at: format.dateTime(task.archive.at) })) : undefined}
         />
         {WAITING_FOR_WORKER.has(task.status) && <WorkerAssignmentHint assignment={task.workerAssignment} scope="task" />}
+        <WaitReasonHint reason={task.waitReason} titleOf={(taskId) => byId.get(taskId)?.title} />
         <TaskSteps steps={steps} />
+        <TaskStageGraph stages={stages} />
         <StaleHint stale={task.stale} />
         {task.status === "in-review" && <AutoMergeHint blocker={task.autoMerge} />}
         {task.body.trim() !== "" && <p className="whitespace-pre-wrap text-sm">{task.body}</p>}

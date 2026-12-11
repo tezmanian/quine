@@ -16,7 +16,8 @@ import { createTokenBody } from "./api-tokens.js";
 import { ApiError, notFound, toHttpError } from "./errors.js";
 import type { TicketBinding } from "./tickets.js";
 import type { Quine } from "./quine.js";
-import { ROUTE_ACCESS, accessFor, roleAllows, uiActions } from "./roles.js";
+import { PROJECT_ROLES, RIGHTS, accessFor, effectiveRole, grantCeilingOf, matchRoute, rankOf, resolverOf, uiActions, type ProjectResolver, type ProjectRole, type Right, type Role } from "./roles.js";
+import { acknowledgeRoleMigration } from "./role-migration.js";
 import { filterTasks, filterViews, isPaged, pageTasks, sortViews, taskListQuery } from "./task-query.js";
 import { isSystemTask } from "./learning-system.js";
 import { type RunView } from "./views.js";
@@ -190,7 +191,7 @@ const authCompleteBody = z
   .strict();
 const userPatch = z
   .object({
-    role: z.enum(["admin", "member", "viewer"]).optional(),
+    role: z.enum(["admin", "maintainer", "member", "viewer"]).optional(),
     disabled: z.boolean().optional(),
     displayName: z.string().trim().min(1).max(200).optional(),
   })
@@ -200,9 +201,10 @@ const newLocalUser = z
   .object({
     login: z.string().trim().min(1).max(200),
     displayName: z.string().trim().min(1).max(200).optional(),
-    role: z.enum(["admin", "member", "viewer"]),
+    role: z.enum(["admin", "maintainer", "member", "viewer"]),
   })
   .strict();
+const firstAdminBody = z.object({ login: z.string().max(200), password: z.string().max(10_000) }).strict();
 const passwordBody = z.object({ oldPassword: z.string().max(10_000), newPassword: z.string().max(10_000) }).strict();
 
 /** Solange `mustChange` gilt (Entscheidung 0023), sind nur diese Routen offen. */
@@ -273,9 +275,7 @@ export function createApp(quine: Quine): Hono {
     if (actor.mustChange === true && !MUST_CHANGE_ALLOWED.has(`${c.req.method.toUpperCase()} ${c.req.path.replace(/\/+$/, "")}`)) {
       return c.json({ error: { code: "password_change_required", message: "Das Passwort muss zuerst geändert werden" } }, 403);
     }
-    if (!roleAllows(actor.role, access)) {
-      return c.json({ error: { code: "forbidden", message: "Dafür fehlt die Rolle" } }, 403);
-    }
+    await authorize(quine, actor, c);
     actors.set(c.req.raw, actor);
     return next();
   });
@@ -320,6 +320,8 @@ export function createApp(quine: Quine): Hono {
             close: (code, reason) => ws.close(code, reason),
             ...(binding.sessionId === undefined ? {} : { sessionId: binding.sessionId }),
             ...(binding.userId === undefined ? {} : { userId: binding.userId }),
+            // Sichtbarkeit (Entscheidung 0038): Die Rolle wird bei jeder Nachricht neu gelesen, Änderungen gelten ab dem nächsten Ereignis.
+            ...(binding.userId === undefined || !quine.auth ? {} : { canSee: eventAccess(quine, binding.userId) }),
           });
         },
         onClose: () => off?.(),
@@ -331,17 +333,111 @@ export function createApp(quine: Quine): Hono {
   return app;
 }
 
+/** Darf der Benutzer einer Live-Verbindung Nachrichten dieses Projekts sehen? Ohne Projekt (`server.error`) nur Admins. */
+function eventAccess(quine: Quine, userId: string): (projectId: string | undefined) => Promise<boolean> {
+  return async (projectId) => {
+    const user = await quine.storage.auth?.users.get(userId);
+    if (!user || user.disabled) return false;
+    const actor = { id: userId, role: user.role as Role };
+    return projectId === undefined ? actor.role === "admin" : quine.access.canSee(actor, projectId);
+  };
+}
+
+const forbidden = (): ApiError => new ApiError(403, "forbidden", "Dafür fehlt die Rolle");
+
+/** Das Projekt, auf das sich eine Anfrage bezieht (`projectId` fehlt: unbekannte Ressource oder keine), und was gefunden werden sollte. */
+async function resolveProject(quine: Quine, resolver: ProjectResolver, c: Context): Promise<{ projectId?: string; what: string; id: string }> {
+  const parts = c.req.path.split("/").filter((p) => p !== "");
+  let id = parts[2] ?? "";
+  try {
+    id = decodeURIComponent(id);
+  } catch {
+    // bleibt roh: wird nicht gefunden
+  }
+  const { storage } = quine;
+  const ofTask = async (taskId: string): Promise<string | undefined> => (await storage.tasks.get(taskId))?.projectId;
+  switch (resolver) {
+    case "project":
+      return { projectId: (await storage.projects.get(id))?.id, what: "Projekt", id };
+    case "task":
+      return { projectId: await ofTask(id), what: "Aufgabe", id };
+    case "plan": {
+      const plan = await storage.plans.get(id);
+      return { projectId: plan ? await ofTask(plan.taskId) : undefined, what: "Plan", id };
+    }
+    case "run": {
+      const run = await storage.runs.get(id);
+      return { projectId: run ? await ofTask(run.taskId) : undefined, what: "Lauf", id };
+    }
+    case "body": {
+      let projectId: string | undefined;
+      try {
+        const body: unknown = JSON.parse(await c.req.text());
+        const value = typeof body === "object" && body !== null ? (body as { projectId?: unknown }).projectId : undefined;
+        if (typeof value === "string") projectId = (await storage.projects.get(value))?.id;
+      } catch {
+        // kein gültiges JSON: die Route meldet es
+      }
+      return { projectId, what: "Projekt", id };
+    }
+    default:
+      return { what: "Projekt", id };
+  }
+}
+
+/**
+ * Prüft das Recht der Route (Entscheidung 0038): globale Rechte mit der globalen Rolle, Rechte je Projekt mit der wirksamen Rolle
+ * im Projekt der Ressource. Ohne Zugang zum Projekt ist es 404 (das Projekt ist unsichtbar), mit Zugang aber fehlendem Recht 403.
+ * Listen und Sammelaktionen haben kein festes Projekt: Sie filtern bzw. prüfen je Eintrag im Handler.
+ */
+async function authorize(quine: Quine, actor: Actor, c: Context): Promise<void> {
+  const matched = matchRoute(c.req.method, c.req.path);
+  const right: Right | "public" = matched?.right ?? "users.manage"; // unbekannte Routen verlangen admin
+  if (right === "public") return;
+  const { access } = quine;
+  if (RIGHTS[right].scope === "global") {
+    if (!access.can(actor, right)) throw forbidden();
+    return;
+  }
+  const resolver = matched ? resolverOf(matched.key) : "none";
+  const found = await resolveProject(quine, resolver, c);
+  if (found.projectId === undefined) {
+    if (!(resolver === "bulk" ? access.canAnywhere(actor, right) : access.can(actor, right))) throw forbidden();
+    return;
+  }
+  if (!access.canSee(actor, found.projectId)) throw notFound(found.what, found.id);
+  if (!access.can(actor, right, found.projectId)) throw forbidden();
+}
+
 /** Obergrenze für die Sammelaktionen Archivieren/Zurückholen */
 const MAX_BULK_IDS = 200;
 
 function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void {
   const { storage, tasks, plugins } = quine;
-  const { taskView, taskViews, withRunUsage, project: projectDetail, projectSettings } = createReadModel(quine);
+  const { taskView, taskViews, withRunUsage, project: projectDetail, projectSettings, queue } = createReadModel(quine);
   const api = new Hono();
   // Wer legt an bzw. entscheidet? Mit auth-Plugin zählt die Sitzung (das Feld `by` im Body wird ignoriert, niemand
   // unterschreibt für andere); ohne Plugin bleibt `by` aus dem Body, und Aufgaben bekommen `createdBy: "system"`.
   const createdByOf = (c: Context): string => actorOf(c).id;
   const deciderOf = (c: Context, bodyBy: string): string => (quine.auth ? actorOf(c).id : bodyBy);
+  const { access } = quine;
+  // Sichtbarkeit (Entscheidung 0038): Listen zeigen nur Projekte mit Zugang. Admins sehen alles (kein Umweg über Aufgaben nötig).
+  const seesAll = (actor: Actor): boolean => (actor.userRole ?? actor.role) === "admin" && actor.tokenMax === undefined;
+  const taskProjects = async (): Promise<Map<string, string>> => new Map((await storage.tasks.list({})).map((t) => [t.id, t.projectId]));
+  /** Filter für Pläne und Läufe: nur die von Aufgaben in Projekten mit Zugang */
+  const taskFilter = async (actor: Actor): Promise<(taskId: string) => boolean> => {
+    if (seesAll(actor)) return () => true;
+    const map = await taskProjects();
+    return (taskId) => {
+      const projectId = map.get(taskId);
+      return projectId !== undefined && access.canSee(actor, projectId);
+    };
+  };
+  /** Fehler, wenn der Benutzer in dem Projekt das Recht nicht hat (404 ohne Zugang, 403 sonst); `undefined`: erlaubt */
+  const denial = (actor: Actor, right: Right, projectId: string, what: string, id: string): ApiError | undefined => {
+    if (!access.canSee(actor, projectId)) return notFound(what, id);
+    return access.can(actor, right, projectId) ? undefined : new ApiError(403, "forbidden", "Dafür fehlt die Rolle");
+  };
 
   // ---- WebSocket-Ticket (die Web-UI holt es über ihren Server, der das UI-Token kennt)
   // Mit Sitzung hängt das Ticket (und die Verbindung) an ihr: Abmelden, Sperre oder Ablauf schließen die Verbindung.
@@ -374,7 +470,22 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
   api.get("/me", async (c) => {
     const actor = actorOf(c);
     const { actions, required } = uiActions(quine.auth ? actor.role : undefined);
-    return c.json({ ...(quine.auth ? await quine.auth.me(actor) : { ...actor }), actions, requiredRoles: required });
+    // Rechte je Projekt (Entscheidung 0038): nur Projekte mit Zugang; `actions`/`requiredRoles` bleiben für die Web-UI wie bisher global
+    const projects: Record<string, { role: ProjectRole; rights: Right[]; actions: Record<string, boolean> }> = {};
+    for (const p of await storage.projects.list()) {
+      const role = access.roleIn(actor, p.id);
+      if (role === "none") continue;
+      projects[p.id] = { role, rights: access.rightsIn(actor, p.id), actions: uiActions(quine.auth ? role : undefined).actions };
+    }
+    const notice = actor.role === "admin" && quine.projectRoles.migration()?.notice === true;
+    return c.json({
+      ...(quine.auth ? await quine.auth.me(actor) : { ...actor }),
+      actions,
+      requiredRoles: required,
+      projects,
+      globalRights: access.globalRights(actor),
+      ...(notice ? { roleMigrationNotice: true } : {}),
+    });
   });
   api.post("/auth/logout", async (c) => {
     const token = c.req.header("x-quine-session")?.trim();
@@ -408,6 +519,11 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
     return c.body(null, 204);
   });
   api.patch("/users/:id", async (c) => c.json(await authService().updateUser(c.req.param("id"), await readBody(c, userPatch))));
+  // Hinweis zur einmaligen Übernahme member → maintainer (Entscheidung 0038, Abschnitt 6) quittieren
+  api.post("/role-migration/ack", async (c) => {
+    await acknowledgeRoleMigration(quine.projectRoles);
+    return c.body(null, 204);
+  });
 
   // ---- API-Tokens (Entscheidung 0032): eigene Tokens; `admin` sieht und widerruft alle. Das Token steht nur in der Antwort von POST.
   const tokenStore = (): NonNullable<Quine["apiTokens"]> => {
@@ -429,7 +545,7 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
   mountAgents(api, quine, actorOf);
 
   // ---- Projekte
-  api.get("/projects", async (c) => c.json(await storage.projects.list()));
+  api.get("/projects", async (c) => c.json((await storage.projects.list()).filter((p) => access.canSee(actorOf(c), p.id))));
   api.post("/projects", async (c) => c.json(await tasks.createProject(await readBody(c, newProject)), 201));
   api.get("/projects/:id", async (c) => c.json(await projectDetail(c.req.param("id"))));
   api.patch("/projects/:id", async (c) => c.json(await tasks.updateProject(c.req.param("id"), await readBody(c, projectPatch))));
@@ -477,16 +593,67 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
     return c.json(await projectSettings(id));
   });
 
+  // ---- Projektrollen (Entscheidung 0038, Abschnitt 2): Maintainer vergeben bis maintainer, Admins alles; Verlauf lesbar
+  const memberRows = async (projectId: string): Promise<Record<string, unknown>[]> => {
+    const users = await authService().userRoles();
+    return users.map((u) => {
+      const projectRole = quine.projectRoles.roleOf(u.id, projectId) ?? null;
+      return { userId: u.id, displayName: u.displayName, disabled: u.disabled, globalRole: u.role, projectRole, effectiveRole: effectiveRole({ id: u.id, role: u.role }, projectRole ?? undefined) };
+    });
+  };
+  const roleBody = z.object({ role: z.enum(PROJECT_ROLES as [ProjectRole, ...ProjectRole[]]) }).strict();
+  const memberTarget = async (projectId: string, userId: string): Promise<{ id: string; displayName: string; role: Role }> => {
+    const user = (await authService().userRoles()).find((u) => u.id === userId);
+    if (!user) throw notFound("Benutzer", userId);
+    // Ein Admin ist überall Admin: Eine Projektrolle für ihn hätte keine Wirkung (und ein Maintainer soll ihn nicht anfassen)
+    if (user.role === "admin") throw new ApiError(409, "admin_has_all_rights", "Ein Admin ist in jedem Projekt Admin: Für ihn gibt es keine Projektrolle");
+    return user;
+  };
+  api.get("/projects/:id/members", async (c) => {
+    const id = c.req.param("id");
+    if (!(await storage.projects.get(id))) throw notFound("Projekt", id);
+    return c.json({ projectId: id, members: await memberRows(id) });
+  });
+  api.get("/projects/:id/members/history", async (c) => {
+    const id = c.req.param("id");
+    if (!(await storage.projects.get(id))) throw notFound("Projekt", id);
+    const names = new Map((await authService().userRoles()).map((u) => [u.id, u.displayName]));
+    return c.json({ projectId: id, entries: quine.projectRoles.history(id).map((e) => ({ ...e, userName: names.get(e.userId) ?? e.userId })) });
+  });
+  api.put("/projects/:id/members/:userId", async (c) => {
+    const id = c.req.param("id");
+    const actor = actorOf(c);
+    if (!(await storage.projects.get(id))) throw notFound("Projekt", id);
+    const { role } = await readBody(c, roleBody);
+    // Obergrenze: ein Maintainer vergibt höchstens maintainer; die Grenze gilt für die wirksame Rolle im Projekt (Token-Grenze eingerechnet)
+    const ceiling = access.roleIn(actor, id) === "admin" ? "admin" : (grantCeilingOf("members.manage") ?? "maintainer");
+    if (rankOf(role) > rankOf(ceiling)) throw new ApiError(403, "role_too_high", `Ein Maintainer vergibt höchstens die Rolle ${ceiling}`);
+    const target = await memberTarget(id, c.req.param("userId"));
+    const change = await quine.projectRoles.set(id, target.id, role, actor);
+    if (change) quine.log.info("Projektrolle geändert", { project: id, user: target.id, from: change.from, to: change.to, by: actor.id });
+    return c.json((await memberRows(id)).find((r) => r["userId"] === target.id));
+  });
+  api.delete("/projects/:id/members/:userId", async (c) => {
+    const id = c.req.param("id");
+    const actor = actorOf(c);
+    if (!(await storage.projects.get(id))) throw notFound("Projekt", id);
+    const target = await memberTarget(id, c.req.param("userId"));
+    const change = await quine.projectRoles.remove(id, target.id, actor);
+    if (change) quine.log.info("Projektrolle entfernt", { project: id, user: target.id, from: change.from, by: actor.id });
+    return c.body(null, 204);
+  });
+
   // ---- Aufgaben
   api.get("/tasks", async (c) => {
     const q = query(c, taskListQuery);
     // Die System-Aufgabe des Lernlaufs (Entscheidung 0033) ist nie sichtbar
-    const list = filterTasks((await storage.tasks.list(q.projectId ? { projectId: q.projectId } : {})).filter((t) => !isSystemTask(t)), q);
+    const actor = actorOf(c);
+    const list = filterTasks((await storage.tasks.list(q.projectId ? { projectId: q.projectId } : {})).filter((t) => !isSystemTask(t) && access.canSee(actor, t.projectId)), q);
     // Views (Läufe, Einstellungen) erst für die vorgefilterte Menge.
     let views = filterViews(await taskViews(storage, list), q);
     // Ohne Seiten und Sortierung bleibt die Reihenfolge des Speichers wie bisher.
     if (isPaged(q) || q.sort !== undefined || q.dir !== undefined) {
-      const names = q.sort === "project" ? new Map((await storage.projects.list()).map((p) => [p.id, p.name])) : undefined;
+      const names = q.sort === "project" ? new Map((await storage.projects.list()).map((p) => [p.id, p.name])) : undefined; // nur Namen für die Sortierung
       views = sortViews(views, q, (id) => names?.get(id) ?? id);
     }
     return c.json(isPaged(q) ? pageTasks(views, q) : views);
@@ -532,7 +699,7 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
     const view = await quine.clarifications.view(task);
     if (!view) return c.json(null);
     // canAnswer ist nur ein Anzeigehinweis für die Web-UI (Antwortfeld und Schaltflächen); die Rolle der Antwort-Routen gilt serverseitig weiter
-    const canAnswer = roleAllows(actorOf(c).role, ROUTE_ACCESS["POST /api/tasks/:id/answers"] ?? "admin");
+    const canAnswer = access.can(actorOf(c), "task.answer", task.projectId);
     return c.json({ ...view, canAnswer });
   });
   api.post("/tasks/:id/answers", async (c) => {
@@ -578,6 +745,9 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
     const results: { id: string; ok: boolean; error?: { code: string; message: string } }[] = [];
     for (const id of [...new Set(body.ids)]) {
       try {
+        const task = await storage.tasks.get(id);
+        const denied = task ? denial(actorOf(c), "task.manage", task.projectId, "Aufgabe", id) : undefined;
+        if (denied) throw denied;
         await (action === "archive" ? tasks.archiveTask(id, by) : tasks.restoreTask(id, by));
         results.push({ id, ok: true });
       } catch (error) {
@@ -601,7 +771,8 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
   // ---- Pläne
   api.get("/plans", async (c) => {
     const q = query(c, z.object({ taskId: z.string().optional() }));
-    return c.json(await storage.plans.list(q.taskId ? { taskId: q.taskId } : {}));
+    const sees = await taskFilter(actorOf(c));
+    return c.json((await storage.plans.list(q.taskId ? { taskId: q.taskId } : {})).filter((p) => sees(p.taskId)));
   });
   api.get("/plans/:id", async (c) => {
     const plan = await storage.plans.get(c.req.param("id"));
@@ -628,7 +799,8 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
   // ---- Läufe
   api.get("/runs", async (c) => {
     const q = query(c, z.object({ taskId: z.string().optional(), status: runStatus.optional() }));
-    return c.json((await storage.runs.list({ ...(q.taskId ? { taskId: q.taskId } : {}), ...(q.status ? { status: q.status } : {}) })).map((run) => ({ ...run, ...quine.runAgents.get(run.id) })));
+    const sees = await taskFilter(actorOf(c));
+    return c.json((await storage.runs.list({ ...(q.taskId ? { taskId: q.taskId } : {}), ...(q.status ? { status: q.status } : {}) })).filter((run) => sees(run.taskId)).map((run) => ({ ...run, ...quine.runAgents.get(run.id) })));
   });
   api.get("/runs/:id/events", async (c) => {
     const id = c.req.param("id");
@@ -689,6 +861,21 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
 
   // ---- Einstellungen (Entscheidung 0019, Baustein B): nur die in der UI gesetzten Werte; `null` setzt zurück
   api.get("/settings", async (c) => c.json(await quine.settings.view()));
+  // Warteschlange: Worker (Plätze, belegt), laufende und wartende Aufgaben in Reihenfolge des Schedulers, je mit Grund; nur lesend
+  api.get("/queue", async (c) => {
+    // Sichtbarkeit (Entscheidung 0038): nur Aufgaben und Jobs aus Projekten mit Zugang
+    const actor = actorOf(c);
+    const view = await queue();
+    if (seesAll(actor)) return c.json(view);
+    const visible = await taskFilter(actor);
+    const sees = (e: { projectId: string }): boolean => access.canSee(actor, e.projectId);
+    return c.json({
+      ...view,
+      workers: view.workers.map((w) => ({ ...w, jobs: w.jobs.filter((j) => visible(j.taskId)) })),
+      running: view.running.filter(sees),
+      waiting: view.waiting.filter(sees),
+    });
+  });
   api.patch("/settings", async (c) => c.json(await quine.settings.update(await readBody(c, z.unknown()), actorOf(c))));
   // Kapazität (gleichzeitige Jobs) je Worker: nur im Server unter workers.<id>; null setzt zurück
   api.patch("/workers/:id/settings", async (c) => c.json(await quine.settings.setWorkerConcurrency(c.req.param("id"), await readBody(c, z.unknown()))));
@@ -728,6 +915,14 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
   // ---- Plugins (Namen enthalten "/", deshalb Pfad von Hand zerlegen; %2F wird ebenfalls verstanden)
   api.get("/plugins", (c) => c.json(plugins.list()));
   api.get("/plugins/*", (c) => c.json(plugins.getConfig(pluginNameFromPath(c.req.path))));
+  // Erster Admin (Aussperr-Schutz): nur ohne wirksames auth-Plugin (dann gilt UI-Token/QUINE_WEB_PASSWORD als Sitzung) und nur ohne Benutzer.
+  api.post("/plugins/@quine/plugin-auth-local/first-admin", async (c) => {
+    const { login, password } = await readBody(c, firstAdminBody);
+    if (quine.auth) throw new ApiError(409, "auth_active", "Ein auth-Plugin ist schon wirksam");
+    const created = await quine.firstAdmin(login, password);
+    c.header("Cache-Control", "no-store");
+    return c.json({ login: created.login, restartRequired: true }, 201);
+  });
   api.put("/plugins/*", async (c) => c.json(plugins.setConfig(pluginNameFromPath(c.req.path), await readBody(c, configBody))));
 
   app.route("/api", api);

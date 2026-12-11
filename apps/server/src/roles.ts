@@ -1,133 +1,252 @@
 import type { UserRole } from "@quine/plugin-sdk";
 
 /**
- * Rollen und Rechte (Entscheidung 0017, Tabelle „Rollen“). Eine Quelle der Wahrheit: Jede Route unter `/api` steht hier.
+ * Rollen und Rechte (Entscheidung 0038, ersetzt die Rollentabelle von 0017). Eine Quelle der Wahrheit mit zwei Tabellen:
  *
- * - `public`: ohne Sitzung erreichbar (nur das UI-Token ist nötig): Anmeldung.
- * - `viewer` / `member` / `admin`: mindestens diese Rolle.
+ * - `RIGHTS`: Recht → Mindestrolle, und ob das Recht je Projekt oder global gilt.
+ * - `ROUTE_RIGHTS`: Route → Recht (oder `public`: ohne Sitzung erreichbar, nur das UI-Token ist nötig: Anmeldung).
  *
- * Eine Route, die hier fehlt, verlangt `admin` (nicht „offen“); der Test `roles.test.ts` lässt aber jede fehlende
- * Zuordnung scheitern.
+ * Jede Route unter `/api` steht in `ROUTE_RIGHTS` (`roles.test.ts` lässt jede fehlende Zuordnung scheitern). Eine Route, die
+ * dort fehlt, verlangt `admin` (nicht „offen“). Rechte je Projekt gelten mit der wirksamen Rolle im Projekt (`effectiveRole`),
+ * globale Rechte mit der globalen Rolle.
  */
-export type Access = "public" | UserRole;
 
-const RANK: Record<UserRole, number> = { viewer: 0, member: 1, admin: 2 };
+/** Die Rollen des SDK (`viewer`, `member`, `admin`) plus `maintainer` (Server-Typ, siehe inbox/2026-12-11-rollen-sdk.md). */
+export type Role = UserRole | "maintainer";
+/** Rolle eines Benutzers in einem Projekt; `none` heißt kein Zugang (das Projekt ist unsichtbar). */
+export type ProjectRole = Role | "none";
+export type Access = "public" | Role;
+
+export const ROLES: readonly Role[] = ["viewer", "member", "maintainer", "admin"];
+export const PROJECT_ROLES: readonly ProjectRole[] = ["none", ...ROLES];
+
+const RANK: Record<ProjectRole, number> = { none: -1, viewer: 0, member: 1, maintainer: 2, admin: 3 };
+
+export const rankOf = (role: ProjectRole): number => RANK[role];
+export const isRole = (value: unknown): value is Role => typeof value === "string" && (ROLES as readonly string[]).includes(value);
+export const isProjectRole = (value: unknown): value is ProjectRole => typeof value === "string" && (PROJECT_ROLES as readonly string[]).includes(value);
+/** Die kleinere der beiden Rollen */
+export const minRole = <T extends ProjectRole>(a: T, b: T): T => (RANK[a] <= RANK[b] ? a : b);
+/** Die größere der beiden Rollen */
+export const maxRole = <T extends ProjectRole>(a: T, b: T): T => (RANK[a] >= RANK[b] ? a : b);
+
+export type RightScope = "project" | "global";
+
+export interface RightDef {
+  /** Mindestrolle */
+  min: Role;
+  /** `project`: gilt mit der Rolle im Projekt; `global`: gilt mit der globalen Rolle */
+  scope: RightScope;
+  /** Kein Weg im Server nutzt das Recht schon (Entscheidung 0038 nennt es); es steht hier, damit die Tabelle vollständig ist */
+  reserved?: true;
+  /** Höchste Rolle, die jemand mit diesem Recht vergeben darf (nur `members.manage`); Admins sind nie begrenzt */
+  grantCeiling?: Role;
+}
+
+export const RIGHTS = {
+  // Anmeldung und Konto: jeder angemeldete Benutzer
+  session: { min: "viewer", scope: "global" },
+  // Ansehen
+  view: { min: "viewer", scope: "project" },
+  "settings.view": { min: "viewer", scope: "global" },
+  // Mitglied
+  "task.create": { min: "member", scope: "project" },
+  "task.manage": { min: "member", scope: "project" },
+  "task.answer": { min: "member", scope: "project" },
+  // Maintainer
+  "plan.approve": { min: "maintainer", scope: "project" },
+  "dependency.ignore": { min: "maintainer", scope: "project" },
+  "project.configure": { min: "maintainer", scope: "project" },
+  "members.manage": { min: "maintainer", scope: "project", grantCeiling: "maintainer" },
+  "pr.merge": { min: "maintainer", scope: "project", reserved: true },
+  "agents.configure": { min: "maintainer", scope: "project", reserved: true },
+  "secrets.write": { min: "maintainer", scope: "project", reserved: true },
+  // Admin
+  "patch.delete": { min: "admin", scope: "project" },
+  "project.create": { min: "admin", scope: "global" },
+  "users.manage": { min: "admin", scope: "global" },
+  "settings.manage": { min: "admin", scope: "global" },
+  "workers.manage": { min: "admin", scope: "global" },
+  "plugins.manage": { min: "admin", scope: "global" },
+  "data.transfer": { min: "admin", scope: "global" },
+  "skills.manage": { min: "admin", scope: "global", reserved: true },
+  "standards.manage": { min: "admin", scope: "global", reserved: true },
+} as const satisfies Record<string, RightDef>;
+
+export type Right = keyof typeof RIGHTS;
+export const RIGHT_NAMES = Object.keys(RIGHTS) as Right[];
+const def = (right: Right): RightDef => RIGHTS[right];
 
 /** Schlüssel: `METHODE /api/pfad` genau wie bei Hono registriert (`:name` = ein Pfadteil, `*` = beliebig viele). */
-export const ROUTE_ACCESS: Readonly<Record<string, Access>> = {
+export const ROUTE_RIGHTS: Readonly<Record<string, Right | "public">> = {
   // Anmeldung
   "GET /api/auth/providers": "public",
   "POST /api/auth/:provider/start": "public",
   "POST /api/auth/:provider/complete": "public",
-  "POST /api/auth/logout": "viewer",
-  "POST /api/auth/local/password": "viewer",
-  "GET /api/me": "viewer",
-  "POST /api/events-ticket": "viewer",
+  "POST /api/auth/logout": "session",
+  "POST /api/auth/local/password": "session",
+  "GET /api/me": "session",
+  "POST /api/events-ticket": "session",
   // Persönliche API-Tokens (Entscheidung 0032): eigene; admin sieht und widerruft alle
-  "GET /api/api-tokens": "viewer",
-  "POST /api/api-tokens": "viewer",
-  "DELETE /api/api-tokens/:id": "viewer",
+  "GET /api/api-tokens": "session",
+  "POST /api/api-tokens": "session",
+  "DELETE /api/api-tokens/:id": "session",
   // Benutzer verwalten
-  "GET /api/users": "admin",
-  "GET /api/users/names": "viewer",
-  "PATCH /api/users/:id": "admin",
-  "POST /api/users": "admin",
-  "POST /api/users/:id/password-reset": "admin",
-  // Ansehen
-  "GET /api/projects": "viewer",
-  "GET /api/projects/:id": "viewer",
-  "GET /api/tasks": "viewer",
-  "GET /api/tasks/:id": "viewer",
-  "GET /api/tasks/:id/plans": "viewer",
-  "GET /api/tasks/:id/runs": "viewer",
-  "GET /api/plans": "viewer",
-  "GET /api/plans/:id": "viewer",
-  "GET /api/plans/:id/reviews": "viewer",
-  "GET /api/runs": "viewer",
-  "GET /api/runs/:id": "viewer",
-  "GET /api/runs/:id/events": "viewer",
-  "GET /api/runs/:id/patch": "viewer",
-  "GET /api/runs/:id/log": "viewer",
-  "GET /api/runs/:id/review": "viewer",
-  "GET /api/settings": "viewer",
-  "GET /api/projects/:id/settings": "viewer",
-  "GET /api/projects/:id/settings/history": "viewer",
-  "GET /api/projects/:id/flaky-tests": "viewer",
-  "GET /api/projects/:id/learning": "viewer",
-  "GET /api/projects/:id/usage": "viewer",
-  "GET /api/plugins": "viewer",
-  "GET /api/plugins/*": "viewer",
-  // Aufgaben anlegen, kommentieren, abbrechen, wiederholen, Pläne entscheiden
-  "POST /api/tasks": "member",
-  "POST /api/tasks/:id/cancel": "member",
-  "POST /api/tasks/:id/retry": "member",
-  "POST /api/tasks/:id/request-changes": "member",
-  "POST /api/tasks/:id/start": "member",
-  "POST /api/tasks/:id/pause": "member",
-  "POST /api/tasks/:id/resume": "member",
-  "POST /api/tasks/:id/archive": "member",
-  "POST /api/tasks/:id/unarchive": "member",
-  "POST /api/tasks/archive": "member",
-  "POST /api/tasks/unarchive": "member",
-  "POST /api/tasks/:id/ignore-dependency": "member",
-  // Klärung im Ticket (Entscheidung 0034): Antworten, mit Annahmen weiter, abbrechen. In der Web-UI gilt bewusst nur die Rolle
+  "GET /api/users": "users.manage",
+  "GET /api/users/names": "session",
+  "PATCH /api/users/:id": "users.manage",
+  "POST /api/users": "users.manage",
+  "POST /api/users/:id/password-reset": "users.manage",
+  // Hinweis zur Übernahme member → maintainer quittieren (Entscheidung 0038, Abschnitt 6)
+  "POST /api/role-migration/ack": "users.manage",
+  // Ansehen (Listen filtern nach Zugang, Einzelabrufe ohne Zugang sind 404)
+  "GET /api/projects": "view",
+  "GET /api/projects/:id": "view",
+  "GET /api/tasks": "view",
+  "GET /api/tasks/:id": "view",
+  "GET /api/tasks/:id/plans": "view",
+  "GET /api/tasks/:id/runs": "view",
+  "GET /api/plans": "view",
+  "GET /api/plans/:id": "view",
+  "GET /api/plans/:id/reviews": "view",
+  "GET /api/runs": "view",
+  "GET /api/runs/:id": "view",
+  "GET /api/runs/:id/events": "view",
+  "GET /api/runs/:id/patch": "view",
+  "GET /api/runs/:id/log": "view",
+  "GET /api/runs/:id/review": "view",
+  "GET /api/settings": "settings.view",
+  "GET /api/queue": "view",
+  "GET /api/projects/:id/settings": "view",
+  "GET /api/projects/:id/settings/history": "view",
+  "GET /api/projects/:id/flaky-tests": "view",
+  "GET /api/projects/:id/learning": "view",
+  "GET /api/projects/:id/usage": "view",
+  "GET /api/plugins": "settings.view",
+  "GET /api/plugins/*": "settings.view",
+  // Aufgaben anlegen, kommentieren, abbrechen, wiederholen
+  "POST /api/tasks": "task.create",
+  "POST /api/tasks/:id/cancel": "task.manage",
+  "POST /api/tasks/:id/retry": "task.manage",
+  "POST /api/tasks/:id/request-changes": "task.manage",
+  "POST /api/tasks/:id/start": "task.manage",
+  "POST /api/tasks/:id/pause": "task.manage",
+  "POST /api/tasks/:id/resume": "task.manage",
+  "POST /api/tasks/:id/archive": "task.manage",
+  "POST /api/tasks/:id/unarchive": "task.manage",
+  "POST /api/tasks/archive": "task.manage",
+  "POST /api/tasks/unarchive": "task.manage",
+  "POST /api/tasks/:id/ignore-dependency": "dependency.ignore",
+  // Klärung im Ticket (Entscheidung 0034): Antworten, mit Annahmen weiter, abbrechen. In der Web-UI gilt bewusst nur das Recht
   // (kein Abgleich mit requesters/approvers; die Login-Liste gilt nur für Kommentare im Ticket).
-  "GET /api/tasks/:id/clarification": "viewer",
-  "POST /api/tasks/:id/answers": "member",
-  "POST /api/tasks/:id/proceed": "member",
-  "POST /api/tasks/:id/abort": "member",
-  "POST /api/plans/:id/approve": "member",
-  "POST /api/plans/:id/reject": "member",
+  "GET /api/tasks/:id/clarification": "view",
+  "POST /api/tasks/:id/answers": "task.answer",
+  "POST /api/tasks/:id/proceed": "task.answer",
+  "POST /api/tasks/:id/abort": "task.answer",
+  // Pläne entscheiden
+  "POST /api/plans/:id/approve": "plan.approve",
+  "POST /api/plans/:id/reject": "plan.approve",
   // Projekte, Einstellungen, Plugin-Konfiguration, Patch löschen
-  "POST /api/projects": "admin",
-  "PATCH /api/projects/:id": "admin",
-  "PATCH /api/settings": "admin",
-  "POST /api/workers/net-check": "admin",
-  "PATCH /api/workers/:id/settings": "admin",
-  "PATCH /api/projects/:id/settings": "admin",
-  "PUT /api/plugins/*": "admin",
-  "DELETE /api/runs/:id/patch": "admin",
-  // Agenten (Entscheidung 0036): Standards nur admin; je Projekt vorerst admin (mit #63/#287 `agents.configure`)
-  "GET /api/agent-defaults": "admin",
-  "PUT /api/agent-defaults": "admin",
-  "GET /api/projects/:id/agents": "admin",
-  "PUT /api/projects/:id/agents": "admin",
-  "POST /api/projects/:id/agents": "admin",
-  "POST /api/projects/:id/agents/:agentId/reset": "admin",
-  "DELETE /api/projects/:id/agents/:agentId": "admin",
+  "POST /api/projects": "project.create",
+  "PATCH /api/projects/:id": "project.configure",
+  "PATCH /api/settings": "settings.manage",
+  "POST /api/workers/net-check": "workers.manage",
+  "PATCH /api/workers/:id/settings": "workers.manage",
+  "PATCH /api/projects/:id/settings": "project.configure",
+  "PUT /api/plugins/*": "plugins.manage",
+  "POST /api/plugins/@quine/plugin-auth-local/first-admin": "plugins.manage",
+  "DELETE /api/runs/:id/patch": "patch.delete",
+  // Projektrollen (Entscheidung 0038, Abschnitt 2): Maintainer vergeben bis maintainer, Admins alles
+  "GET /api/projects/:id/members": "members.manage",
+  "GET /api/projects/:id/members/history": "members.manage",
+  "PUT /api/projects/:id/members/:userId": "members.manage",
+  "DELETE /api/projects/:id/members/:userId": "members.manage",
+  // Agenten (Entscheidung 0036): Standards und je Projekt vorerst nur admin (globales Recht `settings.manage`; später `agents.configure`)
+  "GET /api/agent-defaults": "settings.manage",
+  "PUT /api/agent-defaults": "settings.manage",
+  "GET /api/projects/:id/agents": "settings.manage",
+  "PUT /api/projects/:id/agents": "settings.manage",
+  "POST /api/projects/:id/agents": "settings.manage",
+  "POST /api/projects/:id/agents/:agentId/reset": "settings.manage",
+  "DELETE /api/projects/:id/agents/:agentId": "settings.manage",
   // Export (Entscheidung 0024): liest auch Benutzer und Plugin-Konfiguration
-  "POST /api/export": "admin",
+  "POST /api/export": "data.transfer",
   // Import (Entscheidung 0024): legt Projekte, Aufgaben, Einstellungen, Plugin-Konfiguration und Benutzer an
-  "POST /api/import/preview": "admin",
-  "POST /api/import": "admin",
+  "POST /api/import/preview": "data.transfer",
+  "POST /api/import": "data.transfer",
 };
 
-const compiled = Object.entries(ROUTE_ACCESS).map(([key, access]) => {
+/** Route → Mindestrolle (abgeleitet aus `ROUTE_RIGHTS` und `RIGHTS`); `public` ohne Sitzung. */
+export const ROUTE_ACCESS: Readonly<Record<string, Access>> = Object.fromEntries(
+  Object.entries(ROUTE_RIGHTS).map(([route, right]) => [route, right === "public" ? "public" : def(right).min]),
+);
+
+const compiled = Object.entries(ROUTE_RIGHTS).map(([key, right]) => {
   const [method, path] = key.split(" ") as [string, string];
   const source = path
     .split("/")
     .map((part) => (part === "*" ? ".*" : part.startsWith(":") ? "[^/]+" : part.replace(/[.+?^${}()|[\]\\]/g, "\\$&")))
     .join("/");
-  return { method, regex: new RegExp(`^${source}/?$`), access };
+  return { key, method, regex: new RegExp(`^${source}/?$`), right };
 });
+
+/** Die Zeile aus `ROUTE_RIGHTS`, die zu einer Anfrage passt (Schlüssel und Recht); `undefined` bei unbekannten Routen. */
+export function matchRoute(method: string, path: string): { key: string; right: Right | "public" } | undefined {
+  const m = method.toUpperCase();
+  const found = compiled.find((r) => r.method === m && r.regex.test(path));
+  return found ? { key: found.key, right: found.right } : undefined;
+}
+
+/** Recht einer Anfrage; unbekannte Routen verlangen `users.manage` (= `admin`, global). */
+export function rightFor(method: string, path: string): Right | "public" {
+  return matchRoute(method, path)?.right ?? "users.manage";
+}
 
 /** Zugriffsregel einer Anfrage; unbekannte Routen verlangen `admin`. */
 export function accessFor(method: string, path: string): Access {
-  const m = method.toUpperCase();
-  return compiled.find((r) => r.method === m && r.regex.test(path))?.access ?? "admin";
+  const right = rightFor(method, path);
+  return right === "public" ? "public" : def(right).min;
 }
 
-export function roleAllows(role: UserRole, access: Access): boolean {
+export function roleAllows(role: Role, access: Access): boolean {
   return access === "public" || RANK[role] >= RANK[access];
 }
 
-/** Schlüssel einer registrierten Route (`GET /api/tasks/:id`) in der Tabelle? Für den Test über alle Routen. */
-export function hasAccessRule(method: string, path: string): boolean {
-  return `${method.toUpperCase()} ${path}` in ROUTE_ACCESS;
+/** Hat jemand mit dieser Rolle das Recht (ohne Blick auf Projekt oder global)? */
+export const roleHasRight = (role: ProjectRole, right: Right): boolean => RANK[role] >= RANK[def(right).min];
+export const scopeOf = (right: Right): RightScope => def(right).scope;
+export const grantCeilingOf = (right: Right): Role | undefined => (def(right) as RightDef).grantCeiling;
+/** Alle Rechte, die eine Rolle hat; `global` oder `project` schränkt auf einen Geltungsbereich ein. */
+export function rightsOf(role: ProjectRole, scope?: RightScope): Right[] {
+  return RIGHT_NAMES.filter((r) => (scope === undefined || def(r).scope === scope) && roleHasRight(role, r));
+}
+
+/** Was in einer Anfrage das Projekt bestimmt (Pfad, Aufgabe, Plan, Lauf, Body, Sammelaktion oder gar keins). */
+export type ProjectResolver = "project" | "task" | "plan" | "run" | "body" | "bulk" | "collection" | "none";
+
+/**
+ * Wie das Projekt einer Route bestimmt wird. Rechte mit `scope: "global"` brauchen keins. Rechte je Projekt brauchen eines der
+ * Verfahren; `collection` sind Listen ohne festes Projekt (sie filtern nach Zugang), `bulk` Sammelaktionen (je ID geprüft).
+ */
+export function resolverOf(key: string): ProjectResolver {
+  const [method, path] = key.split(" ") as [string, string];
+  const right = ROUTE_RIGHTS[key];
+  if (right === undefined || right === "public" || def(right).scope === "global") return "none";
+  const parts = path.split("/"); // ["", "api", "tasks", ":id", ...]
+  const root = parts[2];
+  const hasId = parts[3] !== undefined && parts[3].startsWith(":");
+  if (root === "projects" && hasId) return "project";
+  if (root === "tasks" && hasId) return "task";
+  if (root === "plans" && hasId) return "plan";
+  if (root === "runs" && hasId) return "run";
+  if (method === "POST" && path === "/api/tasks") return "body";
+  if (method === "POST" && (path === "/api/tasks/archive" || path === "/api/tasks/unarchive")) return "bulk";
+  if (method === "GET" && ["/api/projects", "/api/tasks", "/api/plans", "/api/runs", "/api/queue"].includes(path)) return "collection";
+  return "none";
 }
 
 /**
- * Aktionen der Web-UI: Die einzige Zuordnung Aktion → Routen (`METHODE /api/pfad`, Schlüssel wie in `ROUTE_ACCESS`).
+ * Aktionen der Web-UI: Die einzige Zuordnung Aktion → Routen (`METHODE /api/pfad`, Schlüssel wie in `ROUTE_RIGHTS`).
  * `GET /api/me` liefert daraus, was die Rolle darf; die UI hat keine eigene Tabelle. Die nötige Rolle einer Aktion ist die
  * höchste Rolle aller ihrer Routen.
  */
@@ -143,11 +262,12 @@ export const UI_ACTIONS = {
   archiveTask: ["POST /api/tasks/:id/archive", "POST /api/tasks/:id/unarchive", "POST /api/tasks/archive", "POST /api/tasks/unarchive"],
   requestChanges: ["POST /api/tasks/:id/request-changes"],
   manageProjects: ["POST /api/projects", "PATCH /api/projects/:id", "PATCH /api/projects/:id/settings"],
-  configurePlugins: ["PUT /api/plugins/*"],
+  manageMembers: ["PUT /api/projects/:id/members/:userId", "DELETE /api/projects/:id/members/:userId"],
+  configurePlugins: ["PUT /api/plugins/*", "POST /api/plugins/@quine/plugin-auth-local/first-admin"],
   saveSettings: ["PATCH /api/settings", "PATCH /api/workers/:id/settings"],
   checkNetwork: ["POST /api/workers/net-check"],
   deletePatch: ["DELETE /api/runs/:id/patch"],
-  manageUsers: ["GET /api/users", "PATCH /api/users/:id", "POST /api/users", "POST /api/users/:id/password-reset"],
+  manageUsers: ["GET /api/users", "PATCH /api/users/:id", "POST /api/users", "POST /api/users/:id/password-reset", "POST /api/role-migration/ack"],
   configureAgents: ["PUT /api/agent-defaults", "PUT /api/projects/:id/agents", "POST /api/projects/:id/agents", "POST /api/projects/:id/agents/:agentId/reset", "DELETE /api/projects/:id/agents/:agentId"],
   transferData: ["POST /api/export", "POST /api/import/preview", "POST /api/import"],
 } as const satisfies Record<string, readonly string[]>;
@@ -165,16 +285,53 @@ export const UI_ACTION_EXCEPTIONS: Readonly<Record<string, string>> = {
   "DELETE /api/api-tokens/:id": "jeder angemeldete Benutzer darf eigene API-Tokens widerrufen; admin alle (Entscheidung 0032)",
 };
 
-const ROLE_ORDER: UserRole[] = ["viewer", "member", "admin"];
+const accessOf = (route: string): Access => ROUTE_ACCESS[route] ?? "admin";
 
-/** Erlaubte UI-Aktionen und je Aktion die nötige Rolle. Ohne Rolle (kein auth-Plugin) ist alles erlaubt. */
-export function uiActions(role: UserRole | undefined): { actions: Record<UiAction, boolean>; required: Record<UiAction, UserRole> } {
+/** Höchste Mindestrolle der Routen einer Aktion. */
+function requiredRoleOf(routes: readonly string[]): Role {
+  return routes.reduce<Role>((max, r) => {
+    const a = accessOf(r);
+    return a !== "public" && RANK[a] > RANK[max] ? a : max;
+  }, "viewer");
+}
+
+/**
+ * Erlaubte UI-Aktionen und je Aktion die nötige Rolle. Ohne Rolle (kein auth-Plugin) ist alles erlaubt. `role` ist eine einzelne
+ * Rolle (die globale oder die in einem Projekt); `none` darf nichts.
+ */
+export function uiActions(role: ProjectRole | undefined): { actions: Record<UiAction, boolean>; required: Record<UiAction, Role> } {
   const actions = {} as Record<UiAction, boolean>;
-  const required = {} as Record<UiAction, UserRole>;
+  const required = {} as Record<UiAction, Role>;
   for (const [name, routes] of Object.entries(UI_ACTIONS) as [UiAction, readonly string[]][]) {
-    const accesses = routes.map((r) => ROUTE_ACCESS[r] ?? "admin");
-    required[name] = accesses.reduce<UserRole>((max, a) => (a !== "public" && ROLE_ORDER.indexOf(a) > ROLE_ORDER.indexOf(max) ? a : max), "viewer");
-    actions[name] = role === undefined || accesses.every((a) => roleAllows(role, a));
+    required[name] = requiredRoleOf(routes);
+    actions[name] = role === undefined || (role !== "none" && roleAllows(role, required[name]));
   }
   return { actions, required };
+}
+
+/** Schlüssel einer registrierten Route (`GET /api/tasks/:id`) in der Tabelle? Für den Test über alle Routen. */
+export function hasAccessRule(method: string, path: string): boolean {
+  return `${method.toUpperCase()} ${path}` in ROUTE_RIGHTS;
+}
+
+/** Wer fragt: nur die Felder, die für die Rolle zählen (siehe `Actor` in auth.ts). */
+export interface RoleActor {
+  id: string;
+  /** Globale Rolle, schon durch die Höchstrolle eines API-Tokens begrenzt */
+  role: Role;
+  /** Rolle des Benutzers ohne die Grenze des Tokens (fehlt: gleich `role`) */
+  userRole?: Role;
+  /** Höchstrolle des API-Tokens, mit dem die Anfrage kam */
+  tokenMax?: Role;
+}
+
+/**
+ * Wirksame Rolle im Projekt (Entscheidung 0038, Abschnitt 2): Admin ist immer Admin; sonst gilt die Projektrolle vor der globalen,
+ * nach oben oder unten; `none` heißt kein Zugang. Ein API-Token begrenzt das Ergebnis auf seine Höchstrolle.
+ * `projectRole`: der Eintrag des Benutzers im Projekt (`undefined`: keiner).
+ */
+export function effectiveRole(actor: RoleActor, projectRole: ProjectRole | undefined): ProjectRole {
+  const user = actor.userRole ?? actor.role;
+  const base: ProjectRole = user === "admin" ? "admin" : (projectRole ?? user);
+  return actor.tokenMax === undefined ? base : minRole(base, actor.tokenMax);
 }

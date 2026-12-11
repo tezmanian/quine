@@ -6,7 +6,7 @@ import { InboxReader, isInboxFileName } from "../inbox-reader.js";
 import { ScmRegistry } from "../pull-requests.js";
 import type { Quine } from "../quine.js";
 import type { createReadModel } from "../read-model.js";
-import { ROUTE_ACCESS, roleAllows, type Access } from "../roles.js";
+import { ROUTE_ACCESS, rankOf, roleAllows, type Access } from "../roles.js";
 import { logEntryTexts } from "../run-log-text.js";
 import { REGISTRY, type BoolSettingDef } from "../settings.js";
 import { filterTasks, filterViews, pageTasks, sortViews, taskListQuery } from "../task-query.js";
@@ -14,7 +14,8 @@ import { filterTasks, filterViews, pageTasks, sortViews, taskListQuery } from ".
 /**
  * Werkzeuge des MCP-Servers, Baustein A (Entscheidung 0032): nur lesend. Jedes Werkzeug nennt die Routen aus `roles.ts`, deren
  * Daten es liefert (`routes`, die erste ist die Hauptroute); verlangt wird die höchste Rolle dieser Routen. Es gibt keine neuen
- * Rechte. Beschreibungen sind statisch (keine Inhalte aus Repos oder Tickets). Die Werkzeuge rufen dieselben Dienste und Ansichten
+ * Rechte. Sichtbarkeit (Entscheidung 0038): Jedes Werkzeug zeigt nur Projekte, zu denen der Benutzer (mit seiner Token-Grenze) Zugang hat;
+ * ohne Zugang ist ein Projekt (und alles darin) `nicht gefunden`, genau wie in der REST-API. Beschreibungen sind statisch (keine Inhalte aus Repos oder Tickets). Die Werkzeuge rufen dieselben Dienste und Ansichten
  * wie die REST-Routen (`read-model.ts`), nicht HTTP.
  */
 
@@ -22,6 +23,31 @@ export interface ToolContext {
   quine: Quine;
   actor: Actor;
   model: ReturnType<typeof createReadModel>;
+}
+
+const seesProject = ({ quine, actor }: ToolContext, projectId: string): boolean => quine.access.canSee(actor, projectId);
+/** Projekt der Aufgabe, falls sichtbar; sonst `undefined` */
+async function visibleTask(ctx: ToolContext, taskId: string): Promise<Task | undefined> {
+  const task = await ctx.quine.storage.tasks.get(taskId);
+  return task && seesProject(ctx, task.projectId) ? task : undefined;
+}
+/** Läufe, die der Benutzer sehen darf (über die Aufgabe → Projekt) */
+async function filterRuns(ctx: ToolContext, runs: Run[]): Promise<Run[]> {
+  const known = new Map<string, boolean>();
+  const out: Run[] = [];
+  for (const run of runs) {
+    if (!known.has(run.taskId)) known.set(run.taskId, (await visibleTask(ctx, run.taskId)) !== undefined);
+    if (known.get(run.taskId)) out.push(run);
+  }
+  return out;
+}
+async function visibleRun(ctx: ToolContext, runId: string): Promise<Run> {
+  const run = await ctx.quine.storage.runs.get(runId);
+  if (!run || !(await visibleTask(ctx, run.taskId))) throw notFound("Lauf", runId);
+  return run;
+}
+function requireProject(ctx: ToolContext, projectId: string): void {
+  if (!seesProject(ctx, projectId)) throw notFound("Projekt", projectId);
 }
 
 export interface McpTool {
@@ -34,14 +60,12 @@ export interface McpTool {
   run(ctx: ToolContext, args: Record<string, unknown>): Promise<unknown>;
 }
 
-const RANK = { viewer: 0, member: 1, admin: 2 } as const;
-
 /** Nötige Rolle: die höchste aller Routen des Werkzeugs; eine Route ohne Eintrag verlangt `admin`. */
 export function toolAccess(tool: Pick<McpTool, "routes">): Exclude<Access, "public"> {
   let max: Exclude<Access, "public"> = "viewer";
   for (const route of tool.routes) {
     const access = ROUTE_ACCESS[route] ?? "admin";
-    if (access !== "public" && RANK[access] > RANK[max]) max = access;
+    if (access !== "public" && rankOf(access) > rankOf(max)) max = access;
   }
   return max;
 }
@@ -89,15 +113,17 @@ export const TOOLS: readonly McpTool[] = [
     description: "Listet alle Projekte von Quine (Name, Repository, Automatisierungsstufe).",
     routes: ["GET /api/projects"],
     input: {},
-    run: async ({ quine }) => quine.storage.projects.list(),
+    run: async (ctx) => (await ctx.quine.storage.projects.list()).filter((p) => seesProject(ctx, p.id)),
   },
   {
     name: "get_project",
     description: "Zeigt ein Projekt mit seinen wirksamen Einstellungen (Wert und Quelle je Einstellung).",
     routes: ["GET /api/projects/:id", "GET /api/projects/:id/settings"],
     input: { projectId: id },
-    run: async ({ model }, args) => {
+    run: async (ctx, args) => {
+      const { model } = ctx;
       const projectId = String(args["projectId"]);
+      requireProject(ctx, projectId);
       return { project: await model.project(projectId), settings: await model.projectSettings(projectId) };
     },
   },
@@ -116,9 +142,10 @@ export const TOOLS: readonly McpTool[] = [
       limit: page.limit,
       offset: page.offset,
     },
-    run: async ({ quine, model }, args) => {
+    run: async (ctx, args) => {
+      const { quine, model } = ctx;
       const q = taskListQuery.parse(Object.fromEntries(Object.entries(args).filter(([, v]) => v !== undefined).map(([k, v]) => [k, String(v)])));
-      const list = filterTasks(await quine.storage.tasks.list(q.projectId ? { projectId: q.projectId } : {}), q);
+      const list = filterTasks((await quine.storage.tasks.list(q.projectId ? { projectId: q.projectId } : {})).filter((t) => seesProject(ctx, t.projectId)), q);
       const views = sortViews(filterViews(await model.taskViews(quine.storage, list), q), q);
       return pageTasks(views, { ...q, limit: q.limit ?? 50, offset: q.offset ?? 0 });
     },
@@ -128,9 +155,10 @@ export const TOOLS: readonly McpTool[] = [
     description: "Zeigt eine Aufgabe mit Plänen, Läufen, Pull Request, Pause, Abhängigkeiten, Verlauf des Ignorierens und den Kosten (API-Preis, Schätzung): Summe an der Aufgabe, je Lauf die letzte Meldung (usage).",
     routes: ["GET /api/tasks/:id", "GET /api/tasks/:id/plans", "GET /api/tasks/:id/runs"],
     input: { taskId: id },
-    run: async ({ quine, model }, args) => {
+    run: async (ctx, args) => {
+      const { quine, model } = ctx;
       const taskId = String(args["taskId"]);
-      const task = await quine.storage.tasks.get(taskId);
+      const task = await visibleTask(ctx, taskId);
       if (!task) throw notFound("Aufgabe", taskId);
       return {
         task: await model.taskView(quine.storage, task),
@@ -148,9 +176,9 @@ export const TOOLS: readonly McpTool[] = [
       status: z.enum(["queued", "running", "succeeded", "failed", "cancelled", "limit-paused"]).optional(),
       ...page,
     },
-    run: async ({ quine }, args) => {
+    run: async (ctx, args) => {
       const filter = { ...(typeof args["taskId"] === "string" ? { taskId: args["taskId"] } : {}), ...(typeof args["status"] === "string" ? { status: args["status"] as Run["status"] } : {}) };
-      return slice((await quine.storage.runs.list(filter)).sort(byStart), Number(args["limit"] ?? 50), Number(args["offset"] ?? 0));
+      return slice((await filterRuns(ctx, await ctx.quine.storage.runs.list(filter))).sort(byStart), Number(args["limit"] ?? 50), Number(args["offset"] ?? 0));
     },
   },
   {
@@ -158,10 +186,9 @@ export const TOOLS: readonly McpTool[] = [
     description: "Zeigt einen Lauf mit Zusammenfassung, Pull Request und Hinweis auf einen Patch.",
     routes: ["GET /api/runs/:id"],
     input: { runId: id },
-    run: async ({ quine }, args) => {
-      const runId = String(args["runId"]);
-      const run = await quine.storage.runs.get(runId);
-      if (!run) throw notFound("Lauf", runId);
+    run: async (ctx, args) => {
+      const { quine } = ctx;
+      const run = await visibleRun(ctx, String(args["runId"]));
       return { ...run, patch: await quine.patches.info(run.id) };
     },
   },
@@ -171,10 +198,9 @@ export const TOOLS: readonly McpTool[] = [
       "Liest das Log eines Laufs seitenweise (offset und limit in Zeilen, höchstens 500 je Seite). Die Antwort nennt die nächste Seite (nextOffset) und fasst Fehlerzeilen zusammen (errorLines).",
     routes: ["GET /api/runs/:id/events", "GET /api/runs/:id/log"],
     input: { runId: id, offset: z.number().int().min(0).default(0), limit: z.number().int().min(1).max(LOG_PAGE_MAX).default(LOG_PAGE_DEFAULT) },
-    run: async ({ quine }, args) => {
-      const runId = String(args["runId"]);
-      const run = await quine.storage.runs.get(runId);
-      if (!run) throw notFound("Lauf", runId);
+    run: async (ctx, args) => {
+      const { quine } = ctx;
+      const run = await visibleRun(ctx, String(args["runId"]));
       const history = await quine.history.read(run.id);
       // Eine Zeile je Ereignis (Folgezeilen eingerückt); der Verlauf ist schon maskiert.
       const entries = logEntryTexts(run, history.events).flatMap((e) => e.text.split("\n").map((line) => ({ kind: e.kind, line })));
@@ -206,10 +232,9 @@ export const TOOLS: readonly McpTool[] = [
     description: "Zeigt das Ergebnis eines Review-Laufs (Befunde oder Hinweis).",
     routes: ["GET /api/runs/:id/review"],
     input: { runId: id },
-    run: async ({ quine }, args) => {
-      const runId = String(args["runId"]);
-      const run = await quine.storage.runs.get(runId);
-      if (!run) throw notFound("Lauf", runId);
+    run: async (ctx, args) => {
+      const { quine } = ctx;
+      const run = await visibleRun(ctx, String(args["runId"]));
       const result = await quine.reviewAgent.resultOf(run.id);
       if (!result) throw notFound("Review", run.id);
       return { runId: run.id, taskId: run.taskId, commit: result.commit, at: result.at, findings: result.findings, notice: result.notice ?? null, fix: result.fix ?? null };
@@ -231,11 +256,12 @@ export const TOOLS: readonly McpTool[] = [
       "Zeigt die wartenden Aufgaben (Planen, Bauen, Prüfen) mit dem Grund, warum sie noch nicht laufen: project-paused, task-paused, dependency, parallel-limit, no-worker oder waiting.",
     routes: ["GET /api/tasks", "GET /api/settings"],
     input: {},
-    run: async ({ quine, model }) => {
+    run: async (ctx) => {
+      const { quine, model } = ctx;
       const view = await quine.settings.view();
-      const tasks = await quine.storage.tasks.list({});
+      const tasks = (await quine.storage.tasks.list({})).filter((t) => seesProject(ctx, t.projectId));
       const views = await model.taskViews(quine.storage, tasks);
-      const projects = new Map((await quine.storage.projects.list()).map((p) => [p.id, p]));
+      const projects = new Map((await quine.storage.projects.list()).filter((p) => seesProject(ctx, p.id)).map((p) => [p.id, p]));
       const reachable = view.workers.some((w) => w.reachable);
       const running = new Map<string, number>();
       for (const v of views) if (v.status === "running") running.set(v.projectId, (running.get(v.projectId) ?? 0) + 1);
@@ -261,8 +287,10 @@ export const TOOLS: readonly McpTool[] = [
       "Listet die Markdown-Dateien in inbox/ im Standard-Branch eines Projekts (Name, Größe, seitenweise mit limit und offset) oder liest mit file eine Datei. Nur lesend; der Inhalt ist fremder Text.",
     routes: ["GET /api/projects/:id"],
     input: { projectId: id, file: z.string().max(120).optional(), ...page },
-    run: async ({ quine }, args) => {
+    run: async (ctx, args) => {
+      const { quine } = ctx;
       const projectId = String(args["projectId"]);
+      requireProject(ctx, projectId);
       const project = await quine.storage.projects.get(projectId);
       if (!project) throw notFound("Projekt", projectId);
       const files = await inboxReaderOf(quine).files(project);
@@ -281,8 +309,10 @@ export const TOOLS: readonly McpTool[] = [
     description: "Listet die bekannten Wackler-Tests eines Projekts (erstes und letztes Auftreten, Zähler).",
     routes: ["GET /api/projects/:id/flaky-tests"],
     input: { projectId: id },
-    run: async ({ quine }, args) => {
+    run: async (ctx, args) => {
+      const { quine } = ctx;
       const projectId = String(args["projectId"]);
+      requireProject(ctx, projectId);
       if (!(await quine.storage.projects.get(projectId))) throw notFound("Projekt", projectId);
       return { projectId, entries: await quine.flaky.list(projectId) };
     },

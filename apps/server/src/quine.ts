@@ -1,7 +1,11 @@
 import { PluginHost, TypedEventBus, envSecretSource, type DiscoveredPlugin } from "@quine/core";
 import type { Logger, StorageProvider } from "@quine/plugin-sdk";
+import { Access } from "./access.js";
+import { ProjectRoleStore, type ProjectRoles } from "./project-roles.js";
+import { migrateMemberRoles } from "./role-migration.js";
 import { ApiTokenStore } from "./api-tokens.js";
 import { AuthService } from "./auth.js";
+import { ApiError } from "./errors.js";
 import { CredentialService, LOCAL_PROVIDER, type CredentialDeps } from "./credentials.js";
 
 const LOCAL_PLUGIN = "@quine/plugin-auth-local";
@@ -71,6 +75,8 @@ export interface QuineOptions {
 }
 
 /** Alles, was der laufende Server braucht, verdrahtet. */
+export type AuthSetup = import("./plugin-admin.js").AuthSetup;
+
 export interface Quine {
   config: ServerConfig;
   log: Logger;
@@ -125,6 +131,10 @@ export interface Quine {
   auth?: AuthService;
   /** Persönliche API-Tokens für `/mcp` (Entscheidung 0032); nur mit auth-Plugin, Datei `<dataDir>/api-tokens.json` */
   apiTokens?: ApiTokenStore;
+  /** Projektrollen mit Verlauf (`<dataDir>/project-roles.json`, Entscheidung 0038); immer vorhanden, ohne auth-Plugin leer */
+  projectRoles: ProjectRoles;
+  /** Rechte und Sichtbarkeit je Projekt (Entscheidung 0038) */
+  access: Access;
   /** Werte, die nie in einer Ausgabe stehen dürfen (Tokens, Secrets der Plugins); die Liste wächst, nie nach außen geben */
   secrets(): readonly string[];
   /**
@@ -133,6 +143,10 @@ export interface Quine {
    * Fehler werden nur gemeldet, nie geworfen.
    */
   authMaintenance?: { cleanup(): Promise<void>; sweepSockets(): Promise<void> };
+  /** Zustand der auth-Plugins beim Start (Aussperr-Schutz): welche wirksam sind, welche mangels Admin wartend */
+  authSetup: AuthSetup;
+  /** Legt den allerersten Admin an (nur ohne wirksames auth-Plugin und ohne Benutzer); wirksam nach einem Neustart */
+  firstAdmin(login: string, password: string): Promise<{ id: string; login: string }>;
   /** Lokale Passwörter (Entscheidung 0023); nur vorhanden, wenn das Plugin auth-local aktiv ist */
   credentials?: CredentialService;
   /** Auto-Merge (Entscheidung 0030): Zustand in `<dataDir>/auto-merge.json` */
@@ -220,6 +234,33 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   await storage.migrate();
   log.info("Datenbank bereit", { storage: storage.id, path: config.dbPath });
 
+  // Projektrollen und Rechte (Entscheidung 0038): geladen vor dem ersten Request, danach sind Prüfungen synchron.
+  // Die einmalige Übernahme member → maintainer läuft hier, vor allem anderen und genau einmal (Merker in project-roles.json;
+  // bei verlorenem Merker schützt der Stichtag MIGRATION_CUTOFF: nur davor angelegte member werden erfasst).
+  const projectRoles = new ProjectRoleStore({ dataDir: config.dataDir, log, now });
+  await projectRoles.load();
+  const access = new Access(projectRoles);
+  if (storage.auth) await migrateMemberRoles({ store: storage.auth, roles: projectRoles, now, log });
+  // SSE: Zu welchem Projekt gehört ein Ereignis? Ereignisse ohne Projekt (server.error) bekommen nur Admins.
+  hub.setProjectResolver(async (event) => {
+    const taskProject = async (taskId: string): Promise<string | undefined> => (await storage.tasks.get(taskId))?.projectId;
+    switch (event.type) {
+      case "task.created":
+        return event.task.projectId;
+      case "task.status":
+        return taskProject(event.taskId);
+      case "plan.ready":
+        return taskProject(event.plan.taskId);
+      case "run.event":
+      case "approval.requested": {
+        const run = await storage.runs.get(event.runId);
+        return run ? taskProject(run.taskId) : undefined;
+      }
+      default:
+        return undefined;
+    }
+  });
+
   let closed = false;
   const uow = new UnitOfWork(storage, bus);
   const workflow = new TaskWorkflow(now);
@@ -231,7 +272,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   // Aktiv ist ein auth-Plugin nur, wenn alle seine Secrets gesetzt sind (z. B. Client-ID und -Secret der OAuth App). Sonst würde
   // schon das Vorhandensein eines Plugins im Ordner plugins/ die Anmeldung einschalten und lokale Installationen ohne UI-Token aussperren.
   const isSet = (name: string): boolean => (env[name] ?? "") !== "";
-  const authPlugins = host.list("auth").filter((p) => {
+  let authPlugins = host.list("auth").filter((p) => {
     // auth-local ist nur mit `enabled: true` in plugins.json aktiv (Entscheidung 0023): Es hat keine Secrets, die das sonst entscheiden.
     if (p.manifest.name === LOCAL_PLUGIN && p.config["enabled"] !== true) {
       log.info("auth-Plugin geladen, aber nicht aktiv: enabled fehlt in plugins.json", { plugin: p.manifest.name });
@@ -250,6 +291,20 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
       );
     }
   }
+  // Aussperren verhindern: Ein auth-Plugin wird erst wirksam, wenn es einen aktiven Admin gibt oder QUINE_BOOTSTRAP_ADMIN gesetzt ist.
+  // Sonst bleibt QUINE_WEB_PASSWORD gültig. Ohne Storage-Unterstützung für auth bleibt es beim Fehler weiter unten.
+  const authSetup: AuthSetup = { pending: [], hasAdmin: false, bootstrapAdmin: config.bootstrapAdmin !== undefined, effective: [] };
+  if (storage.auth) {
+    authSetup.hasAdmin = (await storage.auth.users.list({ role: "admin", disabled: false }, { limit: 1 })).length > 0;
+    if (authPlugins.length > 0 && !authSetup.hasAdmin && !authSetup.bootstrapAdmin) {
+      authSetup.pending = authPlugins.map((p) => p.manifest.name);
+      for (const name of authSetup.pending) {
+        log.warn(`${name.replace(/^@quine\/plugin-/, "")} eingeschaltet, aber noch kein Admin: QUINE_WEB_PASSWORD bleibt gültig. Zuerst den Admin anlegen (Web-UI, Plugin-Seite) oder QUINE_BOOTSTRAP_ADMIN setzen, dann neu starten`, { plugin: name });
+      }
+      authPlugins = [];
+    }
+  }
+  authSetup.effective = authPlugins.map((p) => p.manifest.name);
   let auth: AuthService | undefined;
   let apiTokens: ApiTokenStore | undefined;
   let authMaintenance: Quine["authMaintenance"];
@@ -271,6 +326,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
         const user = await authStore.users.get(id);
         return user ? { displayName: user.displayName, role: user.role, disabled: user.disabled } : undefined;
       },
+      ceiling: (actor) => access.highestRole(actor),
     });
     const tokens = apiTokens;
     auth = new AuthService({
@@ -495,10 +551,16 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     { name: "QUINE_UI_TOKEN", value: config.uiToken ?? "" },
     { name: "QUINE_WEB_PASSWORD", value: env["QUINE_WEB_PASSWORD"] ?? "" },
   );
-  const pluginAdmin = new PluginAdmin(entries, pluginsStore, host, (name) => {
-    const value = env[name];
-    return value !== undefined && value !== "";
-  });
+  const pluginAdmin = new PluginAdmin(
+    entries,
+    pluginsStore,
+    host,
+    (name) => {
+      const value = env[name];
+      return value !== undefined && value !== "";
+    },
+    authSetup,
+  );
   const exporter = new ExportService({
     storage,
     settings,
@@ -597,8 +659,19 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     staleBranch,
     ...(auth ? { auth } : {}),
     ...(apiTokens ? { apiTokens } : {}),
+    projectRoles,
+    access,
     secrets: () => secretValues,
     ...(localCredentials ? { credentials: localCredentials } : {}),
+    authSetup,
+    firstAdmin: async (login, password) => {
+      const service = credentialService();
+      if (!service) throw new ApiError(404, "local_unavailable", "Das Storage-Plugin hat keine auth-Unterstützung");
+      if (authSetup.effective.length > 0) throw new ApiError(409, "auth_active", "Ein auth-Plugin ist schon wirksam");
+      const user = await service.createFirstAdmin(login, password);
+      authSetup.hasAdmin = true;
+      return user;
+    },
     ...(authMaintenance ? { authMaintenance } : {}),
     settings,
     exporter,

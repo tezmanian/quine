@@ -232,7 +232,7 @@ describe("QUINE_BOOTSTRAP_ADMIN und QUINE_DEFAULT_ROLE (Entscheidung 0017)", () 
   });
 
   it("ungültige Rolle: klare Startfehlermeldung", () => {
-    expect(() => load({ QUINE_DEFAULT_ROLE: "chef" })).toThrow(/QUINE_DEFAULT_ROLE: "chef" ist keine Rolle \(erlaubt: admin, member, viewer\)/);
+    expect(() => load({ QUINE_DEFAULT_ROLE: "chef" })).toThrow(/QUINE_DEFAULT_ROLE: "chef" ist keine Rolle \(erlaubt: admin, maintainer, member, viewer\)/);
   });
 });
 

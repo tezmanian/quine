@@ -1417,6 +1417,11 @@ export class SettingsService {
     return { allowed, reachable };
   }
 
+  /** Die gemeldeten Worker (lesend, für die Warteschlange) */
+  workerReports(): WorkerSettingsView[] {
+    return this.workers();
+  }
+
   /** Je Worker-Kennung die Projekte, die ihn ausdrücklich nennen */
   workerAssignments(): Record<string, Id[]> {
     const out: Record<string, Id[]> = {};

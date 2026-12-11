@@ -173,7 +173,7 @@ export const exportedUserSchema = z
   .object({
     id,
     displayName: z.string(),
-    role: z.enum(["admin", "member", "viewer"]),
+    role: z.enum(["admin", "maintainer", "member", "viewer"]),
     disabled: z.boolean(),
     createdAt: z.string(),
     lastLoginAt: z.string().optional(),
