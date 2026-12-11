@@ -16,6 +16,8 @@ export type TaskView = Task & {
   runningSince?: string;
   /** Auto-Merge (Entscheidung 0030): warum der PR in der Prüfung (noch) nicht automatisch gemergt wird; fehlt ohne Grund und bei älteren Servern */
   autoMerge?: { code: string; text: string };
+  /** Veralteter Pull Request (`merge.updateBranch`): `updating` = main wird nachgezogen, `waiting-ci` = Kopf aktualisiert, CI läuft noch; fehlt sonst und bei älteren Servern */
+  stale?: { state: "updating" | "waiting-ci" };
   /** Archiviert nach `board.archiveAfterDays` (Regel im Server); fehlt bei älteren Servern */
   archived?: boolean;
   /** Aufgabe pausiert seit `at` von `by` (nur der Server speichert das); fehlt, wenn nicht pausiert oder bei älteren Servern */

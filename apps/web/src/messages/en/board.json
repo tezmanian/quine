@@ -7,6 +7,14 @@
       "rejected": "rejected",
       "failed": "failed"
     },
+    "stale": {
+      "updating": "stale, merging main in",
+      "waiting-ci": "main merged in, CI running"
+    },
+    "staleBody": {
+      "updating": "The pull request changes files that main has changed too. Quine is merging main into the branch; merging only works once CI on the new commit is green.",
+      "waiting-ci": "main is in the branch. Merging only works once CI on the new commit is green."
+    },
     "filter": {
       "all": "All",
       "tickets": "From tickets",

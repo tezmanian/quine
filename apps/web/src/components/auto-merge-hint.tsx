@@ -15,6 +15,17 @@ export async function AutoMergeHint({ blocker }: { blocker: AutoMergeBlocker | u
   );
 }
 
+/** Hinweis auf der Aufgabenseite: Der Pull Request ist veraltet und main wird nachgezogen; Mergen (von Hand und automatisch) wartet auf die grüne CI des neuen Kopfs. */
+export async function StaleHint({ stale }: { stale: { state: "updating" | "waiting-ci" } | undefined }) {
+  if (!stale) return null;
+  const { t } = await getT();
+  return (
+    <p className="rounded-md border border-sky-300 bg-sky-50 px-3 py-2 text-sm text-sky-900" role="status" data-testid="stale-hint" data-state={stale.state}>
+      <span className="font-medium">{t(`board.stale.${stale.state}`)}</span> {t(`board.staleBody.${stale.state}`)}
+    </p>
+  );
+}
+
 /** Banner am Projekt: main ist nach einem Auto-Merge rot, das Projekt ist pausiert (Entscheidung 0030). */
 export async function MainRedBanner({ alert }: { alert: MainRedAlert | undefined }) {
   if (!alert) return null;
