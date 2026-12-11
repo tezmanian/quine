@@ -139,8 +139,8 @@ export const ROUTE_RIGHTS: Readonly<Record<string, Right | "public">> = {
   "POST /api/tasks/archive": "task.manage",
   "POST /api/tasks/unarchive": "task.manage",
   "POST /api/tasks/:id/ignore-dependency": "dependency.ignore",
-  // Klärung im Ticket (Entscheidung 0034): Antworten, mit Annahmen weiter, abbrechen. In der Web-UI gilt bewusst nur das Recht
-  // (kein Abgleich mit requesters/approvers; die Login-Liste gilt nur für Kommentare im Ticket).
+  // Klärung im Ticket (Entscheidung 0034): Antworten, mit Annahmen weiter, abbrechen. In der Web-UI gilt nur das Recht. Im Ticket gilt
+  // dasselbe Recht für Logins mit Konto (Entscheidung 0038, Baustein C), die Login-Liste (requesters/approvers) nur für Logins ohne Konto.
   "GET /api/tasks/:id/clarification": "view",
   "POST /api/tasks/:id/answers": "task.answer",
   "POST /api/tasks/:id/proceed": "task.answer",

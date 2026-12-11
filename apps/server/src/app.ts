@@ -692,8 +692,8 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
   });
   api.post("/tasks/:id/start", async (c) => c.json(await taskView(storage, await tasks.startTask(c.req.param("id")))));
   // Klärung im Ticket (Entscheidung 0034): dieselbe Prüfung wie im Ticket läuft im Dienst (Status, Runde, Nummern, Längen, Entschärfung).
-  // Berechtigung bewusst getrennt: Im Ticket entscheidet die Login-Liste (requesters ∪ approvers), in der Web-UI nur die Rolle
-  // (member/admin antworten, viewer liest); es gibt keine Zuordnung Web-Benutzer ↔ Ticket-Login. Durchgesetzt wird das in roles.ts (Middleware).
+  // Berechtigung: In der Web-UI entscheidet das Recht task.answer (roles.ts, Middleware). Im Ticket gilt für Logins mit Konto dasselbe Recht
+  // (ticket-identity.ts, Entscheidung 0038 Baustein C); für Logins ohne Konto die Liste requesters ∪ approvers.
   api.get("/tasks/:id/clarification", async (c) => {
     const task = await storage.tasks.get(c.req.param("id"));
     if (!task) throw notFound("Aufgabe", c.req.param("id"));
