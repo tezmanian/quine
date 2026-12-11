@@ -24,6 +24,7 @@ Gilt für jeden Agent, der in diesem Repo arbeitet (Claude Code, Codex, ACP-Agen
 - Wenn sich Verhalten ändert: `SPEC.md` oder `ARCHITECTURE.md` im selben PR anpassen.
 - Neue Einstellung im Server (`apps/server/src/settings.ts`) ⇒ Texte (Label, Beschreibung, Optionen, neue Abschnitte) in `apps/web/src/messages/<sprache>/settings.json` (de und en) im selben PR; `settings-i18n.test.ts` listet fehlende Schlüssel auf einmal auf.
 - Neue Web-Texte gehören in die passende Bereichsdatei unter `apps/web/src/messages/<sprache>/` (z. B. `board.json`, `settings.json`), dieselbe Datei in `de` und `en`. Jeder oberste Schlüssel steht in genau einer Datei; eine neue Bereichsdatei wird in `index.ts` beider Sprachen eingetragen. So berühren parallele PRs seltener dieselbe Datei.
+- Prompts, die ins Repo gehen, sind auf Englisch: eingebaute Rollen-Prompts und Prompt-Bausteine im Code, Standard-Prompts und Vorlagen (z. B. Agenten-Standards, Skills der Sammlung) sowie Regeln in `.quine/learnings.md`. Texte für Menschen (Web-UI über die Sprachdateien, Ticket- und PR-Kommentare, Doku, Entscheidungen) bleiben wie bisher.
 - In der Sandbox nur die Tests der geänderten Pakete laufen lassen (`pnpm --filter <paket> test`), nicht die ganze Suite; die volle Suite prüft die CI.
 
 ## Pull Request
