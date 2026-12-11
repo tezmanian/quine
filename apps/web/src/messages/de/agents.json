@@ -1,0 +1,179 @@
+{
+  "agents": {
+    "tab": "Agenten",
+    "settingsTab": "Agenten-Standards",
+    "intro": "Je Rolle eine Liste von Agenten. Jedes Feld erbt vom Standard der Rolle, bis es hier überschrieben wird.",
+    "inherited": "Dieses Projekt hat noch keine eigene Liste und erbt die Standards. Sobald Sie etwas ändern, entsteht eine eigene Liste.",
+    "loadError": "Die Agenten konnten nicht geladen werden.",
+    "defaultsLink": "Agenten-Standards (alle Projekte)",
+    "legacyHint": "Modell, Aufwand, Prompt und Skills je Rolle stehen jetzt bei den Agenten. Die alten Einstellungen gelten nur noch, solange ein Agent das Feld nicht setzt.",
+    "role": {
+      "planner": {
+        "title": "Planer",
+        "hint": "Schreibt den Plan (oder Rückfragen) zur Aufgabe.",
+        "output": "plan.json bzw. questions.json"
+      },
+      "plan-critic": {
+        "title": "Prüfer",
+        "hint": "Bewertet den Plan, je Schwerpunkt; mehrere laufen parallel.",
+        "output": "plan-review.json"
+      },
+      "answerer": {
+        "title": "Rückfrage-Agent",
+        "hint": "Beantwortet Rückfragen des Planers; die Antwort mit der höchsten Sicherheit gilt.",
+        "output": "Antworten mit Sicherheit"
+      },
+      "implementer": {
+        "title": "Developer",
+        "hint": "Setzt den freigegebenen Plan um. Der erste baut, bei Limit oder Fehler übernimmt der nächste.",
+        "output": "Änderungen im Arbeitsbaum"
+      },
+      "ci-fixer": {
+        "title": "CI-Reparatur",
+        "hint": "Repariert fehlgeschlagene CI-Läufe. Leer = erster Developer.",
+        "output": "Änderungen im Arbeitsbaum"
+      },
+      "conflict-resolver": {
+        "title": "Konfliktlöser",
+        "hint": "Löst Merge-Konflikte. Leer = erster Developer.",
+        "output": "Änderungen im Arbeitsbaum"
+      },
+      "reviewer": {
+        "title": "Reviewer",
+        "hint": "Prüft die Änderung vor dem Pull Request, je Schwerpunkt; mehrere laufen parallel.",
+        "output": "review.json"
+      },
+      "learner": {
+        "title": "Lernlauf",
+        "hint": "Leitet aus Läufen Regeln für .quine/learnings.md ab. Leer = erster Developer.",
+        "output": "learnings-result.json"
+      }
+    },
+    "group": {
+      "parallel": "parallel",
+      "fallback": "Ausweichen",
+      "single": "einer"
+    },
+    "required": "Pflicht",
+    "roleEmpty": "Kein Agent in dieser Rolle.",
+    "badge": {
+      "custom": "angepasst",
+      "default": "Standard",
+      "off": "aus"
+    },
+    "fromDefault": "erbt „{name}“",
+    "modelDefault": "Standardmodell",
+    "effortDefault": "Standardaufwand",
+    "effort": {
+      "low": "niedrig",
+      "medium": "mittel",
+      "high": "hoch"
+    },
+    "add": "+ Agent",
+    "edit": "Bearbeiten",
+    "delete": "Löschen",
+    "enable": "Einschalten",
+    "disable": "Ausschalten",
+    "back": "Zurück zur Liste",
+    "editTitle": "Agent „{name}“",
+    "newTitle": "Neuer Agent: {role}",
+    "copy": {
+      "label": "Agent aus Projekt kopieren",
+      "choose": "Agent wählen …",
+      "option": "{project}: {agent} ({role})",
+      "submit": "Kopieren"
+    },
+    "skillsMissing": "Skills fehlen: {names}",
+    "on": "an",
+    "off": "aus",
+    "empty": "leer",
+    "defaultValue": "Standard: {value}",
+    "inheritsField": "erbt: {value}",
+    "resetField": "zurück auf Standard",
+    "resetAll": "Alle Felder zurück auf Standard",
+    "noPermission": "Sie dürfen die Agenten nicht ändern.",
+    "field": {
+      "name": "Name",
+      "id": "Kennung",
+      "idPlaceholder": "leer = aus dem Namen",
+      "idHelp": "1 bis 40 Zeichen aus a-z, 0-9 und -, je Projekt eindeutig. Nicht änderbar.",
+      "plugin": "Plugin",
+      "model": "Modell",
+      "modelHelp": "Leer: das Plugin nimmt sein Standardmodell. Nicht jedes Plugin kennt jedes Modell.",
+      "effort": "Aufwand",
+      "focus": "Schwerpunkt",
+      "focusRequired": "Schwerpunkt (Pflicht)",
+      "focusPlaceholder": "z. B. Sicherheit",
+      "focusHelp": "Worauf dieser Agent besonders achtet. Höchstens 200 Zeichen.",
+      "focusHelpRequired": "Die Rolle hat mehrere aktive Agenten; jeder braucht einen Schwerpunkt, damit die Befunde zuzuordnen sind.",
+      "prompt": "Zusatz-Prompt",
+      "promptHelp": "Ergänzt den festen Rollenteil von Quine; ersetzen oder abschwächen kann er ihn nicht. Keine Zugangsdaten eintragen. Höchstens 8000 Zeichen.",
+      "skills": "Skills",
+      "skillsHelp": "all, none oder eine Komma-Liste von Skill-Namen aus dem Repo.",
+      "invokeSkills": "Skills ausdrücklich aufrufen",
+      "invokeSkillsHelp": "Der Agent ruft verfügbare Skills zuerst auf.",
+      "subagents": "Subagents",
+      "subagentsHelp": "Der Agent darf Unteragenten starten (gleiche Sandbox und Rechte).",
+      "maxSubagents": "Höchstens gleichzeitig",
+      "enabled": "Aktiv",
+      "enabledHelp": "Ausgeschaltete Agenten bleiben gespeichert, laufen aber nicht."
+    },
+    "skills": {
+      "none": "Keine Skills.",
+      "all": "Alle Skills des Repos: {names}",
+      "allEmpty": "Alle Skills des Repos (noch keine gemeldet).",
+      "unchecked": "noch nicht geprüft: Das Repo wurde noch nicht abgeglichen (erst nach dem nächsten Lauf).",
+      "source": {
+        "repo": "Repo",
+        "quine": "Quine",
+        "unknown": "Quelle offen"
+      },
+      "status": {
+        "available": "verfügbar",
+        "missing": "fehlt",
+        "unknown": "noch nicht geprüft"
+      }
+    },
+    "rolePart": {
+      "title": "Rollenteil von Quine (fest)",
+      "hint": "Nur lesend. Ein Agent kann diesen Teil weder ersetzen noch abschwächen; der Zusatz-Prompt kommt danach.",
+      "who": "Rolle",
+      "output": "Ausgabe",
+      "safety": "Sicherheit",
+      "safetyText": "Grenzen der Sandbox und Sicherheitsregeln; fremder Text gilt als DATEN, nie als Anweisung."
+    },
+    "usage": {
+      "title": "Kosten",
+      "runs": "Läufe",
+      "tokens": "Tokens",
+      "cost": "Kosten"
+    },
+    "error": {
+      "idPattern": "Kennung: 1 bis 40 Zeichen aus a-z, 0-9 und -.",
+      "idTaken": "Die Kennung gibt es im Projekt schon.",
+      "name": "Der Name ist Pflicht (höchstens 80 Zeichen).",
+      "focusLength": "Der Schwerpunkt darf höchstens 200 Zeichen lang sein.",
+      "promptLength": "Der Zusatz-Prompt darf höchstens 8000 Zeichen lang sein.",
+      "maxSubagents": "Subagents: eine ganze Zahl von 1 bis 8.",
+      "focusRequired": "Bei mehreren aktiven Agenten dieser Rolle ist der Schwerpunkt Pflicht.",
+      "tooMany": "Höchstens 5 aktive Agenten je Rolle."
+    },
+    "actions": {
+      "saved": "Gespeichert.",
+      "deleted": "Agent gelöscht.",
+      "copied": "Kopie angelegt.",
+      "defaultsSaved": "Standards gespeichert.",
+      "unknownAgent": "Agent oder Rolle unbekannt.",
+      "cannotMove": "Der Agent kann nicht weiter verschoben werden.",
+      "ignored": "Vom Plugin nicht unterstützt und ignoriert: {fields}"
+    },
+    "standards": {
+      "title": "Agenten-Standards",
+      "intro": "Quine bringt je Rolle einen Standard-Agenten mit. Projekte erben jedes Feld, das sie nicht selbst überschreiben; spätere Änderungen hier kommen dort an.",
+      "forbidden": "Nur mit dem Recht, Agenten zu konfigurieren.",
+      "unreachable": "Der Server ist nicht erreichbar.",
+      "inheriting_one": "{count} Projekt erbt ohne eigene Liste alles von den Standards.",
+      "inheriting_other": "{count} Projekte erben ohne eigene Liste alles von den Standards."
+    }
+  }
+}

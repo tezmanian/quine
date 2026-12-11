@@ -123,3 +123,13 @@ describe("Worker: AgentTask und Live-Log", () => {
     expect(taskOf(s)).not.toHaveProperty("effort");
   });
 });
+
+describe("describeAgent: Live-Log-Zeile mit Agent und Hash", () => {
+  it("nennt Agent, Rolle und Hash; ohne Agentenbeschreibung nichts", async () => {
+    const { describeAgent } = await import("../src/agent-options.js");
+    expect(describeAgent({ agentId: "reviewer", role: "reviewer", hash: "0123456789abcdef" })).toBe("Agent: reviewer (Rolle reviewer) · Konfiguration 0123456789abcdef");
+    expect(describeAgent({ model: "x" })).toBeUndefined();
+    expect(describeAgent(undefined)).toBeUndefined();
+    expect(describeAgent({ agentId: "Böse\nid" })).toBeUndefined();
+  });
+});

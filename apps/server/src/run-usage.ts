@@ -238,8 +238,11 @@ export interface ProjectUsage {
   byDay: Array<{ day: string } & UsagePart & { incomplete: boolean }>;
   byStage: Array<{ stage: UsageStage } & UsagePart & { incomplete: boolean }>;
   byModel: Array<{ model: string; tokens: number; costUsd: number }>;
+  /** Die teuersten Aufgaben des Zeitraums (höchstens `TOP_TASKS`), absteigend nach Kosten */
+  topTasks: Array<{ taskId: Id; runs: number; tokens: number; costUsd: number; incomplete: boolean }>;
 }
 
+export const TOP_TASKS = 5;
 const dayOf = (at: string): string => at.slice(0, 10);
 
 /** Übersicht eines Zeitraums (Tage `JJJJ-MM-TT`, UTC, beide Grenzen eingeschlossen) nach Tag, Stufe und Modell sowie Gesamtsumme. */
@@ -267,5 +270,18 @@ export function aggregate(runs: readonly RunUsageEntry[], range: { from?: string
     byModel: Object.entries(total.byModel)
       .map(([model, v]) => ({ model, ...v }))
       .sort((a, b) => a.model.localeCompare(b.model)),
+    topTasks: topTasksOf(inRange),
   };
+}
+
+function topTasksOf(runs: readonly RunUsageEntry[]): ProjectUsage["topTasks"] {
+  const byTask = new Map<Id, RunUsageEntry[]>();
+  for (const r of runs) byTask.set(r.taskId, [...(byTask.get(r.taskId) ?? []), r]);
+  return [...byTask.entries()]
+    .map(([taskId, rs]) => {
+      const t = summarize(rs);
+      return { taskId, runs: t.runs, tokens: t.tokens, costUsd: t.costUsd, incomplete: t.incomplete };
+    })
+    .sort((a, b) => b.costUsd - a.costUsd || b.tokens - a.tokens || a.taskId.localeCompare(b.taskId))
+    .slice(0, TOP_TASKS);
 }

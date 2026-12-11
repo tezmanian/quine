@@ -33,6 +33,16 @@ describe("SettingsNav", () => {
     expect(settingsTabs(true, true, tDe).map((t) => t.label)).toEqual(["Allgemein", "Benutzer", "Import/Export"]);
   });
 
+  it("Agenten-Standards nur mit configureAgents, zwischen Allgemein und Benutzer", () => {
+    expect(settingsTabs(true, true, tDe, true).map((t) => [t.label, t.href])).toEqual([
+      ["Allgemein", "/settings"],
+      ["Agenten-Standards", "/admin/agents"],
+      ["Benutzer", "/admin/users"],
+      ["Import/Export", "/admin/transfer"],
+    ]);
+    expect(settingsTabs(false, false, tEn, true).map((t) => t.label)).toEqual(["General", "Agent defaults"]);
+  });
+
   it("englische Beschriftung", () => {
     expect(settingsTabs(true, true, tEn).map((t) => t.label)).toEqual(["General", "Users", "Import/Export"]);
   });

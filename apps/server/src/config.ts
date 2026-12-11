@@ -1,7 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { UserRole } from "@quine/plugin-sdk";
+import { ROLES as ALL_ROLES, type Role } from "./roles.js";
 import { readEnvFile } from "./dotenv.js";
 import { parseLogLevel, type LogLevel } from "./log.js";
 
@@ -51,8 +51,8 @@ export interface ServerConfig {
   patchMaxBytes: number;
   /** Login-Name des ersten Admins (`QUINE_BOOTSTRAP_ADMIN`, Entscheidung 0017); nur wirksam, solange es noch keinen Benutzer gibt */
   bootstrapAdmin: string | undefined;
-  /** Rolle neuer Benutzer (`QUINE_DEFAULT_ROLE`: admin | member | viewer, Standard viewer) */
-  defaultRole: UserRole;
+  /** Rolle neuer Benutzer (`QUINE_DEFAULT_ROLE`: admin | maintainer | member | viewer, Standard viewer) */
+  defaultRole: Role;
   /** `QUINE_TRUST_PROXY=1`: `X-Forwarded-For` gilt als Quelle eines Anmeldeversuchs (nur hinter einem vertrauenswürdigen Reverse-Proxy); Standard aus */
   trustProxy: boolean;
   /** Logstufe des Servers und der Plugins (`QUINE_LOG_LEVEL`: debug | info | warn | error, Standard info); `debug` zeigt u. a. die Octokit-Zeilen */
@@ -138,16 +138,14 @@ function scmNameFrom(raw: string | undefined): string {
   return name.includes("/") ? name : `@quine/plugin-scm-${name}`;
 }
 
-const ROLES: readonly UserRole[] = ["admin", "member", "viewer"];
-
-/** `QUINE_DEFAULT_ROLE`: admin, member oder viewer (Standard viewer); alles andere ist ein Startfehler. */
-function roleFrom(raw: string | undefined): UserRole {
+/** `QUINE_DEFAULT_ROLE`: admin, maintainer, member oder viewer (Standard viewer); alles andere ist ein Startfehler. */
+function roleFrom(raw: string | undefined): Role {
   if (raw === undefined || raw.trim() === "") return "viewer";
   const role = raw.trim().toLowerCase();
-  if (!(ROLES as readonly string[]).includes(role)) {
-    throw new Error(`QUINE_DEFAULT_ROLE: "${raw}" ist keine Rolle (erlaubt: admin, member, viewer)`);
+  if (!(ALL_ROLES as readonly string[]).includes(role)) {
+    throw new Error(`QUINE_DEFAULT_ROLE: "${raw}" ist keine Rolle (erlaubt: admin, maintainer, member, viewer)`);
   }
-  return role as UserRole;
+  return role as Role;
 }
 
 function intFrom(env: Env, name: string, fallback: number, min: number): number {

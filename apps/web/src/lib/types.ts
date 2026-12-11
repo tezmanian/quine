@@ -1,9 +1,35 @@
 import type { AgentEvent, Plan, Project, Run, Task } from "@quine/plugin-sdk";
 
+/** Summe der Kosten einer Aufgabe (`TaskView.usage`, Entscheidung 0035): Beträge in USD, Schätzung zum API-Preis */
+export interface UsageTotals {
+  runs: number;
+  tokens: number;
+  costUsd: number;
+  /** mindestens ein Lauf hat Tokens, aber keine Kostenangabe */
+  incomplete: boolean;
+  byStage: Record<string, { runs: number; tokens: number; costUsd: number }>;
+  byModel: Record<string, { tokens: number; costUsd: number }>;
+}
+
+/** Übersicht der Kosten eines Projekts (`GET /api/projects/:id/usage`); Tage JJJJ-MM-TT in UTC */
+export interface ProjectUsageView {
+  projectId: string;
+  from?: string;
+  to?: string;
+  total: UsageTotals;
+  byDay: { day: string; runs: number; tokens: number; costUsd: number; incomplete: boolean }[];
+  byStage: { stage: string; runs: number; tokens: number; costUsd: number; incomplete: boolean }[];
+  byModel: { model: string; tokens: number; costUsd: number }[];
+  /** Die teuersten Aufgaben, absteigend (höchstens fünf); `title`: `null`, wenn die Aufgabe nicht mehr existiert */
+  topTasks: { taskId: string; title: string | null; runs: number; tokens: number; costUsd: number; incomplete: boolean }[];
+}
+
 /** Aufgabe, wie die API des Servers sie ausliefert (`blockedBy`, `externalBlockers` und der PR des jüngsten Laufs kommen dazu). */
 export type TaskView = Task & {
   /** `ignorable`: Der Blocker ist abgebrochen, abgelehnt oder fehlgeschlagen und darf ignoriert werden (Entscheidung 0028); fehlt bei älteren Servern */
   blockedBy: { id: string; status: string; ignorable?: boolean }[];
+  /** Summe der Kosten der Läufe; fehlt ohne Angaben und bei älteren Servern */
+  usage?: UsageTotals;
   /** Wer wann welche Abhängigkeit ignoriert hat; fehlt bei älteren Servern */
   ignoredLog?: { dependencyId: string; by: string; at: string }[];
   /** Entscheidungs-Labels im Ticket, die länger als eine Runde nicht angewendet werden konnten (mit Grund); fehlt bei älteren Servern */
@@ -14,6 +40,8 @@ export type TaskView = Task & {
   createdByName?: string;
   /** `ci`: letzter bekannter CI-Zustand des PR; fehlt, solange der Server ihn nicht liefert */
   pullRequest?: { number: number; url: string; ci?: "running" | "failed" | "passed" };
+  /** PR-Gruppe (Entscheidung 0039): ein Pull Request je Repo; fehlt, bis der Server sie liefert (Baustein B/C), und bei älteren Servern */
+  prGroup?: { repo: string; number: number; url: string; ci?: "running" | "failed" | "passed"; merged?: boolean }[];
   /** Start des laufenden Laufs (ISO); fehlt, wenn kein Lauf läuft */
   runningSince?: string;
   /** Auto-Merge (Entscheidung 0030): warum der PR in der Prüfung (noch) nicht automatisch gemergt wird; fehlt ohne Grund und bei älteren Servern */
@@ -28,7 +56,36 @@ export type TaskView = Task & {
   archive?: { mode: "manual" | "auto"; at: string; by?: string };
   /** Zugewiesene Worker des Projekts und ob einer erreichbar ist (letzte Meldung höchstens 10 Minuten alt); fehlt ohne Zuweisung und bei älteren Servern */
   workerAssignment?: WorkerAssignment;
+  /** Warum die wartende Aufgabe (`queued`/`planning`) noch nicht startet; fehlt, wenn sie startbar ist und bei älteren Servern */
+  waitReason?: WaitReason;
 };
+
+/** Grund, warum eine Aufgabe wartet (Server: `wait-reason.ts`); die Texte stehen in `messages/<sprache>/queue.json` */
+export type WaitReason =
+  | { code: "paused-project" | "paused-task" | "no-worker"; params: Record<string, never> }
+  | { code: "worker-not-assigned"; params: { allowed: string[] } }
+  | { code: "project-limit"; params: { max: number; running: number } }
+  | { code: "agent-limit"; params: { until?: string } }
+  | { code: "dependency-open"; params: { dependencies: { id: string; title: string; status: string }[] } }
+  | { code: "external-blocker"; params: { blockers: string[] } }
+  | { code: "no-worker-free"; params: { workers: { workerId: string; capacity: number; busyWith: { taskId: string; runId: string; kind: string }[] }[] } };
+
+export interface QueueEntry {
+  taskId: string;
+  projectId: string;
+  title: string;
+  status: string;
+  priority: number;
+  createdAt: string;
+  waitReason?: WaitReason;
+}
+
+/** Antwort von `GET /api/queue` */
+export interface QueueView {
+  workers: { workerId: string; reachable: boolean; capacity: number; busy: number; jobs: { taskId: string; runId: string; kind: string; startedAt: string }[] }[];
+  running: QueueEntry[];
+  waiting: QueueEntry[];
+}
 
 /** Zuweisung eines Projekts an Worker (`workers.allowed`) */
 export interface WorkerAssignment {
@@ -60,7 +117,106 @@ export interface PluginSummary {
   configSchema?: Record<string, unknown>;
   /** Nur Name und gesetzt/nicht gesetzt, nie der Wert */
   secrets?: { name: string; set: boolean }[];
+  /** Nur bei auth-Plugins (Aussperr-Schutz): eingeschaltet, wirksam, gibt es einen Admin; älterer Server: fehlt */
+  authStatus?: AuthStatus;
+  /** Nur bei Agent-Plugins (`quine-plugin.json`, Entscheidung 0036): was das Plugin kann; fehlt = alles erlaubt */
+  capabilities?: PluginCapabilities;
 }
+
+/** Fähigkeiten eines Agent-Plugins (Entscheidung 0036, Abschnitt 8) */
+export interface PluginCapabilities {
+  /** Muster (RegExp-Quelltext) erlaubter Modellnamen */
+  models?: string[];
+  efforts?: string[];
+  skills?: boolean;
+  subagents?: boolean;
+}
+
+export const AGENT_ROLE_IDS = ["planner", "plan-critic", "answerer", "implementer", "ci-fixer", "conflict-resolver", "reviewer", "learner"] as const;
+export type AgentRoleId = (typeof AGENT_ROLE_IDS)[number];
+export const AGENT_FIELDS = ["name", "plugin", "model", "effort", "focus", "prompt", "skills", "invokeSkills", "subagents", "maxSubagents", "enabled"] as const;
+export type AgentField = (typeof AGENT_FIELDS)[number];
+
+/** Vererbbare Felder eines Agenten (wirksame Werte bzw. Standard einer Rolle) */
+export interface AgentFields {
+  name: string;
+  plugin: string;
+  model: string;
+  effort: "" | "low" | "medium" | "high";
+  focus: string;
+  prompt: string;
+  skills: string;
+  invokeSkills: boolean;
+  subagents: "off" | "on";
+  maxSubagents: number;
+  enabled: boolean;
+}
+
+/** Abgleich der Skills eines Agenten mit dem Repo des Projekts (Stand des zuletzt gelaufenen Jobs) */
+export interface SkillsCheck {
+  available: string[];
+  missing: string[];
+  /** false: noch kein Job hat die Skills des Repos gemeldet */
+  known: boolean;
+  checkedAt?: string;
+}
+
+/** Kosten eines Agenten (0035); der Server liefert sie noch nicht, die Web-UI zeigt sie nur, wenn sie da sind */
+export interface AgentUsage {
+  costUsd?: number;
+  tokens?: number;
+  runs?: number;
+}
+
+/** Wirksamer Agent eines Projekts (`GET /api/projects/:id/agents`) */
+export interface AgentView extends AgentFields {
+  id: string;
+  role: AgentRoleId;
+  hash: string;
+  /** Felder, die das Projekt überschreibt („angepasst“) */
+  overridden: AgentField[];
+  skillsCheck?: SkillsCheck;
+  usage?: AgentUsage;
+}
+
+/** Vom Server ignorierte Felder (Plugin kann sie nicht), mit Grund */
+export interface IgnoredField {
+  agentId: string;
+  field: AgentField;
+  reason: string;
+}
+
+export interface AgentsView {
+  projectId: string;
+  /** true: eigene Liste fehlt, es gelten die Standards */
+  inherited: boolean;
+  agents: AgentView[];
+  skillSources: { paths: string[]; names: string[] };
+  defaults: Record<AgentRoleId, AgentFields>;
+  problems: string[];
+  ignored?: IgnoredField[];
+}
+
+export interface AgentDefaultsView {
+  defaults: Record<AgentRoleId, AgentFields>;
+  roles: AgentRoleId[];
+  ignored?: IgnoredField[];
+}
+
+/** Eintrag der Liste eines Projekts: Kennung, Rolle und nur die überschriebenen Felder */
+export type ProjectAgentEntry = { id: string; role: AgentRoleId } & Partial<AgentFields>;
+
+export interface AuthStatus {
+  enabled: boolean;
+  effective: boolean;
+  hasAdmin: boolean;
+  bootstrapAdmin: boolean;
+}
+
+export const LOCAL_AUTH_PLUGIN = "@quine/plugin-auth-local";
+
+/** Schaltet man dieses auth-Plugin jetzt ein, würde sich niemand mehr anmelden können (kein Admin, kein Bootstrap). */
+export const lacksAdmin = (status: AuthStatus | undefined): boolean => status !== undefined && !status.hasAdmin && !status.bootstrapAdmin;
 
 export interface PluginConfigView {
   name: string;
@@ -70,9 +226,9 @@ export interface PluginConfigView {
 }
 
 /** Lauf, wie `GET /api/runs/:id` ihn liefert: mit Angabe zum Patch (Datei im Datenordner des Servers) oder `null`. */
-/** `model` und `effort`: womit der Server den Lauf vergeben hat (fehlt: Standard des Agents oder ältere Läufe) */
-/** `usage`: letzte Meldung des Agenten zu Tokens, Kosten und Modellen (Entscheidung 0035); keine Anzeige in der Web-UI vor Baustein B */
-export type RunView = Run & { usage?: { stage: string; at: string; tokens?: number; costUsd?: number; models?: { model: string; input?: number; output?: number; cacheRead?: number; cacheWrite?: number; costUsd?: number }[] } | null; patch: { bytes: number; createdAt: string } | null; model?: string; effort?: "low" | "medium" | "high" };
+/** `model`, `effort`: womit der Server den Lauf vergeben hat (fehlt: Standard des Agents oder ältere Läufe); `agentId`, `role`, `hash`, `projectId`: Agent und Hash seiner Konfiguration (Entscheidung 0036 A) */
+/** `usage`: letzte Meldung des Agenten zu Tokens, Kosten und Modellen (Entscheidung 0035, Baustein B zeigt sie) */
+export type RunView = Run & { usage?: { stage: string; at: string; tokens?: number; costUsd?: number; models?: { model: string; input?: number; output?: number; cacheRead?: number; cacheWrite?: number; costUsd?: number }[] } | null; patch: { bytes: number; createdAt: string } | null; model?: string; effort?: "low" | "medium" | "high"; projectId?: string; role?: string; agentId?: string; hash?: string };
 
 export type { AgentEvent, Plan, Project, Run, Task };
 
@@ -114,7 +270,7 @@ export interface StringSettingDef extends SettingDefBase {
   type: "string";
   default: string;
   maxLength: number;
-  format?: "repo-path" | "skill-list" | "worker-list" | "model-name";
+  format?: "repo-path" | "skill-list" | "worker-list" | "model-name" | "path-list";
   /** Mehrzeiliger Text (Textarea) */
   multiline?: boolean;
 }
@@ -290,6 +446,7 @@ export type UiActionName =
   | "manageProjects"
   | "configurePlugins"
   | "saveSettings"
+  | "configureAgents"
   | "checkNetwork"
   | "deletePatch"
   | "manageUsers"
@@ -439,7 +596,7 @@ export interface ImportCounts {
 }
 
 export interface SkippedEntry {
-  kind: "project" | "task" | "plan" | "run" | "user" | "plugin";
+  kind: "project" | "task" | "plan" | "run" | "user" | "plugin" | "agent";
   id: string;
   reason: string;
 }
@@ -522,3 +679,8 @@ export interface VersionInfo {
     error?: string;
   };
 }
+
+/** Abgleich der Skills eines Agenten mit dem Repo (Entscheidung 0036 A): Stand des zuletzt gelaufenen Jobs im Standard-Branch; `known: false` = noch nicht geprüft */
+export type AgentSkillsCheck = { available: string[]; missing: string[]; known: boolean; checkedAt?: string };
+/** Vom Worker gemeldete Skill-Ordner und -Namen des Projekts (`GET /api/projects/:id/agents`, Feld `skillSources`) */
+export type ProjectSkillSources = { paths: string[]; names: string[] };

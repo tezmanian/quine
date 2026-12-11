@@ -146,6 +146,24 @@ export function parseSkills(values: Record<string, unknown>): SkillSettings {
   return { planner: parseSkillRule(values["skills.planner"]), "plan-critic": parseSkillRule(values["skills.plan-critic"]), implementer: parseSkillRule(values["skills.implementer"]), reviewer: parseSkillRule(values["skills.reviewer"]) };
 }
 
+/** Standard von `skills.paths` (Server: `DEFAULT_SKILL_PATHS`) */
+export const DEFAULT_SKILL_PATHS: readonly string[] = [".claude/skills", ".agents/skills"];
+export const MAX_SKILL_PATHS = 5;
+const SAFE_SKILL_DIR = /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/;
+
+/**
+ * `skills.paths` lesen: Komma-Liste relativer Ordner (höchstens 5, ohne `..`, ohne Duplikate). Nicht gesetzt = Standard.
+ * Ein ungültiger Wert ergibt eine leere Liste (fail closed: keine Skills; der Server prüft schon).
+ */
+export function parseSkillPaths(raw: unknown): string[] {
+  if (raw === undefined) return [...DEFAULT_SKILL_PATHS];
+  if (typeof raw !== "string" || raw.length > 1000) return [];
+  const parts = raw.split(",").map((p) => p.trim());
+  if (parts.some((p) => p === "" || p.startsWith("/") || !SAFE_SKILL_DIR.test(p) || p.split("/").some((seg) => seg === "." || seg === ".."))) return [];
+  const unique = [...new Set(parts)];
+  return unique.length > MAX_SKILL_PATHS ? [] : unique;
+}
+
 /** Werte, die der Worker ohne UI hat. */
 export interface SettingsBase {
   concurrency: { value: number; source: SettingSource };
@@ -172,6 +190,8 @@ export interface SettingsReader {
   prompts(projectId: string): PromptSettings;
   /** `skills.*` für ein Projekt (ohne Wert: `all`) */
   skills(projectId: string): SkillSettings;
+  /** `skills.paths` für ein Projekt (ohne Wert: `.claude/skills`, `.agents/skills`) */
+  skillPaths?(projectId: string): string[];
   /**
    * Aktuellen Stand holen; wirft nie. Mit `maxAgeMs` nur, wenn die letzte Abfrage länger her ist (für Plätze, die gerade
    * nichts abholen dürfen); ohne Angabe immer (vor jedem `claim`).
@@ -197,12 +217,13 @@ interface UiValues {
   setup: Record<string, SetupSettings>;
   prompts: Record<string, PromptSettings>;
   skills: Record<string, SkillSettings>;
+  skillPaths: Record<string, string[]>;
 }
 
 const isInt = (v: unknown, min: number, max = Number.MAX_SAFE_INTEGER): v is number => typeof v === "number" && Number.isInteger(v) && v >= min && v <= max;
 
 export class WorkerSettings implements SettingsReader {
-  private ui: UiValues = { concurrency: null, timeoutMs: null, snapshotIntervalMs: null, projects: {}, patternModes: {}, checks: {}, setup: {}, prompts: {}, skills: {} };
+  private ui: UiValues = { concurrency: null, timeoutMs: null, snapshotIntervalMs: null, projects: {}, patternModes: {}, checks: {}, setup: {}, prompts: {}, skills: {}, skillPaths: {} };
   private timer: NodeJS.Timeout | undefined;
   private inflight: Promise<void> | undefined;
   private failing = false;
@@ -272,6 +293,11 @@ export class WorkerSettings implements SettingsReader {
   /** `prompts.*` des Projekts: Projektwerte, sonst leer */
   prompts(projectId: string): PromptSettings {
     return this.ui.prompts[projectId] ?? DEFAULT_PROMPTS;
+  }
+
+  /** `skills.paths` des Projekts: Projektwert, sonst Standard */
+  skillPaths(projectId: string): string[] {
+    return this.ui.skillPaths[projectId] ?? [...DEFAULT_SKILL_PATHS];
   }
 
   /** `skills.*` des Projekts: Projektwerte, sonst `all` */
@@ -369,6 +395,7 @@ export class WorkerSettings implements SettingsReader {
     const setup: Record<string, SetupSettings> = {};
     const prompts: Record<string, PromptSettings> = {};
     const skills: Record<string, SkillSettings> = {};
+    const skillPaths: Record<string, string[]> = {};
     for (const [id, values] of Object.entries(reply.projects ?? {})) {
       const interval = values["snapshot.intervalMs"];
       if (isInt(interval, 0)) projects[id] = interval;
@@ -377,6 +404,7 @@ export class WorkerSettings implements SettingsReader {
       if (Object.keys(values).some((k) => k.startsWith("sandbox."))) setup[id] = parseSetup(values);
       if (Object.keys(values).some((k) => k.startsWith("prompts."))) prompts[id] = parsePrompts(values);
       if (Object.keys(values).some((k) => k.startsWith("skills."))) skills[id] = parseSkills(values);
+      if (values["skills.paths"] !== undefined) skillPaths[id] = parseSkillPaths(values["skills.paths"]);
     }
     return {
       concurrency: isInt(v["worker.concurrency"], 1, 1000) ? v["worker.concurrency"] : null,
@@ -388,6 +416,7 @@ export class WorkerSettings implements SettingsReader {
       setup,
       prompts,
       skills,
+      skillPaths,
     };
   }
 }

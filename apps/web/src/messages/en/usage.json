@@ -1,0 +1,34 @@
+{
+  "usage": {
+    "title": "Costs",
+    "description": "API price (estimate) of the runs of the last 30 days. Nothing is billed at this price on a subscription.",
+    "subscriptionHint": "Nothing is billed on a subscription; the amount is an estimate at API prices.",
+    "apiPrice": "API price (estimate)",
+    "tokens": "Tokens",
+    "runs": "Runs",
+    "runsCount": "{count} runs",
+    "incomplete": "incomplete",
+    "incompleteHint": "Some runs report no cost; the total is incomplete.",
+    "total": "Total so far",
+    "loadError": "The costs could not be loaded.",
+    "none": "No runs with cost data in this period.",
+    "byDay": "By day",
+    "byStage": "By stage",
+    "byModel": "By model",
+    "topTasks": "Most expensive tasks",
+    "day": "Day",
+    "stage": "Stage",
+    "model": "Model",
+    "task": "Task",
+    "deletedTask": "(deleted task)",
+    "stages": {
+      "plan": "Plan",
+      "plan-review": "Plan review",
+      "build": "Implementation",
+      "ci-fix": "CI repair",
+      "conflict-fix": "Conflict resolution",
+      "review": "Review",
+      "learner": "Learning run"
+    }
+  }
+}

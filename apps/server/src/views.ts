@@ -1,6 +1,7 @@
 import type { Id, Run, StorageProvider, Task, TaskStatus } from "@quine/plugin-sdk";
 import { SYNCABLE, canIgnore } from "./dependencies.js";
 import type { IgnoredEntry } from "./dependency-ignore-log.js";
+import type { WaitReason } from "./wait-reason.js";
 import type { RunUsageEntry, UsageTotals } from "./run-usage.js";
 import { latestPullRequest, type PullRequestRef } from "./pull-requests.js";
 
@@ -36,6 +37,8 @@ export type TaskView = Task & {
   paused?: { at: string; by: string };
   /** Herkunft der Archivierung (nur wenn `archived`): von Hand (`at`, `by`) oder automatisch (`at` = Ende der Frist) */
   archive?: ArchiveInfo;
+  /** Warum die Aufgabe (`queued`/`planning`) noch nicht startet; fehlt, wenn sie startbar ist oder nicht wartet. Code und Parameter, die Texte stehen in der Web-UI */
+  waitReason?: WaitReason;
   /** Zugewiesene Worker des Projekts (`workers.allowed`) und ob einer davon erreichbar ist; nur gesetzt, wenn die Liste nicht leer ist */
   workerAssignment?: { allowed: string[]; reachable: boolean };
   /** Kosten (Entscheidung 0035): Summe der gemeldeten Läufe; nur in der Einzelansicht und nur, wenn es Meldungen gibt */

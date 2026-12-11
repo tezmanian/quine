@@ -129,6 +129,26 @@ export interface ClarificationInfo {
   unverified: number;
 }
 
+/**
+ * Beschreibung des Agenten dieses Jobs (Entscheidung 0036 A): Modell und Aufwand wie bisher, dazu Kennung, Rolle, Schwerpunkt,
+ * Zusatz-Prompt, Skills und Hash der wirksamen Konfiguration. Ältere Server liefern nur `model`/`effort` (dann gelten `prompts.*`/`skills.*`).
+ */
+export interface ClaimAgent {
+  model?: string;
+  effort?: string;
+  agentId?: string;
+  name?: string;
+  role?: string;
+  plugin?: string;
+  focus?: string;
+  /** Zusatz-Prompt des Agenten (ersetzt für diesen Job `prompts.<rolle>`) */
+  prompt?: string;
+  /** Wie `skills.<rolle>`: `all`, `none` oder Komma-Liste */
+  skills?: string;
+  invokeSkills?: boolean;
+  hash?: string;
+}
+
 export interface ClaimResponse {
   job: Job;
   run: Run;
@@ -140,7 +160,7 @@ export interface ClaimResponse {
   /** Optional: ältere Server liefern es nicht (dann wie `record: false`) */
   decisions?: DecisionsSettings;
   /** Optional: Modell und Aufwand der Rolle dieses Jobs laut Server (Projekt vor global); ältere Server liefern es nicht, ein leerer Wert fehlt */
-  agentOptions?: { model?: string; effort?: string };
+  agentOptions?: ClaimAgent;
   /** Nur bei review-Jobs (Entscheidung 0022, Baustein C): der zu prüfende Commit und der Basis-Branch des Pull Requests */
   review?: { headSha: string; base: string; /** CI-Ergebnis des Kopfs (Jobs mit Status/Ergebnis); ältere Server liefern es nicht */ ci?: { runs: { name: string; status: string; conclusion?: string }[] } };
   /** Nur bei plan-review-Jobs (Entscheidung 0029 C): der zu bewertende Plan, die Nummer des Prüfers (1..critics) und die Runde */
@@ -322,6 +342,11 @@ export class ServerApi {
   async heartbeat(jobId: string, lockToken: string): Promise<{ lockedUntil?: string; cancel: boolean }> {
     const res = await this.request("POST", `/worker/jobs/${encodeURIComponent(jobId)}/heartbeat`, { lockToken });
     return res.json as { lockedUntil?: string; cancel: boolean };
+  }
+
+  /** Meldet die im Standard-Branch gefundenen Skill-Namen (Abgleich je Projekt); ältere Server antworten 404 */
+  async reportSkills(jobId: string, lockToken: string, payload: { names: string[]; paths: string[]; sha?: string }): Promise<void> {
+    await this.request("POST", `/worker/jobs/${encodeURIComponent(jobId)}/skills`, { lockToken, ...payload });
   }
 
   async complete(jobId: string, lockToken: string, result?: CompleteResult): Promise<void> {

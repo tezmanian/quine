@@ -1,0 +1,108 @@
+import { describe, expect, it } from "vitest";
+import type { Project, Task } from "@quine/plugin-sdk";
+import { waitReasonOf, type WaitReasonInput, type WorkerSlots } from "../src/wait-reason.js";
+
+const task = (over: Partial<Task> = {}): Task => ({ id: "t1", projectId: "p1", title: "T", body: "", source: { kind: "chat" }, status: "queued", priority: 1, dependsOn: [], createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", ...over });
+const project = (over: Partial<Project> = {}): Project => ({ id: "p1", name: "P", repoUrl: "x", scmPlugin: "scm", automation: "autopilot", intakeLabel: "quine", maxParallelRuns: 2, ...over });
+const worker = (over: Partial<WorkerSlots> = {}): WorkerSlots => ({ workerId: "w1", reachable: true, capacity: 1, jobs: [], ...over });
+const input = (over: Partial<WaitReasonInput> = {}): WaitReasonInput => ({
+  task: task(),
+  project: project(),
+  runs: [],
+  projectLoad: 0,
+  projectPaused: false,
+  taskPaused: false,
+  allowedWorkers: [],
+  workers: [worker()],
+  openDependencies: [],
+  externalBlockers: [],
+  planEarly: false,
+  ...over,
+});
+
+describe("waitReasonOf", () => {
+  it("startbar: kein Grund", () => {
+    expect(waitReasonOf(input())).toBeUndefined();
+  });
+
+  it("andere Status und laufende Läufe warten nicht", () => {
+    expect(waitReasonOf(input({ task: task({ status: "running" }), projectPaused: true }))).toBeUndefined();
+    expect(waitReasonOf(input({ task: task({ status: "planning" }), runs: [{ status: "running" }], projectPaused: true }))).toBeUndefined();
+  });
+
+  it("kein Worker frei: nennt die belegenden Aufgaben", () => {
+    const busy = worker({ jobs: [{ taskId: "x", runId: "r", kind: "build" }] });
+    expect(waitReasonOf(input({ workers: [busy] }))).toEqual({ code: "no-worker-free", params: { workers: [{ workerId: "w1", capacity: 1, busyWith: [{ taskId: "x", runId: "r", kind: "build" }] }] } });
+    // ein freier Platz bei einem anderen Worker genügt
+    expect(waitReasonOf(input({ workers: [busy, worker({ workerId: "w2" })] }))).toBeUndefined();
+    // mehr Plätze als Jobs
+    expect(waitReasonOf(input({ workers: [{ ...busy, capacity: 2 }] }))).toBeUndefined();
+  });
+
+  it("kein Worker erreichbar", () => {
+    expect(waitReasonOf(input({ workers: [] }))?.code).toBe("no-worker");
+    expect(waitReasonOf(input({ workers: [worker({ reachable: false })] }))?.code).toBe("no-worker");
+  });
+
+  it("Worker-Zuordnung passt nicht", () => {
+    expect(waitReasonOf(input({ allowedWorkers: ["stark"] }))).toEqual({ code: "worker-not-assigned", params: { allowed: ["stark"] } });
+    expect(waitReasonOf(input({ allowedWorkers: ["stark"], workers: [worker({ workerId: "stark", reachable: false })] }))?.code).toBe("worker-not-assigned");
+    expect(waitReasonOf(input({ allowedWorkers: ["stark"], workers: [worker({ workerId: "stark" })] }))).toBeUndefined();
+  });
+
+  it("maxParallelRuns des Projekts", () => {
+    expect(waitReasonOf(input({ projectLoad: 2 }))).toEqual({ code: "project-limit", params: { max: 2, running: 2 } });
+    expect(waitReasonOf(input({ projectLoad: 1 }))).toBeUndefined();
+  });
+
+  it("Abhängigkeit offen", () => {
+    const dep = { id: "d1", title: "Vorher", status: "running" as const };
+    expect(waitReasonOf(input({ openDependencies: [dep] }))).toEqual({ code: "dependency-open", params: { dependencies: [dep] } });
+    // planEarly: die Planung wartet nicht, der Build schon
+    expect(waitReasonOf(input({ task: task({ status: "planning" }), openDependencies: [dep], planEarly: true }))).toBeUndefined();
+    expect(waitReasonOf(input({ openDependencies: [dep], planEarly: true }))?.code).toBe("dependency-open");
+  });
+
+  it("Aufgabe pausiert", () => {
+    expect(waitReasonOf(input({ taskPaused: true }))).toEqual({ code: "paused-task", params: {} });
+  });
+
+  it("Projekt pausiert", () => {
+    expect(waitReasonOf(input({ projectPaused: true }))).toEqual({ code: "paused-project", params: {} });
+  });
+
+  it("Limit des Agenten bis …", () => {
+    expect(waitReasonOf(input({ runs: [{ status: "limit-paused" }], limitUntil: "2026-01-01T12:00:00Z" }))).toEqual({ code: "agent-limit", params: { until: "2026-01-01T12:00:00Z" } });
+    expect(waitReasonOf(input({ runs: [{ status: "limit-paused" }] }))).toEqual({ code: "agent-limit", params: {} });
+  });
+
+  it("externer Blocker", () => {
+    expect(waitReasonOf(input({ externalBlockers: ["#7"] }))).toEqual({ code: "external-blocker", params: { blockers: ["#7"] } });
+  });
+
+  it("Vorrang wie im Scheduler: Projektpause vor Aufgabenpause vor Zuordnung vor Limit vor Abhängigkeit vor Worker", () => {
+    const dep = { id: "d1", title: "x", status: "queued" as const };
+    const all = input({ projectPaused: true, taskPaused: true, allowedWorkers: ["a"], projectLoad: 5, runs: [{ status: "limit-paused" }], openDependencies: [dep], externalBlockers: ["#1"], workers: [] });
+    const codes: string[] = [];
+    let current = all;
+    for (const patch of [
+      { projectPaused: false },
+      { taskPaused: false },
+      { allowedWorkers: [] },
+      { projectLoad: 0 },
+      { runs: [] },
+      { openDependencies: [] },
+      { externalBlockers: [] },
+    ] as Partial<WaitReasonInput>[]) {
+      codes.push(waitReasonOf(current)?.code ?? "none");
+      current = { ...current, ...patch };
+    }
+    codes.push(waitReasonOf(current)?.code ?? "none");
+    expect(codes).toEqual(["paused-project", "paused-task", "worker-not-assigned", "project-limit", "agent-limit", "dependency-open", "external-blocker", "no-worker"]);
+  });
+
+  it("Job schon vergeben (Lauf queued): nur der Worker fehlt", () => {
+    const dep = { id: "d1", title: "x", status: "queued" as const };
+    expect(waitReasonOf(input({ runs: [{ status: "queued" }], openDependencies: [dep] }))).toBeUndefined();
+  });
+});

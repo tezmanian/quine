@@ -84,6 +84,8 @@
     "history": "History"
   },
   "timeline": {
+    "usageTokens": "{tokens} tokens",
+    "usageCost": "API price (estimate) ≈ {cost}",
     "created": "Task created",
     "createdBy": "Task created by {name}",
     "runStarted": "Run {phase} started",

@@ -2,10 +2,11 @@ import { createHash, randomBytes } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { z } from "zod";
-import type { Id, Logger, UserRole } from "@quine/plugin-sdk";
+import type { Id, Logger } from "@quine/plugin-sdk";
 import type { Actor } from "./auth.js";
 import { ApiError, notFound } from "./errors.js";
 import { uuidv7 } from "./ids.js";
+import { ROLES, minRole, rankOf, type Role } from "./roles.js";
 
 /**
  * Persönliche API-Tokens (Entscheidung 0032, Regel 2). Die Datei `<dataDir>/api-tokens.json` speichert nur den SHA-256-Hash des
@@ -25,15 +26,13 @@ export const LAST_USED_WRITE_MS = 60_000;
 /** Abgelaufene Einträge bleiben noch so lange sichtbar, dann räumt das nächste Schreiben sie weg. */
 const EXPIRED_KEEP_MS = 30 * 86_400_000;
 
-const RANK: Record<UserRole, number> = { viewer: 0, member: 1, admin: 2 };
-const ROLES = ["viewer", "member", "admin"] as const;
 
 const recordSchema = z.object({
   id: z.string().min(1),
   hash: z.string().regex(/^[0-9a-f]{64}$/),
   name: z.string(),
   userId: z.string().min(1),
-  role: z.enum(ROLES),
+  role: z.enum(ROLES as [Role, ...Role[]]),
   createdAt: z.string(),
   expiresAt: z.string(),
   lastUsedAt: z.string().optional(),
@@ -50,7 +49,7 @@ export interface ApiTokenInfo {
   /** Anzeigename des Besitzers (nur für `admin`-Listen sinnvoll) */
   ownerName?: string;
   /** Höchstrolle des Tokens */
-  role: UserRole;
+  role: Role;
   createdAt: string;
   expiresAt: string;
   lastUsedAt?: string;
@@ -60,7 +59,7 @@ export interface ApiTokenInfo {
 
 export interface TokenUser {
   displayName: string;
-  role: UserRole;
+  role: Role;
   disabled: boolean;
 }
 
@@ -70,6 +69,8 @@ export interface ApiTokenDeps {
   now: () => Date;
   /** Benutzer nachschlagen (Rolle und Sperre gelten bei jedem Aufruf neu) */
   users: (id: string) => Promise<TokenUser | undefined>;
+  /** Höchste Rolle, die der Benutzer beim Anlegen vergeben darf (Standard: seine globale Rolle; Entscheidung 0038 Abschnitt 5: auch Rollen in Projekten zählen) */
+  ceiling?: (actor: Actor) => Role;
 }
 
 /** Ergebnis von `authenticate`: Akteur mit der wirksamen Rolle (kleinere von Token und Benutzer) und das Token. */
@@ -80,12 +81,11 @@ export interface TokenAuth {
 
 export const hashApiToken = (token: string): string => createHash("sha256").update(token).digest("hex");
 
-export const minRole = (a: UserRole, b: UserRole): UserRole => (RANK[a] <= RANK[b] ? a : b);
 
 export const createTokenBody = z
   .object({
     name: z.string().trim().min(1, "Name ist Pflicht").max(MAX_NAME),
-    role: z.enum(ROLES).default("viewer"),
+    role: z.enum(ROLES as [Role, ...Role[]]).default("viewer"),
     expiresInDays: z.number().int().min(1).max(MAX_TOKEN_DAYS).default(DEFAULT_TOKEN_DAYS),
   })
   .strict();
@@ -101,12 +101,12 @@ export class ApiTokenStore {
     this.file = join(deps.dataDir, "api-tokens.json");
   }
 
-  /** Legt ein Token an. Die Höchstrolle darf die eigene Rolle nicht übersteigen. Das Klartext-Token steht nur in dieser Antwort. */
+  /** Legt ein Token an. Die Höchstrolle darf die eigene (höchste) Rolle nicht übersteigen. Das Klartext-Token steht nur in dieser Antwort. */
   async create(actor: Actor, input: z.infer<typeof createTokenBody>): Promise<{ token: string; info: ApiTokenInfo }> {
     if (actor.id === "system") {
       throw new ApiError(400, "tokens_need_user", "API-Tokens gehören einem angemeldeten Benutzer; mit dem UI-Token allein (Benutzer system) gibt es keine");
     }
-    if (RANK[input.role] > RANK[actor.role]) {
+    if (rankOf(input.role) > rankOf(this.deps.ceiling?.(actor) ?? actor.role)) {
       throw new ApiError(403, "role_too_high", "Die Höchstrolle eines Tokens darf die eigene Rolle nicht übersteigen");
     }
     const token = `${API_TOKEN_PREFIX}${randomBytes(32).toString("base64url")}`;
@@ -179,7 +179,7 @@ export class ApiTokenStore {
     const user = await this.deps.users(record.userId);
     if (!user || user.disabled) return undefined;
     this.touch(record, nowMs);
-    return { actor: { id: record.userId, displayName: user.displayName, role: minRole(record.role, user.role) }, token: { id: record.id, name: record.name } };
+    return { actor: { id: record.userId, displayName: user.displayName, role: minRole(record.role, user.role), userRole: user.role, tokenMax: record.role }, token: { id: record.id, name: record.name } };
   }
 
   /** `lastUsedAt` sofort im Speicher, in die Datei höchstens einmal je Minute und Token; Fehler stören den Aufruf nicht. */

@@ -12,6 +12,12 @@ export interface UiClient {
   /** Sitzung, an die die Verbindung gebunden ist (nur mit auth-Plugin und Sitzungs-Ticket) */
   sessionId?: string;
   userId?: string;
+  /**
+   * Darf der Client Nachrichten dieses Projekts sehen (Entscheidung 0038: Sichtbarkeit)? Fehlt die Funktion, bekommt er alles
+   * (kein auth-Plugin, oder Verbindung nur mit UI-Token). `undefined` = Nachricht ohne Projekt (z. B. `server.error`).
+   * Wird bei jeder Nachricht neu gefragt: Eine Rollenänderung bei offener Verbindung gilt spätestens beim nächsten Ereignis.
+   */
+  canSee?: (projectId: string | undefined) => Promise<boolean>;
   close?(code: number, reason: string): void;
 }
 
@@ -30,15 +36,49 @@ export class EventHub {
     return this.clients.size;
   }
 
+  private projectOf: ((message: UiMessage) => Promise<string | undefined>) | undefined;
+  /** Filter-Aufträge laufen nacheinander, damit die Reihenfolge der Nachrichten je Client bleibt */
+  private filterChain: Promise<void> = Promise.resolve();
+
+  /** Setzt, wie das Projekt einer Nachricht bestimmt wird (für Clients mit `canSee`). */
+  setProjectResolver(resolve: (message: UiMessage) => Promise<string | undefined>): void {
+    this.projectOf = resolve;
+  }
+
   broadcast(message: UiMessage): void {
     const text = JSON.stringify(message);
+    const filtered: UiClient[] = [];
     for (const client of [...this.clients]) {
+      if (client.canSee) filtered.push(client);
+      else this.deliver(client, text);
+    }
+    if (filtered.length === 0) return;
+    this.filterChain = this.filterChain.then(async () => {
+      let projectId: string | undefined;
       try {
-        client.send(text);
+        projectId = await this.projectOf?.(message);
       } catch {
-        // Kaputte Verbindung: entfernen, die anderen bekommen die Nachricht trotzdem.
-        this.clients.delete(client);
+        projectId = undefined; // unbekannt: nur Clients, die Nachrichten ohne Projekt sehen dürfen
       }
+      for (const client of filtered) {
+        if (!this.clients.has(client)) continue;
+        let allowed = false;
+        try {
+          allowed = (await client.canSee?.(projectId)) === true;
+        } catch {
+          allowed = false; // im Zweifel nichts senden
+        }
+        if (allowed) this.deliver(client, text);
+      }
+    });
+  }
+
+  private deliver(client: UiClient, text: string): void {
+    try {
+      client.send(text);
+    } catch {
+      // Kaputte Verbindung: entfernen, die anderen bekommen die Nachricht trotzdem.
+      this.clients.delete(client);
     }
   }
 

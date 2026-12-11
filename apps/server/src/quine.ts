@@ -2,8 +2,12 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PluginHost, TypedEventBus, envSecretSource, type DiscoveredPlugin } from "@quine/core";
 import type { Logger, StorageProvider } from "@quine/plugin-sdk";
+import { Access } from "./access.js";
+import { ProjectRoleStore, type ProjectRoles } from "./project-roles.js";
+import { migrateMemberRoles } from "./role-migration.js";
 import { ApiTokenStore } from "./api-tokens.js";
 import { AuthService } from "./auth.js";
+import { ApiError } from "./errors.js";
 import { CredentialService, LOCAL_PROVIDER, type CredentialDeps } from "./credentials.js";
 
 const LOCAL_PLUGIN = "@quine/plugin-auth-local";
@@ -20,6 +24,7 @@ import { Conflicts } from "./conflicts.js";
 import { loadConfig, type Env, type ServerConfig } from "./config.js";
 import { EventHub } from "./hub.js";
 import { Intake, TrackerRegistry } from "./intake.js";
+import { UsageSummary } from "./usage-summary.js";
 import { consoleLogger } from "./log.js";
 import { PluginAdmin, type PluginEntry } from "./plugin-admin.js";
 import { PullRequests, ScmRegistry } from "./pull-requests.js";
@@ -31,7 +36,10 @@ import { ReviewFeedbackIntake } from "./review-feedback.js";
 import { PluginsConfigStore } from "./plugins-config.js";
 import { PatchStore } from "./patch-store.js";
 import { RunHistory } from "./run-history.js";
-import { RunAgentStore, roleForPhase, toAgentOptions, type AgentOptions } from "./agent-options.js";
+import { AgentStore } from "./agents.js";
+import { ProjectSkills } from "./project-skills.js";
+import { migrateAgents } from "./agent-migration.js";
+import { RunAgentStore, legacyRoleOf, roleForPhase, toAgentOptions, type AgentOptions, type RoleKind } from "./agent-options.js";
 import { Scheduler } from "./scheduler.js";
 import { SettingsHistory } from "./settings-history.js";
 import { REGISTRY, SettingsService, type BoolSettingDef, type ChoiceSettingDef, type SettingDef, type StringSettingDef } from "./settings.js";
@@ -71,6 +79,8 @@ export interface QuineOptions {
 }
 
 /** Alles, was der laufende Server braucht, verdrahtet. */
+export type AuthSetup = import("./plugin-admin.js").AuthSetup;
+
 export interface Quine {
   config: ServerConfig;
   log: Logger;
@@ -109,6 +119,10 @@ export interface Quine {
   taskArchive: TaskArchiveStore;
   /** Modell und Aufwand je Lauf (`<dataDir>/run-agent.json`) für die Laufkarte; kein Teil der Datenbank */
   runAgents: RunAgentStore;
+  /** Standards und Agenten je Projekt (`<dataDir>/agents.json`, `projects/<id>/agents.json`) */
+  agents: AgentStore;
+  /** Zuletzt vom Worker gemeldete Skills je Projekt (`<dataDir>/projects/<id>/skills-seen.json`) */
+  projectSkills: ProjectSkills;
   /** Ticket-Annahme (Issues abfragen, Rückmeldung an den Tracker); `start()` macht `main.ts` */
   intake: Intake;
   /** Tickets für den WebSocket `/events` (60 s, einmal nutzbar) */
@@ -121,6 +135,10 @@ export interface Quine {
   auth?: AuthService;
   /** Persönliche API-Tokens für `/mcp` (Entscheidung 0032); nur mit auth-Plugin, Datei `<dataDir>/api-tokens.json` */
   apiTokens?: ApiTokenStore;
+  /** Projektrollen mit Verlauf (`<dataDir>/project-roles.json`, Entscheidung 0038); immer vorhanden, ohne auth-Plugin leer */
+  projectRoles: ProjectRoles;
+  /** Rechte und Sichtbarkeit je Projekt (Entscheidung 0038) */
+  access: Access;
   /** Werte, die nie in einer Ausgabe stehen dürfen (Tokens, Secrets der Plugins); die Liste wächst, nie nach außen geben */
   secrets(): readonly string[];
   /**
@@ -129,6 +147,10 @@ export interface Quine {
    * Fehler werden nur gemeldet, nie geworfen.
    */
   authMaintenance?: { cleanup(): Promise<void>; sweepSockets(): Promise<void> };
+  /** Zustand der auth-Plugins beim Start (Aussperr-Schutz): welche wirksam sind, welche mangels Admin wartend */
+  authSetup: AuthSetup;
+  /** Legt den allerersten Admin an (nur ohne wirksames auth-Plugin und ohne Benutzer); wirksam nach einem Neustart */
+  firstAdmin(login: string, password: string): Promise<{ id: string; login: string }>;
   /** Lokale Passwörter (Entscheidung 0023); nur vorhanden, wenn das Plugin auth-local aktiv ist */
   credentials?: CredentialService;
   /** Auto-Merge (Entscheidung 0030): Zustand in `<dataDir>/auto-merge.json` */
@@ -220,6 +242,33 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   await storage.migrate();
   log.info("Datenbank bereit", { storage: storage.id, path: config.dbPath });
 
+  // Projektrollen und Rechte (Entscheidung 0038): geladen vor dem ersten Request, danach sind Prüfungen synchron.
+  // Die einmalige Übernahme member → maintainer läuft hier, vor allem anderen und genau einmal (Merker in project-roles.json;
+  // bei verlorenem Merker schützt der Stichtag MIGRATION_CUTOFF: nur davor angelegte member werden erfasst).
+  const projectRoles = new ProjectRoleStore({ dataDir: config.dataDir, log, now });
+  await projectRoles.load();
+  const access = new Access(projectRoles);
+  if (storage.auth) await migrateMemberRoles({ store: storage.auth, roles: projectRoles, now, log });
+  // SSE: Zu welchem Projekt gehört ein Ereignis? Ereignisse ohne Projekt (server.error) bekommen nur Admins.
+  hub.setProjectResolver(async (event) => {
+    const taskProject = async (taskId: string): Promise<string | undefined> => (await storage.tasks.get(taskId))?.projectId;
+    switch (event.type) {
+      case "task.created":
+        return event.task.projectId;
+      case "task.status":
+        return taskProject(event.taskId);
+      case "plan.ready":
+        return taskProject(event.plan.taskId);
+      case "run.event":
+      case "approval.requested": {
+        const run = await storage.runs.get(event.runId);
+        return run ? taskProject(run.taskId) : undefined;
+      }
+      default:
+        return undefined;
+    }
+  });
+
   let closed = false;
   const uow = new UnitOfWork(storage, bus);
   const workflow = new TaskWorkflow(now);
@@ -231,7 +280,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   // Aktiv ist ein auth-Plugin nur, wenn alle seine Secrets gesetzt sind (z. B. Client-ID und -Secret der OAuth App). Sonst würde
   // schon das Vorhandensein eines Plugins im Ordner plugins/ die Anmeldung einschalten und lokale Installationen ohne UI-Token aussperren.
   const isSet = (name: string): boolean => (env[name] ?? "") !== "";
-  const authPlugins = host.list("auth").filter((p) => {
+  let authPlugins = host.list("auth").filter((p) => {
     // auth-local ist nur mit `enabled: true` in plugins.json aktiv (Entscheidung 0023): Es hat keine Secrets, die das sonst entscheiden.
     if (p.manifest.name === LOCAL_PLUGIN && p.config["enabled"] !== true) {
       log.info("auth-Plugin geladen, aber nicht aktiv: enabled fehlt in plugins.json", { plugin: p.manifest.name });
@@ -250,6 +299,20 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
       );
     }
   }
+  // Aussperren verhindern: Ein auth-Plugin wird erst wirksam, wenn es einen aktiven Admin gibt oder QUINE_BOOTSTRAP_ADMIN gesetzt ist.
+  // Sonst bleibt QUINE_WEB_PASSWORD gültig. Ohne Storage-Unterstützung für auth bleibt es beim Fehler weiter unten.
+  const authSetup: AuthSetup = { pending: [], hasAdmin: false, bootstrapAdmin: config.bootstrapAdmin !== undefined, effective: [] };
+  if (storage.auth) {
+    authSetup.hasAdmin = (await storage.auth.users.list({ role: "admin", disabled: false }, { limit: 1 })).length > 0;
+    if (authPlugins.length > 0 && !authSetup.hasAdmin && !authSetup.bootstrapAdmin) {
+      authSetup.pending = authPlugins.map((p) => p.manifest.name);
+      for (const name of authSetup.pending) {
+        log.warn(`${name.replace(/^@quine\/plugin-/, "")} eingeschaltet, aber noch kein Admin: QUINE_WEB_PASSWORD bleibt gültig. Zuerst den Admin anlegen (Web-UI, Plugin-Seite) oder QUINE_BOOTSTRAP_ADMIN setzen, dann neu starten`, { plugin: name });
+      }
+      authPlugins = [];
+    }
+  }
+  authSetup.effective = authPlugins.map((p) => p.manifest.name);
   let auth: AuthService | undefined;
   let apiTokens: ApiTokenStore | undefined;
   let authMaintenance: Quine["authMaintenance"];
@@ -271,6 +334,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
         const user = await authStore.users.get(id);
         return user ? { displayName: user.displayName, role: user.role, disabled: user.disabled } : undefined;
       },
+      ceiling: (actor) => access.highestRole(actor),
     });
     const tokens = apiTokens;
     auth = new AuthService({
@@ -382,13 +446,44 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   // `agent.model.<rolle>`/`agent.effort.<rolle>`: Projekt vor global; leer = weggelassen (Entscheidung: Vorrang im Worker, QUINE_MODEL/QUINE_EFFORT danach)
   const runAgents = new RunAgentStore({ dataDir: config.dataDir, log });
   await runAgents.load();
-  const agentOptions = (projectId: string, phase: Parameters<typeof roleForPhase>[0]): AgentOptions => {
-    const role = roleForPhase(phase);
+  // Agentenmodell (Entscheidung 0036, Baustein A): Übernahme beim ersten Start, danach gilt der erste aktive Agent der Rolle;
+  // ein leeres Feld fällt auf die alten Einstellungen zurück (Fallback, damit nichts still verloren geht).
+  const agents = new AgentStore({ dataDir: config.dataDir, log });
+  const projectSkills = new ProjectSkills({ dataDir: config.dataDir, log, now });
+  await agents.load();
+  await migrateAgents({ store: agents, values: await settings.exportValues(), log });
+  // Test-Storages ohne Projekte (Stubs) liefern keine Liste; dann bleibt der Speicher leer und es gelten die Standards
+  await agents.preload(((await storage.projects?.list?.()) ?? []).map((p) => p.id));
+  const agentOptions = (projectId: string, phase: Parameters<typeof roleForPhase>[0], kind?: RoleKind, index?: number): AgentOptions => {
+    const role = roleForPhase(phase, kind);
+    const active = agents.effectiveCached(projectId);
+    const ofRole = (r: typeof role) => active.filter((a) => a.role === r && a.enabled);
+    // Prüfer: Nummer n des Jobs → n-ter aktiver Prüfer (sonst der erste); leere Liste bei CI-Reparatur/Konfliktlöser/Lernlauf = erster Developer
+    let candidates = ofRole(role);
+    if (candidates.length === 0 && (role === "ci-fixer" || role === "conflict-resolver" || role === "learner")) candidates = ofRole("implementer");
+    const agent = role === "plan-critic" ? (candidates[index ?? 0] ?? candidates[0]) : candidates[0];
+    const legacyRole = legacyRoleOf(agent?.role ?? role);
     const value = (key: string): string | undefined => {
       const def = REGISTRY.find((e) => e.key === key);
       return def && (def.type === "string" || def.type === "choice") ? String(settings.resolve(def, projectId).value) : undefined;
     };
-    return toAgentOptions(value(`agent.model.${role}`), value(`agent.effort.${role}`));
+    const legacy = (prefix: string): string | undefined => (legacyRole === undefined ? undefined : value(`${prefix}.${legacyRole}`));
+    const base = toAgentOptions(agent?.model || legacy("agent.model"), agent?.effort || legacy("agent.effort"));
+    if (!agent) return base;
+    // Alte Einstellungen bleiben Fallback: ein leerer Zusatz-Prompt bzw. Skills `all` (Standard) fallen auf `prompts.*`/`skills.*` zurück
+    const legacySkills = legacy("skills");
+    return {
+      ...base,
+      agentId: agent.id,
+      role: agent.role,
+      name: agent.name,
+      plugin: agent.plugin,
+      focus: agent.focus,
+      prompt: agent.prompt || legacy("prompts") || "",
+      skills: agent.skills !== "all" ? agent.skills : legacySkills || "all",
+      invokeSkills: agent.invokeSkills,
+      hash: agent.hash,
+    };
   };
   const runUsage = new RunUsage({ dataDir: config.dataDir, now, log });
   const reviewAgent = new ReviewAgent({ uow, settings, scm, dataDir: config.dataDir, now, log, learning: learningEvents });
@@ -437,7 +532,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   workflow.setResumeFromOf((id) => clarifications.resumeFromOf(id));
   bus.on("task.status", (event) => void clarifications.onStatus(event.taskId, event.status).catch((error: unknown) => reportError(error, "clarifications")));
   scheduler.setLearnerSource(learning);
-  const worker = new WorkerService({ uow, scheduler, planReviews, learning, clarifications, runUsage, paused: isPaused, allowedWorkers, taskPaused: (id) => taskPauses.isPaused(id), workflow, config, pullRequests, history, patches, ci, fixes: conflicts, decisions, agentOptions, runAgents, review: reviewAgent, now, log });
+  const worker = new WorkerService({ uow, scheduler, planReviews, learning, clarifications, runUsage, paused: isPaused, allowedWorkers, taskPaused: (id) => taskPauses.isPaused(id), workflow, config, pullRequests, history, patches, ci, fixes: conflicts, decisions, agentOptions, runAgents, projectSkills, review: reviewAgent, now, log });
   pullRequests.setWorker(worker);
   const ignoreLog = new DependencyIgnoreLog({ dataDir: config.dataDir, log });
   const tasks = new TaskService({ uow, workflow, worker, scm, trackers, log, now, ignoreLog, pauses: taskPauses, archive: taskArchive, learning: learningEvents, autoTriage: options.autoTriage ?? true });
@@ -445,6 +540,17 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   const planEarlyDef = REGISTRY.find((e): e is BoolSettingDef => e.key === "deps.planEarly" && e.type === "bool");
   const planEarly = (projectId: string): boolean => (planEarlyDef ? settings.resolve(planEarlyDef, projectId).value : false);
   const intake = new Intake({ uow, tasks, workflow, planReviews, clarifications, cancelTask: (id, reason) => tasks.cancelTask(id, reason), trackers, bus, config, log, now, planEarly, ignoreLog, pauses: taskPauses, reportError: (error, source) => reportError(error, source) });
+  // Kosten-Zusammenfassung am Ende einer Aufgabe (Entscheidung 0035, Baustein B); `usage.ticketSummary` je Projekt
+  const ticketSummaryDef = REGISTRY.find((e): e is ChoiceSettingDef => e.key === "usage.ticketSummary" && e.type === "choice");
+  const usageSummary = new UsageSummary({
+    getTask: (id) => storage.tasks.get(id),
+    listRuns: (taskId) => storage.runs.list({ taskId }),
+    entries: (taskId) => runUsage.list({ taskIds: [taskId] }),
+    enabled: (projectId) => (ticketSummaryDef ? settings.resolve(ticketSummaryDef, projectId).value !== "off" : true),
+    postComment: (id, key, body) => intake.postComment(id, key, body),
+    log,
+  });
+  bus.onAny((event) => void usageSummary.handle(event));
   clarifications.bindTicket({ comment: (id, key, body) => intake.postComment(id, key, body), pull: (id) => intake.pullAnswersFor(id) });
   // Bekannte Secrets für die Prüfung des Exports: Secrets der Plugins laut Manifest, Worker-Token, UI-Token, Passwort der Web-UI.
   const known: KnownSecret[] = [];
@@ -456,13 +562,20 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     { name: "QUINE_UI_TOKEN", value: config.uiToken ?? "" },
     { name: "QUINE_WEB_PASSWORD", value: env["QUINE_WEB_PASSWORD"] ?? "" },
   );
-  const pluginAdmin = new PluginAdmin(entries, pluginsStore, host, (name) => {
-    const value = env[name];
-    return value !== undefined && value !== "";
-  });
+  const pluginAdmin = new PluginAdmin(
+    entries,
+    pluginsStore,
+    host,
+    (name) => {
+      const value = env[name];
+      return value !== undefined && value !== "";
+    },
+    authSetup,
+  );
   const exporter = new ExportService({
     storage,
     settings,
+    agents,
     plugins: pluginAdmin,
     history,
     patches,
@@ -484,6 +597,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   const importer = new ImportService({
     storage,
     settings,
+    agents,
     plugins: pluginAdmin,
     history,
     patches,
@@ -542,6 +656,8 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     taskPauses,
     taskArchive,
     runAgents,
+    agents,
+    projectSkills,
     intake,
     clarifications,
     tickets,
@@ -556,8 +672,19 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     updateCheck,
     ...(auth ? { auth } : {}),
     ...(apiTokens ? { apiTokens } : {}),
+    projectRoles,
+    access,
     secrets: () => secretValues,
     ...(localCredentials ? { credentials: localCredentials } : {}),
+    authSetup,
+    firstAdmin: async (login, password) => {
+      const service = credentialService();
+      if (!service) throw new ApiError(404, "local_unavailable", "Das Storage-Plugin hat keine auth-Unterstützung");
+      if (authSetup.effective.length > 0) throw new ApiError(409, "auth_active", "Ein auth-Plugin ist schon wirksam");
+      const user = await service.createFirstAdmin(login, password);
+      authSetup.hasAdmin = true;
+      return user;
+    },
     ...(authMaintenance ? { authMaintenance } : {}),
     settings,
     exporter,
