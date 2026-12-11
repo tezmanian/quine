@@ -1,5 +1,5 @@
 import type { Id, StorageProvider, Task } from "@quine/plugin-sdk";
-import { isArchived } from "./archive.js";
+import { archiveOrigin } from "./archive.js";
 import { notFound } from "./errors.js";
 import type { Quine } from "./quine.js";
 import { taskView as baseTaskView, taskViews as baseTaskViews } from "./views.js";
@@ -39,13 +39,13 @@ export function createReadModel(quine: Quine): {
   const taskView = async (s: StorageProvider, task: Task): ReturnType<typeof baseTaskView> => {
     await quine.settings.load();
     const now = new Date();
-    const [view] = await withMerge([await baseTaskView(s, task, externalBlockers, (t) => isArchived(t, quine.settings, now), ignoredLog, ticketCompleted, pausedOf)]);
+    const [view] = await withMerge([await baseTaskView(s, task, externalBlockers, (t) => archiveOrigin(t, quine.settings, now, quine.taskArchive.get(t.id)), ignoredLog, ticketCompleted, pausedOf)]);
     return view as Awaited<ReturnType<typeof baseTaskView>>;
   };
   const taskViews = async (s: StorageProvider, list: Task[]): ReturnType<typeof baseTaskViews> => {
     await quine.settings.load();
     const now = new Date();
-    return withMerge(await baseTaskViews(s, list, externalBlockers, (t) => isArchived(t, quine.settings, now), ignoredLog, ticketCompleted, pausedOf));
+    return withMerge(await baseTaskViews(s, list, externalBlockers, (t) => archiveOrigin(t, quine.settings, now, quine.taskArchive.get(t.id)), ignoredLog, ticketCompleted, pausedOf));
   };
   const project = async (id: Id): Promise<Record<string, unknown>> => {
     const found = await storage.projects.get(id);

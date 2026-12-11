@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { ArchiveFilters } from "@/components/archive-filters";
 import { TaskPager } from "@/components/task-pager";
-import { ArchiveTable } from "@/components/archive-table";
+import { ArchiveSelection } from "@/components/archive-selection";
+import { ARCHIVE_COLUMNS, ORIGIN_COLUMN, ArchiveTable } from "@/components/archive-table";
 import { listProjects, listTasksPage } from "@/lib/api";
 import { getT } from "@/i18n/server";
 import { apiParams, archiveHref, pageInfo, parseArchiveParams, sortHref, type SortKey } from "@/lib/archive";
@@ -48,7 +49,9 @@ export default async function ArchivePage({ searchParams }: { searchParams: Prom
       )}
       {result && info && result.items.length > 0 && (
         <>
-          <ArchiveTable tasks={result.items} sort={params} sortHref={(key) => sortHref(params, key as SortKey)} projectName={projectName} />
+          <ArchiveSelection formId="archive-bulk" modes={["unarchive", "archive"]}>
+            <ArchiveTable tasks={result.items} sort={params} sortHref={(key) => sortHref(params, key as SortKey)} projectName={projectName} columns={[...ARCHIVE_COLUMNS, ORIGIN_COLUMN]} selectionFormId="archive-bulk" />
+          </ArchiveSelection>
           <TaskPager info={info} href={(page) => archiveHref({ ...params, page })} />
         </>
       )}

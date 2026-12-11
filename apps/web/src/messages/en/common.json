@@ -50,7 +50,9 @@
     "taskResumed": "Task resumed",
     "unexpected": "Unexpected error in the web interface",
     "pluginNotFound": "Plugin {name} not found",
-    "netCheckRequested": "Check requested: the worker runs it on its next poll (up to a minute); reload the page afterwards."
+    "netCheckRequested": "Check requested: the worker runs it on its next poll (up to a minute); reload the page afterwards.",
+    "taskArchived": "Task archived",
+    "taskRestored": "Task restored"
   },
   "nav": {
     "board": "Board",
@@ -98,6 +100,9 @@
     "unavailable": "The server is unreachable",
     "unauthenticated": "Not signed in",
     "forbidden_origin": "Request from a foreign origin",
-    "invalid_body": "Invalid request"
+    "invalid_body": "Invalid request",
+    "archive_unavailable": "Manual archiving is not available",
+    "task_needs_human": "The task still needs a decision (plan approval or open pull request): decide or cancel it first",
+    "task_active": "The task is still active: cancel or pause it first and let the running job finish"
   }
 }

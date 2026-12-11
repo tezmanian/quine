@@ -133,5 +133,24 @@
     "suggest": "Suggest (manual approval and start)",
     "semi-auto": "Semi-automatic (manual approval, automatic start)",
     "autopilot": "Autopilot (no approval)"
+  },
+  "taskArchive": {
+    "originManual": "manually by {by} on {at}",
+    "archiveButton": "Archive task",
+    "selected": "{count} selected",
+    "selectAll": "Select all",
+    "bulkPartial": "{ok} of {total} tasks processed, {failed} not: {reasons}",
+    "bulkAria": "Edit selection",
+    "bulkRestore": "Restore selection",
+    "bulkRestored": "{count} tasks restored.",
+    "noneSelected": "Please select tasks first.",
+    "hintAuto": "Archived automatically on {at}. Restoring shows the task again; the period then starts anew.",
+    "colOrigin": "Archived",
+    "bulkArchive": "Archive selection",
+    "selectRow": "Select task",
+    "hintManual": "Archived manually ({by}, {at}). Restoring shows the task again.",
+    "bulkArchived": "{count} tasks archived.",
+    "restoreButton": "Restore task",
+    "originAuto": "automatically on {at}"
   }
 }
