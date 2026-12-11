@@ -35,11 +35,11 @@ describe("parseSetup", () => {
 describe("setupNote und Prompts", () => {
   it("gelungen: Abhängigkeiten installiert, Tests ausführen; checks.mode off ohne Testauftrag; lesend ohne Commit", () => {
     expect(setupNote("none")).toBe("");
-    expect(setupNote("ok")).toBe("Abhängigkeiten sind installiert; führe die Tests der geänderten Pakete aus.");
-    expect(setupNote("ok", "off")).toBe("Abhängigkeiten sind installiert.");
-    expect(setupNote("ok", "agent", "readonly")).toContain("committe aber nichts");
-    expect(buildPrompt(task, [], false, undefined, "2026-12-09", "agent", "ok")).toContain("Abhängigkeiten sind installiert; führe die Tests der geänderten Pakete aus");
-    expect(buildPrompt(task, [])).not.toContain("Abhängigkeiten sind installiert");
+    expect(setupNote("ok")).toBe("Dependencies are installed; run the tests of the changed packages.");
+    expect(setupNote("ok", "off")).toBe("Dependencies are installed.");
+    expect(setupNote("ok", "agent", "readonly")).toContain("but commit nothing");
+    expect(buildPrompt(task, [], false, undefined, "2026-12-09", "agent", "ok")).toContain("Dependencies are installed; run the tests of the changed packages");
+    expect(buildPrompt(task, [])).not.toContain("Dependencies are installed");
   });
 
   it("fehlgeschlagen: ausdrücklicher Satz mit entschärftem Grund in einer Zeile", () => {
@@ -47,16 +47,16 @@ describe("setupNote und Prompts", () => {
     expect(note).not.toContain("<!--");
     expect(note).not.toContain("\n");
     expect(note).toContain("@​boss");
-    expect(note).toMatch(/^Vorbereitung fehlgeschlagen \(Grund: .*\), Tests sind nicht ausführbar\.$/);
+    expect(note).toMatch(/^Setup failed \(reason: .*\), tests cannot be run\.$/);
   });
 
   it("steht in allen Prompts", () => {
     const failed = { failed: "Code 1" };
-    expect(planPrompt(task, [], "ok")).toContain("Abhängigkeiten sind installiert");
-    expect(fixPrompt(task, [], { attempt: 1, headSha: "a".repeat(40), failures: [] }, false, "n", "agent", failed)).toContain("Tests sind nicht ausführbar");
-    expect(conflictPrompt(task, [], { kind: "conflict", attempt: 1, headSha: "a".repeat(40), base: "main" } as never, ["a.ts"], "n", "agent", "ok")).toContain("Abhängigkeiten sind installiert");
-    expect(promptFor("build", task, [], false, undefined, undefined, undefined, "agent", failed)).toContain("Vorbereitung fehlgeschlagen (Grund: Code 1)");
-    expect(promptFor("review", task, [], false, undefined, undefined, { base: "main", headSha: "b".repeat(40) }, "agent", "ok")).toContain("committe aber nichts");
+    expect(planPrompt(task, [], "ok")).toContain("Dependencies are installed");
+    expect(fixPrompt(task, [], { attempt: 1, headSha: "a".repeat(40), failures: [] }, false, "n", "agent", failed)).toContain("tests cannot be run");
+    expect(conflictPrompt(task, [], { kind: "conflict", attempt: 1, headSha: "a".repeat(40), base: "main" } as never, ["a.ts"], "n", "agent", "ok")).toContain("Dependencies are installed");
+    expect(promptFor("build", task, [], false, undefined, undefined, undefined, "agent", failed)).toContain("Setup failed (reason: Code 1)");
+    expect(promptFor("review", task, [], false, undefined, undefined, { base: "main", headSha: "b".repeat(40) }, "agent", "ok")).toContain("but commit nothing");
   });
 });
 
@@ -159,8 +159,8 @@ describe("Vorbereitung im Worker", () => {
     await waitFor(() => seen.order.includes("agent:review"), 15_000, "Review-Agent");
     expect(seen.order).toEqual(["setup", "agent:plan", "setup", "agent:build", "agent:review"]);
     await waitFor(() => messages(s).includes("Vorbereitung übersprungen (Review liest nur)"), 10_000, "Live-Log-Zeile");
-    expect(seen.prompts["review"]).not.toContain("Abhängigkeiten sind installiert");
-    expect(seen.prompts["review"]).not.toContain("Vorbereitung fehlgeschlagen");
+    expect(seen.prompts["review"]).not.toContain("Dependencies are installed");
+    expect(seen.prompts["review"]).not.toContain("Setup failed");
   });
 
   it("Plan-Prüfer (plan-review) liest nur: Standard ohne Vorbereitung, Live-Log-Zeile, Prompt ohne Behauptung", async () => {
@@ -168,15 +168,15 @@ describe("Vorbereitung im Worker", () => {
     await waitFor(() => seen.order.includes("agent:plan-review"), 15_000, "Prüfer-Agent");
     expect(seen.order.slice(0, 3)).toEqual(["setup", "agent:plan", "agent:plan-review"]);
     await waitFor(() => messages(s).includes("Vorbereitung übersprungen (Plan-Prüfer liest nur)"), 10_000, "Live-Log-Zeile");
-    expect(seen.prompts["plan-review"]).not.toContain("Abhängigkeiten sind installiert");
-    expect(seen.prompts["plan-review"]).not.toContain("Vorbereitung fehlgeschlagen");
+    expect(seen.prompts["plan-review"]).not.toContain("Dependencies are installed");
+    expect(seen.prompts["plan-review"]).not.toContain("Setup failed");
   });
 
   it("sandbox.setupFor = all: Vorbereitung läuft auch vor dem Plan-Prüfer", async () => {
     const { seen } = await run({ "sandbox.setupCommand": SETUP, "sandbox.setupFor": "all", "planning.critics": 1, "planning.maxRounds": 0 }, () => ({ code: 0 }), "none");
     await waitFor(() => seen.order.includes("agent:plan-review"), 15_000, "Prüfer-Agent");
     expect(seen.order.slice(0, 4)).toEqual(["setup", "agent:plan", "setup", "agent:plan-review"]);
-    expect(seen.prompts["plan-review"]).toContain("Abhängigkeiten sind installiert");
+    expect(seen.prompts["plan-review"]).toContain("Dependencies are installed");
   });
 
   it("sandbox.setupFor = build_only: auch die Planung ohne Vorbereitung", async () => {
@@ -189,10 +189,10 @@ describe("Vorbereitung im Worker", () => {
     await waitFor(() => seen.order.includes("agent:review"), 15_000, "Review-Agent");
     expect(seen.order).toEqual(["setup", "agent:plan", "setup", "agent:build", "setup", "agent:review"]);
     expect(messages(s)).toContain(`${SETUP_PREFIX} Packages: +231`);
-    expect(seen.prompts["build"]).toContain("Abhängigkeiten sind installiert; führe die Tests der geänderten Pakete aus");
-    expect(seen.prompts["plan"]).toContain("Abhängigkeiten sind installiert");
-    expect(seen.prompts["review"]).toContain("Abhängigkeiten sind installiert");
-    expect(seen.prompts["review"]).toContain("committe aber nichts");
+    expect(seen.prompts["build"]).toContain("Dependencies are installed; run the tests of the changed packages");
+    expect(seen.prompts["plan"]).toContain("Dependencies are installed");
+    expect(seen.prompts["review"]).toContain("Dependencies are installed");
+    expect(seen.prompts["review"]).toContain("but commit nothing");
     const spawn = (fakeSandbox().spawnCalls ?? []).find((c) => c.cmd[0] === "bash");
     expect(spawn?.cmd).toEqual(["bash", "-c", SETUP]);
     expect(spawn?.env ?? {}).toEqual({});
@@ -217,14 +217,14 @@ describe("Vorbereitung im Worker", () => {
     const { seen } = await run({ "sandbox.setupCommand": "   " }, () => ({ code: 0 }));
     expect(bash()).toBe(0);
     expect(seen.order).toEqual(["agent:plan", "agent:build"]);
-    expect(seen.prompts["build"]).not.toContain("Abhängigkeiten");
-    expect(seen.prompts["build"]).not.toContain("Vorbereitung");
+    expect(seen.prompts["build"]).not.toContain("Dependencies");
+    expect(seen.prompts["build"]).not.toContain("Setup");
   });
 
   it("Fehlschlag: Lauf geht weiter, Hinweis im Prompt, Live-Log und PR-Warnung; Registry-Hinweis einmal je Lauf", async () => {
     const { s, t, seen } = await run({ "sandbox.setupCommand": SETUP }, () => ({ lines: ["ENOTFOUND registry.npmjs.org", "ENOTFOUND registry.npmjs.org"], code: 1 }));
-    expect(seen.prompts["build"]).toContain("Vorbereitung fehlgeschlagen (Grund: Code 1), Tests sind nicht ausführbar.");
-    expect(seen.prompts["build"]).not.toContain("führe die Tests der geänderten Pakete aus");
+    expect(seen.prompts["build"]).toContain("Setup failed (reason: Code 1), tests cannot be run.");
+    expect(seen.prompts["build"]).not.toContain("run the tests of the changed packages");
     expect(pushed(s, t.id)).toBe(true);
     const log = messages(s);
     expect(log.filter((m) => m.includes("QUINE_NETWORK_EXTRA prüfen"))).toHaveLength(2); // je ein Hinweis in plan und build
