@@ -7,7 +7,8 @@ export default defineConfig({
   test: {
     include: ["test/**/*.test.ts"],
     // Integrationstests starten echte Container; der erste Lauf baut ggf. das Image.
-    testTimeout: 30_000,
-    hookTimeout: 30_000,
+    // Die Obergrenze ist großzügig, weil ein Docker-Dienst in der CI zeitweise langsam ist; sie ist nur eine Grenze, keine Wartezeit.
+    testTimeout: 120_000,
+    hookTimeout: 120_000,
   },
 });

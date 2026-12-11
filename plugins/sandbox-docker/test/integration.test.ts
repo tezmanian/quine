@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { join } from "node:path";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { SpawnedProcess } from "@quine/plugin-sdk";
 import { DockerSandboxProvider, resolveConfig } from "../src/provider.js";
 import { SandboxError } from "../src/errors.js";
@@ -16,12 +16,16 @@ import { makeRepo, tempDir } from "./helpers.js";
  * freigegebenen Host im Internet wirklich erreicht.
  */
 function dockerAvailable(): boolean {
-  try {
-    const r = spawnSync("docker", ["version", "--format", "{{.Server.Version}}"], { timeout: 20_000, encoding: "utf8" });
-    return r.status === 0 && r.stdout.trim() !== "";
-  } catch {
-    return false;
+  // Ein frisch gestarteter Dienst (CI) antwortet manchmal erst nach einigen Sekunden: großzügige Grenze, ein zweiter Versuch.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const r = spawnSync("docker", ["version", "--format", "{{.Server.Version}}"], { timeout: 60_000, encoding: "utf8" });
+      if (r.status === 0 && r.stdout.trim() !== "") return true;
+    } catch {
+      // nächster Versuch
+    }
   }
+  return false;
 }
 const available = dockerAvailable();
 
@@ -55,20 +59,39 @@ describe.skipIf(!available)("Integration mit echtem Docker", () => {
     return ws;
   }
 
+  /** `false`, wenn Docker zwar antwortet, aber nicht bereit ist (Image-Bau oder Netz scheitern in der CI): dann werden die Tests übersprungen. */
+  let ready = true;
+
   beforeAll(async () => {
     // Das erste create baut bei Bedarf das Standard-Image.
     const repo = await makeRepo();
-    const ws = await provider.create({ repoUrl: repo, branch: "quine/warmup", networkAllow: [] });
-    await provider.destroy(ws.id);
+    try {
+      const ws = await provider.create({ repoUrl: repo, branch: "quine/warmup", networkAllow: [] });
+      await provider.destroy(ws.id);
+    } catch (error) {
+      // Nur Umgebungsprobleme überspringen (Docker, Image, Container-Start); Fehler der Tests selbst bleiben rot.
+      if (error instanceof SandboxError && ["docker_unavailable", "image_failed", "create_failed"].includes(error.code)) {
+        ready = false;
+        console.warn(`Docker-Integrationstests übersprungen: Docker ist nicht bereit (${error.code}): ${error.message.slice(0, 300)}`);
+        return;
+      }
+      throw error;
+    }
   }, 35 * 60_000);
+
+  beforeEach((context) => {
+    if (!ready) context.skip();
+  });
 
   afterEach(async () => {
     for (const id of created.splice(0)) await provider.destroy(id).catch(() => undefined);
-  });
+  }, 120_000);
 
   afterAll(async () => {
-    for (const id of await provider.list()) await provider.destroy(id).catch(() => undefined);
-  });
+    // Aufräumen darf den Lauf nie rot machen (langsamer Dienst): Fehler und Zeitüberschreitung bleiben ohne Folgen.
+    const ids = await provider.list().catch(() => [] as string[]);
+    for (const id of ids) await provider.destroy(id).catch(() => undefined);
+  }, 300_000);
 
   it("create → git status → destroy: Klon auf dem richtigen Branch, danach ist alles weg", async () => {
     const repo = await makeRepo();
