@@ -588,7 +588,9 @@
       "checks": "Prüfung vor dem Push: {text}",
       "changedFiles": "Geänderte Dateien ({count}):",
       "title": "Live-Log",
-      "truncated": "Der Verlauf ist gekürzt (Größengrenze des Servers erreicht)."
+      "truncated": "Der Verlauf ist gekürzt (Größengrenze des Servers erreicht).",
+      "agent": "Modell: {model} · Aufwand: {effort}",
+      "agentDefault": "Standard des Agents"
     },
     "help": {
       "planComment": "Beim Ablehnen ist ein Grund Pflicht; Quine plant danach neu und beachtet ihn. Bei der Freigabe ist der Hinweis optional.",
@@ -956,6 +958,10 @@
         "title": "Planung mit Prüfern",
         "description": "Prüfer bewerten den Plan, bevor er zur Freigabe geht, und geben ihn ab einem Schwellwert automatisch frei (Entscheidung 0029, Baustein C). Standard: aus."
       },
+      "models": {
+        "title": "Modelle",
+        "description": "Welches Modell und welchen Aufwand der Agent je Rolle nutzt. Je Projekt, global als Vorschlag (Vorrang: Projekt, dann global, dann QUINE_MODEL/QUINE_EFFORT des Workers, dann Standard des Agents). Kosten und Limits deines Abos hängen am Modell; ein Name, den dein Abo nicht kennt, scheitert erst beim Lauf. Empfehlung: ein starkes Modell für Planer und Plan-Prüfer, ein schnelleres für den Reviewer."
+      },
       "learning": {
         "title": "Projektwissen",
         "description": "Quine sammelt Ablehnungen, Review-Befunde, Änderungswünsche, CI-Ursachen und Abbrüche des Projekts und schlägt daraus Regeln als Pull Request für .quine/learnings.md vor (Entscheidung 0033, Baustein A). Freigegebene Regeln gehen als Daten in die Prompts; sie heben feste Regeln nie auf."
@@ -1133,6 +1139,58 @@
     "planningLimit": {
       "off": "Prüfer aus: Der Plan geht wie bisher direkt zur Freigabe.",
       "text": "Höchstens {runs} Prüfläufe je Aufgabe ({critics} × ({rounds} + 1)); bei Überarbeitungen kommen bis zu {planRuns} Planer-Läufe dazu."
+    },
+    "agent_model_planner": {
+      "label": "Modell: Planer",
+      "description": "Modellname für die Rolle planner (schreibt den Plan), z. B. opus oder sonnet. Erlaubt: Buchstaben, Ziffern und . _ : [ ] - (bis 128 Zeichen, am Anfang Buchstabe oder Ziffer). Leer = Standard des Agents (oder QUINE_MODEL des Workers). Das Projekt hat Vorrang vor dem globalen Wert. Kosten und Limits hängen am Modell."
+    },
+    "agent_effort_planner": {
+      "label": "Aufwand: Planer",
+      "description": "Aufwand (Denktiefe) für die Rolle planner (schreibt den Plan): low, medium oder high. Nicht gesetzt = Standard des Agents (oder QUINE_EFFORT des Workers). Das Projekt hat Vorrang vor dem globalen Wert. Mehr Aufwand kostet mehr Zeit und Limit.",
+      "options": {
+        "low": "Niedrig",
+        "medium": "Mittel",
+        "high": "Hoch"
+      }
+    },
+    "agent_model_plan-critic": {
+      "label": "Modell: Plan-Prüfer",
+      "description": "Modellname für die Rolle plan-critic (bewertet den Plan vor der Freigabe), z. B. opus oder sonnet. Erlaubt: Buchstaben, Ziffern und . _ : [ ] - (bis 128 Zeichen, am Anfang Buchstabe oder Ziffer). Leer = Standard des Agents (oder QUINE_MODEL des Workers). Das Projekt hat Vorrang vor dem globalen Wert. Kosten und Limits hängen am Modell."
+    },
+    "agent_effort_plan-critic": {
+      "label": "Aufwand: Plan-Prüfer",
+      "description": "Aufwand (Denktiefe) für die Rolle plan-critic (bewertet den Plan vor der Freigabe): low, medium oder high. Nicht gesetzt = Standard des Agents (oder QUINE_EFFORT des Workers). Das Projekt hat Vorrang vor dem globalen Wert. Mehr Aufwand kostet mehr Zeit und Limit.",
+      "options": {
+        "low": "Niedrig",
+        "medium": "Mittel",
+        "high": "Hoch"
+      }
+    },
+    "agent_model_implementer": {
+      "label": "Modell: Umsetzer",
+      "description": "Modellname für die Rolle implementer (Bau, CI-Reparatur, Konfliktlösung und Nachbesserung), z. B. opus oder sonnet. Erlaubt: Buchstaben, Ziffern und . _ : [ ] - (bis 128 Zeichen, am Anfang Buchstabe oder Ziffer). Leer = Standard des Agents (oder QUINE_MODEL des Workers). Das Projekt hat Vorrang vor dem globalen Wert. Kosten und Limits hängen am Modell."
+    },
+    "agent_effort_implementer": {
+      "label": "Aufwand: Umsetzer",
+      "description": "Aufwand (Denktiefe) für die Rolle implementer (Bau, CI-Reparatur, Konfliktlösung und Nachbesserung): low, medium oder high. Nicht gesetzt = Standard des Agents (oder QUINE_EFFORT des Workers). Das Projekt hat Vorrang vor dem globalen Wert. Mehr Aufwand kostet mehr Zeit und Limit.",
+      "options": {
+        "low": "Niedrig",
+        "medium": "Mittel",
+        "high": "Hoch"
+      }
+    },
+    "agent_model_reviewer": {
+      "label": "Modell: Reviewer",
+      "description": "Modellname für die Rolle reviewer (prüft den Pull Request nur lesend), z. B. opus oder sonnet. Erlaubt: Buchstaben, Ziffern und . _ : [ ] - (bis 128 Zeichen, am Anfang Buchstabe oder Ziffer). Leer = Standard des Agents (oder QUINE_MODEL des Workers). Das Projekt hat Vorrang vor dem globalen Wert. Kosten und Limits hängen am Modell."
+    },
+    "agent_effort_reviewer": {
+      "label": "Aufwand: Reviewer",
+      "description": "Aufwand (Denktiefe) für die Rolle reviewer (prüft den Pull Request nur lesend): low, medium oder high. Nicht gesetzt = Standard des Agents (oder QUINE_EFFORT des Workers). Das Projekt hat Vorrang vor dem globalen Wert. Mehr Aufwand kostet mehr Zeit und Limit.",
+      "options": {
+        "low": "Niedrig",
+        "medium": "Mittel",
+        "high": "Hoch"
+      }
     },
     "learning_mode": {
       "label": "Projektwissen (Learnings)",

@@ -64,7 +64,8 @@ export interface PluginConfigView {
 }
 
 /** Lauf, wie `GET /api/runs/:id` ihn liefert: mit Angabe zum Patch (Datei im Datenordner des Servers) oder `null`. */
-export type RunView = Run & { patch: { bytes: number; createdAt: string } | null };
+/** `model` und `effort`: womit der Server den Lauf vergeben hat (fehlt: Standard des Agents oder ältere Läufe) */
+export type RunView = Run & { patch: { bytes: number; createdAt: string } | null; model?: string; effort?: "low" | "medium" | "high" };
 
 export type { AgentEvent, Plan, Project, Run, Task };
 
@@ -106,7 +107,7 @@ export interface StringSettingDef extends SettingDefBase {
   type: "string";
   default: string;
   maxLength: number;
-  format?: "repo-path" | "skill-list" | "worker-list";
+  format?: "repo-path" | "skill-list" | "worker-list" | "model-name";
   /** Mehrzeiliger Text (Textarea) */
   multiline?: boolean;
 }

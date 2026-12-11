@@ -117,7 +117,8 @@ export function loadWorkerConfig(processEnv: Env = process.env, overrides: Parti
   const workerToken = overrides.workerToken ?? env["QUINE_WORKER_TOKEN"];
   if (workerToken === undefined || workerToken === "") throw new Error("QUINE_WORKER_TOKEN fehlt (dasselbe Token wie beim Server)");
 
-  const effort = env["QUINE_EFFORT"];
+  // Leere Werte (z. B. `QUINE_EFFORT=` aus docker-compose) gelten als nicht gesetzt
+  const effort = (env["QUINE_EFFORT"] ?? "").trim() === "" ? undefined : (env["QUINE_EFFORT"] as string).trim();
   if (effort !== undefined && !["low", "medium", "high"].includes(effort)) throw new Error("QUINE_EFFORT muss low, medium oder high sein");
 
   const workerId = (env["QUINE_WORKER_ID"] ?? "").trim();
@@ -144,7 +145,7 @@ export function loadWorkerConfig(processEnv: Env = process.env, overrides: Parti
     eventRetryDelayMs: intFrom(env, "QUINE_EVENT_RETRY_DELAY_MS", 1000, 0),
     requestTimeoutMs: intFrom(env, "QUINE_REQUEST_TIMEOUT_MS", 30_000, 100),
     extraNetworkAllow: (env["QUINE_NETWORK_EXTRA"] ?? "").split(",").map((h) => h.trim()).filter(Boolean),
-    model: env["QUINE_MODEL"],
+    model: (env["QUINE_MODEL"] ?? "").trim() === "" ? undefined : (env["QUINE_MODEL"] as string).trim(),
     effort: effort as WorkerConfig["effort"],
     cleanupOrphans: boolFrom(env, "QUINE_CLEANUP_ORPHANS", true),
     checkImageVersion: boolFrom(env, "QUINE_CHECK_IMAGE_VERSION", true),
