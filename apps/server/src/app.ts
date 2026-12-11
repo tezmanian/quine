@@ -806,7 +806,8 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
     const id = c.req.param("id");
     if (!(await storage.runs.get(id))) throw notFound("Lauf", id);
     const history = await quine.history.read(id);
-    return c.json(history.deleted ? { ...history, historyDeleted: true } : history);
+    // `deleted`/`historyDeleted` nur, wenn die Aufbewahrung den Verlauf gelöscht hat
+    return c.json(history.deleted ? { events: history.events, truncated: history.truncated, deleted: true, historyDeleted: true } : { events: history.events, truncated: history.truncated });
   });
   // Log eines Laufs als Textdatei (der Verlauf ist schon maskiert)
   api.get("/runs/:id/log", async (c) => {

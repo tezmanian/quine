@@ -24,20 +24,23 @@ export interface LogRun {
   phase: string;
   status: string;
   patch?: RunView["patch"];
+  patchDeleted?: boolean | undefined;
   model?: string | undefined;
   effort?: string | undefined;
 }
 
-async function loadHistory(runId: string): Promise<{ lines: LogLine[]; truncated: boolean }> {
+async function loadHistory(runId: string): Promise<{ lines: LogLine[]; truncated: boolean; deleted: boolean }> {
   const res = await fetch(`/api/runs/${encodeURIComponent(runId)}/events`, { cache: "no-store" });
-  if (!res.ok) return { lines: [], truncated: false };
+  if (!res.ok) return { lines: [], truncated: false, deleted: false };
   const history = (await res.json()) as RunHistory;
-  return { lines: history.events.map((e) => ({ runId, at: e.at, seq: e.seq, event: e.event })), truncated: history.truncated };
+  return { lines: history.events.map((e) => ({ runId, at: e.at, seq: e.seq, event: e.event })), truncated: history.truncated, deleted: history.deleted === true };
 }
 
 export interface RunLogState {
   lines: LogLine[];
   truncated: string[];
+  /** Läufe, deren Verlauf die Aufbewahrung gelöscht hat */
+  deleted?: string[];
   loading: boolean;
 }
 
@@ -51,6 +54,7 @@ export function useRunLog(runs: LogRun[]): RunLogState {
   const ids = useMemo(() => new Set(runKey === "" ? [] : runKey.split(",")), [runKey]);
   const [lines, setLines] = useState<LogLine[]>([]);
   const [truncated, setTruncated] = useState<string[]>([]);
+  const [deleted, setDeleted] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const buffer = useRef<LogLine[] | undefined>(undefined);
 
@@ -70,6 +74,7 @@ export function useRunLog(runs: LogRun[]): RunLogState {
       if (cancelled) return;
       const history = loaded.flatMap((l) => l.lines);
       setTruncated([...ids].filter((_, i) => loaded[i]?.truncated));
+      setDeleted([...ids].filter((_, i) => loaded[i]?.deleted));
       setLines(mergeHistory(history, buffer.current ?? []));
       buffer.current = undefined;
       setLoading(false);
@@ -80,7 +85,7 @@ export function useRunLog(runs: LogRun[]): RunLogState {
     };
   }, [ids, generation]);
 
-  return { lines, truncated, loading };
+  return { lines, truncated, deleted, loading };
 }
 
 /** Live-Log der Läufe einer Aufgabe; darüber je Lauf die geänderten Dateien, jede nur einmal (Entscheidung 0010, Punkt 6). */
@@ -90,7 +95,7 @@ export function LiveLog({ taskId, runs, log }: { taskId: string; runs: LogRun[];
   const timeZone = useTimeZone();
   const isFallbackUtc = useIsFallbackUtc();
   const format = useFormat();
-  const { lines, truncated, loading } = log;
+  const { lines, truncated, deleted = [], loading } = log;
   const [raw, setRaw] = useState(false);
   const byRun = (runId: string): HistoryEntry[] => lines.filter((l) => l.runId === runId).map((l, i) => ({ at: l.at, seq: l.seq ?? i + 1, event: l.event }));
 
@@ -112,8 +117,13 @@ export function LiveLog({ taskId, runs, log }: { taskId: string; runs: LogRun[];
                   </Badge>{" "}
                 </>
               )}
-              <RunDownloads taskId={taskId} run={{ id: run.id, status: run.status as RunView["status"], patch: run.patch ?? null }} />
+              <RunDownloads taskId={taskId} run={{ id: run.id, status: run.status as RunView["status"], patch: run.patch ?? null, ...(run.patchDeleted ? { patchDeleted: true } : {}) }} />
             </h3>
+            {deleted.includes(run.id) && (
+              <p className="text-xs text-amber-800" data-testid={`history-deleted-${run.phase}`}>
+                {t("ga.liveLog.historyDeleted")}
+              </p>
+            )}
             {attempts.length > 0 && (
               <div className="text-sm" data-testid={`checks-${run.phase}`}>
                 {attempts.map((a) => (
