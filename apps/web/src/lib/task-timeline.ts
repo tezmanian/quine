@@ -38,7 +38,7 @@ const RUN_END: Record<string, { key: string; color: string }> = {
 /** Verlauf der Aufgabe aus den vorhandenen Daten, nach Zeit sortiert (bei gleicher Zeit bleibt die Reihenfolge der Entstehung). */
 export function buildTimeline(
   t: TFunction,
-  task: Pick<TaskView, "createdAt" | "createdBy" | "createdByName" | "ignoredLog">,
+  task: Pick<TaskView, "createdAt" | "createdBy" | "createdByName" | "ignoredLog" | "notices">,
   runs: readonly Run[],
   plans: readonly Plan[],
   reviews: readonly RunReview[],
@@ -74,6 +74,8 @@ export function buildTimeline(
     const who = displayUser(e.by, names);
     entries.push({ at: e.at, color: GROUP_COLOR.wait, text: `${t("timeline.dependencyIgnored", { ref: refOf(e.dependencyId) })}${who ? t("timeline.by", { name: who }) : ""}` });
   }
+
+  for (const n of task.notices ?? []) entries.push({ at: n.at, color: GROUP_COLOR.error, text: t("timeline.labelNotice", { text: n.text }) });
 
   for (const review of reviews) {
     entries.push({ at: review.at, color: GROUP_COLOR.review, text: t("timeline.reviewAgent", { headline: reviewHeadline(t, review) }) });
