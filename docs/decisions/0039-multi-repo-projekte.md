@@ -1,6 +1,6 @@
 # Entscheidung 0039: Projekte mit mehreren Repos
 
-Stand: 2026-12-11 · Vorschlag, wartet auf Freigabe durch den Betreiber. Anlass: Gespräch am 11.12. Ein Projekt kann aus mehreren Repos bestehen, z. B. Frontend und Backend getrennt, dazu eine gemeinsame Bibliothek. Ein Ticket soll alle betroffenen Repos zusammen ändern können.
+Stand: 2026-12-11 · freigegeben durch den Betreiber (11.12., 12:06). Anlass: Gespräch am 11.12. Ein Projekt kann aus mehreren Repos bestehen, z. B. Frontend und Backend getrennt, dazu eine gemeinsame Bibliothek. Ein Ticket soll alle betroffenen Repos zusammen ändern können.
 
 ## Ausgangslage
 
