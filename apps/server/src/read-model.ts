@@ -18,6 +18,7 @@ export function createReadModel(quine: Quine): {
   // Die Ansicht einer Aufgabe enthält auch die externen Blocker aus dem Zustand der Ticket-Annahme.
   const externalBlockers = (id: string): Promise<string[]> => quine.intake.externalBlockersOf(id);
   // Verlauf des Ignorierens und Ticket-Zustand „completed“ (Entscheidung 0028)
+  const noticesOf = (id: string): ReturnType<typeof quine.intake.noticesOf> => quine.intake.noticesOf(id);
   const ignoredLog = (id: string): ReturnType<typeof quine.ignoreLog.list> => quine.ignoreLog.list(id);
   const ticketCompleted = (taskId: string, depId: string): boolean => quine.intake.isDependencyClosedCompleted(taskId, depId);
   const pausedOf = (id: string): { at: string; by: string } | undefined => {
@@ -39,13 +40,13 @@ export function createReadModel(quine: Quine): {
   const taskView = async (s: StorageProvider, task: Task): ReturnType<typeof baseTaskView> => {
     await quine.settings.load();
     const now = new Date();
-    const [view] = await withMerge([await baseTaskView(s, task, externalBlockers, (t) => archiveOrigin(t, quine.settings, now, quine.taskArchive.get(t.id)), ignoredLog, ticketCompleted, pausedOf)]);
+    const [view] = await withMerge([await baseTaskView(s, task, externalBlockers, (t) => archiveOrigin(t, quine.settings, now, quine.taskArchive.get(t.id)), ignoredLog, ticketCompleted, pausedOf, noticesOf)]);
     return view as Awaited<ReturnType<typeof baseTaskView>>;
   };
   const taskViews = async (s: StorageProvider, list: Task[]): ReturnType<typeof baseTaskViews> => {
     await quine.settings.load();
     const now = new Date();
-    return withMerge(await baseTaskViews(s, list, externalBlockers, (t) => archiveOrigin(t, quine.settings, now, quine.taskArchive.get(t.id)), ignoredLog, ticketCompleted, pausedOf));
+    return withMerge(await baseTaskViews(s, list, externalBlockers, (t) => archiveOrigin(t, quine.settings, now, quine.taskArchive.get(t.id)), ignoredLog, ticketCompleted, pausedOf, noticesOf));
   };
   const project = async (id: Id): Promise<Record<string, unknown>> => {
     const found = await storage.projects.get(id);

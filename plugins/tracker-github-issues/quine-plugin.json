@@ -26,19 +26,13 @@
       },
       "requesters": {
         "type": "array",
-        "items": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\\[bot\\])?$"
-        },
+        "items": { "type": "string", "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\\[bot\\])?$" },
         "default": [],
-        "description": "GitHub-Logins, die Rückfragen von Quine im Ticket beantworten dürfen (zusammen mit approvers). Leer und approvers leer: im Ticket antwortet niemand, nur die Web-UI."
+        "description": "GitHub-Logins, die Quine Aufgaben geben dürfen (das Annahme-Label setzen). Leer: jeder mit Label-Recht (mindestens Triage). Zusammen mit approvers auch die Logins, die Rückfragen von Quine im Ticket beantworten dürfen (leer und approvers leer: im Ticket antwortet niemand, nur die Web-UI)."
       },
       "botLogins": {
         "type": "array",
-        "items": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\\[bot\\])?$"
-        },
+        "items": { "type": "string", "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\\[bot\\])?$" },
         "default": [],
         "description": "Zusätzliche Konten, die als Bot gelten: Ihre Kommentare zählen nie als Antwort (Logins auf [bot] gelten immer als Bot)."
       }

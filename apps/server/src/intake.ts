@@ -1,7 +1,7 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { InvalidTransitionError, type PluginHost, type TypedEventBus } from "@quine/core";
-import type { Id, Logger, Project, Task, TaskStatus, TrackerBlocker, TrackerIssue, TrackerProvider } from "@quine/plugin-sdk";
+import type { Id, Logger, Plan, Project, Task, TaskStatus, TrackerBlocker, TrackerIssue, TrackerProvider } from "@quine/plugin-sdk";
 import { FailureThrottle } from "./failure-throttle.js";
 import { splitTitle } from "./app.js";
 import type { ServerConfig } from "./config.js";
@@ -36,8 +36,8 @@ import type { TaskPauseStore } from "./task-pause.js";
 import type { PlanReviews } from "./plan-review.js";
 import { reviewsSection } from "./plan-review.js";
 import type { AnswerPolicy, Clarifications } from "./clarifications.js";
-import { marker, planComment, withMarker } from "./ticket-comment.js";
-import { DECISION_LABELS, LABEL_PAUSE, approvalNote, LABEL_RESTART, NO_REASON_HINT, mayDecide, parseApprovers, pickDecision, pickRestart, rejectionReason, restartNote, safeLogin, statusLabelMatches, CONTROL_LABELS, supportsLabelDecision, type LabelDecisionTracker } from "./ticket-decision.js";
+import { LATE_PLAN_NOTE, marker, planComment, withMarker } from "./ticket-comment.js";
+import { DECISION_LABELS, LABEL_PAUSE, approvalNote, LABEL_RESTART, NO_REASON_HINT, mayDecide, parseApprovers, parseRequesters, latestAddedBy, deniedIntakeComment, pickDecision, pickRestart, rejectionReason, restartNote, safeLogin, statusLabelMatches, CONTROL_LABELS, supportsLabelDecision, type LabelDecisionTracker } from "./ticket-decision.js";
 import type { UnitOfWork } from "./unit.js";
 import type { TaskWorkflow } from "./workflow.js";
 
@@ -135,9 +135,23 @@ interface IntakeState {
   ticketDone: Record<Id, Id[]>;
   /** `ticketDone` zu dem Zeitpunkt, als der jüngste Plan der Aufgabe fertig war. Dient dem Erkennen veralteter Pläne. */
   planDone: Record<Id, Id[]>;
+  /**
+   * Entscheidungs-Labels, die länger als eine Runde nicht angewendet werden konnten, je Aufgabe (für die Timeline). Nur im Zustand,
+   * nicht im Export (wie `planCommentAt`); eine alte Datei ohne das Feld ergibt leere Listen.
+   */
+  labelNotices: Record<Id, LabelNotice[]>;
 }
 
-const emptyState = (): IntakeState => ({ version: 1, since: {}, sinceScope: {}, outbox: [], reported: [], planCommentAt: {}, externalBlockers: {}, ticketDeps: {}, planExternal: {}, ticketDone: {}, planDone: {} });
+export interface LabelNotice {
+  /** `<Aufgabe>:<Bezug>:<Label>:<Grund>`, damit derselbe Grund nur einmal gemeldet wird */
+  key: string;
+  at: string;
+  text: string;
+}
+
+const MAX_NOTICES_PER_TASK = 20;
+
+const emptyState = (): IntakeState => ({ version: 1, since: {}, sinceScope: {}, outbox: [], reported: [], planCommentAt: {}, externalBlockers: {}, ticketDeps: {}, planExternal: {}, ticketDone: {}, planDone: {}, labelNotices: {} });
 
 /** Felder des Zustands, die je Aufgabe geführt und aufgeräumt werden */
 const PER_TASK_LISTS = ["externalBlockers", "ticketDeps", "planExternal", "ticketDone", "planDone"] as const;
@@ -169,6 +183,13 @@ function parseState(raw: unknown): IntakeState {
   if (Array.isArray(raw["reported"])) state.reported = (raw["reported"] as unknown[]).filter((k): k is string => typeof k === "string");
   if (isObject(raw["planCommentAt"])) {
     for (const [key, value] of Object.entries(raw["planCommentAt"])) if (typeof value === "string" && !Number.isNaN(Date.parse(value))) state.planCommentAt[key] = value;
+  }
+  if (isObject(raw["labelNotices"])) {
+    for (const [taskId, value] of Object.entries(raw["labelNotices"])) {
+      if (!Array.isArray(value)) continue;
+      const list = value.filter((n): n is LabelNotice => isObject(n) && typeof n["key"] === "string" && typeof n["text"] === "string" && typeof n["at"] === "string" && !Number.isNaN(Date.parse(n["at"])));
+      if (list.length > 0) state.labelNotices[taskId] = list.slice(-MAX_NOTICES_PER_TASK);
+    }
   }
   // Fehlende Felder (ältere Dateien) ergeben leere Werte.
   for (const field of PER_TASK_LISTS) {
@@ -257,6 +278,12 @@ export class Intake {
   private readonly lastFullCheck = new Map<Id, number>();
   /** Nur im Speicher: dauerhaft wiederkehrende Tracker-Fehler werden je Schlüssel und Text nur einmal gemeldet. */
   private readonly failures: FailureThrottle;
+  /** Nur im Speicher: Zähler der Durchläufe (`poll`); Grundlage für „länger als eine Runde“ bei `noticeLabel`. */
+  private round = 0;
+  /** Nur im Speicher: Runde des ersten und des letzten Auftretens eines nicht anwendbaren Labels je Schlüssel. */
+  private readonly noticeSeen = new Map<string, { last: number; published: boolean }>();
+  /** Die Prüfung beim Start (einmal je Prozess). */
+  private recovery: Promise<void> | undefined;
 
   constructor(private readonly deps: IntakeDeps) {
     this.failures = new FailureThrottle(deps.now);
@@ -271,6 +298,11 @@ export class Intake {
   /** Startet die regelmäßige Abfrage (Standard alle 2 Minuten); `intakePollMs = 0` schaltet sie ab. */
   start(): void {
     const { intakePollMs } = this.deps.config;
+    // Einmal je Prozess: fehlende Plan-Kommentare nachholen, unabhängig vom Zeitplan; blockiert weder den Scheduler noch die erste Runde.
+    if (this.recovery === undefined) {
+      if (intakePollMs <= 0) this.deps.log.info("Ticket-Annahme ist abgeschaltet (QUINE_INTAKE_POLL_MS=0): nur die Prüfung der Freigaben beim Start läuft");
+      this.recovery = this.recoverApprovals();
+    }
     if (this.timer || intakePollMs <= 0) return;
     this.timer = setInterval(() => void this.pollOnce(), intakePollMs);
     this.timer.unref();
@@ -286,6 +318,7 @@ export class Intake {
 
   /** Wartet, bis alle angestoßenen Rückmeldungen verarbeitet sind (für Tests und `stop`). */
   async idle(): Promise<void> {
+    await this.recovery;
     await this.chain;
   }
 
@@ -298,6 +331,7 @@ export class Intake {
   }
 
   private async poll(): Promise<void> {
+    this.round++;
     let projects: Project[];
     try {
       projects = await this.deps.uow.read.projects.list();
@@ -366,7 +400,8 @@ export class Intake {
     let failed = 0;
     for (const issue of issues) {
       try {
-        await this.accept(project, issue);
+        await this.accept(project, pluginName, tracker, issue);
+        await this.catchUpPlanComment(project, tracker, issue);
         if (decider) await this.decideByLabel(project, pluginName, decider, issue);
         if (decider) await this.restartByLabel(project, pluginName, decider, issue);
         if (decider) await this.pauseByLabel(project, pluginName, decider, issue);
@@ -378,7 +413,7 @@ export class Intake {
       }
     }
     // Der aktuelle Labelstand offener Entscheidungen wird in jeder Runde geprüft, nicht nur bei Issues aus der `since`-Abfrage.
-    if (decider) failed += await this.checkPendingLabels(project, pluginName, decider, trackerProject, new Set(issues.map((i) => i.externalId)));
+    failed += await this.checkPendingLabels(project, pluginName, tracker, decider, trackerProject, new Set(issues.map((i) => i.externalId)));
     // Der Abgleich der Blocker darf `since` nicht blockieren, meldet aber den Durchlauf als fehlgeschlagen (wie `accept`).
     const syncFailed = await this.syncDependencies(project, tracker);
     if (failed > 0) return false; // `since` bleibt: der nächste Durchlauf holt alles erneut
@@ -394,23 +429,25 @@ export class Intake {
   }
 
   /**
-   * Aufgaben des Projekts, die auf eine Entscheidung per Label warten (`awaiting-approval` mit offenem Plan, `failed`, `cancelled`):
+   * Aufgaben des Projekts, die auf eine Entscheidung per Label warten (`awaiting-approval` mit offenem Plan, `failed`, `cancelled`;
+   * ohne Entscheidung per Label nur `awaiting-approval` mit Plan ohne gesendeten Plan-Kommentar, damit der Kommentar nachgeholt wird):
    * ihre Issues werden ohne `since` abgefragt (nur wenn es solche gibt, höchstens ein Aufruf je Projekt und Runde), sofern sie nicht
    * schon in der `since`-Abfrage waren. Gibt die Zahl der fehlgeschlagenen Aufgaben zurück (der Fehler ist gemeldet).
    */
-  private async checkPendingLabels(project: Project, pluginName: string, decider: LabelDecisionTracker, trackerProject: string, handled: Set<string>): Promise<number> {
+  private async checkPendingLabels(project: Project, pluginName: string, tracker: TrackerProvider, decider: LabelDecisionTracker | undefined, trackerProject: string, handled: Set<string>): Promise<number> {
     const snapshotAt = this.deps.now().getTime();
     const read = this.deps.uow.read;
     const pending = new Set<string>();
     try {
+      const state = await this.load();
       for (const t of await read.tasks.list({ projectId: project.id })) {
         const externalId = t.source.externalId;
         if (t.source.kind !== "tracker" || externalId === undefined || handled.has(externalId)) continue;
-        if (t.status === "failed" || t.status === "cancelled") pending.add(externalId);
-        else if (t.status === "waiting-for-info") pending.add(externalId); // Antworten im Ticket (Entscheidung 0034)
+        if (decider && (t.status === "failed" || t.status === "cancelled")) pending.add(externalId);
+        else if (decider && t.status === "waiting-for-info") pending.add(externalId); // Antworten im Ticket (Entscheidung 0034)
         else if (t.status === "awaiting-approval") {
           const plan = (await read.plans.list({ taskId: t.id })).at(-1);
-          if (plan && !plan.approval) pending.add(externalId);
+          if (plan && !plan.approval && (decider || state.planCommentAt[plan.id] === undefined)) pending.add(externalId);
         }
       }
     } catch (error) {
@@ -420,7 +457,7 @@ export class Intake {
     if (pending.size === 0) return 0;
     let current: TrackerIssue[];
     try {
-      current = await decider.listIssues({ project: trackerProject, label: project.intakeLabel });
+      current = await tracker.listIssues({ project: trackerProject, label: project.intakeLabel });
     } catch (error) {
       this.reportThrottled(`poll:${project.id}:pending-list`, error);
       return 1;
@@ -429,10 +466,13 @@ export class Intake {
     for (const issue of current) {
       if (!pending.has(issue.externalId)) continue;
       try {
-        await this.decideByLabel(project, pluginName, decider, issue);
-        await this.restartByLabel(project, pluginName, decider, issue);
-        await this.pauseByLabel(project, pluginName, decider, issue);
-        await this.answerByComment(project, pluginName, decider, issue);
+        await this.catchUpPlanComment(project, tracker, issue);
+        if (decider) {
+          await this.decideByLabel(project, pluginName, decider, issue);
+          await this.restartByLabel(project, pluginName, decider, issue);
+          await this.pauseByLabel(project, pluginName, decider, issue);
+          await this.answerByComment(project, pluginName, decider, issue);
+        }
         await this.reconcileStatusLabel(project, issue, snapshotAt);
       } catch (error) {
         failed++;
@@ -470,8 +510,113 @@ export class Intake {
 
   /** Warnung zu einem vorhandenen, aber nicht geltenden Entscheidungslabel; je Aufgabe, Bezug, Label und Grund einmal. */
   private warnLabel(task: Task, ref: string, label: string, reason: string): void {
+    this.noticeLabel(task, ref, label, reason);
     if (!this.noteOnce(`label-ignored:${task.id}:${ref}:${label}:${reason}`)) return;
     this.deps.log.warn(`Label ${label} gilt nicht: ${reason}`, { taskId: task.id, externalId: task.source.externalId, label });
+  }
+
+  /**
+   * Sichtbar machen (nicht nur im Log): Besteht derselbe Grund für dasselbe Label in zwei aufeinanderfolgenden Runden, also
+   * länger als eine Runde, kommt er als Ereignis in die Timeline der Aufgabe und einmal als Kommentar ins Ticket. Ein Grund, der
+   * in der nächsten Runde nicht wiederkehrt (das Label wurde entfernt, Ereignis noch nicht sichtbar), erzeugt nichts; ein späteres
+   * Auftreten zählt von vorn. Einmaligkeit über den Schlüssel in `reported` (auch nach Neustart).
+   */
+  private noticeLabel(task: Task, ref: string, label: string, reason: string): void {
+    const key = `${task.id}:${ref}:${label}:${reason}`;
+    const seen = this.noticeSeen.get(key);
+    if (!seen || seen.last < this.round - 1) {
+      this.noticeSeen.set(key, { last: this.round, published: false });
+      return;
+    }
+    if (seen.last === this.round || seen.published) return; // dieselbe Runde, oder schon gemeldet
+    seen.last = this.round;
+    seen.published = true;
+    void this.enqueue(() => this.publishNotice(task, key, label, reason));
+  }
+
+  private async publishNotice(task: Task, key: string, label: string, reason: string): Promise<void> {
+    const state = await this.load();
+    const reportedKey = `label-notice:${key}`;
+    if (state.reported.includes(reportedKey)) return;
+    state.reported.push(reportedKey);
+    const list = (state.labelNotices[task.id] ??= []);
+    list.push({ key, at: this.deps.now().toISOString(), text: `${label} (${reason})` });
+    if (list.length > MAX_NOTICES_PER_TASK) list.splice(0, list.length - MAX_NOTICES_PER_TASK);
+    if (task.source.kind === "tracker" && task.source.externalId !== undefined) {
+      state.outbox.push({ taskId: task.id, kind: "comment", value: withMarker(`Das Label \`${label}\` gilt nicht: ${reason}.`, "label-notice", task.id) });
+    }
+    await this.save();
+    await this.flush();
+  }
+
+  /** Nicht angewendete Labels der Aufgabe für die Timeline (`TaskView.notices`), älteste zuerst. */
+  async noticesOf(taskId: Id): Promise<{ at: string; text: string }[]> {
+    return ((await this.load()).labelNotices[taskId] ?? []).map(({ at, text }) => ({ at, text }));
+  }
+
+  // ---- Plan-Kommentar nachholen -------------------------------------------
+
+  /** Aufgabe zum Issue suchen; nur in `awaiting-approval` kann ein Plan-Kommentar fehlen. */
+  private async catchUpPlanComment(project: Project, tracker: TrackerProvider, issue: TrackerIssue): Promise<void> {
+    const task = (await this.deps.uow.read.tasks.list({ projectId: project.id })).find((t) => t.source.kind === "tracker" && t.source.externalId === issue.externalId);
+    if (task?.status === "awaiting-approval") await this.backfillPlanComment(project, tracker, task);
+  }
+
+  /**
+   * Holt den Plan-Kommentar nach, wenn die Aufgabe in `awaiting-approval` ist und der jüngste Plan weder eine Entscheidung noch
+   * einen gesendeten Kommentar (`planCommentAt`) hat (ältere Pläne, verlorene Rückmeldung). Der Weg ist derselbe wie sonst:
+   * Warteschlange, `flush` setzt `planCommentAt`. Genau ein Kommentar je Plan: liegt er schon in der Warteschlange, wird nur gesendet.
+   * Zuerst kommt das Status-Label (`setStatus` entfernt alle Entscheidungs-Labels, die es bis dahin gab), dann der Kommentar; was
+   * danach gesetzt wird, zählt über `pickDecision`. Ob im Ticket schon ein Kommentar mit Marker steht, wird bewusst nicht geprüft
+   * (fälschbar, und ohne `planCommentAt` gäbe es keinen Zeitpunkt): Nach einem Absturz zwischen Senden und Speichern kann ein
+   * zweiter Kommentar entstehen, mehr nicht.
+   */
+  private backfillPlanComment(project: Project, tracker: TrackerProvider, task: Task): Promise<void> {
+    return this.enqueue(async () => {
+      const read = this.deps.uow.read;
+      const current = await read.tasks.get(task.id);
+      if (!current || current.status !== "awaiting-approval" || current.source.kind !== "tracker" || current.source.externalId === undefined) return;
+      const plan = (await read.plans.list({ taskId: current.id })).at(-1);
+      if (!plan || plan.approval) return;
+      const state = await this.load();
+      if (state.planCommentAt[plan.id] !== undefined) return;
+      if (!state.outbox.some((e) => e.taskId === current.id && e.kind === "comment" && e.planId === plan.id)) {
+        this.deps.log.info("Plan-Kommentar fehlt im Ticket: wird nachgeholt", { taskId: current.id, externalId: current.source.externalId, project: project.name });
+        state.outbox = state.outbox.filter((e) => !(e.taskId === current.id && e.kind === "status"));
+        state.outbox.push({ taskId: current.id, kind: "status", value: current.status });
+        const key = `approval:${current.id}:${plan.id}`;
+        if (!state.reported.includes(key)) state.reported.push(key);
+        state.outbox.push({ taskId: current.id, kind: "comment", value: await this.planCommentFor(current, plan, tracker, LATE_PLAN_NOTE), planId: plan.id });
+        await this.save();
+      }
+      await this.flush();
+    });
+  }
+
+  /** Prüfung beim Start: Aufgaben in `awaiting-approval` mit Ticket, dessen Issue der Tracker noch liefert, bekommen fehlende Plan-Kommentare. */
+  private async recoverApprovals(): Promise<void> {
+    try {
+      const read = this.deps.uow.read;
+      const byProject = new Map<Id, Task[]>();
+      for (const t of await read.tasks.list({ status: "awaiting-approval" })) {
+        if (t.source.kind !== "tracker" || t.source.externalId === undefined) continue;
+        byProject.set(t.projectId, [...(byProject.get(t.projectId) ?? []), t]);
+      }
+      for (const [projectId, tasks] of byProject) {
+        const project = await read.projects.get(projectId);
+        const tracker = project?.trackerPlugin ? this.deps.trackers.get(project.trackerPlugin) : undefined;
+        if (!project || !tracker) continue;
+        try {
+          const issues = await tracker.listIssues({ project: trackerProjectFromRepoUrl(project.repoUrl), label: project.intakeLabel });
+          const open = new Set(issues.map((i) => i.externalId));
+          for (const task of tasks) if (open.has(task.source.externalId ?? "")) await this.backfillPlanComment(project, tracker, task);
+        } catch (error) {
+          this.reportThrottled(`recover:${project.id}`, error);
+        }
+      }
+    } catch (error) {
+      this.reportThrottled("recover", error);
+    }
   }
 
   private infoLabel(task: Task, label: string, login: string): void {
@@ -479,7 +624,10 @@ export class Intake {
   }
 
   /** Legt die Aufgabe an, wenn es zu `externalId` im Projekt noch keine gibt (Prüfung und Insert in derselben Transaktion). */
-  private async accept(project: Project, issue: TrackerIssue): Promise<void> {
+  private async accept(project: Project, pluginName: string, tracker: TrackerProvider, issue: TrackerIssue): Promise<void> {
+    // Nur unbekannte Issues werden geprüft (lesend, vor der Transaktion; Tracker-Aufrufe laufen nie darin). Bestehende Aufgaben sind nicht betroffen.
+    const seen = (await this.deps.uow.read.tasks.list({ projectId: project.id })).some((t) => t.source.kind === "tracker" && t.source.externalId === issue.externalId);
+    if (!seen && !(await this.admitNew(project, pluginName, tracker, issue))) return;
     const { title, body } = taskFromIssue(issue);
     await this.deps.uow.run(async (tx, out) => {
       const priority = priorityFromLabels(issue.labels);
@@ -832,6 +980,40 @@ export class Intake {
     return approvers;
   }
 
+  /** `requesters` des Plugins; `undefined` bei ungültigem Wert (dann darf niemand), einmal gemeldet. */
+  private requestersOf(pluginName: string): string[] | undefined {
+    const requesters = parseRequesters(this.deps.trackers.configOf(pluginName)?.["requesters"]);
+    if (requesters === undefined && this.noteOnce(`requesters-invalid:${pluginName}`)) {
+      this.deps.reportError(new Error(`Konfiguration requesters von ${pluginName} ist ungültig (erwartet: Liste von Logins): niemand darf Quine Aufgaben geben`), "intake");
+    }
+    return requesters;
+  }
+
+  /**
+   * Darf ein neues Issue angenommen werden (`requesters`)? Leere Liste: ja. Sonst zählt, wer das Label `intakeLabel` zuletzt gesetzt hat.
+   * Fehlt das Ereignis, wird geworfen (`since` bleibt, nächster Durchlauf versucht es erneut). Abweisung: einmal je Issue und Login ein Kommentar.
+   */
+  private async admitNew(project: Project, pluginName: string, tracker: TrackerProvider, issue: TrackerIssue): Promise<boolean> {
+    const requesters = this.requestersOf(pluginName);
+    if (requesters !== undefined && requesters.length === 0) return true;
+    if (typeof tracker.listLabelEvents !== "function") {
+      if (this.noteOnce(`requesters-no-events:${pluginName}`)) {
+        this.deps.reportError(new Error(`Tracker-Plugin ${pluginName} hat listLabelEvents nicht: mit gesetzter Liste requesters darf niemand Quine Aufgaben geben`), "intake");
+      }
+      return false;
+    }
+    const by = latestAddedBy(await tracker.listLabelEvents(issue.externalId, {}), project.intakeLabel);
+    if (!by) throw new Error(`Label-Ereignis zu ${issue.externalId} noch nicht abrufbar, nächster Durchlauf versucht es erneut`);
+    if (requesters !== undefined && by.actor !== "" && requesters.includes(by.actor.toLowerCase())) return true;
+    this.deps.log.warn("Issue nicht angenommen: Setzer des Labels darf Quine keine Aufgaben geben", { externalId: issue.externalId, login: by.actor });
+    const key = `denied-intake:${issue.externalId}:${by.actor.toLowerCase()}`;
+    if (!(await this.load()).reported.includes(key)) {
+      await tracker.comment(issue.externalId, withMarker(deniedIntakeComment(by.actor), "denied-intake", issue.externalId));
+      await this.remember(key);
+    }
+    return false;
+  }
+
   /** Entfernt die Entscheidungs-Labels: `setStatus` mit dem aktuellen Status lässt nur das Status-Label stehen. */
   private removeLabels(tracker: TrackerProvider, task: Task): Promise<void> {
     return tracker.setStatus(task.source.externalId ?? "", task.status);
@@ -858,8 +1040,10 @@ export class Intake {
     // Der Zeitpunkt kommt aus dem Zustand des Servers (Plan-Kommentar erfolgreich gesendet), nicht aus dem Ticket: Markierungen im Ticket kann jeder fälschen.
     const planAt = (await this.load()).planCommentAt[plan.id];
     if (planAt === undefined) {
-      // älterer Plan oder Kommentar noch nicht gesendet: nicht per Label entscheiden; das Label bleibt, die nächste Runde prüft erneut
+      // älterer Plan oder Kommentar noch nicht gesendet: nicht per Label entscheiden, den Kommentar nachholen (Labels davor gelten nicht).
+      // Bleibt er liegen (Tracker-Fehler), steht der Grund nach mehr als einer Runde in der Timeline.
       this.warnLabel(task, plan.id, first, "kein Plan-Kommentar gesendet (Zeitpunkt unbekannt)");
+      await this.backfillPlanComment(project, tracker, task);
       return;
     }
     const events = await tracker.listLabelEvents(issue.externalId, { since: planAt });
@@ -1138,15 +1322,21 @@ export class Intake {
         const text = withMarker(`Start nötig: ${this.deps.config.webPublicUrl}/tasks/${task.id}`, "start", task.id, plan?.id);
         this.once(state, `start:${task.id}:${plan?.id ?? status}`, { taskId: task.id, kind: "comment", value: text });
       } else if (plan) {
-        // Mit Planprüfung: Bewertungen je Prüfer und Runde im Kommentar (nur, wenn der Zustand zu diesem Plan gehört)
-        const view = await this.deps.planReviews?.viewOf(task.id);
-        const reviews = view?.planId === plan.id ? reviewsSection(view) : "";
-        const clarified = (await this.deps.clarifications?.hasHistory(task.id)) ?? false;
-        this.once(state, `approval:${task.id}:${plan.id}`, { taskId: task.id, kind: "comment", value: planComment(plan, task, this.deps.config.webPublicUrl, tracker !== undefined && supportsLabelDecision(tracker), reviews, clarified), planId: plan.id });
+        if (!state.reported.includes(`approval:${task.id}:${plan.id}`)) {
+          this.once(state, `approval:${task.id}:${plan.id}`, { taskId: task.id, kind: "comment", value: await this.planCommentFor(task, plan, tracker), planId: plan.id });
+        }
       } else {
         this.deps.log.warn("Aufgabe wartet auf Freigabe, aber es gibt keinen Plan: kein Kommentar im Ticket", { taskId: task.id });
       }
     }
+  }
+
+  /** Text des Plan-Kommentars; mit Planprüfung: Bewertungen je Prüfer und Runde (nur, wenn der Zustand zu diesem Plan gehört). */
+  private async planCommentFor(task: Task, plan: Plan, tracker: TrackerProvider | undefined, lateNote = ""): Promise<string> {
+    const view = await this.deps.planReviews?.viewOf(task.id);
+    const reviews = view?.planId === plan.id ? reviewsSection(view) : "";
+    const clarified = (await this.deps.clarifications?.hasHistory(task.id)) ?? false;
+    return planComment(plan, task, this.deps.config.webPublicUrl, tracker !== undefined && supportsLabelDecision(tracker), reviews, clarified, lateNote);
   }
 
   private once(state: IntakeState, key: string, entry: OutboxEntry): void {
@@ -1230,6 +1420,8 @@ export class Intake {
     if (this.state.reported.length > 5000) this.state.reported = this.state.reported.slice(-5000);
     const planKeys = Object.keys(this.state.planCommentAt);
     if (planKeys.length > 5000) for (const key of planKeys.slice(0, planKeys.length - 5000)) delete this.state.planCommentAt[key];
+    const noticeKeys = Object.keys(this.state.labelNotices);
+    if (noticeKeys.length > 5000) for (const key of noticeKeys.slice(0, noticeKeys.length - 5000)) delete this.state.labelNotices[key];
     for (const field of PER_TASK_LISTS) {
       const keys = Object.keys(this.state[field]);
       if (keys.length > 5000) for (const key of keys.slice(0, keys.length - 5000)) delete this.state[field][key];

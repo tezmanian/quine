@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { ConfigError, ConfigValidator, PluginHost, envSecretSource, isHostAllowed, parseManifest } from "@quine/core";
 import type { Logger, TrackerProvider } from "@quine/plugin-sdk";
-import { TrackerError, parseApprovers } from "../src/index.js";
+import { TrackerError, parseApprovers, parseRequesters } from "../src/index.js";
 
 const pluginDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const manifest = parseManifest(JSON.parse(readFileSync(join(pluginDir, "quine-plugin.json"), "utf8")));
@@ -20,6 +20,10 @@ describe("quine-plugin.json", () => {
   it("Konfiguration: approvers (Standard leer, nur gültige Logins); Unbekanntes wird abgelehnt", () => {
     const v = new ConfigValidator();
     expect(v.validate(manifest, {})).toEqual({ approvers: [], requesters: [], botLogins: [] });
+    expect(v.validate(manifest, { requesters: ["alice", "Bob-2", "ci[bot]"] })).toEqual({ approvers: [], requesters: ["alice", "Bob-2", "ci[bot]"], botLogins: [] });
+    for (const bad of ["alice", [1], [""], ["a b"], ["-x"], ["@alice"], {}]) {
+      expect(() => v.validate(manifest, { requesters: bad })).toThrow(ConfigError);
+    }
     expect(v.validate(manifest, { approvers: ["alice", "Bob-2", "ci[bot]"] })).toEqual({ approvers: ["alice", "Bob-2", "ci[bot]"], requesters: [], botLogins: [] });
     for (const bad of ["alice", [1], [""], ["a b"], ["-x"], ["@alice"], {}]) {
       expect(() => v.validate(manifest, { approvers: bad })).toThrow(ConfigError);
@@ -60,6 +64,21 @@ describe("Laden über den Plugin-Host", () => {
     expect(() => parseApprovers("alice")).toThrow(TrackerError);
     expect(() => parseApprovers(["a b"])).toThrow(TrackerError);
     expect(parseApprovers(undefined)).toEqual([]);
+  });
+
+  it("requesters kommen aus der Konfiguration; Standard leer; ungültige Werte werden abgelehnt", async () => {
+    const { loaded } = await load({});
+    expect((loaded.instance as unknown as { requesters: string[] }).requesters).toEqual([]);
+    const host = new PluginHost({ pluginsDir: resolve(pluginDir, ".."), secrets: envSecretSource({}), logger: () => quiet });
+    const { plugins } = await host.discover();
+    const ours = plugins.find((p) => p.manifest.name === NAME);
+    if (!ours) throw new Error("Plugin nicht gefunden");
+    const withConfig = await host.load(ours, { requesters: ["Alice"] });
+    expect((withConfig.instance as unknown as { requesters: string[] }).requesters).toEqual(["Alice"]);
+    expect(() => parseRequesters("alice")).toThrow(TrackerError);
+    expect(() => parseRequesters(["a b"])).toThrow(TrackerError);
+    expect(parseRequesters(undefined)).toEqual([]);
+    expect(parseRequesters(["ci[bot]"])).toEqual(["ci[bot]"]);
   });
 
   it("hat listComments und listLabelEvents", async () => {

@@ -21,6 +21,8 @@ export type TaskView = Task & {
   createdByName?: string;
   /** Start des laufenden Laufs (für die Laufzeit auf der Karte); fehlt, wenn kein Lauf läuft */
   runningSince?: string;
+  /** Entscheidungs-Labels im Ticket, die länger als eine Runde nicht angewendet werden konnten (Grund), älteste zuerst; fehlt, wenn es keine gibt */
+  notices?: { at: string; text: string }[];
   /** Wer wann welche Abhängigkeit ignoriert hat (Entscheidung 0028), älteste zuerst */
   ignoredLog: IgnoredEntry[];
   /** Auto-Merge (Entscheidung 0030): warum der PR in `in-review` (noch) nicht automatisch gemergt wird; nur gesetzt, solange `merge.auto` an ist und ein Grund vorliegt */
@@ -48,6 +50,8 @@ export type TicketCompletedOf = (taskId: Id, depId: Id) => boolean;
 
 /** Liefert die Pause einer Aufgabe (`TaskPauseStore`), falls sie pausiert ist. */
 export type PausedOf = (taskId: Id) => { at: string; by: string } | undefined;
+/** Nicht angewendete Entscheidungs-Labels je Aufgabe (aus dem Intake) */
+export type NoticesOf = (taskId: string) => Promise<{ at: string; text: string }[]>;
 
 /** Liefert die externen Blocker einer Aufgabe (Zustand der Ticket-Annahme). */
 export type ExternalBlockersOf = (taskId: Id) => Promise<string[]>;
@@ -61,7 +65,7 @@ const SETTLED: ReadonlySet<TaskStatus> = new Set(["done", "cancelled"]);
  * woran es hängt, und bietet „Abhängigkeit ignorieren“ an (`ignorable`, Entscheidung 0028). Erledigte und abgebrochene Aufgaben
  * sind nicht mehr blockiert.
  */
-export async function taskViews(storage: StorageProvider, tasks: Task[], externalBlockers?: ExternalBlockersOf, archived: ArchivedOf = () => false, ignoredLog?: IgnoredLogOf, ticketCompleted?: TicketCompletedOf, pausedOf?: PausedOf): Promise<TaskView[]> {
+export async function taskViews(storage: StorageProvider, tasks: Task[], externalBlockers?: ExternalBlockersOf, archived: ArchivedOf = () => false, ignoredLog?: IgnoredLogOf, ticketCompleted?: TicketCompletedOf, pausedOf?: PausedOf, noticesOf?: NoticesOf): Promise<TaskView[]> {
   const known = new Map<Id, TaskStatus | undefined>();
   const statusOf = async (id: Id): Promise<TaskStatus | undefined> => {
     if (!known.has(id)) known.set(id, (await storage.tasks.get(id))?.status);
@@ -83,6 +87,7 @@ export async function taskViews(storage: StorageProvider, tasks: Task[], externa
     const runningSince = task.status === "running" ? runs.find((r) => r.status === "running" && r.startedAt !== undefined)?.startedAt : undefined;
     const external = externalBlockers && SYNCABLE.has(task.status) ? await externalBlockers(task.id) : [];
     const pause = pausedOf?.(task.id);
+    const notices = noticesOf ? await noticesOf(task.id) : [];
     const archiveState = archived(task);
     const creator = task.createdBy !== undefined && storage.auth ? await storage.auth.users.get(task.createdBy) : undefined;
     views.push({
@@ -94,6 +99,7 @@ export async function taskViews(storage: StorageProvider, tasks: Task[], externa
       ...(runningSince ? { runningSince } : {}),
       ...(pause ? { paused: { at: pause.at, by: pause.by } } : {}),
       externalBlockers: external,
+      ...(notices.length > 0 ? { notices } : {}),
       ...(pullRequest ? { pullRequest } : {}),
       ...(creator ? { createdByName: creator.displayName } : {}),
     });
@@ -101,8 +107,8 @@ export async function taskViews(storage: StorageProvider, tasks: Task[], externa
   return views;
 }
 
-export async function taskView(storage: StorageProvider, task: Task, externalBlockers?: ExternalBlockersOf, archived?: ArchivedOf, ignoredLog?: IgnoredLogOf, ticketCompleted?: TicketCompletedOf, pausedOf?: PausedOf): Promise<TaskView> {
-  return (await taskViews(storage, [task], externalBlockers, archived, ignoredLog, ticketCompleted, pausedOf))[0] as TaskView;
+export async function taskView(storage: StorageProvider, task: Task, externalBlockers?: ExternalBlockersOf, archived?: ArchivedOf, ignoredLog?: IgnoredLogOf, ticketCompleted?: TicketCompletedOf, pausedOf?: PausedOf, noticesOf?: NoticesOf): Promise<TaskView> {
+  return (await taskViews(storage, [task], externalBlockers, archived, ignoredLog, ticketCompleted, pausedOf, noticesOf))[0] as TaskView;
 }
 
 /** Lauf, wie `GET /api/runs/:id` ihn ausliefert: mit Angabe zum Patch (aus der Datei, nicht aus der Datenbank). */

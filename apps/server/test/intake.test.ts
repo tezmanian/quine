@@ -6,7 +6,7 @@ import { TASK_STATUSES } from "@quine/core";
 import type { Logger, Project, Task } from "@quine/plugin-sdk";
 import { MAX_ISSUE_BODY, TRUNCATED_NOTE, priorityFromLabels, taskFromIssue, trackerProjectFromRepoUrl } from "../src/intake.js";
 import { pullRequestTitle } from "../src/pull-requests.js";
-import { MAX_REASON, approvalNote, hasQuineMarker, mayDecide, parseApprovers, pickDecision, rejectionReason, statusLabelMatches } from "../src/ticket-decision.js";
+import { MAX_REASON, approvalNote, hasQuineMarker, latestAddedBy, mayDecide, parseApprovers, parseRequesters, pickDecision, rejectionReason, statusLabelMatches } from "../src/ticket-decision.js";
 import { ofType, pushResult, setup, sleep, tempDir, type FakeIssue, type Harness } from "./helpers.js";
 
 const TRACKER = "@quine/plugin-tracker-fake";
@@ -805,7 +805,7 @@ describe("Freigabe per Label: freigeben", () => {
     expect(await approvalOf(h, task.id)).toBeUndefined();
   });
 
-  it("ältere Pläne ohne gemerkten Zeitpunkt werden nicht per Label entschieden; das Label bleibt", async () => {
+  it("ältere Pläne ohne gemerkten Zeitpunkt: ein Label von davor entscheidet nichts und wird entfernt; der Plan-Kommentar wird nachgeholt", async () => {
     const dataDir = tempDir();
     const config = { dataDir, dbPath: join(dataDir, "quine.db") };
     const h1 = await setup({ config });
@@ -817,11 +817,12 @@ describe("Freigabe per Label: freigeben", () => {
 
     const h2 = await setup({ config });
     h2.tracker.issues.push(issue(1, { labels: ["quine", FREIGEBEN] }));
-    setEvents(h2, [labelEvent(FREIGEBEN, "alice", 60_000)]);
+    setEvents(h2, [labelEvent(FREIGEBEN, "alice", -60_000)]);
+    await h2.quine.intake.pollOnce();
     await h2.quine.intake.pollOnce();
     expect(await approvalOf(h2, task.id)).toBeUndefined();
-    expect(callsOf(h2, "listLabelEvents")).toHaveLength(0);
-    expect(callsOf(h2, "setStatus")).toHaveLength(0);
+    expect(bodies(h2).filter((b) => b.includes("nachträglich gesendet"))).toHaveLength(1);
+    expect(h2.tracker.issues[0]?.labels).not.toContain(FREIGEBEN);
   });
 
   it("Rennen mit der Web-UI: 409 plan_already_decided ist erledigt und kein Fehler", async () => {
@@ -2078,17 +2079,14 @@ describe("Entscheidung per Label: aktueller Labelstand in jeder Runde", () => {
     expect(warns[0]?.message).toContain("vor dem Plan gesetzt");
   });
 
-  it("Label da, aber kein Plan-Kommentar gesendet: bleibt stehen (Warnung), nach dem Senden übernommen", async () => {
+  it("Label da, Plan-Kommentar schlug zuerst fehl: nach dem Senden gilt das spätere Label", async () => {
     const { h, lines } = await quiet();
     h.tracker.commentError = "kaputt";
     const { task } = await awaiting(h, { automation: "semi-auto" });
     setLabels(h, FREIGEBEN);
     setEvents(h, [labelEvent(FREIGEBEN, "alice", 10_000)]);
     h.tracker.commentError = undefined;
-    const from = h.tracker.calls.length;
-    await h.quine.intake.pollOnce(); // Entscheidung scheitert noch, danach geht der Plan-Kommentar raus
-    expect(await approvalOf(h, task.id)).toBeUndefined();
-    expect(lines.some((l) => l.level === "warn" && l.message.includes("kein Plan-Kommentar"))).toBe(true);
+    await h.quine.intake.pollOnce(); // der Plan-Kommentar geht in dieser Runde raus; das Label danach zählt
     await h.quine.intake.pollOnce();
     await settle(h);
     expect(await approvalOf(h, task.id)).toMatchObject({ decision: "approved" });
@@ -2503,5 +2501,411 @@ describe("Pause per Label quine:pause", () => {
     setEvents(h, [labelEvent(PAUSE, "alice", -1000)]);
     await h.quine.intake.pollOnce();
     expect(h.quine.taskPauses.get(task.id)?.via).toBe("web");
+  });
+});
+
+// ---- Plan-Kommentar nachholen, sichtbar machen ---------------------------------
+
+type PrivIntake = { load(): Promise<{ planCommentAt: Record<string, string>; reported: string[] }>; save(): Promise<void> };
+
+/** Wie ein Plan aus der Zeit vor den Plan-Kommentaren: Der Kommentar ist im Ticket, aber der Server hat keinen Zeitpunkt dazu. */
+async function forgetPlanComment(h: Harness, plan: string): Promise<void> {
+  const intake = h.quine.intake as unknown as PrivIntake;
+  const st = await intake.load();
+  delete st.planCommentAt[plan];
+  st.reported = st.reported.filter((k) => !k.startsWith("approval:"));
+  await intake.save();
+}
+const lateComments = (h: Harness): string[] => bodies(h).filter((b) => b.includes("nachträglich gesendet"));
+const statusCalls = (h: Harness): unknown[] => callsOf(h, "setStatus").map((c) => c["status"]);
+
+describe("Plan-Kommentar nachholen (Aufgabe in awaiting-approval ohne planCommentAt)", () => {
+  it("sendet genau einen Kommentar mit Anleitung und Hinweis, setzt das Status-Label und merkt den Zeitpunkt, auch über mehrere Runden", async () => {
+    const h = await setup();
+    const { plan } = await awaiting(h, { automation: "semi-auto" });
+    await forgetPlanComment(h, plan);
+    const before = bodies(h).length;
+    h.tracker.calls.length = 0;
+    for (let i = 0; i < 4; i++) await h.quine.intake.pollOnce();
+    await settle(h);
+    expect(bodies(h)).toHaveLength(1);
+    expect(before).toBe(1);
+    const [body] = bodies(h);
+    expect(body).toContain("Freigeben: Label `quine:freigeben` setzen.");
+    expect(body).toContain("Entscheidung bitte neu setzen");
+    expect(body).toContain(`<!-- quine:plan task=`);
+    expect(statusCalls(h)).toContain("awaiting-approval");
+    expect(h.tracker.issues[0]?.labels).toContain("quine:awaiting-approval");
+    expect(Date.parse((await (h.quine.intake as unknown as PrivIntake).load()).planCommentAt[plan] ?? "")).toBeGreaterThan(Date.now() - 60_000);
+    expect(errors(h)).toEqual([]);
+  });
+
+  it("ohne since-Treffer (Issue unverändert) wird trotzdem nachgeholt", async () => {
+    const h = await setup();
+    h.tracker.respectSince = true;
+    const { plan } = await awaiting(h, { automation: "semi-auto" });
+    await h.quine.intake.pollOnce(); // since rückt weiter
+    await forgetPlanComment(h, plan);
+    h.tracker.calls.length = 0;
+    await h.quine.intake.pollOnce();
+    await h.quine.intake.pollOnce();
+    expect(lateComments(h)).toHaveLength(1);
+  });
+
+  it("danach greift quine:freigeben, das nach dem Kommentar gesetzt wurde", async () => {
+    const h = await setup();
+    const { task, plan } = await awaiting(h, { automation: "semi-auto" });
+    await forgetPlanComment(h, plan);
+    await h.quine.intake.pollOnce();
+    setLabels(h, FREIGEBEN);
+    setEvents(h, [labelEvent(FREIGEBEN, "alice", 10_000)]);
+    await h.quine.intake.pollOnce();
+    await settle(h);
+    expect(await approvalOf(h, task.id)).toMatchObject({ decision: "approved", by: "github:alice" });
+    expect(lateComments(h)).toHaveLength(1);
+  });
+
+  it("danach greift quine:ablehnen mit Begründungskommentar", async () => {
+    const h = await setup();
+    const { task, plan } = await awaiting(h, { automation: "semi-auto" });
+    await forgetPlanComment(h, plan);
+    await h.quine.intake.pollOnce();
+    setComments(h, [comment(1, "alice", 5_000, "Zu riskant")]);
+    setLabels(h, ABLEHNEN);
+    setEvents(h, [labelEvent(ABLEHNEN, "alice", 10_000)]);
+    await h.quine.intake.pollOnce();
+    await settle(h);
+    expect(await approvalOf(h, task.id)).toMatchObject({ decision: "rejected", comment: "Zu riskant" });
+  });
+
+  it("ein Label, das vor dem nachgeholten Kommentar gesetzt war, wird entfernt, entscheidet nichts und der Kommentar sagt, dass neu gesetzt werden muss", async () => {
+    const h = await setup();
+    const { task, plan } = await awaiting(h, { automation: "semi-auto" });
+    await forgetPlanComment(h, plan);
+    setLabels(h, ABLEHNEN);
+    setEvents(h, [labelEvent(ABLEHNEN, "alice", -60_000)]);
+    h.tracker.calls.length = 0;
+    await h.quine.intake.pollOnce();
+    await h.quine.intake.pollOnce();
+    await settle(h);
+    expect(await approvalOf(h, task.id)).toBeUndefined();
+    expect(h.tracker.issues[0]?.labels).not.toContain(ABLEHNEN);
+    expect(lateComments(h)).toHaveLength(1);
+    expect(lateComments(h)[0]).toContain("Labels, die vorher gesetzt wurden, gelten nicht");
+    expect(statusCalls(h)).toContain("awaiting-approval");
+  });
+
+  it("Absturz zwischen Senden und Speichern: ohne Zeitpunkt wird bewusst einmal erneut gesendet (kein Ticket-Marker als Zeitquelle)", async () => {
+    const h = await setup();
+    const { plan } = await awaiting(h, { automation: "semi-auto" });
+    setComments(h, [comment(1, "mallory", -120_000, `gefälscht <!-- quine:plan task=x plan=${plan} -->`)]);
+    await forgetPlanComment(h, plan);
+    await h.quine.intake.pollOnce();
+    await h.quine.intake.pollOnce();
+    expect(lateComments(h)).toHaveLength(1);
+  });
+
+  it("schlägt der Kommentar fehl, bleibt er in der Warteschlange und kommt später genau einmal", async () => {
+    const h = await setup();
+    const { plan } = await awaiting(h, { automation: "semi-auto" });
+    await forgetPlanComment(h, plan);
+    h.tracker.commentError = "kaputt";
+    await h.quine.intake.pollOnce();
+    await h.quine.intake.pollOnce();
+    h.tracker.commentError = undefined;
+    h.tracker.calls.length = 0;
+    await h.quine.intake.pollOnce();
+    await h.quine.intake.pollOnce();
+    expect(lateComments(h)).toHaveLength(1);
+  });
+
+  it("Tracker ohne listComments/listLabelEvents: nachgeholt ohne Anleitung", async () => {
+    const h = await setup({ trackerWithoutLabelDecision: true });
+    const { plan } = await awaiting(h, { automation: "semi-auto" });
+    await forgetPlanComment(h, plan);
+    h.tracker.calls.length = 0;
+    await h.quine.intake.pollOnce();
+    await h.quine.intake.pollOnce();
+    expect(lateComments(h)).toHaveLength(1);
+    expect(lateComments(h)[0]).not.toContain("Entscheiden im Ticket");
+  });
+
+  it("geschlossenes Ticket (kein Treffer in listIssues): nichts wird nachgeholt", async () => {
+    const h = await setup();
+    const { plan } = await awaiting(h, { automation: "semi-auto" });
+    await forgetPlanComment(h, plan);
+    h.tracker.issues.length = 0;
+    h.tracker.calls.length = 0;
+    await h.quine.intake.pollOnce();
+    expect(bodies(h)).toEqual([]);
+  });
+});
+
+describe("Prüfung beim Start: fehlende Plan-Kommentare nachholen", () => {
+  it("holt je Aufgabe einmal nach, auch mit intakePollMs = 0; Aufgaben ohne Tracker-Bindung bleiben unberührt", async () => {
+    const dataDir = tempDir();
+    const config = { dataDir, dbPath: join(dataDir, "quine.db"), intakePollMs: 0 };
+    const h1 = await setup({ config });
+    const project = await trackerProject(h1, { automation: "semi-auto" });
+    h1.tracker.issues.push(issue(1), issue(2));
+    await h1.quine.intake.pollOnce();
+    const own = await h1.project({ name: "ohne-tracker", automation: "semi-auto" });
+    const manual = (await h1.api<Task>("POST", "/api/tasks", { projectId: own.id, title: "Von Hand" })).json as Task;
+    const tracked = await tasksOf(h1, project.id);
+    expect(tracked).toHaveLength(2);
+    const plans: string[] = [];
+    for (const t of [...tracked, manual]) {
+      await h1.planned(t.id);
+      plans.push(await planId(h1, t.id));
+    }
+    await settle(h1);
+    for (const p of plans) await forgetPlanComment(h1, p);
+    await h1.quine.close();
+
+    const h2 = await setup({ config });
+    h2.tracker.issues.push(issue(1), issue(2));
+    h2.quine.intake.start();
+    await settle(h2);
+    expect(lateComments(h2)).toHaveLength(2);
+    expect(new Set(callsOf(h2, "comment").map((c) => c["externalId"])).size).toBe(2);
+    expect(listCalls(h2).length).toBeGreaterThan(0);
+    await h2.quine.intake.stop();
+    h2.tracker.calls.length = 0;
+    await h2.quine.intake.pollOnce();
+    expect(lateComments(h2)).toHaveLength(0);
+    expect((await h2.getTask(manual.id)).status).toBe("awaiting-approval");
+  });
+});
+
+describe("Nicht anwendbares Label: Timeline und Ticket-Kommentar", () => {
+  const notices = (h: Harness, taskId: string) => h.quine.intake.noticesOf(taskId);
+  const noticeBodies = (h: Harness): string[] => bodies(h).filter((b) => b.includes("quine:label-notice"));
+
+  it("erst nach mehr als einer Runde genau ein Ereignis und ein Kommentar, danach nicht wieder", async () => {
+    const h = await setup();
+    const task = await cancelledTask(h);
+    setLabels(h, "quine:pause");
+    h.tracker.calls.length = 0;
+    await h.quine.intake.pollOnce();
+    await settle(h);
+    expect(await notices(h, task.id)).toEqual([]);
+    expect(noticeBodies(h)).toEqual([]);
+    await h.quine.intake.pollOnce();
+    await settle(h);
+    expect(await notices(h, task.id)).toHaveLength(1);
+    expect((await notices(h, task.id))[0]?.text).toContain("quine:pause");
+    expect(noticeBodies(h)).toHaveLength(1);
+    expect(noticeBodies(h)[0]).toContain("gilt nicht");
+    for (let i = 0; i < 3; i++) await h.quine.intake.pollOnce();
+    await settle(h);
+    expect(await notices(h, task.id)).toHaveLength(1);
+    expect(noticeBodies(h)).toHaveLength(1);
+    const view = await h.api<{ notices?: { at: string; text: string }[] }>("GET", `/api/tasks/${task.id}`);
+    expect(view.json?.notices).toHaveLength(1);
+  });
+
+  it("auch nach Neustart des Intake (aus intake.json) kein zweiter Kommentar", async () => {
+    const dataDir = tempDir();
+    const config = { dataDir, dbPath: join(dataDir, "quine.db") };
+    const h1 = await setup({ config });
+    const task = await cancelledTask(h1);
+    setLabels(h1, "quine:pause");
+    await h1.quine.intake.pollOnce();
+    await h1.quine.intake.pollOnce();
+    await settle(h1);
+    expect(noticeBodies(h1)).toHaveLength(1);
+    await h1.quine.close();
+
+    const h2 = await setup({ config });
+    h2.tracker.issues.push(issue(1, { labels: ["quine", "quine:pause"] }));
+    for (let i = 0; i < 3; i++) await h2.quine.intake.pollOnce();
+    await settle(h2);
+    expect(noticeBodies(h2)).toEqual([]);
+    expect(await notices(h2, task.id)).toHaveLength(1);
+  });
+
+  it("ein Grund, der nur eine Runde besteht (Label wird entfernt), erzeugt nichts", async () => {
+    const h = await setup();
+    const { task } = await awaiting(h, { automation: "semi-auto" });
+    setLabels(h, FREIGEBEN);
+    setEvents(h, [labelEvent(FREIGEBEN, "alice", -60_000)]); // vor dem Plan: wird entfernt
+    await h.quine.intake.pollOnce();
+    await h.quine.intake.pollOnce();
+    await settle(h);
+    expect(await notices(h, task.id)).toEqual([]);
+    expect(noticeBodies(h)).toEqual([]);
+  });
+});
+
+// ---- Ticket-Annahme: requesters ----------------------------------------------------------------
+
+/** Datenordner mit plugins.json, in dem der Fake-Tracker `requesters` hat. */
+function withRequesters(requesters: unknown): { config: { dataDir: string } } {
+  const dataDir = tempDir();
+  writeFileSync(join(dataDir, "plugins.json"), JSON.stringify({ [TRACKER]: { requesters } }));
+  return { config: { dataDir } };
+}
+const DENIED = "darf Quine keine Aufgaben geben.";
+const deniedBodies = (h: Harness): string[] => bodies(h).filter((b) => b.includes(DENIED));
+const intakeState = (h: Harness): { since: Record<string, string>; reported: string[] } => {
+  try {
+    return JSON.parse(readFileSync(join(h.dataDir, "intake.json"), "utf8"));
+  } catch {
+    return { since: {}, reported: [] }; // noch nichts gespeichert
+  }
+};
+const sinceOf = (h: Harness, projectId: string): string | undefined => intakeState(h).since[projectId];
+const reportedOf = (h: Harness): string[] => intakeState(h).reported;
+
+describe("Ticket-Annahme: requesters", () => {
+  it("leere Liste: wie bisher, keine Abfrage von Label-Ereignissen", async () => {
+    const h = await setup(withRequesters([]));
+    const project = await trackerProject(h);
+    h.tracker.issues.push(issue(1));
+    await h.quine.intake.pollOnce();
+    expect(await tasksOf(h, project.id)).toHaveLength(1);
+    expect(callsOf(h, "listLabelEvents")).toHaveLength(0);
+    expect(errors(h)).toEqual([]);
+  });
+
+  it("berechtigter Login (auch in anderer Schreibweise): genau eine Aufgabe, auch über mehrere Durchläufe", async () => {
+    const h = await setup(withRequesters(["Alice"]));
+    const project = await trackerProject(h);
+    h.tracker.issues.push(issue(1));
+    setEvents(h, [labelEvent("quine", "ALICE", -1000)]);
+    await h.quine.intake.pollOnce();
+    await h.quine.intake.pollOnce();
+    expect(await tasksOf(h, project.id)).toHaveLength(1);
+    expect(deniedBodies(h)).toEqual([]);
+    expect(callsOf(h, "listLabelEvents")).toHaveLength(1); // das zweite Mal ist die Aufgabe bekannt
+  });
+
+  it("fremder Login: keine Aufgabe, über drei Durchläufe ein Kommentar mit Markierung, Label bleibt; anderer Login: eigener Kommentar", async () => {
+    const h = await setup(withRequesters(["alice"]));
+    const project = await trackerProject(h);
+    h.tracker.issues.push(issue(1));
+    setEvents(h, [labelEvent("quine", "mallory", -1000)]);
+    await h.quine.intake.pollOnce();
+    await h.quine.intake.pollOnce();
+    await h.quine.intake.pollOnce();
+    expect(await tasksOf(h, project.id)).toHaveLength(0);
+    const denied = deniedBodies(h);
+    expect(denied).toHaveLength(1);
+    expect(denied[0]).toContain(`@mallory ${DENIED}`);
+    expect(denied[0]).toContain(`<!-- quine:denied-intake task=${ID} -->`);
+    expect(h.tracker.issues[0]?.labels).toContain("quine");
+    expect(callsOf(h, "setStatus")).toHaveLength(0);
+    expect(reportedOf(h)).toContain(`denied-intake:${ID}:mallory`);
+
+    setEvents(h, [labelEvent("quine", "eve", -500)]);
+    await h.quine.intake.pollOnce();
+    await h.quine.intake.pollOnce();
+    expect(deniedBodies(h)).toHaveLength(2);
+    expect(deniedBodies(h)[1]).toContain(`@eve ${DENIED}`);
+  });
+
+  it("später von Berechtigtem neu gesetzt: Aufgabe wird angelegt, kein weiterer Kommentar", async () => {
+    const h = await setup(withRequesters(["alice"]));
+    const project = await trackerProject(h);
+    h.tracker.issues.push(issue(1));
+    setEvents(h, [labelEvent("quine", "mallory", -3000)]);
+    await h.quine.intake.pollOnce();
+    expect(await tasksOf(h, project.id)).toHaveLength(0);
+    setEvents(h, [labelEvent("quine", "mallory", -3000), labelEvent("quine", "mallory", -2000, "removed"), labelEvent("quine", "alice", -1000)]);
+    await h.quine.intake.pollOnce();
+    expect(await tasksOf(h, project.id)).toHaveLength(1);
+    expect(deniedBodies(h)).toHaveLength(1);
+  });
+
+  it("Ereignis noch nicht da: keine Aufgabe, since bleibt, Fehler nur einmal; danach Aufgabe und since rückt vor", async () => {
+    const h = await setup(withRequesters(["alice"]));
+    const project = await trackerProject(h);
+    h.tracker.issues.push(issue(1));
+    await h.quine.intake.pollOnce();
+    await h.quine.intake.pollOnce();
+    expect(await tasksOf(h, project.id)).toHaveLength(0);
+    expect(sinceOf(h, project.id)).toBeUndefined();
+    expect(errors(h)).toHaveLength(1);
+    expect(deniedBodies(h)).toEqual([]);
+    setEvents(h, [labelEvent("quine", "alice", -1000)]);
+    await h.quine.intake.pollOnce();
+    expect(await tasksOf(h, project.id)).toHaveLength(1);
+    expect(sinceOf(h, project.id)).toBeDefined();
+  });
+
+  it("ungültige Konfiguration: niemand darf, Fehler einmal, Kommentar für den Setzer", async () => {
+    const h = await setup(withRequesters("alice"));
+    const project = await trackerProject(h);
+    h.tracker.issues.push(issue(1));
+    setEvents(h, [labelEvent("quine", "alice", -1000)]);
+    await h.quine.intake.pollOnce();
+    await h.quine.intake.pollOnce();
+    expect(await tasksOf(h, project.id)).toHaveLength(0);
+    expect(errors(h).filter((e) => String(e.message).includes("requesters"))).toHaveLength(1);
+    expect(deniedBodies(h)).toHaveLength(1);
+  });
+
+  it("Tracker ohne listLabelEvents: mit gesetzter Liste niemand (ein Fehler), mit leerer Liste weiter Aufgabe", async () => {
+    const h = await setup({ trackerWithoutLabelDecision: true, ...withRequesters(["alice"]) });
+    const project = await trackerProject(h);
+    h.tracker.issues.push(issue(1));
+    await h.quine.intake.pollOnce();
+    await h.quine.intake.pollOnce();
+    expect(await tasksOf(h, project.id)).toHaveLength(0);
+    expect(errors(h).filter((e) => String(e.message).includes("listLabelEvents"))).toHaveLength(1);
+    expect(callsOf(h, "comment")).toHaveLength(0);
+
+    const h2 = await setup({ trackerWithoutLabelDecision: true, ...withRequesters([]) });
+    const project2 = await trackerProject(h2);
+    h2.tracker.issues.push(issue(1));
+    await h2.quine.intake.pollOnce();
+    expect(await tasksOf(h2, project2.id)).toHaveLength(1);
+  });
+
+  it("bereits angelegte Aufgabe bleibt unberührt, die Priorität wird weiter nachgezogen", async () => {
+    const h = await setup(withRequesters(["alice"]));
+    const project = await trackerProject(h);
+    h.tracker.issues.push(issue(1));
+    setEvents(h, [labelEvent("quine", "alice", -1000)]);
+    await h.quine.intake.pollOnce();
+    const before = callsOf(h, "listLabelEvents").length;
+    setEvents(h, [labelEvent("quine", "mallory", -500)]);
+    h.tracker.issues[0]!.labels = ["quine", "quine-prio:0"];
+    await h.quine.intake.pollOnce();
+    const [task] = await tasksOf(h, project.id);
+    expect(task?.priority).toBe(0);
+    expect(callsOf(h, "listLabelEvents")).toHaveLength(before);
+    expect(deniedBodies(h)).toEqual([]);
+  });
+
+  it("Kommentar-Fehler: kein Schlüssel, nächster Durchlauf wiederholt, am Ende ein Kommentar", async () => {
+    const h = await setup(withRequesters(["alice"]));
+    const project = await trackerProject(h);
+    h.tracker.issues.push(issue(1));
+    setEvents(h, [labelEvent("quine", "mallory", -1000)]);
+    h.tracker.commentError = "kaputt";
+    await h.quine.intake.pollOnce();
+    expect(reportedOf(h).filter((k) => k.startsWith("denied-intake:"))).toEqual([]);
+    expect(sinceOf(h, project.id)).toBeUndefined();
+    const failedTries = deniedBodies(h).length; // der Fake zeichnet auch den fehlgeschlagenen Versuch auf
+    h.tracker.commentError = undefined;
+    await h.quine.intake.pollOnce();
+    await h.quine.intake.pollOnce();
+    expect(deniedBodies(h)).toHaveLength(failedTries + 1);
+    expect(reportedOf(h)).toContain(`denied-intake:${ID}:mallory`);
+  });
+
+  it("parseRequesters und latestAddedBy", () => {
+    expect(parseRequesters(undefined)).toEqual([]);
+    expect(parseRequesters(["Alice"])).toEqual(["alice"]);
+    expect(parseRequesters("alice")).toBeUndefined();
+    const ev = (actor: string, offset: number, action: "added" | "removed" = "added") => ({ label: "quine", actor, action, at: at(offset) });
+    expect(latestAddedBy([], "quine")).toBeUndefined();
+    expect(latestAddedBy([ev("a", -3000), ev("b", -1000)], "quine")?.actor).toBe("b");
+    expect(latestAddedBy([ev("b", -1000), ev("a", -3000)], "quine")?.actor).toBe("b");
+    expect(latestAddedBy([ev("a", -3000), ev("a", -1000, "removed")], "quine")).toBeUndefined();
+    expect(latestAddedBy([{ ...ev("x", -1000), label: "anderes" }], "quine")).toBeUndefined();
+    const same = at(-1000);
+    expect(latestAddedBy([{ label: "quine", actor: "a", action: "added", at: same }, { label: "quine", actor: "b", action: "added", at: same }], "quine")?.actor).toBe("b");
   });
 });
