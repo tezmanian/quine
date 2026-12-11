@@ -1,26 +1,28 @@
 import { describe, expect, it, vi } from "vitest";
-import type { UserRole } from "@quine/plugin-sdk";
-import { ROUTE_ACCESS, UI_ACTIONS, UI_ACTION_EXCEPTIONS, roleAllows, uiActions, type UiAction } from "../src/roles.js";
+import { ROUTE_ACCESS, UI_ACTIONS, UI_ACTION_EXCEPTIONS, roleAllows, uiActions, type Role, type UiAction } from "../src/roles.js";
 import { asSession, authFakeState, loginAs, setup } from "./helpers.js";
 
 vi.setConfig({ testTimeout: 60_000 });
 
-const ORDER: UserRole[] = ["viewer", "member", "admin"];
+const ORDER: Role[] = ["viewer", "member", "maintainer", "admin"];
 const names = Object.keys(UI_ACTIONS) as UiAction[];
 
 describe("UI-Aktionen aus ROUTE_ACCESS", () => {
   it("GET /api/me liefert je Rolle genau die Aktionen und nötigen Rollen aus ROUTE_ACCESS", async () => {
-    const h = await setup({ auth: { allowedUsers: ["ada", "bob", "carol"] }, env: { QUINE_BOOTSTRAP_ADMIN: "ada" } });
+    const h = await setup({ auth: { allowedUsers: ["ada", "bob", "carol", "mia"] }, env: { QUINE_BOOTSTRAP_ADMIN: "ada" } });
     Object.assign(authFakeState().accounts, {
       ada: { subject: "1", login: "ada" },
       bob: { subject: "2", login: "bob" },
       carol: { subject: "3", login: "carol" },
+      mia: { subject: "4", login: "mia" },
     });
     const admin = (await loginAs(h, "ada")).json;
     const member = (await loginAs(h, "bob")).json;
     const viewer = (await loginAs(h, "carol")).json;
+    const maintainer = (await loginAs(h, "mia")).json;
     await h.quine.storage.auth?.users.update(member.user.id, { role: "member" });
-    const tokens: Record<UserRole, string> = { admin: admin.sessionToken, member: member.sessionToken, viewer: viewer.sessionToken };
+    await h.quine.storage.auth?.users.update(maintainer.user.id, { role: "maintainer" as never }); // nur ein Server-Typ
+    const tokens: Record<Role, string> = { admin: admin.sessionToken, maintainer: maintainer.sessionToken, member: member.sessionToken, viewer: viewer.sessionToken };
     for (const role of ORDER) {
       const me = (await asSession(h, tokens[role])<{ role: string; actions: Record<string, boolean>; requiredRoles: Record<string, string> }>("GET", "/api/me")).json;
       expect(me.role).toBe(role);
@@ -28,11 +30,12 @@ describe("UI-Aktionen aus ROUTE_ACCESS", () => {
       for (const name of names) {
         const accesses = UI_ACTIONS[name].map((r) => ROUTE_ACCESS[r]!);
         expect(me.actions[name], `${name} für ${role}`).toBe(accesses.every((a) => roleAllows(role, a)));
-        const highest = accesses.map((a) => ORDER.indexOf(a as UserRole)).reduce((a, b) => Math.max(a, b));
+        const highest = accesses.map((a) => ORDER.indexOf(a as Role)).reduce((a, b) => Math.max(a, b));
         expect(me.requiredRoles[name]).toBe(ORDER[highest]);
       }
     }
-    const expected = { viewer: [], member: ["createTask", "decidePlan", "ignoreDependency", "answerQuestions", "cancelTask", "retryTask", "startTask", "pauseTask", "archiveTask", "requestChanges"], admin: names };
+    const memberActions = ["createTask", "answerQuestions", "cancelTask", "retryTask", "startTask", "pauseTask", "archiveTask", "requestChanges"];
+    const expected = { viewer: [], member: memberActions, maintainer: [...memberActions, "decidePlan", "ignoreDependency", "manageMembers"], admin: names };
     for (const role of ORDER) expect(names.filter((n) => uiActions(role).actions[n]).sort()).toEqual([...expected[role]].sort());
   });
 

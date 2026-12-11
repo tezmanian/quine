@@ -8,13 +8,17 @@ import { RunDownloads } from "./run-downloads";
 /** Zeitleiste: Uhrzeit (Mono), farbiger Punkt, Text; bei Einträgen zu einem Lauf die Download-Links (Log, ggf. Patch). */
 export async function TaskTimeline({ entries, taskId, runs = [] }: { entries: TimelineEntry[]; taskId: string; runs?: readonly RunView[] }) {
   const { t, locale, timeZone, isFallbackUtc } = await getT();
+  // Anker `#run-<runId>` (Ziel des Stufen-Diagramms): nur am ersten Eintrag je Lauf, damit die ID eindeutig bleibt
+  const anchored = new Set<string>();
   return (
     <ol className="space-y-2" data-testid="task-timeline">
       {entries.map((e, i) => {
         const run = e.runId ? runs.find((r) => r.id === e.runId) : undefined;
+        const anchor = e.runId && !anchored.has(e.runId) ? `run-${e.runId}` : undefined;
+        if (e.runId) anchored.add(e.runId);
         const agent = run ? agentLabel(run, t) : undefined;
         return (
-          <li key={i} className="flex items-start gap-3 text-sm">
+          <li key={i} id={anchor} className="flex items-start gap-3 text-sm">
             <time dateTime={e.at} className="shrink-0 whitespace-nowrap font-mono text-xs text-muted-foreground">
               {formatTime(e.at, timeZone, locale, isFallbackUtc)}
             </time>
@@ -25,6 +29,11 @@ export async function TaskTimeline({ entries, taskId, runs = [] }: { entries: Ti
                 <span className="text-xs text-muted-foreground" data-testid="timeline-agent">
                   {" "}
                   ({agent})
+                </span>
+              )}
+              {e.detail && (
+                <span className="block text-xs text-muted-foreground" data-testid="timeline-usage">
+                  {e.detail}
                 </span>
               )}
               {run && (

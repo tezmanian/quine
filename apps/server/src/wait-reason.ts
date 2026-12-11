@@ -1,0 +1,113 @@
+import type { Id, Project, Run, Task } from "@quine/plugin-sdk";
+import { workerMayServe } from "./scheduler.js";
+
+/**
+ * Warum startet eine wartende Aufgabe (`queued`/`planning`) noch nicht? Eine reine Funktion ohne Zugriff auf Datenbank und Uhr:
+ * Der Aufrufer (`read-model.ts`) trägt die Daten einmal je Anfrage zusammen. Die Prüfreihenfolge entspricht `Scheduler.pickNext`
+ * (Projekt pausiert, Aufgabe pausiert, Worker-Zuordnung, `maxParallelRuns`, Lauf in Arbeit, Abhängigkeiten, externe Blocker),
+ * danach kommt als Letztes die Auslastung der Worker, damit Anzeige und Vergabe nicht auseinanderlaufen. Der Server liefert nur
+ * Code und Parameter; die Texte stehen in der Web-UI (`messages/<sprache>/queue.json`).
+ * Betriebszeit und globale Pause gibt es im Repo nicht; dafür gibt es keinen Code (siehe `inbox/2026-12-11-warteschlange-offene-punkte.md`).
+ */
+
+/** Ein Job, den ein Worker laut seiner Meldung gerade ausführt */
+export interface BusyJob {
+  taskId: Id;
+  runId: Id;
+  kind: string;
+}
+
+/** Ein Worker mit Kapazität und laufenden Jobs (aus der Meldung, bis zu einer Minute alt) */
+export interface WorkerSlots {
+  workerId: string;
+  reachable: boolean;
+  /** Gleichzeitige Jobs (wirksamer Wert `worker.concurrency` laut Meldung) */
+  capacity: number;
+  jobs: BusyJob[];
+}
+
+export interface OpenDependency {
+  id: Id;
+  title: string;
+  status: Task["status"];
+}
+
+export interface WaitReasonInput {
+  task: Task;
+  project: Project;
+  /** Läufe der Aufgabe */
+  runs: readonly Pick<Run, "status">[];
+  /** Läufe `queued`/`running` im ganzen Projekt (belegen Plätze in `maxParallelRuns`) */
+  projectLoad: number;
+  projectPaused: boolean;
+  taskPaused: boolean;
+  /** Erlaubte Worker des Projekts (`workers.allowed`), leer = jeder */
+  allowedWorkers: readonly string[];
+  workers: readonly WorkerSlots[];
+  /** Noch nicht erfüllte Abhängigkeiten */
+  openDependencies: readonly OpenDependency[];
+  /** Offene Blocker aus dem Ticket ohne Quine-Aufgabe */
+  externalBlockers: readonly string[];
+  /** Plant das Projekt vor den Abhängigkeiten (`deps.planEarly`)? */
+  planEarly: boolean;
+  /** Frühester Neustart des pausierten Laufs (Job `runAfter`), falls bekannt */
+  limitUntil?: string | undefined;
+}
+
+export interface BusyWorker {
+  workerId: string;
+  capacity: number;
+  busyWith: BusyJob[];
+}
+
+export type WaitReason =
+  | { code: "paused-project"; params: Record<string, never> }
+  | { code: "paused-task"; params: Record<string, never> }
+  | { code: "worker-not-assigned"; params: { allowed: string[] } }
+  | { code: "project-limit"; params: { max: number; running: number } }
+  | { code: "agent-limit"; params: { until?: string } }
+  | { code: "dependency-open"; params: { dependencies: OpenDependency[] } }
+  | { code: "external-blocker"; params: { blockers: string[] } }
+  | { code: "no-worker"; params: Record<string, never> }
+  | { code: "no-worker-free"; params: { workers: BusyWorker[] } };
+
+export type WaitReasonCode = WaitReason["code"];
+
+/** Status, in denen es einen Grund geben kann */
+export function isWaitingStatus(status: Task["status"]): boolean {
+  return status === "queued" || status === "planning";
+}
+
+/** `undefined`, wenn die Aufgabe startbar ist, schon läuft oder nicht wartet. */
+export function waitReasonOf(input: WaitReasonInput): WaitReason | undefined {
+  const { task, project } = input;
+  if (!isWaitingStatus(task.status)) return undefined;
+  // Ein laufender Lauf wartet nicht (z. B. der Planer in `planning`)
+  if (input.runs.some((r) => r.status === "running")) return undefined;
+  if (input.projectPaused) return { code: "paused-project", params: {} };
+  if (input.taskPaused) return { code: "paused-task", params: {} };
+
+  const reported = input.workers.filter((w) => w.reachable);
+  const eligible = reported.filter((w) => workerMayServe(input.allowedWorkers, w.workerId));
+  if (input.allowedWorkers.length > 0 && eligible.length === 0) return { code: "worker-not-assigned", params: { allowed: [...input.allowedWorkers] } };
+
+  if (input.projectLoad >= project.maxParallelRuns) return { code: "project-limit", params: { max: project.maxParallelRuns, running: input.projectLoad } };
+
+  const limited = input.runs.some((r) => r.status === "limit-paused");
+  if (limited) return { code: "agent-limit", params: input.limitUntil === undefined ? {} : { until: input.limitUntil } };
+
+  // Ein Job ist schon vergeben (Lauf `queued`): Abhängigkeiten sind geprüft, es fehlt nur ein Worker.
+  const jobGiven = input.runs.some((r) => r.status === "queued");
+  if (!jobGiven) {
+    // Der Build wartet immer auf die Abhängigkeiten; die Planung nur, solange das Projekt nicht früh plant.
+    const skipDeps = task.status === "planning" && input.planEarly;
+    if (!skipDeps && input.openDependencies.length > 0) return { code: "dependency-open", params: { dependencies: [...input.openDependencies] } };
+    if (!skipDeps && input.externalBlockers.length > 0) return { code: "external-blocker", params: { blockers: [...input.externalBlockers] } };
+  }
+
+  if (eligible.length === 0) return { code: "no-worker", params: {} };
+  if (eligible.every((w) => w.jobs.length >= w.capacity)) {
+    return { code: "no-worker-free", params: { workers: eligible.map((w) => ({ workerId: w.workerId, capacity: w.capacity, busyWith: w.jobs })) } };
+  }
+  return undefined;
+}

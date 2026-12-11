@@ -177,6 +177,10 @@
         "title": "Skills",
         "description": "Welche Skills aus .claude/skills/ im Standard-Branch der Agent je Rolle sehen darf (Entscheidung 0029, Baustein B). Skills aus dem PR-Branch gelten nie; Skripte darin laufen nur in der Sandbox."
       },
+      "usage": {
+        "title": "Kosten",
+        "description": "Anzeige und Zusammenfassung der Kosten je Aufgabe (Entscheidung 0035). Es sind Schätzungen zum API-Preis; im Abo wird nichts abgerechnet."
+      },
       "planning": {
         "title": "Planung mit Prüfern",
         "description": "Prüfer bewerten den Plan, bevor er zur Freigabe geht, und geben ihn ab einem Schwellwert automatisch frei (Entscheidung 0029, Baustein C). Standard: aus."
@@ -344,6 +348,10 @@
       "label": "Skills der Planprüfung",
       "description": "Skills aus .claude/skills/ im Standard-Branch für die Rolle plan-critic: all (Standard) = alle, none = keine, sonst eine Komma-Liste von Skill-Namen. Namen, die es im Standard-Branch nicht gibt, werden im Live-Log gemeldet und übergangen. Skills aus dem PR-Branch gelten nie."
     },
+    "skills_paths": {
+      "label": "Skill-Ordner im Repo",
+      "description": "Ordner im Repo, in denen der Worker Skills im Standard-Branch sucht (<ordner>/<name>/SKILL.md): eine Komma-Liste relativer Pfade, höchstens 5, ohne `..`. Bei gleichem Namen gewinnt der erste Ordner; der Worker meldet das im Live-Log. Standard: .claude/skills, .agents/skills. Skills aus dem PR-Branch gelten nie. Hinweis: Das Agent-Plugin claude-code legt derzeit nur Skills aus .claude/skills bereit."
+    },
     "planning_critics": {
       "label": "Prüfer des Plans",
       "description": "Wie viele Prüfer den Plan bewerten, bevor er zur Freigabe geht (0 = aus, Plan wie bisher; höchstens 3). Jeder Prüfer ist ein eigener, nur lesender Lauf. Obergrenze der Prüfläufe je Aufgabe: Prüfer × (Überarbeitungsrunden + 1); bei Überarbeitungen kommen bis zu so viele Planer-Läufe dazu, wie es Überarbeitungsrunden gibt."
@@ -443,6 +451,14 @@
         "low": "Niedrig",
         "medium": "Mittel",
         "high": "Hoch"
+      }
+    },
+    "usage_ticketSummary": {
+      "label": "Kosten-Zusammenfassung im Ticket",
+      "description": "An (Standard): Am Ende einer Aufgabe schreibt Quine einmal einen Kommentar ins Ticket mit Läufen, Modellen, Tokens und geschätztem API-Preis je Stufe. Aus: kein Kommentar.",
+      "options": {
+        "on": "An",
+        "off": "Aus"
       }
     },
     "learning_mode": {

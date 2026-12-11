@@ -122,13 +122,11 @@ describe("Erster Admin und neue Benutzer", () => {
     expect(second.json.user.role).toBe("viewer");
   });
 
-  it("ohne QUINE_BOOTSTRAP_ADMIN und ohne Benutzer startet die Anmeldung nicht und sagt, warum", async () => {
+  it("ohne QUINE_BOOTSTRAP_ADMIN und ohne Admin wird das Plugin nicht wirksam (Aussperr-Schutz); die Passwort-Anmeldung bleibt", async () => {
     const h = await auth({ env: { QUINE_BOOTSTRAP_ADMIN: "" } });
-    const r = await asSession(h, undefined)<{ error: { code: string; message: string } }>("POST", "/api/auth/fake/start", { callbackUrl: "https://x.test/cb" });
-    expect(r.status).toBe(403);
-    expect(r.json.error.code).toBe("no_admin_configured");
-    expect(r.json.error.message).toContain("QUINE_BOOTSTRAP_ADMIN");
-    expect((await loginAs(h, "ada")).status).toBe(403);
+    expect(h.quine.auth).toBeUndefined();
+    expect(h.quine.authSetup.pending).toEqual(["@quine/plugin-auth-fake"]);
+    expect((await h.api("GET", "/api/projects")).status).toBe(200);
   });
 
   it("zwei gleichzeitige erste Anmeldungen legen nur einen Admin an", async () => {
@@ -175,8 +173,12 @@ describe("Freigaberegeln", () => {
     expect((await loginAs(h, "ada")).status).toBe(200);
     expect((await loginAs(h, "bob")).status).toBe(403);
     // Ohne Bootstrap-Variable: niemand
-    const strict = await auth({ auth: { allowedUsers: [], allowedGroups: [] }, env: { QUINE_BOOTSTRAP_ADMIN: "" } });
-    await strict.quine.storage.auth?.users.insert({ id: "u1", displayName: "x", role: "admin", disabled: false, createdAt: "2026-12-07T00:00:00.000Z" });
+    const dataDir = tempDir();
+    const strictOptions = { auth: { allowedUsers: [], allowedGroups: [] }, env: { QUINE_BOOTSTRAP_ADMIN: "" }, config: { dataDir, dbPath: join(dataDir, "quine.db") } };
+    const seed = await auth(strictOptions);
+    await seed.quine.storage.auth?.users.insert({ id: "u1", displayName: "x", role: "admin", disabled: false, createdAt: "2026-12-07T00:00:00.000Z" });
+    await seed.quine.close();
+    const strict = await auth(strictOptions);
     const r = await asSession(strict, undefined)<{ error: { code: string } }>("POST", "/api/auth/fake/start", { callbackUrl: "https://x.test/cb" });
     expect(r.status).toBe(403);
     expect(r.json.error.code).toBe("nobody_allowed");

@@ -109,7 +109,8 @@ describe("claim: Modell und Aufwand der Rolle", () => {
     const p = await h.project();
     await h.task(p.id);
     const claim = await h.claim({ kinds: ["plan"] });
-    expect(claim?.agentOptions).toEqual({});
+    expect(claim?.agentOptions).toMatchObject({ agentId: "planner", role: "planner" });
+    expect(claim?.agentOptions).not.toHaveProperty("model");
     expect(h.worker).toBeDefined();
   });
 
@@ -120,7 +121,7 @@ describe("claim: Modell und Aufwand der Rolle", () => {
     const t = await h.task(p.id);
     const r = await h.worker<{ run: Run; agentOptions: unknown }>("/claim", { kinds: ["plan"] });
     expect(r.status).toBe(200);
-    expect(r.json.agentOptions).toEqual({ model: "m-planner", effort: "high" });
+    expect(r.json.agentOptions).toMatchObject({ model: "m-planner", effort: "high" });
     const run = await h.api<Run & { model?: string; effort?: string }>("GET", `/api/runs/${r.json.run.id}`);
     expect(run.json).toMatchObject({ id: r.json.run.id, model: "m-planner", effort: "high" });
     const list = await h.api<(Run & { model?: string })[]>("GET", `/api/tasks/${t.id}/runs`);
@@ -130,7 +131,7 @@ describe("claim: Modell und Aufwand der Rolle", () => {
     // gemerkt in der Datei im Datenordner, auch nach Neuladen
     const store = new RunAgentStore({ dataDir: h.dataDir, log: silentLogger });
     await store.load();
-    expect(store.get(r.json.run.id)).toEqual({ model: "m-planner", effort: "high" });
+    expect(store.get(r.json.run.id)).toMatchObject({ model: "m-planner", effort: "high", agentId: "planner", role: "planner" });
   });
 
   it("build → implementer (auch Nachbesserung und CI-Reparatur laufen als build)", async () => {
@@ -141,7 +142,7 @@ describe("claim: Modell und Aufwand der Rolle", () => {
     await h.queued(t.id);
     const claim = await h.claim({ kinds: ["build"] });
     expect(claim?.run.phase).toBe("build");
-    expect(claim?.agentOptions).toEqual({ model: "m-impl", effort: "low" });
+    expect(claim?.agentOptions).toMatchObject({ model: "m-impl", effort: "low" });
   });
 
   it("plan-review → plan-critic", async () => {
@@ -150,11 +151,11 @@ describe("claim: Modell und Aufwand der Rolle", () => {
     await h.api("PATCH", `/api/projects/${p.id}/settings`, { ...ALL, "planning.critics": 1, "planning.maxRounds": 1 });
     const t = await h.task(p.id);
     const plan = await h.claim({ kinds: ["plan"] });
-    expect(plan?.agentOptions).toEqual({ model: "m-planner", effort: "high" });
+    expect(plan?.agentOptions).toMatchObject({ model: "m-planner", effort: "high" });
     await h.worker(`/jobs/${plan?.job.id}/complete`, { lockToken: plan?.job.lockToken, result: { plan: { summary: "Plan", steps: ["a"], files: ["src/a.ts"], tests: ["t"], risks: ["x"] } } });
     const critic = await h.claim({ kinds: ["plan-review"] });
     expect(critic?.task.id).toBe(t.id);
-    expect(critic?.agentOptions).toEqual({ model: "m-critic", effort: "medium" });
+    expect(critic?.agentOptions).toMatchObject({ model: "m-critic", effort: "medium" });
   });
 
   it("Projektwert schlägt globalen Wert; leerer Wert fehlt; nur ein Feld gesetzt", async () => {
@@ -164,7 +165,7 @@ describe("claim: Modell und Aufwand der Rolle", () => {
     await h.api("PATCH", `/api/projects/${p.id}/settings`, { "agent.model.planner": "projekt" });
     await h.task(p.id);
     const claim = await h.claim({ kinds: ["plan"] });
-    expect(claim?.agentOptions).toEqual({ model: "projekt", effort: "low" });
+    expect(claim?.agentOptions).toMatchObject({ model: "projekt", effort: "low" });
     const raw = await h.worker<Record<string, unknown>>("/claim", {});
     expect(raw.status).toBe(204);
   });
@@ -175,12 +176,12 @@ describe("claim: Modell und Aufwand der Rolle", () => {
     const p = await h.project();
     const t = await h.task(p.id);
     const claim = await h.claim({ kinds: ["plan"] });
-    expect(claim?.agentOptions).toEqual({ model: "global" });
+    expect(claim?.agentOptions).toMatchObject({ model: "global" });
     const none = await setup();
     const p2 = await none.project();
     await none.task(p2.id);
     const c2 = await none.claim({ kinds: ["plan"] });
-    expect(c2?.agentOptions).toEqual({});
+    expect(c2?.agentOptions).not.toHaveProperty("model");
     const run = await none.api<Run & { model?: string }>("GET", `/api/runs/${c2?.run.id}`);
     expect(run.json).not.toHaveProperty("model");
     expect(run.json).not.toHaveProperty("effort");
@@ -207,5 +208,43 @@ describe("RunAgentStore", () => {
     const broken = new RunAgentStore({ dataDir: dir, log: silentLogger });
     await broken.load();
     expect(broken.get("r1")).toEqual({});
+  });
+});
+
+describe("Agentenmodell (0036 A): Rollen und run-agent.json Version 2", () => {
+  it("roleForPhase kennt alle acht Rollen", async () => {
+    const { roleForPhase: r } = await import("../src/agent-options.js");
+    expect(r("build", "ci")).toBe("ci-fixer");
+    expect(r("build", "conflict")).toBe("conflict-resolver");
+    expect(r("learner")).toBe("learner");
+    expect(r("plan", "answerer")).toBe("answerer");
+    expect(r("build")).toBe("implementer");
+    expect(r("plan-review")).toBe("plan-critic");
+  });
+
+  it("legacyRoleOf: CI-Reparatur und Konfliktlöser nutzen die alten Werte des Developers", async () => {
+    const { legacyRoleOf } = await import("../src/agent-options.js");
+    expect(legacyRoleOf("ci-fixer")).toBe("implementer");
+    expect(legacyRoleOf("learner")).toBeUndefined();
+    expect(legacyRoleOf("reviewer")).toBe("reviewer");
+  });
+
+  it("toRunAgentEntry lässt Prompttexte weg; run-agent.json Version 1 bleibt lesbar, Version 2 wird geschrieben", async () => {
+    const { toRunAgentEntry, RunAgentStore: Store } = await import("../src/agent-options.js");
+    const { mkdtemp, readFile, writeFile } = await import("node:fs/promises");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    expect(toRunAgentEntry({ model: "m", agentId: "reviewer", role: "reviewer", hash: "h", prompt: "GEHEIM" }, "p1")).toEqual({ model: "m", projectId: "p1", agentId: "reviewer", role: "reviewer", hash: "h" });
+    const dir = await mkdtemp(join(tmpdir(), "run-agent-"));
+    await writeFile(join(dir, "run-agent.json"), JSON.stringify({ version: 1, runs: { old: { model: "opus", effort: "high" } } }));
+    const log = { debug() {}, info() {}, warn() {}, error() {} } as never;
+    const store = new Store({ dataDir: dir, log });
+    await store.load();
+    expect(store.get("old")).toEqual({ model: "opus", effort: "high" });
+    await store.set("new", { agentId: "implementer", role: "implementer", hash: "abc", projectId: "p1" });
+    const file = JSON.parse(await readFile(join(dir, "run-agent.json"), "utf8"));
+    expect(file.version).toBe(2);
+    expect(file.runs.old.model).toBe("opus");
+    expect(store.get("new")).toEqual({ agentId: "implementer", role: "implementer", hash: "abc", projectId: "p1" });
   });
 });

@@ -3,7 +3,8 @@ import type { TFunction } from "@/i18n/translate";
 import { phaseLabel } from "./status";
 import { reviewHeadline } from "./review";
 import { displayUser } from "./user-names";
-import type { Plan, Run, RunReview, TaskView, UserName } from "./types";
+import { formatTokens, runUsageSummary } from "./usage";
+import type { Plan, Run, RunReview, RunView, TaskView, UserName } from "./types";
 
 export interface TimelineEntry {
   at: string;
@@ -11,6 +12,19 @@ export interface TimelineEntry {
   text: string;
   /** gesetzt bei Einträgen zu einem Lauf (für die Download-Links) */
   runId?: string;
+  /** Zeile unter dem Eintrag „Lauf beendet“: Modell, Tokens, API-Preis (Schätzung) */
+  detail?: string;
+}
+
+/** Modell(e), Tokens und „API-Preis (Schätzung)“ eines Laufs; ohne Angaben des Agenten `undefined` */
+export function usageDetail(t: TFunction, run: Pick<RunView, "usage">, locale: string): string | undefined {
+  const u = runUsageSummary(run.usage, locale);
+  if (!u || (u.tokens === 0 && u.cost === undefined && u.models.length === 0)) return undefined;
+  const parts: string[] = [];
+  if (u.models.length > 0) parts.push(u.models.join(", "));
+  if (u.tokens > 0) parts.push(t("timeline.usageTokens", { tokens: formatTokens(u.tokens, locale) }));
+  if (u.cost !== undefined) parts.push(t("timeline.usageCost", { cost: u.cost }));
+  return parts.join(" · ");
 }
 
 const byTime = (a: Run, b: Run): number => (a.startedAt ?? a.finishedAt ?? "").localeCompare(b.startedAt ?? b.finishedAt ?? "");
@@ -39,12 +53,13 @@ const RUN_END: Record<string, { key: string; color: string }> = {
 export function buildTimeline(
   t: TFunction,
   task: Pick<TaskView, "createdAt" | "createdBy" | "createdByName" | "ignoredLog" | "notices">,
-  runs: readonly Run[],
+  runs: readonly (Run & Pick<RunView, "usage">)[],
   plans: readonly Plan[],
   reviews: readonly RunReview[],
   names: readonly UserName[],
   /** Bezeichnung einer Abhängigkeit (`#117`); ohne Angabe die gekürzte ID */
   refOf: (dependencyId: string) => string = (id) => id.slice(0, 8),
+  locale = "de",
 ): TimelineEntry[] {
   const phase = (run: Run): string => phaseLabel(run.phase, t);
   const entries: TimelineEntry[] = [];
@@ -54,7 +69,10 @@ export function buildTimeline(
   for (const run of runs) {
     if (run.startedAt) entries.push({ at: run.startedAt, color: GROUP_COLOR.run, text: t("timeline.runStarted", { phase: phase(run) }), runId: run.id });
     const end = RUN_END[run.status];
-    if (run.finishedAt && end) entries.push({ at: run.finishedAt, color: end.color, text: t(end.key, { phase: phase(run) }), runId: run.id });
+    if (run.finishedAt && end) {
+      const detail = usageDetail(t, run, locale);
+      entries.push({ at: run.finishedAt, color: end.color, text: t(end.key, { phase: phase(run) }), runId: run.id, ...(detail === undefined ? {} : { detail }) });
+    }
     if (run.pullRequest) entries.push({ at: run.finishedAt ?? run.startedAt ?? task.createdAt, color: GROUP_COLOR.review, text: t("timeline.pullRequest", { number: run.pullRequest.number }) });
   }
 

@@ -42,6 +42,7 @@ export function createMcpApp(quine: Quine): Hono {
     const auth = given === undefined || quine.apiTokens === undefined ? undefined : await quine.apiTokens.authenticate(given);
     if (!auth) return json(401, "unauthorized", "API-Token fehlt, ist ungültig, abgelaufen oder widerrufen", { "www-authenticate": 'Bearer realm="quine-mcp"' });
 
+    await quine.projectRoles.load(); // Projektrollen für die Sichtbarkeit (Entscheidung 0038)
     const hit = limiter.hit(auth.token.id);
     if (!hit.ok) return json(429, "rate_limited", "Zu viele Aufrufe; bitte später noch einmal versuchen", { "retry-after": String(hit.retryAfterSec) });
 

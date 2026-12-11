@@ -9,6 +9,7 @@ import { filterTasks, needsYou, parseBoardQuery, resetHref } from "@/lib/board-f
 import { diskNeedsYou } from "@/lib/worker-disk";
 import { selectedProjectId } from "@/lib/project-select";
 import { cardNote, cardPauseControl, priorityChip, taskPausedChip, statusChipText, ticketNumber } from "@/lib/board-card";
+import { waitReasonText } from "@/lib/wait-reason";
 import { JobNote } from "@/components/job-runtime";
 import { jobsByTask, workerInfos } from "@/lib/worker-jobs";
 import { isPaused, pausedOf } from "@/lib/pause";
@@ -123,6 +124,11 @@ export default async function BoardPage({ searchParams }: { searchParams: Promis
                       ⚠ {w.text}
                     </p>
                   ))}
+                  {task.waitReason && (
+                    <p className="truncate text-xs text-amber-700" data-testid="task-wait-reason" data-code={task.waitReason.code} title={waitReasonText(ctx, task.waitReason)}>
+                      {waitReasonText(ctx, task.waitReason)}
+                    </p>
+                  )}
                   <div className="flex items-center gap-2 text-xs text-muted-foreground">
                     <span className="shrink-0 rounded-md px-1.5 py-0.5 font-medium" style={statusChip(task.status)}>
                       {statusChipText(t, task, blocked)}

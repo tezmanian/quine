@@ -1,5 +1,6 @@
 import { randomBytes, scrypt, timingSafeEqual, type ScryptOptions } from "node:crypto";
 import type { AuthStore, CredentialCheck, Logger, StorageProvider, User, UserRole } from "@quine/plugin-sdk";
+import type { Role } from "./roles.js";
 import { ApiError, notFound } from "./errors.js";
 import { uuidv7 } from "./ids.js";
 
@@ -120,7 +121,7 @@ export interface CredentialDeps {
 export interface NewUser {
   login: string;
   displayName?: string;
-  role: UserRole;
+  role: Role;
 }
 
 export function validatePassword(password: unknown): string {
@@ -241,13 +242,41 @@ export class CredentialService implements CredentialCheck {
         const user = await store.users.insert({
           id: uuidv7(),
           displayName: input.displayName,
-          role: input.role,
+          role: input.role as UserRole, // `maintainer` ist nur ein Server-Typ (inbox/2026-12-11-rollen-sdk.md)
           disabled: false,
           createdAt: stamp,
         });
         await store.identities.insert({ id: uuidv7(), provider: LOCAL_PROVIDER, subject: user.id, userId: user.id, login: input.login });
         await store.credentials.insert({ id: user.id, login: input.login, hash, mustChange: true, updatedAt: stamp });
         return user;
+      });
+    } catch (error) {
+      if (error instanceof ApiError) throw error;
+      if (error instanceof Error && /UNIQUE/i.test(error.message)) throw taken();
+      throw error;
+    }
+  }
+
+  /**
+   * Erster Admin über die Web-UI (Aussperr-Schutz): nur solange es **keinen** Benutzer gibt; Prüfung und Anlage in einer
+   * Transaktion (zwei gleichzeitige Aufrufe ergeben genau einen Admin, der andere bekommt 409). Eigenes Passwort, kein Einmalpasswort.
+   * Login und Passwort werden hier nie geloggt.
+   */
+  async createFirstAdmin(rawLogin: string, password: string): Promise<{ id: string; login: string }> {
+    const login = validateLogin(rawLogin);
+    validatePassword(password);
+    const hash = await this.hash(password);
+    const stamp = this.deps.now().toISOString();
+    try {
+      return await this.deps.storage.transaction(async (tx) => {
+        const store = tx.auth as AuthStore;
+        if ((await store.users.list({}, { limit: 1 })).length > 0) {
+          throw new ApiError(409, "users_exist", "Es gibt schon Benutzer: Ein erster Admin lässt sich nicht mehr so anlegen.");
+        }
+        const user = await store.users.insert({ id: uuidv7(), displayName: login, role: "admin", disabled: false, createdAt: stamp });
+        await store.identities.insert({ id: uuidv7(), provider: LOCAL_PROVIDER, subject: user.id, userId: user.id, login });
+        await store.credentials.insert({ id: user.id, login, hash, mustChange: false, updatedAt: stamp });
+        return { id: user.id, login };
       });
     } catch (error) {
       if (error instanceof ApiError) throw error;

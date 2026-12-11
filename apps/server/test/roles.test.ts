@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import type { UserRole } from "@quine/plugin-sdk";
 import { createApp } from "../src/app.js";
-import { ROUTE_ACCESS, accessFor, hasAccessRule, roleAllows } from "../src/roles.js";
+import { RIGHTS, ROUTE_ACCESS, ROUTE_RIGHTS, accessFor, hasAccessRule, resolverOf, roleAllows, type Role } from "../src/roles.js";
 import { asSession, authFakeState, loginAs, setup, type Harness } from "./helpers.js";
 
 vi.setConfig({ testTimeout: 60_000 });
@@ -34,19 +33,22 @@ async function snapshot(h: Harness): Promise<string> {
   });
 }
 
-async function withRoles(): Promise<{ h: Harness; tokens: Record<UserRole, string> }> {
-  const h = await setup({ auth: { allowedUsers: ["ada", "bob", "carol"] }, env: { QUINE_BOOTSTRAP_ADMIN: "ada" } });
+async function withRoles(): Promise<{ h: Harness; tokens: Record<Role, string> }> {
+  const h = await setup({ auth: { allowedUsers: ["ada", "bob", "carol", "mia"] }, env: { QUINE_BOOTSTRAP_ADMIN: "ada" } });
   Object.assign(authFakeState().accounts, {
     ada: { subject: "1", login: "ada" },
     bob: { subject: "2", login: "bob" },
     carol: { subject: "3", login: "carol" },
+    mia: { subject: "4", login: "mia" },
   });
   const admin = (await loginAs(h, "ada")).json;
   const member = (await loginAs(h, "bob")).json;
   const viewer = (await loginAs(h, "carol")).json;
+  const maintainer = (await loginAs(h, "mia")).json;
   await h.quine.storage.auth?.users.update(member.user.id, { role: "member" });
+  await h.quine.storage.auth?.users.update(maintainer.user.id, { role: "maintainer" as never }); // nur ein Server-Typ
   expect((await h.quine.storage.auth?.users.get(viewer.user.id))?.role).toBe("viewer");
-  return { h, tokens: { admin: admin.sessionToken, member: member.sessionToken, viewer: viewer.sessionToken } };
+  return { h, tokens: { admin: admin.sessionToken, maintainer: maintainer.sessionToken, member: member.sessionToken, viewer: viewer.sessionToken } };
 }
 
 describe("Rollenzuordnung", () => {
@@ -71,31 +73,56 @@ describe("Rollenzuordnung", () => {
     expect(accessFor("PUT", "/api/plugins/@quine/plugin-x/config")).toBe("admin");
   });
 
-  it("die Tabelle aus Entscheidung 0017", () => {
-    const expectAccess = (method: string, path: string, role: UserRole): void => expect([method, path, accessFor(method, path)]).toEqual([method, path, role]);
+  it("die Tabelle aus Entscheidung 0038", () => {
+    const expectAccess = (method: string, path: string, role: Role): void => expect([method, path, accessFor(method, path)]).toEqual([method, path, role]);
     for (const p of ["/api/projects", "/api/tasks", "/api/plans", "/api/runs", "/api/runs/x/events", "/api/tasks/x/runs"]) expectAccess("GET", p, "viewer");
     expectAccess("GET", "/api/users", "admin");
-    for (const p of ["/api/tasks", "/api/tasks/x/cancel", "/api/tasks/x/request-changes", "/api/tasks/x/retry", "/api/tasks/x/start", "/api/tasks/x/pause", "/api/tasks/x/resume", "/api/tasks/x/ignore-dependency", "/api/plans/x/approve", "/api/plans/x/reject"]) {
+    for (const p of ["/api/tasks", "/api/tasks/x/cancel", "/api/tasks/x/request-changes", "/api/tasks/x/retry", "/api/tasks/x/start", "/api/tasks/x/pause", "/api/tasks/x/resume", "/api/tasks/x/answers"]) {
       expectAccess("POST", p, "member");
     }
+    for (const p of ["/api/tasks/x/ignore-dependency", "/api/plans/x/approve", "/api/plans/x/reject"]) expectAccess("POST", p, "maintainer");
+    expectAccess("PATCH", "/api/projects/x", "maintainer");
+    expectAccess("PATCH", "/api/projects/x/settings", "maintainer");
+    for (const m of ["GET", "PUT", "DELETE"]) expectAccess(m, "/api/projects/x/members/y", m === "GET" ? "admin" : "maintainer");
+    expectAccess("GET", "/api/projects/x/members", "maintainer");
     expectAccess("POST", "/api/projects", "admin");
-    expectAccess("PATCH", "/api/projects/x", "admin");
     expectAccess("PATCH", "/api/settings", "admin");
-    expectAccess("PATCH", "/api/projects/x/settings", "admin");
     expectAccess("GET", "/api/projects/x/settings", "viewer");
     expectAccess("PUT", "/api/plugins/x/config", "admin");
     expectAccess("DELETE", "/api/runs/x/patch", "admin");
     expectAccess("PATCH", "/api/users/x", "admin");
+    expectAccess("POST", "/api/role-migration/ack", "admin");
     // auth-local (Entscheidung 0023)
     expectAccess("POST", "/api/users", "admin");
     expectAccess("POST", "/api/users/x/password-reset", "admin");
     expectAccess("POST", "/api/auth/local/password", "viewer");
-    for (const key of ["POST /api/users", "POST /api/users/:id/password-reset"]) expect(ROUTE_ACCESS[key]).toBe("admin");
-    expect(ROUTE_ACCESS["POST /api/auth/local/password"]).toBe("viewer");
     for (const p of ["/api/export", "/api/import/preview", "/api/import"]) expectAccess("POST", p, "admin");
     expect(roleAllows("viewer", "member")).toBe(false);
+    expect(roleAllows("member", "maintainer")).toBe(false);
+    expect(roleAllows("maintainer", "member")).toBe(true);
+    expect(roleAllows("maintainer", "admin")).toBe(false);
     expect(roleAllows("admin", "member")).toBe(true);
     expect(roleAllows("viewer", "public")).toBe(true);
+  });
+
+  it("Rechte-Tabelle: jede Route hat ein Recht, jedes Recht eine Mindestrolle und mindestens eine Route (außer den vorgesehenen)", () => {
+    for (const [route, right] of Object.entries(ROUTE_RIGHTS)) {
+      if (right !== "public") expect(RIGHTS[right], `${route}: unbekanntes Recht ${right}`).toBeDefined();
+      expect(ROUTE_ACCESS[route], route).toBeDefined();
+    }
+    const used = new Set(Object.values(ROUTE_RIGHTS));
+    for (const [name, def] of Object.entries(RIGHTS)) {
+      expect(["viewer", "member", "maintainer", "admin"], name).toContain(def.min);
+      const reserved = (def as { reserved?: true }).reserved === true;
+      expect([name, used.has(name as never) || reserved]).toEqual([name, true]);
+      if (reserved) expect([name, used.has(name as never)]).toEqual([name, false]);
+    }
+    // Rechte je Projekt brauchen ein Verfahren, das das Projekt der Route bestimmt (sonst würde sie ohne Projekt geprüft)
+    for (const [route, right] of Object.entries(ROUTE_RIGHTS)) {
+      if (right === "public" || RIGHTS[right].scope === "global") continue;
+      expect([route, resolverOf(route)]).not.toEqual([route, "none"]);
+    }
+    expect(RIGHTS["members.manage"]).toMatchObject({ min: "maintainer", grantCeiling: "maintainer" });
   });
 });
 
@@ -115,9 +142,9 @@ describe("Rollen je Route", () => {
     expect(await snapshot(h)).toBe(before);
   });
 
-  it("viewer, member, admin: genau die Tabelle gilt; abgewiesene Aufrufe ändern nichts", async () => {
+  it("viewer, member, maintainer, admin: genau die Tabelle gilt; abgewiesene Aufrufe ändern nichts", async () => {
     const { h, tokens } = await withRoles();
-    for (const role of ["viewer", "member", "admin"] as const) {
+    for (const role of ["viewer", "member", "maintainer", "admin"] as const) {
       const call = asSession(h, tokens[role]);
       for (const { method, path } of apiRoutes(h)) {
         if (method === "POST" && path === "/api/auth/logout") continue; // beendet die Sitzung, eigener Test
@@ -169,7 +196,7 @@ describe("Rollen je Route", () => {
     expect((await asSession(h, "ungueltig")("GET", "/api/runs/x/log")).status).toBe(401);
   });
 
-  it("ein member legt Aufgaben an und entscheidet Pläne; ein viewer darf nur ansehen", async () => {
+  it("ein member legt Aufgaben an, entscheidet aber keine Pläne; ein viewer darf nur ansehen", async () => {
     const { h, tokens } = await withRoles();
     const project = await h.project();
     const member = asSession(h, tokens.member);

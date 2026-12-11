@@ -62,7 +62,7 @@ export interface StringSettingDef extends BaseDef {
   type: "string";
   default: string;
   maxLength: number;
-  format?: "repo-path" | "skill-list" | "worker-list" | "model-name";
+  format?: "repo-path" | "skill-list" | "worker-list" | "model-name" | "path-list";
   /** Mehrzeiliger Text (Textarea in der UI); nicht getrimmt oder verändert */
   multiline?: boolean;
   schema: z.ZodType<string>;
@@ -109,6 +109,7 @@ export const SECTIONS: readonly SettingsSectionDef[] = [
   { id: "deps", title: "Abhängigkeiten", description: "Wann Quine eine Aufgabe plant, die auf andere Aufgaben oder Tickets wartet (Entscheidung 0020)." },
   { id: "decisions", title: "Entscheidungen", description: "Festlegungen des Betreibers im Repo festhalten (Entscheidung 0021, Baustein B)." },
   { id: "review", title: "Review durch den Agenten", description: "Ein Agent prüft den Pull Request, bevor ein Mensch ihn sieht (Entscheidung 0022, Baustein C)." },
+  { id: "usage", title: "Kosten", description: "Anzeige und Zusammenfassung der Kosten je Aufgabe (Entscheidung 0035). Es sind Schätzungen zum API-Preis; im Abo wird nichts abgerechnet." },
   {
     id: "planning",
     title: "Planung mit Prüfern",
@@ -203,6 +204,28 @@ export function validateSkillList(value: string): string | null {
   return null;
 }
 
+/** Höchstzahl der Ordner in `skills.paths` */
+export const MAX_SKILL_PATHS = 5;
+export const DEFAULT_SKILL_PATHS = ".claude/skills, .agents/skills";
+
+/** Komma-Liste von Repo-Pfaden (`skills.paths`) → Pfade (getrimmt, ohne Duplikate, Reihenfolge bleibt) */
+export function parsePathList(value: string): string[] {
+  return [...new Set(value.split(",").map((p) => p.trim()).filter((p) => p !== ""))];
+}
+
+/** Prüft `skills.paths`: nicht leer, höchstens ${MAX_SKILL_PATHS} Ordner, jeder ein gültiger relativer Repo-Pfad (kein `..`). Liefert die Meldung oder `null`. */
+export function validatePathList(value: string): string | null {
+  const parts = value.split(",").map((p) => p.trim());
+  if (parts.some((p) => p === "")) return "Die Liste darf keine leeren Einträge enthalten";
+  if (new Set(parts).size !== parts.length) return "Ein Ordner steht doppelt in der Liste";
+  if (parts.length > MAX_SKILL_PATHS) return `Höchstens ${MAX_SKILL_PATHS} Ordner`;
+  for (const part of parts) {
+    const reason = validateRepoPath(part);
+    if (reason) return `${JSON.stringify(part.slice(0, 40))}: ${reason}`;
+  }
+  return null;
+}
+
 /** Gültige Worker-Kennung (gleiche Regel wie `workerId` der Meldung) */
 export const WORKER_ID_PATTERN = /^[A-Za-z0-9_-]{1,100}$/;
 export const WORKER_ID_MESSAGE = "Ungültige Worker-Kennung (1 bis 100 Zeichen: A-Z, a-z, 0-9, _ und -)";
@@ -272,10 +295,10 @@ export function stringSetting({ messages, maxLength = MAX_REPO_PATH_LENGTH, ...d
   const message = messages?.string ?? `${def.key} muss ein Text sein`;
   const base = z.string({ invalid_type_error: message, required_error: message }).max(maxLength, messages?.max ?? `${def.key} darf höchstens ${maxLength} Zeichen lang sein`);
   const schema: z.ZodType<string> =
-    def.format === "repo-path" || def.format === "skill-list" || def.format === "worker-list" || def.format === "model-name"
+    def.format === "repo-path" || def.format === "path-list" || def.format === "skill-list" || def.format === "worker-list" || def.format === "model-name"
       ? base.superRefine((value, ctx) => {
           const reason =
-            def.format === "skill-list" ? validateSkillList(value) : def.format === "worker-list" ? validateWorkerList(value) : def.format === "model-name" ? validateModelName(value) : validateRepoPath(value);
+            def.format === "skill-list" ? validateSkillList(value) : def.format === "path-list" ? validatePathList(value) : def.format === "worker-list" ? validateWorkerList(value) : def.format === "model-name" ? validateModelName(value) : validateRepoPath(value);
           if (reason) ctx.addIssue({ code: z.ZodIssueCode.custom, message: `${def.key}: ${reason}` });
         })
       : base;
@@ -750,6 +773,18 @@ export const REGISTRY: readonly SettingDef[] = [
     section: "skills",
     messages: { string: "skills.plan-critic muss ein Text sein", max: "skills.plan-critic darf höchstens 1000 Zeichen lang sein" },
   }),
+  stringSetting({
+    key: "skills.paths",
+    scope: "project",
+    default: DEFAULT_SKILL_PATHS,
+    maxLength: 1000,
+    format: "path-list",
+    label: "Skill-Ordner im Repo",
+    description:
+      "Ordner im Repo, in denen der Worker Skills im Standard-Branch sucht (<ordner>/<name>/SKILL.md): eine Komma-Liste relativer Pfade, höchstens 5, ohne `..`. Bei gleichem Namen gewinnt der erste Ordner; der Worker meldet das im Live-Log. Standard: .claude/skills, .agents/skills. Skills aus dem PR-Branch gelten nie. Hinweis: Das Agent-Plugin claude-code legt derzeit nur Skills aus .claude/skills bereit.",
+    section: "skills",
+    messages: { string: "skills.paths muss ein Text sein", max: "skills.paths darf höchstens 1000 Zeichen lang sein" },
+  }),
   intSetting({
     key: "planning.critics",
     scope: "project",
@@ -906,6 +941,17 @@ export const REGISTRY: readonly SettingDef[] = [
     section: "review",
     zeroMeansOff: true,
     messages: { int: "review.fixRounds muss eine ganze Zahl sein", min: "review.fixRounds darf nicht negativ sein (0 = aus)", max: "review.fixRounds darf höchstens 3 sein" },
+  }),
+  choiceSetting({
+    key: "usage.ticketSummary",
+    scope: "project",
+    options: ["on", "off"],
+    optionLabels: { on: "An", off: "Aus" },
+    default: "on",
+    label: "Kosten-Zusammenfassung im Ticket",
+    description: "An (Standard): Am Ende einer Aufgabe schreibt Quine einmal einen Kommentar ins Ticket mit Läufen, Modellen, Tokens und geschätztem API-Preis je Stufe. Aus: kein Kommentar.",
+    section: "usage",
+    messages: { choice: "usage.ticketSummary muss on oder off sein" },
   }),
   choiceSetting({
     key: "learning.mode",
@@ -1411,6 +1457,11 @@ export class SettingsService {
     return { allowed, reachable };
   }
 
+  /** Die gemeldeten Worker (lesend, für die Warteschlange) */
+  workerReports(): WorkerSettingsView[] {
+    return this.workers();
+  }
+
   /** Je Worker-Kennung die Projekte, die ihn ausdrücklich nennen */
   workerAssignments(): Record<string, Id[]> {
     const out: Record<string, Id[]> = {};
@@ -1620,6 +1671,11 @@ export class SettingsService {
   /** Verlauf eines Projekts (neueste zuerst); ohne Verlauf leer. */
   async historyOf(projectId: Id): Promise<HistoryEntry[]> {
     return (await this.history?.list(projectId)) ?? [];
+  }
+
+  /** Trägt Änderungen an den Agenten eines Projekts in den Verlauf ein (Schlüssel `agents:<id>`, nie ein Text, nur Länge des Prompts). */
+  async recordAgentChanges(projectId: Id, changes: { agentId: string; action: "set" | "reset"; promptLength?: number }[], actor: Actor | undefined): Promise<void> {
+    await this.recordHistory({ [projectId]: changes.map((c) => ({ key: `agents:${c.agentId}`, action: c.action, ...(c.promptLength === undefined ? {} : { length: c.promptLength }), by: "", byId: "", at: "" })) }, actor);
   }
 
   private async recordHistory(entries: Record<Id, HistoryEntry[]>, actor: Actor | undefined): Promise<void> {

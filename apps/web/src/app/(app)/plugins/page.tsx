@@ -5,6 +5,7 @@ import { PluginConfigForm } from "@/components/plugin-config-form";
 import { fieldsFromSchema } from "@/lib/config-form";
 import { tOr } from "@/i18n/translate";
 import { getPluginConfig, listPlugins } from "@/lib/api";
+import { lacksAdmin } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -31,6 +32,14 @@ export default async function PluginsPage() {
               <CardHeader>
                 <CardTitle>
                   {plugin.displayName ?? plugin.name} <Badge variant={variant}>{statusLabel}</Badge>
+                  {plugin.authStatus?.enabled && !plugin.authStatus.effective && lacksAdmin(plugin.authStatus) && (
+                    <>
+                      {" "}
+                      <Badge variant="warning" data-testid="no-admin-badge">
+                        {t("plugins.noAdminBadge")}
+                      </Badge>
+                    </>
+                  )}
                 </CardTitle>
                 <CardDescription>
                   {plugin.name}
@@ -63,8 +72,13 @@ export default async function PluginsPage() {
                     </li>
                   </ul>
                 )}
+                {plugin.authStatus?.enabled && !plugin.authStatus.effective && lacksAdmin(plugin.authStatus) && (
+                  <p className="text-sm text-amber-800" data-testid="no-admin-hint">
+                    <strong>{t("plugins.noAdminTitle")}.</strong> {t("plugins.noAdminHint")}
+                  </p>
+                )}
                 {config?.restartRequired && <p className="text-sm text-amber-800">{t("plugins.restartRequired")}</p>}
-                {fields.length > 0 && config && <PluginConfigForm plugin={plugin.name} fields={fields} values={config.config} />}
+                {fields.length > 0 && config && <PluginConfigForm plugin={plugin.name} fields={fields} values={config.config} {...(plugin.authStatus ? { authStatus: plugin.authStatus } : {})} />}
                 {fields.length === 0 && plugin.status === "loaded" && <p className="text-sm text-muted-foreground">{t("plugins.noSettings")}</p>}
               </CardContent>
             </Card>

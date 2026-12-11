@@ -30,3 +30,11 @@ export function effectiveAgentOptions(claim: Pick<ClaimResponse, "agentOptions">
 export function describeAgentOptions(options: EffectiveAgentOptions): string {
   return `Modell: ${options.model ?? "Standard des Agents"} · Aufwand: ${options.effort ?? "Standard des Agents"}`;
 }
+
+/** Zeile für das Live-Log: Agent und Hash der Konfiguration (nur mit Agentenbeschreibung des Servers) */
+export function describeAgent(agent: ClaimResponse["agentOptions"]): string | undefined {
+  if (agent?.agentId === undefined || !/^[a-z0-9-]{1,40}$/.test(agent.agentId)) return undefined;
+  const hash = typeof agent.hash === "string" && /^[0-9a-f]{8,64}$/.test(agent.hash) ? agent.hash : "?";
+  const role = typeof agent.role === "string" && /^[a-z-]{1,40}$/.test(agent.role) ? agent.role : "?";
+  return `Agent: ${agent.agentId} (Rolle ${role}) · Konfiguration ${hash}`;
+}
