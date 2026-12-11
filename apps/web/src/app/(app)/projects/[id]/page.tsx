@@ -92,7 +92,7 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
         current={tab}
         items={TABS.filter((tab) => tab.id !== "members" || mayManageMembers).map((tab) => ({ id: tab.id, label: t(tab.label), href: tab.id === "overview" ? `/projects/${id}` : `/projects/${id}?tab=${tab.id}` }))}
       />
-      {tab === "overview" ? <Overview projectId={id} project={project} query={query} /> : tab === "agents" ? <AgentsTab projectId={id} query={query} plugins={plugins} /> : tab === "members" ? <MembersTab projectId={id} allowed={mayManageMembers} /> : <ProjectSettings projectId={id} repoUrl={project.repoUrl} />}
+      {tab === "overview" ? <Overview projectId={id} project={project} query={query} /> : tab === "agents" ? <AgentsTab projectId={id} query={query} plugins={plugins} /> : tab === "members" ? <MembersTab projectId={id} allowed={mayManageMembers} /> : <ProjectSettings projectId={id} />}
     </div>
     </ProjectScope>
   );
