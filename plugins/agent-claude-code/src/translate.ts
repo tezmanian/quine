@@ -7,6 +7,37 @@ const isObject = (v: unknown): v is Json => typeof v === "object" && v !== null 
 const str = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined);
 const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
 
+const MAX_MODELS = 20;
+const MAX_MODEL_NAME = 100;
+/** Nur endliche Zahlen >= 0; alles andere (auch Text) entfällt. */
+const nonNegative = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : undefined);
+
+type ModelEntry = NonNullable<Extract<AgentEvent, { type: "usage" }>["models"]>[number];
+
+/** `modelUsage` der CLI: je Modellname Tokens und Kosten. Tolerant gelesen, Ungültiges entfällt. */
+function readModels(v: unknown): ModelEntry[] {
+  if (!isObject(v)) return [];
+  const out: ModelEntry[] = [];
+  for (const [name, raw] of Object.entries(v)) {
+    if (out.length >= MAX_MODELS) break;
+    if (name === "" || name.length > MAX_MODEL_NAME || !isObject(raw)) continue;
+    const input = nonNegative(raw["inputTokens"]);
+    const output = nonNegative(raw["outputTokens"]);
+    const cacheRead = nonNegative(raw["cacheReadInputTokens"]);
+    const cacheWrite = nonNegative(raw["cacheCreationInputTokens"]);
+    const costUsd = nonNegative(raw["costUSD"]);
+    out.push({
+      model: name,
+      ...(input === undefined ? {} : { input }),
+      ...(output === undefined ? {} : { output }),
+      ...(cacheRead === undefined ? {} : { cacheRead }),
+      ...(cacheWrite === undefined ? {} : { cacheWrite }),
+      ...(costUsd === undefined ? {} : { costUsd }),
+    });
+  }
+  return out;
+}
+
 const MAX_TEXT = 4000;
 const MAX_SUMMARY = 2000;
 const clip = (s: string, n: number): string => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
@@ -193,7 +224,17 @@ export class StreamTranslator {
       count(usage["output_tokens"]) +
       count(usage["cache_read_input_tokens"]) +
       count(usage["cache_creation_input_tokens"]);
-    if (tokens > 0) events.push({ type: "usage", tokens });
+    const costUsd = nonNegative(e["total_cost_usd"]);
+    const models = readModels(e["modelUsage"]);
+    // Kosten 0 ohne Tokens und Modelle (fehlgeschlagener Lauf) sind keine Meldung wert.
+    if (tokens > 0 || (costUsd !== undefined && costUsd > 0) || models.length > 0) {
+      events.push({
+        type: "usage",
+        ...(tokens > 0 ? { tokens } : {}),
+        ...(costUsd === undefined ? {} : { costUsd }),
+        ...(models.length > 0 ? { models } : {}),
+      });
+    }
 
     const text = str(e["result"]) ?? "";
     const isError = e["is_error"] === true || (str(e["subtype"]) ?? "success") !== "success";

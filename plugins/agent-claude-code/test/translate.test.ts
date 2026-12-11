@@ -39,7 +39,12 @@ describe("Ereignisse aus dem Stream", () => {
       { type: "file_change", path: "README-test.md" },
       { type: "tool_call", name: "Bash", input: { command: "git status --short\ncat README-test.md" } },
       { type: "message", text: "README-test.md ist angelegt." }, // „thinking“ erscheint nicht
-      { type: "usage", tokens: 5696 },
+      {
+        type: "usage",
+        tokens: 5696,
+        costUsd: 0.0312,
+        models: [{ model: "claude-sonnet-5-5", input: 580, output: 116, cacheRead: 4000, cacheWrite: 1000, costUsd: 0.0312 }],
+      },
       { type: "done", ok: true, summary: "README-test.md ist angelegt." },
     ]);
   });
@@ -264,5 +269,44 @@ describe("Schwärzen, Kürzen, Sonderfälle", () => {
       type: "usage",
       tokens: 10,
     });
+  });
+});
+
+describe("Kosten und Modelle (usage.costUsd, usage.models)", () => {
+  const resultOf = (extra: Record<string, unknown>): AgentEvent[] => {
+    const t = new StreamTranslator({ workspace: WORKSPACE, redact: (s: string) => s });
+    return t.feed(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "ok", ...extra }));
+  };
+  const usageOf = (events: AgentEvent[]) => events.filter((e) => e.type === "usage");
+
+  it("ohne Kosten und Modelle fehlen die Felder (nicht 0)", () => {
+    expect(usageOf(resultOf({ usage: { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 100 } }))).toEqual([{ type: "usage", tokens: 115 }]);
+    expect(usageOf(resultOf({ usage: {} }))).toEqual([]);
+  });
+
+  it("nur Kosten oder nur Modelle ergeben trotzdem ein usage-Ereignis", () => {
+    expect(usageOf(resultOf({ total_cost_usd: 0.5 }))).toEqual([{ type: "usage", costUsd: 0.5 }]);
+    expect(usageOf(resultOf({ modelUsage: { m: { costUSD: 0 } } }))).toEqual([{ type: "usage", models: [{ model: "m", costUsd: 0 }] }]);
+  });
+
+  it("negative, nicht endliche und Textwerte entfallen", () => {
+    const events = usageOf(
+      resultOf({
+        total_cost_usd: -1,
+        modelUsage: { a: { inputTokens: -5, outputTokens: "7", cacheReadInputTokens: null, cacheCreationInputTokens: 3, costUSD: Number.NaN }, b: "x" },
+      }),
+    );
+    expect(events).toEqual([{ type: "usage", models: [{ model: "a", cacheWrite: 3 }] }]);
+    expect(usageOf(resultOf({ total_cost_usd: "0.3" }))).toEqual([]);
+  });
+
+  it("höchstens 20 Modelle; Namen über 100 Zeichen entfallen", () => {
+    const modelUsage: Record<string, unknown> = { ["x".repeat(101)]: { inputTokens: 1 } };
+    for (let i = 0; i < 30; i++) modelUsage[`model-${i}`] = { inputTokens: i };
+    const e = usageOf(resultOf({ modelUsage }))[0];
+    const models = e?.type === "usage" ? (e.models ?? []) : [];
+    expect(models).toHaveLength(20);
+    expect(models.some((m) => m.model.length > 100)).toBe(false);
+    expect(models[0]?.model).toBe("model-0");
   });
 });
