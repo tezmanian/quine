@@ -278,6 +278,19 @@ export class AgentStore {
     return own.map((e) => resolveAgent(defaults, e));
   }
 
+  /** Liest die Dateien aller genannten Projekte in den Speicher (für `effectiveCached`) */
+  async preload(projectIds: readonly string[]): Promise<void> {
+    for (const id of projectIds) if (SAFE_PROJECT_ID.test(id)) await this.projectAgents(id);
+  }
+
+  /** Wie `effective`, aber synchron aus dem Speicher: Projekte ohne gelesene Datei gelten als ohne Datei (Standards). */
+  effectiveCached(projectId: string): ResolvedAgent[] {
+    const defaults = this.getDefaults();
+    const own = this.projects.get(projectId);
+    if (own === undefined) return AGENT_ROLE_IDS.filter((r) => defaults[r].enabled).map((r) => defaultAgent(defaults, r));
+    return own.map((e) => resolveAgent(defaults, e));
+  }
+
   private serialize(fn: () => Promise<void>): Promise<void> {
     const run = this.chain.then(fn);
     this.chain = run.catch(() => undefined);

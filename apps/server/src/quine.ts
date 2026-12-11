@@ -26,6 +26,8 @@ import { ReviewFeedbackIntake } from "./review-feedback.js";
 import { PluginsConfigStore } from "./plugins-config.js";
 import { PatchStore } from "./patch-store.js";
 import { RunHistory } from "./run-history.js";
+import { AgentStore } from "./agents.js";
+import { migrateAgents } from "./agent-migration.js";
 import { RunAgentStore, roleForPhase, toAgentOptions, type AgentOptions } from "./agent-options.js";
 import { Scheduler } from "./scheduler.js";
 import { SettingsHistory } from "./settings-history.js";
@@ -102,6 +104,8 @@ export interface Quine {
   taskArchive: TaskArchiveStore;
   /** Modell und Aufwand je Lauf (`<dataDir>/run-agent.json`) für die Laufkarte; kein Teil der Datenbank */
   runAgents: RunAgentStore;
+  /** Standards und Agenten je Projekt (`<dataDir>/agents.json`, `projects/<id>/agents.json`) */
+  agents: AgentStore;
   /** Ticket-Annahme (Issues abfragen, Rückmeldung an den Tracker); `start()` macht `main.ts` */
   intake: Intake;
   /** Tickets für den WebSocket `/events` (60 s, einmal nutzbar) */
@@ -361,13 +365,21 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   // `agent.model.<rolle>`/`agent.effort.<rolle>`: Projekt vor global; leer = weggelassen (Entscheidung: Vorrang im Worker, QUINE_MODEL/QUINE_EFFORT danach)
   const runAgents = new RunAgentStore({ dataDir: config.dataDir, log });
   await runAgents.load();
+  // Agentenmodell (Entscheidung 0036, Baustein A): Übernahme beim ersten Start, danach gilt der erste aktive Agent der Rolle;
+  // ein leeres Feld fällt auf die alten Einstellungen zurück (Fallback, damit nichts still verloren geht).
+  const agents = new AgentStore({ dataDir: config.dataDir, log });
+  await agents.load();
+  await migrateAgents({ store: agents, values: await settings.exportValues(), log });
+  // Test-Storages ohne Projekte (Stubs) liefern keine Liste; dann bleibt der Speicher leer und es gelten die Standards
+  await agents.preload(((await storage.projects?.list?.()) ?? []).map((p) => p.id));
   const agentOptions = (projectId: string, phase: Parameters<typeof roleForPhase>[0]): AgentOptions => {
     const role = roleForPhase(phase);
+    const agent = agents.effectiveCached(projectId).find((a) => a.role === role && a.enabled);
     const value = (key: string): string | undefined => {
       const def = REGISTRY.find((e) => e.key === key);
       return def && (def.type === "string" || def.type === "choice") ? String(settings.resolve(def, projectId).value) : undefined;
     };
-    return toAgentOptions(value(`agent.model.${role}`), value(`agent.effort.${role}`));
+    return toAgentOptions(agent?.model || value(`agent.model.${role}`), agent?.effort || value(`agent.effort.${role}`));
   };
   const reviewAgent = new ReviewAgent({ uow, settings, scm, dataDir: config.dataDir, now, log, learning: learningEvents });
   const autoMerge = new AutoMerge({
@@ -510,6 +522,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     taskPauses,
     taskArchive,
     runAgents,
+    agents,
     intake,
     tickets,
     history,
