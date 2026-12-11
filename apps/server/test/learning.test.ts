@@ -303,3 +303,15 @@ describe("Wirkung und Entfernen (Baustein B)", () => {
     expect(body).not.toContain("Neue Regeln");
   });
 });
+
+describe("Wirkung im Auftrag an den Worker (Baustein B)", () => {
+  it("claimInfo (analyze) nennt die Wirkung der bekannten Regeln als Zahlen", async () => {
+    const s = setup({ minEvents: 1 });
+    await s.add(3);
+    await s.learning.completeAnalysis({ projectId: "p", toSeq: 2, result: { rules: [], active: [activeRule("alt")], matches: [{ event: "E2", rule: "alt" }] } });
+    s.clock.t += 5 * DAY;
+    await s.add(1);
+    const claim = await s.learning.claimInfo("p", { kind: "analyze", toSeq: 4 });
+    expect(claim).toMatchObject({ kind: "analyze", impact: [{ id: "alt", ageDays: 5, before: 2, after: 1 }] });
+  });
+});
