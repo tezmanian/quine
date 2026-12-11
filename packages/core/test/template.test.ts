@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { MAX_TEMPLATE_LENGTH, renderTemplate, slugify, validateTemplate } from "../src/template.js";
 
-const vars = { ticket: { id: "248" }, title: "Größe ändern: Über-Straße & mehr 🎉 wörter hier", blank: "" };
+const vars = { ticket: { id: "248" }, title: "Größe ändern: Über-Straße & mehr 🎉 wörter hier", none_: "" };
 
 describe("slugify", () => {
   it("transliteriert Umlaute und ß", () => {
@@ -24,7 +24,7 @@ describe("renderTemplate", () => {
     expect(renderTemplate("{{ title | words: 2 }}", vars)).toBe("Größe ändern:");
     expect(renderTemplate("{{ title | chars: 5 }}", vars)).toBe("Größe");
     expect(renderTemplate("{{ title | words: 3 | slug }}", vars)).toBe("groesse-aendern-ueber-strasse");
-    expect(renderTemplate("{{ blank | words: 3 }}", vars)).toBe("");
+    expect(renderTemplate("{{ none_ | words: 3 }}", vars)).toBe("");
   });
   it("eingebaute Filter bleiben nutzbar", () => {
     expect(renderTemplate("{{ 'ABC' | downcase }}-{{ title | truncate: 5 }}", vars)).toBe("abc-Gr...");
