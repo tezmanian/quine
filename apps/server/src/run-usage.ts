@@ -1,0 +1,271 @@
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { z } from "zod";
+import type { AgentEvent, Id, Logger } from "@quine/plugin-sdk";
+
+/**
+ * Kosten je Lauf (Entscheidung 0035, Baustein A): Der Server hält je Lauf die letzte Meldung des Agenten (`usage`-Ereignisse mit
+ * Tokens, Kosten, Modellen) in `<dataDir>/run-usage.json`, weil das SDK am `Run` kein Feld dafür hat. Es zählt immer die letzte
+ * Meldung, nichts wird addiert. Atomar geschrieben (temporäre Datei, dann `rename`), serialisiert über eine Warteschlange, nur der
+ * Server schreibt. Eine kaputte Datei gilt als leer (mit Warnung).
+ */
+
+export const MAX_MODELS = 20;
+export const MAX_MODEL_NAME = 100;
+
+const amount = z.number().finite().min(0);
+
+/** Ein Modell im Ereignis `usage` (strenge Grenzen: der Server lehnt Größeres ab) */
+export const usageModelSchema = z
+  .object({
+    model: z.string().min(1).max(MAX_MODEL_NAME),
+    input: amount.optional(),
+    output: amount.optional(),
+    cacheRead: amount.optional(),
+    cacheWrite: amount.optional(),
+    costUsd: amount.optional(),
+  })
+  .strict();
+export type UsageModel = z.infer<typeof usageModelSchema>;
+export const usageModelsSchema = z.array(usageModelSchema).max(MAX_MODELS);
+
+/** Stufe eines Laufs: aus Rolle bzw. Art des Jobs */
+export const USAGE_STAGES = ["plan", "plan-review", "build", "ci-fix", "conflict-fix", "review", "learner"] as const;
+export type UsageStage = (typeof USAGE_STAGES)[number];
+
+const entrySchema = z.object({
+  taskId: z.string(),
+  projectId: z.string(),
+  stage: z.enum(USAGE_STAGES),
+  at: z.string(),
+  tokens: amount.optional(),
+  costUsd: amount.optional(),
+  models: usageModelsSchema.optional(),
+});
+export type RunUsageEntry = z.infer<typeof entrySchema>;
+/** Eintrag mit Lauf-ID (Liste, Summen) */
+export type RunUsageRecord = RunUsageEntry & { runId: Id };
+const stateSchema = z.object({ runs: z.record(entrySchema).default({}) });
+type State = z.infer<typeof stateSchema>;
+
+/** Export je Aufgabe (Entscheidung 0024): die Einträge ihrer Läufe je Lauf-ID */
+export const exportedRunUsageSchema = z.record(entrySchema);
+export type ExportedRunUsage = z.infer<typeof exportedRunUsageSchema>;
+
+/**
+ * Stufe aus dem Job-Payload (reine Funktion): `plan` (auch Läufe mit Rückfragen, sie sind plan-Jobs), `plan-review`, `build` (mit
+ * `fix.kind` = `ci` → `ci-fix`, `conflict` → `conflict-fix`, sonst `build`), `review`, `learner`. Unbekanntes: `build`.
+ */
+export function stageOf(payload: { phase: string; fix?: { kind?: string } | undefined }): UsageStage {
+  switch (payload.phase) {
+    case "plan":
+      return "plan";
+    case "plan-review":
+      return "plan-review";
+    case "review":
+      return "review";
+    case "learner":
+      return "learner";
+    default:
+      if (payload.fix?.kind === "ci") return "ci-fix";
+      if (payload.fix?.kind === "conflict") return "conflict-fix";
+      return "build";
+  }
+}
+
+export interface RunUsageDeps {
+  dataDir: string;
+  log: Logger;
+  now: () => Date;
+}
+
+export class RunUsage {
+  private state: State | undefined;
+  private loading: Promise<State> | undefined;
+  private chain: Promise<unknown> = Promise.resolve();
+  private readonly file: string;
+
+  constructor(private readonly deps: RunUsageDeps) {
+    this.file = join(deps.dataDir, "run-usage.json");
+  }
+
+  /**
+   * Übernimmt die `usage`-Ereignisse eines Laufs: Felder, die ein Ereignis meldet, ersetzen die früheren (Tokens, Kosten, Modelle je
+   * für sich); nichts wird addiert, Tokens ohne Kosten lassen eine frühere Kostenmeldung stehen. Ohne Zahlen im Ereignis (nur `limitHit`)
+   * geschieht nichts.
+   */
+  async record(runId: Id, ctx: { taskId: Id; projectId: Id; stage: UsageStage }, events: readonly AgentEvent[]): Promise<void> {
+    const reports = events.flatMap((e) => (e.type === "usage" && (e.tokens !== undefined || e.costUsd !== undefined || e.models !== undefined) ? [e] : []));
+    if (reports.length === 0) return;
+    await this.mutate((s) => {
+      const entry: RunUsageEntry = s.runs[runId] ?? { taskId: ctx.taskId, projectId: ctx.projectId, stage: ctx.stage, at: "" };
+      for (const r of reports) {
+        if (r.tokens !== undefined) entry.tokens = r.tokens;
+        if (r.costUsd !== undefined) entry.costUsd = r.costUsd;
+        if (r.models !== undefined) entry.models = structuredClone(r.models);
+      }
+      entry.at = this.deps.now().toISOString();
+      s.runs[runId] = entry;
+    });
+  }
+
+  async get(runId: Id): Promise<RunUsageEntry | undefined> {
+    await this.chain;
+    const e = (await this.load()).runs[runId];
+    return e === undefined ? undefined : structuredClone(e);
+  }
+
+  /** Alle Einträge, optional nur die gegebener Aufgaben bzw. eines Projekts. */
+  async list(filter: { taskIds?: readonly Id[]; projectId?: Id } = {}): Promise<RunUsageRecord[]> {
+    await this.chain;
+    const ids = filter.taskIds === undefined ? undefined : new Set(filter.taskIds);
+    return Object.entries((await this.load()).runs)
+      .filter(([, e]) => (ids === undefined || ids.has(e.taskId)) && (filter.projectId === undefined || e.projectId === filter.projectId))
+      .map(([runId, e]) => ({ runId, ...structuredClone(e) }));
+  }
+
+  /** Nur lesend (Export): die Einträge der gegebenen Aufgaben, je Aufgabe und Lauf-ID; Aufgaben ohne Einträge fehlen. */
+  async exportState(taskIds: readonly Id[]): Promise<Record<Id, ExportedRunUsage>> {
+    const out: Record<Id, ExportedRunUsage> = {};
+    for (const r of await this.list({ taskIds })) {
+      const { runId, ...entry } = r;
+      (out[r.taskId] ??= {})[runId] = entry;
+    }
+    return out;
+  }
+
+  /** Schreibend (Import): ergänzt Einträge neu übernommener Aufgaben; Vorhandenes wird nie überschrieben. */
+  async importState(entries: Record<Id, ExportedRunUsage>): Promise<void> {
+    const flat = Object.values(entries).flatMap((runs) => Object.entries(runs));
+    if (flat.length === 0) return;
+    await this.mutate((s) => {
+      for (const [runId, entry] of flat) s.runs[runId] ??= structuredClone(entry);
+    });
+  }
+
+  // ---- Datei -----------------------------------------------------------------
+
+  private load(): Promise<State> {
+    if (this.state) return Promise.resolve(this.state);
+    this.loading ??= this.read().then((s) => (this.state = s));
+    return this.loading;
+  }
+
+  private async read(): Promise<State> {
+    let text: string;
+    try {
+      text = await readFile(this.file, "utf8");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") this.deps.log.warn("run-usage.json konnte nicht gelesen werden; es gilt: leer", { message: errorText(error) });
+      return { runs: {} };
+    }
+    try {
+      return stateSchema.parse(JSON.parse(text));
+    } catch (error) {
+      this.deps.log.warn("run-usage.json ist beschädigt und wird ignoriert; es gilt: leer", { message: errorText(error) });
+      return { runs: {} };
+    }
+  }
+
+  private mutate(fn: (state: State) => void): Promise<void> {
+    const run = this.chain.then(async () => {
+      const next = structuredClone(await this.load());
+      fn(next);
+      await mkdir(dirname(this.file), { recursive: true });
+      const tmp = `${this.file}.tmp`;
+      await writeFile(tmp, `${JSON.stringify(next, null, 2)}\n`, "utf8");
+      await rename(tmp, this.file);
+      this.state = next;
+    });
+    this.chain = run.catch(() => undefined);
+    return run;
+  }
+}
+
+const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+// ---------------------------------------------------------------------------
+// Summen (reine Funktionen; Beträge werden erst bei der Anzeige gerundet)
+// ---------------------------------------------------------------------------
+
+export interface UsagePart {
+  runs: number;
+  tokens: number;
+  costUsd: number;
+}
+export interface UsageTotals extends UsagePart {
+  /** mindestens ein Lauf hat Tokens, aber keine Kostenangabe: die Summe der Kosten ist unvollständig */
+  incomplete: boolean;
+  byStage: Partial<Record<UsageStage, UsagePart>>;
+  byModel: Record<string, { tokens: number; costUsd: number }>;
+}
+
+/** Tokens eines Laufs: die gemeldete Summe, sonst die Summe über die Modelle */
+export function tokensOf(e: Pick<RunUsageEntry, "tokens" | "models">): number {
+  if (e.tokens !== undefined) return e.tokens;
+  return (e.models ?? []).reduce((n, m) => n + (m.input ?? 0) + (m.output ?? 0) + (m.cacheRead ?? 0) + (m.cacheWrite ?? 0), 0);
+}
+
+const modelTokens = (m: UsageModel): number => (m.input ?? 0) + (m.output ?? 0) + (m.cacheRead ?? 0) + (m.cacheWrite ?? 0);
+
+/** Summe über Läufe (einer Aufgabe, eines Tages …). Läufe ohne Kosten zählen bei den Tokens mit und machen die Summe unvollständig. */
+export function summarize(runs: readonly Pick<RunUsageEntry, "stage" | "tokens" | "costUsd" | "models">[]): UsageTotals {
+  const total: UsageTotals = { runs: 0, tokens: 0, costUsd: 0, incomplete: false, byStage: {}, byModel: {} };
+  for (const r of runs) {
+    const tokens = tokensOf(r);
+    const cost = r.costUsd ?? 0;
+    total.runs += 1;
+    total.tokens += tokens;
+    total.costUsd += cost;
+    if (r.costUsd === undefined && tokens > 0) total.incomplete = true;
+    const stage = (total.byStage[r.stage] ??= { runs: 0, tokens: 0, costUsd: 0 });
+    stage.runs += 1;
+    stage.tokens += tokens;
+    stage.costUsd += cost;
+    for (const m of r.models ?? []) {
+      const own = (total.byModel[m.model] ??= { tokens: 0, costUsd: 0 });
+      own.tokens += modelTokens(m);
+      own.costUsd += m.costUsd ?? 0;
+    }
+  }
+  return total;
+}
+
+export interface ProjectUsage {
+  from?: string;
+  to?: string;
+  total: UsageTotals;
+  byDay: Array<{ day: string } & UsagePart & { incomplete: boolean }>;
+  byStage: Array<{ stage: UsageStage } & UsagePart & { incomplete: boolean }>;
+  byModel: Array<{ model: string; tokens: number; costUsd: number }>;
+}
+
+const dayOf = (at: string): string => at.slice(0, 10);
+
+/** Übersicht eines Zeitraums (Tage `JJJJ-MM-TT`, UTC, beide Grenzen eingeschlossen) nach Tag, Stufe und Modell sowie Gesamtsumme. */
+export function aggregate(runs: readonly RunUsageEntry[], range: { from?: string; to?: string } = {}): ProjectUsage {
+  const inRange = runs.filter((r) => (range.from === undefined || dayOf(r.at) >= range.from) && (range.to === undefined || dayOf(r.at) <= range.to));
+  const days = new Map<string, RunUsageEntry[]>();
+  for (const r of inRange) days.set(dayOf(r.at), [...(days.get(dayOf(r.at)) ?? []), r]);
+  const total = summarize(inRange);
+  return {
+    ...(range.from === undefined ? {} : { from: range.from }),
+    ...(range.to === undefined ? {} : { to: range.to }),
+    total,
+    byDay: [...days.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([day, rs]) => {
+        const t = summarize(rs);
+        return { day, runs: t.runs, tokens: t.tokens, costUsd: t.costUsd, incomplete: t.incomplete };
+      }),
+    byStage: USAGE_STAGES.flatMap((stage) => {
+      const own = inRange.filter((r) => r.stage === stage);
+      if (own.length === 0) return [];
+      const t = summarize(own);
+      return [{ stage, runs: t.runs, tokens: t.tokens, costUsd: t.costUsd, incomplete: t.incomplete }];
+    }),
+    byModel: Object.entries(total.byModel)
+      .map(([model, v]) => ({ model, ...v }))
+      .sort((a, b) => a.model.localeCompare(b.model)),
+  };
+}
