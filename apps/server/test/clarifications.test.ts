@@ -163,6 +163,7 @@ describe("Kommentare ins Ticket", () => {
       { number: 2, text: "Zweite", options: [], assumption: "", requiresHuman: false },
     ],
     answers: [],
+    suggestions: [],
     state: "open",
     seen: [],
     unverified: 0,
