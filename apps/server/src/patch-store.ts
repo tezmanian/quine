@@ -46,14 +46,20 @@ export class PatchStore {
     if (data.byteLength === 0) throw new ApiError(400, "invalid_request", "Der Patch ist leer");
     if (data.byteLength > this.maxBytes) throw new ApiError(413, "patch_too_large", `Der Patch ist größer als ${this.maxBytes} Bytes (QUINE_PATCH_MAX_BYTES)`);
     const dir = this.dir(runId);
-    await mkdir(dir, { recursive: true });
-    const tmp = join(dir, `changes.patch.${randomBytes(6).toString("hex")}.tmp`);
-    try {
-      await writeFile(tmp, data, { mode: 0o600 });
-      await rename(tmp, join(dir, "changes.patch"));
-    } catch (error) {
-      await rm(tmp, { force: true }).catch(() => undefined);
-      throw error;
+    // Ein gleichzeitiges delete() kann den (leeren) Ordner zwischen mkdir und rename entfernen (rmdir);
+    // dann den Ordner neu anlegen und erneut schreiben.
+    for (let attempt = 0; ; attempt++) {
+      await mkdir(dir, { recursive: true });
+      const tmp = join(dir, `changes.patch.${randomBytes(6).toString("hex")}.tmp`);
+      try {
+        await writeFile(tmp, data, { mode: 0o600 });
+        await rename(tmp, join(dir, "changes.patch"));
+        break;
+      } catch (error) {
+        await rm(tmp, { force: true }).catch(() => undefined);
+        if ((error as NodeJS.ErrnoException).code === "ENOENT" && attempt < 20) continue;
+        throw error;
+      }
     }
     this.log.info("Patch gespeichert", { runId, bytes: data.byteLength });
     return { bytes: data.byteLength, createdAt: new Date().toISOString() };
