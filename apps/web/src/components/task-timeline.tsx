@@ -6,15 +6,15 @@ import { RunDownloads } from "./run-downloads";
 
 /** Zeitleiste: Uhrzeit (Mono), farbiger Punkt, Text; bei Einträgen zu einem Lauf die Download-Links (Log, ggf. Patch). */
 export async function TaskTimeline({ entries, taskId, runs = [] }: { entries: TimelineEntry[]; taskId: string; runs?: readonly RunView[] }) {
-  const { locale } = await getT();
+  const { locale, timeZone, isFallbackUtc } = await getT();
   return (
     <ol className="space-y-2" data-testid="task-timeline">
       {entries.map((e, i) => {
         const run = e.runId ? runs.find((r) => r.id === e.runId) : undefined;
         return (
           <li key={i} className="flex items-start gap-3 text-sm">
-            <time dateTime={e.at} className="w-16 shrink-0 font-mono text-xs text-muted-foreground">
-              {formatTime(e.at, undefined, locale)}
+            <time dateTime={e.at} className="shrink-0 whitespace-nowrap font-mono text-xs text-muted-foreground">
+              {formatTime(e.at, timeZone, locale, isFallbackUtc)}
             </time>
             <span aria-hidden className="mt-1.5 inline-block size-2 shrink-0 rounded-full" style={{ background: e.color }} />
             <span className="whitespace-pre-wrap break-words">

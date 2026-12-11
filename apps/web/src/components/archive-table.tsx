@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { RowCheck } from "@/components/archive-selection";
-import { ariaSort, dayText, originText, resultText, type SortDir } from "@/lib/archive";
+import { ariaSort, dateTimeText, originText, resultText, type SortDir } from "@/lib/archive";
 import { ticketNumber } from "@/lib/board-card";
 import { getT } from "@/i18n/server";
 import { statusChip, statusLabel } from "@/lib/status";
@@ -50,7 +50,7 @@ const dash = <span className="text-muted-foreground">–</span>;
 
 /** Tabelle von Aufgaben (Archiv und Projektseite); die Spaltenköpfe sind Links, die Sortierung steht in der URL (`aria-sort`). */
 export async function ArchiveTable({ tasks, sort, sortHref, columns = ARCHIVE_COLUMNS, projectName = new Map(), statusText = resultText, truncateTitle = false, selectionFormId, tableTestId = "archive-table", rowTestId = "archive-row" }: Props) {
-  const { t, locale } = await getT();
+  const { t, locale, timeZone, isFallbackUtc } = await getT();
   const cell = (task: TaskView, key: string) => {
     switch (key) {
       case "ticket": {
@@ -84,7 +84,7 @@ export async function ArchiveTable({ tasks, sort, sortHref, columns = ARCHIVE_CO
           dash
         );
       default:
-        return <time dateTime={task.updatedAt}>{dayText(task.updatedAt, locale)}</time>;
+        return <time dateTime={task.updatedAt}>{dateTimeText(task.updatedAt, timeZone, locale, isFallbackUtc)}</time>;
     }
   };
   const cellClass = (key: string) => `px-3 py-2${key === "ticket" ? " font-mono" : ""}${key === "updatedAt" || key === "ticket" ? " whitespace-nowrap" : ""}`;

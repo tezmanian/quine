@@ -33,6 +33,8 @@ import { latestPullRequest, pullRequestTitle } from "./pull-requests.js";
 import { IN_PROGRESS } from "./scheduler.js";
 import type { TaskService } from "./task-service.js";
 import type { TaskPauseStore } from "./task-pause.js";
+import type { PlanReviews } from "./plan-review.js";
+import { reviewsSection } from "./plan-review.js";
 import { marker, planComment, withMarker } from "./ticket-comment.js";
 import { DECISION_LABELS, LABEL_PAUSE, approvalNote, LABEL_RESTART, NO_REASON_HINT, mayDecide, parseApprovers, pickDecision, pickRestart, rejectionReason, restartNote, safeLogin, statusLabelMatches, CONTROL_LABELS, supportsLabelDecision, type LabelDecisionTracker } from "./ticket-decision.js";
 import type { UnitOfWork } from "./unit.js";
@@ -223,6 +225,8 @@ export interface IntakeDeps {
   ignoreLog?: Pick<DependencyIgnoreLog, "list">;
   /** Pause einzelner Aufgaben: wer und wie (Web oder Label) pausiert hat; für `quine:pause` */
   pauses?: Pick<TaskPauseStore, "get">;
+  /** Bewertungen der Planprüfung (Entscheidung 0029, Baustein C) für den Plan-Kommentar; ohne: keine */
+  planReviews?: Pick<PlanReviews, "viewOf">;
   reportError: (error: unknown, source: string) => void;
 }
 
@@ -1071,7 +1075,10 @@ export class Intake {
         const text = withMarker(`Start nötig: ${this.deps.config.webPublicUrl}/tasks/${task.id}`, "start", task.id, plan?.id);
         this.once(state, `start:${task.id}:${plan?.id ?? status}`, { taskId: task.id, kind: "comment", value: text });
       } else if (plan) {
-        this.once(state, `approval:${task.id}:${plan.id}`, { taskId: task.id, kind: "comment", value: planComment(plan, task, this.deps.config.webPublicUrl, tracker !== undefined && supportsLabelDecision(tracker)), planId: plan.id });
+        // Mit Planprüfung: Bewertungen je Prüfer und Runde im Kommentar (nur, wenn der Zustand zu diesem Plan gehört)
+        const view = await this.deps.planReviews?.viewOf(task.id);
+        const reviews = view?.planId === plan.id ? reviewsSection(view) : "";
+        this.once(state, `approval:${task.id}:${plan.id}`, { taskId: task.id, kind: "comment", value: planComment(plan, task, this.deps.config.webPublicUrl, tracker !== undefined && supportsLabelDecision(tracker), reviews), planId: plan.id });
       } else {
         this.deps.log.warn("Aufgabe wartet auf Freigabe, aber es gibt keinen Plan: kein Kommentar im Ticket", { taskId: task.id });
       }

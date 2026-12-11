@@ -27,6 +27,7 @@ describe("parseSkillRule / parseSkills", () => {
   it("parseSkills liest je Rolle", () => {
     expect(parseSkills({ "skills.planner": "none", "skills.reviewer": "a,b" })).toEqual({
       planner: { mode: "none", names: [] },
+      "plan-critic": { mode: "all", names: [] },
       implementer: { mode: "all", names: [] },
       reviewer: { mode: "list", names: ["a", "b"] },
     });

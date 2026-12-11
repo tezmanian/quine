@@ -7,12 +7,14 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { FieldHelp, LabelWithHelp, helpId } from "@/components/field-help";
 import { useFormat, useT } from "@/i18n/provider";
 import type { Format } from "@/i18n/format";
 import type { TFunction } from "@/i18n/translate";
 import { displayUser } from "@/lib/user-names";
-import type { Plan, UserName } from "@/lib/types";
+import type { Plan, PlanReviewView, UserName } from "@/lib/types";
 import { FormFeedback } from "./form-feedback";
+import { PlanReviewPanel } from "./plan-review-panel";
 
 function List({ title, items, mono, numbered }: { title: string; items: string[]; mono?: boolean; numbered?: boolean }) {
   if (items.length === 0) return null;
@@ -49,7 +51,7 @@ function PlanBody({ plan }: { plan: Plan }) {
 const header = (number: number, createdAt: string | undefined, t: TFunction, format: Format): string => (createdAt && !Number.isNaN(new Date(createdAt).getTime()) ? t("ga.plan.headerAt", { number, time: format.time(createdAt, false) }) : t("ga.plan.header", { number }));
 
 /** Der aktuelle Plan als Karte; wartet er auf Entscheidung (und darf der Benutzer entscheiden), sind Freigabe und Ablehnung darin. */
-export function PlanCard({ taskId, plan, number, createdAt, status, sourceKind }: { taskId: string; plan: Plan; number: number; createdAt?: string | undefined; status: string; sourceKind: string }) {
+export function PlanCard({ taskId, plan, number, createdAt, status, sourceKind, review }: { taskId: string; plan: Plan; number: number; createdAt?: string | undefined; status: string; sourceKind: string; review?: PlanReviewView | undefined }) {
   const t = useT();
   const format = useFormat();
   const [state, action, pending] = useActionState(taskControlAction, undefined);
@@ -66,6 +68,7 @@ export function PlanCard({ taskId, plan, number, createdAt, status, sourceKind }
         </span>
       </header>
       <PlanBody plan={plan} />
+      {review && <PlanReviewPanel review={review} />}
       {plan.approval && (
         <p className="text-sm">
           <Badge variant={plan.approval.decision === "approved" ? "success" : "destructive"}>{plan.approval.decision === "approved" ? t("ga.plan.approved") : t("ga.plan.rejected")}</Badge>
@@ -75,8 +78,10 @@ export function PlanCard({ taskId, plan, number, createdAt, status, sourceKind }
         <form action={action} className="space-y-2 border-t pt-4" data-testid="plan-decision">
           <input type="hidden" name="taskId" value={taskId} />
           <input type="hidden" name="planId" value={plan.id} />
-          <Label htmlFor="comment">{t("ga.plan.commentLabel")}</Label>
-          <Textarea id="comment" name="comment" rows={3} placeholder={t("ga.plan.commentPlaceholder")} onChange={() => setMissing(false)} />
+          <LabelWithHelp help={<FieldHelp id={helpId("comment")}>{t("ga.help.planComment")}</FieldHelp>}>
+            <Label htmlFor="comment">{t("ga.plan.commentLabel")}</Label>
+          </LabelWithHelp>
+          <Textarea id="comment" name="comment" rows={3} placeholder={t("ga.plan.commentPlaceholder")} aria-describedby={helpId("comment")} onChange={() => setMissing(false)} />
           {missing && (
             <p role="alert" className="text-sm text-red-700" data-testid="reject-missing">
               {t("ga.plan.rejectMissing")}

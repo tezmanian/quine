@@ -7,11 +7,13 @@ import { ArchiveTable, PROJECT_COLUMNS, taskStatusText } from "@/components/arch
 import { TaskPager } from "@/components/task-pager";
 import { Tabs } from "@/components/tabs";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { FlakyTestsCard } from "@/components/flaky-tests";
 import { MainRedBanner } from "@/components/auto-merge-hint";
+import { WorkerAssignmentHint } from "@/components/worker-assignment-hint";
 import { ProjectPause } from "@/components/project-pause";
 import { ProjectGeneralFields } from "@/components/project-forms";
 import { SettingsForm, type FormSection } from "@/components/settings-form";
-import { getProject, getProjectSettings, getProjectSettingsHistory, getSettings, listPlugins, listTasksPage } from "@/lib/api";
+import { getFlakyTests, getProject, getProjectSettings, getProjectSettingsHistory, getSettings, listPlugins, listTasksPage } from "@/lib/api";
 import { isPaused } from "@/lib/pause";
 import { pageInfo } from "@/lib/archive";
 import { PAGE_SIZE, parseProjectTaskParams, projectApiParams, projectSortHref, projectTasksHref, type ProjectSortKey } from "@/lib/project-tasks";
@@ -67,6 +69,7 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
       </div>
       <MainRedBanner alert={project.autoMergeAlert} />
       <ProjectPause projectId={id} paused={isPaused(settings, id)} />
+      <WorkerAssignmentHint assignment={project.workerAssignment} scope="project" />
       <Tabs
         label={t("projects.tabs")}
         testId="project-tabs"
@@ -88,6 +91,7 @@ async function Overview({ projectId, project, query }: { projectId: string; proj
   } catch {
     failed = true;
   }
+  const flaky = await getFlakyTests(projectId).then((r) => r.entries).catch(() => undefined);
   const info = result ? pageInfo(params.page, result.total, PAGE_SIZE) : undefined;
   const filtered = params.status !== undefined || params.q !== undefined || params.priority !== undefined;
   return (
@@ -163,6 +167,7 @@ async function Overview({ projectId, project, query }: { projectId: string; proj
           )}
         </CardContent>
       </Card>
+      <FlakyTestsCard entries={flaky} />
     </div>
   );
 }
@@ -220,7 +225,7 @@ async function ProjectSettings({ projectId, repoUrl }: { projectId: string; repo
       rows: projectRows(view.settings, "general", ctx),
       extra: <ProjectGeneralFields project={view.project} trackerPlugins={trackerPlugins} />,
     },
-    ...others.map((section) => ({ id: section.id, title: section.title, description: section.description, rows: projectRows(view.settings, section.id, ctx).map((row) => {
+    ...others.map((section) => ({ id: section.id, title: section.title, description: section.description, rows: projectRows(view.settings, section.id, ctx, global.workers.map((w) => w.workerId).sort()).map((row) => {
         const role = roleOfKey(row.key);
         return role ? { ...row, below: <PromptInfo role={role} repoUrl={repoUrl} history={history} ctx={ctx} /> } : row;
       }) })),

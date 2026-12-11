@@ -10,7 +10,7 @@ import { tDe } from "./helpers/i18n";
 import type { AgentEvent } from "@quine/plugin-sdk";
 import type { Run } from "@/lib/types";
 
-const render = (el: ReactElement): string => renderToStaticMarkup(createElement(I18nProvider, { locale: "de", catalog: getCatalog("de"), children: el }));
+const render = (el: ReactElement): string => renderToStaticMarkup(createElement(I18nProvider, { locale: "de", catalog: getCatalog("de"), timeZone: "UTC", children: el }));
 const patch = { bytes: 10, createdAt: "2026-12-09T10:00:00.000Z" };
 
 describe("RunDownloads", () => {

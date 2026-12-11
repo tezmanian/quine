@@ -1,6 +1,7 @@
 import type { I18nCtx } from "@/i18n/ctx";
 import type { Format } from "@/i18n/format";
 import { tOr, type TFunction } from "@/i18n/translate";
+import { validateWorkerLines } from "./worker-assignment";
 import type { ProjectSettingEntry, SettingDef, SettingSource, SettingsView, SettingUnit, SettingValue, WorkerSettingsReport } from "./types";
 
 /**
@@ -44,7 +45,7 @@ export interface BoolField extends FieldBase {
 export interface StringField extends FieldBase {
   type: "string";
   maxLength: number;
-  format?: "repo-path" | "skill-list";
+  format?: "repo-path" | "skill-list" | "worker-list";
   /** Mehrzeiliger Text: Textarea mit Zeichenzähler */
   multiline?: boolean;
 }
@@ -229,6 +230,10 @@ export function parseInput(field: SettingField, raw: string, t: TFunction): Pars
     if (field.multiline) raw = raw.replace(/\r\n?/g, "\n");
     if (raw.trim() === "") return { ok: true, value: null };
     if (raw.length > field.maxLength) return { ok: false, error: t("settings.error.maxLength", { label, max: field.maxLength }) };
+    if (field.format === "worker-list") {
+      const error = validateWorkerLines(raw, t);
+      return error ? { ok: false, error } : { ok: true, value: raw };
+    }
     const reason = field.format === "repo-path" ? validateRepoPath(raw, t) : null;
     return reason ? { ok: false, error: t("settings.error.reason", { label, reason }) } : { ok: true, value: raw };
   }
@@ -379,4 +384,13 @@ export const canReset = (kind: Origin["kind"]): boolean => kind === "project" ||
  */
 export function settingsVersion(sections: { id: string; rows: { key: string; value: string; isSet: boolean }[] }[], extra: unknown = null): string {
   return JSON.stringify([sections.map((s) => [s.id, s.rows.map((r) => [r.key, r.value, r.isSet])]), extra]);
+}
+
+/**
+ * Welche Version des Formulars (`key`) gilt? Neue Server-Werte (nach Speichern, Zurücksetzen, Live-Refresh, anderer Nutzer) bauen
+ * das Formular nur dann neu auf, wenn seit dem letzten Absenden nichts eingegeben wurde; sonst bleibt die angezeigte Version stehen
+ * und die Eingabe erhalten. Beim nächsten Absenden (dirty = false) wird die neueste Version übernommen.
+ */
+export function appliedFormVersion(applied: string, incoming: string, dirty: boolean): string {
+  return incoming === applied || dirty ? applied : incoming;
 }

@@ -62,7 +62,7 @@ export interface StringSettingDef extends BaseDef {
   type: "string";
   default: string;
   maxLength: number;
-  format?: "repo-path" | "skill-list";
+  format?: "repo-path" | "skill-list" | "worker-list";
   /** Mehrzeiliger Text (Textarea in der UI); nicht getrimmt oder verändert */
   multiline?: boolean;
   schema: z.ZodType<string>;
@@ -110,6 +110,12 @@ export const SECTIONS: readonly SettingsSectionDef[] = [
   { id: "decisions", title: "Entscheidungen", description: "Festlegungen des Betreibers im Repo festhalten (Entscheidung 0021, Baustein B)." },
   { id: "review", title: "Review durch den Agenten", description: "Ein Agent prüft den Pull Request, bevor ein Mensch ihn sieht (Entscheidung 0022, Baustein C)." },
   {
+    id: "planning",
+    title: "Planung mit Prüfern",
+    description:
+      "Prüfer bewerten den Plan, bevor er zur Freigabe geht, und geben ihn ab einem Schwellwert automatisch frei (Entscheidung 0029, Baustein C). Standard: aus.",
+  },
+  {
     id: "prompts",
     title: "Prompts",
     description:
@@ -125,6 +131,12 @@ export const SECTIONS: readonly SettingsSectionDef[] = [
     id: "merge",
     title: "Mergen",
     description: "Quine mergt Pull Requests selbst, wenn alle Voraussetzungen erfüllt sind (Entscheidung 0030). Erst zusammen mit dem Review-Agenten und erzwungenen Prüfungen einschalten.",
+  },
+  {
+    id: "workers",
+    title: "Worker",
+    description:
+      "Auf welchen Workern die Aufgaben dieses Projekts laufen dürfen. Ohne Eintrag darf jeder Worker. Die Kennung stellt der Worker mit QUINE_WORKER_ID ein; ohne sie ändert sie sich bei jedem Neustart.",
   },
   { id: "board", title: "Board", description: "Welche erledigten Aufgaben das Board noch zeigt und wie viele Karten je Spalte; der Rest steht im Archiv." },
 ];
@@ -174,6 +186,33 @@ export function validateSkillList(value: string): string | null {
   return null;
 }
 
+/** Gültige Worker-Kennung (gleiche Regel wie `workerId` der Meldung) */
+export const WORKER_ID_PATTERN = /^[A-Za-z0-9_-]{1,100}$/;
+export const WORKER_ID_MESSAGE = "Ungültige Worker-Kennung (1 bis 100 Zeichen: A-Z, a-z, 0-9, _ und -)";
+/** Höchstzahl der Kennungen in `workers.allowed` und Höchstlänge des Textes */
+export const MAX_ALLOWED_WORKERS = 50;
+export const MAX_ALLOWED_WORKERS_LENGTH = 5200;
+
+/** Zeilenliste `workers.allowed` → Kennungen: Zeilen trimmen, leere und doppelte weg (Reihenfolge bleibt). */
+export function parseAllowedWorkers(text: string): string[] {
+  const out: string[] = [];
+  for (const line of text.split(/\r?\n/)) {
+    const id = line.trim();
+    if (id !== "" && !out.includes(id)) out.push(id);
+  }
+  return out;
+}
+
+/** Prüft die Zeilenliste von `workers.allowed`: jede nicht leere Zeile eine gültige Kennung. Liefert die Meldung (mit Zeilennummer) oder `null`. */
+export function validateWorkerList(value: string): string | null {
+  for (const [index, line] of value.split(/\r?\n/).entries()) {
+    const id = line.trim();
+    if (id !== "" && !WORKER_ID_PATTERN.test(id)) return `Zeile ${index + 1}: ${WORKER_ID_MESSAGE}`;
+  }
+  if (parseAllowedWorkers(value).length > MAX_ALLOWED_WORKERS) return `Höchstens ${MAX_ALLOWED_WORKERS} Worker je Projekt`;
+  return null;
+}
+
 /**
  * Strenge Prüfung eines Pfads im Repo (relativ, nur `/`, Zeichen `A-Za-z0-9._-`). Lehnt ab, normalisiert nicht.
  * Liefert die Meldung (Grund) oder `null`, wenn der Pfad gültig ist. Gespiegelt in Worker und Web.
@@ -203,9 +242,9 @@ export function stringSetting({ messages, maxLength = MAX_REPO_PATH_LENGTH, ...d
   const message = messages?.string ?? `${def.key} muss ein Text sein`;
   const base = z.string({ invalid_type_error: message, required_error: message }).max(maxLength, messages?.max ?? `${def.key} darf höchstens ${maxLength} Zeichen lang sein`);
   const schema: z.ZodType<string> =
-    def.format === "repo-path" || def.format === "skill-list"
+    def.format === "repo-path" || def.format === "skill-list" || def.format === "worker-list"
       ? base.superRefine((value, ctx) => {
-          const reason = def.format === "skill-list" ? validateSkillList(value) : validateRepoPath(value);
+          const reason = def.format === "skill-list" ? validateSkillList(value) : def.format === "worker-list" ? validateWorkerList(value) : validateRepoPath(value);
           if (reason) ctx.addIssue({ code: z.ZodIssueCode.custom, message: `${def.key}: ${reason}` });
         })
       : base;
@@ -378,6 +417,27 @@ export const REGISTRY: readonly SettingDef[] = [
     zeroMeansOff: true,
     messages: { int: "ci.maxFixAttempts muss eine ganze Zahl sein", min: "ci.maxFixAttempts darf nicht negativ sein (0 = aus)", max: "ci.maxFixAttempts darf höchstens 10 sein" },
   }),
+  boolSetting({
+    key: "ci.foreignRerun",
+    scope: "project",
+    default: true,
+    label: "Rote CI an fremden Paketen nur neu starten",
+    description:
+      "An (Standard): Sind alle roten CI-Läufe eines Pull Requests von Quine Läufe zu Paketen, die der PR nicht ändert, und ist derselbe Lauf auf dem letzten Commit des Standard-Branches grün, repariert Quine nicht, sondern startet die Läufe einmal neu und schreibt einen Hinweis in den PR. Wird derselbe Lauf wieder rot, gilt die normale Reparatur. Aus: jede rote CI wird wie bisher behandelt.",
+    section: "ci",
+    messages: { bool: "ci.foreignRerun muss true oder false sein" },
+  }),
+  stringSetting({
+    key: "ci.packageDirs",
+    scope: "project",
+    default: "apps/*, packages/*, plugins/*",
+    maxLength: 500,
+    label: "Paketordner des Repos",
+    description:
+      "Kommagetrennte Muster der Paketwurzeln (z. B. apps/*, packages/*). Quine ordnet damit geänderte Dateien und rote CI-Läufe Paketen zu, um fremde, wackelnde Tests zu erkennen. Ist ein roter Lauf keinem Paket zuzuordnen, gilt er als eigener.",
+    section: "ci",
+    messages: { string: "ci.packageDirs muss ein Text sein", max: "ci.packageDirs darf höchstens 500 Zeichen lang sein" },
+  }),
   intSetting({
     key: "fix.maxRuns",
     scope: "project",
@@ -492,6 +552,18 @@ export const REGISTRY: readonly SettingDef[] = [
     messages: { string: "prompts.reviewer muss ein Text sein" },
   }),
   stringSetting({
+    key: "prompts.plan-critic",
+    scope: "project",
+    default: "",
+    maxLength: MAX_PROMPT_LENGTH,
+    multiline: true,
+    label: "Prompt der Planprüfung",
+    description:
+      "Projektteil für die Rolle plan-critic (Prüfer des Plans): ergänzt den festen Rahmen, nach dem Teil aus .quine/prompts/plan-critic-<name>.md im Standard-Branch. Höchstens 8000 Zeichen; leer = kein Teil. Der Text gilt als Daten: Er kann Regeln ergänzen, aber Sicherheitsregeln, Ausgabeformat und Prüfungen des Workers nicht aufheben. Nicht für Secrets.",
+    section: "prompts",
+    messages: { string: "prompts.plan-critic muss ein Text sein" },
+  }),
+  stringSetting({
     key: "skills.planner",
     scope: "project",
     default: "all",
@@ -527,6 +599,86 @@ export const REGISTRY: readonly SettingDef[] = [
     section: "skills",
     messages: { string: "skills.reviewer muss ein Text sein", max: "skills.reviewer darf höchstens 1000 Zeichen lang sein" },
   }),
+  stringSetting({
+    key: "skills.plan-critic",
+    scope: "project",
+    default: "all",
+    maxLength: MAX_SKILLS_LENGTH,
+    format: "skill-list",
+    label: "Skills der Planprüfung",
+    description:
+      "Skills aus .claude/skills/ im Standard-Branch für die Rolle plan-critic: all (Standard) = alle, none = keine, sonst eine Komma-Liste von Skill-Namen. Namen, die es im Standard-Branch nicht gibt, werden im Live-Log gemeldet und übergangen. Skills aus dem PR-Branch gelten nie.",
+    section: "skills",
+    messages: { string: "skills.plan-critic muss ein Text sein", max: "skills.plan-critic darf höchstens 1000 Zeichen lang sein" },
+  }),
+  intSetting({
+    key: "planning.critics",
+    scope: "project",
+    min: 0,
+    max: 3,
+    default: 0,
+    label: "Prüfer des Plans",
+    description:
+      "Wie viele Prüfer den Plan bewerten, bevor er zur Freigabe geht (0 = aus, Plan wie bisher; höchstens 3). Jeder Prüfer ist ein eigener, nur lesender Lauf. Obergrenze der Prüfläufe je Aufgabe: Prüfer × (Überarbeitungsrunden + 1); bei Überarbeitungen kommen bis zu so viele Planer-Läufe dazu, wie es Überarbeitungsrunden gibt.",
+    unit: "count",
+    section: "planning",
+    messages: { int: "planning.critics muss eine ganze Zahl sein", min: "planning.critics darf nicht negativ sein (0 = aus)", max: "planning.critics darf höchstens 3 sein" },
+  }),
+  intSetting({
+    key: "planning.threshold",
+    scope: "project",
+    min: 0,
+    max: 100,
+    default: 85,
+    label: "Schwellwert der Planprüfung",
+    description: "Mindestpunkte (0–100), die jeder Prüfer vergeben muss. Angenommen ist der Plan nur, wenn jeder Prüfer die Schwelle erreicht und keiner einen wichtigen Befund meldet; es gibt keinen Durchschnitt.",
+    unit: "count",
+    section: "planning",
+    messages: { int: "planning.threshold muss eine ganze Zahl sein", min: "planning.threshold darf nicht negativ sein", max: "planning.threshold darf höchstens 100 sein" },
+  }),
+  intSetting({
+    key: "planning.maxRounds",
+    scope: "project",
+    min: 0,
+    max: 3,
+    default: 1,
+    label: "Überarbeitungsrunden des Plans",
+    description:
+      "Wie oft der Planer den Plan nach den Befunden der Prüfer überarbeiten darf (0 = nie). Danach entscheidet ein Mensch. Obergrenze der Prüfläufe je Aufgabe: Prüfer × (Überarbeitungsrunden + 1).",
+    unit: "count",
+    section: "planning",
+    messages: { int: "planning.maxRounds muss eine ganze Zahl sein", min: "planning.maxRounds darf nicht negativ sein (0 = keine Überarbeitung)", max: "planning.maxRounds darf höchstens 3 sein" },
+  }),
+  boolSetting({
+    key: "planning.autoApprove.autopilot",
+    scope: "project",
+    default: false,
+    label: "Plan automatisch freigeben (Autopilot)",
+    description: "An: Ein angenommener Plan wird im Autopilot ohne Mensch freigegeben (durch „system“, Verlauf: freigegeben durch Prüfer). Aus: Der Plan wartet auf einen Menschen. Nie automatisch bei Dateien aus „Immer von Menschen prüfen (Plan)“, bei einem Hinweis eines Prüfers oder ohne Dateiliste im Plan.",
+    section: "planning",
+    messages: { bool: "planning.autoApprove.autopilot muss true oder false sein" },
+  }),
+  boolSetting({
+    key: "planning.autoApprove.semiAuto",
+    scope: "project",
+    default: false,
+    label: "Plan automatisch freigeben (halbautomatisch)",
+    description: "Wie beim Autopilot, aber für die Stufe halbautomatisch (Aufgaben aus einem Ticketsystem im Autopilot zählen als halbautomatisch). In der Stufe Vorschlag gibt Quine nie automatisch frei.",
+    section: "planning",
+    messages: { bool: "planning.autoApprove.semiAuto muss true oder false sein" },
+  }),
+  stringSetting({
+    key: "planning.alwaysHuman",
+    scope: "project",
+    default: DEFAULT_ALWAYS_HUMAN,
+    maxLength: MAX_ALWAYS_HUMAN_LENGTH,
+    multiline: true,
+    label: "Immer von Menschen prüfen (Plan)",
+    description:
+      "Glob-Muster, eine Zeile je Muster (** für beliebig viele Ordner, * innerhalb eines Ordners). Nennt der Plan eine passende Datei, gibt Quine ihn nie automatisch frei, egal wie gut die Punkte sind. Der Standard schützt SDK, CI-Konfiguration, Entscheidungen, Regeln für Agents, .quine und deploy. Leer: keine Einschränkung (nicht empfohlen).",
+    section: "planning",
+    messages: { string: "planning.alwaysHuman muss ein Text sein" },
+  }),
   choiceSetting({
     key: "review.agent",
     scope: "project",
@@ -542,14 +694,14 @@ export const REGISTRY: readonly SettingDef[] = [
   choiceSetting({
     key: "review.changes",
     scope: "project",
-    options: ["replan", "fix"],
-    optionLabels: { replan: "Neuer Plan", fix: "Im Pull Request nachbessern" },
+    options: ["replan", "fix", "auto"],
+    optionLabels: { replan: "Neuer Plan", fix: "Im Pull Request nachbessern", auto: "Automatisch (klein nachbessern, sonst neuer Plan)" },
     default: "replan",
     label: "Review „Changes requested“",
     description:
-      "Neuer Plan (Standard): Ein Review mit Änderungswünschen von Berechtigten führt zu einem neuen Plan, den du freigibst. Im Pull Request nachbessern: Der Review wirkt wie ein /quine-Auftrag; Quine bessert im PR-Branch nach, ohne neuen Plan (nur im Rahmen des freigegebenen Plans, sonst neuer Plan). Kommentare im Pull Request, die mit /quine beginnen (von Berechtigten), lösen unabhängig davon eine Nachbesserung aus.",
+      "Neuer Plan (Standard der Einstellung): Ein Review mit Änderungswünschen von Berechtigten führt zu einem neuen Plan, den du freigibst. Im Pull Request nachbessern: Der Review wirkt wie ein /quine-Auftrag; Quine bessert im PR-Branch nach, ohne neuen Plan (nur im Rahmen des freigegebenen Plans, sonst neuer Plan). Automatisch (Standard für neue Projekte): Wirkt mit dem Review-Agenten „Änderungswunsch“ oder „Befunde direkt nachbessern“: Wichtige Befunde, die der Review-Agent als innerhalb des freigegebenen Plans einordnet (Tests, Doku, Umfang), werden direkt im Pull Request nachgebessert (bis zu „Nachbesserungsrunden nach Review“); alles andere, auch eine fehlende Einordnung, führt zu einem neuen Plan. Ohne Review-Agent oder mit „Hinweis“ ändert sich nichts; ein Review „Changes requested“ von Menschen führt auch unter Automatisch zu einem neuen Plan. Kommentare im Pull Request, die mit /quine beginnen (von Berechtigten), lösen unabhängig davon eine Nachbesserung aus.",
     section: "review",
-    messages: { choice: "review.changes muss replan oder fix sein" },
+    messages: { choice: "review.changes muss replan, fix oder auto sein" },
   }),
   intSetting({
     key: "review.fixRounds",
@@ -559,7 +711,7 @@ export const REGISTRY: readonly SettingDef[] = [
     default: 1,
     label: "Nachbesserungsrunden nach Review",
     description:
-      "Gilt bei „Befunde direkt nachbessern“: Höchstens so viele Nachbesserungen je Aufgabe, die der Review-Agent auslöst. Bleiben danach wichtige Befunde, kommentiert Quine im Pull Request und die Aufgabe bleibt in der Prüfung. Die Runden zählen bei den Nachbesserungen je Aufgabe mit. Ein Änderungswunsch oder /quine-Auftrag von einem Menschen setzt den Zähler zurück. 0 = der Review-Agent löst keine Nachbesserung aus (nur Kommentar).",
+      "Gilt bei „Befunde direkt nachbessern“ und bei „Review „Changes requested“ = Automatisch“: Höchstens so viele Nachbesserungen je Aufgabe, die der Review-Agent auslöst. Bleiben danach wichtige Befunde, kommentiert Quine im Pull Request und die Aufgabe bleibt in der Prüfung. Die Runden zählen bei den Nachbesserungen je Aufgabe mit. Ein Änderungswunsch oder /quine-Auftrag von einem Menschen setzt den Zähler zurück. 0 = der Review-Agent löst keine Nachbesserung aus (nur Kommentar).",
     unit: "count",
     section: "review",
     zeroMeansOff: true,
@@ -599,6 +751,19 @@ export const REGISTRY: readonly SettingDef[] = [
       "Glob-Muster, eine Zeile je Muster (** für beliebig viele Ordner, * innerhalb eines Ordners). Ändert ein Pull Request eine passende Datei oder mehr als 3000 Dateien, mergt Quine ihn nie automatisch. Der Standard schützt SDK, CI-Konfiguration, Entscheidungen, Regeln für Agents, .quine und deploy. Leer: keine Einschränkung (nicht empfohlen).",
     section: "merge",
     messages: { string: "merge.alwaysHuman muss ein Text sein" },
+  }),
+  stringSetting({
+    key: "workers.allowed",
+    scope: "project",
+    default: "",
+    maxLength: MAX_ALLOWED_WORKERS_LENGTH,
+    multiline: true,
+    format: "worker-list",
+    label: "Erlaubte Worker",
+    description:
+      "Worker-Kennungen, eine Zeile je Worker. Nur diese Worker bekommen Aufgaben dieses Projekts; leer = jeder Worker. Laufende Jobs laufen zu Ende. Ein Lauf, der auf einem Zwischenstand aufsetzt, darf auf jedem erlaubten Worker weitermachen.",
+    section: "workers",
+    messages: { string: "workers.allowed muss ein Text sein" },
   }),
   intSetting({
     key: "board.archiveAfterDays",
@@ -675,7 +840,7 @@ interface Stored {
 const concurrencyValue = z.number().int().min(1).max(MAX_CONCURRENCY);
 const workerValuesSchema = z.object({ [WORKER_CONCURRENCY_KEY]: concurrencyValue.optional() }).strict();
 const legacySchema = z.object({ workerConcurrency: concurrencyValue, until: z.string(), handled: z.array(z.string()).optional() }).strict();
-const workerIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,100}$/, "Ungültige Worker-Kennung (1 bis 100 Zeichen: A-Z, a-z, 0-9, _ und -)");
+const workerIdSchema = z.string().regex(WORKER_ID_PATTERN, WORKER_ID_MESSAGE);
 const workerConcurrencyPatchSchema = z
   .object({
     [WORKER_CONCURRENCY_KEY]: z
@@ -782,6 +947,8 @@ export interface SettingsView {
   workers: WorkerSettingsView[];
   /** Kapazität je Worker: UI-Werte aller Kennungen mit gesetztem Wert (auch nicht gemeldeter), Standard und Grenzen */
   workerConcurrency: { ui: Record<Id, number>; default: number; min: number; max: number };
+  /** Zuweisung: je Worker-Kennung die Projekte, die ihn ausdrücklich erlauben (auch Kennungen, die nie gemeldet haben) */
+  workerAssignments: Record<string, Id[]>;
   /** Das Register ohne Schema (Typ und Grenzen stehen im Eintrag) */
   registry: PublicSettingDef[];
   sections: SettingsSectionDef[];
@@ -818,6 +985,8 @@ export interface ResolvedSetting<T extends SettingValue> {
 
 /** Ohne Meldung seit so langer Zeit gilt ein Worker als nicht erreichbar */
 export const WORKER_UNREACHABLE_MS = 5 * 60_000;
+/** Ohne Meldung seit so langer Zeit gilt ein Worker für den Hinweis „Kein zugewiesener Worker erreichbar“ als nicht erreichbar (bewusst getrennt von `WORKER_UNREACHABLE_MS`) */
+export const WORKER_ASSIGN_STALE_MS = 10 * 60_000;
 /** So lange hält der Server Meldungen im Arbeitsspeicher (länger als `WORKER_UNREACHABLE_MS`, damit „nicht erreichbar“ sichtbar bleibt) */
 export const WORKER_REPORT_TTL_MS = 60 * 60_000;
 
@@ -920,9 +1089,35 @@ export class SettingsService {
       projects: this.projectValues(),
       workers: this.workers(),
       workerConcurrency: { ui, default: DEFAULT_WORKER_CONCURRENCY, min: 1, max: MAX_CONCURRENCY },
+      workerAssignments: this.workerAssignments(),
       registry: this.registry.map(publicDef),
       sections: SECTIONS.map((s) => ({ ...s })),
     };
+  }
+
+  /** Erlaubte Worker des Projekts (wirksamer Wert von `workers.allowed`); leer = jeder Worker */
+  allowedWorkers(projectId: Id): string[] {
+    const def = this.registry.find((d) => d.key === "workers.allowed");
+    return parseAllowedWorkers(def?.type === "string" ? this.resolve(def, projectId).value : "");
+  }
+
+  /** Zuweisung des Projekts und ob mindestens ein erlaubter Worker innerhalb von `WORKER_ASSIGN_STALE_MS` gemeldet hat (leere Liste = immer erreichbar) */
+  assignmentOf(projectId: Id): { allowed: string[]; reachable: boolean } {
+    const allowed = this.allowedWorkers(projectId);
+    if (allowed.length === 0) return { allowed, reachable: true };
+    const now = this.now().getTime();
+    const reachable = allowed.some((id) => {
+      const report = this.reports.get(id);
+      return report !== undefined && now - Date.parse(report.reportedAt) < WORKER_ASSIGN_STALE_MS;
+    });
+    return { allowed, reachable };
+  }
+
+  /** Je Worker-Kennung die Projekte, die ihn ausdrücklich nennen */
+  workerAssignments(): Record<string, Id[]> {
+    const out: Record<string, Id[]> = {};
+    for (const projectId of Object.keys(this.state.projects)) for (const id of this.allowedWorkers(projectId)) (out[id] ??= []).push(projectId);
+    return out;
   }
 
   /** In der UI gesetzte Kapazität dieses Workers (`null` = nicht gesetzt) */

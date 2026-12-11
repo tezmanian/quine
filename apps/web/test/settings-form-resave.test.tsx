@@ -80,7 +80,7 @@ afterEach(() => {
 
 const mount = async (el: ReactElement) => {
   await act(async () => {
-    root.render(createElement(CurrentUserProvider, { user: { actions: { saveSettings: true, manageProjects: true } as never }, children: createElement(I18nProvider, { locale: "de", catalog: getCatalog("de"), children: el }) }));
+    root.render(createElement(CurrentUserProvider, { user: { actions: { saveSettings: true, manageProjects: true } as never }, children: createElement(I18nProvider, { locale: "de", catalog: getCatalog("de"), timeZone: "UTC", children: el }) }));
   });
 };
 
@@ -167,5 +167,60 @@ describe("SettingsForm: Dreifach-Schalter nach Zurücksetzen", () => {
     await submit(host.querySelector('button[name="reset"][value="flag.on"]')!);
     expect(calls.global.at(-1)?.reset).toBe("flag.on");
     expect(host.querySelector('[role="switch"]')!.getAttribute("aria-checked")).toBe("mixed");
+  });
+});
+
+/** Server-Werte von außen steuern: die Aktion ändert nichts, der Neuaufbau kommt „verspätet“ per Rerender (revalidatePath, Live-Refresh). */
+const mountWith = (server: Server) => mount(createElement(SettingsForm, { sections: sectionsOf(server), target: { kind: "global" } }));
+
+describe("SettingsForm: verspäteter Neuaufbau verliert keine Eingabe", () => {
+  it("Eingabe nach dem Speichern bleibt trotz Rerender mit neuer Version; nächstes Speichern holt den Stand nach", async () => {
+    await mountWith({ text: "", flag: "", name: "" });
+    await setValue(field("prompts.planner"), "3");
+    await submit();
+    expect(calls.global.at(-1)?.["prompts.planner"]).toBe("3");
+    await setValue(field("prompts.planner"), "4");
+    await mountWith({ text: "3", flag: "", name: "" });
+    expect(field("prompts.planner").value).toBe("4");
+    expect(count()).toBe(counted(1));
+    await submit();
+    expect(calls.global.at(-1)?.["prompts.planner"]).toBe("4");
+    await mountWith({ text: "4", flag: "", name: "" });
+    expect(field("prompts.planner").value).toBe("4");
+  });
+
+  it("Live-Refresh mit geänderten Server-Werten überschreibt eine ungespeicherte Eingabe nicht", async () => {
+    await mountWith({ text: "alt", flag: "", name: "" });
+    await setValue(field("prompts.planner"), "meine Eingabe");
+    await mountWith({ text: "von anderem Nutzer", flag: "", name: "" });
+    expect(field("prompts.planner").value).toBe("meine Eingabe");
+  });
+
+  it("ohne Eingabe wird neu aufgebaut", async () => {
+    await mountWith({ text: "alt", flag: "", name: "" });
+    await mountWith({ text: "neu", flag: "", name: "" });
+    expect(field("prompts.planner").value).toBe("neu");
+  });
+});
+
+describe("SettingsForm: Live-Refresh (SidebarRefresh/router.refresh) mit neuer version", () => {
+  const mountProject = (version: string, text: string) => mount(createElement(SettingsForm, { sections: sectionsOf({ text, flag: "", name: version }), target: { kind: "project", projectId: "p1" }, version }));
+
+  it("neue version und sections während einer Eingabe behalten die Eingabe", async () => {
+    await mountProject("v1", "alt");
+    await setValue(field("prompts.planner"), "getippt");
+    await mountProject("v2", "neu vom Server");
+    expect(field("prompts.planner").value).toBe("getippt");
+  });
+
+  it("nach erneutem Absenden wird die neueste Version übernommen", async () => {
+    await mountProject("v1", "alt");
+    await setValue(field("prompts.planner"), "getippt");
+    await mountProject("v2", "zwischenstand");
+    await submit();
+    expect(calls.project.at(-1)?.["prompts.planner"]).toBe("getippt");
+    await mountProject("v3", "getippt");
+    expect(field("prompts.planner").value).toBe("getippt");
+    expect(field("name").value).toBe("v3");
   });
 });

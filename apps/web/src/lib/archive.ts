@@ -174,3 +174,10 @@ export function bulkSummary(results: { ok: boolean; error?: { code: string; mess
   const reasons = [...new Set(failed.map((r) => (r.error ? errorText(r.error, t) : "?")))].join("; ");
   return { ok: false, text: t("taskArchive.bulkPartial", { ok: okCount, total: results.length, failed: failed.length, reasons }) };
 }
+
+/** Datum und Uhrzeit für die Tabellen („Abgeschlossen am“, „Zuletzt geändert“): `10.12.2026, 15:04` in der Zone des Nutzers. */
+export function dateTimeText(iso: string, timeZone: string, locale: Locale = "de", showZone = false): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return new Intl.DateTimeFormat(locale, { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone, ...(showZone ? { timeZoneName: "short" as const } : {}) }).format(d);
+}

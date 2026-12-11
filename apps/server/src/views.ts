@@ -31,6 +31,8 @@ export type TaskView = Task & {
   paused?: { at: string; by: string };
   /** Herkunft der Archivierung (nur wenn `archived`): von Hand (`at`, `by`) oder automatisch (`at` = Ende der Frist) */
   archive?: ArchiveInfo;
+  /** Zugewiesene Worker des Projekts (`workers.allowed`) und ob einer davon erreichbar ist; nur gesetzt, wenn die Liste nicht leer ist */
+  workerAssignment?: { allowed: string[]; reachable: boolean };
 };
 
 export type ArchiveInfo = { mode: "manual" | "auto"; at: string; by?: string };

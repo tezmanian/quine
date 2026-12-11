@@ -470,3 +470,176 @@ describe("Worker-API: fix im Payload", () => {
     expect(calls(h, "comment").at(-1)?.["number"]).toBe(pr);
   });
 });
+
+describe("Fremd-Prüfung", () => {
+  const MAIN = "a".repeat(40);
+  const FOREIGN = "test (apps/server)";
+  const state = (h: Harness, taskId: string, sha = SHA1) => JSON.parse(readFileSync(join(h.dataDir, "ci.json"), "utf8")).tasks[taskId]?.handledCommits?.[sha];
+  const flaky = async (h: Harness, projectId: string) => h.quine.flaky.list(projectId);
+  const mainGreen = (h: Harness, name = FOREIGN) => {
+    h.scm.commitChecks = { [MAIN]: [run(500, name, "success")] };
+  };
+  /** PR ändert nur apps/web; ein roter Lauf an apps/server ist fremd */
+  async function foreign(h: Harness, over: Record<string, unknown> = {}) {
+    const r = await inReview(h, over);
+    h.scm.files = { [r.pr]: ["apps/web/src/a.ts"] };
+    mainGreen(h);
+    return r;
+  }
+
+  it("fremd rot + main grün: keine Reparatur, genau ein Neustart, Hinweis, Wackler gezählt", async () => {
+    const h = await setup({ scmWithMerge: true });
+    const { p, t, pr } = await foreign(h);
+    checks(h, pr, SHA1, [run(1, FOREIGN, "failure"), run(2, "test (apps/web)", "success")]);
+    await poll(h);
+    await poll(h);
+    await poll(h);
+    expect(calls(h, "rerunFailedChecks")).toHaveLength(1);
+    expect(await h.claim({ kinds: ["build"] })).toBeUndefined();
+    expect((await h.getTask(t.id)).status).toBe("in-review");
+    expect(comments(h).filter((b) => b.includes("nicht Teil dieses PR, CI neu gestartet"))).toHaveLength(1);
+    expect(state(h, t.id)?.state).toBe("rerun-foreign");
+    expect((await flaky(h, p.id)).map((e) => [e.name, e.count])).toEqual([[FOREIGN, 1]]);
+  });
+
+  it("derselbe Lauf nach dem Neustart wieder rot: normale Reparatur, kein zweiter Neustart", async () => {
+    const h = await setup({ scmWithMerge: true });
+    const { t, pr } = await foreign(h);
+    checks(h, pr, SHA1, [run(1, FOREIGN, "failure")]);
+    await poll(h);
+    checks(h, pr, SHA1, [run(1, FOREIGN, "failure"), run(2, FOREIGN, "failure")]);
+    await poll(h);
+    expect((await h.getTask(t.id)).status).toBe("queued");
+    expect(calls(h, "rerunFailedChecks")).toHaveLength(1);
+    expect((await h.claim({ kinds: ["build"] }))?.fix).toMatchObject({ kind: "ci", attempt: 1 });
+  });
+
+  it("nach dem Neustart grün: erledigt, keine Reparatur, kein Doppelzählen", async () => {
+    const h = await setup({ scmWithMerge: true });
+    const { p, t, pr } = await foreign(h);
+    checks(h, pr, SHA1, [run(1, FOREIGN, "failure")]);
+    await poll(h);
+    checks(h, pr, SHA1, [run(1, FOREIGN, "failure"), run(2, FOREIGN, "success")]);
+    await poll(h);
+    await poll(h);
+    expect((await h.getTask(t.id)).status).toBe("in-review");
+    expect(await h.claim({ kinds: ["build"] })).toBeUndefined();
+    expect(calls(h, "rerunFailedChecks")).toHaveLength(1);
+    expect((await flaky(h, p.id)).map((e) => e.count)).toEqual([1]);
+  });
+
+  it("eigener roter Test (Paket vom PR geändert): Neustart wie bisher, danach Reparatur", async () => {
+    const h = await setup({ scmWithMerge: true });
+    const { t, pr } = await foreign(h);
+    h.scm.files = { [pr]: ["apps/server/src/a.ts"] };
+    checks(h, pr, SHA1, [run(1, FOREIGN, "failure")]);
+    await poll(h);
+    expect(state(h, t.id)?.state).toBe("rerun-requested");
+    expect(comments(h).some((b) => b.includes("nicht Teil dieses PR"))).toBe(false);
+    checks(h, pr, SHA1, [run(1, FOREIGN, "failure"), run(2, FOREIGN, "failure")]);
+    await poll(h);
+    expect((await h.getTask(t.id)).status).toBe("queued");
+    expect(calls(h, "rerunFailedChecks")).toHaveLength(1);
+  });
+
+  it("derselbe Lauf auf main ebenfalls rot: eigen (bisheriges Verhalten)", async () => {
+    const h = await setup({ scmWithMerge: true });
+    const { t, pr } = await foreign(h);
+    h.scm.commitChecks = { [MAIN]: [run(500, FOREIGN, "failure")] };
+    checks(h, pr, SHA1, [run(1, FOREIGN, "failure")]);
+    await poll(h);
+    expect(state(h, t.id)?.state).toBe("rerun-requested");
+  });
+
+  it("Paketzuordnung unbekannt: eigen", async () => {
+    const h = await setup({ scmWithMerge: true });
+    const { t, pr } = await foreign(h);
+    mainGreen(h, "build");
+    checks(h, pr, SHA1, [run(1, "build", "failure")]);
+    await poll(h);
+    expect(state(h, t.id)?.state).toBe("rerun-requested");
+    expect(comments(h).some((b) => b.includes("nicht Teil dieses PR"))).toBe(false);
+  });
+
+  it("geänderte Datei außerhalb aller Pakete (Lockfile): eigen", async () => {
+    const h = await setup({ scmWithMerge: true });
+    const { t, pr } = await foreign(h);
+    h.scm.files = { [pr]: ["apps/web/src/a.ts", "pnpm-lock.yaml"] };
+    checks(h, pr, SHA1, [run(1, FOREIGN, "failure")]);
+    await poll(h);
+    expect(state(h, t.id)?.state).toBe("rerun-requested");
+  });
+
+  it("mehrere rote Läufe, einer davon eigen: keine Fremd-Behandlung", async () => {
+    const h = await setup({ scmWithMerge: true });
+    const { t, pr } = await foreign(h);
+    h.scm.commitChecks = { [MAIN]: [run(500, FOREIGN, "success"), run(501, "test (apps/web)", "success")] };
+    checks(h, pr, SHA1, [run(1, FOREIGN, "failure"), run(2, "test (apps/web)", "failure")]);
+    await poll(h);
+    expect(state(h, t.id)?.state).toBe("rerun-requested");
+  });
+
+  it.each([
+    ["ohne getBranchHead", { scmWithoutMainHead: true }, undefined],
+    ["getBranchHead wirft", {}, { mainHeadError: "weg" }],
+    ["getCommitChecks wirft", {}, { commitChecksError: "weg" }],
+  ] as const)("%s: bisheriges Verhalten (Neustart, dann Reparatur, kein 'commented')", async (_n, opts, scm) => {
+    const h = await setup({ scmWithMerge: true, ...opts });
+    const { t, pr } = await foreign(h);
+    Object.assign(h.scm, scm ?? {});
+    checks(h, pr, SHA1, [run(1, FOREIGN, "failure")]);
+    await poll(h);
+    expect(state(h, t.id)?.state).toBe("rerun-requested");
+    checks(h, pr, SHA1, [run(1, FOREIGN, "failure"), run(2, FOREIGN, "failure")]);
+    await poll(h);
+    expect((await h.getTask(t.id)).status).toBe("queued");
+    expect(state(h, t.id)?.state).not.toBe("commented");
+    expect(calls(h, "rerunFailedChecks")).toHaveLength(1);
+  });
+
+  it("ohne rerunFailedChecks bei Fremd-Fall: Reparatur ausgelassen, Hinweis", async () => {
+    const h = await setup({ scmWithMerge: true, scmWithoutRerun: true });
+    const { t, pr } = await foreign(h);
+    checks(h, pr, SHA1, [run(1, FOREIGN, "failure")]);
+    await poll(h);
+    expect(state(h, t.id)?.state).toBe("commented");
+    expect((await h.getTask(t.id)).status).toBe("in-review");
+    expect(comments(h).some((b) => b.includes("nicht Teil dieses PR"))).toBe(true);
+  });
+
+  it("403 beim Neustart: Hinweis ohne Reparatur", async () => {
+    const h = await setup({ scmWithMerge: true });
+    const { t, pr } = await foreign(h);
+    h.scm.rerunError = "kein Actions-Recht";
+    h.scm.rerunStatus = 403;
+    checks(h, pr, SHA1, [run(1, FOREIGN, "failure")]);
+    await poll(h);
+    expect((await h.getTask(t.id)).status).toBe("in-review");
+    expect(state(h, t.id)?.state).toBe("commented");
+    expect(comments(h).some((b) => b.includes("nicht erlaubt"))).toBe(true);
+  });
+
+  it("ci.foreignRerun=false: bisheriges Verhalten", async () => {
+    const h = await setup({ scmWithMerge: true });
+    const { p, t, pr } = await foreign(h);
+    expect((await h.api("PATCH", `/api/projects/${p.id}/settings`, { "ci.foreignRerun": false })).status).toBe(200);
+    checks(h, pr, SHA1, [run(1, FOREIGN, "failure")]);
+    await poll(h);
+    expect(state(h, t.id)?.state).toBe("rerun-requested");
+  });
+
+  it("neue Server-Instanz startet nicht erneut", async () => {
+    const h = await setup({ scmWithMerge: true });
+    const { t, pr } = await foreign(h);
+    const instance = () => new CiRepair({ uow: h.quine.uow, workflow: h.quine.workflow, settings: h.quine.settings, trackers: new TrackerRegistry(h.quine.host), dataDir: h.dataDir, now: () => new Date(), log: silentLogger });
+    const entry = h.quine.pullRequests["deps"].scm.get("@quine/plugin-scm-fake")!;
+    const evaluate = async (ci: CiRepair) => {
+      const task = (await h.quine.storage.tasks.get(t.id))!;
+      await ci.evaluate(task, (await h.quine.storage.projects.get(task.projectId))!, entry, { number: pr, url: "x" });
+    };
+    checks(h, pr, SHA1, [run(1, FOREIGN, "failure")]);
+    await evaluate(instance());
+    await evaluate(instance());
+    expect(calls(h, "rerunFailedChecks")).toHaveLength(1);
+  });
+});

@@ -9,7 +9,7 @@ import { runSetup } from "./setup.js";
 import { DEFAULT_CHECKS, DEFAULT_PROMPTS, DEFAULT_SETUP, DEFAULT_SKILLS, type ChecksSettings, type PromptSettings, type SetupSettings, type SkillSettings } from "./settings.js";
 import { SKILLS_DIR, SKILLS_REF, resolveSkills, skillNamesFromLsTree } from "./skills.js";
 import { detectE2e } from "./e2e.js";
-import { MAX_REPO_PROMPT_BYTES, NEEDS_PLAN_FILE, PLAN_FILE, REVIEW_FILE, checksFixPrompt, conflictPrompt, neutralizeData, planSchema, promptFor, reviewReport, reviewSchema, repoPromptPath, type PlanResult, type PromptRole, type RoleParts, type SetupState } from "./prompts.js";
+import { MAX_REPO_PROMPT_BYTES, NEEDS_PLAN_FILE, PLAN_FILE, PLAN_REVIEW_FILE, PROMPTS_DIR, REVIEW_FILE, checklistProblem, checksFixPrompt, conflictPrompt, criticAssignment, neutralizeData, planReviewReport, planReviewSchema, planSchema, promptFor, reviewReport, reviewSchema, repoPromptPath, type PlanResult, type PromptRole, type RoleParts, type SetupState } from "./prompts.js";
 import { finishMerge, startMerge, type MergeEnv, type MergeStart } from "./merge.js";
 import { PushError, PushRejectedError, SAFE_GIT_ARGS, assertCloneConfig, baseGitEnv, commitAndPush, runGit, scrubSecrets, type GitRunner } from "./push.js";
 import { authSecrets, mergeSecrets, type NamedSecret, type SecretPatternMode } from "./secrets.js";
@@ -268,14 +268,17 @@ export class JobRun {
         gitEnv: this.auth,
       });
       if (this.cancelReason === undefined) {
-        const phase = run.phase === "plan" ? "plan" : run.phase === "review" ? "review" : "build";
+        const phase = run.phase === "plan" ? "plan" : run.phase === "plan-review" ? "plan-review" : run.phase === "review" ? "review" : "build";
+        const role: PromptRole = phase === "plan" ? "planner" : phase === "plan-review" ? "plan-critic" : phase === "review" ? "reviewer" : "implementer";
         if (phase === "build" && this.result.claim.fix) await this.assertPullRequestBranch(ws, this.result.claim.fix.headSha);
         if (phase === "review") await this.prepareReview(ws);
+        // Prüfer des Plans (0029 C): nur lesend; der Kopf-Commit wird festgehalten, damit `discardChanges` danach alles verwirft
+        if (phase === "plan-review") await this.rememberHead(ws);
         if (phase === "build") await this.captureBase(ws);
         // Projektteile der Prompts: vor dem Agent aus dem Standard-Branch lesen (der Agent kann die Referenzen im Klon danach ändern)
-        const roleParts = await this.loadRoleParts(ws, phase === "plan" ? "planner" : phase === "review" ? "reviewer" : "implementer");
+        const roleParts = await this.loadRoleParts(ws, role);
         this.roleParts = roleParts;
-        await this.loadSkills(ws, phase === "plan" ? "planner" : phase === "review" ? "reviewer" : "implementer");
+        await this.loadSkills(ws, role);
         const fix = phase === "build" ? this.result.claim.fix : undefined;
         const conflictFix = fix?.kind === "conflict" ? fix : undefined;
         if (conflictFix) await this.beginMerge(ws, conflictFix.base);
@@ -310,7 +313,7 @@ export class JobRun {
           const prompt =
             conflictFix && merge?.start.kind === "merge"
               ? conflictPrompt(task, plans, conflictFix, merge.start.conflicts, undefined, mode, setup, roleParts)
-              : promptFor(phase, task, plans, resumed, fix, this.result.claim.decisions, this.result.claim.review, mode, setup, e2e, roleParts);
+              : promptFor(phase, task, plans, resumed, fix, this.result.claim.decisions, this.result.claim.review, mode, setup, e2e, roleParts, this.planReviewInfo(), this.result.claim.revision);
           if (conflictFix && merge?.start.kind === "merge") this.sender.push({ type: "message", text: `Konflikte: ${merge.start.conflicts.length} ${merge.start.conflicts.length === 1 ? "Konfliktdatei" : "Konfliktdateien"}, der Agent löst die Konfliktstellen` });
           done = await this.runAgent(prompt, agentWs);
           if (enforce && done?.ok === true && this.cancelReason === undefined && !this.limit) done = await this.enforceChecks(ws, agentWs, done, checks);
@@ -583,7 +586,12 @@ export class JobRun {
    */
   private async loadRoleParts(ws: { hostPath?: string | undefined }, role: PromptRole): Promise<RoleParts> {
     const setting = (this.deps.prompts?.() ?? DEFAULT_PROMPTS)[role];
-    const path = repoPromptPath(role);
+    let path = repoPromptPath(role);
+    if (role === "plan-critic") {
+      const chosen = await this.chooseCriticFile(ws);
+      if (chosen === undefined) return { setting };
+      path = chosen;
+    }
     const say = (text: string): void => this.sender.push({ type: "message", text: `${PROMPTS_PREFIX} ${text}` });
     const dir = ws.hostPath;
     if (dir === undefined || dir === "") {
@@ -612,7 +620,44 @@ export class JobRun {
       say(`${path} ist nicht lesbar (kein gültiger UTF-8-Text) und wird ignoriert`);
       return { setting };
     }
-    return { repo: blob.stdout, setting };
+    return { repo: blob.stdout, setting, ...(role === "plan-critic" ? { repoPath: path } : {}) };
+  }
+
+  /** Standard-Schwerpunkt des Prüfers, wenn das Repo keine Datei für ihn hat (gesetzt von `chooseCriticFile`) */
+  private criticFocus: string | undefined;
+
+  /** Angaben zum Prüfer für den Prompt (nur plan-review-Jobs) */
+  private planReviewInfo(): { number: number; total: number; round: number; planId: string; focus?: string } | undefined {
+    const info = this.result.claim.planReview;
+    if (!info) return undefined;
+    return { number: info.critic, total: info.critics, round: info.round, planId: info.planId, ...(this.criticFocus === undefined ? {} : { focus: this.criticFocus }) };
+  }
+
+  /**
+   * Prüfer des Plans (0029 C): Welche Datei `.quine/prompts/plan-critic-<name>.md` gehört zu diesem Prüfer? Die Namen kommen aus dem
+   * Standard-Branch (`refs/remotes/origin/HEAD`, nie Arbeitsbaum); Prüfer n bekommt die n-te Datei nach Name, sonst einen
+   * Standard-Schwerpunkt (`criticFocus`). Gibt den Pfad zurück oder `undefined` (dann gilt nur der Standard-Schwerpunkt und die Einstellung).
+   */
+  private async chooseCriticFile(ws: { hostPath?: string | undefined }): Promise<string | undefined> {
+    const number = this.result.claim.planReview?.critic ?? 1;
+    const say = (text: string): void => this.sender.push({ type: "message", text: `${PROMPTS_PREFIX} ${text}` });
+    const fallback = (files: readonly string[], why: string): undefined => {
+      this.criticFocus = criticAssignment(files, number).focus;
+      say(`${why}; Prüfer ${number} prüft mit dem Schwerpunkt „${this.criticFocus ?? "allgemein"}“`);
+      return undefined;
+    };
+    const dir = ws.hostPath;
+    if (dir === undefined || dir === "") return fallback([], `${PROMPTS_DIR}/plan-critic-*.md kann nicht gelesen werden (kein Klon auf dem Host)`);
+    const git = this.deps.git ?? runGit;
+    const listed = await this.queue.run(() => git([...SAFE_GIT_ARGS, "ls-tree", "--name-only", "-z", "refs/remotes/origin/HEAD", `${PROMPTS_DIR}/`], { cwd: dir, env: baseGitEnv(), timeoutMs: 60_000 }));
+    const names = listed.code === 0 ? listed.stdout.split("\0").map((n) => n.slice(PROMPTS_DIR.length + 1)).filter((n) => n !== "") : [];
+    const picked = criticAssignment(names, number);
+    if (picked.file === undefined) {
+      this.criticFocus = picked.focus;
+      say(`keine Datei für Prüfer ${number} im Standard-Branch; Schwerpunkt „${picked.focus ?? "allgemein"}“`);
+      return undefined;
+    }
+    return `${PROMPTS_DIR}/${picked.file}`;
   }
 
   /**
@@ -899,6 +944,13 @@ export class JobRun {
   private async successResult(ws: Workspace & { id: string }, done: { summary: string }): Promise<CompleteResult> {
     const { run } = this.result.claim;
     if (run.phase === "plan") return { plan: await this.readPlan(ws), summary: done.summary };
+    if (run.phase === "plan-review") {
+      // Nur lesend: Änderungen des Agenten (auch Commits) werden verworfen, nichts wird gepusht (0029 C)
+      const planReview = await this.readPlanReview(ws);
+      await this.discardChanges(ws);
+      this.sender.push({ type: "message", text: planReview.score === undefined ? `Plan-Prüfung ohne Punkte: ${planReview.notice ?? "kein Ergebnis"}` : `Plan-Prüfung fertig: ${planReview.score} Punkte, ${planReview.findings?.length ?? 0} Befund(e)` });
+      return { summary: done.summary, planReview };
+    }
     if (run.phase === "review") {
       const review = await this.readReview(ws);
       await this.discardChanges(ws);
@@ -1081,7 +1133,7 @@ export class JobRun {
    * Agent könnte dort einen Verweis hinterlegt haben), auf 200 kB begrenzt und mit zod geprüft. Fehlt sie oder ist sie ungültig,
    * ist das kein Fehlschlag, sondern ein Hinweis (`notice`): Der Pull Request bleibt in Prüfung.
    */
-  private async readReview(ws: Workspace): Promise<{ findings?: ReturnType<typeof reviewReport>["findings"]; notice?: string }> {
+  private async readReview(ws: Workspace): Promise<{ findings?: ReturnType<typeof reviewReport>["findings"]; checked?: ReturnType<typeof reviewReport>["checked"]; notice?: string }> {
     let read: { code: number; stdout: string };
     try {
       read = await ws.exec(["cat", REVIEW_FILE], { timeoutMs: 30_000 });
@@ -1101,7 +1153,48 @@ export class JobRun {
       const issues = parsed.error.issues.slice(0, 3).map((i) => `${i.path.join(".") || "(Wurzel)"}: ${i.message}`).join("; ");
       return { notice: `Die Datei .quine/review.json ist ungültig: ${issues}`.slice(0, 480) };
     }
+    const problem = checklistProblem(parsed.data.checked);
+    if (problem !== undefined) return { notice: `Review ungültig: ${problem}`.slice(0, 480) };
     return reviewReport(parsed.data);
+  }
+
+  /** Kopf-Commit des Klons festhalten (für `discardChanges`); ohne Klon auf dem Host bleibt er leer (dann wird nichts verworfen, nichts gepusht). */
+  private async rememberHead(ws: { hostPath?: string | undefined }): Promise<void> {
+    const dir = ws.hostPath;
+    if (dir === undefined || dir === "") return;
+    const git = this.deps.git ?? runGit;
+    const head = await this.queue.run(() => git([...SAFE_GIT_ARGS, "rev-parse", "HEAD"], { cwd: dir, env: baseGitEnv(), timeoutMs: 60_000 }));
+    const sha = head.stdout.trim();
+    if (head.code !== 0 || !/^[0-9a-f]{40,64}$/.test(sha)) throw new Error("Der Kopf-Commit des Klons ist nicht lesbar");
+    this.reviewHead = sha;
+  }
+
+  /**
+   * Ergebnis des Prüfers (`plan-review.json`): wie `readReview` mit `ws.exec` in der Sandbox gelesen (nie über den Host-Pfad), auf
+   * 200 kB begrenzt und mit zod geprüft. Fehlt sie oder ist sie ungültig, gibt es nur einen Hinweis (`notice`) ohne Punkte; der Server
+   * zählt das als nicht bestanden.
+   */
+  private async readPlanReview(ws: Workspace): Promise<ReturnType<typeof planReviewReport>> {
+    let read: { code: number; stdout: string };
+    try {
+      read = await ws.exec(["cat", PLAN_REVIEW_FILE], { timeoutMs: 30_000 });
+    } catch (error) {
+      return { notice: `Das Ergebnis des Prüfers war nicht lesbar: ${firstLine(describeError(error), 200)}` };
+    }
+    if (read.code !== 0) return { notice: "Der Prüfer hat kein Ergebnis geschrieben (.quine/plan-review.json fehlt)." };
+    if (read.stdout.length > 200_000) return { notice: "Die Datei .quine/plan-review.json ist zu groß (über 200 kB) und wurde nicht gelesen." };
+    let json: unknown;
+    try {
+      json = JSON.parse(read.stdout);
+    } catch {
+      return { notice: "Die Datei .quine/plan-review.json ist kein gültiges JSON." };
+    }
+    const parsed = planReviewSchema.safeParse(json);
+    if (!parsed.success) {
+      const issues = parsed.error.issues.slice(0, 3).map((i) => `${i.path.join(".") || "(Wurzel)"}: ${i.message}`).join("; ");
+      return { notice: `Die Datei .quine/plan-review.json ist ungültig: ${issues}`.slice(0, 480) };
+    }
+    return planReviewReport(parsed.data);
   }
 
   /**
