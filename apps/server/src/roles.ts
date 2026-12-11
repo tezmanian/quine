@@ -167,6 +167,7 @@ export const ROUTE_RIGHTS: Readonly<Record<string, Right | "public">> = {
   "GET /api/agent-defaults": "settings.manage",
   "PUT /api/agent-defaults": "settings.manage",
   "GET /api/projects/:id/agents": "settings.manage",
+  "GET /api/projects/:id/agents/:agentId/history": "settings.manage",
   "PUT /api/projects/:id/agents": "settings.manage",
   "POST /api/projects/:id/agents": "settings.manage",
   "POST /api/projects/:id/agents/:agentId/reset": "settings.manage",

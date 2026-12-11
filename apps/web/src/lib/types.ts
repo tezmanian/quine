@@ -161,11 +161,13 @@ export interface SkillsCheck {
   checkedAt?: string;
 }
 
-/** Kosten eines Agenten (0035); der Server liefert sie noch nicht, die Web-UI zeigt sie nur, wenn sie da sind */
+/** Kosten eines Agenten (0035); der Server liefert sie je Agent der letzten 30 Tage; ohne Preis fehlt `costUsd` */
 export interface AgentUsage {
   costUsd?: number;
   tokens?: number;
   runs?: number;
+  /** Läufe ohne Kostenangabe: die Summe der Kosten ist unvollständig bzw. fehlt */
+  incomplete?: boolean;
 }
 
 /** Wirksamer Agent eines Projekts (`GET /api/projects/:id/agents`) */
@@ -367,10 +369,14 @@ export type ProjectSettingEntry = SettingDef & {
   global: SettingValue | null;
 };
 
-/** Eintrag im Verlauf der Prompt-Änderungen (nie der Text, nur Länge); neueste zuerst */
-export interface SettingsHistoryEntry {
-  key: string;
+/** Eintrag im Verlauf eines Agenten (`GET /api/projects/:id/agents/:agentId/history`); Texte gekürzt, alte Einträge nur mit Länge */
+export interface AgentHistoryEntry {
   action: "set" | "reset";
+  /** Geändertes Feld; fehlt bei alten Einträgen und beim Entfernen des Agenten */
+  field?: string;
+  old?: string;
+  /** Fehlt bei `reset` (das Feld erbt wieder) */
+  new?: string;
   length?: number;
   by: string;
   byId: string;
