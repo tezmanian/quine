@@ -115,7 +115,7 @@ Die CLI gibt je Zeile ein JSON-Objekt aus. Aufgezeichnet (2.1.330, `test/fixture
 | `user`, `tool_result` ohne Fehler eines Werkzeugs `Write`, `Edit`, `MultiEdit`, `NotebookEdit` | `file_change { path }` (relativ zum Klon, wenn er darin liegt) |
 | `user`, `tool_result` mit `is_error`, das die Ablehnung nennt („requested permissions to use …“) | `approval_request { action, risk }` |
 | `result.permission_denials[]` (verbindlich), soweit nicht schon gemeldet | `approval_request` |
-| `result.usage` | `usage { tokens }` mit Eingabe- plus Ausgabe-Tokens (ohne Cache) |
+| `result.usage` | `usage { tokens }` mit der Summe aus Eingabe-, Ausgabe-, Cache-Lese- und Cache-Schreib-Tokens |
 | Limit (siehe unten) | `usage { limitHit: true, resetsAt? }` |
 | `result` | `done { ok: !is_error, summary }` (`result`-Text, höchstens 2000 Zeichen) |
 | synthetische `assistant`-Nachricht mit `error` | kein eigenes Ereignis; der Text wird die Zusammenfassung von `done` |

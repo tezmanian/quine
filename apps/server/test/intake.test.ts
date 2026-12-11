@@ -5,8 +5,9 @@ import { describe, expect, it } from "vitest";
 import { TASK_STATUSES } from "@quine/core";
 import type { Logger, Project, Task } from "@quine/plugin-sdk";
 import { MAX_ISSUE_BODY, TRUNCATED_NOTE, priorityFromLabels, taskFromIssue, trackerProjectFromRepoUrl } from "../src/intake.js";
+import { latestTaskFor, mapBlockers } from "../src/dependencies.js";
 import { pullRequestTitle } from "../src/pull-requests.js";
-import { MAX_REASON, approvalNote, hasQuineMarker, latestAddedBy, mayDecide, parseApprovers, parseRequesters, pickDecision, rejectionReason, statusLabelMatches } from "../src/ticket-decision.js";
+import { MAX_REASON, approvalNote, hasQuineMarker, latestAddedBy, latestAddedAfter, mayDecide, parseApprovers, parseRequesters, pickDecision, rejectionReason, statusLabelMatches } from "../src/ticket-decision.js";
 import { ofType, pushResult, setup, sleep, tempDir, type FakeIssue, type Harness } from "./helpers.js";
 
 const TRACKER = "@quine/plugin-tracker-fake";
@@ -2907,5 +2908,184 @@ describe("Ticket-Annahme: requesters", () => {
     expect(latestAddedBy([{ ...ev("x", -1000), label: "anderes" }], "quine")).toBeUndefined();
     const same = at(-1000);
     expect(latestAddedBy([{ label: "quine", actor: "a", action: "added", at: same }, { label: "quine", actor: "b", action: "added", at: same }], "quine")?.actor).toBe("b");
+  });
+});
+
+// ---- Neuannahme: Label nach dem Ende der Aufgabe neu gesetzt ----------------------------------------
+
+const reintakeComments = (h: Harness): string[] => bodies(h).filter((b) => b.includes("<!-- quine:reintake"));
+type PrivIntakeOnStatus = { intake: { onStatus(id: string, status: string): Promise<void> } };
+
+/** Aufgabe zu Issue 1, beendet mit `status`; `updatedAt` des Endes ist jetzt. */
+async function endedTask(h: Harness, status: Task["status"], over: Record<string, unknown> = {}): Promise<{ project: Project; task: Task }> {
+  const project = await trackerProject(h, over);
+  h.tracker.issues.push(issue(1));
+  setEvents(h, [labelEvent("quine", "alice", -10_000)]); // erstes Setzen des Labels (für requesters)
+  await h.quine.intake.pollOnce();
+  const [task] = await tasksOf(h, project.id);
+  if (!task) throw new Error("keine Aufgabe");
+  await h.quine.storage.tasks.update(task.id, { status, updatedAt: new Date().toISOString() });
+  await settle(h);
+  return { project, task: await h.getTask(task.id) };
+}
+/** Das Label wurde nach dem Ende neu gesetzt: Ereignis und Issue-Änderung liegen nach dem Ende. */
+const relabelled = (h: Harness, actor = "alice", offsetMs = 1000): void => {
+  setEvents(h, [labelEvent("quine", actor, offsetMs)]);
+  const i = h.tracker.issues[0];
+  if (i) i.updatedAt = at(offsetMs + 1000);
+};
+
+describe("Neuannahme: intakeLabel nach dem Ende neu gesetzt", () => {
+  for (const status of ["failed", "cancelled"] as const) {
+    it(`${status}: neue Aufgabe mit gleicher externalId, alte bleibt, ein Kommentar mit Verweis, keine dritte`, async () => {
+      const h = await setup();
+      const { project, task } = await endedTask(h, status);
+      h.tracker.issues[0]!.title = "Neuer Titel";
+      relabelled(h);
+      await h.quine.intake.pollOnce();
+      await settle(h);
+      await h.quine.intake.pollOnce();
+      await h.quine.intake.pollOnce();
+      await settle(h);
+      const tasks = await tasksOf(h, project.id);
+      expect(tasks).toHaveLength(2);
+      const fresh = tasks.find((t) => t.id !== task.id);
+      expect(fresh?.source).toMatchObject({ kind: "tracker", externalId: ID, url: task.source.url });
+      expect(fresh?.title).toBe("Neuer Titel");
+      expect((await h.getTask(task.id)).status).toBe(status);
+      const comments = reintakeComments(h);
+      expect(comments).toHaveLength(1);
+      expect(comments[0]).toContain(`/tasks/${task.id}`);
+      expect(comments[0]).toContain(`/tasks/${fresh?.id}`);
+      expect(errors(h)).toEqual([]);
+    });
+  }
+
+  it("Label stand schon vor dem Ende: keine neue Aufgabe, kein Kommentar; Merker verhindert wiederholte Abfragen", async () => {
+    const h = await setup();
+    const { project } = await endedTask(h, "cancelled");
+    setEvents(h, [labelEvent("quine", "alice", -5000)]);
+    h.tracker.issues[0]!.updatedAt = at(2000); // geändert (z. B. Status-Label), aber kein Label-Ereignis danach
+    await h.quine.intake.pollOnce();
+    await h.quine.intake.pollOnce();
+    await h.quine.intake.pollOnce();
+    expect(await tasksOf(h, project.id)).toHaveLength(1);
+    expect(reintakeComments(h)).toEqual([]);
+    expect(callsOf(h, "listLabelEvents")).toHaveLength(1);
+    h.tracker.issues[0]!.updatedAt = at(3000); // neue Änderung: eine weitere Abfrage
+    await h.quine.intake.pollOnce();
+    expect(callsOf(h, "listLabelEvents")).toHaveLength(2);
+  });
+
+  it("Issue unverändert seit dem Ende: keine Abfrage; done und laufende Aufgaben werden nie neu angelegt", async () => {
+    const h = await setup();
+    const { project } = await endedTask(h, "cancelled");
+    h.tracker.issues[0]!.updatedAt = "2020-01-01T00:00:00.000Z";
+    await h.quine.intake.pollOnce();
+    expect(callsOf(h, "listLabelEvents")).toHaveLength(0);
+    expect(await tasksOf(h, project.id)).toHaveLength(1);
+
+    for (const status of ["done", "planning"] as const) {
+      const g = await setup();
+      const e = await endedTask(g, status);
+      relabelled(g);
+      await g.quine.intake.pollOnce();
+      expect(await tasksOf(g, e.project.id)).toHaveLength(1);
+      expect(reintakeComments(g)).toEqual([]);
+    }
+  });
+
+  it("Fehler von listLabelEvents: kein Merker, die nächste Runde versucht es erneut", async () => {
+    const h = await setup();
+    const { project } = await endedTask(h, "failed");
+    relabelled(h);
+    h.tracker.listLabelEventsError = "kaputt";
+    await h.quine.intake.pollOnce();
+    expect(await tasksOf(h, project.id)).toHaveLength(1);
+    h.tracker.listLabelEventsError = undefined;
+    await h.quine.intake.pollOnce();
+    expect(await tasksOf(h, project.id)).toHaveLength(2);
+  });
+
+  it("Tracker ohne listLabelEvents: nichts", async () => {
+    const h = await setup({ trackerWithoutLabelDecision: true });
+    const { project } = await endedTask(h, "cancelled");
+    h.tracker.issues[0]!.updatedAt = at(2000);
+    await h.quine.intake.pollOnce();
+    expect(await tasksOf(h, project.id)).toHaveLength(1);
+  });
+
+  it("requesters: Berechtigter (andere Schreibweise) → Aufgabe; Fremder → ein Kommentar je Login und Ereignis, später Berechtigter → Aufgabe", async () => {
+    const h = await setup(withRequesters(["Alice"]));
+    const { project } = await endedTask(h, "cancelled");
+    relabelled(h, "mallory");
+    for (let i = 0; i < 3; i++) await h.quine.intake.pollOnce();
+    expect(await tasksOf(h, project.id)).toHaveLength(1);
+    expect(deniedBodies(h)).toHaveLength(1);
+    expect(deniedBodies(h)[0]).toContain("@mallory");
+    expect(h.tracker.issues[0]?.labels).toContain("quine");
+    expect(reintakeComments(h)).toEqual([]);
+
+    relabelled(h, "ALICE", 3000);
+    await h.quine.intake.pollOnce();
+    await settle(h);
+    expect(await tasksOf(h, project.id)).toHaveLength(2);
+    expect(deniedBodies(h)).toHaveLength(1);
+    expect(reintakeComments(h)).toHaveLength(1);
+  });
+
+  it("requesters: leere Liste braucht keinen Setzer", async () => {
+    const h = await setup(withRequesters([]));
+    const { project } = await endedTask(h, "failed");
+    relabelled(h, "");
+    await h.quine.intake.pollOnce();
+    expect(await tasksOf(h, project.id)).toHaveLength(2);
+  });
+
+  it("Rückmeldungen der alten Aufgabe überschreiben das Status-Label der neuen nicht; Status-Abgleich und Neustart-Label wirken auf die jüngste", async () => {
+    const h = await setup();
+    const { project, task } = await endedTask(h, "cancelled");
+    relabelled(h);
+    await h.quine.intake.pollOnce();
+    await settle(h);
+    const [, fresh] = [task, (await tasksOf(h, project.id)).find((t) => t.id !== task.id)!];
+    const before = callsOf(h, "setStatus").length;
+    await (h.quine as unknown as PrivIntakeOnStatus).intake.onStatus(task.id, "cancelled");
+    await settle(h);
+    expect(callsOf(h, "setStatus")).toHaveLength(before);
+    expect(restartHints(h).filter((b) => b.includes(task.id)).length).toBeLessThanOrEqual(1);
+
+    // quine:neustart trifft die neue Aufgabe (sie ist nicht failed/cancelled): Label wird nur entfernt, die alte bleibt unberührt.
+    h.tracker.issues[0]!.labels = ["quine", NEUSTART];
+    setEvents(h, [labelEvent("quine", "alice", 1000), labelEvent(NEUSTART, "alice", 1500)]);
+    h.tracker.issues[0]!.updatedAt = at(3000);
+    await h.quine.intake.pollOnce();
+    await settle(h);
+    expect((await h.getTask(task.id)).status).toBe("cancelled");
+    expect((await tasksOf(h, project.id))).toHaveLength(2);
+    expect(fresh.id).not.toBe(task.id);
+  });
+
+  it("ticket-decision: latestAddedAfter", () => {
+    const base = Date.now();
+    const ev = (actor: string, offset: number, action: "added" | "removed" = "added") => ({ label: "quine", actor, action, at: new Date(base + offset).toISOString() });
+    const end = new Date(base).toISOString();
+    expect(latestAddedAfter([], "quine", end)).toBeUndefined();
+    expect(latestAddedAfter([ev("a", -1000)], "quine", end)).toBeUndefined();
+    expect(latestAddedAfter([ev("a", 0)], "quine", end)).toBeUndefined(); // strikt danach
+    expect(latestAddedAfter([ev("a", 1000), ev("b", 2000)], "quine", end)?.actor).toBe("b");
+    expect(latestAddedAfter([ev("a", 1000), ev("a", 2000, "removed")], "quine", end)).toBeUndefined();
+    expect(latestAddedAfter([{ ...ev("x", 1000), label: "anderes" }], "quine", end)).toBeUndefined();
+  });
+
+  it("latestTaskFor und mapBlockers nehmen die jüngste Aufgabe", () => {
+    const mk = (id: string, createdAt: string, externalId = "x#1") => ({ id, createdAt, source: { kind: "tracker" as const, externalId } });
+    const tasks = [mk("b", "2026-12-02T00:00:00.000Z"), mk("a", "2026-12-01T00:00:00.000Z"), mk("c", "2026-12-02T00:00:00.000Z", "x#2")];
+    expect(latestTaskFor(tasks, "x#1")?.id).toBe("b");
+    expect(latestTaskFor([mk("a", "2026-12-01T00:00:00.000Z"), mk("b", "2026-12-01T00:00:00.000Z")], "x#1")?.id).toBe("b");
+    expect(latestTaskFor(tasks, "x#9")).toBeUndefined();
+    const self = { ...mk("s", "2026-12-03T00:00:00.000Z", "x#3") } as unknown as Task;
+    const mapped = mapBlockers(self, [{ externalId: "x#1", closed: false }], [mk("a", "2026-12-01T00:00:00.000Z"), mk("b", "2026-12-02T00:00:00.000Z")] as unknown as Task[]);
+    expect(mapped.deps).toEqual(["b"]);
   });
 });
