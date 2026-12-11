@@ -284,6 +284,7 @@ export const UI_ACTIONS = {
   manageUsers: ["GET /api/users", "PATCH /api/users/:id", "POST /api/users", "POST /api/users/:id/password-reset", "POST /api/role-migration/ack"],
   configureAgents: ["PUT /api/agent-defaults", "PUT /api/projects/:id/agents", "POST /api/projects/:id/agents", "POST /api/projects/:id/agents/:agentId/reset", "DELETE /api/projects/:id/agents/:agentId"],
   transferData: ["POST /api/export", "POST /api/import/preview", "POST /api/import"],
+  manageSkills: ["POST /api/skills", "POST /api/skills/git", "POST /api/skills/:name/update/preview", "POST /api/skills/:name/update/apply", "DELETE /api/skills/:name", "DELETE /api/skills/:name/:stand"],
 } as const satisfies Record<string, readonly string[]>;
 
 export type UiAction = keyof typeof UI_ACTIONS;

@@ -153,9 +153,20 @@ export interface AgentFields {
 }
 
 /** Abgleich der Skills eines Agenten mit dem Repo des Projekts (Stand des zuletzt gelaufenen Jobs) */
+/** Ein Skill-Eintrag des Abgleichs (Server, Baustein D): Quelle, Stand in der Sammlung, Verfügbarkeit; `conflict`: gibt es im Repo und in der Sammlung (Repo gilt) */
+export interface SkillCheckItem {
+  name: string;
+  source: "repo" | "quine";
+  stand?: string;
+  available: boolean;
+  conflict?: boolean;
+}
+
 export interface SkillsCheck {
   available: string[];
   missing: string[];
+  /** Je Eintrag mit Quelle; die Sammlung wird live befragt, das Repo hat den Stand des letzten Jobs */
+  items?: SkillCheckItem[];
   /** false: noch kein Job hat die Skills des Repos gemeldet */
   known: boolean;
   checkedAt?: string;
@@ -487,6 +498,7 @@ export type UiActionName =
   | "deletePatch"
   | "manageUsers"
   | "transferData"
+  | "manageSkills"
   | "viewSystem";
 
 /** Wer ich bin (`GET /api/me`); ohne auth-Plugin `system`/`admin`. */

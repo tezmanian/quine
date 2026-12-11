@@ -134,6 +134,11 @@ export function SkillsInfo({ agent, skills, repoNames }: { agent?: AgentView | u
               <Badge variant={e.status === "missing" ? "destructive" : e.status === "available" ? "success" : "outline"}>
                 {e.name} · {t(`agents.skills.source.${e.source}`)} · {t(`agents.skills.status.${e.status}`)}
               </Badge>
+              {e.conflict === true && (
+                <span className="ml-1 text-xs text-muted-foreground" data-testid={`skill-conflict-${e.name}`}>
+                  {t("agents.skills.conflict")}
+                </span>
+              )}
             </li>
           ))}
         </ul>
