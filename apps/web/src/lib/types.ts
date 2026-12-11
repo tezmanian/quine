@@ -188,6 +188,8 @@ export interface IgnoredField {
 
 export interface AgentsView {
   projectId: string;
+  /** Version der eigenen Liste (Stand beim Anzeigen); beim Speichern mitschicken, sonst keine Prüfung auf gleichzeitige Änderung */
+  version?: string;
   /** true: eigene Liste fehlt, es gelten die Standards */
   inherited: boolean;
   agents: AgentView[];
@@ -198,6 +200,8 @@ export interface AgentsView {
 }
 
 export interface AgentDefaultsView {
+  /** Version der Standards (siehe `AgentsView.version`) */
+  version?: string;
   defaults: Record<AgentRoleId, AgentFields>;
   roles: AgentRoleId[];
   ignored?: IgnoredField[];
