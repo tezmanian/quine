@@ -139,6 +139,11 @@ export const SECTIONS: readonly SettingsSectionDef[] = [
       "Auf welchen Workern die Aufgaben dieses Projekts laufen dürfen. Ohne Eintrag darf jeder Worker. Die Kennung stellt der Worker mit QUINE_WORKER_ID ein; ohne sie ändert sie sich bei jedem Neustart.",
   },
   { id: "board", title: "Board", description: "Welche erledigten Aufgaben das Board noch zeigt und wie viele Karten je Spalte; der Rest steht im Archiv." },
+  {
+    id: "mcp",
+    title: "MCP-Zugang",
+    description: "Zugang für MCP-Clients (z. B. ein Connector in Claude) unter /mcp, nur mit persönlichem API-Token (Entscheidung 0032). Standard: aus.",
+  },
 ];
 
 type IntInput = Omit<IntSettingDef, "schema" | "type"> & { messages?: { int?: string; min?: string; max?: string } };
@@ -800,6 +805,27 @@ export const REGISTRY: readonly SettingDef[] = [
     unit: "count",
     section: "board",
     messages: { int: "board.maxCards muss eine ganze Zahl sein", min: "board.maxCards muss mindestens 1 sein", max: "board.maxCards darf höchstens 100 sein" },
+  }),
+  boolSetting({
+    key: "mcp.enabled",
+    scope: "global",
+    default: false,
+    label: "MCP-Zugang einschalten",
+    description:
+      "An: Der Server beantwortet MCP-Anfragen unter /mcp (nur auf dem Port QUINE_MCP_PORT), mit persönlichen API-Tokens und den Rechten des Benutzers. Aus (Standard): /mcp antwortet mit 404.",
+    section: "mcp",
+    messages: { bool: "mcp.enabled muss true oder false sein" },
+  }),
+  boolSetting({
+    key: "mcp.write",
+    scope: "global",
+    default: false,
+    label: "MCP: schreibende Werkzeuge erlauben",
+    description:
+      "An: MCP-Werkzeuge dürfen auch ändern, nicht nur lesen. Noch ohne Wirkung: Schreibende Werkzeuge kommen erst mit Baustein B der Entscheidung 0032. Aus (Standard): nur lesen.",
+    section: "mcp",
+    notYetEffective: "Schreibende MCP-Werkzeuge gibt es erst mit Baustein B der Entscheidung 0032.",
+    messages: { bool: "mcp.write muss true oder false sein" },
   }),
   ...(
     [

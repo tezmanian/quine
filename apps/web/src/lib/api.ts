@@ -1,6 +1,7 @@
 import "server-only";
 import { ServerError, serverFetch } from "./server-client";
 import type { MainRedAlert } from "./auto-merge";
+import type { ApiTokenView, CreatedApiToken } from "./api-tokens";
 import type { MeView, Plan, ProviderInfo, SessionResult, StartLoginResult, UserName, UserView, UserRoleName, PluginConfigView, PluginSummary, Project, Run, RunHistory, RunReview, RunView, PlanReviewView, ProjectSettingsView, FlakyTestEntry, SettingsHistoryEntry, SettingsView, TaskView, OneTimePasswordResult, WorkerAssignment } from "./types";
 
 const enc = encodeURIComponent;
@@ -98,3 +99,10 @@ export async function getPlanReview(planId: string): Promise<PlanReviewView | un
     throw error;
   }
 }
+
+// ---- Persönliche API-Tokens (Entscheidung 0032)
+export const listApiTokens = (): Promise<ApiTokenView[]> => serverFetch("/api/api-tokens");
+/** Die Antwort enthält das Klartext-Token genau einmal. */
+export const createApiToken = (body: { name: string; role: UserRoleName; expiresInDays: number }): Promise<CreatedApiToken> =>
+  serverFetch("/api/api-tokens", { method: "POST", body });
+export const revokeApiToken = (id: string): Promise<void> => serverFetch(`/api/api-tokens/${enc(id)}`, { method: "DELETE" });

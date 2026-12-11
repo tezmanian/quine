@@ -31,12 +31,17 @@ export const LOG_HEADER = "# Zeiten: UTC (ISO 8601 mit Z)";
  * Der Verlauf ist beim Schreiben schon maskiert (Secrets), hier kommt nichts dazu.
  */
 export function formatRunLog(run: { phase: string }, entries: readonly HistoryEntry[], truncated: boolean): string {
-  const lines = entries.map((e) => {
-    const d = describe(e.event);
-    const [first = "", ...rest] = d.text.split(/\r?\n/);
-    return [`${e.at} ${run.phase} ${d.kind} ${first}`.trimEnd(), ...rest.map((l) => `    ${l}`)].join("\n");
-  });
+  const lines = logEntryTexts(run, entries).map((e) => e.text);
   if (lines.length > 0) lines.unshift(LOG_HEADER);
   if (truncated) lines.push("# Verlauf gekürzt: Größengrenze je Lauf erreicht");
   return lines.length === 0 ? "" : `${lines.join("\n")}\n`;
+}
+
+/** Je Ereignis der Text der Logzeile (mit eingerückten Folgezeilen) und die Art (`failed`, `limit`, `message` …); Grundlage für Download und MCP. */
+export function logEntryTexts(run: { phase: string }, entries: readonly HistoryEntry[]): { kind: string; text: string }[] {
+  return entries.map((e) => {
+    const d = describe(e.event);
+    const [first = "", ...rest] = d.text.split(/\r?\n/);
+    return { kind: d.kind, text: [`${e.at} ${run.phase} ${d.kind} ${first}`.trimEnd(), ...rest.map((l) => `    ${l}`)].join("\n") };
+  });
 }

@@ -1,5 +1,6 @@
 import { PluginHost, TypedEventBus, envSecretSource, type DiscoveredPlugin } from "@quine/core";
 import type { Logger, StorageProvider } from "@quine/plugin-sdk";
+import { ApiTokenStore } from "./api-tokens.js";
 import { AuthService } from "./auth.js";
 import { CredentialService, LOCAL_PROVIDER, type CredentialDeps } from "./credentials.js";
 
@@ -98,6 +99,10 @@ export interface Quine {
   patches: PatchStore;
   /** Benutzer, Sitzungen und Anmeldung; nur vorhanden, wenn mindestens ein auth-Plugin geladen ist (Entscheidung 0017) */
   auth?: AuthService;
+  /** Persönliche API-Tokens für `/mcp` (Entscheidung 0032); nur mit auth-Plugin, Datei `<dataDir>/api-tokens.json` */
+  apiTokens?: ApiTokenStore;
+  /** Werte, die nie in einer Ausgabe stehen dürfen (Tokens, Secrets der Plugins); die Liste wächst, nie nach außen geben */
+  secrets(): readonly string[];
   /**
    * Wartungsaufgaben der Anmeldung (nur mit auth-Plugin): `cleanup` löscht abgelaufene Sitzungen und States (stündlich),
    * `sweepSockets` schließt Live-Verbindungen beendeter Sitzungen (jede Minute). Die Intervalle rufen genau diese Funktionen;
@@ -216,6 +221,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     }
   }
   let auth: AuthService | undefined;
+  let apiTokens: ApiTokenStore | undefined;
   let authMaintenance: Quine["authMaintenance"];
   let localCredentials: CredentialService | undefined;
   const timers: NodeJS.Timeout[] = [];
@@ -226,9 +232,21 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
         `Das auth-Plugin ${authPlugins[0]?.manifest.name ?? ""} braucht ein Storage-Plugin mit auth-Unterstützung (StorageProvider.auth); ${storage.id} hat keine`,
       );
     }
+    const authStore = storage.auth;
+    apiTokens = new ApiTokenStore({
+      dataDir: config.dataDir,
+      log,
+      now,
+      users: async (id) => {
+        const user = await authStore.users.get(id);
+        return user ? { displayName: user.displayName, role: user.role, disabled: user.disabled } : undefined;
+      },
+    });
+    const tokens = apiTokens;
     auth = new AuthService({
       storage,
       store: storage.auth,
+      onUserDisabled: (userId) => tokens.revokeAllOf(userId),
       plugins: authPlugins,
       config,
       now,
@@ -433,6 +451,8 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     planReviews,
     autoMerge,
     ...(auth ? { auth } : {}),
+    ...(apiTokens ? { apiTokens } : {}),
+    secrets: () => secretValues,
     ...(localCredentials ? { credentials: localCredentials } : {}),
     ...(authMaintenance ? { authMaintenance } : {}),
     settings,
