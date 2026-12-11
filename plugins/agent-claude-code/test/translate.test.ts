@@ -39,7 +39,7 @@ describe("Ereignisse aus dem Stream", () => {
       { type: "file_change", path: "README-test.md" },
       { type: "tool_call", name: "Bash", input: { command: "git status --short\ncat README-test.md" } },
       { type: "message", text: "README-test.md ist angelegt." }, // „thinking“ erscheint nicht
-      { type: "usage", tokens: 696 },
+      { type: "usage", tokens: 5696 },
       { type: "done", ok: true, summary: "README-test.md ist angelegt." },
     ]);
   });
@@ -250,11 +250,19 @@ describe("Schwärzen, Kürzen, Sonderfälle", () => {
     ]);
   });
 
-  it("usage: nur Eingabe- und Ausgabe-Tokens zählen (ohne Cache)", () => {
+  it("usage: Eingabe, Ausgabe und Cache-Tokens zählen", () => {
     const t = redacting();
-    expect(t.feed(JSON.stringify({ type: "result", is_error: false, result: "ok", usage: { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 99999, cache_creation_input_tokens: 99999 } }))[0]).toEqual({
+    expect(t.feed(JSON.stringify({ type: "result", is_error: false, result: "ok", usage: { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 100, cache_creation_input_tokens: 20 } }))[0]).toEqual({
       type: "usage",
-      tokens: 15,
+      tokens: 135,
+    });
+  });
+
+  it("usage: fehlende, negative und ungültige Werte zählen als 0", () => {
+    const t = redacting();
+    expect(t.feed(JSON.stringify({ type: "result", is_error: false, result: "ok", usage: { input_tokens: 10, output_tokens: -5, cache_read_input_tokens: "x", cache_creation_input_tokens: null } }))[0]).toEqual({
+      type: "usage",
+      tokens: 10,
     });
   });
 });

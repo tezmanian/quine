@@ -183,7 +183,16 @@ export class StreamTranslator {
     }
 
     const usage = isObject(e["usage"]) ? e["usage"] : {};
-    const tokens = num(usage["input_tokens"]) + num(usage["output_tokens"]);
+    // Eingabe + Ausgabe + Cache-Lesen + Cache-Schreiben; fehlende, negative oder ungültige Werte zählen als 0.
+    const count = (v: unknown): number => {
+      const n = num(v);
+      return Number.isFinite(n) && n > 0 ? n : 0;
+    };
+    const tokens =
+      count(usage["input_tokens"]) +
+      count(usage["output_tokens"]) +
+      count(usage["cache_read_input_tokens"]) +
+      count(usage["cache_creation_input_tokens"]);
     if (tokens > 0) events.push({ type: "usage", tokens });
 
     const text = str(e["result"]) ?? "";
