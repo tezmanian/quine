@@ -165,6 +165,7 @@
       "defaultsSaved": "Standards gespeichert.",
       "unknownAgent": "Agent oder Rolle unbekannt.",
       "cannotMove": "Der Agent kann nicht weiter verschoben werden.",
+      "changed": "Die Agentenliste wurde inzwischen von jemand anderem geändert. Die Seite zeigt jetzt den neuen Stand – bitte die Änderung prüfen und erneut speichern.",
       "ignored": "Vom Plugin nicht unterstützt und ignoriert: {fields}"
     },
     "standards": {

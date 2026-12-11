@@ -131,17 +131,20 @@ describe("API-Tokens: Liste, Widerruf, Sperre", () => {
     const t = await m.token(m.bob, { name: "x" });
     const read = (): string | undefined => (JSON.parse(tokenFile(m.h.dataDir)).tokens[0] as { lastUsedAt?: string }).lastUsedAt;
     expect(read()).toBeUndefined();
+    // Das Schreiben läuft asynchron; unter Last darauf warten statt fest zu schlafen.
+    const settle = async (want: string): Promise<void> => {
+      for (let i = 0; i < 100 && read() !== want; i++) await new Promise((r) => setTimeout(r, 50));
+      expect(read()).toBe(want);
+    };
     await m.rpc(t.token, "tools/list");
-    await new Promise((r) => setTimeout(r, 50));
-    expect(read()).toBe("2026-12-10T10:00:00.000Z");
+    await settle("2026-12-10T10:00:00.000Z");
     now = new Date("2026-12-10T10:00:30Z");
     await m.rpc(t.token, "tools/list");
-    await new Promise((r) => setTimeout(r, 50));
+    await new Promise((r) => setTimeout(r, 100));
     expect(read()).toBe("2026-12-10T10:00:00.000Z"); // gedrosselt
     now = new Date("2026-12-10T10:02:00Z");
     await m.rpc(t.token, "tools/list");
-    await new Promise((r) => setTimeout(r, 50));
-    expect(read()).toBe("2026-12-10T10:02:00.000Z");
+    await settle("2026-12-10T10:02:00.000Z");
     const list = (await asSession(m.h, m.bob.session)<Listed & { lastUsedAt?: string }[]>("GET", "/api/api-tokens")).json;
     expect((list[0] as { lastUsedAt?: string }).lastUsedAt).toBe("2026-12-10T10:02:00.000Z");
   });
