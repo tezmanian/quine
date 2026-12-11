@@ -368,10 +368,11 @@ describe("Läufe", () => {
     const claim = await h.claim({ kinds: ["plan"], agent: "claude-code" });
     const run = claim?.run as Run;
     expect(run).toMatchObject({ taskId: t.id, phase: "plan", agent: "claude-code", status: "running", startedAt: expect.any(String) });
-    expect((await h.api<Run>("GET", `/api/runs/${run.id}`)).json).toEqual({ ...run, patch: null }); // Einzelabfrage: mit Angabe zum Patch (keine Datei: null); die Listen bleiben unverändert
-    expect((await h.api<Run[]>("GET", `/api/tasks/${t.id}/runs`)).json).toEqual([run]);
-    expect((await h.api<Run[]>("GET", `/api/runs?taskId=${t.id}`)).json).toEqual([run]);
-    expect((await h.api<Run[]>("GET", "/api/runs?status=running")).json).toEqual([run]);
+    const withAgent = { ...run, projectId: p.id, role: "planner", agentId: "planner", hash: expect.any(String) }; // Läufe tragen den Agenten (run-agent.json)
+    expect((await h.api<Run>("GET", `/api/runs/${run.id}`)).json).toEqual({ ...withAgent, patch: null }); // Einzelabfrage: mit Angabe zum Patch (keine Datei: null)
+    expect((await h.api<Run[]>("GET", `/api/tasks/${t.id}/runs`)).json).toEqual([withAgent]);
+    expect((await h.api<Run[]>("GET", `/api/runs?taskId=${t.id}`)).json).toEqual([withAgent]);
+    expect((await h.api<Run[]>("GET", "/api/runs?status=running")).json).toEqual([withAgent]);
     expect((await h.api<Run[]>("GET", "/api/runs?status=failed")).json).toEqual([]);
     expect((await h.api("GET", "/api/runs?status=unsinn")).status).toBe(400);
     expect((await h.api("GET", "/api/runs/gibt-es-nicht")).status).toBe(404);
