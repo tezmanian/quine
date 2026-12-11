@@ -299,3 +299,99 @@ describe("Aktivierung über plugins.json", () => {
     expect(start.json.fields.map((f) => f.name)).toEqual(["login", "password"]);
   });
 });
+
+describe("Aussperr-Schutz: auth-local erst mit Admin wirksam", () => {
+  const warn = (): { lines: string[]; logger: Logger } => {
+    const lines: string[] = [];
+    return { lines, logger: { debug() {}, info() {}, warn: (m) => void lines.push(m), error() {} } };
+  };
+  const diskConfig = (): { dataDir: string; dbPath: string } => {
+    const dataDir = tempDir();
+    return { dataDir, dbPath: join(dataDir, "quine.db") };
+  };
+  const PASSWORD = "ein-sehr-langes-passwort";
+
+  it("eingeschaltet ohne Benutzer und ohne Bootstrap: unwirksam, UI-Token gilt, Hinweis in Log und Plugin-Liste", async () => {
+    const { lines, logger } = warn();
+    const h = await setup({ local: BASE, logger });
+    expect(h.quine.auth).toBeUndefined();
+    expect(h.quine.authSetup.pending).toEqual(["@quine/plugin-auth-local"]);
+    expect(lines.some((l) => l.includes("eingeschaltet, aber noch kein Admin"))).toBe(true);
+    expect((await h.api("GET", "/api/projects")).status).toBe(200); // UI-Token (Passwort-Modus) funktioniert weiter
+    expect((await h.request("GET", "/api/projects")).status).toBe(401);
+    const list = (await h.api<{ name: string; authStatus?: unknown }[]>("GET", "/api/plugins")).json;
+    expect(list.find((p) => p.name === "@quine/plugin-auth-local")?.authStatus).toEqual({ enabled: true, effective: false, hasAdmin: false, bootstrapAdmin: false });
+  });
+
+  it("mit Bootstrap-Admin: Plugin wirksam, Einmalpasswort auf der Konsole", async () => {
+    const { h, api } = await withAdmin();
+    expect(h.quine.auth).toBeDefined();
+    expect(h.consoleOutput.join("")).toContain("Einmalpasswort für root");
+    const list = (await api<{ name: string; authStatus?: { effective: boolean } }[]>("GET", "/api/plugins")).json;
+    expect(list.find((p) => p.name === "@quine/plugin-auth-local")?.authStatus?.effective).toBe(true);
+  });
+
+  it("erster Admin über die API: nach Neustart wirksam, Anmeldung ohne Passwortwechsel", async () => {
+    const config = diskConfig();
+    const opts = { local: BASE, config };
+    const h1 = await setup(opts);
+    const created = await h1.api<{ login: string; restartRequired: boolean }>("POST", "/api/plugins/@quine/plugin-auth-local/first-admin", { login: "Root", password: PASSWORD });
+    expect(created.status).toBe(201);
+    expect(created.json).toEqual({ login: "root", restartRequired: true });
+    expect(JSON.stringify(created.json)).not.toContain(PASSWORD);
+    expect(h1.quine.auth).toBeUndefined(); // erst nach dem Neustart
+    await h1.quine.close();
+
+    const h2 = await setup(opts);
+    expect(h2.quine.auth).toBeDefined();
+    const r = await login(h2, "root", PASSWORD);
+    expect(r.status).toBe(200);
+    expect(r.json.mustChange).not.toBe(true);
+    expect(r.json.user.role).toBe("admin");
+  });
+
+  it("Passwort und Login werden geprüft (400), zweiter Aufruf 409, ohne Sitzung 401", async () => {
+    const h = await setup({ local: BASE });
+    const path = "/api/plugins/@quine/plugin-auth-local/first-admin";
+    expect((await h.api("POST", path, { login: "root", password: "kurz" })).status).toBe(400);
+    expect((await h.api("POST", path, { login: "böse name", password: PASSWORD })).status).toBe(400);
+    expect((await h.request("POST", path, { login: "root", password: PASSWORD })).status).toBe(401);
+    expect((await h.api("POST", path, { login: "root", password: PASSWORD })).status).toBe(201);
+    expect((await h.api("POST", path, { login: "zweiter", password: PASSWORD })).status).toBe(409);
+    expect((await h.quine.storage.auth?.users.list())?.length).toBe(1);
+  });
+
+  it("gleichzeitige Aufrufe ergeben genau einen Admin", async () => {
+    const h = await setup({ local: BASE });
+    const path = "/api/plugins/@quine/plugin-auth-local/first-admin";
+    const results = await Promise.all(["a", "b", "c"].map((login) => h.api("POST", path, { login, password: PASSWORD })));
+    expect(results.filter((r) => r.status === 201)).toHaveLength(1);
+    expect(results.filter((r) => r.status === 409)).toHaveLength(2);
+    expect((await h.quine.storage.auth?.users.list({ role: "admin" }))?.length).toBe(1);
+  });
+
+  it("bei wirksamem Plugin lehnt der Endpunkt ab; Nicht-Admins dürfen ihn nicht", async () => {
+    const { h, admin, api } = await withAdmin();
+    const path = "/api/plugins/@quine/plugin-auth-local/first-admin";
+    expect((await api("POST", path, { login: "zweiter", password: PASSWORD })).status).toBe(409);
+    const bob = await createUser(api, "bob", "member");
+    const session = (await login(h, "bob", bob.oneTimePassword)).json.sessionToken;
+    expect(admin).toBeTruthy();
+    expect((await asSession(h, session)("POST", path, { login: "x", password: PASSWORD })).status).toBe(403);
+  });
+
+  it.each([
+    ["nur gesperrter Admin", { role: "admin" as const, disabled: true }],
+    ["nur Nicht-Admin", { role: "member" as const, disabled: false }],
+  ])("%s: Plugin bleibt unwirksam und der Endpunkt gesperrt", async (_name, user) => {
+    const config = diskConfig();
+    const opts = { local: BASE, config };
+    const h1 = await setup(opts);
+    await h1.quine.storage.auth?.users.insert({ id: "u1", displayName: "u", createdAt: new Date().toISOString(), ...user });
+    await h1.quine.close();
+    const h2 = await setup(opts);
+    expect(h2.quine.auth).toBeUndefined();
+    expect(h2.quine.authSetup.pending).toHaveLength(1);
+    expect((await h2.api("POST", "/api/plugins/@quine/plugin-auth-local/first-admin", { login: "root", password: PASSWORD })).status).toBe(409);
+  });
+});

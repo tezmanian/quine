@@ -25,6 +25,25 @@ export interface PluginSummary {
   configSchema?: Record<string, unknown>;
   /** Secrets, die das Plugin lesen darf, und ob sie gesetzt sind: nur Name und `set`, nie der Wert */
   secrets?: { name: string; set: boolean }[];
+  /** Nur bei auth-Plugins: eingeschaltet, wirksam, gibt es einen Admin (Aussperr-Schutz) */
+  authStatus?: AuthStatus;
+}
+
+/** Zustand der auth-Plugins (Aussperr-Schutz); `hasAdmin` wird nach dem Anlegen des ersten Admins nachgeführt. */
+export interface AuthSetup {
+  /** auth-Plugins, die eingeschaltet sind, aber mangels Admin nicht wirksam wurden */
+  pending: string[];
+  /** auth-Plugins, die wirksam sind */
+  effective: string[];
+  hasAdmin: boolean;
+  bootstrapAdmin: boolean;
+}
+
+export interface AuthStatus {
+  enabled: boolean;
+  effective: boolean;
+  hasAdmin: boolean;
+  bootstrapAdmin: boolean;
 }
 
 export interface PluginConfigView {
@@ -51,6 +70,7 @@ export class PluginAdmin {
     private readonly store: PluginsConfigStore,
     private readonly host: PluginHost,
     private readonly isSecretSet: (name: string) => boolean = () => false,
+    private readonly authSetup?: AuthSetup,
   ) {}
 
   /** Nur lesend (Export, Entscheidung 0024): der Inhalt von `plugins.json` (Konfiguration je Plugin, ohne Secrets). */
@@ -94,6 +114,16 @@ export class PluginAdmin {
         if (m.configSchema !== undefined) base.configSchema = m.configSchema as Record<string, unknown>;
         const wanted = m.permissions.secrets ?? [];
         if (wanted.length > 0) base.secrets = wanted.map((name) => ({ name, set: this.isSecretSet(name) }));
+        if (m.extensionPoint === "auth" && this.authSetup) {
+          const local = m.name === "@quine/plugin-auth-local";
+          const enabled = local ? this.store.get(m.name)?.["enabled"] === true : wanted.every((name) => this.isSecretSet(name));
+          base.authStatus = {
+            enabled,
+            effective: this.authSetup.effective.includes(m.name),
+            hasAdmin: this.authSetup.hasAdmin,
+            bootstrapAdmin: this.authSetup.bootstrapAdmin,
+          };
+        }
       }
       return base;
     });
