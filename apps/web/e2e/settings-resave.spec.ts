@@ -9,7 +9,8 @@ import { SERVER_PORT, UI_TOKEN } from "../playwright.config";
  */
 const api = `http://127.0.0.1:${SERVER_PORT}/api`;
 const headers = { authorization: `Bearer ${UI_TOKEN}` };
-const KEY = "prompts.planner";
+// Mehrzeiliges Textfeld je Projekt (die Prompts je Rolle stehen seit 0036 B bei den Agenten)
+const KEY = "planning.alwaysHuman";
 
 const escape = (v: string) => v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const form = (page: Page) => page.getByTestId("settings-form");

@@ -12,9 +12,10 @@ import prompts from "./prompts.json";
 import autoMerge from "./autoMerge.json";
 import clarification from "./clarification.json";
 import queue from "./queue.json";
+import agents from "./agents.json";
 import { mergeAreas } from "../../i18n/merge";
 
 /** Englischer Katalog: die Bereichsdateien in diesem Ordner, zusammengeführt. Neue Bereichsdatei hier eintragen (und in der anderen Sprache). */
-export const AREAS = { settings, transfer, ga, projects, workers, board, access, common, net, plugins, prompts, autoMerge, clarification, queue };
+export const AREAS = { settings, transfer, ga, projects, workers, board, access, common, net, plugins, prompts, autoMerge, clarification, queue, agents };
 
 export default mergeAreas(AREAS);

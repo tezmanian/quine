@@ -14,7 +14,11 @@ import { WorkerAssignmentHint } from "@/components/worker-assignment-hint";
 import { ProjectPause } from "@/components/project-pause";
 import { ProjectGeneralFields } from "@/components/project-forms";
 import { SettingsForm, type FormSection } from "@/components/settings-form";
-import { getFlakyTests, getLearning, getProject, getProjectSettings, getProjectSettingsHistory, getSettings, listPlugins, listTasksPage } from "@/lib/api";
+import { AgentsBoard, type CopyOption } from "@/components/agents-board";
+import { AgentForm } from "@/components/agent-form";
+import { agentPluginNames, capabilitiesOf, withoutLegacyAgentSettings } from "@/lib/agents";
+import { AGENT_ROLE_IDS, type AgentRoleId } from "@/lib/types";
+import { getFlakyTests, getLearning, getProject, getProjectAgents, listProjects, getProjectSettings, getProjectSettingsHistory, getSettings, listPlugins, listTasksPage } from "@/lib/api";
 import { isPaused } from "@/lib/pause";
 import { pageInfo } from "@/lib/archive";
 import { PAGE_SIZE, parseProjectTaskParams, projectApiParams, projectSortHref, projectTasksHref, type ProjectSortKey } from "@/lib/project-tasks";
@@ -30,6 +34,7 @@ export const dynamic = "force-dynamic";
 const TABS = [
   { id: "overview", label: "projects.tabOverview" },
   { id: "settings", label: "projects.tabSettings" },
+  { id: "agents", label: "agents.tab" },
 ] as const;
 
 /**
@@ -41,7 +46,7 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
   const { t } = await getT();
   const { id } = await params;
   const query = await searchParams;
-  const tab = query.tab === "settings" ? "settings" : "overview";
+  const tab = query.tab === "settings" ? "settings" : query.tab === "agents" ? "agents" : "overview";
   let project;
   let plugins: Awaited<ReturnType<typeof listPlugins>> = [];
   const settings = await getSettings().catch(() => undefined);
@@ -77,7 +82,7 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
         current={tab}
         items={TABS.map((tab) => ({ id: tab.id, label: t(tab.label), href: tab.id === "overview" ? `/projects/${id}` : `/projects/${id}?tab=${tab.id}` }))}
       />
-      {tab === "overview" ? <Overview projectId={id} project={project} query={query} /> : <ProjectSettings projectId={id} repoUrl={project.repoUrl} />}
+      {tab === "overview" ? <Overview projectId={id} project={project} query={query} /> : tab === "agents" ? <AgentsTab projectId={id} query={query} plugins={plugins} /> : <ProjectSettings projectId={id} repoUrl={project.repoUrl} />}
     </div>
   );
 }
@@ -219,16 +224,18 @@ async function ProjectSettings({ projectId, repoUrl }: { projectId: string; repo
   const [view, global, plugins, history] = await Promise.all([getProjectSettings(projectId), getSettings(), listPlugins(), getProjectSettingsHistory(projectId).then((h) => h.entries).catch(() => [])]);
   const trackerPlugins = plugins.filter((p) => p.extensionPoint === "tracker" && p.status === "loaded").map((p) => p.name);
   const target = { kind: "project" as const, projectId };
-  const { others } = projectSections(sectionsFor({ registry: view.settings, sections: global.sections }, "project", t));
+  // Modell, Aufwand, Prompt und Skills je Rolle stehen im Reiter „Agenten“ (0036 B); das Register des Servers bleibt unverändert
+  const entries = withoutLegacyAgentSettings(view.settings);
+  const { others } = projectSections(sectionsFor({ registry: entries, sections: global.sections }, "project", t));
   const sections: FormSection[] = [
     {
       id: "general",
       title: t("projects.general.title"),
       description: t("projects.general.description"),
-      rows: projectRows(view.settings, "general", ctx),
+      rows: projectRows(entries, "general", ctx),
       extra: <ProjectGeneralFields project={view.project} trackerPlugins={trackerPlugins} />,
     },
-    ...others.map((section) => ({ id: section.id, title: section.title, description: section.description, rows: projectRows(view.settings, section.id, ctx, global.workers.map((w) => w.workerId).sort()).map((row) => {
+    ...others.map((section) => ({ id: section.id, title: section.title, description: section.description, rows: projectRows(entries, section.id, ctx, global.workers.map((w) => w.workerId).sort()).map((row) => {
         const role = roleOfKey(row.key);
         return role ? { ...row, below: <PromptInfo role={role} repoUrl={repoUrl} history={history} ctx={ctx} /> } : row;
       }) })),
@@ -238,7 +245,68 @@ async function ProjectSettings({ projectId, repoUrl }: { projectId: string; repo
       <p className="text-sm text-muted-foreground" data-testid="project-settings-hint">
         {t("projects.general.hint")}
       </p>
+      <p className="text-sm text-muted-foreground" data-testid="project-agents-hint">
+        {t("agents.legacyHint")}{" "}
+        <Link href={`/projects/${projectId}?tab=agents`} className="underline">
+          {t("agents.tab")}
+        </Link>
+      </p>
       <SettingsForm sections={sections} target={target} version={view.project} />
     </div>
   );
+}
+
+const first = (v: string | string[] | undefined): string | undefined => (Array.isArray(v) ? v[0] : v);
+
+/**
+ * Reiter „Agenten“ (Entscheidung 0036, Baustein B): ohne `agent` die Rollen-Karten; `?agent=<id>` bearbeitet einen Agenten,
+ * `?agent=new&role=<rolle>` legt einen neuen an. Die Felder, die das Plugin nicht kann (`capabilities`), erscheinen nicht.
+ */
+async function AgentsTab({ projectId, query, plugins }: { projectId: string; query: Record<string, string | string[] | undefined>; plugins: Awaited<ReturnType<typeof listPlugins>> }) {
+  const { t } = await getT();
+  let view;
+  try {
+    view = await getProjectAgents(projectId);
+  } catch {
+    return (
+      <p role="alert" className="text-sm text-red-700" data-testid="agents-error">
+        {t("agents.loadError")}
+      </p>
+    );
+  }
+  const agentParam = first(query.agent);
+  const capabilities: Record<string, ReturnType<typeof capabilitiesOf>> = {};
+  const names = agentPluginNames(plugins, [...new Set(Object.values(view.defaults).map((d) => d.plugin).concat(view.agents.map((a) => a.plugin)))]);
+  for (const n of names) capabilities[n] = capabilitiesOf(plugins, n);
+  if (agentParam !== undefined) {
+    const existing = view.agents.find((a) => a.id === agentParam);
+    const roleParam = first(query.role);
+    const role: AgentRoleId | undefined = existing?.role ?? (agentParam === "new" && roleParam !== undefined && (AGENT_ROLE_IDS as readonly string[]).includes(roleParam) ? (roleParam as AgentRoleId) : undefined);
+    if (role && (existing || agentParam === "new")) {
+      const defaults = view.defaults[role];
+      const otherActive = view.agents.filter((a) => a.role === role && a.id !== existing?.id && a.enabled).length;
+      return (
+        <div className="space-y-4" data-testid="agent-edit">
+          <h2 className="text-lg font-semibold">{existing ? t("agents.editTitle", { name: existing.name }) : t("agents.newTitle", { role: t(`agents.role.${role}.title`) })}</h2>
+          <AgentForm
+            mode="project"
+            projectId={projectId}
+            role={role}
+            {...(existing ? { agent: existing } : {})}
+            defaults={defaults}
+            initial={existing ?? defaults}
+            pluginNames={names}
+            capabilities={capabilities}
+            otherActive={otherActive}
+            repoSkillNames={view.skillSources.names}
+          />
+        </div>
+      );
+    }
+  }
+  // Kopieren aus einem anderen Projekt: Agenten der übrigen Projekte (höchstens 20 Projekte, Fehler einzelner Projekte werden übergangen)
+  const others = (await listProjects().catch(() => [])).filter((p) => p.id !== projectId).slice(0, 20);
+  const views = await Promise.all(others.map((p) => getProjectAgents(p.id).then((v) => ({ p, v })).catch(() => undefined)));
+  const copyOptions: CopyOption[] = views.flatMap((r) => (r ? r.v.agents.map((a) => ({ projectId: r.p.id, projectName: r.p.name, agentId: a.id, agentName: a.name, role: a.role })) : []));
+  return <AgentsBoard projectId={projectId} view={view} copyOptions={copyOptions} />;
 }
