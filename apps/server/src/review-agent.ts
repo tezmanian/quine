@@ -278,6 +278,47 @@ export class ReviewAgent {
     });
   }
 
+  /**
+   * Der Kopf des PR stammt nicht aus einem Lauf von Quine (Mensch, Konfliktlösung, Merge von main): Er soll geprüft werden, wenn er
+   * weder vorgemerkt (`pending`) noch schon vergeben (`reviewed`, auch ein laufendes Review) ist. Nur bei `review.agent` ≠ `off` und
+   * Aufgabe `in-review`. Die Zähler für `gate` und `fix` bleiben unberührt. `true`, wenn neu vorgemerkt (einmal je Commit).
+   */
+  async noteForeignHead(taskId: Id, headSha: string): Promise<boolean> {
+    const task = await this.deps.uow.read.tasks.get(taskId);
+    if (!task || task.status !== "in-review" || !this.enabled(task.projectId)) return false;
+    let added = false;
+    await this.mutate((s) => {
+      const t = s.tasks[taskId];
+      if (t?.pending === headSha || t?.reviewed.includes(headSha)) return;
+      this.taskOf(s, taskId).pending = headSha;
+      added = true;
+    });
+    return added;
+  }
+
+  /** Der zuletzt für ein Review vergebene Commit der Aufgabe, falls es einen gibt. */
+  async lastReviewed(taskId: Id): Promise<string | undefined> {
+    return (await this.load()).tasks[taskId]?.reviewed.at(-1);
+  }
+
+  /**
+   * Ein Commit ohne Änderung am PR (Merge von main): kein Review-Job. Der Commit gilt als geprüft (`reviewed`, `pending` weg); das
+   * jüngste Ergebnis des zuletzt geprüften Commits gilt mit Vermerk auch für ihn (für den Auto-Merge). `true`, wenn neu übernommen.
+   */
+  async markReviewedUnchanged(taskId: Id, commit: string, previous: string): Promise<boolean> {
+    const prior = await this.reviewFor(taskId, previous);
+    let added = false;
+    await this.mutate((s) => {
+      const t = this.taskOf(s, taskId);
+      if (t.pending === commit) delete t.pending;
+      if (t.reviewed.includes(commit)) return;
+      t.reviewed.push(commit);
+      added = true;
+      if (prior) s.results[`unchanged-${commit}`] = { ...structuredClone(prior), commit, at: this.deps.now().toISOString(), notice: `Keine Änderung am PR seit ${previous.slice(0, 12)}, Ergebnis übernommen.` };
+    });
+    return added;
+  }
+
   /** Der Commit, der für die Aufgabe noch geprüft werden soll (für den Scheduler). */
   async pendingCommit(taskId: Id): Promise<string | undefined> {
     return (await this.load()).tasks[taskId]?.pending;
