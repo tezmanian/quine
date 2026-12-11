@@ -14,6 +14,7 @@ import type { ProjectRoles, RoleMigration } from "./project-roles.js";
  * von Hand auf `member` zurückgestufter Benutzer wird bei verlorenem Merker erneut hochgestuft. Die hochgestuften Benutzer stehen
  * im Log und als `userIds` im Merker. Der Merker bleibt in `project-roles.json` (siehe inbox/2026-12-11-rollen-merker.md).
  */
+// ACHTUNG: Platzhalter. Vor dem Merge auf den echten Release-Zeitpunkt setzen (offen, siehe inbox/2026-12-11-rollen-merker.md).
 export const MIGRATION_CUTOFF = "2026-12-12T00:00:00.000Z";
 
 export async function migrateMemberRoles(deps: { store: AuthStore; roles: ProjectRoles; now: () => Date; log: Logger; cutoff?: string }): Promise<RoleMigration | undefined> {
