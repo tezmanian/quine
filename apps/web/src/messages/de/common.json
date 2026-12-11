@@ -52,7 +52,10 @@
     "pluginNotFound": "Plugin {name} nicht gefunden",
     "netCheckRequested": "Prüfung angefordert: Der Worker führt sie bei seiner nächsten Abfrage aus (bis zu einer Minute); danach Seite neu laden.",
     "taskArchived": "Aufgabe archiviert",
-    "taskRestored": "Aufgabe zurückgeholt"
+    "taskRestored": "Aufgabe zurückgeholt",
+    "answered": "Antwort gespeichert: Quine plant weiter",
+    "proceeded": "Quine plant mit den Annahmen weiter",
+    "aborted": "Aufgabe abgebrochen"
   },
   "nav": {
     "board": "Board",

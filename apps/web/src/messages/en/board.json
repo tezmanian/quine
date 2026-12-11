@@ -118,7 +118,7 @@
   "status": {
     "new": "New",
     "triage": "Triage",
-    "waiting-for-info": "Waiting for information",
+    "waiting-for-info": "Question",
     "planning": "Being planned",
     "awaiting-approval": "Plan awaiting approval",
     "approved": "Approved, waiting to start",

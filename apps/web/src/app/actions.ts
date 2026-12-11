@@ -461,6 +461,45 @@ export async function bulkArchiveAction(_prev: ActionState | undefined, form: Fo
 }
 
 /**
+ * Antworten auf Rückfragen (Entscheidung 0034): Felder `taskId` und `answer-<nummer>` je Frage (leere werden übergangen), optional
+ * `answer-free` (freier Text). Recht und Inhalt prüft der Server (Rolle member, Status, Nummern, Länge).
+ */
+export async function answerQuestionsAction(_prev: ActionState | undefined, form: FormData): Promise<ActionState> {
+  const taskId = text(form, "taskId");
+  if (taskId === "") return { ok: false, error: await tr("actions.unknownAction") };
+  const answers: { number: number | null; text: string }[] = [];
+  for (const [key, value] of form.entries()) {
+    const m = /^answer-(\d{1,3}|free)$/.exec(key);
+    if (!m || typeof value !== "string" || value.trim() === "") continue;
+    answers.push({ number: m[1] === "free" ? null : Number(m[1]), text: value });
+  }
+  if (answers.length === 0) return { ok: false, error: await tr("clarification.noAnswer") };
+  try {
+    await api.answerQuestions(taskId, answers);
+  } catch (error) {
+    return await fail(error);
+  }
+  revalidatePath(`/tasks/${taskId}`);
+  revalidatePath("/");
+  return { ok: true, message: await tr("actions.answered") };
+}
+
+/** „Mit Annahmen weiter“ (`proceed`) oder „Abbrechen“ (`abort`) bei einer Rückfrage; der Server prüft Recht und Status. */
+export async function clarificationAction(_prev: ActionState | undefined, form: FormData): Promise<ActionState> {
+  const taskId = text(form, "taskId");
+  const action = text(form, "action");
+  if (taskId === "" || (action !== "proceed" && action !== "abort")) return { ok: false, error: await tr("actions.unknownAction") };
+  try {
+    await api.clarificationAction(taskId, action);
+  } catch (error) {
+    return await fail(error);
+  }
+  revalidatePath(`/tasks/${taskId}`);
+  revalidatePath("/");
+  return { ok: true, message: await tr(action === "proceed" ? "actions.proceeded" : "actions.aborted") };
+}
+
+/**
  * Pausiert eine einzelne Aufgabe oder setzt sie fort (Feld `paused` = `true`/`false`). Der Status der Aufgabe ändert sich nicht;
  * das Recht prüft der Server wie bei Starten und Abbrechen (Rolle member).
  */

@@ -20,6 +20,7 @@ import { Intake, TrackerRegistry } from "./intake.js";
 import { consoleLogger } from "./log.js";
 import { PluginAdmin, type PluginEntry } from "./plugin-admin.js";
 import { PullRequests, ScmRegistry } from "./pull-requests.js";
+import { Clarifications } from "./clarifications.js";
 import { PlanReviews } from "./plan-review.js";
 import { ReviewAgent } from "./review-agent.js";
 import { ReviewFeedbackIntake } from "./review-feedback.js";
@@ -134,6 +135,8 @@ export interface Quine {
   reviewAgent: ReviewAgent;
   /** Planung mit Prüfern (Entscheidung 0029, Baustein C) */
   planReviews: PlanReviews;
+  /** Klärung im Ticket (Entscheidung 0034, Baustein A): Zustand in `<dataDir>/clarifications.json`; `start()` macht `main.ts` */
+  clarifications: Clarifications;
   /** Einstellungen der Web-UI (`<dataDir>/settings.json`, Entscheidung 0019 B) */
   settings: SettingsService;
   /** Export von Projekten, Einstellungen, Aufgaben und Benutzern (Entscheidung 0024) */
@@ -421,15 +424,20 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   // Planung mit Prüfern (Entscheidung 0029, Baustein C): Zustand in plan-review.json, Jobs der Phase plan-review
   const planReviews = new PlanReviews({ uow, settings, workflow, dataDir: config.dataDir, now, log });
   scheduler.setPlanReviewSource(planReviews);
+  // Klärung im Ticket (Entscheidung 0034): Zustand in clarifications.json; fehlt der Eintrag, geht `info-received` zurück nach triage.
+  const clarifications = new Clarifications({ uow, workflow, settings, dataDir: config.dataDir, webPublicUrl: config.webPublicUrl, now, log, reportError: (error, source) => reportError(error, source), taskPausedSince: (id) => taskPauses.get(id)?.at, isProjectPaused: isPaused });
+  workflow.setResumeFromOf((id) => clarifications.resumeFromOf(id));
+  bus.on("task.status", (event) => void clarifications.onStatus(event.taskId, event.status).catch((error: unknown) => reportError(error, "clarifications")));
   scheduler.setLearnerSource(learning);
-  const worker = new WorkerService({ uow, scheduler, planReviews, learning, paused: isPaused, allowedWorkers, taskPaused: (id) => taskPauses.isPaused(id), workflow, config, pullRequests, history, patches, ci, fixes: conflicts, decisions, agentOptions, runAgents, review: reviewAgent, now, log });
+  const worker = new WorkerService({ uow, scheduler, planReviews, learning, clarifications, paused: isPaused, allowedWorkers, taskPaused: (id) => taskPauses.isPaused(id), workflow, config, pullRequests, history, patches, ci, fixes: conflicts, decisions, agentOptions, runAgents, review: reviewAgent, now, log });
   pullRequests.setWorker(worker);
   const ignoreLog = new DependencyIgnoreLog({ dataDir: config.dataDir, log });
   const tasks = new TaskService({ uow, workflow, worker, scm, trackers, log, now, ignoreLog, pauses: taskPauses, archive: taskArchive, learning: learningEvents, autoTriage: options.autoTriage ?? true });
   // `deps.planEarly`: Plant das Projekt schon vor den Abhängigkeiten? Der Scheduler und die Ticket-Annahme fragen dasselbe.
   const planEarlyDef = REGISTRY.find((e): e is BoolSettingDef => e.key === "deps.planEarly" && e.type === "bool");
   const planEarly = (projectId: string): boolean => (planEarlyDef ? settings.resolve(planEarlyDef, projectId).value : false);
-  const intake = new Intake({ uow, tasks, workflow, planReviews, trackers, bus, config, log, now, planEarly, ignoreLog, pauses: taskPauses, reportError: (error, source) => reportError(error, source) });
+  const intake = new Intake({ uow, tasks, workflow, planReviews, clarifications, cancelTask: (id, reason) => tasks.cancelTask(id, reason), trackers, bus, config, log, now, planEarly, ignoreLog, pauses: taskPauses, reportError: (error, source) => reportError(error, source) });
+  clarifications.bindTicket({ comment: (id, key, body) => intake.postComment(id, key, body), pull: (id) => intake.pullAnswersFor(id) });
   // Bekannte Secrets für die Prüfung des Exports: Secrets der Plugins laut Manifest, Worker-Token, UI-Token, Passwort der Web-UI.
   const known: KnownSecret[] = [];
   for (const entry of entries) {
@@ -456,6 +464,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     ignoreLog,
     review,
     reviewAgent,
+    clarifications,
     auth,
     dataDir: config.dataDir,
     log,
@@ -476,6 +485,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     ignoreLog,
     review,
     reviewAgent,
+    clarifications,
     auth,
     hasPlugin: (name) => host.get(name) !== undefined,
     dataDir: config.dataDir,
@@ -526,6 +536,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     runAgents,
     agents,
     intake,
+    clarifications,
     tickets,
     history,
     patches,
@@ -546,6 +557,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
       for (const t of timers) clearInterval(t);
       await importer.stop();
       await pullRequests.stop();
+      clarifications.stop();
       await intake.stop();
       await history.flush();
       const closable = storage as StorageProvider & { close?: () => void };
