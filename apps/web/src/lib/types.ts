@@ -1,9 +1,35 @@
 import type { AgentEvent, Plan, Project, Run, Task } from "@quine/plugin-sdk";
 
+/** Summe der Kosten einer Aufgabe (`TaskView.usage`, Entscheidung 0035): Beträge in USD, Schätzung zum API-Preis */
+export interface UsageTotals {
+  runs: number;
+  tokens: number;
+  costUsd: number;
+  /** mindestens ein Lauf hat Tokens, aber keine Kostenangabe */
+  incomplete: boolean;
+  byStage: Record<string, { runs: number; tokens: number; costUsd: number }>;
+  byModel: Record<string, { tokens: number; costUsd: number }>;
+}
+
+/** Übersicht der Kosten eines Projekts (`GET /api/projects/:id/usage`); Tage JJJJ-MM-TT in UTC */
+export interface ProjectUsageView {
+  projectId: string;
+  from?: string;
+  to?: string;
+  total: UsageTotals;
+  byDay: { day: string; runs: number; tokens: number; costUsd: number; incomplete: boolean }[];
+  byStage: { stage: string; runs: number; tokens: number; costUsd: number; incomplete: boolean }[];
+  byModel: { model: string; tokens: number; costUsd: number }[];
+  /** Die teuersten Aufgaben, absteigend (höchstens fünf); `title`: `null`, wenn die Aufgabe nicht mehr existiert */
+  topTasks: { taskId: string; title: string | null; runs: number; tokens: number; costUsd: number; incomplete: boolean }[];
+}
+
 /** Aufgabe, wie die API des Servers sie ausliefert (`blockedBy`, `externalBlockers` und der PR des jüngsten Laufs kommen dazu). */
 export type TaskView = Task & {
   /** `ignorable`: Der Blocker ist abgebrochen, abgelehnt oder fehlgeschlagen und darf ignoriert werden (Entscheidung 0028); fehlt bei älteren Servern */
   blockedBy: { id: string; status: string; ignorable?: boolean }[];
+  /** Summe der Kosten der Läufe; fehlt ohne Angaben und bei älteren Servern */
+  usage?: UsageTotals;
   /** Wer wann welche Abhängigkeit ignoriert hat; fehlt bei älteren Servern */
   ignoredLog?: { dependencyId: string; by: string; at: string }[];
   /** Entscheidungs-Labels im Ticket, die länger als eine Runde nicht angewendet werden konnten (mit Grund); fehlt bei älteren Servern */
@@ -201,7 +227,7 @@ export interface PluginConfigView {
 
 /** Lauf, wie `GET /api/runs/:id` ihn liefert: mit Angabe zum Patch (Datei im Datenordner des Servers) oder `null`. */
 /** `model`, `effort`: womit der Server den Lauf vergeben hat (fehlt: Standard des Agents oder ältere Läufe); `agentId`, `role`, `hash`, `projectId`: Agent und Hash seiner Konfiguration (Entscheidung 0036 A) */
-/** `usage`: letzte Meldung des Agenten zu Tokens, Kosten und Modellen (Entscheidung 0035); keine Anzeige in der Web-UI vor Baustein B */
+/** `usage`: letzte Meldung des Agenten zu Tokens, Kosten und Modellen (Entscheidung 0035, Baustein B zeigt sie) */
 export type RunView = Run & { usage?: { stage: string; at: string; tokens?: number; costUsd?: number; models?: { model: string; input?: number; output?: number; cacheRead?: number; cacheWrite?: number; costUsd?: number }[] } | null; patch: { bytes: number; createdAt: string } | null; model?: string; effort?: "low" | "medium" | "high"; projectId?: string; role?: string; agentId?: string; hash?: string };
 
 export type { AgentEvent, Plan, Project, Run, Task };

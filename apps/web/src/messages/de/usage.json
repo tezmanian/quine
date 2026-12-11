@@ -1,0 +1,34 @@
+{
+  "usage": {
+    "title": "Kosten",
+    "description": "API-Preis (Schätzung) der Läufe der letzten 30 Tage. Im Abo wird nichts nach diesem Preis abgerechnet.",
+    "subscriptionHint": "Im Abo wird nichts abgerechnet; der Betrag ist eine Schätzung zum API-Preis.",
+    "apiPrice": "API-Preis (Schätzung)",
+    "tokens": "Tokens",
+    "runs": "Läufe",
+    "runsCount": "{count} Läufe",
+    "incomplete": "unvollständig",
+    "incompleteHint": "Für einige Läufe fehlt die Kostenangabe; die Summe ist unvollständig.",
+    "total": "Summe bis jetzt",
+    "loadError": "Die Kosten konnten nicht geladen werden.",
+    "none": "Keine Läufe mit Kostenangaben im Zeitraum.",
+    "byDay": "Nach Tag",
+    "byStage": "Nach Stufe",
+    "byModel": "Nach Modell",
+    "topTasks": "Teuerste Aufgaben",
+    "day": "Tag",
+    "stage": "Stufe",
+    "model": "Modell",
+    "task": "Aufgabe",
+    "deletedTask": "(gelöschte Aufgabe)",
+    "stages": {
+      "plan": "Plan",
+      "plan-review": "Planprüfung",
+      "build": "Umsetzung",
+      "ci-fix": "CI-Reparatur",
+      "conflict-fix": "Konfliktlösung",
+      "review": "Review",
+      "learner": "Lernlauf"
+    }
+  }
+}
