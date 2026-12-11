@@ -209,6 +209,25 @@ export interface FlakyTestEntry {
   count: number;
 }
 
+/** Regeln mit Wirkung (`GET /api/projects/:id/learning`, Entscheidung 0033, Baustein B) */
+export interface LearningOverview {
+  projectId: string;
+  mode: "off" | "suggest" | "use-only";
+  rules: {
+    id: string;
+    since: string;
+    ageDays: number;
+    roles: string[];
+    evidence: number;
+    hits: { before: number; after: number; lastAt?: string };
+    lastCheckedAt?: string;
+    removeSuggested: boolean;
+  }[];
+  pullRequest?: { number: number; url: string };
+  lastRunAt?: string;
+  removeAfterDays: number;
+}
+
 export interface ProjectSettingsView {
   projectId: string;
   project: { name: string; automation: Project["automation"]; intakeLabel: string; trackerPlugin: string | null; maxParallelRuns: number };

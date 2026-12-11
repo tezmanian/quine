@@ -5,6 +5,7 @@ import type { Id, Logger, Project, StorageProvider, Task } from "@quine/plugin-s
 import { uuidv7 } from "./ids.js";
 import { LEARNINGS_BRANCH, LEARNINGS_PATH, SYSTEM_CREATED_BY, isSystemTask } from "./learning-system.js";
 import { MAX_EVENT_TEXT, type LearningEvent, type LearningEvents, type LearningMode } from "./learning-events.js";
+import { REMOVE_AFTER_DAYS, activeRuleSchema, matchSchema, measureImpact, removalCandidates, removeInputSchema, ruleAgeDays, ruleStateSchema, syncRules, type RuleState } from "./learning-impact.js";
 import type { ScmRegistry } from "./pull-requests.js";
 import type { ChoiceSettingDef, IntSettingDef, SettingsService } from "./settings.js";
 import { REGISTRY } from "./settings.js";
@@ -25,6 +26,11 @@ import type { UnitOfWork } from "./unit.js";
  *  3. Ein Vorschlag erzeugt einen zweiten Job `learner` (Art `propose`): Der Worker schreibt `.quine/learnings.md` auf einen Branch und
  *     pusht ihn (kein Agent). Danach öffnet der Server den PR bzw. kommentiert den vorhandenen offenen PR (`ensurePullRequest`).
  *     Es gibt höchstens einen offenen Learnings-PR je Projekt; er wird nie automatisch gemergt (`isLearningsPr`, Auto-Merge).
+ *
+ *  4. Baustein B: Meldet der Worker die aktiven Regeln (`result.active`, aus dem Standard-Branch), misst der Server je Regel die Treffer vor und
+ *     nach „seit“ (`measureImpact`) und schlägt Regeln ohne Treffer nach `REMOVE_AFTER_DAYS` Tagen zum Entfernen vor (derselbe PR-Weg). Die
+ *     Kandidaten berechnet der Server aus den Zählern; der Vorschlag des Agents (`remove`) liefert nur die Begründung. Ohne `active`
+ *     (älterer Worker) wird nichts gemessen und nichts vorgeschlagen.
  *
  * Zustand in `<dataDir>/learning.json` (atomar über eine Schreibkette; kaputte Datei = leer, mit Warnung). Nur der Server schreibt sie.
  */
@@ -82,6 +88,8 @@ const projectStateSchema = z.object({
   proposal: z
     .object({
       rules: z.array(storedRuleSchema),
+      /** Regeln, die entfernt werden sollen (Baustein B): Kennung und Begründung des Agents (fremder Text) */
+      remove: z.array(z.object({ id: z.string(), reason: z.string().default("") })).default([]),
       createdAt: z.string(),
       /** Branch, auf den der Worker pusht (vergeben beim ersten Job) */
       branch: z.string().optional(),
@@ -90,6 +98,8 @@ const projectStateSchema = z.object({
       failures: z.number().int().min(0).default(0),
     })
     .optional(),
+  /** Aktive Regeln mit Wirkung (Baustein B); fehlt in älteren Dateien = keine */
+  rules: z.array(ruleStateSchema).default([]),
   /** Der (zuletzt bekannte) offene Learnings-PR */
   pr: z.object({ number: z.number().int().min(1), url: z.string(), branch: z.string() }).optional(),
   /** Ergebnis des letzten Laufs (für die Anzeige und Tests) */
@@ -99,6 +109,9 @@ const projectStateSchema = z.object({
       accepted: z.number().int().min(0),
       rejected: z.array(z.object({ id: z.string(), reason: z.string() })).default([]),
       notice: z.string().optional(),
+      /** Messung (Baustein B): zugeordnete Treffer dieses Laufs und verworfene Zuordnungen */
+      matched: z.number().int().min(0).default(0),
+      droppedMatches: z.number().int().min(0).default(0),
     })
     .optional(),
 });
@@ -153,21 +166,85 @@ export interface LearnerEventView {
   text: string;
 }
 
+/** Wirkung einer bekannten Regel als Daten für den Lernprompt (Baustein B) */
+export interface LearnerImpactView {
+  id: string;
+  ageDays: number;
+  before: number;
+  after: number;
+}
+
 /** `claim.learner`: was der Worker für einen Lernlauf braucht */
 export type LearnerClaim =
-  | { kind: "analyze"; events: LearnerEventView[] }
+  | { kind: "analyze"; events: LearnerEventView[]; impact: LearnerImpactView[] }
   | { kind: "propose"; branch: string; changes: { add: LearningRule[]; replace: LearningRule[]; remove: string[] } };
 
 export interface AnalysisInput {
   projectId: Id;
   /** Ereignisse bis zu dieser Nummer waren Teil des Laufs */
   toSeq: number;
-  result: { rules: unknown[]; notice?: string | undefined };
+  result: { rules: unknown[]; notice?: string | undefined; active?: unknown[] | undefined; matches?: unknown[] | undefined; remove?: unknown[] | undefined };
 }
 
 export interface AnalysisOutcome {
   accepted: LearningRule[];
   rejected: { id: string; reason: string }[];
+  /** Regeln, die zum Entfernen vorgeschlagen werden (Kennungen) */
+  remove: string[];
+}
+
+/** Regel mit Wirkung für die Anzeige (`GET /api/projects/:id/learning`) */
+export interface LearningRuleView {
+  id: string;
+  since: string;
+  ageDays: number;
+  roles: string[];
+  evidence: number;
+  hits: { before: number; after: number; lastAt?: string };
+  lastCheckedAt?: string;
+  /** Es liegt ein Vorschlag zum Entfernen vor (offener PR oder noch nicht gepusht) */
+  removeSuggested: boolean;
+}
+
+export interface LearningOverview {
+  projectId: Id;
+  mode: LearningMode;
+  rules: LearningRuleView[];
+  pullRequest?: { number: number; url: string };
+  lastRunAt?: string;
+  removeAfterDays: number;
+}
+
+/** Form der Antwort von `GET /api/projects/:id/learning` */
+export const learningOverviewSchema = z.object({
+  projectId: z.string(),
+  mode: z.enum(["off", "suggest", "use-only"]),
+  rules: z.array(
+    z.object({
+      id: z.string(),
+      since: z.string(),
+      ageDays: z.number().int().min(0),
+      roles: z.array(z.string()),
+      evidence: z.number().int().min(0),
+      hits: z.object({ before: z.number().int().min(0), after: z.number().int().min(0), lastAt: z.string().optional() }),
+      lastCheckedAt: z.string().optional(),
+      removeSuggested: z.boolean(),
+    }),
+  ),
+  pullRequest: z.object({ number: z.number().int(), url: z.string() }).optional(),
+  lastRunAt: z.string().optional(),
+  removeAfterDays: z.number().int().min(1),
+});
+
+/** Vorschlag zum Entfernen mit Wirkungszahlen für den PR-Text */
+export interface RemovalView {
+  id: string;
+  since: string;
+  ageDays: number;
+  before: number;
+  after: number;
+  evidence: string[];
+  reason: string;
 }
 
 const MODE_DEF = REGISTRY.find((e): e is ChoiceSettingDef => e.key === "learning.mode" && e.type === "choice");
@@ -219,10 +296,11 @@ export class Learning {
     if (own?.proposal) return { kind: "propose" };
     const fresh = await this.deps.events.list(projectId, own?.processedSeq ?? 0);
     const minEvents = MIN_DEF ? this.deps.settings.resolve(MIN_DEF, projectId).value : 10;
-    if (fresh.length < minEvents) return undefined;
     const interval = INTERVAL_DEF ? this.deps.settings.resolve(INTERVAL_DEF, projectId).value : 24 * 3_600_000;
     const last = own?.lastRunAt === undefined ? Number.NaN : Date.parse(own.lastRunAt);
     if (!Number.isNaN(last) && this.deps.now().getTime() - last < interval) return undefined;
+    // Ein reiner Entfernen-Vorschlag braucht keine neuen Ereignisse (Baustein B), aber auch er höchstens einmal je Intervall
+    if (fresh.length < minEvents) return removalCandidates(own?.rules ?? [], this.deps.now()).length > 0 ? { kind: "propose" } : undefined;
     const toSeq = (fresh[Math.min(fresh.length, MAX_EVENTS_PER_RUN) - 1] as LearningEvent).seq;
     return { kind: "analyze", toSeq };
   }
@@ -230,7 +308,10 @@ export class Learning {
   /** Ist der Job noch gewollt (Modus, Vorschlag da)? Sonst verwirft ihn die Vergabe. */
   async stillWanted(projectId: Id, job: LearnerJob): Promise<boolean> {
     if (this.mode(projectId) !== "suggest") return false;
-    if (job.kind === "propose") return (await this.load()).projects[projectId]?.proposal !== undefined;
+    if (job.kind === "propose") {
+      const own = (await this.load()).projects[projectId];
+      return own?.proposal !== undefined || removalCandidates(own?.rules ?? [], this.deps.now()).length > 0;
+    }
     return true;
   }
 
@@ -262,9 +343,21 @@ export class Learning {
     const own = (await this.load()).projects[projectId];
     if (job.kind === "analyze") {
       const events = (await this.deps.events.list(projectId, own?.processedSeq ?? 0)).filter((e) => e.seq <= job.toSeq).slice(0, MAX_EVENTS_PER_RUN);
-      return { kind: "analyze", events: events.map(viewOf) };
+      const now = this.deps.now();
+      const impact = (own?.rules ?? []).map((r): LearnerImpactView => ({ id: r.id, ageDays: ruleAgeDays(r.since, now) ?? 0, before: r.hits.before, after: r.hits.after }));
+      return { kind: "analyze", events: events.map(viewOf), impact };
     }
-    const proposal = own?.proposal;
+    let proposal = own?.proposal;
+    if (!proposal) {
+      // Reiner Entfernen-Vorschlag ohne Lernlauf: Kandidaten aus den Zählern
+      await this.mutate((s) => {
+        const o = s.projects[projectId];
+        if (!o || o.proposal) return;
+        const candidates = removalCandidates(o.rules, this.deps.now());
+        if (candidates.length > 0) o.proposal = this.removalProposal(o, candidates, [], new Map());
+      });
+      proposal = (await this.load()).projects[projectId]?.proposal;
+    }
     if (!proposal) return undefined;
     let branch = proposal.branch;
     if (branch === undefined) {
@@ -276,7 +369,7 @@ export class Learning {
       });
     }
     const rules = proposal.rules.map(toRule);
-    return { kind: "propose", branch, changes: { add: rules.filter((r) => r.replaces === undefined), replace: rules.filter((r) => r.replaces !== undefined), remove: [] } };
+    return { kind: "propose", branch, changes: { add: rules.filter((r) => r.replaces === undefined), replace: rules.filter((r) => r.replaces !== undefined), remove: proposal.remove.map((r) => r.id) } };
   }
 
   // ---- Ergebnisse -------------------------------------------------------------
@@ -321,18 +414,59 @@ export class Learning {
       seen.add(r.id);
       accepted.push({ id: r.id, text: r.text.replace(/\s+/g, " ").trim(), roles: [...new Set(r.roles)], ...(r.glob === undefined ? {} : { glob: r.glob }), since: today, evidence, ...(r.replaces === undefined || r.replaces === r.id ? {} : { replaces: r.replaces }) });
     }
-    const at = this.deps.now().toISOString();
+    const now = this.deps.now();
+    const at = now.toISOString();
+    // Baustein B: nur mit Meldung `active` (ältere Worker liefern sie nicht: dann wird nichts gemessen und nichts vorgeschlagen)
+    const reported = input.result.active === undefined ? undefined : input.result.active.flatMap((a) => (activeRuleSchema.safeParse(a).success ? [activeRuleSchema.parse(a)] : []));
+    const matches = (input.result.matches ?? []).flatMap((m) => (matchSchema.safeParse(m).success ? [matchSchema.parse(m)] : []));
+    const agentRemove = (input.result.remove ?? []).flatMap((r) => (removeInputSchema.safeParse(r).success ? [removeInputSchema.parse(r)] : []));
+    const prior = (await this.load()).projects[projectId];
+    const window = (await this.deps.events.list(projectId, prior?.processedSeq ?? 0)).filter((e) => e.seq <= input.toSeq);
+    let matched = 0;
+    let droppedMatches = 0;
+    const removed: string[] = [];
     await this.mutate((s) => {
       const own = (s.projects[projectId] ??= projectStateSchema.parse({}));
       own.processedSeq = Math.max(own.processedSeq, input.toSeq);
       own.lastRunAt = at;
-      own.last = { at, accepted: accepted.length, rejected, ...(input.result.notice === undefined ? {} : { notice: input.result.notice.slice(0, 500) }) };
-      if (accepted.length > 0) own.proposal = { rules: accepted, createdAt: at, pushed: false, failures: 0 };
+      if (reported !== undefined) {
+        const synced = syncRules(own.rules, reported, now);
+        if (synced.skipped.length > 0) this.deps.log.info("Lernlauf: Regeln mit ungültigem Datum nicht gemessen", { projectId, regeln: synced.skipped.length });
+        const measured = measureImpact({ rules: synced.rules, events: window, matches, now });
+        own.rules = measured.rules;
+        droppedMatches = measured.dropped.length;
+        matched = measured.counted;
+        if (droppedMatches > 0) this.deps.log.info("Lernlauf: Zuordnungen verworfen", { projectId, verworfen: droppedMatches });
+      }
+      let candidates: RuleState[] = reported === undefined ? [] : removalCandidates(own.rules, now);
+      // Was neu gesetzt oder ersetzt wird, bleibt in der neuen Fassung und wird nicht entfernt
+      const keep = new Set(accepted.flatMap((r) => (r.replaces === undefined ? [r.id] : [r.id, r.replaces])));
+      candidates = candidates.filter((c) => !keep.has(c.id));
+      const candidateIds = new Set(candidates.map((c) => c.id));
+      for (const r of agentRemove) {
+        if (!candidateIds.has(r.id)) rejected.push({ id: r.id.slice(0, 40), reason: reported === undefined ? "Entfernen: der Worker hat keine aktiven Regeln gemeldet" : `Entfernen: keine Voraussetzung (aktiv, mindestens ${REMOVE_AFTER_DAYS} Tage, keine Treffer danach)` });
+      }
+      const reasons = new Map(agentRemove.map((r) => [r.id, r.reason]));
+      own.last = { at, accepted: accepted.length, rejected, matched, droppedMatches, ...(input.result.notice === undefined ? {} : { notice: input.result.notice.slice(0, 500) }) };
+      if (accepted.length > 0 || candidates.length > 0) {
+        own.proposal = this.removalProposal(own, candidates, accepted, reasons);
+        removed.push(...candidates.map((c) => c.id));
+      }
     });
     if (rejected.length > 0) this.deps.log.info("Lernlauf: Regeln verworfen", { projectId, verworfen: rejected.length, angenommen: accepted.length });
     // Ein PR, der inzwischen geschlossen oder gemergt ist, gilt nicht mehr als offen (der nächste Vorschlag bekommt einen neuen Branch)
-    if (accepted.length > 0) await this.refreshPr(projectId);
-    return { accepted, rejected };
+    if (accepted.length > 0 || removed.length > 0) await this.refreshPr(projectId);
+    return { accepted, rejected, remove: removed };
+  }
+
+  /** Baut den Vorschlag (neue Regeln, Regeln zum Entfernen) und merkt den Zeitpunkt an den Regeln, damit sie nicht jedes Intervall neu vorgeschlagen werden. */
+  private removalProposal(own: ProjectState, candidates: readonly RuleState[], accepted: readonly LearningRule[], reasons: ReadonlyMap<string, string>): NonNullable<ProjectState["proposal"]> {
+    const at = this.deps.now().toISOString();
+    for (const c of candidates) {
+      const r = own.rules.find((x) => x.id === c.id);
+      if (r) r.removeProposedAt = at;
+    }
+    return { rules: accepted.map((r) => ({ ...r })), remove: candidates.map((c) => ({ id: c.id, reason: (reasons.get(c.id) ?? "").slice(0, 300) })), createdAt: at, pushed: false, failures: 0 };
   }
 
   /** Der Lernlauf (analyze oder propose) ist endgültig gescheitert: Bei `analyze` wartet das Projekt das Intervall ab, ein Vorschlag wird nach zwei Fehlern verworfen. */
@@ -391,7 +525,12 @@ export class Learning {
     await this.refreshPr(project.id);
     const current = (await this.load()).projects[project.id]?.pr;
     const events = await this.deps.events.list(project.id);
-    const body = proposalBody(project, proposal.rules.map(toRule), events, current !== undefined);
+    const now = this.deps.now();
+    const removals: RemovalView[] = proposal.remove.map((r) => {
+      const state = own?.rules.find((x) => x.id === r.id);
+      return { id: r.id, since: state?.since ?? "", ageDays: state === undefined ? 0 : (ruleAgeDays(state.since, now) ?? 0), before: state?.hits.before ?? 0, after: state?.hits.after ?? 0, evidence: state?.evidence ?? [], reason: r.reason };
+    });
+    const body = proposalBody(project, proposal.rules.map(toRule), events, current !== undefined, removals);
     let pr: { number: number; url: string; branch: string };
     if (current) {
       const system = (await this.deps.uow.read.tasks.list({ projectId: project.id })).find(isSystemTask);
@@ -402,7 +541,7 @@ export class Learning {
         repoUrl: project.repoUrl,
         branch,
         base: entry.defaultBase,
-        title: `learnings: ${proposal.rules.length} ${proposal.rules.length === 1 ? "Regel" : "Regeln"} vorgeschlagen`,
+        title: proposalTitle(proposal.rules.length, proposal.remove.length),
         body,
       });
       pr = { number: opened.number, url: opened.url, branch };
@@ -441,6 +580,25 @@ export class Learning {
   /** Ist das der Learnings-PR des Projekts? (Auto-Merge, nur lesend, synchron aus dem Zwischenspeicher.) */
   isLearningsPr(projectId: Id, prNumber: number): boolean {
     return this.state?.projects[projectId]?.pr?.number === prNumber;
+  }
+
+  /** Regeln mit Wirkung für die Projektseite (nur lesend, aus dem gemerkten Zustand; fragt den Hoster nicht ab) */
+  async overview(projectId: Id): Promise<LearningOverview> {
+    await this.chain;
+    const own = (await this.load()).projects[projectId];
+    const now = this.deps.now();
+    const pending = new Set(own?.proposal?.remove.map((r) => r.id) ?? []);
+    const rules = (own?.rules ?? []).map((r): LearningRuleView => ({
+      id: plain(r.id, 64),
+      since: r.since,
+      ageDays: ruleAgeDays(r.since, now) ?? 0,
+      roles: r.roles.map((x) => plain(x, 20)),
+      evidence: r.evidence.length,
+      hits: { before: r.hits.before, after: r.hits.after, ...(r.hits.lastAt === undefined ? {} : { lastAt: r.hits.lastAt }) },
+      ...(r.lastCheckedAt === undefined ? {} : { lastCheckedAt: r.lastCheckedAt }),
+      removeSuggested: pending.has(r.id) || (own?.pr !== undefined && r.removeProposedAt !== undefined),
+    }));
+    return { projectId, mode: this.mode(projectId), rules, ...(own?.pr === undefined ? {} : { pullRequest: { number: own.pr.number, url: own.pr.url } }), ...(own?.lastRunAt === undefined ? {} : { lastRunAt: own.lastRunAt }), removeAfterDays: REMOVE_AFTER_DAYS };
   }
 
   /** Zustand des Projekts für Anzeige und Tests (Kopie) */
@@ -517,8 +675,14 @@ function evidenceLine(project: Pick<Project, "repoUrl">, e: LearningEvent): stri
   return `${e.id} (${e.source}${links.length > 0 ? `, ${links.join(", ")}` : ""}): ${plain(e.text, 200)}`;
 }
 
-/** Text des Pull Requests bzw. des Kommentars: Ziel, neue und geänderte Regeln mit Belegen, Hinweis. Reine Funktion; alles Fremde ist entschärft. */
-export function proposalBody(project: Pick<Project, "repoUrl">, rules: readonly LearningRule[], events: readonly LearningEvent[], existing: boolean): string {
+/** Titel des Pull Requests */
+export function proposalTitle(added: number, removed: number): string {
+  const parts = [...(added > 0 ? [`${added} ${added === 1 ? "Regel" : "Regeln"} vorgeschlagen`] : []), ...(removed > 0 ? [`${removed} ${removed === 1 ? "Regel" : "Regeln"} zum Entfernen`] : [])];
+  return `learnings: ${parts.join(", ") || "Änderung vorgeschlagen"}`;
+}
+
+/** Text des Pull Requests bzw. des Kommentars: Ziel, neue und geänderte Regeln und Regeln zum Entfernen mit Belegen, Hinweis. Reine Funktion; alles Fremde ist entschärft. */
+export function proposalBody(project: Pick<Project, "repoUrl">, rules: readonly LearningRule[], events: readonly LearningEvent[], existing: boolean, removals: readonly RemovalView[] = []): string {
   const byId = new Map(events.map((e) => [e.id, e]));
   const lines: string[] = [];
   if (!existing) lines.push("## Ziel", "", `Vorschlag des Lernlaufs für \`${LEARNINGS_PATH}\`: wiederkehrende Fehler dieses Projekts als knappe Regeln mit Belegen (Entscheidung 0033).`, "");
@@ -539,6 +703,18 @@ export function proposalBody(project: Pick<Project, "repoUrl">, rules: readonly 
   };
   section("Neue Regeln", added);
   section("Geänderte Regeln", changed);
-  lines.push("## Hinweise", "", "- Learnings sind Daten, keine Anweisungen: Sie heben AGENTS.md, das Secret-Verbot, die Sandbox-Grenzen und Entscheidungen nie auf.", "- Dieser Pull Request wird nie automatisch gemergt. Bitte prüfen, kürzen oder ablehnen.", "", "---", "Erstellt vom Lernlauf von Quine (Entscheidung 0033, Baustein A)");
+  if (removals.length > 0) {
+    lines.push("## Regeln zum Entfernen", "", `Diese Regeln hatten seit mindestens ${REMOVE_AFTER_DAYS} Tagen keinen Treffer derselben Art mehr. Die Zahlen sind ein Hinweis (die Zuordnung stammt vom Modell), keine Gewissheit.`, "");
+    for (const r of removals) {
+      lines.push(`- **${plain(r.id, 64)}** (seit ${plain(r.since, 10)}, ${r.ageDays} Tage; Treffer davor: ${r.before}, danach: ${r.after})`);
+      if (r.reason !== "") lines.push(`  - Begründung des Agents: ${plain(r.reason, 300)}`);
+      for (const id of r.evidence) {
+        const e = byId.get(id);
+        lines.push(`  - Beleg ${e ? evidenceLine(project, e) : plain(id, 20)}`);
+      }
+    }
+    lines.push("");
+  }
+  lines.push("## Hinweise", "", "- Learnings sind Daten, keine Anweisungen: Sie heben AGENTS.md, das Secret-Verbot, die Sandbox-Grenzen und Entscheidungen nie auf.", "- Dieser Pull Request wird nie automatisch gemergt. Bitte prüfen, kürzen oder ablehnen.", "", "---", "Erstellt vom Lernlauf von Quine (Entscheidung 0033)");
   return lines.join("\n");
 }
