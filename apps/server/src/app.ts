@@ -23,7 +23,7 @@ import { isSystemTask } from "./learning-system.js";
 import { type RunView } from "./views.js";
 import { sameSha } from "./build-info.js";
 import { mountAgents } from "./agents-api.js";
-import { aggregate } from "./run-usage.js";
+import { aggregate, aggregateByAgent, aggregateByRole, attribute } from "./run-usage.js";
 import { createReadModel } from "./read-model.js";
 import { WORKER_ID_MESSAGE, WORKER_ID_PATTERN, workerReportSchema } from "./settings.js";
 import { agentEventSchema, completeResultSchema } from "./worker-service.js";
@@ -564,9 +564,14 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
     if (!(await storage.projects.get(id))) throw notFound("Projekt", id);
     const range = query(c, usageRange);
     if (range.from !== undefined && range.to !== undefined && range.from > range.to) throw new ApiError(400, "invalid_request", "from liegt nach to");
-    const usage = aggregate(await quine.runUsage.list({ projectId: id }), range);
+    const records = await quine.runUsage.list({ projectId: id });
+    const usage = aggregate(records, range);
+    const runAgents = quine.runAgents.entries();
+    const attributed = attribute(records, (runId) => runAgents[runId]);
+    const agentUsage = aggregateByAgent(attributed, range);
+    const byRole = aggregateByRole(attributed, range);
     const topTasks = await Promise.all(usage.topTasks.map(async (t) => ({ ...t, title: (await storage.tasks.get(t.taskId))?.title ?? null })));
-    return c.json({ projectId: id, ...usage, topTasks });
+    return c.json({ projectId: id, ...usage, topTasks, byRole, ...agentUsage });
   });
   // Projektwissen (Entscheidung 0033, Baustein B): aktive Regeln mit Wirkung (Treffer davor/danach), nur lesend
   api.get("/projects/:id/learning", async (c) => {
