@@ -59,6 +59,14 @@ describe("AgentsBoard", () => {
     expect(q("role-empty-learner")).not.toBeNull();
   });
 
+  it("Auf/Ab und an/aus tragen die Version vom Anzeigen als verstecktes Feld", () => {
+    render(<AgentsBoard projectId="p1" view={view(agents, { version: "v-anzeige" })} />);
+    for (const id of ["agent-up-code", "agent-down-sec", "agent-toggle-sec"]) {
+      expect(q(id)?.closest("form")?.querySelector<HTMLInputElement>('input[name="version"]')?.value).toBe("v-anzeige");
+    }
+    expect(q("agent-delete-sec")?.closest("form")?.querySelector('input[name="version"]')).toBeNull();
+  });
+
   it("kennzeichnet angepasst, Standard und aus", () => {
     render(<AgentsBoard projectId="p1" view={view(agents)} />);
     expect(q("agent-badge-sec")?.textContent).toBe("angepasst");
@@ -100,6 +108,14 @@ describe("AgentsBoard", () => {
 
 describe("AgentForm", () => {
   const props = { mode: "project" as const, projectId: "p1", role: "reviewer" as const, defaults: defaults.reviewer, capabilities: {}, pluginNames: ["claude-code"], otherActive: 0 };
+
+  it("trägt die Version als verstecktes Feld, ohne Version fehlt es", () => {
+    const a = agent("sec", "reviewer");
+    render(<AgentForm {...props} agent={a} initial={a} version="v1" />);
+    expect(host.querySelector<HTMLInputElement>('input[name="version"]')?.value).toBe("v1");
+    render(<AgentForm {...props} agent={a} initial={a} />);
+    expect(host.querySelector('input[name="version"]')).toBeNull();
+  });
 
   it("markiert angepasste Felder mit Standardwert und „zurück auf Standard“, andere erben", () => {
     const a = agent("sec", "reviewer", { overridden: ["model"], model: "claude-opus" });

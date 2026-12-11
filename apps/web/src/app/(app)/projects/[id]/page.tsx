@@ -262,6 +262,7 @@ async function AgentsTab({ projectId, query, plugins }: { projectId: string; que
             otherActive={otherActive}
             repoSkillNames={view.skillSources.names}
             {...(history === undefined ? {} : { history })}
+            version={view.version}
           />
         </div>
       );

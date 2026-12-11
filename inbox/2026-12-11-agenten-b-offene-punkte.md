@@ -11,8 +11,8 @@ Entscheidung 0036 §3 nennt die Präfixe `repo:<name>` und `quine:<name>`. `vali
 ## Rechte
 Die Oberfläche richtet sich nach der UI-Aktion `configureAgents` aus `GET /api/me` (heute `admin`). Mit #287/#63 genügt es, die Rolle im Server (`roles.ts`) umzustellen; in der Web-UI ist nichts zu ändern. Der Reiter „Agenten“ ist für alle sichtbar, die das Projekt sehen; ohne das Recht sind die Felder gesperrt.
 
-## Gleichzeitige Änderungen
-Reihenfolge, an/aus und Speichern schreiben die Gesamtliste per `PUT` (kein ETag): Zwei Admins können sich überschreiben. Vorschlag: `hash` oder `version` der Liste in `GET`/`PUT` (If-Match).
+## Gleichzeitige Änderungen (erledigt)
+Umgesetzt: `GET` liefert `version`/`ETag`, `PUT` prüft `If-Match` bzw. `version` im Body (409 `agents_changed`), die Web-UI schickt die Version mit. Siehe SPEC „Agenten je Projekt“.
 
 ## Ausgeblendete alte Einstellungen
 `agent.model.*`, `agent.effort.*`, `prompts.*` und `skills.<rolle>` sind in den Einstellungsseiten nicht mehr zu sehen (nur Darstellung; Register und Fallback im Server bleiben). Folgen:

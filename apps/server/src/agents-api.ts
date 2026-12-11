@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { Context, Hono } from "hono";
 import { z } from "zod";
 import type { Actor } from "./auth.js";
@@ -13,8 +14,8 @@ import { REGISTRY, type AgentChange } from "./settings.js";
  * Felder, die die Fähigkeiten des Plugins nicht abdecken (`capabilities`), werden ignoriert und in `ignored` gemeldet.
  */
 
-const defaultsBody = z.object({ defaults: z.record(defaultEntrySchema.partial().strict()) }).strict();
-const projectListBody = z.object({ agents: z.array(projectAgentSchema).max(AGENT_ROLE_IDS.length * 10) }).strict();
+const defaultsBody = z.object({ defaults: z.record(defaultEntrySchema.partial().strict()), version: z.string().max(200).optional() }).strict();
+const projectListBody = z.object({ agents: z.array(projectAgentSchema).max(AGENT_ROLE_IDS.length * 10), version: z.string().max(200).optional() }).strict();
 const addBody = z.object({
   agent: projectAgentSchema.optional(),
   copyFrom: z.object({ projectId: z.string().min(1).max(100), agentId: z.string().min(1).max(40) }).strict().optional(),
@@ -22,6 +23,44 @@ const addBody = z.object({
   id: z.string().optional(),
 }).strict().refine((b) => (b.agent === undefined) !== (b.copyFrom === undefined), "Entweder agent oder copyFrom angeben");
 const resetBody = z.object({ fields: z.array(z.enum(FIELD_NAMES as [AgentField, ...AgentField[]])).min(1) }).strict();
+
+/** JSON mit sortierten Schlüsseln (stabil, unabhängig von der Reihenfolge der Felder) */
+function canonical(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+  if (value !== null && typeof value === "object") {
+    const o = value as Record<string, unknown>;
+    return `{${Object.keys(o).filter((k) => o[k] !== undefined).sort().map((k) => `${JSON.stringify(k)}:${canonical(o[k])}`).join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "null";
+}
+
+/** Version einer Liste: SHA-256 über die kanonische JSON-Form, hex, 16 Zeichen (nicht der `hash` je Agent) */
+export function versionOf(value: unknown): string {
+  return createHash("sha256").update(canonical(value)).digest("hex").slice(0, 16);
+}
+
+/** Version eines Projekts ohne eigene Liste (erbt die Standards) */
+const INHERITED_VERSION = "inherited";
+const projectVersion = (own: ProjectAgent[] | undefined): string => (own === undefined ? INHERITED_VERSION : versionOf(own));
+
+/**
+ * Prüft die Version der Anfrage (`If-Match`, mit/ohne Anführungszeichen, `W/` erlaubt, `*` = beliebig; oder `version` im Body)
+ * gegen die aktuelle. Fehlt beides, wird nicht geprüft (Skripte, letzter Schreiber gewinnt).
+ */
+function checkVersion(c: Context, bodyVersion: string | undefined, current: string): void {
+  const header = c.req.header("if-match");
+  let fromHeader: string | undefined;
+  if (header !== undefined && header.trim() !== "") {
+    const v = header.trim().replace(/^W\//, "");
+    fromHeader = v === "*" ? "*" : v.replace(/^"(.*)"$/, "$1");
+  }
+  if (fromHeader !== undefined && bodyVersion !== undefined && fromHeader !== "*" && fromHeader !== bodyVersion) {
+    throw new ApiError(400, "invalid_agents", "If-Match und version im Body widersprechen sich");
+  }
+  const wanted = fromHeader === "*" ? bodyVersion : (fromHeader ?? bodyVersion);
+  if (wanted === undefined) return;
+  if (wanted !== current) throw new ApiError(409, "agents_changed", "Die Agentenliste wurde inzwischen geändert. Bitte neu laden und die Änderung wiederholen.");
+}
 
 type Ignored = { agentId: string; field: AgentField; reason: string }[];
 
@@ -54,6 +93,18 @@ export function mountAgents(api: Hono, quine: Quine, actorOf: (c: Context) => Ac
     return { entries: out, ignored };
   };
 
+  /** Sperre je Schlüssel (Promise-Kette): Prüfung der Version und Schreiben laufen nie gleichzeitig; wird auch bei Fehlern frei */
+  const locks = new Map<string, Promise<unknown>>();
+  const withLock = <T>(key: string, fn: () => Promise<T>): Promise<T> => {
+    const run = (locks.get(key) ?? Promise.resolve()).then(fn, fn);
+    const tail = run.catch(() => undefined);
+    locks.set(key, tail);
+    void tail.then(() => {
+      if (locks.get(key) === tail) locks.delete(key);
+    });
+    return run;
+  };
+
   const view = async (projectId: string) => {
     const own = await agents.projectAgents(projectId);
     const list = await agents.effective(projectId);
@@ -61,6 +112,8 @@ export function mountAgents(api: Hono, quine: Quine, actorOf: (c: Context) => Ac
     const seen = await quine.projectSkills.get(projectId);
     return {
       projectId,
+      /** Version der eigenen Liste (auch als ETag); `If-Match` bzw. `version` beim Speichern */
+      version: projectVersion(own),
       /** true: das Projekt hat keine eigene Liste, es gelten die Standards */
       inherited: own === undefined,
       agents: list.map((a) => ({ ...a, skillsCheck: seen ? { ...reconcile(a.skills, seen.names), known: true, checkedAt: seen.checkedAt } : { available: [], missing: [], known: false } })),
@@ -112,7 +165,17 @@ export function mountAgents(api: Hono, quine: Quine, actorOf: (c: Context) => Ac
     return { ...(await view(projectId)), ignored };
   };
 
-  api.get("/agent-defaults", (c) => c.json({ defaults: agents.getDefaults(), roles: AGENT_ROLE_IDS }));
+  const defaultsView = (extra: object = {}) => {
+    const defaults = agents.getDefaults();
+    return { defaults, roles: AGENT_ROLE_IDS, version: versionOf(defaults), ...extra };
+  };
+  const etag = (c: Context, version: string): void => c.header("ETag", `"${version}"`);
+
+  api.get("/agent-defaults", (c) => {
+    const body = defaultsView();
+    etag(c, body.version);
+    return c.json(body);
+  });
   api.put("/agent-defaults", async (c) => {
     const text = await c.req.text();
     let raw: unknown;
@@ -136,14 +199,21 @@ export function mountAgents(api: Hono, quine: Quine, actorOf: (c: Context) => Ac
       }
       clean[role] = copy as Partial<AgentDefault>;
     }
-    const saved = await agents.setDefaults(clean);
+    await withLock("defaults", async () => {
+      checkVersion(c, body.version, versionOf(agents.getDefaults()));
+      await agents.setDefaults(clean);
+    });
     quine.log.info("Agenten-Standards geändert", { by: actorOf(c).id, roles: Object.keys(clean) });
-    return c.json({ defaults: saved, roles: AGENT_ROLE_IDS, ignored });
+    const out = defaultsView({ ignored });
+    etag(c, out.version);
+    return c.json(out);
   });
 
   api.get("/projects/:id/agents", async (c) => {
     await requireProject(c.req.param("id"));
-    return c.json(await view(c.req.param("id")));
+    const out = await view(c.req.param("id"));
+    etag(c, out.version);
+    return c.json(out);
   });
 
   // Verlauf eines Agenten (gekürzte Texte), neueste zuerst; gleiches Recht wie die Liste der Agenten
@@ -162,7 +232,12 @@ export function mountAgents(api: Hono, quine: Quine, actorOf: (c: Context) => Ac
     await requireProject(id);
     const body = await parse(c, projectListBody);
     const { entries, ignored } = sanitize(body.agents);
-    return c.json(await save(c, id, entries, await ownList(id), ignored));
+    const out = await withLock(id, async () => {
+      checkVersion(c, body.version, projectVersion(await agents.projectAgents(id)));
+      return await save(c, id, entries, await ownList(id), ignored);
+    });
+    etag(c, out.version);
+    return c.json(out);
   });
 
   api.post("/projects/:id/agents", async (c) => {
@@ -180,6 +255,7 @@ export function mountAgents(api: Hono, quine: Quine, actorOf: (c: Context) => Ac
     } else {
       entry = body.agent as ProjectAgent;
     }
+    const out = await withLock(id, async () => {
     const current = await ownList(id);
     if (current.some((a) => a.id === entry.id)) {
       if (body.copyFrom === undefined) throw new ApiError(400, "invalid_agents", `Die Kennung ${entry.id} gibt es im Projekt schon`);
@@ -188,13 +264,17 @@ export function mountAgents(api: Hono, quine: Quine, actorOf: (c: Context) => Ac
       entry = { ...entry, id: `${entry.id.slice(0, 36)}-${n}` };
     }
     const { entries, ignored } = sanitize([entry]);
-    return c.json(await save(c, id, [...current, ...entries], current, ignored), 201);
+    return await save(c, id, [...current, ...entries], current, ignored);
+    });
+    etag(c, out.version);
+    return c.json(out, 201);
   });
 
   api.post("/projects/:id/agents/:agentId/reset", async (c) => {
     const id = c.req.param("id");
     await requireProject(id);
     const { fields } = await parse(c, resetBody);
+    const out = await withLock(id, async () => {
     const current = await ownList(id);
     const target = current.find((a) => a.id === c.req.param("agentId"));
     if (!target) throw notFound("Agent", c.req.param("agentId"));
@@ -204,15 +284,22 @@ export function mountAgents(api: Hono, quine: Quine, actorOf: (c: Context) => Ac
       for (const f of fields) delete copy[f];
       return copy as unknown as ProjectAgent;
     });
-    return c.json(await save(c, id, next, current, []));
+    return await save(c, id, next, current, []);
+    });
+    etag(c, out.version);
+    return c.json(out);
   });
 
   api.delete("/projects/:id/agents/:agentId", async (c) => {
     const id = c.req.param("id");
     await requireProject(id);
+    const out = await withLock(id, async () => {
     const current = await ownList(id);
     if (!current.some((a) => a.id === c.req.param("agentId"))) throw notFound("Agent", c.req.param("agentId"));
-    return c.json(await save(c, id, current.filter((a) => a.id !== c.req.param("agentId")), current, []));
+    return await save(c, id, current.filter((a) => a.id !== c.req.param("agentId")), current, []);
+    });
+    etag(c, out.version);
+    return c.json(out);
   });
 }
 
