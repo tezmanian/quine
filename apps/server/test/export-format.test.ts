@@ -143,7 +143,7 @@ describe("Exportformat: Zustand des Review-Agents und Import-Entscheidungen", ()
       const r = exportFileSchema.safeParse(JSON.parse(JSON.stringify(file)));
       expect(r.success).toBe(expected);
       if (r.success && clarifications === auto) {
-        const rounds = r.data.projects[0]!.tasks[0]!.state.clarifications!.rounds;
+        const rounds = r.data.projects![0]!.tasks![0]!.state.clarifications!.rounds;
         expect(rounds[0]!.answers[0]).toMatchObject({ via: "auto", confidence: 85, sources: ["SPEC.md"], reason: "steht in der SPEC" });
         expect(rounds[1]!.state).toBe("auto");
       }
