@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { LOCALES } from "@/i18n/locales";
 import { flatten } from "@/i18n/messages";
 import { findDuplicateKeys, mergeAreas } from "@/i18n/merge";
+import baseline from "./fixtures/messages-baseline.json";
 import deIndex from "@/messages/de";
 import enIndex from "@/messages/en";
 
@@ -97,4 +98,39 @@ describe("Sprachdateien", () => {
     }
     expect(unknown).toEqual([]);
   });
+});
+
+/**
+ * Migrationsnachweis: `fixtures/messages-baseline.json` ist der abgeflachte Katalog (de, en) VOR der Aufteilung in
+ * Bereichsdateien (Stand c45de95^). Nur Testdaten, keine Laufzeitquelle. Verglichen wird als Teilmenge: neue
+ * Schlüssel sind erlaubt. Wer einen Text bewusst ändert oder entfernt, trägt den Schlüssel hier ein (statt die
+ * Fixture umzubauen), damit parallele PRs nicht an der Fixture kollidieren.
+ */
+const INTENTIONAL_CHANGES: Record<string, string[]> = {
+  // <sprache>: ["<schlüssel>", …] – mit Kommentar, warum
+  de: [],
+  en: [],
+};
+const baselineOf = baseline as Record<string, Record<string, string>>;
+
+describe("Baseline vor der Aufteilung", () => {
+  it("die Baseline ist nicht leer und in de und en gleich groß", () => {
+    const n = Object.keys(baselineOf.de ?? {}).length;
+    expect(n).toBeGreaterThan(0);
+    expect(Object.keys(baselineOf.en ?? {}).length).toBe(n);
+  });
+
+  for (const code of ["de", "en"]) {
+    it(`${code}: zusammengeführter Katalog enthält jeden Baseline-Schlüssel mit identischem Text`, () => {
+      const now = load(code);
+      const skip = new Set(INTENTIONAL_CHANGES[code]);
+      const problems: string[] = [];
+      for (const [key, text] of Object.entries(baselineOf[code] ?? {})) {
+        if (skip.has(key)) continue;
+        if (!(key in now)) problems.push(`fehlt: ${key}`);
+        else if (now[key] !== text) problems.push(`geändert: ${key}`);
+      }
+      expect(problems).toEqual([]);
+    });
+  }
 });
