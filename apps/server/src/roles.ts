@@ -56,6 +56,8 @@ export const ROUTE_ACCESS: Readonly<Record<string, Access>> = {
   "GET /api/projects/:id/learning": "viewer",
   "GET /api/plugins": "viewer",
   "GET /api/plugins/*": "viewer",
+  // Hinweis auf neue Version: nur admin (löst höchstens alle 15 min einen Abruf beim SCM aus)
+  "GET /api/system/version": "admin",
   // Aufgaben anlegen, kommentieren, abbrechen, wiederholen, Pläne entscheiden
   "POST /api/tasks": "member",
   "POST /api/tasks/:id/cancel": "member",
@@ -139,6 +141,7 @@ export const UI_ACTIONS = {
   checkNetwork: ["POST /api/workers/net-check"],
   deletePatch: ["DELETE /api/runs/:id/patch"],
   manageUsers: ["GET /api/users", "PATCH /api/users/:id", "POST /api/users", "POST /api/users/:id/password-reset"],
+  viewSystem: ["GET /api/system/version"],
   transferData: ["POST /api/export", "POST /api/import/preview", "POST /api/import"],
 } as const satisfies Record<string, readonly string[]>;
 

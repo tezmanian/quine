@@ -70,6 +70,10 @@ export interface ServerConfig {
   mcpRateLimit: number;
   /** Fenster der Ratenbegrenzung in ms (Standard 60 s); nur für Tests änderbar */
   mcpRateWindowMs: number;
+  /** Quine-Repo für den Hinweis auf neue Version (`QUINE_REPO_URL`); ohne Wert gibt es keinen Hinweis */
+  quineRepoUrl: string | undefined;
+  /** SCM-Plugin dafür (`QUINE_REPO_SCM`, Standard github = @quine/plugin-scm-github) */
+  quineRepoScm: string;
 }
 
 export interface LoadedConfig {
@@ -126,6 +130,12 @@ function publicUrlFrom(raw: string | undefined): string {
   if (url.protocol !== "http:" && url.protocol !== "https:") throw new Error("QUINE_WEB_PUBLIC_URL muss mit http:// oder https:// beginnen");
   if (url.username !== "" || url.password !== "") throw new Error("QUINE_WEB_PUBLIC_URL darf keine Zugangsdaten enthalten");
   return raw.trim().replace(/\/+$/, "");
+}
+
+/** `QUINE_REPO_SCM`: Kurzname (`github`) oder voller Plugin-Name; Standard `@quine/plugin-scm-github`. */
+function scmNameFrom(raw: string | undefined): string {
+  const name = raw?.trim() || "github";
+  return name.includes("/") ? name : `@quine/plugin-scm-${name}`;
 }
 
 const ROLES: readonly UserRole[] = ["admin", "member", "viewer"];
@@ -202,6 +212,8 @@ export function loadConfig(processEnv: Env = process.env, overrides: Partial<Ser
     mcpHost: env["QUINE_MCP_HOST"]?.trim() || env["QUINE_HOST"] || "127.0.0.1",
     mcpRateLimit: 60,
     mcpRateWindowMs: 60_000,
+    quineRepoUrl: env["QUINE_REPO_URL"]?.trim() || undefined,
+    quineRepoScm: scmNameFrom(env["QUINE_REPO_SCM"]),
     ...definedOnly(overrides),
   };
   if (!isLoopbackHost(config.host) && config.uiToken === undefined) {

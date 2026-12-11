@@ -69,6 +69,14 @@ export default function factory(ctx) {
   // Auto-Merge (Entscheidung 0030) nur mit `withMerge` (Option scmWithMerge von setup).
   // `files[number]` = Pfade; `commitChecks[sha]` = Läufe; `behind[number]` = Commits hinter dem Basis-Branch; `mergeError` = { status, message };
   // `onMerge(number)` darf den Zustand verändern; `headAtMerge[number]` = Kopf, den der Hoster beim Merge sieht (sonst der von `checks`).
+  // Hinweis auf neue Version (Zusatz des GitHub-Plugins): nur mit `baseCompare` (`result` = Antwort, `error` = Fehlertext)
+  if (state.baseCompare) {
+    scm.compareToBase = async (repoUrl, sha, base) => {
+      state.calls.push({ method: "compareToBase", repoUrl, sha, base });
+      if (state.baseCompare.error) throw new Error(state.baseCompare.error);
+      return structuredClone(state.baseCompare.result);
+    };
+  }
   if (state.withMerge) {
     state.files ??= {};
     state.commitChecks ??= {};
