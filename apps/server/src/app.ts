@@ -20,6 +20,7 @@ import { accessFor, roleAllows, uiActions } from "./roles.js";
 import { filterTasks, filterViews, isPaged, pageTasks, sortViews, taskListQuery } from "./task-query.js";
 import { isSystemTask } from "./learning-system.js";
 import { type RunView } from "./views.js";
+import { mountAgents } from "./agents-api.js";
 import { createReadModel } from "./read-model.js";
 import { WORKER_ID_MESSAGE, WORKER_ID_PATTERN, workerReportSchema } from "./settings.js";
 import { agentEventSchema, completeResultSchema } from "./worker-service.js";
@@ -416,6 +417,9 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
     await tokenStore().revoke(actorOf(c), c.req.param("id"));
     return c.body(null, 204);
   });
+
+  // ---- Agenten (Entscheidung 0036, Baustein A)
+  mountAgents(api, quine, actorOf);
 
   // ---- Projekte
   api.get("/projects", async (c) => c.json(await storage.projects.list()));

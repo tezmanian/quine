@@ -259,6 +259,7 @@ export type UiActionName =
   | "manageProjects"
   | "configurePlugins"
   | "saveSettings"
+  | "configureAgents"
   | "checkNetwork"
   | "deletePatch"
   | "manageUsers"

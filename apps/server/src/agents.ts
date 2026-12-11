@@ -314,3 +314,36 @@ function diffDefaults(defaults: Defaults): Record<string, Partial<AgentDefault>>
   }
   return out;
 }
+
+/** Fähigkeiten eines Agent-Plugins aus `quine-plugin.json` (`capabilities`) */
+export interface PluginCapabilities {
+  /** Muster (RegExp-Quelltext) erlaubter Modellnamen */
+  models?: string[];
+  efforts?: string[];
+  skills?: boolean;
+  subagents?: boolean;
+}
+
+/**
+ * Felder, die das Plugin nicht unterstützt, mit Hinweis (Entscheidung 0036, Abschnitt 8): Der Server ignoriert sie (setzt sie auf
+ * den Standard zurück bzw. lässt sie weg). Ohne Angabe (`caps` fehlt) wird nichts ignoriert.
+ */
+export function unsupportedFields(entry: Partial<Record<AgentField, unknown>>, caps: PluginCapabilities | undefined): { field: AgentField; reason: string }[] {
+  if (caps === undefined) return [];
+  const out: { field: AgentField; reason: string }[] = [];
+  const model = entry.model;
+  if (typeof model === "string" && model !== "" && caps.models !== undefined && !caps.models.some((m) => safeTest(m, model))) out.push({ field: "model", reason: "Das Plugin kennt dieses Modell nicht" });
+  const effort = entry.effort;
+  if (typeof effort === "string" && effort !== "" && caps.efforts !== undefined && !caps.efforts.includes(effort)) out.push({ field: "effort", reason: "Das Plugin unterstützt diese Aufwandsstufe nicht" });
+  if (caps.skills === false) for (const f of ["skills", "invokeSkills"] as const) if (entry[f] !== undefined) out.push({ field: f, reason: "Das Plugin unterstützt keine Skills" });
+  if (caps.subagents === false) for (const f of ["subagents", "maxSubagents"] as const) if (entry[f] !== undefined && entry[f] !== "off") out.push({ field: f, reason: "Das Plugin unterstützt keine Subagents" });
+  return out;
+}
+
+function safeTest(pattern: string, value: string): boolean {
+  try {
+    return new RegExp(pattern).test(value);
+  } catch {
+    return false;
+  }
+}

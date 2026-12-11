@@ -1519,6 +1519,11 @@ export class SettingsService {
     return (await this.history?.list(projectId)) ?? [];
   }
 
+  /** Trägt Änderungen an den Agenten eines Projekts in den Verlauf ein (Schlüssel `agents:<id>`, nie ein Text, nur Länge des Prompts). */
+  async recordAgentChanges(projectId: Id, changes: { agentId: string; action: "set" | "reset"; promptLength?: number }[], actor: Actor | undefined): Promise<void> {
+    await this.recordHistory({ [projectId]: changes.map((c) => ({ key: `agents:${c.agentId}`, action: c.action, ...(c.promptLength === undefined ? {} : { length: c.promptLength }), by: "", byId: "", at: "" })) }, actor);
+  }
+
   private async recordHistory(entries: Record<Id, HistoryEntry[]>, actor: Actor | undefined): Promise<void> {
     if (!this.history) return;
     const at = this.now().toISOString();
