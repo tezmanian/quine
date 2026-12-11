@@ -157,7 +157,7 @@ describe("Vorschlag per Pull Request", () => {
     expect(s.scm.openPullRequest).not.toHaveBeenCalled();
   });
 
-  it("wird nie automatisch gemergt: .quine/** ist Standard bei alwaysHuman", () => {
+  it("alwaysHuman enthält .quine/** als zusätzliche Schutzschicht (Standard)", () => {
     expect(DEFAULT_ALWAYS_HUMAN.split("\n")).toContain(".quine/**");
   });
 });
