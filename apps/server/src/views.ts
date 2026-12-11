@@ -106,4 +106,4 @@ export async function taskView(storage: StorageProvider, task: Task, externalBlo
 }
 
 /** Lauf, wie `GET /api/runs/:id` ihn ausliefert: mit Angabe zum Patch (aus der Datei, nicht aus der Datenbank). */
-export type RunView = Run & { patch: { bytes: number; createdAt: string } | null };
+export type RunView = Run & { patch: { bytes: number; createdAt: string } | null; model?: string; effort?: "low" | "medium" | "high" };

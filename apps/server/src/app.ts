@@ -535,7 +535,7 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
   });
   api.get("/tasks/:id/runs", async (c) => {
     await requireTask(quine, c.req.param("id"));
-    return c.json(await storage.runs.list({ taskId: c.req.param("id") }));
+    return c.json((await storage.runs.list({ taskId: c.req.param("id") })).map((run) => ({ ...run, ...quine.runAgents.get(run.id) })));
   });
 
   // ---- Pläne
@@ -568,7 +568,7 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
   // ---- Läufe
   api.get("/runs", async (c) => {
     const q = query(c, z.object({ taskId: z.string().optional(), status: runStatus.optional() }));
-    return c.json(await storage.runs.list({ ...(q.taskId ? { taskId: q.taskId } : {}), ...(q.status ? { status: q.status } : {}) }));
+    return c.json((await storage.runs.list({ ...(q.taskId ? { taskId: q.taskId } : {}), ...(q.status ? { status: q.status } : {}) })).map((run) => ({ ...run, ...quine.runAgents.get(run.id) })));
   });
   api.get("/runs/:id/events", async (c) => {
     const id = c.req.param("id");
@@ -592,7 +592,7 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
   api.get("/runs/:id", async (c) => {
     const run = await storage.runs.get(c.req.param("id"));
     if (!run) throw notFound("Lauf", c.req.param("id"));
-    const view: RunView = { ...run, patch: await quine.patches.info(run.id) };
+    const view: RunView = { ...run, ...quine.runAgents.get(run.id), patch: await quine.patches.info(run.id) };
     return c.json(view);
   });
   // Ergebnis eines Review-Laufs (Entscheidung 0022, Baustein C): Befunde oder Hinweis, liegt in review-agent.json
