@@ -133,11 +133,16 @@ export const LABEL_INSTRUCTIONS = [
 ].join("\n");
 
 /** Kommentar mit dem Plan zur Freigabe. Reine Funktion; Länge höchstens `MAX_COMMENT`, Kopf, Link und Markierung bleiben immer. */
-export function planComment(plan: Plan, task: Pick<Task, "id">, webPublicUrl: string, labelDecision = false, reviews = ""): string {
+/** Hinweis im nachgeholten Plan-Kommentar (der Plan stammt aus der Zeit vor den Plan-Kommentaren oder der Kommentar ging verloren). */
+export const LATE_PLAN_NOTE = "Dieser Plan wurde nachträglich gesendet; Labels, die vorher gesetzt wurden, gelten nicht – Entscheidung bitte neu setzen.";
+
+/** `lateNote`: zusätzlicher Absatz nach der Überschrift (nachgeholter Kommentar). */
+export function planComment(plan: Plan, task: Pick<Task, "id">, webPublicUrl: string, labelDecision = false, reviews = "", lateNote = ""): string {
   const url = `${webPublicUrl.replace(/\/+$/, "")}/tasks/${task.id}`;
   // Hat die Planprüfung den Plan automatisch freigegeben (Entscheidung 0029 C), gibt es nichts mehr zu entscheiden.
   const byReviewers = plan.approval?.by === "system" && plan.approval.decision === "approved";
-  const head = byReviewers ? "## Plan, freigegeben durch Prüfer\n\n" : "## Plan zur Freigabe\n\n";
+  const title = byReviewers ? "## Plan, freigegeben durch Prüfer\n\n" : "## Plan zur Freigabe\n\n";
+  const head = lateNote === "" ? title : `${title}${neutralize(lateNote)}\n\n`;
   const approvalNote = byReviewers ? `\n\nFreigegeben durch Prüfer (${oneLine(plan.approval?.comment ?? "")}).` : "";
   const tail = `${approvalNote}${labelDecision && !byReviewers ? `\n\n${LABEL_INSTRUCTIONS}` : ""}\n\nAufgabe in der Web-UI: ${url}\n\n${marker("plan", task.id, plan.id)}`;
   const summary = neutralize(plan.summary).trim();
