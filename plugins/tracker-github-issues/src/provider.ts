@@ -18,6 +18,8 @@ export interface GithubIssuesDeps {
   apiUrl?: string;
   /** Logins, die per Label freigeben dürfen (Standard leer = jeder mit Label-Recht). Liest der Server aus der Konfiguration. */
   approvers?: readonly string[];
+  /** Logins, die Quine Aufgaben geben dürfen (Standard leer = jeder mit Label-Recht). Der Server prüft das bei der Annahme. */
+  requesters?: readonly string[];
 }
 
 /** Unsichtbare Markierung am Ende des PR-Link-Kommentars (die Aufgabe ist im Aufruf von `link` nicht bekannt). */
@@ -68,16 +70,26 @@ export function describeError(error: unknown, action: string, token: string | un
   return new TrackerError(scrub(text, token), e.status);
 }
 
-/** Prüft die Konfiguration `approvers`: fehlt sie, ist die Liste leer; sonst muss es ein Array gültiger GitHub-Logins sein. */
-export function parseApprovers(value: unknown): string[] {
+/** Prüft eine Konfiguration aus GitHub-Logins: fehlt sie, ist die Liste leer; sonst muss es ein Array gültiger Logins sein. */
+function parseLogins(value: unknown, name: string): string[] {
   if (value === undefined) return [];
-  if (!Array.isArray(value)) throw new TrackerError("Konfiguration approvers muss eine Liste von GitHub-Logins sein");
+  if (!Array.isArray(value)) throw new TrackerError(`Konfiguration ${name} muss eine Liste von GitHub-Logins sein`);
   return value.map((v) => {
     if (typeof v !== "string" || !/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\[bot\])?$/.test(v)) {
-      throw new TrackerError("Konfiguration approvers: ungültiger GitHub-Login");
+      throw new TrackerError(`Konfiguration ${name}: ungültiger GitHub-Login`);
     }
     return v;
   });
+}
+
+/** Prüft die Konfiguration `approvers`: fehlt sie, ist die Liste leer; sonst muss es ein Array gültiger GitHub-Logins sein. */
+export function parseApprovers(value: unknown): string[] {
+  return parseLogins(value, "approvers");
+}
+
+/** Prüft die Konfiguration `requesters` (wer Quine Aufgaben geben darf) wie `approvers`. */
+export function parseRequesters(value: unknown): string[] {
+  return parseLogins(value, "requesters");
 }
 
 /** Text für Markdown-Linktitel: Zeichen mit Bedeutung maskieren, Zeilenumbrüche entfernen. */
@@ -145,8 +157,12 @@ export class GithubIssuesProvider implements TrackerProvider {
   /** Logins, die per Label freigeben dürfen (leer = jeder mit Label-Recht). */
   readonly approvers: readonly string[];
 
+  /** Logins, die Quine Aufgaben geben dürfen (leer = jeder mit Label-Recht). */
+  readonly requesters: readonly string[];
+
   constructor(private readonly deps: GithubIssuesDeps) {
     this.approvers = deps.approvers ?? [];
+    this.requesters = deps.requesters ?? [];
   }
 
   private async token(): Promise<string> {
