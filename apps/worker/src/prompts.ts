@@ -759,8 +759,8 @@ export function feedbackPrompt(task: Pick<Task, "title" | "body">, plans: readon
  */
 export function reviewAgentFixPrompt(task: Pick<Task, "title" | "body">, plans: readonly Plan[], fix: ReviewAgentFixInfo, resumed = false, nonce: string = randomBytes(12).toString("hex"), mode: ChecksMode = "agent", setup: SetupState = "none", e2e?: E2eInfo, roleParts?: RoleParts): string {
   const approved = [...plans].reverse().find((p) => p.approval?.decision === "approved");
-  const begin = `<<<BEFUNDE ${nonce}>>>`;
-  const end = `<<<ENDE BEFUNDE ${nonce}>>>`;
+  const begin = `<<<FINDINGS ${nonce}>>>`;
+  const end = `<<<END FINDINGS ${nonce}>>>`;
   return withProjectParts(
     [
     "You are a software developer working in a Git repository (working directory /workspace).",
@@ -986,7 +986,7 @@ export function planReviewPrompt(
   const begin = `<<<TASK ${nonce}>>>`;
   const end = `<<<END TASK ${nonce}>>>`;
   const planBegin = `<<<PLAN ${nonce}>>>`;
-  const planEnd = `<<<ENDE PLAN ${nonce}>>>`;
+  const planEnd = `<<<END PLAN ${nonce}>>>`;
   const clean = (text: string): string => neutralizeData(text).replaceAll(nonce, "[marker removed]");
   const body = clean(task.body).trim();
   const guidance = operatorGuidance(plans, nonce);
