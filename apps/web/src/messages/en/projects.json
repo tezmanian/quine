@@ -73,5 +73,21 @@
   "projectSelect": {
     "label": "Project",
     "all": "All projects"
+  },
+  "learningImpact": {
+    "description": "Hits of the same kind before and after the day a rule was added, per rule from .quine/learnings.md. Quine proposes removing rules without hits after {days} days as a pull request; only people merge it.",
+    "noteWorks": "Still hits, last on {date}",
+    "noteNoHits": "No hits since yet",
+    "noteNoEffect": "No effect for {days} days",
+    "rule": "Rule",
+    "none": "No rules measured yet. The list fills once a learning run has seen the approved rules on the default branch.",
+    "openPr": "Open learnings pull request #{number}",
+    "note": "Note",
+    "noteRemove": "Removal proposed",
+    "before": "Hits before",
+    "after": "Hits after",
+    "disclaimer": "Matching events to rules is done by the model and can be wrong. The numbers are a hint, not certainty.",
+    "since": "Since",
+    "title": "Impact of rules (project knowledge)"
   }
 }

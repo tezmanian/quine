@@ -53,6 +53,7 @@ export const ROUTE_ACCESS: Readonly<Record<string, Access>> = {
   "GET /api/projects/:id/settings": "viewer",
   "GET /api/projects/:id/settings/history": "viewer",
   "GET /api/projects/:id/flaky-tests": "viewer",
+  "GET /api/projects/:id/learning": "viewer",
   "GET /api/plugins": "viewer",
   "GET /api/plugins/*": "viewer",
   // Aufgaben anlegen, kommentieren, abbrechen, wiederholen, Pläne entscheiden

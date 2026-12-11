@@ -1,6 +1,6 @@
 import type { AgentAdapter, AgentEvent, AgentTask, Logger, SandboxProvider, ScmProvider, Workspace } from "@quine/plugin-sdk";
 import { describeAgentOptions, effectiveAgentOptions } from "./agent-options.js";
-import { HttpError, isTransient, type ClaimResponse, type ClaimResult, type CompleteResult, type RunningJobInfo, type ServerApi } from "./api.js";
+import { HttpError, isTransient, type ActiveRuleInfo, type ClaimResponse, type ClaimResult, type CompleteResult, type RunningJobInfo, type ServerApi } from "./api.js";
 import type { WorkerConfig } from "./config.js";
 import { MAX_CHANGED_FILES, changedFiles } from "./git-status.js";
 import { createPatch, type GitBufferRunner } from "./patch.js";
@@ -608,11 +608,16 @@ export class JobRun {
 
   /** `.quine/learnings.md` aus dem Standard-Branch (`refs/remotes/origin/HEAD`, nie Arbeitsbaum oder PR-Branch); fehlt sie oder ist sie zu groß: keine Regeln. */
   private async loadLearnings(ws: { hostPath?: string | undefined }): Promise<LearningRule[]> {
+    return (await this.readLearnings(ws)) ?? [];
+  }
+
+  /** Wie `loadLearnings`, aber `undefined`, wenn die Datei nicht gelesen werden konnte (Baustein B meldet dann keine aktiven Regeln, damit der Server nichts löscht). */
+  private async readLearnings(ws: { hostPath?: string | undefined }): Promise<LearningRule[] | undefined> {
     const say = (text: string): void => this.sender.push({ type: "message", text: `Learnings: ${text}` });
     const dir = ws.hostPath;
     if (dir === undefined || dir === "") {
       say(`${LEARNINGS_PATH} kann nicht gelesen werden (kein Klon auf dem Host)`);
-      return [];
+      return undefined;
     }
     const git = this.deps.git ?? runGit;
     const spec = `refs/remotes/origin/HEAD:${LEARNINGS_PATH}`;
@@ -622,12 +627,12 @@ export class JobRun {
     const bytes = Number(size.stdout.trim());
     if (!Number.isInteger(bytes) || bytes < 0 || bytes > MAX_LEARNINGS_BYTES) {
       say(`${LEARNINGS_PATH} ist nicht lesbar oder größer als ${MAX_LEARNINGS_BYTES / 1024} kB und wird ignoriert`);
-      return [];
+      return undefined;
     }
     const blob = await run(["cat-file", "blob", spec]);
     if (blob.code !== 0 || blob.stdout.includes("\uFFFD")) {
       say(`${LEARNINGS_PATH} ist nicht lesbar (kein gültiger UTF-8-Text) und wird ignoriert`);
-      return [];
+      return undefined;
     }
     const rules = parseLearnings(blob.stdout);
     say(`${rules.length} ${rules.length === 1 ? "Regel" : "Regeln"} aus dem Standard-Branch`);
@@ -675,6 +680,8 @@ export class JobRun {
 
   /** Ergebnis des Vorschlags (`propose`), gesetzt von `runLearner` */
   private proposal: CompleteResult | undefined;
+  /** Aktive Regeln des Standard-Branches, vom `analyze`-Lauf gemerkt (Baustein B); `undefined` = nicht lesbar */
+  private activeRules: ActiveRuleInfo[] | undefined;
 
   /**
    * Lernlauf (Entscheidung 0033): `analyze` startet den Agent nur lesend (Rohdaten und vorhandene Regeln als Daten), `propose` braucht
@@ -707,8 +714,10 @@ export class JobRun {
     }
     // analyze: nur lesend
     await this.rememberHead(ws);
-    const existing = await this.loadLearnings(ws);
-    const prompt = learnerPrompt(learner.events, existing);
+    const read = await this.readLearnings(ws);
+    const existing = read ?? [];
+    this.activeRules = read?.slice(0, 200).map((r) => ({ id: r.id, since: r.since, evidence: r.evidence.filter((e) => e.length <= 20).slice(0, 30), roles: [...r.roles] }));
+    const prompt = learnerPrompt(learner.events, existing, undefined, learner.impact ?? []);
     return this.runAgent(prompt, ws);
   }
 
@@ -718,11 +727,11 @@ export class JobRun {
     const learning = await this.readLearnerResult(ws);
     await this.discardChanges(ws);
     this.sender.push({ type: "message", text: learning.notice !== undefined ? `Lernlauf ohne Regeln: ${learning.notice}` : `Lernlauf fertig: ${learning.rules.length} Regel(n) vorgeschlagen` });
-    return { summary: done.summary, learning };
+    return { summary: done.summary, learning: { ...learning, ...(this.activeRules === undefined ? {} : { active: this.activeRules }) } };
   }
 
   /** `learnings-result.json` wie `review.json` mit `ws.exec` lesen (nie über den Host-Pfad), höchstens 200 kB, grob prüfen (Array, höchstens 50). */
-  private async readLearnerResult(ws: Workspace): Promise<{ rules: unknown[]; notice?: string }> {
+  private async readLearnerResult(ws: Workspace): Promise<{ rules: unknown[]; notice?: string; matches?: unknown[]; remove?: unknown[] }> {
     let read: { code: number; stdout: string };
     try {
       read = await ws.exec(["cat", LEARNINGS_RESULT_FILE], { timeoutMs: 30_000 });
@@ -740,7 +749,9 @@ export class JobRun {
     const rules = typeof json === "object" && json !== null ? (json as { rules?: unknown }).rules : undefined;
     if (!Array.isArray(rules)) return { rules: [], notice: "Die Datei .quine/learnings-result.json hat kein Feld \"rules\" (Liste)." };
     if (rules.length > 50) return { rules: [], notice: "Die Datei .quine/learnings-result.json nennt mehr als 50 Regeln und wird nicht gelesen." };
-    return { rules };
+    // Baustein B: Einordnung und Entfernen sind optional; was kein Array ist, fehlt einfach (der Server prüft jede Zuordnung einzeln)
+    const extra = json as { matches?: unknown; remove?: unknown };
+    return { rules, ...(Array.isArray(extra.matches) ? { matches: extra.matches.slice(0, 500) } : {}), ...(Array.isArray(extra.remove) ? { remove: extra.remove.slice(0, 50) } : {}) };
   }
 
   /** Standard-Schwerpunkt des Prüfers, wenn das Repo keine Datei für ihn hat (gesetzt von `chooseCriticFile`) */
