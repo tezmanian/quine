@@ -797,4 +797,34 @@ describe("Review für fremde Pushes", () => {
     await poll(h);
     expect((await h.claim({ kinds: ["review"] }))?.review).toMatchObject({ headSha: SHA3 });
   });
+
+  it("fremder Push löscht eine PR-Datei: Review, kein Vermerk „kein Review nötig“", async () => {
+    const h = await setup({ scmWithMerge: true, scmWithCompare: true });
+    const { t, pr } = await inReview(h, {}, withReview("advise"));
+    h.scm.files = { [pr]: ["src/a.ts", "src/b.ts"] };
+    await doneReview(h, await h.claim({ kinds: ["review"] }));
+    // Der Push löscht src/b.ts: die aktuelle PR-Dateiliste kennt sie nicht mehr, der Vergleich schon.
+    h.scm.files = { [pr]: ["src/a.ts"] };
+    h.scm.compare = { [`${OWN}..${SHA2}`]: ["src/b.ts"] };
+    checks(h, pr, SHA2, [run(1, "build", "success")]);
+    await poll(h);
+    expect(reviewState(h).tasks[t.id]).toMatchObject({ pending: SHA2 });
+    expect(foreignNotes(h)).toHaveLength(1);
+    expect(foreignNotes(h)[0]).not.toContain("kein Review nötig");
+    expect((await h.claim({ kinds: ["review"] }))?.review).toMatchObject({ headSha: SHA2 });
+  });
+
+  it("kein gespeicherter Dateistand (alter Zustand): Review, auch bei reinem Merge", async () => {
+    const h = await setup({ scmWithMerge: true, scmWithCompare: true });
+    const { t, pr } = await inReview(h, {}, withReview("advise"));
+    h.scm.filesFail = true; // der Dateistand beim Review ist nicht bekannt (wie in älteren Zuständen)
+    await doneReview(h, await h.claim({ kinds: ["review"] }));
+    h.scm.filesFail = false;
+    h.scm.files = { [pr]: ["src/a.ts"] };
+    h.scm.compare = { [`${OWN}..${SHA2}`]: ["docs/other.md"] };
+    checks(h, pr, SHA2, [run(1, "build", "success")]);
+    await poll(h);
+    expect(reviewState(h).tasks[t.id]).toMatchObject({ pending: SHA2 });
+    expect(foreignNotes(h)[0]).not.toContain("kein Review nötig");
+  });
 });
