@@ -449,7 +449,8 @@ export class WorkerService {
         task: current,
         project,
         plans,
-        agentOptions: this.deps.agentOptions?.(project.id, p.phase) ?? {},
+        // Lernlauf: eigene Rolle `learner` folgt später; bis dahin keine Vorgaben (Worker-Umgebung bzw. Standard des Agents)
+        agentOptions: p.phase === "learner" ? {} : this.deps.agentOptions?.(project.id, p.phase) ?? {},
         decisions: this.deps.decisions?.(project.id) ?? { record: false, path: DEFAULT_DECISIONS_PATH },
         learning: { mode: this.deps.learning?.mode(project.id) ?? "off" },
         ...(learner ? { learner } : {}),
