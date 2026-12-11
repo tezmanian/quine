@@ -317,9 +317,9 @@ export class JobRun {
         } else if (this.cancelReason === undefined) {
           const prompt =
             conflictFix && merge?.start.kind === "merge"
-              ? conflictPrompt(task, plans, conflictFix, merge.start.conflicts, undefined, mode, setup, roleParts)
+              ? conflictPrompt(task, plans, conflictFix, merge.start.conflicts, undefined, mode, setup, roleParts, { files: merge.start.deleted, mergeBase: merge.start.mergeBase, base: merge.base })
               : promptFor(phase, task, plans, resumed, fix, this.result.claim.decisions, this.result.claim.review, mode, setup, e2e, roleParts, this.planReviewInfo(), this.result.claim.revision);
-          if (conflictFix && merge?.start.kind === "merge") this.sender.push({ type: "message", text: `Konflikte: ${merge.start.conflicts.length} ${merge.start.conflicts.length === 1 ? "Konfliktdatei" : "Konfliktdateien"}, der Agent löst die Konfliktstellen` });
+          if (conflictFix && merge?.start.kind === "merge") this.sender.push({ type: "message", text: `Konflikte: ${merge.start.conflicts.length} ${merge.start.conflicts.length === 1 ? "Konfliktdatei" : "Konfliktdateien"}, der Agent löst die Konfliktstellen${merge.start.deleted.length > 0 ? ` (davon ${merge.start.deleted.length} modify/delete: auf ${merge.base} gelöscht, Änderung muss in die verschobenen Dateien)` : ""}` });
           done = await this.runAgent(prompt, agentWs);
           if (enforce && done?.ok === true && this.cancelReason === undefined && !this.limit) done = await this.enforceChecks(ws, agentWs, done, checks);
         }
@@ -1214,7 +1214,10 @@ export class JobRun {
     if (merge.start.kind === "up-to-date") return { summary: done.summary, fixOutcome: { kind: "up-to-date" } };
     const { start, base } = merge;
     const files = start.conflicts.map((p) => p.replace(/[\u0000-\u001f\u007f]/g, "?").slice(0, 300)).slice(0, 50);
-    const unresolved = (reason: string): CompleteResult => {
+    const clip = (text: string, max: number): string => text.replace(/[\u0000-\u001f\u007f]/g, "?").slice(0, max);
+    const unresolved = (rawReason: string): CompleteResult => {
+      const mdFiles = start.deleted.slice(0, 3).map((d) => `${clip(d.path, 150)}${d.commit !== "" ? ` (gelöscht in ${clip(d.commit, 12)}: ${clip(d.subject, 80)})` : ""}`);
+      const reason = mdFiles.length > 0 ? `${rawReason} [Konflikttyp modify/delete, auf ${clip(base, 50)} gelöscht: ${mdFiles.join("; ")}]` : rawReason;
       this.sender.push({ type: "message", text: `Konflikte nicht gelöst: ${this.scrub(reason).slice(0, 300)}` });
       return { summary: done.summary, fixOutcome: { kind: "unresolved", files, reason: this.scrub(reason).slice(0, 500) } };
     };
@@ -1226,7 +1229,7 @@ export class JobRun {
     const dir = ws.hostPath;
     if (dir === undefined || dir === "" || this.base === undefined) throw new Error("Der Klon ist auf dem Host nicht erreichbar: Commit und Push sind nicht möglich");
     const { task } = this.result.claim;
-    const finished = await finishMerge(this.mergeEnv(dir), { startSha: this.base.startSha, targetSha: start.targetSha, base, taskId: task.id, conflicts: start.conflicts, before: start.before });
+    const finished = await finishMerge(this.mergeEnv(dir), { startSha: this.base.startSha, targetSha: start.targetSha, base, taskId: task.id, conflicts: start.conflicts, before: start.before, conflictKinds: start.conflictKinds, deleted: start.deleted });
     if (!finished.ok) return unresolved(finished.reason);
     let pushed: Awaited<ReturnType<JobRun["pushBranch"]>>;
     try {
