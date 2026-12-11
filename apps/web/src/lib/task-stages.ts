@@ -33,6 +33,8 @@ export interface StageInput {
   planReview?: PlanReviewView | null;
   clarification?: ClarificationView | null;
   pullRequest?: TaskView["pullRequest"];
+  /** PR-Gruppe (0039): je Repo ein Unterknoten; fehlt bei älteren Servern, dann gilt `pullRequest` */
+  prGroup?: TaskView["prGroup"];
 }
 
 const KEYS: StageKey[] = ["intake", "clarify", "plan", "critics", "approval", "build", "ci", "review", "merge"];
@@ -168,10 +170,18 @@ export function buildStageGraph(input: StageInput, t: TFunction): StageNode[] {
     if (n > 0) node.loops = { count: n, text: t("ga.stages.loop", { n }) };
     if (key === "critics") node.children = criticChildren(input, t);
     if (key === "review") node.children = reviewerChildren(input, t);
-    if (key === "merge" && input.pullRequest) {
-      const ci = input.pullRequest.ci;
-      const childState: StageState = input.status === "done" ? "ok" : ci === "failed" ? "failed" : ci === "running" ? "running" : ci === "passed" ? "ok" : "open";
-      node.children = [{ key: "pr", label: t("ga.stages.pullRequest", { number: input.pullRequest.number }), state: childState, text: t(STATE_KEYS[childState]), href: input.pullRequest.url }];
+    if (key === "merge") {
+      const prState = (ci: string | undefined, merged?: boolean): StageState =>
+        input.status === "done" || merged ? "ok" : ci === "failed" ? "failed" : ci === "running" ? "running" : ci === "passed" ? "ok" : "open";
+      if (input.prGroup && input.prGroup.length > 0) {
+        node.children = input.prGroup.map((p, n) => {
+          const s = prState(p.ci, p.merged);
+          return { key: `pr-${n + 1}`, label: t("ga.stages.pullRequestRepo", { repo: p.repo, number: p.number }), state: s, text: t(STATE_KEYS[s]), href: p.url };
+        });
+      } else if (input.pullRequest) {
+        const s = prState(input.pullRequest.ci);
+        node.children = [{ key: "pr", label: t("ga.stages.pullRequest", { number: input.pullRequest.number }), state: s, text: t(STATE_KEYS[s]), href: input.pullRequest.url }];
+      }
     }
     if (!node.children) delete node.children;
     if (!node.href) delete node.href;

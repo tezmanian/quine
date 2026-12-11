@@ -71,7 +71,7 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
 
   const ref = taskRef(task);
   const steps = buildSteps({ status: task.status, sourceKind: task.source.kind, runs, plans }, t);
-  const stages = buildStageGraph({ taskId: id, status: task.status, sourceKind: task.source.kind, runs, plans, planReview, clarification, pullRequest: task.pullRequest }, t);
+  const stages = buildStageGraph({ taskId: id, status: task.status, sourceKind: task.source.kind, runs, plans, planReview, clarification, pullRequest: task.pullRequest, prGroup: task.prGroup }, t);
   const byId = new Map(allTasks.map((x) => [x.id, x]));
   const warnings = dependencyWarnings(t, task, byId);
   const timeline = buildTimeline(t, task, runs, plans, reviews, names, (depId) => {

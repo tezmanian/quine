@@ -46,6 +46,7 @@
       "critic": "Critic {n}",
       "reviewer": "Reviewer {n}",
       "pullRequest": "Pull request #{number}",
+      "pullRequestRepo": "{repo}: pull request #{number}",
       "loop": "{n}×",
       "loopAria": "{n} repetitions",
       "state": {

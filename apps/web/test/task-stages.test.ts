@@ -58,4 +58,22 @@ describe("Stufen-Diagramm", () => {
     expect(merge?.children).toEqual([{ key: "pr", label: "Pull Request #7", state: "ok", text: "OK", href: "https://x/7" }]);
     expect(graph({ status: "running" }).at(-1)?.children).toBeUndefined();
   });
+
+  it("zeigt die PR-Gruppe als Unterknoten je Repo und bevorzugt sie vor dem Einzel-PR", () => {
+    const merge = graph({
+      status: "in-review",
+      pullRequest: { number: 7, url: "https://x/7", ci: "passed" },
+      prGroup: [
+        { repo: "api", number: 7, url: "https://x/7", ci: "passed" },
+        { repo: "web", number: 3, url: "https://y/3", ci: "failed" },
+        { repo: "docs", number: 9, url: "https://z/9", merged: true },
+      ],
+    }).at(-1);
+    expect(merge?.children?.map((c) => [c.key, c.state, c.href])).toEqual([
+      ["pr-1", "ok", "https://x/7"],
+      ["pr-2", "failed", "https://y/3"],
+      ["pr-3", "ok", "https://z/9"],
+    ]);
+    expect(merge?.children?.[1]?.label).toContain("web");
+  });
 });
