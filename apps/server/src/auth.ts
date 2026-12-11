@@ -90,6 +90,8 @@ export interface AuthDeps {
   now: () => Date;
   /** Wird gerufen, wenn Sitzungen enden (Abmelden, Sperre); der Server schließt dann die zugehörigen WebSockets. */
   onSessionEnded?: (end: SessionEnd) => void;
+  /** Wird gerufen, wenn ein Benutzer gesperrt wird: Seine API-Tokens (Entscheidung 0032) werden widerrufen. */
+  onUserDisabled?: (userId: string) => Promise<unknown>;
   /** Erste Zeile, Secrets geschwärzt, gekürzt (`sanitizeMessage` aus quine.ts); zusätzliche Werte werden ebenfalls geschwärzt */
   sanitize: (error: unknown, extraSecrets: readonly string[]) => string;
 }
@@ -494,8 +496,14 @@ export class AuthService {
   }
 
   /** Nach dem Commit eines Imports: Live-Verbindungen der gesperrten Benutzer schließen. */
-  endSessionsOf(userIds: readonly string[]): void {
+  endSessionsOf(userIds: readonly string[]): Promise<void> {
     for (const id of userIds) this.deps.onSessionEnded?.({ userId: id });
+    return this.revokeTokens(userIds);
+  }
+
+  /** API-Tokens gesperrter Benutzer widerrufen; ein Fehler hier darf die Sperre nicht rückgängig machen (der Token-Test prüft die Sperre ohnehin). */
+  private async revokeTokens(userIds: readonly string[]): Promise<void> {
+    for (const id of userIds) await this.deps.onUserDisabled?.(id);
   }
 
   /** Nur Namen für die Anzeige (`createdBy`, `approval.by`): keine Rollen, keine Sperren; gesperrte Benutzer bleiben sichtbar. */
@@ -524,7 +532,10 @@ export class AuthService {
       if (patch.disabled === true) await store.deleteSessionsOf(id);
       return toPublic(updated);
     });
-    if (patch.disabled === true) this.deps.onSessionEnded?.({ userId: id });
+    if (patch.disabled === true) {
+      this.deps.onSessionEnded?.({ userId: id });
+      await this.revokeTokens([id]);
+    }
     return result;
   }
 }

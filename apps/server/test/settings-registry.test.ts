@@ -36,7 +36,7 @@ describe("Register: neue Einstellung nur per Eintrag", () => {
     expect(entry).not.toHaveProperty("schema");
     expect(r.json.global["test.retries"]).toEqual({ ui: null, default: 3 });
     expect(r.json.global).not.toHaveProperty("test.budget"); // nur je Projekt
-    expect(r.json.sections.map((s) => s.id)).toEqual(["worker", "snapshot", "checks", "sandbox", "ci", "security", "deps", "decisions", "review", "planning", "prompts", "skills", "learning", "merge", "workers", "board"]);
+    expect(r.json.sections.map((s) => s.id)).toEqual(["worker", "snapshot", "checks", "sandbox", "ci", "security", "deps", "decisions", "review", "planning", "prompts", "skills", "learning", "merge", "workers", "board", "mcp"]);
   });
 
   it("erscheint in GET /api/projects/:id/settings, PATCH prüft Grenzen und setzt mit null zurück", async () => {
@@ -70,6 +70,22 @@ describe("Register: neue Einstellung nur per Eintrag", () => {
     await h.api("PATCH", `/api/projects/${p.id}/settings`, { "fix.maxRuns": 0, "conflicts.autoResolve": false });
     expect((await get()).find((s) => s.key === "fix.maxRuns")).toMatchObject({ value: 0, source: "project" });
     expect((await get()).find((s) => s.key === "conflicts.autoResolve")).toMatchObject({ value: false, source: "project" });
+  });
+
+  it("mcp.*: nur global, Standard aus, nur true oder false; mcp.write ist noch ohne Wirkung", async () => {
+    const h = await setup();
+    const view = (await h.api<SettingsView>("GET", "/api/settings")).json;
+    expect(view.global["mcp.enabled"]).toEqual({ ui: null, default: false });
+    expect(view.global["mcp.write"]).toEqual({ ui: null, default: false });
+    for (const key of ["mcp.enabled", "mcp.write"]) {
+      expect(view.registry.find((e) => e.key === key)).toMatchObject({ scope: "global", section: "mcp", type: "bool" });
+      expect((await h.api("PATCH", "/api/settings", { [key]: "ja" })).status).toBe(400);
+    }
+    expect(view.registry.find((e) => e.key === "mcp.write")?.notYetEffective).toBeTruthy();
+    expect((await h.api<SettingsView>("PATCH", "/api/settings", { "mcp.enabled": true })).json.global["mcp.enabled"]?.ui).toBe(true);
+    const p = await h.project();
+    const project = (await h.api<ProjectSettings>("GET", `/api/projects/${p.id}/settings`)).json;
+    expect(project.settings.map((s) => s.key)).not.toContain("mcp.enabled");
   });
 
   it("board.*: Standardwerte, Grenzen und Projektwert", async () => {
@@ -238,7 +254,7 @@ describe("deps.planEarly (Nachtrag zu Entscheidung 0020): Typ bool", () => {
     await h.api("PATCH", `/api/projects/${p.id}/settings`, { "deps.planEarly": true, "snapshot.intervalMs": 5_000 });
     const r = await h.worker<{ values: Record<string, unknown>; projects: Record<string, Record<string, unknown>> }>("/settings", { workerId: "w", effective: { "worker.concurrency": { value: 3, source: "env" }, "agent.timeoutMs": { value: 7_200_000, source: "default" } } });
     expect(r.status).toBe(200);
-    expect(r.json.values).toEqual({ "worker.concurrency": null, "agent.timeoutMs": null, "snapshot.intervalMs": null, "snapshot.retentionDays": null, "snapshot.retentionDaysFailed": null, "snapshot.cleanup": null, "board.archiveAfterDays": null, "board.maxCards": null, "board.archive.done": null, "board.archive.failed": null, "board.archive.cancelled": null, "board.archive.rejected": null });
+    expect(r.json.values).toEqual({ "worker.concurrency": null, "agent.timeoutMs": null, "snapshot.intervalMs": null, "snapshot.retentionDays": null, "snapshot.retentionDaysFailed": null, "snapshot.cleanup": null, "board.archiveAfterDays": null, "board.maxCards": null, "board.archive.done": null, "board.archive.failed": null, "board.archive.cancelled": null, "board.archive.rejected": null, "mcp.enabled": null, "mcp.write": null });
     expect(r.json.projects[p.id]).toEqual({ "snapshot.intervalMs": 5_000, "deps.planEarly": true });
   });
 });
@@ -326,7 +342,7 @@ describe("settings.json bleibt rückwärtskompatibel", () => {
     expect(view.global["snapshot.intervalMs"]?.ui).toBe(0);
     expect(view.projects).toEqual({ p1: { "snapshot.intervalMs": 30_000 } });
     expect(await service.forWorker()).toEqual({
-      values: { "worker.concurrency": null, "agent.timeoutMs": null, "snapshot.intervalMs": 0, "snapshot.retentionDays": null, "snapshot.retentionDaysFailed": null, "snapshot.cleanup": null, "board.archiveAfterDays": null, "board.maxCards": 2, "board.archive.done": null, "board.archive.failed": null, "board.archive.cancelled": null, "board.archive.rejected": null },
+      values: { "worker.concurrency": null, "agent.timeoutMs": null, "snapshot.intervalMs": 0, "snapshot.retentionDays": null, "snapshot.retentionDaysFailed": null, "snapshot.cleanup": null, "board.archiveAfterDays": null, "board.maxCards": 2, "board.archive.done": null, "board.archive.failed": null, "board.archive.cancelled": null, "board.archive.rejected": null, "mcp.enabled": null, "mcp.write": null },
       projects: { p1: { "snapshot.intervalMs": 30_000 } },
     });
   });

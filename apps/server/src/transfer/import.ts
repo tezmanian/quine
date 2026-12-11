@@ -690,7 +690,7 @@ export class ImportService {
         for (const s of result.skipped) skip("plugin", s.name, `Konfiguration nicht übernommen: ${s.reason}`);
       });
     }
-    if (ended.length > 0) deps.auth?.endSessionsOf(ended);
+    if (ended.length > 0) await deps.auth?.endSessionsOf(ended);
 
     if (missing.size > 0) warnings.push(`Plugins fehlen auf diesem Server: ${[...missing].sort().join(", ")}. Die Projekte laufen erst, wenn sie geladen sind.`);
     if (counts.interruptedTasks + counts.interruptedRuns > 0) {
