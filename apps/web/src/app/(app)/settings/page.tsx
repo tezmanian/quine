@@ -8,6 +8,7 @@ import { currentUser } from "@/lib/current";
 import { can } from "@/lib/permissions";
 import { sectionsFor } from "@/lib/settings-form";
 import { globalRows } from "@/lib/settings-page";
+import { withoutLegacyAgentSettings } from "@/lib/agents";
 
 export const dynamic = "force-dynamic";
 
@@ -18,11 +19,13 @@ export const dynamic = "force-dynamic";
 export default async function SettingsPage() {
   const ctx = await getT();
   const { t } = ctx;
-  const [view, { authState, me }] = await Promise.all([getSettings(), currentUser()]);
+  const [full, { authState, me }] = await Promise.all([getSettings(), currentUser()]);
+  // Modell, Aufwand, Prompt und Skills je Rolle stehen jetzt bei den Agenten (0036 B); das Register des Servers bleibt unverändert
+  const view = { ...full, registry: withoutLegacyAgentSettings(full.registry) };
 
   return (
     <div className="space-y-6">
-      <SettingsNav current="settings" showUsers={authState === "active" && me !== undefined && can(me, "manageUsers")} showTransfer={me !== undefined && can(me, "transferData")} />
+      <SettingsNav current="settings" showUsers={authState === "active" && me !== undefined && can(me, "manageUsers")} showTransfer={me !== undefined && can(me, "transferData")} showAgents={can(me, "configureAgents")} />
       <h1 className="text-[26px] font-semibold leading-tight">{t("settings.title")}</h1>
       <p className="text-sm text-muted-foreground" data-testid="settings-hint">
         {t("settings.hint", { file: "\u0000" })
@@ -31,6 +34,12 @@ export default async function SettingsPage() {
       </p>
       <p className="text-sm text-muted-foreground" data-testid="settings-projects-hint">
         {t("settings.projectsHint")}
+      </p>
+      <p className="text-sm text-muted-foreground" data-testid="settings-agents-hint">
+        {t("agents.legacyHint")}{" "}
+        <Link href="/admin/agents" className="underline">
+          {t("agents.defaultsLink")}
+        </Link>
       </p>
       <SettingsForm
         target={{ kind: "global" }}

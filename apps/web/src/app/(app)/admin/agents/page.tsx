@@ -1,0 +1,40 @@
+import { AgentDefaultsForm } from "@/components/agent-defaults-form";
+import { SettingsNav } from "@/components/settings-nav";
+import { Alert } from "@/components/ui/alert";
+import { getAgentDefaults, getProjectAgents, listPlugins, listProjects } from "@/lib/api";
+import { getT } from "@/i18n/server";
+import { agentPluginNames, capabilitiesOf, inheritingCount } from "@/lib/agents";
+import { currentUser } from "@/lib/current";
+import { can } from "@/lib/permissions";
+
+export const dynamic = "force-dynamic";
+
+/** Seite „Agenten-Standards“ (Entscheidung 0036, Baustein B): nur mit der UI-Aktion `configureAgents`; der Server prüft trotzdem. */
+export default async function AgentDefaultsPage() {
+  const { t } = await getT();
+  const { authState, me } = await currentUser();
+  if (!me || !can(me, "configureAgents")) {
+    return (
+      <div className="space-y-4">
+        <h1 className="text-2xl font-semibold">{t("agents.standards.title")}</h1>
+        <Alert variant="warning" data-testid="forbidden">
+          {authState === "unknown" ? t("agents.standards.unreachable") : t("agents.standards.forbidden")}
+        </Alert>
+      </div>
+    );
+  }
+  const [view, plugins, projects] = await Promise.all([getAgentDefaults(), listPlugins().catch(() => []), listProjects().catch(() => [])]);
+  // Wie viele Projekte haben keine eigene Liste (erben also alles)? Abfrage je Projekt; schlägt eine fehl, wird nichts behauptet.
+  const views = await Promise.all(projects.map((p) => getProjectAgents(p.id).catch(() => undefined)));
+  const inheriting = views.every((v) => v !== undefined) ? inheritingCount(views.filter((v) => v !== undefined)) : undefined;
+  const names = agentPluginNames(plugins, Object.values(view.defaults).map((d) => d.plugin));
+  const capabilities = Object.fromEntries(names.map((n) => [n, capabilitiesOf(plugins, n)]));
+  return (
+    <div className="space-y-6">
+      <SettingsNav current="agents" showUsers={authState === "active" && can(me, "manageUsers")} showTransfer={can(me, "transferData")} showAgents />
+      <h1 className="text-2xl font-semibold">{t("agents.standards.title")}</h1>
+      <p className="text-sm text-muted-foreground">{t("agents.standards.intro")}</p>
+      <AgentDefaultsForm defaults={view.defaults} pluginNames={names} capabilities={capabilities} inheriting={inheriting} />
+    </div>
+  );
+}
