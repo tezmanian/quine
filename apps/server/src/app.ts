@@ -12,13 +12,15 @@ import { formatRunLog, logFileName } from "./run-log-text.js";
 import { TASK_STATUSES } from "@quine/core";
 import type { AgentEvent, Task } from "@quine/plugin-sdk";
 import { SYSTEM, type Actor } from "./auth.js";
+import { createTokenBody } from "./api-tokens.js";
 import { ApiError, notFound, toHttpError } from "./errors.js";
 import type { TicketBinding } from "./tickets.js";
 import type { Quine } from "./quine.js";
 import { accessFor, roleAllows, uiActions } from "./roles.js";
-import { archiveOrigin } from "./archive.js";
 import { filterTasks, filterViews, isPaged, pageTasks, sortViews, taskListQuery } from "./task-query.js";
-import { taskView as baseTaskView, taskViews as baseTaskViews, type RunView } from "./views.js";
+import { isSystemTask } from "./learning-system.js";
+import { type RunView } from "./views.js";
+import { createReadModel } from "./read-model.js";
 import { WORKER_ID_MESSAGE, WORKER_ID_PATTERN, workerReportSchema } from "./settings.js";
 import { agentEventSchema, completeResultSchema } from "./worker-service.js";
 import { exportRequest, importRequest } from "./transfer/format.js";
@@ -325,39 +327,7 @@ const MAX_BULK_IDS = 200;
 
 function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void {
   const { storage, tasks, plugins } = quine;
-  // Die Ansicht einer Aufgabe enthält auch die externen Blocker aus dem Zustand der Ticket-Annahme.
-  const externalBlockers = (id: string): Promise<string[]> => quine.intake.externalBlockersOf(id);
-  // Verlauf des Ignorierens und Ticket-Zustand „completed“ (Entscheidung 0028)
-  const ignoredLog = (id: string): ReturnType<typeof quine.ignoreLog.list> => quine.ignoreLog.list(id);
-  const ticketCompleted = (taskId: string, depId: string): boolean => quine.intake.isDependencyClosedCompleted(taskId, depId);
-  const pausedOf = (id: string): { at: string; by: string } | undefined => {
-    const entry = quine.taskPauses.get(id);
-    return entry ? { at: entry.at, by: entry.by } : undefined;
-  };
-  const archivedOf = (now: Date) => (t: Task) => archiveOrigin(t, quine.settings, now, quine.taskArchive.get(t.id));
-  // `archived`: die Regel aus archive.ts mit den Einstellungen (Projektwert vor globalem), Zeitpunkt einmal je Anfrage
-  // Auto-Merge (Entscheidung 0030): warum ein PR in `in-review` (noch) nicht automatisch gemergt wird
-  const withMerge = async (views: Awaited<ReturnType<typeof baseTaskViews>>): ReturnType<typeof baseTaskViews> => {
-    for (const view of views) {
-      const assignment = quine.settings.assignmentOf(view.projectId);
-      if (assignment.allowed.length > 0) view.workerAssignment = assignment;
-      if (view.status !== "in-review") continue;
-      const b = await quine.autoMerge.blockerOf(view.id);
-      if (b) view.autoMerge = { code: b.code, text: b.text };
-    }
-    return views;
-  };
-  const taskView = async (s: typeof storage, task: Task): ReturnType<typeof baseTaskView> => {
-    await quine.settings.load();
-    const now = new Date();
-    const [view] = await withMerge([await baseTaskView(s, task, externalBlockers, archivedOf(now), ignoredLog, ticketCompleted, pausedOf)]);
-    return view as Awaited<ReturnType<typeof baseTaskView>>;
-  };
-  const taskViews = async (s: typeof storage, list: Task[]): ReturnType<typeof baseTaskViews> => {
-    await quine.settings.load();
-    const now = new Date();
-    return withMerge(await baseTaskViews(s, list, externalBlockers, archivedOf(now), ignoredLog, ticketCompleted, pausedOf));
-  };
+  const { taskView, taskViews, project: projectDetail, projectSettings } = createReadModel(quine);
   const api = new Hono();
   // Wer legt an bzw. entscheidet? Mit auth-Plugin zählt die Sitzung (das Feld `by` im Body wird ignoriert, niemand
   // unterschreibt für andere); ohne Plugin bleibt `by` aus dem Body, und Aufgaben bekommen `createdBy: "system"`.
@@ -430,27 +400,28 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
   });
   api.patch("/users/:id", async (c) => c.json(await authService().updateUser(c.req.param("id"), await readBody(c, userPatch))));
 
+  // ---- API-Tokens (Entscheidung 0032): eigene Tokens; `admin` sieht und widerruft alle. Das Token steht nur in der Antwort von POST.
+  const tokenStore = (): NonNullable<Quine["apiTokens"]> => {
+    if (!quine.apiTokens) throw new ApiError(404, "auth_disabled", "API-Tokens gibt es nur mit einem auth-Plugin");
+    return quine.apiTokens;
+  };
+  api.get("/api-tokens", async (c) => c.json(await tokenStore().list(actorOf(c))));
+  api.post("/api-tokens", async (c) => {
+    const created = await tokenStore().create(actorOf(c), await readBody(c, createTokenBody));
+    c.header("Cache-Control", "no-store");
+    return c.json({ token: created.token, info: created.info }, 201);
+  });
+  api.delete("/api-tokens/:id", async (c) => {
+    await tokenStore().revoke(actorOf(c), c.req.param("id"));
+    return c.body(null, 204);
+  });
+
   // ---- Projekte
   api.get("/projects", async (c) => c.json(await storage.projects.list()));
   api.post("/projects", async (c) => c.json(await tasks.createProject(await readBody(c, newProject)), 201));
-  api.get("/projects/:id", async (c) => {
-    const project = await storage.projects.get(c.req.param("id"));
-    if (!project) throw notFound("Projekt", c.req.param("id"));
-    // Meldung „main rot nach Auto-Merge“ (Entscheidung 0030), solange das Projekt pausiert ist
-    await quine.settings.load();
-    const autoMergeAlert = await quine.autoMerge.alertOf(project.id);
-    const assignment = quine.settings.assignmentOf(project.id);
-    return c.json({ ...project, ...(autoMergeAlert ? { autoMergeAlert } : {}), ...(assignment.allowed.length > 0 ? { workerAssignment: assignment } : {}) });
-  });
+  api.get("/projects/:id", async (c) => c.json(await projectDetail(c.req.param("id"))));
   api.patch("/projects/:id", async (c) => c.json(await tasks.updateProject(c.req.param("id"), await readBody(c, projectPatch))));
 
-  // Einstellungen eines Projekts (Entscheidung 0021 A): Registerwerte (settings.json) und Projektfelder (Datenbank) an einem Ort.
-  const projectSettings = async (id: string) => {
-    const project = await storage.projects.get(id);
-    if (!project) throw notFound("Projekt", id);
-    const { name, automation, intakeLabel, trackerPlugin, maxParallelRuns } = project;
-    return { projectId: id, project: { name, automation, intakeLabel, trackerPlugin: trackerPlugin ?? null, maxParallelRuns }, settings: await quine.settings.projectEntries(id) };
-  };
   api.get("/projects/:id/settings", async (c) => c.json(await projectSettings(c.req.param("id"))));
   // Bekannte Wackler des Projekts (flaky.json): Name, erstes/letztes Auftreten, Zähler; nur lesend
   api.get("/projects/:id/flaky-tests", async (c) => {
@@ -481,7 +452,8 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
   // ---- Aufgaben
   api.get("/tasks", async (c) => {
     const q = query(c, taskListQuery);
-    const list = filterTasks(await storage.tasks.list(q.projectId ? { projectId: q.projectId } : {}), q);
+    // Die System-Aufgabe des Lernlaufs (Entscheidung 0033) ist nie sichtbar
+    const list = filterTasks((await storage.tasks.list(q.projectId ? { projectId: q.projectId } : {})).filter((t) => !isSystemTask(t)), q);
     // Views (Läufe, Einstellungen) erst für die vorgefilterte Menge.
     let views = filterViews(await taskViews(storage, list), q);
     // Ohne Seiten und Sortierung bleibt die Reihenfolge des Speichers wie bisher.
@@ -494,7 +466,7 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
   api.post("/tasks", async (c) => c.json(await taskView(storage, await tasks.createTask(await readBody(c, newTask), createdByOf(c))), 201));
   api.get("/tasks/:id", async (c) => {
     const task = await storage.tasks.get(c.req.param("id"));
-    if (!task) throw notFound("Aufgabe", c.req.param("id"));
+    if (!task || isSystemTask(task)) throw notFound("Aufgabe", c.req.param("id"));
     return c.json(await taskView(storage, task));
   });
   api.post("/tasks/:id/cancel", async (c) =>

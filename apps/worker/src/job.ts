@@ -1,15 +1,17 @@
 import type { AgentAdapter, AgentEvent, AgentTask, Logger, SandboxProvider, ScmProvider, Workspace } from "@quine/plugin-sdk";
-import { HttpError, isTransient, type ClaimResult, type CompleteResult, type RunningJobInfo, type ServerApi } from "./api.js";
+import { HttpError, isTransient, type ClaimResponse, type ClaimResult, type CompleteResult, type RunningJobInfo, type ServerApi } from "./api.js";
 import type { WorkerConfig } from "./config.js";
 import { MAX_CHANGED_FILES, changedFiles } from "./git-status.js";
 import { createPatch, type GitBufferRunner } from "./patch.js";
 import { Heartbeat, estimateLockMs } from "./heartbeat.js";
 import { lastLines, runChecks, type ChecksRun } from "./checks.js";
 import { runSetup } from "./setup.js";
-import { DEFAULT_CHECKS, DEFAULT_PROMPTS, DEFAULT_SETUP, DEFAULT_SKILLS, type ChecksSettings, type PromptSettings, type SetupSettings, type SkillSettings } from "./settings.js";
+import { DEFAULT_CHECKS, DEFAULT_PROMPTS, DEFAULT_SETUP, DEFAULT_SKILLS, type ChecksSettings, type PromptSettings, type SetupPhase, type SetupSettings, type SkillSettings } from "./settings.js";
 import { SKILLS_DIR, SKILLS_REF, resolveSkills, skillNamesFromLsTree } from "./skills.js";
 import { detectE2e } from "./e2e.js";
-import { MAX_REPO_PROMPT_BYTES, NEEDS_PLAN_FILE, PLAN_FILE, PLAN_REVIEW_FILE, PROMPTS_DIR, REVIEW_FILE, checklistProblem, checksFixPrompt, conflictPrompt, criticAssignment, neutralizeData, planReviewReport, planReviewSchema, planSchema, promptFor, reviewReport, reviewSchema, repoPromptPath, type PlanResult, type PromptRole, type RoleParts, type SetupState } from "./prompts.js";
+import { LEARNINGS_PATH, MAX_LEARNINGS_BYTES, parseLearnings, type LearningRule } from "./learnings.js";
+import { proposeLearnings } from "./learnings-push.js";
+import { LEARNINGS_RESULT_FILE, learnerPrompt, MAX_REPO_PROMPT_BYTES, NEEDS_PLAN_FILE, PLAN_FILE, PLAN_REVIEW_FILE, PROMPTS_DIR, REVIEW_FILE, checklistProblem, checksFixPrompt, conflictPrompt, criticAssignment, neutralizeData, planReviewReport, planReviewSchema, planSchema, promptFor, reviewReport, reviewSchema, repoPromptPath, type PlanResult, type PromptRole, type RoleParts, type SetupState } from "./prompts.js";
 import { finishMerge, startMerge, type MergeEnv, type MergeStart } from "./merge.js";
 import { PushError, PushRejectedError, SAFE_GIT_ARGS, assertCloneConfig, baseGitEnv, commitAndPush, runGit, scrubSecrets, type GitRunner } from "./push.js";
 import { authSecrets, mergeSecrets, type NamedSecret, type SecretPatternMode } from "./secrets.js";
@@ -267,7 +269,9 @@ export class JobRun {
         networkAllow: [...this.deps.networkAllow],
         gitEnv: this.auth,
       });
-      if (this.cancelReason === undefined) {
+      if (this.cancelReason === undefined && this.result.claim.learner !== undefined) {
+        done = await this.runLearner(ws, this.result.claim.learner);
+      } else if (this.cancelReason === undefined) {
         const phase = run.phase === "plan" ? "plan" : run.phase === "plan-review" ? "plan-review" : run.phase === "review" ? "review" : "build";
         const role: PromptRole = phase === "plan" ? "planner" : phase === "plan-review" ? "plan-critic" : phase === "review" ? "reviewer" : "implementer";
         if (phase === "build" && this.result.claim.fix) await this.assertPullRequestBranch(ws, this.result.claim.fix.headSha);
@@ -346,7 +350,7 @@ export class JobRun {
   }
 
   /**
-   * Vorbereitung der Sandbox (`sandbox.setupCommand`) vor dem Agent, für alle Phasen (auch review). Leerer Befehl: nichts. Schlägt der
+   * Vorbereitung der Sandbox (`sandbox.setupCommand`) vor dem Agent, für die Phasen aus `sandbox.setupFor` (Standard: nicht im Review). Leerer Befehl: nichts. Schlägt der
    * Befehl fehl, läuft der Lauf weiter; `setupFailure` und der Rückgabewert sagen es dem Agent, dem Live-Log und dem PR-Text. Das
    * Zeitlimit des Agents startet erst in `runAgent`; ein Abbruch beendet den Befehl.
    */
@@ -354,6 +358,14 @@ export class JobRun {
     const setup = this.deps.setup?.() ?? DEFAULT_SETUP;
     if (setup.command.trim() === "" || this.cancelReason !== undefined || this.limit) return "none";
     const say = (text: string): void => this.sender.push({ type: "message", text: `${SETUP_PREFIX} ${text}` });
+    // Andere Phasen als plan, plan-review und review (build, auch Fix und Konflikte) zählen wie bisher zum Bauen
+    const runPhase = this.result.claim.run.phase;
+    const phase: SetupPhase = runPhase === "plan" || runPhase === "plan-review" || runPhase === "review" ? runPhase : "build";
+    if (!setup.phases.includes(phase)) {
+      const why = phase === "review" ? "Review liest nur" : phase === "plan-review" ? "Plan-Prüfer liest nur" : "sandbox.setupFor";
+      this.sender.push({ type: "message", text: `Vorbereitung übersprungen (${why})` });
+      return "none";
+    }
     say(`läuft: ${this.scrub(firstLine(setup.command, 120))}`);
     const result = await runSetup(ws, setup.command, setup.timeoutMs, (line) => this.sender.push({ type: "message", text: `${SETUP_PREFIX} ${line}` }), {
       scrub: (t) => this.scrub(t),
@@ -585,6 +597,42 @@ export class JobRun {
    * Job ohne sie weiter; das Live-Log sagt es. Läuft vor dem Agent, einmal je Job.
    */
   private async loadRoleParts(ws: { hostPath?: string | undefined }, role: PromptRole): Promise<RoleParts> {
+    const parts = await this.loadPromptFiles(ws, role);
+    // Gelernte Regeln (Entscheidung 0033): nur mit `learning.mode` ≠ off, nie für den Prüfer des Plans; ebenfalls aus dem Standard-Branch
+    if (role === "plan-critic" || (this.result.claim.learning?.mode ?? "off") === "off") return parts;
+    const rules = await this.loadLearnings(ws);
+    return rules.length === 0 ? parts : { ...parts, learnings: rules };
+  }
+
+  /** `.quine/learnings.md` aus dem Standard-Branch (`refs/remotes/origin/HEAD`, nie Arbeitsbaum oder PR-Branch); fehlt sie oder ist sie zu groß: keine Regeln. */
+  private async loadLearnings(ws: { hostPath?: string | undefined }): Promise<LearningRule[]> {
+    const say = (text: string): void => this.sender.push({ type: "message", text: `Learnings: ${text}` });
+    const dir = ws.hostPath;
+    if (dir === undefined || dir === "") {
+      say(`${LEARNINGS_PATH} kann nicht gelesen werden (kein Klon auf dem Host)`);
+      return [];
+    }
+    const git = this.deps.git ?? runGit;
+    const spec = `refs/remotes/origin/HEAD:${LEARNINGS_PATH}`;
+    const run = (args: string[]): ReturnType<GitRunner> => this.queue.run(() => git([...SAFE_GIT_ARGS, ...args], { cwd: dir, env: baseGitEnv(), timeoutMs: 60_000 }));
+    const size = await run(["cat-file", "-s", spec]);
+    if (size.code !== 0) return []; // keine Datei: nichts zu sagen
+    const bytes = Number(size.stdout.trim());
+    if (!Number.isInteger(bytes) || bytes < 0 || bytes > MAX_LEARNINGS_BYTES) {
+      say(`${LEARNINGS_PATH} ist nicht lesbar oder größer als ${MAX_LEARNINGS_BYTES / 1024} kB und wird ignoriert`);
+      return [];
+    }
+    const blob = await run(["cat-file", "blob", spec]);
+    if (blob.code !== 0 || blob.stdout.includes("\uFFFD")) {
+      say(`${LEARNINGS_PATH} ist nicht lesbar (kein gültiger UTF-8-Text) und wird ignoriert`);
+      return [];
+    }
+    const rules = parseLearnings(blob.stdout);
+    say(`${rules.length} ${rules.length === 1 ? "Regel" : "Regeln"} aus dem Standard-Branch`);
+    return rules;
+  }
+
+  private async loadPromptFiles(ws: { hostPath?: string | undefined }, role: PromptRole): Promise<RoleParts> {
     const setting = (this.deps.prompts?.() ?? DEFAULT_PROMPTS)[role];
     let path = repoPromptPath(role);
     if (role === "plan-critic") {
@@ -621,6 +669,76 @@ export class JobRun {
       return { setting };
     }
     return { repo: blob.stdout, setting, ...(role === "plan-critic" ? { repoPath: path } : {}) };
+  }
+
+  /** Ergebnis des Vorschlags (`propose`), gesetzt von `runLearner` */
+  private proposal: CompleteResult | undefined;
+
+  /**
+   * Lernlauf (Entscheidung 0033): `analyze` startet den Agent nur lesend (Rohdaten und vorhandene Regeln als Daten), `propose` braucht
+   * keinen Agent: Der Worker schreibt `.quine/learnings.md` auf dem Learnings-Branch und pusht ihn. Gibt das `done` zurück.
+   */
+  private async runLearner(ws: Workspace & { id: string }, learner: NonNullable<ClaimResponse["learner"]>): Promise<DoneEvent | undefined> {
+    if (learner.kind === "propose") {
+      const dir = ws.hostPath;
+      if (dir === undefined || dir === "") throw new Error("Das Sandbox-Plugin nennt den Ordner des Klons auf dem Host nicht (Workspace.hostPath): Der Vorschlag ist nicht möglich");
+      const result = await proposeLearnings({
+        dir,
+        branch: learner.branch,
+        remoteUrl: await this.deps.scm.cloneUrl(this.result.claim.project.repoUrl),
+        auth: this.auth,
+        secrets: this.allSecrets(),
+        patternMode: this.deps.patternMode?.() ?? "block",
+        changes: learner.changes,
+        author: { name: this.deps.config.gitAuthorName, email: this.deps.config.gitAuthorEmail },
+        queue: (fn) => this.queue.run(fn),
+        ...(this.deps.git ? { git: this.deps.git } : {}),
+      });
+      if (result.kind === "pushed") {
+        this.proposal = { summary: "Learnings-Vorschlag gepusht", push: { branch: learner.branch, commit: result.commit } };
+        this.sender.push({ type: "message", text: `Learnings: Vorschlag auf ${learner.branch} gepusht` });
+      } else {
+        this.proposal = { summary: "Learnings unverändert", learning: { rules: [], notice: "unverändert" } };
+        this.sender.push({ type: "message", text: "Learnings: Der Vorschlag ändert die Datei nicht; es wird nichts gepusht" });
+      }
+      return { type: "done", ok: true, summary: this.proposal.summary ?? "" };
+    }
+    // analyze: nur lesend
+    await this.rememberHead(ws);
+    const existing = await this.loadLearnings(ws);
+    const prompt = learnerPrompt(learner.events, existing);
+    return this.runAgent(prompt, ws);
+  }
+
+  /** Ergebnis eines learner-Jobs: `propose` wie gemerkt, `analyze` die Datei des Agents (roh, der Server prüft); Änderungen werden verworfen, gepusht wird nie. */
+  private async learnerResult(ws: Workspace, done: { summary: string }): Promise<CompleteResult> {
+    if (this.result.claim.learner?.kind === "propose") return this.proposal ?? { summary: done.summary };
+    const learning = await this.readLearnerResult(ws);
+    await this.discardChanges(ws);
+    this.sender.push({ type: "message", text: learning.notice !== undefined ? `Lernlauf ohne Regeln: ${learning.notice}` : `Lernlauf fertig: ${learning.rules.length} Regel(n) vorgeschlagen` });
+    return { summary: done.summary, learning };
+  }
+
+  /** `learnings-result.json` wie `review.json` mit `ws.exec` lesen (nie über den Host-Pfad), höchstens 200 kB, grob prüfen (Array, höchstens 50). */
+  private async readLearnerResult(ws: Workspace): Promise<{ rules: unknown[]; notice?: string }> {
+    let read: { code: number; stdout: string };
+    try {
+      read = await ws.exec(["cat", LEARNINGS_RESULT_FILE], { timeoutMs: 30_000 });
+    } catch (error) {
+      return { rules: [], notice: `Das Ergebnis des Lernlaufs war nicht lesbar: ${firstLine(describeError(error), 200)}` };
+    }
+    if (read.code !== 0) return { rules: [], notice: "Der Agent hat kein Ergebnis geschrieben (.quine/learnings-result.json fehlt)." };
+    if (read.stdout.length > 200_000) return { rules: [], notice: "Die Datei .quine/learnings-result.json ist zu groß (über 200 kB) und wurde nicht gelesen." };
+    let json: unknown;
+    try {
+      json = JSON.parse(read.stdout);
+    } catch {
+      return { rules: [], notice: "Die Datei .quine/learnings-result.json ist kein gültiges JSON." };
+    }
+    const rules = typeof json === "object" && json !== null ? (json as { rules?: unknown }).rules : undefined;
+    if (!Array.isArray(rules)) return { rules: [], notice: "Die Datei .quine/learnings-result.json hat kein Feld \"rules\" (Liste)." };
+    if (rules.length > 50) return { rules: [], notice: "Die Datei .quine/learnings-result.json nennt mehr als 50 Regeln und wird nicht gelesen." };
+    return { rules };
   }
 
   /** Standard-Schwerpunkt des Prüfers, wenn das Repo keine Datei für ihn hat (gesetzt von `chooseCriticFile`) */
@@ -943,6 +1061,7 @@ export class JobRun {
   /** Ergebnis eines erfolgreichen Laufs: bei `plan` der Plan aus der Datei, bei `build` die geänderten Dateien als `file_change`. */
   private async successResult(ws: Workspace & { id: string }, done: { summary: string }): Promise<CompleteResult> {
     const { run } = this.result.claim;
+    if (this.result.claim.learner !== undefined) return this.learnerResult(ws, done);
     if (run.phase === "plan") return { plan: await this.readPlan(ws), summary: done.summary };
     if (run.phase === "plan-review") {
       // Nur lesend: Änderungen des Agenten (auch Commits) werden verworfen, nichts wird gepusht (0029 C)

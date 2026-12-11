@@ -59,6 +59,17 @@ export interface ServerConfig {
   logLevel: LogLevel;
   /** Grundwartezeit je Fehlversuch bei der Anmeldung in ms (wächst mit jedem Fehlversuch, höchstens 5 s); nur für Tests änderbar */
   authFailDelayMs: number;
+  /**
+   * Eigener Port nur für `/mcp` (`QUINE_MCP_PORT`, Entscheidung 0032); ohne Wert gibt es keinen MCP-Zugang. Der Tunnel zeigt auf diesen
+   * Port, nicht auf `port`: So bleiben `/api`, `/worker` und `/events` auch bei falsch eingerichtetem Tunnel intern.
+   */
+  mcpPort: number | undefined;
+  /** Adresse des MCP-Ports (`QUINE_MCP_HOST`, Standard wie `host`) */
+  mcpHost: string;
+  /** Aufrufe je Token und Fenster an `/mcp` (Standard 60); nur für Tests änderbar */
+  mcpRateLimit: number;
+  /** Fenster der Ratenbegrenzung in ms (Standard 60 s); nur für Tests änderbar */
+  mcpRateWindowMs: number;
 }
 
 export interface LoadedConfig {
@@ -139,6 +150,15 @@ function intFrom(env: Env, name: string, fallback: number, min: number): number 
   return value;
 }
 
+/** Port ohne Standard: nicht gesetzt = aus; sonst 1 bis 65535. */
+function optionalPort(env: Env, name: string): number | undefined {
+  const raw = env[name];
+  if (raw === undefined || raw.trim() === "") return undefined;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < 1 || value > 65535) throw new Error(`${name} muss eine ganze Zahl von 1 bis 65535 sein`);
+  return value;
+}
+
 /**
  * Löst die Konfiguration auf: legt den Datenordner an und lädt dort die
  * optionale `.env`. `overrides` ist für Tests (z. B. `dbPath: ":memory:"`).
@@ -178,6 +198,10 @@ export function loadConfig(processEnv: Env = process.env, overrides: Partial<Ser
     trustProxy: env["QUINE_TRUST_PROXY"]?.trim() === "1",
     logLevel: parseLogLevel(env["QUINE_LOG_LEVEL"]),
     authFailDelayMs: 400,
+    mcpPort: optionalPort(env, "QUINE_MCP_PORT"),
+    mcpHost: env["QUINE_MCP_HOST"]?.trim() || env["QUINE_HOST"] || "127.0.0.1",
+    mcpRateLimit: 60,
+    mcpRateWindowMs: 60_000,
     ...definedOnly(overrides),
   };
   if (!isLoopbackHost(config.host) && config.uiToken === undefined) {

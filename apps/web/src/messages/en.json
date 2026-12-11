@@ -960,6 +960,14 @@
       "planning": {
         "title": "Planning with reviewers",
         "description": "Reviewers rate the plan before it goes to approval and approve it automatically above a threshold (decision 0029, part C). Default: off."
+      },
+      "learning": {
+        "title": "Project knowledge",
+        "description": "Quine collects rejections, review findings, change requests, CI causes and aborts of the project and proposes rules from them as a pull request for .quine/learnings.md (decision 0033, building block A). Approved rules go into the prompts as data; they never override fixed rules."
+      },
+      "mcp": {
+        "title": "MCP access",
+        "description": "Access for MCP clients (e.g. a connector in Claude) at /mcp, only with a personal API token (decision 0032). Default: off."
       }
     },
     "title": "Settings",
@@ -1044,6 +1052,15 @@
       "label": "Setup command",
       "description": "Shell command that runs in the sandbox after cloning and before the agent, e.g. pnpm install --frozen-lockfile, so the agent can run tests and the typecheck. Empty: no setup. Runs only in the sandbox, without credentials. If it fails, the run continues (with “Worker enforces checks” it ends before the push). Only people who may change project settings can set it."
     },
+    "sandbox_setupFor": {
+      "label": "Setup in phases",
+      "description": "Which runs execute the setup command. Default: planning, building and fixing, not review, because the review agent only reads the diff and runs no tests (often saves minutes per review). The plan critic also runs without setup. Choose “All phases” if reviews or plan critics depend on installed dependencies, e.g. project skills. Conflict and fix runs count as building.",
+      "options": {
+        "without_review": "Planning, building and fixing",
+        "build_only": "Building and fixing only",
+        "all": "All phases (including plan critic and review)"
+      }
+    },
     "sandbox_setupTimeoutMinutes": {
       "label": "Setup time limit (minutes)",
       "description": "If the setup command takes longer, the worker stops it and the setup counts as failed. Stored in minutes."
@@ -1121,6 +1138,32 @@
     "planningLimit": {
       "off": "Reviewers off: the plan goes straight to approval as before.",
       "text": "At most {runs} review runs per task ({critics} × ({rounds} + 1)); with revisions up to {planRuns} planner runs are added."
+    },
+    "learning_mode": {
+      "label": "Project knowledge (learnings)",
+      "description": "Off: Quine collects nothing, makes no suggestions and uses no learnings. Suggest via pull request (default): Quine collects raw data, condenses it in a read-only learning run and proposes new rules as a pull request for .quine/learnings.md; the pull request is never merged automatically. Use only: Quine uses the existing .quine/learnings.md from the default branch in prompts and makes no suggestions (raw data is still collected so that switching later does not start from zero).",
+      "options": {
+        "off": "Off",
+        "suggest": "Suggest via pull request",
+        "use-only": "Use only"
+      }
+    },
+    "learning_minEvents": {
+      "label": "Minimum new events for a learning run",
+      "description": "A learning run only starts once at least this many new events have been collected since the last run."
+    },
+    "learning_interval": {
+      "label": "Interval between learning runs",
+      "description": "At most one learning run per project in this interval (default 24 hours)."
+    },
+    "mcp_enabled": {
+      "label": "Enable MCP access",
+      "description": "On: the server answers MCP requests at /mcp (only on the port QUINE_MCP_PORT), using personal API tokens and the permissions of the user. Off (default): /mcp answers 404."
+    },
+    "mcp_write": {
+      "label": "MCP: allow write tools",
+      "description": "On: MCP tools may also change things, not only read. No effect yet: write tools only arrive with part B of decision 0032. Off (default): read only.",
+      "notYetEffective": "Write MCP tools only arrive with part B of decision 0032."
     }
   },
   "plugins": {
@@ -1271,6 +1314,43 @@
       "randomId": "Random identifier: assignments only survive a restart with a fixed identifier (QUINE_WORKER_ID).",
       "neverReported": "Assigned but never reported",
       "neverReportedHint": "These identifiers are in a project's list but have not reported since the server started."
+    }
+  },
+  "apiTokens": {
+    "menu": "API tokens",
+    "title": "API tokens",
+    "intro": "Personal tokens for MCP clients, for example a connector in Claude (decision 0032). A token has at most your permissions, expires after at most 90 days and can be revoked at any time. Quine stores only a hash, not the token.",
+    "noAuthPlugin": "API tokens need an active auth plugin: they belong to a signed-in user.",
+    "createTitle": "Create token",
+    "name": "Name",
+    "namePlaceholder": "e.g. Claude connector",
+    "role": "Maximum role",
+    "days": "Valid (days, at most 90)",
+    "roleHint": "The maximum role cannot exceed your own role. If your role is lowered later or your account is blocked, this applies to all your tokens immediately.",
+    "create": "Create token",
+    "creating": "Creating …",
+    "created": "Token created.",
+    "shownOnce": "Token “{name}”: copy it now, it is shown only this once.",
+    "shownHint": "Send it as the header “Authorization: Bearer <token>”. Never share it and never put it into tickets, chats or repos.",
+    "copy": "Copy",
+    "copied": "Copied",
+    "none": "There are no tokens yet.",
+    "colName": "Name",
+    "colOwner": "Owner",
+    "colRole": "Maximum role",
+    "colExpires": "Expires",
+    "colLastUsed": "Last used",
+    "colAction": "Action",
+    "expired": "expired",
+    "neverUsed": "never",
+    "confirmRevoke": "Revoke token “{name}”? Clients using this token lose access immediately.",
+    "revoke": "Revoke",
+    "revoked": "Token revoked.",
+    "error": {
+      "name": "The name is required (at most 100 characters).",
+      "role": "The maximum role must not exceed your own role.",
+      "days": "The validity must be between 1 and 90 days.",
+      "missing": "It is missing which token should be revoked."
     }
   }
 }

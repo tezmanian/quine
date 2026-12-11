@@ -229,7 +229,7 @@ describe("Projektteile aus Repo und Einstellungen im Worker", () => {
 
   it("liest mit sicheren Git-Argumenten im Klon auf dem Host (nie über den Arbeitsbaum)", async () => {
     const { s } = await run({ main: { ".quine/prompts/planner.md": "A" } });
-    const reads = s.gitCalls.filter((c) => c.args.includes("cat-file"));
+    const reads = s.gitCalls.filter((c) => c.args.includes("cat-file") && c.args.some((a) => a.includes(".quine/prompts/")));
     expect(reads.length).toBeGreaterThanOrEqual(2);
     for (const c of reads) {
       expect(c.args).toEqual(expect.arrayContaining(["-c", "core.hooksPath=/dev/null"]));
