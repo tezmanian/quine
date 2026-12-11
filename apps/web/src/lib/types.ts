@@ -99,9 +99,9 @@ export interface PluginConfigView {
 }
 
 /** Lauf, wie `GET /api/runs/:id` ihn liefert: mit Angabe zum Patch (Datei im Datenordner des Servers) oder `null`. */
-/** `model` und `effort`: womit der Server den Lauf vergeben hat (fehlt: Standard des Agents oder ältere Läufe) */
+/** `model`, `effort`: womit der Server den Lauf vergeben hat (fehlt: Standard des Agents oder ältere Läufe); `agentId`, `role`, `hash`, `projectId`: Agent und Hash seiner Konfiguration (Entscheidung 0036 A) */
 /** `usage`: letzte Meldung des Agenten zu Tokens, Kosten und Modellen (Entscheidung 0035); keine Anzeige in der Web-UI vor Baustein B */
-export type RunView = Run & { usage?: { stage: string; at: string; tokens?: number; costUsd?: number; models?: { model: string; input?: number; output?: number; cacheRead?: number; cacheWrite?: number; costUsd?: number }[] } | null; patch: { bytes: number; createdAt: string } | null; model?: string; effort?: "low" | "medium" | "high" };
+export type RunView = Run & { usage?: { stage: string; at: string; tokens?: number; costUsd?: number; models?: { model: string; input?: number; output?: number; cacheRead?: number; cacheWrite?: number; costUsd?: number }[] } | null; patch: { bytes: number; createdAt: string } | null; model?: string; effort?: "low" | "medium" | "high"; projectId?: string; role?: string; agentId?: string; hash?: string };
 
 export type { AgentEvent, Plan, Project, Run, Task };
 
@@ -143,7 +143,7 @@ export interface StringSettingDef extends SettingDefBase {
   type: "string";
   default: string;
   maxLength: number;
-  format?: "repo-path" | "skill-list" | "worker-list" | "model-name";
+  format?: "repo-path" | "skill-list" | "worker-list" | "model-name" | "path-list";
   /** Mehrzeiliger Text (Textarea) */
   multiline?: boolean;
 }
@@ -319,6 +319,7 @@ export type UiActionName =
   | "manageProjects"
   | "configurePlugins"
   | "saveSettings"
+  | "configureAgents"
   | "checkNetwork"
   | "deletePatch"
   | "manageUsers"
@@ -467,7 +468,7 @@ export interface ImportCounts {
 }
 
 export interface SkippedEntry {
-  kind: "project" | "task" | "plan" | "run" | "user" | "plugin";
+  kind: "project" | "task" | "plan" | "run" | "user" | "plugin" | "agent";
   id: string;
   reason: string;
 }
@@ -531,3 +532,8 @@ export interface PlanReviewView {
   humanReasons: string[];
   reviews: PlanReviewEntry[];
 }
+
+/** Abgleich der Skills eines Agenten mit dem Repo (Entscheidung 0036 A): Stand des zuletzt gelaufenen Jobs im Standard-Branch; `known: false` = noch nicht geprüft */
+export type AgentSkillsCheck = { available: string[]; missing: string[]; known: boolean; checkedAt?: string };
+/** Vom Worker gemeldete Skill-Ordner und -Namen des Projekts (`GET /api/projects/:id/agents`, Feld `skillSources`) */
+export type ProjectSkillSources = { paths: string[]; names: string[] };

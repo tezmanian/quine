@@ -20,12 +20,14 @@ import { ROUTE_ACCESS, accessFor, roleAllows, uiActions } from "./roles.js";
 import { filterTasks, filterViews, isPaged, pageTasks, sortViews, taskListQuery } from "./task-query.js";
 import { isSystemTask } from "./learning-system.js";
 import { type RunView } from "./views.js";
+import { mountAgents } from "./agents-api.js";
 import { aggregate } from "./run-usage.js";
 import { createReadModel } from "./read-model.js";
 import { WORKER_ID_MESSAGE, WORKER_ID_PATTERN, workerReportSchema } from "./settings.js";
 import { agentEventSchema, completeResultSchema } from "./worker-service.js";
 import { learningOverviewSchema } from "./learning.js";
 import { exportRequest, importRequest } from "./transfer/format.js";
+import { skillsReportSchema } from "./project-skills.js";
 
 // ---------------------------------------------------------------------------
 // Hilfen
@@ -423,6 +425,9 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
     return c.body(null, 204);
   });
 
+  // ---- Agenten (Entscheidung 0036, Baustein A)
+  mountAgents(api, quine, actorOf);
+
   // ---- Projekte
   api.get("/projects", async (c) => c.json(await storage.projects.list()));
   api.post("/projects", async (c) => c.json(await tasks.createProject(await readBody(c, newProject)), 201));
@@ -785,6 +790,7 @@ function mountWorker(app: Hono, quine: Quine, token: string): void {
     const data = await readRaw(c, quine.patches.maxBytes);
     return c.json(await worker.acceptPatch(c.req.param("id"), lockToken, data));
   });
+  api.post("/jobs/:id/skills", async (c) => c.json(await worker.acceptSkills(c.req.param("id"), await readBody(c, skillsReportSchema))));
   api.post("/jobs/:id/fail", async (c) => c.json(await worker.fail(c.req.param("id"), await readBody(c, failBody))));
 
   app.route("/worker", api);

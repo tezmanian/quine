@@ -88,6 +88,14 @@ export const ROUTE_ACCESS: Readonly<Record<string, Access>> = {
   "PATCH /api/projects/:id/settings": "admin",
   "PUT /api/plugins/*": "admin",
   "DELETE /api/runs/:id/patch": "admin",
+  // Agenten (Entscheidung 0036): Standards nur admin; je Projekt vorerst admin (mit #63/#287 `agents.configure`)
+  "GET /api/agent-defaults": "admin",
+  "PUT /api/agent-defaults": "admin",
+  "GET /api/projects/:id/agents": "admin",
+  "PUT /api/projects/:id/agents": "admin",
+  "POST /api/projects/:id/agents": "admin",
+  "POST /api/projects/:id/agents/:agentId/reset": "admin",
+  "DELETE /api/projects/:id/agents/:agentId": "admin",
   // Export (Entscheidung 0024): liest auch Benutzer und Plugin-Konfiguration
   "POST /api/export": "admin",
   // Import (Entscheidung 0024): legt Projekte, Aufgaben, Einstellungen, Plugin-Konfiguration und Benutzer an
@@ -141,6 +149,7 @@ export const UI_ACTIONS = {
   checkNetwork: ["POST /api/workers/net-check"],
   deletePatch: ["DELETE /api/runs/:id/patch"],
   manageUsers: ["GET /api/users", "PATCH /api/users/:id", "POST /api/users", "POST /api/users/:id/password-reset"],
+  configureAgents: ["PUT /api/agent-defaults", "PUT /api/projects/:id/agents", "POST /api/projects/:id/agents", "POST /api/projects/:id/agents/:agentId/reset", "DELETE /api/projects/:id/agents/:agentId"],
   transferData: ["POST /api/export", "POST /api/import/preview", "POST /api/import"],
 } as const satisfies Record<string, readonly string[]>;
 

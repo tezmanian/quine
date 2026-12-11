@@ -62,7 +62,7 @@ export interface StringSettingDef extends BaseDef {
   type: "string";
   default: string;
   maxLength: number;
-  format?: "repo-path" | "skill-list" | "worker-list" | "model-name";
+  format?: "repo-path" | "skill-list" | "worker-list" | "model-name" | "path-list";
   /** Mehrzeiliger Text (Textarea in der UI); nicht getrimmt oder verändert */
   multiline?: boolean;
   schema: z.ZodType<string>;
@@ -203,6 +203,28 @@ export function validateSkillList(value: string): string | null {
   return null;
 }
 
+/** Höchstzahl der Ordner in `skills.paths` */
+export const MAX_SKILL_PATHS = 5;
+export const DEFAULT_SKILL_PATHS = ".claude/skills, .agents/skills";
+
+/** Komma-Liste von Repo-Pfaden (`skills.paths`) → Pfade (getrimmt, ohne Duplikate, Reihenfolge bleibt) */
+export function parsePathList(value: string): string[] {
+  return [...new Set(value.split(",").map((p) => p.trim()).filter((p) => p !== ""))];
+}
+
+/** Prüft `skills.paths`: nicht leer, höchstens ${MAX_SKILL_PATHS} Ordner, jeder ein gültiger relativer Repo-Pfad (kein `..`). Liefert die Meldung oder `null`. */
+export function validatePathList(value: string): string | null {
+  const parts = value.split(",").map((p) => p.trim());
+  if (parts.some((p) => p === "")) return "Die Liste darf keine leeren Einträge enthalten";
+  if (new Set(parts).size !== parts.length) return "Ein Ordner steht doppelt in der Liste";
+  if (parts.length > MAX_SKILL_PATHS) return `Höchstens ${MAX_SKILL_PATHS} Ordner`;
+  for (const part of parts) {
+    const reason = validateRepoPath(part);
+    if (reason) return `${JSON.stringify(part.slice(0, 40))}: ${reason}`;
+  }
+  return null;
+}
+
 /** Gültige Worker-Kennung (gleiche Regel wie `workerId` der Meldung) */
 export const WORKER_ID_PATTERN = /^[A-Za-z0-9_-]{1,100}$/;
 export const WORKER_ID_MESSAGE = "Ungültige Worker-Kennung (1 bis 100 Zeichen: A-Z, a-z, 0-9, _ und -)";
@@ -272,10 +294,10 @@ export function stringSetting({ messages, maxLength = MAX_REPO_PATH_LENGTH, ...d
   const message = messages?.string ?? `${def.key} muss ein Text sein`;
   const base = z.string({ invalid_type_error: message, required_error: message }).max(maxLength, messages?.max ?? `${def.key} darf höchstens ${maxLength} Zeichen lang sein`);
   const schema: z.ZodType<string> =
-    def.format === "repo-path" || def.format === "skill-list" || def.format === "worker-list" || def.format === "model-name"
+    def.format === "repo-path" || def.format === "path-list" || def.format === "skill-list" || def.format === "worker-list" || def.format === "model-name"
       ? base.superRefine((value, ctx) => {
           const reason =
-            def.format === "skill-list" ? validateSkillList(value) : def.format === "worker-list" ? validateWorkerList(value) : def.format === "model-name" ? validateModelName(value) : validateRepoPath(value);
+            def.format === "skill-list" ? validateSkillList(value) : def.format === "path-list" ? validatePathList(value) : def.format === "worker-list" ? validateWorkerList(value) : def.format === "model-name" ? validateModelName(value) : validateRepoPath(value);
           if (reason) ctx.addIssue({ code: z.ZodIssueCode.custom, message: `${def.key}: ${reason}` });
         })
       : base;
@@ -749,6 +771,18 @@ export const REGISTRY: readonly SettingDef[] = [
       "Skills aus .claude/skills/ im Standard-Branch für die Rolle plan-critic: all (Standard) = alle, none = keine, sonst eine Komma-Liste von Skill-Namen. Namen, die es im Standard-Branch nicht gibt, werden im Live-Log gemeldet und übergangen. Skills aus dem PR-Branch gelten nie.",
     section: "skills",
     messages: { string: "skills.plan-critic muss ein Text sein", max: "skills.plan-critic darf höchstens 1000 Zeichen lang sein" },
+  }),
+  stringSetting({
+    key: "skills.paths",
+    scope: "project",
+    default: DEFAULT_SKILL_PATHS,
+    maxLength: 1000,
+    format: "path-list",
+    label: "Skill-Ordner im Repo",
+    description:
+      "Ordner im Repo, in denen der Worker Skills im Standard-Branch sucht (<ordner>/<name>/SKILL.md): eine Komma-Liste relativer Pfade, höchstens 5, ohne `..`. Bei gleichem Namen gewinnt der erste Ordner; der Worker meldet das im Live-Log. Standard: .claude/skills, .agents/skills. Skills aus dem PR-Branch gelten nie. Hinweis: Das Agent-Plugin claude-code legt derzeit nur Skills aus .claude/skills bereit.",
+    section: "skills",
+    messages: { string: "skills.paths muss ein Text sein", max: "skills.paths darf höchstens 1000 Zeichen lang sein" },
   }),
   intSetting({
     key: "planning.critics",
@@ -1585,6 +1619,11 @@ export class SettingsService {
   /** Verlauf eines Projekts (neueste zuerst); ohne Verlauf leer. */
   async historyOf(projectId: Id): Promise<HistoryEntry[]> {
     return (await this.history?.list(projectId)) ?? [];
+  }
+
+  /** Trägt Änderungen an den Agenten eines Projekts in den Verlauf ein (Schlüssel `agents:<id>`, nie ein Text, nur Länge des Prompts). */
+  async recordAgentChanges(projectId: Id, changes: { agentId: string; action: "set" | "reset"; promptLength?: number }[], actor: Actor | undefined): Promise<void> {
+    await this.recordHistory({ [projectId]: changes.map((c) => ({ key: `agents:${c.agentId}`, action: c.action, ...(c.promptLength === undefined ? {} : { length: c.promptLength }), by: "", byId: "", at: "" })) }, actor);
   }
 
   private async recordHistory(entries: Record<Id, HistoryEntry[]>, actor: Actor | undefined): Promise<void> {
