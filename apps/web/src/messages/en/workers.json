@@ -30,7 +30,8 @@
       "values": "Effective values",
       "jobs": "Jobs",
       "net": "Sandbox network",
-      "concurrency": "Concurrent jobs"
+      "concurrency": "Concurrent jobs",
+      "disk": "Disk space"
     },
     "status": {
       "reachable": "reachable",
@@ -105,5 +106,18 @@
       "neverReported": "Assigned but never reported",
       "neverReportedHint": "These identifiers are in a project's list but have not reported since the server started."
     }
+  },
+  "disk": {
+    "unknown": "Not reported",
+    "label": {
+      "docker": "Docker data folder",
+      "data": "Data folder",
+      "other": "Storage"
+    },
+    "entry": "{label}: {free} free of {total} ({percent} %)",
+    "stopped": "Low disk space: this worker accepts no new jobs until space is free again.",
+    "needsYou": "Worker {worker}: low disk space",
+    "cleanup": "Cleaned up: {removed} removed, {failed} failed",
+    "cleanupLast": "last run: {at}"
   }
 }

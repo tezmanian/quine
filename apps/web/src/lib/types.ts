@@ -313,10 +313,21 @@ export interface WorkerSettingsReport {
   jobs: { jobId: string; runId: string; taskId: string; kind: string; startedAt: string }[];
   /** Ergebnis des Selbsttests des Sandbox-Netzes; fehlt, solange der Worker keins gemeldet hat (ältere Worker nie) */
   sandboxNet?: SandboxNetReport;
+  /** Freier Platz des Workers (nur Labels docker und data); fehlt bei älteren Workern */
+  disk?: WorkerDiskReport;
+  /** Zähler des Aufräumens verwaister Sandboxes; fehlt bei älteren Workern */
+  sandboxCleanup?: { removedTotal: number; failedTotal: number; lastSweepAt?: string };
   /** Vom Server berechnet: letzte Meldung jünger als 5 Minuten */
   reachable: boolean;
   /** In der UI für diesen Worker gesetzte Kapazität (`null` = nicht gesetzt; fehlt bei älteren Servern) */
   concurrencyUi?: number | null;
+}
+
+/X = unter der Grenze, der Worker holt keine Jobs */
+export interface WorkerDiskReport {
+  entries: { label: string; freeBytes: number; totalBytes: number; freePercent: number }[];
+  accepting: boolean;
+  minFreePercent?: number;
 }
 
 export type SandboxNetReason = "not-allowed" | "not-public" | "dns" | "timeout" | "port" | "error" | "not-checked";
