@@ -87,6 +87,7 @@ export const ROUTE_ACCESS: Readonly<Record<string, Access>> = {
   "PATCH /api/workers/:id/settings": "admin",
   "PATCH /api/projects/:id/settings": "admin",
   "PUT /api/plugins/*": "admin",
+  "POST /api/plugins/@quine/plugin-auth-local/first-admin": "admin",
   "DELETE /api/runs/:id/patch": "admin",
   // Agenten (Entscheidung 0036): Standards nur admin; je Projekt vorerst admin (mit #63/#287 `agents.configure`)
   "GET /api/agent-defaults": "admin",
@@ -144,7 +145,7 @@ export const UI_ACTIONS = {
   archiveTask: ["POST /api/tasks/:id/archive", "POST /api/tasks/:id/unarchive", "POST /api/tasks/archive", "POST /api/tasks/unarchive"],
   requestChanges: ["POST /api/tasks/:id/request-changes"],
   manageProjects: ["POST /api/projects", "PATCH /api/projects/:id", "PATCH /api/projects/:id/settings"],
-  configurePlugins: ["PUT /api/plugins/*"],
+  configurePlugins: ["PUT /api/plugins/*", "POST /api/plugins/@quine/plugin-auth-local/first-admin"],
   saveSettings: ["PATCH /api/settings", "PATCH /api/workers/:id/settings"],
   checkNetwork: ["POST /api/workers/net-check"],
   deletePatch: ["DELETE /api/runs/:id/patch"],

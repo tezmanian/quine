@@ -203,6 +203,7 @@ const newLocalUser = z
     role: z.enum(["admin", "member", "viewer"]),
   })
   .strict();
+const firstAdminBody = z.object({ login: z.string().max(200), password: z.string().max(10_000) }).strict();
 const passwordBody = z.object({ oldPassword: z.string().max(10_000), newPassword: z.string().max(10_000) }).strict();
 
 /** Solange `mustChange` gilt (Entscheidung 0023), sind nur diese Routen offen. */
@@ -728,6 +729,14 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
   // ---- Plugins (Namen enthalten "/", deshalb Pfad von Hand zerlegen; %2F wird ebenfalls verstanden)
   api.get("/plugins", (c) => c.json(plugins.list()));
   api.get("/plugins/*", (c) => c.json(plugins.getConfig(pluginNameFromPath(c.req.path))));
+  // Erster Admin (Aussperr-Schutz): nur ohne wirksames auth-Plugin (dann gilt UI-Token/QUINE_WEB_PASSWORD als Sitzung) und nur ohne Benutzer.
+  api.post("/plugins/@quine/plugin-auth-local/first-admin", async (c) => {
+    const { login, password } = await readBody(c, firstAdminBody);
+    if (quine.auth) throw new ApiError(409, "auth_active", "Ein auth-Plugin ist schon wirksam");
+    const created = await quine.firstAdmin(login, password);
+    c.header("Cache-Control", "no-store");
+    return c.json({ login: created.login, restartRequired: true }, 201);
+  });
   api.put("/plugins/*", async (c) => c.json(plugins.setConfig(pluginNameFromPath(c.req.path), await readBody(c, configBody))));
 
   app.route("/api", api);

@@ -55,7 +55,12 @@
     "taskRestored": "Task restored",
     "answered": "Answer saved: Quine keeps planning",
     "proceeded": "Quine keeps planning with the assumptions",
-    "aborted": "Task cancelled"
+    "aborted": "Task cancelled",
+    "adminLoginRequired": "Please enter a login for the first admin",
+    "adminPasswordShort": "The password must be at least 12 characters long",
+    "adminPasswordMismatch": "The two passwords do not match",
+    "adminNeeded": "Create the admin first: without one, nobody could sign in any more. Nothing was switched on.",
+    "savedWithAdmin": "Admin created and saved. After the server restarts, sign-in with user and password applies."
   },
   "nav": {
     "board": "Board",
