@@ -42,6 +42,7 @@ test("Filter „Blockiert“ zeigt nur blockierte Karten", async ({ page, reques
 
   await page.getByLabel("Aufgaben suchen").fill("gibt-es-nicht");
   await page.getByLabel("Aufgaben suchen").press("Enter");
+  await expect(page).toHaveURL(/\/board\?/);
   await expect(page.getByTestId("board-no-match")).toContainText("Keine Aufgabe passt");
   await page.getByRole("link", { name: "Filter zurücksetzen" }).click();
   await expect(page).not.toHaveURL(/filter=|q=/);
