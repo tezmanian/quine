@@ -1039,6 +1039,15 @@
       "label": "Vorbereitungsbefehl",
       "description": "Shell-Befehl, der nach dem Klonen und vor dem Agent in der Sandbox läuft, z. B. pnpm install --frozen-lockfile, damit der Agent Tests und Typecheck ausführen kann. Leer: keine Vorbereitung. Läuft nur in der Sandbox, ohne Zugangsdaten. Schlägt er fehl, läuft der Lauf weiter (bei „Worker erzwingt Prüfung“ endet er vor dem Push). Nur wer Projekteinstellungen ändern darf, kann ihn setzen."
     },
+    "sandbox_setupFor": {
+      "label": "Vorbereitung in Phasen",
+      "description": "In welchen Läufen der Vorbereitungsbefehl läuft. Standard: beim Planen, Bauen und Reparieren, nicht im Review, denn der Review-Agent liest nur den Diff und startet keine Tests (das spart oft Minuten je Review). Auch der Plan-Prüfer läuft ohne Vorbereitung. Wählen Sie „Alle Phasen“, wenn Reviews oder Plan-Prüfer auf installierte Abhängigkeiten angewiesen sind, z. B. Projekt-Skills. Konflikt- und Reparaturläufe zählen zum Bauen.",
+      "options": {
+        "without_review": "Planen, Bauen und Reparieren",
+        "build_only": "Nur Bauen und Reparieren",
+        "all": "Alle Phasen (auch Plan-Prüfer und Review)"
+      }
+    },
     "sandbox_setupTimeoutMinutes": {
       "label": "Zeitgrenze der Vorbereitung (Minuten)",
       "description": "Dauert der Vorbereitungsbefehl länger, bricht der Worker ihn ab; die Vorbereitung gilt dann als fehlgeschlagen. Gespeichert wird in Minuten."

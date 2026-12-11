@@ -43,7 +43,7 @@ describe("Register: neue Einstellung nur per Eintrag", () => {
     const h = await setup({ settingsRegistry: registry });
     const p = await h.project();
     const get = await h.api<ProjectSettings>("GET", `/api/projects/${p.id}/settings`);
-    expect(get.json.settings.map((s) => s.key)).toEqual(["snapshot.intervalMs", "snapshot.retentionDays", "snapshot.retentionDaysFailed", "snapshot.cleanup", "checks.mode", "checks.command", "checks.maxRounds", "checks.timeoutMinutes", "sandbox.setupCommand", "sandbox.setupTimeoutMinutes", "ci.maxFixAttempts", "ci.foreignRerun", "ci.packageDirs", "fix.maxRuns", "conflicts.autoResolve", "secrets.patterns", "project.paused", "deps.planEarly", "decisions.record", "decisions.path", "prompts.planner", "prompts.implementer", "prompts.reviewer", "prompts.plan-critic", "skills.planner", "skills.implementer", "skills.reviewer", "skills.plan-critic", "planning.critics", "planning.threshold", "planning.maxRounds", "planning.autoApprove.autopilot", "planning.autoApprove.semiAuto", "planning.alwaysHuman", "review.agent", "review.changes", "review.fixRounds", "merge.auto", "merge.maxPerDay", "merge.alwaysHuman", "workers.allowed", "board.archiveAfterDays", "board.maxCards", "board.archive.done", "board.archive.failed", "board.archive.cancelled", "board.archive.rejected", "test.retries", "test.budget"]);
+    expect(get.json.settings.map((s) => s.key)).toEqual(["snapshot.intervalMs", "snapshot.retentionDays", "snapshot.retentionDaysFailed", "snapshot.cleanup", "checks.mode", "checks.command", "checks.maxRounds", "checks.timeoutMinutes", "sandbox.setupCommand", "sandbox.setupTimeoutMinutes", "sandbox.setupFor", "ci.maxFixAttempts", "ci.foreignRerun", "ci.packageDirs", "fix.maxRuns", "conflicts.autoResolve", "secrets.patterns", "project.paused", "deps.planEarly", "decisions.record", "decisions.path", "prompts.planner", "prompts.implementer", "prompts.reviewer", "prompts.plan-critic", "skills.planner", "skills.implementer", "skills.reviewer", "skills.plan-critic", "planning.critics", "planning.threshold", "planning.maxRounds", "planning.autoApprove.autopilot", "planning.autoApprove.semiAuto", "planning.alwaysHuman", "review.agent", "review.changes", "review.fixRounds", "merge.auto", "merge.maxPerDay", "merge.alwaysHuman", "workers.allowed", "board.archiveAfterDays", "board.maxCards", "board.archive.done", "board.archive.failed", "board.archive.cancelled", "board.archive.rejected", "test.retries", "test.budget"]);
 
     for (const [value, text] of [[1, "mindestens 2"], [6, "höchstens 5"], [2.5, "ganze Zahl"], ["3", "muss eine Zahl sein"]] as const) {
       const bad = await h.api<ErrorReply>("PATCH", `/api/projects/${p.id}/settings`, { "test.retries": value });
@@ -250,7 +250,7 @@ describe("GET/PATCH /api/projects/:id/settings", () => {
     const r = await h.api<ProjectSettings>("GET", `/api/projects/${p.id}/settings`);
     expect(r.status).toBe(200);
     expect(r.json.project).toEqual({ name: "Alpha", automation: "autopilot", intakeLabel: "bitte", trackerPlugin: null, maxParallelRuns: 5 });
-    expect(r.json.settings.map((s) => s.key)).toEqual(["snapshot.intervalMs", "snapshot.retentionDays", "snapshot.retentionDaysFailed", "snapshot.cleanup", "checks.mode", "checks.command", "checks.maxRounds", "checks.timeoutMinutes", "sandbox.setupCommand", "sandbox.setupTimeoutMinutes", "ci.maxFixAttempts", "ci.foreignRerun", "ci.packageDirs", "fix.maxRuns", "conflicts.autoResolve", "secrets.patterns", "project.paused", "deps.planEarly", "decisions.record", "decisions.path", "prompts.planner", "prompts.implementer", "prompts.reviewer", "prompts.plan-critic", "skills.planner", "skills.implementer", "skills.reviewer", "skills.plan-critic", "planning.critics", "planning.threshold", "planning.maxRounds", "planning.autoApprove.autopilot", "planning.autoApprove.semiAuto", "planning.alwaysHuman", "review.agent", "review.changes", "review.fixRounds", "merge.auto", "merge.maxPerDay", "merge.alwaysHuman", "workers.allowed", "board.archiveAfterDays", "board.maxCards", "board.archive.done", "board.archive.failed", "board.archive.cancelled", "board.archive.rejected"]); // worker.* nur global
+    expect(r.json.settings.map((s) => s.key)).toEqual(["snapshot.intervalMs", "snapshot.retentionDays", "snapshot.retentionDaysFailed", "snapshot.cleanup", "checks.mode", "checks.command", "checks.maxRounds", "checks.timeoutMinutes", "sandbox.setupCommand", "sandbox.setupTimeoutMinutes", "sandbox.setupFor", "ci.maxFixAttempts", "ci.foreignRerun", "ci.packageDirs", "fix.maxRuns", "conflicts.autoResolve", "secrets.patterns", "project.paused", "deps.planEarly", "decisions.record", "decisions.path", "prompts.planner", "prompts.implementer", "prompts.reviewer", "prompts.plan-critic", "skills.planner", "skills.implementer", "skills.reviewer", "skills.plan-critic", "planning.critics", "planning.threshold", "planning.maxRounds", "planning.autoApprove.autopilot", "planning.autoApprove.semiAuto", "planning.alwaysHuman", "review.agent", "review.changes", "review.fixRounds", "merge.auto", "merge.maxPerDay", "merge.alwaysHuman", "workers.allowed", "board.archiveAfterDays", "board.maxCards", "board.archive.done", "board.archive.failed", "board.archive.cancelled", "board.archive.rejected"]); // worker.* nur global
   });
 
   it("ändert Projektfelder über updateProject und Registerwerte in einem Aufruf", async () => {
@@ -607,7 +607,8 @@ describe("sandbox.*", () => {
     expect(r.json.sections.find((s) => s.id === "sandbox")?.title).toBe("Vorbereitung der Sandbox");
     expect(r.json.registry.find((e) => e.key === "sandbox.setupCommand")).toMatchObject({ scope: "project", type: "string", default: "", maxLength: 1000, section: "sandbox" });
     expect(r.json.registry.find((e) => e.key === "sandbox.setupTimeoutMinutes")).toMatchObject({ scope: "project", type: "int", min: 1, max: 120, default: 10, unit: "count", section: "sandbox" });
-    for (const k of ["sandbox.setupCommand", "sandbox.setupTimeoutMinutes"]) expect(r.json.global).not.toHaveProperty(k);
+    expect(r.json.registry.find((e) => e.key === "sandbox.setupFor")).toMatchObject({ scope: "project", type: "choice", options: ["without_review", "build_only", "all"], default: "without_review", section: "sandbox" });
+    for (const k of ["sandbox.setupCommand", "sandbox.setupTimeoutMinutes", "sandbox.setupFor"]) expect(r.json.global).not.toHaveProperty(k);
   });
 
   it("ungültige Werte: 400; Grenzen werden gespeichert", async () => {
@@ -618,12 +619,13 @@ describe("sandbox.*", () => {
       ["sandbox.setupTimeoutMinutes", 121, "sandbox.setupTimeoutMinutes darf höchstens 120 sein"],
       ["sandbox.setupCommand", "x".repeat(1001), "sandbox.setupCommand darf höchstens 1000 Zeichen lang sein"],
       ["sandbox.setupCommand", 5, "sandbox.setupCommand muss ein Text sein"],
+      ["sandbox.setupFor", "review", "sandbox.setupFor muss without_review, build_only oder all sein"],
     ] as const) {
       const r = await patch(h, p.id, { [key]: bad });
       expect(r.status).toBe(400);
       expect(r.json.error.message).toContain(text);
     }
-    const ok = await patch(h, p.id, { "sandbox.setupCommand": "x".repeat(1000), "sandbox.setupTimeoutMinutes": 120 });
+    const ok = await patch(h, p.id, { "sandbox.setupCommand": "x".repeat(1000), "sandbox.setupTimeoutMinutes": 120, "sandbox.setupFor": "all" });
     expect(ok.status).toBe(200);
   });
 });
