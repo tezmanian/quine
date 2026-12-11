@@ -336,7 +336,7 @@ export class JobRun {
           const prompt =
             conflictFix && merge?.start.kind === "merge"
               ? conflictPrompt(task, plans, conflictFix, merge.start.conflicts, undefined, mode, setup, roleParts, { files: merge.start.deleted, mergeBase: merge.start.mergeBase, base: merge.base })
-              : promptFor(phase, task, plans, resumed, fix, this.result.claim.decisions, this.result.claim.review, mode, setup, e2e, roleParts, this.planReviewInfo(), this.result.claim.revision, this.result.claim.clarification);
+              : promptFor(phase, task, plans, resumed, fix, this.result.claim.decisions, this.result.claim.review, mode, setup, e2e, roleParts, this.planReviewInfo(), this.result.claim.revision, this.result.claim.clarification, this.result.claim.planner);
           if (conflictFix && merge?.start.kind === "merge") this.sender.push({ type: "message", text: `Konflikte: ${merge.start.conflicts.length} ${merge.start.conflicts.length === 1 ? "Konfliktdatei" : "Konfliktdateien"}, der Agent löst die Konfliktstellen${merge.start.deleted.length > 0 ? ` (davon ${merge.start.deleted.length} modify/delete: auf ${merge.base} gelöscht, Änderung muss in die verschobenen Dateien)` : ""}` });
           done = await this.runAgent(prompt, agentWs);
           if (enforce && done?.ok === true && this.cancelReason === undefined && !this.limit) done = await this.enforceChecks(ws, agentWs, done, checks);
@@ -827,10 +827,10 @@ export class JobRun {
   private criticFocus: string | undefined;
 
   /** Angaben zum Prüfer für den Prompt (nur plan-review-Jobs) */
-  private planReviewInfo(): { number: number; total: number; round: number; planId: string; focus?: string } | undefined {
+  private planReviewInfo(): { number: number; total: number; round: number; planId: string; focus?: string; variant?: { number: number; total: number } } | undefined {
     const info = this.result.claim.planReview;
     if (!info) return undefined;
-    return { number: info.critic, total: info.critics, round: info.round, planId: info.planId, ...(this.criticFocus === undefined ? {} : { focus: this.criticFocus }) };
+    return { number: info.critic, total: info.critics, round: info.round, planId: info.planId, ...(info.variant === undefined || info.variant < 1 ? {} : { variant: { number: info.variant, total: Math.max(info.variants ?? info.variant, info.variant) } }), ...(this.criticFocus === undefined ? {} : { focus: this.criticFocus }) };
   }
 
   /**

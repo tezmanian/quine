@@ -7,6 +7,7 @@ import type { TrackerRegistry } from "./intake.js";
 import { latestPullRequest, type ScmRegistry } from "./pull-requests.js";
 import type { LearningEvents } from "./learning-events.js";
 import type { ReviewAgent } from "./review-agent.js";
+import type { PlanReviews } from "./plan-review.js";
 import { manualArchiveHolds } from "./archive.js";
 import type { ArchiveEntry, TaskArchiveStore } from "./task-archive.js";
 import type { PauseEntry, TaskPauseStore } from "./task-pause.js";
@@ -64,6 +65,8 @@ export class TaskService {
       pauses?: TaskPauseStore;
       /** Handarchivierung (`<dataDir>/task-archive.json`) */
       archive?: TaskArchiveStore;
+      /** Varianten der Planer (Entscheidung 0036, Baustein C): für die Freigabe einer anderen Variante */
+      planReviews?: Pick<PlanReviews, "variantsOf" | "chose">;
       /** Phase 1 hat keinen Triage-Agenten: neue Aufgaben gehen direkt weiter nach `planning`. */
       autoTriage: boolean;
     },
@@ -329,6 +332,34 @@ export class TaskService {
       const updated = await tx.plans.update(plan.id, { approval: this.approval(decision, "approved") });
       return { plan: updated, task };
     });
+  }
+
+  /**
+   * Gibt eine andere Variante der Planer frei (Entscheidung 0036 C): Der offene Plan (die beste Variante) wird als „andere Variante gewählt“
+   * abgelehnt, ohne die Aufgabe zu bewegen; die gewählte Variante wird als Plan angelegt (ID = `variantId`) und wie ein Plan freigegeben.
+   * Alles in einer Transaktion: Ist der Plan inzwischen entschieden (auch durch `system`), gilt 409. Nur für Aufgaben in `awaiting-approval`.
+   * `variantId` = der offene Plan selbst: wie `approvePlan`.
+   */
+  async approveVariant(planId: Id, variantId: Id, decision: Decision): Promise<{ plan: Plan; task: Task }> {
+    const result = await this.deps.uow.run(async (tx, out) => {
+      const plan = await this.undecidedPlan(tx, planId);
+      const current = await tx.tasks.get(plan.taskId);
+      if (!current) throw notFound("Aufgabe", plan.taskId);
+      if (current.status !== "awaiting-approval") throw new ApiError(409, "invalid_state", `Aufgabe ${current.id} wartet nicht auf die Freigabe (${current.status})`);
+      const variants = await this.deps.planReviews?.variantsOf(plan.taskId);
+      const chosen = variants?.find((v) => v.planId === variantId);
+      if (!chosen) throw notFound("Variante", variantId);
+      if (chosen.planId === plan.id) {
+        const task = await this.deps.workflow.apply(tx, plan.taskId, "plan-approved", out, decision.comment);
+        return { plan: await tx.plans.update(plan.id, { approval: this.approval(decision, "approved") }), task, switched: false };
+      }
+      await tx.plans.update(plan.id, { approval: this.approval({ by: decision.by, comment: "andere Variante gewählt" }, "rejected") });
+      const created = await tx.plans.insert({ id: chosen.planId, taskId: plan.taskId, ...chosen.plan, author: { agent: chosen.agent } });
+      const task = await this.deps.workflow.apply(tx, plan.taskId, "plan-approved", out, decision.comment);
+      return { plan: await tx.plans.update(created.id, { approval: this.approval(decision, "approved") }), task, switched: true };
+    });
+    if (result.switched) await this.deps.planReviews?.chose(result.task.id, variantId).catch((error: unknown) => this.deps.log.warn("plan-review.json: gewählte Variante konnte nicht gemerkt werden", { message: error instanceof Error ? error.message : String(error) }));
+    return { plan: result.plan, task: result.task };
   }
 
   /** Lehnt den Plan ab und schickt die Aufgabe zurück nach `planning` (`rejected` ist nur ein Zwischenzustand). */

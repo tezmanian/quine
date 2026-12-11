@@ -10,7 +10,7 @@
     "role": {
       "planner": {
         "title": "Planer",
-        "hint": "Schreibt den Plan (oder Rückfragen) zur Aufgabe.",
+        "hint": "Schreibt den Plan (oder Rückfragen) zur Aufgabe. Mehrere aktive Planer schreiben je einen eigenen Plan (Variante); die Prüfer bewerten alle, die beste geht zur Freigabe, die übrigen erscheinen als Varianten.",
         "output": "plan.json bzw. questions.json"
       },
       "plan-critic": {

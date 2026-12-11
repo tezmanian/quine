@@ -52,6 +52,8 @@ export interface WaitReasonInput {
   planEarly: boolean;
   /** Frühester Neustart des pausierten Laufs (Job `runAfter`), falls bekannt */
   limitUntil?: string | undefined;
+  /** Mehrere Planer als Varianten (Entscheidung 0036 C): welcher Planer als Nächster dran ist bzw. ob die Varianten bewertet werden */
+  variants?: { planner?: { number: number; of: number } | undefined; reviewing?: boolean | undefined } | undefined;
 }
 
 export interface BusyWorker {
@@ -68,6 +70,8 @@ export type WaitReason =
   | { code: "agent-limit"; params: { until?: string } }
   | { code: "dependency-open"; params: { dependencies: OpenDependency[] } }
   | { code: "external-blocker"; params: { blockers: string[] } }
+  | { code: "planner-variants"; params: { number: number; of: number } }
+  | { code: "variants-review"; params: Record<string, never> }
   | { code: "no-worker"; params: Record<string, never> }
   | { code: "no-worker-free"; params: { workers: BusyWorker[] } };
 
@@ -98,6 +102,9 @@ export function waitReasonOf(input: WaitReasonInput): WaitReason | undefined {
 
   // Ein Job ist schon vergeben (Lauf `queued`): Abhängigkeiten sind geprüft, es fehlt nur ein Worker.
   const jobGiven = input.runs.some((r) => r.status === "queued");
+  // Varianten: zwischen den Läufen der Planer bzw. der Prüfer ist die Aufgabe nicht „startbar“, sondern in der Runde
+  if (!jobGiven && task.status === "planning" && input.variants?.reviewing) return { code: "variants-review", params: {} };
+  if (!jobGiven && task.status === "planning" && input.variants?.planner) return { code: "planner-variants", params: { number: input.variants.planner.number, of: input.variants.planner.of } };
   if (!jobGiven) {
     // Der Build wartet immer auf die Abhängigkeiten; die Planung nur, solange das Projekt nicht früh plant.
     const skipDeps = task.status === "planning" && input.planEarly;

@@ -176,7 +176,9 @@ export interface ClaimResponse {
   /** Nur bei review-Jobs (Entscheidung 0022, Baustein C): der zu prüfende Commit und der Basis-Branch des Pull Requests */
   review?: { headSha: string; base: string; /** CI-Ergebnis des Kopfs (Jobs mit Status/Ergebnis); ältere Server liefern es nicht */ ci?: { runs: { name: string; status: string; conclusion?: string }[] } };
   /** Nur bei plan-review-Jobs (Entscheidung 0029 C): der zu bewertende Plan, die Nummer des Prüfers (1..critics) und die Runde */
-  planReview?: { planId: string; critic: number; critics: number; round: number };
+  planReview?: { planId: string; critic: number; critics: number; round: number; /** Mehrere Planer als Varianten (Entscheidung 0036 C): Nummer der bewerteten Variante (ab 1) und Zahl der Varianten; der Plan ist der letzte in `plans` */ variant?: number; variants?: number };
+  /** Nur bei plan-Jobs im Variantenmodus (Entscheidung 0036 C): dieser Planer ist einer von `of` Planern, die unabhängig je einen Plan schreiben */
+  planner?: { number: number; of: number };
   /** Nur bei plan-Jobs einer Überarbeitungsrunde (Entscheidung 0029 C) */
   revision?: PlanRevision;
   /** Nur bei plan-Jobs (Entscheidung 0034): Verlauf und Regeln der Klärung */
