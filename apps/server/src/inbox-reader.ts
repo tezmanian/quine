@@ -145,7 +145,7 @@ export class InboxReader {
 
   private git(args: string[], cwd: string, env: Record<string, string>, maxBuffer: number): Promise<string> {
     return new Promise((resolve, reject) => {
-      execFile(this.gitBin, [...this.gitPrefix, ...args], { cwd, env, timeout: this.timeoutMs, killSignal: "SIGKILL", maxBuffer, encoding: "utf8" }, (error, stdout, stderr) => {
+      execFile(this.gitBin, [...this.gitPrefix, ...args], { cwd, env: env as NodeJS.ProcessEnv, timeout: this.timeoutMs, killSignal: "SIGKILL", maxBuffer, encoding: "utf8" }, (error, stdout, stderr) => {
         if (error) {
           const killed = (error as { killed?: boolean }).killed === true;
           reject(Object.assign(new Error(killed ? "Zeitlimit überschritten" : error.message), { stderr: killed ? "" : stderr }));
