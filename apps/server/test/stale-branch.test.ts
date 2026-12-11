@@ -1,0 +1,116 @@
+import { describe, expect, it, vi } from "vitest";
+import type { CheckRun } from "@quine/plugin-sdk";
+import { pushResult, setup, type Harness } from "./helpers.js";
+
+vi.setConfig({ testTimeout: 30_000 });
+
+const SHA1 = "1".repeat(40);
+const SHA2 = "2".repeat(40);
+const green = (id: number): CheckRun => ({ id: String(id), name: `job-${id}`, status: "completed", conclusion: "success" });
+const poll = (h: Harness) => h.quine.pullRequests.pollOnce();
+const set = async (h: Harness, projectId: string, values: Record<string, unknown>) => {
+  expect((await h.api("PATCH", `/api/projects/${projectId}/settings`, values)).status).toBe(200);
+};
+
+/** Aufgabe in `in-review` mit PR; `merge.auto` aus (Nachziehen läuft auch ohne). */
+async function ready(over: Record<string, unknown> = {}, opts: { staleness?: boolean } = { staleness: true }) {
+  const h = await setup({ scmWithMerge: true, ...(opts.staleness === false ? {} : { scmWithStaleness: true }) });
+  const p = await h.project({ automation: "autopilot" });
+  await set(h, p.id, { "review.agent": "advise", "conflicts.autoResolve": false, ...over });
+  const t = await h.task(p.id, { title: "Login bauen" });
+  await h.queued(t.id);
+  const claim = await h.claim({ kinds: ["build"] });
+  const r = await h.worker<{ pullRequest: { number: number } }>(`/jobs/${claim?.job.id}/complete`, { lockToken: claim?.job.lockToken, result: pushResult(t.id, { summary: "fertig" }) });
+  const pr = r.json.pullRequest.number;
+  h.scm.checks![pr] = { headSha: SHA1, runs: [green(pr)] };
+  h.scm.mergeable ??= {};
+  h.scm.mergeable[pr] = true;
+  h.scm.files![pr] = ["src/a.ts"];
+  return { h, p, t, pr };
+}
+
+describe("StaleBranch", () => {
+  it("veraltet (Überschneidung): genau ein Nachzieh-Job, auch bei mehreren Runden, auch ohne merge.auto", async () => {
+    const c = await ready();
+    c.h.scm.behind![c.pr] = 2;
+    c.h.scm.mainFiles![c.pr] = ["src/a.ts"];
+    await poll(c.h);
+    expect((await c.h.getTask(c.t.id)).status).toBe("queued");
+    const claim = await c.h.claim({ kinds: ["build"] });
+    expect(claim?.fix).toEqual({ kind: "conflict", attempt: 1, headSha: SHA1, base: "main" });
+    await poll(c.h);
+    await poll(c.h);
+    expect(await c.h.claim({ kinds: ["build"] })).toBeUndefined();
+    expect((await c.h.getTask(c.t.id)).stale).toEqual({ state: "updating" });
+  });
+
+  it("nach dem Push: wartet auf die CI des neuen Kopfs, dann grün", async () => {
+    const c = await ready();
+    c.h.scm.behind![c.pr] = 1;
+    c.h.scm.mainFiles![c.pr] = ["src/a.ts"];
+    await poll(c.h);
+    const claim = await c.h.claim({ kinds: ["build"] });
+    await c.h.worker(`/jobs/${claim?.job.id}/complete`, { lockToken: claim?.job.lockToken, result: pushResult(c.t.id, { push: { branch: `quine/${c.t.id}`, commit: SHA2 } }) });
+    c.h.scm.behind![c.pr] = 0;
+    c.h.scm.checks![c.pr] = { headSha: SHA2, runs: [{ id: "9", name: "ci", status: "in_progress" }] };
+    await poll(c.h);
+    expect((await c.h.getTask(c.t.id)).stale).toEqual({ state: "waiting-ci" });
+    c.h.scm.checks![c.pr] = { headSha: SHA2, runs: [green(9)] };
+    await poll(c.h);
+    expect((await c.h.getTask(c.t.id)).stale).toBeUndefined();
+  });
+
+  it("ohne Überschneidung (overlap) kein Job; always zieht trotzdem nach", async () => {
+    const c = await ready();
+    c.h.scm.behind![c.pr] = 3;
+    c.h.scm.mainFiles![c.pr] = ["src/other.ts", "README.md"];
+    await poll(c.h);
+    expect(await c.h.claim({ kinds: ["build"] })).toBeUndefined();
+    await set(c.h, c.p.id, { "merge.updateBranch": "always" });
+    await poll(c.h);
+    expect((await c.h.claim({ kinds: ["build"] }))?.fix).toMatchObject({ kind: "conflict" });
+  });
+
+  it("off stellt nichts ein und fragt den Hoster nicht", async () => {
+    const c = await ready({ "merge.updateBranch": "off" });
+    c.h.scm.behind![c.pr] = 3;
+    c.h.scm.mainFiles![c.pr] = ["src/a.ts"];
+    await poll(c.h);
+    expect(await c.h.claim({ kinds: ["build"] })).toBeUndefined();
+    expect(c.h.scm.calls.some((x) => x["method"] === "staleness")).toBe(false);
+  });
+
+  it("abgeschnittene Liste: konservativ veraltet", async () => {
+    const c = await ready();
+    c.h.scm.behind![c.pr] = 1;
+    c.h.scm.mainFiles![c.pr] = [];
+    c.h.scm.stalenessTruncated = true;
+    await poll(c.h);
+    expect((await c.h.claim({ kinds: ["build"] }))?.fix).toMatchObject({ kind: "conflict" });
+  });
+
+  it("fix.maxRuns begrenzt", async () => {
+    const c = await ready({ "fix.maxRuns": 0 });
+    c.h.scm.behind![c.pr] = 1;
+    c.h.scm.mainFiles![c.pr] = ["src/a.ts"];
+    await poll(c.h);
+    expect(await c.h.claim({ kinds: ["build"] })).toBeUndefined();
+  });
+
+  it("SCM ohne staleness: main ist weiter = veraltet", async () => {
+    const c = await ready({}, { staleness: false });
+    c.h.scm.behind![c.pr] = 1;
+    await poll(c.h);
+    expect((await c.h.claim({ kinds: ["build"] }))?.fix).toMatchObject({ kind: "conflict" });
+  });
+
+  it("merge.auto wartet, solange nachgezogen wird", async () => {
+    const c = await ready({ "merge.auto": true });
+    await c.h.quine.reviewAgent.complete({ runId: "r1", taskId: c.t.id, commit: SHA1, result: { findings: [] } });
+    c.h.scm.behind![c.pr] = 1;
+    c.h.scm.mainFiles![c.pr] = ["src/a.ts"];
+    await poll(c.h);
+    await poll(c.h);
+    expect(c.h.scm.calls.filter((x) => x["method"] === "mergePullRequest")).toHaveLength(0);
+  });
+});

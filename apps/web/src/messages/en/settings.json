@@ -315,6 +315,15 @@
       "label": "Merge automatically",
       "description": "On: Quine squash-merges the pull request of a task in review when everything fits: CI green, review agent without important findings for exactly this commit (no auto-merge without a review agent), no open change request or /quine order, pull request up to date with the default branch, no file from “Always reviewed by humans”, daily limit not reached and project not paused. Afterwards Quine watches the CI of the merge commit; if it is red, the project is paused. Off (default): merging is done by hand."
     },
+    "merge_updateBranch": {
+      "label": "Update from default branch",
+      "description": "When Quine merges the default branch into the branch of a pull request in review before merging (one merge commit, no force push; CI and review then run again). On overlap (default): when the default branch is ahead and both sides changed the same code files (not *.md) since the merge base. Always: as soon as the default branch is ahead. Off: never; auto-merge then waits until the pull request is updated by hand.",
+      "options": {
+        "overlap": "Update on overlap",
+        "always": "Always update",
+        "off": "Off"
+      }
+    },
     "merge_maxPerDay": {
       "label": "Automatic merges per day",
       "description": "Maximum number of automatic merges per project and calendar day (UTC). Once reached, Quine waits until the next day; a human can still merge by hand. 0 switches auto-merge off."

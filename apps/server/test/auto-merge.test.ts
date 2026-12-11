@@ -327,6 +327,7 @@ describe("Zustand im Datenordner", () => {
       uow: c.h.quine.uow,
       ci: c.h.quine.ci,
       review: { pendingOrders: async () => 0 },
+      stale: c.h.quine.staleBranch,
       reviewAgent: c.h.quine.reviewAgent,
       settings: c.h.quine.settings,
       scm: c.h.quine.pullRequests["deps"].scm,

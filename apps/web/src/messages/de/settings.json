@@ -315,6 +315,15 @@
       "label": "Automatisch mergen",
       "description": "An: Quine mergt den Pull Request einer Aufgabe in der Prüfung per Squash, wenn alles zusammenpasst: CI grün, Review-Agent ohne wichtige Befunde für genau diesen Commit (ohne Review-Agent kein Auto-Merge), kein offener Änderungswunsch oder /quine-Auftrag, Pull Request aktuell zum Standard-Branch, keine Datei aus „Immer von Menschen prüfen“, Tageslimit nicht erreicht und Projekt nicht pausiert. Danach beobachtet Quine die CI des Merge-Commits; ist sie rot, pausiert das Projekt. Aus (Standard): Gemergt wird von Hand."
     },
+    "merge_updateBranch": {
+      "label": "Standard-Branch nachziehen",
+      "description": "Wann Quine den Standard-Branch vor dem Merge in den Branch eines Pull Requests in der Prüfung zieht (ein Merge-Commit, kein Force-Push; danach laufen CI und Review neu). Bei Überschneidung (Standard): wenn der Standard-Branch weiter ist und beide Seiten seit der Merge-Basis dieselben Code-Dateien (ohne *.md) geändert haben. Immer: sobald der Standard-Branch weiter ist. Aus: nie; der Auto-Merge wartet dann, bis der Pull Request von Hand aktualisiert ist.",
+      "options": {
+        "overlap": "Bei Überschneidung nachziehen",
+        "always": "Immer nachziehen",
+        "off": "Aus"
+      }
+    },
     "merge_maxPerDay": {
       "label": "Automatische Merges je Tag",
       "description": "Höchstzahl der automatischen Merges je Projekt und Kalendertag (UTC). Ist sie erreicht, wartet Quine bis zum nächsten Tag; ein Mensch kann weiter von Hand mergen. 0 schaltet den Auto-Merge aus."

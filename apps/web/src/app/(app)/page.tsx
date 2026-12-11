@@ -126,6 +126,11 @@ export default async function BoardPage({ searchParams }: { searchParams: Promis
                     <span className="shrink-0 rounded-md px-1.5 py-0.5 font-medium" style={statusChip(task.status)}>
                       {statusChipText(t, task, blocked)}
                     </span>
+                    {task.stale && (
+                      <span className="shrink-0 rounded-md border border-sky-300 bg-sky-100 px-1.5 py-0.5 font-medium text-sky-900" data-testid="task-stale-chip" data-state={task.stale.state}>
+                        {t(`board.stale.${task.stale.state}`)}
+                      </span>
+                    )}
                     {pausedChip && (
                       <span className="shrink-0 rounded-md border border-amber-300 bg-amber-100 px-1.5 py-0.5 font-medium text-amber-900" data-testid="task-paused-chip">
                         {pausedChip}
