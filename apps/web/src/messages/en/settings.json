@@ -335,6 +335,10 @@
       "label": "Skills of the plan review",
       "description": "Skills from .claude/skills/ on the default branch for the plan-critic role: all (default) = all, none = none, otherwise a comma-separated list of skill names. Names that do not exist on the default branch are reported in the live log and skipped. Skills from the PR branch never apply."
     },
+    "skills_paths": {
+      "label": "Skill folders in the repo",
+      "description": "Folders in the repo where the worker looks for skills on the default branch (<folder>/<name>/SKILL.md): a comma-separated list of relative paths, at most 5, without `..`. With the same name the first folder wins; the worker reports it in the live log. Default: .claude/skills, .agents/skills. Skills from the PR branch never apply. Note: the claude-code agent plugin currently only provides skills from .claude/skills."
+    },
     "planning_critics": {
       "label": "Plan reviewers",
       "description": "How many reviewers rate the plan before it goes to approval (0 = off, plan as before; at most 3). Each reviewer is a separate, read-only run. Upper limit of review runs per task: reviewers × (revision rounds + 1); with revisions, as many planner runs as there are revision rounds are added."

@@ -8,7 +8,7 @@ import { Heartbeat, estimateLockMs } from "./heartbeat.js";
 import { lastLines, runChecks, type ChecksRun } from "./checks.js";
 import { runSetup } from "./setup.js";
 import { DEFAULT_CHECKS, DEFAULT_PROMPTS, DEFAULT_SETUP, DEFAULT_SKILLS, type ChecksSettings, type PromptSettings, type SetupPhase, type SetupSettings, type SkillSettings } from "./settings.js";
-import { SKILLS_DIR, SKILLS_REF, resolveSkills, skillNamesFromLsTree } from "./skills.js";
+import { DEFAULT_SKILLS_PATHS, SKILLS_REF, resolveSkills, skillSources } from "./skills.js";
 import { detectE2e } from "./e2e.js";
 import { LEARNINGS_PATH, MAX_LEARNINGS_BYTES, parseLearnings, type LearningRule } from "./learnings.js";
 import { proposeLearnings } from "./learnings-push.js";
@@ -73,6 +73,8 @@ export interface JobDeps {
   prompts?: () => PromptSettings;
   /** `skills.*` des Projekts (ohne: `all`); wird beim Start des Jobs gelesen */
   skills?: () => SkillSettings;
+  /** `skills.paths` des Projekts (Ordner im Standard-Branch); fehlt: Standard */
+  skillPaths?: () => string[];
 }
 
 type DoneEvent = Extract<AgentEvent, { type: "done" }>;
@@ -814,11 +816,18 @@ export class JobRun {
       const head = await run(["rev-parse", "--verify", "--quiet", "refs/remotes/origin/HEAD^{commit}"]);
       const sha = head.stdout.trim();
       if (head.code !== 0 || !/^[0-9a-f]{40,64}$/.test(sha)) return none("der Standard-Branch (origin/HEAD) ist im Klon nicht lesbar");
-      const tree = await run(["ls-tree", "-r", "-z", sha, "--", SKILLS_DIR]);
-      if (tree.code !== 0) return none(`${SKILLS_DIR} im Standard-Branch ist nicht lesbar`);
-      const resolved = resolveSkills(role, rule, skillNamesFromLsTree(tree.stdout));
+      const paths = this.deps.skillPaths?.() ?? [...DEFAULT_SKILLS_PATHS];
+      if (paths.length === 0) return none("skills.paths ist leer oder nicht lesbar");
+      const trees: Record<string, string> = {};
+      for (const path of paths) {
+        const tree = await run(["ls-tree", "-r", "-z", sha, "--", path]);
+        if (tree.code !== 0) return none(`${path} im Standard-Branch ist nicht lesbar`);
+        trees[path] = tree.stdout;
+      }
+      const found = skillSources(paths, trees);
+      const resolved = resolveSkills(role, rule, found.available);
       this.skills = { task: resolved.task, dir, sha };
-      for (const note of resolved.notes) say(note);
+      for (const note of [...found.notes, ...resolved.notes]) say(note);
     } catch (error) {
       none(`Lesen des Standard-Branches fehlgeschlagen (${error instanceof Error ? error.message.slice(0, 120) : "Fehler"})`);
     }

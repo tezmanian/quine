@@ -65,3 +65,14 @@ describe("skills.* im Register", () => {
     expect(r.json.projects[p.id]).toEqual({ "skills.implementer": "lint,test", "skills.reviewer": "none" });
   });
 });
+
+describe("skills.paths im Register", () => {
+  it("Standard, nur je Projekt, Format path-list; Prüfung", async () => {
+    const { validatePathList } = await import("../src/settings.js");
+    const h = await setup();
+    const r = await h.api<SettingsView>("GET", "/api/settings");
+    expect(r.json.registry.find((e) => e.key === "skills.paths")).toMatchObject({ scope: "project", type: "string", default: ".claude/skills, .agents/skills", format: "path-list", section: "skills" });
+    for (const v of [".claude/skills", "a/b, c", ".claude/skills, .agents/skills"]) expect(validatePathList(v), v).toBeNull();
+    for (const v of ["", "a,,b", "../x", "a/../b", "/abs", "a,a", "a,b,c,d,e,f", "a\\b"]) expect(validatePathList(v), v).not.toBeNull();
+  });
+});

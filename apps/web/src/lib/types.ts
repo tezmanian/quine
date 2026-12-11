@@ -111,7 +111,7 @@ export interface StringSettingDef extends SettingDefBase {
   type: "string";
   default: string;
   maxLength: number;
-  format?: "repo-path" | "skill-list" | "worker-list" | "model-name";
+  format?: "repo-path" | "skill-list" | "worker-list" | "model-name" | "path-list";
   /** Mehrzeiliger Text (Textarea) */
   multiline?: boolean;
 }
