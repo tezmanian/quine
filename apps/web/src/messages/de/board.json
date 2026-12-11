@@ -126,7 +126,7 @@
   "status": {
     "new": "Neu",
     "triage": "Einordnung",
-    "waiting-for-info": "Wartet auf Angaben",
+    "waiting-for-info": "Rückfrage",
     "planning": "Wird geplant",
     "awaiting-approval": "Plan wartet auf Freigabe",
     "approved": "Freigegeben, wartet auf Start",

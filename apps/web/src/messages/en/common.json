@@ -52,7 +52,10 @@
     "pluginNotFound": "Plugin {name} not found",
     "netCheckRequested": "Check requested: the worker runs it on its next poll (up to a minute); reload the page afterwards.",
     "taskArchived": "Task archived",
-    "taskRestored": "Task restored"
+    "taskRestored": "Task restored",
+    "answered": "Answer saved: Quine keeps planning",
+    "proceeded": "Quine keeps planning with the assumptions",
+    "aborted": "Task cancelled"
   },
   "nav": {
     "board": "Board",

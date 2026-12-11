@@ -59,10 +59,21 @@ Liste von GitHub-Logins (Groß-/Kleinschreibung egal, gleiche Prüfung wie `appr
 - Bei anderen Logins kommentiert Quine einmal je Issue und Login „@login darf Quine keine Aufgaben geben.“. Es entsteht keine Aufgabe, das Label bleibt stehen. Setzt später ein Berechtigter das Label neu, wird das Issue angenommen.
 - Ist das Ereignis noch nicht abrufbar (die Ereignis-API von GitHub hinkt manchmal hinterher), wird nichts angelegt; der nächste Durchlauf versucht es erneut.
 - Bereits angelegte Aufgaben sind nicht betroffen.
+- Neuannahme: Wird das Annahme-Label nach dem Ende einer `failed`/`cancelled`-Aufgabe neu gesetzt, legt Quine eine neue Aufgabe zum selben Issue an (die alte bleibt im Verlauf, das Ticket bekommt einen Kommentar mit Verweis). Auch dafür gilt `requesters` (Kommentar bei Abweisung je Login und Ereignis).
 - Ein ungültiger Wert wird beim Laden abgelehnt; ist die Liste beim Server ungültig, darf niemand.
 - Grenze: Geprüft wird nur, wer das Label zuletzt gesetzt hat. Quine schreibt mit dem Konto des Token-Inhabers; wer das Label per Automatisierung mit dem Konto eines Berechtigten setzen kann, umgeht die Liste.
 
 Mit der Benutzerverwaltung (Entscheidung 0017) wird das später an Rollen gekoppelt.
+
+Die Liste gilt zusätzlich für Antworten auf Rückfragen im Ticket (siehe unten).
+
+### Rückfragen im Ticket: `requesters` und `botLogins` (Rückfragen, Entscheidung 0034)
+
+```json
+{ "requesters": ["carol"], "botLogins": ["ci-helper"] }
+```
+
+Antworten auf Rückfragen von Quine im Ticket (`1: …`, freier Text, `/quine weiter`, `/quine abbrechen`) zählen nur von Logins aus `requesters` und `approvers` zusammen (anders als bei Aufgaben bedeutet „leer“ hier nicht „jeder“). **Sind beide leer, antwortet im Ticket niemand** (nur die Web-UI); das ist Absicht (fail closed). Kommentare von Quine selbst, mit Quine-Markierung und von Bot-Konten zählen nie, auch wenn das Konto in einer der Listen steht: Logins auf `[bot]` und die in `botLogins` gelten als Bot.
 
 ## Fehler
 

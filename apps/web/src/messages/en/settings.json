@@ -368,6 +368,27 @@
       "label": "Always reviewed by humans (plan)",
       "description": "Glob patterns, one per line (** for any number of folders, * within one folder). If the plan names a matching file, Quine never approves it automatically, however good the scores. The default protects the SDK, CI configuration, decisions, rules for agents, .quine and deploy. Empty: no restriction (not recommended)."
     },
+    "planning_qa_mode": {
+      "label": "Questions before the plan",
+      "description": "Whether the planner may ask questions before the plan (decision 0034). Off: the planner does not ask, as before. Ask when needed (default): if something is unclear it asks; the task moves to “Question”, the questions appear in the ticket and in the web UI, and authorised people answer there. Always at least one round: the planner must ask at least once (e.g. for brainstorming skills).",
+      "options": {
+        "off": "Off",
+        "ask": "Ask when needed",
+        "always": "Always at least one round"
+      }
+    },
+    "planning_qa_maxRounds": {
+      "label": "Maximum question rounds",
+      "description": "How many rounds of questions and answers there are per task at most. After that the planner no longer asks but plans and lists open points under “Risks”."
+    },
+    "planning_qa_remindAfterDays": {
+      "label": "Reminder for open questions (days)",
+      "description": "After this many days without an answer Quine writes one reminder in the ticket. 0 = no reminder. Pausing the task stops the clock."
+    },
+    "planning_qa_timeoutDays": {
+      "label": "Deadline for answers (days)",
+      "description": "After this many days without an answer Quine plans on with the planner’s assumptions and notes it in the ticket. 0 = never. Open questions that only a human may answer have no deadline: the task stays in “Question”. Pausing the task stops the clock."
+    },
     "planningLimit": {
       "off": "Reviewers off: the plan goes straight to approval as before.",
       "text": "At most {runs} review runs per task ({critics} × ({rounds} + 1)); with revisions up to {planRuns} planner runs are added."

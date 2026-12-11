@@ -69,6 +69,11 @@ export const TERMINAL_STATUSES: ReadonlySet<TaskStatus> = new Set<TaskStatus>(["
 export interface WorkflowContext {
   /** Gibt es für die Aufgabe einen freigegebenen Plan? Pflicht für `retry`. */
   hasApprovedPlan?: boolean;
+  /**
+   * Woher die Aufgabe nach `waiting-for-info` kam (Entscheidung 0034). Der Server merkt sich das;
+   * fehlt die Angabe, gilt der alte, sichere Weg zurück nach `triage`.
+   */
+  resumeFrom?: "triage" | "planning";
 }
 
 /** `retry` ohne Angabe `hasApprovedPlan` aufgerufen. */
@@ -99,8 +104,9 @@ const PR_ENDED = { merged: "done", "pr-closed": "cancelled" } as const satisfies
 const TRANSITIONS: Readonly<Record<TaskStatus, Partial<Record<WorkflowEvent, Target>>>> = {
   new: { triage: "triage" },
   triage: { "need-info": "waiting-for-info", triaged: "planning", "step-failed": "failed" },
-  "waiting-for-info": { "info-received": "triage" },
-  planning: { "plan-ready": NOT_AUTOPILOT_ELSE_QUEUED("awaiting-approval"), "step-failed": "failed", ...PR_ENDED },
+  // Kein Job in waiting-for-info; cancel ist erlaubt (generische Regel), replan gibt es dort nicht.
+  "waiting-for-info": { "info-received": ({ context }) => (context.resumeFrom === "planning" ? "planning" : "triage") },
+  planning: { "need-info": "waiting-for-info", "plan-ready": NOT_AUTOPILOT_ELSE_QUEUED("awaiting-approval"), "step-failed": "failed", ...PR_ENDED },
   "awaiting-approval": {
     // Autopilot erreicht awaiting-approval nur, wenn die Stufe nach plan-ready
     // umgestellt wurde; die Freigabe läuft dann wie semi-auto weiter (Entscheidung 0002).
