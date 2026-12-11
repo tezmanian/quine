@@ -330,7 +330,7 @@ const MAX_BULK_IDS = 200;
 
 function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void {
   const { storage, tasks, plugins } = quine;
-  const { taskView, taskViews, project: projectDetail, projectSettings } = createReadModel(quine);
+  const { taskView, taskViews, project: projectDetail, projectSettings, queue } = createReadModel(quine);
   const api = new Hono();
   // Wer legt an bzw. entscheidet? Mit auth-Plugin zählt die Sitzung (das Feld `by` im Body wird ignoriert, niemand
   // unterschreibt für andere); ohne Plugin bleibt `by` aus dem Body, und Aufgaben bekommen `createdBy: "system"`.
@@ -670,6 +670,8 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
 
   // ---- Einstellungen (Entscheidung 0019, Baustein B): nur die in der UI gesetzten Werte; `null` setzt zurück
   api.get("/settings", async (c) => c.json(await quine.settings.view()));
+  // Warteschlange: Worker (Plätze, belegt), laufende und wartende Aufgaben in Reihenfolge des Schedulers, je mit Grund; nur lesend
+  api.get("/queue", async (c) => c.json(await queue()));
   api.patch("/settings", async (c) => c.json(await quine.settings.update(await readBody(c, z.unknown()), actorOf(c))));
   // Kapazität (gleichzeitige Jobs) je Worker: nur im Server unter workers.<id>; null setzt zurück
   api.patch("/workers/:id/settings", async (c) => c.json(await quine.settings.setWorkerConcurrency(c.req.param("id"), await readBody(c, z.unknown()))));

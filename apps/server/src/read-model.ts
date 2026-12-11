@@ -1,8 +1,27 @@
-import type { Id, StorageProvider, Task } from "@quine/plugin-sdk";
+import type { Id, Project, StorageProvider, Task } from "@quine/plugin-sdk";
 import { archiveOrigin } from "./archive.js";
 import { notFound } from "./errors.js";
 import type { Quine } from "./quine.js";
+import { isDependencySatisfied } from "./dependencies.js";
+import { REGISTRY, type BoolSettingDef } from "./settings.js";
+import { isWaitingStatus, waitReasonOf, type OpenDependency, type WaitReason, type WorkerSlots } from "./wait-reason.js";
 import { taskView as baseTaskView, taskViews as baseTaskViews } from "./views.js";
+
+/** Antwort von `GET /api/queue` */
+export interface QueueView {
+  workers: { workerId: string; reachable: boolean; capacity: number; busy: number; jobs: { taskId: Id; runId: Id; kind: string; startedAt: string }[] }[];
+  running: QueueEntry[];
+  waiting: QueueEntry[];
+}
+export interface QueueEntry {
+  taskId: Id;
+  projectId: Id;
+  title: string;
+  status: Task["status"];
+  priority: number;
+  createdAt: string;
+  waitReason?: WaitReason;
+}
 
 /**
  * Die lesenden Ansichten, die REST-Routen (`app.ts`) und MCP-Werkzeuge (`mcp/`) gemeinsam benutzen: Aufgaben mit Läufen,
@@ -13,6 +32,7 @@ export function createReadModel(quine: Quine): {
   taskViews: (s: StorageProvider, list: Task[]) => ReturnType<typeof baseTaskViews>;
   project: (id: Id) => Promise<Record<string, unknown>>;
   projectSettings: (id: Id) => Promise<Record<string, unknown>>;
+  queue: () => Promise<QueueView>;
 } {
   const { storage } = quine;
   // Die Ansicht einer Aufgabe enthält auch die externen Blocker aus dem Zustand der Ticket-Annahme.
@@ -25,9 +45,67 @@ export function createReadModel(quine: Quine): {
     const entry = quine.taskPauses.get(id);
     return entry ? { at: entry.at, by: entry.by } : undefined;
   };
+  const pausedDef = REGISTRY.find((e): e is BoolSettingDef => e.key === "project.paused" && e.type === "bool");
+  const planEarlyDef = REGISTRY.find((e): e is BoolSettingDef => e.key === "deps.planEarly" && e.type === "bool");
+  /**
+   * Grund des Wartens für alle wartenden Aufgaben (queued/planning) in `tasks`. Die Daten (Worker, Projekte, Auslastung) werden
+   * einmal je Anfrage geladen, nicht je Aufgabe. Nur lesend.
+   */
+  const waitReasons = async (tasks: readonly Task[], externalOf: (id: string) => string[]): Promise<Map<Id, WaitReason>> => {
+    const out = new Map<Id, WaitReason>();
+    const waiting = tasks.filter((t) => isWaitingStatus(t.status));
+    if (waiting.length === 0) return out;
+    const workers: WorkerSlots[] = quine.settings.workerReports().map((w) => ({
+      workerId: w.workerId,
+      reachable: w.reachable,
+      capacity: w.effective["worker.concurrency"].value,
+      jobs: w.jobs.map((j) => ({ taskId: j.taskId, runId: j.runId, kind: j.kind })),
+    }));
+    const projects = new Map<Id, Project | undefined>();
+    const load = new Map<Id, number>();
+    const known = new Map<Id, Task | undefined>();
+    for (const task of waiting) {
+      if (!projects.has(task.projectId)) {
+        projects.set(task.projectId, await storage.projects.get(task.projectId));
+        load.set(task.projectId, await quine.scheduler.occupied(storage, task.projectId));
+      }
+      const project = projects.get(task.projectId);
+      if (!project) continue;
+      const openDependencies: OpenDependency[] = [];
+      for (const id of task.dependsOn) {
+        if (!known.has(id)) known.set(id, await storage.tasks.get(id));
+        const dep = known.get(id);
+        if (!dep) {
+          openDependencies.push({ id, title: "", status: "failed" });
+          continue;
+        }
+        if (!isDependencySatisfied(task, dep, new Set(ticketCompleted(task.id, id) ? [id] : []))) openDependencies.push({ id, title: dep.title, status: dep.status });
+      }
+      const reason = waitReasonOf({
+        task,
+        project,
+        runs: await storage.runs.list({ taskId: task.id }),
+        projectLoad: load.get(task.projectId) ?? 0,
+        projectPaused: pausedDef ? quine.settings.resolve(pausedDef, project.id).value : false,
+        taskPaused: quine.taskPauses.isPaused(task.id),
+        allowedWorkers: quine.settings.allowedWorkers(project.id),
+        workers,
+        openDependencies,
+        externalBlockers: externalOf(task.id),
+        planEarly: planEarlyDef ? quine.settings.resolve(planEarlyDef, project.id).value : false,
+        limitUntil: quine.worker.limitUntilOf(task.id),
+      });
+      if (reason) out.set(task.id, reason);
+    }
+    return out;
+  };
   // Auto-Merge (Entscheidung 0030): warum ein PR in `in-review` (noch) nicht automatisch gemergt wird
   const withMerge = async (views: Awaited<ReturnType<typeof baseTaskViews>>): ReturnType<typeof baseTaskViews> => {
+    const external = new Map(views.map((v) => [v.id, v.externalBlockers] as const));
+    const reasons = await waitReasons(views, (id) => external.get(id) ?? []);
     for (const view of views) {
+      const reason = reasons.get(view.id);
+      if (reason) view.waitReason = reason;
       const assignment = quine.settings.assignmentOf(view.projectId);
       if (assignment.allowed.length > 0) view.workerAssignment = assignment;
       // Nachziehen (`merge.updateBranch`) läuft in `queued`/`running` weiter; der Hinweis bleibt bis zur grünen CI
@@ -67,5 +145,18 @@ export function createReadModel(quine: Quine): {
     const { name, automation, intakeLabel, trackerPlugin, maxParallelRuns } = found;
     return { projectId: id, project: { name, automation, intakeLabel, trackerPlugin: trackerPlugin ?? null, maxParallelRuns }, settings: await quine.settings.projectEntries(id) };
   };
-  return { taskView, taskViews, project, projectSettings };
+  // Die Seite „Warteschlange“: Worker, laufende und wartende Aufgaben in Reihenfolge des Schedulers (Priorität, dann Alter)
+  const queue = async (): Promise<QueueView> => {
+    await quine.settings.load();
+    const all = await storage.tasks.list();
+    const views = await taskViews(storage, all.filter((t) => t.status === "running" || isWaitingStatus(t.status) || t.status === "queued"));
+    const entry = (v: (typeof views)[number]): QueueEntry => ({ taskId: v.id, projectId: v.projectId, title: v.title, status: v.status, priority: v.priority, createdAt: v.createdAt, ...(v.waitReason ? { waitReason: v.waitReason } : {}) });
+    const order = (a: QueueEntry, b: QueueEntry): number => a.priority - b.priority || a.createdAt.localeCompare(b.createdAt);
+    return {
+      workers: quine.settings.workerReports().map((w) => ({ workerId: w.workerId, reachable: w.reachable, capacity: w.effective["worker.concurrency"].value, busy: w.jobs.length, jobs: w.jobs.map((j) => ({ taskId: j.taskId, runId: j.runId, kind: j.kind, startedAt: j.startedAt })) })),
+      running: views.filter((v) => v.status === "running").map(entry).sort(order),
+      waiting: views.filter((v) => isWaitingStatus(v.status)).map(entry).sort(order),
+    };
+  };
+  return { taskView, taskViews, project, projectSettings, queue };
 }

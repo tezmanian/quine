@@ -230,6 +230,8 @@ export interface WorkerServiceDeps {
  */
 export class WorkerService {
   private readonly jobByRun = new Map<Id, Id>();
+  /** Frühester Neustart je Aufgabe nach einer Limit-Pause (nur Arbeitsspeicher, für die Anzeige „Limit des Agenten bis …“) */
+  private readonly limitUntil = new Map<Id, string>();
   /** Ergebnisse der Prüfung von Reparatur-Jobs (außerhalb der Transaktion gelesen), je Aufgabe/Versuch/Kopf; gelten für den nächsten Versuch */
   private readonly fixVerdicts = new Map<string, FixVerdict>();
 
@@ -565,6 +567,12 @@ export class WorkerService {
     // Alten Job schließen, neuen mit runAfter einreihen: Limit-Pausen verbrauchen keine Versuche.
     await tx.jobs.complete(job.id, lockToken);
     await tx.jobs.enqueue(job.kind, job.payload, { runAfter });
+    this.limitUntil.set(run.taskId, runAfter);
+  }
+
+  /** Bis wann die Aufgabe wegen eines Abo-Limits pausiert ist, falls dieser Server es weiß (nach einem Neustart nicht mehr). */
+  limitUntilOf(taskId: Id): string | undefined {
+    return this.limitUntil.get(taskId);
   }
 
   private resolveResetsAt(resetsAt: string | undefined): string {
