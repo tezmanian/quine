@@ -1,6 +1,7 @@
 import type { Id, Run, StorageProvider, Task, TaskStatus } from "@quine/plugin-sdk";
 import { SYNCABLE, canIgnore } from "./dependencies.js";
 import type { IgnoredEntry } from "./dependency-ignore-log.js";
+import type { RunUsageEntry, UsageTotals } from "./run-usage.js";
 import { latestPullRequest, type PullRequestRef } from "./pull-requests.js";
 
 /** Eine Abhängigkeit, die nicht mehr `done` werden kann, solange niemand eingreift. */
@@ -37,6 +38,8 @@ export type TaskView = Task & {
   archive?: ArchiveInfo;
   /** Zugewiesene Worker des Projekts (`workers.allowed`) und ob einer davon erreichbar ist; nur gesetzt, wenn die Liste nicht leer ist */
   workerAssignment?: { allowed: string[]; reachable: boolean };
+  /** Kosten (Entscheidung 0035): Summe der gemeldeten Läufe; nur in der Einzelansicht und nur, wenn es Meldungen gibt */
+  usage?: UsageTotals;
 };
 
 export type ArchiveInfo = { mode: "manual" | "auto"; at: string; by?: string };
@@ -114,4 +117,4 @@ export async function taskView(storage: StorageProvider, task: Task, externalBlo
 }
 
 /** Lauf, wie `GET /api/runs/:id` ihn ausliefert: mit Angabe zum Patch (aus der Datei, nicht aus der Datenbank). */
-export type RunView = Run & { patch: { bytes: number; createdAt: string } | null; model?: string; effort?: "low" | "medium" | "high" };
+export type RunView = Run & { usage: RunUsageEntry | null; patch: { bytes: number; createdAt: string } | null; model?: string; effort?: "low" | "medium" | "high" };

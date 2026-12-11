@@ -21,6 +21,7 @@ import { acknowledgeRoleMigration } from "./role-migration.js";
 import { filterTasks, filterViews, isPaged, pageTasks, sortViews, taskListQuery } from "./task-query.js";
 import { isSystemTask } from "./learning-system.js";
 import { type RunView } from "./views.js";
+import { aggregate } from "./run-usage.js";
 import { createReadModel } from "./read-model.js";
 import { WORKER_ID_MESSAGE, WORKER_ID_PATTERN, workerReportSchema } from "./settings.js";
 import { agentEventSchema, completeResultSchema } from "./worker-service.js";
@@ -168,6 +169,9 @@ const newTask = z
 const taskStatus = z.enum(TASK_STATUSES);
 const runStatus = z.enum(["queued", "running", "succeeded", "failed", "cancelled", "limit-paused"]);
 
+/** Tag `JJJJ-MM-TT` (UTC); ein Datum, das es nicht gibt (31.02.), ist ungültig */
+const dayString = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "JJJJ-MM-TT erwartet").refine((s) => { const t = Date.parse(`${s}T00:00:00Z`); return !Number.isNaN(t) && new Date(t).toISOString().startsWith(s); }, "kein gültiges Datum");
+const usageRange = z.object({ from: dayString.optional(), to: dayString.optional() });
 const reasonBody = z.object({ reason: z.string().optional() }).strict();
 /** Antworten auf Rückfragen (Entscheidung 0034): `number` null = freier Text; Länge und Nummern prüft `Clarifications.answerFromWeb` */
 const answersBody = z.object({ answers: z.array(z.object({ number: z.number().int().nullable(), text: z.string() }).strict()).max(50) }).strict();
@@ -407,7 +411,7 @@ const MAX_BULK_IDS = 200;
 
 function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void {
   const { storage, tasks, plugins } = quine;
-  const { taskView, taskViews, project: projectDetail, projectSettings } = createReadModel(quine);
+  const { taskView, taskViews, withRunUsage, project: projectDetail, projectSettings } = createReadModel(quine);
   const api = new Hono();
   // Wer legt an bzw. entscheidet? Mit auth-Plugin zählt die Sitzung (das Feld `by` im Body wird ignoriert, niemand
   // unterschreibt für andere); ohne Plugin bleibt `by` aus dem Body, und Aufgaben bekommen `createdBy: "system"`.
@@ -546,6 +550,14 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
     const id = c.req.param("id");
     if (!(await storage.projects.get(id))) throw notFound("Projekt", id);
     return c.json({ projectId: id, entries: await quine.flaky.list(id) });
+  });
+  // Kosten (Entscheidung 0035): Übersicht nach Tag, Stufe und Modell; Tage JJJJ-MM-TT in UTC, `to` schließt den Tag ein
+  api.get("/projects/:id/usage", async (c) => {
+    const id = c.req.param("id");
+    if (!(await storage.projects.get(id))) throw notFound("Projekt", id);
+    const range = query(c, usageRange);
+    if (range.from !== undefined && range.to !== undefined && range.from > range.to) throw new ApiError(400, "invalid_request", "from liegt nach to");
+    return c.json({ projectId: id, ...aggregate(await quine.runUsage.list({ projectId: id }), range) });
   });
   // Projektwissen (Entscheidung 0033, Baustein B): aktive Regeln mit Wirkung (Treffer davor/danach), nur lesend
   api.get("/projects/:id/learning", async (c) => {
@@ -745,7 +757,7 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
   });
   api.get("/tasks/:id/runs", async (c) => {
     await requireTask(quine, c.req.param("id"));
-    return c.json((await storage.runs.list({ taskId: c.req.param("id") })).map((run) => ({ ...run, ...quine.runAgents.get(run.id) })));
+    return c.json(await withRunUsage((await storage.runs.list({ taskId: c.req.param("id") })).map((run) => ({ ...run, ...quine.runAgents.get(run.id) }))));
   });
 
   // ---- Pläne
@@ -804,7 +816,7 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
   api.get("/runs/:id", async (c) => {
     const run = await storage.runs.get(c.req.param("id"));
     if (!run) throw notFound("Lauf", c.req.param("id"));
-    const view: RunView = { ...run, ...quine.runAgents.get(run.id), patch: await quine.patches.info(run.id) };
+    const view: RunView = { ...run, ...quine.runAgents.get(run.id), usage: (await quine.runUsage.get(run.id)) ?? null, patch: await quine.patches.info(run.id) };
     return c.json(view);
   });
   // Ergebnis eines Review-Laufs (Entscheidung 0022, Baustein C): Befunde oder Hinweis, liegt in review-agent.json

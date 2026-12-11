@@ -152,7 +152,7 @@ export const TOOLS: readonly McpTool[] = [
   },
   {
     name: "get_task",
-    description: "Zeigt eine Aufgabe mit Plänen, Läufen, Pull Request, Pause, Abhängigkeiten und Verlauf des Ignorierens.",
+    description: "Zeigt eine Aufgabe mit Plänen, Läufen, Pull Request, Pause, Abhängigkeiten, Verlauf des Ignorierens und den Kosten (API-Preis, Schätzung): Summe an der Aufgabe, je Lauf die letzte Meldung (usage).",
     routes: ["GET /api/tasks/:id", "GET /api/tasks/:id/plans", "GET /api/tasks/:id/runs"],
     input: { taskId: id },
     run: async (ctx, args) => {
@@ -163,7 +163,7 @@ export const TOOLS: readonly McpTool[] = [
       return {
         task: await model.taskView(quine.storage, task),
         plans: await quine.storage.plans.list({ taskId }),
-        runs: (await quine.storage.runs.list({ taskId })).sort(byStart),
+        runs: await model.withRunUsage((await quine.storage.runs.list({ taskId })).sort(byStart)),
       };
     },
   },

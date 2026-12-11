@@ -10,6 +10,7 @@ import { agentLabel } from "@/lib/run-agent";
 import { phaseLabel, runStatusLabel } from "@/lib/status";
 import type { HistoryEntry, RunHistory, RunView } from "@/lib/types";
 import { RunDownloads } from "./run-downloads";
+import { SessionView } from "./session-view";
 import { useEvents, useQuineEvents } from "./events-provider";
 
 const CHECKS_STYLE: Record<ChecksState, string> = {
@@ -90,6 +91,7 @@ export function LiveLog({ taskId, runs, log }: { taskId: string; runs: LogRun[];
   const isFallbackUtc = useIsFallbackUtc();
   const format = useFormat();
   const { lines, truncated, loading } = log;
+  const [raw, setRaw] = useState(false);
   const byRun = (runId: string): HistoryEntry[] => lines.filter((l) => l.runId === runId).map((l, i) => ({ at: l.at, seq: l.seq ?? i + 1, event: l.event }));
 
   return (
@@ -146,10 +148,17 @@ export function LiveLog({ taskId, runs, log }: { taskId: string; runs: LogRun[];
         );
       })}
       <div className="font-mono rounded-md border bg-muted/40 p-3" data-testid="live-log" aria-live="polite">
-        <h3 className="mb-2 text-sm font-medium">{t("ga.liveLog.title")}</h3>
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <h3 className="text-sm font-medium">{t("ga.liveLog.title")}</h3>
+          <button type="button" aria-pressed={raw} data-testid="log-raw-toggle" className="rounded border px-2 py-1 text-xs" onClick={() => setRaw((v) => !v)}>
+            {raw ? t("ga.sessionView.session") : t("ga.sessionView.raw")}
+          </button>
+        </div>
         {loading && <p className="text-sm text-muted-foreground">{t("ga.lastRun.loading")}</p>}
         {!loading && lines.length === 0 && <p className="text-sm text-muted-foreground">{t("run.noEvents")}</p>}
-        <ol className="max-h-96 space-y-1 overflow-y-auto text-sm">
+        {!raw && !loading && lines.length > 0 && <SessionView lines={lines} runs={runs} />}
+        {raw && (
+        <ol className="max-h-96 space-y-1 overflow-y-auto text-sm" data-testid="log-raw">
           {lines.map((line, i) => {
             const d = describeEvent(line.event, t);
             const check = parseChecksLine(line.event);
@@ -166,6 +175,7 @@ export function LiveLog({ taskId, runs, log }: { taskId: string; runs: LogRun[];
             );
           })}
         </ol>
+        )}
         {truncated.length > 0 && <p className="mt-2 text-xs text-amber-800">{t("ga.liveLog.truncated")}</p>}
       </div>
     </div>
