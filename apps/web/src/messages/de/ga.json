@@ -32,6 +32,31 @@
       "ignoreDependency": "Abhängigkeit ignorieren",
       "ignoreHint": "Ändert nur Quine, nicht das Ticket. Alternativ das Ticket des Blockers als erledigt schließen."
     },
+    "stages": {
+      "aria": "Stufen der Aufgabe von der Annahme bis zum Merge",
+      "intake": "Annahme",
+      "clarify": "Rückfrage",
+      "plan": "Plan",
+      "critics": "Prüfer",
+      "approval": "Freigabe",
+      "build": "Bau",
+      "ci": "CI",
+      "review": "Review",
+      "merge": "Merge",
+      "critic": "Prüfer {n}",
+      "reviewer": "Reviewer {n}",
+      "pullRequest": "Pull Request #{number}",
+      "loop": "{n}×",
+      "loopAria": "{n} Wiederholungen",
+      "state": {
+        "open": "Offen",
+        "running": "Läuft",
+        "ok": "OK",
+        "failed": "Fehler",
+        "skipped": "Übersprungen",
+        "waitingHuman": "Wartet auf Mensch"
+      }
+    },
     "steps": {
       "aria": "Fortschritt der Aufgabe",
       "chat": "Chat",

@@ -32,6 +32,31 @@
       "ignoreDependency": "Ignore dependency",
       "ignoreHint": "Only changes Quine, not the ticket. Alternatively close the blocker's ticket as completed."
     },
+    "stages": {
+      "aria": "Task stages from intake to merge",
+      "intake": "Intake",
+      "clarify": "Questions",
+      "plan": "Plan",
+      "critics": "Critics",
+      "approval": "Approval",
+      "build": "Build",
+      "ci": "CI",
+      "review": "Review",
+      "merge": "Merge",
+      "critic": "Critic {n}",
+      "reviewer": "Reviewer {n}",
+      "pullRequest": "Pull request #{number}",
+      "loop": "{n}×",
+      "loopAria": "{n} repetitions",
+      "state": {
+        "open": "Open",
+        "running": "Running",
+        "ok": "OK",
+        "failed": "Failed",
+        "skipped": "Skipped",
+        "waitingHuman": "Waiting for a human"
+      }
+    },
     "steps": {
       "aria": "Task progress",
       "chat": "Chat",
