@@ -24,6 +24,7 @@ import { type RunView } from "./views.js";
 import { sameSha } from "./build-info.js";
 import { mountAgents } from "./agents-api.js";
 import { aggregate } from "./run-usage.js";
+import { MERGED_WINDOW_MS, buildCockpit, serverTimeZone, startOfDay } from "./cockpit.js";
 import { createReadModel } from "./read-model.js";
 import { WORKER_ID_MESSAGE, WORKER_ID_PATTERN, workerReportSchema } from "./settings.js";
 import { agentEventSchema, completeResultSchema } from "./worker-service.js";
@@ -876,6 +877,32 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
       running: view.running.filter(sees),
       waiting: view.waiting.filter(sees),
     });
+  });
+  // Cockpit (Startseite): alles, was jetzt wichtig ist, in einer Antwort; Sichtbarkeit wie bei /tasks und /queue (Entscheidung 0038)
+  api.get("/cockpit", async (c) => {
+    const q = query(c, z.object({ projectId: z.string().min(1).optional() }));
+    const actor = actorOf(c);
+    if (q.projectId !== undefined && !access.canSee(actor, q.projectId)) throw notFound("Projekt", q.projectId);
+    const now = new Date();
+    const timeZone = serverTimeZone();
+    // Done nur im Fenster (heute bzw. 24 h); Zustände vor der Planung und ohne Handlungsbedarf bleiben draußen
+    const since = Math.min(now.getTime() - MERGED_WINDOW_MS, startOfDay(now, timeZone));
+    const skipped = new Set<string>(["new", "triage", "approved", "rejected", "cancelled"]);
+    const shown = (await storage.tasks.list(q.projectId ? { projectId: q.projectId } : {})).filter((t) => !isSystemTask(t) && access.canSee(actor, t.projectId));
+    const relevant = shown.filter((t) => (t.status === "done" ? Date.parse(t.updatedAt) >= since : !skipped.has(t.status)));
+    const views = await taskViews(storage, relevant);
+    const runs = new Map(await Promise.all(views.filter((v) => v.status === "running").map(async (v) => [v.id, await storage.runs.list({ taskId: v.id })] as const)));
+    const openQuestions = new Map(await Promise.all(views.filter((v) => v.status === "waiting-for-info").map(async (v) => [v.id, (await quine.clarifications.openNumbers(v.id)).length] as const)));
+    const usage = (await quine.runUsage.list(q.projectId ? { projectId: q.projectId } : {})).filter((u) => access.canSee(actor, u.projectId));
+    // Worker-Auslastung: Plätze der erreichbaren Worker, belegt nur durch Jobs sichtbarer Aufgaben (und des Projektfilters)
+    const inScope = new Set(shown.map((t) => t.id));
+    const workers = quine.settings.workerReports().map((w) => ({
+      workerId: w.workerId,
+      reachable: w.reachable,
+      capacity: w.effective["worker.concurrency"].value,
+      jobs: w.jobs.filter((j) => inScope.has(j.taskId)).map((j) => ({ taskId: j.taskId })),
+    }));
+    return c.json(buildCockpit({ now, timeZone, tasks: views, runs, openQuestions, usage, workers }));
   });
   api.patch("/settings", async (c) => c.json(await quine.settings.update(await readBody(c, z.unknown()), actorOf(c))));
   // Kapazität (gleichzeitige Jobs) je Worker: nur im Server unter workers.<id>; null setzt zurück
