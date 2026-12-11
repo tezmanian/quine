@@ -986,6 +986,18 @@ export const REGISTRY: readonly SettingDef[] = [
     section: "merge",
     messages: { bool: "merge.auto muss true oder false sein" },
   }),
+  choiceSetting({
+    key: "merge.updateBranch",
+    scope: "project",
+    options: ["overlap", "always", "off"],
+    optionLabels: { overlap: "Bei Überschneidung nachziehen", always: "Immer nachziehen", off: "Aus" },
+    default: "overlap",
+    label: "Standard-Branch nachziehen",
+    description:
+      "Wann Quine den Standard-Branch vor dem Merge in den Branch eines Pull Requests in der Prüfung zieht (ein Merge-Commit, kein Force-Push; danach laufen CI und Review neu). Bei Überschneidung (Standard): wenn der Standard-Branch weiter ist und beide Seiten seit der Merge-Basis dieselben Code-Dateien (ohne *.md) geändert haben. Immer: sobald der Standard-Branch weiter ist. Aus: nie; der Auto-Merge wartet dann, bis der Pull Request von Hand aktualisiert ist.",
+    section: "merge",
+    messages: { choice: "merge.updateBranch muss overlap, always oder off sein" },
+  }),
   intSetting({
     key: "merge.maxPerDay",
     scope: "project",
