@@ -1,0 +1,77 @@
+{
+  "projects": {
+    "title": "Projekte",
+    "none": "Noch kein Projekt. Rechts eines anlegen.",
+    "overviewLink": "Übersicht und Einstellungen",
+    "create": "Projekt anlegen",
+    "tabOverview": "Übersicht",
+    "tabSettings": "Einstellungen",
+    "tabs": "Projekt",
+    "repo": "Repo",
+    "ticketSystem": "Ticketsystem",
+    "trackerLabel": "{plugin} (Label „{label}“)",
+    "noTracker": "keines",
+    "level": "Stufe",
+    "parallelRuns": "Parallele Läufe",
+    "tasks": "Aufgaben",
+    "noTasks": "Noch keine Aufgaben in diesem Projekt.",
+    "taskCount_one": "{count} Aufgabe",
+    "taskCount_other": "{count} Aufgaben",
+    "table": {
+      "filtersAria": "Aufgaben des Projekts durchsuchen",
+      "search": "Suche",
+      "searchPlaceholder": "Titel, #123, PR #45",
+      "status": "Status",
+      "allActive": "Alle außer archivierten",
+      "priority": "Priorität",
+      "allPriorities": "Alle",
+      "colTicket": "Nr./Quelle",
+      "colTitle": "Titel",
+      "colStatus": "Status",
+      "colPriority": "Priorität",
+      "colUpdated": "Zuletzt geändert",
+      "colPr": "Pull Request",
+      "loadError": "Die Aufgaben konnten nicht geladen werden. Bitte die Seite neu laden.",
+      "pageEmpty": "Diese Seite ist leer. ",
+      "toLast": "Zur letzten Seite",
+      "none": "Keine Aufgaben für diese Filter.",
+      "group": {
+        "open": "Offen",
+        "running": "Läuft",
+        "review": "Prüfung",
+        "done": "Erledigt",
+        "cancelled": "Abgebrochen"
+      }
+    },
+    "form": {
+      "permCreate": "das Anlegen von Projekten",
+      "name": "Name",
+      "namePlaceholder": "Mein Projekt",
+      "repoUrl": "Adresse des Repos",
+      "repoUrlHint": "Der Server prüft die Adresse gegen die Hosts des Repo-Plugins.",
+      "scmPlugin": "Repo-Plugin",
+      "trackerHint": "Issues mit dem Label werden alle paar Minuten als Aufgaben übernommen.",
+      "intakeLabel": "Label für Tickets",
+      "creating": "Wird angelegt …",
+      "repoUrlPlaceholder": "https://github.com/besitzer/repo"
+    },
+    "general": {
+      "title": "Allgemein",
+      "description": "Name, Stufe, Ticketsystem und parallele Läufe des Projekts.",
+      "hint": "Hier gesetzte Werte gelten nur für dieses Projekt und haben Vorrang vor den globalen Einstellungen. „Zurücksetzen“ nimmt den Wert zurück."
+    },
+    "parallelRunsHelp": "Grenze des Projekts: Wie viele Läufe dieses Projekts gleichzeitig in der Warteschlange oder in Arbeit sein dürfen (Planung, Umsetzung, Nachbesserung). Pausierte Läufe zählen nicht. Sie gilt unabhängig von der Kapazität je Worker (`worker.concurrency`, „Gleichzeitige Jobs“ auf der Seite „Worker“): Es läuft das Minimum aus Projektgrenze und freien Plätzen der Worker.",
+    "help": {
+      "name": "Anzeigename des Projekts in Board, Listen und Auswahl. Er muss nicht dem Namen des Repos entsprechen.",
+      "repoUrl": "Adresse des Git-Repos, in dem Quine arbeitet. Der Server lehnt Adressen ab, deren Host das Repo-Plugin nicht kennt.",
+      "scmPlugin": "Plugin für den Repo-Hoster (z. B. GitHub). Es öffnet Branches und Pull Requests und liest deren Stand.",
+      "automation": "Wie viel Quine ohne Rückfrage tut. Vorschlag: Plan und Start gibt ein Mensch frei. Halbautomatisch: Der Plan wird von Hand freigegeben, der Bau startet danach automatisch. Autopilot: Plan, Freigabe und Bau laufen ohne Mensch.",
+      "trackerPlugin": "Ticketsystem, aus dem Quine Aufgaben übernimmt und in das es Rückmeldungen schreibt. „keines“: Aufgaben legen Sie nur in der Web-UI an.",
+      "intakeLabel": "Nur Tickets mit diesem Label übernimmt Quine als Aufgaben. Das Label setzen Sie im Ticketsystem selbst."
+    }
+  },
+  "projectSelect": {
+    "label": "Projekt",
+    "all": "Alle Projekte"
+  }
+}

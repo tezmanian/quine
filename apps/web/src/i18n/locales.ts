@@ -1,5 +1,5 @@
 /**
- * Unterstützte Sprachen der Web-UI. Eine neue Sprache: `src/messages/<code>.json` anlegen und den Code hier eintragen
+ * Unterstützte Sprachen der Web-UI. Eine neue Sprache: `src/messages/<code>/` (Bereichsdateien wie in `de/`, dazu `index.ts`) anlegen und den Code hier eintragen
  * (siehe ARCHITECTURE.md, „Mehrsprachigkeit“). Deutsch ist Standard und Referenz.
  */
 export const LOCALES = ["de", "en"] as const;

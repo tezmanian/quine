@@ -1,0 +1,112 @@
+{
+  "auth": {
+    "signIn": "Anmelden",
+    "password": "Passwort",
+    "checking": "Wird geprüft …",
+    "serverUnreachable": "Der Server ist nicht erreichbar. Die Anmeldung ist möglich, sobald er antwortet; bitte die Seite danach neu laden.",
+    "providersFailed": "Die Anmeldeanbieter konnten nicht geladen werden. Bitte die Seite neu laden.",
+    "signInWith": "Mit {provider} anmelden",
+    "noProvider": "Kein Anmeldeanbieter verfügbar."
+  },
+  "password": {
+    "title": "Passwort ändern",
+    "noSession": "Das Passwort lässt sich nur mit einer Anmeldung über ein auth-Plugin ändern.",
+    "mustChange": "Ihr Passwort ist ein Einmalpasswort. Bitte wählen Sie jetzt ein eigenes; bis dahin sind alle anderen Seiten gesperrt.",
+    "old": "Bisheriges Passwort",
+    "new": "Neues Passwort (12 bis 256 Zeichen)",
+    "confirm": "Neues Passwort wiederholen",
+    "changing": "Wird geändert …"
+  },
+  "admin": {
+    "neverLoggedIn": "noch nie",
+    "users": {
+      "title": "Benutzer",
+      "noAuthPlugin": "Es ist kein auth-Plugin aktiv: Es gibt keine Benutzer, alle Zugriffe laufen als Betreiber.",
+      "forbidden": "Keine Berechtigung: Die Benutzerverwaltung ist nur für Admins.",
+      "intro": "Neue Benutzer legt die Anmeldung an (Freigabe über allowedUsers/allowedGroups des auth-Plugins). Der letzte aktive Admin lässt sich weder herabstufen noch sperren.",
+      "colName": "Name",
+      "colLogins": "Anmeldungen",
+      "colRole": "Rolle",
+      "colStatus": "Status",
+      "colLastLogin": "Letzte Anmeldung",
+      "colAction": "Aktion",
+      "you": "Das sind Sie",
+      "confirmOwn": "Das ist Ihr eigenes Konto. {what} Wirklich ändern?",
+      "ownRoleWarning": "Die Rolle ändert Ihre Rechte.",
+      "ownLockWarning": "Sie sperren sich selbst aus.",
+      "avatarOf": "Avatar von {name}",
+      "roleOf": "Rolle von {name}",
+      "saveRole": "Rolle speichern",
+      "disabled": "gesperrt",
+      "active": "aktiv",
+      "lock": "Sperren",
+      "unlock": "Entsperren",
+      "confirmUnlock": "{name} entsperren?",
+      "confirmLock": "{name} sperren? Alle Sitzungen werden beendet.",
+      "resetPassword": "Passwort zurücksetzen",
+      "confirmReset": "Passwort von {name} zurücksetzen? Alle Sitzungen werden beendet.",
+      "createTitle": "Benutzer anlegen",
+      "login": "Login",
+      "displayName": "Anzeigename (optional)",
+      "role": "Rolle",
+      "creating": "Wird angelegt …",
+      "create": "Benutzer anlegen",
+      "help": {
+        "login": "Name für die Anmeldung. Er lässt sich später nicht ändern; höchstens 64 Zeichen.",
+        "displayName": "Name, der in der Web-UI angezeigt wird. Ohne Angabe wird der Login gezeigt.",
+        "role": "Betrachter dürfen nur ansehen. Mitglieder dürfen zusätzlich Aufgaben anlegen, Pläne freigeben oder ablehnen und Läufe steuern. Admins verwalten außerdem Benutzer, Einstellungen und Plugins."
+      }
+    },
+    "oneTime": {
+      "withUser": "Einmalpasswort für {user}: wird nur jetzt angezeigt. Bitte sicher weitergeben; der Benutzer muss es bei der ersten Anmeldung ändern.",
+      "withoutUser": "Einmalpasswort: wird nur jetzt angezeigt. Bitte sicher weitergeben; der Benutzer muss es bei der ersten Anmeldung ändern.",
+      "copy": "Kopieren",
+      "copied": "Kopiert"
+    }
+  },
+  "permission": {
+    "needsRole": "Für {what} ist die Rolle „{role}“ nötig. Bitte einen Admin um die Rolle bitten."
+  },
+  "role": {
+    "viewer": "Betrachter",
+    "member": "Mitglied",
+    "admin": "Admin"
+  },
+  "apiTokens": {
+    "menu": "API-Tokens",
+    "title": "API-Tokens",
+    "intro": "Persönliche Tokens für MCP-Clients, zum Beispiel einen Connector in Claude (Entscheidung 0032). Ein Token gilt mit höchstens deinen Rechten, läuft nach höchstens 90 Tagen ab und lässt sich jederzeit widerrufen. Quine speichert nur einen Hash, nicht das Token.",
+    "noAuthPlugin": "API-Tokens gibt es nur mit einem aktiven auth-Plugin: Sie gehören einem angemeldeten Benutzer.",
+    "createTitle": "Token anlegen",
+    "name": "Name",
+    "namePlaceholder": "z. B. Claude Connector",
+    "role": "Höchstrolle",
+    "days": "Gültig (Tage, höchstens 90)",
+    "roleHint": "Die Höchstrolle kann deine eigene Rolle nicht übersteigen. Wird deine Rolle später herabgestuft oder dein Konto gesperrt, wirkt das sofort auf alle deine Tokens.",
+    "create": "Token anlegen",
+    "creating": "Wird angelegt …",
+    "created": "Token angelegt.",
+    "shownOnce": "Token „{name}“: Jetzt kopieren, es wird nur dieses eine Mal angezeigt.",
+    "shownHint": "Sende es als Header „Authorization: Bearer <Token>“. Gib es nie weiter und trage es nie in Tickets, Chats oder Repos ein.",
+    "copy": "Kopieren",
+    "copied": "Kopiert",
+    "none": "Es gibt noch keine Tokens.",
+    "colName": "Name",
+    "colOwner": "Besitzer",
+    "colRole": "Höchstrolle",
+    "colExpires": "Läuft ab",
+    "colLastUsed": "Zuletzt benutzt",
+    "colAction": "Aktion",
+    "expired": "abgelaufen",
+    "neverUsed": "nie",
+    "confirmRevoke": "Token „{name}“ widerrufen? Clients mit diesem Token verlieren sofort den Zugang.",
+    "revoke": "Widerrufen",
+    "revoked": "Token widerrufen.",
+    "error": {
+      "name": "Der Name ist Pflicht (höchstens 100 Zeichen).",
+      "role": "Die Höchstrolle darf deine eigene Rolle nicht übersteigen.",
+      "days": "Die Gültigkeit muss zwischen 1 und 90 Tagen liegen.",
+      "missing": "Es fehlt die Angabe, welches Token widerrufen werden soll."
+    }
+  }
+}

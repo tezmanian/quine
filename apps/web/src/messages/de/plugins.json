@@ -1,0 +1,32 @@
+{
+  "plugins": {
+    "title": "Plugins",
+    "status": {
+      "loaded": "geladen",
+      "failed": "Ladefehler",
+      "skipped": "übersprungen"
+    },
+    "loadError": "Ladefehler ({code}): {message}",
+    "network": "Netzwerk:",
+    "secretSet": "gesetzt",
+    "secretNotSet": "nicht gesetzt",
+    "secretsNote": "Secrets werden nur in {env} oder der Umgebung des Servers gesetzt, nie hier.",
+    "restartRequired": "Die gespeicherte Konfiguration gilt erst nach einem Neustart des Servers.",
+    "noSettings": "Keine Einstellungen.",
+    "permission": "die Plugin-Konfiguration",
+    "defaultOption": "(Standard)",
+    "defaultPlaceholder": "Standard: {value}",
+    "listHint": "Ein Eintrag je Zeile.",
+    "error": {
+      "required": "Pflichtfeld",
+      "pattern": "Passt nicht zum Muster {pattern}",
+      "enum": "Bitte einen der angebotenen Werte wählen",
+      "number": "Bitte eine Zahl eingeben",
+      "integer": "Bitte eine ganze Zahl eingeben",
+      "min": "Mindestens {min}",
+      "max": "Höchstens {max}",
+      "list": "Jede Zeile muss eine Zahl sein",
+      "json": "Kein gültiges JSON"
+    }
+  }
+}

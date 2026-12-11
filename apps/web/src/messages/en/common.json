@@ -1,0 +1,103 @@
+{
+  "meta": {
+    "description": "Give tasks to coding agents, approve plans, review results"
+  },
+  "language": {
+    "label": "Language"
+  },
+  "common": {
+    "logout": "Log out",
+    "close": "Close",
+    "none": "–",
+    "unknownProject": "unknown project",
+    "help": "Show explanation"
+  },
+  "actions": {
+    "projectCreated": "Project created",
+    "rejectNeedsComment": "A comment is required when rejecting: it helps the next plan.",
+    "changesNeedText": "Please describe what should be changed.",
+    "changesRequestedPr": "Changes requested; the comment is also on the pull request.",
+    "changesRequested": "Changes requested.",
+    "unknownAction": "Unknown action",
+    "done": "Done",
+    "checkFields": "Please check the marked fields.",
+    "savedRestart": "Saved. Takes effect after the next server start.",
+    "saved": "Saved.",
+    "passwordLoginOff": "Password login is turned off: sign in through the provider instead.",
+    "serverUnreachableLogin": "The server is unreachable; signing in is possible again once it responds.",
+    "loginNotConfigured": "Login is not set up (QUINE_WEB_PASSWORD is missing).",
+    "wrongPassword": "The password is wrong.",
+    "unknownRole": "Unknown role",
+    "nothingToChange": "There is nothing to change.",
+    "userDisabled": "User disabled; their sessions have ended.",
+    "userEnabled": "User enabled.",
+    "roleChanged": "Role changed.",
+    "needBothPasswords": "Please enter the current and the new password.",
+    "passwordsDiffer": "The two new passwords do not match.",
+    "needLogin": "Please enter a login.",
+    "userCreated": "User created. The one-time password is shown only now.",
+    "userMissing": "User is missing",
+    "passwordReset": "Password reset; the user's sessions have ended. The one-time password is shown only now.",
+    "patchDeleted": "Patch deleted",
+    "nothingToSave": "There is nothing to save.",
+    "savedWorkers": "Saved. The workers pick up the values without a restart.",
+    "unknownSetting": "Unknown setting",
+    "projectMissing": "Project is missing",
+    "resetDone": "Reset",
+    "projectPaused": "Project paused",
+    "projectResumed": "Project resumed",
+    "taskPaused": "Task paused",
+    "taskResumed": "Task resumed",
+    "unexpected": "Unexpected error in the web interface",
+    "pluginNotFound": "Plugin {name} not found",
+    "netCheckRequested": "Check requested: the worker runs it on its next poll (up to a minute); reload the page afterwards."
+  },
+  "nav": {
+    "board": "Board",
+    "archive": "Archive",
+    "send": "Send task",
+    "projects": "Projects",
+    "plugins": "Plugins",
+    "settings": "Settings",
+    "main": "Main menu",
+    "skip": "Skip to content",
+    "menu": "Menu",
+    "menuClose": "Close menu",
+    "avatarOf": "Avatar of {name}"
+  },
+  "banner": {
+    "live": "Live connection to the server is missing or being established. The page will not update by itself until then.",
+    "error": "Server error:",
+    "errorSource": "Server error ({source}):"
+  },
+  "appError": {
+    "message": "The page could not be loaded. Is the Quine server running, and are QUINE_SERVER_URL and QUINE_UI_TOKEN correct?",
+    "digest": "(reference {digest})",
+    "retry": "Try again"
+  },
+  "errors": {
+    "password_change_required": "The password must be changed first",
+    "import_expired": "The import file has expired or is unknown, please upload it again",
+    "export_running": "An export is already running; please wait until it has finished",
+    "import_running": "An import is already running; please wait until it has finished",
+    "empty_upload": "The upload is empty: the export file is missing from the body",
+    "busy": "Signing in is overloaded right now. Please try again in a moment.",
+    "login_taken": "This login is already taken.",
+    "no_changes": "The repair did not change the branch (the head commit is the same as with the failing CI)",
+    "upload_failed": "The upload was aborted or is incomplete",
+    "invalid_gzip": "The file is not a valid gzip file (or is corrupted). An export file quine-export-….json.gz is expected",
+    "auth_disabled": "No auth plugin is active",
+    "local_disabled": "The auth-local plugin is not active",
+    "invalid_upload": "The file must be sent raw (Content-Type application/gzip), not as a multipart form",
+    "no_local_account": "This account has no local password.",
+    "wrong_password": "The current password is wrong.",
+    "last_admin": "This is the last active admin: they cannot be demoted or disabled.",
+    "origin_not_allowed": "This origin may not connect to /events (QUINE_WEB_ORIGIN)",
+    "internal": "Internal error",
+    "unreachable": "The server is unreachable ({address})",
+    "unavailable": "The server is unreachable",
+    "unauthenticated": "Not signed in",
+    "forbidden_origin": "Request from a foreign origin",
+    "invalid_body": "Invalid request"
+  }
+}
