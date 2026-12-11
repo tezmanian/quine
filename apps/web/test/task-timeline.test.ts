@@ -54,4 +54,10 @@ describe("Verlauf", () => {
     expect(times.get("p1")).toBe("2026-01-01T01:05:00Z");
     expect(times.get("p2")).toBe("2026-01-01T02:05:00Z");
   });
+
+  it("zeigt Hinweise zu nicht angewendeten Labels zwischen den übrigen Einträgen", () => {
+    const runs = [run("r1", "plan", { startedAt: "2026-01-01T09:10:00Z", finishedAt: "2026-01-01T09:20:00Z" }), run("r2", "build", { startedAt: "2026-01-01T12:00:00Z" })];
+    const texts = buildTimeline(tDe, { ...task, notices: [{ at: "2026-01-01T10:00:00Z", text: "alice ist nicht berechtigt" }] }, runs, [], [], []).map((e) => e.text);
+    expect(texts).toEqual(["Aufgabe angelegt von system", "Lauf Planung gestartet", "Lauf Planung beendet", "Label im Ticket ohne Wirkung: alice ist nicht berechtigt", "Lauf Umsetzung gestartet"]);
+  });
 });

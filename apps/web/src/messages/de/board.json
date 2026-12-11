@@ -89,6 +89,7 @@
     "by": " von {name}",
     "reviewFix": "Nachbesserung nach Review-Agent (Runde {round} von {of})",
     "dependencyIgnored": "Abhängigkeit {ref} ignoriert",
+    "labelNotice": "Label im Ticket ohne Wirkung: {text}",
     "reviewAgent": "Review-Agent: {headline}"
   },
   "review": {

@@ -6,6 +6,8 @@ export type TaskView = Task & {
   blockedBy: { id: string; status: string; ignorable?: boolean }[];
   /** Wer wann welche Abhängigkeit ignoriert hat; fehlt bei älteren Servern */
   ignoredLog?: { dependencyId: string; by: string; at: string }[];
+  /** Entscheidungs-Labels im Ticket, die länger als eine Runde nicht angewendet werden konnten (mit Grund); fehlt bei älteren Servern */
+  notices?: { at: string; text: string }[];
   /** Offene Blocker aus dem Ticket ohne Quine-Aufgabe (`externalId`s); fehlt bei älteren Servern */
   externalBlockers?: string[];
   /** Anzeigename, wenn `createdBy` die ID eines Benutzers ist (nur mit auth-Plugin) */
