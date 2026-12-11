@@ -36,6 +36,8 @@ const migrationSchema = z.object({
   users: z.number().int().min(0),
   /** Hinweis für Admins offen (bis zur Quittierung) */
   notice: z.boolean(),
+  /** IDs der hochgestuften Benutzer (Protokoll; ältere Merker haben das Feld nicht) */
+  userIds: z.array(z.string()).optional(),
 });
 export type RoleMigration = z.infer<typeof migrationSchema>;
 

@@ -214,7 +214,8 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   log.info("Datenbank bereit", { storage: storage.id, path: config.dbPath });
 
   // Projektrollen und Rechte (Entscheidung 0038): geladen vor dem ersten Request, danach sind Prüfungen synchron.
-  // Die einmalige Übernahme member → maintainer läuft hier, vor allem anderen und genau einmal (Merker in project-roles.json).
+  // Die einmalige Übernahme member → maintainer läuft hier, vor allem anderen und genau einmal (Merker in project-roles.json;
+  // bei verlorenem Merker schützt der Stichtag MIGRATION_CUTOFF: nur davor angelegte member werden erfasst).
   const projectRoles = new ProjectRoleStore({ dataDir: config.dataDir, log, now });
   await projectRoles.load();
   const access = new Access(projectRoles);
