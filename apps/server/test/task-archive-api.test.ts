@@ -99,6 +99,31 @@ describe("POST /tasks/:id/archive und /unarchive", () => {
 });
 
 describe("Sammelaktionen", () => {
+  it("wieder aktiv (z. B. Wiederholen) ⇒ nicht mehr archiviert; erneutes Archivieren im neuen Endzustand geht", async () => {
+    const h = await setup();
+    const p = await h.project();
+    const t = await h.task(p.id);
+    await setStatus(h, t.id, "failed");
+    const first = await archive(h, t.id);
+    expect(first.json.archived).toBe(true);
+    for (const status of ["planning", "awaiting-approval", "in-review", "queued", "running"] as const) {
+      await setStatus(h, t.id, status);
+      const list = (await h.api<TaskView[]>("GET", "/api/tasks")).json.find((x) => x.id === t.id);
+      expect(list?.archived, status).toBe(false);
+      expect(list?.archive, status).toBeUndefined();
+      expect((await h.api<TaskView[]>("GET", "/api/tasks?archived=false")).json.map((x) => x.id)).toContain(t.id);
+    }
+    // gleicher Endzustand wie beim Archivieren: der Eintrag gilt wieder
+    await setStatus(h, t.id, "failed");
+    expect((await h.api<TaskView[]>("GET", "/api/tasks?archived=true")).json.map((x) => x.id)).toContain(t.id);
+    // anderer Endzustand: der alte Eintrag gilt nicht; erneutes Archivieren ersetzt ihn
+    await setStatus(h, t.id, "cancelled");
+    expect((await h.api<TaskView>("GET", `/api/tasks/${t.id}`)).json.archived).toBe(false);
+    const again = await archive(h, t.id);
+    expect(again.status).toBe(200);
+    expect(again.json.archived).toBe(true);
+  });
+
   it("Teilerfolg je ID", async () => {
     const h = await setup();
     const p = await h.project();

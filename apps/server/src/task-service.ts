@@ -6,6 +6,7 @@ import { uuidv7 } from "./ids.js";
 import type { TrackerRegistry } from "./intake.js";
 import { latestPullRequest, type ScmRegistry } from "./pull-requests.js";
 import type { ReviewAgent } from "./review-agent.js";
+import { manualArchiveHolds } from "./archive.js";
 import type { ArchiveEntry, TaskArchiveStore } from "./task-archive.js";
 import type { PauseEntry, TaskPauseStore } from "./task-pause.js";
 import { withMarker } from "./ticket-comment.js";
@@ -281,14 +282,15 @@ export class TaskService {
     const store = this.requireArchive();
     const task = await this.deps.uow.read.tasks.get(id);
     if (!task) throw notFound("Aufgabe", id);
-    if (store.get(id)?.state === "archived") return store.get(id) as ArchiveEntry;
+    const current = store.get(id);
+    if (current && manualArchiveHolds(task, current)) return current;
     const hint = "erst abbrechen oder pausieren";
     if (task.status === "queued" || task.status === "running") throw new ApiError(409, "task_active", `Die Aufgabe ist im Status ${task.status}: ${hint}`);
     if (task.status === "awaiting-approval") throw new ApiError(409, "task_needs_human", "Die Aufgabe wartet auf die Freigabe des Plans: erst entscheiden oder abbrechen");
     if (task.status === "in-review") throw new ApiError(409, "task_needs_human", "Die Aufgabe hat einen offenen Pull Request: erst abbrechen oder den PR abschließen");
     const runs = await this.deps.uow.read.runs.list({ taskId: id });
     if (runs.some((r) => r.status === "queued" || r.status === "running")) throw new ApiError(409, "task_active", `Die Aufgabe hat einen laufenden Lauf: ${hint}`);
-    return store.archive(id, by);
+    return store.archive(id, by, task.status);
   }
 
   /** Holt die Aufgabe zurück (auch eine automatisch archivierte); die Frist `archiveAfterDays` läuft ab jetzt. Idempotent, ändert den Status nie. */

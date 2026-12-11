@@ -10,7 +10,7 @@ import type { Id, Logger } from "@quine/plugin-sdk";
  * Atomar (temporäre Datei, dann `rename`), Schreibvorgänge nacheinander; eine kaputte Datei gilt als leer (mit Warnung).
  */
 
-export const archiveEntrySchema = z.object({ state: z.enum(["archived", "restored"]), at: z.string(), by: z.string() });
+export const archiveEntrySchema = z.object({ state: z.enum(["archived", "restored"]), at: z.string(), by: z.string(), status: z.string().optional() });
 export type ArchiveEntry = z.infer<typeof archiveEntrySchema>;
 const stateSchema = z.object({ version: z.literal(1).default(1), tasks: z.record(archiveEntrySchema).default({}) });
 type State = z.infer<typeof stateSchema>;
@@ -34,9 +34,9 @@ export class TaskArchiveStore {
     return entry ? { ...entry } : undefined;
   }
 
-  /** Archiviert von Hand; ist die Aufgabe schon von Hand archiviert, bleibt der erste Eintrag. */
-  archive(taskId: Id, by: string): Promise<ArchiveEntry> {
-    return this.set(taskId, "archived", by);
+  /** Archiviert von Hand und merkt den Status; ein Eintrag mit gleichem (oder ohne) Status bleibt, ein abweichender wird ersetzt. */
+  archive(taskId: Id, by: string, status?: string): Promise<ArchiveEntry> {
+    return this.set(taskId, "archived", by, status);
   }
 
   /** Holt zurück; ist sie schon zurückgeholt, bleibt der erste Eintrag (die Frist läuft ab dem ersten Zurückholen). */
@@ -44,15 +44,15 @@ export class TaskArchiveStore {
     return this.set(taskId, "restored", by);
   }
 
-  private async set(taskId: Id, state: ArchiveEntry["state"], by: string): Promise<ArchiveEntry> {
+  private async set(taskId: Id, state: ArchiveEntry["state"], by: string, status?: string): Promise<ArchiveEntry> {
     let result: ArchiveEntry | undefined;
     await this.mutate((s) => {
       const existing = s.tasks[taskId];
-      if (existing?.state === state) {
+      if (existing?.state === state && (state !== "archived" || existing.status === undefined || existing.status === status)) {
         result = existing;
         return false;
       }
-      result = { state, at: (this.deps.now?.() ?? new Date()).toISOString(), by };
+      result = { state, at: (this.deps.now?.() ?? new Date()).toISOString(), by, ...(state === "archived" && status ? { status } : {}) };
       s.tasks[taskId] = result;
       return true;
     });

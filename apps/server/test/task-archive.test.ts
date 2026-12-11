@@ -19,6 +19,23 @@ describe("TaskArchiveStore", () => {
     expect(s.get("t1")).toMatchObject({ state: "restored", by: "bob" });
   });
 
+  it("merkt den Status; gleicher bleibt, abweichender ersetzt; alte Datei ohne Status lesbar", async () => {
+    const dir = tempDir();
+    const s = make(dir);
+    await s.load();
+    expect(await s.archive("t1", "ada", "failed")).toMatchObject({ status: "failed", by: "ada" });
+    expect((await s.archive("t1", "bob", "failed")).by).toBe("ada");
+    expect(await s.archive("t1", "bob", "done")).toMatchObject({ status: "done", by: "bob" });
+    const b = make(dir);
+    await b.load();
+    expect(b.get("t1")?.status).toBe("done");
+    const old = tempDir();
+    writeFileSync(join(old, "task-archive.json"), JSON.stringify({ version: 1, tasks: { t2: { state: "archived", at: "2026-12-01T00:00:00.000Z", by: "x" } } }));
+    const c = make(old);
+    await c.load();
+    expect(c.get("t2")).toEqual({ state: "archived", at: "2026-12-01T00:00:00.000Z", by: "x" });
+  });
+
   it("ein Neustart lädt den Stand", async () => {
     const dir = tempDir();
     const a = make(dir);

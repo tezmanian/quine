@@ -88,6 +88,31 @@ describe("Handeintrag", () => {
     expect(isArchived(task("done", ago(60 * DAY), "p2"), s, new Date(NOW.getTime() + 2 * DAY), restored)).toBe(false);
   });
 
+  it("Handeintrag gilt nicht, wenn die Aufgabe wieder aktiv ist oder etwas vom Menschen braucht", () => {
+    const s = settings();
+    const entry = { ...manual("archived", ago(1000)), status: "failed" };
+    for (const st of ["planning", "awaiting-approval", "in-review", "queued", "running"] as const) {
+      expect(isArchived(task(st, NOW.toISOString()), s, NOW, entry), st).toBe(false);
+      expect(archiveOrigin(task(st, NOW.toISOString()), s, NOW, entry), st).toBeUndefined();
+    }
+  });
+
+  it("Eintrag ohne status (alte Datei): gilt bei Endzuständen, nie bei aktiven/menschenabhängigen", () => {
+    const s = settings({ "board.archive.done": false });
+    const old = manual("archived", ago(1000));
+    expect(isArchived(task("done", NOW.toISOString()), s, NOW, old)).toBe(true);
+    expect(isArchived(task("failed", NOW.toISOString()), s, NOW, old)).toBe(true);
+    for (const st of ["awaiting-approval", "in-review", "queued", "running"] as const) expect(isArchived(task(st, NOW.toISOString()), s, NOW, old), st).toBe(false);
+  });
+
+  it("Eintrag mit status: gleicher Status gilt, abweichender nicht", () => {
+    const s = settings({ "board.archive.done": false });
+    const entry = { ...manual("archived", ago(1000)), status: "failed" };
+    expect(isArchived(task("failed", NOW.toISOString()), s, NOW, entry)).toBe(true);
+    expect(isArchived(task("done", NOW.toISOString()), s, NOW, entry)).toBe(false);
+    expect(archiveOrigin(task("done", NOW.toISOString()), s, NOW, entry)).toBeUndefined();
+  });
+
   it("ohne Eintrag unverändert; Herkunft automatisch", () => {
     expect(archiveOrigin(task("done", ago(30 * DAY)), settings(), NOW)).toEqual({ mode: "auto", at: new Date(NOW.getTime() - 30 * DAY + 7 * DAY).toISOString() });
     expect(archiveOrigin(task("done", ago(DAY)), settings(), NOW)).toBeUndefined();
