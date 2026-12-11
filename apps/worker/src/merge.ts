@@ -193,7 +193,7 @@ export type MergeFinish = { ok: true; commit: string } | { ok: false; reason: st
  * `HEAD` ist noch `startSha`, keine nicht aufgelösten Pfade, keine Konfliktmarker in den Konfliktdateien, und außerhalb der Konfliktdateien
  * ist der Index genau der des reinen Merges (`before`). Sonst `ok: false` mit einer Begründung ohne Inhalte. Wirft nie.
  */
-export async function finishMerge(env: MergeEnv, input: { startSha: string; targetSha: string; base: string; taskId: string; conflicts: readonly string[]; before: ReadonlyMap<string, string>; conflictKinds?: ReadonlyMap<string, ConflictKind>; deleted?: readonly DeletedFile[] }): Promise<MergeFinish> {
+export async function finishMerge(env: MergeEnv, input: { startSha: string; targetSha: string; base: string; taskId: string; branch?: string; conflicts: readonly string[]; before: ReadonlyMap<string, string>; conflictKinds?: ReadonlyMap<string, ConflictKind>; deleted?: readonly DeletedFile[] }): Promise<MergeFinish> {
   const { startSha, targetSha, base, taskId, conflicts, before } = input;
   const kinds = input.conflictKinds ?? new Map<string, ConflictKind>();
   const modifyDelete = conflicts.filter((p) => isModifyDelete(kinds.get(p)));
@@ -240,7 +240,7 @@ export async function finishMerge(env: MergeEnv, input: { startSha: string; targ
     const tree = await run(["write-tree"]);
     const treeId = tree.stdout.trim();
     if (tree.code !== 0 || !SHA_RE.test(treeId)) return no("Der Stand des Merges ist nicht schreibbar");
-    const message = `Merge ${base} in quine/${taskId}`;
+    const message = `Merge ${base} in ${input.branch ?? `quine/${taskId}`}`;
     const commit = await run(["commit-tree", treeId, "-p", startSha, "-p", targetSha, "-m", message, "-m", `Quine-Task: ${taskId}`], identityOf(env.author));
     const sha = commit.stdout.trim();
     if (commit.code !== 0 || !SHA_RE.test(sha)) return no("Der Merge-Commit konnte nicht erstellt werden");
