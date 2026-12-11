@@ -11,6 +11,7 @@ import type { RunHistory } from "./run-history.js";
 import { latestPullRequest, type PullRequestRef, type PullRequests } from "./pull-requests.js";
 import type { LearnerClaim, LearnerJob, Learning } from "./learning.js";
 import type { LearningMode } from "./learning-events.js";
+import { stageOf, usageModelsSchema, type RunUsage } from "./run-usage.js";
 import { reviewResultSchema, type ReviewAgent, type ReviewCi, type ReviewResult } from "./review-agent.js";
 import { planReviewResultSchema, type PlanReviewResult, type PlanReviews, type Revision } from "./plan-review.js";
 import { parseQuestionsFile, type ClarificationClaim, type Clarifications } from "./clarifications.js";
@@ -32,6 +33,8 @@ export const agentEventSchema = z.discriminatedUnion("type", [
     tokens: z.number().optional(),
     limitHit: z.boolean().optional(),
     resetsAt: z.string().optional(),
+    costUsd: z.number().finite().min(0).optional(),
+    models: usageModelsSchema.optional(),
   }),
   z.object({ type: z.literal("done"), ok: z.boolean(), summary: z.string() }),
 ]);
@@ -207,6 +210,8 @@ export interface WorkerServiceDeps {
   planReviews?: Pick<PlanReviews, "critics" | "begin" | "claimed" | "complete" | "failed" | "drop" | "isCurrent" | "revisionFor" | "viewOf">;
   /** Klärung im Ticket (Entscheidung 0034, Baustein A); ohne: der Planer fragt nie zurück */
   clarifications?: Pick<Clarifications, "claimFor" | "mayAsk" | "ask" | "planCreated">;
+  /** Kosten je Lauf (Entscheidung 0035): die letzte `usage`-Meldung je Lauf; Fehler beim Speichern stören den Lauf nicht */
+  runUsage?: Pick<RunUsage, "record">;
   /** Lernlauf und Vorschlag per Pull Request (Entscheidung 0033, Baustein A); ohne: keine learner-Jobs, `learning.mode` gilt als aus */
   learning?: Pick<Learning, "mode" | "stillWanted" | "claimInfo" | "completeAnalysis" | "completeProposal" | "failed">;
   /** Ist die einzelne Aufgabe pausiert? Dann werden fällige Jobs der Aufgabe zurückgestellt; ohne: nie */
@@ -523,10 +528,24 @@ export class WorkerService {
       }
       const limit = events.find((e) => e.type === "usage" && e.limitHit === true);
       if (limit && limit.type === "usage") await this.pauseForLimit(tx, out, run, limit.resetsAt, job, auth.lockToken);
-      return { accepted: events.length, cancel: false };
+      return { accepted: events.length, cancel: false, usage: this.usageContext(job) };
     });
-    if (result.cancel || events.some((e) => e.type === "usage" && e.limitHit === true)) this.jobByRun.delete(runId);
-    return result;
+    const { usage, ...answer } = result;
+    if (usage && this.deps.runUsage && events.some((e) => e.type === "usage")) {
+      try {
+        await this.deps.runUsage.record(runId, usage, events);
+      } catch (error) {
+        this.deps.log.warn("Kosten des Laufs konnten nicht gespeichert werden", { runId, message: error instanceof Error ? error.message : String(error) });
+      }
+    }
+    if (answer.cancel || events.some((e) => e.type === "usage" && e.limitHit === true)) this.jobByRun.delete(runId);
+    return answer;
+  }
+
+  /** Aufgabe, Projekt und Stufe aus dem Job-Payload für `RunUsage`; ohne gültigen Payload nichts. */
+  private usageContext(job: Job): { taskId: Id; projectId: Id; stage: ReturnType<typeof stageOf> } | undefined {
+    const p = jobPayloadSchema.safeParse(job.payload);
+    return p.success ? { taskId: p.data.taskId, projectId: p.data.projectId, stage: stageOf(p.data) } : undefined;
   }
 
   /** Der Job muss existieren und zu diesem Lauf gehören (Token und Zustand prüft `jobs.extend`). */

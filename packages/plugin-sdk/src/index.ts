@@ -238,7 +238,24 @@ export type AgentEvent =
   | { type: "tool_call"; name: string; input: unknown }
   | { type: "approval_request"; action: string; risk: "low" | "high" }
   | { type: "file_change"; path: string }
-  | { type: "usage"; tokens?: number; limitHit?: boolean; resetsAt?: IsoDate }
+  | {
+      type: "usage";
+      /** Summe aller Tokens inklusive Cache. */
+      tokens?: number;
+      limitHit?: boolean;
+      resetsAt?: IsoDate;
+      /** API-Preis des Laufs laut Agent (Schätzung, keine Rechnung). */
+      costUsd?: number;
+      models?: Array<{
+        /** z. B. "claude-sonnet-5-5" */
+        model: string;
+        input?: number;
+        output?: number;
+        cacheRead?: number;
+        cacheWrite?: number;
+        costUsd?: number;
+      }>;
+    }
   | { type: "done"; ok: boolean; summary: string };
 
 export interface AgentAdapter {

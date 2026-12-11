@@ -1,8 +1,11 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   egressNetworkArgs,
   execArgs,
   internalNetworkArgs,
+  logArgs,
   proxyConnectArgs,
   proxyReadyArgs,
   proxyRunArgs,
@@ -135,6 +138,19 @@ describe("Netze und Proxy", () => {
   });
 });
 
+describe("Logrotation", () => {
+  it("Sandbox und Proxy rotieren ihre Logs und setzen die Optionen vor dem Image", () => {
+    const sandbox = sandboxRunArgs(base);
+    const proxy = proxyRunArgs({ id: ID1, names, image: "quine-sandbox:latest", allow: [], ports: [443] });
+    for (const args of [sandbox, proxy]) {
+      expect(value(args, "--log-driver")).toBe("json-file");
+      expect(values(args, "--log-opt")).toEqual(["max-size=10m", "max-file=3"]);
+      expect(args.indexOf("--log-opt")).toBeLessThan(args.indexOf("quine-sandbox:latest"));
+    }
+    expect(logArgs).toContain("max-file=3");
+  });
+});
+
 describe("execArgs", () => {
   it("Befehl ohne Shell im Klon; Zeitlimit im Container, aufgerundet auf ganze Sekunden", () => {
     expect(execArgs("c", ["git", "status"], 1500)).toEqual(["exec", "-w", "/workspace", "c", "timeout", "-k", "5", "2", "git", "status"]);
@@ -145,5 +161,16 @@ describe("execArgs", () => {
   it("Argumente werden nie zusammengesetzt oder verändert", () => {
     const cmd = ["sh", "-c", "echo $HOME; echo fertig"];
     expect(execArgs("c", cmd, 1000).slice(8)).toEqual(cmd);
+  });
+});
+
+describe("deploy/docker-compose.yml", () => {
+  it("jeder Dienst setzt die Logrotation über den Anker x-logging", () => {
+    const text = readFileSync(resolve(__dirname, "../../../deploy/docker-compose.yml"), "utf8");
+    expect(text).toMatch(/x-logging: &logging\n  driver: json-file\n  options:\n    max-size: "10m"\n    max-file: "3"/);
+    const services = text.split(/^services:\n/m)[1]?.split(/^volumes:/m)[0] ?? "";
+    const blocks = services.split(/^  (?=[a-z][\w-]*:\n)/m).filter((b) => /^[a-z]/.test(b));
+    expect(blocks.length).toBe(4);
+    for (const b of blocks) expect(b, b.split("\n")[0]).toContain("logging: *logging");
   });
 });

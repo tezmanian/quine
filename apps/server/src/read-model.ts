@@ -1,5 +1,6 @@
 import type { Id, Project, StorageProvider, Task } from "@quine/plugin-sdk";
 import { archiveOrigin } from "./archive.js";
+import { summarize, type RunUsageEntry } from "./run-usage.js";
 import { notFound } from "./errors.js";
 import type { Quine } from "./quine.js";
 import { isDependencySatisfied } from "./dependencies.js";
@@ -30,6 +31,8 @@ export interface QueueEntry {
 export function createReadModel(quine: Quine): {
   taskView: (s: StorageProvider, task: Task) => ReturnType<typeof baseTaskView>;
   taskViews: (s: StorageProvider, list: Task[]) => ReturnType<typeof baseTaskViews>;
+  /** Läufe mit `usage` (letzte Meldung des Agenten) oder `null` */
+  withRunUsage: <R extends { id: Id }>(runs: R[]) => Promise<Array<R & { usage: RunUsageEntry | null }>>;
   project: (id: Id) => Promise<Record<string, unknown>>;
   projectSettings: (id: Id) => Promise<Record<string, unknown>>;
   queue: () => Promise<QueueView>;
@@ -122,13 +125,19 @@ export function createReadModel(quine: Quine): {
     await quine.settings.load();
     const now = new Date();
     const [view] = await withMerge([await baseTaskView(s, task, externalBlockers, (t) => archiveOrigin(t, quine.settings, now, quine.taskArchive.get(t.id)), ignoredLog, ticketCompleted, pausedOf, noticesOf)]);
-    return view as Awaited<ReturnType<typeof baseTaskView>>;
+    const done = view as Awaited<ReturnType<typeof baseTaskView>>;
+    // Summe der Kosten (Entscheidung 0035); ohne Meldungen fehlt das Feld
+    const entries = await quine.runUsage.list({ taskIds: [task.id] });
+    if (entries.length > 0) done.usage = summarize(entries);
+    return done;
   };
   const taskViews = async (s: StorageProvider, list: Task[]): ReturnType<typeof baseTaskViews> => {
     await quine.settings.load();
     const now = new Date();
     return withMerge(await baseTaskViews(s, list, externalBlockers, (t) => archiveOrigin(t, quine.settings, now, quine.taskArchive.get(t.id)), ignoredLog, ticketCompleted, pausedOf, noticesOf));
   };
+  const withRunUsage = async <R extends { id: Id }>(runs: R[]): Promise<Array<R & { usage: RunUsageEntry | null }>> =>
+    Promise.all(runs.map(async (run) => ({ ...run, usage: (await quine.runUsage.get(run.id)) ?? null })));
   const project = async (id: Id): Promise<Record<string, unknown>> => {
     const found = await storage.projects.get(id);
     if (!found) throw notFound("Projekt", id);
@@ -158,5 +167,5 @@ export function createReadModel(quine: Quine): {
       waiting: views.filter((v) => isWaitingStatus(v.status)).map(entry).sort(order),
     };
   };
-  return { taskView, taskViews, project, projectSettings, queue };
+  return { taskView, taskViews, withRunUsage, project, projectSettings, queue };
 }
