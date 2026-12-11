@@ -1,6 +1,6 @@
 # Entscheidung 0036: Agenten je Projekt – Rollen, mehrere Agenten, Subagents, Skills
 
-Stand: 2026-12-11 · Vorschlag, wartet auf Freigabe durch den Betreiber. Anlass: Gespräch am 11.12.
+Stand: 2026-12-11 · freigegeben durch den Betreiber (11.12., 09:33). Anlass: Gespräch am 11.12.
 
 Der Betreiber möchte Planern, Prüfern und den übrigen Rollen unterschiedliche Modelle, Prompts und Skills geben.
 
