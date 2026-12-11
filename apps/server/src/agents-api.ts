@@ -5,6 +5,7 @@ import { AGENT_ROLE_IDS, FIELD_NAMES, agentSchema, checkLimits, defaultEntrySche
 import { ApiError, notFound } from "./errors.js";
 import type { Quine } from "./quine.js";
 import { reconcile } from "./project-skills.js";
+import { USAGE_WINDOW_DAYS, aggregateByAgent, attribute, windowStart } from "./run-usage.js";
 import { REGISTRY } from "./settings.js";
 
 /**
@@ -59,11 +60,18 @@ export function mountAgents(api: Hono, quine: Quine, actorOf: (c: Context) => Ac
     const list = await agents.effective(projectId);
     // Abgleich je Projekt: Stand des zuletzt gelaufenen Jobs im Standard-Branch (vom Worker gemeldet), nicht live
     const seen = await quine.projectSkills.get(projectId);
+    // Kosten je Agent der letzten USAGE_WINDOW_DAYS Tage (0035/0036); ohne Läufe im Zeitraum kein `usage`
+    const runAgents = quine.runAgents.entries();
+    const usage = aggregateByAgent(attribute(await quine.runUsage.list({ projectId }), (id) => runAgents[id]), { from: windowStart(quine.now(), USAGE_WINDOW_DAYS) });
+    const usageOf = (a: { id: string; role: string }) => {
+      const u = usage.byAgent.find((x) => x.agentId === a.id && x.role === a.role);
+      return u === undefined ? {} : { usage: { runs: u.runs, tokens: u.tokens, ...(u.costUsd === undefined ? {} : { costUsd: u.costUsd }), incomplete: u.incomplete } };
+    };
     return {
       projectId,
       /** true: das Projekt hat keine eigene Liste, es gelten die Standards */
       inherited: own === undefined,
-      agents: list.map((a) => ({ ...a, skillsCheck: seen ? { ...reconcile(a.skills, seen.names), known: true, checkedAt: seen.checkedAt } : { available: [], missing: [], known: false } })),
+      agents: list.map((a) => ({ ...a, ...usageOf(a), skillsCheck: seen ? { ...reconcile(a.skills, seen.names), known: true, checkedAt: seen.checkedAt } : { available: [], missing: [], known: false } })),
       skillSources: { paths: seen?.paths ?? [], names: seen?.names ?? [] },
       defaults: agents.getDefaults(),
       problems: checkLimits(list, { reviewEnabled: reviewEnabled(projectId) }),

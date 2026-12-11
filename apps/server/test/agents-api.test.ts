@@ -154,3 +154,38 @@ describe("GET /api/projects/:id/agents: Skills je Projekt", () => {
     expect(v.json.agents.find((a) => a.role === "implementer")?.skills).toBe("all"); // das Feld bleibt der Text
   });
 });
+
+describe("Kosten je Agent", () => {
+  type Usage = { runs: number; tokens: number; costUsd?: number; incomplete: boolean };
+  it("usage je Agent (mit/ohne Kosten, ohne Läufe kein Feld) und byRole/byAgent in der Auswertung", async () => {
+    const h = await setup();
+    const p = await h.project();
+    const other = await h.project();
+    const ctx = { taskId: "t1", projectId: p.id, stage: "build" as const };
+    await h.quine.runAgents.set("r1", { projectId: p.id, role: "implementer", agentId: "implementer", hash: "h1" });
+    await h.quine.runAgents.set("r2", { projectId: p.id, role: "implementer", agentId: "implementer", hash: "h2" });
+    await h.quine.runAgents.set("r3", { projectId: p.id, role: "planner", agentId: "planner" });
+    await h.quine.runAgents.set("r4", { projectId: other.id, role: "implementer", agentId: "implementer" });
+    await h.quine.runUsage.record("r1", ctx, [{ type: "usage", tokens: 100, costUsd: 0.5 }]);
+    await h.quine.runUsage.record("r2", ctx, [{ type: "usage", tokens: 50, costUsd: 0.25 }]);
+    await h.quine.runUsage.record("r3", { ...ctx, stage: "plan" }, [{ type: "usage", tokens: 30 }]);
+    await h.quine.runUsage.record("r4", { ...ctx, projectId: other.id }, [{ type: "usage", tokens: 999, costUsd: 99 }]);
+    await h.quine.runUsage.record("alt", ctx, [{ type: "usage", tokens: 7 }]); // ohne run-agent-Eintrag
+
+    const v = await h.api<{ agents: Array<{ id: string; role: string; usage?: Usage }> }>("GET", `/api/projects/${p.id}/agents`);
+    const by = (id: string) => v.json.agents.find((a) => a.id === id);
+    expect(by("implementer")?.usage).toEqual({ runs: 2, tokens: 150, costUsd: 0.75, incomplete: false });
+    expect(by("planner")?.usage).toEqual({ runs: 1, tokens: 30, incomplete: true });
+    expect(by("reviewer") === undefined || by("reviewer")?.usage === undefined).toBe(true);
+
+    const u = await h.api<{ total: { runs: number }; byRole: Array<{ role: string; runs: number }>; byAgent: Array<{ agentId: string; role: string; byHash: Record<string, unknown> }>; unassigned: { runs: number; tokens: number } }>("GET", `/api/projects/${p.id}/usage`);
+    expect(u.json.total.runs).toBe(4);
+    expect(u.json.byRole.map((r) => [r.role, r.runs])).toEqual([["implementer", 2], ["planner", 1]]);
+    expect(u.json.byAgent.map((a) => a.agentId)).toEqual(["implementer", "planner"]);
+    expect(Object.keys(u.json.byAgent[0]?.byHash ?? {})).toEqual(["h1", "h2"]);
+    expect(u.json.unassigned).toMatchObject({ runs: 1, tokens: 7 });
+    const none = await h.api<{ byRole: unknown[]; byAgent: unknown[] }>("GET", `/api/projects/${p.id}/usage?to=2000-01-01`);
+    expect(none.json.byRole).toEqual([]);
+    expect(none.json.byAgent).toEqual([]);
+  });
+});
