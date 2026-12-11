@@ -71,6 +71,15 @@ export function latestAddedBy(events: TrackerLabelEvent[], label: string): { act
   return latest?.action === "added" ? { actor: latest.actor, at: latest.at } : undefined;
 }
 
+/**
+ * Wer hat das Label nach `after` (strikt später) zuletzt gesetzt? Wie `latestAddedBy`, aber nur Ereignisse nach `after` zählen;
+ * ein älteres `added` genügt nicht (das Label stand schon vorher). Kein Treffer: `undefined`.
+ */
+export function latestAddedAfter(events: TrackerLabelEvent[], label: string, after: string): { actor: string; at: string } | undefined {
+  const from = Date.parse(after);
+  return latestAddedBy(events.filter((e) => Date.parse(e.at) > from), label);
+}
+
 /** Kommentar an ein Issue, dessen Annahme-Label jemand ohne Berechtigung gesetzt hat. Bewusst mit @. */
 export const deniedIntakeComment = (login: string): string => `@${safeLogin(login)} darf Quine keine Aufgaben geben.`;
 

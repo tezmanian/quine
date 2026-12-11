@@ -53,6 +53,22 @@ export function isDependencySatisfied(self: Pick<Task, "ignoredDependencies">, d
   return dep.status === "done" || ticketCompleted.has(dep.id) || (self.ignoredDependencies?.includes(dep.id) ?? false);
 }
 
+/** Ist `a` jünger als `b`? Nach `createdAt`, bei Gleichstand nach `id` (UUIDv7, zeitlich geordnet). */
+export function isNewerTask(a: Pick<Task, "id" | "createdAt">, b: Pick<Task, "id" | "createdAt">): boolean {
+  const diff = Date.parse(a.createdAt) - Date.parse(b.createdAt);
+  return diff > 0 || (diff === 0 && a.id > b.id);
+}
+
+/** Jüngste Tracker-Aufgabe zu einem Ticket (zu einer `externalId` kann es nach einer Neuannahme mehrere geben). */
+export function latestTaskFor<T extends Pick<Task, "id" | "createdAt" | "source">>(tasks: readonly T[], externalId: string): T | undefined {
+  let latest: T | undefined;
+  for (const t of tasks) {
+    if (t.source.kind !== "tracker" || t.source.externalId !== externalId) continue;
+    if (!latest || isNewerTask(t, latest)) latest = t;
+  }
+  return latest;
+}
+
 /**
  * Bildet die Blocker eines Tickets ab: mit Quine-Aufgabe (gleiche `externalId`) → Abhängigkeit; sonst offen → externer Blocker,
  * geschlossen → erfüllt. Ein Blocker, der das Ticket selbst ist, wird ignoriert. Reihenfolge und Duplikate werden bereinigt.
@@ -61,7 +77,9 @@ export function isDependencySatisfied(self: Pick<Task, "ignoredDependencies">, d
 export function mapBlockers(self: Task, blockers: readonly TrackerBlocker[], tasks: readonly Task[]): Mapped {
   const byExternal = new Map<string, Task>();
   for (const t of tasks) {
-    if (t.source.kind === "tracker" && t.source.externalId !== undefined && t.id !== self.id && !byExternal.has(t.source.externalId)) byExternal.set(t.source.externalId, t);
+    if (t.source.kind !== "tracker" || t.source.externalId === undefined || t.id === self.id) continue;
+    const known = byExternal.get(t.source.externalId);
+    if (!known || isNewerTask(t, known)) byExternal.set(t.source.externalId, t); // mehrere Aufgaben zum Ticket: die jüngste zählt
   }
   const deps = new Set<Id>();
   const external = new Set<string>();
