@@ -11,6 +11,32 @@ const MAX_PAGES = 10;
 export const MAX_PR_FILES = 3000;
 /** Der Vergleich liefert höchstens so viele Dateien (3 Seiten zu 100) */
 const COMPARE_FILE_LIMIT = 300;
+/** Höchstzahl Commits und PRs, die `compareToBase` liefert; der PR-Text wird auf so viele Zeichen gekürzt */
+export const MAX_COMPARE_COMMITS = 250;
+export const MAX_COMPARE_PULLS = 50;
+export const MAX_COMPARE_BODY = 4000;
+
+/** Ergebnis von `compareToBase` (Zusatz außerhalb des SDK) */
+export interface BaseComparison {
+  /** Stand des Basis-Branchs im Vergleich zu `sha`: ahead = Basis ist weiter, behind = `sha` ist weiter, diverged, identical */
+  status: "ahead" | "behind" | "diverged" | "identical";
+  /** Zahl der Commits, die der Basis-Branch seit `sha` hat */
+  aheadBy: number;
+  /** Kopf des Basis-Branchs */
+  baseSha: string;
+  /** Commits (älteste zuerst, höchstens `MAX_COMPARE_COMMITS`) mit der PR-Nummer aus „(#123)“ bzw. „Merge pull request #123“ */
+  commits: { sha: string; message: string; pullNumber?: number }[];
+  /** Die PRs dazu (neueste zuerst, höchstens `MAX_COMPARE_PULLS`); der Text ist gekürzt und nicht vertrauenswürdig */
+  pulls: { number: number; title: string; url: string; body: string }[];
+}
+
+/** PR-Nummer aus der ersten Zeile einer Commit-Nachricht (Squash „… (#123)“ oder Merge-Commit) */
+export function pullNumberOf(message: string): number | undefined {
+  const first = message.split("\n", 1)[0] ?? "";
+  const m = /\(#(\d{1,9})\)\s*$/.exec(first) ?? /^Merge pull request #(\d{1,9})\b/.exec(first);
+  return m?.[1] === undefined ? undefined : Number(m[1]);
+}
+
 /** Nur diese `author_association` lässt das Plugin durch (Entscheidung 0022, Baustein B). */
 const TRUSTED_ASSOCIATIONS: readonly string[] = ["OWNER", "MEMBER", "COLLABORATOR"];
 const REVIEW_STATES: Readonly<Record<string, NonNullable<ReviewFeedback["state"]>>> = {
@@ -474,6 +500,45 @@ export class GithubProvider implements ScmProvider {
       const pr = (await octokit.rest.pulls.get({ ...ref, pull_number: number, request: { signal } })).data;
       const res = await octokit.rest.repos.compareCommitsWithBasehead({ ...ref, basehead: `${pr.base.ref}...${pr.head.sha}`, per_page: 1, request: { signal } });
       return { headSha: pr.head.sha, behindBy: res.data.behind_by };
+    });
+  }
+
+  /**
+   * Zusatz außerhalb des SDK („Hinweis auf neue Version“): Vergleicht `sha` (z. B. der deployte Stand) mit dem Basis-Branch und liefert die
+   * Commits seitdem samt der PRs. Höchstens `MAX_COMPARE_COMMITS` Commits und `MAX_COMPARE_PULLS` PRs; Texte gekürzt.
+   */
+  async compareToBase(repoUrl: string, sha: string, base: string): Promise<BaseComparison> {
+    const ref = parseRepoUrl(repoUrl);
+    if (!/^[0-9a-f]{7,40}$/i.test(sha)) throw new ScmError("GitHub: ungültige Commit-ID für den Vergleich");
+    if (!/^[A-Za-z0-9._/-]{1,200}$/.test(base) || base.includes("..")) throw new ScmError("GitHub: ungültiger Branch-Name für den Vergleich");
+    return this.call("Stand mit dem Basis-Branch vergleichen", async (octokit, signal) => {
+      const commits: BaseComparison["commits"] = [];
+      let status: BaseComparison["status"] = "identical";
+      let aheadBy = 0;
+      for (let page = 1; page <= Math.min(MAX_PAGES, Math.ceil(MAX_COMPARE_COMMITS / 100)); page++) {
+        const res = await octokit.rest.repos.compareCommitsWithBasehead({ ...ref, basehead: `${sha}...${base}`, per_page: 100, page, request: { signal } });
+        status = res.data.status as BaseComparison["status"];
+        aheadBy = res.data.ahead_by;
+        for (const c of res.data.commits) {
+          const number = pullNumberOf(c.commit.message);
+          commits.push({ sha: c.sha, message: firstLine(c.commit.message).slice(0, 200), ...(number === undefined ? {} : { pullNumber: number }) });
+        }
+        if (res.data.commits.length < 100) break;
+      }
+      const baseSha = (await octokit.rest.repos.getBranch({ ...ref, branch: base, request: { signal } })).data.commit.sha;
+      const numbers = [...new Set(commits.flatMap((c) => (c.pullNumber === undefined ? [] : [c.pullNumber])))].reverse().slice(0, MAX_COMPARE_PULLS);
+      const pulls: BaseComparison["pulls"] = [];
+      for (const number of numbers) {
+        try {
+          const pr = (await octokit.rest.pulls.get({ ...ref, pull_number: number, request: { signal } })).data;
+          pulls.push({ number, title: pr.title.slice(0, 300), url: pr.html_url, body: (pr.body ?? "").slice(0, MAX_COMPARE_BODY) });
+        } catch (error) {
+          // Ein einzelner nicht lesbarer PR bricht den Vergleich nicht ab; Limit und fehlendes Recht gelten aber für alle.
+          const code = (error as { status?: number }).status;
+          if (code !== 404 && code !== 410) throw error;
+        }
+      }
+      return { status, aheadBy, baseSha, commits: commits.slice(0, MAX_COMPARE_COMMITS), pulls };
     });
   }
 

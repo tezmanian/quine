@@ -129,7 +129,7 @@ export const LABEL_INSTRUCTIONS = [
   "",
   "Freigeben: Label `quine:freigeben` setzen. Ablehnen: erst einen Kommentar mit dem Grund schreiben, dann Label `quine:ablehnen` setzen.",
   "",
-  "Es zählt nur ein Label, das nach diesem Kommentar gesetzt wird. Labels setzen kann man auf GitHub ab Triage-Rechten: Ohne weitere Einschränkung darf jeder mit diesem Recht freigeben. Ist `approvers` in der Plugin-Konfiguration gesetzt, zählen nur diese Logins. Für ältere Pläne gilt nur die Freigabe in der Web-UI.",
+  "Es zählt nur ein Label, das nach diesem Kommentar gesetzt wird. Labels setzen kann man auf GitHub ab Triage-Rechten: Wer in Quine ein Konto mit passendem GitHub-Login hat, braucht das Recht zum Freigeben im Projekt (gesperrte Konten dürfen nichts). Für alle anderen gilt: Ohne weitere Einschränkung darf jeder mit diesem Recht freigeben; ist `approvers` in der Plugin-Konfiguration gesetzt, zählen nur diese Logins. Für ältere Pläne gilt nur die Freigabe in der Web-UI.",
 ].join("\n");
 
 /** Kommentar mit dem Plan zur Freigabe. Reine Funktion; Länge höchstens `MAX_COMMENT`, Kopf, Link und Markierung bleiben immer. */

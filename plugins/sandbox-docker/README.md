@@ -10,6 +10,8 @@ Chromium für Playwright: Das Image enthält Playwright in der Version aus dem L
 
 Stand des Images: Label `quine.image.version` (`ARG IMAGE_VERSION`, gleich `IMAGE_REVISION` in `src/provider.ts`). Ein vorhandenes Standard-Image mit anderem oder fehlendem Label (z. B. ein altes ohne Chromium) gilt als veraltet; `create` baut es neu. Bei Änderungen am Image beide Werte hochzählen.
 
+Alte Image-Versionen: Nach einem erfolgreichen Neubau und im stündlichen Lauf des Workers entfernt `pruneOldImages()` Images mit dem Label `quine.image.version` und einem anderen Wert als `IMAGE_REVISION`, die kein Container (auch kein gestoppter) nutzt, per `docker image rm` ohne `-f`. Fremde Images ohne das Label bleiben unberührt; ein noch genutztes Image (z. B. von einem anderen Worker) bleibt stehen. `diskUsage()` liefert freien und gesamten Platz des Arbeitsordners und des Docker-Datenordners (für die Platzgrenze des Workers).
+
 Bauen: `pnpm --filter @quine/plugin-sandbox-docker image:build` (oder automatisch beim ersten `create`, `autoBuildImage`).
 
 ## Standardgrenzen

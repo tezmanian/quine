@@ -1,0 +1,35 @@
+{
+  "system": {
+    "update": {
+      "title_one": "{count} change since the deploy",
+      "title_other": "{count} changes since the deploy",
+      "titleDiverged": "The deployed version differs from main",
+      "intro": "PRs have been merged to main that this installation is not running yet. The operator runs the update on the server; the web UI does not update anything.",
+      "divergedHint": "The deployed commit ({sha}) is not part of main. Check whether a custom branch was deployed.",
+      "changes": "Merged changes",
+      "notes": "Notes from the pull requests",
+      "noteFrom": "from #{number}",
+      "kind": {
+        "env": "Environment variable",
+        "restart-worker": "Restart workers",
+        "migration": "Migration",
+        "other": "Note"
+      },
+      "commands": "Commands on the server",
+      "close": "Dismiss notice",
+      "checkedAt": "Checked at {at}",
+      "deployed": "Deployed: {sha}",
+      "main": "main: {sha}",
+      "unknown": "Version unknown",
+      "unknownHint": "The server does not know its build commit (set QUINE_BUILD_SHA when building the image, see docs/betrieb.md). It cannot be compared with main.",
+      "unsupported": "Cannot be checked: the SCM plugin for the Quine repo cannot compare the version with main.",
+      "error": "Checking for a new version failed: {message}",
+      "errorStale": "The last check failed ({message}); the last known state is shown."
+    },
+    "workers": {
+      "title": "Server and workers run different versions",
+      "hint": "Restart (or update) the workers so they run the same version as the server.",
+      "row": "Worker {id}: {sha} (server: {server})"
+    }
+  }
+}

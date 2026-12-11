@@ -188,6 +188,8 @@ export interface IgnoredField {
 
 export interface AgentsView {
   projectId: string;
+  /** Version der eigenen Liste (Stand beim Anzeigen); beim Speichern mitschicken, sonst keine Prüfung auf gleichzeitige Änderung */
+  version?: string;
   /** true: eigene Liste fehlt, es gelten die Standards */
   inherited: boolean;
   agents: AgentView[];
@@ -198,6 +200,8 @@ export interface AgentsView {
 }
 
 export interface AgentDefaultsView {
+  /** Version der Standards (siehe `AgentsView.version`) */
+  version?: string;
   defaults: Record<AgentRoleId, AgentFields>;
   roles: AgentRoleId[];
   ignored?: IgnoredField[];
@@ -309,10 +313,21 @@ export interface WorkerSettingsReport {
   jobs: { jobId: string; runId: string; taskId: string; kind: string; startedAt: string }[];
   /** Ergebnis des Selbsttests des Sandbox-Netzes; fehlt, solange der Worker keins gemeldet hat (ältere Worker nie) */
   sandboxNet?: SandboxNetReport;
+  /** Freier Platz des Workers (nur Labels docker und data); fehlt bei älteren Workern */
+  disk?: WorkerDiskReport;
+  /** Zähler des Aufräumens verwaister Sandboxes; fehlt bei älteren Workern */
+  sandboxCleanup?: { removedTotal: number; failedTotal: number; lastSweepAt?: string };
   /** Vom Server berechnet: letzte Meldung jünger als 5 Minuten */
   reachable: boolean;
   /** In der UI für diesen Worker gesetzte Kapazität (`null` = nicht gesetzt; fehlt bei älteren Servern) */
   concurrencyUi?: number | null;
+}
+
+/X = unter der Grenze, der Worker holt keine Jobs */
+export interface WorkerDiskReport {
+  entries: { label: string; freeBytes: number; totalBytes: number; freePercent: number }[];
+  accepting: boolean;
+  minFreePercent?: number;
 }
 
 export type SandboxNetReason = "not-allowed" | "not-public" | "dns" | "timeout" | "port" | "error" | "not-checked";
@@ -411,17 +426,34 @@ export interface ClarificationQuestion {
   requiresHuman: boolean;
 }
 
+/** Antwort eines Beantworters (Modus auto, Entscheidung 0034 B): Sicherheit 0–100, Quellen, Begründung; fremder Text */
+export interface ClarificationAutoInfo {
+  confidence: number;
+  sources: string[];
+  reason: string;
+}
+
+export interface ClarificationAnswer {
+  number: number | null;
+  text: string;
+  /** Nur bei automatischer Antwort */
+  auto?: ClarificationAutoInfo;
+}
+
 /** Verlauf der Klärung einer Aufgabe (`GET /api/tasks/:id/clarification`); `null`, wenn es keinen gibt */
 export interface ClarificationView {
   open: boolean;
-  round?: { n: number; askedAt: string; questions: ClarificationQuestion[]; remindedAt?: string };
+  /** Modus auto: Ein Agent beantwortet die Fragen gerade (die Aufgabe bleibt in der Planung) */
+  answering?: boolean;
+  /** `suggestions`: Antworten des Beantworters unter der Schwelle (nur Vorschläge, zählen nicht) */
+  round?: { n: number; askedAt: string; questions: ClarificationQuestion[]; remindedAt?: string; suggestions?: ClarificationAnswer[] };
   history: {
     round: number;
     askedAt: string;
     resolvedAt?: string;
     resolution: "open" | "answers" | "proceed" | "timeout" | "cancelled";
     questions: ClarificationQuestion[];
-    answers: { number: number | null; text: string }[];
+    answers: ClarificationAnswer[];
   }[];
   maxRounds: number;
   unverified: number;
@@ -450,7 +482,8 @@ export type UiActionName =
   | "checkNetwork"
   | "deletePatch"
   | "manageUsers"
-  | "transferData";
+  | "transferData"
+  | "viewSystem";
 
 /** Wer ich bin (`GET /api/me`); ohne auth-Plugin `system`/`admin`. */
 export interface MeView {
@@ -658,6 +691,25 @@ export interface PlanReviewView {
   outcome?: "accepted" | "auto-approved" | "human";
   humanReasons: string[];
   reviews: PlanReviewEntry[];
+}
+
+/** Antwort von `GET /api/system/version` (nur admin): Stand von Server und Workern und der Vergleich mit main */
+export interface VersionInfo {
+  server: { sha: string | null };
+  /** `matchesServer: null` = unbekannt (älterer Worker oder Server ohne Stand), nicht abweichend */
+  workers: { workerId: string; sha: string | null; matchesServer: boolean | null }[];
+  update: {
+    state: "current" | "behind" | "diverged" | "unknown" | "not-configured";
+    reason?: "no-build-sha" | "unsupported" | "error";
+    checkedAt?: string;
+    deployedSha?: string;
+    mainSha?: string;
+    behind: number;
+    changes: { number: number; title: string; url: string; notes: { kind: "env" | "restart-worker" | "migration" | "other"; text: string }[] }[];
+    notes: { kind: "env" | "restart-worker" | "migration" | "other"; text: string; number: number }[];
+    commands: string[];
+    error?: string;
+  };
 }
 
 /** Abgleich der Skills eines Agenten mit dem Repo (Entscheidung 0036 A): Stand des zuletzt gelaufenen Jobs im Standard-Branch; `known: false` = noch nicht geprüft */

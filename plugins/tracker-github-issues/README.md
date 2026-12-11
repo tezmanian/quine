@@ -36,6 +36,10 @@ Regeln: Es zählt nur ein Label, das **nach** dem Plan-Kommentar gesetzt wurde. 
 
 **Rechte:** Labels setzen kann man auf GitHub ab **Triage-Rechten** am Repo. Das Token braucht dafür nichts Zusätzliches (Issues: Read and write reicht; zum Lesen von Kommentaren und Ereignissen genügt „Issues: Read“).
 
+### Konten in Quine und die Listen
+
+Hat ein Login aus dem Ticket ein Konto in Quine (auth-Plugin, GitHub-Identität mit diesem Login, Groß-/Kleinschreibung egal), gelten die Rechte dieses Benutzers im Projekt statt der Listen: Freigabe und Ablehnung `plan.approve`, das Annahme-Label `task.create`, Antworten `task.answer`, `quine:pause` und `quine:neustart` `task.manage`. Gesperrte Benutzer dürfen nichts. `approvers` und `requesters` sind der **Rückfall für Logins ohne Konto**. Das Plugin selbst kennt keine Benutzer; die Prüfung macht der Server.
+
 ### Konfiguration `approvers`
 
 ```json

@@ -34,7 +34,7 @@ export default async function AgentDefaultsPage() {
       <SettingsNav current="agents" showUsers={authState === "active" && can(me, "manageUsers")} showTransfer={can(me, "transferData")} showAgents />
       <h1 className="text-2xl font-semibold">{t("agents.standards.title")}</h1>
       <p className="text-sm text-muted-foreground">{t("agents.standards.intro")}</p>
-      <AgentDefaultsForm defaults={view.defaults} pluginNames={names} capabilities={capabilities} inheriting={inheriting} />
+      <AgentDefaultsForm defaults={view.defaults} pluginNames={names} capabilities={capabilities} inheriting={inheriting} version={view.version} />
     </div>
   );
 }
