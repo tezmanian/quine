@@ -84,6 +84,7 @@ export default function factory(ctx) {
     state.merged ??= [];
     scm.listPullRequestFiles = async (repoUrl, number) => {
       state.calls.push({ method: "listPullRequestFiles", repoUrl, number });
+      if (state.filesFail) throw new Error("PR-Dateien nicht lesbar");
       return [...(state.files[number] ?? ["src/a.ts"])];
     };
     // Vergleich zweier Commits (noch nicht im SDK): nur mit `compare` (Schlüssel `<base>..<head>` → Pfade)

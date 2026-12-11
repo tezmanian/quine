@@ -23,6 +23,8 @@ export interface FakeScmState {
   calls: ({ method: string } & Record<string, unknown>)[];
   prStates: Record<number, "open" | "merged" | "closed">;
   /** `PullRequest.mergeable` je PR-Nummer (Entscheidung 0027); fehlt = unbekannt */
+  /** `listPullRequestFiles` wirft (Test: Dateistand nicht lesbar) */
+  filesFail?: boolean;
   mergeable?: Record<number, boolean>;
   nextNumber: number;
   openError?: string;
