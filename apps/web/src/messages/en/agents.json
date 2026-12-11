@@ -165,6 +165,7 @@
       "defaultsSaved": "Defaults saved.",
       "unknownAgent": "Unknown agent or role.",
       "cannotMove": "The agent cannot be moved further.",
+      "changed": "The agent list was changed by someone else in the meantime. The page now shows the new state – please review your change and save again.",
       "ignored": "Not supported by the plugin and ignored: {fields}"
     },
     "standards": {

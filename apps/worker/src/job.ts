@@ -1,5 +1,6 @@
 import type { AgentAdapter, AgentEvent, AgentTask, Logger, SandboxProvider, ScmProvider, Workspace } from "@quine/plugin-sdk";
 import { describeAgent, describeAgentOptions, effectiveAgentOptions } from "./agent-options.js";
+import { DESTROY_RETRY_MS, destroyWithRetry, type SandboxRegistry } from "./janitor.js";
 import { HttpError, isTransient, type ActiveRuleInfo, type ClaimResponse, type ClaimResult, type CompleteResult, type RunningJobInfo, type ServerApi } from "./api.js";
 import type { WorkerConfig } from "./config.js";
 import { MAX_CHANGED_FILES, changedFiles } from "./git-status.js";
@@ -52,6 +53,8 @@ export interface JobDeps {
   /** Hosts, die die Sandbox erreichen darf: `permissionsOf(agent-plugin).network` plus Zusatz des Betreibers */
   networkAllow: readonly string[];
   log: Logger;
+  /** Sandboxes dieses Workers (Janitor und Wiederholung von `destroy`); ohne Angabe nur der einfache Ablauf */
+  sandboxes?: SandboxRegistry;
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
   /**
    * Aktuelles Zeitlimit eines Agent-Laufs in ms (`agent.timeoutMs`). Es wird beim Start des Agents gelesen und gilt für diesen
@@ -274,12 +277,14 @@ export class JobRun {
       const repoUrl = await this.deps.scm.cloneUrl(project.repoUrl);
       // Zugangsdaten für Git: nur für den Klon auf dem Host (gitEnv) und später den Push; nie in den Container.
       this.auth = (await this.deps.scm.gitAuth(project.repoUrl)).env;
-      ws = await sandbox.create({
-        repoUrl,
-        branch: branchFor(task.id),
-        networkAllow: [...this.deps.networkAllow],
-        gitEnv: this.auth,
-      });
+      const createWorkspace = () =>
+        sandbox.create({
+          repoUrl,
+          branch: branchFor(task.id),
+          networkAllow: [...this.deps.networkAllow],
+          gitEnv: this.auth,
+        });
+      ws = await (this.deps.sandboxes ? this.deps.sandboxes.track(createWorkspace) : createWorkspace());
       if (this.cancelReason === undefined && this.result.claim.learner !== undefined) {
         done = await this.runLearner(ws, this.result.claim.learner);
       } else if (this.cancelReason === undefined && this.result.claim.answerer !== undefined) {
@@ -357,7 +362,11 @@ export class JobRun {
       if (!agentFinished) await agent.cancel(run.id).catch(() => undefined);
       await this.sender.flush().catch(() => undefined);
       this.sender.close();
-      if (ws) await sandbox.destroy(ws.id).catch((error: unknown) => log.error("Sandbox konnte nicht entfernt werden", { sandbox: ws?.id, message: firstLine(describeError(error)) }));
+      if (ws) {
+        // Scheitert `destroy`, folgt einmal nach 5 min ein zweiter Versuch (destroyWithRetry); danach räumt der Janitor auf.
+        await destroyWithRetry(sandbox, ws.id, log, DESTROY_RETRY_MS, this.deps.sandboxes?.timers);
+        this.deps.sandboxes?.release(ws.id);
+      }
     }
     log.info("Job beendet", { jobId: job.id, ergebnis: outcome.kind });
     return outcome;

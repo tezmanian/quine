@@ -154,3 +154,98 @@ describe("GET /api/projects/:id/agents: Skills je Projekt", () => {
     expect(v.json.agents.find((a) => a.role === "implementer")?.skills).toBe("all"); // das Feld bleibt der Text
   });
 });
+
+describe("Version der Agentenliste (If-Match)", () => {
+  type Ver = View & { version: string };
+  type DefVer = { defaults: Defaults; version: string };
+  const entries = (v: Ver, name?: string) => v.agents.map((a) => ({ id: a.id, role: a.role, ...(name !== undefined && a.id === "planner" ? { name } : {}) }));
+
+  it("GET liefert version und ETag, stabil bei unveränderter Liste, anders nach Änderung", async () => {
+    const h = await setup();
+    const p = await h.project();
+    const a = await h.api<Ver>("GET", `/api/projects/${p.id}/agents`);
+    const b = await h.api<Ver>("GET", `/api/projects/${p.id}/agents`);
+    expect(a.json.version).toBeTruthy();
+    expect(a.res.headers.get("etag")).toBe(`"${a.json.version}"`);
+    expect(b.json.version).toBe(a.json.version);
+    const put = await h.api<Ver>("PUT", `/api/projects/${p.id}/agents`, { agents: entries(a.json), version: a.json.version });
+    expect(put.status).toBe(200);
+    expect(put.json.version).not.toBe(a.json.version);
+    expect(put.res.headers.get("etag")).toBe(`"${put.json.version}"`);
+    expect((await h.api<Ver>("GET", `/api/projects/${p.id}/agents`)).json.version).toBe(put.json.version);
+  });
+
+  it("PUT mit If-Match: aktuelle Version ok, zweiter Bearbeiter mit alter Version 409 und die Liste bleibt die des ersten", async () => {
+    const h = await setup();
+    const p = await h.project();
+    const url = `/api/projects/${p.id}/agents`;
+    const start = (await h.api<Ver>("GET", url)).json;
+    const first = await h.request<Ver>("PUT", url, { agents: entries(start, "Eins") }, { "if-match": `"${start.version}"` });
+    expect(first.status).toBe(200);
+    const second = await h.request<Err>("PUT", url, { agents: entries(start, "Zwei") }, { "if-match": `W/"${start.version}"` });
+    expect(second.status).toBe(409);
+    expect(second.json.error.code).toBe("agents_changed");
+    const now = (await h.api<Ver>("GET", url)).json;
+    expect(now.agents.find((x) => x.id === "planner")?.name).toBe("Eins");
+    // mit der neuen Version klappt es; `*` passt immer
+    expect((await h.request("PUT", url, { agents: entries(start, "Drei") }, { "if-match": now.version })).status).toBe(200);
+    expect((await h.request("PUT", url, { agents: entries(start, "Vier") }, { "if-match": "*" })).status).toBe(200);
+  });
+
+  it("PUT mit version im Body; ohne Version weiterhin erlaubt; Widerspruch Header/Body ⇒ 400", async () => {
+    const h = await setup();
+    const p = await h.project();
+    const url = `/api/projects/${p.id}/agents`;
+    const v = (await h.api<Ver>("GET", url)).json;
+    const list = entries(v);
+    expect((await h.api<Err>("PUT", url, { agents: list, version: "falsch" })).status).toBe(409);
+    expect((await h.request<Err>("PUT", url, { agents: list, version: v.version }, { "if-match": '"anders"' })).status).toBe(400);
+    expect((await h.api("PUT", url, { agents: list, version: v.version })).status).toBe(200);
+    expect((await h.api("PUT", url, { agents: list })).status).toBe(200);
+  });
+
+  it("gleichzeitige PUTs mit gleicher Version: genau einer 200, einer 409", async () => {
+    const h = await setup();
+    const p = await h.project();
+    const url = `/api/projects/${p.id}/agents`;
+    const v = (await h.api<Ver>("GET", url)).json;
+    const rs = await Promise.all(["A", "B", "C"].map((n) => h.api("PUT", url, { agents: entries(v, n), version: v.version })));
+    expect(rs.map((r) => r.status).sort()).toEqual([200, 409, 409]);
+  });
+
+  it("Projekt ohne eigene Liste hat eine gültige Version; POST und DELETE liefern die neue", async () => {
+    const h = await setup();
+    const p = await h.project();
+    const url = `/api/projects/${p.id}/agents`;
+    const v = (await h.api<Ver>("GET", url)).json;
+    expect(v.inherited).toBe(true);
+    expect(v.version).toBeTruthy();
+    const added = await h.api<Ver>("POST", url, { agent: { id: "dev-2", role: "implementer", name: "Zweiter" } });
+    expect(added.status).toBe(201);
+    expect(added.json.version).not.toBe(v.version);
+    const del = await h.api<Ver>("DELETE", `${url}/dev-2`);
+    expect(del.json.version).toBeTruthy();
+    // Änderung der Standards ändert die Projektversion nicht
+    const before = (await h.api<Ver>("GET", url)).json.version;
+    await h.api("PUT", "/api/agent-defaults", { defaults: { implementer: { model: "opus" } } });
+    expect((await h.api<Ver>("GET", url)).json.version).toBe(before);
+  });
+
+  it("Standards: version/ETag, 409 bei alter Version, ohne Version erlaubt, Widerspruch 400, Parallel", async () => {
+    const h = await setup();
+    const g = await h.api<DefVer>("GET", "/api/agent-defaults");
+    expect(g.res.headers.get("etag")).toBe(`"${g.json.version}"`);
+    const ok = await h.request<DefVer>("PUT", "/api/agent-defaults", { defaults: { implementer: { model: "opus" } } }, { "if-match": `"${g.json.version}"` });
+    expect(ok.status).toBe(200);
+    expect(ok.json.version).not.toBe(g.json.version);
+    const stale = await h.api<Err>("PUT", "/api/agent-defaults", { defaults: { implementer: { model: "sonnet" } }, version: g.json.version });
+    expect(stale.status).toBe(409);
+    expect(stale.json.error.code).toBe("agents_changed");
+    expect(h.quine.agents.getDefaults().implementer.model).toBe("opus");
+    expect((await h.request("PUT", "/api/agent-defaults", { defaults: {}, version: ok.json.version }, { "if-match": '"x"' })).status).toBe(400);
+    expect((await h.api("PUT", "/api/agent-defaults", { defaults: { implementer: { model: "sonnet" } } })).status).toBe(200);
+    const cur = (await h.api<DefVer>("GET", "/api/agent-defaults")).json.version;
+    const rs = await Promise.all(["a", "b"].map((m) => h.api("PUT", "/api/agent-defaults", { defaults: { implementer: { model: m } }, version: cur })));
+    expect(rs.map((r) => r.status).sort()).toEqual([200, 409]);
+  });
+});

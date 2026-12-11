@@ -330,6 +330,7 @@ async function AgentsTab({ projectId, query, plugins }: { projectId: string; que
             capabilities={capabilities}
             otherActive={otherActive}
             repoSkillNames={view.skillSources.names}
+            version={view.version}
           />
         </div>
       );
