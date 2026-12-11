@@ -17,7 +17,7 @@ function describe(event: AgentEvent): { kind: string; text: string } {
     case "file_change":
       return { kind: "file_change", text: event.path };
     case "usage":
-      return { kind: event.limitHit === true ? "limit" : "usage", text: event.limitHit === true ? (event.resetsAt ?? "") : event.tokens === undefined ? "" : `${event.tokens} tokens` };
+      return { kind: event.limitHit === true ? "limit" : "usage", text: event.limitHit === true ? (event.resetsAt ?? "") : [event.tokens === undefined ? "" : `${event.tokens} tokens`, event.costUsd === undefined ? "" : `${event.costUsd} USD`].filter((s) => s !== "").join(", ") };
     case "done":
       return { kind: event.ok ? "done" : "failed", text: event.summary };
   }
