@@ -21,6 +21,7 @@ import { acknowledgeRoleMigration } from "./role-migration.js";
 import { filterTasks, filterViews, isPaged, pageTasks, sortViews, taskListQuery } from "./task-query.js";
 import { isSystemTask } from "./learning-system.js";
 import { type RunView } from "./views.js";
+import { sameSha } from "./build-info.js";
 import { mountAgents } from "./agents-api.js";
 import { aggregate } from "./run-usage.js";
 import { createReadModel } from "./read-model.js";
@@ -913,6 +914,17 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
   api.post("/import", async (c) => c.json(await quine.importer.apply(await readBody(c, importRequest), actorOf(c))));
 
   // ---- Plugins (Namen enthalten "/", deshalb Pfad von Hand zerlegen; %2F wird ebenfalls verstanden)
+  // Hinweis auf neue Version (nur admin, roles.ts): Stand von Server und Workern, Vergleich mit main des Quine-Repos (höchstens alle 15 min)
+  api.get("/system/version", async (c) => {
+    const serverSha = quine.buildSha;
+    const workers = (await quine.settings.view()).workers.map((w) => ({
+      workerId: w.workerId,
+      sha: w.buildSha ?? null,
+      // Ältere Worker melden keinen Stand: unbekannt (null), nicht abweichend
+      matchesServer: w.buildSha === undefined || serverSha === undefined ? null : sameSha(w.buildSha, serverSha),
+    }));
+    return c.json({ server: { sha: serverSha ?? null }, workers, update: await quine.updateCheck.check() });
+  });
   api.get("/plugins", (c) => c.json(plugins.list()));
   api.get("/plugins/*", (c) => c.json(plugins.getConfig(pluginNameFromPath(c.req.path))));
   // Erster Admin (Aussperr-Schutz): nur ohne wirksames auth-Plugin (dann gilt UI-Token/QUINE_WEB_PASSWORD als Sitzung) und nur ohne Benutzer.

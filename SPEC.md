@@ -173,6 +173,16 @@ Die Sandbox verschwindet nach jedem Job; damit die Arbeit eines langen Builds ni
 - **Betrieb:** Das Git-Token braucht Schreibrecht auf Inhalte; Branch-Schutzregeln dürfen Force-Push und Löschen auf `quine-wip/*` nicht verbieten (siehe `docs/betrieb.md`).
 - **Aufräumen (Entscheidung 0031):** Der Server löscht Sicherungs-Branches `quine-wip/*` nicht sofort, sondern in einem täglichen Abgleich (einmal kurz nach dem Start, dann alle 24 Stunden) mit Frist: bei `done`, `cancelled` und `rejected` nach `snapshot.retentionDays` Tagen (Standard 7) seit dem Statuswechsel, bei `failed` nach `snapshot.retentionDaysFailed` Tagen (Standard 30; ein Neustart beginnt die Frist neu), bei einem Branch ohne Aufgabe, wenn sein letzter Commit älter als `snapshot.retentionDays` Tage ist (ohne Datum nie). In allen anderen Zuständen und solange ein Job der Aufgabe wartet oder läuft, bleibt der Branch. `snapshot.cleanup` = aus (auch je Projekt) löscht nichts. Gelöscht wird nur ein Name `quine-wip/<Aufgabe>` in genau dieser Form (Server und Plugin prüfen ihn). Jedes Löschen steht im Server-Log; Fehler (fehlende Rechte, geschützter Branch, Netz) sind Warnungen, einmal je Branch und Tag, und ändern keine Aufgabe. Der Worker löscht am Ende eines erfolgreichen Laufs weiter selbst; der Patch gescheiterter Läufe ist vom Löschen nicht betroffen.
 
+## Hinweis auf neue Version
+
+Quine baut sich selbst; nach Merges muss der Betreiber `git pull` und `docker compose up -d` ausführen. Damit er das nicht vergisst, zeigt die Web-UI **nur Admins** einen Hinweis „N Änderungen seit dem Deploy“:
+
+- Server und Worker melden ihren Build-Commit (`QUINE_BUILD_SHA` beim Image-Build, sonst `git rev-parse HEAD`). Fehlt er, steht dort „Stand unbekannt“ statt eines falschen Vergleichs.
+- Der Server vergleicht den deployten Stand über das SCM-Plugin (mit den vorhandenen Zugangsdaten, ohne neue Geheimnisse) mit `main` des Quine-Repos (`QUINE_REPO_URL`), höchstens alle 15 Minuten, und listet die seitdem gemergten PRs. Ist das Quine-Repo nicht konfiguriert, erscheint weder Hinweis noch Fehler. Ein SCM-Plugin ohne Vergleich zeigt „nicht prüfbar“.
+- Hinweise zum Deploy stehen im PR-Text im Abschnitt `## Deploy` (bzw. `## Hinweise zum Deploy`) als Aufzählung, z. B. neue Umgebungsvariablen oder „Worker neu starten“. Der Text ist nicht vertrauenswürdig und wird nur als reiner Text angezeigt.
+- Weichen Server und Worker im Stand ab, werden sie markiert; ältere Worker ohne Meldung gelten als „unbekannt“, nicht als abweichend.
+- Es gibt kein Update aus der Web-UI; der Hinweis zeigt nur die Befehle.
+
 ## Einstellungen in der Web-UI
 
 

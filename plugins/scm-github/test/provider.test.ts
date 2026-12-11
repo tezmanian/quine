@@ -825,3 +825,94 @@ describe("listBranches (Entscheidung 0031)", () => {
     expect(error.message).not.toContain(TOKEN);
   });
 });
+
+describe("compareToBase", () => {
+  const DEPLOYED = "a1b2c3d4e5f6";
+  const MAIN_SHA = "f".repeat(40);
+  const commit = (n: number, message: string) => ({ sha: `c${n}`.padEnd(40, "0"), commit: { message } });
+  const branch = () => http.get(`${API}/branches/main`, () => HttpResponse.json({ commit: { sha: MAIN_SHA } }));
+  const pull = (n: number, body: string | null = "Text") =>
+    http.get(`${API}/pulls/${n}`, () => HttpResponse.json({ ...prJson({ number: n }), title: `PR ${n}`, html_url: `https://github.com/acme/widgets/pull/${n}`, body }));
+
+  it("liest PR-Nummern aus Squash- und Merge-Nachrichten und holt die PRs (neueste zuerst)", async () => {
+    server.use(
+      http.get(`${API}/compare/${DEPLOYED}...main`, () =>
+        HttpResponse.json({ status: "ahead", ahead_by: 3, commits: [commit(1, "server: A (#11)\n\nText"), commit(2, "ohne Nummer"), commit(3, "Merge pull request #12 from x/y\n\nB")] }),
+      ),
+      branch(),
+      pull(11),
+      pull(12, null),
+    );
+    const res = await provider().compareToBase(REPO, DEPLOYED, "main");
+    expect(res.status).toBe("ahead");
+    expect(res.aheadBy).toBe(3);
+    expect(res.baseSha).toBe(MAIN_SHA);
+    expect(res.commits.map((c) => c.pullNumber)).toEqual([11, undefined, 12]);
+    expect(res.pulls.map((p) => [p.number, p.title, p.body])).toEqual([[12, "PR 12", ""], [11, "PR 11", "Text"]]);
+  });
+
+  it("blättert über mehrere Seiten, höchstens 250 Commits und 50 PRs; Text gekürzt", async () => {
+    const page = (from: number, count: number) => Array.from({ length: count }, (_, i) => commit(from + i, `x (#${from + i})`));
+    server.use(
+      http.get(`${API}/compare/${DEPLOYED}...main`, ({ request }) => {
+        const p = Number(new URL(request.url).searchParams.get("page"));
+        return HttpResponse.json({ status: "ahead", ahead_by: 400, commits: p === 1 ? page(1, 100) : p === 2 ? page(101, 100) : page(201, 100) });
+      }),
+      branch(),
+      http.get(`${API}/pulls/:n`, ({ params }) => HttpResponse.json({ ...prJson(), title: `PR ${String(params["n"])}`, html_url: "https://github.com/acme/widgets/pull/1", body: "y".repeat(10_000) })),
+    );
+    const res = await provider().compareToBase(REPO, DEPLOYED, "main");
+    expect(res.commits).toHaveLength(250);
+    expect(res.pulls).toHaveLength(50);
+    expect(res.pulls[0]?.body.length).toBe(4000);
+  });
+
+  it("nicht lesbarer einzelner PR (404) wird übersprungen", async () => {
+    server.use(
+      http.get(`${API}/compare/${DEPLOYED}...main`, () => HttpResponse.json({ status: "ahead", ahead_by: 2, commits: [commit(1, "a (#1)"), commit(2, "b (#2)")] })),
+      branch(),
+      http.get(`${API}/pulls/1`, () => HttpResponse.json({ message: "Not Found" }, { status: 404 })),
+      pull(2),
+    );
+    expect((await provider().compareToBase(REPO, DEPLOYED, "main")).pulls.map((p) => p.number)).toEqual([2]);
+  });
+
+  it.each([[404, /HTTP 404/], [403, /HTTP 403/]])("Fehler %i als ScmError, Token geschwärzt", async (status, pattern) => {
+    server.use(http.get(`${API}/compare/${DEPLOYED}...main`, () => HttpResponse.json({ message: `kein Zugriff ${TOKEN}` }, { status })));
+    const error = (await provider().compareToBase(REPO, DEPLOYED, "main").catch((e: unknown) => e)) as ScmError;
+    expect(error).toBeInstanceOf(ScmError);
+    expect(error.status).toBe(status);
+    expect(error.message).toMatch(pattern);
+    expect(error.message).not.toContain(TOKEN);
+  });
+
+  it.each([404, 403])("Fehler %i bei der Branch-Abfrage als ScmError, Token geschwärzt", async (status) => {
+    server.use(
+      http.get(`${API}/compare/${DEPLOYED}...main`, () => HttpResponse.json({ status: "ahead", ahead_by: 1, commits: [commit(1, "a (#1)")] })),
+      http.get(`${API}/branches/main`, () => HttpResponse.json({ message: `kein Zugriff ${TOKEN}` }, { status })),
+    );
+    const error = (await provider().compareToBase(REPO, DEPLOYED, "main").catch((e: unknown) => e)) as ScmError;
+    expect(error).toBeInstanceOf(ScmError);
+    expect(error.status).toBe(status);
+    expect(error.message).toContain(`HTTP ${status}`);
+    expect(error.message).not.toContain(TOKEN);
+  });
+
+  it("403 bei einem einzelnen PR bricht den Vergleich ab (Token geschwärzt)", async () => {
+    server.use(
+      http.get(`${API}/compare/${DEPLOYED}...main`, () => HttpResponse.json({ status: "ahead", ahead_by: 2, commits: [commit(1, "a (#1)"), commit(2, "b (#2)")] })),
+      branch(),
+      http.get(`${API}/pulls/1`, () => HttpResponse.json({ message: `verboten ${TOKEN}` }, { status: 403 })),
+      pull(2),
+    );
+    const error = (await provider().compareToBase(REPO, DEPLOYED, "main").catch((e: unknown) => e)) as ScmError;
+    expect(error).toBeInstanceOf(ScmError);
+    expect(error.status).toBe(403);
+    expect(error.message).not.toContain(TOKEN);
+  });
+
+  it("lehnt ungültige Commit-ID und Branch ab", async () => {
+    await expect(provider().compareToBase(REPO, "../x", "main")).rejects.toBeInstanceOf(ScmError);
+    await expect(provider().compareToBase(REPO, DEPLOYED, "a..b")).rejects.toBeInstanceOf(ScmError);
+  });
+});

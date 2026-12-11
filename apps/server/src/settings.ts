@@ -1233,6 +1233,8 @@ export const workerReportSchema = z
     jobs: z.array(runningJobSchema).max(MAX_REPORTED_JOBS).optional(),
     /** Ergebnis des Selbsttests des Sandbox-Netzes (optional; ältere Worker melden es nicht) */
     sandboxNet: sandboxNetSchema.optional(),
+    /** Build-Commit des Workers (7 bis 40 Hexzeichen; optional, ältere Worker melden ihn nicht) */
+    buildSha: z.string().regex(/^[0-9a-f]{7,40}$/i).optional(),
   })
   .strict();
 export type WorkerReport = z.infer<typeof workerReportSchema>;
@@ -1247,6 +1249,8 @@ export interface WorkerSettingsView {
   jobs: RunningJob[];
   /** Letztes Ergebnis des Selbsttests des Sandbox-Netzes (fehlt, solange der Worker keins gemeldet hat) */
   sandboxNet?: SandboxNetReport;
+  /** Build-Commit laut Meldung (fehlt bei älteren Workern oder unbekanntem Stand) */
+  buildSha?: string;
   /** In der UI für diesen Worker gesetzte Kapazität (`null` = nicht gesetzt; dann gilt Umgebung/Datei, sonst 1) */
   concurrencyUi: number | null;
   /** Meldung jünger als `WORKER_UNREACHABLE_MS` (vom Server berechnet) */
@@ -1467,7 +1471,7 @@ export class SettingsService {
    */
   async report(input: WorkerReport): Promise<WorkerSettingsReply> {
     await this.load();
-    this.reports.set(input.workerId, { workerId: input.workerId, reportedAt: this.now().toISOString(), effective: input.effective, jobs: input.jobs ?? [], ...(input.sandboxNet ? { sandboxNet: input.sandboxNet } : {}) });
+    this.reports.set(input.workerId, { workerId: input.workerId, reportedAt: this.now().toISOString(), effective: input.effective, jobs: input.jobs ?? [], ...(input.sandboxNet ? { sandboxNet: input.sandboxNet } : {}), ...(input.buildSha ? { buildSha: input.buildSha.toLowerCase() } : {}) });
     await this.adoptForReporter(input.workerId);
     return this.forWorker(input.workerId);
   }
