@@ -712,6 +712,37 @@ describe("commitsBehindBase", () => {
   });
 });
 
+describe("staleness", () => {
+  const file = (name: string, extra: Record<string, unknown> = {}) => ({ filename: name, status: "modified", ...extra });
+  const pr = () => http.get(`${API}/pulls/7`, () => HttpResponse.json({ ...prJson(), head: { sha: SHA }, base: { ref: "main" } }));
+
+  it("Dateien beider Seiten, Umbenennung mit altem Pfad", async () => {
+    server.use(
+      pr(),
+      http.get(`${API}/compare/main...${SHA}`, () => HttpResponse.json({ behind_by: 2, ahead_by: 1, files: [file("src/a.ts"), file("src/n.ts", { status: "renamed", previous_filename: "src/o.ts" })] })),
+      http.get(`${API}/compare/${SHA}...main`, () => HttpResponse.json({ behind_by: 0, ahead_by: 2, files: [file("src/o.ts")] })),
+    );
+    expect(await provider().staleness(REPO, 7)).toEqual({ headSha: SHA, behindBy: 2, prFiles: ["src/a.ts", "src/n.ts", "src/o.ts"], mainFiles: ["src/o.ts"] });
+  });
+
+  it("main nicht weiter: keine zweite Abfrage", async () => {
+    server.use(pr(), http.get(`${API}/compare/main...${SHA}`, () => HttpResponse.json({ behind_by: 0, ahead_by: 1, files: [file("a.ts")] })));
+    expect(await provider().staleness(REPO, 7)).toEqual({ headSha: SHA, behindBy: 0, prFiles: ["a.ts"], mainFiles: [] });
+  });
+
+  it("300 Dateien: abgeschnitten", async () => {
+    const page = (n: number) => Array.from({ length: 100 }, (_, i) => file(`f${n}-${i}.ts`));
+    server.use(
+      pr(),
+      http.get(`${API}/compare/main...${SHA}`, ({ request }) => HttpResponse.json({ behind_by: 1, ahead_by: 1, files: page(Number(new URL(request.url).searchParams.get("page"))) })),
+      http.get(`${API}/compare/${SHA}...main`, () => HttpResponse.json({ behind_by: 0, ahead_by: 1, files: [file("x.ts")] })),
+    );
+    const res = await provider().staleness(REPO, 7);
+    expect(res.truncated).toBe(true);
+    expect(res.prFiles).toHaveLength(300);
+  });
+});
+
 describe("deleteBranch (Entscheidung 0031)", () => {
   it("löscht den Ref des Branches", async () => {
     server.use(http.delete(`${API}/git/refs/heads/quine-wip/abc-1`, async ({ request }) => { await record(request); return new HttpResponse(null, { status: 204 }); }));

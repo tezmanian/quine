@@ -9,6 +9,8 @@ const REQUEST_TIMEOUT_MS = 30_000;
 const MAX_PAGES = 10;
 /** Höchstzahl Dateien eines PR (GitHub liefert nicht mehr; Entscheidung 0030). */
 export const MAX_PR_FILES = 3000;
+/** Der Vergleich liefert höchstens so viele Dateien (3 Seiten zu 100) */
+const COMPARE_FILE_LIMIT = 300;
 /** Nur diese `author_association` lässt das Plugin durch (Entscheidung 0022, Baustein B). */
 const TRUSTED_ASSOCIATIONS: readonly string[] = ["OWNER", "MEMBER", "COLLABORATOR"];
 const REVIEW_STATES: Readonly<Record<string, NonNullable<ReviewFeedback["state"]>>> = {
@@ -472,6 +474,39 @@ export class GithubProvider implements ScmProvider {
       const pr = (await octokit.rest.pulls.get({ ...ref, pull_number: number, request: { signal } })).data;
       const res = await octokit.rest.repos.compareCommitsWithBasehead({ ...ref, basehead: `${pr.base.ref}...${pr.head.sha}`, per_page: 1, request: { signal } });
       return { headSha: pr.head.sha, behindBy: res.data.behind_by };
+    });
+  }
+
+  /**
+   * Zusatz außerhalb des SDK (`merge.updateBranch`): Abstand des Kopfes zum Basis-Branch und die Dateien beider Seiten seit der Merge-Basis
+   * (`base...head` = Dateien des PR, `head...base` = Dateien des Basis-Branchs). GitHub liefert im Vergleich höchstens 300 Dateien;
+   * ist eine Liste so lang, steht `truncated` und der Server wertet konservativ als überschneidend. Umbenennungen liefern beide Pfade.
+   */
+  async staleness(repoUrl: string, number: number): Promise<{ headSha: string; behindBy: number; prFiles: string[]; mainFiles: string[]; truncated?: boolean }> {
+    const ref = parseRepoUrl(repoUrl);
+    return this.call("Aktualität des Pull Requests abfragen", async (octokit, signal) => {
+      const pr = (await octokit.rest.pulls.get({ ...ref, pull_number: number, request: { signal } })).data;
+      const files = async (basehead: string): Promise<{ behindBy: number; files: string[]; truncated: boolean }> => {
+        const out: string[] = [];
+        let behindBy = 0;
+        let truncated = false;
+        for (let page = 1; page <= COMPARE_FILE_LIMIT / 100; page++) {
+          const res = await octokit.rest.repos.compareCommitsWithBasehead({ ...ref, basehead, per_page: 100, page, request: { signal } });
+          behindBy = res.data.behind_by;
+          const list = res.data.files ?? [];
+          for (const f of list) {
+            out.push(f.filename);
+            if (f.status === "renamed" && typeof f.previous_filename === "string") out.push(f.previous_filename);
+          }
+          if (list.length < 100) break;
+          if (page === COMPARE_FILE_LIMIT / 100) truncated = true;
+        }
+        return { behindBy, files: out, truncated };
+      };
+      const mine = await files(`${pr.base.ref}...${pr.head.sha}`);
+      if (mine.behindBy === 0) return { headSha: pr.head.sha, behindBy: 0, prFiles: mine.files, mainFiles: [], ...(mine.truncated ? { truncated: true } : {}) };
+      const main = await files(`${pr.head.sha}...${pr.base.ref}`);
+      return { headSha: pr.head.sha, behindBy: mine.behindBy, prFiles: mine.files, mainFiles: main.files, ...(mine.truncated || main.truncated ? { truncated: true } : {}) };
     });
   }
 

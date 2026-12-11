@@ -2,7 +2,8 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import type { CheckRun, Id, Logger, Project, PullRequest, ScmProvider, Task } from "@quine/plugin-sdk";
-import type { CiRepair, ConflictFix } from "./ci-repair.js";
+import type { CiRepair } from "./ci-repair.js";
+import type { StaleBranch } from "./stale-branch.js";
 import { latestRuns } from "./ci-repair.js";
 import { isSystemTask } from "./learning-system.js";
 import { globToRegExp, matchesAny, parseGlobs } from "./glob.js";
@@ -47,7 +48,6 @@ const AUTO_DEF = REGISTRY.find((e): e is BoolSettingDef => e.key === "merge.auto
 const PER_DAY_DEF = REGISTRY.find((e): e is IntSettingDef => e.key === "merge.maxPerDay" && e.type === "int");
 const HUMAN_DEF = REGISTRY.find((e): e is StringSettingDef => e.key === "merge.alwaysHuman" && e.type === "string");
 const PAUSED_DEF = REGISTRY.find((e): e is BoolSettingDef => e.key === "project.paused" && e.type === "bool");
-const MAX_RUNS_DEF = REGISTRY.find((e): e is IntSettingDef => e.key === "fix.maxRuns" && e.type === "int");
 
 /** Die Gründe, aus denen ein PR (noch) nicht automatisch gemergt wird; die Web-UI übersetzt den Code. */
 export const BLOCKER_CODES = [
@@ -71,6 +71,8 @@ export const BLOCKER_CODES = [
   "daily-limit",
   "other-merge",
   "freshness-unknown",
+  "stale-updating",
+  "stale-off",
   "update-requested",
   "update-limit",
   "head-changed",
@@ -95,8 +97,6 @@ const taskSchema = z.object({
   blocker: blockerSchema.optional(),
   /** Köpfe, zu denen schon wegen verbotener Merge-Regeln (403/405) kommentiert wurde */
   commentedHeads: z.array(z.string()).default([]),
-  /** Köpfe, zu denen schon ein Aktualisierungs-Lauf (`conflict`) eingestellt wurde */
-  updateHeads: z.array(z.string()).default([]),
   merge: mergeSchema.optional(),
 });
 type TaskState = z.infer<typeof taskSchema>;
@@ -130,6 +130,8 @@ export interface AutoMergeDeps {
   uow: UnitOfWork;
   ci: Pick<CiRepair, "taskState" | "updateTask" | "queueFix">;
   review: Pick<ReviewFeedbackIntake, "pendingOrders">;
+  /** Veraltete Pull Requests nachziehen (`merge.updateBranch`) */
+  stale: Pick<StaleBranch, "evaluate">;
   reviewAgent: Pick<ReviewAgent, "mode" | "reviewFor">;
   settings: Pick<SettingsService, "resolve" | "updateProjectValues">;
   scm: Pick<ScmRegistry, "get">;
@@ -262,34 +264,34 @@ export class AutoMerge {
     const other = this.otherMerge(project.id, task.id);
     if (other !== undefined) return block("other-merge", `Der Pull Request #${other.prNumber} wird gerade gemergt oder seine CI auf dem Standard-Branch läuft noch.`);
 
-    // Aktuell zum Standard-Branch (der Standard-Branch ist Vorfahr des Kopfes), sonst ein Lauf zum Aktualisieren
-    if (!hasFreshness(scm)) return block("freshness-unknown", "Das SCM-Plugin kann nicht prüfen, ob der Pull Request aktuell ist.");
-    const behind = await scm.commitsBehindBase(project.repoUrl, pr.number);
-    if (behind.headSha !== headSha) return block("head-changed", "Der Kopf des Pull Requests hat sich während der Prüfung geändert.");
-    if (behind.behindBy > 0) return this.requestUpdate(task, project, entry, headSha, behind.behindBy, block);
+    // Aktuell zum Standard-Branch, sonst zieht `StaleBranch` ihn nach (`merge.updateBranch`); bei `off` bleibt nur die Prüfung „main ist weiter“.
+    const fresh = await this.deps.stale.evaluate(task, project, entry, pr);
+    switch (fresh.kind) {
+      case "unknown":
+        return block("freshness-unknown", "Das SCM-Plugin kann nicht prüfen, ob der Pull Request aktuell ist.");
+      case "off": {
+        if (!hasFreshness(scm)) return block("freshness-unknown", "Das SCM-Plugin kann nicht prüfen, ob der Pull Request aktuell ist.");
+        const behind = await scm.commitsBehindBase(project.repoUrl, pr.number);
+        if (behind.headSha !== headSha) return block("head-changed", "Der Kopf des Pull Requests hat sich während der Prüfung geändert.");
+        if (behind.behindBy > 0) return block("stale-off", `Der Pull Request ist ${behind.behindBy} Commits hinter dem Standard-Branch, und merge.updateBranch steht auf off; ein Mensch muss ihn aktualisieren.`);
+        break;
+      }
+      case "updating":
+        return block("stale-updating", `Der Pull Request ist veraltet (${fresh.behindBy} Commits hinter dem Standard-Branch); main wird nachgezogen, danach läuft die CI neu.`);
+      case "waiting-ci":
+        return block("ci-pending", "main ist nachgezogen; die CI des neuen Commits ist noch nicht grün.");
+      case "tried":
+        return block("update-requested", "Der Pull Request ist nicht aktuell; die Aktualisierung wurde für diesen Commit schon versucht.");
+      case "busy":
+        return block("fix-pending", "Eine Nachbesserung ist beschlossen und noch nicht erledigt.");
+      case "limit":
+        return block("update-limit", `Der Pull Request ist ${fresh.behindBy} Commits hinter dem Standard-Branch, aber die Obergrenze für automatische Nachbesserungen ist erreicht.`);
+      case "fresh":
+        if (fresh.headSha !== headSha) return block("head-changed", "Der Kopf des Pull Requests hat sich während der Prüfung geändert.");
+        break;
+    }
 
     return this.merge(task, project, scm, pr, headSha, perDay, block);
-  }
-
-  /** `fix.kind = "conflict"`: Der Worker führt den Standard-Branch in den PR-Branch ein (ohne Konflikt ohne Agent). Einmal je Kopf, zählt bei `fix.maxRuns` mit. */
-  private async requestUpdate(task: Task, project: Project, entry: ScmEntry, headSha: string, behindBy: number, block: (c: BlockerCode, t: string) => Promise<MergeOutcome>): Promise<MergeOutcome> {
-    const own = (await this.load()).tasks[task.id];
-    if (own?.updateHeads.includes(headSha)) return block("update-requested", "Der Pull Request ist nicht aktuell; die Aktualisierung wurde für diesen Commit schon versucht.");
-    const state = await this.deps.ci.taskState(task.id);
-    const max = MAX_RUNS_DEF ? this.deps.settings.resolve(MAX_RUNS_DEF, project.id).value : 6;
-    const runs = state?.fixRuns ?? 0;
-    if (runs >= max) return block("update-limit", `Der Pull Request ist ${behindBy} Commits hinter dem Standard-Branch, aber die Obergrenze für automatische Nachbesserungen (${max}) ist erreicht.`);
-    const fix: ConflictFix = { kind: "conflict", attempt: runs + 1, headSha, base: entry.defaultBase };
-    // Erst die Merker, dann die Umstellung nach `queued`.
-    await this.mutate((s) => void this.taskOf(s, task.id).updateHeads.push(headSha));
-    await this.deps.ci.updateTask(task.id, (t) => {
-      t.conflictHeads[headSha] = "requested";
-      t.fixRuns += 1;
-      t.pendingFix = fix;
-    });
-    this.deps.log.info("Auto-Merge: Pull Request nicht aktuell, Aktualisierungs-Lauf wird eingestellt", { taskId: task.id, hinter: behindBy, commit: headSha.slice(0, 12) });
-    await this.deps.ci.queueFix(task.id, fix);
-    return block("update-requested", `Der Pull Request ist ${behindBy} Commits hinter dem Standard-Branch; ein Lauf aktualisiert ihn, danach läuft die CI neu.`);
   }
 
   private async merge(task: Task, project: Project, scm: Merging, pr: PullRequestRef, headSha: string, perDay: number, block: (c: BlockerCode, t: string) => Promise<MergeOutcome>): Promise<MergeOutcome> {
@@ -495,7 +497,7 @@ export class AutoMerge {
   // ---- Datei ----------------------------------------------------------------------
 
   private taskOf(state: State, taskId: Id): TaskState {
-    return (state.tasks[taskId] ??= { commentedHeads: [], updateHeads: [] });
+    return (state.tasks[taskId] ??= { commentedHeads: [] });
   }
 
   private load(): Promise<State> {
