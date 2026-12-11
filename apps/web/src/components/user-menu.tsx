@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 import { logoutAction } from "@/app/actions";
 import { Button } from "@/components/ui/button";
@@ -48,6 +49,11 @@ export function UserMenu({ name, role, avatarUrl, withTestIds = true }: { name: 
           </span>
         </span>
       </div>
+      {withTestIds && (
+        <Link href="/profile/api-tokens" className="block text-sm text-muted-foreground underline-offset-2 hover:underline" data-testid="api-tokens-link">
+          {t("apiTokens.menu")}
+        </Link>
+      )}
       <form action={logoutAction} onSubmit={() => disconnect()}>
         <Button type="submit" variant="outline" size="sm" className="w-full" {...id("logout")}>
           {t("common.logout")}

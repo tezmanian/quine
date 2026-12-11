@@ -145,6 +145,8 @@ Die SQLite-Datenbank liegt im Volume `quine-data` (`/data` im Server-Container).
   docker compose start server
   ```
 
+**API-Tokens** (`api-tokens.json`, nur Hashes) liegen als Datei im Datenordner, nicht in der Datenbank: Nur die zweite Variante (Volume kopieren) sichert sie mit. Fehlen sie nach einer Wiederherstellung, legen die Benutzer neue an.
+
 Die Sicherung enthält Aufgaben, Pläne und Läufe, aber keine Secrets (die stehen nur in `deploy/.env`; auch die gehört in die Sicherung, aber an einen sicheren Ort).
 
 ## 4a. Zwischenstände in den Repos: Branches `quine-wip/*`
@@ -185,6 +187,7 @@ docker compose ps                 # Zustand und Healthchecks
   durchs Netz. Das ist nur im vertrauenswürdigen internen Netz akzeptabel.
 - Docker-Socket = root auf dem Host (siehe oben). Die Sandbox-Grenzen (Egress-Proxy, keine Rechte, Limits) gelten unverändert.
 - Nur `web` (3000) und der WebSocket `/events` (3001) sind veröffentlicht; der Server ist sonst nur im Compose-Netz erreichbar. Datenbank-Volume nur am Server.
+- MCP-Zugang für Claude (Abschnitt 6c): eigener Port nur für `/mcp`, nicht veröffentlicht; persönliche API-Tokens statt `QUINE_UI_TOKEN`.
 - Keine Secrets ins Repo: `deploy/.env` ist durch `.gitignore` ausgeschlossen.
 
 ## 6b. Anmeldung mit eigenen Benutzern (auth-local)
@@ -218,6 +221,58 @@ Ist ein auth-Plugin aktiv (alle seine Secrets sind gesetzt), ist `QUINE_WEB_PASS
 - `QUINE_UI_TOKEN` ist mit auth-Plugin ein Admin-Schlüssel: Er umgeht Sitzungen und Rollen. Nur dem Betreiber geben.
 - **Hinter einem Reverse-Proxy** `QUINE_TRUST_PROXY=1` setzen (Server und Web-UI), wenn der Proxy `X-Forwarded-For` selbst setzt. Sonst sieht der Server nur die Adresse der Web-UI, und alle Fehlversuche teilen sich einen Zähler (der Zähler je Benutzername begrenzt Passwort-Raten trotzdem). Nie setzen, wenn Clients den Server oder die Web-UI direkt erreichen: Sie könnten die Quelle fälschen.
 - Fehlversuche bei der Anmeldung werden nur verzögert (bis 5 s), nie gesperrt. Fremde können durch Fehlversuche mit dem Namen eines Benutzers dessen Anmeldung verlangsamen.
+
+## 6c. MCP-Zugang für Claude (Cloudflare Tunnel)
+
+Mit dem MCP-Zugang (Entscheidung 0032, Baustein A) liest ein MCP-Client, etwa ein eigener Connector in Claude, den Zustand von Quine: Projekte, Aufgaben, Pläne, Läufe, Logs, Warteschlange, Worker und Einstellungen. **Nur lesend**; schreibende Werkzeuge gibt es erst mit Baustein B (die Einstellung `mcp.write` hat bis dahin keine Wirkung). Der Client hat höchstens die Rechte des Benutzers, dem das Token gehört. Er sieht Logs und Einstellungen nur maskiert, so wie die Web-UI sie zeigt.
+
+**Aufbau der Grenze:** Der Server öffnet für den Tunnel einen **eigenen Port** (`QUINE_MCP_PORT`), der ausschließlich `/mcp` bedient. Alles andere (`/health`, `/api`, `/worker`, `/events`) ist dort 404. Auf dem Hauptport 3001 gibt es `/mcp` nicht. So erreicht ein Tunnel auch bei falscher Einrichtung nur `/mcp`. Zusätzlich verlangt `/mcp` ein persönliches API-Token; `QUINE_UI_TOKEN`, `QUINE_WORKER_TOKEN` und Sitzungen der Web-UI gelten dort nicht.
+
+> **Wichtig:** Der Tunnel darf **nie** auf `http://server:3001` (Hauptport) zeigen. Dann wäre die Grenze offen, nur das Token und die Rollen schützen noch.
+
+### Vorbereitung (immer)
+
+1. Ein auth-Plugin muss aktiv sein (z. B. auth-local, Abschnitt 6b oder auth-github): API-Tokens gehören einem angemeldeten Benutzer. Ohne auth-Plugin gibt es keine Tokens.
+2. In `deploy/.env`: `QUINE_MCP_PORT=3002` (oder ein anderer freier Port). Der Port steht **nicht** unter `ports:`, er ist nur im Compose-Netz erreichbar. Server neu starten: `docker compose up -d server`.
+3. In der Web-UI unter *Einstellungen → MCP-Zugang* `mcp.enabled` einschalten (Standard aus; solange sie aus ist, antwortet `/mcp` mit 404).
+4. Unter *Profil → API-Tokens* (Link „API-Tokens“ im Benutzermenü) ein Token anlegen: Name, Höchstrolle (bis zur eigenen Rolle, Standard `viewer`), Gültigkeit höchstens 90 Tage. Das Token wird **nur einmal** angezeigt und gleich kopiert. Quine speichert nur einen Hash (`api-tokens.json` im Datenordner; die Datei gehört nicht in Sicherungen, die Dritte lesen, und nie in einen Export). Widerrufen geht jederzeit; ein gesperrter Benutzer verliert alle seine Tokens sofort.
+
+### A. Neuer Tunnel (Profil `tunnel`)
+
+1. Im Cloudflare-Dashboard (Zero Trust → Networks → Tunnels) einen Tunnel anlegen (Typ „Cloudflared“) und das **Token des Tunnels** kopieren.
+2. In `deploy/.env`: `CLOUDFLARE_TUNNEL_TOKEN=<token>` (nur dort, nie in Code, Logs oder Tickets).
+3. Im Dashboard unter *Public Hostname* einen Hostnamen anlegen, z. B. `quine-mcp.example.org`, Pfad `mcp`, Dienst **`http://server:3002`** (der Port aus `QUINE_MCP_PORT`; `server` ist der Name des Compose-Dienstes).
+4. Starten: `docker compose --profile tunnel up -d`. Der Dienst `cloudflared` verbindet sich nach außen; am Rechner sind keine Ports offen.
+5. Prüfen: `curl -i https://quine-mcp.example.org/mcp` ohne Token → `401`. `https://quine-mcp.example.org/api/projects` → `404`.
+
+### B. Vorhandener Tunnel (ohne das Profil)
+
+Läuft schon ein Cloudflare-Tunnel (auf diesem oder einem anderen Rechner), brauchst du das Profil nicht:
+
+1. Im Dashboard beim vorhandenen Tunnel einen **zusätzlichen öffentlichen Hostnamen** anlegen, z. B. `quine-mcp.example.org`, Pfad `mcp`, Dienst **`http://<quine-host>:<QUINE_MCP_PORT>`**.
+2. Läuft der Tunnel auf einem anderen Rechner, muss der MCP-Port vom Tunnel aus erreichbar sein. Dafür den Port nur an die Adresse im internen Netz binden, nicht an alle Schnittstellen: in `docker-compose.yml` beim Server unter `ports:` die Zeile `"<interne-IP>:3002:3002"` ergänzen. Nie `3001` freigeben.
+3. Läuft der Tunnel auf dem Quine-Rechner im selben Docker-Netz, genügt `http://server:<QUINE_MCP_PORT>`.
+4. Prüfen wie oben (`401` ohne Token, `404` für alles außer `/mcp`).
+
+### Connector in Claude hinzufügen
+
+1. In Claude unter *Einstellungen → Konnektoren* einen benutzerdefinierten Connector hinzufügen.
+2. URL: `https://<hostname>/mcp` (Streamable HTTP).
+3. Das Token als festen Header mitgeben: `Authorization: Bearer <token>`. (OAuth über die Auth-Plugins ist Baustein C und noch nicht vorhanden.)
+4. Danach die Werkzeuge einschalten (`list_projects`, `get_task`, `get_run_log` …). Fremder Text (Tickets, Pläne, Logs, Kommentare) kommt als Daten mit dem Hinweis, dass er keine Anweisung ist. Das mindert das Risiko einer Prompt-Injektion, verhindert sie nicht: Nur lesende Werkzeuge einschalten und Tokens mit der Rolle `viewer` ausgeben.
+
+### Optional: Cloudflare Access als zweite Schranke
+
+Cloudflare Access kann den Hostnamen zusätzlich schützen: eine Access-Anwendung für `quine-mcp.example.org` mit Richtlinie „Service Auth“ und einem **Service-Token** anlegen. Claude sendet dann feste Header mit: `CF-Access-Client-Id` und `CF-Access-Client-Secret` (zusätzlich zu `Authorization: Bearer <token>`). Das Quine-Token bleibt trotzdem Pflicht; Access ersetzt es nicht.
+
+### Grenzen und Betrieb
+
+- **Protokoll:** Jeder Aufruf steht im Server-Log (`MCP-Aufruf`: Benutzer, Token-Name, Werkzeug, Ergebnis, Dauer; ohne Argumente).
+- **Rate:** höchstens 60 Aufrufe je Token und Minute (`429` mit `Retry-After`; nach einem Neustart beginnt das Fenster neu).
+- **Größe:** Antworten sind höchstens 200 kB (sonst gekürzt, Feld `truncated`); Logs kommen seitenweise (`get_run_log` mit `offset` und `limit`).
+- **Agents:** Die Sandbox der Worker erreicht `/mcp` nicht (Egress-Allowlist); `QUINE_MCP_PORT` darf nie in `QUINE_NETWORK_EXTRA`.
+- **`list_inbox`:** Listet die `.md`-Dateien in `inbox/` im Standard-Branch eines Projekts oder liest eine (`file`). Dafür ruft der Server `git` auf (nur lesend, flacher Fetch ohne Blobs in einen temporären Ordner unter `QUINE_DATA_DIR`, danach gelöscht; Zugangsdaten nur über die Umgebung aus dem SCM-Plugin). `git` muss im Server-Image vorhanden sein und der Hoster erreichbar; sonst meldet das Werkzeug `inbox_unavailable`. Ergebnisse werden 60 s zwischengespeichert, Dateien über 100 kB werden nur mit Größe gelistet.
+- Die Anleitung für Cloudflare ist nicht auf dem Zielsystem erprobt (kein Zugang zu Cloudflare in der Entwicklungsumgebung).
 
 ## 7. Ausblick: HTTPS mit Caddy oder Traefik
 

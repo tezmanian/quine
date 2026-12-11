@@ -961,6 +961,10 @@
       "models": {
         "title": "Models",
         "description": "Which model and effort the agent uses per role. Per project, globally as a suggestion (precedence: project, then global, then QUINE_MODEL/QUINE_EFFORT of the worker, then the agent's default). Costs and limits of your subscription depend on the model; a name your subscription does not know only fails when the run starts. Recommendation: a strong model for planner and plan reviewer, a faster one for the reviewer."
+      },
+      "mcp": {
+        "title": "MCP access",
+        "description": "Access for MCP clients (e.g. a connector in Claude) at /mcp, only with a personal API token (decision 0032). Default: off."
       }
     },
     "title": "Settings",
@@ -1183,6 +1187,15 @@
         "medium": "Medium",
         "high": "High"
       }
+    },
+    "mcp_enabled": {
+      "label": "Enable MCP access",
+      "description": "On: the server answers MCP requests at /mcp (only on the port QUINE_MCP_PORT), using personal API tokens and the permissions of the user. Off (default): /mcp answers 404."
+    },
+    "mcp_write": {
+      "label": "MCP: allow write tools",
+      "description": "On: MCP tools may also change things, not only read. No effect yet: write tools only arrive with part B of decision 0032. Off (default): read only.",
+      "notYetEffective": "Write MCP tools only arrive with part B of decision 0032."
     }
   },
   "plugins": {
@@ -1314,6 +1327,43 @@
       "randomId": "Random identifier: assignments only survive a restart with a fixed identifier (QUINE_WORKER_ID).",
       "neverReported": "Assigned but never reported",
       "neverReportedHint": "These identifiers are in a project's list but have not reported since the server started."
+    }
+  },
+  "apiTokens": {
+    "menu": "API tokens",
+    "title": "API tokens",
+    "intro": "Personal tokens for MCP clients, for example a connector in Claude (decision 0032). A token has at most your permissions, expires after at most 90 days and can be revoked at any time. Quine stores only a hash, not the token.",
+    "noAuthPlugin": "API tokens need an active auth plugin: they belong to a signed-in user.",
+    "createTitle": "Create token",
+    "name": "Name",
+    "namePlaceholder": "e.g. Claude connector",
+    "role": "Maximum role",
+    "days": "Valid (days, at most 90)",
+    "roleHint": "The maximum role cannot exceed your own role. If your role is lowered later or your account is blocked, this applies to all your tokens immediately.",
+    "create": "Create token",
+    "creating": "Creating …",
+    "created": "Token created.",
+    "shownOnce": "Token “{name}”: copy it now, it is shown only this once.",
+    "shownHint": "Send it as the header “Authorization: Bearer <token>”. Never share it and never put it into tickets, chats or repos.",
+    "copy": "Copy",
+    "copied": "Copied",
+    "none": "There are no tokens yet.",
+    "colName": "Name",
+    "colOwner": "Owner",
+    "colRole": "Maximum role",
+    "colExpires": "Expires",
+    "colLastUsed": "Last used",
+    "colAction": "Action",
+    "expired": "expired",
+    "neverUsed": "never",
+    "confirmRevoke": "Revoke token “{name}”? Clients using this token lose access immediately.",
+    "revoke": "Revoke",
+    "revoked": "Token revoked.",
+    "error": {
+      "name": "The name is required (at most 100 characters).",
+      "role": "The maximum role must not exceed your own role.",
+      "days": "The validity must be between 1 and 90 days.",
+      "missing": "It is missing which token should be revoked."
     }
   }
 }

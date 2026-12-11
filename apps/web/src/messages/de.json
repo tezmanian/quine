@@ -961,6 +961,10 @@
       "models": {
         "title": "Modelle",
         "description": "Welches Modell und welchen Aufwand der Agent je Rolle nutzt. Je Projekt, global als Vorschlag (Vorrang: Projekt, dann global, dann QUINE_MODEL/QUINE_EFFORT des Workers, dann Standard des Agents). Kosten und Limits deines Abos hängen am Modell; ein Name, den dein Abo nicht kennt, scheitert erst beim Lauf. Empfehlung: ein starkes Modell für Planer und Plan-Prüfer, ein schnelleres für den Reviewer."
+      },
+      "mcp": {
+        "title": "MCP-Zugang",
+        "description": "Zugang für MCP-Clients (z. B. ein Connector in Claude) unter /mcp, nur mit persönlichem API-Token (Entscheidung 0032). Standard: aus."
       }
     },
     "title": "Einstellungen",
@@ -1183,6 +1187,15 @@
         "medium": "Mittel",
         "high": "Hoch"
       }
+    },
+    "mcp_enabled": {
+      "label": "MCP-Zugang einschalten",
+      "description": "An: Der Server beantwortet MCP-Anfragen unter /mcp (nur auf dem Port QUINE_MCP_PORT), mit persönlichen API-Tokens und den Rechten des Benutzers. Aus (Standard): /mcp antwortet mit 404."
+    },
+    "mcp_write": {
+      "label": "MCP: schreibende Werkzeuge erlauben",
+      "description": "An: MCP-Werkzeuge dürfen auch ändern, nicht nur lesen. Noch ohne Wirkung: Schreibende Werkzeuge kommen erst mit Baustein B der Entscheidung 0032. Aus (Standard): nur lesen.",
+      "notYetEffective": "Schreibende MCP-Werkzeuge gibt es erst mit Baustein B der Entscheidung 0032."
     }
   },
   "plugins": {
@@ -1314,6 +1327,43 @@
       "randomId": "Zufällige Kennung: Zuweisungen bleiben nur mit fester Kennung (QUINE_WORKER_ID) über einen Neustart hinweg gültig.",
       "neverReported": "Zugewiesen, aber noch nie gemeldet",
       "neverReportedHint": "Diese Kennungen stehen in der Liste eines Projekts, haben sich aber seit dem Start des Servers nicht gemeldet."
+    }
+  },
+  "apiTokens": {
+    "menu": "API-Tokens",
+    "title": "API-Tokens",
+    "intro": "Persönliche Tokens für MCP-Clients, zum Beispiel einen Connector in Claude (Entscheidung 0032). Ein Token gilt mit höchstens deinen Rechten, läuft nach höchstens 90 Tagen ab und lässt sich jederzeit widerrufen. Quine speichert nur einen Hash, nicht das Token.",
+    "noAuthPlugin": "API-Tokens gibt es nur mit einem aktiven auth-Plugin: Sie gehören einem angemeldeten Benutzer.",
+    "createTitle": "Token anlegen",
+    "name": "Name",
+    "namePlaceholder": "z. B. Claude Connector",
+    "role": "Höchstrolle",
+    "days": "Gültig (Tage, höchstens 90)",
+    "roleHint": "Die Höchstrolle kann deine eigene Rolle nicht übersteigen. Wird deine Rolle später herabgestuft oder dein Konto gesperrt, wirkt das sofort auf alle deine Tokens.",
+    "create": "Token anlegen",
+    "creating": "Wird angelegt …",
+    "created": "Token angelegt.",
+    "shownOnce": "Token „{name}“: Jetzt kopieren, es wird nur dieses eine Mal angezeigt.",
+    "shownHint": "Sende es als Header „Authorization: Bearer <Token>“. Gib es nie weiter und trage es nie in Tickets, Chats oder Repos ein.",
+    "copy": "Kopieren",
+    "copied": "Kopiert",
+    "none": "Es gibt noch keine Tokens.",
+    "colName": "Name",
+    "colOwner": "Besitzer",
+    "colRole": "Höchstrolle",
+    "colExpires": "Läuft ab",
+    "colLastUsed": "Zuletzt benutzt",
+    "colAction": "Aktion",
+    "expired": "abgelaufen",
+    "neverUsed": "nie",
+    "confirmRevoke": "Token „{name}“ widerrufen? Clients mit diesem Token verlieren sofort den Zugang.",
+    "revoke": "Widerrufen",
+    "revoked": "Token widerrufen.",
+    "error": {
+      "name": "Der Name ist Pflicht (höchstens 100 Zeichen).",
+      "role": "Die Höchstrolle darf deine eigene Rolle nicht übersteigen.",
+      "days": "Die Gültigkeit muss zwischen 1 und 90 Tagen liegen.",
+      "missing": "Es fehlt die Angabe, welches Token widerrufen werden soll."
     }
   }
 }
