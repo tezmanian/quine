@@ -3,7 +3,9 @@ import { AppSidebar, type SidebarUser } from "@/components/app-sidebar";
 import { CurrentUserProvider } from "@/components/current-user";
 import { EventsProvider } from "@/components/events-provider";
 import { ServerErrorBanner } from "@/components/server-error-banner";
-import { getSettings, listProjects, listTasks } from "@/lib/api";
+import { UpdateBanner } from "@/components/update-banner";
+import { getSettings, getVersionInfo, listProjects, listTasks } from "@/lib/api";
+import { can } from "@/lib/permissions";
 import { pausedOf } from "@/lib/pause";
 import { currentUser } from "@/lib/current";
 import { getT } from "@/i18n/server";
@@ -27,6 +29,8 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
     listTasks().catch(() => []),
     getSettings().catch(() => undefined),
   ]);
+  // Hinweis auf neue Version: nur für Admins (UI-Aktion viewSystem); ein Lesefehler zeigt kein Banner. Für andere Rollen gar kein Aufruf.
+  const version = can(me, "viewSystem") ? await getVersionInfo() : undefined;
   const paused = pausedOf(settings);
   const projects = projectList.map((p) => ({ id: p.id, name: p.name, ...(paused(p.id) ? { paused: true } : {}) }));
   const workers = settings ? { usage: workerUsage(settings.workers), workers: workerInfos(ctx, settings.workers, tasks, projects), net: netWarnings(ctx.t, settings.workers, projects.length > 0) } : undefined;
@@ -40,6 +44,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
           <AppSidebar projects={projects} workers={workers} user={user} login={authState === "active" && me ? "auth" : withLogin ? "password" : "none"} />
           <main id="inhalt" tabIndex={-1} className="min-w-0 flex-1 space-y-4 px-4 py-6 md:px-8">
             <ServerErrorBanner />
+            <UpdateBanner info={version} t={ctx.t} format={ctx.format} />
             {children}
           </main>
         </div>

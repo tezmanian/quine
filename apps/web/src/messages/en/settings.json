@@ -394,12 +394,17 @@
     },
     "planning_qa_mode": {
       "label": "Questions before the plan",
-      "description": "Whether the planner may ask questions before the plan (decision 0034). Off: the planner does not ask, as before. Ask when needed (default): if something is unclear it asks; the task moves to “Question”, the questions appear in the ticket and in the web UI, and authorised people answer there. Always at least one round: the planner must ask at least once (e.g. for brainstorming skills).",
+      "description": "Whether the planner may ask questions before the plan (decision 0034). Off: the planner does not ask, as before. Ask when needed (default): if something is unclear it asks; the task moves to “Question”, the questions appear in the ticket and in the web UI, and authorised people answer there. Always at least one round: the planner must ask at least once (e.g. for brainstorming skills). Answer automatically: an agent in the “Answerer” role (read-only) answers the questions with reasoning, sources and confidence; only uncertain questions and questions a human must answer go to humans.",
       "options": {
         "off": "Off",
         "ask": "Ask when needed",
-        "always": "Always at least one round"
+        "always": "Always at least one round",
+        "auto": "Answer automatically"
       }
+    },
+    "planning_qa_autoThreshold": {
+      "label": "Threshold for automatic answers (confidence)",
+      "description": "Only in “Answer automatically” mode: answers by the agent with at least this confidence (0–100) count without a human. Below it, or for questions only a human may answer, the question goes to humans as with “Ask when needed”."
     },
     "planning_qa_maxRounds": {
       "label": "Maximum question rounds",

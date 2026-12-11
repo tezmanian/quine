@@ -2,7 +2,7 @@ import "server-only";
 import { ServerError, serverFetch } from "./server-client";
 import type { MainRedAlert } from "./auto-merge";
 import type { ApiTokenView, CreatedApiToken } from "./api-tokens";
-import type { MeView, Plan, ProviderInfo, SessionResult, StartLoginResult, UserName, UserView, UserRoleName, PluginConfigView, PluginSummary, Project, Run, RunHistory, RunReview, RunView, PlanReviewView, ProjectSettingsView, FlakyTestEntry, ProjectUsageView, LearningOverview, SettingsHistoryEntry, SettingsView, TaskView, ClarificationView, OneTimePasswordResult, AgentDefaultsView, AgentFields, AgentRoleId, AgentsView, ProjectAgentEntry, AgentField, WorkerAssignment, QueueView } from "./types";
+import type { MeView, Plan, ProviderInfo, SessionResult, StartLoginResult, UserName, UserView, UserRoleName, PluginConfigView, PluginSummary, Project, Run, RunHistory, RunReview, RunView, PlanReviewView, ProjectSettingsView, FlakyTestEntry, ProjectUsageView, VersionInfo, LearningOverview, SettingsHistoryEntry, SettingsView, TaskView, ClarificationView, OneTimePasswordResult, AgentDefaultsView, AgentFields, AgentRoleId, AgentsView, ProjectAgentEntry, AgentField, WorkerAssignment, QueueView } from "./types";
 
 const enc = encodeURIComponent;
 
@@ -138,15 +138,28 @@ export const createApiToken = (body: { name: string; role: UserRoleName; expires
   serverFetch("/api/api-tokens", { method: "POST", body });
 export const revokeApiToken = (id: string): Promise<void> => serverFetch(`/api/api-tokens/${enc(id)}`, { method: "DELETE" });
 
+/**
+ * Stand von Server und Workern und Hinweis auf neue Version (`GET /api/system/version`, nur admin). Der Aufruf kann beim Server einen
+ * Abruf beim SCM auslösen; deshalb nur aufrufen, wenn `can(me, "viewSystem")` gilt. Fehler → `undefined` (dann kein Banner).
+ */
+export async function getVersionInfo(): Promise<VersionInfo | undefined> {
+  try {
+    return await serverFetch<VersionInfo>("/api/system/version");
+  } catch {
+    return undefined;
+  }
+}
+
 /** Standards der Agenten je Rolle (Entscheidung 0036) */
 export const getAgentDefaults = (): Promise<AgentDefaultsView> => serverFetch("/api/agent-defaults");
-export const putAgentDefaults = (defaults: Partial<Record<AgentRoleId, Partial<AgentFields>>>): Promise<AgentDefaultsView> =>
-  serverFetch("/api/agent-defaults", { method: "PUT", body: { defaults } });
+/** `version`: Stand beim Anzeigen (GET); weicht er ab, antwortet der Server 409 `agents_changed`. Ohne Version wird nicht geprüft. */
+export const putAgentDefaults = (defaults: Partial<Record<AgentRoleId, Partial<AgentFields>>>, version?: string): Promise<AgentDefaultsView> =>
+  serverFetch("/api/agent-defaults", { method: "PUT", body: { defaults, ...(version ? { version } : {}) } });
 /** Agenten eines Projekts mit Vererbung, Skill-Abgleich und Hinweisen */
 export const getProjectAgents = (projectId: string): Promise<AgentsView> => serverFetch(`/api/projects/${enc(projectId)}/agents`);
 /** Ersetzt die ganze Liste des Projekts (Reihenfolge, Überschreibungen) */
-export const putProjectAgents = (projectId: string, agents: ProjectAgentEntry[]): Promise<AgentsView> =>
-  serverFetch(`/api/projects/${enc(projectId)}/agents`, { method: "PUT", body: { agents } });
+export const putProjectAgents = (projectId: string, agents: ProjectAgentEntry[], version?: string): Promise<AgentsView> =>
+  serverFetch(`/api/projects/${enc(projectId)}/agents`, { method: "PUT", body: { agents, ...(version ? { version } : {}) } });
 export const addProjectAgent = (projectId: string, body: { agent: ProjectAgentEntry } | { copyFrom: { projectId: string; agentId: string }; id?: string }): Promise<AgentsView> =>
   serverFetch(`/api/projects/${enc(projectId)}/agents`, { method: "POST", body });
 export const resetProjectAgent = (projectId: string, agentId: string, fields: AgentField[]): Promise<AgentsView> =>

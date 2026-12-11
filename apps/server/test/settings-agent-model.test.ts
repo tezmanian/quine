@@ -248,3 +248,15 @@ describe("Agentenmodell (0036 A): Rollen und run-agent.json Version 2", () => {
     expect(store.get("new")).toEqual({ agentId: "implementer", role: "implementer", hash: "abc", projectId: "p1" });
   });
 });
+
+describe("Rolle answerer (Entscheidung 0034, Baustein B)", () => {
+  it("nutzt das Agentenmodell: keine neuen agent.*/prompts.*/skills.*-Schlüssel", () => {
+    expect(REGISTRY.filter((e) => /^(agent\.(model|effort)|prompts|skills)\.answerer$/.test(e.key))).toEqual([]);
+    expect(roleForPhase("review", "answerer")).toBe("answerer");
+  });
+
+  it("planning.qa.mode kennt auto, planning.qa.autoThreshold ist 0–100 mit Standard 70 (Projekt)", () => {
+    expect(entry("planning.qa.mode")).toMatchObject({ options: ["off", "ask", "always", "auto"], default: "ask" });
+    expect(entry("planning.qa.autoThreshold")).toMatchObject({ type: "int", scope: "project", min: 0, max: 100, default: 70 });
+  });
+});

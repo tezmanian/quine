@@ -34,6 +34,8 @@ export interface AgentFormProps {
   repoSkillNames?: string[];
   /** Standards: so viele Projekte erben (nur Anzeige, wenn bekannt) */
   inheriting?: number;
+  /** Version der Liste (Projekt) bzw. der Standards beim Anzeigen; geht beim Speichern mit (409 bei gleichzeitiger Änderung) */
+  version?: string | undefined;
 }
 
 const BASE_ID = "agent";
@@ -216,6 +218,7 @@ export function AgentForm(props: AgentFormProps) {
         {project && <input type="hidden" name="projectId" value={projectId} />}
         {project && <input type="hidden" name="agentId" value={agent?.id ?? "new"} />}
         <input type="hidden" name="role" value={role} />
+        {props.version && <input type="hidden" name="version" value={props.version} />}
         <input type="hidden" name="fields" value={shown.join(",")} />
         {isNew && (
           <div className="space-y-1" data-testid="field-id">

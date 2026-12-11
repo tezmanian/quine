@@ -3,11 +3,11 @@ import { isDependencySatisfied } from "./dependencies.js";
 import type { LearnerJob } from "./learning.js";
 
 /** Job-Arten = Phasen, die ein Worker übernehmen kann. */
-export const JOB_KINDS = ["plan", "plan-review", "build", "review", "learner"] as const;
+export const JOB_KINDS = ["plan", "plan-review", "build", "review", "learner", "answerer"] as const;
 export type JobKind = (typeof JOB_KINDS)[number];
 
 /** Aufgabenstatus, in dem ein Lauf der jeweiligen Phase sinnvoll ist. */
-const STATUS_FOR_KIND: Record<JobKind, Task["status"]> = { plan: "planning", "plan-review": "planning", build: "queued", review: "in-review", learner: "in-review" };
+const STATUS_FOR_KIND: Record<JobKind, Task["status"]> = { plan: "planning", "plan-review": "planning", build: "queued", review: "in-review", learner: "in-review", answerer: "planning" };
 
 /** Läufe, die Platz in `maxParallelRuns` belegen. Pausierte Läufe (`limit-paused`) tun das nicht. */
 const OCCUPYING: ReadonlySet<Run["status"]> = new Set(["queued", "running"]);
@@ -51,6 +51,23 @@ export interface Candidate {
   planReview?: { planId: Id; critic: number; round: number };
   /** Nur bei `learner`: Lernlauf oder Vorschlags-Job des Projekts (Entscheidung 0033); `task` ist die System-Aufgabe des Projekts */
   learner?: LearnerJob;
+  /** Nur bei `answerer`: Runde und Agent (ab 1) der automatischen Beantwortung (Entscheidung 0034, Baustein B) */
+  answerer?: AnswererJob;
+}
+
+/** Ein Beantworter-Job: Runde der Klärung, Nummer des Agenten (ab 1) und Zahl der Agenten */
+export interface AnswererJob {
+  round: number;
+  agent: number;
+  agents: number;
+}
+
+/** Woher der Scheduler weiß, ob ein Beantworter antwortet (Entscheidung 0034, Baustein B): die Klärung des Servers. */
+export interface AnswererSource {
+  /** Antwortet gerade ein Beantworter? Der Planer wartet dann. */
+  isAnswering(taskId: Id): Promise<boolean>;
+  /** Der nächste Beantworter-Job, der noch zu vergeben ist */
+  pendingAnswerer(taskId: Id): Promise<AnswererJob | undefined>;
 }
 
 /** Woher der Scheduler die Lernläufe nimmt (Entscheidung 0033, Baustein A): der Lernlauf-Planer des Servers. */
@@ -98,6 +115,7 @@ export class Scheduler {
   private reviewSource: ReviewSource | undefined;
   private planReviewSource: PlanReviewSource | undefined;
   private learnerSource: LearnerSource | undefined;
+  private answererSource: AnswererSource | undefined;
   private dependencySatisfied: DependencySatisfied | undefined;
 
   constructor(
@@ -139,6 +157,11 @@ export class Scheduler {
     this.learnerSource = source;
   }
 
+  /** Bindet die automatische Beantwortung nachträglich (Entscheidung 0034, Baustein B); ohne sie gibt es keine `answerer`-Jobs. */
+  setAnswererSource(source: AnswererSource | undefined): void {
+    this.answererSource = source;
+  }
+
   /** Bindet die Abfrage `deps.planEarly` nachträglich (sie kommt aus den Einstellungen). */
   setPlanEarly(fn: PlanEarly | undefined): void {
     this.planEarly = fn;
@@ -159,7 +182,7 @@ export class Scheduler {
    * Mit `worker` bekommt nur Projekte, die diesen Worker erlauben (`workers.allowed`); ohne `worker` wird nicht nach Worker gefiltert.
    */
   async pickNext(tx: StorageProvider, kinds: readonly JobKind[], worker?: { id: string | undefined }): Promise<Candidate | undefined> {
-    const pending: { task: Task; kind: JobKind; commit?: string; planReview?: { planId: Id; critic: number; round: number }; learner?: LearnerJob }[] = [];
+    const pending: { task: Task; kind: JobKind; commit?: string; planReview?: { planId: Id; critic: number; round: number }; learner?: LearnerJob; answerer?: AnswererJob }[] = [];
     for (const kind of JOB_KINDS) {
       if (!kinds.includes(kind)) continue;
       if (kind === "learner") {
@@ -173,6 +196,13 @@ export class Scheduler {
         continue;
       }
       for (const task of await tx.tasks.list({ status: STATUS_FOR_KIND[kind] })) {
+        if (kind === "answerer") {
+          const job = await this.answererSource?.pendingAnswerer(task.id);
+          if (job) pending.push({ task, kind, answerer: job });
+          continue;
+        }
+        // Solange ein Beantworter antwortet (Modus auto), wartet der Planer.
+        if (kind === "plan" && (await this.answererSource?.isAnswering(task.id))) continue;
         if (kind === "plan" || kind === "plan-review") {
           // Mit Prüfern: Der jüngste Plan wird geprüft (`plan-review`, je Prüfer ein Job) statt neu geplant.
           const source = this.planReviewSource;
@@ -202,7 +232,7 @@ export class Scheduler {
 
     const load = await this.loadByProject(tx);
     const projects = new Map<Id, Project | undefined>();
-    for (const { task, kind, commit, planReview, learner } of pending) {
+    for (const { task, kind, commit, planReview, learner, answerer } of pending) {
       let project = projects.get(task.projectId);
       if (!projects.has(task.projectId)) {
         project = await tx.projects.get(task.projectId);
@@ -216,6 +246,8 @@ export class Scheduler {
       const runs = await tx.runs.list({ taskId: task.id });
       if (runs.some((r) => IN_PROGRESS.has(r.status))) continue;
       if (kind === "review") return { task, project, kind, ...(commit === undefined ? {} : { commit }) };
+      // Der Beantworter folgt auf einen Planer-Lauf: Abhängigkeiten sind dann geprüft (oder `deps.planEarly`); er zählt wie ein Planer-Lauf.
+      if (kind === "answerer") return { task, project, kind, ...(answerer ? { answerer } : {}) };
       // Der Lernlauf hängt nicht von Abhängigkeiten ab; Pause, erlaubte Worker, `maxParallelRuns` und „kein Lauf in Arbeit“ gelten.
       if (kind === "learner") return { task, project, kind, ...(learner ? { learner } : {}) };
       // Die Prüfung des Plans hängt nicht von Abhängigkeiten ab: der Plan ist da, der Prüfer liest ihn nur.

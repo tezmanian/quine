@@ -3,6 +3,8 @@ import { DEFAULT_SKILLS_PATHS } from "./skills.js";
 import { HttpError, type ClaimResult, type RunningJobInfo, type ServerApi } from "./api.js";
 import type { WorkerConfig } from "./config.js";
 import { JobRun, type JobOutcome } from "./job.js";
+import { DiskMonitor, toDiskReport, type DiskReport } from "./disk.js";
+import { SandboxJanitor, SandboxRegistry, type SweepStats } from "./janitor.js";
 import { MAX_UI_CONCURRENCY, fixedSettings, type SettingsReader } from "./settings.js";
 import type { GitRunner } from "./push.js";
 import type { NamedSecret } from "./secrets.js";
@@ -12,7 +14,7 @@ export interface WorkerDeps {
   api: Pick<ServerApi, "claim" | "events" | "heartbeat" | "complete" | "fail" | "patch"> & Partial<Pick<ServerApi, "reportSkills">>;
   agent: AgentAdapter;
   sandbox: SandboxProvider;
-  config: Pick<WorkerConfig, "concurrency" | "pollMs" | "pollMaxMs" | "eventRetries" | "eventRetryDelayMs" | "heartbeatMs" | "model" | "effort" | "gitAuthorName" | "gitAuthorEmail" | "patchMaxBytes">;
+  config: Pick<WorkerConfig, "concurrency" | "pollMs" | "pollMaxMs" | "eventRetries" | "eventRetryDelayMs" | "heartbeatMs" | "model" | "effort" | "gitAuthorName" | "gitAuthorEmail" | "patchMaxBytes"> & Partial<Pick<WorkerConfig, "dataDir" | "orphanSweepMs" | "minFreePercent">>;
   scm: ScmProvider;
   scmName: string;
   /** Bekannte Secrets des Workers (Plugins laut Manifest, Worker-Token), siehe `buildKnownSecrets` */
@@ -34,7 +36,7 @@ export interface WorkerDeps {
 }
 
 /** Die Phasen, die ein Agent-Plugin übernehmen kann. */
-const KINDS = ["plan", "plan-review", "build", "review", "learner"] as const;
+const KINDS = ["plan", "plan-review", "build", "review", "learner", "answerer"] as const;
 
 const defaultSleep = (ms: number, signal?: AbortSignal): Promise<void> =>
   new Promise((resolve) => {
@@ -59,11 +61,33 @@ export class Worker {
   private readonly settings: SettingsReader;
   /** Belegte Plätze: laufende Jobs plus Plätze, die gerade abholen (zwischen Prüfung und `claim`) */
   private reserved = 0;
+  /** Sandboxes laufender Jobs; der Janitor räumt nur auf, was hier nicht steht */
+  readonly sandboxes = new SandboxRegistry();
+  readonly janitor: SandboxJanitor;
+  /** Platzprüfung (nur mit `config.dataDir`) */
+  readonly disk: DiskMonitor | undefined;
+  private lowSpaceLogged = false;
   /** Ergebnisse der beendeten Jobs (für Tests und Diagnose) */
   readonly outcomes: { jobId: string; outcome: JobOutcome }[] = [];
 
   constructor(private readonly deps: WorkerDeps) {
     this.settings = deps.settings ?? fixedSettings(deps.config.concurrency);
+    this.janitor = new SandboxJanitor({ sandbox: deps.sandbox, registry: this.sandboxes, log: deps.log, intervalMs: deps.config.orphanSweepMs ?? 0 });
+    this.disk = deps.config.dataDir ? new DiskMonitor({ sandbox: deps.sandbox, dataDir: deps.config.dataDir, minFreePercent: deps.config.minFreePercent ?? 0, log: deps.log }) : undefined;
+  }
+
+  /** Freier Platz für den Bericht an den Server (gemessen höchstens alle 60 s); `undefined` ohne Datenordner. Wirft nie. */
+  async diskReport(): Promise<DiskReport | undefined> {
+    try {
+      return this.disk ? toDiskReport(await this.disk.check()) : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Zähler des Aufräumens für den Bericht an den Server */
+  cleanupStats(): SweepStats {
+    return this.janitor.stats;
   }
 
   /** Die laufenden Jobs für die Meldung an den Server (`POST /worker/settings`) */
@@ -79,11 +103,13 @@ export class Worker {
   run(): Promise<void> {
     this.running ??= (async () => {
       this.settings.start();
+      this.janitor.start();
       const slots = Math.max(MAX_UI_CONCURRENCY, this.deps.config.concurrency, this.settings.concurrency);
       try {
         await Promise.all(Array.from({ length: slots }, () => this.slot()));
       } finally {
         this.settings.stop();
+        this.janitor.stop();
       }
       if (this.fatal) throw this.fatal;
     })();
@@ -98,14 +124,31 @@ export class Worker {
     this.stopping = true;
     this.stopSignal.abort();
     this.settings.stop();
+    this.janitor.stop();
+    this.sandboxes.dispose();
     for (const job of this.active) job.shutdown();
     await this.running?.catch(() => undefined);
+    // Auch Wiederholungen, die erst beim Beenden der Jobs geplant wurden
+    this.sandboxes.dispose();
   }
 
   private async slot(): Promise<void> {
     const { api, agent, config, log } = this.deps;
     let failures = 0;
     while (!this.stopping) {
+      // Zu wenig Platz: nichts Neues abholen (laufende Jobs bleiben unberührt). Nicht messbar: abholen (fail open).
+      if (this.disk && (await this.disk.check()).lowSpace) {
+        if (!this.lowSpaceLogged) {
+          this.lowSpaceLogged = true;
+          log.warn("Zu wenig freier Platz: der Worker holt keine neuen Jobs, bis wieder genug frei ist", { entries: this.disk.last?.entries, minFreePercent: this.disk.last?.minFreePercent });
+        }
+        await this.sleep(config.pollMs);
+        continue;
+      }
+      if (this.lowSpaceLogged) {
+        this.lowSpaceLogged = false;
+        log.info("Wieder genug freier Platz: der Worker holt Jobs ab");
+      }
       // Ist alles belegt, kann die UI inzwischen mehr erlauben: dann (höchstens einmal je pollMs) neu fragen, sonst warten.
       if (this.reserved >= this.settings.concurrency) {
         await this.settings.refresh(config.pollMs);
@@ -162,7 +205,7 @@ export class Worker {
     }
     let run: JobRun;
     try {
-      run = new JobRun({ ...this.deps, timeoutMs: () => this.settings.timeoutMs, snapshotIntervalMs: () => this.settings.snapshotIntervalMs(claimed.claim.project.id), patternMode: () => this.settings.secretPatternMode(claimed.claim.project.id), checks: () => this.settings.checks(claimed.claim.project.id), setup: () => this.settings.setup(claimed.claim.project.id), prompts: () => this.settings.prompts(claimed.claim.project.id), skills: () => this.settings.skills(claimed.claim.project.id), skillPaths: () => this.settings.skillPaths?.(claimed.claim.project.id) ?? [...DEFAULT_SKILLS_PATHS] }, claimed);
+      run = new JobRun({ ...this.deps, sandboxes: this.sandboxes, timeoutMs: () => this.settings.timeoutMs, snapshotIntervalMs: () => this.settings.snapshotIntervalMs(claimed.claim.project.id), patternMode: () => this.settings.secretPatternMode(claimed.claim.project.id), checks: () => this.settings.checks(claimed.claim.project.id), setup: () => this.settings.setup(claimed.claim.project.id), prompts: () => this.settings.prompts(claimed.claim.project.id), skills: () => this.settings.skills(claimed.claim.project.id), skillPaths: () => this.settings.skillPaths?.(claimed.claim.project.id) ?? [...DEFAULT_SKILLS_PATHS] }, claimed);
     } catch (error) {
       this.deps.log.error("Job nicht startbar", { jobId: job.id, message: error instanceof Error ? error.message : String(error) });
       return;

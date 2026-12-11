@@ -1,6 +1,8 @@
 import { randomBytes } from "node:crypto";
 import type { Logger } from "@quine/plugin-sdk";
 import type { NetCheckResult } from "./net-check.js";
+import type { DiskReport } from "./disk.js";
+import type { SweepStats } from "./janitor.js";
 import type { RunningJobInfo, ServerApi } from "./api.js";
 import { DEFAULT_PATTERN_MODE, parsePatternMode, type SecretPatternMode } from "./secrets.js";
 
@@ -248,8 +250,14 @@ export class WorkerSettings implements SettingsReader {
       running?: () => RunningJobInfo[];
       /** Selbsttest des Sandbox-Netzes (ohne Angabe: keiner); das Ergebnis geht mit jeder Meldung als `sandboxNet` an den Server */
       selfTest?: () => Promise<NetCheckResult>;
+      /** Freier Platz (wird mit jeder Meldung als `disk` gesendet; ohne Angabe: nicht gemeldet) */
+      disk?: () => Promise<DiskReport | undefined>;
+      /** Zähler des Aufräumens verwaister Sandboxes (`sandboxCleanup`) */
+      cleanup?: () => SweepStats;
       /** Mindestabstand zweier Selbsttests in ms */
       selfTestMinGapMs?: number;
+      /** Build-Commit dieses Workers; geht mit jeder Meldung als `buildSha` an den Server (ohne Angabe: kein Feld) */
+      buildSha?: string;
       /** Stabile Kennung (`QUINE_WORKER_ID`); ohne Angabe zufällig */
       workerId?: string;
     },
@@ -359,11 +367,12 @@ export class WorkerSettings implements SettingsReader {
     const { base, api, log } = this.opts;
     this.lastAttemptAt = Date.now();
     try {
+      const disk = await this.opts.disk?.().catch(() => undefined);
       const reply = await api.settings(this.workerId, {
         "worker.concurrency": base.concurrency,
         "agent.timeoutMs": base.timeoutMs,
         "agent.maxTimeoutMs": base.maxTimeoutMs,
-      }, this.opts.running?.(), this.netResult);
+      }, this.opts.running?.(), this.netResult, { ...(disk ? { disk } : {}), ...(this.opts.cleanup ? { sandboxCleanup: this.opts.cleanup() } : {}), ...(this.opts.buildSha ? { buildSha: this.opts.buildSha } : {}) });
       this.ui = this.parse(reply);
       // Hat die Web-UI den Test angefordert (neuer als das letzte Ergebnis), wird die Anforderung gemerkt und nachgeholt,
       // sobald kein Test läuft und der Mindestabstand abgelaufen ist. Jede Anforderung wird nur einmal ausgewertet;

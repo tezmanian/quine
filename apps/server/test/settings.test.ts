@@ -306,3 +306,55 @@ describe("Selbsttest des Sandbox-Netzes (sandboxNet)", () => {
     expect((await h.worker<WorkerSettingsReply>("/settings", report())).json.selfTestRequestedAt).toBe("2026-12-10T11:00:00.000Z");
   });
 });
+
+describe("Platz und Aufräumen des Workers (disk, sandboxCleanup)", () => {
+  const disk = (over: Record<string, unknown> = {}) => ({
+    entries: [
+      { label: "docker", freeBytes: 5_000, totalBytes: 100_000, freePercent: 5 },
+      { label: "data", freeBytes: 50_000, totalBytes: 100_000, freePercent: 50 },
+    ],
+    accepting: false,
+    minFreePercent: 10,
+    ...over,
+  });
+  const cleanup = { removedTotal: 3, failedTotal: 1, lastSweepAt: "2026-12-10T10:00:00.000Z" };
+
+  it("wird angenommen und in GET /api/settings je Worker ausgegeben", async () => {
+    const h = await setup();
+    expect((await h.worker("/settings", report({ disk: disk(), sandboxCleanup: cleanup }))).status).toBe(200);
+    const w = (await h.api<SettingsView>("GET", "/api/settings")).json.workers[0];
+    expect(w?.disk).toEqual(disk());
+    expect(w?.sandboxCleanup).toEqual(cleanup);
+  });
+
+  it("ältere Worker ohne die Felder funktionieren", async () => {
+    const h = await setup();
+    expect((await h.worker("/settings", report())).status).toBe(200);
+    const w = (await h.api<SettingsView>("GET", "/api/settings")).json.workers[0];
+    expect(w?.disk).toBeUndefined();
+    expect(w?.sandboxCleanup).toBeUndefined();
+  });
+
+  it.each([[{ extra: 1 }], [{ accepting: "ja" }], [{ entries: [{ label: "data", freeBytes: -1, totalBytes: 1, freePercent: 0 }] }]])("ungültiges Feld wird mit 400 abgelehnt (%#)", async (over) => {
+    const h = await setup();
+    expect((await h.worker("/settings", report({ disk: disk(over) }))).status).toBe(400);
+  });
+});
+
+describe("POST /worker/settings: buildSha", () => {
+  it("wird gespeichert (klein geschrieben) und in GET /api/settings je Worker ausgegeben; ohne Feld fehlt es (additiv)", async () => {
+    const h = await setup();
+    expect((await h.worker("/settings", report({ workerId: "neu", buildSha: "ABCDEF1234" }))).status).toBe(200);
+    await h.worker("/settings", report({ workerId: "alt" }));
+    const workers = (await h.api<SettingsView>("GET", "/api/settings")).json.workers;
+    expect(workers.find((w) => w.workerId === "neu")?.buildSha).toBe("abcdef1234");
+    expect(workers.find((w) => w.workerId === "alt")).not.toHaveProperty("buildSha");
+  });
+
+  it("ungültiger Wert: 400; unbekannte Felder bleiben verboten (strict)", async () => {
+    const h = await setup();
+    expect((await h.worker("/settings", report({ buildSha: "nicht-hex" }))).status).toBe(400);
+    expect((await h.worker("/settings", report({ buildSha: "abc" }))).status).toBe(400);
+    expect((await h.worker("/settings", report({ sonst: 1 } as never))).status).toBe(400);
+  });
+});

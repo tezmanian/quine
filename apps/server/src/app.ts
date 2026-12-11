@@ -21,6 +21,7 @@ import { acknowledgeRoleMigration } from "./role-migration.js";
 import { filterTasks, filterViews, isPaged, pageTasks, sortViews, taskListQuery } from "./task-query.js";
 import { isSystemTask } from "./learning-system.js";
 import { type RunView } from "./views.js";
+import { sameSha } from "./build-info.js";
 import { mountAgents } from "./agents-api.js";
 import { aggregate } from "./run-usage.js";
 import { createReadModel } from "./read-model.js";
@@ -691,8 +692,8 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
   });
   api.post("/tasks/:id/start", async (c) => c.json(await taskView(storage, await tasks.startTask(c.req.param("id")))));
   // Klärung im Ticket (Entscheidung 0034): dieselbe Prüfung wie im Ticket läuft im Dienst (Status, Runde, Nummern, Längen, Entschärfung).
-  // Berechtigung bewusst getrennt: Im Ticket entscheidet die Login-Liste (requesters ∪ approvers), in der Web-UI nur die Rolle
-  // (member/admin antworten, viewer liest); es gibt keine Zuordnung Web-Benutzer ↔ Ticket-Login. Durchgesetzt wird das in roles.ts (Middleware).
+  // Berechtigung: In der Web-UI entscheidet das Recht task.answer (roles.ts, Middleware). Im Ticket gilt für Logins mit Konto dasselbe Recht
+  // (ticket-identity.ts, Entscheidung 0038 Baustein C); für Logins ohne Konto die Liste requesters ∪ approvers.
   api.get("/tasks/:id/clarification", async (c) => {
     const task = await storage.tasks.get(c.req.param("id"));
     if (!task) throw notFound("Aufgabe", c.req.param("id"));
@@ -916,6 +917,17 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
   api.post("/import", async (c) => c.json(await quine.importer.apply(await readBody(c, importRequest), actorOf(c))));
 
   // ---- Plugins (Namen enthalten "/", deshalb Pfad von Hand zerlegen; %2F wird ebenfalls verstanden)
+  // Hinweis auf neue Version (nur admin, roles.ts): Stand von Server und Workern, Vergleich mit main des Quine-Repos (höchstens alle 15 min)
+  api.get("/system/version", async (c) => {
+    const serverSha = quine.buildSha;
+    const workers = (await quine.settings.view()).workers.map((w) => ({
+      workerId: w.workerId,
+      sha: w.buildSha ?? null,
+      // Ältere Worker melden keinen Stand: unbekannt (null), nicht abweichend
+      matchesServer: w.buildSha === undefined || serverSha === undefined ? null : sameSha(w.buildSha, serverSha),
+    }));
+    return c.json({ server: { sha: serverSha ?? null }, workers, update: await quine.updateCheck.check() });
+  });
   api.get("/plugins", (c) => c.json(plugins.list()));
   api.get("/plugins/*", (c) => c.json(plugins.getConfig(pluginNameFromPath(c.req.path))));
   // Erster Admin (Aussperr-Schutz): nur ohne wirksames auth-Plugin (dann gilt UI-Token/QUINE_WEB_PASSWORD als Sitzung) und nur ohne Benutzer.

@@ -1,0 +1,35 @@
+{
+  "system": {
+    "update": {
+      "title_one": "{count} Änderung seit dem Deploy",
+      "title_other": "{count} Änderungen seit dem Deploy",
+      "titleDiverged": "Der deployte Stand weicht von main ab",
+      "intro": "Auf main sind PRs gemergt, die in dieser Installation noch nicht laufen. Das Update führt der Betreiber auf dem Server aus; die Web-UI aktualisiert nichts.",
+      "divergedHint": "Der deployte Stand ({sha}) liegt nicht in main. Prüfen Sie, ob ein eigener Branch deployt wurde.",
+      "changes": "Gemergte Änderungen",
+      "notes": "Hinweise aus den Pull Requests",
+      "noteFrom": "aus #{number}",
+      "kind": {
+        "env": "Umgebungsvariable",
+        "restart-worker": "Worker neu starten",
+        "migration": "Migration",
+        "other": "Hinweis"
+      },
+      "commands": "Befehle auf dem Server",
+      "close": "Hinweis schließen",
+      "checkedAt": "Geprüft am {at}",
+      "deployed": "Deployt: {sha}",
+      "main": "main: {sha}",
+      "unknown": "Stand unbekannt",
+      "unknownHint": "Dem Server ist sein Build-Commit nicht bekannt (QUINE_BUILD_SHA beim Image-Build setzen, siehe docs/betrieb.md). Ein Vergleich mit main ist nicht möglich.",
+      "unsupported": "Nicht prüfbar: Das SCM-Plugin für das Quine-Repo kann den Stand nicht mit main vergleichen.",
+      "error": "Prüfung auf neue Version fehlgeschlagen: {message}",
+      "errorStale": "Letzte Prüfung fehlgeschlagen ({message}); angezeigt wird der letzte bekannte Stand."
+    },
+    "workers": {
+      "title": "Server und Worker laufen mit unterschiedlichem Stand",
+      "hint": "Starten Sie die Worker neu (bzw. aktualisieren Sie sie), damit sie denselben Stand wie der Server haben.",
+      "row": "Worker {id}: {sha} (Server: {server})"
+    }
+  }
+}

@@ -896,14 +896,26 @@ export const REGISTRY: readonly SettingDef[] = [
   choiceSetting({
     key: "planning.qa.mode",
     scope: "project",
-    options: ["off", "ask", "always"],
-    optionLabels: { off: "Aus", ask: "Bei Bedarf fragen", always: "Immer mindestens eine Runde" },
+    options: ["off", "ask", "always", "auto"],
+    optionLabels: { off: "Aus", ask: "Bei Bedarf fragen", always: "Immer mindestens eine Runde", auto: "Automatisch beantworten" },
     default: "ask",
     label: "Rückfragen vor dem Plan",
     description:
-      "Ob der Planer vor dem Plan zurückfragen darf (Entscheidung 0034). Aus: Der Planer fragt nicht, wie bisher. Bei Bedarf fragen (Standard): Ist etwas unklar, stellt er Fragen; die Aufgabe geht in „Rückfrage“, die Fragen stehen im Ticket und in der Web-UI, und Berechtigte antworten dort. Immer mindestens eine Runde: Der Planer muss mindestens einmal fragen (z. B. für Brainstorm-Skills).",
+      "Ob der Planer vor dem Plan zurückfragen darf (Entscheidung 0034). Aus: Der Planer fragt nicht, wie bisher. Bei Bedarf fragen (Standard): Ist etwas unklar, stellt er Fragen; die Aufgabe geht in „Rückfrage“, die Fragen stehen im Ticket und in der Web-UI, und Berechtigte antworten dort. Immer mindestens eine Runde: Der Planer muss mindestens einmal fragen (z. B. für Brainstorm-Skills). Automatisch beantworten: Ein Agent der Rolle „Beantworter“ (nur lesend) beantwortet die Fragen mit Begründung, Quellen und Sicherheit; nur unsichere Fragen und Fragen, die ein Mensch beantworten muss, gehen an Menschen.",
     section: "planning",
-    messages: { choice: "planning.qa.mode muss off, ask oder always sein" },
+    messages: { choice: "planning.qa.mode muss off, ask, always oder auto sein" },
+  }),
+  intSetting({
+    key: "planning.qa.autoThreshold",
+    scope: "project",
+    min: 0,
+    max: 100,
+    default: 70,
+    label: "Schwelle für automatische Antworten (Sicherheit)",
+    description: "Nur im Modus „Automatisch beantworten“: Antworten des Agenten mit mindestens dieser Sicherheit (0–100) gelten ohne Mensch. Darunter oder bei Fragen, die nur ein Mensch beantworten darf, geht die Frage wie bei „Bei Bedarf fragen“ an Menschen.",
+    unit: "count",
+    section: "planning",
+    messages: { int: "planning.qa.autoThreshold muss eine ganze Zahl sein", min: "planning.qa.autoThreshold muss mindestens 0 sein", max: "planning.qa.autoThreshold darf höchstens 100 sein" },
   }),
   intSetting({
     key: "planning.qa.maxRounds",
@@ -1247,6 +1259,38 @@ const sandboxNetSchema = z
   })
   .strict();
 export type SandboxNetReport = z.infer<typeof sandboxNetSchema>;
+/** Freier Platz des Workers: nur Labels (`docker`/`data`), keine Pfade (additiv; ältere Worker melden ihn nicht) */
+export const MAX_DISK_ENTRIES = 10;
+const diskReportSchema = z
+  .object({
+    entries: z
+      .array(
+        z
+          .object({
+            label: z.string().min(1).max(40),
+            freeBytes: z.number().finite().min(0),
+            totalBytes: z.number().finite().min(0),
+            freePercent: z.number().finite().min(0).max(100),
+          })
+          .strict(),
+      )
+      .max(MAX_DISK_ENTRIES),
+    /** Nimmt der Worker neue Jobs an? `false` = Platz unter der Grenze */
+    accepting: z.boolean(),
+    /** Grenze in Prozent frei (0 = Prüfung aus) */
+    minFreePercent: z.number().finite().min(0).max(100).optional(),
+  })
+  .strict();
+export type DiskReport = z.infer<typeof diskReportSchema>;
+const sandboxCleanupSchema = z
+  .object({
+    removedTotal: z.number().int().min(0),
+    failedTotal: z.number().int().min(0),
+    /** ISO-Zeit des letzten Laufs (fehlt, solange keiner lief) */
+    lastSweepAt: z.string().min(1).max(40).optional(),
+  })
+  .strict();
+export type SandboxCleanupReport = z.infer<typeof sandboxCleanupSchema>;
 export const workerReportSchema = z
   .object({
     workerId: z.string().trim().min(1).max(100).default("worker"),
@@ -1261,6 +1305,12 @@ export const workerReportSchema = z
     jobs: z.array(runningJobSchema).max(MAX_REPORTED_JOBS).optional(),
     /** Ergebnis des Selbsttests des Sandbox-Netzes (optional; ältere Worker melden es nicht) */
     sandboxNet: sandboxNetSchema.optional(),
+    /** Freier Platz und Annahme neuer Jobs (optional; ältere Worker melden es nicht) */
+    disk: diskReportSchema.optional(),
+    /** Zähler des Aufräumens verwaister Sandboxes (optional) */
+    sandboxCleanup: sandboxCleanupSchema.optional(),
+    /** Build-Commit des Workers (7 bis 40 Hexzeichen; optional, ältere Worker melden ihn nicht) */
+    buildSha: z.string().regex(/^[0-9a-f]{7,40}$/i).optional(),
   })
   .strict();
 export type WorkerReport = z.infer<typeof workerReportSchema>;
@@ -1275,6 +1325,12 @@ export interface WorkerSettingsView {
   jobs: RunningJob[];
   /** Letztes Ergebnis des Selbsttests des Sandbox-Netzes (fehlt, solange der Worker keins gemeldet hat) */
   sandboxNet?: SandboxNetReport;
+  /** Freier Platz laut letzter Meldung (fehlt bei älteren Workern) */
+  disk?: DiskReport;
+  /** Zähler des Aufräumens verwaister Sandboxes (fehlt bei älteren Workern) */
+  sandboxCleanup?: SandboxCleanupReport;
+  /** Build-Commit laut Meldung (fehlt bei älteren Workern oder unbekanntem Stand) */
+  buildSha?: string;
   /** In der UI für diesen Worker gesetzte Kapazität (`null` = nicht gesetzt; dann gilt Umgebung/Datei, sonst 1) */
   concurrencyUi: number | null;
   /** Meldung jünger als `WORKER_UNREACHABLE_MS` (vom Server berechnet) */
@@ -1495,7 +1551,7 @@ export class SettingsService {
    */
   async report(input: WorkerReport): Promise<WorkerSettingsReply> {
     await this.load();
-    this.reports.set(input.workerId, { workerId: input.workerId, reportedAt: this.now().toISOString(), effective: input.effective, jobs: input.jobs ?? [], ...(input.sandboxNet ? { sandboxNet: input.sandboxNet } : {}) });
+    this.reports.set(input.workerId, { workerId: input.workerId, reportedAt: this.now().toISOString(), effective: input.effective, jobs: input.jobs ?? [], ...(input.sandboxNet ? { sandboxNet: input.sandboxNet } : {}), ...(input.disk ? { disk: input.disk } : {}), ...(input.sandboxCleanup ? { sandboxCleanup: input.sandboxCleanup } : {}), ...(input.buildSha ? { buildSha: input.buildSha.toLowerCase() } : {}) });
     await this.adoptForReporter(input.workerId);
     return this.forWorker(input.workerId);
   }

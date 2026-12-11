@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { mkdir, readdir, rm } from "node:fs/promises";
+import { mkdir, readdir, rm, statfs } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
@@ -91,6 +91,16 @@ export interface DockerSandboxDeps {
   newId?: () => Id;
   /** Uhr in ms (Standard `Date.now`); Tests steuern damit die Sperrzeit nach einem gescheiterten Neubau. */
   now?: () => number;
+  /** Dateisystem-Statistik (Standard `fs.statfs`); Tests setzen einen Fake. */
+  statfs?: (path: string) => Promise<{ bsize: number; blocks: number; bavail: number }>;
+}
+
+/** Freier und gesamter Platz eines Ortes (`label`: `data` = Arbeitsordner der Klone, `docker` = Datenordner des Docker-Dienstes). */
+export interface DiskUsageEntry {
+  label: "data" | "docker";
+  path: string;
+  freeBytes: number;
+  totalBytes: number;
 }
 
 const quiet: Logger = { debug() {}, info() {}, warn() {}, error() {} };
@@ -130,6 +140,7 @@ export class DockerSandboxProvider implements SandboxProvider {
   private readonly destroyed = new Set<Id>();
   private readonly builds = new Map<string, Promise<void>>();
   private readonly now: () => number;
+  private readonly statfsFn: NonNullable<DockerSandboxDeps["statfs"]>;
   /** Image → Zeitpunkt, bis zu dem nach gescheitertem Neubau mit dem vorhandenen Image gearbeitet wird */
   private readonly rebuildBlockedUntil = new Map<string, number>();
 
@@ -140,6 +151,7 @@ export class DockerSandboxProvider implements SandboxProvider {
     this.log = deps.log ?? quiet;
     this.newId = deps.newId ?? (() => uuidv7());
     this.now = deps.now ?? Date.now;
+    this.statfsFn = deps.statfs ?? ((path) => statfs(path));
     this.readiness = deps.readiness ?? { attempts: 30, delayMs: 300 };
     this.stream = deps.streamRunner ?? nodeStreamRunner;
     this.spawnGraceMs = deps.spawnGraceMs ?? 20_000;
@@ -277,6 +289,55 @@ export class DockerSandboxProvider implements SandboxProvider {
       // Arbeitsordner gibt es noch nicht.
     }
     return [...ids].sort();
+  }
+
+  /**
+   * Freier Platz des Arbeitsordners und des Docker-Datenordners (`docker info` → DockerRootDir). Ein Ort, der sich nicht
+   * messen lässt (Remote-Docker, Fehler), fehlt in der Liste; es wirft nie.
+   */
+  async diskUsage(): Promise<DiskUsageEntry[]> {
+    const result: DiskUsageEntry[] = [];
+    const measure = async (label: DiskUsageEntry["label"], path: string): Promise<void> => {
+      try {
+        const s = await this.statfsFn(path);
+        const totalBytes = s.blocks * s.bsize;
+        if (Number.isFinite(totalBytes) && totalBytes > 0) result.push({ label, path, freeBytes: s.bavail * s.bsize, totalBytes });
+      } catch (error) {
+        this.log.warn("Plattenplatz nicht messbar", { ort: label, message: error instanceof Error ? error.message : String(error) });
+      }
+    };
+    // Ohne vorhandenen Arbeitsordner (noch kein Job) zählt das übergeordnete Dateisystem.
+    let dataPath = this.workDir;
+    while (!existsSync(dataPath) && dirname(dataPath) !== dataPath) dataPath = dirname(dataPath);
+    await measure("data", dataPath);
+    const info = await this.docker(["info", "--format", "{{.DockerRootDir}}"], FAST_MS).catch(() => undefined);
+    const root = info !== undefined && info.code === 0 ? info.stdout.trim() : "";
+    // Nur messen, wenn der Pfad auf diesem Rechner existiert (bei Remote-Docker wäre der Wert sonst falsch).
+    if (root !== "" && existsSync(root)) await measure("docker", root);
+    return result;
+  }
+
+  /**
+   * Entfernt Versionen des Sandbox-Images, die nicht mehr zu `IMAGE_REVISION` passen: nur Images mit dem Label
+   * `quine.image.version` und anderem Wert, die kein Container (auch kein gestoppter) nutzt, und nur ohne `-f`.
+   * Fremde Images ohne das Label bleiben unberührt. Gibt die entfernten Image-IDs zurück.
+   */
+  async pruneOldImages(): Promise<string[]> {
+    const ls = await this.docker(["image", "ls", "--all", "--no-trunc", "--filter", `label=${IMAGE_REVISION_LABEL}`, "--format", "{{.ID}}"], FAST_MS);
+    if (ls.code !== 0) return [];
+    const removed: string[] = [];
+    for (const imageId of new Set(ls.stdout.split(/\r?\n/).map((l) => l.trim()).filter((l) => l !== ""))) {
+      const inspect = await this.docker(["image", "inspect", "--format", `{{index .Config.Labels "${IMAGE_REVISION_LABEL}"}}`, imageId], FAST_MS);
+      const version = inspect.code === 0 ? inspect.stdout.trim() : "";
+      if (version === "" || version === IMAGE_REVISION) continue;
+      const users = await this.docker(["ps", "-a", "-q", "--filter", `ancestor=${imageId}`], FAST_MS);
+      if (users.code !== 0 || users.stdout.trim() !== "") continue;
+      const rm = await this.docker(["image", "rm", imageId], FAST_MS);
+      if (rm.code === 0) removed.push(imageId);
+      else this.log.debug("Altes Sandbox-Image bleibt (in Benutzung)", { image: imageId, message: excerpt(rm.stderr || rm.stdout, 1) });
+    }
+    if (removed.length > 0) this.log.info("Alte Sandbox-Images entfernt", { anzahl: removed.length });
+    return removed;
   }
 
   /**
@@ -439,6 +500,7 @@ export class DockerSandboxProvider implements SandboxProvider {
         const output = buildLog(r);
         if (r.code === 0) {
           this.log.info("Sandbox-Image gebaut", { image, ausgabe: output });
+          await this.pruneOldImages().catch((error: unknown) => this.log.warn("Alte Sandbox-Images konnten nicht entfernt werden", { message: error instanceof Error ? error.message : String(error) }));
           return;
         }
         this.log.warn("Bau des Sandbox-Images fehlgeschlagen", { image, code: r.code, ausgabe: output });
