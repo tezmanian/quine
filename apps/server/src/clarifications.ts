@@ -283,7 +283,7 @@ const url = (base: string, task: Pick<Task, "id">): string => `${base.replace(/\
 /** Anleitung unter den Fragen */
 function howToAnswer(webUrl: string): string {
   return [
-    "Antworten: als Kommentar im Ticket mit `1: …`, `2: …` (je Frage) oder als freier Text, oder in der Web-UI. Es zählen nur Antworten von Personen, die dafür berechtigt sind (`requesters` bzw. `approvers` der Tracker-Konfiguration); Kommentare anderer werden nicht berücksichtigt.",
+    "Antworten: als Kommentar im Ticket mit `1: …`, `2: …` (je Frage) oder als freier Text, oder in der Web-UI. Es zählen nur Antworten von Personen, die dafür berechtigt sind: wer ein Konto in Quine hat, braucht das Recht zu antworten im Projekt, alle anderen müssen in `requesters` bzw. `approvers` der Tracker-Konfiguration stehen; Kommentare anderer werden nicht berücksichtigt.",
     "`/quine weiter` (eigene Zeile) plant mit den Annahmen weiter, `/quine abbrechen` bricht die Aufgabe ab.",
     `Aufgabe in der Web-UI: ${webUrl}`,
   ].join("\n\n");
@@ -367,6 +367,10 @@ export interface AnswerPolicy {
   allowed: readonly string[] | undefined;
   /** Zusätzlich als Bot gekennzeichnete Logins (Kleinschreibung) */
   bots: readonly string[];
+  /** Logins mit Konto (Kleinschreibung) → darf antworten (`task.answer`); geht der Liste `allowed` vor */
+  byLogin?: ReadonlyMap<string, boolean>;
+  /** Ein Login mit Konto wurde abgewiesen: einmal je Kommentar (die Runde merkt sich gesehene Kommentare) */
+  onDenied?: (comment: { id: string; author: string }) => Promise<void>;
 }
 
 /** Ist das Konto als Bot gekennzeichnet (GitHub: Login endet auf `[bot]`) oder in der Liste? */
@@ -727,7 +731,7 @@ export class Clarifications {
   /** Wertet Kommentare des Tickets aus. Nur im Status `waiting-for-info` mit offener Runde. */
   async processTicketComments(task: Task, comments: readonly TrackerComment[], policy: AnswerPolicy, cancel: (by: string) => Promise<void>): Promise<void> {
     if (task.status !== "waiting-for-info") return;
-    const action = await this.exclusive(async () => {
+    const outcome = await this.exclusive(async () => {
       const open = await this.openRound(task.id);
       if (!open) return undefined;
       const { entry, round } = open;
@@ -744,6 +748,7 @@ export class Clarifications {
       const from = Date.parse(round.askedAt);
       let result: { kind: "cancel"; by: string } | { kind: "proceed" | "answers"; by: string } | undefined;
       let changed = false;
+      const denied: { id: string; author: string }[] = [];
       for (const c of sorted) {
         if (round.seen.includes(c.id)) continue;
         if (Date.parse(c.createdAt) < from || c.id === round.commentId) continue;
@@ -753,8 +758,10 @@ export class Clarifications {
         const login = c.author.toLowerCase();
         // Nie als Antwort: Quine selbst, Bot-Konten, Kommentare mit Quine-Markierung (Fragen, Erinnerung, Plan …), leere
         if (login === "" || entry.ownLogins.includes(login) || isBotLogin(c.author, policy.bots) || hasQuineMarker(c.body) || c.body.trim() === "") continue;
-        if (!(policy.allowed ?? []).includes(login)) {
+        const account = policy.byLogin?.get(login);
+        if (!(account ?? (policy.allowed ?? []).includes(login))) {
           round.unverified++;
+          if (account === false) denied.push({ id: c.id, author: c.author });
           continue;
         }
         const command = parseClarifyCommand(c.body);
@@ -767,8 +774,17 @@ export class Clarifications {
         if (command === "weiter") result = { kind: "proceed", by: `ticket:${c.author}` };
       }
       if (changed) await this.persist();
-      return result;
+      return { result, denied };
     });
+    // Abweisungen außerhalb der Sperre melden (der Kommentar geht über die Warteschlange des Tickets)
+    for (const d of outcome?.denied ?? []) {
+      try {
+        await policy.onDenied?.(d);
+      } catch (error) {
+        this.deps.reportError(error, "clarifications");
+      }
+    }
+    const action = outcome?.result;
     if (!action) return;
     if (action.kind === "cancel") {
       await this.exclusive(async () => {

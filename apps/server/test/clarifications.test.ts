@@ -43,7 +43,7 @@ interface Env {
 }
 
 /** Server mit Fake-Tracker (Berechtigte: alice als requester, bob als approver) und einstellbarer Uhr. */
-async function env(options: { plugin?: Record<string, unknown>; logger?: Logger; auth?: boolean } = {}): Promise<Env> {
+async function env(options: { plugin?: Record<string, unknown>; logger?: Logger; auth?: boolean; accounts?: boolean } = {}): Promise<Env> {
   const dataDir = tempDir();
   writeFileSync(join(dataDir, "plugins.json"), JSON.stringify({ [TRACKER]: { requesters: ["alice"], approvers: ["bob"], ...(options.plugin ?? {}) } }));
   const clock = { ms: Date.parse("2026-12-10T10:00:00.000Z") };
@@ -51,8 +51,18 @@ async function env(options: { plugin?: Record<string, unknown>; logger?: Logger;
     config: { dataDir },
     now: () => new Date(clock.ms),
     ...(options.logger ? { logger: options.logger } : {}),
-    ...(options.auth ? { auth: { allowedUsers: ["ada", "bob", "carol"] }, env: { QUINE_BOOTSTRAP_ADMIN: "ada" } } : {}),
+    ...(options.auth || options.accounts ? { auth: { allowedUsers: ["ada", "bob", "carol"] }, env: { QUINE_BOOTSTRAP_ADMIN: "ada" } } : {}),
+    ...(options.accounts ? { ticketIdentityProviders: { [TRACKER]: "github" } } : {}),
   });
+  if (options.accounts) {
+    // Konten, deren Ticket-Login (github) gebunden ist: mia (member), vera (viewer), gus (member, gesperrt); sam steht in den Listen, hat aber ein Konto als viewer
+    const store = h.quine.storage.auth!;
+    const rows: [string, string, boolean][] = [["mia", "member", false], ["vera", "viewer", false], ["gus", "member", true], ["sam", "viewer", false]];
+    for (const [i, [login, role, disabled]] of rows.entries()) {
+      await store.users.insert({ id: `u-${login}`, displayName: login, role: role as never, disabled, createdAt: new Date().toISOString() });
+      await store.identities.insert({ id: `i-${login}`, provider: "github", subject: String(500 + i), userId: `u-${login}`, login: login.toUpperCase() });
+    }
+  }
   const project = await h.project({ repoUrl: "https://example.test/acme/widgets", trackerPlugin: TRACKER });
   return { h, clock, project };
 }
@@ -345,6 +355,51 @@ describe("Antworten im Ticket", () => {
     expect(view.history[0]?.answers).toEqual([]);
     expect(JSON.stringify(await e.h.quine.clarifications.claimFor(task))).not.toContain("ignoriere");
     expect(JSON.stringify(await e.h.quine.clarifications.claimFor(task))).toContain('"unverified":2');
+  });
+
+  describe("mit Konto (Entscheidung 0038, Baustein C)", () => {
+    const denied = (e: Env): string[] => comments(e.h).filter((b) => b.includes("darf nicht antworten."));
+
+    it("Mitglied mit Konto antwortet, auch ohne in einer Liste zu stehen", async () => {
+      const e = await env({ accounts: true });
+      const task = await inQuestion(e);
+      comment(e.h, 1, { id: "c1", author: "Mia", body: "1: Postgres", at: e.clock.ms + 1000 });
+      await e.h.quine.intake.pollOnce();
+      await settle(e.h);
+      expect(await statusOf(e.h, task.id)).toBe("planning");
+      expect(denied(e)).toEqual([]);
+    });
+
+    it("Betrachter und Gesperrter bekommen genau einen Kommentar je Kommentar und zählen als ungeprüft; das Konto geht vor den Listen", async () => {
+      const e = await env({ accounts: true, plugin: { requesters: ["alice", "sam", "gus"] } });
+      const task = await inQuestion(e);
+      comment(e.h, 1, { id: "c1", author: "vera", body: "1: Postgres", at: e.clock.ms + 1000 });
+      comment(e.h, 1, { id: "c2", author: "gus", body: "/quine abbrechen", at: e.clock.ms + 2000 });
+      comment(e.h, 1, { id: "c3", author: "sam", body: "/quine weiter", at: e.clock.ms + 3000 });
+      for (let i = 0; i < 3; i++) await e.h.quine.intake.pollOnce();
+      await settle(e.h);
+      expect(await statusOf(e.h, task.id)).toBe("waiting-for-info");
+      expect(denied(e)).toHaveLength(3);
+      for (const login of ["vera", "gus", "sam"]) expect(denied(e).filter((b) => b.includes(`@${login} darf nicht antworten.`))).toHaveLength(1);
+      expect(denied(e)[0]).toContain(`<!-- quine:denied-answer task=${task.id} -->`);
+      const view = (await e.h.api<{ unverified: number }>("GET", `/api/tasks/${task.id}/clarification`)).json;
+      expect(view.unverified).toBe(3);
+    });
+
+    it("Login ohne Konto nutzt requesters ∪ approvers und bleibt still; Bots zählen nie", async () => {
+      const e = await env({ accounts: true });
+      const task = await inQuestion(e);
+      comment(e.h, 1, { id: "c1", author: "mallory", body: "/quine weiter", at: e.clock.ms + 1000 });
+      comment(e.h, 1, { id: "c2", author: "dependabot[bot]", body: "/quine weiter", at: e.clock.ms + 2000 });
+      await e.h.quine.intake.pollOnce();
+      await settle(e.h);
+      expect(await statusOf(e.h, task.id)).toBe("waiting-for-info");
+      expect(denied(e)).toEqual([]);
+      comment(e.h, 1, { id: "c3", author: "Bob", body: "1: Postgres", at: e.clock.ms + 3000 });
+      await e.h.quine.intake.pollOnce();
+      await settle(e.h);
+      expect(await statusOf(e.h, task.id)).toBe("planning");
+    });
   });
 
   it("/quine weiter plant mit den Annahmen weiter und vermerkt es im Ticket", async () => {

@@ -1,7 +1,7 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { InvalidTransitionError, type PluginHost, type TypedEventBus } from "@quine/core";
-import type { Id, Logger, Plan, Project, Task, TaskStatus, TrackerBlocker, TrackerIssue, TrackerProvider } from "@quine/plugin-sdk";
+import type { Id, Logger, Plan, Project, Task, TaskStatus, TrackerBlocker, TrackerComment, TrackerIssue, TrackerProvider } from "@quine/plugin-sdk";
 import { FailureThrottle } from "./failure-throttle.js";
 import { splitTitle } from "./app.js";
 import type { ServerConfig } from "./config.js";
@@ -36,9 +36,11 @@ import type { TaskService } from "./task-service.js";
 import type { TaskPauseStore } from "./task-pause.js";
 import type { PlanReviews } from "./plan-review.js";
 import { reviewsSection } from "./plan-review.js";
-import type { AnswerPolicy, Clarifications } from "./clarifications.js";
+import { isBotLogin, type AnswerPolicy, type Clarifications } from "./clarifications.js";
 import { LATE_PLAN_NOTE, marker, planComment, withMarker } from "./ticket-comment.js";
-import { DECISION_LABELS, LABEL_PAUSE, approvalNote, LABEL_RESTART, NO_REASON_HINT, mayDecide, parseApprovers, parseRequesters, latestAddedBy, latestAddedAfter, deniedIntakeComment, pickDecision, pickRestart, rejectionReason, restartNote, safeLogin, statusLabelMatches, CONTROL_LABELS, supportsLabelDecision, type LabelDecisionTracker } from "./ticket-decision.js";
+import type { TicketIdentities } from "./ticket-identity.js";
+import type { Right } from "./roles.js";
+import { DECISION_LABELS, hasQuineMarker, LABEL_PAUSE, approvalNote, LABEL_RESTART, NO_REASON_HINT, mayDecide, parseApprovers, parseRequesters, latestAddedBy, latestAddedAfter, deniedIntakeComment, pickDecision, pickRestart, rejectionReason, restartNote, safeLogin, statusLabelMatches, CONTROL_LABELS, supportsLabelDecision, type LabelDecisionTracker } from "./ticket-decision.js";
 import type { UnitOfWork } from "./unit.js";
 import type { TaskWorkflow } from "./workflow.js";
 
@@ -252,6 +254,8 @@ export interface IntakeDeps {
   planReviews?: Pick<PlanReviews, "viewOf">;
   /** Klärung im Ticket (Entscheidung 0034, Baustein A): Antworten im Ticket auswerten; ohne: keine Rückfragen im Ticket */
   clarifications?: Pick<Clarifications, "processTicketComments" | "hasHistory">;
+  /** Ticket-Logins → Benutzer (Entscheidung 0038, Baustein C); ohne: nur `approvers`/`requesters` */
+  identities?: Pick<TicketIdentities, "resolve" | "applies">;
   /** Abbruch durch `/quine abbrechen` im Ticket */
   cancelTask?: (taskId: Id, reason: string) => Promise<unknown>;
   reportError: (error: unknown, source: string) => void;
@@ -1004,12 +1008,27 @@ export class Intake {
   }
 
   /**
+   * Darf der Login im Ticket handeln? Mit Konto (Identität des Trackers + Login) zählt das Recht im Projekt, ein gesperrter
+   * Benutzer darf nichts, `by` ist die Benutzer-ID; die Listen gelten dann nicht. Ohne Konto: `list` der Tracker-Konfiguration
+   * (`approvers` bzw. `requesters`), `by` ist `github:<login>`.
+   */
+  private async mayAct(project: Project, pluginName: string, login: string, right: Right, list: "approvers" | "requesters"): Promise<{ allowed: boolean; by: string; account: boolean }> {
+    const identity = (await this.deps.identities?.resolve(pluginName, login, project.id)) ?? { kind: "none" as const };
+    if (identity.kind === "user") return { allowed: !identity.disabled && identity.can(right), by: identity.userId, account: true };
+    const names = list === "approvers" ? this.approversOf(pluginName) : this.requestersOf(pluginName);
+    const allowed = list === "approvers" ? mayDecide(names, login) : names !== undefined && (names.length === 0 || (login !== "" && names.includes(login.toLowerCase())));
+    return { allowed, by: `github:${login}`, account: false };
+  }
+
+  /**
    * Darf ein neues Issue angenommen werden (`requesters`)? Leere Liste: ja. Sonst zählt, wer das Label `intakeLabel` zuletzt gesetzt hat.
    * Fehlt das Ereignis, wird geworfen (`since` bleibt, nächster Durchlauf versucht es erneut). Abweisung: einmal je Issue und Login ein Kommentar.
    */
   private async admitNew(project: Project, pluginName: string, tracker: TrackerProvider, issue: TrackerIssue): Promise<boolean> {
     const requesters = this.requestersOf(pluginName);
-    if (requesters !== undefined && requesters.length === 0) return true;
+    // Mit Konten (auth-Plugin) muss der Setzer auch bei leerer Liste bekannt sein: Betrachter und Gesperrte werden abgewiesen.
+    const accounts = this.deps.identities?.applies(pluginName) === true;
+    if (requesters !== undefined && requesters.length === 0 && !(accounts && typeof tracker.listLabelEvents === "function")) return true;
     if (typeof tracker.listLabelEvents !== "function") {
       if (this.noteOnce(`requesters-no-events:${pluginName}`)) {
         this.deps.reportError(new Error(`Tracker-Plugin ${pluginName} hat listLabelEvents nicht: mit gesetzter Liste requesters darf niemand Quine Aufgaben geben`), "intake");
@@ -1018,15 +1037,15 @@ export class Intake {
     }
     const by = latestAddedBy(await tracker.listLabelEvents(issue.externalId, {}), project.intakeLabel);
     if (!by) throw new Error(`Label-Ereignis zu ${issue.externalId} noch nicht abrufbar, nächster Durchlauf versucht es erneut`);
-    return this.admitBy(tracker, issue, requesters, by, `denied-intake:${issue.externalId}:${by.actor.toLowerCase()}`);
+    return this.admitBy(project, pluginName, tracker, issue, by, `denied-intake:${issue.externalId}:${by.actor.toLowerCase()}`);
   }
 
   /**
    * Prüft den Setzer des Annahme-Labels gegen `requesters` (gemeinsam für neue Issues und die Neuannahme). Abweisung: Warnung im Log
    * und einmal je Schlüssel ein Kommentar ins Ticket.
    */
-  private async admitBy(tracker: TrackerProvider, issue: TrackerIssue, requesters: string[] | undefined, by: { actor: string; at: string }, key: string): Promise<boolean> {
-    if (requesters !== undefined && (requesters.length === 0 || (by.actor !== "" && requesters.includes(by.actor.toLowerCase())))) return true;
+  private async admitBy(project: Project, pluginName: string, tracker: TrackerProvider, issue: TrackerIssue, by: { actor: string; at: string }, key: string): Promise<boolean> {
+    if ((await this.mayAct(project, pluginName, by.actor, "task.create", "requesters")).allowed) return true;
     this.deps.log.warn("Issue nicht angenommen: Setzer des Labels darf Quine keine Aufgaben geben", { externalId: issue.externalId, login: by.actor });
     if (!(await this.load()).reported.includes(key)) {
       await tracker.comment(issue.externalId, withMarker(deniedIntakeComment(by.actor), "denied-intake", issue.externalId));
@@ -1052,8 +1071,7 @@ export class Intake {
       this.reintakeChecked.set(task.id, issue.updatedAt);
       return; // das Label stand schon vor dem Ende (oder wurde wieder entfernt)
     }
-    const requesters = this.requestersOf(pluginName);
-    if (!(await this.admitBy(tracker, issue, requesters, by, `denied-intake:${issue.externalId}:${by.actor.toLowerCase()}:${by.at}`))) {
+    if (!(await this.admitBy(project, pluginName, tracker, issue, by, `denied-intake:${issue.externalId}:${by.actor.toLowerCase()}:${by.at}`))) {
       this.reintakeChecked.set(task.id, issue.updatedAt);
       return;
     }
@@ -1123,7 +1141,8 @@ export class Intake {
       return;
     }
     const login = winner.actor;
-    if (!mayDecide(this.approversOf(pluginName), login)) {
+    const decider = await this.mayAct(project, pluginName, login, "plan.approve", "approvers");
+    if (!decider.allowed) {
       this.warnLabel(task, plan.id, winner.label, `${login} ist nicht berechtigt`);
       const key = `denied:${task.id}:${plan.id}:${login.toLowerCase()}`;
       if (!(await this.load()).reported.includes(key)) {
@@ -1134,7 +1153,7 @@ export class Intake {
       await this.removeLabels(tracker, task);
       return;
     }
-    const by = `github:${login}`;
+    const by = decider.by;
     if (winner.label === DECISION_LABELS[0]) {
       this.infoLabel(task, winner.label, login);
       // Vorgabe des Betreibers: Kommentar vor/mit dem Label. Ein Lesefehler verhindert die Freigabe nicht.
@@ -1191,7 +1210,7 @@ export class Intake {
       return;
     }
     const login = winner.actor;
-    if (!mayDecide(this.approversOf(pluginName), login)) {
+    if (!(await this.mayAct(project, pluginName, login, "task.manage", "approvers")).allowed) {
       this.warnLabel(task, endedAt, LABEL_RESTART, `${login} ist nicht berechtigt`);
       const key = `denied-restart:${task.id}:${endedAt}:${login.toLowerCase()}`;
       if (!(await this.load()).reported.includes(key)) {
@@ -1242,7 +1261,8 @@ export class Intake {
       return;
     }
     const login = winner.actor;
-    if (!mayDecide(this.approversOf(pluginName), login)) {
+    const pauser = await this.mayAct(project, pluginName, login, "task.manage", "approvers");
+    if (!pauser.allowed) {
       this.warnLabel(task, winner.at, LABEL_PAUSE, `${login} ist nicht berechtigt`);
       const key = `denied-pause:${task.id}:${winner.at}:${login.toLowerCase()}`;
       if (!(await this.load()).reported.includes(key)) {
@@ -1277,13 +1297,37 @@ export class Intake {
     await this.pullAnswers(task, pluginName, tracker);
   }
 
+  /**
+   * Autoren der Kommentare mit Konto → dürfen sie antworten (`task.answer`)? Ohne Bots und ohne Kommentare mit Quine-Markierung
+   * (Quines eigenes Konto prüft Clarifications selbst); Logins ohne Konto fehlen (dann gelten die Listen).
+   */
+  private async accountsAnswering(task: Task, pluginName: string, comments: readonly TrackerComment[], bots: readonly string[]): Promise<Map<string, boolean>> {
+    const result = new Map<string, boolean>();
+    const identities = this.deps.identities;
+    if (!identities?.applies(pluginName)) return result;
+    for (const c of comments) {
+      const login = c.author.toLowerCase();
+      if (login === "" || result.has(login) || isBotLogin(c.author, bots) || hasQuineMarker(c.body)) continue;
+      const identity = await identities.resolve(pluginName, c.author, task.projectId);
+      if (identity.kind === "user") result.set(login, !identity.disabled && identity.can("task.answer"));
+    }
+    return result;
+  }
+
   /** Holt die Kommentare der Aufgabe und wertet sie aus (auch für Frist und Erinnerung: Antworten gewinnen). */
   async pullAnswers(task: Task, pluginName: string, tracker: LabelDecisionTracker): Promise<void> {
     const clarifications = this.deps.clarifications;
     const externalId = task.source.externalId;
     if (!clarifications || externalId === undefined) return;
     const comments = await tracker.listComments(externalId, {});
-    await clarifications.processTicketComments(task, comments, this.answerPolicy(pluginName), async (by) => {
+    const policy = this.answerPolicy(pluginName);
+    const byLogin = await this.accountsAnswering(task, pluginName, comments, policy.bots);
+    const withAccounts: AnswerPolicy = {
+      ...policy,
+      ...(byLogin.size > 0 ? { byLogin } : {}),
+      onDenied: (c) => this.postComment(task.id, `denied-answer:${task.id}:${c.id}`, withMarker(`@${safeLogin(c.author)} darf nicht antworten.`, "denied-answer", task.id)),
+    };
+    await clarifications.processTicketComments(task, comments, withAccounts, async (by) => {
       const cancel = this.deps.cancelTask;
       if (cancel) await cancel(task.id, `abgebrochen per Kommentar (${by})`);
     });
