@@ -9,6 +9,9 @@ import { AutoMerge } from "./auto-merge.js";
 import { WIP_CLEANUP_DELAY_MS, WIP_CLEANUP_INTERVAL_MS, WipCleanup } from "./wip-cleanup.js";
 import { CiRepair } from "./ci-repair.js";
 import { FlakyTests } from "./flaky-tests.js";
+import { Learning } from "./learning.js";
+import { LearningEvents, type LearningMode } from "./learning-events.js";
+import { isSystemTask } from "./learning-system.js";
 import { DependencyIgnoreLog } from "./dependency-ignore-log.js";
 import { Conflicts } from "./conflicts.js";
 import { loadConfig, type Env, type ServerConfig } from "./config.js";
@@ -25,7 +28,7 @@ import { PatchStore } from "./patch-store.js";
 import { RunHistory } from "./run-history.js";
 import { Scheduler } from "./scheduler.js";
 import { SettingsHistory } from "./settings-history.js";
-import { REGISTRY, SettingsService, type BoolSettingDef, type SettingDef, type StringSettingDef } from "./settings.js";
+import { REGISTRY, SettingsService, type BoolSettingDef, type ChoiceSettingDef, type SettingDef, type StringSettingDef } from "./settings.js";
 import { TaskService } from "./task-service.js";
 import { TaskPauseStore } from "./task-pause.js";
 import { ExportService, readQuineVersion } from "./transfer/export.js";
@@ -85,6 +88,10 @@ export interface Quine {
   ci: CiRepair;
   /** Bekannte Wackler je Projekt (flaky.json) */
   flaky: FlakyTests;
+  /** Rohdaten für den Lernlauf (`<dataDir>/learning-events.json`, Entscheidung 0033) */
+  learningEvents: LearningEvents;
+  /** Lernlauf und Vorschlag per Pull Request (`<dataDir>/learning.json`, Entscheidung 0033) */
+  learning: Learning;
   /** Verlauf des Ignorierens von Abhängigkeiten (`<dataDir>/ignored-dependencies.json`, Entscheidung 0028) */
   ignoreLog: DependencyIgnoreLog;
   /** Pause einzelner Aufgaben (`<dataDir>/task-pause.json`); kein Teil der Datenbank */
@@ -301,8 +308,40 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   });
   const scm = new ScmRegistry(host);
   const trackers = new TrackerRegistry(host);
-  const flaky = new FlakyTests({ dataDir: config.dataDir, now, log });
-  const ci = new CiRepair({ uow, workflow, settings, trackers, scm, dataDir: config.dataDir, now, log, flaky });
+  // Projektwissen (Entscheidung 0033, Baustein A): Rohdaten nur bei `learning.mode` ≠ `off`; Fehler beim Schreiben stören nie
+  const learningModeDef = REGISTRY.find((e): e is ChoiceSettingDef => e.key === "learning.mode" && e.type === "choice");
+  const learningMode = (projectId: string): LearningMode => {
+    const value = learningModeDef ? settings.resolve(learningModeDef, projectId).value : "suggest";
+    return value === "off" || value === "use-only" ? value : "suggest";
+  };
+  const learningEvents = new LearningEvents({ dataDir: config.dataDir, now, log, mode: learningMode });
+  const learning = new Learning({ uow, events: learningEvents, settings, scm, dataDir: config.dataDir, now, log });
+  await learning.init();
+  const flaky = new FlakyTests({
+    dataDir: config.dataDir,
+    now,
+    log,
+    onRecord: (projectId, names) => learningEvents.record(projectId, { source: "ci", text: `Wackelnder Test (bekannter Wackler): ${names.join(", ")}` }),
+  });
+  const ci = new CiRepair({ uow, workflow, settings, trackers, scm, dataDir: config.dataDir, now, log, flaky, learning: learningEvents });
+  // Abgelehnte Pläne (mit Begründung) sowie abgebrochene, abgelehnte und gescheiterte Aufgaben mit Grund sind Rohdaten für den Lernlauf.
+  bus.onAny((event) => {
+    if (event.type !== "task.status") return;
+    const ended = event.status === "cancelled" || event.status === "failed" || event.status === "rejected";
+    if (event.via !== "plan-rejected" && !ended) return;
+    void (async () => {
+      const task = await storage.tasks.get(event.taskId);
+      if (!task || isSystemTask(task)) return;
+      const reason = event.reason?.trim() ?? "";
+      if (event.via === "plan-rejected") {
+        await learningEvents.record(task.projectId, { source: "rejection", text: `Plan abgelehnt${reason === "" ? " (ohne Begründung)" : `: ${reason}`}`, ref: { taskId: task.id } });
+        return;
+      }
+      const checks = /Prüfung vor dem Push|checks\.(?:mode|command)/.test(reason);
+      const label = event.status === "cancelled" ? "abgebrochen" : event.status === "failed" ? "gescheitert" : "abgelehnt";
+      await learningEvents.record(task.projectId, { source: checks ? "ci" : "task-end", text: `${checks ? "Rote Prüfung vor dem Push; " : ""}Aufgabe ${label}${reason === "" ? " (ohne Grund)" : `: ${reason}`}`, ref: { taskId: task.id } });
+    })().catch((error: unknown) => log.warn("Rohdaten für den Lernlauf konnten nicht festgehalten werden", { taskId: event.taskId, message: error instanceof Error ? error.message : String(error) }));
+  });
   const review = new ReviewFeedbackIntake({ uow, trackers, dataDir: config.dataDir, now, log, ci, settings });
   const conflicts = new Conflicts({ uow, ci, settings, scm, log });
   const pullRequests = new PullRequests({ uow, workflow, scm, config, log, reportError: (error, source) => reportError(error, source), ci, review, conflicts });
@@ -313,7 +352,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     record: decisionsRecordDef ? settings.resolve(decisionsRecordDef, projectId).value : false,
     path: decisionsPathDef ? settings.resolve(decisionsPathDef, projectId).value : "docs/decisions",
   });
-  const reviewAgent = new ReviewAgent({ uow, settings, scm, dataDir: config.dataDir, now, log });
+  const reviewAgent = new ReviewAgent({ uow, settings, scm, dataDir: config.dataDir, now, log, learning: learningEvents });
   const autoMerge = new AutoMerge({
     uow,
     ci,
@@ -326,6 +365,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     now,
     log,
     reportError: (error, source) => reportError(error, source),
+    isLearningsPr: (projectId, prNumber) => learning.isLearningsPr(projectId, prNumber),
     markMerged: (taskId, prNumber, reason) => pullRequests.recordMerged(taskId, prNumber, reason),
   });
   pullRequests.setAutoMerge(autoMerge);
@@ -348,10 +388,11 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   // Planung mit Prüfern (Entscheidung 0029, Baustein C): Zustand in plan-review.json, Jobs der Phase plan-review
   const planReviews = new PlanReviews({ uow, settings, workflow, dataDir: config.dataDir, now, log });
   scheduler.setPlanReviewSource(planReviews);
-  const worker = new WorkerService({ uow, scheduler, planReviews, paused: isPaused, allowedWorkers, taskPaused: (id) => taskPauses.isPaused(id), workflow, config, pullRequests, history, patches, ci, fixes: conflicts, decisions, review: reviewAgent, now, log });
+  scheduler.setLearnerSource(learning);
+  const worker = new WorkerService({ uow, scheduler, planReviews, learning, paused: isPaused, allowedWorkers, taskPaused: (id) => taskPauses.isPaused(id), workflow, config, pullRequests, history, patches, ci, fixes: conflicts, decisions, review: reviewAgent, now, log });
   pullRequests.setWorker(worker);
   const ignoreLog = new DependencyIgnoreLog({ dataDir: config.dataDir, log });
-  const tasks = new TaskService({ uow, workflow, worker, scm, trackers, log, now, ignoreLog, pauses: taskPauses, autoTriage: options.autoTriage ?? true });
+  const tasks = new TaskService({ uow, workflow, worker, scm, trackers, log, now, ignoreLog, pauses: taskPauses, learning: learningEvents, autoTriage: options.autoTriage ?? true });
   // `deps.planEarly`: Plant das Projekt schon vor den Abhängigkeiten? Der Scheduler und die Ticket-Annahme fragen dasselbe.
   const planEarlyDef = REGISTRY.find((e): e is BoolSettingDef => e.key === "deps.planEarly" && e.type === "bool");
   const planEarly = (projectId: string): boolean => (planEarlyDef ? settings.resolve(planEarlyDef, projectId).value : false);
@@ -441,6 +482,8 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     conflicts,
     ci,
     flaky,
+    learningEvents,
+    learning,
     ignoreLog,
     taskPauses,
     intake,

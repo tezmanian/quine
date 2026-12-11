@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { CheckRun } from "@quine/plugin-sdk";
 import { AutoMerge, openChangeRequests } from "../src/auto-merge.js";
+import { SYSTEM_CREATED_BY } from "../src/learning-system.js";
 import { silentLogger } from "../src/log.js";
 import { pushResult, setup, trackerState, type Harness } from "./helpers.js";
 
@@ -214,6 +215,47 @@ describe("Merge", () => {
     delete c.h.scm.mergeError;
     await poll(c.h);
     expect(c.h.scm.merged).toEqual([c.pr]);
+  });
+});
+
+describe("Learnings-PR (Entscheidung 0033)", () => {
+  /** merge.auto an, alwaysHuman geleert: nur die Ausnahme für den Learnings-PR kann den Merge noch verhindern */
+  const open = () => ready({ "merge.alwaysHuman": "" });
+  const onlyLearnings = (h: Harness, pr: number) => void (h.scm.files = { [pr]: [".quine/learnings.md"] });
+
+  it("Gegenprobe: gewöhnlicher PR mit denselben Einstellungen wird gemergt", async () => {
+    const c = await open();
+    onlyLearnings(c.h, c.pr);
+    await poll(c.h);
+    expect(merges(c.h)).toHaveLength(1);
+  });
+
+  it("System-Aufgabe des Lernlaufs: kein Merge, kein Grund, kein Merker", async () => {
+    const c = await open();
+    onlyLearnings(c.h, c.pr);
+    await c.h.quine.storage.tasks.update(c.t.id, { createdBy: SYSTEM_CREATED_BY } as never);
+    await poll(c.h);
+    await poll(c.h);
+    expect(merges(c.h)).toHaveLength(0);
+    expect(c.h.scm.merged).toEqual([]);
+    expect(await blocker(c.h, c.t.id)).toBeUndefined();
+    expect(await c.h.quine.autoMerge.mergeOf(c.t.id)).toBeUndefined();
+    // die API verbirgt System-Aufgaben, daher direkt aus dem Speicher
+    expect((await c.h.quine.storage.tasks.get(c.t.id))?.status).toBe("in-review");
+  });
+
+  it("isLearningsPr liefert true: kein Merge, kein Grund, kein Merker", async () => {
+    const c = await open();
+    onlyLearnings(c.h, c.pr);
+    const deps = (c.h.quine.autoMerge as unknown as { deps: { isLearningsPr?: (projectId: string, prNumber: number) => boolean } }).deps;
+    const seen: [string, number][] = [];
+    deps.isLearningsPr = (projectId, prNumber) => (seen.push([projectId, prNumber]), true);
+    await poll(c.h);
+    await poll(c.h);
+    expect(seen).toContainEqual([c.p.id, c.pr]);
+    expect(merges(c.h)).toHaveLength(0);
+    expect(await blocker(c.h, c.t.id)).toBeUndefined();
+    expect(await c.h.quine.autoMerge.mergeOf(c.t.id)).toBeUndefined();
   });
 });
 

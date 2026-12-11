@@ -8,6 +8,8 @@ import { uuidv7 } from "./ids.js";
 import type { PatchStore } from "./patch-store.js";
 import type { RunHistory } from "./run-history.js";
 import { latestPullRequest, type PullRequestRef, type PullRequests } from "./pull-requests.js";
+import type { LearnerClaim, LearnerJob, Learning } from "./learning.js";
+import type { LearningMode } from "./learning-events.js";
 import { reviewResultSchema, type ReviewAgent, type ReviewResult } from "./review-agent.js";
 import { planReviewResultSchema, type PlanReviewResult, type PlanReviews, type Revision } from "./plan-review.js";
 import { workerMayServe, IN_PROGRESS, JOB_KINDS, STATUS_FOR_KIND, isJobKind, type JobKind, type Scheduler } from "./scheduler.js";
@@ -76,6 +78,8 @@ export const completeResultSchema = z
     review: reviewResultSchema.optional(),
     /** Ergebnis eines plan-review-Jobs (Entscheidung 0029, Baustein C): Punkte, Befunde, Hinweis „Mensch nötig“ oder ein Hinweis */
     planReview: planReviewResultSchema.optional(),
+    /** Ergebnis eines learner-Jobs der Art `analyze` (Entscheidung 0033): rohe Regeln (der Server validiert jede einzeln) oder ein Hinweis */
+    learning: z.object({ rules: z.array(z.unknown()).max(50), notice: z.string().max(500).optional() }).strict().optional(),
   })
   .strict();
 export type CompleteResult = z.infer<typeof completeResultSchema>;
@@ -92,6 +96,8 @@ const jobPayloadSchema = z.object({
   review: z.object({ headSha: z.string(), base: z.string() }).optional(),
   /** Planprüfung (Entscheidung 0029, Baustein C): nur bei plan-review-Jobs; Plan, Nummer des Prüfers (1..critics) und Runde */
   planReview: z.object({ planId: z.string(), critic: z.number().int().min(1), round: z.number().int().min(1) }).optional(),
+  /** Lernlauf (Entscheidung 0033): nur bei learner-Jobs; `analyze` mit der letzten verarbeiteten Ereignisnummer oder `propose` */
+  learner: z.discriminatedUnion("kind", [z.object({ kind: z.literal("analyze"), toSeq: z.number().int().min(1) }), z.object({ kind: z.literal("propose") })]).optional(),
 });
 type JobPayload = z.infer<typeof jobPayloadSchema>;
 
@@ -116,6 +122,10 @@ export interface ClaimResult {
   revision?: Revision;
   /** Wirksame Einstellungen `decisions.*` des Projekts (Entscheidung 0021, Baustein B); bei jedem claim */
   decisions: DecisionsSettings;
+  /** Projektwissen (Entscheidung 0033): wirksamer `learning.mode`; bei `off` nimmt der Worker keine Learnings in die Prompts */
+  learning: { mode: LearningMode };
+  /** Nur bei learner-Jobs: Rohdaten für den Lernlauf (`analyze`) bzw. Branch und Änderungen für den Vorschlag (`propose`) */
+  learner?: LearnerClaim;
 }
 
 /** Festlegungen des Betreibers als Entscheidung festhalten: Schalter und Ordner im Repo */
@@ -171,6 +181,8 @@ export interface WorkerServiceDeps {
   paused?: (projectId: Id) => boolean;
   /** Planung mit Prüfern (Entscheidung 0029, Baustein C); ohne: kein Prüfer-Ablauf */
   planReviews?: Pick<PlanReviews, "critics" | "begin" | "claimed" | "complete" | "failed" | "drop" | "isCurrent" | "revisionFor" | "viewOf">;
+  /** Lernlauf und Vorschlag per Pull Request (Entscheidung 0033, Baustein A); ohne: keine learner-Jobs, `learning.mode` gilt als aus */
+  learning?: Pick<Learning, "mode" | "stillWanted" | "claimInfo" | "completeAnalysis" | "completeProposal" | "failed">;
   /** Ist die einzelne Aufgabe pausiert? Dann werden fällige Jobs der Aufgabe zurückgestellt; ohne: nie */
   taskPaused?: (taskId: Id) => boolean;
   /** Erlaubte Worker des Projekts (`workers.allowed`); leer = jeder Worker; ohne: keine Einschränkung */
@@ -267,7 +279,8 @@ export class WorkerService {
       const run = await tx.runs.insert({
         id: uuidv7(),
         taskId: candidate.task.id,
-        phase: candidate.kind,
+        // Der Lernlauf nutzt `Run.phase` `review` (das SDK bleibt unverändert, Entscheidung 0033); die Job-Art `learner` steht im Job.
+        phase: candidate.kind === "learner" ? "review" : candidate.kind,
         agent,
         status: "queued",
       });
@@ -281,6 +294,7 @@ export class WorkerService {
         ...(fix ? { fix } : {}),
         ...(review ? { review } : {}),
         ...(candidate.kind === "plan-review" && candidate.planReview ? { planReview: candidate.planReview } : {}),
+        ...(candidate.kind === "learner" && candidate.learner ? { learner: candidate.learner } : {}),
       };
       await tx.jobs.enqueue(candidate.kind, payload);
       job = await tx.jobs.claim(kinds, lockMs);
@@ -311,7 +325,7 @@ export class WorkerService {
 
     if (job.attempts > maxAttempts) {
       // Z. B. mehrfach abgelaufene Sperren: Versuche aufgebraucht.
-      await this.finalFailure(tx, out, { jobId: job.id, token, run, taskId: task.id, error: "Versuche aufgebraucht" }, defer, p.planReview);
+      await this.finalFailure(tx, out, { jobId: job.id, token, run, taskId: task.id, error: "Versuche aufgebraucht" }, defer, p.planReview, p.learner ? { job: p.learner, projectId: p.projectId } : undefined);
       return { kind: "again" };
     }
 
@@ -336,6 +350,15 @@ export class WorkerService {
       if (!p.planReview || !latest || !this.deps.planReviews || !(await this.deps.planReviews.isCurrent(task.id, latest.id, p.planReview))) {
         await tx.jobs.complete(job.id, token);
         await tx.runs.update(run.id, { status: "cancelled", finishedAt: nowIso, summary: "Plan nicht mehr in Prüfung" });
+        return { kind: "again" };
+      }
+    }
+
+    if (p.phase === "learner") {
+      // Der Modus wurde umgestellt oder der Vorschlag ist weg: der Job ist überholt.
+      if (!p.learner || !this.deps.learning || !(await this.deps.learning.stillWanted(project.id, p.learner))) {
+        await tx.jobs.complete(job.id, token);
+        await tx.runs.update(run.id, { status: "cancelled", finishedAt: nowIso, summary: "Lernlauf nicht mehr gewünscht" });
         return { kind: "again" };
       }
     }
@@ -405,6 +428,13 @@ export class WorkerService {
     const revision = p.phase === "plan" && latestPlan ? await this.deps.planReviews?.revisionFor(task.id, latestPlan.id) : undefined;
     // `critics` des Claims ist die Zahl bei Beginn der Prüfung (der Zustand merkt sie), nicht die der Einstellung jetzt.
     const planReviewView = p.phase === "plan-review" ? await this.deps.planReviews?.viewOf(task.id) : undefined;
+    const learner = p.phase === "learner" && p.learner ? await this.deps.learning?.claimInfo(project.id, p.learner) : undefined;
+    if (p.phase === "learner" && !learner) {
+      // Kein Auftrag (z. B. der Vorschlag ist inzwischen erledigt): der Job wird verworfen.
+      await tx.jobs.complete(job.id, token);
+      await tx.runs.update(run.id, { status: "cancelled", finishedAt: nowIso, summary: "Lernlauf: nichts zu tun" });
+      return { kind: "again" };
+    }
     return { kind: "claimed", result: {
         job,
         run: running,
@@ -412,6 +442,8 @@ export class WorkerService {
         project,
         plans,
         decisions: this.deps.decisions?.(project.id) ?? { record: false, path: DEFAULT_DECISIONS_PATH },
+        learning: { mode: this.deps.learning?.mode(project.id) ?? "off" },
+        ...(learner ? { learner } : {}),
         ...(p.phase === "build" && p.fix ? { fix: p.fix } : {}),
         ...(p.phase === "review" && p.review ? { review: p.review } : {}),
         ...(p.phase === "plan-review" && p.planReview ? { planReview: { ...p.planReview, critics: planReviewView?.critics ?? critics } } : {}),
@@ -569,6 +601,23 @@ export class WorkerService {
         ...(pullRequest === undefined ? {} : { pullRequest }),
       });
 
+      if (payload.data.phase === "learner") {
+        // Ein Lernlauf ändert die System-Aufgabe nie. `analyze`: Regeln validieren und als Vorschlag merken; `propose`: der Worker hat den Branch gepusht, jetzt PR öffnen bzw. aktualisieren.
+        const learning = this.deps.learning;
+        const job = payload.data.learner;
+        const projectId = payload.data.projectId;
+        if (learning && job?.kind === "analyze") {
+          const result = input.result?.learning ?? { rules: [], notice: "Der Worker hat kein Ergebnis des Lernlaufs gemeldet." };
+          after = async () => void (await learning.completeAnalysis({ projectId, toSeq: job.toSeq, result }));
+        } else if (learning && job?.kind === "propose") {
+          const push = input.result?.push;
+          after = async () => {
+            const project = await this.deps.uow.read.projects.get(projectId);
+            if (project) await learning.completeProposal({ project, runId: run.id, push });
+          };
+        }
+        return {};
+      }
       if (payload.data.phase === "review") {
         // Ein Review ändert den Status der Aufgabe nie: Sie bleibt `in-review`, das Ergebnis geht an den Review-Agenten.
         const reviewed: ReviewResult = input.result?.review ?? { notice: "Der Worker hat kein Ergebnis des Reviews gemeldet." };
@@ -736,7 +785,7 @@ export class WorkerService {
         if (!FINISHED.has(run.status)) await tx.runs.update(run.id, { status: "queued", summary: input.error });
         return { retry: true, attempts, retryAfter };
       }
-      await this.finalFailure(tx, out, { jobId, token: input.lockToken, run, taskId: run.taskId, error: input.error }, defer, payload.data.planReview);
+      await this.finalFailure(tx, out, { jobId, token: input.lockToken, run, taskId: run.taskId, error: input.error }, defer, payload.data.planReview, payload.data.learner ? { job: payload.data.learner, projectId: payload.data.projectId } : undefined);
       return { retry: false, attempts };
     });
     await this.runDeferred(defer);
@@ -750,10 +799,17 @@ export class WorkerService {
     f: { jobId: Id; token: string; run: Run; taskId: Id; error: string },
     defer: Defer,
     planReview?: { planId: Id; critic: number; round: number },
+    learner?: { job: LearnerJob; projectId: Id },
   ): Promise<void> {
     await tx.jobs.fail(f.jobId, f.token, f.error);
     if (!FINISHED.has(f.run.status)) {
       await tx.runs.update(f.run.id, { status: "failed", finishedAt: this.deps.now().toISOString(), summary: f.error });
+    }
+    // Ein gescheiterter Lernlauf ändert die System-Aufgabe nie; der Lernlauf-Planer wartet das Intervall ab bzw. verwirft den Vorschlag nach zwei Fehlern.
+    if (learner) {
+      const learning = this.deps.learning;
+      if (learning) defer.push(() => learning.failed(learner.projectId, learner.job.kind));
+      return;
     }
     // Ein gescheiterter Review ändert die Aufgabe nicht: Sie bleibt `in-review`, der Mensch prüft den PR wie sonst.
     if (f.run.phase === "review") return;

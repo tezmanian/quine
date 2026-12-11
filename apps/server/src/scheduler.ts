@@ -1,12 +1,13 @@
 import type { Id, Project, Run, StorageProvider, Task } from "@quine/plugin-sdk";
 import { isDependencySatisfied } from "./dependencies.js";
+import type { LearnerJob } from "./learning.js";
 
 /** Job-Arten = Phasen, die ein Worker übernehmen kann. */
-export const JOB_KINDS = ["plan", "plan-review", "build", "review"] as const;
+export const JOB_KINDS = ["plan", "plan-review", "build", "review", "learner"] as const;
 export type JobKind = (typeof JOB_KINDS)[number];
 
 /** Aufgabenstatus, in dem ein Lauf der jeweiligen Phase sinnvoll ist. */
-const STATUS_FOR_KIND: Record<JobKind, Task["status"]> = { plan: "planning", "plan-review": "planning", build: "queued", review: "in-review" };
+const STATUS_FOR_KIND: Record<JobKind, Task["status"]> = { plan: "planning", "plan-review": "planning", build: "queued", review: "in-review", learner: "in-review" };
 
 /** Läufe, die Platz in `maxParallelRuns` belegen. Pausierte Läufe (`limit-paused`) tun das nicht. */
 const OCCUPYING: ReadonlySet<Run["status"]> = new Set(["queued", "running"]);
@@ -48,6 +49,16 @@ export interface Candidate {
   commit?: string;
   /** Nur bei `plan-review`: Plan, Prüfer-Nummer und Runde (Entscheidung 0029, Baustein C) */
   planReview?: { planId: Id; critic: number; round: number };
+  /** Nur bei `learner`: Lernlauf oder Vorschlags-Job des Projekts (Entscheidung 0033); `task` ist die System-Aufgabe des Projekts */
+  learner?: LearnerJob;
+}
+
+/** Woher der Scheduler die Lernläufe nimmt (Entscheidung 0033, Baustein A): der Lernlauf-Planer des Servers. */
+export interface LearnerSource {
+  /** Was für das Projekt ansteht (nur bei `learning.mode` = `suggest`) */
+  next(projectId: Id): Promise<LearnerJob | undefined>;
+  /** Die System-Aufgabe des Projekts (wird bei Bedarf angelegt; läuft in der Transaktion der Vergabe) */
+  systemTask(tx: StorageProvider, project: Project): Promise<Task>;
 }
 
 /** Woher der Scheduler weiß, ob ein Plan geprüft wird (Entscheidung 0029, Baustein C): die Planprüfung des Servers. */
@@ -86,6 +97,7 @@ export interface ReviewSource {
 export class Scheduler {
   private reviewSource: ReviewSource | undefined;
   private planReviewSource: PlanReviewSource | undefined;
+  private learnerSource: LearnerSource | undefined;
   private dependencySatisfied: DependencySatisfied | undefined;
 
   constructor(
@@ -122,6 +134,11 @@ export class Scheduler {
     this.planReviewSource = source;
   }
 
+  /** Bindet den Lernlauf-Planer nachträglich (Entscheidung 0033); ohne ihn gibt es keine `learner`-Jobs. */
+  setLearnerSource(source: LearnerSource | undefined): void {
+    this.learnerSource = source;
+  }
+
   /** Bindet die Abfrage `deps.planEarly` nachträglich (sie kommt aus den Einstellungen). */
   setPlanEarly(fn: PlanEarly | undefined): void {
     this.planEarly = fn;
@@ -142,9 +159,19 @@ export class Scheduler {
    * Mit `worker` bekommt nur Projekte, die diesen Worker erlauben (`workers.allowed`); ohne `worker` wird nicht nach Worker gefiltert.
    */
   async pickNext(tx: StorageProvider, kinds: readonly JobKind[], worker?: { id: string | undefined }): Promise<Candidate | undefined> {
-    const pending: { task: Task; kind: JobKind; commit?: string; planReview?: { planId: Id; critic: number; round: number } }[] = [];
+    const pending: { task: Task; kind: JobKind; commit?: string; planReview?: { planId: Id; critic: number; round: number }; learner?: LearnerJob }[] = [];
     for (const kind of JOB_KINDS) {
       if (!kinds.includes(kind)) continue;
+      if (kind === "learner") {
+        // Nicht je Aufgabe, sondern je Projekt: Der Lernlauf hängt an der System-Aufgabe des Projekts.
+        const source = this.learnerSource;
+        if (!source) continue;
+        for (const project of await tx.projects.list()) {
+          const job = await source.next(project.id);
+          if (job) pending.push({ task: await source.systemTask(tx, project), kind, learner: job });
+        }
+        continue;
+      }
       for (const task of await tx.tasks.list({ status: STATUS_FOR_KIND[kind] })) {
         if (kind === "plan" || kind === "plan-review") {
           // Mit Prüfern: Der jüngste Plan wird geprüft (`plan-review`, je Prüfer ein Job) statt neu geplant.
@@ -175,7 +202,7 @@ export class Scheduler {
 
     const load = await this.loadByProject(tx);
     const projects = new Map<Id, Project | undefined>();
-    for (const { task, kind, commit, planReview } of pending) {
+    for (const { task, kind, commit, planReview, learner } of pending) {
       let project = projects.get(task.projectId);
       if (!projects.has(task.projectId)) {
         project = await tx.projects.get(task.projectId);
@@ -189,6 +216,8 @@ export class Scheduler {
       const runs = await tx.runs.list({ taskId: task.id });
       if (runs.some((r) => IN_PROGRESS.has(r.status))) continue;
       if (kind === "review") return { task, project, kind, ...(commit === undefined ? {} : { commit }) };
+      // Der Lernlauf hängt nicht von Abhängigkeiten ab; Pause, erlaubte Worker, `maxParallelRuns` und „kein Lauf in Arbeit“ gelten.
+      if (kind === "learner") return { task, project, kind, ...(learner ? { learner } : {}) };
       // Die Prüfung des Plans hängt nicht von Abhängigkeiten ab: der Plan ist da, der Prüfer liest ihn nur.
       if (kind === "plan-review") return { task, project, kind, ...(planReview ? { planReview } : {}) };
       // Der Build wartet immer; die Planung nur, solange das Projekt nicht früh plant.
