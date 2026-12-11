@@ -90,10 +90,11 @@ interface Seen {
   refAtRun: string[];
 }
 
-async function run(opts: { main?: Record<string, string>; branch?: Record<string, string>; settings?: Record<string, unknown>; noHostPath?: boolean; untilBuild?: boolean; enforce?: boolean }) {
+async function run(opts: { main?: Record<string, string>; branch?: Record<string, string>; settings?: Record<string, unknown>; noHostPath?: boolean; untilBuild?: boolean; enforce?: boolean; skillsStatus?: number }) {
   const seen: Seen = { skills: {}, builds: [], refAtRun: [] };
   const s = await createStack({
     server: { maxAttempts: 1 },
+    ...(opts.skillsStatus === undefined ? {} : { fetch: (async (input, init) => (String(input instanceof Request ? input.url : input).endsWith("/skills") ? new Response(JSON.stringify({ error: { code: "x", message: "kaputt" } }), { status: opts.skillsStatus }) : fetch(input, init))) as typeof fetch }),
     agent: {
       script: async function* (t: AgentTask, ws: Workspace): AsyncGenerator<AgentEvent> {
         seen.skills[t.phase] = t.skills;
@@ -187,6 +188,24 @@ describe("Skills im Worker (Ende zu Ende)", () => {
     expect(reads.length).toBeGreaterThanOrEqual(3);
     for (const c of reads) expect(c.args).toEqual(expect.arrayContaining(["-r", "-z", "--"]));
     for (const c of reads) expect([".claude/skills", ".agents/skills"]).toContain(c.args.at(-1));
+  });
+});
+
+describe("Skills melden (Abgleich je Projekt)", () => {
+  const reports = (s: Stack) => s.calls("/skills").map((r) => r.body as { names: string[]; paths: string[]; sha?: string });
+  it("meldet die im Standard-Branch gefundenen Namen, Ordner und den Stand (nie die aus dem PR-Branch)", async () => {
+    const { s, main } = await run({ main: { ...skill("lint"), ...skill("test") }, branch: skill("evil") });
+    const r = reports(s);
+    expect(r.length).toBeGreaterThan(0);
+    expect(r[0]).toMatchObject({ names: ["lint", "test"], paths: [".claude/skills", ".agents/skills"], sha: main });
+    const seen = await s.quine.projectSkills.get((await s.api<{ id: string }[]>("GET", "/api/projects")).json[0]?.id as string);
+    expect(seen?.names).toEqual(["lint", "test"]);
+  });
+  it.each([404, 500])("Fehler %i beim Melden bricht den Job nicht ab", async (status) => {
+    const { s, seen } = await run({ main: skill("lint"), skillsStatus: status });
+    expect(seen.skills["review"]).toEqual({ mode: "all" });
+    const m = messages(s).filter((x) => x.includes("Meldung an den Server"));
+    expect(m.length > 0).toBe(status !== 404);
   });
 });
 

@@ -4,6 +4,7 @@ import type { Actor } from "./auth.js";
 import { AGENT_ROLE_IDS, FIELD_NAMES, agentSchema, checkLimits, defaultEntrySchema, projectAgentSchema, resolveAgent, unsupportedFields, type AgentDefault, type AgentField, type AgentRoleId, type ProjectAgent, type ResolvedAgent } from "./agents.js";
 import { ApiError, notFound } from "./errors.js";
 import type { Quine } from "./quine.js";
+import { reconcile } from "./project-skills.js";
 import { REGISTRY } from "./settings.js";
 
 /**
@@ -56,11 +57,14 @@ export function mountAgents(api: Hono, quine: Quine, actorOf: (c: Context) => Ac
   const view = async (projectId: string) => {
     const own = await agents.projectAgents(projectId);
     const list = await agents.effective(projectId);
+    // Abgleich je Projekt: Stand des zuletzt gelaufenen Jobs im Standard-Branch (vom Worker gemeldet), nicht live
+    const seen = await quine.projectSkills.get(projectId);
     return {
       projectId,
       /** true: das Projekt hat keine eigene Liste, es gelten die Standards */
       inherited: own === undefined,
-      agents: list,
+      agents: list.map((a) => ({ ...a, skillsCheck: seen ? { ...reconcile(a.skills, seen.names), known: true, checkedAt: seen.checkedAt } : { available: [], missing: [], known: false } })),
+      skillSources: { paths: seen?.paths ?? [], names: seen?.names ?? [] },
       defaults: agents.getDefaults(),
       problems: checkLimits(list, { reviewEnabled: reviewEnabled(projectId) }),
     };

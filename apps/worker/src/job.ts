@@ -32,7 +32,7 @@ export type JobOutcome =
   | { kind: "unreported"; error: string | undefined };
 
 export interface JobDeps {
-  api: Pick<ServerApi, "events" | "heartbeat" | "complete" | "fail" | "patch">;
+  api: Pick<ServerApi, "events" | "heartbeat" | "complete" | "fail" | "patch"> & Partial<Pick<ServerApi, "reportSkills">>;
   agent: AgentAdapter;
   sandbox: SandboxProvider;
   config: Pick<WorkerConfig, "eventRetries" | "eventRetryDelayMs" | "heartbeatMs" | "model" | "effort" | "gitAuthorName" | "gitAuthorEmail" | "patchMaxBytes">;
@@ -840,12 +840,25 @@ export class JobRun {
         trees[path] = tree.stdout;
       }
       const found = skillSources(paths, trees);
+      await this.reportSkills(found.available, paths, sha);
       const resolved = resolveSkills(role, rule, found.available);
       this.skills = { task: resolved.task, dir, sha };
       this.skillNames = resolved.task.mode === "all" ? found.available : resolved.task.mode === "list" ? (resolved.task.names ?? []) : [];
       for (const note of [...found.notes, ...resolved.notes]) say(note);
     } catch (error) {
       none(`Lesen des Standard-Branches fehlgeschlagen (${error instanceof Error ? error.message.slice(0, 120) : "Fehler"})`);
+    }
+  }
+
+  /** Meldet die gefundenen Skills dem Server (Abgleich je Projekt); Fehler (auch 404 älterer Server) sind höchstens eine Zeile im Live-Log */
+  private async reportSkills(names: string[], paths: string[], sha: string): Promise<void> {
+    const report = this.deps.api.reportSkills;
+    if (report === undefined) return;
+    try {
+      await report.call(this.deps.api, this.jobId, this.lockToken, { names, paths, sha });
+    } catch (error) {
+      if (error instanceof HttpError && error.status === 404) return;
+      this.sender.push({ type: "message", text: `${SKILLS_PREFIX} Meldung an den Server fehlgeschlagen (${error instanceof Error ? error.message.slice(0, 120) : "Fehler"})` });
     }
   }
 

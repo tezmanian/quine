@@ -18,7 +18,7 @@ Stand dieses PR: Modell, Speicher, Vererbung, Übernahme, API, Export/Import, `c
 `AgentTask.skills` hat nur `mode` und `names`; das Plugin `agent-claude-code` liest fest `.claude/skills` (`SKILLS_DIR`). Damit stellt es Skills aus `.agents/skills` (zweiter Standardordner von `skills.paths`) nicht bereit. Der Worker ermittelt die Skills aus allen Ordnern (erster gewinnt) und **meldet** Skills aus nicht unterstützten Ordnern im Live-Log, übergibt sie aber nicht. Vorschlag für `packages/plugin-sdk/src/index.ts` (nicht geändert): `AgentTask.skills.dirs?: string[]` (Name → Ordner) oder `sources?: Record<string, string>`; das Plugin legt dann je Skill aus dem richtigen Ordner ab (Claude Code erwartet `.claude/skills`). Ebenso fehlt ein Feld für Agent-Metadaten/Subagent-Schalter (Baustein E).
 
 ## Weitere offene Fragen
-- „Abgleich je Projekt“ (verfügbare/fehlende Skills in `GET /api/projects/:id/agents`): Der Server kennt das Repo nicht; die Angabe müsste der Worker im Claim-Ergebnis zurückmelden. Nicht umgesetzt.
+- „Abgleich je Projekt“ ist umgesetzt (Worker meldet die Namen, Server gleicht ab; `skillsCheck`/`skillSources` in `GET /api/projects/:id/agents`). Er zeigt den Stand des zuletzt gelaufenen Jobs, nicht live; die Anzeige ist Sache von Baustein B.
 - Rechte: Agenten je Projekt sind `admin`; mit #287 `agents.configure` (Maintainer) umstellen (`roles.ts`, Aktion `configureAgents`).
 - Die alten Einstellungsseiten für `agent.*` bleiben bestehen (Fallback bei leerem Agentenfeld). Baustein B sollte sie ausblenden, sonst gibt es zwei Stellen für Modell/Aufwand.
 - Server-Prüfung `skills`-Format der Agenten nutzt die alte Regel (`all`/`none`/Liste); Baustein B/D kann daraus eine echte Namensliste machen.

@@ -134,3 +134,23 @@ describe("Rechte", () => {
     expect((await asSession(h, admin.sessionToken)("GET", "/api/agent-defaults")).status).toBe(200);
   });
 });
+
+describe("GET /api/projects/:id/agents: Skills je Projekt", () => {
+  type Check = { available: string[]; missing: string[]; known: boolean; checkedAt?: string };
+  type SkillView = { agents: (ResolvedAgent & { skillsCheck: Check })[]; skillSources: { paths: string[]; names: string[] } };
+  it("known=false ohne Meldung; danach available/missing je Agent mit Vererbung des skills-Feldes", async () => {
+    const h = await setup();
+    const p = await h.project();
+    const before = await h.api<SkillView>("GET", `/api/projects/${p.id}/agents`);
+    expect(before.json.skillSources).toEqual({ paths: [], names: [] });
+    for (const a of before.json.agents) expect(a.skillsCheck).toEqual({ available: [], missing: [], known: false });
+
+    await h.api("PUT", "/api/agent-defaults", { defaults: { reviewer: { skills: "test, fehlt" } } });
+    await h.quine.projectSkills.set(p.id, { names: ["lint", "test"], paths: [".claude/skills"] });
+    const v = await h.api<SkillView>("GET", `/api/projects/${p.id}/agents`);
+    expect(v.json.skillSources.names).toEqual(["lint", "test"]);
+    expect(v.json.agents.find((a) => a.role === "reviewer")?.skillsCheck).toMatchObject({ available: ["test"], missing: ["fehlt"], known: true });
+    expect(v.json.agents.find((a) => a.role === "implementer")?.skillsCheck).toMatchObject({ available: ["lint", "test"], missing: [], known: true });
+    expect(v.json.agents.find((a) => a.role === "implementer")?.skills).toBe("all"); // das Feld bleibt der Text
+  });
+});

@@ -344,6 +344,11 @@ export class ServerApi {
     return res.json as { lockedUntil?: string; cancel: boolean };
   }
 
+  /** Meldet die im Standard-Branch gefundenen Skill-Namen (Abgleich je Projekt); ältere Server antworten 404 */
+  async reportSkills(jobId: string, lockToken: string, payload: { names: string[]; paths: string[]; sha?: string }): Promise<void> {
+    await this.request("POST", `/worker/jobs/${encodeURIComponent(jobId)}/skills`, { lockToken, ...payload });
+  }
+
   async complete(jobId: string, lockToken: string, result?: CompleteResult): Promise<void> {
     await this.request("POST", `/worker/jobs/${encodeURIComponent(jobId)}/complete`, { lockToken, ...(result === undefined ? {} : { result }) });
   }

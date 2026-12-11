@@ -28,6 +28,7 @@ import { PluginsConfigStore } from "./plugins-config.js";
 import { PatchStore } from "./patch-store.js";
 import { RunHistory } from "./run-history.js";
 import { AgentStore } from "./agents.js";
+import { ProjectSkills } from "./project-skills.js";
 import { migrateAgents } from "./agent-migration.js";
 import { RunAgentStore, legacyRoleOf, roleForPhase, toAgentOptions, type AgentOptions, type RoleKind } from "./agent-options.js";
 import { Scheduler } from "./scheduler.js";
@@ -107,6 +108,8 @@ export interface Quine {
   runAgents: RunAgentStore;
   /** Standards und Agenten je Projekt (`<dataDir>/agents.json`, `projects/<id>/agents.json`) */
   agents: AgentStore;
+  /** Zuletzt vom Worker gemeldete Skills je Projekt (`<dataDir>/projects/<id>/skills-seen.json`) */
+  projectSkills: ProjectSkills;
   /** Ticket-Annahme (Issues abfragen, Rückmeldung an den Tracker); `start()` macht `main.ts` */
   intake: Intake;
   /** Tickets für den WebSocket `/events` (60 s, einmal nutzbar) */
@@ -371,6 +374,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   // Agentenmodell (Entscheidung 0036, Baustein A): Übernahme beim ersten Start, danach gilt der erste aktive Agent der Rolle;
   // ein leeres Feld fällt auf die alten Einstellungen zurück (Fallback, damit nichts still verloren geht).
   const agents = new AgentStore({ dataDir: config.dataDir, log });
+  const projectSkills = new ProjectSkills({ dataDir: config.dataDir, log, now });
   await agents.load();
   await migrateAgents({ store: agents, values: await settings.exportValues(), log });
   // Test-Storages ohne Projekte (Stubs) liefern keine Liste; dann bleibt der Speicher leer und es gelten die Standards
@@ -451,7 +455,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   workflow.setResumeFromOf((id) => clarifications.resumeFromOf(id));
   bus.on("task.status", (event) => void clarifications.onStatus(event.taskId, event.status).catch((error: unknown) => reportError(error, "clarifications")));
   scheduler.setLearnerSource(learning);
-  const worker = new WorkerService({ uow, scheduler, planReviews, learning, clarifications, paused: isPaused, allowedWorkers, taskPaused: (id) => taskPauses.isPaused(id), workflow, config, pullRequests, history, patches, ci, fixes: conflicts, decisions, agentOptions, runAgents, review: reviewAgent, now, log });
+  const worker = new WorkerService({ uow, scheduler, planReviews, learning, clarifications, paused: isPaused, allowedWorkers, taskPaused: (id) => taskPauses.isPaused(id), workflow, config, pullRequests, history, patches, ci, fixes: conflicts, decisions, agentOptions, runAgents, projectSkills, review: reviewAgent, now, log });
   pullRequests.setWorker(worker);
   const ignoreLog = new DependencyIgnoreLog({ dataDir: config.dataDir, log });
   const tasks = new TaskService({ uow, workflow, worker, scm, trackers, log, now, ignoreLog, pauses: taskPauses, archive: taskArchive, learning: learningEvents, autoTriage: options.autoTriage ?? true });
@@ -557,6 +561,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     taskArchive,
     runAgents,
     agents,
+    projectSkills,
     intake,
     clarifications,
     tickets,

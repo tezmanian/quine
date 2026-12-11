@@ -26,6 +26,7 @@ import { WORKER_ID_MESSAGE, WORKER_ID_PATTERN, workerReportSchema } from "./sett
 import { agentEventSchema, completeResultSchema } from "./worker-service.js";
 import { learningOverviewSchema } from "./learning.js";
 import { exportRequest, importRequest } from "./transfer/format.js";
+import { skillsReportSchema } from "./project-skills.js";
 
 // ---------------------------------------------------------------------------
 // Hilfen
@@ -775,6 +776,7 @@ function mountWorker(app: Hono, quine: Quine, token: string): void {
     const data = await readRaw(c, quine.patches.maxBytes);
     return c.json(await worker.acceptPatch(c.req.param("id"), lockToken, data));
   });
+  api.post("/jobs/:id/skills", async (c) => c.json(await worker.acceptSkills(c.req.param("id"), await readBody(c, skillsReportSchema))));
   api.post("/jobs/:id/fail", async (c) => c.json(await worker.fail(c.req.param("id"), await readBody(c, failBody))));
 
   app.route("/worker", api);

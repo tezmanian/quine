@@ -500,3 +500,8 @@ export interface PlanReviewView {
   humanReasons: string[];
   reviews: PlanReviewEntry[];
 }
+
+/** Abgleich der Skills eines Agenten mit dem Repo (Entscheidung 0036 A): Stand des zuletzt gelaufenen Jobs im Standard-Branch; `known: false` = noch nicht geprüft */
+export type AgentSkillsCheck = { available: string[]; missing: string[]; known: boolean; checkedAt?: string };
+/** Vom Worker gemeldete Skill-Ordner und -Namen des Projekts (`GET /api/projects/:id/agents`, Feld `skillSources`) */
+export type ProjectSkillSources = { paths: string[]; names: string[] };

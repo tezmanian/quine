@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { ProjectSkills, SkillsReport } from "./project-skills.js";
 import type { AgentEvent, Id, Job, Logger, Plan, Project, Run, StorageProvider, Task } from "@quine/plugin-sdk";
 import { toRunAgentEntry, type AgentOptions, type RoleKind, type RunAgentStore } from "./agent-options.js";
 import { fixSchema, type CiRepair, type Fix } from "./ci-repair.js";
@@ -199,6 +200,8 @@ export interface WorkerServiceDeps {
   agentOptions?: (projectId: Id, phase: Run["phase"] | "learner", kind?: RoleKind, index?: number) => AgentOptions;
   /** Merkt Modell und Aufwand je Lauf für die Laufkarte; ohne: nichts */
   runAgents?: Pick<RunAgentStore, "set">;
+  /** Merkt die vom Worker gemeldeten Skills je Projekt (nur Datei im dataDir); ohne: die Meldung wird angenommen und verworfen */
+  projectSkills?: Pick<ProjectSkills, "set">;
   /** Review-Agent (Entscheidung 0022, Baustein C); ohne: keine review-Jobs, keine Reaktion auf geöffnete PRs */
   review?: Pick<ReviewAgent, "notePush" | "begin" | "complete" | "baseOf">;
   /** Ist das Projekt pausiert (`project.paused`)? Dann werden fällige Jobs seiner Aufgaben zurückgestellt; ohne: nie */
@@ -592,6 +595,20 @@ export class WorkerService {
     });
     const info = await this.deps.patches.save(runId, data);
     return { bytes: info.bytes };
+  }
+
+  /** Skill-Namen aus dem Standard-Branch (Abgleich je Projekt, Entscheidung 0036 A): braucht die gültige Sperre; schreibt nur in eine Datei */
+  async acceptSkills(jobId: Id, report: SkillsReport): Promise<{ accepted: number }> {
+    const projectId = await this.deps.uow.run(async (tx) => {
+      const job = await tx.jobs.get(jobId);
+      if (!job) throw notFound("Job", jobId);
+      const payload = jobPayloadSchema.safeParse(job.payload);
+      if (!payload.success) throw new ApiError(400, "invalid_request", `Job ${jobId} hat keine gültige Nutzlast`);
+      await tx.jobs.extend(jobId, report.lockToken, this.deps.config.lockMs); // LockLostError (409)
+      return payload.data.projectId;
+    });
+    await this.deps.projectSkills?.set(projectId, report);
+    return { accepted: report.names.length };
   }
 
   // ---- complete / fail ---------------------------------------------------
