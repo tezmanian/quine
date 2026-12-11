@@ -17,7 +17,7 @@ import { ServerError, forwardedForOf } from "@/lib/server-client";
 import { AUTH_COOKIE, NEXT_COOKIE, authCookieOptions, callbackUrl, isSecure, nextCookieOptions, packNext, safeNext } from "@/lib/auth";
 import { getAuthState } from "@/lib/auth-mode";
 import { SESSION_COOKIE, SESSION_TTL_MS, checkPassword, createSessionToken } from "@/lib/session";
-import type { SettingDef, UserRoleName } from "@/lib/types";
+import { LOCAL_AUTH_PLUGIN, lacksAdmin, type SettingDef, type UserRoleName } from "@/lib/types";
 
 /** Ergebnis einer Aktion für `useActionState`: Meldung des Servers im Klartext, nie ein Token. */
 export interface ActionState {
@@ -130,8 +130,28 @@ export async function savePluginConfigAction(_prev: ActionState | undefined, for
     // Werte, die das Schema nicht kennt (z. B. vom Betreiber von Hand eingetragen), bleiben erhalten.
     const current = await api.getPluginConfig(name);
     for (const key of unknownKeys(fields, current.config)) config[key] = current.config[key];
+    // Aussperr-Schutz: auth-local ohne Admin einschalten → zuerst den Admin anlegen, erst dann die Konfiguration speichern.
+    let adminCreated = false;
+    if (name === LOCAL_AUTH_PLUGIN && config["enabled"] === true && current.config["enabled"] !== true && lacksAdmin(plugin.authStatus)) {
+      const login = text(form, "adminLogin").trim();
+      const password = form.get("adminPassword");
+      const confirm = form.get("adminPasswordConfirm");
+      const problems: Record<string, string> = {};
+      if (login === "") problems["adminLogin"] = await tr("actions.adminLoginRequired");
+      if (typeof password !== "string" || Array.from(password).length < 12) problems["adminPassword"] = await tr("actions.adminPasswordShort");
+      else if (password !== confirm) problems["adminPasswordConfirm"] = await tr("actions.adminPasswordMismatch");
+      if (Object.keys(problems).length > 0) return { ok: false, error: await tr("actions.adminNeeded"), fieldErrors: problems };
+      try {
+        await api.createFirstAdmin(login, String(password));
+        adminCreated = true;
+      } catch (error) {
+        const failed = await fail(error);
+        return failed.ok ? failed : { ...failed, fieldErrors: { adminLogin: failed.error ?? "" } };
+      }
+    }
     const saved = await api.setPluginConfig(name, config);
     revalidatePath("/plugins");
+    if (adminCreated) return { ok: true, message: await tr("actions.savedWithAdmin") };
     return { ok: true, message: saved.restartRequired ? await tr("actions.savedRestart") : await tr("actions.saved") };
   } catch (error) {
     return await fail(error);

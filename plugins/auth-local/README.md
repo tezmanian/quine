@@ -12,7 +12,9 @@ Das Plugin hat keine Secrets, die es aktivieren. Deshalb ist es nur aktiv, wenn 
 { "@quine/plugin-auth-local": { "enabled": true } }
 ```
 
-Den ersten Admin legt `QUINE_BOOTSTRAP_ADMIN=<login>` an; das Einmalpasswort steht beim Start auf der Konsole des Servers. Weitere Benutzer legt ein Admin in der Web-UI unter *Benutzer* an.
+**Zuerst den Admin, dann das Plugin:** Ohne aktiven Admin (und ohne `QUINE_BOOTSTRAP_ADMIN`) wird das Plugin nicht wirksam, es gilt weiter `QUINE_WEB_PASSWORD`. Auf der Plugin-Seite der Web-UI legt man den ersten Admin beim Einschalten gleich mit an (Login und Passwort, mindestens 12 Zeichen).
+
+Den ersten Admin legt sonst `QUINE_BOOTSTRAP_ADMIN=<login>` an; das Einmalpasswort steht beim Start auf der Konsole des Servers. Weitere Benutzer legt ein Admin in der Web-UI unter *Benutzer* an.
 
 ## Konfiguration
 

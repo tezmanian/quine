@@ -55,10 +55,16 @@
     "taskRestored": "Aufgabe zurückgeholt",
     "answered": "Antwort gespeichert: Quine plant weiter",
     "proceeded": "Quine plant mit den Annahmen weiter",
-    "aborted": "Aufgabe abgebrochen"
+    "aborted": "Aufgabe abgebrochen",
+    "adminLoginRequired": "Bitte einen Login für den ersten Admin angeben",
+    "adminPasswordShort": "Das Passwort muss mindestens 12 Zeichen lang sein",
+    "adminPasswordMismatch": "Die beiden Passwörter stimmen nicht überein",
+    "adminNeeded": "Zuerst den Admin anlegen: Ohne Admin würde die Anmeldung niemanden mehr hineinlassen. Es wurde nichts eingeschaltet.",
+    "savedWithAdmin": "Admin angelegt und gespeichert. Nach einem Neustart des Servers gilt die Anmeldung mit Benutzer und Passwort."
   },
   "nav": {
     "board": "Board",
+    "queue": "Warteschlange",
     "archive": "Archiv",
     "send": "Aufgabe senden",
     "projects": "Projekte",

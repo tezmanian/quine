@@ -14,6 +14,8 @@ export type TaskView = Task & {
   createdByName?: string;
   /** `ci`: letzter bekannter CI-Zustand des PR; fehlt, solange der Server ihn nicht liefert */
   pullRequest?: { number: number; url: string; ci?: "running" | "failed" | "passed" };
+  /** PR-Gruppe (Entscheidung 0039): ein Pull Request je Repo; fehlt, bis der Server sie liefert (Baustein B/C), und bei älteren Servern */
+  prGroup?: { repo: string; number: number; url: string; ci?: "running" | "failed" | "passed"; merged?: boolean }[];
   /** Start des laufenden Laufs (ISO); fehlt, wenn kein Lauf läuft */
   runningSince?: string;
   /** Auto-Merge (Entscheidung 0030): warum der PR in der Prüfung (noch) nicht automatisch gemergt wird; fehlt ohne Grund und bei älteren Servern */
@@ -28,7 +30,36 @@ export type TaskView = Task & {
   archive?: { mode: "manual" | "auto"; at: string; by?: string };
   /** Zugewiesene Worker des Projekts und ob einer erreichbar ist (letzte Meldung höchstens 10 Minuten alt); fehlt ohne Zuweisung und bei älteren Servern */
   workerAssignment?: WorkerAssignment;
+  /** Warum die wartende Aufgabe (`queued`/`planning`) noch nicht startet; fehlt, wenn sie startbar ist und bei älteren Servern */
+  waitReason?: WaitReason;
 };
+
+/** Grund, warum eine Aufgabe wartet (Server: `wait-reason.ts`); die Texte stehen in `messages/<sprache>/queue.json` */
+export type WaitReason =
+  | { code: "paused-project" | "paused-task" | "no-worker"; params: Record<string, never> }
+  | { code: "worker-not-assigned"; params: { allowed: string[] } }
+  | { code: "project-limit"; params: { max: number; running: number } }
+  | { code: "agent-limit"; params: { until?: string } }
+  | { code: "dependency-open"; params: { dependencies: { id: string; title: string; status: string }[] } }
+  | { code: "external-blocker"; params: { blockers: string[] } }
+  | { code: "no-worker-free"; params: { workers: { workerId: string; capacity: number; busyWith: { taskId: string; runId: string; kind: string }[] }[] } };
+
+export interface QueueEntry {
+  taskId: string;
+  projectId: string;
+  title: string;
+  status: string;
+  priority: number;
+  createdAt: string;
+  waitReason?: WaitReason;
+}
+
+/** Antwort von `GET /api/queue` */
+export interface QueueView {
+  workers: { workerId: string; reachable: boolean; capacity: number; busy: number; jobs: { taskId: string; runId: string; kind: string; startedAt: string }[] }[];
+  running: QueueEntry[];
+  waiting: QueueEntry[];
+}
 
 /** Zuweisung eines Projekts an Worker (`workers.allowed`) */
 export interface WorkerAssignment {
@@ -60,7 +91,21 @@ export interface PluginSummary {
   configSchema?: Record<string, unknown>;
   /** Nur Name und gesetzt/nicht gesetzt, nie der Wert */
   secrets?: { name: string; set: boolean }[];
+  /** Nur bei auth-Plugins (Aussperr-Schutz): eingeschaltet, wirksam, gibt es einen Admin; älterer Server: fehlt */
+  authStatus?: AuthStatus;
 }
+
+export interface AuthStatus {
+  enabled: boolean;
+  effective: boolean;
+  hasAdmin: boolean;
+  bootstrapAdmin: boolean;
+}
+
+export const LOCAL_AUTH_PLUGIN = "@quine/plugin-auth-local";
+
+/** Schaltet man dieses auth-Plugin jetzt ein, würde sich niemand mehr anmelden können (kein Admin, kein Bootstrap). */
+export const lacksAdmin = (status: AuthStatus | undefined): boolean => status !== undefined && !status.hasAdmin && !status.bootstrapAdmin;
 
 export interface PluginConfigView {
   name: string;

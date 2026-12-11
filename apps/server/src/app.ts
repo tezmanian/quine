@@ -204,6 +204,7 @@ const newLocalUser = z
     role: z.enum(["admin", "maintainer", "member", "viewer"]),
   })
   .strict();
+const firstAdminBody = z.object({ login: z.string().max(200), password: z.string().max(10_000) }).strict();
 const passwordBody = z.object({ oldPassword: z.string().max(10_000), newPassword: z.string().max(10_000) }).strict();
 
 /** Solange `mustChange` gilt (Entscheidung 0023), sind nur diese Routen offen. */
@@ -413,7 +414,7 @@ const MAX_BULK_IDS = 200;
 
 function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void {
   const { storage, tasks, plugins } = quine;
-  const { taskView, taskViews, withRunUsage, project: projectDetail, projectSettings } = createReadModel(quine);
+  const { taskView, taskViews, withRunUsage, project: projectDetail, projectSettings, queue } = createReadModel(quine);
   const api = new Hono();
   // Wer legt an bzw. entscheidet? Mit auth-Plugin zählt die Sitzung (das Feld `by` im Body wird ignoriert, niemand
   // unterschreibt für andere); ohne Plugin bleibt `by` aus dem Body, und Aufgaben bekommen `createdBy: "system"`.
@@ -858,6 +859,8 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
 
   // ---- Einstellungen (Entscheidung 0019, Baustein B): nur die in der UI gesetzten Werte; `null` setzt zurück
   api.get("/settings", async (c) => c.json(await quine.settings.view()));
+  // Warteschlange: Worker (Plätze, belegt), laufende und wartende Aufgaben in Reihenfolge des Schedulers, je mit Grund; nur lesend
+  api.get("/queue", async (c) => c.json(await queue()));
   api.patch("/settings", async (c) => c.json(await quine.settings.update(await readBody(c, z.unknown()), actorOf(c))));
   // Kapazität (gleichzeitige Jobs) je Worker: nur im Server unter workers.<id>; null setzt zurück
   api.patch("/workers/:id/settings", async (c) => c.json(await quine.settings.setWorkerConcurrency(c.req.param("id"), await readBody(c, z.unknown()))));
@@ -897,6 +900,14 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
   // ---- Plugins (Namen enthalten "/", deshalb Pfad von Hand zerlegen; %2F wird ebenfalls verstanden)
   api.get("/plugins", (c) => c.json(plugins.list()));
   api.get("/plugins/*", (c) => c.json(plugins.getConfig(pluginNameFromPath(c.req.path))));
+  // Erster Admin (Aussperr-Schutz): nur ohne wirksames auth-Plugin (dann gilt UI-Token/QUINE_WEB_PASSWORD als Sitzung) und nur ohne Benutzer.
+  api.post("/plugins/@quine/plugin-auth-local/first-admin", async (c) => {
+    const { login, password } = await readBody(c, firstAdminBody);
+    if (quine.auth) throw new ApiError(409, "auth_active", "Ein auth-Plugin ist schon wirksam");
+    const created = await quine.firstAdmin(login, password);
+    c.header("Cache-Control", "no-store");
+    return c.json({ login: created.login, restartRequired: true }, 201);
+  });
   api.put("/plugins/*", async (c) => c.json(plugins.setConfig(pluginNameFromPath(c.req.path), await readBody(c, configBody))));
 
   app.route("/api", api);
