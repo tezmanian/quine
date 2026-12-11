@@ -974,3 +974,52 @@ describe("Review-Agent: review.changes = auto", () => {
     expect(bad.status).toBe(400);
   });
 });
+
+describe("Review-Agent: CI-Ergebnis des Kopfs als Daten (review.ci)", () => {
+  it("Claim enthält review.ci aus getCommitChecks: neuester Lauf je Name, Name entschärft, Status und Ergebnis", async () => {
+    const h = await setup({ scmWithMerge: true });
+    h.scm.commitChecks = {
+      [COMMIT("a")]: [
+        { id: "1", name: "test", status: "completed", conclusion: "failure" },
+        { id: "2", name: "test", status: "completed", conclusion: "success" },
+        { id: "3", name: "e2e @boss `x`\nzweite Zeile", status: "in_progress" },
+      ],
+    };
+    await inReview(h, "advise", COMMIT("a"));
+    const claim = await claimReview(h);
+    expect(claim?.review?.ci?.runs).toHaveLength(2);
+    expect(claim?.review?.ci?.runs[0]).toEqual({ name: "test", status: "completed", conclusion: "success" });
+    const second = claim?.review?.ci?.runs[1];
+    expect(second?.status).toBe("in_progress");
+    expect(second?.conclusion).toBeUndefined();
+    expect(second?.name).not.toMatch(/[`\n]|@boss/);
+  });
+
+  it("getCommitChecks wirft: der Job wird trotzdem vergeben, ohne ci", async () => {
+    const h = await setup({ scmWithMerge: true });
+    h.scm.commitChecksError = "weg";
+    await inReview(h, "advise", COMMIT("a"));
+    const claim = await claimReview(h);
+    expect(claim?.review).toEqual({ headSha: COMMIT("a"), base: "main" });
+  });
+
+  it("ohne getCommitChecks im SCM-Plugin: der Job wird vergeben, ohne ci", async () => {
+    const h = await setup();
+    await inReview(h, "advise", COMMIT("a"));
+    const claim = await claimReview(h);
+    expect(claim?.review?.ci).toBeUndefined();
+    expect(claim?.review?.headSha).toBe(COMMIT("a"));
+  });
+
+  it("Zahl der Läufe ist begrenzt", async () => {
+    const h = await setup({ scmWithMerge: true });
+    h.scm.commitChecks = { [COMMIT("a")]: Array.from({ length: 80 }, (_, i) => ({ id: String(i + 1), name: `job-${i}`, status: "queued" as const })) };
+    await inReview(h, "advise", COMMIT("a"));
+    expect((await claimReview(h))?.review?.ci?.runs).toHaveLength(40);
+  });
+
+  it("fehlende behavior-Notiz: der Hinweis steht im Kommentar", () => {
+    const text = commentText(COMMIT("a"), { notice: "Review ungültig: Prüfliste unvollständig (fehlt: behavior)" });
+    expect(text).toContain("Review ungültig: Prüfliste unvollständig (fehlt: behavior)");
+  });
+});
