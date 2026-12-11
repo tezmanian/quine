@@ -252,6 +252,8 @@ export interface SetupOptions {
    * falls keins gegeben ist. Ohne diese Option ist kein auth-Plugin aktiv.
    */
   auth?: { variant?: "redirect" | "form"; allowedUsers?: string[]; allowedGroups?: string[] };
+  /** Tracker-Plugin → Anbieter der Identität: bindet Ticket-Logins an Benutzer (Entscheidung 0038, Baustein C); nur mit `auth` wirksam */
+  ticketIdentityProviders?: Record<string, string>;
   /**
    * Das echte Plugin auth-local liegt im Plugin-Ordner (setzt ein UI-Token). `entry` ist sein Eintrag in plugins.json
    * (ohne `entry` gibt es keinen Eintrag); `params` sind schnellere scrypt-Parameter.
@@ -291,6 +293,7 @@ export async function setup(options: SetupOptions = {}): Promise<Harness> {
     consoleOut: (text) => consoleOutput.push(text),
     ...(options.local?.params ? { credentialOptions: { params: options.local.params } } : {}),
     ...(options.now ? { now: options.now } : {}),
+    ...(options.ticketIdentityProviders ? { ticketIdentityProviders: options.ticketIdentityProviders } : {}),
     ...(options.settingsRegistry ? { settingsRegistry: options.settingsRegistry } : {}),
     seedProjectDefaults: options.seedProjectDefaults ?? false,
   });
