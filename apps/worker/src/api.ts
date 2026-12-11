@@ -1,3 +1,5 @@
+import type { DiskReport } from "./disk.js";
+import type { SweepStats } from "./janitor.js";
 import type { NetCheckResult } from "./net-check.js";
 import type { LearningChanges } from "./learnings.js";
 import type { AgentEvent, Job, Plan, Project, Run, Task } from "@quine/plugin-sdk";
@@ -337,8 +339,8 @@ export class ServerApi {
    * Meldet die wirksamen Werte dieses Workers und holt die in der UI gesetzten Einstellungen
    * (`POST /worker/settings`, Entscheidung 0019 B). `null` = in der UI nicht gesetzt.
    */
-  async settings(workerId: string, effective: SettingsEffective, jobs?: RunningJobInfo[], sandboxNet?: NetCheckResult): Promise<SettingsReply> {
-    const res = await this.request("POST", "/worker/settings", { workerId, effective, ...(jobs ? { jobs } : {}), ...(sandboxNet ? { sandboxNet } : {}) });
+  async settings(workerId: string, effective: SettingsEffective, jobs?: RunningJobInfo[], sandboxNet?: NetCheckResult, extra: { disk?: DiskReport; sandboxCleanup?: SweepStats } = {}): Promise<SettingsReply> {
+    const res = await this.request("POST", "/worker/settings", { workerId, effective, ...(jobs ? { jobs } : {}), ...(sandboxNet ? { sandboxNet } : {}), ...(extra.disk ? { disk: extra.disk } : {}), ...(extra.sandboxCleanup ? { sandboxCleanup: extra.sandboxCleanup } : {}) });
     return (res.json ?? {}) as SettingsReply;
   }
 

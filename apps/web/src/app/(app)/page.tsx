@@ -6,6 +6,7 @@ import { archiveLink, groupBoard, maxCardsOf } from "@/lib/board";
 import { BoardHeader } from "@/components/board-header";
 import { NeedsYouBar } from "@/components/needs-you-bar";
 import { filterTasks, needsYou, parseBoardQuery, resetHref } from "@/lib/board-filter";
+import { diskNeedsYou } from "@/lib/worker-disk";
 import { selectedProjectId } from "@/lib/project-select";
 import { cardNote, cardPauseControl, priorityChip, taskPausedChip, statusChipText, ticketNumber } from "@/lib/board-card";
 import { JobNote } from "@/components/job-runtime";
@@ -40,7 +41,7 @@ export default async function BoardPage({ searchParams }: { searchParams: Promis
     <div className="space-y-4">
       <LiveRefresh />
       <BoardHeader query={query} />
-      <NeedsYouBar entries={needsYou(t, tasks, query.projectId)} />
+      <NeedsYouBar entries={[...needsYou(t, tasks, query.projectId), ...diskNeedsYou(t, settings?.workers ?? [])]} />
       {pausedProjects.length > 0 && (
         <p className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900" role="status" data-testid="board-project-paused">
           {t("pause.note")}:{" "}
