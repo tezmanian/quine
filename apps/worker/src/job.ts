@@ -1215,8 +1215,10 @@ export class JobRun {
       return { summary: done.summary, fixOutcome: { kind: "up-to-date" } };
     }
     if (pushed.reused && this.result.claim.fix) {
-      // Eine Reparatur ohne Änderung ist kein Erfolg (sonst Endlosschleife aus Neuabfragen, ohne dass sich etwas ändert).
-      throw new Error("Die Reparatur der CI hat keine Dateien geändert");
+      // Eine Reparatur ohne Änderung ist kein Fehlschlag (z. B. ein wackelnder Test, der von allein grün wird): Der Server nimmt den
+      // Versuch zurück, startet die CI höchstens einmal je Kopf-Commit neu und kommentiert sonst „bitte ansehen“ (keine Endlosschleife).
+      this.sender.push({ type: "message", text: "Reparatur: Der Agent hat nichts geändert; es wird nichts gepusht" });
+      return { summary: done.summary, fixOutcome: { kind: "up-to-date" } };
     }
     if (pushed.reused) {
       const files = pushed.files ?? [];
