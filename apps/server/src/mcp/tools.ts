@@ -293,15 +293,16 @@ export const TOOLS: readonly McpTool[] = [
       requireProject(ctx, projectId);
       const project = await quine.storage.projects.get(projectId);
       if (!project) throw notFound("Projekt", projectId);
-      const files = await inboxReaderOf(quine).files(project);
+      const { files, stale, ageSeconds, error } = await inboxReaderOf(quine).files(project);
+      const state = stale ? { stale: true, ageSeconds, note: `Veralteter Stand (${ageSeconds} s alt): Die Aktualisierung ist fehlgeschlagen (${error ?? "unbekannt"}).` } : { stale: false, ageSeconds };
       const file = args["file"];
       if (typeof file === "string") {
         if (!isInboxFileName(file)) throw new ApiError(400, "invalid_file", "Ungültiger Dateiname (nur *.md direkt in inbox/)");
         const found = files.find((f) => f.name === file);
         if (!found) throw notFound("Datei", file);
-        return { projectId, file: found.name, size: found.size, content: found.content, tooLarge: found.content === null };
+        return { projectId, ...state, file: found.name, size: found.size, content: found.content, tooLarge: found.content === null };
       }
-      return { projectId, ...slice(files.map((f) => ({ name: f.name, size: f.size })), Number(args["limit"] ?? 50), Number(args["offset"] ?? 0)) };
+      return { projectId, ...state, ...slice(files.map((f) => ({ name: f.name, size: f.size })), Number(args["limit"] ?? 50), Number(args["offset"] ?? 0)) };
     },
   },
   {
