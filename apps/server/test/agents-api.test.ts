@@ -120,6 +120,88 @@ describe("/api/projects/:id/agents", () => {
   });
 });
 
+describe("Verlauf je Agent", () => {
+  type Entry = { field?: string; action: string; old?: string; new?: string; length?: number; by: string; byId: string; at: string };
+  type Hist = { projectId: string; agentId: string; entries: Entry[] };
+  const base = [{ id: "planner", role: "planner" }, { id: "implementer", role: "implementer" }, { id: "reviewer", role: "reviewer" }];
+
+  it("Feld, alt und neu; langer Prompt gekürzt; Bool und Zahl als Zeichenfolge; Unverändertes ohne Eintrag", async () => {
+    const h = await setup();
+    const p = await h.project();
+    await h.api("PUT", `/api/projects/${p.id}/agents`, { agents: base });
+    const long = "x".repeat(500);
+    await h.api("PUT", `/api/projects/${p.id}/agents`, { agents: [base[0], { ...base[1], prompt: long, invokeSkills: true, maxSubagents: 5 }, base[2]] });
+    const r = await h.api<Hist>("GET", `/api/projects/${p.id}/agents/implementer/history`);
+    expect(r.status).toBe(200);
+    expect(r.json.entries.map((e) => e.field).sort()).toEqual(["invokeSkills", "maxSubagents", "prompt"]);
+    const prompt = r.json.entries.find((e) => e.field === "prompt");
+    expect(prompt).toMatchObject({ action: "set", old: "", length: 500 });
+    expect(prompt?.new).toBe(`${"x".repeat(200)}…`);
+    expect(r.json.entries.find((e) => e.field === "invokeSkills")).toMatchObject({ old: "", new: "true" });
+    expect(r.json.entries.find((e) => e.field === "maxSubagents")).toMatchObject({ old: "", new: "5" });
+    // unverändert: kein weiterer Eintrag
+    await h.api("PUT", `/api/projects/${p.id}/agents`, { agents: [base[0], { ...base[1], prompt: long, invokeSkills: true, maxSubagents: 5 }, base[2]] });
+    expect((await h.api<Hist>("GET", `/api/projects/${p.id}/agents/implementer/history`)).json.entries).toHaveLength(3);
+  });
+
+  it("Reset und Löschen; filtert auf den Agenten; neueste zuerst; limit", async () => {
+    const h = await setup();
+    const p = await h.project();
+    await h.api("PUT", `/api/projects/${p.id}/agents`, { agents: [base[0], { ...base[1], focus: "a" }, base[2]] });
+    await h.api("PUT", `/api/projects/${p.id}/agents`, { agents: [base[0], { ...base[1], focus: "b" }, base[2]] });
+    await h.api("POST", `/api/projects/${p.id}/agents/implementer/reset`, { fields: ["focus"] });
+    const r = await h.api<Hist>("GET", `/api/projects/${p.id}/agents/implementer/history`);
+    expect(r.json.entries.map((e) => [e.action, e.old, e.new])).toEqual([["reset", "b", undefined], ["set", "a", "b"], ["set", "", "a"]]);
+    expect((await h.api<Hist>("GET", `/api/projects/${p.id}/agents/implementer/history?limit=1`)).json.entries).toHaveLength(1);
+    expect((await h.api<Hist>("GET", `/api/projects/${p.id}/agents/planner/history`)).json.entries).toEqual([]);
+    await h.api("DELETE", `/api/projects/${p.id}/agents/reviewer`);
+    const del = await h.api<Hist>("GET", `/api/projects/${p.id}/agents/reviewer/history`);
+    expect(del.json.entries).toMatchObject([{ action: "reset" }]);
+    expect(del.json.entries[0]?.field).toBeUndefined();
+  });
+
+  it("Zugangsdaten-Muster in alten Texten: nur die Länge, kein Text", async () => {
+    const h = await setup();
+    const p = await h.project();
+    const secret = `ghp_${"a".repeat(30)}`;
+    // alte Datei aus der Zeit vor der Prüfung: schreibt am Schema vorbei
+    await h.quine.agents.setProjectAgents(p.id, base as never);
+    const own = (await h.quine.agents.projectAgents(p.id)) ?? [];
+    own[1] = { ...own[1], prompt: secret } as never;
+    (h.quine.agents as unknown as { projects: Map<string, unknown> }).projects.set(p.id, own);
+    await h.api("PUT", `/api/projects/${p.id}/agents`, { agents: base });
+    const r = await h.api<Hist>("GET", `/api/projects/${p.id}/agents/implementer/history`);
+    expect(r.json.entries).toMatchObject([{ field: "prompt", action: "reset" }]);
+    expect(JSON.stringify(r.json)).not.toContain("ghp_");
+  });
+
+  it("404 bei unbekanntem Projekt, leere Liste ohne Verlauf; alte Einträge ohne Feld werden geliefert", async () => {
+    const h = await setup();
+    const p = await h.project();
+    expect((await h.api("GET", "/api/projects/gibt-es-nicht/agents/planner/history")).status).toBe(404);
+    expect((await h.api<Hist>("GET", `/api/projects/${p.id}/agents/planner/history`)).json.entries).toEqual([]);
+    await h.quine.settings.recordAgentChanges(p.id, [{ agentId: "planner", action: "set", promptLength: 7 }], undefined);
+    const r = await h.api<Hist>("GET", `/api/projects/${p.id}/agents/planner/history`);
+    expect(r.json.entries).toMatchObject([{ action: "set", length: 7, by: "system" }]);
+    expect(r.json.entries[0]?.field).toBeUndefined();
+  });
+
+  it("die Verlaufs-Route verlangt settings.manage; der allgemeine Verlauf liefert keine Texte", async () => {
+    const h = await setup({ auth: { allowedUsers: ["ada", "bob"] }, env: { QUINE_BOOTSTRAP_ADMIN: "ada" } });
+    Object.assign(authFakeState().accounts, { ada: { subject: "1", login: "ada" }, bob: { subject: "2", login: "bob" } });
+    const admin = (await loginAs(h, "ada")).json;
+    const member = (await loginAs(h, "bob")).json;
+    await h.quine.storage.auth?.users.update(member.user.id, { role: "viewer" });
+    const p = await h.project();
+    const asAdmin = asSession(h, admin.sessionToken);
+    await asAdmin("PUT", `/api/projects/${p.id}/agents`, { agents: [base[0], { ...base[1], prompt: "streng intern" }, base[2]] });
+    expect((await asSession(h, member.sessionToken)("GET", `/api/projects/${p.id}/agents/implementer/history`)).status).toBe(403);
+    expect((await asAdmin("GET", `/api/projects/${p.id}/agents/implementer/history`)).status).toBe(200);
+    const general = await asSession(h, member.sessionToken)("GET", `/api/projects/${p.id}/settings/history`);
+    expect(JSON.stringify(general.json)).not.toContain("streng");
+  });
+});
+
 describe("Rechte", () => {
   it("nur admin (Standards und Projekte)", async () => {
     const h = await setup({ auth: { allowedUsers: ["ada", "bob"] }, env: { QUINE_BOOTSTRAP_ADMIN: "ada" } });
@@ -187,5 +269,100 @@ describe("Kosten je Agent", () => {
     const none = await h.api<{ byRole: unknown[]; byAgent: unknown[] }>("GET", `/api/projects/${p.id}/usage?to=2000-01-01`);
     expect(none.json.byRole).toEqual([]);
     expect(none.json.byAgent).toEqual([]);
+  });
+});
+
+describe("Version der Agentenliste (If-Match)", () => {
+  type Ver = View & { version: string };
+  type DefVer = { defaults: Defaults; version: string };
+  const entries = (v: Ver, name?: string) => v.agents.map((a) => ({ id: a.id, role: a.role, ...(name !== undefined && a.id === "planner" ? { name } : {}) }));
+
+  it("GET liefert version und ETag, stabil bei unveränderter Liste, anders nach Änderung", async () => {
+    const h = await setup();
+    const p = await h.project();
+    const a = await h.api<Ver>("GET", `/api/projects/${p.id}/agents`);
+    const b = await h.api<Ver>("GET", `/api/projects/${p.id}/agents`);
+    expect(a.json.version).toBeTruthy();
+    expect(a.res.headers.get("etag")).toBe(`"${a.json.version}"`);
+    expect(b.json.version).toBe(a.json.version);
+    const put = await h.api<Ver>("PUT", `/api/projects/${p.id}/agents`, { agents: entries(a.json), version: a.json.version });
+    expect(put.status).toBe(200);
+    expect(put.json.version).not.toBe(a.json.version);
+    expect(put.res.headers.get("etag")).toBe(`"${put.json.version}"`);
+    expect((await h.api<Ver>("GET", `/api/projects/${p.id}/agents`)).json.version).toBe(put.json.version);
+  });
+
+  it("PUT mit If-Match: aktuelle Version ok, zweiter Bearbeiter mit alter Version 409 und die Liste bleibt die des ersten", async () => {
+    const h = await setup();
+    const p = await h.project();
+    const url = `/api/projects/${p.id}/agents`;
+    const start = (await h.api<Ver>("GET", url)).json;
+    const first = await h.request<Ver>("PUT", url, { agents: entries(start, "Eins") }, { "if-match": `"${start.version}"` });
+    expect(first.status).toBe(200);
+    const second = await h.request<Err>("PUT", url, { agents: entries(start, "Zwei") }, { "if-match": `W/"${start.version}"` });
+    expect(second.status).toBe(409);
+    expect(second.json.error.code).toBe("agents_changed");
+    const now = (await h.api<Ver>("GET", url)).json;
+    expect(now.agents.find((x) => x.id === "planner")?.name).toBe("Eins");
+    // mit der neuen Version klappt es; `*` passt immer
+    expect((await h.request("PUT", url, { agents: entries(start, "Drei") }, { "if-match": now.version })).status).toBe(200);
+    expect((await h.request("PUT", url, { agents: entries(start, "Vier") }, { "if-match": "*" })).status).toBe(200);
+  });
+
+  it("PUT mit version im Body; ohne Version weiterhin erlaubt; Widerspruch Header/Body ⇒ 400", async () => {
+    const h = await setup();
+    const p = await h.project();
+    const url = `/api/projects/${p.id}/agents`;
+    const v = (await h.api<Ver>("GET", url)).json;
+    const list = entries(v);
+    expect((await h.api<Err>("PUT", url, { agents: list, version: "falsch" })).status).toBe(409);
+    expect((await h.request<Err>("PUT", url, { agents: list, version: v.version }, { "if-match": '"anders"' })).status).toBe(400);
+    expect((await h.api("PUT", url, { agents: list, version: v.version })).status).toBe(200);
+    expect((await h.api("PUT", url, { agents: list })).status).toBe(200);
+  });
+
+  it("gleichzeitige PUTs mit gleicher Version: genau einer 200, einer 409", async () => {
+    const h = await setup();
+    const p = await h.project();
+    const url = `/api/projects/${p.id}/agents`;
+    const v = (await h.api<Ver>("GET", url)).json;
+    const rs = await Promise.all(["A", "B", "C"].map((n) => h.api("PUT", url, { agents: entries(v, n), version: v.version })));
+    expect(rs.map((r) => r.status).sort()).toEqual([200, 409, 409]);
+  });
+
+  it("Projekt ohne eigene Liste hat eine gültige Version; POST und DELETE liefern die neue", async () => {
+    const h = await setup();
+    const p = await h.project();
+    const url = `/api/projects/${p.id}/agents`;
+    const v = (await h.api<Ver>("GET", url)).json;
+    expect(v.inherited).toBe(true);
+    expect(v.version).toBeTruthy();
+    const added = await h.api<Ver>("POST", url, { agent: { id: "dev-2", role: "implementer", name: "Zweiter" } });
+    expect(added.status).toBe(201);
+    expect(added.json.version).not.toBe(v.version);
+    const del = await h.api<Ver>("DELETE", `${url}/dev-2`);
+    expect(del.json.version).toBeTruthy();
+    // Änderung der Standards ändert die Projektversion nicht
+    const before = (await h.api<Ver>("GET", url)).json.version;
+    await h.api("PUT", "/api/agent-defaults", { defaults: { implementer: { model: "opus" } } });
+    expect((await h.api<Ver>("GET", url)).json.version).toBe(before);
+  });
+
+  it("Standards: version/ETag, 409 bei alter Version, ohne Version erlaubt, Widerspruch 400, Parallel", async () => {
+    const h = await setup();
+    const g = await h.api<DefVer>("GET", "/api/agent-defaults");
+    expect(g.res.headers.get("etag")).toBe(`"${g.json.version}"`);
+    const ok = await h.request<DefVer>("PUT", "/api/agent-defaults", { defaults: { implementer: { model: "opus" } } }, { "if-match": `"${g.json.version}"` });
+    expect(ok.status).toBe(200);
+    expect(ok.json.version).not.toBe(g.json.version);
+    const stale = await h.api<Err>("PUT", "/api/agent-defaults", { defaults: { implementer: { model: "sonnet" } }, version: g.json.version });
+    expect(stale.status).toBe(409);
+    expect(stale.json.error.code).toBe("agents_changed");
+    expect(h.quine.agents.getDefaults().implementer.model).toBe("opus");
+    expect((await h.request("PUT", "/api/agent-defaults", { defaults: {}, version: ok.json.version }, { "if-match": '"x"' })).status).toBe(400);
+    expect((await h.api("PUT", "/api/agent-defaults", { defaults: { implementer: { model: "sonnet" } } })).status).toBe(200);
+    const cur = (await h.api<DefVer>("GET", "/api/agent-defaults")).json.version;
+    const rs = await Promise.all(["a", "b"].map((m) => h.api("PUT", "/api/agent-defaults", { defaults: { implementer: { model: m } }, version: cur })));
+    expect(rs.map((r) => r.status).sort()).toEqual([200, 409]);
   });
 });

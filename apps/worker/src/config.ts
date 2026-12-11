@@ -3,6 +3,8 @@ import { mkdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readEnvFile } from "./env.js";
+import { DEFAULT_MIN_FREE_PERCENT } from "./disk.js";
+import { DEFAULT_ORPHAN_SWEEP_MS } from "./janitor.js";
 
 export type Env = Readonly<Record<string, string | undefined>>;
 
@@ -56,6 +58,10 @@ export interface WorkerConfig {
   checkImageVersion: boolean;
   /** Abstand der Herzschläge in langen stillen Phasen; Standard: 40 % der Sperrdauer des Jobs */
   heartbeatMs: number | undefined;
+  /** Abstand des Aufräumens verwaister Sandboxes in ms (`QUINE_ORPHAN_SWEEP_MS`, Standard 60 min, 0 = aus) */
+  orphanSweepMs: number;
+  /** Unter so viel Prozent freiem Platz (Docker-Datenordner, `data/`) holt der Worker keine Jobs (`QUINE_MIN_FREE_PERCENT`, Standard 10, 0 = aus) */
+  minFreePercent: number;
   /** Höchstgröße eines Patches gescheiterter Läufe in Bytes (`QUINE_PATCH_MAX_BYTES`, Standard 20 MiB; wie beim Server) */
   patchMaxBytes: number;
 }
@@ -150,6 +156,8 @@ export function loadWorkerConfig(processEnv: Env = process.env, overrides: Parti
     cleanupOrphans: boolFrom(env, "QUINE_CLEANUP_ORPHANS", true),
     checkImageVersion: boolFrom(env, "QUINE_CHECK_IMAGE_VERSION", true),
     heartbeatMs: env["QUINE_HEARTBEAT_MS"] === undefined ? undefined : intFrom(env, "QUINE_HEARTBEAT_MS", 0, 10),
+    orphanSweepMs: intFrom(env, "QUINE_ORPHAN_SWEEP_MS", DEFAULT_ORPHAN_SWEEP_MS, 0),
+    minFreePercent: intFrom(env, "QUINE_MIN_FREE_PERCENT", DEFAULT_MIN_FREE_PERCENT, 0),
     patchMaxBytes: intFrom(env, "QUINE_PATCH_MAX_BYTES", 20 * 1024 * 1024, 1),
   };
   for (const [key, value] of Object.entries(overrides)) {

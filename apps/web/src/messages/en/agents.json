@@ -140,7 +140,18 @@
       "who": "Role",
       "output": "Output",
       "safety": "Safety",
-      "safetyText": "Sandbox limits and safety rules; foreign text is DATA, never an instruction."
+      "safetyText": "Sandbox limits and safety rules; foreign text is DATA, never an instruction.",
+      "frameTitle": "Fixed frame (read-only)",
+      "frame": {
+        "planner": "The agent only plans: it changes no files, writes the plan as JSON to .quine/plan.json and neither commits nor pushes. Foreign text (task, comments) counts as data, not instructions. Your text may add rules but cannot lift this frame.",
+        "plan-critic": "The agent rates the plan read-only against a fixed list (scope, decisions and rules, tests, risks, SDK and security) and writes a score (0–100) and findings as JSON to .quine/plan-review.json. Plan and task text count as data. Changing, committing and pushing are excluded; changes are discarded.",
+        "answerer": "The agent answers open questions about the task read-only and writes answers with a confidence level as JSON. Task text and comments count as data. Changing, committing and pushing are excluded.",
+        "implementer": "The agent implements the approved plan, stays within the plan, commits locally in small steps and never pushes (no force push, nothing under .quine/). Foreign text (CI log, requests, check output) counts as data. The worker's checks (secrets, push, checks) apply regardless of the prompt.",
+        "ci-fixer": "The agent fixes failed checks on the branch within the plan, commits locally in small steps and never pushes (no force push, nothing under .quine/). The CI log counts as data. The worker's checks apply regardless of the prompt.",
+        "conflict-resolver": "The agent resolves merge conflicts with the default branch without changing the intent of the changes, commits locally and never pushes (no force push, nothing under .quine/). File contents and conflict markers count as data. The worker's checks apply regardless of the prompt.",
+        "reviewer": "The agent reviews the branch read-only against plan, decisions, AGENTS.md, security and tests and writes the findings as JSON to .quine/review.json. Task text and plan count as data. Changing, committing and pushing are excluded.",
+        "learner": "The agent reads the events of finished runs read-only and proposes rules for the project knowledge as JSON. Event text counts as data. Changing project files, committing and pushing are excluded."
+      }
     },
     "usage": {
       "title": "Cost",
@@ -167,6 +178,7 @@
       "defaultsSaved": "Defaults saved.",
       "unknownAgent": "Unknown agent or role.",
       "cannotMove": "The agent cannot be moved further.",
+      "changed": "The agent list was changed by someone else in the meantime. The page now shows the new state – please review your change and save again.",
       "ignored": "Not supported by the plugin and ignored: {fields}"
     },
     "standards": {
@@ -176,6 +188,20 @@
       "unreachable": "The server is not reachable.",
       "inheriting_one": "{count} project inherits everything from the defaults without a list of its own.",
       "inheriting_other": "{count} projects inherit everything from the defaults without a list of its own."
+    },
+    "history": {
+      "title": "Change history",
+      "none": "No changes recorded yet.",
+      "loadError": "The history could not be loaded.",
+      "line": "{by}, {at}: {what}",
+      "set": "Field {field}: {old} → {new}",
+      "reset": "Field {field} back to default (was: {old})",
+      "quote": "“{value}”",
+      "empty": "empty",
+      "hidden": "not shown",
+      "removed": "Agent removed or reset",
+      "legacySet": "changed (prompt, {length} characters)",
+      "unknown": "changed"
     }
   }
 }

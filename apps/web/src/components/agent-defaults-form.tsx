@@ -10,7 +10,7 @@ import type { AgentFields, AgentRoleId, PluginCapabilities } from "@/lib/types";
  * Seite „Agenten-Standards“ (Entscheidung 0036): je Rolle eine Karte mit allen Feldern, ohne Vererbung. Die Standards gelten in jedem
  * Projekt, das ein Feld nicht überschreibt; `inheriting` nennt, wie viele Projekte gar keine eigene Liste haben.
  */
-export function AgentDefaultsForm({ defaults, pluginNames, capabilities, inheriting }: { defaults: Record<AgentRoleId, AgentFields>; pluginNames: string[]; capabilities: Record<string, PluginCapabilities | undefined>; inheriting?: number | undefined }) {
+export function AgentDefaultsForm({ defaults, pluginNames, capabilities, inheriting, version }: { defaults: Record<AgentRoleId, AgentFields>; pluginNames: string[]; capabilities: Record<string, PluginCapabilities | undefined>; inheriting?: number | undefined; version?: string | undefined }) {
   const t = useT();
   return (
     <div className="grid gap-4 lg:grid-cols-2" data-testid="agent-defaults">
@@ -21,7 +21,7 @@ export function AgentDefaultsForm({ defaults, pluginNames, capabilities, inherit
             <CardDescription>{t(`agents.role.${role}.hint`)}</CardDescription>
           </CardHeader>
           <CardContent>
-            <AgentForm mode="defaults" role={role} defaults={defaults[role]} initial={defaults[role]} pluginNames={pluginNames} capabilities={capabilities} otherActive={0} {...(inheriting !== undefined ? { inheriting } : {})} />
+            <AgentForm mode="defaults" role={role} defaults={defaults[role]} initial={defaults[role]} pluginNames={pluginNames} capabilities={capabilities} otherActive={0} version={version} {...(inheriting !== undefined ? { inheriting } : {})} />
           </CardContent>
         </Card>
       ))}
