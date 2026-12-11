@@ -52,7 +52,7 @@ describe("answererPrompt (Entscheidung 0034, Baustein B)", () => {
       agent: { id: "answerer", name: "Beantworter", focus: "Architektur", invokeSkills: true, skills: ["egm-brainstorm"] },
     } as never;
     const p = answererPrompt(task, plans, info, parts, "none", "Q7Z");
-    const order = ["## Role (fixed)", 'in the role "answerer" as agent "Beantworter"', "Your focus: Architektur", "Available skills: egm-brainstorm", "Gelernte Regeln", "## Supplement from the repo (.quine/prompts/answerer.md)", "REPO-TEXT", "## Supplement from the agent (answerer)", "AGENT-ZUSATZ"].map((m) => p.indexOf(m));
+    const order = ["## Role (fixed)", 'in the role "answerer" as agent "Beantworter"', "Your focus: Architektur", "Available skills: egm-brainstorm", "## Learned rules of this project", "## Supplement from the repo (.quine/prompts/answerer.md)", "REPO-TEXT", "## Supplement from the agent (answerer)", "AGENT-ZUSATZ"].map((m) => p.indexOf(m));
     expect(order, p).not.toContain(-1);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
     expect(p.indexOf("Rate honestly")).toBeLessThan(order[0] as number);
@@ -62,7 +62,7 @@ describe("answererPrompt (Entscheidung 0034, Baustein B)", () => {
 
   it("Planer-Verlauf: automatische Antworten sind gekennzeichnet (Sicherheit), Modus auto darf fragen", () => {
     const section = clarificationSection({ mode: "auto", round: 1, maxRounds: 3, canAsk: true, mustAsk: false, unverified: 0, history: [{ ...info.history[0]!, answers: [{ number: 1, text: "Postgres", auto: { confidence: 85, sources: ["SPEC.md"], reason: "" } }] }] }, "N");
-    expect(section).toContain("Antwort (automatisch beantwortet, Sicherheit 85, Quellen: SPEC.md): Postgres");
+    expect(section).toContain("Answer (answered automatically, confidence 85, sources: SPEC.md): Postgres");
     expect(section).toContain(QUESTIONS_FILE);
   });
 });
