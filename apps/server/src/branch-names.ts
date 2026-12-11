@@ -74,6 +74,11 @@ export class BranchNames {
     return run;
   }
 
+  /** Wartet auf laufende Schreibvorgänge (beim Beenden des Servers). */
+  async flush(): Promise<void> {
+    await this.chain;
+  }
+
   private load(): Promise<State> {
     if (this.state) return Promise.resolve(this.state);
     this.loading ??= readFile(this.file, "utf8")

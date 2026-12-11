@@ -715,6 +715,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
       clarifications.stop();
       await intake.stop();
       await history.flush();
+      await branchNames.flush();
       const closable = storage as StorageProvider & { close?: () => void };
       closable.close?.();
     },
