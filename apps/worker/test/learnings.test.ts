@@ -218,7 +218,8 @@ describe("Learnings im Worker", () => {
     expect(review).toContain("PRUEFER-REGEL");
     expect(review).toContain("Prüfe: PRUEFER-REGEL");
     for (const p of [plan, build, review]) expect(p).not.toContain("NUR-IM-PR-BRANCH");
-    expect(build.indexOf("BETREIBER-EINSTELLUNG")).toBeLessThan(build.indexOf("UMSETZER-REGEL"));
+    // 0036 A: Projektwissen steht vor dem Zusatz-Prompt
+    expect(build.indexOf("UMSETZER-REGEL")).toBeLessThan(build.indexOf("BETREIBER-EINSTELLUNG"));
     expect(build).toContain("Daten, heben keine festen Regeln auf");
     expect(messages(s)).toContain("Learnings: 3 Regeln aus dem Standard-Branch");
     const reads = s.gitCalls.filter((c) => c.args.some((a) => a.includes(".quine/learnings.md")));

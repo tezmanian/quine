@@ -160,7 +160,7 @@ describe("Ende-zu-Ende: Aufgabe von der Planung bis zur Prüfung", () => {
     expect(planTask.prompt).toContain("mit E-Mail");
     expect(planTask.prompt).toContain(PLAN_FILE);
     // Ereignisse beim Server, in Reihenfolge
-    expect(runEvents(s, planRun.id).map((e) => e.type)).toEqual(["message", "message", "tool_call", "done"]); // erste Nachricht: Modell und Aufwand des Laufs
+    expect(runEvents(s, planRun.id).map((e) => e.type)).toEqual(["message", "message", "message", "tool_call", "done"]); // erste Nachrichten: Modell und Aufwand, Agent und Hash
     // Plan beim Server
     const plans = (await s.api<Plan[]>("GET", `/api/tasks/${t.id}/plans`)).json;
     expect(plans).toHaveLength(1);
@@ -186,15 +186,16 @@ describe("Ende-zu-Ende: Aufgabe von der Planung bis zur Prüfung", () => {
 
     // Ereignisse des Agenten kommen unverändert an, danach die Dateien aus git status
     const events = runEvents(s, buildRun.id);
-    expect(events.slice(0, 6)).toEqual([
+    expect(events.slice(0, 7)).toEqual([
       { type: "message", text: "Modell: Standard des Agents · Aufwand: Standard des Agents" },
+      { type: "message", text: expect.stringMatching(/^Agent: [a-z-]+ \(Rolle [a-z-]+\) · Konfiguration [0-9a-f]{16}$/) },
       { type: "message", text: "Ich setze um" },
       { type: "tool_call", name: "Write", input: { file_path: "/workspace/src/a.ts" } },
       { type: "file_change", path: "src/a.ts" },
       { type: "usage", tokens: 321 },
       { type: "done", ok: true, summary: "Umgesetzt" },
     ]);
-    expect(events.slice(6)).toEqual([
+    expect(events.slice(7)).toEqual([
       { type: "file_change", path: "src/a.ts" },
       { type: "file_change", path: "neu datei.txt" },
       { type: "file_change", path: "b.ts" }, // Umbenennung: neuer und alter Pfad
@@ -330,7 +331,7 @@ describe("Ende-zu-Ende: Fehler", () => {
     expect(s.outcomes[0]?.outcome).toMatchObject({ kind: "failed", error: "Fehler im Worker: boom" });
     const run = (await s.runsOf(t.id))[0] as Run;
     expect(s.agent.cancelled).toEqual([run.id]);
-    expect(runEvents(s, run.id)).toEqual([{ type: "message", text: "Modell: Standard des Agents · Aufwand: Standard des Agents" }, { type: "message", text: "Anfang" }]); // bereits Gesendetes bleibt
+    expect(runEvents(s, run.id)).toEqual([{ type: "message", text: "Modell: Standard des Agents · Aufwand: Standard des Agents" }, { type: "message", text: expect.stringMatching(/^Agent: [a-z-]+ \(Rolle [a-z-]+\) · Konfiguration [0-9a-f]{16}$/) }, { type: "message", text: "Anfang" }]); // bereits Gesendetes bleibt
     expect(s.sandbox.destroyed).toHaveLength(1);
   });
 
@@ -610,6 +611,7 @@ describe("Ende-zu-Ende: Limit", () => {
     // Das done nach dem Limit wurde nicht mehr gesendet; kein fail, kein complete für den alten Job.
     expect(runEvents(s, firstRun.id)).toEqual([
       { type: "message", text: "Modell: Standard des Agents · Aufwand: Standard des Agents" },
+      { type: "message", text: expect.stringMatching(/^Agent: [a-z-]+ \(Rolle [a-z-]+\) · Konfiguration [0-9a-f]{16}$/) },
       { type: "message", text: "arbeite" },
       { type: "usage", limitHit: true, resetsAt: expect.any(String) },
     ]);

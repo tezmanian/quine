@@ -436,3 +436,47 @@ describe("POST /worker/jobs/:id/fail", () => {
     expect((await h.claim())?.job.attempts).toBe(2);
   });
 });
+
+describe("POST /worker/jobs/:id/skills (Abgleich je Projekt, Entscheidung 0036 A)", () => {
+  type Claimed = { job: { id: string; lockToken: string } };
+  const claimed = async () => {
+    const h = await setup();
+    const p = await h.project({ automation: "semi-auto" });
+    await h.task(p.id);
+    const c = await h.worker<Claimed>("/claim", { kinds: ["plan"] });
+    return { h, p, job: c.json.job };
+  };
+
+  it("speichert die Namen je Projekt; GET /agents gleicht sie ab", async () => {
+    const { h, p, job } = await claimed();
+    const r = await h.worker(`/jobs/${job.id}/skills`, { lockToken: job.lockToken, names: ["test", "lint"], paths: [".claude/skills"], sha: "a".repeat(40) });
+    expect(r.status).toBe(200);
+    const seen = await h.quine.projectSkills.get(p.id);
+    expect(seen).toMatchObject({ names: ["lint", "test"], paths: [".claude/skills"], sha: "a".repeat(40) });
+    const v = await h.api<{ skillSources: { names: string[] } }>("GET", `/api/projects/${p.id}/agents`);
+    expect(v.json.skillSources.names).toEqual(["lint", "test"]);
+  });
+
+  it("verlangt eine gültige Sperre (409) und einen bekannten Job (404)", async () => {
+    const { h, p, job } = await claimed();
+    const bad = await h.worker<ErrorReply>(`/jobs/${job.id}/skills`, { lockToken: "falsch", names: ["x"], paths: [] });
+    expect(bad.status).toBe(409);
+    expect((await h.worker(`/jobs/gibt-es-nicht/skills`, { lockToken: job.lockToken, names: [], paths: [] })).status).toBe(404);
+    expect(await h.quine.projectSkills.get(p.id)).toBeUndefined();
+    expect((await h.worker("/jobs/x/skills", {}, "falsch")).status).toBe(401);
+  });
+
+  it.each([
+    [{ names: ["../etc"], paths: [] }],
+    [{ names: ["a b"], paths: [] }],
+    [{ names: ["ok"], paths: ["../out"] }],
+    [{ names: Array.from({ length: 101 }, (_, i) => `s${i}`), paths: [] }],
+    [{ names: [], paths: [], extra: 1 }],
+    [{ names: [], paths: [], sha: "xyz" }],
+  ])("400 bei ungültiger Meldung %j", async (body) => {
+    const { h, p, job } = await claimed();
+    const r = await h.worker(`/jobs/${job.id}/skills`, { lockToken: job.lockToken, ...body });
+    expect(r.status).toBe(400);
+    expect(await h.quine.projectSkills.get(p.id)).toBeUndefined();
+  });
+});

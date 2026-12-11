@@ -66,6 +66,19 @@ export const pluginManifestSchema = z
       })
       .strict(),
     configSchema: z.record(z.unknown()).optional(),
+    /**
+     * Fähigkeiten eines Agent-Plugins (Entscheidung 0036, Abschnitt 8): Muster der Modellnamen, Aufwandsstufen, Skills, Subagents.
+     * Nur Auskunft für Server und Web-UI; der SDK-Typ `PluginManifest` bleibt unverändert.
+     */
+    capabilities: z
+      .object({
+        models: z.array(z.string().max(300)).max(20).optional(),
+        efforts: z.array(z.string().max(20)).max(10).optional(),
+        skills: z.boolean().optional(),
+        subagents: z.boolean().optional(),
+      })
+      .strict()
+      .optional(),
     mcp: z
       .object({
         command: nonEmpty,
