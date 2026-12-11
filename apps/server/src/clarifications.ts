@@ -16,6 +16,11 @@ import type { EventQueue, TaskWorkflow } from "./workflow.js";
  * Fragen, schreibt sie als Kommentar ins Ticket und setzt die Aufgabe auf `waiting-for-info` („Rückfrage“). Berechtigte antworten
  * im Ticket oder in der Web-UI; die erste gültige Antwort (oder `/quine weiter`) führt zurück nach `planning`.
  *
+ * Baustein B (Modus `auto`): Stellt der Planer Fragen, beantwortet ein Agent der Rolle `answerer` sie (nur lesend, Ergebnis
+ * `answers.json`) mit Begründung, Quellen und Sicherheit 0–100. Ab `planning.qa.autoThreshold` und ohne `requiresHuman` plant Quine
+ * direkt weiter (Kommentar im Ticket); sonst fällt die Runde auf den Menschen zurück (`waiting-for-info`). Ein Widerspruch eines
+ * Berechtigten (`3: nein, …`) gilt als neue Antwort und löst vor der Freigabe `replan` aus.
+ *
  * Der Verlauf liegt nur beim Server in `<dataDir>/clarifications.json`. Alles Fremde (Antworten, Fragen, Annahmen) ist Text von außen
  * und wird mit `sanitizeText` entschärft, bevor es gespeichert oder weitergegeben wird.
  */
@@ -54,6 +59,64 @@ export function parseQuestionsFile(value: unknown): { ok: true; data: QuestionsF
   const parsed = questionsFileSchema.safeParse(value);
   if (parsed.success) return { ok: true, data: parsed.data };
   return { ok: false, issues: parsed.error.issues.map((i) => `${i.path.join(".") || "(Wurzel)"}: ${i.message}`) };
+}
+
+// ---- Ergebnisdatei des Beantworters (`answers.json`) ---------------------------------
+
+export const MAX_REASON_TEXT = 1000;
+export const MAX_SOURCES = 10;
+export const MAX_SOURCE_TEXT = 200;
+
+export interface AnswerResultItem {
+  number: number;
+  answer: string;
+  reason: string;
+  sources: string[];
+  /** Sicherheit 0–100 (ganze Zahl); fehlt oder ist ungültig: 0 */
+  confidence: number;
+  requiresHuman: boolean;
+  /** Der Agent meldet, dass sich Quellen widersprechen */
+  contradiction: boolean;
+}
+
+const answerResultItemSchema = z.object({
+  number: z.number().int().min(1).max(1000),
+  answer: z.string(),
+  reason: z.string().default(""),
+  sources: z.array(z.string()).default([]),
+  confidence: z.unknown().optional(),
+  requiresHuman: z.boolean().default(false),
+  contradiction: z.boolean().default(false),
+});
+
+/**
+ * Inhalt von `/workspace/.quine/answers.json` (`{ "answers": [ … ] }`) prüfen und entschärfen. Nie werfen: Unlesbare Einträge entfallen,
+ * eine ungültige Sicherheit zählt 0, je Nummer gilt der Eintrag mit der höchsten Sicherheit. Der Aufrufer ordnet die Nummern den Fragen zu.
+ */
+export function parseAnswersFile(value: unknown): AnswerResultItem[] {
+  const list = typeof value === "object" && value !== null ? (value as { answers?: unknown }).answers : undefined;
+  if (!Array.isArray(list)) return [];
+  const out = new Map<number, AnswerResultItem>();
+  for (const raw of list.slice(0, MAX_QUESTIONS * 2)) {
+    const parsed = answerResultItemSchema.safeParse(raw);
+    if (!parsed.success) continue;
+    const answer = sanitizeText(parsed.data.answer, MAX_ANSWER_TEXT);
+    if (answer === "") continue;
+    const c = parsed.data.confidence;
+    const confidence = typeof c === "number" && Number.isInteger(c) && c >= 0 && c <= 100 ? c : 0;
+    const item: AnswerResultItem = {
+      number: parsed.data.number,
+      answer,
+      reason: sanitizeText(parsed.data.reason, MAX_REASON_TEXT),
+      sources: parsed.data.sources.map((x) => sanitizeLine(x, MAX_SOURCE_TEXT)).filter((x) => x !== "").slice(0, MAX_SOURCES),
+      confidence,
+      requiresHuman: parsed.data.requiresHuman,
+      contradiction: parsed.data.contradiction,
+    };
+    const before = out.get(item.number);
+    if (!before || before.confidence < item.confidence) out.set(item.number, item);
+  }
+  return [...out.values()].sort((a, b) => a.number - b.number);
 }
 
 // ---- Entschärfung ----------------------------------------------------------------
@@ -190,7 +253,7 @@ export function parseAnswerComment(body: string, valid: readonly number[]): { an
 
 // ---- Datenmodell ---------------------------------------------------------------------
 
-export type RoundState = "open" | "answered" | "proceeded" | "timeout" | "cancelled" | "closed";
+export type RoundState = "open" | "auto" | "answered" | "proceeded" | "timeout" | "cancelled" | "closed";
 
 export interface QuestionItem {
   number: number;
@@ -204,9 +267,24 @@ export interface AnswerItem {
   number: number | null;
   text: string;
   by: string;
-  via: "ticket" | "web";
+  via: "ticket" | "web" | "auto";
   at: string;
   commentId?: string;
+  /** Nur bei `via` = `auto`: Sicherheit 0–100, Quellen und Begründung des Beantworters */
+  confidence?: number;
+  sources?: string[];
+  reason?: string;
+}
+
+/** Der Beantworter der Runde (Modus `auto`): je Agent ein Job nacheinander */
+export interface AutoAgent {
+  id: string;
+  state: "pending" | "claimed" | "done" | "failed";
+  results: AnswerResultItem[];
+}
+
+export interface AutoState {
+  agents: AutoAgent[];
 }
 
 export interface RoundEntry {
@@ -229,6 +307,14 @@ export interface RoundEntry {
   seen: string[];
   /** Kommentare nicht berechtigter Personen: nur gezählt, nie weitergegeben */
   unverified: number;
+  /** Modus `auto`: Zustand der automatischen Beantwortung (bleibt nach der Entscheidung als Herkunft stehen) */
+  auto?: AutoState;
+  /** Antworten des Beantworters unter der Schwelle: nur Vorschläge, zählen nicht als Antwort */
+  suggestions: AnswerItem[];
+  /** Ein Widerspruch im Ticket wartet noch auf die Neuplanung */
+  objection?: boolean;
+  /** Hinweis zur Runde: `no-answerer` (Modus auto, aber kein Agent aktiv), `failed` (Lauf des Beantworters gescheitert) */
+  note?: "no-answerer" | "failed";
 }
 
 export interface TaskEntry {
@@ -242,7 +328,29 @@ export interface TaskEntry {
 }
 
 const questionItem = z.object({ number: z.number().int(), text: z.string(), options: z.array(z.string()), assumption: z.string(), requiresHuman: z.boolean() });
-const answerItem = z.object({ number: z.number().int().nullable(), text: z.string(), by: z.string(), via: z.enum(["ticket", "web"]), at: z.string(), commentId: z.string().optional() });
+const answerItem = z.object({
+  number: z.number().int().nullable(),
+  text: z.string(),
+  by: z.string(),
+  via: z.enum(["ticket", "web", "auto"]),
+  at: z.string(),
+  commentId: z.string().optional(),
+  confidence: z.number().int().min(0).max(100).optional(),
+  sources: z.array(z.string()).optional(),
+  reason: z.string().optional(),
+});
+const answerResultItem = z.object({
+  number: z.number().int(),
+  answer: z.string(),
+  reason: z.string().default(""),
+  sources: z.array(z.string()).default([]),
+  confidence: z.number().int().min(0).max(100).default(0),
+  requiresHuman: z.boolean().default(false),
+  contradiction: z.boolean().default(false),
+});
+const autoState = z.object({
+  agents: z.array(z.object({ id: z.string(), state: z.enum(["pending", "claimed", "done", "failed"]), results: z.array(answerResultItem).default([]) })),
+});
 const roundEntry = z.object({
   n: z.number().int(),
   askedAt: z.string(),
@@ -251,13 +359,17 @@ const roundEntry = z.object({
   remindedAt: z.string().optional(),
   questions: z.array(questionItem),
   answers: z.array(answerItem),
-  state: z.enum(["open", "answered", "proceeded", "timeout", "cancelled", "closed"]),
+  state: z.enum(["open", "auto", "answered", "proceeded", "timeout", "cancelled", "closed"]),
   resolvedAt: z.string().optional(),
   resolvedBy: z.string().optional(),
   commentId: z.string().optional(),
   postedHash: z.string().optional(),
   seen: z.array(z.string()).default([]),
   unverified: z.number().int().default(0),
+  auto: autoState.optional(),
+  suggestions: z.array(answerItem).default([]),
+  objection: z.boolean().optional(),
+  note: z.enum(["no-answerer", "failed"]).optional(),
 });
 export const taskEntrySchema = z.object({
   resumeFrom: z.enum(["triage", "planning"]),
@@ -299,7 +411,8 @@ export function questionsComment(task: Pick<Task, "id">, round: RoundEntry, maxR
     return lines.join("\n");
   });
   const head = `## Rückfrage (Runde ${round.n} von ${maxRounds})\n\nBevor ein Plan entsteht, braucht Quine Angaben:`;
-  return `${head}\n\n${items.join("\n\n")}\n\n${howToAnswer(url(webPublicUrl, task))}\n\n${marker("question", task.id)}`;
+  const note = round.note === "no-answerer" ? "Hinweis: Der Modus „automatisch beantworten“ ist gewählt, aber es ist kein Agent der Rolle answerer aktiv; die Fragen gehen an Menschen.\n\n" : "";
+  return `${head}\n\n${note}${items.join("\n\n")}\n\n${howToAnswer(url(webPublicUrl, task))}\n\n${marker("question", task.id)}`;
 }
 
 export function reminderComment(task: Pick<Task, "id">, round: RoundEntry, days: number, webPublicUrl: string): string {
@@ -311,6 +424,61 @@ export function proceedComment(task: Pick<Task, "id">, round: RoundEntry, kind: 
   const why = kind === "timeout" ? "Die Frist für Antworten ist abgelaufen." : `${by === undefined ? "Jemand" : sanitizeLine(by, 100)} hat „weiter“ gewählt.`;
   const assumptions = round.questions.filter((q) => !round.answers.some((a) => a.number === q.number)).map((q) => `${q.number}. ${q.assumption === "" ? "keine Annahme" : sanitizeLine(q.assumption, MAX_ASSUMPTION_TEXT)}`);
   return `## Weiter mit Annahmen (Runde ${round.n})\n\n${why} Quine plant mit diesen Annahmen weiter:\n\n${assumptions.length === 0 ? "–" : assumptions.join("\n")}\n\n${marker("question-proceed", task.id)}`;
+}
+
+/** Eine Antwort des Beantworters als Zeilen: Text, Sicherheit, Begründung, Quellen (alles entschärft) */
+function autoAnswerLines(a: AnswerItem, label: string): string[] {
+  const lines = [`   - ${label}: ${sanitizeLine(a.text, MAX_ANSWER_TEXT)} (Sicherheit ${a.confidence ?? 0})`];
+  if (a.reason !== undefined && a.reason !== "") lines.push(`   - Begründung: ${sanitizeLine(a.reason, MAX_REASON_TEXT)}`);
+  lines.push(`   - Quelle: ${a.sources === undefined || a.sources.length === 0 ? "keine genannt" : a.sources.map((x) => sanitizeLine(x, MAX_SOURCE_TEXT)).join(", ")}`);
+  return lines;
+}
+
+/** Kommentar `Beantwortet durch Quine`: Alle Fragen der Runde hat der Beantworter sicher genug beantwortet; Quine plant weiter. */
+export function autoAnsweredComment(task: Pick<Task, "id">, round: RoundEntry, webPublicUrl: string): string {
+  const items = round.questions.map((q) => {
+    const a = round.answers.find((x) => x.number === q.number);
+    const lines = [`${q.number}. ${sanitizeLine(q.text, MAX_QUESTION_TEXT)}`];
+    if (a) lines.push(...autoAnswerLines(a, "Beantwortet durch Quine"));
+    return lines.join("\n");
+  });
+  const head = `## Beantwortet durch Quine (Runde ${round.n})\n\nEin Agent hat die Fragen der Planung beantwortet; Quine plant damit weiter.`;
+  const tail = `Widerspruch: Berechtigte können im Ticket mit \`3: nein, …\` (Nummer der Frage) widersprechen. Das gilt als neue Antwort; solange der Plan nicht freigegeben ist, wird er neu erstellt. Nach der Freigabe wirkt ein Widerspruch nicht mehr.\n\nAufgabe in der Web-UI: ${url(webPublicUrl, task)}`;
+  return `${head}\n\n${items.join("\n\n")}\n\n${tail}\n\n${marker("question-auto", task.id)}`;
+}
+
+/** Kommentar mit Rückfall auf den Menschen: Automatisch Beantwortetes, Vorschläge unter der Schwelle und die offenen Fragen. */
+export function autoFallbackComment(task: Pick<Task, "id">, round: RoundEntry, maxRounds: number, threshold: number, webPublicUrl: string): string {
+  const head = `## Rückfrage (Runde ${round.n} von ${maxRounds})\n\nBevor ein Plan entsteht, braucht Quine Angaben:`;
+  const notes: string[] = [];
+  if (round.note === "failed") notes.push("Hinweis: Der automatische Lauf des Beantworters ist fehlgeschlagen; die Fragen gehen an Menschen.");
+  const answered = round.answers.filter((a) => a.via === "auto");
+  const sections: string[] = [];
+  if (answered.length > 0) {
+    sections.push(`Automatisch beantwortet (Sicherheit mindestens ${threshold}):\n\n${answered.map((a) => `${a.number}. ${sanitizeLine(round.questions.find((q) => q.number === a.number)?.text ?? "", MAX_QUESTION_TEXT)}\n${autoAnswerLines(a, "Beantwortet durch Quine").join("\n")}`).join("\n\n")}`);
+  }
+  const open = round.questions.filter((q) => !round.answers.some((a) => a.number === q.number));
+  const items = open.map((q) => {
+    const lines = [`${q.number}. ${sanitizeLine(q.text, MAX_QUESTION_TEXT)}`];
+    if (q.options.length > 0) lines.push(`   - Antwortmöglichkeiten: ${q.options.map((o) => sanitizeLine(o, MAX_OPTION_TEXT)).join(" | ")}`);
+    const suggestion = round.suggestions.find((x) => x.number === q.number);
+    if (suggestion) lines.push(...autoAnswerLines(suggestion, "Vorschlag von Quine (zu unsicher)"));
+    lines.push(`   - Annahme ohne Antwort: ${q.assumption === "" ? "keine" : sanitizeLine(q.assumption, MAX_ASSUMPTION_TEXT)}`);
+    if (q.requiresHuman) lines.push("   - Nur ein Mensch darf diese Frage beantworten (keine Frist).");
+    return lines.join("\n");
+  });
+  sections.push(`Offene Fragen:\n\n${items.join("\n\n")}`);
+  return `${head}\n\n${[...notes, ...sections].join("\n\n")}\n\n${howToAnswer(url(webPublicUrl, task))}\n\n${marker("question", task.id)}`;
+}
+
+/** Hinweis: Widerspruch nach der Freigabe wirkt nicht mehr */
+export function lateObjectionComment(task: Pick<Task, "id">): string {
+  return `## Widerspruch nach der Freigabe\n\nDer Plan ist schon freigegeben; der Widerspruch ändert ihn nicht mehr. Wer den Plan korrigieren will, lehnt ihn ab bzw. startet die Planung neu, oder korrigiert den Pull Request.\n\n${marker("question-objection-late", task.id)}`;
+}
+
+/** Vermerk: Ein Widerspruch führt zur Neuplanung */
+export function objectionComment(task: Pick<Task, "id">, numbers: readonly number[]): string {
+  return `## Widerspruch angenommen\n\nDie Antwort zu Frage ${numbers.join(", ")} wurde geändert. Der Plan war noch nicht freigegeben und wird neu erstellt.\n\n${marker("question-objection", task.id)}`;
 }
 
 /** Spiegelung einer Antwort aus der Web-UI ins Ticket (entschärft; mit Marker, zählt dort nie als Antwort) */
@@ -325,12 +493,12 @@ export interface HistoryRound {
   round: number;
   resolution: "open" | "answers" | "proceed" | "timeout" | "cancelled";
   questions: QuestionItem[];
-  answers: { number: number | null; text: string }[];
+  answers: { number: number | null; text: string; auto?: { confidence: number; sources: string[]; reason: string } }[];
 }
 
 /** Verlauf der Klärung für den Planer (nur Antworten Berechtigter sind überhaupt gespeichert) */
 export interface ClarificationClaim {
-  mode: "off" | "ask" | "always";
+  mode: "off" | "ask" | "always" | "auto";
   /** Runden, die in dieser Planung schon gefragt wurden */
   round: number;
   maxRounds: number;
@@ -346,19 +514,30 @@ export interface ClarificationClaim {
 export interface ClarificationView {
   open: boolean;
   /** Offene Runde (falls es eine gibt) */
-  round?: { n: number; askedAt: string; questions: QuestionItem[]; remindedAt?: string };
+  round?: { n: number; askedAt: string; questions: QuestionItem[]; remindedAt?: string; suggestions: HistoryAnswer[] };
+  /** Modus auto: Die Antworten des Beantworters stehen noch aus */
+  answering?: boolean;
   history: (HistoryRound & { askedAt: string; resolvedAt?: string })[];
   maxRounds: number;
   unverified: number;
 }
 
-const resolutionOf = (state: RoundState): HistoryRound["resolution"] => (state === "answered" ? "answers" : state === "proceeded" ? "proceed" : state === "timeout" ? "timeout" : state === "cancelled" ? "cancelled" : state === "open" ? "open" : "answers");
+const resolutionOf = (state: RoundState): HistoryRound["resolution"] => (state === "answered" ? "answers" : state === "proceeded" ? "proceed" : state === "timeout" ? "timeout" : state === "cancelled" ? "cancelled" : state === "open" || state === "auto" ? "open" : "answers");
+
+export type HistoryAnswer = HistoryRound["answers"][number];
+const historyAnswer = (a: AnswerItem): HistoryAnswer => ({
+  number: a.number,
+  text: a.text,
+  ...(a.via === "auto" ? { auto: { confidence: a.confidence ?? 0, sources: a.sources ?? [], reason: a.reason ?? "" } } : {}),
+});
 
 export interface QaSettings {
-  mode: "off" | "ask" | "always";
+  mode: "off" | "ask" | "always" | "auto";
   maxRounds: number;
   remindAfterDays: number;
   timeoutDays: number;
+  /** Modus auto: Sicherheit, ab der eine Antwort ohne Mensch gilt */
+  autoThreshold: number;
 }
 
 /** Berechtigung im Ticket: `requesters` und `approvers` (Kleinschreibung), Bot-Konten und Quine selbst nie */
@@ -385,6 +564,7 @@ const DEFS = {
   maxRounds: REGISTRY.find((d): d is IntSettingDef => d.key === "planning.qa.maxRounds" && d.type === "int"),
   remind: REGISTRY.find((d): d is IntSettingDef => d.key === "planning.qa.remindAfterDays" && d.type === "int"),
   timeout: REGISTRY.find((d): d is IntSettingDef => d.key === "planning.qa.timeoutDays" && d.type === "int"),
+  threshold: REGISTRY.find((d): d is IntSettingDef => d.key === "planning.qa.autoThreshold" && d.type === "int"),
 };
 
 export interface ClarificationsDeps {
@@ -399,6 +579,8 @@ export interface ClarificationsDeps {
   /** Seit wann ist die Aufgabe pausiert (ISO-Zeit), sonst `undefined`? Die Pause hält Erinnerung und Frist an. */
   taskPausedSince?: (taskId: Id) => string | undefined;
   isProjectPaused?: (projectId: Id) => boolean;
+  /** Kennungen der aktiven Agenten der Rolle `answerer` im Projekt (Modus auto); leer: es gibt keinen Beantworter */
+  answerers?: (projectId: Id) => string[];
 }
 
 /** Anbindung ans Ticket (kommt von der Ticket-Annahme; sie entsteht nach diesem Dienst) */
@@ -440,6 +622,7 @@ export class Clarifications {
       maxRounds: DEFS.maxRounds ? s.resolve(DEFS.maxRounds, projectId).value : 3,
       remindAfterDays: DEFS.remind ? s.resolve(DEFS.remind, projectId).value : 3,
       timeoutDays: DEFS.timeout ? s.resolve(DEFS.timeout, projectId).value : 14,
+      autoThreshold: DEFS.threshold ? s.resolve(DEFS.threshold, projectId).value : 70,
     };
   }
 
@@ -568,7 +751,7 @@ export class Clarifications {
       round: r.n,
       resolution: resolutionOf(r.state),
       questions: r.questions,
-      answers: r.answers.map((a) => ({ number: a.number, text: a.text })),
+      answers: r.answers.map(historyAnswer),
     }));
     return {
       mode: qa.mode,
@@ -588,14 +771,15 @@ export class Clarifications {
     const open = this.last(entry)?.state === "open" ? this.last(entry) : undefined;
     return {
       open: open !== undefined,
-      ...(open ? { round: { n: open.n, askedAt: open.askedAt, questions: open.questions, ...(open.remindedAt ? { remindedAt: open.remindedAt } : {}) } } : {}),
+      ...(open ? { round: { n: open.n, askedAt: open.askedAt, questions: open.questions, suggestions: open.suggestions.map(historyAnswer), ...(open.remindedAt ? { remindedAt: open.remindedAt } : {}) } } : {}),
+      ...(this.last(entry)?.state === "auto" ? { answering: true } : {}),
       history: entry.rounds.map((r) => ({
         round: r.n,
         askedAt: r.askedAt,
         ...(r.resolvedAt ? { resolvedAt: r.resolvedAt } : {}),
         resolution: resolutionOf(r.state),
         questions: r.questions,
-        answers: r.answers.map((a) => ({ number: a.number, text: a.text })),
+        answers: r.answers.map(historyAnswer),
       })),
       maxRounds: this.qa(task.projectId).maxRounds,
       unverified: entry.rounds.reduce((n, r) => n + r.unverified, 0),
@@ -628,11 +812,30 @@ export class Clarifications {
       assumption: sanitizeText(q.assumption, MAX_ASSUMPTION_TEXT),
       requiresHuman: q.requiresHuman,
     }));
-    await this.deps.workflow.apply(tx, task.id, "need-info", out, "Rückfrage des Planers");
+    // Modus auto: Ein Beantworter (je aktivem Agenten ein Job) antwortet; die Aufgabe bleibt in `planning`. Ohne aktiven Agenten und wenn
+    // nur Fragen für Menschen da sind, verhält sich auto wie ask.
+    let agentIds: string[] = [];
+    let note: RoundEntry["note"];
+    if (qa.mode === "auto" && questions.some((q) => !q.requiresHuman)) {
+      agentIds = this.deps.answerers?.(task.projectId) ?? [];
+      if (agentIds.length === 0) {
+        note = "no-answerer";
+        this.deps.log.warn("planning.qa.mode = auto, aber kein Agent der Rolle answerer ist aktiv: Fragen gehen an Menschen (wie ask)", { taskId: task.id });
+      }
+    }
+    const auto = agentIds.length > 0;
+    if (!auto) await this.deps.workflow.apply(tx, task.id, "need-info", out, "Rückfrage des Planers");
     const entry: TaskEntry = state.tasks[task.id] ?? { resumeFrom: "planning", ownLogins: [], base: 0, rounds: [] };
     entry.resumeFrom = "planning";
-    for (const r of entry.rounds) if (r.state === "open") r.state = "closed"; // überholt
-    const round: RoundEntry = { n: entry.rounds.length + 1, askedAt: now, clockStart: now, questions, answers: [], state: "open", seen: [], unverified: 0 };
+    for (const r of entry.rounds) if (r.state === "open" || r.state === "auto") r.state = "closed"; // überholt
+    const round: RoundEntry = { n: entry.rounds.length + 1, askedAt: now, clockStart: now, questions, answers: [], state: auto ? "auto" : "open", seen: [], unverified: 0, suggestions: [], ...(note ? { note } : {}), ...(auto ? { auto: { agents: agentIds.map((id) => ({ id, state: "pending" as const, results: [] })) } } : {}) };
+    if (auto) {
+      entry.rounds.push(round);
+      state.tasks[task.id] = entry;
+      delete state.invalid[task.id];
+      await this.persist();
+      return async () => undefined;
+    }
     const body = questionsComment(task, round, qa.maxRounds, this.deps.webPublicUrl);
     round.postedHash = hash(body);
     entry.rounds.push(round);
@@ -654,6 +857,162 @@ export class Clarifications {
     if (!entry || entry.base === entry.rounds.length) return;
     entry.base = entry.rounds.length;
     await this.persist();
+  }
+
+  /** Ein plan-Job beginnt mit dem aktuellen Verlauf: Ein Widerspruch, der schon darin steht, braucht keine Neuplanung mehr. */
+  async planStarted(taskId: Id): Promise<void> {
+    const round = this.last((await this.load()).tasks[taskId]);
+    if (!round?.objection) return;
+    round.objection = false;
+    await this.persist();
+  }
+
+  // ---- Automatische Antworten (Entscheidung 0034, Baustein B) ----------------------------------
+
+  private autoRound(entry: TaskEntry | undefined, n?: number): RoundEntry | undefined {
+    const round = n === undefined ? this.last(entry) : entry?.rounds.find((r) => r.n === n);
+    return round?.state === "auto" && round.auto ? round : undefined;
+  }
+
+  /** Antwortet gerade ein Beantworter (der Planer wartet dann)? */
+  async isAnswering(taskId: Id): Promise<boolean> {
+    return this.autoRound((await this.load()).tasks[taskId]) !== undefined;
+  }
+
+  /** Der nächste Agent der Runde, für den noch ein Job zu vergeben ist (Nummer ab 1) */
+  async pendingAnswerer(taskId: Id): Promise<{ round: number; agent: number; agents: number } | undefined> {
+    const round = this.autoRound((await this.load()).tasks[taskId]);
+    if (!round?.auto || round.auto.agents.some((a) => a.state === "claimed")) return undefined;
+    const index = round.auto.agents.findIndex((a) => a.state === "pending");
+    return index < 0 ? undefined : { round: round.n, agent: index + 1, agents: round.auto.agents.length };
+  }
+
+  /** Ist der Job noch gültig (Runde läuft noch, Agent noch nicht fertig)? */
+  async isCurrentAnswerer(taskId: Id, a: { round: number; agent: number }): Promise<boolean> {
+    const round = this.autoRound((await this.load()).tasks[taskId], a.round);
+    const state = round?.auto?.agents[a.agent - 1]?.state;
+    return state === "pending" || state === "claimed";
+  }
+
+  /** Der Job ist vergeben: nicht noch einmal einstellen (auch nicht, wenn er scheitert und wiederholt wird) */
+  async answererClaimed(taskId: Id, a: { round: number; agent: number }): Promise<void> {
+    await this.exclusive(async () => {
+      const agent = this.autoRound((await this.load()).tasks[taskId], a.round)?.auto?.agents[a.agent - 1];
+      if (agent?.state !== "pending") return;
+      agent.state = "claimed";
+      await this.persist();
+    });
+  }
+
+  /** Was der Beantworter sieht: die Fragen der Runde (ohne die, die nur ein Mensch beantwortet) und der bisherige Verlauf als Daten */
+  async answererView(taskId: Id, a: { round: number; agent: number }): Promise<AnswererClaim | undefined> {
+    const entry = (await this.load()).tasks[taskId];
+    const round = this.autoRound(entry, a.round);
+    if (!entry || !round?.auto) return undefined;
+    const questions = round.questions.filter((q) => !q.requiresHuman);
+    return {
+      round: round.n,
+      agent: a.agent,
+      agents: round.auto.agents.length,
+      questions: questions.map((q) => ({ number: q.number, text: q.text, options: q.options, assumption: q.assumption })),
+      history: entry.rounds.filter((r) => r.n !== round.n).map((r) => ({ round: r.n, resolution: resolutionOf(r.state), questions: r.questions, answers: r.answers.map(historyAnswer) })),
+    };
+  }
+
+  /** Ergebnis `answers.json` eines Beantworter-Jobs. Wartet auf weitere Agenten, bis alle fertig sind; danach die Entscheidung. */
+  async answererComplete(input: { taskId: Id; round: number; agent: number; raw: unknown }): Promise<void> {
+    const items = parseAnswersFile(input.raw);
+    await this.exclusive(async () => {
+      const round = this.autoRound((await this.load()).tasks[input.taskId], input.round);
+      const agent = round?.auto?.agents[input.agent - 1];
+      if (!round || !agent || agent.state === "done" || agent.state === "failed") return; // idempotent
+      agent.results = items.filter((i) => round.questions.some((q) => q.number === i.number && !q.requiresHuman));
+      agent.state = "done";
+      await this.persist();
+      await this.decideAuto(input.taskId, round.n);
+    });
+  }
+
+  /** Der Beantworter-Job ist gescheitert (nach Wiederholungen): Rückfall auf den Menschen, sobald alle Agenten fertig sind */
+  async answererFailed(input: { taskId: Id; round: number; agent: number; error: string }): Promise<void> {
+    await this.exclusive(async () => {
+      const round = this.autoRound((await this.load()).tasks[input.taskId], input.round);
+      const agent = round?.auto?.agents[input.agent - 1];
+      if (!round || !agent || agent.state === "done" || agent.state === "failed") return;
+      this.deps.log.warn("Beantworter-Lauf gescheitert: Rückfall auf den Menschen", { taskId: input.taskId, round: round.n, message: input.error.split("\n")[0] });
+      agent.state = "failed";
+      await this.persist();
+      await this.decideAuto(input.taskId, round.n);
+    });
+  }
+
+  /**
+   * Entscheidung nach den Antworten (innerhalb von `exclusive`): je Frage gewinnt die höchste Sicherheit; widersprechen sich zwei
+   * Antworten (gemeldet oder verschiedene Antwortoptionen), geht die Frage an den Menschen. Alle sicher genug: Antworten gelten, die
+   * Planung geht weiter. Sonst Rückfall: nur die unsicheren Fragen bleiben offen (`waiting-for-info`).
+   */
+  private async decideAuto(taskId: Id, n: number): Promise<void> {
+    const entry = (await this.load()).tasks[taskId];
+    const round = this.autoRound(entry, n);
+    if (!entry || !round?.auto || round.auto.agents.some((a) => a.state === "pending" || a.state === "claimed")) return;
+    const task = await this.deps.uow.read.tasks.get(taskId);
+    if (task?.status !== "planning") return; // abgebrochen o. Ä.: `onStatus` schließt die Runde
+    const qa = this.qa(task.projectId);
+    const reports = round.auto.agents.filter((a) => a.state === "done");
+    const at = this.deps.now().toISOString();
+    const accepted: AnswerItem[] = [];
+    const suggestions: AnswerItem[] = [];
+    for (const q of round.questions) {
+      if (q.requiresHuman) continue;
+      const items = reports.flatMap((a) => a.results.filter((r) => r.number === q.number));
+      const best = [...items].sort((x, y) => y.confidence - x.confidence)[0];
+      if (!best) continue;
+      const item: AnswerItem = { number: q.number, text: best.answer, by: "quine:answerer", via: "auto", at, confidence: best.confidence, sources: best.sources, reason: best.reason };
+      const sure = best.confidence >= qa.autoThreshold && !best.requiresHuman && !items.some((i) => i.contradiction) && !optionsDiffer(q, items);
+      (sure ? accepted : suggestions).push(item);
+    }
+    if (reports.length === 0) round.note = "failed";
+    if (accepted.length === round.questions.length) {
+      round.answers = accepted;
+      round.suggestions = [];
+      round.state = "answered";
+      round.resolvedAt = at;
+      round.resolvedBy = "quine:answerer";
+      const body = autoAnsweredComment(task, round, this.deps.webPublicUrl);
+      round.postedHash = hash(body);
+      await this.persist();
+      await this.postComment(taskId, `auto:${taskId}:${n}`, body);
+      return;
+    }
+    const applied = await this.deps.uow.run(async (tx, out) => {
+      const current = await tx.tasks.get(taskId);
+      if (current?.status !== "planning") return undefined;
+      return this.deps.workflow.tryApply(tx, taskId, "need-info", out, "Rückfrage: Antworten des Beantworters unsicher");
+    });
+    if (!applied) return;
+    round.answers = accepted;
+    round.suggestions = suggestions;
+    round.state = "open";
+    round.clockStart = at;
+    const body = autoFallbackComment(task, round, qa.maxRounds, qa.autoThreshold, this.deps.webPublicUrl);
+    round.postedHash = hash(body);
+    await this.persist();
+    await this.postComment(taskId, `question:${taskId}:${n}`, body);
+  }
+
+  private async postComment(taskId: Id, key: string, body: string): Promise<void> {
+    try {
+      await this.ticket?.comment(taskId, key, body);
+    } catch (error) {
+      this.deps.reportError(error, "clarifications");
+    }
+  }
+
+  /** Läuft noch etwas nach der Klärung, das ein Widerspruch im Ticket ändern kann? (für den Abgleich der Kommentare) */
+  async watchesObjections(taskId: Id, status: string): Promise<boolean> {
+    if (!OBJECTION_STATUSES.includes(status)) return false;
+    const round = this.last((await this.load()).tasks[taskId]);
+    return round?.state === "answered" && round.auto !== undefined;
   }
 
   // ---- Antworten ------------------------------------------------------------------------
@@ -730,7 +1089,7 @@ export class Clarifications {
 
   /** Wertet Kommentare des Tickets aus. Nur im Status `waiting-for-info` mit offener Runde. */
   async processTicketComments(task: Task, comments: readonly TrackerComment[], policy: AnswerPolicy, cancel: (by: string) => Promise<void>): Promise<void> {
-    if (task.status !== "waiting-for-info") return;
+    if (task.status !== "waiting-for-info") return this.processObjections(task, comments, policy);
     const outcome = await this.exclusive(async () => {
       const open = await this.openRound(task.id);
       if (!open) return undefined;
@@ -744,7 +1103,8 @@ export class Clarifications {
           if (own.author !== "" && !entry.ownLogins.includes(own.author.toLowerCase())) entry.ownLogins.push(own.author.toLowerCase());
         }
       }
-      const valid = round.questions.map((q) => q.number);
+      // Nach einem Rückfall im Modus auto zählen nur Fragen ohne Antwort (die automatisch beantworteten gelten).
+      const valid = round.questions.filter((q) => round.auto === undefined || !round.answers.some((a) => a.number === q.number)).map((q) => q.number);
       const from = Date.parse(round.askedAt);
       let result: { kind: "cancel"; by: string } | { kind: "proceed" | "answers"; by: string } | undefined;
       let changed = false;
@@ -798,6 +1158,72 @@ export class Clarifications {
     if (open) await this.resolve(task.id, open.round.n, action.kind, action.by);
   }
 
+  /**
+   * Widerspruch im Ticket (Modus auto): Nach einer automatisch beantworteten Runde zählt `3: nein, …` eines Berechtigten als neue
+   * Antwort zur Nummer 3 (nur nummerierte Antworten). Ist der Plan da und noch nicht freigegeben (`awaiting-approval`), folgt `replan`;
+   * ohne Plan fließt die Antwort in die laufende Planung (sie steht im Verlauf des nächsten plan-Jobs, ein schon laufender wird nach dem
+   * Plan neu geplant). Nach der Freigabe passiert nichts außer einem Hinweis im Ticket.
+   */
+  private async processObjections(task: Task, comments: readonly TrackerComment[], policy: AnswerPolicy): Promise<void> {
+    if (!(await this.watchesObjections(task.id, task.status))) return;
+    const late = task.status === "approved" || task.status === "queued";
+    const outcome = await this.exclusive(async () => {
+      const entry = (await this.load()).tasks[task.id];
+      const round = this.last(entry);
+      if (!entry || !round || round.state !== "answered" || !round.auto) return undefined;
+      const valid = round.questions.map((q) => q.number);
+      const from = Date.parse(round.askedAt);
+      const hints: string[] = [];
+      let changed = false;
+      for (const c of [...comments].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))) {
+        if (round.seen.includes(c.id) || Date.parse(c.createdAt) < from || c.id === round.commentId) continue;
+        round.seen.push(c.id);
+        changed = true;
+        if (round.seen.length > MAX_SEEN) round.seen.splice(0, round.seen.length - MAX_SEEN);
+        const login = c.author.toLowerCase();
+        if (login === "" || entry.ownLogins.includes(login) || isBotLogin(c.author, policy.bots) || hasQuineMarker(c.body) || c.body.trim() === "") continue;
+        if (!(policy.allowed ?? []).includes(login)) {
+          round.unverified++;
+          continue;
+        }
+        const numbered = parseAnswerComment(c.body, valid).answers.filter((a) => a.number !== null);
+        if (numbered.length === 0) continue;
+        if (late) {
+          hints.push(c.id);
+          continue;
+        }
+        if (this.store(round, numbered, `ticket:${c.author}`, "ticket", c.createdAt, c.id) > 0) round.objection = true;
+      }
+      if (changed) await this.persist();
+      return { hints, round: round.n };
+    });
+    if (!outcome) return;
+    for (const id of outcome.hints) await this.postComment(task.id, `objection-late:${task.id}:${id}`, lateObjectionComment(task));
+    if (task.status === "awaiting-approval") await this.replanAfterObjection(task.id);
+  }
+
+  /** Ein Widerspruch wartet und der Plan ist noch nicht freigegeben: Plan verwerfen und neu planen lassen (idempotent, im Status geprüft). */
+  private replanAfterObjection(taskId: Id): Promise<void> {
+    return this.exclusive(async () => {
+      const round = this.last((await this.load()).tasks[taskId]);
+      if (!round?.objection) return;
+      const applied = await this.deps.uow.run(async (tx, out) => {
+        if ((await tx.tasks.get(taskId))?.status !== "awaiting-approval") return false;
+        const plan = (await tx.plans.list({ taskId })).at(-1);
+        if (!plan || plan.approval) return false;
+        await this.deps.workflow.apply(tx, taskId, "replan", out, "Widerspruch im Ticket");
+        await tx.plans.update(plan.id, { approval: { by: "system", at: this.deps.now().toISOString(), decision: "rejected", comment: "Widerspruch im Ticket" } });
+        return true;
+      });
+      if (!applied) return;
+      round.objection = false;
+      await this.persist();
+      const task = await this.deps.uow.read.tasks.get(taskId);
+      const numbers = round.answers.filter((a) => a.via === "ticket" && a.number !== null).map((a) => a.number as number);
+      if (task) await this.postComment(taskId, `objection:${taskId}:${round.n}:${this.deps.now().toISOString()}`, objectionComment(task, numbers));
+    });
+  }
+
   // ---- Auflösen ----------------------------------------------------------------------------
 
   private resolve(taskId: Id, n: number, how: Resolution, by: string): Promise<boolean> {
@@ -842,7 +1268,7 @@ export class Clarifications {
     await this.exclusive(async () => {
       const entry = (await this.load()).tasks[taskId];
       const round = this.last(entry);
-      if (!round || round.state !== "open") return;
+      if (!round || (round.state !== "open" && !(round.state === "auto" && status !== "planning"))) return;
       round.state = status === "cancelled" ? "cancelled" : "closed";
       round.resolvedAt = this.deps.now().toISOString();
       await this.persist();
@@ -949,6 +1375,30 @@ export class Clarifications {
     }
     if (changed) await this.persist();
   }
+}
+
+/** Antworten, die genau eine Antwortoption wählen, aber verschiedene: ein inhaltlicher Widerspruch */
+function optionsDiffer(q: QuestionItem, items: readonly AnswerResultItem[]): boolean {
+  if (q.options.length === 0 || items.length < 2) return false;
+  const chosen = new Set<number>();
+  for (const item of items) {
+    const text = item.answer.trim().toLowerCase();
+    const index = q.options.findIndex((o) => text === o.trim().toLowerCase() || text.startsWith(`${o.trim().toLowerCase()}`));
+    if (index >= 0) chosen.add(index);
+  }
+  return chosen.size > 1;
+}
+
+/** Aufgabenstatus, in denen ein Widerspruch noch ausgewertet wird (vor dem Build) */
+const OBJECTION_STATUSES: readonly string[] = ["planning", "awaiting-approval", "approved", "queued"];
+
+/** Was der Beantworter-Job im Claim bekommt */
+export interface AnswererClaim {
+  round: number;
+  agent: number;
+  agents: number;
+  questions: { number: number; text: string; options: string[]; assumption: string }[];
+  history: HistoryRound[];
 }
 
 const hash = (text: string): string => createHash("sha256").update(text).digest("hex");

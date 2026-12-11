@@ -37,7 +37,7 @@ import { ReviewFeedbackIntake } from "./review-feedback.js";
 import { PluginsConfigStore } from "./plugins-config.js";
 import { PatchStore } from "./patch-store.js";
 import { RunHistory } from "./run-history.js";
-import { AgentStore } from "./agents.js";
+import { AgentStore, defaultAgent } from "./agents.js";
 import { ProjectSkills } from "./project-skills.js";
 import { migrateAgents } from "./agent-migration.js";
 import { RunAgentStore, legacyRoleOf, roleForPhase, toAgentOptions, type AgentOptions, type RoleKind } from "./agent-options.js";
@@ -457,6 +457,13 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   await migrateAgents({ store: agents, values: await settings.exportValues(), log });
   // Test-Storages ohne Projekte (Stubs) liefern keine Liste; dann bleibt der Speicher leer und es gelten die Standards
   await agents.preload(((await storage.projects?.list?.()) ?? []).map((p) => p.id));
+  /** Aktive Agenten der Rolle `answerer` (Modus auto); keiner aktiv: der Standard-Agent der Rolle, wenn er an ist; sonst leer */
+  const answererAgents = (projectId: string) => {
+    const own = agents.effectiveCached(projectId).filter((a) => a.role === "answerer" && a.enabled);
+    if (own.length > 0) return own;
+    const defaults = agents.getDefaults();
+    return defaults.answerer.enabled ? [defaultAgent(defaults, "answerer")] : [];
+  };
   const agentOptions = (projectId: string, phase: Parameters<typeof roleForPhase>[0], kind?: RoleKind, index?: number): AgentOptions => {
     const role = roleForPhase(phase, kind);
     const active = agents.effectiveCached(projectId);
@@ -464,7 +471,9 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     // Prüfer: Nummer n des Jobs → n-ter aktiver Prüfer (sonst der erste); leere Liste bei CI-Reparatur/Konfliktlöser/Lernlauf = erster Developer
     let candidates = ofRole(role);
     if (candidates.length === 0 && (role === "ci-fixer" || role === "conflict-resolver" || role === "learner")) candidates = ofRole("implementer");
-    const agent = role === "plan-critic" ? (candidates[index ?? 0] ?? candidates[0]) : candidates[0];
+    // Beantworter: ohne aktiven Agenten der Standard-Agent der Rolle, sofern er an ist
+    if (role === "answerer" && candidates.length === 0) candidates = answererAgents(projectId);
+    const agent = role === "plan-critic" || role === "answerer" ? (candidates[index ?? 0] ?? candidates[0]) : candidates[0];
     const legacyRole = legacyRoleOf(agent?.role ?? role);
     const value = (key: string): string | undefined => {
       const def = REGISTRY.find((e) => e.key === key);
@@ -531,10 +540,11 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   const planReviews = new PlanReviews({ uow, settings, workflow, dataDir: config.dataDir, now, log });
   scheduler.setPlanReviewSource(planReviews);
   // Klärung im Ticket (Entscheidung 0034): Zustand in clarifications.json; fehlt der Eintrag, geht `info-received` zurück nach triage.
-  const clarifications = new Clarifications({ uow, workflow, settings, dataDir: config.dataDir, webPublicUrl: config.webPublicUrl, now, log, reportError: (error, source) => reportError(error, source), taskPausedSince: (id) => taskPauses.get(id)?.at, isProjectPaused: isPaused });
+  const clarifications = new Clarifications({ uow, workflow, settings, dataDir: config.dataDir, webPublicUrl: config.webPublicUrl, now, log, reportError: (error, source) => reportError(error, source), taskPausedSince: (id) => taskPauses.get(id)?.at, isProjectPaused: isPaused, answerers: (projectId) => answererAgents(projectId).map((a) => a.id) });
   workflow.setResumeFromOf((id) => clarifications.resumeFromOf(id));
   bus.on("task.status", (event) => void clarifications.onStatus(event.taskId, event.status).catch((error: unknown) => reportError(error, "clarifications")));
   scheduler.setLearnerSource(learning);
+  scheduler.setAnswererSource(clarifications);
   const worker = new WorkerService({ uow, scheduler, planReviews, learning, clarifications, runUsage, paused: isPaused, allowedWorkers, taskPaused: (id) => taskPauses.isPaused(id), workflow, config, pullRequests, history, patches, ci, fixes: conflicts, decisions, agentOptions, runAgents, projectSkills, review: reviewAgent, now, log });
   pullRequests.setWorker(worker);
   const ignoreLog = new DependencyIgnoreLog({ dataDir: config.dataDir, log });

@@ -8,7 +8,21 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/input";
 import { useFormat, useT } from "@/i18n/provider";
-import type { ClarificationQuestion, ClarificationView } from "@/lib/types";
+import type { ClarificationAnswer, ClarificationQuestion, ClarificationView } from "@/lib/types";
+
+/** Automatische Antwort (Modus auto): Sicherheit, Begründung und Quellen; alles als reiner Text. */
+function AutoDetails({ answer, label }: { answer: ClarificationAnswer; label: string }) {
+  const t = useT();
+  const auto = answer.auto;
+  if (!auto) return null;
+  return (
+    <div className="space-y-0.5 text-xs" data-testid="clarification-auto">
+      <p className="whitespace-pre-wrap break-words">{t(label, { text: answer.text, confidence: auto.confidence })}</p>
+      {auto.reason !== "" && <p className="whitespace-pre-wrap break-words text-muted-foreground">{t("clarification.autoReason", { text: auto.reason })}</p>}
+      <p className="break-words text-muted-foreground">{t("clarification.autoSources", { list: auto.sources.length === 0 ? t("clarification.autoNoSources") : auto.sources.join(", ") })}</p>
+    </div>
+  );
+}
 
 /** Antwortmöglichkeiten, Annahme und Hinweis zu einer Frage; alles Fremde steht als reiner Text, nie als HTML. */
 function QuestionInfo({ question }: { question: ClarificationQuestion }) {
@@ -32,6 +46,8 @@ function OpenRound({ taskId, view }: { taskId: string; view: ClarificationView }
   const [state, act, acting] = useActionState(clarificationAction, undefined);
   const round = view.round;
   if (!round) return null;
+  // Modus auto: Fragen, die der Beantworter sicher genug beantwortet hat, brauchen kein Antwortfeld; Vorschläge darunter schon
+  const current = view.history.find((h) => h.round === round.n);
   return (
     <div className="space-y-3">
       <p className="text-sm text-muted-foreground">{t("clarification.round", { n: round.n, max: view.maxRounds })}</p>
@@ -40,13 +56,18 @@ function OpenRound({ taskId, view }: { taskId: string; view: ClarificationView }
       <form action={answer} className="space-y-4" data-testid="clarification-form">
         <input type="hidden" name="taskId" value={taskId} />
         <ol className="space-y-4">
-          {round.questions.map((q) => (
+          {round.questions.map((q) => {
+            const auto = current?.answers.find((a) => a.number === q.number && a.auto !== undefined);
+            const suggestion = round.suggestions?.find((a) => a.number === q.number);
+            return (
             <li key={q.number} className="space-y-1.5" data-testid="clarification-question">
               <p className="whitespace-pre-wrap break-words text-sm font-medium">
                 {q.number}. {q.text}
               </p>
               <QuestionInfo question={q} />
-              {can && (
+              {auto && <AutoDetails answer={auto} label="clarification.autoAnswered" />}
+              {suggestion && <AutoDetails answer={suggestion} label="clarification.autoSuggestion" />}
+              {can && !auto && (
                 <>
                   <Label htmlFor={`answer-${q.number}`} className="sr-only">
                     {t("clarification.answerLabel", { number: q.number })}
@@ -55,7 +76,8 @@ function OpenRound({ taskId, view }: { taskId: string; view: ClarificationView }
                 </>
               )}
             </li>
-          ))}
+            );
+          })}
         </ol>
         {can ? (
           <div className="space-y-2">
@@ -115,6 +137,7 @@ function History({ view }: { view: ClarificationView }) {
                     {q.number}. {q.text}
                   </p>
                   <p className="whitespace-pre-wrap break-words text-muted-foreground">{a ? t("clarification.answerText", { text: a.text }) : t("clarification.answerAssumed")}</p>
+                  {a?.auto && <AutoDetails answer={{ ...a, text: "" }} label="clarification.autoConfidence" />}
                 </li>
               );
             })}
@@ -142,6 +165,11 @@ export function ClarificationPanel({ taskId, view, status }: { taskId: string; v
   return (
     <section className="space-y-4 rounded-lg border p-4" aria-label={t("clarification.title")} data-testid="clarification-panel">
       <h2 className="text-lg font-semibold">{t("clarification.title")}</h2>
+      {view.answering === true && !open && (
+        <p className="text-sm text-muted-foreground" data-testid="clarification-answering">
+          {t("clarification.answering")}
+        </p>
+      )}
       {open && <OpenRound taskId={taskId} view={view} />}
       {view.unverified > 0 && <p className="text-xs text-muted-foreground">{t("clarification.unverified", { count: view.unverified })}</p>}
       <History view={{ ...view, open }} />
