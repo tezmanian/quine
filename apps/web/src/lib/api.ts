@@ -2,7 +2,7 @@ import "server-only";
 import { ServerError, serverFetch } from "./server-client";
 import type { MainRedAlert } from "./auto-merge";
 import type { ApiTokenView, CreatedApiToken } from "./api-tokens";
-import type { MeView, Plan, ProviderInfo, SessionResult, StartLoginResult, UserName, UserView, UserRoleName, PluginConfigView, PluginSummary, Project, Run, RunHistory, RunReview, RunView, PlanReviewView, ProjectSettingsView, FlakyTestEntry, LearningOverview, SettingsHistoryEntry, SettingsView, TaskView, ClarificationView, OneTimePasswordResult, WorkerAssignment } from "./types";
+import type { MeView, Plan, ProviderInfo, SessionResult, StartLoginResult, UserName, UserView, UserRoleName, PluginConfigView, PluginSummary, Project, Run, RunHistory, RunReview, RunView, PlanReviewView, ProjectSettingsView, FlakyTestEntry, LearningOverview, SettingsHistoryEntry, SettingsView, TaskView, ClarificationView, OneTimePasswordResult, WorkerAssignment, VersionInfo } from "./types";
 
 const enc = encodeURIComponent;
 
@@ -126,3 +126,15 @@ export const listApiTokens = (): Promise<ApiTokenView[]> => serverFetch("/api/ap
 export const createApiToken = (body: { name: string; role: UserRoleName; expiresInDays: number }): Promise<CreatedApiToken> =>
   serverFetch("/api/api-tokens", { method: "POST", body });
 export const revokeApiToken = (id: string): Promise<void> => serverFetch(`/api/api-tokens/${enc(id)}`, { method: "DELETE" });
+
+/**
+ * Stand von Server und Workern und Hinweis auf neue Version (`GET /api/system/version`, nur admin). Der Aufruf kann beim Server einen
+ * Abruf beim SCM auslösen; deshalb nur aufrufen, wenn `can(me, "viewSystem")` gilt. Fehler → `undefined` (dann kein Banner).
+ */
+export async function getVersionInfo(): Promise<VersionInfo | undefined> {
+  try {
+    return await serverFetch<VersionInfo>("/api/system/version");
+  } catch {
+    return undefined;
+  }
+}
