@@ -9,9 +9,17 @@ x-quine: &quine
     dockerfile: deploy/Dockerfile
   restart: unless-stopped
 
+# Logrotation für alle Dienste: Docker schreibt sonst unbegrenzt (json-file). Gilt nur für neu erstellte Container: docker compose up -d
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   server:
     <<: *quine
+    logging: *logging
     command: ["node", "apps/server/dist/main.js"]
     environment:
       QUINE_HOST: 0.0.0.0
@@ -47,6 +55,7 @@ services:
 
   web:
     <<: *quine
+    logging: *logging
     working_dir: /repo/apps/web
     command: ["node", "scripts/run.mjs"]
     environment:
@@ -75,6 +84,7 @@ services:
 
   worker:
     <<: *quine
+    logging: *logging
     command: ["node", "apps/worker/dist/main.js"]
     # Gruppe des Docker-Sockets auf dem Host: stat -c %g /var/run/docker.sock
     group_add:
@@ -111,6 +121,7 @@ services:
     profiles: ["tunnel"]
     image: cloudflare/cloudflared:2024.12.2
     restart: unless-stopped
+    logging: *logging
     command: ["tunnel", "--no-autoupdate", "run"]
     environment:
       # Leer lassen, wenn das Profil nicht benutzt wird (Compose wertet die Datei auch ohne Profil aus; ein Pflichtwert würde jeden Start brechen)

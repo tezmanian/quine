@@ -24,6 +24,7 @@ import { PullRequests, ScmRegistry } from "./pull-requests.js";
 import { Clarifications } from "./clarifications.js";
 import { PlanReviews } from "./plan-review.js";
 import { ReviewAgent } from "./review-agent.js";
+import { RunUsage } from "./run-usage.js";
 import { ReviewFeedbackIntake } from "./review-feedback.js";
 import { PluginsConfigStore } from "./plugins-config.js";
 import { PatchStore } from "./patch-store.js";
@@ -139,6 +140,8 @@ export interface Quine {
   staleBranch: StaleBranch;
   /** Review-Agent (Entscheidung 0022, Baustein C): Zustand in `<dataDir>/review-agent.json` */
   reviewAgent: ReviewAgent;
+  /** Kosten je Lauf (Entscheidung 0035, Baustein A): Zustand in `<dataDir>/run-usage.json` */
+  runUsage: RunUsage;
   /** Planung mit Prüfern (Entscheidung 0029, Baustein C) */
   planReviews: PlanReviews;
   /** Klärung im Ticket (Entscheidung 0034, Baustein A): Zustand in `<dataDir>/clarifications.json`; `start()` macht `main.ts` */
@@ -414,6 +417,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
       hash: agent.hash,
     };
   };
+  const runUsage = new RunUsage({ dataDir: config.dataDir, now, log });
   const reviewAgent = new ReviewAgent({ uow, settings, scm, dataDir: config.dataDir, now, log, learning: learningEvents });
   const autoMerge = new AutoMerge({
     uow,
@@ -460,7 +464,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   workflow.setResumeFromOf((id) => clarifications.resumeFromOf(id));
   bus.on("task.status", (event) => void clarifications.onStatus(event.taskId, event.status).catch((error: unknown) => reportError(error, "clarifications")));
   scheduler.setLearnerSource(learning);
-  const worker = new WorkerService({ uow, scheduler, planReviews, learning, clarifications, paused: isPaused, allowedWorkers, taskPaused: (id) => taskPauses.isPaused(id), workflow, config, pullRequests, history, patches, ci, fixes: conflicts, decisions, agentOptions, runAgents, projectSkills, review: reviewAgent, now, log });
+  const worker = new WorkerService({ uow, scheduler, planReviews, learning, clarifications, runUsage, paused: isPaused, allowedWorkers, taskPaused: (id) => taskPauses.isPaused(id), workflow, config, pullRequests, history, patches, ci, fixes: conflicts, decisions, agentOptions, runAgents, projectSkills, review: reviewAgent, now, log });
   pullRequests.setWorker(worker);
   const ignoreLog = new DependencyIgnoreLog({ dataDir: config.dataDir, log });
   const tasks = new TaskService({ uow, workflow, worker, scm, trackers, log, now, ignoreLog, pauses: taskPauses, archive: taskArchive, learning: learningEvents, autoTriage: options.autoTriage ?? true });
@@ -495,6 +499,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     ignoreLog,
     review,
     reviewAgent,
+    runUsage,
     clarifications,
     auth,
     dataDir: config.dataDir,
@@ -516,6 +521,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     ignoreLog,
     review,
     reviewAgent,
+    runUsage,
     clarifications,
     auth,
     hasPlugin: (name) => host.get(name) !== undefined,
@@ -573,6 +579,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     history,
     patches,
     reviewAgent,
+    runUsage,
     planReviews,
     autoMerge,
     staleBranch,

@@ -14,6 +14,7 @@ import type { Clarifications } from "../clarifications.js";
 import type { Intake, TaskIntakeExport } from "../intake.js";
 import type { PatchStore } from "../patch-store.js";
 import type { PluginAdmin } from "../plugin-admin.js";
+import type { RunUsage } from "../run-usage.js";
 import type { ReviewAgent } from "../review-agent.js";
 import type { ReviewFeedbackIntake } from "../review-feedback.js";
 import type { RunHistory } from "../run-history.js";
@@ -141,6 +142,8 @@ export interface ImportDeps {
   ignoreLog?: Pick<DependencyIgnoreLog, "importState">;
   review: Pick<ReviewFeedbackIntake, "importState">;
   reviewAgent: Pick<ReviewAgent, "importState">;
+  /** Kosten je Lauf (Entscheidung 0035); ohne: wird nicht übernommen */
+  runUsage?: Pick<RunUsage, "importState">;
   /** Verlauf der Klärung (Entscheidung 0034); ohne: wird nicht übernommen */
   clarifications?: Pick<Clarifications, "importState">;
   /** Nur mit auth-Plugin */
@@ -234,6 +237,7 @@ interface FilePlan {
   ignored: Record<Id, NonNullable<ExportedTask["state"]["ignoredLog"]>>;
   reviews: Record<Id, NonNullable<ExportedTask["state"]["reviews"]>>;
   reviewAgent: Record<Id, NonNullable<ExportedTask["state"]["reviewAgent"]>>;
+  runUsage: Record<Id, NonNullable<ExportedTask["state"]["runUsage"]>>;
   clarifications: Record<Id, NonNullable<ExportedTask["state"]["clarifications"]>>;
   settings: Record<Id, Record<string, string | number | boolean>>;
   /** Agenten je Projekt (nur geprüfte Einträge) */
@@ -584,7 +588,7 @@ export class ImportService {
     const skipped: SkippedEntry[] = [];
     const warnings: string[] = [];
     const skip = (kind: SkippedEntry["kind"], id: string, reason: string): void => void skipped.push({ kind, id, reason });
-    const plan: FilePlan = { events: [], patches: [], intake: { since: {}, tasks: {} }, ci: {}, ignored: {}, reviews: {}, reviewAgent: {}, clarifications: {}, settings: {}, agents: {} };
+    const plan: FilePlan = { events: [], patches: [], intake: { since: {}, tasks: {} }, ci: {}, ignored: {}, reviews: {}, reviewAgent: {}, runUsage: {}, clarifications: {}, settings: {}, agents: {} };
     let ended: string[] = [];
     let incomplete = false;
     const missing = new Set<string>();
@@ -695,6 +699,7 @@ export class ImportService {
     if (deps.ignoreLog) await step("ignored-dependencies.json", () => deps.ignoreLog?.importState(plan.ignored) ?? Promise.resolve());
     await step("reviews.json", () => deps.review.importState(plan.reviews));
     await step("review-agent.json", () => deps.reviewAgent.importState(plan.reviewAgent));
+    if (deps.runUsage) await step("run-usage.json", () => deps.runUsage?.importState(plan.runUsage) ?? Promise.resolve());
     if (deps.clarifications) await step("clarifications.json", () => deps.clarifications?.importState(plan.clarifications) ?? Promise.resolve());
     const values = { projects: plan.settings, ...(decisions.global && file.global ? { global: file.global.settings, ...(file.global.workers ? { workers: file.global.workers } : {}) } : {}) };
     if (Object.keys(values.projects).length > 0 || "global" in values) {
@@ -813,6 +818,11 @@ export class ImportService {
     if (t.state.ignoredLog && adopt) plan.ignored[t.task.id] = t.state.ignoredLog;
     if (t.state.reviews) plan.reviews[t.task.id] = t.state.reviews;
     if (t.state.reviewAgent) plan.reviewAgent[t.task.id] = t.state.reviewAgent;
+    // Kosten je Lauf nur bei neu übernommenen Aufgaben (und nur für ihre übernommenen Läufe), sonst würde doppelt gezählt
+    if (t.state.runUsage && adopt) {
+      const own = Object.fromEntries(Object.entries(t.state.runUsage).filter(([runId]) => adoptedRuns.has(runId)));
+      if (Object.keys(own).length > 0) plan.runUsage[t.task.id] = own;
+    }
     if (t.state.clarifications) plan.clarifications[t.task.id] = t.state.clarifications;
   }
 }

@@ -31,6 +31,9 @@ const labels = (id: string, role: string): string[] => [
   `quine.role=${role}`,
 ];
 
+/** Logrotation der Container (json-file, höchstens 3 × 10 MB), damit Docker-Logs nicht unbegrenzt wachsen. */
+export const logArgs = ["--log-driver", "json-file", "--log-opt", "max-size=10m", "--log-opt", "max-file=3"];
+
 const hardening = ["--init", "--cap-drop", "ALL", "--security-opt", "no-new-privileges"];
 
 function env(name: string, value: string): string[] {
@@ -69,6 +72,7 @@ export function proxyRunArgs(o: ProxyRunOptions): string[] {
     "--network",
     o.names.internalNet,
     ...hardening,
+    ...logArgs,
     "--read-only",
     "--user",
     "1000:1000",
@@ -124,6 +128,7 @@ export function sandboxRunArgs(o: SandboxRunOptions): string[] {
     "--network",
     o.names.internalNet,
     ...hardening,
+    ...logArgs,
     "--user",
     o.user,
     "--pids-limit",
