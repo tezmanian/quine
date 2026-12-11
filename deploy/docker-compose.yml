@@ -88,6 +88,9 @@ services:
       QUINE_NETWORK_EXTRA: ${QUINE_NETWORK_EXTRA:-}
       # Feste Kennung dieses Workers (Seite „Worker“, Kapazität je Worker). Leer: zufällig je Start, Werte aus der UI gehen beim Neustart verloren.
       QUINE_WORKER_ID: ${QUINE_WORKER_ID:-}
+      # Modell und Aufwand des Agents, wenn die Web-UI nichts einstellt (Einstellungen „Modelle“ haben Vorrang). Leer: Standard des Agents.
+      QUINE_MODEL: ${QUINE_MODEL:-}
+      QUINE_EFFORT: ${QUINE_EFFORT:-}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - ${QUINE_WORK_DIR:-/srv/quine/work}:${QUINE_WORK_DIR:-/srv/quine/work}
