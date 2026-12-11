@@ -8,7 +8,7 @@ Ticketsystem **GitHub Issues** (`TrackerProvider`, Kennung `github-issues`, Erwe
 2. Repository-Berechtigung **Issues: Read and write**. „Metadata: Read-only“ kommt automatisch dazu. Mehr ist nicht nötig.
 3. Token als Secret `GITHUB_TOKEN` setzen (`QUINE_DATA_DIR/.env`). Das Plugin liest es erst bei einem Aufruf, nie beim Laden.
 
-Rechte laut Manifest: Netzwerk nur `api.github.com`, Secret nur `GITHUB_TOKEN`. Konfiguration: `approvers` (siehe unten).
+Rechte laut Manifest: Netzwerk nur `api.github.com`, Secret nur `GITHUB_TOKEN`. Konfiguration: `approvers` und `requesters` (siehe unten).
 
 ## Verhalten je Methode
 
@@ -45,6 +45,24 @@ Regeln: Es zählt nur ein Label, das **nach** dem Plan-Kommentar gesetzt wurde. 
 Liste von GitHub-Logins (Groß-/Kleinschreibung egal), Standard **leer**. **Leer heißt: jeder mit Triage-Recht darf per Label freigeben.** Ist die Liste gesetzt, zählen nur diese Logins; bei anderen kommentiert Quine einmal „@login darf nicht freigeben“ und entfernt das Label. Ein ungültiger Wert wird beim Laden abgelehnt. Der Server liest die Liste aus der geladenen Konfiguration dieses Plugins; ist sie dort ungültig, darf niemand per Label freigeben.
 
 `approvers` gilt auch für PR-Reviews: Ein Review „Changes requested“ am PR von Quine löst nur dann einen Änderungswunsch aus, wenn der Autor in der Liste steht (bei leerer Liste: jeder, den das GitHub-SCM-Plugin durchlässt, also OWNER, MEMBER oder COLLABORATOR). Projekte ohne dieses Tracker-Plugin übernehmen keine Änderungswünsche aus Reviews.
+
+## Wer Quine Aufgaben geben darf
+
+### Konfiguration `requesters`
+
+```json
+{ "requesters": ["alice", "bob"] }
+```
+
+Liste von GitHub-Logins (Groß-/Kleinschreibung egal, gleiche Prüfung wie `approvers`), Standard **leer**. **Leer heißt: jeder mit Label-Recht (Triage) kann Quine eine Aufgabe geben**, wie bisher. Ist die Liste gesetzt, nimmt der Server ein **neues** Issue nur an, wenn das jüngste Ereignis „Label gesetzt“ des Annahme-Labels (`intakeLabel`) von einem Login aus der Liste stammt. Das gilt auch für Labels, die schon beim Anlegen des Issues gesetzt wurden.
+
+- Bei anderen Logins kommentiert Quine einmal je Issue und Login „@login darf Quine keine Aufgaben geben.“. Es entsteht keine Aufgabe, das Label bleibt stehen. Setzt später ein Berechtigter das Label neu, wird das Issue angenommen.
+- Ist das Ereignis noch nicht abrufbar (die Ereignis-API von GitHub hinkt manchmal hinterher), wird nichts angelegt; der nächste Durchlauf versucht es erneut.
+- Bereits angelegte Aufgaben sind nicht betroffen.
+- Ein ungültiger Wert wird beim Laden abgelehnt; ist die Liste beim Server ungültig, darf niemand.
+- Grenze: Geprüft wird nur, wer das Label zuletzt gesetzt hat. Quine schreibt mit dem Konto des Token-Inhabers; wer das Label per Automatisierung mit dem Konto eines Berechtigten setzen kann, umgeht die Liste.
+
+Mit der Benutzerverwaltung (Entscheidung 0017) wird das später an Rollen gekoppelt.
 
 ## Fehler
 

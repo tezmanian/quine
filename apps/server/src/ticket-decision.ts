@@ -55,6 +55,25 @@ export function parseApprovers(value: unknown): string[] | undefined {
   return (value as string[]).map((v) => v.trim().toLowerCase());
 }
 
+/** Liest `requesters` (wer Quine Aufgaben geben darf) wie `parseApprovers`: fehlt der Wert: leer (jeder); ungültig: `undefined` (niemand). */
+export const parseRequesters = parseApprovers;
+
+/**
+ * Wer hat das Label zuletzt gesetzt? Zählt das jüngste Ereignis des Labels (bei Gleichstand das spätere im Array) und nur, wenn es
+ * `added` ist. Kein Ereignis oder jüngstes `removed` (Labelstand und Ereignis-API widersprechen sich): `undefined`, „noch nicht abrufbar“.
+ */
+export function latestAddedBy(events: TrackerLabelEvent[], label: string): { actor: string; at: string } | undefined {
+  let latest: TrackerLabelEvent | undefined;
+  for (const e of events) {
+    if (e.label !== label) continue;
+    if (latest === undefined || Date.parse(e.at) >= Date.parse(latest.at)) latest = e;
+  }
+  return latest?.action === "added" ? { actor: latest.actor, at: latest.at } : undefined;
+}
+
+/** Kommentar an ein Issue, dessen Annahme-Label jemand ohne Berechtigung gesetzt hat. Bewusst mit @. */
+export const deniedIntakeComment = (login: string): string => `@${safeLogin(login)} darf Quine keine Aufgaben geben.`;
+
 /** Leere Liste: jeder; sonst nur gelistete Logins (ohne Beachtung der Schreibweise). `undefined` (ungültige Konfiguration): niemand. */
 export function mayDecide(approvers: string[] | undefined, login: string): boolean {
   if (approvers === undefined) return false;

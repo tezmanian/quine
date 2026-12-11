@@ -6,7 +6,7 @@ import { TASK_STATUSES } from "@quine/core";
 import type { Logger, Project, Task } from "@quine/plugin-sdk";
 import { MAX_ISSUE_BODY, TRUNCATED_NOTE, priorityFromLabels, taskFromIssue, trackerProjectFromRepoUrl } from "../src/intake.js";
 import { pullRequestTitle } from "../src/pull-requests.js";
-import { MAX_REASON, approvalNote, hasQuineMarker, mayDecide, parseApprovers, pickDecision, rejectionReason, statusLabelMatches } from "../src/ticket-decision.js";
+import { MAX_REASON, approvalNote, hasQuineMarker, latestAddedBy, mayDecide, parseApprovers, parseRequesters, pickDecision, rejectionReason, statusLabelMatches } from "../src/ticket-decision.js";
 import { ofType, pushResult, setup, sleep, tempDir, type FakeIssue, type Harness } from "./helpers.js";
 
 const TRACKER = "@quine/plugin-tracker-fake";
@@ -2734,5 +2734,178 @@ describe("Nicht anwendbares Label: Timeline und Ticket-Kommentar", () => {
     await settle(h);
     expect(await notices(h, task.id)).toEqual([]);
     expect(noticeBodies(h)).toEqual([]);
+  });
+});
+
+// ---- Ticket-Annahme: requesters ----------------------------------------------------------------
+
+/** Datenordner mit plugins.json, in dem der Fake-Tracker `requesters` hat. */
+function withRequesters(requesters: unknown): { config: { dataDir: string } } {
+  const dataDir = tempDir();
+  writeFileSync(join(dataDir, "plugins.json"), JSON.stringify({ [TRACKER]: { requesters } }));
+  return { config: { dataDir } };
+}
+const DENIED = "darf Quine keine Aufgaben geben.";
+const deniedBodies = (h: Harness): string[] => bodies(h).filter((b) => b.includes(DENIED));
+const intakeState = (h: Harness): { since: Record<string, string>; reported: string[] } => {
+  try {
+    return JSON.parse(readFileSync(join(h.dataDir, "intake.json"), "utf8"));
+  } catch {
+    return { since: {}, reported: [] }; // noch nichts gespeichert
+  }
+};
+const sinceOf = (h: Harness, projectId: string): string | undefined => intakeState(h).since[projectId];
+const reportedOf = (h: Harness): string[] => intakeState(h).reported;
+
+describe("Ticket-Annahme: requesters", () => {
+  it("leere Liste: wie bisher, keine Abfrage von Label-Ereignissen", async () => {
+    const h = await setup(withRequesters([]));
+    const project = await trackerProject(h);
+    h.tracker.issues.push(issue(1));
+    await h.quine.intake.pollOnce();
+    expect(await tasksOf(h, project.id)).toHaveLength(1);
+    expect(callsOf(h, "listLabelEvents")).toHaveLength(0);
+    expect(errors(h)).toEqual([]);
+  });
+
+  it("berechtigter Login (auch in anderer Schreibweise): genau eine Aufgabe, auch über mehrere Durchläufe", async () => {
+    const h = await setup(withRequesters(["Alice"]));
+    const project = await trackerProject(h);
+    h.tracker.issues.push(issue(1));
+    setEvents(h, [labelEvent("quine", "ALICE", -1000)]);
+    await h.quine.intake.pollOnce();
+    await h.quine.intake.pollOnce();
+    expect(await tasksOf(h, project.id)).toHaveLength(1);
+    expect(deniedBodies(h)).toEqual([]);
+    expect(callsOf(h, "listLabelEvents")).toHaveLength(1); // das zweite Mal ist die Aufgabe bekannt
+  });
+
+  it("fremder Login: keine Aufgabe, über drei Durchläufe ein Kommentar mit Markierung, Label bleibt; anderer Login: eigener Kommentar", async () => {
+    const h = await setup(withRequesters(["alice"]));
+    const project = await trackerProject(h);
+    h.tracker.issues.push(issue(1));
+    setEvents(h, [labelEvent("quine", "mallory", -1000)]);
+    await h.quine.intake.pollOnce();
+    await h.quine.intake.pollOnce();
+    await h.quine.intake.pollOnce();
+    expect(await tasksOf(h, project.id)).toHaveLength(0);
+    const denied = deniedBodies(h);
+    expect(denied).toHaveLength(1);
+    expect(denied[0]).toContain(`@mallory ${DENIED}`);
+    expect(denied[0]).toContain(`<!-- quine:denied-intake task=${ID} -->`);
+    expect(h.tracker.issues[0]?.labels).toContain("quine");
+    expect(callsOf(h, "setStatus")).toHaveLength(0);
+    expect(reportedOf(h)).toContain(`denied-intake:${ID}:mallory`);
+
+    setEvents(h, [labelEvent("quine", "eve", -500)]);
+    await h.quine.intake.pollOnce();
+    await h.quine.intake.pollOnce();
+    expect(deniedBodies(h)).toHaveLength(2);
+    expect(deniedBodies(h)[1]).toContain(`@eve ${DENIED}`);
+  });
+
+  it("später von Berechtigtem neu gesetzt: Aufgabe wird angelegt, kein weiterer Kommentar", async () => {
+    const h = await setup(withRequesters(["alice"]));
+    const project = await trackerProject(h);
+    h.tracker.issues.push(issue(1));
+    setEvents(h, [labelEvent("quine", "mallory", -3000)]);
+    await h.quine.intake.pollOnce();
+    expect(await tasksOf(h, project.id)).toHaveLength(0);
+    setEvents(h, [labelEvent("quine", "mallory", -3000), labelEvent("quine", "mallory", -2000, "removed"), labelEvent("quine", "alice", -1000)]);
+    await h.quine.intake.pollOnce();
+    expect(await tasksOf(h, project.id)).toHaveLength(1);
+    expect(deniedBodies(h)).toHaveLength(1);
+  });
+
+  it("Ereignis noch nicht da: keine Aufgabe, since bleibt, Fehler nur einmal; danach Aufgabe und since rückt vor", async () => {
+    const h = await setup(withRequesters(["alice"]));
+    const project = await trackerProject(h);
+    h.tracker.issues.push(issue(1));
+    await h.quine.intake.pollOnce();
+    await h.quine.intake.pollOnce();
+    expect(await tasksOf(h, project.id)).toHaveLength(0);
+    expect(sinceOf(h, project.id)).toBeUndefined();
+    expect(errors(h)).toHaveLength(1);
+    expect(deniedBodies(h)).toEqual([]);
+    setEvents(h, [labelEvent("quine", "alice", -1000)]);
+    await h.quine.intake.pollOnce();
+    expect(await tasksOf(h, project.id)).toHaveLength(1);
+    expect(sinceOf(h, project.id)).toBeDefined();
+  });
+
+  it("ungültige Konfiguration: niemand darf, Fehler einmal, Kommentar für den Setzer", async () => {
+    const h = await setup(withRequesters("alice"));
+    const project = await trackerProject(h);
+    h.tracker.issues.push(issue(1));
+    setEvents(h, [labelEvent("quine", "alice", -1000)]);
+    await h.quine.intake.pollOnce();
+    await h.quine.intake.pollOnce();
+    expect(await tasksOf(h, project.id)).toHaveLength(0);
+    expect(errors(h).filter((e) => String(e.message).includes("requesters"))).toHaveLength(1);
+    expect(deniedBodies(h)).toHaveLength(1);
+  });
+
+  it("Tracker ohne listLabelEvents: mit gesetzter Liste niemand (ein Fehler), mit leerer Liste weiter Aufgabe", async () => {
+    const h = await setup({ trackerWithoutLabelDecision: true, ...withRequesters(["alice"]) });
+    const project = await trackerProject(h);
+    h.tracker.issues.push(issue(1));
+    await h.quine.intake.pollOnce();
+    await h.quine.intake.pollOnce();
+    expect(await tasksOf(h, project.id)).toHaveLength(0);
+    expect(errors(h).filter((e) => String(e.message).includes("listLabelEvents"))).toHaveLength(1);
+    expect(callsOf(h, "comment")).toHaveLength(0);
+
+    const h2 = await setup({ trackerWithoutLabelDecision: true, ...withRequesters([]) });
+    const project2 = await trackerProject(h2);
+    h2.tracker.issues.push(issue(1));
+    await h2.quine.intake.pollOnce();
+    expect(await tasksOf(h2, project2.id)).toHaveLength(1);
+  });
+
+  it("bereits angelegte Aufgabe bleibt unberührt, die Priorität wird weiter nachgezogen", async () => {
+    const h = await setup(withRequesters(["alice"]));
+    const project = await trackerProject(h);
+    h.tracker.issues.push(issue(1));
+    setEvents(h, [labelEvent("quine", "alice", -1000)]);
+    await h.quine.intake.pollOnce();
+    const before = callsOf(h, "listLabelEvents").length;
+    setEvents(h, [labelEvent("quine", "mallory", -500)]);
+    h.tracker.issues[0]!.labels = ["quine", "quine-prio:0"];
+    await h.quine.intake.pollOnce();
+    const [task] = await tasksOf(h, project.id);
+    expect(task?.priority).toBe(0);
+    expect(callsOf(h, "listLabelEvents")).toHaveLength(before);
+    expect(deniedBodies(h)).toEqual([]);
+  });
+
+  it("Kommentar-Fehler: kein Schlüssel, nächster Durchlauf wiederholt, am Ende ein Kommentar", async () => {
+    const h = await setup(withRequesters(["alice"]));
+    const project = await trackerProject(h);
+    h.tracker.issues.push(issue(1));
+    setEvents(h, [labelEvent("quine", "mallory", -1000)]);
+    h.tracker.commentError = "kaputt";
+    await h.quine.intake.pollOnce();
+    expect(reportedOf(h).filter((k) => k.startsWith("denied-intake:"))).toEqual([]);
+    expect(sinceOf(h, project.id)).toBeUndefined();
+    const failedTries = deniedBodies(h).length; // der Fake zeichnet auch den fehlgeschlagenen Versuch auf
+    h.tracker.commentError = undefined;
+    await h.quine.intake.pollOnce();
+    await h.quine.intake.pollOnce();
+    expect(deniedBodies(h)).toHaveLength(failedTries + 1);
+    expect(reportedOf(h)).toContain(`denied-intake:${ID}:mallory`);
+  });
+
+  it("parseRequesters und latestAddedBy", () => {
+    expect(parseRequesters(undefined)).toEqual([]);
+    expect(parseRequesters(["Alice"])).toEqual(["alice"]);
+    expect(parseRequesters("alice")).toBeUndefined();
+    const ev = (actor: string, offset: number, action: "added" | "removed" = "added") => ({ label: "quine", actor, action, at: at(offset) });
+    expect(latestAddedBy([], "quine")).toBeUndefined();
+    expect(latestAddedBy([ev("a", -3000), ev("b", -1000)], "quine")?.actor).toBe("b");
+    expect(latestAddedBy([ev("b", -1000), ev("a", -3000)], "quine")?.actor).toBe("b");
+    expect(latestAddedBy([ev("a", -3000), ev("a", -1000, "removed")], "quine")).toBeUndefined();
+    expect(latestAddedBy([{ ...ev("x", -1000), label: "anderes" }], "quine")).toBeUndefined();
+    const same = at(-1000);
+    expect(latestAddedBy([{ label: "quine", actor: "a", action: "added", at: same }, { label: "quine", actor: "b", action: "added", at: same }], "quine")?.actor).toBe("b");
   });
 });

@@ -36,7 +36,7 @@ import type { TaskPauseStore } from "./task-pause.js";
 import type { PlanReviews } from "./plan-review.js";
 import { reviewsSection } from "./plan-review.js";
 import { LATE_PLAN_NOTE, marker, planComment, withMarker } from "./ticket-comment.js";
-import { DECISION_LABELS, LABEL_PAUSE, approvalNote, LABEL_RESTART, NO_REASON_HINT, mayDecide, parseApprovers, pickDecision, pickRestart, rejectionReason, restartNote, safeLogin, statusLabelMatches, CONTROL_LABELS, supportsLabelDecision, type LabelDecisionTracker } from "./ticket-decision.js";
+import { DECISION_LABELS, LABEL_PAUSE, approvalNote, LABEL_RESTART, NO_REASON_HINT, mayDecide, parseApprovers, parseRequesters, latestAddedBy, deniedIntakeComment, pickDecision, pickRestart, rejectionReason, restartNote, safeLogin, statusLabelMatches, CONTROL_LABELS, supportsLabelDecision, type LabelDecisionTracker } from "./ticket-decision.js";
 import type { UnitOfWork } from "./unit.js";
 import type { TaskWorkflow } from "./workflow.js";
 
@@ -395,7 +395,7 @@ export class Intake {
     let failed = 0;
     for (const issue of issues) {
       try {
-        await this.accept(project, issue);
+        await this.accept(project, pluginName, tracker, issue);
         await this.catchUpPlanComment(project, tracker, issue);
         if (decider) await this.decideByLabel(project, pluginName, decider, issue);
         if (decider) await this.restartByLabel(project, pluginName, decider, issue);
@@ -616,7 +616,10 @@ export class Intake {
   }
 
   /** Legt die Aufgabe an, wenn es zu `externalId` im Projekt noch keine gibt (Prüfung und Insert in derselben Transaktion). */
-  private async accept(project: Project, issue: TrackerIssue): Promise<void> {
+  private async accept(project: Project, pluginName: string, tracker: TrackerProvider, issue: TrackerIssue): Promise<void> {
+    // Nur unbekannte Issues werden geprüft (lesend, vor der Transaktion; Tracker-Aufrufe laufen nie darin). Bestehende Aufgaben sind nicht betroffen.
+    const seen = (await this.deps.uow.read.tasks.list({ projectId: project.id })).some((t) => t.source.kind === "tracker" && t.source.externalId === issue.externalId);
+    if (!seen && !(await this.admitNew(project, pluginName, tracker, issue))) return;
     const { title, body } = taskFromIssue(issue);
     await this.deps.uow.run(async (tx, out) => {
       const priority = priorityFromLabels(issue.labels);
@@ -967,6 +970,40 @@ export class Intake {
       this.deps.reportError(new Error(`Konfiguration approvers von ${pluginName} ist ungültig (erwartet: Liste von Logins): niemand darf per Label freigeben`), "intake");
     }
     return approvers;
+  }
+
+  /** `requesters` des Plugins; `undefined` bei ungültigem Wert (dann darf niemand), einmal gemeldet. */
+  private requestersOf(pluginName: string): string[] | undefined {
+    const requesters = parseRequesters(this.deps.trackers.configOf(pluginName)?.["requesters"]);
+    if (requesters === undefined && this.noteOnce(`requesters-invalid:${pluginName}`)) {
+      this.deps.reportError(new Error(`Konfiguration requesters von ${pluginName} ist ungültig (erwartet: Liste von Logins): niemand darf Quine Aufgaben geben`), "intake");
+    }
+    return requesters;
+  }
+
+  /**
+   * Darf ein neues Issue angenommen werden (`requesters`)? Leere Liste: ja. Sonst zählt, wer das Label `intakeLabel` zuletzt gesetzt hat.
+   * Fehlt das Ereignis, wird geworfen (`since` bleibt, nächster Durchlauf versucht es erneut). Abweisung: einmal je Issue und Login ein Kommentar.
+   */
+  private async admitNew(project: Project, pluginName: string, tracker: TrackerProvider, issue: TrackerIssue): Promise<boolean> {
+    const requesters = this.requestersOf(pluginName);
+    if (requesters !== undefined && requesters.length === 0) return true;
+    if (typeof tracker.listLabelEvents !== "function") {
+      if (this.noteOnce(`requesters-no-events:${pluginName}`)) {
+        this.deps.reportError(new Error(`Tracker-Plugin ${pluginName} hat listLabelEvents nicht: mit gesetzter Liste requesters darf niemand Quine Aufgaben geben`), "intake");
+      }
+      return false;
+    }
+    const by = latestAddedBy(await tracker.listLabelEvents(issue.externalId, {}), project.intakeLabel);
+    if (!by) throw new Error(`Label-Ereignis zu ${issue.externalId} noch nicht abrufbar, nächster Durchlauf versucht es erneut`);
+    if (requesters !== undefined && by.actor !== "" && requesters.includes(by.actor.toLowerCase())) return true;
+    this.deps.log.warn("Issue nicht angenommen: Setzer des Labels darf Quine keine Aufgaben geben", { externalId: issue.externalId, login: by.actor });
+    const key = `denied-intake:${issue.externalId}:${by.actor.toLowerCase()}`;
+    if (!(await this.load()).reported.includes(key)) {
+      await tracker.comment(issue.externalId, withMarker(deniedIntakeComment(by.actor), "denied-intake", issue.externalId));
+      await this.remember(key);
+    }
+    return false;
   }
 
   /** Entfernt die Entscheidungs-Labels: `setStatus` mit dem aktuellen Status lässt nur das Status-Label stehen. */
