@@ -36,7 +36,7 @@ describe("Register: neue Einstellung nur per Eintrag", () => {
     expect(entry).not.toHaveProperty("schema");
     expect(r.json.global["test.retries"]).toEqual({ ui: null, default: 3 });
     expect(r.json.global).not.toHaveProperty("test.budget"); // nur je Projekt
-    expect(r.json.sections.map((s) => s.id)).toEqual(["worker", "snapshot", "checks", "sandbox", "ci", "security", "deps", "decisions", "review", "planning", "models", "prompts", "skills", "learning", "merge", "workers", "board", "mcp"]);
+    expect(r.json.sections.map((s) => s.id)).toEqual(["worker", "snapshot", "checks", "sandbox", "ci", "security", "deps", "decisions", "review", "usage", "planning", "models", "prompts", "skills", "learning", "merge", "workers", "board", "mcp"]);
   });
 
   it("erscheint in GET /api/projects/:id/settings, PATCH prüft Grenzen und setzt mit null zurück", async () => {
