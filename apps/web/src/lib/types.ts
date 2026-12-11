@@ -14,6 +14,8 @@ export type TaskView = Task & {
   createdByName?: string;
   /** `ci`: letzter bekannter CI-Zustand des PR; fehlt, solange der Server ihn nicht liefert */
   pullRequest?: { number: number; url: string; ci?: "running" | "failed" | "passed" };
+  /** PR-Gruppe (Entscheidung 0039): ein Pull Request je Repo; fehlt, bis der Server sie liefert (Baustein B/C), und bei älteren Servern */
+  prGroup?: { repo: string; number: number; url: string; ci?: "running" | "failed" | "passed"; merged?: boolean }[];
   /** Start des laufenden Laufs (ISO); fehlt, wenn kein Lauf läuft */
   runningSince?: string;
   /** Auto-Merge (Entscheidung 0030): warum der PR in der Prüfung (noch) nicht automatisch gemergt wird; fehlt ohne Grund und bei älteren Servern */
