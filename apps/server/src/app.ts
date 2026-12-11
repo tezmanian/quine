@@ -805,14 +805,15 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
   api.get("/runs/:id/events", async (c) => {
     const id = c.req.param("id");
     if (!(await storage.runs.get(id))) throw notFound("Lauf", id);
-    return c.json(await quine.history.read(id));
+    const history = await quine.history.read(id);
+    return c.json(history.deleted ? { ...history, historyDeleted: true } : history);
   });
   // Log eines Laufs als Textdatei (der Verlauf ist schon maskiert)
   api.get("/runs/:id/log", async (c) => {
     const run = await storage.runs.get(c.req.param("id"));
     if (!run) throw notFound("Lauf", c.req.param("id"));
     const history = await quine.history.read(run.id);
-    return new Response(formatRunLog(run, history.events, history.truncated), {
+    return new Response(formatRunLog(run, history.events, history.truncated, history.deleted), {
       headers: {
         "content-type": "text/plain; charset=utf-8",
         "content-disposition": `attachment; filename="${logFileName(run.taskId, run.id)}"`,
@@ -825,6 +826,7 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
     const run = await storage.runs.get(c.req.param("id"));
     if (!run) throw notFound("Lauf", c.req.param("id"));
     const view: RunView = { ...run, ...quine.runAgents.get(run.id), usage: (await quine.runUsage.get(run.id)) ?? null, patch: await quine.patches.info(run.id) };
+    if (!view.patch && quine.pruned.get(run.id)?.patch) view.patchDeleted = true;
     return c.json(view);
   });
   // Ergebnis eines Review-Laufs (Entscheidung 0022, Baustein C): Befunde oder Hinweis, liegt in review-agent.json

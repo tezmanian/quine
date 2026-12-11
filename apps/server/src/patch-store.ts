@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { createReadStream, type ReadStream } from "node:fs";
-import { mkdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Id, Logger } from "@quine/plugin-sdk";
 import { ApiError } from "./errors.js";
@@ -83,9 +83,10 @@ export class PatchStore {
     return createReadStream(this.file(runId));
   }
 
-  /** Idempotent: Ein fehlender Patch ist kein Fehler. */
+  /** Idempotent: Ein fehlender Patch ist kein Fehler. Der Ordner des Laufs verschwindet mit, wenn er leer ist. */
   async delete(runId: Id): Promise<void> {
     if (!SAFE_ID.test(runId)) return;
     await rm(this.file(runId), { force: true });
+    await rmdir(this.dir(runId)).catch(() => undefined); // nicht leer oder fehlt: bleibt
   }
 }

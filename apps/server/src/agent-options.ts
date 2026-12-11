@@ -122,6 +122,17 @@ export class RunAgentStore {
     });
   }
 
+  /** Entfernt den Eintrag des Laufs (Aufbewahrung); `true`, wenn es einen gab. */
+  async remove(runId: Id): Promise<boolean> {
+    let had = false;
+    await this.mutate((s) => {
+      had = s.runs[runId] !== undefined;
+      delete s.runs[runId];
+      return had;
+    });
+    return had;
+  }
+
   private async read(): Promise<State> {
     let text: string;
     try {

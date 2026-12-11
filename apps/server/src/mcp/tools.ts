@@ -7,7 +7,7 @@ import { ScmRegistry } from "../pull-requests.js";
 import type { Quine } from "../quine.js";
 import type { createReadModel } from "../read-model.js";
 import { ROUTE_ACCESS, rankOf, roleAllows, type Access } from "../roles.js";
-import { logEntryTexts } from "../run-log-text.js";
+import { HISTORY_DELETED_NOTE, logEntryTexts } from "../run-log-text.js";
 import { REGISTRY, type BoolSettingDef } from "../settings.js";
 import { filterTasks, filterViews, pageTasks, sortViews, taskListQuery } from "../task-query.js";
 
@@ -189,7 +189,8 @@ export const TOOLS: readonly McpTool[] = [
     run: async (ctx, args) => {
       const { quine } = ctx;
       const run = await visibleRun(ctx, String(args["runId"]));
-      return { ...run, patch: await quine.patches.info(run.id) };
+      const patch = await quine.patches.info(run.id);
+      return { ...run, patch, ...(!patch && quine.pruned.get(run.id)?.patch ? { patchDeleted: true } : {}) };
     },
   },
   {
@@ -223,6 +224,7 @@ export const TOOLS: readonly McpTool[] = [
         lines,
         nextOffset: end < entries.length ? end : null,
         historyTruncated: history.truncated,
+        ...(history.deleted ? { historyDeleted: true, notice: HISTORY_DELETED_NOTE } : {}),
         errorLines,
       };
     },
