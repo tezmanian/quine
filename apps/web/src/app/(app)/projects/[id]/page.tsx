@@ -8,6 +8,7 @@ import { TaskPager } from "@/components/task-pager";
 import { Tabs } from "@/components/tabs";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { FlakyTestsCard } from "@/components/flaky-tests";
+import { ProjectUsage } from "@/components/project-usage";
 import { LearningImpactCard } from "@/components/learning-impact";
 import { MainRedBanner } from "@/components/auto-merge-hint";
 import { WorkerAssignmentHint } from "@/components/worker-assignment-hint";
@@ -169,6 +170,7 @@ async function Overview({ projectId, project, query }: { projectId: string; proj
           )}
         </CardContent>
       </Card>
+      <ProjectUsage projectId={projectId} />
       <LearningImpactCard overview={learning} />
       <FlakyTestsCard entries={flaky} />
     </div>

@@ -2,7 +2,7 @@ import "server-only";
 import { ServerError, serverFetch } from "./server-client";
 import type { MainRedAlert } from "./auto-merge";
 import type { ApiTokenView, CreatedApiToken } from "./api-tokens";
-import type { MeView, Plan, ProviderInfo, SessionResult, StartLoginResult, UserName, UserView, UserRoleName, PluginConfigView, PluginSummary, Project, Run, RunHistory, RunReview, RunView, PlanReviewView, ProjectSettingsView, FlakyTestEntry, LearningOverview, SettingsHistoryEntry, SettingsView, TaskView, ClarificationView, OneTimePasswordResult, WorkerAssignment, QueueView } from "./types";
+import type { MeView, Plan, ProviderInfo, SessionResult, StartLoginResult, UserName, UserView, UserRoleName, PluginConfigView, PluginSummary, Project, Run, RunHistory, RunReview, RunView, PlanReviewView, ProjectSettingsView, FlakyTestEntry, ProjectUsageView, LearningOverview, SettingsHistoryEntry, SettingsView, TaskView, ClarificationView, OneTimePasswordResult, WorkerAssignment, QueueView } from "./types";
 
 const enc = encodeURIComponent;
 
@@ -90,6 +90,11 @@ export const getProjectSettingsHistory = (id: string): Promise<{ projectId: stri
 /** Bekannte Wackler eines Projekts (häufigste zuerst) */
 export const getLearning = (id: string): Promise<LearningOverview> => serverFetch(`/api/projects/${enc(id)}/learning`);
 export const getFlakyTests = (id: string): Promise<{ projectId: string; entries: FlakyTestEntry[] }> => serverFetch(`/api/projects/${enc(id)}/flaky-tests`);
+/** Kosten eines Projekts im Zeitraum (Tage JJJJ-MM-TT, UTC; Entscheidung 0035) */
+export const getProjectUsage = (id: string, range: { from?: string; to?: string } = {}): Promise<ProjectUsageView> => {
+  const q = new URLSearchParams(Object.entries(range).filter((e): e is [string, string] => e[1] !== undefined));
+  return serverFetch(`/api/projects/${enc(id)}/usage${q.size > 0 ? `?${q}` : ""}`);
+};
 /** Registerwerte (`null` setzt zurück) und Projektfelder in einem Aufruf; der Server schreibt alles oder nichts. */
 export const patchProjectSettings = (id: string, body: Record<string, unknown>): Promise<ProjectSettingsView> =>
   serverFetch(`/api/projects/${enc(id)}/settings`, { method: "PATCH", body });

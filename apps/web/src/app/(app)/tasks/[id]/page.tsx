@@ -31,6 +31,7 @@ import { buildStageGraph } from "@/lib/task-stages";
 import { buildSteps, taskRef } from "@/lib/task-steps";
 import { buildTimeline, planTimes } from "@/lib/task-timeline";
 import { jobsByTask, workerInfos } from "@/lib/worker-jobs";
+import { taskUsageSummary } from "@/lib/usage";
 import { displayUser } from "@/lib/user-names";
 
 export const dynamic = "force-dynamic";
@@ -42,7 +43,7 @@ const WAITING_FOR_WORKER: ReadonlySet<string> = new Set(["planning", "queued", "
 
 export default async function TaskPage({ params }: { params: Promise<{ id: string }> }) {
   const ctx = await getT();
-  const { t, format } = ctx;
+  const { t, format, locale } = ctx;
   const { id } = await params;
   let task;
   try {
@@ -89,6 +90,7 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
   const logRuns = runs.map((r) => ({ id: r.id, phase: r.phase, status: r.status, patch: r.patch, model: r.model, effort: r.effort }));
   const chip = statusChip(task.status);
   // Läuft ein Job der Aufgabe, steht er in den Details (Meldung des Workers, höchstens 60 s alt).
+  const usage = taskUsageSummary(task.usage, locale);
   const running = jobsByTask(settings ? workerInfos(ctx, settings.workers, [task], [project]) : []).get(id);
 
   return (
@@ -138,6 +140,15 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
         />
         {WAITING_FOR_WORKER.has(task.status) && <WorkerAssignmentHint assignment={task.workerAssignment} scope="task" />}
         <WaitReasonHint reason={task.waitReason} titleOf={(taskId) => byId.get(taskId)?.title} />
+        {usage && (
+          <p className="text-sm text-muted-foreground" data-testid="task-usage">
+            {t("usage.total")}: {t("usage.apiPrice")} ≈ {usage.cost}
+            {usage.incomplete ? ` (${t("usage.incomplete")})` : ""} · {usage.tokens} {t("usage.tokens")} · {t("usage.runsCount", { count: usage.runs })}
+            <span className="block text-xs" data-testid="task-usage-hint">
+              {t("usage.subscriptionHint")}
+            </span>
+          </p>
+        )}
         <TaskSteps steps={steps} />
         <TaskStageGraph stages={stages} />
         <StaleHint stale={task.stale} />
