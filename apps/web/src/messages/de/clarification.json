@@ -25,6 +25,13 @@
     "answerText": "Antwort: {text}",
     "answerAssumed": "Keine Antwort, die Annahme gilt",
     "freeAnswer": "Freie Antwort: {text}",
-    "readOnly": "Du hast nur Leserechte: Antworten, Weiter und Abbrechen sind für dich nicht verfügbar. Du kannst die Fragen lesen."
+    "readOnly": "Du hast nur Leserechte: Antworten, Weiter und Abbrechen sind für dich nicht verfügbar. Du kannst die Fragen lesen.",
+    "autoAnswered": "Beantwortet durch Quine (Sicherheit {confidence}): {text}",
+    "autoSuggestion": "Vorschlag von Quine, zu unsicher (Sicherheit {confidence}): {text}",
+    "autoConfidence": "Automatisch beantwortet, Sicherheit {confidence}",
+    "autoReason": "Begründung: {text}",
+    "autoSources": "Quellen: {list}",
+    "autoNoSources": "keine genannt",
+    "answering": "Ein Agent beantwortet die Fragen des Planers. Nur unsichere Fragen oder Fragen, die ein Mensch beantworten muss, kommen zu dir."
   }
 }

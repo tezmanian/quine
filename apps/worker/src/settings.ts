@@ -256,6 +256,8 @@ export class WorkerSettings implements SettingsReader {
       cleanup?: () => SweepStats;
       /** Mindestabstand zweier Selbsttests in ms */
       selfTestMinGapMs?: number;
+      /** Build-Commit dieses Workers; geht mit jeder Meldung als `buildSha` an den Server (ohne Angabe: kein Feld) */
+      buildSha?: string;
       /** Stabile Kennung (`QUINE_WORKER_ID`); ohne Angabe zufällig */
       workerId?: string;
     },
@@ -370,7 +372,7 @@ export class WorkerSettings implements SettingsReader {
         "worker.concurrency": base.concurrency,
         "agent.timeoutMs": base.timeoutMs,
         "agent.maxTimeoutMs": base.maxTimeoutMs,
-      }, this.opts.running?.(), this.netResult, { ...(disk ? { disk } : {}), ...(this.opts.cleanup ? { sandboxCleanup: this.opts.cleanup() } : {}) });
+      }, this.opts.running?.(), this.netResult, { ...(disk ? { disk } : {}), ...(this.opts.cleanup ? { sandboxCleanup: this.opts.cleanup() } : {}), ...(this.opts.buildSha ? { buildSha: this.opts.buildSha } : {}) });
       this.ui = this.parse(reply);
       // Hat die Web-UI den Test angefordert (neuer als das letzte Ergebnis), wird die Anforderung gemerkt und nachgeholt,
       // sobald kein Test läuft und der Mindestabstand abgelaufen ist. Jede Anforderung wird nur einmal ausgewertet;

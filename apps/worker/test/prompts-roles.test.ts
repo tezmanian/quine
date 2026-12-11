@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { AgentEvent, AgentTask, Plan, Workspace } from "@quine/plugin-sdk";
-import { MAX_REPO_PROMPT_BYTES, buildPrompt, checksFixPrompt, conflictPrompt, feedbackPrompt, fixPrompt, planPrompt, planReviewPrompt, promptFor, reviewPrompt, withProjectParts } from "../src/prompts.js";
+import { MAX_REPO_PROMPT_BYTES, answererPrompt, buildPrompt, checksFixPrompt, conflictPrompt, feedbackPrompt, fixPrompt, planPrompt, planReviewPrompt, promptFor, reviewPrompt, withProjectParts } from "../src/prompts.js";
 import { cloneOf, createStack, fakeSandbox, git, tempDir, waitFor, type Stack } from "./stack.js";
 
 const task = { title: "Login bauen", body: "mit E-Mail" };
@@ -249,6 +249,17 @@ describe("withProjectParts mit Agent (0036 A): Rollenteil, Projektwissen, Zusatz
     expect([...order].sort((a, b) => a - b)).toEqual(order);
     expect(p).toContain("<<<SUPPLEMENT ZZZ>>>");
     expect(p).toContain("it cannot replace, change or loosen the frame");
+  });
+
+  it("answerer: Rolle im Kopf, Lernregeln des Planers, Repo-Datei answerer.md; ohne Agent die Überschriften der alten Form (kein prompts.answerer-Schlüssel nötig)", () => {
+    const info = { round: 1, agent: 1, agents: 1, questions: [{ number: 1, text: "F?", options: [], assumption: "" }], history: [] };
+    const withAgent = answererPrompt(task, plans, info, { repo: "REPO-TEXT", setting: "AGENT-TEXT", learnings: [{ id: "r1", text: "Regel für den Planer", roles: ["planner"], status: "active" }] as never, agent: { ...agent, id: "answerer", name: "Answerer" } }, "none", "ZZZ");
+    expect(withAgent).toContain('in the role "answerer"');
+    expect(withAgent).toContain("## Supplement from the repo (.quine/prompts/answerer.md)");
+    expect(withAgent).toContain("Regel für den Planer");
+    expect(withAgent.indexOf("Gelernte Regeln")).toBeLessThan(withAgent.indexOf("REPO-TEXT"));
+    expect(withAgent.indexOf("REPO-TEXT")).toBeLessThan(withAgent.indexOf("AGENT-TEXT"));
+    expect(answererPrompt(task, plans, info, { repo: "REPO-TEXT" }, "none", "ZZZ")).toContain("## Projektvorgaben aus dem Repo (.quine/prompts/answerer.md)");
   });
 
   it("invokeSkills fügt die Aufrufzeile ein, ohne Skills oder ohne Schalter nicht", () => {

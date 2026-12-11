@@ -13,6 +13,7 @@ import type { GitBufferRunner } from "./patch.js";
 import { buildKnownSecrets } from "./secrets.js";
 import { Worker } from "./worker.js";
 import { SKILLS_AGENT_IDS } from "./skills.js";
+import { buildSha } from "./build-sha.js";
 
 export { StartupError } from "./probe.js";
 
@@ -177,6 +178,7 @@ export async function prepareWorker(options: StartOptions = {}): Promise<Prepare
   };
   // Die Meldung enthält die laufenden Jobs; sie kennt nur der Worker, der selbst die Einstellungen braucht (daher der Verweis).
   const self: { worker?: Worker } = {};
+  const workerSha = buildSha(env);
   const settings = new WorkerSettings({
     api,
     base,
@@ -185,6 +187,7 @@ export async function prepareWorker(options: StartOptions = {}): Promise<Prepare
     running: () => self.worker?.runningJobs() ?? [],
     disk: async () => self.worker?.diskReport(),
     cleanup: () => self.worker?.cleanupStats() ?? { removedTotal: 0, failedTotal: 0 },
+    ...(workerSha ? { buildSha: workerSha } : {}),
     selfTest: () => runNetSelfTest({ sandbox, networkAllow, probeDir: config.probeDir, log }),
   });
   const worker = new Worker({

@@ -36,7 +36,7 @@ export interface WorkerDeps {
 }
 
 /** Die Phasen, die ein Agent-Plugin übernehmen kann. */
-const KINDS = ["plan", "plan-review", "build", "review", "learner"] as const;
+const KINDS = ["plan", "plan-review", "build", "review", "learner", "answerer"] as const;
 
 const defaultSleep = (ms: number, signal?: AbortSignal): Promise<void> =>
   new Promise((resolve) => {

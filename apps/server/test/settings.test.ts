@@ -340,3 +340,21 @@ describe("Platz und Aufräumen des Workers (disk, sandboxCleanup)", () => {
     expect((await h.worker("/settings", report({ disk: disk(over) }))).status).toBe(400);
   });
 });
+
+describe("POST /worker/settings: buildSha", () => {
+  it("wird gespeichert (klein geschrieben) und in GET /api/settings je Worker ausgegeben; ohne Feld fehlt es (additiv)", async () => {
+    const h = await setup();
+    expect((await h.worker("/settings", report({ workerId: "neu", buildSha: "ABCDEF1234" }))).status).toBe(200);
+    await h.worker("/settings", report({ workerId: "alt" }));
+    const workers = (await h.api<SettingsView>("GET", "/api/settings")).json.workers;
+    expect(workers.find((w) => w.workerId === "neu")?.buildSha).toBe("abcdef1234");
+    expect(workers.find((w) => w.workerId === "alt")).not.toHaveProperty("buildSha");
+  });
+
+  it("ungültiger Wert: 400; unbekannte Felder bleiben verboten (strict)", async () => {
+    const h = await setup();
+    expect((await h.worker("/settings", report({ buildSha: "nicht-hex" }))).status).toBe(400);
+    expect((await h.worker("/settings", report({ buildSha: "abc" }))).status).toBe(400);
+    expect((await h.worker("/settings", report({ sonst: 1 } as never))).status).toBe(400);
+  });
+});

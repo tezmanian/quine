@@ -8,12 +8,12 @@ import { createPatch, type GitBufferRunner } from "./patch.js";
 import { Heartbeat, estimateLockMs } from "./heartbeat.js";
 import { lastLines, runChecks, type ChecksRun } from "./checks.js";
 import { runSetup } from "./setup.js";
-import { DEFAULT_CHECKS, DEFAULT_PROMPTS, DEFAULT_SETUP, DEFAULT_SKILLS, parseSkillRule, type ChecksSettings, type PromptSettings, type SetupPhase, type SetupSettings, type SkillSettings } from "./settings.js";
+import { DEFAULT_CHECKS, DEFAULT_PROMPTS, DEFAULT_SETUP, DEFAULT_SKILLS, DEFAULT_SKILL_RULE, parseSkillRule, type ChecksSettings, type PromptSettings, type SetupPhase, type SetupSettings, type SkillSettings } from "./settings.js";
 import { DEFAULT_SKILLS_PATHS, SKILLS_REF, resolveSkills, skillSources } from "./skills.js";
 import { detectE2e } from "./e2e.js";
 import { LEARNINGS_PATH, MAX_LEARNINGS_BYTES, parseLearnings, type LearningRule } from "./learnings.js";
 import { proposeLearnings } from "./learnings-push.js";
-import { LEARNINGS_RESULT_FILE, learnerPrompt, MAX_REPO_PROMPT_BYTES, NEEDS_PLAN_FILE, PLAN_FILE, PLAN_REVIEW_FILE, PROMPTS_DIR, QUESTIONS_FILE, REVIEW_FILE, checklistProblem, checksFixPrompt, conflictPrompt, criticAssignment, neutralizeData, planReviewReport, planReviewSchema, planSchema, promptFor, reviewReport, reviewSchema, repoPromptPath, type PlanResult, type PromptRole, type RoleParts, type SetupState } from "./prompts.js";
+import { ANSWERS_FILE, LEARNINGS_RESULT_FILE, MAX_ANSWERS_BYTES, answererPrompt, learnerPrompt, MAX_REPO_PROMPT_BYTES, NEEDS_PLAN_FILE, PLAN_FILE, PLAN_REVIEW_FILE, PROMPTS_DIR, QUESTIONS_FILE, REVIEW_FILE, checklistProblem, checksFixPrompt, conflictPrompt, criticAssignment, neutralizeData, planReviewReport, planReviewSchema, planSchema, promptFor, reviewReport, reviewSchema, repoPromptPath, type PlanResult, type PromptRole, type RoleParts, type SetupState } from "./prompts.js";
 import { finishMerge, startMerge, type MergeEnv, type MergeStart } from "./merge.js";
 import { PushError, PushRejectedError, SAFE_GIT_ARGS, assertCloneConfig, baseGitEnv, commitAndPush, runGit, scrubSecrets, type GitRunner } from "./push.js";
 import { authSecrets, mergeSecrets, type NamedSecret, type SecretPatternMode } from "./secrets.js";
@@ -287,6 +287,8 @@ export class JobRun {
       ws = await (this.deps.sandboxes ? this.deps.sandboxes.track(createWorkspace) : createWorkspace());
       if (this.cancelReason === undefined && this.result.claim.learner !== undefined) {
         done = await this.runLearner(ws, this.result.claim.learner);
+      } else if (this.cancelReason === undefined && this.result.claim.answerer !== undefined) {
+        done = await this.runAnswerer(ws, this.result.claim.answerer);
       } else if (this.cancelReason === undefined) {
         const phase = run.phase === "plan" ? "plan" : run.phase === "plan-review" ? "plan-review" : run.phase === "review" ? "review" : "build";
         const role: PromptRole = phase === "plan" ? "planner" : phase === "plan-review" ? "plan-critic" : phase === "review" ? "reviewer" : "implementer";
@@ -664,7 +666,8 @@ export class JobRun {
   private async loadPromptFiles(ws: { hostPath?: string | undefined }, role: PromptRole): Promise<RoleParts> {
     // Mit Agentenbeschreibung des Servers ist der Zusatz-Prompt der des Agenten (die Übernahme hat `prompts.<rolle>` dorthin gelegt)
     const claimAgent = this.result.claim.agentOptions;
-    const setting = claimAgent?.agentId !== undefined && typeof claimAgent.prompt === "string" ? claimAgent.prompt : (this.deps.prompts?.() ?? DEFAULT_PROMPTS)[role];
+    // Der Beantworter hat keine alte Einstellung `prompts.answerer`: sein Zusatz-Prompt kommt nur vom Agenten
+    const setting = claimAgent?.agentId !== undefined && typeof claimAgent.prompt === "string" ? claimAgent.prompt : role === "answerer" ? "" : (this.deps.prompts?.() ?? DEFAULT_PROMPTS)[role];
     let path = repoPromptPath(role);
     if (role === "plan-critic") {
       const chosen = await this.chooseCriticFile(ws);
@@ -743,6 +746,48 @@ export class JobRun {
     this.activeRules = read?.slice(0, 200).map((r) => ({ id: r.id, since: r.since, evidence: r.evidence.filter((e) => e.length <= 20).slice(0, 30), roles: [...r.roles] }));
     const prompt = learnerPrompt(learner.events, existing, undefined, learner.impact ?? []);
     return this.runAgent(prompt, ws);
+  }
+
+  /**
+   * Beantworter (Entscheidung 0034, Baustein B): nur lesend. Prompt wie bei den anderen Rollen (Rollenteil, Projektwissen, Zusatz-Prompt
+   * des Agenten bzw. `.quine/prompts/answerer.md`); Skills und `invokeSkills` kommen vom Agenten des Claims.
+   */
+  private async runAnswerer(ws: Workspace & { id: string }, info: NonNullable<ClaimResponse["answerer"]>): Promise<DoneEvent | undefined> {
+    await this.rememberHead(ws);
+    const loaded = await this.loadRoleParts(ws, "answerer");
+    await this.loadSkills(ws, "answerer");
+    const roleParts = this.withAgent(loaded);
+    this.roleParts = roleParts;
+    const setup = await this.prepareSandbox(ws);
+    const { task, plans } = this.result.claim;
+    this.sender.push({ type: "message", text: `Beantworter ${info.agent} von ${info.agents}: ${info.questions.length} ${info.questions.length === 1 ? "Frage" : "Fragen"} (Runde ${info.round})` });
+    return this.runAgent(answererPrompt(task, plans, info, roleParts, setup), ws);
+  }
+
+  /** Ergebnis eines answerer-Jobs: `answers.json` roh (höchstens 100 kB, der Server prüft und entschärft); Änderungen werden verworfen, gepusht wird nie. */
+  private async answererResult(ws: Workspace, done: { summary: string }): Promise<CompleteResult> {
+    const answers = await this.readAnswers(ws);
+    await this.discardChanges(ws);
+    const count = Array.isArray((answers as { answers?: unknown } | undefined)?.answers) ? ((answers as { answers: unknown[] }).answers.length) : 0;
+    this.sender.push({ type: "message", text: answers === undefined ? "Beantworter ohne Antworten (answers.json fehlt oder ist unbrauchbar)" : `Beantworter fertig: ${count} Antwort(en)` });
+    return { summary: done.summary, ...(answers === undefined ? {} : { answers }) };
+  }
+
+  /** `answers.json` wie `questions.json` mit `ws.exec` lesen, höchstens 100 kB; fehlt sie, ist sie zu groß oder kein JSON-Objekt: `undefined` (der Server wertet das als „keine Antwort“). */
+  private async readAnswers(ws: Workspace): Promise<unknown> {
+    let read: { code: number; stdout: string };
+    try {
+      read = await ws.exec(["cat", ANSWERS_FILE], { timeoutMs: 30_000 });
+    } catch {
+      return undefined;
+    }
+    if (read.code !== 0 || read.stdout.length > MAX_ANSWERS_BYTES) return undefined;
+    try {
+      const json: unknown = JSON.parse(read.stdout);
+      return typeof json === "object" && json !== null && Array.isArray((json as { answers?: unknown }).answers) ? json : undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   /** Ergebnis eines learner-Jobs: `propose` wie gemerkt, `analyze` die Datei des Agents (roh, der Server prüft); Änderungen werden verworfen, gepusht wird nie. */
@@ -825,7 +870,7 @@ export class JobRun {
   private async loadSkills(ws: { hostPath?: string | undefined }, role: PromptRole): Promise<void> {
     const say = (text: string): void => this.sender.push({ type: "message", text: `${SKILLS_PREFIX} ${text}` });
     const claimAgent = this.result.claim.agentOptions;
-    const rule = claimAgent?.agentId !== undefined && typeof claimAgent.skills === "string" ? parseSkillRule(claimAgent.skills) : (this.deps.skills?.() ?? DEFAULT_SKILLS)[role];
+    const rule = claimAgent?.agentId !== undefined && typeof claimAgent.skills === "string" ? parseSkillRule(claimAgent.skills) : role === "answerer" ? DEFAULT_SKILL_RULE : (this.deps.skills?.() ?? DEFAULT_SKILLS)[role];
     this.skillNames = [];
     const none = (why: string): void => {
       this.skills = { task: { mode: "none" } };
@@ -1122,6 +1167,7 @@ export class JobRun {
   private async successResult(ws: Workspace & { id: string }, done: { summary: string }): Promise<CompleteResult> {
     const { run } = this.result.claim;
     if (this.result.claim.learner !== undefined) return this.learnerResult(ws, done);
+    if (this.result.claim.answerer !== undefined) return this.answererResult(ws, done);
     if (run.phase === "plan") return this.planResult(ws, done);
     if (run.phase === "plan-review") {
       // Nur lesend: Änderungen des Agenten (auch Commits) werden verworfen, nichts wird gepusht (0029 C)
