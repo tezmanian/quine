@@ -116,13 +116,13 @@ describe.skipIf(!hasGit)("InboxReader mit lokalem Git-Repo", () => {
     expect(calls.auth).toBe(2);
   });
 
-  it("Fehler (Repo fehlt): 503 ohne Zugangsdaten, Spiegel verworfen", async () => {
+  it("Fehler (Repo fehlt): 503 ohne Zugangsdaten, Spiegel bleibt", async () => {
     const secret = "geheimes-token-12345678";
     const { r, dataDir } = reader(join(tmpdir(), "gibt-es-nicht-xyz"), { env: { GIT_CONFIG_COUNT: "1", GIT_CONFIG_VALUE_0: `Authorization: basic ${secret}` } });
     const error = await r.files(project).catch((e: unknown) => e as Error & { status?: number; code?: string });
     expect(error).toMatchObject({ status: 503, code: "inbox_unavailable" });
     expect((error as Error).message).not.toContain(secret);
-    expect(existsSync(join(dataDir, "inbox-mirror", "p1"))).toBe(false);
+    expect(existsSync(join(dataDir, "inbox-mirror", "p1"))).toBe(true); // Netz-/Fetch-Fehler: Spiegel bleibt
   });
 
   it("Zeitlimit je Aufruf: Fehler nennt Schritt und Limit", async () => {
@@ -209,6 +209,24 @@ describe.skipIf(!hasGit)("InboxReader mit lokalem Git-Repo", () => {
     writeFileSync(join(mirror, "stempel"), "x");
     await r.files({ ...project, repoUrl: "https://example.test/anderes.git" });
     expect(existsSync(join(mirror, "stempel"))).toBe(false);
+  });
+
+  it("Fetch-Fehler (Netz/Auth) löscht den Spiegel nicht", async () => {
+    const flag = join(tmp(), "fail");
+    let now = 1_000_000;
+    const { r, dataDir } = reader(repo({ "inbox/a.md": "a" }), {
+      now: () => now,
+      gitBin: "/bin/sh",
+      gitPrefix: ["-c", `if [ "$1" = fetch ] && [ -e '${flag}' ]; then echo 'fatal: Authentication failed' >&2; exit 128; fi; exec git "$@"`, "sh"],
+    });
+    await r.files(project);
+    const mirror = join(dataDir, "inbox-mirror", "p1");
+    writeFileSync(join(mirror, "stempel"), "x");
+    writeFileSync(flag, "");
+    now += 120_000;
+    const res = await r.files(project);
+    expect(res.stale).toBe(true);
+    expect(existsSync(join(mirror, "stempel"))).toBe(true);
   });
 
   it("Blobs gebündelt: Zahl der Git-Aufrufe unabhängig von der Dateizahl", async () => {

@@ -147,8 +147,8 @@ export class InboxReader {
           this.options.log.info("inbox/: Schritt", { project: project.id, step: name, ms: Math.round(performance.now() - t) });
         }
       };
-      const git = (args: string[], opts: { input?: string; max?: number; limit?: number } = {}): Promise<Buffer> =>
-        this.git(args, mirror as string, env, opts.max ?? 1_000_000, left(), opts.limit ?? this.timeoutMs, opts.input);
+      const git = (args: string[], opts: { input?: string; max?: number; limit?: number; env?: Record<string, string> } = {}): Promise<Buffer> =>
+        this.git(args, mirror as string, opts.env ?? env, opts.max ?? 1_000_000, left(), opts.limit ?? this.timeoutMs, opts.input);
 
       let branch = entry.defaultBase;
       await run("ls-remote", async () => {
@@ -179,9 +179,18 @@ export class InboxReader {
       const chosen = wanted.slice(0, this.maxFiles);
       const files: InboxFile[] = [];
       if (chosen.length > 0) {
-        // Ein einziger Aufruf für alle Blobs (ein Nachladen statt eines je Datei)
+        // Fehlende Blobs in einem einzigen Fetch holen (ein Roundtrip); ohne Nachladen je Objekt, sonst bliebe es bei einem Roundtrip je Datei
+        const shas = [...new Set(chosen.map((c) => c.sha))];
+        const noLazy = { ...env, GIT_NO_LAZY_FETCH: "1" };
+        const check = (await run("blobs-check", () => git(["cat-file", "--batch-check"], { input: shas.map((s) => `${s}\n`).join(""), env: noLazy }))).toString("utf8");
+        const missing = check
+          .split("\n")
+          .filter((l) => l.endsWith(" missing"))
+          .map((l) => l.slice(0, l.indexOf(" ")))
+          .filter((s) => /^[0-9a-f]{40,64}$/.test(s));
+        if (missing.length > 0) await run("blobs-fetch", () => git(["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "origin", ...missing]));
         const out = await run("cat-file", () =>
-          git(["cat-file", "--batch"], { input: chosen.map((c) => `${c.sha}\n`).join(""), max: chosen.length * (this.maxFileBytes + 1024) + 1024 }),
+          git(["cat-file", "--batch"], { input: chosen.map((c) => `${c.sha}\n`).join(""), max: chosen.length * (this.maxFileBytes + 1024) + 1024, env: noLazy }),
         );
         let pos = 0;
         for (const c of chosen) {
@@ -200,8 +209,9 @@ export class InboxReader {
       if (error instanceof StepTimeout) timedOut = true;
       const text = this.mask(error, secrets);
       this.options.log.warn("inbox/ konnte nicht gelesen werden", { project: project.id, step, ms: Math.round(performance.now() - started), error: text });
-      // Möglicherweise beschädigter Spiegel (kein Zeitlimit): löschen, beim nächsten Abruf neu aufbauen
-      if (mirror !== undefined && !timedOut && !(error instanceof ApiError)) await rm(mirror, { recursive: true, force: true }).catch(() => undefined);
+      // Möglicherweise beschädigter Spiegel: nur bei Fehlern beim Lesen/Parsen löschen (kein Zeitlimit, nicht bei Netz-/Auth-Fehlern in ls-remote/fetch)
+      const readSteps = ["ls-tree", "blobs-check", "cat-file"];
+      if (mirror !== undefined && !timedOut && !(error instanceof ApiError) && readSteps.includes(step)) await rm(mirror, { recursive: true, force: true }).catch(() => undefined);
       if (error instanceof ApiError) throw error;
       throw unavailable(`inbox/ konnte nicht gelesen werden (${text})`);
     }
