@@ -134,8 +134,24 @@ export interface LearningEventInfo {
   text: string;
 }
 
+/** Wirkung einer Regel laut Server: Treffer derselben Art vor und nach „seit“ und Alter in Tagen */
+export interface LearningImpactInfo {
+  id: string;
+  ageDays: number;
+  before: number;
+  after: number;
+}
+
+/** Eine aktive Regel aus `.quine/learnings.md` des Standard-Branches, wie der Worker sie dem Server meldet */
+export interface ActiveRuleInfo {
+  id: string;
+  since: string;
+  evidence: string[];
+  roles: string[];
+}
+
 export type LearnerInfo =
-  | { kind: "analyze"; events: LearningEventInfo[] }
+  | { kind: "analyze"; events: LearningEventInfo[]; /** Wirkung der bekannten Regeln (Baustein B); fehlt bei älteren Servern */ impact?: LearningImpactInfo[] }
   | { kind: "propose"; branch: string; changes: LearningChanges };
 
 export interface ClaimResult {
@@ -162,7 +178,16 @@ export interface CompleteResult {
   /** Ergebnis eines plan-review-Jobs */
   planReview?: PlanReviewReport;
   /** Ergebnis eines learner-Jobs (Entscheidung 0033): rohe Regeln (der Server prüft sie) oder ein Hinweis */
-  learning?: { rules: unknown[]; notice?: string };
+  learning?: {
+    rules: unknown[];
+    notice?: string;
+    /** Baustein B: aktive Regeln des Standard-Branches; fehlt, wenn die Datei nicht lesbar war (dann misst und löscht der Server nichts) */
+    active?: ActiveRuleInfo[];
+    /** Baustein B: Einordnung Ereignis → Regel (roh, der Server prüft jede) */
+    matches?: unknown[];
+    /** Baustein B: Regeln, die der Agent entfernen würde (roh, nur ein Zusatz) */
+    remove?: unknown[];
+  };
 }
 
 /** Wirksame Werte des Workers samt Quelle (Sicht des Workers: Umgebung, Datei oder Standard) */

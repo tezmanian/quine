@@ -166,9 +166,17 @@ export interface LearnerEventView {
   text: string;
 }
 
+/** Wirkung einer bekannten Regel als Daten für den Lernprompt (Baustein B) */
+export interface LearnerImpactView {
+  id: string;
+  ageDays: number;
+  before: number;
+  after: number;
+}
+
 /** `claim.learner`: was der Worker für einen Lernlauf braucht */
 export type LearnerClaim =
-  | { kind: "analyze"; events: LearnerEventView[] }
+  | { kind: "analyze"; events: LearnerEventView[]; impact: LearnerImpactView[] }
   | { kind: "propose"; branch: string; changes: { add: LearningRule[]; replace: LearningRule[]; remove: string[] } };
 
 export interface AnalysisInput {
@@ -335,7 +343,9 @@ export class Learning {
     const own = (await this.load()).projects[projectId];
     if (job.kind === "analyze") {
       const events = (await this.deps.events.list(projectId, own?.processedSeq ?? 0)).filter((e) => e.seq <= job.toSeq).slice(0, MAX_EVENTS_PER_RUN);
-      return { kind: "analyze", events: events.map(viewOf) };
+      const now = this.deps.now();
+      const impact = (own?.rules ?? []).map((r): LearnerImpactView => ({ id: r.id, ageDays: ruleAgeDays(r.since, now) ?? 0, before: r.hits.before, after: r.hits.after }));
+      return { kind: "analyze", events: events.map(viewOf), impact };
     }
     let proposal = own?.proposal;
     if (!proposal) {
