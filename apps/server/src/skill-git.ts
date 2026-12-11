@@ -208,7 +208,7 @@ function lineDiff(a: string[], b: string[]): string[] {
     if (i < a.length && j < b.length && a[i] === b[j]) {
       i++;
       j++;
-    } else if (j < b.length && (i === a.length || ((dp[i] as number[])[j + 1] as number) >= ((dp[i + 1] as number[])[j] as number))) out.push(`+ ${b[j++]}`);
+    } else if (j < b.length && (i === a.length || ((dp[i] as number[])[j + 1] as number) > ((dp[i + 1] as number[])[j] as number))) out.push(`+ ${b[j++]}`);
     else out.push(`- ${a[i++]}`);
   }
   return out;
