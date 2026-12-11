@@ -59,6 +59,7 @@ Liste von GitHub-Logins (Groß-/Kleinschreibung egal, gleiche Prüfung wie `appr
 - Bei anderen Logins kommentiert Quine einmal je Issue und Login „@login darf Quine keine Aufgaben geben.“. Es entsteht keine Aufgabe, das Label bleibt stehen. Setzt später ein Berechtigter das Label neu, wird das Issue angenommen.
 - Ist das Ereignis noch nicht abrufbar (die Ereignis-API von GitHub hinkt manchmal hinterher), wird nichts angelegt; der nächste Durchlauf versucht es erneut.
 - Bereits angelegte Aufgaben sind nicht betroffen.
+- Neuannahme: Wird das Annahme-Label nach dem Ende einer `failed`/`cancelled`-Aufgabe neu gesetzt, legt Quine eine neue Aufgabe zum selben Issue an (die alte bleibt im Verlauf, das Ticket bekommt einen Kommentar mit Verweis). Auch dafür gilt `requesters` (Kommentar bei Abweisung je Login und Ereignis).
 - Ein ungültiger Wert wird beim Laden abgelehnt; ist die Liste beim Server ungültig, darf niemand.
 - Grenze: Geprüft wird nur, wer das Label zuletzt gesetzt hat. Quine schreibt mit dem Konto des Token-Inhabers; wer das Label per Automatisierung mit dem Konto eines Berechtigten setzen kann, umgeht die Liste.
 
