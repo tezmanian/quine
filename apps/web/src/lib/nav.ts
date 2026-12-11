@@ -1,4 +1,4 @@
-export type NavIcon = "board" | "archive" | "send" | "projects" | "plugins" | "settings";
+export type NavIcon = "board" | "queue" | "archive" | "send" | "projects" | "plugins" | "settings";
 
 export interface NavItem {
   href: string;
@@ -10,6 +10,7 @@ export interface NavItem {
 /** Hauptmenü wie bisher. */
 export const NAV_ITEMS: readonly NavItem[] = [
   { href: "/", labelKey: "nav.board", icon: "board" },
+  { href: "/queue", labelKey: "nav.queue", icon: "queue" },
   { href: "/tasks", labelKey: "nav.archive", icon: "archive" },
   { href: "/chat", labelKey: "nav.send", icon: "send" },
   { href: "/projects", labelKey: "nav.projects", icon: "projects" },

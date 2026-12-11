@@ -2,7 +2,7 @@ import "server-only";
 import { ServerError, serverFetch } from "./server-client";
 import type { MainRedAlert } from "./auto-merge";
 import type { ApiTokenView, CreatedApiToken } from "./api-tokens";
-import type { MeView, Plan, ProviderInfo, SessionResult, StartLoginResult, UserName, UserView, UserRoleName, PluginConfigView, PluginSummary, Project, Run, RunHistory, RunReview, RunView, PlanReviewView, ProjectSettingsView, FlakyTestEntry, LearningOverview, SettingsHistoryEntry, SettingsView, TaskView, ClarificationView, OneTimePasswordResult, WorkerAssignment } from "./types";
+import type { MeView, Plan, ProviderInfo, SessionResult, StartLoginResult, UserName, UserView, UserRoleName, PluginConfigView, PluginSummary, Project, Run, RunHistory, RunReview, RunView, PlanReviewView, ProjectSettingsView, FlakyTestEntry, LearningOverview, SettingsHistoryEntry, SettingsView, TaskView, ClarificationView, OneTimePasswordResult, WorkerAssignment, QueueView } from "./types";
 
 const enc = encodeURIComponent;
 
@@ -65,6 +65,9 @@ export const requestChanges = (taskId: string, comment: string): Promise<{ task:
   serverFetch(`/api/tasks/${enc(taskId)}/request-changes`, { method: "POST", body: { comment } });
 export const setPluginConfig = (name: string, config: Record<string, unknown>): Promise<PluginConfigView> =>
   serverFetch(`/api/plugins/${enc(name)}/config`, { method: "PUT", body: config });
+
+/** Warteschlange: Worker, laufende und wartende Aufgaben mit Grund */
+export const getQueue = (): Promise<QueueView> => serverFetch("/api/queue");
 
 export const getSettings = (): Promise<SettingsView> => serverFetch("/api/settings");
 /** Teilmenge der Einstellungen ändern; `null` setzt einen Wert zurück. */

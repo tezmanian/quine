@@ -59,6 +59,7 @@
   },
   "nav": {
     "board": "Board",
+    "queue": "Warteschlange",
     "archive": "Archiv",
     "send": "Aufgabe senden",
     "projects": "Projekte",

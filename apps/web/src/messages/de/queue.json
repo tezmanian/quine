@@ -1,0 +1,44 @@
+{
+  "queue": {
+    "title": "Warteschlange",
+    "hint": "Welche Aufgaben laufen, welche warten und warum eine Aufgabe noch nicht startet. Die Belegung stammt aus den Meldungen der Worker (höchstens eine Minute alt).",
+    "workers": "Worker",
+    "workersNone": "Bisher hat sich kein Worker gemeldet.",
+    "colWorker": "Worker",
+    "colSlots": "Plätze",
+    "colBusy": "Belegt durch",
+    "slots": "{busy} von {capacity} belegt",
+    "idle": "frei",
+    "unreachable": "nicht erreichbar",
+    "running": "Laufend",
+    "runningNone": "Nichts läuft.",
+    "waiting": "Wartend",
+    "waitingNone": "Nichts wartet.",
+    "position": "Nr.",
+    "colTask": "Aufgabe",
+    "colPriority": "Priorität",
+    "colReason": "Grund",
+    "priority": "Prio {priority}",
+    "startable": "startet, sobald ein Worker abholt",
+    "waitLabel": "Wartet:",
+    "kind": {
+      "plan": "plant",
+      "plan-review": "prüft den Plan",
+      "build": "baut",
+      "review": "prüft",
+      "learner": "lernt"
+    },
+    "reason": {
+      "paused-project": "Das Projekt ist pausiert.",
+      "paused-task": "Die Aufgabe ist pausiert.",
+      "worker-not-assigned": "Kein zugewiesener Worker erreichbar (erlaubt: {workers}).",
+      "project-limit": "Das Projekt hat sein Limit gleichzeitiger Läufe erreicht ({running} von {max}).",
+      "agent-limit": "Limit des Agenten erreicht.",
+      "agent-limit-until": "Limit des Agenten, weiter ab {until}.",
+      "dependency-open": "Wartet auf Abhängigkeit: {dependencies}.",
+      "external-blocker": "Wartet auf offene Blocker im Ticket: {blockers}.",
+      "no-worker": "Kein Worker erreichbar.",
+      "no-worker-free": "Kein Worker frei: {workers}."
+    }
+  }
+}
