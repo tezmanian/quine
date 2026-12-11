@@ -210,7 +210,7 @@ const modelTokens = (m: UsageModel): number => (m.input ?? 0) + (m.output ?? 0) 
 
 /** Summe über Läufe (einer Aufgabe, eines Tages …). Läufe ohne Kosten zählen bei den Tokens mit und machen die Summe unvollständig. */
 export function summarize(runs: readonly Pick<RunUsageEntry, "stage" | "tokens" | "costUsd" | "models">[]): UsageTotals {
-  const total: UsageTotals = { runs: 0, tokens: 0, costUsd: 0, incomplete: false, byStage: {}, byModel: {} };
+  const total: UsageTotals = { runs: 0, tokens: 0, costUsd: 0, incomplete: false, byStage: {}, byModel: Object.create(null) as UsageTotals["byModel"] };
   for (const r of runs) {
     const tokens = tokensOf(r);
     const cost = r.costUsd ?? 0;

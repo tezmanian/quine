@@ -107,6 +107,14 @@ describe("Summen", () => {
     expect(s.byModel["b"]).toEqual({ tokens: 100, costUsd: 0.05 });
   });
 
+  it("Modellnamen wie __proto__ und constructor verschmutzen keine Prototypen", () => {
+    const s = summarize([e("plan", { models: [{ model: "__proto__", input: 5, costUsd: 1 }, { model: "constructor", output: 7 }] })]);
+    expect(Object.entries(s.byModel).map(([k, v]) => [k, v.tokens])).toEqual([["__proto__", 5], ["constructor", 7]]);
+    expect(({} as Record<string, unknown>)["tokens"]).toBeUndefined();
+    expect((Object as unknown as Record<string, unknown>)["tokens"]).toBeUndefined();
+    expect(aggregate([e("plan", { models: [{ model: "__proto__", input: 5 }] })]).byModel).toEqual([{ model: "__proto__", tokens: 5, costUsd: 0 }]);
+  });
+
   it("ein Lauf mit Tokens ohne Kosten: Tokens zählen, Summe ist unvollständig", () => {
     const s = summarize([e("plan", { tokens: 100, costUsd: 1 }), e("review", { tokens: 50 })]);
     expect(s).toMatchObject({ tokens: 150, costUsd: 1, incomplete: true });
