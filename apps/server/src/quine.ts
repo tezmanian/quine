@@ -1,5 +1,8 @@
 import { PluginHost, TypedEventBus, envSecretSource, type DiscoveredPlugin } from "@quine/core";
 import type { Logger, StorageProvider } from "@quine/plugin-sdk";
+import { Access } from "./access.js";
+import { ProjectRoleStore, type ProjectRoles } from "./project-roles.js";
+import { migrateMemberRoles } from "./role-migration.js";
 import { ApiTokenStore } from "./api-tokens.js";
 import { AuthService } from "./auth.js";
 import { ApiError } from "./errors.js";
@@ -127,6 +130,10 @@ export interface Quine {
   auth?: AuthService;
   /** Persönliche API-Tokens für `/mcp` (Entscheidung 0032); nur mit auth-Plugin, Datei `<dataDir>/api-tokens.json` */
   apiTokens?: ApiTokenStore;
+  /** Projektrollen mit Verlauf (`<dataDir>/project-roles.json`, Entscheidung 0038); immer vorhanden, ohne auth-Plugin leer */
+  projectRoles: ProjectRoles;
+  /** Rechte und Sichtbarkeit je Projekt (Entscheidung 0038) */
+  access: Access;
   /** Werte, die nie in einer Ausgabe stehen dürfen (Tokens, Secrets der Plugins); die Liste wächst, nie nach außen geben */
   secrets(): readonly string[];
   /**
@@ -226,6 +233,33 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   await storage.migrate();
   log.info("Datenbank bereit", { storage: storage.id, path: config.dbPath });
 
+  // Projektrollen und Rechte (Entscheidung 0038): geladen vor dem ersten Request, danach sind Prüfungen synchron.
+  // Die einmalige Übernahme member → maintainer läuft hier, vor allem anderen und genau einmal (Merker in project-roles.json;
+  // bei verlorenem Merker schützt der Stichtag MIGRATION_CUTOFF: nur davor angelegte member werden erfasst).
+  const projectRoles = new ProjectRoleStore({ dataDir: config.dataDir, log, now });
+  await projectRoles.load();
+  const access = new Access(projectRoles);
+  if (storage.auth) await migrateMemberRoles({ store: storage.auth, roles: projectRoles, now, log });
+  // SSE: Zu welchem Projekt gehört ein Ereignis? Ereignisse ohne Projekt (server.error) bekommen nur Admins.
+  hub.setProjectResolver(async (event) => {
+    const taskProject = async (taskId: string): Promise<string | undefined> => (await storage.tasks.get(taskId))?.projectId;
+    switch (event.type) {
+      case "task.created":
+        return event.task.projectId;
+      case "task.status":
+        return taskProject(event.taskId);
+      case "plan.ready":
+        return taskProject(event.plan.taskId);
+      case "run.event":
+      case "approval.requested": {
+        const run = await storage.runs.get(event.runId);
+        return run ? taskProject(run.taskId) : undefined;
+      }
+      default:
+        return undefined;
+    }
+  });
+
   let closed = false;
   const uow = new UnitOfWork(storage, bus);
   const workflow = new TaskWorkflow(now);
@@ -291,6 +325,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
         const user = await authStore.users.get(id);
         return user ? { displayName: user.displayName, role: user.role, disabled: user.disabled } : undefined;
       },
+      ceiling: (actor) => access.highestRole(actor),
     });
     const tokens = apiTokens;
     auth = new AuthService({
@@ -612,6 +647,8 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     staleBranch,
     ...(auth ? { auth } : {}),
     ...(apiTokens ? { apiTokens } : {}),
+    projectRoles,
+    access,
     secrets: () => secretValues,
     ...(localCredentials ? { credentials: localCredentials } : {}),
     authSetup,

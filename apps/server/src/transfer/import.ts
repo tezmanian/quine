@@ -539,6 +539,9 @@ export class ImportService {
       warnings.push("Benutzer von auth-local kommen ohne Passwort an: Ein Admin muss es zurücksetzen (Entscheidung 0023).");
     }
     if (!auth && users.length > 0) warnings.push("Hier ist kein auth-Plugin aktiv: Die Benutzer der Datei werden nicht übernommen.");
+    if (users.some((u) => u.role === "member")) {
+      warnings.push("Importierte Mitglieder (member) bleiben Mitglieder: Die einmalige Übernahme member → maintainer (Entscheidung 0038) läuft nicht noch einmal. Pläne freigeben darf erst ein Maintainer.");
+    }
     return { items, authActive: auth !== undefined };
   }
 

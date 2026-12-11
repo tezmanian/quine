@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { AuthProvider, AuthStartResult, AuthStore, Session, StorageProvider, User, UserIdentity, UserRole } from "@quine/plugin-sdk";
 import type { LoadedPlugin } from "@quine/core";
+import type { Role } from "./roles.js";
 import type { ServerConfig } from "./config.js";
 import { ApiError, notFound } from "./errors.js";
 import { uuidv7 } from "./ids.js";
@@ -22,7 +23,12 @@ const FAIL_USER_FIELDS = ["user", "username", "login", "name"];
 export interface Actor {
   id: string;
   displayName: string;
-  role: UserRole;
+  /** Globale Rolle; bei einem API-Token schon durch dessen Höchstrolle begrenzt */
+  role: Role;
+  /** Rolle des Benutzers ohne die Grenze des API-Tokens (nur bei Token-Anfragen gesetzt) */
+  userRole?: Role;
+  /** Höchstrolle des API-Tokens, mit dem die Anfrage kam (nur bei Token-Anfragen gesetzt) */
+  tokenMax?: Role;
   /** Sitzung, mit der die Anfrage kam (fehlt bei `system`) */
   sessionId?: string;
   /** Lokales Passwort muss geändert werden (Entscheidung 0023): bis dahin sperrt der Server fast alle Routen */
@@ -44,7 +50,7 @@ export interface SessionInfo {
 export interface PublicUser {
   id: string;
   displayName: string;
-  role: UserRole;
+  role: Role;
   disabled: boolean;
   createdAt: string;
   lastLoginAt?: string;
@@ -58,7 +64,7 @@ export interface UserView extends PublicUser {
 export interface ExportedUser {
   id: string;
   displayName: string;
-  role: UserRole;
+  role: Role;
   disabled: boolean;
   createdAt: string;
   lastLoginAt?: string;
@@ -97,6 +103,9 @@ export interface AuthDeps {
 }
 
 export const hashToken = (token: string): string => createHash("sha256").update(token).digest("hex");
+
+/** `maintainer` steht als Text in `users.role`, der SDK-Typ kennt ihn nicht (inbox/2026-12-11-rollen-sdk.md): der Cast steht nur hier. */
+const asSdkRole = (role: Role): UserRole => role as UserRole;
 
 const toPublic = (u: User): PublicUser => ({
   id: u.id,
@@ -272,7 +281,7 @@ export class AuthService {
         current = await store.users.insert({
           id: uuidv7(),
           displayName: identity.name?.trim() || identity.login?.trim() || identity.subject,
-          role: isBootstrap ? "admin" : this.deps.config.defaultRole,
+          role: asSdkRole(isBootstrap ? "admin" : this.deps.config.defaultRole),
           disabled: false,
           createdAt: stamp,
         });
@@ -372,7 +381,7 @@ export class AuthService {
     return user !== undefined && !user.disabled;
   }
 
-  async me(actor: Actor): Promise<(PublicUser | { id: string; displayName: string; role: UserRole }) & { mustChange?: boolean }> {
+  async me(actor: Actor): Promise<(PublicUser | { id: string; displayName: string; role: Role }) & { mustChange?: boolean }> {
     if (actor.id === SYSTEM.id) return { ...SYSTEM };
     const user = await this.deps.store.users.get(actor.id);
     const mustChange = actor.mustChange === true ? { mustChange: true } : {};
@@ -452,7 +461,7 @@ export class AuthService {
         await store.users.insert({
           id: file.id,
           displayName: file.displayName,
-          role: file.role,
+          role: asSdkRole(file.role),
           disabled: file.disabled,
           createdAt: file.createdAt,
           ...(file.lastLoginAt === undefined ? {} : { lastLoginAt: file.lastLoginAt }),
@@ -485,7 +494,7 @@ export class AuthService {
           continue;
         }
       }
-      await store.users.update(current.id, { role: file.role, disabled: file.disabled });
+      await store.users.update(current.id, { role: asSdkRole(file.role), disabled: file.disabled });
       if (file.disabled && !current.disabled) {
         await store.deleteSessionsOf(current.id);
         out.endedUsers.push(current.id);
@@ -506,6 +515,11 @@ export class AuthService {
     for (const id of userIds) await this.deps.onUserDisabled?.(id);
   }
 
+  /** Benutzer mit globaler Rolle und Sperre, ohne Identitäten: für die Mitglieder eines Projekts (Maintainer sehen keine E-Mail-Adressen). */
+  async userRoles(): Promise<{ id: string; displayName: string; role: Role; disabled: boolean }[]> {
+    return (await this.deps.store.users.list()).map((u) => ({ id: u.id, displayName: u.displayName, role: u.role, disabled: u.disabled }));
+  }
+
   /** Nur Namen für die Anzeige (`createdBy`, `approval.by`): keine Rollen, keine Sperren; gesperrte Benutzer bleiben sichtbar. */
   async userNames(): Promise<{ id: string; displayName: string; avatarUrl?: string }[]> {
     const identities = await this.deps.store.identities.list();
@@ -516,7 +530,7 @@ export class AuthService {
   }
 
   /** Rolle, Sperre oder Anzeigename ändern. Sperren löscht alle Sitzungen; der letzte aktive Admin bleibt geschützt. */
-  async updateUser(id: string, patch: { role?: UserRole; disabled?: boolean; displayName?: string }): Promise<PublicUser> {
+  async updateUser(id: string, patch: { role?: Role; disabled?: boolean; displayName?: string }): Promise<PublicUser> {
     const result = await this.deps.storage.transaction(async (tx) => {
       const store = tx.auth as AuthStore;
       const user = await store.users.get(id);
@@ -528,7 +542,8 @@ export class AuthService {
           throw new ApiError(409, "last_admin", "Das ist der letzte aktive Admin: Er lässt sich weder herabstufen noch sperren.");
         }
       }
-      const updated = await store.users.update(id, patch);
+      const { role: newRole, ...rest } = patch;
+      const updated = await store.users.update(id, { ...rest, ...(newRole === undefined ? {} : { role: asSdkRole(newRole) }) });
       if (patch.disabled === true) await store.deleteSessionsOf(id);
       return toPublic(updated);
     });
