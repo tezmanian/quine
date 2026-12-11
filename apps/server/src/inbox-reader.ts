@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Logger, Project, ScmProvider } from "@quine/plugin-sdk";
 import { ApiError } from "./errors.js";
@@ -7,10 +7,12 @@ import { scrubText } from "./mcp/limits.js";
 
 /**
  * Lesender Zugriff auf `inbox/` im Standard-Branch eines Projekts (MCP-Werkzeug `list_inbox`, Entscheidung 0032). Der Server ruft
- * dafür Git selbst auf, nur lesend: `git ls-remote --symref`, ein flacher Fetch ohne Blobs, `ls-tree`, `cat-file`. Kein Push, keine
+ * dafür Git selbst auf, nur lesend: `git ls-remote --symref`, ein flacher Fetch ohne Blobs in einen dauerhaften, schlanken Spiegel
+ * je Projekt (`<dataDir>/inbox-mirror/<projectId>`, Bare-Repo), `ls-tree` und ein gebündeltes `cat-file --batch`. Kein Push, keine
  * Schreiboperation auf das Repo. Zugangsdaten kommen allein aus `ScmProvider.gitAuth` als Umgebung des Prozesses, nie als URL oder
- * Argument; Fehlertexte von Git sind vor der Ausgabe maskiert. Das temporäre Verzeichnis liegt unter dem Datenordner und wird
- * immer gelöscht (auch bei Fehler oder Zeitüberschreitung).
+ * Argument; die Remote-URL steht nie in der Git-Config des Spiegels, sondern wird je Aufruf per Umgebung übergeben. Fehlertexte von
+ * Git sind vor der Ausgabe maskiert. Ein Gesamtzeitlimit gilt über alle Schritte; schlägt eine Aktualisierung fehl, wird der letzte
+ * erfolgreiche Stand mit Alter geliefert. Ein beschädigter Spiegel wird gelöscht und beim nächsten Abruf neu aufgebaut.
  */
 
 export interface InboxFile {
@@ -18,6 +20,16 @@ export interface InboxFile {
   size: number;
   /** Inhalt; `null`, wenn die Datei größer als das Limit ist */
   content: string | null;
+}
+
+/** Ergebnis von `files()`: bei `stale` ist die Aktualisierung fehlgeschlagen, `files` ist der letzte erfolgreiche Stand. */
+export interface InboxResult {
+  files: InboxFile[];
+  stale: boolean;
+  /** Alter des Stands in Sekunden */
+  ageSeconds: number;
+  /** Grund der fehlgeschlagenen Aktualisierung (nur bei `stale`) */
+  error?: string;
 }
 
 export interface InboxScm {
@@ -33,7 +45,10 @@ export interface InboxReaderOptions {
   /** Git-Programm und vorangestellte Argumente; nur für Tests änderbar */
   gitPrefix?: string[];
   gitBin?: string;
+  /** Limit je Git-Aufruf */
   timeoutMs?: number;
+  /** Limit für eine ganze Aktualisierung (alle Schritte) */
+  totalTimeoutMs?: number;
   maxFileBytes?: number;
   maxFiles?: number;
   cacheMs?: number;
@@ -42,6 +57,8 @@ export interface InboxReaderOptions {
 
 export const INBOX_FILE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}\.md$/;
 const BRANCH_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/;
+const PROJECT_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
+const REMOTE_TIMEOUT_MS = 5_000;
 
 const unavailable = (message: string): ApiError => new ApiError(503, "inbox_unavailable", message);
 
@@ -49,37 +66,54 @@ export const isInboxFileName = (name: string): boolean => INBOX_FILE_PATTERN.tes
 
 const validBranch = (name: string): boolean => BRANCH_PATTERN.test(name) && !name.includes("..") && !name.endsWith("/") && !name.endsWith(".lock");
 
+const formatLimit = (ms: number): string => (ms >= 1000 ? `${Math.round(ms / 100) / 10} s` : `${ms} ms`);
+
+class StepTimeout extends Error {}
+
 export class InboxReader {
   private readonly gitBin: string;
   private readonly gitPrefix: string[];
   private readonly timeoutMs: number;
+  private readonly totalTimeoutMs: number;
   private readonly maxFileBytes: number;
   private readonly maxFiles: number;
   private readonly cacheMs: number;
   private readonly now: () => number;
   private readonly cache = new Map<string, { at: number; repoUrl: string; files: InboxFile[] }>();
-  private readonly inflight = new Map<string, Promise<InboxFile[]>>();
+  private readonly inflight = new Map<string, Promise<InboxResult>>();
 
   constructor(private readonly options: InboxReaderOptions) {
     this.gitBin = options.gitBin ?? "git";
     this.gitPrefix = options.gitPrefix ?? [];
     this.timeoutMs = options.timeoutMs ?? 30_000;
+    this.totalTimeoutMs = options.totalTimeoutMs ?? 20_000;
     this.maxFileBytes = options.maxFileBytes ?? 100_000;
     this.maxFiles = options.maxFiles ?? 200;
     this.cacheMs = options.cacheMs ?? 60_000;
     this.now = options.now ?? Date.now;
   }
 
-  /** Dateien (Name, Größe, Inhalt) aus `inbox/`, nach Name sortiert. Je Projekt höchstens ein Abruf gleichzeitig, 60 s zwischengespeichert. */
-  async files(project: Pick<Project, "id" | "repoUrl" | "scmPlugin">): Promise<InboxFile[]> {
+  /**
+   * Dateien (Name, Größe, Inhalt) aus `inbox/`, nach Name sortiert. Je Projekt höchstens ein Abruf gleichzeitig, 60 s zwischengespeichert.
+   * Schlägt die Aktualisierung fehl und gibt es einen älteren Stand, kommt dieser mit `stale: true` und Alter zurück.
+   */
+  async files(project: Pick<Project, "id" | "repoUrl" | "scmPlugin">): Promise<InboxResult> {
     const cached = this.cache.get(project.id);
-    if (cached && cached.repoUrl === project.repoUrl && this.now() - cached.at < this.cacheMs) return cached.files;
+    const usable = cached && cached.repoUrl === project.repoUrl ? cached : undefined;
+    const age = (): number => (usable ? Math.max(0, Math.floor((this.now() - usable.at) / 1000)) : 0);
+    if (usable && this.now() - usable.at < this.cacheMs) return { files: usable.files, stale: false, ageSeconds: age() };
     const running = this.inflight.get(project.id);
     if (running) return running;
     const job = this.load(project)
-      .then((files) => {
+      .then((files): InboxResult => {
         this.cache.set(project.id, { at: this.now(), repoUrl: project.repoUrl, files });
-        return files;
+        return { files, stale: false, ageSeconds: 0 };
+      })
+      .catch((error: unknown): InboxResult => {
+        if (!usable) throw error;
+        const message = error instanceof Error ? error.message : String(error);
+        this.options.log.warn("inbox/: Aktualisierung fehlgeschlagen, alter Stand wird geliefert", { project: project.id, ageSeconds: age() });
+        return { files: usable.files, stale: true, ageSeconds: age(), error: message };
       })
       .finally(() => this.inflight.delete(project.id));
     this.inflight.set(project.id, job);
@@ -89,52 +123,131 @@ export class InboxReader {
   private async load(project: Pick<Project, "id" | "repoUrl" | "scmPlugin">): Promise<InboxFile[]> {
     const entry = this.options.scmFor(project.scmPlugin);
     if (!entry) throw unavailable(`SCM-Plugin ${project.scmPlugin} ist nicht geladen`);
+    if (!PROJECT_ID_PATTERN.test(project.id)) throw unavailable("Ungültige Projekt-ID");
     let secrets: string[] = [];
-    let tmp: string | undefined;
+    let step = "init";
+    let mirror: string | undefined;
+    let timedOut = false;
+    const started = performance.now();
     try {
       const cloneUrl = await entry.scm.cloneUrl(project.repoUrl);
       const auth = (await entry.scm.gitAuth(project.repoUrl)).env;
       secrets = secretsOf(auth);
-      await mkdir(this.options.dataDir, { recursive: true });
-      tmp = await mkdtemp(join(this.options.dataDir, "inbox-tmp-"));
-      const env: Record<string, string> = { ...auth, GIT_TERMINAL_PROMPT: "0", PATH: process.env["PATH"] ?? "/usr/bin:/bin", HOME: tmp, LC_ALL: "C" };
-      const git = (args: string[], max = 1_000_000): Promise<string> => this.git(args, tmp as string, env, max);
+      if (/\/\/[^/@]+@/.test(cloneUrl)) secrets.push(cloneUrl);
+      mirror = join(this.options.dataDir, "inbox-mirror", project.id);
+      await this.prepareMirror(mirror, project.repoUrl);
+      const env = this.env(auth, mirror, cloneUrl);
+      const left = (): number => this.totalTimeoutMs - (performance.now() - started);
+      const run = async <T>(name: string, fn: () => Promise<T>): Promise<T> => {
+        step = name;
+        const t = performance.now();
+        try {
+          return await fn();
+        } finally {
+          this.options.log.info("inbox/: Schritt", { project: project.id, step: name, ms: Math.round(performance.now() - t) });
+        }
+      };
+      const git = (args: string[], opts: { input?: string; max?: number; limit?: number } = {}): Promise<Buffer> =>
+        this.git(args, mirror as string, env, opts.max ?? 1_000_000, left(), opts.limit ?? this.timeoutMs, opts.input);
 
       let branch = entry.defaultBase;
-      try {
-        const head = await git(["ls-remote", "--symref", cloneUrl, "HEAD"]);
-        const m = /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(head);
-        if (m?.[1] !== undefined && validBranch(m[1])) branch = m[1];
-      } catch {
-        // Rückfall: defaultBase; der Fetch meldet, wenn auch das nicht geht
-      }
+      await run("ls-remote", async () => {
+        try {
+          const head = (await git(["ls-remote", "--symref", cloneUrl, "HEAD"], { limit: REMOTE_TIMEOUT_MS })).toString("utf8");
+          const m = /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(head);
+          if (m?.[1] !== undefined && validBranch(m[1])) branch = m[1];
+        } catch {
+          // Rückfall: defaultBase; der Fetch meldet, wenn auch das nicht geht
+        }
+      });
       if (!validBranch(branch)) throw unavailable("Der Standard-Branch hat keinen gültigen Namen");
 
-      await git(["init", "--quiet"]);
-      await git(["fetch", "--quiet", "--depth=1", "--filter=blob:none", "--no-tags", "--no-write-fetch-head", cloneUrl, `+refs/heads/${branch}:refs/remotes/inbox/head`]);
-      const listing = await git(["ls-tree", "-l", "-z", "refs/remotes/inbox/head", "inbox/"]);
-      const files: InboxFile[] = [];
+      await run("fetch", () => git(["fetch", "--quiet", "--depth=1", "--filter=blob:none", "--no-tags", "--no-write-fetch-head", "origin", `+refs/heads/${branch}:refs/remotes/inbox/head`]));
+      const listing = (await run("ls-tree", () => git(["ls-tree", "-r", "-z", "refs/remotes/inbox/head", "--", "inbox/"]))).toString("utf8");
+      const wanted: { name: string; sha: string }[] = [];
       for (const row of listing.split("\0")) {
-        const m = /^(\d{6}) blob ([0-9a-f]{40,64}) +(\d+)\t(.+)$/s.exec(row);
-        if (!m) continue; // Verzeichnisse, Untermodule und Ungültiges
-        const [, mode, sha, sizeText, path] = m;
+        const m = /^(\d{6}) blob ([0-9a-f]{40,64})\t(.+)$/s.exec(row);
+        if (!m) continue; // Untermodule und Ungültiges
+        const [, mode, sha, path] = m;
         if (mode !== "100644" && mode !== "100755") continue; // keine Symlinks
         if (path === undefined || !path.startsWith("inbox/")) continue;
         const name = path.slice("inbox/".length);
-        if (!isInboxFileName(name) || sha === undefined) continue;
-        if (files.length >= this.maxFiles) break;
-        const size = Number(sizeText);
-        const content = size > this.maxFileBytes ? null : await git(["cat-file", "blob", sha], this.maxFileBytes + 1024);
-        files.push({ name, size, content });
+        if (!isInboxFileName(name) || sha === undefined) continue; // Unterordner enthalten "/" und fallen hier heraus
+        wanted.push({ name, sha });
       }
-      return files.sort((a, b) => a.name.localeCompare(b.name));
+      wanted.sort((a, b) => a.name.localeCompare(b.name));
+      const chosen = wanted.slice(0, this.maxFiles);
+      const files: InboxFile[] = [];
+      if (chosen.length > 0) {
+        // Ein einziger Aufruf für alle Blobs (ein Nachladen statt eines je Datei)
+        const out = await run("cat-file", () =>
+          git(["cat-file", "--batch"], { input: chosen.map((c) => `${c.sha}\n`).join(""), max: chosen.length * (this.maxFileBytes + 1024) + 1024 }),
+        );
+        let pos = 0;
+        for (const c of chosen) {
+          const nl = out.indexOf(0x0a, pos);
+          if (nl < 0) throw new Error("Unerwartete Ausgabe von cat-file");
+          const header = out.subarray(pos, nl).toString("utf8").split(" ");
+          const size = Number(header[2]);
+          if (header[1] !== "blob" || !Number.isFinite(size)) throw new Error("Unerwartete Ausgabe von cat-file");
+          const body = out.subarray(nl + 1, nl + 1 + size);
+          pos = nl + 1 + size + 1;
+          files.push({ name: c.name, size, content: size > this.maxFileBytes ? null : body.toString("utf8") });
+        }
+      }
+      return files;
     } catch (error) {
+      if (error instanceof StepTimeout) timedOut = true;
+      const text = this.mask(error, secrets);
+      this.options.log.warn("inbox/ konnte nicht gelesen werden", { project: project.id, step, ms: Math.round(performance.now() - started), error: text });
+      // Möglicherweise beschädigter Spiegel (kein Zeitlimit): löschen, beim nächsten Abruf neu aufbauen
+      if (mirror !== undefined && !timedOut && !(error instanceof ApiError)) await rm(mirror, { recursive: true, force: true }).catch(() => undefined);
       if (error instanceof ApiError) throw error;
-      this.options.log.warn("inbox/ konnte nicht gelesen werden", { project: project.id, error: this.mask(error, secrets) });
-      throw unavailable(`inbox/ konnte nicht gelesen werden (${this.mask(error, secrets)})`);
-    } finally {
-      if (tmp !== undefined) await rm(tmp, { recursive: true, force: true }).catch(() => undefined);
+      throw unavailable(`inbox/ konnte nicht gelesen werden (${text})`);
     }
+  }
+
+  /** Legt den Spiegel an; wechselt die Repo-URL oder fehlt die Markierung, wird er neu aufgebaut. */
+  private async prepareMirror(mirror: string, repoUrl: string): Promise<void> {
+    const marker = join(mirror, "quine-repo-url");
+    const current = await readFile(marker, "utf8").catch(() => undefined);
+    if (current === repoUrl) return;
+    await rm(mirror, { recursive: true, force: true });
+    await mkdir(mirror, { recursive: true });
+    await this.initGit(mirror);
+    await writeFile(marker, repoUrl);
+  }
+
+  private initGit(mirror: string): Promise<void> {
+    return new Promise((resolve, reject) => {
+      execFile(
+        this.gitBin,
+        [...this.gitPrefix, "init", "--bare", "--quiet"],
+        { cwd: mirror, env: { PATH: process.env["PATH"] ?? "/usr/bin:/bin", HOME: mirror, LC_ALL: "C" }, timeout: this.timeoutMs, killSignal: "SIGKILL" },
+        (error) => {
+          if (!error) resolve();
+          else if ((error as { killed?: boolean }).killed === true) reject(new StepTimeout(`Zeitlimit von ${formatLimit(this.timeoutMs)} im Schritt init überschritten`));
+          else reject(Object.assign(new Error(error.message), { stderr: "" }));
+        },
+      );
+    });
+  }
+
+  /** Umgebung für Git: Zugangsdaten des Plugins plus die Remote `origin` (URL nur hier, nicht in der Git-Config des Spiegels). */
+  private env(auth: Record<string, string>, mirror: string, cloneUrl: string): Record<string, string> {
+    const count = Number(auth["GIT_CONFIG_COUNT"] ?? "0");
+    const n = Number.isInteger(count) && count >= 0 ? count : 0;
+    const extra: [string, string][] = [
+      ["remote.origin.url", cloneUrl],
+      ["remote.origin.promisor", "true"],
+      ["remote.origin.partialclonefilter", "blob:none"],
+    ];
+    const env: Record<string, string> = { ...auth, GIT_TERMINAL_PROMPT: "0", PATH: process.env["PATH"] ?? "/usr/bin:/bin", HOME: mirror, LC_ALL: "C", GIT_CONFIG_COUNT: String(n + extra.length) };
+    extra.forEach(([key, value], i) => {
+      env[`GIT_CONFIG_KEY_${n + i}`] = key;
+      env[`GIT_CONFIG_VALUE_${n + i}`] = value;
+    });
+    return env;
   }
 
   private mask(error: unknown, secrets: readonly string[]): string {
@@ -143,14 +256,21 @@ export class InboxReader {
     return scrubText(line, secrets).slice(0, 300);
   }
 
-  private git(args: string[], cwd: string, env: Record<string, string>, maxBuffer: number): Promise<string> {
+  private git(args: string[], cwd: string, env: Record<string, string>, maxBuffer: number, leftMs: number, callMs: number, input?: string): Promise<Buffer> {
+    const stepName = args[0] ?? "git";
+    const totalBound = leftMs < callMs;
+    const limit = Math.floor(Math.min(callMs, leftMs));
+    const timeoutText = (): string => `Zeitlimit von ${formatLimit(totalBound ? this.totalTimeoutMs : callMs)} im Schritt ${stepName} überschritten`;
+    if (limit < 1) return Promise.reject(new StepTimeout(timeoutText()));
     return new Promise((resolve, reject) => {
-      execFile(this.gitBin, [...this.gitPrefix, ...args], { cwd, env: env as NodeJS.ProcessEnv, timeout: this.timeoutMs, killSignal: "SIGKILL", maxBuffer, encoding: "utf8" }, (error, stdout, stderr) => {
+      const child = execFile(this.gitBin, [...this.gitPrefix, ...args], { cwd, env: env as NodeJS.ProcessEnv, timeout: limit, killSignal: "SIGKILL", maxBuffer, encoding: "buffer" }, (error, stdout, stderr) => {
         if (error) {
-          const killed = (error as { killed?: boolean }).killed === true;
-          reject(Object.assign(new Error(killed ? "Zeitlimit überschritten" : error.message), { stderr: killed ? "" : stderr }));
+          if ((error as { killed?: boolean }).killed === true) reject(new StepTimeout(timeoutText()));
+          else reject(Object.assign(new Error(error.message), { stderr: stderr.toString("utf8") }));
         } else resolve(stdout);
       });
+      child.stdin?.on("error", () => undefined);
+      child.stdin?.end(input ?? "");
     });
   }
 }

@@ -45,7 +45,7 @@ function repo(files: Record<string, string>, links: Record<string, string> = {})
   return dir;
 }
 
-function reader(dir: string, over: { dataDir?: string; gitBin?: string; gitPrefix?: string[]; timeoutMs?: number; maxFileBytes?: number; env?: Record<string, string>; now?: () => number; base?: string } = {}) {
+function reader(dir: string, over: { dataDir?: string; gitBin?: string; gitPrefix?: string[]; timeoutMs?: number; totalTimeoutMs?: number; maxFileBytes?: number; env?: Record<string, string>; now?: () => number; base?: string } = {}) {
   const dataDir = over.dataDir ?? tmp();
   const calls = { auth: 0 };
   const r = new InboxReader({
@@ -58,6 +58,7 @@ function reader(dir: string, over: { dataDir?: string; gitBin?: string; gitPrefi
     ...(over.gitBin ? { gitBin: over.gitBin } : {}),
     ...(over.gitPrefix ? { gitPrefix: over.gitPrefix } : {}),
     ...(over.timeoutMs ? { timeoutMs: over.timeoutMs } : {}),
+    ...(over.totalTimeoutMs ? { totalTimeoutMs: over.totalTimeoutMs } : {}),
     ...(over.maxFileBytes ? { maxFileBytes: over.maxFileBytes } : {}),
     ...(over.now ? { now: over.now } : {}),
   });
@@ -76,27 +77,27 @@ describe.skipIf(!hasGit)("InboxReader mit lokalem Git-Repo", () => {
   it("liest inbox/ im Standard-Branch (HEAD des Remotes, nicht defaultBase), sortiert, ohne Verzeichnisse und Nicht-.md", async () => {
     const dir = repo({ "inbox/b.md": "# B", "inbox/a.md": "# A", "inbox/notes.txt": "x", "inbox/sub/c.md": "c", "README.md": "r" });
     const { r, dataDir } = reader(dir);
-    const files = await r.files(project);
+    const { files } = await r.files(project);
     expect(files).toEqual([
       { name: "a.md", size: 3, content: "# A" },
       { name: "b.md", size: 3, content: "# B" },
     ]);
-    expect(readdirSync(dataDir)).toEqual([]);
+    expect(readdirSync(dataDir)).toEqual(["inbox-mirror"]);
   });
 
   it("fehlender inbox/-Ordner: leere Liste", async () => {
     const { r } = reader(repo({ "README.md": "r" }));
-    expect(await r.files(project)).toEqual([]);
+    expect((await r.files(project)).files).toEqual([]);
   });
 
   it("Symlinks in inbox/ werden ignoriert (kein Ausbruch)", async () => {
     const { r } = reader(repo({ "inbox/ok.md": "ok", "secret.txt": "geheim" }, { "inbox/link.md": "../secret.txt" }));
-    expect((await r.files(project)).map((f) => f.name)).toEqual(["ok.md"]);
+    expect((await r.files(project)).files.map((f) => f.name)).toEqual(["ok.md"]);
   });
 
   it("zu große Datei: Größe ja, Inhalt null", async () => {
     const { r } = reader(repo({ "inbox/big.md": "x".repeat(500), "inbox/small.md": "s" }), { maxFileBytes: 100 });
-    expect(await r.files(project)).toEqual([
+    expect((await r.files(project)).files).toEqual([
       { name: "big.md", size: 500, content: null },
       { name: "small.md", size: 1, content: "s" },
     ]);
@@ -115,28 +116,27 @@ describe.skipIf(!hasGit)("InboxReader mit lokalem Git-Repo", () => {
     expect(calls.auth).toBe(2);
   });
 
-  it("Fehler (Repo fehlt): 503 ohne Zugangsdaten, Temp-Ordner weg", async () => {
+  it("Fehler (Repo fehlt): 503 ohne Zugangsdaten, Spiegel verworfen", async () => {
     const secret = "geheimes-token-12345678";
     const { r, dataDir } = reader(join(tmpdir(), "gibt-es-nicht-xyz"), { env: { GIT_CONFIG_COUNT: "1", GIT_CONFIG_VALUE_0: `Authorization: basic ${secret}` } });
     const error = await r.files(project).catch((e: unknown) => e as Error & { status?: number; code?: string });
     expect(error).toMatchObject({ status: 503, code: "inbox_unavailable" });
     expect((error as Error).message).not.toContain(secret);
-    expect(readdirSync(dataDir)).toEqual([]);
+    expect(existsSync(join(dataDir, "inbox-mirror", "p1"))).toBe(false);
   });
 
-  it("Zeitlimit: Fehler und Temp-Ordner gelöscht", async () => {
-    const { r, dataDir } = reader(repo({ "inbox/a.md": "a" }), { gitBin: "/bin/sh", gitPrefix: ["-c", "sleep 30", "sh"], timeoutMs: 300 });
-    await expect(r.files(project)).rejects.toMatchObject({ code: "inbox_unavailable", message: expect.stringContaining("Zeitlimit") });
-    expect(readdirSync(dataDir)).toEqual([]);
-    expect(existsSync(dataDir)).toBe(true);
+  it("Zeitlimit je Aufruf: Fehler nennt Schritt und Limit", async () => {
+    const { r, dataDir } = reader(repo({ "inbox/a.md": "a" }), { gitBin: "/bin/sh", gitPrefix: ["-c", 'case "$1" in fetch) sleep 30;; esac; exec git "$@"', "sh"], timeoutMs: 300 });
+    await expect(r.files(project)).rejects.toMatchObject({ code: "inbox_unavailable", message: expect.stringMatching(/Zeitlimit von 300 ms im Schritt fetch/) });
+    expect(readdirSync(dataDir).filter((n) => n.startsWith("inbox-tmp-"))).toEqual([]);
   });
 
   it("Zugangsdaten nur über die Umgebung des Prozesses, nie als Argument", async () => {
     const out = join(tmp(), "log.txt");
     const script = `echo "$@ :: $GIT_CONFIG_VALUE_0 :: $GIT_TERMINAL_PROMPT" >> '${out}'; exec git "$@"`;
-    const { r } = reader(repo({ "inbox/a.md": "a" }), { gitBin: "/bin/sh", gitPrefix: ["-c", script, "sh"], env: { GIT_CONFIG_VALUE_0: "ENV-GEHEIMNIS" } });
+    const { r } = reader(repo({ "inbox/a.md": "a" }), { gitBin: "/bin/sh", gitPrefix: ["-c", script, "sh"], env: { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "http.extraheader", GIT_CONFIG_VALUE_0: "ENV-GEHEIMNIS" } });
     await r.files(project);
-    const lines = readFileSync(out, "utf8").trim().split("\n");
+    const lines = readFileSync(out, "utf8").trim().split("\n").filter((l) => !l.startsWith("init ")); // init läuft ohne Zugangsdaten
     expect(lines.length).toBeGreaterThan(3);
     for (const line of lines) {
       const [args, env, prompt] = line.split(" :: ");
@@ -144,6 +144,83 @@ describe.skipIf(!hasGit)("InboxReader mit lokalem Git-Repo", () => {
       expect(env).toBe("ENV-GEHEIMNIS");
       expect(prompt).toBe("0");
     }
+  });
+
+  it("Gesamtzeitlimit über alle Schritte greift, Meldung nennt Schritt und Limit", async () => {
+    // ls-remote und init sind schnell, der Fetch hängt
+    const script = 'case "$1" in fetch) sleep 30;; esac; exec git "$@"';
+    const { r } = reader(repo({ "inbox/a.md": "a" }), { gitBin: "/bin/sh", gitPrefix: ["-c", script, "sh"], totalTimeoutMs: 1500, timeoutMs: 20_000 });
+    await expect(r.files(project)).rejects.toMatchObject({ code: "inbox_unavailable", message: expect.stringMatching(/Zeitlimit von 1.5 s im Schritt fetch überschritten/) });
+  });
+
+  it("Spiegel bleibt bestehen, zweiter Abruf nach Cache-Ablauf holt inkrementell", async () => {
+    const dir = repo({ "inbox/a.md": "a" });
+    let now = 0;
+    const { r, dataDir } = reader(dir, { now: () => now });
+    expect((await r.files(project)).files.map((f) => f.name)).toEqual(["a.md"]);
+    const mirror = join(dataDir, "inbox-mirror", "p1");
+    expect(existsSync(mirror)).toBe(true);
+    writeFileSync(join(dir, "inbox", "b.md"), "b");
+    git(dir, "add", "-A");
+    git(dir, "commit", "-q", "-m", "y");
+    now = 61_000;
+    expect((await r.files(project)).files.map((f) => f.name)).toEqual(["a.md", "b.md"]);
+    expect(existsSync(mirror)).toBe(true);
+    expect(readdirSync(dataDir)).toEqual(["inbox-mirror"]);
+  });
+
+  it("Fehler nach erfolgreichem Stand: alter Stand mit stale und Alter; ohne alten Stand inbox_unavailable", async () => {
+    const dir = repo({ "inbox/a.md": "a" });
+    let now = 0;
+    const { r } = reader(dir, { now: () => now });
+    expect(await r.files(project)).toMatchObject({ stale: false, ageSeconds: 0 });
+    rmSync(dir, { recursive: true, force: true });
+    now = 90_000;
+    const res = await r.files(project);
+    expect(res).toMatchObject({ stale: true, ageSeconds: 90, files: [{ name: "a.md", content: "a" }] });
+    expect(res.error).toEqual(expect.any(String));
+    const fresh = reader(join(tmpdir(), "gibt-es-nicht-xyz")).r;
+    await expect(fresh.files(project)).rejects.toMatchObject({ code: "inbox_unavailable" });
+  });
+
+  it("Zeitlimit mit altem Stand: stale mit Schritt in der Meldung", async () => {
+    const dir = repo({ "inbox/a.md": "a" });
+    let now = 0;
+    const flag = join(tmp(), "slow");
+    const script = `[ -e '${flag}' ] && [ "$1" = fetch ] && sleep 30; exec git "$@"`;
+    const { r } = reader(dir, { now: () => now, gitBin: "/bin/sh", gitPrefix: ["-c", script, "sh"], totalTimeoutMs: 2000 });
+    await r.files(project);
+    writeFileSync(flag, "");
+    now = 70_000;
+    const res = await r.files(project);
+    expect(res.stale).toBe(true);
+    expect(res.error).toMatch(/Zeitlimit von 2 s im Schritt fetch/);
+  });
+
+  it("Zugangsdaten nicht in der Git-Config des Spiegels; Wechsel der repoUrl baut den Spiegel neu", async () => {
+    const dir = repo({ "inbox/a.md": "a" });
+    const secret = "geheimes-token-12345678";
+    const { r, dataDir } = reader(dir, { env: { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "http.extraheader", GIT_CONFIG_VALUE_0: `Authorization: basic ${secret}` } });
+    await r.files(project);
+    const mirror = join(dataDir, "inbox-mirror", "p1");
+    const config = readFileSync(join(mirror, "config"), "utf8");
+    expect(config).not.toContain(secret);
+    expect(config).not.toContain(dir);
+    writeFileSync(join(mirror, "stempel"), "x");
+    await r.files({ ...project, repoUrl: "https://example.test/anderes.git" });
+    expect(existsSync(join(mirror, "stempel"))).toBe(false);
+  });
+
+  it("Blobs gebündelt: Zahl der Git-Aufrufe unabhängig von der Dateizahl", async () => {
+    const count = async (n: number): Promise<number> => {
+      const out = join(tmp(), "calls.txt");
+      const files: Record<string, string> = {};
+      for (let i = 0; i < n; i++) files[`inbox/f${i}.md`] = `inhalt ${i}`;
+      const { r } = reader(repo(files), { gitBin: "/bin/sh", gitPrefix: ["-c", `echo x >> '${out}'; exec git "$@"`, "sh"] });
+      expect((await r.files(project)).files).toHaveLength(n);
+      return readFileSync(out, "utf8").trim().split("\n").length;
+    };
+    expect(await count(2)).toBe(await count(25));
   });
 });
 
@@ -153,10 +230,10 @@ describe("InboxReader ohne Git", () => {
     await expect(r.files(project)).rejects.toMatchObject({ status: 503, code: "inbox_unavailable" });
   });
 
-  it("git fehlt: Fehlermeldung statt Absturz, Temp-Ordner weg", async () => {
+  it("git fehlt: Fehlermeldung statt Absturz", async () => {
     const dataDir = tmp();
     const r = new InboxReader({ dataDir, log, gitBin: "/nicht/vorhanden/git", scmFor: () => ({ scm: { cloneUrl: async (u) => u, gitAuth: async () => ({ env: {} }) }, defaultBase: "main" }) });
     await expect(r.files(project)).rejects.toMatchObject({ code: "inbox_unavailable" });
-    expect(readdirSync(dataDir)).toEqual([]);
+    expect(readdirSync(dataDir).filter((n) => n.startsWith("inbox-tmp-"))).toEqual([]);
   });
 });
