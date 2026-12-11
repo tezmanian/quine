@@ -23,6 +23,14 @@ export const SKILLS_REF = "refs/quine/default-branch";
  */
 export const SKILLS_AGENT_IDS: readonly string[] = ["claude-code"];
 
+/** Standard von `skills.paths` */
+export const DEFAULT_SKILLS_PATHS: readonly string[] = [".claude/skills", ".agents/skills"];
+/**
+ * Ordner, aus denen das Agent-Plugin Skills bereitstellt (`AgentTask` hat kein Feld für Ordner, das SDK bleibt unverändert; siehe inbox/).
+ * Skills, die nach dem Vorrang aus einem anderen Ordner stammen, werden gemeldet, aber nicht übergeben.
+ */
+export const PLUGIN_SKILLS_DIRS: readonly string[] = [SKILLS_DIR];
+
 /** Mehr Skills im Standard-Branch werden nicht berücksichtigt */
 export const MAX_SKILLS = 100;
 
@@ -30,7 +38,7 @@ export const MAX_SKILLS = 100;
  * Skill-Namen aus der Ausgabe von `git ls-tree -r -z <ref> -- .claude/skills`: Ordner mit einer `SKILL.md` direkt darin,
  * gültiger Name, kein Symlink. Sortiert, ohne Duplikate.
  */
-export function skillNamesFromLsTree(output: string): string[] {
+export function skillNamesFromLsTree(output: string, dir: string = SKILLS_DIR): string[] {
   const names = new Set<string>();
   for (const entry of output.split("\0")) {
     const tab = entry.indexOf("\t");
@@ -38,7 +46,8 @@ export function skillNamesFromLsTree(output: string): string[] {
     const [mode, type] = entry.slice(0, tab).split(" ");
     if (type !== "blob" || mode === "120000") continue;
     const path = entry.slice(tab + 1);
-    const m = /^\.claude\/skills\/([^/]+)\/SKILL\.md$/.exec(path);
+    const prefix = `${dir}/`;
+    const m = path.startsWith(prefix) ? /^([^/]+)\/SKILL\.md$/.exec(path.slice(prefix.length)) : null;
     if (m?.[1] !== undefined && SKILL_NAME.test(m[1])) names.add(m[1]);
   }
   return [...names].sort().slice(0, MAX_SKILLS);
@@ -67,4 +76,34 @@ export function resolveSkills(role: string, rule: SkillRule, available: string[]
   if (missing.length > 0) notes.push(`${missing.join(", ")} (${key}) fehlen im Standard-Branch und werden übergangen`);
   if (names.length === 0) return { task: { mode: "none" }, notes: [...notes, `keine der gewünschten Skills ist vorhanden; es gilt none`] };
   return { task: { mode: "list", names }, notes: [`${names.join(", ")} (${key})`, ...notes] };
+}
+
+export interface SkillSources {
+  /** Name → Ordner, aus dem der Skill gilt (erster Ordner der Liste gewinnt) */
+  sources: Record<string, string>;
+  /** Namen, die das Plugin bereitstellen kann (Quelle in `PLUGIN_SKILLS_DIRS`), sortiert */
+  available: string[];
+  /** Zeilen für das Live-Log */
+  notes: string[];
+}
+
+/**
+ * Skills aus mehreren Ordnern (`skills.paths`): `trees` hat je Ordner die Ausgabe von `git ls-tree -r -z <ref> -- <ordner>`.
+ * Bei gleichem Namen gewinnt der erste Ordner der Liste (Hinweis im Live-Log). Skills, deren Ordner das Plugin nicht bereitstellt,
+ * stehen in `sources`, aber nicht in `available` (Hinweis).
+ */
+export function skillSources(paths: readonly string[], trees: Record<string, string>): SkillSources {
+  const sources: Record<string, string> = {};
+  const notes: string[] = [];
+  for (const dir of paths) {
+    for (const name of skillNamesFromLsTree(trees[dir] ?? "", dir)) {
+      const winner = sources[name];
+      if (winner === undefined) sources[name] = dir;
+      else notes.push(`${name} gibt es in ${winner} und ${dir}; es gilt ${winner}`);
+    }
+  }
+  const all = Object.keys(sources).sort().slice(0, MAX_SKILLS);
+  const unsupported = all.filter((n) => !PLUGIN_SKILLS_DIRS.includes(sources[n] as string));
+  if (unsupported.length > 0) notes.push(`${unsupported.join(", ")}: Das Agent-Plugin stellt Skills nur aus ${PLUGIN_SKILLS_DIRS.join(", ")} bereit; sie werden übergangen`);
+  return { sources, available: all.filter((n) => !unsupported.includes(n)), notes };
 }

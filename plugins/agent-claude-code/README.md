@@ -125,6 +125,13 @@ sonst `high` (Befehle, Netz, MCP, Unbekanntes). `action` nennt nur Werkzeug und 
 Zeilen, die kein JSON sind, erscheinen als `message`; unbekannte Ereignisse werden ignoriert. Es gibt **genau ein** `done` je Lauf, auch bei Abbruch (`ok: false`, „Lauf abgebrochen“),
 Zeitlimit (Exitcode 124, „Zeitlimit erreicht“) oder Absturz der CLI (Exitcode und letzte stderr-Zeilen). Das Token wird in jedem Text geschwärzt.
 
+## Fähigkeiten (`capabilities`)
+
+`quine-plugin.json` nennt unter `capabilities`, was das Plugin kann (Entscheidung 0036, Abschnitt 8): `models` (Muster erlaubter Modellnamen, RegExp-Quelltext),
+`efforts` (`low`, `medium`, `high`), `skills` (`true`) und `subagents` (`false`: Subagents folgen mit Baustein E). Der Server liest die Angabe (`GET /api/plugins`) und
+ignoriert beim Speichern eines Agenten Felder, die das Plugin nicht unterstützt, mit Hinweis (`ignored` in der Antwort). Das SDK ändert sich dadurch nicht.
+Skills stellt das Plugin weiter nur aus `.claude/skills` bereit; weitere Ordner aus `skills.paths` meldet der Worker im Live-Log und übergibt sie nicht.
+
 ## Limits
 
 Erkannt werden (alle nur nach Dokumentation, **kein echtes Limit aufgezeichnet**, siehe `VERIFIED.md`): `assistant.error === "rate_limit"`, ein `rate_limit_event`

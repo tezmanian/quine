@@ -3,7 +3,8 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { AgentEvent, AgentTask, Workspace } from "@quine/plugin-sdk";
 import { DEFAULT_SKILLS, fixedSettings, parseSkillRule, parseSkills } from "../src/settings.js";
-import { SKILLS_REF, resolveSkills, skillNamesFromLsTree } from "../src/skills.js";
+import { SKILLS_REF, resolveSkills, skillNamesFromLsTree, skillSources } from "../src/skills.js";
+import { parseSkillPaths } from "../src/settings.js";
 import { cloneOf, createStack, fakeSandbox, git, tempDir, waitFor, type Stack } from "./stack.js";
 
 describe("parseSkillRule / parseSkills", () => {
@@ -89,10 +90,11 @@ interface Seen {
   refAtRun: string[];
 }
 
-async function run(opts: { main?: Record<string, string>; branch?: Record<string, string>; settings?: Record<string, unknown>; noHostPath?: boolean; untilBuild?: boolean; enforce?: boolean }) {
+async function run(opts: { main?: Record<string, string>; branch?: Record<string, string>; settings?: Record<string, unknown>; noHostPath?: boolean; untilBuild?: boolean; enforce?: boolean; skillsStatus?: number }) {
   const seen: Seen = { skills: {}, builds: [], refAtRun: [] };
   const s = await createStack({
     server: { maxAttempts: 1 },
+    ...(opts.skillsStatus === undefined ? {} : { fetch: (async (input, init) => (String(input instanceof Request ? input.url : input).endsWith("/skills") ? new Response(JSON.stringify({ error: { code: "x", message: "kaputt" } }), { status: opts.skillsStatus }) : fetch(input, init))) as typeof fetch }),
     agent: {
       script: async function* (t: AgentTask, ws: Workspace): AsyncGenerator<AgentEvent> {
         seen.skills[t.phase] = t.skills;
@@ -184,6 +186,64 @@ describe("Skills im Worker (Ende zu Ende)", () => {
     const { s } = await run({ main: skill("lint") });
     const reads = s.gitCalls.filter((c) => c.args.includes("ls-tree"));
     expect(reads.length).toBeGreaterThanOrEqual(3);
-    for (const c of reads) expect(c.args).toEqual(expect.arrayContaining(["-r", "-z", "--", ".claude/skills"]));
+    for (const c of reads) expect(c.args).toEqual(expect.arrayContaining(["-r", "-z", "--"]));
+    for (const c of reads) expect([".claude/skills", ".agents/skills"]).toContain(c.args.at(-1));
+  });
+});
+
+describe("Skills melden (Abgleich je Projekt)", () => {
+  const reports = (s: Stack) => s.calls("/skills").map((r) => r.body as { names: string[]; paths: string[]; sha?: string });
+  it("meldet die im Standard-Branch gefundenen Namen, Ordner und den Stand (nie die aus dem PR-Branch)", async () => {
+    const { s, main } = await run({ main: { ...skill("lint"), ...skill("test") }, branch: skill("evil") });
+    const r = reports(s);
+    expect(r.length).toBeGreaterThan(0);
+    expect(r[0]).toMatchObject({ names: ["lint", "test"], paths: [".claude/skills", ".agents/skills"], sha: main });
+    const seen = await s.quine.projectSkills.get((await s.api<{ id: string }[]>("GET", "/api/projects")).json[0]?.id as string);
+    expect(seen?.names).toEqual(["lint", "test"]);
+  });
+  it.each([404, 500])("Fehler %i beim Melden bricht den Job nicht ab", async (status) => {
+    const { s, seen } = await run({ main: skill("lint"), skillsStatus: status });
+    expect(seen.skills["review"]).toEqual({ mode: "all" });
+    const m = messages(s).filter((x) => x.includes("Meldung an den Server"));
+    expect(m.length > 0).toBe(status !== 404);
+  });
+});
+
+describe("skills.paths: mehrere Ordner", () => {
+  const entry = (dir: string, name: string) => `100644 blob abc\t${dir}/${name}/SKILL.md\0`;
+  const paths = [".claude/skills", ".agents/skills"];
+
+  it("liest Namen je Ordner", () => {
+    expect(skillNamesFromLsTree(entry(".agents/skills", "x") + entry(".claude/skills", "y"), ".agents/skills")).toEqual(["x"]);
+  });
+
+  it("der erste Ordner gewinnt bei gleichem Namen, mit Hinweis", () => {
+    const r = skillSources(paths, { ".claude/skills": entry(".claude/skills", "a") + entry(".claude/skills", "b"), ".agents/skills": entry(".agents/skills", "a") });
+    expect(r.sources).toEqual({ a: ".claude/skills", b: ".claude/skills" });
+    expect(r.available).toEqual(["a", "b"]);
+    expect(r.notes).toEqual(["a gibt es in .claude/skills und .agents/skills; es gilt .claude/skills"]);
+  });
+
+  it("Skills aus Ordnern, die das Plugin nicht bereitstellt, werden gemeldet und übergangen", () => {
+    const r = skillSources(paths, { ".claude/skills": entry(".claude/skills", "a"), ".agents/skills": entry(".agents/skills", "c") });
+    expect(r.available).toEqual(["a"]);
+    expect(r.notes.join()).toContain("c: Das Agent-Plugin stellt Skills nur aus .claude/skills bereit");
+  });
+
+  it("geht die Reihenfolge andersherum, verdeckt .agents den gleichnamigen Skill aus .claude", () => {
+    const r = skillSources([".agents/skills", ".claude/skills"], { ".claude/skills": entry(".claude/skills", "a"), ".agents/skills": entry(".agents/skills", "a") });
+    expect(r.sources.a).toBe(".agents/skills");
+    expect(r.available).toEqual([]);
+  });
+
+  it("fehlende Skills werden wie bisher übergangen", () => {
+    const r = skillSources(paths, { ".claude/skills": entry(".claude/skills", "a") });
+    expect(resolveSkills("planner", { mode: "list", names: ["a", "fehlt"] }, r.available)).toMatchObject({ task: { mode: "list", names: ["a"] } });
+  });
+
+  it("parseSkillPaths: Standard, gültige Listen, ungültig = leer (fail closed)", () => {
+    expect(parseSkillPaths(undefined)).toEqual([".claude/skills", ".agents/skills"]);
+    expect(parseSkillPaths(" a/b , c ,a/b")).toEqual(["a/b", "c"]);
+    for (const bad of ["", "a,,b", "../x", "a/../b", "/abs", "a b", 5, "a,b,c,d,e,f"]) expect(parseSkillPaths(bad), String(bad)).toEqual([]);
   });
 });

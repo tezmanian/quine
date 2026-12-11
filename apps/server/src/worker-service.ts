@@ -1,6 +1,7 @@
 import { z } from "zod";
+import type { ProjectSkills, SkillsReport } from "./project-skills.js";
 import type { AgentEvent, Id, Job, Logger, Plan, Project, Run, StorageProvider, Task } from "@quine/plugin-sdk";
-import type { AgentOptions, RunAgentStore } from "./agent-options.js";
+import { toRunAgentEntry, type AgentOptions, type RoleKind, type RunAgentStore } from "./agent-options.js";
 import { fixSchema, type CiRepair, type Fix } from "./ci-repair.js";
 import type { Conflicts } from "./conflicts.js";
 import type { ServerConfig } from "./config.js";
@@ -199,9 +200,11 @@ export interface WorkerServiceDeps {
   /** Wirksame `decisions.record`/`decisions.path` des Projekts; ohne: aus und `docs/decisions` */
   decisions?: (projectId: Id) => DecisionsSettings;
   /** Wirksames Modell und Aufwand für Projekt und Phase des Jobs; ohne: leer (Standard des Agents bzw. des Workers) */
-  agentOptions?: (projectId: Id, phase: Run["phase"]) => AgentOptions;
+  agentOptions?: (projectId: Id, phase: Run["phase"] | "learner", kind?: RoleKind, index?: number) => AgentOptions;
   /** Merkt Modell und Aufwand je Lauf für die Laufkarte; ohne: nichts */
   runAgents?: Pick<RunAgentStore, "set">;
+  /** Merkt die vom Worker gemeldeten Skills je Projekt (nur Datei im dataDir); ohne: die Meldung wird angenommen und verworfen */
+  projectSkills?: Pick<ProjectSkills, "set">;
   /** Review-Agent (Entscheidung 0022, Baustein C); ohne: keine review-Jobs, keine Reaktion auf geöffnete PRs */
   review?: Pick<ReviewAgent, "notePush" | "begin" | "complete" | "baseOf"> & Partial<Pick<ReviewAgent, "ciFor">>;
   /** Ist das Projekt pausiert (`project.paused`)? Dann werden fällige Jobs seiner Aufgaben zurückgestellt; ohne: nie */
@@ -265,7 +268,7 @@ export class WorkerService {
       if (step.kind === "none") return undefined;
       if (step.kind === "again") continue;
       this.jobByRun.set(step.result.run.id, step.result.job.id);
-      await this.deps.runAgents?.set(step.result.run.id, step.result.agentOptions).catch((error: unknown) => this.deps.log.warn("run-agent.json: Modell des Laufs konnte nicht gemerkt werden", { message: error instanceof Error ? error.message : String(error) }));
+      await this.deps.runAgents?.set(step.result.run.id, toRunAgentEntry(step.result.agentOptions, step.result.project.id)).catch((error: unknown) => this.deps.log.warn("run-agent.json: Modell des Laufs konnte nicht gemerkt werden", { message: error instanceof Error ? error.message : String(error) }));
       const fix = step.result.fix;
       // Der Job hat den Auftrag im Payload: ihn jetzt aus ci.json räumen (idempotent über die Nummer des Versuchs).
       const review = step.result.review;
@@ -479,8 +482,8 @@ export class WorkerService {
         task: current,
         project,
         plans,
-        // Lernlauf: eigene Rolle `learner` folgt später; bis dahin keine Vorgaben (Worker-Umgebung bzw. Standard des Agents)
-        agentOptions: p.phase === "learner" ? {} : this.deps.agentOptions?.(project.id, p.phase) ?? {},
+        // Agent der Rolle dieses Jobs (Entscheidung 0036 A); CI-Reparatur und Konfliktlösung unterscheidet `fix.kind`, Prüfer die Nummer
+        agentOptions: this.deps.agentOptions?.(project.id, p.phase, p.phase === "build" && (p.fix?.kind === "ci" || p.fix?.kind === "conflict") ? (p.fix.kind === "ci" ? "ci" : "conflict") : undefined, p.phase === "plan-review" && p.planReview ? p.planReview.critic - 1 : undefined) ?? {},
         decisions: this.deps.decisions?.(project.id) ?? { record: false, path: DEFAULT_DECISIONS_PATH },
         learning: { mode: this.deps.learning?.mode(project.id) ?? "off" },
         ...(learner ? { learner } : {}),
@@ -616,6 +619,20 @@ export class WorkerService {
     });
     const info = await this.deps.patches.save(runId, data);
     return { bytes: info.bytes };
+  }
+
+  /** Skill-Namen aus dem Standard-Branch (Abgleich je Projekt, Entscheidung 0036 A): braucht die gültige Sperre; schreibt nur in eine Datei */
+  async acceptSkills(jobId: Id, report: SkillsReport): Promise<{ accepted: number }> {
+    const projectId = await this.deps.uow.run(async (tx) => {
+      const job = await tx.jobs.get(jobId);
+      if (!job) throw notFound("Job", jobId);
+      const payload = jobPayloadSchema.safeParse(job.payload);
+      if (!payload.success) throw new ApiError(400, "invalid_request", `Job ${jobId} hat keine gültige Nutzlast`);
+      await tx.jobs.extend(jobId, report.lockToken, this.deps.config.lockMs); // LockLostError (409)
+      return payload.data.projectId;
+    });
+    await this.deps.projectSkills?.set(projectId, report);
+    return { accepted: report.names.length };
   }
 
   // ---- complete / fail ---------------------------------------------------
