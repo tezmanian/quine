@@ -11,7 +11,7 @@
       "enabled": {
         "type": "boolean",
         "default": false,
-        "description": "Schaltet die Anmeldung mit Passwort ein; ohne enabled: true bleibt das Plugin inaktiv"
+        "description": "Schaltet die Anmeldung mit Passwort ein; ohne enabled: true bleibt das Plugin inaktiv. Zuerst den Admin, dann das Plugin: ohne aktiven Admin (oder QUINE_BOOTSTRAP_ADMIN) wird es nicht wirksam"
       },
       "allowedUsers": {
         "type": "array",
