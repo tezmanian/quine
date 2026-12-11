@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { CheckRun, Logger } from "@quine/plugin-sdk";
@@ -709,5 +709,92 @@ describe("Fremd-Prüfung", () => {
     await evaluate(instance());
     await evaluate(instance());
     expect(calls(h, "rerunFailedChecks")).toHaveLength(1);
+  });
+});
+
+describe("Review für fremde Pushes", () => {
+  const SHA3 = "3".repeat(40);
+  const OWN = "a".repeat(40);
+  const doneReview = async (h: Harness, c: ClaimResult | undefined) => { expect(c).toBeDefined(); const r = await h.worker(`/jobs/${c!.job.id}/complete`, { lockToken: c!.job.lockToken, result: { summary: "Review fertig", review: { findings: [] } } }); expect(r.status).toBe(200); };
+  const reviewState = (h: Harness) => JSON.parse(readFileSync(join(h.dataDir, "review-agent.json"), "utf8")) as { tasks: Record<string, { pending?: string; reviewed: string[]; gateRequests: number; fixRounds: number }>; results: Record<string, { commit: string; notice?: string }> };
+  const foreignNotes = (h: Harness) => comments(h).filter((b) => b.includes("quine:review-foreign"));
+  const withReview = (mode: string) => ({ "review.agent": mode });
+
+  it("fremder Kopf bei grüner CI: genau ein Review-Job, auch über mehrere Runden; Zähler unverändert", async () => {
+    const h = await setup({ scmWithChecks: true });
+    const { t, pr } = await inReview(h, {}, withReview("gate"));
+    const own = await h.claim({ kinds: ["review"] });
+    expect(own?.review).toMatchObject({ headSha: OWN }); // eigener Push
+    await doneReview(h, own);
+    checks(h, pr, SHA2, [run(1, "build", "success")]);
+    await poll(h);
+    await poll(h);
+    await poll(h);
+    expect(reviewState(h).tasks[t.id]).toMatchObject({ pending: SHA2, gateRequests: 0, fixRounds: 0 });
+    expect(foreignNotes(h)).toHaveLength(1);
+    expect(foreignNotes(h)[0]).toContain(`Review für fremden Push angestoßen (Commit ${SHA2.slice(0, 12)})`);
+    const claim = await h.claim({ kinds: ["review"] });
+    expect(claim?.review).toMatchObject({ headSha: SHA2 });
+    await poll(h);
+    expect(await h.claim({ kinds: ["review"] })).toBeUndefined();
+    expect(foreignNotes(h)).toHaveLength(1);
+    expect(reviewState(h).tasks[t.id]?.reviewed).toEqual([OWN, SHA2]);
+  });
+
+  it("läuft die CI noch, gibt es noch kein Review; rote CI stößt es an, die Reparatur läuft unverändert", async () => {
+    const h = await setup({ scmWithChecks: true });
+    const { t, pr } = await inReview(h, {}, withReview("advise"));
+    await h.claim({ kinds: ["review"] });
+    checks(h, pr, SHA2, [run(1, "build")]);
+    await poll(h);
+    expect(await h.claim({ kinds: ["review"] })).toBeUndefined();
+    checks(h, pr, SHA2, [run(1, "build", "failure")]);
+    await poll(h); // Neustart
+    expect(reviewState(h).tasks[t.id]?.pending).toBe(SHA2);
+    checks(h, pr, SHA2, [run(1, "build", "failure"), run(2, "build", "failure")]);
+    await poll(h);
+    expect((await h.getTask(t.id)).status).toBe("queued");
+    expect(foreignNotes(h)).toHaveLength(1);
+  });
+
+  it("eigener Push (pending oder geprüft) löst nichts doppelt aus", async () => {
+    const h = await setup({ scmWithChecks: true });
+    const { t, pr } = await inReview(h, {}, withReview("advise"));
+    checks(h, pr, OWN, [run(1, "build", "success")]);
+    await poll(h);
+    expect(reviewState(h).tasks[t.id]).toMatchObject({ pending: OWN });
+    await h.claim({ kinds: ["review"] });
+    await poll(h);
+    expect(foreignNotes(h)).toHaveLength(0);
+    expect(await h.claim({ kinds: ["review"] })).toBeUndefined();
+  });
+
+  it("review.agent = off: nichts", async () => {
+    const h = await setup({ scmWithChecks: true });
+    const { pr } = await inReview(h);
+    checks(h, pr, SHA2, [run(1, "build", "success")]);
+    await poll(h);
+    expect(foreignNotes(h)).toHaveLength(0);
+    expect(await h.claim({ kinds: ["review"] })).toBeUndefined();
+    expect(existsSync(join(h.dataDir, "review-agent.json"))).toBe(false);
+  });
+
+  it("reiner Merge von main ohne PR-Änderung: kein Review, Commit gilt als geprüft; mit PR-Änderung normales Review", async () => {
+    const h = await setup({ scmWithMerge: true, scmWithCompare: true });
+    const { t, pr } = await inReview(h, {}, withReview("advise"));
+    await doneReview(h, await h.claim({ kinds: ["review"] }));
+    h.scm.files = { [pr]: ["src/a.ts"] };
+    h.scm.compare = { [`${OWN}..${SHA2}`]: ["docs/other.md"], [`${SHA2}..${SHA3}`]: ["src/a.ts"] };
+    checks(h, pr, SHA2, [run(1, "build", "success")]);
+    await poll(h);
+    await poll(h);
+    expect(await h.claim({ kinds: ["review"] })).toBeUndefined();
+    expect(reviewState(h).tasks[t.id]).toMatchObject({ reviewed: [OWN, SHA2] });
+    expect(reviewState(h).tasks[t.id]?.pending).toBeUndefined();
+    expect(foreignNotes(h)).toHaveLength(1);
+    expect(foreignNotes(h)[0]).toContain("kein Review nötig");
+    checks(h, pr, SHA3, [run(1, "build", "success")]);
+    await poll(h);
+    expect((await h.claim({ kinds: ["review"] }))?.review).toMatchObject({ headSha: SHA3 });
   });
 });

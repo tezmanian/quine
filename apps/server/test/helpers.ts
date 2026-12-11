@@ -46,6 +46,8 @@ export interface FakeScmState {
   withMerge?: boolean;
   files?: Record<number, string[]>;
   commitChecks?: Record<string, CheckRun[]>;
+  /** Mit scmWithMerge: `compareCommits` (geänderte Dateien je `<base>..<head>`); fehlt = Methode fehlt */
+  compare?: Record<string, string[]>;
   commitChecksError?: string;
   /** SHA des Kopfes des Standard-Branches; Standard 40 × a; mit scmWithMerge */
   mainHead?: string;
@@ -225,6 +227,8 @@ export interface SetupOptions {
   scmWithReviews?: boolean;
   /** Mit `scmWithChecks`: aber ohne `rerunFailedChecks` */
   scmWithoutRerun?: boolean;
+  /** Mit scmWithMerge: das Fake-SCM hat `compareCommits` (Werte über `scmState().compare`) */
+  scmWithCompare?: boolean;
   /** Der Fake-Tracker hat `listBlockers` nicht */
   trackerWithoutBlockers?: boolean;
   /** Weitere Plugins aus test/fixtures/plugins (z. B. `needs-secret`) im Plugin-Ordner */
@@ -262,7 +266,7 @@ export async function setup(options: SetupOptions = {}): Promise<Harness> {
   }
   const consoleOutput: string[] = [];
   (globalThis as unknown as { __fakeAuth?: FakeAuthState }).__fakeAuth = { accounts: {}, calls: [], counter: 0 };
-  (globalThis as unknown as { __fakeScm?: FakeScmState }).__fakeScm = { calls: [], prStates: {}, nextNumber: 1, ...(options.scmWithChecks || options.scmWithMerge ? { withChecks: true } : {}), ...(options.scmWithMerge ? { withMerge: true } : {}), ...(options.scmWithoutRerun ? { noRerun: true } : {}), ...(options.scmWithoutMainHead ? { noMainHead: true } : {}), ...(options.scmWithReviews || options.scmWithMerge ? { withReviews: true } : {}) };
+  (globalThis as unknown as { __fakeScm?: FakeScmState }).__fakeScm = { calls: [], prStates: {}, nextNumber: 1, ...(options.scmWithChecks || options.scmWithMerge ? { withChecks: true } : {}), ...(options.scmWithMerge ? { withMerge: true } : {}), ...(options.scmWithoutRerun ? { noRerun: true } : {}), ...(options.scmWithCompare ? { compare: {} } : {}), ...(options.scmWithoutMainHead ? { noMainHead: true } : {}), ...(options.scmWithReviews || options.scmWithMerge ? { withReviews: true } : {}) };
   (globalThis as unknown as { __fakeTracker?: FakeTrackerState }).__fakeTracker = { issues: [], calls: [], comments: {}, labelEvents: {}, blockers: {}, ...(options.trackerWithoutLabelDecision ? { noLabelDecision: true } : {}), ...(options.trackerWithoutBlockers ? { noListBlockers: true } : {}) };
   const quine = await startQuine({
     // Mit auth-Plugin auch dessen Secret: ohne seine Secrets ist ein auth-Plugin nicht aktiv.

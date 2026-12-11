@@ -584,6 +584,65 @@ describe("Review-Agent: Zustandsdatei review-agent.json", () => {
   });
 });
 
+describe("Review-Agent: fremde Köpfe (noteForeignHead, markReviewedUnchanged)", () => {
+  const make = (dataDir: string, mode = "advise", status = "in-review") =>
+    new ReviewAgent({
+      uow: { read: { tasks: { get: async () => ({ id: "t1", projectId: "p1", status }) } } } as never,
+      settings: { resolve: () => ({ value: mode, source: "default" }) } as never,
+      scm: {} as never,
+      dataDir,
+      now: () => new Date("2026-12-08T10:00:00Z"),
+      log: silentLogger,
+    });
+
+  it("merkt den Kopf einmal vor; Doppelaufruf und bekannte Köpfe ergeben nichts; Zähler bleiben unberührt", async () => {
+    const dataDir = tempDir();
+    const agent = make(dataDir);
+    expect(await agent.noteForeignHead("t1", COMMIT("a"))).toBe(true);
+    expect(await agent.pendingCommit("t1")).toBe(COMMIT("a"));
+    expect(await agent.noteForeignHead("t1", COMMIT("a"))).toBe(false);
+    await agent.begin("t1", COMMIT("a"));
+    expect(await agent.noteForeignHead("t1", COMMIT("a"))).toBe(false); // vergeben: auch nach begin nicht erneut
+    expect(await agent.pendingCommit("t1")).toBeUndefined();
+    const state = JSON.parse(readFileSync(join(dataDir, "review-agent.json"), "utf8")).tasks.t1;
+    expect(state).toMatchObject({ reviewed: [COMMIT("a")], gated: [], gateRequests: 0 });
+    expect(state.fixRounds ?? 0).toBe(0);
+    expect(state.fixed ?? []).toEqual([]);
+  });
+
+  it("bei off oder Aufgabe nicht in-review: nichts", async () => {
+    const off = tempDir();
+    expect(await make(off, "off").noteForeignHead("t1", COMMIT("a"))).toBe(false);
+    expect(existsSync(join(off, "review-agent.json"))).toBe(false);
+    const done = tempDir();
+    expect(await make(done, "advise", "done").noteForeignHead("t1", COMMIT("a"))).toBe(false);
+    expect(existsSync(join(done, "review-agent.json"))).toBe(false);
+  });
+
+  it("markReviewedUnchanged: Commit gilt als geprüft, pending weg, Doppelaufruf ergibt nichts", async () => {
+    const dataDir = tempDir();
+    const agent = make(dataDir);
+    await agent.noteForeignHead("t1", COMMIT("b"));
+    expect(await agent.markReviewedUnchanged("t1", COMMIT("b"), COMMIT("a"))).toBe(true);
+    expect(await agent.pendingCommit("t1")).toBeUndefined();
+    expect(await agent.lastReviewed("t1")).toBe(COMMIT("b"));
+    expect(await agent.markReviewedUnchanged("t1", COMMIT("b"), COMMIT("a"))).toBe(false);
+    expect(await agent.noteForeignHead("t1", COMMIT("b"))).toBe(false);
+  });
+
+  it("markReviewedUnchanged übernimmt das Ergebnis des vorigen Commits mit Vermerk", async () => {
+    const h = await setup();
+    const { t } = await inReview(h, "advise", COMMIT("a"));
+    await finishReview(h, (await claimReview(h))!, { findings: [minor()] });
+    const agent = make(h.dataDir);
+    expect(await agent.markReviewedUnchanged(t.id, COMMIT("b"), COMMIT("a"))).toBe(true);
+    const taken = await agent.reviewFor(t.id, COMMIT("b"));
+    expect(taken?.findings).toHaveLength(1);
+    expect(taken?.notice).toContain(COMMIT("a").slice(0, 12));
+    expect(stateFile(h).tasks[t.id]?.reviewed).toEqual([COMMIT("a"), COMMIT("b")]);
+  });
+});
+
 describe("Review-Agent: Einstellung im Register", () => {
   it("review.agent: Typ choice, Projekt, Standard off, Abschnitt review", async () => {
     const h = await setup();

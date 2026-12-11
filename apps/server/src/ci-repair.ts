@@ -5,6 +5,7 @@ import type { CheckRun, Id, Logger, Project, ScmProvider, Task } from "@quine/pl
 import { allOutside, changedPackages, classify, packagesOfRun, parsePackageDirs, type FailedRun } from "./ci-foreign.js";
 import type { FlakyTests } from "./flaky-tests.js";
 import type { LearningEvents } from "./learning-events.js";
+import type { ReviewAgent } from "./review-agent.js";
 import { MAX_EXCERPT, MAX_FAILURES, buildFailures, neutralizeLog, type Failure, type FailureInput } from "./ci-log.js";
 import type { TrackerRegistry } from "./intake.js";
 import type { PullRequestRef, ScmEntry, ScmRegistry } from "./pull-requests.js";
@@ -148,6 +149,9 @@ export function latestRuns(runs: readonly CheckRun[]): CheckRun[] {
 
 const isFailure = (run: CheckRun): boolean => run.status === "completed" && (run.conclusion === "failure" || run.conclusion === "timed_out");
 
+/** Zusatzmethode, die (noch) nicht im SDK steht (Vorschlag in inbox/2026-12-11-sdk-compare-commits.md): geänderte Dateien zwischen zwei Commits */
+type WithCompare = { compareCommits?: (repoUrl: string, base: string, head: string) => Promise<string[]> };
+
 /** Zusatzmethode, die (noch) nicht im SDK steht (Vorschlag in inbox/2026-12-10-ci-wackler-main-kopf.md) */
 type WithBranchHead = { getBranchHead?: (repoUrl: string, branch?: string) => Promise<{ sha: string }> };
 
@@ -161,6 +165,7 @@ export class CiRepair {
   private chain: Promise<unknown> = Promise.resolve();
   private readonly file: string;
   private readonly warnedStale = new Set<string>();
+  private review: Pick<ReviewAgent, "noteForeignHead" | "lastReviewed" | "markReviewedUnchanged"> | undefined;
 
   constructor(private readonly deps: CiRepairDeps) {
     this.file = join(deps.dataDir, "ci.json");
@@ -203,6 +208,7 @@ export class CiRepair {
     const counted = latestRuns(runs);
     if (counted.length === 0) return;
     if (counted.some((r) => r.status !== "completed")) return; // erst auswerten, wenn alles durch ist
+    await this.reportHead(scm, task, project, pr, headSha);
     const commit = taskState?.handledCommits[headSha];
     if (commit?.state === "repaired" || commit?.state === "commented" || commit?.state === "cleared") return;
 
@@ -244,6 +250,52 @@ export class CiRepair {
       if (await this.requestRerun(scm, task, project, pr, headSha, runs, failed)) return;
     }
     await this.repairOrComment(scm, task, project, pr, headSha, failed);
+  }
+
+  /** `ReviewAgent` entsteht nach diesem Dienst und wird nachgereicht (kein Zyklus). */
+  setReview(review: Pick<ReviewAgent, "noteForeignHead" | "lastReviewed" | "markReviewedUnchanged"> | undefined): void {
+    this.review = review;
+  }
+
+  /**
+   * Fertige CI am Kopf: Wurde der Kopf nicht von einem Lauf von Quine gepusht (Mensch, Konfliktlösung, Merge von main), ist er dem
+   * Review-Agenten noch unbekannt. Dann vormerken (einmal je Commit), außer er bringt keine Änderung an den Dateien des PR (Merge von
+   * main): dann gilt er ohne Review als geprüft. Fehler werden nur gewarnt; die CI-Auswertung läuft weiter.
+   */
+  private async reportHead(scm: Checking, task: Task, project: Project, pr: PullRequestRef, headSha: string): Promise<void> {
+    const review = this.review;
+    if (!review) return;
+    try {
+      const previous = await review.lastReviewed(task.id);
+      let unchanged = false;
+      const compare = (scm as WithCompare).compareCommits;
+      if (previous !== undefined && previous !== headSha && typeof compare === "function" && typeof scm.listPullRequestFiles === "function") {
+        const changed = await compare.call(scm, project.repoUrl, previous, headSha);
+        const own = new Set(await scm.listPullRequestFiles(project.repoUrl, pr.number));
+        unchanged = !changed.some((f) => own.has(f));
+      }
+      const short = headSha.slice(0, 12);
+      if (unchanged && previous !== undefined) {
+        if (!(await review.markReviewedUnchanged(task.id, headSha, previous))) return;
+        this.deps.log.info("Fremder Push ohne Änderung am PR: kein Review nötig", { taskId: task.id, commit: short });
+        await this.noteReview(scm, task, project, pr, `Fremder Push ohne Änderung an den Dateien des PR, kein Review nötig. (Commit ${short})`);
+        return;
+      }
+      if (!(await review.noteForeignHead(task.id, headSha))) return;
+      this.deps.log.info("Review für fremden Push angestoßen", { taskId: task.id, commit: short });
+      await this.noteReview(scm, task, project, pr, `Review für fremden Push angestoßen (Commit ${short})`);
+    } catch (error) {
+      this.deps.log.warn("Review für fremden Push konnte nicht angestoßen werden", { taskId: task.id, message: message(error) });
+    }
+  }
+
+  /** Vermerk im PR (die Timeline der Aufgabe kennt kein Ereignis ohne Statuswechsel); ein Fehler ist nur eine Warnung. */
+  private async noteReview(scm: Checking, task: Task, project: Project, pr: PullRequestRef, text: string): Promise<void> {
+    try {
+      await scm.comment(project.repoUrl, pr.number, withMarker(text, "review-foreign", task.id));
+    } catch (error) {
+      this.deps.log.warn("Vermerk zum fremden Push konnte nicht in den PR geschrieben werden", { taskId: task.id, message: message(error) });
+    }
   }
 
   /** Erster Fehlschlag: Merker, dann Neustart. `true`, wenn der Neustart läuft; `false`, wenn er nicht möglich ist (weiter mit Reparatur). */
