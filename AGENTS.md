@@ -22,7 +22,8 @@ Gilt für jeden Agent, der in diesem Repo arbeitet (Claude Code, Codex, ACP-Agen
 - Jede Änderung mit Tests (vitest). `pnpm test` und `pnpm typecheck` müssen grün sein, lokal und in der CI (`.github/workflows/ci.yml`).
 - Kleine, in sich geschlossene Commits; ein Baustein pro Pull Request.
 - Wenn sich Verhalten ändert: `SPEC.md` oder `ARCHITECTURE.md` im selben PR anpassen.
-- Neue Einstellung im Server (`apps/server/src/settings.ts`) ⇒ Texte (Label, Beschreibung, Optionen, neue Abschnitte) in `apps/web/src/messages/de.json` und `en.json` im selben PR; `settings-i18n.test.ts` listet fehlende Schlüssel auf einmal auf.
+- Neue Einstellung im Server (`apps/server/src/settings.ts`) ⇒ Texte (Label, Beschreibung, Optionen, neue Abschnitte) in `apps/web/src/messages/<sprache>/settings.json` (de und en) im selben PR; `settings-i18n.test.ts` listet fehlende Schlüssel auf einmal auf.
+- Neue Web-Texte gehören in die passende Bereichsdatei unter `apps/web/src/messages/<sprache>/` (z. B. `board.json`, `settings.json`), dieselbe Datei in `de` und `en`. Jeder oberste Schlüssel steht in genau einer Datei; eine neue Bereichsdatei wird in `index.ts` beider Sprachen eingetragen. So berühren parallele PRs seltener dieselbe Datei.
 - In der Sandbox nur die Tests der geänderten Pakete laufen lassen (`pnpm --filter <paket> test`), nicht die ganze Suite; die volle Suite prüft die CI.
 
 ## Pull Request

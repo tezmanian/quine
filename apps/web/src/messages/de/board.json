@@ -1,0 +1,156 @@
+{
+  "board": {
+    "externalOpen": "{blocker} (offen)",
+    "waitingEnded": "wartet auf {ref} – {state}",
+    "deadState": {
+      "cancelled": "abgebrochen",
+      "rejected": "abgelehnt",
+      "failed": "fehlgeschlagen"
+    },
+    "filter": {
+      "all": "Alle",
+      "tickets": "Aus Tickets",
+      "blocked": "Blockiert",
+      "paused": "Pausiert"
+    },
+    "needsPlans_one": "{count} Plan wartet auf Freigabe",
+    "needsPlans_other": "{count} Pläne warten auf Freigabe",
+    "needsReviews_one": "{count} Pull Request zu prüfen",
+    "needsReviews_other": "{count} Pull Requests zu prüfen",
+    "needsYou": "Braucht dich",
+    "title": "Board",
+    "searchLabel": "Aufgaben suchen",
+    "searchPlaceholder": "Titel, #Ticket, PR #",
+    "filterLabel": "Filter",
+    "newTask": "Neue Aufgabe",
+    "empty": "Noch keine Aufgaben.",
+    "emptyCreateProject": "Zuerst ein Projekt anlegen.",
+    "emptySendTask": "Eine Aufgabe senden.",
+    "noMatch": "Keine Aufgabe passt.",
+    "resetFilter": "Filter zurücksetzen",
+    "countOf": "{shown} von {total}",
+    "showAll": "Alle anzeigen"
+  },
+  "card": {
+    "priority": "Prio {priority}",
+    "on": "auf {refs}",
+    "for": "seit {duration}",
+    "ciRunning": "CI läuft",
+    "ciFailed": "CI rot",
+    "waitingFor": "Wartet auf: {text}",
+    "chip": {
+      "new": "Neu",
+      "triage": "Einordnung",
+      "waiting": "Wartet",
+      "planning": "Plant",
+      "planReady": "Plan bereit",
+      "ready": "Bereit",
+      "building": "Baut",
+      "inReview": "In Prüfung",
+      "rejected": "Abgelehnt",
+      "merged": "Gemergt",
+      "done": "Erledigt",
+      "failed": "Fehlgeschlagen",
+      "cancelled": "Abgebrochen"
+    },
+    "chipPr": "PR #{number}"
+  },
+  "task": {
+    "board": "Board",
+    "createdBy": "Angelegt von {name} · {at}",
+    "ticketOnGithub": "Ticket {ref} auf GitHub",
+    "ticketOnGithubShort": "Ticket auf GitHub",
+    "priority": "Prio {priority}",
+    "noPlan": "Noch kein Plan.",
+    "olderPlans": "Ältere Pläne",
+    "lastRun": "Letzter Lauf",
+    "results": "Ergebnisse",
+    "details": "Details",
+    "project": "Projekt",
+    "level": "Stufe",
+    "worker": "Worker",
+    "pullRequest": "Pull Request",
+    "openPr": "Pull Request #{number} auf dem Repo-Hoster öffnen (dort steht der Diff)",
+    "waitingFor": "Wartet auf",
+    "blocking": "Blockiert",
+    "history": "Verlauf"
+  },
+  "timeline": {
+    "created": "Aufgabe angelegt",
+    "createdBy": "Aufgabe angelegt von {name}",
+    "runStarted": "Lauf {phase} gestartet",
+    "runSucceeded": "Lauf {phase} beendet",
+    "runFailed": "Lauf {phase} fehlgeschlagen",
+    "runCancelled": "Lauf {phase} abgebrochen",
+    "pullRequest": "Pull Request #{number} geöffnet",
+    "planWritten": "Plan {number} geschrieben",
+    "planApproved": "Plan {number} freigegeben",
+    "planRejected": "Plan {number} abgelehnt",
+    "by": " von {name}",
+    "reviewFix": "Nachbesserung nach Review-Agent (Runde {round} von {of})",
+    "dependencyIgnored": "Abhängigkeit {ref} ignoriert",
+    "reviewAgent": "Review-Agent: {headline}"
+  },
+  "review": {
+    "noFindings": "Keine Befunde.",
+    "findings_one": "{count} Befund, davon {important} wichtig.",
+    "findings_other": "{count} Befunde, davon {important} wichtig.",
+    "severity": {
+      "important": "wichtig",
+      "minor": "gering"
+    },
+    "scope": {
+      "plan": "im Plan",
+      "beyond": "über den Plan hinaus"
+    },
+    "title": "Review des Agenten",
+    "commit": "(Commit {commit})"
+  },
+  "phase": {
+    "analyze": "Analyse",
+    "plan": "Planung",
+    "build": "Umsetzung",
+    "check": "Prüfung",
+    "review": "Review",
+    "plan-review": "Planprüfung"
+  },
+  "status": {
+    "new": "Neu",
+    "triage": "Einordnung",
+    "waiting-for-info": "Wartet auf Angaben",
+    "planning": "Wird geplant",
+    "awaiting-approval": "Plan wartet auf Freigabe",
+    "approved": "Freigegeben, wartet auf Start",
+    "queued": "In der Warteschlange",
+    "running": "Läuft",
+    "in-review": "In Prüfung",
+    "rejected": "Plan abgelehnt",
+    "done": "Erledigt",
+    "failed": "Fehlgeschlagen",
+    "cancelled": "Abgebrochen"
+  },
+  "automation": {
+    "suggest": "Vorschlag (Freigabe und Start von Hand)",
+    "semi-auto": "Halbautomatisch (Freigabe von Hand, Start automatisch)",
+    "autopilot": "Autopilot (ohne Freigabe)"
+  },
+  "taskArchive": {
+    "originManual": "von Hand von {by} am {at}",
+    "archiveButton": "Aufgabe archivieren",
+    "selected": "{count} ausgewählt",
+    "selectAll": "Alle auswählen",
+    "bulkPartial": "{ok} von {total} Aufgaben verarbeitet, {failed} nicht: {reasons}",
+    "bulkAria": "Auswahl bearbeiten",
+    "bulkRestore": "Auswahl zurückholen",
+    "bulkRestored": "{count} Aufgaben zurückgeholt.",
+    "noneSelected": "Bitte zuerst Aufgaben auswählen.",
+    "hintAuto": "Automatisch archiviert am {at}. Zurückholen blendet die Aufgabe wieder ein; die Frist zählt dann neu.",
+    "colOrigin": "Archiviert",
+    "bulkArchive": "Auswahl archivieren",
+    "selectRow": "Aufgabe auswählen",
+    "hintManual": "Von Hand archiviert ({by}, {at}). Zurückholen blendet die Aufgabe wieder ein.",
+    "bulkArchived": "{count} Aufgaben archiviert.",
+    "restoreButton": "Aufgabe zurückholen",
+    "originAuto": "automatisch am {at}"
+  }
+}

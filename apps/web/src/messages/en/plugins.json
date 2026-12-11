@@ -1,0 +1,32 @@
+{
+  "plugins": {
+    "title": "Plugins",
+    "status": {
+      "loaded": "loaded",
+      "failed": "load error",
+      "skipped": "skipped"
+    },
+    "loadError": "Load error ({code}): {message}",
+    "network": "Network:",
+    "secretSet": "set",
+    "secretNotSet": "not set",
+    "secretsNote": "Secrets are only set in {env} or the server's environment, never here.",
+    "restartRequired": "The saved configuration only applies after the server is restarted.",
+    "noSettings": "No settings.",
+    "permission": "the plugin configuration",
+    "defaultOption": "(default)",
+    "defaultPlaceholder": "Default: {value}",
+    "listHint": "One entry per line.",
+    "error": {
+      "required": "Required",
+      "pattern": "Does not match the pattern {pattern}",
+      "enum": "Please choose one of the offered values",
+      "number": "Please enter a number",
+      "integer": "Please enter a whole number",
+      "min": "At least {min}",
+      "max": "At most {max}",
+      "list": "Every line must be a number",
+      "json": "Not valid JSON"
+    }
+  }
+}
