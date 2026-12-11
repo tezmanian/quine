@@ -1043,6 +1043,15 @@
       "label": "Setup command",
       "description": "Shell command that runs in the sandbox after cloning and before the agent, e.g. pnpm install --frozen-lockfile, so the agent can run tests and the typecheck. Empty: no setup. Runs only in the sandbox, without credentials. If it fails, the run continues (with “Worker enforces checks” it ends before the push). Only people who may change project settings can set it."
     },
+    "sandbox_setupFor": {
+      "label": "Setup in phases",
+      "description": "Which runs execute the setup command. Default: planning, building and fixing, not review, because the review agent only reads the diff and runs no tests (often saves minutes per review). The plan critic also runs without setup. Choose “All phases” if reviews or plan critics depend on installed dependencies, e.g. project skills. Conflict and fix runs count as building.",
+      "options": {
+        "without_review": "Planning, building and fixing",
+        "build_only": "Building and fixing only",
+        "all": "All phases (including plan critic and review)"
+      }
+    },
     "sandbox_setupTimeoutMinutes": {
       "label": "Setup time limit (minutes)",
       "description": "If the setup command takes longer, the worker stops it and the setup counts as failed. Stored in minutes."

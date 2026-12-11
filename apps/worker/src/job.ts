@@ -6,7 +6,7 @@ import { createPatch, type GitBufferRunner } from "./patch.js";
 import { Heartbeat, estimateLockMs } from "./heartbeat.js";
 import { lastLines, runChecks, type ChecksRun } from "./checks.js";
 import { runSetup } from "./setup.js";
-import { DEFAULT_CHECKS, DEFAULT_PROMPTS, DEFAULT_SETUP, DEFAULT_SKILLS, type ChecksSettings, type PromptSettings, type SetupSettings, type SkillSettings } from "./settings.js";
+import { DEFAULT_CHECKS, DEFAULT_PROMPTS, DEFAULT_SETUP, DEFAULT_SKILLS, type ChecksSettings, type PromptSettings, type SetupPhase, type SetupSettings, type SkillSettings } from "./settings.js";
 import { SKILLS_DIR, SKILLS_REF, resolveSkills, skillNamesFromLsTree } from "./skills.js";
 import { detectE2e } from "./e2e.js";
 import { LEARNINGS_PATH, MAX_LEARNINGS_BYTES, parseLearnings, type LearningRule } from "./learnings.js";
@@ -350,7 +350,7 @@ export class JobRun {
   }
 
   /**
-   * Vorbereitung der Sandbox (`sandbox.setupCommand`) vor dem Agent, für alle Phasen (auch review). Leerer Befehl: nichts. Schlägt der
+   * Vorbereitung der Sandbox (`sandbox.setupCommand`) vor dem Agent, für die Phasen aus `sandbox.setupFor` (Standard: nicht im Review). Leerer Befehl: nichts. Schlägt der
    * Befehl fehl, läuft der Lauf weiter; `setupFailure` und der Rückgabewert sagen es dem Agent, dem Live-Log und dem PR-Text. Das
    * Zeitlimit des Agents startet erst in `runAgent`; ein Abbruch beendet den Befehl.
    */
@@ -358,6 +358,14 @@ export class JobRun {
     const setup = this.deps.setup?.() ?? DEFAULT_SETUP;
     if (setup.command.trim() === "" || this.cancelReason !== undefined || this.limit) return "none";
     const say = (text: string): void => this.sender.push({ type: "message", text: `${SETUP_PREFIX} ${text}` });
+    // Andere Phasen als plan, plan-review und review (build, auch Fix und Konflikte) zählen wie bisher zum Bauen
+    const runPhase = this.result.claim.run.phase;
+    const phase: SetupPhase = runPhase === "plan" || runPhase === "plan-review" || runPhase === "review" ? runPhase : "build";
+    if (!setup.phases.includes(phase)) {
+      const why = phase === "review" ? "Review liest nur" : phase === "plan-review" ? "Plan-Prüfer liest nur" : "sandbox.setupFor";
+      this.sender.push({ type: "message", text: `Vorbereitung übersprungen (${why})` });
+      return "none";
+    }
     say(`läuft: ${this.scrub(firstLine(setup.command, 120))}`);
     const result = await runSetup(ws, setup.command, setup.timeoutMs, (line) => this.sender.push({ type: "message", text: `${SETUP_PREFIX} ${line}` }), {
       scrub: (t) => this.scrub(t),

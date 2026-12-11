@@ -7,7 +7,7 @@ import type { FlakyTests } from "./flaky-tests.js";
 import type { LearningEvents } from "./learning-events.js";
 import { MAX_EXCERPT, MAX_FAILURES, buildFailures, neutralizeLog, type Failure, type FailureInput } from "./ci-log.js";
 import type { TrackerRegistry } from "./intake.js";
-import type { PullRequestRef, ScmEntry } from "./pull-requests.js";
+import type { PullRequestRef, ScmEntry, ScmRegistry } from "./pull-requests.js";
 import { MAX_PENDING, MAX_REFS, MAX_REVIEW_TEXT } from "./quine-commands.js";
 import { REGISTRY, type BoolSettingDef, type IntSettingDef, type SettingsService, type StringSettingDef } from "./settings.js";
 import { withMarker } from "./ticket-comment.js";
@@ -108,6 +108,8 @@ export interface CiRepairDeps {
   workflow: TaskWorkflow;
   settings: Pick<SettingsService, "resolve">;
   trackers: TrackerRegistry;
+  /** SCM-Plugins; für die Prüfung bei der Vergabe (`checkFix`). Ohne: keine Prüfung */
+  scm?: Pick<ScmRegistry, "get">;
   dataDir: string;
   now: () => Date;
   log: Logger;
@@ -474,6 +476,45 @@ export class CiRepair {
     await this.mutate((s) => {
       const own = s.tasks[taskId];
       if (own?.pendingFix?.attempt === attempt) delete own.pendingFix;
+    });
+  }
+
+  /**
+   * Prüfung unmittelbar vor der Vergabe eines Reparatur-Jobs (`kind` `ci`): `obsolete`, wenn der Kopf des PR ein anderer ist, alle
+   * zählenden Läufe grün sind oder für den Kopf gerade eine neue CI läuft. Nur bei gleichem Kopf, fertigen Läufen und mindestens
+   * einem roten Lauf bleibt der Job. Fehler beim Lesen des SCM: Warnung, der Job bleibt (fail-open). Läuft nie in einer Transaktion.
+   */
+  async checkFix(task: Task, project: Project, fix: Fix, prNumber: number): Promise<"needed" | { obsolete: string }> {
+    if (fix.kind !== "ci") return "needed";
+    const scm = this.deps.scm?.get(project.scmPlugin)?.scm;
+    if (!scm || !hasChecks(scm)) return "needed";
+    try {
+      const { headSha, runs } = await scm.getChecks(project.repoUrl, prNumber);
+      if (headSha !== fix.headSha) return { obsolete: "Kopf des PR hat sich bewegt, Reparatur verworfen" };
+      const counted = latestRuns(runs);
+      if (counted.some((r) => r.status !== "completed")) return { obsolete: "Neue CI für den Kopf läuft, Reparatur verworfen" };
+      if (!counted.some(isFailure)) return { obsolete: "CI des Kopfs inzwischen grün, Reparatur verworfen" };
+      return "needed";
+    } catch (error) {
+      this.deps.log.warn("Checks vor der Vergabe der Reparatur nicht lesbar; der Job wird wie bisher vergeben", { taskId: task.id, message: message(error) });
+      return "needed";
+    }
+  }
+
+  /** Nimmt einen verworfenen Reparatur-Job zurück: Zähler, `pendingFix`, Merker des Kopfs. Idempotent über `attempt`. */
+  async discardFix(taskId: Id, fix: Fix): Promise<void> {
+    const t = (await this.load()).tasks[taskId];
+    if (!t) return;
+    if (t.pendingFix?.attempt !== fix.attempt && t.fixAttempts < fix.attempt) return; // schon zurückgenommen
+    await this.mutate((s) => {
+      const own = s.tasks[taskId];
+      if (!own) return;
+      if (own.pendingFix?.attempt === fix.attempt) delete own.pendingFix;
+      if (own.fixAttempts >= fix.attempt) {
+        own.fixAttempts = Math.max(0, own.fixAttempts - 1);
+        own.fixRuns = Math.max(0, own.fixRuns - 1);
+      }
+      delete own.handledCommits[fix.headSha];
     });
   }
 

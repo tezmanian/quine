@@ -35,8 +35,12 @@ const setMax = async (h: Harness, projectId: string, value: number | null) => {
 };
 
 /** Aufgabe bis `in-review` bringen (Autopilot), PR 1 (oder die nächste Nummer) mit dem Kopf-Commit `SHA1`. */
-async function inReview(h: Harness, over: Record<string, unknown> = {}) {
+async function inReview(h: Harness, over: Record<string, unknown> = {}, settings: Record<string, unknown> = {}) {
   const p = await h.project({ automation: "autopilot", ...over });
+  if (Object.keys(settings).length > 0) {
+    const r = await h.api("PATCH", `/api/projects/${p.id}/settings`, settings);
+    if (r.status !== 200) throw new Error(`Einstellung: ${r.status} ${JSON.stringify(r.json)}`);
+  }
   const t = await h.task(p.id, { title: "Login bauen" });
   await h.queued(t.id);
   const claim = await h.claim({ kinds: ["build"] });
@@ -468,6 +472,70 @@ describe("Worker-API: fix im Payload", () => {
     expect(body).not.toContain("<!-- quine:plan");
     expect(body).toContain(`<!-- quine:run task=${t.id} -->`);
     expect(calls(h, "comment").at(-1)?.["number"]).toBe(pr);
+  });
+
+  describe("Prüfung bei der Vergabe (CI inzwischen grün)", () => {
+    const stateOf = (h: Harness, taskId: string) => JSON.parse(readFileSync(join(h.dataDir, "ci.json"), "utf8")).tasks[taskId];
+    async function queuedRepair() {
+      const h = await setup({ scmWithChecks: true, scmWithoutRerun: true });
+      const { t, pr } = await inReview(h, {}, { "review.agent": "advise" });
+      checks(h, pr, SHA1, [run(1, "build", "failure")]);
+      await poll(h);
+      expect((await h.getTask(t.id)).status).toBe("queued");
+      expect(stateOf(h, t.id)).toMatchObject({ fixAttempts: 1, fixRuns: 1 });
+      // der Reparatur-Job blockiert das Review
+      expect(await h.claim({ kinds: ["review"] })).toBeUndefined();
+      return { h, t, pr };
+    }
+    async function expectDiscarded(h: Harness, taskId: string) {
+      expect(await h.claim({ kinds: ["build"] })).toBeUndefined();
+      const review = await h.claim({ kinds: ["review"] });
+      expect(review?.task.id).toBe(taskId);
+      expect(review?.job.kind).toBe("review");
+      expect((await h.getTask(taskId)).status).toBe("in-review");
+      const s = stateOf(h, taskId);
+      expect(s).toMatchObject({ fixAttempts: 0, fixRuns: 0 });
+      expect(s.pendingFix).toBeUndefined();
+      expect(s.handledCommits[SHA1]).toBeUndefined();
+    }
+
+    it("CI danach grün: Job verworfen, Aufgabe in-review, Zähler zurück; erneut rot ⇒ wieder Reparatur", async () => {
+      const { h, t, pr } = await queuedRepair();
+      checks(h, pr, SHA1, [run(1, "build", "failure"), run(2, "build", "success")]);
+      await expectDiscarded(h, t.id);
+      await poll(h);
+      expect((await h.getTask(t.id)).status).toBe("in-review");
+      checks(h, pr, SHA1, [run(1, "build", "failure"), run(2, "build", "success"), run(3, "build", "failure")]);
+      await poll(h);
+      expect((await h.getTask(t.id)).status).toBe("queued");
+      expect(stateOf(h, t.id)).toMatchObject({ fixAttempts: 1, fixRuns: 1 });
+      expect(ciFix(await h.claim({ kinds: ["build"] }))).toMatchObject({ attempt: 1 });
+    });
+
+    it("neue CI läuft für denselben Kopf: verworfen", async () => {
+      const { h, t, pr } = await queuedRepair();
+      checks(h, pr, SHA1, [run(1, "build", "failure"), run(2, "build")]);
+      await expectDiscarded(h, t.id);
+    });
+
+    it("Kopf bewegt: verworfen", async () => {
+      const { h, t, pr } = await queuedRepair();
+      checks(h, pr, SHA2, [run(5, "build", "failure")]);
+      await expectDiscarded(h, t.id);
+    });
+
+    it("weiter rot am selben Kopf: Job wird vergeben", async () => {
+      const { h, t } = await queuedRepair();
+      const claim = await h.claim({ kinds: ["build"] });
+      expect(ciFix(claim)).toMatchObject({ attempt: 1, headSha: SHA1 });
+      expect(stateOf(h, t.id)).toMatchObject({ fixAttempts: 1 });
+    });
+
+    it("getChecks wirft: Job wird vergeben (fail-open)", async () => {
+      const { h, pr } = await queuedRepair();
+      h.scm.checksErrorFor = { [pr]: "Hoster down" };
+      expect(ciFix(await h.claim({ kinds: ["build"] }))).toMatchObject({ attempt: 1 });
+    });
   });
 });
 

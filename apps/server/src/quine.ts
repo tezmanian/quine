@@ -305,7 +305,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     log,
     onRecord: (projectId, names) => learningEvents.record(projectId, { source: "ci", text: `Wackelnder Test (bekannter Wackler): ${names.join(", ")}` }),
   });
-  const ci = new CiRepair({ uow, workflow, settings, trackers, dataDir: config.dataDir, now, log, flaky, learning: learningEvents });
+  const ci = new CiRepair({ uow, workflow, settings, trackers, scm, dataDir: config.dataDir, now, log, flaky, learning: learningEvents });
   // Abgelehnte Pläne (mit Begründung) sowie abgebrochene, abgelehnte und gescheiterte Aufgaben mit Grund sind Rohdaten für den Lernlauf.
   bus.onAny((event) => {
     if (event.type !== "task.status") return;
