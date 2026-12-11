@@ -30,7 +30,7 @@ const task = (over: Partial<TaskView> = {}): TaskView => ({
 const blocker = (over: Partial<TaskView> = {}): TaskView => task({ id: "b".repeat(12), title: "Blocker", status: "cancelled", dependsOn: [], blockedBy: [], source: { kind: "tracker", externalId: "acme/widgets#117" }, ...over });
 
 const render = (user: CurrentUser, child: ReactElement): string =>
-  renderToStaticMarkup(createElement(I18nProvider, { locale: "de", catalog: catalogWithFallback("de"), children: createElement(CurrentUserProvider, { user, children: child }) }));
+  renderToStaticMarkup(createElement(I18nProvider, { locale: "de", catalog: catalogWithFallback("de"), timeZone: "UTC", children: createElement(CurrentUserProvider, { user, children: child }) }));
 
 describe("dependencyWarnings", () => {
   it("„wartet auf #117 – abgebrochen“ mit Ticketnummer und Zustandswort; ohne Ticket die gekürzte ID", () => {

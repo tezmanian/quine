@@ -48,6 +48,7 @@ services:
     command: ["node", "scripts/run.mjs"]
     environment:
       QUINE_WEB_HOST: 0.0.0.0
+      QUINE_TIMEZONE: ${QUINE_TIMEZONE:-}
       QUINE_WEB_PORT: "3000"
       QUINE_SERVER_URL: http://server:3001
       QUINE_UI_TOKEN: ${QUINE_UI_TOKEN:?QUINE_UI_TOKEN fehlt in deploy/.env}
@@ -85,6 +86,8 @@ services:
       CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
       # Zusätzliche Hosts, die die Sandbox des Agents erreichen darf (Komma-getrennt), z. B. die npm-Registry für pnpm install
       QUINE_NETWORK_EXTRA: ${QUINE_NETWORK_EXTRA:-}
+      # Feste Kennung dieses Workers (Seite „Worker“, Kapazität je Worker). Leer: zufällig je Start, Werte aus der UI gehen beim Neustart verloren.
+      QUINE_WORKER_ID: ${QUINE_WORKER_ID:-}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - ${QUINE_WORK_DIR:-/srv/quine/work}:${QUINE_WORK_DIR:-/srv/quine/work}

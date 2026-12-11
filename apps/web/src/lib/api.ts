@@ -1,12 +1,12 @@
 import "server-only";
 import { ServerError, serverFetch } from "./server-client";
 import type { MainRedAlert } from "./auto-merge";
-import type { MeView, Plan, ProviderInfo, SessionResult, StartLoginResult, UserName, UserView, UserRoleName, PluginConfigView, PluginSummary, Project, Run, RunHistory, RunReview, RunView, PlanReviewView, ProjectSettingsView, FlakyTestEntry, SettingsHistoryEntry, SettingsView, TaskView, OneTimePasswordResult } from "./types";
+import type { MeView, Plan, ProviderInfo, SessionResult, StartLoginResult, UserName, UserView, UserRoleName, PluginConfigView, PluginSummary, Project, Run, RunHistory, RunReview, RunView, PlanReviewView, ProjectSettingsView, FlakyTestEntry, SettingsHistoryEntry, SettingsView, TaskView, OneTimePasswordResult, WorkerAssignment } from "./types";
 
 const enc = encodeURIComponent;
 
 export const listProjects = (): Promise<Project[]> => serverFetch("/api/projects");
-export const getProject = (id: string): Promise<Project & { autoMergeAlert?: MainRedAlert }> => serverFetch(`/api/projects/${enc(id)}`);
+export const getProject = (id: string): Promise<Project & { autoMergeAlert?: MainRedAlert; workerAssignment?: WorkerAssignment }> => serverFetch(`/api/projects/${enc(id)}`);
 export const listTasks = (): Promise<TaskView[]> => serverFetch("/api/tasks");
 export const getTask = (id: string): Promise<TaskView> => serverFetch(`/api/tasks/${enc(id)}`);
 export const listPlans = (taskId: string): Promise<Plan[]> => serverFetch(`/api/tasks/${enc(taskId)}/plans`);

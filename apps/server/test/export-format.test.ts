@@ -35,6 +35,12 @@ describe("Exportformat", () => {
     expect(exportFileSchema.safeParse(valid()).success).toBe(true);
   });
 
+  it("akzeptiert Auswahl-Einstellungen als Text (review.changes = auto)", () => {
+    const file = valid();
+    (file.projects[0]!.settings as Record<string, string | number>) = { "review.changes": "auto", "agent.timeoutMs": 60000 };
+    expect(exportFileSchema.safeParse(file).success).toBe(true);
+  });
+
   it("lehnt eine unbekannte Version mit klarer Meldung ab", () => {
     const r = exportFileSchema.safeParse({ ...valid(), version: 2 });
     expect(r.success).toBe(false);

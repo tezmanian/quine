@@ -123,7 +123,7 @@ export class Worker {
           await this.sleep(config.pollMs);
           continue;
         }
-        claimed = await api.claim(KINDS, agent.id);
+        claimed = await api.claim(KINDS, agent.id, this.settings.workerId);
         failures = 0;
       } catch (error) {
         this.reserved -= 1;

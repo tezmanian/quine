@@ -9,7 +9,7 @@ import { runSetup } from "./setup.js";
 import { DEFAULT_CHECKS, DEFAULT_PROMPTS, DEFAULT_SETUP, DEFAULT_SKILLS, type ChecksSettings, type PromptSettings, type SetupSettings, type SkillSettings } from "./settings.js";
 import { SKILLS_DIR, SKILLS_REF, resolveSkills, skillNamesFromLsTree } from "./skills.js";
 import { detectE2e } from "./e2e.js";
-import { MAX_REPO_PROMPT_BYTES, NEEDS_PLAN_FILE, PLAN_FILE, PLAN_REVIEW_FILE, PROMPTS_DIR, REVIEW_FILE, checksFixPrompt, conflictPrompt, criticAssignment, neutralizeData, planReviewReport, planReviewSchema, planSchema, promptFor, reviewReport, reviewSchema, repoPromptPath, type PlanResult, type PromptRole, type RoleParts, type SetupState } from "./prompts.js";
+import { MAX_REPO_PROMPT_BYTES, NEEDS_PLAN_FILE, PLAN_FILE, PLAN_REVIEW_FILE, PROMPTS_DIR, REVIEW_FILE, checklistProblem, checksFixPrompt, conflictPrompt, criticAssignment, neutralizeData, planReviewReport, planReviewSchema, planSchema, promptFor, reviewReport, reviewSchema, repoPromptPath, type PlanResult, type PromptRole, type RoleParts, type SetupState } from "./prompts.js";
 import { finishMerge, startMerge, type MergeEnv, type MergeStart } from "./merge.js";
 import { PushError, PushRejectedError, SAFE_GIT_ARGS, assertCloneConfig, baseGitEnv, commitAndPush, runGit, scrubSecrets, type GitRunner } from "./push.js";
 import { authSecrets, mergeSecrets, type NamedSecret, type SecretPatternMode } from "./secrets.js";
@@ -1133,7 +1133,7 @@ export class JobRun {
    * Agent könnte dort einen Verweis hinterlegt haben), auf 200 kB begrenzt und mit zod geprüft. Fehlt sie oder ist sie ungültig,
    * ist das kein Fehlschlag, sondern ein Hinweis (`notice`): Der Pull Request bleibt in Prüfung.
    */
-  private async readReview(ws: Workspace): Promise<{ findings?: ReturnType<typeof reviewReport>["findings"]; notice?: string }> {
+  private async readReview(ws: Workspace): Promise<{ findings?: ReturnType<typeof reviewReport>["findings"]; checked?: ReturnType<typeof reviewReport>["checked"]; notice?: string }> {
     let read: { code: number; stdout: string };
     try {
       read = await ws.exec(["cat", REVIEW_FILE], { timeoutMs: 30_000 });
@@ -1153,6 +1153,8 @@ export class JobRun {
       const issues = parsed.error.issues.slice(0, 3).map((i) => `${i.path.join(".") || "(Wurzel)"}: ${i.message}`).join("; ");
       return { notice: `Die Datei .quine/review.json ist ungültig: ${issues}`.slice(0, 480) };
     }
+    const problem = checklistProblem(parsed.data.checked);
+    if (problem !== undefined) return { notice: `Review ungültig: ${problem}`.slice(0, 480) };
     return reviewReport(parsed.data);
   }
 

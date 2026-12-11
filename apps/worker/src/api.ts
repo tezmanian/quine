@@ -56,11 +56,21 @@ export interface ReviewFinding {
   file: string;
   line?: number;
   reason: string;
+  /** Einordnung (`review.changes = auto`): innerhalb des freigegebenen Plans oder darüber hinaus; fehlt = darüber hinaus */
+  scope?: "plan" | "beyond";
+}
+
+/** Ein Punkt der Prüfliste des Review-Agenten */
+export interface ReviewChecked {
+  item: string;
+  ok: boolean;
+  note: string;
 }
 
 /** Ergebnis eines review-Jobs: Befunde, oder ein Hinweis, wenn die Datei des Agenten fehlte oder ungültig war */
 export interface ReviewReport {
   findings?: ReviewFinding[];
+  checked?: ReviewChecked[];
   notice?: string;
 }
 
@@ -209,8 +219,8 @@ export class ServerApi {
   }
 
   /** Nächster Job oder `undefined` (204). */
-  async claim(kinds: readonly string[], agent: string): Promise<ClaimResult | undefined> {
-    const res = await this.request("POST", "/worker/claim", { kinds, agent });
+  async claim(kinds: readonly string[], agent: string, workerId?: string): Promise<ClaimResult | undefined> {
+    const res = await this.request("POST", "/worker/claim", { kinds, agent, ...(workerId === undefined ? {} : { workerId }) });
     if (res.status === 204) return undefined;
     const date = res.headers.get("date");
     const serverTime = date === null ? undefined : Date.parse(date);

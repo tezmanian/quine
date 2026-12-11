@@ -10,8 +10,10 @@ import type { NavSection } from "@/components/section-nav";
 import { Button } from "@/components/ui/button";
 import { Input, NativeSelect, Textarea } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { FieldHelp, LabelWithHelp, helpId, splitDescription } from "@/components/field-help";
 import { useT } from "@/i18n/provider";
 import { appliedFormVersion, canReset, settingsVersion, unitLabel, sourceChip, type Origin, type SettingField } from "@/lib/settings-form";
+import { WorkerPicker } from "./worker-picker";
 import { TriSwitch } from "./tri-switch";
 import { FormFeedback } from "./form-feedback";
 import { PlanningLimit } from "./planning-limit";
@@ -26,6 +28,8 @@ export type SettingRow = SettingField & {
   warning: string | undefined;
   /** Weitere Anzeige unter der Beschreibung (z. B. Rahmen, Repo-Teil und Verlauf der Prompts) */
   below?: ReactNode;
+  /** Bei `format: "worker-list"`: Kennungen der gemeldeten Worker für die Auswahl */
+  knownWorkers?: string[];
 };
 
 /** Mehrzeiliges Textfeld mit Zeichenzähler (die Grenze prüft der Server nochmals) */
@@ -71,13 +75,17 @@ function Row({ row, fieldErrors }: { row: SettingRow; fieldErrors: Record<string
   const id = `setting-${name}`;
   const unit = row.type === "int" ? unitLabel(row.unit, t) : "";
   const chip = sourceChip(row.originKind, t);
+  const description = splitDescription(row.description);
+  const describedBy = description.rest !== "" ? `${id}-origin ${helpId(id)}` : `${id}-origin`;
   return (
     <div className="grid gap-2 py-4 sm:grid-cols-[1fr_minmax(0,22rem)] sm:gap-6" data-testid={`setting-${name}`}>
       <div className="space-y-1">
-        <Label htmlFor={id} className="font-semibold">
-          {row.label}
-        </Label>
-        <p className="text-xs text-muted-foreground">{row.description}</p>
+        <LabelWithHelp help={description.rest !== "" ? <FieldHelp id={helpId(id)}>{description.rest}</FieldHelp> : null}>
+          <Label htmlFor={id} className="font-semibold">
+            {row.label}
+          </Label>
+        </LabelWithHelp>
+        <p className="text-xs text-muted-foreground" data-testid={`description-${name}`}>{description.first}</p>
         {row.notYetEffective && (
           <p className="text-xs text-amber-800" data-testid={`not-effective-${name}`}>
             {row.notYetEffective}
@@ -93,15 +101,17 @@ function Row({ row, fieldErrors }: { row: SettingRow; fieldErrors: Record<string
       <div className="space-y-1">
         <div className="flex items-center gap-2">
           {row.type === "bool" ? (
-            <TriSwitch id={id} name={name} label={row.label} defaultValue={row.value} describedBy={`${id}-origin`} />
+            <TriSwitch id={id} name={name} label={row.label} defaultValue={row.value} describedBy={describedBy} />
           ) : row.type === "choice" ? (
-            <NativeSelect id={id} name={name} defaultValue={row.value} aria-describedby={`${id}-origin`}>
+            <NativeSelect id={id} name={name} defaultValue={row.value} aria-describedby={describedBy}>
               {row.options.map((option) => (
                 <option key={option.value} value={option.value}>
                   {option.label}
                 </option>
               ))}
             </NativeSelect>
+          ) : row.type === "string" && row.format === "worker-list" ? (
+            <WorkerPicker id={id} name={name} defaultValue={row.value} known={row.knownWorkers ?? []} />
           ) : row.type === "string" && row.multiline ? (
             <MultilineInput id={id} name={name} defaultValue={row.value} maxLength={row.maxLength} />
           ) : (
@@ -113,7 +123,7 @@ function Row({ row, fieldErrors }: { row: SettingRow; fieldErrors: Record<string
               defaultValue={row.value}
               placeholder={t("settings.notSet")}
               className={row.type === "string" ? "" : "max-w-40"}
-              aria-describedby={`${id}-origin`}
+              aria-describedby={describedBy}
             />
           )}
           {unit !== "" && <span className="text-sm text-muted-foreground">{unit}</span>}

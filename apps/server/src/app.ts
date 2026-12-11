@@ -19,7 +19,7 @@ import { accessFor, roleAllows, uiActions } from "./roles.js";
 import { isArchived } from "./archive.js";
 import { filterTasks, filterViews, isPaged, pageTasks, sortViews, taskListQuery } from "./task-query.js";
 import { taskView as baseTaskView, taskViews as baseTaskViews, type RunView } from "./views.js";
-import { workerReportSchema } from "./settings.js";
+import { WORKER_ID_MESSAGE, WORKER_ID_PATTERN, workerReportSchema } from "./settings.js";
 import { agentEventSchema, completeResultSchema } from "./worker-service.js";
 import { exportRequest, importRequest } from "./transfer/format.js";
 
@@ -198,7 +198,7 @@ const passwordBody = z.object({ oldPassword: z.string().max(10_000), newPassword
 const MUST_CHANGE_ALLOWED = new Set(["POST /api/auth/local/password", "GET /api/me", "POST /api/auth/logout"]);
 
 const claimBody = z
-  .object({ kinds: z.array(z.string()).optional(), agent: z.string().trim().min(1).optional() })
+  .object({ kinds: z.array(z.string()).optional(), agent: z.string().trim().min(1).optional(), workerId: z.string().regex(WORKER_ID_PATTERN, WORKER_ID_MESSAGE).optional() })
   .strict();
 const eventsBody = z.union([
   agentEventSchema,
@@ -335,6 +335,8 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
   // Auto-Merge (Entscheidung 0030): warum ein PR in `in-review` (noch) nicht automatisch gemergt wird
   const withMerge = async (views: Awaited<ReturnType<typeof baseTaskViews>>): ReturnType<typeof baseTaskViews> => {
     for (const view of views) {
+      const assignment = quine.settings.assignmentOf(view.projectId);
+      if (assignment.allowed.length > 0) view.workerAssignment = assignment;
       if (view.status !== "in-review") continue;
       const b = await quine.autoMerge.blockerOf(view.id);
       if (b) view.autoMerge = { code: b.code, text: b.text };
@@ -433,7 +435,8 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
     // Meldung „main rot nach Auto-Merge“ (Entscheidung 0030), solange das Projekt pausiert ist
     await quine.settings.load();
     const autoMergeAlert = await quine.autoMerge.alertOf(project.id);
-    return c.json(autoMergeAlert ? { ...project, autoMergeAlert } : project);
+    const assignment = quine.settings.assignmentOf(project.id);
+    return c.json({ ...project, ...(autoMergeAlert ? { autoMergeAlert } : {}), ...(assignment.allowed.length > 0 ? { workerAssignment: assignment } : {}) });
   });
   api.patch("/projects/:id", async (c) => c.json(await tasks.updateProject(c.req.param("id"), await readBody(c, projectPatch))));
 
@@ -596,7 +599,7 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
     if (!run) throw notFound("Lauf", c.req.param("id"));
     const result = await quine.reviewAgent.resultOf(run.id);
     if (!result) throw notFound("Review", run.id);
-    return c.json({ runId: run.id, taskId: run.taskId, commit: result.commit, at: result.at, findings: result.findings, notice: result.notice ?? null, fix: result.fix ?? null });
+    return c.json({ runId: run.id, taskId: run.taskId, commit: result.commit, at: result.at, findings: result.findings, checked: result.checked ?? null, notice: result.notice ?? null, fix: result.fix ?? null });
   });
   // Patch eines gescheiterten Laufs (Entscheidung 0019, Baustein A): liegt als Datei im Datenordner, nicht in der Datenbank.
   api.get("/runs/:id/patch", async (c) => {
