@@ -22,6 +22,7 @@ import { ReviewFeedbackIntake } from "./review-feedback.js";
 import { PluginsConfigStore } from "./plugins-config.js";
 import { PatchStore } from "./patch-store.js";
 import { RunHistory } from "./run-history.js";
+import { RunAgentStore, roleForPhase, toAgentOptions, type AgentOptions } from "./agent-options.js";
 import { Scheduler } from "./scheduler.js";
 import { SettingsHistory } from "./settings-history.js";
 import { REGISTRY, SettingsService, type BoolSettingDef, type SettingDef, type StringSettingDef } from "./settings.js";
@@ -88,6 +89,8 @@ export interface Quine {
   ignoreLog: DependencyIgnoreLog;
   /** Pause einzelner Aufgaben (`<dataDir>/task-pause.json`); kein Teil der Datenbank */
   taskPauses: TaskPauseStore;
+  /** Modell und Aufwand je Lauf (`<dataDir>/run-agent.json`) für die Laufkarte; kein Teil der Datenbank */
+  runAgents: RunAgentStore;
   /** Ticket-Annahme (Issues abfragen, Rückmeldung an den Tracker); `start()` macht `main.ts` */
   intake: Intake;
   /** Tickets für den WebSocket `/events` (60 s, einmal nutzbar) */
@@ -295,6 +298,17 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     record: decisionsRecordDef ? settings.resolve(decisionsRecordDef, projectId).value : false,
     path: decisionsPathDef ? settings.resolve(decisionsPathDef, projectId).value : "docs/decisions",
   });
+  // `agent.model.<rolle>`/`agent.effort.<rolle>`: Projekt vor global; leer = weggelassen (Entscheidung: Vorrang im Worker, QUINE_MODEL/QUINE_EFFORT danach)
+  const runAgents = new RunAgentStore({ dataDir: config.dataDir, log });
+  await runAgents.load();
+  const agentOptions = (projectId: string, phase: Parameters<typeof roleForPhase>[0]): AgentOptions => {
+    const role = roleForPhase(phase);
+    const value = (key: string): string | undefined => {
+      const def = REGISTRY.find((e) => e.key === key);
+      return def && (def.type === "string" || def.type === "choice") ? String(settings.resolve(def, projectId).value) : undefined;
+    };
+    return toAgentOptions(value(`agent.model.${role}`), value(`agent.effort.${role}`));
+  };
   const reviewAgent = new ReviewAgent({ uow, settings, scm, dataDir: config.dataDir, now, log });
   const autoMerge = new AutoMerge({
     uow,
@@ -330,7 +344,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   // Planung mit Prüfern (Entscheidung 0029, Baustein C): Zustand in plan-review.json, Jobs der Phase plan-review
   const planReviews = new PlanReviews({ uow, settings, workflow, dataDir: config.dataDir, now, log });
   scheduler.setPlanReviewSource(planReviews);
-  const worker = new WorkerService({ uow, scheduler, planReviews, paused: isPaused, allowedWorkers, taskPaused: (id) => taskPauses.isPaused(id), workflow, config, pullRequests, history, patches, ci, fixes: conflicts, decisions, review: reviewAgent, now, log });
+  const worker = new WorkerService({ uow, scheduler, planReviews, paused: isPaused, allowedWorkers, taskPaused: (id) => taskPauses.isPaused(id), workflow, config, pullRequests, history, patches, ci, fixes: conflicts, decisions, agentOptions, runAgents, review: reviewAgent, now, log });
   pullRequests.setWorker(worker);
   const ignoreLog = new DependencyIgnoreLog({ dataDir: config.dataDir, log });
   const tasks = new TaskService({ uow, workflow, worker, scm, trackers, log, now, ignoreLog, pauses: taskPauses, autoTriage: options.autoTriage ?? true });
@@ -425,6 +439,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     flaky,
     ignoreLog,
     taskPauses,
+    runAgents,
     intake,
     tickets,
     history,

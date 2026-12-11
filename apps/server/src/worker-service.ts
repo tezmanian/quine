@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { AgentEvent, Id, Job, Logger, Plan, Project, Run, StorageProvider, Task } from "@quine/plugin-sdk";
+import type { AgentOptions, RunAgentStore } from "./agent-options.js";
 import { fixSchema, type CiRepair, type Fix } from "./ci-repair.js";
 import type { Conflicts } from "./conflicts.js";
 import type { ServerConfig } from "./config.js";
@@ -116,6 +117,8 @@ export interface ClaimResult {
   revision?: Revision;
   /** Wirksame Einstellungen `decisions.*` des Projekts (Entscheidung 0021, Baustein B); bei jedem claim */
   decisions: DecisionsSettings;
+  /** Wirksame Werte `agent.model.<rolle>`/`agent.effort.<rolle>` für die Rolle dieses Jobs (Projekt vor global); leer = Feld fehlt; bei jedem claim */
+  agentOptions: AgentOptions;
 }
 
 /** Festlegungen des Betreibers als Entscheidung festhalten: Schalter und Ordner im Repo */
@@ -154,6 +157,10 @@ export interface WorkerServiceDeps {
   fixes?: Pick<Conflicts, "reportOutcome">;
   /** Wirksame `decisions.record`/`decisions.path` des Projekts; ohne: aus und `docs/decisions` */
   decisions?: (projectId: Id) => DecisionsSettings;
+  /** Wirksames Modell und Aufwand für Projekt und Phase des Jobs; ohne: leer (Standard des Agents bzw. des Workers) */
+  agentOptions?: (projectId: Id, phase: Run["phase"]) => AgentOptions;
+  /** Merkt Modell und Aufwand je Lauf für die Laufkarte; ohne: nichts */
+  runAgents?: Pick<RunAgentStore, "set">;
   /** Review-Agent (Entscheidung 0022, Baustein C); ohne: keine review-Jobs, keine Reaktion auf geöffnete PRs */
   review?: Pick<ReviewAgent, "notePush" | "begin" | "complete" | "baseOf">;
   /** Ist das Projekt pausiert (`project.paused`)? Dann werden fällige Jobs seiner Aufgaben zurückgestellt; ohne: nie */
@@ -200,6 +207,7 @@ export class WorkerService {
       if (step.kind === "none") return undefined;
       if (step.kind === "again") continue;
       this.jobByRun.set(step.result.run.id, step.result.job.id);
+      await this.deps.runAgents?.set(step.result.run.id, step.result.agentOptions).catch((error: unknown) => this.deps.log.warn("run-agent.json: Modell des Laufs konnte nicht gemerkt werden", { message: error instanceof Error ? error.message : String(error) }));
       const fix = step.result.fix;
       // Der Job hat den Auftrag im Payload: ihn jetzt aus ci.json räumen (idempotent über die Nummer des Versuchs).
       const review = step.result.review;
@@ -366,6 +374,7 @@ export class WorkerService {
         task: current,
         project,
         plans,
+        agentOptions: this.deps.agentOptions?.(project.id, p.phase) ?? {},
         decisions: this.deps.decisions?.(project.id) ?? { record: false, path: DEFAULT_DECISIONS_PATH },
         ...(p.phase === "build" && p.fix ? { fix: p.fix } : {}),
         ...(p.phase === "review" && p.review ? { review: p.review } : {}),

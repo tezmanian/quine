@@ -62,7 +62,7 @@ export interface StringSettingDef extends BaseDef {
   type: "string";
   default: string;
   maxLength: number;
-  format?: "repo-path" | "skill-list" | "worker-list";
+  format?: "repo-path" | "skill-list" | "worker-list" | "model-name";
   /** Mehrzeiliger Text (Textarea in der UI); nicht getrimmt oder verändert */
   multiline?: boolean;
   schema: z.ZodType<string>;
@@ -114,6 +114,12 @@ export const SECTIONS: readonly SettingsSectionDef[] = [
     title: "Planung mit Prüfern",
     description:
       "Prüfer bewerten den Plan, bevor er zur Freigabe geht, und geben ihn ab einem Schwellwert automatisch frei (Entscheidung 0029, Baustein C). Standard: aus.",
+  },
+  {
+    id: "models",
+    title: "Modelle",
+    description:
+      "Welches Modell und welchen Aufwand der Agent je Rolle nutzt. Je Projekt, global als Vorschlag (Vorrang: Projekt, dann global, dann QUINE_MODEL/QUINE_EFFORT des Workers, dann Standard des Agents). Kosten und Limits deines Abos hängen am Modell; ein Name, den dein Abo nicht kennt, scheitert erst beim Lauf. Empfehlung: ein starkes Modell für Planer und Plan-Prüfer, ein schnelleres für den Reviewer.",
   },
   {
     id: "prompts",
@@ -203,6 +209,19 @@ export function parseAllowedWorkers(text: string): string[] {
   return out;
 }
 
+/**
+ * Erlaubte Modellnamen (`agent.model.<rolle>`). Duplikat der Regel `MODEL` in `plugins/agent-claude-code/src/args.ts` (kein Import über
+ * die Paketgrenze); weicht sie ab, scheitert der Agent erst beim Lauf. Leer ist erlaubt (= Standard des Agents).
+ */
+export const AGENT_MODEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,127}$/;
+export const MAX_MODEL_LENGTH = 128;
+
+/** Prüft einen Modellnamen; liefert die Meldung oder `null` (leer ist gültig). */
+export function validateModelName(value: string): string | null {
+  if (value === "") return null;
+  return AGENT_MODEL_PATTERN.test(value) ? null : "Der Modellname darf nur A-Z, a-z, 0-9 und . _ : [ ] - enthalten, muss mit Buchstabe oder Ziffer beginnen und höchstens 128 Zeichen lang sein";
+}
+
 /** Prüft die Zeilenliste von `workers.allowed`: jede nicht leere Zeile eine gültige Kennung. Liefert die Meldung (mit Zeilennummer) oder `null`. */
 export function validateWorkerList(value: string): string | null {
   for (const [index, line] of value.split(/\r?\n/).entries()) {
@@ -242,9 +261,10 @@ export function stringSetting({ messages, maxLength = MAX_REPO_PATH_LENGTH, ...d
   const message = messages?.string ?? `${def.key} muss ein Text sein`;
   const base = z.string({ invalid_type_error: message, required_error: message }).max(maxLength, messages?.max ?? `${def.key} darf höchstens ${maxLength} Zeichen lang sein`);
   const schema: z.ZodType<string> =
-    def.format === "repo-path" || def.format === "skill-list" || def.format === "worker-list"
+    def.format === "repo-path" || def.format === "skill-list" || def.format === "worker-list" || def.format === "model-name"
       ? base.superRefine((value, ctx) => {
-          const reason = def.format === "skill-list" ? validateSkillList(value) : def.format === "worker-list" ? validateWorkerList(value) : validateRepoPath(value);
+          const reason =
+            def.format === "skill-list" ? validateSkillList(value) : def.format === "worker-list" ? validateWorkerList(value) : def.format === "model-name" ? validateModelName(value) : validateRepoPath(value);
           if (reason) ctx.addIssue({ code: z.ZodIssueCode.custom, message: `${def.key}: ${reason}` });
         })
       : base;
@@ -514,6 +534,102 @@ export const REGISTRY: readonly SettingDef[] = [
       "Relativer Pfad im Repo (nur A-Z, a-z, 0-9, . _ - und /). Der Agent schreibt dort nur Nachträge zu vorhandenen Entscheidungen und neue Dateien, sonst ändert er dort nichts.",
     section: "decisions",
     messages: { string: "decisions.path muss ein Text sein", max: "decisions.path: Der Pfad darf höchstens 200 Zeichen lang sein" },
+  }),
+  stringSetting({
+    key: "agent.model.planner",
+    scope: "both",
+    default: "",
+    format: "model-name",
+    maxLength: MAX_MODEL_LENGTH,
+    label: "Modell: Planer",
+    description:
+      "Modellname für die Rolle planner (schreibt den Plan), z. B. opus oder sonnet. Erlaubt: Buchstaben, Ziffern und . _ : [ ] - (bis 128 Zeichen, am Anfang Buchstabe oder Ziffer). Leer = Standard des Agents (oder QUINE_MODEL des Workers). Das Projekt hat Vorrang vor dem globalen Wert. Kosten und Limits hängen am Modell.",
+    section: "models",
+    messages: { string: "agent.model.planner muss ein Text sein", max: "agent.model.planner: Der Name darf höchstens 128 Zeichen lang sein" },
+  }),
+  choiceSetting({
+    key: "agent.effort.planner",
+    scope: "both",
+    options: ["low", "medium", "high"],
+    optionLabels: { low: "Niedrig", medium: "Mittel", high: "Hoch" },
+    default: "",
+    label: "Aufwand: Planer",
+    description:
+      "Aufwand (Denktiefe) für die Rolle planner (schreibt den Plan): low, medium oder high. Nicht gesetzt = Standard des Agents (oder QUINE_EFFORT des Workers). Das Projekt hat Vorrang vor dem globalen Wert. Mehr Aufwand kostet mehr Zeit und Limit.",
+    section: "models",
+    messages: { choice: "agent.effort.planner muss low, medium oder high sein (leer = Standard des Agents)" },
+  }),
+  stringSetting({
+    key: "agent.model.plan-critic",
+    scope: "both",
+    default: "",
+    format: "model-name",
+    maxLength: MAX_MODEL_LENGTH,
+    label: "Modell: Plan-Prüfer",
+    description:
+      "Modellname für die Rolle plan-critic (bewertet den Plan vor der Freigabe), z. B. opus oder sonnet. Erlaubt: Buchstaben, Ziffern und . _ : [ ] - (bis 128 Zeichen, am Anfang Buchstabe oder Ziffer). Leer = Standard des Agents (oder QUINE_MODEL des Workers). Das Projekt hat Vorrang vor dem globalen Wert. Kosten und Limits hängen am Modell.",
+    section: "models",
+    messages: { string: "agent.model.plan-critic muss ein Text sein", max: "agent.model.plan-critic: Der Name darf höchstens 128 Zeichen lang sein" },
+  }),
+  choiceSetting({
+    key: "agent.effort.plan-critic",
+    scope: "both",
+    options: ["low", "medium", "high"],
+    optionLabels: { low: "Niedrig", medium: "Mittel", high: "Hoch" },
+    default: "",
+    label: "Aufwand: Plan-Prüfer",
+    description:
+      "Aufwand (Denktiefe) für die Rolle plan-critic (bewertet den Plan vor der Freigabe): low, medium oder high. Nicht gesetzt = Standard des Agents (oder QUINE_EFFORT des Workers). Das Projekt hat Vorrang vor dem globalen Wert. Mehr Aufwand kostet mehr Zeit und Limit.",
+    section: "models",
+    messages: { choice: "agent.effort.plan-critic muss low, medium oder high sein (leer = Standard des Agents)" },
+  }),
+  stringSetting({
+    key: "agent.model.implementer",
+    scope: "both",
+    default: "",
+    format: "model-name",
+    maxLength: MAX_MODEL_LENGTH,
+    label: "Modell: Umsetzer",
+    description:
+      "Modellname für die Rolle implementer (Bau, CI-Reparatur, Konfliktlösung und Nachbesserung), z. B. opus oder sonnet. Erlaubt: Buchstaben, Ziffern und . _ : [ ] - (bis 128 Zeichen, am Anfang Buchstabe oder Ziffer). Leer = Standard des Agents (oder QUINE_MODEL des Workers). Das Projekt hat Vorrang vor dem globalen Wert. Kosten und Limits hängen am Modell.",
+    section: "models",
+    messages: { string: "agent.model.implementer muss ein Text sein", max: "agent.model.implementer: Der Name darf höchstens 128 Zeichen lang sein" },
+  }),
+  choiceSetting({
+    key: "agent.effort.implementer",
+    scope: "both",
+    options: ["low", "medium", "high"],
+    optionLabels: { low: "Niedrig", medium: "Mittel", high: "Hoch" },
+    default: "",
+    label: "Aufwand: Umsetzer",
+    description:
+      "Aufwand (Denktiefe) für die Rolle implementer (Bau, CI-Reparatur, Konfliktlösung und Nachbesserung): low, medium oder high. Nicht gesetzt = Standard des Agents (oder QUINE_EFFORT des Workers). Das Projekt hat Vorrang vor dem globalen Wert. Mehr Aufwand kostet mehr Zeit und Limit.",
+    section: "models",
+    messages: { choice: "agent.effort.implementer muss low, medium oder high sein (leer = Standard des Agents)" },
+  }),
+  stringSetting({
+    key: "agent.model.reviewer",
+    scope: "both",
+    default: "",
+    format: "model-name",
+    maxLength: MAX_MODEL_LENGTH,
+    label: "Modell: Reviewer",
+    description:
+      "Modellname für die Rolle reviewer (prüft den Pull Request nur lesend), z. B. opus oder sonnet. Erlaubt: Buchstaben, Ziffern und . _ : [ ] - (bis 128 Zeichen, am Anfang Buchstabe oder Ziffer). Leer = Standard des Agents (oder QUINE_MODEL des Workers). Das Projekt hat Vorrang vor dem globalen Wert. Kosten und Limits hängen am Modell.",
+    section: "models",
+    messages: { string: "agent.model.reviewer muss ein Text sein", max: "agent.model.reviewer: Der Name darf höchstens 128 Zeichen lang sein" },
+  }),
+  choiceSetting({
+    key: "agent.effort.reviewer",
+    scope: "both",
+    options: ["low", "medium", "high"],
+    optionLabels: { low: "Niedrig", medium: "Mittel", high: "Hoch" },
+    default: "",
+    label: "Aufwand: Reviewer",
+    description:
+      "Aufwand (Denktiefe) für die Rolle reviewer (prüft den Pull Request nur lesend): low, medium oder high. Nicht gesetzt = Standard des Agents (oder QUINE_EFFORT des Workers). Das Projekt hat Vorrang vor dem globalen Wert. Mehr Aufwand kostet mehr Zeit und Limit.",
+    section: "models",
+    messages: { choice: "agent.effort.reviewer muss low, medium oder high sein (leer = Standard des Agents)" },
   }),
   stringSetting({
     key: "prompts.planner",
