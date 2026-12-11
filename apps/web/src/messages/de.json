@@ -956,6 +956,10 @@
         "title": "Planung mit Prüfern",
         "description": "Prüfer bewerten den Plan, bevor er zur Freigabe geht, und geben ihn ab einem Schwellwert automatisch frei (Entscheidung 0029, Baustein C). Standard: aus."
       },
+      "learning": {
+        "title": "Projektwissen",
+        "description": "Quine sammelt Ablehnungen, Review-Befunde, Änderungswünsche, CI-Ursachen und Abbrüche des Projekts und schlägt daraus Regeln als Pull Request für .quine/learnings.md vor (Entscheidung 0033, Baustein A). Freigegebene Regeln gehen als Daten in die Prompts; sie heben feste Regeln nie auf."
+      },
       "mcp": {
         "title": "MCP-Zugang",
         "description": "Zugang für MCP-Clients (z. B. ein Connector in Claude) unter /mcp, nur mit persönlichem API-Token (Entscheidung 0032). Standard: aus."
@@ -1129,6 +1133,23 @@
     "planningLimit": {
       "off": "Prüfer aus: Der Plan geht wie bisher direkt zur Freigabe.",
       "text": "Höchstens {runs} Prüfläufe je Aufgabe ({critics} × ({rounds} + 1)); bei Überarbeitungen kommen bis zu {planRuns} Planer-Läufe dazu."
+    },
+    "learning_mode": {
+      "label": "Projektwissen (Learnings)",
+      "description": "Aus: Quine sammelt nichts, macht keine Vorschläge und nutzt keine Learnings. Vorschläge per Pull Request (Standard): Quine sammelt Rohdaten, verdichtet sie in einem Lernlauf (nur lesend) und schlägt neue Regeln als Pull Request für .quine/learnings.md vor; der Pull Request wird nie automatisch gemergt. Nur nutzen: Quine nutzt die vorhandene Datei .quine/learnings.md aus dem Standard-Branch in den Prompts und macht keine Vorschläge (Rohdaten werden weiter gesammelt, damit ein späteres Umschalten nicht bei null beginnt).",
+      "options": {
+        "off": "Aus",
+        "suggest": "Vorschläge per Pull Request",
+        "use-only": "Nur nutzen"
+      }
+    },
+    "learning_minEvents": {
+      "label": "Mindestzahl neuer Ereignisse für einen Lernlauf",
+      "description": "Ein Lernlauf startet erst, wenn seit dem letzten Lauf mindestens so viele neue Ereignisse gesammelt wurden."
+    },
+    "learning_interval": {
+      "label": "Abstand zwischen Lernläufen",
+      "description": "Höchstens ein Lernlauf je Projekt in diesem Abstand (Standard 24 Stunden)."
     },
     "mcp_enabled": {
       "label": "MCP-Zugang einschalten",

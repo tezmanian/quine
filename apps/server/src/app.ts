@@ -18,6 +18,7 @@ import type { TicketBinding } from "./tickets.js";
 import type { Quine } from "./quine.js";
 import { accessFor, roleAllows, uiActions } from "./roles.js";
 import { filterTasks, filterViews, isPaged, pageTasks, sortViews, taskListQuery } from "./task-query.js";
+import { isSystemTask } from "./learning-system.js";
 import { type RunView } from "./views.js";
 import { createReadModel } from "./read-model.js";
 import { WORKER_ID_MESSAGE, WORKER_ID_PATTERN, workerReportSchema } from "./settings.js";
@@ -448,7 +449,8 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
   // ---- Aufgaben
   api.get("/tasks", async (c) => {
     const q = query(c, taskListQuery);
-    const list = filterTasks(await storage.tasks.list(q.projectId ? { projectId: q.projectId } : {}), q);
+    // Die System-Aufgabe des Lernlaufs (Entscheidung 0033) ist nie sichtbar
+    const list = filterTasks((await storage.tasks.list(q.projectId ? { projectId: q.projectId } : {})).filter((t) => !isSystemTask(t)), q);
     // Views (Läufe, Einstellungen) erst für die vorgefilterte Menge.
     let views = filterViews(await taskViews(storage, list), q);
     // Ohne Seiten und Sortierung bleibt die Reihenfolge des Speichers wie bisher.
@@ -461,7 +463,7 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
   api.post("/tasks", async (c) => c.json(await taskView(storage, await tasks.createTask(await readBody(c, newTask), createdByOf(c))), 201));
   api.get("/tasks/:id", async (c) => {
     const task = await storage.tasks.get(c.req.param("id"));
-    if (!task) throw notFound("Aufgabe", c.req.param("id"));
+    if (!task || isSystemTask(task)) throw notFound("Aufgabe", c.req.param("id"));
     return c.json(await taskView(storage, task));
   });
   api.post("/tasks/:id/cancel", async (c) =>
