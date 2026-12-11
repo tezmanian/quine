@@ -1102,6 +1102,7 @@ export function answererPrompt(
       setupNote(setup, "agent", "readonly"),
       "",
       "Answer from the sources of the project, in this order of trust: the ticket above, SPEC.md, ARCHITECTURE.md, AGENTS.md, docs/decisions/, the code and its tests, .quine/learnings.md (if present), and earlier tasks of the project (their tickets, plans and pull requests, if you can see them). Do not guess: if the sources do not settle a question, say so with a low confidence.",
+      HUMAN_LANGUAGE_RULE,
       `Write the result as JSON to ${ANSWERS_FILE} (create the folder if necessary), answers in German, exactly in this form:`,
       "{",
       '  "answers": [',

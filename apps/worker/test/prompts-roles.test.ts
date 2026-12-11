@@ -301,6 +301,7 @@ describe("Sprache der eingebauten Prompts", () => {
     "implementer review-agent": reviewAgentFixPrompt(enTask, plans, { kind: "review-agent", attempt: 1, headSha: sha, text: "bug", round: 1, rounds: 2 }, false, "n", "agent", "none", undefined, parts),
     "implementer checks": checksFixPrompt(enTask, plans, "red", 1, 2, "n", parts),
     reviewer: reviewPrompt(enTask, plans, { base: "main", headSha: sha }, undefined, "n", "none", parts),
+    answerer: answererPrompt(enTask, plans, { round: 1, agent: 1, agents: 1, questions: [{ number: 1, text: "Which database?", options: [], assumption: "SQLite" }], history: [] }, parts, "none", "n"),
     learner: learnerPrompt([{ id: "e1", source: "review", at: "2026-01-01", text: "finding" }], [], "n"),
   });
 
