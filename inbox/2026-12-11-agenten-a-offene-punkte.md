@@ -7,7 +7,7 @@ Stand dieses PR: Modell, Speicher, Vererbung, Übernahme, API, Export/Import, `c
 - Ausweichen (Developer, CI-Reparatur, Konfliktlöser, Lernlauf): Zähler im Task-/Run-Zustand, Ende der Liste = heutiges Fehlerverhalten.
 - `roleForPhase` kennt weiter nur vier Rollen; für `ci-fixer`, `conflict-resolver`, `learner`, `answerer` fehlt die Zuordnung Phase → Rolle (CI-Reparatur und Konfliktlösung laufen in Phase `build`; der Job muss die Art mitgeben).
 
-## Folge-PR 2: Claim und Prompt (Schritte 10–11, 14)
+## Folge-PR 2: Claim und Prompt (Schritte 10–11, 14) — umgesetzt in der Nachbesserung; offen bleibt: Agentenbeschreibung ohne `subagents`/`plugin`-Auswertung im Worker, Zusatz-Prompt mit Token-Muster bleibt in `prompts.*`
 - `agentOptions` im Claim wird zur Agentenbeschreibung (id, Name, Rolle, Plugin, Fokus, „einer von n“, Zusatz-Prompt, skills, invokeSkills, skillsPaths, Hash). Heute reicht der Server nur Modell/Aufwand durch; Prompts und Skills kommen weiter aus `prompts.*`/`skills.*` des Workers, **nicht** aus den Agenten. Folge: Änderungen des Zusatz-Prompts oder der Skills am Agenten wirken noch nicht auf Läufe; nur Modell und Aufwand.
 - Dreiteiliger Prompt (Rollenteil → Projektwissen → Zusatz-Prompt, Englisch) und `invokeSkills`-Zeile (#240) in `apps/worker/src/prompts.ts`.
 - `run-agent.json`: Agent-ID, Rolle, Projekt, Hash (Version 2, Version 1 bleibt lesbar), Ausgabe in `/api/runs`, Web-Typen, Live-Log-Zeile.

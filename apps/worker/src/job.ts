@@ -1,5 +1,5 @@
 import type { AgentAdapter, AgentEvent, AgentTask, Logger, SandboxProvider, ScmProvider, Workspace } from "@quine/plugin-sdk";
-import { describeAgentOptions, effectiveAgentOptions } from "./agent-options.js";
+import { describeAgent, describeAgentOptions, effectiveAgentOptions } from "./agent-options.js";
 import { HttpError, isTransient, type ActiveRuleInfo, type ClaimResponse, type ClaimResult, type CompleteResult, type RunningJobInfo, type ServerApi } from "./api.js";
 import type { WorkerConfig } from "./config.js";
 import { MAX_CHANGED_FILES, changedFiles } from "./git-status.js";
@@ -7,7 +7,7 @@ import { createPatch, type GitBufferRunner } from "./patch.js";
 import { Heartbeat, estimateLockMs } from "./heartbeat.js";
 import { lastLines, runChecks, type ChecksRun } from "./checks.js";
 import { runSetup } from "./setup.js";
-import { DEFAULT_CHECKS, DEFAULT_PROMPTS, DEFAULT_SETUP, DEFAULT_SKILLS, type ChecksSettings, type PromptSettings, type SetupPhase, type SetupSettings, type SkillSettings } from "./settings.js";
+import { DEFAULT_CHECKS, DEFAULT_PROMPTS, DEFAULT_SETUP, DEFAULT_SKILLS, parseSkillRule, type ChecksSettings, type PromptSettings, type SetupPhase, type SetupSettings, type SkillSettings } from "./settings.js";
 import { DEFAULT_SKILLS_PATHS, SKILLS_REF, resolveSkills, skillSources } from "./skills.js";
 import { detectE2e } from "./e2e.js";
 import { LEARNINGS_PATH, MAX_LEARNINGS_BYTES, parseLearnings, type LearningRule } from "./learnings.js";
@@ -166,6 +166,14 @@ export class JobRun {
   private readonly queue = new GitQueue();
   /** Projektteile der Prompts (von `loadRoleParts`), auch für die Nachbesserung nach roter Prüfung */
   private roleParts: RoleParts | undefined;
+  /** Namen der Skills, die dem Lauf bereitstehen (für die Aufrufzeile `invokeSkills`) */
+  private skillNames: string[] = [];
+  /** Hängt den Agenten des Claims an die Projektteile (dreiteiliger Prompt); ohne Agentenbeschreibung bleibt alles wie bisher */
+  private withAgent(parts: RoleParts): RoleParts {
+    const a = this.result.claim.agentOptions;
+    if (a?.agentId === undefined || a.name === undefined) return parts;
+    return { ...parts, agent: { id: a.agentId, name: a.name, focus: a.focus ?? "", invokeSkills: a.invokeSkills === true, skills: this.skillNames } };
+  }
   /** Skills dieses Jobs (von `loadSkills`): `AgentTask.skills` und der Stand des Standard-Branches, auf den `SKILLS_REF` vor jedem Lauf zeigt */
   private skills: { task: NonNullable<AgentTask["skills"]>; dir?: string; sha?: string } = { task: { mode: "none" } };
   private snapshotter: Snapshotter | undefined;
@@ -283,9 +291,10 @@ export class JobRun {
         if (phase === "plan-review") await this.rememberHead(ws);
         if (phase === "build") await this.captureBase(ws);
         // Projektteile der Prompts: vor dem Agent aus dem Standard-Branch lesen (der Agent kann die Referenzen im Klon danach ändern)
-        const roleParts = await this.loadRoleParts(ws, role);
-        this.roleParts = roleParts;
+        const loadedParts = await this.loadRoleParts(ws, role);
         await this.loadSkills(ws, role);
+        const roleParts = this.withAgent(loadedParts);
+        this.roleParts = roleParts;
         const fix = phase === "build" ? this.result.claim.fix : undefined;
         const conflictFix = fix?.kind === "conflict" ? fix : undefined;
         if (conflictFix) await this.beginMerge(ws, conflictFix.base);
@@ -403,6 +412,8 @@ export class JobRun {
     const skills = await this.skillsForRun();
     const options = effectiveAgentOptions(this.result.claim, this.deps.config);
     this.sender.push({ type: "message", text: describeAgentOptions(options) });
+    const agentLine = describeAgent(this.result.claim.agentOptions);
+    if (agentLine !== undefined) this.sender.push({ type: "message", text: agentLine });
     const events = agent.run(
       {
         runId: run.id,
@@ -642,7 +653,9 @@ export class JobRun {
   }
 
   private async loadPromptFiles(ws: { hostPath?: string | undefined }, role: PromptRole): Promise<RoleParts> {
-    const setting = (this.deps.prompts?.() ?? DEFAULT_PROMPTS)[role];
+    // Mit Agentenbeschreibung des Servers ist der Zusatz-Prompt der des Agenten (die Übernahme hat `prompts.<rolle>` dorthin gelegt)
+    const claimAgent = this.result.claim.agentOptions;
+    const setting = claimAgent?.agentId !== undefined && typeof claimAgent.prompt === "string" ? claimAgent.prompt : (this.deps.prompts?.() ?? DEFAULT_PROMPTS)[role];
     let path = repoPromptPath(role);
     if (role === "plan-critic") {
       const chosen = await this.chooseCriticFile(ws);
@@ -802,7 +815,9 @@ export class JobRun {
    */
   private async loadSkills(ws: { hostPath?: string | undefined }, role: PromptRole): Promise<void> {
     const say = (text: string): void => this.sender.push({ type: "message", text: `${SKILLS_PREFIX} ${text}` });
-    const rule = (this.deps.skills?.() ?? DEFAULT_SKILLS)[role];
+    const claimAgent = this.result.claim.agentOptions;
+    const rule = claimAgent?.agentId !== undefined && typeof claimAgent.skills === "string" ? parseSkillRule(claimAgent.skills) : (this.deps.skills?.() ?? DEFAULT_SKILLS)[role];
+    this.skillNames = [];
     const none = (why: string): void => {
       this.skills = { task: { mode: "none" } };
       say(`keine; ${why}`);
@@ -827,6 +842,7 @@ export class JobRun {
       const found = skillSources(paths, trees);
       const resolved = resolveSkills(role, rule, found.available);
       this.skills = { task: resolved.task, dir, sha };
+      this.skillNames = resolved.task.mode === "all" ? found.available : resolved.task.mode === "list" ? (resolved.task.names ?? []) : [];
       for (const note of [...found.notes, ...resolved.notes]) say(note);
     } catch (error) {
       none(`Lesen des Standard-Branches fehlgeschlagen (${error instanceof Error ? error.message.slice(0, 120) : "Fehler"})`);

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { AgentEvent, Id, Job, Logger, Plan, Project, Run, StorageProvider, Task } from "@quine/plugin-sdk";
-import type { AgentOptions, RunAgentStore } from "./agent-options.js";
+import { toRunAgentEntry, type AgentOptions, type RoleKind, type RunAgentStore } from "./agent-options.js";
 import { fixSchema, type CiRepair, type Fix } from "./ci-repair.js";
 import type { Conflicts } from "./conflicts.js";
 import type { ServerConfig } from "./config.js";
@@ -196,7 +196,7 @@ export interface WorkerServiceDeps {
   /** Wirksame `decisions.record`/`decisions.path` des Projekts; ohne: aus und `docs/decisions` */
   decisions?: (projectId: Id) => DecisionsSettings;
   /** Wirksames Modell und Aufwand für Projekt und Phase des Jobs; ohne: leer (Standard des Agents bzw. des Workers) */
-  agentOptions?: (projectId: Id, phase: Run["phase"]) => AgentOptions;
+  agentOptions?: (projectId: Id, phase: Run["phase"] | "learner", kind?: RoleKind, index?: number) => AgentOptions;
   /** Merkt Modell und Aufwand je Lauf für die Laufkarte; ohne: nichts */
   runAgents?: Pick<RunAgentStore, "set">;
   /** Review-Agent (Entscheidung 0022, Baustein C); ohne: keine review-Jobs, keine Reaktion auf geöffnete PRs */
@@ -260,7 +260,7 @@ export class WorkerService {
       if (step.kind === "none") return undefined;
       if (step.kind === "again") continue;
       this.jobByRun.set(step.result.run.id, step.result.job.id);
-      await this.deps.runAgents?.set(step.result.run.id, step.result.agentOptions).catch((error: unknown) => this.deps.log.warn("run-agent.json: Modell des Laufs konnte nicht gemerkt werden", { message: error instanceof Error ? error.message : String(error) }));
+      await this.deps.runAgents?.set(step.result.run.id, toRunAgentEntry(step.result.agentOptions, step.result.project.id)).catch((error: unknown) => this.deps.log.warn("run-agent.json: Modell des Laufs konnte nicht gemerkt werden", { message: error instanceof Error ? error.message : String(error) }));
       const fix = step.result.fix;
       // Der Job hat den Auftrag im Payload: ihn jetzt aus ci.json räumen (idempotent über die Nummer des Versuchs).
       const review = step.result.review;
@@ -469,8 +469,8 @@ export class WorkerService {
         task: current,
         project,
         plans,
-        // Lernlauf: eigene Rolle `learner` folgt später; bis dahin keine Vorgaben (Worker-Umgebung bzw. Standard des Agents)
-        agentOptions: p.phase === "learner" ? {} : this.deps.agentOptions?.(project.id, p.phase) ?? {},
+        // Agent der Rolle dieses Jobs (Entscheidung 0036 A); CI-Reparatur und Konfliktlösung unterscheidet `fix.kind`, Prüfer die Nummer
+        agentOptions: this.deps.agentOptions?.(project.id, p.phase, p.phase === "build" && (p.fix?.kind === "ci" || p.fix?.kind === "conflict") ? (p.fix.kind === "ci" ? "ci" : "conflict") : undefined, p.phase === "plan-review" && p.planReview ? p.planReview.critic - 1 : undefined) ?? {},
         decisions: this.deps.decisions?.(project.id) ?? { record: false, path: DEFAULT_DECISIONS_PATH },
         learning: { mode: this.deps.learning?.mode(project.id) ?? "off" },
         ...(learner ? { learner } : {}),
