@@ -1,5 +1,6 @@
 import { randomBytes, scrypt, timingSafeEqual, type ScryptOptions } from "node:crypto";
 import type { AuthStore, CredentialCheck, Logger, StorageProvider, User, UserRole } from "@quine/plugin-sdk";
+import type { Role } from "./roles.js";
 import { ApiError, notFound } from "./errors.js";
 import { uuidv7 } from "./ids.js";
 
@@ -120,7 +121,7 @@ export interface CredentialDeps {
 export interface NewUser {
   login: string;
   displayName?: string;
-  role: UserRole;
+  role: Role;
 }
 
 export function validatePassword(password: unknown): string {
@@ -241,7 +242,7 @@ export class CredentialService implements CredentialCheck {
         const user = await store.users.insert({
           id: uuidv7(),
           displayName: input.displayName,
-          role: input.role,
+          role: input.role as UserRole, // `maintainer` ist nur ein Server-Typ (inbox/2026-12-11-rollen-sdk.md)
           disabled: false,
           createdAt: stamp,
         });
