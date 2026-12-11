@@ -1,0 +1,44 @@
+{
+  "queue": {
+    "title": "Queue",
+    "hint": "Which tasks are running, which are waiting, and why a task has not started yet. Usage comes from the workers' reports (at most a minute old).",
+    "workers": "Workers",
+    "workersNone": "No worker has reported yet.",
+    "colWorker": "Worker",
+    "colSlots": "Slots",
+    "colBusy": "Busy with",
+    "slots": "{busy} of {capacity} busy",
+    "idle": "idle",
+    "unreachable": "unreachable",
+    "running": "Running",
+    "runningNone": "Nothing is running.",
+    "waiting": "Waiting",
+    "waitingNone": "Nothing is waiting.",
+    "position": "No.",
+    "colTask": "Task",
+    "colPriority": "Priority",
+    "colReason": "Reason",
+    "priority": "Prio {priority}",
+    "startable": "starts as soon as a worker picks it up",
+    "waitLabel": "Waiting:",
+    "kind": {
+      "plan": "planning",
+      "plan-review": "reviewing the plan",
+      "build": "building",
+      "review": "reviewing",
+      "learner": "learning"
+    },
+    "reason": {
+      "paused-project": "The project is paused.",
+      "paused-task": "The task is paused.",
+      "worker-not-assigned": "No assigned worker reachable (allowed: {workers}).",
+      "project-limit": "The project has reached its limit of parallel runs ({running} of {max}).",
+      "agent-limit": "Agent limit reached.",
+      "agent-limit-until": "Agent limit, resumes at {until}.",
+      "dependency-open": "Waiting for dependency: {dependencies}.",
+      "external-blocker": "Waiting for open blockers in the ticket: {blockers}.",
+      "no-worker": "No worker reachable.",
+      "no-worker-free": "No worker free: {workers}."
+    }
+  }
+}

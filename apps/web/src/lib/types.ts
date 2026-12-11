@@ -28,7 +28,36 @@ export type TaskView = Task & {
   archive?: { mode: "manual" | "auto"; at: string; by?: string };
   /** Zugewiesene Worker des Projekts und ob einer erreichbar ist (letzte Meldung höchstens 10 Minuten alt); fehlt ohne Zuweisung und bei älteren Servern */
   workerAssignment?: WorkerAssignment;
+  /** Warum die wartende Aufgabe (`queued`/`planning`) noch nicht startet; fehlt, wenn sie startbar ist und bei älteren Servern */
+  waitReason?: WaitReason;
 };
+
+/** Grund, warum eine Aufgabe wartet (Server: `wait-reason.ts`); die Texte stehen in `messages/<sprache>/queue.json` */
+export type WaitReason =
+  | { code: "paused-project" | "paused-task" | "no-worker"; params: Record<string, never> }
+  | { code: "worker-not-assigned"; params: { allowed: string[] } }
+  | { code: "project-limit"; params: { max: number; running: number } }
+  | { code: "agent-limit"; params: { until?: string } }
+  | { code: "dependency-open"; params: { dependencies: { id: string; title: string; status: string }[] } }
+  | { code: "external-blocker"; params: { blockers: string[] } }
+  | { code: "no-worker-free"; params: { workers: { workerId: string; capacity: number; busyWith: { taskId: string; runId: string; kind: string }[] }[] } };
+
+export interface QueueEntry {
+  taskId: string;
+  projectId: string;
+  title: string;
+  status: string;
+  priority: number;
+  createdAt: string;
+  waitReason?: WaitReason;
+}
+
+/** Antwort von `GET /api/queue` */
+export interface QueueView {
+  workers: { workerId: string; reachable: boolean; capacity: number; busy: number; jobs: { taskId: string; runId: string; kind: string; startedAt: string }[] }[];
+  running: QueueEntry[];
+  waiting: QueueEntry[];
+}
 
 /** Zuweisung eines Projekts an Worker (`workers.allowed`) */
 export interface WorkerAssignment {

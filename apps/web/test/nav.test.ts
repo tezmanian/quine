@@ -6,7 +6,7 @@ const activeFor = (path: string): string[] => NAV_ITEMS.filter((i) => isActive(i
 
 describe("Hauptmenü", () => {
   it("hat die Einträge, Archiv unter Board", () => {
-    expect(NAV_ITEMS.map((i) => tDe(i.labelKey))).toEqual(["Board", "Archiv", "Aufgabe senden", "Projekte", "Plugins", "Einstellungen"]);
+    expect(NAV_ITEMS.map((i) => tDe(i.labelKey))).toEqual(["Board", "Warteschlange", "Archiv", "Aufgabe senden", "Projekte", "Plugins", "Einstellungen"]);
   });
 
   it("genau ein Eintrag ist aktiv", () => {

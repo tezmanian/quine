@@ -50,6 +50,7 @@ export const ROUTE_ACCESS: Readonly<Record<string, Access>> = {
   "GET /api/runs/:id/log": "viewer",
   "GET /api/runs/:id/review": "viewer",
   "GET /api/settings": "viewer",
+  "GET /api/queue": "viewer",
   "GET /api/projects/:id/settings": "viewer",
   "GET /api/projects/:id/settings/history": "viewer",
   "GET /api/projects/:id/flaky-tests": "viewer",
