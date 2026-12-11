@@ -29,6 +29,9 @@ export async function getRunReview(runId: string): Promise<RunReview | undefined
 export const deleteRunPatch = (runId: string): Promise<void> => serverFetch(`/api/runs/${enc(runId)}/patch`, { method: "DELETE" });
 export const getRunHistory = (runId: string): Promise<RunHistory> => serverFetch(`/api/runs/${enc(runId)}/events`);
 export const listPlugins = (): Promise<PluginSummary[]> => serverFetch("/api/plugins");
+/** Legt den ersten Admin an (nur ohne Benutzer); gilt nach einem Neustart des Servers. */
+export const createFirstAdmin = (login: string, password: string): Promise<{ login: string; restartRequired: boolean }> =>
+  serverFetch("/api/plugins/@quine/plugin-auth-local/first-admin", { method: "POST", body: { login, password } });
 export const getPluginConfig = (name: string): Promise<PluginConfigView> => serverFetch(`/api/plugins/${enc(name)}/config`);
 export const issueTicket = (): Promise<{ ticket: string; expiresAt: string }> =>
   serverFetch("/api/events-ticket", { method: "POST", redirectOn401: false });

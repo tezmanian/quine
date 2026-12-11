@@ -62,7 +62,21 @@ export interface PluginSummary {
   configSchema?: Record<string, unknown>;
   /** Nur Name und gesetzt/nicht gesetzt, nie der Wert */
   secrets?: { name: string; set: boolean }[];
+  /** Nur bei auth-Plugins (Aussperr-Schutz): eingeschaltet, wirksam, gibt es einen Admin; älterer Server: fehlt */
+  authStatus?: AuthStatus;
 }
+
+export interface AuthStatus {
+  enabled: boolean;
+  effective: boolean;
+  hasAdmin: boolean;
+  bootstrapAdmin: boolean;
+}
+
+export const LOCAL_AUTH_PLUGIN = "@quine/plugin-auth-local";
+
+/** Schaltet man dieses auth-Plugin jetzt ein, würde sich niemand mehr anmelden können (kein Admin, kein Bootstrap). */
+export const lacksAdmin = (status: AuthStatus | undefined): boolean => status !== undefined && !status.hasAdmin && !status.bootstrapAdmin;
 
 export interface PluginConfigView {
   name: string;

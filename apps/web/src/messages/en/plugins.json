@@ -27,6 +27,15 @@
       "max": "At most {max}",
       "list": "Every line must be a number",
       "json": "Not valid JSON"
-    }
+    },
+    "noAdminBadge": "switched on, but no admin yet",
+    "noAdminTitle": "No admin yet: the plugin is not in effect",
+    "noAdminHint": "As long as there is no active admin (and QUINE_BOOTSTRAP_ADMIN is not set), sign-in with QUINE_WEB_PASSWORD stays valid. Admin first, then the plugin.",
+    "firstAdminTitle": "Create the first admin",
+    "firstAdminIntro": "Admin first, then the plugin: saving creates this admin and then switches auth-local on. After the server restarts, sign in with it (QUINE_WEB_PASSWORD no longer applies).",
+    "firstAdminLogin": "Admin login",
+    "firstAdminPassword": "Password (at least 12 characters)",
+    "firstAdminConfirm": "Repeat password",
+    "bootstrapSteps": "Admin first, then the plugin: 1. Set QUINE_BOOTSTRAP_ADMIN=<login> in the server environment. 2. Restart the server; the one-time password is printed on the console. 3. Then switch the plugin on and restart."
   }
 }
