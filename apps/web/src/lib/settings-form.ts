@@ -45,7 +45,7 @@ export interface BoolField extends FieldBase {
 export interface StringField extends FieldBase {
   type: "string";
   maxLength: number;
-  format?: "repo-path" | "skill-list" | "worker-list";
+  format?: "repo-path" | "skill-list" | "worker-list" | "model-name";
   /** Mehrzeiliger Text: Textarea mit Zeichenzähler */
   multiline?: boolean;
 }

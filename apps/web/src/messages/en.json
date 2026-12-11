@@ -588,7 +588,9 @@
       "checks": "Check before push: {text}",
       "changedFiles": "Changed files ({count}):",
       "title": "Live log",
-      "truncated": "The history is truncated (server size limit reached)."
+      "truncated": "The history is truncated (server size limit reached).",
+      "agent": "Model: {model} · Effort: {effort}",
+      "agentDefault": "agent default"
     },
     "help": {
       "planComment": "A reason is required when rejecting; Quine re-plans and takes it into account. When approving, the note is optional.",
@@ -955,6 +957,10 @@
       "planning": {
         "title": "Planning with reviewers",
         "description": "Reviewers rate the plan before it goes to approval and approve it automatically above a threshold (decision 0029, part C). Default: off."
+      },
+      "models": {
+        "title": "Models",
+        "description": "Which model and effort the agent uses per role. Per project, globally as a suggestion (precedence: project, then global, then QUINE_MODEL/QUINE_EFFORT of the worker, then the agent's default). Costs and limits of your subscription depend on the model; a name your subscription does not know only fails when the run starts. Recommendation: a strong model for planner and plan reviewer, a faster one for the reviewer."
       }
     },
     "title": "Settings",
@@ -1116,6 +1122,58 @@
     "planningLimit": {
       "off": "Reviewers off: the plan goes straight to approval as before.",
       "text": "At most {runs} review runs per task ({critics} × ({rounds} + 1)); with revisions up to {planRuns} planner runs are added."
+    },
+    "agent_model_planner": {
+      "label": "Model: planner",
+      "description": "Model name for the planner role (writes the plan), e.g. opus or sonnet. Allowed: letters, digits and . _ : [ ] - (up to 128 characters, starting with a letter or digit). Empty = the agent's default (or QUINE_MODEL of the worker). The project takes precedence over the global value. Costs and limits depend on the model."
+    },
+    "agent_effort_planner": {
+      "label": "Effort: planner",
+      "description": "Effort (depth of thinking) for the planner role (writes the plan): low, medium or high. Not set = the agent's default (or QUINE_EFFORT of the worker). The project takes precedence over the global value. More effort costs more time and limit.",
+      "options": {
+        "low": "Low",
+        "medium": "Medium",
+        "high": "High"
+      }
+    },
+    "agent_model_plan-critic": {
+      "label": "Model: plan reviewer",
+      "description": "Model name for the plan-critic role (assesses the plan before approval), e.g. opus or sonnet. Allowed: letters, digits and . _ : [ ] - (up to 128 characters, starting with a letter or digit). Empty = the agent's default (or QUINE_MODEL of the worker). The project takes precedence over the global value. Costs and limits depend on the model."
+    },
+    "agent_effort_plan-critic": {
+      "label": "Effort: plan reviewer",
+      "description": "Effort (depth of thinking) for the plan-critic role (assesses the plan before approval): low, medium or high. Not set = the agent's default (or QUINE_EFFORT of the worker). The project takes precedence over the global value. More effort costs more time and limit.",
+      "options": {
+        "low": "Low",
+        "medium": "Medium",
+        "high": "High"
+      }
+    },
+    "agent_model_implementer": {
+      "label": "Model: implementer",
+      "description": "Model name for the implementer role (build, CI repair, conflict resolution and fix-ups), e.g. opus or sonnet. Allowed: letters, digits and . _ : [ ] - (up to 128 characters, starting with a letter or digit). Empty = the agent's default (or QUINE_MODEL of the worker). The project takes precedence over the global value. Costs and limits depend on the model."
+    },
+    "agent_effort_implementer": {
+      "label": "Effort: implementer",
+      "description": "Effort (depth of thinking) for the implementer role (build, CI repair, conflict resolution and fix-ups): low, medium or high. Not set = the agent's default (or QUINE_EFFORT of the worker). The project takes precedence over the global value. More effort costs more time and limit.",
+      "options": {
+        "low": "Low",
+        "medium": "Medium",
+        "high": "High"
+      }
+    },
+    "agent_model_reviewer": {
+      "label": "Model: reviewer",
+      "description": "Model name for the reviewer role (checks the pull request read-only), e.g. opus or sonnet. Allowed: letters, digits and . _ : [ ] - (up to 128 characters, starting with a letter or digit). Empty = the agent's default (or QUINE_MODEL of the worker). The project takes precedence over the global value. Costs and limits depend on the model."
+    },
+    "agent_effort_reviewer": {
+      "label": "Effort: reviewer",
+      "description": "Effort (depth of thinking) for the reviewer role (checks the pull request read-only): low, medium or high. Not set = the agent's default (or QUINE_EFFORT of the worker). The project takes precedence over the global value. More effort costs more time and limit.",
+      "options": {
+        "low": "Low",
+        "medium": "Medium",
+        "high": "High"
+      }
     }
   },
   "plugins": {
