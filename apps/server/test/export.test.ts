@@ -422,6 +422,21 @@ describe("Lesezugriffe", () => {
   });
 });
 
+describe("Kosten je Lauf (state.runUsage)", () => {
+  it("erscheint im Export je Lauf, nur für Aufgaben des Projekts; ohne Einträge fehlt das Feld", async () => {
+    const { h, projectId, taskId, buildRunId } = await seed();
+    expect(fileOf(await post(h, { projects: [{ id: projectId, tasks: true }] })).projects[0]?.tasks?.[0]?.state.runUsage).toBeUndefined();
+    const other = await h.project({ name: "Anderes", repoUrl: "https://example.test/anders.git" });
+    const otherTask = await h.task(other.id, { title: "Fremde Aufgabe" });
+    await h.quine.runUsage.record(buildRunId, { taskId, projectId, stage: "ci-fix" }, [{ type: "usage", tokens: 100, costUsd: 0.5 }]);
+    await h.quine.runUsage.record("fremder-lauf", { taskId: otherTask.id, projectId: other.id, stage: "plan" }, [{ type: "usage", tokens: 7 }]);
+    const r = await post(h, { projects: [{ id: projectId, tasks: true }] });
+    const entry = fileOf(r).projects[0]?.tasks?.[0];
+    expect(entry?.state.runUsage).toEqual({ [buildRunId]: expect.objectContaining({ taskId, stage: "ci-fix", tokens: 100, costUsd: 0.5 }) });
+    expect(unpack(r)).not.toContain("fremder-lauf");
+  });
+});
+
 describe("Zustand des Review-Agents (state.reviewAgent)", () => {
   it("erscheint im Export mit Merkern und Ergebnissen je Lauf; nur für Aufgaben des Projekts; die Datei bleibt unberührt", async () => {
     const { h, projectId, taskId, buildRunId } = await seed();

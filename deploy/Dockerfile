@@ -1,3 +1,4 @@
+# syntax=docker/dockerfile:1
 # Ein Image für Server, Web und Worker (Entscheidung 0017, Punkt 1). Der Dienst wird in docker-compose.yml per `command` gewählt.
 # Bauen aus dem Hauptverzeichnis: docker build -f deploy/Dockerfile -t quine:local .
 
@@ -11,10 +12,13 @@ RUN apt-get update \
 RUN corepack enable
 WORKDIR /repo
 COPY . .
-RUN pnpm install --frozen-lockfile \
+# Cache-Mount für den pnpm-Store: wiederholte Builds laden nichts neu, der Store landet in keiner Image-Schicht
+RUN --mount=type=cache,id=pnpm-store,target=/root/.local/share/pnpm/store \
+    pnpm install --frozen-lockfile \
  && pnpm -r build
 # Nur Produktionsabhängigkeiten behalten: node_modules neu aufbauen ohne Dev-Abhängigkeiten (dist/ und .next bleiben)
-RUN rm -rf node_modules apps/*/node_modules packages/*/node_modules plugins/*/node_modules \
+RUN --mount=type=cache,id=pnpm-store,target=/root/.local/share/pnpm/store \
+    rm -rf node_modules apps/*/node_modules packages/*/node_modules plugins/*/node_modules \
  && pnpm install --frozen-lockfile --prod
 
 # ---- Stufe 2: Laufzeit ----------------------------------------------------------------------------------------------
