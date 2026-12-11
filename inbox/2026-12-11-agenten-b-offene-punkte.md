@@ -17,7 +17,7 @@ Reihenfolge, an/aus und Speichern schreiben die Gesamtliste per `PUT` (kein ETag
 ## Ausgeblendete alte Einstellungen
 `agent.model.*`, `agent.effort.*`, `prompts.*` und `skills.<rolle>` sind in den Einstellungsseiten nicht mehr zu sehen (nur Darstellung; Register und Fallback im Server bleiben). Folgen:
 - `apps/web/e2e/prompts.spec.ts` (Prompt-Feld und Verlauf in den Projekteinstellungen) entfällt; `settings-resave.spec.ts` nutzt jetzt `planning.alwaysHuman`.
-- Der Prompt-Verlauf (`PromptInfo`) und der feste Rahmen je Rolle (`prompts.frame.*`) erscheinen nirgends mehr. Der Rollenteil steht im Agenten-Formular als Kurzbeschreibung; der Verlauf der Agenten-Änderungen (Server: `recordAgentChanges`) hat noch keine Anzeige. Vorschlag: Verlauf je Agent im Bearbeiten-Formular.
+- Erledigt: Verlauf je Agent und fester Rollenrahmen stehen im Bearbeiten-Formular; `PromptInfo` und `prompts.frame.*`/`prompts.repo.*`/`prompts.history.*` sind entfernt. Offen: Der Repo-Teil `.quine/prompts/<rolle>.md` wird in der Web-UI nicht mehr genannt.
 - Prompts mit Token-Muster, die nicht in ein Agentenfeld passen, bleiben in `prompts.*` und sind jetzt nur noch über die API änderbar.
 
 ## Weiteres

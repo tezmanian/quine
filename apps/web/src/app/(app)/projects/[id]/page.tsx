@@ -19,11 +19,10 @@ import { AgentsBoard, type CopyOption } from "@/components/agents-board";
 import { AgentForm } from "@/components/agent-form";
 import { agentPluginNames, capabilitiesOf, withoutLegacyAgentSettings } from "@/lib/agents";
 import { AGENT_ROLE_IDS, type AgentRoleId } from "@/lib/types";
-import { getFlakyTests, getLearning, getProject, getProjectAgents, listProjects, getProjectSettings, getProjectSettingsHistory, getSettings, listPlugins, listTasksPage } from "@/lib/api";
+import { getFlakyTests, getLearning, getProject, getAgentHistory, getProjectAgents, listProjects, getProjectSettings, getSettings, listPlugins, listTasksPage } from "@/lib/api";
 import { isPaused } from "@/lib/pause";
 import { pageInfo } from "@/lib/archive";
 import { PAGE_SIZE, parseProjectTaskParams, projectApiParams, projectSortHref, projectTasksHref, type ProjectSortKey } from "@/lib/project-tasks";
-import { historyLine, historyOfRole, repoPromptLink, repoPromptPath, roleOfKey, type PromptRole } from "@/lib/prompts";
 import { sectionsFor } from "@/lib/settings-form";
 import { projectRows, projectSections, ticketSource } from "@/lib/settings-page";
 import { ServerError } from "@/lib/server-client";
@@ -83,7 +82,7 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
         current={tab}
         items={TABS.map((tab) => ({ id: tab.id, label: t(tab.label), href: tab.id === "overview" ? `/projects/${id}` : `/projects/${id}?tab=${tab.id}` }))}
       />
-      {tab === "overview" ? <Overview projectId={id} project={project} query={query} /> : tab === "agents" ? <AgentsTab projectId={id} query={query} plugins={plugins} /> : <ProjectSettings projectId={id} repoUrl={project.repoUrl} />}
+      {tab === "overview" ? <Overview projectId={id} project={project} query={query} /> : tab === "agents" ? <AgentsTab projectId={id} query={query} plugins={plugins} /> : <ProjectSettings projectId={id} />}
     </div>
   );
 }
@@ -182,48 +181,10 @@ async function Overview({ projectId, project, query }: { projectId: string; proj
   );
 }
 
-/** Rahmen (nur lesend), Repo-Teil (Pfad mit Link) und Verlauf zu einem Prompt (Entscheidung 0029, Baustein A) */
-function PromptInfo({ role, repoUrl, history, ctx }: { role: PromptRole; repoUrl: string; history: Parameters<typeof historyOfRole>[0]; ctx: Awaited<ReturnType<typeof getT>> }) {
-  const { t } = ctx;
-  const link = repoPromptLink(repoUrl, role);
-  const path = repoPromptPath(role);
-  const entries = historyOfRole(history, role);
-  return (
-    <div className="space-y-2 pt-2 text-xs" data-testid={`prompt-info-${role}`}>
-      <div>
-        <p className="font-semibold">{t("prompts.frame.title")}</p>
-        <p className="whitespace-pre-line rounded-md bg-muted p-2 text-muted-foreground" data-testid={`prompt-frame-${role}`}>
-          {t(`prompts.frame.${role}`)}
-        </p>
-      </div>
-      <div>
-        <p className="font-semibold">{t("prompts.repo.title")}</p>
-        <p className="text-muted-foreground" data-testid={`prompt-repo-${role}`}>
-          {link ? (
-            <a href={link} target="_blank" rel="noreferrer" className="font-mono underline">
-              {path}
-            </a>
-          ) : (
-            <span className="font-mono">{path}</span>
-          )}{" "}
-          {t("prompts.repo.hint")}
-        </p>
-      </div>
-      {entries.length > 0 && (
-        <ul className="list-disc pl-4 text-muted-foreground" data-testid={`prompt-history-${role}`}>
-          {entries.map((e) => (
-            <li key={`${e.at}-${e.key}`}>{historyLine(e, ctx)}</li>
-          ))}
-        </ul>
-      )}
-    </div>
-  );
-}
-
-async function ProjectSettings({ projectId, repoUrl }: { projectId: string; repoUrl: string }) {
+async function ProjectSettings({ projectId }: { projectId: string }) {
   const ctx = await getT();
   const { t } = ctx;
-  const [view, global, plugins, history] = await Promise.all([getProjectSettings(projectId), getSettings(), listPlugins(), getProjectSettingsHistory(projectId).then((h) => h.entries).catch(() => [])]);
+  const [view, global, plugins] = await Promise.all([getProjectSettings(projectId), getSettings(), listPlugins()]);
   const trackerPlugins = plugins.filter((p) => p.extensionPoint === "tracker" && p.status === "loaded").map((p) => p.name);
   const target = { kind: "project" as const, projectId };
   // Modell, Aufwand, Prompt und Skills je Rolle stehen im Reiter „Agenten“ (0036 B); das Register des Servers bleibt unverändert
@@ -237,10 +198,7 @@ async function ProjectSettings({ projectId, repoUrl }: { projectId: string; repo
       rows: projectRows(entries, "general", ctx),
       extra: <ProjectGeneralFields project={view.project} trackerPlugins={trackerPlugins} />,
     },
-    ...others.map((section) => ({ id: section.id, title: section.title, description: section.description, rows: projectRows(entries, section.id, ctx, global.workers.map((w) => w.workerId).sort()).map((row) => {
-        const role = roleOfKey(row.key);
-        return role ? { ...row, below: <PromptInfo role={role} repoUrl={repoUrl} history={history} ctx={ctx} /> } : row;
-      }) })),
+    ...others.map((section) => ({ id: section.id, title: section.title, description: section.description, rows: projectRows(entries, section.id, ctx, global.workers.map((w) => w.workerId).sort()) })),
   ];
   return (
     <div className="space-y-4" data-testid="project-settings">
@@ -286,6 +244,8 @@ async function AgentsTab({ projectId, query, plugins }: { projectId: string; que
     const role: AgentRoleId | undefined = existing?.role ?? (agentParam === "new" && roleParam !== undefined && (AGENT_ROLE_IDS as readonly string[]).includes(roleParam) ? (roleParam as AgentRoleId) : undefined);
     if (role && (existing || agentParam === "new")) {
       const defaults = view.defaults[role];
+      // Verlauf nur für vorhandene Agenten; Fehler (z. B. fehlendes Recht) zeigt im Formular einen Hinweis statt abzustürzen
+      const history = existing ? await getAgentHistory(projectId, existing.id).then((h) => h.entries).catch(() => null) : undefined;
       const otherActive = view.agents.filter((a) => a.role === role && a.id !== existing?.id && a.enabled).length;
       return (
         <div className="space-y-4" data-testid="agent-edit">
@@ -301,6 +261,7 @@ async function AgentsTab({ projectId, query, plugins }: { projectId: string; que
             capabilities={capabilities}
             otherActive={otherActive}
             repoSkillNames={view.skillSources.names}
+            {...(history === undefined ? {} : { history })}
           />
         </div>
       );

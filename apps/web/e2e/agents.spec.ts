@@ -47,6 +47,13 @@ test("Agenten im Projekt: Karten, neuer Reviewer, angepasst und zurück auf Stan
 
   // Rollenteil nur lesend
   await expect(page.getByTestId("role-part")).toContainText("review.json");
+  await expect(page.getByTestId("role-part-frame")).toContainText("review.json");
+
+  // Verlauf aufklappen: die Änderungen des Modells stehen darin (nach Neuladen, damit der Stand vom Server kommt)
+  await page.reload();
+  await page.getByTestId("agent-history").locator("summary").click();
+  await expect(page.getByTestId("agent-history-list")).toContainText("Modell");
+  await expect(page.getByTestId("agent-history-list")).toContainText("claude-opus-4-1");
 });
 
 test("Seite „Agenten-Standards“: erreichbar über die Einstellungen", async ({ page }) => {
