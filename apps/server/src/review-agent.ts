@@ -2,7 +2,7 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import { InvalidTransitionError } from "@quine/core";
-import type { CiRepair, ReviewAgentFix } from "./ci-repair.js";
+import { latestRuns, type CiRepair, type ReviewAgentFix } from "./ci-repair.js";
 import type { LearningEvents } from "./learning-events.js";
 import { limitText, MAX_REVIEW_TEXT } from "./quine-commands.js";
 import type { ChoiceSettingDef, IntSettingDef, SettingsService } from "./settings.js";
@@ -111,6 +111,8 @@ const taskStateSchema = z.object({
   /** Nachbesserungen, die der Review-Agent ausgelöst hat (`review.agent` = `fix`); fehlt in älteren Dateien */
   fixRounds: z.number().int().min(0).default(0),
   fixed: z.array(z.string()).default([]),
+  /** Dateien des PR (inklusive später gelöschter oder zurückgenommener) beim zuletzt geprüften Commit; fehlt in älteren Dateien */
+  prFiles: z.array(z.string()).optional(),
 });
 export type ReviewTaskState = z.infer<typeof taskStateSchema>;
 /** Zustand einer Aufgabe im Export (Entscheidung 0024): der Zustand je Aufgabe plus die Ergebnisse ihrer Läufe (je Lauf-ID). */
@@ -128,6 +130,12 @@ const MODE_DEF = REGISTRY.find((e): e is ChoiceSettingDef => e.key === "review.a
 const ROUNDS_DEF = REGISTRY.find((e): e is IntSettingDef => e.key === "review.fixRounds" && e.type === "int");
 const CHANGES_DEF = REGISTRY.find((e): e is ChoiceSettingDef => e.key === "review.changes" && e.type === "choice");
 const MAX_RUNS_DEF = REGISTRY.find((e): e is IntSettingDef => e.key === "fix.maxRuns" && e.type === "int");
+/** CI-Daten für den Reviewer: höchstens so viele Läufe, Namen höchstens so lang */
+const MAX_CI_RUNS = 40;
+const MAX_CI_NAME = 100;
+export interface ReviewCi {
+  runs: { name: string; status: "queued" | "in_progress" | "completed"; conclusion?: string }[];
+}
 const COMMIT_RE = /^[0-9a-f]{40,64}$/;
 
 export interface ReviewAgentDeps {
@@ -265,6 +273,22 @@ export class ReviewAgent {
     return this.deps.scm.get(project.scmPlugin)?.defaultBase ?? "main";
   }
 
+  /**
+   * CI-Ergebnis des Kopf-Commits als Daten für den Reviewer (je Name nur der neueste Lauf; Namen entschärft, Anzahl und Länge begrenzt).
+   * Best effort: ohne `getCommitChecks` oder bei einem Fehler `undefined`, nie ein Fehler.
+   */
+  async ciFor(project: Pick<Project, "scmPlugin" | "repoUrl">, headSha: string): Promise<ReviewCi | undefined> {
+    try {
+      const scm = this.deps.scm.get(project.scmPlugin)?.scm;
+      if (!scm || typeof scm.getCommitChecks !== "function") return undefined;
+      const runs = latestRuns(await scm.getCommitChecks(project.repoUrl, headSha)).slice(0, MAX_CI_RUNS);
+      return { runs: runs.map((r) => ({ name: plain(r.name, MAX_CI_NAME), status: r.status, ...(r.conclusion === undefined ? {} : { conclusion: r.conclusion }) })) };
+    } catch (error) {
+      this.deps.log.warn("Review: CI-Ergebnis des Kopf-Commits konnte nicht gelesen werden; der Review läuft ohne", { message: message(error) });
+      return undefined;
+    }
+  }
+
   // ---- Auftrag ---------------------------------------------------------------
 
   /** Nach einem Push mit geöffnetem PR: Der Commit soll geprüft werden (nur bei `review.agent` ≠ `off`). */
@@ -301,6 +325,19 @@ export class ReviewAgent {
     return (await this.load()).tasks[taskId]?.reviewed.at(-1);
   }
 
+  /** Der gespeicherte PR-Dateistand beim zuletzt geprüften Commit; `undefined`, wenn keiner bekannt ist (ältere Zustände). */
+  async prFiles(taskId: Id): Promise<string[] | undefined> {
+    const files = (await this.load()).tasks[taskId]?.prFiles;
+    return files ? [...files] : undefined;
+  }
+
+  /** Speichert den PR-Dateistand für den Vergleich mit dem nächsten fremden Push. */
+  async savePrFiles(taskId: Id, files: readonly string[]): Promise<void> {
+    await this.mutate((s) => {
+      this.taskOf(s, taskId).prFiles = [...new Set(files)].sort();
+    });
+  }
+
   /**
    * Ein Commit ohne Änderung am PR (Merge von main): kein Review-Job. Der Commit gilt als geprüft (`reviewed`, `pending` weg); das
    * jüngste Ergebnis des zuletzt geprüften Commits gilt mit Vermerk auch für ihn (für den Auto-Merge). `true`, wenn neu übernommen.
@@ -333,6 +370,23 @@ export class ReviewAgent {
       if (t.pending === commit) delete t.pending;
       if (!t.reviewed.includes(commit)) t.reviewed.push(commit);
     });
+    await this.snapshotFiles(taskId);
+  }
+
+  /** Best effort: den PR-Dateistand beim vergebenen Review festhalten (Vergleichsbasis für fremde Pushes). Ohne Stand gilt später: Review. */
+  private async snapshotFiles(taskId: Id): Promise<void> {
+    try {
+      const task = await this.deps.uow.read.tasks.get(taskId);
+      const project = task ? await this.deps.uow.read.projects.get(task.projectId) : undefined;
+      const entry = project ? this.deps.scm.get(project.scmPlugin) : undefined;
+      const pr = latestPullRequest(await this.deps.uow.read.runs.list({ taskId }));
+      if (!project || !entry || !pr || typeof entry.scm.listPullRequestFiles !== "function") return;
+      const files = await entry.scm.listPullRequestFiles(project.repoUrl, pr.number);
+      const known = (await this.load()).tasks[taskId]?.prFiles ?? [];
+      await this.savePrFiles(taskId, [...files, ...known]);
+    } catch (error) {
+      this.deps.log.warn("PR-Dateistand konnte nicht festgehalten werden", { taskId, message: message(error) });
+    }
   }
 
   // ---- Ergebnis --------------------------------------------------------------

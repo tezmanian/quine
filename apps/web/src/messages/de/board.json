@@ -7,6 +7,14 @@
       "rejected": "abgelehnt",
       "failed": "fehlgeschlagen"
     },
+    "stale": {
+      "updating": "veraltet, main wird nachgezogen",
+      "waiting-ci": "main nachgezogen, CI läuft"
+    },
+    "staleBody": {
+      "updating": "Der Pull Request ändert Dateien, die main inzwischen auch geändert hat. Quine zieht main in den Branch nach; mergen geht erst, wenn die CI des neuen Commits grün ist.",
+      "waiting-ci": "main ist im Branch. Mergen geht erst, wenn die CI des neuen Commits grün ist."
+    },
     "filter": {
       "all": "Alle",
       "tickets": "Aus Tickets",
