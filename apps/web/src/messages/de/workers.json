@@ -1,0 +1,109 @@
+{
+  "worker": {
+    "usageUnknown": "Worker: unbekannt",
+    "usageNone": "Worker: keiner gemeldet",
+    "usage": "Worker: {used} von {capacity} Plätzen belegt",
+    "none": "Bisher hat sich kein Worker gemeldet.",
+    "slots": "{used} von {capacity} belegt, {free} frei",
+    "all": "Alle Worker",
+    "kind": {
+      "plan": "plant",
+      "build": "baut",
+      "repairCi": "repariert CI",
+      "review": "prüft"
+    },
+    "justStarted": "gerade gestartet",
+    "since": "seit {duration}",
+    "lessThanMinute": "< 1 min",
+    "unreachable": "nicht erreichbar",
+    "unreachableSince": "nicht erreichbar seit {at}",
+    "runningOn": "Läuft auf {worker}"
+  },
+  "workers": {
+    "title": "Worker",
+    "hint": "Alle gemeldeten Worker mit ihren wirksamen Werten. Ein Worker, der länger als 5 Minuten nichts gemeldet hat, gilt als nicht erreichbar. Laufende Jobs meldet der Worker selbst (alle 60 Sekunden und vor jedem Abholen); sie sind nur so aktuell wie seine letzte Meldung. Die Werte stellen Sie in den {settings} ein.",
+    "settingsLink": "Einstellungen",
+    "col": {
+      "worker": "Worker",
+      "status": "Status",
+      "slots": "Plätze",
+      "values": "Wirksame Werte",
+      "jobs": "Jobs",
+      "net": "Sandbox-Netz",
+      "concurrency": "Gleichzeitige Jobs"
+    },
+    "status": {
+      "reachable": "erreichbar",
+      "unreachable": "nicht erreichbar"
+    },
+    "lastReported": "zuletzt gemeldet: {at}",
+    "slotsUsed": "{used} von {capacity} belegt",
+    "noJobs": "Keine laufenden Jobs.",
+    "concurrency": {
+      "label": "Gleichzeitige Jobs",
+      "help": "Wie viele Jobs dieser Worker gleichzeitig ausführt ({min} bis {max}). Gilt für neue Jobs ohne Neustart; laufende Jobs werden nie abgebrochen. Leer lassen und „Zurücksetzen“: es gilt die Umgebung des Workers (QUINE_WORKER_CONCURRENCY), sonst 1.",
+      "effective": "Wirksam: {value} ({source})",
+      "randomId": "Zufällige Kennung: Der Wert gilt nur bis zum Neustart dieses Workers. Mit QUINE_WORKER_ID eine feste Kennung vergeben.",
+      "source": {
+        "ui": "UI dieses Workers",
+        "env": "Umgebung",
+        "file": "Datei",
+        "default": "Standard"
+      }
+    }
+  },
+  "run": {
+    "noEvents": "Noch keine Ereignisse."
+  },
+  "runStatus": {
+    "queued": "wartet",
+    "running": "läuft",
+    "succeeded": "erfolgreich",
+    "failed": "fehlgeschlagen",
+    "cancelled": "abgebrochen",
+    "limit-paused": "pausiert (Abo-Limit)"
+  },
+  "pause": {
+    "note": "Projekt pausiert",
+    "pauseButton": "Pausieren",
+    "resumeButton": "Fortsetzen",
+    "suffix": "(pausiert)",
+    "chip": "Pausiert",
+    "taskPauseButton": "Aufgabe pausieren",
+    "taskResumeButton": "Aufgabe fortsetzen",
+    "taskHint": "Pausiert seit {at} von {by}: Für diese Aufgabe vergibt Quine keine neuen Jobs (kein Plan, kein Build, keine Nachbesserung, keine CI-Reparatur, keine Wiederholung). Ein laufender Job läuft zu Ende; nach dem Fortsetzen macht die Aufgabe dort weiter, wo sie stand.",
+    "hint": "Pausiert: Für dieses Projekt vergibt Quine keine neuen Jobs. Laufende Jobs laufen zu Ende, wartende starten nach dem Fortsetzen von selbst. Neue Tickets werden angenommen, Freigaben und die Abfrage der Pull Requests laufen weiter."
+  },
+  "flaky": {
+    "title": "Bekannte Wackler",
+    "description": "Rote CI-Läufe, die nicht zum Pull Request gehörten oder nach einem Neustart grün wurden. Wer einen Eintrag oft sieht, legt am besten ein Ticket an.",
+    "none": "Noch keine Wackler bekannt.",
+    "loadError": "Die Liste der Wackler konnte nicht geladen werden.",
+    "name": "Test / Lauf",
+    "firstSeen": "Erstes Auftreten",
+    "lastSeen": "Letztes Auftreten",
+    "count": "Anzahl"
+  },
+  "workerAssignment": {
+    "hint": "Kein zugewiesener Worker erreichbar: {workers}. Jobs bleiben in der Warteschlange, bis sich einer davon wieder meldet (Maßstab: letzte Meldung nicht älter als 10 Minuten).",
+    "picker": {
+      "known": "Bekannte Worker",
+      "none": "Noch kein Worker hat sich gemeldet.",
+      "unreported": "nicht gemeldet",
+      "extra": "Weitere Kennungen (eine Zeile je Kennung)",
+      "extraHelp": "Für Worker, die sich noch nicht gemeldet haben. Erlaubt: A-Z, a-z, 0-9, _ und -, höchstens 100 Zeichen.",
+      "allHint": "Nichts ausgewählt: jeder Worker darf Aufgaben dieses Projekts übernehmen."
+    },
+    "error": {
+      "line": "Zeile {line}: Ungültige Worker-Kennung (1 bis 100 Zeichen: A-Z, a-z, 0-9, _ und -)",
+      "count": "Höchstens {max} Worker je Projekt"
+    },
+    "worker": {
+      "col": "Zugewiesene Projekte",
+      "none": "Keine ausdrückliche Zuweisung (Projekte ohne Liste dürfen jeden Worker nutzen).",
+      "randomId": "Zufällige Kennung: Zuweisungen bleiben nur mit fester Kennung (QUINE_WORKER_ID) über einen Neustart hinweg gültig.",
+      "neverReported": "Zugewiesen, aber noch nie gemeldet",
+      "neverReportedHint": "Diese Kennungen stehen in der Liste eines Projekts, haben sich aber seit dem Start des Servers nicht gemeldet."
+    }
+  }
+}

@@ -14,14 +14,14 @@ describe("missingSettingKeys", () => {
     const problems = missingSettingKeys(defs, sections, { de, en });
     const text = formatMissing(problems);
     for (const part of [
-      "de.json: settings.a_eins.description fehlt",
-      "en.json: settings.a_eins.description fehlt",
-      "de.json: settings.b_zwei.label weicht vom Servertext ab",
-      "en.json: settings.b_zwei.label fehlt",
-      "de.json: settings.b_zwei.description fehlt",
-      "de.json: settings.b_zwei.options.on fehlt",
-      "en.json: settings.group.neu.title fehlt",
-      "de.json: settings.group.neu.description fehlt",
+      "messages/de/settings.json: settings.a_eins.description fehlt",
+      "messages/en/settings.json: settings.a_eins.description fehlt",
+      "messages/de/settings.json: settings.b_zwei.label weicht vom Servertext ab",
+      "messages/en/settings.json: settings.b_zwei.label fehlt",
+      "messages/de/settings.json: settings.b_zwei.description fehlt",
+      "messages/de/settings.json: settings.b_zwei.options.on fehlt",
+      "messages/en/settings.json: settings.group.neu.title fehlt",
+      "messages/de/settings.json: settings.group.neu.description fehlt",
     ]) expect(text).toContain(part);
     expect(problems.length).toBeGreaterThanOrEqual(10);
   });

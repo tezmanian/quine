@@ -1,0 +1,93 @@
+{
+  "projects": {
+    "title": "Projects",
+    "none": "No project yet. Create one on the right.",
+    "overviewLink": "Overview and settings",
+    "create": "Create project",
+    "tabOverview": "Overview",
+    "tabSettings": "Settings",
+    "tabs": "Project",
+    "repo": "Repo",
+    "ticketSystem": "Ticket system",
+    "trackerLabel": "{plugin} (label “{label}”)",
+    "noTracker": "none",
+    "level": "Level",
+    "parallelRuns": "Parallel runs",
+    "tasks": "Tasks",
+    "noTasks": "No tasks in this project yet.",
+    "taskCount_one": "{count} task",
+    "taskCount_other": "{count} tasks",
+    "table": {
+      "filtersAria": "Search the project's tasks",
+      "search": "Search",
+      "searchPlaceholder": "Title, #123, PR #45",
+      "status": "Status",
+      "allActive": "All except archived",
+      "priority": "Priority",
+      "allPriorities": "All",
+      "colTicket": "No./Source",
+      "colTitle": "Title",
+      "colStatus": "Status",
+      "colPriority": "Priority",
+      "colUpdated": "Last changed",
+      "colPr": "Pull request",
+      "loadError": "The tasks could not be loaded. Please reload the page.",
+      "pageEmpty": "This page is empty. ",
+      "toLast": "Go to last page",
+      "none": "No tasks match these filters.",
+      "group": {
+        "open": "Open",
+        "running": "Running",
+        "review": "In review",
+        "done": "Done",
+        "cancelled": "Cancelled"
+      }
+    },
+    "form": {
+      "permCreate": "creating projects",
+      "name": "Name",
+      "namePlaceholder": "My project",
+      "repoUrl": "Repo URL",
+      "repoUrlHint": "The server checks the URL against the hosts of the repo plugin.",
+      "scmPlugin": "Repo plugin",
+      "trackerHint": "Issues with the label are picked up as tasks every few minutes.",
+      "intakeLabel": "Ticket label",
+      "creating": "Creating …",
+      "repoUrlPlaceholder": "https://github.com/owner/repo"
+    },
+    "general": {
+      "title": "General",
+      "description": "Name, level, ticket system and parallel runs of the project.",
+      "hint": "Values set here apply to this project only and take precedence over the global settings. “Reset” reverts the value."
+    },
+    "parallelRunsHelp": "Limit of the project: how many runs of this project may be queued or in progress at the same time (planning, build, rework). Paused runs do not count. It applies independently of the capacity per worker (`worker.concurrency`, “Concurrent jobs” on the “Workers” page): the minimum of the project limit and the free slots of the workers applies.",
+    "help": {
+      "name": "Display name of the project on the board, in lists and in selections. It does not have to match the name of the repo.",
+      "repoUrl": "Address of the Git repo Quine works in. The server rejects addresses whose host the repo plugin does not know.",
+      "scmPlugin": "Plugin for the repo host (e.g. GitHub). It opens branches and pull requests and reads their state.",
+      "automation": "How much Quine does without asking. Suggest: a human approves the plan and starts the build. Semi-automatic: the plan is approved by hand, the build then starts automatically. Autopilot: plan, approval and build run without a human.",
+      "trackerPlugin": "Ticket system Quine takes tasks from and reports back to. “none”: you create tasks only in the web UI.",
+      "intakeLabel": "Quine only takes tickets with this label as tasks. You set the label in the ticket system itself."
+    }
+  },
+  "projectSelect": {
+    "label": "Project",
+    "all": "All projects"
+  },
+  "learningImpact": {
+    "description": "Hits of the same kind before and after the day a rule was added, per rule from .quine/learnings.md. Quine proposes removing rules without hits after {days} days as a pull request; only people merge it.",
+    "noteWorks": "Still hits, last on {date}",
+    "noteNoHits": "No hits since yet",
+    "noteNoEffect": "No effect for {days} days",
+    "rule": "Rule",
+    "none": "No rules measured yet. The list fills once a learning run has seen the approved rules on the default branch.",
+    "openPr": "Open learnings pull request #{number}",
+    "note": "Note",
+    "noteRemove": "Removal proposed",
+    "before": "Hits before",
+    "after": "Hits after",
+    "disclaimer": "Matching events to rules is done by the model and can be wrong. The numbers are a hint, not certainty.",
+    "since": "Since",
+    "title": "Impact of rules (project knowledge)"
+  }
+}

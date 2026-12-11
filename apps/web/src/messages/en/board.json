@@ -1,0 +1,137 @@
+{
+  "board": {
+    "externalOpen": "{blocker} (open)",
+    "waitingEnded": "waiting on {ref} – {state}",
+    "deadState": {
+      "cancelled": "cancelled",
+      "rejected": "rejected",
+      "failed": "failed"
+    },
+    "filter": {
+      "all": "All",
+      "tickets": "From tickets",
+      "blocked": "Blocked",
+      "paused": "Paused"
+    },
+    "needsPlans_one": "{count} plan is waiting for approval",
+    "needsPlans_other": "{count} plans are waiting for approval",
+    "needsReviews_one": "{count} pull request to review",
+    "needsReviews_other": "{count} pull requests to review",
+    "needsYou": "Needs you",
+    "title": "Board",
+    "searchLabel": "Search tasks",
+    "searchPlaceholder": "Title, #ticket, PR #",
+    "filterLabel": "Filter",
+    "newTask": "New task",
+    "empty": "No tasks yet.",
+    "emptyCreateProject": "Create a project first.",
+    "emptySendTask": "Send a task.",
+    "noMatch": "No task matches.",
+    "resetFilter": "Reset filters",
+    "countOf": "{shown} of {total}",
+    "showAll": "Show all"
+  },
+  "card": {
+    "priority": "Priority {priority}",
+    "on": "on {refs}",
+    "for": "for {duration}",
+    "ciRunning": "CI running",
+    "ciFailed": "CI failing",
+    "waitingFor": "Waiting for: {text}",
+    "chip": {
+      "new": "New",
+      "triage": "Triage",
+      "waiting": "Waiting",
+      "planning": "Planning",
+      "planReady": "Plan ready",
+      "ready": "Ready",
+      "building": "Building",
+      "inReview": "In review",
+      "rejected": "Rejected",
+      "merged": "Merged",
+      "done": "Done",
+      "failed": "Failed",
+      "cancelled": "Cancelled"
+    },
+    "chipPr": "PR #{number}"
+  },
+  "task": {
+    "board": "Board",
+    "createdBy": "Created by {name} · {at}",
+    "ticketOnGithub": "Ticket {ref} on GitHub",
+    "ticketOnGithubShort": "Ticket on GitHub",
+    "priority": "Priority {priority}",
+    "noPlan": "No plan yet.",
+    "olderPlans": "Older plans",
+    "lastRun": "Last run",
+    "results": "Results",
+    "details": "Details",
+    "project": "Project",
+    "level": "Level",
+    "worker": "Worker",
+    "pullRequest": "Pull request",
+    "openPr": "Open pull request #{number} on the repo host (the diff is there)",
+    "waitingFor": "Waiting for",
+    "blocking": "Blocking",
+    "history": "History"
+  },
+  "timeline": {
+    "created": "Task created",
+    "createdBy": "Task created by {name}",
+    "runStarted": "Run {phase} started",
+    "runSucceeded": "Run {phase} finished",
+    "runFailed": "Run {phase} failed",
+    "runCancelled": "Run {phase} cancelled",
+    "pullRequest": "Pull request #{number} opened",
+    "planWritten": "Plan {number} written",
+    "planApproved": "Plan {number} approved",
+    "planRejected": "Plan {number} rejected",
+    "by": " by {name}",
+    "reviewFix": "Fix after review agent (round {round} of {of})",
+    "dependencyIgnored": "Dependency {ref} ignored",
+    "reviewAgent": "Review agent: {headline}"
+  },
+  "review": {
+    "noFindings": "No findings.",
+    "findings_one": "{count} finding, {important} important.",
+    "findings_other": "{count} findings, {important} important.",
+    "severity": {
+      "important": "important",
+      "minor": "minor"
+    },
+    "scope": {
+      "plan": "within plan",
+      "beyond": "beyond plan"
+    },
+    "title": "Agent review",
+    "commit": "(commit {commit})"
+  },
+  "phase": {
+    "analyze": "Analysis",
+    "plan": "Planning",
+    "build": "Implementation",
+    "check": "Checks",
+    "review": "Review",
+    "plan-review": "Plan review"
+  },
+  "status": {
+    "new": "New",
+    "triage": "Triage",
+    "waiting-for-info": "Waiting for information",
+    "planning": "Being planned",
+    "awaiting-approval": "Plan awaiting approval",
+    "approved": "Approved, waiting to start",
+    "queued": "Queued",
+    "running": "Running",
+    "in-review": "In review",
+    "rejected": "Plan rejected",
+    "done": "Done",
+    "failed": "Failed",
+    "cancelled": "Cancelled"
+  },
+  "automation": {
+    "suggest": "Suggest (manual approval and start)",
+    "semi-auto": "Semi-automatic (manual approval, automatic start)",
+    "autopilot": "Autopilot (no approval)"
+  }
+}
