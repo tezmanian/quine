@@ -62,6 +62,23 @@ describe("Projektrollen über die API", () => {
     expect(me.globalRights).not.toContain("users.manage");
   });
 
+  it("Warteschlange: Projekt mit Rolle none fehlt in running/waiting; Admin sieht alles", async () => {
+    const r = await roleSetup();
+    const a = await r.h.project({ name: "A" });
+    const b = await r.h.project({ name: "B" });
+    const ta = await r.h.task(a.id, { title: "in A" });
+    const tb = await r.h.task(b.id, { title: "in B" });
+    expect((await r.as.admin("PUT", `/api/projects/${a.id}/members/${r.ids.member}`, { role: "none" })).status).toBe(200);
+    type Q = { running: { taskId: string }[]; waiting: { taskId: string }[] };
+    const ids = (q: Q): string[] => [...q.running, ...q.waiting].map((e) => e.taskId);
+    const asMember = await r.as.member<Q>("GET", "/api/queue");
+    expect(asMember.status).toBe(200);
+    expect(ids(asMember.json)).not.toContain(ta.id);
+    expect(ids(asMember.json)).toContain(tb.id);
+    const asAdmin = (await r.as.admin<Q>("GET", "/api/queue")).json;
+    expect(ids(asAdmin)).toEqual(expect.arrayContaining([ta.id, tb.id]));
+  });
+
   it("nach unten: ein member wird in einem Projekt viewer und darf dort nichts mehr ändern", async () => {
     const r = await roleSetup();
     const a = await r.h.project({ name: "A" });

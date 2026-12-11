@@ -860,7 +860,20 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
   // ---- Einstellungen (Entscheidung 0019, Baustein B): nur die in der UI gesetzten Werte; `null` setzt zurück
   api.get("/settings", async (c) => c.json(await quine.settings.view()));
   // Warteschlange: Worker (Plätze, belegt), laufende und wartende Aufgaben in Reihenfolge des Schedulers, je mit Grund; nur lesend
-  api.get("/queue", async (c) => c.json(await queue()));
+  api.get("/queue", async (c) => {
+    // Sichtbarkeit (Entscheidung 0038): nur Aufgaben und Jobs aus Projekten mit Zugang
+    const actor = actorOf(c);
+    const view = await queue();
+    if (seesAll(actor)) return c.json(view);
+    const visible = await taskFilter(actor);
+    const sees = (e: { projectId: string }): boolean => access.canSee(actor, e.projectId);
+    return c.json({
+      ...view,
+      workers: view.workers.map((w) => ({ ...w, jobs: w.jobs.filter((j) => visible(j.taskId)) })),
+      running: view.running.filter(sees),
+      waiting: view.waiting.filter(sees),
+    });
+  });
   api.patch("/settings", async (c) => c.json(await quine.settings.update(await readBody(c, z.unknown()), actorOf(c))));
   // Kapazität (gleichzeitige Jobs) je Worker: nur im Server unter workers.<id>; null setzt zurück
   api.patch("/workers/:id/settings", async (c) => c.json(await quine.settings.setWorkerConcurrency(c.req.param("id"), await readBody(c, z.unknown()))));

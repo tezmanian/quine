@@ -241,7 +241,7 @@ export function resolverOf(key: string): ProjectResolver {
   if (root === "runs" && hasId) return "run";
   if (method === "POST" && path === "/api/tasks") return "body";
   if (method === "POST" && (path === "/api/tasks/archive" || path === "/api/tasks/unarchive")) return "bulk";
-  if (method === "GET" && ["/api/projects", "/api/tasks", "/api/plans", "/api/runs"].includes(path)) return "collection";
+  if (method === "GET" && ["/api/projects", "/api/tasks", "/api/plans", "/api/runs", "/api/queue"].includes(path)) return "collection";
   return "none";
 }
 
