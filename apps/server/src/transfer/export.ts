@@ -10,6 +10,7 @@ import type { Id, Logger, Plan, Project, Run, StorageProvider, Task } from "@qui
 import type { Actor, AuthService } from "../auth.js";
 import type { CiRepair } from "../ci-repair.js";
 import type { DependencyIgnoreLog } from "../dependency-ignore-log.js";
+import { isSystemTask } from "../learning-system.js";
 import { ApiError, notFound } from "../errors.js";
 import type { Intake } from "../intake.js";
 import type { PatchStore } from "../patch-store.js";
@@ -263,7 +264,7 @@ export class ExportService {
   private async writeTasks(out: GzipFile, project: Project, withEvents: boolean, known: readonly NamedSecret[], counts: ExportCounts, hits: Set<string>): Promise<void> {
     const { deps } = this;
     const w = (s: string): Promise<void> => out.write(s);
-    const tasks: Task[] = (await deps.storage.tasks.list({ projectId: project.id })).sort(byId);
+    const tasks: Task[] = (await deps.storage.tasks.list({ projectId: project.id })).filter((t) => !isSystemTask(t)).sort(byId);
     const plans = new Map<Id, Plan[]>();
     const runs = new Map<Id, Run[]>();
     for (const t of tasks) {

@@ -1,4 +1,5 @@
 import type { NetCheckResult } from "./net-check.js";
+import type { LearningChanges } from "./learnings.js";
 import type { AgentEvent, Job, Plan, Project, Run, Task } from "@quine/plugin-sdk";
 
 /** Antwort `POST /worker/claim`: der Job samt Lauf, Aufgabe, Projekt und allen Plänen der Aufgabe. */
@@ -118,7 +119,24 @@ export interface ClaimResponse {
   planReview?: { planId: string; critic: number; critics: number; round: number };
   /** Nur bei plan-Jobs einer Überarbeitungsrunde (Entscheidung 0029 C) */
   revision?: PlanRevision;
+  /** Wirksames `learning.mode` des Projekts (Entscheidung 0033); fehlt bei älteren Servern (dann wie `off`) */
+  learning?: { mode: "off" | "suggest" | "use-only" };
+  /** Nur bei Jobs der Art `learner` (Entscheidung 0033): Rohdaten zum Verdichten (`analyze`) oder der Vorschlag für den PR (`propose`) */
+  learner?: LearnerInfo;
 }
+
+/** Ein entschärftes Ereignis des Servers (Entscheidung 0033) */
+export interface LearningEventInfo {
+  id: string;
+  source: string;
+  at: string;
+  ref?: string;
+  text: string;
+}
+
+export type LearnerInfo =
+  | { kind: "analyze"; events: LearningEventInfo[] }
+  | { kind: "propose"; branch: string; changes: LearningChanges };
 
 export interface ClaimResult {
   claim: ClaimResponse;
@@ -143,6 +161,8 @@ export interface CompleteResult {
   review?: ReviewReport;
   /** Ergebnis eines plan-review-Jobs */
   planReview?: PlanReviewReport;
+  /** Ergebnis eines learner-Jobs (Entscheidung 0033): rohe Regeln (der Server prüft sie) oder ein Hinweis */
+  learning?: { rules: unknown[]; notice?: string };
 }
 
 /** Wirksame Werte des Workers samt Quelle (Sicht des Workers: Umgebung, Datei oder Standard) */

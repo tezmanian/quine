@@ -962,6 +962,10 @@
         "title": "Models",
         "description": "Which model and effort the agent uses per role. Per project, globally as a suggestion (precedence: project, then global, then QUINE_MODEL/QUINE_EFFORT of the worker, then the agent's default). Costs and limits of your subscription depend on the model; a name your subscription does not know only fails when the run starts. Recommendation: a strong model for planner and plan reviewer, a faster one for the reviewer."
       },
+      "learning": {
+        "title": "Project knowledge",
+        "description": "Quine collects rejections, review findings, change requests, CI causes and aborts of the project and proposes rules from them as a pull request for .quine/learnings.md (decision 0033, building block A). Approved rules go into the prompts as data; they never override fixed rules."
+      },
       "mcp": {
         "title": "MCP access",
         "description": "Access for MCP clients (e.g. a connector in Claude) at /mcp, only with a personal API token (decision 0032). Default: off."
@@ -1187,6 +1191,23 @@
         "medium": "Medium",
         "high": "High"
       }
+    },
+    "learning_mode": {
+      "label": "Project knowledge (learnings)",
+      "description": "Off: Quine collects nothing, makes no suggestions and uses no learnings. Suggest via pull request (default): Quine collects raw data, condenses it in a read-only learning run and proposes new rules as a pull request for .quine/learnings.md; the pull request is never merged automatically. Use only: Quine uses the existing .quine/learnings.md from the default branch in prompts and makes no suggestions (raw data is still collected so that switching later does not start from zero).",
+      "options": {
+        "off": "Off",
+        "suggest": "Suggest via pull request",
+        "use-only": "Use only"
+      }
+    },
+    "learning_minEvents": {
+      "label": "Minimum new events for a learning run",
+      "description": "A learning run only starts once at least this many new events have been collected since the last run."
+    },
+    "learning_interval": {
+      "label": "Interval between learning runs",
+      "description": "At most one learning run per project in this interval (default 24 hours)."
     },
     "mcp_enabled": {
       "label": "Enable MCP access",
