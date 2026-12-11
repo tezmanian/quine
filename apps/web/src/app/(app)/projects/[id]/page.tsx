@@ -8,12 +8,13 @@ import { TaskPager } from "@/components/task-pager";
 import { Tabs } from "@/components/tabs";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { FlakyTestsCard } from "@/components/flaky-tests";
+import { LearningImpactCard } from "@/components/learning-impact";
 import { MainRedBanner } from "@/components/auto-merge-hint";
 import { WorkerAssignmentHint } from "@/components/worker-assignment-hint";
 import { ProjectPause } from "@/components/project-pause";
 import { ProjectGeneralFields } from "@/components/project-forms";
 import { SettingsForm, type FormSection } from "@/components/settings-form";
-import { getFlakyTests, getProject, getProjectSettings, getProjectSettingsHistory, getSettings, listPlugins, listTasksPage } from "@/lib/api";
+import { getFlakyTests, getLearning, getProject, getProjectSettings, getProjectSettingsHistory, getSettings, listPlugins, listTasksPage } from "@/lib/api";
 import { isPaused } from "@/lib/pause";
 import { pageInfo } from "@/lib/archive";
 import { PAGE_SIZE, parseProjectTaskParams, projectApiParams, projectSortHref, projectTasksHref, type ProjectSortKey } from "@/lib/project-tasks";
@@ -92,6 +93,7 @@ async function Overview({ projectId, project, query }: { projectId: string; proj
     failed = true;
   }
   const flaky = await getFlakyTests(projectId).then((r) => r.entries).catch(() => undefined);
+  const learning = await getLearning(projectId).catch(() => undefined);
   const info = result ? pageInfo(params.page, result.total, PAGE_SIZE) : undefined;
   const filtered = params.status !== undefined || params.q !== undefined || params.priority !== undefined;
   return (
@@ -167,6 +169,7 @@ async function Overview({ projectId, project, query }: { projectId: string; proj
           )}
         </CardContent>
       </Card>
+      <LearningImpactCard overview={learning} />
       <FlakyTestsCard entries={flaky} />
     </div>
   );

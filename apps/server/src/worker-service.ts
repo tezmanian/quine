@@ -80,7 +80,19 @@ export const completeResultSchema = z
     /** Ergebnis eines plan-review-Jobs (Entscheidung 0029, Baustein C): Punkte, Befunde, Hinweis „Mensch nötig“ oder ein Hinweis */
     planReview: planReviewResultSchema.optional(),
     /** Ergebnis eines learner-Jobs der Art `analyze` (Entscheidung 0033): rohe Regeln (der Server validiert jede einzeln) oder ein Hinweis */
-    learning: z.object({ rules: z.array(z.unknown()).max(50), notice: z.string().max(500).optional() }).strict().optional(),
+    learning: z
+      .object({
+        rules: z.array(z.unknown()).max(50),
+        notice: z.string().max(500).optional(),
+        /** Baustein B: aktive Regeln aus dem Standard-Branch (fehlt bei älteren Workern: dann wird nichts gemessen oder vorgeschlagen) */
+        active: z.array(z.unknown()).max(200).optional(),
+        /** Baustein B: Einordnung Ereignis → Regel (jede Zuordnung prüft der Server einzeln) */
+        matches: z.array(z.unknown()).max(500).optional(),
+        /** Baustein B: Regeln, die der Agent entfernen würde (nur ein Zusatz) */
+        remove: z.array(z.unknown()).max(50).optional(),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 export type CompleteResult = z.infer<typeof completeResultSchema>;

@@ -78,6 +78,13 @@ export default function factory(ctx) {
       state.calls.push({ method: "listPullRequestFiles", repoUrl, number });
       return [...(state.files[number] ?? ["src/a.ts"])];
     };
+    // Vergleich zweier Commits (noch nicht im SDK): nur mit `compare` (Schlüssel `<base>..<head>` → Pfade)
+    if (state.compare) {
+      scm.compareCommits = async (repoUrl, base, head) => {
+        state.calls.push({ method: "compareCommits", repoUrl, base, head });
+        return [...(state.compare[`${base}..${head}`] ?? ["src/a.ts"])];
+      };
+    }
     scm.getCommitChecks = async (repoUrl, sha) => {
       state.calls.push({ method: "getCommitChecks", repoUrl, sha });
       if (state.commitChecksError) throw new Error(state.commitChecksError);

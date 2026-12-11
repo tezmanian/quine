@@ -478,6 +478,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   conflicts.setTasks(tasks);
   reviewAgent.setTasks(tasks);
   reviewAgent.setFixes(ci);
+  ci.setReview(reviewAgent);
   review.setOnOrder((taskId) => reviewAgent.resetGate(taskId));
   tasks.setReviewAgent(reviewAgent);
   tasks.setProjectDefaults(options.seedProjectDefaults === false ? undefined : settings);

@@ -23,6 +23,7 @@ import { type RunView } from "./views.js";
 import { createReadModel } from "./read-model.js";
 import { WORKER_ID_MESSAGE, WORKER_ID_PATTERN, workerReportSchema } from "./settings.js";
 import { agentEventSchema, completeResultSchema } from "./worker-service.js";
+import { learningOverviewSchema } from "./learning.js";
 import { exportRequest, importRequest } from "./transfer/format.js";
 
 // ---------------------------------------------------------------------------
@@ -428,6 +429,12 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
     const id = c.req.param("id");
     if (!(await storage.projects.get(id))) throw notFound("Projekt", id);
     return c.json({ projectId: id, entries: await quine.flaky.list(id) });
+  });
+  // Projektwissen (Entscheidung 0033, Baustein B): aktive Regeln mit Wirkung (Treffer davor/danach), nur lesend
+  api.get("/projects/:id/learning", async (c) => {
+    const id = c.req.param("id");
+    if (!(await storage.projects.get(id))) throw notFound("Projekt", id);
+    return c.json(learningOverviewSchema.parse(await quine.learning.overview(id)));
   });
   // Verlauf der Änderungen an prompts.* (wer, wann; nie der Text), neueste zuerst
   api.get("/projects/:id/settings/history", async (c) => {

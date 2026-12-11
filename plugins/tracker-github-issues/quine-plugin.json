@@ -16,6 +16,12 @@
         "items": { "type": "string", "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\\[bot\\])?$" },
         "default": [],
         "description": "GitHub-Logins, die per Label (quine:freigeben, quine:ablehnen) entscheiden dürfen. Leer: jeder mit Label-Recht (mindestens Triage)."
+      },
+      "requesters": {
+        "type": "array",
+        "items": { "type": "string", "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\\[bot\\])?$" },
+        "default": [],
+        "description": "GitHub-Logins, die Quine Aufgaben geben dürfen (das Annahme-Label setzen). Leer: jeder mit Label-Recht (mindestens Triage)."
       }
     },
     "additionalProperties": false

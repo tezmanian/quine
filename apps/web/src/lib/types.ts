@@ -6,6 +6,8 @@ export type TaskView = Task & {
   blockedBy: { id: string; status: string; ignorable?: boolean }[];
   /** Wer wann welche Abhängigkeit ignoriert hat; fehlt bei älteren Servern */
   ignoredLog?: { dependencyId: string; by: string; at: string }[];
+  /** Entscheidungs-Labels im Ticket, die länger als eine Runde nicht angewendet werden konnten (mit Grund); fehlt bei älteren Servern */
+  notices?: { at: string; text: string }[];
   /** Offene Blocker aus dem Ticket ohne Quine-Aufgabe (`externalId`s); fehlt bei älteren Servern */
   externalBlockers?: string[];
   /** Anzeigename, wenn `createdBy` die ID eines Benutzers ist (nur mit auth-Plugin) */
@@ -209,6 +211,25 @@ export interface FlakyTestEntry {
   firstSeen: string;
   lastSeen: string;
   count: number;
+}
+
+/** Regeln mit Wirkung (`GET /api/projects/:id/learning`, Entscheidung 0033, Baustein B) */
+export interface LearningOverview {
+  projectId: string;
+  mode: "off" | "suggest" | "use-only";
+  rules: {
+    id: string;
+    since: string;
+    ageDays: number;
+    roles: string[];
+    evidence: number;
+    hits: { before: number; after: number; lastAt?: string };
+    lastCheckedAt?: string;
+    removeSuggested: boolean;
+  }[];
+  pullRequest?: { number: number; url: string };
+  lastRunAt?: string;
+  removeAfterDays: number;
 }
 
 export interface ProjectSettingsView {
