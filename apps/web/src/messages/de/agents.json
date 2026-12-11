@@ -146,7 +146,9 @@
       "title": "Kosten",
       "runs": "Läufe",
       "tokens": "Tokens",
-      "cost": "Kosten"
+      "cost": "Kosten",
+      "incomplete": "Für Läufe ohne Preisangabe fehlen die Kosten (unvollständig).",
+      "window": "Letzte 30 Tage"
     },
     "error": {
       "idPattern": "Kennung: 1 bis 40 Zeichen aus a-z, 0-9 und -.",

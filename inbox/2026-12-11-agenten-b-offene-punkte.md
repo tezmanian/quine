@@ -2,8 +2,8 @@
 
 Der Entwurf „Quine – Agentenprofile“ liegt nicht im Repo. Das Layout folgt dem Entscheidungstext und den vorhandenen Bausteinen (Tabs, Card, Formulare). Abweichungen vom Entwurf bitte beim Review nennen.
 
-## Kosten je Agent (Server, Baustein A / 0035)
-`GET /api/projects/:id/usage` liefert keine Aufschlüsselung nach Agent. Die Web-UI kennt `AgentView.usage?: { costUsd?, tokens?, runs? }` und zeigt den Kostenblock nur, wenn der Server das Feld liefert; sonst bleibt er weg (kein Raten). Vorschlag: In `GET /api/projects/:id/agents` je Agent `usage` ergänzen (aus `run-agent.json`, Agent-ID und Hash je Lauf), zusätzlich die Auswertung je Projekt, Rolle und Agent.
+## Kosten je Agent (Server, Baustein A / 0035) — erledigt
+Erledigt: `GET /api/projects/:id/agents` liefert je Agent `usage` (30 Tage, ohne Preis ohne `costUsd`), `GET /api/projects/:id/usage` zusätzlich `byRole`, `byAgent` (mit `byHash`) und `unassigned`; siehe SPEC.md („Kosten je Agent und Rolle“). Offen bleibt nur die Anzeige der Tabellen je Rolle/Agent auf der Projektseite (optional); Läufe vor 0036 sind unzugeordnet.
 
 ## Skill-Quelle `repo:`/`quine:`
 Entscheidung 0036 §3 nennt die Präfixe `repo:<name>` und `quine:<name>`. `validateSkillList` im Server lässt sie nicht zu (`:` ist kein gültiges Zeichen eines Skill-Namens). Die Web-UI zeigt die Quelle, soweit bestimmbar (im Repo gefunden = „Repo“, sonst „Quelle offen“), und versteht die Präfixe schon, bietet sie aber nicht an. Mit Baustein D (Sammlung) muss der Server die Präfixe annehmen und `skillsCheck` sie auflösen (`missing` nennt heute den rohen Eintrag).
