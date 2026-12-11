@@ -79,7 +79,7 @@ export function resetHref(query: Pick<BoardQuery, "projectId">): string {
 }
 
 export interface NeedsYouEntry {
-  key: "plans" | "reviews";
+  key: "plans" | "reviews" | "disk";
   text: string;
   href: string;
 }
