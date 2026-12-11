@@ -219,11 +219,12 @@ export class InboxReader {
   }
 
   private initGit(mirror: string): Promise<void> {
+    const initEnv: Record<string, string> = { PATH: process.env["PATH"] ?? "/usr/bin:/bin", HOME: mirror, LC_ALL: "C" };
     return new Promise((resolve, reject) => {
       execFile(
         this.gitBin,
         [...this.gitPrefix, "init", "--bare", "--quiet"],
-        { cwd: mirror, env: { PATH: process.env["PATH"] ?? "/usr/bin:/bin", HOME: mirror, LC_ALL: "C" }, timeout: this.timeoutMs, killSignal: "SIGKILL" },
+        { cwd: mirror, env: initEnv as NodeJS.ProcessEnv, timeout: this.timeoutMs, killSignal: "SIGKILL", encoding: "utf8" },
         (error) => {
           if (!error) resolve();
           else if ((error as { killed?: boolean }).killed === true) reject(new StepTimeout(`Zeitlimit von ${formatLimit(this.timeoutMs)} im Schritt init überschritten`));
