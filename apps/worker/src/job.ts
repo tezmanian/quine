@@ -12,7 +12,7 @@ import { SKILLS_DIR, SKILLS_REF, resolveSkills, skillNamesFromLsTree } from "./s
 import { detectE2e } from "./e2e.js";
 import { LEARNINGS_PATH, MAX_LEARNINGS_BYTES, parseLearnings, type LearningRule } from "./learnings.js";
 import { proposeLearnings } from "./learnings-push.js";
-import { LEARNINGS_RESULT_FILE, learnerPrompt, MAX_REPO_PROMPT_BYTES, NEEDS_PLAN_FILE, PLAN_FILE, PLAN_REVIEW_FILE, PROMPTS_DIR, REVIEW_FILE, checklistProblem, checksFixPrompt, conflictPrompt, criticAssignment, neutralizeData, planReviewReport, planReviewSchema, planSchema, promptFor, reviewReport, reviewSchema, repoPromptPath, type PlanResult, type PromptRole, type RoleParts, type SetupState } from "./prompts.js";
+import { LEARNINGS_RESULT_FILE, learnerPrompt, MAX_REPO_PROMPT_BYTES, NEEDS_PLAN_FILE, PLAN_FILE, PLAN_REVIEW_FILE, PROMPTS_DIR, QUESTIONS_FILE, REVIEW_FILE, checklistProblem, checksFixPrompt, conflictPrompt, criticAssignment, neutralizeData, planReviewReport, planReviewSchema, planSchema, promptFor, reviewReport, reviewSchema, repoPromptPath, type PlanResult, type PromptRole, type RoleParts, type SetupState } from "./prompts.js";
 import { finishMerge, startMerge, type MergeEnv, type MergeStart } from "./merge.js";
 import { PushError, PushRejectedError, SAFE_GIT_ARGS, assertCloneConfig, baseGitEnv, commitAndPush, runGit, scrubSecrets, type GitRunner } from "./push.js";
 import { authSecrets, mergeSecrets, type NamedSecret, type SecretPatternMode } from "./secrets.js";
@@ -318,7 +318,7 @@ export class JobRun {
           const prompt =
             conflictFix && merge?.start.kind === "merge"
               ? conflictPrompt(task, plans, conflictFix, merge.start.conflicts, undefined, mode, setup, roleParts, { files: merge.start.deleted, mergeBase: merge.start.mergeBase, base: merge.base })
-              : promptFor(phase, task, plans, resumed, fix, this.result.claim.decisions, this.result.claim.review, mode, setup, e2e, roleParts, this.planReviewInfo(), this.result.claim.revision);
+              : promptFor(phase, task, plans, resumed, fix, this.result.claim.decisions, this.result.claim.review, mode, setup, e2e, roleParts, this.planReviewInfo(), this.result.claim.revision, this.result.claim.clarification);
           if (conflictFix && merge?.start.kind === "merge") this.sender.push({ type: "message", text: `Konflikte: ${merge.start.conflicts.length} ${merge.start.conflicts.length === 1 ? "Konfliktdatei" : "Konfliktdateien"}, der Agent löst die Konfliktstellen${merge.start.deleted.length > 0 ? ` (davon ${merge.start.deleted.length} modify/delete: auf ${merge.base} gelöscht, Änderung muss in die verschobenen Dateien)` : ""}` });
           done = await this.runAgent(prompt, agentWs);
           if (enforce && done?.ok === true && this.cancelReason === undefined && !this.limit) done = await this.enforceChecks(ws, agentWs, done, checks);
@@ -1075,7 +1075,7 @@ export class JobRun {
   private async successResult(ws: Workspace & { id: string }, done: { summary: string }): Promise<CompleteResult> {
     const { run } = this.result.claim;
     if (this.result.claim.learner !== undefined) return this.learnerResult(ws, done);
-    if (run.phase === "plan") return { plan: await this.readPlan(ws), summary: done.summary };
+    if (run.phase === "plan") return this.planResult(ws, done);
     if (run.phase === "plan-review") {
       // Nur lesend: Änderungen des Agenten (auch Commits) werden verworfen, nichts wird gepusht (0029 C)
       const planReview = await this.readPlanReview(ws);
@@ -1353,6 +1353,41 @@ export class JobRun {
       if (head.stdout.trim() !== before) throw new Error("Der Kopf-Commit ist nach dem Zurücksetzen ein anderer");
     } catch (error) {
       this.deps.log.warn("Änderungen des Review-Agenten konnten nicht verworfen werden (es wird nichts gepusht)", { runId: this.runId, message: this.scrub(firstLine(describeError(error))) });
+    }
+  }
+
+  /**
+   * Ergebnis eines plan-Jobs: `plan.json` gewinnt immer. Fehlt sie oder ist sie ungültig und hat der Server Rückfragen erlaubt
+   * (`clarification.canAsk`), wird stattdessen `questions.json` gemeldet (der Server prüft sie). Ältere Server schicken kein
+   * `clarification`: Dann gilt wie bisher nur der Plan, und es gibt nie ein `questions`-Feld.
+   */
+  private async planResult(ws: Workspace, done: { summary: string }): Promise<CompleteResult> {
+    try {
+      return { plan: await this.readPlan(ws), summary: done.summary };
+    } catch (error) {
+      if (this.result.claim.clarification?.canAsk !== true) throw error;
+      const questions = await this.readQuestions(ws);
+      if (questions === undefined) throw error;
+      this.sender.push({ type: "message", text: "Der Planer stellt Rückfragen (questions.json)" });
+      return { questions, summary: done.summary };
+    }
+  }
+
+  /** `questions.json` wie `plan.json` mit `ws.exec` lesen, höchstens 100 kB; fehlt sie oder ist sie kein JSON: `undefined`. */
+  private async readQuestions(ws: Workspace): Promise<unknown> {
+    let read: { code: number; stdout: string };
+    try {
+      read = await ws.exec(["cat", QUESTIONS_FILE], { timeoutMs: 30_000 });
+    } catch {
+      return undefined;
+    }
+    if (read.code !== 0 || read.stdout.length > 100_000) return undefined;
+    try {
+      const json: unknown = JSON.parse(read.stdout);
+      // Nur etwas, das wie eine Fragen-Datei aussieht (der Server prüft den Inhalt streng); sonst gilt der Fehler des Plans.
+      return typeof json === "object" && json !== null && Array.isArray((json as { questions?: unknown }).questions) ? json : undefined;
+    } catch {
+      return undefined;
     }
   }
 

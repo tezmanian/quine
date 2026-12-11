@@ -25,6 +25,8 @@
       "daily-limit": "Das Tageslimit für automatische Merges ist erreicht.",
       "other-merge": "Ein anderer Merge im Projekt läuft noch oder seine CI auf dem Standard-Branch ist noch offen.",
       "freshness-unknown": "Das SCM-Plugin kann nicht prüfen, ob der Pull Request aktuell ist.",
+      "stale-updating": "Der Pull Request ist veraltet; main wird nachgezogen, danach läuft die CI neu.",
+      "stale-off": "Der Pull Request ist nicht aktuell und „Standard-Branch nachziehen“ ist aus; ein Mensch muss ihn aktualisieren.",
       "update-requested": "Der Pull Request ist nicht aktuell; ein Lauf aktualisiert ihn, danach läuft die CI neu.",
       "update-limit": "Der Pull Request ist nicht aktuell, aber die Obergrenze für Nachbesserungen ist erreicht.",
       "head-changed": "Der Kopf des Pull Requests hat sich geändert; die Prüfung beginnt von vorn.",

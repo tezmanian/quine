@@ -23,6 +23,7 @@ const TABLE: [from: TaskStatus | TaskStatus[], event: WorkflowEvent, to: TaskSta
   ["new", "triage", "triage", "always"],
   ["triage", "need-info", "waiting-for-info", "always"],
   ["waiting-for-info", "info-received", "triage", "always"],
+  ["planning", "need-info", "waiting-for-info", "always"],
   ["triage", "triaged", "planning", "always"],
   ["planning", "plan-ready", "awaiting-approval", "not-autopilot"],
   ["planning", "plan-ready", "queued", "autopilot"],
@@ -147,6 +148,25 @@ describe("Workflow-Engine next() nach Entscheidung 0001", () => {
   it("replan ersetzt einen noch nicht gebauten Plan; ab running gibt es kein replan", () => {
     for (const status of ["awaiting-approval", "approved", "queued"] as const) expect(next({ status }, "replan", "semi-auto")).toBe("planning");
     for (const status of ["running", "in-review", "done", "failed", "cancelled"] as const) expect(tryNext({ status }, "replan", "autopilot")).toBeUndefined();
+  });
+
+  it("Rückfrage (Entscheidung 0034): planning → waiting-for-info → planning, wenn die Aufgabe aus der Planung kam", () => {
+    expect(next({ status: "planning" }, "need-info", "semi-auto")).toBe("waiting-for-info");
+    expect(next({ status: "waiting-for-info" }, "info-received", "semi-auto", { resumeFrom: "planning" })).toBe("planning");
+  });
+
+  it("Weg aus der Triage bleibt; fehlender oder triage-Merker führt nach triage", () => {
+    expect(next({ status: "waiting-for-info" }, "info-received", "suggest", { resumeFrom: "triage" })).toBe("triage");
+    expect(next({ status: "waiting-for-info" }, "info-received", "suggest", {})).toBe("triage");
+    expect(next({ status: "waiting-for-info" }, "info-received", "suggest")).toBe("triage");
+  });
+
+  it("in waiting-for-info: cancel erlaubt, replan nicht, kein Start- oder Laufereignis", () => {
+    expect(next({ status: "waiting-for-info" }, "cancel", "autopilot")).toBe("cancelled");
+    for (const event of ["replan", "run-started", "start-requested", "plan-ready", "plan-approved"] as const) {
+      expect(tryNext({ status: "waiting-for-info" }, event, "autopilot")).toBeUndefined();
+    }
+    expect(allowedEvents("waiting-for-info", "autopilot").sort()).toEqual(["cancel", "info-received"]);
   });
 
   it("Freigabe nach Umstellung auf autopilot läuft wie semi-auto weiter (Entscheidung 0002)", () => {

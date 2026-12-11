@@ -3,6 +3,7 @@ import { WorkerAssignmentHint } from "@/components/worker-assignment-hint";
 import { notFound } from "next/navigation";
 import { JobRuntime } from "@/components/job-runtime";
 import { LastRun } from "@/components/last-run";
+import { ClarificationPanel } from "@/components/clarification-panel";
 import { LiveRefresh } from "@/components/live-refresh";
 import { OlderPlan, PlanCard } from "@/components/plan-card";
 import { RunPatch } from "@/components/run-patch";
@@ -14,8 +15,8 @@ import { canPauseTask } from "@/lib/pause";
 import { TaskSteps } from "@/components/task-steps";
 import { getT } from "@/i18n/server";
 import { TaskTimeline } from "@/components/task-timeline";
-import { getPlanReview, getProject, getRunReview, getSettings, getTask, getUserNames, listPlans, listRuns, listTasks } from "@/lib/api";
-import { AutoMergeHint } from "@/components/auto-merge-hint";
+import { getClarification, getPlanReview, getProject, getRunReview, getSettings, getTask, getUserNames, listPlans, listRuns, listTasks } from "@/lib/api";
+import { AutoMergeHint, StaleHint } from "@/components/auto-merge-hint";
 import { DependencyWarnings } from "@/components/dependency-warnings";
 import { externalBlockerText } from "@/lib/board";
 import { dependencyWarnings } from "@/lib/dependency-warning";
@@ -61,6 +62,8 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
   const reviews = (await Promise.all(runs.filter((r) => r.phase === "review" && r.status === "succeeded").map((r) => getRunReview(r.id).catch(() => undefined)))).filter((r): r is NonNullable<typeof r> => r !== undefined);
 
   // Bewertungen der Prüfer zum aktuellen Plan (Entscheidung 0029 C); ein Fehler hier darf die Seite nicht verhindern.
+  // Rückfragen und Verlauf der Klärung (Entscheidung 0034); ein Fehler hier (älterer Server) darf die Seite nicht verhindern.
+  const clarification = await getClarification(id).catch(() => undefined);
   const lastPlan = plans.at(-1);
   const planReview = lastPlan ? await getPlanReview(lastPlan.id).catch(() => undefined) : undefined;
 
@@ -131,12 +134,14 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
         />
         {WAITING_FOR_WORKER.has(task.status) && <WorkerAssignmentHint assignment={task.workerAssignment} scope="task" />}
         <TaskSteps steps={steps} />
+        <StaleHint stale={task.stale} />
         {task.status === "in-review" && <AutoMergeHint blocker={task.autoMerge} />}
         {task.body.trim() !== "" && <p className="whitespace-pre-wrap text-sm">{task.body}</p>}
       </header>
 
       <div className="grid gap-6 min-[1100px]:grid-cols-[minmax(0,1fr)_320px]">
         <div className="min-w-0 space-y-6">
+          {clarification && <ClarificationPanel taskId={id} view={clarification} status={task.status} />}
           {current ? <PlanCard taskId={id} plan={current} review={planReview} number={plans.length} createdAt={times.get(current.id)} status={task.status} sourceKind={task.source.kind} /> : <p className="text-sm text-muted-foreground">{t("task.noPlan")}</p>}
           {older.length > 0 && (
             <section className="space-y-2" aria-label={t("task.olderPlans")}>

@@ -27,6 +27,8 @@ export type TaskView = Task & {
   ignoredLog: IgnoredEntry[];
   /** Auto-Merge (Entscheidung 0030): warum der PR in `in-review` (noch) nicht automatisch gemergt wird; nur gesetzt, solange `merge.auto` an ist und ein Grund vorliegt */
   autoMerge?: { code: string; text: string };
+  /** Veralteter Pull Request (`merge.updateBranch`): `updating` = main wird nachgezogen, `waiting-ci` = nachgezogen, die CI des neuen Kopfs ist noch nicht grün; nur in `in-review` und nur, solange es zutrifft */
+  stale?: { state: "updating" | "waiting-ci" };
   /** Archiviert nach `board.archiveAfterDays` (Regel: archive.ts); das Board blendet solche Aufgaben aus */
   archived: boolean;
   /** Pausiert seit `at` von `by` (Aufgabenpause, nur vom Server gespeichert); fehlt, wenn nicht pausiert */

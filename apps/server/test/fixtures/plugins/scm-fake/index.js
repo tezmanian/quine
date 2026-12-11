@@ -102,6 +102,14 @@ export default function factory(ctx) {
       state.calls.push({ method: "commitsBehindBase", repoUrl, number });
       return { headSha: state.checks?.[number]?.headSha ?? "0".repeat(40), behindBy: state.behind[number] ?? 0 };
     };
+    // Mit `withStaleness` (Option scmWithStaleness): `staleness` wie im GitHub-Plugin; `files[number]` = Dateien des PR, `mainFiles[number]` = Dateien von main, `stalenessTruncated`
+    if (state.withStaleness) {
+      state.mainFiles ??= {};
+      scm.staleness = async (repoUrl, number) => {
+        state.calls.push({ method: "staleness", repoUrl, number });
+        return { headSha: state.checks?.[number]?.headSha ?? "0".repeat(40), behindBy: state.behind[number] ?? 0, prFiles: [...(state.files[number] ?? ["src/a.ts"])], mainFiles: [...(state.mainFiles[number] ?? [])], ...(state.stalenessTruncated ? { truncated: true } : {}) };
+      };
+    }
     scm.mergePullRequest = async (repoUrl, number, opts) => {
       state.calls.push({ method: "mergePullRequest", repoUrl, number, opts });
       state.onMerge?.(number);

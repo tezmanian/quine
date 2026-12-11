@@ -36,6 +36,7 @@ import type { TaskService } from "./task-service.js";
 import type { TaskPauseStore } from "./task-pause.js";
 import type { PlanReviews } from "./plan-review.js";
 import { reviewsSection } from "./plan-review.js";
+import type { AnswerPolicy, Clarifications } from "./clarifications.js";
 import { LATE_PLAN_NOTE, marker, planComment, withMarker } from "./ticket-comment.js";
 import { DECISION_LABELS, LABEL_PAUSE, approvalNote, LABEL_RESTART, NO_REASON_HINT, mayDecide, parseApprovers, parseRequesters, latestAddedBy, latestAddedAfter, deniedIntakeComment, pickDecision, pickRestart, rejectionReason, restartNote, safeLogin, statusLabelMatches, CONTROL_LABELS, supportsLabelDecision, type LabelDecisionTracker } from "./ticket-decision.js";
 import type { UnitOfWork } from "./unit.js";
@@ -249,6 +250,10 @@ export interface IntakeDeps {
   pauses?: Pick<TaskPauseStore, "get">;
   /** Bewertungen der Planprüfung (Entscheidung 0029, Baustein C) für den Plan-Kommentar; ohne: keine */
   planReviews?: Pick<PlanReviews, "viewOf">;
+  /** Klärung im Ticket (Entscheidung 0034, Baustein A): Antworten im Ticket auswerten; ohne: keine Rückfragen im Ticket */
+  clarifications?: Pick<Clarifications, "processTicketComments" | "hasHistory">;
+  /** Abbruch durch `/quine abbrechen` im Ticket */
+  cancelTask?: (taskId: Id, reason: string) => Promise<unknown>;
   reportError: (error: unknown, source: string) => void;
 }
 
@@ -403,6 +408,7 @@ export class Intake {
         if (decider) await this.decideByLabel(project, pluginName, decider, issue);
         if (decider) await this.restartByLabel(project, pluginName, decider, issue);
         if (decider) await this.pauseByLabel(project, pluginName, decider, issue);
+        if (decider) await this.answerByComment(project, pluginName, decider, issue);
         await this.reconcileStatusLabel(project, issue, startedAtMs); // zuletzt: setStatus entfernt alle anderen quine:-Labels
       } catch (error) {
         failed++;
@@ -448,6 +454,7 @@ export class Intake {
         const externalId = t.source.externalId;
         if (t.source.kind !== "tracker" || externalId === undefined || handled.has(externalId) || !latestIds.has(t.id)) continue;
         if (decider && (t.status === "failed" || t.status === "cancelled")) pending.add(externalId);
+        else if (decider && t.status === "waiting-for-info") pending.add(externalId); // Antworten im Ticket (Entscheidung 0034)
         else if (t.status === "awaiting-approval") {
           const plan = (await read.plans.list({ taskId: t.id })).at(-1);
           if (plan && !plan.approval && (decider || state.planCommentAt[plan.id] === undefined)) pending.add(externalId);
@@ -474,6 +481,7 @@ export class Intake {
           await this.decideByLabel(project, pluginName, decider, issue);
           await this.restartByLabel(project, pluginName, decider, issue);
           await this.pauseByLabel(project, pluginName, decider, issue);
+          await this.answerByComment(project, pluginName, decider, issue);
         }
         await this.reconcileStatusLabel(project, issue, snapshotAt);
       } catch (error) {
@@ -1247,6 +1255,61 @@ export class Intake {
     await this.deps.tasks.pauseTask(task.id, `github:${login}`, "label");
   }
 
+  // ---- Klärung im Ticket (Entscheidung 0034, Baustein A) ------------------------
+
+  /** Wer darf im Ticket antworten? `requesters` und `approvers` der Tracker-Konfiguration; beide leer oder ungültig: niemand (fail closed). */
+  private answerPolicy(pluginName: string): AnswerPolicy {
+    const config = this.deps.trackers.configOf(pluginName);
+    const lists = ["requesters", "approvers"].map((key) => parseApprovers(config?.[key]) ?? []);
+    const bots = parseApprovers(config?.["botLogins"]) ?? [];
+    return { allowed: [...new Set(lists.flat())], bots };
+  }
+
+  /**
+   * Antworten im Ticket auswerten: nur in `waiting-for-info`, nur Kommentare ab der Frage. Berechtigung, Ausschluss von Quine selbst, Bots
+   * und Kommentaren mit Marker, Befehle und Entschärfung stehen in `Clarifications.processTicketComments`.
+   */
+  private async answerByComment(project: Project, pluginName: string, tracker: LabelDecisionTracker, issue: TrackerIssue): Promise<void> {
+    const clarifications = this.deps.clarifications;
+    if (!clarifications) return;
+    const task = (await this.deps.uow.read.tasks.list({ projectId: project.id })).find((t) => t.source.kind === "tracker" && t.source.externalId === issue.externalId);
+    if (task?.status !== "waiting-for-info") return;
+    await this.pullAnswers(task, pluginName, tracker);
+  }
+
+  /** Holt die Kommentare der Aufgabe und wertet sie aus (auch für Frist und Erinnerung: Antworten gewinnen). */
+  async pullAnswers(task: Task, pluginName: string, tracker: LabelDecisionTracker): Promise<void> {
+    const clarifications = this.deps.clarifications;
+    const externalId = task.source.externalId;
+    if (!clarifications || externalId === undefined) return;
+    const comments = await tracker.listComments(externalId, {});
+    await clarifications.processTicketComments(task, comments, this.answerPolicy(pluginName), async (by) => {
+      const cancel = this.deps.cancelTask;
+      if (cancel) await cancel(task.id, `abgebrochen per Kommentar (${by})`);
+    });
+  }
+
+  /** Für den Takt der Klärung: Kommentare der Aufgabe jetzt holen und auswerten. Ohne Ticket oder ohne `listComments`: nichts. */
+  async pullAnswersFor(taskId: Id): Promise<void> {
+    const task = await this.deps.uow.read.tasks.get(taskId);
+    if (!task || task.source.kind !== "tracker" || task.source.externalId === undefined) return;
+    const project = await this.deps.uow.read.projects.get(task.projectId);
+    if (!project?.trackerPlugin) return;
+    const tracker = this.deps.trackers.get(project.trackerPlugin);
+    if (!tracker || !supportsLabelDecision(tracker)) return;
+    await this.pullAnswers(task, project.trackerPlugin, tracker);
+  }
+
+  /** Kommentar ins Ticket, einmal je `key` (auch nach Neustart). Gesendet wird über die Warteschlange. */
+  postComment(taskId: Id, key: string, body: string): Promise<void> {
+    return this.enqueue(async () => {
+      const state = await this.load();
+      this.once(state, key, { taskId, kind: "comment", value: body });
+      await this.save();
+      await this.flush();
+    });
+  }
+
   /** Wendet eine Entscheidung an; ist der Plan schon entschieden (Web-UI war schneller), gilt das als erledigt. */
   private async decide(apply: () => Promise<unknown>): Promise<void> {
     try {
@@ -1348,7 +1411,8 @@ export class Intake {
   private async planCommentFor(task: Task, plan: Plan, tracker: TrackerProvider | undefined, lateNote = ""): Promise<string> {
     const view = await this.deps.planReviews?.viewOf(task.id);
     const reviews = view?.planId === plan.id ? reviewsSection(view) : "";
-    return planComment(plan, task, this.deps.config.webPublicUrl, tracker !== undefined && supportsLabelDecision(tracker), reviews, lateNote);
+    const clarified = (await this.deps.clarifications?.hasHistory(task.id)) ?? false;
+    return planComment(plan, task, this.deps.config.webPublicUrl, tracker !== undefined && supportsLabelDecision(tracker), reviews, clarified, lateNote);
   }
 
   private once(state: IntakeState, key: string, entry: OutboxEntry): void {

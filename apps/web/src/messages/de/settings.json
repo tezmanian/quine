@@ -315,6 +315,15 @@
       "label": "Automatisch mergen",
       "description": "An: Quine mergt den Pull Request einer Aufgabe in der Prüfung per Squash, wenn alles zusammenpasst: CI grün, Review-Agent ohne wichtige Befunde für genau diesen Commit (ohne Review-Agent kein Auto-Merge), kein offener Änderungswunsch oder /quine-Auftrag, Pull Request aktuell zum Standard-Branch, keine Datei aus „Immer von Menschen prüfen“, Tageslimit nicht erreicht und Projekt nicht pausiert. Danach beobachtet Quine die CI des Merge-Commits; ist sie rot, pausiert das Projekt. Aus (Standard): Gemergt wird von Hand."
     },
+    "merge_updateBranch": {
+      "label": "Standard-Branch nachziehen",
+      "description": "Wann Quine den Standard-Branch vor dem Merge in den Branch eines Pull Requests in der Prüfung zieht (ein Merge-Commit, kein Force-Push; danach laufen CI und Review neu). Bei Überschneidung (Standard): wenn der Standard-Branch weiter ist und beide Seiten seit der Merge-Basis dieselben Code-Dateien (ohne *.md) geändert haben. Immer: sobald der Standard-Branch weiter ist. Aus: nie; der Auto-Merge wartet dann, bis der Pull Request von Hand aktualisiert ist.",
+      "options": {
+        "overlap": "Bei Überschneidung nachziehen",
+        "always": "Immer nachziehen",
+        "off": "Aus"
+      }
+    },
     "merge_maxPerDay": {
       "label": "Automatische Merges je Tag",
       "description": "Höchstzahl der automatischen Merges je Projekt und Kalendertag (UTC). Ist sie erreicht, wartet Quine bis zum nächsten Tag; ein Mensch kann weiter von Hand mergen. 0 schaltet den Auto-Merge aus."
@@ -358,6 +367,27 @@
     "planning_alwaysHuman": {
       "label": "Immer von Menschen prüfen (Plan)",
       "description": "Glob-Muster, eine Zeile je Muster (** für beliebig viele Ordner, * innerhalb eines Ordners). Nennt der Plan eine passende Datei, gibt Quine ihn nie automatisch frei, egal wie gut die Punkte sind. Der Standard schützt SDK, CI-Konfiguration, Entscheidungen, Regeln für Agents, .quine und deploy. Leer: keine Einschränkung (nicht empfohlen)."
+    },
+    "planning_qa_mode": {
+      "label": "Rückfragen vor dem Plan",
+      "description": "Ob der Planer vor dem Plan zurückfragen darf (Entscheidung 0034). Aus: Der Planer fragt nicht, wie bisher. Bei Bedarf fragen (Standard): Ist etwas unklar, stellt er Fragen; die Aufgabe geht in „Rückfrage“, die Fragen stehen im Ticket und in der Web-UI, und Berechtigte antworten dort. Immer mindestens eine Runde: Der Planer muss mindestens einmal fragen (z. B. für Brainstorm-Skills).",
+      "options": {
+        "off": "Aus",
+        "ask": "Bei Bedarf fragen",
+        "always": "Immer mindestens eine Runde"
+      }
+    },
+    "planning_qa_maxRounds": {
+      "label": "Höchstzahl der Rückfrage-Runden",
+      "description": "Wie viele Runden Fragen und Antworten es je Aufgabe höchstens gibt. Danach fragt der Planer nicht mehr zurück, sondern plant und nennt offene Punkte unter „Risiken“."
+    },
+    "planning_qa_remindAfterDays": {
+      "label": "Erinnerung an offene Fragen (Tage)",
+      "description": "Nach so vielen Tagen ohne Antwort schreibt Quine einmal eine Erinnerung ins Ticket. 0 = keine Erinnerung. Eine Pause der Aufgabe hält die Zeit an."
+    },
+    "planning_qa_timeoutDays": {
+      "label": "Frist für Antworten (Tage)",
+      "description": "Nach so vielen Tagen ohne Antwort plant Quine mit den Annahmen des Planers weiter und vermerkt das im Ticket. 0 = nie. Offene Fragen, die nur ein Mensch beantworten darf, haben keine Frist: Die Aufgabe bleibt in „Rückfrage“. Eine Pause der Aufgabe hält die Zeit an."
     },
     "planningLimit": {
       "off": "Prüfer aus: Der Plan geht wie bisher direkt zur Freigabe.",

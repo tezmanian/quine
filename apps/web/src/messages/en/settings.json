@@ -315,6 +315,15 @@
       "label": "Merge automatically",
       "description": "On: Quine squash-merges the pull request of a task in review when everything fits: CI green, review agent without important findings for exactly this commit (no auto-merge without a review agent), no open change request or /quine order, pull request up to date with the default branch, no file from “Always reviewed by humans”, daily limit not reached and project not paused. Afterwards Quine watches the CI of the merge commit; if it is red, the project is paused. Off (default): merging is done by hand."
     },
+    "merge_updateBranch": {
+      "label": "Update from default branch",
+      "description": "When Quine merges the default branch into the branch of a pull request in review before merging (one merge commit, no force push; CI and review then run again). On overlap (default): when the default branch is ahead and both sides changed the same code files (not *.md) since the merge base. Always: as soon as the default branch is ahead. Off: never; auto-merge then waits until the pull request is updated by hand.",
+      "options": {
+        "overlap": "Update on overlap",
+        "always": "Always update",
+        "off": "Off"
+      }
+    },
     "merge_maxPerDay": {
       "label": "Automatic merges per day",
       "description": "Maximum number of automatic merges per project and calendar day (UTC). Once reached, Quine waits until the next day; a human can still merge by hand. 0 switches auto-merge off."
@@ -358,6 +367,27 @@
     "planning_alwaysHuman": {
       "label": "Always reviewed by humans (plan)",
       "description": "Glob patterns, one per line (** for any number of folders, * within one folder). If the plan names a matching file, Quine never approves it automatically, however good the scores. The default protects the SDK, CI configuration, decisions, rules for agents, .quine and deploy. Empty: no restriction (not recommended)."
+    },
+    "planning_qa_mode": {
+      "label": "Questions before the plan",
+      "description": "Whether the planner may ask questions before the plan (decision 0034). Off: the planner does not ask, as before. Ask when needed (default): if something is unclear it asks; the task moves to “Question”, the questions appear in the ticket and in the web UI, and authorised people answer there. Always at least one round: the planner must ask at least once (e.g. for brainstorming skills).",
+      "options": {
+        "off": "Off",
+        "ask": "Ask when needed",
+        "always": "Always at least one round"
+      }
+    },
+    "planning_qa_maxRounds": {
+      "label": "Maximum question rounds",
+      "description": "How many rounds of questions and answers there are per task at most. After that the planner no longer asks but plans and lists open points under “Risks”."
+    },
+    "planning_qa_remindAfterDays": {
+      "label": "Reminder for open questions (days)",
+      "description": "After this many days without an answer Quine writes one reminder in the ticket. 0 = no reminder. Pausing the task stops the clock."
+    },
+    "planning_qa_timeoutDays": {
+      "label": "Deadline for answers (days)",
+      "description": "After this many days without an answer Quine plans on with the planner’s assumptions and notes it in the ticket. 0 = never. Open questions that only a human may answer have no deadline: the task stays in “Question”. Pausing the task stops the clock."
     },
     "planningLimit": {
       "off": "Reviewers off: the plan goes straight to approval as before.",

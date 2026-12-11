@@ -5,15 +5,22 @@
   "displayName": "GitHub Issues",
   "description": "Ticketsystem GitHub Issues: Issues mit Label abfragen, kommentieren, Status als Label quine:<status> setzen, Freigabe per Label lesen (Octokit)",
   "permissions": {
-    "network": ["api.github.com"],
-    "secrets": ["GITHUB_TOKEN"]
+    "network": [
+      "api.github.com"
+    ],
+    "secrets": [
+      "GITHUB_TOKEN"
+    ]
   },
   "configSchema": {
     "type": "object",
     "properties": {
       "approvers": {
         "type": "array",
-        "items": { "type": "string", "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\\[bot\\])?$" },
+        "items": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\\[bot\\])?$"
+        },
         "default": [],
         "description": "GitHub-Logins, die per Label (quine:freigeben, quine:ablehnen) entscheiden dürfen. Leer: jeder mit Label-Recht (mindestens Triage)."
       },
@@ -21,7 +28,13 @@
         "type": "array",
         "items": { "type": "string", "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\\[bot\\])?$" },
         "default": [],
-        "description": "GitHub-Logins, die Quine Aufgaben geben dürfen (das Annahme-Label setzen). Leer: jeder mit Label-Recht (mindestens Triage)."
+        "description": "GitHub-Logins, die Quine Aufgaben geben dürfen (das Annahme-Label setzen). Leer: jeder mit Label-Recht (mindestens Triage). Zusammen mit approvers auch die Logins, die Rückfragen von Quine im Ticket beantworten dürfen (leer und approvers leer: im Ticket antwortet niemand, nur die Web-UI)."
+      },
+      "botLogins": {
+        "type": "array",
+        "items": { "type": "string", "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\\[bot\\])?$" },
+        "default": [],
+        "description": "Zusätzliche Konten, die als Bot gelten: Ihre Kommentare zählen nie als Antwort (Logins auf [bot] gelten immer als Bot)."
       }
     },
     "additionalProperties": false

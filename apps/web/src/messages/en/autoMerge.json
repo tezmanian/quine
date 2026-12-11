@@ -25,6 +25,8 @@
       "daily-limit": "The daily limit for automatic merges is reached.",
       "other-merge": "Another merge in the project is still running or its CI on the default branch is still open.",
       "freshness-unknown": "The SCM plugin cannot check whether the pull request is up to date.",
+      "stale-updating": "The pull request is stale; main is being merged in, then CI runs again.",
+      "stale-off": "The pull request is behind and “Update from default branch” is off; a human has to update it.",
       "update-requested": "The pull request is not up to date; a run updates it, then CI runs again.",
       "update-limit": "The pull request is not up to date, but the limit for fixes is reached.",
       "head-changed": "The head of the pull request changed; the check starts over.",

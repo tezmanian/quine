@@ -65,6 +65,16 @@ Liste von GitHub-Logins (Groß-/Kleinschreibung egal, gleiche Prüfung wie `appr
 
 Mit der Benutzerverwaltung (Entscheidung 0017) wird das später an Rollen gekoppelt.
 
+Die Liste gilt zusätzlich für Antworten auf Rückfragen im Ticket (siehe unten).
+
+### Rückfragen im Ticket: `requesters` und `botLogins` (Rückfragen, Entscheidung 0034)
+
+```json
+{ "requesters": ["carol"], "botLogins": ["ci-helper"] }
+```
+
+Antworten auf Rückfragen von Quine im Ticket (`1: …`, freier Text, `/quine weiter`, `/quine abbrechen`) zählen nur von Logins aus `requesters` und `approvers` zusammen (anders als bei Aufgaben bedeutet „leer“ hier nicht „jeder“). **Sind beide leer, antwortet im Ticket niemand** (nur die Web-UI); das ist Absicht (fail closed). Kommentare von Quine selbst, mit Quine-Markierung und von Bot-Konten zählen nie, auch wenn das Konto in einer der Listen steht: Logins auf `[bot]` und die in `botLogins` gelten als Bot.
+
 ## Fehler
 
 Alle Fehler sind `TrackerError` mit deutscher Meldung. Das Token steht in keiner Meldung.

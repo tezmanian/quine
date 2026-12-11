@@ -18,6 +18,8 @@ export type TaskView = Task & {
   runningSince?: string;
   /** Auto-Merge (Entscheidung 0030): warum der PR in der Prüfung (noch) nicht automatisch gemergt wird; fehlt ohne Grund und bei älteren Servern */
   autoMerge?: { code: string; text: string };
+  /** Veralteter Pull Request (`merge.updateBranch`): `updating` = main wird nachgezogen, `waiting-ci` = Kopf aktualisiert, CI läuft noch; fehlt sonst und bei älteren Servern */
+  stale?: { state: "updating" | "waiting-ci" };
   /** Archiviert nach `board.archiveAfterDays` (Regel im Server); fehlt bei älteren Servern */
   archived?: boolean;
   /** Aufgabe pausiert seit `at` von `by` (nur der Server speichert das); fehlt, wenn nicht pausiert oder bei älteren Servern */
@@ -243,6 +245,33 @@ export interface ProviderInfo {
   kind: "redirect" | "form";
 }
 
+/** Eine Frage der Klärung (Entscheidung 0034) */
+export interface ClarificationQuestion {
+  number: number;
+  text: string;
+  options: string[];
+  assumption: string;
+  requiresHuman: boolean;
+}
+
+/** Verlauf der Klärung einer Aufgabe (`GET /api/tasks/:id/clarification`); `null`, wenn es keinen gibt */
+export interface ClarificationView {
+  open: boolean;
+  round?: { n: number; askedAt: string; questions: ClarificationQuestion[]; remindedAt?: string };
+  history: {
+    round: number;
+    askedAt: string;
+    resolvedAt?: string;
+    resolution: "open" | "answers" | "proceed" | "timeout" | "cancelled";
+    questions: ClarificationQuestion[];
+    answers: { number: number | null; text: string }[];
+  }[];
+  maxRounds: number;
+  unverified: number;
+  /** Darf der Aufrufer antworten (Rolle, nicht Ticket-Login)? Nur Anzeigehinweis; der Server setzt es durch */
+  canAnswer: boolean;
+}
+
 export type UserRoleName = "viewer" | "member" | "admin";
 
 /** Aktionen der Oberfläche; die Namen kommen vom Server (`UI_ACTIONS` in `apps/server/src/roles.ts`). */
@@ -250,6 +279,7 @@ export type UiActionName =
   | "createTask"
   | "decidePlan"
   | "ignoreDependency"
+  | "answerQuestions"
   | "cancelTask"
   | "retryTask"
   | "startTask"
