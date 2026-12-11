@@ -9,11 +9,23 @@ import type { Id, Logger } from "@quine/plugin-sdk";
  * Secrets enthalten, wenn Menschen sie dort eintragen), nur Schlüssel, Aktion und Länge. Nur der Server schreibt; atomar
  * (temporäre Datei, dann `rename`), Schreibvorgänge nacheinander. Je Projekt bleiben die letzten `MAX_HISTORY_ENTRIES` Einträge.
  * Eine kaputte Datei gilt als leer (mit Warnung).
+ *
+ * Ausnahme: Einträge zu Agenten (`agents:<id>`, Entscheidung 0036) tragen zusätzlich `field`, `old` und `new` mit auf
+ * `MAX_HISTORY_VALUE` Zeichen gekürztem Text. Agententexte laufen durch `noToken` (keine Zugangsdaten-Muster); alte Texte
+ * aus der Migration filtert der Aufrufer zusätzlich mit `hasTokenPattern`. `prompts.*` bleibt ohne Text.
  */
 
 export const MAX_HISTORY_ENTRIES = 200;
 /** Nur Schlüssel mit diesem Präfix landen im Verlauf */
 export const HISTORY_KEY_PREFIX = "prompts.";
+
+/** Höchstlänge eines gespeicherten alten/neuen Werts (ohne die Auslassung) */
+export const MAX_HISTORY_VALUE = 200;
+
+/** Kürzt einen Wert für den Verlauf auf `MAX_HISTORY_VALUE` Zeichen und hängt „…“ an, wenn etwas fehlt. */
+export function clipHistoryValue(value: string): string {
+  return value.length > MAX_HISTORY_VALUE ? `${value.slice(0, MAX_HISTORY_VALUE)}…` : value;
+}
 
 export const historyEntrySchema = z.object({
   key: z.string().min(1),
@@ -21,6 +33,10 @@ export const historyEntrySchema = z.object({
   /** Länge des neuen Textes in Zeichen (nur bei `set`) */
   length: z.number().int().min(0).optional(),
   /** Anzeigename des Benutzers (oder `system`) und seine ID */
+  /** Nur Agenten-Einträge: geändertes Feld und gekürzter alter/neuer Wert (bei `reset` fehlt `new` = erbt) */
+  field: z.string().min(1).max(40).optional(),
+  old: z.string().max(MAX_HISTORY_VALUE + 1).optional(),
+  new: z.string().max(MAX_HISTORY_VALUE + 1).optional(),
   by: z.string(),
   byId: z.string(),
   at: z.string(),

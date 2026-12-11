@@ -5,7 +5,7 @@ import { z } from "zod";
 import type { Id, Logger } from "@quine/plugin-sdk";
 import type { Actor } from "./auth.js";
 import { ApiError } from "./errors.js";
-import { HISTORY_KEY_PREFIX, type HistoryEntry, type SettingsHistory } from "./settings-history.js";
+import { HISTORY_KEY_PREFIX, clipHistoryValue, type HistoryEntry, type SettingsHistory } from "./settings-history.js";
 
 /**
  * Einstellungen in der Web-UI (Entscheidung 0019, Baustein B; Register: Entscheidung 0021, Baustein A).
@@ -1394,6 +1394,17 @@ const SAFE_PROJECT_ID = /^[A-Za-z0-9_-]{1,100}$/;
 
 const issueDetails = (error: z.ZodError): string[] => error.issues.map((i) => `${i.path.join(".") || "(Wurzel)"}: ${i.message}`);
 
+/** Höchstzahl Verlaufseinträge je Speichern der Agenten */
+const MAX_AGENT_CHANGES = 100;
+export interface AgentChange {
+  agentId: string;
+  action: "set" | "reset";
+  field?: string;
+  old?: string;
+  new?: string;
+  promptLength?: number;
+}
+
 export class SettingsService {
   private readonly path: string;
   private state: Stored = { global: {}, projects: {}, workers: {} };
@@ -1726,12 +1737,33 @@ export class SettingsService {
 
   /** Verlauf eines Projekts (neueste zuerst); ohne Verlauf leer. */
   async historyOf(projectId: Id): Promise<HistoryEntry[]> {
-    return (await this.history?.list(projectId)) ?? [];
+    // Texte der Agenten-Einträge liefert nur `agentHistoryOf` (strengeres Recht)
+    return ((await this.history?.list(projectId)) ?? []).map(({ field: _f, old: _o, new: _n, ...rest }) => rest);
   }
 
-  /** Trägt Änderungen an den Agenten eines Projekts in den Verlauf ein (Schlüssel `agents:<id>`, nie ein Text, nur Länge des Prompts). */
-  async recordAgentChanges(projectId: Id, changes: { agentId: string; action: "set" | "reset"; promptLength?: number }[], actor: Actor | undefined): Promise<void> {
-    await this.recordHistory({ [projectId]: changes.map((c) => ({ key: `agents:${c.agentId}`, action: c.action, ...(c.promptLength === undefined ? {} : { length: c.promptLength }), by: "", byId: "", at: "" })) }, actor);
+  /** Verlauf der Agenten eines Projekts (Schlüssel `agents:<id>`), neueste zuerst; `agentId` filtert auf einen Agenten. */
+  async agentHistoryOf(projectId: Id, agentId?: string): Promise<HistoryEntry[]> {
+    const list = (await this.history?.list(projectId)) ?? [];
+    return list.filter((e) => (agentId === undefined ? e.key.startsWith("agents:") : e.key === `agents:${agentId}`));
+  }
+
+  /**
+   * Trägt Änderungen an den Agenten eines Projekts in den Verlauf ein (Schlüssel `agents:<id>`), je Feld ein Eintrag.
+   * Texte werden gekürzt gespeichert (`clipHistoryValue`); höchstens `MAX_AGENT_CHANGES` Einträge je Aufruf.
+   */
+  async recordAgentChanges(projectId: Id, changes: AgentChange[], actor: Actor | undefined): Promise<void> {
+    const entries = changes.slice(0, MAX_AGENT_CHANGES).map((c): HistoryEntry => ({
+      key: `agents:${c.agentId}`,
+      action: c.action,
+      ...(c.field === undefined ? {} : { field: c.field }),
+      ...(c.old === undefined ? {} : { old: clipHistoryValue(c.old) }),
+      ...(c.new === undefined ? {} : { new: clipHistoryValue(c.new) }),
+      ...(c.promptLength === undefined ? {} : { length: c.promptLength }),
+      by: "",
+      byId: "",
+      at: "",
+    }));
+    await this.recordHistory({ [projectId]: entries }, actor);
   }
 
   private async recordHistory(entries: Record<Id, HistoryEntry[]>, actor: Actor | undefined): Promise<void> {
