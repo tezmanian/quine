@@ -886,6 +886,31 @@ describe("compareToBase", () => {
     expect(error.message).not.toContain(TOKEN);
   });
 
+  it.each([404, 403])("Fehler %i bei der Branch-Abfrage als ScmError, Token geschwärzt", async (status) => {
+    server.use(
+      http.get(`${API}/compare/${DEPLOYED}...main`, () => HttpResponse.json({ status: "ahead", ahead_by: 1, commits: [commit(1, "a (#1)")] })),
+      http.get(`${API}/branches/main`, () => HttpResponse.json({ message: `kein Zugriff ${TOKEN}` }, { status })),
+    );
+    const error = (await provider().compareToBase(REPO, DEPLOYED, "main").catch((e: unknown) => e)) as ScmError;
+    expect(error).toBeInstanceOf(ScmError);
+    expect(error.status).toBe(status);
+    expect(error.message).toContain(`HTTP ${status}`);
+    expect(error.message).not.toContain(TOKEN);
+  });
+
+  it("403 bei einem einzelnen PR bricht den Vergleich ab (Token geschwärzt)", async () => {
+    server.use(
+      http.get(`${API}/compare/${DEPLOYED}...main`, () => HttpResponse.json({ status: "ahead", ahead_by: 2, commits: [commit(1, "a (#1)"), commit(2, "b (#2)")] })),
+      branch(),
+      http.get(`${API}/pulls/1`, () => HttpResponse.json({ message: `verboten ${TOKEN}` }, { status: 403 })),
+      pull(2),
+    );
+    const error = (await provider().compareToBase(REPO, DEPLOYED, "main").catch((e: unknown) => e)) as ScmError;
+    expect(error).toBeInstanceOf(ScmError);
+    expect(error.status).toBe(403);
+    expect(error.message).not.toContain(TOKEN);
+  });
+
   it("lehnt ungültige Commit-ID und Branch ab", async () => {
     await expect(provider().compareToBase(REPO, "../x", "main")).rejects.toBeInstanceOf(ScmError);
     await expect(provider().compareToBase(REPO, DEPLOYED, "a..b")).rejects.toBeInstanceOf(ScmError);
