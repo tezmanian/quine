@@ -101,7 +101,12 @@ git pull
 cd deploy
 docker compose build
 docker compose up -d
+docker image prune -f   # alte, ungenutzte Images entfernen (Abschnitt 3c)
 ```
+
+Dasselbe in einem Schritt: `deploy/update.sh` (git pull, build, `up -d`, `docker builder prune -f --filter until=48h`, `docker image prune -f`; es löscht nie Volumes). Es bricht bei lokalen Änderungen im Repo ab (`git pull`).
+
+Die Logrotation (10 MB, 3 Dateien je Container) gilt nur für neu erstellte Container: `docker compose up -d` erstellt sie nach dem ersten Update neu; laufende Sandboxes folgen beim nächsten Start.
 
 Daten bleiben im Volume `quine-data` erhalten. Datenbank-Migrationen laufen beim Start des Servers.
 
@@ -127,6 +132,21 @@ Entscheidung 0029, Baustein C. Standard: aus (`planning.critics = 0`), alles lä
 - **Prüfer-Schwerpunkte:** Je Datei `.quine/prompts/plan-critic-<name>.md` im Standard-Branch ein Prüfer (nach Name sortiert); ohne Dateien: Sicherheit, Umfang und Tests, Architektur.
 - **Worker:** Er muss die Art `plan-review` kennen (Standard) und den Server in dieser Version erreichen; ein älterer Worker, der `plan-review` nicht anfordert, lässt die Aufgabe in `planning` warten.
 - **Zustand:** `<QUINE_DATA_DIR>/plan-review.json` (nicht Teil des Exports). Wird sie gelöscht, plant eine Aufgabe in `planning` neu.
+
+## 3c. Plattenplatz
+
+Jeder Deploy und jeder Neubau des Sandbox-Images lässt alte Images und Build-Cache liegen (beim Betreiber waren es 31 GB Cache).
+
+```bash
+docker system df                                # was belegt wie viel
+docker image prune -f                           # nur ungenutzte Images, nach jedem Deploy
+docker builder prune -f --filter until=168h     # Build-Cache älter als 7 Tage (update.sh: 48h)
+```
+
+- Logs rotieren selbst: alle Dienste sowie die Sandbox- und Proxy-Container nutzen `json-file` mit `max-size=10m` und `max-file=3`. `docker logs` und `docker compose logs` funktionieren weiter.
+- Der Dockerfile benutzt einen Cache-Mount (BuildKit) für den pnpm-Store; er liegt im Build-Cache und wird von `docker builder prune` mit aufgeräumt.
+
+> **Warnung: nie `docker volume prune` und nie `docker system prune --volumes` ausführen.** Beides löscht Volumes, die gerade kein Container benutzt, also auch `quine-data` (Datenbank) und `quine-worker-data`, wenn die Dienste gestoppt sind. Das lässt sich nicht rückgängig machen.
 
 ## 4. Sicherung
 

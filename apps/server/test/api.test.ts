@@ -368,8 +368,8 @@ describe("Läufe", () => {
     const claim = await h.claim({ kinds: ["plan"], agent: "claude-code" });
     const run = claim?.run as Run;
     expect(run).toMatchObject({ taskId: t.id, phase: "plan", agent: "claude-code", status: "running", startedAt: expect.any(String) });
-    expect((await h.api<Run>("GET", `/api/runs/${run.id}`)).json).toEqual({ ...run, patch: null }); // Einzelabfrage: mit Angabe zum Patch (keine Datei: null); die Listen bleiben unverändert
-    expect((await h.api<Run[]>("GET", `/api/tasks/${t.id}/runs`)).json).toEqual([run]);
+    expect((await h.api<Run>("GET", `/api/runs/${run.id}`)).json).toEqual({ ...run, patch: null, usage: null }); // Einzelabfrage: mit Angabe zum Patch (keine Datei: null; usage: null ohne Meldung); die Listen bleiben unverändert
+    expect((await h.api<Run[]>("GET", `/api/tasks/${t.id}/runs`)).json).toEqual([{ ...run, usage: null }]);
     expect((await h.api<Run[]>("GET", `/api/runs?taskId=${t.id}`)).json).toEqual([run]);
     expect((await h.api<Run[]>("GET", "/api/runs?status=running")).json).toEqual([run]);
     expect((await h.api<Run[]>("GET", "/api/runs?status=failed")).json).toEqual([]);

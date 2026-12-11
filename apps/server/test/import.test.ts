@@ -55,6 +55,7 @@ export async function seed(options: SetupOptions = {}): Promise<Seed> {
     s.tasks[t.id] = { pending: "c".repeat(40), reviewed: ["b".repeat(40)], gated: [], gateRequests: 1 };
     s.results[claim.run.id] = { taskId: t.id, commit: "b".repeat(40), at: "2026-12-08T09:30:00.000Z", findings: [{ severity: "minor", file: "a.ts", reason: "ok" }] };
   });
+  await h.quine.runUsage.record(claim.run.id, { taskId: t.id, projectId: p.id, stage: "build" }, [{ type: "usage", tokens: 5696, costUsd: 0.0312, models: [{ model: "claude-sonnet-5-5", input: 580, costUsd: 0.0312 }] }]);
   const intake = q.intake as unknown as { load(): Promise<Record<string, unknown>>; save(): Promise<void> };
   const st = (await intake.load()) as { since: Record<string, string>; reported: string[]; externalBlockers: Record<string, string[]>; planCommentAt: Record<string, string>; outbox: unknown[] };
   st.since[p.id] = "2026-12-08T08:00:00.000Z";
@@ -151,6 +152,7 @@ describe("Import: Rundreise", () => {
     expect((await target.quine.storage.tasks.get(src.taskId))?.ignoredDependencies).toEqual([src.planningTaskId]);
     expect(JSON.parse(readFileSync(join(target.dataDir, "ignored-dependencies.json"), "utf8"))).toEqual({ tasks: { [src.taskId]: [{ dependencyId: src.planningTaskId, by: "ada", at: "2026-12-08T09:45:00.000Z" }] } });
     expect(JSON.parse(readFileSync(join(target.dataDir, "review-agent.json"), "utf8"))).toMatchObject({ tasks: { [src.taskId]: { gateRequests: 1 } }, results: { [src.buildRunId]: { taskId: src.taskId } } });
+    expect(JSON.parse(readFileSync(join(target.dataDir, "run-usage.json"), "utf8"))).toMatchObject({ runs: { [src.buildRunId]: { taskId: src.taskId, stage: "build", tokens: 5696, costUsd: 0.0312 } } });
     expect(JSON.parse(readFileSync(join(target.dataDir, "settings.json"), "utf8"))).toMatchObject({ projects: { [src.projectId]: { "ci.maxFixAttempts": 4 } } });
     expect(JSON.parse(readFileSync(join(target.dataDir, "plugins.json"), "utf8"))["@quine/plugin-scm-fake"]).toEqual({ defaultBase: "develop" });
     // Jobs und Sperren kommen nie mit
