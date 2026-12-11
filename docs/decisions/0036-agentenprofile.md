@@ -23,21 +23,43 @@ Ein **Agentenprofil** ist ein benannter Satz von Werten:
 | `model`, `effort` | wie heute (`AGENT_MODEL_PATTERN`, `low`/`medium`/`high`/`max` je nach Plugin) |
 | `focus` | nur Prüfer: Schwerpunkt (höchstens 200 Zeichen), z. B. „Sicherheit“ |
 | `prompt` | Zusatz-Prompt (höchstens 8000 Zeichen) |
-| `skills`, `invokeSkills` | Namen von Skills und ob sie ausdrücklich aufgerufen werden (#240 geht hierin auf); siehe „Skills bleiben im Projekt“ |
+| `skills`, `invokeSkills` | Namen von Skills und ob sie ausdrücklich aufgerufen werden (#240 geht hierin auf); siehe Abschnitt 2 |
 | `subagents` | erlaubt ja/nein (Standard nein) |
 
 - **Speicher:** `<dataDir>/agent-profiles.json` (atomar, nur der Server schreibt). Gilt global, Export und Import nehmen die Datei mit.
 - **Geheimnisse:** Ein Profil enthält keine Geheimnisse. Prompt und Name werden auf Muster von Tokens geprüft wie andere freie Texte.
 
-### 2. Skills bleiben im Projekt
+### 2. Skills: aus dem Projekt und aus der Sammlung in Quine
 
-Skills liegen im Repo des Projekts, nicht in Quine. Ein Profil nennt nur Namen. Was ein Lauf bekommt, ist die Schnittmenge aus den Namen des Profils und den Skills im Standard-Branch des Projekts.
+Ein Profil nennt Skills nur beim Namen. Ein Lauf bekommt die Skills aus zwei Quellen:
 
-- **Ordner:** Neue Projekteinstellung `skills.paths` (Liste, Standard `.claude/skills, .agents/skills`). Der Worker liest in jedem Ordner `<name>/SKILL.md` aus dem Standard-Branch. Arbeitsbaum und PR-Branch zählen nie, wie bisher. Bei gleichem Namen gewinnt der erste Ordner der Liste, mit Hinweis im Live-Log.
-- **Bereitstellung:** Das Agent-Plugin legt die Skills dort ab, wo sein Agent sie erwartet (Claude Code: `.claude/skills`), schreibgeschützt. So nutzt auch ein Skill aus `.agents/skills` mit Claude Code.
-- **Anzeige:** Die Zuordnung zeigt je Profil und Projekt, welche Skills im Repo vorhanden sind. Fehlt einer, steht er rot mit Hinweis da; der Lauf übergeht ihn wie heute. Die Auswahl im Profil schlägt die Skills der Projekte vor.
-- **Ausdrücklich aufrufen:** `invokeSkills` erzeugt im Rollenteil die Zeile, die vorhandenen Skills zuerst aufzurufen. Fehlende werden dort nicht genannt.
-- Es gibt keine Skill-Sammlung in Quine selbst. Wer einen Skill in mehreren Projekten will, legt ihn in jedes Repo.
+**a) Projekt-Skills** liegen im Repo des Projekts.
+- **Ordner:** Neue Projekteinstellung `skills.paths` (Liste, Standard `.claude/skills, .agents/skills`). Der Worker liest in jedem Ordner `<name>/SKILL.md` aus dem Standard-Branch. Arbeitsbaum und PR-Branch zählen nie, wie bisher.
+- Gibt es denselben Namen in zwei Ordnern, gewinnt der erste Ordner der Liste, mit Hinweis im Live-Log.
+
+**b) Skill-Sammlung in Quine**, global für alle Projekte, z. B. `egm-brainstorm` oder `spec-kit`.
+- **Hinzufügen** darf nur ein Admin, auf zwei Wegen:
+  - als Upload (Zip oder Ordner);
+  - aus einem Git-Repo. Dann wird der Skill auf einen Commit festgelegt; ein Update ist eine bewusste Handlung mit Diff-Ansicht.
+- **Prüfung beim Hinzufügen:**
+  - `SKILL.md` mit Name und Beschreibung muss vorhanden sein;
+  - höchstens 5 MB und 200 Dateien;
+  - keine Symlinks, keine Pfade außerhalb des Skill-Ordners;
+  - Dateien, die wie Zugangsdaten aussehen, werden abgelehnt.
+
+  Die Web-UI zeigt an, ob der Skill Skripte enthält.
+- **Speicher:** `<dataDir>/skills/<name>/<stand>/`, nur der Server schreibt. Der Worker holt den Stand über die API und prüft ihn per Hash.
+- **Stände:** Jeder Stand bleibt erhalten, bis kein Lauf und kein Profil ihn mehr braucht. Ein Lauf merkt sich Name und Stand.
+- **Export/Import** nimmt die Sammlung mit.
+
+**Vorrang:**
+- Gibt es einen Namen in beiden Quellen, gilt der Projekt-Skill, mit Hinweis im Live-Log. Das Repo ist spezifischer.
+- Ein Profil kann die Quelle festlegen: `quine:<name>` nimmt immer den Skill aus der Sammlung, `repo:<name>` immer den aus dem Repo.
+
+**Gemeinsame Regeln:**
+- **Bereitstellung:** Das Agent-Plugin legt die Skills des Laufs schreibgeschützt dort ab, wo sein Agent sie erwartet (Claude Code: `.claude/skills`). Skripte darin laufen nur in der Sandbox.
+- **Anzeige:** Die Zuordnung und das Profil zeigen je Projekt, welche Skills verfügbar sind und aus welcher Quelle. Fehlende stehen rot da; der Lauf übergeht sie wie heute.
+- **Ausdrücklich aufrufen:** `invokeSkills` erzeugt im Rollenteil die Zeile, die verfügbaren Skills zuerst aufzurufen. Fehlende werden dort nicht genannt.
 
 ### 3. Zuordnung
 
@@ -76,6 +98,7 @@ Jedes Agent-Plugin nennt, was es kann: Modelle (Muster), Aufwand ja/nein, Skills
 
 - **A, Server:** Profile, Zuordnung, `skills.paths` und Abgleich der Skills je Projekt, Übernahme der heutigen Einstellungen, Prompt-Aufbau (Rollenteil, Projektwissen, Zusatz), alle Rollen (auch Rückfrage-Agent, CI-Reparatur, Konfliktlöser, Lernlauf), Profil je Lauf, API (`/api/agent-profiles`, `/api/projects/:id/agent-roles`), Export/Import.
 - **B, Web-UI:** Seite „Agenten“ (Profile, Zuordnung je Projekt) und Profilseite nach dem Entwurf. Texte in `messages/<sprache>/agents.json`.
+- **D, Skill-Sammlung in Quine:** Speicher und Stände, Upload und Git-Quelle mit Festlegung auf einen Commit, Prüfung, API für den Worker, Seite „Skills“ in der Web-UI, Vorrang und `quine:`/`repo:` im Profil. Setzt A voraus, unabhängig von B und C.
 - **C, mehrere Prüfer mit Schwerpunkt:** parallele Prüfer nach der Liste, Schwerpunkt im Ergebnis, Anzeige im Plan-Kommentar. #240 (Skills ausdrücklich aufrufen) wird in A/C übernommen und geschlossen.
 
 ## Nicht Teil dieser Entscheidung
