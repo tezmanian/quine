@@ -93,7 +93,92 @@ export interface PluginSummary {
   secrets?: { name: string; set: boolean }[];
   /** Nur bei auth-Plugins (Aussperr-Schutz): eingeschaltet, wirksam, gibt es einen Admin; älterer Server: fehlt */
   authStatus?: AuthStatus;
+  /** Nur bei Agent-Plugins (`quine-plugin.json`, Entscheidung 0036): was das Plugin kann; fehlt = alles erlaubt */
+  capabilities?: PluginCapabilities;
 }
+
+/** Fähigkeiten eines Agent-Plugins (Entscheidung 0036, Abschnitt 8) */
+export interface PluginCapabilities {
+  /** Muster (RegExp-Quelltext) erlaubter Modellnamen */
+  models?: string[];
+  efforts?: string[];
+  skills?: boolean;
+  subagents?: boolean;
+}
+
+export const AGENT_ROLE_IDS = ["planner", "plan-critic", "answerer", "implementer", "ci-fixer", "conflict-resolver", "reviewer", "learner"] as const;
+export type AgentRoleId = (typeof AGENT_ROLE_IDS)[number];
+export const AGENT_FIELDS = ["name", "plugin", "model", "effort", "focus", "prompt", "skills", "invokeSkills", "subagents", "maxSubagents", "enabled"] as const;
+export type AgentField = (typeof AGENT_FIELDS)[number];
+
+/** Vererbbare Felder eines Agenten (wirksame Werte bzw. Standard einer Rolle) */
+export interface AgentFields {
+  name: string;
+  plugin: string;
+  model: string;
+  effort: "" | "low" | "medium" | "high";
+  focus: string;
+  prompt: string;
+  skills: string;
+  invokeSkills: boolean;
+  subagents: "off" | "on";
+  maxSubagents: number;
+  enabled: boolean;
+}
+
+/** Abgleich der Skills eines Agenten mit dem Repo des Projekts (Stand des zuletzt gelaufenen Jobs) */
+export interface SkillsCheck {
+  available: string[];
+  missing: string[];
+  /** false: noch kein Job hat die Skills des Repos gemeldet */
+  known: boolean;
+  checkedAt?: string;
+}
+
+/** Kosten eines Agenten (0035); der Server liefert sie noch nicht, die Web-UI zeigt sie nur, wenn sie da sind */
+export interface AgentUsage {
+  costUsd?: number;
+  tokens?: number;
+  runs?: number;
+}
+
+/** Wirksamer Agent eines Projekts (`GET /api/projects/:id/agents`) */
+export interface AgentView extends AgentFields {
+  id: string;
+  role: AgentRoleId;
+  hash: string;
+  /** Felder, die das Projekt überschreibt („angepasst“) */
+  overridden: AgentField[];
+  skillsCheck?: SkillsCheck;
+  usage?: AgentUsage;
+}
+
+/** Vom Server ignorierte Felder (Plugin kann sie nicht), mit Grund */
+export interface IgnoredField {
+  agentId: string;
+  field: AgentField;
+  reason: string;
+}
+
+export interface AgentsView {
+  projectId: string;
+  /** true: eigene Liste fehlt, es gelten die Standards */
+  inherited: boolean;
+  agents: AgentView[];
+  skillSources: { paths: string[]; names: string[] };
+  defaults: Record<AgentRoleId, AgentFields>;
+  problems: string[];
+  ignored?: IgnoredField[];
+}
+
+export interface AgentDefaultsView {
+  defaults: Record<AgentRoleId, AgentFields>;
+  roles: AgentRoleId[];
+  ignored?: IgnoredField[];
+}
+
+/** Eintrag der Liste eines Projekts: Kennung, Rolle und nur die überschriebenen Felder */
+export type ProjectAgentEntry = { id: string; role: AgentRoleId } & Partial<AgentFields>;
 
 export interface AuthStatus {
   enabled: boolean;

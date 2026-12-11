@@ -2,7 +2,7 @@ import "server-only";
 import { ServerError, serverFetch } from "./server-client";
 import type { MainRedAlert } from "./auto-merge";
 import type { ApiTokenView, CreatedApiToken } from "./api-tokens";
-import type { MeView, Plan, ProviderInfo, SessionResult, StartLoginResult, UserName, UserView, UserRoleName, PluginConfigView, PluginSummary, Project, Run, RunHistory, RunReview, RunView, PlanReviewView, ProjectSettingsView, FlakyTestEntry, LearningOverview, SettingsHistoryEntry, SettingsView, TaskView, ClarificationView, OneTimePasswordResult, WorkerAssignment, QueueView } from "./types";
+import type { MeView, Plan, ProviderInfo, SessionResult, StartLoginResult, UserName, UserView, UserRoleName, PluginConfigView, PluginSummary, Project, Run, RunHistory, RunReview, RunView, PlanReviewView, ProjectSettingsView, FlakyTestEntry, LearningOverview, SettingsHistoryEntry, SettingsView, TaskView, ClarificationView, OneTimePasswordResult, AgentDefaultsView, AgentFields, AgentRoleId, AgentsView, ProjectAgentEntry, AgentField, WorkerAssignment, QueueView } from "./types";
 
 const enc = encodeURIComponent;
 
@@ -132,3 +132,19 @@ export const listApiTokens = (): Promise<ApiTokenView[]> => serverFetch("/api/ap
 export const createApiToken = (body: { name: string; role: UserRoleName; expiresInDays: number }): Promise<CreatedApiToken> =>
   serverFetch("/api/api-tokens", { method: "POST", body });
 export const revokeApiToken = (id: string): Promise<void> => serverFetch(`/api/api-tokens/${enc(id)}`, { method: "DELETE" });
+
+/** Standards der Agenten je Rolle (Entscheidung 0036) */
+export const getAgentDefaults = (): Promise<AgentDefaultsView> => serverFetch("/api/agent-defaults");
+export const putAgentDefaults = (defaults: Partial<Record<AgentRoleId, Partial<AgentFields>>>): Promise<AgentDefaultsView> =>
+  serverFetch("/api/agent-defaults", { method: "PUT", body: { defaults } });
+/** Agenten eines Projekts mit Vererbung, Skill-Abgleich und Hinweisen */
+export const getProjectAgents = (projectId: string): Promise<AgentsView> => serverFetch(`/api/projects/${enc(projectId)}/agents`);
+/** Ersetzt die ganze Liste des Projekts (Reihenfolge, Überschreibungen) */
+export const putProjectAgents = (projectId: string, agents: ProjectAgentEntry[]): Promise<AgentsView> =>
+  serverFetch(`/api/projects/${enc(projectId)}/agents`, { method: "PUT", body: { agents } });
+export const addProjectAgent = (projectId: string, body: { agent: ProjectAgentEntry } | { copyFrom: { projectId: string; agentId: string }; id?: string }): Promise<AgentsView> =>
+  serverFetch(`/api/projects/${enc(projectId)}/agents`, { method: "POST", body });
+export const resetProjectAgent = (projectId: string, agentId: string, fields: AgentField[]): Promise<AgentsView> =>
+  serverFetch(`/api/projects/${enc(projectId)}/agents/${enc(agentId)}/reset`, { method: "POST", body: { fields } });
+export const deleteProjectAgent = (projectId: string, agentId: string): Promise<AgentsView> =>
+  serverFetch(`/api/projects/${enc(projectId)}/agents/${enc(agentId)}`, { method: "DELETE" });
