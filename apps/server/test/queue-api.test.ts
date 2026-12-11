@@ -72,6 +72,17 @@ describe("GET /api/queue und waitReason", () => {
     expect(view.waitReason?.params).toMatchObject({ dependencies: [{ id: first.id, title: "erst" }] });
   });
 
+  it("vergebener Job (eigener queued-Lauf) bei maxParallelRuns 1: wartet auf Worker, nicht project-limit", async () => {
+    const h = await setup();
+    const p = await h.project({ maxParallelRuns: 1 });
+    const t = await h.task(p.id, { title: "Job vergeben" });
+    await h.quine.storage.runs.insert({ id: "run-eigen", taskId: t.id, phase: "build", agent: "fake", status: "queued" });
+    const reason = async () => (await h.api<TaskView>("GET", `/api/tasks/${t.id}`)).json.waitReason;
+    expect((await reason())?.code).toBe("no-worker");
+    await report(h, "w1", 1, [{ jobId: "j1", runId: "r1", taskId: "andere", kind: "build", startedAt: "2026-01-01T00:00:00Z" }]);
+    expect((await reason())?.code).toBe("no-worker-free");
+  });
+
   it("ist für viewer lesbar", async () => {
     const h = await setup();
     expect((await h.api("GET", "/api/queue")).status).toBe(200);

@@ -84,11 +84,14 @@ export function createReadModel(quine: Quine): {
         }
         if (!isDependencySatisfied(task, dep, new Set(ticketCompleted(task.id, id) ? [id] : []))) openDependencies.push({ id, title: dep.title, status: dep.status });
       }
+      const runs = await storage.runs.list({ taskId: task.id });
+      // Der eigene queued-Lauf (Job vergeben) belegt einen Platz, hält die Aufgabe aber nicht auf: wie in worker-service nicht mitzählen
+      const own = runs.find((r) => r.status === "queued");
       const reason = waitReasonOf({
         task,
         project,
-        runs: await storage.runs.list({ taskId: task.id }),
-        projectLoad: load.get(task.projectId) ?? 0,
+        runs,
+        projectLoad: own ? await quine.scheduler.occupied(storage, task.projectId, own.id) : (load.get(task.projectId) ?? 0),
         projectPaused: pausedDef ? quine.settings.resolve(pausedDef, project.id).value : false,
         taskPaused: quine.taskPauses.isPaused(task.id),
         allowedWorkers: quine.settings.allowedWorkers(project.id),
