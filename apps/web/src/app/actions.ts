@@ -374,6 +374,15 @@ export async function resetSettingAction(_prev: ActionState | undefined, form: F
   return { ok: true, message: await tr("actions.resetDone") };
 }
 
+/** Vorschau der Branch-Vorlage für das Feld `scm.branchTemplate`; Fehler (z. B. API nicht erreichbar) werden zu einem Hinweis */
+export async function previewBranchAction(projectId: string, template: string): Promise<api.BranchPreview> {
+  try {
+    return await api.previewBranchTemplate(projectId, template);
+  } catch {
+    return { ok: false, error: await tr("settings.branchPreview.unavailable") };
+  }
+}
+
 /**
  * Speichert die Einstellungen eines Projekts (Entscheidung 0021, Baustein A): Registerwerte (Feldname = Schlüssel) und, im
  * Abschnitt „Allgemein“, die Projektfelder. `projectId` kommt als verstecktes Feld; `reset` setzt nur den genannten Wert zurück.
