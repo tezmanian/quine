@@ -11,7 +11,7 @@ import type { RunHistory } from "./run-history.js";
 import { latestPullRequest, type PullRequestRef, type PullRequests } from "./pull-requests.js";
 import type { LearnerClaim, LearnerJob, Learning } from "./learning.js";
 import type { LearningMode } from "./learning-events.js";
-import { reviewResultSchema, type ReviewAgent, type ReviewResult } from "./review-agent.js";
+import { reviewResultSchema, type ReviewAgent, type ReviewCi, type ReviewResult } from "./review-agent.js";
 import { planReviewResultSchema, type PlanReviewResult, type PlanReviews, type Revision } from "./plan-review.js";
 import { parseQuestionsFile, type ClarificationClaim, type Clarifications } from "./clarifications.js";
 import { workerMayServe, IN_PROGRESS, JOB_KINDS, STATUS_FOR_KIND, isJobKind, type JobKind, type Scheduler } from "./scheduler.js";
@@ -131,7 +131,7 @@ export interface ClaimResult {
   /** Nur bei build-Jobs zur Reparatur der roten CI: Kopf-Commit und Log-Auszüge der fehlgeschlagenen Läufe */
   fix?: Fix;
   /** Nur bei review-Jobs: der Commit, der geprüft wird, und der Basis-Branch des Pull Requests */
-  review?: { headSha: string; base: string };
+  review?: { headSha: string; base: string; ci?: ReviewCi };
   /** Nur bei plan-review-Jobs: der Plan (der jüngste in `plans`), die Nummer des Prüfers (1..critics, `critics` insgesamt) und die Runde */
   planReview?: { planId: Id; critic: number; critics: number; round: number };
   /** Nur bei plan-Jobs einer Überarbeitung: die Befunde der Prüfer der letzten Runde (fremder Text, nur als Daten verwenden) */
@@ -200,7 +200,7 @@ export interface WorkerServiceDeps {
   /** Merkt Modell und Aufwand je Lauf für die Laufkarte; ohne: nichts */
   runAgents?: Pick<RunAgentStore, "set">;
   /** Review-Agent (Entscheidung 0022, Baustein C); ohne: keine review-Jobs, keine Reaktion auf geöffnete PRs */
-  review?: Pick<ReviewAgent, "notePush" | "begin" | "complete" | "baseOf">;
+  review?: Pick<ReviewAgent, "notePush" | "begin" | "complete" | "baseOf"> & Partial<Pick<ReviewAgent, "ciFor">>;
   /** Ist das Projekt pausiert (`project.paused`)? Dann werden fällige Jobs seiner Aufgaben zurückgestellt; ohne: nie */
   paused?: (projectId: Id) => boolean;
   /** Planung mit Prüfern (Entscheidung 0029, Baustein C); ohne: kein Prüfer-Ablauf */
@@ -264,6 +264,11 @@ export class WorkerService {
       const fix = step.result.fix;
       // Der Job hat den Auftrag im Payload: ihn jetzt aus ci.json räumen (idempotent über die Nummer des Versuchs).
       const review = step.result.review;
+      // CI-Ergebnis des Kopfs als Daten für den Reviewer: außerhalb der Transaktion, best effort (scheitert nie den Job).
+      if (review && this.deps.review?.ciFor) {
+        const ci = await this.deps.review.ciFor(step.result.project, review.headSha).catch(() => undefined);
+        if (ci) step.result.review = { ...review, ci };
+      }
       // Der Commit ist vergeben: Er wird nicht noch einmal eingestellt (auch nicht, wenn der Job scheitert).
       if (review) await this.deps.review?.begin(step.result.task.id, review.headSha).catch((error: unknown) => this.deps.log.warn("review-agent.json: Merker konnte nicht gesetzt werden", { message: error instanceof Error ? error.message : String(error) }));
       // Der Prüfer-Job ist vergeben: nicht noch einmal einstellen (auch nicht, wenn der Job scheitert).
