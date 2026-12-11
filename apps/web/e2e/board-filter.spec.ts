@@ -31,7 +31,7 @@ test("Filter „Blockiert“ zeigt nur blockierte Karten", async ({ page, reques
   };
 
   // Nur dieses Projekt: andere e2e-Tests hinterlassen eigene blockierte Aufgaben.
-  await page.goto(`/?project=${projectId}`);
+  await page.goto(`/board?project=${projectId}`);
   const blocked = page.getByTestId("filter-blocked");
   await expect(page.getByTestId("filter-all")).toHaveAttribute("aria-pressed", "true");
   await blocked.click();

@@ -65,7 +65,7 @@ export function boardHref(query: Partial<BoardQuery>): string {
   if (query.filter && query.filter !== "all") p.set("filter", query.filter);
   if (query.status) p.set("status", query.status);
   const s = p.toString();
-  return s === "" ? "/" : `/?${s}`;
+  return s === "" ? "/board" : `/board?${s}`;
 }
 
 /** Link für einen Filterknopf: behält Projekt und Suche, entfernt die Spalte. */
