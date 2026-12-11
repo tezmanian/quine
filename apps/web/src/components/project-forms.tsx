@@ -10,12 +10,13 @@ import { Label } from "@/components/ui/label";
 import { useT } from "@/i18n/provider";
 import { AUTOMATIONS, automationLabel } from "@/lib/status";
 import type { ProjectSettingsView } from "@/lib/types";
+import { FieldHelp, LabelWithHelp, helpId } from "./field-help";
 import { FormFeedback } from "./form-feedback";
 
 function AutomationSelect({ id, name, defaultValue }: { id: string; name: string; defaultValue: string }) {
   const t = useT();
   return (
-    <NativeSelect id={id} name={name} defaultValue={defaultValue}>
+    <NativeSelect id={id} name={name} defaultValue={defaultValue} aria-describedby={helpId(id)}>
       {AUTOMATIONS.map((value) => (
         <option key={value} value={value}>
           {automationLabel(value, t)}
@@ -30,7 +31,7 @@ function TrackerSelect({ id, trackerPlugins, defaultValue }: { id: string; track
   const t = useT();
   const options = defaultValue !== "" && !trackerPlugins.includes(defaultValue) ? [defaultValue, ...trackerPlugins] : trackerPlugins;
   return (
-    <NativeSelect id={id} name="trackerPlugin" defaultValue={defaultValue}>
+    <NativeSelect id={id} name="trackerPlugin" defaultValue={defaultValue} aria-describedby={helpId(id)}>
       <option value="">{t("projects.noTracker")}</option>
       {options.map((p) => (
         <option key={p} value={p}>
@@ -49,18 +50,24 @@ export function CreateProjectForm({ scmPlugins, trackerPlugins }: { scmPlugins: 
   return (
     <form action={action} className="space-y-3" data-testid="create-project">
       <div className="space-y-1">
-        <Label htmlFor="name">{t("projects.form.name")}</Label>
-        <Input id="name" name="name" required placeholder={t("projects.form.namePlaceholder")} />
+        <LabelWithHelp help={<FieldHelp id={helpId("name")}>{t("projects.help.name")}</FieldHelp>}>
+          <Label htmlFor="name">{t("projects.form.name")}</Label>
+        </LabelWithHelp>
+        <Input id="name" name="name" required placeholder={t("projects.form.namePlaceholder")} aria-describedby={helpId("name")} />
       </div>
       <div className="space-y-1">
-        <Label htmlFor="repoUrl">{t("projects.form.repoUrl")}</Label>
-        <Input id="repoUrl" name="repoUrl" required placeholder={t("projects.form.repoUrlPlaceholder")} />
+        <LabelWithHelp help={<FieldHelp id={helpId("repoUrl")}>{t("projects.help.repoUrl")}</FieldHelp>}>
+          <Label htmlFor="repoUrl">{t("projects.form.repoUrl")}</Label>
+        </LabelWithHelp>
+        <Input id="repoUrl" name="repoUrl" required placeholder={t("projects.form.repoUrlPlaceholder")} aria-describedby={helpId("repoUrl")} />
         <p className="text-xs text-muted-foreground">{t("projects.form.repoUrlHint")}</p>
       </div>
       <div className="space-y-1">
-        <Label htmlFor="scmPlugin">{t("projects.form.scmPlugin")}</Label>
+        <LabelWithHelp help={<FieldHelp id={helpId("scmPlugin")}>{t("projects.help.scmPlugin")}</FieldHelp>}>
+          <Label htmlFor="scmPlugin">{t("projects.form.scmPlugin")}</Label>
+        </LabelWithHelp>
         {scmPlugins.length > 0 ? (
-          <NativeSelect id="scmPlugin" name="scmPlugin" defaultValue={scmPlugins[0]}>
+          <NativeSelect id="scmPlugin" name="scmPlugin" defaultValue={scmPlugins[0]} aria-describedby={helpId("scmPlugin")}>
             {scmPlugins.map((p) => (
               <option key={p} value={p}>
                 {p}
@@ -68,28 +75,33 @@ export function CreateProjectForm({ scmPlugins, trackerPlugins }: { scmPlugins: 
             ))}
           </NativeSelect>
         ) : (
-          <Input id="scmPlugin" name="scmPlugin" required placeholder="@quine/plugin-scm-github" />
+          <Input id="scmPlugin" name="scmPlugin" required placeholder="@quine/plugin-scm-github" aria-describedby={helpId("scmPlugin")} />
         )}
       </div>
       <div className="space-y-1">
-        <Label htmlFor="automation">{t("projects.level")}</Label>
+        <LabelWithHelp help={<FieldHelp id={helpId("automation")}>{t("projects.help.automation")}</FieldHelp>}>
+          <Label htmlFor="automation">{t("projects.level")}</Label>
+        </LabelWithHelp>
         <AutomationSelect id="automation" name="automation" defaultValue="suggest" />
       </div>
       <div className="space-y-1">
-        <Label htmlFor="trackerPlugin">{t("projects.ticketSystem")}</Label>
+        <LabelWithHelp help={<FieldHelp id={helpId("trackerPlugin")}>{t("projects.help.trackerPlugin")}</FieldHelp>}>
+          <Label htmlFor="trackerPlugin">{t("projects.ticketSystem")}</Label>
+        </LabelWithHelp>
         <TrackerSelect id="trackerPlugin" trackerPlugins={trackerPlugins} defaultValue="" />
         <p className="text-xs text-muted-foreground">{t("projects.form.trackerHint")}</p>
       </div>
       <div className="space-y-1">
-        <Label htmlFor="intakeLabel">{t("projects.form.intakeLabel")}</Label>
-        <Input id="intakeLabel" name="intakeLabel" defaultValue="quine" />
+        <LabelWithHelp help={<FieldHelp id={helpId("intakeLabel")}>{t("projects.help.intakeLabel")}</FieldHelp>}>
+          <Label htmlFor="intakeLabel">{t("projects.form.intakeLabel")}</Label>
+        </LabelWithHelp>
+        <Input id="intakeLabel" name="intakeLabel" defaultValue="quine" aria-describedby={helpId("intakeLabel")} />
       </div>
       <div className="space-y-1">
-        <Label htmlFor="maxParallelRuns">{t("projects.parallelRuns")}</Label>
-        <Input id="maxParallelRuns" name="maxParallelRuns" type="number" min={1} max={100} defaultValue={2} aria-describedby="maxParallelRuns-help" />
-        <p id="maxParallelRuns-help" className="text-xs text-muted-foreground" data-testid="parallel-runs-help">
-          {t("projects.parallelRunsHelp")}
-        </p>
+        <LabelWithHelp help={<FieldHelp id={helpId("maxParallelRuns")}>{t("projects.parallelRunsHelp")}</FieldHelp>}>
+          <Label htmlFor="maxParallelRuns">{t("projects.parallelRuns")}</Label>
+        </LabelWithHelp>
+        <Input id="maxParallelRuns" name="maxParallelRuns" type="number" min={1} max={100} defaultValue={2} aria-describedby={helpId("maxParallelRuns")} />
       </div>
       <FormFeedback state={state} />
       <Button type="submit" disabled={pending}>
@@ -108,26 +120,33 @@ export function ProjectGeneralFields({ project, trackerPlugins }: { project: Pro
   return (
     <div className="grid gap-3 sm:grid-cols-2" data-testid="project-general">
       <div className="space-y-1">
-        <Label htmlFor="project-name">{t("projects.form.name")}</Label>
-        <Input id="project-name" name="name" required defaultValue={project.name} />
+        <LabelWithHelp help={<FieldHelp id={helpId("project-name")}>{t("projects.help.name")}</FieldHelp>}>
+          <Label htmlFor="project-name">{t("projects.form.name")}</Label>
+        </LabelWithHelp>
+        <Input id="project-name" name="name" required defaultValue={project.name} aria-describedby={helpId("project-name")} />
       </div>
       <div className="space-y-1">
-        <Label htmlFor="project-automation">{t("projects.level")}</Label>
+        <LabelWithHelp help={<FieldHelp id={helpId("project-automation")}>{t("projects.help.automation")}</FieldHelp>}>
+          <Label htmlFor="project-automation">{t("projects.level")}</Label>
+        </LabelWithHelp>
         <AutomationSelect id="project-automation" name="automation" defaultValue={project.automation} />
       </div>
       <div className="space-y-1">
-        <Label htmlFor="project-max">{t("projects.parallelRuns")}</Label>
-        <Input id="project-max" name="maxParallelRuns" type="number" min={1} max={100} defaultValue={project.maxParallelRuns} aria-describedby="project-max-help" />
-        <p id="project-max-help" className="text-xs text-muted-foreground" data-testid="parallel-runs-help">
-          {t("projects.parallelRunsHelp")}
-        </p>
+        <LabelWithHelp help={<FieldHelp id={helpId("project-max")}>{t("projects.parallelRunsHelp")}</FieldHelp>}>
+          <Label htmlFor="project-max">{t("projects.parallelRuns")}</Label>
+        </LabelWithHelp>
+        <Input id="project-max" name="maxParallelRuns" type="number" min={1} max={100} defaultValue={project.maxParallelRuns} aria-describedby={helpId("project-max")} />
       </div>
       <div className="space-y-1">
-        <Label htmlFor="project-label">{t("projects.form.intakeLabel")}</Label>
-        <Input id="project-label" name="intakeLabel" required defaultValue={project.intakeLabel} />
+        <LabelWithHelp help={<FieldHelp id={helpId("project-label")}>{t("projects.help.intakeLabel")}</FieldHelp>}>
+          <Label htmlFor="project-label">{t("projects.form.intakeLabel")}</Label>
+        </LabelWithHelp>
+        <Input id="project-label" name="intakeLabel" required defaultValue={project.intakeLabel} aria-describedby={helpId("project-label")} />
       </div>
       <div className="space-y-1">
-        <Label htmlFor="project-tracker">{t("projects.ticketSystem")}</Label>
+        <LabelWithHelp help={<FieldHelp id={helpId("project-tracker")}>{t("projects.help.trackerPlugin")}</FieldHelp>}>
+          <Label htmlFor="project-tracker">{t("projects.ticketSystem")}</Label>
+        </LabelWithHelp>
         <TrackerSelect id="project-tracker" trackerPlugins={trackerPlugins} defaultValue={project.trackerPlugin ?? ""} />
       </div>
     </div>

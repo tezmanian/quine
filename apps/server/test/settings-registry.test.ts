@@ -36,14 +36,14 @@ describe("Register: neue Einstellung nur per Eintrag", () => {
     expect(entry).not.toHaveProperty("schema");
     expect(r.json.global["test.retries"]).toEqual({ ui: null, default: 3 });
     expect(r.json.global).not.toHaveProperty("test.budget"); // nur je Projekt
-    expect(r.json.sections.map((s) => s.id)).toEqual(["worker", "snapshot", "checks", "sandbox", "ci", "security", "deps", "decisions", "review", "planning", "prompts", "skills", "merge", "board"]);
+    expect(r.json.sections.map((s) => s.id)).toEqual(["worker", "snapshot", "checks", "sandbox", "ci", "security", "deps", "decisions", "review", "planning", "prompts", "skills", "merge", "workers", "board"]);
   });
 
   it("erscheint in GET /api/projects/:id/settings, PATCH prüft Grenzen und setzt mit null zurück", async () => {
     const h = await setup({ settingsRegistry: registry });
     const p = await h.project();
     const get = await h.api<ProjectSettings>("GET", `/api/projects/${p.id}/settings`);
-    expect(get.json.settings.map((s) => s.key)).toEqual(["snapshot.intervalMs", "snapshot.retentionDays", "snapshot.retentionDaysFailed", "snapshot.cleanup", "checks.mode", "checks.command", "checks.maxRounds", "checks.timeoutMinutes", "sandbox.setupCommand", "sandbox.setupTimeoutMinutes", "sandbox.setupFor", "ci.maxFixAttempts", "fix.maxRuns", "conflicts.autoResolve", "secrets.patterns", "project.paused", "deps.planEarly", "decisions.record", "decisions.path", "prompts.planner", "prompts.implementer", "prompts.reviewer", "prompts.plan-critic", "skills.planner", "skills.implementer", "skills.reviewer", "skills.plan-critic", "planning.critics", "planning.threshold", "planning.maxRounds", "planning.autoApprove.autopilot", "planning.autoApprove.semiAuto", "planning.alwaysHuman", "review.agent", "review.changes", "review.fixRounds", "merge.auto", "merge.maxPerDay", "merge.alwaysHuman", "board.archiveAfterDays", "board.maxCards", "board.archive.done", "board.archive.failed", "board.archive.cancelled", "board.archive.rejected", "test.retries", "test.budget"]);
+    expect(get.json.settings.map((s) => s.key)).toEqual(["snapshot.intervalMs", "snapshot.retentionDays", "snapshot.retentionDaysFailed", "snapshot.cleanup", "checks.mode", "checks.command", "checks.maxRounds", "checks.timeoutMinutes", "sandbox.setupCommand", "sandbox.setupTimeoutMinutes", "sandbox.setupFor", "ci.maxFixAttempts", "ci.foreignRerun", "ci.packageDirs", "fix.maxRuns", "conflicts.autoResolve", "secrets.patterns", "project.paused", "deps.planEarly", "decisions.record", "decisions.path", "prompts.planner", "prompts.implementer", "prompts.reviewer", "prompts.plan-critic", "skills.planner", "skills.implementer", "skills.reviewer", "skills.plan-critic", "planning.critics", "planning.threshold", "planning.maxRounds", "planning.autoApprove.autopilot", "planning.autoApprove.semiAuto", "planning.alwaysHuman", "review.agent", "review.changes", "review.fixRounds", "merge.auto", "merge.maxPerDay", "merge.alwaysHuman", "workers.allowed", "board.archiveAfterDays", "board.maxCards", "board.archive.done", "board.archive.failed", "board.archive.cancelled", "board.archive.rejected", "test.retries", "test.budget"]);
 
     for (const [value, text] of [[1, "mindestens 2"], [6, "höchstens 5"], [2.5, "ganze Zahl"], ["3", "muss eine Zahl sein"]] as const) {
       const bad = await h.api<ErrorReply>("PATCH", `/api/projects/${p.id}/settings`, { "test.retries": value });
@@ -250,7 +250,7 @@ describe("GET/PATCH /api/projects/:id/settings", () => {
     const r = await h.api<ProjectSettings>("GET", `/api/projects/${p.id}/settings`);
     expect(r.status).toBe(200);
     expect(r.json.project).toEqual({ name: "Alpha", automation: "autopilot", intakeLabel: "bitte", trackerPlugin: null, maxParallelRuns: 5 });
-    expect(r.json.settings.map((s) => s.key)).toEqual(["snapshot.intervalMs", "snapshot.retentionDays", "snapshot.retentionDaysFailed", "snapshot.cleanup", "checks.mode", "checks.command", "checks.maxRounds", "checks.timeoutMinutes", "sandbox.setupCommand", "sandbox.setupTimeoutMinutes", "sandbox.setupFor", "ci.maxFixAttempts", "fix.maxRuns", "conflicts.autoResolve", "secrets.patterns", "project.paused", "deps.planEarly", "decisions.record", "decisions.path", "prompts.planner", "prompts.implementer", "prompts.reviewer", "prompts.plan-critic", "skills.planner", "skills.implementer", "skills.reviewer", "skills.plan-critic", "planning.critics", "planning.threshold", "planning.maxRounds", "planning.autoApprove.autopilot", "planning.autoApprove.semiAuto", "planning.alwaysHuman", "review.agent", "review.changes", "review.fixRounds", "merge.auto", "merge.maxPerDay", "merge.alwaysHuman", "board.archiveAfterDays", "board.maxCards", "board.archive.done", "board.archive.failed", "board.archive.cancelled", "board.archive.rejected"]); // worker.* nur global
+    expect(r.json.settings.map((s) => s.key)).toEqual(["snapshot.intervalMs", "snapshot.retentionDays", "snapshot.retentionDaysFailed", "snapshot.cleanup", "checks.mode", "checks.command", "checks.maxRounds", "checks.timeoutMinutes", "sandbox.setupCommand", "sandbox.setupTimeoutMinutes", "sandbox.setupFor", "ci.maxFixAttempts", "ci.foreignRerun", "ci.packageDirs", "fix.maxRuns", "conflicts.autoResolve", "secrets.patterns", "project.paused", "deps.planEarly", "decisions.record", "decisions.path", "prompts.planner", "prompts.implementer", "prompts.reviewer", "prompts.plan-critic", "skills.planner", "skills.implementer", "skills.reviewer", "skills.plan-critic", "planning.critics", "planning.threshold", "planning.maxRounds", "planning.autoApprove.autopilot", "planning.autoApprove.semiAuto", "planning.alwaysHuman", "review.agent", "review.changes", "review.fixRounds", "merge.auto", "merge.maxPerDay", "merge.alwaysHuman", "workers.allowed", "board.archiveAfterDays", "board.maxCards", "board.archive.done", "board.archive.failed", "board.archive.cancelled", "board.archive.rejected"]); // worker.* nur global
   });
 
   it("ändert Projektfelder über updateProject und Registerwerte in einem Aufruf", async () => {
@@ -541,20 +541,20 @@ describe("review.fixRounds: Zahl 0–3 (Entscheidung 0027, Baustein C)", () => {
 describe("review.changes: Typ choice (Entscheidung 0027, Baustein B)", () => {
   const def = REGISTRY.find((e) => e.key === "review.changes")!;
 
-  it("steht im Register: Typ choice, nur je Projekt, Standard replan, Optionen replan/fix, Abschnitt review", async () => {
+  it("steht im Register: Typ choice, nur je Projekt, Standard replan, Optionen replan/fix/auto, Abschnitt review", async () => {
     const h = await setup();
     const r = await h.api<SettingsView>("GET", "/api/settings");
-    expect(r.json.registry.find((e) => e.key === "review.changes")).toMatchObject({ scope: "project", type: "choice", default: "replan", options: ["replan", "fix"], section: "review" });
+    expect(r.json.registry.find((e) => e.key === "review.changes")).toMatchObject({ scope: "project", type: "choice", default: "replan", options: ["replan", "fix", "auto"], section: "review" });
     expect(r.json.global).not.toHaveProperty("review.changes");
   });
 
-  it("ungültiger Wert: 400; fix setzen und zurücksetzen", async () => {
-    const h = await setup();
+  it("ungültiger Wert: 400; fix setzen und zurücksetzen; neue Projekte starten mit auto", async () => {
+    const h = await setup({ seedProjectDefaults: true });
     const p = await h.project();
     const bad = await h.api<ErrorReply>("PATCH", `/api/projects/${p.id}/settings`, { "review.changes": "nein" });
     expect(bad.status).toBe(400);
-    expect(bad.json.error.message).toContain("review.changes muss replan oder fix sein");
-    expect(h.quine.settings.resolve(def, p.id)).toEqual({ value: "replan", source: "default" });
+    expect(bad.json.error.message).toContain("review.changes muss replan, fix oder auto sein");
+    expect(h.quine.settings.resolve(def, p.id)).toEqual({ value: "auto", source: "project" }); // neue Projekte starten mit auto
     expect((await h.api("PATCH", `/api/projects/${p.id}/settings`, { "review.changes": "fix" })).status).toBe(200);
     expect(h.quine.settings.resolve(def, p.id)).toEqual({ value: "fix", source: "project" });
   });

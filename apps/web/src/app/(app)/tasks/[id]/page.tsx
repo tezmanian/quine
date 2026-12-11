@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { WorkerAssignmentHint } from "@/components/worker-assignment-hint";
 import { notFound } from "next/navigation";
 import { JobRuntime } from "@/components/job-runtime";
 import { LastRun } from "@/components/last-run";
@@ -30,6 +31,9 @@ import { displayUser } from "@/lib/user-names";
 export const dynamic = "force-dynamic";
 
 const chipClass = "inline-flex items-center rounded-md px-2 py-0.5 text-xs font-medium";
+
+/** Stati, in denen die Aufgabe auf einen Job wartet (nur dann zählt der Hinweis „Kein zugewiesener Worker erreichbar“) */
+const WAITING_FOR_WORKER: ReadonlySet<string> = new Set(["planning", "queued", "in-review"]);
 
 export default async function TaskPage({ params }: { params: Promise<{ id: string }> }) {
   const ctx = await getT();
@@ -119,6 +123,7 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
           </div>
         </div>
         <TaskPause taskId={id} paused={task.paused ? { at: format.dateTime(task.paused.at), by: task.paused.by } : undefined} canPause={canPauseTask(task)} />
+        {WAITING_FOR_WORKER.has(task.status) && <WorkerAssignmentHint assignment={task.workerAssignment} scope="task" />}
         <TaskSteps steps={steps} />
         {task.status === "in-review" && <AutoMergeHint blocker={task.autoMerge} />}
         {task.body.trim() !== "" && <p className="whitespace-pre-wrap text-sm">{task.body}</p>}

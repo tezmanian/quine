@@ -7,6 +7,7 @@ const LOCAL_PLUGIN = "@quine/plugin-auth-local";
 import { AutoMerge } from "./auto-merge.js";
 import { WIP_CLEANUP_DELAY_MS, WIP_CLEANUP_INTERVAL_MS, WipCleanup } from "./wip-cleanup.js";
 import { CiRepair } from "./ci-repair.js";
+import { FlakyTests } from "./flaky-tests.js";
 import { DependencyIgnoreLog } from "./dependency-ignore-log.js";
 import { Conflicts } from "./conflicts.js";
 import { loadConfig, type Env, type ServerConfig } from "./config.js";
@@ -46,6 +47,8 @@ export interface QuineOptions {
   now?: () => Date;
   /** Neue Aufgaben gehen sofort von `new` über `triage` nach `planning` (Standard `true`, Phase 1 hat keinen Triage-Agenten). */
   autoTriage?: boolean;
+  /** Neue Projekte bekommen `review.changes = auto` (Standard: an); Tests schalten es aus, damit leere Projektwerte leer bleiben */
+  seedProjectDefaults?: boolean;
   /** Register der Einstellungen (Standard: `REGISTRY`); Tests erweitern es um eigene Einträge. */
   settingsRegistry?: readonly SettingDef[];
   /** Ausgabe der Konsole für Einmalpasswörter (Standard: `process.stdout`). Nie der Logger, nie die Logdatei, nie ein Ereignis. */
@@ -79,6 +82,8 @@ export interface Quine {
   conflicts: Conflicts;
   /** CI-Reparatur und Nachbesserungsaufträge (`<dataDir>/ci.json`) */
   ci: CiRepair;
+  /** Bekannte Wackler je Projekt (flaky.json) */
+  flaky: FlakyTests;
   /** Verlauf des Ignorierens von Abhängigkeiten (`<dataDir>/ignored-dependencies.json`, Entscheidung 0028) */
   ignoreLog: DependencyIgnoreLog;
   /** Pause einzelner Aufgaben (`<dataDir>/task-pause.json`); kein Teil der Datenbank */
@@ -278,7 +283,8 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   });
   const scm = new ScmRegistry(host);
   const trackers = new TrackerRegistry(host);
-  const ci = new CiRepair({ uow, workflow, settings, trackers, dataDir: config.dataDir, now, log });
+  const flaky = new FlakyTests({ dataDir: config.dataDir, now, log });
+  const ci = new CiRepair({ uow, workflow, settings, trackers, dataDir: config.dataDir, now, log, flaky });
   const review = new ReviewFeedbackIntake({ uow, trackers, dataDir: config.dataDir, now, log, ci, settings });
   const conflicts = new Conflicts({ uow, ci, settings, scm, log });
   const pullRequests = new PullRequests({ uow, workflow, scm, config, log, reportError: (error, source) => reportError(error, source), ci, review, conflicts });
@@ -319,10 +325,12 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   await taskPauses.load();
   await taskPauses.prune(async (id) => (await storage.tasks.get(id)) !== undefined);
   scheduler.setIsTaskPaused((id) => taskPauses.isPaused(id));
+  const allowedWorkers = (projectId: string): string[] => settings.allowedWorkers(projectId);
+  scheduler.setAllowedWorkers(allowedWorkers);
   // Planung mit Prüfern (Entscheidung 0029, Baustein C): Zustand in plan-review.json, Jobs der Phase plan-review
   const planReviews = new PlanReviews({ uow, settings, workflow, dataDir: config.dataDir, now, log });
   scheduler.setPlanReviewSource(planReviews);
-  const worker = new WorkerService({ uow, scheduler, planReviews, paused: isPaused, taskPaused: (id) => taskPauses.isPaused(id), workflow, config, pullRequests, history, patches, ci, fixes: conflicts, decisions, review: reviewAgent, now, log });
+  const worker = new WorkerService({ uow, scheduler, planReviews, paused: isPaused, allowedWorkers, taskPaused: (id) => taskPauses.isPaused(id), workflow, config, pullRequests, history, patches, ci, fixes: conflicts, decisions, review: reviewAgent, now, log });
   pullRequests.setWorker(worker);
   const ignoreLog = new DependencyIgnoreLog({ dataDir: config.dataDir, log });
   const tasks = new TaskService({ uow, workflow, worker, scm, trackers, log, now, ignoreLog, pauses: taskPauses, autoTriage: options.autoTriage ?? true });
@@ -387,6 +395,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   reviewAgent.setFixes(ci);
   review.setOnOrder((taskId) => reviewAgent.resetGate(taskId));
   tasks.setReviewAgent(reviewAgent);
+  tasks.setProjectDefaults(options.seedProjectDefaults === false ? undefined : settings);
   scheduler.setReviewSource(reviewAgent);
   // Verlässt eine Aufgabe `in-review`, werden offene Läufe des Review-Agenten abgebrochen.
   workflow.setOnLeaveInReview((tx, taskId) => worker.cancelReviewRuns(tx, taskId));
@@ -413,6 +422,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     pullRequests,
     conflicts,
     ci,
+    flaky,
     ignoreLog,
     taskPauses,
     intake,

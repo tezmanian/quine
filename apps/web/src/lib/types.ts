@@ -20,7 +20,15 @@ export type TaskView = Task & {
   archived?: boolean;
   /** Aufgabe pausiert seit `at` von `by` (nur der Server speichert das); fehlt, wenn nicht pausiert oder bei älteren Servern */
   paused?: { at: string; by: string };
+  /** Zugewiesene Worker des Projekts und ob einer erreichbar ist (letzte Meldung höchstens 10 Minuten alt); fehlt ohne Zuweisung und bei älteren Servern */
+  workerAssignment?: WorkerAssignment;
 };
+
+/** Zuweisung eines Projekts an Worker (`workers.allowed`) */
+export interface WorkerAssignment {
+  allowed: string[];
+  reachable: boolean;
+}
 
 export interface HistoryEntry {
   /** Fortlaufende Nummer je Lauf, ab 1 */
@@ -98,7 +106,7 @@ export interface StringSettingDef extends SettingDefBase {
   type: "string";
   default: string;
   maxLength: number;
-  format?: "repo-path" | "skill-list";
+  format?: "repo-path" | "skill-list" | "worker-list";
   /** Mehrzeiliger Text (Textarea) */
   multiline?: boolean;
 }
@@ -165,6 +173,8 @@ export interface SettingsView {
   workers: WorkerSettingsReport[];
   /** Kapazität je Worker (`worker.concurrency` ist keine globale Einstellung): UI-Werte je Kennung, Standard und Grenzen */
   workerConcurrency?: { ui: Record<string, number>; default: number; min: number; max: number };
+  /** Je Worker-Kennung die Projekte (IDs), die ihn ausdrücklich erlauben, auch nie gemeldete Kennungen; fehlt bei älteren Servern */
+  workerAssignments?: Record<string, string[]>;
   registry: SettingDef[];
   sections: SettingsSectionDef[];
 }
@@ -186,6 +196,14 @@ export interface SettingsHistoryEntry {
   by: string;
   byId: string;
   at: string;
+}
+
+/** Ein bekannter Wackler eines Projekts (`GET /api/projects/:id/flaky-tests`) */
+export interface FlakyTestEntry {
+  name: string;
+  firstSeen: string;
+  lastSeen: string;
+  count: number;
 }
 
 export interface ProjectSettingsView {
@@ -271,6 +289,8 @@ export interface ReviewFinding {
   file: string;
   line?: number;
   reason: string;
+  /** Einordnung (`review.changes = auto`): innerhalb des freigegebenen Plans oder darüber hinaus; fehlt bei älteren Ergebnissen */
+  scope?: "plan" | "beyond";
 }
 
 /** Antwort von `GET /api/runs/:id/review`: Befunde oder ein Hinweis (`notice`) */
@@ -280,6 +300,8 @@ export interface RunReview {
   commit: string;
   at: string;
   findings: ReviewFinding[];
+  /** Prüfliste des Agenten (fehlt bei älteren Ergebnissen und ungültigen Reviews) */
+  checked?: { item: string; ok: boolean; note: string }[] | null;
   notice: string | null;
   /** Dieses Review löste eine Nachbesserung aus: Runde `round` von `of` (`review.agent` = `fix`, Entscheidung 0027 C) */
   fix?: { round: number; of: number } | null;
