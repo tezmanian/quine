@@ -17,7 +17,8 @@ import { ServerError, forwardedForOf } from "@/lib/server-client";
 import { AUTH_COOKIE, NEXT_COOKIE, authCookieOptions, callbackUrl, isSecure, nextCookieOptions, packNext, safeNext } from "@/lib/auth";
 import { getAuthState } from "@/lib/auth-mode";
 import { SESSION_COOKIE, SESSION_TTL_MS, checkPassword, createSessionToken } from "@/lib/session";
-import { LOCAL_AUTH_PLUGIN, lacksAdmin, type SettingDef, type UserRoleName } from "@/lib/types";
+import { LOCAL_AUTH_PLUGIN, lacksAdmin, AGENT_FIELDS, AGENT_ROLE_IDS, type AgentField, type AgentRoleId, type SettingDef, type UserRoleName } from "@/lib/types";
+import { capabilitiesOf, entriesOf, entryFromForm, fieldVisibility, moveAgent, setEnabled, suggestId, validateAgentForm, valuesFromForm, visibleFields, type AgentFormValues } from "@/lib/agents";
 
 /** Ergebnis einer Aktion für `useActionState`: Meldung des Servers im Klartext, nie ein Token. */
 export interface ActionState {
@@ -535,4 +536,140 @@ export async function setTaskPausedAction(_prev: ActionState | undefined, form: 
   revalidatePath(`/tasks/${taskId}`);
   revalidatePath("/");
   return { ok: true, message: paused ? await tr("actions.taskPaused") : await tr("actions.taskResumed") };
+}
+
+/* ---- Agenten (Entscheidung 0036, Baustein B) ---- */
+
+/** Hinweis auf vom Server ignorierte Felder (Plugin kann sie nicht), sonst leer */
+async function ignoredNote(ignored: { agentId: string; field: string; reason: string }[] | undefined): Promise<string> {
+  if (!ignored || ignored.length === 0) return "";
+  const fields = ignored.map((i) => `${i.agentId}: ${i.field} (${i.reason})`).join("; ");
+  return ` ${await tr("agents.actions.ignored", { fields })}`;
+}
+
+const agentsPath = (projectId: string): string => `/projects/${projectId}`;
+
+/**
+ * Speichert einen Agenten des Projekts (Feld `agentId`, `new` für einen neuen). Es gehen nur Felder zum Server, die vom Standard
+ * der Rolle abweichen (gleich dem Standard = Überschreibung entfällt); vom Plugin nicht unterstützte Felder fallen weg.
+ */
+export async function saveAgentAction(_prev: ActionState | undefined, form: FormData): Promise<ActionState> {
+  const projectId = text(form, "projectId");
+  if (projectId === "") return { ok: false, error: await tr("actions.projectMissing") };
+  const { t } = await getT();
+  const isNew = text(form, "agentId") === "new";
+  let createdId: string | undefined;
+  try {
+    const [view, plugins] = await Promise.all([api.getProjectAgents(projectId), api.listPlugins().catch(() => [])]);
+    const role = (isNew ? text(form, "role") : view.agents.find((a) => a.id === text(form, "agentId"))?.role) as AgentRoleId | undefined;
+    if (!role || !(AGENT_ROLE_IDS as readonly string[]).includes(role)) return { ok: false, error: await tr("agents.actions.unknownAgent") };
+    const current = isNew ? undefined : view.agents.find((a) => a.id === text(form, "agentId"));
+    const values = valuesFromForm((k) => (form.has(k) ? text(form, k) : null));
+    const id = isNew ? text(form, "id").trim() || suggestId(values.name ?? role, role, view.agents.map((a) => a.id)) : (current?.id ?? "");
+    const merged = { ...(current ?? {}), ...values } as AgentFormValues;
+    const others = view.agents.filter((a) => a.role === role && a.id !== id && a.enabled).length;
+    const errors = validateAgentForm(merged, { role, ...(isNew ? { id, takenIds: view.agents.map((a) => a.id) } : {}), otherActive: others });
+    if (Object.keys(errors).length > 0) {
+      const fieldErrors = Object.fromEntries(Object.entries(errors).map(([f, code]) => [f, t(`agents.error.${code}`)]));
+      return { ok: false, error: Object.values(fieldErrors).join(" "), fieldErrors };
+    }
+    const plugin = values.plugin ?? current?.plugin ?? view.defaults[role].plugin;
+    const vis = fieldVisibility(capabilitiesOf(plugins, plugin));
+    const hidden = AGENT_FIELDS.filter((f) => !visibleFields(vis).includes(f));
+    const entry = entryFromForm({ id, role, defaults: view.defaults[role], values, ...(current ? { current } : {}), unsupported: hidden });
+    const result = isNew ? await api.addProjectAgent(projectId, { agent: entry }) : await api.putProjectAgents(projectId, entriesOf(view.agents).map((e) => (e.id === id ? entry : e)));
+    if (isNew) createdId = id;
+    revalidatePath(agentsPath(projectId));
+    if (!createdId) return { ok: true, message: `${await tr("agents.actions.saved")}${await ignoredNote(result.ignored)}` };
+  } catch (error) {
+    return await fail(error);
+  }
+  redirect(`/projects/${encodeURIComponent(projectId)}?tab=agents&agent=${encodeURIComponent(createdId)}`);
+}
+
+/** „Zurück auf Standard“ für ein Feld (Felder `agentId`, `field`; `all` = alle Felder des Agenten) */
+export async function resetAgentFieldAction(_prev: ActionState | undefined, form: FormData): Promise<ActionState> {
+  const projectId = text(form, "projectId");
+  const agentId = text(form, "agentId");
+  const field = text(form, "field");
+  if (projectId === "" || agentId === "") return { ok: false, error: await tr("agents.actions.unknownAgent") };
+  try {
+    const fields = field === "all" ? [...AGENT_FIELDS] : (AGENT_FIELDS as readonly string[]).includes(field) ? [field as AgentField] : [];
+    if (fields.length === 0) return { ok: false, error: await tr("actions.unknownSetting") };
+    await api.resetProjectAgent(projectId, agentId, fields);
+  } catch (error) {
+    return await fail(error);
+  }
+  revalidatePath(agentsPath(projectId));
+  return { ok: true, message: await tr("actions.resetDone") };
+}
+
+export async function deleteAgentAction(_prev: ActionState | undefined, form: FormData): Promise<ActionState> {
+  const projectId = text(form, "projectId");
+  const agentId = text(form, "agentId");
+  if (projectId === "" || agentId === "") return { ok: false, error: await tr("agents.actions.unknownAgent") };
+  try {
+    await api.deleteProjectAgent(projectId, agentId);
+  } catch (error) {
+    return await fail(error);
+  }
+  revalidatePath(agentsPath(projectId));
+  return { ok: true, message: await tr("agents.actions.deleted") };
+}
+
+/** Reihenfolge (`direction` = up/down) oder an/aus (`enabled` = true/false) ändern; geschrieben wird die Gesamtliste */
+export async function arrangeAgentAction(_prev: ActionState | undefined, form: FormData): Promise<ActionState> {
+  const projectId = text(form, "projectId");
+  const agentId = text(form, "agentId");
+  if (projectId === "" || agentId === "") return { ok: false, error: await tr("agents.actions.unknownAgent") };
+  try {
+    const view = await api.getProjectAgents(projectId);
+    const direction = text(form, "direction");
+    const next = direction === "up" || direction === "down" ? moveAgent(view.agents, agentId, direction) : setEnabled(view.agents, agentId, text(form, "enabled") === "true", view.defaults);
+    if (!next) return { ok: false, error: await tr("agents.actions.cannotMove") };
+    await api.putProjectAgents(projectId, next);
+  } catch (error) {
+    return await fail(error);
+  }
+  revalidatePath(agentsPath(projectId));
+  return { ok: true, message: await tr("agents.actions.saved") };
+}
+
+/** Legt eine unabhängige Kopie eines Agenten aus einem anderen Projekt an (Feld `source` = `<projekt>/<agent>`) */
+export async function copyAgentAction(_prev: ActionState | undefined, form: FormData): Promise<ActionState> {
+  const projectId = text(form, "projectId");
+  // Auswahl „Projekt/Agent“: Agent-Kennungen enthalten kein „/“, geteilt wird am letzten
+  const source = text(form, "source");
+  const cut = source.lastIndexOf("/");
+  const sourceProjectId = cut > 0 ? source.slice(0, cut) : "";
+  const sourceAgentId = cut > 0 ? source.slice(cut + 1) : "";
+  if (projectId === "" || sourceProjectId === "" || sourceAgentId === "") return { ok: false, error: await tr("agents.actions.unknownAgent") };
+  try {
+    const result = await api.addProjectAgent(projectId, { copyFrom: { projectId: sourceProjectId, agentId: sourceAgentId } });
+    revalidatePath(agentsPath(projectId));
+    return { ok: true, message: `${await tr("agents.actions.copied")}${await ignoredNote(result.ignored)}` };
+  } catch (error) {
+    return await fail(error);
+  }
+}
+
+/** Standards einer Rolle speichern (Felder wie im Formular, keine Vererbung); `role` bestimmt die Rolle */
+export async function saveAgentDefaultsAction(_prev: ActionState | undefined, form: FormData): Promise<ActionState> {
+  const role = text(form, "role") as AgentRoleId;
+  if (!(AGENT_ROLE_IDS as readonly string[]).includes(role)) return { ok: false, error: await tr("agents.actions.unknownAgent") };
+  const { t } = await getT();
+  const values = valuesFromForm((k) => (form.has(k) ? text(form, k) : null));
+  const errors = validateAgentForm({ ...values, enabled: false }, { role, otherActive: 0 });
+  if (Object.keys(errors).length > 0) {
+    const fieldErrors = Object.fromEntries(Object.entries(errors).map(([f, code]) => [f, t(`agents.error.${code}`)]));
+    return { ok: false, error: Object.values(fieldErrors).join(" "), fieldErrors };
+  }
+  try {
+    const result = await api.putAgentDefaults({ [role]: values });
+    revalidatePath("/admin/agents");
+    revalidatePath("/projects/[id]", "page");
+    return { ok: true, message: `${await tr("agents.actions.defaultsSaved")}${await ignoredNote(result.ignored)}` };
+  } catch (error) {
+    return await fail(error);
+  }
 }
