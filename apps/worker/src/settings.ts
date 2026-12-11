@@ -58,15 +58,27 @@ export interface SetupSettings {
   command: string;
   /** Zeitgrenze in ms (die UI-Einstellung `sandbox.setupTimeoutMinutes` in Minuten) */
   timeoutMs: number;
+  /** Phasen, in denen die Vorbereitung läuft (`sandbox.setupFor`); Fix und Konflikte sind Läufe der Phase build; Review und Plan-Prüfer (plan-review) lesen nur */
+  phases: readonly SetupPhase[];
 }
+export type SetupPhase = "plan" | "plan-review" | "build" | "review";
+/** Werte von `sandbox.setupFor` und die Phasen, die sie abdecken */
+export const SETUP_FOR: Record<string, readonly SetupPhase[]> = {
+  without_review: ["plan", "build"],
+  build_only: ["build"],
+  all: ["plan", "plan-review", "build", "review"],
+};
 export const MAX_SETUP_COMMAND_LENGTH = 1000;
-export const DEFAULT_SETUP: SetupSettings = { command: "", timeoutMs: 10 * 60_000 };
+export const DEFAULT_SETUP: SetupSettings = { command: "", timeoutMs: 10 * 60_000, phases: SETUP_FOR["without_review"] ?? [] };
 
 /** Werte der Projekte prüfen (Grenzen wie im Register des Servers); Ungültiges wird zum Standard. */
 export function parseSetup(values: Record<string, unknown>): SetupSettings {
   const command = values["sandbox.setupCommand"];
   const minutes = values["sandbox.setupTimeoutMinutes"];
+  const For = values["sandbox.setupFor"];
+  const phases = typeof For === "string" && Object.hasOwn(SETUP_FOR, For) ? SETUP_FOR[For] : undefined;
   return {
+    phases: phases ?? DEFAULT_SETUP.phases,
     command: typeof command === "string" && command.length <= MAX_SETUP_COMMAND_LENGTH ? command : DEFAULT_SETUP.command,
     timeoutMs: isInt(minutes, 1, 120) ? minutes * 60_000 : DEFAULT_SETUP.timeoutMs,
   };

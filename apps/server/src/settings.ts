@@ -408,6 +408,18 @@ export const REGISTRY: readonly SettingDef[] = [
     section: "sandbox",
     messages: { int: "sandbox.setupTimeoutMinutes muss eine ganze Zahl (Minuten) sein", min: "sandbox.setupTimeoutMinutes muss mindestens 1 sein", max: "sandbox.setupTimeoutMinutes darf höchstens 120 sein" },
   }),
+  choiceSetting({
+    key: "sandbox.setupFor",
+    scope: "project",
+    options: ["without_review", "build_only", "all"],
+    optionLabels: { without_review: "Planen, Bauen und Reparieren", build_only: "Nur Bauen und Reparieren", all: "Alle Phasen (auch Plan-Prüfer und Review)" },
+    default: "without_review",
+    label: "Vorbereitung in Phasen",
+    description:
+      "In welchen Läufen der Vorbereitungsbefehl läuft. Standard: beim Planen, Bauen und Reparieren, nicht im Review, denn der Review-Agent liest nur den Diff und startet keine Tests (das spart oft Minuten je Review). Auch der Plan-Prüfer läuft ohne Vorbereitung. Wählen Sie „Alle Phasen“, wenn Reviews oder Plan-Prüfer auf installierte Abhängigkeiten angewiesen sind, z. B. Projekt-Skills. Konflikt- und Reparaturläufe zählen zum Bauen.",
+    section: "sandbox",
+    messages: { choice: "sandbox.setupFor muss without_review, build_only oder all sein" },
+  }),
   intSetting({
     key: "ci.maxFixAttempts",
     scope: "project",

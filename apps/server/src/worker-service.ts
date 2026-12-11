@@ -128,6 +128,17 @@ const DEFAULT_DECISIONS_PATH = "docs/decisions";
 
 type Defer = (() => Promise<void>)[];
 
+/** Nimmt den Claim zurück (Rollback), damit das SCM außerhalb der Transaktion gefragt wird; danach neuer Versuch mit dem Ergebnis. */
+class NeedsFixCheck extends Error {
+  constructor(readonly key: string, readonly task: Task, readonly project: Project, readonly fix: Fix, readonly prNumber: number) {
+    super("Prüfung des Reparatur-Jobs nötig");
+  }
+}
+
+type FixVerdict = "needed" | { obsolete: string };
+
+const fixKey = (taskId: Id, fix: Fix): string => `${taskId}:${fix.attempt}:${fix.headSha}`;
+
 type ClaimStep = { kind: "none" } | { kind: "again" } | { kind: "claimed"; result: ClaimResult };
 
 /** Frist, nach der ein für einen anderen Worker bestimmter fälliger Job wieder vergeben werden kann (kurz, damit kein erlaubter Worker lange wartet) */
@@ -149,7 +160,7 @@ export interface WorkerServiceDeps {
   /** Speicher der Patches gescheiterter Läufe */
   patches: Pick<PatchStore, "save">;
   /** Reparaturaufträge der roten CI (Entscheidung 0022); ohne: Jobs bekommen nie `fix` */
-  ci?: Pick<CiRepair, "pendingFor" | "consume">;
+  ci?: Pick<CiRepair, "pendingFor" | "consume" | "checkFix" | "discardFix">;
   /** Ergebnisse von Nachbesserungen ohne Push (Entscheidung 0027): Kommentar im PR, Rückfall auf einen neuen Plan; ohne: nichts */
   fixes?: Pick<Conflicts, "reportOutcome">;
   /** Wirksame `decisions.record`/`decisions.path` des Projekts; ohne: aus und `docs/decisions` */
@@ -181,6 +192,8 @@ export interface WorkerServiceDeps {
  */
 export class WorkerService {
   private readonly jobByRun = new Map<Id, Id>();
+  /** Ergebnisse der Prüfung von Reparatur-Jobs (außerhalb der Transaktion gelesen), je Aufgabe/Versuch/Kopf; gelten für den nächsten Versuch */
+  private readonly fixVerdicts = new Map<string, FixVerdict>();
 
   constructor(private readonly deps: WorkerServiceDeps) {}
 
@@ -195,7 +208,16 @@ export class WorkerService {
     const deferred = new Set<Id>();
     for (let i = 0; i < MAX_CLAIM_STEPS; i++) {
       const defer: Defer = [];
-      const step = await this.deps.uow.run((tx, out) => this.claimStep(tx, out, kinds, agent, worker, deferred, defer));
+      let step: ClaimStep;
+      try {
+        step = await this.deps.uow.run((tx, out) => this.claimStep(tx, out, kinds, agent, worker, deferred, defer));
+      } catch (error) {
+        if (!(error instanceof NeedsFixCheck) || !this.deps.ci) throw error;
+        // Die Transaktion ist zurückgenommen (kein Versuch gezählt); das SCM wird ohne offene Transaktion gefragt.
+        if (this.fixVerdicts.size > 100) this.fixVerdicts.clear();
+        this.fixVerdicts.set(error.key, await this.deps.ci.checkFix(error.task, error.project, error.fix, error.prNumber));
+        continue;
+      }
       await this.runDeferred(defer);
       if (step.kind === "none") return undefined;
       if (step.kind === "again") continue;
@@ -346,6 +368,29 @@ export class WorkerService {
         await tx.jobs.enqueue(job.kind, job.payload, {
           runAfter: new Date(this.deps.now().getTime() + resumeDelayMs).toISOString(),
         });
+        return { kind: "again" };
+      }
+    }
+
+    if (p.phase === "build" && p.fix?.kind === "ci" && this.deps.ci) {
+      const key = fixKey(task.id, p.fix);
+      const verdict = this.fixVerdicts.get(key);
+      this.fixVerdicts.delete(key);
+      if (verdict === undefined) {
+        // Ohne PR gibt es nichts zu prüfen: der Job wird wie bisher vergeben.
+        const pr = latestPullRequest(await tx.runs.list({ taskId: task.id }));
+        if (pr) throw new NeedsFixCheck(key, task, project, p.fix, pr.number);
+      } else if (verdict !== "needed") {
+        const fix = p.fix;
+        await tx.jobs.complete(job.id, token);
+        await tx.runs.update(run.id, { status: "cancelled", finishedAt: nowIso, summary: verdict.obsolete });
+        if (task.status === "queued") {
+          // Das SDK kennt kein Ereignis `queued` → `in-review`; der Umweg über Start und Erfolg führt dorthin.
+          await this.deps.workflow.apply(tx, task.id, "run-started", out);
+          await this.deps.workflow.apply(tx, task.id, "run-succeeded", out, verdict.obsolete);
+        }
+        const ci = this.deps.ci;
+        defer.push(() => ci.discardFix(task.id, fix));
         return { kind: "again" };
       }
     }

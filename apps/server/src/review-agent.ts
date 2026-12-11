@@ -52,6 +52,20 @@ export const findingSchema = z
   .strict();
 export type Finding = z.infer<typeof findingSchema>;
 
+export const MAX_CHECKED = 20;
+export const MAX_CHECKED_ITEM = 100;
+export const MAX_CHECKED_NOTE = 500;
+
+/** Ein Punkt der Prüfliste des Review-Agenten (Schlüssel, ok, Notiz was angesehen wurde) */
+export const checkedSchema = z
+  .object({
+    item: z.string().max(MAX_CHECKED_ITEM),
+    ok: z.boolean(),
+    note: z.string().max(MAX_CHECKED_NOTE),
+  })
+  .strict();
+export type Checked = z.infer<typeof checkedSchema>;
+
 /**
  * Einordnung der wichtigen Befunde für `review.changes = auto`: `fix` = alle wichtigen Befunde sind `scope: "plan"` (direkt nachbessern),
  * `replan` = mindestens einer ist `beyond` oder ohne Einordnung (sicher: neuer Plan), `none` = keine wichtigen Befunde. Reine Funktion.
@@ -66,6 +80,8 @@ export function classifyFindings(findings: readonly Pick<Finding, "severity" | "
 export const reviewResultSchema = z
   .object({
     findings: z.array(findingSchema).max(MAX_FINDINGS).optional(),
+    /** Prüfliste; fehlt bei älteren Workern und bei ungültigem Review (dann steht `notice`) */
+    checked: z.array(checkedSchema).max(MAX_CHECKED).optional(),
     notice: z.string().max(MAX_NOTICE).optional(),
   })
   .strict();
@@ -76,6 +92,8 @@ const storedResultSchema = z.object({
   commit: z.string(),
   at: z.string(),
   findings: z.array(findingSchema).default([]),
+  /** Prüfliste; fehlt in älteren Dateien und Exporten */
+  checked: z.array(checkedSchema).optional(),
   notice: z.string().optional(),
   /** Dieses Ergebnis löste eine Nachbesserung aus: Runde `round` von `of` (`review.agent` = `fix`) */
   fix: z.object({ round: z.number().int().min(1), of: z.number().int().min(1) }).optional(),
@@ -87,6 +105,8 @@ const taskStateSchema = z.object({
   reviewed: z.array(z.string()).default([]),
   gated: z.array(z.string()).default([]),
   gateRequests: z.number().int().min(0).default(0),
+  /** Commits, deren ungültiges Review (`review.agent` = `gate`) schon einmal wiederholt wurde; fehlt in älteren Dateien */
+  retried: z.array(z.string()).default([]),
   /** Nachbesserungen, die der Review-Agent ausgelöst hat (`review.agent` = `fix`); fehlt in älteren Dateien */
   fixRounds: z.number().int().min(0).default(0),
   fixed: z.array(z.string()).default([]),
@@ -131,17 +151,30 @@ export function findingLine(f: Finding): string {
   return `- [${f.severity === "important" ? "wichtig" : "gering"}] ${where(f)}${plain(f.reason, MAX_REASON)}`;
 }
 
-/** Text des PR-Kommentars (ohne Markierung). Alles Fremde ist entschärft. Reine Funktion. */
-export function commentText(commit: string, result: ReviewResult): string {
+/** Hinweis im PR, wenn auch die Wiederholung kein gültiges Review brachte (`review.agent` = `gate`) */
+export const INVALID_REVIEW_NOTE = "Review ungültig, bitte von Hand prüfen.";
+
+/** Die Prüfliste als zugeklappter Block; Zeilen aus fremdem Text sind entschärft, der Block selbst ist eigener Text. Leer ohne Liste. */
+export function checkedBlock(checked: readonly Checked[] | undefined): string {
+  if (checked === undefined || checked.length === 0) return "";
+  const ok = checked.filter((c) => c.ok).length;
+  const lines = checked.map((c) => `- ${c.ok ? "ok" : "**beanstandet**"} ${plain(c.item, MAX_CHECKED_ITEM)}: ${plain(c.note, MAX_CHECKED_NOTE)}`);
+  return `<details><summary>Prüfliste (${ok} von ${checked.length} ohne Beanstandung)</summary>\n\n${lines.join("\n")}\n\n</details>`;
+}
+
+/** Text des PR-Kommentars (ohne Markierung). Alles Fremde ist entschärft. Reine Funktion. `invalidNote`: Hinweis „Review ungültig“ anhängen. */
+export function commentText(commit: string, result: ReviewResult, invalidNote = false): string {
   const head = `Review des Agenten (Commit ${commit.slice(0, 12)})`;
   const findings = result.findings ?? [];
-  if (result.notice !== undefined && findings.length === 0) return `${head}: ${plain(result.notice, MAX_NOTICE)}`;
-  if (findings.length === 0) return `${head}: keine Befunde.`;
+  const block = checkedBlock(result.checked);
+  const tail = block === "" ? "" : `\n\n${block}`;
+  if (result.notice !== undefined && findings.length === 0) return `${head}: ${plain(result.notice, MAX_NOTICE)}${invalidNote ? ` ${INVALID_REVIEW_NOTE}` : ""}${tail}`;
+  if (findings.length === 0) return `${head}: keine Befunde.${tail}`;
   const important = findings.filter((f) => f.severity === "important").length;
   const shown = [...findings].sort((a, b) => Number(b.severity === "important") - Number(a.severity === "important")).slice(0, MAX_COMMENT_FINDINGS);
   const lines = shown.map(findingLine);
   if (findings.length > shown.length) lines.push(`- … und ${findings.length - shown.length} weitere`);
-  return `${head}: ${findings.length} ${findings.length === 1 ? "Befund" : "Befunde"}, davon ${important} wichtig.\n\n${lines.join("\n")}`;
+  return `${head}: ${findings.length} ${findings.length === 1 ? "Befund" : "Befunde"}, davon ${important} wichtig.\n\n${lines.join("\n")}${tail}`;
 }
 
 /** Text des Änderungswunsches bei `gate`: nur die wichtigen Befunde. */
@@ -191,7 +224,7 @@ export class ReviewAgent {
       const own = state.tasks[id];
       const results = byTask.get(id);
       if (own === undefined && results === undefined) continue;
-      out[id] = structuredClone({ ...(own ?? { reviewed: [], gated: [], gateRequests: 0, fixRounds: 0, fixed: [] }), results: results ?? {} });
+      out[id] = structuredClone({ ...(own ?? { reviewed: [], gated: [], gateRequests: 0, fixRounds: 0, fixed: [], retried: [] }), results: results ?? {} });
     }
     return out;
   }
@@ -288,24 +321,38 @@ export class ReviewAgent {
     const { runId, taskId, commit } = input;
     const result: ReviewResult = input.result;
     await this.mutate((s) => {
-      s.results[runId] = { taskId, commit, at: this.deps.now().toISOString(), findings: result.findings ?? [], ...(result.notice === undefined ? {} : { notice: result.notice }) };
+      s.results[runId] = { taskId, commit, at: this.deps.now().toISOString(), findings: result.findings ?? [], ...(result.checked === undefined ? {} : { checked: result.checked }), ...(result.notice === undefined ? {} : { notice: result.notice }) };
     });
     const task = await this.deps.uow.read.tasks.get(taskId);
     const project = task ? await this.deps.uow.read.projects.get(task.projectId) : undefined;
     if (!task || !project) return;
-    await this.comment(task, project, commit, result);
     const mode = this.mode(project.id);
+    // Ungültiges Review (Hinweis, keine Befunde) bei `gate`: nicht still als bestanden durchgehen lassen. Einmal wiederholen, danach Hinweis im PR.
+    const invalid = result.notice !== undefined && (result.findings ?? []).length === 0;
+    if (invalid && mode === "gate") {
+      const retried = (await this.load()).tasks[taskId]?.retried.includes(commit) ?? false;
+      if (!retried) {
+        await this.mutate((s) => {
+          const t = this.taskOf(s, taskId);
+          t.retried.push(commit);
+          t.pending = commit;
+        });
+        this.deps.log.info("Review des Agenten ungültig, wird einmal wiederholt", { taskId, commit: commit.slice(0, 12) });
+        return;
+      }
+    }
+    await this.comment(task, project, commit, result, invalid && mode === "gate");
     if ((mode === "gate" || mode === "fix") && this.autoChanges(project.id)) await this.autoRound(input.runId, task, project, commit, result.findings ?? []);
     else if (mode === "gate") await this.gate(task, commit, result.findings ?? []);
     else if (mode === "fix") await this.fixRound(input.runId, task, project, commit, result.findings ?? []);
   }
 
-  private async comment(task: Task, project: Project, commit: string, result: ReviewResult): Promise<void> {
+  private async comment(task: Task, project: Project, commit: string, result: ReviewResult, invalidNote = false): Promise<void> {
     try {
       const entry = this.deps.scm.get(project.scmPlugin);
       const pr = latestPullRequest(await this.deps.uow.read.runs.list({ taskId: task.id }));
       if (!entry || !pr) return;
-      await entry.scm.comment(project.repoUrl, pr.number, withMarker(commentText(commit, result), "review", task.id));
+      await entry.scm.comment(project.repoUrl, pr.number, withMarker(commentText(commit, result, invalidNote), "review", task.id));
     } catch (error) {
       this.deps.log.warn("Kommentar des Review-Agenten am Pull Request fehlgeschlagen", { taskId: task.id, message: message(error) });
     }
@@ -456,7 +503,7 @@ export class ReviewAgent {
   // ---- Datei -----------------------------------------------------------------
 
   private taskOf(state: State, taskId: Id): ReviewTaskState {
-    return (state.tasks[taskId] ??= { reviewed: [], gated: [], gateRequests: 0, fixRounds: 0, fixed: [] });
+    return (state.tasks[taskId] ??= { reviewed: [], gated: [], gateRequests: 0, fixRounds: 0, fixed: [], retried: [] });
   }
 
   private load(): Promise<State> {
