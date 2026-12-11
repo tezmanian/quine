@@ -22,6 +22,7 @@ import { Conflicts } from "./conflicts.js";
 import { loadConfig, type Env, type ServerConfig } from "./config.js";
 import { EventHub } from "./hub.js";
 import { Intake, TrackerRegistry } from "./intake.js";
+import { UsageSummary } from "./usage-summary.js";
 import { consoleLogger } from "./log.js";
 import { PluginAdmin, type PluginEntry } from "./plugin-admin.js";
 import { PullRequests, ScmRegistry } from "./pull-requests.js";
@@ -538,6 +539,17 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   const planEarlyDef = REGISTRY.find((e): e is BoolSettingDef => e.key === "deps.planEarly" && e.type === "bool");
   const planEarly = (projectId: string): boolean => (planEarlyDef ? settings.resolve(planEarlyDef, projectId).value : false);
   const intake = new Intake({ uow, tasks, workflow, planReviews, clarifications, cancelTask: (id, reason) => tasks.cancelTask(id, reason), trackers, bus, config, log, now, planEarly, ignoreLog, pauses: taskPauses, reportError: (error, source) => reportError(error, source) });
+  // Kosten-Zusammenfassung am Ende einer Aufgabe (Entscheidung 0035, Baustein B); `usage.ticketSummary` je Projekt
+  const ticketSummaryDef = REGISTRY.find((e): e is ChoiceSettingDef => e.key === "usage.ticketSummary" && e.type === "choice");
+  const usageSummary = new UsageSummary({
+    getTask: (id) => storage.tasks.get(id),
+    listRuns: (taskId) => storage.runs.list({ taskId }),
+    entries: (taskId) => runUsage.list({ taskIds: [taskId] }),
+    enabled: (projectId) => (ticketSummaryDef ? settings.resolve(ticketSummaryDef, projectId).value !== "off" : true),
+    postComment: (id, key, body) => intake.postComment(id, key, body),
+    log,
+  });
+  bus.onAny((event) => void usageSummary.handle(event));
   clarifications.bindTicket({ comment: (id, key, body) => intake.postComment(id, key, body), pull: (id) => intake.pullAnswersFor(id) });
   // Bekannte Secrets für die Prüfung des Exports: Secrets der Plugins laut Manifest, Worker-Token, UI-Token, Passwort der Web-UI.
   const known: KnownSecret[] = [];

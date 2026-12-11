@@ -31,6 +31,11 @@ export async function TaskTimeline({ entries, taskId, runs = [] }: { entries: Ti
                   ({agent})
                 </span>
               )}
+              {e.detail && (
+                <span className="block text-xs text-muted-foreground" data-testid="timeline-usage">
+                  {e.detail}
+                </span>
+              )}
               {run && (
                 <>
                   {" "}

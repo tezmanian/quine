@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Plan, Run } from "@quine/plugin-sdk";
-import { tDe } from "./helpers/i18n";
+import { tDe, tEn } from "./helpers/i18n";
 import { buildTimeline, planTimes } from "@/lib/task-timeline";
 import type { RunReview } from "@/lib/types";
 
@@ -23,6 +23,15 @@ describe("Verlauf", () => {
       "Lauf Umsetzung beendet",
       "Pull Request #3 geöffnet",
     ]);
+  });
+
+  it("hängt Modell, Tokens und API-Preis (Schätzung) an den Eintrag „beendet“", () => {
+    const r = { ...run("r", "build", { startedAt: "2026-01-01T11:00:00Z", finishedAt: "2026-01-01T12:00:00Z" }), usage: { stage: "build", at: "x", tokens: 12345, costUsd: 0.42, models: [{ model: "claude-x" }] } };
+    const end = buildTimeline(tDe, task, [r], [], [], []).find((e) => e.text === "Lauf Umsetzung beendet");
+    expect(end?.detail).toBe("claude-x · 12.345 Tokens · API-Preis (Schätzung) ≈ 0,42\u00a0$");
+    const en = buildTimeline(tEn, task, [{ ...r, usage: { ...r.usage, costUsd: 0.001 } }], [], [], [], undefined, "en").find((e) => e.detail !== undefined);
+    expect(en?.detail).toBe("claude-x · 12,345 tokens · API price (estimate) ≈ < $0.01");
+    expect(buildTimeline(tDe, task, [run("r", "build", { finishedAt: "2026-01-01T12:00:00Z" })], [], [], []).every((e) => e.detail === undefined)).toBe(true);
   });
 
   it("zeigt Ablehnung rot und Fehlschlag", () => {

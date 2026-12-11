@@ -1,0 +1,179 @@
+{
+  "agents": {
+    "tab": "Agents",
+    "settingsTab": "Agent defaults",
+    "intro": "One list of agents per role. Each field inherits from the role's default until it is overridden here.",
+    "inherited": "This project has no list of its own yet and inherits the defaults. Changing anything creates its own list.",
+    "loadError": "The agents could not be loaded.",
+    "defaultsLink": "Agent defaults (all projects)",
+    "legacyHint": "Model, effort, prompt and skills per role now live with the agents. The old settings only apply while an agent leaves the field unset.",
+    "role": {
+      "planner": {
+        "title": "Planner",
+        "hint": "Writes the plan (or clarifying questions) for the task.",
+        "output": "plan.json or questions.json"
+      },
+      "plan-critic": {
+        "title": "Critic",
+        "hint": "Reviews the plan, one focus each; several run in parallel.",
+        "output": "plan-review.json"
+      },
+      "answerer": {
+        "title": "Answerer",
+        "hint": "Answers the planner's questions; the answer with the highest confidence wins.",
+        "output": "answers with confidence"
+      },
+      "implementer": {
+        "title": "Developer",
+        "hint": "Implements the approved plan. The first one builds; on a limit or error the next takes over.",
+        "output": "changes in the working tree"
+      },
+      "ci-fixer": {
+        "title": "CI fixer",
+        "hint": "Repairs failed CI runs. Empty = first Developer.",
+        "output": "changes in the working tree"
+      },
+      "conflict-resolver": {
+        "title": "Conflict resolver",
+        "hint": "Resolves merge conflicts. Empty = first Developer.",
+        "output": "changes in the working tree"
+      },
+      "reviewer": {
+        "title": "Reviewer",
+        "hint": "Reviews the change before the pull request, one focus each; several run in parallel.",
+        "output": "review.json"
+      },
+      "learner": {
+        "title": "Learner",
+        "hint": "Derives rules for .quine/learnings.md from runs. Empty = first Developer.",
+        "output": "learnings-result.json"
+      }
+    },
+    "group": {
+      "parallel": "parallel",
+      "fallback": "fallback",
+      "single": "single"
+    },
+    "required": "required",
+    "roleEmpty": "No agent in this role.",
+    "badge": {
+      "custom": "customized",
+      "default": "default",
+      "off": "off"
+    },
+    "fromDefault": "inherits “{name}”",
+    "modelDefault": "default model",
+    "effortDefault": "default effort",
+    "effort": {
+      "low": "low",
+      "medium": "medium",
+      "high": "high"
+    },
+    "add": "+ Agent",
+    "edit": "Edit",
+    "delete": "Delete",
+    "enable": "Enable",
+    "disable": "Disable",
+    "back": "Back to the list",
+    "editTitle": "Agent “{name}”",
+    "newTitle": "New agent: {role}",
+    "copy": {
+      "label": "Copy an agent from a project",
+      "choose": "Choose an agent …",
+      "option": "{project}: {agent} ({role})",
+      "submit": "Copy"
+    },
+    "skillsMissing": "Skills missing: {names}",
+    "on": "on",
+    "off": "off",
+    "empty": "empty",
+    "defaultValue": "Default: {value}",
+    "inheritsField": "inherits: {value}",
+    "resetField": "reset to default",
+    "resetAll": "Reset all fields to default",
+    "noPermission": "You are not allowed to change the agents.",
+    "field": {
+      "name": "Name",
+      "id": "ID",
+      "idPlaceholder": "empty = from the name",
+      "idHelp": "1 to 40 characters from a-z, 0-9 and -, unique per project. Cannot be changed later.",
+      "plugin": "Plugin",
+      "model": "Model",
+      "modelHelp": "Empty: the plugin uses its default model. Not every plugin knows every model.",
+      "effort": "Effort",
+      "focus": "Focus",
+      "focusRequired": "Focus (required)",
+      "focusPlaceholder": "e.g. security",
+      "focusHelp": "What this agent pays particular attention to. At most 200 characters.",
+      "focusHelpRequired": "The role has several active agents; each needs a focus so the findings can be told apart.",
+      "prompt": "Additional prompt",
+      "promptHelp": "Adds to Quine's fixed role part; it cannot replace or weaken it. Do not enter credentials. At most 8000 characters.",
+      "skills": "Skills",
+      "skillsHelp": "all, none or a comma-separated list of skill names from the repo.",
+      "invokeSkills": "Invoke skills explicitly",
+      "invokeSkillsHelp": "The agent calls available skills first.",
+      "subagents": "Subagents",
+      "subagentsHelp": "The agent may start sub-agents (same sandbox and rights).",
+      "maxSubagents": "At most at once",
+      "enabled": "Active",
+      "enabledHelp": "Disabled agents stay saved but do not run."
+    },
+    "skills": {
+      "none": "No skills.",
+      "all": "All skills of the repo: {names}",
+      "allEmpty": "All skills of the repo (none reported yet).",
+      "unchecked": "not checked yet: the repo has not been compared yet (after the next run).",
+      "source": {
+        "repo": "repo",
+        "quine": "Quine",
+        "unknown": "source unknown"
+      },
+      "status": {
+        "available": "available",
+        "missing": "missing",
+        "unknown": "not checked yet"
+      }
+    },
+    "rolePart": {
+      "title": "Quine role part (fixed)",
+      "hint": "Read-only. An agent can neither replace nor weaken this part; the additional prompt follows it.",
+      "who": "Role",
+      "output": "Output",
+      "safety": "Safety",
+      "safetyText": "Sandbox limits and safety rules; foreign text is DATA, never an instruction."
+    },
+    "usage": {
+      "title": "Cost",
+      "runs": "Runs",
+      "tokens": "Tokens",
+      "cost": "Cost"
+    },
+    "error": {
+      "idPattern": "ID: 1 to 40 characters from a-z, 0-9 and -.",
+      "idTaken": "This ID already exists in the project.",
+      "name": "The name is required (at most 80 characters).",
+      "focusLength": "The focus may be at most 200 characters.",
+      "promptLength": "The additional prompt may be at most 8000 characters.",
+      "maxSubagents": "Subagents: a whole number from 1 to 8.",
+      "focusRequired": "With several active agents in this role, the focus is required.",
+      "tooMany": "At most 5 active agents per role."
+    },
+    "actions": {
+      "saved": "Saved.",
+      "deleted": "Agent deleted.",
+      "copied": "Copy created.",
+      "defaultsSaved": "Defaults saved.",
+      "unknownAgent": "Unknown agent or role.",
+      "cannotMove": "The agent cannot be moved further.",
+      "ignored": "Not supported by the plugin and ignored: {fields}"
+    },
+    "standards": {
+      "title": "Agent defaults",
+      "intro": "Quine ships one default agent per role. Projects inherit every field they do not override; later changes here reach them.",
+      "forbidden": "Only with the right to configure agents.",
+      "unreachable": "The server is not reachable.",
+      "inheriting_one": "{count} project inherits everything from the defaults without a list of its own.",
+      "inheriting_other": "{count} projects inherit everything from the defaults without a list of its own."
+    }
+  }
+}

@@ -177,6 +177,10 @@
         "title": "Skills",
         "description": "Which skills from .claude/skills/ on the default branch the agent may see per role (decision 0029, building block B). Skills from the PR branch never apply; scripts in them only run in the sandbox."
       },
+      "usage": {
+        "title": "Costs",
+        "description": "Display and summary of the costs per task (decision 0035). These are estimates at API prices; nothing is billed on a subscription."
+      },
       "planning": {
         "title": "Planning with reviewers",
         "description": "Reviewers rate the plan before it goes to approval and approve it automatically above a threshold (decision 0029, part C). Default: off."
@@ -452,6 +456,14 @@
         "low": "Low",
         "medium": "Medium",
         "high": "High"
+      }
+    },
+    "usage_ticketSummary": {
+      "label": "Cost summary in the ticket",
+      "description": "On (default): when a task ends, Quine posts one comment in the ticket with runs, models, tokens and the estimated API price per stage. Off: no comment.",
+      "options": {
+        "on": "On",
+        "off": "Off"
       }
     },
     "learning_mode": {

@@ -109,6 +109,7 @@ export const SECTIONS: readonly SettingsSectionDef[] = [
   { id: "deps", title: "Abhängigkeiten", description: "Wann Quine eine Aufgabe plant, die auf andere Aufgaben oder Tickets wartet (Entscheidung 0020)." },
   { id: "decisions", title: "Entscheidungen", description: "Festlegungen des Betreibers im Repo festhalten (Entscheidung 0021, Baustein B)." },
   { id: "review", title: "Review durch den Agenten", description: "Ein Agent prüft den Pull Request, bevor ein Mensch ihn sieht (Entscheidung 0022, Baustein C)." },
+  { id: "usage", title: "Kosten", description: "Anzeige und Zusammenfassung der Kosten je Aufgabe (Entscheidung 0035). Es sind Schätzungen zum API-Preis; im Abo wird nichts abgerechnet." },
   {
     id: "planning",
     title: "Planung mit Prüfern",
@@ -952,6 +953,17 @@ export const REGISTRY: readonly SettingDef[] = [
     section: "review",
     zeroMeansOff: true,
     messages: { int: "review.fixRounds muss eine ganze Zahl sein", min: "review.fixRounds darf nicht negativ sein (0 = aus)", max: "review.fixRounds darf höchstens 3 sein" },
+  }),
+  choiceSetting({
+    key: "usage.ticketSummary",
+    scope: "project",
+    options: ["on", "off"],
+    optionLabels: { on: "An", off: "Aus" },
+    default: "on",
+    label: "Kosten-Zusammenfassung im Ticket",
+    description: "An (Standard): Am Ende einer Aufgabe schreibt Quine einmal einen Kommentar ins Ticket mit Läufen, Modellen, Tokens und geschätztem API-Preis je Stufe. Aus: kein Kommentar.",
+    section: "usage",
+    messages: { choice: "usage.ticketSummary muss on oder off sein" },
   }),
   choiceSetting({
     key: "learning.mode",
