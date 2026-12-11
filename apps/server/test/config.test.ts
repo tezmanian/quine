@@ -117,6 +117,20 @@ describe("loadConfig", () => {
     expect(config).toMatchObject({ host: "0.0.0.0", port: 8080, maxAttempts: 5, lockMs: 1000, workerToken: "t", uiToken: "ui-token" });
   });
 
+  it("QUINE_MCP_PORT und QUINE_MCP_HOST: ohne Wert aus, Adresse wie QUINE_HOST, Standard der Ratenbegrenzung 60 je Minute", () => {
+    const off = loadConfig({ QUINE_DATA_DIR: tempDir() }).config;
+    expect(off).toMatchObject({ mcpPort: undefined, mcpHost: "127.0.0.1", mcpRateLimit: 60, mcpRateWindowMs: 60_000 });
+    const same = loadConfig({ QUINE_DATA_DIR: tempDir(), QUINE_HOST: "0.0.0.0", QUINE_UI_TOKEN: "t", QUINE_MCP_PORT: "3002" }).config;
+    expect(same).toMatchObject({ mcpPort: 3002, mcpHost: "0.0.0.0" });
+    const own = loadConfig({ QUINE_DATA_DIR: tempDir(), QUINE_MCP_PORT: "3002", QUINE_MCP_HOST: "10.0.0.5" }).config;
+    expect(own).toMatchObject({ mcpPort: 3002, mcpHost: "10.0.0.5" });
+    expect(loadConfig({ QUINE_DATA_DIR: tempDir(), QUINE_MCP_PORT: "" }).config.mcpPort).toBeUndefined();
+  });
+
+  it.each(["abc", "0", "-1", "70000", "3.5"])("ungültig: QUINE_MCP_PORT=%s", (value) => {
+    expect(() => loadConfig({ QUINE_DATA_DIR: tempDir(), QUINE_MCP_PORT: value })).toThrow("QUINE_MCP_PORT");
+  });
+
   it("QUINE_INTAKE_POLL_MS und QUINE_WEB_PUBLIC_URL aus der Umgebung (Schrägstrich am Ende fällt weg)", () => {
     const { config } = loadConfig({ QUINE_DATA_DIR: tempDir(), QUINE_INTAKE_POLL_MS: "0", QUINE_WEB_PUBLIC_URL: "https://quine.example.org/" });
     expect(config).toMatchObject({ intakePollMs: 0, webPublicUrl: "https://quine.example.org" });

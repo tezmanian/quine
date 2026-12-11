@@ -5,7 +5,10 @@ import { ApiError, notFound } from "./errors.js";
 import { uuidv7 } from "./ids.js";
 import type { TrackerRegistry } from "./intake.js";
 import { latestPullRequest, type ScmRegistry } from "./pull-requests.js";
+import type { LearningEvents } from "./learning-events.js";
 import type { ReviewAgent } from "./review-agent.js";
+import { manualArchiveHolds } from "./archive.js";
+import type { ArchiveEntry, TaskArchiveStore } from "./task-archive.js";
 import type { PauseEntry, TaskPauseStore } from "./task-pause.js";
 import { withMarker } from "./ticket-comment.js";
 import type { UnitOfWork } from "./unit.js";
@@ -55,8 +58,12 @@ export class TaskService {
       now: () => Date;
       /** Verlauf des Ignorierens von Abhängigkeiten (Entscheidung 0028) */
       ignoreLog?: Pick<DependencyIgnoreLog, "record">;
+      /** Rohdaten für den Lernlauf (Entscheidung 0033): Änderungswünsche von Menschen */
+      learning?: Pick<LearningEvents, "record">;
       /** Pause einzelner Aufgaben (`<dataDir>/task-pause.json`) */
       pauses?: TaskPauseStore;
+      /** Handarchivierung (`<dataDir>/task-archive.json`) */
+      archive?: TaskArchiveStore;
       /** Phase 1 hat keinen Triage-Agenten: neue Aufgaben gehen direkt weiter nach `planning`. */
       autoTriage: boolean;
     },
@@ -190,6 +197,9 @@ export class TaskService {
       return { task: updated, project, pr };
     });
     if (source !== "review-agent" && source !== "fix") {
+      // Änderungswunsch eines Menschen (Web-UI oder PR-Review): Rohdaten für den Lernlauf (Fehler dabei ändern nichts)
+      const projectId = target.project?.id;
+      if (projectId !== undefined) await this.deps.learning?.record(projectId, { source: "feedback", text: `Änderungswunsch: ${comment}`, ref: { taskId: id, ...(target.pr ? { pr: target.pr.number } : {}) } });
       // Ein Mensch hat Änderungen verlangt: Der Review-Agent darf wieder einmal Änderungen verlangen.
       await this.reviewAgent?.resetGate(id).catch((error: unknown) => this.deps.log.warn("review-agent.json: Zähler konnte nicht zurückgesetzt werden", { taskId: id, message: (error instanceof Error ? error.message : String(error)).split("\n")[0] }));
     }
@@ -267,6 +277,39 @@ export class TaskService {
     const task = await this.deps.uow.read.tasks.get(id);
     if (!task) throw notFound("Aufgabe", id);
     return this.requirePauses().resume(id);
+  }
+
+  /**
+   * Archiviert die Aufgabe von Hand (Status bleibt, nichts wird abgebrochen). Nur wenn sie nichts vom Menschen braucht und nichts
+   * aktiv ist: nicht `queued`/`running`/`awaiting-approval`/`in-review` (offener PR), kein Lauf `queued`/`running`. Pausierte Aufgaben
+   * ohne Lauf gehen. Idempotent. Hinweis: Die Datei liegt nicht in der Transaktion; ein Job kann direkt danach starten.
+   */
+  async archiveTask(id: Id, by: string): Promise<ArchiveEntry> {
+    const store = this.requireArchive();
+    const task = await this.deps.uow.read.tasks.get(id);
+    if (!task) throw notFound("Aufgabe", id);
+    const current = store.get(id);
+    if (current && manualArchiveHolds(task, current)) return current;
+    const hint = "erst abbrechen oder pausieren";
+    if (task.status === "queued" || task.status === "running") throw new ApiError(409, "task_active", `Die Aufgabe ist im Status ${task.status}: ${hint}`);
+    if (task.status === "awaiting-approval") throw new ApiError(409, "task_needs_human", "Die Aufgabe wartet auf die Freigabe des Plans: erst entscheiden oder abbrechen");
+    if (task.status === "in-review") throw new ApiError(409, "task_needs_human", "Die Aufgabe hat einen offenen Pull Request: erst abbrechen oder den PR abschließen");
+    const runs = await this.deps.uow.read.runs.list({ taskId: id });
+    if (runs.some((r) => r.status === "queued" || r.status === "running")) throw new ApiError(409, "task_active", `Die Aufgabe hat einen laufenden Lauf: ${hint}`);
+    return store.archive(id, by, task.status);
+  }
+
+  /** Holt die Aufgabe zurück (auch eine automatisch archivierte); die Frist `archiveAfterDays` läuft ab jetzt. Idempotent, ändert den Status nie. */
+  async restoreTask(id: Id, by: string): Promise<ArchiveEntry> {
+    const store = this.requireArchive();
+    const task = await this.deps.uow.read.tasks.get(id);
+    if (!task) throw notFound("Aufgabe", id);
+    return store.restore(id, by);
+  }
+
+  private requireArchive(): TaskArchiveStore {
+    if (!this.deps.archive) throw new ApiError(503, "archive_unavailable", "Handarchivierung ist nicht verfügbar");
+    return this.deps.archive;
   }
 
   private requirePauses(): TaskPauseStore {

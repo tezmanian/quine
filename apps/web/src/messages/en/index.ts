@@ -1,0 +1,19 @@
+import settings from "./settings.json";
+import transfer from "./transfer.json";
+import ga from "./ga.json";
+import projects from "./projects.json";
+import workers from "./workers.json";
+import board from "./board.json";
+import access from "./access.json";
+import common from "./common.json";
+import net from "./net.json";
+import plugins from "./plugins.json";
+import prompts from "./prompts.json";
+import autoMerge from "./autoMerge.json";
+import clarification from "./clarification.json";
+import { mergeAreas } from "../../i18n/merge";
+
+/** Englischer Katalog: die Bereichsdateien in diesem Ordner, zusammengeführt. Neue Bereichsdatei hier eintragen (und in der anderen Sprache). */
+export const AREAS = { settings, transfer, ga, projects, workers, board, access, common, net, plugins, prompts, autoMerge, clarification };
+
+export default mergeAreas(AREAS);

@@ -36,12 +36,14 @@ const view: ClarificationView = {
   history: [{ round: 1, askedAt: "2026-12-10T10:00:00.000Z", resolution: "open", questions: [], answers: [] }],
   maxRounds: 3,
   unverified: 2,
+  canAnswer: true,
 };
 const done: ClarificationView = {
   open: false,
   history: [{ round: 1, askedAt: "2026-12-10T10:00:00.000Z", resolution: "answers", questions: [{ number: 1, text: "Welche DB?", options: [], assumption: "SQLite", requiresHuman: false }], answers: [{ number: 1, text: "Postgres" }] }],
   maxRounds: 3,
   unverified: 0,
+  canAnswer: true,
 };
 const can: CurrentUser = { actions: { answerQuestions: true } };
 const cannot: CurrentUser = { actions: { answerQuestions: false } };
@@ -88,6 +90,28 @@ describe("Aufgabenseite: Fragen und Antwortfeld", () => {
       expect(html).not.toContain("clarification-abort");
       expect(html).toContain("clarification-no-permission");
     }
+  });
+
+  it("canAnswer=false vom Server (viewer): Fragen und Hinweistext, kein Antwortfeld, kein Weiter/Abbrechen – auch wenn die Aktion lokal erlaubt scheint", () => {
+    for (const lang of ["de", "en"] as const) {
+      const html = render(lang, can, panel({ ...view, canAnswer: false }));
+      expect(html).toContain("Welche Datenbank?");
+      expect(html).not.toContain("clarification-answer-1");
+      expect(html).not.toContain("clarification-answer-free");
+      expect(html).not.toContain("clarification-send");
+      expect(html).not.toContain("clarification-proceed");
+      expect(html).not.toContain("clarification-abort");
+      expect(html).toContain("clarification-no-permission");
+      expect(html).toContain(lang === "de" ? "Du hast nur Leserechte" : "You have read-only access");
+    }
+  });
+
+  it("canAnswer=true und Recht (member/admin): Antwortfeld und Knöpfe", () => {
+    const html = render("de", can, panel({ ...view, canAnswer: true }));
+    expect(html).toContain("clarification-answer-1");
+    expect(html).toContain("clarification-proceed");
+    expect(html).toContain("clarification-abort");
+    expect(html).not.toContain("clarification-no-permission");
   });
 
   it("englische Texte", () => {

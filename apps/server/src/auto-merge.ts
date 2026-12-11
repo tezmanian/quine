@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { CheckRun, Id, Logger, Project, PullRequest, ScmProvider, Task } from "@quine/plugin-sdk";
 import type { CiRepair, ConflictFix } from "./ci-repair.js";
 import { latestRuns } from "./ci-repair.js";
+import { isSystemTask } from "./learning-system.js";
 import { globToRegExp, matchesAny, parseGlobs } from "./glob.js";
 import type { TrackerRegistry } from "./intake.js";
 import { pullRequestTitle, type PullRequestRef, type ScmEntry, type ScmRegistry } from "./pull-requests.js";
@@ -138,6 +139,8 @@ export interface AutoMergeDeps {
   log: Logger;
   /** Meldung an die Web-UI (`server.error`) */
   reportError: (error: unknown, source: string) => void;
+  /** Ist das der Learnings-PR des Projekts (Entscheidung 0033)? Er wird nie automatisch gemergt, egal wie `merge.*` steht; ohne: nur Aufgaben des Lernlaufs (`isSystemTask`) sind ausgenommen */
+  isLearningsPr?: (projectId: Id, prNumber: number) => boolean;
   /** Aufgabe nach dem Merge nach `done` bringen (Grund im Verlauf); Sache von `PullRequests` */
   markMerged: (taskId: Id, prNumber: number, reason: string) => Promise<void>;
 }
@@ -194,6 +197,8 @@ export class AutoMerge {
 
   private async run(task: Task, project: Project, entry: ScmEntry, pr: PullRequestRef, info: PullRequest): Promise<MergeOutcome> {
     const { settings, ci } = this.deps;
+    // Der Learnings-PR (Entscheidung 0033) ist ausdrücklich ausgenommen: kein Merge und kein Blocker, auch nicht bei `merge.auto` und geänderten `merge.alwaysHuman`-Werten.
+    if (isSystemTask(task) || this.deps.isLearningsPr?.(project.id, pr.number) === true) return { kind: "off" };
     if (!AUTO_DEF || !settings.resolve(AUTO_DEF, project.id).value) {
       await this.setBlocker(task.id, undefined);
       return { kind: "off" };

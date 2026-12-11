@@ -494,8 +494,34 @@ describe("Antworten in der Web-UI", () => {
     expect((await as("POST", `/api/tasks/${task.id}/abort`)).status).toBe(403);
     expect(await statusOf(e.h, task.id)).toBe("waiting-for-info");
     expect((await e.h.quine.clarifications.view(task))?.history[0]?.answers).toEqual([]);
-    expect((await as("GET", `/api/tasks/${task.id}/clarification`)).status).toBe(200);
+    const view = await as("GET", `/api/tasks/${task.id}/clarification`);
+    expect(view.status).toBe(200);
+    expect((view.json as { canAnswer: boolean }).canAnswer).toBe(false);
+    const adminView = await asSession(e.h, admin.sessionToken)("GET", `/api/tasks/${task.id}/clarification`);
+    expect((adminView.json as { canAnswer: boolean }).canAnswer).toBe(true);
     expect((await asSession(e.h, admin.sessionToken)("POST", answers(task, 0), { answers: [{ number: 1, text: "OK" }] })).status).toBe(200);
+  });
+
+  it("member: gilt nur die Rolle – 200 auch ohne Eintrag in requesters/approvers und ohne Tracker-Identität; canAnswer=true", async () => {
+    const e = await env({ auth: true, plugin: { requesters: ["alice"], approvers: ["carol-ticket"] } }); // bob steht in keiner Liste
+    Object.assign(authFakeState().accounts, { ada: { subject: "1", login: "ada" }, bob: { subject: "2", login: "bob" } });
+    await loginAs(e.h, "ada"); // der erste Benutzer ist Admin
+    const bob = (await loginAs(e.h, "bob")).json;
+    await e.h.quine.storage.auth?.users.update(bob.user.id, { role: "member" });
+    const as = asSession(e.h, bob.sessionToken);
+    const a = await inQuestion(e);
+    expect(((await as("GET", `/api/tasks/${a.id}/clarification`)).json as { canAnswer: boolean }).canAnswer).toBe(true);
+    expect((await as("POST", answers(a, 0), { answers: [{ number: 1, text: "Postgres" }] })).status).toBe(200);
+    expect((await e.h.quine.clarifications.view(a))?.history[0]?.answers).toEqual([{ number: 1, text: "Postgres" }]);
+    await complete(e.h, { plan: { summary: "Plan" } });
+    const b = await tracked(e, 2);
+    await complete(e.h, { questions: questionsFile() });
+    expect((await as("POST", `/api/tasks/${b.id}/proceed`)).status).toBe(200);
+    await complete(e.h, { plan: { summary: "Plan" } });
+    const c = await tracked(e, 3);
+    await complete(e.h, { questions: questionsFile() });
+    expect((await as("POST", `/api/tasks/${c.id}/abort`)).status).toBe(200);
+    expect(await statusOf(e.h, c.id)).toBe("cancelled");
   });
 });
 

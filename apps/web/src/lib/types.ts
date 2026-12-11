@@ -20,6 +20,8 @@ export type TaskView = Task & {
   archived?: boolean;
   /** Aufgabe pausiert seit `at` von `by` (nur der Server speichert das); fehlt, wenn nicht pausiert oder bei älteren Servern */
   paused?: { at: string; by: string };
+  /** Herkunft der Archivierung (nur wenn `archived`): von Hand (`at`, `by`) oder automatisch (`at` = Ende der Frist); fehlt bei älteren Servern */
+  archive?: { mode: "manual" | "auto"; at: string; by?: string };
   /** Zugewiesene Worker des Projekts und ob einer erreichbar ist (letzte Meldung höchstens 10 Minuten alt); fehlt ohne Zuweisung und bei älteren Servern */
   workerAssignment?: WorkerAssignment;
 };
@@ -64,7 +66,8 @@ export interface PluginConfigView {
 }
 
 /** Lauf, wie `GET /api/runs/:id` ihn liefert: mit Angabe zum Patch (Datei im Datenordner des Servers) oder `null`. */
-export type RunView = Run & { patch: { bytes: number; createdAt: string } | null };
+/** `model` und `effort`: womit der Server den Lauf vergeben hat (fehlt: Standard des Agents oder ältere Läufe) */
+export type RunView = Run & { patch: { bytes: number; createdAt: string } | null; model?: string; effort?: "low" | "medium" | "high" };
 
 export type { AgentEvent, Plan, Project, Run, Task };
 
@@ -106,7 +109,7 @@ export interface StringSettingDef extends SettingDefBase {
   type: "string";
   default: string;
   maxLength: number;
-  format?: "repo-path" | "skill-list" | "worker-list";
+  format?: "repo-path" | "skill-list" | "worker-list" | "model-name";
   /** Mehrzeiliger Text (Textarea) */
   multiline?: boolean;
 }
@@ -206,6 +209,25 @@ export interface FlakyTestEntry {
   count: number;
 }
 
+/** Regeln mit Wirkung (`GET /api/projects/:id/learning`, Entscheidung 0033, Baustein B) */
+export interface LearningOverview {
+  projectId: string;
+  mode: "off" | "suggest" | "use-only";
+  rules: {
+    id: string;
+    since: string;
+    ageDays: number;
+    roles: string[];
+    evidence: number;
+    hits: { before: number; after: number; lastAt?: string };
+    lastCheckedAt?: string;
+    removeSuggested: boolean;
+  }[];
+  pullRequest?: { number: number; url: string };
+  lastRunAt?: string;
+  removeAfterDays: number;
+}
+
 export interface ProjectSettingsView {
   projectId: string;
   project: { name: string; automation: Project["automation"]; intakeLabel: string; trackerPlugin: string | null; maxParallelRuns: number };
@@ -242,6 +264,8 @@ export interface ClarificationView {
   }[];
   maxRounds: number;
   unverified: number;
+  /** Darf der Aufrufer antworten (Rolle, nicht Ticket-Login)? Nur Anzeigehinweis; der Server setzt es durch */
+  canAnswer: boolean;
 }
 
 export type UserRoleName = "viewer" | "member" | "admin";
@@ -256,6 +280,7 @@ export type UiActionName =
   | "retryTask"
   | "startTask"
   | "pauseTask"
+  | "archiveTask"
   | "requestChanges"
   | "manageProjects"
   | "configurePlugins"

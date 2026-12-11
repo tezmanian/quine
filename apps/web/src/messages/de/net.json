@@ -1,0 +1,21 @@
+{
+  "net": {
+    "check": "Netz jetzt prüfen",
+    "ok": "Alle freigegebenen Hosts erreichbar",
+    "unknown": "Noch nicht geprüft",
+    "warn": "Sandbox: {host} nicht erreichbar ({reason})",
+    "warnError": "Sandbox: Netz-Selbsttest nicht möglich ({error})",
+    "hintNoRegistry": "Hinweis: registry.npmjs.org ist für die Sandbox nicht freigegeben. Projekte mit einer package.json können dann keine Pakete installieren (QUINE_NETWORK_EXTRA des Workers).",
+    "notChecked": "Nicht geprüft (Wildcard): {hosts}",
+    "checkedAt": "geprüft: {at}",
+    "reason": {
+      "not-allowed": "Host nicht freigegeben",
+      "not-public": "Adresse nicht öffentlich",
+      "dns": "Name nicht auflösbar",
+      "timeout": "Zeitüberschreitung",
+      "port": "Port nicht freigegeben",
+      "error": "Fehler",
+      "not-checked": "nicht geprüft"
+    }
+  }
+}

@@ -1,0 +1,34 @@
+{
+  "autoMerge": {
+    "title": "Automatisch mergen",
+    "pending": "Wird (noch) nicht automatisch gemergt:",
+    "mainRedTitle": "main ist nach Auto-Merge von #{number} rot",
+    "mainRedBody": "Quine hat das Projekt pausiert und merged nichts mehr, bis du es fortsetzt. Es gibt keinen automatischen Revert. Fehlgeschlagene Läufe:",
+    "blocker": {
+      "paused": "Das Projekt ist pausiert.",
+      "unsupported": "Das SCM-Plugin kann nicht mergen.",
+      "review-off": "Der Review-Agent ist aus; ohne ihn mergt Quine nie automatisch.",
+      "limit-off": "„Automatische Merges je Tag“ steht auf 0.",
+      "mergeable-unknown": "Der Hoster berechnet noch, ob der Pull Request mergebar ist.",
+      "conflict": "Der Pull Request hat Konflikte mit dem Standard-Branch.",
+      "review-missing": "Der Review-Agent hat den aktuellen Commit noch nicht geprüft.",
+      "review-invalid": "Der Review-Agent hat kein gültiges Ergebnis geliefert.",
+      "review-findings": "Der Review-Agent hat wichtige Befunde gemeldet.",
+      "ci-none": "Zum Commit gibt es noch keine CI-Läufe.",
+      "ci-pending": "Die CI läuft noch.",
+      "ci-failed": "Die CI ist nicht grün.",
+      "fix-pending": "Eine Nachbesserung ist beschlossen und noch nicht erledigt.",
+      "order-pending": "Ein /quine-Auftrag im Pull Request ist noch nicht erledigt.",
+      "changes-requested": "Ein Review mit Änderungswunsch ist offen.",
+      "protected-files": "Der Pull Request ändert eine Datei, die ein Mensch prüft.",
+      "too-many-files": "Der Pull Request ändert sehr viele Dateien; solche prüft ein Mensch.",
+      "daily-limit": "Das Tageslimit für automatische Merges ist erreicht.",
+      "other-merge": "Ein anderer Merge im Projekt läuft noch oder seine CI auf dem Standard-Branch ist noch offen.",
+      "freshness-unknown": "Das SCM-Plugin kann nicht prüfen, ob der Pull Request aktuell ist.",
+      "update-requested": "Der Pull Request ist nicht aktuell; ein Lauf aktualisiert ihn, danach läuft die CI neu.",
+      "update-limit": "Der Pull Request ist nicht aktuell, aber die Obergrenze für Nachbesserungen ist erreicht.",
+      "head-changed": "Der Kopf des Pull Requests hat sich geändert; die Prüfung beginnt von vorn.",
+      "branch-protection": "Der Hoster erlaubt den Merge nicht (Schutzregeln, Freigabe oder Rechte); ein Mensch muss mergen."
+    }
+  }
+}

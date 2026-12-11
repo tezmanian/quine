@@ -3,23 +3,49 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { LOCALES } from "@/i18n/locales";
 import { flatten } from "@/i18n/messages";
+import { findDuplicateKeys, mergeAreas } from "@/i18n/merge";
+import baseline from "./fixtures/messages-baseline.json";
+import deIndex from "@/messages/de";
+import enIndex from "@/messages/en";
 
 const dir = join(import.meta.dirname, "../src/messages");
-const files = readdirSync(dir).filter((f) => f.endsWith(".json"));
-const load = (file: string): Record<string, string> => flatten(JSON.parse(readFileSync(join(dir, file), "utf8")));
-const de = load("de.json");
+/** Sprachen = Unterordner von `src/messages`. */
+const langs = readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name);
+const areaFiles = (code: string): string[] => readdirSync(join(dir, code)).filter((f) => f.endsWith(".json")).sort();
+const readAreas = (code: string): Record<string, Record<string, unknown>> => Object.fromEntries(areaFiles(code).map((f) => [f, JSON.parse(readFileSync(join(dir, code, f), "utf8")) as Record<string, unknown>]));
+/** Zusammengeführter, abgeflachter Katalog einer Sprache (aus den Dateien gelesen, wie `index.ts` ihn baut). */
+const load = (code: string): Record<string, string> => flatten(mergeAreas(readAreas(code)) as Parameters<typeof flatten>[0]);
+const de = load("de");
 const placeholders = (text: string): string[] => [...text.matchAll(/\{(\w+)\}/g)].map((m) => m[1] as string).sort();
 const PLURAL = /^(.*)_(zero|one|two|few|many|other)$/;
 
 describe("Sprachdateien", () => {
-  it("jede Datei ist in locales.ts eingetragen und umgekehrt", () => {
-    expect(files.map((f) => f.replace(/\.json$/, "")).sort()).toEqual([...LOCALES].sort());
+  it("jeder Sprachordner ist in locales.ts eingetragen und umgekehrt", () => {
+    expect([...langs].sort()).toEqual([...LOCALES].sort());
   });
 
-  for (const file of files.filter((f) => f !== "de.json")) {
-    describe(file, () => {
-      const other = load(file);
-      it("hat genau dieselben Schlüssel wie de.json", () => {
+  it("de und en haben dieselben Bereichsdateien", () => {
+    for (const code of langs) expect(areaFiles(code), code).toEqual(areaFiles("de"));
+  });
+
+  it("kein oberster Schlüssel steht in mehreren Dateien (je Sprache)", () => {
+    for (const code of langs) expect(findDuplicateKeys(readAreas(code)), code).toEqual({});
+  });
+
+  it("findDuplicateKeys meldet doppelte Schlüssel mit den Dateinamen", () => {
+    expect(findDuplicateKeys({ "a.json": { x: {}, y: {} }, "b.json": { y: {} } })).toEqual({ y: ["a.json", "b.json"] });
+    expect(() => mergeAreas({ "a.json": { y: {} }, "b.json": { y: {} } })).toThrow(/y \(a.json, b.json\)/);
+  });
+
+  it("index.ts führt genau die Bereichsdateien zusammen (nichts vergessen)", () => {
+    expect(flatten(deIndex as Parameters<typeof flatten>[0])).toEqual(load("de"));
+    expect(flatten(enIndex as Parameters<typeof flatten>[0])).toEqual(load("en"));
+  });
+
+  for (const code of langs.filter((c) => c !== "de")) {
+    describe(code, () => {
+      const other = load(code);
+      it("hat genau dieselben Schlüssel wie de", () => {
         const missing = Object.keys(de).filter((k) => !(k in other));
         const extra = Object.keys(other).filter((k) => !(k in de));
         expect({ missing, extra }).toEqual({ missing: [], extra: [] });
@@ -32,8 +58,7 @@ describe("Sprachdateien", () => {
       });
 
       it("hat alle Mehrzahlformen der Sprache", () => {
-        const code = file.replace(/\.json$/, "");
-        const categories = new Intl.PluralRules(code).resolvedOptions().pluralCategories;
+                const categories = new Intl.PluralRules(code).resolvedOptions().pluralCategories;
         const bases = new Set(Object.keys(other).flatMap((k) => PLURAL.exec(k)?.[1] ?? []));
         for (const base of bases) for (const c of categories) expect(other[`${base}_${c}`], `${base}_${c}`).toBeTypeOf("string");
       });
@@ -44,7 +69,7 @@ describe("Sprachdateien", () => {
     });
   }
 
-  it("de.json hat die Mehrzahlformen von Deutsch", () => {
+  it("de hat die Mehrzahlformen von Deutsch", () => {
     const categories = new Intl.PluralRules("de").resolvedOptions().pluralCategories;
     const bases = new Set(Object.keys(de).flatMap((k) => PLURAL.exec(k)?.[1] ?? []));
     for (const base of bases) for (const c of categories) expect(de[`${base}_${c}`], `${base}_${c}`).toBeTypeOf("string");
@@ -59,10 +84,10 @@ describe("Sprachdateien", () => {
       ...AUTOMATIONS.map((s) => `automation.${s}`),
       ...["viewer", "member", "admin"].map((r) => `role.${r}`),
     ];
-    for (const key of wanted) for (const code of LOCALES) expect(load(`${code}.json`)[key], `${code}: ${key}`).toBeTypeOf("string");
+    for (const key of wanted) for (const code of LOCALES) expect(load(code)[key], `${code}: ${key}`).toBeTypeOf("string");
   });
 
-  it("im Quelltext benutzte feste Schlüssel t(\"…\") gibt es in de.json", () => {
+  it("im Quelltext benutzte feste Schlüssel t(\"…\") gibt es im deutschen Katalog", () => {
     const src = join(import.meta.dirname, "../src");
     const walk = (d: string): string[] => readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(d, e.name)) : /\.tsx?$/.test(e.name) ? [join(d, e.name)] : []));
     const known = new Set(Object.keys(de).map((k) => k.replace(PLURAL, "$1")));
@@ -73,4 +98,39 @@ describe("Sprachdateien", () => {
     }
     expect(unknown).toEqual([]);
   });
+});
+
+/**
+ * Migrationsnachweis: `fixtures/messages-baseline.json` ist der abgeflachte Katalog (de, en) VOR der Aufteilung in
+ * Bereichsdateien (Stand c45de95^). Nur Testdaten, keine Laufzeitquelle. Verglichen wird als Teilmenge: neue
+ * Schlüssel sind erlaubt. Wer einen Text bewusst ändert oder entfernt, trägt den Schlüssel hier ein (statt die
+ * Fixture umzubauen), damit parallele PRs nicht an der Fixture kollidieren.
+ */
+const INTENTIONAL_CHANGES: Record<string, string[]> = {
+  // <sprache>: ["<schlüssel>", …] – mit Kommentar, warum
+  de: ["status.waiting-for-info"], // Entscheidung 0034: „Wartet auf Angaben“ heißt jetzt „Rückfrage“
+  en: ["status.waiting-for-info"], // Entscheidung 0034: „Waiting for information“ heißt jetzt „Question“
+};
+const baselineOf = baseline as Record<string, Record<string, string>>;
+
+describe("Baseline vor der Aufteilung", () => {
+  it("die Baseline ist nicht leer und in de und en gleich groß", () => {
+    const n = Object.keys(baselineOf.de ?? {}).length;
+    expect(n).toBeGreaterThan(0);
+    expect(Object.keys(baselineOf.en ?? {}).length).toBe(n);
+  });
+
+  for (const code of ["de", "en"]) {
+    it(`${code}: zusammengeführter Katalog enthält jeden Baseline-Schlüssel mit identischem Text`, () => {
+      const now = load(code);
+      const skip = new Set(INTENTIONAL_CHANGES[code]);
+      const problems: string[] = [];
+      for (const [key, text] of Object.entries(baselineOf[code] ?? {})) {
+        if (skip.has(key)) continue;
+        if (!(key in now)) problems.push(`fehlt: ${key}`);
+        else if (now[key] !== text) problems.push(`geändert: ${key}`);
+      }
+      expect(problems).toEqual([]);
+    });
+  }
 });

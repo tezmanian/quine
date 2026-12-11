@@ -23,6 +23,10 @@ export const ROUTE_ACCESS: Readonly<Record<string, Access>> = {
   "POST /api/auth/local/password": "viewer",
   "GET /api/me": "viewer",
   "POST /api/events-ticket": "viewer",
+  // Persönliche API-Tokens (Entscheidung 0032): eigene; admin sieht und widerruft alle
+  "GET /api/api-tokens": "viewer",
+  "POST /api/api-tokens": "viewer",
+  "DELETE /api/api-tokens/:id": "viewer",
   // Benutzer verwalten
   "GET /api/users": "admin",
   "GET /api/users/names": "viewer",
@@ -49,6 +53,7 @@ export const ROUTE_ACCESS: Readonly<Record<string, Access>> = {
   "GET /api/projects/:id/settings": "viewer",
   "GET /api/projects/:id/settings/history": "viewer",
   "GET /api/projects/:id/flaky-tests": "viewer",
+  "GET /api/projects/:id/learning": "viewer",
   "GET /api/plugins": "viewer",
   "GET /api/plugins/*": "viewer",
   // Aufgaben anlegen, kommentieren, abbrechen, wiederholen, Pläne entscheiden
@@ -59,8 +64,13 @@ export const ROUTE_ACCESS: Readonly<Record<string, Access>> = {
   "POST /api/tasks/:id/start": "member",
   "POST /api/tasks/:id/pause": "member",
   "POST /api/tasks/:id/resume": "member",
+  "POST /api/tasks/:id/archive": "member",
+  "POST /api/tasks/:id/unarchive": "member",
+  "POST /api/tasks/archive": "member",
+  "POST /api/tasks/unarchive": "member",
   "POST /api/tasks/:id/ignore-dependency": "member",
-  // Klärung im Ticket (Entscheidung 0034): Antworten, mit Annahmen weiter, abbrechen
+  // Klärung im Ticket (Entscheidung 0034): Antworten, mit Annahmen weiter, abbrechen. In der Web-UI gilt bewusst nur die Rolle
+  // (kein Abgleich mit requesters/approvers; die Login-Liste gilt nur für Kommentare im Ticket).
   "GET /api/tasks/:id/clarification": "viewer",
   "POST /api/tasks/:id/answers": "member",
   "POST /api/tasks/:id/proceed": "member",
@@ -121,6 +131,7 @@ export const UI_ACTIONS = {
   retryTask: ["POST /api/tasks/:id/retry"],
   startTask: ["POST /api/tasks/:id/start"],
   pauseTask: ["POST /api/tasks/:id/pause", "POST /api/tasks/:id/resume"],
+  archiveTask: ["POST /api/tasks/:id/archive", "POST /api/tasks/:id/unarchive", "POST /api/tasks/archive", "POST /api/tasks/unarchive"],
   requestChanges: ["POST /api/tasks/:id/request-changes"],
   manageProjects: ["POST /api/projects", "PATCH /api/projects/:id", "PATCH /api/projects/:id/settings"],
   configurePlugins: ["PUT /api/plugins/*"],
@@ -140,6 +151,8 @@ export const UI_ACTION_EXCEPTIONS: Readonly<Record<string, string>> = {
   "POST /api/auth/logout": "jeder angemeldete Benutzer darf sich abmelden",
   "POST /api/auth/local/password": "jeder angemeldete Benutzer darf sein eigenes Passwort ändern (Entscheidung 0023)",
   "POST /api/events-ticket": "technisch: Ticket für die Live-Verbindung, kein Knopf",
+  "POST /api/api-tokens": "jeder angemeldete Benutzer darf eigene API-Tokens anlegen, Höchstrolle bis zur eigenen Rolle (Entscheidung 0032)",
+  "DELETE /api/api-tokens/:id": "jeder angemeldete Benutzer darf eigene API-Tokens widerrufen; admin alle (Entscheidung 0032)",
 };
 
 const ROLE_ORDER: UserRole[] = ["viewer", "member", "admin"];

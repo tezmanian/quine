@@ -1,7 +1,8 @@
 import "server-only";
 import { ServerError, serverFetch } from "./server-client";
 import type { MainRedAlert } from "./auto-merge";
-import type { MeView, Plan, ProviderInfo, SessionResult, StartLoginResult, UserName, UserView, UserRoleName, PluginConfigView, PluginSummary, Project, Run, RunHistory, RunReview, RunView, PlanReviewView, ProjectSettingsView, FlakyTestEntry, SettingsHistoryEntry, SettingsView, TaskView, ClarificationView, OneTimePasswordResult, WorkerAssignment } from "./types";
+import type { ApiTokenView, CreatedApiToken } from "./api-tokens";
+import type { MeView, Plan, ProviderInfo, SessionResult, StartLoginResult, UserName, UserView, UserRoleName, PluginConfigView, PluginSummary, Project, Run, RunHistory, RunReview, RunView, PlanReviewView, ProjectSettingsView, FlakyTestEntry, LearningOverview, SettingsHistoryEntry, SettingsView, TaskView, ClarificationView, OneTimePasswordResult, WorkerAssignment } from "./types";
 
 const enc = encodeURIComponent;
 
@@ -35,7 +36,7 @@ export const issueTicket = (): Promise<{ ticket: string; expiresAt: string }> =>
 export const createProject = (body: Record<string, unknown>): Promise<Project> => serverFetch("/api/projects", { method: "POST", body });
 export const updateProject = (id: string, body: Record<string, unknown>): Promise<Project> => serverFetch(`/api/projects/${enc(id)}`, { method: "PATCH", body });
 export const createTask = (body: Record<string, unknown>): Promise<TaskView> => serverFetch("/api/tasks", { method: "POST", body });
-export const taskAction = (id: string, action: "cancel" | "retry" | "start" | "pause" | "resume", body?: unknown): Promise<TaskView> =>
+export const taskAction = (id: string, action: "cancel" | "retry" | "start" | "pause" | "resume" | "archive" | "unarchive", body?: unknown): Promise<TaskView> =>
   serverFetch(`/api/tasks/${enc(id)}/${action}`, { method: "POST", body: body ?? {} });
 /** Verlauf der Klärung; `undefined`, wenn es keinen gibt oder der Server ihn nicht liefert (älterer Server). */
 export async function getClarification(taskId: string): Promise<ClarificationView | undefined> {
@@ -50,6 +51,12 @@ export const answerQuestions = (taskId: string, answers: { number: number | null
   serverFetch(`/api/tasks/${enc(taskId)}/answers`, { method: "POST", body: { answers } });
 export const clarificationAction = (taskId: string, action: "proceed" | "abort"): Promise<TaskView> =>
   serverFetch(`/api/tasks/${enc(taskId)}/${action}`, { method: "POST", body: {} });
+/** Ergebnis der Sammelaktion je ID (Teilerfolg möglich) */
+export interface BulkArchiveResult {
+  results: { id: string; ok: boolean; error?: { code: string; message: string } }[];
+}
+export const bulkArchive = (action: "archive" | "unarchive", ids: string[]): Promise<BulkArchiveResult> =>
+  serverFetch(`/api/tasks/${action}`, { method: "POST", body: { ids } });
 export const ignoreDependency = (taskId: string, dependencyId: string): Promise<TaskView> =>
   serverFetch(`/api/tasks/${enc(taskId)}/ignore-dependency`, { method: "POST", body: { dependencyId } });
 export const approvePlan = (planId: string, body: Record<string, unknown>): Promise<unknown> => serverFetch(`/api/plans/${enc(planId)}/approve`, { method: "POST", body });
@@ -75,6 +82,7 @@ export const getProjectSettings = (id: string): Promise<ProjectSettingsView> => 
 /** Verlauf der Änderungen an den Prompts eines Projekts (wer, wann; neueste zuerst) */
 export const getProjectSettingsHistory = (id: string): Promise<{ projectId: string; entries: SettingsHistoryEntry[] }> => serverFetch(`/api/projects/${enc(id)}/settings/history`);
 /** Bekannte Wackler eines Projekts (häufigste zuerst) */
+export const getLearning = (id: string): Promise<LearningOverview> => serverFetch(`/api/projects/${enc(id)}/learning`);
 export const getFlakyTests = (id: string): Promise<{ projectId: string; entries: FlakyTestEntry[] }> => serverFetch(`/api/projects/${enc(id)}/flaky-tests`);
 /** Registerwerte (`null` setzt zurück) und Projektfelder in einem Aufruf; der Server schreibt alles oder nichts. */
 export const patchProjectSettings = (id: string, body: Record<string, unknown>): Promise<ProjectSettingsView> =>
@@ -111,3 +119,10 @@ export async function getPlanReview(planId: string): Promise<PlanReviewView | un
     throw error;
   }
 }
+
+// ---- Persönliche API-Tokens (Entscheidung 0032)
+export const listApiTokens = (): Promise<ApiTokenView[]> => serverFetch("/api/api-tokens");
+/** Die Antwort enthält das Klartext-Token genau einmal. */
+export const createApiToken = (body: { name: string; role: UserRoleName; expiresInDays: number }): Promise<CreatedApiToken> =>
+  serverFetch("/api/api-tokens", { method: "POST", body });
+export const revokeApiToken = (id: string): Promise<void> => serverFetch(`/api/api-tokens/${enc(id)}`, { method: "DELETE" });

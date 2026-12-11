@@ -1,4 +1,5 @@
 import type { NetCheckResult } from "./net-check.js";
+import type { LearningChanges } from "./learnings.js";
 import type { AgentEvent, Job, Plan, Project, Run, Task } from "@quine/plugin-sdk";
 
 /** Antwort `POST /worker/claim`: der Job samt Lauf, Aufgabe, Projekt und allen Plänen der Aufgabe. */
@@ -138,6 +139,8 @@ export interface ClaimResponse {
   fix?: FixInfo;
   /** Optional: ältere Server liefern es nicht (dann wie `record: false`) */
   decisions?: DecisionsSettings;
+  /** Optional: Modell und Aufwand der Rolle dieses Jobs laut Server (Projekt vor global); ältere Server liefern es nicht, ein leerer Wert fehlt */
+  agentOptions?: { model?: string; effort?: string };
   /** Nur bei review-Jobs (Entscheidung 0022, Baustein C): der zu prüfende Commit und der Basis-Branch des Pull Requests */
   review?: { headSha: string; base: string };
   /** Nur bei plan-review-Jobs (Entscheidung 0029 C): der zu bewertende Plan, die Nummer des Prüfers (1..critics) und die Runde */
@@ -146,7 +149,40 @@ export interface ClaimResponse {
   revision?: PlanRevision;
   /** Nur bei plan-Jobs (Entscheidung 0034): Verlauf und Regeln der Klärung */
   clarification?: ClarificationInfo;
+  /** Wirksames `learning.mode` des Projekts (Entscheidung 0033); fehlt bei älteren Servern (dann wie `off`) */
+  learning?: { mode: "off" | "suggest" | "use-only" };
+  /** Nur bei Jobs der Art `learner` (Entscheidung 0033): Rohdaten zum Verdichten (`analyze`) oder der Vorschlag für den PR (`propose`) */
+  learner?: LearnerInfo;
 }
+
+/** Ein entschärftes Ereignis des Servers (Entscheidung 0033) */
+export interface LearningEventInfo {
+  id: string;
+  source: string;
+  at: string;
+  ref?: string;
+  text: string;
+}
+
+/** Wirkung einer Regel laut Server: Treffer derselben Art vor und nach „seit“ und Alter in Tagen */
+export interface LearningImpactInfo {
+  id: string;
+  ageDays: number;
+  before: number;
+  after: number;
+}
+
+/** Eine aktive Regel aus `.quine/learnings.md` des Standard-Branches, wie der Worker sie dem Server meldet */
+export interface ActiveRuleInfo {
+  id: string;
+  since: string;
+  evidence: string[];
+  roles: string[];
+}
+
+export type LearnerInfo =
+  | { kind: "analyze"; events: LearningEventInfo[]; /** Wirkung der bekannten Regeln (Baustein B); fehlt bei älteren Servern */ impact?: LearningImpactInfo[] }
+  | { kind: "propose"; branch: string; changes: LearningChanges };
 
 export interface ClaimResult {
   claim: ClaimResponse;
@@ -173,6 +209,17 @@ export interface CompleteResult {
   review?: ReviewReport;
   /** Ergebnis eines plan-review-Jobs */
   planReview?: PlanReviewReport;
+  /** Ergebnis eines learner-Jobs (Entscheidung 0033): rohe Regeln (der Server prüft sie) oder ein Hinweis */
+  learning?: {
+    rules: unknown[];
+    notice?: string;
+    /** Baustein B: aktive Regeln des Standard-Branches; fehlt, wenn die Datei nicht lesbar war (dann misst und löscht der Server nichts) */
+    active?: ActiveRuleInfo[];
+    /** Baustein B: Einordnung Ereignis → Regel (roh, der Server prüft jede) */
+    matches?: unknown[];
+    /** Baustein B: Regeln, die der Agent entfernen würde (roh, nur ein Zusatz) */
+    remove?: unknown[];
+  };
 }
 
 /** Wirksame Werte des Workers samt Quelle (Sicht des Workers: Umgebung, Datei oder Standard) */

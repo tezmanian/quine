@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { AgentEvent, Id, Job, Logger, Plan, Project, Run, StorageProvider, Task } from "@quine/plugin-sdk";
+import type { AgentOptions, RunAgentStore } from "./agent-options.js";
 import { fixSchema, type CiRepair, type Fix } from "./ci-repair.js";
 import type { Conflicts } from "./conflicts.js";
 import type { ServerConfig } from "./config.js";
@@ -8,6 +9,8 @@ import { uuidv7 } from "./ids.js";
 import type { PatchStore } from "./patch-store.js";
 import type { RunHistory } from "./run-history.js";
 import { latestPullRequest, type PullRequestRef, type PullRequests } from "./pull-requests.js";
+import type { LearnerClaim, LearnerJob, Learning } from "./learning.js";
+import type { LearningMode } from "./learning-events.js";
 import { reviewResultSchema, type ReviewAgent, type ReviewResult } from "./review-agent.js";
 import { planReviewResultSchema, type PlanReviewResult, type PlanReviews, type Revision } from "./plan-review.js";
 import { parseQuestionsFile, type ClarificationClaim, type Clarifications } from "./clarifications.js";
@@ -79,6 +82,20 @@ export const completeResultSchema = z
     planReview: planReviewResultSchema.optional(),
     /** Inhalt von `questions.json` des Planers (Entscheidung 0034): nur ohne gültigen Plan; der Server prüft und entschärft ihn */
     questions: z.unknown().optional(),
+    /** Ergebnis eines learner-Jobs der Art `analyze` (Entscheidung 0033): rohe Regeln (der Server validiert jede einzeln) oder ein Hinweis */
+    learning: z
+      .object({
+        rules: z.array(z.unknown()).max(50),
+        notice: z.string().max(500).optional(),
+        /** Baustein B: aktive Regeln aus dem Standard-Branch (fehlt bei älteren Workern: dann wird nichts gemessen oder vorgeschlagen) */
+        active: z.array(z.unknown()).max(200).optional(),
+        /** Baustein B: Einordnung Ereignis → Regel (jede Zuordnung prüft der Server einzeln) */
+        matches: z.array(z.unknown()).max(500).optional(),
+        /** Baustein B: Regeln, die der Agent entfernen würde (nur ein Zusatz) */
+        remove: z.array(z.unknown()).max(50).optional(),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 export type CompleteResult = z.infer<typeof completeResultSchema>;
@@ -95,6 +112,8 @@ const jobPayloadSchema = z.object({
   review: z.object({ headSha: z.string(), base: z.string() }).optional(),
   /** Planprüfung (Entscheidung 0029, Baustein C): nur bei plan-review-Jobs; Plan, Nummer des Prüfers (1..critics) und Runde */
   planReview: z.object({ planId: z.string(), critic: z.number().int().min(1), round: z.number().int().min(1) }).optional(),
+  /** Lernlauf (Entscheidung 0033): nur bei learner-Jobs; `analyze` mit der letzten verarbeiteten Ereignisnummer oder `propose` */
+  learner: z.discriminatedUnion("kind", [z.object({ kind: z.literal("analyze"), toSeq: z.number().int().min(1) }), z.object({ kind: z.literal("propose") })]).optional(),
 });
 type JobPayload = z.infer<typeof jobPayloadSchema>;
 
@@ -121,6 +140,12 @@ export interface ClaimResult {
   decisions: DecisionsSettings;
   /** Nur bei plan-Jobs: Verlauf und Regeln der Klärung (Entscheidung 0034); fehlt bei Modus `off` ohne Verlauf (Verhalten wie bisher) */
   clarification?: ClarificationClaim;
+  /** Wirksame Werte `agent.model.<rolle>`/`agent.effort.<rolle>` für die Rolle dieses Jobs (Projekt vor global); leer = Feld fehlt; bei jedem claim */
+  agentOptions: AgentOptions;
+  /** Projektwissen (Entscheidung 0033): wirksamer `learning.mode`; bei `off` nimmt der Worker keine Learnings in die Prompts */
+  learning: { mode: LearningMode };
+  /** Nur bei learner-Jobs: Rohdaten für den Lernlauf (`analyze`) bzw. Branch und Änderungen für den Vorschlag (`propose`) */
+  learner?: LearnerClaim;
 }
 
 /** Festlegungen des Betreibers als Entscheidung festhalten: Schalter und Ordner im Repo */
@@ -132,6 +157,17 @@ export interface DecisionsSettings {
 const DEFAULT_DECISIONS_PATH = "docs/decisions";
 
 type Defer = (() => Promise<void>)[];
+
+/** Nimmt den Claim zurück (Rollback), damit das SCM außerhalb der Transaktion gefragt wird; danach neuer Versuch mit dem Ergebnis. */
+class NeedsFixCheck extends Error {
+  constructor(readonly key: string, readonly task: Task, readonly project: Project, readonly fix: Fix, readonly prNumber: number) {
+    super("Prüfung des Reparatur-Jobs nötig");
+  }
+}
+
+type FixVerdict = "needed" | { obsolete: string };
+
+const fixKey = (taskId: Id, fix: Fix): string => `${taskId}:${fix.attempt}:${fix.headSha}`;
 
 type ClaimStep = { kind: "none" } | { kind: "again" } | { kind: "claimed"; result: ClaimResult };
 
@@ -154,11 +190,15 @@ export interface WorkerServiceDeps {
   /** Speicher der Patches gescheiterter Läufe */
   patches: Pick<PatchStore, "save">;
   /** Reparaturaufträge der roten CI (Entscheidung 0022); ohne: Jobs bekommen nie `fix` */
-  ci?: Pick<CiRepair, "pendingFor" | "consume">;
+  ci?: Pick<CiRepair, "pendingFor" | "consume" | "checkFix" | "discardFix">;
   /** Ergebnisse von Nachbesserungen ohne Push (Entscheidung 0027): Kommentar im PR, Rückfall auf einen neuen Plan; ohne: nichts */
   fixes?: Pick<Conflicts, "reportOutcome">;
   /** Wirksame `decisions.record`/`decisions.path` des Projekts; ohne: aus und `docs/decisions` */
   decisions?: (projectId: Id) => DecisionsSettings;
+  /** Wirksames Modell und Aufwand für Projekt und Phase des Jobs; ohne: leer (Standard des Agents bzw. des Workers) */
+  agentOptions?: (projectId: Id, phase: Run["phase"]) => AgentOptions;
+  /** Merkt Modell und Aufwand je Lauf für die Laufkarte; ohne: nichts */
+  runAgents?: Pick<RunAgentStore, "set">;
   /** Review-Agent (Entscheidung 0022, Baustein C); ohne: keine review-Jobs, keine Reaktion auf geöffnete PRs */
   review?: Pick<ReviewAgent, "notePush" | "begin" | "complete" | "baseOf">;
   /** Ist das Projekt pausiert (`project.paused`)? Dann werden fällige Jobs seiner Aufgaben zurückgestellt; ohne: nie */
@@ -167,6 +207,8 @@ export interface WorkerServiceDeps {
   planReviews?: Pick<PlanReviews, "critics" | "begin" | "claimed" | "complete" | "failed" | "drop" | "isCurrent" | "revisionFor" | "viewOf">;
   /** Klärung im Ticket (Entscheidung 0034, Baustein A); ohne: der Planer fragt nie zurück */
   clarifications?: Pick<Clarifications, "claimFor" | "mayAsk" | "ask" | "planCreated">;
+  /** Lernlauf und Vorschlag per Pull Request (Entscheidung 0033, Baustein A); ohne: keine learner-Jobs, `learning.mode` gilt als aus */
+  learning?: Pick<Learning, "mode" | "stillWanted" | "claimInfo" | "completeAnalysis" | "completeProposal" | "failed">;
   /** Ist die einzelne Aufgabe pausiert? Dann werden fällige Jobs der Aufgabe zurückgestellt; ohne: nie */
   taskPaused?: (taskId: Id) => boolean;
   /** Erlaubte Worker des Projekts (`workers.allowed`); leer = jeder Worker; ohne: keine Einschränkung */
@@ -188,6 +230,8 @@ export interface WorkerServiceDeps {
  */
 export class WorkerService {
   private readonly jobByRun = new Map<Id, Id>();
+  /** Ergebnisse der Prüfung von Reparatur-Jobs (außerhalb der Transaktion gelesen), je Aufgabe/Versuch/Kopf; gelten für den nächsten Versuch */
+  private readonly fixVerdicts = new Map<string, FixVerdict>();
 
   constructor(private readonly deps: WorkerServiceDeps) {}
 
@@ -202,11 +246,21 @@ export class WorkerService {
     const deferred = new Set<Id>();
     for (let i = 0; i < MAX_CLAIM_STEPS; i++) {
       const defer: Defer = [];
-      const step = await this.deps.uow.run((tx, out) => this.claimStep(tx, out, kinds, agent, worker, deferred, defer));
+      let step: ClaimStep;
+      try {
+        step = await this.deps.uow.run((tx, out) => this.claimStep(tx, out, kinds, agent, worker, deferred, defer));
+      } catch (error) {
+        if (!(error instanceof NeedsFixCheck) || !this.deps.ci) throw error;
+        // Die Transaktion ist zurückgenommen (kein Versuch gezählt); das SCM wird ohne offene Transaktion gefragt.
+        if (this.fixVerdicts.size > 100) this.fixVerdicts.clear();
+        this.fixVerdicts.set(error.key, await this.deps.ci.checkFix(error.task, error.project, error.fix, error.prNumber));
+        continue;
+      }
       await this.runDeferred(defer);
       if (step.kind === "none") return undefined;
       if (step.kind === "again") continue;
       this.jobByRun.set(step.result.run.id, step.result.job.id);
+      await this.deps.runAgents?.set(step.result.run.id, step.result.agentOptions).catch((error: unknown) => this.deps.log.warn("run-agent.json: Modell des Laufs konnte nicht gemerkt werden", { message: error instanceof Error ? error.message : String(error) }));
       const fix = step.result.fix;
       // Der Job hat den Auftrag im Payload: ihn jetzt aus ci.json räumen (idempotent über die Nummer des Versuchs).
       const review = step.result.review;
@@ -252,7 +306,8 @@ export class WorkerService {
       const run = await tx.runs.insert({
         id: uuidv7(),
         taskId: candidate.task.id,
-        phase: candidate.kind,
+        // Der Lernlauf nutzt `Run.phase` `review` (das SDK bleibt unverändert, Entscheidung 0033); die Job-Art `learner` steht im Job.
+        phase: candidate.kind === "learner" ? "review" : candidate.kind,
         agent,
         status: "queued",
       });
@@ -266,6 +321,7 @@ export class WorkerService {
         ...(fix ? { fix } : {}),
         ...(review ? { review } : {}),
         ...(candidate.kind === "plan-review" && candidate.planReview ? { planReview: candidate.planReview } : {}),
+        ...(candidate.kind === "learner" && candidate.learner ? { learner: candidate.learner } : {}),
       };
       await tx.jobs.enqueue(candidate.kind, payload);
       job = await tx.jobs.claim(kinds, lockMs);
@@ -296,7 +352,7 @@ export class WorkerService {
 
     if (job.attempts > maxAttempts) {
       // Z. B. mehrfach abgelaufene Sperren: Versuche aufgebraucht.
-      await this.finalFailure(tx, out, { jobId: job.id, token, run, taskId: task.id, error: "Versuche aufgebraucht" }, defer, p.planReview);
+      await this.finalFailure(tx, out, { jobId: job.id, token, run, taskId: task.id, error: "Versuche aufgebraucht" }, defer, p.planReview, p.learner ? { job: p.learner, projectId: p.projectId } : undefined);
       return { kind: "again" };
     }
 
@@ -321,6 +377,15 @@ export class WorkerService {
       if (!p.planReview || !latest || !this.deps.planReviews || !(await this.deps.planReviews.isCurrent(task.id, latest.id, p.planReview))) {
         await tx.jobs.complete(job.id, token);
         await tx.runs.update(run.id, { status: "cancelled", finishedAt: nowIso, summary: "Plan nicht mehr in Prüfung" });
+        return { kind: "again" };
+      }
+    }
+
+    if (p.phase === "learner") {
+      // Der Modus wurde umgestellt oder der Vorschlag ist weg: der Job ist überholt.
+      if (!p.learner || !this.deps.learning || !(await this.deps.learning.stillWanted(project.id, p.learner))) {
+        await tx.jobs.complete(job.id, token);
+        await tx.runs.update(run.id, { status: "cancelled", finishedAt: nowIso, summary: "Lernlauf nicht mehr gewünscht" });
         return { kind: "again" };
       }
     }
@@ -357,6 +422,29 @@ export class WorkerService {
       }
     }
 
+    if (p.phase === "build" && p.fix?.kind === "ci" && this.deps.ci) {
+      const key = fixKey(task.id, p.fix);
+      const verdict = this.fixVerdicts.get(key);
+      this.fixVerdicts.delete(key);
+      if (verdict === undefined) {
+        // Ohne PR gibt es nichts zu prüfen: der Job wird wie bisher vergeben.
+        const pr = latestPullRequest(await tx.runs.list({ taskId: task.id }));
+        if (pr) throw new NeedsFixCheck(key, task, project, p.fix, pr.number);
+      } else if (verdict !== "needed") {
+        const fix = p.fix;
+        await tx.jobs.complete(job.id, token);
+        await tx.runs.update(run.id, { status: "cancelled", finishedAt: nowIso, summary: verdict.obsolete });
+        if (task.status === "queued") {
+          // Das SDK kennt kein Ereignis `queued` → `in-review`; der Umweg über Start und Erfolg führt dorthin.
+          await this.deps.workflow.apply(tx, task.id, "run-started", out);
+          await this.deps.workflow.apply(tx, task.id, "run-succeeded", out, verdict.obsolete);
+        }
+        const ci = this.deps.ci;
+        defer.push(() => ci.discardFix(task.id, fix));
+        return { kind: "again" };
+      }
+    }
+
     const running = await tx.runs.update(run.id, { status: "running", agent, startedAt: run.startedAt ?? nowIso });
     let current = task;
     if (p.phase === "build" && task.status === "queued") {
@@ -368,13 +456,24 @@ export class WorkerService {
     // `critics` des Claims ist die Zahl bei Beginn der Prüfung (der Zustand merkt sie), nicht die der Einstellung jetzt.
     const clarification = p.phase === "plan" ? await this.deps.clarifications?.claimFor(task) : undefined;
     const planReviewView = p.phase === "plan-review" ? await this.deps.planReviews?.viewOf(task.id) : undefined;
+    const learner = p.phase === "learner" && p.learner ? await this.deps.learning?.claimInfo(project.id, p.learner) : undefined;
+    if (p.phase === "learner" && !learner) {
+      // Kein Auftrag (z. B. der Vorschlag ist inzwischen erledigt): der Job wird verworfen.
+      await tx.jobs.complete(job.id, token);
+      await tx.runs.update(run.id, { status: "cancelled", finishedAt: nowIso, summary: "Lernlauf: nichts zu tun" });
+      return { kind: "again" };
+    }
     return { kind: "claimed", result: {
         job,
         run: running,
         task: current,
         project,
         plans,
+        // Lernlauf: eigene Rolle `learner` folgt später; bis dahin keine Vorgaben (Worker-Umgebung bzw. Standard des Agents)
+        agentOptions: p.phase === "learner" ? {} : this.deps.agentOptions?.(project.id, p.phase) ?? {},
         decisions: this.deps.decisions?.(project.id) ?? { record: false, path: DEFAULT_DECISIONS_PATH },
+        learning: { mode: this.deps.learning?.mode(project.id) ?? "off" },
+        ...(learner ? { learner } : {}),
         ...(p.phase === "build" && p.fix ? { fix: p.fix } : {}),
         ...(p.phase === "review" && p.review ? { review: p.review } : {}),
         ...(p.phase === "plan-review" && p.planReview ? { planReview: { ...p.planReview, critics: planReviewView?.critics ?? critics } } : {}),
@@ -533,6 +632,23 @@ export class WorkerService {
         ...(pullRequest === undefined ? {} : { pullRequest }),
       });
 
+      if (payload.data.phase === "learner") {
+        // Ein Lernlauf ändert die System-Aufgabe nie. `analyze`: Regeln validieren und als Vorschlag merken; `propose`: der Worker hat den Branch gepusht, jetzt PR öffnen bzw. aktualisieren.
+        const learning = this.deps.learning;
+        const job = payload.data.learner;
+        const projectId = payload.data.projectId;
+        if (learning && job?.kind === "analyze") {
+          const result = input.result?.learning ?? { rules: [], notice: "Der Worker hat kein Ergebnis des Lernlaufs gemeldet." };
+          after = async () => void (await learning.completeAnalysis({ projectId, toSeq: job.toSeq, result }));
+        } else if (learning && job?.kind === "propose") {
+          const push = input.result?.push;
+          after = async () => {
+            const project = await this.deps.uow.read.projects.get(projectId);
+            if (project) await learning.completeProposal({ project, runId: run.id, push });
+          };
+        }
+        return {};
+      }
       if (payload.data.phase === "review") {
         // Ein Review ändert den Status der Aufgabe nie: Sie bleibt `in-review`, das Ergebnis geht an den Review-Agenten.
         const reviewed: ReviewResult = input.result?.review ?? { notice: "Der Worker hat kein Ergebnis des Reviews gemeldet." };
@@ -718,7 +834,7 @@ export class WorkerService {
         if (!FINISHED.has(run.status)) await tx.runs.update(run.id, { status: "queued", summary: input.error });
         return { retry: true, attempts, retryAfter };
       }
-      await this.finalFailure(tx, out, { jobId, token: input.lockToken, run, taskId: run.taskId, error: input.error }, defer, payload.data.planReview);
+      await this.finalFailure(tx, out, { jobId, token: input.lockToken, run, taskId: run.taskId, error: input.error }, defer, payload.data.planReview, payload.data.learner ? { job: payload.data.learner, projectId: payload.data.projectId } : undefined);
       return { retry: false, attempts };
     });
     await this.runDeferred(defer);
@@ -732,10 +848,17 @@ export class WorkerService {
     f: { jobId: Id; token: string; run: Run; taskId: Id; error: string },
     defer: Defer,
     planReview?: { planId: Id; critic: number; round: number },
+    learner?: { job: LearnerJob; projectId: Id },
   ): Promise<void> {
     await tx.jobs.fail(f.jobId, f.token, f.error);
     if (!FINISHED.has(f.run.status)) {
       await tx.runs.update(f.run.id, { status: "failed", finishedAt: this.deps.now().toISOString(), summary: f.error });
+    }
+    // Ein gescheiterter Lernlauf ändert die System-Aufgabe nie; der Lernlauf-Planer wartet das Intervall ab bzw. verwirft den Vorschlag nach zwei Fehlern.
+    if (learner) {
+      const learning = this.deps.learning;
+      if (learning) defer.push(() => learning.failed(learner.projectId, learner.job.kind));
+      return;
     }
     // Ein gescheiterter Review ändert die Aufgabe nicht: Sie bleibt `in-review`, der Mensch prüft den PR wie sonst.
     if (f.run.phase === "review") return;

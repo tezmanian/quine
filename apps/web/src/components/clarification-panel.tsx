@@ -26,7 +26,8 @@ function QuestionInfo({ question }: { question: ClarificationQuestion }) {
 function OpenRound({ taskId, view }: { taskId: string; view: ClarificationView }) {
   const t = useT();
   const format = useFormat();
-  const can = useCan("answerQuestions");
+  // Rolle (useCan) und canAnswer des Servers; beides nur Anzeige, durchgesetzt wird serverseitig
+  const can = useCan("answerQuestions") && view.canAnswer !== false;
   const [answerState, answer, answering] = useActionState(answerQuestionsAction, undefined);
   const [state, act, acting] = useActionState(clarificationAction, undefined);
   const round = view.round;
@@ -69,7 +70,7 @@ function OpenRound({ taskId, view }: { taskId: string; view: ClarificationView }
           </div>
         ) : (
           <p className="text-sm text-muted-foreground" data-testid="clarification-no-permission">
-            {t("clarification.noPermission")}
+            {t("clarification.readOnly")}
           </p>
         )}
       </form>

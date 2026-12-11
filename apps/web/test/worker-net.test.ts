@@ -56,7 +56,7 @@ describe("Warnungen zum Sandbox-Netz", () => {
   });
 
   it("de und en haben dieselben net-Schlüssel, und jeder Grund des Servers hat einen Text", () => {
-    const load = (l: string) => JSON.parse(readFileSync(join(__dirname, `../src/messages/${l}.json`), "utf8")).net as Record<string, unknown>;
+    const load = (l: string) => JSON.parse(readFileSync(join(__dirname, `../src/messages/${l}/net.json`), "utf8")).net as Record<string, unknown>;
     const keys = (o: Record<string, unknown>, p = ""): string[] => Object.entries(o).flatMap(([k, v]) => (typeof v === "object" && v !== null ? keys(v as Record<string, unknown>, `${p}${k}.`) : [`${p}${k}`]));
     expect(keys(load("en")).sort()).toEqual(keys(load("de")).sort());
     for (const reason of ["not-allowed", "not-public", "dns", "timeout", "port", "error", "not-checked"]) expect(keys(load("de"))).toContain(`reason.${reason}`);

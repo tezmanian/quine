@@ -1,5 +1,5 @@
-import de from "../messages/de.json";
-import en from "../messages/en.json";
+import de from "../messages/de";
+import en from "../messages/en";
 import type { Locale } from "./locales";
 
 /** Nachrichten einer Sprache, flach: `bereich.schluessel` → Text. */

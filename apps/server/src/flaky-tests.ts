@@ -20,6 +20,8 @@ export interface FlakyDeps {
   dataDir: string;
   now: () => Date;
   log: Logger;
+  /** Wird nach dem Zählen gerufen (Rohdaten für den Lernlauf, Entscheidung 0033); Fehler darin ändern nichts */
+  onRecord?: (projectId: Id, names: readonly string[]) => void | Promise<void>;
 }
 
 export class FlakyTests {
@@ -59,6 +61,7 @@ export class FlakyTests {
           list.length = MAX_PER_PROJECT;
         }
       });
+      await this.deps.onRecord?.(projectId, unique);
     } catch (error) {
       this.deps.log.warn("flaky.json konnte nicht geschrieben werden", { message: error instanceof Error ? error.message : String(error) });
     }

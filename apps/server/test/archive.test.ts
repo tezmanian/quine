@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TaskStatus } from "@quine/plugin-sdk";
-import { isArchived, type ArchiveSettings } from "../src/archive.js";
+import { archiveOrigin, isArchived, type ArchiveSettings } from "../src/archive.js";
 import { REGISTRY } from "../src/settings.js";
 import { setup } from "./helpers.js";
 
@@ -52,6 +52,70 @@ describe("isArchived", () => {
     expect(isArchived(task("done", ago(2 * DAY), "p1"), s, NOW)).toBe(true);
     expect(isArchived(task("done", ago(2 * DAY), "p3"), s, NOW)).toBe(false);
     expect(isArchived(task("done", ago(60 * DAY), "p2"), s, NOW)).toBe(false);
+  });
+});
+
+describe("Handeintrag", () => {
+  const manual = (state: "archived" | "restored", at: string) => ({ state, at, by: "ada" });
+
+  it("von Hand archiviert schlägt Status, Schalter und Alter", () => {
+    const s = settings({ "board.archive.done": false });
+    expect(isArchived(task("planning", NOW.toISOString()), s, NOW, manual("archived", ago(1000)))).toBe(true);
+    expect(isArchived(task("done", NOW.toISOString()), s, NOW, manual("archived", ago(1000)))).toBe(true);
+    expect(archiveOrigin(task("planning", NOW.toISOString()), s, NOW, manual("archived", ago(1000)))).toEqual({ mode: "manual", at: ago(1000), by: "ada" });
+  });
+
+  it("zurückgeholt: die Frist zählt ab „zurückgeholt am“", () => {
+    const old = task("done", ago(60 * DAY));
+    const restored = manual("restored", ago(2 * DAY));
+    expect(isArchived(old, settings(), NOW)).toBe(true);
+    expect(isArchived(old, settings(), NOW, restored)).toBe(false);
+    // 7 Tage nach dem Zurückholen: genau noch nicht, danach wieder
+    const at = new Date(Date.parse(restored.at) + 7 * DAY);
+    expect(isArchived(old, settings(), at, restored)).toBe(false);
+    expect(isArchived(old, settings(), new Date(at.getTime() + 1), restored)).toBe(true);
+    expect(archiveOrigin(old, settings(), new Date(at.getTime() + 1), restored)).toEqual({ mode: "auto", at: at.toISOString() });
+  });
+
+  it("zurückgeholt bei 0 Tagen und mit Projektwert vor globalem", () => {
+    const old = task("failed", ago(60 * DAY));
+    const restored = manual("restored", NOW.toISOString());
+    const zero = settings({ "board.archiveAfterDays": 0 });
+    expect(isArchived(old, zero, NOW, restored)).toBe(false);
+    expect(isArchived(old, zero, new Date(NOW.getTime() + 1), restored)).toBe(true);
+    const s = settings({ "board.archiveAfterDays": 30 }, { p1: { "board.archiveAfterDays": 1 } });
+    expect(isArchived(old, s, new Date(NOW.getTime() + 2 * DAY), restored)).toBe(true);
+    expect(isArchived(task("done", ago(60 * DAY), "p2"), s, new Date(NOW.getTime() + 2 * DAY), restored)).toBe(false);
+  });
+
+  it("Handeintrag gilt nicht, wenn die Aufgabe wieder aktiv ist oder etwas vom Menschen braucht", () => {
+    const s = settings();
+    const entry = { ...manual("archived", ago(1000)), status: "failed" };
+    for (const st of ["planning", "awaiting-approval", "in-review", "queued", "running"] as const) {
+      expect(isArchived(task(st, NOW.toISOString()), s, NOW, entry), st).toBe(false);
+      expect(archiveOrigin(task(st, NOW.toISOString()), s, NOW, entry), st).toBeUndefined();
+    }
+  });
+
+  it("Eintrag ohne status (alte Datei): gilt bei Endzuständen, nie bei aktiven/menschenabhängigen", () => {
+    const s = settings({ "board.archive.done": false });
+    const old = manual("archived", ago(1000));
+    expect(isArchived(task("done", NOW.toISOString()), s, NOW, old)).toBe(true);
+    expect(isArchived(task("failed", NOW.toISOString()), s, NOW, old)).toBe(true);
+    for (const st of ["awaiting-approval", "in-review", "queued", "running"] as const) expect(isArchived(task(st, NOW.toISOString()), s, NOW, old), st).toBe(false);
+  });
+
+  it("Eintrag mit status: gleicher Status gilt, abweichender nicht", () => {
+    const s = settings({ "board.archive.done": false });
+    const entry = { ...manual("archived", ago(1000)), status: "failed" };
+    expect(isArchived(task("failed", NOW.toISOString()), s, NOW, entry)).toBe(true);
+    expect(isArchived(task("done", NOW.toISOString()), s, NOW, entry)).toBe(false);
+    expect(archiveOrigin(task("done", NOW.toISOString()), s, NOW, entry)).toBeUndefined();
+  });
+
+  it("ohne Eintrag unverändert; Herkunft automatisch", () => {
+    expect(archiveOrigin(task("done", ago(30 * DAY)), settings(), NOW)).toEqual({ mode: "auto", at: new Date(NOW.getTime() - 30 * DAY + 7 * DAY).toISOString() });
+    expect(archiveOrigin(task("done", ago(DAY)), settings(), NOW)).toBeUndefined();
   });
 });
 

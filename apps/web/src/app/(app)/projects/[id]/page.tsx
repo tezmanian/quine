@@ -2,17 +2,19 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Badge } from "@/components/ui/badge";
 import { ProjectTaskFilters } from "@/components/archive-filters";
+import { ArchiveSelection } from "@/components/archive-selection";
 import { ArchiveTable, PROJECT_COLUMNS, taskStatusText } from "@/components/archive-table";
 import { TaskPager } from "@/components/task-pager";
 import { Tabs } from "@/components/tabs";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { FlakyTestsCard } from "@/components/flaky-tests";
+import { LearningImpactCard } from "@/components/learning-impact";
 import { MainRedBanner } from "@/components/auto-merge-hint";
 import { WorkerAssignmentHint } from "@/components/worker-assignment-hint";
 import { ProjectPause } from "@/components/project-pause";
 import { ProjectGeneralFields } from "@/components/project-forms";
 import { SettingsForm, type FormSection } from "@/components/settings-form";
-import { getFlakyTests, getProject, getProjectSettings, getProjectSettingsHistory, getSettings, listPlugins, listTasksPage } from "@/lib/api";
+import { getFlakyTests, getLearning, getProject, getProjectSettings, getProjectSettingsHistory, getSettings, listPlugins, listTasksPage } from "@/lib/api";
 import { isPaused } from "@/lib/pause";
 import { pageInfo } from "@/lib/archive";
 import { PAGE_SIZE, parseProjectTaskParams, projectApiParams, projectSortHref, projectTasksHref, type ProjectSortKey } from "@/lib/project-tasks";
@@ -91,6 +93,7 @@ async function Overview({ projectId, project, query }: { projectId: string; proj
     failed = true;
   }
   const flaky = await getFlakyTests(projectId).then((r) => r.entries).catch(() => undefined);
+  const learning = await getLearning(projectId).catch(() => undefined);
   const info = result ? pageInfo(params.page, result.total, PAGE_SIZE) : undefined;
   const filtered = params.status !== undefined || params.q !== undefined || params.priority !== undefined;
   return (
@@ -148,6 +151,7 @@ async function Overview({ projectId, project, query }: { projectId: string; proj
           )}
           {result && info && result.items.length > 0 && (
             <>
+              <ArchiveSelection formId="project-bulk" modes={["archive"]}>
               <ArchiveTable
                 tasks={result.items}
                 sort={params}
@@ -157,12 +161,15 @@ async function Overview({ projectId, project, query }: { projectId: string; proj
                 truncateTitle
                 tableTestId="project-task-table"
                 rowTestId="project-task-row"
+                selectionFormId="project-bulk"
               />
+              </ArchiveSelection>
               <TaskPager info={info} href={(page) => projectTasksHref(projectId, { ...params, page })} testId="project-task" />
             </>
           )}
         </CardContent>
       </Card>
+      <LearningImpactCard overview={learning} />
       <FlakyTestsCard entries={flaky} />
     </div>
   );

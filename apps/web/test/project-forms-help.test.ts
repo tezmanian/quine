@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import de from "../src/messages/de.json";
-import en from "../src/messages/en.json";
+import de from "@/messages/de";
+import en from "@/messages/en";
 
 type Tree = { [k: string]: string | Tree };
 const get = (tree: Tree, path: string): unknown => path.split(".").reduce<unknown>((n, k) => (n as Tree | undefined)?.[k], tree);
