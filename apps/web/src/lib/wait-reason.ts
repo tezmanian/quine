@@ -1,0 +1,35 @@
+import type { I18nCtx } from "@/i18n/ctx";
+import { tOr } from "@/i18n/translate";
+import type { WaitReason } from "./types";
+
+/** Aufgabentitel zu einer Kennung, wenn die Aufgabe bekannt ist (sonst die Kennung) */
+export type TitleOf = (taskId: string) => string | undefined;
+
+const shortId = (id: string): string => (id.length > 8 ? id.slice(0, 8) : id);
+
+/** Text zu Code und Parametern des Servers (`waitReason`); der Server liefert keine Texte. */
+export function waitReasonText({ t, format }: I18nCtx, reason: WaitReason, titleOf: TitleOf = () => undefined): string {
+  switch (reason.code) {
+    case "paused-project":
+    case "paused-task":
+    case "no-worker":
+      return t(`queue.reason.${reason.code}`);
+    case "worker-not-assigned":
+      return t("queue.reason.worker-not-assigned", { workers: reason.params.allowed.join(", ") });
+    case "project-limit":
+      return t("queue.reason.project-limit", { running: reason.params.running, max: reason.params.max });
+    case "agent-limit":
+      return reason.params.until === undefined ? t("queue.reason.agent-limit") : t("queue.reason.agent-limit-until", { until: format.dateTime(reason.params.until) });
+    case "dependency-open":
+      return t("queue.reason.dependency-open", { dependencies: reason.params.dependencies.map((d) => (d.title !== "" ? d.title : shortId(d.id))).join(", ") });
+    case "external-blocker":
+      return t("queue.reason.external-blocker", { blockers: reason.params.blockers.join(", ") });
+    case "no-worker-free": {
+      const workers = reason.params.workers.map((w) => {
+        const busy = w.busyWith.map((j) => `${tOr(t, `queue.kind.${j.kind}`, j.kind)} ${titleOf(j.taskId) ?? shortId(j.taskId)}`).join(", ");
+        return busy === "" ? w.workerId : `${w.workerId} (${busy})`;
+      });
+      return t("queue.reason.no-worker-free", { workers: workers.join("; ") });
+    }
+  }
+}

@@ -18,6 +18,7 @@ import { getT } from "@/i18n/server";
 import { TaskTimeline } from "@/components/task-timeline";
 import { getClarification, getPlanReview, getProject, getRunReview, getSettings, getTask, getUserNames, listPlans, listRuns, listTasks } from "@/lib/api";
 import { AutoMergeHint, StaleHint } from "@/components/auto-merge-hint";
+import { WaitReasonHint } from "@/components/wait-reason-hint";
 import { DependencyWarnings } from "@/components/dependency-warnings";
 import { externalBlockerText } from "@/lib/board";
 import { dependencyWarnings } from "@/lib/dependency-warning";
@@ -136,6 +137,7 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
           hint={task.archive ? (task.archive.mode === "manual" ? t("taskArchive.hintManual", { by: task.archive.by ?? "?", at: format.dateTime(task.archive.at) }) : t("taskArchive.hintAuto", { at: format.dateTime(task.archive.at) })) : undefined}
         />
         {WAITING_FOR_WORKER.has(task.status) && <WorkerAssignmentHint assignment={task.workerAssignment} scope="task" />}
+        <WaitReasonHint reason={task.waitReason} titleOf={(taskId) => byId.get(taskId)?.title} />
         <TaskSteps steps={steps} />
         <TaskStageGraph stages={stages} />
         <StaleHint stale={task.stale} />
