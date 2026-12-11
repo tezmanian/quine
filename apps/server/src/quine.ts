@@ -32,7 +32,10 @@ import { ReviewFeedbackIntake } from "./review-feedback.js";
 import { PluginsConfigStore } from "./plugins-config.js";
 import { PatchStore } from "./patch-store.js";
 import { RunHistory } from "./run-history.js";
-import { RunAgentStore, roleForPhase, toAgentOptions, type AgentOptions } from "./agent-options.js";
+import { AgentStore } from "./agents.js";
+import { ProjectSkills } from "./project-skills.js";
+import { migrateAgents } from "./agent-migration.js";
+import { RunAgentStore, legacyRoleOf, roleForPhase, toAgentOptions, type AgentOptions, type RoleKind } from "./agent-options.js";
 import { Scheduler } from "./scheduler.js";
 import { SettingsHistory } from "./settings-history.js";
 import { REGISTRY, SettingsService, type BoolSettingDef, type ChoiceSettingDef, type SettingDef, type StringSettingDef } from "./settings.js";
@@ -108,6 +111,10 @@ export interface Quine {
   taskArchive: TaskArchiveStore;
   /** Modell und Aufwand je Lauf (`<dataDir>/run-agent.json`) für die Laufkarte; kein Teil der Datenbank */
   runAgents: RunAgentStore;
+  /** Standards und Agenten je Projekt (`<dataDir>/agents.json`, `projects/<id>/agents.json`) */
+  agents: AgentStore;
+  /** Zuletzt vom Worker gemeldete Skills je Projekt (`<dataDir>/projects/<id>/skills-seen.json`) */
+  projectSkills: ProjectSkills;
   /** Ticket-Annahme (Issues abfragen, Rückmeldung an den Tracker); `start()` macht `main.ts` */
   intake: Intake;
   /** Tickets für den WebSocket `/events` (60 s, einmal nutzbar) */
@@ -406,13 +413,44 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   // `agent.model.<rolle>`/`agent.effort.<rolle>`: Projekt vor global; leer = weggelassen (Entscheidung: Vorrang im Worker, QUINE_MODEL/QUINE_EFFORT danach)
   const runAgents = new RunAgentStore({ dataDir: config.dataDir, log });
   await runAgents.load();
-  const agentOptions = (projectId: string, phase: Parameters<typeof roleForPhase>[0]): AgentOptions => {
-    const role = roleForPhase(phase);
+  // Agentenmodell (Entscheidung 0036, Baustein A): Übernahme beim ersten Start, danach gilt der erste aktive Agent der Rolle;
+  // ein leeres Feld fällt auf die alten Einstellungen zurück (Fallback, damit nichts still verloren geht).
+  const agents = new AgentStore({ dataDir: config.dataDir, log });
+  const projectSkills = new ProjectSkills({ dataDir: config.dataDir, log, now });
+  await agents.load();
+  await migrateAgents({ store: agents, values: await settings.exportValues(), log });
+  // Test-Storages ohne Projekte (Stubs) liefern keine Liste; dann bleibt der Speicher leer und es gelten die Standards
+  await agents.preload(((await storage.projects?.list?.()) ?? []).map((p) => p.id));
+  const agentOptions = (projectId: string, phase: Parameters<typeof roleForPhase>[0], kind?: RoleKind, index?: number): AgentOptions => {
+    const role = roleForPhase(phase, kind);
+    const active = agents.effectiveCached(projectId);
+    const ofRole = (r: typeof role) => active.filter((a) => a.role === r && a.enabled);
+    // Prüfer: Nummer n des Jobs → n-ter aktiver Prüfer (sonst der erste); leere Liste bei CI-Reparatur/Konfliktlöser/Lernlauf = erster Developer
+    let candidates = ofRole(role);
+    if (candidates.length === 0 && (role === "ci-fixer" || role === "conflict-resolver" || role === "learner")) candidates = ofRole("implementer");
+    const agent = role === "plan-critic" ? (candidates[index ?? 0] ?? candidates[0]) : candidates[0];
+    const legacyRole = legacyRoleOf(agent?.role ?? role);
     const value = (key: string): string | undefined => {
       const def = REGISTRY.find((e) => e.key === key);
       return def && (def.type === "string" || def.type === "choice") ? String(settings.resolve(def, projectId).value) : undefined;
     };
-    return toAgentOptions(value(`agent.model.${role}`), value(`agent.effort.${role}`));
+    const legacy = (prefix: string): string | undefined => (legacyRole === undefined ? undefined : value(`${prefix}.${legacyRole}`));
+    const base = toAgentOptions(agent?.model || legacy("agent.model"), agent?.effort || legacy("agent.effort"));
+    if (!agent) return base;
+    // Alte Einstellungen bleiben Fallback: ein leerer Zusatz-Prompt bzw. Skills `all` (Standard) fallen auf `prompts.*`/`skills.*` zurück
+    const legacySkills = legacy("skills");
+    return {
+      ...base,
+      agentId: agent.id,
+      role: agent.role,
+      name: agent.name,
+      plugin: agent.plugin,
+      focus: agent.focus,
+      prompt: agent.prompt || legacy("prompts") || "",
+      skills: agent.skills !== "all" ? agent.skills : legacySkills || "all",
+      invokeSkills: agent.invokeSkills,
+      hash: agent.hash,
+    };
   };
   const runUsage = new RunUsage({ dataDir: config.dataDir, now, log });
   const reviewAgent = new ReviewAgent({ uow, settings, scm, dataDir: config.dataDir, now, log, learning: learningEvents });
@@ -461,7 +499,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   workflow.setResumeFromOf((id) => clarifications.resumeFromOf(id));
   bus.on("task.status", (event) => void clarifications.onStatus(event.taskId, event.status).catch((error: unknown) => reportError(error, "clarifications")));
   scheduler.setLearnerSource(learning);
-  const worker = new WorkerService({ uow, scheduler, planReviews, learning, clarifications, runUsage, paused: isPaused, allowedWorkers, taskPaused: (id) => taskPauses.isPaused(id), workflow, config, pullRequests, history, patches, ci, fixes: conflicts, decisions, agentOptions, runAgents, review: reviewAgent, now, log });
+  const worker = new WorkerService({ uow, scheduler, planReviews, learning, clarifications, runUsage, paused: isPaused, allowedWorkers, taskPaused: (id) => taskPauses.isPaused(id), workflow, config, pullRequests, history, patches, ci, fixes: conflicts, decisions, agentOptions, runAgents, projectSkills, review: reviewAgent, now, log });
   pullRequests.setWorker(worker);
   const ignoreLog = new DependencyIgnoreLog({ dataDir: config.dataDir, log });
   const tasks = new TaskService({ uow, workflow, worker, scm, trackers, log, now, ignoreLog, pauses: taskPauses, archive: taskArchive, learning: learningEvents, autoTriage: options.autoTriage ?? true });
@@ -487,6 +525,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   const exporter = new ExportService({
     storage,
     settings,
+    agents,
     plugins: pluginAdmin,
     history,
     patches,
@@ -508,6 +547,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   const importer = new ImportService({
     storage,
     settings,
+    agents,
     plugins: pluginAdmin,
     history,
     patches,
@@ -566,6 +606,8 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     taskPauses,
     taskArchive,
     runAgents,
+    agents,
+    projectSkills,
     intake,
     clarifications,
     tickets,

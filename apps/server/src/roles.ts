@@ -159,6 +159,14 @@ export const ROUTE_RIGHTS: Readonly<Record<string, Right | "public">> = {
   "GET /api/projects/:id/members/history": "members.manage",
   "PUT /api/projects/:id/members/:userId": "members.manage",
   "DELETE /api/projects/:id/members/:userId": "members.manage",
+  // Agenten (Entscheidung 0036): Standards und je Projekt vorerst nur admin (globales Recht `settings.manage`; später `agents.configure`)
+  "GET /api/agent-defaults": "settings.manage",
+  "PUT /api/agent-defaults": "settings.manage",
+  "GET /api/projects/:id/agents": "settings.manage",
+  "PUT /api/projects/:id/agents": "settings.manage",
+  "POST /api/projects/:id/agents": "settings.manage",
+  "POST /api/projects/:id/agents/:agentId/reset": "settings.manage",
+  "DELETE /api/projects/:id/agents/:agentId": "settings.manage",
   // Export (Entscheidung 0024): liest auch Benutzer und Plugin-Konfiguration
   "POST /api/export": "data.transfer",
   // Import (Entscheidung 0024): legt Projekte, Aufgaben, Einstellungen, Plugin-Konfiguration und Benutzer an
@@ -258,6 +266,7 @@ export const UI_ACTIONS = {
   checkNetwork: ["POST /api/workers/net-check"],
   deletePatch: ["DELETE /api/runs/:id/patch"],
   manageUsers: ["GET /api/users", "PATCH /api/users/:id", "POST /api/users", "POST /api/users/:id/password-reset", "POST /api/role-migration/ack"],
+  configureAgents: ["PUT /api/agent-defaults", "PUT /api/projects/:id/agents", "POST /api/projects/:id/agents", "POST /api/projects/:id/agents/:agentId/reset", "DELETE /api/projects/:id/agents/:agentId"],
   transferData: ["POST /api/export", "POST /api/import/preview", "POST /api/import"],
 } as const satisfies Record<string, readonly string[]>;
 

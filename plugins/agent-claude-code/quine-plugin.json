@@ -9,6 +9,12 @@
     "spawn": ["claude"],
     "secrets": ["CLAUDE_CODE_OAUTH_TOKEN"]
   },
+  "capabilities": {
+    "models": ["^[A-Za-z0-9][A-Za-z0-9._:\\[\\]-]{0,127}$"],
+    "efforts": ["low", "medium", "high"],
+    "skills": true,
+    "subagents": false
+  },
   "configSchema": {
     "type": "object",
     "properties": {

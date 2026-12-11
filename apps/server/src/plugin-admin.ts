@@ -1,6 +1,7 @@
 import type { PluginHost, GrantedPermissions } from "@quine/core";
 import { ConfigValidator } from "@quine/core";
 import type { PluginManifest } from "@quine/plugin-sdk";
+import type { PluginCapabilities } from "./agents.js";
 import { ApiError } from "./errors.js";
 import type { PluginsConfigStore } from "./plugins-config.js";
 
@@ -23,6 +24,8 @@ export interface PluginSummary {
   permissions?: GrantedPermissions;
   /** JSON-Schema der Konfiguration (für das Formular der Web-UI) */
   configSchema?: Record<string, unknown>;
+  /** Fähigkeiten eines Agent-Plugins (Entscheidung 0036, Abschnitt 8); fehlt = nicht angegeben */
+  capabilities?: PluginCapabilities;
   /** Secrets, die das Plugin lesen darf, und ob sie gesetzt sind: nur Name und `set`, nie der Wert */
   secrets?: { name: string; set: boolean }[];
 }
@@ -80,6 +83,11 @@ export class PluginAdmin {
     return { applied, skipped };
   }
 
+  /** Fähigkeiten des Agent-Plugins mit dieser Kennung (`claude-code` = `@quine/plugin-agent-claude-code`); `undefined` = unbekannt oder nicht angegeben */
+  capabilitiesOf(agentPlugin: string): PluginCapabilities | undefined {
+    return this.list().find((p) => p.extensionPoint === "agent" && (p.name === agentPlugin || p.name.endsWith(`plugin-agent-${agentPlugin}`)))?.capabilities;
+  }
+
   list(): PluginSummary[] {
     return this.entries.map((entry) => {
       const base: PluginSummary = { name: entry.manifest?.name ?? entry.dir, status: entry.status };
@@ -91,6 +99,8 @@ export class PluginAdmin {
         base.displayName = m.displayName;
         const permissions = this.host.permissionsOf(m.name);
         if (permissions) base.permissions = permissions;
+        const caps = (m as PluginManifest & { capabilities?: PluginCapabilities }).capabilities;
+        if (caps !== undefined) base.capabilities = caps;
         if (m.configSchema !== undefined) base.configSchema = m.configSchema as Record<string, unknown>;
         const wanted = m.permissions.secrets ?? [];
         if (wanted.length > 0) base.secrets = wanted.map((name) => ({ name, set: this.isSecretSet(name) }));
