@@ -135,6 +135,14 @@ describe("Summen", () => {
     expect(a.byModel).toEqual([{ model: "m", tokens: 0, costUsd: 2 }]);
     expect(aggregate(runs).byDay.map((d) => d.day)).toEqual(["2026-12-09", "2026-12-10", "2026-12-11"]);
   });
+
+  it("topTasks: die teuersten Aufgaben, höchstens fünf, absteigend", () => {
+    const runs = Array.from({ length: 7 }, (_, i) => ({ ...e("build", { at: "2026-12-10T10:00:00.000Z", tokens: 10, costUsd: i }), taskId: `t${i}` }));
+    runs.push({ ...e("review", { at: "2026-12-10T11:00:00.000Z", tokens: 5, costUsd: 10 }), taskId: "t0" });
+    const top = aggregate(runs).topTasks;
+    expect(top.map((t) => t.taskId)).toEqual(["t0", "t6", "t5", "t4", "t3"]);
+    expect(top[0]).toEqual({ taskId: "t0", runs: 2, tokens: 15, costUsd: 10, incomplete: false });
+  });
 });
 
 describe("Worker-API und Ansichten", () => {

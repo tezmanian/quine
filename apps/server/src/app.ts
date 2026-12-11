@@ -447,7 +447,9 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
     if (!(await storage.projects.get(id))) throw notFound("Projekt", id);
     const range = query(c, usageRange);
     if (range.from !== undefined && range.to !== undefined && range.from > range.to) throw new ApiError(400, "invalid_request", "from liegt nach to");
-    return c.json({ projectId: id, ...aggregate(await quine.runUsage.list({ projectId: id }), range) });
+    const usage = aggregate(await quine.runUsage.list({ projectId: id }), range);
+    const topTasks = await Promise.all(usage.topTasks.map(async (t) => ({ ...t, title: (await storage.tasks.get(t.taskId))?.title ?? null })));
+    return c.json({ projectId: id, ...usage, topTasks });
   });
   // Projektwissen (Entscheidung 0033, Baustein B): aktive Regeln mit Wirkung (Treffer davor/danach), nur lesend
   api.get("/projects/:id/learning", async (c) => {
