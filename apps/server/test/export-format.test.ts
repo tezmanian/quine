@@ -118,4 +118,35 @@ describe("Exportformat: Zustand des Review-Agents und Import-Entscheidungen", ()
       expect(importRequest.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
     }
   });
+
+  it("Klärung im Modus auto: Zustand, Sicherheit, Quellen und Begründung überstehen die Prüfung; ältere Runden bleiben gültig", () => {
+    const answer = { number: 1, text: "SQLite", by: "quine:answerer", via: "auto", at: "2026-12-01T00:05:00.000Z", confidence: 85, sources: ["SPEC.md"], reason: "steht in der SPEC" };
+    const auto = {
+      resumeFrom: "planning",
+      rounds: [
+        {
+          n: 1,
+          askedAt: "2026-12-01T00:00:00.000Z",
+          clockStart: "2026-12-01T00:00:00.000Z",
+          questions: [{ number: 1, text: "Welche DB?", options: [], assumption: "SQLite", requiresHuman: false }],
+          answers: [answer],
+          state: "answered",
+        },
+        { n: 2, askedAt: "2026-12-01T01:00:00.000Z", clockStart: "2026-12-01T01:00:00.000Z", questions: [], answers: [], state: "auto", auto: { agents: [{ id: "answerer", state: "pending" }] } },
+      ],
+    };
+    const legacy = { resumeFrom: "triage", rounds: [{ n: 1, askedAt: "a", clockStart: "a", questions: [], answers: [{ number: null, text: "x", by: "u", via: "web", at: "a" }], state: "answered" }] };
+    const bad = { ...auto, rounds: [{ ...auto.rounds[0]!, answers: [{ ...answer, confidence: 101 }] }] };
+    for (const [clarifications, expected] of [[auto, true], [legacy, true], [bad, false]] as const) {
+      const file = valid();
+      (file.projects[0]!.tasks[0]!.state as Record<string, unknown>) = { clarifications };
+      const r = exportFileSchema.safeParse(JSON.parse(JSON.stringify(file)));
+      expect(r.success).toBe(expected);
+      if (r.success && clarifications === auto) {
+        const rounds = r.data.projects![0]!.tasks![0]!.state.clarifications!.rounds;
+        expect(rounds[0]!.answers[0]).toMatchObject({ via: "auto", confidence: 85, sources: ["SPEC.md"], reason: "steht in der SPEC" });
+        expect(rounds[1]!.state).toBe("auto");
+      }
+    }
+  });
 });

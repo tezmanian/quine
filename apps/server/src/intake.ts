@@ -253,7 +253,7 @@ export interface IntakeDeps {
   /** Bewertungen der Planprüfung (Entscheidung 0029, Baustein C) für den Plan-Kommentar; ohne: keine */
   planReviews?: Pick<PlanReviews, "viewOf">;
   /** Klärung im Ticket (Entscheidung 0034, Baustein A): Antworten im Ticket auswerten; ohne: keine Rückfragen im Ticket */
-  clarifications?: Pick<Clarifications, "processTicketComments" | "hasHistory">;
+  clarifications?: Pick<Clarifications, "processTicketComments" | "hasHistory" | "watchesObjections">;
   /** Ticket-Logins → Benutzer (Entscheidung 0038, Baustein C); ohne: nur `approvers`/`requesters` */
   identities?: Pick<TicketIdentities, "resolve" | "applies">;
   /** Abbruch durch `/quine abbrechen` im Ticket */
@@ -459,6 +459,7 @@ export class Intake {
         if (t.source.kind !== "tracker" || externalId === undefined || handled.has(externalId) || !latestIds.has(t.id)) continue;
         if (decider && (t.status === "failed" || t.status === "cancelled")) pending.add(externalId);
         else if (decider && t.status === "waiting-for-info") pending.add(externalId); // Antworten im Ticket (Entscheidung 0034)
+        else if (decider && (await this.deps.clarifications?.watchesObjections(t.id, t.status))) pending.add(externalId); // Widerspruch nach automatischer Antwort (Baustein B)
         else if (t.status === "awaiting-approval") {
           const plan = (await read.plans.list({ taskId: t.id })).at(-1);
           if (plan && !plan.approval && (decider || state.planCommentAt[plan.id] === undefined)) pending.add(externalId);
@@ -1293,7 +1294,7 @@ export class Intake {
     const clarifications = this.deps.clarifications;
     if (!clarifications) return;
     const task = (await this.deps.uow.read.tasks.list({ projectId: project.id })).find((t) => t.source.kind === "tracker" && t.source.externalId === issue.externalId);
-    if (task?.status !== "waiting-for-info") return;
+    if (!task || (task.status !== "waiting-for-info" && !(await clarifications.watchesObjections(task.id, task.status)))) return;
     await this.pullAnswers(task, pluginName, tracker);
   }
 

@@ -25,6 +25,13 @@
     "answerText": "Answer: {text}",
     "answerAssumed": "No answer, the assumption applies",
     "freeAnswer": "Free answer: {text}",
-    "readOnly": "You have read-only access: answering, continuing and cancelling are not available to you. You can read the questions."
+    "readOnly": "You have read-only access: answering, continuing and cancelling are not available to you. You can read the questions.",
+    "autoAnswered": "Answered by Quine (confidence {confidence}): {text}",
+    "autoSuggestion": "Suggestion by Quine, too uncertain (confidence {confidence}): {text}",
+    "autoConfidence": "Answered automatically, confidence {confidence}",
+    "autoReason": "Reason: {text}",
+    "autoSources": "Sources: {list}",
+    "autoNoSources": "none given",
+    "answering": "An agent is answering the planner’s questions. Only uncertain questions or questions that a human must answer will come to you."
   }
 }

@@ -115,12 +115,12 @@ export interface ClarificationRound {
   round: number;
   resolution: "open" | "answers" | "proceed" | "timeout" | "cancelled";
   questions: ClarificationQuestion[];
-  answers: { number: number | null; text: string }[];
+  answers: { number: number | null; text: string; /** Nur bei automatischer Antwort (Modus auto): Sicherheit 0–100, Quellen und Begründung des Beantworters (fremder Text) */ auto?: { confidence: number; sources: string[]; reason: string } }[];
 }
 
 /** Nur bei plan-Jobs: Regeln und Verlauf der Klärung. Fehlt bei älteren Servern und im Modus `off` ohne Verlauf. */
 export interface ClarificationInfo {
-  mode: "off" | "ask" | "always";
+  mode: "off" | "ask" | "always" | "auto";
   round: number;
   maxRounds: number;
   canAsk: boolean;
@@ -149,6 +149,16 @@ export interface ClaimAgent {
   hash?: string;
 }
 
+/** Nur bei answerer-Jobs (Entscheidung 0034, Baustein B): die Fragen der Runde (ohne die nur für Menschen) und der bisherige Verlauf */
+export interface AnswererInfo {
+  round: number;
+  /** Nummer dieses Agenten (ab 1) und Zahl der Agenten der Rolle */
+  agent: number;
+  agents: number;
+  questions: { number: number; text: string; options: string[]; assumption: string }[];
+  history: ClarificationRound[];
+}
+
 export interface ClaimResponse {
   job: Job;
   run: Run;
@@ -175,6 +185,8 @@ export interface ClaimResponse {
   learning?: { mode: "off" | "suggest" | "use-only" };
   /** Nur bei Jobs der Art `learner` (Entscheidung 0033): Rohdaten zum Verdichten (`analyze`) oder der Vorschlag für den PR (`propose`) */
   learner?: LearnerInfo;
+  /** Nur bei Jobs der Art `answerer` (Entscheidung 0034, Baustein B): Fragen der Runde und Verlauf; die Antworten gehören in `answers.json` */
+  answerer?: AnswererInfo;
 }
 
 /** Ein entschärftes Ereignis des Servers (Entscheidung 0033) */
@@ -219,6 +231,8 @@ export interface CompleteResult {
   plan?: unknown;
   /** Inhalt von `questions.json` (Entscheidung 0034): nur statt eines gültigen Plans und nur, wenn der Server fragen erlaubt hat */
   questions?: unknown;
+  /** Inhalt von `answers.json` eines answerer-Jobs (Entscheidung 0034, Baustein B): roh, der Server prüft und entschärft ihn */
+  answers?: unknown;
   summary?: string;
   push?: { branch: string; commit: string };
   /** Nachbesserung ohne Push; schließt `push` aus */

@@ -152,3 +152,36 @@ describe("Aktionen der Aufgabenseite", () => {
     expect(clarificationAction.mock.calls.map((c) => c[1])).toEqual(["proceed", "abort"]);
   });
 });
+
+describe("Modus auto: automatische Antworten (Entscheidung 0034 B)", () => {
+  const auto = { confidence: 85, sources: ["SPEC.md", "docs/decisions/0034.md"], reason: "steht <b>in</b> der SPEC" };
+  const q = (number: number, text: string) => ({ number, text, options: [], assumption: "A", requiresHuman: false });
+  const fallback: ClarificationView = {
+    open: true,
+    round: { n: 1, askedAt: "2026-12-10T10:00:00.000Z", questions: [q(1, "Erste Frage"), q(2, "Zweite Frage")], suggestions: [{ number: 2, text: "Vielleicht ja", auto: { confidence: 40, sources: [], reason: "" } }] },
+    history: [{ round: 1, askedAt: "2026-12-10T10:00:00.000Z", resolution: "open", questions: [q(1, "Erste Frage"), q(2, "Zweite Frage")], answers: [{ number: 1, text: "Ja, SQLite", auto }] }],
+    maxRounds: 3,
+    unverified: 0,
+    canAnswer: true,
+  };
+
+  it("Rückfall: automatisch beantwortete Frage mit Sicherheit, Quellen und Begründung ohne Antwortfeld; offene Frage mit Vorschlag und Antwortfeld", () => {
+    for (const lang of ["de", "en"] as const) {
+      const html = render(lang, can, panel(fallback));
+      expect(html).toContain(lang === "de" ? "Beantwortet durch Quine (Sicherheit 85): Ja, SQLite" : "Answered by Quine (confidence 85): Ja, SQLite");
+      expect(html).toContain("SPEC.md, docs/decisions/0034.md");
+      expect(html).not.toContain("<b>in</b>");
+      expect(html).not.toContain('data-testid="clarification-answer-1"');
+      expect(html).toContain('data-testid="clarification-answer-2"');
+      expect(html).toContain(lang === "de" ? "zu unsicher (Sicherheit 40): Vielleicht ja" : "too uncertain (confidence 40): Vielleicht ja");
+    }
+  });
+
+  it("Verlauf: automatische Antwort mit Sicherheit; während der Beantwortung ein Hinweis statt Fragen", () => {
+    const done: ClarificationView = { open: false, history: [{ round: 1, askedAt: "2026-12-10T10:00:00.000Z", resolution: "answers", questions: [q(1, "Erste Frage")], answers: [{ number: 1, text: "Ja", auto }] }], maxRounds: 3, unverified: 0, canAnswer: true };
+    expect(render("de", can, panel(done, "planning"))).toContain("Automatisch beantwortet, Sicherheit 85");
+    const answering: ClarificationView = { open: false, answering: true, history: [{ round: 1, askedAt: "2026-12-10T10:00:00.000Z", resolution: "open", questions: [q(1, "Erste Frage")], answers: [] }], maxRounds: 3, unverified: 0, canAnswer: true };
+    expect(render("de", can, panel(answering, "planning"))).toContain('data-testid="clarification-answering"');
+    expect(render("en", can, panel(answering, "planning"))).toContain("An agent is answering");
+  });
+});

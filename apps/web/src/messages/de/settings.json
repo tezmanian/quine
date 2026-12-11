@@ -382,12 +382,17 @@
     },
     "planning_qa_mode": {
       "label": "Rückfragen vor dem Plan",
-      "description": "Ob der Planer vor dem Plan zurückfragen darf (Entscheidung 0034). Aus: Der Planer fragt nicht, wie bisher. Bei Bedarf fragen (Standard): Ist etwas unklar, stellt er Fragen; die Aufgabe geht in „Rückfrage“, die Fragen stehen im Ticket und in der Web-UI, und Berechtigte antworten dort. Immer mindestens eine Runde: Der Planer muss mindestens einmal fragen (z. B. für Brainstorm-Skills).",
+      "description": "Ob der Planer vor dem Plan zurückfragen darf (Entscheidung 0034). Aus: Der Planer fragt nicht, wie bisher. Bei Bedarf fragen (Standard): Ist etwas unklar, stellt er Fragen; die Aufgabe geht in „Rückfrage“, die Fragen stehen im Ticket und in der Web-UI, und Berechtigte antworten dort. Immer mindestens eine Runde: Der Planer muss mindestens einmal fragen (z. B. für Brainstorm-Skills). Automatisch beantworten: Ein Agent der Rolle „Beantworter“ (nur lesend) beantwortet die Fragen mit Begründung, Quellen und Sicherheit; nur unsichere Fragen und Fragen, die ein Mensch beantworten muss, gehen an Menschen.",
       "options": {
         "off": "Aus",
         "ask": "Bei Bedarf fragen",
-        "always": "Immer mindestens eine Runde"
+        "always": "Immer mindestens eine Runde",
+        "auto": "Automatisch beantworten"
       }
+    },
+    "planning_qa_autoThreshold": {
+      "label": "Schwelle für automatische Antworten (Sicherheit)",
+      "description": "Nur im Modus „Automatisch beantworten“: Antworten des Agenten mit mindestens dieser Sicherheit (0–100) gelten ohne Mensch. Darunter oder bei Fragen, die nur ein Mensch beantworten darf, geht die Frage wie bei „Bei Bedarf fragen“ an Menschen."
     },
     "planning_qa_maxRounds": {
       "label": "Höchstzahl der Rückfrage-Runden",
