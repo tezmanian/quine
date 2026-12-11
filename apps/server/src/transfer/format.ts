@@ -155,6 +155,8 @@ export const exportedProjectSchema = z.object({
   project: projectSchema,
   /** Werte aus dem Register (`settings.json`), nur die in der UI gesetzten */
   settings: settingValues,
+  /** Agenten des Projekts (Entscheidung 0036): nur Überschreibungen; fehlt bei älteren Exporten und bei Projekten ohne eigene Liste. Der Import prüft jeden Eintrag. */
+  agents: z.array(z.record(z.unknown())).optional(),
   /** Zeitpunkt der letzten Abfrage des Ticketsystems (`since` in `intake.json`); nur mit Aufgaben */
   intakeSince: z.string().optional(),
   tasks: z.array(exportedTaskSchema).optional(),
@@ -182,7 +184,14 @@ export const exportFileSchema = z
     exportedAt: z.string(),
     source: z.object({ quineVersion: z.string() }),
     included: z.array(z.enum(INCLUDED)),
-    global: z.object({ settings: settingValues, workers: z.record(z.record(z.number())).optional() }).optional(),
+    global: z
+      .object({
+        settings: settingValues,
+        workers: z.record(z.record(z.number())).optional(),
+        /** Agenten-Standards (Entscheidung 0036): nur Abweichungen von den eingebauten; fehlt bei älteren Exporten */
+        agents: z.record(z.record(z.unknown())).optional(),
+      })
+      .optional(),
     plugins: z.record(z.record(z.unknown())).optional(),
     users: z.array(exportedUserSchema).optional(),
     projects: z.array(exportedProjectSchema),

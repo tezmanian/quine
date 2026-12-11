@@ -408,7 +408,7 @@ export interface ImportCounts {
 }
 
 export interface SkippedEntry {
-  kind: "project" | "task" | "plan" | "run" | "user" | "plugin";
+  kind: "project" | "task" | "plan" | "run" | "user" | "plugin" | "agent";
   id: string;
   reason: string;
 }

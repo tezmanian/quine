@@ -447,6 +447,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   const exporter = new ExportService({
     storage,
     settings,
+    agents,
     plugins: pluginAdmin,
     history,
     patches,
@@ -466,6 +467,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   const importer = new ImportService({
     storage,
     settings,
+    agents,
     plugins: pluginAdmin,
     history,
     patches,

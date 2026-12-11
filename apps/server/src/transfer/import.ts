@@ -16,6 +16,8 @@ import type { PluginAdmin } from "../plugin-admin.js";
 import type { ReviewAgent } from "../review-agent.js";
 import type { ReviewFeedbackIntake } from "../review-feedback.js";
 import type { RunHistory } from "../run-history.js";
+import { AGENT_ROLE_IDS, defaultEntrySchema, projectAgentSchema, type AgentDefault, type AgentRoleId, type ProjectAgent } from "../agents.js";
+import type { AgentStore } from "../agents.js";
 import type { SettingsService } from "../settings.js";
 import {
   EXPORT_FORMAT,
@@ -109,7 +111,7 @@ export interface ImportCounts {
 }
 
 export interface SkippedEntry {
-  kind: "project" | "task" | "plan" | "run" | "user" | "plugin";
+  kind: "project" | "task" | "plan" | "run" | "user" | "plugin" | "agent";
   id: string;
   reason: string;
 }
@@ -127,6 +129,8 @@ export interface ImportReport {
 export interface ImportDeps {
   storage: StorageProvider;
   settings: Pick<SettingsService, "exportValues" | "importValues">;
+  /** Agenten (Entscheidung 0036); fehlt = Agenten der Datei werden nicht übernommen */
+  agents?: Pick<AgentStore, "setDefaults" | "setProjectAgents">;
   plugins: Pick<PluginAdmin, "exportConfigs" | "importConfigs">;
   history: Pick<RunHistory, "importLines">;
   patches: Pick<PatchStore, "import">;
@@ -228,6 +232,8 @@ interface FilePlan {
   reviews: Record<Id, NonNullable<ExportedTask["state"]["reviews"]>>;
   reviewAgent: Record<Id, NonNullable<ExportedTask["state"]["reviewAgent"]>>;
   settings: Record<Id, Record<string, string | number | boolean>>;
+  /** Agenten je Projekt (nur geprüfte Einträge) */
+  agents: Record<Id, ProjectAgent[]>;
 }
 
 const emptyCounts = (): ImportCounts => ({
@@ -574,7 +580,7 @@ export class ImportService {
     const skipped: SkippedEntry[] = [];
     const warnings: string[] = [];
     const skip = (kind: SkippedEntry["kind"], id: string, reason: string): void => void skipped.push({ kind, id, reason });
-    const plan: FilePlan = { events: [], patches: [], intake: { since: {}, tasks: {} }, ci: {}, ignored: {}, reviews: {}, reviewAgent: {}, settings: {} };
+    const plan: FilePlan = { events: [], patches: [], intake: { since: {}, tasks: {} }, ci: {}, ignored: {}, reviews: {}, reviewAgent: {}, settings: {}, agents: {} };
     let ended: string[] = [];
     let incomplete = false;
     const missing = new Set<string>();
@@ -624,6 +630,16 @@ export class ImportService {
         if (isNew || decisions.projects[p.project.id] === "einstellungen-ueberschreiben") {
           plan.settings[target.id] = p.settings;
           counts.projectSettings++;
+          if (p.agents !== undefined) {
+            // Gleiche Prüfung wie die API: ein ungültiger Eintrag (z. B. mit Token-Muster) wird nicht übernommen, die übrigen schon
+            const valid: ProjectAgent[] = [];
+            for (const entry of p.agents) {
+              const parsed = projectAgentSchema.safeParse(entry);
+              if (parsed.success) valid.push(parsed.data);
+              else skip("agent", String((entry as { id?: unknown }).id ?? "?").slice(0, 40), "Ungültiger Agent in der Datei");
+            }
+            if (valid.length > 0) plan.agents[target.id] = valid;
+          }
         }
         if (isNew && p.intakeSince !== undefined) plan.intake.since[target.id] = p.intakeSince;
         for (const t of p.tasks ?? []) {
@@ -681,6 +697,21 @@ export class ImportService {
         const { dropped } = await deps.settings.importValues(values);
         if (decisions.global && file.global) counts.global = true;
         if (dropped.length > 0) warnings.push(`Einstellungen, die diese Version nicht kennt oder nicht annimmt, wurden nicht übernommen (${dropped.length}): ${dropped.slice(0, 10).join(", ")}`);
+      });
+    }
+    if (deps.agents && (Object.keys(plan.agents).length > 0 || (decisions.global && file.global?.agents !== undefined))) {
+      const store = deps.agents;
+      await step("agents.json", async () => {
+        if (decisions.global && file.global?.agents !== undefined) {
+          const defaults: Partial<Record<AgentRoleId, Partial<AgentDefault>>> = {};
+          for (const [role, fields] of Object.entries(file.global.agents)) {
+            const parsed = defaultEntrySchema.partial().strict().safeParse(fields);
+            if ((AGENT_ROLE_IDS as readonly string[]).includes(role) && parsed.success) defaults[role as AgentRoleId] = parsed.data;
+            else skip("agent", role, "Ungültiger Standard in der Datei");
+          }
+          await store.setDefaults(defaults);
+        }
+        for (const [projectId, list] of Object.entries(plan.agents)) await store.setProjectAgents(projectId, list);
       });
     }
     if (decisions.plugins && file.plugins) {

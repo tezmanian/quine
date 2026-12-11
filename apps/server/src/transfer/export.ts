@@ -18,6 +18,7 @@ import type { PluginAdmin } from "../plugin-admin.js";
 import type { ReviewAgent } from "../review-agent.js";
 import type { ReviewFeedbackIntake } from "../review-feedback.js";
 import type { RunHistory } from "../run-history.js";
+import type { AgentStore } from "../agents.js";
 import type { SettingsService } from "../settings.js";
 import { EXPORT_FORMAT, EXPORT_VERSION, MAX_EXPORT_BYTES, type ExportRequest, type Included } from "./format.js";
 import { SecretScan, buildNamedSecrets, type KnownSecret, type NamedSecret } from "./secrets.js";
@@ -48,6 +49,8 @@ export interface ExportResult {
 export interface ExportDeps {
   storage: StorageProvider;
   settings: Pick<SettingsService, "exportValues">;
+  /** Agenten (Entscheidung 0036); fehlt = keine Agenten im Export */
+  agents?: Pick<AgentStore, "exportDefaults" | "projectAgents">;
   plugins: Pick<PluginAdmin, "exportConfigs">;
   history: Pick<RunHistory, "readLines">;
   patches: Pick<PatchStore, "info" | "read" | "maxBytes">;
@@ -233,7 +236,7 @@ export class ExportService {
     await w(`{"format":${json(EXPORT_FORMAT)},"version":${EXPORT_VERSION},"exportedAt":${json(deps.now().toISOString())},"source":${json({ quineVersion: deps.quineVersion })},"included":${json(included)}`);
 
     const values = await deps.settings.exportValues();
-    if (request.global === true) await w(`,"global":${json({ settings: values.global, workers: values.workers })}`);
+    if (request.global === true) await w(`,"global":${json({ settings: values.global, workers: values.workers, ...(deps.agents ? { agents: deps.agents.exportDefaults() } : {}) })}`);
     if (request.plugins === true) {
       const text = json(deps.plugins.exportConfigs());
       const scan = new SecretScan(known);
@@ -251,7 +254,8 @@ export class ExportService {
     let firstProject = true;
     for (const project of projects) {
       const sel = request.projects.find((p) => p.id === project.id);
-      await w(`${firstProject ? "" : ","}{"project":${json(project)},"settings":${json(values.projects[project.id] ?? {})}`);
+      const projectAgents = await deps.agents?.projectAgents(project.id);
+      await w(`${firstProject ? "" : ","}{"project":${json(project)},"settings":${json(values.projects[project.id] ?? {})}${projectAgents ? `,"agents":${json(projectAgents)}` : ""}`);
       firstProject = false;
       counts.projects++;
       if (sel?.tasks === true) await this.writeTasks(out, project, sel.events === true, known, counts, hits);

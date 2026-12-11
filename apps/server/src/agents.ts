@@ -227,6 +227,11 @@ export class AgentStore {
     this.defaults = mergeDefaults(file?.defaults ?? {});
   }
 
+  /** Nur die Abweichungen der Standards von den eingebauten (für Export und Datei) */
+  exportDefaults(): Record<string, Partial<AgentDefault>> {
+    return diffDefaults(this.getDefaults());
+  }
+
   getDefaults(): Defaults {
     return structuredClone(this.defaults ?? mergeDefaults({}));
   }
