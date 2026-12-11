@@ -1,5 +1,5 @@
 import type { AutomationLevel, FactoryEvent, Id, StorageProvider, Task, WorkflowEvent } from "@quine/plugin-sdk";
-import { next, tryNext } from "@quine/core";
+import { next, tryNext, type WorkflowContext } from "@quine/core";
 import { notFound } from "./errors.js";
 
 /** Ereignisse, die nach dem Commit einer Transaktion an den Event-Bus gehen. */
@@ -13,7 +13,17 @@ export type EventQueue = FactoryEvent[];
 export class TaskWorkflow {
   private onLeaveInReview: ((tx: StorageProvider, taskId: Id) => Promise<void>) | undefined;
 
+  private resumeFromOf: ((taskId: Id) => Promise<"triage" | "planning" | undefined>) | undefined;
+
   constructor(private readonly now: () => Date) {}
+
+  /**
+   * Hook: Woher kam die Aufgabe nach `waiting-for-info` (Entscheidung 0034)? Ohne Hook oder ohne Antwort geht `info-received`
+   * zurück nach `triage` (alter, sicherer Weg).
+   */
+  setResumeFromOf(fn: ((taskId: Id) => Promise<"triage" | "planning" | undefined>) | undefined): void {
+    this.resumeFromOf = fn;
+  }
 
   /**
    * Hook: Die Aufgabe verlässt `in-review` (Änderungswunsch, `checks-failed`, `fix-requested`, Merge, PR geschlossen, Abbruch). Läuft in der
@@ -62,7 +72,11 @@ export class TaskWorkflow {
   }
 
   /** `retry` braucht die Angabe, ob ein freigegebener Plan existiert. */
-  private async context(tx: StorageProvider, task: Task, event: WorkflowEvent): Promise<{ hasApprovedPlan?: boolean }> {
+  private async context(tx: StorageProvider, task: Task, event: WorkflowEvent): Promise<WorkflowContext> {
+    if (event === "info-received") {
+      const resumeFrom = await this.resumeFromOf?.(task.id).catch(() => undefined);
+      return resumeFrom === undefined ? {} : { resumeFrom };
+    }
     if (event !== "retry") return {};
     const plans = await tx.plans.list({ taskId: task.id });
     return { hasApprovedPlan: plans.some((p) => p.approval?.decision === "approved") };

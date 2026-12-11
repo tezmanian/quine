@@ -19,12 +19,12 @@ describe("quine-plugin.json", () => {
 
   it("Konfiguration: approvers (Standard leer, nur gültige Logins); Unbekanntes wird abgelehnt", () => {
     const v = new ConfigValidator();
-    expect(v.validate(manifest, {})).toEqual({ approvers: [], requesters: [] });
-    expect(v.validate(manifest, { requesters: ["alice", "Bob-2", "ci[bot]"] })).toEqual({ approvers: [], requesters: ["alice", "Bob-2", "ci[bot]"] });
+    expect(v.validate(manifest, {})).toEqual({ approvers: [], requesters: [], botLogins: [] });
+    expect(v.validate(manifest, { requesters: ["alice", "Bob-2", "ci[bot]"] })).toEqual({ approvers: [], requesters: ["alice", "Bob-2", "ci[bot]"], botLogins: [] });
     for (const bad of ["alice", [1], [""], ["a b"], ["-x"], ["@alice"], {}]) {
       expect(() => v.validate(manifest, { requesters: bad })).toThrow(ConfigError);
     }
-    expect(v.validate(manifest, { approvers: ["alice", "Bob-2", "ci[bot]"] })).toEqual({ approvers: ["alice", "Bob-2", "ci[bot]"], requesters: [] });
+    expect(v.validate(manifest, { approvers: ["alice", "Bob-2", "ci[bot]"] })).toEqual({ approvers: ["alice", "Bob-2", "ci[bot]"], requesters: [], botLogins: [] });
     for (const bad of ["alice", [1], [""], ["a b"], ["-x"], ["@alice"], {}]) {
       expect(() => v.validate(manifest, { approvers: bad })).toThrow(ConfigError);
     }
