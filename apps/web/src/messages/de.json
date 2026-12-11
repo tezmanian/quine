@@ -1277,6 +1277,22 @@
     "lastSeen": "Letztes Auftreten",
     "count": "Anzahl"
   },
+  "learningImpact": {
+    "title": "Wirkung der Regeln (Projektwissen)",
+    "description": "Treffer derselben Art vor und nach dem Aufnahmetag je Regel aus .quine/learnings.md. Regeln ohne Treffer nach {days} Tagen schlägt Quine per Pull Request zum Entfernen vor; gemergt wird nur von Menschen.",
+    "none": "Noch keine Regeln gemessen. Die Liste füllt sich, sobald ein Lernlauf die freigegebenen Regeln des Standard-Branches gesehen hat.",
+    "rule": "Regel",
+    "since": "Seit",
+    "before": "Treffer davor",
+    "after": "Treffer danach",
+    "note": "Hinweis",
+    "noteRemove": "Entfernen vorgeschlagen",
+    "noteWorks": "Noch Treffer, zuletzt am {date}",
+    "noteNoEffect": "Ohne Wirkung seit {days} Tagen",
+    "noteNoHits": "Noch keine Treffer danach",
+    "openPr": "Offener Learnings-Pull-Request #{number}",
+    "disclaimer": "Die Zuordnung der Ereignisse zu Regeln stammt vom Modell und kann falsch sein. Die Zahlen sind ein Hinweis, keine Gewissheit."
+  },
   "autoMerge": {
     "title": "Automatisch mergen",
     "pending": "Wird (noch) nicht automatisch gemergt:",

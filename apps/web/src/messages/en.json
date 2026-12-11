@@ -1277,6 +1277,22 @@
     "lastSeen": "Last seen",
     "count": "Count"
   },
+  "learningImpact": {
+    "title": "Impact of rules (project knowledge)",
+    "description": "Hits of the same kind before and after the day a rule was added, per rule from .quine/learnings.md. Quine proposes removing rules without hits after {days} days as a pull request; only people merge it.",
+    "none": "No rules measured yet. The list fills once a learning run has seen the approved rules on the default branch.",
+    "rule": "Rule",
+    "since": "Since",
+    "before": "Hits before",
+    "after": "Hits after",
+    "note": "Note",
+    "noteRemove": "Removal proposed",
+    "noteWorks": "Still hits, last on {date}",
+    "noteNoEffect": "No effect for {days} days",
+    "noteNoHits": "No hits since yet",
+    "openPr": "Open learnings pull request #{number}",
+    "disclaimer": "Matching events to rules is done by the model and can be wrong. The numbers are a hint, not certainty."
+  },
   "autoMerge": {
     "title": "Auto-merge",
     "pending": "Not (yet) merged automatically:",
