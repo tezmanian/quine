@@ -1,3 +1,5 @@
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { PluginHost, TypedEventBus, envSecretSource, type DiscoveredPlugin } from "@quine/core";
 import type { Logger, StorageProvider } from "@quine/plugin-sdk";
 import { Access } from "./access.js";
@@ -49,6 +51,8 @@ import { ExportService, readQuineVersion } from "./transfer/export.js";
 import { ImportService } from "./transfer/import.js";
 import type { KnownSecret } from "./transfer/secrets.js";
 import { TicketStore } from "./tickets.js";
+import { buildSha } from "./build-info.js";
+import { UpdateCheck } from "./update-check.js";
 import { UnitOfWork } from "./unit.js";
 import { TaskWorkflow } from "./workflow.js";
 import { WorkerService, type DecisionsSettings } from "./worker-service.js";
@@ -154,6 +158,10 @@ export interface Quine {
   credentials?: CredentialService;
   /** Auto-Merge (Entscheidung 0030): Zustand in `<dataDir>/auto-merge.json` */
   autoMerge: AutoMerge;
+  /** Build-Commit dieses Servers (`QUINE_BUILD_SHA` oder `git rev-parse`), beim Start berechnet; `undefined` = unbekannt */
+  buildSha: string | undefined;
+  /** Hinweis auf neue Version (Vergleich mit main des Quine-Repos, höchstens alle 15 min) */
+  updateCheck: UpdateCheck;
   /** Veraltete Pull Requests nachziehen (`merge.updateBranch`): Zustand in `<dataDir>/stale-branch.json` */
   staleBranch: StaleBranch;
   /** Review-Agent (Entscheidung 0022, Baustein C): Zustand in `<dataDir>/review-agent.json` */
@@ -389,6 +397,9 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     if (event.type === "run.event") history.append(event.runId, event.event, { seq: event.seq, at: event.at });
   });
   const scm = new ScmRegistry(host);
+  // Hinweis auf neue Version: Stand einmal beim Start; im Image fehlt die .git, dort kommt er aus QUINE_BUILD_SHA
+  const serverSha = buildSha(env, undefined, resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", ".."));
+  const updateCheck = new UpdateCheck({ scm: (name) => scm.get(name), repo: { repoUrl: config.quineRepoUrl, scmName: config.quineRepoScm }, deployedSha: serverSha, now, log });
   const trackers = new TrackerRegistry(host);
   // Projektwissen (Entscheidung 0033, Baustein A): Rohdaten nur bei `learning.mode` ≠ `off`; Fehler beim Schreiben stören nie
   const learningModeDef = REGISTRY.find((e): e is ChoiceSettingDef => e.key === "learning.mode" && e.type === "choice");
@@ -662,6 +673,8 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     planReviews,
     autoMerge,
     staleBranch,
+    buildSha: serverSha,
+    updateCheck,
     ...(auth ? { auth } : {}),
     ...(apiTokens ? { apiTokens } : {}),
     projectRoles,

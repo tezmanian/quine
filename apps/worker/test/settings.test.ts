@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Logger } from "@quine/plugin-sdk";
 import { NetworkError, type SettingsReply } from "../src/api.js";
 import { loadWorkerConfig } from "../src/config.js";
+import { buildSha } from "../src/build-sha.js";
 import { WorkerSettings, fixedSettings, parsePrompts, type SettingsBase } from "../src/settings.js";
 
 const base: SettingsBase = {
@@ -420,5 +421,30 @@ describe("WorkerSettings: skills.* (Entscheidung 0029, Baustein B)", () => {
     expect(settings.skills("p1")).toEqual({ planner: { mode: "none", names: [] }, implementer: { mode: "list", names: ["a", "b"] }, reviewer: { mode: "all", names: [] }, "plan-critic": { mode: "all", names: [] } });
     expect(settings.skills("p2").reviewer).toEqual({ mode: "none", names: [], invalid: true });
     expect(settings.skills("p2").planner.invalid).toBe(true);
+  });
+});
+
+describe("Build-Commit in der Meldung", () => {
+  beforeEach(() => vi.useRealTimers());
+  const log: Logger = { debug() {}, info() {}, error() {}, warn() {} };
+
+  it("buildSha geht als fünftes Argument an den Server; ohne Angabe fehlt es", async () => {
+    const seen: unknown[] = [];
+    const api = { settings: async (_id: string, _e: unknown, _j: unknown, _n: unknown, sha: unknown) => (seen.push(sha), {}) };
+    await new WorkerSettings({ api: api as never, base, log, buildSha: "abc1234" }).refresh();
+    await new WorkerSettings({ api: api as never, base, log }).refresh();
+    expect(seen).toEqual(["abc1234", undefined]);
+  });
+});
+
+describe("buildSha()", () => {
+  const fail = () => {
+    throw new Error("kein git");
+  };
+  it("QUINE_BUILD_SHA, ungültiger Wert wird verworfen, Rückfall auf git, sonst undefined", () => {
+    expect(buildSha({ QUINE_BUILD_SHA: " ABCDEF1234 " }, fail)).toBe("abcdef1234");
+    expect(buildSha({ QUINE_BUILD_SHA: "nicht-hex" }, () => `${"a".repeat(40)}\n`)).toBe("a".repeat(40));
+    expect(buildSha({ QUINE_BUILD_SHA: "abc" }, fail)).toBeUndefined();
+    expect(buildSha({}, fail)).toBeUndefined();
   });
 });
