@@ -12,6 +12,7 @@ export {
   validateEnv,
   type DockerSandboxConfig,
   type DockerSandboxDeps,
+  type DiskUsageEntry,
 } from "./provider.js";
 export { SandboxError, redact, type SandboxErrorCode } from "./errors.js";
 export { spawnRunner, type CommandRunner, type RunOptions, type RunResult } from "./runner.js";

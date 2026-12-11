@@ -30,7 +30,8 @@
       "values": "Wirksame Werte",
       "jobs": "Jobs",
       "net": "Sandbox-Netz",
-      "concurrency": "Gleichzeitige Jobs"
+      "concurrency": "Gleichzeitige Jobs",
+      "disk": "Speicherplatz"
     },
     "status": {
       "reachable": "erreichbar",
@@ -105,5 +106,18 @@
       "neverReported": "Zugewiesen, aber noch nie gemeldet",
       "neverReportedHint": "Diese Kennungen stehen in der Liste eines Projekts, haben sich aber seit dem Start des Servers nicht gemeldet."
     }
+  },
+  "disk": {
+    "unknown": "Nicht gemeldet",
+    "label": {
+      "docker": "Docker-Datenordner",
+      "data": "Datenordner",
+      "other": "Speicher"
+    },
+    "entry": "{label}: {free} frei von {total} ({percent} %)",
+    "stopped": "Zu wenig freier Platz: Dieser Worker nimmt keine neuen Jobs an, bis wieder Platz frei ist.",
+    "needsYou": "Worker {worker}: zu wenig freier Platz",
+    "cleanup": "Aufgeräumt: {removed} entfernt, {failed} fehlgeschlagen",
+    "cleanupLast": "letzter Lauf: {at}"
   }
 }

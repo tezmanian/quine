@@ -558,6 +558,17 @@ async function ignoredNote(ignored: { agentId: string; field: string; reason: st
 
 const agentsPath = (projectId: string): string => `/projects/${projectId}`;
 
+/** Fehler einer Agenten-Aktion; bei gleichzeitiger Änderung (409 `agents_changed`) eigener Text, und die Seite lädt den neuen Stand samt Version */
+async function agentFail(error: unknown, paths: string[]): Promise<ActionState> {
+  if (error instanceof ServerError && error.status === 409 && error.code === "agents_changed") {
+    for (const p of paths) revalidatePath(p);
+    return { ok: false, error: await tr("agents.actions.changed") };
+  }
+  return await fail(error);
+}
+/** Version, mit der das Formular angezeigt wurde (verstecktes Feld `version`); leer = ohne Prüfung */
+const formVersion = (form: FormData): string | undefined => text(form, "version").trim() || undefined;
+
 /**
  * Speichert einen Agenten des Projekts (Feld `agentId`, `new` für einen neuen). Es gehen nur Felder zum Server, die vom Standard
  * der Rolle abweichen (gleich dem Standard = Überschreibung entfällt); vom Plugin nicht unterstützte Felder fallen weg.
@@ -586,12 +597,12 @@ export async function saveAgentAction(_prev: ActionState | undefined, form: Form
     const vis = fieldVisibility(capabilitiesOf(plugins, plugin));
     const hidden = AGENT_FIELDS.filter((f) => !visibleFields(vis).includes(f));
     const entry = entryFromForm({ id, role, defaults: view.defaults[role], values, ...(current ? { current } : {}), unsupported: hidden });
-    const result = isNew ? await api.addProjectAgent(projectId, { agent: entry }) : await api.putProjectAgents(projectId, entriesOf(view.agents).map((e) => (e.id === id ? entry : e)));
+    const result = isNew ? await api.addProjectAgent(projectId, { agent: entry }) : await api.putProjectAgents(projectId, entriesOf(view.agents).map((e) => (e.id === id ? entry : e)), formVersion(form));
     if (isNew) createdId = id;
     revalidatePath(agentsPath(projectId));
     if (!createdId) return { ok: true, message: `${await tr("agents.actions.saved")}${await ignoredNote(result.ignored)}` };
   } catch (error) {
-    return await fail(error);
+    return await agentFail(error, [agentsPath(projectId)]);
   }
   redirect(`/projects/${encodeURIComponent(projectId)}?tab=agents&agent=${encodeURIComponent(createdId)}`);
 }
@@ -636,9 +647,9 @@ export async function arrangeAgentAction(_prev: ActionState | undefined, form: F
     const direction = text(form, "direction");
     const next = direction === "up" || direction === "down" ? moveAgent(view.agents, agentId, direction) : setEnabled(view.agents, agentId, text(form, "enabled") === "true", view.defaults);
     if (!next) return { ok: false, error: await tr("agents.actions.cannotMove") };
-    await api.putProjectAgents(projectId, next);
+    await api.putProjectAgents(projectId, next, formVersion(form));
   } catch (error) {
-    return await fail(error);
+    return await agentFail(error, [agentsPath(projectId)]);
   }
   revalidatePath(agentsPath(projectId));
   return { ok: true, message: await tr("agents.actions.saved") };
@@ -674,11 +685,11 @@ export async function saveAgentDefaultsAction(_prev: ActionState | undefined, fo
     return { ok: false, error: Object.values(fieldErrors).join(" "), fieldErrors };
   }
   try {
-    const result = await api.putAgentDefaults({ [role]: values });
+    const result = await api.putAgentDefaults({ [role]: values }, formVersion(form));
     revalidatePath("/admin/agents");
     revalidatePath("/projects/[id]", "page");
     return { ok: true, message: `${await tr("agents.actions.defaultsSaved")}${await ignoredNote(result.ignored)}` };
   } catch (error) {
-    return await fail(error);
+    return await agentFail(error, ["/admin/agents"]);
   }
 }

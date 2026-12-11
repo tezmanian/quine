@@ -7,6 +7,7 @@ import { workerRows } from "@/lib/settings-page";
 import { workerInfos } from "@/lib/worker-jobs";
 import { workerProjects } from "@/lib/worker-assignment";
 import { workerNetInfo } from "@/lib/worker-net";
+import { workerDiskInfo } from "@/lib/worker-disk";
 
 export const dynamic = "force-dynamic";
 
@@ -39,6 +40,7 @@ export default async function WorkersPage() {
         rows={workerRows(view, ctx)}
         infos={workerInfos(ctx, view.workers, tasks, projects)}
         assigned={workerProjects(view.workerAssignments, projects)}
+        disks={Object.fromEntries(view.workers.map((w) => [w.workerId, workerDiskInfo(ctx, w)]))}
         nets={Object.fromEntries(view.workers.map((w) => [w.workerId, workerNetInfo(ctx, w.sandboxNet, projects.length > 0)]))}
       />
     </div>

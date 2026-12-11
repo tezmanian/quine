@@ -41,11 +41,13 @@ function ActionButton({ action, fields, label, testId, variant = "outline", disa
   );
 }
 
-function AgentRow({ projectId, agent, index, count, canEdit, defaultsName }: { projectId: string; agent: AgentView; index: number; count: number; canEdit: boolean; defaultsName: string }) {
+function AgentRow({ projectId, agent, index, count, canEdit, defaultsName, version }: { projectId: string; agent: AgentView; index: number; count: number; canEdit: boolean; defaultsName: string; version?: string | undefined }) {
   const t = useT();
   const custom = isCustomized(agent);
   const missing = missingSkills(agent);
   const base = { projectId, agentId: agent.id };
+  // Reihenfolge und an/aus schreiben die Gesamtliste: die Version vom Anzeigen schützt vor gleichzeitigen Änderungen
+  const arrange = { ...base, ...(version ? { version } : {}) };
   return (
     <li className="space-y-1 rounded-md border p-3" data-testid={`agent-row-${agent.id}`}>
       <div className="flex flex-wrap items-center gap-2">
@@ -78,9 +80,9 @@ function AgentRow({ projectId, agent, index, count, canEdit, defaultsName }: { p
               {t("agents.edit")}
             </Link>
           </Button>
-          <ActionButton action={arrangeAgentAction} fields={{ ...base, direction: "up" }} label="↑" testId={`agent-up-${agent.id}`} disabled={index === 0} />
-          <ActionButton action={arrangeAgentAction} fields={{ ...base, direction: "down" }} label="↓" testId={`agent-down-${agent.id}`} disabled={index === count - 1} />
-          <ActionButton action={arrangeAgentAction} fields={{ ...base, enabled: String(!agent.enabled) }} label={agent.enabled ? t("agents.disable") : t("agents.enable")} testId={`agent-toggle-${agent.id}`} />
+          <ActionButton action={arrangeAgentAction} fields={{ ...arrange, direction: "up" }} label="↑" testId={`agent-up-${agent.id}`} disabled={index === 0} />
+          <ActionButton action={arrangeAgentAction} fields={{ ...arrange, direction: "down" }} label="↓" testId={`agent-down-${agent.id}`} disabled={index === count - 1} />
+          <ActionButton action={arrangeAgentAction} fields={{ ...arrange, enabled: String(!agent.enabled) }} label={agent.enabled ? t("agents.disable") : t("agents.enable")} testId={`agent-toggle-${agent.id}`} />
           <ActionButton action={deleteAgentAction} fields={base} label={t("agents.delete")} testId={`agent-delete-${agent.id}`} variant="destructive" />
         </div>
       )}
@@ -111,7 +113,7 @@ function RoleCard({ projectId, group, view, canEdit }: { projectId: string; grou
         ) : (
           <ol className="space-y-2" data-testid={`role-list-${group.role}`}>
             {group.agents.map((agent, i) => (
-              <AgentRow key={agent.id} projectId={projectId} agent={agent} index={i} count={group.agents.length} canEdit={canEdit} defaultsName={defaultsName} />
+              <AgentRow key={agent.id} projectId={projectId} agent={agent} index={i} count={group.agents.length} canEdit={canEdit} defaultsName={defaultsName} version={view.version} />
             ))}
           </ol>
         )}

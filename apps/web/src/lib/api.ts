@@ -162,13 +162,14 @@ export async function getVersionInfo(): Promise<VersionInfo | undefined> {
 
 /** Standards der Agenten je Rolle (Entscheidung 0036) */
 export const getAgentDefaults = (): Promise<AgentDefaultsView> => serverFetch("/api/agent-defaults");
-export const putAgentDefaults = (defaults: Partial<Record<AgentRoleId, Partial<AgentFields>>>): Promise<AgentDefaultsView> =>
-  serverFetch("/api/agent-defaults", { method: "PUT", body: { defaults } });
+/** `version`: Stand beim Anzeigen (GET); weicht er ab, antwortet der Server 409 `agents_changed`. Ohne Version wird nicht geprüft. */
+export const putAgentDefaults = (defaults: Partial<Record<AgentRoleId, Partial<AgentFields>>>, version?: string): Promise<AgentDefaultsView> =>
+  serverFetch("/api/agent-defaults", { method: "PUT", body: { defaults, ...(version ? { version } : {}) } });
 /** Agenten eines Projekts mit Vererbung, Skill-Abgleich und Hinweisen */
 export const getProjectAgents = (projectId: string): Promise<AgentsView> => serverFetch(`/api/projects/${enc(projectId)}/agents`);
 /** Ersetzt die ganze Liste des Projekts (Reihenfolge, Überschreibungen) */
-export const putProjectAgents = (projectId: string, agents: ProjectAgentEntry[]): Promise<AgentsView> =>
-  serverFetch(`/api/projects/${enc(projectId)}/agents`, { method: "PUT", body: { agents } });
+export const putProjectAgents = (projectId: string, agents: ProjectAgentEntry[], version?: string): Promise<AgentsView> =>
+  serverFetch(`/api/projects/${enc(projectId)}/agents`, { method: "PUT", body: { agents, ...(version ? { version } : {}) } });
 export const addProjectAgent = (projectId: string, body: { agent: ProjectAgentEntry } | { copyFrom: { projectId: string; agentId: string }; id?: string }): Promise<AgentsView> =>
   serverFetch(`/api/projects/${enc(projectId)}/agents`, { method: "POST", body });
 export const resetProjectAgent = (projectId: string, agentId: string, fields: AgentField[]): Promise<AgentsView> =>
