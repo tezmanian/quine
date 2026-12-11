@@ -60,7 +60,15 @@
       "description": "Name, level, ticket system and parallel runs of the project.",
       "hint": "Values set here apply to this project only and take precedence over the global settings. “Reset” reverts the value."
     },
-    "parallelRunsHelp": "Limit of the project: at most this many runs of this project at the same time. It applies independently of the capacity of the workers (“Concurrent jobs” on the “Workers” page); the minimum of both applies."
+    "parallelRunsHelp": "Limit of the project: how many runs of this project may be queued or in progress at the same time (planning, build, rework). Paused runs do not count. It applies independently of the capacity per worker (`worker.concurrency`, “Concurrent jobs” on the “Workers” page): the minimum of the project limit and the free slots of the workers applies.",
+    "help": {
+      "name": "Display name of the project on the board, in lists and in selections. It does not have to match the name of the repo.",
+      "repoUrl": "Address of the Git repo Quine works in. The server rejects addresses whose host the repo plugin does not know.",
+      "scmPlugin": "Plugin for the repo host (e.g. GitHub). It opens branches and pull requests and reads their state.",
+      "automation": "How much Quine does without asking. Suggest: a human approves the plan and starts the build. Semi-automatic: the plan is approved by hand, the build then starts automatically. Autopilot: plan, approval and build run without a human.",
+      "trackerPlugin": "Ticket system Quine takes tasks from and reports back to. “none”: you create tasks only in the web UI.",
+      "intakeLabel": "Quine only takes tickets with this label as tasks. You set the label in the ticket system itself."
+    }
   },
   "projectSelect": {
     "label": "Project",

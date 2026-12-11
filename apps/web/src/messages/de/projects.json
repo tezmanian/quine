@@ -60,7 +60,15 @@
       "description": "Name, Stufe, Ticketsystem und parallele Läufe des Projekts.",
       "hint": "Hier gesetzte Werte gelten nur für dieses Projekt und haben Vorrang vor den globalen Einstellungen. „Zurücksetzen“ nimmt den Wert zurück."
     },
-    "parallelRunsHelp": "Grenze des Projekts: Höchstens so viele Läufe dieses Projekts gleichzeitig. Sie gilt unabhängig von der Kapazität der Worker („Gleichzeitige Jobs“ auf der Seite „Worker“); es läuft das Minimum aus beidem."
+    "parallelRunsHelp": "Grenze des Projekts: Wie viele Läufe dieses Projekts gleichzeitig in der Warteschlange oder in Arbeit sein dürfen (Planung, Umsetzung, Nachbesserung). Pausierte Läufe zählen nicht. Sie gilt unabhängig von der Kapazität je Worker (`worker.concurrency`, „Gleichzeitige Jobs“ auf der Seite „Worker“): Es läuft das Minimum aus Projektgrenze und freien Plätzen der Worker.",
+    "help": {
+      "name": "Anzeigename des Projekts in Board, Listen und Auswahl. Er muss nicht dem Namen des Repos entsprechen.",
+      "repoUrl": "Adresse des Git-Repos, in dem Quine arbeitet. Der Server lehnt Adressen ab, deren Host das Repo-Plugin nicht kennt.",
+      "scmPlugin": "Plugin für den Repo-Hoster (z. B. GitHub). Es öffnet Branches und Pull Requests und liest deren Stand.",
+      "automation": "Wie viel Quine ohne Rückfrage tut. Vorschlag: Plan und Start gibt ein Mensch frei. Halbautomatisch: Der Plan wird von Hand freigegeben, der Bau startet danach automatisch. Autopilot: Plan, Freigabe und Bau laufen ohne Mensch.",
+      "trackerPlugin": "Ticketsystem, aus dem Quine Aufgaben übernimmt und in das es Rückmeldungen schreibt. „keines“: Aufgaben legen Sie nur in der Web-UI an.",
+      "intakeLabel": "Nur Tickets mit diesem Label übernimmt Quine als Aufgaben. Das Label setzen Sie im Ticketsystem selbst."
+    }
   },
   "projectSelect": {
     "label": "Projekt",

@@ -50,7 +50,12 @@
       "displayName": "Display name (optional)",
       "role": "Role",
       "creating": "Creating …",
-      "create": "Create user"
+      "create": "Create user",
+      "help": {
+        "login": "Name used to sign in. It cannot be changed later; at most 64 characters.",
+        "displayName": "Name shown in the web UI. If empty, the login is shown.",
+        "role": "Viewers can only look. Members can also create tasks, approve or reject plans and control runs. Admins additionally manage users, settings and plugins."
+      }
     },
     "oneTime": {
       "withUser": "One-time password for {user}: shown only now. Please pass it on securely; the user must change it at first sign-in.",
@@ -66,5 +71,42 @@
     "viewer": "Viewer",
     "member": "Member",
     "admin": "Admin"
+  },
+  "apiTokens": {
+    "menu": "API tokens",
+    "title": "API tokens",
+    "intro": "Personal tokens for MCP clients, for example a connector in Claude (decision 0032). A token has at most your permissions, expires after at most 90 days and can be revoked at any time. Quine stores only a hash, not the token.",
+    "noAuthPlugin": "API tokens need an active auth plugin: they belong to a signed-in user.",
+    "createTitle": "Create token",
+    "name": "Name",
+    "namePlaceholder": "e.g. Claude connector",
+    "role": "Maximum role",
+    "days": "Valid (days, at most 90)",
+    "roleHint": "The maximum role cannot exceed your own role. If your role is lowered later or your account is blocked, this applies to all your tokens immediately.",
+    "create": "Create token",
+    "creating": "Creating …",
+    "created": "Token created.",
+    "shownOnce": "Token “{name}”: copy it now, it is shown only this once.",
+    "shownHint": "Send it as the header “Authorization: Bearer <token>”. Never share it and never put it into tickets, chats or repos.",
+    "copy": "Copy",
+    "copied": "Copied",
+    "none": "There are no tokens yet.",
+    "colName": "Name",
+    "colOwner": "Owner",
+    "colRole": "Maximum role",
+    "colExpires": "Expires",
+    "colLastUsed": "Last used",
+    "colAction": "Action",
+    "expired": "expired",
+    "neverUsed": "never",
+    "confirmRevoke": "Revoke token “{name}”? Clients using this token lose access immediately.",
+    "revoke": "Revoke",
+    "revoked": "Token revoked.",
+    "error": {
+      "name": "The name is required (at most 100 characters).",
+      "role": "The maximum role must not exceed your own role.",
+      "days": "The validity must be between 1 and 90 days.",
+      "missing": "It is missing which token should be revoked."
+    }
   }
 }

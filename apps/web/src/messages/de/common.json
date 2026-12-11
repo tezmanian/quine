@@ -9,7 +9,8 @@
     "logout": "Abmelden",
     "close": "Schließen",
     "none": "–",
-    "unknownProject": "unbekanntes Projekt"
+    "unknownProject": "unbekanntes Projekt",
+    "help": "Erklärung anzeigen"
   },
   "actions": {
     "projectCreated": "Projekt angelegt",

@@ -99,6 +99,10 @@
       "important": "important",
       "minor": "minor"
     },
+    "scope": {
+      "plan": "within plan",
+      "beyond": "beyond plan"
+    },
     "title": "Agent review",
     "commit": "(commit {commit})"
   },

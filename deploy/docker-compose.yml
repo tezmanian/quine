@@ -29,6 +29,9 @@ services:
       QUINE_TRUST_PROXY: ${QUINE_TRUST_PROXY:-}
       # Logstufe des Servers: debug, info, warn oder error; leer = info
       QUINE_LOG_LEVEL: ${QUINE_LOG_LEVEL:-}
+      # MCP-Zugang (Entscheidung 0032): eigener Port, der nur /mcp bedient. Leer = kein MCP-Port. Er wird nicht veröffentlicht (kein ports:),
+      # nur der Tunnel (Profil tunnel) erreicht ihn im Compose-Netz. Zusätzlich muss die Einstellung mcp.enabled an sein.
+      QUINE_MCP_PORT: ${QUINE_MCP_PORT:-}
     volumes:
       # Datenbank und Daten: nur der Server bekommt dieses Volume
       - quine-data:/data
@@ -48,6 +51,7 @@ services:
     command: ["node", "scripts/run.mjs"]
     environment:
       QUINE_WEB_HOST: 0.0.0.0
+      QUINE_TIMEZONE: ${QUINE_TIMEZONE:-}
       QUINE_WEB_PORT: "3000"
       QUINE_SERVER_URL: http://server:3001
       QUINE_UI_TOKEN: ${QUINE_UI_TOKEN:?QUINE_UI_TOKEN fehlt in deploy/.env}
@@ -85,12 +89,29 @@ services:
       CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
       # Zusätzliche Hosts, die die Sandbox des Agents erreichen darf (Komma-getrennt), z. B. die npm-Registry für pnpm install
       QUINE_NETWORK_EXTRA: ${QUINE_NETWORK_EXTRA:-}
+      # Feste Kennung dieses Workers (Seite „Worker“, Kapazität je Worker). Leer: zufällig je Start, Werte aus der UI gehen beim Neustart verloren.
+      QUINE_WORKER_ID: ${QUINE_WORKER_ID:-}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - ${QUINE_WORK_DIR:-/srv/quine/work}:${QUINE_WORK_DIR:-/srv/quine/work}
       # eigene Daten des Workers (ohne die Datenbank des Servers)
       - quine-worker-data:/worker-data
       - ./worker-plugins.json:/worker-data/worker-plugins.json:ro
+    depends_on:
+      server:
+        condition: service_healthy
+
+  # Cloudflare Tunnel (Entscheidung 0032, optionales Profil): docker compose --profile tunnel up -d
+  # Der Tunnel verbindet sich nach außen; es gibt keine offenen Ports am Rechner. Den öffentlichen Hostnamen und seinen Dienst
+  # (http://server:<QUINE_MCP_PORT>) legst du im Cloudflare-Dashboard fest (docs/betrieb.md, Abschnitt 6c). Nie auf http://server:3001 zeigen.
+  cloudflared:
+    profiles: ["tunnel"]
+    image: cloudflare/cloudflared:2024.12.2
+    restart: unless-stopped
+    command: ["tunnel", "--no-autoupdate", "run"]
+    environment:
+      # Leer lassen, wenn das Profil nicht benutzt wird (Compose wertet die Datei auch ohne Profil aus; ein Pflichtwert würde jeden Start brechen)
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}
     depends_on:
       server:
         condition: service_healthy

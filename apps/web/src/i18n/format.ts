@@ -14,14 +14,22 @@ export interface Format {
 
 const toDate = (at: Date | string | number): Date => (at instanceof Date ? at : new Date(at));
 
-/** Formatierung über `Intl` in der gewählten Sprache. `timeZone` nur, wo es schon bisher festgelegt wurde (Tests: UTC). */
-export function createFormat(locale: Locale, timeZone?: string): Format {
-  const tz = timeZone ? { timeZone } : {};
-  const dtf = (o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat(locale, { ...o, ...tz });
+/**
+ * Formatierung über `Intl` in der gewählten Sprache. `timeZone` ist Pflicht (keine Abhängigkeit von der Prozess-Zeitzone);
+ * `showZone` hängt den Zonennamen („UTC“) an Uhrzeiten, wenn die Zone nur ein Rückfall ist.
+ */
+export function createFormat(locale: Locale, timeZone: string, showZone = false): Format {
+  const zone: Intl.DateTimeFormatOptions = showZone ? { timeZoneName: "short" } : {};
+  const dtf = (o: Intl.DateTimeFormatOptions, withZone = false) => new Intl.DateTimeFormat(locale, { ...o, timeZone, ...(withZone ? zone : {}) });
   return {
-    dateTime: (at) => dtf({ dateStyle: "short", timeStyle: "short" }).format(toDate(at)),
+    // dateStyle/timeStyle lassen sich nicht mit timeZoneName kombinieren (TypeError); im Rückfall also einzelne Felder.
+    dateTime: (at) =>
+      (showZone
+        ? dtf({ year: "2-digit", month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" }, true)
+        : dtf({ dateStyle: "short", timeStyle: "short" })
+      ).format(toDate(at)),
     date: (at) => dtf({ dateStyle: "short" }).format(toDate(at)),
-    time: (at, withSeconds = true) => dtf({ hour: "2-digit", minute: "2-digit", ...(withSeconds ? { second: "2-digit" } : {}) }).format(toDate(at)),
+    time: (at, withSeconds = true) => dtf({ hour: "2-digit", minute: "2-digit", ...(withSeconds ? { second: "2-digit" } : {}) }, true).format(toDate(at)),
     number: (value, maximumFractionDigits = 1) => new Intl.NumberFormat(locale, { maximumFractionDigits }).format(value),
     duration(ms) {
       const total = Math.max(0, Math.round(ms / 1000));

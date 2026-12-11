@@ -62,7 +62,7 @@ export interface StringSettingDef extends BaseDef {
   type: "string";
   default: string;
   maxLength: number;
-  format?: "repo-path" | "skill-list";
+  format?: "repo-path" | "skill-list" | "worker-list";
   /** Mehrzeiliger Text (Textarea in der UI); nicht getrimmt oder verändert */
   multiline?: boolean;
   schema: z.ZodType<string>;
@@ -132,7 +132,18 @@ export const SECTIONS: readonly SettingsSectionDef[] = [
     title: "Mergen",
     description: "Quine mergt Pull Requests selbst, wenn alle Voraussetzungen erfüllt sind (Entscheidung 0030). Erst zusammen mit dem Review-Agenten und erzwungenen Prüfungen einschalten.",
   },
+  {
+    id: "workers",
+    title: "Worker",
+    description:
+      "Auf welchen Workern die Aufgaben dieses Projekts laufen dürfen. Ohne Eintrag darf jeder Worker. Die Kennung stellt der Worker mit QUINE_WORKER_ID ein; ohne sie ändert sie sich bei jedem Neustart.",
+  },
   { id: "board", title: "Board", description: "Welche erledigten Aufgaben das Board noch zeigt und wie viele Karten je Spalte; der Rest steht im Archiv." },
+  {
+    id: "mcp",
+    title: "MCP-Zugang",
+    description: "Zugang für MCP-Clients (z. B. ein Connector in Claude) unter /mcp, nur mit persönlichem API-Token (Entscheidung 0032). Standard: aus.",
+  },
 ];
 
 type IntInput = Omit<IntSettingDef, "schema" | "type"> & { messages?: { int?: string; min?: string; max?: string } };
@@ -180,6 +191,33 @@ export function validateSkillList(value: string): string | null {
   return null;
 }
 
+/** Gültige Worker-Kennung (gleiche Regel wie `workerId` der Meldung) */
+export const WORKER_ID_PATTERN = /^[A-Za-z0-9_-]{1,100}$/;
+export const WORKER_ID_MESSAGE = "Ungültige Worker-Kennung (1 bis 100 Zeichen: A-Z, a-z, 0-9, _ und -)";
+/** Höchstzahl der Kennungen in `workers.allowed` und Höchstlänge des Textes */
+export const MAX_ALLOWED_WORKERS = 50;
+export const MAX_ALLOWED_WORKERS_LENGTH = 5200;
+
+/** Zeilenliste `workers.allowed` → Kennungen: Zeilen trimmen, leere und doppelte weg (Reihenfolge bleibt). */
+export function parseAllowedWorkers(text: string): string[] {
+  const out: string[] = [];
+  for (const line of text.split(/\r?\n/)) {
+    const id = line.trim();
+    if (id !== "" && !out.includes(id)) out.push(id);
+  }
+  return out;
+}
+
+/** Prüft die Zeilenliste von `workers.allowed`: jede nicht leere Zeile eine gültige Kennung. Liefert die Meldung (mit Zeilennummer) oder `null`. */
+export function validateWorkerList(value: string): string | null {
+  for (const [index, line] of value.split(/\r?\n/).entries()) {
+    const id = line.trim();
+    if (id !== "" && !WORKER_ID_PATTERN.test(id)) return `Zeile ${index + 1}: ${WORKER_ID_MESSAGE}`;
+  }
+  if (parseAllowedWorkers(value).length > MAX_ALLOWED_WORKERS) return `Höchstens ${MAX_ALLOWED_WORKERS} Worker je Projekt`;
+  return null;
+}
+
 /**
  * Strenge Prüfung eines Pfads im Repo (relativ, nur `/`, Zeichen `A-Za-z0-9._-`). Lehnt ab, normalisiert nicht.
  * Liefert die Meldung (Grund) oder `null`, wenn der Pfad gültig ist. Gespiegelt in Worker und Web.
@@ -209,9 +247,9 @@ export function stringSetting({ messages, maxLength = MAX_REPO_PATH_LENGTH, ...d
   const message = messages?.string ?? `${def.key} muss ein Text sein`;
   const base = z.string({ invalid_type_error: message, required_error: message }).max(maxLength, messages?.max ?? `${def.key} darf höchstens ${maxLength} Zeichen lang sein`);
   const schema: z.ZodType<string> =
-    def.format === "repo-path" || def.format === "skill-list"
+    def.format === "repo-path" || def.format === "skill-list" || def.format === "worker-list"
       ? base.superRefine((value, ctx) => {
-          const reason = def.format === "skill-list" ? validateSkillList(value) : validateRepoPath(value);
+          const reason = def.format === "skill-list" ? validateSkillList(value) : def.format === "worker-list" ? validateWorkerList(value) : validateRepoPath(value);
           if (reason) ctx.addIssue({ code: z.ZodIssueCode.custom, message: `${def.key}: ${reason}` });
         })
       : base;
@@ -369,6 +407,18 @@ export const REGISTRY: readonly SettingDef[] = [
     unit: "count",
     section: "sandbox",
     messages: { int: "sandbox.setupTimeoutMinutes muss eine ganze Zahl (Minuten) sein", min: "sandbox.setupTimeoutMinutes muss mindestens 1 sein", max: "sandbox.setupTimeoutMinutes darf höchstens 120 sein" },
+  }),
+  choiceSetting({
+    key: "sandbox.setupFor",
+    scope: "project",
+    options: ["without_review", "build_only", "all"],
+    optionLabels: { without_review: "Planen, Bauen und Reparieren", build_only: "Nur Bauen und Reparieren", all: "Alle Phasen (auch Plan-Prüfer und Review)" },
+    default: "without_review",
+    label: "Vorbereitung in Phasen",
+    description:
+      "In welchen Läufen der Vorbereitungsbefehl läuft. Standard: beim Planen, Bauen und Reparieren, nicht im Review, denn der Review-Agent liest nur den Diff und startet keine Tests (das spart oft Minuten je Review). Auch der Plan-Prüfer läuft ohne Vorbereitung. Wählen Sie „Alle Phasen“, wenn Reviews oder Plan-Prüfer auf installierte Abhängigkeiten angewiesen sind, z. B. Projekt-Skills. Konflikt- und Reparaturläufe zählen zum Bauen.",
+    section: "sandbox",
+    messages: { choice: "sandbox.setupFor muss without_review, build_only oder all sein" },
   }),
   intSetting({
     key: "ci.maxFixAttempts",
@@ -661,14 +711,14 @@ export const REGISTRY: readonly SettingDef[] = [
   choiceSetting({
     key: "review.changes",
     scope: "project",
-    options: ["replan", "fix"],
-    optionLabels: { replan: "Neuer Plan", fix: "Im Pull Request nachbessern" },
+    options: ["replan", "fix", "auto"],
+    optionLabels: { replan: "Neuer Plan", fix: "Im Pull Request nachbessern", auto: "Automatisch (klein nachbessern, sonst neuer Plan)" },
     default: "replan",
     label: "Review „Changes requested“",
     description:
-      "Neuer Plan (Standard): Ein Review mit Änderungswünschen von Berechtigten führt zu einem neuen Plan, den du freigibst. Im Pull Request nachbessern: Der Review wirkt wie ein /quine-Auftrag; Quine bessert im PR-Branch nach, ohne neuen Plan (nur im Rahmen des freigegebenen Plans, sonst neuer Plan). Kommentare im Pull Request, die mit /quine beginnen (von Berechtigten), lösen unabhängig davon eine Nachbesserung aus.",
+      "Neuer Plan (Standard der Einstellung): Ein Review mit Änderungswünschen von Berechtigten führt zu einem neuen Plan, den du freigibst. Im Pull Request nachbessern: Der Review wirkt wie ein /quine-Auftrag; Quine bessert im PR-Branch nach, ohne neuen Plan (nur im Rahmen des freigegebenen Plans, sonst neuer Plan). Automatisch (Standard für neue Projekte): Wirkt mit dem Review-Agenten „Änderungswunsch“ oder „Befunde direkt nachbessern“: Wichtige Befunde, die der Review-Agent als innerhalb des freigegebenen Plans einordnet (Tests, Doku, Umfang), werden direkt im Pull Request nachgebessert (bis zu „Nachbesserungsrunden nach Review“); alles andere, auch eine fehlende Einordnung, führt zu einem neuen Plan. Ohne Review-Agent oder mit „Hinweis“ ändert sich nichts; ein Review „Changes requested“ von Menschen führt auch unter Automatisch zu einem neuen Plan. Kommentare im Pull Request, die mit /quine beginnen (von Berechtigten), lösen unabhängig davon eine Nachbesserung aus.",
     section: "review",
-    messages: { choice: "review.changes muss replan oder fix sein" },
+    messages: { choice: "review.changes muss replan, fix oder auto sein" },
   }),
   intSetting({
     key: "review.fixRounds",
@@ -678,7 +728,7 @@ export const REGISTRY: readonly SettingDef[] = [
     default: 1,
     label: "Nachbesserungsrunden nach Review",
     description:
-      "Gilt bei „Befunde direkt nachbessern“: Höchstens so viele Nachbesserungen je Aufgabe, die der Review-Agent auslöst. Bleiben danach wichtige Befunde, kommentiert Quine im Pull Request und die Aufgabe bleibt in der Prüfung. Die Runden zählen bei den Nachbesserungen je Aufgabe mit. Ein Änderungswunsch oder /quine-Auftrag von einem Menschen setzt den Zähler zurück. 0 = der Review-Agent löst keine Nachbesserung aus (nur Kommentar).",
+      "Gilt bei „Befunde direkt nachbessern“ und bei „Review „Changes requested“ = Automatisch“: Höchstens so viele Nachbesserungen je Aufgabe, die der Review-Agent auslöst. Bleiben danach wichtige Befunde, kommentiert Quine im Pull Request und die Aufgabe bleibt in der Prüfung. Die Runden zählen bei den Nachbesserungen je Aufgabe mit. Ein Änderungswunsch oder /quine-Auftrag von einem Menschen setzt den Zähler zurück. 0 = der Review-Agent löst keine Nachbesserung aus (nur Kommentar).",
     unit: "count",
     section: "review",
     zeroMeansOff: true,
@@ -719,6 +769,19 @@ export const REGISTRY: readonly SettingDef[] = [
     section: "merge",
     messages: { string: "merge.alwaysHuman muss ein Text sein" },
   }),
+  stringSetting({
+    key: "workers.allowed",
+    scope: "project",
+    default: "",
+    maxLength: MAX_ALLOWED_WORKERS_LENGTH,
+    multiline: true,
+    format: "worker-list",
+    label: "Erlaubte Worker",
+    description:
+      "Worker-Kennungen, eine Zeile je Worker. Nur diese Worker bekommen Aufgaben dieses Projekts; leer = jeder Worker. Laufende Jobs laufen zu Ende. Ein Lauf, der auf einem Zwischenstand aufsetzt, darf auf jedem erlaubten Worker weitermachen.",
+    section: "workers",
+    messages: { string: "workers.allowed muss ein Text sein" },
+  }),
   intSetting({
     key: "board.archiveAfterDays",
     scope: "both",
@@ -742,6 +805,27 @@ export const REGISTRY: readonly SettingDef[] = [
     unit: "count",
     section: "board",
     messages: { int: "board.maxCards muss eine ganze Zahl sein", min: "board.maxCards muss mindestens 1 sein", max: "board.maxCards darf höchstens 100 sein" },
+  }),
+  boolSetting({
+    key: "mcp.enabled",
+    scope: "global",
+    default: false,
+    label: "MCP-Zugang einschalten",
+    description:
+      "An: Der Server beantwortet MCP-Anfragen unter /mcp (nur auf dem Port QUINE_MCP_PORT), mit persönlichen API-Tokens und den Rechten des Benutzers. Aus (Standard): /mcp antwortet mit 404.",
+    section: "mcp",
+    messages: { bool: "mcp.enabled muss true oder false sein" },
+  }),
+  boolSetting({
+    key: "mcp.write",
+    scope: "global",
+    default: false,
+    label: "MCP: schreibende Werkzeuge erlauben",
+    description:
+      "An: MCP-Werkzeuge dürfen auch ändern, nicht nur lesen. Noch ohne Wirkung: Schreibende Werkzeuge kommen erst mit Baustein B der Entscheidung 0032. Aus (Standard): nur lesen.",
+    section: "mcp",
+    notYetEffective: "Schreibende MCP-Werkzeuge gibt es erst mit Baustein B der Entscheidung 0032.",
+    messages: { bool: "mcp.write muss true oder false sein" },
   }),
   ...(
     [
@@ -794,7 +878,7 @@ interface Stored {
 const concurrencyValue = z.number().int().min(1).max(MAX_CONCURRENCY);
 const workerValuesSchema = z.object({ [WORKER_CONCURRENCY_KEY]: concurrencyValue.optional() }).strict();
 const legacySchema = z.object({ workerConcurrency: concurrencyValue, until: z.string(), handled: z.array(z.string()).optional() }).strict();
-const workerIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,100}$/, "Ungültige Worker-Kennung (1 bis 100 Zeichen: A-Z, a-z, 0-9, _ und -)");
+const workerIdSchema = z.string().regex(WORKER_ID_PATTERN, WORKER_ID_MESSAGE);
 const workerConcurrencyPatchSchema = z
   .object({
     [WORKER_CONCURRENCY_KEY]: z
@@ -901,6 +985,8 @@ export interface SettingsView {
   workers: WorkerSettingsView[];
   /** Kapazität je Worker: UI-Werte aller Kennungen mit gesetztem Wert (auch nicht gemeldeter), Standard und Grenzen */
   workerConcurrency: { ui: Record<Id, number>; default: number; min: number; max: number };
+  /** Zuweisung: je Worker-Kennung die Projekte, die ihn ausdrücklich erlauben (auch Kennungen, die nie gemeldet haben) */
+  workerAssignments: Record<string, Id[]>;
   /** Das Register ohne Schema (Typ und Grenzen stehen im Eintrag) */
   registry: PublicSettingDef[];
   sections: SettingsSectionDef[];
@@ -937,6 +1023,8 @@ export interface ResolvedSetting<T extends SettingValue> {
 
 /** Ohne Meldung seit so langer Zeit gilt ein Worker als nicht erreichbar */
 export const WORKER_UNREACHABLE_MS = 5 * 60_000;
+/** Ohne Meldung seit so langer Zeit gilt ein Worker für den Hinweis „Kein zugewiesener Worker erreichbar“ als nicht erreichbar (bewusst getrennt von `WORKER_UNREACHABLE_MS`) */
+export const WORKER_ASSIGN_STALE_MS = 10 * 60_000;
 /** So lange hält der Server Meldungen im Arbeitsspeicher (länger als `WORKER_UNREACHABLE_MS`, damit „nicht erreichbar“ sichtbar bleibt) */
 export const WORKER_REPORT_TTL_MS = 60 * 60_000;
 
@@ -1039,9 +1127,35 @@ export class SettingsService {
       projects: this.projectValues(),
       workers: this.workers(),
       workerConcurrency: { ui, default: DEFAULT_WORKER_CONCURRENCY, min: 1, max: MAX_CONCURRENCY },
+      workerAssignments: this.workerAssignments(),
       registry: this.registry.map(publicDef),
       sections: SECTIONS.map((s) => ({ ...s })),
     };
+  }
+
+  /** Erlaubte Worker des Projekts (wirksamer Wert von `workers.allowed`); leer = jeder Worker */
+  allowedWorkers(projectId: Id): string[] {
+    const def = this.registry.find((d) => d.key === "workers.allowed");
+    return parseAllowedWorkers(def?.type === "string" ? this.resolve(def, projectId).value : "");
+  }
+
+  /** Zuweisung des Projekts und ob mindestens ein erlaubter Worker innerhalb von `WORKER_ASSIGN_STALE_MS` gemeldet hat (leere Liste = immer erreichbar) */
+  assignmentOf(projectId: Id): { allowed: string[]; reachable: boolean } {
+    const allowed = this.allowedWorkers(projectId);
+    if (allowed.length === 0) return { allowed, reachable: true };
+    const now = this.now().getTime();
+    const reachable = allowed.some((id) => {
+      const report = this.reports.get(id);
+      return report !== undefined && now - Date.parse(report.reportedAt) < WORKER_ASSIGN_STALE_MS;
+    });
+    return { allowed, reachable };
+  }
+
+  /** Je Worker-Kennung die Projekte, die ihn ausdrücklich nennen */
+  workerAssignments(): Record<string, Id[]> {
+    const out: Record<string, Id[]> = {};
+    for (const projectId of Object.keys(this.state.projects)) for (const id of this.allowedWorkers(projectId)) (out[id] ??= []).push(projectId);
+    return out;
   }
 
   /** In der UI gesetzte Kapazität dieses Workers (`null` = nicht gesetzt) */

@@ -83,5 +83,27 @@
     "firstSeen": "Erstes Auftreten",
     "lastSeen": "Letztes Auftreten",
     "count": "Anzahl"
+  },
+  "workerAssignment": {
+    "hint": "Kein zugewiesener Worker erreichbar: {workers}. Jobs bleiben in der Warteschlange, bis sich einer davon wieder meldet (Maßstab: letzte Meldung nicht älter als 10 Minuten).",
+    "picker": {
+      "known": "Bekannte Worker",
+      "none": "Noch kein Worker hat sich gemeldet.",
+      "unreported": "nicht gemeldet",
+      "extra": "Weitere Kennungen (eine Zeile je Kennung)",
+      "extraHelp": "Für Worker, die sich noch nicht gemeldet haben. Erlaubt: A-Z, a-z, 0-9, _ und -, höchstens 100 Zeichen.",
+      "allHint": "Nichts ausgewählt: jeder Worker darf Aufgaben dieses Projekts übernehmen."
+    },
+    "error": {
+      "line": "Zeile {line}: Ungültige Worker-Kennung (1 bis 100 Zeichen: A-Z, a-z, 0-9, _ und -)",
+      "count": "Höchstens {max} Worker je Projekt"
+    },
+    "worker": {
+      "col": "Zugewiesene Projekte",
+      "none": "Keine ausdrückliche Zuweisung (Projekte ohne Liste dürfen jeden Worker nutzen).",
+      "randomId": "Zufällige Kennung: Zuweisungen bleiben nur mit fester Kennung (QUINE_WORKER_ID) über einen Neustart hinweg gültig.",
+      "neverReported": "Zugewiesen, aber noch nie gemeldet",
+      "neverReportedHint": "Diese Kennungen stehen in der Liste eines Projekts, haben sich aber seit dem Start des Servers nicht gemeldet."
+    }
   }
 }

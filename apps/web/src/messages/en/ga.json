@@ -78,7 +78,12 @@
       "sending": "Sending …",
       "send": "Send task",
       "noProject": "There is no project yet. ",
-      "createProject": "Create a project first."
+      "createProject": "Create a project first.",
+      "help": {
+        "project": "The project whose repo the task is implemented in.",
+        "what": "A short title of the task. Quine turns it into a plan that a human approves.",
+        "details": "Extra context for the plan: requirements, constraints and what must not be changed."
+      }
     },
     "archive": {
       "title": "Archive",
@@ -139,6 +144,10 @@
       "changedFiles": "Changed files ({count}):",
       "title": "Live log",
       "truncated": "The history is truncated (server size limit reached)."
+    },
+    "help": {
+      "planComment": "A reason is required when rejecting; Quine re-plans and takes it into account. When approving, the note is optional.",
+      "requestChanges": "Describe what should change in the pull request. Quine amends the branch, or makes a new plan if the change needs more than that."
     },
     "planReview": {
       "title": "Rating by reviewers",

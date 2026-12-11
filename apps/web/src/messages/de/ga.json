@@ -78,7 +78,12 @@
       "sending": "Wird gesendet …",
       "send": "Aufgabe senden",
       "noProject": "Es gibt noch kein Projekt. ",
-      "createProject": "Zuerst ein Projekt anlegen."
+      "createProject": "Zuerst ein Projekt anlegen.",
+      "help": {
+        "project": "Das Projekt, in dessen Repo die Aufgabe umgesetzt wird.",
+        "what": "Ein kurzer Titel der Aufgabe. Quine erstellt daraus einen Plan, den ein Mensch freigibt.",
+        "details": "Zusätzlicher Kontext für den Plan: Anforderungen, Randbedingungen und was nicht verändert werden soll."
+      }
     },
     "archive": {
       "title": "Archiv",
@@ -139,6 +144,10 @@
       "changedFiles": "Geänderte Dateien ({count}):",
       "title": "Live-Log",
       "truncated": "Der Verlauf ist gekürzt (Größengrenze des Servers erreicht)."
+    },
+    "help": {
+      "planComment": "Beim Ablehnen ist ein Grund Pflicht; Quine plant danach neu und beachtet ihn. Bei der Freigabe ist der Hinweis optional.",
+      "requestChanges": "Beschreiben Sie, was am Pull Request geändert werden soll. Quine bessert den Branch nach oder erstellt einen neuen Plan, wenn die Änderung mehr verlangt."
     },
     "planReview": {
       "title": "Bewertung durch Prüfer",

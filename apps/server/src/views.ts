@@ -29,6 +29,8 @@ export type TaskView = Task & {
   archived: boolean;
   /** Pausiert seit `at` von `by` (Aufgabenpause, nur vom Server gespeichert); fehlt, wenn nicht pausiert */
   paused?: { at: string; by: string };
+  /** Zugewiesene Worker des Projekts (`workers.allowed`) und ob einer davon erreichbar ist; nur gesetzt, wenn die Liste nicht leer ist */
+  workerAssignment?: { allowed: string[]; reachable: boolean };
 };
 
 /** Ist die Aufgabe archiviert? */

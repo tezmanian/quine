@@ -130,6 +130,31 @@ test("der letzte Admin lässt sich nicht herabstufen: Meldung des Servers", asyn
   await expect(row.getByTestId("form-error")).toContainText("letzte aktive Admin");
 });
 
+test("API-Tokens (Entscheidung 0032): Link im Menü, Token nur einmal sichtbar, Rollenwahl begrenzt, Widerruf", async ({ page, browser }) => {
+  await signIn(page, "ada");
+  await page.getByTestId("api-tokens-link").click();
+  await expect(page).toHaveURL(/\/profile\/api-tokens$/);
+  await expect(page.locator("#token-role option")).toHaveCount(3); // admin: viewer, member, admin
+  await page.locator("#token-name").fill("Claude");
+  await page.getByTestId("create-api-token").click();
+  await expect(page.getByTestId("api-token-value")).toContainText("qat_");
+  await expect(page.getByTestId("api-token-box")).toContainText("nur dieses eine Mal");
+  await page.reload();
+  await expect(page.getByTestId("api-token-value")).toHaveCount(0);
+  const row = page.getByTestId("api-token-row-Claude");
+  await expect(row).toBeVisible();
+  await expect(row).not.toContainText("qat_");
+  page.once("dialog", (dialog) => void dialog.accept());
+  await row.getByTestId("revoke-api-token-Claude").click();
+  await expect(page.getByTestId("api-token-row-Claude")).toHaveCount(0);
+
+  // Wer nur viewer ist, kann nur viewer wählen
+  const carol = await newUser(browser, "carol");
+  await carol.page.goto("/profile/api-tokens");
+  await expect(carol.page.locator("#token-role option")).toHaveCount(1);
+  await carol.context.close();
+});
+
 test("Abmelden schließt den WebSocket, öffnet keinen neuen und leitet nach /login", async ({ browser }) => {
   const context = await browser.newContext();
   const page = await context.newPage();

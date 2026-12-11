@@ -9,7 +9,8 @@
     "logout": "Log out",
     "close": "Close",
     "none": "–",
-    "unknownProject": "unknown project"
+    "unknownProject": "unknown project",
+    "help": "Show explanation"
   },
   "actions": {
     "projectCreated": "Project created",

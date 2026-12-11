@@ -1,5 +1,6 @@
 import { PluginHost, TypedEventBus, envSecretSource, type DiscoveredPlugin } from "@quine/core";
 import type { Logger, StorageProvider } from "@quine/plugin-sdk";
+import { ApiTokenStore } from "./api-tokens.js";
 import { AuthService } from "./auth.js";
 import { CredentialService, LOCAL_PROVIDER, type CredentialDeps } from "./credentials.js";
 
@@ -47,6 +48,8 @@ export interface QuineOptions {
   now?: () => Date;
   /** Neue Aufgaben gehen sofort von `new` über `triage` nach `planning` (Standard `true`, Phase 1 hat keinen Triage-Agenten). */
   autoTriage?: boolean;
+  /** Neue Projekte bekommen `review.changes = auto` (Standard: an); Tests schalten es aus, damit leere Projektwerte leer bleiben */
+  seedProjectDefaults?: boolean;
   /** Register der Einstellungen (Standard: `REGISTRY`); Tests erweitern es um eigene Einträge. */
   settingsRegistry?: readonly SettingDef[];
   /** Ausgabe der Konsole für Einmalpasswörter (Standard: `process.stdout`). Nie der Logger, nie die Logdatei, nie ein Ereignis. */
@@ -96,6 +99,10 @@ export interface Quine {
   patches: PatchStore;
   /** Benutzer, Sitzungen und Anmeldung; nur vorhanden, wenn mindestens ein auth-Plugin geladen ist (Entscheidung 0017) */
   auth?: AuthService;
+  /** Persönliche API-Tokens für `/mcp` (Entscheidung 0032); nur mit auth-Plugin, Datei `<dataDir>/api-tokens.json` */
+  apiTokens?: ApiTokenStore;
+  /** Werte, die nie in einer Ausgabe stehen dürfen (Tokens, Secrets der Plugins); die Liste wächst, nie nach außen geben */
+  secrets(): readonly string[];
   /**
    * Wartungsaufgaben der Anmeldung (nur mit auth-Plugin): `cleanup` löscht abgelaufene Sitzungen und States (stündlich),
    * `sweepSockets` schließt Live-Verbindungen beendeter Sitzungen (jede Minute). Die Intervalle rufen genau diese Funktionen;
@@ -214,6 +221,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     }
   }
   let auth: AuthService | undefined;
+  let apiTokens: ApiTokenStore | undefined;
   let authMaintenance: Quine["authMaintenance"];
   let localCredentials: CredentialService | undefined;
   const timers: NodeJS.Timeout[] = [];
@@ -224,9 +232,21 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
         `Das auth-Plugin ${authPlugins[0]?.manifest.name ?? ""} braucht ein Storage-Plugin mit auth-Unterstützung (StorageProvider.auth); ${storage.id} hat keine`,
       );
     }
+    const authStore = storage.auth;
+    apiTokens = new ApiTokenStore({
+      dataDir: config.dataDir,
+      log,
+      now,
+      users: async (id) => {
+        const user = await authStore.users.get(id);
+        return user ? { displayName: user.displayName, role: user.role, disabled: user.disabled } : undefined;
+      },
+    });
+    const tokens = apiTokens;
     auth = new AuthService({
       storage,
       store: storage.auth,
+      onUserDisabled: (userId) => tokens.revokeAllOf(userId),
       plugins: authPlugins,
       config,
       now,
@@ -282,7 +302,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   const scm = new ScmRegistry(host);
   const trackers = new TrackerRegistry(host);
   const flaky = new FlakyTests({ dataDir: config.dataDir, now, log });
-  const ci = new CiRepair({ uow, workflow, settings, trackers, dataDir: config.dataDir, now, log, flaky });
+  const ci = new CiRepair({ uow, workflow, settings, trackers, scm, dataDir: config.dataDir, now, log, flaky });
   const review = new ReviewFeedbackIntake({ uow, trackers, dataDir: config.dataDir, now, log, ci, settings });
   const conflicts = new Conflicts({ uow, ci, settings, scm, log });
   const pullRequests = new PullRequests({ uow, workflow, scm, config, log, reportError: (error, source) => reportError(error, source), ci, review, conflicts });
@@ -323,10 +343,12 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   await taskPauses.load();
   await taskPauses.prune(async (id) => (await storage.tasks.get(id)) !== undefined);
   scheduler.setIsTaskPaused((id) => taskPauses.isPaused(id));
+  const allowedWorkers = (projectId: string): string[] => settings.allowedWorkers(projectId);
+  scheduler.setAllowedWorkers(allowedWorkers);
   // Planung mit Prüfern (Entscheidung 0029, Baustein C): Zustand in plan-review.json, Jobs der Phase plan-review
   const planReviews = new PlanReviews({ uow, settings, workflow, dataDir: config.dataDir, now, log });
   scheduler.setPlanReviewSource(planReviews);
-  const worker = new WorkerService({ uow, scheduler, planReviews, paused: isPaused, taskPaused: (id) => taskPauses.isPaused(id), workflow, config, pullRequests, history, patches, ci, fixes: conflicts, decisions, review: reviewAgent, now, log });
+  const worker = new WorkerService({ uow, scheduler, planReviews, paused: isPaused, allowedWorkers, taskPaused: (id) => taskPauses.isPaused(id), workflow, config, pullRequests, history, patches, ci, fixes: conflicts, decisions, review: reviewAgent, now, log });
   pullRequests.setWorker(worker);
   const ignoreLog = new DependencyIgnoreLog({ dataDir: config.dataDir, log });
   const tasks = new TaskService({ uow, workflow, worker, scm, trackers, log, now, ignoreLog, pauses: taskPauses, autoTriage: options.autoTriage ?? true });
@@ -391,6 +413,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   reviewAgent.setFixes(ci);
   review.setOnOrder((taskId) => reviewAgent.resetGate(taskId));
   tasks.setReviewAgent(reviewAgent);
+  tasks.setProjectDefaults(options.seedProjectDefaults === false ? undefined : settings);
   scheduler.setReviewSource(reviewAgent);
   // Verlässt eine Aufgabe `in-review`, werden offene Läufe des Review-Agenten abgebrochen.
   workflow.setOnLeaveInReview((tx, taskId) => worker.cancelReviewRuns(tx, taskId));
@@ -428,6 +451,8 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     planReviews,
     autoMerge,
     ...(auth ? { auth } : {}),
+    ...(apiTokens ? { apiTokens } : {}),
+    secrets: () => secretValues,
     ...(localCredentials ? { credentials: localCredentials } : {}),
     ...(authMaintenance ? { authMaintenance } : {}),
     settings,

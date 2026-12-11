@@ -157,6 +157,10 @@
         "title": "Merging",
         "description": "Quine merges pull requests itself when all conditions are met (decision 0030). Only switch it on together with the review agent and enforced checks."
       },
+      "workers": {
+        "title": "Workers",
+        "description": "Which workers may run the tasks of this project. Without an entry, any worker may. The worker sets its identifier with QUINE_WORKER_ID; without it the identifier changes on every restart."
+      },
       "board": {
         "title": "Board",
         "description": "Which finished tasks the board still shows and how many cards per column; the rest is in the archive."
@@ -176,6 +180,10 @@
       "planning": {
         "title": "Planning with reviewers",
         "description": "Reviewers rate the plan before it goes to approval and approve it automatically above a threshold (decision 0029, part C). Default: off."
+      },
+      "mcp": {
+        "title": "MCP access",
+        "description": "Access for MCP clients (e.g. a connector in Claude) at /mcp, only with a personal API token (decision 0032). Default: off."
       }
     },
     "title": "Settings",
@@ -260,6 +268,15 @@
       "label": "Setup command",
       "description": "Shell command that runs in the sandbox after cloning and before the agent, e.g. pnpm install --frozen-lockfile, so the agent can run tests and the typecheck. Empty: no setup. Runs only in the sandbox, without credentials. If it fails, the run continues (with “Worker enforces checks” it ends before the push). Only people who may change project settings can set it."
     },
+    "sandbox_setupFor": {
+      "label": "Setup in phases",
+      "description": "Which runs execute the setup command. Default: planning, building and fixing, not review, because the review agent only reads the diff and runs no tests (often saves minutes per review). The plan critic also runs without setup. Choose “All phases” if reviews or plan critics depend on installed dependencies, e.g. project skills. Conflict and fix runs count as building.",
+      "options": {
+        "without_review": "Planning, building and fixing",
+        "build_only": "Building and fixing only",
+        "all": "All phases (including plan critic and review)"
+      }
+    },
     "sandbox_setupTimeoutMinutes": {
       "label": "Setup time limit (minutes)",
       "description": "If the setup command takes longer, the worker stops it and the setup counts as failed. Stored in minutes."
@@ -274,14 +291,15 @@
     },
     "review_fixRounds": {
       "label": "Fix rounds after review",
-      "description": "Applies to “Fix findings directly”: at most this many fixes per task triggered by the review agent. If important findings remain, Quine comments in the pull request and the task stays in review. The rounds count towards the fixes per task. A change request or /quine order from a human resets the counter. 0 = the review agent triggers no fix (comment only)."
+      "description": "Applies to “Fix findings directly” and to “Review “Changes requested” = Automatic”: at most this many fixes per task triggered by the review agent. If important findings remain, Quine comments in the pull request and the task stays in review. The rounds count towards the fixes per task. A change request or /quine order from a human resets the counter. 0 = the review agent triggers no fix (comment only)."
     },
     "review_changes": {
       "label": "Review “Changes requested”",
-      "description": "New plan (default): a review requesting changes from an authorized person leads to a new plan for you to approve. Fix in the pull request: the review acts like a /quine request; Quine fixes on the PR branch without a new plan (only within the approved plan, otherwise a new plan). Comments in the pull request that start with /quine (from authorized people) trigger a follow-up fix either way.",
+      "description": "New plan (setting default): a review requesting changes from an authorized person leads to a new plan for you to approve. Fix in the pull request: the review acts like a /quine request; Quine fixes on the PR branch without a new plan (only within the approved plan, otherwise a new plan). Automatic (default for new projects): works with the review agent set to “Change request” or “Fix findings directly”: important findings the review agent classifies as within the approved plan (tests, docs, scope) are fixed directly in the pull request (up to “Fix rounds after review”); everything else, including a missing classification, leads to a new plan. Without a review agent or with “Advise” nothing changes; a “Changes requested” review from a human also leads to a new plan under Automatic. Comments in the pull request that start with /quine (from authorized people) trigger a follow-up fix either way.",
       "options": {
         "replan": "New plan",
-        "fix": "Fix in the pull request"
+        "fix": "Fix in the pull request",
+        "auto": "Automatic (fix small things, otherwise new plan)"
       }
     },
     "charCount": "{count} of {max} characters",
@@ -296,6 +314,10 @@
     "merge_alwaysHuman": {
       "label": "Always reviewed by humans",
       "description": "Glob patterns, one per line (** for any number of folders, * within one folder). If a pull request changes a matching file or more than 3000 files, Quine never merges it automatically. The default protects the SDK, CI configuration, decisions, rules for agents, .quine and deploy. Empty: no restriction (not recommended)."
+    },
+    "workers_allowed": {
+      "label": "Allowed workers",
+      "description": "Worker identifiers, one per line. Only these workers get tasks of this project; empty = any worker. Running jobs finish. A run that resumes from an intermediate state may continue on any allowed worker."
     },
     "prompts_plan-critic": {
       "label": "Prompt of the plan review",
@@ -332,6 +354,15 @@
     "planningLimit": {
       "off": "Reviewers off: the plan goes straight to approval as before.",
       "text": "At most {runs} review runs per task ({critics} × ({rounds} + 1)); with revisions up to {planRuns} planner runs are added."
+    },
+    "mcp_enabled": {
+      "label": "Enable MCP access",
+      "description": "On: the server answers MCP requests at /mcp (only on the port QUINE_MCP_PORT), using personal API tokens and the permissions of the user. Off (default): /mcp answers 404."
+    },
+    "mcp_write": {
+      "label": "MCP: allow write tools",
+      "description": "On: MCP tools may also change things, not only read. No effect yet: write tools only arrive with part B of decision 0032. Off (default): read only.",
+      "notYetEffective": "Write MCP tools only arrive with part B of decision 0032."
     }
   }
 }
