@@ -1,5 +1,3 @@
-| `QUINE_BUILD_SHA` | (leer; sonst `git rev-parse HEAD`) | Build-Commit des Servers und der Worker (7–40 Hexzeichen, anderes wird verworfen). Wird beim Image-Build gesetzt (`deploy/Dockerfile`, `ARG`/`ENV`), weil die `.git` im Image fehlt; ohne beides ist der Stand „unbekannt“ |
-| `QUINE_REPO_URL`, `QUINE_REPO_SCM` | leer, `github` | Quine-Repo (https-Adresse) und SCM-Plugin (Kurzname `github` = `@quine/plugin-scm-github`) für den Hinweis auf neue Version; ohne `QUINE_REPO_URL` kein Hinweis und kein Fehler |
 # ARCHITECTURE
 
 ## Überblick
@@ -196,6 +194,8 @@ Hono mit `@hono/node-server` (WebSocket über dessen eingebaute `upgradeWebSocke
 | `QUINE_INTAKE_POLL_MS` | 120 s | Abstand der Abfragen der Ticketsysteme (Ticket-Annahme); `0` schaltet die Abfrage ab |
 | `QUINE_WEB_PUBLIC_URL` | `http://localhost:3000` | Adresse der Web-UI, wie der Betreiber sie erreicht; steht in Kommentaren an Tickets (`<Adresse>/tasks/<id>`). `http`/`https`, ohne Zugangsdaten, ein Schrägstrich am Ende wird entfernt |
 | `QUINE_PLUGINS_DIR`, `QUINE_STORAGE_PLUGIN` | `plugins/` des Repos, `@quine/plugin-storage-sqlite` | Wo und welches Storage-Plugin |
+| `QUINE_BUILD_SHA` | (leer; sonst `git rev-parse HEAD`) | Build-Commit des Servers und der Worker (7–40 Hexzeichen, anderes wird verworfen). Wird beim Image-Build gesetzt (`deploy/Dockerfile`, `ARG`/`ENV`), weil die `.git` im Image fehlt; ohne beides ist der Stand „unbekannt“ |
+| `QUINE_REPO_URL`, `QUINE_REPO_SCM` | leer, `github` | Quine-Repo (https-Adresse) und SCM-Plugin (Kurzname `github` = `@quine/plugin-scm-github`) für den Hinweis auf neue Version; ohne `QUINE_REPO_URL` kein Hinweis und kein Fehler |
 
 - Der Server lädt über den Plugin-Host das Storage-Plugin mit absolutem `path = <QUINE_DATA_DIR>/quine.db` (nicht über `plugins.json` änderbar) und ruft `migrate()` auf. Er ist der einzige Schreiber der Datenbank. Secrets kommen über `envSecretSource` aus Umgebung und `.env`; sie stehen weder in Logs noch in API-Antworten. Weitere Storage-Plugins werden übersprungen, andere Plugins, die nicht laden, stehen mit Fehler in `GET /api/plugins`.
 - Was der Server bei roter CI schon getan hat (Neustart, Reparaturen, Kommentare), steht in `ci.json` (siehe „CI-Reparatur“ bei apps/server), was der Review-Agent geprüft und ausgelöst hat samt seinen Ergebnissen in `review-agent.json` (siehe „Review-Agent“). Betriebseinstellungen der Web-UI liegen getrennt davon in `settings.json` (siehe den Eintrag „Einstellungen der Web-UI“ weiter unten bei apps/server). Plugin-Konfiguration (ohne Secrets) liegt in `<QUINE_DATA_DIR>/plugins.json`; der Server liest sie beim Start und schreibt sie atomar bei `PUT`. Neue Werte gelten ab dem nächsten Start (`restartRequired`).
