@@ -2,7 +2,7 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import { InvalidTransitionError } from "@quine/core";
-import type { CiRepair, ReviewAgentFix } from "./ci-repair.js";
+import { latestRuns, type CiRepair, type ReviewAgentFix } from "./ci-repair.js";
 import type { LearningEvents } from "./learning-events.js";
 import { limitText, MAX_REVIEW_TEXT } from "./quine-commands.js";
 import type { ChoiceSettingDef, IntSettingDef, SettingsService } from "./settings.js";
@@ -128,6 +128,12 @@ const MODE_DEF = REGISTRY.find((e): e is ChoiceSettingDef => e.key === "review.a
 const ROUNDS_DEF = REGISTRY.find((e): e is IntSettingDef => e.key === "review.fixRounds" && e.type === "int");
 const CHANGES_DEF = REGISTRY.find((e): e is ChoiceSettingDef => e.key === "review.changes" && e.type === "choice");
 const MAX_RUNS_DEF = REGISTRY.find((e): e is IntSettingDef => e.key === "fix.maxRuns" && e.type === "int");
+/** CI-Daten für den Reviewer: höchstens so viele Läufe, Namen höchstens so lang */
+const MAX_CI_RUNS = 40;
+const MAX_CI_NAME = 100;
+export interface ReviewCi {
+  runs: { name: string; status: "queued" | "in_progress" | "completed"; conclusion?: string }[];
+}
 const COMMIT_RE = /^[0-9a-f]{40,64}$/;
 
 export interface ReviewAgentDeps {
@@ -263,6 +269,22 @@ export class ReviewAgent {
   /** Basis-Branch des Projekts (`defaultBase` des SCM-Plugins) für den Diff des Reviews. */
   baseOf(project: Pick<Project, "scmPlugin">): string {
     return this.deps.scm.get(project.scmPlugin)?.defaultBase ?? "main";
+  }
+
+  /**
+   * CI-Ergebnis des Kopf-Commits als Daten für den Reviewer (je Name nur der neueste Lauf; Namen entschärft, Anzahl und Länge begrenzt).
+   * Best effort: ohne `getCommitChecks` oder bei einem Fehler `undefined`, nie ein Fehler.
+   */
+  async ciFor(project: Pick<Project, "scmPlugin" | "repoUrl">, headSha: string): Promise<ReviewCi | undefined> {
+    try {
+      const scm = this.deps.scm.get(project.scmPlugin)?.scm;
+      if (!scm || typeof scm.getCommitChecks !== "function") return undefined;
+      const runs = latestRuns(await scm.getCommitChecks(project.repoUrl, headSha)).slice(0, MAX_CI_RUNS);
+      return { runs: runs.map((r) => ({ name: plain(r.name, MAX_CI_NAME), status: r.status, ...(r.conclusion === undefined ? {} : { conclusion: r.conclusion }) })) };
+    } catch (error) {
+      this.deps.log.warn("Review: CI-Ergebnis des Kopf-Commits konnte nicht gelesen werden; der Review läuft ohne", { message: message(error) });
+      return undefined;
+    }
   }
 
   // ---- Auftrag ---------------------------------------------------------------
