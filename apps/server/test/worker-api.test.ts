@@ -84,6 +84,14 @@ describe("POST /worker/claim", () => {
     expect((await h.worker("/claim", {})).status).toBe(204);
   });
 
+  it("answerer ist eine gültige Job-Art; ohne Klärung im Modus auto gibt es nie einen Beantworter-Job (auch nicht für Aufgaben in planning)", async () => {
+    const h = await setup();
+    const p = await h.project();
+    await h.task(p.id);
+    expect((await h.worker("/claim", { kinds: ["answerer"] })).status).toBe(204);
+    expect((await h.worker("/claim", { kinds: ["answerer", "plan"] })).status).toBe(200);
+  });
+
   it("kinds begrenzt, was vergeben wird; ungültige kinds: 400", async () => {
     const h = await setup();
     const p = await h.project();
