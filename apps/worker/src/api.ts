@@ -444,6 +444,14 @@ export class ServerApi {
     await this.request("POST", `/worker/jobs/${encodeURIComponent(jobId)}/artifacts`, data, { "content-type": "application/zip", "x-quine-lock-token": lockToken }, timeoutMs);
   }
 
+  /**
+   * Meldet die Rohwerte der Qualitäts-Scorecard eines build-Jobs (`POST /worker/jobs/:id/scorecard`, JSON, Sperr-Token im Header).
+   * Ältere Server kennen die Route nicht (404): Der Aufrufer behandelt das als abgelehnt und warnt nur.
+   */
+  async scorecard(jobId: string, lockToken: string, body: { headSha: string; checks: unknown[] }): Promise<void> {
+    await this.request("POST", `/worker/jobs/${encodeURIComponent(jobId)}/scorecard`, body, { "x-quine-lock-token": lockToken });
+  }
+
   private async request(
     method: string,
     path: string,

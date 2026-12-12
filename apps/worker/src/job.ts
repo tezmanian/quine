@@ -8,6 +8,7 @@ import { createPatch, type GitBufferRunner } from "./patch.js";
 import { DEFAULT_ARTIFACT_MAX_BYTES, MAX_ARTIFACT_FILES, collectArtifacts } from "./artifacts.js";
 import { Heartbeat, estimateLockMs } from "./heartbeat.js";
 import { lastLines, runChecks, type ChecksRun } from "./checks.js";
+import { runScorecard, type QualitySettings } from "./scorecard.js";
 import { runSetup } from "./setup.js";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -42,7 +43,7 @@ export type JobOutcome =
   | { kind: "unreported"; error: string | undefined };
 
 export interface JobDeps {
-  api: Pick<ServerApi, "events" | "heartbeat" | "complete" | "fail" | "patch"> & Partial<Pick<ServerApi, "reportSkills" | "mcpServers" | "fetchSkill" | "artifacts">>;
+  api: Pick<ServerApi, "events" | "heartbeat" | "complete" | "fail" | "patch"> & Partial<Pick<ServerApi, "reportSkills" | "mcpServers" | "fetchSkill" | "artifacts" | "scorecard">>;
   agent: AgentAdapter;
   sandbox: SandboxProvider;
   config: Pick<WorkerConfig, "eventRetries" | "eventRetryDelayMs" | "heartbeatMs" | "model" | "effort" | "gitAuthorName" | "gitAuthorEmail" | "patchMaxBytes"> & Partial<Pick<WorkerConfig, "artifactMaxBytes">>;
@@ -91,6 +92,8 @@ export interface JobDeps {
   skillPaths?: () => string[];
   /** `artifacts.paths` des Projekts (nur build); ohne Angabe oder ohne Muster wird nichts gesammelt */
   artifactGlobs?: () => { globs: string[]; error?: string };
+  /** `quality.*` des Projekts (nur build); ohne Angabe oder aus läuft keine Scorecard */
+  quality?: () => QualitySettings;
   /** Ordner für die Host-Klone weiterer Repos (Entscheidung 0039), Standard: Temp-Ordner. Muss unter `writableMountRoots` des Sandbox-Plugins liegen. */
   extraReposDir?: string;
 }
@@ -388,6 +391,8 @@ export class JobRun {
           done = await this.runAgent(prompt, agentWs);
           if (enforce && done?.ok === true && this.cancelReason === undefined && !this.limit) done = await this.enforceChecks(ws, agentWs, done, checks);
         }
+        // Qualitäts-Scorecard (Standard aus): nach Bau und erzwungener Prüfung, vor dem Push; ändert das Ergebnis nie
+        if (phase === "build" && done?.ok === true && this.checksFailure === undefined && this.cancelReason === undefined && !this.limit) await this.runQuality(ws);
       }
       agentFinished = true;
     } catch (error) {
@@ -1397,6 +1402,43 @@ export class JobRun {
     if (reported.status === "lock-lost") return { kind: "cancelled", reason: "lock-lost" };
     if (reported.status !== "ok") return { kind: "unreported", error: message };
     return { kind: "failed", error: message, retry: (reported.value as { retry?: boolean } | undefined)?.retry };
+  }
+
+  /**
+   * Qualitäts-Scorecard (`quality.scorecard`, Standard aus): misst in der Sandbox die Rohwerte und meldet sie dem Server, der sie
+   * bewertet. Jeder Fehler wird nur geloggt; Lauf und Ergebnis bleiben unverändert (die Scorecard ist nur Messung). Aus: kein
+   * Befehl wird gestartet. Ausgaben werden entschärft (`scrub`) und gekürzt.
+   */
+  private async runQuality(ws: (Workspace & { id: string }) | undefined): Promise<void> {
+    const settings = this.deps.quality?.();
+    if (!ws || !settings?.enabled || !this.deps.api.scorecard) return;
+    const say = (text: string): void => this.sender.push({ type: "message", text: `Scorecard: ${this.scrub(text)}` });
+    try {
+      const run = (command: string, timeoutMs: number): Promise<ChecksRun> => runChecks(ws, command, timeoutMs, () => undefined, { scrub: (t) => this.scrub(t), signal: this.abortChecks.signal });
+      const head = await run("git rev-parse HEAD", 60_000);
+      const sha = head.tail.split(/\r?\n/, 1)[0]?.trim() ?? "";
+      if (!/^[0-9a-f]{40,64}$/.test(sha)) {
+        say("kein Commit erkennbar, nichts gemessen");
+        return;
+      }
+      say("läuft");
+      const measures = await runScorecard({ settings, run, dir: ws.hostPath, cancelled: () => this.cancelReason !== undefined || this.limit, say });
+      if (measures.length === 0 || this.cancelReason !== undefined) return;
+      const clean = (m: (typeof measures)[number]) => ({
+        ...m,
+        ...(m.detail === undefined ? {} : { detail: this.scrub(m.detail).slice(0, 500) }),
+        ...(m.items === undefined ? {} : { items: m.items.map((i) => this.scrub(i).slice(0, 200)) }),
+      });
+      try {
+        await this.deps.api.scorecard.call(this.deps.api, this.jobId, this.lockToken, { headSha: sha, checks: measures.map(clean) });
+      } catch (error) {
+        // Ältere Server kennen die Route nicht (404): still weitermachen. Sonst nur ein Hinweis, nie ein Abbruch des Laufs.
+        if (!(error instanceof HttpError && error.status === 404)) say(`Der Server hat die Werte nicht angenommen (${this.scrub(firstLine(describeError(error), 120))})`);
+      }
+    } catch (error) {
+      this.deps.log.warn("Qualitäts-Scorecard fehlgeschlagen", { runId: this.runId, message: this.scrub(firstLine(describeError(error))) });
+      say("nicht gemessen");
+    }
   }
 
   /**
