@@ -49,9 +49,10 @@ export class PatchStore {
     // Ein gleichzeitiges delete() kann den (leeren) Ordner zwischen mkdir und rename entfernen (rmdir);
     // dann den Ordner neu anlegen und erneut schreiben.
     for (let attempt = 0; ; attempt++) {
-      await mkdir(dir, { recursive: true });
       const tmp = join(dir, `changes.patch.${randomBytes(6).toString("hex")}.tmp`);
       try {
+        // auch mkdir kann an einem gleichzeitigen rmdir scheitern (ENOENT), daher im try
+        await mkdir(dir, { recursive: true });
         await writeFile(tmp, data, { mode: 0o600 });
         await rename(tmp, join(dir, "changes.patch"));
         break;
