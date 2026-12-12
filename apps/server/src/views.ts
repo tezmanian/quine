@@ -120,4 +120,4 @@ export async function taskView(storage: StorageProvider, task: Task, externalBlo
 }
 
 /** Lauf, wie `GET /api/runs/:id` ihn ausliefert: mit Angabe zum Patch (aus der Datei, nicht aus der Datenbank). */
-export type RunView = Run & { usage: RunUsageEntry | null; patch: { bytes: number; createdAt: string } | null; /** Der Patch wurde von der Aufbewahrung gelöscht */ patchDeleted?: boolean; model?: string; effort?: "low" | "medium" | "high" };
+export type RunView = Run & { usage: RunUsageEntry | null; patch: { bytes: number; createdAt: string } | null; /** Der Patch wurde von der Aufbewahrung gelöscht */ patchDeleted?: boolean; /** Anzahl und Summe der Artefakte (aus dem Dateisystem) */ artifacts?: { files: number; bytes: number } | null; /** Die Artefakte wurden von der Aufbewahrung gelöscht */ artifactsDeleted?: boolean; model?: string; effort?: "low" | "medium" | "high" };

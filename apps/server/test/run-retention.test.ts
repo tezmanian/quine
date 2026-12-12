@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { Logger, Run, Task } from "@quine/plugin-sdk";
 import { RunRetention } from "../src/run-retention.js";
+import { writeZip } from "../src/skill-zip.js";
 import type { RunFileKind } from "../src/run-files.js";
 import { setup, type Harness } from "./helpers.js";
 
@@ -205,5 +206,67 @@ describe("RunRetention: Obergrenze für runs/", () => {
     now = new Date(NOW.getTime() + DAY);
     await e.retention.run();
     expect(e.warns).toHaveLength(2);
+  });
+});
+
+describe("RunRetention: Artefakte", () => {
+  const zip = (n: number) => writeZip([{ path: "report/index.html", data: Buffer.alloc(n, 97) }]);
+  const withKinds = (holder: { h?: Harness }) => (kinds: RunFileKind[]) => [...kinds, { name: "artifacts", remove: (id: string) => (holder.h as Harness).quine.artifacts.delete(id) }];
+
+  it("werden mit dem Lauf nach der Frist gelöscht; Marker `artifacts`; Lauf-Zeile und junge Läufe bleiben", async () => {
+    const holder: { h?: Harness } = {};
+    const { h, retention } = await env(() => NOW, (kinds) => withKinds(holder)(kinds));
+    holder.h = h;
+    const p = await h.project();
+    const old = await withRun(h, p.id, "done", 90);
+    const young = await withRun(h, p.id, "done", 10);
+    for (const r of [old, young]) await h.quine.artifacts.save(r.runId, zip(50));
+    expect((await retention.run()).runs).toBe(1);
+    expect(await h.quine.artifacts.list(old.runId)).toBeNull();
+    expect((await h.quine.artifacts.list(young.runId))?.totalBytes).toBe(50);
+    expect(h.quine.pruned.get(old.runId)).toMatchObject({ reason: "retention", history: true, patch: true, artifacts: true });
+    expect(h.quine.pruned.get(young.runId)).toBeUndefined();
+    const view = await h.api<{ artifacts?: unknown; artifactsDeleted?: boolean }>("GET", `/api/runs/${old.runId}`);
+    expect(view.json).toMatchObject({ artifactsDeleted: true });
+    expect(view.json.artifacts).toBeUndefined();
+  });
+
+  it("nur Artefakte (sonst nichts) reichen für den Marker; alter Marker ohne `artifacts` bleibt lesbar", async () => {
+    const holder: { h?: Harness } = {};
+    const { h, retention } = await env(() => NOW, (kinds) => withKinds(holder)(kinds));
+    holder.h = h;
+    const p = await h.project();
+    const t = await h.task(p.id);
+    await h.quine.storage.tasks.update(t.id, { status: "done", updatedAt: ago(100) });
+    await h.quine.storage.runs.insert({ id: "run-nur", taskId: t.id, phase: "build", agent: "x", status: "succeeded" });
+    await h.quine.artifacts.save("run-nur", zip(5));
+    await retention.run();
+    expect(h.quine.pruned.get("run-nur")).toMatchObject({ artifacts: true, history: false, patch: false });
+    await h.quine.pruned.set("run-alt", { at: "x", reason: "retention", history: true, patch: false });
+    expect(h.quine.pruned.get("run-alt")?.artifacts).toBeUndefined();
+  });
+
+  it("zählen zu runs.maxTotalMb; laufende Läufe bleiben samt Artefakten unberührt", async () => {
+    const holder: { h?: Harness } = {};
+    const { h, retention } = await env(() => NOW, (kinds) => withKinds(holder)(kinds));
+    holder.h = h;
+    const p = await h.project();
+    await h.quine.settings.update({ "runs.maxTotalMb": 1, "runs.retentionDays": 3650 });
+    const a = await withRun(h, p.id, "done", 5);
+    const b = await withRun(h, p.id, "done", 6);
+    const running = await withRun(h, p.id, "running", 1, "running");
+    for (const r of [a, b, running]) await h.quine.artifacts.save(r.runId, zip(400_000)); // 1,2 MB im Ordner artifacts/
+    const base = NOW.getTime() / 1000;
+    await utimes(join(h.dataDir, "runs", b.runId, "artifacts", "report", "index.html"), base - 7200, base - 7200);
+    await utimes(join(h.dataDir, "runs", a.runId, "artifacts", "report", "index.html"), base - 3600, base - 3600);
+    await utimes(join(h.dataDir, "runs", `${b.runId}.jsonl`), base - 7200, base - 7200);
+    await utimes(join(h.dataDir, "runs", `${a.runId}.jsonl`), base - 3600, base - 3600);
+    for (const [r, at] of [[a, base - 3600], [b, base - 7200]] as const) await utimes(join(h.dataDir, "runs", r.runId, "changes.patch"), at, at);
+    const result = await retention.run();
+    expect(result.runs).toBe(1); // nur der älteste abgeschlossene (b) muss weg, dann liegt runs/ unter der Grenze
+    expect(await h.quine.artifacts.list(b.runId)).toBeNull();
+    expect((await h.quine.artifacts.list(running.runId))?.totalBytes).toBe(400_000);
+    expect(files(h, running.runId).jsonl).toBe(true);
+    expect((await h.quine.artifacts.list(a.runId))?.totalBytes).toBe(400_000);
   });
 });

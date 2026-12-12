@@ -436,6 +436,14 @@ export class ServerApi {
     await this.request("POST", `/worker/jobs/${encodeURIComponent(jobId)}/patch`, data, { "content-type": "application/octet-stream", "x-quine-lock-token": lockToken }, timeoutMs);
   }
 
+  /**
+   * Lädt die Artefakte eines build-Jobs hoch (`POST /worker/jobs/:id/artifacts`, roher Body `application/zip`, Sperr-Token im
+   * Header). Gleiches Zeitlimit wie der Patch.
+   */
+  async artifacts(jobId: string, lockToken: string, data: Uint8Array, timeoutMs: number = PATCH_UPLOAD_TIMEOUT_MS): Promise<void> {
+    await this.request("POST", `/worker/jobs/${encodeURIComponent(jobId)}/artifacts`, data, { "content-type": "application/zip", "x-quine-lock-token": lockToken }, timeoutMs);
+  }
+
   private async request(
     method: string,
     path: string,
