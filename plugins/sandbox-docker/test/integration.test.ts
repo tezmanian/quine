@@ -159,6 +159,19 @@ describe.skipIf(!available)("Integration mit echtem Docker", () => {
     expect(r.stdout.trim()).toBe(expected);
   }, 120_000);
 
+  it("/tmp und TMPDIR erlauben exec: ein Skript mit Shebang läuft von dort (nosuid bleibt)", async () => {
+    const repo = await makeRepo();
+    const ws = await create({ repoUrl: repo, branch: "quine/tmp-exec", networkAllow: [] });
+    for (const dir of ["/tmp", "${TMPDIR:-/tmp}"]) {
+      const r = await ws.exec(["sh", "-c", `d="${dir}"; printf '#!/bin/sh\\necho laeuft\\n' > "$d/quine-exec.sh" && chmod +x "$d/quine-exec.sh" && "$d/quine-exec.sh"`]);
+      expect(r.code, r.stderr).toBe(0);
+      expect(r.stdout.trim()).toBe("laeuft");
+    }
+    const mount = (await ws.exec(["sh", "-c", "grep ' /tmp ' /proc/mounts"])).stdout;
+    expect(mount).toMatch(/nosuid/);
+    expect(mount).not.toMatch(/noexec/);
+  }, 120_000);
+
   it("exec mit Zeitlimit: Code 124, der Container lebt weiter", async () => {
     const repo = await makeRepo();
     const ws = await create({ repoUrl: repo, branch: "quine/timeout", networkAllow: [] });

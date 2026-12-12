@@ -1,7 +1,13 @@
 import type { FactoryEvent } from "@quine/plugin-sdk";
 
-/** Alles, was über `/events` an die UI geht: die `FactoryEvent`s, auch `server.error`. */
-export type UiMessage = FactoryEvent;
+/** Die Pause (`SystemPauseStore`) hat sich geändert: offene Seiten laden das Banner neu. Geht an jeden Client, nie gefiltert. */
+export interface SystemPauseMessage {
+  type: "system.pause";
+  paused: boolean;
+}
+
+/** Alles, was über `/events` an die UI geht: die `FactoryEvent`s (auch `server.error`) und `system.pause`. */
+export type UiMessage = FactoryEvent | SystemPauseMessage;
 
 /** Close-Code, wenn der Server die Verbindung beendet, weil die Sitzung endet (abgemeldet, gesperrt, abgelaufen). */
 export const SESSION_ENDED_CODE = 4401;
@@ -49,7 +55,7 @@ export class EventHub {
     const text = JSON.stringify(message);
     const filtered: UiClient[] = [];
     for (const client of [...this.clients]) {
-      if (client.canSee) filtered.push(client);
+      if (client.canSee && message.type !== "system.pause") filtered.push(client);
       else this.deliver(client, text);
     }
     if (filtered.length === 0) return;

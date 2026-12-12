@@ -4,6 +4,7 @@ import { HttpError, type ClaimResult, type RunningJobInfo, type ServerApi } from
 import type { WorkerConfig } from "./config.js";
 import { JobRun, type JobOutcome } from "./job.js";
 import { DiskMonitor, toDiskReport, type DiskReport } from "./disk.js";
+import { HostStats, type HostReport } from "./host-stats.js";
 import { SandboxJanitor, SandboxRegistry, type SweepStats } from "./janitor.js";
 import { MAX_UI_CONCURRENCY, fixedSettings, type SettingsReader } from "./settings.js";
 import type { GitRunner } from "./push.js";
@@ -63,6 +64,7 @@ export class Worker {
   private reserved = 0;
   /** Sandboxes laufender Jobs; der Janitor räumt nur auf, was hier nicht steht */
   readonly sandboxes = new SandboxRegistry();
+  private readonly hostStats: HostStats;
   readonly janitor: SandboxJanitor;
   /** Platzprüfung (nur mit `config.dataDir`) */
   readonly disk: DiskMonitor | undefined;
@@ -72,6 +74,7 @@ export class Worker {
 
   constructor(private readonly deps: WorkerDeps) {
     this.settings = deps.settings ?? fixedSettings(deps.config.concurrency);
+    this.hostStats = new HostStats({ sandbox: deps.sandbox, runningJobs: () => this.active.size });
     this.janitor = new SandboxJanitor({ sandbox: deps.sandbox, registry: this.sandboxes, log: deps.log, intervalMs: deps.config.orphanSweepMs ?? 0 });
     this.disk = deps.config.dataDir ? new DiskMonitor({ sandbox: deps.sandbox, dataDir: deps.config.dataDir, minFreePercent: deps.config.minFreePercent ?? 0, log: deps.log }) : undefined;
   }
@@ -80,6 +83,15 @@ export class Worker {
   async diskReport(): Promise<DiskReport | undefined> {
     try {
       return this.disk ? toDiskReport(await this.disk.check()) : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Last des Rechners für den Bericht an den Server; wirft nie */
+  async hostReport(): Promise<HostReport | undefined> {
+    try {
+      return await this.hostStats.sample();
     } catch {
       return undefined;
     }
