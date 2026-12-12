@@ -119,6 +119,16 @@ const stateSchema = z.object({
 });
 type State = z.infer<typeof stateSchema>;
 
+/** Optionen für `mergeByHand`: `expectedHead` = der Kopf, den die Person gesehen hat; `dryRun` = nur prüfen; `finalize: false` = Aufgabe nicht nach `done` bringen (PR-Gruppe, nicht der letzte PR) */
+export interface ManualMergeOptions {
+  expectedHead?: string;
+  dryRun?: boolean;
+  finalize?: boolean;
+  /** Wie viele Merges der Aufruf insgesamt braucht (PR-Gruppe: alle PRs); das Tageslimit gilt für alle zusammen. Standard 1 */
+  merges?: number;
+}
+export type ManualOutcome = MergeOutcome | { kind: "ready"; headSha: string };
+
 export type MergeOutcome = { kind: "off" } | { kind: "merged"; sha: string } | { kind: "blocked"; code: BlockerCode; text: string };
 
 type Merging = ScmProvider & Required<Pick<ScmProvider, "mergePullRequest" | "listPullRequestFiles" | "getChecks">>;
@@ -200,6 +210,83 @@ export class AutoMerge {
     const run = this.serial.then(() => this.run(task, project, entry, pr, info));
     this.serial = run.catch(() => undefined);
     return run;
+  }
+
+  /**
+   * Mergen von Hand (Reiter „Änderungen“, Recht `pr.merge`): dieselben Prüfungen wie beim Auto-Merge (offener PR, nicht pausiert,
+   * mergebar, Review des Kopfes ohne wichtige Befunde, CI grün, keine offenen Aufträge oder Änderungswünsche, Tageslimit, kein anderer
+   * Merge, Kopf aktuell) in derselben Warteschlange, dann Squash mit `expectedHeadSha`. Ausgenommen ist nur `merge.auto` (der Schalter
+   * der Automatik); `merge.maxPerDay = 0` sperrt auch das Mergen von Hand. Es wird kein Blocker gespeichert;
+   * `by` kommt in Kommentar, Verlauf und Log. Ein Fehler des Hosters wirft.
+   */
+  mergeByHand(task: Task, project: Project, entry: ScmEntry, pr: PullRequestRef, by: string, opts: ManualMergeOptions = {}): Promise<ManualOutcome> {
+    const run = this.serial.then(() => this.runByHand(task, project, entry, pr, by, opts));
+    this.serial = run.catch(() => undefined);
+    return run;
+  }
+
+  private async runByHand(task: Task, project: Project, entry: ScmEntry, pr: PullRequestRef, by: string, opts: ManualMergeOptions): Promise<ManualOutcome> {
+    const { settings, ci } = this.deps;
+    const scm = entry.scm;
+    const block = (code: BlockerCode, text: string): Promise<MergeOutcome> => Promise.resolve({ kind: "blocked", code, text });
+    if (isSystemTask(task) || this.deps.isLearningsPr?.(project.id, pr.number) === true) return block("unsupported", "Dieser Pull Request wird nicht über die Aufgabenseite gemergt.");
+    if (!canMerge(scm)) return block("unsupported", "Das SCM-Plugin kann nicht mergen (mergePullRequest, listPullRequestFiles und getChecks fehlen).");
+    const current = await this.deps.uow.read.tasks.get(task.id);
+    const info = await scm.getPullRequest(project.repoUrl, pr.number);
+    if (current?.status !== "in-review" || info.state !== "open") return block("head-changed", "Der Pull Request ist nicht offen oder die Aufgabe ist nicht mehr in der Prüfung.");
+    const stale = (await this.load()).tasks[task.id]?.merge;
+    if (stale?.status === "merging") await this.mutate((s) => void delete s.tasks[task.id]?.merge);
+    if (PAUSED_DEF && settings.resolve(PAUSED_DEF, project.id).value) return block("paused", "Das Projekt ist pausiert.");
+    if (info.mergeable === false) return block("conflict", "Der Pull Request hat Konflikte mit dem Standard-Branch.");
+    if (info.mergeable === undefined) return block("mergeable-unknown", "Der Hoster berechnet noch, ob der Pull Request mergebar ist.");
+
+    const { headSha, runs } = await scm.getChecks(project.repoUrl, pr.number);
+    if (opts.expectedHead !== undefined && opts.expectedHead !== headSha) return block("head-changed", "Der Pull Request hat sich seit der Ansicht geändert (neuer Kopf); bitte die Änderungen neu ansehen.");
+    if (this.deps.reviewAgent.mode(project.id) !== "off") {
+      const review = await this.deps.reviewAgent.reviewFor(task.id, headSha);
+      if (!review) return block("review-missing", `Der Review-Agent hat den Commit ${headSha.slice(0, 12)} noch nicht geprüft.`);
+      if (review.notice !== undefined && review.findings.length === 0) return block("review-invalid", "Der Review-Agent hat kein gültiges Ergebnis geliefert; bitte erst ein neues Review abwarten.");
+      const important = review.findings.filter((f) => f.severity === "important").length;
+      if (important > 0) return block("review-findings", `Der Review-Agent hat ${important} wichtige ${important === 1 ? "Befund" : "Befunde"} gemeldet.`);
+    }
+    const counted = latestRuns(runs);
+    if (counted.length === 0) return block("ci-none", "Zum Commit gibt es noch keine CI-Läufe.");
+    if (counted.some((r) => r.status !== "completed")) return block("ci-pending", "Die CI läuft noch.");
+    const bad = counted.filter((r) => r.conclusion === undefined || !SUCCESS.has(r.conclusion));
+    if (bad.length > 0) return block("ci-failed", `Die CI ist nicht grün: ${bad.slice(0, 5).map((r) => inline(r.name, 80)).join(", ")}.`);
+
+    const taskState = await ci.taskState(task.id);
+    if (taskState?.pendingFix !== undefined) return block("fix-pending", "Eine Nachbesserung ist beschlossen und noch nicht erledigt.");
+    if ((await this.deps.review.pendingOrders(task.id)) > 0) return block("order-pending", "Ein /quine-Auftrag im Pull Request ist noch nicht erledigt.");
+    if (typeof scm.listReviewFeedback === "function") {
+      const open = openChangeRequests(await scm.listReviewFeedback(project.repoUrl, pr.number));
+      if (open.length > 0) return block("changes-requested", `Ein Review mit Änderungswunsch ist offen (${open.map((a) => inline(a, 60)).join(", ")}).`);
+    }
+
+    // Dateien: dieselbe Liste `merge.alwaysHuman` wie beim Auto-Merge (Freigabe: genau dieselben Prüfungen); solche PRs mergt man im Hoster.
+    const files = await scm.listPullRequestFiles(project.repoUrl, pr.number);
+    if (files.length >= MAX_FILES) return block("too-many-files", `Der Pull Request ändert mindestens ${MAX_FILES} Dateien; solche Pull Requests mergt man im Hoster.`);
+    const globs = parseGlobs(HUMAN_DEF ? settings.resolve(HUMAN_DEF, project.id).value : "").map(globToRegExp);
+    const hit = files.find((f) => matchesAny(globs, f));
+    if (hit !== undefined) return block("protected-files", `Der Pull Request ändert eine geschützte Datei (merge.alwaysHuman: ${inline(hit, 120)}); bitte im Hoster mergen.`);
+
+    const perDay = PER_DAY_DEF ? settings.resolve(PER_DAY_DEF, project.id).value : 10;
+    const state = await this.load();
+    const day = this.day();
+    const need = Math.max(1, opts.merges ?? 1);
+    const used = state.days[project.id]?.day === day ? state.days[project.id]?.count ?? 0 : 0;
+    if (perDay <= 0) return block("daily-limit", "Mergen ist gesperrt: merge.maxPerDay steht auf 0 (Auto-Merge und Mergen in Quine aus); bitte im Hoster mergen oder das Limit erhöhen.");
+    if (used + need > perDay) return block("daily-limit", need > 1 ? `Das Tageslimit von ${perDay} Merges reicht nicht für alle ${need} Pull Requests der Gruppe (heute schon ${used}).` : `Das Tageslimit von ${perDay} Merges ist erreicht.`);
+    const other = this.otherMerge(project.id, task.id);
+    if (other !== undefined) return block("other-merge", `Der Pull Request #${other.prNumber} wird gerade gemergt oder seine CI auf dem Standard-Branch läuft noch.`);
+
+    if (hasFreshness(scm)) {
+      const behind = await scm.commitsBehindBase(project.repoUrl, pr.number);
+      if (behind.headSha !== headSha) return block("head-changed", "Der Kopf des Pull Requests hat sich während der Prüfung geändert.");
+      if (behind.behindBy > 0) return block("stale-off", `Der Pull Request ist ${behind.behindBy} Commits hinter dem Standard-Branch; bitte erst aktualisieren.`);
+    }
+    if (opts.dryRun === true) return { kind: "ready", headSha };
+    return this.merge(task, project, scm, pr, headSha, perDay, block, by, opts.finalize !== false);
   }
 
   private async run(task: Task, project: Project, entry: ScmEntry, pr: PullRequestRef, info: PullRequest): Promise<MergeOutcome> {
@@ -323,7 +410,7 @@ export class AutoMerge {
     }
   }
 
-  private async merge(task: Task, project: Project, scm: Merging, pr: PullRequestRef, headSha: string, perDay: number, block: (c: BlockerCode, t: string) => Promise<MergeOutcome>): Promise<MergeOutcome> {
+  private async merge(task: Task, project: Project, scm: Merging, pr: PullRequestRef, headSha: string, perDay: number, block: (c: BlockerCode, t: string) => Promise<MergeOutcome>, by?: string, finalize = true): Promise<MergeOutcome> {
     const day = this.day();
     const at = this.deps.now().toISOString();
     // 1. Erst der Merker und der Tageszähler, dann der Merge.
@@ -367,16 +454,17 @@ export class AutoMerge {
         t.merge = { status: "watching", projectId: project.id, headSha, prNumber: pr.number, at: this.deps.now().toISOString(), mergeSha: sha };
         delete t.blocker;
       });
-      this.deps.log.info("Auto-Merge: Pull Request gemergt", { taskId: task.id, pr: pr.number, kopf: headSha.slice(0, 12), merge: sha.slice(0, 12), limit: perDay });
-      await this.deps.audit?.record({ actor: SYSTEM_AUDIT_ACTOR, action: "pr.merge", projectId: project.id, target: { type: "pr", id: String(pr.number) }, result: "ok", detail: `Auto-Merge, Aufgabe ${task.id}, Merge-Commit ${sha.slice(0, 12)}` });
-      const reason = `Automatisch gemergt (CI grün, Review ohne wichtige Befunde, Kopf ${headSha.slice(0, 12)})`;
+      this.deps.log.info(by === undefined ? "Auto-Merge: Pull Request gemergt" : "Pull Request von Hand gemergt", { taskId: task.id, by, pr: pr.number, kopf: headSha.slice(0, 12), merge: sha.slice(0, 12), limit: perDay });
+      // Von Hand (`by`): Das Audit-Log schreibt die Route der Anfrage mit dem Benutzer; hier nur der automatische Merge.
+      if (by === undefined) await this.deps.audit?.record({ actor: SYSTEM_AUDIT_ACTOR, action: "pr.merge", projectId: project.id, target: { type: "pr", id: String(pr.number) }, result: "ok", detail: `Auto-Merge, Aufgabe ${task.id}, Merge-Commit ${sha.slice(0, 12)}` });
+      const reason = by === undefined ? `Automatisch gemergt (CI grün, Review ohne wichtige Befunde, Kopf ${headSha.slice(0, 12)})` : `Gemergt in Quine von ${inline(by, 80)} (CI grün, Review ohne wichtige Befunde, Kopf ${headSha.slice(0, 12)})`;
       try {
-        await scm.comment(project.repoUrl, pr.number, withMarker(`${reason}. Merge-Commit ${sha.slice(0, 12)}.`, "auto-merge", task.id));
+        await scm.comment(project.repoUrl, pr.number, withMarker(`${reason}. Merge-Commit ${sha.slice(0, 12)}.`, by === undefined ? "auto-merge" : "manual-merge", task.id));
       } catch (error) {
         this.deps.log.warn("Auto-Merge: Kommentar im Pull Request fehlgeschlagen", { taskId: task.id, message: message(error) });
       }
       try {
-        await this.deps.markMerged(task.id, pr.number, reason);
+        if (finalize) await this.deps.markMerged(task.id, pr.number, reason);
       } catch (error) {
         // Die nächste Abfrage sieht den Merge und bucht ihn auf dem normalen Weg.
         this.deps.log.warn("Auto-Merge: Aufgabe konnte nicht nach done gebracht werden", { taskId: task.id, message: message(error) });

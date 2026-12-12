@@ -20,9 +20,11 @@ import { TaskSteps } from "@/components/task-steps";
 import { TaskStageGraph } from "@/components/task-stage-graph";
 import { getT } from "@/i18n/server";
 import { TaskTimeline } from "@/components/task-timeline";
+import { Tabs } from "@/components/tabs";
+import { ChangesTab } from "@/components/changes-tab";
 import { TaskDurations } from "@/components/task-durations";
 import { buildStageTimeline, setupWindow } from "@/lib/task-durations";
-import { getClarification, getPlanReview, getProject, getProjectAgents, getRunHistory, getRunReview, getSettings, getTask, getUserNames, listPlans, listRuns, listTasks } from "@/lib/api";
+import { getChanges, getClarification, getPlanReview, getProject, getProjectAgents, getRunHistory, getRunReview, getSettings, getTask, getUserNames, listPlans, listRuns, listTasks } from "@/lib/api";
 import { AutoMergeHint, StaleHint } from "@/components/auto-merge-hint";
 import { WaitReasonHint } from "@/components/wait-reason-hint";
 import { DependencyWarnings } from "@/components/dependency-warnings";
@@ -113,7 +115,12 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
   const external = task.externalBlockers ?? [];
   const waiting = task.blockedBy.length > 0 || external.length > 0;
   const creator = task.createdBy !== undefined && task.createdBy !== "" ? (task.createdByName ?? displayUser(task.createdBy, names)) : undefined;
-  const view = parseTaskView((await searchParams) ?? {}, runs.map((r) => r.id));
+  const query = (await searchParams) ?? {};
+  const view = parseTaskView(query, runs.map((r) => r.id));
+  // Reiter „Änderungen“ (`?tab=changes`): nur bei Aufgaben mit PR; ein Fehler des Servers darf die Seite nicht verhindern
+  const hasChanges = task.pullRequest !== undefined || (task.prGroup?.length ?? 0) > 0;
+  const tab = hasChanges && query["tab"] === "changes" ? "changes" : "overview";
+  const changes = tab === "changes" ? await getChanges(id).catch(() => undefined) : undefined;
   const sections: TaskSection[] = [...(runs.length > 0 ? (["log"] as const) : []), ...(plans.length > 0 ? (["plan"] as const) : []), ...(reviews.length > 0 ? (["review"] as const) : [])];
   const logRuns = runs.map((r) => ({ id: r.id, phase: r.phase, status: r.status, patch: r.patch, model: r.model, effort: r.effort }));
   const chip = statusChip(task.status);
@@ -186,6 +193,21 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
         {task.body.trim() !== "" && <p className="whitespace-pre-wrap text-sm">{task.body}</p>}
       </header>
 
+      {hasChanges && (
+        <Tabs
+          items={[
+            { id: "overview", label: t("changes.tabOverview"), href: `/tasks/${id}` },
+            { id: "changes", label: t("changes.tabChanges"), href: `/tasks/${id}?tab=changes` },
+          ]}
+          current={tab}
+          label={t("changes.tabsLabel")}
+          testId="task-tabs"
+        />
+      )}
+
+      {tab === "changes" ? (
+        changes ? <ChangesTab view={changes} status={task.status} /> : <p className="text-sm text-muted-foreground">{t("changes.noPr")}</p>
+      ) : (
       <div className="grid gap-6 min-[1100px]:grid-cols-[minmax(0,1fr)_320px]">
         <div className="min-w-0 space-y-6">
           {sections.length > 0 && <TaskViewNav taskId={id} runs={runs.map((r) => ({ id: r.id, phase: r.phase, status: r.status }))} view={view} sections={sections} />}
@@ -301,6 +323,7 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
           </section>
         </aside>
       </div>
+      )}
     </div>
     </ProjectScope>
   );

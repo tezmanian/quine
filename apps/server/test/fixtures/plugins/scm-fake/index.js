@@ -107,6 +107,16 @@ export default function factory(ctx) {
         return { sha: state.mainHead ?? "a".repeat(40) };
       };
     }
+    // Diff für den Reiter „Änderungen“ (Zusatz des GitHub-Plugins): nur mit `withDiff` (Option scmWithDiff); `diffs[number]` = ScmDiff, `diffError` = Fehlertext
+    if (state.withDiff) {
+      scm.getPullRequestDiff = async (repoUrl, number) => {
+        state.calls.push({ method: "getPullRequestDiff", repoUrl, number });
+        if (state.diffError) throw new Error(state.diffError);
+        const diff = state.diffs?.[number];
+        if (!diff) throw new Error("kein Diff");
+        return structuredClone(diff);
+      };
+    }
     scm.commitsBehindBase = async (repoUrl, number) => {
       state.calls.push({ method: "commitsBehindBase", repoUrl, number });
       return { headSha: state.checks?.[number]?.headSha ?? "0".repeat(40), behindBy: state.behind[number] ?? 0 };

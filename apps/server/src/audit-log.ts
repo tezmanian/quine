@@ -364,6 +364,7 @@ export const AUDIT_ACTIONS: Readonly<Record<string, string>> = {
   "PATCH /api/views/saved/:id": "view.update",
   "DELETE /api/views/saved/:id": "view.delete",
   "POST /api/tasks": "task.create",
+  "POST /api/tasks/:id/merge": "pr.merge",
   "POST /api/tasks/:id/cancel": "task.cancel",
   "POST /api/tasks/:id/retry": "task.retry",
   "POST /api/tasks/:id/request-changes": "task.request-changes",

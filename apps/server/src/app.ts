@@ -199,6 +199,7 @@ const rejectBody = z
 // Abweichung nur für den nächsten Lauf (Wiederholen/Nachbessern); die Prüfung (Muster, Rolle) macht der Dienst mit 400 invalid_override
 const overrideBody = z.object({ agentId: z.string().max(40).optional(), model: z.string().max(200).optional(), effort: z.string().max(20).optional() }).strict();
 const retryBody = z.object({ override: overrideBody.optional() }).strict();
+const mergeBody = z.object({ heads: z.record(z.string().max(100), z.string().max(100)).optional() }).strict();
 const requestChangesBody = z.object({ comment: z.string().trim().min(1, "Kommentar ist Pflicht").max(10_000), override: overrideBody.optional() }).strict();
 const configBody = z.record(z.unknown());
 
@@ -925,6 +926,25 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor, annot
     const { comment, override } = await readBody(c, requestChangesBody);
     const { task, prCommented } = await tasks.requestChanges(c.req.param("id"), comment, undefined, override);
     return c.json({ task: await taskView(storage, task), prCommented });
+  });
+  // Reiter „Änderungen“: Diff, Befunde an der Zeile, CI (siehe review-diff.ts)
+  api.get("/tasks/:id/changes", async (c) => {
+    const task = await storage.tasks.get(c.req.param("id"));
+    if (!task || isSystemTask(task)) throw notFound("Aufgabe", c.req.param("id"));
+    return c.json(await quine.changes.view(task));
+  });
+  // Mergen in Quine (Recht pr.merge): dieselben Prüfungen wie beim Auto-Merge; `by` ist immer die Sitzung
+  api.post("/tasks/:id/merge", async (c) => {
+    const { heads } = await readBody(c, mergeBody, true);
+    const task = await storage.tasks.get(c.req.param("id"));
+    if (!task || isSystemTask(task)) throw notFound("Aufgabe", c.req.param("id"));
+    const result = await quine.changes.merge(task, actorOf(c).id, heads);
+    annotate(c, { target: { type: "task", id: task.id }, detail: result.kind === "merged" ? `PR ${result.merged.map((m) => `#${m.number}`).join(", ")}` : `abgelehnt: ${result.code}` });
+    if (result.kind === "blocked") {
+      const link = result.pullRequest === undefined ? "" : ` Pull Request: ${result.pullRequest.url}`;
+      throw new ApiError(409, "merge_blocked", `${result.text}${link}`);
+    }
+    return c.json({ merged: result.merged, task: await taskView(storage, (await storage.tasks.get(task.id)) ?? task) });
   });
   // Abhängigkeit ignorieren (Entscheidung 0028): Recht wie Freigeben, `by` aus der Sitzung
   api.post("/tasks/:id/ignore-dependency", async (c) => {

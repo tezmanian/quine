@@ -85,9 +85,9 @@ export class PatchStore {
     }
   }
 
-  /** Stream der Datei; vorher `info()` prüfen. */
-  read(runId: Id): ReadStream {
-    return createReadStream(this.file(runId));
+  /** Stream der Datei (mit `maxBytes` nur der Anfang); vorher `info()` prüfen. */
+  read(runId: Id, maxBytes?: number): ReadStream {
+    return createReadStream(this.file(runId), maxBytes === undefined ? {} : { start: 0, end: Math.max(0, maxBytes - 1) });
   }
 
   /** Idempotent: Ein fehlender Patch ist kein Fehler. Der Ordner des Laufs verschwindet mit, wenn er leer ist. */

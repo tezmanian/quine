@@ -5,7 +5,7 @@ import type { SkillDetailView, SkillFilesView, SkillPreview, SkillSummary } from
 import type { MainRedAlert } from "./auto-merge";
 import type { ApiTokenView, CreatedApiToken } from "./api-tokens";
 import type { SavedView, ViewScope as SavedViewScope } from "./saved-views";
-import type { AuditPageView, MeView, Plan, ProviderInfo, SessionResult, StartLoginResult, UserName, UserView, UserRoleName, PluginConfigView, PluginSummary, Project, Run, RunHistory, RunReview, RunView, PlanReviewView, ProjectSettingsView, FlakyTestEntry, ProjectUsageView, StageStatsView, ReviewStatsOverview, VersionInfo, LearningOverview, AgentHistoryEntry, SettingsView, TaskView, ClarificationView, OneTimePasswordResult, AgentDefaultsView, AgentFields, AgentRoleId, AgentsView, ProjectAgentEntry, AgentField, WorkerAssignment, QueueView, MemberView, MemberHistoryEntry, ProjectRoleName, CockpitView, McpServerView, McpServersView, McpTestView, SecretMeta, SecretsView } from "./types";
+import type { AuditPageView, MeView, Plan, ProviderInfo, SessionResult, StartLoginResult, UserName, UserView, UserRoleName, PluginConfigView, PluginSummary, Project, Run, RunHistory, RunReview, RunView, PlanReviewView, ProjectSettingsView, FlakyTestEntry, ProjectUsageView, StageStatsView, ReviewStatsOverview, VersionInfo, LearningOverview, AgentHistoryEntry, SettingsView, TaskView, ClarificationView, OneTimePasswordResult, AgentDefaultsView, AgentFields, AgentRoleId, AgentsView, ProjectAgentEntry, AgentField, WorkerAssignment, QueueView, MemberView, MemberHistoryEntry, ProjectRoleName, CockpitView, ChangesView, McpServerView, McpServersView, McpTestView, SecretMeta, SecretsView } from "./types";
 
 import type { NotificationTargetView, NotificationTestResult, NotificationsView } from "./notifications";
 
@@ -273,3 +273,16 @@ export async function loadSavedViews(scope: SavedViewScope): Promise<SavedViewsS
     return { kind: "error" };
   }
 }
+
+/** Diff, Befunde und CI des PR (Reiter „Änderungen“); `undefined`, wenn der Server die Route nicht kennt (älterer Server). */
+export async function getChanges(taskId: string): Promise<ChangesView | undefined> {
+  try {
+    return await serverFetch<ChangesView>(`/api/tasks/${enc(taskId)}/changes`);
+  } catch (error) {
+    if (error instanceof ServerError && error.status === 404) return undefined;
+    throw error;
+  }
+}
+/** Mergt den PR der Aufgabe in Quine (Recht `pr.merge`); `heads`: die Köpfe je Repo, die die Person gesehen hat. */
+export const mergeTask = (taskId: string, heads: Record<string, string>): Promise<{ merged: { repoId: string; number: number; sha: string }[]; task: TaskView }> =>
+  serverFetch(`/api/tasks/${enc(taskId)}/merge`, { method: "POST", body: { heads } });

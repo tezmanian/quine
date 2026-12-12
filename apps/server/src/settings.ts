@@ -1144,7 +1144,7 @@ export const REGISTRY: readonly SettingDef[] = [
     max: 50,
     default: 10,
     label: "Automatische Merges je Tag",
-    description: "Höchstzahl der automatischen Merges je Projekt und Kalendertag (UTC). Ist sie erreicht, wartet Quine bis zum nächsten Tag; ein Mensch kann weiter von Hand mergen. 0 schaltet den Auto-Merge aus.",
+    description: "Höchstzahl der automatischen Merges je Projekt und Kalendertag (UTC). Ist sie erreicht, wartet Quine bis zum nächsten Tag; das Limit gilt auch für das Mergen von Hand in Quine. 0 schaltet Auto-Merge und Mergen in Quine aus (dann im Hoster mergen).",
     unit: "count",
     section: "merge",
     zeroMeansOff: true,
