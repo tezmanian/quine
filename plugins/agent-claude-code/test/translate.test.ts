@@ -225,11 +225,11 @@ describe("Schwärzen, Kürzen, Sonderfälle", () => {
     expect(done?.type === "done" && done.summary.length).toBe(2000);
   });
 
-  it("tool_call gibt die Eingabe unverändert weiter, auch für MCP-Werkzeuge", () => {
+  it("tool_call gibt die Eingabe unverändert weiter; bei MCP-Werkzeugen nur Server und Werkzeug (Argumente können Zugangsdaten enthalten)", () => {
     const t = redacting();
     const input = { a: [1, { b: null }], c: "ü" };
     expect(t.feed(JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id: "t1", name: "mcp__factory__ask", input }] } }))).toEqual([
-      { type: "tool_call", name: "mcp__factory__ask", input },
+      { type: "tool_call", name: "mcp__factory__ask", input: { server: "factory", tool: "ask" } },
     ]);
   });
 
@@ -238,7 +238,7 @@ describe("Schwärzen, Kürzen, Sonderfälle", () => {
     t.feed(JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id: "t1", name: "mcp__fremd__x", input: {} }] } }));
     expect(
       t.feed(JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "t1", content: [{ type: "text", text: "Claude requested permissions to use mcp__fremd__x, but you haven't granted it yet." }], is_error: true }] } })),
-    ).toEqual([{ type: "approval_request", action: "mcp__fremd__x", risk: "high" }]);
+    ).toEqual([{ type: "approval_request", action: "MCP fremd/x", risk: "high" }]);
   });
 
   it("Bearbeiten außerhalb eines Pflicht-Feldes (Write ohne file_path) erzeugt kein file_change", () => {
