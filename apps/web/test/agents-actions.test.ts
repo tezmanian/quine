@@ -76,6 +76,8 @@ describe("Agenten-Aktionen: MCP-Server", () => {
   it("saveAgentAction speichert die Mehrfachauswahl als Überschreibung und lässt eine leere Auswahl entfallen", async () => {
     const { saveAgentAction: save } = await import("@/app/actions");
     putProjectAgents.mockResolvedValue({});
+    // Zwei aktive Planer: der Schwerpunkt ist Pflicht, also bekommen beide einen
+    getProjectAgents.mockResolvedValue({ projectId: "p", version: "neu", inherited: false, agents: [{ ...agent("a", "planner"), focus: "Backend" }, { ...agent("b", "planner"), focus: "Frontend" }], defaults, problems: [], skillSources: { paths: [], names: [] } });
     const f = new FormData();
     f.set("projectId", "p");
     f.set("agentId", "a");
