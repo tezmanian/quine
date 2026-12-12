@@ -20,6 +20,7 @@ import type { ReviewFeedbackIntake } from "../review-feedback.js";
 import type { RunHistory } from "../run-history.js";
 import { AGENT_ROLE_IDS, defaultEntrySchema, projectAgentSchema, type AgentDefault, type AgentRoleId, type ProjectAgent } from "../agents.js";
 import type { AgentStore } from "../agents.js";
+import type { McpStore } from "../mcp-servers.js";
 import type { SkillStore } from "../skill-collection.js";
 import { MAX_SKILL_BYTES, MAX_SKILL_FILES, treeHash, validateSkillTree, fileHash, type SkillFile } from "../skill-validate.js";
 import type { SettingsService } from "../settings.js";
@@ -132,7 +133,7 @@ export interface ImportCounts {
 }
 
 export interface SkippedEntry {
-  kind: "project" | "task" | "plan" | "run" | "user" | "plugin" | "agent" | "skill";
+  kind: "project" | "task" | "plan" | "run" | "user" | "plugin" | "agent" | "mcp-server" | "skill";
   id: string;
   reason: string;
 }
@@ -152,6 +153,8 @@ export interface ImportDeps {
   settings: Pick<SettingsService, "exportValues" | "importValues">;
   /** Agenten (Entscheidung 0036); fehlt = Agenten der Datei werden nicht übernommen */
   agents?: Pick<AgentStore, "setDefaults" | "setProjectAgents">;
+  /** Externe MCP-Server (Entscheidung 0037); fehlt = Server der Datei werden nicht übernommen */
+  mcp?: Pick<McpStore, "importServers">;
   /** Skill-Sammlung (Entscheidung 0036 D); fehlt = Skills der Datei werden nicht übernommen */
   skills?: Pick<SkillStore, "add" | "has" | "ref">;
   plugins: Pick<PluginAdmin, "exportConfigs" | "importConfigs">;
@@ -263,6 +266,8 @@ interface FilePlan {
   settings: Record<Id, Record<string, string | number | boolean>>;
   /** Agenten je Projekt (nur geprüfte Einträge) */
   agents: Record<Id, ProjectAgent[]>;
+  /** Rohe MCP-Server je Projekt; geprüft wird erst beim Schreiben */
+  mcp: Record<Id, unknown[]>;
 }
 
 const emptyCounts = (): ImportCounts => ({
@@ -616,7 +621,7 @@ export class ImportService {
     const skipped: SkippedEntry[] = [];
     const warnings: string[] = [];
     const skip = (kind: SkippedEntry["kind"], id: string, reason: string): void => void skipped.push({ kind, id, reason });
-    const plan: FilePlan = { events: [], patches: [], intake: { since: {}, tasks: {} }, ci: {}, ignored: {}, reviews: {}, reviewAgent: {}, runUsage: {}, clarifications: {}, settings: {}, agents: {} };
+    const plan: FilePlan = { events: [], patches: [], intake: { since: {}, tasks: {} }, ci: {}, ignored: {}, reviews: {}, reviewAgent: {}, runUsage: {}, clarifications: {}, settings: {}, agents: {}, mcp: {} };
     let ended: string[] = [];
     let incomplete = false;
     const missing = new Set<string>();
@@ -676,6 +681,7 @@ export class ImportService {
             }
             if (valid.length > 0) plan.agents[target.id] = valid;
           }
+          if (p.mcpServers !== undefined && p.mcpServers.length > 0) plan.mcp[target.id] = p.mcpServers;
         }
         if (isNew && p.intakeSince !== undefined) plan.intake.since[target.id] = p.intakeSince;
         for (const t of p.tasks ?? []) {
@@ -750,6 +756,15 @@ export class ImportService {
           await store.setDefaults(defaults);
         }
         for (const [projectId, list] of Object.entries(plan.agents)) await store.setProjectAgents(projectId, list);
+      });
+    }
+    if (deps.mcp && Object.keys(plan.mcp).length > 0) {
+      const store = deps.mcp;
+      await step("mcp.json", async () => {
+        for (const [projectId, list] of Object.entries(plan.mcp)) {
+          const { skipped } = await store.importServers(projectId, list);
+          for (const s of skipped) skip("mcp-server", s.id, "Ungültiger MCP-Server in der Datei");
+        }
       });
     }
     if (decisions.plugins && file.plugins) {
