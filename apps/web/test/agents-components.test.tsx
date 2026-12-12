@@ -17,6 +17,7 @@ vi.mock("next/link", () => ({ default: ({ href, children, ...rest }: { href: str
 const { CurrentUserProvider } = await import("@/components/current-user");
 const { AgentsBoard } = await import("@/components/agents-board");
 const { AgentForm } = await import("@/components/agent-form");
+const { AgentDefaultsForm } = await import("@/components/agent-defaults-form");
 
 let host: HTMLElement;
 let root: Root;
@@ -74,6 +75,13 @@ describe("AgentsBoard", () => {
     expect(host.querySelector<HTMLInputElement>('input[name="model"]')?.placeholder).toBe("Standard der CLI (zuletzt: claude-sonnet-5-5)");
     render(<AgentForm mode="defaults" role="planner" defaults={defaults.planner} initial={defaults.planner} pluginNames={["claude-code"]} capabilities={{}} otherActive={0} />);
     expect(host.querySelector<HTMLInputElement>('input[name="model"]')?.placeholder).toBe("Standard der CLI");
+  });
+
+  it("Standards-Seite: Modellfeld je Rolle nennt lastModels", () => {
+    render(<AgentDefaultsForm defaults={defaults} pluginNames={["claude-code"]} capabilities={{}} lastModels={{ planner: { model: "claude-sonnet-5-5", at: "2026-12-10T10:00:00Z" } }} />);
+    const model = (role: string) => q(`defaults-card-${role}`)!.querySelector<HTMLInputElement>('input[name="model"]')?.placeholder;
+    expect(model("planner")).toBe("Standard der CLI (zuletzt: claude-sonnet-5-5)");
+    expect(model("reviewer")).toBe("Standard der CLI");
   });
 
   it("Auf/Ab und an/aus tragen die Version vom Anzeigen als verstecktes Feld", () => {
