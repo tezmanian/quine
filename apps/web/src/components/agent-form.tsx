@@ -14,7 +14,8 @@ import { Input, NativeSelect, Textarea } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useT } from "@/i18n/provider";
 import { MAX_FOCUS_LENGTH, MAX_PROMPT_LENGTH, fieldVisibility, focusRequired, hasUsage, isOverridden, skillsSummary, visibleFields } from "@/lib/agents";
-import type { AgentField, AgentFields, AgentHistoryEntry, AgentRoleId, AgentView, PluginCapabilities } from "@/lib/types";
+import { MAX_SERVERS_PER_AGENT } from "@/lib/mcp";
+import type { AgentField, AgentFields, AgentHistoryEntry, AgentRoleId, AgentView, McpServerView, PluginCapabilities } from "@/lib/types";
 
 export interface AgentFormProps {
   /** `project`: Agent eines Projekts mit Vererbung; `defaults`: Standard einer Rolle (alle Felder, keine Vererbung) */
@@ -39,6 +40,8 @@ export interface AgentFormProps {
   history?: AgentHistoryEntry[] | null;
   /** Version der Liste (Projekt) bzw. der Standards beim Anzeigen; geht beim Speichern mit (409 bei gleichzeitiger Änderung) */
   version?: string | undefined;
+  /** MCP-Server des Projekts für die Zuordnung (nur Admins bekommen die Liste); fehlt sie, erscheint das Feld nicht und die Zuordnung bleibt unverändert */
+  mcpServers?: McpServerView[];
 }
 
 const BASE_ID = "agent";
@@ -73,6 +76,7 @@ export function RolePart({ role }: { role: AgentRoleId }) {
 function valueText(t: ReturnType<typeof useT>, value: AgentFields[AgentField]): string {
   if (typeof value === "boolean") return value ? t("agents.on") : t("agents.off");
   if (value === "on" || value === "off") return value === "on" ? t("agents.on") : t("agents.off");
+  if (Array.isArray(value)) return value.length === 0 ? t("agents.empty") : value.join(", ");
   if (value === "") return t("agents.empty");
   return String(value);
 }
@@ -152,6 +156,35 @@ export function SkillsInfo({ agent, skills, repoNames }: { agent?: AgentView | u
   );
 }
 
+/** Checkboxen der Projekt-Server (höchstens ${MAX_SERVERS_PER_AGENT} je Agent); zugeordnete, aber gelöschte Server bleiben sichtbar, damit nichts stillschweigend wegfällt */
+export function McpAssignment({ id, servers, selected, disabled }: { id: string; servers: McpServerView[]; selected: string[]; disabled: boolean }) {
+  const t = useT();
+  const [checked, setChecked] = useState<string[]>(selected);
+  const known = new Set(servers.map((s) => s.id));
+  const entries = [...servers.map((s) => ({ id: s.id, name: s.name, enabled: s.enabled, known: true })), ...selected.filter((s) => !known.has(s)).map((s) => ({ id: s, name: s, enabled: true, known: false }))];
+  if (entries.length === 0) return <p className="text-xs text-muted-foreground" data-testid="mcp-assign-none">{t("mcp.agent.none")}</p>;
+  const toggle = (sid: string): void => setChecked((c) => (c.includes(sid) ? c.filter((x) => x !== sid) : [...c, sid]));
+  return (
+    <div className="space-y-1" id={id} data-testid="mcp-assign">
+      {entries.map((e) => (
+        <label key={e.id} className="flex items-center gap-2 text-sm" data-testid={`mcp-assign-${e.id}`}>
+          <input type="checkbox" name="mcpServers" value={e.id} checked={checked.includes(e.id)} onChange={() => toggle(e.id)} disabled={disabled} className="h-4 w-4" />
+          <span>{e.name}</span>
+          <span className="font-mono text-xs text-muted-foreground">{e.id}</span>
+          {!e.enabled && <Badge variant="outline">{t("mcp.agent.disabled")}</Badge>}
+          {!e.known && <Badge variant="destructive">{t("mcp.agent.unknown")}</Badge>}
+        </label>
+      ))}
+      {checked.length > MAX_SERVERS_PER_AGENT && (
+        <p role="alert" className="text-xs text-red-700" data-testid="mcp-assign-limit">
+          {t("mcp.agent.tooMany", { max: MAX_SERVERS_PER_AGENT })}
+        </p>
+      )}
+      {entries.some((e) => !e.enabled && checked.includes(e.id)) && <p className="text-xs text-amber-900">{t("mcp.agent.disabledHint")}</p>}
+    </div>
+  );
+}
+
 /** Kosten nur, wenn der Server sie je Agent liefert (0035) */
 function UsageBlock({ agent }: { agent: AgentView }) {
   const t = useT();
@@ -213,7 +246,9 @@ export function AgentForm(props: AgentFormProps) {
   const [state, run, pending] = useActionState<ActionState | undefined, FormData>(project ? saveAgentAction : saveAgentDefaultsAction, undefined);
   const [resetState, reset, resetting] = useActionState(resetAgentFieldAction, undefined);
   const vis = fieldVisibility(capabilities[plugin]);
-  const shown = visibleFields(vis);
+  // Die Zuordnung der MCP-Server gibt es nur im Projekt und nur, wenn die Liste der Server vorliegt
+  const showMcp = project && vis.mcpServers && props.mcpServers !== undefined;
+  const shown = visibleFields(vis).filter((f) => f !== "mcpServers" || showMcp);
   const errors = state?.fieldErrors ?? {};
   const inherit = project && !isNew;
   const own = (f: AgentField): boolean => inherit && isOverridden(agent, f);
@@ -329,6 +364,7 @@ export function AgentForm(props: AgentFormProps) {
             {row("maxSubagents", t("agents.field.maxSubagents"), <Input id={id("maxSubagents")} name="maxSubagents" type="number" min={1} max={8} step={1} defaultValue={initial.maxSubagents} className="w-24" disabled={disabled} />)}
           </>
         )}
+        {showMcp && row("mcpServers", t("mcp.agent.field"), <McpAssignment id={id("mcpServers")} servers={props.mcpServers ?? []} selected={initial.mcpServers ?? []} disabled={disabled} />, t("mcp.agent.help", { max: MAX_SERVERS_PER_AGENT }))}
         {row(
           "enabled",
           t("agents.field.enabled"),

@@ -35,6 +35,7 @@ import { latestPullRequest, pullRequestTitle } from "./pull-requests.js";
 import { IN_PROGRESS } from "./scheduler.js";
 import type { TaskService } from "./task-service.js";
 import type { TaskPauseStore } from "./task-pause.js";
+import type { ReposStore } from "./project-repos.js";
 import type { PlanReviews } from "./plan-review.js";
 import { reviewsSection } from "./plan-review.js";
 import { isBotLogin, type AnswerPolicy, type Clarifications } from "./clarifications.js";
@@ -254,6 +255,8 @@ export interface IntakeDeps {
   pauses?: Pick<TaskPauseStore, "get">;
   /** Bewertungen der Planprüfung (Entscheidung 0029, Baustein C) für den Plan-Kommentar; ohne: keine */
   planReviews?: Pick<PlanReviews, "viewOf">;
+  /** Weitere Repos je Projekt (Entscheidung 0039): der Plan-Kommentar zeigt die Repos als Abschnitte; ohne: wie bei einem Repo */
+  repos?: Pick<ReposStore, "claimRepos">;
   /** Klärung im Ticket (Entscheidung 0034, Baustein A): Antworten im Ticket auswerten; ohne: keine Rückfragen im Ticket */
   clarifications?: Pick<Clarifications, "processTicketComments" | "hasHistory" | "watchesObjections">;
   /** Ticket-Logins → Benutzer (Entscheidung 0038, Baustein C); ohne: nur `approvers`/`requesters` */
@@ -1486,7 +1489,9 @@ export class Intake {
     const view = await this.deps.planReviews?.viewOf(task.id);
     const reviews = view?.planId === plan.id ? reviewsSection(view) : "";
     const clarified = (await this.deps.clarifications?.hasHistory(task.id)) ?? false;
-    return planComment(plan, task, this.deps.config.webPublicUrl, tracker !== undefined && supportsLabelDecision(tracker), reviews, clarified, lateNote);
+    const project = this.deps.repos ? await this.deps.uow.read.projects.get(task.projectId) : undefined;
+    const repos = project ? (await this.deps.repos?.claimRepos(project).catch(() => []))?.map((r) => r.id) ?? [] : [];
+    return planComment(plan, task, this.deps.config.webPublicUrl, tracker !== undefined && supportsLabelDecision(tracker), reviews, clarified, lateNote, repos);
   }
 
   private once(state: IntakeState, key: string, entry: OutboxEntry): void {

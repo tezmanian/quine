@@ -73,6 +73,11 @@ function AgentRow({ projectId, agent, index, count, canEdit, defaultsName, versi
         {[agent.plugin, agent.model || t("agents.modelDefault"), agent.effort || t("agents.effortDefault"), agent.focus].filter((p) => p !== "").join(" · ")}
         {!custom && defaultsName !== "" ? ` · ${t("agents.fromDefault", { name: defaultsName })}` : ""}
       </p>
+      {(agent.mcpServers?.length ?? 0) > 0 && (
+        <p className="text-xs text-muted-foreground" data-testid={`agent-mcp-${agent.id}`}>
+          {t("mcp.agent.row", { servers: (agent.mcpServers ?? []).join(", ") })}
+        </p>
+      )}
       {canEdit && (
         <div className="flex flex-wrap items-center gap-2 pt-1">
           <Button asChild size="sm" variant="outline">

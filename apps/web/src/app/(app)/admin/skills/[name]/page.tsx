@@ -37,7 +37,7 @@ export default async function SkillPage({ params }: { params: Promise<{ name: st
   const current = skill.stands.find((s) => s.stand === skill.current);
   return (
     <div className="space-y-6">
-      <SettingsNav current="skills" showUsers={authState === "active" && can(me, "manageUsers")} showTransfer={can(me, "transferData")} showAgents={can(me, "configureAgents")} showSkills showAudit={canViewAudit(me)} />
+      <SettingsNav current="skills" showUsers={authState === "active" && can(me, "manageUsers")} showTransfer={can(me, "transferData")} showAgents={can(me, "configureAgents")} showSkills showSecrets={can(me, "configureMcp")} showAudit={canViewAudit(me)} />
       <p className="text-sm">
         <Link href="/admin/skills" className="underline">
           ← {t("skills.title")}
