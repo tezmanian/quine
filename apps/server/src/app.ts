@@ -199,6 +199,7 @@ const rejectBody = z
 // Abweichung nur für den nächsten Lauf (Wiederholen/Nachbessern); die Prüfung (Muster, Rolle) macht der Dienst mit 400 invalid_override
 const overrideBody = z.object({ agentId: z.string().max(40).optional(), model: z.string().max(200).optional(), effort: z.string().max(20).optional() }).strict();
 const retryBody = z.object({ override: overrideBody.optional() }).strict();
+const mergeBody = z.object({ heads: z.record(z.string().max(100), z.string().max(100)).optional() }).strict();
 const requestChangesBody = z.object({ comment: z.string().trim().min(1, "Kommentar ist Pflicht").max(10_000), override: overrideBody.optional() }).strict();
 const configBody = z.record(z.unknown());
 
@@ -926,6 +927,25 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor, annot
     const { task, prCommented } = await tasks.requestChanges(c.req.param("id"), comment, undefined, override);
     return c.json({ task: await taskView(storage, task), prCommented });
   });
+  // Reiter „Änderungen“: Diff, Befunde an der Zeile, CI (siehe review-diff.ts)
+  api.get("/tasks/:id/changes", async (c) => {
+    const task = await storage.tasks.get(c.req.param("id"));
+    if (!task || isSystemTask(task)) throw notFound("Aufgabe", c.req.param("id"));
+    return c.json(await quine.changes.view(task));
+  });
+  // Mergen in Quine (Recht pr.merge): dieselben Prüfungen wie beim Auto-Merge; `by` ist immer die Sitzung
+  api.post("/tasks/:id/merge", async (c) => {
+    const { heads } = await readBody(c, mergeBody, true);
+    const task = await storage.tasks.get(c.req.param("id"));
+    if (!task || isSystemTask(task)) throw notFound("Aufgabe", c.req.param("id"));
+    const result = await quine.changes.merge(task, actorOf(c).id, heads);
+    annotate(c, { target: { type: "task", id: task.id }, detail: result.kind === "merged" ? `PR ${result.merged.map((m) => `#${m.number}`).join(", ")}` : `abgelehnt: ${result.code}` });
+    if (result.kind === "blocked") {
+      const link = result.pullRequest === undefined ? "" : ` Pull Request: ${result.pullRequest.url}`;
+      throw new ApiError(409, "merge_blocked", `${result.text}${link}`);
+    }
+    return c.json({ merged: result.merged, task: await taskView(storage, (await storage.tasks.get(task.id)) ?? task) });
+  });
   // Abhängigkeit ignorieren (Entscheidung 0028): Recht wie Freigeben, `by` aus der Sitzung
   api.post("/tasks/:id/ignore-dependency", async (c) => {
     const body = await readBody(c, ignoreDependencyBody);
@@ -1286,7 +1306,22 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor, annot
     return c.json({ server: { sha: serverSha ?? null }, workers, update: await quine.updateCheck.check() });
   });
   api.get("/plugins", (c) => c.json(plugins.list()));
-  api.get("/plugins/*", (c) => c.json(plugins.getConfig(pluginNameFromPath(c.req.path))));
+  // Letzte Änderungen eines Plugins aus dem Audit-Log (nur admin, roles.ts); Einträge enthalten nie Werte (`describeBody`)
+  // (Hono-Platzhalter in der Mitte passen nur auf einen Pfadteil, Plugin-Namen enthalten „/“: eine Route, Unterscheidung am Ende des Pfads)
+  api.get("/plugins/*", async (c) => {
+    if (!/\/history\/?$/.test(c.req.path)) return c.json(plugins.getConfig(pluginNameFromPath(c.req.path)));
+    if (actorOf(c).role !== "admin") throw new ApiError(403, "forbidden", "Der Verlauf ist nur für admin sichtbar");
+    const name = pluginNameFromPath(c.req.path, "history");
+    plugins.getConfig(name); // 404 bei unbekanntem Plugin
+    const limit = Math.min(Math.max(1, Number.parseInt(c.req.query("limit") ?? "", 10) || 10), 50);
+    const out: AuditEntry[] = [];
+    for await (const { entry } of quine.audit.scan({ targetType: "plugin", targetId: name }, auditVisible(actorOf(c)))) {
+      if (entry.action !== "plugin.configure" && entry.action !== "plugin.first-admin") continue;
+      out.push(entry);
+      if (out.length >= limit) break;
+    }
+    return c.json(out);
+  });
   // Erster Admin (Aussperr-Schutz): nur ohne wirksames auth-Plugin (dann gilt UI-Token/QUINE_WEB_PASSWORD als Sitzung) und nur ohne Benutzer.
   api.post("/plugins/@quine/plugin-auth-local/first-admin", async (c) => {
     const { login, password } = await readBody(c, firstAdminBody);
@@ -1300,16 +1335,16 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor, annot
   app.route("/api", api);
 }
 
-function pluginNameFromPath(path: string): string {
-  const rest = path.slice("/api/plugins/".length).replace(/\/config\/?$/, "");
+function pluginNameFromPath(path: string, suffix: "config" | "history" = "config"): string {
+  const rest = path.slice("/api/plugins/".length).replace(new RegExp(`/${suffix}/?$`), "");
   let name: string;
   try {
     name = decodeURIComponent(rest);
   } catch {
     throw new ApiError(400, "invalid_request", "Plugin-Name ist nicht gültig kodiert");
   }
-  if (name === "" || !path.replace(/\/$/, "").endsWith("/config")) {
-    throw new ApiError(404, "not_found", "Erwartet /api/plugins/<name>/config");
+  if (name === "" || !path.replace(/\/$/, "").endsWith(`/${suffix}`)) {
+    throw new ApiError(404, "not_found", `Erwartet /api/plugins/<name>/${suffix}`);
   }
   return name;
 }

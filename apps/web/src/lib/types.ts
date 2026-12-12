@@ -141,6 +141,22 @@ export interface PluginSummary {
   authStatus?: AuthStatus;
   /** Nur bei Agent-Plugins (`quine-plugin.json`, Entscheidung 0036): was das Plugin kann; fehlt = alles erlaubt */
   capabilities?: PluginCapabilities;
+  /** Eingeschaltet laut `plugins.json`; fehlt, wenn das Plugin kein Feld `enabled` kennt (oder älterer Server) */
+  enabled?: boolean;
+  /** Gespeicherte Konfiguration weicht von der aktiven ab: gilt erst nach Neustart */
+  restartRequired?: boolean;
+  /** Anzahl nicht gesetzter Secrets */
+  secretsMissing?: number;
+}
+
+/** Eintrag im Verlauf eines Plugins (Audit-Log, ohne Werte) */
+export interface PluginHistoryEntry {
+  id: string;
+  at: string;
+  actor: { kind: string; id: string; name: string };
+  action: string;
+  result: "ok" | "denied" | "failed";
+  detail?: string;
 }
 
 /** Fähigkeiten eines Agent-Plugins (Entscheidung 0036, Abschnitt 8) */
@@ -562,6 +578,7 @@ export type UiActionName =
   | "pauseTask"
   | "archiveTask"
   | "requestChanges"
+  | "mergePullRequest"
   | "manageProjects"
   | "manageMembers"
   | "configurePlugins"
@@ -1027,6 +1044,63 @@ export interface AuditPageView {
   entries: AuditEntryView[];
   /** Cursor für die nächste Seite; fehlt, wenn es keine gibt */
   next?: string;
+}
+
+// ---- Reiter „Änderungen“ (GET /api/tasks/:id/changes, `apps/server/src/review-diff.ts`) ----
+
+export type ChangesFileStatus = "added" | "modified" | "removed" | "renamed" | "copied" | "changed" | "other";
+export type ChangesCi = "failed" | "passed" | "running";
+
+export interface ChangesFinding {
+  severity: "important" | "minor";
+  file: string;
+  line?: number;
+  reason: string;
+  scope?: "plan" | "beyond";
+  /** Das Review gehört zu einem anderen Commit als dem Kopf des PR */
+  stale: boolean;
+}
+
+export interface ChangesFile {
+  path: string;
+  previousPath?: string;
+  status: ChangesFileStatus;
+  additions: number;
+  deletions: number;
+  /** Unified-Diff-Hunks (ab `@@`); fremder Text, nie als HTML anzeigen */
+  patch?: string;
+  truncated?: boolean;
+  binary?: boolean;
+  findings: ChangesFinding[];
+  ci?: ChangesCi;
+}
+
+export interface ChangesCheck {
+  id: string;
+  name: string;
+  status: "queued" | "in_progress" | "completed";
+  conclusion?: string;
+  url?: string;
+}
+
+export interface ChangesRepo {
+  repoId: string;
+  repoUrl: string;
+  pullRequest: { number: number; url: string };
+  headSha?: string;
+  source: "scm" | "run-patch" | "unavailable";
+  note?: "no-method" | "scm-failed" | "no-diff" | "no-pr";
+  truncated: boolean;
+  omittedFiles: number;
+  files: ChangesFile[];
+  general: ChangesFinding[];
+  checks: ChangesCheck[];
+  review: { commit: string; at: string; notice?: string; stale: boolean } | null;
+}
+
+export interface ChangesView {
+  taskId: string;
+  repos: ChangesRepo[];
 }
 
 /** Statistik einer Stufe (`GET /api/projects/:id/stage-stats`); Zeiten in ms, Kosten in USD (Schätzung zum API-Preis) */
