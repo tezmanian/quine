@@ -19,7 +19,7 @@ import { TaskSteps } from "@/components/task-steps";
 import { TaskStageGraph } from "@/components/task-stage-graph";
 import { getT } from "@/i18n/server";
 import { TaskTimeline } from "@/components/task-timeline";
-import { getClarification, getPlanReview, getProject, getRunReview, getSettings, getTask, getUserNames, listPlans, listRuns, listTasks } from "@/lib/api";
+import { getClarification, getPlanReview, getProject, getProjectAgents, getRunReview, getSettings, getTask, getUserNames, listPlans, listRuns, listTasks } from "@/lib/api";
 import { AutoMergeHint, StaleHint } from "@/components/auto-merge-hint";
 import { WaitReasonHint } from "@/components/wait-reason-hint";
 import { DependencyWarnings } from "@/components/dependency-warnings";
@@ -58,14 +58,18 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
   }
   // Namen zu Benutzer-IDs: nur mit auth-Plugin gefüllt; ein Fehler hier darf die Seite nicht verhindern.
   // Dasselbe gilt für die Aufgabenliste (für „Blockiert“).
-  const [project, plans, runs, names, allTasks, settings] = await Promise.all([
+  const needsAgents = task.status === "failed" || task.status === "cancelled" || task.status === "in-review";
+  const [project, plans, runs, names, allTasks, settings, projectAgents] = await Promise.all([
     getProject(task.projectId),
     listPlans(id),
     listRuns(id),
     getUserNames().catch(() => []),
     listTasks().catch(() => []),
     getSettings().catch(() => undefined),
+    // Agenten für „Nur für diesen Lauf“ (Wiederholen, Nachbessern); ein Fehler hier (älterer Server) darf die Seite nicht verhindern
+    needsAgents ? getProjectAgents(task.projectId).catch(() => undefined) : Promise.resolve(undefined),
   ]);
+  const overrideAgents = (projectAgents?.agents ?? []).filter((a) => a.enabled && (a.role === "planner" || a.role === "implementer")).map((a) => ({ id: a.id, name: a.name, role: a.role }));
   // Ergebnisse des Review-Agenten (Läufe der Phase review); ein Fehler hier darf die Seite nicht verhindern.
   const reviews = (await Promise.all(runs.filter((r) => r.phase === "review" && r.status === "succeeded").map((r) => getRunReview(r.id).catch(() => undefined)))).filter((r): r is NonNullable<typeof r> => r !== undefined);
 
@@ -136,7 +140,7 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
             </span>
           )}
           <div className="ml-auto">
-            <TaskControls taskId={id} status={task.status} />
+            <TaskControls taskId={id} status={task.status} agents={overrideAgents} />
           </div>
         </div>
         <TaskPause taskId={id} paused={task.paused ? { at: format.dateTime(task.paused.at), by: task.paused.by } : undefined} canPause={canPauseTask(task)} />

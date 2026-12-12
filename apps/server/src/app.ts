@@ -189,7 +189,10 @@ const approveBody = z.object({ by: z.string().trim().min(1).default("operator"),
 const rejectBody = z
   .object({ by: z.string().trim().min(1).default("operator"), comment: z.string().trim().min(1, "Kommentar ist Pflicht") })
   .strict();
-const requestChangesBody = z.object({ comment: z.string().trim().min(1, "Kommentar ist Pflicht").max(10_000) }).strict();
+// Abweichung nur für den nächsten Lauf (Wiederholen/Nachbessern); die Prüfung (Muster, Rolle) macht der Dienst mit 400 invalid_override
+const overrideBody = z.object({ agentId: z.string().max(40).optional(), model: z.string().max(200).optional(), effort: z.string().max(20).optional() }).strict();
+const retryBody = z.object({ override: overrideBody.optional() }).strict();
+const requestChangesBody = z.object({ comment: z.string().trim().min(1, "Kommentar ist Pflicht").max(10_000), override: overrideBody.optional() }).strict();
 const configBody = z.record(z.unknown());
 
 const authStartBody = z.object({ callbackUrl: z.string().trim().min(1).max(2000) }).strict();
@@ -698,10 +701,13 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
   api.post("/tasks/:id/cancel", async (c) =>
     c.json(await taskView(storage, await tasks.cancelTask(c.req.param("id"), (await readBody(c, reasonBody, true)).reason))),
   );
-  api.post("/tasks/:id/retry", async (c) => c.json(await taskView(storage, await tasks.retryTask(c.req.param("id")))));
+  api.post("/tasks/:id/retry", async (c) => {
+    const { override } = await readBody(c, retryBody, true);
+    return c.json(await taskView(storage, await tasks.retryTask(c.req.param("id"), undefined, override)));
+  });
   api.post("/tasks/:id/request-changes", async (c) => {
-    const { comment } = await readBody(c, requestChangesBody);
-    const { task, prCommented } = await tasks.requestChanges(c.req.param("id"), comment);
+    const { comment, override } = await readBody(c, requestChangesBody);
+    const { task, prCommented } = await tasks.requestChanges(c.req.param("id"), comment, undefined, override);
     return c.json({ task: await taskView(storage, task), prCommented });
   });
   // Abhängigkeit ignorieren (Entscheidung 0028): Recht wie Freigeben, `by` aus der Sitzung
