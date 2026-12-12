@@ -934,6 +934,7 @@ export interface SystemPauseView {
   at?: string;
   by?: string;
   reason?: string;
+}
 
 /* ---- Externe MCP-Server und Geheimnisse (Entscheidung 0037, Baustein B) ---- */
 

@@ -859,6 +859,7 @@ export async function resumeSystemAction(): Promise<ActionState> {
   }
   revalidatePath("/", "layout");
   return { ok: true, message: await tr("actions.systemResumed") };
+}
 
 /* ---- Externe MCP-Server und Geheimnisse (Entscheidung 0037, Baustein B) ---- */
 
