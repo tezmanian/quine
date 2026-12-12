@@ -54,6 +54,32 @@ export function parseChecks(values: Record<string, unknown>): ChecksSettings {
   };
 }
 
+/** Tests im Review (`review.runTests`, `review.testCommand`, `review.testTimeoutMinutes`, je Projekt) */
+export type ReviewTestMode = "off" | "changed" | "custom";
+export interface ReviewTestSettings {
+  mode: ReviewTestMode;
+  /** Befehl bei `custom` (leer: wie `off`) */
+  command: string;
+  /** Zeitgrenze des Testlaufs in ms (die UI-Einstellung `review.testTimeoutMinutes` in Minuten) */
+  timeoutMs: number;
+}
+export const MAX_REVIEW_TEST_COMMAND_LENGTH = 1000;
+export const DEFAULT_REVIEW_TESTS: ReviewTestSettings = { mode: "off", command: "", timeoutMs: 10 * 60_000 };
+
+/** Werte prüfen (Grenzen wie im Register des Servers); Ungültiges wird zum Standard, `custom` ohne Befehl zu `off`. */
+export function parseReviewTests(values: Record<string, unknown>): ReviewTestSettings {
+  const mode = values["review.runTests"];
+  const command = values["review.testCommand"];
+  const minutes = values["review.testTimeoutMinutes"];
+  const cmd = typeof command === "string" && command.length <= MAX_REVIEW_TEST_COMMAND_LENGTH ? command : DEFAULT_REVIEW_TESTS.command;
+  const m: ReviewTestMode = mode === "changed" || mode === "custom" ? mode : "off";
+  return {
+    mode: m === "custom" && cmd.trim() === "" ? "off" : m,
+    command: cmd,
+    timeoutMs: isInt(minutes, 1, 120) ? minutes * 60_000 : DEFAULT_REVIEW_TESTS.timeoutMs,
+  };
+}
+
 /** Vorbereitung der Sandbox vor dem Agent (`sandbox.setup*`, je Projekt) */
 export interface SetupSettings {
   /** Shell-Befehl; leer (auch nur Leerraum) = keine Vorbereitung */
@@ -188,6 +214,8 @@ export interface SettingsReader {
   checks(projectId: string): ChecksSettings;
   /** `sandbox.setup*` für ein Projekt (ohne Wert: Standard, keine Vorbereitung) */
   setup(projectId: string): SetupSettings;
+  /** `review.runTests` u. a. für ein Projekt (ohne Wert: Standard `off`) */
+  reviewTests(projectId: string): ReviewTestSettings;
   /** `prompts.*` für ein Projekt (ohne Wert: leer) */
   prompts(projectId: string): PromptSettings;
   /** `skills.*` für ein Projekt (ohne Wert: `all`) */
@@ -205,7 +233,7 @@ export interface SettingsReader {
 
 /** Feste Werte ohne Server-Abfrage (Standard, wenn kein `settings` übergeben wird). */
 export function fixedSettings(concurrency: number, timeoutMs: number = DEFAULT_AGENT_TIMEOUT_MS, snapshotIntervalMs = 0, patternMode: SecretPatternMode = DEFAULT_PATTERN_MODE): SettingsReader {
-  return { concurrency, timeoutMs, snapshotIntervalMs: () => snapshotIntervalMs, secretPatternMode: () => patternMode, checks: () => DEFAULT_CHECKS, setup: () => DEFAULT_SETUP, prompts: () => DEFAULT_PROMPTS, skills: () => DEFAULT_SKILLS, refresh: async () => undefined, start() {}, stop() {} };
+  return { concurrency, timeoutMs, snapshotIntervalMs: () => snapshotIntervalMs, secretPatternMode: () => patternMode, checks: () => DEFAULT_CHECKS, setup: () => DEFAULT_SETUP, reviewTests: () => DEFAULT_REVIEW_TESTS, prompts: () => DEFAULT_PROMPTS, skills: () => DEFAULT_SKILLS, refresh: async () => undefined, start() {}, stop() {} };
 }
 
 interface UiValues {
@@ -217,6 +245,7 @@ interface UiValues {
   patternModes: Record<string, SecretPatternMode>;
   checks: Record<string, ChecksSettings>;
   setup: Record<string, SetupSettings>;
+  reviewTests: Record<string, ReviewTestSettings>;
   prompts: Record<string, PromptSettings>;
   skills: Record<string, SkillSettings>;
   skillPaths: Record<string, string[]>;
@@ -225,7 +254,7 @@ interface UiValues {
 const isInt = (v: unknown, min: number, max = Number.MAX_SAFE_INTEGER): v is number => typeof v === "number" && Number.isInteger(v) && v >= min && v <= max;
 
 export class WorkerSettings implements SettingsReader {
-  private ui: UiValues = { concurrency: null, timeoutMs: null, snapshotIntervalMs: null, projects: {}, patternModes: {}, checks: {}, setup: {}, prompts: {}, skills: {}, skillPaths: {} };
+  private ui: UiValues = { concurrency: null, timeoutMs: null, snapshotIntervalMs: null, projects: {}, patternModes: {}, checks: {}, setup: {}, reviewTests: {}, prompts: {}, skills: {}, skillPaths: {} };
   private timer: NodeJS.Timeout | undefined;
   private inflight: Promise<void> | undefined;
   private failing = false;
@@ -294,6 +323,11 @@ export class WorkerSettings implements SettingsReader {
   /** `sandbox.setup*` des Projekts: Projektwerte, sonst Standard (keine Vorbereitung) */
   setup(projectId: string): SetupSettings {
     return this.ui.setup[projectId] ?? DEFAULT_SETUP;
+  }
+
+  /** `review.runTests` u. a. des Projekts: Projektwerte, sonst Standard (aus) */
+  reviewTests(projectId: string): ReviewTestSettings {
+    return this.ui.reviewTests[projectId] ?? DEFAULT_REVIEW_TESTS;
   }
 
   /** `prompts.*` des Projekts: Projektwerte, sonst leer */
@@ -400,6 +434,7 @@ export class WorkerSettings implements SettingsReader {
     const patternModes: Record<string, SecretPatternMode> = {};
     const checks: Record<string, ChecksSettings> = {};
     const setup: Record<string, SetupSettings> = {};
+    const reviewTests: Record<string, ReviewTestSettings> = {};
     const prompts: Record<string, PromptSettings> = {};
     const skills: Record<string, SkillSettings> = {};
     const skillPaths: Record<string, string[]> = {};
@@ -409,6 +444,7 @@ export class WorkerSettings implements SettingsReader {
       if (values["secrets.patterns"] !== undefined) patternModes[id] = parsePatternMode(values["secrets.patterns"]);
       if (Object.keys(values).some((k) => k.startsWith("checks."))) checks[id] = parseChecks(values);
       if (Object.keys(values).some((k) => k.startsWith("sandbox."))) setup[id] = parseSetup(values);
+      if (Object.keys(values).some((k) => k.startsWith("review."))) reviewTests[id] = parseReviewTests(values);
       if (Object.keys(values).some((k) => k.startsWith("prompts."))) prompts[id] = parsePrompts(values);
       if (Object.keys(values).some((k) => k.startsWith("skills."))) skills[id] = parseSkills(values);
       if (values["skills.paths"] !== undefined) skillPaths[id] = parseSkillPaths(values["skills.paths"]);
@@ -421,6 +457,7 @@ export class WorkerSettings implements SettingsReader {
       patternModes,
       checks,
       setup,
+      reviewTests,
       prompts,
       skills,
       skillPaths,
