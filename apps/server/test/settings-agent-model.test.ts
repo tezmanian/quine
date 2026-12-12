@@ -288,3 +288,22 @@ describe("claim: Subagents (Entscheidung 0036, Baustein E)", () => {
     expect(o.subagents).toBe("off");
   });
 });
+
+describe("RunAgentStore: runIds und removeRuns", () => {
+  it("entfernt in einem Schreiben, ignoriert unbekannte IDs, Neustart liest den bereinigten Stand", async () => {
+    const dir = tempDir();
+    const store = new RunAgentStore({ dataDir: dir, log: silentLogger });
+    await store.load();
+    await store.set("r1", { model: "a" });
+    await store.set("r2", { model: "b" });
+    await store.set("r3", { model: "c" });
+    expect(store.runIds().sort()).toEqual(["r1", "r2", "r3"]);
+    expect(await store.removeRuns(new Set(["r1", "r3", "unbekannt"]))).toBe(2);
+    expect(await store.removeRuns(new Set(["unbekannt"]))).toBe(0);
+    const again = new RunAgentStore({ dataDir: dir, log: silentLogger });
+    await again.load();
+    expect(again.runIds()).toEqual(["r2"]);
+    expect(again.get("r2")).toEqual({ model: "b" });
+    expect(JSON.parse(readFileSync(join(dir, "run-agent.json"), "utf8")).version).toBe(2);
+  });
+});
