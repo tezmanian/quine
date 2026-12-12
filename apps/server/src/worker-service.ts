@@ -843,10 +843,8 @@ export class WorkerService {
     const pullRequest = await this.preparePullRequest(jobId, input);
     /** Folgen nach dem Commit der Transaktion (Review-Agent): Fehler dort ändern den Ausgang nie */
     let after: (() => Promise<void>) | undefined;
-    let codeowners: { projectId: Id; text: string } | undefined;
     const result = await this.deps.uow.run(async (tx, out) => {
       after = undefined;
-      codeowners = undefined;
       const job = await tx.jobs.get(jobId);
       if (!job) throw notFound("Job", jobId);
       await tx.jobs.complete(jobId, input.lockToken); // LockLostError bei falschem Token; spätere Fehler rollen das zurück
@@ -931,7 +929,9 @@ export class WorkerService {
         const parsed = this.parsePlan(input.result?.plan, await this.repoPrefixes(tx, run.taskId));
         if (input.result?.codeowners !== undefined) {
           const asked = await tx.tasks.get(run.taskId);
-          if (asked) codeowners = { projectId: asked.projectId, text: input.result.codeowners };
+          // Vor dem Commit ablegen: Das Ereignis task.status (Plan-Kommentar) wird mit dem Commit ausgelöst und liest den Text.
+          // Datei des Servers, nicht die Datenbank; `record` wirft nie.
+          if (asked) await this.deps.owners?.record(asked.projectId, input.result.codeowners);
         }
         const planner = payload.data.planner;
         const variants = this.deps.planVariants;
@@ -982,9 +982,6 @@ export class WorkerService {
       return pullRequest === undefined ? {} : { pullRequest };
     });
     this.forgetJob(jobId);
-    // CODEOWNERS-Text des Plan-Laufs ablegen (Datei des Servers, nicht die Datenbank); Fehler stören den Ausgang nie (`record` wirft nicht)
-    const owned = codeowners as { projectId: Id; text: string } | undefined;
-    if (owned) await this.deps.owners?.record(owned.projectId, owned.text);
     try {
       await (after as (() => Promise<void>) | undefined)?.();
     } catch (error) {
