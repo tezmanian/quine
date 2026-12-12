@@ -59,7 +59,7 @@ async function typeAndWait(value: string) {
 function render() {
   act(() =>
     root.render(
-      <CurrentUserProvider user={{ actions: { saveSettings: true, manageProjects: true } as never }}>
+      <CurrentUserProvider user={{ actions: { saveSettings: true, manageProjects: true } as never, projects: { p1: { actions: { manageProjects: true } } } as never }}>
         <I18nProvider locale="de" catalog={getCatalog("de")} timeZone="UTC">
           <SettingsForm sections={sections} target={{ kind: "project", projectId: "p1" }} />
         </I18nProvider>
