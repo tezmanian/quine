@@ -36,7 +36,7 @@ describe("Register: neue Einstellung nur per Eintrag", () => {
     expect(entry).not.toHaveProperty("schema");
     expect(r.json.global["test.retries"]).toEqual({ ui: null, default: 3 });
     expect(r.json.global).not.toHaveProperty("test.budget"); // nur je Projekt
-    expect(r.json.sections.map((s) => s.id)).toEqual(["worker", "snapshot", "runs", "checks", "sandbox", "artifacts", "ci", "security", "deps", "decisions", "review", "usage", "planning", "models", "prompts", "skills", "learning", "merge", "workers", "board", "mcp"]);
+    expect(r.json.sections.map((s) => s.id)).toEqual(["worker", "snapshot", "runs", "audit", "checks", "sandbox", "artifacts", "ci", "security", "deps", "decisions", "review", "usage", "planning", "models", "prompts", "skills", "learning", "merge", "workers", "board", "mcp"]);
   });
 
   it("erscheint in GET /api/projects/:id/settings, PATCH prüft Grenzen und setzt mit null zurück", async () => {
@@ -254,7 +254,7 @@ describe("deps.planEarly (Nachtrag zu Entscheidung 0020): Typ bool", () => {
     await h.api("PATCH", `/api/projects/${p.id}/settings`, { "deps.planEarly": true, "snapshot.intervalMs": 5_000 });
     const r = await h.worker<{ values: Record<string, unknown>; projects: Record<string, Record<string, unknown>> }>("/settings", { workerId: "w", effective: { "worker.concurrency": { value: 3, source: "env" }, "agent.timeoutMs": { value: 7_200_000, source: "default" } } });
     expect(r.status).toBe(200);
-    expect(r.json.values).toEqual({ "worker.concurrency": null, "agent.timeoutMs": null, "agent.model.planner": null, "agent.effort.planner": null, "agent.model.plan-critic": null, "agent.effort.plan-critic": null, "agent.model.implementer": null, "agent.effort.implementer": null, "agent.model.reviewer": null, "agent.effort.reviewer": null, "snapshot.intervalMs": null, "snapshot.retentionDays": null, "snapshot.retentionDaysFailed": null, "snapshot.cleanup": null, "runs.retentionDays": null, "runs.retentionDaysFailed": null, "runs.maxTotalMb": null, "board.archiveAfterDays": null, "board.maxCards": null, "board.archive.done": null, "board.archive.failed": null, "board.archive.cancelled": null, "board.archive.rejected": null, "mcp.enabled": null, "mcp.write": null });
+    expect(r.json.values).toEqual({ "worker.concurrency": null, "agent.timeoutMs": null, "agent.model.planner": null, "agent.effort.planner": null, "agent.model.plan-critic": null, "agent.effort.plan-critic": null, "agent.model.implementer": null, "agent.effort.implementer": null, "agent.model.reviewer": null, "agent.effort.reviewer": null, "snapshot.intervalMs": null, "snapshot.retentionDays": null, "snapshot.retentionDaysFailed": null, "snapshot.cleanup": null, "runs.retentionDays": null, "runs.retentionDaysFailed": null, "runs.maxTotalMb": null, "audit.retentionDays": null, "board.archiveAfterDays": null, "board.maxCards": null, "board.archive.done": null, "board.archive.failed": null, "board.archive.cancelled": null, "board.archive.rejected": null, "mcp.enabled": null, "mcp.write": null });
     expect(r.json.projects[p.id]).toEqual({ "snapshot.intervalMs": 5_000, "deps.planEarly": true });
   });
 });
@@ -342,7 +342,7 @@ describe("settings.json bleibt rückwärtskompatibel", () => {
     expect(view.global["snapshot.intervalMs"]?.ui).toBe(0);
     expect(view.projects).toEqual({ p1: { "snapshot.intervalMs": 30_000 } });
     expect(await service.forWorker()).toEqual({
-      values: { "worker.concurrency": null, "agent.timeoutMs": null, "agent.model.planner": null, "agent.effort.planner": null, "agent.model.plan-critic": null, "agent.effort.plan-critic": null, "agent.model.implementer": null, "agent.effort.implementer": null, "agent.model.reviewer": null, "agent.effort.reviewer": null, "snapshot.intervalMs": 0, "snapshot.retentionDays": null, "snapshot.retentionDaysFailed": null, "snapshot.cleanup": null, "runs.retentionDays": null, "runs.retentionDaysFailed": null, "runs.maxTotalMb": null, "board.archiveAfterDays": null, "board.maxCards": 2, "board.archive.done": null, "board.archive.failed": null, "board.archive.cancelled": null, "board.archive.rejected": null, "mcp.enabled": null, "mcp.write": null },
+      values: { "worker.concurrency": null, "agent.timeoutMs": null, "agent.model.planner": null, "agent.effort.planner": null, "agent.model.plan-critic": null, "agent.effort.plan-critic": null, "agent.model.implementer": null, "agent.effort.implementer": null, "agent.model.reviewer": null, "agent.effort.reviewer": null, "snapshot.intervalMs": 0, "snapshot.retentionDays": null, "snapshot.retentionDaysFailed": null, "snapshot.cleanup": null, "runs.retentionDays": null, "runs.retentionDaysFailed": null, "runs.maxTotalMb": null, "audit.retentionDays": null, "board.archiveAfterDays": null, "board.maxCards": 2, "board.archive.done": null, "board.archive.failed": null, "board.archive.cancelled": null, "board.archive.rejected": null, "mcp.enabled": null, "mcp.write": null },
       projects: { p1: { "snapshot.intervalMs": 30_000 } },
     });
   });
