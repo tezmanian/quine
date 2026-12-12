@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdir, rm } from "node:fs/promises";
+import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import { join } from "node:path";
 import { ApiError } from "./errors.js";
@@ -11,7 +12,7 @@ import { MAX_SKILL_BYTES, MAX_SKILL_FILES, pathProblem, standOf, validateSkillTr
  * Git-Quelle der Skill-Sammlung (Entscheidung 0036, Baustein D). Der Server ruft `git` mit fremder URL auf; deshalb: nur `https://`,
  * keine Zugangsdaten in der URL, keine Adressen des eigenen Rechners oder privater Netze, feste Argumente über `execFile` (ohne
  * Shell), nur ein Fetch mit Tiefe 1 in einen leeren Ordner unter `<dataDir>/tmp`, kein Checkout (also keine Hooks, kein LFS, keine
- * Submodule), Zeitgrenze. Gelesen werden nur Git-Objekte. Anmeldedaten werden nicht unterstützt (nur öffentlich lesbare URLs).
+ * Submodule), Zeitgrenze. Gelesen werden nur Git-Objekte. Anmeldedaten werden nicht unterstützt (nur öffentlich lesbare URLs). Der Host wird vor dem Fetch aufgelöst (alle Adressen müssen öffentlich sein) und mit `http.curloptResolve` festgenagelt; nur Port 443, Weiterleitungen aus.
  */
 
 export const GIT_TIMEOUT_MS = 60_000;
@@ -41,10 +42,52 @@ export function validateGitUrl(raw: string, opts: { allowLocal?: boolean } = {})
   return u.toString().replace(/\/$/, "");
 }
 
-function isPrivateIp(ip: string): boolean {
-  if (ip.includes(":")) return ip === "::1" || ip === "::" || /^(fc|fd|fe80)/i.test(ip) || /^::ffff:/i.test(ip);
-  const [a = 0, b = 0] = ip.split(".").map(Number);
-  return a === 10 || a === 127 || a === 0 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254) || (a === 100 && b >= 64 && b <= 127);
+/** IPv6-Adresse in acht 16-Bit-Gruppen (auch mit `::` und eingebettetem IPv4-Teil); `undefined`, wenn nicht lesbar */
+function expandIp6(ip: string): number[] | undefined {
+  let s = (ip.toLowerCase().split("%")[0] ?? "");
+  const tail = /(\d+\.\d+\.\d+\.\d+)$/.exec(s);
+  if (tail) {
+    const t = tail[1] as string;
+    const o = t.split(".").map(Number);
+    if (o.length !== 4 || o.some((n) => !(n >= 0 && n <= 255))) return undefined;
+    s = `${s.slice(0, -t.length)}${(((o[0] as number) << 8) | (o[1] as number)).toString(16)}:${(((o[2] as number) << 8) | (o[3] as number)).toString(16)}`;
+  }
+  const halves = s.split("::");
+  if (halves.length > 2) return undefined;
+  const head = (halves[0] ?? "") === "" ? [] : (halves[0] as string).split(":");
+  const rest = halves.length === 2 ? ((halves[1] ?? "") === "" ? [] : (halves[1] as string).split(":")) : [];
+  const fill = halves.length === 2 ? 8 - head.length - rest.length : 0;
+  if (fill < 0 || (halves.length === 1 && head.length !== 8)) return undefined;
+  const groups = [...head, ...new Array<string>(fill).fill("0"), ...rest].map((g) => (/^[0-9a-f]{1,4}$/.test(g) ? parseInt(g, 16) : NaN));
+  return groups.length === 8 && groups.every((g) => !Number.isNaN(g)) ? groups : undefined;
+}
+
+function isPrivateIp4(ip: string): boolean {
+  const p = ip.split(".").map(Number);
+  if (p.length !== 4 || p.some((n) => !(n >= 0 && n <= 255))) return true;
+  const [a = 0, b = 0, c = 0] = p;
+  return (
+    a === 0 || a === 10 || a === 127 || a >= 224 || // "dieses Netz", privat, Loopback, Multicast und reserviert (inkl. Broadcast)
+    (a === 100 && b >= 64 && b <= 127) || // CGNAT
+    (a === 169 && b === 254) || // Link-Local
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 0 && c === 0) || // IETF-Protokollzuweisungen
+    (a === 192 && b === 168) ||
+    (a === 198 && (b === 18 || b === 19)) // Benchmarks
+  );
+}
+
+/** Privat, Loopback, Link-Local, CGNAT, Multicast, reserviert oder eine IPv6-Form, die eine solche IPv4-Adresse einbettet; unlesbar gilt als intern */
+export function isPrivateIp(ip: string): boolean {
+  if (!ip.includes(":")) return isPrivateIp4(ip);
+  const g = expandIp6(ip);
+  if (!g) return true;
+  const v4 = (hi: number, lo: number): string => `${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`;
+  const [g0, g1, g2, g3, g4, g5, g6, g7] = g as [number, number, number, number, number, number, number, number];
+  if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && (g5 === 0xffff || g5 === 0)) return isPrivateIp4(v4(g6, g7)) || (g5 === 0 && g6 === 0 && g7 <= 1); // ::, ::1, ::ffff:a.b.c.d, ::a.b.c.d
+  if (g0 === 0x64 && g1 === 0xff9b && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) return isPrivateIp4(v4(g6, g7)); // NAT64
+  if (g0 === 0x2002) return isPrivateIp4(v4(g1, g2)); // 6to4
+  return (g0 & 0xfe00) === 0xfc00 || (g0 & 0xffc0) === 0xfe80 || (g0 & 0xffc0) === 0xfec0 || (g0 & 0xff00) === 0xff00 || (g0 === 0x2001 && g1 === 0xdb8);
 }
 
 export function validateRef(ref: string): string {
@@ -72,6 +115,18 @@ export interface GitDeps {
   /** Nur für Tests: lokale Pfade als URL erlauben */
   allowLocal?: boolean;
   timeoutMs?: number;
+  /** Namensauflösung (alle Adressen); Standard `dns.lookup(all)`. Injizierbar für Tests */
+  resolve?: (host: string) => Promise<string[]>;
+  /** Git-Aufruf; Standard `execFile("git", …)`. Injizierbar für Tests */
+  runGit?: (args: string[], cwd: string, timeoutMs: number) => Promise<Buffer>;
+}
+
+const defaultResolve = async (host: string): Promise<string[]> => (await lookup(host, { all: true, verbatim: true })).map((a) => a.address);
+
+/** `http.curloptResolve` gibt es ab git 2.37 */
+export function supportsPinning(versionOutput: string): boolean {
+  const m = /(\d+)\.(\d+)/.exec(versionOutput);
+  return m !== null && (Number(m[1]) > 2 || (Number(m[1]) === 2 && Number(m[2]) >= 37));
 }
 
 function git(args: string[], cwd: string, timeoutMs: number, input?: Buffer, maxBuffer = MAX_SKILL_BYTES + 1024 * 1024): Promise<Buffer> {
@@ -96,22 +151,53 @@ function git(args: string[], cwd: string, timeoutMs: number, input?: Buffer, max
 export class GitFetcher {
   constructor(private readonly deps: GitDeps) {}
 
+  /** `-c`-Argumente für den Fetch: Weiterleitungen aus und die geprüften Adressen festgenagelt (fail closed ohne Pinning) */
+  private async networkArgs(url: string, run: (args: string[], cwd: string, ms: number) => Promise<Buffer>, timeout: number): Promise<string[]> {
+    const u = new URL(url);
+    if (u.port !== "" && u.port !== "443") throw new ApiError(400, "invalid_git_url", "Ungültige Git-URL: nur der Standard-Port 443 ist erlaubt");
+    const host = u.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+    const redirects = ["-c", "http.followRedirects=false"];
+    if (isIP(host) !== 0) {
+      if (isPrivateIp(host)) throw new ApiError(400, "invalid_git_url", "Ungültige Git-URL: interne Adresse");
+      return redirects;
+    }
+    let addrs: string[];
+    try {
+      addrs = await (this.deps.resolve ?? defaultResolve)(host);
+    } catch {
+      throw new ApiError(422, "git_failed", "Die Git-Quelle ließ sich nicht lesen: Der Host lässt sich nicht auflösen");
+    }
+    if (addrs.length === 0) throw new ApiError(422, "git_failed", "Die Git-Quelle ließ sich nicht lesen: Der Host hat keine Adresse");
+    if (addrs.some((a) => isPrivateIp(a))) throw new ApiError(400, "invalid_git_url", "Ungültige Git-URL: der Host zeigt auf eine interne Adresse");
+    let version = "";
+    try {
+      version = (await run(["--version"], this.deps.dataDir, timeout)).toString("utf8");
+    } catch {
+      // unbekannte Version gilt als nicht unterstützt
+    }
+    if (!supportsPinning(version)) throw new ApiError(422, "git_unsupported", "Git-Quellen werden nicht unterstützt: die installierte git-Version kann die geprüfte Adresse nicht festnageln (ab 2.37 nötig). Zip-Upload bleibt möglich.");
+    return [...redirects, "-c", `http.curloptResolve=${host}:443:${addrs.map((a) => (a.includes(":") ? `[${a}]` : a)).join(",")}`];
+  }
+
   /** Holt `ref` (Tiefe 1) und liest den Baum unter `subdir`; Ergebnis ist auf den aufgelösten Commit festgelegt */
   async fetch(rawUrl: string, ref: string, subdir: string): Promise<FetchedSkill & { url: string }> {
     const url = validateGitUrl(rawUrl, this.deps.allowLocal === undefined ? {} : { allowLocal: this.deps.allowLocal });
     validateRef(ref);
     const dir = validateSubdir(subdir);
     const timeout = this.deps.timeoutMs ?? GIT_TIMEOUT_MS;
+    const run = this.deps.runGit ?? git;
+    // Vor jedem Netzzugriff: Host auflösen, interne Adressen ablehnen, Adressen festnageln, Weiterleitungen abschalten
+    const net = this.deps.allowLocal === true && url.startsWith("/") ? [] : await this.networkArgs(url, run, timeout);
     const work = join(this.deps.dataDir, "tmp", `skill-git-${randomBytes(6).toString("hex")}`);
     await mkdir(work, { recursive: true });
     try {
-      await git(["init", "--quiet", "--bare"], work, timeout);
+      await run(["init", "--quiet", "--bare"], work, timeout);
       const fetchArgs = ["fetch", "--quiet", "--depth", "1", "--no-tags", "--no-recurse-submodules", "--", url, ref];
-      await git(this.deps.allowLocal === true ? ["-c", "protocol.file.allow=always", ...fetchArgs] : fetchArgs, work, timeout);
-      const commit = (await git(["rev-parse", "--verify", "FETCH_HEAD^{commit}"], work, timeout)).toString("utf8").trim();
+      await run(this.deps.allowLocal === true ? ["-c", "protocol.file.allow=always", ...net, ...fetchArgs] : [...net, ...fetchArgs], work, timeout);
+      const commit = (await run(["rev-parse", "--verify", "FETCH_HEAD^{commit}"], work, timeout)).toString("utf8").trim();
       if (!/^[0-9a-f]{40,64}$/.test(commit)) throw new Error("Commit nicht aufgelöst");
       const treeish = dir === "" ? `${commit}^{tree}` : `${commit}:${dir}`;
-      const listing = (await git(["ls-tree", "-r", "-z", "-l", treeish], work, timeout)).toString("utf8");
+      const listing = (await run(["ls-tree", "-r", "-z", "-l", treeish], work, timeout)).toString("utf8");
       const entries = listing.split("\0").filter((e) => e !== "");
       if (entries.length > MAX_SKILL_FILES * 2) throw new ApiError(422, "invalid_skill", `Der Ordner hat mehr als ${MAX_SKILL_FILES} Dateien`);
       const parsed = entries.map((e) => {
@@ -123,7 +209,7 @@ export class GitFetcher {
       const files: SkillFile[] = [];
       for (const p of parsed) {
         const kind = p.mode === "120000" ? "symlink" : p.type === "blob" ? "file" : "other";
-        const data = kind === "file" ? await git(["cat-file", "blob", p.sha], work, timeout) : Buffer.alloc(0);
+        const data = kind === "file" ? await run(["cat-file", "blob", p.sha], work, timeout) : Buffer.alloc(0);
         files.push({ path: p.path, data, mode: p.mode === "100755" ? 0o755 : 0o644, kind });
       }
       return { url, commit, files };
