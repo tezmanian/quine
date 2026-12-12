@@ -5,6 +5,7 @@ import { toRunAgentEntry, type AgentOptions, type RoleKind, type RunAgentOverrid
 import type { RunOverrideStore } from "./run-override.js";
 import type { McpClaimServer, McpStore } from "./mcp-servers.js";
 import type { McpRuns } from "./mcp-runs.js";
+import { checkFilePrefixes, type ClaimRepo, type ReposStore } from "./project-repos.js";
 import { fixSchema, type CiRepair, type Fix } from "./ci-repair.js";
 import type { Conflicts } from "./conflicts.js";
 import type { ServerConfig } from "./config.js";
@@ -160,6 +161,8 @@ export interface ClaimResult {
   agentOptions: AgentOptions;
   /** Zugeordnete, aktive MCP-Server dieses Laufs (Entscheidung 0037): nur Namen, Art und Hosts, nie Werte. Die Geheimnisse gibt `POST /worker/jobs/:id/mcp` einmal ab. */
   mcp?: McpClaimServer[];
+  /** Nur bei Projekten mit weiteren Repos (Entscheidung 0039): Haupt-Repo (`main`) zuerst, dann die weiteren; Befehle roh (leer = Projektwert). Fehlt bei Projekten mit einem Repo. */
+  repos?: ClaimRepo[];
   /** Projektwissen (Entscheidung 0033): wirksamer `learning.mode`; bei `off` nimmt der Worker keine Learnings in die Prompts */
   learning: { mode: LearningMode };
   /** Nur bei learner-Jobs: Rohdaten für den Lernlauf (`analyze`) bzw. Branch und Änderungen für den Vorschlag (`propose`) */
@@ -223,6 +226,8 @@ export interface WorkerServiceDeps {
   overrides?: Pick<RunOverrideStore, "take">;
   /** Externe MCP-Server (Entscheidung 0037): Namen und Hosts für die Claim-Antwort, Abgabe je Lauf */
   mcp?: Pick<McpStore, "claimInfo">;
+  /** Weitere Repos je Projekt (Entscheidung 0039); ohne: alle Projekte haben ein Repo */
+  repos?: Pick<ReposStore, "claimRepos">;
   mcpRuns?: Pick<McpRuns, "register">;
   /** Merkt die vom Worker gemeldeten Skills je Projekt (nur Datei im dataDir); ohne: die Meldung wird angenommen und verworfen */
   projectSkills?: Pick<ProjectSkills, "set">;
@@ -295,6 +300,10 @@ export class WorkerService {
       this.jobByRun.set(step.result.run.id, step.result.job.id);
       const override = await this.applyOverride(step.result);
       await this.deps.runAgents?.set(step.result.run.id, toRunAgentEntry(step.result.agentOptions, step.result.project.id, override)).catch((error: unknown) => this.deps.log.warn("run-agent.json: Modell des Laufs konnte nicht gemerkt werden", { message: error instanceof Error ? error.message : String(error) }));
+      if (this.deps.repos) {
+        const repos = await this.deps.repos.claimRepos(step.result.project).catch(() => []);
+        if (repos.length > 0) step.result.repos = repos;
+      }
       const mcpIds = step.result.agentOptions.mcpServers ?? [];
       if (mcpIds.length > 0 && this.deps.mcp) {
         const info = await this.deps.mcp.claimInfo(step.result.project.id, mcpIds).catch(() => []);
@@ -880,7 +889,7 @@ export class WorkerService {
             this.deps.log.warn("questions.json verworfen (Modus aus oder Rundengrenze erreicht) und kein gültiger Plan: Planungsfehler", { taskId: run.taskId });
           }
         }
-        const parsed = this.parsePlan(input.result?.plan);
+        const parsed = this.parsePlan(input.result?.plan, await this.repoPrefixes(tx, run.taskId));
         const planner = payload.data.planner;
         const variants = this.deps.planVariants;
         if (planner && variants) {
@@ -994,7 +1003,16 @@ export class WorkerService {
     });
   }
 
-  private parsePlan(plan: unknown): z.infer<typeof planResultSchema> {
+  /** Repo-IDs bei Projekten mit weiteren Repos (Entscheidung 0039); leer bei einem Repo */
+  private async repoPrefixes(tx: StorageProvider, taskId: Id): Promise<string[]> {
+    if (!this.deps.repos) return [];
+    const task = await tx.tasks.get(taskId);
+    const project = task ? await tx.projects.get(task.projectId) : undefined;
+    if (!project) return [];
+    return (await this.deps.repos.claimRepos(project).catch(() => [])).map((r) => r.id);
+  }
+
+  private parsePlan(plan: unknown, prefixes: readonly string[] = []): z.infer<typeof planResultSchema> {
     const parsed = planResultSchema.safeParse(plan);
     if (!parsed.success) {
       throw new ApiError(
@@ -1004,6 +1022,8 @@ export class WorkerService {
         parsed.error.issues.map((i) => `${i.path.join(".") || "(Wurzel)"}: ${i.message}`),
       );
     }
+    const prefixProblems = checkFilePrefixes(parsed.data.files, prefixes);
+    if (prefixProblems.length > 0) throw new ApiError(400, "invalid_request", "result.plan: files brauchen bei Projekten mit mehreren Repos den Präfix <repo-id>:", prefixProblems);
     return parsed.data;
   }
 

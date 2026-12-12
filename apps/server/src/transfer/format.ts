@@ -165,6 +165,8 @@ export const exportedProjectSchema = z.object({
   agents: z.array(z.record(z.unknown())).optional(),
   /** Externe MCP-Server des Projekts (Entscheidung 0037) ohne Geheimnisse: nur Verweise `secret:<name>`. Der Import prüft jeden Eintrag erneut. */
   mcpServers: z.array(z.record(z.unknown())).optional(),
+  /** Weitere Repos des Projekts (Entscheidung 0039, `repos.json`); fehlt bei älteren Exporten. Der Import prüft die Liste erneut. */
+  repos: z.array(z.record(z.unknown())).optional(),
   /** Zeitpunkt der letzten Abfrage des Ticketsystems (`since` in `intake.json`); nur mit Aufgaben */
   intakeSince: z.string().optional(),
   tasks: z.array(exportedTaskSchema).optional(),

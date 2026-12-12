@@ -27,6 +27,7 @@ import { type RunView } from "./views.js";
 import { sameSha } from "./build-info.js";
 import { mountAgents } from "./agents-api.js";
 import { mountMcp, mountMcpWorker } from "./mcp-api.js";
+import { MAX_EXTRA_REPOS, mainRepoId, ReposProblem } from "./project-repos.js";
 import { mountSkills } from "./skills-api.js";
 import { STAND } from "./skill-collection.js";
 import { SKILL_NAME } from "./settings.js";
@@ -720,6 +721,27 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor, annot
   // ---- Agenten (Entscheidung 0036, Baustein A)
   mountAgents(api, quine, actorOf);
   mountMcp(api, quine, actorOf);
+  // Weitere Repos des Projekts (Entscheidung 0039, Baustein A); nur Admin, die Web-UI folgt mit Baustein C
+  api.get("/projects/:id/repos", async (c) => {
+    const id = c.req.param("id");
+    const project = await storage.projects.get(id);
+    if (!project) throw notFound("Projekt", id);
+    return c.json({ projectId: id, mainRepoId: mainRepoId(project.repoUrl), repos: await quine.repos.list(id), limit: MAX_EXTRA_REPOS });
+  });
+  api.put("/projects/:id/repos", async (c) => {
+    const id = c.req.param("id");
+    const project = await storage.projects.get(id);
+    if (!project) throw notFound("Projekt", id);
+    const body = await readBody(c, z.object({ repos: z.array(z.record(z.unknown())) }).strict());
+    try {
+      const repos = await quine.repos.replace(project, body.repos);
+      quine.log.info("Weitere Repos gespeichert", { projectId: id, count: repos.length, by: actorOf(c).id });
+      return c.json({ projectId: id, mainRepoId: mainRepoId(project.repoUrl), repos, limit: MAX_EXTRA_REPOS });
+    } catch (error) {
+      if (error instanceof ReposProblem) throw new ApiError(400, "repos_invalid", error.message, { problems: error.problems });
+      throw error;
+    }
+  });
   mountSkills(api, quine, actorOf);
 
   // ---- Projekte

@@ -190,6 +190,8 @@ export const ROUTE_RIGHTS: Readonly<Record<string, Right | "public">> = {
   "GET /api/mcp-templates": "settings.manage",
   "PUT /api/mcp-templates/:tid": "settings.manage",
   "DELETE /api/mcp-templates/:tid": "settings.manage",
+  "GET /api/projects/:id/repos": "settings.manage",
+  "PUT /api/projects/:id/repos": "settings.manage",
   "GET /api/projects/:id/mcp-servers": "settings.manage",
   "PUT /api/projects/:id/mcp-servers/:sid": "settings.manage",
   "DELETE /api/projects/:id/mcp-servers/:sid": "settings.manage",
@@ -328,6 +330,7 @@ export const UI_ACTION_EXCEPTIONS: Readonly<Record<string, string>> = {
   "POST /api/views/saved": "jeder angemeldete Benutzer darf eigene Ansichten speichern (kein Projektdatenzugriff)",
   "PATCH /api/views/saved/:id": "jeder angemeldete Benutzer darf eigene Ansichten ändern",
   "DELETE /api/views/saved/:id": "jeder angemeldete Benutzer darf eigene Ansichten löschen",
+  "PUT /api/projects/:id/repos": "nur Admin; Verwaltung der weiteren Repos kommt mit der Web-UI (Entscheidung 0039, Baustein C)",
 };
 
 const accessOf = (route: string): Access => ROUTE_ACCESS[route] ?? "admin";

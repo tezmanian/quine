@@ -137,7 +137,28 @@ export const LABEL_INSTRUCTIONS = [
 export const LATE_PLAN_NOTE = "Dieser Plan wurde nachträglich gesendet; Labels, die vorher gesetzt wurden, gelten nicht – Entscheidung bitte neu setzen.";
 
 /** `clarified`: Plan beruht auf einer Klärung im Ticket; `lateNote`: zusätzlicher Absatz nach der Überschrift (nachgeholter Kommentar). */
-export function planComment(plan: Plan, task: Pick<Task, "id">, webPublicUrl: string, labelDecision = false, reviews = "", clarified = false, lateNote = ""): string {
+/** Schritt mit Repo-Angabe am Anfang: `[web, api] Text` (Entscheidung 0039); Ergebnis: IDs der genannten Repos */
+export function stepRepos(step: string): string[] {
+  const m = /^\s*\[([a-z0-9-]{1,20}(?:\s*,\s*[a-z0-9-]{1,20})*)\]/.exec(step);
+  return m === null ? [] : (m[1] as string).split(",").map((s) => s.trim());
+}
+
+/** Dateien und Schritte je Repo (Abschnitte); Dateien ohne bekannten Präfix stehen unter „Sonstige“. Nur bei Projekten mit mehreren Repos. */
+export function repoSections(plan: Pick<Plan, "steps" | "files">, repos: readonly string[]): string {
+  const sections: string[] = [];
+  const rest: string[] = [];
+  for (const id of repos) {
+    const files = plan.files.filter((f) => f.startsWith(`${id}:`)).map((f) => f.slice(id.length + 1));
+    const steps = plan.steps.map((s, i) => (stepRepos(s).includes(id) ? i + 1 : 0)).filter((n) => n > 0);
+    if (files.length === 0 && steps.length === 0) continue;
+    sections.push(`#### Repo \`${id}\`\n\nSchritte: ${steps.length === 0 ? "–" : steps.join(", ")}\n\nDateien:\n${list(files, false)}`);
+  }
+  for (const f of plan.files) if (!repos.some((id) => f.startsWith(`${id}:`))) rest.push(f);
+  if (rest.length > 0) sections.push(`#### Sonstige\n\n${list(rest, false)}`);
+  return sections.join("\n\n");
+}
+
+export function planComment(plan: Plan, task: Pick<Task, "id">, webPublicUrl: string, labelDecision = false, reviews = "", clarified = false, lateNote = "", repos: readonly string[] = []): string {
   const url = `${webPublicUrl.replace(/\/+$/, "")}/tasks/${task.id}`;
   // Hat die Planprüfung den Plan automatisch freigegeben (Entscheidung 0029 C), gibt es nichts mehr zu entscheiden.
   const byReviewers = plan.approval?.by === "system" && plan.approval.decision === "approved";
@@ -150,7 +171,7 @@ export function planComment(plan: Plan, task: Pick<Task, "id">, webPublicUrl: st
   const content = [
     `### Zusammenfassung\n\n${summary === "" ? "–" : summary}`,
     `### Schritte\n\n${list(plan.steps, true)}`,
-    `### Betroffene Dateien\n\n${list(plan.files, false)}`,
+    `### Betroffene Dateien\n\n${repos.length > 0 ? repoSections(plan, repos) || "–" : list(plan.files, false)}`,
     `### Tests\n\n${list(plan.tests, false)}`,
     `### Risiken\n\n${list(plan.risks, false)}`,
     ...(reviews.trim() === "" ? [] : [`### Bewertungen der Prüfer\n\n${reviews}`]),
