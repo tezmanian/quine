@@ -14,8 +14,8 @@ import { AGENT_MODEL_PATTERN, MAX_PROMPT_LENGTH, validateSkillList } from "./set
 export const AGENT_ROLE_IDS = ["planner", "plan-critic", "answerer", "implementer", "ci-fixer", "conflict-resolver", "reviewer", "learner"] as const;
 export type AgentRoleId = (typeof AGENT_ROLE_IDS)[number];
 
-/** Rollen, deren Agenten parallel laufen (Schwerpunkt Pflicht, sobald es mehrere gibt) */
-export const PARALLEL_ROLES: readonly AgentRoleId[] = ["plan-critic", "answerer", "reviewer"];
+/** Rollen, deren Agenten parallel laufen (Schwerpunkt Pflicht, sobald es mehrere gibt); mehrere Planer schreiben Varianten (Baustein C) */
+export const PARALLEL_ROLES: readonly AgentRoleId[] = ["planner", "plan-critic", "answerer", "reviewer"];
 /** Rollen mit Ausweichen: der erste aktive Agent baut, bei Limit/Zeit/Fehler der nächste */
 export const FALLBACK_ROLES: readonly AgentRoleId[] = ["implementer", "ci-fixer", "conflict-resolver", "learner"];
 /** Pflichtrollen (Reviewer nur, solange `review.agent` ≠ `off`) */

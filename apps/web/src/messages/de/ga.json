@@ -250,6 +250,26 @@
       "accepted": "Von den Prüfern angenommen; ein Mensch gibt frei.",
       "human": "Mensch nötig, weil: {reasons}",
       "humanDefault": "keine automatische Freigabe möglich"
+    },
+    "planVariants": {
+      "title": "Varianten der Planer",
+      "intro": "{count} Planer haben je einen eigenen Plan geschrieben; die Prüfer haben alle bewertet. Die beste Variante steht oben als Plan zur Freigabe.",
+      "collecting": "Planer {number} von {of} plant",
+      "reviewing": "Die Varianten werden bewertet",
+      "variant": "Variante {number}",
+      "rank": "Platz {rank}",
+      "planner": "Planer: {name}",
+      "plannerFocus": "Planer: {name} ({focus})",
+      "score": "Ø {score} Punkte",
+      "unrated": "nicht bewertet",
+      "passed": "von allen Prüfern bestanden",
+      "notPassed": "nicht von allen bestanden",
+      "chosen": "zur Freigabe",
+      "content": "Planinhalt anzeigen",
+      "critics": "Bewertungen",
+      "noReviews": "keine Bewertungen",
+      "approve": "Diese Variante freigeben",
+      "confirm": "Diese Variante statt der besten freigeben? Der offene Plan wird als „andere Variante gewählt“ abgelehnt."
     }
   }
 }
