@@ -257,9 +257,9 @@ export class TaskService {
 
   /** Merkt die Abweichung nach gelungenem Übergang (leer löscht eine alte); ein Fehler beim Speichern ändert den Übergang nicht. */
   private async saveOverride(taskId: Id, override: RawOverride | undefined): Promise<void> {
-    if (override === undefined || !this.deps.runOverrides) return;
+    if (!this.deps.runOverrides) return;
     try {
-      await this.deps.runOverrides.set(taskId, cleanOverride(override));
+      await this.deps.runOverrides.set(taskId, cleanOverride(override ?? {}));
     } catch (error) {
       this.deps.log.warn("run-override.json: Abweichung konnte nicht gespeichert werden", { taskId, message: (error instanceof Error ? error.message : String(error)).split("\n")[0] });
     }

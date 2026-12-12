@@ -109,6 +109,17 @@ describe("retry/request-changes mit override", () => {
     expect(stored(h)[t.id]).toMatchObject({ model: "m2" });
   });
 
+  it("Übergang ohne override löscht eine unverbrauchte Abweichung", async () => {
+    const h = await setup();
+    const p = await h.project();
+    const t = await failed(h, p.id);
+    await h.api("POST", `/api/tasks/${t.id}/retry`, { override: { model: "m1" } });
+    expect(stored(h)[t.id]).toMatchObject({ model: "m1" });
+    expect((await h.api("POST", `/api/tasks/${t.id}/cancel`, {})).status).toBe(200);
+    expect((await h.api("POST", `/api/tasks/${t.id}/retry`)).status).toBe(200);
+    expect(stored(h)[t.id]).toBeUndefined();
+  });
+
   it("Ticket- und PR-Kommentare nennen den Modellnamen nicht", async () => {
     const h = await setup();
     const p = await h.project({ automation: "semi-auto" });
