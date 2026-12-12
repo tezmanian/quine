@@ -9,6 +9,14 @@ export class TrackerError extends Error {
   }
 }
 
+/** Die Funktion gibt es bei diesem Repo nicht (z. B. Issue Types oder Status in der Public Preview): kein Fehler der Anfrage, die Funktion ist aus. */
+export class UnsupportedError extends TrackerError {
+  constructor(message: string, status?: number) {
+    super(message, status);
+    this.name = "UnsupportedError";
+  }
+}
+
 export interface RepoRef {
   owner: string;
   repo: string;

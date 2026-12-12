@@ -31,6 +31,10 @@
     "reason": {
       "paused-project": "Das Projekt ist pausiert.",
       "paused-task": "Die Aufgabe ist pausiert.",
+      "outside-hours-plan": "Außerhalb der Betriebszeit (Planung).",
+      "outside-hours-plan-next": "Außerhalb der Betriebszeit (Planung), nächstes Fenster {next}.",
+      "outside-hours-build": "Außerhalb der Betriebszeit (Bau).",
+      "outside-hours-build-next": "Außerhalb der Betriebszeit (Bau), nächstes Fenster {next}.",
       "worker-not-assigned": "Kein zugewiesener Worker erreichbar (erlaubt: {workers}).",
       "project-limit": "Das Projekt hat sein Limit gleichzeitiger Läufe erreicht ({running} von {max}).",
       "agent-limit": "Limit des Agenten erreicht.",

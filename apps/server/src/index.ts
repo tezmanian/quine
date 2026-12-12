@@ -11,3 +11,4 @@ export { taskView, taskViews, type TaskView, type BlockedBy } from "./views.js";
 export type { ClaimResult } from "./worker-service.js";
 export { PullRequests, ScmRegistry, latestPullRequest, pullRequestBody, type PullRequestRef } from "./pull-requests.js";
 export { Intake, TrackerRegistry, trackerProjectFromRepoUrl } from "./intake.js";
+export { CapabilityCache, auditedTrackerExtensions, trackerExtensions, type AuditedTracker, type TrackerCapabilities, type TrackerExtensions } from "./tracker-extensions.js";
