@@ -23,6 +23,8 @@ import type { RunHistory } from "../run-history.js";
 import type { AgentStore } from "../agents.js";
 import type { SettingsService } from "../settings.js";
 import { EXPORT_FORMAT, EXPORT_VERSION, MAX_EXPORT_BYTES, type ExportRequest, type Included } from "./format.js";
+import type { SkillStore } from "../skill-collection.js";
+import { fileHash, treeHash, validateSkillTree } from "../skill-validate.js";
 import { SecretScan, buildNamedSecrets, type KnownSecret, type NamedSecret } from "./secrets.js";
 
 /** Zahl der Einträge je Bereich, fürs Log und für den Aufrufer. */
@@ -45,6 +47,8 @@ export interface ExportResult {
   bytes: number;
   included: Included[];
   counts: ExportCounts;
+  /** Skills der Sammlung, die der Export ausgelassen hat (Prüfung nicht bestanden), mit Grund */
+  skippedSkills: { name: string; reason: string }[];
   remove(): Promise<void>;
 }
 
@@ -53,6 +57,8 @@ export interface ExportDeps {
   settings: Pick<SettingsService, "exportValues">;
   /** Agenten (Entscheidung 0036); fehlt = keine Agenten im Export */
   agents?: Pick<AgentStore, "exportDefaults" | "projectAgents">;
+  /** Skill-Sammlung (Entscheidung 0036 D); fehlt = keine Skills im Export */
+  skills?: Pick<SkillStore, "list" | "readTree">;
   plugins: Pick<PluginAdmin, "exportConfigs">;
   history: Pick<RunHistory, "readLines">;
   patches: Pick<PatchStore, "info" | "read" | "maxBytes">;
@@ -194,6 +200,7 @@ export class ExportService {
         );
       }
       const date = this.deps.now().toISOString().slice(0, 10);
+      if (written.skippedSkills.length > 0) log.warn("Export: Skills ausgelassen, die Prüfung nicht bestanden haben", { skills: written.skippedSkills.map((k) => k.name) });
       log.info("Export erstellt", { von: actor.id, name: actor.displayName, bereiche: written.included, eintraege: written.counts, gepackteBytes: bytes });
       return {
         file,
@@ -201,6 +208,7 @@ export class ExportService {
         bytes,
         included: written.included,
         counts: written.counts,
+        skippedSkills: written.skippedSkills,
         remove: () => rm(file, { force: true }),
       };
     } catch (error) {
@@ -225,10 +233,11 @@ export class ExportService {
     projects: readonly Project[],
     known: readonly NamedSecret[],
     scope: { users: boolean },
-  ): Promise<{ included: Included[]; counts: ExportCounts; hits: Set<string> }> {
+  ): Promise<{ included: Included[]; counts: ExportCounts; hits: Set<string>; skippedSkills: { name: string; reason: string }[] }> {
     const { deps } = this;
     const counts: ExportCounts = { projects: 0, tasks: 0, plans: 0, runs: 0, patches: 0, eventLines: 0, users: 0 };
     const hits = new Set<string>();
+    const skippedSkills: { name: string; reason: string }[] = [];
     const included: Included[] = [];
     if (projects.length > 0) included.push("projects");
     if (request.projects.some((p) => p.tasks === true)) included.push("tasks");
@@ -242,7 +251,15 @@ export class ExportService {
     await w(`{"format":${json(EXPORT_FORMAT)},"version":${EXPORT_VERSION},"exportedAt":${json(deps.now().toISOString())},"source":${json({ quineVersion: deps.quineVersion })},"included":${json(included)}`);
 
     const values = await deps.settings.exportValues();
-    if (request.global === true) await w(`,"global":${json({ settings: values.global, workers: values.workers, ...(deps.agents ? { agents: deps.agents.exportDefaults() } : {}) })}`);
+    if (request.global === true) {
+      await w(`,"global":${json({ settings: values.global, workers: values.workers, ...(deps.agents ? { agents: deps.agents.exportDefaults() } : {}) }).slice(0, -1)}`);
+      if (deps.skills) {
+        await w(`,"skills":[`);
+        await this.writeSkills(out, deps.skills, skippedSkills);
+        await w("]");
+      }
+      await w("}");
+    }
     if (request.plugins === true) {
       const text = json(deps.plugins.exportConfigs());
       const scan = new SecretScan(known);
@@ -268,7 +285,34 @@ export class ExportService {
       await w("}");
     }
     await w("]}\n");
-    return { included, counts, hits };
+    return { included, counts, hits, skippedSkills };
+  }
+
+  /** Aktuelle Stände der Sammlung; ein Skill, der die Prüfung des Uploads nicht besteht (z. B. Zugangsdaten), wird ausgelassen */
+  private async writeSkills(out: GzipFile, skills: NonNullable<ExportDeps["skills"]>, skipped: { name: string; reason: string }[]): Promise<void> {
+    let first = true;
+    for (const summary of await skills.list()) {
+      try {
+        const files = await skills.readTree(summary.name, summary.stand);
+        const check = validateSkillTree(files, { expectedName: summary.name });
+        if (!check.ok) {
+          skipped.push({ name: summary.name, reason: check.errors.join("; ").slice(0, 300) });
+          continue;
+        }
+        const entry = {
+          name: summary.name,
+          stand: summary.stand,
+          source: summary.source,
+          ...(summary.git ? { git: summary.git } : {}),
+          hash: treeHash(files),
+          files: files.map((f) => ({ path: f.path, mode: ((f.mode ?? 0) & 0o111) !== 0 ? 0o755 : 0o644, sha256: fileHash(f.data), dataBase64: f.data.toString("base64") })),
+        };
+        await out.write(`${first ? "" : ","}${JSON.stringify(entry)}`);
+        first = false;
+      } catch (error) {
+        skipped.push({ name: summary.name, reason: `nicht lesbar: ${error instanceof Error ? error.message : String(error)}`.slice(0, 300) });
+      }
+    }
   }
 
   private async writeTasks(out: GzipFile, project: Project, withEvents: boolean, known: readonly NamedSecret[], counts: ExportCounts, hits: Set<string>): Promise<void> {

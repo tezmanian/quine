@@ -905,6 +905,8 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
         "content-disposition": `attachment; filename="${result.name}"`,
         "x-content-type-options": "nosniff",
         "cache-control": "no-store",
+        // Skills der Sammlung, die der Export wegen der Prüfung ausgelassen hat (Namen sind `[a-z0-9-]`)
+        ...(result.skippedSkills.length > 0 ? { "x-quine-skipped-skills": result.skippedSkills.map((k) => k.name).join(",") } : {}),
       },
     });
   });
