@@ -7,11 +7,12 @@ import { PRIORITIES, STATUS_GROUP_KEYS, projectTasksHref, type ProjectTaskParams
 import type { Project } from "@/lib/types";
 
 /** Rahmen der Filterleiste: GET-Formular, Felder als Kinder; Sortierung bleibt über versteckte Felder, `page` fällt weg (zurück auf Seite 1). */
-async function FilterBar({ action, testId, ariaLabel, sort, resetHref, children }: { action: string; testId: string; ariaLabel: string; sort?: { sort: string; dir: string }; resetHref: string; children: ReactNode }) {
+async function FilterBar({ action, testId, ariaLabel, sort, resetHref, hidden, children }: { action: string; testId: string; ariaLabel: string; sort?: { sort: string; dir: string }; resetHref: string; hidden?: Record<string, string> | undefined; children: ReactNode }) {
   const { t } = await getT();
   return (
     <form method="get" action={action} className="flex flex-wrap items-end gap-3" data-testid={testId} role="search" aria-label={ariaLabel}>
       {children}
+      {hidden && Object.entries(hidden).map(([name, value]) => <input key={name} type="hidden" name={name} value={value} />)}
       {sort && <input type="hidden" name="sort" value={sort.sort} />}
       {sort && <input type="hidden" name="dir" value={sort.dir} />}
       <button type="submit" className="h-10 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground">
@@ -29,7 +30,7 @@ export async function ArchiveFilters({ params, projects }: { params: ArchivePara
   const { t } = await getT();
   const sorted = params.sort !== "updatedAt" || params.dir !== "desc";
   return (
-    <FilterBar action="/tasks" testId="archive-filters" ariaLabel={t("ga.archive.filtersAria")} {...(sorted ? { sort: params } : {})} resetHref={archiveHref({})}>
+    <FilterBar action="/tasks" testId="archive-filters" ariaLabel={t("ga.archive.filtersAria")} {...(sorted ? { sort: params } : {})} resetHref={archiveHref({ noDefault: true })} hidden={params.noDefault ? { view: "none" } : undefined}>
       <label className="space-y-1 text-xs font-medium text-muted-foreground">
         {t("ga.archive.search")}
         <Input type="search" name="q" defaultValue={params.q ?? ""} placeholder={t("ga.archive.searchPlaceholder")} className="w-56" data-testid="archive-q" />

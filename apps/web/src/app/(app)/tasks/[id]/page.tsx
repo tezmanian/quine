@@ -4,6 +4,8 @@ import { WorkerAssignmentHint } from "@/components/worker-assignment-hint";
 import { notFound } from "next/navigation";
 import { JobRuntime } from "@/components/job-runtime";
 import { LastRun } from "@/components/last-run";
+import { TaskViewNav } from "@/components/task-view-nav";
+import { parseTaskView, sectionId, type TaskSection } from "@/lib/task-view-params";
 import { ClarificationPanel } from "@/components/clarification-panel";
 import { LiveRefresh } from "@/components/live-refresh";
 import { OlderPlan, PlanCard } from "@/components/plan-card";
@@ -42,7 +44,8 @@ const chipClass = "inline-flex items-center rounded-md px-2 py-0.5 text-xs font-
 /** Stati, in denen die Aufgabe auf einen Job wartet (nur dann zählt der Hinweis „Kein zugewiesener Worker erreichbar“) */
 const WAITING_FOR_WORKER: ReadonlySet<string> = new Set(["planning", "queued", "in-review"]);
 
-export default async function TaskPage({ params }: { params: Promise<{ id: string }> }) {
+/** Aufgabenseite. Lauf und Abschnitt (`?run=`, `?section=log|plan|review`) stehen in der URL; ein fremder Lauf wird verworfen. */
+export default async function TaskPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams?: Promise<Record<string, string | string[] | undefined>> }) {
   const ctx = await getT();
   const { t, format, locale } = ctx;
   const { id } = await params;
@@ -92,6 +95,8 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
   const external = task.externalBlockers ?? [];
   const waiting = task.blockedBy.length > 0 || external.length > 0;
   const creator = task.createdBy !== undefined && task.createdBy !== "" ? (task.createdByName ?? displayUser(task.createdBy, names)) : undefined;
+  const view = parseTaskView((await searchParams) ?? {}, runs.map((r) => r.id));
+  const sections: TaskSection[] = [...(runs.length > 0 ? (["log"] as const) : []), ...(plans.length > 0 ? (["plan"] as const) : []), ...(reviews.length > 0 ? (["review"] as const) : [])];
   const logRuns = runs.map((r) => ({ id: r.id, phase: r.phase, status: r.status, patch: r.patch, model: r.model, effort: r.effort }));
   const chip = statusChip(task.status);
   // Läuft ein Job der Aufgabe, steht er in den Details (Meldung des Workers, höchstens 60 s alt).
@@ -164,7 +169,9 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
 
       <div className="grid gap-6 min-[1100px]:grid-cols-[minmax(0,1fr)_320px]">
         <div className="min-w-0 space-y-6">
+          {sections.length > 0 && <TaskViewNav taskId={id} runs={runs.map((r) => ({ id: r.id, phase: r.phase, status: r.status }))} view={view} sections={sections} />}
           {clarification && <ClarificationPanel taskId={id} view={clarification} status={task.status} />}
+          <div id={sectionId("plan")} className="scroll-mt-4 space-y-6">
           {current ? <PlanCard taskId={id} plan={current} review={planReview} number={plans.length} createdAt={times.get(current.id)} status={task.status} sourceKind={task.source.kind} /> : <p className="text-sm text-muted-foreground">{t("task.noPlan")}</p>}
           {older.length > 0 && (
             <section className="space-y-2" aria-label={t("task.olderPlans")}>
@@ -175,13 +182,15 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
             </section>
           )}
 
-          <section className="space-y-2" aria-label={t("task.lastRun")}>
+          </div>
+
+          <section id={sectionId("log")} className="scroll-mt-4 space-y-2" aria-label={t("task.lastRun")}>
             <h2 className="text-sm font-semibold">{t("task.lastRun")}</h2>
-            <LastRun taskId={id} runs={logRuns} />
+            <LastRun taskId={id} runs={logRuns} {...(view.run ? { runId: view.run } : {})} />
           </section>
 
           {(runs.some(showsPatch) || reviews.length > 0 || runs.some((r) => r.summary)) && (
-            <section className="space-y-3" aria-label={t("task.results")}>
+            <section id={sectionId("review")} className="scroll-mt-4 space-y-3" aria-label={t("task.results")}>
               {runs.filter(showsPatch).map((r) => (
                 <RunPatch key={r.id} taskId={id} run={r} />
               ))}

@@ -90,7 +90,7 @@ export function useRunLog(runs: LogRun[]): RunLogState {
 }
 
 /** Live-Log der Läufe einer Aufgabe; darüber je Lauf die geänderten Dateien, jede nur einmal (Entscheidung 0010, Punkt 6). */
-export function LiveLog({ taskId, runs, log }: { taskId: string; runs: LogRun[]; log: RunLogState }) {
+export function LiveLog({ taskId, runs, log, selectedRunId }: { taskId: string; runs: LogRun[]; log: RunLogState; selectedRunId?: string }) {
   const t = useT();
   const locale = useLocale();
   const timeZone = useTimeZone();
@@ -108,7 +108,7 @@ export function LiveLog({ taskId, runs, log }: { taskId: string; runs: LogRun[];
         const agent = agentLabel(run, t);
         const overridden = overrideBadge(run, t);
         return (
-          <div key={run.id} data-testid={`run-${run.phase}`} className="space-y-1">
+          <div key={run.id} data-testid={`run-${run.phase}`} data-selected={run.id === selectedRunId ? "true" : undefined} className={`space-y-1 ${run.id === selectedRunId ? "rounded-md ring-2 ring-blue-500 ring-offset-2" : ""}`}>
             <h3 className="text-sm font-medium">
               {phaseLabel(run.phase, t)}{" "}
               <Badge variant="outline">{runStatusLabel(run.status, t)}</Badge>{" "}
