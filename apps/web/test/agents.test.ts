@@ -37,7 +37,7 @@ describe("Rollen und Gruppenart", () => {
     expect(groupKind("plan-critic")).toBe("parallel");
     expect(groupKind("implementer")).toBe("fallback");
     expect(groupKind("learner")).toBe("fallback");
-    expect(groupKind("planner")).toBe("single");
+    expect(groupKind("planner")).toBe("parallel");
     expect(groups.find((g) => g.role === "planner")?.required).toBe(true);
     expect(groups.find((g) => g.role === "reviewer")?.required).toBe(false);
     // Reihenfolge innerhalb der Rolle bleibt die der Liste
@@ -242,5 +242,12 @@ describe("historyLine (Verlauf eines Agenten)", () => {
     expect(historyLine(e({ length: 123 }), ctxDe)).toContain("geändert (Prompt, 123 Zeichen)");
     expect(historyLine(e({ action: "reset" }), ctxEn)).toContain("removed or reset");
     expect(historyLine(e({}), ctxDe)).toContain("geändert");
+  });
+});
+
+describe("Planer als parallele Rolle (Varianten, Entscheidung 0036 C)", () => {
+  it("Schwerpunkt ist Pflicht, sobald es mehrere aktive Planer gibt", () => {
+    expect(focusRequired("planner", 0)).toBe(false);
+    expect(focusRequired("planner", 1)).toBe(true);
   });
 });
