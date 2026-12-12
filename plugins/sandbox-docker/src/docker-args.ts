@@ -140,10 +140,12 @@ export function sandboxRunArgs(o: SandboxRunOptions): string[] {
     "--cpus",
     o.cpus,
     ...(o.readOnlyRootfs ? ["--read-only"] : []),
+    // Docker hängt tmpfs sonst mit noexec ein. Werkzeuge (npx, esbuild, vitest-Worker, Test-Fakes) legen
+    // dort Binärdateien/Skripte ab und starten sie. exec ist kein Rechtegewinn: nosuid, cap-drop ALL, no-new-privileges.
     "--tmpfs",
-    "/tmp:rw,nosuid,size=1g,mode=1777",
+    "/tmp:rw,nosuid,exec,size=1g,mode=1777",
     "--tmpfs",
-    `${SANDBOX_HOME}:rw,nosuid,size=1g,mode=0700,uid=${uid},gid=${gid}`,
+    `${SANDBOX_HOME}:rw,nosuid,exec,size=1g,mode=0700,uid=${uid},gid=${gid}`,
     ...env("HOME", SANDBOX_HOME),
     // Der Ordner gehört einem anderen Benutzer als dem im Container: Git soll ihn trotzdem benutzen.
     ...env("GIT_CONFIG_COUNT", "1"),

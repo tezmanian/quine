@@ -267,3 +267,19 @@ describe("Tests im Review (Ende-zu-Ende)", () => {
     expect(reviewResult(s)?.notice).toContain("Tests (custom): ok");
   });
 });
+
+describe("Review-Prompt: Hinweis zu eigenen Testversuchen", () => {
+  const skippedRun: ReviewTestRun = { mode: "changed", status: "skipped", command: "", reason: "Vorbereitung nicht gelaufen", tail: "", durationMs: 0 };
+  it("ohne Testergebnis und ohne Abhängigkeiten: nicht probieren, auf runTests/CI verweisen", () => {
+    const p = reviewPrompt(task, [], review, undefined, "n".repeat(24), "none");
+    expect(p).toContain("do not try to run tests yourself");
+    expect(p).toContain("review.runTests");
+  });
+  it("bei skipped: nicht erneut versuchen", () => {
+    const p = reviewPrompt(task, [], review, undefined, "n".repeat(24), "none", undefined, skippedRun);
+    expect(p).toContain("skipped the tests");
+  });
+  it("mit installierten Abhängigkeiten und ohne Testlauf: kein Verbot", () => {
+    expect(reviewPrompt(task, [], review, undefined, "n".repeat(24), "ok")).not.toContain("do not try to run tests yourself");
+  });
+});

@@ -1,0 +1,186 @@
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { http, HttpResponse } from "msw";
+import { setupServer } from "msw/node";
+import type { Logger } from "@quine/plugin-sdk";
+import { GithubIssuesProvider, TrackerError, UnsupportedError } from "../src/index.js";
+
+const TOKEN = "ghp_geheimes_test_token_123";
+const API = "https://api.github.com/repos/acme/widgets";
+const quiet: Logger = { debug() {}, info() {}, warn() {}, error() {} };
+
+interface Seen {
+  method: string;
+  path: string;
+  body: unknown;
+}
+const seen: Seen[] = [];
+const server = setupServer();
+beforeAll(() => server.listen({ onUnhandledFrame: "error" }));
+afterEach(() => {
+  server.resetHandlers();
+  seen.length = 0;
+});
+afterAll(() => server.close());
+
+async function rec(request: Request): Promise<void> {
+  const text = await request.clone().text();
+  seen.push({ method: request.method, path: new URL(request.url).pathname.replace("/repos/acme/widgets", ""), body: text === "" ? undefined : JSON.parse(text) });
+}
+const provider = () => new GithubIssuesProvider({ secrets: async (n) => (n === "GITHUB_TOKEN" ? TOKEN : undefined), log: quiet });
+const types = [{ id: 1, name: "Task" }, { id: 2, name: "Bug" }];
+const statuses = [
+  { id: "a", name: "Todo", category: "todo" },
+  { id: "b", name: "Done", category: "done" },
+];
+const get = (path: string, status: number, data: unknown) =>
+  http.get(`${API}${path}`, async ({ request }) => {
+    await rec(request);
+    return HttpResponse.json(data as object, { status });
+  });
+const send = (method: "post" | "patch", path: string, status: number, data: unknown = {}) =>
+  http[method](`${API}${path}`, async ({ request }) => {
+    await rec(request);
+    return HttpResponse.json(data as object, { status });
+  });
+
+describe("capabilities", () => {
+  it("meldet Typen und Status, wenn die Endpunkte antworten", async () => {
+    server.use(get("/issue-types", 200, types), get("/planning-statuses", 200, statuses));
+    expect(await provider().capabilities("acme/widgets")).toEqual({ createIssue: true, subIssues: true, blockers: true, issueTypes: true, nativeStatus: true });
+  });
+  it("404 auf die Listen heißt nicht vorhanden", async () => {
+    server.use(get("/issue-types", 404, { message: "Not Found" }), get("/planning-statuses", 404, { message: "Not Found" }));
+    const c = await provider().capabilities("acme/widgets");
+    expect(c).toMatchObject({ issueTypes: false, nativeStatus: false, createIssue: true });
+  });
+  it("401 ist ein Fehler ohne Token im Text", async () => {
+    server.use(get("/issue-types", 401, { message: `Bad credentials ${TOKEN}` }), get("/planning-statuses", 200, statuses));
+    const error = await provider().capabilities("acme/widgets").catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(TrackerError);
+    expect((error as Error).message).not.toContain(TOKEN);
+    expect((error as TrackerError).status).toBe(401);
+  });
+});
+
+describe("Listen", () => {
+  it("listIssueTypes und listNativeStatuses", async () => {
+    server.use(get("/issue-types", 200, types), get("/planning-statuses", 200, statuses));
+    expect(await provider().listIssueTypes("acme/widgets")).toEqual([{ name: "Task" }, { name: "Bug" }]);
+    expect(await provider().listNativeStatuses("acme/widgets")).toEqual([
+      { name: "Todo", category: "todo" },
+      { name: "Done", category: "done" },
+    ]);
+  });
+  it("404 ⇒ leere Liste, 403 ⇒ Fehler", async () => {
+    server.use(get("/issue-types", 404, {}), get("/planning-statuses", 403, { message: "forbidden" }));
+    expect(await provider().listIssueTypes("acme/widgets")).toEqual([]);
+    await expect(provider().listNativeStatuses("acme/widgets")).rejects.toMatchObject({ status: 403 });
+  });
+});
+
+describe("createIssue", () => {
+  const created = { number: 7, html_url: "https://github.com/acme/widgets/issues/7" };
+  it("legt Labels an, löst den Meilenstein per Titel auf und setzt den Typ", async () => {
+    server.use(
+      get("/labels/neu", 404, {}),
+      send("post", "/labels", 201),
+      get("/milestones", 200, [{ number: 3, title: "v1" }]),
+      get("/issue-types", 200, types),
+      send("post", "/issues", 201, created),
+    );
+    const r = await provider().createIssue("acme/widgets", { title: "T", body: "B", labels: ["neu", "neu"], milestone: "v1", type: "bug" });
+    expect(r).toEqual({ externalId: "acme/widgets#7", url: created.html_url });
+    expect(seen.find((s) => s.method === "POST" && s.path === "/issues")?.body).toEqual({ title: "T", body: "B", labels: ["neu"], milestone: 3, type: "Bug" });
+  });
+  it("löst den Meilenstein per Nummer auf", async () => {
+    server.use(get("/milestones", 200, [{ number: 3, title: "v1" }]), send("post", "/issues", 201, created));
+    await provider().createIssue("acme/widgets", { title: "T", body: "", milestone: "3" });
+    expect((seen.find((s) => s.path === "/issues")?.body as { milestone: number }).milestone).toBe(3);
+  });
+  it("unbekannter Meilenstein ⇒ klarer Fehler, kein Issue", async () => {
+    server.use(get("/milestones", 200, [{ number: 3, title: "v1" }]));
+    await expect(provider().createIssue("acme/widgets", { title: "T", body: "", milestone: "v9" })).rejects.toThrow(/Meilenstein „v9“ nicht gefunden/);
+    expect(seen.some((s) => s.method === "POST")).toBe(false);
+  });
+  it("ohne Issue Types im Repo wird der Typ ausgelassen", async () => {
+    server.use(get("/issue-types", 404, {}), send("post", "/issues", 201, created));
+    await provider().createIssue("acme/widgets", { title: "T", body: "", type: "Bug" });
+    expect(seen.find((s) => s.path === "/issues")?.body).not.toHaveProperty("type");
+  });
+  it("unbekannter Typ ⇒ Fehler mit gültigen Namen", async () => {
+    server.use(get("/issue-types", 200, types));
+    await expect(provider().createIssue("acme/widgets", { title: "T", body: "", type: "Epic" })).rejects.toThrow(/gültig: Task, Bug/);
+  });
+  it("422 beim Anlegen ist ein echter Fehler", async () => {
+    server.use(send("post", "/issues", 422, { message: "Validation Failed" }));
+    const e = await provider().createIssue("acme/widgets", { title: "T", body: "" }).catch((x: unknown) => x);
+    expect(e).toBeInstanceOf(TrackerError);
+    expect(e).not.toBeInstanceOf(UnsupportedError);
+    expect((e as TrackerError).status).toBe(422);
+  });
+  it("403 ohne Token im Text", async () => {
+    server.use(send("post", "/issues", 403, { message: `no ${TOKEN}` }));
+    const e = (await provider().createIssue("acme/widgets", { title: "T", body: "" }).catch((x: unknown) => x)) as Error;
+    expect(e.message).toContain("403");
+    expect(e.message).not.toContain(TOKEN);
+  });
+  it("leerer Titel", async () => {
+    await expect(provider().createIssue("acme/widgets", { title: " ", body: "" })).rejects.toThrow(/title/);
+  });
+});
+
+describe("Sub-Issues und Blocker", () => {
+  it("addSubIssue liest die Id des Kindes und schreibt sie ans Elternticket", async () => {
+    server.use(get("/issues/2", 200, { id: 9002, number: 2 }), send("post", "/issues/1/sub_issues", 201));
+    await provider().addSubIssue("acme/widgets#1", "acme/widgets#2");
+    expect(seen.find((s) => s.method === "POST")).toMatchObject({ path: "/issues/1/sub_issues", body: { sub_issue_id: 9002 } });
+  });
+  it("addBlocker schreibt issue_id", async () => {
+    server.use(get("/issues/5", 200, { id: 9005, number: 5 }), send("post", "/issues/1/dependencies/blocked_by", 201));
+    await provider().addBlocker("acme/widgets#1", "acme/widgets#5");
+    expect(seen.find((s) => s.method === "POST")).toMatchObject({ path: "/issues/1/dependencies/blocked_by", body: { issue_id: 9005 } });
+  });
+  it("404/422 beim Schreiben sind echte Fehler", async () => {
+    server.use(get("/issues/2", 200, { id: 9002 }), send("post", "/issues/1/sub_issues", 422, { message: "Invalid" }), get("/issues/3", 404, { message: "Not Found" }));
+    await expect(provider().addSubIssue("acme/widgets#1", "acme/widgets#2")).rejects.toMatchObject({ status: 422 });
+    await expect(provider().addBlocker("acme/widgets#1", "acme/widgets#3")).rejects.toMatchObject({ status: 404 });
+  });
+  it("401/403 ohne Token im Text", async () => {
+    server.use(get("/issues/2", 403, { message: `x ${TOKEN}` }));
+    const e = (await provider().addSubIssue("acme/widgets#1", "acme/widgets#2").catch((x: unknown) => x)) as Error;
+    expect(e.message).not.toContain(TOKEN);
+  });
+  it("ungültige externalId", async () => {
+    await expect(provider().addSubIssue("acme/widgets", "acme/widgets#2")).rejects.toThrow(/externalId/);
+    await expect(provider().addBlocker("acme/widgets#1", "x#0")).rejects.toThrow(/externalId/);
+  });
+});
+
+describe("Typ und Status setzen", () => {
+  it("setIssueType patcht type mit dem Namen aus der Liste", async () => {
+    server.use(get("/issue-types", 200, types), send("patch", "/issues/4", 200));
+    await provider().setIssueType("acme/widgets#4", "bug");
+    expect(seen.find((s) => s.method === "PATCH")?.body).toEqual({ type: "Bug" });
+  });
+  it("unbekannter Typ nennt die gültigen Namen", async () => {
+    server.use(get("/issue-types", 200, types));
+    await expect(provider().setIssueType("acme/widgets#4", "Epic")).rejects.toThrow(/gültig: Task, Bug/);
+  });
+  it("404 auf der Liste ⇒ UnsupportedError", async () => {
+    server.use(get("/issue-types", 404, {}), get("/planning-statuses", 404, {}));
+    await expect(provider().setIssueType("acme/widgets#4", "Bug")).rejects.toBeInstanceOf(UnsupportedError);
+    await expect(provider().setNativeStatus("acme/widgets#4", "Done")).rejects.toBeInstanceOf(UnsupportedError);
+  });
+  it("setNativeStatus per Name und per Kategorie", async () => {
+    server.use(get("/planning-statuses", 200, statuses), send("patch", "/issues/4", 200));
+    await provider().setNativeStatus("acme/widgets#4", "todo");
+    await provider().setNativeStatus("acme/widgets#4", "Done");
+    expect(seen.filter((s) => s.method === "PATCH").map((s) => s.body)).toEqual([{ status: "Todo" }, { status: "Done" }]);
+  });
+  it("422 beim Schreiben ist ein echter Fehler", async () => {
+    server.use(get("/planning-statuses", 200, statuses), send("patch", "/issues/4", 422, { message: "Validation Failed" }));
+    const e = await provider().setNativeStatus("acme/widgets#4", "Done").catch((x: unknown) => x);
+    expect(e).not.toBeInstanceOf(UnsupportedError);
+    expect(e).toMatchObject({ status: 422 });
+  });
+});

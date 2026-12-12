@@ -181,6 +181,7 @@ export async function savePluginConfigAction(_prev: ActionState | undefined, for
     }
     const saved = await api.setPluginConfig(name, config);
     revalidatePath("/plugins");
+    revalidatePath(`/plugins/${name}`);
     if (adminCreated) return { ok: true, message: await tr("actions.savedWithAdmin") };
     return { ok: true, message: saved.restartRequired ? await tr("actions.savedRestart") : await tr("actions.saved") };
   } catch (error) {
@@ -857,6 +858,28 @@ export async function deleteSkillAction(_prev: SkillActionState | undefined, for
   }
   if (stand === "") redirect(skillsPath);
   return { ok: true, message: await tr("skills.actions.standDeleted") };
+}
+
+/** „Alle Jobs pausieren“ (nur Admin): keine neuen Jobs, laufende laufen fertig. */
+export async function pauseSystemAction(): Promise<ActionState> {
+  try {
+    await api.pauseSystem();
+  } catch (error) {
+    return await fail(error);
+  }
+  revalidatePath("/", "layout");
+  return { ok: true, message: await tr("actions.systemPaused") };
+}
+
+/** Globale Pause aufheben (nur Admin). */
+export async function resumeSystemAction(): Promise<ActionState> {
+  try {
+    await api.resumeSystem();
+  } catch (error) {
+    return await fail(error);
+  }
+  revalidatePath("/", "layout");
+  return { ok: true, message: await tr("actions.systemResumed") };
 }
 
 /* ---- Externe MCP-Server und Geheimnisse (Entscheidung 0037, Baustein B) ---- */

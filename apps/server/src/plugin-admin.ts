@@ -30,6 +30,12 @@ export interface PluginSummary {
   secrets?: { name: string; set: boolean }[];
   /** Nur bei auth-Plugins: eingeschaltet, wirksam, gibt es einen Admin (Aussperr-Schutz) */
   authStatus?: AuthStatus;
+  /** Eingeschaltet laut `plugins.json`; nur, wenn das Schema ein Feld `enabled` kennt (sonst fehlt es: keine Aussage) */
+  enabled?: boolean;
+  /** Die gespeicherte Konfiguration weicht von der aktiven ab: gilt erst nach einem Neustart */
+  restartRequired?: boolean;
+  /** Anzahl der Secrets, die das Plugin lesen darf und die nicht gesetzt sind (nur Zahl, nie Werte) */
+  secretsMissing?: number;
 }
 
 /** Zustand der auth-Plugins (Aussperr-Schutz); `hasAdmin` wird nach dem Anlegen des ersten Admins nachgeführt. */
@@ -123,7 +129,20 @@ export class PluginAdmin {
         if (caps !== undefined) base.capabilities = caps;
         if (m.configSchema !== undefined) base.configSchema = m.configSchema as Record<string, unknown>;
         const wanted = m.permissions.secrets ?? [];
-        if (wanted.length > 0) base.secrets = wanted.map((name) => ({ name, set: this.isSecretSet(name) }));
+        if (wanted.length > 0) {
+          base.secrets = wanted.map((name) => ({ name, set: this.isSecretSet(name) }));
+          base.secretsMissing = base.secrets.filter((s) => !s.set).length;
+        }
+        if (entry.status !== "failed") {
+          try {
+            const view = this.getConfig(m.name);
+            base.restartRequired = view.restartRequired;
+            const props = (m.configSchema as { properties?: Record<string, unknown> } | undefined)?.properties;
+            if (props && "enabled" in props) base.enabled = view.config["enabled"] === true;
+          } catch {
+            // Konfiguration nicht lesbar: keine Aussage
+          }
+        }
         if (m.extensionPoint === "auth" && this.authSetup) {
           const local = m.name === "@quine/plugin-auth-local";
           const enabled = local ? this.store.get(m.name)?.["enabled"] === true : wanted.every((name) => this.isSecretSet(name));

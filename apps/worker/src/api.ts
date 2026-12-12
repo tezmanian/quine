@@ -1,6 +1,7 @@
 import type { SkillDownload } from "./skills.js";
 import type { RepoInfo } from "./workspace-repos.js";
 import type { DiskReport } from "./disk.js";
+import type { HostReport } from "./host-stats.js";
 import type { SweepStats } from "./janitor.js";
 import type { NetCheckResult } from "./net-check.js";
 import type { LearningChanges } from "./learnings.js";
@@ -422,8 +423,8 @@ export class ServerApi {
    * Meldet die wirksamen Werte dieses Workers und holt die in der UI gesetzten Einstellungen
    * (`POST /worker/settings`, Entscheidung 0019 B). `null` = in der UI nicht gesetzt.
    */
-  async settings(workerId: string, effective: SettingsEffective, jobs?: RunningJobInfo[], sandboxNet?: NetCheckResult, extra: { disk?: DiskReport; sandboxCleanup?: SweepStats; buildSha?: string } = {}): Promise<SettingsReply> {
-    const res = await this.request("POST", "/worker/settings", { workerId, effective, ...(jobs ? { jobs } : {}), ...(sandboxNet ? { sandboxNet } : {}), ...(extra.disk ? { disk: extra.disk } : {}), ...(extra.sandboxCleanup ? { sandboxCleanup: extra.sandboxCleanup } : {}), ...(extra.buildSha ? { buildSha: extra.buildSha } : {}) });
+  async settings(workerId: string, effective: SettingsEffective, jobs?: RunningJobInfo[], sandboxNet?: NetCheckResult, extra: { disk?: DiskReport; host?: HostReport; sandboxCleanup?: SweepStats; buildSha?: string } = {}): Promise<SettingsReply> {
+    const res = await this.request("POST", "/worker/settings", { workerId, effective, ...(jobs ? { jobs } : {}), ...(sandboxNet ? { sandboxNet } : {}), ...(extra.disk ? { disk: extra.disk } : {}), ...(extra.host ? { host: extra.host } : {}), ...(extra.sandboxCleanup ? { sandboxCleanup: extra.sandboxCleanup } : {}), ...(extra.buildSha ? { buildSha: extra.buildSha } : {}) });
     return (res.json ?? {}) as SettingsReply;
   }
 
@@ -433,6 +434,14 @@ export class ServerApi {
    */
   async patch(jobId: string, lockToken: string, data: Uint8Array, timeoutMs: number = PATCH_UPLOAD_TIMEOUT_MS): Promise<void> {
     await this.request("POST", `/worker/jobs/${encodeURIComponent(jobId)}/patch`, data, { "content-type": "application/octet-stream", "x-quine-lock-token": lockToken }, timeoutMs);
+  }
+
+  /**
+   * Lädt die Artefakte eines build-Jobs hoch (`POST /worker/jobs/:id/artifacts`, roher Body `application/zip`, Sperr-Token im
+   * Header). Gleiches Zeitlimit wie der Patch.
+   */
+  async artifacts(jobId: string, lockToken: string, data: Uint8Array, timeoutMs: number = PATCH_UPLOAD_TIMEOUT_MS): Promise<void> {
+    await this.request("POST", `/worker/jobs/${encodeURIComponent(jobId)}/artifacts`, data, { "content-type": "application/zip", "x-quine-lock-token": lockToken }, timeoutMs);
   }
 
   private async request(

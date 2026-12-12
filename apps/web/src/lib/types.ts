@@ -77,7 +77,7 @@ export type TaskView = Task & {
 
 /** Grund, warum eine Aufgabe wartet (Server: `wait-reason.ts`); die Texte stehen in `messages/<sprache>/queue.json` */
 export type WaitReason =
-  | { code: "paused-project" | "paused-task" | "no-worker"; params: Record<string, never> }
+  | { code: "paused-project" | "paused-task" | "paused-system" | "no-worker"; params: Record<string, never> }
   | { code: "worker-not-assigned"; params: { allowed: string[] } }
   | { code: "project-limit"; params: { max: number; running: number } }
   | { code: "outside-hours"; params: { next?: string; scope: "plan" | "build" } }
@@ -141,6 +141,22 @@ export interface PluginSummary {
   authStatus?: AuthStatus;
   /** Nur bei Agent-Plugins (`quine-plugin.json`, Entscheidung 0036): was das Plugin kann; fehlt = alles erlaubt */
   capabilities?: PluginCapabilities;
+  /** Eingeschaltet laut `plugins.json`; fehlt, wenn das Plugin kein Feld `enabled` kennt (oder älterer Server) */
+  enabled?: boolean;
+  /** Gespeicherte Konfiguration weicht von der aktiven ab: gilt erst nach Neustart */
+  restartRequired?: boolean;
+  /** Anzahl nicht gesetzter Secrets */
+  secretsMissing?: number;
+}
+
+/** Eintrag im Verlauf eines Plugins (Audit-Log, ohne Werte) */
+export interface PluginHistoryEntry {
+  id: string;
+  at: string;
+  actor: { kind: string; id: string; name: string };
+  action: string;
+  result: "ok" | "denied" | "failed";
+  detail?: string;
 }
 
 /** Fähigkeiten eines Agent-Plugins (Entscheidung 0036, Abschnitt 8) */
@@ -279,7 +295,7 @@ export interface RunOverride {
 
 /** `model`, `effort`: womit der Server den Lauf vergeben hat (fehlt: Standard des Agents oder ältere Läufe); `agentId`, `role`, `hash`, `projectId`: Agent und Hash seiner Konfiguration (Entscheidung 0036 A) */
 /** `usage`: letzte Meldung des Agenten zu Tokens, Kosten und Modellen (Entscheidung 0035, Baustein B zeigt sie) */
-export type RunView = Run & { usage?: { stage: string; at: string; tokens?: number; costUsd?: number; models?: { model: string; input?: number; output?: number; cacheRead?: number; cacheWrite?: number; costUsd?: number }[] } | null; patch: { bytes: number; createdAt: string } | null; patchDeleted?: boolean; model?: string; effort?: "low" | "medium" | "high"; projectId?: string; role?: string; agentId?: string; hash?: string; override?: RunOverride };
+export type RunView = Run & { usage?: { stage: string; at: string; tokens?: number; costUsd?: number; models?: { model: string; input?: number; output?: number; cacheRead?: number; cacheWrite?: number; costUsd?: number }[] } | null; patch: { bytes: number; createdAt: string } | null; patchDeleted?: boolean; /** Artefakte des Laufs: Anzahl und Summe (nur Zusammenfassung; die Liste liefert `/api/runs/:id/artifacts`) */ artifacts?: { files: number; bytes: number } | null; /** Die Artefakte wurden von der Aufbewahrung gelöscht */ artifactsDeleted?: boolean; model?: string; effort?: "low" | "medium" | "high"; projectId?: string; role?: string; agentId?: string; hash?: string; override?: RunOverride };
 
 export type { AgentEvent, Plan, Project, Run, Task };
 
@@ -321,7 +337,7 @@ export interface StringSettingDef extends SettingDefBase {
   type: "string";
   default: string;
   maxLength: number;
-  format?: "repo-path" | "skill-list" | "worker-list" | "model-name" | "path-list" | "schedule-windows" | "time-zone";
+  format?: "repo-path" | "skill-list" | "worker-list" | "model-name" | "path-list" | "schedule-windows" | "time-zone" | "glob-list";
   /** Mehrzeiliger Text (Textarea) */
   multiline?: boolean;
 }
@@ -362,6 +378,8 @@ export interface WorkerSettingsReport {
   sandboxNet?: SandboxNetReport;
   /** Freier Platz des Workers (nur Labels docker und data); fehlt bei älteren Workern */
   disk?: WorkerDiskReport;
+  /** CPU, RAM und Container des Rechners; fehlt bei älteren Workern (einzelne Felder können fehlen) */
+  host?: WorkerHostReport;
   /** Zähler des Aufräumens verwaister Sandboxes; fehlt bei älteren Workern */
   sandboxCleanup?: { removedTotal: number; failedTotal: number; lastSweepAt?: string };
   /** Vom Server berechnet: letzte Meldung jünger als 5 Minuten */
@@ -569,6 +587,7 @@ export type UiActionName =
   | "configureNotifications"
   | "manageNotificationTemplates"
   | "checkNetwork"
+  | "pauseSystem"
   | "deletePatch"
   | "manageUsers"
   | "transferData"
@@ -902,6 +921,43 @@ export interface CockpitView {
   recentlyMerged: CockpitSection<CockpitMerged>;
   today: { merged: number; failed: number; apiCost: { costUsd: number; runs: number; incomplete: boolean } };
   workers: { slots: number; busy: number; reachable: number; total: number };
+}
+
+/** Antwort von `GET /api/runs/:id/artifacts` */
+export interface ArtifactListing {
+  files: { path: string; bytes: number }[];
+  totalBytes: number;
+  createdAt: string;
+}
+
+/** Last des Rechners laut Meldung des Workers (`host`); alles optional */
+export interface WorkerHostReport {
+  cpuPercent?: number;
+  memTotalBytes?: number;
+  memFreeBytes?: number;
+  containers?: number;
+}
+
+/** Ein Punkt im Verlauf eines Workers (`GET /api/workers/metrics`, höchstens einer je 5 Minuten, 24 h) */
+export interface WorkerMetricPoint {
+  at: string;
+  cpu?: number;
+  ramFreePercent?: number;
+  /** Freie Platte in Prozent je Ort (Label `docker`/`data`) */
+  disk?: Record<string, number>;
+  containers?: number;
+}
+
+export interface WorkerMetrics {
+  workers: Record<string, WorkerMetricPoint[]>;
+}
+
+/** Globale Pause (`GET /api/system/pause`) */
+export interface SystemPauseView {
+  paused: boolean;
+  at?: string;
+  by?: string;
+  reason?: string;
 }
 
 /* ---- Externe MCP-Server und Geheimnisse (Entscheidung 0037, Baustein B) ---- */

@@ -126,6 +126,8 @@
       "task_retry": "Aufgabe neu gestartet",
       "task_start": "Aufgabe gestartet",
       "task_unarchive": "Aufgabe zurückgeholt",
+      "system_pause": "Alle Jobs pausiert",
+      "system_resume": "Jobs fortgesetzt",
       "token_create": "API-Token angelegt",
       "token_revoke": "API-Token widerrufen",
       "user_create": "Benutzer angelegt",
