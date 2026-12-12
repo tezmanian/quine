@@ -360,10 +360,13 @@ export interface AgentUsage extends AttributedPart {
   role: string;
   /** je Stand des Agenten (Hash der wirksamen Felder); Läufe ohne Hash fehlen hier */
   byHash: Record<string, { runs: number; tokens: number; costUsd?: number }>;
-  /** Zahl der Läufe mit Abweichung (anderer Agent, Modell oder Aufwand nur für diesen Lauf) */
-  overridden: number;
+  /** Zahl der Läufe mit Abweichung (anderer Agent, Modell oder Aufwand nur für diesen Lauf); fehlt, wenn es keinen gibt */
+  overridden?: number;
 }
-const overriddenOf = (runs: readonly AttributedRun[]): number => runs.filter((r) => r.overridden === true).length;
+const overriddenOf = (runs: readonly AttributedRun[]): { overridden?: number } => {
+  const n = runs.filter((r) => r.overridden === true).length;
+  return n > 0 ? { overridden: n } : {};
+};
 
 /** Je Agent (Tage `JJJJ-MM-TT`, UTC, beide Grenzen eingeschlossen); Läufe ohne Zuordnung stehen in `unassigned` */
 export function aggregateByAgent(runs: readonly AttributedRun[], range: { from?: string; to?: string } = {}): { byAgent: AgentUsage[]; unassigned?: AttributedPart } {
@@ -387,17 +390,17 @@ export function aggregateByAgent(runs: readonly AttributedRun[], range: { from?:
         const { incomplete: _incomplete, ...p } = partOf(hs);
         byHash[h] = p;
       }
-      return { agentId: first.agentId as string, role: first.role as string, ...partOf(rs), byHash, overridden: overriddenOf(rs) };
+      return { agentId: first.agentId as string, role: first.role as string, ...partOf(rs), byHash, ...overriddenOf(rs) };
     })
     .sort((a, b) => a.role.localeCompare(b.role) || a.agentId.localeCompare(b.agentId));
   return { byAgent, ...(rest.length > 0 ? { unassigned: partOf(rest) } : {}) };
 }
 
 /** Je Rolle; Läufe ohne Zuordnung zählen nicht mit (siehe `aggregateByAgent().unassigned`) */
-export function aggregateByRole(runs: readonly AttributedRun[], range: { from?: string; to?: string } = {}): Array<{ role: string; overridden: number } & AttributedPart> {
+export function aggregateByRole(runs: readonly AttributedRun[], range: { from?: string; to?: string } = {}): Array<{ role: string; overridden?: number } & AttributedPart> {
   const groups = new Map<string, AttributedRun[]>();
   for (const r of inDays(runs, range)) if (r.role !== undefined && r.agentId !== undefined) groups.set(r.role, [...(groups.get(r.role) ?? []), r]);
-  return [...groups.entries()].map(([role, rs]) => ({ role, ...partOf(rs), overridden: overriddenOf(rs) })).sort((a, b) => a.role.localeCompare(b.role));
+  return [...groups.entries()].map(([role, rs]) => ({ role, ...partOf(rs), ...overriddenOf(rs) })).sort((a, b) => a.role.localeCompare(b.role));
 }
 
 export const USAGE_WINDOW_DAYS = 30;
