@@ -64,7 +64,7 @@ export interface StringSettingDef extends BaseDef {
   type: "string";
   default: string;
   maxLength: number;
-  format?: "repo-path" | "skill-list" | "worker-list" | "model-name" | "path-list" | "liquid-template" | "schedule-windows" | "time-zone";
+  format?: "repo-path" | "skill-list" | "worker-list" | "model-name" | "path-list" | "liquid-template" | "schedule-windows" | "time-zone" | "glob-list";
   /** Mehrzeiliger Text (Textarea in der UI); nicht getrimmt oder verändert */
   multiline?: boolean;
   schema: z.ZodType<string>;
@@ -108,6 +108,7 @@ export const SECTIONS: readonly SettingsSectionDef[] = [
   { id: "audit", title: "Audit-Log", description: "Wer was geändert oder ausgelöst hat. Quine speichert nie Werte von Geheimnissen; ein täglicher Abgleich löscht Einträge nach der Frist." },
   { id: "checks", title: "Prüfungen vor dem Push", description: "Ob und wie streng Tests und Typecheck vor dem Push laufen (lokal in der Sandbox statt erst in der CI)." },
   { id: "sandbox", title: "Vorbereitung der Sandbox", description: "Ein Befehl, der vor dem Agent in der Sandbox läuft, z. B. um Abhängigkeiten zu installieren." },
+  { id: "artifacts", title: "Artefakte", description: "Dateien, die ein Lauf erzeugt (z. B. Playwright-Berichte, Screenshots, Coverage): Der Worker sammelt sie nach den Prüfungen aus dem Klon und lädt sie zum Server hoch. Download nur als Datei oder ZIP, nie inline. Aufbewahrung wie der Verlauf." },
   { id: "ci", title: "CI und Reparatur", description: "Wie Quine mit roter CI im eigenen Pull Request umgeht (Entscheidung 0022)." },
   { id: "security", title: "Sicherheit", description: "Prüfung der Änderungen auf Secrets, bevor der Worker pusht (Entscheidung 0011)." },
   { id: "deps", title: "Abhängigkeiten", description: "Wann Quine eine Aufgabe plant, die auf andere Aufgaben oder Tickets wartet (Entscheidung 0020)." },
@@ -305,6 +306,49 @@ export function validateRepoPath(value: string): string | null {
   return null;
 }
 
+/** Höchstzahl der Muster in `artifacts.paths` und Höchstlänge des Textes */
+export const MAX_ARTIFACT_GLOBS = 20;
+export const MAX_ARTIFACT_GLOBS_LENGTH = 2000;
+const MAX_ARTIFACT_GLOB_LENGTH = 200;
+
+/** Zeilenliste `artifacts.paths` → Muster: Zeilen trimmen, leere und doppelte weg (Reihenfolge bleibt). */
+export function parseArtifactGlobs(text: string): string[] {
+  return parseAllowedWorkers(text);
+}
+
+/**
+ * Prüft `artifacts.paths`: eine Zeile je Glob-Muster relativ zum Repo, höchstens 20. Erlaubt sind A-Za-z0-9._- und /, dazu
+ * * , ? und ** (nur als ganzes Segment). Kein ..-/.-Segment, nichts Absolutes, kein .git/.quine, keine Backslashes oder
+ * Steuerzeichen. Lehnt ab, normalisiert nicht. Liefert die Meldung (mit Zeilennummer) oder null. Gespiegelt im Worker und im Web.
+ */
+export function validateArtifactGlobs(value: string): string | null {
+  for (const [index, raw] of value.split(/\r?\n/).entries()) {
+    if (raw.trim() === "") continue;
+    const reason = validateArtifactGlob(raw.trim());
+    if (reason) return `Zeile ${index + 1}: ${reason}`;
+  }
+  if (parseArtifactGlobs(value).length > MAX_ARTIFACT_GLOBS) return `Höchstens ${MAX_ARTIFACT_GLOBS} Muster`;
+  return null;
+}
+
+/** Prüft ein einzelnes Muster; liefert die Meldung oder null. */
+export function validateArtifactGlob(pattern: string): string | null {
+  if (pattern.length > MAX_ARTIFACT_GLOB_LENGTH) return `Das Muster darf höchstens ${MAX_ARTIFACT_GLOB_LENGTH} Zeichen lang sein`;
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f]/.test(pattern)) return "Das Muster darf keine Steuerzeichen enthalten";
+  if (pattern.includes("\\")) return "Das Muster darf nur / als Trenner verwenden (kein \\)";
+  if (pattern.startsWith("/") || /^[A-Za-z]:/.test(pattern)) return "Das Muster muss relativ zum Repo sein";
+  if (pattern.endsWith("/")) return "Das Muster darf nicht mit / enden";
+  for (const segment of pattern.split("/")) {
+    if (segment === "") return "Das Muster darf keine leeren Segmente enthalten";
+    if (segment === "." || segment === "..") return "Das Muster darf kein . oder .. enthalten";
+    if (!/^[A-Za-z0-9._\-*?]+$/.test(segment)) return "Das Muster darf nur die Zeichen A-Z, a-z, 0-9, . _ - / * ? enthalten";
+    if (segment.includes("**") && segment !== "**") return "** ist nur als ganzes Segment erlaubt";
+    if (segment === ".git" || segment === ".quine") return `Das Muster darf kein Segment ${segment} enthalten`;
+  }
+  return null;
+}
+
 type StringInput = Omit<StringSettingDef, "schema" | "type" | "maxLength"> & { maxLength?: number; messages?: { string?: string; max?: string } };
 
 /** Text-Einstellung; mit `format: "repo-path"` zusätzlich `validateRepoPath` (Meldung nennt den Grund). */
@@ -312,10 +356,10 @@ export function stringSetting({ messages, maxLength = MAX_REPO_PATH_LENGTH, ...d
   const message = messages?.string ?? `${def.key} muss ein Text sein`;
   const base = z.string({ invalid_type_error: message, required_error: message }).max(maxLength, messages?.max ?? `${def.key} darf höchstens ${maxLength} Zeichen lang sein`);
   const schema: z.ZodType<string> =
-    def.format === "liquid-template" || def.format === "repo-path" || def.format === "path-list" || def.format === "skill-list" || def.format === "worker-list" || def.format === "model-name" || def.format === "schedule-windows" || def.format === "time-zone"
+    def.format === "liquid-template" || def.format === "glob-list" || def.format === "repo-path" || def.format === "path-list" || def.format === "skill-list" || def.format === "worker-list" || def.format === "model-name" || def.format === "schedule-windows" || def.format === "time-zone"
       ? base.superRefine((value, ctx) => {
           const reason =
-            def.format === "liquid-template" ? validateTemplate(value, SAMPLE_BRANCH_VARS as unknown as Record<string, unknown>) : def.format === "skill-list" ? validateSkillList(value) : def.format === "path-list" ? validatePathList(value) : def.format === "worker-list" ? validateWorkerList(value) : def.format === "model-name" ? validateModelName(value) : def.format === "schedule-windows" ? validateWindows(value) : def.format === "time-zone" ? (value === "" || isValidTimeZone(value) ? null : "keine gültige Zeitzone (IANA-Name, z. B. Europe/Berlin)") : validateRepoPath(value);
+            def.format === "liquid-template" ? validateTemplate(value, SAMPLE_BRANCH_VARS as unknown as Record<string, unknown>) : def.format === "glob-list" ? validateArtifactGlobs(value) : def.format === "skill-list" ? validateSkillList(value) : def.format === "path-list" ? validatePathList(value) : def.format === "worker-list" ? validateWorkerList(value) : def.format === "model-name" ? validateModelName(value) : def.format === "schedule-windows" ? validateWindows(value) : def.format === "time-zone" ? (value === "" || isValidTimeZone(value) ? null : "keine gültige Zeitzone (IANA-Name, z. B. Europe/Berlin)") : validateRepoPath(value);
           if (reason) ctx.addIssue({ code: z.ZodIssueCode.custom, message: `${def.key}: ${reason}` });
         })
       : base;
@@ -853,6 +897,19 @@ export const REGISTRY: readonly SettingDef[] = [
       "Skills aus .claude/skills/ im Standard-Branch für die Rolle plan-critic: all (Standard) = alle, none = keine, sonst eine Komma-Liste von Skill-Namen. Namen, die es im Standard-Branch nicht gibt, werden im Live-Log gemeldet und übergangen. Skills aus dem PR-Branch gelten nie.",
     section: "skills",
     messages: { string: "skills.plan-critic muss ein Text sein", max: "skills.plan-critic darf höchstens 1000 Zeichen lang sein" },
+  }),
+  stringSetting({
+    key: "artifacts.paths",
+    scope: "project",
+    default: "",
+    maxLength: MAX_ARTIFACT_GLOBS_LENGTH,
+    multiline: true,
+    format: "glob-list",
+    label: "Artefakte sammeln",
+    description:
+      "Glob-Muster relativ zum Repo, eine Zeile je Muster (höchstens 20; ** für beliebig viele Ordner, * und ? innerhalb eines Namens), z. B. apps/web/playwright-report/** oder coverage/lcov-report/**. Nach den Prüfungen sammelt der Worker passende Dateien aus dem Klon (höchstens 50 MB je Lauf, keine Symlinks, nie .git oder .quine) und lädt sie hoch. Dateien, die bekannte Secret-Werte enthalten, werden ausgelassen. Berichte können trotzdem Geheimnisse enthalten, die Quine nicht kennt. Leer = aus.",
+    section: "artifacts",
+    messages: { string: "artifacts.paths muss ein Text sein", max: `artifacts.paths darf höchstens ${MAX_ARTIFACT_GLOBS_LENGTH} Zeichen lang sein` },
   }),
   stringSetting({
     key: "skills.paths",
