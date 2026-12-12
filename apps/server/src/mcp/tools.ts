@@ -6,13 +6,13 @@ import { InboxReader, isInboxFileName } from "../inbox-reader.js";
 import { ScmRegistry } from "../pull-requests.js";
 import type { Quine } from "../quine.js";
 import type { createReadModel } from "../read-model.js";
-import { ROUTE_ACCESS, rankOf, roleAllows, type Access } from "../roles.js";
+import { ROUTE_ACCESS, rankOf, roleAllows, type Access, type Right } from "../roles.js";
 import { HISTORY_DELETED_NOTE, logEntryTexts } from "../run-log-text.js";
 import { REGISTRY, type BoolSettingDef } from "../settings.js";
 import { filterTasks, filterViews, pageTasks, sortViews, taskListQuery } from "../task-query.js";
 
 /**
- * Werkzeuge des MCP-Servers, Baustein A (Entscheidung 0032): nur lesend. Jedes Werkzeug nennt die Routen aus `roles.ts`, deren
+ * Werkzeuge des MCP-Servers, Baustein A (Entscheidung 0032): nur lesend (die schreibenden stehen in `write-tools.ts`). Jedes Werkzeug nennt die Routen aus `roles.ts`, deren
  * Daten es liefert (`routes`, die erste ist die Hauptroute); verlangt wird die höchste Rolle dieser Routen. Es gibt keine neuen
  * Rechte. Sichtbarkeit (Entscheidung 0038): Jedes Werkzeug zeigt nur Projekte, zu denen der Benutzer (mit seiner Token-Grenze) Zugang hat;
  * ohne Zugang ist ein Projekt (und alles darin) `nicht gefunden`, genau wie in der REST-API. Beschreibungen sind statisch (keine Inhalte aus Repos oder Tickets). Die Werkzeuge rufen dieselben Dienste und Ansichten
@@ -23,6 +23,8 @@ export interface ToolContext {
   quine: Quine;
   actor: Actor;
   model: ReturnType<typeof createReadModel>;
+  /** Name des API-Tokens dieser Anfrage (für Verlauf und Audit der schreibenden Werkzeuge) */
+  tokenName: string;
 }
 
 const seesProject = ({ quine, actor }: ToolContext, projectId: string): boolean => quine.access.canSee(actor, projectId);
@@ -57,6 +59,14 @@ export interface McpTool {
   /** Routen aus `ROUTE_ACCESS` (`GET /api/...`), deren Rolle gilt */
   routes: readonly [string, ...string[]];
   input: z.ZodRawShape;
+  /** Schreibendes Werkzeug (Baustein B): nur mit `mcp.write` */
+  write?: true;
+  /** Überschreibt oder löscht Daten (Annotation `destructiveHint`); nur bei schreibenden Werkzeugen */
+  destructive?: boolean;
+  /** Wiederholen ändert nichts mehr (Annotation `idempotentHint`); nur bei schreibenden Werkzeugen */
+  idempotent?: boolean;
+  /** Recht im Projekt, das der Aufruf zusätzlich zur Rolle der Route prüft (nur schreibende Werkzeuge) */
+  right?: Right;
   run(ctx: ToolContext, args: Record<string, unknown>): Promise<unknown>;
 }
 

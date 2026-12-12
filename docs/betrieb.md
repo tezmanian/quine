@@ -290,7 +290,7 @@ Ist ein auth-Plugin aktiv (alle seine Secrets sind gesetzt), ist `QUINE_WEB_PASS
 
 ## 6c. MCP-Zugang für Claude (Cloudflare Tunnel)
 
-Mit dem MCP-Zugang (Entscheidung 0032, Baustein A) liest ein MCP-Client, etwa ein eigener Connector in Claude, den Zustand von Quine: Projekte, Aufgaben, Pläne, Läufe, Logs, Warteschlange, Worker und Einstellungen. **Nur lesend**; schreibende Werkzeuge gibt es erst mit Baustein B (die Einstellung `mcp.write` hat bis dahin keine Wirkung). Der Client hat höchstens die Rechte des Benutzers, dem das Token gehört. Er sieht Logs und Einstellungen nur maskiert, so wie die Web-UI sie zeigt.
+Mit dem MCP-Zugang (Entscheidung 0032, Baustein A) liest ein MCP-Client, etwa ein eigener Connector in Claude, den Zustand von Quine: Projekte, Aufgaben, Pläne, Läufe, Logs, Warteschlange, Worker und Einstellungen. **Standardmäßig nur lesend**; schreibende Werkzeuge (Baustein B: Pläne freigeben oder ablehnen, Aufgaben pausieren, fortsetzen, neu starten, abbrechen, archivieren, Projekteinstellungen setzen) gibt es nur, wenn `mcp.write` eingeschaltet ist (siehe „Schreibende Werkzeuge einschalten“ unten). Merge und Push gibt es nie. Der Client hat höchstens die Rechte des Benutzers, dem das Token gehört. Er sieht Logs und Einstellungen nur maskiert, so wie die Web-UI sie zeigt.
 
 **Aufbau der Grenze:** Der Server öffnet für den Tunnel einen **eigenen Port** (`QUINE_MCP_PORT`), der ausschließlich `/mcp` bedient. Alles andere (`/health`, `/api`, `/worker`, `/events`) ist dort 404. Auf dem Hauptport 3001 gibt es `/mcp` nicht. So erreicht ein Tunnel auch bei falscher Einrichtung nur `/mcp`. Zusätzlich verlangt `/mcp` ein persönliches API-Token; `QUINE_UI_TOKEN`, `QUINE_WORKER_TOKEN` und Sitzungen der Web-UI gelten dort nicht.
 
@@ -302,6 +302,10 @@ Mit dem MCP-Zugang (Entscheidung 0032, Baustein A) liest ein MCP-Client, etwa ei
 2. In `deploy/.env`: `QUINE_MCP_PORT=3002` (oder ein anderer freier Port). Der Port steht **nicht** unter `ports:`, er ist nur im Compose-Netz erreichbar. Server neu starten: `docker compose up -d server`.
 3. In der Web-UI unter *Einstellungen → MCP-Zugang* `mcp.enabled` einschalten (Standard aus; solange sie aus ist, antwortet `/mcp` mit 404).
 4. Unter *Profil → API-Tokens* (Link „API-Tokens“ im Benutzermenü) ein Token anlegen: Name, Höchstrolle (bis zur eigenen Rolle, Standard `viewer`), Gültigkeit höchstens 90 Tage. Das Token wird **nur einmal** angezeigt und gleich kopiert. Quine speichert nur einen Hash (`api-tokens.json` im Datenordner; die Datei gehört nicht in Sicherungen, die Dritte lesen, und nie in einen Export). Widerrufen geht jederzeit; ein gesperrter Benutzer verliert alle seine Tokens sofort.
+
+### Schreibende Werkzeuge einschalten (`mcp.write`)
+
+In der Web-UI unter *Einstellungen → MCP-Zugang* `mcp.write` einschalten (Standard aus; aus = die Werkzeuge fehlen in der Liste). Die Wirkung gilt ab der nächsten Anfrage, ohne Neustart. Die Rechte entsprechen den REST-Routen und dem Recht im jeweiligen Projekt: Die **Höchstrolle des Tokens** bestimmt, was der Client kann: `member` genügt für die Aufgabenwerkzeuge (`pause_task`, `resume_task`, `restart_task`, `cancel_task`, `archive_task`, `restore_task`), für `approve_plan`, `reject_plan` und die Einstellungen (`set_project_setting`, `reset_project_setting`) braucht das Token `maintainer`. Wer nur lesen will, legt das Token mit `viewer` an. Jede Änderung steht im Audit-Log (Akteur „Token“, Detail „über MCP“) und im Verlauf der Aufgabe als „über MCP (Token <Name>) von <Benutzer>“. **Vorsicht:** Ein MCP-Client liest fremden Text (Tickets, Logs); ein manipulierter Text kann ihn zu Änderungen verleiten. Schalten Sie `mcp.write` nur ein, wenn Sie dem Client und seinen Quellen vertrauen, und vergeben Sie Tokens mit möglichst kleiner Rolle und kurzer Laufzeit.
 
 ### A. Neuer Tunnel (Profil `tunnel`)
 
