@@ -846,9 +846,11 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
   api.get("/runs/:id", async (c) => {
     const run = await storage.runs.get(c.req.param("id"));
     if (!run) throw notFound("Lauf", c.req.param("id"));
-    const view: RunView = { ...run, ...quine.runAgents.get(run.id), usage: (await quine.runUsage.get(run.id)) ?? null, patch: await quine.patches.info(run.id), artifacts: await quine.artifacts.usage(run.id) };
+    const view: RunView = { ...run, ...quine.runAgents.get(run.id), usage: (await quine.runUsage.get(run.id)) ?? null, patch: await quine.patches.info(run.id) };
+    const artifacts = await quine.artifacts.usage(run.id);
+    if (artifacts) view.artifacts = artifacts;
     if (!view.patch && quine.pruned.get(run.id)?.patch) view.patchDeleted = true;
-    if (!view.artifacts && quine.pruned.get(run.id)?.artifacts) view.artifactsDeleted = true;
+    if (!artifacts && quine.pruned.get(run.id)?.artifacts) view.artifactsDeleted = true;
     return c.json(view);
   });
   // Ergebnis eines Review-Laufs (Entscheidung 0022, Baustein C): Befunde oder Hinweis, liegt in review-agent.json

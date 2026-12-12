@@ -226,8 +226,9 @@ describe("RunRetention: Artefakte", () => {
     expect((await h.quine.artifacts.list(young.runId))?.totalBytes).toBe(50);
     expect(h.quine.pruned.get(old.runId)).toMatchObject({ reason: "retention", history: true, patch: true, artifacts: true });
     expect(h.quine.pruned.get(young.runId)).toBeUndefined();
-    const view = await h.api<{ artifacts: unknown; artifactsDeleted?: boolean }>("GET", `/api/runs/${old.runId}`);
-    expect(view.json).toMatchObject({ artifacts: null, artifactsDeleted: true });
+    const view = await h.api<{ artifacts?: unknown; artifactsDeleted?: boolean }>("GET", `/api/runs/${old.runId}`);
+    expect(view.json).toMatchObject({ artifactsDeleted: true });
+    expect(view.json.artifacts).toBeUndefined();
   });
 
   it("nur Artefakte (sonst nichts) reichen für den Marker; alter Marker ohne `artifacts` bleibt lesbar", async () => {

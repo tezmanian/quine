@@ -151,7 +151,7 @@ describe("Lese-API der Artefakte", () => {
     expect((await h.api("DELETE", `/api/runs/${runId}/artifacts`)).status).toBe(204);
     expect((await h.api("DELETE", `/api/runs/${runId}/artifacts`)).status).toBe(204);
     expect((await get(h, `/api/runs/${runId}/artifacts`)).status).toBe(404);
-    expect((await h.api<{ artifacts: unknown }>("GET", `/api/runs/${runId}`)).json.artifacts).toBeNull();
+    expect((await h.api<{ artifacts?: unknown }>("GET", `/api/runs/${runId}`)).json.artifacts).toBeUndefined();
   });
 });
 
