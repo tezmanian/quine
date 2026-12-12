@@ -333,6 +333,23 @@
       "label": "Merge-Konflikte selbst lösen",
       "description": "An (Standard): Ist der Pull Request von Quine nicht mergebar, weil er Konflikte mit dem Ziel-Branch hat, führt Quine den Ziel-Branch per Merge in den PR-Branch ein; ein Agent löst dabei nur die Konfliktstellen. Gepusht wird ohne Force, mit genau einem Merge-Commit. Aus: Quine fasst Konflikte nicht an."
     },
+    "review_runTests": {
+      "label": "Tests im Review ausführen",
+      "description": "Aus (Standard): Der Review-Agent liest nur. Tests der geänderten Pakete: Der Worker bereitet die Sandbox auch im Review vor (sandbox.setupCommand, unabhängig von „Vorbereitung in Phasen“) und führt pnpm --filter \"...[origin/<Basis>]\" test aus. Eigener Befehl: Der Worker führt „Testbefehl im Review“ aus. Das Ergebnis geht an den Review-Agenten und steht in der Prüfliste (Verhalten). Läuft nur in der Sandbox, ohne Zugangsdaten. Der Review-Agent darf dann eigene kurze Prüfskripte in einem temporären Ordner außerhalb des Arbeitsbaums ausführen. Das verlängert jeden Review.",
+      "options": {
+        "off": "Aus",
+        "changed": "Tests der geänderten Pakete",
+        "custom": "Eigener Befehl"
+      }
+    },
+    "review_testCommand": {
+      "label": "Testbefehl im Review",
+      "description": "Shell-Befehl für „Tests im Review ausführen“ = Eigener Befehl, z. B. pytest -q. Leer: wie Aus. Läuft nur in der Sandbox, ohne Zugangsdaten."
+    },
+    "review_testTimeoutMinutes": {
+      "label": "Zeitgrenze der Tests im Review (Minuten)",
+      "description": "Dauert der Testlauf im Review länger, bricht der Worker ihn ab; das Ergebnis lautet dann „Zeitgrenze erreicht“. Gespeichert wird in Minuten."
+    },
     "review_fixRounds": {
       "label": "Nachbesserungsrunden nach Review",
       "description": "Gilt bei „Befunde direkt nachbessern“ und bei „Review „Changes requested“ = Automatisch“: Höchstens so viele Nachbesserungen je Aufgabe, die der Review-Agent auslöst. Bleiben danach wichtige Befunde, kommentiert Quine im Pull Request und die Aufgabe bleibt in der Prüfung. Die Runden zählen bei den Nachbesserungen je Aufgabe mit. Ein Änderungswunsch oder /quine-Auftrag von einem Menschen setzt den Zähler zurück. 0 = der Review-Agent löst keine Nachbesserung aus (nur Kommentar)."
