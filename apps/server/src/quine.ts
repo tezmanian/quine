@@ -50,6 +50,8 @@ import { SecretsVault } from "./secrets-vault.js";
 import { McpStore } from "./mcp-servers.js";
 import { McpRuns, McpTests } from "./mcp-runs.js";
 import { quineHostsOf } from "./mcp-network.js";
+import { NotificationStore } from "./notification-store.js";
+import { NotificationService } from "./notifications.js";
 import { ProjectSkills } from "./project-skills.js";
 import { SkillStore } from "./skill-collection.js";
 import { GitFetcher, SkillUpdates } from "./skill-git.js";
@@ -149,6 +151,10 @@ export interface Quine {
   vault: SecretsVault;
   /** Externe MCP-Server je Projekt (`projects/<id>/mcp.json`) und globale Vorlagen */
   mcp: McpStore;
+  /** Ziele für Benachrichtigungen je Projekt (`projects/<id>/notifications.json`) und globale Vorlagen */
+  notificationStore: NotificationStore;
+  /** Benachrichtigungen (Webhook, ntfy, E-Mail) für „braucht dich“, Fehler und Merges */
+  notifications: NotificationService;
   /** Abgabe der MCP-Server je Lauf (einmal) */
   mcpRuns: McpRuns;
   /** Testaufrufe „Verbindung testen“ */
@@ -542,6 +548,27 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   const vault = new SecretsVault({ dataDir: config.dataDir, key: env["QUINE_SECRETS_KEY"], log, now: () => now() });
   if (env["QUINE_SECRETS_KEY"]) secretValues.push(env["QUINE_SECRETS_KEY"]);
   const mcp = new McpStore({ dataDir: config.dataDir, vault, quineHosts: quineHostsOf(config.webPublicUrl, config.host), log });
+  const quineHosts = quineHostsOf(config.webPublicUrl, config.host);
+  if (config.smtp?.password) secretValues.push(config.smtp.password);
+  const notificationStore = new NotificationStore({ dataDir: config.dataDir, vault, quineHosts, log });
+  const notifications = new NotificationService({
+    store: notificationStore,
+    vault,
+    getTask: (id) => storage.tasks.get(id),
+    getProject: (id) => storage.projects.get(id),
+    listProjects: async () => (await storage.projects?.list?.()) ?? [],
+    workers: () => settings.workerReports().map((w) => ({ workerId: w.workerId, reachable: w.reachable })),
+    allowedWorkers: (projectId) => settings.allowedWorkers(projectId),
+    webPublicUrl: config.webPublicUrl,
+    secrets: () => secretValues,
+    quineHosts,
+    smtp: config.smtp,
+    now,
+    log,
+    reportError: (error, source) => reportError(error, source),
+  });
+  bus.onAny((event) => void notifications.handle(event));
+  notifications.start();
   const mcpRuns = new McpRuns(mcp);
   const mcpTests = new McpTests({ store: mcp, now: () => now() });
   /** Skills der Sammlung, die die Regel nennt (`quine:` oder ohne Präfix und vorhanden); `all` meint nur das Repo */
@@ -611,6 +638,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     reportError: (error, source) => reportError(error, source),
     isLearningsPr: (projectId, prNumber) => learning.isLearningsPr(projectId, prNumber),
     markMerged: (taskId, prNumber, reason) => pullRequests.recordMerged(taskId, prNumber, reason),
+    onReadyToMerge: (task, project, headSha) => void notifications.readyToMerge(task, project, headSha),
     audit,
   });
   pullRequests.setAutoMerge(autoMerge);
@@ -741,6 +769,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     settings,
     agents,
     mcp,
+    notifications: notificationStore,
     skills: skillStore,
     plugins: pluginAdmin,
     history,
@@ -765,6 +794,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     settings,
     agents,
     mcp,
+    notifications: notificationStore,
     skills: skillStore,
     plugins: pluginAdmin,
     history,
@@ -831,6 +861,8 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     agents,
     vault,
     mcp,
+    notificationStore,
+    notifications,
     mcpRuns,
     mcpTests,
     projectSkills,
@@ -877,6 +909,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
       if (closed) return;
       closed = true;
       for (const t of timers) clearInterval(t);
+      notifications.close();
       await importer.stop();
       await pullRequests.stop();
       clarifications.stop();

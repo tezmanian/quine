@@ -146,6 +146,8 @@ export interface AutoMergeDeps {
   isLearningsPr?: (projectId: Id, prNumber: number) => boolean;
   /** Aufgabe nach dem Merge nach `done` bringen (Grund im Verlauf); Sache von `PullRequests` */
   markMerged: (taskId: Id, prNumber: number, reason: string) => Promise<void>;
+  /** Der Pull Request ist grün und geprüft, ein Mensch muss mergen (Benachrichtigungen); der Empfänger sorgt für „je Aufgabe und Kopf höchstens einmal“ */
+  onReadyToMerge?: (task: Task, project: Project, headSha: string) => void;
   /** Audit-Log: jeder automatische Merge als Eintrag `pr.merge` des Akteurs `system`; ohne: kein Eintrag */
   audit?: Pick<AuditLog, "record">;
 }
@@ -206,12 +208,18 @@ export class AutoMerge {
     if (isSystemTask(task) || this.deps.isLearningsPr?.(project.id, pr.number) === true) return { kind: "off" };
     if (!AUTO_DEF || !settings.resolve(AUTO_DEF, project.id).value) {
       await this.setBlocker(task.id, undefined);
+      await this.notifyReady(task, project, entry.scm, pr, info);
       return { kind: "off" };
     }
     const scm = entry.scm;
     const block = async (code: BlockerCode, text: string): Promise<MergeOutcome> => {
       await this.setBlocker(task.id, { code, text });
       return { kind: "blocked", code, text };
+    };
+    /** Ein Mensch muss ran, obwohl CI und Review passen: Benachrichtigung „bereit zum Merge“ */
+    const human = (headSha: string, code: BlockerCode, text: string): Promise<MergeOutcome> => {
+      this.deps.onReadyToMerge?.(task, project, headSha);
+      return block(code, text);
     };
     const current = await this.deps.uow.read.tasks.get(task.id);
     if (current?.status !== "in-review" || info.state !== "open") return { kind: "off" };
@@ -255,10 +263,10 @@ export class AutoMerge {
 
     // Dateien
     const files = await scm.listPullRequestFiles(project.repoUrl, pr.number);
-    if (files.length >= MAX_FILES) return block("too-many-files", `Der Pull Request ändert mindestens ${MAX_FILES} Dateien; solche Pull Requests prüft ein Mensch.`);
+    if (files.length >= MAX_FILES) return human(headSha, "too-many-files", `Der Pull Request ändert mindestens ${MAX_FILES} Dateien; solche Pull Requests prüft ein Mensch.`);
     const globs = parseGlobs(HUMAN_DEF ? settings.resolve(HUMAN_DEF, project.id).value : "").map(globToRegExp);
     const hit = files.find((f) => matchesAny(globs, f));
-    if (hit !== undefined) return block("protected-files", `Der Pull Request ändert eine Datei, die ein Mensch prüft (${inline(hit, 120)}).`);
+    if (hit !== undefined) return human(headSha, "protected-files", `Der Pull Request ändert eine Datei, die ein Mensch prüft (${inline(hit, 120)}).`);
 
     // Tageslimit und ein Merge je Projekt
     const state = await this.load();
@@ -276,7 +284,7 @@ export class AutoMerge {
         if (!hasFreshness(scm)) return block("freshness-unknown", "Das SCM-Plugin kann nicht prüfen, ob der Pull Request aktuell ist.");
         const behind = await scm.commitsBehindBase(project.repoUrl, pr.number);
         if (behind.headSha !== headSha) return block("head-changed", "Der Kopf des Pull Requests hat sich während der Prüfung geändert.");
-        if (behind.behindBy > 0) return block("stale-off", `Der Pull Request ist ${behind.behindBy} Commits hinter dem Standard-Branch, und merge.updateBranch steht auf off; ein Mensch muss ihn aktualisieren.`);
+        if (behind.behindBy > 0) return human(headSha, "stale-off", `Der Pull Request ist ${behind.behindBy} Commits hinter dem Standard-Branch, und merge.updateBranch steht auf off; ein Mensch muss ihn aktualisieren.`);
         break;
       }
       case "updating":
@@ -292,13 +300,27 @@ export class AutoMerge {
       case "busy":
         return block("fix-pending", "Eine Nachbesserung ist beschlossen und noch nicht erledigt.");
       case "limit":
-        return block("update-limit", `Der Pull Request ist ${fresh.behindBy} Commits hinter dem Standard-Branch, aber die Obergrenze für automatische Nachbesserungen ist erreicht.`);
+        return human(headSha, "update-limit", `Der Pull Request ist ${fresh.behindBy} Commits hinter dem Standard-Branch, aber die Obergrenze für automatische Nachbesserungen ist erreicht.`);
       case "fresh":
         if (fresh.headSha !== headSha) return block("head-changed", "Der Kopf des Pull Requests hat sich während der Prüfung geändert.");
         break;
     }
 
     return this.merge(task, project, scm, pr, headSha, perDay, block);
+  }
+
+  /** Auto-Merge aus: Der Pull Request ist mergebar, die CI grün: ein Mensch mergt (Benachrichtigung, je Kopf einmal). Zusatz; Fehler bleiben still. */
+  private async notifyReady(task: Task, project: Project, scm: ScmProvider, pr: PullRequestRef, info: PullRequest): Promise<void> {
+    if (!this.deps.onReadyToMerge || typeof scm.getChecks !== "function" || info.state !== "open" || info.mergeable !== true) return;
+    try {
+      if ((await this.deps.uow.read.tasks.get(task.id))?.status !== "in-review") return;
+      const { headSha, runs } = await scm.getChecks(project.repoUrl, pr.number);
+      const counted = latestRuns(runs);
+      if (counted.length === 0 || counted.some((r) => r.status !== "completed" || r.conclusion === undefined || !SUCCESS.has(r.conclusion))) return;
+      this.deps.onReadyToMerge(task, project, headSha);
+    } catch {
+      /* Zusatz */
+    }
   }
 
   private async merge(task: Task, project: Project, scm: Merging, pr: PullRequestRef, headSha: string, perDay: number, block: (c: BlockerCode, t: string) => Promise<MergeOutcome>): Promise<MergeOutcome> {
@@ -334,6 +356,7 @@ export class AutoMerge {
         if (status === 409 || status === 422) return block("head-changed", "Der Hoster hat den Merge abgelehnt, weil sich der Kopf geändert hat; die Prüfung beginnt von vorn.");
         if (status === 403 || status === 405) {
           await this.commentOnce(task, project, scm, pr, headSha, `Automatischer Merge nicht möglich (Commit ${headSha.slice(0, 12)}): ${inline(message(error), 300)} Bitte ein Mensch ansehen.`);
+          this.deps.onReadyToMerge?.(task, project, headSha);
           return block("branch-protection", `Der Hoster erlaubt den Merge nicht (Schutzregeln, fehlende Freigabe oder Rechte): ${inline(message(error), 200)}`);
         }
         throw error;
