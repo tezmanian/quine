@@ -28,6 +28,9 @@ export interface LogRun {
   artifacts?: RunView["artifacts"];
   artifactsDeleted?: boolean | undefined;
   model?: string | undefined;
+  /** Tatsächlich genutzte Modelle (aus der Nutzung des Laufs) */
+  models?: string[] | undefined;
+  agentId?: string | undefined;
   effort?: string | undefined;
   override?: RunOverrideInfo | undefined;
 }

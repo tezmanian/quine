@@ -123,7 +123,7 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
   const tab = hasChanges && query["tab"] === "changes" ? "changes" : "overview";
   const changes = tab === "changes" ? await getChanges(id).catch(() => undefined) : undefined;
   const sections: TaskSection[] = [...(runs.length > 0 ? (["log"] as const) : []), ...(plans.length > 0 ? (["plan"] as const) : []), ...(reviews.length > 0 ? (["review"] as const) : [])];
-  const logRuns = runs.map((r) => ({ id: r.id, phase: r.phase, status: r.status, patch: r.patch, model: r.model, effort: r.effort }));
+  const logRuns = runs.map((r) => ({ id: r.id, phase: r.phase, status: r.status, patch: r.patch, model: r.model, models: r.models, agentId: r.agentId, effort: r.effort }));
   const chip = statusChip(task.status);
   // Läuft ein Job der Aufgabe, steht er in den Details (Meldung des Workers, höchstens 60 s alt).
   const usage = taskUsageSummary(task.usage, locale);

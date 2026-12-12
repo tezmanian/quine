@@ -172,6 +172,7 @@ export function ClarificationPanel({ taskId, view, status }: { taskId: string; v
       )}
       {open && <OpenRound taskId={taskId} view={view} />}
       {view.unverified > 0 && <p className="text-xs text-muted-foreground">{t("clarification.unverified", { count: view.unverified })}</p>}
+      {(view.ownIgnored ?? 0) > 0 && <p className="text-xs text-muted-foreground" data-testid="clarification-own-ignored">{t("clarification.ownIgnored", { count: view.ownIgnored ?? 0 })}</p>}
       <History view={{ ...view, open }} />
     </section>
   );
