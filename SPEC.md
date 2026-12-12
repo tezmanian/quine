@@ -216,6 +216,12 @@ Die Startseite (`/`) ist das Cockpit (Vorbild: Dagu „Overview“), das Board l
 - **API-Preis heute:** Summe der heute gemeldeten Läufe zum API-Preis (Entscheidung 0035). Läufe ohne Preisangabe zählen nicht als 0; die Summe ist dann als unvollständig gekennzeichnet (`+`).
 - Je Bereich höchstens 50 Einträge, der Rest wird als „+ N weitere“ angezeigt.
 
+## Befehlspalette und Tastenkürzel (Web-UI)
+
+Vorbild: Dagu. **Strg/Cmd+K** (oder der Knopf „Suchen und Befehle“ in der Seitenleiste) öffnet die Palette: Suche nach Aufgaben (Titel, Ticket-Nummer; `#12` und `12` treffen), Projekten, Seiten und Aktionen der geöffneten Aufgabe („Plan freigeben“, „Änderungen anfordern“, „Umsetzung starten“, „Erneut versuchen“, „Aufgabe abbrechen“ mit Rückfrage). Aktionen erscheinen nur mit dem Recht **im Projekt der Aufgabe** und nur, wenn der Zustand sie erlaubt; der Server prüft jede Anfrage weiterhin. Je Gruppe höchstens 8 Treffer; die Palette kennt höchstens die 500 zuletzt aktualisierten Aufgaben (nur Daten, die der Benutzer ohnehin sieht).
+
+Kürzel (nur außerhalb von Eingabefeldern, ohne Strg/Cmd/Alt, nicht bei offenem Dialog; sie lassen sich nicht abschalten): `g b` Board, `g a` Archiv (zweite Taste binnen 1 s), `/` Suchfeld der Seite (sonst die Palette), `?` Übersicht; auf der Aufgabenseite `l` Live-Log, `[` / `]` voriger/nächster Lauf (springt zum Eintrag im Verlauf, Ansage per Screenreader, an den Enden ohne Wirkung). Dialoge sind barrierefrei: Fokusfalle, Escape schließt und gibt den Fokus zurück, Hintergrund `inert`, Trefferzahl per `aria-live`.
+
 ## Hinweis auf neue Version
 
 Quine baut sich selbst; nach Merges muss der Betreiber `git pull` und `docker compose up -d` ausführen. Damit er das nicht vergisst, zeigt die Web-UI **nur Admins** einen Hinweis „N Änderungen seit dem Deploy“:

@@ -88,7 +88,7 @@ export function PlanCard({ taskId, plan, number, createdAt, status, sourceKind, 
             </p>
           )}
           <div className="flex flex-wrap items-center gap-2">
-            <Button type="submit" name="action" value="approve" disabled={pending} className="bg-green-600 text-white hover:bg-green-700" data-testid="approve-plan">
+            <Button type="submit" name="action" value="approve" disabled={pending} className="bg-green-600 text-white hover:bg-green-700" data-testid="approve-plan" data-palette-action="approve-plan">
               {t("ga.plan.approve")}
             </Button>
             <Button

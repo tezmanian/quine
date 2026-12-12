@@ -15,6 +15,7 @@ export async function BoardHeader({ query }: { query: BoardQuery }) {
           <input
             type="search"
             name="q"
+            data-palette-search
             defaultValue={query.q}
             aria-label={t("board.searchLabel")}
             placeholder={t("board.searchPlaceholder")}
