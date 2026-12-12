@@ -13,7 +13,8 @@
     "models": ["^[A-Za-z0-9][A-Za-z0-9._:\\[\\]-]{0,127}$"],
     "efforts": ["low", "medium", "high"],
     "skills": true,
-    "subagents": false
+    "subagents": false,
+    "mcpHttp": true
   },
   "configSchema": {
     "type": "object",
