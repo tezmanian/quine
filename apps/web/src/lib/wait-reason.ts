@@ -14,6 +14,10 @@ export function waitReasonText({ t, format }: I18nCtx, reason: WaitReason, title
     case "paused-task":
     case "no-worker":
       return t(`queue.reason.${reason.code}`);
+    case "outside-hours":
+      return reason.params.next === undefined
+        ? t(`queue.reason.outside-hours-${reason.params.scope}`)
+        : t(`queue.reason.outside-hours-${reason.params.scope}-next`, { next: format.dateTime(reason.params.next) });
     case "worker-not-assigned":
       return t("queue.reason.worker-not-assigned", { workers: reason.params.allowed.join(", ") });
     case "project-limit":
