@@ -61,6 +61,33 @@ async function finishFix(h: Harness, taskId: string, commit: string, claim?: Cla
 
 const failLog = (n: number) => [...Array.from({ length: 60 }, (_, i) => `vorher ${i}`), `FAIL test/login.test.ts (${n})`, "AssertionError: erwartet 1"].join("\n");
 
+describe("ohne Checks", () => {
+  it("meldet den Kopf dem Review-Agenten bei Konflikt sofort, sonst erst nach der Frist", async () => {
+    let clock = Date.parse("2026-12-12T22:00:00Z");
+    const h = await setup({ scmWithChecks: true, now: () => new Date(clock) });
+    const { pr } = await inReview(h);
+    checks(h, pr, SHA1, []);
+    const spy = vi.spyOn(h.quine.reviewAgent, "lastReviewed");
+    h.scm.mergeable ??= {};
+    h.scm.mergeable[pr] = true;
+    await poll(h);
+    expect(spy).not.toHaveBeenCalled();
+    clock += 29 * 60_000;
+    await poll(h);
+    expect(spy).not.toHaveBeenCalled();
+    clock += 2 * 60_000;
+    await poll(h);
+    expect(spy).toHaveBeenCalled();
+    spy.mockClear();
+    // Konflikt: keine Wartezeit
+    const other = await inReview(h);
+    checks(h, other.pr, SHA2, []);
+    h.scm.mergeable[other.pr] = false;
+    await poll(h);
+    expect(spy).toHaveBeenCalled();
+  });
+});
+
 describe("rot → einmal neu starten → grün", () => {
   it("startet genau einmal neu und repariert nicht, wenn danach alles grün ist", async () => {
     const h = await setup({ scmWithChecks: true });

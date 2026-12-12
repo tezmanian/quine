@@ -118,7 +118,7 @@ export function mountAgents(api: Hono, quine: Quine, actorOf: (c: Context) => Ac
     const usage = aggregateByAgent(attribute(await quine.runUsage.list({ projectId }), (id) => runAgents[id]), { from: windowStart(quine.now(), USAGE_WINDOW_DAYS) });
     const usageOf = (a: { id: string; role: string }) => {
       const u = usage.byAgent.find((x) => x.agentId === a.id && x.role === a.role);
-      return u === undefined ? {} : { usage: { runs: u.runs, tokens: u.tokens, ...(u.costUsd === undefined ? {} : { costUsd: u.costUsd }), incomplete: u.incomplete } };
+      return u === undefined ? {} : { usage: { runs: u.runs, tokens: u.tokens, ...(u.costUsd === undefined ? {} : { costUsd: u.costUsd }), incomplete: u.incomplete, ...(u.overridden === undefined ? {} : { overridden: u.overridden }) } };
     };
     return {
       projectId,

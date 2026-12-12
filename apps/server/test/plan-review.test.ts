@@ -15,6 +15,7 @@ import {
 import { DEFAULT_ALWAYS_HUMAN } from "../src/settings.js";
 import { planComment } from "../src/ticket-comment.js";
 import { ofType, setup, transitions, type Harness } from "./helpers.js";
+import { roleSetup } from "./roles-helpers.js";
 
 vi.setConfig({ testTimeout: 30_000 });
 
@@ -505,5 +506,203 @@ describe("Planprüfung: Kommentar und API", () => {
     expect(r.status).toBe(200);
     expect(r.json.review).toBeUndefined();
     expect((await h.api("GET", "/api/plans/gibt-es-nicht/reviews")).status).toBe(404);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Mehrere Planer als Varianten (Entscheidung 0036, Baustein C)
+// ---------------------------------------------------------------------------
+
+/** Projekt mit zwei Planern und zwei Prüfern. */
+async function variantProject(h: Harness, o: Opts = {}) {
+  const p = await h.project({ automation: o.automation ?? "semi-auto" });
+  const agents = [
+    { id: "planner-a", role: "planner", focus: "Sicherheit" },
+    { id: "planner-b", role: "planner", focus: "Einfachheit" },
+    { id: "implementer", role: "implementer" },
+    { id: "reviewer", role: "reviewer" },
+    { id: "critic-1", role: "plan-critic", focus: "Tests", enabled: true },
+    { id: "critic-2", role: "plan-critic", focus: "Umfang", enabled: true },
+  ];
+  expect((await h.api("PUT", `/api/projects/${p.id}/agents`, { agents })).status).toBe(200);
+  const r = await h.api("PATCH", `/api/projects/${p.id}/settings`, { "planning.critics": 2, "planning.maxRounds": 1, ...o.settings });
+  if (r.status !== 200) throw new Error(`Einstellung: ${r.status} ${JSON.stringify(r.json)}`);
+  return p;
+}
+
+const plan2 = { summary: "Plan", steps: ["a"], tests: ["t"], risks: [] as string[] };
+/** Beide Planer liefern je einen Plan (`filesA`, `filesB`). */
+async function twoPlans(h: Harness, taskId: string, filesA = ["src/a.ts"], filesB = ["src/b.ts"]) {
+  for (const [summary, files] of [["Plan A", filesA], ["Plan B", filesB]] as const) {
+    const claim = await h.claim({ kinds: ["plan"] });
+    if (!claim || claim.task.id !== taskId) throw new Error("kein Plan-Job");
+    const r = await h.worker(`/jobs/${claim.job.id}/complete`, { lockToken: claim.job.lockToken, result: { plan: { ...plan2, summary, files } } });
+    if (r.status !== 200) throw new Error(`complete: ${r.status}`);
+  }
+}
+const variantsOf = async (h: Harness, taskId: string) => {
+  const plan = (await h.quine.storage.plans.list({ taskId })).at(-1);
+  return { plan, json: (await h.api<{ review?: PlanReviewView; variants: { planId: string; variant: number; rank?: number; score?: number; passed?: boolean; chosen: boolean; agent: string; plan: { summary: string } }[] }>("GET", `/api/plans/${plan?.id}/reviews`)).json };
+};
+
+describe("Planprüfung: Variantenmodus", () => {
+  it("je Variante und Prüfer ein Job, keine Überarbeitung, nur die beste Variante wird Plan", async () => {
+    const h = await setup();
+    const p = await variantProject(h);
+    const t = await h.task(p.id);
+    await twoPlans(h, t.id);
+    expect((await h.getTask(t.id)).status).toBe("planning");
+    expect(await h.quine.storage.plans.list({ taskId: t.id })).toHaveLength(0);
+    expect(await h.claim({ kinds: ["plan"] })).toBeUndefined(); // die Planer warten auf die Bewertung
+
+    // niedrige Punkte bei A (fiele ohne Varianten in die Überarbeitung), B besteht bei beiden
+    const claims = await round(h, [{ score: 60, findings: [important] }, { score: 70 }, { score: 90 }, { score: 88 }]);
+    expect(claims.map((c) => [c.planReview?.variant, c.planReview?.critic, c.planReview?.variants, c.planReview?.critics])).toEqual([[1, 1, 2, 2], [1, 2, 2, 2], [2, 1, 2, 2], [2, 2, 2, 2]]);
+    // der Prüfer liest die Variante als virtuellen letzten Plan (id = Plan-ID der Variante)
+    expect(claims[0]?.plans.at(-1)?.summary).toBe("Plan A");
+    expect(claims[2]?.plans.at(-1)).toMatchObject({ summary: "Plan B", files: ["src/b.ts"] });
+    expect(claims[2]?.planReview?.planId).toBe(claims[2]?.plans.at(-1)?.id);
+    expect(claims[0]?.agentOptions).toMatchObject({ agentId: "critic-1" });
+    expect(claims[1]?.agentOptions).toMatchObject({ agentId: "critic-2" });
+
+    expect((await h.getTask(t.id)).status).toBe("awaiting-approval");
+    expect(await h.claim({ kinds: ["plan"] })).toBeUndefined(); // keine Überarbeitung
+    expect(await h.claim({ kinds: ["plan-review"] })).toBeUndefined();
+    const { plan, json } = await variantsOf(h, t.id);
+    expect(await h.quine.storage.plans.list({ taskId: t.id })).toHaveLength(1);
+    expect(plan).toMatchObject({ summary: "Plan B", author: { agent: "planner-b" } });
+    expect(json.review).toMatchObject({ status: "done", planId: plan?.id, outcome: "accepted", critics: 2 });
+    expect(json.variants.map((v) => [v.rank, v.agent, v.score, v.passed, v.chosen])).toEqual([[1, "planner-b", 89, true, true], [2, "planner-a", 65, false, false]]);
+    expect(ofType(h.events, "plan.ready")).toHaveLength(1);
+  });
+
+  it("automatische Freigabe nur für die beste Variante", async () => {
+    const h = await setup();
+    const p = await variantProject(h, { settings: { "planning.autoApprove.semiAuto": true } });
+    const t = await h.task(p.id);
+    await twoPlans(h, t.id);
+    await round(h, [{ score: 100 }, { score: 100 }, { score: 90 }, { score: 90 }]);
+    // beide bestehen, A hat den höheren Durchschnitt → A geht zur automatischen Freigabe
+    const { plan } = await variantsOf(h, t.id);
+    expect(plan).toMatchObject({ summary: "Plan A", approval: { by: "system", decision: "approved" } });
+    expect((await h.getTask(t.id)).status).toBe("queued");
+    expect(await h.quine.storage.plans.list({ taskId: t.id })).toHaveLength(1);
+  });
+
+  it("alwaysHuman gilt für die Dateien der besten Variante", async () => {
+    const h = await setup();
+    const p = await variantProject(h, { settings: { "planning.autoApprove.semiAuto": true, "planning.alwaysHuman": "src/secret/**" } });
+    const t = await h.task(p.id);
+    await twoPlans(h, t.id, ["src/secret/key.ts"], ["src/b.ts"]);
+    await round(h, [{ score: 100 }, { score: 100 }, { score: 90 }, { score: 90 }]);
+    expect((await h.getTask(t.id)).status).toBe("awaiting-approval");
+    const { plan, json } = await variantsOf(h, t.id);
+    expect(plan?.approval).toBeUndefined();
+    expect(json.review?.humanReasons.join(" ")).toContain("src/secret/key.ts");
+  });
+
+  it("ohne Bewertung (gescheiterte Prüfer): Rangfolge nach Reihenfolge der Planer, Mensch entscheidet", async () => {
+    const h = await setup();
+    const p = await variantProject(h);
+    const t = await h.task(p.id);
+    await twoPlans(h, t.id);
+    await round(h, [{}, {}, {}, {}]);
+    const { plan, json } = await variantsOf(h, t.id);
+    expect(plan?.summary).toBe("Plan A");
+    expect(json.review?.outcome).toBe("human");
+    expect(json.variants.map((v) => v.rank)).toEqual([1, 2]);
+  });
+
+  it("alte Zustandsdatei ohne variant bleibt lesbar (Prüfer-Nummern, Einträge ohne variant = 0)", async () => {
+    const dir = (await import("node:fs")).mkdtempSync(join((await import("node:os")).tmpdir(), "quine-old-"));
+    (await import("node:fs")).writeFileSync(
+      join(dir, "plan-review.json"),
+      JSON.stringify({ tasks: { t1: { planId: "p1", status: "reviewing", round: 1, critics: 2, maxRevisions: 1, threshold: 85, queued: [2], running: [], humanReasons: [], reviews: [{ round: 1, critic: 1, planId: "p1", score: 90, findings: [], requiresHuman: false, at: "2026-12-01T00:00:00.000Z" }] } } }),
+    );
+    const { PlanReviews } = await import("../src/plan-review.js");
+    const log = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+    const reviews = new PlanReviews({ dataDir: dir, now: () => new Date(), log, uow: {} as never, settings: {} as never, workflow: {} as never });
+    expect(await reviews.pendingCritic("t1", "p1")).toEqual({ planId: "p1", variant: 0, critic: 2, round: 1 });
+    expect(await reviews.isCurrent("t1", "p1", { planId: "p1", critic: 2, round: 1 })).toBe(true);
+    const v = await reviews.viewOf("t1");
+    expect(v?.variants).toBeUndefined();
+    expect(v?.reviews[0]).toMatchObject({ critic: 1, score: 90, variant: 0 });
+    expect(log.warn).not.toHaveBeenCalled();
+  });
+
+  it("reviewsSection mit Varianten: Rang, Planer, Punkte, Kurzfassung, Befunde; Fremdtext entschärft", () => {
+    const entry = (variant: number, critic: number, score: number, over: Partial<PlanReviewEntry> = {}): PlanReviewEntry => ({ round: 1, variant, critic, planId: "x", score, findings: [], requiresHuman: false, at: "2026-12-01T00:00:00.000Z", ...over });
+    const v = (variant: number, rank: number, name: string, summary: string, over: Record<string, unknown> = {}) => ({
+      planId: `id${variant}`, variant, number: variant, agent: `ag${variant}`, name, focus: "Fokus `x`", plan: { summary, steps: [], files: ["src/a.ts", "@evil/b.ts"], tests: [], risks: [], evidenceIds: [] }, rank, score: 80, passed: rank === 1, chosen: rank === 1, ...over,
+    });
+    const view: PlanReviewView = {
+      planId: "id2", status: "done", round: 1, maxRounds: 1, critics: 1, threshold: 85, outcome: "human", humanReasons: [],
+      reviews: [entry(1, 1, 70, { findings: [{ severity: "important", file: "a.ts", reason: "Ping @opfer <!-- x -->" }] }), entry(2, 1, 90)],
+      variants: [v(2, 1, "Planer B", "Gut @alle"), v(1, 2, "Planer A", "Lang ".repeat(200))],
+    };
+    const text = reviewsSection(view);
+    expect(text).toContain("**Varianten**");
+    expect(text).toMatch(/1\. Variante 2: Planer Planer B, Schwerpunkt Fokus +x, 80 Punkte im Durchschnitt, von allen Prüfern bestanden \*\*\(zur Freigabe\)\*\*/);
+    expect(text).toContain("2. Variante 1: Planer Planer A");
+    expect(text).toContain("Prüfer 1: 70 Punkte (Schwelle 85)");
+    expect(text).not.toContain("@opfer");
+    expect(text).not.toContain("@alle");
+    expect(text).not.toContain("<!--");
+    expect(text).not.toContain("Lang ".repeat(100)); // Kurzfassung
+    // ohne Bewertungen (ohne Prüfer): unbewertet
+    expect(reviewsSection({ ...view, critics: 0, reviews: [], variants: [v(1, 1, "A", "s", { score: undefined })] })).toContain("nicht bewertet");
+  });
+});
+
+describe("Planprüfung: Freigabe einer anderen Variante", () => {
+  async function inApproval(h: Harness) {
+    const p = await variantProject(h);
+    const t = await h.task(p.id);
+    await twoPlans(h, t.id);
+    await round(h, [{ score: 100 }, { score: 100 }, { score: 90 }, { score: 90 }]);
+    const { plan, json } = await variantsOf(h, t.id);
+    return { t, plan: plan!, other: json.variants.find((v) => !v.chosen)! };
+  }
+
+  it("andere Variante: offener Plan rejected, neuer Plan approved, Aufgabe queued", async () => {
+    const h = await setup();
+    const { t, plan, other } = await inApproval(h);
+    expect((await h.getTask(t.id)).status).toBe("awaiting-approval");
+    const r = await h.api<{ plan: Plan; task: { status: string } }>("POST", `/api/plans/${plan.id}/approve`, { variantId: other.planId, comment: "lieber B" });
+    expect(r.status, JSON.stringify(r.json)).toBe(200);
+    expect(r.json.plan).toMatchObject({ id: other.planId, summary: "Plan B", author: { agent: "planner-b" }, approval: { decision: "approved", comment: "lieber B" } });
+    expect(r.json.task.status).toBe("queued");
+    const old = await h.quine.storage.plans.get(plan.id);
+    expect(old?.approval).toMatchObject({ decision: "rejected", comment: "andere Variante gewählt" });
+    expect(transitions(h.events, t.id).filter((x) => x.startsWith("plan-"))).toEqual(["plan-ready→awaiting-approval", "plan-approved→queued"]);
+    // die Sicht gehört jetzt zum freigegebenen Plan, die gewählte Variante ist markiert
+    const { json } = await variantsOf(h, t.id);
+    expect(json.review?.planId).toBe(other.planId);
+    expect(json.variants.find((v) => v.chosen)?.planId).toBe(other.planId);
+  });
+
+  it("bereits entschiedener Plan: 409; unbekannte variantId: 404; die beste Variante selbst wie approve", async () => {
+    const h = await setup();
+    const { t, plan, other } = await inApproval(h);
+    expect((await h.api("POST", `/api/plans/${plan.id}/approve`, { variantId: "gibt-es-nicht" })).status).toBe(404);
+    expect((await h.api("POST", `/api/plans/${plan.id}/approve`, { variantId: other.planId, extra: 1 })).status).toBe(400);
+    expect((await h.api("POST", `/api/plans/${plan.id}/approve`, { variantId: plan.id })).status).toBe(200);
+    expect((await h.getTask(t.id)).status).toBe("queued");
+    expect((await h.api("POST", `/api/plans/${plan.id}/approve`, { variantId: other.planId })).status).toBe(409);
+    expect(await h.quine.storage.plans.list({ taskId: t.id })).toHaveLength(1);
+  });
+
+  it("Aufgabe nicht in awaiting-approval: 409", async () => {
+    const h = await setup();
+    const { t, plan, other } = await inApproval(h);
+    await h.api("POST", `/api/tasks/${t.id}/cancel`, {});
+    const r = await h.api("POST", `/api/plans/${plan.id}/approve`, { variantId: other.planId });
+    expect(r.status).toBe(409);
+  });
+
+  it("Rechte wie bei approve: ein viewer darf keine Variante freigeben", async () => {
+    const r = await roleSetup();
+    expect((await r.as.viewer("POST", "/api/plans/x/approve", { variantId: "y" })).status).toBe(403);
+    expect((await r.as.member("POST", "/api/plans/x/approve", { variantId: "y" })).status).toBe(403);
   });
 });

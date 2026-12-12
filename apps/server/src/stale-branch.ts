@@ -6,6 +6,7 @@ import type { CiRepair, ConflictFix } from "./ci-repair.js";
 import { latestRuns } from "./ci-repair.js";
 import type { PullRequestRef, ScmEntry } from "./pull-requests.js";
 import { REGISTRY, type ChoiceSettingDef, type IntSettingDef, type SettingsService } from "./settings.js";
+import { neutralize, withMarker } from "./ticket-comment.js";
 import { shouldUpdate, type UpdateBranchMode } from "./stale.js";
 
 /**
@@ -36,11 +37,17 @@ type Freshness = { commitsBehindBase(repoUrl: string, number: number): Promise<{
 const hasStaleness = (scm: ScmProvider): scm is ScmProvider & StalenessProvider => typeof (scm as Partial<StalenessProvider>).staleness === "function";
 const hasFreshness = (scm: ScmProvider): scm is ScmProvider & Freshness => typeof (scm as Partial<Freshness>).commitsBehindBase === "function";
 
+const WAIT_DEF = REGISTRY.find((e): e is IntSettingDef => e.key === "ci.noChecksWaitMinutes" && e.type === "int");
+
 const taskSchema = z.object({
   /** Köpfe, zu denen schon ein Aktualisierungs-Lauf eingestellt wurde */
   heads: z.array(z.string()).default([]),
   /** Kopf, von dem aus zuletzt nachgezogen wurde; solange gesetzt, wartet der PR auf die CI des neuen Kopfs */
   from: z.string().optional(),
+  /** Seit wann für den Kopf `head` (nach dem Nachziehen) keine Checks erscheinen (ISO-Zeit) */
+  waitingSince: z.object({ head: z.string(), at: z.string() }).optional(),
+  /** Köpfe, zu denen der Hinweis „keine Checks“ schon geschrieben wurde */
+  noted: z.array(z.string()).default([]),
 });
 const stateSchema = z.object({ tasks: z.record(taskSchema).default({}) });
 type State = z.infer<typeof stateSchema>;
@@ -60,14 +67,20 @@ export type StaleResult =
   | { kind: "busy"; headSha: string; behindBy: number }
   /** Veraltet, die Obergrenze `fix.maxRuns` ist erreicht */
   | { kind: "limit"; headSha: string; behindBy: number }
-  /** Nachgezogen, die CI des neuen Kopfs ist noch nicht grün */
-  | { kind: "waiting-ci"; headSha: string };
+  /** Nachgezogen, die CI des neuen Kopfs ist noch nicht grün (Checks existieren oder werden innerhalb der Frist erwartet) */
+  | { kind: "waiting-ci"; headSha: string }
+  /** Nachgezogen, aber für den neuen Kopf erscheinen nach der Frist keine Checks; Hinweis geschrieben, kein Warten mehr */
+  | { kind: "no-checks"; headSha: string }
+  /** Veraltet und der PR hat Konflikte: `Conflicts` löst sie (kein zweiter Job hier) */
+  | { kind: "conflict"; headSha: string; behindBy: number };
 
 export interface StaleBranchDeps {
   ci: Pick<CiRepair, "taskState" | "updateTask" | "queueFix">;
   settings: Pick<SettingsService, "resolve">;
   dataDir: string;
   log: Logger;
+  /** Uhr (Tests); Standard: Systemzeit */
+  now?: () => Date;
 }
 
 const SUCCESS = new Set(["success", "skipped", "neutral"]);
@@ -98,13 +111,13 @@ export class StaleBranch {
   }
 
   /** Prüft und stellt höchstens einen Lauf je Kopf ein. Fehler des Hosters werfen (der Aufrufer warnt). */
-  evaluate(task: Task, project: Project, entry: ScmEntry, pr: PullRequestRef): Promise<StaleResult> {
-    const run = this.serial.then(() => this.run(task, project, entry, pr));
+  evaluate(task: Task, project: Project, entry: ScmEntry, pr: PullRequestRef, mergeable?: boolean): Promise<StaleResult> {
+    const run = this.serial.then(() => this.run(task, project, entry, pr, mergeable));
     this.serial = run.catch(() => undefined);
     return run;
   }
 
-  private async run(task: Task, project: Project, entry: ScmEntry, pr: PullRequestRef): Promise<StaleResult> {
+  private async run(task: Task, project: Project, entry: ScmEntry, pr: PullRequestRef, mergeable: boolean | undefined): Promise<StaleResult> {
     const mode = this.mode(project.id);
     if (mode === "off") return { kind: "off" };
     const scm = entry.scm;
@@ -120,19 +133,24 @@ export class StaleBranch {
     const update = conservative ? behindBy > 0 : shouldUpdate(mode, behindBy, info.prFiles, info.mainFiles);
     if (!update) {
       // Aktuell oder ohne Überschneidung; ein früheres Nachziehen wartet noch auf die CI des neuen Kopfs
-      return (await this.waitingCi(task.id, scm, project, pr, headSha, own?.from)) ?? { kind: "fresh", headSha };
+      return (await this.waitingCi(task, scm, project, pr, headSha, own?.from, mergeable)) ?? { kind: "fresh", headSha };
     }
 
     const state = await this.deps.ci.taskState(task.id);
     if (own?.heads.includes(headSha)) return state?.pendingFix !== undefined ? { kind: "updating", headSha, behindBy } : { kind: "tried", headSha, behindBy };
     if (state?.pendingFix !== undefined) return { kind: "busy", headSha, behindBy };
+    // Konflikt: `Conflicts` löst ihn (ein Job je Kopf), hier kein zweiter Job
+    if (mergeable === false) {
+      await this.clearWaiting(task.id);
+      return { kind: "conflict", headSha, behindBy };
+    }
     const max = MAX_RUNS_DEF ? this.deps.settings.resolve(MAX_RUNS_DEF, project.id).value : 6;
     const runs = state?.fixRuns ?? 0;
     if (runs >= max) return { kind: "limit", headSha, behindBy };
     const fix: ConflictFix = { kind: "conflict", attempt: runs + 1, headSha, base: entry.defaultBase };
     // Erst die Merker, dann die Umstellung nach `queued`.
     await this.mutate((s) => {
-      const t = (s.tasks[task.id] ??= { heads: [] });
+      const t = (s.tasks[task.id] ??= { heads: [], noted: [] });
       t.heads.push(headSha);
       t.from = headSha;
     });
@@ -146,9 +164,17 @@ export class StaleBranch {
     return { kind: "updating", headSha, behindBy };
   }
 
-  /** Wartet der Kopf nach dem Nachziehen noch auf grüne CI? Sonst (grün oder nichts nachgezogen) wird der Merker gelöscht. */
-  private async waitingCi(taskId: Id, scm: ScmProvider, project: Project, pr: PullRequestRef, headSha: string, from: string | undefined): Promise<StaleResult | undefined> {
+  /**
+   * Wartet der Kopf nach dem Nachziehen noch auf grüne CI? Sonst (grün, Konflikt, Frist ohne Checks oder nichts nachgezogen) wird der Merker gelöscht.
+   * Bei Konflikt (`mergeable === false`) gibt es kein Warten: Checks kommen für einen Kopf mit Konflikt nie, `Conflicts` übernimmt.
+   */
+  private async waitingCi(task: Task, scm: ScmProvider, project: Project, pr: PullRequestRef, headSha: string, from: string | undefined, mergeable: boolean | undefined): Promise<StaleResult | undefined> {
+    const taskId = task.id;
     if (from === undefined) return undefined;
+    if (mergeable === false) {
+      await this.clearWaiting(taskId);
+      return undefined;
+    }
     if (from === headSha) {
       // Der Kopf hat sich nicht bewegt: der Lauf steht noch aus, oder er hat nichts geändert
       if ((await this.deps.ci.taskState(taskId))?.pendingFix !== undefined) return { kind: "updating", headSha, behindBy: 0 };
@@ -156,14 +182,65 @@ export class StaleBranch {
       if (typeof scm.getChecks !== "function") return { kind: "waiting-ci", headSha };
       const checks = await scm.getChecks(project.repoUrl, pr.number);
       const runs = checks.headSha === headSha ? latestRuns(checks.runs) : [];
-      const green = runs.length > 0 && runs.every((r) => r.status === "completed" && r.conclusion !== undefined && SUCCESS.has(r.conclusion));
+      if (runs.length === 0) {
+        const expired = await this.noChecksExpired(taskId, project, headSha);
+        if (!expired) return { kind: "waiting-ci", headSha };
+        await this.noteNoChecks(task, scm, project, pr, headSha, expired);
+        await this.clearWaiting(taskId);
+        return { kind: "no-checks", headSha };
+      }
+      const green = runs.every((r) => r.status === "completed" && r.conclusion !== undefined && SUCCESS.has(r.conclusion));
       if (!green) return { kind: "waiting-ci", headSha };
     }
-    await this.mutate((s) => {
-      const t = s.tasks[taskId];
-      if (t) delete t.from;
-    });
+    await this.clearWaiting(taskId);
     return undefined;
+  }
+
+  private async clearWaiting(taskId: Id): Promise<void> {
+    const t = (await this.load()).tasks[taskId];
+    if (t?.from === undefined && t?.waitingSince === undefined) return;
+    await this.mutate((s) => {
+      const x = s.tasks[taskId];
+      if (x) {
+        delete x.from;
+        delete x.waitingSince;
+      }
+    });
+  }
+
+  /** Setzt beim ersten Mal den Fristbeginn für den Kopf; gibt die Wartezeit in Minuten zurück, wenn die Frist abgelaufen ist, sonst `undefined`. */
+  private async noChecksExpired(taskId: Id, project: Project, headSha: string): Promise<number | undefined> {
+    const now = (this.deps.now ?? (() => new Date()))();
+    const since = (await this.load()).tasks[taskId]?.waitingSince;
+    if (since?.head !== headSha) {
+      await this.mutate((s) => {
+        const t = (s.tasks[taskId] ??= { heads: [], noted: [] });
+        t.waitingSince = { head: headSha, at: now.toISOString() };
+      });
+      return undefined;
+    }
+    const minutes = WAIT_DEF ? this.deps.settings.resolve(WAIT_DEF, project.id).value : 30;
+    const waited = Math.floor((now.getTime() - Date.parse(since.at)) / 60_000);
+    return waited >= minutes ? waited : undefined;
+  }
+
+  /** Einmal je Kopf: erst der Merker, dann der Kommentar; scheitert er, wird der Merker zurückgenommen. */
+  private async noteNoChecks(task: Task, scm: ScmProvider, project: Project, pr: PullRequestRef, headSha: string, minutes: number): Promise<void> {
+    if ((await this.load()).tasks[task.id]?.noted.includes(headSha)) return;
+    await this.mutate((s) => {
+      const t = (s.tasks[task.id] ??= { heads: [], noted: [] });
+      t.noted.push(headSha);
+    });
+    const text = neutralize(`Keine Checks für Commit ${headSha.slice(0, 12)} seit ${minutes} Minuten; Workflows deaktiviert oder Konflikt? Bitte ansehen.`);
+    try {
+      await scm.comment(project.repoUrl, pr.number, withMarker(text, "fix", task.id));
+    } catch (error) {
+      await this.mutate((s) => {
+        const t = s.tasks[task.id];
+        if (t) t.noted = t.noted.filter((h) => h !== headSha);
+      }).catch(() => undefined);
+      throw error;
+    }
   }
 
   private load(): Promise<State> {

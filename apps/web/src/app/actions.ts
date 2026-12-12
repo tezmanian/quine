@@ -11,6 +11,7 @@ import { fieldsFromSchema, parseFormValues, unknownKeys, type FormValues } from 
 import { bulkSummary, selectedIds } from "@/lib/archive";
 import { isProjectRoleName } from "@/lib/members";
 import { pausePatch } from "@/lib/pause";
+import { overrideFromForm } from "@/lib/run-override";
 import { createProjectBody, updateProjectBody } from "@/lib/project-form";
 import { patchFromForm, resetPatch } from "@/lib/settings-form";
 import { parseConcurrencyInput } from "@/lib/worker-concurrency";
@@ -85,18 +86,22 @@ export async function taskControlAction(_prev: ActionState | undefined, form: Fo
   const action = text(form, "action");
   const taskId = text(form, "taskId");
   const comment = text(form, "comment").trim();
+  // Abweichung nur für den nächsten Lauf (Wiederholen, Nachbessern); leer = keine
+  const { override, error: overrideError } = action === "retry" || action === "request-changes" ? overrideFromForm(form) : {};
+  if (overrideError) return { ok: false, error: await tr(overrideError === "model" ? "actions.overrideModelInvalid" : "actions.overrideEffortInvalid") };
   try {
     switch (action) {
       case "cancel":
       case "retry":
       case "start":
-        await api.taskAction(taskId, action, action === "cancel" && comment ? { reason: comment } : {});
+        await api.taskAction(taskId, action, action === "cancel" && comment ? { reason: comment } : action === "retry" && override ? { override } : {});
         break;
       case "ignore-dependency":
         await api.ignoreDependency(taskId, text(form, "dependencyId"));
         break;
       case "approve":
-        await api.approvePlan(text(form, "planId"), comment ? { comment } : {});
+        // Freigabe einer anderen Variante der Planer (Entscheidung 0036 C): `variantId` ist die Plan-ID der Variante
+        await api.approvePlan(text(form, "planId"), { ...(comment ? { comment } : {}), ...(text(form, "variantId") === "" ? {} : { variantId: text(form, "variantId") }) });
         break;
       case "reject":
         if (comment === "") return { ok: false, error: await tr("actions.rejectNeedsComment") };
@@ -104,7 +109,7 @@ export async function taskControlAction(_prev: ActionState | undefined, form: Fo
         break;
       case "request-changes": {
         if (comment === "") return { ok: false, error: await tr("actions.changesNeedText") };
-        const r = await api.requestChanges(taskId, comment);
+        const r = await api.requestChanges(taskId, comment, override);
         revalidatePath(`/tasks/${taskId}`);
         return { ok: true, message: r.prCommented ? await tr("actions.changesRequestedPr") : await tr("actions.changesRequested") };
       }
