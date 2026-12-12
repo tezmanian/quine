@@ -9,6 +9,7 @@ import { parseTaskView, sectionId, type TaskSection } from "@/lib/task-view-para
 import { ClarificationPanel } from "@/components/clarification-panel";
 import { LiveRefresh } from "@/components/live-refresh";
 import { OlderPlan, PlanCard } from "@/components/plan-card";
+import { PreviewDeleted, PreviewGallery } from "@/components/preview-gallery";
 import { RunArtifacts } from "@/components/run-artifacts";
 import { RunPatch } from "@/components/run-patch";
 import { RunReview } from "@/components/run-review";
@@ -217,7 +218,11 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
                 <RunPatch key={r.id} taskId={id} run={r} />
               ))}
               {runs.filter((r) => r.artifacts || r.artifactsDeleted).map((r) => (
-                <RunArtifacts key={r.id} taskId={id} run={r} />
+                <div key={r.id} className="space-y-2">
+                  <PreviewGallery run={r} />
+                  <PreviewDeleted run={r} />
+                  <RunArtifacts taskId={id} run={r} />
+                </div>
               ))}
               {reviews.map((review) => (
                 <RunReview key={review.runId} review={review} />
