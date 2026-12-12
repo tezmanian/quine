@@ -13,7 +13,7 @@ import { neutralizeLog, stripAnsi } from "./ci-log.js";
  * `learning.mode` ≠ `off`; Fehler beim Schreiben stören den Ablauf nie (Warnung).
  */
 
-export const LEARNING_SOURCES = ["rejection", "review-finding", "feedback", "ci", "task-end"] as const;
+export const LEARNING_SOURCES = ["rejection", "review-finding", "feedback", "ci", "task-end", "review-missed"] as const;
 export type LearningSource = (typeof LEARNING_SOURCES)[number];
 
 export type LearningMode = "off" | "suggest" | "use-only";

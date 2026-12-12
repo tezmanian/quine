@@ -284,7 +284,7 @@ describe("Mehrere Planer als Varianten (Entscheidung 0036 C)", () => {
     expect(planPrompt(task, [], "none", undefined, "N1")).not.toContain("planner 2 of");
     expect(planPrompt(task, [], "none", undefined, "N1", undefined, undefined, undefined)).toBe(planPrompt(task, [], "none", undefined, "N1"));
     // über promptFor
-    const via = promptFor("plan", task, [], false, undefined, undefined, undefined, "agent", "none", undefined, undefined, undefined, undefined, undefined, { number: 1, of: 2 });
+    const via = promptFor("plan", task, [], false, undefined, undefined, undefined, "agent", "none", undefined, undefined, undefined, undefined, undefined, undefined, { number: 1, of: 2 });
     expect(via).toContain("You are planner 1 of 2.");
   });
 

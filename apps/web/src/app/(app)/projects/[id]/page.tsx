@@ -13,6 +13,7 @@ import { ProjectMembers } from "@/components/project-members";
 import { NoPermission } from "@/components/no-permission";
 import { ProjectUsage } from "@/components/project-usage";
 import { LearningImpactCard } from "@/components/learning-impact";
+import { ReviewStatsCard } from "@/components/review-stats";
 import { MainRedBanner } from "@/components/auto-merge-hint";
 import { WorkerAssignmentHint } from "@/components/worker-assignment-hint";
 import { ProjectPause } from "@/components/project-pause";
@@ -23,7 +24,7 @@ import { AgentForm } from "@/components/agent-form";
 import { McpServers } from "@/components/mcp-servers";
 import { agentPluginNames, capabilitiesOf, withoutLegacyAgentSettings } from "@/lib/agents";
 import { AGENT_ROLE_IDS, type AgentRoleId } from "@/lib/types";
-import { getFlakyTests, getLearning, getProject, getAgentHistory, getProjectAgents, listMcpServers, listMcpTemplates, listProjects, listSecrets, getProjectSettings, getProjectMembers, getProjectMembersHistory, getSettings, listPlugins, listTasksPage } from "@/lib/api";
+import { getFlakyTests, getLearning, getReviewStats, getProject, getAgentHistory, getProjectAgents, listMcpServers, listMcpTemplates, listProjects, listSecrets, getProjectSettings, getProjectMembers, getProjectMembersHistory, getSettings, listPlugins, listTasksPage } from "@/lib/api";
 import { isPaused } from "@/lib/pause";
 import { pageInfo } from "@/lib/archive";
 import { PAGE_SIZE, parseProjectTaskParams, projectApiParams, projectSortHref, projectTasksHref, type ProjectSortKey } from "@/lib/project-tasks";
@@ -111,6 +112,7 @@ async function Overview({ projectId, project, query }: { projectId: string; proj
   }
   const flaky = await getFlakyTests(projectId).then((r) => r.entries).catch(() => undefined);
   const learning = await getLearning(projectId).catch(() => undefined);
+  const reviewStats = await getReviewStats(projectId).catch(() => undefined);
   const info = result ? pageInfo(params.page, result.total, PAGE_SIZE) : undefined;
   const filtered = params.status !== undefined || params.q !== undefined || params.priority !== undefined;
   return (
@@ -188,6 +190,7 @@ async function Overview({ projectId, project, query }: { projectId: string; proj
       </Card>
       <ProjectUsage projectId={projectId} />
       <LearningImpactCard overview={learning} />
+      <ReviewStatsCard stats={reviewStats} />
       <FlakyTestsCard entries={flaky} />
     </div>
   );
