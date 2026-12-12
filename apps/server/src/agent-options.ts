@@ -138,6 +138,26 @@ export class RunAgentStore {
     return had;
   }
 
+  /** Lauf-IDs mit Eintrag (Bereinigung, `RunStateFile`) */
+  runIds(): string[] {
+    return Object.keys(this.state?.runs ?? {});
+  }
+
+  /** Entfernt die Einträge der Läufe in einem einzigen Schreiben (nur wenn etwas entfällt); Rückgabe: Anzahl. Unbekannte IDs zählen nicht. */
+  async removeRuns(ids: ReadonlySet<string>): Promise<number> {
+    let count = 0;
+    await this.mutate((s) => {
+      count = 0;
+      for (const id of ids) {
+        if (s.runs[id] === undefined) continue;
+        delete s.runs[id];
+        count += 1;
+      }
+      return count > 0;
+    });
+    return count;
+  }
+
   private async read(): Promise<State> {
     let text: string;
     try {
