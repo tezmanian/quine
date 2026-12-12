@@ -677,6 +677,52 @@ describe("listPullRequestFiles", () => {
   });
 });
 
+describe("getPullRequestDiff", () => {
+  const pr = () => http.get(`${API}/pulls/7`, () => HttpResponse.json({ ...prJson(), head: { sha: SHA }, base: { ref: "main" } }));
+  const f = (name: string, over: Record<string, unknown> = {}) => ({ filename: name, status: "modified", additions: 1, deletions: 1, patch: "@@ -1 +1 @@\n-a\n+b", ...over });
+
+  it("liest mehrere Seiten, Umbenennung und Kopf", async () => {
+    server.use(
+      pr(),
+      http.get(`${API}/pulls/7/files`, ({ request }) => {
+        const page = new URL(request.url).searchParams.get("page") ?? "1";
+        if (page === "1") return HttpResponse.json(Array.from({ length: 100 }, (_, i) => f(`src/f${i}.ts`)));
+        return HttpResponse.json([f("new.ts", { status: "renamed", previous_filename: "old.ts" })]);
+      }),
+    );
+    const diff = await provider().getPullRequestDiff(REPO, 7);
+    expect(diff.headSha).toBe(SHA);
+    expect(diff.files).toHaveLength(101);
+    expect(diff.files[100]).toMatchObject({ path: "new.ts", previousPath: "old.ts", status: "renamed" });
+    expect(diff.truncated).toBe(false);
+  });
+
+  it("markiert fehlenden Patch als gekürzt bzw. binär", async () => {
+    server.use(
+      pr(),
+      http.get(`${API}/pulls/7/files`, () => HttpResponse.json([f("big.ts", { patch: undefined, additions: 5000 }), f("logo.png", { patch: undefined, additions: 0, deletions: 0 })])),
+    );
+    const diff = await provider().getPullRequestDiff(REPO, 7);
+    expect(diff.files[0]).toMatchObject({ path: "big.ts", truncated: true });
+    expect(diff.files[0]?.patch).toBeUndefined();
+    expect(diff.files[1]).toMatchObject({ path: "logo.png", binary: true });
+    expect(diff.truncated).toBe(true);
+  });
+
+  it("kürzt je Datei, insgesamt und nach Dateizahl", async () => {
+    const long = `@@ -1 +1 @@\n${"+x\n".repeat(100)}`;
+    server.use(pr(), http.get(`${API}/pulls/7/files`, () => HttpResponse.json([f("a.ts", { patch: long }), f("b.ts", { patch: long }), f("c.ts")])));
+    const diff = await provider().getPullRequestDiff(REPO, 7, { maxFiles: 2, maxFileBytes: 50, maxTotalBytes: 80 });
+    expect(diff.files).toHaveLength(2);
+    expect(diff.omittedFiles).toBe(1);
+    expect(diff.truncated).toBe(true);
+    expect(diff.files[0]?.truncated).toBe(true);
+    expect(Buffer.byteLength(diff.files[0]?.patch ?? "")).toBeLessThanOrEqual(50);
+    const total = diff.files.reduce((n, x) => n + Buffer.byteLength(x.patch ?? ""), 0);
+    expect(total).toBeLessThanOrEqual(80);
+  });
+});
+
 describe("getCommitChecks", () => {
   it("liefert die Läufe eines Commits", async () => {
     server.use(http.get(`${API}/commits/${MERGE_SHA}/check-runs`, () => HttpResponse.json({ total_count: 1, check_runs: [checkJson(1, { conclusion: "success" })] })));
