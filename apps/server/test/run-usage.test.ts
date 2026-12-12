@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { AgentEvent, Logger } from "@quine/plugin-sdk";
-import { RunUsage, aggregate, aggregateByAgent, aggregateByRole, attribute, stageOf, summarize, windowStart, type RunUsageEntry } from "../src/run-usage.js";
+import { lastModelOf, modelNames, RunUsage, aggregate, aggregateByAgent, aggregateByRole, attribute, stageOf, summarize, windowStart, type RunUsageEntry } from "../src/run-usage.js";
 import { mcpSetup } from "./mcp-helpers.js";
 import { setup, tempDir } from "./helpers.js";
 
@@ -296,5 +296,21 @@ describe("RunUsage: runIds und removeRuns", () => {
     expect((await again.runIds()).sort()).toEqual(["r2", "r3"]);
     expect(await again.get("r1")).toBeUndefined();
     expect(await again.get("r2")).toBeDefined();
+  });
+});
+
+describe("lastModelOf und modelNames", () => {
+  const run = (at: string, models?: Array<{ model: string; input?: number }>) => ({ at, ...(models ? { models } : {}) });
+  it("jüngster Lauf mit Modell; bei mehreren Modellen das mit den meisten Tokens", () => {
+    expect(lastModelOf([run("2026-12-01T00:00:00Z", [{ model: "a", input: 1 }]), run("2026-12-05T00:00:00Z", [{ model: "b", input: 1 }, { model: "c", input: 5 }]), run("2026-12-09T00:00:00Z")])).toEqual({ model: "c", at: "2026-12-05T00:00:00Z" });
+  });
+  it("leer, ohne Modelle oder außerhalb des Fensters: undefined", () => {
+    expect(lastModelOf([])).toBeUndefined();
+    expect(lastModelOf([run("2026-12-05T00:00:00Z")])).toBeUndefined();
+    expect(lastModelOf([run("2026-10-01T00:00:00Z", [{ model: "a" }])], { from: "2026-11-01" })).toBeUndefined();
+  });
+  it("modelNames: sortiert und eindeutig", () => {
+    expect(modelNames({ models: [{ model: "b" }, { model: "a" }, { model: "b" }] })).toEqual(["a", "b"]);
+    expect(modelNames({})).toEqual([]);
   });
 });

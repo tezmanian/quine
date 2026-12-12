@@ -307,6 +307,8 @@ export interface RoundEntry {
   seen: string[];
   /** Kommentare nicht berechtigter Personen: nur gezählt, nie weitergegeben */
   unverified: number;
+  /** Kommentare des eigenen Quine-Kontos ohne Marker, die nicht gezählt wurden (`tickets.sharedAccount` aus): nur die Zahl */
+  ownIgnored: number;
   /** Modus `auto`: Zustand der automatischen Beantwortung (bleibt nach der Entscheidung als Herkunft stehen) */
   auto?: AutoState;
   /** Antworten des Beantworters unter der Schwelle: nur Vorschläge, zählen nicht als Antwort */
@@ -366,6 +368,7 @@ const roundEntry = z.object({
   postedHash: z.string().optional(),
   seen: z.array(z.string()).default([]),
   unverified: z.number().int().default(0),
+  ownIgnored: z.number().int().default(0),
   auto: autoState.optional(),
   suggestions: z.array(answerItem).default([]),
   objection: z.boolean().optional(),
@@ -520,6 +523,8 @@ export interface ClarificationView {
   history: (HistoryRound & { askedAt: string; resolvedAt?: string })[];
   maxRounds: number;
   unverified: number;
+  /** Ignorierte Kommentare des eigenen Kontos (ohne Marker, `tickets.sharedAccount` aus) */
+  ownIgnored: number;
 }
 
 const resolutionOf = (state: RoundState): HistoryRound["resolution"] => (state === "answered" ? "answers" : state === "proceeded" ? "proceed" : state === "timeout" ? "timeout" : state === "cancelled" ? "cancelled" : state === "open" || state === "auto" ? "open" : "answers");
@@ -546,6 +551,8 @@ export interface AnswerPolicy {
   allowed: readonly string[] | undefined;
   /** Zusätzlich als Bot gekennzeichnete Logins (Kleinschreibung) */
   bots: readonly string[];
+  /** `tickets.sharedAccount`: Kommentare des eigenen Logins ohne Quine-Marker zählen als menschlich */
+  sharedAccount?: boolean;
   /** Logins mit Konto (Kleinschreibung) → darf antworten (`task.answer`); geht der Liste `allowed` vor */
   byLogin?: ReadonlyMap<string, boolean>;
   /** Ein Login mit Konto wurde abgewiesen: einmal je Kommentar (die Runde merkt sich gesehene Kommentare) */
@@ -783,6 +790,7 @@ export class Clarifications {
       })),
       maxRounds: this.qa(task.projectId).maxRounds,
       unverified: entry.rounds.reduce((n, r) => n + r.unverified, 0),
+      ownIgnored: entry.rounds.reduce((n, r) => n + r.ownIgnored, 0),
     };
   }
 
@@ -828,7 +836,7 @@ export class Clarifications {
     const entry: TaskEntry = state.tasks[task.id] ?? { resumeFrom: "planning", ownLogins: [], base: 0, rounds: [] };
     entry.resumeFrom = "planning";
     for (const r of entry.rounds) if (r.state === "open" || r.state === "auto") r.state = "closed"; // überholt
-    const round: RoundEntry = { n: entry.rounds.length + 1, askedAt: now, clockStart: now, questions, answers: [], state: auto ? "auto" : "open", seen: [], unverified: 0, suggestions: [], ...(note ? { note } : {}), ...(auto ? { auto: { agents: agentIds.map((id) => ({ id, state: "pending" as const, results: [] })) } } : {}) };
+    const round: RoundEntry = { n: entry.rounds.length + 1, askedAt: now, clockStart: now, questions, answers: [], state: auto ? "auto" : "open", seen: [], unverified: 0, ownIgnored: 0, suggestions: [], ...(note ? { note } : {}), ...(auto ? { auto: { agents: agentIds.map((id) => ({ id, state: "pending" as const, results: [] })) } } : {}) };
     if (auto) {
       entry.rounds.push(round);
       state.tasks[task.id] = entry;
@@ -1116,8 +1124,13 @@ export class Clarifications {
         changed = true;
         if (round.seen.length > MAX_SEEN) round.seen.splice(0, round.seen.length - MAX_SEEN);
         const login = c.author.toLowerCase();
-        // Nie als Antwort: Quine selbst, Bot-Konten, Kommentare mit Quine-Markierung (Fragen, Erinnerung, Plan …), leere
-        if (login === "" || entry.ownLogins.includes(login) || isBotLogin(c.author, policy.bots) || hasQuineMarker(c.body) || c.body.trim() === "") continue;
+        // Nie als Antwort: Bot-Konten, Kommentare mit Quine-Markierung (Fragen, Erinnerung, Plan …), leere;
+        // Quines eigenes Konto nur ohne `tickets.sharedAccount`
+        if (login === "" || isBotLogin(c.author, policy.bots) || hasQuineMarker(c.body) || c.body.trim() === "") continue;
+        if (entry.ownLogins.includes(login) && !policy.sharedAccount) {
+          round.ownIgnored++;
+          continue;
+        }
         const account = policy.byLogin?.get(login);
         if (!(account ?? (policy.allowed ?? []).includes(login))) {
           round.unverified++;
@@ -1181,7 +1194,11 @@ export class Clarifications {
         changed = true;
         if (round.seen.length > MAX_SEEN) round.seen.splice(0, round.seen.length - MAX_SEEN);
         const login = c.author.toLowerCase();
-        if (login === "" || entry.ownLogins.includes(login) || isBotLogin(c.author, policy.bots) || hasQuineMarker(c.body) || c.body.trim() === "") continue;
+        if (login === "" || isBotLogin(c.author, policy.bots) || hasQuineMarker(c.body) || c.body.trim() === "") continue;
+        if (entry.ownLogins.includes(login) && !policy.sharedAccount) {
+          round.ownIgnored++;
+          continue;
+        }
         if (!(policy.allowed ?? []).includes(login)) {
           round.unverified++;
           continue;
