@@ -3,7 +3,7 @@ import { ServerError, serverFetch, serverFetchStream } from "./server-client";
 import type { SkillDetailView, SkillFilesView, SkillPreview, SkillSummary } from "./skills";
 import type { MainRedAlert } from "./auto-merge";
 import type { ApiTokenView, CreatedApiToken } from "./api-tokens";
-import type { MeView, Plan, ProviderInfo, SessionResult, StartLoginResult, UserName, UserView, UserRoleName, PluginConfigView, PluginSummary, Project, Run, RunHistory, RunReview, RunView, PlanReviewView, ProjectSettingsView, FlakyTestEntry, ProjectUsageView, VersionInfo, LearningOverview, AgentHistoryEntry, SettingsView, TaskView, ClarificationView, OneTimePasswordResult, AgentDefaultsView, AgentFields, AgentRoleId, AgentsView, ProjectAgentEntry, AgentField, WorkerAssignment, QueueView, MemberView, MemberHistoryEntry, ProjectRoleName } from "./types";
+import type { MeView, Plan, ProviderInfo, SessionResult, StartLoginResult, UserName, UserView, UserRoleName, PluginConfigView, PluginSummary, Project, Run, RunHistory, RunReview, RunView, PlanReviewView, ProjectSettingsView, FlakyTestEntry, ProjectUsageView, VersionInfo, LearningOverview, AgentHistoryEntry, SettingsView, TaskView, ClarificationView, OneTimePasswordResult, AgentDefaultsView, AgentFields, AgentRoleId, AgentsView, ProjectAgentEntry, AgentField, WorkerAssignment, QueueView, MemberView, MemberHistoryEntry, ProjectRoleName, CockpitView } from "./types";
 
 const enc = encodeURIComponent;
 
@@ -196,3 +196,6 @@ export async function uploadSkill(body: ReadableStream<Uint8Array>): Promise<{ n
   const res = await serverFetchStream("/api/skills", { method: "POST", body, headers: { "content-type": "application/zip" }, timeoutMs: 60_000, requireSession: true });
   return (await res.json()) as { name: string; stand: string; created: boolean; scripts: boolean };
 }
+
+/** Startseite „Cockpit“; mit `projectId` nur dieses Projekt (ohne Zugang antwortet der Server mit 404) */
+export const getCockpit = (projectId?: string): Promise<CockpitView> => serverFetch(`/api/cockpit${projectId ? `?projectId=${encodeURIComponent(projectId)}` : ""}`);
