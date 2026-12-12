@@ -10,6 +10,7 @@ import { ClarificationPanel } from "@/components/clarification-panel";
 import { TaskOwners } from "@/components/task-owners";
 import { LiveRefresh } from "@/components/live-refresh";
 import { OlderPlan, PlanCard } from "@/components/plan-card";
+import { RunArtifacts } from "@/components/run-artifacts";
 import { RunPatch } from "@/components/run-patch";
 import { RunReview } from "@/components/run-review";
 import { TaskControls } from "@/components/task-controls";
@@ -212,10 +213,13 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
             </section>
           </div>
 
-          {(runs.some(showsPatch) || reviews.length > 0 || runs.some((r) => r.summary)) && (
+          {(runs.some(showsPatch) || runs.some((r) => r.artifacts || r.artifactsDeleted) || reviews.length > 0 || runs.some((r) => r.summary)) && (
             <section id={sectionId("review")} className="scroll-mt-4 space-y-3" aria-label={t("task.results")}>
               {runs.filter(showsPatch).map((r) => (
                 <RunPatch key={r.id} taskId={id} run={r} />
+              ))}
+              {runs.filter((r) => r.artifacts || r.artifactsDeleted).map((r) => (
+                <RunArtifacts key={r.id} taskId={id} run={r} />
               ))}
               {reviews.map((review) => (
                 <RunReview key={review.runId} review={review} />
