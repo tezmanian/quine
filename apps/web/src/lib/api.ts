@@ -111,6 +111,16 @@ export const getProjectUsage = (id: string, range: { from?: string; to?: string 
 export const patchProjectSettings = (id: string, body: Record<string, unknown>): Promise<ProjectSettingsView> =>
   serverFetch(`/api/projects/${enc(id)}/settings`, { method: "PATCH", body });
 
+/** Vorschau der Branch-Vorlage (noch nicht gespeichert) mit einem Beispiel-Ticket; die Vorlage wertet der Server aus */
+export interface BranchPreview {
+  ok: boolean;
+  branch?: string;
+  error?: string;
+  fallbackReason?: string;
+}
+export const previewBranchTemplate = (id: string, template: string): Promise<BranchPreview> =>
+  serverFetch(`/api/projects/${enc(id)}/branch-preview`, { method: "POST", body: { template } });
+
 // ---- Anmeldung und Benutzer (Entscheidung 0017). Anmeldung selbst läuft bewusst ohne Sitzung (`session: null`).
 export const getProviders = (): Promise<ProviderInfo[]> => serverFetch("/api/auth/providers", { session: null });
 export const startLogin = (provider: string, callbackUrl: string): Promise<StartLoginResult> =>
