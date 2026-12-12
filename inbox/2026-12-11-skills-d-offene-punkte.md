@@ -13,11 +13,11 @@ Im Sandbox-Image gibt es kein Netz; `fflate` ließ sich nicht installieren. Gew�
 
 ## 3. Git-URL-Regeln
 
-Nur `https://`; keine Zugangsdaten, Query oder Fragment; keine Hosts `localhost`, `*.local`, `*.internal`, Namen ohne Punkt, keine privaten, Loopback- oder Link-Local-IP-Literale. Ein Hostname, der **per DNS** auf eine interne Adresse zeigt, wird nicht erkannt (kein DNS-Rebinding-Schutz). `git fetch --depth 1` ohne Checkout, ohne Hooks, Submodule und LFS, Zeitgrenze 60 s, gelesen werden nur Blobs bis insgesamt 5 MB. Die Größe des Fetch selbst ist nicht begrenzt (nur die Zeit). **Frage:** Brauchen wir eine Allowlist der Hosts (z. B. `skills.gitHosts`) und/oder einen Proxy für ausgehende Anfragen? Private Repos (Zugangsdaten) werden nicht unterstützt.
+Nur `https://` auf Port 443; keine Zugangsdaten, Query oder Fragment; keine Hosts `localhost`, `*.local`, `*.internal`, Namen ohne Punkt, keine privaten, Loopback-, Link-Local-, CGNAT-, Multicast- oder reservierten IP-Literale (auch IPv4 in IPv6). **Erledigt (Nachbesserung):** Der Host wird vor dem Fetch aufgelöst (alle Adressen müssen öffentlich sein), die geprüften Adressen werden mit `http.curloptResolve` festgenagelt, Weiterleitungen sind aus; ohne Pinning (git < 2.37) wird die Git-Quelle abgewiesen. `git fetch --depth 1` ohne Checkout, ohne Hooks, Submodule und LFS, Zeitgrenze 60 s, gelesen werden nur Blobs bis insgesamt 5 MB. **Grenzen:** Die Größe des Fetch selbst ist nicht begrenzt (nur die Zeit). Steht zwischen Server und Internet ein Proxy oder eine Allowlist für ausgehende Anfragen, prüft Quine die Adresse trotzdem selbst, der Proxy sieht aber die festgenagelte Adresse nicht; in dem Fall ist die Prüfung des Proxys maßgeblich. Das Pinning wurde mit git 2.39 geprüft; im Produktionsimage `git --version` prüfen. **Frage:** Brauchen wir zusätzlich eine Allowlist der Hosts (z. B. `skills.gitHosts`)? Private Repos (Zugangsdaten) werden nicht unterstützt.
 
-## 4. Nicht umgesetzt: Export/Import der Sammlung
+## 4. Export/Import der Sammlung: erledigt
 
-`global.skills` in `transfer/format.ts`, `export.ts` und `import.ts` (Index und Dateien der aktuellen Stände mit Hash, Prüfung beim Import mit `validateSkillTree`, gleicher Stand wird übersprungen, abweichender Inhalt wird ein neuer Stand) fehlt noch. Die Bausteine dafür sind da (`SkillStore.add` prüft und legt Stände nie überschreibend ab, `readTree`/`manifest` liefern Hashes); offen ist der Anschluss an das Archivformat samt Secret-Schutz des Exports. Eigener Pull Request.
+`global.skills` in `transfer/format.ts`, `export.ts` und `import.ts` ist umgesetzt (aktuelle Stände mit Hash, erneute Prüfung und Hash-Vergleich beim Import, Entscheidung je Skill, Auslassen von Skills mit Zugangsdaten beim Export). Offen: Das Exportformat hat ein neues optionales Feld; ältere Quine-Versionen mit strikter Schemaprüfung lehnen Dateien mit Skills eventuell ab.
 
 ## 5. Abweichungen vom Plan
 
@@ -28,7 +28,6 @@ Nur `https://`; keine Zugangsdaten, Query oder Fragment; keine Hosts `localhost`
 - **Vorschau-Token:** nur im Speicher des Servers (nach Neustart ungültig).
 - **Aufräumen:** behält die letzten drei Stände je Skill; `prune` läuft nach einem Update. Profile nennen nur Namen, Läufe Name und Stand.
 - **E2E:** `apps/web/e2e/skills.spec.ts` deckt den Upload ab; die Git-Quelle verlangt https und wird nur in den Server-Tests gegen ein lokales Repo geprüft (mit `allowLocal` in `GitFetcher`).
-- **Worker-Test Ende zu Ende:** Die Auflösung ist mit reinen Funktionen und einem echten Test-Repo getestet (`planSources`, `verifyDownload`, `writeCollectionRef`); ein Job-Test mit gestelltem Claim, der `collection` trägt, fehlt (der Test-Server `stack.ts` liefert keinen).
 
 ## 6. Offen
 

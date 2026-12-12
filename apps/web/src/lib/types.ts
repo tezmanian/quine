@@ -616,7 +616,19 @@ export interface ImportPreview {
   users?: { items: PreviewUser[]; authActive: boolean };
   global?: { differences: { key: string; file: number | boolean; current: string | number | boolean | null }[]; onlyHere: string[] };
   plugins?: PreviewPlugin[];
+  /** Skills der Sammlung in der Datei (Entscheidung 0036 D) */
+  skills?: PreviewSkill[];
   warnings: string[];
+}
+
+export interface PreviewSkill {
+  name: string;
+  stand: string;
+  status: "new" | "same" | "differs" | "invalid";
+  files: number;
+  bytes: number;
+  source: string;
+  problem?: string;
 }
 
 export type ProjectDecision = "uebernehmen" | "ueberspringen" | "einstellungen-ueberschreiben";
@@ -627,6 +639,8 @@ export interface ImportDecisions {
   global: boolean;
   plugins: boolean;
   users: Record<string, { create: boolean; role: boolean }>;
+  /** Skill-Name → übernehmen; nur gesendet, wenn die Datei Skills enthält */
+  skills?: Record<string, boolean>;
 }
 
 export interface ImportCounts {
@@ -641,12 +655,14 @@ export interface ImportCounts {
   projectSettings: number;
   global: boolean;
   plugins: number;
+  /** Neu übernommene Stände der Skill-Sammlung (ältere Server melden es nicht) */
+  skills?: number;
   interruptedTasks: number;
   interruptedRuns: number;
 }
 
 export interface SkippedEntry {
-  kind: "project" | "task" | "plan" | "run" | "user" | "plugin" | "agent";
+  kind: "project" | "task" | "plan" | "run" | "user" | "plugin" | "agent" | "skill";
   id: string;
   reason: string;
 }
