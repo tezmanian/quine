@@ -6,11 +6,11 @@ import type { WorkerConfig } from "./config.js";
 import { MAX_CHANGED_FILES, SAFE_GIT, changedFiles, parsePorcelainZ } from "./git-status.js";
 import { createPatch, type GitBufferRunner } from "./patch.js";
 import { DEFAULT_ARTIFACT_MAX_BYTES, MAX_ARTIFACT_FILES, collectArtifacts } from "./artifacts.js";
-import { PREVIEW_MANIFEST, changedForPreview, resolveRoutes, runPreview, type PreviewSettings } from "./preview.js";
+import { isPng, PREVIEW_MANIFEST, changedForPreview, resolveRoutes, runPreview, type PreviewSettings } from "./preview.js";
 import { Heartbeat, estimateLockMs } from "./heartbeat.js";
 import { lastLines, runChecks, type ChecksRun } from "./checks.js";
 import { runSetup } from "./setup.js";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkUnits, isMultiRepo, repoPath, reposToPrepare, setupUnits, type CheckUnit, type RepoInfo } from "./workspace-repos.js";
@@ -22,7 +22,7 @@ import { COLLECTION_REF, DEFAULT_SKILLS_PATHS, SKILLS_REF, planSources, resolveS
 import { detectE2e } from "./e2e.js";
 import { LEARNINGS_PATH, MAX_LEARNINGS_BYTES, parseLearnings, type LearningRule } from "./learnings.js";
 import { proposeLearnings } from "./learnings-push.js";
-import { ANSWERS_FILE, LEARNINGS_RESULT_FILE, MAX_ANSWERS_BYTES, answererPrompt, learnerPrompt, MAX_CHECKED_NOTE, MAX_REPO_PROMPT_BYTES, NEEDS_PLAN_FILE, PLAN_FILE, PLAN_REVIEW_FILE, PROMPTS_DIR, QUESTIONS_FILE, REVIEW_FILE, checklistProblem, checksFixPrompt, conflictPrompt, criticAssignment, neutralizeData, planReviewReport, planReviewSchema, planSchema, promptFor, reviewReport, reviewSchema, repoPromptPath, unknownChecklistKeys, type PlanResult, type PromptRole, type RoleParts, type SetupState } from "./prompts.js";
+import { ANSWERS_FILE, LEARNINGS_RESULT_FILE, MAX_ANSWERS_BYTES, answererPrompt, learnerPrompt, MAX_CHECKED_NOTE, MAX_REPO_PROMPT_BYTES, NEEDS_PLAN_FILE, PLAN_FILE, PLAN_REVIEW_FILE, PROMPTS_DIR, QUESTIONS_FILE, REVIEW_FILE, checklistProblem, checksFixPrompt, conflictPrompt, criticAssignment, neutralizeData, planReviewReport, planReviewSchema, planSchema, promptFor, reviewReport, reviewSchema, repoPromptPath, unknownChecklistKeys, type PlanResult, type PromptRole, type ReviewPreviewInfo, type RoleParts, type SetupState } from "./prompts.js";
 import { finishMerge, startMerge, type MergeEnv, type MergeStart } from "./merge.js";
 import { PushError, PushRejectedError, SAFE_GIT_ARGS, assertCloneConfig, baseGitEnv, commitAndPush, runGit, scrubSecrets, type GitRunner } from "./push.js";
 import { allowlistWithSkipped, describeServers, describeSkipped, isNonPublicHost, secretsOfServers, toAgentServers, type ResolvedMcpServer } from "./mcp-run.js";
@@ -192,6 +192,8 @@ export class JobRun {
   private extraAuth: Record<string, string>[] = [];
   /** Test-Konto der Vorschau (nur zum Entschärfen von Log und Dateien) */
   private previewSecrets: NamedSecret[] = [];
+  /** Vorschau für den Prompt des Reviewers (Routen, Pfade der Bilder im Klon) */
+  private reviewPreview: ReviewPreviewInfo | undefined;
   /** Repos des Projekts bei Mehr-Repo-Projekten (Entscheidung 0039); sonst `undefined` und alles wie bisher */
   private repos: readonly RepoInfo[] | undefined;
   /** Host-Klone der weiteren Repos: Repo-ID → Ordner; `extraRoot` ist ihr gemeinsamer Ordner (wird am Ende gelöscht) */
@@ -369,6 +371,7 @@ export class JobRun {
         // Vorbereitung nach Klon, Checkout, Merge und Wiederherstellung, vor dem Agent; läuft nur, wenn der Agent läuft
         const setup = agentRuns ? await this.prepareSandbox(ws) : "none";
         if (agentRuns && phase === "review") await this.runReviewTestsStep(ws, setup);
+        if (agentRuns && phase === "review") await this.prepareReviewPreview(ws);
         // e2e-Erkennung nur für build/fix, wenn der Hinweis in Frage kommt (Vorbereitung gelungen, Tests nicht verboten)
         const e2e = phase === "build" && !conflictFix && setup === "ok" && mode !== "off" && this.cancelReason === undefined && !this.limit ? await detectE2e(ws) : undefined;
         if (conflictFix && merge?.start.kind === "up-to-date") {
@@ -388,7 +391,7 @@ export class JobRun {
           const prompt =
             conflictFix && merge?.start.kind === "merge"
               ? conflictPrompt(task, plans, conflictFix, merge.start.conflicts, undefined, mode, setup, roleParts, { files: merge.start.deleted, mergeBase: merge.start.mergeBase, base: merge.base })
-              : promptFor(phase, task, plans, resumed, fix, this.result.claim.decisions, this.result.claim.review, mode, setup, e2e, roleParts, this.planReviewInfo(), this.result.claim.revision, this.result.claim.clarification, this.testRun, this.result.claim.planner);
+              : promptFor(phase, task, plans, resumed, fix, this.result.claim.decisions, this.reviewForPrompt(), mode, setup, e2e, roleParts, this.planReviewInfo(), this.result.claim.revision, this.result.claim.clarification, this.testRun, this.result.claim.planner);
           if (conflictFix && merge?.start.kind === "merge") this.sender.push({ type: "message", text: `Konflikte: ${merge.start.conflicts.length} ${merge.start.conflicts.length === 1 ? "Konfliktdatei" : "Konfliktdateien"}, der Agent löst die Konfliktstellen${merge.start.deleted.length > 0 ? ` (davon ${merge.start.deleted.length} modify/delete: ${[merge.start.deleted.filter((d) => d.deletedBy === "main").length > 0 ? `auf ${merge.base} gelöscht, Änderung muss in die verschobenen Dateien` : "", merge.start.deleted.filter((d) => d.deletedBy === "pr").length > 0 ? "vom PR gelöscht, Änderungen von main prüfen" : ""].filter((t) => t !== "").join("; ")})` : ""}` });
           done = await this.runAgent(prompt, agentWs);
           if (enforce && done?.ok === true && this.cancelReason === undefined && !this.limit) done = await this.enforceChecks(ws, agentWs, done, checks);
@@ -580,6 +583,48 @@ export class JobRun {
     if (run === undefined || this.cancelReason !== undefined || this.limit || run.reason === "abgebrochen") return;
     this.testRun = { ...run, reason: this.scrub(firstLine(run.reason, 200)), tail: this.scrub(run.tail) };
     say(reviewTestNote(this.testRun));
+  }
+
+  /**
+   * Vorschau des Builds für den Reviewer: Ist das Agent-Plugin bildfähig (`capabilities.images`, der Server entscheidet), legt der Worker
+   * die Nachher-Bilder im Klon unter `.quine/preview/` ab (nie committet; der Review verwirft alle Änderungen). Sonst nur die Routen
+   * als Text. Jeder Fehler ergibt höchstens einen Hinweis.
+   */
+  private async prepareReviewPreview(ws: Workspace): Promise<void> {
+    const info = this.result.claim.review?.preview;
+    if (!info || info.routes.length === 0 || this.cancelReason !== undefined || this.limit) return;
+    const files: string[] = [];
+    const dir = ws.hostPath;
+    if (info.imagesAllowed && info.images > 0 && dir !== undefined && dir !== "" && this.deps.api.previewImages) {
+      try {
+        const got = await this.deps.api.previewImages(this.jobId, this.lockToken);
+        const target = join(dir, ".quine", "preview");
+        await rm(target, { recursive: true, force: true });
+        await mkdir(target, { recursive: true });
+        for (const f of got.files.slice(0, 48)) {
+          const m = /^preview\/(after|before)\/([A-Za-z0-9._-]{1,120}\.png)$/.exec(f.path);
+          const data = Buffer.from(f.base64, "base64");
+          if (!m || !isPng(data)) continue;
+          const name = `${m[1]}-${m[2]}`;
+          await writeFile(join(target, name), data, { flag: "wx", mode: 0o644 });
+          files.push(`.quine/preview/${name}`);
+        }
+      } catch (error) {
+        this.deps.log.warn("Vorschau-Bilder für den Review konnten nicht abgelegt werden", { runId: this.runId, message: this.scrub(firstLine(describeError(error))) });
+        this.sender.push({ type: "message", text: "Vorschau: Die Bilder stehen dem Review nicht zur Verfügung" });
+      }
+    }
+    this.reviewPreview = { routes: info.routes, files };
+    this.sender.push({ type: "message", text: files.length > 0 ? `Vorschau: ${files.length} ${files.length === 1 ? "Bild" : "Bilder"} für den Review bereitgestellt` : "Vorschau: Der Review bekommt nur die Routen (Bilder nicht verfügbar oder vom Agent-Plugin nicht lesbar)" });
+  }
+
+  /** `claim.review` mit der Vorschau für den Prompt (ohne Vorschau unverändert) */
+  private reviewForPrompt(): { base: string; headSha: string; ci?: { runs: { name: string; status: string; conclusion?: string }[] } | undefined; preview?: ReviewPreviewInfo } | undefined {
+    const review = this.result.claim.review;
+    if (!review) return undefined;
+    const { preview: _drop, ...rest } = review;
+    void _drop;
+    return this.reviewPreview ? { ...rest, preview: this.reviewPreview } : rest;
   }
 
   /** Warnung für den PR-Text bei fehlgeschlagener Vorbereitung (das Live-Log hat die Meldung schon) */
