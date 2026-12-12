@@ -280,6 +280,10 @@ export class AutoMerge {
         return block("stale-updating", `Der Pull Request ist veraltet (${fresh.behindBy} Commits hinter dem Standard-Branch); main wird nachgezogen, danach läuft die CI neu.`);
       case "waiting-ci":
         return block("ci-pending", "main ist nachgezogen; die CI des neuen Commits ist noch nicht grün.");
+      case "no-checks":
+        return block("ci-none", "Zum nachgezogenen Commit gibt es nach der Frist noch keine CI-Läufe (Hinweis im Pull Request).");
+      case "conflict":
+        return block("conflict", "Der Pull Request hat Konflikte mit dem Standard-Branch; Quine löst sie zuerst.");
       case "tried":
         return block("update-requested", "Der Pull Request ist nicht aktuell; die Aktualisierung wurde für diesen Commit schon versucht.");
       case "busy":
