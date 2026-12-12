@@ -173,6 +173,15 @@ export function tempDir(): string {
   return dir;
 }
 
+/** JSON, sonst der Text selbst (z. B. der CSV-Export) */
+const parseJsonOrText = (text: string): unknown => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
+  }
+};
+
 export const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
 export interface Reply<T = unknown> {
@@ -314,7 +323,7 @@ export async function setup(options: SetupOptions = {}): Promise<Harness> {
     }
     const res = await app.request(path, init);
     const text = await res.text();
-    return { status: res.status, json: (text === "" ? undefined : JSON.parse(text)) as T, res };
+    return { status: res.status, json: (text === "" ? undefined : parseJsonOrText(text)) as T, res };
   }
 
   const h: Harness = {

@@ -57,6 +57,7 @@ export const RIGHTS = {
   "plan.approve": { min: "maintainer", scope: "project" },
   "dependency.ignore": { min: "maintainer", scope: "project" },
   "project.configure": { min: "maintainer", scope: "project" },
+  "audit.view": { min: "maintainer", scope: "project" },
   "members.manage": { min: "maintainer", scope: "project", grantCeiling: "maintainer" },
   "pr.merge": { min: "maintainer", scope: "project", reserved: true },
   "agents.configure": { min: "maintainer", scope: "project", reserved: true },
@@ -127,6 +128,9 @@ export const ROUTE_RIGHTS: Readonly<Record<string, Right | "public">> = {
   "GET /api/plugins/*": "settings.view",
   // Hinweis auf neue Version: nur admin (löst höchstens alle 15 min einen Abruf beim SCM aus)
   "GET /api/system/version": "settings.manage",
+  // Audit-Log: Admins sehen alles, Maintainer die Einträge ihrer Projekte (Filter je Eintrag im Handler, `bulk`)
+  "GET /api/audit": "audit.view",
+  "GET /api/audit/export": "audit.view",
   // Aufgaben anlegen, kommentieren, abbrechen, wiederholen
   "POST /api/tasks": "task.create",
   "POST /api/tasks/:id/cancel": "task.manage",
@@ -255,6 +259,7 @@ export function resolverOf(key: string): ProjectResolver {
   if (root === "runs" && hasId) return "run";
   if (method === "POST" && path === "/api/tasks") return "body";
   if (method === "POST" && (path === "/api/tasks/archive" || path === "/api/tasks/unarchive")) return "bulk";
+  if (method === "GET" && (path === "/api/audit" || path === "/api/audit/export")) return "bulk";
   if (method === "GET" && ["/api/projects", "/api/tasks", "/api/plans", "/api/runs", "/api/queue", "/api/cockpit"].includes(path)) return "collection";
   return "none";
 }
@@ -282,6 +287,7 @@ export const UI_ACTIONS = {
   checkNetwork: ["POST /api/workers/net-check"],
   deletePatch: ["DELETE /api/runs/:id/patch"],
   viewSystem: ["GET /api/system/version"],
+  viewAudit: ["GET /api/audit", "GET /api/audit/export"],
   manageUsers: ["GET /api/users", "PATCH /api/users/:id", "POST /api/users", "POST /api/users/:id/password-reset", "POST /api/role-migration/ack"],
   configureAgents: ["PUT /api/agent-defaults", "PUT /api/projects/:id/agents", "POST /api/projects/:id/agents", "POST /api/projects/:id/agents/:agentId/reset", "DELETE /api/projects/:id/agents/:agentId"],
   transferData: ["POST /api/export", "POST /api/import/preview", "POST /api/import"],
