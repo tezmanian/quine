@@ -208,6 +208,20 @@ Jeder Lauf legt im Datenordner einen Verlauf `runs/<Lauf>.jsonl` (bis 5 MB), bei
 
 Die Web-UI zeigt Uhrzeiten in der Zeitzone des Browsers (Cookie `quine-tz`, wird beim ersten Laden gesetzt). Ohne Cookie gilt `QUINE_TIMEZONE` (IANA-Name, z. B. `Europe/Berlin`), sonst UTC; dann steht „UTC“ hinter jeder Uhrzeit (Verlauf, Live-Log, Laufkarte, Tabellen, Plan-Karte). Die Browser-Zone hat Vorrang. Ungültige Namen werden ignoriert. Log-Downloads (.txt) sind immer UTC mit `Z`.
 
+## 5a. Benachrichtigungen: SMTP für E-Mail
+
+Webhook- und ntfy-Ziele brauchen keine Einrichtung im Betrieb. Für Ziele vom Typ `email` liest der Server den SMTP-Zugang aus der Umgebung (`deploy/.env`, durchgereicht in `deploy/docker-compose.yml`):
+
+| Variable | Bedeutung |
+|---|---|
+| `QUINE_SMTP_HOST` | SMTP-Server (nötig) |
+| `QUINE_SMTP_FROM` | Absenderadresse (nötig) |
+| `QUINE_SMTP_PORT` | Port; Standard 587 (`starttls`, `none`) bzw. 465 (`tls`) |
+| `QUINE_SMTP_USER`, `QUINE_SMTP_PASSWORD` | Anmeldung; nur wenn beide gesetzt sind |
+| `QUINE_SMTP_SECURE` | `starttls` (Standard, Upgrade ist Pflicht), `tls` (von Beginn an verschlüsselt) oder `none` (unverschlüsselt, nur für ein lokales Relay) |
+
+E-Mail ist nur mit Host **und** Absender aktiv; sonst melden E-Mail-Ziele „nicht eingerichtet“. Das Passwort steht nur in `deploy/.env`, nie in den Einstellungen, im Tresor-Export oder in Logs. Zertifikate werden immer geprüft. Versand über `nodemailer`. Nach einer Änderung: `docker compose up -d server`.
+
 ## 5. Logs und Fehlersuche
 
 ```bash

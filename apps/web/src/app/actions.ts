@@ -14,6 +14,7 @@ import { pausePatch } from "@/lib/pause";
 import { overrideFromForm } from "@/lib/run-override";
 import { createProjectBody, updateProjectBody } from "@/lib/project-form";
 import { patchFromForm, resetPatch } from "@/lib/settings-form";
+import { suggestTargetId, targetBodyFromForm, testCodeKey, type NotificationTestResult } from "@/lib/notifications";
 import { parseConcurrencyInput } from "@/lib/worker-concurrency";
 import { ServerError, forwardedForOf } from "@/lib/server-client";
 import { AUTH_COOKIE, NEXT_COOKIE, authCookieOptions, callbackUrl, isSecure, nextCookieOptions, packNext, safeNext } from "@/lib/auth";
@@ -428,6 +429,15 @@ export async function resetSettingAction(_prev: ActionState | undefined, form: F
   return { ok: true, message: await tr("actions.resetDone") };
 }
 
+/** Vorschau der Branch-Vorlage für das Feld `scm.branchTemplate`; Fehler (z. B. API nicht erreichbar) werden zu einem Hinweis */
+export async function previewBranchAction(projectId: string, template: string): Promise<api.BranchPreview> {
+  try {
+    return await api.previewBranchTemplate(projectId, template);
+  } catch {
+    return { ok: false, error: await tr("settings.branchPreview.unavailable") };
+  }
+}
+
 /**
  * Speichert die Einstellungen eines Projekts (Entscheidung 0021, Baustein A): Registerwerte (Feldname = Schlüssel) und, im
  * Abschnitt „Allgemein“, die Projektfelder. `projectId` kommt als verstecktes Feld; `reset` setzt nur den genannten Wert zurück.
@@ -825,4 +835,69 @@ export async function deleteSkillAction(_prev: SkillActionState | undefined, for
   }
   if (stand === "") redirect(skillsPath);
   return { ok: true, message: await tr("skills.actions.standDeleted") };
+}
+
+// ---- Benachrichtigungen ---------------------------------------------------------------------------------------------------
+
+const notificationsPath = (projectId: string): string => (projectId === "" ? "/admin/notifications" : `/projects/${projectId}`);
+
+/** Ziel speichern (Projekt) oder Vorlage speichern (ohne `projectId`); Feld `targetId` = `new` legt an */
+export async function saveNotificationAction(_prev: ActionState | undefined, form: FormData): Promise<ActionState> {
+  const projectId = text(form, "projectId");
+  const { body, error } = targetBodyFromForm((k) => (form.has(k) ? text(form, k) : undefined), form.getAll("events").map(String));
+  if (error) return { ok: false, error: await tr(`notifications.error.${error}`) };
+  try {
+    const existing = projectId === "" ? (await api.getNotificationTemplates()).templates : (await api.getProjectNotifications(projectId)).targets;
+    const given = text(form, "targetId");
+    const id = given !== "" && given !== "new" ? given : suggestTargetId(String(body["name"]), existing.map((t) => t.id));
+    if (projectId === "") await api.putNotificationTemplate(id, body);
+    else await api.putProjectNotification(projectId, id, body);
+  } catch (e) {
+    return await fail(e);
+  }
+  revalidatePath(notificationsPath(projectId));
+  return { ok: true, message: await tr("notifications.actions.saved") };
+}
+
+export async function deleteNotificationAction(_prev: ActionState | undefined, form: FormData): Promise<ActionState> {
+  const projectId = text(form, "projectId");
+  const id = text(form, "targetId");
+  if (id === "") return { ok: false, error: await tr("notifications.error.invalid") };
+  try {
+    if (projectId === "") await api.deleteNotificationTemplate(id);
+    else await api.deleteProjectNotification(projectId, id);
+  } catch (e) {
+    return await fail(e);
+  }
+  revalidatePath(notificationsPath(projectId));
+  return { ok: true, message: await tr("notifications.actions.deleted") };
+}
+
+/** Testknopf: sendet eine Testnachricht; die Meldung nennt nur den Code */
+export async function testNotificationAction(_prev: ActionState | undefined, form: FormData): Promise<ActionState> {
+  const projectId = text(form, "projectId");
+  const id = text(form, "targetId");
+  if (projectId === "" || id === "") return { ok: false, error: await tr("notifications.error.invalid") };
+  let result: NotificationTestResult;
+  try {
+    result = await api.testProjectNotification(projectId, id);
+  } catch (e) {
+    return await fail(e);
+  }
+  const { t } = await getT();
+  const detail = t(testCodeKey(result.code), { code: result.code });
+  return result.ok ? { ok: true, message: detail } : { ok: false, error: detail };
+}
+
+export async function adoptNotificationTemplateAction(_prev: ActionState | undefined, form: FormData): Promise<ActionState> {
+  const projectId = text(form, "projectId");
+  const templateId = text(form, "templateId");
+  if (projectId === "" || templateId === "") return { ok: false, error: await tr("notifications.error.invalid") };
+  try {
+    const out = await api.adoptNotificationTemplate(projectId, templateId);
+    revalidatePath(notificationsPath(projectId));
+    return out.missingSecrets.length > 0 ? { ok: true, message: await tr("notifications.actions.adoptedMissing", { names: out.missingSecrets.join(", ") }) } : { ok: true, message: await tr("notifications.actions.adopted") };
+  } catch (e) {
+    return await fail(e);
+  }
 }
