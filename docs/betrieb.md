@@ -86,7 +86,7 @@ scripts/sandbox-suite.sh
 
 ### `/tmp` ist `noexec`: Tests mit Git-Hooks
 
-Die Sandbox mountet `/tmp` als tmpfs mit `noexec` (`docker-args.ts`, Härtung). Die Worker-Tests mit Git-Hooks erkennen das (Probeskript) und weichen auf `<git-common-dir>/quine-test-tmp` im Repo aus; der Ordner ist ausführbar (Bind-Mount von `/workspace`) und liegt nie im Diff. Bleibt er nach einem abgebrochenen Lauf liegen, kann er gelöscht werden (`rm -rf .git/quine-test-tmp`). Die frühere Umgehung `TMPDIR=.git/…` in `checks.command` ist nicht mehr nötig. `/tmp` auf `exec` umzustellen bleibt eine Härtungsentscheidung und ist nicht Teil dieser Änderung.
+Die Sandbox mountet `/tmp` und das Home-tmpfs als tmpfs mit `exec,nosuid` (`docker-args.ts`; kein Rechtegewinn: cap-drop ALL, no-new-privileges). Auf Hosts oder älteren Containern mit `noexec` bleibt der Rückfall: Die Worker-Tests mit Git-Hooks erkennen das (Probeskript) und weichen auf `<git-common-dir>/quine-test-tmp` im Repo aus; der Ordner ist ausführbar (Bind-Mount von `/workspace`) und liegt nie im Diff. Bleibt er nach einem abgebrochenen Lauf liegen, kann er gelöscht werden (`rm -rf .git/quine-test-tmp`). Die frühere Umgehung `TMPDIR=.git/…` in `checks.command` ist nicht mehr nötig.
 
 ### Sandbox-Limits
 
