@@ -12,6 +12,7 @@ import { FlakyTestsCard } from "@/components/flaky-tests";
 import { ProjectMembers } from "@/components/project-members";
 import { NoPermission } from "@/components/no-permission";
 import { ProjectUsage } from "@/components/project-usage";
+import { ProjectStageStats } from "@/components/project-stage-stats";
 import { LearningImpactCard } from "@/components/learning-impact";
 import { MainRedBanner } from "@/components/auto-merge-hint";
 import { WorkerAssignmentHint } from "@/components/worker-assignment-hint";
@@ -186,6 +187,7 @@ async function Overview({ projectId, project, query }: { projectId: string; proj
         </CardContent>
       </Card>
       <ProjectUsage projectId={projectId} />
+      <ProjectStageStats projectId={projectId} />
       <LearningImpactCard overview={learning} />
       <FlakyTestsCard entries={flaky} />
     </div>

@@ -38,5 +38,23 @@
       "review": "Review",
       "learner": "Lernlauf"
     }
+  },
+  "stageStats": {
+    "title": "Statistik je Stufe",
+    "description": "Beendete Läufe je Stufe: Anzahl, Erfolgsquote, typische Dauer (Median und 90 %) und Kosten. Kosten sind Schätzungen zum API-Preis und nur bei vorhandener Angabe enthalten.",
+    "window": "Letzte {days} Tage",
+    "stage": "Stufe",
+    "count": "Anzahl",
+    "successRate": "Erfolgsquote",
+    "median": "Median",
+    "p90": "90 %",
+    "cost": "Kosten",
+    "none": "–",
+    "incomplete": "unvollständig",
+    "loadError": "Die Statistik konnte nicht geladen werden.",
+    "empty": "Keine beendeten Läufe in diesem Zeitraum.",
+    "flagLowSuccess": "Auffällig: niedrige Erfolgsquote",
+    "flagSlow": "Auffällig: ungewöhnlich lange Dauer",
+    "note": "Auffällig sind Stufen mit Erfolgsquote unter 70 % oder 15 Punkten unter dem 30-Tage-Wert sowie mit stark streuender oder gewachsener Dauer (ab 5 bzw. 3 Läufen). Abgebrochene und pausierte Läufe zählen nicht."
   }
 }
