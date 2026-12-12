@@ -2,7 +2,7 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import type { Logger } from "@quine/plugin-sdk";
-import { MAX_SKILL_PATHS, SKILL_NAME, validateRepoPath, validateSkillList } from "./settings.js";
+import { MAX_SKILL_PATHS, SKILL_NAME, skillRefOf, validateRepoPath, validateSkillList } from "./settings.js";
 
 /**
  * Skills je Projekt (Entscheidung 0036, Baustein A, Abgleich je Projekt): Der Server kennt das Repo nicht. Der Worker meldet nach dem
@@ -46,8 +46,43 @@ export function reconcile(rule: string, present: readonly string[]): SkillsMatch
   const text = rule.trim();
   if (text === "none") return { available: [], missing: [] };
   if (text === "all") return { available: [...present], missing: [] };
-  const wanted = [...new Set(text.split(",").map((p) => p.trim()))];
+  const wanted = [...new Set(text.split(",").map((p) => skillRefOf(p.trim()).name))];
   return { available: wanted.filter((n) => present.includes(n)), missing: wanted.filter((n) => !present.includes(n)) };
+}
+
+export interface SkillItem {
+  name: string;
+  /** Woher der Skill kommt (bei `missing` die gewünschte oder, ohne Präfix, die erwartete Quelle `repo`) */
+  source: "repo" | "quine";
+  /** Stand in der Sammlung (nur `quine`) */
+  stand?: string;
+  available: boolean;
+  /** Ohne Präfix gewünscht, gibt es im Repo und in der Sammlung: das Repo hat Vorrang */
+  conflict?: true;
+}
+
+/**
+ * Wie `reconcile`, aber mit der Sammlung (Baustein D): `repo:<n>` nur Repo, `quine:<n>` nur Sammlung, ohne Präfix Repo vor Sammlung.
+ * `all` meint nur die Skills des Repos. Die Sammlung wird live befragt, das Repo hat den Stand des letzten Jobs.
+ */
+export function reconcileItems(rule: string, repo: readonly string[], collection: Readonly<Record<string, string>>): SkillItem[] {
+  if (validateSkillList(rule) !== null) return [];
+  const text = rule.trim();
+  if (text === "none") return [];
+  if (text === "all") return repo.map((name) => ({ name, source: "repo" as const, available: true }));
+  const seen = new Set<string>();
+  const items: SkillItem[] = [];
+  for (const part of text.split(",").map((p) => p.trim())) {
+    if (seen.has(part)) continue;
+    seen.add(part);
+    const { name, source } = skillRefOf(part);
+    const inRepo = repo.includes(name);
+    const stand = collection[name];
+    if (source === "quine") items.push({ name, source: "quine", ...(stand === undefined ? {} : { stand }), available: stand !== undefined });
+    else if (source === "repo" || inRepo) items.push({ name, source: "repo", available: inRepo, ...(source === undefined && stand !== undefined ? { conflict: true as const } : {}) });
+    else items.push({ name, source: "quine", ...(stand === undefined ? {} : { stand }), available: stand !== undefined });
+  }
+  return items;
 }
 
 export class ProjectSkills {

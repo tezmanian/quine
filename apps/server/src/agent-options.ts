@@ -51,6 +51,8 @@ export interface AgentOptions {
   subagents?: "off" | "on";
   maxSubagents?: number;
   hash?: string;
+  /** Skills der Sammlung, die der Agent nennt (Stand und Hash zum Zeitpunkt des Claims; `forced`: `quine:` erzwungen, sonst Repo vor Sammlung) */
+  collection?: { name: string; stand: string; hash: string; forced?: true }[];
 }
 
 /** Was `run-agent.json` und die Läufe-API von einem Lauf zeigen: ohne Prompttext */
@@ -61,6 +63,8 @@ export interface RunAgentEntry {
   role?: AgentRoleId;
   agentId?: string;
   hash?: string;
+  /** Skills der Sammlung, die der Lauf braucht (Version 3) */
+  skills?: { name: string; stand: string }[];
 }
 export const toRunAgentEntry = (options: AgentOptions, projectId?: string): RunAgentEntry => ({
   ...(options.model === undefined ? {} : { model: options.model }),
@@ -69,6 +73,7 @@ export const toRunAgentEntry = (options: AgentOptions, projectId?: string): RunA
   ...(options.agentId === undefined ? {} : { agentId: options.agentId }),
   ...(options.role === undefined || options.agentId === undefined ? {} : { role: options.role }),
   ...(options.hash === undefined ? {} : { hash: options.hash }),
+  ...(options.collection === undefined || options.collection.length === 0 ? {} : { skills: options.collection.map((c) => ({ name: c.name, stand: c.stand })) }),
 });
 
 /** Baut `AgentOptions` aus Rohwerten; leere oder ungültige Werte entfallen. */
@@ -86,10 +91,11 @@ const entrySchema = z.object({
   role: z.enum(AGENT_ROLE_IDS).optional(),
   agentId: z.string().max(40).optional(),
   hash: z.string().max(64).optional(),
+  skills: z.array(z.object({ name: z.string().max(64), stand: z.string().max(32) })).max(100).optional(),
 });
-// Version 1 (nur Modell und Aufwand) bleibt lesbar; geschrieben wird Version 2
-const stateSchema = z.object({ version: z.union([z.literal(1), z.literal(2)]).default(2), runs: z.record(entrySchema).default({}) }).transform((s) => ({ version: 2 as const, runs: s.runs }));
-type State = { version: 2; runs: Record<string, RunAgentEntry> };
+// Version 1 (nur Modell und Aufwand) und 2 bleiben lesbar; geschrieben wird Version 3 (mit den Skills der Sammlung)
+const stateSchema = z.object({ version: z.union([z.literal(1), z.literal(2), z.literal(3)]).default(3), runs: z.record(entrySchema).default({}) }).transform((s) => ({ version: 3 as const, runs: s.runs }));
+type State = { version: 3; runs: Record<string, RunAgentEntry> };
 
 /**
  * Merkt je Lauf, mit welchem Modell und Aufwand der Server ihn vergeben hat, damit die Laufkarte sie später zeigt. `Run` im SDK
@@ -167,13 +173,13 @@ export class RunAgentStore {
       text = await readFile(this.file, "utf8");
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") this.deps.log.warn("run-agent.json konnte nicht gelesen werden; es gilt: leer", { message: String(error instanceof Error ? error.message : error).split("\n")[0] });
-      return { version: 2, runs: {} };
+      return { version: 3, runs: {} };
     }
     try {
       return stateSchema.parse(JSON.parse(text));
     } catch (error) {
       this.deps.log.warn("run-agent.json ist beschädigt und wird ignoriert; es gilt: leer", { message: String(error instanceof Error ? error.message : error).split("\n")[0] });
-      return { version: 2, runs: {} };
+      return { version: 3, runs: {} };
     }
   }
 
