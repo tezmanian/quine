@@ -542,7 +542,7 @@ export const REGISTRY: readonly SettingDef[] = [
     scope: "both",
     min: 0,
     max: 10,
-    default: 1,
+    default: 0,
     label: "Reservierte Plätze für Nacharbeit",
     description:
       "Nacharbeit an offenen Pull Requests (Konflikt, CI-Reparatur, Review-Nachbesserung, main nachziehen, Review) bekommt immer Vorrang vor Planung und neuen Builds. Zusätzlich bleiben so viele Plätze eines Workers für sie frei: Planung und neue Builds nehmen nur Plätze, solange danach noch so viele frei bleiben. Wirksam nur bei Worker-Kapazität ab 2 und höchstens Kapazität minus 1; 0 schaltet den reservierten Platz aus. Es gilt der Wert des Projekts der Aufgabe (Projektwert vor globalem Wert); die Belegung stammt aus der Meldung des Workers (bis zu einer Minute alt), der Platz ist daher eine Annäherung.",
