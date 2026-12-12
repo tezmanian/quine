@@ -1,4 +1,5 @@
 import "server-only";
+import type { RunOverrideBody } from "./run-override";
 import { ServerError, serverFetch, serverFetchStream } from "./server-client";
 import type { SkillDetailView, SkillFilesView, SkillPreview, SkillSummary } from "./skills";
 import type { MainRedAlert } from "./auto-merge";
@@ -65,8 +66,8 @@ export const ignoreDependency = (taskId: string, dependencyId: string): Promise<
   serverFetch(`/api/tasks/${enc(taskId)}/ignore-dependency`, { method: "POST", body: { dependencyId } });
 export const approvePlan = (planId: string, body: Record<string, unknown>): Promise<unknown> => serverFetch(`/api/plans/${enc(planId)}/approve`, { method: "POST", body });
 export const rejectPlan = (planId: string, body: Record<string, unknown>): Promise<unknown> => serverFetch(`/api/plans/${enc(planId)}/reject`, { method: "POST", body });
-export const requestChanges = (taskId: string, comment: string): Promise<{ task: TaskView; prCommented: boolean }> =>
-  serverFetch(`/api/tasks/${enc(taskId)}/request-changes`, { method: "POST", body: { comment } });
+export const requestChanges = (taskId: string, comment: string, override?: RunOverrideBody): Promise<{ task: TaskView; prCommented: boolean }> =>
+  serverFetch(`/api/tasks/${enc(taskId)}/request-changes`, { method: "POST", body: { comment, ...(override ? { override } : {}) } });
 export const setPluginConfig = (name: string, config: Record<string, unknown>): Promise<PluginConfigView> =>
   serverFetch(`/api/plugins/${enc(name)}/config`, { method: "PUT", body: config });
 

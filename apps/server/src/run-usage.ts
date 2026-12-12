@@ -320,8 +320,10 @@ export interface RunAgentRef {
   role?: string | undefined;
   agentId?: string | undefined;
   hash?: string | undefined;
+  /** Der Lauf lief mit einer Abweichung (anderer Agent, Modell oder Aufwand nur für diesen Lauf) */
+  override?: object | undefined;
 }
-export type AttributedRun = RunUsageRecord & { role?: string; agentId?: string; hash?: string };
+export type AttributedRun = RunUsageRecord & { role?: string; agentId?: string; hash?: string; overridden?: true };
 
 /** Summe eines Teils: `costUsd` fehlt, wenn kein Lauf eine Kostenangabe hat (kein Raten) */
 export interface AttributedPart {
@@ -339,7 +341,7 @@ export function attribute(records: readonly RunUsageRecord[], runAgents: (runId:
   return records.map((r) => {
     const ref = runAgents(r.runId);
     if (ref?.agentId === undefined || ref.role === undefined || ref.projectId !== r.projectId) return { ...r };
-    return { ...r, role: ref.role, agentId: ref.agentId, ...(ref.hash === undefined ? {} : { hash: ref.hash }) };
+    return { ...r, role: ref.role, agentId: ref.agentId, ...(ref.hash === undefined ? {} : { hash: ref.hash }), ...(ref.override === undefined ? {} : { overridden: true as const }) };
   });
 }
 
@@ -358,7 +360,13 @@ export interface AgentUsage extends AttributedPart {
   role: string;
   /** je Stand des Agenten (Hash der wirksamen Felder); Läufe ohne Hash fehlen hier */
   byHash: Record<string, { runs: number; tokens: number; costUsd?: number }>;
+  /** Zahl der Läufe mit Abweichung (anderer Agent, Modell oder Aufwand nur für diesen Lauf); fehlt, wenn es keinen gibt */
+  overridden?: number;
 }
+const overriddenOf = (runs: readonly AttributedRun[]): { overridden?: number } => {
+  const n = runs.filter((r) => r.overridden === true).length;
+  return n > 0 ? { overridden: n } : {};
+};
 
 /** Je Agent (Tage `JJJJ-MM-TT`, UTC, beide Grenzen eingeschlossen); Läufe ohne Zuordnung stehen in `unassigned` */
 export function aggregateByAgent(runs: readonly AttributedRun[], range: { from?: string; to?: string } = {}): { byAgent: AgentUsage[]; unassigned?: AttributedPart } {
@@ -382,17 +390,17 @@ export function aggregateByAgent(runs: readonly AttributedRun[], range: { from?:
         const { incomplete: _incomplete, ...p } = partOf(hs);
         byHash[h] = p;
       }
-      return { agentId: first.agentId as string, role: first.role as string, ...partOf(rs), byHash };
+      return { agentId: first.agentId as string, role: first.role as string, ...partOf(rs), byHash, ...overriddenOf(rs) };
     })
     .sort((a, b) => a.role.localeCompare(b.role) || a.agentId.localeCompare(b.agentId));
   return { byAgent, ...(rest.length > 0 ? { unassigned: partOf(rest) } : {}) };
 }
 
 /** Je Rolle; Läufe ohne Zuordnung zählen nicht mit (siehe `aggregateByAgent().unassigned`) */
-export function aggregateByRole(runs: readonly AttributedRun[], range: { from?: string; to?: string } = {}): Array<{ role: string } & AttributedPart> {
+export function aggregateByRole(runs: readonly AttributedRun[], range: { from?: string; to?: string } = {}): Array<{ role: string; overridden?: number } & AttributedPart> {
   const groups = new Map<string, AttributedRun[]>();
   for (const r of inDays(runs, range)) if (r.role !== undefined && r.agentId !== undefined) groups.set(r.role, [...(groups.get(r.role) ?? []), r]);
-  return [...groups.entries()].map(([role, rs]) => ({ role, ...partOf(rs) })).sort((a, b) => a.role.localeCompare(b.role));
+  return [...groups.entries()].map(([role, rs]) => ({ role, ...partOf(rs), ...overriddenOf(rs) })).sort((a, b) => a.role.localeCompare(b.role));
 }
 
 export const USAGE_WINDOW_DAYS = 30;
