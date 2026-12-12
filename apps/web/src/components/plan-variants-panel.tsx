@@ -1,14 +1,16 @@
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, useState } from "react";
 import { taskControlAction } from "@/app/actions";
 import { useCan } from "@/components/current-user";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useT } from "@/i18n/provider";
-import { canChooseVariant, entriesOfVariant, rankedVariants } from "@/lib/plan-review";
+import { comparableVariants } from "@/lib/plan-diff";
+import { canChooseVariant, rankedVariants } from "@/lib/plan-review";
 import type { PlanReviewView, PlanVariant } from "@/lib/types";
 import { FormFeedback } from "./form-feedback";
+import { PlanVariantsCompare } from "./plan-variants-compare";
+import { VariantCritics, VariantHead } from "./plan-variant-parts";
 
 /** Eine Liste aus fremdem Text; steht immer als reiner Text, nie als HTML. */
 function Items({ title, items, mono }: { title: string; items: string[]; mono?: boolean }) {
@@ -30,20 +32,9 @@ function Items({ title, items, mono }: { title: string; items: string[]; mono?: 
 function VariantItem({ taskId, planId, variant, review, decidable }: { taskId: string; planId: string; variant: PlanVariant; review: PlanReviewView; decidable: boolean }) {
   const t = useT();
   const [state, action, pending] = useActionState(taskControlAction, undefined);
-  const entries = entriesOfVariant(review, variant.variant);
-  const planner = variant.focus === "" ? t("ga.planVariants.planner", { name: variant.name }) : t("ga.planVariants.plannerFocus", { name: variant.name, focus: variant.focus });
   return (
     <li className="space-y-2 rounded-md border p-3" data-testid="plan-variant" data-variant={variant.variant} data-chosen={variant.chosen}>
-      <p className="flex flex-wrap items-center gap-2 text-sm">
-        {variant.rank !== undefined && <Badge variant={variant.rank === 1 ? "success" : "secondary"}>{t("ga.planVariants.rank", { rank: variant.rank })}</Badge>}
-        <span className="font-medium">{t("ga.planVariants.variant", { number: variant.number })}</span>
-        <span className="break-words text-muted-foreground" data-testid="plan-variant-planner">
-          {planner}
-        </span>
-        <span data-testid="plan-variant-score">{variant.score === undefined || review.critics === 0 ? t("ga.planVariants.unrated") : t("ga.planVariants.score", { score: variant.score })}</span>
-        {review.critics > 0 && variant.score !== undefined && <Badge variant={variant.passed ? "success" : "warning"}>{t(variant.passed ? "ga.planVariants.passed" : "ga.planVariants.notPassed")}</Badge>}
-        {variant.chosen && <Badge variant="default">{t("ga.planVariants.chosen")}</Badge>}
-      </p>
+      <VariantHead variant={variant} review={review} />
       <p className="break-words text-sm">{variant.plan.summary}</p>
       <details>
         <summary className="cursor-pointer text-xs text-muted-foreground">{t("ga.planVariants.content")}</summary>
@@ -54,33 +45,7 @@ function VariantItem({ taskId, planId, variant, review, decidable }: { taskId: s
           <Items title={t("ga.plan.risks")} items={variant.plan.risks} />
         </div>
       </details>
-      {review.critics > 0 && (
-        <div className="space-y-1">
-          <h5 className="text-xs font-medium text-muted-foreground">{t("ga.planVariants.critics")}</h5>
-          {entries.length === 0 ? (
-            <p className="text-xs text-muted-foreground">{t("ga.planVariants.noReviews")}</p>
-          ) : (
-            <ul className="space-y-1 text-sm">
-              {entries.map((e) => (
-                <li key={`${e.round}-${e.critic}`} data-testid="plan-variant-entry">
-                  <span>{e.focus ? t("ga.planReview.criticFocus", { critic: e.critic, focus: e.focus }) : t("ga.planReview.critic", { critic: e.critic })}</span>{" "}
-                  <span>{e.score === undefined ? t("ga.planReview.noScore") : t("ga.planReview.score", { score: e.score, threshold: review.threshold })}</span>
-                  {e.findings.length > 0 && (
-                    <ul className="list-disc pl-5 text-xs">
-                      {e.findings.map((f, i) => (
-                        <li key={i} className="break-words">
-                          <Badge variant={f.severity === "important" ? "destructive" : "secondary"}>{t(f.severity === "important" ? "ga.planReview.important" : "ga.planReview.minor")}</Badge> {f.file === "" ? "" : `${f.file}${f.line === undefined ? "" : `:${f.line}`}: `}
-                          {f.reason}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      )}
+      <VariantCritics variant={variant} review={review} />
       {decidable && !variant.chosen && (
         <form
           action={action}
@@ -113,6 +78,8 @@ export function PlanVariantsPanel({ taskId, planId, status, decided, review }: {
   const mayDecide = useCan("decidePlan");
   const variants = rankedVariants(review);
   const decidable = mayDecide && canChooseVariant(status, decided);
+  const [sideBySide, setSideBySide] = useState(false);
+  const canCompare = comparableVariants(variants);
   return (
     <section className="space-y-2 border-t pt-4" data-testid="plan-variants" aria-label={t("ga.planVariants.title")}>
       <h3 className="text-sm font-semibold">{t("ga.planVariants.title")}</h3>
@@ -122,6 +89,12 @@ export function PlanVariantsPanel({ taskId, planId, status, decided, review }: {
         </p>
       )}
       <p className="text-xs text-muted-foreground">{t("ga.planVariants.intro", { count: variants.length })}</p>
+      {canCompare && (
+        <Button type="button" variant="outline" size="sm" aria-pressed={sideBySide} onClick={() => setSideBySide((v) => !v)} data-testid="plan-variants-toggle">
+          {t("ga.planVariants.compareToggle")}
+        </Button>
+      )}
+      {canCompare && sideBySide && <PlanVariantsCompare variants={variants} review={review} />}
       <ul className="space-y-2">
         {variants.map((v) => (
           <VariantItem key={v.planId} taskId={taskId} planId={planId} variant={v} review={review} decidable={decidable} />

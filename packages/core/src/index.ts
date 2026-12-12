@@ -8,3 +8,5 @@ export * from "./permissions.js";
 export * from "./event-bus.js";
 export * from "./workflow.js";
 export * from "./plugin-host.js";
+export * from "./template.js";
+export * from "./branch-name.js";

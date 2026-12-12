@@ -22,6 +22,8 @@ import { AGENT_ROLE_IDS, defaultEntrySchema, projectAgentSchema, type AgentDefau
 import type { AgentStore } from "../agents.js";
 import type { McpStore } from "../mcp-servers.js";
 import type { ReposStore } from "../project-repos.js";
+import type { NotificationStore } from "../notification-store.js";
+import { GLOBAL_SCOPE } from "../secrets-vault.js";
 import type { SkillStore } from "../skill-collection.js";
 import { MAX_SKILL_BYTES, MAX_SKILL_FILES, treeHash, validateSkillTree, fileHash, type SkillFile } from "../skill-validate.js";
 import type { SettingsService } from "../settings.js";
@@ -134,7 +136,7 @@ export interface ImportCounts {
 }
 
 export interface SkippedEntry {
-  kind: "project" | "task" | "plan" | "run" | "user" | "plugin" | "agent" | "mcp-server" | "skill";
+  kind: "project" | "task" | "plan" | "run" | "user" | "plugin" | "agent" | "mcp-server" | "notification-target" | "skill";
   id: string;
   reason: string;
 }
@@ -158,6 +160,8 @@ export interface ImportDeps {
   mcp?: Pick<McpStore, "importServers">;
   /** Weitere Repos je Projekt (Entscheidung 0039); fehlt = Repos der Datei werden nicht übernommen */
   repos?: Pick<ReposStore, "importRepos">;
+  /** Benachrichtigungsziele; fehlt = Ziele der Datei werden nicht übernommen */
+  notifications?: Pick<NotificationStore, "importTargets">;
   /** Skill-Sammlung (Entscheidung 0036 D); fehlt = Skills der Datei werden nicht übernommen */
   skills?: Pick<SkillStore, "add" | "has" | "ref">;
   plugins: Pick<PluginAdmin, "exportConfigs" | "importConfigs">;
@@ -272,6 +276,8 @@ interface FilePlan {
   /** Rohe MCP-Server je Projekt; geprüft wird erst beim Schreiben */
   mcp: Record<Id, unknown[]>;
   repos: Record<Id, { repoUrl: string; list: unknown[] }>;
+  /** Rohe Benachrichtigungsziele je Projekt; geprüft wird erst beim Schreiben */
+  notifications: Record<Id, unknown[]>;
 }
 
 const emptyCounts = (): ImportCounts => ({
@@ -625,7 +631,7 @@ export class ImportService {
     const skipped: SkippedEntry[] = [];
     const warnings: string[] = [];
     const skip = (kind: SkippedEntry["kind"], id: string, reason: string): void => void skipped.push({ kind, id, reason });
-    const plan: FilePlan = { events: [], patches: [], intake: { since: {}, tasks: {} }, ci: {}, ignored: {}, reviews: {}, reviewAgent: {}, runUsage: {}, clarifications: {}, settings: {}, agents: {}, mcp: {}, repos: {} };
+    const plan: FilePlan = { events: [], patches: [], intake: { since: {}, tasks: {} }, ci: {}, ignored: {}, reviews: {}, reviewAgent: {}, runUsage: {}, clarifications: {}, settings: {}, agents: {}, mcp: {}, repos: {}, notifications: {} };
     let ended: string[] = [];
     let incomplete = false;
     const missing = new Set<string>();
@@ -687,6 +693,7 @@ export class ImportService {
           }
           if (p.mcpServers !== undefined && p.mcpServers.length > 0) plan.mcp[target.id] = p.mcpServers;
           if (p.repos !== undefined && p.repos.length > 0) plan.repos[target.id] = { repoUrl: target.repoUrl, list: p.repos };
+          if (p.notificationTargets !== undefined && p.notificationTargets.length > 0) plan.notifications[target.id] = p.notificationTargets;
         }
         if (isNew && p.intakeSince !== undefined) plan.intake.since[target.id] = p.intakeSince;
         for (const t of p.tasks ?? []) {
@@ -778,6 +785,18 @@ export class ImportService {
         for (const [projectId, entry] of Object.entries(plan.repos)) {
           const { problems } = await store.importRepos({ id: projectId, repoUrl: entry.repoUrl }, entry.list);
           if (problems.length > 0) skip("project", projectId, `Weitere Repos nicht übernommen: ${problems.slice(0, 3).join("; ")}`);
+        }
+      });
+    }
+    const templates = decisions.global ? file.global?.notificationTemplates ?? [] : [];
+    if (deps.notifications && (Object.keys(plan.notifications).length > 0 || templates.length > 0)) {
+      const store = deps.notifications;
+      await step("notifications.json", async () => {
+        const scopes: [string, unknown[]][] = [...Object.entries(plan.notifications), ...(templates.length > 0 ? [[GLOBAL_SCOPE, templates] as [string, unknown[]]] : [])];
+        for (const [scope, list] of scopes) {
+          const { skipped, disabled } = await store.importTargets(scope, list);
+          for (const s of skipped) skip("notification-target", s.id, "Ungültiges Benachrichtigungsziel in der Datei");
+          for (const d of disabled) warnings.push(`Benachrichtigungsziel ${d.id}: Geheimnis fehlt (${d.missing.join(", ")}), Ziel ausgeschaltet`);
         }
       });
     }

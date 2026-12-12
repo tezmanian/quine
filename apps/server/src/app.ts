@@ -9,7 +9,7 @@ import { HTTPException } from "hono/http-exception";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { z } from "zod";
 import { formatRunLog, logFileName } from "./run-log-text.js";
-import { TASK_STATUSES } from "@quine/core";
+import { TASK_STATUSES, SAMPLE_BRANCH_VARS, buildBranchName, validateTemplate } from "@quine/core";
 import type { AgentEvent, Task } from "@quine/plugin-sdk";
 import { SYSTEM, type Actor } from "./auth.js";
 import { createTokenBody } from "./api-tokens.js";
@@ -28,6 +28,7 @@ import { sameSha } from "./build-info.js";
 import { mountAgents } from "./agents-api.js";
 import { mountMcp, mountMcpWorker } from "./mcp-api.js";
 import { MAX_EXTRA_REPOS, mainRepoId, ReposProblem } from "./project-repos.js";
+import { mountNotifications } from "./notifications-api.js";
 import { mountSkills } from "./skills-api.js";
 import { STAND } from "./skill-collection.js";
 import { SKILL_NAME } from "./settings.js";
@@ -742,6 +743,7 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor, annot
       throw error;
     }
   });
+  mountNotifications(api, quine, actorOf);
   mountSkills(api, quine, actorOf);
 
   // ---- Projekte
@@ -810,6 +812,17 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor, annot
     if (Object.keys(fields).length > 0) await tasks.updateProject(id, fields);
     if (Object.keys(values).length > 0) await quine.settings.updateProjectValues(id, values, actorOf(c));
     return c.json(await projectSettings(id));
+  });
+
+  // Vorschau der Branch-Vorlage mit einem Beispiel-Ticket (noch nicht gespeichertes Template); Fehler als Text, nicht als HTTP-Fehler
+  api.post("/projects/:id/branch-preview", async (c) => {
+    const id = c.req.param("id");
+    if (!(await storage.projects.get(id))) throw notFound("Projekt", id);
+    const { template } = await readBody(c, z.object({ template: z.string().max(1000) }));
+    const error = validateTemplate(template, SAMPLE_BRANCH_VARS as unknown as Record<string, unknown>);
+    if (error) return c.json({ ok: false, error });
+    const result = buildBranchName({ template, vars: SAMPLE_BRANCH_VARS, taskId: SAMPLE_BRANCH_VARS.task.id });
+    return c.json({ ok: true, branch: result.name, ...(result.fallbackReason ? { fallbackReason: result.fallbackReason } : {}) });
   });
 
   // ---- Projektrollen (Entscheidung 0038, Abschnitt 2): Maintainer vergeben bis maintainer, Admins alles; Verlauf lesbar

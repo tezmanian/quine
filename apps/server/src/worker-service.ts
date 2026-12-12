@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { ProjectSkills, SkillsReport } from "./project-skills.js";
 import type { AgentEvent, Id, Job, Logger, Plan, Project, Run, StorageProvider, Task } from "@quine/plugin-sdk";
+import type { BranchNames } from "./branch-names.js";
 import { toRunAgentEntry, type AgentOptions, type RoleKind, type RunAgentOverride, type RunAgentStore } from "./agent-options.js";
 import type { RunOverrideStore } from "./run-override.js";
 import type { McpClaimServer, McpStore } from "./mcp-servers.js";
@@ -143,6 +144,8 @@ export interface ClaimResult {
   project: Project;
   /** Alle Pläne der Aufgabe (mit Freigabe/Ablehnung samt Kommentar), älteste zuerst */
   plans: Plan[];
+  /** Branch der Aufgabe (`scm.branchTemplate`, beim ersten Build festgelegt); nur bei build- und review-Jobs. Fehlt bei alten Servern: Worker nimmt `quine/<task-id>`. */
+  branch?: string;
   /** Nur bei build-Jobs zur Reparatur der roten CI: Kopf-Commit und Log-Auszüge der fehlgeschlagenen Läufe */
   fix?: Fix;
   /** Nur bei review-Jobs: der Commit, der geprüft wird, und der Basis-Branch des Pull Requests */
@@ -247,6 +250,8 @@ export interface WorkerServiceDeps {
   learning?: Pick<Learning, "mode" | "stillWanted" | "claimInfo" | "completeAnalysis" | "completeProposal" | "failed">;
   /** Ist die einzelne Aufgabe pausiert? Dann werden fällige Jobs der Aufgabe zurückgestellt; ohne: nie */
   taskPaused?: (taskId: Id) => boolean;
+  /** Branch-Namen je Aufgabe (`scm.branchTemplate`); ohne: `quine/<task-id>` */
+  branchNames?: Pick<BranchNames, "nameFor">;
   /** Erlaubte Worker des Projekts (`workers.allowed`); leer = jeder Worker; ohne: keine Einschränkung */
   allowedWorkers?: (projectId: Id) => readonly string[];
   now: () => Date;
@@ -612,6 +617,7 @@ export class WorkerService {
       await tx.runs.update(run.id, { status: "cancelled", finishedAt: nowIso, summary: "Lernlauf: nichts zu tun" });
       return { kind: "again" };
     }
+    const branch = p.phase === "build" || p.phase === "review" ? await this.branchOf(tx, task, project) : undefined;
     return { kind: "claimed", result: {
         job,
         run: running,
@@ -624,6 +630,7 @@ export class WorkerService {
           : this.deps.agentOptions?.(project.id, p.phase, p.phase === "build" && (p.fix?.kind === "ci" || p.fix?.kind === "conflict") ? (p.fix.kind === "ci" ? "ci" : "conflict") : undefined, p.phase === "plan-review" && p.planReview ? p.planReview.critic - 1 : p.phase === "plan" && p.planner ? p.planner.number - 1 : undefined) ?? {},
         decisions: this.deps.decisions?.(project.id) ?? { record: false, path: DEFAULT_DECISIONS_PATH },
         learning: { mode: this.deps.learning?.mode(project.id) ?? "off" },
+        ...(branch ? { branch } : {}),
         ...(learner ? { learner } : {}),
         ...(answerer ? { answerer } : {}),
         ...(p.phase === "build" && p.fix ? { fix: p.fix } : {}),
@@ -634,6 +641,16 @@ export class WorkerService {
         ...(clarification ? { clarification } : {}),
       },
     };
+  }
+
+  /** Branch-Name der Aufgabe: gespeichert oder beim ersten Build gebildet; ohne Speicher `quine/<task-id>` */
+  private async branchOf(tx: StorageProvider, task: Task, project: Project | undefined): Promise<string> {
+    const names = this.deps.branchNames;
+    if (!names) return `quine/${task.id}`;
+    const proj = project ?? (await tx.projects.get(task.projectId));
+    if (!proj) return `quine/${task.id}`;
+    const hasPr = latestPullRequest(await tx.runs.list({ taskId: task.id })) !== undefined;
+    return names.nameFor(task, proj, hasPr);
   }
 
   // ---- Ereignisse und Herzschlag -----------------------------------------
@@ -977,8 +994,9 @@ export class WorkerService {
     if (!push) throw new ApiError(400, "invalid_request", "result.push fehlt (bei build-Jobs erforderlich)");
     const task = await read.tasks.get(run.taskId);
     if (!task) throw notFound("Aufgabe", run.taskId);
-    if (push.branch !== `quine/${task.id}`) {
-      throw new ApiError(400, "invalid_request", `result.push.branch muss quine/${task.id} sein`);
+    const expectedBranch = await this.branchOf(read, task, undefined);
+    if (push.branch !== expectedBranch) {
+      throw new ApiError(400, "invalid_request", `result.push.branch muss ${expectedBranch} sein`);
     }
     // Eine Reparatur ohne Änderung am Branch ist ein Fehlschlag, kein Erfolg: sonst gäbe es eine Endlosschleife aus Neuabfragen.
     const fix = payload.data.fix;

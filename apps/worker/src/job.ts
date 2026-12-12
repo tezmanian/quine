@@ -140,6 +140,9 @@ export function withGitIdentity<W extends Workspace>(ws: W, config: Pick<WorkerC
 
 export const branchFor = (taskId: string): string => `quine/${taskId}`;
 
+/** Branch der Aufgabe: vom Server im claim genannt (`scm.branchTemplate`), bei älteren Servern `quine/<task-id>` */
+export const branchOfClaim = (claim: { branch?: string | undefined; task: { id: string } }): string => (claim.branch !== undefined && claim.branch !== "" ? claim.branch : branchFor(claim.task.id));
+
 const firstLine = (text: string, max = 500): string => {
   const line = (text.split(/\r?\n/, 1)[0] ?? "").trim();
   return line.length > max ? `${line.slice(0, max - 1)}…` : line;
@@ -310,7 +313,7 @@ export class JobRun {
       const createWorkspace = () =>
         sandbox.create({
           repoUrl,
-          branch: branchFor(task.id),
+          branch: branchOfClaim(this.result.claim),
           // bisherige Allowlist plus die Hosts der zugeordneten, aktiven MCP-Server; gilt nur für diesen Lauf
           networkAllow: this.mcpAllow(),
           gitEnv: this.auth,
@@ -759,7 +762,7 @@ export class JobRun {
     const git = this.deps.git ?? runGit;
     const result = await this.queue.run(() => git([...SAFE_GIT_ARGS, "merge-base", "--is-ancestor", headSha, "HEAD"], { cwd: dir, env: baseGitEnv(), timeoutMs: 60_000 }));
     if (result.code !== 0) {
-      throw new Error(`Der Branch ${branchFor(this.result.claim.task.id)} hat den Stand des Pull Requests (${headSha.slice(0, 12)}) nicht: Der Klon stammt nicht vom Branch der Aufgabe, die Reparatur wird nicht von vorn begonnen`);
+      throw new Error(`Der Branch ${branchOfClaim(this.result.claim)} hat den Stand des Pull Requests (${headSha.slice(0, 12)}) nicht: Der Klon stammt nicht vom Branch der Aufgabe, die Reparatur wird nicht von vorn begonnen`);
     }
   }
 
@@ -1632,7 +1635,7 @@ export class JobRun {
     const { task, project } = this.result.claim;
     const dir = ws.hostPath;
     if (dir === undefined || dir === "") throw new Error("Das Sandbox-Plugin nennt den Ordner des Klons auf dem Host nicht (Workspace.hostPath): Commit und Push sind nicht möglich");
-    const branch = branchFor(task.id);
+    const branch = branchOfClaim(this.result.claim);
     const remoteUrl = await this.deps.scm.cloneUrl(project.repoUrl);
     const env = this.auth;
     const base = this.base;
@@ -1709,7 +1712,7 @@ export class JobRun {
     const dir = ws.hostPath;
     if (dir === undefined || dir === "" || this.base === undefined) throw new Error("Der Klon ist auf dem Host nicht erreichbar: Commit und Push sind nicht möglich");
     const { task } = this.result.claim;
-    const finished = await finishMerge(this.mergeEnv(dir), { startSha: this.base.startSha, targetSha: start.targetSha, base, taskId: task.id, conflicts: start.conflicts, before: start.before, conflictKinds: start.conflictKinds, deleted: start.deleted });
+    const finished = await finishMerge(this.mergeEnv(dir), { startSha: this.base.startSha, targetSha: start.targetSha, base, taskId: task.id, branch: branchOfClaim(this.result.claim), conflicts: start.conflicts, before: start.before, conflictKinds: start.conflictKinds, deleted: start.deleted });
     if (!finished.ok) return unresolved(finished.reason);
     let pushed: Awaited<ReturnType<JobRun["pushBranch"]>>;
     try {
