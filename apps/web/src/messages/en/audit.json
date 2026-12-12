@@ -132,6 +132,9 @@
       "user_password_change": "Password changed",
       "user_password_reset": "Password reset",
       "user_update": "User changed",
+      "view_create": "View saved",
+      "view_delete": "View deleted",
+      "view_update": "View changed",
       "worker_net_check": "Network self-test requested",
       "worker_settings": "Worker settings changed"
     }
