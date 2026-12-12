@@ -291,6 +291,17 @@ export class DockerSandboxProvider implements SandboxProvider {
     return [...ids].sort();
   }
 
+  /** Zahl der laufenden Sandbox-Container dieser Quine-Installation (Label `quine.managed`); `undefined`, wenn Docker nicht antwortet. Wirft nie. */
+  async containerCount(): Promise<number | undefined> {
+    try {
+      const r = await this.docker(["ps", "--filter", `label=${LABEL_MANAGED}=true`, "--format", "{{.ID}}"], FAST_MS);
+      if (r.code !== 0) return undefined;
+      return r.stdout.split(/\r?\n/).filter((l) => l.trim() !== "").length;
+    } catch {
+      return undefined;
+    }
+  }
+
   /**
    * Freier Platz des Arbeitsordners und des Docker-Datenordners (`docker info` → DockerRootDir). Ein Ort, der sich nicht
    * messen lässt (Remote-Docker, Fehler), fehlt in der Liste; es wirft nie.

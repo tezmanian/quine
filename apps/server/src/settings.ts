@@ -1414,6 +1414,16 @@ const diskReportSchema = z
   })
   .strict();
 export type DiskReport = z.infer<typeof diskReportSchema>;
+/** Last des Rechners, auf dem der Worker läuft (additiv; alles optional, ältere Worker melden sie nicht) */
+const hostReportSchema = z
+  .object({
+    cpuPercent: z.number().finite().min(0).max(100).optional(),
+    memTotalBytes: z.number().finite().min(0).optional(),
+    memFreeBytes: z.number().finite().min(0).optional(),
+    containers: z.number().int().min(0).optional(),
+  })
+  .strict();
+export type HostReport = z.infer<typeof hostReportSchema>;
 const sandboxCleanupSchema = z
   .object({
     removedTotal: z.number().int().min(0),
@@ -1439,6 +1449,8 @@ export const workerReportSchema = z
     sandboxNet: sandboxNetSchema.optional(),
     /** Freier Platz und Annahme neuer Jobs (optional; ältere Worker melden es nicht) */
     disk: diskReportSchema.optional(),
+    /** CPU, RAM und Container des Rechners (optional; ältere Worker melden sie nicht) */
+    host: hostReportSchema.optional(),
     /** Zähler des Aufräumens verwaister Sandboxes (optional) */
     sandboxCleanup: sandboxCleanupSchema.optional(),
     /** Build-Commit des Workers (7 bis 40 Hexzeichen; optional, ältere Worker melden ihn nicht) */
@@ -1459,6 +1471,8 @@ export interface WorkerSettingsView {
   sandboxNet?: SandboxNetReport;
   /** Freier Platz laut letzter Meldung (fehlt bei älteren Workern) */
   disk?: DiskReport;
+  /** CPU, RAM und Container laut letzter Meldung (fehlt bei älteren Workern) */
+  host?: HostReport;
   /** Zähler des Aufräumens verwaister Sandboxes (fehlt bei älteren Workern) */
   sandboxCleanup?: SandboxCleanupReport;
   /** Build-Commit laut Meldung (fehlt bei älteren Workern oder unbekanntem Stand) */
@@ -1705,7 +1719,7 @@ export class SettingsService {
    */
   async report(input: WorkerReport): Promise<WorkerSettingsReply> {
     await this.load();
-    this.reports.set(input.workerId, { workerId: input.workerId, reportedAt: this.now().toISOString(), effective: input.effective, jobs: input.jobs ?? [], ...(input.sandboxNet ? { sandboxNet: input.sandboxNet } : {}), ...(input.disk ? { disk: input.disk } : {}), ...(input.sandboxCleanup ? { sandboxCleanup: input.sandboxCleanup } : {}), ...(input.buildSha ? { buildSha: input.buildSha.toLowerCase() } : {}) });
+    this.reports.set(input.workerId, { workerId: input.workerId, reportedAt: this.now().toISOString(), effective: input.effective, jobs: input.jobs ?? [], ...(input.sandboxNet ? { sandboxNet: input.sandboxNet } : {}), ...(input.disk ? { disk: input.disk } : {}), ...(input.host ? { host: input.host } : {}), ...(input.sandboxCleanup ? { sandboxCleanup: input.sandboxCleanup } : {}), ...(input.buildSha ? { buildSha: input.buildSha.toLowerCase() } : {}) });
     await this.adoptForReporter(input.workerId);
     return this.forWorker(input.workerId);
   }
