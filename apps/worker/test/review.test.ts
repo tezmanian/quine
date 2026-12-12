@@ -2,7 +2,7 @@ import { writeFileSync, mkdirSync, readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { AgentEvent, AgentTask, Run, Workspace } from "@quine/plugin-sdk";
-import { PLAN_FILE, REVIEW_CHECKLIST, REVIEW_FILE, checklistProblem, planPrompt, promptFor, reviewPrompt, reviewReport, reviewSchema } from "../src/prompts.js";
+import { PLAN_FILE, REVIEW_CHECKLIST, REVIEW_FILE, checklistProblem, unknownChecklistKeys, planPrompt, promptFor, reviewPrompt, reviewReport, reviewSchema } from "../src/prompts.js";
 import { cloneOf, createStack, fakeSandbox, git, tempDir, waitFor, type FakeSandboxState, type Stack } from "./stack.js";
 
 const PLAN = JSON.stringify({ summary: "Login mit E-Mail", steps: ["Formular", "Route"], files: ["src/login.ts"], tests: ["test/login.test.ts"], risks: [] });
@@ -211,6 +211,16 @@ describe("Review-Agent im Worker (Entscheidung 0022, Baustein C)", () => {
     expect(r.findings[0]).not.toHaveProperty("line");
   });
 
+  it("unbekannter Schlüssel in checked: Review bleibt gültig und wird gemeldet", async () => {
+    const checked = [...CHECKED, { item: "neu", ok: true, note: "neuer Punkt eines anderen Stands" }];
+    const { s, t } = await runReview((ws) => writeIn(ws, ".quine/review.json", JSON.stringify({ checked, findings: [] })));
+    const run = await reviewRun(s, t.id);
+    expect(run.status).toBe("succeeded");
+    const r = (await reviewOf(s, run.id)) as { checked: { item: string }[]; notice: string | null };
+    expect(r.notice).toBeNull();
+    expect(r.checked.map((c) => c.item)).toContain("neu");
+  });
+
   it("gate: wichtige Befunde lösen einen Änderungswunsch aus, danach baut der Worker wieder (und prüft nicht erneut ohne Mensch)", async () => {
     const { s, t } = await runReview((ws) => writeIn(ws, ".quine/review.json", JSON.stringify(GOOD)), { mode: "gate" });
     const run = await reviewRun(s, t.id);
@@ -349,7 +359,13 @@ describe("Prompts des Review-Agenten", () => {
     expect(checklistProblem([])).toMatch(/fehlt/);
     expect(checklistProblem(CHECKED.slice(0, 3))).toMatch(/fehlt: technik, doku/);
     expect(checklistProblem([...CHECKED, CHECKED[0]!])).toMatch(/doppelt: plan/);
-    expect(checklistProblem([...CHECKED, { item: "sonstiges", ok: true, note: "x" }])).toMatch(/unbekannt: sonstiges/);
+    // unbekannte Schlüssel sind ein Hinweis, keine Ungültigkeit
+    const extra = { item: " sonstiges ", ok: true, note: "" };
+    expect(checklistProblem([...CHECKED, extra])).toBeUndefined();
+    expect(unknownChecklistKeys([...CHECKED, extra])).toEqual(["sonstiges"]);
+    expect(unknownChecklistKeys(CHECKED)).toEqual([]);
+    expect(checklistProblem([...CHECKED.slice(0, 3), extra])).toMatch(/fehlt: technik, doku/);
+    expect(checklistProblem([...CHECKED.slice(0, 3), extra])).not.toMatch(/unbekannt/);
     expect(checklistProblem(CHECKED.map((c, i) => (i === 2 ? { ...c, note: "  " } : c)))).toMatch(/Notiz leer: tests/);
   });
 

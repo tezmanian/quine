@@ -92,13 +92,13 @@ export function checklistProblem(checked: readonly { item: string; ok?: boolean;
   if (checked === undefined || checked.length === 0) return "Prüfliste (checked) fehlt";
   const keys: string[] = REVIEW_CHECKLIST.map((c) => c.key);
   const seen = new Map<string, number>();
-  const unknown: string[] = [];
   const empty: string[] = [];
   const short: string[] = [];
   for (const c of checked) {
     const item = c.item.trim();
-    if (!keys.includes(item)) unknown.push(item.slice(0, 40));
-    else seen.set(item, (seen.get(item) ?? 0) + 1);
+    // Unbekannte Schlüssel (anderer Stand von Worker und Server) sind ein Hinweis, keine Ungültigkeit
+    if (!keys.includes(item)) continue;
+    seen.set(item, (seen.get(item) ?? 0) + 1);
     if (c.note.trim() === "") empty.push(item.slice(0, 40));
     else if (item === "behavior" && c.note.trim().length < MIN_BEHAVIOR_NOTE) short.push(item);
   }
@@ -107,12 +107,20 @@ export function checklistProblem(checked: readonly { item: string; ok?: boolean;
   const parts = [
     missing.length > 0 ? `fehlt: ${missing.join(", ")}` : "",
     doubled.length > 0 ? `doppelt: ${doubled.join(", ")}` : "",
-    unknown.length > 0 ? `unbekannt: ${unknown.join(", ")}` : "",
     empty.length > 0 ? `Notiz leer: ${empty.join(", ")}` : "",
     short.length > 0 ? `Notiz zu kurz, kein durchgespielter Fall: ${short.join(", ")}` : "",
   ].filter((x) => x !== "");
   return parts.length === 0 ? undefined : `Prüfliste unvollständig (${parts.join("; ")})`;
 }
+
+/** Schlüssel in `checked`, die nicht zu `REVIEW_CHECKLIST` gehören (getrimmt, auf 40 Zeichen gekürzt); nur ein Hinweis, nie ein Grund für „ungültig“ */
+export function unknownChecklistKeys(checked: readonly { item: string }[] | undefined): string[] {
+  const keys: string[] = REVIEW_CHECKLIST.map((c) => c.key);
+  return (checked ?? []).map((c) => c.item.trim()).filter((i) => !keys.includes(i)).map((i) => i.slice(0, 40));
+}
+
+/** Höchstzahl Einträge in `checked`, die der Server annimmt (Spiegel von `MAX_CHECKED` dort) */
+const MAX_CHECKED_ENTRIES = 20;
 
 /** Aus der geprüften Datei das Ergebnis für den Server bauen (Anzahl und Längen begrenzt). */
 export function reviewReport(parsed: z.infer<typeof reviewSchema>): ReviewReport {
@@ -123,7 +131,7 @@ export function reviewReport(parsed: z.infer<typeof reviewSchema>): ReviewReport
     reason: f.reason.slice(0, MAX_REASON),
     ...("scope" in f && f.scope !== undefined ? { scope: f.scope } : {}),
   }));
-  const checked = parsed.checked?.map((c) => ({ item: c.item.trim().slice(0, 40), ok: c.ok, note: c.note.trim().slice(0, MAX_CHECKED_NOTE) }));
+  const checked = parsed.checked?.slice(0, MAX_CHECKED_ENTRIES).map((c) => ({ item: c.item.trim().slice(0, 40), ok: c.ok, note: c.note.trim().slice(0, MAX_CHECKED_NOTE) }));
   return { findings, ...(checked === undefined ? {} : { checked }) };
 }
 
