@@ -83,6 +83,7 @@
       "users": "Users",
       "usersRoleChanged": "Roles changed",
       "plugins": "Plugin configurations",
+      "skills": "Skills (new versions)",
       "interruptedTasks": "Tasks adopted as interrupted",
       "interruptedRuns": "Runs adopted as interrupted"
     },
@@ -92,7 +93,8 @@
       "plan": "Plan",
       "run": "Run",
       "user": "User",
-      "plugin": "Plugin"
+      "plugin": "Plugin",
+      "skill": "Skill"
     },
     "import": {
       "fileLabel": "Export file (.json.gz)",
@@ -124,6 +126,13 @@
       "pluginNew": "new",
       "pluginSame": "same",
       "pluginDiffers": "different ({keys})",
+      "skillNew": "＋ New",
+      "skillSame": "＝ Same version (skipped)",
+      "skillDiffers": "≠ Different (new version)",
+      "skillInvalid": "⚠ Invalid: {problem}",
+      "skillRow": "Skill {name}",
+      "skillContent": "Version {stand}, {files} files, {size}, source {source}",
+      "decisionSkill": "Decision for skill {name}",
       "pluginNotLoaded": "Plugin not loaded here",
       "decisionPlugins": "Decision for plugin configuration",
       "user": "User {name}",
