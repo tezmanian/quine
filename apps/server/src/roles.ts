@@ -119,6 +119,9 @@ export const ROUTE_RIGHTS: Readonly<Record<string, Right | "public">> = {
   "GET /api/runs/:id": "view",
   "GET /api/runs/:id/events": "view",
   "GET /api/runs/:id/patch": "view",
+  "GET /api/runs/:id/artifacts": "view",
+  "GET /api/runs/:id/artifacts/file": "view",
+  "GET /api/runs/:id/artifacts.zip": "view",
   "GET /api/runs/:id/log": "view",
   "GET /api/runs/:id/review": "view",
   "GET /api/settings": "settings.view",
@@ -135,6 +138,10 @@ export const ROUTE_RIGHTS: Readonly<Record<string, Right | "public">> = {
   "GET /api/plugins/*": "settings.view",
   // Hinweis auf neue Version: nur admin (löst höchstens alle 15 min einen Abruf beim SCM aus)
   "GET /api/system/version": "settings.manage",
+  "GET /api/system/pause": "settings.view",
+  "GET /api/workers/metrics": "settings.view",
+  "POST /api/system/pause": "workers.manage",
+  "POST /api/system/resume": "workers.manage",
   // Audit-Log: Admins sehen alles, Maintainer die Einträge ihrer Projekte (Filter je Eintrag im Handler, `bulk`)
   "GET /api/audit": "audit.view",
   "GET /api/audit/export": "audit.view",
@@ -171,6 +178,7 @@ export const ROUTE_RIGHTS: Readonly<Record<string, Right | "public">> = {
   "PUT /api/plugins/*": "plugins.manage",
   "POST /api/plugins/@quine/plugin-auth-local/first-admin": "plugins.manage",
   "DELETE /api/runs/:id/patch": "patch.delete",
+  "DELETE /api/runs/:id/artifacts": "patch.delete",
   // Projektrollen (Entscheidung 0038, Abschnitt 2): Maintainer vergeben bis maintainer, Admins alles
   "GET /api/projects/:id/members": "members.manage",
   "GET /api/projects/:id/members/history": "members.manage",
@@ -318,7 +326,8 @@ export const UI_ACTIONS = {
   configurePlugins: ["PUT /api/plugins/*", "POST /api/plugins/@quine/plugin-auth-local/first-admin"],
   saveSettings: ["PATCH /api/settings", "PATCH /api/workers/:id/settings"],
   checkNetwork: ["POST /api/workers/net-check"],
-  deletePatch: ["DELETE /api/runs/:id/patch"],
+  pauseSystem: ["POST /api/system/pause", "POST /api/system/resume"],
+  deletePatch: ["DELETE /api/runs/:id/patch", "DELETE /api/runs/:id/artifacts"],
   viewSystem: ["GET /api/system/version"],
   viewAudit: ["GET /api/audit", "GET /api/audit/export"],
   manageUsers: ["GET /api/users", "PATCH /api/users/:id", "POST /api/users", "POST /api/users/:id/password-reset", "POST /api/role-migration/ack"],

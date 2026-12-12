@@ -41,6 +41,8 @@ export interface WaitReasonInput {
   runs: readonly Pick<Run, "status">[];
   /** Läufe `queued`/`running` im ganzen Projekt (belegen Plätze in `maxParallelRuns`) */
   projectLoad: number;
+  /** Globale Pause (`SystemPauseStore`); fehlt: nicht pausiert */
+  systemPaused?: boolean;
   projectPaused: boolean;
   taskPaused: boolean;
   /** Außerhalb der Betriebszeit (`schedule.*`) für die Phase der Aufgabe (`planning` = Planung, `queued` = Bau)? Mit Beginn des nächsten Fensters, falls bekannt */
@@ -67,6 +69,7 @@ export interface BusyWorker {
 }
 
 export type WaitReason =
+  | { code: "paused-system"; params: Record<string, never> }
   | { code: "paused-project"; params: Record<string, never> }
   | { code: "paused-task"; params: Record<string, never> }
   | { code: "outside-hours"; params: { next?: string; scope: SchedulePhase } }
@@ -93,6 +96,7 @@ export function waitReasonOf(input: WaitReasonInput): WaitReason | undefined {
   if (!isWaitingStatus(task.status)) return undefined;
   // Ein laufender Lauf wartet nicht (z. B. der Planer in `planning`)
   if (input.runs.some((r) => r.status === "running")) return undefined;
+  if (input.systemPaused) return { code: "paused-system", params: {} };
   if (input.projectPaused) return { code: "paused-project", params: {} };
   if (input.taskPaused) return { code: "paused-task", params: {} };
   if (input.outsideHours) {

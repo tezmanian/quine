@@ -43,6 +43,7 @@
       "external-blocker": "Waiting for open blockers in the ticket: {blockers}.",
       "no-worker": "No worker reachable.",
       "no-worker-free": "No worker free: {workers}.",
+      "paused-system": "The system is paused (no new jobs).",
       "planner-variants": "Planner {number} of {of} is planning.",
       "variants-review": "The planner variants are being rated."
     }

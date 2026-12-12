@@ -105,6 +105,7 @@ export function createReadModel(quine: Quine): {
         project,
         runs,
         projectLoad: own ? await quine.scheduler.occupied(storage, task.projectId, own.id) : (load.get(task.projectId) ?? 0),
+        systemPaused: quine.systemPause.isPaused(),
         projectPaused: pausedDef ? quine.settings.resolve(pausedDef, project.id).value : false,
         taskPaused: quine.taskPauses.isPaused(task.id),
         outsideHours: closed ? { next: nextWindow?.toISOString() } : undefined,

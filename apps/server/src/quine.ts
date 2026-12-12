@@ -44,6 +44,7 @@ import { RunUsage } from "./run-usage.js";
 import { ReviewFeedbackIntake } from "./review-feedback.js";
 import { PluginsConfigStore } from "./plugins-config.js";
 import { PatchStore } from "./patch-store.js";
+import { ArtifactStore } from "./artifact-store.js";
 import { RunHistory } from "./run-history.js";
 import { AgentStore, defaultAgent } from "./agents.js";
 import { SecretsVault } from "./secrets-vault.js";
@@ -67,6 +68,8 @@ import { REGISTRY, SettingsService, skillRefOf, type BoolSettingDef, type Choice
 import { TaskService } from "./task-service.js";
 import { TaskArchiveStore } from "./task-archive.js";
 import { TaskPauseStore } from "./task-pause.js";
+import { SystemPauseStore } from "./system-pause.js";
+import { WorkerMetricsStore } from "./worker-metrics.js";
 import { ExportService, readQuineVersion } from "./transfer/export.js";
 import { ImportService } from "./transfer/import.js";
 import type { KnownSecret } from "./transfer/secrets.js";
@@ -139,6 +142,10 @@ export interface Quine {
   ignoreLog: DependencyIgnoreLog;
   /** Pause einzelner Aufgaben (`<dataDir>/task-pause.json`); kein Teil der Datenbank */
   taskPauses: TaskPauseStore;
+  /** Globale Pause („Alle Jobs pausieren“, `<dataDir>/system-pause.json`); kein Teil der Datenbank und des Exports */
+  systemPause: SystemPauseStore;
+  /** Verlauf der Last der Worker der letzten 24 h (`<dataDir>/worker-metrics.json`) */
+  workerMetrics: WorkerMetricsStore;
   /** Handarchivierung einzelner Aufgaben (`<dataDir>/task-archive.json`); kein Teil der Datenbank */
   taskArchive: TaskArchiveStore;
   /** Uhr des Servers (in Tests einstellbar) */
@@ -184,6 +191,8 @@ export interface Quine {
   runRetention: RunRetention;
   /** Patches gescheiterter Läufe (`<dataDir>/runs/<runId>/changes.patch`) */
   patches: PatchStore;
+  /** Artefakte je Lauf (`<dataDir>/runs/<runId>/artifacts/`) */
+  artifacts: ArtifactStore;
   /** Benutzer, Sitzungen und Anmeldung; nur vorhanden, wenn mindestens ein auth-Plugin geladen ist (Entscheidung 0017) */
   auth?: AuthService;
   /** Persönliche API-Tokens für `/mcp` (Entscheidung 0032); nur mit auth-Plugin, Datei `<dataDir>/api-tokens.json` */
@@ -333,6 +342,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   const tickets = new TicketStore(now);
   const history = new RunHistory(config.dataDir, now, log, config.runLogMaxBytes);
   const patches = new PatchStore(config.dataDir, log, config.patchMaxBytes);
+  const artifacts = new ArtifactStore(config.dataDir, log, config.artifactMaxBytes);
   const audit = new AuditLog({ dataDir: config.dataDir, log, now, secrets: () => secretValues, reportError: (error, source) => reportError(error, source) });
   const pruned = new PrunedStore({ dataDir: config.dataDir, log });
   await pruned.load();
@@ -660,6 +670,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
       { name: "history", remove: (id) => history.deleteRun(id) },
       { name: "patch", remove: async (id) => { const had = (await patches.info(id)) !== null; await patches.delete(id); return had; } },
       { name: "agent", remove: (id) => runAgents.remove(id) },
+      { name: "artifacts", remove: (id) => artifacts.delete(id) },
     ],
     pruned,
     now,
@@ -711,6 +722,12 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   timers.push(setTimeout(runRunStatePrune, RUN_STATE_PRUNE_DELAY_MS), setInterval(runRunStatePrune, RUN_STATE_PRUNE_INTERVAL_MS));
   for (const t of timers) t.unref();
   scheduler.setIsTaskPaused((id) => taskPauses.isPaused(id));
+  // Globale Pause: keine neuen Jobs, weder durch den Scheduler noch durch fällige Jobs (`WorkerService.claim`); laufende laufen fertig.
+  const systemPause = new SystemPauseStore({ dataDir: config.dataDir, log, now });
+  await systemPause.load();
+  scheduler.setIsSystemPaused(() => systemPause.isPaused());
+  const workerMetrics = new WorkerMetricsStore({ dataDir: config.dataDir, log, now });
+  await workerMetrics.load();
   const allowedWorkers = (projectId: string): string[] => settings.allowedWorkers(projectId);
   scheduler.setAllowedWorkers(allowedWorkers);
   // Planung mit Prüfern (Entscheidung 0029, Baustein C): Zustand in plan-review.json, Jobs der Phase plan-review
@@ -734,7 +751,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     log,
   });
   scheduler.setPlanVariantsSource(planVariants);
-  const worker = new WorkerService({ uow, branchNames, scheduler, planReviews, planVariants, learning, clarifications, runUsage, paused: isPaused, outsideHours, allowedWorkers, taskPaused: (id) => taskPauses.isPaused(id), workflow, config, pullRequests, history, patches, ci, fixes: conflicts, decisions, agentOptions, runAgents, overrides: runOverrides, projectSkills, mcp, repos, mcpRuns, review: reviewAgent, now, log });
+  const worker = new WorkerService({ uow, branchNames, scheduler, planReviews, planVariants, learning, clarifications, runUsage, paused: isPaused, systemPaused: () => systemPause.isPaused(), outsideHours, allowedWorkers, taskPaused: (id) => taskPauses.isPaused(id), workflow, config, pullRequests, history, patches, artifacts, ci, fixes: conflicts, decisions, agentOptions, runAgents, overrides: runOverrides, projectSkills, mcp, repos, mcpRuns, review: reviewAgent, now, log });
   pullRequests.setWorker(worker);
   const ignoreLog = new DependencyIgnoreLog({ dataDir: config.dataDir, log });
   const tasks = new TaskService({ uow, workflow, worker, planReviews, scm, trackers, log, now, ignoreLog, pauses: taskPauses, archive: taskArchive, learning: learningEvents, stats: reviewStats, runOverrides, overrideAgentRole: (projectId, agentId) => agents.effectiveCached(projectId).find((a) => a.id === agentId && a.enabled)?.role, autoTriage: options.autoTriage ?? true });
@@ -869,6 +886,8 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     learning,
     ignoreLog,
     taskPauses,
+    systemPause,
+    workerMetrics,
     taskArchive,
     now,
     runAgents,
@@ -893,6 +912,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     runRetention,
     audit,
     patches,
+    artifacts,
     reviewAgent,
     runUsage,
     planReviews,
