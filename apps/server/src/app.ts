@@ -27,9 +27,12 @@ import { type RunView } from "./views.js";
 import { sameSha } from "./build-info.js";
 import { mountAgents } from "./agents-api.js";
 import { mountMcp, mountMcpWorker } from "./mcp-api.js";
+import { MAX_EXTRA_REPOS, mainRepoId, ReposProblem } from "./project-repos.js";
+import { mountNotifications } from "./notifications-api.js";
 import { mountSkills } from "./skills-api.js";
 import { STAND } from "./skill-collection.js";
 import { SKILL_NAME } from "./settings.js";
+import { aggregateStageStats } from "./stage-stats.js";
 import { aggregate, aggregateByAgent, aggregateByRole, attribute } from "./run-usage.js";
 import { MERGED_WINDOW_MS, buildCockpit, serverTimeZone, startOfDay } from "./cockpit.js";
 import { createReadModel } from "./read-model.js";
@@ -183,6 +186,7 @@ const runStatus = z.enum(["queued", "running", "succeeded", "failed", "cancelled
 
 /** Tag `JJJJ-MM-TT` (UTC); ein Datum, das es nicht gibt (31.02.), ist ungültig */
 const dayString = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "JJJJ-MM-TT erwartet").refine((s) => { const t = Date.parse(`${s}T00:00:00Z`); return !Number.isNaN(t) && new Date(t).toISOString().startsWith(s); }, "kein gültiges Datum");
+const stageStatsQuery = z.object({ days: z.coerce.number().int().min(1).max(90).default(30) });
 const usageRange = z.object({ from: dayString.optional(), to: dayString.optional() });
 const reasonBody = z.object({ reason: z.string().optional() }).strict();
 /** Antworten auf Rückfragen (Entscheidung 0034): `number` null = freier Text; Länge und Nummern prüft `Clarifications.answerFromWeb` */
@@ -720,6 +724,28 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor, annot
   // ---- Agenten (Entscheidung 0036, Baustein A)
   mountAgents(api, quine, actorOf);
   mountMcp(api, quine, actorOf);
+  // Weitere Repos des Projekts (Entscheidung 0039, Baustein A); nur Admin, die Web-UI folgt mit Baustein C
+  api.get("/projects/:id/repos", async (c) => {
+    const id = c.req.param("id");
+    const project = await storage.projects.get(id);
+    if (!project) throw notFound("Projekt", id);
+    return c.json({ projectId: id, mainRepoId: mainRepoId(project.repoUrl), repos: await quine.repos.list(id), limit: MAX_EXTRA_REPOS });
+  });
+  api.put("/projects/:id/repos", async (c) => {
+    const id = c.req.param("id");
+    const project = await storage.projects.get(id);
+    if (!project) throw notFound("Projekt", id);
+    const body = await readBody(c, z.object({ repos: z.array(z.record(z.unknown())) }).strict());
+    try {
+      const repos = await quine.repos.replace(project, body.repos);
+      quine.log.info("Weitere Repos gespeichert", { projectId: id, count: repos.length, by: actorOf(c).id });
+      return c.json({ projectId: id, mainRepoId: mainRepoId(project.repoUrl), repos, limit: MAX_EXTRA_REPOS });
+    } catch (error) {
+      if (error instanceof ReposProblem) throw new ApiError(400, "repos_invalid", error.message, { problems: error.problems });
+      throw error;
+    }
+  });
+  mountNotifications(api, quine, actorOf);
   mountSkills(api, quine, actorOf);
 
   // ---- Projekte
@@ -753,6 +779,18 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor, annot
     const byRole = aggregateByRole(attributed, range);
     const topTasks = await Promise.all(usage.topTasks.map(async (t) => ({ ...t, title: (await storage.tasks.get(t.taskId))?.title ?? null })));
     return c.json({ projectId: id, ...usage, topTasks, byRole, ...agentUsage });
+  });
+  // Statistik je Stufe: Anzahl, Erfolgsquote, Median/p90-Dauer und Kosten der beendeten Läufe der letzten `days` Tage (gleitendes Fenster)
+  api.get("/projects/:id/stage-stats", async (c) => {
+    const id = c.req.param("id");
+    if (!(await storage.projects.get(id))) throw notFound("Projekt", id);
+    const { days } = query(c, stageStatsQuery);
+    const baselineDays = days < 30 ? 30 : undefined;
+    const projectTasks = await storage.tasks.list({ projectId: id });
+    const runs = (await Promise.all(projectTasks.map((t) => storage.runs.list({ taskId: t.id })))).flat();
+    const usage = await quine.runUsage.list({ projectId: id });
+    const stages = aggregateStageStats(runs, usage, { now: new Date(), days, ...(baselineDays === undefined ? {} : { baselineDays }) });
+    return c.json({ projectId: id, days, stages });
   });
   // Projektwissen (Entscheidung 0033, Baustein B): aktive Regeln mit Wirkung (Treffer davor/danach), nur lesend
   api.get("/projects/:id/learning", async (c) => {
