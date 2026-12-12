@@ -1214,9 +1214,10 @@ export class JobRun {
       this.sender.push({ type: "message", text: "Aufträge: Der Agent hat nichts geändert; es wird nichts gepusht" });
       return { summary: done.summary, fixOutcome: { kind: "up-to-date" } };
     }
-    if (pushed.reused && this.result.claim.fix) {
-      // Eine Reparatur ohne Änderung ist kein Fehlschlag (z. B. ein wackelnder Test, der von allein grün wird): Der Server nimmt den
+    if (pushed.reused && this.result.claim.fix?.kind === "ci") {
+      // Nur die CI-Reparatur: Eine Reparatur ohne Änderung ist kein Fehlschlag (z. B. ein wackelnder Test, der von allein grün wird): Der Server nimmt den
       // Versuch zurück, startet die CI höchstens einmal je Kopf-Commit neu und kommentiert sonst „bitte ansehen“ (keine Endlosschleife).
+      // Konflikt-Jobs laufen weiter über den Pfad darunter (ein ungelöster Konflikt darf nicht still als aktuell enden).
       this.sender.push({ type: "message", text: "Reparatur: Der Agent hat nichts geändert; es wird nichts gepusht" });
       return { summary: done.summary, fixOutcome: { kind: "up-to-date" } };
     }
