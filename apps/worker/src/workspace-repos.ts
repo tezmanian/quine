@@ -21,6 +21,10 @@ export interface RepoInfo {
 /** Nur bei mindestens zwei Repos gilt der Mehr-Repo-Arbeitsbereich */
 export const isMultiRepo = (repos: readonly RepoInfo[] | undefined): repos is readonly RepoInfo[] => repos !== undefined && repos.length > 1;
 
+/** Meldet das Sandbox-Plugin die Fähigkeit, weitere Repos unter `/workspace/<id>` einzuhängen? (Duck-Typing, fail-closed) */
+export const supportsMultiRepoMounts = (sandbox: unknown): boolean =>
+  typeof sandbox === "object" && sandbox !== null && (sandbox as { capabilities?: { multiRepoMounts?: unknown } }).capabilities?.multiRepoMounts === true;
+
 export const mainRepo = (repos: readonly RepoInfo[]): RepoInfo | undefined => repos.find((r) => r.main);
 
 /** Ordner des Repos im Container: `/workspace/<id>` bei mehreren Repos, sonst `/workspace` */
