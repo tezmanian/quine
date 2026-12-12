@@ -102,9 +102,6 @@ export function waitReasonOf(input: WaitReasonInput): WaitReason | undefined {
 
   // Ein Job ist schon vergeben (Lauf `queued`): Abhängigkeiten sind geprüft, es fehlt nur ein Worker.
   const jobGiven = input.runs.some((r) => r.status === "queued");
-  // Varianten: zwischen den Läufen der Planer bzw. der Prüfer ist die Aufgabe nicht „startbar“, sondern in der Runde
-  if (!jobGiven && task.status === "planning" && input.variants?.reviewing) return { code: "variants-review", params: {} };
-  if (!jobGiven && task.status === "planning" && input.variants?.planner) return { code: "planner-variants", params: { number: input.variants.planner.number, of: input.variants.planner.of } };
   if (!jobGiven) {
     // Der Build wartet immer auf die Abhängigkeiten; die Planung nur, solange das Projekt nicht früh plant.
     const skipDeps = task.status === "planning" && input.planEarly;
@@ -116,5 +113,8 @@ export function waitReasonOf(input: WaitReasonInput): WaitReason | undefined {
   if (eligible.every((w) => w.jobs.length >= w.capacity)) {
     return { code: "no-worker-free", params: { workers: eligible.map((w) => ({ workerId: w.workerId, capacity: w.capacity, busyWith: w.jobs })) } };
   }
+  // Varianten (Entscheidung 0036 C): Zwischen den Läufen der Planer bzw. der Prüfer ist die Aufgabe in der Runde, nicht „startbar ohne Grund“
+  if (task.status === "planning" && input.variants?.reviewing) return { code: "variants-review", params: {} };
+  if (task.status === "planning" && input.variants?.planner) return { code: "planner-variants", params: { number: input.variants.planner.number, of: input.variants.planner.of } };
   return undefined;
 }

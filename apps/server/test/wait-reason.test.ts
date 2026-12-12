@@ -30,6 +30,17 @@ describe("waitReasonOf", () => {
     expect(waitReasonOf(input({ task: task({ status: "planning" }), runs: [{ status: "running" }], projectPaused: true }))).toBeUndefined();
   });
 
+  it("Varianten: Planer n von m bzw. Varianten werden bewertet; Pausen und fehlende Worker gehen vor", () => {
+    const planning = task({ status: "planning" });
+    expect(waitReasonOf(input({ task: planning, variants: { planner: { number: 2, of: 3 } } }))).toEqual({ code: "planner-variants", params: { number: 2, of: 3 } });
+    expect(waitReasonOf(input({ task: planning, variants: { reviewing: true } }))).toEqual({ code: "variants-review", params: {} });
+    expect(waitReasonOf(input({ task: planning, variants: { reviewing: true }, projectPaused: true }))?.code).toBe("paused-project");
+    expect(waitReasonOf(input({ task: planning, variants: { planner: { number: 1, of: 2 } }, workers: [] }))?.code).toBe("no-worker");
+    // läuft gerade ein Lauf, wartet die Aufgabe nicht
+    expect(waitReasonOf(input({ task: planning, runs: [{ status: "running" }], variants: { planner: { number: 1, of: 2 } } }))).toBeUndefined();
+    expect(waitReasonOf(input({ task: task({ status: "queued" }), variants: { planner: { number: 1, of: 2 } } }))).toBeUndefined();
+  });
+
   it("kein Worker frei: nennt die belegenden Aufgaben", () => {
     const busy = worker({ jobs: [{ taskId: "x", runId: "r", kind: "build" }] });
     expect(waitReasonOf(input({ workers: [busy] }))).toEqual({ code: "no-worker-free", params: { workers: [{ workerId: "w1", capacity: 1, busyWith: [{ taskId: "x", runId: "r", kind: "build" }] }] } });
