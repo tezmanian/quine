@@ -379,7 +379,7 @@
     },
     "merge_maxPerDay": {
       "label": "Automatic merges per day",
-      "description": "Maximum number of automatic merges per project and calendar day (UTC). Once reached, Quine waits until the next day; a human can still merge by hand. 0 switches auto-merge off."
+      "description": "Maximum number of automatic merges per project and calendar day (UTC). Once reached, Quine waits until the next day; the limit also applies to merging by hand in Quine. 0 switches off auto-merge and merging in Quine (merge on the host instead)."
     },
     "merge_alwaysHuman": {
       "label": "Always reviewed by humans",

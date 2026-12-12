@@ -216,7 +216,7 @@ export class AutoMerge {
    * Mergen von Hand (Reiter „Änderungen“, Recht `pr.merge`): dieselben Prüfungen wie beim Auto-Merge (offener PR, nicht pausiert,
    * mergebar, Review des Kopfes ohne wichtige Befunde, CI grün, keine offenen Aufträge oder Änderungswünsche, Tageslimit, kein anderer
    * Merge, Kopf aktuell) in derselben Warteschlange, dann Squash mit `expectedHeadSha`. Ausgenommen ist nur `merge.auto` (der Schalter
-   * der Automatik); `merge.maxPerDay = 0` heißt „kein Auto-Merge“ und sperrt das Mergen von Hand nicht. Es wird kein Blocker gespeichert;
+   * der Automatik); `merge.maxPerDay = 0` sperrt auch das Mergen von Hand. Es wird kein Blocker gespeichert;
    * `by` kommt in Kommentar, Verlauf und Log. Ein Fehler des Hosters wirft.
    */
   mergeByHand(task: Task, project: Project, entry: ScmEntry, pr: PullRequestRef, by: string, opts: ManualMergeOptions = {}): Promise<ManualOutcome> {
@@ -275,7 +275,8 @@ export class AutoMerge {
     const day = this.day();
     const need = Math.max(1, opts.merges ?? 1);
     const used = state.days[project.id]?.day === day ? state.days[project.id]?.count ?? 0 : 0;
-    if (perDay > 0 && used + need > perDay) return block("daily-limit", need > 1 ? `Das Tageslimit von ${perDay} Merges reicht nicht für alle ${need} Pull Requests der Gruppe (heute schon ${used}).` : `Das Tageslimit von ${perDay} Merges ist erreicht.`);
+    if (perDay <= 0) return block("daily-limit", "Mergen ist gesperrt: merge.maxPerDay steht auf 0 (Auto-Merge und Mergen in Quine aus); bitte im Hoster mergen oder das Limit erhöhen.");
+    if (used + need > perDay) return block("daily-limit", need > 1 ? `Das Tageslimit von ${perDay} Merges reicht nicht für alle ${need} Pull Requests der Gruppe (heute schon ${used}).` : `Das Tageslimit von ${perDay} Merges ist erreicht.`);
     const other = this.otherMerge(project.id, task.id);
     if (other !== undefined) return block("other-merge", `Der Pull Request #${other.prNumber} wird gerade gemergt oder seine CI auf dem Standard-Branch läuft noch.`);
 

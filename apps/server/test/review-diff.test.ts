@@ -370,4 +370,20 @@ describe("POST /api/tasks/:id/merge", () => {
     group.pop();
     expect((await r.as.maintainer("POST", `/api/tasks/${t.id}/merge`, {})).status).toBe(200);
   });
+
+  it("merge.maxPerDay = 0 sperrt das Mergen von Hand, auch bei einer PR-Gruppe (kein Teil-Merge)", async () => {
+    const { r, p, t, pr } = await ready();
+    expect((await r.h.api("PATCH", `/api/projects/${p.id}/settings`, { "merge.maxPerDay": 0 })).status).toBe(200);
+    const a = await r.as.maintainer<{ error: { message: string } }>("POST", `/api/tasks/${t.id}/merge`, {});
+    expect(a.status).toBe(409);
+    expect(a.json.error.message).toContain("merge.maxPerDay");
+    expect(merges(r.h)).toHaveLength(0);
+    const project = (await r.h.quine.uow.read.projects.get(t.projectId))!;
+    const group = [{ repoId: p.id, repoUrl: project.repoUrl, number: pr, url: "u" }, { repoId: "zweites", repoUrl: project.repoUrl, number: pr, url: "u" }];
+    (r.h.quine.changes as unknown as { deps: { group?: () => Promise<typeof group> } }).deps.group = async () => group;
+    const b = await r.as.maintainer<{ error: { message: string } }>("POST", `/api/tasks/${t.id}/merge`, {});
+    expect(b.status).toBe(409);
+    expect(b.json.error.message).toContain("merge.maxPerDay");
+    expect(merges(r.h)).toHaveLength(0);
+  });
 });
