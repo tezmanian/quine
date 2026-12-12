@@ -235,6 +235,14 @@ describe("create", () => {
     expect(sandbox).toContain(`type=bind,source=${root},target=/data`);
   });
 
+  it("meldet die Fähigkeit multiRepoMounts; Mount nach /workspace/<id> erreicht die docker-Argumente", async () => {
+    const root = tempDir();
+    const { provider, calls, repo } = await setupProvider({ ids: [ID1], config: { writableMountRoots: [root] } });
+    expect(provider.capabilities.multiRepoMounts).toBe(true);
+    await provider.create({ repoUrl: repo, branch: "b", networkAllow: [], mounts: [{ host: root, container: "/workspace/api", readOnly: false }] });
+    expect(named(calls, names(ID1).container) as string[]).toContain(`type=bind,source=${root},target=/workspace/api`);
+  });
+
   describe("Fehler mitten im Anlegen räumen alles auf", () => {
     const expectCleanup = (calls: string[][], id: string, workDir: string) => {
       const n = names(id);

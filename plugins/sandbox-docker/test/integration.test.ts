@@ -345,6 +345,35 @@ describe.skipIf(!available)("Integration mit echtem Docker", () => {
     }, 120_000);
   });
 
+  it("zweites Repo als Mount unter /workspace/<id>: sichtbar, beschreibbar, Commit je Repo auf dem Host", async () => {
+    const repo2 = await makeRepo();
+    const root = tempDir("quine-sbx-repos-");
+    const second = join(root, "api");
+    expect(spawnSync("git", ["clone", "-q", repo2, second]).status).toBe(0);
+    const multi = new DockerSandboxProvider(resolveConfig({ workDir, allowLocalRepos: true, writableMountRoots: [root] }));
+    const repo = await makeRepo();
+    const ws = await multi.create({ repoUrl: repo, branch: "quine/multi", networkAllow: [], mounts: [{ host: second, container: "/workspace/api", readOnly: false }] });
+    created.push(ws.id);
+    try {
+      expect((await ws.exec(["git", "-C", "/workspace/api", "log", "-1", "--format=%s"])).stdout.trim()).toBe("init");
+      expect((await ws.exec(["sh", "-c", "echo zwei > /workspace/api/neu.txt && echo eins > /workspace/neu.txt"])).code).toBe(0);
+      // Mountpunkt im Klon des Haupt-Repos: sichtbar machen, was Docker dort anlegt (Eigentümer, git status)
+      const main = ws.hostPath as string;
+      expect((await ws.exec(["git", "status", "--porcelain"])).stdout).toContain("neu.txt");
+      expect(existsSync(join(main, "api"))).toBe(true);
+      const hostGit = (cwd: string, ...a: string[]) =>
+        spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd, encoding: "utf8" });
+      for (const [dir, file] of [[main, "neu.txt"], [second, "neu.txt"]] as const) {
+        expect(hostGit(dir, "add", file).status).toBe(0);
+        expect(hostGit(dir, "commit", "-q", "-m", "neu").status).toBe(0);
+        expect(hostGit(dir, "log", "-1", "--format=%s").stdout.trim()).toBe("neu");
+      }
+      expect(readFileSync(join(second, "neu.txt"), "utf8").trim()).toBe("zwei");
+    } finally {
+      await multi.destroy(ws.id).catch(() => undefined);
+    }
+  }, 180_000);
+
   it("fehlgeschlagenes create räumt auf: kein Container, kein Netz, kein Ordner", async () => {
     const repo = await makeRepo();
     const id = "01938a00-0000-7000-8000-0000000000aa";
