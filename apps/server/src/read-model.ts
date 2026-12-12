@@ -4,8 +4,9 @@ import { summarize, type RunUsageEntry } from "./run-usage.js";
 import { notFound } from "./errors.js";
 import type { Quine } from "./quine.js";
 import { isDependencySatisfied } from "./dependencies.js";
-import { REGISTRY, type BoolSettingDef } from "./settings.js";
-import { isWaitingStatus, waitReasonOf, type OpenDependency, type WaitReason, type WorkerSlots } from "./wait-reason.js";
+import { compareOrder } from "./scheduler.js";
+import { REGISTRY, type BoolSettingDef, type IntSettingDef } from "./settings.js";
+import { isWaitingStatus, waitReasonOf, type AheadTask, type OpenDependency, type WaitReason, type WaitReasonInput, type WorkerSlots } from "./wait-reason.js";
 import { taskView as baseTaskView, taskViews as baseTaskViews } from "./views.js";
 
 /** Antwort von `GET /api/queue` */
@@ -21,6 +22,8 @@ export interface QueueEntry {
   status: Task["status"];
   priority: number;
   createdAt: string;
+  /** Nacharbeit an einem offenen PR (anstehender Fix): Vorrang vor Planung und neuem Build; fehlt sonst */
+  prWork?: true;
   waitReason?: WaitReason;
 }
 
@@ -58,22 +61,26 @@ export function createReadModel(quine: Quine): {
     const out = new Map<Id, WaitReason>();
     const waiting = tasks.filter((t) => isWaitingStatus(t.status));
     if (waiting.length === 0) return out;
+    const reserveDef = REGISTRY.find((e): e is IntSettingDef => e.key === "scheduler.reserveForPrWork" && e.type === "int");
+    // Nacharbeit: Review oder Build mit anstehendem Fix (wie `Scheduler.pickNext`)
+    const prWorkOf = new Map<Id, boolean>();
+    for (const w of quine.settings.workerReports()) for (const j of w.jobs) if (j.kind === "build" && !prWorkOf.has(j.taskId)) prWorkOf.set(j.taskId, (await quine.ci.pendingFor(j.taskId)) !== undefined);
     const workers: WorkerSlots[] = quine.settings.workerReports().map((w) => ({
       workerId: w.workerId,
       reachable: w.reachable,
       capacity: w.effective["worker.concurrency"].value,
-      jobs: w.jobs.map((j) => ({ taskId: j.taskId, runId: j.runId, kind: j.kind })),
+      jobs: w.jobs.map((j) => ({ taskId: j.taskId, runId: j.runId, kind: j.kind, prWork: j.kind === "review" || (j.kind === "build" && prWorkOf.get(j.taskId) === true) })),
     }));
     const projects = new Map<Id, Project | undefined>();
     const load = new Map<Id, number>();
     const known = new Map<Id, Task | undefined>();
-    for (const task of waiting) {
+    const inputOf = async (task: Task): Promise<WaitReasonInput | undefined> => {
       if (!projects.has(task.projectId)) {
         projects.set(task.projectId, await storage.projects.get(task.projectId));
         load.set(task.projectId, await quine.scheduler.occupied(storage, task.projectId));
       }
       const project = projects.get(task.projectId);
-      if (!project) continue;
+      if (!project) return undefined;
       const openDependencies: OpenDependency[] = [];
       for (const id of task.dependsOn) {
         if (!known.has(id)) known.set(id, await storage.tasks.get(id));
@@ -94,7 +101,7 @@ export function createReadModel(quine: Quine): {
         planner: collecting?.status === "collecting" && collecting.current !== undefined ? { number: collecting.current, of: collecting.of } : undefined,
         reviewing: reviewView?.variants !== undefined && reviewView.status === "reviewing",
       };
-      const reason = waitReasonOf({
+      return {
         task,
         project,
         runs,
@@ -108,8 +115,43 @@ export function createReadModel(quine: Quine): {
         planEarly: planEarlyDef ? quine.settings.resolve(planEarlyDef, project.id).value : false,
         limitUntil: quine.worker.limitUntilOf(task.id),
         variants,
-      });
-      if (reason) out.set(task.id, reason);
+        // Nacharbeit: anstehender Fix (Build) bzw. offener Review-Commit hat Vorrang vor Planung und neuem Build
+        prWork: task.status === "queued" && (await quine.ci.pendingFor(task.id)) !== undefined,
+        reserveForPrWork: reserveDef ? quine.settings.resolve(reserveDef, project.id).value : 0,
+      };
+    };
+    const firstPass = new Map<Id, WaitReasonInput>();
+    const needsOrder: Task[] = [];
+    for (const task of waiting) {
+      const input = await inputOf(task);
+      if (!input) continue;
+      firstPass.set(task.id, input);
+      const reason = waitReasonOf(input);
+      // Alles andere (Pause, Limit, Abhängigkeit, …) ist schon der Grund; nur wer an den Plätzen hängt, braucht die Reihenfolge
+      if (reason?.code === "slots-busy") needsOrder.push(task);
+      else if (reason) out.set(task.id, reason);
+    }
+    if (needsOrder.length > 0) {
+      // Startbare Aufgaben (ohne anderen Grund als die Plätze) in der Vergabereihenfolge; davor liegende erklären das Warten
+      const startable: (AheadTask & { tier: number; createdAt: string })[] = [];
+      for (const task of await storage.tasks.list()) {
+        if (!isWaitingStatus(task.status)) continue;
+        const input = firstPass.get(task.id) ?? (await inputOf(task));
+        if (!input) continue;
+        // Wer schon einen Lauf in Arbeit hat, konkurriert nicht mehr um einen Platz
+        if (input.runs.some((r) => r.status === "queued" || r.status === "running" || r.status === "limit-paused")) continue;
+        const reason = waitReasonOf(input);
+        if (reason === undefined || reason.code === "slots-busy") startable.push({ taskId: task.id, title: task.title, priority: task.priority, prWork: input.prWork ?? false, tier: input.prWork ? 0 : 1, createdAt: task.createdAt });
+      }
+      startable.sort(compareOrder);
+      for (const task of needsOrder) {
+        const input = firstPass.get(task.id);
+        if (!input) continue;
+        const index = startable.findIndex((a) => a.taskId === task.id);
+        const ahead = (index < 0 ? [] : startable.slice(0, index)).map(({ taskId, title, priority, prWork }) => ({ taskId, title, priority, prWork }));
+        const reason = waitReasonOf({ ...input, ahead });
+        if (reason) out.set(task.id, reason);
+      }
     }
     return out;
   };
@@ -170,8 +212,11 @@ export function createReadModel(quine: Quine): {
     await quine.settings.load();
     const all = await storage.tasks.list();
     const views = await taskViews(storage, all.filter((t) => t.status === "running" || isWaitingStatus(t.status) || t.status === "queued"));
-    const entry = (v: (typeof views)[number]): QueueEntry => ({ taskId: v.id, projectId: v.projectId, title: v.title, status: v.status, priority: v.priority, createdAt: v.createdAt, ...(v.waitReason ? { waitReason: v.waitReason } : {}) });
-    const order = (a: QueueEntry, b: QueueEntry): number => a.priority - b.priority || a.createdAt.localeCompare(b.createdAt);
+        // Nacharbeit (anstehender Fix) geht vor Planung und neuem Build; `prWork` steht nur bei Nacharbeit
+    const prWork = new Set<string>();
+    for (const v of views) if (v.status === "queued" && (await quine.ci.pendingFor(v.id)) !== undefined) prWork.add(v.id);
+    const entry = (v: (typeof views)[number]): QueueEntry => ({ taskId: v.id, projectId: v.projectId, title: v.title, status: v.status, priority: v.priority, createdAt: v.createdAt, ...(prWork.has(v.id) ? { prWork: true } : {}), ...(v.waitReason ? { waitReason: v.waitReason } : {}) });
+    const order = (a: QueueEntry, b: QueueEntry): number => compareOrder({ tier: a.prWork ? 0 : 1, ...a }, { tier: b.prWork ? 0 : 1, ...b });
     return {
       workers: quine.settings.workerReports().map((w) => ({ workerId: w.workerId, reachable: w.reachable, capacity: w.effective["worker.concurrency"].value, busy: w.jobs.length, jobs: w.jobs.map((j) => ({ taskId: j.taskId, runId: j.runId, kind: j.kind, startedAt: j.startedAt })) })),
       running: views.filter((v) => v.status === "running").map(entry).sort(order),

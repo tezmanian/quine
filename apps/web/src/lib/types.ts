@@ -85,9 +85,12 @@ export type WaitReason =
   | { code: "external-blocker"; params: { blockers: string[] } }
   | { code: "planner-variants"; params: { number: number; of: number } }
   | { code: "variants-review"; params: Record<string, never> }
-  | { code: "no-worker-free"; params: { workers: { workerId: string; capacity: number; busyWith: { taskId: string; runId: string; kind: string }[] }[] } };
+  | { code: "behind-priority"; params: { count: number; ahead: { taskId: string; title: string; priority: number; prWork: boolean }[] } }
+  | { code: "slots-busy"; params: { workers: { workerId: string; capacity: number; busyWith: { taskId: string; runId: string; kind: string; prWork?: boolean }[] }[]; reserved?: number } };
 
 export interface QueueEntry {
+  /** Nacharbeit an einem offenen PR: Vorrang vor Planung und neuem Build */
+  prWork?: boolean;
   taskId: string;
   projectId: string;
   title: string;

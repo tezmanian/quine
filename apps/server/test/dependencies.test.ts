@@ -18,12 +18,12 @@ const task = (id: string, over: Partial<Task> = {}): Task => ({
 
 describe("priorityFromLabels", () => {
   it("ohne Label 1, gültig nur quine-prio:0..3, bei mehreren die kleinste Zahl", () => {
-    expect(priorityFromLabels([])).toBe(1);
-    expect(priorityFromLabels(["bug"])).toBe(1);
+    expect(priorityFromLabels([])).toBe(2);
+    expect(priorityFromLabels(["bug"])).toBe(2);
     expect(priorityFromLabels(["quine-prio:0"])).toBe(0);
     expect(priorityFromLabels(["quine-prio:3"])).toBe(3);
     expect(priorityFromLabels(["quine-prio:2", "quine-prio:3"])).toBe(2);
-    expect(priorityFromLabels(["quine-prio:4", "quine-prio:x", "quine-prio:"])).toBe(1);
+    expect(priorityFromLabels(["quine-prio:4", "quine-prio:x", "quine-prio:"])).toBe(2);
   });
 });
 

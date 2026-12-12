@@ -33,6 +33,32 @@ export type IsPaused = (projectId: Id) => boolean;
 /** Ist die einzelne Aufgabe pausiert (`TaskPauseStore`)? Dann vergibt der Scheduler keinen Job für sie. */
 export type IsTaskPaused = (taskId: Id) => boolean;
 
+/** Hat die Aufgabe offene Nacharbeit an ihrem PR (Konflikt, CI-Reparatur, Review-Nachbesserung, `main` nachziehen: ein anstehender Fix)? */
+export type PrWork = (taskId: Id) => boolean | Promise<boolean>;
+
+/** Belegung eines Workers laut seiner letzten Meldung (bis zu einer Minute alt); `undefined`, wenn unbekannt. */
+export type WorkerLoad = (workerId: string | undefined) => { capacity: number; busy: number } | undefined;
+
+/** Der Wert von `scheduler.reserveForPrWork` für das Projekt (Projektwert vor globalem Wert) */
+export type ReserveForPrWork = (projectId: Id) => number;
+
+/**
+ * Wirksamer reservierter Platz: bei Kapazität 1 immer 0, sonst höchstens Kapazität − 1 (ein Platz bleibt immer für Planung und neue Builds).
+ * `configured` ist der Wert der Einstellung (0 = aus).
+ */
+export function effectiveReserve(configured: number, capacity: number): number {
+  if (capacity < 2) return 0;
+  return Math.max(0, Math.min(Math.floor(configured), capacity - 1));
+}
+
+/** Gruppe in der Vergabereihenfolge: 0 = Nacharbeit an einem offenen PR, 1 = alles andere (Planung, neuer Build, …) */
+export type Tier = 0 | 1;
+
+/** Vergabereihenfolge: erst Nacharbeit, dann Priorität (0 = höchste), dann das Alter der Aufgabe. */
+export function compareOrder(a: { tier: number; priority: number; createdAt: string }, b: { tier: number; priority: number; createdAt: string }): number {
+  return a.tier - b.tier || a.priority - b.priority || a.createdAt.localeCompare(b.createdAt);
+}
+
 /** Erlaubte Worker des Projekts (`workers.allowed`); leere Liste = jeder Worker */
 export type AllowedWorkers = (projectId: Id) => readonly string[];
 
@@ -135,6 +161,9 @@ export class Scheduler {
   private learnerSource: LearnerSource | undefined;
   private answererSource: AnswererSource | undefined;
   private dependencySatisfied: DependencySatisfied | undefined;
+  private prWork: PrWork | undefined;
+  private workerLoad: WorkerLoad | undefined;
+  private reserveForPrWork: ReserveForPrWork | undefined;
 
   constructor(
     private externalBlocker?: ExternalBlocker,
@@ -183,6 +212,17 @@ export class Scheduler {
   /** Bindet die automatische Beantwortung nachträglich (Entscheidung 0034, Baustein B); ohne sie gibt es keine `answerer`-Jobs. */
   setAnswererSource(source: AnswererSource | undefined): void {
     this.answererSource = source;
+  }
+
+  /** Bindet die Abfrage „Nacharbeit an offenem PR“ nachträglich (sie kommt aus `CiRepair`); ohne sie gibt es nur `review` als Nacharbeit. */
+  setPrWork(fn: PrWork | undefined): void {
+    this.prWork = fn;
+  }
+
+  /** Bindet Belegung des Workers und `scheduler.reserveForPrWork` nachträglich; ohne sie gibt es keinen reservierten Platz. */
+  setReserve(load: WorkerLoad | undefined, reserve: ReserveForPrWork | undefined): void {
+    this.workerLoad = load;
+    this.reserveForPrWork = reserve;
   }
 
   /** Bindet die Abfrage `deps.planEarly` nachträglich (sie kommt aus den Einstellungen). */
@@ -258,8 +298,17 @@ export class Scheduler {
         if (commit !== undefined) pending.push({ task, kind, commit });
       }
     }
-    pending.sort((a, b) => a.task.priority - b.task.priority || a.task.createdAt.localeCompare(b.task.createdAt));
-    if (pending.length === 0) return undefined;
+        if (pending.length === 0) return undefined;
+    const tiers = new Map<Id, Tier>();
+    for (const p of pending) {
+      const key = `${p.kind}:${p.task.id}`;
+      tiers.set(key, p.kind === "review" || (p.kind === "build" && ((await this.prWork?.(p.task.id)) ?? false)) ? 0 : 1);
+    }
+    const tierOf = (p: { kind: JobKind; task: Task }): Tier => tiers.get(`${p.kind}:${p.task.id}`) ?? 1;
+    pending.sort((a, b) => compareOrder({ tier: tierOf(a), ...a.task }, { tier: tierOf(b), ...b.task }));
+    // Reservierter Platz: Sind nur noch so viele Plätze des Workers frei, bekommt ihn nur Nacharbeit (Annäherung an die Meldung des Workers).
+    const slots = worker ? this.workerLoad?.(worker.id) : undefined;
+    const free = slots ? slots.capacity - slots.busy : undefined;
 
     const load = await this.loadByProject(tx);
     const projects = new Map<Id, Project | undefined>();
@@ -272,6 +321,7 @@ export class Scheduler {
       if (!project) continue;
       if (this.isPaused?.(project.id)) continue;
       if (this.isTaskPaused?.(task.id)) continue;
+      if (slots && free !== undefined && tierOf({ kind, task }) === 1 && free <= effectiveReserve(this.reserveForPrWork?.(project.id) ?? 0, slots.capacity)) continue;
       if (worker && this.allowedWorkers && !workerMayServe(this.allowedWorkers(project.id), worker.id)) continue;
       if ((load.get(project.id) ?? 0) >= project.maxParallelRuns) continue;
       const runs = await tx.runs.list({ taskId: task.id });

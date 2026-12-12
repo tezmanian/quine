@@ -34,10 +34,10 @@ describe("GET /api/queue und waitReason", () => {
     await report(h, "w1", 1, [job]);
     const q = await h.api<QueueView>("GET", "/api/queue");
     expect(q.json.workers).toEqual([{ workerId: "w1", reachable: true, capacity: 1, busy: 1, jobs: [{ taskId: "andere", runId: "r1", kind: "build", startedAt: job.startedAt }] }]);
-    expect(q.json.waiting[0]?.waitReason).toEqual({ code: "no-worker-free", params: { workers: [{ workerId: "w1", capacity: 1, busyWith: [{ taskId: "andere", runId: "r1", kind: "build" }] }] } });
-    expect((await h.api<TaskView>("GET", `/api/tasks/${t.id}`)).json.waitReason?.code).toBe("no-worker-free");
+    expect(q.json.waiting[0]?.waitReason).toEqual({ code: "slots-busy", params: { workers: [{ workerId: "w1", capacity: 1, busyWith: [{ taskId: "andere", runId: "r1", kind: "build", prWork: false }] }] } });
+    expect((await h.api<TaskView>("GET", `/api/tasks/${t.id}`)).json.waitReason?.code).toBe("slots-busy");
 
-    await report(h, "w1", 2, [job]);
+    await report(h, "w1", 3, [job]); // 2 frei, 1 davon reserviert: genügt
     const free = await h.api<QueueView>("GET", "/api/queue");
     expect(free.json.waiting[0]?.waitReason).toBeUndefined();
   });
@@ -80,7 +80,23 @@ describe("GET /api/queue und waitReason", () => {
     const reason = async () => (await h.api<TaskView>("GET", `/api/tasks/${t.id}`)).json.waitReason;
     expect((await reason())?.code).toBe("no-worker");
     await report(h, "w1", 1, [{ jobId: "j1", runId: "r1", taskId: "andere", kind: "build", startedAt: "2026-01-01T00:00:00Z" }]);
-    expect((await reason())?.code).toBe("no-worker-free");
+    expect((await reason())?.code).toBe("slots-busy");
+  });
+
+  it("Reihenfolge und Grund: Nacharbeit zuerst, die Planung liegt dahinter (behind-priority)", async () => {
+    const h = await setup();
+    const p = await h.project({ maxParallelRuns: 5 });
+    const plan = await h.task(p.id, { title: "plan", priority: 0 });
+    const fix = await h.task(p.id, { title: "fix", priority: 3 });
+    await h.quine.storage.tasks.update(fix.id, { status: "queued" });
+    h.quine.scheduler.setPrWork((id) => id === fix.id);
+    // Die Warteschlange fragt `CiRepair.pendingFor`: den anstehenden Fix schreibt der Test über den Zustand von ci.json
+    vi.spyOn(h.quine.ci, "pendingFor").mockImplementation(async (id) => (id === fix.id ? ({ kind: "ci", attempt: 1, headSha: "a".repeat(40) } as never) : undefined));
+    await report(h, "w1", 1, [{ jobId: "j1", runId: "r1", taskId: "andere", kind: "plan", startedAt: "2026-01-01T00:00:00Z" }]);
+    const q = await h.api<QueueView>("GET", "/api/queue");
+    expect(q.json.waiting.map((e) => e.taskId)).toEqual([fix.id, plan.id]);
+    expect(q.json.waiting[0]).toMatchObject({ prWork: true, waitReason: { code: "slots-busy" } });
+    expect(q.json.waiting[1]?.waitReason).toEqual({ code: "behind-priority", params: { count: 1, ahead: [{ taskId: fix.id, title: "fix", priority: 3, prWork: true }] } });
   });
 
   it("ist für viewer lesbar", async () => {

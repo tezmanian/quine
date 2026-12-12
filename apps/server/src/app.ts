@@ -1,3 +1,4 @@
+import { DEFAULT_PRIORITY } from "./dependencies.js";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { isIP } from "node:net";
@@ -175,7 +176,7 @@ const newTask = z
     projectId: z.string().min(1),
     title: z.string().trim().min(1),
     body: z.string().default(""),
-    priority: z.number().int().min(0).default(1),
+    priority: z.number().int().min(0).default(DEFAULT_PRIORITY),
     dependsOn: z.array(z.string().min(1)).default([]),
   })
   .strict()

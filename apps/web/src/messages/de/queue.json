@@ -20,6 +20,7 @@
     "colReason": "Grund",
     "priority": "Prio {priority}",
     "startable": "startet, sobald ein Worker abholt",
+    "prWork": "Nacharbeit",
     "waitLabel": "Wartet:",
     "kind": {
       "plan": "plant",
@@ -38,7 +39,10 @@
       "dependency-open": "Wartet auf Abhängigkeit: {dependencies}.",
       "external-blocker": "Wartet auf offene Blocker im Ticket: {blockers}.",
       "no-worker": "Kein Worker erreichbar.",
-      "no-worker-free": "Kein Worker frei: {workers}.",
+      "behind-priority": "Wartet hinter {count} Aufgabe(n) mit Vorrang: {ahead}.",
+      "slots-busy": "Alle Plätze belegt: {workers}.",
+      "slots-reserved": "Der letzte Platz ist für Nacharbeit an offenen Pull Requests reserviert ({reserved}).",
+      "unknown": "Unbekannter Grund ({code}).",
       "planner-variants": "Planer {number} von {of} plant.",
       "variants-review": "Die Varianten der Planer werden bewertet."
     }

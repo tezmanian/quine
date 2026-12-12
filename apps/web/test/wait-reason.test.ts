@@ -13,7 +13,9 @@ const REASONS: WaitReason[] = [
   { code: "dependency-open", params: { dependencies: [{ id: "abcdef123456", title: "Erst das", status: "running" }, { id: "xyz", title: "", status: "queued" }] } },
   { code: "external-blocker", params: { blockers: ["#7"] } },
   { code: "no-worker", params: {} },
-  { code: "no-worker-free", params: { workers: [{ workerId: "w1", capacity: 1, busyWith: [{ taskId: "t9", runId: "r", kind: "build" }] }] } },
+  { code: "slots-busy", params: { workers: [{ workerId: "w1", capacity: 1, busyWith: [{ taskId: "t9", runId: "r", kind: "build" }] }] } },
+  { code: "slots-busy", params: { workers: [{ workerId: "w1", capacity: 2, busyWith: [{ taskId: "t9", runId: "r", kind: "plan" }] }], reserved: 1 } },
+  { code: "behind-priority", params: { count: 4, ahead: [{ taskId: "t1", title: "Konflikt lösen", priority: 3, prWork: true }, { taskId: "t2", title: "", priority: 0, prWork: false }] } },
 ];
 
 describe("waitReasonText", () => {
@@ -34,7 +36,13 @@ describe("waitReasonText", () => {
     expect(waitReasonText(ctxDe, REASONS[5] as WaitReason)).toContain("11.12.26, 12:00");
     expect(waitReasonText(ctxDe, REASONS[6] as WaitReason)).toContain("Erst das, xyz");
     expect(waitReasonText(ctxDe, REASONS[7] as WaitReason)).toContain("#7");
-    expect(waitReasonText(ctxDe, REASONS[9] as WaitReason, () => "Andere Aufgabe")).toBe("Kein Worker frei: w1 (baut Andere Aufgabe).");
-    expect(waitReasonText(ctxEn, REASONS[9] as WaitReason, () => "Other")).toBe("No worker free: w1 (building Other).");
+    expect(waitReasonText(ctxDe, REASONS[9] as WaitReason, () => "Andere Aufgabe")).toBe("Alle Plätze belegt: w1 (baut Andere Aufgabe).");
+    expect(waitReasonText(ctxEn, REASONS[9] as WaitReason, () => "Other")).toBe("All slots busy: w1 (building Other).");
+    expect(waitReasonText(ctxDe, REASONS[10] as WaitReason)).toContain("reserviert");
+    expect(waitReasonText(ctxDe, REASONS[11] as WaitReason)).toBe("Wartet hinter 4 Aufgabe(n) mit Vorrang: Konflikt lösen (Nacharbeit), t2 (Prio 0) ….");
+  });
+
+  it("unbekannter Code eines neueren Servers: Text mit dem Code, kein Absturz", () => {
+    expect(waitReasonText(ctxDe, { code: "neu", params: {} } as unknown as WaitReason)).toContain("neu");
   });
 });

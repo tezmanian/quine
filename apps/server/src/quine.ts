@@ -62,7 +62,7 @@ import { RunOverrideStore } from "./run-override.js";
 import { RunAgentStore, legacyRoleOf, roleForPhase, toAgentOptions, type AgentOptions, type RoleKind } from "./agent-options.js";
 import { Scheduler } from "./scheduler.js";
 import { SettingsHistory } from "./settings-history.js";
-import { REGISTRY, SettingsService, skillRefOf, type BoolSettingDef, type ChoiceSettingDef, type SettingDef, type StringSettingDef } from "./settings.js";
+import { REGISTRY, SettingsService, skillRefOf, type BoolSettingDef, type ChoiceSettingDef, type IntSettingDef, type SettingDef, type StringSettingDef } from "./settings.js";
 import { TaskService } from "./task-service.js";
 import { TaskArchiveStore } from "./task-archive.js";
 import { TaskPauseStore } from "./task-pause.js";
@@ -833,6 +833,16 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   scheduler.setExternalBlocker((taskId, context) => intake.isExternallyBlocked(taskId, context));
   scheduler.setDependencySatisfied((taskId, dependencyId) => intake.isDependencyClosedCompleted(taskId, dependencyId));
   scheduler.setPlanEarly(planEarly);
+  // Nacharbeit an offenen PRs (anstehender Fix, Review) geht vor Planung und neuem Build; `scheduler.reserveForPrWork` hält Plätze dafür frei
+  const reserveDef = REGISTRY.find((e): e is IntSettingDef => e.key === "scheduler.reserveForPrWork" && e.type === "int");
+  scheduler.setPrWork(async (taskId) => (await ci.pendingFor(taskId)) !== undefined);
+  scheduler.setReserve(
+    (workerId) => {
+      const report = workerId === undefined ? undefined : settings.workerReports().find((w) => w.workerId === workerId && w.reachable);
+      return report ? { capacity: report.effective["worker.concurrency"].value, busy: report.jobs.length } : undefined;
+    },
+    (projectId) => (reserveDef ? settings.resolve(reserveDef, projectId).value : 0),
+  );
   // Nach einem Neustart: Prüfrunden nachholen, die vollständig bewertet, aber nicht entschieden sind
   void planReviews.recover().catch((error: unknown) => reportError(error, "plan-review"));
   void planVariants.recover().catch((error: unknown) => reportError(error, "plan-variants"));

@@ -1,5 +1,5 @@
 import type { Id, Project, Run, Task } from "@quine/plugin-sdk";
-import { workerMayServe } from "./scheduler.js";
+import { effectiveReserve, workerMayServe } from "./scheduler.js";
 
 /**
  * Warum startet eine wartende Aufgabe (`queued`/`planning`) noch nicht? Eine reine Funktion ohne Zugriff auf Datenbank und Uhr:
@@ -15,6 +15,16 @@ export interface BusyJob {
   taskId: Id;
   runId: Id;
   kind: string;
+  /** Nacharbeit an einem offenen PR (Review, Fix) statt Planung oder neuem Build; fehlt, wenn unbekannt */
+  prWork?: boolean | undefined;
+}
+
+/** Eine wartende Aufgabe, die laut Vergabereihenfolge (Nacharbeit, Priorität, Alter) vor der betrachteten liegt */
+export interface AheadTask {
+  taskId: Id;
+  title: string;
+  priority: number;
+  prWork: boolean;
 }
 
 /** Ein Worker mit Kapazität und laufenden Jobs (aus der Meldung, bis zu einer Minute alt) */
@@ -53,6 +63,12 @@ export interface WaitReasonInput {
   /** Frühester Neustart des pausierten Laufs (Job `runAfter`), falls bekannt */
   limitUntil?: string | undefined;
   /** Mehrere Planer als Varianten (Entscheidung 0036 C): welcher Planer als Nächster dran ist bzw. ob die Varianten bewertet werden */
+  /** Ist die Aufgabe Nacharbeit an einem offenen PR (Vorrang vor Planung und neuem Build)? */
+  prWork?: boolean | undefined;
+  /** `scheduler.reserveForPrWork` (Projektwert vor globalem Wert); 0 = aus */
+  reserveForPrWork?: number | undefined;
+  /** Startbare wartende Aufgaben vor dieser in der Vergabereihenfolge */
+  ahead?: readonly AheadTask[] | undefined;
   variants?: { planner?: { number: number; of: number } | undefined; reviewing?: boolean | undefined } | undefined;
 }
 
@@ -73,7 +89,8 @@ export type WaitReason =
   | { code: "planner-variants"; params: { number: number; of: number } }
   | { code: "variants-review"; params: Record<string, never> }
   | { code: "no-worker"; params: Record<string, never> }
-  | { code: "no-worker-free"; params: { workers: BusyWorker[] } };
+  | { code: "behind-priority"; params: { count: number; ahead: AheadTask[] } }
+  | { code: "slots-busy"; params: { workers: BusyWorker[]; reserved?: number } };
 
 export type WaitReasonCode = WaitReason["code"];
 
@@ -110,8 +127,15 @@ export function waitReasonOf(input: WaitReasonInput): WaitReason | undefined {
   }
 
   if (eligible.length === 0) return { code: "no-worker", params: {} };
-  if (eligible.every((w) => w.jobs.length >= w.capacity)) {
-    return { code: "no-worker-free", params: { workers: eligible.map((w) => ({ workerId: w.workerId, capacity: w.capacity, busyWith: w.jobs })) } };
+  // Alle Plätze belegt, oder nur der reservierte Platz ist frei und die Aufgabe ist keine Nacharbeit (wie `Scheduler.pickNext`)
+  const full = eligible.every((w) => w.jobs.length >= w.capacity);
+  const reservedFor = (w: WorkerSlots): number => effectiveReserve(input.reserveForPrWork ?? 0, w.capacity);
+  const reserved = !full && !input.prWork && eligible.every((w) => w.capacity - w.jobs.length <= reservedFor(w));
+  if (full || reserved) {
+    // Liegt eine startbare Aufgabe davor, ist die Reihenfolge der Grund; sonst die Belegung
+    if (input.ahead && input.ahead.length > 0) return { code: "behind-priority", params: { count: input.ahead.length, ahead: input.ahead.slice(0, 3).map((a) => ({ ...a })) } };
+    const reserve = Math.max(...eligible.map(reservedFor));
+    return { code: "slots-busy", params: { workers: eligible.map((w) => ({ workerId: w.workerId, capacity: w.capacity, busyWith: w.jobs })), ...(reserved ? { reserved: reserve } : {}) } };
   }
   // Varianten (Entscheidung 0036 C): Zwischen den Läufen der Planer bzw. der Prüfer ist die Aufgabe in der Runde, nicht „startbar ohne Grund“
   if (task.status === "planning" && input.variants?.reviewing) return { code: "variants-review", params: {} };

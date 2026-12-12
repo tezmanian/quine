@@ -531,6 +531,20 @@ export const REGISTRY: readonly SettingDef[] = [
     messages: { choice: "sandbox.setupFor muss without_review, build_only oder all sein" },
   }),
   intSetting({
+    key: "scheduler.reserveForPrWork",
+    scope: "both",
+    min: 0,
+    max: 10,
+    default: 1,
+    label: "Reservierte Plätze für Nacharbeit",
+    description:
+      "Nacharbeit an offenen Pull Requests (Konflikt, CI-Reparatur, Review-Nachbesserung, main nachziehen, Review) bekommt immer Vorrang vor Planung und neuen Builds. Zusätzlich bleiben so viele Plätze eines Workers für sie frei: Planung und neue Builds nehmen nur Plätze, solange danach noch so viele frei bleiben. Wirksam nur bei Worker-Kapazität ab 2 und höchstens Kapazität minus 1; 0 schaltet den reservierten Platz aus. Es gilt der Wert des Projekts der Aufgabe (Projektwert vor globalem Wert); die Belegung stammt aus der Meldung des Workers (bis zu einer Minute alt), der Platz ist daher eine Annäherung.",
+    unit: "count",
+    section: "worker",
+    zeroMeansOff: true,
+    messages: { int: "scheduler.reserveForPrWork muss eine ganze Zahl sein", min: "scheduler.reserveForPrWork darf nicht negativ sein (0 = aus)", max: "scheduler.reserveForPrWork darf höchstens 10 sein" },
+  }),
+  intSetting({
     key: "ci.maxFixAttempts",
     scope: "project",
     min: 0,
