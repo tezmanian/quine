@@ -24,7 +24,7 @@ const form = (values: Record<string, string>): FormData => {
 };
 
 const defaults = Object.fromEntries(
-  ["planner", "plan-critic", "answerer", "implementer", "ci-fixer", "conflict-resolver", "reviewer", "learner"].map((r) => [r, { name: r, plugin: "agent-claude-code", model: "", effort: "", focus: "", prompt: "", skills: "all", invokeSkills: true, subagents: "off", maxSubagents: 0, enabled: true }]),
+  ["planner", "plan-critic", "answerer", "implementer", "ci-fixer", "conflict-resolver", "reviewer", "learner"].map((r) => [r, { name: r, plugin: "agent-claude-code", model: "", effort: "", focus: "", prompt: "", skills: "all", invokeSkills: true, subagents: "off", maxSubagents: 3, mcpServers: [], enabled: true }]),
 );
 const agent = (id: string, role: string) => ({ ...(defaults as Record<string, object>)[role], id, role, hash: "h", overridden: [] });
 
@@ -68,5 +68,45 @@ describe("Agenten-Aktionen: Version", () => {
     expect(r.ok).toBe(false);
     expect(r.error).toContain("von jemand anderem geändert");
     expect(revalidatePath).toHaveBeenCalledWith("/admin/agents");
+  });
+});
+
+describe("Agenten-Aktionen: MCP-Server", () => {
+
+  it("saveAgentAction speichert die Mehrfachauswahl als Überschreibung und lässt eine leere Auswahl entfallen", async () => {
+    const { saveAgentAction: save } = await import("@/app/actions");
+    putProjectAgents.mockResolvedValue({});
+    const f = new FormData();
+    f.set("projectId", "p");
+    f.set("agentId", "a");
+    f.set("fields", "mcpServers");
+    f.append("mcpServers", "gh");
+    f.append("mcpServers", "fs");
+    const first = await save(undefined, f);
+    expect(first, JSON.stringify(first)).toMatchObject({ ok: true });
+    const list = putProjectAgents.mock.calls[0]?.[1] as { id: string; mcpServers?: string[] }[];
+    expect(list.find((e) => e.id === "a")?.mcpServers).toEqual(["gh", "fs"]);
+
+    putProjectAgents.mockClear();
+    const none = new FormData();
+    none.set("projectId", "p");
+    none.set("agentId", "a");
+    none.set("fields", "mcpServers");
+    expect((await save(undefined, none)).ok).toBe(true);
+    expect((putProjectAgents.mock.calls[0]?.[1] as { id: string; mcpServers?: string[] }[]).find((e) => e.id === "a")).not.toHaveProperty("mcpServers");
+  });
+
+  it("mehr als 5 Server werden abgelehnt, ohne den Server aufzurufen", async () => {
+    const { saveAgentAction: save } = await import("@/app/actions");
+    putProjectAgents.mockClear();
+    const f = new FormData();
+    f.set("projectId", "p");
+    f.set("agentId", "a");
+    f.set("fields", "mcpServers");
+    for (const s of ["a", "b", "c", "d", "e", "f"]) f.append("mcpServers", s);
+    const r = await save(undefined, f);
+    expect(r.ok).toBe(false);
+    expect(r.fieldErrors?.["mcpServers"]).toContain("5");
+    expect(putProjectAgents).not.toHaveBeenCalled();
   });
 });

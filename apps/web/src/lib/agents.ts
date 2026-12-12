@@ -1,4 +1,5 @@
 import type { I18nCtx } from "@/i18n/ctx";
+import { MAX_SERVERS_PER_AGENT, assignedFromForm, sameIds } from "./mcp";
 import { AGENT_FIELDS, AGENT_ROLE_IDS, type AgentField, type AgentFields, type AgentHistoryEntry, type AgentRoleId, type AgentView, type AgentsView, type PluginCapabilities, type PluginSummary, type ProjectAgentEntry, type SkillsCheck } from "./types";
 
 /*
@@ -102,6 +103,8 @@ export interface FieldVisibility {
   invokeSkills: boolean;
   subagents: boolean;
   maxSubagents: boolean;
+  /** Zuordnung von MCP-Servern: nur wenn das Plugin Server per HTTP kann (`mcpHttp`) */
+  mcpServers: boolean;
 }
 
 export function fieldVisibility(caps: PluginCapabilities | undefined): FieldVisibility {
@@ -116,6 +119,7 @@ export function fieldVisibility(caps: PluginCapabilities | undefined): FieldVisi
     invokeSkills: skills,
     subagents,
     maxSubagents: subagents,
+    mcpServers: caps?.mcpHttp !== false,
   };
 }
 
@@ -134,7 +138,7 @@ export function agentPluginNames(plugins: readonly Pick<PluginSummary, "name" | 
 
 /** Felder, die in der Oberfläche eines Agenten erscheinen (ohne die vom Plugin nicht unterstützten) */
 export function visibleFields(vis: FieldVisibility): AgentField[] {
-  return AGENT_FIELDS.filter((f) => (f === "model" ? vis.model : f === "effort" ? vis.effort : f === "skills" ? vis.skills : f === "invokeSkills" ? vis.invokeSkills : f === "subagents" ? vis.subagents : f === "maxSubagents" ? vis.maxSubagents : true));
+  return AGENT_FIELDS.filter((f) => (f === "model" ? vis.model : f === "effort" ? vis.effort : f === "skills" ? vis.skills : f === "invokeSkills" ? vis.invokeSkills : f === "subagents" ? vis.subagents : f === "maxSubagents" ? vis.maxSubagents : f === "mcpServers" ? vis.mcpServers : true));
 }
 
 /** Ein Skill-Eintrag eines Agenten mit Quelle und Verfügbarkeit */
@@ -210,6 +214,7 @@ export function valuesFromForm(get: (key: string) => string | null): AgentFormVa
     else if (field === "maxSubagents") out[field] = Number.parseInt(raw ?? "", 10);
     else if (field === "subagents") out[field] = raw === "on" ? "on" : "off";
     else if (field === "skills") out[field] = skillsFromInput(raw ?? "");
+    else if (field === "mcpServers") out[field] = assignedFromForm((raw ?? "").split(","));
     else out[field] = (raw ?? "").trim();
   }
   return out as AgentFormValues;
@@ -246,6 +251,7 @@ export function validateAgentForm(values: AgentFormValues, ctx: FormContext): Fo
   if (values.name !== undefined && (values.name === "" || values.name.length > MAX_NAME_LENGTH)) errors.name = "name";
   if (values.focus !== undefined && values.focus.length > MAX_FOCUS_LENGTH) errors.focus = "focusLength";
   if (values.prompt !== undefined && values.prompt.length > MAX_PROMPT_LENGTH) errors.prompt = "promptLength";
+  if (values.mcpServers !== undefined && values.mcpServers.length > MAX_SERVERS_PER_AGENT) errors.mcpServers = "mcpTooMany";
   if (values.maxSubagents !== undefined && !(Number.isInteger(values.maxSubagents) && values.maxSubagents >= 1 && values.maxSubagents <= 8)) errors.maxSubagents = "maxSubagents";
   if (values.enabled !== false && PARALLEL_ROLES.includes(ctx.role) && ctx.otherActive >= 1 && (values.focus ?? "") === "" && errors.focus === undefined) errors.focus = "focusRequired";
   if (values.enabled !== false && ctx.otherActive + 1 > MAX_ACTIVE_PER_ROLE) errors.enabled = "tooMany";
@@ -266,7 +272,7 @@ export function entryFromForm(args: { id: string; role: AgentRoleId; defaults: A
   for (const field of AGENT_FIELDS) {
     if (unsupported.includes(field)) continue;
     const value = field in values ? values[field] : current && isOverridden(current, field) ? current[field] : undefined;
-    if (value === undefined || value === defaults[field]) continue;
+    if (value === undefined || (Array.isArray(value) && Array.isArray(defaults[field]) ? sameIds(value, defaults[field] as string[]) : value === defaults[field])) continue;
     entry[field] = value;
   }
   return entry as ProjectAgentEntry;

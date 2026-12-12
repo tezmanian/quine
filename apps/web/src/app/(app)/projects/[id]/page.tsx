@@ -20,9 +20,10 @@ import { ProjectGeneralFields } from "@/components/project-forms";
 import { SettingsForm, type FormSection } from "@/components/settings-form";
 import { AgentsBoard, type CopyOption } from "@/components/agents-board";
 import { AgentForm } from "@/components/agent-form";
+import { McpServers } from "@/components/mcp-servers";
 import { agentPluginNames, capabilitiesOf, withoutLegacyAgentSettings } from "@/lib/agents";
 import { AGENT_ROLE_IDS, type AgentRoleId } from "@/lib/types";
-import { getFlakyTests, getLearning, getProject, getAgentHistory, getProjectAgents, listProjects, getProjectSettings, getProjectMembers, getProjectMembersHistory, getSettings, listPlugins, listTasksPage } from "@/lib/api";
+import { getFlakyTests, getLearning, getProject, getAgentHistory, getProjectAgents, listMcpServers, listMcpTemplates, listProjects, listSecrets, getProjectSettings, getProjectMembers, getProjectMembersHistory, getSettings, listPlugins, listTasksPage } from "@/lib/api";
 import { isPaused } from "@/lib/pause";
 import { pageInfo } from "@/lib/archive";
 import { PAGE_SIZE, parseProjectTaskParams, projectApiParams, projectSortHref, projectTasksHref, type ProjectSortKey } from "@/lib/project-tasks";
@@ -92,7 +93,7 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
         current={tab}
         items={TABS.filter((tab) => tab.id !== "members" || mayManageMembers).map((tab) => ({ id: tab.id, label: t(tab.label), href: tab.id === "overview" ? `/projects/${id}` : `/projects/${id}?tab=${tab.id}` }))}
       />
-      {tab === "overview" ? <Overview projectId={id} project={project} query={query} /> : tab === "agents" ? <AgentsTab projectId={id} query={query} plugins={plugins} /> : tab === "members" ? <MembersTab projectId={id} allowed={mayManageMembers} /> : <ProjectSettings projectId={id} />}
+      {tab === "overview" ? <Overview projectId={id} project={project} query={query} /> : tab === "agents" ? <AgentsTab projectId={id} query={query} plugins={plugins} mayConfigureMcp={can(me, "configureMcp")} /> : tab === "members" ? <MembersTab projectId={id} allowed={mayManageMembers} /> : <ProjectSettings projectId={id} />}
     </div>
     </ProjectScope>
   );
@@ -251,7 +252,7 @@ const first = (v: string | string[] | undefined): string | undefined => (Array.i
  * Reiter „Agenten“ (Entscheidung 0036, Baustein B): ohne `agent` die Rollen-Karten; `?agent=<id>` bearbeitet einen Agenten,
  * `?agent=new&role=<rolle>` legt einen neuen an. Die Felder, die das Plugin nicht kann (`capabilities`), erscheinen nicht.
  */
-async function AgentsTab({ projectId, query, plugins }: { projectId: string; query: Record<string, string | string[] | undefined>; plugins: Awaited<ReturnType<typeof listPlugins>> }) {
+async function AgentsTab({ projectId, query, plugins, mayConfigureMcp }: { projectId: string; query: Record<string, string | string[] | undefined>; plugins: Awaited<ReturnType<typeof listPlugins>>; mayConfigureMcp: boolean }) {
   const { t } = await getT();
   let view;
   try {
@@ -276,6 +277,8 @@ async function AgentsTab({ projectId, query, plugins }: { projectId: string; que
       // Verlauf nur für vorhandene Agenten; Fehler (z. B. fehlendes Recht) zeigt im Formular einen Hinweis statt abzustürzen
       const history = existing ? await getAgentHistory(projectId, existing.id).then((h) => h.entries).catch(() => null) : undefined;
       const otherActive = view.agents.filter((a) => a.role === role && a.id !== existing?.id && a.enabled).length;
+      // Zuordnung der MCP-Server: nur Admins (der Server liefert die Liste nur ihnen)
+      const mcpServers = mayConfigureMcp ? await listMcpServers(projectId).then((v) => v.servers).catch(() => undefined) : undefined;
       return (
         <div className="space-y-4" data-testid="agent-edit">
           <h2 className="text-lg font-semibold">{existing ? t("agents.editTitle", { name: existing.name }) : t("agents.newTitle", { role: t(`agents.role.${role}.title`) })}</h2>
@@ -292,6 +295,7 @@ async function AgentsTab({ projectId, query, plugins }: { projectId: string; que
             repoSkillNames={view.skillSources.names}
             {...(history === undefined ? {} : { history })}
             version={view.version}
+            {...(mcpServers === undefined ? {} : { mcpServers })}
           />
         </div>
       );
@@ -301,5 +305,26 @@ async function AgentsTab({ projectId, query, plugins }: { projectId: string; que
   const others = (await listProjects().catch(() => [])).filter((p) => p.id !== projectId).slice(0, 20);
   const views = await Promise.all(others.map((p) => getProjectAgents(p.id).then((v) => ({ p, v })).catch(() => undefined)));
   const copyOptions: CopyOption[] = views.flatMap((r) => (r ? r.v.agents.map((a) => ({ projectId: r.p.id, projectName: r.p.name, agentId: a.id, agentName: a.name, role: a.role })) : []));
-  return <AgentsBoard projectId={projectId} view={view} copyOptions={copyOptions} />;
+  return (
+    <div className="space-y-6">
+      <AgentsBoard projectId={projectId} view={view} copyOptions={copyOptions} />
+      {mayConfigureMcp && <McpSection projectId={projectId} agents={view.agents} />}
+    </div>
+  );
+}
+
+/** Abschnitt „MCP-Server“ (nur Admins): Server, globale Vorlagen und Metadaten der Geheimnisse; Fehler zeigen einen Hinweis statt der Seite abzustürzen */
+async function McpSection({ projectId, agents }: { projectId: string; agents: { id: string; name: string; mcpServers: string[] }[] }) {
+  const { t } = await getT();
+  try {
+    const [list, templates, secrets] = await Promise.all([listMcpServers(projectId), listMcpTemplates().then((r) => r.templates).catch(() => []), listSecrets().catch(() => ({ available: true, secrets: [] }))]);
+    const assignments = Object.fromEntries(list.servers.map((s) => [s.id, agents.filter((a) => (a.mcpServers ?? []).includes(s.id)).map((a) => a.name)]));
+    return <McpServers projectId={projectId} servers={list.servers} templates={templates} secrets={secrets.secrets} secretsAvailable={secrets.available} assignments={assignments} />;
+  } catch {
+    return (
+      <p role="alert" className="text-sm text-red-700" data-testid="mcp-error">
+        {t("mcp.loadError")}
+      </p>
+    );
+  }
 }

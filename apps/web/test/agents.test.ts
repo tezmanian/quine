@@ -24,7 +24,7 @@ import {
 import type { AgentFields, AgentHistoryEntry, AgentRoleId, AgentView } from "@/lib/types";
 import { ctxDe, ctxEn } from "./helpers/i18n";
 
-const base: AgentFields = { name: "Standard", plugin: "claude-code", model: "", effort: "", focus: "", prompt: "", skills: "all", invokeSkills: false, subagents: "off", maxSubagents: 3, enabled: true };
+const base: AgentFields = { name: "Standard", plugin: "claude-code", model: "", effort: "", focus: "", prompt: "", skills: "all", invokeSkills: false, subagents: "off", maxSubagents: 3, mcpServers: [], enabled: true };
 const defaults = Object.fromEntries(["planner", "plan-critic", "answerer", "implementer", "ci-fixer", "conflict-resolver", "reviewer", "learner"].map((r) => [r, { ...base, name: r }])) as Record<AgentRoleId, AgentFields>;
 
 const agent = (id: string, role: AgentRoleId, over: Partial<AgentView> = {}): AgentView => ({ ...defaults[role], id, role, hash: "h", overridden: [], ...over });
@@ -111,7 +111,7 @@ describe("Formular → Eintrag", () => {
 describe("Sichtbarkeit nach capabilities", () => {
   it("ohne Angaben ist alles sichtbar", () => {
     const vis = fieldVisibility(undefined);
-    expect(visibleFields(vis)).toEqual(["name", "plugin", "model", "effort", "focus", "prompt", "skills", "invokeSkills", "subagents", "maxSubagents", "enabled"]);
+    expect(visibleFields(vis)).toEqual(["name", "plugin", "model", "effort", "focus", "prompt", "skills", "invokeSkills", "subagents", "maxSubagents", "mcpServers", "enabled"]);
     expect(vis.efforts).toEqual(["low", "medium", "high"]);
   });
 

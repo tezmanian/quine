@@ -171,7 +171,8 @@
       "promptLength": "The additional prompt may be at most 8000 characters.",
       "maxSubagents": "Subagents: a whole number from 1 to 8.",
       "focusRequired": "With several active agents in this role, the focus is required.",
-      "tooMany": "At most 5 active agents per role."
+      "tooMany": "At most 5 active agents per role.",
+      "mcpTooMany": "At most 5 MCP servers per agent."
     },
     "actions": {
       "saved": "Saved.",

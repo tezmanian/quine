@@ -25,7 +25,7 @@ export default async function SettingsPage() {
 
   return (
     <div className="space-y-6">
-      <SettingsNav current="settings" showUsers={authState === "active" && me !== undefined && can(me, "manageUsers")} showTransfer={me !== undefined && can(me, "transferData")} showAgents={can(me, "configureAgents")} showSkills={can(me, "manageSkills")} />
+      <SettingsNav current="settings" showUsers={authState === "active" && me !== undefined && can(me, "manageUsers")} showTransfer={me !== undefined && can(me, "transferData")} showAgents={can(me, "configureAgents")} showSkills={can(me, "manageSkills")} showSecrets={can(me, "configureMcp")} />
       <h1 className="text-[26px] font-semibold leading-tight">{t("settings.title")}</h1>
       <p className="text-sm text-muted-foreground" data-testid="settings-hint">
         {t("settings.hint", { file: "\u0000" })

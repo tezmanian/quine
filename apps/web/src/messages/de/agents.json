@@ -171,7 +171,8 @@
       "promptLength": "Der Zusatz-Prompt darf höchstens 8000 Zeichen lang sein.",
       "maxSubagents": "Subagents: eine ganze Zahl von 1 bis 8.",
       "focusRequired": "Bei mehreren aktiven Agenten dieser Rolle ist der Schwerpunkt Pflicht.",
-      "tooMany": "Höchstens 5 aktive Agenten je Rolle."
+      "tooMany": "Höchstens 5 aktive Agenten je Rolle.",
+      "mcpTooMany": "Höchstens 5 MCP-Server je Agent."
     },
     "actions": {
       "saved": "Gespeichert.",
