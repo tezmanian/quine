@@ -27,7 +27,7 @@ export default async function QueuePage() {
           {entry.title}
         </Link>
       </td>
-      <td className="py-2 pr-4 text-muted-foreground">{t("queue.priority", { priority: entry.priority })}</td>
+      <td className="py-2 pr-4 text-muted-foreground">{t("queue.priority", { priority: entry.priority })}{entry.prWork ? ` · ${t("queue.prWork")}` : ""}</td>
       <td className="py-2 text-sm" data-testid="queue-reason" data-code={entry.waitReason?.code}>
         {entry.status === "running" ? null : entry.waitReason ? <span className="text-amber-800">{waitReasonText(ctx, entry.waitReason, titleOf)}</span> : <span className="text-muted-foreground">{t("queue.startable")}</span>}
       </td>
