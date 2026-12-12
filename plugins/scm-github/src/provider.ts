@@ -370,6 +370,21 @@ export class GithubProvider implements ScmProvider {
     return this.call("CI-Läufe des Commits abfragen", (octokit, signal) => this.checksForSha(octokit, ref, sha, signal));
   }
 
+  /**
+   * Kopf-Commit eines Branches; ohne `branch` der Standard-Branch des Repos (Zusatzmethode ohne SDK-Eintrag, der Server ruft sie per
+   * Duck-Typing auf: Vorschlag in inbox/2026-12-10-ci-wackler-main-kopf.md). Ein unbekannter Branch oder ein Fehler der API wirft.
+   */
+  async getBranchHead(repoUrl: string, branch?: string): Promise<{ sha: string }> {
+    const ref = parseRepoUrl(repoUrl);
+    if (branch !== undefined && (branch === "" || branch.length > 250 || /[\u0000-\u001f\u007f]/.test(branch))) throw new ScmError("GitHub: ungültiger Branch-Name");
+    return this.call("Kopf des Branches abfragen", async (octokit, signal) => {
+      const name = branch ?? (await octokit.rest.repos.get({ ...ref, request: { signal } })).data.default_branch;
+      const sha = (await octokit.rest.repos.getBranch({ ...ref, branch: name, request: { signal } })).data.commit.sha;
+      if (!/^[0-9a-f]{40,64}$/i.test(sha)) throw new ScmError("GitHub: ungültige Commit-ID im Branch");
+      return { sha };
+    });
+  }
+
   /** Check-Runs zu einem Commit; bei 403 (fein granuliertes Token) die Jobs der Workflow-Läufe über die Actions-API. */
   private async checksForSha(octokit: Octokit, ref: RepoRef, sha: string, signal: AbortSignal): Promise<CheckRun[]> {
     const runs: CheckRun[] = [];

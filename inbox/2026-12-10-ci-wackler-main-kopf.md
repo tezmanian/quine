@@ -37,3 +37,7 @@ Gezählt wird einmal je Name und Fremd-Fall (rot an Paketen außerhalb des PR, m
 ## Heuristik der Zuordnung
 
 Roter Lauf → Paket: Pfade unter einer Paketwurzel (`ci.packageDirs`) im Lauf-Namen und im Log-Auszug sowie `pnpm --filter <name>` (Name → jede Paketwurzel mit gleichem Namen, konservativ). Nicht erkennbar = eigen. Geänderte Dateien außerhalb jedes Pakets (außer `*.md`), z. B. Lockfile oder Workflows, machen jeden roten Lauf zum eigenen.
+
+## Stand 2026-12-11
+
+`getBranchHead(repoUrl, branch?)` ist im GitHub-Plugin (`plugins/scm-github`) umgesetzt (ohne `branch`: Standard-Branch aus `GET /repos/{o}/{r}`, dann `GET /repos/{o}/{r}/branches/{name}`; 404 und andere Fehler werfen, der Server fällt dann auf das bisherige Verhalten zurück). Das SDK bleibt unverändert; die Entscheidung, ob die Methode ins SDK (`ScmProvider.getBranchHead?`) kommt, steht weiter aus. Ohne diese Methode im Plugin griff die Fremd-Prüfung mit dem echten Plugin nie (leere Liste „Bekannte Wackler“).

@@ -1,4 +1,5 @@
 import type { CheckRun } from "@quine/plugin-sdk";
+import { stripAnsi } from "./ci-log.js";
 import { globToRegExp, parseGlobs } from "./glob.js";
 
 /**
@@ -48,6 +49,12 @@ export function changedPackages(files: readonly string[], dirs: readonly string[
 }
 
 const PATH_TOKEN = /[\w.@-]+(?:\/[\w.@-]+)+/g;
+/** Zeitstempel, die GitHub vor jede Zeile des Logs setzt (`2026-12-11T01:02:03.4567890Z `) */
+const TIMESTAMP = /^\uFEFF?\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z ?/;
+/** Ausgabezeile eines Pakets bei `pnpm -r`/`--recursive`: `apps/worker test: …` bzw. `apps/worker test$ …` */
+const PACKAGE_PREFIX = /^[\w.@-]+(?:\/[\w.@-]+)+ [\w:.-]+[$:](?: |$)/;
+/** Zeilen, die einen Fehler zeigen (wie `ci-log.ts`, dazu `ELIFECYCLE` und `×`) */
+const ERROR_PATTERN = /FAIL|Error|error TS|✘|×|##\[error\]|ELIFECYCLE/;
 const FILTER_TOKEN = /--filter[= ]+["']?([\w@./-]+)/g;
 
 /**
@@ -55,11 +62,15 @@ const FILTER_TOKEN = /--filter[= ]+["']?([\w@./-]+)/g;
  * (Name → Ordner über den letzten Namensteil; ohne Wissen über die Ordner kommt jede Paketwurzel in Frage, das ist bewusst konservativ). `undefined`, wenn nichts erkennbar ist.
  */
 export function packagesOfRun(name: string, log: string, dirs: readonly string[]): Set<string> | undefined {
-  const text = `${name}\n${log}`;
+  const text = `${stripAnsi(name)}\n${relevantLines(log)}`;
   const found = new Set<string>();
   for (const m of text.matchAll(PATH_TOKEN)) {
-    const pkg = packageOfPath(`${m[0]}/x`, dirs);
-    if (pkg !== undefined) found.add(pkg);
+    // auch absolute Pfade (`/home/runner/work/x/x/apps/worker/…`): jede Teilfolge ab einem Schrägstrich versuchen
+    const parts = m[0].split("/");
+    for (let i = 0; i < parts.length; i++) {
+      const pkg = packageOfPath(`${parts.slice(i).join("/")}/x`, dirs);
+      if (pkg !== undefined) found.add(pkg);
+    }
   }
   for (const m of text.matchAll(FILTER_TOKEN)) {
     const tail = (m[1] ?? "").split("/").pop() ?? "";
@@ -71,6 +82,20 @@ export function packagesOfRun(name: string, log: string, dirs: readonly string[]
     }
   }
   return found.size === 0 ? undefined : found;
+}
+
+/**
+ * Das Log ohne Farbsequenzen und Zeitstempel. Bei der Ausgabe von `pnpm -r test` tragen alle Zeilen den Namen ihres Pakets als
+ * Präfix, auch die grünen anderer Pakete: Solche Zeilen zählen nur, wenn sie einen Fehler zeigen (sonst läge jedes Paket im Ergebnis,
+ * auch das vom PR geänderte). Zeilen ohne Präfix bleiben unverändert.
+ */
+export function relevantLines(log: string): string {
+  return stripAnsi(log)
+    .replace(/\r\n?/g, "\n")
+    .split("\n")
+    .map((line) => line.replace(TIMESTAMP, ""))
+    .filter((line) => !PACKAGE_PREFIX.test(line) || ERROR_PATTERN.test(line))
+    .join("\n");
 }
 
 export interface FailedRun {

@@ -8,7 +8,7 @@ import type { LearningEvents } from "./learning-events.js";
 import type { ReviewAgent } from "./review-agent.js";
 import { MAX_EXCERPT, MAX_FAILURES, buildFailures, neutralizeLog, type Failure, type FailureInput } from "./ci-log.js";
 import type { TrackerRegistry } from "./intake.js";
-import type { PullRequestRef, ScmEntry, ScmRegistry } from "./pull-requests.js";
+import { latestPullRequest, type PullRequestRef, type ScmEntry, type ScmRegistry } from "./pull-requests.js";
 import { MAX_PENDING, MAX_REFS, MAX_REVIEW_TEXT } from "./quine-commands.js";
 import { REGISTRY, type BoolSettingDef, type IntSettingDef, type SettingsService, type StringSettingDef } from "./settings.js";
 import { withMarker } from "./ticket-comment.js";
@@ -45,6 +45,9 @@ export const RERUN_WAIT_MS = 30 * 60_000;
 const FOREIGN_SETTING = REGISTRY.find((e): e is BoolSettingDef => e.key === "ci.foreignRerun" && e.type === "bool");
 const PACKAGE_DIRS_SETTING = REGISTRY.find((e): e is StringSettingDef => e.key === "ci.packageDirs" && e.type === "string");
 const FIX_SETTING = REGISTRY.find((e): e is IntSettingDef => e.key === "ci.maxFixAttempts" && e.type === "int");
+
+/** Höchstzahl der Köpfe je Aufgabe, für die die roten Namen gemerkt werden (die ältesten fallen heraus) */
+const MAX_RED_HEADS = 20;
 
 /** GitHub liefert höchstens 3000 PR-Dateien; ab dieser Zahl ist die Liste möglicherweise abgeschnitten und der Vergleich nicht verlässlich. */
 const MAX_RELIABLE_PR_FILES = 3000;
@@ -92,6 +95,8 @@ const commitSchema = z.object({
   seenRunIds: z.array(z.string()).optional(),
   /** Namen der roten Läufe beim Neustart (`rerun-requested`, `rerun-foreign`) */
   failedNames: z.array(z.string()).optional(),
+  /** Der Neustart folgte auf einen Reparatur-Job ohne Änderung: Das Ergebnis (grün = Wackler) geht in PR und Ticket */
+  noChange: z.boolean().optional(),
 });
 export const taskSchema = z.object({
   handledCommits: z.record(commitSchema).default({}),
@@ -101,10 +106,13 @@ export const taskSchema = z.object({
   /** Konflikte: Kopf-Commit → Auftrag gestellt (`requested`) bzw. „bitte ansehen“ geschrieben (`commented`) */
   conflictHeads: z.record(z.enum(["requested", "commented"])).default({}),
   pendingFix: fixSchema.optional(),
+  /** Kopf-Commit → Namen der roten Läufe, wie zuletzt gesehen (nur Namen, höchstens `MAX_RED_HEADS` Köpfe): Wird derselbe Kopf später grün (Neustart von außen), ist es ein Wackler */
+  redHeads: z.record(z.array(z.string())).default({}),
 });
 const stateSchema = z.object({ tasks: z.record(taskSchema).default({}) });
 type State = z.infer<typeof stateSchema>;
 export type TaskState = z.infer<typeof taskSchema>;
+type CommitState = z.infer<typeof commitSchema>;
 
 export interface CiRepairDeps {
   uow: UnitOfWork;
@@ -212,6 +220,13 @@ export class CiRepair {
     if (counted.some((r) => r.status !== "completed")) return; // erst auswerten, wenn alles durch ist
     await this.reportHead(scm, task, project, pr, headSha);
     const commit = taskState?.handledCommits[headSha];
+
+    const failed = counted.filter(isFailure);
+    if (failed.length === 0) {
+      // Grün (auch nach einem Neustart von außen, auch ohne neue Lauf-IDs): ein Kopf, der rot gesehen wurde und jetzt grün ist, ist ein Wackler.
+      await this.onGreen(scm, task, project, pr, headSha, counted, commit, taskState?.redHeads[headSha]);
+      return;
+    }
     if (commit?.state === "repaired" || commit?.state === "commented" || commit?.state === "cleared") return;
 
     if (commit?.state === "rerun-requested" || commit?.state === "rerun-foreign") {
@@ -229,19 +244,8 @@ export class CiRepair {
       }
     }
 
-    const failed = counted.filter(isFailure);
-    if (failed.length === 0) {
-      // grün (auch nach dem Neustart): erledigt; ein Lauf, der nach dem Neustart grün wurde, ist ein Wackler (bei `rerun-foreign` schon gezählt)
-      if (commit !== undefined) {
-        const fresh = counted.some((r) => !(commit.seenRunIds ?? []).includes(r.id));
-        await this.mutate((s) => {
-          const c = this.taskOf(s, task.id).handledCommits[headSha];
-          if (c) c.state = "cleared";
-        });
-        if (commit.state === "rerun-requested" && fresh) await this.deps.flaky?.record(project.id, commit.failedNames ?? []);
-      }
-      return;
-    }
+    // Der erste Blick auf einen roten Kopf: die Namen merken (für den Fall, dass ein Mensch die CI neu startet und sie grün wird)
+    if (commit === undefined) await this.noteRed(task.id, headSha, failed.map((r) => r.name));
 
     // Fremde, wackelnde Tests: nicht reparieren (einmal neu starten, nur ohne bisherigen Neustart je Commit)
     if (commit === undefined || (commit.state === "rerun-foreign" && failed.some((r) => !(commit.failedNames ?? []).includes(r.name)))) {
@@ -251,7 +255,47 @@ export class CiRepair {
     if (commit === undefined && typeof scm.rerunFailedChecks === "function") {
       if (await this.requestRerun(scm, task, project, pr, headSha, runs, failed)) return;
     }
-    await this.repairOrComment(scm, task, project, pr, headSha, failed);
+    await this.repairOrComment(scm, task, project, pr, headSha, failed, commit);
+  }
+
+  /** Namen der roten Läufe eines Kopfs merken (einmal je Kopf; die ältesten Köpfe fallen heraus). */
+  private async noteRed(taskId: Id, headSha: string, names: readonly string[]): Promise<void> {
+    await this.mutate((s) => {
+      const t = this.taskOf(s, taskId);
+      if (t.redHeads[headSha] !== undefined) return;
+      t.redHeads[headSha] = [...names];
+      for (const old of Object.keys(t.redHeads).slice(0, Math.max(0, Object.keys(t.redHeads).length - MAX_RED_HEADS))) delete t.redHeads[old];
+    });
+  }
+
+  /**
+   * Alle zählenden Läufe sind grün. War der Kopf vorher rot (Neustart durch Quine oder von außen), ist das ein Wackler: Die roten Namen
+   * kommen in die Liste (außer bei `rerun-foreign`: dort wurde schon beim Neustart gezählt). Folgte der Neustart auf einen Reparatur-Job ohne
+   * Änderung, steht das Ergebnis im PR und im Ticket. Ein Kopf ohne bekannte rote Läufe bleibt unberührt.
+   */
+  private async onGreen(scm: Checking, task: Task, project: Project, pr: PullRequestRef, headSha: string, counted: readonly CheckRun[], commit: CommitState | undefined, red: readonly string[] | undefined): Promise<void> {
+    if (commit?.state === "cleared") return;
+    let known: readonly string[] = []; // bei `rerun-foreign` schon gezählt
+    if (commit === undefined) known = red ?? [];
+    else if (commit.state === "rerun-requested") known = commit.failedNames ?? [];
+    else if (commit.state === "repaired" || commit.state === "commented") known = commit.failedNames ?? red ?? [];
+    const now = new Set(counted.map((r) => r.name));
+    const names = known.filter((n) => now.has(n));
+    if (commit === undefined && red === undefined) return;
+    await this.mutate((s) => {
+      const t = this.taskOf(s, task.id);
+      const c = t.handledCommits[headSha];
+      if (c) c.state = "cleared";
+      delete t.redHeads[headSha];
+    });
+    if (names.length === 0) return;
+    await this.deps.flaky?.record(project.id, names);
+    if (commit?.noChange === true) {
+      const list = names.slice(0, 10).map((n) => `\`${neutralizeLog(n).replace(/[`\r\n]/g, " ").slice(0, 100)}\``).join(", ");
+      const text = `CI nach Neustart grün, Reparaturlauf ohne Änderung, als Wackler erfasst: ${list}. (Commit ${headSha.slice(0, 12)})`;
+      await this.noteInPr(scm, task, pr, project, text);
+      await this.noteInTicket(task, project, text);
+    }
   }
 
   /** `ReviewAgent` entsteht nach diesem Dienst und wird nachgereicht (kein Zyklus). */
@@ -431,7 +475,9 @@ export class CiRepair {
     }
   }
 
-  private async repairOrComment(scm: Checking, task: Task, project: Project, pr: PullRequestRef, headSha: string, failed: readonly CheckRun[]): Promise<void> {
+  private async repairOrComment(scm: Checking, task: Task, project: Project, pr: PullRequestRef, headSha: string, failed: readonly CheckRun[], previous?: CommitState): Promise<void> {
+    // Ein früherer Neustart bleibt im Merker (`rerunAt`, `failedNames`): höchstens ein Neustart je Kopf, auch nach einem Reparatur-Job ohne Änderung.
+    const carry = { ...(previous?.rerunAt === undefined ? {} : { rerunAt: previous.rerunAt }), failedNames: previous?.failedNames ?? failed.map((r) => r.name) };
     const max = FIX_SETTING ? this.deps.settings.resolve(FIX_SETTING, project.id).value : 2;
     if (max <= 0) return; // aus: weder Reparatur noch Kommentar
     const attempts = (await this.load()).tasks[task.id]?.fixAttempts ?? 0;
@@ -442,7 +488,7 @@ export class CiRepair {
       // Erst der Merker (Commit behandelt, Versuch gezählt, Auftrag gemerkt), dann die Umstellung nach `queued`.
       await this.mutate((s) => {
         const t = this.taskOf(s, task.id);
-        t.handledCommits[headSha] = { state: "repaired" };
+        t.handledCommits[headSha] = { state: "repaired", ...carry };
         t.fixAttempts = fix.attempt;
         t.fixRuns += 1;
         t.pendingFix = fix;
@@ -454,7 +500,7 @@ export class CiRepair {
 
     // Grenze erreicht: ein Kommentar je Commit. Erst der Merker, dann der Kommentar: Ein Absturz dazwischen lässt ihn höchstens ausfallen.
     await this.mutate((s) => {
-      this.taskOf(s, task.id).handledCommits[headSha] = { state: "commented" };
+      this.taskOf(s, task.id).handledCommits[headSha] = { state: "commented", ...carry };
     });
     await this.comment(scm, task, project, pr, headSha, attempts, failed);
   }
@@ -524,14 +570,105 @@ export class CiRepair {
       }).catch(() => undefined);
       throw error;
     }
+    await this.noteInTicket(task, project, text, "ci-failed");
+  }
+
+  /** Kommentar im Ticket (nur bei Aufgaben aus einem Tracker mit Kommentarrecht); ein Fehler ist nur eine Warnung. */
+  private async noteInTicket(task: Task, project: Project, text: string, art = "ci"): Promise<void> {
     const externalId = task.source.kind === "tracker" ? task.source.externalId : undefined;
     const tracker = project.trackerPlugin ? this.deps.trackers.get(project.trackerPlugin) : undefined;
     if (!tracker || externalId === undefined) return;
     try {
-      await tracker.comment(externalId, withMarker(text, "ci-failed", task.id));
+      await tracker.comment(externalId, withMarker(text, art, task.id));
     } catch (error) {
       this.deps.log.warn("Kommentar im Ticket zur roten CI konnte nicht geschrieben werden", { taskId: task.id, message: message(error) });
     }
+  }
+
+  /**
+   * Ein Reparatur-Job der CI hat nichts geändert (`fixOutcome: up-to-date`, kein Fehlschlag): Der Versuch wird zurückgenommen und die CI
+   * genau einmal je Kopf-Commit neu gestartet (Merker `rerun-requested` mit `noChange`). Wird sie grün, zählt `evaluate` den Wackler und
+   * schreibt das Ergebnis in PR und Ticket; wird sie wieder rot, greift die normale Reparatur (`ci.maxFixAttempts`). Ist der Neustart nicht
+   * möglich (Methode fehlt, 403, Fehler) oder gab es für den Kopf schon einen, gibt es einen Kommentar „bitte ansehen“ (`commented`, der
+   * Versuch bleibt gezählt). Läuft nach dem Abschluss des Jobs; Fehler wirft der Aufrufer nur als Warnung.
+   */
+  async afterNoChange(taskId: Id, fix: { kind: string; headSha: string; attempt: number }): Promise<void> {
+    if (fix.kind !== "ci") return;
+    const read = this.deps.uow.read;
+    const task = await read.tasks.get(taskId);
+    const project = task ? await read.projects.get(task.projectId) : undefined;
+    const entry = project ? this.deps.scm?.get(project.scmPlugin) : undefined;
+    const pr = latestPullRequest(await read.runs.list({ taskId }));
+    if (!task || !project || !entry || !pr || !hasChecks(entry.scm)) {
+      this.deps.log.info("Reparatur der CI ohne Änderung: PR oder SCM-Plugin nicht verfügbar, nichts weiter", { taskId });
+      return;
+    }
+    const scm = entry.scm;
+    const short = fix.headSha.slice(0, 12);
+    const state = (await this.load()).tasks[taskId];
+    const previous = state?.handledCommits[fix.headSha];
+    const names = previous?.failedNames ?? state?.redHeads[fix.headSha] ?? [];
+    const list = names.slice(0, 10).map((n) => `\`${neutralizeLog(n).replace(/[`\r\n]/g, " ").slice(0, 100)}\``).join(", ");
+
+    /** Kein Neustart: Kommentar „bitte ansehen“ im PR und im Ticket; der Versuch bleibt gezählt. */
+    const giveUp = async (why: string): Promise<void> => {
+      await this.mutate((s) => {
+        this.taskOf(s, taskId).handledCommits[fix.headSha] = { ...(previous ?? {}), state: "commented", failedNames: names };
+      });
+      const text = `CI weiter rot, die Reparatur fand nichts zu ändern (${why}), bitte ansehen. (Commit ${short}${list === "" ? "" : `; fehlgeschlagen: ${list}`})`;
+      try {
+        await scm.comment(project.repoUrl, pr.number, withMarker(text, "ci-failed", taskId));
+      } catch (error) {
+        this.deps.log.warn("Kommentar zur Reparatur ohne Änderung konnte nicht in den PR geschrieben werden", { taskId, message: message(error) });
+      }
+      await this.noteInTicket(task, project, text, "ci-failed");
+    };
+
+    if (previous?.rerunAt !== undefined) return giveUp("die CI wurde für diesen Commit schon einmal neu gestartet");
+    if (typeof scm.rerunFailedChecks !== "function") return giveUp("die CI lässt sich nicht neu starten");
+
+    let current: { headSha: string; runs: CheckRun[] };
+    try {
+      current = await scm.getChecks(project.repoUrl, pr.number);
+    } catch (error) {
+      this.deps.log.warn("Checks nach der Reparatur ohne Änderung nicht lesbar", { taskId, message: message(error) });
+      return giveUp("die CI ist nicht lesbar");
+    }
+    const counted = latestRuns(current.runs);
+    const rollBack = (t: TaskState): void => {
+      if (t.pendingFix?.attempt === fix.attempt) delete t.pendingFix;
+      if (t.fixAttempts >= fix.attempt) {
+        t.fixAttempts = Math.max(0, t.fixAttempts - 1);
+        t.fixRuns = Math.max(0, t.fixRuns - 1);
+      }
+    };
+    if (current.headSha !== fix.headSha) {
+      // Der Kopf hat sich bewegt: der neue Kopf wird ganz normal ausgewertet.
+      await this.mutate((s) => rollBack(this.taskOf(s, taskId)));
+      return;
+    }
+    const completed = counted.filter((r) => r.status === "completed");
+    const failedNow = counted.filter(isFailure);
+    const rerunning = completed.length === counted.length && failedNow.length > 0;
+    const marker: CommitState = { state: "rerun-requested", rerunAt: this.deps.now().toISOString(), seenRunIds: completed.map((r) => r.id), failedNames: names.length > 0 ? names : failedNow.map((r) => r.name), noChange: true };
+    await this.mutate((s) => {
+      const t = this.taskOf(s, taskId);
+      rollBack(t);
+      t.handledCommits[fix.headSha] = marker;
+    });
+    if (!rerunning) {
+      // Die CI läuft schon neu oder ist inzwischen grün (Neustart von außen): kein eigener Neustart, `evaluate` wertet aus.
+      this.deps.log.info("Reparatur der CI ohne Änderung: CI hat sich inzwischen geändert, kein Neustart nötig", { taskId, commit: short });
+      return;
+    }
+    try {
+      await scm.rerunFailedChecks(project.repoUrl, pr.number);
+    } catch (error) {
+      this.deps.log.warn("CI konnte nach der Reparatur ohne Änderung nicht neu gestartet werden", { taskId, message: message(error) });
+      return giveUp((error as { status?: unknown }).status === 403 ? "CI-Neustart nicht erlaubt" : "CI-Neustart nicht möglich");
+    }
+    this.deps.log.info("Reparatur der CI ohne Änderung: fehlgeschlagene Läufe werden einmal neu gestartet", { taskId, pr: pr.number, commit: short });
+    await this.noteInPr(scm, task, pr, project, `Die Reparatur der CI fand nichts zu ändern; die fehlgeschlagenen Läufe wurden einmal neu gestartet. (Commit ${short})`);
   }
 
   // ---- Reparatur-Job ----------------------------------------------------------
@@ -593,7 +730,7 @@ export class CiRepair {
   // ---- Datei ------------------------------------------------------------------
 
   private taskOf(state: State, taskId: Id): TaskState {
-    return (state.tasks[taskId] ??= { handledCommits: {}, fixAttempts: 0, fixRuns: 0, conflictHeads: {} });
+    return (state.tasks[taskId] ??= { handledCommits: {}, fixAttempts: 0, fixRuns: 0, conflictHeads: {}, redHeads: {} });
   }
 
   private load(): Promise<State> {

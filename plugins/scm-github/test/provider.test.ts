@@ -702,6 +702,31 @@ describe("getCommitChecks", () => {
   });
 });
 
+describe("getBranchHead", () => {
+  it("ohne Branch: Standard-Branch aus dem Repo, dann dessen Kopf", async () => {
+    server.use(
+      http.get(API, () => HttpResponse.json({ default_branch: "trunk" })),
+      http.get(`${API}/branches/trunk`, () => HttpResponse.json({ name: "trunk", commit: { sha: MERGE_SHA } })),
+    );
+    expect(await provider().getBranchHead!(REPO)).toEqual({ sha: MERGE_SHA });
+  });
+
+  it("mit Branch: nur der Kopf dieses Branches", async () => {
+    server.use(http.get(`${API}/branches/release`, () => HttpResponse.json({ name: "release", commit: { sha: SHA } })));
+    expect(await provider().getBranchHead!(REPO, "release")).toEqual({ sha: SHA });
+  });
+
+  it("unbekannter Branch (404), ungültiger Name und Fehler der API werfen", async () => {
+    server.use(
+      http.get(`${API}/branches/weg`, () => HttpResponse.json({ message: "Branch not found" }, { status: 404 })),
+      http.get(API, () => HttpResponse.json({ message: "Server Error" }, { status: 500 })),
+    );
+    await expect(provider().getBranchHead!(REPO, "weg")).rejects.toThrow();
+    await expect(provider().getBranchHead!(REPO, "a\nb")).rejects.toBeInstanceOf(ScmError);
+    await expect(provider().getBranchHead!(REPO)).rejects.toThrow();
+  });
+});
+
 describe("commitsBehindBase", () => {
   it("vergleicht Basis-Branch und Kopf", async () => {
     server.use(

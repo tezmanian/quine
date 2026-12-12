@@ -108,17 +108,20 @@ describe("Ende-zu-Ende: Reparatur der roten CI (Entscheidung 0022)", () => {
     expect(String(comment?.["body"])).toContain("@\u200Bboss");
   });
 
-  it("ein Reparatur-Job ohne Änderungen scheitert (kein „reused“-Erfolg), nichts wird gepusht", async () => {
+  it("ein Reparatur-Job ohne Änderungen ist kein Fehlschlag: up-to-date, nichts wird gepusht, kein /fail, Aufgabe wieder in-review", async () => {
     const seen: { content?: string | undefined; prompt?: string | undefined; builds: number } = { builds: 0 };
     const s = await createStack({ scmChecks: true, agent: { script: repairScript(seen, false) }, sandbox: { gitStatus: "" } });
     const { t, headSha } = await inReviewWithPr(s);
     fakeScm().checks = { 1: { headSha, runs: [{ id: "7", name: "build", status: "completed", conclusion: "failure" }] } };
     await s.quine.pullRequests.pollOnce();
-    await waitFor(() => s.outcomes.some((o) => o.outcome.kind === "failed"), 15000, "Reparatur scheitert");
-    const failed = s.outcomes.find((o) => o.outcome.kind === "failed")?.outcome as { error: string };
-    expect(failed.error).toMatch(/keine Dateien geändert/);
+    const done = await waitFor(() => s.calls("/complete").map((r) => r.body as { result?: { fixOutcome?: { kind: string }; push?: unknown } }).find((b) => b.result?.fixOutcome !== undefined), 15000, "Reparatur ohne Änderung abgeschlossen");
+    expect(done.result?.fixOutcome).toEqual({ kind: "up-to-date" });
+    expect(done.result?.push).toBeUndefined();
+    await waitFor(() => s.outcomes.length >= 3, 15000, "Reparatur-Job beendet");
+    expect(s.outcomes.some((o) => o.outcome.kind === "failed")).toBe(false);
+    expect(s.calls("/fail")).toEqual([]);
     expect(git(s.remote, "rev-parse", `refs/heads/quine/${t.id}`).trim()).toBe(headSha);
-    expect((await statusOf(s, t.id)) === "in-review").toBe(false);
+    await waitFor(async () => (await statusOf(s, t.id)) === "in-review", 15000, "Aufgabe wieder in Prüfung");
   });
 
   it("fehlt der Stand des PR im Klon (Branch gab es nicht), scheitert der Job mit klarer Meldung statt von vorn zu beginnen", async () => {

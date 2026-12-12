@@ -930,6 +930,9 @@ describe("Im Job: Aufräumen", () => {
     const sha = await preExisting(s, t.id);
     await s.start();
     expect(await finished(s, t.id)).toBe("failed");
+    // Erst prüfen, wenn der Job ganz zu Ende ist (Ergebnis erfasst, Sandbox aufgeräumt), nicht schon beim Status des Servers.
+    await waitFor(() => s.outcomes.some((o) => o.outcome.kind === "failed"), 20_000, "Job beendet");
+    await waitFor(() => s.sandbox.destroyed.length >= s.sandbox.created.length, 20_000, "Sandbox aufgeräumt");
     expect(wipOf(s, t.id)).toBe(sha);
   });
 
