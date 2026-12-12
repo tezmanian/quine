@@ -10,7 +10,7 @@ import { AGENT_FIELDS, AGENT_ROLE_IDS, type AgentField, type AgentFields, type A
 /** Rollen in fester Reihenfolge der Oberfläche */
 export const ROLE_ORDER: readonly AgentRoleId[] = AGENT_ROLE_IDS;
 /** Rollen, deren Agenten parallel laufen (je Schwerpunkt) */
-export const PARALLEL_ROLES: readonly AgentRoleId[] = ["plan-critic", "answerer", "reviewer"];
+export const PARALLEL_ROLES: readonly AgentRoleId[] = ["planner", "plan-critic", "answerer", "reviewer"];
 /** Rollen mit Reihenfolge/Ausweichen: der erste baut, bei Fehler übernimmt der nächste */
 export const FALLBACK_ROLES: readonly AgentRoleId[] = ["implementer", "ci-fixer", "conflict-resolver", "learner"];
 /** Rollen, die ein Projekt immer braucht (Reviewer zusätzlich, solange `review.agent` nicht `off` ist) */
