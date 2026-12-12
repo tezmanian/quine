@@ -89,5 +89,23 @@
     "disclaimer": "Die Zuordnung der Ereignisse zu Regeln stammt vom Modell und kann falsch sein. Die Zahlen sind ein Hinweis, keine Gewissheit.",
     "since": "Seit",
     "title": "Wirkung der Regeln (Projektwissen)"
+  },
+  "reviewStats": {
+    "adopted": "Übernommen",
+    "agent": "Agent",
+    "byAgent": "Je Reviewer-Agent",
+    "byWeek": "Je Woche",
+    "description": "Wie gut der Review-Agent ist: Befunde je Woche und je Reviewer-Agent der letzten Wochen. „Übersehen“ heißt: Nach einem Review ohne wichtige Befunde wurde die CI rot, ein Mensch forderte Änderungen, oder binnen 7 Tagen nach dem Merge entstand ein Fix-Ticket, das den Pull Request nennt.",
+    "disclaimer": "„Übernommen“ ist der Ausgang des Reviews (Nachbesserung oder Neuplanung ausgelöst), bei „nur Hinweis“ eine Näherung: ob ein Hinweis umgesetzt wurde, sieht der Server nicht. Die Trefferquote ist 1 − übersehen / Reviews ohne wichtige Befunde und ein Hinweis, keine Gewissheit.",
+    "hitRate": "Trefferquote",
+    "ignored": "Nicht übernommen",
+    "important": "Wichtig",
+    "minor": "Gering",
+    "missed": "Übersehen",
+    "noHitRate": "– (keine Reviews ohne wichtige Befunde)",
+    "none": "Noch keine Reviews gemessen.",
+    "reviews": "Reviews",
+    "title": "Trefferquote der Reviews",
+    "week": "Woche"
   }
 }

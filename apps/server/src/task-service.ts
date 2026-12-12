@@ -6,6 +6,7 @@ import { ApiError, notFound } from "./errors.js";
 import { uuidv7 } from "./ids.js";
 import type { TrackerRegistry } from "./intake.js";
 import { latestPullRequest, type ScmRegistry } from "./pull-requests.js";
+import type { ReviewStats } from "./review-stats.js";
 import type { LearningEvents } from "./learning-events.js";
 import type { ReviewAgent } from "./review-agent.js";
 import type { PlanReviews } from "./plan-review.js";
@@ -62,6 +63,8 @@ export class TaskService {
       ignoreLog?: Pick<DependencyIgnoreLog, "record">;
       /** Rohdaten für den Lernlauf (Entscheidung 0033): Änderungswünsche von Menschen */
       learning?: Pick<LearningEvents, "record">;
+      /** Trefferquote der Reviews (Entscheidung 0033): Änderungswunsch eines Menschen nach „keine Befunde“ */
+      stats?: Pick<ReviewStats, "noteHumanChanges">;
       /** Pause einzelner Aufgaben (`<dataDir>/task-pause.json`) */
       pauses?: TaskPauseStore;
       /** Handarchivierung (`<dataDir>/task-archive.json`) */
@@ -210,6 +213,7 @@ export class TaskService {
       // Änderungswunsch eines Menschen (Web-UI oder PR-Review): Rohdaten für den Lernlauf (Fehler dabei ändern nichts)
       const projectId = target.project?.id;
       if (projectId !== undefined) await this.deps.learning?.record(projectId, { source: "feedback", text: `Änderungswunsch: ${comment}`, ref: { taskId: id, ...(target.pr ? { pr: target.pr.number } : {}) } });
+      await this.deps.stats?.noteHumanChanges(id, comment);
       // Ein Mensch hat Änderungen verlangt: Der Review-Agent darf wieder einmal Änderungen verlangen.
       await this.reviewAgent?.resetGate(id).catch((error: unknown) => this.deps.log.warn("review-agent.json: Zähler konnte nicht zurückgesetzt werden", { taskId: id, message: (error instanceof Error ? error.message : String(error)).split("\n")[0] }));
     }
