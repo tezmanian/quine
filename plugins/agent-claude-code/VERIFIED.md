@@ -47,6 +47,16 @@ Alles mit der echten CLI 2.1.330 im Image und echtem Docker (Windows 11, Docker 
 - **Trockenlauf von `try-run`** mit absichtlich ungültigem Token: Das Skript läuft komplett durch (Sandbox, `--verbose`-Prüfung, Lauf, Bericht, Aufräumen) und endet mit Exitcode 1; ohne Token mit Exitcode 2 und Anleitung.
 - Die Anmeldedatei des Hosts (`~/.claude/.credentials.json`) blieb dabei unverändert (Größe und Zeit, ohne sie zu lesen). Dass sie bei einem echten Lauf unverändert bleibt, ist wegen der gewählten Bauweise (kein Einhängen des Anmeldeordners) zu erwarten, aber erst mit dem echten Lauf belegt.
 
+## Subagents (Entscheidung 0036 E), geprüft 2026-12-11 mit CLI 2.1.330 ohne Token
+
+Aufbau: temporäres Repo mit `.claude/agents/pr-agent.md` (nur im Arbeitsbaum), Aufruf `claude -p --output-format stream-json --verbose --setting-sources project --permission-prompts none`, gelesen wurde `system/init` (`agents`, `tools`); kein API-Aufruf nötig.
+
+- Das Werkzeug heißt in `init.tools` **`Task`**.
+- **Ergebnis, das die Funktion blockiert:** Mit `--setting-sources project` steht `pr-agent` (Definition nur im Arbeitsbaum) in `init.agents`. Mit `--setting-sources user` nicht (das würde aber auch alle anderen Projekteinstellungen abschalten).
+- Ohne Wirkung auf die Liste blieben: `--disallowedTools "Task(pr-agent)"` und `"Agent(pr-agent)"`, `--settings '{"permissions":{"deny":["Task(pr-agent)"]}}'`, `--settings '{"disableAllAgents":true}'`, `--agents '{"pr-agent":…}'`, `--allowedTools "Task(general-purpose)"`.
+- Damit lässt sich „Definitionen des PR-Branches wirken nie“ nicht belegen. Vorgabe der Freigabe: Funktion bleibt aus (`Task` gesperrt, `capabilities.subagents = false`), Punkt in `inbox/`.
+- **Nicht geprüft** (braucht einen echten Lauf mit Token): Ablehnung durch einen `PreToolUse`-Hook, `parent_tool_use_id` im Stream, Plugin-Ordner `agents/`, Kosten/`modelUsage` mit Subagent.
+
 ## Nicht belegt (nur nach Dokumentation oder Annahme)
 
 - Ein **authentifizierter** Lauf: Form von `assistant` mit `tool_use`, `user` mit `tool_result`, `result` bei Erfolg. Die Fixtures dafür (`success-write-file`, `permission-denied`, `tool-error-and-edit`, …) sind **nachgebaut** (`test/fixtures/README.md`).
