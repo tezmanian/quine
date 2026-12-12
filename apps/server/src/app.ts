@@ -1167,6 +1167,24 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor, annot
     if (!zip) throw notFound("Artefakte", run.id);
     return new Response(Readable.toWeb(zip.stream) as unknown as ReadableStream<Uint8Array>, { headers: artifactHeaders(`attachment; filename="quine-${run.taskId}-${run.id}-artifacts.zip"`, "application/zip") });
   });
+  // Vorschau je PR: Manifest und Bilder aus dem Satz der Artefakte. Bilder dürfen inline erscheinen, weil der Server nur PNG ausliefert
+  // (Pfad unter preview/, Signatur geprüft); trotzdem nosniff, CSP sandbox, no-store.
+  api.get("/runs/:id/preview", async (c) => {
+    const run = await storage.runs.get(c.req.param("id"));
+    if (!run) throw notFound("Lauf", c.req.param("id"));
+    const preview = await quine.artifacts.preview(run.id);
+    if (!preview) throw notFound("Vorschau", run.id);
+    return c.json(preview);
+  });
+  api.get("/runs/:id/preview/image", async (c) => {
+    const run = await storage.runs.get(c.req.param("id"));
+    if (!run) throw notFound("Lauf", c.req.param("id"));
+    const path = c.req.query("path");
+    if (path === undefined || path === "") throw new ApiError(400, "invalid_artifact_path", "Der Query-Parameter path ist Pflicht");
+    const data = await quine.artifacts.previewImage(run.id, path);
+    if (!data) throw notFound("Vorschau-Bild", path.slice(0, 80));
+    return new Response(new Uint8Array(data), { headers: { "content-type": "image/png", "content-length": String(data.length), "x-content-type-options": "nosniff", "cache-control": "no-store", "content-security-policy": "sandbox" } });
+  });
   api.delete("/runs/:id/artifacts", async (c) => {
     const run = await storage.runs.get(c.req.param("id"));
     if (!run) throw notFound("Lauf", c.req.param("id"));

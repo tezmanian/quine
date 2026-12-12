@@ -190,7 +190,8 @@ export async function collectArtifacts(input: CollectInput): Promise<CollectResu
         if (split.some((p) => couldMatchInside(p, next))) await walk(next, depth + 1);
       } else if (entry.isFile()) {
         const path = next.join("/");
-        if (patterns.some((g) => matchGlob(g, path))) candidates.push(path);
+        // `preview/` gehört der Vorschau (der Server lehnt anderes dort ab): Dateien des Klons dort werden nie aufgenommen
+        if (patterns.some((g) => matchGlob(g, path)) && !path.startsWith("preview/")) candidates.push(path);
       }
     }
   };
