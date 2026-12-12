@@ -21,9 +21,10 @@ import notifications from "./notifications.json";
 import palette from "./palette.json";
 import audit from "./audit.json";
 import changes from "./changes.json";
+import task from "./task.json";
 import { mergeAreas } from "../../i18n/merge";
 
 /** Deutscher Katalog: die Bereichsdateien in diesem Ordner, zusammengeführt. Neue Bereichsdatei hier eintragen (und in der anderen Sprache). */
-export const AREAS = { settings, transfer, ga, projects, workers, board, access, common, net, plugins, autoMerge, clarification, system, usage, queue, agents, skills, members, cockpit, notifications, audit, changes, palette };
+export const AREAS = { settings, transfer, ga, projects, workers, board, access, common, net, plugins, autoMerge, clarification, system, usage, queue, agents, skills, members, cockpit, notifications, audit, changes, palette, task };
 
 export default mergeAreas(AREAS);

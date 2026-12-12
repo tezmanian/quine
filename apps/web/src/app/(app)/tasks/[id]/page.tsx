@@ -22,7 +22,9 @@ import { getT } from "@/i18n/server";
 import { TaskTimeline } from "@/components/task-timeline";
 import { Tabs } from "@/components/tabs";
 import { ChangesTab } from "@/components/changes-tab";
-import { getChanges, getClarification, getPlanReview, getProject, getProjectAgents, getRunReview, getSettings, getTask, getUserNames, listPlans, listRuns, listTasks } from "@/lib/api";
+import { TaskDurations } from "@/components/task-durations";
+import { buildStageTimeline, setupWindow } from "@/lib/task-durations";
+import { getChanges, getClarification, getPlanReview, getProject, getProjectAgents, getRunHistory, getRunReview, getSettings, getTask, getUserNames, listPlans, listRuns, listTasks } from "@/lib/api";
 import { AutoMergeHint, StaleHint } from "@/components/auto-merge-hint";
 import { WaitReasonHint } from "@/components/wait-reason-hint";
 import { DependencyWarnings } from "@/components/dependency-warnings";
@@ -93,6 +95,20 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
     return (dep && ticketNumber(dep)) ?? depId.slice(0, 8);
   });
   const times = planTimes(plans, runs);
+  // Setup-Abschnitt aus dem Lauf-Verlauf (nur die letzten Läufe der Phasen plan/build); Fehler, gelöschter oder gekürzter Verlauf ⇒ kein Setup-Segment.
+  const setups = (
+    await Promise.all(
+      runs
+        .filter((r) => r.startedAt !== undefined && (r.phase === "plan" || r.phase === "build"))
+        .slice(-10)
+        .map(async (r) => {
+          const history = await getRunHistory(r.id).catch(() => undefined);
+          const w = history && !history.deleted ? setupWindow(history.events) : undefined;
+          return w ? { runId: r.id, ...w } : undefined;
+        }),
+    )
+  ).filter((s): s is NonNullable<typeof s> => s !== undefined);
+  const durations = buildStageTimeline({ task, runs, plans, setups, now: new Date().toISOString() });
   const blocking = blockedTasks(id, allTasks);
   const current = plans.at(-1);
   const older = plans.slice(0, -1);
@@ -298,6 +314,8 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
               </dd>
             </dl>
           </section>
+
+          <TaskDurations timeline={durations} />
 
           <section className="space-y-3" aria-label={t("task.history")}>
             <h2 className="text-lg font-semibold">{t("task.history")}</h2>
