@@ -65,6 +65,10 @@
       "label": "Repair attempts on red CI",
       "description": "If CI in Quine's pull request is still red after a restart, Quine schedules up to this many repair jobs on the branch. After that a \"please take a look\" comment follows (once per commit). 0 turns repair off."
     },
+    "ci_noChecksWaitMinutes": {
+      "label": "Wait for missing checks (minutes)",
+      "description": "If no CI checks appear for a pull request's head commit after this period (e.g. because workflows are disabled or the PR has a conflict), Quine stops waiting for CI, re-evaluates and writes a note in the pull request once per commit."
+    },
     "secrets_patterns": {
       "label": "Typical secret patterns in changes",
       "description": "Before commit and push the worker checks the changes for typical patterns (e.g. ghp_…, github_pat_…, sk-ant-…, AKIA…, PRIVATE KEY) and for files that .gitignore excludes (e.g. .env via git add -f). Block (default): no push, the run fails. Warn: push with a note in the live log and in the pull request. Off: no patterns, only a note about ignored files. Known secrets of the worker always block. Only names appear, never a value.",

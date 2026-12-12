@@ -529,6 +529,19 @@ export const REGISTRY: readonly SettingDef[] = [
     zeroMeansOff: true,
     messages: { int: "ci.maxFixAttempts muss eine ganze Zahl sein", min: "ci.maxFixAttempts darf nicht negativ sein (0 = aus)", max: "ci.maxFixAttempts darf höchstens 10 sein" },
   }),
+  intSetting({
+    key: "ci.noChecksWaitMinutes",
+    scope: "project",
+    min: 5,
+    max: 1440,
+    default: 30,
+    label: "Wartezeit auf fehlende Checks (Minuten)",
+    description:
+      "Erscheinen für den Kopf-Commit eines Pull Requests nach dieser Frist keine CI-Checks (z. B. weil Workflows deaktiviert sind oder der PR einen Konflikt hat), wartet Quine nicht länger auf die CI, bewertet neu und schreibt einmal je Commit einen Hinweis in den Pull Request.",
+    unit: "minutes",
+    section: "ci",
+    messages: { int: "ci.noChecksWaitMinutes muss eine ganze Zahl sein", min: "ci.noChecksWaitMinutes muss mindestens 5 sein", max: "ci.noChecksWaitMinutes darf höchstens 1440 sein" },
+  }),
   boolSetting({
     key: "ci.foreignRerun",
     scope: "project",
