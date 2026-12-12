@@ -18,3 +18,4 @@ export { createPatch, runGitBuffer, type PatchResult, type CreatePatchInput, typ
 export { commitAndPush, assertCloneConfig, excludeWorkDir, baseGitEnv, secretsOf, scrubSecrets, runGit, PushError, PushRejectedError, SAFE_GIT_ARGS, type GitRunner, type GitResult, type CommitAndPushInput } from "./push.js";
 export { buildKnownSecrets, authSecrets, findSecret, mergeSecrets, MIN_SECRET_LENGTH, type NamedSecret, type BuildKnownSecretsInput } from "./secrets.js";
 export { readEnvFile, parseEnv } from "./env.js";
+export { HostStats, type HostReport, type HostOs } from "./host-stats.js";

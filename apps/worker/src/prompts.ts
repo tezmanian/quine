@@ -974,6 +974,14 @@ export function checksFixPrompt(
  * Ergebnis des Testlaufs im Review (`review.runTests`) als Daten für den Reviewer: Kurzfassung plus Ende der Ausgabe (entschärft, ohne
  * Zeilenumbruch in der Kurzfassung) zwischen Begrenzern mit Zufallsmarke. Ohne Testlauf: leer (der Prompt bleibt unverändert).
  */
+function reviewTestAdvice(setup: SetupState, run: ReviewTestRun | undefined): string {
+  if (run?.status === "skipped") return "The worker skipped the tests (reason below). Do not try to run tests yourself; take over the reason and mark the test status as \"not checked\" in your report.";
+  if (run === undefined && setup !== "ok") {
+    return "No test result from the worker and no installed dependencies: do not try to run tests yourself (no npx, no package install, no vitest; they fail here). Refer to the setting review.runTests or the CI result instead and mark the test status as \"not checked\" in your report.";
+  }
+  return "";
+}
+
 function testRunSection(run: ReviewTestRun | undefined, nonce: string): string {
   if (run === undefined) return "";
   const clean = (text: string): string => neutralizeData(text).replaceAll(nonce, "[marker removed]");
@@ -1052,6 +1060,7 @@ export function reviewPrompt(
     "",
     `The changes are the difference to origin/${base}: look at \`git diff origin/${base}...HEAD\` and \`git log origin/${base}..HEAD\` (head commit ${review.headSha.slice(0, 12)}), then at the affected files.`,
     setupNote(setup, "agent", "readonly"),
+    reviewTestAdvice(setup, testRun),
     testRunSection(testRun, nonce),
     ciSection(review.ci, nonce),
     "Review against this yardstick:",
