@@ -483,7 +483,9 @@ In Phase 1 gilt der Zeitplan (Pull, ohne Webhooks):
 - **Zeitzone:** Alle Uhrzeiten und Daten der Web-UI erscheinen in der Zeitzone des Nutzers: Cookie `quine-tz` (der Browser setzt es aus `Intl`, ungültige Namen werden ignoriert) → `QUINE_TIMEZONE` (IANA-Name) → UTC, dann mit Zusatz „UTC“ hinter jeder Uhrzeit (Verlauf, Live-Log, Laufkarte, Tabellen). Tabellen („Abgeschlossen am“, „Zuletzt geändert“) zeigen Datum und Uhrzeit; sortiert wird nach dem vollen Zeitstempel. Der Log-Download (.txt) bleibt UTC mit `Z`, im Kopf steht `# Zeiten: UTC (ISO 8601 mit Z)`.
 - **Nicht dazu gehören:** Sprache der Plan-Kommentare im Ticket, der Prompts und der Pläne des Agents sowie der Texte in `docs/` (eigenes Ticket).
 
-## Tests in der Sandbox (noexec-`/tmp`)
+## Tests in der Sandbox (`/tmp` mit exec)
+
+Die Sandbox hängt `/tmp` und das Home-tmpfs mit `exec,nosuid` ein (Docker nimmt sonst `noexec`): npx, esbuild, vitest-Worker und Test-Fakes können dort starten. Kein Rechtegewinn: `nosuid`, cap-drop ALL, no-new-privileges, Netz nur über den Proxy. Auf Hosts oder älteren Containern mit `noexec` bleibt der Rückfall `testBase()`; Reviewer versuchen ohne Testergebnis und Abhängigkeiten keine eigenen Tests.
 
 In der Sandbox ist `/tmp` ein tmpfs ohne `exec`. Tests, die ausführbare Git-Hooks anlegen (Worker: `push.test.ts` u. a.), prüfen deshalb einmal je Basisordner (`execTmpBase` in `apps/worker/test/stack.ts`, Probeskript mit Shebang), ob `os.tmpdir()` Ausführung erlaubt. Bei `EACCES`/`EPERM` legt `tempDir()` seine Ordner unter `<git-common-dir>/quine-test-tmp` an (liegt nie im Diff). Die Aussage der Tests bleibt gleich, es gibt kein `skip`. Die Umgehung über `TMPDIR` in `checks.command` ist nicht mehr nötig.
 

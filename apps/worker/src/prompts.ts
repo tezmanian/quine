@@ -958,7 +958,7 @@ export function checksFixPrompt(
 function reviewTestAdvice(setup: SetupState, run: ReviewTestRun | undefined): string {
   if (run?.status === "skipped") return "The worker skipped the tests (reason below). Do not try to run tests yourself; take over the reason and mark the test status as \"not checked\" in your report.";
   if (run === undefined && setup !== "ok") {
-    return "No test result from the worker and no installed dependencies: do not try to run tests yourself (no npx, pnpm install or vitest; they fail here). Refer to the setting review.runTests or the CI result instead and mark the test status as \"not checked\" in your report.";
+    return "No test result from the worker and no installed dependencies: do not try to run tests yourself (no npx, no package install, no vitest; they fail here). Refer to the setting review.runTests or the CI result instead and mark the test status as \"not checked\" in your report.";
   }
   return "";
 }
