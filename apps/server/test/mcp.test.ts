@@ -157,6 +157,19 @@ describe("/mcp: Werkzeuge liefern Daten", () => {
     expect((await m.call(token, "get_run", { runId: "unbekannt" })).isError).toBe(true);
   });
 
+  it("gelöschter Verlauf: historyDeleted und Hinweis; nie vorhandener Verlauf ohne Hinweis", async () => {
+    const { m, runId, token } = await filled();
+    const never = (await m.call(token, "get_run_log", { runId })).body.data;
+    expect(never).toMatchObject({ totalLines: 0, lines: [] });
+    expect(never.historyDeleted).toBeUndefined();
+    expect(never.notice).toBeUndefined();
+    await m.h.quine.history.append(runId, { type: "message", text: "hallo" } as never);
+    expect(await m.h.quine.history.deleteRun(runId)).toBe(true);
+    await m.h.quine.pruned.set(runId, { at: "2026-12-11T00:00:00.000Z", reason: "retention", history: true, patch: false });
+    const gone = (await m.call(token, "get_run_log", { runId })).body.data;
+    expect(gone).toMatchObject({ totalLines: 0, historyDeleted: true, notice: "Verlauf gelöscht (Aufbewahrung)" });
+  });
+
   it("Logs seitenweise mit Zusammenfassung der Fehlerzeilen", async () => {
     const { m, runId, token } = await filled();
     const events = Array.from({ length: 30 }, (_, i) => ({ type: "message", text: i === 17 ? "Error: Test fehlgeschlagen in a.test.ts" : `Zeile ${i}` }));
