@@ -40,7 +40,25 @@ export interface AttributedUsage {
 }
 
 /** Aufgabe, wie die API des Servers sie ausliefert (`blockedBy`, `externalBlockers` und der PR des jüngsten Laufs kommen dazu). */
+/** Ein Zuständiger aus CODEOWNERS; `username` und `userId` nur, wenn der Login einem Quine-Benutzer zugeordnet ist */
+export interface OwnerRef {
+  ref: string;
+  kind: "user" | "team" | "email";
+  userId?: string;
+  username?: string;
+  canApprove: boolean;
+  canReview: boolean;
+}
+/** Betroffener Bereich (Muster der CODEOWNERS-Regel) mit Dateien und Zuständigen */
+export interface OwnerArea {
+  area: string;
+  files: string[];
+  owners: OwnerRef[];
+}
+
 export type TaskView = Task & {
+  /** Zuständige je betroffenem Bereich (CODEOWNERS); fehlt bei `owners.mode` = off und bei älteren Servern */
+  owners?: OwnerArea[];
   /** `ignorable`: Der Blocker ist abgebrochen, abgelehnt oder fehlgeschlagen und darf ignoriert werden (Entscheidung 0028); fehlt bei älteren Servern */
   blockedBy: { id: string; status: string; ignorable?: boolean }[];
   /** Summe der Kosten der Läufe; fehlt ohne Angaben und bei älteren Servern */

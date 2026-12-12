@@ -15,5 +15,13 @@
       "dependency": "Waiting for dependency",
       "uptime": "Waiting for uptime window"
     }
+  },
+  "taskOwners": {
+    "title": "Owners",
+    "files_one": "{count} file",
+    "files_other": "{count} files",
+    "user": "Quine user: {name}",
+    "noRights": "no rights in the project",
+    "hint": "From CODEOWNERS. Owners are mapped to users via the ticket logins; this does not change any rights."
   }
 }

@@ -7,6 +7,7 @@ import { LastRun } from "@/components/last-run";
 import { TaskViewNav } from "@/components/task-view-nav";
 import { parseTaskView, sectionId, type TaskSection } from "@/lib/task-view-params";
 import { ClarificationPanel } from "@/components/clarification-panel";
+import { TaskOwners } from "@/components/task-owners";
 import { LiveRefresh } from "@/components/live-refresh";
 import { OlderPlan, PlanCard } from "@/components/plan-card";
 import { RunPatch } from "@/components/run-patch";
@@ -192,6 +193,7 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
           {clarification && <ClarificationPanel taskId={id} view={clarification} status={task.status} />}
           <div id={sectionId("plan")} className="scroll-mt-4 space-y-6">
           {current ? <PlanCard taskId={id} plan={current} previous={previousPlan(plans, plans.length - 1)} review={planReview} number={plans.length} createdAt={times.get(current.id)} status={task.status} sourceKind={task.source.kind} /> : <p className="text-sm text-muted-foreground">{t("task.noPlan")}</p>}
+          <TaskOwners areas={task.owners} />
           {older.length > 0 && (
             <section className="space-y-2" aria-label={t("task.olderPlans")}>
               <h2 className="text-sm font-semibold">{t("task.olderPlans")}</h2>
