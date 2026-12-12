@@ -10,6 +10,7 @@ import { useT } from "@/i18n/provider";
 import { Logo, NavIconSvg } from "@/components/nav-icons";
 import { ProjectSelect } from "@/components/project-select";
 import { UserMenu } from "@/components/user-menu";
+import { useShortcuts } from "@/components/shortcuts-provider";
 import { useEvents } from "@/components/events-provider";
 import { NAV_ITEMS, isActive } from "@/lib/nav";
 import type { ProjectOption } from "@/lib/project-select";
@@ -54,6 +55,7 @@ export function AppSidebar({ projects, workers, user, login }: AppSidebarProps) 
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
   const toggle = useRef<HTMLButtonElement>(null);
+  const { openPalette } = useShortcuts();
 
   useEffect(() => setOpen(false), [pathname]);
   useEffect(() => {
@@ -93,6 +95,16 @@ export function AppSidebar({ projects, workers, user, login }: AppSidebarProps) 
           <Suspense fallback={null}>
             <ProjectSelect projects={projects} />
           </Suspense>
+          <button
+            type="button"
+            onClick={openPalette}
+            aria-keyshortcuts="Control+K Meta+K"
+            className="flex h-10 items-center justify-between gap-2 rounded-md border border-input bg-card px-3 text-sm text-muted-foreground hover:bg-accent hover:text-foreground"
+            data-testid="palette-open"
+          >
+            <span>{t("palette.open")}</span>
+            <kbd className="rounded border px-1.5 py-0.5 font-mono text-xs">{t("palette.paletteKey")}</kbd>
+          </button>
           <nav aria-label={t("nav.main")} className="flex-1">
             <ul className="space-y-1">
               {NAV_ITEMS.map((item) => {

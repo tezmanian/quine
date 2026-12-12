@@ -81,7 +81,7 @@ export function TaskControls({ taskId, status, agents = [] }: { taskId: string; 
           <LabelWithHelp help={<FieldHelp id={helpId("comment")}>{t("ga.help.requestChanges")}</FieldHelp>}>
             <Label htmlFor="comment">{t("ga.controls.requestChanges")}</Label>
           </LabelWithHelp>
-          <Textarea id="comment" name="comment" rows={3} placeholder={t("ga.controls.requestPlaceholder")} aria-describedby={helpId("comment")} />
+          <Textarea id="comment" name="comment" rows={3} data-palette-action="request-changes" placeholder={t("ga.controls.requestPlaceholder")} aria-describedby={helpId("comment")} />
           <OverrideFields agents={agents} prefix="changes" />
           <Button type="submit" name="action" value="request-changes" variant="outline" disabled={pending} data-testid="request-changes">
             {t("ga.controls.requestChanges")}
@@ -93,17 +93,17 @@ export function TaskControls({ taskId, status, agents = [] }: { taskId: string; 
 
       <div className="flex flex-wrap gap-2">
         {mayStart && status === "approved" && (
-          <Button type="submit" name="action" value="start" disabled={pending} data-testid="start-task">
+          <Button type="submit" name="action" value="start" disabled={pending} data-testid="start-task" data-palette-action="start-task">
             {t("ga.controls.start")}
           </Button>
         )}
         {mayRetry && (status === "failed" || status === "cancelled") && (
-          <Button type="submit" name="action" value="retry" variant="secondary" disabled={pending} data-testid="retry-task">
+          <Button type="submit" name="action" value="retry" variant="secondary" disabled={pending} data-testid="retry-task" data-palette-action="retry-task">
             {status === "cancelled" ? t("ga.controls.reopen") : t("ga.controls.retry")}
           </Button>
         )}
         {mayCancel && !final && (
-          <Button type="submit" name="action" value="cancel" variant="destructive" size="sm" disabled={pending} data-testid="cancel-task">
+          <Button type="submit" name="action" value="cancel" variant="destructive" size="sm" disabled={pending} data-testid="cancel-task" data-palette-action="cancel-task">
             {t("ga.controls.cancel")}
           </Button>
         )}
