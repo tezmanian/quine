@@ -279,7 +279,7 @@ export interface RunOverride {
 
 /** `model`, `effort`: womit der Server den Lauf vergeben hat (fehlt: Standard des Agents oder ältere Läufe); `agentId`, `role`, `hash`, `projectId`: Agent und Hash seiner Konfiguration (Entscheidung 0036 A) */
 /** `usage`: letzte Meldung des Agenten zu Tokens, Kosten und Modellen (Entscheidung 0035, Baustein B zeigt sie) */
-export type RunView = Run & { usage?: { stage: string; at: string; tokens?: number; costUsd?: number; models?: { model: string; input?: number; output?: number; cacheRead?: number; cacheWrite?: number; costUsd?: number }[] } | null; patch: { bytes: number; createdAt: string } | null; patchDeleted?: boolean; model?: string; effort?: "low" | "medium" | "high"; projectId?: string; role?: string; agentId?: string; hash?: string; override?: RunOverride };
+export type RunView = Run & { usage?: { stage: string; at: string; tokens?: number; costUsd?: number; models?: { model: string; input?: number; output?: number; cacheRead?: number; cacheWrite?: number; costUsd?: number }[] } | null; patch: { bytes: number; createdAt: string } | null; patchDeleted?: boolean; /** Artefakte des Laufs: Anzahl und Summe (nur Zusammenfassung; die Liste liefert `/api/runs/:id/artifacts`) */ artifacts?: { files: number; bytes: number } | null; /** Die Artefakte wurden von der Aufbewahrung gelöscht */ artifactsDeleted?: boolean; model?: string; effort?: "low" | "medium" | "high"; projectId?: string; role?: string; agentId?: string; hash?: string; override?: RunOverride };
 
 export type { AgentEvent, Plan, Project, Run, Task };
 
@@ -321,7 +321,7 @@ export interface StringSettingDef extends SettingDefBase {
   type: "string";
   default: string;
   maxLength: number;
-  format?: "repo-path" | "skill-list" | "worker-list" | "model-name" | "path-list" | "schedule-windows" | "time-zone";
+  format?: "repo-path" | "skill-list" | "worker-list" | "model-name" | "path-list" | "schedule-windows" | "time-zone" | "glob-list";
   /** Mehrzeiliger Text (Textarea) */
   multiline?: boolean;
 }
@@ -904,6 +904,13 @@ export interface CockpitView {
   recentlyMerged: CockpitSection<CockpitMerged>;
   today: { merged: number; failed: number; apiCost: { costUsd: number; runs: number; incomplete: boolean } };
   workers: { slots: number; busy: number; reachable: number; total: number };
+}
+
+/** Antwort von `GET /api/runs/:id/artifacts` */
+export interface ArtifactListing {
+  files: { path: string; bytes: number }[];
+  totalBytes: number;
+  createdAt: string;
 }
 
 /** Last des Rechners laut Meldung des Workers (`host`); alles optional */

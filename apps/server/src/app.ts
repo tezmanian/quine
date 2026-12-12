@@ -64,8 +64,8 @@ async function readBody<S extends z.ZodTypeAny>(c: Context, schema: S, allowEmpt
 }
 
 /** Liest einen rohen Body höchstens bis `max` Bytes (Content-Length vorab, beim Lesen erneut); mehr: 413. */
-async function readRaw(c: Context, max: number): Promise<Uint8Array> {
-  const tooLarge = (): ApiError => new ApiError(413, "patch_too_large", `Der Patch ist größer als ${max} Bytes (QUINE_PATCH_MAX_BYTES)`);
+async function readRaw(c: Context, max: number, makeTooLarge?: () => ApiError): Promise<Uint8Array> {
+  const tooLarge = makeTooLarge ?? ((): ApiError => new ApiError(413, "patch_too_large", `Der Patch ist größer als ${max} Bytes (QUINE_PATCH_MAX_BYTES)`));
   const declared = Number(c.req.header("content-length") ?? "0");
   if (Number.isFinite(declared) && declared > max) throw tooLarge();
   const body = c.req.raw.body;
@@ -1018,7 +1018,16 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor, annot
   });
   api.get("/tasks/:id/runs", async (c) => {
     await requireTask(quine, c.req.param("id"));
-    return c.json(await withRunUsage((await storage.runs.list({ taskId: c.req.param("id") })).map((run) => ({ ...run, ...quine.runAgents.get(run.id) }))));
+    // build-Läufe tragen die Zusammenfassung der Artefakte (Anzahl, Summe) bzw. den Marker „gelöscht“ für die Laufkarte
+    const runs = await Promise.all(
+      (await storage.runs.list({ taskId: c.req.param("id") })).map(async (run) => {
+        const base = { ...run, ...quine.runAgents.get(run.id) };
+        if (run.phase !== "build") return base;
+        const artifacts = await quine.artifacts.usage(run.id);
+        return { ...base, ...(artifacts ? { artifacts } : quine.pruned.get(run.id)?.artifacts ? { artifactsDeleted: true } : {}) };
+      }),
+    );
+    return c.json(await withRunUsage(runs));
   });
 
   // ---- Pläne
@@ -1084,7 +1093,10 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor, annot
     const run = await storage.runs.get(c.req.param("id"));
     if (!run) throw notFound("Lauf", c.req.param("id"));
     const view: RunView = { ...run, ...quine.runAgents.get(run.id), usage: (await quine.runUsage.get(run.id)) ?? null, patch: await quine.patches.info(run.id) };
+    const artifacts = await quine.artifacts.usage(run.id);
+    if (artifacts) view.artifacts = artifacts;
     if (!view.patch && quine.pruned.get(run.id)?.patch) view.patchDeleted = true;
+    if (!artifacts && quine.pruned.get(run.id)?.artifacts) view.artifactsDeleted = true;
     return c.json(view);
   });
   // Ergebnis eines Review-Laufs (Entscheidung 0022, Baustein C): Befunde oder Hinweis, liegt in review-agent.json
@@ -1116,6 +1128,49 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor, annot
     const run = await storage.runs.get(c.req.param("id"));
     if (!run) throw notFound("Lauf", c.req.param("id"));
     await quine.patches.delete(run.id);
+    return c.body(null, 204);
+  });
+
+  // Artefakte eines Laufs (Playwright-Berichte, Screenshots, Coverage): Dateien im Datenordner. Immer nur als Download, nie inline:
+  // attachment, octet-stream, nosniff, CSP sandbox – auch für HTML und SVG. Der Pfad steht im Query, nie im Routenpfad.
+  const artifactHeaders = (disposition: string, type: string, length?: number): Record<string, string> => ({
+    "content-type": type,
+    ...(length === undefined ? {} : { "content-length": String(length) }),
+    "content-disposition": disposition,
+    "x-content-type-options": "nosniff",
+    "cache-control": "no-store",
+    "content-security-policy": "sandbox",
+  });
+  api.get("/runs/:id/artifacts", async (c) => {
+    const run = await storage.runs.get(c.req.param("id"));
+    if (!run) throw notFound("Lauf", c.req.param("id"));
+    const listing = await quine.artifacts.list(run.id);
+    if (!listing) throw notFound("Artefakte", run.id);
+    return c.json(listing);
+  });
+  api.get("/runs/:id/artifacts/file", async (c) => {
+    const run = await storage.runs.get(c.req.param("id"));
+    if (!run) throw notFound("Lauf", c.req.param("id"));
+    const path = c.req.query("path");
+    if (path === undefined || path === "") throw new ApiError(400, "invalid_artifact_path", "Der Query-Parameter path ist Pflicht");
+    const opened = await quine.artifacts.read(run.id, path); // 400 bei ungültigem Pfad
+    if (!opened) throw notFound("Artefakt", path.slice(0, 80));
+    const base = path.split("/").pop() ?? "artifact";
+    const ascii = base.replace(/[^A-Za-z0-9._-]/g, "_");
+    const disposition = `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(base).replace(/['()*]/g, (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`)}`;
+    return new Response(Readable.toWeb(opened.stream) as unknown as ReadableStream<Uint8Array>, { headers: artifactHeaders(disposition, "application/octet-stream", opened.bytes) });
+  });
+  api.get("/runs/:id/artifacts.zip", async (c) => {
+    const run = await storage.runs.get(c.req.param("id"));
+    if (!run) throw notFound("Lauf", c.req.param("id"));
+    const zip = await quine.artifacts.zip(run.id);
+    if (!zip) throw notFound("Artefakte", run.id);
+    return new Response(Readable.toWeb(zip.stream) as unknown as ReadableStream<Uint8Array>, { headers: artifactHeaders(`attachment; filename="quine-${run.taskId}-${run.id}-artifacts.zip"`, "application/zip") });
+  });
+  api.delete("/runs/:id/artifacts", async (c) => {
+    const run = await storage.runs.get(c.req.param("id"));
+    if (!run) throw notFound("Lauf", c.req.param("id"));
+    await quine.artifacts.delete(run.id);
     return c.body(null, 204);
   });
 
@@ -1306,6 +1361,14 @@ function mountWorker(app: Hono, quine: Quine, token: string): void {
     if (!lockToken) throw new ApiError(400, "missing_headers", "Der Header X-Quine-Lock-Token ist Pflicht");
     const data = await readRaw(c, quine.patches.maxBytes);
     return c.json(await worker.acceptPatch(c.req.param("id"), lockToken, data));
+  });
+  // Artefakte eines build-Jobs: ein ZIP als roher Body (application/zip), Token im Header; der Server prüft jeden Eintrag selbst.
+  api.post("/jobs/:id/artifacts", async (c) => {
+    const lockToken = c.req.header("x-quine-lock-token")?.trim();
+    if (!lockToken) throw new ApiError(400, "missing_headers", "Der Header X-Quine-Lock-Token ist Pflicht");
+    const max = quine.artifacts.maxUploadBytes;
+    const data = await readRaw(c, max, () => new ApiError(413, "artifacts_too_large", `Der Upload ist größer als ${max} Bytes (QUINE_ARTIFACT_MAX_BYTES)`));
+    return c.json(await worker.acceptArtifacts(c.req.param("id"), lockToken, data));
   });
   // Skill-Sammlung für den Worker (Entscheidung 0036, Baustein D): Stand und Hash prüfen, Dateien holen. Der Worker prüft jeden Hash erneut.
   api.post("/skills/resolve", async (c) => {
