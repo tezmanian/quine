@@ -199,7 +199,8 @@
       "agent": "Model: {model} · Effort: {effort}",
       "agentDefault": "agent default",
       "overridden": "overridden",
-      "overriddenFrom": "Default: {standard}"
+      "overriddenFrom": "Default: {standard}",
+      "agentFull": "Agent: {agent} · Model: {model} · Effort: {effort}"
     },
     "sessionView": {
       "title": "Session",

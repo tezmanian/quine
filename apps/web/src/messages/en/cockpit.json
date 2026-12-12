@@ -20,7 +20,8 @@
     "running": {
       "title": "Running",
       "empty": "Nothing is running right now.",
-      "stageUnknown": "Stage unknown"
+      "stageUnknown": "Stage unknown",
+      "modelUnknown": "CLI default"
     },
     "next": {
       "title": "Up next",

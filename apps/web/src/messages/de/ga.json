@@ -199,7 +199,8 @@
       "agent": "Modell: {model} · Aufwand: {effort}",
       "agentDefault": "Standard des Agents",
       "overridden": "abweichend",
-      "overriddenFrom": "Standard: {standard}"
+      "overriddenFrom": "Standard: {standard}",
+      "agentFull": "Agent: {agent} · Modell: {model} · Aufwand: {effort}"
     },
     "sessionView": {
       "title": "Sitzung",

@@ -65,6 +65,14 @@ describe("buildCockpit", () => {
     expect(c.running.items).toEqual([expect.objectContaining({ taskId: "a", stage: "build", agent: "claude", startedAt: "2026-12-11T11:00:00Z" })]);
   });
 
+  it("läuft: Modelle aus runModels; ohne Angabe fehlt das Feld", () => {
+    const runs: Run[] = [{ id: "r2", taskId: "a", phase: "build", agent: "claude", status: "running", startedAt: "2026-12-11T11:00:00Z" }];
+    const withModels = buildCockpit(input([view({ id: "a", status: "running" })], { runs: new Map([["a", runs]]), runModels: new Map([["r2", ["claude-sonnet-5-5"]]]) }));
+    expect(withModels.running.items[0]?.models).toEqual(["claude-sonnet-5-5"]);
+    const without = buildCockpit(input([view({ id: "a", status: "running" })], { runs: new Map([["a", runs]]) }));
+    expect(without.running.items[0]).not.toHaveProperty("models");
+  });
+
   it("als Nächstes: Priorität, dann Alter; mit Grund", () => {
     const reason = { code: "no-worker" } as never;
     const c = buildCockpit(

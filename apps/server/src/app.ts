@@ -33,7 +33,7 @@ import { mountSkills } from "./skills-api.js";
 import { STAND } from "./skill-collection.js";
 import { SKILL_NAME } from "./settings.js";
 import { aggregateStageStats } from "./stage-stats.js";
-import { aggregate, aggregateByAgent, aggregateByRole, attribute } from "./run-usage.js";
+import { aggregate, aggregateByAgent, aggregateByRole, attribute, modelNames } from "./run-usage.js";
 import { MERGED_WINDOW_MS, buildCockpit, serverTimeZone, startOfDay } from "./cockpit.js";
 import { createReadModel } from "./read-model.js";
 import { WORKER_ID_MESSAGE, WORKER_ID_PATTERN, workerReportSchema } from "./settings.js";
@@ -1083,7 +1083,9 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor, annot
   api.get("/runs/:id", async (c) => {
     const run = await storage.runs.get(c.req.param("id"));
     if (!run) throw notFound("Lauf", c.req.param("id"));
-    const view: RunView = { ...run, ...quine.runAgents.get(run.id), usage: (await quine.runUsage.get(run.id)) ?? null, patch: await quine.patches.info(run.id) };
+    const usage = (await quine.runUsage.get(run.id)) ?? null;
+    const models = usage === null ? [] : modelNames(usage);
+    const view: RunView = { ...run, ...quine.runAgents.get(run.id), usage, ...(models.length > 0 ? { models } : {}), patch: await quine.patches.info(run.id) };
     if (!view.patch && quine.pruned.get(run.id)?.patch) view.patchDeleted = true;
     return c.json(view);
   });
@@ -1160,7 +1162,19 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor, annot
       capacity: w.effective["worker.concurrency"].value,
       jobs: w.jobs.filter((j) => inScope.has(j.taskId)).map((j) => ({ taskId: j.taskId })),
     }));
-    return c.json(buildCockpit({ now, timeZone, tasks: views, runs, openQuestions, usage, workers }));
+    // Modell je laufendem Lauf: gemeldete Nutzung, sonst das gesetzte Modell aus run-agent.json
+    const runModels = new Map<string, string[]>();
+    for (const list of runs.values()) {
+      for (const r of list) {
+        if (r.status !== "running") continue;
+        const reported = (await quine.runUsage.get(r.id))?.models;
+        const set = reported !== undefined && reported.length > 0 ? [...new Set(reported.map((m) => m.model))].sort() : [];
+        const configured = quine.runAgents.get(r.id)?.model;
+        const names = set.length > 0 ? set : configured ? [configured] : [];
+        if (names.length > 0) runModels.set(r.id, names);
+      }
+    }
+    return c.json(buildCockpit({ now, timeZone, tasks: views, runs, openQuestions, usage, workers, runModels }));
   });
   api.patch("/settings", async (c) => c.json(await quine.settings.update(await readBody(c, z.unknown()), actorOf(c))));
   // Kapazität (gleichzeitige Jobs) je Worker: nur im Server unter workers.<id>; null setzt zurück

@@ -120,4 +120,4 @@ export async function taskView(storage: StorageProvider, task: Task, externalBlo
 }
 
 /** Lauf, wie `GET /api/runs/:id` ihn ausliefert: mit Angabe zum Patch (aus der Datei, nicht aus der Datenbank). */
-export type RunView = Run & { usage: RunUsageEntry | null; patch: { bytes: number; createdAt: string } | null; /** Der Patch wurde von der Aufbewahrung gelöscht */ patchDeleted?: boolean; model?: string; effort?: "low" | "medium" | "high" };
+export type RunView = Run & { usage: RunUsageEntry | null; /** Namen der gemeldeten Modelle (sortiert); fehlt ohne Modellangabe */ models?: string[]; patch: { bytes: number; createdAt: string } | null; /** Der Patch wurde von der Aufbewahrung gelöscht */ patchDeleted?: boolean; model?: string; effort?: "low" | "medium" | "high" };
