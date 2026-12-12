@@ -187,6 +187,7 @@ export async function prepareWorker(options: StartOptions = {}): Promise<Prepare
     ...(config.workerId ? { workerId: config.workerId } : {}),
     running: () => self.worker?.runningJobs() ?? [],
     disk: async () => self.worker?.diskReport(),
+    host: async () => self.worker?.hostReport(),
     cleanup: () => self.worker?.cleanupStats() ?? { removedTotal: 0, failedTotal: 0 },
     ...(workerSha ? { buildSha: workerSha } : {}),
     selfTest: () => runNetSelfTest({ sandbox, networkAllow, probeDir: config.probeDir, log }),
