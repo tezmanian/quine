@@ -46,11 +46,13 @@ import { McpStore } from "./mcp-servers.js";
 import { McpRuns, McpTests } from "./mcp-runs.js";
 import { quineHostsOf } from "./mcp-network.js";
 import { ProjectSkills } from "./project-skills.js";
+import { SkillStore } from "./skill-collection.js";
+import { GitFetcher, SkillUpdates } from "./skill-git.js";
 import { migrateAgents } from "./agent-migration.js";
 import { RunAgentStore, legacyRoleOf, roleForPhase, toAgentOptions, type AgentOptions, type RoleKind } from "./agent-options.js";
 import { Scheduler } from "./scheduler.js";
 import { SettingsHistory } from "./settings-history.js";
-import { REGISTRY, SettingsService, type BoolSettingDef, type ChoiceSettingDef, type SettingDef, type StringSettingDef } from "./settings.js";
+import { REGISTRY, SettingsService, skillRefOf, type BoolSettingDef, type ChoiceSettingDef, type SettingDef, type StringSettingDef } from "./settings.js";
 import { TaskService } from "./task-service.js";
 import { TaskArchiveStore } from "./task-archive.js";
 import { TaskPauseStore } from "./task-pause.js";
@@ -143,6 +145,11 @@ export interface Quine {
   mcpTests: McpTests;
   /** Zuletzt vom Worker gemeldete Skills je Projekt (`<dataDir>/projects/<id>/skills-seen.json`) */
   projectSkills: ProjectSkills;
+  /** Skill-Sammlung (`<dataDir>/skills`, Entscheidung 0036 D) */
+  skillStore: SkillStore;
+  skillUpdates: SkillUpdates;
+  /** Verwendung der Skills der Sammlung (Profile, laufende Läufe) */
+  skillUsage: { profiles: (name: string) => Promise<string[]> };
   /** Ticket-Annahme (Issues abfragen, Rückmeldung an den Tracker); `start()` macht `main.ts` */
   intake: Intake;
   /** Tickets für den WebSocket `/events` (60 s, einmal nutzbar) */
@@ -478,6 +485,26 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   const agents = new AgentStore({ dataDir: config.dataDir, log });
   const projectSkills = new ProjectSkills({ dataDir: config.dataDir, log, now });
   await agents.load();
+  // Skill-Sammlung (Entscheidung 0036, Baustein D): Verwendung = Profile (global/Projekt) und laufende Läufe
+  const usesCollection = (rule: string, name: string): boolean => rule.split(",").some((p) => { const r = skillRefOf(p.trim()); return r.name === name && r.source !== "repo"; });
+  const skillUsage = {
+    profiles: async (name: string): Promise<string[]> => {
+      const out: string[] = [];
+      for (const [role, d] of Object.entries(agents.getDefaults())) if (usesCollection(d.skills, name)) out.push(`global/${role}`);
+      for (const p of (await storage.projects?.list?.()) ?? []) {
+        for (const a of (await agents.projectAgents(p.id)) ?? []) if (a.skills !== undefined && usesCollection(a.skills, name)) out.push(`${p.id}/${a.id}`);
+      }
+      return out;
+    },
+    activeStands: async (): Promise<Set<string>> => {
+      const set = new Set<string>();
+      for (const run of await storage.runs.list({ status: "running" })) for (const s of runAgents.get(run.id).skills ?? []) set.add(`${s.name}@${s.stand}`);
+      return set;
+    },
+  };
+  const skillStore = new SkillStore({ dataDir: config.dataDir, log, now, usage: { profiles: skillUsage.profiles, activeStands: skillUsage.activeStands } });
+  await skillStore.load();
+  const skillUpdates = new SkillUpdates({ store: skillStore, fetcher: new GitFetcher({ dataDir: config.dataDir }), now });
   await migrateAgents({ store: agents, values: await settings.exportValues(), log });
   // Test-Storages ohne Projekte (Stubs) liefern keine Liste; dann bleibt der Speicher leer und es gelten die Standards
   await agents.preload(((await storage.projects?.list?.()) ?? []).map((p) => p.id));
@@ -493,6 +520,16 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   const mcp = new McpStore({ dataDir: config.dataDir, vault, quineHosts: quineHostsOf(config.webPublicUrl, config.host), log });
   const mcpRuns = new McpRuns(mcp);
   const mcpTests = new McpTests({ store: mcp, now: () => now() });
+  /** Skills der Sammlung, die die Regel nennt (`quine:` oder ohne Präfix und vorhanden); `all` meint nur das Repo */
+  const collectionOf = (rule: string): Pick<AgentOptions, "collection"> => {
+    const out: NonNullable<AgentOptions["collection"]> = [];
+    for (const part of rule.split(",")) {
+      const r = skillRefOf(part.trim());
+      const ref = r.source === "repo" ? undefined : skillStore.ref(r.name);
+      if (ref && !out.some((o) => o.name === ref.name)) out.push({ ...ref, ...(r.source === "quine" ? { forced: true as const } : {}) });
+    }
+    return out.length > 0 ? { collection: out } : {};
+  };
   const agentOptions = (projectId: string, phase: Parameters<typeof roleForPhase>[0], kind?: RoleKind, index?: number): AgentOptions => {
     const role = roleForPhase(phase, kind);
     const active = agents.effectiveCached(projectId);
@@ -522,6 +559,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
       focus: agent.focus,
       prompt: agent.prompt || legacy("prompts") || "",
       skills: agent.skills !== "all" ? agent.skills : legacySkills || "all",
+      ...collectionOf(agent.skills !== "all" ? agent.skills : legacySkills || "all"),
       invokeSkills: agent.invokeSkills,
       // Subagents nur, wenn das Plugin sie ausdrücklich kann (fail closed: unbekanntes Plugin oder fehlende Angabe = off)
       subagents: agent.subagents === "on" && pluginAdmin.capabilitiesOf(agent.plugin)?.subagents === true ? "on" : "off",
@@ -659,6 +697,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     settings,
     agents,
     mcp,
+    skills: skillStore,
     plugins: pluginAdmin,
     history,
     patches,
@@ -682,6 +721,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     settings,
     agents,
     mcp,
+    skills: skillStore,
     plugins: pluginAdmin,
     history,
     patches,
@@ -747,6 +787,9 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     mcpRuns,
     mcpTests,
     projectSkills,
+    skillStore,
+    skillUpdates,
+    skillUsage,
     intake,
     clarifications,
     tickets,

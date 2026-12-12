@@ -1,3 +1,4 @@
+import type { SkillDownload } from "./skills.js";
 import type { DiskReport } from "./disk.js";
 import type { SweepStats } from "./janitor.js";
 import type { NetCheckResult } from "./net-check.js";
@@ -156,6 +157,8 @@ export interface ClaimAgent {
   hash?: string;
   /** Kennungen der zugeordneten MCP-Server (Entscheidung 0037) */
   mcpServers?: string[];
+  /** Skills der Sammlung, die der Agent nennt (Entscheidung 0036 D): Stand und Hash des Servers */
+  collection?: { name: string; stand: string; hash: string; forced?: boolean }[];
 }
 
 /** Nur bei answerer-Jobs (Entscheidung 0034, Baustein B): die Fragen der Runde (ohne die nur für Menschen) und der bisherige Verlauf */
@@ -391,6 +394,12 @@ export class ServerApi {
 
   async reportMcpTest(id: string, result: { ok: boolean; tools?: { name: string; readOnly: boolean }[]; error?: string; warnings?: string[] }): Promise<void> {
     await this.request("POST", `/worker/mcp-tests/${encodeURIComponent(id)}/result`, result);
+  }
+
+  /** Lädt einen Stand der Skill-Sammlung (nur über die API; der Aufrufer prüft jeden Hash) */
+  async fetchSkill(name: string, stand: string): Promise<SkillDownload> {
+    const res = await this.request("GET", `/worker/skills/${encodeURIComponent(name)}/${encodeURIComponent(stand)}`, undefined, {}, 120_000);
+    return res.json as SkillDownload;
   }
 
   async complete(jobId: string, lockToken: string, result?: CompleteResult): Promise<void> {

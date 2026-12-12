@@ -69,7 +69,7 @@ export const RIGHTS = {
   "workers.manage": { min: "admin", scope: "global" },
   "plugins.manage": { min: "admin", scope: "global" },
   "data.transfer": { min: "admin", scope: "global" },
-  "skills.manage": { min: "admin", scope: "global", reserved: true },
+  "skills.manage": { min: "admin", scope: "global" },
   "standards.manage": { min: "admin", scope: "global", reserved: true },
 } as const satisfies Record<string, RightDef>;
 
@@ -186,6 +186,16 @@ export const ROUTE_RIGHTS: Readonly<Record<string, Right | "public">> = {
   "POST /api/projects/:id/mcp-servers/from-template": "settings.manage",
   "POST /api/projects/:id/mcp-servers/:sid/test": "settings.manage",
   "GET /api/projects/:id/mcp-servers/:sid/test": "settings.manage",
+  // Skill-Sammlung (Entscheidung 0036, Baustein D): nur admin
+  "GET /api/skills": "skills.manage",
+  "POST /api/skills": "skills.manage",
+  "POST /api/skills/git": "skills.manage",
+  "GET /api/skills/:name": "skills.manage",
+  "POST /api/skills/:name/update/preview": "skills.manage",
+  "POST /api/skills/:name/update/apply": "skills.manage",
+  "DELETE /api/skills/:name": "skills.manage",
+  "DELETE /api/skills/:name/:stand": "skills.manage",
+  "GET /api/skills/:name/:stand/files": "skills.manage",
   // Export (Entscheidung 0024): liest auch Benutzer und Plugin-Konfiguration
   "POST /api/export": "data.transfer",
   // Import (Entscheidung 0024): legt Projekte, Aufgaben, Einstellungen, Plugin-Konfiguration und Benutzer an
@@ -289,6 +299,7 @@ export const UI_ACTIONS = {
   configureAgents: ["PUT /api/agent-defaults", "PUT /api/projects/:id/agents", "POST /api/projects/:id/agents", "POST /api/projects/:id/agents/:agentId/reset", "DELETE /api/projects/:id/agents/:agentId"],
   configureMcp: ["PUT /api/secrets/:scope/:name", "DELETE /api/secrets/:scope/:name", "PUT /api/mcp-templates/:tid", "DELETE /api/mcp-templates/:tid", "PUT /api/projects/:id/mcp-servers/:sid", "DELETE /api/projects/:id/mcp-servers/:sid", "POST /api/projects/:id/mcp-servers/from-template", "POST /api/projects/:id/mcp-servers/:sid/test"],
   transferData: ["POST /api/export", "POST /api/import/preview", "POST /api/import"],
+  manageSkills: ["POST /api/skills", "POST /api/skills/git", "POST /api/skills/:name/update/preview", "POST /api/skills/:name/update/apply", "DELETE /api/skills/:name", "DELETE /api/skills/:name/:stand"],
 } as const satisfies Record<string, readonly string[]>;
 
 export type UiAction = keyof typeof UI_ACTIONS;
