@@ -43,11 +43,38 @@ describe("waitReasonOf", () => {
 
   it("kein Worker frei: nennt die belegenden Aufgaben", () => {
     const busy = worker({ jobs: [{ taskId: "x", runId: "r", kind: "build" }] });
-    expect(waitReasonOf(input({ workers: [busy] }))).toEqual({ code: "no-worker-free", params: { workers: [{ workerId: "w1", capacity: 1, busyWith: [{ taskId: "x", runId: "r", kind: "build" }] }] } });
+    expect(waitReasonOf(input({ workers: [busy] }))).toEqual({ code: "slots-busy", params: { workers: [{ workerId: "w1", capacity: 1, busyWith: [{ taskId: "x", runId: "r", kind: "build" }] }] } });
     // ein freier Platz bei einem anderen Worker genügt
     expect(waitReasonOf(input({ workers: [busy, worker({ workerId: "w2" })] }))).toBeUndefined();
     // mehr Plätze als Jobs
     expect(waitReasonOf(input({ workers: [{ ...busy, capacity: 2 }] }))).toBeUndefined();
+  });
+
+  it("startbare Aufgaben davor: behind-priority nennt, wer davor liegt", () => {
+    const busy = worker({ jobs: [{ taskId: "x", runId: "r", kind: "plan" }] });
+    const ahead = [
+      { taskId: "a", title: "Fix", priority: 3, prWork: true },
+      { taskId: "b", title: "Plan", priority: 0, prWork: false },
+    ];
+    expect(waitReasonOf(input({ workers: [busy], ahead }))).toEqual({ code: "behind-priority", params: { count: 2, ahead } });
+    // ohne Aufgaben davor bleibt es bei der Belegung; ist ein Platz frei, gibt es keinen Grund
+    expect(waitReasonOf(input({ workers: [busy], ahead: [] }))?.code).toBe("slots-busy");
+    expect(waitReasonOf(input({ workers: [worker()], ahead }))).toBeUndefined();
+    // Pausen und andere Gründe gehen vor
+    expect(waitReasonOf(input({ workers: [busy], ahead, projectPaused: true }))?.code).toBe("paused-project");
+  });
+
+  it("reservierter Platz: nur der letzte Platz frei, Nacharbeit darf, neue Planung wartet", () => {
+    const w = worker({ capacity: 2, jobs: [{ taskId: "x", runId: "r", kind: "plan" }] });
+    const reason = waitReasonOf(input({ workers: [w], reserveForPrWork: 1 }));
+    expect(reason).toEqual({ code: "slots-busy", params: { workers: [{ workerId: "w1", capacity: 2, busyWith: [{ taskId: "x", runId: "r", kind: "plan" }] }], reserved: 1 } });
+    expect(waitReasonOf(input({ workers: [w], reserveForPrWork: 1, prWork: true }))).toBeUndefined();
+    expect(waitReasonOf(input({ workers: [w], reserveForPrWork: 0 }))).toBeUndefined();
+    // Kapazität 1: keine Reservierung
+    expect(waitReasonOf(input({ workers: [worker()], reserveForPrWork: 1 }))).toBeUndefined();
+    // mit Aufgabe davor: behind-priority
+    const ahead = [{ taskId: "a", title: "Fix", priority: 3, prWork: true }];
+    expect(waitReasonOf(input({ workers: [w], reserveForPrWork: 1, ahead }))?.code).toBe("behind-priority");
   });
 
   it("kein Worker erreichbar", () => {
