@@ -16,6 +16,7 @@ import { proposeLearnings } from "./learnings-push.js";
 import { ANSWERS_FILE, LEARNINGS_RESULT_FILE, MAX_ANSWERS_BYTES, answererPrompt, learnerPrompt, MAX_REPO_PROMPT_BYTES, NEEDS_PLAN_FILE, PLAN_FILE, PLAN_REVIEW_FILE, PROMPTS_DIR, QUESTIONS_FILE, REVIEW_FILE, checklistProblem, checksFixPrompt, conflictPrompt, criticAssignment, neutralizeData, planReviewReport, planReviewSchema, planSchema, promptFor, reviewReport, reviewSchema, repoPromptPath, type PlanResult, type PromptRole, type RoleParts, type SetupState } from "./prompts.js";
 import { finishMerge, startMerge, type MergeEnv, type MergeStart } from "./merge.js";
 import { PushError, PushRejectedError, SAFE_GIT_ARGS, assertCloneConfig, baseGitEnv, commitAndPush, runGit, scrubSecrets, type GitRunner } from "./push.js";
+import { allowlistWithSkipped, describeServers, describeSkipped, isNonPublicHost, secretsOfServers, toAgentServers, type ResolvedMcpServer } from "./mcp-run.js";
 import { authSecrets, mergeSecrets, type NamedSecret, type SecretPatternMode } from "./secrets.js";
 import { EventSender, type CancelReason } from "./sender.js";
 import { GitQueue, Snapshotter } from "./snapshot.js";
@@ -33,7 +34,7 @@ export type JobOutcome =
   | { kind: "unreported"; error: string | undefined };
 
 export interface JobDeps {
-  api: Pick<ServerApi, "events" | "heartbeat" | "complete" | "fail" | "patch"> & Partial<Pick<ServerApi, "reportSkills" | "fetchSkill">>;
+  api: Pick<ServerApi, "events" | "heartbeat" | "complete" | "fail" | "patch"> & Partial<Pick<ServerApi, "reportSkills" | "mcpServers" | "fetchSkill">>;
   agent: AgentAdapter;
   sandbox: SandboxProvider;
   config: Pick<WorkerConfig, "eventRetries" | "eventRetryDelayMs" | "heartbeatMs" | "model" | "effort" | "gitAuthorName" | "gitAuthorEmail" | "patchMaxBytes">;
@@ -175,10 +176,12 @@ export class JobRun {
   private withAgent(parts: RoleParts): RoleParts {
     const a = this.result.claim.agentOptions;
     if (a?.agentId === undefined || a.name === undefined) return parts;
-    return { ...parts, agent: { id: a.agentId, name: a.name, focus: a.focus ?? "", invokeSkills: a.invokeSkills === true, skills: this.skillNames, maxSubagents: subagentLimit(a) } };
+    return { ...parts, agent: { id: a.agentId, name: a.name, focus: a.focus ?? "", invokeSkills: a.invokeSkills === true, skills: this.skillNames, mcpServers: this.mcp.servers.map((s) => s.id), maxSubagents: subagentLimit(a) } };
   }
   /** Skills dieses Jobs (von `loadSkills`): `AgentTask.skills` und der Stand des Standard-Branches, auf den `SKILLS_REF` vor jedem Lauf zeigt */
   private skills: { task: NonNullable<AgentTask["skills"]>; dir?: string; sha?: string; collection?: VerifiedSkill[] } = { task: { mode: "none" } };
+  /** Externe MCP-Server dieses Laufs (Entscheidung 0037): aufgelöste Werte nur im Speicher, nur für das Plugin und die Maskierung */
+  private mcp: { servers: ResolvedMcpServer[]; task: AgentTask["mcpServers"]; secrets: NamedSecret[] } = { servers: [], task: {}, secrets: [] };
   private snapshotter: Snapshotter | undefined;
   /** build/fix: Commits des Klons vor dem Start des Agents (Basis aller Prüfungen, von Patch und Sicherung); nie aus dem Klon nach dem Lauf gelesen */
   private base: { startSha: string; defaultSha: string } | undefined;
@@ -221,6 +224,7 @@ export class JobRun {
       retryDelayMs: deps.config.eventRetryDelayMs,
       onCancel: (reason) => this.requestCancel(reason),
       onAccepted: (at) => this.heartbeat.touch(at),
+      mask: (event) => this.maskEvent(event),
       log: deps.log,
       ...(deps.sleep ? { sleep: deps.sleep } : {}),
     });
@@ -277,11 +281,13 @@ export class JobRun {
       const repoUrl = await this.deps.scm.cloneUrl(project.repoUrl);
       // Zugangsdaten für Git: nur für den Klon auf dem Host (gitEnv) und später den Push; nie in den Container.
       this.auth = (await this.deps.scm.gitAuth(project.repoUrl)).env;
+      await this.prepareMcp();
       const createWorkspace = () =>
         sandbox.create({
           repoUrl,
           branch: branchFor(task.id),
-          networkAllow: [...this.deps.networkAllow],
+          // bisherige Allowlist plus die Hosts der zugeordneten, aktiven MCP-Server; gilt nur für diesen Lauf
+          networkAllow: this.mcpAllow(),
           gitEnv: this.auth,
         });
       ws = await (this.deps.sandboxes ? this.deps.sandboxes.track(createWorkspace) : createWorkspace());
@@ -431,7 +437,7 @@ export class JobRun {
       runId: run.id,
       phase: run.phase,
       prompt,
-      mcpServers: {},
+      mcpServers: this.mcp.task,
       ...(skills === undefined ? {} : { skills }),
       ...(subagentMax === undefined ? {} : { subagents: { max: subagentMax } }),
       ...options,
@@ -1158,7 +1164,70 @@ export class JobRun {
 
   /** Alle bekannten Secrets dieses Jobs: die des Workers plus die Zugangsdaten aus `gitAuth` (Namen = Namen der Umgebungsvariablen). */
   private allSecrets(): NamedSecret[] {
-    return mergeSecrets(authSecrets(this.auth), this.deps.knownSecrets ?? []);
+    return mergeSecrets(authSecrets(this.auth), this.deps.knownSecrets ?? [], this.mcp.secrets);
+  }
+
+  /** Allowlist dieses Laufs: nur Einträge, die die Sandbox annimmt */
+  private mcpAllow(): string[] {
+    return allowlistWithSkipped(this.deps.networkAllow, this.mcp.servers).allow;
+  }
+
+  /**
+   * Holt die MCP-Server dieses Laufs (einmal; der Server gibt Geheimnisse nur so ab). Scheitert der Abruf, läuft der Lauf ohne MCP-Server
+   * (fail closed: auch ohne ihre Hosts in der Allowlist). Private Ziele ohne interne Markierung werden nochmals verworfen.
+   */
+  private async prepareMcp(): Promise<void> {
+    const info = this.result.claim.mcp ?? [];
+    if (info.length === 0) return;
+    const { job } = this.result.claim;
+    try {
+      const wanted = new Set(info.map((s) => s.id));
+      const fetched = (await this.deps.api.mcpServers?.(job.id, this.lockToken)) ?? [];
+      const servers = fetched.filter((s) => {
+        if (!wanted.has(s.id)) return false;
+        if (s.kind === "http" && !s.internal) {
+          try {
+            return !isNonPublicHost(new URL(s.url ?? "").hostname);
+          } catch {
+            return false;
+          }
+        }
+        return true;
+      });
+      this.mcp = { servers, task: toAgentServers(servers), secrets: secretsOfServers(servers) };
+      this.sender.push({ type: "message", text: describeServers(servers.map((s) => ({ id: s.id, kind: s.kind, tools: s.tools, network: s.network }))) });
+      // Hosts, die die Sandbox nicht annimmt (IP, localhost, Name ohne Domain), fallen aus der Allowlist; der Lauf startet trotzdem
+      for (const text of describeSkipped(allowlistWithSkipped(this.deps.networkAllow, servers).skipped)) this.sender.push({ type: "message", text });
+    } catch (error) {
+      this.sender.push({ type: "message", text: `MCP-Server nicht verfügbar, der Lauf geht ohne sie weiter: ${firstLine(this.scrub(describeError(error)), 200)}` });
+    }
+  }
+
+  /** Ersetzt die Werte der MCP-Geheimnisse (und der übrigen bekannten Secrets) in allen Ereignissen, bevor sie zum Server gehen */
+  private maskEvent(event: AgentEvent): AgentEvent {
+    const values = this.allSecrets().flatMap((s) => s.values);
+    if (values.length === 0) return event;
+    const clean = (t: string): string => scrubSecrets(t, values);
+    switch (event.type) {
+      case "message":
+        return { ...event, text: clean(event.text) };
+      case "done":
+        return { ...event, summary: clean(event.summary) };
+      case "approval_request":
+        return { ...event, action: clean(event.action) };
+      case "tool_call": {
+        const text = JSON.stringify(event.input ?? null);
+        const masked = clean(text);
+        if (masked === text) return event;
+        try {
+          return { ...event, input: JSON.parse(masked) as unknown };
+        } catch {
+          return { ...event, input: "[maskiert]" };
+        }
+      }
+      default:
+        return event;
+    }
   }
 
   private scrub(text: string): string {

@@ -3,6 +3,7 @@ import type { DiskReport } from "./disk.js";
 import type { SweepStats } from "./janitor.js";
 import type { NetCheckResult } from "./net-check.js";
 import type { LearningChanges } from "./learnings.js";
+import type { McpClaimInfo, ResolvedMcpServer } from "./mcp-run.js";
 import type { AgentEvent, Job, Plan, Project, Run, Task } from "@quine/plugin-sdk";
 
 /** Antwort `POST /worker/claim`: der Job samt Lauf, Aufgabe, Projekt und allen Plänen der Aufgabe. */
@@ -154,6 +155,8 @@ export interface ClaimAgent {
   /** Höchstzahl gleichzeitiger Subagents, 1–8 */
   maxSubagents?: number;
   hash?: string;
+  /** Kennungen der zugeordneten MCP-Server (Entscheidung 0037) */
+  mcpServers?: string[];
   /** Skills der Sammlung, die der Agent nennt (Entscheidung 0036 D): Stand und Hash des Servers */
   collection?: { name: string; stand: string; hash: string; forced?: boolean }[];
 }
@@ -180,6 +183,8 @@ export interface ClaimResponse {
   decisions?: DecisionsSettings;
   /** Optional: Modell und Aufwand der Rolle dieses Jobs laut Server (Projekt vor global); ältere Server liefern es nicht, ein leerer Wert fehlt */
   agentOptions?: ClaimAgent;
+  /** Zugeordnete, aktive MCP-Server dieses Laufs (Entscheidung 0037): nur Namen, Art, Hosts; die Werte gibt `mcpServers()` einmal ab. Ältere Server liefern es nicht. */
+  mcp?: McpClaimInfo[];
   /** Nur bei review-Jobs (Entscheidung 0022, Baustein C): der zu prüfende Commit und der Basis-Branch des Pull Requests */
   review?: { headSha: string; base: string; /** CI-Ergebnis des Kopfs (Jobs mit Status/Ergebnis); ältere Server liefern es nicht */ ci?: { runs: { name: string; status: string; conclusion?: string }[] } };
   /** Nur bei plan-review-Jobs (Entscheidung 0029 C): der zu bewertende Plan, die Nummer des Prüfers (1..critics) und die Runde */
@@ -291,6 +296,8 @@ export interface SettingsReply {
   projects?: Record<string, Record<string, number | string>>;
   /** ISO-Zeit: Die Web-UI hat den Selbsttest des Sandbox-Netzes angefordert (neuer als das letzte Ergebnis = erneut ausführen) */
   selfTestRequestedAt?: string;
+  /** Es liegt ein Testaufruf „Verbindung testen“ vor (Entscheidung 0037): `claimMcpTest()` holt ihn */
+  mcpTestPending?: boolean;
 }
 
 /** Der Server hat mit einem Fehlerstatus geantwortet (`{ error: { code, message, details } }`). */
@@ -372,6 +379,23 @@ export class ServerApi {
   /** Meldet die im Standard-Branch gefundenen Skill-Namen (Abgleich je Projekt); ältere Server antworten 404 */
   async reportSkills(jobId: string, lockToken: string, payload: { names: string[]; paths: string[]; sha?: string }): Promise<void> {
     await this.request("POST", `/worker/jobs/${encodeURIComponent(jobId)}/skills`, { lockToken, ...payload });
+  }
+
+  /** Holt die MCP-Server dieses Laufs mit aufgelösten Geheimnissen (einmal je Lauf; ein zweiter Abruf ist 409). Nie loggen. */
+  async mcpServers(jobId: string, lockToken: string): Promise<ResolvedMcpServer[]> {
+    const res = await this.request("POST", `/worker/jobs/${encodeURIComponent(jobId)}/mcp`, { lockToken });
+    return ((res.json ?? {}) as { servers?: ResolvedMcpServer[] }).servers ?? [];
+  }
+
+  /** Nächster Testaufruf eines MCP-Servers (mit aufgelösten Werten) oder `undefined` (204) */
+  async claimMcpTest(): Promise<{ id: string; server: ResolvedMcpServer } | undefined> {
+    const res = await this.request("POST", "/worker/mcp-tests/claim", {});
+    if (res.status === 204) return undefined;
+    return res.json as { id: string; server: ResolvedMcpServer };
+  }
+
+  async reportMcpTest(id: string, result: { ok: boolean; tools?: { name: string; readOnly: boolean }[]; error?: string; warnings?: string[] }): Promise<void> {
+    await this.request("POST", `/worker/mcp-tests/${encodeURIComponent(id)}/result`, result);
   }
 
   /** Lädt einen Stand der Skill-Sammlung (nur über die API; der Aufrufer prüft jeden Hash) */

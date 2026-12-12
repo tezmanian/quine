@@ -42,6 +42,10 @@ import { PluginsConfigStore } from "./plugins-config.js";
 import { PatchStore } from "./patch-store.js";
 import { RunHistory } from "./run-history.js";
 import { AgentStore, defaultAgent } from "./agents.js";
+import { SecretsVault } from "./secrets-vault.js";
+import { McpStore } from "./mcp-servers.js";
+import { McpRuns, McpTests } from "./mcp-runs.js";
+import { quineHostsOf } from "./mcp-network.js";
 import { ProjectSkills } from "./project-skills.js";
 import { SkillStore } from "./skill-collection.js";
 import { GitFetcher, SkillUpdates } from "./skill-git.js";
@@ -132,6 +136,14 @@ export interface Quine {
   runAgents: RunAgentStore;
   /** Standards und Agenten je Projekt (`<dataDir>/agents.json`, `projects/<id>/agents.json`) */
   agents: AgentStore;
+  /** Tresor für Geheimnisse (`<dataDir>/secrets.json`, Entscheidung 0037); Werte nie über die API lesbar */
+  vault: SecretsVault;
+  /** Externe MCP-Server je Projekt (`projects/<id>/mcp.json`) und globale Vorlagen */
+  mcp: McpStore;
+  /** Abgabe der MCP-Server je Lauf (einmal) */
+  mcpRuns: McpRuns;
+  /** Testaufrufe „Verbindung testen“ */
+  mcpTests: McpTests;
   /** Zuletzt vom Worker gemeldete Skills je Projekt (`<dataDir>/projects/<id>/skills-seen.json`) */
   projectSkills: ProjectSkills;
   /** Skill-Sammlung (`<dataDir>/skills`, Entscheidung 0036 D) */
@@ -506,6 +518,11 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     const defaults = agents.getDefaults();
     return defaults.answerer.enabled ? [defaultAgent(defaults, "answerer")] : [];
   };
+  const vault = new SecretsVault({ dataDir: config.dataDir, key: env["QUINE_SECRETS_KEY"], log, now: () => now() });
+  if (env["QUINE_SECRETS_KEY"]) secretValues.push(env["QUINE_SECRETS_KEY"]);
+  const mcp = new McpStore({ dataDir: config.dataDir, vault, quineHosts: quineHostsOf(config.webPublicUrl, config.host), log });
+  const mcpRuns = new McpRuns(mcp);
+  const mcpTests = new McpTests({ store: mcp, now: () => now() });
   /** Skills der Sammlung, die die Regel nennt (`quine:` oder ohne Präfix und vorhanden); `all` meint nur das Repo */
   const collectionOf = (rule: string): Pick<AgentOptions, "collection"> => {
     const out: NonNullable<AgentOptions["collection"]> = [];
@@ -551,6 +568,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
       subagents: agent.subagents === "on" && pluginAdmin.capabilitiesOf(agent.plugin)?.subagents === true ? "on" : "off",
       maxSubagents: agent.maxSubagents,
       hash: agent.hash,
+      mcpServers: agent.mcpServers,
     };
   };
   const runUsage = new RunUsage({ dataDir: config.dataDir, now, log });
@@ -646,7 +664,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     log,
   });
   scheduler.setPlanVariantsSource(planVariants);
-  const worker = new WorkerService({ uow, scheduler, planReviews, planVariants, learning, clarifications, runUsage, paused: isPaused, allowedWorkers, taskPaused: (id) => taskPauses.isPaused(id), workflow, config, pullRequests, history, patches, ci, fixes: conflicts, decisions, agentOptions, runAgents, projectSkills, review: reviewAgent, now, log });
+  const worker = new WorkerService({ uow, scheduler, planReviews, planVariants, learning, clarifications, runUsage, paused: isPaused, allowedWorkers, taskPaused: (id) => taskPauses.isPaused(id), workflow, config, pullRequests, history, patches, ci, fixes: conflicts, decisions, agentOptions, runAgents, projectSkills, mcp, mcpRuns, review: reviewAgent, now, log });
   pullRequests.setWorker(worker);
   const ignoreLog = new DependencyIgnoreLog({ dataDir: config.dataDir, log });
   const tasks = new TaskService({ uow, workflow, worker, planReviews, scm, trackers, log, now, ignoreLog, pauses: taskPauses, archive: taskArchive, learning: learningEvents, autoTriage: options.autoTriage ?? true });
@@ -675,6 +693,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   }
   known.push(
     { name: "QUINE_WORKER_TOKEN", value: config.workerToken ?? "" },
+    { name: "QUINE_SECRETS_KEY", value: env["QUINE_SECRETS_KEY"] ?? "" },
     { name: "QUINE_UI_TOKEN", value: config.uiToken ?? "" },
     { name: "QUINE_WEB_PASSWORD", value: env["QUINE_WEB_PASSWORD"] ?? "" },
   );
@@ -692,6 +711,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     storage,
     settings,
     agents,
+    mcp,
     skills: skillStore,
     plugins: pluginAdmin,
     history,
@@ -715,6 +735,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     storage,
     settings,
     agents,
+    mcp,
     skills: skillStore,
     plugins: pluginAdmin,
     history,
@@ -777,6 +798,10 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     now,
     runAgents,
     agents,
+    vault,
+    mcp,
+    mcpRuns,
+    mcpTests,
     projectSkills,
     skillStore,
     skillUpdates,
