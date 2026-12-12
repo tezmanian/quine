@@ -20,6 +20,8 @@ import type { ReviewFeedbackIntake } from "../review-feedback.js";
 import type { RunHistory } from "../run-history.js";
 import { AGENT_ROLE_IDS, defaultEntrySchema, projectAgentSchema, type AgentDefault, type AgentRoleId, type ProjectAgent } from "../agents.js";
 import type { AgentStore } from "../agents.js";
+import type { SkillStore } from "../skill-collection.js";
+import { MAX_SKILL_BYTES, MAX_SKILL_FILES, treeHash, validateSkillTree, fileHash, type SkillFile } from "../skill-validate.js";
 import type { SettingsService } from "../settings.js";
 import {
   EXPORT_FORMAT,
@@ -28,6 +30,7 @@ import {
   MAX_EXPORT_BYTES,
   MAX_IMPORT_UNPACKED_BYTES,
   exportFileSchema,
+  type ExportedSkill,
   type ExportFile,
   type ImportDecisions,
   type ImportRequest,
@@ -92,7 +95,21 @@ export interface ImportPreview {
   users?: { items: PreviewUser[]; authActive: boolean };
   global?: { differences: { key: string; file: string | number | boolean; current: string | number | boolean | null }[]; onlyHere: string[] };
   plugins?: PreviewPlugin[];
+  /** Skills der Sammlung in der Datei (Entscheidung 0036 D) */
+  skills?: PreviewSkill[];
   warnings: string[];
+}
+
+export interface PreviewSkill {
+  name: string;
+  stand: string;
+  /** neu | gleicher Stand (wird übersprungen) | abweichend (würde ein neuer Stand) | ungültig (Prüfung scheitert, nicht übernehmbar) */
+  status: "new" | "same" | "differs" | "invalid";
+  files: number;
+  bytes: number;
+  source: string;
+  /** Bei `invalid` der Grund */
+  problem?: string;
 }
 
 export interface ImportCounts {
@@ -107,13 +124,15 @@ export interface ImportCounts {
   projectSettings: number;
   global: boolean;
   plugins: number;
+  /** Neu übernommene Stände der Skill-Sammlung */
+  skills: number;
   /** Aufgaben und Läufe, die als unterbrochen (`failed`) angekommen sind */
   interruptedTasks: number;
   interruptedRuns: number;
 }
 
 export interface SkippedEntry {
-  kind: "project" | "task" | "plan" | "run" | "user" | "plugin" | "agent";
+  kind: "project" | "task" | "plan" | "run" | "user" | "plugin" | "agent" | "skill";
   id: string;
   reason: string;
 }
@@ -133,6 +152,8 @@ export interface ImportDeps {
   settings: Pick<SettingsService, "exportValues" | "importValues">;
   /** Agenten (Entscheidung 0036); fehlt = Agenten der Datei werden nicht übernommen */
   agents?: Pick<AgentStore, "setDefaults" | "setProjectAgents">;
+  /** Skill-Sammlung (Entscheidung 0036 D); fehlt = Skills der Datei werden nicht übernommen */
+  skills?: Pick<SkillStore, "add" | "has" | "ref">;
   plugins: Pick<PluginAdmin, "exportConfigs" | "importConfigs">;
   history: Pick<RunHistory, "importLines">;
   patches: Pick<PatchStore, "import">;
@@ -256,6 +277,7 @@ const emptyCounts = (): ImportCounts => ({
   projectSettings: 0,
   global: false,
   plugins: 0,
+  skills: 0,
   interruptedTasks: 0,
   interruptedRuns: 0,
 });
@@ -498,6 +520,7 @@ export class ImportService {
         .map(([key, value]) => ({ key, file: value, current: current[key] ?? null }));
       result.global = { differences, onlyHere: Object.keys(current).filter((k) => file.global?.settings[k] === undefined).sort() };
     }
+    if (file.global?.skills !== undefined) result.skills = file.global.skills.map((k) => this.previewSkill(k));
     if (file.plugins !== undefined) {
       const current = deps.plugins.exportConfigs();
       result.plugins = Object.entries(file.plugins).map(([name, config]) => {
@@ -581,6 +604,8 @@ export class ImportService {
     const users = new Set((file.users ?? []).map((u) => u.id));
     for (const id of Object.keys(decisions.users)) if (!users.has(id)) problems.push(`users.${id}: Den Benutzer gibt es in der Datei nicht`);
     if (decisions.global && file.global === undefined) problems.push("global: Die Datei enthält keine globalen Einstellungen");
+    const inFile = new Set((file.global?.skills ?? []).map((k) => k.name));
+    for (const [name, yes] of Object.entries(decisions.skills)) if (yes && !inFile.has(name)) problems.push(`skills.${name}: Den Skill gibt es in der Datei nicht`);
     if (decisions.plugins && file.plugins === undefined) problems.push("plugins: Die Datei enthält keine Plugin-Konfiguration");
     if (problems.length > 0) throw new ApiError(422, "invalid_decisions", `Ungültige Entscheidungen: ${problems[0]}`, problems);
   }
@@ -735,6 +760,7 @@ export class ImportService {
       });
     }
     if (ended.length > 0) await deps.auth?.endSessionsOf(ended);
+    await this.applySkills(file, decisions, actor, counts, skip, warnings);
 
     if (missing.size > 0) warnings.push(`Plugins fehlen auf diesem Server: ${[...missing].sort().join(", ")}. Die Projekte laufen erst, wenn sie geladen sind.`);
     if (counts.interruptedTasks + counts.interruptedRuns > 0) {
@@ -756,6 +782,59 @@ export class ImportService {
     });
     if (incomplete) deps.log.warn("Import: Dateien konnten nicht vollständig geschrieben werden", { von: actor.id });
     return { imported, skipped: skipped.slice(0, MAX_LISTED), skippedTotal: skipped.length, warnings, filesIncomplete: incomplete };
+  }
+
+  /** Baut die Dateien eines Skills aus der Exportdatei und prüft Pfade, Hashes und die Regeln des Uploads; wirft bei jedem Fehler */
+  private skillFiles(k: ExportedSkill): SkillFile[] {
+    if (k.files.length > MAX_SKILL_FILES) throw new Error(`mehr als ${MAX_SKILL_FILES} Dateien`);
+    let bytes = 0;
+    const files: SkillFile[] = k.files.map((f) => {
+      if (!/^[A-Za-z0-9+/]*={0,2}$/.test(f.dataBase64)) throw new Error(`${f.path}: ungültiges Base64`);
+      const data = Buffer.from(f.dataBase64, "base64");
+      bytes += data.length;
+      if (bytes > MAX_SKILL_BYTES) throw new Error(`größer als ${MAX_SKILL_BYTES} Bytes`);
+      if (fileHash(data) !== f.sha256) throw new Error(`${f.path}: Hash der Datei weicht ab`);
+      return { path: f.path, data, mode: (f.mode & 0o111) !== 0 ? 0o755 : 0o644, kind: f.kind ?? "file" };
+    });
+    if (treeHash(files) !== k.hash) throw new Error("Hash des Skills weicht vom Inhalt ab");
+    if (k.stand !== k.hash.slice(0, 16)) throw new Error("Stand passt nicht zum Hash");
+    const check = validateSkillTree(files, { expectedName: k.name });
+    if (!check.ok) throw new Error(check.errors.join("; "));
+    return files;
+  }
+
+  private previewSkill(k: ExportedSkill): PreviewSkill {
+    const base = { name: k.name, stand: k.stand, files: k.files.length, bytes: k.files.reduce((n, f) => n + Math.floor((f.dataBase64.length * 3) / 4), 0), source: k.source };
+    try {
+      this.skillFiles(k);
+    } catch (error) {
+      return { ...base, status: "invalid", problem: firstLine(error instanceof Error ? error.message : String(error)).slice(0, 300) };
+    }
+    const { skills } = this.deps;
+    if (!skills || !skills.has(k.name)) return { ...base, status: "new" };
+    return { ...base, status: skills.has(k.name, k.stand) ? "same" : "differs" };
+  }
+
+  /** Skills der Sammlung: nur mit Entscheidung, jeder einzeln geprüft; ein Fehler bricht den Rest nicht ab */
+  private async applySkills(file: ExportFile, decisions: ImportDecisions, actor: Pick<Actor, "id">, counts: ImportCounts, skip: (kind: SkippedEntry["kind"], id: string, reason: string) => void, warnings: string[]): Promise<void> {
+    const wanted = (file.global?.skills ?? []).filter((k) => decisions.skills[k.name] === true);
+    if (wanted.length === 0) return;
+    const { skills } = this.deps;
+    if (!skills) {
+      warnings.push("Die Skill-Sammlung ist hier nicht verfügbar: Skills wurden nicht übernommen.");
+      for (const k of wanted) skip("skill", k.name, "Sammlung nicht verfügbar");
+      return;
+    }
+    for (const k of wanted) {
+      try {
+        if (skills.has(k.name, k.stand)) continue; // gleicher Stand: nichts zu tun
+        const files = this.skillFiles(k);
+        const result = await skills.add(files, { source: "import", ...(k.git ? { git: k.git } : {}), by: actor.id });
+        if (result.created) counts.skills++;
+      } catch (error) {
+        skip("skill", k.name, firstLine(error instanceof Error ? error.message : String(error)).slice(0, 300));
+      }
+    }
   }
 
   /**

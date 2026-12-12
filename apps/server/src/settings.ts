@@ -188,6 +188,12 @@ export const MAX_SKILLS_LENGTH = 1000;
 /** Gültiger Skill-Name (Ordnername unter `.claude/skills/`); gespiegelt im Worker und im Agent-Plugin */
 export const SKILL_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
+/** Ein Eintrag der Skill-Liste: Name mit optionaler Quelle (`quine:<name>` Sammlung, `repo:<name>` Repo; ohne Präfix gilt Repo vor Sammlung) */
+export function skillRefOf(part: string): { name: string; source?: "quine" | "repo" } {
+  const m = /^(quine|repo):(.*)$/.exec(part);
+  return m ? { name: m[2] as string, source: m[1] as "quine" | "repo" } : { name: part };
+}
+
 /**
  * Form von `skills.<rolle>`: `all`, `none` oder eine Komma-Liste gültiger Skill-Namen. Unbekannte Namen sind erlaubt
  * (der Server kennt das Repo nicht). Liefert die Meldung oder `null`.
@@ -200,7 +206,7 @@ export function validateSkillList(value: string): string | null {
   if (parts.length === 1 && (parts[0] === "all" || parts[0] === "none")) return null;
   for (const part of parts) {
     if (part === "all" || part === "none") return "all und none gelten nur allein";
-    if (!SKILL_NAME.test(part)) return `Ungültiger Skill-Name: ${JSON.stringify(part.slice(0, 40))}`;
+    if (!SKILL_NAME.test(skillRefOf(part).name)) return `Ungültiger Skill-Name: ${JSON.stringify(part.slice(0, 40))}`;
   }
   return null;
 }
