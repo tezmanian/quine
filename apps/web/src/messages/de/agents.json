@@ -160,7 +160,8 @@
       "tokens": "Tokens",
       "cost": "Kosten",
       "incomplete": "Für Läufe ohne Preisangabe fehlen die Kosten (unvollständig).",
-      "window": "Letzte 30 Tage"
+      "window": "Letzte 30 Tage",
+      "overridden": "davon abweichend: {count}"
     },
     "error": {
       "idPattern": "Kennung: 1 bis 40 Zeichen aus a-z, 0-9 und -.",
