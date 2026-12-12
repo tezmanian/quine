@@ -4,7 +4,7 @@
  * Musterlogik wie bei GitHub (angelehnt an .gitignore): ein führender `/` verankert an der Wurzel, ein Muster mit `/` in der Mitte
  * ist ebenfalls verankert, sonst trifft es in jeder Tiefe; ein abschließender `/` trifft nur Verzeichnisse (und alles darin);
  * `*` steht für beliebig viele Zeichen außer `/`, `**` über Verzeichnisgrenzen, `?` für ein Zeichen, `\` maskiert. Pfade werden
- * exakt (mit Groß-/Kleinschreibung) verglichen. Die letzte passende Regel gewinnt. Nicht unterstützt (wie bei GitHub): `!` und
+ * exakt (mit Groß-/Kleinschreibung) verglichen; `docs/*` trifft wie bei GitHub nur Dateien direkt in `docs/`. Die letzte passende Regel gewinnt. Nicht unterstützt (wie bei GitHub): `!` und
  * Zeichenklassen `[...]`; solche Zeilen werden übersprungen und als Hinweis gemeldet.
  *
  * Der Text ist fremd (Repo-Inhalt): Größen- und Anzahlgrenzen, keine Rückschlüsse außer dem, was syntaktisch gültig ist.
@@ -198,8 +198,10 @@ export function matchesPattern(pattern: string, path: string): boolean {
   dirOnly = pattern.endsWith("/") && !pattern.endsWith("\\/");
   const segments = normalized.split("/");
   // Verzeichnisse über der Datei, dann (außer bei Verzeichnismustern) die Datei selbst
+  // Wie bei GitHub (`docs/*` trifft `docs/a.md`, aber nicht `docs/sub/a.md`): endet das Muster auf `/*`, zählt nur der volle Pfad.
+  const first = pattern.endsWith("/*") && !pattern.endsWith("\\/*") ? segments.length : 1;
   const last = dirOnly ? segments.length - 1 : segments.length;
-  for (let n = 1; n <= last; n++) if (entry.test(segments.slice(0, n).join("/"))) return true;
+  for (let n = first; n <= last; n++) if (entry.test(segments.slice(0, n).join("/"))) return true;
   return false;
 }
 

@@ -52,7 +52,7 @@ describe("Zuordnung", () => {
     expect(matchesPattern("docs/", "docs")).toBe(false);
     expect(matchesPattern("/docs/", "a/docs/x.md")).toBe(false);
     expect(matchesPattern("docs/*", "docs/a.md")).toBe(true);
-    expect(matchesPattern("docs/*", "docs/sub/a.md")).toBe(true); // Verzeichnis darunter gehört mit
+    expect(matchesPattern("docs/*", "docs/sub/a.md")).toBe(false); // wie bei GitHub nur direkt in docs/
     expect(matchesPattern("/.github/", ".github/workflows/ci.yml")).toBe(true);
     expect(matchesPattern("/.github/workflows/", ".github/CODEOWNERS")).toBe(false);
   });
