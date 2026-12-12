@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { createReadStream, type ReadStream } from "node:fs";
-import { mkdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Id, Logger } from "@quine/plugin-sdk";
 import { ApiError } from "./errors.js";
@@ -46,14 +46,20 @@ export class PatchStore {
     if (data.byteLength === 0) throw new ApiError(400, "invalid_request", "Der Patch ist leer");
     if (data.byteLength > this.maxBytes) throw new ApiError(413, "patch_too_large", `Der Patch ist größer als ${this.maxBytes} Bytes (QUINE_PATCH_MAX_BYTES)`);
     const dir = this.dir(runId);
-    await mkdir(dir, { recursive: true });
-    const tmp = join(dir, `changes.patch.${randomBytes(6).toString("hex")}.tmp`);
-    try {
-      await writeFile(tmp, data, { mode: 0o600 });
-      await rename(tmp, join(dir, "changes.patch"));
-    } catch (error) {
-      await rm(tmp, { force: true }).catch(() => undefined);
-      throw error;
+    // Ein gleichzeitiges delete() kann den (leeren) Ordner zwischen mkdir und rename entfernen (rmdir);
+    // dann den Ordner neu anlegen und erneut schreiben.
+    for (let attempt = 0; ; attempt++) {
+      await mkdir(dir, { recursive: true });
+      const tmp = join(dir, `changes.patch.${randomBytes(6).toString("hex")}.tmp`);
+      try {
+        await writeFile(tmp, data, { mode: 0o600 });
+        await rename(tmp, join(dir, "changes.patch"));
+        break;
+      } catch (error) {
+        await rm(tmp, { force: true }).catch(() => undefined);
+        if ((error as NodeJS.ErrnoException).code === "ENOENT" && attempt < 20) continue;
+        throw error;
+      }
     }
     this.log.info("Patch gespeichert", { runId, bytes: data.byteLength });
     return { bytes: data.byteLength, createdAt: new Date().toISOString() };
@@ -83,9 +89,10 @@ export class PatchStore {
     return createReadStream(this.file(runId));
   }
 
-  /** Idempotent: Ein fehlender Patch ist kein Fehler. */
+  /** Idempotent: Ein fehlender Patch ist kein Fehler. Der Ordner des Laufs verschwindet mit, wenn er leer ist. */
   async delete(runId: Id): Promise<void> {
     if (!SAFE_ID.test(runId)) return;
     await rm(this.file(runId), { force: true });
+    await rmdir(this.dir(runId)).catch(() => undefined); // nicht leer oder fehlt: bleibt
   }
 }

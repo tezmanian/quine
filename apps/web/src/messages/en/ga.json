@@ -85,6 +85,7 @@
     },
     "patch": {
       "downloadShort": "Download patch",
+      "deleted": "Patch deleted (retention)",
       "download": "Download changes as patch",
       "saved": "({size}, saved on {at})",
       "howBefore": "In the project clone at the state of the default branch: ",
@@ -170,6 +171,7 @@
       "changedFiles": "Changed files ({count}):",
       "title": "Live log",
       "truncated": "The history is truncated (server size limit reached).",
+      "historyDeleted": "History deleted (retention): the log of this run was removed after the retention period.",
       "agent": "Model: {model} · Effort: {effort}",
       "agentDefault": "agent default"
     },

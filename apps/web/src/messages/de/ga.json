@@ -85,6 +85,7 @@
     },
     "patch": {
       "downloadShort": "Patch herunterladen",
+      "deleted": "Patch gelöscht (Aufbewahrung)",
       "download": "Änderungen als Patch herunterladen",
       "saved": "({size}, gesichert am {at})",
       "howBefore": "Im Klon des Projekts auf dem Stand des Standard-Branches: ",
@@ -170,6 +171,7 @@
       "changedFiles": "Geänderte Dateien ({count}):",
       "title": "Live-Log",
       "truncated": "Der Verlauf ist gekürzt (Größengrenze des Servers erreicht).",
+      "historyDeleted": "Verlauf gelöscht (Aufbewahrung): Das Log dieses Laufs wurde nach der Aufbewahrungsfrist entfernt.",
       "agent": "Modell: {model} · Aufwand: {effort}",
       "agentDefault": "Standard des Agents"
     },

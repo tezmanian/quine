@@ -20,6 +20,8 @@ export interface RunHistoryResult {
   events: HistoryEntry[];
   /** Der Verlauf wurde bei der Größengrenze abgeschnitten */
   truncated: boolean;
+  /** Der Verlauf wurde von der Aufbewahrung gelöscht (Marker in `runs-pruned.json`); sonst `false`, auch bei „nie vorhanden“ */
+  deleted: boolean;
 }
 
 const SAFE_ID = /^[A-Za-z0-9_-]{1,100}$/;
@@ -37,6 +39,7 @@ export class RunHistory {
   private readonly chains = new Map<Id, Promise<void>>();
   private madeDir = false;
   private seqLock: Promise<void> = Promise.resolve();
+  private prunedLookup: (runId: Id) => { history: boolean } | undefined = () => undefined;
 
   constructor(
     dataDir: string,
@@ -45,6 +48,26 @@ export class RunHistory {
     private readonly maxBytes: number = RUN_LOG_MAX_BYTES,
   ) {
     this.dir = join(dataDir, "runs");
+  }
+
+  /** Wer „Verlauf gelöscht“ kennt (Marker der Aufbewahrung); ohne Aufruf gilt nichts als gelöscht. */
+  setPrunedLookup(lookup: (runId: Id) => { history: boolean } | undefined): void {
+    this.prunedLookup = lookup;
+  }
+
+  /**
+   * Löscht den Verlauf eines Laufs (Aufbewahrung): wartet auf laufende Schreibvorgänge, leert die Zwischenspeicher und löscht die
+   * Datei. `true`, wenn es eine Datei gab. Ungültige IDs tun nichts.
+   */
+  async deleteRun(runId: Id): Promise<boolean> {
+    if (!SAFE_ID.test(runId)) return false;
+    await this.flush(runId);
+    const existed = (await stat(this.file(runId)).catch(() => undefined)) !== undefined;
+    await rm(this.file(runId), { force: true });
+    this.sizes.delete(runId);
+    this.lastSeq.delete(runId);
+    this.chains.delete(runId);
+    return existed;
   }
 
   private file(runId: Id): string {
@@ -137,9 +160,11 @@ export class RunHistory {
 
   /** Liest den Verlauf eines Laufs; ein Lauf ohne Ereignisse ergibt eine leere Liste. */
   async read(runId: Id): Promise<RunHistoryResult> {
-    if (!SAFE_ID.test(runId)) return { events: [], truncated: false };
+    if (!SAFE_ID.test(runId)) return { events: [], truncated: false, deleted: false };
     await this.flush(runId);
-    return this.readFile(runId);
+    const result = await this.readFile(runId);
+    if (result.events.length === 0 && !result.truncated && this.prunedLookup(runId)?.history) return { ...result, deleted: true };
+    return result;
   }
 
   /**
@@ -188,7 +213,7 @@ export class RunHistory {
     try {
       text = await readFile(this.file(runId), "utf8");
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return { events: [], truncated: false };
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return { events: [], truncated: false, deleted: false };
       throw error;
     }
     const events: HistoryEntry[] = [];
@@ -203,6 +228,6 @@ export class RunHistory {
         // halb geschriebene letzte Zeile (Absturz mitten im Schreiben): überspringen
       }
     }
-    return { events, truncated };
+    return { events, truncated, deleted: false };
   }
 }
