@@ -78,6 +78,8 @@ export const pluginManifestSchema = z
         subagents: z.boolean().optional(),
         /** MCP-Server per HTTP (Entscheidung 0037) */
         mcpHttp: z.boolean().optional(),
+        /** Der Agent kann Bilder lesen (Vorschau je PR: Screenshots im Review) */
+        images: z.boolean().optional(),
       })
       .strict()
       .optional(),

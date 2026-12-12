@@ -76,7 +76,7 @@ describe("Vorschau im Satz der Artefakte", () => {
 
   it("Upload mit falschem Inhalt unter preview/ wird ganz abgelehnt; nichts gespeichert", async () => {
     const { h, claim, runId } = await building();
-    for (const bad of [{ "preview/after/a.png": "kein png" }, { "preview/evil.html": "<script>1</script>" }, { "preview/after/a.svg": "<svg/>" }]) {
+    for (const bad of [{ "preview/after/a.png": "kein png" } as Record<string, string>, { "preview/evil.html": "<script>1</script>" }, { "preview/after/a.svg": "<svg/>" }] as Record<string, string>[]) {
       const res = await upload(h, claim, zipOf({ ...GOOD, ...bad }));
       expect(res.status).toBe(400);
       expect(((await res.json()) as { error: { code: string } }).error.code).toBe("invalid_preview_file");

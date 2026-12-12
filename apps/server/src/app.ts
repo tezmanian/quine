@@ -1396,6 +1396,18 @@ function mountWorker(app: Hono, quine: Quine, token: string): void {
     return c.json(await worker.acceptPatch(c.req.param("id"), lockToken, data));
   });
   // Artefakte eines build-Jobs: ein ZIP als roher Body (application/zip), Token im Header; der Server prüft jeden Eintrag selbst.
+  api.post("/jobs/:id/preview-login", async (c) => {
+    const { lockToken } = await readBody(c, z.object({ lockToken: z.string().min(1) }));
+    const value = await worker.previewLogin(c.req.param("id"), lockToken);
+    c.header("Cache-Control", "no-store");
+    return value === undefined ? c.body(null, 204) : c.json({ value });
+  });
+  api.post("/jobs/:id/preview-images", async (c) => {
+    const { lockToken } = await readBody(c, z.object({ lockToken: z.string().min(1) }));
+    const out = await worker.previewImages(c.req.param("id"), lockToken);
+    c.header("Cache-Control", "no-store");
+    return out.files.length === 0 && out.routes.length === 0 ? c.body(null, 204) : c.json(out);
+  });
   api.post("/jobs/:id/artifacts", async (c) => {
     const lockToken = c.req.header("x-quine-lock-token")?.trim();
     if (!lockToken) throw new ApiError(400, "missing_headers", "Der Header X-Quine-Lock-Token ist Pflicht");
