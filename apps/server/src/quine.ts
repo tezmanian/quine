@@ -44,7 +44,8 @@ import { AgentStore, defaultAgent } from "./agents.js";
 import { ProjectSkills } from "./project-skills.js";
 import { migrateAgents } from "./agent-migration.js";
 import { RunAgentStore, legacyRoleOf, roleForPhase, toAgentOptions, type AgentOptions, type RoleKind } from "./agent-options.js";
-import { Scheduler } from "./scheduler.js";
+import { isOutsideHours, nextOpen } from "./schedule.js";
+import { Scheduler, type JobKind } from "./scheduler.js";
 import { SettingsHistory } from "./settings-history.js";
 import { REGISTRY, SettingsService, type BoolSettingDef, type ChoiceSettingDef, type SettingDef, type StringSettingDef } from "./settings.js";
 import { TaskService } from "./task-service.js";
@@ -557,6 +558,14 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   const pausedDef = REGISTRY.find((e): e is BoolSettingDef => e.key === "project.paused" && e.type === "bool");
   const isPaused = (projectId: string): boolean => (pausedDef ? settings.resolve(pausedDef, projectId).value : false);
   scheduler.setIsPaused(isPaused);
+  // `schedule.*`: außerhalb der Betriebszeit keine neuen Jobs der gewählten Phasen (Scheduler und `WorkerService.claim`).
+  scheduler.setIsClosed((projectId, kind) => isOutsideHours(settings.scheduleOf(projectId), kind, now()));
+  const outsideHours = (projectId: string, kind: JobKind): { next?: Date } | undefined => {
+    const config = settings.scheduleOf(projectId);
+    if (!isOutsideHours(config, kind, now())) return undefined;
+    const next = nextOpen(config.windows, config.timezone, now());
+    return next ? { next } : {};
+  };
   // Pause einzelner Aufgaben: server-eigene Datei, weil `Task`/`TaskStatus` im SDK nicht erweitert werden (inbox/2026-12-10-aufgabenpause-speicher.md)
   const taskPauses = new TaskPauseStore({ dataDir: config.dataDir, log, now });
   await taskPauses.load();
@@ -593,7 +602,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   bus.on("task.status", (event) => void clarifications.onStatus(event.taskId, event.status).catch((error: unknown) => reportError(error, "clarifications")));
   scheduler.setLearnerSource(learning);
   scheduler.setAnswererSource(clarifications);
-  const worker = new WorkerService({ uow, scheduler, planReviews, learning, clarifications, runUsage, paused: isPaused, allowedWorkers, taskPaused: (id) => taskPauses.isPaused(id), workflow, config, pullRequests, history, patches, ci, fixes: conflicts, decisions, agentOptions, runAgents, projectSkills, review: reviewAgent, now, log });
+  const worker = new WorkerService({ uow, scheduler, planReviews, learning, clarifications, runUsage, paused: isPaused, outsideHours, allowedWorkers, taskPaused: (id) => taskPauses.isPaused(id), workflow, config, pullRequests, history, patches, ci, fixes: conflicts, decisions, agentOptions, runAgents, projectSkills, review: reviewAgent, now, log });
   pullRequests.setWorker(worker);
   const ignoreLog = new DependencyIgnoreLog({ dataDir: config.dataDir, log });
   const tasks = new TaskService({ uow, workflow, worker, scm, trackers, log, now, ignoreLog, pauses: taskPauses, archive: taskArchive, learning: learningEvents, autoTriage: options.autoTriage ?? true });
