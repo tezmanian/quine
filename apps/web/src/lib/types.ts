@@ -926,3 +926,24 @@ export interface AuditPageView {
   /** Cursor für die nächste Seite; fehlt, wenn es keine gibt */
   next?: string;
 }
+
+/** Statistik einer Stufe (`GET /api/projects/:id/stage-stats`); Zeiten in ms, Kosten in USD (Schätzung zum API-Preis) */
+export interface StageStatView {
+  stage: string;
+  count: number;
+  succeeded: number;
+  failed: number;
+  /** 0–1; `null` ohne Läufe */
+  successRate: number | null;
+  medianMs: number | null;
+  p90Ms: number | null;
+  /** `null`: kein Lauf mit Kostenangabe */
+  costUsd: number | null;
+  incomplete: boolean;
+  flags: { lowSuccess: boolean; slow: boolean };
+}
+export interface StageStatsView {
+  projectId: string;
+  days: number;
+  stages: StageStatView[];
+}

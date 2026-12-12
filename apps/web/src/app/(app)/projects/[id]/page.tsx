@@ -13,6 +13,7 @@ import { ProjectMembers } from "@/components/project-members";
 import { NotificationsBoard } from "@/components/notifications-board";
 import { NoPermission } from "@/components/no-permission";
 import { ProjectUsage } from "@/components/project-usage";
+import { ProjectStageStats } from "@/components/project-stage-stats";
 import { LearningImpactCard } from "@/components/learning-impact";
 import { ReviewStatsCard } from "@/components/review-stats";
 import { MainRedBanner } from "@/components/auto-merge-hint";
@@ -190,6 +191,7 @@ async function Overview({ projectId, project, query }: { projectId: string; proj
         </CardContent>
       </Card>
       <ProjectUsage projectId={projectId} />
+      <ProjectStageStats projectId={projectId} />
       <LearningImpactCard overview={learning} />
       <ReviewStatsCard stats={reviewStats} />
       <FlakyTestsCard entries={flaky} />

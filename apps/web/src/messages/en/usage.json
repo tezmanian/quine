@@ -38,5 +38,23 @@
       "review": "Review",
       "learner": "Learning run"
     }
+  },
+  "stageStats": {
+    "title": "Statistics per stage",
+    "description": "Finished runs per stage: count, success rate, typical duration (median and 90th percentile) and cost. Costs are estimates at API prices and only included where reported.",
+    "window": "Last {days} days",
+    "stage": "Stage",
+    "count": "Count",
+    "successRate": "Success rate",
+    "median": "Median",
+    "p90": "90th pct.",
+    "cost": "Cost",
+    "none": "–",
+    "incomplete": "incomplete",
+    "loadError": "The statistics could not be loaded.",
+    "empty": "No finished runs in this period.",
+    "flagLowSuccess": "Notable: low success rate",
+    "flagSlow": "Notable: unusually long duration",
+    "note": "Stages are flagged when the success rate is below 70 % or 15 points below the 30-day value, or when the duration varies widely or has grown (from 5 or 3 runs). Cancelled and paused runs are not counted."
   }
 }
