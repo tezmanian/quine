@@ -724,3 +724,10 @@ export interface VersionInfo {
 export type AgentSkillsCheck = { available: string[]; missing: string[]; known: boolean; checkedAt?: string };
 /** Vom Worker gemeldete Skill-Ordner und -Namen des Projekts (`GET /api/projects/:id/agents`, Feld `skillSources`) */
 export type ProjectSkillSources = { paths: string[]; names: string[] };
+
+/** Trefferquote der Reviews (`GET /api/projects/:id/review-stats`, Entscheidung 0033) */
+export interface ReviewStatsOverview {
+  projectId: string;
+  weeks: { week: string; reviews: number; findings: { important: number; minor: number }; adopted: number; ignored: number; missed: number }[];
+  agents: { agentId: string; name: string; reviews: number; findings: { important: number; minor: number }; adopted: number; missed: number; hitRate?: number }[];
+}
