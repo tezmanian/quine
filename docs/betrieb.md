@@ -249,6 +249,25 @@ docker compose ps                 # Zustand und Healthchecks
 - MCP-Zugang für Claude (Abschnitt 6c): eigener Port nur für `/mcp`, nicht veröffentlicht; persönliche API-Tokens statt `QUINE_UI_TOKEN`.
 - Keine Secrets ins Repo: `deploy/.env` ist durch `.gitignore` ausgeschlossen.
 
+## 6d. Konten im Ticket: gemeinsames Konto oder eigenes Bot-Konto
+
+Quine erkennt seine eigenen Kommentare an der Markierung (`<!-- quine:… -->`) und merkt sich das Konto, mit dem es die Rückfrage geschrieben hat (`ownLogins`). Kommentare dieses Kontos zählen standardmäßig nie als Antwort, Widerspruch oder Befehl. Schreiben Betreiber und Quine mit demselben Token, bleiben Antworten des Betreibers deshalb unbeachtet (die Aufgabe bleibt in „Rückfrage“; die Web-UI zeigt „N Kommentar(e) vom eigenen Konto ignoriert“). Zwei Wege:
+
+### A. Gemeinsames Konto (`tickets.sharedAccount`)
+
+- Einstellung je Projekt `tickets.sharedAccount` (Abschnitt „Planung“, Standard **aus**) einschalten. Dann gilt ein Kommentar des eigenen Kontos als menschlich, **wenn er keine Quine-Markierung trägt**. Alle Kommentare, die Quine schreibt, tragen sie. Ein Kommentar mit Markierung zählt nie, auch nicht, wenn jemand die Zeile abschreibt.
+- Wirkt für Antworten auf Rückfragen, Widersprüche (Modus `auto`), `/quine weiter` und `/quine abbrechen`. `/quine`-Aufträge im Pull Request, Ablehnungsgründe und Hinweise bei der Freigabe prüfen das eigene Konto nicht und hängen nur an der Markierung und an `approvers`.
+- Die Rechte bleiben: Das Konto muss in `requesters` oder `approvers` des Tracker-Plugins stehen (bzw. ein Konto in Quine mit dem Recht `task.answer` haben, Entscheidung 0038), sonst zählt der Kommentar nur als „ungeprüft“.
+- Risiko: Jeder, der den Token benutzt, schreibt als Mensch. Die Markierung ist die einzige Trennung. Änderungen der Einstellung stehen im Audit-Log (`project.settings`, mit dem Schlüssel, ohne Wert).
+
+### B. Eigenes Bot-Konto für Quine (empfohlen)
+
+- Für Quine ein eigenes Konto anlegen (GitHub-Bot-Konto, als normales Konto mit Zugriff auf das Repo, oder eine GitHub App) und dessen Token als `GITHUB_TOKEN` eintragen. Mindestrechte (fein granuliert): Contents, Pull requests und Issues je „Read and write“.
+- Der Betreiber schreibt und vergibt Labels mit seinem eigenen Konto. `ownLogins` erkennt dann nur das Bot-Konto; der Kommentar des Betreibers zählt ohne die Einstellung, sofern sein Login in `requesters`/`approvers` steht (oder er ein Konto mit `task.answer` hat). Freigaben per Label vom Betreiber bleiben gültig: Sie laufen über `approvers`, nicht über das Konto von Quine.
+- Bei einer GitHub App endet der Login auf `[bot]`; solche Konten zählen ohnehin nie als Antwort. Weitere Bot-Konten (z. B. CI) trägt man in `botLogins` des Tracker-Plugins ein.
+- SCM- und Tracker-Plugin lesen beide das Secret `GITHUB_TOKEN` (je Plugin dasselbe Secret, `permissions.secrets` im Manifest). Heute teilen sie sich also einen Token; getrennte Token je Plugin sind nicht vorgesehen (Vorschlag in `inbox/`).
+- Branch-Schutz: Merge und Push laufen als Inhaber des Tokens. Verlangt der Schutz eine Genehmigung „von jemand anderem“, ist das mit einem Bot-Konto erfüllt, mit einem gemeinsamen Konto nicht.
+
 ## 6b. Anmeldung mit eigenen Benutzern (auth-local)
 
 Für Umgebungen ohne GitHub (Entscheidung 0023). Das Plugin hat keine Secrets und wird deshalb nur aktiv, wenn es eingeschaltet ist: in `<QUINE_DATA_DIR>/plugins.json` (oder über die Plugin-Seite der Web-UI)
