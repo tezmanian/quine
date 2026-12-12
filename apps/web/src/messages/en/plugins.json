@@ -36,6 +36,51 @@
     "firstAdminLogin": "Admin login",
     "firstAdminPassword": "Password (at least 12 characters)",
     "firstAdminConfirm": "Repeat password",
-    "bootstrapSteps": "Admin first, then the plugin: 1. Set QUINE_BOOTSTRAP_ADMIN=<login> in the server environment. 2. Restart the server; the one-time password is printed on the console. 3. Then switch the plugin on and restart."
+    "bootstrapSteps": "Admin first, then the plugin: 1. Set QUINE_BOOTSTRAP_ADMIN=<login> in the server environment. 2. Restart the server; the one-time password is printed on the console. 3. Then switch the plugin on and restart.",
+    "back": "← All plugins",
+    "settingsTitle": "Settings",
+    "yes": "yes",
+    "no": "no",
+    "edit": "Edit",
+    "view": "View",
+    "empty": "No plugins found.",
+    "secretsAllSet": "all set",
+    "secretsMissing": "{n} missing",
+    "hint": {
+      "restart": "restart required",
+      "loadError": "load error"
+    },
+    "col": {
+      "name": "Name",
+      "point": "Extension point",
+      "version": "Version",
+      "status": "Status",
+      "enabled": "Enabled",
+      "secrets": "Secrets",
+      "hints": "Notes",
+      "action": "Action"
+    },
+    "filter": {
+      "aria": "Filter plugins",
+      "search": "Search",
+      "searchPlaceholder": "Name …",
+      "all": "all"
+    },
+    "sort": {
+      "label": "Sort by",
+      "name": "Name",
+      "extensionPoint": "Extension point",
+      "status": "Status",
+      "asc": "ascending",
+      "desc": "descending"
+    },
+    "history": {
+      "title": "Recent changes",
+      "empty": "No changes recorded yet.",
+      "action": {
+        "configure": "Configuration saved",
+        "firstAdmin": "First admin created"
+      }
+    }
   }
 }
