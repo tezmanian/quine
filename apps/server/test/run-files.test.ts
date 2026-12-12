@@ -32,6 +32,32 @@ describe("scanRunFiles", () => {
   });
 });
 
+describe("scanRunFiles: Artefakte", () => {
+  it("zählt reguläre Dateien in artifacts/ (auch verschachtelt) mit, Symlinks nicht", async () => {
+    const d = dir();
+    const base = join(d, "runs", "r1", "artifacts");
+    mkdirSync(join(base, "sub"), { recursive: true });
+    writeFileSync(join(d, "runs", "r1", "changes.patch"), "p".repeat(10));
+    writeFileSync(join(base, "a.txt"), "a".repeat(100));
+    writeFileSync(join(base, "sub", "b.txt"), "b".repeat(200));
+    mkdirSync(join(d, "outside"));
+    writeFileSync(join(d, "outside", "big.txt"), "x".repeat(5000));
+    symlinkSync(join(d, "outside", "big.txt"), join(base, "link.txt"));
+    symlinkSync(join(d, "outside"), join(base, "dirlink"));
+    expect((await scanRunFiles(d)).get("r1")?.bytes).toBe(310);
+  });
+
+  it("deleteRunFiles: Marker artifacts nur, wenn es Artefakte gab", async () => {
+    const d = dir();
+    const pruned = new PrunedStore({ dataDir: d, log });
+    const kinds: RunFileKind[] = [{ name: "artifacts", remove: async (id) => id === "r1" }];
+    expect(await deleteRunFiles("r1", kinds, pruned, "retention", NOW)).toEqual({ deleted: true, history: false, patch: false, artifacts: true });
+    expect(pruned.get("r1")).toMatchObject({ artifacts: true, history: false });
+    expect(await deleteRunFiles("r2", kinds, pruned, "retention", NOW)).toMatchObject({ deleted: false });
+    expect(pruned.get("r2")).toBeUndefined();
+  });
+});
+
 describe("deleteRunFiles", () => {
   it("löscht Verlauf und Patch samt Ordner, setzt den Marker; ungültige ID tut nichts", async () => {
     const d = dir();
@@ -46,16 +72,16 @@ describe("deleteRunFiles", () => {
       { name: "patch", remove: async (id) => { const had = (await patches.info(id)) !== null; await patches.delete(id); return had; } },
     ];
     expect((await history.read("r1")).deleted).toBe(false);
-    expect(await deleteRunFiles("r1", kinds, pruned, "size", NOW)).toEqual({ deleted: true, history: true, patch: true });
+    expect(await deleteRunFiles("r1", kinds, pruned, "size", NOW)).toEqual({ deleted: true, history: true, patch: true, artifacts: false });
     expect(existsSync(join(d, "runs", "r1.jsonl"))).toBe(false);
     expect(existsSync(join(d, "runs", "r1"))).toBe(false);
     expect(pruned.get("r1")).toEqual({ at: "2026-12-11T10:00:00.000Z", reason: "size", history: true, patch: true });
     expect(await history.read("r1")).toMatchObject({ events: [], deleted: true });
     expect(JSON.parse(readFileSync(join(d, "runs-pruned.json"), "utf8")).r1.reason).toBe("size");
     // zweites Mal: nichts mehr zu löschen, Marker bleibt
-    expect(await deleteRunFiles("r1", kinds, pruned, "retention", NOW)).toEqual({ deleted: false, history: false, patch: false });
+    expect(await deleteRunFiles("r1", kinds, pruned, "retention", NOW)).toEqual({ deleted: false, history: false, patch: false, artifacts: false });
     expect(pruned.get("r1")?.reason).toBe("size");
-    expect(await deleteRunFiles("../x", kinds, pruned, "size", NOW)).toEqual({ deleted: false, history: false, patch: false });
+    expect(await deleteRunFiles("../x", kinds, pruned, "size", NOW)).toEqual({ deleted: false, history: false, patch: false, artifacts: false });
     expect(pruned.get("../x")).toBeUndefined();
   });
 
