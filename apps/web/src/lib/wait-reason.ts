@@ -13,7 +13,10 @@ export function waitReasonText({ t, format }: I18nCtx, reason: WaitReason, title
     case "paused-project":
     case "paused-task":
     case "no-worker":
+    case "variants-review":
       return t(`queue.reason.${reason.code}`);
+    case "planner-variants":
+      return t("queue.reason.planner-variants", { number: reason.params.number, of: reason.params.of });
     case "worker-not-assigned":
       return t("queue.reason.worker-not-assigned", { workers: reason.params.allowed.join(", ") });
     case "project-limit":

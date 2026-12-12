@@ -83,6 +83,8 @@ export type WaitReason =
   | { code: "agent-limit"; params: { until?: string } }
   | { code: "dependency-open"; params: { dependencies: { id: string; title: string; status: string }[] } }
   | { code: "external-blocker"; params: { blockers: string[] } }
+  | { code: "planner-variants"; params: { number: number; of: number } }
+  | { code: "variants-review"; params: Record<string, never> }
   | { code: "no-worker-free"; params: { workers: { workerId: string; capacity: number; busyWith: { taskId: string; runId: string; kind: string }[] }[] } };
 
 export interface QueueEntry {
@@ -563,7 +565,8 @@ export type UiActionName =
   | "manageUsers"
   | "transferData"
   | "manageSkills"
-  | "viewSystem";
+  | "viewSystem"
+  | "viewAudit";
 
 /** Wer ich bin (`GET /api/me`); ohne auth-Plugin `system`/`admin`. */
 export interface MeView {
@@ -769,6 +772,8 @@ export interface PlanReviewFinding {
 
 export interface PlanReviewEntry {
   round: number;
+  /** Variante (ab 1) im Variantenmodus (mehrere Planer); fehlt oder 0 = der eine Plan */
+  variant?: number;
   critic: number;
   /** Schwerpunkt des Prüfers (Name der Datei oder Standard-Schwerpunkt) */
   focus?: string;
@@ -793,6 +798,25 @@ export interface PlanReviewView {
   outcome?: "accepted" | "auto-approved" | "human";
   humanReasons: string[];
   reviews: PlanReviewEntry[];
+  /** Nur im Variantenmodus (mehrere Planer, Entscheidung 0036 C): alle Varianten, nach Rang sortiert, sobald bewertet */
+  variants?: PlanVariant[];
+}
+
+/** Eine Variante der Planer; `planId` wird bei der Freigabe zur Plan-ID; `variant` ist die Nummer in `reviews[].variant` */
+export interface PlanVariant {
+  planId: string;
+  variant: number;
+  number: number;
+  agent: string;
+  name: string;
+  focus: string;
+  plan: { summary: string; steps: string[]; files: string[]; tests: string[]; risks: string[] };
+  rank?: number;
+  /** Durchschnitt der Punkte (fehlende Bewertung = 0) */
+  score?: number;
+  passed?: boolean;
+  /** Die Variante, die zur Freigabe steht (oder freigegeben wurde) */
+  chosen: boolean;
 }
 
 /** Antwort von `GET /api/system/version` (nur admin): Stand von Server und Workern und der Vergleich mit main */
@@ -862,4 +886,34 @@ export interface CockpitView {
   recentlyMerged: CockpitSection<CockpitMerged>;
   today: { merged: number; failed: number; apiCost: { costUsd: number; runs: number; incomplete: boolean } };
   workers: { slots: number; busy: number; reachable: number; total: number };
+}
+
+/** Akteur eines Audit-Eintrags (`GET /api/audit`, Server: `apps/server/src/audit-log.ts`) */
+export interface AuditActorView {
+  kind: "user" | "token" | "ticket" | "system";
+  id: string;
+  name: string;
+  tokenId?: string;
+}
+
+/** Ein Eintrag des Audit-Logs: wer hat was geändert oder ausgelöst */
+export interface AuditEntryView {
+  id: string;
+  at: string;
+  actor: AuditActorView;
+  /** Stabiler Schlüssel wie `task.cancel` */
+  action: string;
+  projectId?: string;
+  target: { type: string; id: string };
+  result: "ok" | "denied" | "failed";
+  status?: number;
+  code?: string;
+  /** Nur Namen von Feldern und Längen, nie Werte */
+  detail?: string;
+}
+
+export interface AuditPageView {
+  entries: AuditEntryView[];
+  /** Cursor für die nächste Seite; fehlt, wenn es keine gibt */
+  next?: string;
 }

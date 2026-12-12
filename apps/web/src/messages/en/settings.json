@@ -32,6 +32,10 @@
       "label": "Upper limit of the runs/ folder (MB)",
       "description": "If the folder with the run files is larger, Quine deletes the oldest finished runs first until it is below the limit, and warns in the log. Runs in progress are always kept. 0 turns the limit off."
     },
+    "audit_retentionDays": {
+      "label": "Keep audit log (days)",
+      "description": "Quine deletes audit log entries older than this many days (once after the start, then every 24 hours). The log contains names and logins; shorter periods are better for privacy."
+    },
     "checks_mode": {
       "label": "Checks before the push",
       "description": "No local checks: the agent runs no tests and no typecheck, CI does the checking (fast, more red pull requests). Agent checks itself (default): the agent runs the tests of the changed packages, as described in AGENTS.md. Worker enforces checks: like \"Agent checks itself\"; in addition, after the run the worker executes the check command in the sandbox, has the agent fix failures, and does not push if it stays red. Applies to build and CI repair, not to plan and review.",
@@ -148,6 +152,10 @@
       "runs": {
         "title": "Run retention",
         "description": "How long Quine keeps the history (log), patch and file entries of finished runs. The run row in the database stays; a daily job deletes only the files."
+      },
+      "audit": {
+        "title": "Audit log",
+        "description": "Who changed or triggered what. Quine never stores values of secrets; a daily job deletes entries after the retention period."
       },
       "checks": {
         "title": "Checks before the push",
@@ -320,6 +328,23 @@
     "conflicts_autoResolve": {
       "label": "Resolve merge conflicts automatically",
       "description": "On (default): if Quine's pull request cannot be merged because it conflicts with the target branch, Quine merges the target branch into the PR branch; an agent resolves only the conflicting parts. The push is made without force, with exactly one merge commit. Off: Quine leaves conflicts alone."
+    },
+    "review_runTests": {
+      "label": "Run tests in review",
+      "description": "Off (default): the review agent only reads. Tests of changed packages: the worker also prepares the sandbox in review (sandbox.setupCommand, regardless of “Setup in phases”) and runs pnpm --filter \"...[origin/<base>]\" test. Custom command: the worker runs “Review test command”. The result goes to the review agent and appears in the checklist (behavior). Runs only in the sandbox, without credentials. The review agent may then run its own short check scripts in a temporary folder outside the working tree. This makes every review longer.",
+      "options": {
+        "off": "Off",
+        "changed": "Tests of changed packages",
+        "custom": "Custom command"
+      }
+    },
+    "review_testCommand": {
+      "label": "Review test command",
+      "description": "Shell command for “Run tests in review” = Custom command, e.g. pytest -q. Empty: same as Off. Runs only in the sandbox, without credentials."
+    },
+    "review_testTimeoutMinutes": {
+      "label": "Review test time limit (minutes)",
+      "description": "If the test run in review takes longer, the worker stops it and the result reads “time limit reached”. Stored in minutes."
     },
     "review_fixRounds": {
       "label": "Fix rounds after review",

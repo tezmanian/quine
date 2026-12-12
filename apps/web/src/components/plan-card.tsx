@@ -15,6 +15,8 @@ import { displayUser } from "@/lib/user-names";
 import type { Plan, PlanReviewView, UserName } from "@/lib/types";
 import { FormFeedback } from "./form-feedback";
 import { PlanReviewPanel } from "./plan-review-panel";
+import { PlanVariantsPanel } from "./plan-variants-panel";
+import { hasVariants } from "@/lib/plan-review";
 
 function List({ title, items, mono, numbered }: { title: string; items: string[]; mono?: boolean; numbered?: boolean }) {
   if (items.length === 0) return null;
@@ -68,7 +70,7 @@ export function PlanCard({ taskId, plan, number, createdAt, status, sourceKind, 
         </span>
       </header>
       <PlanBody plan={plan} />
-      {review && <PlanReviewPanel review={review} />}
+      {review && (hasVariants(review) ? <PlanVariantsPanel taskId={taskId} planId={plan.id} status={status} decided={plan.approval !== undefined} review={review} /> : <PlanReviewPanel review={review} />)}
       {plan.approval && (
         <p className="text-sm">
           <Badge variant={plan.approval.decision === "approved" ? "success" : "destructive"}>{plan.approval.decision === "approved" ? t("ga.plan.approved") : t("ga.plan.rejected")}</Badge>
