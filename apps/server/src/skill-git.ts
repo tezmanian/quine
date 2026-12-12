@@ -76,16 +76,17 @@ export interface GitDeps {
 
 function git(args: string[], cwd: string, timeoutMs: number, input?: Buffer, maxBuffer = MAX_SKILL_BYTES + 1024 * 1024): Promise<Buffer> {
   return new Promise((resolve, reject) => {
-    const child = execFile(
+    const run = execFile as unknown as (file: string, args: string[], options: object, cb: (error: Error | null, stdout: Buffer | string, stderr: Buffer | string) => void) => { stdin?: { end(data: Buffer): void } | null };
+    const child = run(
       "git",
       ["-c", "protocol.allow=never", "-c", "protocol.https.allow=always", "-c", "protocol.file.allow=never", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", ...args],
       {
         cwd, timeout: timeoutMs, maxBuffer, encoding: "buffer", killSignal: "SIGKILL",
         env: { PATH: process.env.PATH ?? "", HOME: cwd, GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_ASKPASS: "/bin/true", LC_ALL: "C" },
       },
-      (error, stdout, stderr) => {
+      (error: Error | null, stdout: Buffer | string, stderr: Buffer | string) => {
         if (error) reject(new Error(`git ${args[0]} fehlgeschlagen: ${stderr.toString("utf8").split("\n")[0]?.slice(0, 200) ?? ""}`));
-        else resolve(stdout);
+        else resolve(Buffer.from(stdout));
       },
     );
     if (input) child.stdin?.end(input);

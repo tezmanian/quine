@@ -253,7 +253,7 @@ describe("skills.paths: mehrere Ordner", () => {
 describe("Skill-Sammlung im Worker (Entscheidung 0036, Baustein D)", () => {
   const sha = (b: Buffer | string) => createHash("sha256").update(b).digest("hex");
   const mkSkill = (name: string, extra: Record<string, { text: string; exec?: boolean }> = {}) => {
-    const all = { "SKILL.md": { text: `---\nname: ${name}\ndescription: d\n---\n` }, ...extra };
+    const all: Record<string, { text: string; exec?: boolean }> = { "SKILL.md": { text: `---\nname: ${name}\ndescription: d\n---\n` }, ...extra };
     const files = Object.entries(all).map(([path, v]) => ({ path, sha256: sha(v.text), exec: v.exec === true, data: Buffer.from(v.text).toString("base64") }));
     const ref = { name, stand: "0123456789abcdef", hash: collectionTreeHash(files) };
     return { ref, download: { ...ref, files } as SkillDownload };
