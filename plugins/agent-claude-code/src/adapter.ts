@@ -1,5 +1,6 @@
 import type { AgentAdapter, AgentEvent, AgentTask, Id, Logger, SpawnedProcess, Workspace } from "@quine/plugin-sdk";
-import { ArgumentError, buildClaudeArgs, buildEnv, isUuid, mcpConfigJson } from "./args.js";
+import { ArgumentError, READ_TOOLS_MARKER, buildClaudeArgs, buildEnv, isUuid, mcpConfigJson } from "./args.js";
+import { probeMcpTools, type McpProbeResult } from "./mcp-probe.js";
 import { prepareSkills } from "./skills.js";
 import { StreamTranslator } from "./translate.js";
 
@@ -85,7 +86,8 @@ export class ClaudeCodeAdapter implements AgentAdapter {
       if (token === undefined || token === "") {
         return void (yield failed(`${TOKEN_SECRET} ist nicht gesetzt (claude setup-token, Ablage in QUINE_DATA_DIR/.env)`));
       }
-      redact = (text) => scrub(text, token);
+      const mcpSecrets = secretValuesOf(task.mcpServers);
+      redact = (text) => scrubAll(scrub(text, token), mcpSecrets);
 
       configDir = await makeConfigDir(ws);
       const servers = Object.keys(task.mcpServers).length;
@@ -97,7 +99,17 @@ export class ClaudeCodeAdapter implements AgentAdapter {
       for (const note of skills.notes) yield { type: "message", text: `Skills: ${redact(note)}` };
       if (entry.cancelled) return void (yield failed("Lauf abgebrochen"));
 
-      const args = buildClaudeArgs(task, mcpConfig, skills.args);
+      // `read`: Werkzeuge mit readOnlyHint per tools/list vorab ermitteln; ist die Liste nicht ermittelbar, wird nichts freigegeben (fail closed)
+      const readOnly: Record<string, string[]> = {};
+      for (const [name, server] of Object.entries(task.mcpServers)) {
+        if (!server.tools?.includes(READ_TOOLS_MARKER)) continue;
+        const probe = await this.listMcpTools(server, ws, redact);
+        if (probe.ok) readOnly[name] = probe.tools.filter((t) => t.readOnly).map((t) => t.name);
+        else yield { type: "message", text: `MCP ${name}: Werkzeugliste nicht ermittelbar, keine Werkzeuge freigegeben (${probe.error})` };
+      }
+      if (entry.cancelled) return void (yield failed("Lauf abgebrochen"));
+
+      const args = buildClaudeArgs(task, mcpConfig, skills.args, readOnly);
       this.log.info("Claude-Code-Lauf startet", { runId: task.runId, phase: task.phase, mcpServers: servers, model: task.model, effort: task.effort, skills: task.skills?.mode, skillNames: skills.args?.names?.length });
       proc = ws.spawn(["claude", ...args], { env: buildEnv(token, configDir), stdin: task.prompt, timeoutMs: this.timeoutMs });
       entry.proc = proc;
@@ -122,6 +134,15 @@ export class ClaudeCodeAdapter implements AgentAdapter {
       if (proc) await proc.kill().catch(() => undefined);
       if (configDir) await ws.exec(["rm", "-rf", "--", configDir], { timeoutMs: 30_000 }).catch(() => undefined);
     }
+  }
+
+  /**
+   * Listet die Werkzeuge eines MCP-Servers (initialize + tools/list) in der Sandbox, ohne Agent-Lauf und ohne Modellkosten (Testaufruf, Entscheidung 0037).
+   * Wirft nie; Fehler stehen im Ergebnis (gekürzt, ohne Geheimnisse).
+   */
+  async listMcpTools(server: AgentTask["mcpServers"][string], ws: Workspace, redact?: (text: string) => string, timeoutMs = 30_000): Promise<McpProbeResult> {
+    const secrets = secretValuesOf({ x: server });
+    return probeMcpTools(ws, server, { timeoutMs, redact: (t) => scrubAll(redact ? redact(t) : t, secrets) });
   }
 
   /** Beendet den laufenden Prozess über `kill()` (SIGTERM, nach 5 s SIGKILL); `run` meldet danach `done` mit `ok: false`. */
@@ -160,5 +181,25 @@ async function writeMcpConfig(ws: Workspace, dir: string, json: string): Promise
 export function scrub(text: string, token: string | undefined): string {
   let out = token === undefined || token === "" ? text : text.split(token).join("***");
   out = out.replace(/sk-ant-[A-Za-z0-9_-]{8,}/g, "***");
+  return out;
+}
+
+/** Werte aus Umgebung und Kopfzeilen der MCP-Server, die aus Text nach außen verschwinden müssen (kurze Werte wie "1" bleiben) */
+function secretValuesOf(servers: AgentTask["mcpServers"]): string[] {
+  const out = new Set<string>();
+  for (const server of Object.values(servers)) {
+    const values = server.kind === "http" ? Object.values(server.headers ?? {}) : Object.values(server.env ?? {});
+    for (const v of values) {
+      if (v.length >= 8) out.add(v);
+      const bearer = /^(?:Bearer|Basic|Token)\s+(.+)$/i.exec(v);
+      if (bearer?.[1] !== undefined && bearer[1].length >= 8) out.add(bearer[1]);
+    }
+  }
+  return [...out].sort((x, y) => y.length - x.length);
+}
+
+function scrubAll(text: string, values: readonly string[]): string {
+  let out = text;
+  for (const v of values) out = out.split(v).join("***");
   return out;
 }

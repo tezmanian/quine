@@ -45,6 +45,9 @@ const clip = (s: string, n = 200): string => (s.length > n ? `${s.slice(0, n - 1
 
 /** Kurzbeschreibung eines Werkzeugaufrufs für das Live-Log; URLs nur mit Host (Parameter können Tokens enthalten). */
 export function describeCall(tool: string, input: unknown): string {
+  // MCP-Aufrufe (Entscheidung 0037): nur Server und Werkzeug, nie Argumente
+  const mcp = /^mcp__([A-Za-z0-9_-]+?)__(.+)$/.exec(tool);
+  if (mcp !== null) return `MCP ${mcp[1]}/${mcp[2]}`;
   const i = asRecord(input);
   const first = (...keys: string[]): string | undefined => {
     for (const k of keys) if (typeof i[k] === "string" && i[k] !== "") return i[k] as string;
