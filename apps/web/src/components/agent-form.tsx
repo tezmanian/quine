@@ -134,6 +134,11 @@ export function SkillsInfo({ agent, skills, repoNames }: { agent?: AgentView | u
               <Badge variant={e.status === "missing" ? "destructive" : e.status === "available" ? "success" : "outline"}>
                 {e.name} · {t(`agents.skills.source.${e.source}`)} · {t(`agents.skills.status.${e.status}`)}
               </Badge>
+              {e.conflict === true && (
+                <span className="ml-1 text-xs text-muted-foreground" data-testid={`skill-conflict-${e.name}`}>
+                  {t("agents.skills.conflict")}
+                </span>
+              )}
             </li>
           ))}
         </ul>
@@ -174,6 +179,12 @@ function UsageBlock({ agent }: { agent: AgentView }) {
           <>
             <dt className="text-muted-foreground">{t("agents.usage.cost")}</dt>
             <dd>{u.costUsd.toFixed(2)} USD</dd>
+          </>
+        )}
+        {u.overridden !== undefined && u.overridden > 0 && (
+          <>
+            <dt className="text-muted-foreground">{t("agents.usage.overridden", { count: u.overridden })}</dt>
+            <dd data-testid="agent-usage-overridden">{u.overridden}</dd>
           </>
         )}
       </dl>

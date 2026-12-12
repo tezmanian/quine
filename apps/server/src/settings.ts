@@ -104,6 +104,7 @@ export const SECTIONS: readonly SettingsSectionDef[] = [
   },
   { id: "snapshot", title: "Sicherung", description: "Zwischenstände laufender Aufgaben sichern, damit nach einem Abbruch nichts verloren geht. Übrig gebliebene Sicherungs-Branches räumt Quine nach einer Frist täglich auf." },
   { id: "runs", title: "Aufbewahrung der Läufe", description: "Wie lange Quine den Verlauf (Log), den Patch und die Dateieinträge abgeschlossener Läufe behält. Die Lauf-Zeile in der Datenbank bleibt; ein täglicher Abgleich löscht nur die Dateien." },
+  { id: "audit", title: "Audit-Log", description: "Wer was geändert oder ausgelöst hat. Quine speichert nie Werte von Geheimnissen; ein täglicher Abgleich löscht Einträge nach der Frist." },
   { id: "checks", title: "Prüfungen vor dem Push", description: "Ob und wie streng Tests und Typecheck vor dem Push laufen (lokal in der Sandbox statt erst in der CI)." },
   { id: "sandbox", title: "Vorbereitung der Sandbox", description: "Ein Befehl, der vor dem Agent in der Sandbox läuft, z. B. um Abhängigkeiten zu installieren." },
   { id: "ci", title: "CI und Reparatur", description: "Wie Quine mit roter CI im eigenen Pull Request umgeht (Entscheidung 0022)." },
@@ -190,6 +191,12 @@ export const MAX_SKILLS_LENGTH = 1000;
 /** Gültiger Skill-Name (Ordnername unter `.claude/skills/`); gespiegelt im Worker und im Agent-Plugin */
 export const SKILL_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
+/** Ein Eintrag der Skill-Liste: Name mit optionaler Quelle (`quine:<name>` Sammlung, `repo:<name>` Repo; ohne Präfix gilt Repo vor Sammlung) */
+export function skillRefOf(part: string): { name: string; source?: "quine" | "repo" } {
+  const m = /^(quine|repo):(.*)$/.exec(part);
+  return m ? { name: m[2] as string, source: m[1] as "quine" | "repo" } : { name: part };
+}
+
 /**
  * Form von `skills.<rolle>`: `all`, `none` oder eine Komma-Liste gültiger Skill-Namen. Unbekannte Namen sind erlaubt
  * (der Server kennt das Repo nicht). Liefert die Meldung oder `null`.
@@ -202,7 +209,7 @@ export function validateSkillList(value: string): string | null {
   if (parts.length === 1 && (parts[0] === "all" || parts[0] === "none")) return null;
   for (const part of parts) {
     if (part === "all" || part === "none") return "all und none gelten nur allein";
-    if (!SKILL_NAME.test(part)) return `Ungültiger Skill-Name: ${JSON.stringify(part.slice(0, 40))}`;
+    if (!SKILL_NAME.test(skillRefOf(part).name)) return `Ungültiger Skill-Name: ${JSON.stringify(part.slice(0, 40))}`;
   }
   return null;
 }
@@ -428,6 +435,18 @@ export const REGISTRY: readonly SettingDef[] = [
     zeroMeansOff: true,
     messages: { int: "runs.maxTotalMb muss eine ganze Zahl (Megabyte) sein", min: "runs.maxTotalMb darf nicht negativ sein (0 = aus)", max: "runs.maxTotalMb darf höchstens 10000000 sein" },
   }),
+  intSetting({
+    key: "audit.retentionDays",
+    scope: "global",
+    min: 1,
+    max: 3650,
+    default: 180,
+    label: "Audit-Log behalten (Tage)",
+    description: "Quine löscht Einträge des Audit-Logs, die älter als so viele Tage sind (einmal nach dem Start, dann alle 24 Stunden). Das Log enthält Namen und Logins; kürzere Fristen schonen den Datenschutz.",
+    unit: "count",
+    section: "audit",
+    messages: { int: "audit.retentionDays muss eine ganze Zahl (Tage) sein", min: "audit.retentionDays muss mindestens 1 sein", max: "audit.retentionDays darf höchstens 3650 sein" },
+  }),
   choiceSetting({
     key: "checks.mode",
     scope: "project",
@@ -524,6 +543,19 @@ export const REGISTRY: readonly SettingDef[] = [
     section: "ci",
     zeroMeansOff: true,
     messages: { int: "ci.maxFixAttempts muss eine ganze Zahl sein", min: "ci.maxFixAttempts darf nicht negativ sein (0 = aus)", max: "ci.maxFixAttempts darf höchstens 10 sein" },
+  }),
+  intSetting({
+    key: "ci.noChecksWaitMinutes",
+    scope: "project",
+    min: 5,
+    max: 1440,
+    default: 30,
+    label: "Wartezeit auf fehlende Checks (Minuten)",
+    description:
+      "Erscheinen für den Kopf-Commit eines Pull Requests nach dieser Frist keine CI-Checks (z. B. weil Workflows deaktiviert sind oder der PR einen Konflikt hat), wartet Quine nicht länger auf die CI, bewertet neu und schreibt einmal je Commit einen Hinweis in den Pull Request.",
+    unit: "minutes",
+    section: "ci",
+    messages: { int: "ci.noChecksWaitMinutes muss eine ganze Zahl sein", min: "ci.noChecksWaitMinutes muss mindestens 5 sein", max: "ci.noChecksWaitMinutes darf höchstens 1440 sein" },
   }),
   boolSetting({
     key: "ci.foreignRerun",
@@ -995,6 +1027,40 @@ export const REGISTRY: readonly SettingDef[] = [
     section: "review",
     zeroMeansOff: true,
     messages: { int: "review.fixRounds muss eine ganze Zahl sein", min: "review.fixRounds darf nicht negativ sein (0 = aus)", max: "review.fixRounds darf höchstens 3 sein" },
+  }),
+  choiceSetting({
+    key: "review.runTests",
+    scope: "project",
+    options: ["off", "changed", "custom"],
+    optionLabels: { off: "Aus", changed: "Tests der geänderten Pakete", custom: "Eigener Befehl" },
+    default: "off",
+    label: "Tests im Review ausführen",
+    description:
+      "Aus (Standard): Der Review-Agent liest nur. Tests der geänderten Pakete: Der Worker bereitet die Sandbox auch im Review vor (sandbox.setupCommand, unabhängig von „Vorbereitung in Phasen“) und führt pnpm --filter \"...[origin/<Basis>]\" test aus. Eigener Befehl: Der Worker führt „Testbefehl im Review“ aus. Das Ergebnis geht an den Review-Agenten und steht in der Prüfliste (Verhalten). Läuft nur in der Sandbox, ohne Zugangsdaten. Der Review-Agent darf dann eigene kurze Prüfskripte in einem temporären Ordner außerhalb des Arbeitsbaums ausführen. Das verlängert jeden Review.",
+    section: "review",
+    messages: { choice: "review.runTests muss off, changed oder custom sein" },
+  }),
+  stringSetting({
+    key: "review.testCommand",
+    scope: "project",
+    default: "",
+    maxLength: 1000,
+    label: "Testbefehl im Review",
+    description: "Shell-Befehl für „Tests im Review ausführen“ = Eigener Befehl, z. B. pytest -q. Leer: wie Aus. Läuft nur in der Sandbox, ohne Zugangsdaten.",
+    section: "review",
+    messages: { string: "review.testCommand muss ein Text sein", max: "review.testCommand darf höchstens 1000 Zeichen lang sein" },
+  }),
+  intSetting({
+    key: "review.testTimeoutMinutes",
+    scope: "project",
+    min: 1,
+    max: 120,
+    default: 10,
+    label: "Zeitgrenze der Tests im Review (Minuten)",
+    description: "Dauert der Testlauf im Review länger, bricht der Worker ihn ab; das Ergebnis lautet dann „Zeitgrenze erreicht“. Gespeichert wird in Minuten.",
+    unit: "count",
+    section: "review",
+    messages: { int: "review.testTimeoutMinutes muss eine ganze Zahl (Minuten) sein", min: "review.testTimeoutMinutes muss mindestens 1 sein", max: "review.testTimeoutMinutes darf höchstens 120 sein" },
   }),
   choiceSetting({
     key: "usage.ticketSummary",

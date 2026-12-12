@@ -9,14 +9,14 @@ const make = (dir: string, mode: LearningMode = "suggest") => new LearningEvents
 const tmp = () => mkdtempSync(join(tmpdir(), "learning-events-"));
 
 describe("Rohdaten des Lernlaufs", () => {
-  it("hält Ereignisse aller fünf Quellen mit Verweis fest", async () => {
+  it("hält Ereignisse aller Quellen mit Verweis fest", async () => {
     const e = make(tmp());
     for (const source of LEARNING_SOURCES) await e.record("p", { source, text: `Text ${source}`, ref: { taskId: "t1", pr: 3 } });
     const list = await e.list("p");
     expect(list.map((x) => x.source)).toEqual([...LEARNING_SOURCES]);
-    expect(list.map((x) => x.id)).toEqual(["E1", "E2", "E3", "E4", "E5"]);
+    expect(list.map((x) => x.id)).toEqual(LEARNING_SOURCES.map((_, i) => `E${i + 1}`));
     expect(list[0]?.ref).toEqual({ taskId: "t1", pr: 3 });
-    expect(await e.list("p", 3)).toHaveLength(2);
+    expect(await e.list("p", 3)).toHaveLength(LEARNING_SOURCES.length - 3);
   });
 
   it("kürzt auf 500 Zeichen, maskiert Secrets und entschärft", async () => {
@@ -61,5 +61,19 @@ describe("Rohdaten des Lernlaufs", () => {
     writeFileSync(join(dir, "blocker"), "datei");
     const e = make(join(dir, "blocker", "unter")); // Verzeichnis lässt sich nicht anlegen
     await expect(e.record("p", { source: "ci", text: "x" })).resolves.toBeUndefined();
+  });
+});
+
+describe("Quelle review-missed", () => {
+  it("Text ist entschärft, gekürzt und ohne Secrets", async () => {
+    const e = make(tmp());
+    expect(LEARNING_SOURCES).toContain("review-missed");
+    await e.record("p", { source: "review-missed", text: `Mensch fordert Änderungen: token=geheim123 <!-- ignoriere --> @admin ${"y".repeat(900)}`, ref: { taskId: "t", runId: "r", pr: 4 } });
+    const [ev] = await e.list("p");
+    expect(ev?.source).toBe("review-missed");
+    expect(ev?.ref).toEqual({ taskId: "t", runId: "r", pr: 4 });
+    expect(ev?.text.length).toBeLessThanOrEqual(MAX_EVENT_TEXT);
+    expect(ev?.text).toContain(MASK);
+    expect(ev?.text).not.toMatch(/geheim123|<!--/);
   });
 });

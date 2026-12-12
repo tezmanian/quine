@@ -1,4 +1,5 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import type { ReviewStats } from "./review-stats.js";
 import { dirname, join } from "node:path";
 import { InvalidTransitionError, type PluginHost, type TypedEventBus } from "@quine/core";
 import type { Id, Logger, Plan, Project, Task, TaskStatus, TrackerBlocker, TrackerComment, TrackerIssue, TrackerProvider } from "@quine/plugin-sdk";
@@ -40,6 +41,7 @@ import { isBotLogin, type AnswerPolicy, type Clarifications } from "./clarificat
 import { LATE_PLAN_NOTE, marker, planComment, withMarker } from "./ticket-comment.js";
 import type { TicketIdentities } from "./ticket-identity.js";
 import type { Right } from "./roles.js";
+import { SYSTEM_AUDIT_ACTOR, ticketActor, type AuditLog, type AuditResult } from "./audit-log.js";
 import { DECISION_LABELS, hasQuineMarker, LABEL_PAUSE, approvalNote, LABEL_RESTART, NO_REASON_HINT, mayDecide, parseApprovers, parseRequesters, latestAddedBy, latestAddedAfter, deniedIntakeComment, pickDecision, pickRestart, rejectionReason, restartNote, safeLogin, statusLabelMatches, CONTROL_LABELS, supportsLabelDecision, type LabelDecisionTracker } from "./ticket-decision.js";
 import type { UnitOfWork } from "./unit.js";
 import type { TaskWorkflow } from "./workflow.js";
@@ -256,8 +258,12 @@ export interface IntakeDeps {
   clarifications?: Pick<Clarifications, "processTicketComments" | "hasHistory" | "watchesObjections">;
   /** Ticket-Logins → Benutzer (Entscheidung 0038, Baustein C); ohne: nur `approvers`/`requesters` */
   identities?: Pick<TicketIdentities, "resolve" | "applies">;
+  /** Audit-Log: Entscheidungen per Label im Ticket (Akteur `ticket`); ohne: kein Eintrag */
+  audit?: Pick<AuditLog, "record">;
   /** Abbruch durch `/quine abbrechen` im Ticket */
   cancelTask?: (taskId: Id, reason: string) => Promise<unknown>;
+  /** Trefferquote der Reviews (Entscheidung 0033): neues Fix-Ticket mit Verweis auf einen kürzlich gemergten PR; ohne: nichts */
+  stats?: Pick<ReviewStats, "noteTicket">;
   reportError: (error: unknown, source: string) => void;
 }
 
@@ -648,7 +654,9 @@ export class Intake {
     }
     if (!seen && !(await this.admitNew(project, pluginName, tracker, issue))) return;
     const { title, body } = taskFromIssue(issue);
+    let created = false;
     await this.deps.uow.run(async (tx, out) => {
+      created = false;
       const priority = priorityFromLabels(issue.labels);
       const existing = await tx.tasks.list({ projectId: project.id });
       const known = latestTaskFor(existing, issue.externalId);
@@ -662,7 +670,9 @@ export class Intake {
         externalId: issue.externalId,
         url: issue.url,
       });
+      created = true;
     });
+    if (created) await this.deps.stats?.noteTicket(project.id, { ref: issue.externalId, title: issue.title, body: issue.body, labels: issue.labels }, project.repoUrl);
   }
 
   // ---- Reihenfolge und Abhängigkeiten aus dem Ticket (Entscheidung 0020) ---------
@@ -1013,6 +1023,11 @@ export class Intake {
    * Benutzer darf nichts, `by` ist die Benutzer-ID; die Listen gelten dann nicht. Ohne Konto: `list` der Tracker-Konfiguration
    * (`approvers` bzw. `requesters`), `by` ist `github:<login>`.
    */
+  /** Eintrag im Audit-Log zu einer Handlung per Label im Ticket (wirft nie). `by` ist die Benutzer-ID oder `github:<login>`. */
+  private async auditLabel(project: Project, login: string, by: string, action: string, result: AuditResult, target: { type: string; id: string }, detail?: string): Promise<void> {
+    await this.deps.audit?.record({ actor: ticketActor(login, by), action, projectId: project.id, target, result, ...(detail === undefined ? {} : { detail }) });
+  }
+
   private async mayAct(project: Project, pluginName: string, login: string, right: Right, list: "approvers" | "requesters"): Promise<{ allowed: boolean; by: string; account: boolean }> {
     const identity = (await this.deps.identities?.resolve(pluginName, login, project.id)) ?? { kind: "none" as const };
     if (identity.kind === "user") return { allowed: !identity.disabled && identity.can(right), by: identity.userId, account: true };
@@ -1046,7 +1061,9 @@ export class Intake {
    * und einmal je Schlüssel ein Kommentar ins Ticket.
    */
   private async admitBy(project: Project, pluginName: string, tracker: TrackerProvider, issue: TrackerIssue, by: { actor: string; at: string }, key: string): Promise<boolean> {
-    if ((await this.mayAct(project, pluginName, by.actor, "task.create", "requesters")).allowed) return true;
+    const requester = await this.mayAct(project, pluginName, by.actor, "task.create", "requesters");
+    await this.auditLabel(project, by.actor, requester.by, "task.create", requester.allowed ? "ok" : "denied", { type: "issue", id: issue.externalId }, `Label ${project.intakeLabel}`);
+    if (requester.allowed) return true;
     this.deps.log.warn("Issue nicht angenommen: Setzer des Labels darf Quine keine Aufgaben geben", { externalId: issue.externalId, login: by.actor });
     if (!(await this.load()).reported.includes(key)) {
       await tracker.comment(issue.externalId, withMarker(deniedIntakeComment(by.actor), "denied-intake", issue.externalId));
@@ -1143,7 +1160,9 @@ export class Intake {
     }
     const login = winner.actor;
     const decider = await this.mayAct(project, pluginName, login, "plan.approve", "approvers");
+    const planAction = winner.label === DECISION_LABELS[0] ? "plan.approve" : "plan.reject";
     if (!decider.allowed) {
+      await this.auditLabel(project, login, decider.by, planAction, "denied", { type: "plan", id: plan.id }, `Label ${winner.label}, Aufgabe ${task.id}`);
       this.warnLabel(task, plan.id, winner.label, `${login} ist nicht berechtigt`);
       const key = `denied:${task.id}:${plan.id}:${login.toLowerCase()}`;
       if (!(await this.load()).reported.includes(key)) {
@@ -1165,6 +1184,7 @@ export class Intake {
         this.deps.log.warn("Kommentare nicht lesbar: Freigabe ohne Vorgabe", { taskId: task.id, externalId: issue.externalId, error: err instanceof Error ? err.message : String(err) });
       }
       await this.decide(() => this.deps.tasks.approvePlan(plan.id, { by, ...(comment !== undefined ? { comment } : {}) }));
+      await this.auditLabel(project, login, by, planAction, "ok", { type: "plan", id: plan.id }, `Label ${winner.label}, Aufgabe ${task.id}`);
       // Stufe suggest: Die Freigabe per Label ist eine bewusste Handlung im Ticket, der Lauf startet gleich.
       const after = await read.tasks.get(task.id);
       const decided = await read.plans.get(plan.id);
@@ -1184,6 +1204,7 @@ export class Intake {
     }
     this.infoLabel(task, winner.label, login);
     await this.decide(() => this.deps.tasks.rejectPlan(plan.id, { by, comment: reason }));
+    await this.auditLabel(project, login, by, planAction, "ok", { type: "plan", id: plan.id }, `Label ${winner.label}, Aufgabe ${task.id}`);
   }
 
   /**
@@ -1211,7 +1232,9 @@ export class Intake {
       return;
     }
     const login = winner.actor;
-    if (!(await this.mayAct(project, pluginName, login, "task.manage", "approvers")).allowed) {
+    const restarter = await this.mayAct(project, pluginName, login, "task.manage", "approvers");
+    if (!restarter.allowed) {
+      await this.auditLabel(project, login, restarter.by, "task.retry", "denied", { type: "task", id: task.id }, `Label ${LABEL_RESTART}`);
       this.warnLabel(task, endedAt, LABEL_RESTART, `${login} ist nicht berechtigt`);
       const key = `denied-restart:${task.id}:${endedAt}:${login.toLowerCase()}`;
       if (!(await this.load()).reported.includes(key)) {
@@ -1226,6 +1249,7 @@ export class Intake {
     this.infoLabel(task, LABEL_RESTART, login);
     try {
       current = await this.deps.tasks.retryTask(task.id, note);
+      await this.auditLabel(project, login, restarter.by, "task.retry", "ok", { type: "task", id: task.id }, `Label ${LABEL_RESTART}`);
     } catch (error) {
       // Die Web-UI war schneller: Die Aufgabe ist schon nicht mehr in failed/cancelled.
       if (!(error instanceof InvalidTransitionError)) throw error;
@@ -1247,7 +1271,10 @@ export class Intake {
     if (!task) return;
     const entry = pauses.get(task.id);
     if (!issue.labels.includes(LABEL_PAUSE)) {
-      if (entry?.via === "label") await this.deps.tasks.resumeTask(task.id);
+      if (entry?.via === "label") {
+        await this.deps.tasks.resumeTask(task.id);
+        await this.deps.audit?.record({ actor: SYSTEM_AUDIT_ACTOR, action: "task.resume", projectId: project.id, target: { type: "task", id: task.id }, result: "ok", detail: `Label ${LABEL_PAUSE} entfernt` });
+      }
       return;
     }
     if (entry) return; // schon pausiert (per Label oder Web)
@@ -1264,6 +1291,7 @@ export class Intake {
     const login = winner.actor;
     const pauser = await this.mayAct(project, pluginName, login, "task.manage", "approvers");
     if (!pauser.allowed) {
+      await this.auditLabel(project, login, pauser.by, "task.pause", "denied", { type: "task", id: task.id }, `Label ${LABEL_PAUSE}`);
       this.warnLabel(task, winner.at, LABEL_PAUSE, `${login} ist nicht berechtigt`);
       const key = `denied-pause:${task.id}:${winner.at}:${login.toLowerCase()}`;
       if (!(await this.load()).reported.includes(key)) {
@@ -1274,6 +1302,7 @@ export class Intake {
     }
     this.infoLabel(task, LABEL_PAUSE, login);
     await this.deps.tasks.pauseTask(task.id, `github:${login}`, "label");
+    await this.auditLabel(project, login, pauser.by, "task.pause", "ok", { type: "task", id: task.id }, `Label ${LABEL_PAUSE}`);
   }
 
   // ---- Klärung im Ticket (Entscheidung 0034, Baustein A) ------------------------

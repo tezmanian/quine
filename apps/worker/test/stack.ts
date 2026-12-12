@@ -25,7 +25,7 @@ afterEach(async () => {
       // schon weg
     }
   }
-  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
 });
 
 type ProbeRunner = (file: string) => void;
@@ -256,6 +256,8 @@ export interface Stack {
 
 export interface StackOptions {
   server?: Partial<ServerConfig>;
+  /** Zusätzliche Umgebung des Servers (z. B. `QUINE_SECRETS_KEY`) */
+  serverEnv?: Record<string, string>;
   /** Einstellungen des Workers (`WorkerConfig`) */
   worker?: Partial<WorkerConfig>;
   workerEnv?: Record<string, string>;
@@ -283,7 +285,7 @@ export async function createStack(options: StackOptions = {}): Promise<Stack> {
   const serverDir = tempDir("quine-worker-server-");
   const workerDir = tempDir("quine-worker-data-");
   const quine = await startQuine({
-    env: { QUINE_DATA_DIR: serverDir, QUINE_WORKER_TOKEN: TOKEN, QUINE_PLUGINS_DIR: serverPlugins() },
+    env: { QUINE_DATA_DIR: serverDir, QUINE_WORKER_TOKEN: TOKEN, QUINE_PLUGINS_DIR: serverPlugins(), ...options.serverEnv },
     config: { dataDir: serverDir, dbPath: ":memory:", retryDelayMs: 0, ...options.server },
     logger: silentLogger,
     pluginLogger: () => silentLogger,

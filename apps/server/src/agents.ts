@@ -14,8 +14,8 @@ import { AGENT_MODEL_PATTERN, MAX_PROMPT_LENGTH, validateSkillList } from "./set
 export const AGENT_ROLE_IDS = ["planner", "plan-critic", "answerer", "implementer", "ci-fixer", "conflict-resolver", "reviewer", "learner"] as const;
 export type AgentRoleId = (typeof AGENT_ROLE_IDS)[number];
 
-/** Rollen, deren Agenten parallel laufen (Schwerpunkt Pflicht, sobald es mehrere gibt) */
-export const PARALLEL_ROLES: readonly AgentRoleId[] = ["plan-critic", "answerer", "reviewer"];
+/** Rollen, deren Agenten parallel laufen (Schwerpunkt Pflicht, sobald es mehrere gibt); mehrere Planer schreiben Varianten (Baustein C) */
+export const PARALLEL_ROLES: readonly AgentRoleId[] = ["planner", "plan-critic", "answerer", "reviewer"];
 /** Rollen mit Ausweichen: der erste aktive Agent baut, bei Limit/Zeit/Fehler der nächste */
 export const FALLBACK_ROLES: readonly AgentRoleId[] = ["implementer", "ci-fixer", "conflict-resolver", "learner"];
 /** Pflichtrollen (Reviewer nur, solange `review.agent` ≠ `off`) */
@@ -25,6 +25,7 @@ export const MAX_ACTIVE_PER_ROLE = 5;
 export const MAX_FOCUS_LENGTH = 200;
 export const MAX_NAME_LENGTH = 80;
 export const AGENT_ID_PATTERN = /^[a-z0-9-]{1,40}$/;
+export const MAX_MCP_SERVERS_PER_AGENT = 5;
 export const AGENT_EFFORTS = ["", "low", "medium", "high"] as const;
 
 /** Muster typischer Zugangsdaten; freie Texte eines Agenten dürfen keine enthalten (gleiche Familie wie die Prüfung des Workers vor dem Push) */
@@ -55,6 +56,8 @@ const fields = {
   invokeSkills: z.boolean(),
   subagents: z.enum(["off", "on"]),
   maxSubagents: z.number().int().min(1).max(8),
+  /** Kennungen der MCP-Server des Projekts (Entscheidung 0037); Standard keiner, höchstens 5 je Agent */
+  mcpServers: z.array(z.string().regex(AGENT_ID_PATTERN, "MCP-Server-Kennung ungültig")).max(MAX_MCP_SERVERS_PER_AGENT, `Höchstens ${MAX_MCP_SERVERS_PER_AGENT} MCP-Server je Agent`).refine((l) => new Set(l).size === l.length, "MCP-Server doppelt zugeordnet"),
   enabled: z.boolean(),
 };
 export const FIELD_NAMES = Object.keys(fields) as (keyof typeof fields)[];
@@ -74,7 +77,7 @@ export type AgentDefault = z.infer<typeof defaultEntrySchema>;
 export const projectAgentSchema = z.object({ id: idField, role: roleField, ...Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, v.optional()])) } as { [K in AgentField]: z.ZodOptional<(typeof fields)[K]> } & { id: typeof idField; role: typeof roleField }).strict();
 export type ProjectAgent = z.infer<typeof projectAgentSchema>;
 
-const BASE: AgentDefault = { name: "", plugin: "claude-code", model: "", effort: "", focus: "", prompt: "", skills: "all", invokeSkills: false, subagents: "off", maxSubagents: 3, enabled: false };
+const BASE: AgentDefault = { name: "", plugin: "claude-code", model: "", effort: "", focus: "", prompt: "", skills: "all", invokeSkills: false, subagents: "off", maxSubagents: 3, mcpServers: [], enabled: false };
 
 /** Eingebaute Standards (Quine bringt je Rolle einen mit); Planer, Developer und Reviewer sind an, Prüfer und die übrigen aus */
 export const BUILTIN_DEFAULTS: Readonly<Record<AgentRoleId, AgentDefault>> = {
@@ -314,7 +317,7 @@ function diffDefaults(defaults: Defaults): Record<string, Partial<AgentDefault>>
   const out: Record<string, Partial<AgentDefault>> = {};
   for (const role of AGENT_ROLE_IDS) {
     const diff: Record<string, unknown> = {};
-    for (const f of FIELD_NAMES) if (defaults[role][f] !== BUILTIN_DEFAULTS[role][f]) diff[f] = defaults[role][f];
+    for (const f of FIELD_NAMES) if (canonical(defaults[role][f]) !== canonical(BUILTIN_DEFAULTS[role][f])) diff[f] = defaults[role][f];
     if (Object.keys(diff).length > 0) out[role] = diff as Partial<AgentDefault>;
   }
   return out;
@@ -327,6 +330,8 @@ export interface PluginCapabilities {
   efforts?: string[];
   skills?: boolean;
   subagents?: boolean;
+  /** MCP-Server per HTTP (Entscheidung 0037) */
+  mcpHttp?: boolean;
 }
 
 /**
@@ -342,6 +347,7 @@ export function unsupportedFields(entry: Partial<Record<AgentField, unknown>>, c
   if (typeof effort === "string" && effort !== "" && caps.efforts !== undefined && !caps.efforts.includes(effort)) out.push({ field: "effort", reason: "Das Plugin unterstützt diese Aufwandsstufe nicht" });
   if (caps.skills === false) for (const f of ["skills", "invokeSkills"] as const) if (entry[f] !== undefined) out.push({ field: f, reason: "Das Plugin unterstützt keine Skills" });
   if (caps.subagents === false) for (const f of ["subagents", "maxSubagents"] as const) if (entry[f] !== undefined && entry[f] !== "off") out.push({ field: f, reason: "Das Plugin unterstützt keine Subagents" });
+  if (caps.mcpHttp === false && Array.isArray(entry.mcpServers) && entry.mcpServers.length > 0) out.push({ field: "mcpServers", reason: "Das Plugin unterstützt keine MCP-Server per HTTP" });
   return out;
 }
 

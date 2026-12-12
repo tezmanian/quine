@@ -9,7 +9,7 @@ import { AGENT_FIELDS, AGENT_ROLE_IDS, type AgentField, type AgentFields, type A
 /** Rollen in fester Reihenfolge der Oberfläche */
 export const ROLE_ORDER: readonly AgentRoleId[] = AGENT_ROLE_IDS;
 /** Rollen, deren Agenten parallel laufen (je Schwerpunkt) */
-export const PARALLEL_ROLES: readonly AgentRoleId[] = ["plan-critic", "answerer", "reviewer"];
+export const PARALLEL_ROLES: readonly AgentRoleId[] = ["planner", "plan-critic", "answerer", "reviewer"];
 /** Rollen mit Reihenfolge/Ausweichen: der erste baut, bei Fehler übernimmt der nächste */
 export const FALLBACK_ROLES: readonly AgentRoleId[] = ["implementer", "ci-fixer", "conflict-resolver", "learner"];
 /** Rollen, die ein Projekt immer braucht (Reviewer zusätzlich, solange `review.agent` nicht `off` ist) */
@@ -146,6 +146,8 @@ export interface SkillEntry {
   source: "repo" | "quine" | "unknown";
   /** `available`, `missing` (rot), `unknown` („noch nicht geprüft“) */
   status: "available" | "missing" | "unknown";
+  /** Gibt es im Repo und in der Sammlung: ohne Präfix gilt das Repo */
+  conflict?: boolean;
 }
 
 export interface SkillsSummary {
@@ -174,12 +176,19 @@ export function skillsSummary(skills: string, check: SkillsCheck | undefined, re
     const inRepo = repoNames.includes(name);
     const source = explicit ?? (inRepo ? "repo" : "unknown");
     let status: SkillEntry["status"] = "unknown";
+    const item = check?.items?.find((i) => i.name === name && (explicit === undefined || i.source === explicit));
     if (known) {
       if (check?.missing.includes(raw)) status = "missing";
       else if (check?.available.includes(raw)) status = "available";
     }
     // Die Sammlung in Quine gibt es erst mit Baustein D: ihre Verfügbarkeit ist nicht prüfbar
-    if (explicit === "quine") status = "unknown";
+    if (explicit === "quine" && check?.items === undefined) status = "unknown";
+    // Mit dem Abgleich des Servers: Quelle und Verfügbarkeit je Eintrag; die Sammlung gilt live, das Repo nur nach einem gelaufenen Job
+    if (item) {
+      const fromItem = explicit ?? item.source;
+      const unchecked = item.source === "repo" ? !known : explicit === undefined && !known && !item.available;
+      return { raw, name, source: fromItem, status: unchecked ? "unknown" : item.available ? "available" : "missing", ...(item.conflict === true ? { conflict: true } : {}) };
+    }
     return { raw, name, source, status };
   });
   return { mode: "list", entries, found: [], unchecked: !known };

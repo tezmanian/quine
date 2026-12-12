@@ -1,0 +1,70 @@
+{
+  "skills": {
+    "tab": "Skills",
+    "title": "Skills",
+    "intro": "Quine's skill collection: skills that can apply in any project. An agent names them with the prefix quine:<name>; without a prefix, a skill of the same name in the repo wins.",
+    "forbidden": "The \"admin\" role is required.",
+    "unreachable": "The server is not reachable.",
+    "trust": "Skills contain instructions and sometimes scripts that run inside the agent. Only add skills from sources you trust. Updates are never applied automatically.",
+    "empty": "The collection is empty.",
+    "scripts": "contains scripts",
+    "scriptsWarning": "This skill contains scripts or executable files. They run in the agent with its permissions. Review the content before an agent uses it.",
+    "sizeFiles": "{files} files, {size}",
+    "col": { "name": "Name", "description": "Description", "source": "Source", "stand": "Version/commit", "scripts": "Scripts", "size": "Size" },
+    "source": { "upload": "Upload", "git": "Git", "import": "Import" },
+    "upload": {
+      "title": "Upload a zip",
+      "hint": "SKILL.md in the root folder with name and description; at most 5 MB and 200 files, no symlinks, no credentials.",
+      "file": "Zip file",
+      "submit": "Upload"
+    },
+    "git": {
+      "title": "Add from Git",
+      "hint": "Only https:// addresses of public repos. The skill is pinned to the resolved commit.",
+      "url": "Git URL",
+      "ref": "Branch, tag or commit (empty: default)",
+      "subdir": "Subfolder (empty: root)",
+      "submit": "Add"
+    },
+    "actions": {
+      "added": "Skill {name} added.",
+      "addedScripts": "Skill {name} added. Note: it contains scripts.",
+      "unchanged": "Skill {name} already existed in this version.",
+      "updated": "Skill {name} updated to commit {commit}.",
+      "standDeleted": "Version deleted."
+    },
+    "error": {
+      "upload": { "missing": "Please choose a zip file.", "notZip": "The file must end in .zip.", "tooLarge": "The file is larger than 8 MB." },
+      "git": { "url": "Please enter an https:// address without credentials.", "ref": "Invalid branch, tag or commit.", "subdir": "Invalid subfolder." },
+      "confirm": "Please explicitly confirm the update.",
+      "confirmScripts": "Please explicitly confirm the new scripts."
+    },
+    "update": {
+      "title": "Update from Git",
+      "intro": "The skill is at commit {commit}. An update fetches the source's latest state, shows you the difference and changes nothing until you confirm.",
+      "check": "Check for updates",
+      "checking": "Checking …",
+      "commits": "Commit {from} → {to}",
+      "confirm": "I reviewed the difference and accept commit {commit}.",
+      "confirmScripts": "I reviewed the new scripts and allow them.",
+      "apply": "Apply update"
+    },
+    "diff": {
+      "added": "Added",
+      "changed": "Changed",
+      "removed": "Removed",
+      "newScripts": "New scripts in this update:",
+      "checkFailed": "The check of the new version failed; it cannot be applied:",
+      "upToDate": "The skill is up to date.",
+      "truncated": "The text comparison was truncated."
+    },
+    "usage": { "none": "No agent names this skill.", "by": "Named by: {agents}" },
+    "stands": { "title": "Versions", "current": "current" },
+    "files": { "title": "Files and SKILL.md", "exec": "(executable)" },
+    "delete": {
+      "skill": "Delete skill",
+      "stand": "Delete version",
+      "usedBy": "Agents still name this skill ({agents}). Remove it there first."
+    }
+  }
+}

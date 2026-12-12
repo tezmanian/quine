@@ -6,6 +6,7 @@ import { getProviders, listUsers } from "@/lib/api";
 import { getT } from "@/i18n/server";
 import { currentUser } from "@/lib/current";
 import { can } from "@/lib/permissions";
+import { canViewAudit } from "@/lib/audit";
 
 export const dynamic = "force-dynamic";
 
@@ -36,7 +37,7 @@ export default async function UsersPage() {
   const hasLocal = (await getProviders().catch(() => [])).some((p) => p.id === "local" && p.kind === "form");
   return (
     <div className="space-y-4">
-      <SettingsNav current="users" showUsers showTransfer={can(me, "transferData")} showAgents={can(me, "configureAgents")} />
+      <SettingsNav current="users" showUsers showTransfer={can(me, "transferData")} showAgents={can(me, "configureAgents")} showSkills={can(me, "manageSkills")} showAudit={canViewAudit(me)} />
       <h1 className="text-2xl font-semibold">{t("admin.users.title")}</h1>
       <p className="text-sm text-muted-foreground">{t("admin.users.intro")}</p>
       {hasLocal && <CreateUserForm />}

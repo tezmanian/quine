@@ -276,3 +276,31 @@ describe("Ticket-Logins mit Konto: Pause und Neustart per Label", () => {
     expect((await e.h.quine.storage.tasks.get(task.id))?.status).not.toBe("cancelled");
   });
 });
+
+describe("Audit-Log: Entscheidungen per Label im Ticket", () => {
+  const entriesOf = async (h: Harness) => (await h.quine.audit.list({}, { limit: 500 })).entries;
+
+  it("Annahme und Freigabe durch einen Maintainer mit Konto: Akteur ticket, Ergebnis ok, Ziel der Plan", async () => {
+    const { h, maintainer } = await env();
+    const { task, project } = await awaiting(h);
+    labels(h, FREIGEBEN);
+    setEvents(h, [ev(FREIGEBEN, "MIA", 10_000)]);
+    await h.quine.intake.pollOnce();
+    const plan = await planOf(h, task.id);
+    const entries = await entriesOf(h);
+    expect(entries.find((e) => e.action === "plan.approve")).toMatchObject({ actor: { kind: "ticket", id: maintainer, name: "MIA" }, projectId: project.id, target: { type: "plan", id: plan?.id }, result: "ok" });
+    expect(entries.find((e) => e.action === "task.create")).toMatchObject({ actor: { kind: "ticket", id: maintainer }, result: "ok", target: { type: "issue", id: ID } });
+  });
+
+  it("abgewiesen: Betrachter bekommt einen Eintrag mit Ergebnis denied, der Plan bleibt offen", async () => {
+    const { h } = await env();
+    const { task } = await awaiting(h);
+    labels(h, FREIGEBEN);
+    setEvents(h, [ev(FREIGEBEN, "carol", 10_000)]);
+    await h.quine.intake.pollOnce();
+    expect((await planOf(h, task.id))?.approval).toBeUndefined();
+    const denied = (await entriesOf(h)).filter((e) => e.action === "plan.approve");
+    expect(denied).toHaveLength(1);
+    expect(denied[0]).toMatchObject({ actor: { kind: "ticket", id: "u-carol", name: "carol" }, result: "denied" });
+  });
+});

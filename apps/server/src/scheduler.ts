@@ -48,11 +48,28 @@ export interface Candidate {
   /** Nur bei `review`: der Commit, der geprüft werden soll */
   commit?: string;
   /** Nur bei `plan-review`: Plan, Prüfer-Nummer und Runde (Entscheidung 0029, Baustein C) */
-  planReview?: { planId: Id; critic: number; round: number };
+  planReview?: { planId: Id; variant?: number; critic: number; round: number };
+  /** Nur bei `plan` mit mehreren aktiven Planern: Nummer (ab 1), Zahl der Planer und Runde (Entscheidung 0036, Baustein C) */
+  planner?: PlannerJob;
   /** Nur bei `learner`: Lernlauf oder Vorschlags-Job des Projekts (Entscheidung 0033); `task` ist die System-Aufgabe des Projekts */
   learner?: LearnerJob;
   /** Nur bei `answerer`: Runde und Agent (ab 1) der automatischen Beantwortung (Entscheidung 0034, Baustein B) */
   answerer?: AnswererJob;
+}
+
+/** Ein Planer-Job im Variantenmodus: Nummer des Planers (ab 1), Zahl der Planer, Runde */
+export interface PlannerJob {
+  number: number;
+  of: number;
+  round: number;
+}
+
+/** Woher der Scheduler weiß, ob mehrere Planer Varianten schreiben (Entscheidung 0036, Baustein C): `PlanVariants` des Servers. */
+export interface PlanVariantsSource {
+  /** Gilt für plan-Jobs der Aufgabe der Variantenmodus (mindestens zwei aktive Planer oder eine laufende Runde)? */
+  isCollecting(taskId: Id, projectId: Id): Promise<boolean>;
+  /** Der nächste Planer-Job der Runde (nacheinander); `undefined`, wenn gerade einer läuft oder die Runde vollständig ist */
+  pendingPlanner(taskId: Id, projectId: Id): Promise<PlannerJob | undefined>;
 }
 
 /** Ein Beantworter-Job: Runde der Klärung, Nummer des Agenten (ab 1) und Zahl der Agenten */
@@ -80,10 +97,10 @@ export interface LearnerSource {
 
 /** Woher der Scheduler weiß, ob ein Plan geprüft wird (Entscheidung 0029, Baustein C): die Planprüfung des Servers. */
 export interface PlanReviewSource {
-  /** Läuft die Prüfung des jüngsten Plans (der Planer wartet dann)? */
-  isReviewing(taskId: Id, latestPlanId: Id): Promise<boolean>;
-  /** Der nächste Prüfer, für den noch ein Job zu vergeben ist */
-  pendingCritic(taskId: Id, latestPlanId: Id): Promise<{ planId: Id; critic: number; round: number } | undefined>;
+  /** Läuft die Prüfung des jüngsten Plans bzw. der Varianten (der Planer wartet dann)? Ohne Plan (`undefined`) nur im Variantenmodus. */
+  isReviewing(taskId: Id, latestPlanId: Id | undefined): Promise<boolean>;
+  /** Der nächste Prüfer (im Variantenmodus mit der Variante), für den noch ein Job zu vergeben ist */
+  pendingCritic(taskId: Id, latestPlanId: Id | undefined): Promise<{ planId: Id; variant?: number; critic: number; round: number } | undefined>;
 }
 
 /** Woher der Scheduler die Kandidaten für `review` nimmt (Entscheidung 0022, Baustein C): der Review-Agent des Servers. */
@@ -114,6 +131,7 @@ export interface ReviewSource {
 export class Scheduler {
   private reviewSource: ReviewSource | undefined;
   private planReviewSource: PlanReviewSource | undefined;
+  private planVariantsSource: PlanVariantsSource | undefined;
   private learnerSource: LearnerSource | undefined;
   private answererSource: AnswererSource | undefined;
   private dependencySatisfied: DependencySatisfied | undefined;
@@ -152,6 +170,11 @@ export class Scheduler {
     this.planReviewSource = source;
   }
 
+  /** Bindet die Planer-Varianten nachträglich (Entscheidung 0036, Baustein C); ohne sie gibt es nur einen Planer-Job je Aufgabe. */
+  setPlanVariantsSource(source: PlanVariantsSource | undefined): void {
+    this.planVariantsSource = source;
+  }
+
   /** Bindet den Lernlauf-Planer nachträglich (Entscheidung 0033); ohne ihn gibt es keine `learner`-Jobs. */
   setLearnerSource(source: LearnerSource | undefined): void {
     this.learnerSource = source;
@@ -182,7 +205,7 @@ export class Scheduler {
    * Mit `worker` bekommt nur Projekte, die diesen Worker erlauben (`workers.allowed`); ohne `worker` wird nicht nach Worker gefiltert.
    */
   async pickNext(tx: StorageProvider, kinds: readonly JobKind[], worker?: { id: string | undefined }): Promise<Candidate | undefined> {
-    const pending: { task: Task; kind: JobKind; commit?: string; planReview?: { planId: Id; critic: number; round: number }; learner?: LearnerJob; answerer?: AnswererJob }[] = [];
+    const pending: { task: Task; kind: JobKind; commit?: string; planReview?: { planId: Id; variant?: number; critic: number; round: number }; planner?: PlannerJob; learner?: LearnerJob; answerer?: AnswererJob }[] = [];
     for (const kind of JOB_KINDS) {
       if (!kinds.includes(kind)) continue;
       if (kind === "learner") {
@@ -205,13 +228,21 @@ export class Scheduler {
         if (kind === "plan" && (await this.answererSource?.isAnswering(task.id))) continue;
         if (kind === "plan" || kind === "plan-review") {
           // Mit Prüfern: Der jüngste Plan wird geprüft (`plan-review`, je Prüfer ein Job) statt neu geplant.
+          // Im Variantenmodus gibt es bis zur Entscheidung keinen Plan (`latest` fehlt oder ist ein älterer): der Zustand der Prüfung entscheidet.
           const source = this.planReviewSource;
           const latest = source ? (await tx.plans.list({ taskId: task.id })).at(-1) : undefined;
           if (kind === "plan-review") {
-            const critic = source && latest ? await source.pendingCritic(task.id, latest.id) : undefined;
+            const critic = source ? await source.pendingCritic(task.id, latest?.id) : undefined;
             if (critic) pending.push({ task, kind, planReview: critic });
-          } else if (!(source && latest && (await source.isReviewing(task.id, latest.id)))) {
-            pending.push({ task, kind });
+          } else if (!(source && (await source.isReviewing(task.id, latest?.id)))) {
+            // Mehrere aktive Planer: je Planer ein Job, nacheinander; sind alle Varianten da, wartet der Planer auf die Bewertung.
+            const variants = this.planVariantsSource;
+            if (variants && (await variants.isCollecting(task.id, task.projectId))) {
+              const planner = await variants.pendingPlanner(task.id, task.projectId);
+              if (planner) pending.push({ task, kind, planner });
+            } else {
+              pending.push({ task, kind });
+            }
           }
           continue;
         }
@@ -232,7 +263,7 @@ export class Scheduler {
 
     const load = await this.loadByProject(tx);
     const projects = new Map<Id, Project | undefined>();
-    for (const { task, kind, commit, planReview, learner, answerer } of pending) {
+    for (const { task, kind, commit, planReview, planner, learner, answerer } of pending) {
       let project = projects.get(task.projectId);
       if (!projects.has(task.projectId)) {
         project = await tx.projects.get(task.projectId);
@@ -253,10 +284,10 @@ export class Scheduler {
       // Die Prüfung des Plans hängt nicht von Abhängigkeiten ab: der Plan ist da, der Prüfer liest ihn nur.
       if (kind === "plan-review") return { task, project, kind, ...(planReview ? { planReview } : {}) };
       // Der Build wartet immer; die Planung nur, solange das Projekt nicht früh plant.
-      if (kind === "plan" && this.planEarly?.(project.id)) return { task, project, kind };
+      if (kind === "plan" && this.planEarly?.(project.id)) return { task, project, kind, ...(planner ? { planner } : {}) };
       if (!(await this.dependenciesDone(tx, task))) continue;
       if (this.externalBlocker && (await this.externalBlocker(task.id, { task, project }))) continue;
-      return { task, project, kind };
+      return { task, project, kind, ...(planner ? { planner } : {}) };
     }
     return undefined;
   }

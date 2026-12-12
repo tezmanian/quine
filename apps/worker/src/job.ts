@@ -8,14 +8,16 @@ import { createPatch, type GitBufferRunner } from "./patch.js";
 import { Heartbeat, estimateLockMs } from "./heartbeat.js";
 import { lastLines, runChecks, type ChecksRun } from "./checks.js";
 import { runSetup } from "./setup.js";
-import { DEFAULT_CHECKS, DEFAULT_PROMPTS, DEFAULT_SETUP, DEFAULT_SKILLS, DEFAULT_SKILL_RULE, parseSkillRule, type ChecksSettings, type PromptSettings, type SetupPhase, type SetupSettings, type SkillSettings } from "./settings.js";
-import { DEFAULT_SKILLS_PATHS, SKILLS_REF, resolveSkills, skillSources } from "./skills.js";
+import { runReviewTests, reviewTestNote, withTestNote, type ReviewTestRun } from "./review-tests.js";
+import { DEFAULT_CHECKS, DEFAULT_PROMPTS, DEFAULT_REVIEW_TESTS, DEFAULT_SETUP, DEFAULT_SKILLS, DEFAULT_SKILL_RULE, parseSkillRule, type ChecksSettings, type PromptSettings, type ReviewTestSettings, type SetupPhase, type SetupSettings, type SkillRule, type SkillSettings } from "./settings.js";
+import { COLLECTION_REF, DEFAULT_SKILLS_PATHS, SKILLS_REF, planSources, resolveSkills, skillSources, verifyDownload, writeCollectionRef, type VerifiedSkill } from "./skills.js";
 import { detectE2e } from "./e2e.js";
 import { LEARNINGS_PATH, MAX_LEARNINGS_BYTES, parseLearnings, type LearningRule } from "./learnings.js";
 import { proposeLearnings } from "./learnings-push.js";
-import { ANSWERS_FILE, LEARNINGS_RESULT_FILE, MAX_ANSWERS_BYTES, answererPrompt, learnerPrompt, MAX_REPO_PROMPT_BYTES, NEEDS_PLAN_FILE, PLAN_FILE, PLAN_REVIEW_FILE, PROMPTS_DIR, QUESTIONS_FILE, REVIEW_FILE, checklistProblem, checksFixPrompt, conflictPrompt, criticAssignment, neutralizeData, planReviewReport, planReviewSchema, planSchema, promptFor, reviewReport, reviewSchema, repoPromptPath, type PlanResult, type PromptRole, type RoleParts, type SetupState } from "./prompts.js";
+import { ANSWERS_FILE, LEARNINGS_RESULT_FILE, MAX_ANSWERS_BYTES, answererPrompt, learnerPrompt, MAX_CHECKED_NOTE, MAX_REPO_PROMPT_BYTES, NEEDS_PLAN_FILE, PLAN_FILE, PLAN_REVIEW_FILE, PROMPTS_DIR, QUESTIONS_FILE, REVIEW_FILE, checklistProblem, checksFixPrompt, conflictPrompt, criticAssignment, neutralizeData, planReviewReport, planReviewSchema, planSchema, promptFor, reviewReport, reviewSchema, repoPromptPath, type PlanResult, type PromptRole, type RoleParts, type SetupState } from "./prompts.js";
 import { finishMerge, startMerge, type MergeEnv, type MergeStart } from "./merge.js";
 import { PushError, PushRejectedError, SAFE_GIT_ARGS, assertCloneConfig, baseGitEnv, commitAndPush, runGit, scrubSecrets, type GitRunner } from "./push.js";
+import { allowlistWithSkipped, describeServers, describeSkipped, isNonPublicHost, secretsOfServers, toAgentServers, type ResolvedMcpServer } from "./mcp-run.js";
 import { authSecrets, mergeSecrets, type NamedSecret, type SecretPatternMode } from "./secrets.js";
 import { EventSender, type CancelReason } from "./sender.js";
 import { GitQueue, Snapshotter } from "./snapshot.js";
@@ -33,7 +35,7 @@ export type JobOutcome =
   | { kind: "unreported"; error: string | undefined };
 
 export interface JobDeps {
-  api: Pick<ServerApi, "events" | "heartbeat" | "complete" | "fail" | "patch"> & Partial<Pick<ServerApi, "reportSkills">>;
+  api: Pick<ServerApi, "events" | "heartbeat" | "complete" | "fail" | "patch"> & Partial<Pick<ServerApi, "reportSkills" | "mcpServers" | "fetchSkill">>;
   agent: AgentAdapter;
   sandbox: SandboxProvider;
   config: Pick<WorkerConfig, "eventRetries" | "eventRetryDelayMs" | "heartbeatMs" | "model" | "effort" | "gitAuthorName" | "gitAuthorEmail" | "patchMaxBytes">;
@@ -72,6 +74,8 @@ export interface JobDeps {
   checks?: () => ChecksSettings;
   /** `sandbox.setup*` des Projekts (ohne: Standard, keine Vorbereitung); wird beim Start des Jobs gelesen */
   setup?: () => SetupSettings;
+  /** `review.runTests` u. a. des Projekts (ohne: Standard `off`, Review ohne Testlauf); wird beim Start des Jobs gelesen */
+  reviewTests?: () => ReviewTestSettings;
   /** `prompts.*` des Projekts (ohne: leer); wird beim Start des Jobs gelesen */
   prompts?: () => PromptSettings;
   /** `skills.*` des Projekts (ohne: `all`); wird beim Start des Jobs gelesen */
@@ -163,6 +167,8 @@ export class JobRun {
   private checksTail: string | undefined;
   /** Grund (eine Zeile, von Secrets bereinigt), wenn die Vorbereitung der Sandbox fehlgeschlagen ist */
   private setupFailure: string | undefined;
+  /** Ergebnis des Testlaufs im Review (`review.runTests`); ohne: kein Testlauf */
+  private testRun: ReviewTestRun | undefined;
   /** Bricht einen laufenden Prüfbefehl ab (Abbruch, Beenden des Workers) */
   private readonly abortChecks = new AbortController();
   private cancelSentToRunning = false;
@@ -178,10 +184,12 @@ export class JobRun {
   private withAgent(parts: RoleParts): RoleParts {
     const a = this.result.claim.agentOptions;
     if (a?.agentId === undefined || a.name === undefined) return parts;
-    return { ...parts, agent: { id: a.agentId, name: a.name, focus: a.focus ?? "", invokeSkills: a.invokeSkills === true, skills: this.skillNames, maxSubagents: subagentLimit(a) } };
+    return { ...parts, agent: { id: a.agentId, name: a.name, focus: a.focus ?? "", invokeSkills: a.invokeSkills === true, skills: this.skillNames, mcpServers: this.mcp.servers.map((s) => s.id), maxSubagents: subagentLimit(a) } };
   }
   /** Skills dieses Jobs (von `loadSkills`): `AgentTask.skills` und der Stand des Standard-Branches, auf den `SKILLS_REF` vor jedem Lauf zeigt */
-  private skills: { task: NonNullable<AgentTask["skills"]>; dir?: string; sha?: string } = { task: { mode: "none" } };
+  private skills: { task: NonNullable<AgentTask["skills"]>; dir?: string; sha?: string; collection?: VerifiedSkill[] } = { task: { mode: "none" } };
+  /** Externe MCP-Server dieses Laufs (Entscheidung 0037): aufgelöste Werte nur im Speicher, nur für das Plugin und die Maskierung */
+  private mcp: { servers: ResolvedMcpServer[]; task: AgentTask["mcpServers"]; secrets: NamedSecret[] } = { servers: [], task: {}, secrets: [] };
   private snapshotter: Snapshotter | undefined;
   /** build/fix: Commits des Klons vor dem Start des Agents (Basis aller Prüfungen, von Patch und Sicherung); nie aus dem Klon nach dem Lauf gelesen */
   private base: { startSha: string; defaultSha: string } | undefined;
@@ -224,6 +232,7 @@ export class JobRun {
       retryDelayMs: deps.config.eventRetryDelayMs,
       onCancel: (reason) => this.requestCancel(reason),
       onAccepted: (at) => this.heartbeat.touch(at),
+      mask: (event) => this.maskEvent(event),
       log: deps.log,
       ...(deps.sleep ? { sleep: deps.sleep } : {}),
     });
@@ -280,11 +289,13 @@ export class JobRun {
       const repoUrl = await this.deps.scm.cloneUrl(project.repoUrl);
       // Zugangsdaten für Git: nur für den Klon auf dem Host (gitEnv) und später den Push; nie in den Container.
       this.auth = (await this.deps.scm.gitAuth(project.repoUrl)).env;
+      await this.prepareMcp();
       const createWorkspace = () =>
         sandbox.create({
           repoUrl,
           branch: branchOfClaim(this.result.claim),
-          networkAllow: [...this.deps.networkAllow],
+          // bisherige Allowlist plus die Hosts der zugeordneten, aktiven MCP-Server; gilt nur für diesen Lauf
+          networkAllow: this.mcpAllow(),
           gitEnv: this.auth,
         });
       ws = await (this.deps.sandboxes ? this.deps.sandboxes.track(createWorkspace) : createWorkspace());
@@ -320,6 +331,7 @@ export class JobRun {
         const agentRuns = !(conflictFix && (merge?.start.kind === "up-to-date" || (merge?.start.kind === "merge" && merge.start.conflicts.length === 0)));
         // Vorbereitung nach Klon, Checkout, Merge und Wiederherstellung, vor dem Agent; läuft nur, wenn der Agent läuft
         const setup = agentRuns ? await this.prepareSandbox(ws) : "none";
+        if (agentRuns && phase === "review") await this.runReviewTestsStep(ws, setup);
         // e2e-Erkennung nur für build/fix, wenn der Hinweis in Frage kommt (Vorbereitung gelungen, Tests nicht verboten)
         const e2e = phase === "build" && !conflictFix && setup === "ok" && mode !== "off" && this.cancelReason === undefined && !this.limit ? await detectE2e(ws) : undefined;
         if (conflictFix && merge?.start.kind === "up-to-date") {
@@ -339,7 +351,7 @@ export class JobRun {
           const prompt =
             conflictFix && merge?.start.kind === "merge"
               ? conflictPrompt(task, plans, conflictFix, merge.start.conflicts, undefined, mode, setup, roleParts, { files: merge.start.deleted, mergeBase: merge.start.mergeBase, base: merge.base })
-              : promptFor(phase, task, plans, resumed, fix, this.result.claim.decisions, this.result.claim.review, mode, setup, e2e, roleParts, this.planReviewInfo(), this.result.claim.revision, this.result.claim.clarification);
+              : promptFor(phase, task, plans, resumed, fix, this.result.claim.decisions, this.result.claim.review, mode, setup, e2e, roleParts, this.planReviewInfo(), this.result.claim.revision, this.result.claim.clarification, this.testRun, this.result.claim.planner);
           if (conflictFix && merge?.start.kind === "merge") this.sender.push({ type: "message", text: `Konflikte: ${merge.start.conflicts.length} ${merge.start.conflicts.length === 1 ? "Konfliktdatei" : "Konfliktdateien"}, der Agent löst die Konfliktstellen${merge.start.deleted.length > 0 ? ` (davon ${merge.start.deleted.length} modify/delete: ${[merge.start.deleted.filter((d) => d.deletedBy === "main").length > 0 ? `auf ${merge.base} gelöscht, Änderung muss in die verschobenen Dateien` : "", merge.start.deleted.filter((d) => d.deletedBy === "pr").length > 0 ? "vom PR gelöscht, Änderungen von main prüfen" : ""].filter((t) => t !== "").join("; ")})` : ""}` });
           done = await this.runAgent(prompt, agentWs);
           if (enforce && done?.ok === true && this.cancelReason === undefined && !this.limit) done = await this.enforceChecks(ws, agentWs, done, checks);
@@ -387,11 +399,14 @@ export class JobRun {
     // Andere Phasen als plan, plan-review und review (build, auch Fix und Konflikte) zählen wie bisher zum Bauen
     const runPhase = this.result.claim.run.phase;
     const phase: SetupPhase = runPhase === "plan" || runPhase === "plan-review" || runPhase === "review" ? runPhase : "build";
-    if (!setup.phases.includes(phase)) {
+    // Tests im Review brauchen installierte Abhängigkeiten, unabhängig von sandbox.setupFor
+    const forReviewTests = phase === "review" && (this.deps.reviewTests?.() ?? DEFAULT_REVIEW_TESTS).mode !== "off";
+    if (!setup.phases.includes(phase) && !forReviewTests) {
       const why = phase === "review" ? "Review liest nur" : phase === "plan-review" ? "Plan-Prüfer liest nur" : "sandbox.setupFor";
       this.sender.push({ type: "message", text: `Vorbereitung übersprungen (${why})` });
       return "none";
     }
+    if (forReviewTests && !setup.phases.includes(phase)) say("läuft auch im Review (review.runTests)");
     say(`läuft: ${this.scrub(firstLine(setup.command, 120))}`);
     const result = await runSetup(ws, setup.command, setup.timeoutMs, (line) => this.sender.push({ type: "message", text: `${SETUP_PREFIX} ${line}` }), {
       scrub: (t) => this.scrub(t),
@@ -408,6 +423,28 @@ export class JobRun {
     this.setupFailure = reason;
     say(`fehlgeschlagen: ${reason} (${took}); der Lauf geht weiter, Tests sind ggf. nicht ausführbar`);
     return { failed: reason };
+  }
+
+  /**
+   * Tests im Review (`review.runTests`): läuft vor dem Agent in der Sandbox, mit eigener Zeitgrenze. Das Ergebnis (`testRun`) geht in den
+   * Prompt des Reviewers und als Kurzfassung in die behavior-Notiz. Bei `off` geschieht nichts.
+   */
+  private async runReviewTestsStep(ws: Workspace, setup: SetupState): Promise<void> {
+    const settings = this.deps.reviewTests?.() ?? DEFAULT_REVIEW_TESTS;
+    if (settings.mode === "off" || this.cancelReason !== undefined || this.limit) return;
+    const say = (text: string): void => this.sender.push({ type: "message", text: `Tests im Review: ${text}` });
+    const hasSetupCommand = (this.deps.setup?.() ?? DEFAULT_SETUP).command.trim() !== "";
+    if (hasSetupCommand && setup === "ok") say("läuft");
+    const run = await runReviewTests(ws, settings, (line) => this.sender.push({ type: "message", text: `Tests im Review: ${line}` }), {
+      setup,
+      hasSetupCommand,
+      base: this.result.claim.review?.base ?? "",
+      scrub: (t) => this.scrub(t),
+      signal: this.abortChecks.signal,
+    });
+    if (run === undefined || this.cancelReason !== undefined || this.limit || run.reason === "abgebrochen") return;
+    this.testRun = { ...run, reason: this.scrub(firstLine(run.reason, 200)), tail: this.scrub(run.tail) };
+    say(reviewTestNote(this.testRun));
   }
 
   /** Warnung für den PR-Text bei fehlgeschlagener Vorbereitung (das Live-Log hat die Meldung schon) */
@@ -434,7 +471,7 @@ export class JobRun {
       runId: run.id,
       phase: run.phase,
       prompt,
-      mcpServers: {},
+      mcpServers: this.mcp.task,
       ...(skills === undefined ? {} : { skills }),
       ...(subagentMax === undefined ? {} : { subagents: { max: subagentMax } }),
       ...options,
@@ -834,10 +871,10 @@ export class JobRun {
   private criticFocus: string | undefined;
 
   /** Angaben zum Prüfer für den Prompt (nur plan-review-Jobs) */
-  private planReviewInfo(): { number: number; total: number; round: number; planId: string; focus?: string } | undefined {
+  private planReviewInfo(): { number: number; total: number; round: number; planId: string; focus?: string; variant?: { number: number; total: number } } | undefined {
     const info = this.result.claim.planReview;
     if (!info) return undefined;
-    return { number: info.critic, total: info.critics, round: info.round, planId: info.planId, ...(this.criticFocus === undefined ? {} : { focus: this.criticFocus }) };
+    return { number: info.critic, total: info.critics, round: info.round, planId: info.planId, ...(info.variant === undefined || info.variant < 1 ? {} : { variant: { number: info.variant, total: Math.max(info.variants ?? info.variant, info.variant) } }), ...(this.criticFocus === undefined ? {} : { focus: this.criticFocus }) };
   }
 
   /**
@@ -888,24 +925,59 @@ export class JobRun {
     if (dir === undefined || dir === "") return none("kein Klon auf dem Host, der Standard-Branch ist nicht lesbar");
     const git = this.deps.git ?? runGit;
     const run = (args: string[]): ReturnType<GitRunner> => this.queue.run(() => git([...SAFE_GIT_ARGS, ...args], { cwd: dir, env: baseGitEnv(), timeoutMs: 60_000 }));
+    // Skills der Sammlung (Entscheidung 0036 D), die der Claim nennt; ohne sie bleibt alles wie bisher
+    const candidates = rule.mode === "list" ? (claimAgent?.collection ?? []) : [];
     try {
-      const head = await run(["rev-parse", "--verify", "--quiet", "refs/remotes/origin/HEAD^{commit}"]);
-      const sha = head.stdout.trim();
-      if (head.code !== 0 || !/^[0-9a-f]{40,64}$/.test(sha)) return none("der Standard-Branch (origin/HEAD) ist im Klon nicht lesbar");
-      const paths = this.deps.skillPaths?.() ?? [...DEFAULT_SKILLS_PATHS];
-      if (paths.length === 0) return none("skills.paths ist leer oder nicht lesbar");
-      const trees: Record<string, string> = {};
-      for (const path of paths) {
-        const tree = await run(["ls-tree", "-r", "-z", sha, "--", path]);
-        if (tree.code !== 0) return none(`${path} im Standard-Branch ist nicht lesbar`);
-        trees[path] = tree.stdout;
+      let sha = "";
+      let available: string[] = [];
+      const notes: string[] = [];
+      const repoProblem = async (): Promise<string | undefined> => {
+        const head = await run(["rev-parse", "--verify", "--quiet", "refs/remotes/origin/HEAD^{commit}"]);
+        sha = head.stdout.trim();
+        if (head.code !== 0 || !/^[0-9a-f]{40,64}$/.test(sha)) return "der Standard-Branch (origin/HEAD) ist im Klon nicht lesbar";
+        const paths = this.deps.skillPaths?.() ?? [...DEFAULT_SKILLS_PATHS];
+        if (paths.length === 0) return "skills.paths ist leer oder nicht lesbar";
+        const trees: Record<string, string> = {};
+        for (const path of paths) {
+          const tree = await run(["ls-tree", "-r", "-z", sha, "--", path]);
+          if (tree.code !== 0) return `${path} im Standard-Branch ist nicht lesbar`;
+          trees[path] = tree.stdout;
+        }
+        const found = skillSources(paths, trees);
+        available = found.available;
+        notes.push(...found.notes);
+        await this.reportSkills(found.available, paths, sha);
+        return undefined;
+      };
+      const problem = await repoProblem();
+      // Ohne lesbaren Standard-Branch gilt für Repo-Skills none (fail closed); Skills der Sammlung brauchen ihn nicht
+      if (problem !== undefined && candidates.length === 0) return none(problem);
+      if (problem !== undefined) {
+        sha = "";
+        available = [];
+        notes.push(`Repo: ${problem}; Skills aus dem Repo werden übergangen`);
       }
-      const found = skillSources(paths, trees);
-      await this.reportSkills(found.available, paths, sha);
-      const resolved = resolveSkills(role, rule, found.available);
-      this.skills = { task: resolved.task, dir, sha };
-      this.skillNames = resolved.task.mode === "all" ? found.available : resolved.task.mode === "list" ? (resolved.task.names ?? []) : [];
-      for (const note of [...found.notes, ...resolved.notes]) say(note);
+      const plan = rule.mode === "list" ? planSources(rule.refs ?? rule.names.map((name) => ({ name })), available, candidates) : { repo: rule.names, quine: [], notes: [] };
+      const repoRule: SkillRule = rule.mode === "list" ? { ...rule, names: plan.repo } : rule;
+      const onlyCollection = rule.mode === "list" && plan.repo.length === 0 && plan.quine.length > 0;
+      const resolved = onlyCollection || sha === "" ? { task: { mode: "none" } as NonNullable<AgentTask["skills"]>, notes: [] as string[] } : resolveSkills(role, repoRule, available);
+      const collection: VerifiedSkill[] = [];
+      const api = this.deps.api;
+      for (const c of plan.quine) {
+        try {
+          if (api.fetchSkill === undefined) throw new Error("Der Server-Client kann die Sammlung nicht laden");
+          collection.push(verifyDownload(await api.fetchSkill(c.name, c.stand), c));
+        } catch (error) {
+          notes.push(`Skill ${c.name} (quine:${c.name}) übersprungen: ${error instanceof Error ? error.message.slice(0, 120) : "Fehler"}`);
+        }
+      }
+      const repoNames = resolved.task.mode === "list" ? (resolved.task.names ?? []) : resolved.task.mode === "all" ? available : [];
+      const names = [...repoNames, ...collection.map((c) => c.name)];
+      const task: NonNullable<AgentTask["skills"]> = collection.length === 0 ? resolved.task : { mode: "list", names };
+      this.skills = { task, dir, ...(sha === "" ? {} : { sha }), collection };
+      this.skillNames = names;
+      for (const note of [...notes, ...plan.notes, ...resolved.notes]) say(note);
+      if (collection.length > 0) say(`aus der Sammlung: ${collection.map((c) => `${c.name}@${c.stand}`).join(", ")}`);
     } catch (error) {
       none(`Lesen des Standard-Branches fehlgeschlagen (${error instanceof Error ? error.message.slice(0, 120) : "Fehler"})`);
     }
@@ -928,15 +1000,25 @@ export class JobRun {
    * Referenzen im Klon geändert haben; das Plugin liest die Skills nur von `SKILLS_REF`. Scheitert das Setzen, gilt für diesen Lauf `none`.
    */
   private async skillsForRun(): Promise<AgentTask["skills"]> {
-    const { task, dir, sha } = this.skills;
-    if (task.mode === "none" || dir === undefined || sha === undefined) return { mode: "none" };
+    const { task, dir, sha, collection } = this.skills;
+    if (task.mode === "none" || dir === undefined) return { mode: "none" };
     const git = this.deps.git ?? runGit;
-    const r = await this.queue
-      .run(() => git([...SAFE_GIT_ARGS, "update-ref", SKILLS_REF, sha], { cwd: dir, env: baseGitEnv(), timeoutMs: 60_000 }))
-      .catch(() => undefined);
-    if (r?.code === 0) return task;
-    this.sender.push({ type: "message", text: `${SKILLS_PREFIX} keine; ${SKILLS_REF} lässt sich im Klon nicht setzen` });
-    return { mode: "none" };
+    // Beide Referenzen werden vor jedem Lauf neu gesetzt: der Agent des vorigen Laufs kann sie im Klon geändert haben
+    if (sha !== undefined) {
+      const r = await this.queue.run(() => git([...SAFE_GIT_ARGS, "update-ref", SKILLS_REF, sha], { cwd: dir, env: baseGitEnv(), timeoutMs: 60_000 })).catch(() => undefined);
+      if (r?.code !== 0) {
+        this.sender.push({ type: "message", text: `${SKILLS_PREFIX} keine; ${SKILLS_REF} lässt sich im Klon nicht setzen` });
+        return { mode: "none" };
+      }
+    }
+    const verified = collection ?? [];
+    try {
+      await this.queue.run(() => writeCollectionRef(git, dir, verified, baseGitEnv()));
+    } catch {
+      this.sender.push({ type: "message", text: `${SKILLS_PREFIX} keine; ${COLLECTION_REF} lässt sich im Klon nicht setzen` });
+      return { mode: "none" };
+    }
+    return task;
   }
 
   /**
@@ -1116,7 +1198,70 @@ export class JobRun {
 
   /** Alle bekannten Secrets dieses Jobs: die des Workers plus die Zugangsdaten aus `gitAuth` (Namen = Namen der Umgebungsvariablen). */
   private allSecrets(): NamedSecret[] {
-    return mergeSecrets(authSecrets(this.auth), this.deps.knownSecrets ?? []);
+    return mergeSecrets(authSecrets(this.auth), this.deps.knownSecrets ?? [], this.mcp.secrets);
+  }
+
+  /** Allowlist dieses Laufs: nur Einträge, die die Sandbox annimmt */
+  private mcpAllow(): string[] {
+    return allowlistWithSkipped(this.deps.networkAllow, this.mcp.servers).allow;
+  }
+
+  /**
+   * Holt die MCP-Server dieses Laufs (einmal; der Server gibt Geheimnisse nur so ab). Scheitert der Abruf, läuft der Lauf ohne MCP-Server
+   * (fail closed: auch ohne ihre Hosts in der Allowlist). Private Ziele ohne interne Markierung werden nochmals verworfen.
+   */
+  private async prepareMcp(): Promise<void> {
+    const info = this.result.claim.mcp ?? [];
+    if (info.length === 0) return;
+    const { job } = this.result.claim;
+    try {
+      const wanted = new Set(info.map((s) => s.id));
+      const fetched = (await this.deps.api.mcpServers?.(job.id, this.lockToken)) ?? [];
+      const servers = fetched.filter((s) => {
+        if (!wanted.has(s.id)) return false;
+        if (s.kind === "http" && !s.internal) {
+          try {
+            return !isNonPublicHost(new URL(s.url ?? "").hostname);
+          } catch {
+            return false;
+          }
+        }
+        return true;
+      });
+      this.mcp = { servers, task: toAgentServers(servers), secrets: secretsOfServers(servers) };
+      this.sender.push({ type: "message", text: describeServers(servers.map((s) => ({ id: s.id, kind: s.kind, tools: s.tools, network: s.network }))) });
+      // Hosts, die die Sandbox nicht annimmt (IP, localhost, Name ohne Domain), fallen aus der Allowlist; der Lauf startet trotzdem
+      for (const text of describeSkipped(allowlistWithSkipped(this.deps.networkAllow, servers).skipped)) this.sender.push({ type: "message", text });
+    } catch (error) {
+      this.sender.push({ type: "message", text: `MCP-Server nicht verfügbar, der Lauf geht ohne sie weiter: ${firstLine(this.scrub(describeError(error)), 200)}` });
+    }
+  }
+
+  /** Ersetzt die Werte der MCP-Geheimnisse (und der übrigen bekannten Secrets) in allen Ereignissen, bevor sie zum Server gehen */
+  private maskEvent(event: AgentEvent): AgentEvent {
+    const values = this.allSecrets().flatMap((s) => s.values);
+    if (values.length === 0) return event;
+    const clean = (t: string): string => scrubSecrets(t, values);
+    switch (event.type) {
+      case "message":
+        return { ...event, text: clean(event.text) };
+      case "done":
+        return { ...event, summary: clean(event.summary) };
+      case "approval_request":
+        return { ...event, action: clean(event.action) };
+      case "tool_call": {
+        const text = JSON.stringify(event.input ?? null);
+        const masked = clean(text);
+        if (masked === text) return event;
+        try {
+          return { ...event, input: JSON.parse(masked) as unknown };
+        } catch {
+          return { ...event, input: "[maskiert]" };
+        }
+      }
+      default:
+        return event;
+    }
   }
 
   private scrub(text: string): string {
@@ -1371,28 +1516,42 @@ export class JobRun {
    * ist das kein Fehlschlag, sondern ein Hinweis (`notice`): Der Pull Request bleibt in Prüfung.
    */
   private async readReview(ws: Workspace): Promise<{ findings?: ReturnType<typeof reviewReport>["findings"]; checked?: ReturnType<typeof reviewReport>["checked"]; notice?: string }> {
+    const note = (text: string): string => this.withTestNotice(text);
     let read: { code: number; stdout: string };
     try {
       read = await ws.exec(["cat", REVIEW_FILE], { timeoutMs: 30_000 });
     } catch (error) {
-      return { notice: `Die Befunde des Agenten waren nicht lesbar: ${firstLine(describeError(error), 200)}` };
+      return { notice: note(`Die Befunde des Agenten waren nicht lesbar: ${firstLine(describeError(error), 200)}`) };
     }
-    if (read.code !== 0) return { notice: "Der Agent hat keine Befunde geschrieben (.quine/review.json fehlt)." };
-    if (read.stdout.length > 200_000) return { notice: "Die Datei .quine/review.json ist zu groß (über 200 kB) und wurde nicht gelesen." };
+    if (read.code !== 0) return { notice: note("Der Agent hat keine Befunde geschrieben (.quine/review.json fehlt).") };
+    if (read.stdout.length > 200_000) return { notice: note("Die Datei .quine/review.json ist zu groß (über 200 kB) und wurde nicht gelesen.") };
     let json: unknown;
     try {
       json = JSON.parse(read.stdout);
     } catch {
-      return { notice: "Die Datei .quine/review.json ist kein gültiges JSON." };
+      return { notice: note("Die Datei .quine/review.json ist kein gültiges JSON.") };
     }
     const parsed = reviewSchema.safeParse(json);
     if (!parsed.success) {
       const issues = parsed.error.issues.slice(0, 3).map((i) => `${i.path.join(".") || "(Wurzel)"}: ${i.message}`).join("; ");
-      return { notice: `Die Datei .quine/review.json ist ungültig: ${issues}`.slice(0, 480) };
+      return { notice: note(`Die Datei .quine/review.json ist ungültig: ${issues}`.slice(0, 480)) };
     }
     const problem = checklistProblem(parsed.data.checked);
-    if (problem !== undefined) return { notice: `Review ungültig: ${problem}`.slice(0, 480) };
+    if (problem !== undefined) return { notice: note(`Review ungültig: ${problem}`.slice(0, 480)) };
+    const testRun = this.testRun;
+    if (testRun !== undefined) {
+      // Kurzfassung des Testlaufs vorn in die behavior-Notiz, die Notiz des Agents wird gekürzt (nicht die Kurzfassung)
+      const checked = parsed.data.checked?.map((c) => (c.item.trim() === "behavior" ? { ...c, note: withTestNote(c.note, testRun, MAX_CHECKED_NOTE) } : c));
+      return reviewReport({ ...parsed.data, ...(checked === undefined ? {} : { checked }) });
+    }
     return reviewReport(parsed.data);
+  }
+
+  /** Hängt die Kurzfassung des Testlaufs an einen Hinweis (ungültige oder fehlende review.json), der Hinweis wird dafür gekürzt */
+  private withTestNotice(text: string): string {
+    if (this.testRun === undefined) return text;
+    const tail = ` ${reviewTestNote(this.testRun)}`;
+    return `${text.slice(0, Math.max(0, 500 - tail.length))}${tail}`;
   }
 
   /** Kopf-Commit des Klons festhalten (für `discardChanges`); ohne Klon auf dem Host bleibt er leer (dann wird nichts verworfen, nichts gepusht). */

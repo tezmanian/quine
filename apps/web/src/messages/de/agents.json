@@ -10,7 +10,7 @@
     "role": {
       "planner": {
         "title": "Planer",
-        "hint": "Schreibt den Plan (oder Rückfragen) zur Aufgabe.",
+        "hint": "Schreibt den Plan (oder Rückfragen) zur Aufgabe. Mehrere aktive Planer schreiben je einen eigenen Plan (Variante); die Prüfer bewerten alle, die beste geht zur Freigabe, die übrigen erscheinen als Varianten.",
         "output": "plan.json bzw. questions.json"
       },
       "plan-critic": {
@@ -128,6 +128,7 @@
         "quine": "Quine",
         "unknown": "Quelle offen"
       },
+      "conflict": "gibt es auch in der Sammlung; ohne Präfix gilt das Repo",
       "status": {
         "available": "verfügbar",
         "missing": "fehlt",
@@ -159,7 +160,8 @@
       "tokens": "Tokens",
       "cost": "Kosten",
       "incomplete": "Für Läufe ohne Preisangabe fehlen die Kosten (unvollständig).",
-      "window": "Letzte 30 Tage"
+      "window": "Letzte 30 Tage",
+      "overridden": "davon abweichend: {count}"
     },
     "error": {
       "idPattern": "Kennung: 1 bis 40 Zeichen aus a-z, 0-9 und -.",

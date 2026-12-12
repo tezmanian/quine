@@ -30,7 +30,15 @@
       "retry": "Try again",
       "cancel": "Cancel task",
       "ignoreDependency": "Ignore dependency",
-      "ignoreHint": "Only changes Quine, not the ticket. Alternatively close the blocker's ticket as completed."
+      "ignoreHint": "Only changes Quine, not the ticket. Alternatively close the blocker's ticket as completed.",
+      "overrideTitle": "For this run only",
+      "overrideHint": "Applies to the next run only, not permanently. Leave empty to use the agent's settings.",
+      "overrideAgent": "Different agent",
+      "overrideAgentDefault": "Default agent",
+      "overrideModel": "Different model",
+      "overrideModelPlaceholder": "e.g. opus",
+      "overrideEffort": "Different effort",
+      "overrideEffortDefault": "Default"
     },
     "stages": {
       "aria": "Task stages from intake to merge",
@@ -173,7 +181,9 @@
       "truncated": "The history is truncated (server size limit reached).",
       "historyDeleted": "History deleted (retention): the log of this run was removed after the retention period.",
       "agent": "Model: {model} · Effort: {effort}",
-      "agentDefault": "agent default"
+      "agentDefault": "agent default",
+      "overridden": "overridden",
+      "overriddenFrom": "Default: {standard}"
     },
     "sessionView": {
       "title": "Session",
@@ -240,6 +250,26 @@
       "accepted": "Accepted by the reviewers; a human approves.",
       "human": "Human needed because: {reasons}",
       "humanDefault": "automatic approval not possible"
+    },
+    "planVariants": {
+      "title": "Planner variants",
+      "intro": "{count} planners each wrote their own plan; the critics rated all of them. The best variant is the plan awaiting approval at the top.",
+      "collecting": "Planner {number} of {of} is planning",
+      "reviewing": "The variants are being rated",
+      "variant": "Variant {number}",
+      "rank": "Rank {rank}",
+      "planner": "Planner: {name}",
+      "plannerFocus": "Planner: {name} ({focus})",
+      "score": "avg. {score} points",
+      "unrated": "not rated",
+      "passed": "passed by all critics",
+      "notPassed": "not passed by all",
+      "chosen": "up for approval",
+      "content": "Show plan content",
+      "critics": "Ratings",
+      "noReviews": "no ratings",
+      "approve": "Approve this variant",
+      "confirm": "Approve this variant instead of the best one? The open plan is rejected as “other variant chosen”."
     }
   }
 }

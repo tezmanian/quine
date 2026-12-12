@@ -4,12 +4,15 @@ import { WorkerAssignmentHint } from "@/components/worker-assignment-hint";
 import { notFound } from "next/navigation";
 import { JobRuntime } from "@/components/job-runtime";
 import { LastRun } from "@/components/last-run";
+import { TaskViewNav } from "@/components/task-view-nav";
+import { parseTaskView, sectionId, type TaskSection } from "@/lib/task-view-params";
 import { ClarificationPanel } from "@/components/clarification-panel";
 import { LiveRefresh } from "@/components/live-refresh";
 import { OlderPlan, PlanCard } from "@/components/plan-card";
 import { RunPatch } from "@/components/run-patch";
 import { RunReview } from "@/components/run-review";
 import { TaskControls } from "@/components/task-controls";
+import { TaskShortcuts } from "@/components/task-shortcuts";
 import { TaskArchive } from "@/components/task-archive";
 import { TaskPause } from "@/components/task-pause";
 import { canPauseTask } from "@/lib/pause";
@@ -17,7 +20,7 @@ import { TaskSteps } from "@/components/task-steps";
 import { TaskStageGraph } from "@/components/task-stage-graph";
 import { getT } from "@/i18n/server";
 import { TaskTimeline } from "@/components/task-timeline";
-import { getClarification, getPlanReview, getProject, getRunReview, getSettings, getTask, getUserNames, listPlans, listRuns, listTasks } from "@/lib/api";
+import { getClarification, getPlanReview, getProject, getProjectAgents, getRunReview, getSettings, getTask, getUserNames, listPlans, listRuns, listTasks } from "@/lib/api";
 import { AutoMergeHint, StaleHint } from "@/components/auto-merge-hint";
 import { WaitReasonHint } from "@/components/wait-reason-hint";
 import { DependencyWarnings } from "@/components/dependency-warnings";
@@ -42,7 +45,8 @@ const chipClass = "inline-flex items-center rounded-md px-2 py-0.5 text-xs font-
 /** Stati, in denen die Aufgabe auf einen Job wartet (nur dann zählt der Hinweis „Kein zugewiesener Worker erreichbar“) */
 const WAITING_FOR_WORKER: ReadonlySet<string> = new Set(["planning", "queued", "in-review"]);
 
-export default async function TaskPage({ params }: { params: Promise<{ id: string }> }) {
+/** Aufgabenseite. Lauf und Abschnitt (`?run=`, `?section=log|plan|review`) stehen in der URL; ein fremder Lauf wird verworfen. */
+export default async function TaskPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams?: Promise<Record<string, string | string[] | undefined>> }) {
   const ctx = await getT();
   const { t, format, locale } = ctx;
   const { id } = await params;
@@ -55,14 +59,18 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
   }
   // Namen zu Benutzer-IDs: nur mit auth-Plugin gefüllt; ein Fehler hier darf die Seite nicht verhindern.
   // Dasselbe gilt für die Aufgabenliste (für „Blockiert“).
-  const [project, plans, runs, names, allTasks, settings] = await Promise.all([
+  const needsAgents = task.status === "failed" || task.status === "cancelled" || task.status === "in-review";
+  const [project, plans, runs, names, allTasks, settings, projectAgents] = await Promise.all([
     getProject(task.projectId),
     listPlans(id),
     listRuns(id),
     getUserNames().catch(() => []),
     listTasks().catch(() => []),
     getSettings().catch(() => undefined),
+    // Agenten für „Nur für diesen Lauf“ (Wiederholen, Nachbessern); ein Fehler hier (älterer Server) darf die Seite nicht verhindern
+    needsAgents ? getProjectAgents(task.projectId).catch(() => undefined) : Promise.resolve(undefined),
   ]);
+  const overrideAgents = (projectAgents?.agents ?? []).filter((a) => a.enabled && (a.role === "planner" || a.role === "implementer")).map((a) => ({ id: a.id, name: a.name, role: a.role }));
   // Ergebnisse des Review-Agenten (Läufe der Phase review); ein Fehler hier darf die Seite nicht verhindern.
   const reviews = (await Promise.all(runs.filter((r) => r.phase === "review" && r.status === "succeeded").map((r) => getRunReview(r.id).catch(() => undefined)))).filter((r): r is NonNullable<typeof r> => r !== undefined);
 
@@ -88,6 +96,8 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
   const external = task.externalBlockers ?? [];
   const waiting = task.blockedBy.length > 0 || external.length > 0;
   const creator = task.createdBy !== undefined && task.createdBy !== "" ? (task.createdByName ?? displayUser(task.createdBy, names)) : undefined;
+  const view = parseTaskView((await searchParams) ?? {}, runs.map((r) => r.id));
+  const sections: TaskSection[] = [...(runs.length > 0 ? (["log"] as const) : []), ...(plans.length > 0 ? (["plan"] as const) : []), ...(reviews.length > 0 ? (["review"] as const) : [])];
   const logRuns = runs.map((r) => ({ id: r.id, phase: r.phase, status: r.status, patch: r.patch, model: r.model, effort: r.effort }));
   const chip = statusChip(task.status);
   // Läuft ein Job der Aufgabe, steht er in den Details (Meldung des Workers, höchstens 60 s alt).
@@ -98,6 +108,7 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
     <ProjectScope projectId={task.projectId}>
     <div className="space-y-6">
       <LiveRefresh taskId={id} />
+      <TaskShortcuts status={task.status} planOpen={task.status === "awaiting-approval" && current !== undefined && current.approval === undefined} runs={runs.map((r) => ({ id: r.id, phase: r.phase }))} />
 
       <DependencyWarnings taskId={id} warnings={warnings} />
 
@@ -131,7 +142,7 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
             </span>
           )}
           <div className="ml-auto">
-            <TaskControls taskId={id} status={task.status} />
+            <TaskControls taskId={id} status={task.status} agents={overrideAgents} />
           </div>
         </div>
         <TaskPause taskId={id} paused={task.paused ? { at: format.dateTime(task.paused.at), by: task.paused.by } : undefined} canPause={canPauseTask(task)} />
@@ -160,7 +171,9 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
 
       <div className="grid gap-6 min-[1100px]:grid-cols-[minmax(0,1fr)_320px]">
         <div className="min-w-0 space-y-6">
+          {sections.length > 0 && <TaskViewNav taskId={id} runs={runs.map((r) => ({ id: r.id, phase: r.phase, status: r.status }))} view={view} sections={sections} />}
           {clarification && <ClarificationPanel taskId={id} view={clarification} status={task.status} />}
+          <div id={sectionId("plan")} className="scroll-mt-4 space-y-6">
           {current ? <PlanCard taskId={id} plan={current} review={planReview} number={plans.length} createdAt={times.get(current.id)} status={task.status} sourceKind={task.source.kind} /> : <p className="text-sm text-muted-foreground">{t("task.noPlan")}</p>}
           {older.length > 0 && (
             <section className="space-y-2" aria-label={t("task.olderPlans")}>
@@ -171,13 +184,17 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
             </section>
           )}
 
-          <section className="space-y-2" aria-label={t("task.lastRun")}>
-            <h2 className="text-sm font-semibold">{t("task.lastRun")}</h2>
-            <LastRun taskId={id} runs={logRuns} />
-          </section>
+          </div>
+
+          <div id={sectionId("log")} className="scroll-mt-4">
+            <section id="letzter-lauf" tabIndex={-1} className="space-y-2" aria-label={t("task.lastRun")}>
+              <h2 className="text-sm font-semibold">{t("task.lastRun")}</h2>
+              <LastRun taskId={id} runs={logRuns} {...(view.run ? { runId: view.run } : {})} />
+            </section>
+          </div>
 
           {(runs.some(showsPatch) || reviews.length > 0 || runs.some((r) => r.summary)) && (
-            <section className="space-y-3" aria-label={t("task.results")}>
+            <section id={sectionId("review")} className="scroll-mt-4 space-y-3" aria-label={t("task.results")}>
               {runs.filter(showsPatch).map((r) => (
                 <RunPatch key={r.id} taskId={id} run={r} />
               ))}

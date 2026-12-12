@@ -37,7 +37,20 @@
     "noMatch": "Keine Aufgabe passt.",
     "resetFilter": "Filter zurücksetzen",
     "countOf": "{shown} von {total}",
-    "showAll": "Alle anzeigen"
+    "showAll": "Alle anzeigen",
+    "sortLabel": "Sortierung",
+    "dirLabel": "Richtung",
+    "apply": "Anwenden",
+    "sort": {
+      "default": "Standard (Priorität)",
+      "updatedAt": "Zuletzt geändert",
+      "ticket": "Ticketnummer",
+      "title": "Titel"
+    },
+    "dir": {
+      "asc": "Aufsteigend",
+      "desc": "Absteigend"
+    }
   },
   "card": {
     "priority": "Prio {priority}",
@@ -163,5 +176,38 @@
     "bulkArchived": "{count} Aufgaben archiviert.",
     "restoreButton": "Aufgabe zurückholen",
     "originAuto": "automatisch am {at}"
+  },
+  "savedViews": {
+    "label": "Ansichten",
+    "none": "Noch keine gespeicherten Ansichten.",
+    "off": "Gespeicherte Ansichten gibt es nur mit Anmeldung (auth-Plugin). Die Adresse lässt sich trotzdem teilen.",
+    "loadError": "Gespeicherte Ansichten konnten nicht geladen werden.",
+    "default": "Standardansicht",
+    "save": "Ansicht speichern",
+    "saveSubmit": "Speichern",
+    "rename": "Umbenennen",
+    "renameSubmit": "Umbenennen",
+    "delete": "Löschen",
+    "cancel": "Abbrechen",
+    "name": "Name der Ansicht",
+    "asDefault": "Als Standard",
+    "setDefault": "Als Standard",
+    "unsetDefault": "Standard entfernen",
+    "copy": "Link kopieren",
+    "copied": "Kopiert",
+    "error": {
+      "name": "Der Name braucht 1 bis {max} Zeichen."
+    }
+  },
+  "taskView": {
+    "label": "Ansicht der Aufgabe",
+    "sections": "Abschnitt",
+    "run": "Lauf",
+    "allRuns": "Alle Läufe",
+    "section": {
+      "log": "Live-Log",
+      "plan": "Plan",
+      "review": "Review"
+    }
   }
 }

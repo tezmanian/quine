@@ -163,6 +163,8 @@ export const exportedProjectSchema = z.object({
   settings: settingValues,
   /** Agenten des Projekts (Entscheidung 0036): nur Überschreibungen; fehlt bei älteren Exporten und bei Projekten ohne eigene Liste. Der Import prüft jeden Eintrag. */
   agents: z.array(z.record(z.unknown())).optional(),
+  /** Externe MCP-Server des Projekts (Entscheidung 0037) ohne Geheimnisse: nur Verweise `secret:<name>`. Der Import prüft jeden Eintrag erneut. */
+  mcpServers: z.array(z.record(z.unknown())).optional(),
   /** Zeitpunkt der letzten Abfrage des Ticketsystems (`since` in `intake.json`); nur mit Aufgaben */
   intakeSince: z.string().optional(),
   tasks: z.array(exportedTaskSchema).optional(),
@@ -181,6 +183,18 @@ export const exportedUserSchema = z
   })
   .strict();
 
+/** Ein Stand der Skill-Sammlung (Entscheidung 0036 D): Dateien als Base64 mit Hash je Datei und über den Baum; der Import rechnet nach. */
+export const exportedSkillSchema = z.object({
+  name: z.string(),
+  stand: z.string(),
+  source: z.enum(["upload", "git", "import"]),
+  git: z.object({ url: z.string(), commit: z.string(), ref: z.string().optional(), subdir: z.string().optional() }).strict().optional(),
+  hash: z.string(),
+  /** `kind` schreibt der Export nie (nur normale Dateien); eine Datei mit Symlink oder Sonderdatei wird beim Import abgelehnt */
+  files: z.array(z.object({ path: z.string(), mode: z.number().int(), sha256: z.string(), dataBase64: z.string(), kind: z.enum(["file", "symlink", "other"]).optional() })),
+});
+export type ExportedSkill = z.infer<typeof exportedSkillSchema>;
+
 export const exportFileSchema = z
   .object({
     format: z.literal(EXPORT_FORMAT, { errorMap: () => ({ message: `Keine Quine-Exportdatei (format muss "${EXPORT_FORMAT}" sein)` }) }),
@@ -196,6 +210,8 @@ export const exportFileSchema = z
         workers: z.record(z.record(z.number())).optional(),
         /** Agenten-Standards (Entscheidung 0036): nur Abweichungen von den eingebauten; fehlt bei älteren Exporten */
         agents: z.record(z.record(z.unknown())).optional(),
+        /** Skill-Sammlung (Entscheidung 0036 D): nur die aktuellen Stände; fehlt bei älteren Exporten. Der Import prüft jeden Skill erneut. */
+        skills: z.array(exportedSkillSchema).optional(),
       })
       .optional(),
     plugins: z.record(z.record(z.unknown())).optional(),
@@ -224,6 +240,8 @@ export const importDecisions = z
     global: z.boolean().default(false),
     plugins: z.boolean().default(false),
     users: z.record(z.object({ create: z.boolean().default(false), role: z.boolean().default(false) }).strict()).default({}),
+    /** Skill-Sammlung: Schlüssel = Skill-Name in der Datei; Standard „nein“ */
+    skills: z.record(z.boolean()).default({}),
   })
   .strict();
 export type ImportDecisions = z.infer<typeof importDecisions>;

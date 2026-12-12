@@ -10,7 +10,7 @@
     "role": {
       "planner": {
         "title": "Planner",
-        "hint": "Writes the plan (or clarifying questions) for the task.",
+        "hint": "Writes the plan (or clarifying questions) for the task. Several active planners each write their own plan (variant); the critics rate all of them, the best goes to approval, the others appear as variants.",
         "output": "plan.json or questions.json"
       },
       "plan-critic": {
@@ -128,6 +128,7 @@
         "quine": "Quine",
         "unknown": "source unknown"
       },
+      "conflict": "also in the collection; without a prefix the repo wins",
       "status": {
         "available": "available",
         "missing": "missing",
@@ -159,7 +160,8 @@
       "tokens": "Tokens",
       "cost": "Cost",
       "incomplete": "Cost is missing for runs without price information (incomplete).",
-      "window": "Last 30 days"
+      "window": "Last 30 days",
+      "overridden": "of which overridden: {count}"
     },
     "error": {
       "idPattern": "ID: 1 to 40 characters from a-z, 0-9 and -.",

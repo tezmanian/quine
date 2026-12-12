@@ -97,6 +97,10 @@ describe("Rollenzuordnung", () => {
     expectAccess("POST", "/api/users/x/password-reset", "admin");
     expectAccess("POST", "/api/auth/local/password", "viewer");
     for (const p of ["/api/export", "/api/import/preview", "/api/import"]) expectAccess("POST", p, "admin");
+    // Audit-Log: Maintainer (in einem Projekt) und Admins
+    for (const p of ["/api/audit", "/api/audit/export"]) expectAccess("GET", p, "maintainer");
+    expect(resolverOf("GET /api/audit")).toBe("bulk");
+    expect(RIGHTS["audit.view"]).toMatchObject({ min: "maintainer", scope: "project" });
     expect(roleAllows("viewer", "member")).toBe(false);
     expect(roleAllows("member", "maintainer")).toBe(false);
     expect(roleAllows("maintainer", "member")).toBe(true);

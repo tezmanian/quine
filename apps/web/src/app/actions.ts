@@ -11,6 +11,7 @@ import { fieldsFromSchema, parseFormValues, unknownKeys, type FormValues } from 
 import { bulkSummary, selectedIds } from "@/lib/archive";
 import { isProjectRoleName } from "@/lib/members";
 import { pausePatch } from "@/lib/pause";
+import { overrideFromForm } from "@/lib/run-override";
 import { createProjectBody, updateProjectBody } from "@/lib/project-form";
 import { patchFromForm, resetPatch } from "@/lib/settings-form";
 import { parseConcurrencyInput } from "@/lib/worker-concurrency";
@@ -85,18 +86,22 @@ export async function taskControlAction(_prev: ActionState | undefined, form: Fo
   const action = text(form, "action");
   const taskId = text(form, "taskId");
   const comment = text(form, "comment").trim();
+  // Abweichung nur für den nächsten Lauf (Wiederholen, Nachbessern); leer = keine
+  const { override, error: overrideError } = action === "retry" || action === "request-changes" ? overrideFromForm(form) : {};
+  if (overrideError) return { ok: false, error: await tr(overrideError === "model" ? "actions.overrideModelInvalid" : "actions.overrideEffortInvalid") };
   try {
     switch (action) {
       case "cancel":
       case "retry":
       case "start":
-        await api.taskAction(taskId, action, action === "cancel" && comment ? { reason: comment } : {});
+        await api.taskAction(taskId, action, action === "cancel" && comment ? { reason: comment } : action === "retry" && override ? { override } : {});
         break;
       case "ignore-dependency":
         await api.ignoreDependency(taskId, text(form, "dependencyId"));
         break;
       case "approve":
-        await api.approvePlan(text(form, "planId"), comment ? { comment } : {});
+        // Freigabe einer anderen Variante der Planer (Entscheidung 0036 C): `variantId` ist die Plan-ID der Variante
+        await api.approvePlan(text(form, "planId"), { ...(comment ? { comment } : {}), ...(text(form, "variantId") === "" ? {} : { variantId: text(form, "variantId") }) });
         break;
       case "reject":
         if (comment === "") return { ok: false, error: await tr("actions.rejectNeedsComment") };
@@ -104,7 +109,7 @@ export async function taskControlAction(_prev: ActionState | undefined, form: Fo
         break;
       case "request-changes": {
         if (comment === "") return { ok: false, error: await tr("actions.changesNeedText") };
-        const r = await api.requestChanges(taskId, comment);
+        const r = await api.requestChanges(taskId, comment, override);
         revalidatePath(`/tasks/${taskId}`);
         return { ok: true, message: r.prCommented ? await tr("actions.changesRequestedPr") : await tr("actions.changesRequested") };
       }
@@ -747,4 +752,86 @@ export async function saveAgentDefaultsAction(_prev: ActionState | undefined, fo
   } catch (error) {
     return await agentFail(error, ["/admin/agents"]);
   }
+}
+
+/* ---- Skill-Sammlung (Entscheidung 0036, Baustein D) ---- */
+
+const skillsPath = "/admin/skills";
+
+/** Ergebnis einer Skill-Aktion; die Vorschau eines Updates steht nur im Zustand der Aktion */
+export interface SkillActionState extends ActionState {
+  preview?: import("@/lib/skills").SkillPreview;
+  name?: string;
+}
+
+/** Lädt ein Zip hoch. Der Server prüft den Inhalt; hier nur Endung und Größe, damit nichts Unsinniges den Server erreicht. */
+export async function uploadSkillAction(_prev: SkillActionState | undefined, form: FormData): Promise<SkillActionState> {
+  const { uploadProblem } = await import("@/lib/skills");
+  const file = form.get("file");
+  const f = file instanceof File ? file : undefined;
+  const problem = uploadProblem(f);
+  if (problem !== undefined || f === undefined) return { ok: false, error: await tr(`skills.error.upload.${problem ?? "missing"}`) };
+  try {
+    const stream = (typeof f.stream === "function" ? f.stream() : new Response(f).body) as ReadableStream<Uint8Array>;
+    const r = await api.uploadSkill(stream);
+    revalidatePath(skillsPath);
+    return { ok: true, name: r.name, message: await tr(r.created ? (r.scripts ? "skills.actions.addedScripts" : "skills.actions.added") : "skills.actions.unchanged", { name: r.name }) };
+  } catch (error) {
+    return await fail(error);
+  }
+}
+
+export async function addSkillGitAction(_prev: SkillActionState | undefined, form: FormData): Promise<SkillActionState> {
+  const { gitFormProblem } = await import("@/lib/skills");
+  const input = { url: text(form, "url").trim(), ref: text(form, "ref").trim(), subdir: text(form, "subdir").trim() };
+  const problem = gitFormProblem(input);
+  if (problem !== undefined) return { ok: false, error: await tr(`skills.error.git.${problem}`), fieldErrors: { [problem]: await tr(`skills.error.git.${problem}`) } };
+  try {
+    const r = await api.addSkillFromGit({ url: input.url, ...(input.ref === "" ? {} : { ref: input.ref }), ...(input.subdir === "" ? {} : { subdir: input.subdir }) });
+    revalidatePath(skillsPath);
+    return { ok: true, name: r.name, message: await tr(r.created ? (r.scripts ? "skills.actions.addedScripts" : "skills.actions.added") : "skills.actions.unchanged", { name: r.name }) };
+  } catch (error) {
+    return await fail(error);
+  }
+}
+
+/** Schritt 1 des Updates: holt den neuen Stand und zeigt den Unterschied; ändert nichts */
+export async function previewSkillUpdateAction(_prev: SkillActionState | undefined, form: FormData): Promise<SkillActionState> {
+  const name = text(form, "name");
+  try {
+    const preview = await api.previewSkillUpdate(name);
+    return { ok: true, name, preview };
+  } catch (error) {
+    return await fail(error);
+  }
+}
+
+/** Schritt 2: übernimmt den in der Vorschau gezeigten Commit; nur mit Token und ausdrücklicher Bestätigung */
+export async function applySkillUpdateAction(_prev: SkillActionState | undefined, form: FormData): Promise<SkillActionState> {
+  const name = text(form, "name");
+  if (text(form, "confirm") !== "yes") return { ok: false, error: await tr("skills.error.confirm") };
+  if (text(form, "scripts") === "required" && text(form, "confirmScripts") !== "yes") return { ok: false, error: await tr("skills.error.confirmScripts") };
+  try {
+    const r = await api.applySkillUpdate(name, { token: text(form, "token"), commit: text(form, "commit") });
+    revalidatePath(skillsPath);
+    revalidatePath(`${skillsPath}/${name}`);
+    return { ok: true, name, message: await tr("skills.actions.updated", { name, commit: r.commit.slice(0, 8) }) };
+  } catch (error) {
+    return await fail(error);
+  }
+}
+
+export async function deleteSkillAction(_prev: SkillActionState | undefined, form: FormData): Promise<SkillActionState> {
+  const name = text(form, "name");
+  const stand = text(form, "stand");
+  try {
+    if (stand === "") await api.deleteSkill(name);
+    else await api.deleteSkillStand(name, stand);
+    revalidatePath(skillsPath);
+    revalidatePath(`${skillsPath}/${name}`);
+  } catch (error) {
+    return await fail(error);
+  }
+  if (stand === "") redirect(skillsPath);
+  return { ok: true, message: await tr("skills.actions.standDeleted") };
 }

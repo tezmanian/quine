@@ -1,5 +1,6 @@
 import { isHostAllowed, type PluginHost } from "@quine/core";
 import type { Id, Logger, Plan, Project, PullRequest, Run, ScmProvider, StorageProvider, Task } from "@quine/plugin-sdk";
+import type { ReviewStats } from "./review-stats.js";
 import type { WorkerService } from "./worker-service.js";
 import type { AutoMerge } from "./auto-merge.js";
 import type { CiRepair } from "./ci-repair.js";
@@ -123,6 +124,8 @@ export interface PullRequestDeps {
   stale?: Pick<StaleBranch, "evaluate">;
   /** Automatisch mergen (Entscheidung 0030) und die CI des Merge-Commits beobachten; ohne: wie bisher */
   autoMerge?: Pick<AutoMerge, "evaluate" | "observe">;
+  /** Trefferquote der Reviews (Entscheidung 0033): Beobachtungsfenster nach dem Merge; ohne: nichts */
+  stats?: Pick<ReviewStats, "noteMerged">;
 }
 
 /**
@@ -284,9 +287,9 @@ export class PullRequests {
       // Der PR gehört zu einem Lauf dieser Aufgabe und damit zum Branch quine/<Aufgabe> (siehe `WorkerService.preparePullRequest`).
       // Zuerst das Review: Wechselt die Aufgabe dadurch ihren Zustand, darf die CI-Auswertung nichts mehr tun.
       const current = await this.evaluateReview(task, project, entry, pr, info.mergeable);
-      if (current) await this.evaluateCi(current, project, entry, pr);
+      if (current) await this.evaluateCi(current, project, entry, pr, info.mergeable);
       if (current) await this.evaluateConflicts(current, project, entry, pr, info.mergeable);
-      if (current) await this.evaluateStale(current, project, entry, pr);
+      if (current) await this.evaluateStale(current, project, entry, pr, info.mergeable);
       await this.evaluateAutoMerge(task.id, project, entry, pr, info);
       return;
     }
@@ -307,10 +310,10 @@ export class PullRequests {
   }
 
   /** Die CI-Auswertung ist Zusatz: Ihre Fehler halten weder die Abfrage noch andere Aufgaben auf. */
-  private async evaluateCi(task: Task, project: Project, entry: ScmEntry, pr: PullRequestRef): Promise<void> {
+  private async evaluateCi(task: Task, project: Project, entry: ScmEntry, pr: PullRequestRef, mergeable?: boolean): Promise<void> {
     if (!this.deps.ci) return;
     try {
-      await this.deps.ci.evaluate(task, project, entry, pr);
+      await this.deps.ci.evaluate(task, project, entry, pr, mergeable);
     } catch (error) {
       this.deps.log.warn("CI des Pull Requests konnte nicht ausgewertet werden", { taskId: task.id, message: firstLine(error instanceof Error ? error.message : String(error)) });
     }
@@ -327,12 +330,12 @@ export class PullRequests {
   }
 
   /** Veraltet (`merge.updateBranch`): main nachziehen, auch ohne `merge.auto`; Zusatz, Fehler nur warnen. */
-  private async evaluateStale(task: Task, project: Project, entry: ScmEntry, pr: PullRequestRef): Promise<void> {
+  private async evaluateStale(task: Task, project: Project, entry: ScmEntry, pr: PullRequestRef, mergeable?: boolean): Promise<void> {
     if (!this.deps.stale) return;
     try {
       const fresh = await this.deps.uow.read.tasks.get(task.id);
       if (fresh?.status !== "in-review") return;
-      await this.deps.stale.evaluate(fresh, project, entry, pr);
+      await this.deps.stale.evaluate(fresh, project, entry, pr, mergeable);
     } catch (error) {
       this.deps.log.warn("Aktualität des Pull Requests konnte nicht geprüft werden", { taskId: task.id, message: firstLine(error instanceof Error ? error.message : String(error)) });
     }
@@ -375,5 +378,6 @@ export class PullRequests {
       }
     });
     release();
+    if (merged) await this.deps.stats?.noteMerged(taskId, prNumber);
   }
 }

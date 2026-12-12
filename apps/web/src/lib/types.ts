@@ -22,6 +22,21 @@ export interface ProjectUsageView {
   byModel: { model: string; tokens: number; costUsd: number }[];
   /** Die teuersten Aufgaben, absteigend (höchstens fünf); `title`: `null`, wenn die Aufgabe nicht mehr existiert */
   topTasks: { taskId: string; title: string | null; runs: number; tokens: number; costUsd: number; incomplete: boolean }[];
+  /** Je Rolle bzw. Agent (Entscheidung 0035/0036); fehlt bei älteren Servern. `overridden`: Läufe mit Abweichung im Zeitraum, fehlt bei 0 */
+  byRole?: AttributedUsage[];
+  byAgent?: (AttributedUsage & { agentId: string; byHash?: Record<string, { runs: number; tokens: number; costUsd?: number }> })[];
+  /** Läufe ohne Zuordnung zu einem Agenten; nur wenn vorhanden */
+  unassigned?: { runs: number; tokens: number; costUsd?: number; incomplete: boolean };
+}
+
+export interface AttributedUsage {
+  role: string;
+  runs: number;
+  tokens: number;
+  /** fehlt, wenn kein Lauf eine Kostenangabe hat */
+  costUsd?: number;
+  incomplete: boolean;
+  overridden?: number;
 }
 
 /** Aufgabe, wie die API des Servers sie ausliefert (`blockedBy`, `externalBlockers` und der PR des jüngsten Laufs kommen dazu). */
@@ -68,6 +83,8 @@ export type WaitReason =
   | { code: "agent-limit"; params: { until?: string } }
   | { code: "dependency-open"; params: { dependencies: { id: string; title: string; status: string }[] } }
   | { code: "external-blocker"; params: { blockers: string[] } }
+  | { code: "planner-variants"; params: { number: number; of: number } }
+  | { code: "variants-review"; params: Record<string, never> }
   | { code: "no-worker-free"; params: { workers: { workerId: string; capacity: number; busyWith: { taskId: string; runId: string; kind: string }[] }[] } };
 
 export interface QueueEntry {
@@ -155,9 +172,20 @@ export interface AgentFields {
 }
 
 /** Abgleich der Skills eines Agenten mit dem Repo des Projekts (Stand des zuletzt gelaufenen Jobs) */
+/** Ein Skill-Eintrag des Abgleichs (Server, Baustein D): Quelle, Stand in der Sammlung, Verfügbarkeit; `conflict`: gibt es im Repo und in der Sammlung (Repo gilt) */
+export interface SkillCheckItem {
+  name: string;
+  source: "repo" | "quine";
+  stand?: string;
+  available: boolean;
+  conflict?: boolean;
+}
+
 export interface SkillsCheck {
   available: string[];
   missing: string[];
+  /** Je Eintrag mit Quelle; die Sammlung wird live befragt, das Repo hat den Stand des letzten Jobs */
+  items?: SkillCheckItem[];
   /** false: noch kein Job hat die Skills des Repos gemeldet */
   known: boolean;
   checkedAt?: string;
@@ -170,6 +198,8 @@ export interface AgentUsage {
   runs?: number;
   /** Läufe ohne Kostenangabe: die Summe der Kosten ist unvollständig bzw. fehlt */
   incomplete?: boolean;
+  /** Läufe mit Abweichung (anderer Agent, Modell oder Aufwand nur für den Lauf); fehlt, wenn es keine gibt */
+  overridden?: number;
 }
 
 /** Wirksamer Agent eines Projekts (`GET /api/projects/:id/agents`) */
@@ -234,9 +264,17 @@ export interface PluginConfigView {
 }
 
 /** Lauf, wie `GET /api/runs/:id` ihn liefert: mit Angabe zum Patch (Datei im Datenordner des Servers) oder `null`. */
+/** Abweichung nur für diesen Lauf; `from` = der Standard, der sonst gegolten hätte */
+export interface RunOverride {
+  agentId?: string;
+  model?: string;
+  effort?: "low" | "medium" | "high";
+  from: { agentId?: string; model?: string; effort?: "low" | "medium" | "high" };
+}
+
 /** `model`, `effort`: womit der Server den Lauf vergeben hat (fehlt: Standard des Agents oder ältere Läufe); `agentId`, `role`, `hash`, `projectId`: Agent und Hash seiner Konfiguration (Entscheidung 0036 A) */
 /** `usage`: letzte Meldung des Agenten zu Tokens, Kosten und Modellen (Entscheidung 0035, Baustein B zeigt sie) */
-export type RunView = Run & { usage?: { stage: string; at: string; tokens?: number; costUsd?: number; models?: { model: string; input?: number; output?: number; cacheRead?: number; cacheWrite?: number; costUsd?: number }[] } | null; patch: { bytes: number; createdAt: string } | null; patchDeleted?: boolean; model?: string; effort?: "low" | "medium" | "high"; projectId?: string; role?: string; agentId?: string; hash?: string };
+export type RunView = Run & { usage?: { stage: string; at: string; tokens?: number; costUsd?: number; models?: { model: string; input?: number; output?: number; cacheRead?: number; cacheWrite?: number; costUsd?: number }[] } | null; patch: { bytes: number; createdAt: string } | null; patchDeleted?: boolean; model?: string; effort?: "low" | "medium" | "high"; projectId?: string; role?: string; agentId?: string; hash?: string; override?: RunOverride };
 
 export type { AgentEvent, Plan, Project, Run, Task };
 
@@ -526,7 +564,9 @@ export type UiActionName =
   | "deletePatch"
   | "manageUsers"
   | "transferData"
-  | "viewSystem";
+  | "manageSkills"
+  | "viewSystem"
+  | "viewAudit";
 
 /** Wer ich bin (`GET /api/me`); ohne auth-Plugin `system`/`admin`. */
 export interface MeView {
@@ -647,7 +687,19 @@ export interface ImportPreview {
   users?: { items: PreviewUser[]; authActive: boolean };
   global?: { differences: { key: string; file: number | boolean; current: string | number | boolean | null }[]; onlyHere: string[] };
   plugins?: PreviewPlugin[];
+  /** Skills der Sammlung in der Datei (Entscheidung 0036 D) */
+  skills?: PreviewSkill[];
   warnings: string[];
+}
+
+export interface PreviewSkill {
+  name: string;
+  stand: string;
+  status: "new" | "same" | "differs" | "invalid";
+  files: number;
+  bytes: number;
+  source: string;
+  problem?: string;
 }
 
 export type ProjectDecision = "uebernehmen" | "ueberspringen" | "einstellungen-ueberschreiben";
@@ -658,6 +710,8 @@ export interface ImportDecisions {
   global: boolean;
   plugins: boolean;
   users: Record<string, { create: boolean; role: boolean }>;
+  /** Skill-Name → übernehmen; nur gesendet, wenn die Datei Skills enthält */
+  skills?: Record<string, boolean>;
 }
 
 export interface ImportCounts {
@@ -672,12 +726,14 @@ export interface ImportCounts {
   projectSettings: number;
   global: boolean;
   plugins: number;
+  /** Neu übernommene Stände der Skill-Sammlung (ältere Server melden es nicht) */
+  skills?: number;
   interruptedTasks: number;
   interruptedRuns: number;
 }
 
 export interface SkippedEntry {
-  kind: "project" | "task" | "plan" | "run" | "user" | "plugin" | "agent";
+  kind: "project" | "task" | "plan" | "run" | "user" | "plugin" | "agent" | "skill";
   id: string;
   reason: string;
 }
@@ -716,6 +772,8 @@ export interface PlanReviewFinding {
 
 export interface PlanReviewEntry {
   round: number;
+  /** Variante (ab 1) im Variantenmodus (mehrere Planer); fehlt oder 0 = der eine Plan */
+  variant?: number;
   critic: number;
   /** Schwerpunkt des Prüfers (Name der Datei oder Standard-Schwerpunkt) */
   focus?: string;
@@ -740,6 +798,25 @@ export interface PlanReviewView {
   outcome?: "accepted" | "auto-approved" | "human";
   humanReasons: string[];
   reviews: PlanReviewEntry[];
+  /** Nur im Variantenmodus (mehrere Planer, Entscheidung 0036 C): alle Varianten, nach Rang sortiert, sobald bewertet */
+  variants?: PlanVariant[];
+}
+
+/** Eine Variante der Planer; `planId` wird bei der Freigabe zur Plan-ID; `variant` ist die Nummer in `reviews[].variant` */
+export interface PlanVariant {
+  planId: string;
+  variant: number;
+  number: number;
+  agent: string;
+  name: string;
+  focus: string;
+  plan: { summary: string; steps: string[]; files: string[]; tests: string[]; risks: string[] };
+  rank?: number;
+  /** Durchschnitt der Punkte (fehlende Bewertung = 0) */
+  score?: number;
+  passed?: boolean;
+  /** Die Variante, die zur Freigabe steht (oder freigegeben wurde) */
+  chosen: boolean;
 }
 
 /** Antwort von `GET /api/system/version` (nur admin): Stand von Server und Workern und der Vergleich mit main */
@@ -765,6 +842,13 @@ export interface VersionInfo {
 export type AgentSkillsCheck = { available: string[]; missing: string[]; known: boolean; checkedAt?: string };
 /** Vom Worker gemeldete Skill-Ordner und -Namen des Projekts (`GET /api/projects/:id/agents`, Feld `skillSources`) */
 export type ProjectSkillSources = { paths: string[]; names: string[] };
+
+/** Trefferquote der Reviews (`GET /api/projects/:id/review-stats`, Entscheidung 0033) */
+export interface ReviewStatsOverview {
+  projectId: string;
+  weeks: { week: string; reviews: number; findings: { important: number; minor: number }; adopted: number; ignored: number; missed: number }[];
+  agents: { agentId: string; name: string; reviews: number; findings: { important: number; minor: number }; adopted: number; missed: number; hitRate?: number }[];
+}
 
 /** Antwort von `GET /api/cockpit` (Startseite, spiegelt `apps/server/src/cockpit.ts`) */
 export type NeedsYouKind = "approval" | "question" | "merge" | "abandoned";
@@ -809,4 +893,34 @@ export interface CockpitView {
   recentlyMerged: CockpitSection<CockpitMerged>;
   today: { merged: number; failed: number; apiCost: { costUsd: number; runs: number; incomplete: boolean } };
   workers: { slots: number; busy: number; reachable: number; total: number };
+}
+
+/** Akteur eines Audit-Eintrags (`GET /api/audit`, Server: `apps/server/src/audit-log.ts`) */
+export interface AuditActorView {
+  kind: "user" | "token" | "ticket" | "system";
+  id: string;
+  name: string;
+  tokenId?: string;
+}
+
+/** Ein Eintrag des Audit-Logs: wer hat was geändert oder ausgelöst */
+export interface AuditEntryView {
+  id: string;
+  at: string;
+  actor: AuditActorView;
+  /** Stabiler Schlüssel wie `task.cancel` */
+  action: string;
+  projectId?: string;
+  target: { type: string; id: string };
+  result: "ok" | "denied" | "failed";
+  status?: number;
+  code?: string;
+  /** Nur Namen von Feldern und Längen, nie Werte */
+  detail?: string;
+}
+
+export interface AuditPageView {
+  entries: AuditEntryView[];
+  /** Cursor für die nächste Seite; fehlt, wenn es keine gibt */
+  next?: string;
 }
