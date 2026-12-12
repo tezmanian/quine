@@ -510,6 +510,8 @@ export interface ClarificationView {
   }[];
   maxRounds: number;
   unverified: number;
+  /** Ignorierte Kommentare des eigenen Kontos (ohne Marker, tickets.sharedAccount aus); fehlt bei älteren Servern */
+  ownIgnored?: number;
   /** Darf der Aufrufer antworten (Rolle, nicht Ticket-Login)? Nur Anzeigehinweis; der Server setzt es durch */
   canAnswer: boolean;
 }

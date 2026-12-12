@@ -15,6 +15,7 @@
     "noAnswer": "Bitte mindestens eine Antwort eingeben",
     "reminded": "Erinnerung am {at} gesendet",
     "unverified": "{count} Kommentar(e) im Ticket von nicht berechtigten Personen wurden nicht berücksichtigt.",
+    "ownIgnored": "{count} Kommentar(e) vom eigenen Konto ignoriert – siehe Einstellung tickets.sharedAccount.",
     "history": "Verlauf der Klärung",
     "historyRound": "Runde {n}",
     "resolution_open": "offen",

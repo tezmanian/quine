@@ -472,6 +472,10 @@
       "label": "Deadline for answers (days)",
       "description": "After this many days without an answer Quine plans on with the planner’s assumptions and notes it in the ticket. 0 = never. Open questions that only a human may answer have no deadline: the task stays in “Question”. Pausing the task stops the clock."
     },
+    "tickets_sharedAccount": {
+      "label": "Quine and the operator share one account in the ticket",
+      "description": "Off (default): comments from the account Quine writes with never count as an answer or command. On: a comment from this account counts as human if it carries no Quine marker (every comment Quine writes has one). Answers to questions, objections and commands then apply as for other authorized logins; permissions (approvers, requesters, accounts) stay in force. Risk: anyone using the token writes as a human. Better: a separate bot account for Quine (see docs/betrieb.md)."
+    },
     "planningLimit": {
       "off": "Reviewers off: the plan goes straight to approval as before.",
       "text": "At most {runs} review runs per task ({critics} × ({rounds} + 1)); with revisions up to {planRuns} planner runs are added."
