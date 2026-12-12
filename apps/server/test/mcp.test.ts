@@ -257,12 +257,12 @@ describe("/mcp: Ratenbegrenzung und Protokoll", () => {
   });
 
   it("das Fenster ist konfigurierbar und beginnt neu", async () => {
-    const m = await mcpSetup({ config: { mcpRateLimit: 2, mcpRateWindowMs: 150 } });
+    const m = await mcpSetup({ config: { mcpRateLimit: 2, mcpRateWindowMs: 1000 } });
     const a = await m.token(m.ada);
     expect((await m.rpc(a.token, "tools/list")).status).toBe(200);
     expect((await m.rpc(a.token, "tools/list")).status).toBe(200);
     expect((await m.rpc(a.token, "tools/list")).status).toBe(429);
-    await new Promise((r) => setTimeout(r, 200));
+    await new Promise((r) => setTimeout(r, 1100));
     expect((await m.rpc(a.token, "tools/list")).status).toBe(200);
   });
 
