@@ -3,7 +3,7 @@ import { catalogWithFallback } from "@/i18n/messages";
 import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-import { CurrentUserProvider, useCan, type CurrentUser } from "@/components/current-user";
+import { CurrentUserProvider, ProjectScope, useCan, type CurrentUser } from "@/components/current-user";
 import { NoPermission } from "@/components/no-permission";
 import { TaskControls } from "@/components/task-controls";
 import { can, requiredRole, type Action } from "@/lib/permissions";
@@ -89,5 +89,46 @@ describe("TaskControls: Neustart", () => {
   it("bei done und ohne Recht gibt es keinen Knopf", () => {
     expect(controls("done")).not.toContain("retry-task");
     expect(render({ role: "viewer", actions: {} }, createElement(TaskControls, { taskId: "t1", status: "cancelled" }))).not.toContain("retry-task");
+  });
+});
+
+describe("can()/useCan mit Projekt (Entscheidung 0038)", () => {
+  const me = {
+    actions: { createTask: true, decidePlan: false, manageUsers: true },
+    projects: {
+      p1: { role: "maintainer" as const, rights: [], actions: { createTask: true, decidePlan: true, manageUsers: false } },
+      p2: { role: "viewer" as const, rights: [], actions: { createTask: false, decidePlan: false } },
+    },
+  };
+
+  it("mit Projekt zählt projects[id].actions, nicht die globalen", () => {
+    expect(can(me, "decidePlan", "p1")).toBe(true);
+    expect(can(me, "decidePlan")).toBe(false);
+    expect(can(me, "createTask", "p2")).toBe(false);
+    expect(can(me, "createTask")).toBe(true);
+  });
+
+  it("ein fehlendes Projekt (kein Zugang) erlaubt nichts", () => {
+    expect(can(me, "createTask", "p3")).toBe(false);
+    expect(can({ actions: me.actions }, "createTask", "p1")).toBe(false);
+  });
+
+  it("globale Aktionen bleiben global, auch mit Projekt", () => {
+    expect(can(me, "manageUsers", "p1")).toBe(true);
+    expect(can(me, "manageUsers", "p3")).toBe(true);
+  });
+
+  it("ohne Antwort ist auch mit Projekt nichts erlaubt", () => {
+    for (const action of ACTIONS) expect(can(undefined, action, "p1")).toBe(false);
+  });
+
+  const Probe = ({ action, projectId }: { action: Action; projectId?: string }): ReactElement => createElement("span", null, useCan(action, projectId) ? "ja" : "nein");
+  it("useCan: explizite Projekt-ID und ProjectScope", () => {
+    expect(render(me, createElement(Probe, { action: "decidePlan", projectId: "p1" }))).toContain("ja");
+    expect(render(me, createElement(Probe, { action: "decidePlan" }))).toContain("nein");
+    expect(render(me, createElement(ProjectScope, { projectId: "p1", children: createElement(Probe, { action: "decidePlan" }) }))).toContain("ja");
+    expect(render(me, createElement(ProjectScope, { projectId: "p2", children: createElement(Probe, { action: "createTask" }) }))).toContain("nein");
+    // ausdrücklich gewähltes Projekt geht vor dem Scope
+    expect(render(me, createElement(ProjectScope, { projectId: "p2", children: createElement(Probe, { action: "decidePlan", projectId: "p1" }) }))).toContain("ja");
   });
 });
