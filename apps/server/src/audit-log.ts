@@ -412,6 +412,7 @@ export const AUDIT_ACTIONS: Readonly<Record<string, string>> = {
   "POST /api/projects/:id/mcp-servers/:sid/test": "mcp.server-test",
   "POST /api/export": "data.export",
   "POST /api/import/preview": "data.import-preview",
+  "POST /api/projects/:id/branch-preview": "project.branch-preview",
   "POST /api/import": "data.import",
 };
 
