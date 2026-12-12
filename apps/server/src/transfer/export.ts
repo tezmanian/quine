@@ -21,6 +21,7 @@ import type { ReviewAgent } from "../review-agent.js";
 import type { ReviewFeedbackIntake } from "../review-feedback.js";
 import type { RunHistory } from "../run-history.js";
 import type { AgentStore } from "../agents.js";
+import { exportableServer, type McpStore } from "../mcp-servers.js";
 import type { SettingsService } from "../settings.js";
 import { EXPORT_FORMAT, EXPORT_VERSION, MAX_EXPORT_BYTES, type ExportRequest, type Included } from "./format.js";
 import type { SkillStore } from "../skill-collection.js";
@@ -57,6 +58,8 @@ export interface ExportDeps {
   settings: Pick<SettingsService, "exportValues">;
   /** Agenten (Entscheidung 0036); fehlt = keine Agenten im Export */
   agents?: Pick<AgentStore, "exportDefaults" | "projectAgents">;
+  /** Externe MCP-Server je Projekt (Entscheidung 0037); ohne Geheimnisse */
+  mcp?: Pick<McpStore, "list">;
   /** Skill-Sammlung (Entscheidung 0036 D); fehlt = keine Skills im Export */
   skills?: Pick<SkillStore, "list" | "readTree">;
   plugins: Pick<PluginAdmin, "exportConfigs">;
@@ -278,7 +281,14 @@ export class ExportService {
     for (const project of projects) {
       const sel = request.projects.find((p) => p.id === project.id);
       const projectAgents = await deps.agents?.projectAgents(project.id);
-      await w(`${firstProject ? "" : ","}{"project":${json(project)},"settings":${json(values.projects[project.id] ?? {})}${projectAgents ? `,"agents":${json(projectAgents)}` : ""}`);
+      const mcpServers = ((await deps.mcp?.list(project.id)) ?? []).map(exportableServer);
+      if (mcpServers.length > 0) {
+        // Zusätzlich gegen die bekannten Secrets prüfen (Treffer brechen den Export wie bei den übrigen Dateien ab)
+        const scan = new SecretScan(known);
+        scan.feed(json(mcpServers));
+        for (const name of scan.names()) hits.add(`mcp.json: ${name}`);
+      }
+      await w(`${firstProject ? "" : ","}{"project":${json(project)},"settings":${json(values.projects[project.id] ?? {})}${projectAgents ? `,"agents":${json(projectAgents)}` : ""}${mcpServers.length > 0 ? `,"mcpServers":${json(mcpServers)}` : ""}`);
       firstProject = false;
       counts.projects++;
       if (sel?.tasks === true) await this.writeTasks(out, project, sel.events === true, known, counts, hits);
