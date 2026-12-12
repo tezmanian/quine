@@ -449,7 +449,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   });
   const review = new ReviewFeedbackIntake({ uow, trackers, dataDir: config.dataDir, now, log, ci, settings });
   const conflicts = new Conflicts({ uow, ci, settings, scm, log });
-  const staleBranch = new StaleBranch({ ci, settings, dataDir: config.dataDir, log });
+  const staleBranch = new StaleBranch({ ci, settings, dataDir: config.dataDir, log, now });
   const pullRequests = new PullRequests({ uow, workflow, scm, config, log, reportError: (error, source) => reportError(error, source), ci, review, conflicts, stale: staleBranch });
   // `decisions.record`/`decisions.path` je Projekt: gehen im claim an den Worker (Entscheidung 0021, Baustein B)
   const decisionsRecordDef = REGISTRY.find((e): e is BoolSettingDef => e.key === "decisions.record" && e.type === "bool");
