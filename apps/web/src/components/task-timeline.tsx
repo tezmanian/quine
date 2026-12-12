@@ -2,7 +2,7 @@ import { getT } from "@/i18n/server";
 import { formatTime } from "@/lib/merge-history";
 import type { TimelineEntry } from "@/lib/task-timeline";
 import type { RunView } from "@/lib/types";
-import { agentLabel } from "@/lib/run-agent";
+import { agentLabel, overrideBadge } from "@/lib/run-agent";
 import { RunDownloads } from "./run-downloads";
 
 /** Zeitleiste: Uhrzeit (Mono), farbiger Punkt, Text; bei Einträgen zu einem Lauf die Download-Links (Log, ggf. Patch). */
@@ -17,6 +17,7 @@ export async function TaskTimeline({ entries, taskId, runs = [] }: { entries: Ti
         const anchor = e.runId && !anchored.has(e.runId) ? `run-${e.runId}` : undefined;
         if (e.runId) anchored.add(e.runId);
         const agent = run ? agentLabel(run, t) : undefined;
+        const overridden = run ? overrideBadge(run, t) : undefined;
         return (
           <li key={i} id={anchor} className="flex items-start gap-3 text-sm">
             <time dateTime={e.at} className="shrink-0 whitespace-nowrap font-mono text-xs text-muted-foreground">
@@ -29,6 +30,12 @@ export async function TaskTimeline({ entries, taskId, runs = [] }: { entries: Ti
                 <span className="text-xs text-muted-foreground" data-testid="timeline-agent">
                   {" "}
                   ({agent})
+                </span>
+              )}
+              {overridden && (
+                <span className="text-xs text-muted-foreground" title={overridden.title} data-testid="timeline-override">
+                  {" "}
+                  [{overridden.label}]
                 </span>
               )}
               {e.detail && (
