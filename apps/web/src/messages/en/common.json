@@ -61,6 +61,8 @@
     "adminPasswordMismatch": "The two passwords do not match",
     "adminNeeded": "Create the admin first: without one, nobody could sign in any more. Nothing was switched on.",
     "savedWithAdmin": "Admin created and saved. After the server restarts, sign-in with user and password applies.",
+    "systemPaused": "All jobs paused.",
+    "systemResumed": "Jobs are being assigned again.",
     "overrideModelInvalid": "The model name may only contain A-Z, a-z, 0-9 and . _ : [ ] - and must start with a letter or digit.",
     "overrideEffortInvalid": "Effort must be low, medium or high."
   },

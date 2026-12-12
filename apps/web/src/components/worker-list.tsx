@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { Fragment } from "react";
 import { getT } from "@/i18n/server";
 import { JobRuntime } from "@/components/job-runtime";
 import { NetCheckButton } from "@/components/net-check-button";
@@ -8,9 +9,12 @@ import type { WorkerRow } from "@/lib/settings-page";
 import type { WorkerInfo } from "@/lib/worker-jobs";
 import type { WorkerNetInfo } from "@/lib/worker-net";
 import type { WorkerDiskInfo } from "@/lib/worker-disk";
+import type { WorkerHostInfo } from "@/lib/worker-host";
+import type { WorkerMetricPoint } from "@/lib/types";
+import { WorkerHistory } from "@/components/worker-history";
 
 /** Seite „Worker“: je gemeldetem Worker eine Zeile mit Status, Plätzen, wirksamen Werten mit Quelle und den laufenden Jobs. */
-export async function WorkerList({ rows, infos, nets, disks = {}, assigned = {} }: { rows: WorkerRow[]; infos: WorkerInfo[]; nets: Record<string, WorkerNetInfo>; disks?: Record<string, WorkerDiskInfo>; assigned?: Record<string, { id: string; name: string }[]> }) {
+export async function WorkerList({ rows, infos, nets, disks = {}, hosts = {}, history = {}, now = 0, assigned = {} }: { rows: WorkerRow[]; infos: WorkerInfo[]; nets: Record<string, WorkerNetInfo>; disks?: Record<string, WorkerDiskInfo>; hosts?: Record<string, WorkerHostInfo>; history?: Record<string, WorkerMetricPoint[]>; now?: number; assigned?: Record<string, { id: string; name: string }[]> }) {
   const { t } = await getT();
   const reported = new Set(rows.map((r) => r.workerId));
   const silent = Object.keys(assigned).filter((id) => !reported.has(id) && (assigned[id]?.length ?? 0) > 0).sort();
@@ -36,6 +40,7 @@ export async function WorkerList({ rows, infos, nets, disks = {}, assigned = {} 
             <th scope="col" className="py-2 pr-4 font-medium">{t("workers.col.values")}</th>
             <th scope="col" className="py-2 pr-4 font-medium">{t("workers.col.jobs")}</th>
             <th scope="col" className="py-2 pr-4 font-medium">{t("workerAssignment.worker.col")}</th>
+            <th scope="col" className="py-2 pr-4 font-medium">{t("hostLoad.col")}</th>
             <th scope="col" className="py-2 pr-4 font-medium">{t("workers.col.disk")}</th>
             <th scope="col" className="py-2 font-medium">{t("workers.col.net")}</th>
           </tr>
@@ -44,7 +49,8 @@ export async function WorkerList({ rows, infos, nets, disks = {}, assigned = {} 
           {rows.map((w) => {
             const i = info.get(w.workerId);
             return (
-              <tr key={w.workerId} className="border-b align-top" data-testid={`worker-${w.workerId}`}>
+              <Fragment key={w.workerId}>
+              <tr className="align-top" data-testid={`worker-${w.workerId}`}>
                 <td className="py-2 pr-4 font-mono font-medium">{i?.shortName ?? w.workerId}</td>
                 <td className="py-2 pr-4">
                   <span className={w.reachable ? "" : "font-medium text-destructive"} data-testid="worker-status">
@@ -98,13 +104,22 @@ export async function WorkerList({ rows, infos, nets, disks = {}, assigned = {} 
                     </p>
                   )}
                 </td>
+                <td className="py-2 pr-4" data-testid="worker-host">
+                  <HostCell host={hosts[w.workerId]} />
+                </td>
                 <td className="py-2 pr-4" data-testid="worker-disk">
-                  <DiskCell disk={disks[w.workerId]} />
+                  <DiskCell disk={disks[w.workerId]} host={hosts[w.workerId]} />
                 </td>
                 <td className="py-2" data-testid="worker-net">
                   <NetCell net={nets[w.workerId]} />
                 </td>
               </tr>
+              <tr className="border-b">
+                <td colSpan={10} className="pb-3">
+                  <WorkerHistory workerId={w.workerId} points={history[w.workerId] ?? []} now={now} labels={{ title: t("hostLoad.history.title"), empty: t("hostLoad.history.empty"), cpu: t("hostLoad.history.cpu"), ram: t("hostLoad.history.ram"), disk: t("hostLoad.history.disk"), axis: t("hostLoad.history.axis"), label: t("hostLoad.history.label", { worker: w.workerId }) }} />
+                </td>
+              </tr>
+              </Fragment>
             );
           })}
         </tbody>
@@ -166,11 +181,16 @@ async function NetCell({ net }: { net: WorkerNetInfo | undefined }) {
 }
 
 /** Freier Platz eines Workers: je Ort eine Zeile, Warnung bei zu wenig Platz (der Worker holt dann keine Jobs), Zähler des Aufräumens. */
-async function DiskCell({ disk }: { disk: WorkerDiskInfo | undefined }) {
+async function DiskCell({ disk, host }: { disk: WorkerDiskInfo | undefined; host?: WorkerHostInfo | undefined }) {
   const { t } = await getT();
   if (!disk || !disk.known) return <span className="text-muted-foreground">{t("disk.unknown")}</span>;
   return (
     <div className="space-y-1">
+      {host?.warning && (
+        <p className="font-medium text-destructive" data-testid="worker-disk-low-warning">
+          {host.warning}
+        </p>
+      )}
       {disk.warning && (
         <p className="font-medium text-destructive" data-testid="worker-disk-warning">
           {disk.warning}
@@ -182,6 +202,21 @@ async function DiskCell({ disk }: { disk: WorkerDiskInfo | undefined }) {
         </p>
       ))}
       {disk.cleanup && <p className="text-xs text-muted-foreground">{disk.cleanup}</p>}
+    </div>
+  );
+}
+
+/** CPU, RAM und Container eines Workers (ältere Worker melden sie nicht). */
+async function HostCell({ host }: { host: WorkerHostInfo | undefined }) {
+  const { t } = await getT();
+  if (!host || !host.known) return <span className="text-muted-foreground">{t("hostLoad.unknown")}</span>;
+  return (
+    <div className="space-y-1">
+      {host.lines.map((line) => (
+        <p key={line} className="text-xs">
+          {line}
+        </p>
+      ))}
     </div>
   );
 }

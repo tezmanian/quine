@@ -1,0 +1,8 @@
+{
+  "systemPause": {
+    "banner": "Pausiert von {name} seit {time}",
+    "reason": "Grund: {reason}",
+    "resume": "Fortsetzen",
+    "resumeHint": "Alle Jobs wieder vergeben"
+  }
+}

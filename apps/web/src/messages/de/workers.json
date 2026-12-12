@@ -121,5 +121,29 @@
     "needsYou": "Worker {worker}: zu wenig freier Platz",
     "cleanup": "Aufgeräumt: {removed} entfernt, {failed} fehlgeschlagen",
     "cleanupLast": "letzter Lauf: {at}"
+  },
+  "hostLoad": {
+    "title": "Last und Verlauf",
+    "col": "Last",
+    "cpu": "CPU: {percent} %",
+    "ram": "RAM: {free} frei von {total} ({percent} %)",
+    "containers_one": "{count} Container",
+    "containers_other": "{count} Container",
+    "unknown": "Nicht gemeldet",
+    "diskWarning": "Weniger als {limit} % Platz frei bei {places}. Diese Warnung gilt fest ab {limit} %, unabhängig von der Grenze des Workers (QUINE_MIN_FREE_PERCENT), bei der er keine Jobs mehr annimmt.",
+    "history": {
+      "title": "Verlauf der letzten 24 Stunden",
+      "empty": "Noch kein Verlauf: Der Server merkt sich höchstens alle 5 Minuten einen Wert.",
+      "cpu": "CPU belegt",
+      "ram": "RAM frei",
+      "disk": "Platz frei (kleinster Ort)",
+      "axis": "0 bis 100 %, links vor 24 Stunden, rechts jetzt",
+      "label": "Verlauf von {worker}: CPU, RAM und freier Platz"
+    },
+    "pause": {
+      "button": "Alle Jobs pausieren",
+      "resume": "Fortsetzen",
+      "hint": "Keine neuen Jobs, laufende Jobs laufen fertig."
+    }
   }
 }

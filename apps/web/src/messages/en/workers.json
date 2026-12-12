@@ -121,5 +121,29 @@
     "needsYou": "Worker {worker}: low disk space",
     "cleanup": "Cleaned up: {removed} removed, {failed} failed",
     "cleanupLast": "last run: {at}"
+  },
+  "hostLoad": {
+    "title": "Load and history",
+    "col": "Load",
+    "cpu": "CPU: {percent} %",
+    "ram": "RAM: {free} free of {total} ({percent} %)",
+    "containers_one": "{count} container",
+    "containers_other": "{count} containers",
+    "unknown": "Not reported",
+    "diskWarning": "Less than {limit} % free at {places}. This warning is fixed at {limit} %, independent of the worker's own limit (QUINE_MIN_FREE_PERCENT) at which it stops accepting jobs.",
+    "history": {
+      "title": "History of the last 24 hours",
+      "empty": "No history yet: the server keeps one value every 5 minutes at most.",
+      "cpu": "CPU busy",
+      "ram": "RAM free",
+      "disk": "Space free (lowest place)",
+      "axis": "0 to 100 %, left 24 hours ago, right now",
+      "label": "History of {worker}: CPU, RAM and free space"
+    },
+    "pause": {
+      "button": "Pause all jobs",
+      "resume": "Resume",
+      "hint": "No new jobs; running jobs finish."
+    }
   }
 }
