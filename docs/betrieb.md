@@ -104,7 +104,7 @@ docker compose up -d
 docker image prune -f   # alte, ungenutzte Images entfernen (Abschnitt 3c)
 ```
 
-Dasselbe in einem Schritt: `deploy/update.sh` (git pull, build, `up -d`, `docker builder prune -f --filter until=48h`, `docker image prune -f`; es löscht nie Volumes). Es bricht bei lokalen Änderungen im Repo ab (`git pull`).
+Dasselbe in einem Schritt: `deploy/update.sh` (git pull, build, `up -d`, `docker builder prune -f --filter until=48h`, `docker image prune -f`; es löscht nie Volumes) und setzt `QUINE_BUILD_SHA` selbst (siehe „Hinweis auf neue Version“). Es bricht bei lokalen Änderungen im Repo ab (`git pull`).
 
 Die Logrotation (10 MB, 3 Dateien je Container) gilt nur für neu erstellte Container: `docker compose up -d` erstellt sie nach dem ersten Update neu; laufende Sandboxes folgen beim nächsten Start.
 
@@ -114,7 +114,9 @@ Daten bleiben im Volume `quine-data` erhalten. Datenbank-Migrationen laufen beim
 
 Die Web-UI zeigt Admins einen Hinweis „N Änderungen seit dem Deploy“, wenn `main` des Quine-Repos weiter ist als der laufende Stand. Dazu:
 
-1. Beim Bauen den Stand mitgeben (die `.git` ist im Image nicht vorhanden):
+1. Beim Bauen muss der Stand mitgegeben werden (die `.git` ist im Image nicht vorhanden). `deploy/update.sh` erledigt das selbst: Es ermittelt `git rev-parse HEAD` und übergibt den Wert als `QUINE_BUILD_SHA` an `docker compose build`; ein manueller Eintrag ist nicht nötig. Der Wert aus Git gewinnt immer vor einem Eintrag in `deploy/.env`; weicht der Eintrag ab, warnt das Skript (Eintrag entfernen). Ist das Verzeichnis kein Git-Checkout oder schlägt `git` fehl, warnt das Skript und baut ohne SHA weiter (Web-UI: „Stand unbekannt“). Server und Worker teilen sich ein Image und damit denselben Wert; Worker auf anderen Rechnern mit eigenem Build ebenfalls mit `update.sh` bauen, sonst ist der Vergleich mit dem Server nicht möglich.
+
+   Nur für den Bau ohne `update.sh`:
 
    ```bash
    cd /opt/quine/deploy
@@ -122,7 +124,7 @@ Die Web-UI zeigt Admins einen Hinweis „N Änderungen seit dem Deploy“, wenn 
    docker compose up -d
    ```
 
-   Alternativ `QUINE_BUILD_SHA=<sha>` in `deploy/.env` eintragen. Ohne den Wert zeigt die Web-UI „Stand unbekannt“ (kein Vergleich). Ein alter Docker-Cache behält den SHA nur, wenn sich der Wert nicht ändert; der Parameter steht bewusst nach den teuren Schichten.
+   Ein Eintrag `QUINE_BUILD_SHA=<sha>` in `deploy/.env` ist nicht empfohlen (veraltet bei jedem Update). Ohne den Wert zeigt die Web-UI „Stand unbekannt“ (kein Vergleich). Ein alter Docker-Cache behält den SHA nur, wenn sich der Wert nicht ändert; der Parameter steht bewusst nach den teuren Schichten.
 2. In `deploy/.env` das Quine-Repo eintragen: `QUINE_REPO_URL=https://github.com/<owner>/<repo>` (und ggf. `QUINE_REPO_SCM`, Standard `github`). Das GitHub-Token (`GITHUB_TOKEN`) muss dieses Repo lesen dürfen. Ohne `QUINE_REPO_URL` gibt es keinen Hinweis.
 
 Der Banner listet die gemergten PRs, Hinweise aus deren Text (Abschnitt `## Deploy` mit Aufzählungspunkten, z. B. „- Neue Umgebungsvariable `QUINE_X`“ oder „- Worker neu starten“) und die Befehle `git pull` und `docker compose up -d`. Weichen Worker im Stand vom Server ab, stehen sie ebenfalls im Banner. Der Server fragt den Hoster höchstens alle 15 Minuten. Die Web-UI führt kein Update aus.

@@ -33,7 +33,7 @@ ENV NODE_ENV=production \
     QUINE_DATA_DIR=/data
 WORKDIR /repo
 COPY --from=build --chown=node:node /repo /repo
-# Build-Commit für den Hinweis auf neue Version (die .git wird gleich gelöscht): QUINE_BUILD_SHA=$(git rev-parse HEAD) docker compose build.
+# Build-Commit für den Hinweis auf neue Version (die .git wird gleich gelöscht): deploy/update.sh setzt ihn automatisch; ohne das Skript: QUINE_BUILD_SHA=$(git rev-parse HEAD) docker compose build.
 # Bewusst nach den teuren Schichten; leer = Stand unbekannt (kein falscher Vergleich).
 ARG QUINE_BUILD_SHA=""
 ENV QUINE_BUILD_SHA=${QUINE_BUILD_SHA}
