@@ -216,7 +216,7 @@ describe("Review-Agent im Worker (Entscheidung 0022, Baustein C)", () => {
     const { s, t } = await runReview((ws) => writeIn(ws, ".quine/review.json", JSON.stringify({ checked, findings: [] })));
     const run = await reviewRun(s, t.id);
     expect(run.status).toBe("succeeded");
-    const r = (await reviewOf(s, run.id)) as { checked: { item: string }[]; notice: string | null };
+    const r = (await reviewOf(s, run.id)) as unknown as { checked: { item: string }[]; notice: string | null };
     expect(r.notice).toBeNull();
     expect(r.checked.map((c) => c.item)).toContain("neu");
   });
