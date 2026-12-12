@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { ROLES as ALL_ROLES, type Role } from "./roles.js";
 import { readEnvFile } from "./dotenv.js";
 import { parseLogLevel, type LogLevel } from "./log.js";
+import type { SmtpConfig } from "./notification-senders.js";
 
 export type Env = Readonly<Record<string, string | undefined>>;
 
@@ -63,6 +64,8 @@ export interface ServerConfig {
    * Eigener Port nur für `/mcp` (`QUINE_MCP_PORT`, Entscheidung 0032); ohne Wert gibt es keinen MCP-Zugang. Der Tunnel zeigt auf diesen
    * Port, nicht auf `port`: So bleiben `/api`, `/worker` und `/events` auch bei falsch eingerichtetem Tunnel intern.
    */
+  /** SMTP für E-Mail-Benachrichtigungen (`QUINE_SMTP_HOST`, `_PORT`, `_USER`, `_PASSWORD`, `_FROM`, `_SECURE`); ohne Host und Absender ist E-Mail aus */
+  smtp: SmtpConfig | undefined;
   mcpPort: number | undefined;
   /** Adresse des MCP-Ports (`QUINE_MCP_HOST`, Standard wie `host`) */
   mcpHost: string;
@@ -130,6 +133,18 @@ function publicUrlFrom(raw: string | undefined): string {
   if (url.protocol !== "http:" && url.protocol !== "https:") throw new Error("QUINE_WEB_PUBLIC_URL muss mit http:// oder https:// beginnen");
   if (url.username !== "" || url.password !== "") throw new Error("QUINE_WEB_PUBLIC_URL darf keine Zugangsdaten enthalten");
   return raw.trim().replace(/\/+$/, "");
+}
+
+/** SMTP aus der Umgebung; `QUINE_SMTP_SECURE`: starttls (Standard), tls oder none. Ohne Host oder Absender: undefined (E-Mail aus). */
+function smtpFrom(env: Env): SmtpConfig | undefined {
+  const host = env["QUINE_SMTP_HOST"]?.trim();
+  const from = env["QUINE_SMTP_FROM"]?.trim();
+  if (!host || !from) return undefined;
+  const secure = (env["QUINE_SMTP_SECURE"]?.trim().toLowerCase() || "starttls") as string;
+  if (secure !== "starttls" && secure !== "tls" && secure !== "none") throw new Error("QUINE_SMTP_SECURE: erlaubt sind starttls, tls und none");
+  const user = env["QUINE_SMTP_USER"]?.trim();
+  const password = env["QUINE_SMTP_PASSWORD"];
+  return { host, port: intFrom(env, "QUINE_SMTP_PORT", secure === "tls" ? 465 : 587, 1), from, secure, ...(user ? { user } : {}), ...(password ? { password } : {}) };
 }
 
 /** `QUINE_REPO_SCM`: Kurzname (`github`) oder voller Plugin-Name; Standard `@quine/plugin-scm-github`. */
@@ -206,6 +221,7 @@ export function loadConfig(processEnv: Env = process.env, overrides: Partial<Ser
     trustProxy: env["QUINE_TRUST_PROXY"]?.trim() === "1",
     logLevel: parseLogLevel(env["QUINE_LOG_LEVEL"]),
     authFailDelayMs: 400,
+    smtp: smtpFrom(env),
     mcpPort: optionalPort(env, "QUINE_MCP_PORT"),
     mcpHost: env["QUINE_MCP_HOST"]?.trim() || env["QUINE_HOST"] || "127.0.0.1",
     mcpRateLimit: 60,

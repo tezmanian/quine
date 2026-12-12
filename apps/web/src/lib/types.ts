@@ -560,6 +560,8 @@ export type UiActionName =
   | "configurePlugins"
   | "saveSettings"
   | "configureAgents"
+  | "configureNotifications"
+  | "manageNotificationTemplates"
   | "checkNetwork"
   | "deletePatch"
   | "manageUsers"
