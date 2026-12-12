@@ -163,6 +163,8 @@ export const exportedProjectSchema = z.object({
   settings: settingValues,
   /** Agenten des Projekts (Entscheidung 0036): nur Überschreibungen; fehlt bei älteren Exporten und bei Projekten ohne eigene Liste. Der Import prüft jeden Eintrag. */
   agents: z.array(z.record(z.unknown())).optional(),
+  /** Externe MCP-Server des Projekts (Entscheidung 0037) ohne Geheimnisse: nur Verweise `secret:<name>`. Der Import prüft jeden Eintrag erneut. */
+  mcpServers: z.array(z.record(z.unknown())).optional(),
   /** Zeitpunkt der letzten Abfrage des Ticketsystems (`since` in `intake.json`); nur mit Aufgaben */
   intakeSince: z.string().optional(),
   tasks: z.array(exportedTaskSchema).optional(),

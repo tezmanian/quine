@@ -23,6 +23,7 @@ import { isSystemTask } from "./learning-system.js";
 import { type RunView } from "./views.js";
 import { sameSha } from "./build-info.js";
 import { mountAgents } from "./agents-api.js";
+import { mountMcp, mountMcpWorker } from "./mcp-api.js";
 import { aggregate, aggregateByAgent, aggregateByRole, attribute } from "./run-usage.js";
 import { createReadModel } from "./read-model.js";
 import { WORKER_ID_MESSAGE, WORKER_ID_PATTERN, workerReportSchema } from "./settings.js";
@@ -544,6 +545,7 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
 
   // ---- Agenten (Entscheidung 0036, Baustein A)
   mountAgents(api, quine, actorOf);
+  mountMcp(api, quine, actorOf);
 
   // ---- Projekte
   api.get("/projects", async (c) => c.json((await storage.projects.list()).filter((p) => access.canSee(actorOf(c), p.id))));
@@ -975,7 +977,7 @@ function mountWorker(app: Hono, quine: Quine, token: string): void {
   });
 
   // Der Worker meldet seine wirksamen Werte und bekommt die UI-Werte zurück (Entscheidung 0019, Baustein B).
-  api.post("/settings", async (c) => c.json(await quine.settings.report(await readBody(c, workerReportSchema))));
+  api.post("/settings", async (c) => c.json({ ...(await quine.settings.report(await readBody(c, workerReportSchema))), ...(quine.mcpTests.hasPending() ? { mcpTestPending: true } : {}) }));
 
   api.post("/runs/:id/events", async (c) => {
     const parsed = await readBody(c, eventsBody);
@@ -1003,6 +1005,7 @@ function mountWorker(app: Hono, quine: Quine, token: string): void {
     return c.json(await worker.acceptPatch(c.req.param("id"), lockToken, data));
   });
   api.post("/jobs/:id/skills", async (c) => c.json(await worker.acceptSkills(c.req.param("id"), await readBody(c, skillsReportSchema))));
+  mountMcpWorker(api, quine, readBody);
   api.post("/jobs/:id/fail", async (c) => c.json(await worker.fail(c.req.param("id"), await readBody(c, failBody))));
 
   app.route("/worker", api);

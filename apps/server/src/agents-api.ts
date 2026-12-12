@@ -146,6 +146,12 @@ export function mountAgents(api: Hono, quine: Quine, actorOf: (c: Context) => Ac
     }
     const problems = checkLimits(resolved, { reviewEnabled: reviewEnabled(projectId) });
     if (problems.length > 0) throw new ApiError(400, "invalid_agents", problems.join("; "));
+    // MCP-Server (Entscheidung 0037): eigene Zuordnungen müssen im Projekt existieren
+    if (next.some((e) => (e.mcpServers?.length ?? 0) > 0)) {
+      const known = new Set((await quine.mcp.list(projectId)).map((s) => s.id));
+      const unknown = [...new Set(next.flatMap((e) => (e.mcpServers ?? []).filter((id) => !known.has(id))))];
+      if (unknown.length > 0) throw new ApiError(400, "invalid_agents", `Unbekannte MCP-Server im Projekt: ${unknown.join(", ")}`);
+    }
     await agents.setProjectAgents(projectId, next);
     const changes: AgentChange[] = [];
     // Texte nur ohne Zugangsdaten-Muster (alte Prompts aus der Migration könnten welche enthalten): sonst nur die Länge

@@ -48,6 +48,8 @@ export interface AgentOptions {
   skills?: string;
   invokeSkills?: boolean;
   hash?: string;
+  /** Kennungen der zugeordneten MCP-Server (Entscheidung 0037); der Server gibt Namen und Hosts im claim, Werte nur über `/worker/jobs/:id/mcp` */
+  mcpServers?: string[];
 }
 
 /** Was `run-agent.json` und die Läufe-API von einem Lauf zeigen: ohne Prompttext */
