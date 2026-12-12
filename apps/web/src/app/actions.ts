@@ -125,6 +125,26 @@ export async function taskControlAction(_prev: ActionState | undefined, form: Fo
   return { ok: true, message: await tr("actions.done") };
 }
 
+/** „Mergen“ im Reiter „Änderungen“: `heads` (JSON im Formular) sind die Köpfe, die die Person gesehen hat; der Server prüft alles noch einmal. */
+export async function mergeTaskAction(_prev: ActionState | undefined, form: FormData): Promise<ActionState> {
+  const taskId = text(form, "taskId");
+  let heads: Record<string, string> = {};
+  try {
+    const parsed: unknown = JSON.parse(text(form, "heads") || "{}");
+    if (parsed !== null && typeof parsed === "object") heads = Object.fromEntries(Object.entries(parsed).filter((e): e is [string, string] => typeof e[1] === "string"));
+  } catch {
+    // ohne Köpfe: der Server prüft trotzdem
+  }
+  try {
+    const r = await api.mergeTask(taskId, heads);
+    revalidatePath(`/tasks/${taskId}`);
+    revalidatePath("/board");
+    return { ok: true, message: await tr("changes.merged", { count: r.merged.length }) };
+  } catch (error) {
+    return await fail(error);
+  }
+}
+
 export async function savePluginConfigAction(_prev: ActionState | undefined, form: FormData): Promise<ActionState> {
   const name = text(form, "plugin");
   try {
