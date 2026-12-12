@@ -1,4 +1,5 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import type { ReviewStats } from "./review-stats.js";
 import { dirname, join } from "node:path";
 import { InvalidTransitionError, type PluginHost, type TypedEventBus } from "@quine/core";
 import type { Id, Logger, Plan, Project, Task, TaskStatus, TrackerBlocker, TrackerComment, TrackerIssue, TrackerProvider } from "@quine/plugin-sdk";
@@ -258,6 +259,8 @@ export interface IntakeDeps {
   identities?: Pick<TicketIdentities, "resolve" | "applies">;
   /** Abbruch durch `/quine abbrechen` im Ticket */
   cancelTask?: (taskId: Id, reason: string) => Promise<unknown>;
+  /** Trefferquote der Reviews (Entscheidung 0033): neues Fix-Ticket mit Verweis auf einen kürzlich gemergten PR; ohne: nichts */
+  stats?: Pick<ReviewStats, "noteTicket">;
   reportError: (error: unknown, source: string) => void;
 }
 
@@ -648,7 +651,9 @@ export class Intake {
     }
     if (!seen && !(await this.admitNew(project, pluginName, tracker, issue))) return;
     const { title, body } = taskFromIssue(issue);
+    let created = false;
     await this.deps.uow.run(async (tx, out) => {
+      created = false;
       const priority = priorityFromLabels(issue.labels);
       const existing = await tx.tasks.list({ projectId: project.id });
       const known = latestTaskFor(existing, issue.externalId);
@@ -662,7 +667,9 @@ export class Intake {
         externalId: issue.externalId,
         url: issue.url,
       });
+      created = true;
     });
+    if (created) await this.deps.stats?.noteTicket(project.id, { ref: issue.externalId, title: issue.title, body: issue.body, labels: issue.labels }, project.repoUrl);
   }
 
   // ---- Reihenfolge und Abhängigkeiten aus dem Ticket (Entscheidung 0020) ---------
