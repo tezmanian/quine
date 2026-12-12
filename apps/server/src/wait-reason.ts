@@ -1,4 +1,5 @@
 import type { Id, Project, Run, Task } from "@quine/plugin-sdk";
+import type { SchedulePhase } from "./schedule.js";
 import { workerMayServe } from "./scheduler.js";
 
 /**
@@ -7,7 +8,8 @@ import { workerMayServe } from "./scheduler.js";
  * (Projekt pausiert, Aufgabe pausiert, Worker-Zuordnung, `maxParallelRuns`, Lauf in Arbeit, Abhängigkeiten, externe Blocker),
  * danach kommt als Letztes die Auslastung der Worker, damit Anzeige und Vergabe nicht auseinanderlaufen. Der Server liefert nur
  * Code und Parameter; die Texte stehen in der Web-UI (`messages/<sprache>/queue.json`).
- * Betriebszeit und globale Pause gibt es im Repo nicht; dafür gibt es keinen Code (siehe `inbox/2026-12-11-warteschlange-offene-punkte.md`).
+ * Die Betriebszeit (`schedule.*`) kommt nach der Aufgabenpause (`outside-hours`). Eine globale Pause gibt es im Repo nicht; dafür gibt es keinen Code
+ * (siehe `inbox/2026-12-11-warteschlange-offene-punkte.md`).
  */
 
 /** Ein Job, den ein Worker laut seiner Meldung gerade ausführt */
@@ -41,6 +43,8 @@ export interface WaitReasonInput {
   projectLoad: number;
   projectPaused: boolean;
   taskPaused: boolean;
+  /** Außerhalb der Betriebszeit (`schedule.*`) für die Phase der Aufgabe (`planning` = Planung, `queued` = Bau)? Mit Beginn des nächsten Fensters, falls bekannt */
+  outsideHours?: { next?: string | undefined } | undefined;
   /** Erlaubte Worker des Projekts (`workers.allowed`), leer = jeder */
   allowedWorkers: readonly string[];
   workers: readonly WorkerSlots[];
@@ -65,6 +69,7 @@ export interface BusyWorker {
 export type WaitReason =
   | { code: "paused-project"; params: Record<string, never> }
   | { code: "paused-task"; params: Record<string, never> }
+  | { code: "outside-hours"; params: { next?: string; scope: SchedulePhase } }
   | { code: "worker-not-assigned"; params: { allowed: string[] } }
   | { code: "project-limit"; params: { max: number; running: number } }
   | { code: "agent-limit"; params: { until?: string } }
@@ -90,6 +95,10 @@ export function waitReasonOf(input: WaitReasonInput): WaitReason | undefined {
   if (input.runs.some((r) => r.status === "running")) return undefined;
   if (input.projectPaused) return { code: "paused-project", params: {} };
   if (input.taskPaused) return { code: "paused-task", params: {} };
+  if (input.outsideHours) {
+    const next = input.outsideHours.next;
+    return { code: "outside-hours", params: { scope: task.status === "planning" ? "plan" : "build", ...(next === undefined ? {} : { next }) } };
+  }
 
   const reported = input.workers.filter((w) => w.reachable);
   const eligible = reported.filter((w) => workerMayServe(input.allowedWorkers, w.workerId));
