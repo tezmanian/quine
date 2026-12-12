@@ -18,9 +18,10 @@ import skills from "./skills.json";
 import cockpit from "./cockpit.json";
 import members from "./members.json";
 import mcp from "./mcp.json";
+import audit from "./audit.json";
 import { mergeAreas } from "../../i18n/merge";
 
 /** Deutscher Katalog: die Bereichsdateien in diesem Ordner, zusammengeführt. Neue Bereichsdatei hier eintragen (und in der anderen Sprache). */
-export const AREAS = { settings, transfer, ga, projects, workers, board, access, common, net, plugins, autoMerge, clarification, system, usage, queue, agents, skills, members, cockpit, mcp };
+export const AREAS = { settings, transfer, ga, projects, workers, board, access, common, net, plugins, autoMerge, clarification, system, usage, queue, agents, skills, members, cockpit, mcp, audit };
 
 export default mergeAreas(AREAS);

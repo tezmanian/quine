@@ -5,7 +5,7 @@ import type { SkillDetailView, SkillFilesView, SkillPreview, SkillSummary } from
 import type { MainRedAlert } from "./auto-merge";
 import type { ApiTokenView, CreatedApiToken } from "./api-tokens";
 import type { SavedView, ViewScope as SavedViewScope } from "./saved-views";
-import type { MeView, Plan, ProviderInfo, SessionResult, StartLoginResult, UserName, UserView, UserRoleName, PluginConfigView, PluginSummary, Project, Run, RunHistory, RunReview, RunView, PlanReviewView, ProjectSettingsView, FlakyTestEntry, ProjectUsageView, VersionInfo, LearningOverview, AgentHistoryEntry, SettingsView, TaskView, ClarificationView, OneTimePasswordResult, AgentDefaultsView, AgentFields, AgentRoleId, AgentsView, ProjectAgentEntry, AgentField, WorkerAssignment, QueueView, MemberView, MemberHistoryEntry, ProjectRoleName, CockpitView, McpServerView, McpServersView, McpTestView, SecretMeta, SecretsView } from "./types";
+import type { AuditPageView, MeView, Plan, ProviderInfo, SessionResult, StartLoginResult, UserName, UserView, UserRoleName, PluginConfigView, PluginSummary, Project, Run, RunHistory, RunReview, RunView, PlanReviewView, ProjectSettingsView, FlakyTestEntry, ProjectUsageView, VersionInfo, LearningOverview, AgentHistoryEntry, SettingsView, TaskView, ClarificationView, OneTimePasswordResult, AgentDefaultsView, AgentFields, AgentRoleId, AgentsView, ProjectAgentEntry, AgentField, WorkerAssignment, QueueView, MemberView, MemberHistoryEntry, ProjectRoleName, CockpitView, McpServerView, McpServersView, McpTestView, SecretMeta, SecretsView } from "./types";
 
 const enc = encodeURIComponent;
 
@@ -222,6 +222,9 @@ export const listSecrets = (): Promise<SecretsView> => serverFetch("/api/secrets
 export const putSecret = (scope: string, name: string, value: string): Promise<Omit<SecretMeta, "usedBy">> =>
   serverFetch(`/api/secrets/${enc(scope)}/${enc(name)}`, { method: "PUT", body: { value } });
 export const deleteSecret = (scope: string, name: string): Promise<void> => serverFetch(`/api/secrets/${enc(scope)}/${enc(name)}`, { method: "DELETE" });
+
+/** Audit-Log (Admin: alles, Maintainer: ihre Projekte); `query` baut `auditQuery` */
+export const getAudit = (query: string): Promise<AuditPageView> => serverFetch(`/api/audit${query === "" ? "" : `?${query}`}`);
 
 // ---- Gespeicherte Ansichten von Board und Archiv (je Benutzer, nur mit auth-Plugin)
 export const listSavedViews = (scope: SavedViewScope): Promise<SavedView[]> => serverFetch(`/api/views/saved?scope=${scope}`);
