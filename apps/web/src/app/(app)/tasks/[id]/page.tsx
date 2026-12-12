@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { ProjectScope } from "@/components/current-user";
 import { WorkerAssignmentHint } from "@/components/worker-assignment-hint";
 import { notFound } from "next/navigation";
 import { JobRuntime } from "@/components/job-runtime";
@@ -94,6 +95,7 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
   const running = jobsByTask(settings ? workerInfos(ctx, settings.workers, [task], [project]) : []).get(id);
 
   return (
+    <ProjectScope projectId={task.projectId}>
     <div className="space-y-6">
       <LiveRefresh taskId={id} />
 
@@ -101,7 +103,7 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
 
       <header className="space-y-3">
         <p className="text-sm text-muted-foreground">
-          <Link href="/" className="underline">
+          <Link href="/board" className="underline">
             {t("task.board")}
           </Link>{" "}
           / {project.name} / {ref.text}
@@ -264,5 +266,6 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
         </aside>
       </div>
     </div>
+    </ProjectScope>
   );
 }

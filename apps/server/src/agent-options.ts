@@ -47,6 +47,9 @@ export interface AgentOptions {
   prompt?: string;
   skills?: string;
   invokeSkills?: boolean;
+  /** Subagents (Entscheidung 0036 E): `off` bei fehlender Fähigkeit des Plugins; `maxSubagents` 1–8 */
+  subagents?: "off" | "on";
+  maxSubagents?: number;
   hash?: string;
   /** Kennungen der zugeordneten MCP-Server (Entscheidung 0037); der Server gibt Namen und Hosts im claim, Werte nur über `/worker/jobs/:id/mcp` */
   mcpServers?: string[];
@@ -138,6 +141,26 @@ export class RunAgentStore {
       return had;
     });
     return had;
+  }
+
+  /** Lauf-IDs mit Eintrag (Bereinigung, `RunStateFile`) */
+  runIds(): string[] {
+    return Object.keys(this.state?.runs ?? {});
+  }
+
+  /** Entfernt die Einträge der Läufe in einem einzigen Schreiben (nur wenn etwas entfällt); Rückgabe: Anzahl. Unbekannte IDs zählen nicht. */
+  async removeRuns(ids: ReadonlySet<string>): Promise<number> {
+    let count = 0;
+    await this.mutate((s) => {
+      count = 0;
+      for (const id of ids) {
+        if (s.runs[id] === undefined) continue;
+        delete s.runs[id];
+        count += 1;
+      }
+      return count > 0;
+    });
+    return count;
   }
 
   private async read(): Promise<State> {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AgentEvent, AgentTask } from "@quine/plugin-sdk";
-import { MODEL_PATTERN, describeAgentOptions, effectiveAgentOptions } from "../src/agent-options.js";
+import { MODEL_PATTERN, describeAgent, describeAgentOptions, effectiveAgentOptions, subagentLimit } from "../src/agent-options.js";
 import { loadWorkerConfig } from "../src/config.js";
 import { createStack, fakeSandbox, tempDir, waitFor, type Stack } from "./stack.js";
 
@@ -63,7 +63,7 @@ describe("Konfiguration: QUINE_MODEL und QUINE_EFFORT", () => {
 describe("Worker: AgentTask und Live-Log", () => {
   const PLAN = JSON.stringify({ summary: "Plan", steps: ["a"], files: ["src/a.ts"], tests: ["t"], risks: [] });
 
-  async function planRun(opts: { settings?: Record<string, unknown>; global?: Record<string, unknown>; env?: Partial<{ model: string; effort: "low" | "medium" | "high" }> }) {
+  async function planRun(opts: { settings?: Record<string, unknown>; global?: Record<string, unknown>; env?: Partial<{ model: string; effort: "low" | "medium" | "high" }>; planner?: Record<string, unknown>; subagentsCap?: boolean }) {
     const s = await createStack({
       server: { maxAttempts: 1 },
       worker: opts.env ?? {},
@@ -74,6 +74,8 @@ describe("Worker: AgentTask und Live-Log", () => {
         },
       },
     });
+    if (opts.subagentsCap !== undefined) s.quine.plugins.capabilitiesOf = () => ({ subagents: opts.subagentsCap });
+    if (opts.planner) expect((await s.api("PUT", "/api/agent-defaults", { defaults: { planner: opts.planner } })).status).toBe(200);
     if (opts.global) expect((await s.api("PATCH", "/api/settings", opts.global)).status).toBe(200);
     const p = await s.project({ automation: "semi-auto" });
     if (opts.settings) expect((await s.api("PATCH", `/api/projects/${p.id}/settings`, opts.settings)).status).toBe(200);
@@ -117,6 +119,21 @@ describe("Worker: AgentTask und Live-Log", () => {
     expect(messages(s)).toContain("Modell: Standard des Agents · Aufwand: Standard des Agents");
   });
 
+  it("Subagents (0036 E): on mit Fähigkeit → AgentTask.subagents, Prompt nennt die Grenze, Live-Log zeigt sie", async () => {
+    const { s } = await planRun({ planner: { subagents: "on", maxSubagents: 2 }, subagentsCap: true });
+    expect((taskOf(s) as AgentTask & { subagents?: unknown }).subagents).toEqual({ max: 2 });
+    expect(taskOf(s).prompt).toContain("at most 2 at the same time");
+    expect(messages(s).some((m) => m.endsWith("· Subagents: bis zu 2"))).toBe(true);
+  });
+
+  it("Subagents: aus (Standard oder Plugin ohne Fähigkeit) → kein Feld, Verbotssatz im Prompt", async () => {
+    for (const opts of [{}, { planner: { subagents: "on" }, subagentsCap: false }]) {
+      const { s } = await planRun(opts);
+      expect(taskOf(s)).not.toHaveProperty("subagents");
+      expect(taskOf(s).prompt).toContain("You must not start subagents.");
+    }
+  });
+
   it("Wert einer anderen Rolle gilt nicht für den Planer", async () => {
     const { s } = await planRun({ settings: { "agent.model.reviewer": "nur-reviewer", "agent.effort.implementer": "high" } });
     expect(taskOf(s)).not.toHaveProperty("model");
@@ -131,5 +148,27 @@ describe("describeAgent: Live-Log-Zeile mit Agent und Hash", () => {
     expect(describeAgent({ model: "x" })).toBeUndefined();
     expect(describeAgent(undefined)).toBeUndefined();
     expect(describeAgent({ agentId: "Böse\nid" })).toBeUndefined();
+  });
+});
+
+describe("subagentLimit (0036 E): fail closed", () => {
+  it("nur on zählt; Feld fehlt oder ungültig = aus; Grenze 1–8 geklemmt, Standard 3", () => {
+    expect(subagentLimit(undefined)).toBeUndefined();
+    expect(subagentLimit({})).toBeUndefined();
+    expect(subagentLimit({ maxSubagents: 5 })).toBeUndefined();
+    expect(subagentLimit({ subagents: "off", maxSubagents: 5 })).toBeUndefined();
+    expect(subagentLimit({ subagents: "yes" as never, maxSubagents: 5 })).toBeUndefined();
+    expect(subagentLimit({ subagents: "on" })).toBe(3);
+    expect(subagentLimit({ subagents: "on", maxSubagents: 5 })).toBe(5);
+    expect(subagentLimit({ subagents: "on", maxSubagents: 0 })).toBe(1);
+    expect(subagentLimit({ subagents: "on", maxSubagents: 99 })).toBe(8);
+    expect(subagentLimit({ subagents: "on", maxSubagents: Number.NaN })).toBe(3);
+    expect(subagentLimit({ subagents: "on", maxSubagents: "7" as never })).toBe(3);
+  });
+
+  it("describeAgent ergänzt die Grenze nur bei on", () => {
+    const base = { agentId: "implementer", role: "implementer", hash: "0123456789abcdef" };
+    expect(describeAgent({ ...base, subagents: "on", maxSubagents: 4 })).toBe("Agent: implementer (Rolle implementer) · Konfiguration 0123456789abcdef · Subagents: bis zu 4");
+    expect(describeAgent({ ...base, subagents: "off" })).not.toContain("Subagents");
   });
 });

@@ -9,6 +9,7 @@ import { LOCALE_COOKIE, isLocale } from "@/i18n/locales";
 import { errorText, type Params } from "@/i18n/translate";
 import { fieldsFromSchema, parseFormValues, unknownKeys, type FormValues } from "@/lib/config-form";
 import { bulkSummary, selectedIds } from "@/lib/archive";
+import { isProjectRoleName } from "@/lib/members";
 import { pausePatch } from "@/lib/pause";
 import { createProjectBody, updateProjectBody } from "@/lib/project-form";
 import { patchFromForm, resetPatch } from "@/lib/settings-form";
@@ -75,6 +76,7 @@ export async function createTaskAction(_prev: ActionState | undefined, form: For
     return await fail(error);
   }
   revalidatePath("/");
+  revalidatePath("/board");
   redirect(`/tasks/${id}`);
 }
 
@@ -114,6 +116,7 @@ export async function taskControlAction(_prev: ActionState | undefined, form: Fo
   }
   revalidatePath(`/tasks/${taskId}`);
   revalidatePath("/");
+  revalidatePath("/board");
   return { ok: true, message: await tr("actions.done") };
 }
 
@@ -238,7 +241,7 @@ export async function updateUserAction(_prev: ActionState | undefined, form: For
   const patch: { role?: UserRoleName; disabled?: boolean } = {};
   const role = text(form, "role");
   if (role !== "") {
-    if (role !== "viewer" && role !== "member" && role !== "admin") return { ok: false, error: await tr("actions.unknownRole") };
+    if (role !== "viewer" && role !== "member" && role !== "maintainer" && role !== "admin") return { ok: false, error: await tr("actions.unknownRole") };
     patch.role = role;
   }
   const disabled = text(form, "disabled");
@@ -251,6 +254,52 @@ export async function updateUserAction(_prev: ActionState | undefined, form: For
   }
   revalidatePath("/admin/users");
   return { ok: true, message: patch.disabled === true ? await tr("actions.userDisabled") : patch.disabled === false ? await tr("actions.userEnabled") : await tr("actions.roleChanged") };
+}
+
+/**
+ * Projektrolle eines Benutzers setzen (Entscheidung 0038, Baustein B). Ohne `role` (Auswahl „Standard“) wird der Eintrag entfernt, es gilt
+ * wieder die globale Rolle. Die Obergrenze und den Schutz der Admins prüft der Server (403 `role_too_high`, 409 `admin_has_all_rights`).
+ */
+export async function setMemberRoleAction(_prev: ActionState | undefined, form: FormData): Promise<ActionState> {
+  const projectId = text(form, "projectId");
+  const userId = text(form, "userId");
+  const role = text(form, "role");
+  if (projectId === "") return { ok: false, error: await tr("actions.projectMissing") };
+  if (userId === "" || (role !== "" && !isProjectRoleName(role))) return { ok: false, error: await tr("members.actions.invalid") };
+  try {
+    if (role === "") await api.removeProjectMember(projectId, userId);
+    else await api.setProjectMemberRole(projectId, userId, role as Parameters<typeof api.setProjectMemberRole>[2]);
+  } catch (error) {
+    return await fail(error);
+  }
+  revalidatePath(`/projects/${projectId}`);
+  return { ok: true, message: await tr(role === "" ? "members.actions.removed" : "members.actions.saved") };
+}
+
+/** Projektrolle entfernen: Es gilt wieder die globale Rolle. */
+export async function removeMemberAction(_prev: ActionState | undefined, form: FormData): Promise<ActionState> {
+  const projectId = text(form, "projectId");
+  const userId = text(form, "userId");
+  if (projectId === "") return { ok: false, error: await tr("actions.projectMissing") };
+  if (userId === "") return { ok: false, error: await tr("members.actions.invalid") };
+  try {
+    await api.removeProjectMember(projectId, userId);
+  } catch (error) {
+    return await fail(error);
+  }
+  revalidatePath(`/projects/${projectId}`);
+  return { ok: true, message: await tr("members.actions.removed") };
+}
+
+/** Hinweis zur Übernahme member → maintainer quittieren (nur admin; der Server prüft). */
+export async function ackRoleMigrationAction(): Promise<ActionState> {
+  try {
+    await api.ackRoleMigration();
+  } catch (error) {
+    return await fail(error);
+  }
+  revalidatePath("/", "layout");
+  return { ok: true, message: await tr("members.migration.acked") };
 }
 
 /** Eigenes Passwort ändern (Entscheidung 0023); danach bleibt nur diese Sitzung, alle anderen sind beendet. */
@@ -273,7 +322,7 @@ export async function createLocalUserAction(_prev: ActionState | undefined, form
   const displayName = text(form, "displayName").trim();
   const role = text(form, "role");
   if (login === "") return { ok: false, error: await tr("actions.needLogin") };
-  if (role !== "viewer" && role !== "member" && role !== "admin") return { ok: false, error: await tr("actions.unknownRole") };
+  if (role !== "viewer" && role !== "member" && role !== "maintainer" && role !== "admin") return { ok: false, error: await tr("actions.unknownRole") };
   let result;
   try {
     result = await api.createLocalUser({ login, ...(displayName === "" ? {} : { displayName }), role });
@@ -425,6 +474,7 @@ export async function setProjectPausedAction(_prev: ActionState | undefined, for
   revalidatePath(`/projects/${projectId}`);
   revalidatePath("/projects");
   revalidatePath("/");
+  revalidatePath("/board");
   return { ok: true, message: paused ? await tr("actions.projectPaused") : await tr("actions.projectResumed") };
 }
 
@@ -459,6 +509,7 @@ export async function setTaskArchivedAction(_prev: ActionState | undefined, form
   revalidatePath(`/tasks/${taskId}`);
   revalidatePath("/tasks");
   revalidatePath("/");
+  revalidatePath("/board");
   return { ok: true, message: archived ? await tr("actions.taskArchived") : await tr("actions.taskRestored") };
 }
 
@@ -477,6 +528,7 @@ export async function bulkArchiveAction(_prev: ActionState | undefined, form: Fo
   revalidatePath("/tasks");
   revalidatePath("/projects/[id]", "page");
   revalidatePath("/");
+  revalidatePath("/board");
   const summary = bulkSummary(result.results, mode, t);
   return summary.ok ? { ok: true, message: summary.text } : { ok: false, error: summary.text };
 }
@@ -502,6 +554,7 @@ export async function answerQuestionsAction(_prev: ActionState | undefined, form
   }
   revalidatePath(`/tasks/${taskId}`);
   revalidatePath("/");
+  revalidatePath("/board");
   return { ok: true, message: await tr("actions.answered") };
 }
 
@@ -517,6 +570,7 @@ export async function clarificationAction(_prev: ActionState | undefined, form: 
   }
   revalidatePath(`/tasks/${taskId}`);
   revalidatePath("/");
+  revalidatePath("/board");
   return { ok: true, message: await tr(action === "proceed" ? "actions.proceeded" : "actions.aborted") };
 }
 
@@ -535,6 +589,7 @@ export async function setTaskPausedAction(_prev: ActionState | undefined, form: 
   }
   revalidatePath(`/tasks/${taskId}`);
   revalidatePath("/");
+  revalidatePath("/board");
   return { ok: true, message: paused ? await tr("actions.taskPaused") : await tr("actions.taskResumed") };
 }
 

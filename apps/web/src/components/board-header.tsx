@@ -9,7 +9,7 @@ export async function BoardHeader({ query }: { query: BoardQuery }) {
     <div className="flex flex-wrap items-center justify-between gap-3">
       <h1 className="text-2xl font-semibold">{t("board.title")}</h1>
       <div className="flex flex-wrap items-center gap-2">
-        <form action="/" method="get" role="search" className="flex">
+        <form action="/board" method="get" role="search" className="flex">
           {query.projectId && <input type="hidden" name="project" value={query.projectId} />}
           {query.filter !== "all" && <input type="hidden" name="filter" value={query.filter} />}
           <input

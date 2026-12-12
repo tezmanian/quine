@@ -109,6 +109,10 @@ export class ClaudeCodeAdapter implements AgentAdapter {
       }
       if (entry.cancelled) return void (yield failed("Lauf abgebrochen"));
 
+      // Subagents (Entscheidung 0036 E): bleiben gesperrt. Definitionen aus `.claude/agents/` des Arbeitsbaums lädt die CLI 2.1.330
+      // trotz `--setting-sources project` und nichts blendet sie aus (VERIFIED.md); solange das so ist, gibt das Plugin `Task` nie frei
+      // (`capabilities.subagents` = false). Das Feld `AgentTask.subagents` des Workers wird bewusst nicht ausgewertet.
+      if ((task as AgentTask & { subagents?: unknown }).subagents !== undefined) yield { type: "message", text: "Subagents: vom Plugin nicht unterstützt, das Werkzeug bleibt gesperrt" };
       const args = buildClaudeArgs(task, mcpConfig, skills.args, readOnly);
       this.log.info("Claude-Code-Lauf startet", { runId: task.runId, phase: task.phase, mcpServers: servers, model: task.model, effort: task.effort, skills: task.skills?.mode, skillNames: skills.args?.names?.length });
       proc = ws.spawn(["claude", ...args], { env: buildEnv(token, configDir), stdin: task.prompt, timeoutMs: this.timeoutMs });

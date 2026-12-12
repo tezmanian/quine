@@ -18,7 +18,7 @@ test("Pausieren-Knopf auf der Karte überdeckt den Titel nicht und schaltet um",
     await request.post(`${api}/api/tasks/${task.id}/cancel`, { headers, data: {} });
   };
 
-  await page.goto(`/?project=${project.id}`);
+  await page.goto(`/board?project=${project.id}`);
   const wrap = page.getByTestId("task-card-wrap");
   await expect(wrap).toHaveCount(1);
   await wrap.hover();

@@ -10,7 +10,7 @@ import type { AgentEvent } from "@quine/plugin-sdk";
  * - `Bash`: Tests, Build, Git (alles im Container)
  *
  * Nicht freigegeben und deshalb bei `--permission-prompts none` automatisch abgelehnt: `WebFetch` und
- * `WebSearch` (das Netz ist ohnehin gesperrt), `Task` (Unteragenten), `Workflow`, Cron-Werkzeuge
+ * `WebSearch` (das Netz ist ohnehin gesperrt), `Task` (Unteragenten; bleibt gesperrt, solange die Definitionen des Arbeitsbaums nicht ausgeblendet werden können, siehe VERIFIED.md), `Workflow`, Cron-Werkzeuge
  * und alles Weitere. Die Werkzeuge der MCP-Server der Aufgabe (`mcp__<name>`) kommen dazu.
  *
  * `Skill` ist nur für die Skills freigegeben, die `AgentTask.skills` erlaubt (Entscheidung 0029, Baustein B): je Skill eine Regel

@@ -161,9 +161,15 @@ test("von der Aufgabe bis zur Prüfung", async ({ page, request }) => {
   await expect(page.getByTestId("live-log")).toContainText("Ich sehe mir das Projekt an");
 
   // ---- Board: die Aufgabe steht in der Spalte „In Prüfung“
-  await page.goto("/");
+  await page.goto("/board");
   await expect(page.getByTestId("column-in-review")).toContainText("Begrüßung einbauen");
   await expect(page.getByTestId("column-in-review")).toContainText(/PR #\d+/);
+
+  // ---- Cockpit: die Startseite zeigt die Bereiche; die Aufgabe wartet dort auf den Merge
+  await page.goto("/");
+  await expect(page.getByTestId("cockpit-needs-you")).toContainText("Begrüßung einbauen");
+  await expect(page.getByTestId("cockpit-stats")).toBeVisible();
+  await page.goto("/board");
 
   // ---- Seitenleiste mit Hauptmenü auf Board und Aufgabenseite (Board ist aktiv, auch auf der Aufgabenseite)
   const menu = page.getByRole("navigation", { name: "Hauptmenü" });

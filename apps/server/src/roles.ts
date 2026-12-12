@@ -117,6 +117,7 @@ export const ROUTE_RIGHTS: Readonly<Record<string, Right | "public">> = {
   "GET /api/runs/:id/review": "view",
   "GET /api/settings": "settings.view",
   "GET /api/queue": "view",
+  "GET /api/cockpit": "view",
   "GET /api/projects/:id/settings": "view",
   "GET /api/projects/:id/settings/history": "view",
   "GET /api/projects/:id/flaky-tests": "view",
@@ -257,7 +258,7 @@ export function resolverOf(key: string): ProjectResolver {
   if (root === "runs" && hasId) return "run";
   if (method === "POST" && path === "/api/tasks") return "body";
   if (method === "POST" && (path === "/api/tasks/archive" || path === "/api/tasks/unarchive")) return "bulk";
-  if (method === "GET" && ["/api/projects", "/api/tasks", "/api/plans", "/api/runs", "/api/queue"].includes(path)) return "collection";
+  if (method === "GET" && ["/api/projects", "/api/tasks", "/api/plans", "/api/runs", "/api/queue", "/api/cockpit"].includes(path)) return "collection";
   return "none";
 }
 
