@@ -12,7 +12,15 @@ import type { GitBufferRunner } from "./patch.js";
 
 export interface WorkerDeps {
   api: Pick<ServerApi, "claim" | "events" | "heartbeat" | "complete" | "fail" | "patch"> & Partial<Pick<ServerApi, "reportSkills" | "fetchSkill">>;
+  /** Standard-Agent (`QUINE_AGENT_PLUGIN`): für Jobs ohne Angabe des Agent-Plugins */
   agent: AgentAdapter;
+  /**
+   * Alle geladenen und einsatzbereiten Agent-Adapter, nach `AgentAdapter.id` (= Kurzname des Agent-Plugins, `agentOptions.plugin`).
+   * Ohne Angabe nur `agent`. Der Worker nennt sie beim claim; ein Job für einen anderen Adapter wird nicht gestartet.
+   */
+  agents?: ReadonlyMap<string, AgentAdapter>;
+  /** Netz-Freigabe je Adapter (Plugin-Rechte + Zusatz des Betreibers); ohne Eintrag gilt `networkAllow` */
+  networkAllowByAgent?: ReadonlyMap<string, readonly string[]>;
   sandbox: SandboxProvider;
   config: Pick<WorkerConfig, "concurrency" | "pollMs" | "pollMaxMs" | "eventRetries" | "eventRetryDelayMs" | "heartbeatMs" | "model" | "effort" | "gitAuthorName" | "gitAuthorEmail" | "patchMaxBytes"> & Partial<Pick<WorkerConfig, "dataDir" | "orphanSweepMs" | "minFreePercent" | "sandboxWorkDir">>;
   scm: ScmProvider;
@@ -61,6 +69,11 @@ export class Worker {
   private readonly settings: SettingsReader;
   /** Belegte Plätze: laufende Jobs plus Plätze, die gerade abholen (zwischen Prüfung und `claim`) */
   private reserved = 0;
+  private readonly agents: ReadonlyMap<string, AgentAdapter>;
+  /** Mehr als ein Adapter geladen: erst dann nennt der Worker beim claim seine Adapter und wählt je Job; mit einem einzigen läuft alles wie bisher */
+  private get multiAgent(): boolean {
+    return this.agents.size > 1;
+  }
   /** Sandboxes laufender Jobs; der Janitor räumt nur auf, was hier nicht steht */
   readonly sandboxes = new SandboxRegistry();
   readonly janitor: SandboxJanitor;
@@ -72,6 +85,7 @@ export class Worker {
 
   constructor(private readonly deps: WorkerDeps) {
     this.settings = deps.settings ?? fixedSettings(deps.config.concurrency);
+    this.agents = new Map([[deps.agent.id, deps.agent], ...(deps.agents ?? [])]);
     this.janitor = new SandboxJanitor({ sandbox: deps.sandbox, registry: this.sandboxes, log: deps.log, intervalMs: deps.config.orphanSweepMs ?? 0 });
     this.disk = deps.config.dataDir ? new DiskMonitor({ sandbox: deps.sandbox, dataDir: deps.config.dataDir, minFreePercent: deps.config.minFreePercent ?? 0, log: deps.log }) : undefined;
   }
@@ -167,7 +181,7 @@ export class Worker {
           await this.sleep(config.pollMs);
           continue;
         }
-        claimed = await api.claim(KINDS, agent.id, this.settings.workerId);
+        claimed = await api.claim(KINDS, agent.id, this.settings.workerId, this.multiAgent ? [...this.agents.keys()] : undefined);
         failures = 0;
       } catch (error) {
         this.reserved -= 1;
@@ -203,9 +217,18 @@ export class Worker {
       await this.deps.api.fail(job.id, job.lockToken ?? "", "Worker wurde beendet").catch(() => undefined);
       return;
     }
+    // Der Adapter des Agenten dieses Jobs (`agentOptions.plugin`); ohne Angabe (älterer Server) der Standard-Agent. Kein stiller Rückfall auf einen anderen Agenten.
+    const wanted = claimed.claim.agentOptions?.plugin;
+    const adapter = wanted === undefined || !this.multiAgent ? this.deps.agent : this.agents.get(wanted);
+    if (adapter === undefined) {
+      const message = `Der Agent-Adapter ${wanted} ist auf diesem Worker nicht geladen oder nicht einsatzbereit (geladen: ${[...this.agents.keys()].join(", ")})`;
+      this.deps.log.error("Job nicht startbar", { jobId: job.id, message });
+      await this.deps.api.fail(job.id, job.lockToken ?? "", message).catch(() => undefined);
+      return;
+    }
     let run: JobRun;
     try {
-      run = new JobRun({ ...this.deps, sandboxes: this.sandboxes, timeoutMs: () => this.settings.timeoutMs, snapshotIntervalMs: () => this.settings.snapshotIntervalMs(claimed.claim.project.id), patternMode: () => this.settings.secretPatternMode(claimed.claim.project.id), checks: () => this.settings.checks(claimed.claim.project.id), setup: () => this.settings.setup(claimed.claim.project.id), reviewTests: () => this.settings.reviewTests(claimed.claim.project.id), prompts: () => this.settings.prompts(claimed.claim.project.id), skills: () => this.settings.skills(claimed.claim.project.id), skillPaths: () => this.settings.skillPaths?.(claimed.claim.project.id) ?? [...DEFAULT_SKILLS_PATHS], ...(this.deps.config.sandboxWorkDir === undefined ? {} : { extraReposDir: this.deps.config.sandboxWorkDir }) }, claimed);
+      run = new JobRun({ ...this.deps, agent: adapter, networkAllow: this.deps.networkAllowByAgent?.get(adapter.id) ?? this.deps.networkAllow, sandboxes: this.sandboxes, timeoutMs: () => this.settings.timeoutMs, snapshotIntervalMs: () => this.settings.snapshotIntervalMs(claimed.claim.project.id), patternMode: () => this.settings.secretPatternMode(claimed.claim.project.id), checks: () => this.settings.checks(claimed.claim.project.id), setup: () => this.settings.setup(claimed.claim.project.id), reviewTests: () => this.settings.reviewTests(claimed.claim.project.id), prompts: () => this.settings.prompts(claimed.claim.project.id), skills: () => this.settings.skills(claimed.claim.project.id), skillPaths: () => this.settings.skillPaths?.(claimed.claim.project.id) ?? [...DEFAULT_SKILLS_PATHS], ...(this.deps.config.sandboxWorkDir === undefined ? {} : { extraReposDir: this.deps.config.sandboxWorkDir }) }, claimed);
     } catch (error) {
       this.deps.log.error("Job nicht startbar", { jobId: job.id, message: error instanceof Error ? error.message : String(error) });
       return;

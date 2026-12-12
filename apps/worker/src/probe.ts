@@ -97,7 +97,7 @@ export async function checkImageVersion(options: {
     if (found === undefined) throw new StartupError(`Die Ausgabe von ${command.join(" ")} enthält keine Versionsnummer: ${result.stdout.trim().slice(0, 100)}`);
     if (found !== expected) {
       throw new StartupError(
-        `Das Sandbox-Image enthält claude ${found}, konfiguriert ist imageVersion ${expected}. Image neu bauen (Dockerfile des Sandbox-Plugins) oder imageVersion in worker-plugins.json anpassen.`,
+        `Das Sandbox-Image enthält ${command[0] ?? "die CLI"} ${found}, konfiguriert ist imageVersion ${expected}. Image neu bauen (Dockerfile des Sandbox-Plugins) oder imageVersion in worker-plugins.json anpassen.`,
       );
     }
     log.info("Sandbox-Image geprüft", { version: found });

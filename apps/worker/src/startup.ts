@@ -41,10 +41,13 @@ export interface PreparedWorker {
   config: WorkerConfig;
   host: PluginHost;
   api: ServerApi;
+  /** Standard-Agent (`QUINE_AGENT_PLUGIN`) */
   agent: AgentAdapter;
+  /** Alle geladenen, einsatzbereiten Agent-Adapter nach `id` (der Standard-Agent plus weitere, deren Anmeldung gesetzt ist) */
+  agents: ReadonlyMap<string, AgentAdapter>;
   sandbox: SandboxProvider;
   scm: ScmProvider;
-  /** Hosts, die die Sandbox erreichen darf */
+  /** Hosts, die die Sandbox erreichen darf (Vereinigung über alle geladenen Agent-Plugins; je Job gilt die Liste seines Adapters) */
   networkAllow: string[];
   /** Namen der Plugins, die im Plugin-Ordner liegen, aber nicht geladen wurden (der Worker lädt nur Agent und Sandbox) */
   skipped: string[];
@@ -113,7 +116,13 @@ export async function prepareWorker(options: StartOptions = {}): Promise<Prepare
   const agentPlugin = pick(plugins, config.agentPlugin, "agent", config);
   const sandboxPlugin = pick(plugins, config.sandboxPlugin, "sandbox", config);
   const scmPlugin = pick(plugins, config.scmPlugin, "scm", config);
-  const skipped = plugins.filter((p) => p !== agentPlugin && p !== sandboxPlugin && p !== scmPlugin).map((p) => p.manifest.name);
+  // Weitere Agent-Plugins (z. B. codex) lädt der Worker nur, wenn ihre Anmeldung gesetzt ist; sonst läuft er wie bisher.
+  // Bedingung: das Plugin deklariert Secrets und alle sind gesetzt; sonst wird es nicht einmal geladen (ein Worker ohne Codex-Konfiguration bleibt unberührt).
+  const extraAgentPlugins = plugins.filter((p) => {
+    const names = p.manifest.permissions.secrets ?? [];
+    return p !== agentPlugin && p.manifest.extensionPoint === "agent" && names.length > 0 && names.every((n) => (env[n] ?? "") !== "");
+  });
+  const skipped = plugins.filter((p) => p !== agentPlugin && p !== sandboxPlugin && p !== scmPlugin && !extraAgentPlugins.includes(p)).map((p) => p.manifest.name);
 
   const fileConfigs = readPluginConfigs(config.pluginsFile);
   const sandboxConfig: Record<string, unknown> = { ...(fileConfigs[sandboxPlugin.manifest.name] ?? {}) };
@@ -143,6 +152,30 @@ export async function prepareWorker(options: StartOptions = {}): Promise<Prepare
   }
   log.info("Agent bereit", { agent: agent.id, version: detected.version, anmeldung: detected.auth });
 
+  const agents = new Map<string, AgentAdapter>([[agent.id, agent]]);
+  const loadedPlugins = [{ plugin: agentPlugin, loaded: loadedAgent }];
+  for (const extra of extraAgentPlugins) {
+    try {
+      const loaded = await host.load(extra, fileConfigs[extra.manifest.name] ?? {});
+      const adapter = loaded.instance as AgentAdapter;
+      const info = await adapter.detect();
+      if (!info.installed) {
+        log.info("Weiteres Agent-Plugin nicht einsatzbereit (Anmeldung fehlt), nicht geladen", { plugin: extra.manifest.name, agent: adapter.id });
+        continue;
+      }
+      if (agents.has(adapter.id)) {
+        log.warn("Zwei Agent-Plugins mit derselben id: das zweite wird nicht benutzt", { plugin: extra.manifest.name, agent: adapter.id });
+        continue;
+      }
+      if (!SKILLS_AGENT_IDS.includes(adapter.id)) log.warn("Der Agent setzt skills.* nicht um: Skills aus dem Repo werden ignoriert", { agent: adapter.id });
+      agents.set(adapter.id, adapter);
+      loadedPlugins.push({ plugin: extra, loaded });
+      log.info("Weiterer Agent bereit", { agent: adapter.id, version: info.version, anmeldung: info.auth });
+    } catch (error) {
+      log.warn("Weiteres Agent-Plugin konnte nicht geladen werden", { plugin: extra.manifest.name, message: error instanceof Error ? error.message : String(error) });
+    }
+  }
+
   const removedOrphans: string[] = [];
   const lister = sandbox as SandboxProvider & { list?: () => Promise<string[]> };
   if (config.cleanupOrphans && typeof lister.list === "function") {
@@ -157,16 +190,26 @@ export async function prepareWorker(options: StartOptions = {}): Promise<Prepare
     if (removedOrphans.length > 0) log.warn("Verwaiste Sandboxes entfernt", { anzahl: removedOrphans.length });
   }
 
-  const expected = loadedAgent.config["imageVersion"];
-  if (config.checkImageVersion && typeof expected === "string") {
-    await checkImageVersion({ sandbox, expected, probeDir: config.probeDir, log });
-  } else if (typeof expected !== "string") {
-    log.info("Das Agent-Plugin kennt keine imageVersion: keine Prüfung des Sandbox-Images");
+  // Die Version der CLI im Image wird je geladenem Agent-Plugin geprüft (claude --version, codex --version)
+  for (const { plugin, loaded } of loadedPlugins) {
+    const expected = loaded.config["imageVersion"];
+    const program = plugin.manifest.permissions.spawn?.[0];
+    if (config.checkImageVersion && typeof expected === "string") {
+      await checkImageVersion({ sandbox, expected, probeDir: config.probeDir, log, ...(plugin === agentPlugin || program === undefined ? {} : { command: [program, "--version"] }) });
+    } else if (typeof expected !== "string") {
+      log.info("Das Agent-Plugin kennt keine imageVersion: keine Prüfung des Sandbox-Images", { plugin: plugin.manifest.name });
+    }
   }
 
-  const networkAllow = [...new Set([...(host.permissionsOf(agentPlugin.manifest.name)?.network ?? []), ...config.extraNetworkAllow])];
+  const allowOf = (p: DiscoveredPlugin): string[] => [...new Set([...(host.permissionsOf(p.manifest.name)?.network ?? []), ...config.extraNetworkAllow])];
+  const networkAllowByAgent = new Map<string, string[]>();
+  for (const [id, adapter] of agents) {
+    const entry = loadedPlugins.find((l) => l.loaded.instance === adapter);
+    if (entry) networkAllowByAgent.set(id, allowOf(entry.plugin));
+  }
+  const networkAllow = [...new Set([...networkAllowByAgent.values()].flat())];
   // Secrets, die der Worker kennt: die der geladenen Plugins laut Manifest (`permissions.secrets`) und das Worker-Token. Nur lesen, nie loggen.
-  const secretNames = [agentPlugin, sandboxPlugin, scmPlugin].flatMap((p) => [...(host.permissionsOf(p.manifest.name)?.secrets ?? [])]);
+  const secretNames = [...loadedPlugins.map((l) => l.plugin), sandboxPlugin, scmPlugin].flatMap((p) => [...(host.permissionsOf(p.manifest.name)?.secrets ?? [])]);
   const knownSecrets = await buildKnownSecrets({ secretNames, source: envSecretSource(env), workerToken: config.workerToken, log });
   const api = new ServerApi({ baseUrl: config.serverUrl, token: config.workerToken, timeoutMs: config.requestTimeoutMs, ...(options.fetch ? { fetch: options.fetch } : {}) });
   // Wirksame Werte ohne UI: eigene Umgebung/Datei vor Standard. Die UI-Werte holt `WorkerSettings` beim Server (Entscheidung 0019 B).
@@ -196,6 +239,8 @@ export async function prepareWorker(options: StartOptions = {}): Promise<Prepare
     api,
     settings,
     agent,
+    agents,
+    networkAllowByAgent,
     sandbox,
     scm,
     scmName: scmPlugin.manifest.name,
@@ -209,5 +254,5 @@ export async function prepareWorker(options: StartOptions = {}): Promise<Prepare
     ...(options.onJobFinished ? { onJobFinished: options.onJobFinished } : {}),
   });
   self.worker = worker;
-  return { worker, settings, config, host, api, agent, sandbox, scm, networkAllow, skipped, removedOrphans };
+  return { worker, settings, config, host, api, agent, agents, sandbox, scm, networkAllow, skipped, removedOrphans };
 }

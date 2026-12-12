@@ -355,8 +355,8 @@ export class ServerApi {
   }
 
   /** Nächster Job oder `undefined` (204). */
-  async claim(kinds: readonly string[], agent: string, workerId?: string): Promise<ClaimResult | undefined> {
-    const res = await this.request("POST", "/worker/claim", { kinds, agent, ...(workerId === undefined ? {} : { workerId }) });
+  async claim(kinds: readonly string[], agent: string, workerId?: string, agents?: readonly string[]): Promise<ClaimResult | undefined> {
+    const res = await this.request("POST", "/worker/claim", { kinds, agent, ...(agents === undefined ? {} : { agents }), ...(workerId === undefined ? {} : { workerId }) });
     if (res.status === 204) return undefined;
     const date = res.headers.get("date");
     const serverTime = date === null ? undefined : Date.parse(date);
