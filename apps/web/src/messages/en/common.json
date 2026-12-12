@@ -63,6 +63,7 @@
     "savedWithAdmin": "Admin created and saved. After the server restarts, sign-in with user and password applies."
   },
   "nav": {
+    "cockpit": "Cockpit",
     "board": "Board",
     "queue": "Queue",
     "archive": "Archive",
