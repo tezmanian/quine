@@ -33,6 +33,8 @@ services:
       QUINE_WEB_ORIGIN: ${QUINE_WEB_ORIGIN:?QUINE_WEB_ORIGIN fehlt in deploy/.env (Adresse, wie der Browser sie erreicht)}
       QUINE_WEB_PUBLIC_URL: ${QUINE_WEB_PUBLIC_URL:?QUINE_WEB_PUBLIC_URL fehlt in deploy/.env (Adresse, wie der Browser sie erreicht)}
       GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      # Schlüssel des Tresors für Geheimnisse externer MCP-Server (Entscheidung 0037): 32 Byte als 64 Hex-Zeichen (openssl rand -hex 32); leer = keine Geheimnisse anlegbar
+      QUINE_SECRETS_KEY: ${QUINE_SECRETS_KEY:-}
       # Anmeldung mit auth-Plugin (Entscheidung 0017); leer = nicht gesetzt
       QUINE_BOOTSTRAP_ADMIN: ${QUINE_BOOTSTRAP_ADMIN:-}
       QUINE_DEFAULT_ROLE: ${QUINE_DEFAULT_ROLE:-}

@@ -178,6 +178,19 @@ export const ROUTE_RIGHTS: Readonly<Record<string, Right | "public">> = {
   "POST /api/projects/:id/agents": "settings.manage",
   "POST /api/projects/:id/agents/:agentId/reset": "settings.manage",
   "DELETE /api/projects/:id/agents/:agentId": "settings.manage",
+  // Externe MCP-Server und Tresor (Entscheidung 0037): nur admin; Geheimnisse sind nie lesbar
+  "GET /api/secrets": "settings.manage",
+  "PUT /api/secrets/:scope/:name": "settings.manage",
+  "DELETE /api/secrets/:scope/:name": "settings.manage",
+  "GET /api/mcp-templates": "settings.manage",
+  "PUT /api/mcp-templates/:tid": "settings.manage",
+  "DELETE /api/mcp-templates/:tid": "settings.manage",
+  "GET /api/projects/:id/mcp-servers": "settings.manage",
+  "PUT /api/projects/:id/mcp-servers/:sid": "settings.manage",
+  "DELETE /api/projects/:id/mcp-servers/:sid": "settings.manage",
+  "POST /api/projects/:id/mcp-servers/from-template": "settings.manage",
+  "POST /api/projects/:id/mcp-servers/:sid/test": "settings.manage",
+  "GET /api/projects/:id/mcp-servers/:sid/test": "settings.manage",
   // Skill-Sammlung (Entscheidung 0036, Baustein D): nur admin
   "GET /api/skills": "skills.manage",
   "POST /api/skills": "skills.manage",
@@ -289,6 +302,7 @@ export const UI_ACTIONS = {
   viewSystem: ["GET /api/system/version"],
   manageUsers: ["GET /api/users", "PATCH /api/users/:id", "POST /api/users", "POST /api/users/:id/password-reset", "POST /api/role-migration/ack"],
   configureAgents: ["PUT /api/agent-defaults", "PUT /api/projects/:id/agents", "POST /api/projects/:id/agents", "POST /api/projects/:id/agents/:agentId/reset", "DELETE /api/projects/:id/agents/:agentId"],
+  configureMcp: ["PUT /api/secrets/:scope/:name", "DELETE /api/secrets/:scope/:name", "PUT /api/mcp-templates/:tid", "DELETE /api/mcp-templates/:tid", "PUT /api/projects/:id/mcp-servers/:sid", "DELETE /api/projects/:id/mcp-servers/:sid", "POST /api/projects/:id/mcp-servers/from-template", "POST /api/projects/:id/mcp-servers/:sid/test"],
   transferData: ["POST /api/export", "POST /api/import/preview", "POST /api/import"],
   manageSkills: ["POST /api/skills", "POST /api/skills/git", "POST /api/skills/:name/update/preview", "POST /api/skills/:name/update/apply", "DELETE /api/skills/:name", "DELETE /api/skills/:name/:stand"],
 } as const satisfies Record<string, readonly string[]>;
