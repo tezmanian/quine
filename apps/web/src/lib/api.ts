@@ -3,7 +3,7 @@ import { ServerError, serverFetch, serverFetchStream } from "./server-client";
 import type { SkillDetailView, SkillFilesView, SkillPreview, SkillSummary } from "./skills";
 import type { MainRedAlert } from "./auto-merge";
 import type { ApiTokenView, CreatedApiToken } from "./api-tokens";
-import type { MeView, Plan, ProviderInfo, SessionResult, StartLoginResult, UserName, UserView, UserRoleName, PluginConfigView, PluginSummary, Project, Run, RunHistory, RunReview, RunView, PlanReviewView, ProjectSettingsView, FlakyTestEntry, ProjectUsageView, VersionInfo, LearningOverview, AgentHistoryEntry, SettingsView, TaskView, ClarificationView, OneTimePasswordResult, AgentDefaultsView, AgentFields, AgentRoleId, AgentsView, ProjectAgentEntry, AgentField, WorkerAssignment, QueueView, MemberView, MemberHistoryEntry, ProjectRoleName, CockpitView } from "./types";
+import type { AuditPageView, MeView, Plan, ProviderInfo, SessionResult, StartLoginResult, UserName, UserView, UserRoleName, PluginConfigView, PluginSummary, Project, Run, RunHistory, RunReview, RunView, PlanReviewView, ProjectSettingsView, FlakyTestEntry, ProjectUsageView, VersionInfo, LearningOverview, AgentHistoryEntry, SettingsView, TaskView, ClarificationView, OneTimePasswordResult, AgentDefaultsView, AgentFields, AgentRoleId, AgentsView, ProjectAgentEntry, AgentField, WorkerAssignment, QueueView, MemberView, MemberHistoryEntry, ProjectRoleName, CockpitView } from "./types";
 
 const enc = encodeURIComponent;
 
@@ -199,3 +199,6 @@ export async function uploadSkill(body: ReadableStream<Uint8Array>): Promise<{ n
 
 /** Startseite „Cockpit“; mit `projectId` nur dieses Projekt (ohne Zugang antwortet der Server mit 404) */
 export const getCockpit = (projectId?: string): Promise<CockpitView> => serverFetch(`/api/cockpit${projectId ? `?projectId=${encodeURIComponent(projectId)}` : ""}`);
+
+/** Audit-Log (Admin: alles, Maintainer: ihre Projekte); `query` baut `auditQuery` */
+export const getAudit = (query: string): Promise<AuditPageView> => serverFetch(`/api/audit${query === "" ? "" : `?${query}`}`);

@@ -32,6 +32,10 @@
       "label": "Upper limit of the runs/ folder (MB)",
       "description": "If the folder with the run files is larger, Quine deletes the oldest finished runs first until it is below the limit, and warns in the log. Runs in progress are always kept. 0 turns the limit off."
     },
+    "audit_retentionDays": {
+      "label": "Keep audit log (days)",
+      "description": "Quine deletes audit log entries older than this many days (once after the start, then every 24 hours). The log contains names and logins; shorter periods are better for privacy."
+    },
     "checks_mode": {
       "label": "Checks before the push",
       "description": "No local checks: the agent runs no tests and no typecheck, CI does the checking (fast, more red pull requests). Agent checks itself (default): the agent runs the tests of the changed packages, as described in AGENTS.md. Worker enforces checks: like \"Agent checks itself\"; in addition, after the run the worker executes the check command in the sandbox, has the agent fix failures, and does not push if it stays red. Applies to build and CI repair, not to plan and review.",
@@ -144,6 +148,10 @@
       "runs": {
         "title": "Run retention",
         "description": "How long Quine keeps the history (log), patch and file entries of finished runs. The run row in the database stays; a daily job deletes only the files."
+      },
+      "audit": {
+        "title": "Audit log",
+        "description": "Who changed or triggered what. Quine never stores values of secrets; a daily job deletes entries after the retention period."
       },
       "checks": {
         "title": "Checks before the push",
