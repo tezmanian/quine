@@ -64,7 +64,7 @@ export interface StringSettingDef extends BaseDef {
   type: "string";
   default: string;
   maxLength: number;
-  format?: "repo-path" | "skill-list" | "worker-list" | "model-name" | "path-list" | "liquid-template" | "schedule-windows" | "time-zone" | "glob-list";
+  format?: "repo-path" | "skill-list" | "worker-list" | "model-name" | "path-list" | "liquid-template" | "schedule-windows" | "time-zone" | "glob-list" | "preview-routes" | "secret-name";
   /** Mehrzeiliger Text (Textarea in der UI); nicht getrimmt oder verändert */
   multiline?: boolean;
   schema: z.ZodType<string>;
@@ -109,6 +109,7 @@ export const SECTIONS: readonly SettingsSectionDef[] = [
   { id: "checks", title: "Prüfungen vor dem Push", description: "Ob und wie streng Tests und Typecheck vor dem Push laufen (lokal in der Sandbox statt erst in der CI)." },
   { id: "sandbox", title: "Vorbereitung der Sandbox", description: "Ein Befehl, der vor dem Agent in der Sandbox läuft, z. B. um Abhängigkeiten zu installieren." },
   { id: "artifacts", title: "Artefakte", description: "Dateien, die ein Lauf erzeugt (z. B. Playwright-Berichte, Screenshots, Coverage): Der Worker sammelt sie nach den Prüfungen aus dem Klon und lädt sie zum Server hoch. Download nur als Datei oder ZIP, nie inline. Aufbewahrung wie der Verlauf." },
+  { id: "preview", title: "Vorschau je PR", description: "Bei Änderungen an einer Web-Oberfläche startet der Worker den gebauten Stand kurz in der Sandbox (nur lokal, ohne Secrets, ohne Netz nach außen) und hängt Screenshots der betroffenen Seiten an die Aufgabe. Standard: aus. Screenshots können Geheimnisse zeigen, die Quine nicht kennt." },
   { id: "ci", title: "CI und Reparatur", description: "Wie Quine mit roter CI im eigenen Pull Request umgeht (Entscheidung 0022)." },
   { id: "security", title: "Sicherheit", description: "Prüfung der Änderungen auf Secrets, bevor der Worker pusht (Entscheidung 0011)." },
   { id: "deps", title: "Abhängigkeiten", description: "Wann Quine eine Aufgabe plant, die auf andere Aufgaben oder Tickets wartet (Entscheidung 0020)." },
@@ -349,6 +350,66 @@ export function validateArtifactGlob(pattern: string): string | null {
   return null;
 }
 
+/** Grenzen von `preview.routes` */
+export const MAX_PREVIEW_ROUTE_LINES = 30;
+export const MAX_PREVIEW_ROUTES_LENGTH = 3000;
+export const MAX_PREVIEW_PATHS_PER_LINE = 10;
+const MAX_PREVIEW_PATH_LENGTH = 200;
+
+/** Prüft einen Routen-Pfad der Vorschau (`/foo`, `/foo?x=1`): nur lokal, kein Schema/Host, kein `..`. Liefert die Meldung oder null. */
+export function validatePreviewPath(path: string): string | null {
+  if (path.length > MAX_PREVIEW_PATH_LENGTH) return `Der Pfad darf höchstens ${MAX_PREVIEW_PATH_LENGTH} Zeichen lang sein`;
+  if (!path.startsWith("/")) return "Der Pfad muss mit / beginnen";
+  if (path.startsWith("//")) return "Der Pfad darf nicht mit // beginnen";
+  if (path.includes("..")) return "Der Pfad darf kein .. enthalten";
+  if (!/^\/[A-Za-z0-9._~\-/%=&?+]*$/.test(path)) return "Der Pfad darf nur die Zeichen A-Z, a-z, 0-9, . _ ~ - / % = & ? + enthalten";
+  return null;
+}
+
+/** Eine Zeile von `preview.routes`: `/pfad` oder `Datei-Muster => /pfad, /pfad2` */
+export interface PreviewRouteLine {
+  pattern?: string;
+  paths: string[];
+}
+
+/** Zerlegt eine Zeile; liefert die Zeile oder eine Meldung. */
+export function parsePreviewRouteLine(raw: string): PreviewRouteLine | { error: string } {
+  const line = raw.trim();
+  const arrow = line.indexOf("=>");
+  const pathsText = arrow >= 0 ? line.slice(arrow + 2) : line;
+  const pattern = arrow >= 0 ? line.slice(0, arrow).trim() : undefined;
+  if (pattern !== undefined) {
+    const reason = validateArtifactGlob(pattern);
+    if (reason) return { error: reason };
+  }
+  const paths = pathsText.split(",").map((p) => p.trim());
+  if (paths.some((p) => p === "")) return { error: "Leerer Pfad" };
+  if (paths.length > MAX_PREVIEW_PATHS_PER_LINE) return { error: `Höchstens ${MAX_PREVIEW_PATHS_PER_LINE} Pfade je Zeile` };
+  if (pattern === undefined && paths.length > 1) return { error: "Mehrere Pfade nur mit Datei-Muster (Muster => /pfad, /pfad2)" };
+  for (const p of paths) {
+    const reason = validatePreviewPath(p);
+    if (reason) return { error: reason };
+  }
+  return { ...(pattern === undefined ? {} : { pattern }), paths };
+}
+
+/** Prüft `preview.routes`: höchstens 30 Zeilen, je Zeile `/pfad` oder `Muster => /pfad, /pfad2`. Liefert die Meldung (mit Zeilennummer) oder null. Gespiegelt im Worker. */
+export function validatePreviewRoutes(value: string): string | null {
+  let count = 0;
+  for (const [index, raw] of value.split(/\r?\n/).entries()) {
+    if (raw.trim() === "") continue;
+    count++;
+    const parsed = parsePreviewRouteLine(raw);
+    if ("error" in parsed) return `Zeile ${index + 1}: ${parsed.error}`;
+  }
+  return count > MAX_PREVIEW_ROUTE_LINES ? `Höchstens ${MAX_PREVIEW_ROUTE_LINES} Zeilen` : null;
+}
+
+/** Name eines Tresor-Eintrags (leer = keiner) */
+export function validateSecretName(value: string): string | null {
+  return value === "" || /^[A-Za-z0-9_.-]{1,60}$/.test(value) ? null : "Der Name darf nur A-Z, a-z, 0-9, . _ - enthalten (höchstens 60 Zeichen)";
+}
+
 type StringInput = Omit<StringSettingDef, "schema" | "type" | "maxLength"> & { maxLength?: number; messages?: { string?: string; max?: string } };
 
 /** Text-Einstellung; mit `format: "repo-path"` zusätzlich `validateRepoPath` (Meldung nennt den Grund). */
@@ -356,10 +417,10 @@ export function stringSetting({ messages, maxLength = MAX_REPO_PATH_LENGTH, ...d
   const message = messages?.string ?? `${def.key} muss ein Text sein`;
   const base = z.string({ invalid_type_error: message, required_error: message }).max(maxLength, messages?.max ?? `${def.key} darf höchstens ${maxLength} Zeichen lang sein`);
   const schema: z.ZodType<string> =
-    def.format === "liquid-template" || def.format === "glob-list" || def.format === "repo-path" || def.format === "path-list" || def.format === "skill-list" || def.format === "worker-list" || def.format === "model-name" || def.format === "schedule-windows" || def.format === "time-zone"
+    def.format === "liquid-template" || def.format === "glob-list" || def.format === "repo-path" || def.format === "path-list" || def.format === "skill-list" || def.format === "worker-list" || def.format === "model-name" || def.format === "schedule-windows" || def.format === "time-zone" || def.format === "preview-routes" || def.format === "secret-name"
       ? base.superRefine((value, ctx) => {
           const reason =
-            def.format === "liquid-template" ? validateTemplate(value, SAMPLE_BRANCH_VARS as unknown as Record<string, unknown>) : def.format === "glob-list" ? validateArtifactGlobs(value) : def.format === "skill-list" ? validateSkillList(value) : def.format === "path-list" ? validatePathList(value) : def.format === "worker-list" ? validateWorkerList(value) : def.format === "model-name" ? validateModelName(value) : def.format === "schedule-windows" ? validateWindows(value) : def.format === "time-zone" ? (value === "" || isValidTimeZone(value) ? null : "keine gültige Zeitzone (IANA-Name, z. B. Europe/Berlin)") : validateRepoPath(value);
+            def.format === "liquid-template" ? validateTemplate(value, SAMPLE_BRANCH_VARS as unknown as Record<string, unknown>) : def.format === "glob-list" ? validateArtifactGlobs(value) : def.format === "preview-routes" ? validatePreviewRoutes(value) : def.format === "secret-name" ? validateSecretName(value) : def.format === "skill-list" ? validateSkillList(value) : def.format === "path-list" ? validatePathList(value) : def.format === "worker-list" ? validateWorkerList(value) : def.format === "model-name" ? validateModelName(value) : def.format === "schedule-windows" ? validateWindows(value) : def.format === "time-zone" ? (value === "" || isValidTimeZone(value) ? null : "keine gültige Zeitzone (IANA-Name, z. B. Europe/Berlin)") : validateRepoPath(value);
           if (reason) ctx.addIssue({ code: z.ZodIssueCode.custom, message: `${def.key}: ${reason}` });
         })
       : base;
@@ -910,6 +971,81 @@ export const REGISTRY: readonly SettingDef[] = [
       "Glob-Muster relativ zum Repo, eine Zeile je Muster (höchstens 20; ** für beliebig viele Ordner, * und ? innerhalb eines Namens), z. B. apps/web/playwright-report/** oder coverage/lcov-report/**. Nach den Prüfungen sammelt der Worker passende Dateien aus dem Klon (höchstens 50 MB je Lauf, keine Symlinks, nie .git oder .quine) und lädt sie hoch. Dateien, die bekannte Secret-Werte enthalten, werden ausgelassen. Berichte können trotzdem Geheimnisse enthalten, die Quine nicht kennt. Leer = aus.",
     section: "artifacts",
     messages: { string: "artifacts.paths muss ein Text sein", max: `artifacts.paths darf höchstens ${MAX_ARTIFACT_GLOBS_LENGTH} Zeichen lang sein` },
+  }),
+  boolSetting({
+    key: "preview.enabled",
+    scope: "project",
+    default: false,
+    label: "Vorschau je PR",
+    description: "An: Ändert ein Lauf Dateien, die zu einer Route passen, startet der Worker nach Bau und Prüfungen den App-Server in der Sandbox und macht Screenshots (Desktop und schmal). Standard: aus.",
+    section: "preview",
+    messages: { bool: "preview.enabled muss true oder false sein" },
+  }),
+  stringSetting({
+    key: "preview.command",
+    scope: "project",
+    default: "",
+    maxLength: 1000,
+    label: "Startbefehl der Vorschau",
+    description: "Shell-Befehl, der die App startet, z. B. pnpm --filter web start. Läuft nur in der Sandbox, ohne Zugangsdaten und ohne Netz nach außen; die App muss auf 127.0.0.1 am eingestellten Port lauschen. Nur wer Projekteinstellungen ändern darf, kann ihn setzen.",
+    section: "preview",
+    messages: { string: "preview.command muss ein Text sein", max: "preview.command darf höchstens 1000 Zeichen lang sein" },
+  }),
+  intSetting({
+    key: "preview.port",
+    scope: "project",
+    min: 1024,
+    max: 65535,
+    default: 3000,
+    label: "Port der Vorschau",
+    description: "Port, auf dem die App in der Sandbox lauscht (nur lokal, es wird nichts veröffentlicht).",
+    unit: "count",
+    section: "preview",
+    messages: { int: "preview.port muss eine ganze Zahl sein", min: "preview.port muss mindestens 1024 sein", max: "preview.port darf höchstens 65535 sein" },
+  }),
+  stringSetting({
+    key: "preview.routes",
+    scope: "project",
+    default: "",
+    maxLength: MAX_PREVIEW_ROUTES_LENGTH,
+    multiline: true,
+    format: "preview-routes",
+    label: "Routen der Vorschau",
+    description: "Eine Zeile je Eintrag (höchstens 30): ein Pfad wie /settings (immer fotografiert, sobald Web-Dateien geändert sind) oder eine Zuordnung Datei-Muster => /pfad, /pfad2, z. B. apps/web/src/app/settings/** => /settings. Pfade beginnen mit /; keine Hosts, kein ..",
+    section: "preview",
+    messages: { string: "preview.routes muss ein Text sein", max: `preview.routes darf höchstens ${MAX_PREVIEW_ROUTES_LENGTH} Zeichen lang sein` },
+  }),
+  intSetting({
+    key: "preview.timeoutMinutes",
+    scope: "project",
+    min: 1,
+    max: 30,
+    default: 10,
+    label: "Zeitgrenze der Vorschau (Minuten)",
+    description: "Gesamtdauer für Start, Screenshots und ggf. den Vergleichsstand von main. Danach beendet der Worker den Server; der Lauf ist davon nicht betroffen.",
+    unit: "count",
+    section: "preview",
+    messages: { int: "preview.timeoutMinutes muss eine ganze Zahl (Minuten) sein", min: "preview.timeoutMinutes muss mindestens 1 sein", max: "preview.timeoutMinutes darf höchstens 30 sein" },
+  }),
+  boolSetting({
+    key: "preview.baseline",
+    scope: "project",
+    default: false,
+    label: "Vorher/nachher gegen main",
+    description: "An: Der Worker baut und startet zusätzlich den Stand von main und fotografiert dieselben Routen, damit vorher und nachher nebeneinander stehen. Verlängert die Laufzeit; Fehler dort ergeben nur einen Hinweis.",
+    section: "preview",
+    messages: { bool: "preview.baseline muss true oder false sein" },
+  }),
+  stringSetting({
+    key: "preview.loginSecret",
+    scope: "project",
+    default: "",
+    maxLength: 60,
+    format: "secret-name",
+    label: "Test-Konto der Vorschau (Tresor-Eintrag)",
+    description: "Name eines Eintrags im Tresor des Projekts mit dem Wert Benutzer:Passwort. Der Browser meldet sich damit per HTTP Basic an. Nur ein Konto mit minimalen Rechten verwenden; leer = keine Anmeldung.",
+    section: "preview",
+    messages: { string: "preview.loginSecret muss ein Text sein", max: "preview.loginSecret darf höchstens 60 Zeichen lang sein" },
   }),
   stringSetting({
     key: "skills.paths",
