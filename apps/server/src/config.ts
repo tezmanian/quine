@@ -50,6 +50,8 @@ export interface ServerConfig {
   runLogMaxBytes: number;
   /** Höchstgröße eines Patches gescheiterter Läufe in Bytes (`QUINE_PATCH_MAX_BYTES`, Standard 20 MiB; Worker und Server gleich setzen) */
   patchMaxBytes: number;
+  /** Höchstgröße der Artefakte je Lauf in Bytes, entpackt (`QUINE_ARTIFACT_MAX_BYTES`, Standard 50 MiB; Worker und Server gleich setzen) */
+  artifactMaxBytes: number;
   /** Login-Name des ersten Admins (`QUINE_BOOTSTRAP_ADMIN`, Entscheidung 0017); nur wirksam, solange es noch keinen Benutzer gibt */
   bootstrapAdmin: string | undefined;
   /** Rolle neuer Benutzer (`QUINE_DEFAULT_ROLE`: admin | maintainer | member | viewer, Standard viewer) */
@@ -216,6 +218,7 @@ export function loadConfig(processEnv: Env = process.env, overrides: Partial<Ser
     webOrigins: originsFrom(env["QUINE_WEB_ORIGIN"]),
     runLogMaxBytes: intFrom(env, "QUINE_RUN_LOG_MAX_BYTES", 5 * 1024 * 1024, 1024),
     patchMaxBytes: intFrom(env, "QUINE_PATCH_MAX_BYTES", 20 * 1024 * 1024, 1),
+    artifactMaxBytes: intFrom(env, "QUINE_ARTIFACT_MAX_BYTES", 50 * 1024 * 1024, 1),
     bootstrapAdmin: env["QUINE_BOOTSTRAP_ADMIN"]?.trim() || undefined,
     defaultRole: roleFrom(env["QUINE_DEFAULT_ROLE"]),
     trustProxy: env["QUINE_TRUST_PROXY"]?.trim() === "1",
