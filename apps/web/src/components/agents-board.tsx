@@ -12,6 +12,7 @@ import { NativeSelect } from "@/components/ui/input";
 import { Alert } from "@/components/ui/alert";
 import { useT } from "@/i18n/provider";
 import { isCustomized, missingSkills, roleGroups, type RoleGroup } from "@/lib/agents";
+import { modelLabel } from "@/lib/model-label";
 import type { AgentRoleId, AgentView, AgentsView } from "@/lib/types";
 
 /** Agent eines anderen Projekts, aus dem eine Kopie entstehen kann */
@@ -70,7 +71,7 @@ function AgentRow({ projectId, agent, index, count, canEdit, defaultsName, versi
         )}
       </div>
       <p className="text-xs text-muted-foreground">
-        {[agent.plugin, agent.model || t("agents.modelDefault"), agent.effort || t("agents.effortDefault"), agent.focus].filter((p) => p !== "").join(" · ")}
+        {[agent.plugin, modelLabel(agent, t), agent.effort || t("agents.effortDefault"), agent.focus].filter((p) => p !== "").join(" · ")}
         {!custom && defaultsName !== "" ? ` · ${t("agents.fromDefault", { name: defaultsName })}` : ""}
       </p>
       {(agent.mcpServers?.length ?? 0) > 0 && (

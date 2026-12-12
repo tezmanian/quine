@@ -15,6 +15,7 @@ import { Label } from "@/components/ui/label";
 import { useT } from "@/i18n/provider";
 import { MAX_FOCUS_LENGTH, MAX_PROMPT_LENGTH, fieldVisibility, focusRequired, hasUsage, isOverridden, skillsSummary, visibleFields } from "@/lib/agents";
 import { MAX_SERVERS_PER_AGENT } from "@/lib/mcp";
+import { modelLabel } from "@/lib/model-label";
 import type { AgentField, AgentFields, AgentHistoryEntry, AgentRoleId, AgentView, McpServerView, PluginCapabilities } from "@/lib/types";
 
 export interface AgentFormProps {
@@ -38,6 +39,8 @@ export interface AgentFormProps {
   inheriting?: number;
   /** Verlauf des Agenten (Projekt, vorhandener Agent); `null`: Laden schlug fehl */
   history?: AgentHistoryEntry[] | null;
+  /** Standards: zuletzt genutztes Modell der Rolle (Projekt: kommt aus `agent.lastModel`) */
+  lastModel?: string | undefined;
   /** Version der Liste (Projekt) bzw. der Standards beim Anzeigen; geht beim Speichern mit (409 bei gleichzeitiger Änderung) */
   version?: string | undefined;
   /** MCP-Server des Projekts für die Zuordnung (nur Admins bekommen die Liste); fehlt sie, erscheint das Feld nicht und die Zuordnung bleibt unverändert */
@@ -309,7 +312,7 @@ export function AgentForm(props: AgentFormProps) {
               ))}
             </NativeSelect>,
           )}
-        {vis.model && row("model", t("agents.field.model"), <Input id={id("model")} name="model" defaultValue={initial.model} maxLength={128} placeholder={t("agents.modelDefault")} disabled={disabled} />, t("agents.field.modelHelp"))}
+        {vis.model && row("model", t("agents.field.model"), <Input id={id("model")} name="model" defaultValue={initial.model} maxLength={128} placeholder={modelLabel({ lastModel: agent?.lastModel ?? props.lastModel }, t)} disabled={disabled} />, t("agents.field.modelHelp"))}
         {vis.effort &&
           row(
             "effort",
