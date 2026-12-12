@@ -20,6 +20,7 @@ import { ApiError, notFound, toHttpError } from "./errors.js";
 import type { TicketBinding } from "./tickets.js";
 import type { Quine } from "./quine.js";
 import { PROJECT_ROLES, RIGHTS, accessFor, effectiveRole, grantCeilingOf, matchRoute, rankOf, resolverOf, uiActions, type ProjectResolver, type ProjectRole, type Right, type Role } from "./roles.js";
+import { denial as denialOf } from "./access.js";
 import { acknowledgeRoleMigration } from "./role-migration.js";
 import { filterTasks, filterViews, isPaged, pageTasks, sortViews, taskListQuery } from "./task-query.js";
 import { isSystemTask } from "./learning-system.js";
@@ -557,10 +558,7 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor, annot
     };
   };
   /** Fehler, wenn der Benutzer in dem Projekt das Recht nicht hat (404 ohne Zugang, 403 sonst); `undefined`: erlaubt */
-  const denial = (actor: Actor, right: Right, projectId: string, what: string, id: string): ApiError | undefined => {
-    if (!access.canSee(actor, projectId)) return notFound(what, id);
-    return access.can(actor, right, projectId) ? undefined : new ApiError(403, "forbidden", "Dafür fehlt die Rolle");
-  };
+  const denial = (actor: Actor, right: Right, projectId: string, what: string, id: string): ApiError | undefined => denialOf(access, actor, right, projectId, what, id);
 
   // ---- WebSocket-Ticket (die Web-UI holt es über ihren Server, der das UI-Token kennt)
   // Mit Sitzung hängt das Ticket (und die Verbindung) an ihr: Abmelden, Sperre oder Ablauf schließen die Verbindung.
