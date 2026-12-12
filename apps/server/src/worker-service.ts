@@ -283,10 +283,10 @@ export class WorkerService {
   // ---- claim -------------------------------------------------------------
 
   /** Gibt den nächsten Job (inklusive `lockToken`) oder `undefined`. */
-  async claim(input: { kinds?: readonly string[] | undefined; agent?: string | undefined; workerId?: string | undefined } = {}): Promise<ClaimResult | undefined> {
+  async claim(input: { kinds?: readonly string[] | undefined; agent?: string | undefined; agents?: readonly string[] | undefined; workerId?: string | undefined } = {}): Promise<ClaimResult | undefined> {
     const kinds = this.parseKinds(input.kinds);
     const agent = input.agent ?? "worker";
-    const worker = { id: input.workerId };
+    const worker = { id: input.workerId, agents: input.agents };
     // Läufe, deren fälliger Job in diesem claim schon für einen anderen Worker zurückgestellt wurde
     const deferred = new Set<Id>();
     for (let i = 0; i < MAX_CLAIM_STEPS; i++) {
@@ -416,7 +416,7 @@ export class WorkerService {
     }
   }
 
-  private async claimStep(tx: StorageProvider, out: EventQueue, kinds: JobKind[], agent: string, worker: { id: string | undefined }, deferred: Set<Id>, defer: Defer): Promise<ClaimStep> {
+  private async claimStep(tx: StorageProvider, out: EventQueue, kinds: JobKind[], agent: string, worker: { id: string | undefined; agents?: readonly string[] | undefined }, deferred: Set<Id>, defer: Defer): Promise<ClaimStep> {
     const { lockMs } = this.deps.config;
     let job = await tx.jobs.claim(kinds, lockMs);
     if (!job) {
@@ -452,7 +452,7 @@ export class WorkerService {
     return this.handleClaimed(tx, out, job, agent, worker, deferred, defer);
   }
 
-  private async handleClaimed(tx: StorageProvider, out: EventQueue, job: Job, agent: string, worker: { id: string | undefined }, deferred: Set<Id>, defer: Defer): Promise<ClaimStep> {
+  private async handleClaimed(tx: StorageProvider, out: EventQueue, job: Job, agent: string, worker: { id: string | undefined; agents?: readonly string[] | undefined }, deferred: Set<Id>, defer: Defer): Promise<ClaimStep> {
     const token = job.lockToken;
     if (token === undefined) throw new Error("Storage hat einen Job ohne lockToken vergeben");
     const { maxAttempts, resumeDelayMs } = this.deps.config;
@@ -561,6 +561,17 @@ export class WorkerService {
       return { kind: "again" };
     }
 
+    // Mehrere Agent-Plugins je Worker: der Worker nennt die geladenen Adapter (`agents`); ein Job für ein anderes Plugin bleibt für einen
+    // passenden Worker in der Warteschlange (wie bei `allowedWorkers`). Ohne Liste (ältere Worker) oder ohne Agent-Plugin im Job gilt alles wie bisher.
+    const jobAgent = worker.agents === undefined ? undefined : this.agentOptionsOf(project.id, p)?.plugin;
+    if (worker.agents !== undefined && jobAgent !== undefined && !worker.agents.includes(jobAgent)) {
+      await tx.jobs.complete(job.id, token);
+      await tx.jobs.enqueue(job.kind, job.payload, { runAfter: new Date(this.deps.now().getTime() + FOREIGN_JOB_DELAY_MS).toISOString() });
+      if (deferred.has(run.id)) return { kind: "none" };
+      deferred.add(run.id);
+      return { kind: "again" };
+    }
+
     if (run.status === "limit-paused") {
       // Fortsetzung nach Limit-Pause: nur, wenn im Projekt wieder Platz ist.
       const occupied = await this.deps.scheduler.occupied(tx, project.id, run.id);
@@ -637,9 +648,7 @@ export class WorkerService {
         project,
         plans: claimPlans,
         // Agent der Rolle dieses Jobs (Entscheidung 0036 A); CI-Reparatur und Konfliktlösung unterscheidet `fix.kind`, Prüfer die Nummer
-        agentOptions: p.phase === "answerer"
-          ? this.deps.agentOptions?.(project.id, "review", "answerer", p.answerer ? p.answerer.agent - 1 : undefined) ?? {}
-          : this.deps.agentOptions?.(project.id, p.phase, p.phase === "build" && (p.fix?.kind === "ci" || p.fix?.kind === "conflict") ? (p.fix.kind === "ci" ? "ci" : "conflict") : undefined, p.phase === "plan-review" && p.planReview ? p.planReview.critic - 1 : p.phase === "plan" && p.planner ? p.planner.number - 1 : undefined) ?? {},
+        agentOptions: this.agentOptionsOf(project.id, p) ?? {},
         decisions: this.deps.decisions?.(project.id) ?? { record: false, path: DEFAULT_DECISIONS_PATH },
         learning: { mode: this.deps.learning?.mode(project.id) ?? "off" },
         ...(branch ? { branch } : {}),
@@ -653,6 +662,12 @@ export class WorkerService {
         ...(clarification ? { clarification } : {}),
       },
     };
+  }
+
+  /** Agent der Rolle dieses Jobs (Entscheidung 0036 A) laut Server; CI-Reparatur und Konfliktlösung unterscheidet `fix.kind`, Prüfer und Planer die Nummer */
+  private agentOptionsOf(projectId: Id, p: JobPayload): AgentOptions | undefined {
+    if (p.phase === "answerer") return this.deps.agentOptions?.(projectId, "review", "answerer", p.answerer ? p.answerer.agent - 1 : undefined);
+    return this.deps.agentOptions?.(projectId, p.phase, p.phase === "build" && (p.fix?.kind === "ci" || p.fix?.kind === "conflict") ? (p.fix.kind === "ci" ? "ci" : "conflict") : undefined, p.phase === "plan-review" && p.planReview ? p.planReview.critic - 1 : p.phase === "plan" && p.planner ? p.planner.number - 1 : undefined);
   }
 
   /** Branch-Name der Aufgabe: gespeichert oder beim ersten Build gebildet; ohne Speicher `quine/<task-id>` */

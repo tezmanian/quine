@@ -228,7 +228,7 @@ const passwordBody = z.object({ oldPassword: z.string().max(10_000), newPassword
 const MUST_CHANGE_ALLOWED = new Set(["POST /api/auth/local/password", "GET /api/me", "POST /api/auth/logout"]);
 
 const claimBody = z
-  .object({ kinds: z.array(z.string()).optional(), agent: z.string().trim().min(1).optional(), workerId: z.string().regex(WORKER_ID_PATTERN, WORKER_ID_MESSAGE).optional() })
+  .object({ kinds: z.array(z.string()).optional(), agent: z.string().trim().min(1).optional(), agents: z.array(z.string().trim().min(1).max(40)).max(20).optional(), workerId: z.string().regex(WORKER_ID_PATTERN, WORKER_ID_MESSAGE).optional() })
   .strict();
 const eventsBody = z.union([
   agentEventSchema,
