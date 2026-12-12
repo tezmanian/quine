@@ -136,3 +136,15 @@ describe("Baseline vor der Aufteilung", () => {
     });
   }
 });
+
+describe("palette.json", () => {
+  const read = (code: string): Record<string, unknown> => JSON.parse(readFileSync(join(dir, code, "palette.json"), "utf8")) as Record<string, unknown>;
+  it("de und en haben dieselben Schlüssel, oberster Schlüssel nur `palette` und in keiner anderen Datei", () => {
+    const keys = (code: string) => Object.keys(flatten(read(code) as Parameters<typeof flatten>[0])).sort();
+    expect(keys("en").map((k) => k.replace(/_(one|other)$/, ""))).toEqual(keys("de").map((k) => k.replace(/_(one|other)$/, "")));
+    for (const code of langs) {
+      expect(Object.keys(read(code))).toEqual(["palette"]);
+      expect(findDuplicateKeys(readAreas(code))).toEqual({});
+    }
+  });
+});
