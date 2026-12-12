@@ -4,8 +4,6 @@ Zum Baustein „Benachrichtigungen (Webhook, ntfy, E-Mail)“.
 
 ## Entscheidung nötig
 
-- **SMTP ohne `nodemailer`:** Die Abhängigkeit war in der Sandbox ohne Netz nicht installierbar. Statt sie zu raten, gibt es einen minimalen eigenen SMTP-Client (`notification-senders.ts`: EHLO, STARTTLS/TLS, AUTH PLAIN, eine Nachricht). Er ist gegen einen lokalen Testserver getestet, nicht gegen echte Mailserver (AUTH LOGIN, Zertifikatsketten, Besonderheiten einzelner Anbieter). Wenn das nicht reicht: `nodemailer` ergänzen (Begründung: STARTTLS/Auth selbst zu pflegen ist fehleranfällig) und `smtpTransport` ersetzen; die Schnittstelle `MailTransport` bleibt.
-- **Export/Import:** Die Ziele gehören noch nicht zur Exportdatei (Format und Import-Plan müssten erweitert werden, `transfer/`). Vorschlag: wie `mcpServers` nur mit `secret:`-Verweisen, beim Import ausschalten, wenn der Verweis fehlt.
 - **Vorlagen übernehmen als Maintainer:** `GET /api/notification-templates` verlangt `settings.manage` (admin), also sieht ein Maintainer die Vorlagenauswahl in der UI nicht, auch wenn `from-template` für ihn erlaubt ist. Vorschlag: lesenden Zugriff auf die Namen der Vorlagen für `maintainer` öffnen.
 - **Namen der Geheimnisse:** `GET /api/secrets` ist admin-only; Maintainer tippen den Namen ohne Auswahlliste ein.
 

@@ -143,6 +143,13 @@ function validatePlainUrl(t: NotificationTarget, ctx: TargetContext): string[] {
 
 const fileSchema = z.object({ version: z.literal(1).default(1), targets: z.array(notificationTargetSchema).default([]) });
 
+export interface ImportedTargets {
+  saved: NotificationTarget[];
+  skipped: { id: string; problems: string[] }[];
+  /** Ziele, die wegen fehlender Geheimnisse ausgeschaltet angekommen sind (nur Namen der Geheimnisse, nie Werte) */
+  disabled: { id: string; missing: string[] }[];
+}
+
 export class NotificationProblem extends Error {
   constructor(
     readonly code: "invalid" | "not_found" | "limit",
@@ -246,6 +253,46 @@ export class NotificationStore {
     return targets;
   }
 
+  /**
+   * Übernimmt Ziele aus einer Exportdatei (nie ein Fehler für die ganze Datei): jedes Ziel wird geprüft; die Markierung `internal` wird
+   * immer zurückgesetzt (sie setzt nur ein Admin in der UI); fehlt ein Geheimnis im Tresor, kommt das Ziel ausgeschaltet an.
+   * `scope`: Projekt-ID oder GLOBAL_SCOPE (Vorlagen; bestehende Vorlagen mit gleicher Kennung bleiben unverändert).
+   */
+  async importTargets(scope: string, inputs: readonly unknown[]): Promise<ImportedTargets> {
+    const global = scope === GLOBAL_SCOPE;
+    const have = new Set((await this.deps.vault.list(scope)).map((s) => s.name));
+    const max = global ? MAX_TEMPLATES : MAX_TARGETS_PER_PROJECT;
+    const saved: NotificationTarget[] = [];
+    const skipped: { id: string; problems: string[] }[] = [];
+    const disabled: { id: string; missing: string[] }[] = [];
+    const existing = global ? await this.templates() : [];
+    for (const input of inputs.slice(0, 50)) {
+      const idOf = String((input as { id?: unknown } | null)?.id ?? "?").slice(0, 40);
+      const parsed = notificationTargetSchema.safeParse(input);
+      if (!parsed.success) {
+        skipped.push({ id: idOf, problems: parsed.error.issues.map((i) => `${i.path.join(".") || "ziel"}: ${i.message}`) });
+        continue;
+      }
+      const missing = [...new Set([parsed.data.url, parsed.data.topic, parsed.data.token].map((v) => secretNameOf(v)).filter((n): n is string => n !== undefined && !have.has(n)))];
+      const target: NotificationTarget = { ...parsed.data, internal: false, enabled: parsed.data.enabled && missing.length === 0 };
+      const problems = validateTarget(target, { secretNames: have, quineHosts: this.deps.quineHosts, requireSecrets: false });
+      const duplicate = saved.some((t) => t.id === target.id) || (global && existing.some((t) => t.id === target.id));
+      if (problems.length > 0 || duplicate || existing.length + saved.length >= max) {
+        skipped.push({ id: target.id, problems: problems.length > 0 ? problems : ["doppelt oder über der Grenze"] });
+        continue;
+      }
+      if (parsed.data.enabled && missing.length > 0) disabled.push({ id: target.id, missing });
+      saved.push(target);
+    }
+    if (saved.length > 0) {
+      await this.serialize(async () => {
+        if (global) await this.write(this.templateFile, [...(await this.read(this.templateFile)), ...saved]);
+        else await this.write(this.projectFile(scope), saved);
+      });
+    }
+    return { saved, skipped, disabled };
+  }
+
   // ---- Vorlagen ---------------------------------------------------------------
 
   templates(): Promise<NotificationTarget[]> {
@@ -296,4 +343,21 @@ export class NotificationStore {
     }
     return out;
   }
+}
+
+/**
+ * Form eines Ziels für den Export: Verweise `secret:<name>` bleiben; Klartextwerte mit Zugangsdaten-Muster und jeder Klartext-Token entfallen
+ * (so ein Ziel wird beim Import als ungültig übersprungen). Die Admin-Markierung `internal` wird nie exportiert.
+ */
+export function exportableTarget(t: NotificationTarget): NotificationTarget {
+  const { url, topic, token, ...rest } = t;
+  const safe = (v: string | undefined, plainOk: boolean): string | undefined => (v === undefined ? undefined : secretNameOf(v) !== undefined || (plainOk && !hasTokenPattern(v)) ? v : undefined);
+  const out: NotificationTarget = { ...rest, internal: false };
+  const u = safe(url, true);
+  const tp = safe(topic, true);
+  const tk = safe(token, false);
+  if (u !== undefined) out.url = u;
+  if (tp !== undefined) out.topic = tp;
+  if (tk !== undefined) out.token = tk;
+  return out;
 }
