@@ -143,6 +143,11 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
           <span className={chipClass} style={chip} data-testid="task-status">
             {statusLabel(task.status, t)}
           </span>
+          {task.kind && (
+            <span className={`${chipClass} border bg-muted text-foreground`} data-testid="task-kind" title={t("board.kindTitle", { kind: task.kind })}>
+              {task.kind}
+            </span>
+          )}
           {task.priority <= 1 && (
             <span className={chipClass} style={GROUP_CHIP.prio0} data-testid="task-priority">
               {t("task.priority", { priority: task.priority })}

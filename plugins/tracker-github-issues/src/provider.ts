@@ -460,6 +460,16 @@ export class GithubIssuesProvider implements TrackerProvider {
     });
   }
 
+  /** Aktueller Issue Type des Tickets (`null` = ohne Typ). Liest das Issue frisch (kein Zwischenspeicher). */
+  async getIssueType(externalId: string): Promise<string | null> {
+    const ref = parseExternalId(externalId);
+    return this.call("Issue Type lesen", async (octokit, signal) => {
+      const res = await raw(octokit)("GET /repos/{owner}/{repo}/issues/{issue_number}", { owner: ref.owner, repo: ref.repo, issue_number: ref.number, request: { signal } });
+      const type = (res.data as { type?: { name?: unknown } | null } | null)?.type;
+      return type !== null && type !== undefined && typeof type.name === "string" && type.name !== "" ? type.name : null;
+    });
+  }
+
   /** Setzt den nativen Status (Name oder Kategorie); fehlt die Funktion im Repo, wirft es `UnsupportedError`. */
   async setNativeStatus(externalId: string, nameOrCategory: string): Promise<void> {
     const ref = parseExternalId(externalId);

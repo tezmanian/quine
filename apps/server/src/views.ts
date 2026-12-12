@@ -43,6 +43,8 @@ export type TaskView = Task & {
   workerAssignment?: { allowed: string[]; reachable: boolean };
   /** Kosten (Entscheidung 0035): Summe der gemeldeten Läufe; nur in der Einzelansicht und nur, wenn es Meldungen gibt */
   usage?: UsageTotals;
+  /** Typ des Tickets (z. B. `Bug`), wenn Quine ihn gesetzt oder vorgefunden hat (`ticket-kinds.json`) */
+  kind?: string;
 };
 
 export type ArchiveInfo = { mode: "manual" | "auto"; at: string; by?: string };

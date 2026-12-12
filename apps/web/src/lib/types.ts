@@ -73,6 +73,8 @@ export type TaskView = Task & {
   workerAssignment?: WorkerAssignment;
   /** Warum die wartende Aufgabe (`queued`/`planning`) noch nicht startet; fehlt, wenn sie startbar ist und bei älteren Servern */
   waitReason?: WaitReason;
+  /** Typ des Tickets (z. B. `Bug`), wenn bekannt (Quine hat ihn gesetzt oder vorgefunden); fehlt sonst und bei älteren Servern */
+  kind?: string;
 };
 
 /** Grund, warum eine Aufgabe wartet (Server: `wait-reason.ts`); die Texte stehen in `messages/<sprache>/queue.json` */
