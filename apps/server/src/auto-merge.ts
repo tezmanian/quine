@@ -1,4 +1,5 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { SYSTEM_AUDIT_ACTOR, type AuditLog } from "./audit-log.js";
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import type { CheckRun, Id, Logger, Project, PullRequest, ScmProvider, Task } from "@quine/plugin-sdk";
@@ -145,6 +146,8 @@ export interface AutoMergeDeps {
   isLearningsPr?: (projectId: Id, prNumber: number) => boolean;
   /** Aufgabe nach dem Merge nach `done` bringen (Grund im Verlauf); Sache von `PullRequests` */
   markMerged: (taskId: Id, prNumber: number, reason: string) => Promise<void>;
+  /** Audit-Log: jeder automatische Merge als Eintrag `pr.merge` des Akteurs `system`; ohne: kein Eintrag */
+  audit?: Pick<AuditLog, "record">;
 }
 
 const firstLine = (text: string): string => (text.split(/\r?\n/, 1)[0] ?? "").slice(0, 300);
@@ -342,6 +345,7 @@ export class AutoMerge {
         delete t.blocker;
       });
       this.deps.log.info("Auto-Merge: Pull Request gemergt", { taskId: task.id, pr: pr.number, kopf: headSha.slice(0, 12), merge: sha.slice(0, 12), limit: perDay });
+      await this.deps.audit?.record({ actor: SYSTEM_AUDIT_ACTOR, action: "pr.merge", projectId: project.id, target: { type: "pr", id: String(pr.number) }, result: "ok", detail: `Auto-Merge, Aufgabe ${task.id}, Merge-Commit ${sha.slice(0, 12)}` });
       const reason = `Automatisch gemergt (CI grün, Review ohne wichtige Befunde, Kopf ${headSha.slice(0, 12)})`;
       try {
         await scm.comment(project.repoUrl, pr.number, withMarker(`${reason}. Merge-Commit ${sha.slice(0, 12)}.`, "auto-merge", task.id));

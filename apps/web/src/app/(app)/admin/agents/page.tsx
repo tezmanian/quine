@@ -6,6 +6,7 @@ import { getT } from "@/i18n/server";
 import { agentPluginNames, capabilitiesOf, inheritingCount } from "@/lib/agents";
 import { currentUser } from "@/lib/current";
 import { can } from "@/lib/permissions";
+import { canViewAudit } from "@/lib/audit";
 
 export const dynamic = "force-dynamic";
 
@@ -31,7 +32,7 @@ export default async function AgentDefaultsPage() {
   const capabilities = Object.fromEntries(names.map((n) => [n, capabilitiesOf(plugins, n)]));
   return (
     <div className="space-y-6">
-      <SettingsNav current="agents" showUsers={authState === "active" && can(me, "manageUsers")} showTransfer={can(me, "transferData")} showAgents showSkills={can(me, "manageSkills")} />
+      <SettingsNav current="agents" showUsers={authState === "active" && can(me, "manageUsers")} showTransfer={can(me, "transferData")} showAgents showSkills={can(me, "manageSkills")} showAudit={canViewAudit(me)} />
       <h1 className="text-2xl font-semibold">{t("agents.standards.title")}</h1>
       <p className="text-sm text-muted-foreground">{t("agents.standards.intro")}</p>
       <AgentDefaultsForm defaults={view.defaults} pluginNames={names} capabilities={capabilities} inheriting={inheriting} version={view.version} />

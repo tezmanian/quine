@@ -15,6 +15,8 @@ const LOCAL_PLUGIN = "@quine/plugin-auth-local";
 import { AutoMerge } from "./auto-merge.js";
 import { StaleBranch } from "./stale-branch.js";
 import { RUN_RETENTION_DELAY_MS, RUN_RETENTION_INTERVAL_MS, RunRetention } from "./run-retention.js";
+import { AUDIT_RETENTION_DELAY_MS, AUDIT_RETENTION_INTERVAL_MS, AuditRetention } from "./audit-retention.js";
+import { AuditLog } from "./audit-log.js";
 import { PrunedStore } from "./run-files.js";
 import { RUN_STATE_PRUNE_DELAY_MS, RUN_STATE_PRUNE_INTERVAL_MS, RunStatePruner } from "./run-state-prune.js";
 import { WIP_CLEANUP_DELAY_MS, WIP_CLEANUP_INTERVAL_MS, WipCleanup } from "./wip-cleanup.js";
@@ -164,6 +166,8 @@ export interface Quine {
   history: RunHistory;
   /** Marker „Verlauf gelöscht“ (`<dataDir>/runs-pruned.json`) */
   pruned: PrunedStore;
+  /** Audit-Log (`<dataDir>/audit/JJJJ-MM-TT.jsonl`): wer hat was geändert oder ausgelöst; nur der Server schreibt */
+  audit: AuditLog;
   /** Aufbewahrung der Lauf-Dateien (täglicher Job) */
   runRetention: RunRetention;
   /** Patches gescheiterter Läufe (`<dataDir>/runs/<runId>/changes.patch`) */
@@ -317,6 +321,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   const tickets = new TicketStore(now);
   const history = new RunHistory(config.dataDir, now, log, config.runLogMaxBytes);
   const patches = new PatchStore(config.dataDir, log, config.patchMaxBytes);
+  const audit = new AuditLog({ dataDir: config.dataDir, log, now, secrets: () => secretValues, reportError: (error, source) => reportError(error, source) });
   const pruned = new PrunedStore({ dataDir: config.dataDir, log });
   await pruned.load();
   history.setPrunedLookup((runId) => pruned.get(runId));
@@ -601,6 +606,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     reportError: (error, source) => reportError(error, source),
     isLearningsPr: (projectId, prNumber) => learning.isLearningsPr(projectId, prNumber),
     markMerged: (taskId, prNumber, reason) => pullRequests.recordMerged(taskId, prNumber, reason),
+    audit,
   });
   pullRequests.setAutoMerge(autoMerge);
   // Sicherungs-Branches quine-wip/* aufräumen (Entscheidung 0031): einmal kurz nach dem Start, dann alle 24 Stunden; nie blockierend
@@ -623,6 +629,10 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     reportError: (error, source) => reportError(error, source),
   });
   const runRunRetention = (): void => void runRetention.run().catch((error: unknown) => reportError(error, "run-retention"));
+  // Audit-Log aufräumen (`audit.retentionDays`): einmal kurz nach dem Start, dann alle 24 Stunden
+  const auditRetention = new AuditRetention({ audit, settings, log });
+  const runAuditRetention = (): void => void auditRetention.run().catch((error: unknown) => reportError(error, "audit-retention"));
+  timers.push(setTimeout(runAuditRetention, AUDIT_RETENTION_DELAY_MS), setInterval(runAuditRetention, AUDIT_RETENTION_INTERVAL_MS));
   timers.push(setTimeout(runRunRetention, RUN_RETENTION_DELAY_MS), setInterval(runRunRetention, RUN_RETENTION_INTERVAL_MS));
   for (const t of timers) t.unref();
   // `project.paused`: Pausierte Projekte bekommen keine neuen Jobs (Scheduler und `WorkerService.claim`); alles andere läuft weiter.
@@ -695,7 +705,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   const planEarly = (projectId: string): boolean => (planEarlyDef ? settings.resolve(planEarlyDef, projectId).value : false);
   // Ticket-Logins an Benutzer binden (Entscheidung 0038, Baustein C): nur mit wirksamem auth-Plugin
   const identities = auth && storage.auth ? new TicketIdentities({ store: storage.auth, access, log, ...(options.ticketIdentityProviders ? { providers: options.ticketIdentityProviders } : {}) }) : undefined;
-  const intake = new Intake({ ...(identities ? { identities } : {}), uow, tasks, workflow, planReviews, clarifications, cancelTask: (id, reason) => tasks.cancelTask(id, reason), trackers, bus, config, log, now, planEarly, ignoreLog, pauses: taskPauses, reportError: (error, source) => reportError(error, source) });
+  const intake = new Intake({ audit, ...(identities ? { identities } : {}), uow, tasks, workflow, planReviews, clarifications, cancelTask: (id, reason) => tasks.cancelTask(id, reason), trackers, bus, config, log, now, planEarly, ignoreLog, pauses: taskPauses, reportError: (error, source) => reportError(error, source) });
   // Kosten-Zusammenfassung am Ende einer Aufgabe (Entscheidung 0035, Baustein B); `usage.ticketSummary` je Projekt
   const ticketSummaryDef = REGISTRY.find((e): e is ChoiceSettingDef => e.key === "usage.ticketSummary" && e.type === "choice");
   const usageSummary = new UsageSummary({
@@ -835,6 +845,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     history,
     pruned,
     runRetention,
+    audit,
     patches,
     reviewAgent,
     runUsage,
