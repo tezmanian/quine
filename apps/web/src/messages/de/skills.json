@@ -1,0 +1,70 @@
+{
+  "skills": {
+    "tab": "Skills",
+    "title": "Skills",
+    "intro": "Die Skill-Sammlung von Quine: Skills, die in jedem Projekt gelten können. Ein Agent nennt sie mit dem Präfix quine:<name>; liegt derselbe Name im Repo, gilt ohne Präfix das Repo.",
+    "forbidden": "Dafür fehlt die Rolle „Admin“.",
+    "unreachable": "Der Server ist nicht erreichbar.",
+    "trust": "Skills enthalten Anweisungen und manchmal Skripte, die im Agenten laufen. Fügen Sie nur Skills aus Quellen hinzu, denen Sie vertrauen. Updates werden nie automatisch übernommen.",
+    "empty": "Die Sammlung ist leer.",
+    "scripts": "enthält Skripte",
+    "scriptsWarning": "Dieser Skill enthält Skripte oder ausführbare Dateien. Sie laufen im Agenten mit seinen Rechten. Prüfen Sie den Inhalt, bevor ein Agent ihn nutzt.",
+    "sizeFiles": "{files} Dateien, {size}",
+    "col": { "name": "Name", "description": "Beschreibung", "source": "Quelle", "stand": "Stand/Commit", "scripts": "Skripte", "size": "Umfang" },
+    "source": { "upload": "Upload", "git": "Git", "import": "Import" },
+    "upload": {
+      "title": "Zip hochladen",
+      "hint": "SKILL.md im Wurzelordner mit name und description; höchstens 5 MB und 200 Dateien, keine Symlinks, keine Zugangsdaten.",
+      "file": "Zip-Datei",
+      "submit": "Hochladen"
+    },
+    "git": {
+      "title": "Aus Git hinzufügen",
+      "hint": "Nur https://-Adressen öffentlicher Repos. Der Skill wird auf den aufgelösten Commit festgelegt.",
+      "url": "Git-URL",
+      "ref": "Branch, Tag oder Commit (leer: Standard)",
+      "subdir": "Unterordner (leer: Wurzel)",
+      "submit": "Hinzufügen"
+    },
+    "actions": {
+      "added": "Skill {name} hinzugefügt.",
+      "addedScripts": "Skill {name} hinzugefügt. Achtung: Er enthält Skripte.",
+      "unchanged": "Skill {name} war in diesem Stand schon vorhanden.",
+      "updated": "Skill {name} auf Commit {commit} aktualisiert.",
+      "standDeleted": "Stand gelöscht."
+    },
+    "error": {
+      "upload": { "missing": "Bitte eine Zip-Datei wählen.", "notZip": "Die Datei muss die Endung .zip haben.", "tooLarge": "Die Datei ist größer als 8 MB." },
+      "git": { "url": "Bitte eine https://-Adresse ohne Zugangsdaten angeben.", "ref": "Ungültiger Branch, Tag oder Commit.", "subdir": "Ungültiger Unterordner." },
+      "confirm": "Bitte das Update ausdrücklich bestätigen.",
+      "confirmScripts": "Bitte die neuen Skripte ausdrücklich bestätigen."
+    },
+    "update": {
+      "title": "Update aus Git",
+      "intro": "Der Skill steht auf Commit {commit}. Ein Update holt den neuesten Stand der Quelle, zeigt Ihnen den Unterschied und ändert erst nach Ihrer Bestätigung etwas.",
+      "check": "Auf Updates prüfen",
+      "checking": "Prüfe …",
+      "commits": "Commit {from} → {to}",
+      "confirm": "Ich habe den Unterschied geprüft und übernehme Commit {commit}.",
+      "confirmScripts": "Ich habe die neuen Skripte geprüft und erlaube sie.",
+      "apply": "Update übernehmen"
+    },
+    "diff": {
+      "added": "Neu",
+      "changed": "Geändert",
+      "removed": "Gelöscht",
+      "newScripts": "Neue Skripte in diesem Update:",
+      "checkFailed": "Die Prüfung des neuen Stands ist fehlgeschlagen; er lässt sich nicht übernehmen:",
+      "upToDate": "Der Skill ist auf dem neuesten Stand.",
+      "truncated": "Der Textvergleich wurde gekürzt."
+    },
+    "usage": { "none": "Kein Agent nennt diesen Skill.", "by": "Genannt von: {agents}" },
+    "stands": { "title": "Stände", "current": "aktuell" },
+    "files": { "title": "Dateien und SKILL.md", "exec": "(ausführbar)" },
+    "delete": {
+      "skill": "Skill löschen",
+      "stand": "Stand löschen",
+      "usedBy": "Dieser Skill wird noch von Agenten genannt ({agents}). Entfernen Sie ihn dort zuerst."
+    }
+  }
+}

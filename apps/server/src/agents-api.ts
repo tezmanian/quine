@@ -5,7 +5,7 @@ import type { Actor } from "./auth.js";
 import { AGENT_ROLE_IDS, FIELD_NAMES, agentSchema, hasTokenPattern, checkLimits, defaultEntrySchema, projectAgentSchema, resolveAgent, unsupportedFields, type AgentDefault, type AgentField, type AgentRoleId, type ProjectAgent, type ResolvedAgent } from "./agents.js";
 import { ApiError, notFound } from "./errors.js";
 import type { Quine } from "./quine.js";
-import { reconcile } from "./project-skills.js";
+import { reconcile, reconcileItems } from "./project-skills.js";
 import { USAGE_WINDOW_DAYS, aggregateByAgent, attribute, windowStart } from "./run-usage.js";
 import { REGISTRY, type AgentChange } from "./settings.js";
 
@@ -111,6 +111,8 @@ export function mountAgents(api: Hono, quine: Quine, actorOf: (c: Context) => Ac
     const list = await agents.effective(projectId);
     // Abgleich je Projekt: Stand des zuletzt gelaufenen Jobs im Standard-Branch (vom Worker gemeldet), nicht live
     const seen = await quine.projectSkills.get(projectId);
+    // Die Sammlung wird live befragt (Baustein D)
+    const collection = await quine.skillStore.currentStands();
     // Kosten je Agent der letzten USAGE_WINDOW_DAYS Tage (0035/0036); ohne Läufe im Zeitraum kein `usage`
     const runAgents = quine.runAgents.entries();
     const usage = aggregateByAgent(attribute(await quine.runUsage.list({ projectId }), (id) => runAgents[id]), { from: windowStart(quine.now(), USAGE_WINDOW_DAYS) });
@@ -124,8 +126,8 @@ export function mountAgents(api: Hono, quine: Quine, actorOf: (c: Context) => Ac
       version: projectVersion(own),
       /** true: das Projekt hat keine eigene Liste, es gelten die Standards */
       inherited: own === undefined,
-      agents: list.map((a) => ({ ...a, ...usageOf(a), skillsCheck: seen ? { ...reconcile(a.skills, seen.names), known: true, checkedAt: seen.checkedAt } : { available: [], missing: [], known: false } })),
-      skillSources: { paths: seen?.paths ?? [], names: seen?.names ?? [] },
+      agents: list.map((a) => ({ ...a, ...usageOf(a), skillsCheck: { ...(seen ? { ...reconcile(a.skills, seen.names), known: true, checkedAt: seen.checkedAt } : { available: [], missing: [], known: false }), items: reconcileItems(a.skills, seen?.names ?? [], collection) } })),
+      skillSources: { paths: seen?.paths ?? [], names: seen?.names ?? [], collection: Object.keys(collection).sort() },
       defaults: agents.getDefaults(),
       problems: checkLimits(list, { reviewEnabled: reviewEnabled(projectId) }),
     };

@@ -235,3 +235,31 @@ describe("Fehlercodes und Größen", () => {
     expect(reportLines(report, tDe).map((l) => l.label)).toEqual(["Projekte", "Aufgaben"]);
   });
 });
+
+describe("Skill-Sammlung im Import (Entscheidung 0036 D)", () => {
+  const skills = [
+    { name: "neu", stand: "a".repeat(16), status: "new" as const, files: 2, bytes: 100, source: "upload" },
+    { name: "gleich", stand: "b".repeat(16), status: "same" as const, files: 1, bytes: 10, source: "git" },
+    { name: "anders", stand: "c".repeat(16), status: "differs" as const, files: 1, bytes: 10, source: "upload" },
+    { name: "kaputt", stand: "d".repeat(16), status: "invalid" as const, files: 1, bytes: 10, source: "upload", problem: "Hash weicht ab" },
+  ];
+  it("Standard: nichts wird übernommen", () => {
+    const p = preview({ skills });
+    expect(defaultDecisions(p).skills).toEqual({ neu: false, gleich: false, anders: false, kaputt: false });
+    expect(toImportDecisions(p, defaultDecisions(p)).skills).toEqual({ neu: false, gleich: false, anders: false, kaputt: false });
+  });
+  it("nur neue und abweichende Skills lassen sich wählen", () => {
+    const p = preview({ skills });
+    const d = toImportDecisions(p, { ...defaultDecisions(p), skills: { neu: true, gleich: true, anders: true, kaputt: true } });
+    expect(d.skills).toEqual({ neu: true, gleich: false, anders: true, kaputt: false });
+    expect(summarize(p, { ...defaultDecisions(p), skills: { neu: true } })).toMatchObject({ adopt: 1 + 1 /* neues Projekt */ });
+  });
+  it("ohne Skills in der Datei kein skills-Feld", () => {
+    expect(toImportDecisions(preview(), defaultDecisions(preview()))).not.toHaveProperty("skills");
+  });
+  it("Bericht und Art des übersprungenen Eintrags", () => {
+    const report = { imported: { projects: 0, projectSettings: 0, tasks: 0, plans: 0, runs: 0, patches: 0, eventLines: 0, users: 0, usersRoleChanged: 0, plugins: 0, skills: 2, interruptedTasks: 0, interruptedRuns: 0 } } as unknown as Parameters<typeof reportLines>[0];
+    expect(reportLines(report, tDe).map((l) => l.label)).toContain("Skills (neue Stände)");
+    expect(skippedKindLabel("skill", tDe)).toBe("Skill");
+  });
+});

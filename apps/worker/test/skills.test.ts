@@ -1,9 +1,11 @@
+import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { AgentEvent, AgentTask, Workspace } from "@quine/plugin-sdk";
 import { DEFAULT_SKILLS, fixedSettings, parseSkillRule, parseSkills } from "../src/settings.js";
-import { SKILLS_REF, resolveSkills, skillNamesFromLsTree, skillSources } from "../src/skills.js";
+import { COLLECTION_MAX_BYTES, COLLECTION_REF, SKILLS_REF, collectionTreeHash, planSources, resolveSkills, skillNamesFromLsTree, skillSources, verifyDownload, writeCollectionRef, type SkillDownload } from "../src/skills.js";
+import { baseGitEnv, runGit } from "../src/push.js";
 import { parseSkillPaths } from "../src/settings.js";
 import { cloneOf, createStack, fakeSandbox, git, tempDir, waitFor, type Stack } from "./stack.js";
 
@@ -245,5 +247,74 @@ describe("skills.paths: mehrere Ordner", () => {
     expect(parseSkillPaths(undefined)).toEqual([".claude/skills", ".agents/skills"]);
     expect(parseSkillPaths(" a/b , c ,a/b")).toEqual(["a/b", "c"]);
     for (const bad of ["", "a,,b", "../x", "a/../b", "/abs", "a b", 5, "a,b,c,d,e,f"]) expect(parseSkillPaths(bad), String(bad)).toEqual([]);
+  });
+});
+
+describe("Skill-Sammlung im Worker (Entscheidung 0036, Baustein D)", () => {
+  const sha = (b: Buffer | string) => createHash("sha256").update(b).digest("hex");
+  const mkSkill = (name: string, extra: Record<string, { text: string; exec?: boolean }> = {}) => {
+    const all: Record<string, { text: string; exec?: boolean }> = { "SKILL.md": { text: `---\nname: ${name}\ndescription: d\n---\n` }, ...extra };
+    const files = Object.entries(all).map(([path, v]) => ({ path, sha256: sha(v.text), exec: v.exec === true, data: Buffer.from(v.text).toString("base64") }));
+    const ref = { name, stand: "0123456789abcdef", hash: collectionTreeHash(files) };
+    return { ref, download: { ...ref, files } as SkillDownload };
+  };
+
+  it("parseSkillRule: Präfixe quine:/repo:, Namen ohne Präfix; ungültige Präfixe = none", () => {
+    expect(parseSkillRule("quine:a, repo:b, c")).toEqual({ mode: "list", names: ["a", "b", "c"], refs: [{ name: "a", source: "quine" }, { name: "b", source: "repo" }, { name: "c" }] });
+    for (const bad of ["quine:", "foo:bar", "quine:../x", "all,quine:a"]) expect(parseSkillRule(bad), bad).toMatchObject({ mode: "none", invalid: true });
+  });
+
+  it("planSources: Repo vor Sammlung ohne Präfix (mit Hinweis), Präfixe erzwingen, fehlende melden, Namen nur einmal", () => {
+    const a = mkSkill("a").ref;
+    const b = mkSkill("b").ref;
+    const plan = planSources([{ name: "a" }, { name: "b", source: "quine" }, { name: "c", source: "quine" }, { name: "d" }], ["a", "x"], [a, b]);
+    expect(plan.repo).toEqual(["a", "d"]);
+    expect(plan.quine).toEqual([b]);
+    expect(plan.notes).toContain("Skill a: Repo hat Vorrang vor Sammlung");
+    expect(plan.notes.some((n) => n.includes("quine:c"))).toBe(true);
+    // quine: erzwingt die Sammlung auch bei gleichem Namen im Repo; repo: erzwingt das Repo
+    expect(planSources([{ name: "a", source: "quine" }], ["a"], [a])).toMatchObject({ repo: [], quine: [a] });
+    expect(planSources([{ name: "a", source: "repo" }], ["a"], [a])).toMatchObject({ repo: ["a"], quine: [] });
+    expect(planSources([{ name: "a", source: "quine" }, { name: "a" }], ["a"], [a])).toMatchObject({ repo: [], quine: [a] });
+  });
+
+  it("verifyDownload: akzeptiert Passendes, lehnt jede Abweichung ab (fail closed)", () => {
+    const { ref, download } = mkSkill("demo", { "run.sh": { text: "echo", exec: true } });
+    expect(verifyDownload(download, ref).files.map((f) => [f.path, f.exec])).toEqual([["SKILL.md", false], ["run.sh", true]]);
+    const clone = (over: Partial<SkillDownload>): SkillDownload => ({ ...download, ...over });
+    const tampered = clone({ files: download.files.map((f) => (f.path === "run.sh" ? { ...f, data: Buffer.from("rm -rf").toString("base64") } : f)) });
+    expect(() => verifyDownload(tampered, ref)).toThrow(/Hash einer Datei/);
+    expect(() => verifyDownload(download, { ...ref, hash: "0".repeat(64) })).toThrow(/Gesamt-Hash/);
+    expect(() => verifyDownload(clone({ stand: "ffffffffffffffff" }), ref)).toThrow(/Stand/);
+    expect(() => verifyDownload(clone({ files: [] }), ref)).toThrow();
+    for (const path of ["../x", "/etc/x", "a/../b", ".git/config", "a\\b", "a:b"]) {
+      const data = Buffer.from("x");
+      const f = [...download.files, { path, sha256: sha(data), exec: false, data: data.toString("base64") }];
+      expect(() => verifyDownload(clone({ files: f }), ref), path).toThrow(/Dateipfad/);
+    }
+    const many = Array.from({ length: 201 }, (_, i) => ({ path: `f${i}`, sha256: sha("x"), exec: false, data: Buffer.from("x").toString("base64") }));
+    expect(() => verifyDownload(clone({ files: many }), ref)).toThrow(/Zahl/);
+    const big = Buffer.alloc(COLLECTION_MAX_BYTES + 1, 1);
+    expect(() => verifyDownload(clone({ files: [...download.files, { path: "big", sha256: sha(big), exec: false, data: big.toString("base64") }] }), ref)).toThrow(/größer/);
+    const noMd = clone({ files: download.files.filter((f) => f.path !== "SKILL.md") });
+    expect(() => verifyDownload(noMd, ref)).toThrow(/SKILL.md/);
+  });
+
+  it("writeCollectionRef: legt Skills als Commit unter refs/quine/skills-collection im echten Repo ab, mit Ausführungsbit; ohne Skills wird die Referenz entfernt", async () => {
+    const dir = tempDir();
+    git(dir, "init", "-q");
+    const { ref, download } = mkSkill("demo", { "sub/run.sh": { text: "#!/bin/sh\n", exec: true } });
+    const v = verifyDownload(download, ref);
+    await writeCollectionRef(runGit, dir, [v], baseGitEnv());
+    const tree = git(dir, "ls-tree", "-r", COLLECTION_REF);
+    expect(tree).toContain("100644 blob");
+    expect(tree).toMatch(/100755 blob [0-9a-f]+\tdemo\/sub\/run\.sh/);
+    expect(git(dir, "show", `${COLLECTION_REF}:demo/SKILL.md`)).toContain("name: demo");
+    // Neu setzen überschreibt eine verbogene Referenz
+    git(dir, "update-ref", COLLECTION_REF, git(dir, "rev-parse", COLLECTION_REF).trim());
+    await writeCollectionRef(runGit, dir, [v], baseGitEnv());
+    expect(git(dir, "ls-tree", "-r", "--name-only", COLLECTION_REF).trim().split("\n")).toEqual(["demo/SKILL.md", "demo/sub/run.sh"]);
+    await writeCollectionRef(runGit, dir, [], baseGitEnv());
+    expect(() => git(dir, "rev-parse", "--verify", "--quiet", COLLECTION_REF)).toThrow();
   });
 });
