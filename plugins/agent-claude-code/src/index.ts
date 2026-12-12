@@ -2,7 +2,8 @@ import type { AgentAdapter, PluginFactory } from "@quine/plugin-sdk";
 import { ClaudeCodeAdapter, DEFAULT_IMAGE_VERSION, DEFAULT_TIMEOUT_MS } from "./adapter.js";
 
 export { ClaudeCodeAdapter, DEFAULT_IMAGE_VERSION, DEFAULT_TIMEOUT_MS, TOKEN_SECRET, scrub, type ClaudeCodeDeps } from "./adapter.js";
-export { ArgumentError, allowedTools, buildClaudeArgs, buildEnv, isUuid, mcpConfigJson } from "./args.js";
+export { ArgumentError, READ_TOOLS_MARKER, allowedTools, buildClaudeArgs, buildEnv, isUuid, mcpConfigJson } from "./args.js";
+export { probeMcpTools, PROBE_SCRIPT, type McpProbeResult, type McpToolInfo } from "./mcp-probe.js";
 export { StreamTranslator, type FinishInfo, type TranslatorOptions } from "./translate.js";
 export { detectLimitEvent, detectLimitText, type LimitInfo } from "./limits.js";
 export { BASE_ALLOWED_TOOLS, describeCall, riskOf } from "./tools.js";

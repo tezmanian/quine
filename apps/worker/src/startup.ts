@@ -6,6 +6,7 @@ import { loadWorkerConfig, type Env, type WorkerConfig } from "./config.js";
 import type { JobOutcome } from "./job.js";
 import { consoleLogger } from "./log.js";
 import { runNetSelfTest } from "./net-check.js";
+import { runMcpTest } from "./mcp-test.js";
 import { StartupError, checkImageVersion } from "./probe.js";
 import { DEFAULT_AGENT_TIMEOUT_MS, WorkerSettings, type SettingsBase } from "./settings.js";
 import type { GitRunner } from "./push.js";
@@ -189,6 +190,7 @@ export async function prepareWorker(options: StartOptions = {}): Promise<Prepare
     cleanup: () => self.worker?.cleanupStats() ?? { removedTotal: 0, failedTotal: 0 },
     ...(workerSha ? { buildSha: workerSha } : {}),
     selfTest: () => runNetSelfTest({ sandbox, networkAllow, probeDir: config.probeDir, log }),
+    mcpTest: () => runMcpTest({ api, sandbox, agent, probeDir: config.probeDir, log }),
   });
   const worker = new Worker({
     api,
