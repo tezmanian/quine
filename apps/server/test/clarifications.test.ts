@@ -12,6 +12,7 @@ import {
   questionsComment,
   reminderComment,
   sanitizeText,
+  taskEntrySchema,
   webAnswerComment,
   type RoundEntry,
 } from "../src/clarifications.js";
@@ -456,6 +457,77 @@ describe("Antworten im Ticket", () => {
     await e.h.quine.intake.pollOnce();
     await settle(e.h);
     expect(await statusOf(e.h, task.id)).toBe("planning");
+  });
+
+  describe("gemeinsames Konto (tickets.sharedAccount)", () => {
+    /** Quines Konto `quine-bot` erkennen lassen (sein Fragen-Kommentar steht im Ticket); es ist Approver */
+    const withOwnAccount = async (shared: boolean) => {
+      const e = await env({ plugin: { requesters: ["alice"], approvers: ["bob", "quine-bot"] } });
+      if (shared) await e.h.quine.settings.updateProjectValues(e.project.id, { "tickets.sharedAccount": true });
+      const task = await inQuestion(e);
+      const posted = comments(e.h).find((b) => b.includes("quine:question task="))!;
+      comment(e.h, 1, { id: "q1", author: "quine-bot", body: posted, at: e.clock.ms + 500 });
+      return { e, task, posted };
+    };
+    const poll = async (e: Env) => {
+      await e.h.quine.intake.pollOnce();
+      await settle(e.h);
+    };
+
+    it("Einstellung aus: Kommentar des eigenen Kontos ohne Marker wird ignoriert und gezählt", async () => {
+      const { e, task } = await withOwnAccount(false);
+      comment(e.h, 1, { id: "h1", author: "quine-bot", body: "1: Postgres", at: e.clock.ms + 1000 });
+      await poll(e);
+      expect(await statusOf(e.h, task.id)).toBe("waiting-for-info");
+      expect((await e.h.quine.clarifications.view(task))?.ownIgnored).toBe(1);
+    });
+
+    it("Einstellung an: Kommentar ohne Marker zählt als Antwort; mit Marker nie, auch bei abgeschriebener Marker-Zeile", async () => {
+      const { e, task, posted } = await withOwnAccount(true);
+      const marker = posted.split("\n").find((l) => l.includes("quine:question"))!;
+      comment(e.h, 1, { id: "m1", author: "quine-bot", body: `1: Postgres\n${marker}`, at: e.clock.ms + 900 });
+      comment(e.h, 1, { id: "m2", author: "quine-bot", body: posted, at: e.clock.ms + 950 });
+      await poll(e);
+      expect(await statusOf(e.h, task.id)).toBe("waiting-for-info");
+      comment(e.h, 1, { id: "h1", author: "quine-bot", body: "1: SQLite", at: e.clock.ms + 1000 });
+      await poll(e);
+      expect(await statusOf(e.h, task.id)).toBe("planning");
+      expect((await e.h.quine.clarifications.view(task))?.ownIgnored).toBe(0);
+    });
+
+    it("/quine abbrechen vom eigenen Konto wirkt nur mit Einstellung an; ohne Berechtigung (approvers) bleibt es abgewiesen", async () => {
+      const off = await withOwnAccount(false);
+      comment(off.e.h, 1, { id: "c1", author: "quine-bot", body: "/quine abbrechen", at: off.e.clock.ms + 1000 });
+      await poll(off.e);
+      expect(await statusOf(off.e.h, off.task.id)).toBe("waiting-for-info");
+      const on = await withOwnAccount(true);
+      comment(on.e.h, 1, { id: "c1", author: "quine-bot", body: "/quine abbrechen", at: on.e.clock.ms + 1000 });
+      await poll(on.e);
+      expect(await statusOf(on.e.h, on.task.id)).toBe("cancelled");
+      // Konto nicht in den Listen: auch mit Einstellung an nur „ungeprüft“
+      const e = await env({ plugin: { requesters: ["alice"], approvers: ["bob"] } });
+      await e.h.quine.settings.updateProjectValues(e.project.id, { "tickets.sharedAccount": true });
+      const task = await inQuestion(e);
+      comment(e.h, 1, { id: "q1", author: "quine-bot", body: comments(e.h).find((b) => b.includes("quine:question task="))!, at: e.clock.ms + 500 });
+      comment(e.h, 1, { id: "c1", author: "quine-bot", body: "/quine abbrechen", at: e.clock.ms + 1000 });
+      await poll(e);
+      expect(await statusOf(e.h, task.id)).toBe("waiting-for-info");
+      expect((await e.h.quine.clarifications.view(task))?.unverified).toBe(1);
+    });
+
+    it("eigenes Bot-Konto: Kommentar des Betreibers zählt ohne die Einstellung", async () => {
+      const e = await env({ plugin: { requesters: ["alice"], approvers: ["bob", "operator"] } });
+      const task = await inQuestion(e);
+      comment(e.h, 1, { id: "q1", author: "quine-bot", body: comments(e.h).find((b) => b.includes("quine:question task="))!, at: e.clock.ms + 500 });
+      comment(e.h, 1, { id: "h1", author: "operator", body: "1: Postgres", at: e.clock.ms + 1000 });
+      await poll(e);
+      expect(await statusOf(e.h, task.id)).toBe("planning");
+    });
+
+    it("alte clarifications.json ohne ownIgnored lädt weiter", () => {
+      const parsed = taskEntrySchema.parse({ resumeFrom: "planning", rounds: [{ n: 1, askedAt: "2026-12-10T10:00:00.000Z", clockStart: "2026-12-10T10:00:00.000Z", questions: [], answers: [], state: "open" }] });
+      expect(parsed.rounds[0]?.ownIgnored).toBe(0);
+    });
   });
 
   it("Kommentare vor der Frage zählen nicht; ohne requesters und approvers antwortet im Ticket niemand (fail closed)", async () => {
