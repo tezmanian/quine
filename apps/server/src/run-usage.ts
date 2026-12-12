@@ -143,6 +143,29 @@ export class RunUsage {
     });
   }
 
+  /** Lauf-IDs mit Eintrag (Bereinigung, `RunStateFile`) */
+  async runIds(): Promise<string[]> {
+    await this.chain;
+    return Object.keys((await this.load()).runs);
+  }
+
+  /** Entfernt die Einträge der Läufe in einem Schreiben (nur wenn etwas entfällt); Rückgabe: Anzahl. Unbekannte IDs zählen nicht. */
+  async removeRuns(ids: ReadonlySet<string>): Promise<number> {
+    let count = 0;
+    await this.mutate(
+      (s) => {
+        count = 0;
+        for (const id of ids) {
+          if (s.runs[id] === undefined) continue;
+          delete s.runs[id];
+          count += 1;
+        }
+      },
+      () => count > 0,
+    );
+    return count;
+  }
+
   // ---- Datei -----------------------------------------------------------------
 
   private load(): Promise<State> {
@@ -167,10 +190,11 @@ export class RunUsage {
     }
   }
 
-  private mutate(fn: (state: State) => void): Promise<void> {
+  private mutate(fn: (state: State) => void, changed: () => boolean = () => true): Promise<void> {
     const run = this.chain.then(async () => {
       const next = structuredClone(await this.load());
       fn(next);
+      if (!changed()) return;
       await mkdir(dirname(this.file), { recursive: true });
       const tmp = `${this.file}.tmp`;
       await writeFile(tmp, `${JSON.stringify(next, null, 2)}\n`, "utf8");
@@ -284,4 +308,96 @@ function topTasksOf(runs: readonly RunUsageEntry[]): ProjectUsage["topTasks"] {
     })
     .sort((a, b) => b.costUsd - a.costUsd || b.tokens - a.tokens || a.taskId.localeCompare(b.taskId))
     .slice(0, TOP_TASKS);
+}
+
+// ---------------------------------------------------------------------------
+// Zuordnung zu Rolle und Agent (0036 Baustein B): Läufe über `run-agent.json`
+// ---------------------------------------------------------------------------
+
+/** Was `run-agent.json` je Lauf für die Zuordnung hergibt (ohne Prompttext) */
+export interface RunAgentRef {
+  projectId?: string | undefined;
+  role?: string | undefined;
+  agentId?: string | undefined;
+  hash?: string | undefined;
+}
+export type AttributedRun = RunUsageRecord & { role?: string; agentId?: string; hash?: string };
+
+/** Summe eines Teils: `costUsd` fehlt, wenn kein Lauf eine Kostenangabe hat (kein Raten) */
+export interface AttributedPart {
+  runs: number;
+  tokens: number;
+  costUsd?: number;
+  incomplete: boolean;
+}
+
+/**
+ * Ordnet Läufe über die Lauf-ID einem Eintrag aus `run-agent.json` zu. Nur Einträge mit gleicher `projectId` (und mit `agentId`
+ * und `role`) zählen; alle anderen Läufe bleiben ohne Zuordnung (kein `agentId`).
+ */
+export function attribute(records: readonly RunUsageRecord[], runAgents: (runId: Id) => RunAgentRef | undefined): AttributedRun[] {
+  return records.map((r) => {
+    const ref = runAgents(r.runId);
+    if (ref?.agentId === undefined || ref.role === undefined || ref.projectId !== r.projectId) return { ...r };
+    return { ...r, role: ref.role, agentId: ref.agentId, ...(ref.hash === undefined ? {} : { hash: ref.hash }) };
+  });
+}
+
+/** Summe über Läufe; `costUsd` nur, wenn mindestens ein Lauf eine Kostenangabe hat */
+export function partOf(runs: readonly RunUsageEntry[]): AttributedPart {
+  const t = summarize(runs);
+  const hasCost = runs.some((r) => r.costUsd !== undefined);
+  return { runs: t.runs, tokens: t.tokens, ...(hasCost ? { costUsd: t.costUsd } : {}), incomplete: t.incomplete };
+}
+
+const inDays = (runs: readonly AttributedRun[], range: { from?: string; to?: string }): AttributedRun[] =>
+  runs.filter((r) => (range.from === undefined || dayOf(r.at) >= range.from) && (range.to === undefined || dayOf(r.at) <= range.to));
+
+export interface AgentUsage extends AttributedPart {
+  agentId: string;
+  role: string;
+  /** je Stand des Agenten (Hash der wirksamen Felder); Läufe ohne Hash fehlen hier */
+  byHash: Record<string, { runs: number; tokens: number; costUsd?: number }>;
+}
+
+/** Je Agent (Tage `JJJJ-MM-TT`, UTC, beide Grenzen eingeschlossen); Läufe ohne Zuordnung stehen in `unassigned` */
+export function aggregateByAgent(runs: readonly AttributedRun[], range: { from?: string; to?: string } = {}): { byAgent: AgentUsage[]; unassigned?: AttributedPart } {
+  const groups = new Map<string, AttributedRun[]>();
+  const rest: AttributedRun[] = [];
+  for (const r of inDays(runs, range)) {
+    if (r.agentId === undefined || r.role === undefined) {
+      rest.push(r);
+      continue;
+    }
+    const key = `${r.role}\u0000${r.agentId}`;
+    groups.set(key, [...(groups.get(key) ?? []), r]);
+  }
+  const byAgent = [...groups.values()]
+    .map((rs) => {
+      const first = rs[0] as AttributedRun;
+      const hashes = new Map<string, AttributedRun[]>();
+      for (const r of rs) if (r.hash !== undefined) hashes.set(r.hash, [...(hashes.get(r.hash) ?? []), r]);
+      const byHash: AgentUsage["byHash"] = {};
+      for (const [h, hs] of hashes) {
+        const { incomplete: _incomplete, ...p } = partOf(hs);
+        byHash[h] = p;
+      }
+      return { agentId: first.agentId as string, role: first.role as string, ...partOf(rs), byHash };
+    })
+    .sort((a, b) => a.role.localeCompare(b.role) || a.agentId.localeCompare(b.agentId));
+  return { byAgent, ...(rest.length > 0 ? { unassigned: partOf(rest) } : {}) };
+}
+
+/** Je Rolle; Läufe ohne Zuordnung zählen nicht mit (siehe `aggregateByAgent().unassigned`) */
+export function aggregateByRole(runs: readonly AttributedRun[], range: { from?: string; to?: string } = {}): Array<{ role: string } & AttributedPart> {
+  const groups = new Map<string, AttributedRun[]>();
+  for (const r of inDays(runs, range)) if (r.role !== undefined && r.agentId !== undefined) groups.set(r.role, [...(groups.get(r.role) ?? []), r]);
+  return [...groups.entries()].map(([role, rs]) => ({ role, ...partOf(rs) })).sort((a, b) => a.role.localeCompare(b.role));
+}
+
+export const USAGE_WINDOW_DAYS = 30;
+
+/** Erster Tag (UTC) des Fensters der letzten `days` Tage einschließlich heute */
+export function windowStart(now: Date, days = USAGE_WINDOW_DAYS): string {
+  return new Date(now.getTime() - (days - 1) * 86_400_000).toISOString().slice(0, 10);
 }

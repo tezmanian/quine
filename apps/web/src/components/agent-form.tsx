@@ -7,13 +7,14 @@ import { useCan } from "@/components/current-user";
 import { FieldHelp, LabelWithHelp, helpId } from "@/components/field-help";
 import { FormFeedback } from "@/components/form-feedback";
 import { Alert } from "@/components/ui/alert";
+import { AgentHistory } from "@/components/agent-history";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input, NativeSelect, Textarea } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useT } from "@/i18n/provider";
 import { MAX_FOCUS_LENGTH, MAX_PROMPT_LENGTH, fieldVisibility, focusRequired, hasUsage, isOverridden, skillsSummary, visibleFields } from "@/lib/agents";
-import type { AgentField, AgentFields, AgentRoleId, AgentView, PluginCapabilities } from "@/lib/types";
+import type { AgentField, AgentFields, AgentHistoryEntry, AgentRoleId, AgentView, PluginCapabilities } from "@/lib/types";
 
 export interface AgentFormProps {
   /** `project`: Agent eines Projekts mit Vererbung; `defaults`: Standard einer Rolle (alle Felder, keine Vererbung) */
@@ -34,6 +35,10 @@ export interface AgentFormProps {
   repoSkillNames?: string[];
   /** Standards: so viele Projekte erben (nur Anzeige, wenn bekannt) */
   inheriting?: number;
+  /** Verlauf des Agenten (Projekt, vorhandener Agent); `null`: Laden schlug fehl */
+  history?: AgentHistoryEntry[] | null;
+  /** Version der Liste (Projekt) bzw. der Standards beim Anzeigen; geht beim Speichern mit (409 bei gleichzeitiger Änderung) */
+  version?: string | undefined;
 }
 
 const BASE_ID = "agent";
@@ -55,6 +60,12 @@ export function RolePart({ role }: { role: AgentRoleId }) {
         <dt className="text-muted-foreground">{t("agents.rolePart.safety")}</dt>
         <dd>{t("agents.rolePart.safetyText")}</dd>
       </dl>
+      <div className="space-y-1">
+        <p className="text-xs font-semibold">{t("agents.rolePart.frameTitle")}</p>
+        <p className="whitespace-pre-line rounded-md bg-background p-2 text-xs text-muted-foreground" data-testid="role-part-frame">
+          {t(`agents.rolePart.frame.${role}`)}
+        </p>
+      </div>
     </section>
   );
 }
@@ -143,7 +154,9 @@ function UsageBlock({ agent }: { agent: AgentView }) {
   const u = agent.usage!;
   return (
     <section className="space-y-1 rounded-md border p-3 text-sm" data-testid="agent-usage">
-      <h3 className="font-semibold">{t("agents.usage.title")}</h3>
+      <h3 className="font-semibold">
+        {t("agents.usage.title")} <span className="text-xs font-normal text-muted-foreground">({t("agents.usage.window")})</span>
+      </h3>
       <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-xs">
         {u.runs !== undefined && (
           <>
@@ -164,6 +177,11 @@ function UsageBlock({ agent }: { agent: AgentView }) {
           </>
         )}
       </dl>
+      {u.incomplete === true && (
+        <p className="text-xs text-muted-foreground" data-testid="agent-usage-incomplete">
+          {t("agents.usage.incomplete")}
+        </p>
+      )}
     </section>
   );
 }
@@ -174,7 +192,7 @@ function UsageBlock({ agent }: { agent: AgentView }) {
  * fehlen. Gespeichert werden nur Abweichungen vom Standard (Aktion `saveAgentAction`).
  */
 export function AgentForm(props: AgentFormProps) {
-  const { mode, projectId, role, agent, defaults, initial, pluginNames, capabilities, otherActive, repoSkillNames = [] } = props;
+  const { mode, projectId, role, agent, defaults, initial, pluginNames, capabilities, otherActive, repoSkillNames = [], history } = props;
   const t = useT();
   const canEdit = useCan("configureAgents");
   const project = mode === "project";
@@ -216,6 +234,7 @@ export function AgentForm(props: AgentFormProps) {
         {project && <input type="hidden" name="projectId" value={projectId} />}
         {project && <input type="hidden" name="agentId" value={agent?.id ?? "new"} />}
         <input type="hidden" name="role" value={role} />
+        {props.version && <input type="hidden" name="version" value={props.version} />}
         <input type="hidden" name="fields" value={shown.join(",")} />
         {isNew && (
           <div className="space-y-1" data-testid="field-id">
@@ -308,6 +327,7 @@ export function AgentForm(props: AgentFormProps) {
           </label>,
         )}
         <RolePart role={role} />
+        {project && agent && history !== undefined && <AgentHistory entries={history} />}
         {project && agent && <UsageBlock agent={agent} />}
         <div className="flex flex-wrap items-center gap-2">
           {canEdit && (

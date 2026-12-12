@@ -13,6 +13,9 @@ import { CredentialService, LOCAL_PROVIDER, type CredentialDeps } from "./creden
 const LOCAL_PLUGIN = "@quine/plugin-auth-local";
 import { AutoMerge } from "./auto-merge.js";
 import { StaleBranch } from "./stale-branch.js";
+import { RUN_RETENTION_DELAY_MS, RUN_RETENTION_INTERVAL_MS, RunRetention } from "./run-retention.js";
+import { PrunedStore } from "./run-files.js";
+import { RUN_STATE_PRUNE_DELAY_MS, RUN_STATE_PRUNE_INTERVAL_MS, RunStatePruner } from "./run-state-prune.js";
 import { WIP_CLEANUP_DELAY_MS, WIP_CLEANUP_INTERVAL_MS, WipCleanup } from "./wip-cleanup.js";
 import { CiRepair } from "./ci-repair.js";
 import { FlakyTests } from "./flaky-tests.js";
@@ -120,6 +123,8 @@ export interface Quine {
   taskPauses: TaskPauseStore;
   /** Handarchivierung einzelner Aufgaben (`<dataDir>/task-archive.json`); kein Teil der Datenbank */
   taskArchive: TaskArchiveStore;
+  /** Uhr des Servers (in Tests einstellbar) */
+  now: () => Date;
   /** Modell und Aufwand je Lauf (`<dataDir>/run-agent.json`) für die Laufkarte; kein Teil der Datenbank */
   runAgents: RunAgentStore;
   /** Standards und Agenten je Projekt (`<dataDir>/agents.json`, `projects/<id>/agents.json`) */
@@ -132,6 +137,10 @@ export interface Quine {
   tickets: TicketStore;
   /** Verlauf der Lauf-Ereignisse (JSON-Zeilen je Lauf im Datenordner) */
   history: RunHistory;
+  /** Marker „Verlauf gelöscht“ (`<dataDir>/runs-pruned.json`) */
+  pruned: PrunedStore;
+  /** Aufbewahrung der Lauf-Dateien (täglicher Job) */
+  runRetention: RunRetention;
   /** Patches gescheiterter Läufe (`<dataDir>/runs/<runId>/changes.patch`) */
   patches: PatchStore;
   /** Benutzer, Sitzungen und Anmeldung; nur vorhanden, wenn mindestens ein auth-Plugin geladen ist (Entscheidung 0017) */
@@ -279,6 +288,9 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   const tickets = new TicketStore(now);
   const history = new RunHistory(config.dataDir, now, log, config.runLogMaxBytes);
   const patches = new PatchStore(config.dataDir, log, config.patchMaxBytes);
+  const pruned = new PrunedStore({ dataDir: config.dataDir, log });
+  await pruned.load();
+  history.setPrunedLookup((runId) => pruned.get(runId));
   // Auth-Plugins (Entscheidung 0017): ohne eines bleibt alles wie bisher (UI-Token, QUINE_WEB_PASSWORD).
   // Aktiv ist ein auth-Plugin nur, wenn alle seine Secrets gesetzt sind (z. B. Client-ID und -Secret der OAuth App). Sonst würde
   // schon das Vorhandensein eines Plugins im Ordner plugins/ die Anmeldung einschalten und lokale Installationen ohne UI-Token aussperren.
@@ -520,6 +532,23 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   const wipCleanup = new WipCleanup({ uow, settings, scm, now, log, reportError: (error, source) => reportError(error, source) });
   const runWipCleanup = (): void => void wipCleanup.run().catch((error: unknown) => reportError(error, "wip-cleanup"));
   timers.push(setTimeout(runWipCleanup, WIP_CLEANUP_DELAY_MS), setInterval(runWipCleanup, WIP_CLEANUP_INTERVAL_MS));
+  // Lauf-Dateien (Verlauf, Patch, Dateieintrag) nach Frist und Obergrenze löschen: einmal kurz nach dem Start, dann alle 24 Stunden
+  const runRetention = new RunRetention({
+    uow,
+    settings,
+    dataDir: config.dataDir,
+    kinds: [
+      { name: "history", remove: (id) => history.deleteRun(id) },
+      { name: "patch", remove: async (id) => { const had = (await patches.info(id)) !== null; await patches.delete(id); return had; } },
+      { name: "agent", remove: (id) => runAgents.remove(id) },
+    ],
+    pruned,
+    now,
+    log,
+    reportError: (error, source) => reportError(error, source),
+  });
+  const runRunRetention = (): void => void runRetention.run().catch((error: unknown) => reportError(error, "run-retention"));
+  timers.push(setTimeout(runRunRetention, RUN_RETENTION_DELAY_MS), setInterval(runRunRetention, RUN_RETENTION_INTERVAL_MS));
   for (const t of timers) t.unref();
   // `project.paused`: Pausierte Projekte bekommen keine neuen Jobs (Scheduler und `WorkerService.claim`); alles andere läuft weiter.
   const pausedDef = REGISTRY.find((e): e is BoolSettingDef => e.key === "project.paused" && e.type === "bool");
@@ -533,6 +562,22 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   const taskArchive = new TaskArchiveStore({ dataDir: config.dataDir, log, now });
   await taskArchive.load();
   await taskArchive.prune(async (id) => (await storage.tasks.get(id)) !== undefined);
+  // Dateien je Lauf (run-agent.json, run-usage.json) begrenzen: einmal kurz nach dem Start, dann täglich
+  const runStatePruner = new RunStatePruner({
+    files: [
+      { name: "run-agent.json", runIds: () => runAgents.runIds(), removeRuns: (ids) => runAgents.removeRuns(ids) },
+      { name: "run-usage.json", runIds: () => runUsage.runIds(), removeRuns: (ids) => runUsage.removeRuns(ids) },
+    ],
+    uow,
+    settings,
+    manual: (id) => taskArchive.get(id),
+    now,
+    log,
+    reportError: (error, source) => reportError(error, source),
+  });
+  const runRunStatePrune = (): void => void runStatePruner.run().catch((error: unknown) => reportError(error, "run-state-prune"));
+  timers.push(setTimeout(runRunStatePrune, RUN_STATE_PRUNE_DELAY_MS), setInterval(runRunStatePrune, RUN_STATE_PRUNE_INTERVAL_MS));
+  for (const t of timers) t.unref();
   scheduler.setIsTaskPaused((id) => taskPauses.isPaused(id));
   const allowedWorkers = (projectId: string): string[] => settings.allowedWorkers(projectId);
   scheduler.setAllowedWorkers(allowedWorkers);
@@ -670,6 +715,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     ignoreLog,
     taskPauses,
     taskArchive,
+    now,
     runAgents,
     agents,
     projectSkills,
@@ -677,6 +723,8 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     clarifications,
     tickets,
     history,
+    pruned,
+    runRetention,
     patches,
     reviewAgent,
     runUsage,

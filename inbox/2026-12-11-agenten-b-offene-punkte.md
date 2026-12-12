@@ -2,8 +2,8 @@
 
 Der Entwurf „Quine – Agentenprofile“ liegt nicht im Repo. Das Layout folgt dem Entscheidungstext und den vorhandenen Bausteinen (Tabs, Card, Formulare). Abweichungen vom Entwurf bitte beim Review nennen.
 
-## Kosten je Agent (Server, Baustein A / 0035)
-`GET /api/projects/:id/usage` liefert keine Aufschlüsselung nach Agent. Die Web-UI kennt `AgentView.usage?: { costUsd?, tokens?, runs? }` und zeigt den Kostenblock nur, wenn der Server das Feld liefert; sonst bleibt er weg (kein Raten). Vorschlag: In `GET /api/projects/:id/agents` je Agent `usage` ergänzen (aus `run-agent.json`, Agent-ID und Hash je Lauf), zusätzlich die Auswertung je Projekt, Rolle und Agent.
+## Kosten je Agent (Server, Baustein A / 0035) — erledigt
+Erledigt: `GET /api/projects/:id/agents` liefert je Agent `usage` (30 Tage, ohne Preis ohne `costUsd`), `GET /api/projects/:id/usage` zusätzlich `byRole`, `byAgent` (mit `byHash`) und `unassigned`; siehe SPEC.md („Kosten je Agent und Rolle“). Offen bleibt nur die Anzeige der Tabellen je Rolle/Agent auf der Projektseite (optional); Läufe vor 0036 sind unzugeordnet.
 
 ## Skill-Quelle `repo:`/`quine:`
 Entscheidung 0036 §3 nennt die Präfixe `repo:<name>` und `quine:<name>`. `validateSkillList` im Server lässt sie nicht zu (`:` ist kein gültiges Zeichen eines Skill-Namens). Die Web-UI zeigt die Quelle, soweit bestimmbar (im Repo gefunden = „Repo“, sonst „Quelle offen“), und versteht die Präfixe schon, bietet sie aber nicht an. Mit Baustein D (Sammlung) muss der Server die Präfixe annehmen und `skillsCheck` sie auflösen (`missing` nennt heute den rohen Eintrag).
@@ -11,13 +11,13 @@ Entscheidung 0036 §3 nennt die Präfixe `repo:<name>` und `quine:<name>`. `vali
 ## Rechte
 Die Oberfläche richtet sich nach der UI-Aktion `configureAgents` aus `GET /api/me` (heute `admin`). Mit #287/#63 genügt es, die Rolle im Server (`roles.ts`) umzustellen; in der Web-UI ist nichts zu ändern. Der Reiter „Agenten“ ist für alle sichtbar, die das Projekt sehen; ohne das Recht sind die Felder gesperrt.
 
-## Gleichzeitige Änderungen
-Reihenfolge, an/aus und Speichern schreiben die Gesamtliste per `PUT` (kein ETag): Zwei Admins können sich überschreiben. Vorschlag: `hash` oder `version` der Liste in `GET`/`PUT` (If-Match).
+## Gleichzeitige Änderungen (erledigt)
+Umgesetzt: `GET` liefert `version`/`ETag`, `PUT` prüft `If-Match` bzw. `version` im Body (409 `agents_changed`), die Web-UI schickt die Version mit. Siehe SPEC „Agenten je Projekt“.
 
 ## Ausgeblendete alte Einstellungen
 `agent.model.*`, `agent.effort.*`, `prompts.*` und `skills.<rolle>` sind in den Einstellungsseiten nicht mehr zu sehen (nur Darstellung; Register und Fallback im Server bleiben). Folgen:
 - `apps/web/e2e/prompts.spec.ts` (Prompt-Feld und Verlauf in den Projekteinstellungen) entfällt; `settings-resave.spec.ts` nutzt jetzt `planning.alwaysHuman`.
-- Der Prompt-Verlauf (`PromptInfo`) und der feste Rahmen je Rolle (`prompts.frame.*`) erscheinen nirgends mehr. Der Rollenteil steht im Agenten-Formular als Kurzbeschreibung; der Verlauf der Agenten-Änderungen (Server: `recordAgentChanges`) hat noch keine Anzeige. Vorschlag: Verlauf je Agent im Bearbeiten-Formular.
+- Erledigt: Verlauf je Agent und fester Rollenrahmen stehen im Bearbeiten-Formular; `PromptInfo` und `prompts.frame.*`/`prompts.repo.*`/`prompts.history.*` sind entfernt. Offen: Der Repo-Teil `.quine/prompts/<rolle>.md` wird in der Web-UI nicht mehr genannt.
 - Prompts mit Token-Muster, die nicht in ein Agentenfeld passen, bleiben in `prompts.*` und sind jetzt nur noch über die API änderbar.
 
 ## Weiteres

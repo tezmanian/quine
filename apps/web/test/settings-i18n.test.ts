@@ -86,10 +86,8 @@ describe("Prompts je Rolle (Entscheidung 0029, Baustein A): Texte in beiden Spra
     expect(sections.find((s) => s.id === "prompts")?.title).toBe("Prompts");
   });
 
-  it("Schlüssel der Anzeige (Rahmen, Repo-Teil, Verlauf, Zähler) sind in beiden Sprachen da", () => {
+  it("Schlüssel der Anzeige (Zähler, Abschnitt) sind in beiden Sprachen da", () => {
     for (const t of [tDe, tEn]) {
-      for (const role of roles) expect(t(`prompts.frame.${role}`)).not.toBe(`prompts.frame.${role}`);
-      for (const key of ["prompts.frame.title", "prompts.repo.title", "prompts.repo.hint", "prompts.history.set", "prompts.history.reset", "prompts.history.line"]) expect(t(key)).not.toBe(key);
       expect(t("settings.charCount", { count: 3, max: 8000 })).toContain("8000");
       expect(t(groupMessageKey("prompts", "title"))).toBe("Prompts");
     }

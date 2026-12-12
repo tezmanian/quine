@@ -157,6 +157,19 @@ describe("/mcp: Werkzeuge liefern Daten", () => {
     expect((await m.call(token, "get_run", { runId: "unbekannt" })).isError).toBe(true);
   });
 
+  it("gelöschter Verlauf: historyDeleted und Hinweis; nie vorhandener Verlauf ohne Hinweis", async () => {
+    const { m, runId, token } = await filled();
+    const never = (await m.call(token, "get_run_log", { runId })).body.data;
+    expect(never).toMatchObject({ totalLines: 0, lines: [] });
+    expect(never.historyDeleted).toBeUndefined();
+    expect(never.notice).toBeUndefined();
+    await m.h.quine.history.append(runId, { type: "message", text: "hallo" } as never);
+    expect(await m.h.quine.history.deleteRun(runId)).toBe(true);
+    await m.h.quine.pruned.set(runId, { at: "2026-12-11T00:00:00.000Z", reason: "retention", history: true, patch: false });
+    const gone = (await m.call(token, "get_run_log", { runId })).body.data;
+    expect(gone).toMatchObject({ totalLines: 0, historyDeleted: true, notice: "Verlauf gelöscht (Aufbewahrung)" });
+  });
+
   it("Logs seitenweise mit Zusammenfassung der Fehlerzeilen", async () => {
     const { m, runId, token } = await filled();
     const events = Array.from({ length: 30 }, (_, i) => ({ type: "message", text: i === 17 ? "Error: Test fehlgeschlagen in a.test.ts" : `Zeile ${i}` }));
@@ -200,7 +213,7 @@ describe("/mcp: keine Secrets in Antworten", () => {
     await m.h.quine.history.append(claim.run.id, { type: "tool_call", name: "env", input: { authorization: `Bearer ${TOKEN}` } }, { seq: 2, at: "2026-12-10T10:00:01.000Z" });
     await m.h.quine.settings.updateProjectValues(project.id, { "prompts.planner": `Nutze das Token ${UI_TOKEN} nie` });
     await m.h.quine.settings.update({ "mcp.enabled": true });
-    setInboxReader(m.h.quine, { files: async () => [{ name: "a.md", size: 40, content: `Notiz ${TOKEN} und ${UI_TOKEN} und ${own.token}` }] } as unknown as InboxReader);
+    setInboxReader(m.h.quine, { files: async () => ({ files: [{ name: "a.md", size: 40, content: `Notiz ${TOKEN} und ${UI_TOKEN} und ${own.token}` }], stale: false, ageSeconds: 0 }) } as unknown as InboxReader);
     const everything: string[] = [];
     const calls: [string, Record<string, unknown>][] = [
       ["list_projects", {}],
@@ -324,6 +337,7 @@ describe.skipIf(!hasGit)("/mcp: list_inbox", () => {
       expect(file.text).not.toContain(TOKEN);
       expect(file.text).not.toContain(UI_TOKEN);
       expect(readdirSync(m.h.quine.config.dataDir).filter((n) => n.startsWith("inbox-tmp-"))).toEqual([]);
+      expect(list.body.data.stale).toBe(false);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -338,6 +352,16 @@ describe.skipIf(!hasGit)("/mcp: list_inbox", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it("veralteter Stand: stale, ageSeconds und Hinweis werden weitergegeben", async () => {
+    const m = await mcpSetup();
+    setInboxReader(m.h.quine, { files: async () => ({ files: [{ name: "a.md", size: 1, content: "a" }], stale: true, ageSeconds: 125, error: "Zeitlimit von 20 s im Schritt fetch überschritten" }) } as unknown as InboxReader);
+    const project = await m.h.project();
+    const r = await m.call((await m.token(m.carol)).token, "list_inbox", { projectId: project.id });
+    expect(r.isError).toBe(false);
+    expect(r.body.data).toMatchObject({ stale: true, ageSeconds: 125, total: 1 });
+    expect(r.body.data.note).toContain("Schritt fetch");
   });
 
   it("Git nicht verfügbar: Fehlermeldung ohne Details zu Zugangsdaten", async () => {

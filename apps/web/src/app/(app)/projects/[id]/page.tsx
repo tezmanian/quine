@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { ProjectScope } from "@/components/current-user";
 import { Badge } from "@/components/ui/badge";
 import { ProjectTaskFilters } from "@/components/archive-filters";
 import { ArchiveSelection } from "@/components/archive-selection";
@@ -8,6 +9,8 @@ import { TaskPager } from "@/components/task-pager";
 import { Tabs } from "@/components/tabs";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { FlakyTestsCard } from "@/components/flaky-tests";
+import { ProjectMembers } from "@/components/project-members";
+import { NoPermission } from "@/components/no-permission";
 import { ProjectUsage } from "@/components/project-usage";
 import { LearningImpactCard } from "@/components/learning-impact";
 import { MainRedBanner } from "@/components/auto-merge-hint";
@@ -19,15 +22,16 @@ import { AgentsBoard, type CopyOption } from "@/components/agents-board";
 import { AgentForm } from "@/components/agent-form";
 import { agentPluginNames, capabilitiesOf, withoutLegacyAgentSettings } from "@/lib/agents";
 import { AGENT_ROLE_IDS, type AgentRoleId } from "@/lib/types";
-import { getFlakyTests, getLearning, getProject, getProjectAgents, listProjects, getProjectSettings, getProjectSettingsHistory, getSettings, listPlugins, listTasksPage } from "@/lib/api";
+import { getFlakyTests, getLearning, getProject, getAgentHistory, getProjectAgents, listProjects, getProjectSettings, getProjectMembers, getProjectMembersHistory, getSettings, listPlugins, listTasksPage } from "@/lib/api";
 import { isPaused } from "@/lib/pause";
 import { pageInfo } from "@/lib/archive";
 import { PAGE_SIZE, parseProjectTaskParams, projectApiParams, projectSortHref, projectTasksHref, type ProjectSortKey } from "@/lib/project-tasks";
-import { historyLine, historyOfRole, repoPromptLink, repoPromptPath, roleOfKey, type PromptRole } from "@/lib/prompts";
 import { sectionsFor } from "@/lib/settings-form";
 import { projectRows, projectSections, ticketSource } from "@/lib/settings-page";
 import { ServerError } from "@/lib/server-client";
 import { getT } from "@/i18n/server";
+import { currentUser } from "@/lib/current";
+import { can } from "@/lib/permissions";
 import { automationLabel } from "@/lib/status";
 
 export const dynamic = "force-dynamic";
@@ -36,6 +40,7 @@ const TABS = [
   { id: "overview", label: "projects.tabOverview" },
   { id: "settings", label: "projects.tabSettings" },
   { id: "agents", label: "agents.tab" },
+  { id: "members", label: "members.tab" },
 ] as const;
 
 /**
@@ -47,7 +52,10 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
   const { t } = await getT();
   const { id } = await params;
   const query = await searchParams;
-  const tab = query.tab === "settings" ? "settings" : query.tab === "agents" ? "agents" : "overview";
+  const tab = query.tab === "settings" ? "settings" : query.tab === "agents" ? "agents" : query.tab === "members" ? "members" : "overview";
+  const { me } = await currentUser();
+  // Reiter „Mitglieder“ nur mit dem Recht in diesem Projekt (ein direkter Aufruf ohne Recht zeigt den Hinweis)
+  const mayManageMembers = can(me, "manageMembers", id);
   let project;
   let plugins: Awaited<ReturnType<typeof listPlugins>> = [];
   const settings = await getSettings().catch(() => undefined);
@@ -59,6 +67,7 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
   }
 
   return (
+    <ProjectScope projectId={id}>
     <div className="space-y-6">
       <div className="space-y-1">
         <Link href="/projects" className="text-sm text-muted-foreground hover:underline">
@@ -81,10 +90,11 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
         label={t("projects.tabs")}
         testId="project-tabs"
         current={tab}
-        items={TABS.map((tab) => ({ id: tab.id, label: t(tab.label), href: tab.id === "overview" ? `/projects/${id}` : `/projects/${id}?tab=${tab.id}` }))}
+        items={TABS.filter((tab) => tab.id !== "members" || mayManageMembers).map((tab) => ({ id: tab.id, label: t(tab.label), href: tab.id === "overview" ? `/projects/${id}` : `/projects/${id}?tab=${tab.id}` }))}
       />
-      {tab === "overview" ? <Overview projectId={id} project={project} query={query} /> : tab === "agents" ? <AgentsTab projectId={id} query={query} plugins={plugins} /> : <ProjectSettings projectId={id} repoUrl={project.repoUrl} />}
+      {tab === "overview" ? <Overview projectId={id} project={project} query={query} /> : tab === "agents" ? <AgentsTab projectId={id} query={query} plugins={plugins} /> : tab === "members" ? <MembersTab projectId={id} allowed={mayManageMembers} /> : <ProjectSettings projectId={id} />}
     </div>
+    </ProjectScope>
   );
 }
 
@@ -182,48 +192,10 @@ async function Overview({ projectId, project, query }: { projectId: string; proj
   );
 }
 
-/** Rahmen (nur lesend), Repo-Teil (Pfad mit Link) und Verlauf zu einem Prompt (Entscheidung 0029, Baustein A) */
-function PromptInfo({ role, repoUrl, history, ctx }: { role: PromptRole; repoUrl: string; history: Parameters<typeof historyOfRole>[0]; ctx: Awaited<ReturnType<typeof getT>> }) {
-  const { t } = ctx;
-  const link = repoPromptLink(repoUrl, role);
-  const path = repoPromptPath(role);
-  const entries = historyOfRole(history, role);
-  return (
-    <div className="space-y-2 pt-2 text-xs" data-testid={`prompt-info-${role}`}>
-      <div>
-        <p className="font-semibold">{t("prompts.frame.title")}</p>
-        <p className="whitespace-pre-line rounded-md bg-muted p-2 text-muted-foreground" data-testid={`prompt-frame-${role}`}>
-          {t(`prompts.frame.${role}`)}
-        </p>
-      </div>
-      <div>
-        <p className="font-semibold">{t("prompts.repo.title")}</p>
-        <p className="text-muted-foreground" data-testid={`prompt-repo-${role}`}>
-          {link ? (
-            <a href={link} target="_blank" rel="noreferrer" className="font-mono underline">
-              {path}
-            </a>
-          ) : (
-            <span className="font-mono">{path}</span>
-          )}{" "}
-          {t("prompts.repo.hint")}
-        </p>
-      </div>
-      {entries.length > 0 && (
-        <ul className="list-disc pl-4 text-muted-foreground" data-testid={`prompt-history-${role}`}>
-          {entries.map((e) => (
-            <li key={`${e.at}-${e.key}`}>{historyLine(e, ctx)}</li>
-          ))}
-        </ul>
-      )}
-    </div>
-  );
-}
-
-async function ProjectSettings({ projectId, repoUrl }: { projectId: string; repoUrl: string }) {
+async function ProjectSettings({ projectId }: { projectId: string }) {
   const ctx = await getT();
   const { t } = ctx;
-  const [view, global, plugins, history] = await Promise.all([getProjectSettings(projectId), getSettings(), listPlugins(), getProjectSettingsHistory(projectId).then((h) => h.entries).catch(() => [])]);
+  const [view, global, plugins] = await Promise.all([getProjectSettings(projectId), getSettings(), listPlugins()]);
   const trackerPlugins = plugins.filter((p) => p.extensionPoint === "tracker" && p.status === "loaded").map((p) => p.name);
   const target = { kind: "project" as const, projectId };
   // Modell, Aufwand, Prompt und Skills je Rolle stehen im Reiter „Agenten“ (0036 B); das Register des Servers bleibt unverändert
@@ -237,10 +209,7 @@ async function ProjectSettings({ projectId, repoUrl }: { projectId: string; repo
       rows: projectRows(entries, "general", ctx),
       extra: <ProjectGeneralFields project={view.project} trackerPlugins={trackerPlugins} />,
     },
-    ...others.map((section) => ({ id: section.id, title: section.title, description: section.description, rows: projectRows(entries, section.id, ctx, global.workers.map((w) => w.workerId).sort()).map((row) => {
-        const role = roleOfKey(row.key);
-        return role ? { ...row, below: <PromptInfo role={role} repoUrl={repoUrl} history={history} ctx={ctx} /> } : row;
-      }) })),
+    ...others.map((section) => ({ id: section.id, title: section.title, description: section.description, rows: projectRows(entries, section.id, ctx, global.workers.map((w) => w.workerId).sort()) })),
   ];
   return (
     <div className="space-y-4" data-testid="project-settings">
@@ -256,6 +225,24 @@ async function ProjectSettings({ projectId, repoUrl }: { projectId: string; repo
       <SettingsForm sections={sections} target={target} version={view.project} />
     </div>
   );
+}
+
+/** Reiter „Mitglieder“ (Entscheidung 0038, Baustein B): Liste und Verlauf vom Server; ohne Recht nur der Hinweis. */
+async function MembersTab({ projectId, allowed }: { projectId: string; allowed: boolean }) {
+  const { t } = await getT();
+  if (!allowed) return <NoPermission action="manageMembers" what={t("members.permissionWhat")} />;
+  let members;
+  try {
+    members = (await getProjectMembers(projectId)).members;
+  } catch {
+    return (
+      <p role="alert" className="text-sm text-red-700" data-testid="members-error">
+        {t("members.loadError")}
+      </p>
+    );
+  }
+  const history = await getProjectMembersHistory(projectId).then((h) => h.entries).catch(() => undefined);
+  return <ProjectMembers projectId={projectId} members={members} history={history} />;
 }
 
 const first = (v: string | string[] | undefined): string | undefined => (Array.isArray(v) ? v[0] : v);
@@ -286,6 +273,8 @@ async function AgentsTab({ projectId, query, plugins }: { projectId: string; que
     const role: AgentRoleId | undefined = existing?.role ?? (agentParam === "new" && roleParam !== undefined && (AGENT_ROLE_IDS as readonly string[]).includes(roleParam) ? (roleParam as AgentRoleId) : undefined);
     if (role && (existing || agentParam === "new")) {
       const defaults = view.defaults[role];
+      // Verlauf nur für vorhandene Agenten; Fehler (z. B. fehlendes Recht) zeigt im Formular einen Hinweis statt abzustürzen
+      const history = existing ? await getAgentHistory(projectId, existing.id).then((h) => h.entries).catch(() => null) : undefined;
       const otherActive = view.agents.filter((a) => a.role === role && a.id !== existing?.id && a.enabled).length;
       return (
         <div className="space-y-4" data-testid="agent-edit">
@@ -301,6 +290,8 @@ async function AgentsTab({ projectId, query, plugins }: { projectId: string; que
             capabilities={capabilities}
             otherActive={otherActive}
             repoSkillNames={view.skillSources.names}
+            {...(history === undefined ? {} : { history })}
+            version={view.version}
           />
         </div>
       );

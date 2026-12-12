@@ -7,7 +7,7 @@ import { ScmRegistry } from "../pull-requests.js";
 import type { Quine } from "../quine.js";
 import type { createReadModel } from "../read-model.js";
 import { ROUTE_ACCESS, rankOf, roleAllows, type Access } from "../roles.js";
-import { logEntryTexts } from "../run-log-text.js";
+import { HISTORY_DELETED_NOTE, logEntryTexts } from "../run-log-text.js";
 import { REGISTRY, type BoolSettingDef } from "../settings.js";
 import { filterTasks, filterViews, pageTasks, sortViews, taskListQuery } from "../task-query.js";
 
@@ -189,7 +189,8 @@ export const TOOLS: readonly McpTool[] = [
     run: async (ctx, args) => {
       const { quine } = ctx;
       const run = await visibleRun(ctx, String(args["runId"]));
-      return { ...run, patch: await quine.patches.info(run.id) };
+      const patch = await quine.patches.info(run.id);
+      return { ...run, patch, ...(!patch && quine.pruned.get(run.id)?.patch ? { patchDeleted: true } : {}) };
     },
   },
   {
@@ -223,6 +224,7 @@ export const TOOLS: readonly McpTool[] = [
         lines,
         nextOffset: end < entries.length ? end : null,
         historyTruncated: history.truncated,
+        ...(history.deleted ? { historyDeleted: true, notice: HISTORY_DELETED_NOTE } : {}),
         errorLines,
       };
     },
@@ -293,15 +295,16 @@ export const TOOLS: readonly McpTool[] = [
       requireProject(ctx, projectId);
       const project = await quine.storage.projects.get(projectId);
       if (!project) throw notFound("Projekt", projectId);
-      const files = await inboxReaderOf(quine).files(project);
+      const { files, stale, ageSeconds, error } = await inboxReaderOf(quine).files(project);
+      const state = stale ? { stale: true, ageSeconds, note: `Veralteter Stand (${ageSeconds} s alt): Die Aktualisierung ist fehlgeschlagen (${error ?? "unbekannt"}).` } : { stale: false, ageSeconds };
       const file = args["file"];
       if (typeof file === "string") {
         if (!isInboxFileName(file)) throw new ApiError(400, "invalid_file", "Ungültiger Dateiname (nur *.md direkt in inbox/)");
         const found = files.find((f) => f.name === file);
         if (!found) throw notFound("Datei", file);
-        return { projectId, file: found.name, size: found.size, content: found.content, tooLarge: found.content === null };
+        return { projectId, ...state, file: found.name, size: found.size, content: found.content, tooLarge: found.content === null };
       }
-      return { projectId, ...slice(files.map((f) => ({ name: f.name, size: f.size })), Number(args["limit"] ?? 50), Number(args["offset"] ?? 0)) };
+      return { projectId, ...state, ...slice(files.map((f) => ({ name: f.name, size: f.size })), Number(args["limit"] ?? 50), Number(args["offset"] ?? 0)) };
     },
   },
   {

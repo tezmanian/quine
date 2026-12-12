@@ -6,9 +6,10 @@ import { WorkerConcurrencyForm } from "@/components/worker-concurrency-form";
 import type { WorkerRow } from "@/lib/settings-page";
 import type { WorkerInfo } from "@/lib/worker-jobs";
 import type { WorkerNetInfo } from "@/lib/worker-net";
+import type { WorkerDiskInfo } from "@/lib/worker-disk";
 
 /** Seite „Worker“: je gemeldetem Worker eine Zeile mit Status, Plätzen, wirksamen Werten mit Quelle und den laufenden Jobs. */
-export async function WorkerList({ rows, infos, nets, assigned = {} }: { rows: WorkerRow[]; infos: WorkerInfo[]; nets: Record<string, WorkerNetInfo>; assigned?: Record<string, { id: string; name: string }[]> }) {
+export async function WorkerList({ rows, infos, nets, disks = {}, assigned = {} }: { rows: WorkerRow[]; infos: WorkerInfo[]; nets: Record<string, WorkerNetInfo>; disks?: Record<string, WorkerDiskInfo>; assigned?: Record<string, { id: string; name: string }[]> }) {
   const { t } = await getT();
   const reported = new Set(rows.map((r) => r.workerId));
   const silent = Object.keys(assigned).filter((id) => !reported.has(id) && (assigned[id]?.length ?? 0) > 0).sort();
@@ -34,6 +35,7 @@ export async function WorkerList({ rows, infos, nets, assigned = {} }: { rows: W
             <th scope="col" className="py-2 pr-4 font-medium">{t("workers.col.values")}</th>
             <th scope="col" className="py-2 pr-4 font-medium">{t("workers.col.jobs")}</th>
             <th scope="col" className="py-2 pr-4 font-medium">{t("workerAssignment.worker.col")}</th>
+            <th scope="col" className="py-2 pr-4 font-medium">{t("workers.col.disk")}</th>
             <th scope="col" className="py-2 font-medium">{t("workers.col.net")}</th>
           </tr>
         </thead>
@@ -95,6 +97,9 @@ export async function WorkerList({ rows, infos, nets, assigned = {} }: { rows: W
                     </p>
                   )}
                 </td>
+                <td className="py-2 pr-4" data-testid="worker-disk">
+                  <DiskCell disk={disks[w.workerId]} />
+                </td>
                 <td className="py-2" data-testid="worker-net">
                   <NetCell net={nets[w.workerId]} />
                 </td>
@@ -155,6 +160,27 @@ async function NetCell({ net }: { net: WorkerNetInfo | undefined }) {
       {net.hint && <p className="text-xs text-muted-foreground">{net.hint}</p>}
       {net.notChecked.length > 0 && <p className="text-xs text-muted-foreground">{t("net.notChecked", { hosts: net.notChecked.join(", ") })}</p>}
       {net.checkedAt && <p className="text-xs text-muted-foreground">{t("net.checkedAt", { at: net.checkedAt })}</p>}
+    </div>
+  );
+}
+
+/** Freier Platz eines Workers: je Ort eine Zeile, Warnung bei zu wenig Platz (der Worker holt dann keine Jobs), Zähler des Aufräumens. */
+async function DiskCell({ disk }: { disk: WorkerDiskInfo | undefined }) {
+  const { t } = await getT();
+  if (!disk || !disk.known) return <span className="text-muted-foreground">{t("disk.unknown")}</span>;
+  return (
+    <div className="space-y-1">
+      {disk.warning && (
+        <p className="font-medium text-destructive" data-testid="worker-disk-warning">
+          {disk.warning}
+        </p>
+      )}
+      {disk.lines.map((line) => (
+        <p key={line} className="text-xs">
+          {line}
+        </p>
+      ))}
+      {disk.cleanup && <p className="text-xs text-muted-foreground">{disk.cleanup}</p>}
     </div>
   );
 }

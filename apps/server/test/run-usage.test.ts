@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { AgentEvent, Logger } from "@quine/plugin-sdk";
-import { RunUsage, aggregate, stageOf, summarize, type RunUsageEntry } from "../src/run-usage.js";
+import { RunUsage, aggregate, aggregateByAgent, aggregateByRole, attribute, stageOf, summarize, windowStart, type RunUsageEntry } from "../src/run-usage.js";
 import { mcpSetup } from "./mcp-helpers.js";
 import { setup, tempDir } from "./helpers.js";
 
@@ -228,5 +228,73 @@ describe("Worker-API und Ansichten", () => {
     const detail = await m.call(t.token, "get_task", { taskId: task.id });
     expect(detail.body.data.task.usage).toMatchObject({ tokens: 9, costUsd: 0.09 });
     expect(detail.body.data.runs[0].usage).toMatchObject({ tokens: 9, stage: "plan" });
+  });
+});
+
+describe("Zuordnung je Agent und Rolle", () => {
+  const rec = (runId: string, over: Partial<RunUsageEntry> = {}): import("../src/run-usage.js").RunUsageRecord => ({ runId, taskId: "t1", projectId: "p1", stage: "build", at: "2026-12-10T10:00:00.000Z", ...over });
+  const refs: Record<string, import("../src/run-usage.js").RunAgentRef> = {
+    a: { projectId: "p1", role: "implementer", agentId: "dev", hash: "h1" },
+    b: { projectId: "p1", role: "implementer", agentId: "dev", hash: "h2" },
+    c: { projectId: "p1", role: "reviewer", agentId: "rev" },
+    d: { projectId: "p2", role: "implementer", agentId: "dev", hash: "h1" }, // anderes Projekt
+    e: { model: "x" } as never, // Version 1: ohne agentId
+  };
+  const lookup = (id: string) => refs[id];
+
+  it("ordnet über runId zu; fremdes Projekt, fehlender Eintrag und Eintrag ohne agentId bleiben unzugeordnet", () => {
+    const runs = attribute([rec("a"), rec("d"), rec("e"), rec("zz")], lookup);
+    expect(runs.map((r) => r.agentId)).toEqual(["dev", undefined, undefined, undefined]);
+  });
+
+  it("je Agent mit Hash, je Rolle und unassigned", () => {
+    const runs = attribute(
+      [rec("a", { tokens: 10, costUsd: 0.5 }), rec("b", { tokens: 20, costUsd: 0.25 }), rec("c", { tokens: 5 }), rec("d", { tokens: 99, costUsd: 9 }), rec("zz", { tokens: 1 })],
+      lookup,
+    );
+    const { byAgent, unassigned } = aggregateByAgent(runs);
+    expect(byAgent).toEqual([
+      { agentId: "dev", role: "implementer", runs: 2, tokens: 30, costUsd: 0.75, incomplete: false, byHash: { h1: { runs: 1, tokens: 10, costUsd: 0.5 }, h2: { runs: 1, tokens: 20, costUsd: 0.25 } } },
+      { agentId: "rev", role: "reviewer", runs: 1, tokens: 5, incomplete: true, byHash: {} },
+    ]);
+    expect("costUsd" in (byAgent[1] ?? {})).toBe(false); // kein Raten
+    expect(unassigned).toEqual({ runs: 2, tokens: 100, costUsd: 9, incomplete: true });
+    expect(aggregateByRole(runs)).toEqual([
+      { role: "implementer", runs: 2, tokens: 30, costUsd: 0.75, incomplete: false },
+      { role: "reviewer", runs: 1, tokens: 5, incomplete: true },
+    ]);
+  });
+
+  it("gemischte Läufe: Summe nur der bekannten Kosten, incomplete", () => {
+    const runs = attribute([rec("a", { tokens: 10, costUsd: 1 }), rec("b", { tokens: 7 })], lookup);
+    expect(aggregateByAgent(runs).byAgent[0]).toMatchObject({ runs: 2, tokens: 17, costUsd: 1, incomplete: true });
+  });
+
+  it("from/to wirken auf Agent und Rolle", () => {
+    const runs = attribute([rec("a", { tokens: 1, at: "2026-12-01T00:00:00Z" }), rec("b", { tokens: 2, at: "2026-12-10T00:00:00Z" })], lookup);
+    expect(aggregateByAgent(runs, { from: "2026-12-05" }).byAgent[0]).toMatchObject({ runs: 1, tokens: 2 });
+    expect(aggregateByRole(runs, { to: "2026-12-05" })[0]).toMatchObject({ runs: 1, tokens: 1 });
+  });
+
+  it("Zeitfenster: 30 Tage einschließlich heute", () => {
+    const start = windowStart(new Date("2026-12-11T10:00:00Z"));
+    expect(start).toBe("2026-11-12");
+    const runs = attribute([rec("a", { tokens: 1, at: "2026-11-11T23:59:59Z" }), rec("b", { tokens: 2, at: "2026-11-12T00:00:00Z" })], lookup);
+    expect(aggregateByAgent(runs, { from: start }).byAgent[0]).toMatchObject({ runs: 1, tokens: 2 });
+  });
+});
+
+describe("RunUsage: runIds und removeRuns", () => {
+  it("entfernt Einträge, ignoriert unbekannte IDs, lässt andere stehen; Neustart liest den bereinigten Stand", async () => {
+    const dir = tempDir();
+    const u = make(dir);
+    for (const id of ["r1", "r2", "r3"]) await u.record(id, ctx, [usage({ tokens: 1 })]);
+    expect((await u.runIds()).sort()).toEqual(["r1", "r2", "r3"]);
+    expect(await u.removeRuns(new Set(["r1", "nix"]))).toBe(1);
+    expect(await u.removeRuns(new Set(["nix"]))).toBe(0);
+    const again = make(dir);
+    expect((await again.runIds()).sort()).toEqual(["r2", "r3"]);
+    expect(await again.get("r1")).toBeUndefined();
+    expect(await again.get("r2")).toBeDefined();
   });
 });

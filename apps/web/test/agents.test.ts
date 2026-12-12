@@ -8,6 +8,7 @@ import {
   focusRequired,
   groupKind,
   hasUsage,
+  historyLine,
   isCustomized,
   isLegacyAgentSetting,
   moveAgent,
@@ -20,7 +21,8 @@ import {
   visibleFields,
   withoutLegacyAgentSettings,
 } from "@/lib/agents";
-import type { AgentFields, AgentRoleId, AgentView } from "@/lib/types";
+import type { AgentFields, AgentHistoryEntry, AgentRoleId, AgentView } from "@/lib/types";
+import { ctxDe, ctxEn } from "./helpers/i18n";
 
 const base: AgentFields = { name: "Standard", plugin: "claude-code", model: "", effort: "", focus: "", prompt: "", skills: "all", invokeSkills: false, subagents: "off", maxSubagents: 3, enabled: true };
 const defaults = Object.fromEntries(["planner", "plan-critic", "answerer", "implementer", "ci-fixer", "conflict-resolver", "reviewer", "learner"].map((r) => [r, { ...base, name: r }])) as Record<AgentRoleId, AgentFields>;
@@ -216,5 +218,29 @@ describe("Kosten und alte Einstellungen", () => {
 
   it("entriesOf lässt die Liste unverändert, nur Überschreibungen", () => {
     expect(entriesOf([agent("a", "planner", { overridden: ["model"], model: "m" }), agent("b", "reviewer")])).toEqual([{ id: "a", role: "planner", model: "m" }, { id: "b", role: "reviewer" }]);
+  });
+});
+
+describe("historyLine (Verlauf eines Agenten)", () => {
+  const e = (over: Partial<AgentHistoryEntry>): AgentHistoryEntry => ({ action: "set", by: "Ada", byId: "u1", at: "2026-12-11T14:03:00.000Z", ...over });
+
+  it("neuer Eintrag: Feld, alt → neu", () => {
+    const line = historyLine(e({ field: "prompt", old: "alt…", new: "neu…" }), ctxDe);
+    expect(line).toContain("Ada");
+    expect(line).toContain("Zusatz-Prompt: „alt…“ → „neu…“");
+    expect(historyLine(e({ field: "prompt", old: "a", new: "b" }), ctxEn)).toContain("Additional prompt: “a” → “b”");
+  });
+  it("leere Werte heißen leer, fehlende Werte nicht angezeigt", () => {
+    expect(historyLine(e({ field: "focus", old: "", new: "x" }), ctxDe)).toContain("leer → „x“");
+    expect(historyLine(e({ field: "focus", old: "a", new: "" }), ctxEn)).toContain("“a” → empty");
+    expect(historyLine(e({ field: "prompt", length: 40 }), ctxDe)).toContain("nicht angezeigt → nicht angezeigt");
+  });
+  it("Zurücksetzen nennt den alten Wert", () => {
+    expect(historyLine(e({ action: "reset", field: "model", old: "opus" }), ctxDe)).toContain("zurück auf Standard (war: „opus“)");
+  });
+  it("alte Einträge ohne Feld: nur Länge bzw. entfernt", () => {
+    expect(historyLine(e({ length: 123 }), ctxDe)).toContain("geändert (Prompt, 123 Zeichen)");
+    expect(historyLine(e({ action: "reset" }), ctxEn)).toContain("removed or reset");
+    expect(historyLine(e({}), ctxDe)).toContain("geändert");
   });
 });

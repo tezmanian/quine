@@ -651,3 +651,52 @@ describe("Rückfall beim Image-Bau", () => {
     expect(line).not.toContain("tok@");
   });
 });
+
+describe("pruneOldImages", () => {
+  const imageHandler = (labels: Record<string, string>, used: string[] = []) => (args: string[]) => {
+    if (args[0] === "image" && args[1] === "ls") return { stdout: `${Object.keys(labels).join("\n")}\n` };
+    if (args[0] === "image" && args[1] === "inspect") return { stdout: `${labels[args[args.length - 1] as string] ?? ""}\n` };
+    if (args[0] === "ps") return { stdout: used.includes((args.find((a) => a.startsWith("ancestor=")) ?? "").slice(9)) ? "abc\n" : "" };
+    return undefined;
+  };
+
+  it("entfernt nur veraltete, ungenutzte Images mit Label, ohne -f", async () => {
+    const old = String(Number(IMAGE_REVISION) - 1);
+    const { provider, calls } = await setupProvider({ handler: imageHandler({ "sha256:alt": old, "sha256:aktuell": IMAGE_REVISION, "sha256:benutzt": old, "sha256:fremd": "" }, ["sha256:benutzt"]) });
+    expect(await provider.pruneOldImages()).toEqual(["sha256:alt"]);
+    const removals = calls.filter((c) => c[0] === "image" && c[1] === "rm");
+    expect(removals).toEqual([["image", "rm", "sha256:alt"]]);
+    expect(removals.flat()).not.toContain("-f");
+  });
+
+  it("scheitert docker, wird nichts entfernt", async () => {
+    const { provider, calls } = await setupProvider({ handler: (a) => (a[0] === "image" && a[1] === "ls" ? { code: 1 } : undefined) });
+    expect(await provider.pruneOldImages()).toEqual([]);
+    expect(calls.some((c) => c[1] === "rm")).toBe(false);
+  });
+});
+
+describe("diskUsage", () => {
+  it("misst Arbeitsordner und Docker-Datenordner; fehlende Orte fehlen", async () => {
+    const root = tempDir("quine-sbx-root-");
+    const { provider, workDir } = await setupProvider({ handler: (a) => (a[0] === "info" ? { stdout: `${root}\n` } : undefined) });
+    const withFake = new DockerSandboxProvider(resolveConfig({ workDir }), {
+      runner: async () => ({ code: 0, stdout: `${root}\n`, stderr: "", timedOut: false }),
+      statfs: async (p) => (p === root ? { bsize: 10, blocks: 100, bavail: 25 } : { bsize: 10, blocks: 200, bavail: 100 }),
+    });
+    const usage = await withFake.diskUsage();
+    expect(usage.map((u) => [u.label, u.freeBytes, u.totalBytes])).toEqual([["data", 1000, 2000], ["docker", 250, 1000]]);
+    void provider;
+  });
+
+  it("Fehler von docker info oder statfs lassen den Ort weg, ohne zu werfen", async () => {
+    const { workDir } = await setupProvider();
+    const p = new DockerSandboxProvider(resolveConfig({ workDir }), {
+      runner: async () => ({ code: 1, stdout: "", stderr: "x", timedOut: false }),
+      statfs: async () => {
+        throw new Error("kaputt");
+      },
+    });
+    expect(await p.diskUsage()).toEqual([]);
+  });
+});

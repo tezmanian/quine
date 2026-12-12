@@ -9,6 +9,7 @@ import { LOCALE_COOKIE, isLocale } from "@/i18n/locales";
 import { errorText, type Params } from "@/i18n/translate";
 import { fieldsFromSchema, parseFormValues, unknownKeys, type FormValues } from "@/lib/config-form";
 import { bulkSummary, selectedIds } from "@/lib/archive";
+import { isProjectRoleName } from "@/lib/members";
 import { pausePatch } from "@/lib/pause";
 import { createProjectBody, updateProjectBody } from "@/lib/project-form";
 import { patchFromForm, resetPatch } from "@/lib/settings-form";
@@ -240,7 +241,7 @@ export async function updateUserAction(_prev: ActionState | undefined, form: For
   const patch: { role?: UserRoleName; disabled?: boolean } = {};
   const role = text(form, "role");
   if (role !== "") {
-    if (role !== "viewer" && role !== "member" && role !== "admin") return { ok: false, error: await tr("actions.unknownRole") };
+    if (role !== "viewer" && role !== "member" && role !== "maintainer" && role !== "admin") return { ok: false, error: await tr("actions.unknownRole") };
     patch.role = role;
   }
   const disabled = text(form, "disabled");
@@ -253,6 +254,52 @@ export async function updateUserAction(_prev: ActionState | undefined, form: For
   }
   revalidatePath("/admin/users");
   return { ok: true, message: patch.disabled === true ? await tr("actions.userDisabled") : patch.disabled === false ? await tr("actions.userEnabled") : await tr("actions.roleChanged") };
+}
+
+/**
+ * Projektrolle eines Benutzers setzen (Entscheidung 0038, Baustein B). Ohne `role` (Auswahl „Standard“) wird der Eintrag entfernt, es gilt
+ * wieder die globale Rolle. Die Obergrenze und den Schutz der Admins prüft der Server (403 `role_too_high`, 409 `admin_has_all_rights`).
+ */
+export async function setMemberRoleAction(_prev: ActionState | undefined, form: FormData): Promise<ActionState> {
+  const projectId = text(form, "projectId");
+  const userId = text(form, "userId");
+  const role = text(form, "role");
+  if (projectId === "") return { ok: false, error: await tr("actions.projectMissing") };
+  if (userId === "" || (role !== "" && !isProjectRoleName(role))) return { ok: false, error: await tr("members.actions.invalid") };
+  try {
+    if (role === "") await api.removeProjectMember(projectId, userId);
+    else await api.setProjectMemberRole(projectId, userId, role as Parameters<typeof api.setProjectMemberRole>[2]);
+  } catch (error) {
+    return await fail(error);
+  }
+  revalidatePath(`/projects/${projectId}`);
+  return { ok: true, message: await tr(role === "" ? "members.actions.removed" : "members.actions.saved") };
+}
+
+/** Projektrolle entfernen: Es gilt wieder die globale Rolle. */
+export async function removeMemberAction(_prev: ActionState | undefined, form: FormData): Promise<ActionState> {
+  const projectId = text(form, "projectId");
+  const userId = text(form, "userId");
+  if (projectId === "") return { ok: false, error: await tr("actions.projectMissing") };
+  if (userId === "") return { ok: false, error: await tr("members.actions.invalid") };
+  try {
+    await api.removeProjectMember(projectId, userId);
+  } catch (error) {
+    return await fail(error);
+  }
+  revalidatePath(`/projects/${projectId}`);
+  return { ok: true, message: await tr("members.actions.removed") };
+}
+
+/** Hinweis zur Übernahme member → maintainer quittieren (nur admin; der Server prüft). */
+export async function ackRoleMigrationAction(): Promise<ActionState> {
+  try {
+    await api.ackRoleMigration();
+  } catch (error) {
+    return await fail(error);
+  }
+  revalidatePath("/", "layout");
+  return { ok: true, message: await tr("members.migration.acked") };
 }
 
 /** Eigenes Passwort ändern (Entscheidung 0023); danach bleibt nur diese Sitzung, alle anderen sind beendet. */
@@ -275,7 +322,7 @@ export async function createLocalUserAction(_prev: ActionState | undefined, form
   const displayName = text(form, "displayName").trim();
   const role = text(form, "role");
   if (login === "") return { ok: false, error: await tr("actions.needLogin") };
-  if (role !== "viewer" && role !== "member" && role !== "admin") return { ok: false, error: await tr("actions.unknownRole") };
+  if (role !== "viewer" && role !== "member" && role !== "maintainer" && role !== "admin") return { ok: false, error: await tr("actions.unknownRole") };
   let result;
   try {
     result = await api.createLocalUser({ login, ...(displayName === "" ? {} : { displayName }), role });
@@ -557,6 +604,17 @@ async function ignoredNote(ignored: { agentId: string; field: string; reason: st
 
 const agentsPath = (projectId: string): string => `/projects/${projectId}`;
 
+/** Fehler einer Agenten-Aktion; bei gleichzeitiger Änderung (409 `agents_changed`) eigener Text, und die Seite lädt den neuen Stand samt Version */
+async function agentFail(error: unknown, paths: string[]): Promise<ActionState> {
+  if (error instanceof ServerError && error.status === 409 && error.code === "agents_changed") {
+    for (const p of paths) revalidatePath(p);
+    return { ok: false, error: await tr("agents.actions.changed") };
+  }
+  return await fail(error);
+}
+/** Version, mit der das Formular angezeigt wurde (verstecktes Feld `version`); leer = ohne Prüfung */
+const formVersion = (form: FormData): string | undefined => text(form, "version").trim() || undefined;
+
 /**
  * Speichert einen Agenten des Projekts (Feld `agentId`, `new` für einen neuen). Es gehen nur Felder zum Server, die vom Standard
  * der Rolle abweichen (gleich dem Standard = Überschreibung entfällt); vom Plugin nicht unterstützte Felder fallen weg.
@@ -585,12 +643,12 @@ export async function saveAgentAction(_prev: ActionState | undefined, form: Form
     const vis = fieldVisibility(capabilitiesOf(plugins, plugin));
     const hidden = AGENT_FIELDS.filter((f) => !visibleFields(vis).includes(f));
     const entry = entryFromForm({ id, role, defaults: view.defaults[role], values, ...(current ? { current } : {}), unsupported: hidden });
-    const result = isNew ? await api.addProjectAgent(projectId, { agent: entry }) : await api.putProjectAgents(projectId, entriesOf(view.agents).map((e) => (e.id === id ? entry : e)));
+    const result = isNew ? await api.addProjectAgent(projectId, { agent: entry }) : await api.putProjectAgents(projectId, entriesOf(view.agents).map((e) => (e.id === id ? entry : e)), formVersion(form));
     if (isNew) createdId = id;
     revalidatePath(agentsPath(projectId));
     if (!createdId) return { ok: true, message: `${await tr("agents.actions.saved")}${await ignoredNote(result.ignored)}` };
   } catch (error) {
-    return await fail(error);
+    return await agentFail(error, [agentsPath(projectId)]);
   }
   redirect(`/projects/${encodeURIComponent(projectId)}?tab=agents&agent=${encodeURIComponent(createdId)}`);
 }
@@ -635,9 +693,9 @@ export async function arrangeAgentAction(_prev: ActionState | undefined, form: F
     const direction = text(form, "direction");
     const next = direction === "up" || direction === "down" ? moveAgent(view.agents, agentId, direction) : setEnabled(view.agents, agentId, text(form, "enabled") === "true", view.defaults);
     if (!next) return { ok: false, error: await tr("agents.actions.cannotMove") };
-    await api.putProjectAgents(projectId, next);
+    await api.putProjectAgents(projectId, next, formVersion(form));
   } catch (error) {
-    return await fail(error);
+    return await agentFail(error, [agentsPath(projectId)]);
   }
   revalidatePath(agentsPath(projectId));
   return { ok: true, message: await tr("agents.actions.saved") };
@@ -673,11 +731,11 @@ export async function saveAgentDefaultsAction(_prev: ActionState | undefined, fo
     return { ok: false, error: Object.values(fieldErrors).join(" "), fieldErrors };
   }
   try {
-    const result = await api.putAgentDefaults({ [role]: values });
+    const result = await api.putAgentDefaults({ [role]: values }, formVersion(form));
     revalidatePath("/admin/agents");
     revalidatePath("/projects/[id]", "page");
     return { ok: true, message: `${await tr("agents.actions.defaultsSaved")}${await ignoredNote(result.ignored)}` };
   } catch (error) {
-    return await fail(error);
+    return await agentFail(error, ["/admin/agents"]);
   }
 }

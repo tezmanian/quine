@@ -111,6 +111,11 @@ export class RunAgentStore {
     return entry ? { ...entry } : {};
   }
 
+  /** Alle Einträge je Lauf-ID (nur lesend, ohne Prompttext) */
+  entries(): Record<Id, RunAgentEntry> {
+    return Object.fromEntries(Object.entries(this.state?.runs ?? {}).map(([id, e]) => [id, { ...e }]));
+  }
+
   /** Merkt die Werte des Laufs (überschreibt: eine Fortsetzung nach Pause kann andere Werte haben). Leer: Eintrag entfällt. */
   async set(runId: Id, options: RunAgentEntry): Promise<void> {
     const empty = Object.keys(options).length === 0;
@@ -120,6 +125,37 @@ export class RunAgentStore {
       else s.runs[runId] = { ...options };
       return JSON.stringify(s.runs[runId] ?? null) !== before;
     });
+  }
+
+  /** Entfernt den Eintrag des Laufs (Aufbewahrung); `true`, wenn es einen gab. */
+  async remove(runId: Id): Promise<boolean> {
+    let had = false;
+    await this.mutate((s) => {
+      had = s.runs[runId] !== undefined;
+      delete s.runs[runId];
+      return had;
+    });
+    return had;
+  }
+
+  /** Lauf-IDs mit Eintrag (Bereinigung, `RunStateFile`) */
+  runIds(): string[] {
+    return Object.keys(this.state?.runs ?? {});
+  }
+
+  /** Entfernt die Einträge der Läufe in einem einzigen Schreiben (nur wenn etwas entfällt); Rückgabe: Anzahl. Unbekannte IDs zählen nicht. */
+  async removeRuns(ids: ReadonlySet<string>): Promise<number> {
+    let count = 0;
+    await this.mutate((s) => {
+      count = 0;
+      for (const id of ids) {
+        if (s.runs[id] === undefined) continue;
+        delete s.runs[id];
+        count += 1;
+      }
+      return count > 0;
+    });
+    return count;
   }
 
   private async read(): Promise<State> {

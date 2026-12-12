@@ -1,5 +1,6 @@
 import type { AgentAdapter, AgentEvent, AgentTask, Logger, SandboxProvider, ScmProvider, Workspace } from "@quine/plugin-sdk";
 import { describeAgent, describeAgentOptions, effectiveAgentOptions } from "./agent-options.js";
+import { DESTROY_RETRY_MS, destroyWithRetry, type SandboxRegistry } from "./janitor.js";
 import { HttpError, isTransient, type ActiveRuleInfo, type ClaimResponse, type ClaimResult, type CompleteResult, type RunningJobInfo, type ServerApi } from "./api.js";
 import type { WorkerConfig } from "./config.js";
 import { MAX_CHANGED_FILES, changedFiles } from "./git-status.js";
@@ -52,6 +53,8 @@ export interface JobDeps {
   /** Hosts, die die Sandbox erreichen darf: `permissionsOf(agent-plugin).network` plus Zusatz des Betreibers */
   networkAllow: readonly string[];
   log: Logger;
+  /** Sandboxes dieses Workers (Janitor und Wiederholung von `destroy`); ohne Angabe nur der einfache Ablauf */
+  sandboxes?: SandboxRegistry;
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
   /**
    * Aktuelles Zeitlimit eines Agent-Laufs in ms (`agent.timeoutMs`). Es wird beim Start des Agents gelesen und gilt für diesen
@@ -274,12 +277,14 @@ export class JobRun {
       const repoUrl = await this.deps.scm.cloneUrl(project.repoUrl);
       // Zugangsdaten für Git: nur für den Klon auf dem Host (gitEnv) und später den Push; nie in den Container.
       this.auth = (await this.deps.scm.gitAuth(project.repoUrl)).env;
-      ws = await sandbox.create({
-        repoUrl,
-        branch: branchFor(task.id),
-        networkAllow: [...this.deps.networkAllow],
-        gitEnv: this.auth,
-      });
+      const createWorkspace = () =>
+        sandbox.create({
+          repoUrl,
+          branch: branchFor(task.id),
+          networkAllow: [...this.deps.networkAllow],
+          gitEnv: this.auth,
+        });
+      ws = await (this.deps.sandboxes ? this.deps.sandboxes.track(createWorkspace) : createWorkspace());
       if (this.cancelReason === undefined && this.result.claim.learner !== undefined) {
         done = await this.runLearner(ws, this.result.claim.learner);
       } else if (this.cancelReason === undefined && this.result.claim.answerer !== undefined) {
@@ -332,7 +337,7 @@ export class JobRun {
             conflictFix && merge?.start.kind === "merge"
               ? conflictPrompt(task, plans, conflictFix, merge.start.conflicts, undefined, mode, setup, roleParts, { files: merge.start.deleted, mergeBase: merge.start.mergeBase, base: merge.base })
               : promptFor(phase, task, plans, resumed, fix, this.result.claim.decisions, this.result.claim.review, mode, setup, e2e, roleParts, this.planReviewInfo(), this.result.claim.revision, this.result.claim.clarification);
-          if (conflictFix && merge?.start.kind === "merge") this.sender.push({ type: "message", text: `Konflikte: ${merge.start.conflicts.length} ${merge.start.conflicts.length === 1 ? "Konfliktdatei" : "Konfliktdateien"}, der Agent löst die Konfliktstellen${merge.start.deleted.length > 0 ? ` (davon ${merge.start.deleted.length} modify/delete: auf ${merge.base} gelöscht, Änderung muss in die verschobenen Dateien)` : ""}` });
+          if (conflictFix && merge?.start.kind === "merge") this.sender.push({ type: "message", text: `Konflikte: ${merge.start.conflicts.length} ${merge.start.conflicts.length === 1 ? "Konfliktdatei" : "Konfliktdateien"}, der Agent löst die Konfliktstellen${merge.start.deleted.length > 0 ? ` (davon ${merge.start.deleted.length} modify/delete: ${[merge.start.deleted.filter((d) => d.deletedBy === "main").length > 0 ? `auf ${merge.base} gelöscht, Änderung muss in die verschobenen Dateien` : "", merge.start.deleted.filter((d) => d.deletedBy === "pr").length > 0 ? "vom PR gelöscht, Änderungen von main prüfen" : ""].filter((t) => t !== "").join("; ")})` : ""}` });
           done = await this.runAgent(prompt, agentWs);
           if (enforce && done?.ok === true && this.cancelReason === undefined && !this.limit) done = await this.enforceChecks(ws, agentWs, done, checks);
         }
@@ -357,7 +362,11 @@ export class JobRun {
       if (!agentFinished) await agent.cancel(run.id).catch(() => undefined);
       await this.sender.flush().catch(() => undefined);
       this.sender.close();
-      if (ws) await sandbox.destroy(ws.id).catch((error: unknown) => log.error("Sandbox konnte nicht entfernt werden", { sandbox: ws?.id, message: firstLine(describeError(error)) }));
+      if (ws) {
+        // Scheitert `destroy`, folgt einmal nach 5 min ein zweiter Versuch (destroyWithRetry); danach räumt der Janitor auf.
+        await destroyWithRetry(sandbox, ws.id, log, DESTROY_RETRY_MS, this.deps.sandboxes?.timers);
+        this.deps.sandboxes?.release(ws.id);
+      }
     }
     log.info("Job beendet", { jobId: job.id, ergebnis: outcome.kind });
     return outcome;
@@ -1300,8 +1309,10 @@ export class JobRun {
     const files = start.conflicts.map((p) => p.replace(/[\u0000-\u001f\u007f]/g, "?").slice(0, 300)).slice(0, 50);
     const clip = (text: string, max: number): string => text.replace(/[\u0000-\u001f\u007f]/g, "?").slice(0, max);
     const unresolved = (rawReason: string): CompleteResult => {
-      const mdFiles = start.deleted.slice(0, 3).map((d) => `${clip(d.path, 150)}${d.commit !== "" ? ` (gelöscht in ${clip(d.commit, 12)}: ${clip(d.subject, 80)})` : ""}`);
-      const reason = mdFiles.length > 0 ? `${rawReason} [Konflikttyp modify/delete, auf ${clip(base, 50)} gelöscht: ${mdFiles.join("; ")}]` : rawReason;
+      const mdText = (by: "main" | "pr"): string =>
+        start.deleted.filter((d) => d.deletedBy === by).slice(0, 3).map((d) => `${clip(d.path, 150)}${d.commit !== "" ? ` (gelöscht in ${clip(d.commit, 12)}: ${clip(d.subject, 80)})` : ""}`).join("; ");
+      const mdParts = [mdText("main") !== "" ? `auf ${clip(base, 50)} gelöscht: ${mdText("main")}` : "", mdText("pr") !== "" ? `vom PR gelöscht (DU), auf ${clip(base, 50)} geändert: ${mdText("pr")}` : ""].filter((t) => t !== "");
+      const reason = mdParts.length > 0 ? `${rawReason} [Konflikttyp modify/delete, ${mdParts.join("; ")}]` : rawReason;
       this.sender.push({ type: "message", text: `Konflikte nicht gelöst: ${this.scrub(reason).slice(0, 300)}` });
       return { summary: done.summary, fixOutcome: { kind: "unresolved", files, reason: this.scrub(reason).slice(0, 500) } };
     };

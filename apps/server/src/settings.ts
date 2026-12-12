@@ -5,7 +5,7 @@ import { z } from "zod";
 import type { Id, Logger } from "@quine/plugin-sdk";
 import type { Actor } from "./auth.js";
 import { ApiError } from "./errors.js";
-import { HISTORY_KEY_PREFIX, type HistoryEntry, type SettingsHistory } from "./settings-history.js";
+import { HISTORY_KEY_PREFIX, clipHistoryValue, type HistoryEntry, type SettingsHistory } from "./settings-history.js";
 
 /**
  * Einstellungen in der Web-UI (Entscheidung 0019, Baustein B; Register: Entscheidung 0021, Baustein A).
@@ -102,6 +102,7 @@ export const SECTIONS: readonly SettingsSectionDef[] = [
       "Gilt für alle Worker; Änderungen wirken ohne Neustart (der Worker fragt mindestens jede Minute und vor jedem Abholen eines Jobs). Die Zahl gleichzeitiger Jobs stellst du je Worker auf der Seite „Worker“ ein.",
   },
   { id: "snapshot", title: "Sicherung", description: "Zwischenstände laufender Aufgaben sichern, damit nach einem Abbruch nichts verloren geht. Übrig gebliebene Sicherungs-Branches räumt Quine nach einer Frist täglich auf." },
+  { id: "runs", title: "Aufbewahrung der Läufe", description: "Wie lange Quine den Verlauf (Log), den Patch und die Dateieinträge abgeschlossener Läufe behält. Die Lauf-Zeile in der Datenbank bleibt; ein täglicher Abgleich löscht nur die Dateien." },
   { id: "checks", title: "Prüfungen vor dem Push", description: "Ob und wie streng Tests und Typecheck vor dem Push laufen (lokal in der Sandbox statt erst in der CI)." },
   { id: "sandbox", title: "Vorbereitung der Sandbox", description: "Ein Befehl, der vor dem Agent in der Sandbox läuft, z. B. um Abhängigkeiten zu installieren." },
   { id: "ci", title: "CI und Reparatur", description: "Wie Quine mit roter CI im eigenen Pull Request umgeht (Entscheidung 0022)." },
@@ -385,6 +386,45 @@ export const REGISTRY: readonly SettingDef[] = [
     description: "An: Quine löscht Sicherungs-Branches quine-wip/* nach der Frist (einmal nach dem Start, dann alle 24 Stunden). Aus: Quine löscht nie einen Branch; der Patch gescheiterter Läufe liegt ohnehin beim Server.",
     section: "snapshot",
     messages: { bool: "snapshot.cleanup muss true oder false sein" },
+  }),
+  intSetting({
+    key: "runs.retentionDays",
+    scope: "both",
+    min: 1,
+    max: 3650,
+    default: 90,
+    label: "Lauf-Verlauf behalten (Tage)",
+    description:
+      "Quine löscht Verlauf, Patch und Dateieinträge eines Laufs erst, wenn seine Aufgabe so viele Tage erledigt, abgebrochen oder abgelehnt ist. Die Lauf-Zeile bleibt, die Ansicht zeigt „Verlauf gelöscht“. Läufe in Arbeit und Aufgaben in Prüfung bleiben immer.",
+    unit: "count",
+    section: "runs",
+    messages: { int: "runs.retentionDays muss eine ganze Zahl (Tage) sein", min: "runs.retentionDays muss mindestens 1 sein", max: "runs.retentionDays darf höchstens 3650 sein" },
+  }),
+  intSetting({
+    key: "runs.retentionDaysFailed",
+    scope: "both",
+    min: 1,
+    max: 3650,
+    default: 30,
+    label: "Lauf-Verlauf gescheiterter Aufgaben behalten (Tage)",
+    description: "Wie „Lauf-Verlauf behalten“, aber für gescheiterte Aufgaben. Ein Neustart der Aufgabe beginnt die Frist neu.",
+    unit: "count",
+    section: "runs",
+    messages: { int: "runs.retentionDaysFailed muss eine ganze Zahl (Tage) sein", min: "runs.retentionDaysFailed muss mindestens 1 sein", max: "runs.retentionDaysFailed darf höchstens 3650 sein" },
+  }),
+  intSetting({
+    key: "runs.maxTotalMb",
+    scope: "global",
+    min: 0,
+    max: 10_000_000,
+    default: 5120,
+    label: "Obergrenze des Ordners runs/ (MB)",
+    description:
+      "Ist der Ordner mit den Lauf-Dateien größer, löscht Quine die ältesten abgeschlossenen Läufe zuerst, bis er darunter liegt, und warnt im Log. Läufe in Arbeit bleiben immer. 0 schaltet die Obergrenze aus.",
+    unit: "count",
+    section: "runs",
+    zeroMeansOff: true,
+    messages: { int: "runs.maxTotalMb muss eine ganze Zahl (Megabyte) sein", min: "runs.maxTotalMb darf nicht negativ sein (0 = aus)", max: "runs.maxTotalMb darf höchstens 10000000 sein" },
   }),
   choiceSetting({
     key: "checks.mode",
@@ -1219,6 +1259,38 @@ const sandboxNetSchema = z
   })
   .strict();
 export type SandboxNetReport = z.infer<typeof sandboxNetSchema>;
+/** Freier Platz des Workers: nur Labels (`docker`/`data`), keine Pfade (additiv; ältere Worker melden ihn nicht) */
+export const MAX_DISK_ENTRIES = 10;
+const diskReportSchema = z
+  .object({
+    entries: z
+      .array(
+        z
+          .object({
+            label: z.string().min(1).max(40),
+            freeBytes: z.number().finite().min(0),
+            totalBytes: z.number().finite().min(0),
+            freePercent: z.number().finite().min(0).max(100),
+          })
+          .strict(),
+      )
+      .max(MAX_DISK_ENTRIES),
+    /** Nimmt der Worker neue Jobs an? `false` = Platz unter der Grenze */
+    accepting: z.boolean(),
+    /** Grenze in Prozent frei (0 = Prüfung aus) */
+    minFreePercent: z.number().finite().min(0).max(100).optional(),
+  })
+  .strict();
+export type DiskReport = z.infer<typeof diskReportSchema>;
+const sandboxCleanupSchema = z
+  .object({
+    removedTotal: z.number().int().min(0),
+    failedTotal: z.number().int().min(0),
+    /** ISO-Zeit des letzten Laufs (fehlt, solange keiner lief) */
+    lastSweepAt: z.string().min(1).max(40).optional(),
+  })
+  .strict();
+export type SandboxCleanupReport = z.infer<typeof sandboxCleanupSchema>;
 export const workerReportSchema = z
   .object({
     workerId: z.string().trim().min(1).max(100).default("worker"),
@@ -1233,6 +1305,10 @@ export const workerReportSchema = z
     jobs: z.array(runningJobSchema).max(MAX_REPORTED_JOBS).optional(),
     /** Ergebnis des Selbsttests des Sandbox-Netzes (optional; ältere Worker melden es nicht) */
     sandboxNet: sandboxNetSchema.optional(),
+    /** Freier Platz und Annahme neuer Jobs (optional; ältere Worker melden es nicht) */
+    disk: diskReportSchema.optional(),
+    /** Zähler des Aufräumens verwaister Sandboxes (optional) */
+    sandboxCleanup: sandboxCleanupSchema.optional(),
     /** Build-Commit des Workers (7 bis 40 Hexzeichen; optional, ältere Worker melden ihn nicht) */
     buildSha: z.string().regex(/^[0-9a-f]{7,40}$/i).optional(),
   })
@@ -1249,6 +1325,10 @@ export interface WorkerSettingsView {
   jobs: RunningJob[];
   /** Letztes Ergebnis des Selbsttests des Sandbox-Netzes (fehlt, solange der Worker keins gemeldet hat) */
   sandboxNet?: SandboxNetReport;
+  /** Freier Platz laut letzter Meldung (fehlt bei älteren Workern) */
+  disk?: DiskReport;
+  /** Zähler des Aufräumens verwaister Sandboxes (fehlt bei älteren Workern) */
+  sandboxCleanup?: SandboxCleanupReport;
   /** Build-Commit laut Meldung (fehlt bei älteren Workern oder unbekanntem Stand) */
   buildSha?: string;
   /** In der UI für diesen Worker gesetzte Kapazität (`null` = nicht gesetzt; dann gilt Umgebung/Datei, sonst 1) */
@@ -1313,6 +1393,17 @@ export const WORKER_REPORT_TTL_MS = 60 * 60_000;
 const SAFE_PROJECT_ID = /^[A-Za-z0-9_-]{1,100}$/;
 
 const issueDetails = (error: z.ZodError): string[] => error.issues.map((i) => `${i.path.join(".") || "(Wurzel)"}: ${i.message}`);
+
+/** Höchstzahl Verlaufseinträge je Speichern der Agenten */
+const MAX_AGENT_CHANGES = 100;
+export interface AgentChange {
+  agentId: string;
+  action: "set" | "reset";
+  field?: string;
+  old?: string;
+  new?: string;
+  promptLength?: number;
+}
 
 export class SettingsService {
   private readonly path: string;
@@ -1471,7 +1562,7 @@ export class SettingsService {
    */
   async report(input: WorkerReport): Promise<WorkerSettingsReply> {
     await this.load();
-    this.reports.set(input.workerId, { workerId: input.workerId, reportedAt: this.now().toISOString(), effective: input.effective, jobs: input.jobs ?? [], ...(input.sandboxNet ? { sandboxNet: input.sandboxNet } : {}), ...(input.buildSha ? { buildSha: input.buildSha.toLowerCase() } : {}) });
+    this.reports.set(input.workerId, { workerId: input.workerId, reportedAt: this.now().toISOString(), effective: input.effective, jobs: input.jobs ?? [], ...(input.sandboxNet ? { sandboxNet: input.sandboxNet } : {}), ...(input.disk ? { disk: input.disk } : {}), ...(input.sandboxCleanup ? { sandboxCleanup: input.sandboxCleanup } : {}), ...(input.buildSha ? { buildSha: input.buildSha.toLowerCase() } : {}) });
     await this.adoptForReporter(input.workerId);
     return this.forWorker(input.workerId);
   }
@@ -1646,12 +1737,33 @@ export class SettingsService {
 
   /** Verlauf eines Projekts (neueste zuerst); ohne Verlauf leer. */
   async historyOf(projectId: Id): Promise<HistoryEntry[]> {
-    return (await this.history?.list(projectId)) ?? [];
+    // Texte der Agenten-Einträge liefert nur `agentHistoryOf` (strengeres Recht)
+    return ((await this.history?.list(projectId)) ?? []).map(({ field: _f, old: _o, new: _n, ...rest }) => rest);
   }
 
-  /** Trägt Änderungen an den Agenten eines Projekts in den Verlauf ein (Schlüssel `agents:<id>`, nie ein Text, nur Länge des Prompts). */
-  async recordAgentChanges(projectId: Id, changes: { agentId: string; action: "set" | "reset"; promptLength?: number }[], actor: Actor | undefined): Promise<void> {
-    await this.recordHistory({ [projectId]: changes.map((c) => ({ key: `agents:${c.agentId}`, action: c.action, ...(c.promptLength === undefined ? {} : { length: c.promptLength }), by: "", byId: "", at: "" })) }, actor);
+  /** Verlauf der Agenten eines Projekts (Schlüssel `agents:<id>`), neueste zuerst; `agentId` filtert auf einen Agenten. */
+  async agentHistoryOf(projectId: Id, agentId?: string): Promise<HistoryEntry[]> {
+    const list = (await this.history?.list(projectId)) ?? [];
+    return list.filter((e) => (agentId === undefined ? e.key.startsWith("agents:") : e.key === `agents:${agentId}`));
+  }
+
+  /**
+   * Trägt Änderungen an den Agenten eines Projekts in den Verlauf ein (Schlüssel `agents:<id>`), je Feld ein Eintrag.
+   * Texte werden gekürzt gespeichert (`clipHistoryValue`); höchstens `MAX_AGENT_CHANGES` Einträge je Aufruf.
+   */
+  async recordAgentChanges(projectId: Id, changes: AgentChange[], actor: Actor | undefined): Promise<void> {
+    const entries = changes.slice(0, MAX_AGENT_CHANGES).map((c): HistoryEntry => ({
+      key: `agents:${c.agentId}`,
+      action: c.action,
+      ...(c.field === undefined ? {} : { field: c.field }),
+      ...(c.old === undefined ? {} : { old: clipHistoryValue(c.old) }),
+      ...(c.new === undefined ? {} : { new: clipHistoryValue(c.new) }),
+      ...(c.promptLength === undefined ? {} : { length: c.promptLength }),
+      by: "",
+      byId: "",
+      at: "",
+    }));
+    await this.recordHistory({ [projectId]: entries }, actor);
   }
 
   private async recordHistory(entries: Record<Id, HistoryEntry[]>, actor: Actor | undefined): Promise<void> {

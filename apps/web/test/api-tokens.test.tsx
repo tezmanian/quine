@@ -32,7 +32,8 @@ describe("Rollenwahl und Eingaben", () => {
   it("die Auswahl reicht höchstens bis zur eigenen Rolle", () => {
     expect(allowedTokenRoles("viewer")).toEqual(["viewer"]);
     expect(allowedTokenRoles("member")).toEqual(["viewer", "member"]);
-    expect(allowedTokenRoles("admin")).toEqual(["viewer", "member", "admin"]);
+    expect(allowedTokenRoles("maintainer")).toEqual(["viewer", "member", "maintainer"]);
+    expect(allowedTokenRoles("admin")).toEqual(["viewer", "member", "maintainer", "admin"]);
   });
 
   it("parseTokenForm: Name Pflicht, Rolle begrenzt, Ablauf 1 bis 90 Tage, Standard viewer und 30 Tage", () => {

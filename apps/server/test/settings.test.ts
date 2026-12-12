@@ -144,7 +144,7 @@ describe("POST /worker/settings", () => {
     await h.api("PATCH", "/api/settings", { "agent.timeoutMs": 600_000, projects: { [p.id]: { "snapshot.intervalMs": 0 } } });
     const r = await h.worker<WorkerSettingsReply>("/settings", report());
     expect(r.json).toEqual({
-      values: { "worker.concurrency": null, "agent.timeoutMs": 600_000, "agent.model.planner": null, "agent.effort.planner": null, "agent.model.plan-critic": null, "agent.effort.plan-critic": null, "agent.model.implementer": null, "agent.effort.implementer": null, "agent.model.reviewer": null, "agent.effort.reviewer": null, "snapshot.intervalMs": null, "snapshot.retentionDays": null, "snapshot.retentionDaysFailed": null, "snapshot.cleanup": null, "board.archiveAfterDays": null, "board.maxCards": null, "board.archive.done": null, "board.archive.failed": null, "board.archive.cancelled": null, "board.archive.rejected": null, "mcp.enabled": null, "mcp.write": null },
+      values: { "worker.concurrency": null, "agent.timeoutMs": 600_000, "agent.model.planner": null, "agent.effort.planner": null, "agent.model.plan-critic": null, "agent.effort.plan-critic": null, "agent.model.implementer": null, "agent.effort.implementer": null, "agent.model.reviewer": null, "agent.effort.reviewer": null, "snapshot.intervalMs": null, "snapshot.retentionDays": null, "snapshot.retentionDaysFailed": null, "snapshot.cleanup": null, "runs.retentionDays": null, "runs.retentionDaysFailed": null, "runs.maxTotalMb": null, "board.archiveAfterDays": null, "board.maxCards": null, "board.archive.done": null, "board.archive.failed": null, "board.archive.cancelled": null, "board.archive.rejected": null, "mcp.enabled": null, "mcp.write": null },
       projects: { [p.id]: { "snapshot.intervalMs": 0 } },
     });
   });
@@ -304,6 +304,40 @@ describe("Selbsttest des Sandbox-Netzes (sandboxNet)", () => {
     expect(ROUTE_ACCESS["POST /api/workers/net-check"]).toBe("admin"); // Rollenprüfung je Route: roles.test.ts
     expect(r.json.requestedAt).toBe("2026-12-10T11:00:00.000Z");
     expect((await h.worker<WorkerSettingsReply>("/settings", report())).json.selfTestRequestedAt).toBe("2026-12-10T11:00:00.000Z");
+  });
+});
+
+describe("Platz und Aufräumen des Workers (disk, sandboxCleanup)", () => {
+  const disk = (over: Record<string, unknown> = {}) => ({
+    entries: [
+      { label: "docker", freeBytes: 5_000, totalBytes: 100_000, freePercent: 5 },
+      { label: "data", freeBytes: 50_000, totalBytes: 100_000, freePercent: 50 },
+    ],
+    accepting: false,
+    minFreePercent: 10,
+    ...over,
+  });
+  const cleanup = { removedTotal: 3, failedTotal: 1, lastSweepAt: "2026-12-10T10:00:00.000Z" };
+
+  it("wird angenommen und in GET /api/settings je Worker ausgegeben", async () => {
+    const h = await setup();
+    expect((await h.worker("/settings", report({ disk: disk(), sandboxCleanup: cleanup }))).status).toBe(200);
+    const w = (await h.api<SettingsView>("GET", "/api/settings")).json.workers[0];
+    expect(w?.disk).toEqual(disk());
+    expect(w?.sandboxCleanup).toEqual(cleanup);
+  });
+
+  it("ältere Worker ohne die Felder funktionieren", async () => {
+    const h = await setup();
+    expect((await h.worker("/settings", report())).status).toBe(200);
+    const w = (await h.api<SettingsView>("GET", "/api/settings")).json.workers[0];
+    expect(w?.disk).toBeUndefined();
+    expect(w?.sandboxCleanup).toBeUndefined();
+  });
+
+  it.each([[{ extra: 1 }], [{ accepting: "ja" }], [{ entries: [{ label: "data", freeBytes: -1, totalBytes: 1, freePercent: 0 }] }]])("ungültiges Feld wird mit 400 abgelehnt (%#)", async (over) => {
+    const h = await setup();
+    expect((await h.worker("/settings", report({ disk: disk(over) }))).status).toBe(400);
   });
 });
 

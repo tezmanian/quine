@@ -23,7 +23,7 @@ import { isSystemTask } from "./learning-system.js";
 import { type RunView } from "./views.js";
 import { sameSha } from "./build-info.js";
 import { mountAgents } from "./agents-api.js";
-import { aggregate } from "./run-usage.js";
+import { aggregate, aggregateByAgent, aggregateByRole, attribute } from "./run-usage.js";
 import { MERGED_WINDOW_MS, buildCockpit, serverTimeZone, startOfDay } from "./cockpit.js";
 import { createReadModel } from "./read-model.js";
 import { WORKER_ID_MESSAGE, WORKER_ID_PATTERN, workerReportSchema } from "./settings.js";
@@ -565,9 +565,14 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
     if (!(await storage.projects.get(id))) throw notFound("Projekt", id);
     const range = query(c, usageRange);
     if (range.from !== undefined && range.to !== undefined && range.from > range.to) throw new ApiError(400, "invalid_request", "from liegt nach to");
-    const usage = aggregate(await quine.runUsage.list({ projectId: id }), range);
+    const records = await quine.runUsage.list({ projectId: id });
+    const usage = aggregate(records, range);
+    const runAgents = quine.runAgents.entries();
+    const attributed = attribute(records, (runId) => runAgents[runId]);
+    const agentUsage = aggregateByAgent(attributed, range);
+    const byRole = aggregateByRole(attributed, range);
     const topTasks = await Promise.all(usage.topTasks.map(async (t) => ({ ...t, title: (await storage.tasks.get(t.taskId))?.title ?? null })));
-    return c.json({ projectId: id, ...usage, topTasks });
+    return c.json({ projectId: id, ...usage, topTasks, byRole, ...agentUsage });
   });
   // Projektwissen (Entscheidung 0033, Baustein B): aktive Regeln mit Wirkung (Treffer davor/danach), nur lesend
   api.get("/projects/:id/learning", async (c) => {
@@ -807,14 +812,16 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
   api.get("/runs/:id/events", async (c) => {
     const id = c.req.param("id");
     if (!(await storage.runs.get(id))) throw notFound("Lauf", id);
-    return c.json(await quine.history.read(id));
+    const history = await quine.history.read(id);
+    // `deleted`/`historyDeleted` nur, wenn die Aufbewahrung den Verlauf gelöscht hat
+    return c.json(history.deleted ? { events: history.events, truncated: history.truncated, deleted: true, historyDeleted: true } : { events: history.events, truncated: history.truncated });
   });
   // Log eines Laufs als Textdatei (der Verlauf ist schon maskiert)
   api.get("/runs/:id/log", async (c) => {
     const run = await storage.runs.get(c.req.param("id"));
     if (!run) throw notFound("Lauf", c.req.param("id"));
     const history = await quine.history.read(run.id);
-    return new Response(formatRunLog(run, history.events, history.truncated), {
+    return new Response(formatRunLog(run, history.events, history.truncated, history.deleted), {
       headers: {
         "content-type": "text/plain; charset=utf-8",
         "content-disposition": `attachment; filename="${logFileName(run.taskId, run.id)}"`,
@@ -827,6 +834,7 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
     const run = await storage.runs.get(c.req.param("id"));
     if (!run) throw notFound("Lauf", c.req.param("id"));
     const view: RunView = { ...run, ...quine.runAgents.get(run.id), usage: (await quine.runUsage.get(run.id)) ?? null, patch: await quine.patches.info(run.id) };
+    if (!view.patch && quine.pruned.get(run.id)?.patch) view.patchDeleted = true;
     return c.json(view);
   });
   // Ergebnis eines Review-Laufs (Entscheidung 0022, Baustein C): Befunde oder Hinweis, liegt in review-agent.json

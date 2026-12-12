@@ -104,6 +104,8 @@ export interface RunHistory {
   events: HistoryEntry[];
   /** Der Verlauf wurde bei der Größengrenze des Servers abgeschnitten */
   truncated: boolean;
+  /** Die Aufbewahrung hat den Verlauf gelöscht (fehlt, wenn nicht) */
+  deleted?: boolean;
 }
 
 export interface PluginSummary {
@@ -161,11 +163,13 @@ export interface SkillsCheck {
   checkedAt?: string;
 }
 
-/** Kosten eines Agenten (0035); der Server liefert sie noch nicht, die Web-UI zeigt sie nur, wenn sie da sind */
+/** Kosten eines Agenten (0035); der Server liefert sie je Agent der letzten 30 Tage; ohne Preis fehlt `costUsd` */
 export interface AgentUsage {
   costUsd?: number;
   tokens?: number;
   runs?: number;
+  /** Läufe ohne Kostenangabe: die Summe der Kosten ist unvollständig bzw. fehlt */
+  incomplete?: boolean;
 }
 
 /** Wirksamer Agent eines Projekts (`GET /api/projects/:id/agents`) */
@@ -188,6 +192,8 @@ export interface IgnoredField {
 
 export interface AgentsView {
   projectId: string;
+  /** Version der eigenen Liste (Stand beim Anzeigen); beim Speichern mitschicken, sonst keine Prüfung auf gleichzeitige Änderung */
+  version?: string;
   /** true: eigene Liste fehlt, es gelten die Standards */
   inherited: boolean;
   agents: AgentView[];
@@ -198,6 +204,8 @@ export interface AgentsView {
 }
 
 export interface AgentDefaultsView {
+  /** Version der Standards (siehe `AgentsView.version`) */
+  version?: string;
   defaults: Record<AgentRoleId, AgentFields>;
   roles: AgentRoleId[];
   ignored?: IgnoredField[];
@@ -228,7 +236,7 @@ export interface PluginConfigView {
 /** Lauf, wie `GET /api/runs/:id` ihn liefert: mit Angabe zum Patch (Datei im Datenordner des Servers) oder `null`. */
 /** `model`, `effort`: womit der Server den Lauf vergeben hat (fehlt: Standard des Agents oder ältere Läufe); `agentId`, `role`, `hash`, `projectId`: Agent und Hash seiner Konfiguration (Entscheidung 0036 A) */
 /** `usage`: letzte Meldung des Agenten zu Tokens, Kosten und Modellen (Entscheidung 0035, Baustein B zeigt sie) */
-export type RunView = Run & { usage?: { stage: string; at: string; tokens?: number; costUsd?: number; models?: { model: string; input?: number; output?: number; cacheRead?: number; cacheWrite?: number; costUsd?: number }[] } | null; patch: { bytes: number; createdAt: string } | null; model?: string; effort?: "low" | "medium" | "high"; projectId?: string; role?: string; agentId?: string; hash?: string };
+export type RunView = Run & { usage?: { stage: string; at: string; tokens?: number; costUsd?: number; models?: { model: string; input?: number; output?: number; cacheRead?: number; cacheWrite?: number; costUsd?: number }[] } | null; patch: { bytes: number; createdAt: string } | null; patchDeleted?: boolean; model?: string; effort?: "low" | "medium" | "high"; projectId?: string; role?: string; agentId?: string; hash?: string };
 
 export type { AgentEvent, Plan, Project, Run, Task };
 
@@ -309,10 +317,21 @@ export interface WorkerSettingsReport {
   jobs: { jobId: string; runId: string; taskId: string; kind: string; startedAt: string }[];
   /** Ergebnis des Selbsttests des Sandbox-Netzes; fehlt, solange der Worker keins gemeldet hat (ältere Worker nie) */
   sandboxNet?: SandboxNetReport;
+  /** Freier Platz des Workers (nur Labels docker und data); fehlt bei älteren Workern */
+  disk?: WorkerDiskReport;
+  /** Zähler des Aufräumens verwaister Sandboxes; fehlt bei älteren Workern */
+  sandboxCleanup?: { removedTotal: number; failedTotal: number; lastSweepAt?: string };
   /** Vom Server berechnet: letzte Meldung jünger als 5 Minuten */
   reachable: boolean;
   /** In der UI für diesen Worker gesetzte Kapazität (`null` = nicht gesetzt; fehlt bei älteren Servern) */
   concurrencyUi?: number | null;
+}
+
+/X = unter der Grenze, der Worker holt keine Jobs */
+export interface WorkerDiskReport {
+  entries: { label: string; freeBytes: number; totalBytes: number; freePercent: number }[];
+  accepting: boolean;
+  minFreePercent?: number;
 }
 
 export type SandboxNetReason = "not-allowed" | "not-public" | "dns" | "timeout" | "port" | "error" | "not-checked";
@@ -352,10 +371,14 @@ export type ProjectSettingEntry = SettingDef & {
   global: SettingValue | null;
 };
 
-/** Eintrag im Verlauf der Prompt-Änderungen (nie der Text, nur Länge); neueste zuerst */
-export interface SettingsHistoryEntry {
-  key: string;
+/** Eintrag im Verlauf eines Agenten (`GET /api/projects/:id/agents/:agentId/history`); Texte gekürzt, alte Einträge nur mit Länge */
+export interface AgentHistoryEntry {
   action: "set" | "reset";
+  /** Geändertes Feld; fehlt bei alten Einträgen und beim Entfernen des Agenten */
+  field?: string;
+  old?: string;
+  /** Fehlt bei `reset` (das Feld erbt wieder) */
+  new?: string;
   length?: number;
   by: string;
   byId: string;
@@ -446,7 +469,41 @@ export interface ClarificationView {
   canAnswer: boolean;
 }
 
-export type UserRoleName = "viewer" | "member" | "admin";
+export type UserRoleName = "viewer" | "member" | "maintainer" | "admin";
+
+/** Rolle in einem Projekt (Entscheidung 0038): wie die globale, dazu `none` = kein Zugang; gespiegelt von `ProjectRole` des Servers. */
+export type ProjectRoleName = UserRoleName | "none";
+
+/** Rechte eines Benutzers in einem Projekt (`GET /api/me`, `projects[id]`); `actions` wie die globalen, aber für die Projektrolle. */
+export interface ProjectRights {
+  role: ProjectRoleName;
+  rights: string[];
+  actions: Partial<Record<UiActionName, boolean>>;
+}
+
+/** Eine Zeile der Mitgliederliste (`GET /api/projects/:id/members`) */
+export interface MemberView {
+  userId: string;
+  displayName: string;
+  disabled: boolean;
+  globalRole: UserRoleName;
+  /** Eintrag im Projekt; `null`: keiner, es gilt die globale Rolle */
+  projectRole: ProjectRoleName | null;
+  effectiveRole: ProjectRoleName;
+}
+
+/** Eintrag im Verlauf der Projektrollen (`GET /api/projects/:id/members/history`, neueste zuerst) */
+export interface MemberHistoryEntry {
+  userId: string;
+  userName: string;
+  /** Vorherige Projektrolle; `null`: es gab keine */
+  from: ProjectRoleName | null;
+  /** Neue Projektrolle; `null`: entfernt */
+  to: ProjectRoleName | null;
+  by: string;
+  byId: string;
+  at: string;
+}
 
 /** Aktionen der Oberfläche; die Namen kommen vom Server (`UI_ACTIONS` in `apps/server/src/roles.ts`). */
 export type UiActionName =
@@ -461,6 +518,7 @@ export type UiActionName =
   | "archiveTask"
   | "requestChanges"
   | "manageProjects"
+  | "manageMembers"
   | "configurePlugins"
   | "saveSettings"
   | "configureAgents"
@@ -484,6 +542,12 @@ export interface MeView {
   actions?: Partial<Record<UiActionName, boolean>>;
   /** Je Aktion die nötige Rolle (für Hinweise) */
   requiredRoles?: Partial<Record<UiActionName, UserRoleName>>;
+  /** Rechte je Projekt mit Zugang (Entscheidung 0038); ein fehlendes Projekt heißt: kein Zugang */
+  projects?: Record<string, ProjectRights>;
+  /** Globale Rechte (Namen aus der Rechte-Tabelle des Servers) */
+  globalRights?: string[];
+  /** Admin: Die einmalige Übernahme member → maintainer wartet auf Quittierung */
+  roleMigrationNotice?: boolean;
 }
 
 /** Benutzer für die Verwaltung (`GET /api/users`, nur admin). */
