@@ -261,6 +261,34 @@ describe("Rolle answerer (Entscheidung 0034, Baustein B)", () => {
   });
 });
 
+describe("claim: Subagents (Entscheidung 0036, Baustein E)", () => {
+  const claimWith = async (caps: { subagents?: boolean } | undefined, patch: Record<string, unknown>) => {
+    const h = await setup();
+    const p = await h.project();
+    h.quine.plugins.capabilitiesOf = () => caps;
+    await h.api("PUT", "/api/agent-defaults", { defaults: { planner: patch } });
+    await h.task(p.id);
+    return (await h.claim({ kinds: ["plan"] }))?.agentOptions as { subagents?: string; maxSubagents?: number; hash?: string };
+  };
+
+  it("Standard: off, maxSubagents 3", async () => {
+    const o = await claimWith({ subagents: true }, {});
+    expect(o).toMatchObject({ subagents: "off", maxSubagents: 3 });
+  });
+
+  it("on und Grenze kommen nur mit der Fähigkeit des Plugins; der Hash ändert sich", async () => {
+    const off = await claimWith({ subagents: true }, {});
+    const on = await claimWith({ subagents: true }, { subagents: "on", maxSubagents: 5 });
+    expect(on).toMatchObject({ subagents: "on", maxSubagents: 5 });
+    expect(on.hash).not.toBe(off.hash);
+  });
+
+  it.each([[{ subagents: false }], [{}], [undefined]])("Plugin ohne Fähigkeit (%j): off (fail closed)", async (caps) => {
+    const o = await claimWith(caps, { subagents: "on", maxSubagents: 5 });
+    expect(o.subagents).toBe("off");
+  });
+});
+
 describe("RunAgentStore: runIds und removeRuns", () => {
   it("entfernt in einem Schreiben, ignoriert unbekannte IDs, Neustart liest den bereinigten Stand", async () => {
     const dir = tempDir();

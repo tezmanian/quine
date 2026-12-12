@@ -128,9 +128,13 @@ Zeitlimit (Exitcode 124, „Zeitlimit erreicht“) oder Absturz der CLI (Exitcod
 ## Fähigkeiten (`capabilities`)
 
 `quine-plugin.json` nennt unter `capabilities`, was das Plugin kann (Entscheidung 0036, Abschnitt 8): `models` (Muster erlaubter Modellnamen, RegExp-Quelltext),
-`efforts` (`low`, `medium`, `high`), `skills` (`true`) und `subagents` (`false`: Subagents folgen mit Baustein E). Der Server liest die Angabe (`GET /api/plugins`) und
+`efforts` (`low`, `medium`, `high`), `skills` (`true`) und `subagents` (`false`: bewusst aus, solange sich Definitionen des Arbeitsbaums nicht ausblenden lassen; siehe „Subagents“ unten und `VERIFIED.md`). Der Server liest die Angabe (`GET /api/plugins`) und
 ignoriert beim Speichern eines Agenten Felder, die das Plugin nicht unterstützt, mit Hinweis (`ignored` in der Antwort). Das SDK ändert sich dadurch nicht.
 Skills stellt das Plugin weiter nur aus `.claude/skills` bereit; weitere Ordner aus `skills.paths` meldet der Worker im Live-Log und übergibt sie nicht.
+
+## Subagents (Entscheidung 0036 E): bewusst aus
+
+`Task` bleibt gesperrt, `capabilities.subagents` ist `false`. Grund: Mit `--setting-sources project` lädt die CLI 2.1.330 Definitionen aus `.claude/agents/` des **Arbeitsbaums** (PR-Branch); `--disallowedTools`, `--settings` und `--agents` blenden sie nicht aus (`VERIFIED.md`). Solche Definitionen dürfen nie wirken (Rechte, Prompt-Injektion). Der Server liefert deshalb `subagents: "off"`; bekommt das Plugin `AgentTask.subagents` trotzdem (lokale Erweiterung des Workers), ignoriert es das Feld und schreibt einen Hinweis ins Live-Log. Offene Punkte: `inbox/2026-12-11-subagents-offen.md`.
 
 ## Limits
 

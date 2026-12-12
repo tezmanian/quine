@@ -6,11 +6,13 @@ const activeFor = (path: string): string[] => NAV_ITEMS.filter((i) => isActive(i
 
 describe("Hauptmenü", () => {
   it("hat die Einträge, Archiv unter Board", () => {
-    expect(NAV_ITEMS.map((i) => tDe(i.labelKey))).toEqual(["Board", "Warteschlange", "Archiv", "Aufgabe senden", "Projekte", "Plugins", "Einstellungen"]);
+    expect(NAV_ITEMS.map((i) => tDe(i.labelKey))).toEqual(["Cockpit", "Board", "Warteschlange", "Archiv", "Aufgabe senden", "Projekte", "Plugins", "Einstellungen"]);
   });
 
   it("genau ein Eintrag ist aktiv", () => {
     expect(activeFor("/")).toEqual(["/"]);
+    expect(activeFor("/board")).toEqual(["/board"]);
+    expect(activeFor("/board?status=done")).toEqual(["/board"]);
     expect(activeFor("/chat")).toEqual(["/chat"]);
     expect(activeFor("/projects")).toEqual(["/projects"]);
     expect(activeFor("/projects/abc")).toEqual(["/projects"]);
@@ -19,7 +21,7 @@ describe("Hauptmenü", () => {
   });
 
   it("die Aufgabenseite hebt das Board hervor, Verwaltung die Einstellungen", () => {
-    expect(activeFor("/tasks/123")).toEqual(["/"]);
+    expect(activeFor("/tasks/123")).toEqual(["/board"]);
     expect(activeFor("/tasks")).toEqual(["/tasks"]);
     expect(activeFor("/tasks?status=done")).toEqual(["/tasks"]);
     expect(activeFor("/admin/users")).toEqual(["/settings"]);

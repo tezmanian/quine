@@ -772,3 +772,48 @@ export interface ReviewStatsOverview {
   weeks: { week: string; reviews: number; findings: { important: number; minor: number }; adopted: number; ignored: number; missed: number }[];
   agents: { agentId: string; name: string; reviews: number; findings: { important: number; minor: number }; adopted: number; missed: number; hitRate?: number }[];
 }
+
+/** Antwort von `GET /api/cockpit` (Startseite, spiegelt `apps/server/src/cockpit.ts`) */
+export type NeedsYouKind = "approval" | "question" | "merge" | "abandoned";
+export interface CockpitTaskRef {
+  taskId: string;
+  projectId: string;
+  title: string;
+  source: { kind: "chat" | "tracker" | "schedule" | "api"; externalId?: string; url?: string };
+}
+export interface CockpitNeedsYou extends CockpitTaskRef {
+  kind: NeedsYouKind;
+  since: string;
+  pullRequest?: { number: number; url: string };
+  openQuestions?: number;
+  autoMerge?: { code: string; text: string };
+}
+export interface CockpitRunning extends CockpitTaskRef {
+  stage?: string;
+  agent?: string;
+  startedAt?: string;
+}
+export interface CockpitNext extends CockpitTaskRef {
+  status: string;
+  priority: number;
+  waitReason?: WaitReason;
+}
+export interface CockpitMerged extends CockpitTaskRef {
+  mergedAt: string;
+  pullRequest?: { number: number; url: string };
+}
+export interface CockpitSection<T> {
+  items: T[];
+  total: number;
+}
+export interface CockpitView {
+  generatedAt: string;
+  timeZone: string;
+  todaySince: string;
+  needsYou: CockpitSection<CockpitNeedsYou>;
+  running: CockpitSection<CockpitRunning>;
+  next: CockpitSection<CockpitNext>;
+  recentlyMerged: CockpitSection<CockpitMerged>;
+  today: { merged: number; failed: number; apiCost: { costUsd: number; runs: number; incomplete: boolean } };
+  workers: { slots: number; busy: number; reachable: number; total: number };
+}

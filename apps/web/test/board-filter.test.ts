@@ -67,9 +67,9 @@ describe("Parameter und Links", () => {
     expect(parseBoardQuery(new URLSearchParams("filter=blocked&q=ab")).q).toBe("ab");
   });
   it("Zurücksetzen behält das Projekt", () => {
-    expect(resetHref({ projectId: "p1" })).toBe("/?project=p1");
-    expect(resetHref({})).toBe("/");
-    expect(boardHref({ projectId: "p1", q: "a b", filter: "blocked", status: "running" })).toBe("/?project=p1&q=a+b&filter=blocked&status=running");
+    expect(resetHref({ projectId: "p1" })).toBe("/board?project=p1");
+    expect(resetHref({})).toBe("/board");
+    expect(boardHref({ projectId: "p1", q: "a b", filter: "blocked", status: "running" })).toBe("/board?project=p1&q=a+b&filter=blocked&status=running");
   });
 });
 
@@ -82,7 +82,7 @@ describe("needsYou", () => {
     expect(needsYou(tDe, [one])).toEqual([{ key: "plans", text: "1 Plan wartet auf Freigabe", href: `/tasks/${one.id}` }]);
     const list = needsYou(tDe, [task({ status: "awaiting-approval" }), task({ status: "awaiting-approval" }), task({ status: "in-review" }), task({ status: "in-review" })], "p1");
     expect(list.map((e) => e.text)).toEqual(["2 Pläne warten auf Freigabe", "2 Pull Requests zu prüfen"]);
-    expect(list[0]?.href).toBe("/?project=p1&status=awaiting-approval");
+    expect(list[0]?.href).toBe("/board?project=p1&status=awaiting-approval");
   });
   it("gilt nur für das gewählte Projekt", () => {
     expect(needsYou(tDe, [task({ status: "in-review", projectId: "p2" })], "p1")).toEqual([]);
@@ -119,7 +119,7 @@ describe("filterTasks: Filter „paused“", () => {
   });
   it("Parameter-Roundtrip", () => {
     const href = boardHref({ filter: "paused", q: "alp" });
-    expect(href).toBe("/?q=alp&filter=paused");
-    expect(parseBoardQuery(new URLSearchParams(href.slice(2)))).toMatchObject({ filter: "paused", q: "alp" });
+    expect(href).toBe("/board?q=alp&filter=paused");
+    expect(parseBoardQuery(new URLSearchParams(href.slice(href.indexOf("?") + 1)))).toMatchObject({ filter: "paused", q: "alp" });
   });
 });

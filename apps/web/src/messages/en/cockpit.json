@@ -1,0 +1,48 @@
+{
+  "cockpit": {
+    "title": "Cockpit",
+    "allProjects": "All projects",
+    "toBoard": "Go to board",
+    "quiet": "Nothing to do right now: nothing is waiting for you, nothing is running, nothing is queued.",
+    "more": "+ {count} more",
+    "needsYou": {
+      "title": "Needs you",
+      "empty": "Nothing is waiting for you.",
+      "approval": "Approvals",
+      "question": "Questions",
+      "merge": "Pull requests ready to merge",
+      "abandoned": "Abandoned runs",
+      "inBoard": "In the board",
+      "questions_one": "{count} open question",
+      "questions_other": "{count} open questions",
+      "abandonedHint": "failed, does not restart on its own"
+    },
+    "running": {
+      "title": "Running",
+      "empty": "Nothing is running right now.",
+      "stageUnknown": "Stage unknown"
+    },
+    "next": {
+      "title": "Up next",
+      "empty": "Nothing in the queue.",
+      "toQueue": "Whole queue"
+    },
+    "merged": {
+      "title": "Recently merged (24 h)",
+      "empty": "Nothing was merged in the last 24 hours."
+    },
+    "stats": {
+      "title": "Today",
+      "merged": "Merged today",
+      "failed": "Failed today",
+      "cost": "API price today",
+      "costHint": "Estimate at API price (USD); nothing is billed on a subscription.",
+      "costIncomplete": "Incomplete: some runs have no price; they do not count as 0.",
+      "workers": "Worker load",
+      "workersNone": "No worker has reported.",
+      "workersBusy": "{busy} of {slots} slots",
+      "workersOffline": "{count} unreachable",
+      "toQueue": "Queue"
+    }
+  }
+}
