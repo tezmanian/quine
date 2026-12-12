@@ -93,6 +93,13 @@ export function createReadModel(quine: Quine): {
       // Aufgabe in `planning` wartet auf die Planung, in `queued` auf den Bau (wie die Job-Arten in `Scheduler.pickNext`)
       const closed = isOutsideHours(schedule, task.status === "planning" ? "plan" : "build", nowDate);
       const nextWindow = closed ? nextOpen(schedule.windows, schedule.timezone, nowDate) : undefined;
+      // Mehrere Planer als Varianten: Planer `current` von `of` ist dran bzw. die Prüfer bewerten die Varianten
+      const collecting = task.status === "planning" ? await quine.planVariants.view(task.id) : undefined;
+      const reviewView = task.status === "planning" ? await quine.planReviews.viewOf(task.id) : undefined;
+      const variants = {
+        planner: collecting?.status === "collecting" && collecting.current !== undefined ? { number: collecting.current, of: collecting.of } : undefined,
+        reviewing: reviewView?.variants !== undefined && reviewView.status === "reviewing",
+      };
       const reason = waitReasonOf({
         task,
         project,
@@ -107,6 +114,7 @@ export function createReadModel(quine: Quine): {
         externalBlockers: externalOf(task.id),
         planEarly: planEarlyDef ? quine.settings.resolve(planEarlyDef, project.id).value : false,
         limitUntil: quine.worker.limitUntilOf(task.id),
+        variants,
       });
       if (reason) out.set(task.id, reason);
     }
