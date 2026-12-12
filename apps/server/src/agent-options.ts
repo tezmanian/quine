@@ -51,6 +51,8 @@ export interface AgentOptions {
   subagents?: "off" | "on";
   maxSubagents?: number;
   hash?: string;
+  /** Kennungen der zugeordneten MCP-Server (Entscheidung 0037); der Server gibt Namen und Hosts im claim, Werte nur über `/worker/jobs/:id/mcp` */
+  mcpServers?: string[];
   /** Skills der Sammlung, die der Agent nennt (Stand und Hash zum Zeitpunkt des Claims; `forced`: `quine:` erzwungen, sonst Repo vor Sammlung) */
   collection?: { name: string; stand: string; hash: string; forced?: true }[];
 }

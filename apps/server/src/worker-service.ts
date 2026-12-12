@@ -3,6 +3,8 @@ import type { ProjectSkills, SkillsReport } from "./project-skills.js";
 import type { AgentEvent, Id, Job, Logger, Plan, Project, Run, StorageProvider, Task } from "@quine/plugin-sdk";
 import { toRunAgentEntry, type AgentOptions, type RoleKind, type RunAgentOverride, type RunAgentStore } from "./agent-options.js";
 import type { RunOverrideStore } from "./run-override.js";
+import type { McpClaimServer, McpStore } from "./mcp-servers.js";
+import type { McpRuns } from "./mcp-runs.js";
 import { fixSchema, type CiRepair, type Fix } from "./ci-repair.js";
 import type { Conflicts } from "./conflicts.js";
 import type { ServerConfig } from "./config.js";
@@ -151,6 +153,8 @@ export interface ClaimResult {
   clarification?: ClarificationClaim;
   /** Wirksame Werte `agent.model.<rolle>`/`agent.effort.<rolle>` für die Rolle dieses Jobs (Projekt vor global); leer = Feld fehlt; bei jedem claim */
   agentOptions: AgentOptions;
+  /** Zugeordnete, aktive MCP-Server dieses Laufs (Entscheidung 0037): nur Namen, Art und Hosts, nie Werte. Die Geheimnisse gibt `POST /worker/jobs/:id/mcp` einmal ab. */
+  mcp?: McpClaimServer[];
   /** Projektwissen (Entscheidung 0033): wirksamer `learning.mode`; bei `off` nimmt der Worker keine Learnings in die Prompts */
   learning: { mode: LearningMode };
   /** Nur bei learner-Jobs: Rohdaten für den Lernlauf (`analyze`) bzw. Branch und Änderungen für den Vorschlag (`propose`) */
@@ -212,6 +216,9 @@ export interface WorkerServiceDeps {
   runAgents?: Pick<RunAgentStore, "set"> & Partial<Pick<RunAgentStore, "get">>;
   /** Abweichung nur für den nächsten plan-/build-Lauf einer Aufgabe (Wiederholen/Nachbessern); ohne: keine */
   overrides?: Pick<RunOverrideStore, "take">;
+  /** Externe MCP-Server (Entscheidung 0037): Namen und Hosts für die Claim-Antwort, Abgabe je Lauf */
+  mcp?: Pick<McpStore, "claimInfo">;
+  mcpRuns?: Pick<McpRuns, "register">;
   /** Merkt die vom Worker gemeldeten Skills je Projekt (nur Datei im dataDir); ohne: die Meldung wird angenommen und verworfen */
   projectSkills?: Pick<ProjectSkills, "set">;
   /** Review-Agent (Entscheidung 0022, Baustein C); ohne: keine review-Jobs, keine Reaktion auf geöffnete PRs */
@@ -281,6 +288,14 @@ export class WorkerService {
       this.jobByRun.set(step.result.run.id, step.result.job.id);
       const override = await this.applyOverride(step.result);
       await this.deps.runAgents?.set(step.result.run.id, toRunAgentEntry(step.result.agentOptions, step.result.project.id, override)).catch((error: unknown) => this.deps.log.warn("run-agent.json: Modell des Laufs konnte nicht gemerkt werden", { message: error instanceof Error ? error.message : String(error) }));
+      const mcpIds = step.result.agentOptions.mcpServers ?? [];
+      if (mcpIds.length > 0 && this.deps.mcp) {
+        const info = await this.deps.mcp.claimInfo(step.result.project.id, mcpIds).catch(() => []);
+        if (info.length > 0) {
+          step.result.mcp = info;
+          this.deps.mcpRuns?.register(step.result.job.id, step.result.project.id, info.map((s) => s.id));
+        }
+      }
       const fix = step.result.fix;
       // Der Job hat den Auftrag im Payload: ihn jetzt aus ci.json räumen (idempotent über die Nummer des Versuchs).
       const review = step.result.review;
@@ -706,6 +721,15 @@ export class WorkerService {
   }
 
   /** Skill-Namen aus dem Standard-Branch (Abgleich je Projekt, Entscheidung 0036 A): braucht die gültige Sperre; schreibt nur in eine Datei */
+  /** Prüft Job und Sperr-Token für die Abgabe der MCP-Server (verlängert die Sperre wie `acceptSkills`) */
+  async verifyJob(jobId: Id, lockToken: string): Promise<void> {
+    await this.deps.uow.run(async (tx) => {
+      const job = await tx.jobs.get(jobId);
+      if (!job) throw notFound("Job", jobId);
+      await tx.jobs.extend(jobId, lockToken, this.deps.config.lockMs); // LockLostError (409)
+    });
+  }
+
   async acceptSkills(jobId: Id, report: SkillsReport): Promise<{ accepted: number }> {
     const projectId = await this.deps.uow.run(async (tx) => {
       const job = await tx.jobs.get(jobId);
