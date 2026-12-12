@@ -229,7 +229,7 @@ describe("Agentenmodell (0036 A): Rollen und run-agent.json Version 2", () => {
     expect(legacyRoleOf("reviewer")).toBe("reviewer");
   });
 
-  it("toRunAgentEntry lässt Prompttexte weg; run-agent.json Version 1 bleibt lesbar, Version 2 wird geschrieben", async () => {
+  it("toRunAgentEntry lässt Prompttexte weg; run-agent.json Version 1 bleibt lesbar, Version 3 wird geschrieben", async () => {
     const { toRunAgentEntry, RunAgentStore: Store } = await import("../src/agent-options.js");
     const { mkdtemp, readFile, writeFile } = await import("node:fs/promises");
     const { tmpdir } = await import("node:os");
@@ -243,7 +243,7 @@ describe("Agentenmodell (0036 A): Rollen und run-agent.json Version 2", () => {
     expect(store.get("old")).toEqual({ model: "opus", effort: "high" });
     await store.set("new", { agentId: "implementer", role: "implementer", hash: "abc", projectId: "p1" });
     const file = JSON.parse(await readFile(join(dir, "run-agent.json"), "utf8"));
-    expect(file.version).toBe(2);
+    expect(file.version).toBe(3);
     expect(file.runs.old.model).toBe("opus");
     expect(store.get("new")).toEqual({ agentId: "implementer", role: "implementer", hash: "abc", projectId: "p1" });
   });
