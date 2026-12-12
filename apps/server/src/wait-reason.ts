@@ -54,6 +54,8 @@ export interface WaitReasonInput {
   planEarly: boolean;
   /** Frühester Neustart des pausierten Laufs (Job `runAfter`), falls bekannt */
   limitUntil?: string | undefined;
+  /** Mehrere Planer als Varianten (Entscheidung 0036 C): welcher Planer als Nächster dran ist bzw. ob die Varianten bewertet werden */
+  variants?: { planner?: { number: number; of: number } | undefined; reviewing?: boolean | undefined } | undefined;
 }
 
 export interface BusyWorker {
@@ -71,6 +73,8 @@ export type WaitReason =
   | { code: "agent-limit"; params: { until?: string } }
   | { code: "dependency-open"; params: { dependencies: OpenDependency[] } }
   | { code: "external-blocker"; params: { blockers: string[] } }
+  | { code: "planner-variants"; params: { number: number; of: number } }
+  | { code: "variants-review"; params: Record<string, never> }
   | { code: "no-worker"; params: Record<string, never> }
   | { code: "no-worker-free"; params: { workers: BusyWorker[] } };
 
@@ -113,5 +117,8 @@ export function waitReasonOf(input: WaitReasonInput): WaitReason | undefined {
   if (eligible.every((w) => w.jobs.length >= w.capacity)) {
     return { code: "no-worker-free", params: { workers: eligible.map((w) => ({ workerId: w.workerId, capacity: w.capacity, busyWith: w.jobs })) } };
   }
+  // Varianten (Entscheidung 0036 C): Zwischen den Läufen der Planer bzw. der Prüfer ist die Aufgabe in der Runde, nicht „startbar ohne Grund“
+  if (task.status === "planning" && input.variants?.reviewing) return { code: "variants-review", params: {} };
+  if (task.status === "planning" && input.variants?.planner) return { code: "planner-variants", params: { number: input.variants.planner.number, of: input.variants.planner.of } };
   return undefined;
 }

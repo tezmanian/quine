@@ -4,6 +4,8 @@ import { z } from "zod";
 import type { AutomationLevel, Id, Logger, Project } from "@quine/plugin-sdk";
 import { findingLine, findingSchema, MAX_FINDINGS, MAX_NOTICE, type Finding } from "./review-agent.js";
 import { globToRegExp, matchesAny, parseGlobs } from "./glob.js";
+import { rankVariants, type VariantRecord } from "./plan-variants.js";
+import { uuidv7 } from "./ids.js";
 import type { BoolSettingDef, IntSettingDef, SettingsService, StringSettingDef } from "./settings.js";
 import { REGISTRY } from "./settings.js";
 import { neutralize } from "./ticket-comment.js";
@@ -46,6 +48,8 @@ export type PlanReviewResult = z.infer<typeof planReviewResultSchema>;
 
 const entrySchema = z.object({
   round: z.number().int().min(1),
+  /** Variante (ab 1) im Variantenmodus; 0 = der eine Plan (alte Dateien ohne Angabe bleiben lesbar) */
+  variant: z.number().int().min(0).default(0),
   critic: z.number().int().min(1),
   planId: z.string(),
   runId: z.string().optional(),
@@ -56,7 +60,39 @@ const entrySchema = z.object({
   notice: z.string().optional(),
   at: z.string(),
 });
-export type PlanReviewEntry = z.infer<typeof entrySchema>;
+/** `variant` fehlt bei Einträgen ohne Variantenmodus (gilt als 0) */
+export type PlanReviewEntry = Omit<z.infer<typeof entrySchema>, "variant"> & { variant?: number };
+
+/** Ein Platz in der Warteschlange: Variante (0 = der eine Plan) und Prüfer; alte Dateien mit nackter Prüfer-Nummer bleiben lesbar */
+const slotSchema = z.union([z.number().int().transform((critic) => ({ variant: 0, critic })), z.object({ variant: z.number().int().min(0), critic: z.number().int().min(1) })]);
+export interface Slot {
+  variant: number;
+  critic: number;
+}
+const sameSlot = (a: Slot, b: Slot): boolean => a.variant === b.variant && a.critic === b.critic;
+
+/** Eine Variante im Zustand der Bewertung (mit Planinhalt: die beste wird als Plan angelegt, eine andere kann freigegeben werden) */
+const variantEntrySchema = z.object({
+  /** Plan-ID der Variante (wird beim Anlegen zur ID des Plans) */
+  planId: z.string(),
+  number: z.number().int().min(1),
+  agent: z.string(),
+  name: z.string(),
+  focus: z.string().default(""),
+  plan: z.object({
+    summary: z.string(),
+    steps: z.array(z.string()).default([]),
+    files: z.array(z.string()).default([]),
+    tests: z.array(z.string()).default([]),
+    risks: z.array(z.string()).default([]),
+    evidenceIds: z.array(z.string()).default([]),
+  }),
+  rank: z.number().int().min(1).optional(),
+  /** Durchschnitt der Punkte (fehlende Bewertung = 0) */
+  score: z.number().optional(),
+  passed: z.boolean().optional(),
+});
+export type VariantEntry = z.infer<typeof variantEntrySchema>;
 
 const taskStateSchema = z.object({
   planId: z.string(),
@@ -66,8 +102,12 @@ const taskStateSchema = z.object({
   /** Überarbeitungen, die erlaubt sind (`planning.maxRounds` bei Beginn) */
   maxRevisions: z.number().int().min(0),
   threshold: z.number().int().min(0).max(100),
-  queued: z.array(z.number().int()).default([]),
-  running: z.array(z.number().int()).default([]),
+  queued: z.array(slotSchema).default([]),
+  running: z.array(slotSchema).default([]),
+  /** Nur im Variantenmodus: die Varianten (Position + 1 = Nummer im Feld `variant`); `planId` ist bis zur Entscheidung `variants:<runde>` */
+  variants: z.array(variantEntrySchema).optional(),
+  /** Variante, die gerade zur Freigabe steht (Plan-ID); nur im Variantenmodus nach der Entscheidung */
+  chosen: z.string().optional(),
   outcome: z.enum(["accepted", "auto-approved", "human"]).optional(),
   humanReasons: z.array(z.string()).default([]),
   reviews: z.array(entrySchema).default([]),
@@ -88,7 +128,18 @@ export interface PlanReviewView {
   outcome?: NonNullable<TaskState["outcome"]>;
   humanReasons: string[];
   reviews: PlanReviewEntry[];
+  /** Nur im Variantenmodus: alle Varianten (nach Rang, sobald bewertet); `chosen` = die zur Freigabe gewählte */
+  variants?: PlanReviewVariantView[];
 }
+
+export interface PlanReviewVariantView extends VariantEntry {
+  /** Nummer der Variante für `reviews[].variant` (ab 1) */
+  variant: number;
+  chosen: boolean;
+}
+
+/** Platzhalter für `planId`, solange die Varianten bewertet werden (es gibt noch keinen Plan) */
+const VARIANTS_PREFIX = "variants:";
 
 // ---------------------------------------------------------------------------
 // Reine Funktionen
@@ -105,14 +156,14 @@ export function passed(entry: PlanReviewEntry | undefined, threshold: number): b
 }
 
 /** Je Prüfer 1..critics gibt es in der Runde genau einen Eintrag (der jüngste zählt). */
-function roundEntries(reviews: readonly PlanReviewEntry[], round: number, critics: number): (PlanReviewEntry | undefined)[] {
-  return criticNumbers(critics).map((n) => [...reviews].reverse().find((r) => r.round === round && r.critic === n));
+function roundEntries(reviews: readonly PlanReviewEntry[], round: number, critics: number, variant = 0): (PlanReviewEntry | undefined)[] {
+  return criticNumbers(critics).map((n) => [...reviews].reverse().find((r) => r.round === round && r.critic === n && (r.variant ?? 0) === variant));
 }
 
 /** Annahme: jeder Prüfer ≥ Schwelle, kein wichtiger Befund, kein `requiresHuman`. Kein Durchschnitt. Ohne Prüfer nie angenommen. */
-export function isAccepted(reviews: readonly PlanReviewEntry[], round: number, critics: number, threshold: number): boolean {
+export function isAccepted(reviews: readonly PlanReviewEntry[], round: number, critics: number, threshold: number, variant = 0): boolean {
   if (critics < 1) return false;
-  return roundEntries(reviews, round, critics).every((e) => passed(e, threshold));
+  return roundEntries(reviews, round, critics, variant).every((e) => passed(e, threshold));
 }
 
 /**
@@ -174,6 +225,7 @@ const plain = (text: string, max: number): string => neutralize(text.replace(/[`
 
 /** Abschnitt „Bewertungen der Prüfer“ für den Plan-Kommentar; alles Fremde ist entschärft (wie `findingLine`). Leer ohne Bewertungen. */
 export function reviewsSection(view: PlanReviewView | undefined): string {
+  if (view?.variants && view.variants.length > 0) return variantsSection(view);
   if (!view || view.reviews.length === 0) return "";
   const lines: string[] = [];
   const rounds = [...new Set(view.reviews.map((r) => r.round))].sort((a, b) => a - b);
@@ -190,6 +242,50 @@ export function reviewsSection(view: PlanReviewView | undefined): string {
     }
     lines.push("");
   }
+  if (view.humanReasons.length > 0) lines.push("Mensch nötig, weil:", ...view.humanReasons.map((r) => `- ${plain(r, MAX_REASON_TEXT)}`), "");
+  return lines.join("\n").trimEnd();
+}
+
+const MAX_VARIANT_SUMMARY = 300;
+const MAX_VARIANT_FILES = 5;
+const MAX_SHOWN_FINDINGS_OTHER = 3;
+
+/** Zeilen einer Prüfung (Punkte, Grund, Hinweis, Befunde) mit Einrückung `indent`; alles Fremde ist entschärft */
+function reviewLines(r: PlanReviewEntry, threshold: number, indent: string, maxFindings: number): string[] {
+  const lines: string[] = [];
+  const score = r.score === undefined ? "nicht bewertet" : `${r.score} Punkte (Schwelle ${threshold})`;
+  lines.push(`${indent}- Prüfer ${r.critic}: ${score}${r.requiresHuman ? ", Mensch nötig" : ""}`);
+  if (r.requiresHuman && r.reason) lines.push(`${indent}  - Grund: ${plain(r.reason, MAX_REASON_TEXT)}`);
+  if (r.notice) lines.push(`${indent}  - Hinweis: ${plain(r.notice, MAX_NOTICE)}`);
+  const sorted = [...r.findings].sort((a, b) => Number(b.severity === "important") - Number(a.severity === "important"));
+  for (const f of sorted.slice(0, maxFindings)) lines.push(`${indent}  ${findingLine(f)}`);
+  if (sorted.length > maxFindings) lines.push(`${indent}  - … und ${sorted.length - maxFindings} weitere`);
+  return lines;
+}
+
+/**
+ * Abschnitt „Varianten“ für den Plan-Kommentar (Variantenmodus): je Variante Rang, Planer, Punkte, Kurzfassung von Zusammenfassung und
+ * Dateien und die Bewertungen der Prüfer. Alles Fremde (Pläne anderer Agenten, Befunde) ist entschärft und in der Länge begrenzt; die
+ * gewählte Variante zeigt alle Befunde, die übrigen nur wenige.
+ */
+function variantsSection(view: PlanReviewView): string {
+  const variants = view.variants ?? [];
+  const lines: string[] = [`**Varianten** (${variants.length}, beste zuerst; eine andere Variante gibt nur die Web-UI frei)`, ""];
+  for (const v of variants) {
+    const rated = v.score !== undefined && view.critics > 0;
+    const head = [`${v.rank ?? "–"}. Variante ${v.number}: Planer ${plain(v.name, 80)}`];
+    if (v.focus) head.push(`Schwerpunkt ${plain(v.focus, 100)}`);
+    if (rated) head.push(`${v.score} Punkte im Durchschnitt${v.passed ? ", von allen Prüfern bestanden" : ""}`);
+    else head.push("nicht bewertet");
+    lines.push(`${head.join(", ")}${v.chosen ? " **(zur Freigabe)**" : ""}`);
+    lines.push(`   - Zusammenfassung: ${plain(v.plan.summary, MAX_VARIANT_SUMMARY)}`);
+    const files = v.plan.files.slice(0, MAX_VARIANT_FILES).map((f) => plain(f, 120));
+    lines.push(`   - Dateien: ${files.length === 0 ? "–" : files.join(", ")}${v.plan.files.length > MAX_VARIANT_FILES ? `, … und ${v.plan.files.length - MAX_VARIANT_FILES} weitere` : ""}`);
+    for (const r of view.reviews.filter((e) => (e.variant ?? 0) === v.variant).sort((a, b) => a.critic - b.critic)) {
+      lines.push(...reviewLines(r, view.threshold, "   ", v.chosen ? MAX_SHOWN_FINDINGS : MAX_SHOWN_FINDINGS_OTHER));
+    }
+  }
+  lines.push("");
   if (view.humanReasons.length > 0) lines.push("Mensch nötig, weil:", ...view.humanReasons.map((r) => `- ${plain(r, MAX_REASON_TEXT)}`), "");
   return lines.join("\n").trimEnd();
 }
@@ -219,6 +315,8 @@ export interface PlanReviewsDeps {
 /** Was der Scheduler für einen Prüfer-Job braucht */
 export interface PendingCritic {
   planId: Id;
+  /** Variante (ab 1) im Variantenmodus; 0 = der eine Plan */
+  variant: number;
   critic: number;
   round: number;
 }
@@ -227,6 +325,15 @@ export interface PendingCritic {
 export interface Revision {
   round: number;
   reviews: { critic: number; round: number; score?: number; findings: Finding[]; requiresHuman: boolean; reason?: string; notice?: string }[];
+}
+
+const toEntry = (v: VariantRecord): VariantEntry => ({ planId: v.variantId, number: v.number, agent: v.agent, name: v.name, focus: v.focus, plan: v.plan });
+
+/** Varianten für die Sicht: nach Rang (ohne Rang nach Nummer), `variant` = Position + 1 im Zustand */
+function variantViews(t: TaskState): PlanReviewVariantView[] {
+  return (t.variants ?? [])
+    .map((v, i) => ({ ...v, variant: i + 1, chosen: t.chosen === v.planId }))
+    .sort((a, b) => (a.rank ?? Number.MAX_SAFE_INTEGER) - (b.rank ?? Number.MAX_SAFE_INTEGER) || a.number - b.number);
 }
 
 const firstLine = (text: string): string => (text.split(/\r?\n/, 1)[0] ?? "").slice(0, 300);
@@ -251,22 +358,23 @@ export class PlanReviews {
 
   // ---- Abfragen (Scheduler, Claim, API) --------------------------------------
 
-  private async own(taskId: Id, planId: Id): Promise<TaskState | undefined> {
+  /** Zustand der Aufgabe, wenn er zum jüngsten Plan gehört oder die Varianten noch bewertet werden (dann gibt es noch keinen Plan). */
+  private async own(taskId: Id, planId: Id | undefined): Promise<TaskState | undefined> {
     await this.chain;
     const own = (await this.load()).tasks[taskId];
-    return own?.planId === planId ? own : undefined;
+    return own && (own.planId === planId || (own.variants !== undefined && own.planId.startsWith(VARIANTS_PREFIX))) ? own : undefined;
   }
 
-  /** Läuft die Prüfung des Plans (der Planer wartet)? */
-  async isReviewing(taskId: Id, latestPlanId: Id): Promise<boolean> {
+  /** Läuft die Prüfung des Plans bzw. der Varianten (der Planer wartet)? */
+  async isReviewing(taskId: Id, latestPlanId: Id | undefined): Promise<boolean> {
     return (await this.own(taskId, latestPlanId))?.status === "reviewing";
   }
 
-  /** Der nächste Prüfer, für den noch ein Job zu vergeben ist (nur wenn nicht gerade einer läuft: nacheinander). */
-  async pendingCritic(taskId: Id, latestPlanId: Id): Promise<PendingCritic | undefined> {
+  /** Der nächste Prüfer (und die Variante), für den noch ein Job zu vergeben ist (nur wenn nicht gerade einer läuft: nacheinander). */
+  async pendingCritic(taskId: Id, latestPlanId: Id | undefined): Promise<PendingCritic | undefined> {
     const own = await this.own(taskId, latestPlanId);
-    const critic = own?.status === "reviewing" ? own.queued[0] : undefined;
-    return own && critic !== undefined ? { planId: own.planId, critic, round: own.round } : undefined;
+    const slot = own?.status === "reviewing" ? own.queued[0] : undefined;
+    return own && slot !== undefined ? { planId: own.planId, variant: slot.variant, critic: slot.critic, round: own.round } : undefined;
   }
 
   /** Überarbeitung des Plans: die Befunde der letzten Runde, wenn der Plan in Überarbeitung ist. */
@@ -280,9 +388,15 @@ export class PlanReviews {
   }
 
   /** Gehört der Prüfer-Job noch zur aktuellen Runde des aktuellen Plans? */
-  async isCurrent(taskId: Id, latestPlanId: Id, c: { planId: Id; critic: number; round: number }): Promise<boolean> {
+  async isCurrent(taskId: Id, latestPlanId: Id | undefined, c: { planId: Id; variant?: number; critic: number; round: number }): Promise<boolean> {
     const own = await this.own(taskId, latestPlanId);
-    return own !== undefined && own.planId === c.planId && own.round === c.round && own.status === "reviewing" && (own.queued.includes(c.critic) || own.running.includes(c.critic));
+    const slot = { variant: c.variant ?? 0, critic: c.critic };
+    return own !== undefined && own.planId === c.planId && own.round === c.round && own.status === "reviewing" && [...own.queued, ...own.running].some((q) => sameSlot(q, slot));
+  }
+
+  /** Die Varianten dieser Aufgabe (nur im Variantenmodus), für Freigabe und Anzeige */
+  async variantsOf(taskId: Id): Promise<PlanReviewVariantView[] | undefined> {
+    return (await this.viewOf(taskId))?.variants;
   }
 
   /** Sicht für die API und den Kommentar; `undefined`, wenn die Aufgabe keine Prüfung hat. */
@@ -300,6 +414,7 @@ export class PlanReviews {
       ...(own.outcome === undefined ? {} : { outcome: own.outcome }),
       humanReasons: [...own.humanReasons],
       reviews: structuredClone(own.reviews),
+      ...(own.variants === undefined ? {} : { variants: variantViews(own) }),
     };
   }
 
@@ -323,7 +438,7 @@ export class PlanReviews {
         critics: continuing ? old.critics : critics,
         maxRevisions: continuing ? old.maxRevisions : maxRevisions,
         threshold: continuing ? old.threshold : threshold,
-        queued: criticNumbers(continuing ? old.critics : critics),
+        queued: criticNumbers(continuing ? old.critics : critics).map((critic) => ({ variant: 0, critic })),
         running: [],
         humanReasons: [],
         reviews: continuing ? old.reviews : [],
@@ -331,31 +446,94 @@ export class PlanReviews {
     });
   }
 
+  /**
+   * Variantenmodus (Entscheidung 0036 C): Alle Planer haben einen Plan geliefert; die Prüfer bewerten jede Variante (Runde 1, je Variante
+   * und Prüfer ein Job, keine Überarbeitung). Läuft in der Transaktion, die die Runde abschließt. Idempotent je Runde von `PlanVariants`.
+   */
+  async beginVariants(taskId: Id, variants: readonly VariantRecord[], project: Pick<Project, "id">, round: number): Promise<void> {
+    const critics = this.critics(project.id);
+    const threshold = THRESHOLD_DEF ? this.deps.settings.resolve(THRESHOLD_DEF, project.id).value : 85;
+    const planId = `${VARIANTS_PREFIX}${round}`;
+    await this.mutate((s) => {
+      if (s.tasks[taskId]?.planId === planId) return false;
+      s.tasks[taskId] = {
+        planId,
+        status: "reviewing",
+        round: 1,
+        critics,
+        maxRevisions: 0,
+        threshold,
+        queued: variants.flatMap((_, i) => criticNumbers(critics).map((critic) => ({ variant: i + 1, critic }))),
+        running: [],
+        humanReasons: [],
+        reviews: [],
+        variants: variants.map(toEntry),
+      };
+      return true;
+    });
+  }
+
+  /** Ohne Prüfer: Variante 1 (`planId`) ist der Plan zur Freigabe, die übrigen Varianten bleiben als unbewertete sichtbar. */
+  async recordUnreviewed(taskId: Id, planId: Id, variants: readonly VariantRecord[], round: number): Promise<void> {
+    await this.mutate((s) => {
+      s.tasks[taskId] = {
+        planId,
+        status: "done",
+        round: Math.max(1, round),
+        critics: 0,
+        maxRevisions: 0,
+        threshold: 85,
+        queued: [],
+        running: [],
+        humanReasons: [],
+        reviews: [],
+        variants: variants.map((v, i) => ({ ...toEntry(v), rank: i + 1 })),
+        chosen: planId,
+        outcome: "human",
+      };
+      return true;
+    });
+  }
+
+  /** Ein Mensch hat eine andere Variante freigegeben: Sie ist jetzt der Plan der Aufgabe (`planId` = ihre Plan-ID). */
+  async chose(taskId: Id, variantPlanId: Id): Promise<void> {
+    await this.mutate((s) => {
+      const t = s.tasks[taskId];
+      if (!t?.variants?.some((v) => v.planId === variantPlanId)) return false;
+      t.chosen = variantPlanId;
+      t.planId = variantPlanId;
+      return true;
+    });
+  }
+
   /** Ein Prüfer-Job ist vergeben (Merker): nicht noch einmal einstellen, auch nicht nach einem Fehlschlag. Idempotent. */
-  async claimed(taskId: Id, c: { planId: Id; critic: number; round: number }): Promise<void> {
+  async claimed(taskId: Id, c: { planId: Id; variant?: number; critic: number; round: number }): Promise<void> {
+    const slot = { variant: c.variant ?? 0, critic: c.critic };
     const own = (await this.load()).tasks[taskId];
-    if (!own || own.planId !== c.planId || own.round !== c.round || !own.queued.includes(c.critic)) return;
+    if (!own || own.planId !== c.planId || own.round !== c.round || !own.queued.some((q) => sameSlot(q, slot))) return;
     await this.mutate((s) => {
       const t = s.tasks[taskId];
       if (!t || t.planId !== c.planId || t.round !== c.round) return;
-      t.queued = t.queued.filter((n) => n !== c.critic);
-      if (!t.running.includes(c.critic)) t.running.push(c.critic);
+      t.queued = t.queued.filter((q) => !sameSlot(q, slot));
+      if (!t.running.some((q) => sameSlot(q, slot))) t.running.push(slot);
     });
   }
 
   /** Das Ergebnis eines Prüfer-Laufs (auch ein gescheiterter: `result` mit `notice`). Danach wird ggf. die Runde entschieden. */
-  async complete(input: { taskId: Id; planId: Id; round: number; critic: number; runId: Id; result: PlanReviewResult }): Promise<void> {
+  async complete(input: { taskId: Id; planId: Id; round: number; variant?: number; critic: number; runId: Id; result: PlanReviewResult }): Promise<void> {
     const { taskId, result } = input;
+    const slot = { variant: input.variant ?? 0, critic: input.critic };
     const recorded = await this.mutate((s) => {
       const t = s.tasks[taskId];
       // Veraltet (anderer Plan oder andere Runde) oder schon eingetragen: nichts doppelt zählen.
       if (!t || t.planId !== input.planId || t.round !== input.round || t.status !== "reviewing") return false;
-      if (t.reviews.some((r) => r.round === input.round && r.critic === input.critic)) return false;
-      t.queued = t.queued.filter((n) => n !== input.critic);
-      t.running = t.running.filter((n) => n !== input.critic);
+      if (t.reviews.some((r) => r.round === input.round && r.critic === input.critic && (r.variant ?? 0) === slot.variant)) return false;
+      t.queued = t.queued.filter((q) => !sameSlot(q, slot));
+      t.running = t.running.filter((q) => !sameSlot(q, slot));
       const requiresHuman = result.requiresHuman === true;
       t.reviews.push({
         round: input.round,
+        variant: slot.variant,
         critic: input.critic,
         planId: input.planId,
         runId: input.runId,
@@ -372,7 +550,7 @@ export class PlanReviews {
   }
 
   /** Der Prüfer-Lauf ist endgültig gescheitert: zählt als nicht bestanden, mit Hinweis. */
-  async failed(input: { taskId: Id; planId: Id; round: number; critic: number; runId: Id; error: string }): Promise<void> {
+  async failed(input: { taskId: Id; planId: Id; round: number; variant?: number; critic: number; runId: Id; error: string }): Promise<void> {
     await this.complete({ ...input, result: { notice: `Der Prüfer-Lauf ist gescheitert: ${firstLine(input.error).slice(0, 300)}` } });
   }
 
@@ -398,6 +576,7 @@ export class PlanReviews {
   private async decide(taskId: Id): Promise<void> {
     const t = (await this.load()).tasks[taskId];
     if (!t || t.status !== "reviewing" || t.queued.length > 0 || t.running.length > 0) return;
+    if (t.variants) return this.decideVariants(taskId, t, t.variants);
     const read = this.deps.uow.read;
     const task = await read.tasks.get(taskId);
     const plan = await read.plans.get(t.planId);
@@ -451,6 +630,79 @@ export class PlanReviews {
     await this.mutate((s) => {
       const own = s.tasks[taskId];
       if (!own || own.planId !== t.planId) return;
+      own.status = "done";
+      own.outcome = outcome;
+      own.humanReasons = humanReasons;
+    });
+  }
+
+  /**
+   * Variantenmodus: Rangfolge bilden (`rankVariants`), nur die beste Variante wird als Plan angelegt (`author` = Planer-Agent) und geht
+   * zur Freigabe bzw. (bei Annahme und eingeschaltetem Schalter) automatisch; Rang und Punkte aller Varianten werden gespeichert.
+   */
+  private async decideVariants(taskId: Id, t: TaskState, variants: VariantEntry[]): Promise<void> {
+    const read = this.deps.uow.read;
+    const task = await read.tasks.get(taskId);
+    if (!task || task.status !== "planning") return;
+    const project = await read.projects.get(task.projectId);
+    if (!project) return;
+
+    const ranked = rankVariants(
+      variants.map((v, i) => ({
+        id: v.planId,
+        order: i,
+        passed: isAccepted(t.reviews, t.round, t.critics, t.threshold, i + 1),
+        scores: roundEntries(t.reviews, t.round, t.critics, i + 1).map((e) => e?.score),
+      })),
+    );
+    const best = ranked[0];
+    const bestIndex = variants.findIndex((v) => v.planId === best?.id);
+    const bestVariant = variants[bestIndex];
+    if (!best || !bestVariant) return;
+    const accepted = best.passed;
+    const entries = t.reviews.filter((r) => r.round === t.round && (r.variant ?? 0) === bestIndex + 1);
+    const reasons: string[] = [];
+    for (const r of entries) {
+      if (r.requiresHuman) reasons.push(`Prüfer ${r.critic}: Mensch nötig${r.reason ? ` (${plain(r.reason, MAX_REASON_TEXT)})` : ""}`);
+      else if (r.score === undefined) reasons.push(`Prüfer ${r.critic}: keine gültige Bewertung${r.notice ? ` (${plain(r.notice, 200)})` : ""}`);
+    }
+    const level = (project.automation === "autopilot" || project.automation === "semi-auto" || project.automation === "suggest" ? project.automation : "suggest") as AutomationLevel;
+    const decision = autoApproveDecision({
+      level,
+      tracker: task.source.kind === "tracker",
+      autopilotOn: AUTOPILOT_DEF ? this.deps.settings.resolve(AUTOPILOT_DEF, project.id).value : false,
+      semiAutoOn: SEMI_DEF ? this.deps.settings.resolve(SEMI_DEF, project.id).value : false,
+      accepted,
+      files: bestVariant.plan.files,
+      alwaysHuman: HUMAN_DEF ? this.deps.settings.resolve(HUMAN_DEF, project.id).value : "",
+      requiresHuman: [],
+    });
+    const humanReasons = accepted ? decision.reasons : [...reasons, ...decision.reasons];
+    const outcome: NonNullable<TaskState["outcome"]> = decision.approve ? "auto-approved" : accepted && decision.reasons.length === 0 ? "accepted" : "human";
+    const scores = entries.map((r) => (r.score === undefined ? "–" : String(r.score))).join("/");
+    const comment = `freigegeben durch Prüfer, Punkte ${scores}`;
+
+    await this.deps.uow.run(async (tx, out) => {
+      const current = await tx.tasks.get(taskId);
+      if (!current || current.status !== "planning") return;
+      if (await tx.plans.get(bestVariant.planId)) return; // schon angelegt (Nachholen nach einem Neustart)
+      const plan = await tx.plans.insert({ id: bestVariant.planId, taskId, ...bestVariant.plan, author: { agent: bestVariant.agent } });
+      const moved = await this.deps.workflow.tryApply(tx, taskId, "plan-ready", out, "Planprüfung der Varianten abgeschlossen", "semi-auto");
+      if (!moved) throw new Error("plan-ready nicht möglich"); // Transaktion zurücknehmen: kein Plan ohne Übergang
+      out.push({ type: "plan.ready", plan });
+      if (!decision.approve) return;
+      await this.deps.workflow.apply(tx, taskId, "plan-approved", out, comment);
+      await tx.plans.update(plan.id, { approval: { by: "system", at: this.deps.now().toISOString(), decision: "approved", comment } });
+    });
+    await this.mutate((s) => {
+      const own = s.tasks[taskId];
+      if (!own || own.planId !== t.planId || !own.variants) return;
+      for (const r of ranked) {
+        const v = own.variants.find((x) => x.planId === r.id);
+        if (v) Object.assign(v, { rank: r.rank, score: r.score, passed: r.passed });
+      }
+      own.planId = bestVariant.planId;
+      own.chosen = bestVariant.planId;
       own.status = "done";
       own.outcome = outcome;
       own.humanReasons = humanReasons;

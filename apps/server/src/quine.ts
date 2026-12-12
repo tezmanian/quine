@@ -35,6 +35,7 @@ import { PluginAdmin, type PluginEntry } from "./plugin-admin.js";
 import { PullRequests, ScmRegistry } from "./pull-requests.js";
 import { Clarifications } from "./clarifications.js";
 import { PlanReviews } from "./plan-review.js";
+import { PlanVariants } from "./plan-variants.js";
 import { ReviewAgent } from "./review-agent.js";
 import { RunUsage } from "./run-usage.js";
 import { ReviewFeedbackIntake } from "./review-feedback.js";
@@ -210,6 +211,8 @@ export interface Quine {
   runUsage: RunUsage;
   /** Planung mit Prüfern (Entscheidung 0029, Baustein C) */
   planReviews: PlanReviews;
+  /** Mehrere Planer als Varianten (Entscheidung 0036, Baustein C): Zustand in `plan-variants.json` */
+  planVariants: PlanVariants;
   /** Klärung im Ticket (Entscheidung 0034, Baustein A): Zustand in `<dataDir>/clarifications.json`; `start()` macht `main.ts` */
   clarifications: Clarifications;
   /** Einstellungen der Web-UI (`<dataDir>/settings.json`, Entscheidung 0019 B) */
@@ -550,14 +553,14 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     const role = roleForPhase(phase, kind);
     const active = agents.effectiveCached(projectId);
     const ofRole = (r: typeof role) => active.filter((a) => a.role === r && a.enabled);
-    // Prüfer: Nummer n des Jobs → n-ter aktiver Prüfer (sonst der erste); leere Liste bei CI-Reparatur/Konfliktlöser/Lernlauf = erster Developer
+    // Prüfer und (im Variantenmodus) Planer: Nummer n des Jobs → n-ter aktiver Agent der Rolle (sonst der erste); leere Liste bei CI-Reparatur/Konfliktlöser/Lernlauf = erster Developer
     let candidates = ofRole(role);
     // Abweichung nur für diesen Lauf: genau dieser aktive Agent der Rolle (sonst leer, der Aufrufer behält den Standard)
     if (onlyAgentId !== undefined) candidates = candidates.filter((a) => a.id === onlyAgentId);
     if (candidates.length === 0 && (role === "ci-fixer" || role === "conflict-resolver" || role === "learner")) candidates = ofRole("implementer");
     // Beantworter: ohne aktiven Agenten der Standard-Agent der Rolle, sofern er an ist
     if (role === "answerer" && candidates.length === 0) candidates = answererAgents(projectId);
-    const agent = role === "plan-critic" || role === "answerer" ? (candidates[index ?? 0] ?? candidates[0]) : candidates[0];
+    const agent = role === "plan-critic" || role === "answerer" || role === "planner" ? (candidates[index ?? 0] ?? candidates[0]) : candidates[0];
     const legacyRole = legacyRoleOf(agent?.role ?? role);
     const value = (key: string): string | undefined => {
       const def = REGISTRY.find((e) => e.key === key);
@@ -674,10 +677,22 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   bus.on("task.status", (event) => void clarifications.onStatus(event.taskId, event.status).catch((error: unknown) => reportError(error, "clarifications")));
   scheduler.setLearnerSource(learning);
   scheduler.setAnswererSource(clarifications);
-  const worker = new WorkerService({ uow, scheduler, planReviews, learning, clarifications, runUsage, paused: isPaused, systemPaused: () => systemPause.isPaused(), allowedWorkers, taskPaused: (id) => taskPauses.isPaused(id), workflow, config, pullRequests, history, patches, ci, fixes: conflicts, decisions, agentOptions, runAgents, overrides: runOverrides, projectSkills, mcp, mcpRuns, review: reviewAgent, now, log });
+  // Mehrere Planer als Varianten (Entscheidung 0036, Baustein C): ab zwei aktiven Planern je Planer ein Plan, die Prüfer bewerten alle
+  const planVariants = new PlanVariants({
+    uow,
+    workflow,
+    reviews: planReviews,
+    clarifications,
+    planners: (projectId) => agents.effectiveCached(projectId).filter((a) => a.role === "planner" && a.enabled).map((a) => ({ id: a.id, name: a.name, focus: a.focus })),
+    dataDir: config.dataDir,
+    now,
+    log,
+  });
+  scheduler.setPlanVariantsSource(planVariants);
+  const worker = new WorkerService({ uow, scheduler, planReviews, planVariants, learning, clarifications, runUsage, paused: isPaused, systemPaused: () => systemPause.isPaused(), allowedWorkers, taskPaused: (id) => taskPauses.isPaused(id), workflow, config, pullRequests, history, patches, ci, fixes: conflicts, decisions, agentOptions, runAgents, overrides: runOverrides, projectSkills, mcp, mcpRuns, review: reviewAgent, now, log });
   pullRequests.setWorker(worker);
   const ignoreLog = new DependencyIgnoreLog({ dataDir: config.dataDir, log });
-  const tasks = new TaskService({ uow, workflow, worker, scm, trackers, log, now, ignoreLog, pauses: taskPauses, archive: taskArchive, learning: learningEvents, runOverrides, overrideAgentRole: (projectId, agentId) => agents.effectiveCached(projectId).find((a) => a.id === agentId && a.enabled)?.role, autoTriage: options.autoTriage ?? true });
+  const tasks = new TaskService({ uow, workflow, worker, planReviews, scm, trackers, log, now, ignoreLog, pauses: taskPauses, archive: taskArchive, learning: learningEvents, runOverrides, overrideAgentRole: (projectId, agentId) => agents.effectiveCached(projectId).find((a) => a.id === agentId && a.enabled)?.role, autoTriage: options.autoTriage ?? true });
   // `deps.planEarly`: Plant das Projekt schon vor den Abhängigkeiten? Der Scheduler und die Ticket-Annahme fragen dasselbe.
   const planEarlyDef = REGISTRY.find((e): e is BoolSettingDef => e.key === "deps.planEarly" && e.type === "bool");
   const planEarly = (projectId: string): boolean => (planEarlyDef ? settings.resolve(planEarlyDef, projectId).value : false);
@@ -780,6 +795,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   scheduler.setPlanEarly(planEarly);
   // Nach einem Neustart: Prüfrunden nachholen, die vollständig bewertet, aber nicht entschieden sind
   void planReviews.recover().catch((error: unknown) => reportError(error, "plan-review"));
+  void planVariants.recover().catch((error: unknown) => reportError(error, "plan-variants"));
 
   return {
     config,
@@ -828,6 +844,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     reviewAgent,
     runUsage,
     planReviews,
+    planVariants,
     autoMerge,
     staleBranch,
     buildSha: serverSha,

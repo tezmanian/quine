@@ -87,6 +87,13 @@ export function createReadModel(quine: Quine): {
       const runs = await storage.runs.list({ taskId: task.id });
       // Der eigene queued-Lauf (Job vergeben) belegt einen Platz, hält die Aufgabe aber nicht auf: wie in worker-service nicht mitzählen
       const own = runs.find((r) => r.status === "queued");
+      // Mehrere Planer als Varianten: Planer `current` von `of` ist dran bzw. die Prüfer bewerten die Varianten
+      const collecting = task.status === "planning" ? await quine.planVariants.view(task.id) : undefined;
+      const reviewView = task.status === "planning" ? await quine.planReviews.viewOf(task.id) : undefined;
+      const variants = {
+        planner: collecting?.status === "collecting" && collecting.current !== undefined ? { number: collecting.current, of: collecting.of } : undefined,
+        reviewing: reviewView?.variants !== undefined && reviewView.status === "reviewing",
+      };
       const reason = waitReasonOf({
         task,
         project,
@@ -101,6 +108,7 @@ export function createReadModel(quine: Quine): {
         externalBlockers: externalOf(task.id),
         planEarly: planEarlyDef ? quine.settings.resolve(planEarlyDef, project.id).value : false,
         limitUntil: quine.worker.limitUntilOf(task.id),
+        variants,
       });
       if (reason) out.set(task.id, reason);
     }
