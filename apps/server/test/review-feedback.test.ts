@@ -6,6 +6,7 @@ import { TrackerRegistry } from "../src/intake.js";
 import { silentLogger } from "../src/log.js";
 import { ScmRegistry } from "../src/pull-requests.js";
 import { MAX_REVIEW_TEXT, ReviewFeedbackIntake, buildReviewText, limitText } from "../src/review-feedback.js";
+import { approvalNote, rejectionReason } from "../src/ticket-decision.js";
 import { pushResult, setup, tempDir, type Harness, type SetupOptions } from "./helpers.js";
 
 vi.setConfig({ testTimeout: 30_000 });
@@ -431,6 +432,26 @@ describe("/quine-Aufträge", () => {
     expect((await h.getTask(t.id)).status).toBe("queued");
   });
 
+  it("gemeinsames Konto: /quine-Auftrag vom eigenen Konto ohne Marker wirkt unabhängig von tickets.sharedAccount (nur approvers entscheidet); mit Marker nie", async () => {
+    for (const shared of [false, true]) {
+      const { h, t, pr } = await ready({ ...withApprovers(["quine-bot"]) });
+      if (shared) await h.quine.settings.updateProjectValues((await h.quine.storage.tasks.get(t.id))!.projectId, { "tickets.sharedAccount": true });
+      setReviews(h, pr, [order("quine-bot", "/quine Marker abgeschrieben <!-- quine:fix task=1 -->")]);
+      await poll(h);
+      expect((await h.getTask(t.id)).status).toBe("in-review");
+      setReviews(h, pr, [order("quine-bot", "/quine Bitte einen Test ergänzen")]);
+      await poll(h);
+      expect((await h.getTask(t.id)).status).toBe("queued");
+    }
+  });
+
+  it("gemeinsames Konto: ohne Eintrag in approvers bleibt auch das eigene Konto abgewiesen", async () => {
+    const { h, t, pr } = await ready({ ...withApprovers(["alice"]) });
+    setReviews(h, pr, [order("quine-bot", "/quine mach es")]);
+    await poll(h);
+    expect((await h.getTask(t.id)).status).toBe("in-review");
+  });
+
   it("ohne Tracker-Plugin und bei Quine-Markierung wird nichts ausgelöst", async () => {
     const { h, t, pr } = await ready({}, { trackerPlugin: undefined });
     setReviews(h, pr, [order("alice", "/quine tu was")]);
@@ -637,5 +658,18 @@ describe("/quine-Aufträge", () => {
     setReviews(r2.h, r2.pr, [review("mallory")]);
     await poll(r2.h);
     expect((await r2.h.getTask(r2.t.id)).status).toBe("in-review");
+  });
+});
+
+describe("gemeinsames Konto: Ablehnungsgrund und Freigabe-Hinweis", () => {
+  const at = (s: string) => `2026-12-07T${s}:00Z`;
+  it("Kommentar des eigenen Logins ohne Marker gilt als Grund bzw. Hinweis, mit Marker nie", () => {
+    const comments = [
+      { id: "1", author: "quine-bot", body: "Bitte anders lösen", createdAt: at("11:00") },
+      { id: "2", author: "quine-bot", body: "Plan <!-- quine:plan task=1 -->", createdAt: at("12:00") },
+    ];
+    expect(rejectionReason(comments, "Quine-Bot", at("10:00"))).toBe("Bitte anders lösen");
+    expect(approvalNote(comments, "quine-bot", at("10:00"), at("11:30"))).toBe("Bitte anders lösen");
+    expect(approvalNote([comments[1]!], "quine-bot", at("10:00"), at("13:00"))).toBeUndefined();
   });
 });
