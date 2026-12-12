@@ -1,0 +1,7 @@
+{"type":"thread.started","thread_id":"x"}
+Fehler: kein JSON mit Token eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abc
+[1,2]
+{"type":"zukunft.neu","x":1}
+{"type":"item.completed","item":{"id":"i","type":"neue_art"}}
+{kaputt
+{"type":"item.completed","item":{"id":"i2","type":"agent_message","text":"ok"}}
