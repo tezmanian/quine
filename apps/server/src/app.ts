@@ -37,6 +37,7 @@ import { createReadModel } from "./read-model.js";
 import { WORKER_ID_MESSAGE, WORKER_ID_PATTERN, workerReportSchema } from "./settings.js";
 import { agentEventSchema, completeResultSchema } from "./worker-service.js";
 import { learningOverviewSchema } from "./learning.js";
+import { DEFAULT_STATS_WEEKS, MAX_STATS_WEEKS, reviewStatsOverviewSchema } from "./review-stats.js";
 import { exportRequest, importRequest } from "./transfer/format.js";
 import { skillsReportSchema } from "./project-skills.js";
 
@@ -772,6 +773,16 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor, annot
     const id = c.req.param("id");
     if (!(await storage.projects.get(id))) throw notFound("Projekt", id);
     return c.json(learningOverviewSchema.parse(await quine.learning.overview(id)));
+  });
+  // Trefferquote der Reviews (Entscheidung 0033/0036): Kennzahlen je Woche und je Reviewer-Agent, nur lesend
+  api.get("/projects/:id/review-stats", async (c) => {
+    const id = c.req.param("id");
+    if (!(await storage.projects.get(id))) throw notFound("Projekt", id);
+    const raw = c.req.query("weeks");
+    const parsed = raw === undefined ? DEFAULT_STATS_WEEKS : Number(raw);
+    const weeks = Number.isInteger(parsed) ? Math.min(MAX_STATS_WEEKS, Math.max(1, parsed)) : DEFAULT_STATS_WEEKS;
+    const names = new Map(quine.agents.effectiveCached(id).map((a) => [a.id, a.name] as const));
+    return c.json(reviewStatsOverviewSchema.parse({ projectId: id, ...(await quine.reviewStats.overview(id, weeks, (agentId) => names.get(agentId) ?? agentId)) }));
   });
   // Verlauf der Änderungen an prompts.* (wer, wann; nie der Text), neueste zuerst
   api.get("/projects/:id/settings/history", async (c) => {
