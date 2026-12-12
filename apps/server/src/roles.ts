@@ -130,6 +130,7 @@ export const ROUTE_RIGHTS: Readonly<Record<string, Right | "public">> = {
   "GET /api/projects/:id/learning": "view",
   "GET /api/projects/:id/review-stats": "view",
   "GET /api/projects/:id/usage": "view",
+  "GET /api/projects/:id/stage-stats": "view",
   "GET /api/plugins": "settings.view",
   "GET /api/plugins/*": "settings.view",
   // Hinweis auf neue Version: nur admin (löst höchstens alle 15 min einen Abruf beim SCM aus)
