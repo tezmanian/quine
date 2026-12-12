@@ -6,6 +6,7 @@ import { Access } from "./access.js";
 import { ProjectRoleStore, type ProjectRoles } from "./project-roles.js";
 import { migrateMemberRoles } from "./role-migration.js";
 import { ApiTokenStore } from "./api-tokens.js";
+import { SavedViewStore } from "./saved-views.js";
 import { AuthService } from "./auth.js";
 import { ApiError } from "./errors.js";
 import { CredentialService, LOCAL_PROVIDER, type CredentialDeps } from "./credentials.js";
@@ -169,6 +170,8 @@ export interface Quine {
   auth?: AuthService;
   /** Persönliche API-Tokens für `/mcp` (Entscheidung 0032); nur mit auth-Plugin, Datei `<dataDir>/api-tokens.json` */
   apiTokens?: ApiTokenStore;
+  /** Gespeicherte Ansichten von Board und Archiv je Benutzer, Datei `<dataDir>/saved-views.json`; nur mit auth-Plugin, nicht im Export */
+  savedViews?: SavedViewStore;
   /** Projektrollen mit Verlauf (`<dataDir>/project-roles.json`, Entscheidung 0038); immer vorhanden, ohne auth-Plugin leer */
   projectRoles: ProjectRoles;
   /** Rechte und Sichtbarkeit je Projekt (Entscheidung 0038) */
@@ -352,6 +355,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   authSetup.effective = authPlugins.map((p) => p.manifest.name);
   let auth: AuthService | undefined;
   let apiTokens: ApiTokenStore | undefined;
+  let savedViews: SavedViewStore | undefined;
   let authMaintenance: Quine["authMaintenance"];
   let localCredentials: CredentialService | undefined;
   const timers: NodeJS.Timeout[] = [];
@@ -373,6 +377,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
       },
       ceiling: (actor) => access.highestRole(actor),
     });
+    savedViews = new SavedViewStore({ dataDir: config.dataDir, log, now });
     const tokens = apiTokens;
     auth = new AuthService({
       storage,
@@ -815,6 +820,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     updateCheck,
     ...(auth ? { auth } : {}),
     ...(apiTokens ? { apiTokens } : {}),
+    ...(savedViews ? { savedViews } : {}),
     projectRoles,
     access,
     secrets: () => secretValues,

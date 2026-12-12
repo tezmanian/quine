@@ -24,6 +24,8 @@ export interface ArchiveParams {
   sort: SortKey;
   dir: SortDir;
   archived: boolean;
+  /** `?view=none`: die Standardansicht des Benutzers wird übergangen */
+  noDefault?: boolean;
 }
 
 type Raw = Record<string, string | string[] | undefined> | URLSearchParams;
@@ -57,6 +59,7 @@ export function parseArchiveParams(raw: Raw): ArchiveParams {
     sort: sortKey,
     dir: dir === "asc" || dir === "desc" ? dir : sortKey === "updatedAt" ? "desc" : "asc",
     archived: first(raw, "archived") === "true",
+    ...(first(raw, "view") === "none" ? { noDefault: true } : {}),
   };
 }
 
@@ -76,6 +79,7 @@ export function archiveQuery(p: Partial<ArchiveParams>): string {
     out.set("dir", dir);
   }
   if (p.page && p.page > 1) out.set("page", String(p.page));
+  if (p.noDefault) out.set("view", "none");
   return out.toString();
 }
 
