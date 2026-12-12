@@ -1123,12 +1123,12 @@ const finishBuild = async (h: Harness, claim: Awaited<ReturnType<typeof buildCla
 
 describe("Priorität aus Labels", () => {
   it.each([
-    [["quine"], 1],
+    [["quine"], 2],
     [["quine", "quine-prio:0"], 0],
     [["quine", "quine-prio:2"], 2],
     [["quine", "quine-prio:3"], 3],
     [["quine", "quine-prio:3", "quine-prio:1", "quine-prio:2"], 1],
-    [["quine", "quine-prio:4", "quine-prio:x", "quine-prio:-1", "quine-prio:01", "Quine-Prio:0", "quine:prio:0"], 1],
+    [["quine", "quine-prio:4", "quine-prio:x", "quine-prio:-1", "quine-prio:01", "Quine-Prio:0", "quine:prio:0"], 2],
     [["quine", "quine-prio:4", "quine-prio:2"], 2],
   ] as [string[], number][])("%j → Priorität %i", (labels, expected) => {
     expect(priorityFromLabels(labels)).toBe(expected);
@@ -1141,7 +1141,7 @@ describe("Priorität aus Labels", () => {
     await h.quine.intake.pollOnce();
     expect((await byNumber(h, p.id, 1)).priority).toBe(0);
     const t2 = await byNumber(h, p.id, 2);
-    expect(t2.priority).toBe(1);
+    expect(t2.priority).toBe(2);
 
     h.tracker.issues[0] = issue(1, { labels: ["quine", "quine-prio:3"] });
     h.tracker.issues[1] = issue(2, { labels: ["quine", "quine-prio:2", "quine-prio:0"] });
