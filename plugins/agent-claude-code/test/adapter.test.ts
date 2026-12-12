@@ -31,6 +31,20 @@ function plays(ws: FakeWorkspace, fixture: string, code = 0): void {
 
 const types = (events: AgentEvent[]) => events.map((e) => e.type);
 
+describe("run: Subagents bleiben gesperrt (Entscheidung 0036 E, fail closed)", () => {
+  it("AgentTask.subagents ändert die Argumente nicht: kein Task in --allowedTools, Hinweis im Live-Log", async () => {
+    const ws = new FakeWorkspace();
+    plays(ws, "success-write-file");
+    const { adapter: a } = adapter();
+    const events = await collect(a.run({ ...task(), subagents: { max: 3 } } as ReturnType<typeof task>, ws));
+    expect(events).toContainEqual({ type: "message", text: expect.stringContaining("Subagents: vom Plugin nicht unterstützt") });
+    const args = ws.claude!.cmd.slice(1);
+    expect(args).toEqual(buildClaudeArgs({ runId: RUN_ID, mcpServers: {} }, mcpConfigJson({})));
+    expect(args[args.indexOf("--allowedTools") + 1]?.split(",")).not.toContain("Task");
+    expect(args.join(" ")).not.toMatch(/--agents|--settings|Task/);
+  });
+});
+
 describe("run: erfolgreicher Lauf", () => {
   it("startet claude in der Sandbox und liefert die übersetzten Ereignisse", async () => {
     const ws = new FakeWorkspace();

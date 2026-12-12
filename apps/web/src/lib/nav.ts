@@ -1,4 +1,4 @@
-export type NavIcon = "board" | "queue" | "archive" | "send" | "projects" | "plugins" | "settings";
+export type NavIcon = "cockpit" | "board" | "queue" | "archive" | "send" | "projects" | "plugins" | "settings";
 
 export interface NavItem {
   href: string;
@@ -7,9 +7,10 @@ export interface NavItem {
   icon: NavIcon;
 }
 
-/** Hauptmenü wie bisher. */
+/** Hauptmenü: Cockpit (Startseite) zuerst, das Board hat eine eigene Seite. */
 export const NAV_ITEMS: readonly NavItem[] = [
-  { href: "/", labelKey: "nav.board", icon: "board" },
+  { href: "/", labelKey: "nav.cockpit", icon: "cockpit" },
+  { href: "/board", labelKey: "nav.board", icon: "board" },
   { href: "/queue", labelKey: "nav.queue", icon: "queue" },
   { href: "/tasks", labelKey: "nav.archive", icon: "archive" },
   { href: "/chat", labelKey: "nav.send", icon: "send" },
@@ -19,12 +20,13 @@ export const NAV_ITEMS: readonly NavItem[] = [
 ];
 
 /**
- * Ist der Eintrag aktiv? „/“ nur genau, sonst Pfadpräfix. Die Aufgabenseite (`/tasks/<id>`) gehört zum Board, die Liste `/tasks` zum Archiv;
+ * Ist der Eintrag aktiv? „/“ (Cockpit) nur genau, sonst Pfadpräfix. Die Aufgabenseite (`/tasks/<id>`) gehört zum Board (`/board`), die Liste `/tasks` zum Archiv;
  * `/admin/*` (Benutzer, Import/Export) und `/workers` zu den Einstellungen.
  */
 export function isActive(href: string, pathname: string): boolean {
   const path = pathname.split(/[?#]/)[0] ?? "/";
-  if (href === "/") return path === "/" || path.startsWith("/tasks/");
+  if (href === "/") return path === "/";
+  if (href === "/board") return path === "/board" || path.startsWith("/board/") || path.startsWith("/tasks/");
   if (href === "/tasks") return path === "/tasks";
   if (href === "/settings") return path === href || path.startsWith(`${href}/`) || path === "/admin" || path.startsWith("/admin/") || path === "/workers";
   return path === href || path.startsWith(`${href}/`);

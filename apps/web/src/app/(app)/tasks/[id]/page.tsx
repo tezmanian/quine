@@ -103,7 +103,7 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
 
       <header className="space-y-3">
         <p className="text-sm text-muted-foreground">
-          <Link href="/" className="underline">
+          <Link href="/board" className="underline">
             {t("task.board")}
           </Link>{" "}
           / {project.name} / {ref.text}

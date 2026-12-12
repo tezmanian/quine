@@ -31,7 +31,7 @@ test("Filter „Blockiert“ zeigt nur blockierte Karten", async ({ page, reques
   };
 
   // Nur dieses Projekt: andere e2e-Tests hinterlassen eigene blockierte Aufgaben.
-  await page.goto(`/?project=${projectId}`);
+  await page.goto(`/board?project=${projectId}`);
   const blocked = page.getByTestId("filter-blocked");
   await expect(page.getByTestId("filter-all")).toHaveAttribute("aria-pressed", "true");
   await blocked.click();
@@ -42,6 +42,7 @@ test("Filter „Blockiert“ zeigt nur blockierte Karten", async ({ page, reques
 
   await page.getByLabel("Aufgaben suchen").fill("gibt-es-nicht");
   await page.getByLabel("Aufgaben suchen").press("Enter");
+  await expect(page).toHaveURL(/\/board\?/);
   await expect(page.getByTestId("board-no-match")).toContainText("Keine Aufgabe passt");
   await page.getByRole("link", { name: "Filter zurücksetzen" }).click();
   await expect(page).not.toHaveURL(/filter=|q=/);

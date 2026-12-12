@@ -1,0 +1,48 @@
+{
+  "cockpit": {
+    "title": "Cockpit",
+    "allProjects": "Alle Projekte",
+    "toBoard": "Zum Board",
+    "quiet": "Im Moment gibt es nichts zu tun: nichts wartet auf dich, nichts läuft, nichts steht an.",
+    "more": "+ {count} weitere",
+    "needsYou": {
+      "title": "Braucht dich",
+      "empty": "Nichts wartet auf dich.",
+      "approval": "Freigaben",
+      "question": "Rückfragen",
+      "merge": "Pull Requests zum Merge",
+      "abandoned": "Aufgegebene Läufe",
+      "inBoard": "Im Board",
+      "questions_one": "{count} offene Frage",
+      "questions_other": "{count} offene Fragen",
+      "abandonedHint": "fehlgeschlagen, startet nicht von selbst neu"
+    },
+    "running": {
+      "title": "Läuft",
+      "empty": "Gerade läuft nichts.",
+      "stageUnknown": "Stufe unbekannt"
+    },
+    "next": {
+      "title": "Als Nächstes",
+      "empty": "Nichts in der Warteschlange.",
+      "toQueue": "Ganze Warteschlange"
+    },
+    "merged": {
+      "title": "Zuletzt gemergt (24 h)",
+      "empty": "In den letzten 24 Stunden wurde nichts gemergt."
+    },
+    "stats": {
+      "title": "Kennzahlen heute",
+      "merged": "Heute gemergt",
+      "failed": "Heute fehlgeschlagen",
+      "cost": "API-Preis heute",
+      "costHint": "Schätzung zum API-Preis (USD); im Abo wird nichts abgerechnet.",
+      "costIncomplete": "Unvollständig: für einige Läufe fehlt die Preisangabe, sie zählen nicht als 0.",
+      "workers": "Worker-Auslastung",
+      "workersNone": "Kein Worker gemeldet.",
+      "workersBusy": "{busy} von {slots} Plätzen",
+      "workersOffline": "{count} nicht erreichbar",
+      "toQueue": "Warteschlange"
+    }
+  }
+}
