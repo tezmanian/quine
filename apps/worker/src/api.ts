@@ -202,6 +202,8 @@ export interface ClaimResponse {
   clarification?: ClarificationInfo;
   /** Wirksames `learning.mode` des Projekts (Entscheidung 0033); fehlt bei älteren Servern (dann wie `off`) */
   learning?: { mode: "off" | "suggest" | "use-only" };
+  /** Wirksames `owners.mode` des Projekts (Zuständigkeit aus CODEOWNERS); fehlt bei älteren Servern (dann wie `off`: CODEOWNERS wird nicht gelesen und nichts gemeldet) */
+  owners?: { mode: "off" | "info" | "route" };
   /** Nur bei Jobs der Art `learner` (Entscheidung 0033): Rohdaten zum Verdichten (`analyze`) oder der Vorschlag für den PR (`propose`) */
   learner?: LearnerInfo;
   /** Nur bei Jobs der Art `answerer` (Entscheidung 0034, Baustein B): Fragen der Runde und Verlauf; die Antworten gehören in `answers.json` */
@@ -248,6 +250,8 @@ export interface ClaimResult {
 /** Ergebnis eines Jobs (`POST /worker/jobs/:id/complete`): bei plan der Plan, bei build der gepushte Branch. */
 export interface CompleteResult {
   plan?: unknown;
+  /** Text von CODEOWNERS aus dem Standard-Branch (leer: keine verwertbare Datei); nur bei plan-Jobs und nur, wenn der Claim `owners.mode` ≠ off nannte, sonst fehlt das Feld (ältere Server lehnen unbekannte Felder ab) */
+  codeowners?: string;
   /** Inhalt von `questions.json` (Entscheidung 0034): nur statt eines gültigen Plans und nur, wenn der Server fragen erlaubt hat */
   questions?: unknown;
   /** Inhalt von `answers.json` eines answerer-Jobs (Entscheidung 0034, Baustein B): roh, der Server prüft und entschärft ihn */
