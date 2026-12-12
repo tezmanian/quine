@@ -13,11 +13,14 @@ import {
   isFixTicket,
   isoWeek,
   mentionsPullRequest,
+  DEFAULT_STATS_WEEKS,
+  MAX_STATS_WEEKS,
   reviewStatsOverviewSchema,
   type RecordReviewInput,
   type StoredReviewStat,
 } from "../src/review-stats.js";
-import { setup } from "./helpers.js";
+import { asSession, setup } from "./helpers.js";
+import { mcpSetup } from "./mcp-helpers.js";
 
 vi.setConfig({ testTimeout: 60_000 });
 
@@ -250,22 +253,82 @@ describe("Datei und Modus", () => {
   });
 });
 
-describe("GET /api/projects/:id/review-stats", () => {
-  it("404 bei unbekanntem Projekt; Schema, begrenzte weeks, Agentenname", async () => {
+const SYSTEM_REF = { id: "test", displayName: "test" };
+const url = (id: string, q = "") => `/api/projects/${id}/review-stats${q}`;
+const stored = (projectId: string, agentId = "reviewer") => ({ runId: "r1", taskId: "t1", projectId, commit: "c", agentId, important: 1, minor: 2, outcome: "fix" as const });
+
+describe("GET /api/projects/:id/review-stats: Antwort", () => {
+  it("unbekanntes Projekt ergibt 404 mit Fehlerkörper", async () => {
     const h = await setup();
-    expect((await h.api("GET", "/api/projects/gibt-es-nicht/review-stats")).status).toBe(404);
+    const r = await h.api<unknown>("GET", url("gibt-es-nicht"));
+    expect(r.status).toBe(404);
+    expect(r.json).toBeTruthy();
+  });
+
+  it("Antwortschema (projectId, weeks, agents) mit den Kennzahlen des gespeicherten Reviews", async () => {
+    const h = await setup();
     const p = await h.project();
-    await h.quine.reviewStats.recordReview({ runId: "r1", taskId: "t1", projectId: p.id, commit: "c", agentId: "reviewer", important: 1, minor: 2, outcome: "fix" });
-    const r = await h.api<unknown>("GET", `/api/projects/${p.id}/review-stats`);
+    await h.quine.reviewStats.recordReview(stored(p.id));
+    const r = await h.api<unknown>("GET", url(p.id));
     expect(r.status).toBe(200);
     const body = reviewStatsOverviewSchema.parse(r.json);
-    expect(body.weeks).toHaveLength(12);
+    expect(body.projectId).toBe(p.id);
     expect(body.weeks.reduce((n, w) => n + w.reviews, 0)).toBe(1);
+    expect(body.agents).toHaveLength(1);
     expect(body.agents[0]).toMatchObject({ agentId: "reviewer", reviews: 1, adopted: 1 });
-    expect(body.agents[0]?.name).not.toBe("");
-    for (const [q, n] of [["weeks=999", 26], ["weeks=0", 1], ["weeks=abc", 12], ["weeks=5", 5]] as const) {
-      const x = reviewStatsOverviewSchema.parse((await h.api<unknown>("GET", `/api/projects/${p.id}/review-stats?${q}`)).json);
-      expect(x.weeks).toHaveLength(n);
+  });
+
+  it("weeks: Standard 12, Obergrenze 26, Untergrenze 1, ungültige Werte fallen auf 12 zurück", async () => {
+    const h = await setup();
+    const p = await h.project();
+    expect(DEFAULT_STATS_WEEKS).toBe(12);
+    expect(MAX_STATS_WEEKS).toBe(26);
+    const cases: [string, number][] = [
+      ["", DEFAULT_STATS_WEEKS],
+      ["?weeks=999", MAX_STATS_WEEKS],
+      ["?weeks=0", 1],
+      ["?weeks=-3", 1],
+      ["?weeks=1", 1],
+      ["?weeks=5", 5],
+      ["?weeks=abc", DEFAULT_STATS_WEEKS],
+      ["?weeks=2.5", DEFAULT_STATS_WEEKS],
+    ];
+    for (const [q, n] of cases) {
+      const x = reviewStatsOverviewSchema.parse((await h.api<unknown>("GET", url(p.id, q))).json);
+      expect(x.weeks, q).toHaveLength(n);
     }
+  });
+
+  it("Reviewer-Name stammt aus den wirksamen Agenten; unbekannte Agent-ID erscheint als ID", async () => {
+    const h = await setup();
+    const p = await h.project();
+    await h.quine.reviewStats.recordReview(stored(p.id, "reviewer"));
+    await h.quine.reviewStats.recordReview({ ...stored(p.id, "gibt-es-nicht"), runId: "r2" });
+    const body = reviewStatsOverviewSchema.parse((await h.api<unknown>("GET", url(p.id))).json);
+    const known = body.agents.find((a) => a.agentId === "reviewer");
+    const unknown = body.agents.find((a) => a.agentId === "gibt-es-nicht");
+    expect(known?.name).toBeTruthy();
+    expect(unknown?.name).toBe("gibt-es-nicht");
+  });
+});
+
+describe("GET /api/projects/:id/review-stats: Rechte", () => {
+  it("Routenzuordnung: mindestens viewer, Recht view", async () => {
+    const { ROUTE_ACCESS, ROUTE_RIGHTS } = await import("../src/roles.js");
+    expect(ROUTE_ACCESS["GET /api/projects/:id/review-stats"]).toBe("viewer");
+    expect(ROUTE_RIGHTS["GET /api/projects/:id/review-stats"]).toBe("view");
+  });
+
+  it("Projektrolle viewer darf lesen (200), Rolle none sieht das Projekt nicht (404)", async () => {
+    const m = await mcpSetup();
+    const h = m.h;
+    const p = await h.project();
+    await h.quine.reviewStats.recordReview(stored(p.id));
+    await h.quine.projectRoles.set(p.id, m.bob.id, "viewer", SYSTEM_REF);
+    await h.quine.projectRoles.set(p.id, m.carol.id, "none", SYSTEM_REF);
+    const asBob = await asSession(h, m.bob.session)<unknown>("GET", url(p.id));
+    expect(asBob.status).toBe(200);
+    expect(reviewStatsOverviewSchema.parse(asBob.json).projectId).toBe(p.id);
+    expect((await asSession(h, m.carol.session)("GET", url(p.id))).status).toBe(404);
   });
 });
