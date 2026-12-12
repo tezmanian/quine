@@ -111,6 +111,11 @@ export class RunAgentStore {
     return entry ? { ...entry } : {};
   }
 
+  /** Alle Einträge je Lauf-ID (nur lesend, ohne Prompttext) */
+  entries(): Record<Id, RunAgentEntry> {
+    return Object.fromEntries(Object.entries(this.state?.runs ?? {}).map(([id, e]) => [id, { ...e }]));
+  }
+
   /** Merkt die Werte des Laufs (überschreibt: eine Fortsetzung nach Pause kann andere Werte haben). Leer: Eintrag entfällt. */
   async set(runId: Id, options: RunAgentEntry): Promise<void> {
     const empty = Object.keys(options).length === 0;

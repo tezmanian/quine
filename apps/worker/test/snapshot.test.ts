@@ -805,8 +805,8 @@ describe("Im Job: Sicherung, Weitermachen, Aufräumen", () => {
     expect(seen[0]?.status).toBe([" M README.md", "?? bild.bin", "?? src/neu.ts"].sort().join("|"));
     // Hinweis im Prompt nur beim zweiten Lauf
     expect(prompts).toHaveLength(2);
-    expect(prompts[0]).not.toContain("Ein früherer Lauf hat bereits gearbeitet");
-    expect(prompts[1]).toContain("Ein früherer Lauf hat bereits gearbeitet; die Änderungen liegen im Arbeitsordner. Prüfe den Stand und mach weiter.");
+    expect(prompts[0]).not.toContain("An earlier run has already worked on this");
+    expect(prompts[1]).toContain("An earlier run has already worked on this; the changes are in the working directory. Check the state and continue.");
     expect(messages(s).some((m) => /^Stand eines früheren Laufs übernommen \(3 Dateien\)$/.test(m))).toBe(true);
     expect(messages(s).some((m) => /^Zwischenstand gesichert \(quine-wip\//.test(m))).toBe(true);
 
