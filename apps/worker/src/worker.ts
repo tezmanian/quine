@@ -11,7 +11,7 @@ import type { NamedSecret } from "./secrets.js";
 import type { GitBufferRunner } from "./patch.js";
 
 export interface WorkerDeps {
-  api: Pick<ServerApi, "claim" | "events" | "heartbeat" | "complete" | "fail" | "patch"> & Partial<Pick<ServerApi, "reportSkills">>;
+  api: Pick<ServerApi, "claim" | "events" | "heartbeat" | "complete" | "fail" | "patch"> & Partial<Pick<ServerApi, "reportSkills" | "fetchSkill">>;
   agent: AgentAdapter;
   sandbox: SandboxProvider;
   config: Pick<WorkerConfig, "concurrency" | "pollMs" | "pollMaxMs" | "eventRetries" | "eventRetryDelayMs" | "heartbeatMs" | "model" | "effort" | "gitAuthorName" | "gitAuthorEmail" | "patchMaxBytes"> & Partial<Pick<WorkerConfig, "dataDir" | "orphanSweepMs" | "minFreePercent">>;

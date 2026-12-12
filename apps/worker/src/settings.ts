@@ -136,6 +136,8 @@ export interface SkillRule {
   mode: "all" | "none" | "list";
   /** Nur bei `list`: die gewünschten Skill-Namen (ohne Duplikate, in der Reihenfolge der Einstellung) */
   names: string[];
+  /** Nur bei `list`: wie `names`, aber mit der Quelle (`quine:`/`repo:`; ohne Präfix: Repo vor Sammlung) */
+  refs?: { name: string; source?: "quine" | "repo" }[];
   /** Der Wert war nicht lesbar; es gilt `none` (fail closed) und das Live-Log sagt es */
   invalid?: true;
 }
@@ -165,8 +167,9 @@ export function parseSkillRule(raw: unknown): SkillRule {
   if (parts.length === 0) return bad;
   if (parts.length === 1 && parts[0] === "all") return DEFAULT_SKILL_RULE;
   if (parts.length === 1 && parts[0] === "none") return { mode: "none", names: [] };
-  if (parts.some((p) => p === "all" || p === "none" || !SKILL_NAME.test(p))) return bad;
-  return { mode: "list", names: parts };
+  const refs = parts.map((p) => { const m = /^(quine|repo):(.*)$/.exec(p); return m ? { name: m[2] as string, source: m[1] as "quine" | "repo" } : { name: p }; });
+  if (parts.some((p) => p === "all" || p === "none") || refs.some((r) => !SKILL_NAME.test(r.name))) return bad;
+  return { mode: "list", names: [...new Set(refs.map((r) => r.name))], ...(refs.some((r) => r.source !== undefined) ? { refs } : {}) };
 }
 
 /** Werte der Projekte prüfen; fehlende Werte gelten als `all`. */

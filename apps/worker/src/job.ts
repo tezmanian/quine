@@ -9,8 +9,8 @@ import { Heartbeat, estimateLockMs } from "./heartbeat.js";
 import { lastLines, runChecks, type ChecksRun } from "./checks.js";
 import { runSetup } from "./setup.js";
 import { runReviewTests, reviewTestNote, withTestNote, type ReviewTestRun } from "./review-tests.js";
-import { DEFAULT_CHECKS, DEFAULT_PROMPTS, DEFAULT_REVIEW_TESTS, DEFAULT_SETUP, DEFAULT_SKILLS, DEFAULT_SKILL_RULE, parseSkillRule, type ChecksSettings, type PromptSettings, type ReviewTestSettings, type SetupPhase, type SetupSettings, type SkillSettings } from "./settings.js";
-import { DEFAULT_SKILLS_PATHS, SKILLS_REF, resolveSkills, skillSources } from "./skills.js";
+import { DEFAULT_CHECKS, DEFAULT_PROMPTS, DEFAULT_REVIEW_TESTS, DEFAULT_SETUP, DEFAULT_SKILLS, DEFAULT_SKILL_RULE, parseSkillRule, type ChecksSettings, type PromptSettings, type ReviewTestSettings, type SetupPhase, type SetupSettings, type SkillRule, type SkillSettings } from "./settings.js";
+import { COLLECTION_REF, DEFAULT_SKILLS_PATHS, SKILLS_REF, planSources, resolveSkills, skillSources, verifyDownload, writeCollectionRef, type VerifiedSkill } from "./skills.js";
 import { detectE2e } from "./e2e.js";
 import { LEARNINGS_PATH, MAX_LEARNINGS_BYTES, parseLearnings, type LearningRule } from "./learnings.js";
 import { proposeLearnings } from "./learnings-push.js";
@@ -34,7 +34,7 @@ export type JobOutcome =
   | { kind: "unreported"; error: string | undefined };
 
 export interface JobDeps {
-  api: Pick<ServerApi, "events" | "heartbeat" | "complete" | "fail" | "patch"> & Partial<Pick<ServerApi, "reportSkills">>;
+  api: Pick<ServerApi, "events" | "heartbeat" | "complete" | "fail" | "patch"> & Partial<Pick<ServerApi, "reportSkills" | "fetchSkill">>;
   agent: AgentAdapter;
   sandbox: SandboxProvider;
   config: Pick<WorkerConfig, "eventRetries" | "eventRetryDelayMs" | "heartbeatMs" | "model" | "effort" | "gitAuthorName" | "gitAuthorEmail" | "patchMaxBytes">;
@@ -183,7 +183,7 @@ export class JobRun {
     return { ...parts, agent: { id: a.agentId, name: a.name, focus: a.focus ?? "", invokeSkills: a.invokeSkills === true, skills: this.skillNames, maxSubagents: subagentLimit(a) } };
   }
   /** Skills dieses Jobs (von `loadSkills`): `AgentTask.skills` und der Stand des Standard-Branches, auf den `SKILLS_REF` vor jedem Lauf zeigt */
-  private skills: { task: NonNullable<AgentTask["skills"]>; dir?: string; sha?: string } = { task: { mode: "none" } };
+  private skills: { task: NonNullable<AgentTask["skills"]>; dir?: string; sha?: string; collection?: VerifiedSkill[] } = { task: { mode: "none" } };
   private snapshotter: Snapshotter | undefined;
   /** build/fix: Commits des Klons vor dem Start des Agents (Basis aller Prüfungen, von Patch und Sicherung); nie aus dem Klon nach dem Lauf gelesen */
   private base: { startSha: string; defaultSha: string } | undefined;
@@ -916,24 +916,59 @@ export class JobRun {
     if (dir === undefined || dir === "") return none("kein Klon auf dem Host, der Standard-Branch ist nicht lesbar");
     const git = this.deps.git ?? runGit;
     const run = (args: string[]): ReturnType<GitRunner> => this.queue.run(() => git([...SAFE_GIT_ARGS, ...args], { cwd: dir, env: baseGitEnv(), timeoutMs: 60_000 }));
+    // Skills der Sammlung (Entscheidung 0036 D), die der Claim nennt; ohne sie bleibt alles wie bisher
+    const candidates = rule.mode === "list" ? (claimAgent?.collection ?? []) : [];
     try {
-      const head = await run(["rev-parse", "--verify", "--quiet", "refs/remotes/origin/HEAD^{commit}"]);
-      const sha = head.stdout.trim();
-      if (head.code !== 0 || !/^[0-9a-f]{40,64}$/.test(sha)) return none("der Standard-Branch (origin/HEAD) ist im Klon nicht lesbar");
-      const paths = this.deps.skillPaths?.() ?? [...DEFAULT_SKILLS_PATHS];
-      if (paths.length === 0) return none("skills.paths ist leer oder nicht lesbar");
-      const trees: Record<string, string> = {};
-      for (const path of paths) {
-        const tree = await run(["ls-tree", "-r", "-z", sha, "--", path]);
-        if (tree.code !== 0) return none(`${path} im Standard-Branch ist nicht lesbar`);
-        trees[path] = tree.stdout;
+      let sha = "";
+      let available: string[] = [];
+      const notes: string[] = [];
+      const repoProblem = async (): Promise<string | undefined> => {
+        const head = await run(["rev-parse", "--verify", "--quiet", "refs/remotes/origin/HEAD^{commit}"]);
+        sha = head.stdout.trim();
+        if (head.code !== 0 || !/^[0-9a-f]{40,64}$/.test(sha)) return "der Standard-Branch (origin/HEAD) ist im Klon nicht lesbar";
+        const paths = this.deps.skillPaths?.() ?? [...DEFAULT_SKILLS_PATHS];
+        if (paths.length === 0) return "skills.paths ist leer oder nicht lesbar";
+        const trees: Record<string, string> = {};
+        for (const path of paths) {
+          const tree = await run(["ls-tree", "-r", "-z", sha, "--", path]);
+          if (tree.code !== 0) return `${path} im Standard-Branch ist nicht lesbar`;
+          trees[path] = tree.stdout;
+        }
+        const found = skillSources(paths, trees);
+        available = found.available;
+        notes.push(...found.notes);
+        await this.reportSkills(found.available, paths, sha);
+        return undefined;
+      };
+      const problem = await repoProblem();
+      // Ohne lesbaren Standard-Branch gilt für Repo-Skills none (fail closed); Skills der Sammlung brauchen ihn nicht
+      if (problem !== undefined && candidates.length === 0) return none(problem);
+      if (problem !== undefined) {
+        sha = "";
+        available = [];
+        notes.push(`Repo: ${problem}; Skills aus dem Repo werden übergangen`);
       }
-      const found = skillSources(paths, trees);
-      await this.reportSkills(found.available, paths, sha);
-      const resolved = resolveSkills(role, rule, found.available);
-      this.skills = { task: resolved.task, dir, sha };
-      this.skillNames = resolved.task.mode === "all" ? found.available : resolved.task.mode === "list" ? (resolved.task.names ?? []) : [];
-      for (const note of [...found.notes, ...resolved.notes]) say(note);
+      const plan = rule.mode === "list" ? planSources(rule.refs ?? rule.names.map((name) => ({ name })), available, candidates) : { repo: rule.names, quine: [], notes: [] };
+      const repoRule: SkillRule = rule.mode === "list" ? { ...rule, names: plan.repo } : rule;
+      const onlyCollection = rule.mode === "list" && plan.repo.length === 0 && plan.quine.length > 0;
+      const resolved = onlyCollection || sha === "" ? { task: { mode: "none" } as NonNullable<AgentTask["skills"]>, notes: [] as string[] } : resolveSkills(role, repoRule, available);
+      const collection: VerifiedSkill[] = [];
+      const api = this.deps.api;
+      for (const c of plan.quine) {
+        try {
+          if (api.fetchSkill === undefined) throw new Error("Der Server-Client kann die Sammlung nicht laden");
+          collection.push(verifyDownload(await api.fetchSkill(c.name, c.stand), c));
+        } catch (error) {
+          notes.push(`Skill ${c.name} (quine:${c.name}) übersprungen: ${error instanceof Error ? error.message.slice(0, 120) : "Fehler"}`);
+        }
+      }
+      const repoNames = resolved.task.mode === "list" ? (resolved.task.names ?? []) : resolved.task.mode === "all" ? available : [];
+      const names = [...repoNames, ...collection.map((c) => c.name)];
+      const task: NonNullable<AgentTask["skills"]> = collection.length === 0 ? resolved.task : { mode: "list", names };
+      this.skills = { task, dir, ...(sha === "" ? {} : { sha }), collection };
+      this.skillNames = names;
+      for (const note of [...notes, ...plan.notes, ...resolved.notes]) say(note);
+      if (collection.length > 0) say(`aus der Sammlung: ${collection.map((c) => `${c.name}@${c.stand}`).join(", ")}`);
     } catch (error) {
       none(`Lesen des Standard-Branches fehlgeschlagen (${error instanceof Error ? error.message.slice(0, 120) : "Fehler"})`);
     }
@@ -956,15 +991,25 @@ export class JobRun {
    * Referenzen im Klon geändert haben; das Plugin liest die Skills nur von `SKILLS_REF`. Scheitert das Setzen, gilt für diesen Lauf `none`.
    */
   private async skillsForRun(): Promise<AgentTask["skills"]> {
-    const { task, dir, sha } = this.skills;
-    if (task.mode === "none" || dir === undefined || sha === undefined) return { mode: "none" };
+    const { task, dir, sha, collection } = this.skills;
+    if (task.mode === "none" || dir === undefined) return { mode: "none" };
     const git = this.deps.git ?? runGit;
-    const r = await this.queue
-      .run(() => git([...SAFE_GIT_ARGS, "update-ref", SKILLS_REF, sha], { cwd: dir, env: baseGitEnv(), timeoutMs: 60_000 }))
-      .catch(() => undefined);
-    if (r?.code === 0) return task;
-    this.sender.push({ type: "message", text: `${SKILLS_PREFIX} keine; ${SKILLS_REF} lässt sich im Klon nicht setzen` });
-    return { mode: "none" };
+    // Beide Referenzen werden vor jedem Lauf neu gesetzt: der Agent des vorigen Laufs kann sie im Klon geändert haben
+    if (sha !== undefined) {
+      const r = await this.queue.run(() => git([...SAFE_GIT_ARGS, "update-ref", SKILLS_REF, sha], { cwd: dir, env: baseGitEnv(), timeoutMs: 60_000 })).catch(() => undefined);
+      if (r?.code !== 0) {
+        this.sender.push({ type: "message", text: `${SKILLS_PREFIX} keine; ${SKILLS_REF} lässt sich im Klon nicht setzen` });
+        return { mode: "none" };
+      }
+    }
+    const verified = collection ?? [];
+    try {
+      await this.queue.run(() => writeCollectionRef(git, dir, verified, baseGitEnv()));
+    } catch {
+      this.sender.push({ type: "message", text: `${SKILLS_PREFIX} keine; ${COLLECTION_REF} lässt sich im Klon nicht setzen` });
+      return { mode: "none" };
+    }
+    return task;
   }
 
   /**
