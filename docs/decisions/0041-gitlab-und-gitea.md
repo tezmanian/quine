@@ -69,7 +69,7 @@ Weil Pipelines schon beim Push starten, gilt für GitLab und Gitea: CI-Geheimnis
 
 ## Offene Punkte für den Betreiber
 
-1. Reihenfolge: zuerst Gitea (Vorschlag) oder zuerst GitLab?
+1. ~~Reihenfolge~~ – entschieden (12.12., 17:56): **zuerst Gitea** (Baustein A), danach GitLab.
 2. Welche Instanzen sollen laufen: GitLab.com oder selbst betrieben, welche Version, welche Stufe (Free/Premium)? Gitea oder Forgejo, welche Version?
 3. Webhooks: zunächst nur Abfrage im Takt wie bei GitHub (Vorschlag), Webhooks später?
 
