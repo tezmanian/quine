@@ -159,7 +159,9 @@ function UsageBlock({ agent }: { agent: AgentView }) {
   const u = agent.usage!;
   return (
     <section className="space-y-1 rounded-md border p-3 text-sm" data-testid="agent-usage">
-      <h3 className="font-semibold">{t("agents.usage.title")}</h3>
+      <h3 className="font-semibold">
+        {t("agents.usage.title")} <span className="text-xs font-normal text-muted-foreground">({t("agents.usage.window")})</span>
+      </h3>
       <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-xs">
         {u.runs !== undefined && (
           <>
@@ -180,6 +182,11 @@ function UsageBlock({ agent }: { agent: AgentView }) {
           </>
         )}
       </dl>
+      {u.incomplete === true && (
+        <p className="text-xs text-muted-foreground" data-testid="agent-usage-incomplete">
+          {t("agents.usage.incomplete")}
+        </p>
+      )}
     </section>
   );
 }

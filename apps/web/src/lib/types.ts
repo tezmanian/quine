@@ -172,11 +172,13 @@ export interface SkillsCheck {
   checkedAt?: string;
 }
 
-/** Kosten eines Agenten (0035); der Server liefert sie noch nicht, die Web-UI zeigt sie nur, wenn sie da sind */
+/** Kosten eines Agenten (0035); der Server liefert sie je Agent der letzten 30 Tage; ohne Preis fehlt `costUsd` */
 export interface AgentUsage {
   costUsd?: number;
   tokens?: number;
   runs?: number;
+  /** Läufe ohne Kostenangabe: die Summe der Kosten ist unvollständig bzw. fehlt */
+  incomplete?: boolean;
 }
 
 /** Wirksamer Agent eines Projekts (`GET /api/projects/:id/agents`) */

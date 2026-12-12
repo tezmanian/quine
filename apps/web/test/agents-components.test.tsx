@@ -166,6 +166,15 @@ describe("AgentForm", () => {
     expect(q("agent-usage")?.textContent).toContain("1.50 USD");
   });
 
+  it("ohne Kostenangabe nur Läufe und Tokens, unvollständig gekennzeichnet", () => {
+    const a = agent("sec", "reviewer", { usage: { runs: 3, tokens: 1000, incomplete: true } });
+    render(<AgentForm {...props} agent={a} initial={a} />);
+    const text = q("agent-usage")?.textContent ?? "";
+    expect(text).toContain("1000");
+    expect(text).not.toContain("USD");
+    expect(q("agent-usage-incomplete")).not.toBeNull();
+  });
+
   it("Schwerpunkt ist bei mehreren aktiven parallelen Agenten Pflicht", () => {
     const a = agent("sec", "reviewer");
     render(<AgentForm {...props} agent={a} initial={a} otherActive={1} />);

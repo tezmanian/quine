@@ -122,6 +122,8 @@ export interface Quine {
   taskPauses: TaskPauseStore;
   /** Handarchivierung einzelner Aufgaben (`<dataDir>/task-archive.json`); kein Teil der Datenbank */
   taskArchive: TaskArchiveStore;
+  /** Uhr des Servers (in Tests einstellbar) */
+  now: () => Date;
   /** Modell und Aufwand je Lauf (`<dataDir>/run-agent.json`) für die Laufkarte; kein Teil der Datenbank */
   runAgents: RunAgentStore;
   /** Standards und Agenten je Projekt (`<dataDir>/agents.json`, `projects/<id>/agents.json`) */
@@ -708,6 +710,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     ignoreLog,
     taskPauses,
     taskArchive,
+    now,
     runAgents,
     agents,
     projectSkills,
