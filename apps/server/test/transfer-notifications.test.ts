@@ -96,7 +96,7 @@ describe("Export und Import der Benachrichtigungsziele", () => {
     mkdirSync(join(h.dataDir, "projects", p.id), { recursive: true });
     writeFileSync(join(h.dataDir, "projects", p.id, "notifications.json"), JSON.stringify({ version: 1, targets: [{ id: "x", name: "Slack", kind: "ntfy", topic: "t", url: "https://ntfy.example.org/" + TOKEN_VALUE, events: [], enabled: true, internal: false }] }));
     const { createApp } = await import("../src/app.js");
-    const res = await createApp(h.quine).request("/api/export", { method: "POST", headers: { authorization: `Bearer ${h.uiToken}`, "content-type": "application/json" }, body: JSON.stringify({ projects: [{ id: p.id }] }) });
+    const res = await createApp(h.quine).request("/api/export", { method: "POST", headers: { authorization: `Bearer ${h.quine.config.uiToken}`, "content-type": "application/json" }, body: JSON.stringify({ projects: [{ id: p.id }] }) });
     expect(res.status).toBeLessThan(500);
     const body = Buffer.from(await res.arrayBuffer()).toString("latin1");
     expect(body).not.toContain(TOKEN_VALUE);
