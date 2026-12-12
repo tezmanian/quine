@@ -80,6 +80,7 @@ export type WaitReason =
   | { code: "paused-project" | "paused-task" | "no-worker"; params: Record<string, never> }
   | { code: "worker-not-assigned"; params: { allowed: string[] } }
   | { code: "project-limit"; params: { max: number; running: number } }
+  | { code: "outside-hours"; params: { next?: string; scope: "plan" | "build" } }
   | { code: "agent-limit"; params: { until?: string } }
   | { code: "dependency-open"; params: { dependencies: { id: string; title: string; status: string }[] } }
   | { code: "external-blocker"; params: { blockers: string[] } }
@@ -320,7 +321,7 @@ export interface StringSettingDef extends SettingDefBase {
   type: "string";
   default: string;
   maxLength: number;
-  format?: "repo-path" | "skill-list" | "worker-list" | "model-name" | "path-list" | "glob-list";
+  format?: "repo-path" | "skill-list" | "worker-list" | "model-name" | "path-list" | "schedule-windows" | "time-zone" | "glob-list";
   /** Mehrzeiliger Text (Textarea) */
   multiline?: boolean;
 }

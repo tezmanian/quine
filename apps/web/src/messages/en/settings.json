@@ -189,6 +189,10 @@
         "title": "Workers",
         "description": "Which workers may run the tasks of this project. Without an entry, any worker may. The worker sets its identifier with QUINE_WORKER_ID; without it the identifier changes on every restart."
       },
+      "schedule": {
+        "title": "Operating hours",
+        "description": "Time windows in which Quine starts new runs for this project (e.g. expensive runs at night). Outside the windows the task waits in the queue; running runs finish. Without windows: always."
+      },
       "board": {
         "title": "Board",
         "description": "Which finished tasks the board still shows and how many cards per column; the rest is in the archive."
@@ -398,6 +402,23 @@
     "workers_allowed": {
       "label": "Allowed workers",
       "description": "Worker identifiers, one per line. Only these workers get tasks of this project; empty = any worker. Running jobs finish. A run that resumes from an intermediate state may continue on any allowed worker."
+    },
+    "schedule_windows": {
+      "label": "Operating hours",
+      "description": "One line per window, e.g. “Mo-Fr 08:00-18:00”, “Sat,Sun 00:00-24:00” or “22:00-06:00” (past midnight, belongs to the start day). Without days the window applies daily; days in German or English (Mo, Di, … / Mon, Tue, …). Empty = always open. Outside the windows Quine starts no new runs (no resumption after a plan limit and no repair either); running runs finish. Auto-merge is not affected."
+    },
+    "schedule_timezone": {
+      "label": "Time zone of the operating hours",
+      "description": "IANA name, e.g. Europe/Berlin. Empty = the server's time zone, which is often UTC in containers; set the time zone here then."
+    },
+    "schedule_applyTo": {
+      "label": "Operating hours apply to",
+      "description": "Planning: planner, plan review and automatic answering. Build: build (with repairs), review and learning run.",
+      "options": {
+        "both": "Planning and build",
+        "plan": "Planning only",
+        "build": "Build only"
+      }
     },
     "prompts_plan-critic": {
       "label": "Prompt of the plan review",
