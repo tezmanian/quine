@@ -568,7 +568,8 @@ export type UiActionName =
   | "manageUsers"
   | "transferData"
   | "manageSkills"
-  | "viewSystem";
+  | "viewSystem"
+  | "viewAudit";
 
 /** Wer ich bin (`GET /api/me`); ohne auth-Plugin `system`/`admin`. */
 export interface MeView {
@@ -918,4 +919,34 @@ export interface SystemPauseView {
   at?: string;
   by?: string;
   reason?: string;
+}
+
+/** Akteur eines Audit-Eintrags (`GET /api/audit`, Server: `apps/server/src/audit-log.ts`) */
+export interface AuditActorView {
+  kind: "user" | "token" | "ticket" | "system";
+  id: string;
+  name: string;
+  tokenId?: string;
+}
+
+/** Ein Eintrag des Audit-Logs: wer hat was geändert oder ausgelöst */
+export interface AuditEntryView {
+  id: string;
+  at: string;
+  actor: AuditActorView;
+  /** Stabiler Schlüssel wie `task.cancel` */
+  action: string;
+  projectId?: string;
+  target: { type: string; id: string };
+  result: "ok" | "denied" | "failed";
+  status?: number;
+  code?: string;
+  /** Nur Namen von Feldern und Längen, nie Werte */
+  detail?: string;
+}
+
+export interface AuditPageView {
+  entries: AuditEntryView[];
+  /** Cursor für die nächste Seite; fehlt, wenn es keine gibt */
+  next?: string;
 }

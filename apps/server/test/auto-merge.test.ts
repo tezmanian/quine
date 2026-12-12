@@ -128,6 +128,10 @@ describe("Merge", () => {
     expect(comments(c.h).filter((b) => b.includes("Automatisch gemergt") && b.includes("quine:auto-merge task="))).toHaveLength(1);
     expect(await blocker(c.h, c.t.id)).toBeUndefined();
     expect(await c.h.quine.autoMerge.mergeOf(c.t.id)).toMatchObject({ status: "watching", mergeSha: MERGE_SHA, headSha: SHA1 });
+    // Audit-Log: genau ein Eintrag pr.merge des Akteurs system
+    const audited = (await c.h.quine.audit.list({ action: "pr.merge" })).entries;
+    expect(audited).toHaveLength(1);
+    expect(audited[0]).toMatchObject({ actor: { kind: "system" }, projectId: c.t.projectId, target: { type: "pr", id: String(c.pr) }, result: "ok" });
   });
 
   it("zwei PRs im Projekt: erst nach der CI des ersten Merge-Commits der zweite", async () => {

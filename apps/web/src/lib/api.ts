@@ -5,7 +5,7 @@ import type { SkillDetailView, SkillFilesView, SkillPreview, SkillSummary } from
 import type { MainRedAlert } from "./auto-merge";
 import type { ApiTokenView, CreatedApiToken } from "./api-tokens";
 import type { SavedView, ViewScope as SavedViewScope } from "./saved-views";
-import type { MeView, Plan, ProviderInfo, SessionResult, StartLoginResult, UserName, UserView, UserRoleName, PluginConfigView, PluginSummary, Project, Run, RunHistory, RunReview, RunView, PlanReviewView, ProjectSettingsView, FlakyTestEntry, ProjectUsageView, VersionInfo, LearningOverview, AgentHistoryEntry, SettingsView, TaskView, ClarificationView, OneTimePasswordResult, AgentDefaultsView, AgentFields, AgentRoleId, AgentsView, ProjectAgentEntry, AgentField, WorkerAssignment, QueueView, MemberView, MemberHistoryEntry, ProjectRoleName, CockpitView, SystemPauseView, WorkerMetrics } from "./types";
+import type { AuditPageView, MeView, Plan, ProviderInfo, SessionResult, StartLoginResult, UserName, UserView, UserRoleName, PluginConfigView, PluginSummary, Project, Run, RunHistory, RunReview, RunView, PlanReviewView, ProjectSettingsView, FlakyTestEntry, ProjectUsageView, VersionInfo, LearningOverview, AgentHistoryEntry, SettingsView, TaskView, ClarificationView, OneTimePasswordResult, AgentDefaultsView, AgentFields, AgentRoleId, AgentsView, ProjectAgentEntry, AgentField, WorkerAssignment, QueueView, MemberView, MemberHistoryEntry, ProjectRoleName, CockpitView, SystemPauseView, WorkerMetrics } from "./types";
 
 const enc = encodeURIComponent;
 
@@ -223,6 +223,9 @@ export async function getWorkerMetrics(): Promise<WorkerMetrics> {
     return { workers: {} };
   }
 }
+
+/** Audit-Log (Admin: alles, Maintainer: ihre Projekte); `query` baut `auditQuery` */
+export const getAudit = (query: string): Promise<AuditPageView> => serverFetch(`/api/audit${query === "" ? "" : `?${query}`}`);
 
 // ---- Gespeicherte Ansichten von Board und Archiv (je Benutzer, nur mit auth-Plugin)
 export const listSavedViews = (scope: SavedViewScope): Promise<SavedView[]> => serverFetch(`/api/views/saved?scope=${scope}`);
