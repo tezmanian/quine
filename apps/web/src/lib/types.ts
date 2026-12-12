@@ -22,6 +22,21 @@ export interface ProjectUsageView {
   byModel: { model: string; tokens: number; costUsd: number }[];
   /** Die teuersten Aufgaben, absteigend (höchstens fünf); `title`: `null`, wenn die Aufgabe nicht mehr existiert */
   topTasks: { taskId: string; title: string | null; runs: number; tokens: number; costUsd: number; incomplete: boolean }[];
+  /** Je Rolle bzw. Agent (Entscheidung 0035/0036); fehlt bei älteren Servern. `overridden`: Läufe mit Abweichung im Zeitraum, fehlt bei 0 */
+  byRole?: AttributedUsage[];
+  byAgent?: (AttributedUsage & { agentId: string; byHash?: Record<string, { runs: number; tokens: number; costUsd?: number }> })[];
+  /** Läufe ohne Zuordnung zu einem Agenten; nur wenn vorhanden */
+  unassigned?: { runs: number; tokens: number; costUsd?: number; incomplete: boolean };
+}
+
+export interface AttributedUsage {
+  role: string;
+  runs: number;
+  tokens: number;
+  /** fehlt, wenn kein Lauf eine Kostenangabe hat */
+  costUsd?: number;
+  incomplete: boolean;
+  overridden?: number;
 }
 
 /** Aufgabe, wie die API des Servers sie ausliefert (`blockedBy`, `externalBlockers` und der PR des jüngsten Laufs kommen dazu). */
