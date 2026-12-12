@@ -1,5 +1,6 @@
 import { isHostAllowed, type PluginHost } from "@quine/core";
 import type { Id, Logger, Plan, Project, PullRequest, Run, ScmProvider, StorageProvider, Task } from "@quine/plugin-sdk";
+import type { ReviewStats } from "./review-stats.js";
 import type { WorkerService } from "./worker-service.js";
 import type { AutoMerge } from "./auto-merge.js";
 import type { CiRepair } from "./ci-repair.js";
@@ -123,6 +124,8 @@ export interface PullRequestDeps {
   stale?: Pick<StaleBranch, "evaluate">;
   /** Automatisch mergen (Entscheidung 0030) und die CI des Merge-Commits beobachten; ohne: wie bisher */
   autoMerge?: Pick<AutoMerge, "evaluate" | "observe">;
+  /** Trefferquote der Reviews (Entscheidung 0033): Beobachtungsfenster nach dem Merge; ohne: nichts */
+  stats?: Pick<ReviewStats, "noteMerged">;
 }
 
 /**
@@ -375,5 +378,6 @@ export class PullRequests {
       }
     });
     release();
+    if (merged) await this.deps.stats?.noteMerged(taskId, prNumber);
   }
 }

@@ -4,6 +4,8 @@ import { z } from "zod";
 import { InvalidTransitionError } from "@quine/core";
 import { latestRuns, type CiRepair, type ReviewAgentFix } from "./ci-repair.js";
 import type { LearningEvents } from "./learning-events.js";
+import type { ReviewOutcome, ReviewStats } from "./review-stats.js";
+import type { RunAgentStore } from "./agent-options.js";
 import { limitText, MAX_REVIEW_TEXT } from "./quine-commands.js";
 import type { ChoiceSettingDef, IntSettingDef, SettingsService } from "./settings.js";
 import { REGISTRY } from "./settings.js";
@@ -147,6 +149,10 @@ export interface ReviewAgentDeps {
   log: Logger;
   /** Rohdaten für den Lernlauf (Entscheidung 0033): wichtige Befunde mit Ausgang; ohne: nichts */
   learning?: Pick<LearningEvents, "record">;
+  /** Kennzahlen der Trefferquote (Entscheidung 0033): je Review Befunde und Ausgang; ohne: nichts */
+  stats?: Pick<ReviewStats, "recordReview">;
+  /** Reviewer-Agent je Lauf (Entscheidung 0036); ohne: unbekannt */
+  runAgents?: Pick<RunAgentStore, "get">;
 }
 
 const firstLine = (text: string): string => (text.split(/\r?\n/, 1)[0] ?? "").slice(0, 300);
@@ -448,11 +454,35 @@ export class ReviewAgent {
         return;
       }
     }
+    await this.stat(runId, task, project, commit, mode, result, invalid);
     await this.learn(task, project, mode, result.findings ?? []);
     await this.comment(task, project, commit, result, invalid && mode === "gate");
     if ((mode === "gate" || mode === "fix") && this.autoChanges(project.id)) await this.autoRound(input.runId, task, project, commit, result.findings ?? []);
     else if (mode === "gate") await this.gate(task, commit, result.findings ?? []);
     else if (mode === "fix") await this.fixRound(input.runId, task, project, commit, result.findings ?? []);
+  }
+
+  /**
+   * Kennzahlen: Befunde und Ausgang des Reviews (`fix`/`replan` = übernommen, `hint` = nur Hinweis, `none` = keine wichtigen Befunde).
+   * Ein ungültiges Review zählt als Review, aber nicht als „keine Befunde“. Wirft nie.
+   */
+  private async stat(runId: Id, task: Task, project: Project, commit: string, mode: ReviewMode, result: ReviewResult, invalid: boolean): Promise<void> {
+    if (!this.deps.stats) return;
+    try {
+      const findings = result.findings ?? [];
+      const important = findings.filter((f) => f.severity === "important").length;
+      let outcome: ReviewOutcome = "none";
+      if (important > 0) {
+        if (mode === "advise" || mode === "off") outcome = "hint";
+        else if (this.autoChanges(project.id)) outcome = classifyFindings(findings) === "fix" ? "fix" : "replan";
+        else outcome = mode === "fix" ? "fix" : "replan";
+      }
+      const pr = latestPullRequest(await this.deps.uow.read.runs.list({ taskId: task.id }));
+      const agentId = this.deps.runAgents?.get(runId).agentId;
+      await this.deps.stats.recordReview({ runId, taskId: task.id, projectId: project.id, ...(pr ? { pr: pr.number } : {}), commit, ...(agentId === undefined ? {} : { agentId }), important, minor: findings.length - important, outcome, ...(invalid ? { invalid: true } : {}) });
+    } catch (error) {
+      this.deps.log.warn("Kennzahlen des Reviews konnten nicht festgehalten werden", { taskId: task.id, message: message(error) });
+    }
   }
 
   /** Rohdaten für den Lernlauf: wichtige Befunde mit Ausgang (Änderungswunsch, Nachbesserung oder nur Hinweis). Wirft nie. */
