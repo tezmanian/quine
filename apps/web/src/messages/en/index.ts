@@ -14,10 +14,11 @@ import system from "./system.json";
 import usage from "./usage.json";
 import queue from "./queue.json";
 import agents from "./agents.json";
+import cockpit from "./cockpit.json";
 import members from "./members.json";
 import { mergeAreas } from "../../i18n/merge";
 
 /** Englischer Katalog: die Bereichsdateien in diesem Ordner, zusammengeführt. Neue Bereichsdatei hier eintragen (und in der anderen Sprache). */
-export const AREAS = { settings, transfer, ga, projects, workers, board, access, common, net, plugins, autoMerge, clarification, system, usage, queue, agents, members };
+export const AREAS = { settings, transfer, ga, projects, workers, board, access, common, net, plugins, autoMerge, clarification, system, usage, queue, agents, members, cockpit };
 
 export default mergeAreas(AREAS);

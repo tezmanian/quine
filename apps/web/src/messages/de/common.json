@@ -63,6 +63,7 @@
     "savedWithAdmin": "Admin angelegt und gespeichert. Nach einem Neustart des Servers gilt die Anmeldung mit Benutzer und Passwort."
   },
   "nav": {
+    "cockpit": "Cockpit",
     "board": "Board",
     "queue": "Warteschlange",
     "archive": "Archiv",

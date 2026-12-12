@@ -20,15 +20,15 @@ test("Sprache auf Englisch umschalten und zurück", async ({ page, request }) =>
   };
 
   // Standard: Deutsch (Browser-Sprache de-DE)
-  await page.goto("/");
+  await page.goto("/board");
   await expect(page.locator("html")).toHaveAttribute("lang", "de");
   await expect(page.getByRole("navigation", { name: "Hauptmenü" })).toContainText("Einstellungen");
 
   await page.getByTestId("language-en").click();
   await expect(page.locator("html")).toHaveAttribute("lang", "en");
-  await expect(page).toHaveURL(/127\.0\.0\.1:\d+\/$/);
+  await expect(page).toHaveURL(/127\.0\.0\.1:\d+\/board$/);
   const nav = page.getByRole("navigation", { name: "Main menu" });
-  for (const label of ["Board", "Archive", "Send task", "Projects", "Plugins", "Settings"]) await expect(nav).toContainText(label);
+  for (const label of ["Cockpit", "Board", "Archive", "Send task", "Projects", "Plugins", "Settings"]) await expect(nav).toContainText(label);
   await expect(page.getByTestId("column-planning")).toContainText("Being planned");
   await expect(page.getByTestId("column-awaiting-approval")).toContainText("Plan awaiting approval");
   await expect(page.getByTestId("new-task")).toHaveText("New task");

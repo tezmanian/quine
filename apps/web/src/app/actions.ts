@@ -76,6 +76,7 @@ export async function createTaskAction(_prev: ActionState | undefined, form: For
     return await fail(error);
   }
   revalidatePath("/");
+  revalidatePath("/board");
   redirect(`/tasks/${id}`);
 }
 
@@ -116,6 +117,7 @@ export async function taskControlAction(_prev: ActionState | undefined, form: Fo
   }
   revalidatePath(`/tasks/${taskId}`);
   revalidatePath("/");
+  revalidatePath("/board");
   return { ok: true, message: await tr("actions.done") };
 }
 
@@ -473,6 +475,7 @@ export async function setProjectPausedAction(_prev: ActionState | undefined, for
   revalidatePath(`/projects/${projectId}`);
   revalidatePath("/projects");
   revalidatePath("/");
+  revalidatePath("/board");
   return { ok: true, message: paused ? await tr("actions.projectPaused") : await tr("actions.projectResumed") };
 }
 
@@ -507,6 +510,7 @@ export async function setTaskArchivedAction(_prev: ActionState | undefined, form
   revalidatePath(`/tasks/${taskId}`);
   revalidatePath("/tasks");
   revalidatePath("/");
+  revalidatePath("/board");
   return { ok: true, message: archived ? await tr("actions.taskArchived") : await tr("actions.taskRestored") };
 }
 
@@ -525,6 +529,7 @@ export async function bulkArchiveAction(_prev: ActionState | undefined, form: Fo
   revalidatePath("/tasks");
   revalidatePath("/projects/[id]", "page");
   revalidatePath("/");
+  revalidatePath("/board");
   const summary = bulkSummary(result.results, mode, t);
   return summary.ok ? { ok: true, message: summary.text } : { ok: false, error: summary.text };
 }
@@ -550,6 +555,7 @@ export async function answerQuestionsAction(_prev: ActionState | undefined, form
   }
   revalidatePath(`/tasks/${taskId}`);
   revalidatePath("/");
+  revalidatePath("/board");
   return { ok: true, message: await tr("actions.answered") };
 }
 
@@ -565,6 +571,7 @@ export async function clarificationAction(_prev: ActionState | undefined, form: 
   }
   revalidatePath(`/tasks/${taskId}`);
   revalidatePath("/");
+  revalidatePath("/board");
   return { ok: true, message: await tr(action === "proceed" ? "actions.proceeded" : "actions.aborted") };
 }
 
@@ -583,6 +590,7 @@ export async function setTaskPausedAction(_prev: ActionState | undefined, form: 
   }
   revalidatePath(`/tasks/${taskId}`);
   revalidatePath("/");
+  revalidatePath("/board");
   return { ok: true, message: paused ? await tr("actions.taskPaused") : await tr("actions.taskResumed") };
 }
 
