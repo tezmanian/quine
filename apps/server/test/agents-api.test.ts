@@ -237,6 +237,28 @@ describe("GET /api/projects/:id/agents: Skills je Projekt", () => {
   });
 });
 
+describe("Zuletzt genutztes Modell", () => {
+  it("lastModel/lastModelAt je Agent und lastModels je Rolle; nichts ohne Modellangabe", async () => {
+    const h = await setup();
+    const p = await h.project();
+    const ctx = { taskId: "t1", projectId: p.id, stage: "build" as const };
+    await h.quine.runAgents.set("m1", { projectId: p.id, role: "implementer", agentId: "implementer" });
+    await h.quine.runAgents.set("m2", { projectId: p.id, role: "planner", agentId: "planner" });
+    await h.quine.runUsage.record("m1", ctx, [{ type: "usage", tokens: 10, models: [{ model: "claude-small", input: 1 }, { model: "claude-sonnet-5-5", input: 9 }] }]);
+    await h.quine.runUsage.record("m2", { ...ctx, stage: "plan" }, [{ type: "usage", tokens: 10 }]);
+
+    const v = await h.api<{ agents: Array<{ id: string; lastModel?: string; lastModelAt?: string }> }>("GET", `/api/projects/${p.id}/agents`);
+    const by = (id: string) => v.json.agents.find((a) => a.id === id);
+    expect(by("implementer")?.lastModel).toBe("claude-sonnet-5-5");
+    expect(typeof by("implementer")?.lastModelAt).toBe("string");
+    expect(by("planner")?.lastModel).toBeUndefined();
+
+    const d = await h.api<{ lastModels: Record<string, { model: string; at: string }> }>("GET", "/api/agent-defaults");
+    expect(d.json.lastModels["implementer"]?.model).toBe("claude-sonnet-5-5");
+    expect(d.json.lastModels["planner"]).toBeUndefined();
+  });
+});
+
 describe("Kosten je Agent", () => {
   type Usage = { runs: number; tokens: number; costUsd?: number; incomplete: boolean };
   it("usage je Agent (mit/ohne Kosten, ohne Läufe kein Feld) und byRole/byAgent in der Auswertung", async () => {

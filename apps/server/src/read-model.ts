@@ -1,6 +1,6 @@
 import type { Id, Project, StorageProvider, Task } from "@quine/plugin-sdk";
 import { archiveOrigin } from "./archive.js";
-import { summarize, type RunUsageEntry } from "./run-usage.js";
+import { modelNames, summarize, type RunUsageEntry } from "./run-usage.js";
 import { notFound } from "./errors.js";
 import type { Quine } from "./quine.js";
 import { isDependencySatisfied } from "./dependencies.js";
@@ -147,8 +147,14 @@ export function createReadModel(quine: Quine): {
     const now = new Date();
     return withMerge(await baseTaskViews(s, list, externalBlockers, (t) => archiveOrigin(t, quine.settings, now, quine.taskArchive.get(t.id)), ignoredLog, ticketCompleted, pausedOf, noticesOf));
   };
-  const withRunUsage = async <R extends { id: Id }>(runs: R[]): Promise<Array<R & { usage: RunUsageEntry | null }>> =>
-    Promise.all(runs.map(async (run) => ({ ...run, usage: (await quine.runUsage.get(run.id)) ?? null })));
+  const withRunUsage = async <R extends { id: Id }>(runs: R[]): Promise<Array<R & { usage: RunUsageEntry | null; models?: string[] }>> =>
+    Promise.all(
+      runs.map(async (run) => {
+        const usage = (await quine.runUsage.get(run.id)) ?? null;
+        const models = usage === null ? [] : modelNames(usage);
+        return { ...run, usage, ...(models.length > 0 ? { models } : {}) };
+      }),
+    );
   const project = async (id: Id): Promise<Record<string, unknown>> => {
     const found = await storage.projects.get(id);
     if (!found) throw notFound("Projekt", id);

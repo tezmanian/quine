@@ -45,6 +45,8 @@ export interface RunningItem extends CockpitTaskRef {
   /** Stufe = Phase des laufenden Laufs (`plan`, `build`, `review` …) */
   stage?: Run["phase"];
   agent?: string;
+  /** Genutzte Modelle (gemeldet) bzw. das gesetzte Modell; fehlt, wenn unbekannt (die CLI nimmt ihr Standardmodell) */
+  models?: string[];
   startedAt?: string;
 }
 export interface NextItem extends CockpitTaskRef {
@@ -100,6 +102,8 @@ export interface CockpitInput {
   /** Lauf-Kosten (schon gefiltert) */
   usage: readonly Pick<RunUsageRecord, "at" | "stage" | "tokens" | "costUsd" | "models">[];
   workers: readonly CockpitWorker[];
+  /** Modelle je Lauf-ID (gemeldete bzw. gesetzte), nur für laufende Läufe */
+  runModels?: ReadonlyMap<Id, readonly string[]>;
 }
 
 /** Gültige IANA-Zone aus `TZ`, sonst Europe/Berlin */
@@ -165,7 +169,8 @@ export function buildCockpit(input: CockpitInput): CockpitView {
       const runs = input.runs.get(t.id) ?? [];
       const run = runs.filter((r) => r.status === "running").sort((a, b) => (a.id < b.id ? 1 : -1))[0];
       const startedAt = run?.startedAt ?? t.runningSince;
-      return { ...ref(t), ...(run ? { stage: run.phase, agent: run.agent } : {}), ...(startedAt ? { startedAt } : {}) };
+      const models = run ? (input.runModels?.get(run.id) ?? []) : [];
+      return { ...ref(t), ...(run ? { stage: run.phase, agent: run.agent } : {}), ...(models.length > 0 ? { models: [...models] } : {}), ...(startedAt ? { startedAt } : {}) };
     })
     .sort((a, b) => (a.startedAt ?? "").localeCompare(b.startedAt ?? ""));
 

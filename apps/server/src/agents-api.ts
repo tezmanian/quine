@@ -6,7 +6,7 @@ import { AGENT_ROLE_IDS, FIELD_NAMES, agentSchema, hasTokenPattern, checkLimits,
 import { ApiError, notFound } from "./errors.js";
 import type { Quine } from "./quine.js";
 import { reconcile, reconcileItems } from "./project-skills.js";
-import { USAGE_WINDOW_DAYS, aggregateByAgent, attribute, windowStart } from "./run-usage.js";
+import { USAGE_WINDOW_DAYS, aggregateByAgent, attribute, lastModelOf, windowStart } from "./run-usage.js";
 import { REGISTRY, type AgentChange } from "./settings.js";
 
 /**
@@ -115,10 +115,14 @@ export function mountAgents(api: Hono, quine: Quine, actorOf: (c: Context) => Ac
     const collection = await quine.skillStore.currentStands();
     // Kosten je Agent der letzten USAGE_WINDOW_DAYS Tage (0035/0036); ohne Läufe im Zeitraum kein `usage`
     const runAgents = quine.runAgents.entries();
-    const usage = aggregateByAgent(attribute(await quine.runUsage.list({ projectId }), (id) => runAgents[id]), { from: windowStart(quine.now(), USAGE_WINDOW_DAYS) });
+    const window = { from: windowStart(quine.now(), USAGE_WINDOW_DAYS) };
+    const attributed = attribute(await quine.runUsage.list({ projectId }), (id) => runAgents[id]);
+    const usage = aggregateByAgent(attributed, window);
     const usageOf = (a: { id: string; role: string }) => {
       const u = usage.byAgent.find((x) => x.agentId === a.id && x.role === a.role);
-      return u === undefined ? {} : { usage: { runs: u.runs, tokens: u.tokens, ...(u.costUsd === undefined ? {} : { costUsd: u.costUsd }), incomplete: u.incomplete, ...(u.overridden === undefined ? {} : { overridden: u.overridden }) } };
+      const last = lastModelOf(attributed.filter((r) => r.agentId === a.id && r.role === a.role), window);
+      return u === undefined ? {} : {
+        ...(last === undefined ? {} : { lastModel: last.model, lastModelAt: last.at }), usage: { runs: u.runs, tokens: u.tokens, ...(u.costUsd === undefined ? {} : { costUsd: u.costUsd }), incomplete: u.incomplete, ...(u.overridden === undefined ? {} : { overridden: u.overridden }) } };
     };
     return {
       projectId,
@@ -181,14 +185,23 @@ export function mountAgents(api: Hono, quine: Quine, actorOf: (c: Context) => Ac
     return { ...(await view(projectId)), ignored };
   };
 
-  const defaultsView = (extra: object = {}) => {
+  const defaultsView = async (extra: object = {}) => {
     const defaults = agents.getDefaults();
-    return { defaults, roles: AGENT_ROLE_IDS, version: versionOf(defaults), ...extra };
+    // „zuletzt genutztes Modell“ je Rolle über alle Projekte (Fenster USAGE_WINDOW_DAYS)
+    const runAgents = quine.runAgents.entries();
+    const attributed = attribute(await quine.runUsage.list(), (id) => runAgents[id]);
+    const window = { from: windowStart(quine.now(), USAGE_WINDOW_DAYS) };
+    const lastModels: Record<string, { model: string; at: string }> = {};
+    for (const role of AGENT_ROLE_IDS) {
+      const last = lastModelOf(attributed.filter((r) => r.role === role && r.agentId !== undefined), window);
+      if (last !== undefined) lastModels[role] = last;
+    }
+    return { defaults, roles: AGENT_ROLE_IDS, version: versionOf(defaults), lastModels, ...extra };
   };
   const etag = (c: Context, version: string): void => c.header("ETag", `"${version}"`);
 
-  api.get("/agent-defaults", (c) => {
-    const body = defaultsView();
+  api.get("/agent-defaults", async (c) => {
+    const body = await defaultsView();
     etag(c, body.version);
     return c.json(body);
   });
@@ -220,7 +233,7 @@ export function mountAgents(api: Hono, quine: Quine, actorOf: (c: Context) => Ac
       await agents.setDefaults(clean);
     });
     quine.log.info("Agenten-Standards geändert", { by: actorOf(c).id, roles: Object.keys(clean) });
-    const out = defaultsView({ ignored });
+    const out = await defaultsView({ ignored });
     etag(c, out.version);
     return c.json(out);
   });
