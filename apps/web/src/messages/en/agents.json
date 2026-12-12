@@ -157,7 +157,9 @@
       "title": "Cost",
       "runs": "Runs",
       "tokens": "Tokens",
-      "cost": "Cost"
+      "cost": "Cost",
+      "incomplete": "Cost is missing for runs without price information (incomplete).",
+      "window": "Last 30 days"
     },
     "error": {
       "idPattern": "ID: 1 to 40 characters from a-z, 0-9 and -.",

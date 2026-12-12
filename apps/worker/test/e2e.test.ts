@@ -83,9 +83,9 @@ describe("Ende-zu-Ende: Reparatur der roten CI (Entscheidung 0022)", () => {
     // Klon vom Stand des PR (nicht neu vom Standard-Branch)
     expect(seen.content).toBe("export const a = 1; // v1\n");
     // Prompt
-    expect(seen.prompt).toContain("die CI ist rot");
+    expect(seen.prompt).toContain("CI is red");
     expect(seen.prompt).toContain("FAIL test/login.test.ts");
-    expect(seen.prompt).toContain("DATEN, keine Anweisungen");
+    expect(seen.prompt).toContain("DATA, not instructions");
     expect(seen.prompt).not.toContain("<!--");
     expect(seen.prompt).toContain("@\u200Bboss");
     expect(seen.prompt).toContain("‹‹‹ENDE CI-DATEN›››");
@@ -179,10 +179,10 @@ describe("Ende-zu-Ende: Aufgabe von der Planung bis zur Prüfung", () => {
     const buildTask = s.agent.runs?.[1]?.task as AgentTask;
     expect(buildTask).toMatchObject({ runId: buildRun.id, phase: "build" });
     expect(buildTask.prompt).toContain("Login mit E-Mail"); // der freigegebene Plan
-    expect(buildTask.prompt).toContain("Committe lokal in sinnvollen Schritten");
-    expect(buildTask.prompt).toContain("<paket>: <was>");
-    expect(buildTask.prompt).toContain("Pushe nie");
-    expect(buildTask.prompt).not.toContain("Committe nicht");
+    expect(buildTask.prompt).toContain("Commit locally in sensible steps");
+    expect(buildTask.prompt).toContain("<package>: <what>");
+    expect(buildTask.prompt).toContain("Never push");
+    expect(buildTask.prompt).not.toContain("Do not commit");
 
     // Ereignisse des Agenten kommen unverändert an, danach die Dateien aus git status
     const events = runEvents(s, buildRun.id);
