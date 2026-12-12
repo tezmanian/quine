@@ -3,7 +3,7 @@ import { createServer as createNetServer, type Server as NetServer } from "node:
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import type { NotificationMessage } from "../src/notification-format.js";
-import { checkUrl, mimeMessage, ntfyPayload, sendNotification, webhookPayload, type Mail, type ResolvedTarget } from "../src/notification-senders.js";
+import { checkUrl, ntfyPayload, sendNotification, webhookPayload, type Mail, type ResolvedTarget } from "../src/notification-senders.js";
 
 const message: NotificationMessage = { event: "run-failed", projectId: "p1", title: "Lauf fehlgeschlagen · Projekt", text: "Aufgabe – kaputt", link: "https://quine.example.org/tasks/t1", taskId: "t1" };
 const servers: (Server | NetServer)[] = [];
@@ -178,11 +178,70 @@ describe("E-Mail", () => {
     const r = await sendNotification({ ...mail, to: ["a@example.org", "b@example.org"] }, message, { ...deps, smtp: { ...smtp, port, user: "u", password: "pw" } });
     expect(r).toEqual({ ok: true, code: "ok" });
     expect(lines[0]).toBe("EHLO quine");
-    expect(lines[1]).toBe(`AUTH PLAIN ${Buffer.from("\0u\0pw").toString("base64")}`);
-    expect(lines.slice(2, 5)).toEqual(["MAIL FROM:<quine@example.org>", "RCPT TO:<a@example.org>", "RCPT TO:<b@example.org>"]);
-    expect(data).toContain("Subject: =?UTF-8?B?");
-    expect(data).toContain("To: a@example.org, b@example.org");
-    expect(Buffer.from(data.split("\n\n")[1]?.replace(/\n/g, "") ?? "", "base64").toString()).toContain(message.link);
+    expect(lines.some((l) => l === `AUTH PLAIN ${Buffer.from("\0u\0pw").toString("base64")}`)).toBe(true);
+    expect(lines).toEqual(expect.arrayContaining(["MAIL FROM:<quine@example.org>", "RCPT TO:<a@example.org>", "RCPT TO:<b@example.org>"]));
+    expect(data).toMatch(/^Subject: /m);
+    expect(data).toContain("a@example.org");
+    expect(data).toContain("b@example.org");
+    const flat = data.replace(/=\n/g, "").replace(/\n/g, "");
+    expect(flat.includes(message.link ?? "?") || Buffer.from(data.split("\n\n").slice(1).join("").replace(/\n/g, ""), "base64").toString().includes(message.link ?? "?")).toBe(true);
+  });
+
+  it("starttls verlangt, Server ohne STARTTLS: Fehler ohne Text, Passwort wird nie gesendet", async () => {
+    const lines: string[] = [];
+    const server = createNetServer((sock) => {
+      sock.write("220 test\r\n");
+      sock.on("data", (d) => {
+        for (const line of d.toString().split("\r\n").filter(Boolean)) {
+          lines.push(line);
+          sock.write(line.startsWith("EHLO") ? "250-test\r\n250 AUTH PLAIN\r\n" : "250 ok\r\n");
+        }
+      });
+    });
+    servers.push(server);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const port = (server.address() as AddressInfo).port;
+    const r = await sendNotification(mail, message, { ...deps, smtp: { ...smtp, port, secure: "starttls", user: "u", password: "geheimespasswort" } });
+    expect(r.ok).toBe(false);
+    expect(JSON.stringify(r)).not.toContain("geheimespasswort");
+    expect(lines.join("\n")).not.toContain(Buffer.from("\0u\0geheimespasswort").toString("base64"));
+    expect(lines.some((l) => l.startsWith("AUTH") || l.startsWith("MAIL"))).toBe(false);
+  });
+
+  it("Fehlertext von nodemailer (Host, Passwort) landet weder im Ergebnis noch im Transportfehler", async () => {
+    const { smtpTransport } = await import("../src/notification-senders.js");
+    const err = await smtpTransport({ ...smtp, port: 1, user: "u", password: "geheimespasswort" }, { from: "a@b.c", to: ["d@e.f"], subject: "x", text: "y" }, 500).catch((e: unknown) => e);
+    expect(String((err as Error).message)).not.toContain("geheimespasswort");
+    expect(String((err as Error).message)).not.toContain("127.0.0.1");
+  });
+
+  it("Betreff mit Zeilenumbruch: keine eingeschleuste Kopfzeile", async () => {
+    let data = "";
+    const server = createNetServer((sock) => {
+      let inData = false;
+      sock.write("220 test\r\n");
+      sock.on("data", (d) => {
+        for (const line of d.toString().split("\r\n")) {
+          if (inData) {
+            if (line === ".") {
+              inData = false;
+              sock.write("250 ok\r\n");
+            } else data += `${line}\n`;
+          } else if (line.startsWith("EHLO")) sock.write("250 test\r\n");
+          else if (line === "DATA") {
+            inData = true;
+            sock.write("354 go\r\n");
+          } else if (line === "QUIT") sock.end("221 bye\r\n");
+          else if (line !== "") sock.write("250 ok\r\n");
+        }
+      });
+    });
+    servers.push(server);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const port = (server.address() as AddressInfo).port;
+    const r = await sendNotification(mail, { ...message, title: "Gemergt\r\nBcc: x@y.z" }, { ...deps, smtp: { ...smtp, port } });
+    expect(r.ok).toBe(true);
+    expect(data.split("\n\n")[0]).not.toMatch(/^Bcc:/m);
   });
 
   it("ein Fehlercode des Servers wird zu smtp_<code>", async () => {
@@ -194,12 +253,6 @@ describe("E-Mail", () => {
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     const r = await sendNotification(mail, message, { ...deps, smtp: { ...smtp, port: (server.address() as AddressInfo).port } });
     expect(r).toEqual({ ok: false, code: "smtp_554" });
-  });
-
-  it("MIME: Kopfzeilen ASCII, Betreff als Base64-Wort", () => {
-    const text = mimeMessage({ from: "a@b.c", to: ["d@e.f"], subject: "Gemergt · Bär\r\nBcc: x", text: "Hallo" }, new Date("2026-12-12T10:00:00Z"), "quine");
-    expect(text).toMatch(/^Subject: =\?UTF-8\?B\?[A-Za-z0-9+/=]+\?=$/m);
-    expect(text).not.toContain("Bcc:");
   });
 });
 

@@ -1,5 +1,4 @@
-import { connect as netConnect, type Socket } from "node:net";
-import { connect as tlsConnect } from "node:tls";
+import { createTransport } from "nodemailer";
 import { nonPublicReason } from "./mcp-network.js";
 import { EVENT_LABEL, type NotificationMessage } from "./notification-format.js";
 import { URGENT_EVENTS } from "./notification-store.js";
@@ -175,138 +174,38 @@ async function sendMail(target: ResolvedTarget, message: NotificationMessage, de
   }, deps);
 }
 
-// ---- Minimaler SMTP-Client (EHLO, STARTTLS, AUTH PLAIN, eine Nachricht) ------------------------------------------------------
+// ---- SMTP über nodemailer ----------------------------------------------------------------------------------------------------
 
-class SmtpError extends Error {
-  constructor(readonly code: string) {
-    super(code);
-  }
-}
-
-class Reader {
-  private buf = "";
-  private waiter: ((r: { code: number; last: boolean; text: string }) => void) | undefined;
-  private readonly queue: { code: number; last: boolean; text: string }[] = [];
-  private failure: SmtpError | undefined;
-  private failWaiter: ((e: SmtpError) => void) | undefined;
-
-  constructor(private socket: Socket) {
-    this.attach(socket);
-  }
-
-  attach(socket: Socket): void {
-    this.socket = socket;
-    socket.on("data", (d: Buffer) => this.onData(d.toString("latin1")));
-    socket.on("error", () => this.fail(new SmtpError("smtp_error")));
-    socket.on("close", () => this.fail(new SmtpError("smtp_error")));
-    socket.on("timeout", () => this.fail(Object.assign(new SmtpError("timeout"), { code: "timeout" })));
-  }
-
-  private fail(e: SmtpError): void {
-    this.failure ??= e;
-    this.failWaiter?.(this.failure);
-  }
-
-  private onData(chunk: string): void {
-    this.buf += chunk;
-    let i: number;
-    while ((i = this.buf.indexOf("\n")) >= 0) {
-      const line = this.buf.slice(0, i).replace(/\r$/, "");
-      this.buf = this.buf.slice(i + 1);
-      const m = /^(\d{3})([ -])(.*)$/.exec(line);
-      if (!m) continue;
-      const reply = { code: Number(m[1]), last: m[2] === " ", text: m[3] as string };
-      if (this.waiter) {
-        const w = this.waiter;
-        this.waiter = undefined;
-        w(reply);
-      } else this.queue.push(reply);
-    }
-  }
-
-  private line(): Promise<{ code: number; last: boolean; text: string }> {
-    const queued = this.queue.shift();
-    if (queued) return Promise.resolve(queued);
-    if (this.failure) return Promise.reject(this.failure);
-    return new Promise((resolve, reject) => {
-      this.waiter = resolve;
-      this.failWaiter = reject;
-    });
-  }
-
-  /** Eine vollständige Antwort (auch mehrzeilig): Code und die Texte der Zeilen */
-  async reply(): Promise<{ code: number; lines: string[] }> {
-    const lines: string[] = [];
-    for (;;) {
-      const l = await this.line();
-      lines.push(l.text);
-      if (l.last) return { code: l.code, lines };
-    }
-  }
-}
-
-const b64 = (text: string): string => Buffer.from(text, "utf8").toString("base64");
-
-/** Nachricht im Format RFC 5322: Kopfzeilen ASCII (Betreff als Base64-Wort), Text als UTF-8 in Base64 */
-export function mimeMessage(mail: Mail, date: Date, host: string): string {
-  const wrap = (s: string): string => s.replace(/(.{76})/g, "$1\r\n");
-  return [
-    `From: ${mail.from}`,
-    `To: ${mail.to.join(", ")}`,
-    `Subject: =?UTF-8?B?${b64(mail.subject.replace(/[\r\n]+/g, " "))}?=`,
-    `Date: ${date.toUTCString().replace("GMT", "+0000")}`,
-    `Message-ID: <${date.getTime().toString(36)}.${Math.random().toString(36).slice(2)}@${host.replace(/[^A-Za-z0-9.-]/g, "")}>`,
-    "MIME-Version: 1.0",
-    "Content-Type: text/plain; charset=utf-8",
-    "Content-Transfer-Encoding: base64",
-    "",
-    wrap(b64(mail.text)),
-  ].join("\r\n");
+/** Fehler von nodemailer werden zu einem Code ohne Text (Meldungen können Host, Adresse oder Antworttexte des Servers enthalten) */
+function smtpErrorCode(error: unknown): string {
+  const e = error as { code?: unknown; responseCode?: unknown };
+  if (typeof e.responseCode === "number" && e.responseCode >= 100 && e.responseCode <= 599) return `smtp_${e.responseCode}`;
+  if (e.code === "ETIMEDOUT") return "timeout";
+  return "smtp_error";
 }
 
 export const smtpTransport: MailTransport = async (config, mail, timeoutMs) => {
-  let socket: Socket = config.secure === "tls" ? tlsConnect({ host: config.host, port: config.port, servername: config.host }) : netConnect({ host: config.host, port: config.port });
-  socket.setTimeout(timeoutMs);
-  const reader = new Reader(socket);
-  const expect = async (ok: readonly number[]): Promise<string[]> => {
-    const r = await reader.reply();
-    if (!ok.includes(r.code)) throw new SmtpError(`smtp_${r.code}`);
-    return r.lines;
-  };
-  const send = (line: string): void => void socket.write(`${line}\r\n`);
+  const transporter = createTransport({
+    host: config.host,
+    port: config.port,
+    secure: config.secure === "tls",
+    requireTLS: config.secure === "starttls",
+    ignoreTLS: config.secure === "none",
+    ...(config.user !== undefined && config.user !== "" && config.password !== undefined && config.password !== "" ? { auth: { user: config.user, pass: config.password } } : {}),
+    connectionTimeout: timeoutMs,
+    greetingTimeout: timeoutMs,
+    socketTimeout: timeoutMs,
+    tls: { rejectUnauthorized: true },
+    disableFileAccess: true,
+    disableUrlAccess: true,
+    name: "quine",
+  });
   try {
-    await expect([220]);
-    send(`EHLO quine`);
-    let caps = (await expect([250])).map((l) => l.toUpperCase());
-    if (config.secure === "starttls") {
-      if (!caps.some((c) => c.startsWith("STARTTLS"))) throw new SmtpError("smtp_error");
-      send("STARTTLS");
-      await expect([220]);
-      const plain = socket;
-      plain.removeAllListeners("data");
-      socket = tlsConnect({ socket: plain, servername: config.host });
-      socket.setTimeout(timeoutMs);
-      reader.attach(socket);
-      send("EHLO quine");
-      caps = (await expect([250])).map((l) => l.toUpperCase());
-    }
-    if (config.user !== undefined && config.user !== "") {
-      // Zugangsdaten nie unverschlüsselt senden (außer ausdrücklich `none`, etwa zu einem lokalen Relay)
-      send(`AUTH PLAIN ${b64(`\0${config.user}\0${config.password ?? ""}`)}`);
-      await expect([235]);
-    }
-    send(`MAIL FROM:<${mail.from}>`);
-    await expect([250]);
-    for (const to of mail.to) {
-      send(`RCPT TO:<${to}>`);
-      await expect([250, 251]);
-    }
-    send("DATA");
-    await expect([354]);
-    socket.write(`${mimeMessage(mail, new Date(), config.host).replace(/^\./gm, "..")}\r\n.\r\n`);
-    await expect([250]);
-    send("QUIT");
+    await transporter.sendMail({ from: mail.from, to: [...mail.to], subject: mail.subject.replace(/[\r\n]+/g, " "), text: mail.text });
+  } catch (error) {
+    // Nie die Meldung weiterreichen: nur ein Code
+    throw Object.assign(new Error("smtp"), { code: smtpErrorCode(error) });
   } finally {
-    socket.destroy();
+    transporter.close();
   }
 };
