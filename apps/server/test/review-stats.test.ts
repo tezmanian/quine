@@ -93,7 +93,7 @@ describe("übersehene Fehler: Änderungswunsch", () => {
 });
 
 describe("übersehene Fehler: Fix-Ticket nach dem Merge", () => {
-  const ticket = (over: Partial<{ title: string; body: string; labels: string[] }> = {}) => ({ ref: "#99", title: "Fix: Login bricht ab", body: "Seit PR #12 kaputt", labels: [] as string[], ...over });
+  const ticket = (over: Partial<{ ref: string; title: string; body: string; labels: string[] }> = {}) => ({ ref: "#99", title: "Fix: Login bricht ab", body: "Seit PR #12 kaputt", labels: [] as string[], ...over });
 
   it("Verweis innerhalb von 7 Tagen: ein Ereignis, danach keines mehr", async () => {
     clock = new Date("2026-12-10T10:00:00Z");
