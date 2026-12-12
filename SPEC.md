@@ -219,6 +219,14 @@ Die Startseite (`/`) ist das Cockpit (Vorbild: Dagu „Overview“), das Board l
 - **API-Preis heute:** Summe der heute gemeldeten Läufe zum API-Preis (Entscheidung 0035). Läufe ohne Preisangabe zählen nicht als 0; die Summe ist dann als unvollständig gekennzeichnet (`+`).
 - Je Bereich höchstens 50 Einträge, der Rest wird als „+ N weitere“ angezeigt.
 
+## Board-Ansichten und teilbare Links
+
+- **Alles in der URL:** Das Board (`/board`) hält Suche `q`, Filter `filter` (`tickets`, `blocked`, `paused`), Spalte `status`, Projekt `project` und Sortierung der Karten `sort` (`updatedAt`, `ticket`, `title`) mit `dir` (`asc`, `desc`) in der Adresse; ohne `sort` gilt die Reihenfolge nach Priorität und Alter. Das Archiv (`/tasks`) hält `status`, `q`, `project`, `from`, `to`, `sort`, `dir`, `archived` und `page`. Standardwerte und ungültige Werte entfallen aus der Adresse; eine kopierte Adresse zeigt dieselbe Ansicht.
+- **Gespeicherte Ansichten:** Je Benutzer lassen sich benannte Ansichten von Board oder Archiv speichern (höchstens 30, Name 1 bis 60 Zeichen, je Bereich eindeutig), umbenennen, löschen und „Link kopieren“. Gespeichert werden nur die Parameter oben, nie `page`. Je Benutzer und Bereich ist höchstens eine Ansicht der **Standard**. Auch ein `viewer` darf eigene Ansichten speichern (kein Zugriff auf Projektdaten). Zeigt eine Ansicht auf ein gelöschtes Projekt, gilt „alle Projekte“.
+- **Standardansicht:** Sie greift nur, wenn die Adresse keine Filter enthält (die reine Projektwahl `?project=` zählt nicht, sie bleibt erhalten) und `?view=none` fehlt. „Filter zurücksetzen“ setzt `view=none`, damit man die Standardansicht verlassen kann. Fehler beim Laden der Ansichten blockieren die Seite nie.
+- **Ohne auth-Plugin** gibt es keine Benutzer-ID und damit keine gespeicherten Ansichten (die Seite weist darauf hin); teilbare Adressen funktionieren trotzdem. Gespeicherte Ansichten gehören nicht in Export und Import.
+- **Aufgabenseite:** `?run=<Lauf-ID>` (nur Läufe der Aufgabe, sonst verworfen) und `?section=log|plan|review` halten den gewählten Lauf (Live-Log) und Abschnitt; die Seite springt zum Abschnitt. Die Wahl steht nur in der URL, Live-Aktualisierungen überschreiben sie nicht.
+
 ## Hinweis auf neue Version
 
 Quine baut sich selbst; nach Merges muss der Betreiber `git pull` und `docker compose up -d` ausführen. Damit er das nicht vergisst, zeigt die Web-UI **nur Admins** einen Hinweis „N Änderungen seit dem Deploy“:
