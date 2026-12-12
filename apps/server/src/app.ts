@@ -912,7 +912,10 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor, annot
   api.get("/tasks/:id", async (c) => {
     const task = await storage.tasks.get(c.req.param("id"));
     if (!task || isSystemTask(task)) throw notFound("Aufgabe", c.req.param("id"));
-    return c.json(await taskView(storage, task));
+    const view = await taskView(storage, task);
+    // Zuständigkeit aus CODEOWNERS: nur bei `owners.mode` ≠ off (sonst fehlt das Feld ganz)
+    const owners = await quine.owners.viewFor(task).catch(() => undefined);
+    return c.json(owners === undefined ? view : { ...view, owners });
   });
   api.post("/tasks/:id/cancel", async (c) =>
     c.json(await taskView(storage, await tasks.cancelTask(c.req.param("id"), (await readBody(c, reasonBody, true)).reason))),

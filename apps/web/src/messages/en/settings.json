@@ -228,6 +228,10 @@
       "scm": {
         "title": "Branches",
         "description": "How Quine names the branches of its pull requests (LiquidJS template)."
+      },
+      "owners": {
+        "title": "Ownership (CODEOWNERS)",
+        "description": "Quine reads CODEOWNERS from the default branch and knows who owns which part. Default: off. Owners are mapped to users via the ticket logins (decision 0038); rights never change because of it."
       }
     },
     "title": "Settings",
@@ -549,6 +553,15 @@
       "example": "Preview with a sample ticket: {branch}",
       "error": "Invalid template: {error}",
       "unavailable": "The preview is not available right now; the server still checks the template when you save."
+    },
+    "owners_mode": {
+      "label": "Ownership from CODEOWNERS",
+      "description": "Off (default): Quine does not read CODEOWNERS. Show: the planner and the plan comment name the owners of the affected areas, and the task page shows them. Route: additionally the owners are addressed at plan approval and in the pull request (a comment with mentions, at most 5, only logins with a Quine user) and named in notifications. Who may approve or review is still decided by the project rights and approvers.",
+      "options": {
+        "off": "Off",
+        "info": "Show",
+        "route": "Route"
+      }
     }
   }
 }

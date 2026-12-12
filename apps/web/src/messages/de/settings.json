@@ -228,6 +228,10 @@
       "scm": {
         "title": "Branches",
         "description": "Wie Quine die Branches seiner Pull Requests benennt (Vorlage mit LiquidJS)."
+      },
+      "owners": {
+        "title": "Zuständigkeit (CODEOWNERS)",
+        "description": "Quine liest CODEOWNERS des Standard-Branches und weiß, wem welcher Teil gehört. Standard: aus. Die Zuordnung zu Benutzern läuft über die Ticket-Logins (Entscheidung 0038); Rechte ändern sich dadurch nie."
       }
     },
     "title": "Einstellungen",
@@ -549,6 +553,15 @@
       "example": "Vorschau mit Beispiel-Ticket: {branch}",
       "error": "Vorlage ungültig: {error}",
       "unavailable": "Die Vorschau ist gerade nicht erreichbar; gespeichert wird trotzdem serverseitig geprüft."
+    },
+    "owners_mode": {
+      "label": "Zuständigkeit aus CODEOWNERS",
+      "description": "Aus (Standard): Quine liest CODEOWNERS nicht. Anzeigen: Planer und Plan-Kommentar nennen die Zuständigen der betroffenen Bereiche, die Aufgabenseite zeigt sie. Anfragen: zusätzlich werden die Zuständigen beim Plan zur Freigabe und im Pull Request (als Kommentar mit Erwähnung, höchstens 5, nur Logins mit Quine-Benutzer) angesprochen und in den Benachrichtigungen genannt. Wer freigeben oder prüfen darf, bestimmen weiter die Rechte im Projekt und approvers.",
+      "options": {
+        "off": "Aus",
+        "info": "Anzeigen",
+        "route": "Anfragen"
+      }
     }
   }
 }
