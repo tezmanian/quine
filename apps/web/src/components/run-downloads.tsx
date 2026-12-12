@@ -7,7 +7,7 @@ import type { RunView } from "@/lib/types";
 
 
 /** Download-Links direkt beim Lauf: Log (immer) und Patch (bei gescheiterten Läufen mit Patch). */
-export function RunDownloads({ taskId, run }: { taskId: string; run: Pick<RunView, "id" | "status" | "patch"> }) {
+export function RunDownloads({ taskId, run }: { taskId: string; run: Pick<RunView, "id" | "status" | "patch" | "patchDeleted"> }) {
   const t = useT();
   const id = encodeURIComponent(run.id);
   return (
@@ -19,6 +19,11 @@ export function RunDownloads({ taskId, run }: { taskId: string; run: Pick<RunVie
         <a href={`/api/runs/${id}/patch`} className="underline" download={patchFileName(taskId, run.id)} data-testid="patch-download-short">
           {t("ga.patch.downloadShort")}
         </a>
+      )}
+      {run.patchDeleted === true && !run.patch && (
+        <span className="text-muted-foreground" data-testid="patch-deleted">
+          {t("ga.patch.deleted")}
+        </span>
       )}
     </span>
   );
