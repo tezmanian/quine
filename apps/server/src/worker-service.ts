@@ -8,6 +8,7 @@ import type { ServerConfig } from "./config.js";
 import { ApiError, lockLost, notFound } from "./errors.js";
 import { uuidv7 } from "./ids.js";
 import type { PatchStore } from "./patch-store.js";
+import type { ArtifactStore } from "./artifact-store.js";
 import type { RunHistory } from "./run-history.js";
 import { latestPullRequest, type PullRequestRef, type PullRequests } from "./pull-requests.js";
 import type { LearnerClaim, LearnerJob, Learning } from "./learning.js";
@@ -199,6 +200,8 @@ export interface WorkerServiceDeps {
   history: Pick<RunHistory, "reserve">;
   /** Speicher der Patches gescheiterter Läufe */
   patches: Pick<PatchStore, "save">;
+  /** Speicher der Artefakte je Lauf; ohne: der Server nimmt keine an (400) */
+  artifacts?: Pick<ArtifactStore, "save">;
   /** Reparaturaufträge der roten CI (Entscheidung 0022); ohne: Jobs bekommen nie `fix` */
   ci?: Pick<CiRepair, "pendingFor" | "consume" | "checkFix" | "discardFix">;
   /** Ergebnisse von Nachbesserungen ohne Push (Entscheidung 0027): Kommentar im PR, Rückfall auf einen neuen Plan; ohne: nichts */
@@ -655,6 +658,26 @@ export class WorkerService {
     });
     const info = await this.deps.patches.save(runId, data);
     return { bytes: info.bytes };
+  }
+
+  /**
+   * Nimmt die Artefakte eines build-/fix-Jobs an (ZIP; Entscheidung siehe inbox/2026-12-12-artefakte.md). Token und Sperre wie bei
+   * `acceptPatch` (`jobs.extend`, 409 bei verlorener Sperre); der Server prüft jeden Eintrag unabhängig vom Worker. Ein neuer
+   * Satz für denselben Lauf ersetzt den alten.
+   */
+  async acceptArtifacts(jobId: Id, lockToken: string, data: Uint8Array): Promise<{ files: number; bytes: number }> {
+    const store = this.deps.artifacts;
+    if (!store) throw new ApiError(400, "invalid_request", "Der Server nimmt keine Artefakte an");
+    const runId = await this.deps.uow.run(async (tx) => {
+      const job = await tx.jobs.get(jobId);
+      if (!job) throw notFound("Job", jobId);
+      const payload = jobPayloadSchema.safeParse(job.payload);
+      if (!payload.success) throw new ApiError(400, "invalid_request", `Job ${jobId} hat keine gültige Nutzlast`);
+      if (payload.data.phase !== "build") throw new ApiError(400, "invalid_request", "Artefakte gibt es nur für build-Jobs (auch Nachbesserungen)");
+      await tx.jobs.extend(jobId, lockToken, this.deps.config.lockMs); // LockLostError (409)
+      return payload.data.runId;
+    });
+    return store.save(runId, data);
   }
 
   /** Skill-Namen aus dem Standard-Branch (Abgleich je Projekt, Entscheidung 0036 A): braucht die gültige Sperre; schreibt nur in eine Datei */
