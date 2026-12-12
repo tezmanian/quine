@@ -80,7 +80,7 @@ afterEach(() => {
 
 const mount = async (el: ReactElement) => {
   await act(async () => {
-    root.render(createElement(CurrentUserProvider, { user: { actions: { saveSettings: true, manageProjects: true } as never }, children: createElement(I18nProvider, { locale: "de", catalog: getCatalog("de"), timeZone: "UTC", children: el }) }));
+    root.render(createElement(CurrentUserProvider, { user: { actions: { saveSettings: true, manageProjects: true } as never, projects: { p1: { role: "maintainer", rights: [], actions: { manageProjects: true } } } }, children: createElement(I18nProvider, { locale: "de", catalog: getCatalog("de"), timeZone: "UTC", children: el }) }));
   });
 };
 

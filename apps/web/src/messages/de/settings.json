@@ -20,6 +20,18 @@
       "label": "Sicherungs-Branches aufräumen",
       "description": "An: Quine löscht Sicherungs-Branches quine-wip/* nach der Frist (einmal nach dem Start, dann alle 24 Stunden). Aus: Quine löscht nie einen Branch; der Patch gescheiterter Läufe liegt ohnehin beim Server."
     },
+    "runs_retentionDays": {
+      "label": "Lauf-Verlauf behalten (Tage)",
+      "description": "Quine löscht Verlauf, Patch und Dateieinträge eines Laufs erst, wenn seine Aufgabe so viele Tage erledigt, abgebrochen oder abgelehnt ist. Die Lauf-Zeile bleibt, die Ansicht zeigt „Verlauf gelöscht“. Läufe in Arbeit und Aufgaben in Prüfung bleiben immer."
+    },
+    "runs_retentionDaysFailed": {
+      "label": "Lauf-Verlauf gescheiterter Aufgaben behalten (Tage)",
+      "description": "Wie „Lauf-Verlauf behalten“, aber für gescheiterte Aufgaben. Ein Neustart der Aufgabe beginnt die Frist neu."
+    },
+    "runs_maxTotalMb": {
+      "label": "Obergrenze des Ordners runs/ (MB)",
+      "description": "Ist der Ordner mit den Lauf-Dateien größer, löscht Quine die ältesten abgeschlossenen Läufe zuerst, bis er darunter liegt, und warnt im Log. Läufe in Arbeit bleiben immer. 0 schaltet die Obergrenze aus."
+    },
     "checks_mode": {
       "label": "Prüfungen vor dem Push",
       "description": "Keine lokalen Prüfungen: Der Agent führt keine Tests und keinen Typecheck aus, die CI prüft (schnell, mehr rote Pull Requests). Agent prüft selbst (Standard): Der Agent lässt die Tests der geänderten Pakete laufen, wie in AGENTS.md beschrieben. Worker erzwingt Prüfung: wie „Agent prüft selbst“; zusätzlich führt der Worker nach dem Lauf den Prüfbefehl in der Sandbox aus, lässt bei Rot nachbessern und pusht bei bleibendem Rot nicht. Gilt für Bau und CI-Reparatur, nicht für Plan und Review.",
@@ -128,6 +140,10 @@
       "snapshot": {
         "title": "Sicherung",
         "description": "Zwischenstände laufender Aufgaben sichern, damit nach einem Abbruch nichts verloren geht. Übrig gebliebene Sicherungs-Branches räumt Quine nach einer Frist täglich auf."
+      },
+      "runs": {
+        "title": "Aufbewahrung der Läufe",
+        "description": "Wie lange Quine den Verlauf (Log), den Patch und die Dateieinträge abgeschlossener Läufe behält. Die Lauf-Zeile in der Datenbank bleibt; ein täglicher Abgleich löscht nur die Dateien."
       },
       "checks": {
         "title": "Prüfungen vor dem Push",

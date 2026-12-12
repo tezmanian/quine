@@ -107,9 +107,11 @@ export function parseConflictKinds(stdout: string): Map<string, ConflictKind> {
   return kinds;
 }
 
-/** Ein auf main gelöschter Pfad (modify/delete) mit dem löschenden Commit */
+/** Ein gelöschter Pfad (modify/delete) mit dem löschenden Commit */
 export interface DeletedFile {
   path: string;
+  /** Wer gelöscht hat: `main` (UD, der PR hat geändert) oder `pr` (DU, main hat geändert) */
+  deletedBy: "main" | "pr";
   /** Kurzhash und Betreff des löschenden Commits (leer, wenn nicht gefunden) */
   commit: string;
   subject: string;
@@ -126,7 +128,7 @@ export type MergeStart =
       before: Map<string, string>;
       /** Art je Konfliktpfad */
       conflictKinds: Map<string, ConflictKind>;
-      /** Auf main gelöschte Dateien der modify/delete-Konflikte */
+      /** Gelöschte Dateien der modify/delete-Konflikte (auf main: UD, im PR: DU) */
       deleted: DeletedFile[];
       mergeBase: string;
     };
@@ -173,14 +175,15 @@ export async function startMerge(env: MergeEnv, input: { base: string; startSha:
     const mb = await run(["merge-base", startSha, targetSha]);
     if (mb.code === 0 && SHA_RE.test(mb.stdout.trim())) mergeBase = mb.stdout.trim();
     for (const [path, kind] of conflictKinds) {
-      if (kind !== "UD") continue;
+      if (kind !== "UD" && kind !== "DU") continue;
+      const deletedBy = kind === "UD" ? "main" : "pr";
       let commit = "";
       let subject = "";
       if (mergeBase !== "") {
-        const log = await run(["--literal-pathspecs", "log", "-1", "--diff-filter=D", "--format=%h%x00%s", `${mergeBase}..${targetSha}`, "--", path]);
+        const log = await run(["--literal-pathspecs", "log", "-1", "--diff-filter=D", "--format=%h%x00%s", `${mergeBase}..${deletedBy === "main" ? targetSha : startSha}`, "--", path]);
         if (log.code === 0) [commit = "", subject = ""] = log.stdout.replace(/\n$/, "").split("\0");
       }
-      deleted.push({ path, commit, subject });
+      deleted.push({ path, deletedBy, commit, subject });
     }
   }
   return { kind: "merge", targetSha, conflicts, before: await stageZero(run), conflictKinds, deleted, mergeBase };
@@ -199,7 +202,7 @@ export async function finishMerge(env: MergeEnv, input: { startSha: string; targ
   const modifyDelete = conflicts.filter((p) => isModifyDelete(kinds.get(p)));
   const markerFiles = conflicts.filter((p) => !isModifyDelete(kinds.get(p)));
   // Ordner der gelöschten Dateien: nur dort darf der Agent die Änderung des PR neu einspielen (nicht im Wurzelordner)
-  const allowedDirs = [...new Set((input.deleted ?? []).map((d) => dirOf(d.path)).filter((d) => d !== "" && !d.split("/").some((s) => s === ".." || s === "." || s === ".git" || s === "")))];
+  const allowedDirs = [...new Set((input.deleted ?? []).filter((d) => d.deletedBy === "main").map((d) => dirOf(d.path)).filter((d) => d !== "" && !d.split("/").some((s) => s === ".." || s === "." || s === ".git" || s === "")))];
   const inAllowedDir = (path: string): boolean => allowedDirs.some((d) => path.startsWith(`${d}/`)) && !path.split("/").some((s) => s === ".." || s === ".git");
   const run = runner(env);
   const no = (reason: string): MergeFinish => ({ ok: false, reason });
@@ -219,7 +222,11 @@ export async function finishMerge(env: MergeEnv, input: { startSha: string; targ
 
     const after = await stageZero(run);
     // modify/delete: Die Löschung muss bleiben
-    for (const path of modifyDelete) if (after.has(path)) return no("Bei einem modify/delete-Konflikt wurde die auf main gelöschte Datei wiederhergestellt");
+    for (const path of modifyDelete) {
+      if (!after.has(path)) continue;
+      const byPr = kinds.get(path) === "DU";
+      return no(byPr ? "Bei einem modify/delete-Konflikt wurde die vom Pull Request gelöschte Datei behalten bzw. wiederhergestellt" : "Bei einem modify/delete-Konflikt wurde die auf main gelöschte Datei wiederhergestellt");
+    }
 
     if (markerFiles.length > 0) {
       // Übrig gebliebene Konfliktmarker (Textdateien; Pfade wörtlich, nicht als Muster)
