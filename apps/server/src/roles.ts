@@ -197,6 +197,15 @@ export const ROUTE_RIGHTS: Readonly<Record<string, Right | "public">> = {
   "POST /api/projects/:id/mcp-servers/from-template": "settings.manage",
   "POST /api/projects/:id/mcp-servers/:sid/test": "settings.manage",
   "GET /api/projects/:id/mcp-servers/:sid/test": "settings.manage",
+  // Benachrichtigungen: Ziele ansehen viewer, ändern und testen maintainer; Vorlagen nur admin; die Markierung „intern“ setzt nur ein Admin (im Handler)
+  "GET /api/projects/:id/notifications": "view",
+  "PUT /api/projects/:id/notifications/:nid": "project.configure",
+  "DELETE /api/projects/:id/notifications/:nid": "project.configure",
+  "POST /api/projects/:id/notifications/from-template": "project.configure",
+  "POST /api/projects/:id/notifications/:nid/test": "project.configure",
+  "GET /api/notification-templates": "settings.manage",
+  "PUT /api/notification-templates/:tid": "settings.manage",
+  "DELETE /api/notification-templates/:tid": "settings.manage",
   // Skill-Sammlung (Entscheidung 0036, Baustein D): nur admin
   "GET /api/skills": "skills.manage",
   "POST /api/skills": "skills.manage",
@@ -311,6 +320,8 @@ export const UI_ACTIONS = {
   manageUsers: ["GET /api/users", "PATCH /api/users/:id", "POST /api/users", "POST /api/users/:id/password-reset", "POST /api/role-migration/ack"],
   configureAgents: ["PUT /api/agent-defaults", "PUT /api/projects/:id/agents", "POST /api/projects/:id/agents", "POST /api/projects/:id/agents/:agentId/reset", "DELETE /api/projects/:id/agents/:agentId"],
   configureMcp: ["PUT /api/secrets/:scope/:name", "DELETE /api/secrets/:scope/:name", "PUT /api/mcp-templates/:tid", "DELETE /api/mcp-templates/:tid", "PUT /api/projects/:id/mcp-servers/:sid", "DELETE /api/projects/:id/mcp-servers/:sid", "POST /api/projects/:id/mcp-servers/from-template", "POST /api/projects/:id/mcp-servers/:sid/test"],
+  configureNotifications: ["PUT /api/projects/:id/notifications/:nid", "DELETE /api/projects/:id/notifications/:nid", "POST /api/projects/:id/notifications/from-template", "POST /api/projects/:id/notifications/:nid/test"],
+  manageNotificationTemplates: ["PUT /api/notification-templates/:tid", "DELETE /api/notification-templates/:tid"],
   transferData: ["POST /api/export", "POST /api/import/preview", "POST /api/import"],
   manageSkills: ["POST /api/skills", "POST /api/skills/git", "POST /api/skills/:name/update/preview", "POST /api/skills/:name/update/apply", "DELETE /api/skills/:name", "DELETE /api/skills/:name/:stand"],
 } as const satisfies Record<string, readonly string[]>;
