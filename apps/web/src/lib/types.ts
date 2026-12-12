@@ -469,7 +469,41 @@ export interface ClarificationView {
   canAnswer: boolean;
 }
 
-export type UserRoleName = "viewer" | "member" | "admin";
+export type UserRoleName = "viewer" | "member" | "maintainer" | "admin";
+
+/** Rolle in einem Projekt (Entscheidung 0038): wie die globale, dazu `none` = kein Zugang; gespiegelt von `ProjectRole` des Servers. */
+export type ProjectRoleName = UserRoleName | "none";
+
+/** Rechte eines Benutzers in einem Projekt (`GET /api/me`, `projects[id]`); `actions` wie die globalen, aber für die Projektrolle. */
+export interface ProjectRights {
+  role: ProjectRoleName;
+  rights: string[];
+  actions: Partial<Record<UiActionName, boolean>>;
+}
+
+/** Eine Zeile der Mitgliederliste (`GET /api/projects/:id/members`) */
+export interface MemberView {
+  userId: string;
+  displayName: string;
+  disabled: boolean;
+  globalRole: UserRoleName;
+  /** Eintrag im Projekt; `null`: keiner, es gilt die globale Rolle */
+  projectRole: ProjectRoleName | null;
+  effectiveRole: ProjectRoleName;
+}
+
+/** Eintrag im Verlauf der Projektrollen (`GET /api/projects/:id/members/history`, neueste zuerst) */
+export interface MemberHistoryEntry {
+  userId: string;
+  userName: string;
+  /** Vorherige Projektrolle; `null`: es gab keine */
+  from: ProjectRoleName | null;
+  /** Neue Projektrolle; `null`: entfernt */
+  to: ProjectRoleName | null;
+  by: string;
+  byId: string;
+  at: string;
+}
 
 /** Aktionen der Oberfläche; die Namen kommen vom Server (`UI_ACTIONS` in `apps/server/src/roles.ts`). */
 export type UiActionName =
@@ -484,6 +518,7 @@ export type UiActionName =
   | "archiveTask"
   | "requestChanges"
   | "manageProjects"
+  | "manageMembers"
   | "configurePlugins"
   | "saveSettings"
   | "configureAgents"
@@ -507,6 +542,12 @@ export interface MeView {
   actions?: Partial<Record<UiActionName, boolean>>;
   /** Je Aktion die nötige Rolle (für Hinweise) */
   requiredRoles?: Partial<Record<UiActionName, UserRoleName>>;
+  /** Rechte je Projekt mit Zugang (Entscheidung 0038); ein fehlendes Projekt heißt: kein Zugang */
+  projects?: Record<string, ProjectRights>;
+  /** Globale Rechte (Namen aus der Rechte-Tabelle des Servers) */
+  globalRights?: string[];
+  /** Admin: Die einmalige Übernahme member → maintainer wartet auf Quittierung */
+  roleMigrationNotice?: boolean;
 }
 
 /** Benutzer für die Verwaltung (`GET /api/users`, nur admin). */

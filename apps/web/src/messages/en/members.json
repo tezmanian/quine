@@ -1,0 +1,58 @@
+{
+  "role": {
+    "viewer": "Viewer",
+    "member": "Member",
+    "maintainer": "Maintainer",
+    "admin": "Admin",
+    "none": "No access"
+  },
+  "members": {
+    "tab": "Members",
+    "title": "Members",
+    "intro": "Project roles override the global role in this project: upwards (for example maintainer) or downwards (viewer or no access). Without an entry the global role applies.",
+    "permissionWhat": "manage the members of this project",
+    "loadError": "The members could not be loaded.",
+    "noAuthPlugin": "There are no members: without an auth plugin there are no users.",
+    "empty": "There are no users yet.",
+    "colUser": "User",
+    "colGlobal": "Global role",
+    "colProject": "Project role",
+    "colEffective": "Effective",
+    "colAction": "Action",
+    "default": "Default (global role)",
+    "disabled": "blocked",
+    "roleOf": "Project role of {name}",
+    "save": "Save",
+    "remove": "Remove",
+    "adminEverywhere": "Admin: admin everywhere",
+    "locked": "This role is above your ceiling and can only be changed by an admin.",
+    "ceiling": "You can grant roles up to “{role}”; higher roles are granted by an admin only.",
+    "roleHelp": {
+      "title": "What the roles may do in the project",
+      "none": "No access: the project is not visible.",
+      "viewer": "Viewer: look only.",
+      "member": "Member: also create tasks and control runs.",
+      "maintainer": "Maintainer: also approve or reject plans, merge, ignore dependencies, configure the project and grant project roles up to maintainer.",
+      "admin": "Admin: also users, global settings and plugins (granted globally only)."
+    },
+    "history": {
+      "title": "History",
+      "empty": "No changes yet.",
+      "loadError": "The history could not be loaded.",
+      "default": "default",
+      "line": "{by}, {at}: {user} from “{from}” to “{to}”"
+    },
+    "actions": {
+      "saved": "Project role saved.",
+      "removed": "Project role removed: the global role applies again.",
+      "invalid": "Invalid user or role."
+    },
+    "migration": {
+      "title": "Roles were migrated",
+      "text": "Former members (member) are now global maintainers so nobody loses a right: maintainers approve plans and merge. Please check in user management who should stay one and demote the others to “Member”.",
+      "link": "To user management",
+      "ack": "Reviewed",
+      "acked": "Notice acknowledged."
+    }
+  }
+}

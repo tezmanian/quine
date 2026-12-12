@@ -2,7 +2,7 @@ import "server-only";
 import { ServerError, serverFetch } from "./server-client";
 import type { MainRedAlert } from "./auto-merge";
 import type { ApiTokenView, CreatedApiToken } from "./api-tokens";
-import type { MeView, Plan, ProviderInfo, SessionResult, StartLoginResult, UserName, UserView, UserRoleName, PluginConfigView, PluginSummary, Project, Run, RunHistory, RunReview, RunView, PlanReviewView, ProjectSettingsView, FlakyTestEntry, ProjectUsageView, VersionInfo, LearningOverview, ReviewStatsOverview, AgentHistoryEntry, SettingsView, TaskView, ClarificationView, OneTimePasswordResult, AgentDefaultsView, AgentFields, AgentRoleId, AgentsView, ProjectAgentEntry, AgentField, WorkerAssignment, QueueView } from "./types";
+import type { MeView, Plan, ProviderInfo, SessionResult, StartLoginResult, UserName, UserView, UserRoleName, PluginConfigView, PluginSummary, Project, Run, RunHistory, RunReview, RunView, PlanReviewView, ProjectSettingsView, FlakyTestEntry, ProjectUsageView, VersionInfo, LearningOverview, ReviewStatsOverview, AgentHistoryEntry, SettingsView, TaskView, ClarificationView, OneTimePasswordResult, AgentDefaultsView, AgentFields, AgentRoleId, AgentsView, ProjectAgentEntry, AgentField, WorkerAssignment, QueueView, MemberView, MemberHistoryEntry, ProjectRoleName } from "./types";
 
 const enc = encodeURIComponent;
 
@@ -86,6 +86,15 @@ export const patchWorkerSettings = (workerId: string, body: { "worker.concurrenc
 /** Einstellungen eines Projekts: Registerwerte mit Quelle und Projektfelder (Entscheidung 0021, Baustein A) */
 export const getProjectSettings = (id: string): Promise<ProjectSettingsView> => serverFetch(`/api/projects/${enc(id)}/settings`);
 /** Verlauf der Änderungen an den Prompts eines Projekts (wer, wann; neueste zuerst) */
+/** Mitglieder eines Projekts: alle Benutzer mit globaler, Projekt- und wirksamer Rolle (Entscheidung 0038) */
+export const getProjectMembers = (id: string): Promise<{ projectId: string; members: MemberView[] }> => serverFetch(`/api/projects/${enc(id)}/members`);
+/** Verlauf der Projektrollen (neueste zuerst) */
+export const getProjectMembersHistory = (id: string): Promise<{ projectId: string; entries: MemberHistoryEntry[] }> => serverFetch(`/api/projects/${enc(id)}/members/history`);
+export const setProjectMemberRole = (id: string, userId: string, role: ProjectRoleName): Promise<MemberView> =>
+  serverFetch(`/api/projects/${enc(id)}/members/${enc(userId)}`, { method: "PUT", body: { role } });
+export const removeProjectMember = (id: string, userId: string): Promise<void> => serverFetch(`/api/projects/${enc(id)}/members/${enc(userId)}`, { method: "DELETE" });
+/** Hinweis zur Übernahme member → maintainer quittieren (nur admin) */
+export const ackRoleMigration = (): Promise<void> => serverFetch("/api/role-migration/ack", { method: "POST", body: {} });
 /** Bekannte Wackler eines Projekts (häufigste zuerst) */
 export const getLearning = (id: string): Promise<LearningOverview> => serverFetch(`/api/projects/${enc(id)}/learning`);
 export const getReviewStats = (id: string): Promise<ReviewStatsOverview> => serverFetch(`/api/projects/${enc(id)}/review-stats`);

@@ -143,6 +143,29 @@ export class RunUsage {
     });
   }
 
+  /** Lauf-IDs mit Eintrag (Bereinigung, `RunStateFile`) */
+  async runIds(): Promise<string[]> {
+    await this.chain;
+    return Object.keys((await this.load()).runs);
+  }
+
+  /** Entfernt die Einträge der Läufe in einem Schreiben (nur wenn etwas entfällt); Rückgabe: Anzahl. Unbekannte IDs zählen nicht. */
+  async removeRuns(ids: ReadonlySet<string>): Promise<number> {
+    let count = 0;
+    await this.mutate(
+      (s) => {
+        count = 0;
+        for (const id of ids) {
+          if (s.runs[id] === undefined) continue;
+          delete s.runs[id];
+          count += 1;
+        }
+      },
+      () => count > 0,
+    );
+    return count;
+  }
+
   // ---- Datei -----------------------------------------------------------------
 
   private load(): Promise<State> {
@@ -167,10 +190,11 @@ export class RunUsage {
     }
   }
 
-  private mutate(fn: (state: State) => void): Promise<void> {
+  private mutate(fn: (state: State) => void, changed: () => boolean = () => true): Promise<void> {
     const run = this.chain.then(async () => {
       const next = structuredClone(await this.load());
       fn(next);
+      if (!changed()) return;
       await mkdir(dirname(this.file), { recursive: true });
       const tmp = `${this.file}.tmp`;
       await writeFile(tmp, `${JSON.stringify(next, null, 2)}\n`, "utf8");
