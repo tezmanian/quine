@@ -7,7 +7,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import type { AgentTask, SpawnedProcess, Workspace } from "@quine/plugin-sdk";
 import { ClaudeCodeAdapter } from "../src/adapter.js";
 import { ArgumentError, allowedTools, buildClaudeArgs } from "../src/args.js";
-import { LIMITS, SKILLS_REF, groupSkills, parseLsTree, prepareSkills } from "../src/skills.js";
+import { COLLECTION_REF, LIMITS, SKILLS_REF, groupSkills, parseLsTree, prepareSkills } from "../src/skills.js";
 import { BASE_ALLOWED_TOOLS } from "../src/tools.js";
 import { FakeWorkspace, RUN_ID, collect, fixtureLines, git, task } from "./helpers.js";
 
@@ -341,3 +341,75 @@ function plays(ws: FakeWorkspace, fixture: string, code = 0): void {
     proc.end(code);
   };
 }
+
+describe("prepareSkills: Skill-Sammlung (refs/quine/skills-collection, Entscheidung 0036 D)", () => {
+  /** Legt die Sammlung als Baum `<name>/…` unter COLLECTION_REF ab (wie der Worker) */
+  async function setCollection(ws: LocalWorkspace, tree: Record<string, string>, exec: string[] = []): Promise<void> {
+    const other = tmp("coll-");
+    await git(other, "init", "--quiet", "-b", "c");
+    for (const [path, text] of Object.entries(tree)) write(other, path, text, exec.includes(path) ? 0o755 : undefined);
+    await git(other, "add", "-A");
+    await git(other, "commit", "--quiet", "-m", "c");
+    await git(ws.path, "fetch", "--quiet", other, "c");
+    await git(ws.path, "update-ref", COLLECTION_REF, "FETCH_HEAD");
+  }
+
+  it("list: Skill nur in der Sammlung, daneben ein Skill aus dem Repo; schreibgeschützt, Ausführungsbit bleibt", async () => {
+    const { ws } = await makeRepo();
+    await setCollection(ws, { "extern/SKILL.md": skillMd("extern", "AUS-SAMMLUNG"), "extern/run.sh": "#!/bin/sh\n" }, ["extern/run.sh"]);
+    const cfg = tmp("cfg-");
+    const r = await prepareSkills(ws, cfg, { mode: "list", names: ["test", "extern"] });
+    expect(r.notes).toEqual([]);
+    expect(r.args?.names).toEqual(["extern", "test"]);
+    const root = `${cfg}/skills-plugin/skills`;
+    expect(files(root)).toEqual(["extern/SKILL.md", "extern/run.sh", "test/SKILL.md", "test/ref/notes.md"]);
+    expect(readFileSync(`${root}/extern/SKILL.md`, "utf8")).toContain("AUS-SAMMLUNG");
+    expect(statSync(`${root}/extern/SKILL.md`).mode & 0o222).toBe(0);
+    expect(statSync(`${root}/extern/run.sh`).mode & 0o111).not.toBe(0);
+    expect(statSync(`${root}/test/SKILL.md`).mode & 0o200).not.toBe(0);
+  });
+
+  it("derselbe Name in Repo und Sammlung: genau eine Quelle (die Sammlung, die der Worker so gewählt hat), nie beide", async () => {
+    const { ws } = await makeRepo();
+    await setCollection(ws, { "lint/SKILL.md": skillMd("lint", "SAMMLUNG-LINT") });
+    const cfg = tmp("cfg-");
+    const r = await prepareSkills(ws, cfg, { mode: "list", names: ["lint"] });
+    expect(r.args?.names).toEqual(["lint"]);
+    expect(files(`${cfg}/skills-plugin/skills`)).toEqual(["lint/SKILL.md"]);
+    expect(readFileSync(`${cfg}/skills-plugin/skills/lint/SKILL.md`, "utf8")).toContain("SAMMLUNG-LINT");
+  });
+
+  it("all ignoriert die Sammlung; ohne Sammlungs-Referenz bleibt list wie bisher", async () => {
+    const { ws } = await makeRepo();
+    await setCollection(ws, { "extern/SKILL.md": skillMd("extern") });
+    const all = await prepareSkills(ws, tmp("cfg-"), { mode: "all" });
+    expect(all.args?.names).toEqual(["lint", "scripted", "test"]);
+    await git(ws.path, "update-ref", "-d", COLLECTION_REF);
+    const r = await prepareSkills(ws, tmp("cfg-"), { mode: "list", names: ["test", "extern"] });
+    expect(r.args?.names).toEqual(["test"]);
+    expect(r.notes).toEqual(["Skill extern fehlt im Standard-Branch"]);
+  });
+
+  it("nur Sammlung: SKILLS_REF fehlt, die Sammlung genügt; ohne beides none", async () => {
+    const { ws } = await makeRepo();
+    await git(ws.path, "update-ref", "-d", SKILLS_REF);
+    expect((await prepareSkills(ws, tmp("cfg-"), { mode: "list", names: ["extern"] })).args).toEqual({ disable: true });
+    await setCollection(ws, { "extern/SKILL.md": skillMd("extern") });
+    expect((await prepareSkills(ws, tmp("cfg-"), { mode: "list", names: ["extern"] })).args?.names).toEqual(["extern"]);
+  });
+
+  it("Symlinks und Pfadtricks in der Sammlung fallen weg (wie im Repo)", async () => {
+    const { ws } = await makeRepo();
+    const other = tmp("coll-");
+    await git(other, "init", "--quiet", "-b", "c");
+    write(other, "ok/SKILL.md", skillMd("ok"));
+    mkdirSync(join(other, "bad"), { recursive: true });
+    symlinkSync("/etc/passwd", join(other, "bad/SKILL.md"));
+    await git(other, "add", "-A");
+    await git(other, "commit", "--quiet", "-m", "c");
+    await git(ws.path, "fetch", "--quiet", other, "c");
+    await git(ws.path, "update-ref", COLLECTION_REF, "FETCH_HEAD");
+    const r = await prepareSkills(ws, tmp("cfg-"), { mode: "list", names: ["ok", "bad"] });
+    expect(r.args?.names).toEqual(["ok"]);
+  });
+});
