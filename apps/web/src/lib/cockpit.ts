@@ -56,3 +56,8 @@ export function isQuiet(view: CockpitView): boolean {
 
 /** „+N weitere“, wenn der Server wegen des Limits Einträge weggelassen hat */
 export const hiddenCount = (section: { items: readonly unknown[]; total: number }): number => Math.max(0, section.total - section.items.length);
+
+/** Mehr Jobs als Plätze (z. B. nach dem Senken der Kapazität): die Plätze werden abgebaut, sobald Jobs enden. */
+export function isShrinking(busy: number, slots: number): boolean {
+  return busy > slots;
+}

@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { getT } from "@/i18n/server";
-import { apiCostText, workerLoad } from "@/lib/cockpit";
+import { apiCostText, isShrinking, workerLoad } from "@/lib/cockpit";
 import type { CockpitView } from "@/lib/types";
 
 /** Kennzahlen heute (gemergt, fehlgeschlagen, API-Preis) und Auslastung der Worker. */
@@ -27,7 +27,7 @@ export async function CockpitStats({ view }: { view: CockpitView }) {
           <div className="mt-1 text-sm text-muted-foreground">{t("cockpit.stats.workersNone")}</div>
         ) : (
           <>
-            <div className="mt-1 text-2xl font-semibold">{t("cockpit.stats.workersBusy", { busy: workers.busy, slots: workers.slots })}</div>
+            <div className="mt-1 text-2xl font-semibold">{t(isShrinking(workers.busy, workers.slots) ? "cockpit.stats.workersBusyShrinking" : "cockpit.stats.workersBusy", { busy: workers.busy, slots: workers.slots })}</div>
             <div className="mt-2 h-1.5 overflow-hidden rounded bg-muted" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={load} aria-label={t("cockpit.stats.workers")}>
               <div className="h-full bg-blue-600" style={{ width: `${load}%` }} />
             </div>

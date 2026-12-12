@@ -3,6 +3,7 @@ import { getT } from "@/i18n/server";
 import { JobRuntime } from "@/components/job-runtime";
 import { NetCheckButton } from "@/components/net-check-button";
 import { WorkerConcurrencyForm } from "@/components/worker-concurrency-form";
+import { isShrinking } from "@/lib/cockpit";
 import type { WorkerRow } from "@/lib/settings-page";
 import type { WorkerInfo } from "@/lib/worker-jobs";
 import type { WorkerNetInfo } from "@/lib/worker-net";
@@ -51,7 +52,7 @@ export async function WorkerList({ rows, infos, nets, disks = {}, assigned = {} 
                   </span>
                   <span className="block text-xs text-muted-foreground">{w.reachable ? t("workers.lastReported", { at: w.reportedAt }) : (i?.unreachable ?? "")}</span>
                 </td>
-                <td className="py-2 pr-4">{i ? t("workers.slotsUsed", { used: i.jobs.length, capacity: i.capacity }) : "–"}</td>
+                <td className="py-2 pr-4">{i ? t(isShrinking(i.jobs.length, i.capacity) ? "workers.slotsUsedShrinking" : "workers.slotsUsed", { used: i.jobs.length, capacity: i.capacity }) : "–"}</td>
                 <td className="py-2 pr-4">
                   <WorkerConcurrencyForm workerId={w.workerId} concurrency={w.concurrency} />
                 </td>

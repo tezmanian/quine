@@ -41,6 +41,7 @@
       "workers": "Worker-Auslastung",
       "workersNone": "Kein Worker gemeldet.",
       "workersBusy": "{busy} von {slots} Plätzen",
+      "workersBusyShrinking": "{busy} von {slots} Plätzen (wird abgebaut)",
       "workersOffline": "{count} nicht erreichbar",
       "toQueue": "Warteschlange"
     }

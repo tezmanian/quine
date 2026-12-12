@@ -93,7 +93,7 @@ export function WorkerPanel({ data }: { data: WorkerPanelData | undefined }) {
               <section key={w.workerId} className="space-y-1" aria-label={w.shortName} data-testid={`worker-row-${w.workerId}`}>
                 <p className="flex flex-wrap items-baseline gap-x-2">
                   <span className="font-mono font-medium">{w.shortName}</span>
-                  <span className="text-muted-foreground">{w.reachable ? t("worker.slots", { used, capacity: w.capacity, free: Math.max(0, w.capacity - used) }) : w.unreachable}</span>
+                  <span className="text-muted-foreground">{w.reachable ? t(used > w.capacity ? "worker.slotsShrinking" : "worker.slots", { used, capacity: w.capacity, free: Math.max(0, w.capacity - used) }) : w.unreachable}</span>
                 </p>
                 {w.jobs.length > 0 && (
                   <ul className="space-y-1.5 border-l pl-2">
