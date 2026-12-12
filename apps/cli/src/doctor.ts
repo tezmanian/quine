@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync,
 import net from "node:net";
 import { join } from "node:path";
 import { DEFAULT_IMAGE_VERSION } from "@quine/plugin-agent-claude-code";
+import { AUTH_SECRET as CODEX_SECRET, DEFAULT_IMAGE_VERSION as CODEX_IMAGE_VERSION } from "@quine/plugin-agent-codex";
 import { DEFAULT_IMAGE } from "@quine/plugin-sandbox-docker";
 import { isSet, type Context } from "./context.js";
 import { webAccessProblem } from "./start.js";
@@ -125,6 +126,46 @@ export function imageSettings(ctx: Context): { image: string; expectedVersion: s
     // keine oder ungültige Datei: Standardwerte (der Worker meldet Fehler in der Datei selbst)
   }
   return { image, expectedVersion };
+}
+
+const CODEX_PLUGIN = "@quine/plugin-agent-codex";
+
+/** Ist der Agent OpenAI Codex eingerichtet? Ja, wenn sein Secret gesetzt ist oder `worker-plugins.json` ihn nennt (sonst bleibt der Worker ohne Codex und die Prüfungen schweigen). */
+export function codexConfigured(ctx: Context): boolean {
+  if (isSet(ctx, CODEX_SECRET)) return true;
+  try {
+    return CODEX_PLUGIN in (JSON.parse(readFileSync(join(ctx.dataDir, "worker-plugins.json"), "utf8")) as Record<string, unknown>);
+  } catch {
+    return false;
+  }
+}
+
+/** Secret und CLI-Version von Codex im Image (nur wenn Codex eingerichtet ist). */
+export async function checkCodex(ctx: Context, deps: DoctorDeps, dockerOk: boolean, imageOk: boolean): Promise<CheckResult[]> {
+  if (!codexConfigured(ctx)) return [];
+  const out: CheckResult[] = [
+    isSet(ctx, CODEX_SECRET)
+      ? { id: `secret-${CODEX_SECRET}`, label: CODEX_SECRET, level: "ok", detail: "gesetzt" }
+      : { id: `secret-${CODEX_SECRET}`, label: CODEX_SECRET, level: "warn", detail: "nicht gesetzt (Agenten mit Plugin codex laufen dann nicht)", hint: "`codex login` ausführen und den Inhalt von ~/.codex/auth.json einzeilig als CODEX_AUTH_JSON=… in die .env im Datenordner schreiben" },
+  ];
+  const label = "Codex im Sandbox-Image";
+  if (!dockerOk || !imageOk) return [...out, { id: "image-codex", label, level: "warn", detail: "nicht geprüft (Docker oder Image fehlt)", hint: "zuerst Docker und das Sandbox-Image einrichten" }];
+  const { image } = imageSettings(ctx);
+  let expectedVersion: string = CODEX_IMAGE_VERSION;
+  try {
+    const version = (JSON.parse(readFileSync(join(ctx.dataDir, "worker-plugins.json"), "utf8")) as Record<string, Record<string, unknown>>)[CODEX_PLUGIN]?.["imageVersion"];
+    if (typeof version === "string" && version !== "") expectedVersion = version;
+  } catch {
+    // Standardwert
+  }
+  const v = await deps.exec("docker", ["run", "--rm", "--network", "none", image, "codex", "--version"], { timeoutMs: 120_000 });
+  const found = v.code === 0 ? parseVersion(v.stdout) : undefined;
+  if (!found) return [...out, { id: "image-codex", label, level: "fail", detail: `${image}: \`codex --version\` im Image schlägt fehl (${firstLine(v.stderr || v.stdout)})`, hint: `Image neu bauen lassen: docker rmi ${image}` }];
+  const expected = parseVersion(expectedVersion);
+  if (expected && compareVersions(found, expected) !== 0) {
+    return [...out, { id: "image-codex", label, level: "fail", detail: `${image} enthält codex ${show(found)}, konfiguriert ist imageVersion ${expectedVersion}`, hint: `docker rmi ${image} (wird beim nächsten Lauf neu gebaut) oder imageVersion von ${CODEX_PLUGIN} in ${join(ctx.dataDir, "worker-plugins.json")} anpassen` }];
+  }
+  return [...out, { id: "image-codex", label, level: "ok", detail: `${image} mit codex ${show(found)}` }];
 }
 
 export async function checkImage(ctx: Context, deps: DoctorDeps, dockerOk: boolean): Promise<CheckResult> {
@@ -408,8 +449,10 @@ export async function runDoctor(ctx: Context, options: DoctorOptions = {}): Prom
   results.push(await checkGit(deps));
   const docker = await checkDocker(deps);
   results.push(docker);
-  results.push(await checkImage(ctx, deps, docker.level === "ok"));
+  const image = await checkImage(ctx, deps, docker.level === "ok");
+  results.push(image);
   results.push(checkDataDir(ctx, options.fix === true));
+  results.push(...(await checkCodex(ctx, deps, docker.level === "ok", image.level === "ok")));
   results.push(...checkSecrets(ctx));
   results.push(checkWebAccess(ctx));
   results.push(...(await checkGithubAccess(ctx, deps, options.repos ?? [])));

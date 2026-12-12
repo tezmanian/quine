@@ -10,6 +10,7 @@ export {
   checkDocker,
   checkGit,
   checkGithubAccess,
+  checkCodex,
   checkImage,
   checkNode,
   checkPnpm,

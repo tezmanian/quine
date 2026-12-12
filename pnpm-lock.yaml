@@ -23,6 +23,9 @@ importers:
       '@quine/plugin-agent-claude-code':
         specifier: workspace:*
         version: link:../../plugins/agent-claude-code
+      '@quine/plugin-agent-codex':
+        specifier: workspace:*
+        version: link:../../plugins/agent-codex
       '@quine/plugin-sandbox-docker':
         specifier: workspace:*
         version: link:../../plugins/sandbox-docker

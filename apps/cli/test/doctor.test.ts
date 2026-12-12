@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   checkBuilds,
+  checkCodex,
   checkDataDir,
   checkDocker,
   checkGit,
@@ -74,6 +75,31 @@ describe("Werkzeuge", () => {
     expect(off).toMatchObject({ level: "fail" });
     expect(off.hint).toContain("Docker Desktop");
     expect((await checkDocker(deps({}, () => result("", 127)))).detail).toContain("nicht gefunden");
+  });
+});
+
+describe("Codex (nur wenn eingerichtet)", () => {
+  const codexDocker = (version: string) => (_f: string, args: string[]): ExecResult => (args.includes("codex") ? result(`codex-cli ${version}\n`) : result());
+
+  it("ohne Secret und ohne Eintrag in worker-plugins.json: keine Prüfung, kein Rauschen", async () => {
+    const calls: string[][] = [];
+    expect(await checkCodex(makeContext(), deps({}, (_f, a) => (calls.push(a), result())), true, true)).toEqual([]);
+    expect(calls).toEqual([]);
+  });
+
+  it("Secret gesetzt, Version passt: ok; falsche Version: Fehler; Secret fehlt, aber Plugin konfiguriert: Hinweis", async () => {
+    const ctx = makeContext({ CODEX_AUTH_JSON: "{}" });
+    const ok = await checkCodex(ctx, deps({}, codexDocker("0.174.0")), true, true);
+    expect(ok.map((r) => [r.id, r.level])).toEqual([["secret-CODEX_AUTH_JSON", "ok"], ["image-codex", "ok"]]);
+    const wrong = await checkCodex(ctx, deps({}, codexDocker("0.1.0")), true, true);
+    expect(wrong[1]).toMatchObject({ level: "fail" });
+    expect(wrong[1]?.detail).toMatch(/0\.1\.0.*0\.174\.0/);
+    const configured = makeContext({}, { "worker-plugins.json": JSON.stringify({ "@quine/plugin-agent-codex": { imageVersion: "0.175.0" } }) });
+    const r = await checkCodex(configured, deps({}, codexDocker("0.175.0")), true, true);
+    expect(r[0]).toMatchObject({ level: "warn" });
+    expect(r[0]?.hint).toContain("codex login");
+    expect(r[1]?.level).toBe("ok");
+    expect((await checkCodex(ctx, deps(), false, false))[1]?.level).toBe("warn");
   });
 });
 
