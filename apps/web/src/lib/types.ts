@@ -62,7 +62,7 @@ export type TaskView = Task & {
 
 /** Grund, warum eine Aufgabe wartet (Server: `wait-reason.ts`); die Texte stehen in `messages/<sprache>/queue.json` */
 export type WaitReason =
-  | { code: "paused-project" | "paused-task" | "no-worker"; params: Record<string, never> }
+  | { code: "paused-project" | "paused-task" | "paused-system" | "no-worker"; params: Record<string, never> }
   | { code: "worker-not-assigned"; params: { allowed: string[] } }
   | { code: "project-limit"; params: { max: number; running: number } }
   | { code: "agent-limit"; params: { until?: string } }
@@ -330,6 +330,8 @@ export interface WorkerSettingsReport {
   sandboxNet?: SandboxNetReport;
   /** Freier Platz des Workers (nur Labels docker und data); fehlt bei älteren Workern */
   disk?: WorkerDiskReport;
+  /** CPU, RAM und Container des Rechners; fehlt bei älteren Workern (einzelne Felder können fehlen) */
+  host?: WorkerHostReport;
   /** Zähler des Aufräumens verwaister Sandboxes; fehlt bei älteren Workern */
   sandboxCleanup?: { removedTotal: number; failedTotal: number; lastSweepAt?: string };
   /** Vom Server berechnet: letzte Meldung jünger als 5 Minuten */
@@ -534,6 +536,7 @@ export type UiActionName =
   | "saveSettings"
   | "configureAgents"
   | "checkNetwork"
+  | "pauseSystem"
   | "deletePatch"
   | "manageUsers"
   | "transferData"
@@ -837,4 +840,34 @@ export interface CockpitView {
   recentlyMerged: CockpitSection<CockpitMerged>;
   today: { merged: number; failed: number; apiCost: { costUsd: number; runs: number; incomplete: boolean } };
   workers: { slots: number; busy: number; reachable: number; total: number };
+}
+
+/** Last des Rechners laut Meldung des Workers (`host`); alles optional */
+export interface WorkerHostReport {
+  cpuPercent?: number;
+  memTotalBytes?: number;
+  memFreeBytes?: number;
+  containers?: number;
+}
+
+/** Ein Punkt im Verlauf eines Workers (`GET /api/workers/metrics`, höchstens einer je 5 Minuten, 24 h) */
+export interface WorkerMetricPoint {
+  at: string;
+  cpu?: number;
+  ramFreePercent?: number;
+  /** Freie Platte in Prozent je Ort (Label `docker`/`data`) */
+  disk?: Record<string, number>;
+  containers?: number;
+}
+
+export interface WorkerMetrics {
+  workers: Record<string, WorkerMetricPoint[]>;
+}
+
+/** Globale Pause (`GET /api/system/pause`) */
+export interface SystemPauseView {
+  paused: boolean;
+  at?: string;
+  by?: string;
+  reason?: string;
 }

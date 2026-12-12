@@ -3,7 +3,7 @@ import { ServerError, serverFetch, serverFetchStream } from "./server-client";
 import type { SkillDetailView, SkillFilesView, SkillPreview, SkillSummary } from "./skills";
 import type { MainRedAlert } from "./auto-merge";
 import type { ApiTokenView, CreatedApiToken } from "./api-tokens";
-import type { MeView, Plan, ProviderInfo, SessionResult, StartLoginResult, UserName, UserView, UserRoleName, PluginConfigView, PluginSummary, Project, Run, RunHistory, RunReview, RunView, PlanReviewView, ProjectSettingsView, FlakyTestEntry, ProjectUsageView, VersionInfo, LearningOverview, AgentHistoryEntry, SettingsView, TaskView, ClarificationView, OneTimePasswordResult, AgentDefaultsView, AgentFields, AgentRoleId, AgentsView, ProjectAgentEntry, AgentField, WorkerAssignment, QueueView, MemberView, MemberHistoryEntry, ProjectRoleName, CockpitView } from "./types";
+import type { MeView, Plan, ProviderInfo, SessionResult, StartLoginResult, UserName, UserView, UserRoleName, PluginConfigView, PluginSummary, Project, Run, RunHistory, RunReview, RunView, PlanReviewView, ProjectSettingsView, FlakyTestEntry, ProjectUsageView, VersionInfo, LearningOverview, AgentHistoryEntry, SettingsView, TaskView, ClarificationView, OneTimePasswordResult, AgentDefaultsView, AgentFields, AgentRoleId, AgentsView, ProjectAgentEntry, AgentField, WorkerAssignment, QueueView, MemberView, MemberHistoryEntry, ProjectRoleName, CockpitView, SystemPauseView, WorkerMetrics } from "./types";
 
 const enc = encodeURIComponent;
 
@@ -199,3 +199,25 @@ export async function uploadSkill(body: ReadableStream<Uint8Array>): Promise<{ n
 
 /** Startseite „Cockpit“; mit `projectId` nur dieses Projekt (ohne Zugang antwortet der Server mit 404) */
 export const getCockpit = (projectId?: string): Promise<CockpitView> => serverFetch(`/api/cockpit${projectId ? `?projectId=${encodeURIComponent(projectId)}` : ""}`);
+
+/** Globale Pause für das Banner; ein Lesefehler heißt: kein Banner (die Seite darf nie daran scheitern). */
+export async function getSystemPause(): Promise<SystemPauseView | undefined> {
+  try {
+    return await serverFetch<SystemPauseView>("/api/system/pause");
+  } catch {
+    return undefined;
+  }
+}
+/** Alle Jobs pausieren (nur Admin) */
+export const pauseSystem = (): Promise<SystemPauseView> => serverFetch("/api/system/pause", { method: "POST", body: {} });
+/** Pause aufheben (nur Admin) */
+export const resumeSystem = (): Promise<SystemPauseView> => serverFetch("/api/system/resume", { method: "POST", body: {} });
+
+/** Verlauf der Last der Worker (24 h); bei einem Lesefehler leer */
+export async function getWorkerMetrics(): Promise<WorkerMetrics> {
+  try {
+    return await serverFetch<WorkerMetrics>("/api/workers/metrics");
+  } catch {
+    return { workers: {} };
+  }
+}

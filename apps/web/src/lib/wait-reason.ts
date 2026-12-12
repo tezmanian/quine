@@ -12,6 +12,7 @@ export function waitReasonText({ t, format }: I18nCtx, reason: WaitReason, title
   switch (reason.code) {
     case "paused-project":
     case "paused-task":
+    case "paused-system":
     case "no-worker":
       return t(`queue.reason.${reason.code}`);
     case "worker-not-assigned":

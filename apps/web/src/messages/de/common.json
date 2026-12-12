@@ -60,7 +60,9 @@
     "adminPasswordShort": "Das Passwort muss mindestens 12 Zeichen lang sein",
     "adminPasswordMismatch": "Die beiden Passwörter stimmen nicht überein",
     "adminNeeded": "Zuerst den Admin anlegen: Ohne Admin würde die Anmeldung niemanden mehr hineinlassen. Es wurde nichts eingeschaltet.",
-    "savedWithAdmin": "Admin angelegt und gespeichert. Nach einem Neustart des Servers gilt die Anmeldung mit Benutzer und Passwort."
+    "savedWithAdmin": "Admin angelegt und gespeichert. Nach einem Neustart des Servers gilt die Anmeldung mit Benutzer und Passwort.",
+    "systemPaused": "Alle Jobs pausiert.",
+    "systemResumed": "Jobs werden wieder vergeben."
   },
   "nav": {
     "cockpit": "Cockpit",

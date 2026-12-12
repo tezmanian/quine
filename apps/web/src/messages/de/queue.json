@@ -38,7 +38,8 @@
       "dependency-open": "Wartet auf Abhängigkeit: {dependencies}.",
       "external-blocker": "Wartet auf offene Blocker im Ticket: {blockers}.",
       "no-worker": "Kein Worker erreichbar.",
-      "no-worker-free": "Kein Worker frei: {workers}."
+      "no-worker-free": "Kein Worker frei: {workers}.",
+      "paused-system": "Das System ist pausiert (keine neuen Jobs)."
     }
   }
 }

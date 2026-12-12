@@ -5,7 +5,9 @@ import { EventsProvider } from "@/components/events-provider";
 import { RoleMigrationNotice } from "@/components/role-migration-notice";
 import { ServerErrorBanner } from "@/components/server-error-banner";
 import { UpdateBanner } from "@/components/update-banner";
-import { getSettings, getVersionInfo, listProjects, listTasks } from "@/lib/api";
+import { SystemPauseBanner } from "@/components/system-pause-banner";
+import { pauseBanner } from "@/lib/system-pause";
+import { getSettings, getSystemPause, getVersionInfo, listProjects, listTasks } from "@/lib/api";
 import { can } from "@/lib/permissions";
 import { pausedOf } from "@/lib/pause";
 import { currentUser } from "@/lib/current";
@@ -23,12 +25,14 @@ export const dynamic = "force-dynamic";
  */
 export default async function AppLayout({ children }: { children: ReactNode }) {
   const ctx = await getT();
-  const [{ authState, me, avatarUrl }, projectList, tasks, settings] = await Promise.all([
+  const [{ authState, me, avatarUrl }, projectList, tasks, settings, systemPause] = await Promise.all([
     currentUser(),
     listProjects().catch(() => []),
     // Titel und Ticketnummern nur aus der Aufgabenliste, die der Benutzer ohnehin bekommt.
     listTasks().catch(() => []),
     getSettings().catch(() => undefined),
+    // Globale Pause für das Banner: ein Lesefehler heißt kein Banner (`getSystemPause` wirft nie)
+    getSystemPause(),
   ]);
   // Hinweis auf neue Version: nur für Admins (UI-Aktion viewSystem); ein Lesefehler zeigt kein Banner. Für andere Rollen gar kein Aufruf.
   const version = can(me, "viewSystem") ? await getVersionInfo() : undefined;
@@ -45,6 +49,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
           <AppSidebar projects={projects} workers={workers} user={user} login={authState === "active" && me ? "auth" : withLogin ? "password" : "none"} />
           <main id="inhalt" tabIndex={-1} className="min-w-0 flex-1 space-y-4 px-4 py-6 md:px-8">
             <ServerErrorBanner />
+            <SystemPauseBanner banner={pauseBanner(ctx, systemPause, can(me, "pauseSystem"))} />
             <RoleMigrationNotice show={me?.role === "admin" && me.roleMigrationNotice === true} />
             <UpdateBanner info={version} t={ctx.t} format={ctx.format} />
             {children}

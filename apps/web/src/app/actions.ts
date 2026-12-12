@@ -821,3 +821,25 @@ export async function deleteSkillAction(_prev: SkillActionState | undefined, for
   if (stand === "") redirect(skillsPath);
   return { ok: true, message: await tr("skills.actions.standDeleted") };
 }
+
+/** „Alle Jobs pausieren“ (nur Admin): keine neuen Jobs, laufende laufen fertig. */
+export async function pauseSystemAction(): Promise<ActionState> {
+  try {
+    await api.pauseSystem();
+  } catch (error) {
+    return await fail(error);
+  }
+  revalidatePath("/", "layout");
+  return { ok: true, message: await tr("actions.systemPaused") };
+}
+
+/** Globale Pause aufheben (nur Admin). */
+export async function resumeSystemAction(): Promise<ActionState> {
+  try {
+    await api.resumeSystem();
+  } catch (error) {
+    return await fail(error);
+  }
+  revalidatePath("/", "layout");
+  return { ok: true, message: await tr("actions.systemResumed") };
+}
