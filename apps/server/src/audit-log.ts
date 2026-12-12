@@ -399,6 +399,14 @@ export const AUDIT_ACTIONS: Readonly<Record<string, string>> = {
   "POST /api/skills/:name/update/apply": "skill.update",
   "DELETE /api/skills/:name": "skill.delete",
   "DELETE /api/skills/:name/:stand": "skill.delete-stand",
+  "PUT /api/secrets/:scope/:name": "secret.write",
+  "DELETE /api/secrets/:scope/:name": "secret.delete",
+  "PUT /api/mcp-templates/:tid": "mcp.template-write",
+  "DELETE /api/mcp-templates/:tid": "mcp.template-delete",
+  "PUT /api/projects/:id/mcp-servers/:sid": "mcp.server-write",
+  "DELETE /api/projects/:id/mcp-servers/:sid": "mcp.server-delete",
+  "POST /api/projects/:id/mcp-servers/from-template": "mcp.server-from-template",
+  "POST /api/projects/:id/mcp-servers/:sid/test": "mcp.server-test",
   "POST /api/export": "data.export",
   "POST /api/import/preview": "data.import-preview",
   "POST /api/import": "data.import",
@@ -425,8 +433,10 @@ const ROOT_TYPES: Readonly<Record<string, string>> = {
   import: "data",
   "role-migration": "role-migration",
   auth: "user",
+  secrets: "secret",
+  "mcp-templates": "mcp-template",
 };
-const PARAM_TYPES: Readonly<Record<string, string>> = { userId: "user", agentId: "agent", stand: "skill-stand", provider: "auth" };
+const PARAM_TYPES: Readonly<Record<string, string>> = { userId: "user", agentId: "agent", stand: "skill-stand", provider: "auth", sid: "mcp-server" };
 
 const decode = (value: string): string => {
   try {
@@ -442,6 +452,10 @@ export function auditTargetOf(routeKey: string, path: string): { type: string; i
   const actual = path.split("/").filter((p) => p !== "");
   const root = ROOT_TYPES[pattern[1] ?? ""] ?? pattern[1] ?? "api";
   let target: { type: string; id: string } = { type: root, id: pattern[1] === "settings" ? "global" : "" };
+  if (pattern[1] === "secrets" && pattern[2] === ":scope" && pattern[3] === ":name") {
+    // Geheimnis: Scope und Name (nie der Wert)
+    return { type: "secret", id: `${decode(actual[2] ?? "")}/${decode(actual[3] ?? "")}` };
+  }
   pattern.forEach((part, i) => {
     if (part === "*") target = { type: root, id: decode(actual.slice(i).join("/")) };
     else if (part.startsWith(":")) target = { type: PARAM_TYPES[part.slice(1)] ?? root, id: decode(actual[i] ?? "") };

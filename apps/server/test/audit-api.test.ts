@@ -93,6 +93,18 @@ describe("Audit-Log: schreibende Routen", () => {
     expect(entry?.detail).not.toContain("77");
   });
 
+  it("Geheimnis schreiben: Aktion secret.write mit Scope und Name, nie der Wert", async () => {
+    const h = await setup({ env: { QUINE_SECRETS_KEY: "ab".repeat(32) } });
+    const project = await h.project({ name: "A" });
+    const value = "ghp_supergeheimerwert1234567890abc";
+    expect((await h.api("PUT", `/api/secrets/${project.id}/gh-token`, { value })).status).toBe(200);
+    await h.quine.audit.flush();
+    const entry = (await all(h))[0];
+    expect(entry).toMatchObject({ action: "secret.write", target: { type: "secret", id: `${project.id}/gh-token` }, result: "ok" });
+    const dir = join(h.dataDir, "audit");
+    for (const f of readdirSync(dir)) expect(readFileSync(join(dir, f), "utf8")).not.toContain(value);
+  });
+
   it("Ausfall des Audit-Schreibens lässt die Anfrage nicht scheitern", async () => {
     const r = await roleSetup();
     const project = await r.h.project({ name: "A" });
