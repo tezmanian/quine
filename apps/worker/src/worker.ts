@@ -70,10 +70,6 @@ export class Worker {
   /** Belegte Plätze: laufende Jobs plus Plätze, die gerade abholen (zwischen Prüfung und `claim`) */
   private reserved = 0;
   private readonly agents: ReadonlyMap<string, AgentAdapter>;
-  /** Mehr als ein Adapter geladen: erst dann nennt der Worker beim claim seine Adapter und wählt je Job; mit einem einzigen läuft alles wie bisher */
-  private get multiAgent(): boolean {
-    return this.agents.size > 1;
-  }
   /** Sandboxes laufender Jobs; der Janitor räumt nur auf, was hier nicht steht */
   readonly sandboxes = new SandboxRegistry();
   readonly janitor: SandboxJanitor;
@@ -181,7 +177,7 @@ export class Worker {
           await this.sleep(config.pollMs);
           continue;
         }
-        claimed = await api.claim(KINDS, agent.id, this.settings.workerId, this.multiAgent ? [...this.agents.keys()] : undefined);
+        claimed = await api.claim(KINDS, agent.id, this.settings.workerId, [...this.agents.keys()]);
         failures = 0;
       } catch (error) {
         this.reserved -= 1;
@@ -219,7 +215,7 @@ export class Worker {
     }
     // Der Adapter des Agenten dieses Jobs (`agentOptions.plugin`); ohne Angabe (älterer Server) der Standard-Agent. Kein stiller Rückfall auf einen anderen Agenten.
     const wanted = claimed.claim.agentOptions?.plugin;
-    const adapter = wanted === undefined || !this.multiAgent ? this.deps.agent : this.agents.get(wanted);
+    const adapter = wanted === undefined ? this.deps.agent : this.agents.get(wanted);
     if (adapter === undefined) {
       const message = `Der Agent-Adapter ${wanted} ist auf diesem Worker nicht geladen oder nicht einsatzbereit (geladen: ${[...this.agents.keys()].join(", ")})`;
       this.deps.log.error("Job nicht startbar", { jobId: job.id, message });

@@ -112,6 +112,8 @@ services:
       QUINE_WORK_DIR: ${QUINE_WORK_DIR:-/srv/quine/work}
       GITHUB_TOKEN: ${GITHUB_TOKEN:-}
       CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
+      # Abo-Anmeldung von OpenAI Codex (Inhalt von auth.json nach codex login); leer: Codex-Plugin wird nicht geladen
+      CODEX_AUTH_JSON: ${CODEX_AUTH_JSON:-}
       # Zusätzliche Hosts, die die Sandbox des Agents erreichen darf (Komma-getrennt), z. B. die npm-Registry für pnpm install
       QUINE_NETWORK_EXTRA: ${QUINE_NETWORK_EXTRA:-}
       # Feste Kennung dieses Workers (Seite „Worker“, Kapazität je Worker). Leer: zufällig je Start, Werte aus der UI gehen beim Neustart verloren.

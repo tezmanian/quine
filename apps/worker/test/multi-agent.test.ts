@@ -122,13 +122,13 @@ describe("Worker: Adapter je Job", () => {
     await run;
   });
 
-  it("mit nur einem Adapter wie bisher: claim ohne Liste, jeder Job läuft mit dem Standard-Agenten, networkAllow unverändert", async () => {
+  it("mit nur einem Adapter: claim mit Liste, Job für ein anderes Plugin schlägt fehl (kein stiller Rückfall), Job ohne Angabe läuft", async () => {
     const { worker, claim, fail } = workerWith({ "claude-code": [] }, "irgendwas");
     const run = worker.run();
     await tick(60);
-    expect(claim.mock.calls[0]?.[3]).toBeUndefined();
-    expect(started).toEqual([{ agent: "claude-code", networkAllow: ["default.test"] }]);
-    expect(fail).not.toHaveBeenCalled();
+    expect(claim.mock.calls[0]?.[3]).toEqual(["claude-code"]);
+    expect(started).toEqual([]);
+    expect(fail).toHaveBeenCalledWith("j1", "t", expect.stringContaining("irgendwas ist auf diesem Worker nicht geladen"));
     await worker.stop();
     await run;
   });
