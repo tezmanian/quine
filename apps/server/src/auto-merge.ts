@@ -124,6 +124,8 @@ export interface ManualMergeOptions {
   expectedHead?: string;
   dryRun?: boolean;
   finalize?: boolean;
+  /** Wie viele Merges der Aufruf insgesamt braucht (PR-Gruppe: alle PRs); das Tageslimit gilt für alle zusammen. Standard 1 */
+  merges?: number;
 }
 export type ManualOutcome = MergeOutcome | { kind: "ready"; headSha: string };
 
@@ -271,7 +273,9 @@ export class AutoMerge {
     const perDay = PER_DAY_DEF ? settings.resolve(PER_DAY_DEF, project.id).value : 10;
     const state = await this.load();
     const day = this.day();
-    if (perDay > 0 && (state.days[project.id]?.day === day ? state.days[project.id]?.count ?? 0 : 0) >= perDay) return block("daily-limit", `Das Tageslimit von ${perDay} Merges ist erreicht.`);
+    const need = Math.max(1, opts.merges ?? 1);
+    const used = state.days[project.id]?.day === day ? state.days[project.id]?.count ?? 0 : 0;
+    if (perDay > 0 && used + need > perDay) return block("daily-limit", need > 1 ? `Das Tageslimit von ${perDay} Merges reicht nicht für alle ${need} Pull Requests der Gruppe (heute schon ${used}).` : `Das Tageslimit von ${perDay} Merges ist erreicht.`);
     const other = this.otherMerge(project.id, task.id);
     if (other !== undefined) return block("other-merge", `Der Pull Request #${other.prNumber} wird gerade gemergt oder seine CI auf dem Standard-Branch läuft noch.`);
 

@@ -277,7 +277,7 @@ export class ReviewChanges {
     if (refs.length === 0) return { kind: "blocked", code: "no-pr", text: "Die Aufgabe hat keinen Pull Request.", merged: [] };
     const where = (ref: PrRef) => ({ repoId: ref.repoId, number: ref.number, url: ref.url });
     for (const ref of refs) {
-      const out = await autoMerge.mergeByHand(task, { ...project, repoUrl: ref.repoUrl }, entry, { number: ref.number, url: ref.url }, by, { dryRun: true, ...(heads[ref.repoId] === undefined ? {} : { expectedHead: heads[ref.repoId] }) });
+      const out = await autoMerge.mergeByHand(task, { ...project, repoUrl: ref.repoUrl }, entry, { number: ref.number, url: ref.url }, by, { dryRun: true, merges: refs.length, ...(heads[ref.repoId] === undefined ? {} : { expectedHead: heads[ref.repoId] }) });
       if (out.kind === "blocked") return { kind: "blocked", code: out.code, text: refs.length > 1 ? `${ref.repoId} #${ref.number}: ${out.text}` : out.text, pullRequest: where(ref), merged: [] };
     }
     const merged: MergedPr[] = [];

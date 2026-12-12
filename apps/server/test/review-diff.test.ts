@@ -249,8 +249,10 @@ describe("PR-Gruppe (Entscheidung 0039)", () => {
 
   it("mergt erst, wenn alle PRs geprüft sind (kein Teil-Merge), und bringt nur den letzten nach done", async () => {
     const calls: string[] = [];
+    const seenMerges: number[] = [];
     const ok = (n: number) => ({ kind: "merged" as const, sha: `sha${n}` });
-    const mergeByHand = vi.fn(async (_t: unknown, project: { repoUrl: string }, _e: unknown, pr: { number: number }, _by: string, opts: { dryRun?: boolean; finalize?: boolean }) => {
+    const mergeByHand = vi.fn(async (_t: unknown, project: { repoUrl: string }, _e: unknown, pr: { number: number }, _by: string, opts: { dryRun?: boolean; finalize?: boolean; merges?: number }) => {
+      if (opts.dryRun) seenMerges.push(opts.merges ?? 0);
       calls.push(`${project.repoUrl}#${pr.number}:${opts.dryRun ? "dry" : opts.finalize === false ? "merge" : "final"}`);
       if (pr.number === 2 && opts.dryRun && blockSecond) return { kind: "blocked" as const, code: "ci-failed" as const, text: "rot" };
       return opts.dryRun ? { kind: "ready" as const, headSha: "h" } : ok(pr.number);
@@ -272,6 +274,7 @@ describe("PR-Gruppe (Entscheidung 0039)", () => {
     expect(blocked).toMatchObject({ kind: "blocked", code: "ci-failed", merged: [] });
     expect(blocked.text).toContain("api #2");
     expect(calls.every((c) => c.endsWith(":dry"))).toBe(true);
+    expect(seenMerges).toEqual([2, 2]);
     calls.length = 0;
     blockSecond = false;
     const done = await changes.merge({ id: "t", projectId: "p" } as never, "mia");
@@ -351,5 +354,20 @@ describe("POST /api/tasks/:id/merge", () => {
     const b = await r.as.maintainer<{ error: { message: string } }>("POST", `/api/tasks/${second.t.id}/merge`, {});
     expect(b.status).toBe(409);
     expect(b.json.error.message).toContain("Tageslimit");
+  });
+
+  it("PR-Gruppe: das Tageslimit gilt für alle PRs zusammen (Dry-Run mit merges), kein Teil-Merge", async () => {
+    const { r, p, t, pr } = await ready();
+    expect((await r.h.api("PATCH", `/api/projects/${p.id}/settings`, { "merge.maxPerDay": 1 })).status).toBe(200);
+    const project = (await r.h.quine.uow.read.projects.get(t.projectId))!;
+    const group = [{ repoId: p.id, repoUrl: project.repoUrl, number: pr, url: "u" }, { repoId: "zweites", repoUrl: project.repoUrl, number: pr, url: "u" }];
+    (r.h.quine.changes as unknown as { deps: { group?: () => Promise<typeof group> } }).deps.group = async () => group;
+    const out = await r.as.maintainer<{ error: { code: string; message: string } }>("POST", `/api/tasks/${t.id}/merge`, {});
+    expect(out.status).toBe(409);
+    expect(out.json.error.message).toContain("Tageslimit");
+    expect(merges(r.h)).toHaveLength(0);
+    // ein PR allein passt noch unter das Limit
+    group.pop();
+    expect((await r.as.maintainer("POST", `/api/tasks/${t.id}/merge`, {})).status).toBe(200);
   });
 });
