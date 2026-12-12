@@ -83,6 +83,16 @@
     "log": {
       "download": "Log herunterladen"
     },
+    "artifacts": {
+      "title": "Artefakte",
+      "summary": "({count} Dateien, {size})",
+      "zip": "Alle als ZIP herunterladen",
+      "downloadShort": "Artefakte (ZIP)",
+      "deleted": "Artefakte gelöscht (Aufbewahrung)",
+      "loading": "Wird geladen …",
+      "loadFailed": "Die Liste konnte nicht geladen werden.",
+      "downloadOnly": "nur Download"
+    },
     "patch": {
       "downloadShort": "Patch herunterladen",
       "deleted": "Patch gelöscht (Aufbewahrung)",

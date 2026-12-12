@@ -25,6 +25,8 @@ export interface LogRun {
   status: string;
   patch?: RunView["patch"];
   patchDeleted?: boolean | undefined;
+  artifacts?: RunView["artifacts"];
+  artifactsDeleted?: boolean | undefined;
   model?: string | undefined;
   effort?: string | undefined;
 }
@@ -117,7 +119,7 @@ export function LiveLog({ taskId, runs, log }: { taskId: string; runs: LogRun[];
                   </Badge>{" "}
                 </>
               )}
-              <RunDownloads taskId={taskId} run={{ id: run.id, status: run.status as RunView["status"], patch: run.patch ?? null, ...(run.patchDeleted ? { patchDeleted: true } : {}) }} />
+              <RunDownloads taskId={taskId} run={{ id: run.id, status: run.status as RunView["status"], patch: run.patch ?? null, ...(run.patchDeleted ? { patchDeleted: true } : {}), ...(run.artifacts ? { artifacts: run.artifacts } : {}), ...(run.artifactsDeleted ? { artifactsDeleted: true } : {}) }} />
             </h3>
             {deleted.includes(run.id) && (
               <p className="text-xs text-amber-800" data-testid={`history-deleted-${run.phase}`}>

@@ -185,6 +185,10 @@
         "title": "Vorbereitung der Sandbox",
         "description": "Ein Befehl, der vor dem Agent in der Sandbox läuft, z. B. um Abhängigkeiten zu installieren."
       },
+      "artifacts": {
+        "title": "Artefakte",
+        "description": "Dateien, die ein Lauf erzeugt (z. B. Playwright-Berichte, Screenshots, Coverage): Der Worker sammelt sie nach den Prüfungen aus dem Klon und lädt sie zum Server hoch. Download nur als Datei oder ZIP, nie inline. Aufbewahrung wie der Verlauf."
+      },
       "prompts": {
         "title": "Prompts",
         "description": "Projektteil der Prompts je Rolle (Entscheidung 0029, Baustein A). Der Prompt besteht aus dem festen Rahmen, dem Teil aus .quine/prompts/<rolle>.md im Standard-Branch und diesem Text. Der Text kann Regeln ergänzen, aber den Rahmen nicht aufheben."
@@ -279,6 +283,12 @@
       "min": "{label}: mindestens {min}.",
       "max": "{label}: höchstens {max}."
     },
+    "globError": {
+      "line": "Zeile {line}: {reason}",
+      "count": "Höchstens {max} Muster",
+      "chars": "Jedes Segment darf nur die Zeichen A-Z, a-z, 0-9, . _ - * ? enthalten",
+      "doubleStar": "** ist nur als ganzes Segment erlaubt"
+    },
     "pathError": {
       "empty": "Der Pfad darf nicht leer sein",
       "tooLong": "Der Pfad darf höchstens {max} Zeichen lang sein",
@@ -363,6 +373,10 @@
     "skills_plan-critic": {
       "label": "Skills der Planprüfung",
       "description": "Skills aus .claude/skills/ im Standard-Branch für die Rolle plan-critic: all (Standard) = alle, none = keine, sonst eine Komma-Liste von Skill-Namen. Namen, die es im Standard-Branch nicht gibt, werden im Live-Log gemeldet und übergangen. Skills aus dem PR-Branch gelten nie."
+    },
+    "artifacts_paths": {
+      "label": "Artefakte sammeln",
+      "description": "Glob-Muster relativ zum Repo, eine Zeile je Muster (höchstens 20; ** für beliebig viele Ordner, * und ? innerhalb eines Namens), z. B. apps/web/playwright-report/** oder coverage/lcov-report/**. Nach den Prüfungen sammelt der Worker passende Dateien aus dem Klon (höchstens 50 MB je Lauf, keine Symlinks, nie .git oder .quine) und lädt sie hoch. Dateien, die bekannte Secret-Werte enthalten, werden ausgelassen. Berichte können trotzdem Geheimnisse enthalten, die Quine nicht kennt. Leer = aus."
     },
     "skills_paths": {
       "label": "Skill-Ordner im Repo",

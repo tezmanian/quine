@@ -83,6 +83,16 @@
     "log": {
       "download": "Download log"
     },
+    "artifacts": {
+      "title": "Artifacts",
+      "summary": "({count} files, {size})",
+      "zip": "Download all as ZIP",
+      "downloadShort": "Artifacts (ZIP)",
+      "deleted": "Artifacts deleted (retention)",
+      "loading": "Loading …",
+      "loadFailed": "The list could not be loaded.",
+      "downloadOnly": "download only"
+    },
     "patch": {
       "downloadShort": "Download patch",
       "deleted": "Patch deleted (retention)",

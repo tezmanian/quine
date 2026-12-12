@@ -185,6 +185,10 @@
         "title": "Sandbox preparation",
         "description": "A command that runs in the sandbox before the agent, e.g. to install dependencies."
       },
+      "artifacts": {
+        "title": "Artifacts",
+        "description": "Files a run produces (e.g. Playwright reports, screenshots, coverage): after the checks the worker collects them from the clone and uploads them to the server. Download only as a file or ZIP, never inline. Kept like the run history."
+      },
       "prompts": {
         "title": "Prompts",
         "description": "Project part of the prompts per role (decision 0029, building block A). The prompt consists of the fixed frame, the part from .quine/prompts/<role>.md on the default branch and this text. The text can add rules but cannot lift the frame."
@@ -279,6 +283,12 @@
       "min": "{label}: at least {min}.",
       "max": "{label}: at most {max}."
     },
+    "globError": {
+      "line": "Line {line}: {reason}",
+      "count": "At most {max} patterns",
+      "chars": "Each segment may only contain the characters A-Z, a-z, 0-9, . _ - * ?",
+      "doubleStar": "** is only allowed as a whole segment"
+    },
     "pathError": {
       "empty": "The path must not be empty",
       "tooLong": "The path must be at most {max} characters long",
@@ -363,6 +373,10 @@
     "skills_plan-critic": {
       "label": "Skills of the plan review",
       "description": "Skills from .claude/skills/ on the default branch for the plan-critic role: all (default) = all, none = none, otherwise a comma-separated list of skill names. Names that do not exist on the default branch are reported in the live log and skipped. Skills from the PR branch never apply."
+    },
+    "artifacts_paths": {
+      "label": "Collect artifacts",
+      "description": "Glob patterns relative to the repo, one per line (at most 20; ** for any number of folders, * and ? within a name), e.g. apps/web/playwright-report/** or coverage/lcov-report/**. After the checks the worker collects matching files from the clone (at most 50 MB per run, no symlinks, never .git or .quine) and uploads them. Files containing known secret values are left out. Reports may still contain secrets Quine does not know about. Empty = off."
     },
     "skills_paths": {
       "label": "Skill folders in the repo",
