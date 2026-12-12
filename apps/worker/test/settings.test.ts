@@ -86,6 +86,19 @@ describe("WorkerSettings", () => {
     expect(settings.secretPatternMode("warn")).toBe("block"); // zurückgesetzt
   });
 
+  it("reviewTests: je Projekt, Standard off, ungültige Werte → Standard", async () => {
+    const { settings } = setup([
+      { values: {}, projects: { a: { "review.runTests": "changed", "review.testTimeoutMinutes": 3 }, b: { "review.runTests": "custom", "review.testCommand": "pytest -q" }, c: { "review.runTests": "custom" }, d: { "review.runTests": "x" } } },
+    ]);
+    expect(settings.reviewTests("a")).toEqual({ mode: "off", command: "", timeoutMs: 600_000 }); // vor der ersten Antwort
+    await settings.refresh();
+    expect(settings.reviewTests("a")).toEqual({ mode: "changed", command: "", timeoutMs: 180_000 });
+    expect(settings.reviewTests("b")).toMatchObject({ mode: "custom", command: "pytest -q" });
+    expect(settings.reviewTests("c").mode).toBe("off");
+    expect(settings.reviewTests("d").mode).toBe("off");
+    expect(settings.reviewTests("unbekannt").mode).toBe("off");
+  });
+
   it("ignoriert Schlüssel, die er nicht kennt (z. B. den Schalter deps.planEarly des Servers)", async () => {
     const { settings } = setup([{ values: { "worker.concurrency": 4 }, projects: { p1: { "deps.planEarly": true, "snapshot.intervalMs": 5_000 }, p2: { "deps.planEarly": true } } as never }]);
     await settings.refresh();
