@@ -260,6 +260,26 @@
       "accepted": "Accepted by the reviewers; a human approves.",
       "human": "Human needed because: {reasons}",
       "humanDefault": "automatic approval not possible"
+    },
+    "planVariants": {
+      "title": "Planner variants",
+      "intro": "{count} planners each wrote their own plan; the critics rated all of them. The best variant is the plan awaiting approval at the top.",
+      "collecting": "Planner {number} of {of} is planning",
+      "reviewing": "The variants are being rated",
+      "variant": "Variant {number}",
+      "rank": "Rank {rank}",
+      "planner": "Planner: {name}",
+      "plannerFocus": "Planner: {name} ({focus})",
+      "score": "avg. {score} points",
+      "unrated": "not rated",
+      "passed": "passed by all critics",
+      "notPassed": "not passed by all",
+      "chosen": "up for approval",
+      "content": "Show plan content",
+      "critics": "Ratings",
+      "noReviews": "no ratings",
+      "approve": "Approve this variant",
+      "confirm": "Approve this variant instead of the best one? The open plan is rejected as “other variant chosen”."
     }
   }
 }

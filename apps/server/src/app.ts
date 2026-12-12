@@ -185,7 +185,7 @@ const reasonBody = z.object({ reason: z.string().optional() }).strict();
 /** Antworten auf Rückfragen (Entscheidung 0034): `number` null = freier Text; Länge und Nummern prüft `Clarifications.answerFromWeb` */
 const answersBody = z.object({ answers: z.array(z.object({ number: z.number().int().nullable(), text: z.string() }).strict()).max(50) }).strict();
 const ignoreDependencyBody = z.object({ dependencyId: z.string().trim().min(1), by: z.string().trim().min(1).default("operator") }).strict();
-const approveBody = z.object({ by: z.string().trim().min(1).default("operator"), comment: z.string().optional() }).strict();
+const approveBody = z.object({ by: z.string().trim().min(1).default("operator"), comment: z.string().optional(), /** Variante der Planer (Entscheidung 0036 C); fehlt: der offene Plan */ variantId: z.string().trim().min(1).max(100).optional() }).strict();
 const rejectBody = z
   .object({ by: z.string().trim().min(1).default("operator"), comment: z.string().trim().min(1, "Kommentar ist Pflicht") })
   .strict();
@@ -829,11 +829,15 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
   api.get("/plans/:id/reviews", async (c) => {
     const plan = await storage.plans.get(c.req.param("id"));
     if (!plan) throw notFound("Plan", c.req.param("id"));
-    return c.json({ review: await quine.planReviews.viewOf(plan.taskId) });
+    const review = await quine.planReviews.viewOf(plan.taskId);
+    // `variants`: nur im Variantenmodus (mehrere Planer); `collecting`: Stand der Planer, solange sie noch planen
+    return c.json({ review, variants: review?.variants ?? [], collecting: (await quine.planVariants.view(plan.taskId)) ?? null });
   });
   api.post("/plans/:id/approve", async (c) => {
     const body = await readBody(c, approveBody, true);
-    const { plan, task } = await tasks.approvePlan(c.req.param("id"), { ...body, by: deciderOf(c, body.by) });
+    const { variantId, ...rest } = body;
+    const decision = { ...rest, by: deciderOf(c, body.by) };
+    const { plan, task } = variantId === undefined ? await tasks.approvePlan(c.req.param("id"), decision) : await tasks.approveVariant(c.req.param("id"), variantId, decision);
     return c.json({ plan, task: await taskView(storage, task) });
   });
   api.post("/plans/:id/reject", async (c) => {
