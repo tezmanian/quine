@@ -32,6 +32,7 @@ import { GROUP_CHIP, automationLabel, statusChip, statusLabel } from "@/lib/stat
 import { blockedTasks } from "@/lib/task-blocking";
 import { buildStageGraph } from "@/lib/task-stages";
 import { buildSteps, taskRef } from "@/lib/task-steps";
+import { previousPlan } from "@/lib/plan-diff";
 import { buildTimeline, planTimes } from "@/lib/task-timeline";
 import { jobsByTask, workerInfos } from "@/lib/worker-jobs";
 import { taskUsageSummary } from "@/lib/usage";
@@ -172,12 +173,12 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
           {sections.length > 0 && <TaskViewNav taskId={id} runs={runs.map((r) => ({ id: r.id, phase: r.phase, status: r.status }))} view={view} sections={sections} />}
           {clarification && <ClarificationPanel taskId={id} view={clarification} status={task.status} />}
           <div id={sectionId("plan")} className="scroll-mt-4 space-y-6">
-          {current ? <PlanCard taskId={id} plan={current} review={planReview} number={plans.length} createdAt={times.get(current.id)} status={task.status} sourceKind={task.source.kind} /> : <p className="text-sm text-muted-foreground">{t("task.noPlan")}</p>}
+          {current ? <PlanCard taskId={id} plan={current} previous={previousPlan(plans, plans.length - 1)} review={planReview} number={plans.length} createdAt={times.get(current.id)} status={task.status} sourceKind={task.source.kind} /> : <p className="text-sm text-muted-foreground">{t("task.noPlan")}</p>}
           {older.length > 0 && (
             <section className="space-y-2" aria-label={t("task.olderPlans")}>
               <h2 className="text-sm font-semibold">{t("task.olderPlans")}</h2>
               {older.map((plan, i) => (
-                <OlderPlan key={plan.id} plan={plan} number={i + 1} createdAt={times.get(plan.id)} names={names} />
+                <OlderPlan key={plan.id} plan={plan} number={i + 1} createdAt={times.get(plan.id)} names={names} previous={previousPlan(plans, i)} />
               ))}
             </section>
           )}
