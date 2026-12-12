@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
+import { DEFAULT_BRANCH_TEMPLATE, SAMPLE_BRANCH_VARS, validateTemplate } from "@quine/core";
 import type { Id, Logger } from "@quine/plugin-sdk";
 import type { Actor } from "./auth.js";
 import { ApiError } from "./errors.js";
@@ -62,7 +63,7 @@ export interface StringSettingDef extends BaseDef {
   type: "string";
   default: string;
   maxLength: number;
-  format?: "repo-path" | "skill-list" | "worker-list" | "model-name" | "path-list" | "glob-list";
+  format?: "repo-path" | "skill-list" | "worker-list" | "model-name" | "path-list" | "liquid-template" | "glob-list";
   /** Mehrzeiliger Text (Textarea in der UI); nicht getrimmt oder verändert */
   multiline?: boolean;
   schema: z.ZodType<string>;
@@ -160,6 +161,7 @@ export const SECTIONS: readonly SettingsSectionDef[] = [
     title: "MCP-Zugang",
     description: "Zugang für MCP-Clients (z. B. ein Connector in Claude) unter /mcp, nur mit persönlichem API-Token (Entscheidung 0032). Standard: aus.",
   },
+  { id: "scm", title: "Branches", description: "Wie Quine die Branches seiner Pull Requests benennt (Vorlage mit LiquidJS)." },
 ];
 
 type IntInput = Omit<IntSettingDef, "schema" | "type"> & { messages?: { int?: string; min?: string; max?: string } };
@@ -347,10 +349,10 @@ export function stringSetting({ messages, maxLength = MAX_REPO_PATH_LENGTH, ...d
   const message = messages?.string ?? `${def.key} muss ein Text sein`;
   const base = z.string({ invalid_type_error: message, required_error: message }).max(maxLength, messages?.max ?? `${def.key} darf höchstens ${maxLength} Zeichen lang sein`);
   const schema: z.ZodType<string> =
-    def.format === "repo-path" || def.format === "glob-list" || def.format === "path-list" || def.format === "skill-list" || def.format === "worker-list" || def.format === "model-name"
+    def.format === "liquid-template" || def.format === "glob-list" || def.format === "repo-path" || def.format === "path-list" || def.format === "skill-list" || def.format === "worker-list" || def.format === "model-name"
       ? base.superRefine((value, ctx) => {
           const reason =
-            def.format === "glob-list" ? validateArtifactGlobs(value) : def.format === "skill-list" ? validateSkillList(value) : def.format === "path-list" ? validatePathList(value) : def.format === "worker-list" ? validateWorkerList(value) : def.format === "model-name" ? validateModelName(value) : validateRepoPath(value);
+            def.format === "liquid-template" ? validateTemplate(value, SAMPLE_BRANCH_VARS as unknown as Record<string, unknown>) : def.format === "glob-list" ? validateArtifactGlobs(value) : def.format === "skill-list" ? validateSkillList(value) : def.format === "path-list" ? validatePathList(value) : def.format === "worker-list" ? validateWorkerList(value) : def.format === "model-name" ? validateModelName(value) : validateRepoPath(value);
           if (reason) ctx.addIssue({ code: z.ZodIssueCode.custom, message: `${def.key}: ${reason}` });
         })
       : base;
@@ -1285,6 +1287,18 @@ export const REGISTRY: readonly SettingDef[] = [
       section: "board",
     }),
   ),
+  stringSetting({
+    key: "scm.branchTemplate",
+    scope: "project",
+    default: DEFAULT_BRANCH_TEMPLATE,
+    maxLength: 200,
+    format: "liquid-template",
+    label: "Vorlage für Branch-Namen",
+    description:
+      "LiquidJS-Vorlage, z. B. {{ ticket.id }}-{{ title | words: 10 }}. Variablen: ticket.id, ticket.key, task.id, title, project.slug, kind. Filter: words: n, chars: n, slug und die eingebauten von Liquid. Das Ergebnis wird zum Slug mit Präfix quine/ (höchstens 60 Zeichen). Der Standard ergibt quine/<task-id>. Der Name wird beim ersten Build festgelegt.",
+    section: "scm",
+    messages: { string: "scm.branchTemplate muss ein Text sein" },
+  }),
 ];
 
 /** Deutsche Meldungen auch für unbekannte Schlüssel. */

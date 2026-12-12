@@ -1,0 +1,19 @@
+{
+  "taskDurations": {
+    "title": "Time per stage",
+    "work": "Working",
+    "setup": "Setup",
+    "setupTotal": "Setup",
+    "open": "Still waiting",
+    "waitingForYou": "Waiting for you",
+    "agentWorking": "Agent working",
+    "otherWait": "Other waiting",
+    "hint": "Reasons for waiting are derived from timestamps, not recorded.",
+    "wait": {
+      "worker": "Waiting for worker",
+      "human": "Waiting for a human",
+      "dependency": "Waiting for dependency",
+      "uptime": "Waiting for uptime window"
+    }
+  }
+}

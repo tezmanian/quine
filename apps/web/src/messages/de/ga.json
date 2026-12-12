@@ -20,7 +20,23 @@
       "rejectMissing": "Beim Ablehnen ist ein Grund Pflicht: Er hilft dem nächsten Plan.",
       "approve": "Freigeben",
       "reject": "Ablehnen",
-      "viaTicket": "Geht auch im Ticket: Label quine:freigeben"
+      "viaTicket": "Geht auch im Ticket: Label quine:freigeben",
+      "compare": "Vergleichen mit Plan {number}",
+      "compareNone": "Keine Änderungen gegenüber dem Vorgängerplan.",
+      "compareUnchanged": "unverändert",
+      "compareCounts": "+{added} / −{removed}",
+      "compareSection": {
+        "summary": "Zusammenfassung",
+        "steps": "Schritte",
+        "files": "Betroffene Dateien",
+        "tests": "Tests",
+        "risks": "Risiken"
+      },
+      "compareKind": {
+        "same": "unverändert",
+        "added": "neu",
+        "removed": "entfernt"
+      }
     },
     "controls": {
       "requestChanges": "Änderungen anfordern",
@@ -279,7 +295,10 @@
       "critics": "Bewertungen",
       "noReviews": "keine Bewertungen",
       "approve": "Diese Variante freigeben",
-      "confirm": "Diese Variante statt der besten freigeben? Der offene Plan wird als „andere Variante gewählt“ abgelehnt."
+      "confirm": "Diese Variante statt der besten freigeben? Der offene Plan wird als „andere Variante gewählt“ abgelehnt.",
+      "compareToggle": "Nebeneinander",
+      "compareBase": "Basis:",
+      "compareIsBase": "Basis des Vergleichs"
     }
   }
 }

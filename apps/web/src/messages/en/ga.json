@@ -20,7 +20,23 @@
       "rejectMissing": "A reason is required when rejecting: it helps the next plan.",
       "approve": "Approve",
       "reject": "Reject",
-      "viaTicket": "Also possible in the ticket: label quine:approve"
+      "viaTicket": "Also possible in the ticket: label quine:approve",
+      "compare": "Compare with plan {number}",
+      "compareNone": "No changes compared with the previous plan.",
+      "compareUnchanged": "unchanged",
+      "compareCounts": "+{added} / −{removed}",
+      "compareSection": {
+        "summary": "Summary",
+        "steps": "Steps",
+        "files": "Affected files",
+        "tests": "Tests",
+        "risks": "Risks"
+      },
+      "compareKind": {
+        "same": "unchanged",
+        "added": "added",
+        "removed": "removed"
+      }
     },
     "controls": {
       "requestChanges": "Request changes",
@@ -279,7 +295,10 @@
       "critics": "Ratings",
       "noReviews": "no ratings",
       "approve": "Approve this variant",
-      "confirm": "Approve this variant instead of the best one? The open plan is rejected as “other variant chosen”."
+      "confirm": "Approve this variant instead of the best one? The open plan is rejected as “other variant chosen”.",
+      "compareToggle": "Side by side",
+      "compareBase": "Base:",
+      "compareIsBase": "Base of the comparison"
     }
   }
 }

@@ -153,6 +153,8 @@ export interface ReviewAgentDeps {
   stats?: Pick<ReviewStats, "recordReview">;
   /** Reviewer-Agent je Lauf (Entscheidung 0036); ohne: unbekannt */
   runAgents?: Pick<RunAgentStore, "get">;
+  /** Build-Stand des Servers und der Worker (aus deren Meldungen) für den Hinweis bei unbekannten Prüfpunkten; ohne: Versionen fehlen im Log */
+  versions?: () => { server?: string | undefined; workers: readonly string[] };
 }
 
 const firstLine = (text: string): string => (text.split(/\r?\n/, 1)[0] ?? "").slice(0, 300);
@@ -171,12 +173,25 @@ export function findingLine(f: Finding): string {
 /** Hinweis im PR, wenn auch die Wiederholung kein gültiges Review brachte (`review.agent` = `gate`) */
 export const INVALID_REVIEW_NOTE = "Review ungültig, bitte von Hand prüfen.";
 
+/** Schlüssel der Prüfliste, die dieser Server kennt (Spiegel von `REVIEW_CHECKLIST` im Worker); andere sind „weitere Punkte“ (nur ein Hinweis) */
+export const KNOWN_CHECKED_KEYS: readonly string[] = ["plan", "vorgaben", "tests", "technik", "doku", "behavior", "security", "claims"];
+
+/** Unbekannte Schlüssel einer Prüfliste (getrimmt, ohne Wiederholungen) */
+export function unknownCheckedKeys(checked: readonly Checked[] | undefined): string[] {
+  return [...new Set((checked ?? []).map((c) => c.item.trim()).filter((i) => !KNOWN_CHECKED_KEYS.includes(i)))];
+}
+
 /** Die Prüfliste als zugeklappter Block; Zeilen aus fremdem Text sind entschärft, der Block selbst ist eigener Text. Leer ohne Liste. */
 export function checkedBlock(checked: readonly Checked[] | undefined): string {
   if (checked === undefined || checked.length === 0) return "";
-  const ok = checked.filter((c) => c.ok).length;
-  const lines = checked.map((c) => `- ${c.ok ? "ok" : "**beanstandet**"} ${plain(c.item, MAX_CHECKED_ITEM)}: ${plain(c.note, MAX_CHECKED_NOTE)}`);
-  return `<details><summary>Prüfliste (${ok} von ${checked.length} ohne Beanstandung)</summary>\n\n${lines.join("\n")}\n\n</details>`;
+  const line = (c: Checked): string => `- ${c.ok ? "ok" : "**beanstandet**"} ${plain(c.item, MAX_CHECKED_ITEM)}: ${plain(c.note, MAX_CHECKED_NOTE)}`;
+  const known = checked.filter((c) => KNOWN_CHECKED_KEYS.includes(c.item.trim()));
+  const extra = checked.filter((c) => !KNOWN_CHECKED_KEYS.includes(c.item.trim()));
+  const ok = known.filter((c) => c.ok).length;
+  const lines = known.map(line);
+  if (extra.length > 0) lines.push(...(lines.length > 0 ? [""] : []), "**Weitere Punkte (dem Server unbekannt):**", "", ...extra.map(line));
+  const more = extra.length > 0 ? `, ${extra.length} ${extra.length === 1 ? "weiterer Punkt" : "weitere Punkte"}` : "";
+  return `<details><summary>Prüfliste (${ok} von ${known.length} ohne Beanstandung${more})</summary>\n\n${lines.join("\n")}\n\n</details>`;
 }
 
 /** Text des PR-Kommentars (ohne Markierung). Alles Fremde ist entschärft. Reine Funktion. `invalidNote`: Hinweis „Review ungültig“ anhängen. */
@@ -424,6 +439,11 @@ export class ReviewAgent {
   async complete(input: { runId: Id; taskId: Id; commit: string; result: ReviewResult }): Promise<void> {
     const { runId, taskId, commit } = input;
     const result: ReviewResult = input.result;
+    const unknownKeys = unknownCheckedKeys(result.checked);
+    if (unknownKeys.length > 0) {
+      const v = this.deps.versions?.();
+      this.deps.log.warn("Worker und Server haben verschiedene Prüflisten (unbekannte Punkte werden nur angezeigt)", { taskId, unbekannt: unknownKeys.join(", ").slice(0, 200), ...(v?.server ? { server: v.server.slice(0, 12) } : {}), ...(v && v.workers.length > 0 ? { worker: v.workers.map((w) => w.slice(0, 12)).join(", ") } : {}) });
+    }
     await this.mutate((s) => {
       s.results[runId] = { taskId, commit, at: this.deps.now().toISOString(), findings: result.findings ?? [], ...(result.checked === undefined ? {} : { checked: result.checked }), ...(result.notice === undefined ? {} : { notice: result.notice }) };
     });

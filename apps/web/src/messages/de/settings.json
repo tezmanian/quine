@@ -228,6 +228,10 @@
       "mcp": {
         "title": "MCP-Zugang",
         "description": "Zugang für MCP-Clients (z. B. ein Connector in Claude) unter /mcp, nur mit persönlichem API-Token (Entscheidung 0032). Standard: aus."
+      },
+      "scm": {
+        "title": "Branches",
+        "description": "Wie Quine die Branches seiner Pull Requests benennt (Vorlage mit LiquidJS)."
       }
     },
     "title": "Einstellungen",
@@ -550,6 +554,15 @@
       "label": "MCP: schreibende Werkzeuge erlauben",
       "description": "An: MCP-Werkzeuge dürfen auch ändern, nicht nur lesen. Noch ohne Wirkung: Schreibende Werkzeuge kommen erst mit Baustein B der Entscheidung 0032. Aus (Standard): nur lesen.",
       "notYetEffective": "Schreibende MCP-Werkzeuge gibt es erst mit Baustein B der Entscheidung 0032."
+    },
+    "scm_branchTemplate": {
+      "label": "Vorlage für Branch-Namen",
+      "description": "LiquidJS-Vorlage, z. B. {{ ticket.id }}-{{ title | words: 10 }}. Variablen: ticket.id, ticket.key, task.id, title, project.slug, kind. Filter: words: n, chars: n, slug und die eingebauten von Liquid. Das Ergebnis wird zum Slug mit Präfix quine/ (höchstens 60 Zeichen). Der Standard ergibt quine/<task-id>. Der Name wird beim ersten Build festgelegt."
+    },
+    "branchPreview": {
+      "example": "Vorschau mit Beispiel-Ticket: {branch}",
+      "error": "Vorlage ungültig: {error}",
+      "unavailable": "Die Vorschau ist gerade nicht erreichbar; gespeichert wird trotzdem serverseitig geprüft."
     }
   }
 }

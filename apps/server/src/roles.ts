@@ -133,6 +133,7 @@ export const ROUTE_RIGHTS: Readonly<Record<string, Right | "public">> = {
   "GET /api/projects/:id/learning": "view",
   "GET /api/projects/:id/review-stats": "view",
   "GET /api/projects/:id/usage": "view",
+  "GET /api/projects/:id/stage-stats": "view",
   "GET /api/plugins": "settings.view",
   "GET /api/plugins/*": "settings.view",
   // Hinweis auf neue Version: nur admin (löst höchstens alle 15 min einen Abruf beim SCM aus)
@@ -169,6 +170,7 @@ export const ROUTE_RIGHTS: Readonly<Record<string, Right | "public">> = {
   "POST /api/workers/net-check": "workers.manage",
   "PATCH /api/workers/:id/settings": "workers.manage",
   "PATCH /api/projects/:id/settings": "project.configure",
+  "POST /api/projects/:id/branch-preview": "project.configure",
   "PUT /api/plugins/*": "plugins.manage",
   "POST /api/plugins/@quine/plugin-auth-local/first-admin": "plugins.manage",
   "DELETE /api/runs/:id/patch": "patch.delete",
@@ -194,12 +196,24 @@ export const ROUTE_RIGHTS: Readonly<Record<string, Right | "public">> = {
   "GET /api/mcp-templates": "settings.manage",
   "PUT /api/mcp-templates/:tid": "settings.manage",
   "DELETE /api/mcp-templates/:tid": "settings.manage",
-  "GET /api/projects/:id/mcp-servers": "settings.manage",
+  "GET /api/projects/:id/repos": "settings.manage",
+  "PUT /api/projects/:id/repos": "settings.manage",
+  // Lesen der Serverliste eines Projekts auch für Maintainer (Entscheidung 0037); die Antwort enthält nur Verweise `secret:<name>`, nie Werte
+  "GET /api/projects/:id/mcp-servers": "project.configure",
   "PUT /api/projects/:id/mcp-servers/:sid": "settings.manage",
   "DELETE /api/projects/:id/mcp-servers/:sid": "settings.manage",
   "POST /api/projects/:id/mcp-servers/from-template": "settings.manage",
   "POST /api/projects/:id/mcp-servers/:sid/test": "settings.manage",
   "GET /api/projects/:id/mcp-servers/:sid/test": "settings.manage",
+  // Benachrichtigungen: Ziele ansehen viewer, ändern und testen maintainer; Vorlagen nur admin; die Markierung „intern“ setzt nur ein Admin (im Handler)
+  "GET /api/projects/:id/notifications": "view",
+  "PUT /api/projects/:id/notifications/:nid": "project.configure",
+  "DELETE /api/projects/:id/notifications/:nid": "project.configure",
+  "POST /api/projects/:id/notifications/from-template": "project.configure",
+  "POST /api/projects/:id/notifications/:nid/test": "project.configure",
+  "GET /api/notification-templates": "settings.manage",
+  "PUT /api/notification-templates/:tid": "settings.manage",
+  "DELETE /api/notification-templates/:tid": "settings.manage",
   // Skill-Sammlung (Entscheidung 0036, Baustein D): nur admin
   "GET /api/skills": "skills.manage",
   "POST /api/skills": "skills.manage",
@@ -303,7 +317,7 @@ export const UI_ACTIONS = {
   pauseTask: ["POST /api/tasks/:id/pause", "POST /api/tasks/:id/resume"],
   archiveTask: ["POST /api/tasks/:id/archive", "POST /api/tasks/:id/unarchive", "POST /api/tasks/archive", "POST /api/tasks/unarchive"],
   requestChanges: ["POST /api/tasks/:id/request-changes"],
-  manageProjects: ["POST /api/projects", "PATCH /api/projects/:id", "PATCH /api/projects/:id/settings"],
+  manageProjects: ["POST /api/projects", "PATCH /api/projects/:id", "PATCH /api/projects/:id/settings", "POST /api/projects/:id/branch-preview"],
   manageMembers: ["PUT /api/projects/:id/members/:userId", "DELETE /api/projects/:id/members/:userId"],
   configurePlugins: ["PUT /api/plugins/*", "POST /api/plugins/@quine/plugin-auth-local/first-admin"],
   saveSettings: ["PATCH /api/settings", "PATCH /api/workers/:id/settings"],
@@ -314,6 +328,8 @@ export const UI_ACTIONS = {
   manageUsers: ["GET /api/users", "PATCH /api/users/:id", "POST /api/users", "POST /api/users/:id/password-reset", "POST /api/role-migration/ack"],
   configureAgents: ["PUT /api/agent-defaults", "PUT /api/projects/:id/agents", "POST /api/projects/:id/agents", "POST /api/projects/:id/agents/:agentId/reset", "DELETE /api/projects/:id/agents/:agentId"],
   configureMcp: ["PUT /api/secrets/:scope/:name", "DELETE /api/secrets/:scope/:name", "PUT /api/mcp-templates/:tid", "DELETE /api/mcp-templates/:tid", "PUT /api/projects/:id/mcp-servers/:sid", "DELETE /api/projects/:id/mcp-servers/:sid", "POST /api/projects/:id/mcp-servers/from-template", "POST /api/projects/:id/mcp-servers/:sid/test"],
+  configureNotifications: ["PUT /api/projects/:id/notifications/:nid", "DELETE /api/projects/:id/notifications/:nid", "POST /api/projects/:id/notifications/from-template", "POST /api/projects/:id/notifications/:nid/test"],
+  manageNotificationTemplates: ["PUT /api/notification-templates/:tid", "DELETE /api/notification-templates/:tid"],
   transferData: ["POST /api/export", "POST /api/import/preview", "POST /api/import"],
   manageSkills: ["POST /api/skills", "POST /api/skills/git", "POST /api/skills/:name/update/preview", "POST /api/skills/:name/update/apply", "DELETE /api/skills/:name", "DELETE /api/skills/:name/:stand"],
 } as const satisfies Record<string, readonly string[]>;
@@ -332,6 +348,7 @@ export const UI_ACTION_EXCEPTIONS: Readonly<Record<string, string>> = {
   "POST /api/views/saved": "jeder angemeldete Benutzer darf eigene Ansichten speichern (kein Projektdatenzugriff)",
   "PATCH /api/views/saved/:id": "jeder angemeldete Benutzer darf eigene Ansichten ändern",
   "DELETE /api/views/saved/:id": "jeder angemeldete Benutzer darf eigene Ansichten löschen",
+  "PUT /api/projects/:id/repos": "nur Admin; Verwaltung der weiteren Repos kommt mit der Web-UI (Entscheidung 0039, Baustein C)",
 };
 
 const accessOf = (route: string): Access => ROUTE_ACCESS[route] ?? "admin";

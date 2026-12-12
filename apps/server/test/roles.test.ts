@@ -85,6 +85,9 @@ describe("Rollenzuordnung", () => {
     expectAccess("PATCH", "/api/projects/x/settings", "maintainer");
     for (const m of ["GET", "PUT", "DELETE"]) expectAccess(m, "/api/projects/x/members/y", m === "GET" ? "admin" : "maintainer");
     expectAccess("GET", "/api/projects/x/members", "maintainer");
+    // MCP-Server (Entscheidung 0037): Maintainer lesen die Liste, Schreiben, Tresor und Vorlagen bleiben admin
+    expectAccess("GET", "/api/projects/x/mcp-servers", "maintainer");
+    for (const [m, p] of [["PUT", "/api/projects/x/mcp-servers/y"], ["DELETE", "/api/projects/x/mcp-servers/y"], ["POST", "/api/projects/x/mcp-servers/y/test"], ["POST", "/api/projects/x/mcp-servers/from-template"], ["GET", "/api/secrets"], ["GET", "/api/mcp-templates"], ["PUT", "/api/mcp-templates/y"]] as const) expectAccess(m, p, "admin");
     expectAccess("POST", "/api/projects", "admin");
     expectAccess("PATCH", "/api/settings", "admin");
     expectAccess("GET", "/api/projects/x/settings", "viewer");
