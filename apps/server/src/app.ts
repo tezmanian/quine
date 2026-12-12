@@ -9,7 +9,7 @@ import { HTTPException } from "hono/http-exception";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { z } from "zod";
 import { formatRunLog, logFileName } from "./run-log-text.js";
-import { TASK_STATUSES } from "@quine/core";
+import { TASK_STATUSES, SAMPLE_BRANCH_VARS, buildBranchName, validateTemplate } from "@quine/core";
 import type { AgentEvent, Task } from "@quine/plugin-sdk";
 import { SYSTEM, type Actor } from "./auth.js";
 import { createTokenBody } from "./api-tokens.js";
@@ -36,6 +36,7 @@ import { createReadModel } from "./read-model.js";
 import { WORKER_ID_MESSAGE, WORKER_ID_PATTERN, workerReportSchema } from "./settings.js";
 import { agentEventSchema, completeResultSchema } from "./worker-service.js";
 import { learningOverviewSchema } from "./learning.js";
+import { DEFAULT_STATS_WEEKS, MAX_STATS_WEEKS, reviewStatsOverviewSchema } from "./review-stats.js";
 import { exportRequest, importRequest } from "./transfer/format.js";
 import { skillsReportSchema } from "./project-skills.js";
 
@@ -759,6 +760,16 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor, annot
     if (!(await storage.projects.get(id))) throw notFound("Projekt", id);
     return c.json(learningOverviewSchema.parse(await quine.learning.overview(id)));
   });
+  // Trefferquote der Reviews (Entscheidung 0033/0036): Kennzahlen je Woche und je Reviewer-Agent, nur lesend
+  api.get("/projects/:id/review-stats", async (c) => {
+    const id = c.req.param("id");
+    if (!(await storage.projects.get(id))) throw notFound("Projekt", id);
+    const raw = c.req.query("weeks");
+    const parsed = raw === undefined ? DEFAULT_STATS_WEEKS : Number(raw);
+    const weeks = Number.isInteger(parsed) ? Math.min(MAX_STATS_WEEKS, Math.max(1, parsed)) : DEFAULT_STATS_WEEKS;
+    const names = new Map(quine.agents.effectiveCached(id).map((a) => [a.id, a.name] as const));
+    return c.json(reviewStatsOverviewSchema.parse({ projectId: id, ...(await quine.reviewStats.overview(id, weeks, (agentId) => names.get(agentId) ?? agentId)) }));
+  });
   // Verlauf der Änderungen an prompts.* (wer, wann; nie der Text), neueste zuerst
   api.get("/projects/:id/settings/history", async (c) => {
     const id = c.req.param("id");
@@ -777,6 +788,17 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor, annot
     if (Object.keys(fields).length > 0) await tasks.updateProject(id, fields);
     if (Object.keys(values).length > 0) await quine.settings.updateProjectValues(id, values, actorOf(c));
     return c.json(await projectSettings(id));
+  });
+
+  // Vorschau der Branch-Vorlage mit einem Beispiel-Ticket (noch nicht gespeichertes Template); Fehler als Text, nicht als HTTP-Fehler
+  api.post("/projects/:id/branch-preview", async (c) => {
+    const id = c.req.param("id");
+    if (!(await storage.projects.get(id))) throw notFound("Projekt", id);
+    const { template } = await readBody(c, z.object({ template: z.string().max(1000) }));
+    const error = validateTemplate(template, SAMPLE_BRANCH_VARS as unknown as Record<string, unknown>);
+    if (error) return c.json({ ok: false, error });
+    const result = buildBranchName({ template, vars: SAMPLE_BRANCH_VARS, taskId: SAMPLE_BRANCH_VARS.task.id });
+    return c.json({ ok: true, branch: result.name, ...(result.fallbackReason ? { fallbackReason: result.fallbackReason } : {}) });
   });
 
   // ---- Projektrollen (Entscheidung 0038, Abschnitt 2): Maintainer vergeben bis maintainer, Admins alles; Verlauf lesbar

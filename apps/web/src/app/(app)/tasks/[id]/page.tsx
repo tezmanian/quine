@@ -12,6 +12,7 @@ import { OlderPlan, PlanCard } from "@/components/plan-card";
 import { RunPatch } from "@/components/run-patch";
 import { RunReview } from "@/components/run-review";
 import { TaskControls } from "@/components/task-controls";
+import { TaskShortcuts } from "@/components/task-shortcuts";
 import { TaskArchive } from "@/components/task-archive";
 import { TaskPause } from "@/components/task-pause";
 import { canPauseTask } from "@/lib/pause";
@@ -32,6 +33,7 @@ import { GROUP_CHIP, automationLabel, statusChip, statusLabel } from "@/lib/stat
 import { blockedTasks } from "@/lib/task-blocking";
 import { buildStageGraph } from "@/lib/task-stages";
 import { buildSteps, taskRef } from "@/lib/task-steps";
+import { previousPlan } from "@/lib/plan-diff";
 import { buildTimeline, planTimes } from "@/lib/task-timeline";
 import { jobsByTask, workerInfos } from "@/lib/worker-jobs";
 import { taskUsageSummary } from "@/lib/usage";
@@ -107,6 +109,7 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
     <ProjectScope projectId={task.projectId}>
     <div className="space-y-6">
       <LiveRefresh taskId={id} />
+      <TaskShortcuts status={task.status} planOpen={task.status === "awaiting-approval" && current !== undefined && current.approval === undefined} runs={runs.map((r) => ({ id: r.id, phase: r.phase }))} />
 
       <DependencyWarnings taskId={id} warnings={warnings} />
 
@@ -172,22 +175,24 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
           {sections.length > 0 && <TaskViewNav taskId={id} runs={runs.map((r) => ({ id: r.id, phase: r.phase, status: r.status }))} view={view} sections={sections} />}
           {clarification && <ClarificationPanel taskId={id} view={clarification} status={task.status} />}
           <div id={sectionId("plan")} className="scroll-mt-4 space-y-6">
-          {current ? <PlanCard taskId={id} plan={current} review={planReview} number={plans.length} createdAt={times.get(current.id)} status={task.status} sourceKind={task.source.kind} /> : <p className="text-sm text-muted-foreground">{t("task.noPlan")}</p>}
+          {current ? <PlanCard taskId={id} plan={current} previous={previousPlan(plans, plans.length - 1)} review={planReview} number={plans.length} createdAt={times.get(current.id)} status={task.status} sourceKind={task.source.kind} /> : <p className="text-sm text-muted-foreground">{t("task.noPlan")}</p>}
           {older.length > 0 && (
             <section className="space-y-2" aria-label={t("task.olderPlans")}>
               <h2 className="text-sm font-semibold">{t("task.olderPlans")}</h2>
               {older.map((plan, i) => (
-                <OlderPlan key={plan.id} plan={plan} number={i + 1} createdAt={times.get(plan.id)} names={names} />
+                <OlderPlan key={plan.id} plan={plan} number={i + 1} createdAt={times.get(plan.id)} names={names} previous={previousPlan(plans, i)} />
               ))}
             </section>
           )}
 
           </div>
 
-          <section id={sectionId("log")} className="scroll-mt-4 space-y-2" aria-label={t("task.lastRun")}>
-            <h2 className="text-sm font-semibold">{t("task.lastRun")}</h2>
-            <LastRun taskId={id} runs={logRuns} {...(view.run ? { runId: view.run } : {})} />
-          </section>
+          <div id={sectionId("log")} className="scroll-mt-4">
+            <section id="letzter-lauf" tabIndex={-1} className="space-y-2" aria-label={t("task.lastRun")}>
+              <h2 className="text-sm font-semibold">{t("task.lastRun")}</h2>
+              <LastRun taskId={id} runs={logRuns} {...(view.run ? { runId: view.run } : {})} />
+            </section>
+          </div>
 
           {(runs.some(showsPatch) || reviews.length > 0 || runs.some((r) => r.summary)) && (
             <section id={sectionId("review")} className="scroll-mt-4 space-y-3" aria-label={t("task.results")}>

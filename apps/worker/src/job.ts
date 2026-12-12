@@ -8,12 +8,13 @@ import { createPatch, type GitBufferRunner } from "./patch.js";
 import { Heartbeat, estimateLockMs } from "./heartbeat.js";
 import { lastLines, runChecks, type ChecksRun } from "./checks.js";
 import { runSetup } from "./setup.js";
-import { DEFAULT_CHECKS, DEFAULT_PROMPTS, DEFAULT_SETUP, DEFAULT_SKILLS, DEFAULT_SKILL_RULE, parseSkillRule, type ChecksSettings, type PromptSettings, type SetupPhase, type SetupSettings, type SkillRule, type SkillSettings } from "./settings.js";
+import { runReviewTests, reviewTestNote, withTestNote, type ReviewTestRun } from "./review-tests.js";
+import { DEFAULT_CHECKS, DEFAULT_PROMPTS, DEFAULT_REVIEW_TESTS, DEFAULT_SETUP, DEFAULT_SKILLS, DEFAULT_SKILL_RULE, parseSkillRule, type ChecksSettings, type PromptSettings, type ReviewTestSettings, type SetupPhase, type SetupSettings, type SkillRule, type SkillSettings } from "./settings.js";
 import { COLLECTION_REF, DEFAULT_SKILLS_PATHS, SKILLS_REF, planSources, resolveSkills, skillSources, verifyDownload, writeCollectionRef, type VerifiedSkill } from "./skills.js";
 import { detectE2e } from "./e2e.js";
 import { LEARNINGS_PATH, MAX_LEARNINGS_BYTES, parseLearnings, type LearningRule } from "./learnings.js";
 import { proposeLearnings } from "./learnings-push.js";
-import { ANSWERS_FILE, LEARNINGS_RESULT_FILE, MAX_ANSWERS_BYTES, answererPrompt, learnerPrompt, MAX_REPO_PROMPT_BYTES, NEEDS_PLAN_FILE, PLAN_FILE, PLAN_REVIEW_FILE, PROMPTS_DIR, QUESTIONS_FILE, REVIEW_FILE, checklistProblem, checksFixPrompt, conflictPrompt, criticAssignment, neutralizeData, planReviewReport, planReviewSchema, planSchema, promptFor, reviewReport, reviewSchema, repoPromptPath, type PlanResult, type PromptRole, type RoleParts, type SetupState } from "./prompts.js";
+import { ANSWERS_FILE, LEARNINGS_RESULT_FILE, MAX_ANSWERS_BYTES, answererPrompt, learnerPrompt, MAX_CHECKED_NOTE, MAX_REPO_PROMPT_BYTES, NEEDS_PLAN_FILE, PLAN_FILE, PLAN_REVIEW_FILE, PROMPTS_DIR, QUESTIONS_FILE, REVIEW_FILE, checklistProblem, checksFixPrompt, conflictPrompt, criticAssignment, neutralizeData, planReviewReport, planReviewSchema, planSchema, promptFor, reviewReport, reviewSchema, repoPromptPath, type PlanResult, type PromptRole, type RoleParts, type SetupState } from "./prompts.js";
 import { finishMerge, startMerge, type MergeEnv, type MergeStart } from "./merge.js";
 import { PushError, PushRejectedError, SAFE_GIT_ARGS, assertCloneConfig, baseGitEnv, commitAndPush, runGit, scrubSecrets, type GitRunner } from "./push.js";
 import { allowlistWithSkipped, describeServers, describeSkipped, isNonPublicHost, secretsOfServers, toAgentServers, type ResolvedMcpServer } from "./mcp-run.js";
@@ -73,6 +74,8 @@ export interface JobDeps {
   checks?: () => ChecksSettings;
   /** `sandbox.setup*` des Projekts (ohne: Standard, keine Vorbereitung); wird beim Start des Jobs gelesen */
   setup?: () => SetupSettings;
+  /** `review.runTests` u. a. des Projekts (ohne: Standard `off`, Review ohne Testlauf); wird beim Start des Jobs gelesen */
+  reviewTests?: () => ReviewTestSettings;
   /** `prompts.*` des Projekts (ohne: leer); wird beim Start des Jobs gelesen */
   prompts?: () => PromptSettings;
   /** `skills.*` des Projekts (ohne: `all`); wird beim Start des Jobs gelesen */
@@ -129,6 +132,9 @@ export function withGitIdentity<W extends Workspace>(ws: W, config: Pick<WorkerC
 
 export const branchFor = (taskId: string): string => `quine/${taskId}`;
 
+/** Branch der Aufgabe: vom Server im claim genannt (`scm.branchTemplate`), bei älteren Servern `quine/<task-id>` */
+export const branchOfClaim = (claim: { branch?: string | undefined; task: { id: string } }): string => (claim.branch !== undefined && claim.branch !== "" ? claim.branch : branchFor(claim.task.id));
+
 const firstLine = (text: string, max = 500): string => {
   const line = (text.split(/\r?\n/, 1)[0] ?? "").trim();
   return line.length > max ? `${line.slice(0, max - 1)}…` : line;
@@ -161,6 +167,8 @@ export class JobRun {
   private checksTail: string | undefined;
   /** Grund (eine Zeile, von Secrets bereinigt), wenn die Vorbereitung der Sandbox fehlgeschlagen ist */
   private setupFailure: string | undefined;
+  /** Ergebnis des Testlaufs im Review (`review.runTests`); ohne: kein Testlauf */
+  private testRun: ReviewTestRun | undefined;
   /** Bricht einen laufenden Prüfbefehl ab (Abbruch, Beenden des Workers) */
   private readonly abortChecks = new AbortController();
   private cancelSentToRunning = false;
@@ -285,7 +293,7 @@ export class JobRun {
       const createWorkspace = () =>
         sandbox.create({
           repoUrl,
-          branch: branchFor(task.id),
+          branch: branchOfClaim(this.result.claim),
           // bisherige Allowlist plus die Hosts der zugeordneten, aktiven MCP-Server; gilt nur für diesen Lauf
           networkAllow: this.mcpAllow(),
           gitEnv: this.auth,
@@ -323,6 +331,7 @@ export class JobRun {
         const agentRuns = !(conflictFix && (merge?.start.kind === "up-to-date" || (merge?.start.kind === "merge" && merge.start.conflicts.length === 0)));
         // Vorbereitung nach Klon, Checkout, Merge und Wiederherstellung, vor dem Agent; läuft nur, wenn der Agent läuft
         const setup = agentRuns ? await this.prepareSandbox(ws) : "none";
+        if (agentRuns && phase === "review") await this.runReviewTestsStep(ws, setup);
         // e2e-Erkennung nur für build/fix, wenn der Hinweis in Frage kommt (Vorbereitung gelungen, Tests nicht verboten)
         const e2e = phase === "build" && !conflictFix && setup === "ok" && mode !== "off" && this.cancelReason === undefined && !this.limit ? await detectE2e(ws) : undefined;
         if (conflictFix && merge?.start.kind === "up-to-date") {
@@ -342,7 +351,7 @@ export class JobRun {
           const prompt =
             conflictFix && merge?.start.kind === "merge"
               ? conflictPrompt(task, plans, conflictFix, merge.start.conflicts, undefined, mode, setup, roleParts, { files: merge.start.deleted, mergeBase: merge.start.mergeBase, base: merge.base })
-              : promptFor(phase, task, plans, resumed, fix, this.result.claim.decisions, this.result.claim.review, mode, setup, e2e, roleParts, this.planReviewInfo(), this.result.claim.revision, this.result.claim.clarification, this.result.claim.planner);
+              : promptFor(phase, task, plans, resumed, fix, this.result.claim.decisions, this.result.claim.review, mode, setup, e2e, roleParts, this.planReviewInfo(), this.result.claim.revision, this.result.claim.clarification, this.testRun, this.result.claim.planner);
           if (conflictFix && merge?.start.kind === "merge") this.sender.push({ type: "message", text: `Konflikte: ${merge.start.conflicts.length} ${merge.start.conflicts.length === 1 ? "Konfliktdatei" : "Konfliktdateien"}, der Agent löst die Konfliktstellen${merge.start.deleted.length > 0 ? ` (davon ${merge.start.deleted.length} modify/delete: ${[merge.start.deleted.filter((d) => d.deletedBy === "main").length > 0 ? `auf ${merge.base} gelöscht, Änderung muss in die verschobenen Dateien` : "", merge.start.deleted.filter((d) => d.deletedBy === "pr").length > 0 ? "vom PR gelöscht, Änderungen von main prüfen" : ""].filter((t) => t !== "").join("; ")})` : ""}` });
           done = await this.runAgent(prompt, agentWs);
           if (enforce && done?.ok === true && this.cancelReason === undefined && !this.limit) done = await this.enforceChecks(ws, agentWs, done, checks);
@@ -390,11 +399,14 @@ export class JobRun {
     // Andere Phasen als plan, plan-review und review (build, auch Fix und Konflikte) zählen wie bisher zum Bauen
     const runPhase = this.result.claim.run.phase;
     const phase: SetupPhase = runPhase === "plan" || runPhase === "plan-review" || runPhase === "review" ? runPhase : "build";
-    if (!setup.phases.includes(phase)) {
+    // Tests im Review brauchen installierte Abhängigkeiten, unabhängig von sandbox.setupFor
+    const forReviewTests = phase === "review" && (this.deps.reviewTests?.() ?? DEFAULT_REVIEW_TESTS).mode !== "off";
+    if (!setup.phases.includes(phase) && !forReviewTests) {
       const why = phase === "review" ? "Review liest nur" : phase === "plan-review" ? "Plan-Prüfer liest nur" : "sandbox.setupFor";
       this.sender.push({ type: "message", text: `Vorbereitung übersprungen (${why})` });
       return "none";
     }
+    if (forReviewTests && !setup.phases.includes(phase)) say("läuft auch im Review (review.runTests)");
     say(`läuft: ${this.scrub(firstLine(setup.command, 120))}`);
     const result = await runSetup(ws, setup.command, setup.timeoutMs, (line) => this.sender.push({ type: "message", text: `${SETUP_PREFIX} ${line}` }), {
       scrub: (t) => this.scrub(t),
@@ -411,6 +423,28 @@ export class JobRun {
     this.setupFailure = reason;
     say(`fehlgeschlagen: ${reason} (${took}); der Lauf geht weiter, Tests sind ggf. nicht ausführbar`);
     return { failed: reason };
+  }
+
+  /**
+   * Tests im Review (`review.runTests`): läuft vor dem Agent in der Sandbox, mit eigener Zeitgrenze. Das Ergebnis (`testRun`) geht in den
+   * Prompt des Reviewers und als Kurzfassung in die behavior-Notiz. Bei `off` geschieht nichts.
+   */
+  private async runReviewTestsStep(ws: Workspace, setup: SetupState): Promise<void> {
+    const settings = this.deps.reviewTests?.() ?? DEFAULT_REVIEW_TESTS;
+    if (settings.mode === "off" || this.cancelReason !== undefined || this.limit) return;
+    const say = (text: string): void => this.sender.push({ type: "message", text: `Tests im Review: ${text}` });
+    const hasSetupCommand = (this.deps.setup?.() ?? DEFAULT_SETUP).command.trim() !== "";
+    if (hasSetupCommand && setup === "ok") say("läuft");
+    const run = await runReviewTests(ws, settings, (line) => this.sender.push({ type: "message", text: `Tests im Review: ${line}` }), {
+      setup,
+      hasSetupCommand,
+      base: this.result.claim.review?.base ?? "",
+      scrub: (t) => this.scrub(t),
+      signal: this.abortChecks.signal,
+    });
+    if (run === undefined || this.cancelReason !== undefined || this.limit || run.reason === "abgebrochen") return;
+    this.testRun = { ...run, reason: this.scrub(firstLine(run.reason, 200)), tail: this.scrub(run.tail) };
+    say(reviewTestNote(this.testRun));
   }
 
   /** Warnung für den PR-Text bei fehlgeschlagener Vorbereitung (das Live-Log hat die Meldung schon) */
@@ -592,7 +626,7 @@ export class JobRun {
     const git = this.deps.git ?? runGit;
     const result = await this.queue.run(() => git([...SAFE_GIT_ARGS, "merge-base", "--is-ancestor", headSha, "HEAD"], { cwd: dir, env: baseGitEnv(), timeoutMs: 60_000 }));
     if (result.code !== 0) {
-      throw new Error(`Der Branch ${branchFor(this.result.claim.task.id)} hat den Stand des Pull Requests (${headSha.slice(0, 12)}) nicht: Der Klon stammt nicht vom Branch der Aufgabe, die Reparatur wird nicht von vorn begonnen`);
+      throw new Error(`Der Branch ${branchOfClaim(this.result.claim)} hat den Stand des Pull Requests (${headSha.slice(0, 12)}) nicht: Der Klon stammt nicht vom Branch der Aufgabe, die Reparatur wird nicht von vorn begonnen`);
     }
   }
 
@@ -1365,7 +1399,7 @@ export class JobRun {
     const { task, project } = this.result.claim;
     const dir = ws.hostPath;
     if (dir === undefined || dir === "") throw new Error("Das Sandbox-Plugin nennt den Ordner des Klons auf dem Host nicht (Workspace.hostPath): Commit und Push sind nicht möglich");
-    const branch = branchFor(task.id);
+    const branch = branchOfClaim(this.result.claim);
     const remoteUrl = await this.deps.scm.cloneUrl(project.repoUrl);
     const env = this.auth;
     const base = this.base;
@@ -1442,7 +1476,7 @@ export class JobRun {
     const dir = ws.hostPath;
     if (dir === undefined || dir === "" || this.base === undefined) throw new Error("Der Klon ist auf dem Host nicht erreichbar: Commit und Push sind nicht möglich");
     const { task } = this.result.claim;
-    const finished = await finishMerge(this.mergeEnv(dir), { startSha: this.base.startSha, targetSha: start.targetSha, base, taskId: task.id, conflicts: start.conflicts, before: start.before, conflictKinds: start.conflictKinds, deleted: start.deleted });
+    const finished = await finishMerge(this.mergeEnv(dir), { startSha: this.base.startSha, targetSha: start.targetSha, base, taskId: task.id, branch: branchOfClaim(this.result.claim), conflicts: start.conflicts, before: start.before, conflictKinds: start.conflictKinds, deleted: start.deleted });
     if (!finished.ok) return unresolved(finished.reason);
     let pushed: Awaited<ReturnType<JobRun["pushBranch"]>>;
     try {
@@ -1482,28 +1516,42 @@ export class JobRun {
    * ist das kein Fehlschlag, sondern ein Hinweis (`notice`): Der Pull Request bleibt in Prüfung.
    */
   private async readReview(ws: Workspace): Promise<{ findings?: ReturnType<typeof reviewReport>["findings"]; checked?: ReturnType<typeof reviewReport>["checked"]; notice?: string }> {
+    const note = (text: string): string => this.withTestNotice(text);
     let read: { code: number; stdout: string };
     try {
       read = await ws.exec(["cat", REVIEW_FILE], { timeoutMs: 30_000 });
     } catch (error) {
-      return { notice: `Die Befunde des Agenten waren nicht lesbar: ${firstLine(describeError(error), 200)}` };
+      return { notice: note(`Die Befunde des Agenten waren nicht lesbar: ${firstLine(describeError(error), 200)}`) };
     }
-    if (read.code !== 0) return { notice: "Der Agent hat keine Befunde geschrieben (.quine/review.json fehlt)." };
-    if (read.stdout.length > 200_000) return { notice: "Die Datei .quine/review.json ist zu groß (über 200 kB) und wurde nicht gelesen." };
+    if (read.code !== 0) return { notice: note("Der Agent hat keine Befunde geschrieben (.quine/review.json fehlt).") };
+    if (read.stdout.length > 200_000) return { notice: note("Die Datei .quine/review.json ist zu groß (über 200 kB) und wurde nicht gelesen.") };
     let json: unknown;
     try {
       json = JSON.parse(read.stdout);
     } catch {
-      return { notice: "Die Datei .quine/review.json ist kein gültiges JSON." };
+      return { notice: note("Die Datei .quine/review.json ist kein gültiges JSON.") };
     }
     const parsed = reviewSchema.safeParse(json);
     if (!parsed.success) {
       const issues = parsed.error.issues.slice(0, 3).map((i) => `${i.path.join(".") || "(Wurzel)"}: ${i.message}`).join("; ");
-      return { notice: `Die Datei .quine/review.json ist ungültig: ${issues}`.slice(0, 480) };
+      return { notice: note(`Die Datei .quine/review.json ist ungültig: ${issues}`.slice(0, 480)) };
     }
     const problem = checklistProblem(parsed.data.checked);
-    if (problem !== undefined) return { notice: `Review ungültig: ${problem}`.slice(0, 480) };
+    if (problem !== undefined) return { notice: note(`Review ungültig: ${problem}`.slice(0, 480)) };
+    const testRun = this.testRun;
+    if (testRun !== undefined) {
+      // Kurzfassung des Testlaufs vorn in die behavior-Notiz, die Notiz des Agents wird gekürzt (nicht die Kurzfassung)
+      const checked = parsed.data.checked?.map((c) => (c.item.trim() === "behavior" ? { ...c, note: withTestNote(c.note, testRun, MAX_CHECKED_NOTE) } : c));
+      return reviewReport({ ...parsed.data, ...(checked === undefined ? {} : { checked }) });
+    }
     return reviewReport(parsed.data);
+  }
+
+  /** Hängt die Kurzfassung des Testlaufs an einen Hinweis (ungültige oder fehlende review.json), der Hinweis wird dafür gekürzt */
+  private withTestNotice(text: string): string {
+    if (this.testRun === undefined) return text;
+    const tail = ` ${reviewTestNote(this.testRun)}`;
+    return `${text.slice(0, Math.max(0, 500 - tail.length))}${tail}`;
   }
 
   /** Kopf-Commit des Klons festhalten (für `discardChanges`); ohne Klon auf dem Host bleibt er leer (dann wird nichts verworfen, nichts gepusht). */

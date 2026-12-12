@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
+import { DEFAULT_BRANCH_TEMPLATE, SAMPLE_BRANCH_VARS, validateTemplate } from "@quine/core";
 import type { Id, Logger } from "@quine/plugin-sdk";
 import type { Actor } from "./auth.js";
 import { ApiError } from "./errors.js";
@@ -62,7 +63,7 @@ export interface StringSettingDef extends BaseDef {
   type: "string";
   default: string;
   maxLength: number;
-  format?: "repo-path" | "skill-list" | "worker-list" | "model-name" | "path-list";
+  format?: "repo-path" | "skill-list" | "worker-list" | "model-name" | "path-list" | "liquid-template";
   /** Mehrzeiliger Text (Textarea in der UI); nicht getrimmt oder verändert */
   multiline?: boolean;
   schema: z.ZodType<string>;
@@ -159,6 +160,7 @@ export const SECTIONS: readonly SettingsSectionDef[] = [
     title: "MCP-Zugang",
     description: "Zugang für MCP-Clients (z. B. ein Connector in Claude) unter /mcp, nur mit persönlichem API-Token (Entscheidung 0032). Standard: aus.",
   },
+  { id: "scm", title: "Branches", description: "Wie Quine die Branches seiner Pull Requests benennt (Vorlage mit LiquidJS)." },
 ];
 
 type IntInput = Omit<IntSettingDef, "schema" | "type"> & { messages?: { int?: string; min?: string; max?: string } };
@@ -303,10 +305,10 @@ export function stringSetting({ messages, maxLength = MAX_REPO_PATH_LENGTH, ...d
   const message = messages?.string ?? `${def.key} muss ein Text sein`;
   const base = z.string({ invalid_type_error: message, required_error: message }).max(maxLength, messages?.max ?? `${def.key} darf höchstens ${maxLength} Zeichen lang sein`);
   const schema: z.ZodType<string> =
-    def.format === "repo-path" || def.format === "path-list" || def.format === "skill-list" || def.format === "worker-list" || def.format === "model-name"
+    def.format === "liquid-template" || def.format === "repo-path" || def.format === "path-list" || def.format === "skill-list" || def.format === "worker-list" || def.format === "model-name"
       ? base.superRefine((value, ctx) => {
           const reason =
-            def.format === "skill-list" ? validateSkillList(value) : def.format === "path-list" ? validatePathList(value) : def.format === "worker-list" ? validateWorkerList(value) : def.format === "model-name" ? validateModelName(value) : validateRepoPath(value);
+            def.format === "liquid-template" ? validateTemplate(value, SAMPLE_BRANCH_VARS as unknown as Record<string, unknown>) : def.format === "skill-list" ? validateSkillList(value) : def.format === "path-list" ? validatePathList(value) : def.format === "worker-list" ? validateWorkerList(value) : def.format === "model-name" ? validateModelName(value) : validateRepoPath(value);
           if (reason) ctx.addIssue({ code: z.ZodIssueCode.custom, message: `${def.key}: ${reason}` });
         })
       : base;
@@ -1027,6 +1029,40 @@ export const REGISTRY: readonly SettingDef[] = [
     messages: { int: "review.fixRounds muss eine ganze Zahl sein", min: "review.fixRounds darf nicht negativ sein (0 = aus)", max: "review.fixRounds darf höchstens 3 sein" },
   }),
   choiceSetting({
+    key: "review.runTests",
+    scope: "project",
+    options: ["off", "changed", "custom"],
+    optionLabels: { off: "Aus", changed: "Tests der geänderten Pakete", custom: "Eigener Befehl" },
+    default: "off",
+    label: "Tests im Review ausführen",
+    description:
+      "Aus (Standard): Der Review-Agent liest nur. Tests der geänderten Pakete: Der Worker bereitet die Sandbox auch im Review vor (sandbox.setupCommand, unabhängig von „Vorbereitung in Phasen“) und führt pnpm --filter \"...[origin/<Basis>]\" test aus. Eigener Befehl: Der Worker führt „Testbefehl im Review“ aus. Das Ergebnis geht an den Review-Agenten und steht in der Prüfliste (Verhalten). Läuft nur in der Sandbox, ohne Zugangsdaten. Der Review-Agent darf dann eigene kurze Prüfskripte in einem temporären Ordner außerhalb des Arbeitsbaums ausführen. Das verlängert jeden Review.",
+    section: "review",
+    messages: { choice: "review.runTests muss off, changed oder custom sein" },
+  }),
+  stringSetting({
+    key: "review.testCommand",
+    scope: "project",
+    default: "",
+    maxLength: 1000,
+    label: "Testbefehl im Review",
+    description: "Shell-Befehl für „Tests im Review ausführen“ = Eigener Befehl, z. B. pytest -q. Leer: wie Aus. Läuft nur in der Sandbox, ohne Zugangsdaten.",
+    section: "review",
+    messages: { string: "review.testCommand muss ein Text sein", max: "review.testCommand darf höchstens 1000 Zeichen lang sein" },
+  }),
+  intSetting({
+    key: "review.testTimeoutMinutes",
+    scope: "project",
+    min: 1,
+    max: 120,
+    default: 10,
+    label: "Zeitgrenze der Tests im Review (Minuten)",
+    description: "Dauert der Testlauf im Review länger, bricht der Worker ihn ab; das Ergebnis lautet dann „Zeitgrenze erreicht“. Gespeichert wird in Minuten.",
+    unit: "count",
+    section: "review",
+    messages: { int: "review.testTimeoutMinutes muss eine ganze Zahl (Minuten) sein", min: "review.testTimeoutMinutes muss mindestens 1 sein", max: "review.testTimeoutMinutes darf höchstens 120 sein" },
+  }),
+  choiceSetting({
     key: "usage.ticketSummary",
     scope: "project",
     options: ["on", "off"],
@@ -1194,6 +1230,18 @@ export const REGISTRY: readonly SettingDef[] = [
       section: "board",
     }),
   ),
+  stringSetting({
+    key: "scm.branchTemplate",
+    scope: "project",
+    default: DEFAULT_BRANCH_TEMPLATE,
+    maxLength: 200,
+    format: "liquid-template",
+    label: "Vorlage für Branch-Namen",
+    description:
+      "LiquidJS-Vorlage, z. B. {{ ticket.id }}-{{ title | words: 10 }}. Variablen: ticket.id, ticket.key, task.id, title, project.slug, kind. Filter: words: n, chars: n, slug und die eingebauten von Liquid. Das Ergebnis wird zum Slug mit Präfix quine/ (höchstens 60 Zeichen). Der Standard ergibt quine/<task-id>. Der Name wird beim ersten Build festgelegt.",
+    section: "scm",
+    messages: { string: "scm.branchTemplate muss ein Text sein" },
+  }),
 ];
 
 /** Deutsche Meldungen auch für unbekannte Schlüssel. */

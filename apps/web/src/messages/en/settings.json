@@ -224,6 +224,10 @@
       "mcp": {
         "title": "MCP access",
         "description": "Access for MCP clients (e.g. a connector in Claude) at /mcp, only with a personal API token (decision 0032). Default: off."
+      },
+      "scm": {
+        "title": "Branches",
+        "description": "How Quine names the branches of its pull requests (LiquidJS template)."
       }
     },
     "title": "Settings",
@@ -328,6 +332,23 @@
     "conflicts_autoResolve": {
       "label": "Resolve merge conflicts automatically",
       "description": "On (default): if Quine's pull request cannot be merged because it conflicts with the target branch, Quine merges the target branch into the PR branch; an agent resolves only the conflicting parts. The push is made without force, with exactly one merge commit. Off: Quine leaves conflicts alone."
+    },
+    "review_runTests": {
+      "label": "Run tests in review",
+      "description": "Off (default): the review agent only reads. Tests of changed packages: the worker also prepares the sandbox in review (sandbox.setupCommand, regardless of “Setup in phases”) and runs pnpm --filter \"...[origin/<base>]\" test. Custom command: the worker runs “Review test command”. The result goes to the review agent and appears in the checklist (behavior). Runs only in the sandbox, without credentials. The review agent may then run its own short check scripts in a temporary folder outside the working tree. This makes every review longer.",
+      "options": {
+        "off": "Off",
+        "changed": "Tests of changed packages",
+        "custom": "Custom command"
+      }
+    },
+    "review_testCommand": {
+      "label": "Review test command",
+      "description": "Shell command for “Run tests in review” = Custom command, e.g. pytest -q. Empty: same as Off. Runs only in the sandbox, without credentials."
+    },
+    "review_testTimeoutMinutes": {
+      "label": "Review test time limit (minutes)",
+      "description": "If the test run in review takes longer, the worker stops it and the result reads “time limit reached”. Stored in minutes."
     },
     "review_fixRounds": {
       "label": "Fix rounds after review",
@@ -519,6 +540,15 @@
       "label": "MCP: allow write tools",
       "description": "On: MCP tools may also change things, not only read. No effect yet: write tools only arrive with part B of decision 0032. Off (default): read only.",
       "notYetEffective": "Write MCP tools only arrive with part B of decision 0032."
+    },
+    "scm_branchTemplate": {
+      "label": "Branch name template",
+      "description": "LiquidJS template, e.g. {{ ticket.id }}-{{ title | words: 10 }}. Variables: ticket.id, ticket.key, task.id, title, project.slug, kind. Filters: words: n, chars: n, slug and the built-in Liquid filters. The result becomes a slug with the prefix quine/ (at most 60 characters). The default gives quine/<task-id>. The name is fixed at the first build."
+    },
+    "branchPreview": {
+      "example": "Preview with a sample ticket: {branch}",
+      "error": "Invalid template: {error}",
+      "unavailable": "The preview is not available right now; the server still checks the template when you save."
     }
   }
 }

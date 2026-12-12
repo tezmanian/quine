@@ -5,7 +5,7 @@ import type { SkillDetailView, SkillFilesView, SkillPreview, SkillSummary } from
 import type { MainRedAlert } from "./auto-merge";
 import type { ApiTokenView, CreatedApiToken } from "./api-tokens";
 import type { SavedView, ViewScope as SavedViewScope } from "./saved-views";
-import type { AuditPageView, MeView, Plan, ProviderInfo, SessionResult, StartLoginResult, UserName, UserView, UserRoleName, PluginConfigView, PluginSummary, Project, Run, RunHistory, RunReview, RunView, PlanReviewView, ProjectSettingsView, FlakyTestEntry, ProjectUsageView, VersionInfo, LearningOverview, AgentHistoryEntry, SettingsView, TaskView, ClarificationView, OneTimePasswordResult, AgentDefaultsView, AgentFields, AgentRoleId, AgentsView, ProjectAgentEntry, AgentField, WorkerAssignment, QueueView, MemberView, MemberHistoryEntry, ProjectRoleName, CockpitView } from "./types";
+import type { AuditPageView, MeView, Plan, ProviderInfo, SessionResult, StartLoginResult, UserName, UserView, UserRoleName, PluginConfigView, PluginSummary, Project, Run, RunHistory, RunReview, RunView, PlanReviewView, ProjectSettingsView, FlakyTestEntry, ProjectUsageView, ReviewStatsOverview, VersionInfo, LearningOverview, AgentHistoryEntry, SettingsView, TaskView, ClarificationView, OneTimePasswordResult, AgentDefaultsView, AgentFields, AgentRoleId, AgentsView, ProjectAgentEntry, AgentField, WorkerAssignment, QueueView, MemberView, MemberHistoryEntry, ProjectRoleName, CockpitView } from "./types";
 
 const enc = encodeURIComponent;
 
@@ -100,6 +100,7 @@ export const removeProjectMember = (id: string, userId: string): Promise<void> =
 export const ackRoleMigration = (): Promise<void> => serverFetch("/api/role-migration/ack", { method: "POST", body: {} });
 /** Bekannte Wackler eines Projekts (häufigste zuerst) */
 export const getLearning = (id: string): Promise<LearningOverview> => serverFetch(`/api/projects/${enc(id)}/learning`);
+export const getReviewStats = (id: string): Promise<ReviewStatsOverview> => serverFetch(`/api/projects/${enc(id)}/review-stats`);
 export const getFlakyTests = (id: string): Promise<{ projectId: string; entries: FlakyTestEntry[] }> => serverFetch(`/api/projects/${enc(id)}/flaky-tests`);
 /** Kosten eines Projekts im Zeitraum (Tage JJJJ-MM-TT, UTC; Entscheidung 0035) */
 export const getProjectUsage = (id: string, range: { from?: string; to?: string } = {}): Promise<ProjectUsageView> => {
@@ -109,6 +110,16 @@ export const getProjectUsage = (id: string, range: { from?: string; to?: string 
 /** Registerwerte (`null` setzt zurück) und Projektfelder in einem Aufruf; der Server schreibt alles oder nichts. */
 export const patchProjectSettings = (id: string, body: Record<string, unknown>): Promise<ProjectSettingsView> =>
   serverFetch(`/api/projects/${enc(id)}/settings`, { method: "PATCH", body });
+
+/** Vorschau der Branch-Vorlage (noch nicht gespeichert) mit einem Beispiel-Ticket; die Vorlage wertet der Server aus */
+export interface BranchPreview {
+  ok: boolean;
+  branch?: string;
+  error?: string;
+  fallbackReason?: string;
+}
+export const previewBranchTemplate = (id: string, template: string): Promise<BranchPreview> =>
+  serverFetch(`/api/projects/${enc(id)}/branch-preview`, { method: "POST", body: { template } });
 
 // ---- Anmeldung und Benutzer (Entscheidung 0017). Anmeldung selbst läuft bewusst ohne Sitzung (`session: null`).
 export const getProviders = (): Promise<ProviderInfo[]> => serverFetch("/api/auth/providers", { session: null });
