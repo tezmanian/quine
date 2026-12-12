@@ -12,7 +12,7 @@ import type { UserRoleName } from "@/lib/types";
 import { FormFeedback } from "./form-feedback";
 import { OneTimePassword } from "./one-time-password";
 
-const ROLES: UserRoleName[] = ["viewer", "member", "admin"];
+const ROLES: UserRoleName[] = ["viewer", "member", "maintainer", "admin"];
 
 /** „Benutzer anlegen“ (Entscheidung 0023): Login, Anzeigename, Rolle; das Einmalpasswort erscheint einmal. */
 export function CreateUserForm() {

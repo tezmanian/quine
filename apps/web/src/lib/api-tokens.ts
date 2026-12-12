@@ -24,7 +24,7 @@ export const MAX_TOKEN_DAYS = 90;
 export const DEFAULT_TOKEN_DAYS = 30;
 export const MAX_TOKEN_NAME = 100;
 
-const ORDER: readonly UserRoleName[] = ["viewer", "member", "admin"];
+const ORDER: readonly UserRoleName[] = ["viewer", "member", "maintainer", "admin"];
 
 /** Rollen, die ein Token höchstens haben darf: bis zur eigenen Rolle (Standard: viewer). Der Server prüft dasselbe. */
 export const allowedTokenRoles = (own: UserRoleName): UserRoleName[] => ORDER.slice(0, ORDER.indexOf(own) + 1);

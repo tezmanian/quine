@@ -15,9 +15,10 @@ import usage from "./usage.json";
 import queue from "./queue.json";
 import agents from "./agents.json";
 import skills from "./skills.json";
+import members from "./members.json";
 import { mergeAreas } from "../../i18n/merge";
 
 /** Deutscher Katalog: die Bereichsdateien in diesem Ordner, zusammengeführt. Neue Bereichsdatei hier eintragen (und in der anderen Sprache). */
-export const AREAS = { settings, transfer, ga, projects, workers, board, access, common, net, plugins, autoMerge, clarification, system, usage, queue, agents, skills };
+export const AREAS = { settings, transfer, ga, projects, workers, board, access, common, net, plugins, autoMerge, clarification, system, usage, queue, agents, skills, members };
 
 export default mergeAreas(AREAS);

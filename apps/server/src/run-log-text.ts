@@ -30,7 +30,10 @@ export const LOG_HEADER = "# Zeiten: UTC (ISO 8601 mit Z)";
  * Textdatei zu einem Lauf: Kopfzeile `# Zeiten: UTC (ISO 8601 mit Z)` (maschinenlesbar, unabhängig von der Zeitzone des Nutzers), dann je Ereignis eine Zeile `<ISO-Zeit> <Phase> <Art> <Text>`, Folgezeilen mehrzeiliger Texte eingerückt.
  * Der Verlauf ist beim Schreiben schon maskiert (Secrets), hier kommt nichts dazu.
  */
-export function formatRunLog(run: { phase: string }, entries: readonly HistoryEntry[], truncated: boolean): string {
+export const HISTORY_DELETED_NOTE = "Verlauf gelöscht (Aufbewahrung)";
+
+export function formatRunLog(run: { phase: string }, entries: readonly HistoryEntry[], truncated: boolean, deleted = false): string {
+  if (deleted && entries.length === 0) return `# ${HISTORY_DELETED_NOTE}\n`;
   const lines = logEntryTexts(run, entries).map((e) => e.text);
   if (lines.length > 0) lines.unshift(LOG_HEADER);
   if (truncated) lines.push("# Verlauf gekürzt: Größengrenze je Lauf erreicht");

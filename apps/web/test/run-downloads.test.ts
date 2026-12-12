@@ -63,3 +63,18 @@ describe("Verlauf: Einträge mit Lauf tragen die runId", () => {
     expect(entries[0]?.runId).toBeUndefined();
   });
 });
+
+describe("Aufbewahrung: gelöschter Verlauf und Patch", () => {
+  const runs = [{ id: "r1", phase: "build", status: "failed" }];
+  const show = (deleted: string[]) => render(createElement(LiveLog, { taskId: "t1", runs, log: { lines: [], truncated: [], deleted, loading: false } }));
+
+  it("Hinweis „Verlauf gelöscht“ nur bei gelöschtem Verlauf", () => {
+    expect(show(["r1"])).toContain("Verlauf gelöscht (Aufbewahrung)");
+    expect(show([])).not.toContain("Verlauf gelöscht");
+  });
+
+  it("Hinweis „Patch gelöscht“ nur ohne Patch und mit patchDeleted", () => {
+    expect(render(createElement(RunDownloads, { taskId: "t1", run: { id: "r1", status: "failed", patch: null, patchDeleted: true } }))).toContain("Patch gelöscht (Aufbewahrung)");
+    expect(render(createElement(RunDownloads, { taskId: "t1", run: { id: "r1", status: "failed", patch: null } }))).not.toContain("Patch gelöscht");
+  });
+});

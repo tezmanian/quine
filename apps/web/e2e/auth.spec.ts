@@ -134,7 +134,7 @@ test("API-Tokens (Entscheidung 0032): Link im Menü, Token nur einmal sichtbar, 
   await signIn(page, "ada");
   await page.getByTestId("api-tokens-link").click();
   await expect(page).toHaveURL(/\/profile\/api-tokens$/);
-  await expect(page.locator("#token-role option")).toHaveCount(3); // admin: viewer, member, admin
+  await expect(page.locator("#token-role option")).toHaveCount(4); // admin: viewer, member, maintainer, admin
   await page.locator("#token-name").fill("Claude");
   await page.getByTestId("create-api-token").click();
   await expect(page.getByTestId("api-token-value")).toContainText("qat_");
