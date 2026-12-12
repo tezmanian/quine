@@ -30,7 +30,15 @@
       "retry": "Try again",
       "cancel": "Cancel task",
       "ignoreDependency": "Ignore dependency",
-      "ignoreHint": "Only changes Quine, not the ticket. Alternatively close the blocker's ticket as completed."
+      "ignoreHint": "Only changes Quine, not the ticket. Alternatively close the blocker's ticket as completed.",
+      "overrideTitle": "For this run only",
+      "overrideHint": "Applies to the next run only, not permanently. Leave empty to use the agent's settings.",
+      "overrideAgent": "Different agent",
+      "overrideAgentDefault": "Default agent",
+      "overrideModel": "Different model",
+      "overrideModelPlaceholder": "e.g. opus",
+      "overrideEffort": "Different effort",
+      "overrideEffortDefault": "Default"
     },
     "stages": {
       "aria": "Task stages from intake to merge",
@@ -183,7 +191,9 @@
       "truncated": "The history is truncated (server size limit reached).",
       "historyDeleted": "History deleted (retention): the log of this run was removed after the retention period.",
       "agent": "Model: {model} · Effort: {effort}",
-      "agentDefault": "agent default"
+      "agentDefault": "agent default",
+      "overridden": "overridden",
+      "overriddenFrom": "Default: {standard}"
     },
     "sessionView": {
       "title": "Session",
