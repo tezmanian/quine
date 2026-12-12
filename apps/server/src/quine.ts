@@ -743,7 +743,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   const planEarly = (projectId: string): boolean => (planEarlyDef ? settings.resolve(planEarlyDef, projectId).value : false);
   // Ticket-Logins an Benutzer binden (Entscheidung 0038, Baustein C): nur mit wirksamem auth-Plugin
   const identities = auth && storage.auth ? new TicketIdentities({ store: storage.auth, access, log, ...(options.ticketIdentityProviders ? { providers: options.ticketIdentityProviders } : {}) }) : undefined;
-  const intake = new Intake({ repos, audit, ...(identities ? { identities } : {}), uow, tasks, workflow, planReviews, clarifications, cancelTask: (id, reason) => tasks.cancelTask(id, reason), trackers, bus, config, log, now, planEarly, ignoreLog, pauses: taskPauses, stats: reviewStats, reportError: (error, source) => reportError(error, source) });
+  const intake = new Intake({ repos, settings, audit, ...(identities ? { identities } : {}), uow, tasks, workflow, planReviews, clarifications, cancelTask: (id, reason) => tasks.cancelTask(id, reason), trackers, bus, config, log, now, planEarly, ignoreLog, pauses: taskPauses, stats: reviewStats, reportError: (error, source) => reportError(error, source) });
   // Kosten-Zusammenfassung am Ende einer Aufgabe (Entscheidung 0035, Baustein B); `usage.ticketSummary` je Projekt
   const ticketSummaryDef = REGISTRY.find((e): e is ChoiceSettingDef => e.key === "usage.ticketSummary" && e.type === "choice");
   const usageSummary = new UsageSummary({

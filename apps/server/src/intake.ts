@@ -39,6 +39,7 @@ import type { ReposStore } from "./project-repos.js";
 import type { PlanReviews } from "./plan-review.js";
 import { reviewsSection } from "./plan-review.js";
 import { isBotLogin, type AnswerPolicy, type Clarifications } from "./clarifications.js";
+import { REGISTRY, type BoolSettingDef, type SettingsService } from "./settings.js";
 import { LATE_PLAN_NOTE, marker, planComment, withMarker } from "./ticket-comment.js";
 import type { TicketIdentities } from "./ticket-identity.js";
 import type { Right } from "./roles.js";
@@ -46,6 +47,8 @@ import { SYSTEM_AUDIT_ACTOR, ticketActor, type AuditLog, type AuditResult } from
 import { DECISION_LABELS, hasQuineMarker, LABEL_PAUSE, approvalNote, LABEL_RESTART, NO_REASON_HINT, mayDecide, parseApprovers, parseRequesters, latestAddedBy, latestAddedAfter, deniedIntakeComment, pickDecision, pickRestart, rejectionReason, restartNote, safeLogin, statusLabelMatches, CONTROL_LABELS, supportsLabelDecision, type LabelDecisionTracker } from "./ticket-decision.js";
 import type { UnitOfWork } from "./unit.js";
 import type { TaskWorkflow } from "./workflow.js";
+
+const SHARED_DEF = REGISTRY.find((e): e is BoolSettingDef => e.key === "tickets.sharedAccount" && e.type === "bool");
 
 export { priorityFromLabels };
 
@@ -261,6 +264,8 @@ export interface IntakeDeps {
   clarifications?: Pick<Clarifications, "processTicketComments" | "hasHistory" | "watchesObjections">;
   /** Ticket-Logins → Benutzer (Entscheidung 0038, Baustein C); ohne: nur `approvers`/`requesters` */
   identities?: Pick<TicketIdentities, "resolve" | "applies">;
+  /** Einstellungen (`tickets.sharedAccount`); ohne: gemeinsames Konto aus */
+  settings?: Pick<SettingsService, "resolve">;
   /** Audit-Log: Entscheidungen per Label im Ticket (Akteur `ticket`); ohne: kein Eintrag */
   audit?: Pick<AuditLog, "record">;
   /** Abbruch durch `/quine abbrechen` im Ticket */
@@ -1311,11 +1316,12 @@ export class Intake {
   // ---- Klärung im Ticket (Entscheidung 0034, Baustein A) ------------------------
 
   /** Wer darf im Ticket antworten? `requesters` und `approvers` der Tracker-Konfiguration; beide leer oder ungültig: niemand (fail closed). */
-  private answerPolicy(pluginName: string): AnswerPolicy {
+  private answerPolicy(pluginName: string, projectId: Id): AnswerPolicy {
     const config = this.deps.trackers.configOf(pluginName);
     const lists = ["requesters", "approvers"].map((key) => parseApprovers(config?.[key]) ?? []);
     const bots = parseApprovers(config?.["botLogins"]) ?? [];
-    return { allowed: [...new Set(lists.flat())], bots };
+    const sharedAccount = SHARED_DEF !== undefined && this.deps.settings?.resolve(SHARED_DEF, projectId).value === true;
+    return { allowed: [...new Set(lists.flat())], bots, ...(sharedAccount ? { sharedAccount } : {}) };
   }
 
   /**
@@ -1353,7 +1359,7 @@ export class Intake {
     const externalId = task.source.externalId;
     if (!clarifications || externalId === undefined) return;
     const comments = await tracker.listComments(externalId, {});
-    const policy = this.answerPolicy(pluginName);
+    const policy = this.answerPolicy(pluginName, task.projectId);
     const byLogin = await this.accountsAnswering(task, pluginName, comments, policy.bots);
     const withAccounts: AnswerPolicy = {
       ...policy,
