@@ -16,6 +16,8 @@ export interface SenderOptions {
   onCancel(reason: CancelReason): void;
   /** Ein Aufruf wurde angenommen; die Sperre ist damit verlängert (Zeit: Beginn des Aufrufs) */
   onAccepted(startedAt: number): void;
+  /** Maskiert Ereignisse vor dem Senden (Geheimnisse des Laufs, Entscheidung 0037) */
+  mask?: (event: AgentEvent) => AgentEvent;
   log: Logger;
   sleep?: (ms: number) => Promise<void>;
 }
@@ -45,7 +47,7 @@ export class EventSender {
 
   push(event: AgentEvent): void {
     if (this.closed) return;
-    this.queue.push(event);
+    this.queue.push(this.options.mask ? this.options.mask(event) : event);
     this.kick();
   }
 
@@ -109,10 +111,16 @@ export class EventSender {
         log.warn("Ereignisse konnten nicht gesendet werden und gehen verloren", {
           runId,
           count: batch.length,
-          message: error instanceof Error ? error.message : String(error),
+          message: this.options.mask ? maskText(this.options.mask, error instanceof Error ? error.message : String(error)) : error instanceof Error ? error.message : String(error),
         });
         return;
       }
     }
   }
+}
+
+/** Text durch die Maske des Senders schicken (als `message`-Ereignis) */
+function maskText(mask: (event: AgentEvent) => AgentEvent, text: string): string {
+  const out = mask({ type: "message", text });
+  return out.type === "message" ? out.text : text;
 }

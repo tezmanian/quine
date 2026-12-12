@@ -76,6 +76,8 @@ export const pluginManifestSchema = z
         efforts: z.array(z.string().max(20)).max(10).optional(),
         skills: z.boolean().optional(),
         subagents: z.boolean().optional(),
+        /** MCP-Server per HTTP (Entscheidung 0037) */
+        mcpHttp: z.boolean().optional(),
       })
       .strict()
       .optional(),

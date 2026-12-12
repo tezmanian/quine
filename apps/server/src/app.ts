@@ -23,6 +23,7 @@ import { isSystemTask } from "./learning-system.js";
 import { type RunView } from "./views.js";
 import { sameSha } from "./build-info.js";
 import { mountAgents } from "./agents-api.js";
+import { mountMcp, mountMcpWorker } from "./mcp-api.js";
 import { mountSkills } from "./skills-api.js";
 import { STAND } from "./skill-collection.js";
 import { SKILL_NAME } from "./settings.js";
@@ -548,6 +549,7 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
 
   // ---- Agenten (Entscheidung 0036, Baustein A)
   mountAgents(api, quine, actorOf);
+  mountMcp(api, quine, actorOf);
   mountSkills(api, quine, actorOf);
 
   // ---- Projekte
@@ -1066,7 +1068,7 @@ function mountWorker(app: Hono, quine: Quine, token: string): void {
   });
 
   // Der Worker meldet seine wirksamen Werte und bekommt die UI-Werte zurück (Entscheidung 0019, Baustein B).
-  api.post("/settings", async (c) => c.json(await quine.settings.report(await readBody(c, workerReportSchema))));
+  api.post("/settings", async (c) => c.json({ ...(await quine.settings.report(await readBody(c, workerReportSchema))), ...(quine.mcpTests.hasPending() ? { mcpTestPending: true } : {}) }));
 
   api.post("/runs/:id/events", async (c) => {
     const parsed = await readBody(c, eventsBody);
@@ -1120,6 +1122,7 @@ function mountWorker(app: Hono, quine: Quine, token: string): void {
     return c.json({ ...manifest, files: files.map((f) => ({ path: f.path, sha256: manifest?.files.find((m) => m.path === f.path)?.sha256, exec: ((f.mode ?? 0) & 0o111) !== 0, data: f.data.toString("base64") })) });
   });
   api.post("/jobs/:id/skills", async (c) => c.json(await worker.acceptSkills(c.req.param("id"), await readBody(c, skillsReportSchema))));
+  mountMcpWorker(api, quine, readBody);
   api.post("/jobs/:id/fail", async (c) => c.json(await worker.fail(c.req.param("id"), await readBody(c, failBody))));
 
   app.route("/worker", api);
