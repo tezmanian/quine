@@ -131,6 +131,7 @@ export const ROUTE_RIGHTS: Readonly<Record<string, Right | "public">> = {
   "GET /api/projects/:id/settings/history": "view",
   "GET /api/projects/:id/flaky-tests": "view",
   "GET /api/projects/:id/learning": "view",
+  "GET /api/projects/:id/review-stats": "view",
   "GET /api/projects/:id/usage": "view",
   "GET /api/plugins": "settings.view",
   "GET /api/plugins/*": "settings.view",

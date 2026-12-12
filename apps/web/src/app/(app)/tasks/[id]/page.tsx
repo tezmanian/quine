@@ -13,6 +13,7 @@ import { RunArtifacts } from "@/components/run-artifacts";
 import { RunPatch } from "@/components/run-patch";
 import { RunReview } from "@/components/run-review";
 import { TaskControls } from "@/components/task-controls";
+import { TaskShortcuts } from "@/components/task-shortcuts";
 import { TaskArchive } from "@/components/task-archive";
 import { TaskPause } from "@/components/task-pause";
 import { canPauseTask } from "@/lib/pause";
@@ -108,6 +109,7 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
     <ProjectScope projectId={task.projectId}>
     <div className="space-y-6">
       <LiveRefresh taskId={id} />
+      <TaskShortcuts status={task.status} planOpen={task.status === "awaiting-approval" && current !== undefined && current.approval === undefined} runs={runs.map((r) => ({ id: r.id, phase: r.phase }))} />
 
       <DependencyWarnings taskId={id} warnings={warnings} />
 
@@ -185,10 +187,12 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
 
           </div>
 
-          <section id={sectionId("log")} className="scroll-mt-4 space-y-2" aria-label={t("task.lastRun")}>
-            <h2 className="text-sm font-semibold">{t("task.lastRun")}</h2>
-            <LastRun taskId={id} runs={logRuns} {...(view.run ? { runId: view.run } : {})} />
-          </section>
+          <div id={sectionId("log")} className="scroll-mt-4">
+            <section id="letzter-lauf" tabIndex={-1} className="space-y-2" aria-label={t("task.lastRun")}>
+              <h2 className="text-sm font-semibold">{t("task.lastRun")}</h2>
+              <LastRun taskId={id} runs={logRuns} {...(view.run ? { runId: view.run } : {})} />
+            </section>
+          </div>
 
           {(runs.some(showsPatch) || runs.some((r) => r.artifacts || r.artifactsDeleted) || reviews.length > 0 || runs.some((r) => r.summary)) && (
             <section id={sectionId("review")} className="scroll-mt-4 space-y-3" aria-label={t("task.results")}>
