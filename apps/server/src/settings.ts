@@ -6,6 +6,7 @@ import { DEFAULT_BRANCH_TEMPLATE, SAMPLE_BRANCH_VARS, validateTemplate } from "@
 import type { Id, Logger } from "@quine/plugin-sdk";
 import type { Actor } from "./auth.js";
 import { ApiError } from "./errors.js";
+import { MAX_SCHEDULE_WINDOWS_LENGTH, SCHEDULE_APPLY_TO, isValidTimeZone, parseWindows, resolveTimeZone, validateWindows, type ScheduleApplyTo, type ScheduleConfig } from "./schedule.js";
 import { HISTORY_KEY_PREFIX, clipHistoryValue, type HistoryEntry, type SettingsHistory } from "./settings-history.js";
 
 /**
@@ -63,7 +64,7 @@ export interface StringSettingDef extends BaseDef {
   type: "string";
   default: string;
   maxLength: number;
-  format?: "repo-path" | "skill-list" | "worker-list" | "model-name" | "path-list" | "liquid-template";
+  format?: "repo-path" | "skill-list" | "worker-list" | "model-name" | "path-list" | "liquid-template" | "schedule-windows" | "time-zone";
   /** Mehrzeiliger Text (Textarea in der UI); nicht getrimmt oder verändert */
   multiline?: boolean;
   schema: z.ZodType<string>;
@@ -159,6 +160,12 @@ export const SECTIONS: readonly SettingsSectionDef[] = [
     title: "Worker",
     description:
       "Auf welchen Workern die Aufgaben dieses Projekts laufen dürfen. Ohne Eintrag darf jeder Worker. Die Kennung stellt der Worker mit QUINE_WORKER_ID ein; ohne sie ändert sie sich bei jedem Neustart.",
+  },
+  {
+    id: "schedule",
+    title: "Betriebszeit",
+    description:
+      "Zeitfenster, in denen Quine neue Läufe für dieses Projekt startet (z. B. teure Läufe nachts). Außerhalb der Fenster wartet die Aufgabe in der Warteschlange; laufende Läufe laufen zu Ende. Ohne Fenster: immer.",
   },
   { id: "board", title: "Board", description: "Welche erledigten Aufgaben das Board noch zeigt und wie viele Karten je Spalte; der Rest steht im Archiv." },
   {
@@ -311,10 +318,10 @@ export function stringSetting({ messages, maxLength = MAX_REPO_PATH_LENGTH, ...d
   const message = messages?.string ?? `${def.key} muss ein Text sein`;
   const base = z.string({ invalid_type_error: message, required_error: message }).max(maxLength, messages?.max ?? `${def.key} darf höchstens ${maxLength} Zeichen lang sein`);
   const schema: z.ZodType<string> =
-    def.format === "liquid-template" || def.format === "repo-path" || def.format === "path-list" || def.format === "skill-list" || def.format === "worker-list" || def.format === "model-name"
+    def.format === "liquid-template" || def.format === "repo-path" || def.format === "path-list" || def.format === "skill-list" || def.format === "worker-list" || def.format === "model-name" || def.format === "schedule-windows" || def.format === "time-zone"
       ? base.superRefine((value, ctx) => {
           const reason =
-            def.format === "liquid-template" ? validateTemplate(value, SAMPLE_BRANCH_VARS as unknown as Record<string, unknown>) : def.format === "skill-list" ? validateSkillList(value) : def.format === "path-list" ? validatePathList(value) : def.format === "worker-list" ? validateWorkerList(value) : def.format === "model-name" ? validateModelName(value) : validateRepoPath(value);
+            def.format === "liquid-template" ? validateTemplate(value, SAMPLE_BRANCH_VARS as unknown as Record<string, unknown>) : def.format === "skill-list" ? validateSkillList(value) : def.format === "path-list" ? validatePathList(value) : def.format === "worker-list" ? validateWorkerList(value) : def.format === "model-name" ? validateModelName(value) : def.format === "schedule-windows" ? validateWindows(value) : def.format === "time-zone" ? (value === "" || isValidTimeZone(value) ? null : "keine gültige Zeitzone (IANA-Name, z. B. Europe/Berlin)") : validateRepoPath(value);
           if (reason) ctx.addIssue({ code: z.ZodIssueCode.custom, message: `${def.key}: ${reason}` });
         })
       : base;
@@ -1186,6 +1193,41 @@ export const REGISTRY: readonly SettingDef[] = [
     section: "workers",
     messages: { string: "workers.allowed muss ein Text sein" },
   }),
+  stringSetting({
+    key: "schedule.windows",
+    scope: "project",
+    default: "",
+    maxLength: MAX_SCHEDULE_WINDOWS_LENGTH,
+    multiline: true,
+    format: "schedule-windows",
+    label: "Betriebszeiten",
+    description:
+      "Eine Zeile je Fenster, z. B. „Mo-Fr 08:00-18:00“, „Sa,So 00:00-24:00“ oder „22:00-06:00“ (über Mitternacht, gehört zum Starttag). Ohne Tage gilt das Fenster täglich; Tage deutsch oder englisch (Mo, Di, … / Mon, Tue, …). Leer = immer offen. Außerhalb der Fenster startet Quine keine neuen Läufe (auch keine Wiederaufnahme nach Abo-Limit und keine Reparatur); laufende Läufe laufen zu Ende. Auto-Merge bleibt davon unberührt.",
+    section: "schedule",
+    messages: { string: "schedule.windows muss ein Text sein" },
+  }),
+  stringSetting({
+    key: "schedule.timezone",
+    scope: "project",
+    default: "",
+    maxLength: 64,
+    format: "time-zone",
+    label: "Zeitzone der Betriebszeit",
+    description: "IANA-Name, z. B. Europe/Berlin. Leer = Zeitzone des Servers; die ist in Containern oft UTC, setze die Zeitzone dann hier.",
+    section: "schedule",
+    messages: { string: "schedule.timezone muss ein Text sein" },
+  }),
+  choiceSetting({
+    key: "schedule.applyTo",
+    scope: "project",
+    options: SCHEDULE_APPLY_TO,
+    optionLabels: { both: "Planung und Bau", plan: "Nur Planung", build: "Nur Bau" },
+    default: "both",
+    label: "Betriebszeit gilt für",
+    description: "Planung: Planer, Planprüfung und automatische Beantwortung. Bau: Bau (mit Reparaturen), Review und Lernlauf.",
+    section: "schedule",
+    messages: { choice: "schedule.applyTo muss both, plan oder build sein" },
+  }),
   intSetting({
     key: "board.archiveAfterDays",
     scope: "both",
@@ -1608,6 +1650,17 @@ export class SettingsService {
   allowedWorkers(projectId: Id): string[] {
     const def = this.registry.find((d) => d.key === "workers.allowed");
     return parseAllowedWorkers(def?.type === "string" ? this.resolve(def, projectId).value : "");
+  }
+
+  /** Aufgelöste Betriebszeit des Projekts (`schedule.*`); ohne Fenster ist immer offen */
+  scheduleOf(projectId: Id): ScheduleConfig {
+    const text = (key: string): string => {
+      const def = this.registry.find((d) => d.key === key);
+      return def?.type === "string" ? this.resolve(def, projectId).value : "";
+    };
+    const applyDef = this.registry.find((d) => d.key === "schedule.applyTo");
+    const applyTo = (applyDef?.type === "choice" ? this.resolve(applyDef, projectId).value : "both") as ScheduleApplyTo;
+    return { windows: parseWindows(text("schedule.windows")), timezone: resolveTimeZone(text("schedule.timezone")), applyTo };
   }
 
   /** Zuweisung des Projekts und ob mindestens ein erlaubter Worker innerhalb von `WORKER_ASSIGN_STALE_MS` gemeldet hat (leere Liste = immer erreichbar) */

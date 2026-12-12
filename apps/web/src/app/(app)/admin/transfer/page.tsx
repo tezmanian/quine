@@ -36,7 +36,7 @@ export default async function TransferPage({ searchParams }: { searchParams: Pro
   const box = "h-4 w-4 shrink-0";
   return (
     <div className="space-y-6">
-      <SettingsNav current="transfer" showUsers={authState === "active" && can(me, "manageUsers")} showTransfer showAgents={can(me, "configureAgents")} showSkills={can(me, "manageSkills")} showAudit={canViewAudit(me)} />
+      <SettingsNav current="transfer" showUsers={authState === "active" && can(me, "manageUsers")} showTransfer showAgents={can(me, "configureAgents")} showSkills={can(me, "manageSkills")} showSecrets={can(me, "configureMcp")} showAudit={canViewAudit(me)} />
       <h1 className="text-2xl font-semibold">{t("transfer.page.title")}</h1>
       <p className="text-sm text-muted-foreground">{t("transfer.page.intro")}</p>
 

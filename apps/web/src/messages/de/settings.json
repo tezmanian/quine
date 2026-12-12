@@ -189,6 +189,10 @@
         "title": "Worker",
         "description": "Auf welchen Workern die Aufgaben dieses Projekts laufen dürfen. Ohne Eintrag darf jeder Worker. Die Kennung stellt der Worker mit QUINE_WORKER_ID ein; ohne sie ändert sie sich bei jedem Neustart."
       },
+      "schedule": {
+        "title": "Betriebszeit",
+        "description": "Zeitfenster, in denen Quine neue Läufe für dieses Projekt startet (z. B. teure Läufe nachts). Außerhalb der Fenster wartet die Aufgabe in der Warteschlange; laufende Läufe laufen zu Ende. Ohne Fenster: immer."
+      },
       "board": {
         "title": "Board",
         "description": "Welche erledigten Aufgaben das Board noch zeigt und wie viele Karten je Spalte; der Rest steht im Archiv."
@@ -392,6 +396,23 @@
     "workers_allowed": {
       "label": "Erlaubte Worker",
       "description": "Worker-Kennungen, eine Zeile je Worker. Nur diese Worker bekommen Aufgaben dieses Projekts; leer = jeder Worker. Laufende Jobs laufen zu Ende. Ein Lauf, der auf einem Zwischenstand aufsetzt, darf auf jedem erlaubten Worker weitermachen."
+    },
+    "schedule_windows": {
+      "label": "Betriebszeiten",
+      "description": "Eine Zeile je Fenster, z. B. „Mo-Fr 08:00-18:00“, „Sa,So 00:00-24:00“ oder „22:00-06:00“ (über Mitternacht, gehört zum Starttag). Ohne Tage gilt das Fenster täglich; Tage deutsch oder englisch (Mo, Di, … / Mon, Tue, …). Leer = immer offen. Außerhalb der Fenster startet Quine keine neuen Läufe (auch keine Wiederaufnahme nach Abo-Limit und keine Reparatur); laufende Läufe laufen zu Ende. Auto-Merge bleibt davon unberührt."
+    },
+    "schedule_timezone": {
+      "label": "Zeitzone der Betriebszeit",
+      "description": "IANA-Name, z. B. Europe/Berlin. Leer = Zeitzone des Servers; die ist in Containern oft UTC, setze die Zeitzone dann hier."
+    },
+    "schedule_applyTo": {
+      "label": "Betriebszeit gilt für",
+      "description": "Planung: Planer, Planprüfung und automatische Beantwortung. Bau: Bau (mit Reparaturen), Review und Lernlauf.",
+      "options": {
+        "both": "Planung und Bau",
+        "plan": "Nur Planung",
+        "build": "Nur Bau"
+      }
     },
     "prompts_plan-critic": {
       "label": "Prompt der Planprüfung",

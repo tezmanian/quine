@@ -30,7 +30,7 @@ afterEach(() => {
   host.remove();
 });
 
-const base: AgentFields = { name: "Standard", plugin: "claude-code", model: "", effort: "", focus: "", prompt: "", skills: "all", invokeSkills: false, subagents: "off", maxSubagents: 3, enabled: true };
+const base: AgentFields = { name: "Standard", plugin: "claude-code", model: "", effort: "", focus: "", prompt: "", skills: "all", invokeSkills: false, subagents: "off", maxSubagents: 3, mcpServers: [], enabled: true };
 const ROLES: AgentRoleId[] = ["planner", "plan-critic", "answerer", "implementer", "ci-fixer", "conflict-resolver", "reviewer", "learner"];
 const defaults = Object.fromEntries(ROLES.map((r) => [r, { ...base, name: `Std ${r}` }])) as Record<AgentRoleId, AgentFields>;
 const agent = (id: string, role: AgentRoleId, over: Partial<AgentView> = {}): AgentView => ({ ...defaults[role], id, role, hash: "h", overridden: [], ...over });

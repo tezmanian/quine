@@ -257,6 +257,8 @@ export interface WorkerServiceDeps {
   owners?: Pick<Owners, "mode" | "record">;
   /** Ist die einzelne Aufgabe pausiert? Dann werden fällige Jobs der Aufgabe zurückgestellt; ohne: nie */
   taskPaused?: (taskId: Id) => boolean;
+  /** Ist das Projekt für die Job-Art außerhalb der Betriebszeit? Liefert dann den Beginn des nächsten Fensters (falls bekannt); sonst `undefined` */
+  outsideHours?: (projectId: Id, kind: JobKind) => { next?: Date } | undefined;
   /** Branch-Namen je Aufgabe (`scm.branchTemplate`); ohne: `quine/<task-id>` */
   branchNames?: Pick<BranchNames, "nameFor">;
   /** Erlaubte Worker des Projekts (`workers.allowed`); leer = jeder Worker; ohne: keine Einschränkung */
@@ -542,6 +544,16 @@ export class WorkerService {
       await tx.jobs.enqueue(job.kind, job.payload, {
         runAfter: new Date(this.deps.now().getTime() + resumeDelayMs).toISOString(),
       });
+      return { kind: "again" };
+    }
+
+    const closed = this.deps.outsideHours?.(project.id, p.phase);
+    if (closed) {
+      // Außerhalb der Betriebszeit: der fällige Job bleibt in der Warteschlange bis zum nächsten Fenster (höchstens `resumeDelay`, damit
+      // geänderte Einstellungen zügig greifen), ohne Versuch und ohne den Lauf anzutasten.
+      const soonest = this.deps.now().getTime() + resumeDelayMs;
+      await tx.jobs.complete(job.id, token);
+      await tx.jobs.enqueue(job.kind, job.payload, { runAfter: new Date(closed.next ? Math.min(closed.next.getTime(), soonest) : soonest).toISOString() });
       return { kind: "again" };
     }
 

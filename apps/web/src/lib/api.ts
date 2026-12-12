@@ -5,7 +5,7 @@ import type { SkillDetailView, SkillFilesView, SkillPreview, SkillSummary } from
 import type { MainRedAlert } from "./auto-merge";
 import type { ApiTokenView, CreatedApiToken } from "./api-tokens";
 import type { SavedView, ViewScope as SavedViewScope } from "./saved-views";
-import type { AuditPageView, MeView, Plan, ProviderInfo, SessionResult, StartLoginResult, UserName, UserView, UserRoleName, PluginConfigView, PluginSummary, Project, Run, RunHistory, RunReview, RunView, PlanReviewView, ProjectSettingsView, FlakyTestEntry, ProjectUsageView, StageStatsView, ReviewStatsOverview, VersionInfo, LearningOverview, AgentHistoryEntry, SettingsView, TaskView, ClarificationView, OneTimePasswordResult, AgentDefaultsView, AgentFields, AgentRoleId, AgentsView, ProjectAgentEntry, AgentField, WorkerAssignment, QueueView, MemberView, MemberHistoryEntry, ProjectRoleName, CockpitView } from "./types";
+import type { AuditPageView, MeView, Plan, ProviderInfo, SessionResult, StartLoginResult, UserName, UserView, UserRoleName, PluginConfigView, PluginSummary, Project, Run, RunHistory, RunReview, RunView, PlanReviewView, ProjectSettingsView, FlakyTestEntry, ProjectUsageView, StageStatsView, ReviewStatsOverview, VersionInfo, LearningOverview, AgentHistoryEntry, SettingsView, TaskView, ClarificationView, OneTimePasswordResult, AgentDefaultsView, AgentFields, AgentRoleId, AgentsView, ProjectAgentEntry, AgentField, WorkerAssignment, QueueView, MemberView, MemberHistoryEntry, ProjectRoleName, CockpitView, McpServerView, McpServersView, McpTestView, SecretMeta, SecretsView } from "./types";
 
 import type { NotificationTargetView, NotificationTestResult, NotificationsView } from "./notifications";
 
@@ -216,6 +216,27 @@ export async function uploadSkill(body: ReadableStream<Uint8Array>): Promise<{ n
 
 /** Startseite „Cockpit“; mit `projectId` nur dieses Projekt (ohne Zugang antwortet der Server mit 404) */
 export const getCockpit = (projectId?: string): Promise<CockpitView> => serverFetch(`/api/cockpit${projectId ? `?projectId=${encodeURIComponent(projectId)}` : ""}`);
+
+/* ---- Externe MCP-Server und Geheimnisse (Entscheidung 0037, Baustein B); nur Admins ---- */
+
+export const listMcpServers = (projectId: string): Promise<McpServersView> => serverFetch(`/api/projects/${enc(projectId)}/mcp-servers`);
+export const putMcpServer = (projectId: string, server: Record<string, unknown> & { id: string }): Promise<McpServerView> =>
+  serverFetch(`/api/projects/${enc(projectId)}/mcp-servers/${enc(server.id)}`, { method: "PUT", body: server });
+export const deleteMcpServer = (projectId: string, serverId: string): Promise<void> => serverFetch(`/api/projects/${enc(projectId)}/mcp-servers/${enc(serverId)}`, { method: "DELETE" });
+export const adoptMcpTemplate = (projectId: string, body: { templateId: string; id?: string }): Promise<{ server: McpServerView; missingSecrets: string[] }> =>
+  serverFetch(`/api/projects/${enc(projectId)}/mcp-servers/from-template`, { method: "POST", body });
+export const listMcpTemplates = (): Promise<{ templates: McpServerView[] }> => serverFetch("/api/mcp-templates");
+export const putMcpTemplate = (template: Record<string, unknown> & { id: string }): Promise<McpServerView> => serverFetch(`/api/mcp-templates/${enc(template.id)}`, { method: "PUT", body: template });
+export const deleteMcpTemplate = (id: string): Promise<void> => serverFetch(`/api/mcp-templates/${enc(id)}`, { method: "DELETE" });
+/** Fordert den Testaufruf an; ein Worker holt ihn und meldet die Werkzeugliste */
+export const requestMcpTest = (projectId: string, serverId: string): Promise<{ id: string; status: string; requestedAt: string }> =>
+  serverFetch(`/api/projects/${enc(projectId)}/mcp-servers/${enc(serverId)}/test`, { method: "POST", body: {} });
+export const getMcpTest = (projectId: string, serverId: string): Promise<McpTestView> => serverFetch(`/api/projects/${enc(projectId)}/mcp-servers/${enc(serverId)}/test`);
+export const listSecrets = (): Promise<SecretsView> => serverFetch("/api/secrets");
+/** Setzt oder ersetzt ein Geheimnis. Der Wert geht nur in diesen Aufruf (aus einer Server-Aktion); die Antwort enthält ihn nie. */
+export const putSecret = (scope: string, name: string, value: string): Promise<Omit<SecretMeta, "usedBy">> =>
+  serverFetch(`/api/secrets/${enc(scope)}/${enc(name)}`, { method: "PUT", body: { value } });
+export const deleteSecret = (scope: string, name: string): Promise<void> => serverFetch(`/api/secrets/${enc(scope)}/${enc(name)}`, { method: "DELETE" });
 
 /** Benachrichtigungsziele eines Projekts (Webhook, ntfy, E-Mail) */
 export const getProjectNotifications = (projectId: string): Promise<NotificationsView> => serverFetch(`/api/projects/${enc(projectId)}/notifications`);

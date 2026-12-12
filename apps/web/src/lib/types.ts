@@ -98,6 +98,7 @@ export type WaitReason =
   | { code: "paused-project" | "paused-task" | "no-worker"; params: Record<string, never> }
   | { code: "worker-not-assigned"; params: { allowed: string[] } }
   | { code: "project-limit"; params: { max: number; running: number } }
+  | { code: "outside-hours"; params: { next?: string; scope: "plan" | "build" } }
   | { code: "agent-limit"; params: { until?: string } }
   | { code: "dependency-open"; params: { dependencies: { id: string; title: string; status: string }[] } }
   | { code: "external-blocker"; params: { blockers: string[] } }
@@ -167,11 +168,13 @@ export interface PluginCapabilities {
   efforts?: string[];
   skills?: boolean;
   subagents?: boolean;
+  /** Kann Server mit `kind: "http"` anbinden (Entscheidung 0037); `false` blendet die Zuordnung aus */
+  mcpHttp?: boolean;
 }
 
 export const AGENT_ROLE_IDS = ["planner", "plan-critic", "answerer", "implementer", "ci-fixer", "conflict-resolver", "reviewer", "learner"] as const;
 export type AgentRoleId = (typeof AGENT_ROLE_IDS)[number];
-export const AGENT_FIELDS = ["name", "plugin", "model", "effort", "focus", "prompt", "skills", "invokeSkills", "subagents", "maxSubagents", "enabled"] as const;
+export const AGENT_FIELDS = ["name", "plugin", "model", "effort", "focus", "prompt", "skills", "invokeSkills", "subagents", "maxSubagents", "mcpServers", "enabled"] as const;
 export type AgentField = (typeof AGENT_FIELDS)[number];
 
 /** Vererbbare Felder eines Agenten (wirksame Werte bzw. Standard einer Rolle) */
@@ -186,6 +189,8 @@ export interface AgentFields {
   invokeSkills: boolean;
   subagents: "off" | "on";
   maxSubagents: number;
+  /** Kennungen der zugeordneten MCP-Server des Projekts (höchstens 5; Entscheidung 0037) */
+  mcpServers: string[];
   enabled: boolean;
 }
 
@@ -334,7 +339,7 @@ export interface StringSettingDef extends SettingDefBase {
   type: "string";
   default: string;
   maxLength: number;
-  format?: "repo-path" | "skill-list" | "worker-list" | "model-name" | "path-list";
+  format?: "repo-path" | "skill-list" | "worker-list" | "model-name" | "path-list" | "schedule-windows" | "time-zone";
   /** Mehrzeiliger Text (Textarea) */
   multiline?: boolean;
 }
@@ -585,6 +590,7 @@ export type UiActionName =
   | "manageUsers"
   | "transferData"
   | "manageSkills"
+  | "configureMcp"
   | "viewSystem"
   | "viewAudit";
 
@@ -913,6 +919,62 @@ export interface CockpitView {
   recentlyMerged: CockpitSection<CockpitMerged>;
   today: { merged: number; failed: number; apiCost: { costUsd: number; runs: number; incomplete: boolean } };
   workers: { slots: number; busy: number; reachable: number; total: number };
+}
+
+/* ---- Externe MCP-Server und Geheimnisse (Entscheidung 0037, Baustein B) ---- */
+
+export type McpToolMode = "read" | "list" | "all";
+
+/** Server eines Projekts (`GET /api/projects/:id/mcp-servers`); enthält nie Geheimnisse, nur Verweise `secret:<name>` */
+export interface McpServerView {
+  id: string;
+  name: string;
+  kind: "stdio" | "http";
+  command?: string;
+  args?: string[];
+  url?: string;
+  headers?: Record<string, string>;
+  env?: Record<string, string>;
+  tools: McpToolMode;
+  toolNames?: string[];
+  network: string[];
+  enabled: boolean;
+  internal: boolean;
+}
+
+/** Metadaten eines Geheimnisses; der Wert ist nirgends lesbar */
+export interface SecretMeta {
+  scope: string;
+  name: string;
+  updatedBy: string;
+  updatedAt: string;
+  /** Kennungen der Server, die das Geheimnis verwenden */
+  usedBy: string[];
+}
+
+export interface SecretsView {
+  /** `false`: kein gültiger `QUINE_SECRETS_KEY`, Geheimnisse lassen sich nicht anlegen */
+  available: boolean;
+  secrets: SecretMeta[];
+}
+
+export interface McpToolInfo {
+  name: string;
+  readOnly: boolean;
+}
+
+/** Ergebnis des Testaufrufs (`GET .../mcp-servers/:sid/test`); liegt nur im Speicher des Servers */
+export interface McpTestView {
+  status: "none" | "pending" | "running" | "done";
+  id?: string;
+  requestedAt?: string;
+  result?: { ok: boolean; tools?: McpToolInfo[]; error?: string; warnings?: string[] };
+}
+
+export interface McpServersView {
+  projectId: string;
+  servers: McpServerView[];
+  limit: number;
 }
 
 /** Akteur eines Audit-Eintrags (`GET /api/audit`, Server: `apps/server/src/audit-log.ts`) */

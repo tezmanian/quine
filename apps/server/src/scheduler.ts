@@ -30,6 +30,9 @@ export type PlanEarly = (projectId: Id) => boolean;
 /** Ist das Projekt pausiert (`project.paused`)? Dann vergibt der Scheduler keine neuen Jobs für seine Aufgaben. */
 export type IsPaused = (projectId: Id) => boolean;
 
+/** Ist das Projekt für die Job-Art gerade außerhalb der Betriebszeit (`schedule.*`)? Dann vergibt der Scheduler keinen neuen Job dieser Art. */
+export type IsClosed = (projectId: Id, kind: JobKind) => boolean;
+
 /** Ist die einzelne Aufgabe pausiert (`TaskPauseStore`)? Dann vergibt der Scheduler keinen Job für sie. */
 export type IsTaskPaused = (taskId: Id) => boolean;
 
@@ -117,6 +120,7 @@ export interface ReviewSource {
  * Job. Dadurch gilt zum Zeitpunkt der Vergabe immer der aktuelle Stand:
  *
  * - pausierte Projekte (`project.paused`) bekommen keine neuen Jobs; ihre Aufgaben warten unverändert,
+ * - außerhalb der Betriebszeit (`schedule.*`) bekommt die Phase (Planung und/oder Bau) keine neuen Jobs; Läufe in Arbeit laufen weiter,
  * - pausierte Aufgaben (`TaskPauseStore`) bekommen keine neuen Jobs (plan, build, review); sie behalten ihren Status,
  * - `maxParallelRuns` je Projekt (Läufe `queued`/`running` zählen),
  * - Priorität (0 = höchste), bei Gleichstand die ältere Aufgabe,
@@ -143,11 +147,17 @@ export class Scheduler {
   ) {}
 
   private isTaskPaused: IsTaskPaused | undefined;
+  private isClosed: IsClosed | undefined;
   private allowedWorkers: AllowedWorkers | undefined;
 
   /** Bindet die Abfrage `workers.allowed` nachträglich (sie kommt aus den Einstellungen). */
   setAllowedWorkers(fn: AllowedWorkers | undefined): void {
     this.allowedWorkers = fn;
+  }
+
+  /** Bindet die Abfrage der Betriebszeit (`schedule.*`) nachträglich. */
+  setIsClosed(fn: IsClosed | undefined): void {
+    this.isClosed = fn;
   }
 
   /** Bindet die Abfrage der Aufgabenpause nachträglich. */
@@ -272,6 +282,7 @@ export class Scheduler {
       if (!project) continue;
       if (this.isPaused?.(project.id)) continue;
       if (this.isTaskPaused?.(task.id)) continue;
+      if (this.isClosed?.(project.id, kind)) continue;
       if (worker && this.allowedWorkers && !workerMayServe(this.allowedWorkers(project.id), worker.id)) continue;
       if ((load.get(project.id) ?? 0) >= project.maxParallelRuns) continue;
       const runs = await tx.runs.list({ taskId: task.id });
