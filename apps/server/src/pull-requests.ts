@@ -1,6 +1,7 @@
 import { isHostAllowed, type PluginHost } from "@quine/core";
 import type { Id, Logger, Plan, Project, PullRequest, Run, ScmProvider, StorageProvider, Task } from "@quine/plugin-sdk";
 import type { ReviewStats } from "./review-stats.js";
+import type { QualityScorecard } from "./quality-scorecard.js";
 import type { WorkerService } from "./worker-service.js";
 import type { AutoMerge } from "./auto-merge.js";
 import type { CiRepair } from "./ci-repair.js";
@@ -126,6 +127,8 @@ export interface PullRequestDeps {
   autoMerge?: Pick<AutoMerge, "evaluate" | "observe">;
   /** Trefferquote der Reviews (Entscheidung 0033): Beobachtungsfenster nach dem Merge; ohne: nichts */
   stats?: Pick<ReviewStats, "noteMerged">;
+  /** Qualitäts-Scorecard: Kommentar im PR je Kopf und neuer Stand von main nach einem Merge; ohne: nichts */
+  quality?: Pick<QualityScorecard, "comment" | "onMerged">;
 }
 
 /**
@@ -290,6 +293,7 @@ export class PullRequests {
       if (current) await this.evaluateCi(current, project, entry, pr, info.mergeable);
       if (current) await this.evaluateConflicts(current, project, entry, pr, info.mergeable);
       if (current) await this.evaluateStale(current, project, entry, pr, info.mergeable);
+      await this.deps.quality?.comment(task, project, pr.number);
       await this.evaluateAutoMerge(task.id, project, entry, pr, info);
       return;
     }
@@ -379,5 +383,9 @@ export class PullRequests {
     });
     release();
     if (merged) await this.deps.stats?.noteMerged(taskId, prNumber);
+    if (merged && this.deps.quality) {
+      const task = await this.deps.uow.read.tasks.get(taskId);
+      if (task) await this.deps.quality.onMerged(taskId, task.projectId);
+    }
   }
 }

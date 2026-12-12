@@ -10,6 +10,7 @@ import { isSystemTask } from "./learning-system.js";
 import { globToRegExp, matchesAny, parseGlobs } from "./glob.js";
 import type { TrackerRegistry } from "./intake.js";
 import { pullRequestTitle, type PullRequestRef, type ScmEntry, type ScmRegistry } from "./pull-requests.js";
+import type { QualityScorecard } from "./quality-scorecard.js";
 import type { ReviewAgent } from "./review-agent.js";
 import type { ReviewFeedbackIntake } from "./review-feedback.js";
 import { REGISTRY, type BoolSettingDef, type IntSettingDef, type SettingsService, type StringSettingDef } from "./settings.js";
@@ -61,6 +62,8 @@ export const BLOCKER_CODES = [
   "review-missing",
   "review-invalid",
   "review-findings",
+  "quality-block",
+  "quality-missing",
   "ci-none",
   "ci-pending",
   "ci-failed",
@@ -148,6 +151,8 @@ export interface AutoMergeDeps {
   markMerged: (taskId: Id, prNumber: number, reason: string) => Promise<void>;
   /** Der Pull Request ist grün und geprüft, ein Mensch muss mergen (Benachrichtigungen); der Empfänger sorgt für „je Aufgabe und Kopf höchstens einmal“ */
   onReadyToMerge?: (task: Task, project: Project, headSha: string) => void;
+  /** Qualitäts-Scorecard: Stufe `block` sperrt den Merge; ohne: keine Sperre */
+  quality?: Pick<QualityScorecard, "blockerFor">;
   /** Audit-Log: jeder automatische Merge als Eintrag `pr.merge` des Akteurs `system`; ohne: kein Eintrag */
   audit?: Pick<AuditLog, "record">;
 }
@@ -244,6 +249,10 @@ export class AutoMerge {
     if (review.notice !== undefined && review.findings.length === 0) return block("review-invalid", "Der Review-Agent hat kein gültiges Ergebnis geliefert; ohne gültiges Review mergt Quine nicht.");
     const important = review.findings.filter((f) => f.severity === "important").length;
     if (important > 0) return block("review-findings", `Der Review-Agent hat ${important} wichtige ${important === 1 ? "Befund" : "Befunde"} gemeldet.`);
+
+    // Qualitäts-Scorecard (Standard aus): Stufe `block` rot für genau diesen Kopf
+    const quality = await this.deps.quality?.blockerFor(task.id, project.id, headSha);
+    if (quality) return block(quality.code, quality.text);
 
     // CI zum Kopf
     const counted = latestRuns(runs);

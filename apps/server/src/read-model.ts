@@ -137,6 +137,11 @@ export function createReadModel(quine: Quine): {
       const b = await quine.autoMerge.blockerOf(view.id);
       if (b) view.autoMerge = { code: b.code, text: b.text };
     }
+    // Qualitäts-Scorecard (Standard aus): nur Aufgaben mit Ergebnis; aus = nichts gelesen
+    for (const view of views) {
+      const q = await quine.quality.viewOf(view.id, view.projectId);
+      if (q) view.quality = q;
+    }
     return views;
   };
   // `archived`: die Regel aus archive.ts mit den Einstellungen (Projektwert vor globalem), Zeitpunkt einmal je Anfrage
