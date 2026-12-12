@@ -47,6 +47,9 @@ export interface AgentOptions {
   prompt?: string;
   skills?: string;
   invokeSkills?: boolean;
+  /** Subagents (Entscheidung 0036 E): `off` bei fehlender Fähigkeit des Plugins; `maxSubagents` 1–8 */
+  subagents?: "off" | "on";
+  maxSubagents?: number;
   hash?: string;
   /** Skills der Sammlung, die der Agent nennt (Stand und Hash zum Zeitpunkt des Claims; `forced`: `quine:` erzwungen, sonst Repo vor Sammlung) */
   collection?: { name: string; stand: string; hash: string; forced?: true }[];

@@ -1,5 +1,5 @@
 import type { AgentAdapter, AgentEvent, AgentTask, Logger, SandboxProvider, ScmProvider, Workspace } from "@quine/plugin-sdk";
-import { describeAgent, describeAgentOptions, effectiveAgentOptions } from "./agent-options.js";
+import { describeAgent, describeAgentOptions, effectiveAgentOptions, subagentLimit } from "./agent-options.js";
 import { DESTROY_RETRY_MS, destroyWithRetry, type SandboxRegistry } from "./janitor.js";
 import { HttpError, isTransient, type ActiveRuleInfo, type ClaimResponse, type ClaimResult, type CompleteResult, type RunningJobInfo, type ServerApi } from "./api.js";
 import type { WorkerConfig } from "./config.js";
@@ -175,7 +175,7 @@ export class JobRun {
   private withAgent(parts: RoleParts): RoleParts {
     const a = this.result.claim.agentOptions;
     if (a?.agentId === undefined || a.name === undefined) return parts;
-    return { ...parts, agent: { id: a.agentId, name: a.name, focus: a.focus ?? "", invokeSkills: a.invokeSkills === true, skills: this.skillNames } };
+    return { ...parts, agent: { id: a.agentId, name: a.name, focus: a.focus ?? "", invokeSkills: a.invokeSkills === true, skills: this.skillNames, maxSubagents: subagentLimit(a) } };
   }
   /** Skills dieses Jobs (von `loadSkills`): `AgentTask.skills` und der Stand des Standard-Branches, auf den `SKILLS_REF` vor jedem Lauf zeigt */
   private skills: { task: NonNullable<AgentTask["skills"]>; dir?: string; sha?: string; collection?: VerifiedSkill[] } = { task: { mode: "none" } };
@@ -425,15 +425,19 @@ export class JobRun {
     this.sender.push({ type: "message", text: describeAgentOptions(options) });
     const agentLine = describeAgent(this.result.claim.agentOptions);
     if (agentLine !== undefined) this.sender.push({ type: "message", text: agentLine });
+    // Lokale Erweiterung von AgentTask (das SDK bleibt unverändert, inbox/2026-12-11-subagents-sdk.md); Plugins ohne Kenntnis ignorieren das Feld
+    const subagentMax = subagentLimit(this.result.claim.agentOptions);
+    const task: AgentTask & { subagents?: { max: number } } = {
+      runId: run.id,
+      phase: run.phase,
+      prompt,
+      mcpServers: {},
+      ...(skills === undefined ? {} : { skills }),
+      ...(subagentMax === undefined ? {} : { subagents: { max: subagentMax } }),
+      ...options,
+    };
     const events = agent.run(
-      {
-        runId: run.id,
-        phase: run.phase,
-        prompt,
-        mcpServers: {},
-        ...(skills === undefined ? {} : { skills }),
-        ...options,
-      },
+      task,
       ws,
     );
     this.startTimeout();

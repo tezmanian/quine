@@ -149,6 +149,10 @@ export interface ClaimAgent {
   /** Wie `skills.<rolle>`: `all`, `none` oder Komma-Liste */
   skills?: string;
   invokeSkills?: boolean;
+  /** Subagents (Entscheidung 0036 E): `on` nur mit Fähigkeit des Plugins; fehlt das Feld (älterer Server) oder ist es ungültig, gilt aus */
+  subagents?: "off" | "on";
+  /** Höchstzahl gleichzeitiger Subagents, 1–8 */
+  maxSubagents?: number;
   hash?: string;
   /** Skills der Sammlung, die der Agent nennt (Entscheidung 0036 D): Stand und Hash des Servers */
   collection?: { name: string; stand: string; hash: string; forced?: boolean }[];

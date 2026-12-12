@@ -31,10 +31,19 @@ export function describeAgentOptions(options: EffectiveAgentOptions): string {
   return `Modell: ${options.model ?? "Standard des Agents"} · Aufwand: ${options.effort ?? "Standard des Agents"}`;
 }
 
+/** Höchstzahl gleichzeitiger Subagents aus dem claim: `undefined` = aus (Feld fehlt, älterer Server oder ungültig; fail closed), sonst 1–8 (Standard 3, geklemmt) */
+export function subagentLimit(agent: ClaimResponse["agentOptions"]): number | undefined {
+  if (agent?.subagents !== "on") return undefined;
+  const n = agent.maxSubagents;
+  if (typeof n !== "number" || !Number.isFinite(n)) return 3;
+  return Math.min(8, Math.max(1, Math.trunc(n)));
+}
+
 /** Zeile für das Live-Log: Agent und Hash der Konfiguration (nur mit Agentenbeschreibung des Servers) */
 export function describeAgent(agent: ClaimResponse["agentOptions"]): string | undefined {
   if (agent?.agentId === undefined || !/^[a-z0-9-]{1,40}$/.test(agent.agentId)) return undefined;
   const hash = typeof agent.hash === "string" && /^[0-9a-f]{8,64}$/.test(agent.hash) ? agent.hash : "?";
   const role = typeof agent.role === "string" && /^[a-z-]{1,40}$/.test(agent.role) ? agent.role : "?";
-  return `Agent: ${agent.agentId} (Rolle ${role}) · Konfiguration ${hash}`;
+  const max = subagentLimit(agent);
+  return `Agent: ${agent.agentId} (Rolle ${role}) · Konfiguration ${hash}${max === undefined ? "" : ` · Subagents: bis zu ${max}`}`;
 }
