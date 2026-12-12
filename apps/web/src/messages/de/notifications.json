@@ -1,0 +1,79 @@
+{
+  "notifications": {
+    "tab": "Benachrichtigungen",
+    "title": "Benachrichtigungen",
+    "intro": "Quine meldet ausgewählte Ereignisse an Webhook (Slack, Teams, Discord), ntfy oder E-Mail. Die Nachricht enthält nur Titel, Projekt, Ereignis und Link, nie Logs oder Ticket-Texte. Adressen und Tokens liegen im Tresor und stehen hier nur als Verweis.",
+    "permissionWhat": "Benachrichtigungen zu ändern",
+    "loadError": "Die Benachrichtigungen konnten nicht geladen werden.",
+    "empty": "Es gibt noch kein Ziel.",
+    "limit": "Höchstens {limit} Ziele je Projekt.",
+    "emailOff": "E-Mail ist nicht eingerichtet: Auf dem Server fehlen QUINE_SMTP_HOST und QUINE_SMTP_FROM.",
+    "throttle": "Je Aufgabe und Ereignis höchstens eine Nachricht in 10 Minuten; weitere werden als „+N weitere“ zusammengefasst.",
+    "kind": { "webhook": "Webhook (JSON)", "ntfy": "ntfy", "email": "E-Mail" },
+    "event": {
+      "plan-awaiting": "Plan wartet auf Freigabe",
+      "question-open": "Rückfrage offen",
+      "run-failed": "Lauf fehlgeschlagen oder aufgegeben",
+      "pr-ready": "Pull Request bereit zum Merge",
+      "merged": "Gemergt",
+      "limit-reached": "Limit erreicht",
+      "worker-offline": "Worker offline"
+    },
+    "field": {
+      "name": "Name",
+      "kind": "Art",
+      "webhookUrl": "Geheimnis mit der Webhook-Adresse",
+      "ntfyUrl": "ntfy-Server (leer: https://ntfy.sh)",
+      "topic": "Thema (oder Geheimnis)",
+      "token": "Geheimnis mit dem Token (optional)",
+      "to": "Empfänger (durch Komma getrennt)",
+      "events": "Ereignisse",
+      "enabled": "Aktiv",
+      "internal": "Internes Ziel (localhost oder privates Netz; nur Admin)",
+      "quiet": "Ruhezeit",
+      "quietFrom": "von (HH:MM)",
+      "quietTo": "bis (HH:MM)",
+      "quietTz": "Zeitzone, z. B. Europe/Berlin",
+      "quietUrgent": "„Braucht dich“ auch in der Ruhezeit sofort senden"
+    },
+    "help": {
+      "secret": "Nur der Name des Geheimnisses aus dem Tresor; der Wert wird nie angezeigt.",
+      "quiet": "In der Ruhezeit gesammelte Ereignisse kommen danach als eine Zusammenfassung. Nach einem Neustart des Servers gehen sie verloren."
+    },
+    "button": { "new": "Ziel hinzufügen", "save": "Speichern", "delete": "Löschen", "test": "Testnachricht senden", "adopt": "Übernehmen" },
+    "state": { "on": "aktiv", "off": "aus" },
+    "templates": {
+      "title": "Vorlagen",
+      "adopt": "Vorlage übernehmen",
+      "none": "Keine Vorlage",
+      "adminTitle": "Vorlagen für Benachrichtigungen",
+      "adminIntro": "Globale Vorlagen: Projekte übernehmen eine Kopie. Die Geheimnisse der Vorlage liegen im globalen Tresor; im Projekt müssen gleichnamige Geheimnisse vorhanden sein.",
+      "manage": "Vorlagen verwalten",
+      "back": "Zurück zu den Einstellungen"
+    },
+    "actions": {
+      "saved": "Gespeichert.",
+      "deleted": "Gelöscht.",
+      "adopted": "Vorlage übernommen.",
+      "adoptedMissing": "Vorlage übernommen, aber ausgeschaltet: Im Projekt fehlen die Geheimnisse {names}."
+    },
+    "error": {
+      "invalid": "Ungültige Eingabe.",
+      "nameMissing": "Bitte einen Namen angeben.",
+      "quietInvalid": "Die Ruhezeit braucht „von“ und „bis“ als HH:MM."
+    },
+    "test": {
+      "ok": "Die Testnachricht wurde gesendet.",
+      "blocked": "Blockiert: private, lokale oder nicht verschlüsselte Ziele sind nur mit der Markierung „intern“ erlaubt.",
+      "invalid": "Das Ziel ist unvollständig oder ungültig.",
+      "redirect": "Das Ziel antwortet mit einer Umleitung; Umleitungen werden nicht verfolgt.",
+      "timeout": "Zeitüberschreitung: Das Ziel hat nicht rechtzeitig geantwortet.",
+      "network": "Das Ziel ist nicht erreichbar.",
+      "unconfigured": "E-Mail ist auf dem Server nicht eingerichtet (QUINE_SMTP_*).",
+      "secrets": "Ein Geheimnis fehlt oder lässt sich nicht lesen (Tresor und QUINE_SECRETS_KEY prüfen).",
+      "http": "Das Ziel hat die Nachricht abgelehnt (Code {code}).",
+      "smtp": "Der Mailserver hat die Nachricht abgelehnt (Code {code}).",
+      "smtp_error": "Der Mailserver ist nicht erreichbar oder hat unerwartet geantwortet."
+    }
+  }
+}

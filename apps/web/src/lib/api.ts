@@ -5,6 +5,8 @@ import type { MainRedAlert } from "./auto-merge";
 import type { ApiTokenView, CreatedApiToken } from "./api-tokens";
 import type { MeView, Plan, ProviderInfo, SessionResult, StartLoginResult, UserName, UserView, UserRoleName, PluginConfigView, PluginSummary, Project, Run, RunHistory, RunReview, RunView, PlanReviewView, ProjectSettingsView, FlakyTestEntry, ProjectUsageView, VersionInfo, LearningOverview, AgentHistoryEntry, SettingsView, TaskView, ClarificationView, OneTimePasswordResult, AgentDefaultsView, AgentFields, AgentRoleId, AgentsView, ProjectAgentEntry, AgentField, WorkerAssignment, QueueView, MemberView, MemberHistoryEntry, ProjectRoleName, CockpitView } from "./types";
 
+import type { NotificationTargetView, NotificationTestResult, NotificationsView } from "./notifications";
+
 const enc = encodeURIComponent;
 
 export const listProjects = (): Promise<Project[]> => serverFetch("/api/projects");
@@ -199,3 +201,17 @@ export async function uploadSkill(body: ReadableStream<Uint8Array>): Promise<{ n
 
 /** Startseite „Cockpit“; mit `projectId` nur dieses Projekt (ohne Zugang antwortet der Server mit 404) */
 export const getCockpit = (projectId?: string): Promise<CockpitView> => serverFetch(`/api/cockpit${projectId ? `?projectId=${encodeURIComponent(projectId)}` : ""}`);
+
+/** Benachrichtigungsziele eines Projekts (Webhook, ntfy, E-Mail) */
+export const getProjectNotifications = (projectId: string): Promise<NotificationsView> => serverFetch(`/api/projects/${enc(projectId)}/notifications`);
+export const putProjectNotification = (projectId: string, id: string, body: Record<string, unknown>): Promise<NotificationTargetView> => serverFetch(`/api/projects/${enc(projectId)}/notifications/${enc(id)}`, { method: "PUT", body });
+export const deleteProjectNotification = (projectId: string, id: string): Promise<void> => serverFetch(`/api/projects/${enc(projectId)}/notifications/${enc(id)}`, { method: "DELETE" });
+export const testProjectNotification = (projectId: string, id: string): Promise<NotificationTestResult> => serverFetch(`/api/projects/${enc(projectId)}/notifications/${enc(id)}/test`, { method: "POST", body: {} });
+export const adoptNotificationTemplate = (projectId: string, templateId: string): Promise<{ target: NotificationTargetView; missingSecrets: string[] }> =>
+  serverFetch(`/api/projects/${enc(projectId)}/notifications/from-template`, { method: "POST", body: { templateId } });
+/** Globale Vorlagen (nur admin) */
+export const getNotificationTemplates = (): Promise<{ templates: NotificationTargetView[]; events: string[]; emailConfigured: boolean }> => serverFetch("/api/notification-templates");
+export const putNotificationTemplate = (id: string, body: Record<string, unknown>): Promise<NotificationTargetView> => serverFetch(`/api/notification-templates/${enc(id)}`, { method: "PUT", body });
+export const deleteNotificationTemplate = (id: string): Promise<void> => serverFetch(`/api/notification-templates/${enc(id)}`, { method: "DELETE" });
+/** Namen der Geheimnisse (nur admin; sonst Fehler) */
+export const listSecretNames = (): Promise<{ secrets: { scope: string; name: string }[] }> => serverFetch("/api/secrets");
