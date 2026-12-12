@@ -213,6 +213,10 @@
         "title": "Costs",
         "description": "Display and summary of the costs per task (decision 0035). These are estimates at API prices; nothing is billed on a subscription."
       },
+      "tickets": {
+        "title": "Ticket status",
+        "description": "Whether Quine syncs the native status of the ticket (e.g. GitHub: Todo, In progress, In review, Done) with the state of the task."
+      },
       "planning": {
         "title": "Planning with reviewers",
         "description": "Reviewers rate the plan before it goes to approval and approve it automatically above a threshold (decision 0029, part C). Default: off."
@@ -531,6 +535,14 @@
     "usage_ticketSummary": {
       "label": "Cost summary in the ticket",
       "description": "On (default): when a task ends, Quine posts one comment in the ticket with runs, models, tokens and the estimated API price per stage. Off: no comment.",
+      "options": {
+        "on": "On",
+        "off": "Off"
+      }
+    },
+    "tickets_syncStatus": {
+      "label": "Sync ticket status",
+      "description": "On: Quine sets the native status of the ticket to match the task (Todo while planning and awaiting approval, In progress while building and repairing, In review while the pull request is open, Done after the merge). It only moves forward and never changes a ticket a human already set to Done, Not planned or Duplicate. Rejected and cancelled tasks leave the status alone. If the repo does not support statuses, it stays off silently. Off (default): Quine does not touch the status.",
       "options": {
         "on": "On",
         "off": "Off"

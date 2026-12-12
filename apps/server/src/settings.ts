@@ -114,6 +114,7 @@ export const SECTIONS: readonly SettingsSectionDef[] = [
   { id: "decisions", title: "Entscheidungen", description: "Festlegungen des Betreibers im Repo festhalten (Entscheidung 0021, Baustein B)." },
   { id: "review", title: "Review durch den Agenten", description: "Ein Agent prüft den Pull Request, bevor ein Mensch ihn sieht (Entscheidung 0022, Baustein C)." },
   { id: "usage", title: "Kosten", description: "Anzeige und Zusammenfassung der Kosten je Aufgabe (Entscheidung 0035). Es sind Schätzungen zum API-Preis; im Abo wird nichts abgerechnet." },
+  { id: "tickets", title: "Ticket-Status", description: "Ob Quine den nativen Status des Tickets (z. B. GitHub: Todo, In progress, In review, Done) mit dem Stand der Aufgabe abgleicht." },
   {
     id: "planning",
     title: "Planung mit Prüfern",
@@ -1079,6 +1080,18 @@ export const REGISTRY: readonly SettingDef[] = [
     description: "An (Standard): Am Ende einer Aufgabe schreibt Quine einmal einen Kommentar ins Ticket mit Läufen, Modellen, Tokens und geschätztem API-Preis je Stufe. Aus: kein Kommentar.",
     section: "usage",
     messages: { choice: "usage.ticketSummary muss on oder off sein" },
+  }),
+  choiceSetting({
+    key: "tickets.syncStatus",
+    scope: "project",
+    options: ["on", "off"],
+    optionLabels: { on: "An", off: "Aus" },
+    default: "off",
+    label: "Ticket-Status abgleichen",
+    description:
+      "An: Quine setzt den nativen Status des Tickets passend zur Aufgabe (Todo bei Planung und Freigabe, In progress beim Bau und bei Reparaturen, In review bei offenem Pull Request, Done nach dem Merge), nur vorwärts und nie, wenn ein Mensch das Ticket schon auf Done, Not planned oder Duplicate gesetzt hat. Abgelehnte und abgebrochene Aufgaben ändern den Status nicht. Fehlt die Funktion im Repo, bleibt es still aus. Aus (Standard): Quine fasst den Status nicht an.",
+    section: "tickets",
+    messages: { choice: "tickets.syncStatus muss on oder off sein" },
   }),
   choiceSetting({
     key: "learning.mode",

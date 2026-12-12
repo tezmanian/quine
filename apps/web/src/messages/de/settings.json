@@ -213,6 +213,10 @@
         "title": "Kosten",
         "description": "Anzeige und Zusammenfassung der Kosten je Aufgabe (Entscheidung 0035). Es sind Schätzungen zum API-Preis; im Abo wird nichts abgerechnet."
       },
+      "tickets": {
+        "title": "Ticket-Status",
+        "description": "Ob Quine den nativen Status des Tickets (z. B. GitHub: Todo, In progress, In review, Done) mit dem Stand der Aufgabe abgleicht."
+      },
       "planning": {
         "title": "Planung mit Prüfern",
         "description": "Prüfer bewerten den Plan, bevor er zur Freigabe geht, und geben ihn ab einem Schwellwert automatisch frei (Entscheidung 0029, Baustein C). Standard: aus."
@@ -531,6 +535,14 @@
     "usage_ticketSummary": {
       "label": "Kosten-Zusammenfassung im Ticket",
       "description": "An (Standard): Am Ende einer Aufgabe schreibt Quine einmal einen Kommentar ins Ticket mit Läufen, Modellen, Tokens und geschätztem API-Preis je Stufe. Aus: kein Kommentar.",
+      "options": {
+        "on": "An",
+        "off": "Aus"
+      }
+    },
+    "tickets_syncStatus": {
+      "label": "Ticket-Status abgleichen",
+      "description": "An: Quine setzt den nativen Status des Tickets passend zur Aufgabe (Todo bei Planung und Freigabe, In progress beim Bau und bei Reparaturen, In review bei offenem Pull Request, Done nach dem Merge), nur vorwärts und nie, wenn ein Mensch das Ticket schon auf Done, Not planned oder Duplicate gesetzt hat. Abgelehnte und abgebrochene Aufgaben ändern den Status nicht. Fehlt die Funktion im Repo, bleibt es still aus. Aus (Standard): Quine fasst den Status nicht an.",
       "options": {
         "on": "An",
         "off": "Aus"

@@ -52,10 +52,12 @@ export interface TrackerExtensions {
   listIssueTypes?(project: string): Promise<NamedItem[]>;
   setIssueType?(externalId: string, name: string): Promise<void>;
   listNativeStatuses?(project: string): Promise<NamedItem[]>;
+  /** Aktueller Status des Tickets; `undefined`, wenn nicht lesbar */
+  getNativeStatus?(externalId: string): Promise<NamedItem | undefined>;
   setNativeStatus?(externalId: string, nameOrCategory: string): Promise<void>;
 }
 
-const METHODS = ["capabilities", "createIssue", "addSubIssue", "addBlocker", "listIssueTypes", "setIssueType", "listNativeStatuses", "setNativeStatus"] as const;
+const METHODS = ["capabilities", "createIssue", "addSubIssue", "addBlocker", "listIssueTypes", "setIssueType", "listNativeStatuses", "getNativeStatus", "setNativeStatus"] as const;
 type MethodName = (typeof METHODS)[number];
 
 /** Type-Guard für eine einzelne Zusatzmethode */
@@ -245,6 +247,7 @@ export interface AuditedTracker {
   listIssueTypes(project: string): Promise<ExtensionOutcome<NamedItem[]>>;
   setIssueType(project: string, externalId: string, name: string): Promise<ExtensionOutcome<void>>;
   listNativeStatuses(project: string): Promise<ExtensionOutcome<NamedItem[]>>;
+  getNativeStatus(project: string, externalId: string): Promise<ExtensionOutcome<NamedItem | undefined>>;
   setNativeStatus(project: string, externalId: string, nameOrCategory: string): Promise<ExtensionOutcome<void>>;
 }
 
@@ -303,6 +306,7 @@ export function auditedTrackerExtensions(provider: unknown, deps: AuditedTracker
       return run(project, "issueTypes", "setIssueType", { action: "ticket.set-type", target: () => id, detail: `Typ ${safe}` }, (e) => (e.setIssueType as NonNullable<TrackerExtensions["setIssueType"]>)(id, safe));
     },
     listNativeStatuses: (project) => run(project, "nativeStatus", "listNativeStatuses", undefined, (e) => (e.listNativeStatuses as NonNullable<TrackerExtensions["listNativeStatuses"]>)(project)),
+    getNativeStatus: (project, id) => run(project, "nativeStatus", "getNativeStatus", undefined, (e) => (e.getNativeStatus as NonNullable<TrackerExtensions["getNativeStatus"]>)(id)),
     setNativeStatus(project, id, nameOrCategory) {
       const safe = sanitizeName(nameOrCategory) ?? "";
       return run(project, "nativeStatus", "setNativeStatus", { action: "ticket.set-status", target: () => id, detail: `Status ${safe}` }, (e) => (e.setNativeStatus as NonNullable<TrackerExtensions["setNativeStatus"]>)(id, safe));
