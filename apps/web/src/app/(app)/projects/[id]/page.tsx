@@ -10,9 +10,12 @@ import { Tabs } from "@/components/tabs";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { FlakyTestsCard } from "@/components/flaky-tests";
 import { ProjectMembers } from "@/components/project-members";
+import { NotificationsBoard } from "@/components/notifications-board";
 import { NoPermission } from "@/components/no-permission";
 import { ProjectUsage } from "@/components/project-usage";
+import { ProjectStageStats } from "@/components/project-stage-stats";
 import { LearningImpactCard } from "@/components/learning-impact";
+import { ReviewStatsCard } from "@/components/review-stats";
 import { MainRedBanner } from "@/components/auto-merge-hint";
 import { WorkerAssignmentHint } from "@/components/worker-assignment-hint";
 import { ProjectPause } from "@/components/project-pause";
@@ -20,9 +23,10 @@ import { ProjectGeneralFields } from "@/components/project-forms";
 import { SettingsForm, type FormSection } from "@/components/settings-form";
 import { AgentsBoard, type CopyOption } from "@/components/agents-board";
 import { AgentForm } from "@/components/agent-form";
+import { McpServers } from "@/components/mcp-servers";
 import { agentPluginNames, capabilitiesOf, withoutLegacyAgentSettings } from "@/lib/agents";
 import { AGENT_ROLE_IDS, type AgentRoleId } from "@/lib/types";
-import { getFlakyTests, getLearning, getProject, getAgentHistory, getProjectAgents, listProjects, getProjectSettings, getProjectMembers, getProjectMembersHistory, getSettings, listPlugins, listTasksPage } from "@/lib/api";
+import { getFlakyTests, getLearning, getReviewStats, getProject, getAgentHistory, getProjectAgents, listMcpServers, listMcpTemplates, listProjects, listSecrets, getProjectSettings, getProjectMembers, getProjectMembersHistory, getProjectNotifications, getNotificationTemplates, listSecretNames, getSettings, listPlugins, listTasksPage } from "@/lib/api";
 import { isPaused } from "@/lib/pause";
 import { pageInfo } from "@/lib/archive";
 import { PAGE_SIZE, parseProjectTaskParams, projectApiParams, projectSortHref, projectTasksHref, type ProjectSortKey } from "@/lib/project-tasks";
@@ -40,6 +44,7 @@ const TABS = [
   { id: "overview", label: "projects.tabOverview" },
   { id: "settings", label: "projects.tabSettings" },
   { id: "agents", label: "agents.tab" },
+  { id: "notifications", label: "notifications.tab" },
   { id: "members", label: "members.tab" },
 ] as const;
 
@@ -52,7 +57,7 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
   const { t } = await getT();
   const { id } = await params;
   const query = await searchParams;
-  const tab = query.tab === "settings" ? "settings" : query.tab === "agents" ? "agents" : query.tab === "members" ? "members" : "overview";
+  const tab = query.tab === "settings" ? "settings" : query.tab === "agents" ? "agents" : query.tab === "members" ? "members" : query.tab === "notifications" ? "notifications" : "overview";
   const { me } = await currentUser();
   // Reiter „Mitglieder“ nur mit dem Recht in diesem Projekt (ein direkter Aufruf ohne Recht zeigt den Hinweis)
   const mayManageMembers = can(me, "manageMembers", id);
@@ -92,7 +97,7 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
         current={tab}
         items={TABS.filter((tab) => tab.id !== "members" || mayManageMembers).map((tab) => ({ id: tab.id, label: t(tab.label), href: tab.id === "overview" ? `/projects/${id}` : `/projects/${id}?tab=${tab.id}` }))}
       />
-      {tab === "overview" ? <Overview projectId={id} project={project} query={query} /> : tab === "agents" ? <AgentsTab projectId={id} query={query} plugins={plugins} /> : tab === "members" ? <MembersTab projectId={id} allowed={mayManageMembers} /> : <ProjectSettings projectId={id} />}
+      {tab === "overview" ? <Overview projectId={id} project={project} query={query} /> : tab === "agents" ? <AgentsTab projectId={id} query={query} plugins={plugins} mayConfigureMcp={can(me, "configureMcp")} /> : tab === "members" ? <MembersTab projectId={id} allowed={mayManageMembers} /> : tab === "notifications" ? <NotificationsTab projectId={id} canTemplates={can(me, "manageNotificationTemplates")} /> : <ProjectSettings projectId={id} />}
     </div>
     </ProjectScope>
   );
@@ -110,6 +115,7 @@ async function Overview({ projectId, project, query }: { projectId: string; proj
   }
   const flaky = await getFlakyTests(projectId).then((r) => r.entries).catch(() => undefined);
   const learning = await getLearning(projectId).catch(() => undefined);
+  const reviewStats = await getReviewStats(projectId).catch(() => undefined);
   const info = result ? pageInfo(params.page, result.total, PAGE_SIZE) : undefined;
   const filtered = params.status !== undefined || params.q !== undefined || params.priority !== undefined;
   return (
@@ -186,7 +192,9 @@ async function Overview({ projectId, project, query }: { projectId: string; proj
         </CardContent>
       </Card>
       <ProjectUsage projectId={projectId} />
+      <ProjectStageStats projectId={projectId} />
       <LearningImpactCard overview={learning} />
+      <ReviewStatsCard stats={reviewStats} />
       <FlakyTestsCard entries={flaky} />
     </div>
   );
@@ -245,13 +253,43 @@ async function MembersTab({ projectId, allowed }: { projectId: string; allowed: 
   return <ProjectMembers projectId={projectId} members={members} history={history} />;
 }
 
+/** Reiter „Benachrichtigungen“: Ziele des Projekts (lesen ab viewer), Vorlagen zum Übernehmen und die Namen der Geheimnisse (nur für Admins sichtbar) */
+async function NotificationsTab({ projectId, canTemplates }: { projectId: string; canTemplates: boolean }) {
+  const { t } = await getT();
+  let view;
+  try {
+    view = await getProjectNotifications(projectId);
+  } catch {
+    return (
+      <p role="alert" className="text-sm text-red-700" data-testid="notifications-error">
+        {t("notifications.loadError")}
+      </p>
+    );
+  }
+  const templates = canTemplates ? await getNotificationTemplates().then((r) => r.templates).catch(() => []) : [];
+  const secretNames = await listSecretNames()
+    .then((r) => r.secrets.filter((s) => s.scope === projectId).map((s) => s.name))
+    .catch(() => []);
+  return (
+    <div className="space-y-3">
+      <h2 className="text-lg font-semibold">{t("notifications.title")}</h2>
+      <NotificationsBoard projectId={projectId} targets={view.targets} templates={templates} secretNames={secretNames} emailConfigured={view.emailConfigured} limit={view.limit} />
+      {canTemplates && (
+        <Link href="/admin/notifications" className="text-sm underline" data-testid="notification-templates-link">
+          {t("notifications.templates.manage")}
+        </Link>
+      )}
+    </div>
+  );
+}
+
 const first = (v: string | string[] | undefined): string | undefined => (Array.isArray(v) ? v[0] : v);
 
 /**
  * Reiter „Agenten“ (Entscheidung 0036, Baustein B): ohne `agent` die Rollen-Karten; `?agent=<id>` bearbeitet einen Agenten,
  * `?agent=new&role=<rolle>` legt einen neuen an. Die Felder, die das Plugin nicht kann (`capabilities`), erscheinen nicht.
  */
-async function AgentsTab({ projectId, query, plugins }: { projectId: string; query: Record<string, string | string[] | undefined>; plugins: Awaited<ReturnType<typeof listPlugins>> }) {
+async function AgentsTab({ projectId, query, plugins, mayConfigureMcp }: { projectId: string; query: Record<string, string | string[] | undefined>; plugins: Awaited<ReturnType<typeof listPlugins>>; mayConfigureMcp: boolean }) {
   const { t } = await getT();
   let view;
   try {
@@ -276,6 +314,8 @@ async function AgentsTab({ projectId, query, plugins }: { projectId: string; que
       // Verlauf nur für vorhandene Agenten; Fehler (z. B. fehlendes Recht) zeigt im Formular einen Hinweis statt abzustürzen
       const history = existing ? await getAgentHistory(projectId, existing.id).then((h) => h.entries).catch(() => null) : undefined;
       const otherActive = view.agents.filter((a) => a.role === role && a.id !== existing?.id && a.enabled).length;
+      // Zuordnung der MCP-Server: nur Admins (der Server liefert die Liste nur ihnen)
+      const mcpServers = mayConfigureMcp ? await listMcpServers(projectId).then((v) => v.servers).catch(() => undefined) : undefined;
       return (
         <div className="space-y-4" data-testid="agent-edit">
           <h2 className="text-lg font-semibold">{existing ? t("agents.editTitle", { name: existing.name }) : t("agents.newTitle", { role: t(`agents.role.${role}.title`) })}</h2>
@@ -292,6 +332,7 @@ async function AgentsTab({ projectId, query, plugins }: { projectId: string; que
             repoSkillNames={view.skillSources.names}
             {...(history === undefined ? {} : { history })}
             version={view.version}
+            {...(mcpServers === undefined ? {} : { mcpServers })}
           />
         </div>
       );
@@ -301,5 +342,33 @@ async function AgentsTab({ projectId, query, plugins }: { projectId: string; que
   const others = (await listProjects().catch(() => [])).filter((p) => p.id !== projectId).slice(0, 20);
   const views = await Promise.all(others.map((p) => getProjectAgents(p.id).then((v) => ({ p, v })).catch(() => undefined)));
   const copyOptions: CopyOption[] = views.flatMap((r) => (r ? r.v.agents.map((a) => ({ projectId: r.p.id, projectName: r.p.name, agentId: a.id, agentName: a.name, role: a.role })) : []));
-  return <AgentsBoard projectId={projectId} view={view} copyOptions={copyOptions} />;
+  return (
+    <div className="space-y-6">
+      <AgentsBoard projectId={projectId} view={view} copyOptions={copyOptions} />
+      <McpSection projectId={projectId} agents={view.agents} admin={mayConfigureMcp} />
+    </div>
+  );
+}
+
+/** Abschnitt „MCP-Server“: Admins voll (Server, Vorlagen, Metadaten der Geheimnisse); andere nur lesend, wenn der Server die Liste herausgibt (Maintainer), sonst ohne Abschnitt; Fehler zeigen Admins einen Hinweis statt der Seite abzustürzen */
+async function McpSection({ projectId, agents, admin }: { projectId: string; agents: { id: string; name: string; mcpServers: string[] }[]; admin: boolean }) {
+  const { t } = await getT();
+  if (!admin) {
+    // Kein Recht (Viewer, Member) oder Fehler: Abschnitt ausblenden; keine Aufrufe für Geheimnisse und Vorlagen
+    const list = await listMcpServers(projectId).catch(() => undefined);
+    if (!list) return null;
+    const assignments = Object.fromEntries(list.servers.map((s) => [s.id, agents.filter((a) => (a.mcpServers ?? []).includes(s.id)).map((a) => a.name)]));
+    return <McpServers projectId={projectId} servers={list.servers} assignments={assignments} readOnly />;
+  }
+  try {
+    const [list, templates, secrets] = await Promise.all([listMcpServers(projectId), listMcpTemplates().then((r) => r.templates).catch(() => []), listSecrets().catch(() => ({ available: true, secrets: [] }))]);
+    const assignments = Object.fromEntries(list.servers.map((s) => [s.id, agents.filter((a) => (a.mcpServers ?? []).includes(s.id)).map((a) => a.name)]));
+    return <McpServers projectId={projectId} servers={list.servers} templates={templates} secrets={secrets.secrets} secretsAvailable={secrets.available} assignments={assignments} />;
+  } catch {
+    return (
+      <p role="alert" className="text-sm text-red-700" data-testid="mcp-error">
+        {t("mcp.loadError")}
+      </p>
+    );
+  }
 }

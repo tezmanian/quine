@@ -1,4 +1,5 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import type { ReviewStats } from "./review-stats.js";
 import { dirname, join } from "node:path";
 import { InvalidTransitionError, type PluginHost, type TypedEventBus } from "@quine/core";
 import type { Id, Logger, Plan, Project, Task, TaskStatus, TrackerBlocker, TrackerComment, TrackerIssue, TrackerProvider } from "@quine/plugin-sdk";
@@ -34,6 +35,7 @@ import { latestPullRequest, pullRequestTitle } from "./pull-requests.js";
 import { IN_PROGRESS } from "./scheduler.js";
 import type { TaskService } from "./task-service.js";
 import type { TaskPauseStore } from "./task-pause.js";
+import type { ReposStore } from "./project-repos.js";
 import type { PlanReviews } from "./plan-review.js";
 import { reviewsSection } from "./plan-review.js";
 import { isBotLogin, type AnswerPolicy, type Clarifications } from "./clarifications.js";
@@ -253,6 +255,8 @@ export interface IntakeDeps {
   pauses?: Pick<TaskPauseStore, "get">;
   /** Bewertungen der Planprüfung (Entscheidung 0029, Baustein C) für den Plan-Kommentar; ohne: keine */
   planReviews?: Pick<PlanReviews, "viewOf">;
+  /** Weitere Repos je Projekt (Entscheidung 0039): der Plan-Kommentar zeigt die Repos als Abschnitte; ohne: wie bei einem Repo */
+  repos?: Pick<ReposStore, "claimRepos">;
   /** Klärung im Ticket (Entscheidung 0034, Baustein A): Antworten im Ticket auswerten; ohne: keine Rückfragen im Ticket */
   clarifications?: Pick<Clarifications, "processTicketComments" | "hasHistory" | "watchesObjections">;
   /** Ticket-Logins → Benutzer (Entscheidung 0038, Baustein C); ohne: nur `approvers`/`requesters` */
@@ -261,6 +265,8 @@ export interface IntakeDeps {
   audit?: Pick<AuditLog, "record">;
   /** Abbruch durch `/quine abbrechen` im Ticket */
   cancelTask?: (taskId: Id, reason: string) => Promise<unknown>;
+  /** Trefferquote der Reviews (Entscheidung 0033): neues Fix-Ticket mit Verweis auf einen kürzlich gemergten PR; ohne: nichts */
+  stats?: Pick<ReviewStats, "noteTicket">;
   reportError: (error: unknown, source: string) => void;
 }
 
@@ -651,7 +657,9 @@ export class Intake {
     }
     if (!seen && !(await this.admitNew(project, pluginName, tracker, issue))) return;
     const { title, body } = taskFromIssue(issue);
+    let created = false;
     await this.deps.uow.run(async (tx, out) => {
+      created = false;
       const priority = priorityFromLabels(issue.labels);
       const existing = await tx.tasks.list({ projectId: project.id });
       const known = latestTaskFor(existing, issue.externalId);
@@ -665,7 +673,9 @@ export class Intake {
         externalId: issue.externalId,
         url: issue.url,
       });
+      created = true;
     });
+    if (created) await this.deps.stats?.noteTicket(project.id, { ref: issue.externalId, title: issue.title, body: issue.body, labels: issue.labels }, project.repoUrl);
   }
 
   // ---- Reihenfolge und Abhängigkeiten aus dem Ticket (Entscheidung 0020) ---------
@@ -1479,7 +1489,9 @@ export class Intake {
     const view = await this.deps.planReviews?.viewOf(task.id);
     const reviews = view?.planId === plan.id ? reviewsSection(view) : "";
     const clarified = (await this.deps.clarifications?.hasHistory(task.id)) ?? false;
-    return planComment(plan, task, this.deps.config.webPublicUrl, tracker !== undefined && supportsLabelDecision(tracker), reviews, clarified, lateNote);
+    const project = this.deps.repos ? await this.deps.uow.read.projects.get(task.projectId) : undefined;
+    const repos = project ? (await this.deps.repos?.claimRepos(project).catch(() => []))?.map((r) => r.id) ?? [] : [];
+    return planComment(plan, task, this.deps.config.webPublicUrl, tracker !== undefined && supportsLabelDecision(tracker), reviews, clarified, lateNote, repos);
   }
 
   private once(state: IntakeState, key: string, entry: OutboxEntry): void {

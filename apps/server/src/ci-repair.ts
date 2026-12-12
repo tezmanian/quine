@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { CheckRun, Id, Logger, Project, ScmProvider, Task } from "@quine/plugin-sdk";
 import { allOutside, changedPackages, classify, packagesOfRun, parsePackageDirs, type FailedRun } from "./ci-foreign.js";
 import type { FlakyTests } from "./flaky-tests.js";
+import type { ReviewStats } from "./review-stats.js";
 import type { LearningEvents } from "./learning-events.js";
 import type { ReviewAgent } from "./review-agent.js";
 import { MAX_EXCERPT, MAX_FAILURES, buildFailures, neutralizeLog, type Failure, type FailureInput } from "./ci-log.js";
@@ -123,6 +124,8 @@ export interface CiRepairDeps {
   flaky?: Pick<FlakyTests, "record">;
   /** Rohdaten für den Lernlauf (Entscheidung 0033): Ursachen roter CI und Aufträge aus dem PR; ohne: nichts */
   learning?: Pick<LearningEvents, "record">;
+  /** Trefferquote der Reviews (Entscheidung 0033): rote CI nach einem Review ohne wichtige Befunde; ohne: nichts */
+  stats?: Pick<ReviewStats, "noteCiRed">;
 }
 
 const firstLine = (text: string): string => (text.split(/\r?\n/, 1)[0] ?? "").slice(0, 300);
@@ -258,6 +261,8 @@ export class CiRepair {
     if (commit === undefined && typeof scm.rerunFailedChecks === "function") {
       if (await this.requestRerun(scm, task, project, pr, headSha, runs, failed)) return;
     }
+    // Echte Reparatur nötig (kein Fremd-/Wackler-Fall, kein offener Neustart); im Zweifel zählt es nicht: nach einem Fremd-Neustart wird nicht gezählt.
+    if (commit?.state !== "rerun-foreign") await this.deps.stats?.noteCiRed(task.id, headSha, failed.map((r) => r.name));
     await this.repairOrComment(scm, task, project, pr, headSha, failed);
   }
 

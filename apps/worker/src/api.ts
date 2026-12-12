@@ -1,4 +1,5 @@
 import type { SkillDownload } from "./skills.js";
+import type { RepoInfo } from "./workspace-repos.js";
 import type { DiskReport } from "./disk.js";
 import type { HostReport } from "./host-stats.js";
 import type { SweepStats } from "./janitor.js";
@@ -178,6 +179,8 @@ export interface ClaimResponse {
   task: Task;
   project: Project;
   plans: Plan[];
+  /** Branch der Aufgabe (`scm.branchTemplate`); ältere Server liefern es nicht (dann `quine/<task-id>`) */
+  branch?: string;
   /** Nur bei build-Jobs, die die rote CI des PR beheben sollen */
   fix?: FixInfo;
   /** Optional: ältere Server liefern es nicht (dann wie `record: false`) */
@@ -186,6 +189,8 @@ export interface ClaimResponse {
   agentOptions?: ClaimAgent;
   /** Zugeordnete, aktive MCP-Server dieses Laufs (Entscheidung 0037): nur Namen, Art, Hosts; die Werte gibt `mcpServers()` einmal ab. Ältere Server liefern es nicht. */
   mcp?: McpClaimInfo[];
+  /** Nur bei Projekten mit weiteren Repos (Entscheidung 0039): Haupt-Repo (`main`) zuerst; Befehle roh (leer = Wert des Projekts). Ältere Server liefern es nicht. */
+  repos?: RepoInfo[];
   /** Nur bei review-Jobs (Entscheidung 0022, Baustein C): der zu prüfende Commit und der Basis-Branch des Pull Requests */
   review?: { headSha: string; base: string; /** CI-Ergebnis des Kopfs (Jobs mit Status/Ergebnis); ältere Server liefern es nicht */ ci?: { runs: { name: string; status: string; conclusion?: string }[] } };
   /** Nur bei plan-review-Jobs (Entscheidung 0029 C): der zu bewertende Plan, die Nummer des Prüfers (1..critics) und die Runde */

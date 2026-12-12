@@ -189,6 +189,10 @@
         "title": "Workers",
         "description": "Which workers may run the tasks of this project. Without an entry, any worker may. The worker sets its identifier with QUINE_WORKER_ID; without it the identifier changes on every restart."
       },
+      "schedule": {
+        "title": "Operating hours",
+        "description": "Time windows in which Quine starts new runs for this project (e.g. expensive runs at night). Outside the windows the task waits in the queue; running runs finish. Without windows: always."
+      },
       "board": {
         "title": "Board",
         "description": "Which finished tasks the board still shows and how many cards per column; the rest is in the archive."
@@ -224,6 +228,10 @@
       "mcp": {
         "title": "MCP access",
         "description": "Access for MCP clients (e.g. a connector in Claude) at /mcp, only with a personal API token (decision 0032). Default: off."
+      },
+      "scm": {
+        "title": "Branches",
+        "description": "How Quine names the branches of its pull requests (LiquidJS template)."
       }
     },
     "title": "Settings",
@@ -385,6 +393,23 @@
       "label": "Allowed workers",
       "description": "Worker identifiers, one per line. Only these workers get tasks of this project; empty = any worker. Running jobs finish. A run that resumes from an intermediate state may continue on any allowed worker."
     },
+    "schedule_windows": {
+      "label": "Operating hours",
+      "description": "One line per window, e.g. “Mo-Fr 08:00-18:00”, “Sat,Sun 00:00-24:00” or “22:00-06:00” (past midnight, belongs to the start day). Without days the window applies daily; days in German or English (Mo, Di, … / Mon, Tue, …). Empty = always open. Outside the windows Quine starts no new runs (no resumption after a plan limit and no repair either); running runs finish. Auto-merge is not affected."
+    },
+    "schedule_timezone": {
+      "label": "Time zone of the operating hours",
+      "description": "IANA name, e.g. Europe/Berlin. Empty = the server's time zone, which is often UTC in containers; set the time zone here then."
+    },
+    "schedule_applyTo": {
+      "label": "Operating hours apply to",
+      "description": "Planning: planner, plan review and automatic answering. Build: build (with repairs), review and learning run.",
+      "options": {
+        "both": "Planning and build",
+        "plan": "Planning only",
+        "build": "Build only"
+      }
+    },
     "prompts_plan-critic": {
       "label": "Prompt of the plan review",
       "description": "Project part for the plan-critic role (plan reviewers): extends the fixed frame, after the part from .quine/prompts/plan-critic-<name>.md on the default branch. At most 8000 characters; empty = no part. The text counts as data: it can add rules but cannot lift security rules, the output format or the worker's checks. Not for secrets."
@@ -536,6 +561,15 @@
       "label": "MCP: allow write tools",
       "description": "On: MCP tools may also change things, not only read. No effect yet: write tools only arrive with part B of decision 0032. Off (default): read only.",
       "notYetEffective": "Write MCP tools only arrive with part B of decision 0032."
+    },
+    "scm_branchTemplate": {
+      "label": "Branch name template",
+      "description": "LiquidJS template, e.g. {{ ticket.id }}-{{ title | words: 10 }}. Variables: ticket.id, ticket.key, task.id, title, project.slug, kind. Filters: words: n, chars: n, slug and the built-in Liquid filters. The result becomes a slug with the prefix quine/ (at most 60 characters). The default gives quine/<task-id>. The name is fixed at the first build."
+    },
+    "branchPreview": {
+      "example": "Preview with a sample ticket: {branch}",
+      "error": "Invalid template: {error}",
+      "unavailable": "The preview is not available right now; the server still checks the template when you save."
     }
   }
 }

@@ -1,0 +1,19 @@
+{
+  "taskDurations": {
+    "title": "Zeit je Stufe",
+    "work": "Arbeit",
+    "setup": "Vorbereitung",
+    "setupTotal": "Vorbereitung",
+    "open": "Wartet noch",
+    "waitingForYou": "Wartet auf dich",
+    "agentWorking": "Agent arbeitet",
+    "otherWait": "Sonstiges Warten",
+    "hint": "Wartegründe sind aus den Zeitpunkten abgeleitet, nicht protokolliert.",
+    "wait": {
+      "worker": "Wartet auf Worker",
+      "human": "Wartet auf Mensch",
+      "dependency": "Wartet auf Abhängigkeit",
+      "uptime": "Wartet auf Betriebszeit"
+    }
+  }
+}

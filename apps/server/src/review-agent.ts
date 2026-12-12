@@ -4,6 +4,8 @@ import { z } from "zod";
 import { InvalidTransitionError } from "@quine/core";
 import { latestRuns, type CiRepair, type ReviewAgentFix } from "./ci-repair.js";
 import type { LearningEvents } from "./learning-events.js";
+import type { ReviewOutcome, ReviewStats } from "./review-stats.js";
+import type { RunAgentStore } from "./agent-options.js";
 import { limitText, MAX_REVIEW_TEXT } from "./quine-commands.js";
 import type { ChoiceSettingDef, IntSettingDef, SettingsService } from "./settings.js";
 import { REGISTRY } from "./settings.js";
@@ -147,6 +149,12 @@ export interface ReviewAgentDeps {
   log: Logger;
   /** Rohdaten für den Lernlauf (Entscheidung 0033): wichtige Befunde mit Ausgang; ohne: nichts */
   learning?: Pick<LearningEvents, "record">;
+  /** Kennzahlen der Trefferquote (Entscheidung 0033): je Review Befunde und Ausgang; ohne: nichts */
+  stats?: Pick<ReviewStats, "recordReview">;
+  /** Reviewer-Agent je Lauf (Entscheidung 0036); ohne: unbekannt */
+  runAgents?: Pick<RunAgentStore, "get">;
+  /** Build-Stand des Servers und der Worker (aus deren Meldungen) für den Hinweis bei unbekannten Prüfpunkten; ohne: Versionen fehlen im Log */
+  versions?: () => { server?: string | undefined; workers: readonly string[] };
 }
 
 const firstLine = (text: string): string => (text.split(/\r?\n/, 1)[0] ?? "").slice(0, 300);
@@ -165,12 +173,25 @@ export function findingLine(f: Finding): string {
 /** Hinweis im PR, wenn auch die Wiederholung kein gültiges Review brachte (`review.agent` = `gate`) */
 export const INVALID_REVIEW_NOTE = "Review ungültig, bitte von Hand prüfen.";
 
+/** Schlüssel der Prüfliste, die dieser Server kennt (Spiegel von `REVIEW_CHECKLIST` im Worker); andere sind „weitere Punkte“ (nur ein Hinweis) */
+export const KNOWN_CHECKED_KEYS: readonly string[] = ["plan", "vorgaben", "tests", "technik", "doku", "behavior", "security", "claims"];
+
+/** Unbekannte Schlüssel einer Prüfliste (getrimmt, ohne Wiederholungen) */
+export function unknownCheckedKeys(checked: readonly Checked[] | undefined): string[] {
+  return [...new Set((checked ?? []).map((c) => c.item.trim()).filter((i) => !KNOWN_CHECKED_KEYS.includes(i)))];
+}
+
 /** Die Prüfliste als zugeklappter Block; Zeilen aus fremdem Text sind entschärft, der Block selbst ist eigener Text. Leer ohne Liste. */
 export function checkedBlock(checked: readonly Checked[] | undefined): string {
   if (checked === undefined || checked.length === 0) return "";
-  const ok = checked.filter((c) => c.ok).length;
-  const lines = checked.map((c) => `- ${c.ok ? "ok" : "**beanstandet**"} ${plain(c.item, MAX_CHECKED_ITEM)}: ${plain(c.note, MAX_CHECKED_NOTE)}`);
-  return `<details><summary>Prüfliste (${ok} von ${checked.length} ohne Beanstandung)</summary>\n\n${lines.join("\n")}\n\n</details>`;
+  const line = (c: Checked): string => `- ${c.ok ? "ok" : "**beanstandet**"} ${plain(c.item, MAX_CHECKED_ITEM)}: ${plain(c.note, MAX_CHECKED_NOTE)}`;
+  const known = checked.filter((c) => KNOWN_CHECKED_KEYS.includes(c.item.trim()));
+  const extra = checked.filter((c) => !KNOWN_CHECKED_KEYS.includes(c.item.trim()));
+  const ok = known.filter((c) => c.ok).length;
+  const lines = known.map(line);
+  if (extra.length > 0) lines.push(...(lines.length > 0 ? [""] : []), "**Weitere Punkte (dem Server unbekannt):**", "", ...extra.map(line));
+  const more = extra.length > 0 ? `, ${extra.length} ${extra.length === 1 ? "weiterer Punkt" : "weitere Punkte"}` : "";
+  return `<details><summary>Prüfliste (${ok} von ${known.length} ohne Beanstandung${more})</summary>\n\n${lines.join("\n")}\n\n</details>`;
 }
 
 /** Text des PR-Kommentars (ohne Markierung). Alles Fremde ist entschärft. Reine Funktion. `invalidNote`: Hinweis „Review ungültig“ anhängen. */
@@ -418,6 +439,11 @@ export class ReviewAgent {
   async complete(input: { runId: Id; taskId: Id; commit: string; result: ReviewResult }): Promise<void> {
     const { runId, taskId, commit } = input;
     const result: ReviewResult = input.result;
+    const unknownKeys = unknownCheckedKeys(result.checked);
+    if (unknownKeys.length > 0) {
+      const v = this.deps.versions?.();
+      this.deps.log.warn("Worker und Server haben verschiedene Prüflisten (unbekannte Punkte werden nur angezeigt)", { taskId, unbekannt: unknownKeys.join(", ").slice(0, 200), ...(v?.server ? { server: v.server.slice(0, 12) } : {}), ...(v && v.workers.length > 0 ? { worker: v.workers.map((w) => w.slice(0, 12)).join(", ") } : {}) });
+    }
     await this.mutate((s) => {
       s.results[runId] = { taskId, commit, at: this.deps.now().toISOString(), findings: result.findings ?? [], ...(result.checked === undefined ? {} : { checked: result.checked }), ...(result.notice === undefined ? {} : { notice: result.notice }) };
     });
@@ -439,11 +465,35 @@ export class ReviewAgent {
         return;
       }
     }
+    await this.stat(runId, task, project, commit, mode, result, invalid);
     await this.learn(task, project, mode, result.findings ?? []);
     await this.comment(task, project, commit, result, invalid && mode === "gate");
     if ((mode === "gate" || mode === "fix") && this.autoChanges(project.id)) await this.autoRound(input.runId, task, project, commit, result.findings ?? []);
     else if (mode === "gate") await this.gate(task, commit, result.findings ?? []);
     else if (mode === "fix") await this.fixRound(input.runId, task, project, commit, result.findings ?? []);
+  }
+
+  /**
+   * Kennzahlen: Befunde und Ausgang des Reviews (`fix`/`replan` = übernommen, `hint` = nur Hinweis, `none` = keine wichtigen Befunde).
+   * Ein ungültiges Review zählt als Review, aber nicht als „keine Befunde“. Wirft nie.
+   */
+  private async stat(runId: Id, task: Task, project: Project, commit: string, mode: ReviewMode, result: ReviewResult, invalid: boolean): Promise<void> {
+    if (!this.deps.stats) return;
+    try {
+      const findings = result.findings ?? [];
+      const important = findings.filter((f) => f.severity === "important").length;
+      let outcome: ReviewOutcome = "none";
+      if (important > 0) {
+        if (mode === "advise" || mode === "off") outcome = "hint";
+        else if (this.autoChanges(project.id)) outcome = classifyFindings(findings) === "fix" ? "fix" : "replan";
+        else outcome = mode === "fix" ? "fix" : "replan";
+      }
+      const pr = latestPullRequest(await this.deps.uow.read.runs.list({ taskId: task.id }));
+      const agentId = this.deps.runAgents?.get(runId).agentId;
+      await this.deps.stats.recordReview({ runId, taskId: task.id, projectId: project.id, ...(pr ? { pr: pr.number } : {}), commit, ...(agentId === undefined ? {} : { agentId }), important, minor: findings.length - important, outcome, ...(invalid ? { invalid: true } : {}) });
+    } catch (error) {
+      this.deps.log.warn("Kennzahlen des Reviews konnten nicht festgehalten werden", { taskId: task.id, message: message(error) });
+    }
   }
 
   /** Rohdaten für den Lernlauf: wichtige Befunde mit Ausgang (Änderungswunsch, Nachbesserung oder nur Hinweis). Wirft nie. */

@@ -33,7 +33,7 @@ export async function ArchiveFilters({ params, projects }: { params: ArchivePara
     <FilterBar action="/tasks" testId="archive-filters" ariaLabel={t("ga.archive.filtersAria")} {...(sorted ? { sort: params } : {})} resetHref={archiveHref({ noDefault: true })} hidden={params.noDefault ? { view: "none" } : undefined}>
       <label className="space-y-1 text-xs font-medium text-muted-foreground">
         {t("ga.archive.search")}
-        <Input type="search" name="q" defaultValue={params.q ?? ""} placeholder={t("ga.archive.searchPlaceholder")} className="w-56" data-testid="archive-q" />
+        <Input type="search" name="q" defaultValue={params.q ?? ""} placeholder={t("ga.archive.searchPlaceholder")} className="w-56" data-testid="archive-q" data-palette-search />
       </label>
       <label className="space-y-1 text-xs font-medium text-muted-foreground">
         {t("ga.archive.project")}

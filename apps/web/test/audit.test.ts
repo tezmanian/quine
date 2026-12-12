@@ -45,7 +45,7 @@ describe("Audit-Log: Rechte", () => {
 
   it("der Reiter „Audit-Log“ erscheint nur mit showAudit", () => {
     expect(settingsTabs(false, false, tDe).map((t) => t.label)).toEqual(["Allgemein"]);
-    expect(settingsTabs(false, false, tDe, false, false, true).map((t) => t.label)).toEqual(["Allgemein", "Audit-Log"]);
+    expect(settingsTabs(false, false, tDe, false, false, false, true).map((t) => t.label)).toEqual(["Allgemein", "Audit-Log"]);
   });
 });
 

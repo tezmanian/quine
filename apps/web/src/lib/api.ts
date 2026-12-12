@@ -5,7 +5,9 @@ import type { SkillDetailView, SkillFilesView, SkillPreview, SkillSummary } from
 import type { MainRedAlert } from "./auto-merge";
 import type { ApiTokenView, CreatedApiToken } from "./api-tokens";
 import type { SavedView, ViewScope as SavedViewScope } from "./saved-views";
-import type { AuditPageView, MeView, Plan, ProviderInfo, SessionResult, StartLoginResult, UserName, UserView, UserRoleName, PluginConfigView, PluginSummary, Project, Run, RunHistory, RunReview, RunView, PlanReviewView, ProjectSettingsView, FlakyTestEntry, ProjectUsageView, VersionInfo, LearningOverview, AgentHistoryEntry, SettingsView, TaskView, ClarificationView, OneTimePasswordResult, AgentDefaultsView, AgentFields, AgentRoleId, AgentsView, ProjectAgentEntry, AgentField, WorkerAssignment, QueueView, MemberView, MemberHistoryEntry, ProjectRoleName, CockpitView, SystemPauseView, WorkerMetrics } from "./types";
+import type { AuditPageView, MeView, Plan, ProviderInfo, SessionResult, StartLoginResult, UserName, UserView, UserRoleName, PluginConfigView, PluginSummary, Project, Run, RunHistory, RunReview, RunView, PlanReviewView, ProjectSettingsView, FlakyTestEntry, ProjectUsageView, StageStatsView, ReviewStatsOverview, VersionInfo, LearningOverview, AgentHistoryEntry, SettingsView, TaskView, ClarificationView, OneTimePasswordResult, AgentDefaultsView, AgentFields, AgentRoleId, AgentsView, ProjectAgentEntry, AgentField, WorkerAssignment, QueueView, MemberView, MemberHistoryEntry, ProjectRoleName, CockpitView, McpServerView, McpServersView, McpTestView, SecretMeta, SecretsView, SystemPauseView, WorkerMetrics } from "./types";
+
+import type { NotificationTargetView, NotificationTestResult, NotificationsView } from "./notifications";
 
 const enc = encodeURIComponent;
 
@@ -100,15 +102,28 @@ export const removeProjectMember = (id: string, userId: string): Promise<void> =
 export const ackRoleMigration = (): Promise<void> => serverFetch("/api/role-migration/ack", { method: "POST", body: {} });
 /** Bekannte Wackler eines Projekts (häufigste zuerst) */
 export const getLearning = (id: string): Promise<LearningOverview> => serverFetch(`/api/projects/${enc(id)}/learning`);
+export const getReviewStats = (id: string): Promise<ReviewStatsOverview> => serverFetch(`/api/projects/${enc(id)}/review-stats`);
 export const getFlakyTests = (id: string): Promise<{ projectId: string; entries: FlakyTestEntry[] }> => serverFetch(`/api/projects/${enc(id)}/flaky-tests`);
 /** Kosten eines Projekts im Zeitraum (Tage JJJJ-MM-TT, UTC; Entscheidung 0035) */
 export const getProjectUsage = (id: string, range: { from?: string; to?: string } = {}): Promise<ProjectUsageView> => {
   const q = new URLSearchParams(Object.entries(range).filter((e): e is [string, string] => e[1] !== undefined));
   return serverFetch(`/api/projects/${enc(id)}/usage${q.size > 0 ? `?${q}` : ""}`);
 };
+/** Statistik je Stufe der letzten `days` Tage (gleitendes Fenster) */
+export const getProjectStageStats = (id: string, days: number): Promise<StageStatsView> => serverFetch(`/api/projects/${enc(id)}/stage-stats?days=${days}`);
 /** Registerwerte (`null` setzt zurück) und Projektfelder in einem Aufruf; der Server schreibt alles oder nichts. */
 export const patchProjectSettings = (id: string, body: Record<string, unknown>): Promise<ProjectSettingsView> =>
   serverFetch(`/api/projects/${enc(id)}/settings`, { method: "PATCH", body });
+
+/** Vorschau der Branch-Vorlage (noch nicht gespeichert) mit einem Beispiel-Ticket; die Vorlage wertet der Server aus */
+export interface BranchPreview {
+  ok: boolean;
+  branch?: string;
+  error?: string;
+  fallbackReason?: string;
+}
+export const previewBranchTemplate = (id: string, template: string): Promise<BranchPreview> =>
+  serverFetch(`/api/projects/${enc(id)}/branch-preview`, { method: "POST", body: { template } });
 
 // ---- Anmeldung und Benutzer (Entscheidung 0017). Anmeldung selbst läuft bewusst ohne Sitzung (`session: null`).
 export const getProviders = (): Promise<ProviderInfo[]> => serverFetch("/api/auth/providers", { session: null });
@@ -223,6 +238,41 @@ export async function getWorkerMetrics(): Promise<WorkerMetrics> {
     return { workers: {} };
   }
 }
+
+/* ---- Externe MCP-Server und Geheimnisse (Entscheidung 0037, Baustein B); nur Admins ---- */
+
+export const listMcpServers = (projectId: string): Promise<McpServersView> => serverFetch(`/api/projects/${enc(projectId)}/mcp-servers`);
+export const putMcpServer = (projectId: string, server: Record<string, unknown> & { id: string }): Promise<McpServerView> =>
+  serverFetch(`/api/projects/${enc(projectId)}/mcp-servers/${enc(server.id)}`, { method: "PUT", body: server });
+export const deleteMcpServer = (projectId: string, serverId: string): Promise<void> => serverFetch(`/api/projects/${enc(projectId)}/mcp-servers/${enc(serverId)}`, { method: "DELETE" });
+export const adoptMcpTemplate = (projectId: string, body: { templateId: string; id?: string }): Promise<{ server: McpServerView; missingSecrets: string[] }> =>
+  serverFetch(`/api/projects/${enc(projectId)}/mcp-servers/from-template`, { method: "POST", body });
+export const listMcpTemplates = (): Promise<{ templates: McpServerView[] }> => serverFetch("/api/mcp-templates");
+export const putMcpTemplate = (template: Record<string, unknown> & { id: string }): Promise<McpServerView> => serverFetch(`/api/mcp-templates/${enc(template.id)}`, { method: "PUT", body: template });
+export const deleteMcpTemplate = (id: string): Promise<void> => serverFetch(`/api/mcp-templates/${enc(id)}`, { method: "DELETE" });
+/** Fordert den Testaufruf an; ein Worker holt ihn und meldet die Werkzeugliste */
+export const requestMcpTest = (projectId: string, serverId: string): Promise<{ id: string; status: string; requestedAt: string }> =>
+  serverFetch(`/api/projects/${enc(projectId)}/mcp-servers/${enc(serverId)}/test`, { method: "POST", body: {} });
+export const getMcpTest = (projectId: string, serverId: string): Promise<McpTestView> => serverFetch(`/api/projects/${enc(projectId)}/mcp-servers/${enc(serverId)}/test`);
+export const listSecrets = (): Promise<SecretsView> => serverFetch("/api/secrets");
+/** Setzt oder ersetzt ein Geheimnis. Der Wert geht nur in diesen Aufruf (aus einer Server-Aktion); die Antwort enthält ihn nie. */
+export const putSecret = (scope: string, name: string, value: string): Promise<Omit<SecretMeta, "usedBy">> =>
+  serverFetch(`/api/secrets/${enc(scope)}/${enc(name)}`, { method: "PUT", body: { value } });
+export const deleteSecret = (scope: string, name: string): Promise<void> => serverFetch(`/api/secrets/${enc(scope)}/${enc(name)}`, { method: "DELETE" });
+
+/** Benachrichtigungsziele eines Projekts (Webhook, ntfy, E-Mail) */
+export const getProjectNotifications = (projectId: string): Promise<NotificationsView> => serverFetch(`/api/projects/${enc(projectId)}/notifications`);
+export const putProjectNotification = (projectId: string, id: string, body: Record<string, unknown>): Promise<NotificationTargetView> => serverFetch(`/api/projects/${enc(projectId)}/notifications/${enc(id)}`, { method: "PUT", body });
+export const deleteProjectNotification = (projectId: string, id: string): Promise<void> => serverFetch(`/api/projects/${enc(projectId)}/notifications/${enc(id)}`, { method: "DELETE" });
+export const testProjectNotification = (projectId: string, id: string): Promise<NotificationTestResult> => serverFetch(`/api/projects/${enc(projectId)}/notifications/${enc(id)}/test`, { method: "POST", body: {} });
+export const adoptNotificationTemplate = (projectId: string, templateId: string): Promise<{ target: NotificationTargetView; missingSecrets: string[] }> =>
+  serverFetch(`/api/projects/${enc(projectId)}/notifications/from-template`, { method: "POST", body: { templateId } });
+/** Globale Vorlagen (nur admin) */
+export const getNotificationTemplates = (): Promise<{ templates: NotificationTargetView[]; events: string[]; emailConfigured: boolean }> => serverFetch("/api/notification-templates");
+export const putNotificationTemplate = (id: string, body: Record<string, unknown>): Promise<NotificationTargetView> => serverFetch(`/api/notification-templates/${enc(id)}`, { method: "PUT", body });
+export const deleteNotificationTemplate = (id: string): Promise<void> => serverFetch(`/api/notification-templates/${enc(id)}`, { method: "DELETE" });
+/** Namen der Geheimnisse (nur admin; sonst Fehler) */
+export const listSecretNames = (): Promise<{ secrets: { scope: string; name: string }[] }> => serverFetch("/api/secrets");
 
 /** Audit-Log (Admin: alles, Maintainer: ihre Projekte); `query` baut `auditQuery` */
 export const getAudit = (query: string): Promise<AuditPageView> => serverFetch(`/api/audit${query === "" ? "" : `?${query}`}`);
