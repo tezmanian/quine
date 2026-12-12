@@ -13,6 +13,7 @@ import { TASK_STATUSES } from "@quine/core";
 import type { AgentEvent, Task } from "@quine/plugin-sdk";
 import { SYSTEM, type Actor } from "./auth.js";
 import { createTokenBody } from "./api-tokens.js";
+import { VIEW_SCOPES, createViewBody, patchViewBody } from "./saved-views.js";
 import { ApiError, notFound, toHttpError } from "./errors.js";
 import type { TicketBinding } from "./tickets.js";
 import type { Quine } from "./quine.js";
@@ -184,7 +185,7 @@ const reasonBody = z.object({ reason: z.string().optional() }).strict();
 /** Antworten auf Rückfragen (Entscheidung 0034): `number` null = freier Text; Länge und Nummern prüft `Clarifications.answerFromWeb` */
 const answersBody = z.object({ answers: z.array(z.object({ number: z.number().int().nullable(), text: z.string() }).strict()).max(50) }).strict();
 const ignoreDependencyBody = z.object({ dependencyId: z.string().trim().min(1), by: z.string().trim().min(1).default("operator") }).strict();
-const approveBody = z.object({ by: z.string().trim().min(1).default("operator"), comment: z.string().optional() }).strict();
+const approveBody = z.object({ by: z.string().trim().min(1).default("operator"), comment: z.string().optional(), /** Variante der Planer (Entscheidung 0036 C); fehlt: der offene Plan */ variantId: z.string().trim().min(1).max(100).optional() }).strict();
 const rejectBody = z
   .object({ by: z.string().trim().min(1).default("operator"), comment: z.string().trim().min(1, "Kommentar ist Pflicht") })
   .strict();
@@ -550,6 +551,23 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
     return c.body(null, 204);
   });
 
+  // ---- Gespeicherte Ansichten (Board, Archiv): immer nur die eigenen; ohne auth-Plugin gibt es sie nicht (404)
+  const viewStore = (): NonNullable<Quine["savedViews"]> => {
+    if (!quine.savedViews) throw new ApiError(404, "auth_disabled", "Gespeicherte Ansichten gibt es nur mit einem auth-Plugin");
+    return quine.savedViews;
+  };
+  api.get("/views/saved", async (c) => {
+    const scope = c.req.query("scope");
+    if (scope !== undefined && !(VIEW_SCOPES as readonly string[]).includes(scope)) throw new ApiError(400, "invalid_scope", "scope: board oder archive");
+    return c.json(await viewStore().list(actorOf(c), scope as (typeof VIEW_SCOPES)[number] | undefined));
+  });
+  api.post("/views/saved", async (c) => c.json(await viewStore().create(actorOf(c), await readBody(c, createViewBody)), 201));
+  api.patch("/views/saved/:id", async (c) => c.json(await viewStore().update(actorOf(c), c.req.param("id"), await readBody(c, patchViewBody))));
+  api.delete("/views/saved/:id", async (c) => {
+    await viewStore().remove(actorOf(c), c.req.param("id"));
+    return c.body(null, 204);
+  });
+
   // ---- Agenten (Entscheidung 0036, Baustein A)
   mountAgents(api, quine, actorOf);
   mountMcp(api, quine, actorOf);
@@ -802,11 +820,15 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
   api.get("/plans/:id/reviews", async (c) => {
     const plan = await storage.plans.get(c.req.param("id"));
     if (!plan) throw notFound("Plan", c.req.param("id"));
-    return c.json({ review: await quine.planReviews.viewOf(plan.taskId) });
+    const review = await quine.planReviews.viewOf(plan.taskId);
+    // `variants`: nur im Variantenmodus (mehrere Planer); `collecting`: Stand der Planer, solange sie noch planen
+    return c.json({ review, variants: review?.variants ?? [], collecting: (await quine.planVariants.view(plan.taskId)) ?? null });
   });
   api.post("/plans/:id/approve", async (c) => {
     const body = await readBody(c, approveBody, true);
-    const { plan, task } = await tasks.approvePlan(c.req.param("id"), { ...body, by: deciderOf(c, body.by) });
+    const { variantId, ...rest } = body;
+    const decision = { ...rest, by: deciderOf(c, body.by) };
+    const { plan, task } = variantId === undefined ? await tasks.approvePlan(c.req.param("id"), decision) : await tasks.approveVariant(c.req.param("id"), variantId, decision);
     return c.json({ plan, task: await taskView(storage, task) });
   });
   api.post("/plans/:id/reject", async (c) => {

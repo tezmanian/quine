@@ -38,7 +38,9 @@
       "dependency-open": "Waiting for dependency: {dependencies}.",
       "external-blocker": "Waiting for open blockers in the ticket: {blockers}.",
       "no-worker": "No worker reachable.",
-      "no-worker-free": "No worker free: {workers}."
+      "no-worker-free": "No worker free: {workers}.",
+      "planner-variants": "Planner {number} of {of} is planning.",
+      "variants-review": "The planner variants are being rated."
     }
   }
 }

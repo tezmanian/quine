@@ -1,7 +1,7 @@
 import { tDe } from "./helpers/i18n";
 import { describe, expect, it } from "vitest";
 import { groupBoard } from "@/lib/board";
-import { boardHref, filterTasks, needsYou, parseBoardQuery, resetHref } from "@/lib/board-filter";
+import { boardHref, filterHref, filterTasks, needsYou, parseBoardQuery, resetHref } from "@/lib/board-filter";
 import type { TaskView } from "@/lib/types";
 
 let n = 0;
@@ -67,9 +67,45 @@ describe("Parameter und Links", () => {
     expect(parseBoardQuery(new URLSearchParams("filter=blocked&q=ab")).q).toBe("ab");
   });
   it("Zurücksetzen behält das Projekt", () => {
-    expect(resetHref({ projectId: "p1" })).toBe("/board?project=p1");
-    expect(resetHref({})).toBe("/board");
+    // `view=none` übergeht die Standardansicht
+    expect(resetHref({ projectId: "p1" })).toBe("/board?project=p1&view=none");
+    expect(resetHref({})).toBe("/board?view=none");
     expect(boardHref({ projectId: "p1", q: "a b", filter: "blocked", status: "running" })).toBe("/board?project=p1&q=a+b&filter=blocked&status=running");
+  });
+});
+
+describe("Sortierung in der URL", () => {
+  it("Rundlauf: parse → href; Standardwerte entfallen, ungültige werden verworfen", () => {
+    const q = parseBoardQuery(new URLSearchParams("sort=title&dir=desc&q=x"), "p1");
+    expect(q).toMatchObject({ sort: "title", dir: "desc", q: "x", projectId: "p1" });
+    expect(boardHref(q)).toBe("/board?project=p1&q=x&sort=title&dir=desc");
+    expect(parseBoardQuery(new URLSearchParams(boardHref(q).split("?")[1]), "p1")).toEqual(q);
+    // updatedAt: absteigend ist Standard, aufsteigend nicht
+    expect(boardHref(parseBoardQuery(new URLSearchParams("sort=updatedAt")))).toBe("/board?sort=updatedAt");
+    expect(boardHref(parseBoardQuery(new URLSearchParams("sort=updatedAt&dir=asc")))).toBe("/board?sort=updatedAt&dir=asc");
+    expect(boardHref(parseBoardQuery(new URLSearchParams("sort=title&dir=asc")))).toBe("/board?sort=title");
+    expect(parseBoardQuery(new URLSearchParams("sort=nope&dir=desc")).sort).toBeUndefined();
+    expect(boardHref(parseBoardQuery(new URLSearchParams("sort=nope&dir=desc")))).toBe("/board");
+    expect(parseBoardQuery(new URLSearchParams("sort=title&dir=up")).dir).toBe("asc");
+  });
+  it("Filterknöpfe behalten Sortierung und view=none; Reset entfernt die Sortierung", () => {
+    const q = parseBoardQuery(new URLSearchParams("sort=ticket&view=none&q=a"));
+    expect(filterHref(q, "tickets")).toBe("/board?q=a&filter=tickets&sort=ticket&view=none");
+    expect(resetHref(q)).toBe("/board?view=none");
+  });
+  it("sortiert die Karten je Spalte; Gleichstand fällt auf Priorität und Alter zurück; Chat-Aufgaben stehen bei Ticketsortierung hinten", () => {
+    const a = ticket("9", { title: "banane", updatedAt: "2026-12-06T10:00:03.000Z" });
+    const b = ticket("10", { title: "Apfel", updatedAt: "2026-12-06T10:00:01.000Z" });
+    const c = task({ title: "Zitrone", updatedAt: "2026-12-06T10:00:02.000Z" });
+    const order = (sort: "updatedAt" | "ticket" | "title", dir: "asc" | "desc") => titles(groupBoard([a, b, c], { sort: { key: sort, dir } })[0]?.tasks.map((x) => x.task) ?? []);
+    expect(order("updatedAt", "desc")).toEqual(["banane", "Zitrone", "Apfel"]);
+    expect(order("updatedAt", "asc")).toEqual(["Apfel", "Zitrone", "banane"]);
+    expect(order("ticket", "asc")).toEqual(["banane", "Apfel", "Zitrone"]);
+    expect(order("ticket", "desc")).toEqual(["Apfel", "banane", "Zitrone"]);
+    expect(order("title", "asc")).toEqual(["Apfel", "banane", "Zitrone"]);
+    expect(order("title", "desc")).toEqual(["Zitrone", "banane", "Apfel"]);
+    // ohne Sortierung: wie bisher nach Priorität und Alter
+    expect(titles(groupBoard([a, b, c])[0]?.tasks.map((x) => x.task) ?? [])).toEqual(titles([a, b, c].sort((x, y) => x.createdAt.localeCompare(y.createdAt))));
   });
 });
 
