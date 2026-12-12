@@ -178,6 +178,7 @@ describe("Kommentare ins Ticket", () => {
     state: "open",
     seen: [],
     unverified: 0,
+    ownIgnored: 0,
   };
 
   it("Fragen: nummeriert mit Optionen, Annahmen, Hinweis, Marker; Erwähnungen, Befehle und Marker des Planers sind entschärft", () => {
