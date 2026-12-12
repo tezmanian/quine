@@ -9,7 +9,7 @@ import { cloneOf, createStack, fakeSandbox, waitFor } from "./stack.js";
 const task = { title: "Login bauen", body: "" };
 const FOUND = { found: true, configDir: "apps/web" } as const;
 const fix = { attempt: 1, headSha: "a".repeat(40), failures: [] };
-const HINT = "Das Projekt hat e2e-Tests";
+const HINT = "The project has e2e tests";
 
 const fakeWs = (spec: { lines?: string[]; code?: number; throws?: boolean; wait?: () => Promise<{ code: number }> }) => {
   const calls: string[][] = [];
@@ -49,8 +49,8 @@ describe("e2e-Hinweis im Prompt", () => {
   it("build und fix: nur mit e2e, gelungener Vorbereitung und checks.mode ≠ off", () => {
     const b = buildPrompt(task, [], false, undefined, "2026-12-09", "agent", "ok", FOUND);
     expect(b).toContain(HINT);
-    expect(b).toContain("playwright test <datei>");
-    expect(b).toContain("nicht die ganze Suite");
+    expect(b).toContain("playwright test <file>");
+    expect(b).toContain("not the whole suite");
     expect(fixPrompt(task, [], fix, false, "n", "enforce", "ok", FOUND)).toContain(HINT);
     expect(promptFor("build", task, [], false, undefined, undefined, undefined, "agent", "ok", FOUND)).toContain(HINT);
     expect(promptFor("build", task, [], false, fix, undefined, undefined, "agent", "ok", FOUND)).toContain(HINT);
@@ -72,9 +72,9 @@ describe("e2e-Hinweis im Prompt", () => {
 
   it("ein unzulässiger Ordnername aus dem Repo kommt nicht in den Prompt", () => {
     const note = e2eNote({ found: true, configDir: "a b\n`rm -rf`" }, "agent", "ok");
-    expect(note).toContain("im Ordner der Playwright-Konfiguration");
+    expect(note).toContain("in the folder of the Playwright configuration");
     expect(note).not.toContain("rm -rf");
-    expect(e2eNote({ found: true, configDir: "." }, "agent", "ok")).toContain("im Wurzelordner");
+    expect(e2eNote({ found: true, configDir: "." }, "agent", "ok")).toContain("in the root folder");
   });
 });
 
