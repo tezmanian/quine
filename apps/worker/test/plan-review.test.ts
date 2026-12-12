@@ -325,6 +325,7 @@ describe("Mehrere Planer als Varianten (Entscheidung 0036 C)", () => {
       sandbox: {
         exec: (cmd: string[]) => {
           if (cmd.includes("--version")) return { code: 0, stdout: "2.1.330 (Claude Code)\n", stderr: "" };
+          if (cmd[0] === "cat" && cmd[1] === PLAN_FILE) return { code: 0, stdout: fakeSandbox().planFile ?? "", stderr: "" };
           if (cmd[0] === "cat" && cmd[1] === PLAN_REVIEW_FILE) return { code: 0, stdout: JSON.stringify({ score: 90, findings: [], requiresHuman: false }), stderr: "" };
           return { code: 0, stdout: "", stderr: "" };
         },
