@@ -13,6 +13,7 @@ import { TASK_STATUSES } from "@quine/core";
 import type { AgentEvent, Task } from "@quine/plugin-sdk";
 import { SYSTEM, type Actor } from "./auth.js";
 import { createTokenBody } from "./api-tokens.js";
+import { VIEW_SCOPES, createViewBody, patchViewBody } from "./saved-views.js";
 import { ApiError, notFound, toHttpError } from "./errors.js";
 import type { TicketBinding } from "./tickets.js";
 import type { Quine } from "./quine.js";
@@ -540,6 +541,23 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
   });
   api.delete("/api-tokens/:id", async (c) => {
     await tokenStore().revoke(actorOf(c), c.req.param("id"));
+    return c.body(null, 204);
+  });
+
+  // ---- Gespeicherte Ansichten (Board, Archiv): immer nur die eigenen; ohne auth-Plugin gibt es sie nicht (404)
+  const viewStore = (): NonNullable<Quine["savedViews"]> => {
+    if (!quine.savedViews) throw new ApiError(404, "auth_disabled", "Gespeicherte Ansichten gibt es nur mit einem auth-Plugin");
+    return quine.savedViews;
+  };
+  api.get("/views/saved", async (c) => {
+    const scope = c.req.query("scope");
+    if (scope !== undefined && !(VIEW_SCOPES as readonly string[]).includes(scope)) throw new ApiError(400, "invalid_scope", "scope: board oder archive");
+    return c.json(await viewStore().list(actorOf(c), scope as (typeof VIEW_SCOPES)[number] | undefined));
+  });
+  api.post("/views/saved", async (c) => c.json(await viewStore().create(actorOf(c), await readBody(c, createViewBody)), 201));
+  api.patch("/views/saved/:id", async (c) => c.json(await viewStore().update(actorOf(c), c.req.param("id"), await readBody(c, patchViewBody))));
+  api.delete("/views/saved/:id", async (c) => {
+    await viewStore().remove(actorOf(c), c.req.param("id"));
     return c.body(null, 204);
   });
 
