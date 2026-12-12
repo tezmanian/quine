@@ -177,6 +177,8 @@ export interface ClaimResponse {
   task: Task;
   project: Project;
   plans: Plan[];
+  /** Branch der Aufgabe (`scm.branchTemplate`); ältere Server liefern es nicht (dann `quine/<task-id>`) */
+  branch?: string;
   /** Nur bei build-Jobs, die die rote CI des PR beheben sollen */
   fix?: FixInfo;
   /** Optional: ältere Server liefern es nicht (dann wie `record: false`) */
