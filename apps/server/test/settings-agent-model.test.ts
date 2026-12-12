@@ -276,6 +276,6 @@ describe("RunAgentStore: runIds und removeRuns", () => {
     await again.load();
     expect(again.runIds()).toEqual(["r2"]);
     expect(again.get("r2")).toEqual({ model: "b" });
-    expect(JSON.parse(readFileSync(join(dir, "run-agent.json"), "utf8")).version).toBe(2);
+    expect(JSON.parse(readFileSync(join(dir, "run-agent.json"), "utf8")).version).toBe(3);
   });
 });
