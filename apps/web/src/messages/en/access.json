@@ -54,7 +54,7 @@
       "help": {
         "login": "Name used to sign in. It cannot be changed later; at most 64 characters.",
         "displayName": "Name shown in the web UI. If empty, the login is shown.",
-        "role": "Viewers can only look. Members can also create tasks, approve or reject plans and control runs. Admins additionally manage users, settings and plugins."
+        "role": "Viewers can only look. Members can also create tasks and control runs. Maintainers additionally approve or reject plans, merge, configure projects and grant project roles up to maintainer. Admins additionally manage users, settings and plugins."
       }
     },
     "oneTime": {
@@ -66,11 +66,6 @@
   },
   "permission": {
     "needsRole": "{what} requires the role “{role}”. Please ask an admin for the role."
-  },
-  "role": {
-    "viewer": "Viewer",
-    "member": "Member",
-    "admin": "Admin"
   },
   "apiTokens": {
     "menu": "API tokens",

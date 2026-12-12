@@ -172,6 +172,29 @@ describe("Verlauf der Lauf-Ereignisse", () => {
     return claim;
   }
 
+  it("gelöschter Verlauf: events, log und Lauf melden es; nie vorhandener Verlauf bleibt ohne Hinweis", async () => {
+    const h = await setup();
+    const claim = await claimed(h);
+    const id = claim.run.id;
+    const never = await h.api<Record<string, unknown>>("GET", `/api/runs/${id}/events`);
+    expect(never.json).toEqual({ events: [], truncated: false });
+    const app = createApp(h.quine);
+    expect(await (await app.request(`/api/runs/${id}/log`)).text()).toBe(""); // leer, kein Hinweis
+    expect(((await h.api<{ patchDeleted?: boolean }>("GET", `/api/runs/${id}`)).json).patchDeleted).toBeUndefined();
+    await h.sendEvents(claim, events.slice(0, 1));
+    await h.quine.history.flush(id);
+    await h.quine.history.deleteRun(id);
+    await h.quine.pruned.set(id, { at: "2026-12-11T00:00:00.000Z", reason: "retention", history: true, patch: true });
+    const gone = await h.api<{ events: unknown[]; deleted?: boolean; historyDeleted?: boolean }>("GET", `/api/runs/${id}/events`);
+    expect(gone.json).toEqual({ events: [], truncated: false, deleted: true, historyDeleted: true });
+    const log = await h.quine.history.read(id);
+    expect(log.deleted).toBe(true);
+    const text = await (await app.request(`/api/runs/${id}/log`)).text();
+    expect(text).toContain("Verlauf gelöscht (Aufbewahrung)");
+    const run = await h.api<{ patch: unknown; patchDeleted?: boolean }>("GET", `/api/runs/${id}`);
+    expect(run.json).toMatchObject({ patch: null, patchDeleted: true });
+  });
+
   it("GET /api/runs/:id/events liefert alle Ereignisse in Reihenfolge mit Zeitstempel", async () => {
     const c = clock();
     const h = await setup({ now: c.now });
@@ -281,7 +304,7 @@ describe("Verlauf der Lauf-Ereignisse", () => {
     h.quine.history.append("../../boese", events[0] as AgentEvent);
     await h.quine.history.flush();
     expect(existsSync(join(h.dataDir, "runs"))).toBe(false);
-    expect(await h.quine.history.read("../../boese")).toEqual({ events: [], truncated: false });
+    expect(await h.quine.history.read("../../boese")).toEqual({ events: [], truncated: false, deleted: false });
   });
 
   it("Kürzung: Ab der Größengrenze kommt eine Abschlusszeile, danach nichts mehr; auch nach einem Neustart", async () => {

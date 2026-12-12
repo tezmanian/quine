@@ -157,7 +157,7 @@ export function SettingsForm({ sections, target, after, afterNav = [], version }
   const [state, action, pending] = useActionState(target.kind === "global" ? saveSettingsAction : saveProjectSettingsAction, undefined);
   const fieldErrors = state && !state.ok ? (state.fieldErrors ?? {}) : {};
   const global = target.kind === "global";
-  const allowed = useCan(global ? "saveSettings" : "manageProjects");
+  const allowed = useCan(global ? "saveSettings" : "manageProjects", target.kind === "project" ? target.projectId : undefined);
   const nav = [...sections.map((s) => ({ id: s.id, title: s.title })), ...afterNav];
   // Neuaufbau nur ohne Eingabe seit dem letzten Absenden: sonst überschreibt eine verspätete Server-Antwort (revalidatePath,
   // Live-Refresh) die Eingabe. Der Merker ist ein Ref (kein Rendern nötig), die angezeigte Version ein State.
