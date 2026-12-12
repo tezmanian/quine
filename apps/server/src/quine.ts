@@ -14,6 +14,8 @@ import { CredentialService, LOCAL_PROVIDER, type CredentialDeps } from "./creden
 const LOCAL_PLUGIN = "@quine/plugin-auth-local";
 import { AutoMerge } from "./auto-merge.js";
 import { BranchNames } from "./branch-names.js";
+import { TicketKinds } from "./ticket-kind.js";
+import { CapabilityCache } from "./tracker-extensions.js";
 import { StaleBranch } from "./stale-branch.js";
 import { RUN_RETENTION_DELAY_MS, RUN_RETENTION_INTERVAL_MS, RunRetention } from "./run-retention.js";
 import { AUDIT_RETENTION_DELAY_MS, AUDIT_RETENTION_INTERVAL_MS, AuditRetention } from "./audit-retention.js";
@@ -147,6 +149,8 @@ export interface Quine {
   workerMetrics: WorkerMetricsStore;
   /** Handarchivierung einzelner Aufgaben (`<dataDir>/task-archive.json`); kein Teil der Datenbank */
   taskArchive: TaskArchiveStore;
+  /** Ticket-Typ je Aufgabe (`<dataDir>/ticket-kinds.json`); kein Teil der Datenbank */
+  ticketKinds: TicketKinds;
   /** Uhr des Servers (in Tests einstellbar) */
   now: () => Date;
   /** Modell und Aufwand je Lauf (`<dataDir>/run-agent.json`) für die Laufkarte; kein Teil der Datenbank */
@@ -505,7 +509,9 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   });
   const review = new ReviewFeedbackIntake({ uow, trackers, dataDir: config.dataDir, now, log, ci, settings });
   const conflicts = new Conflicts({ uow, ci, settings, scm, log });
-  const branchNames = new BranchNames({ settings, dataDir: config.dataDir, log });
+  // Ticket-Typ setzen, wenn er fehlt (`tickets.setType`, Standard aus); Typen je Aufgabe in ticket-kinds.json
+  const ticketKinds = new TicketKinds({ settings, trackers, projectOf: (id) => storage.projects.get(id), audit, cache: new CapabilityCache({ log }), dataDir: config.dataDir, now, log });
+  const branchNames = new BranchNames({ settings, dataDir: config.dataDir, log, kindOf: (id) => ticketKinds.kindOf(id) });
   const staleBranch = new StaleBranch({ ci, settings, dataDir: config.dataDir, log, now });
   const pullRequests = new PullRequests({ uow, workflow, scm, config, log, reportError: (error, source) => reportError(error, source), ci, review, conflicts, stale: staleBranch, stats: reviewStats });
   // `decisions.record`/`decisions.path` je Projekt: gehen im claim an den Worker (Entscheidung 0021, Baustein B)
@@ -746,7 +752,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     log,
   });
   scheduler.setPlanVariantsSource(planVariants);
-  const worker = new WorkerService({ uow, branchNames, scheduler, planReviews, planVariants, learning, clarifications, runUsage, paused: isPaused, systemPaused: () => systemPause.isPaused(), outsideHours, allowedWorkers, taskPaused: (id) => taskPauses.isPaused(id), workflow, config, pullRequests, history, patches, ci, fixes: conflicts, decisions, agentOptions, runAgents, overrides: runOverrides, projectSkills, mcp, repos, mcpRuns, review: reviewAgent, now, log });
+  const worker = new WorkerService({ uow, branchNames, ticketKinds, scheduler, planReviews, planVariants, learning, clarifications, runUsage, paused: isPaused, systemPaused: () => systemPause.isPaused(), outsideHours, allowedWorkers, taskPaused: (id) => taskPauses.isPaused(id), workflow, config, pullRequests, history, patches, ci, fixes: conflicts, decisions, agentOptions, runAgents, overrides: runOverrides, projectSkills, mcp, repos, mcpRuns, review: reviewAgent, now, log });
   pullRequests.setWorker(worker);
   const ignoreLog = new DependencyIgnoreLog({ dataDir: config.dataDir, log });
   const tasks = new TaskService({ uow, workflow, worker, planReviews, scm, trackers, log, now, ignoreLog, pauses: taskPauses, archive: taskArchive, learning: learningEvents, stats: reviewStats, runOverrides, overrideAgentRole: (projectId, agentId) => agents.effectiveCached(projectId).find((a) => a.id === agentId && a.enabled)?.role, autoTriage: options.autoTriage ?? true });
@@ -884,6 +890,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     systemPause,
     workerMetrics,
     taskArchive,
+    ticketKinds,
     now,
     runAgents,
     runOverrides,
@@ -946,6 +953,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
       await intake.stop();
       await history.flush();
       await branchNames.flush();
+      await ticketKinds.flush();
       const closable = storage as StorageProvider & { close?: () => void };
       closable.close?.();
     },
