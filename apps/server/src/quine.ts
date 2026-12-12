@@ -15,6 +15,7 @@ import { AutoMerge } from "./auto-merge.js";
 import { StaleBranch } from "./stale-branch.js";
 import { RUN_RETENTION_DELAY_MS, RUN_RETENTION_INTERVAL_MS, RunRetention } from "./run-retention.js";
 import { PrunedStore } from "./run-files.js";
+import { RUN_STATE_PRUNE_DELAY_MS, RUN_STATE_PRUNE_INTERVAL_MS, RunStatePruner } from "./run-state-prune.js";
 import { WIP_CLEANUP_DELAY_MS, WIP_CLEANUP_INTERVAL_MS, WipCleanup } from "./wip-cleanup.js";
 import { CiRepair } from "./ci-repair.js";
 import { FlakyTests } from "./flaky-tests.js";
@@ -561,6 +562,22 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   const taskArchive = new TaskArchiveStore({ dataDir: config.dataDir, log, now });
   await taskArchive.load();
   await taskArchive.prune(async (id) => (await storage.tasks.get(id)) !== undefined);
+  // Dateien je Lauf (run-agent.json, run-usage.json) begrenzen: einmal kurz nach dem Start, dann täglich
+  const runStatePruner = new RunStatePruner({
+    files: [
+      { name: "run-agent.json", runIds: () => runAgents.runIds(), removeRuns: (ids) => runAgents.removeRuns(ids) },
+      { name: "run-usage.json", runIds: () => runUsage.runIds(), removeRuns: (ids) => runUsage.removeRuns(ids) },
+    ],
+    uow,
+    settings,
+    manual: (id) => taskArchive.get(id),
+    now,
+    log,
+    reportError: (error, source) => reportError(error, source),
+  });
+  const runRunStatePrune = (): void => void runStatePruner.run().catch((error: unknown) => reportError(error, "run-state-prune"));
+  timers.push(setTimeout(runRunStatePrune, RUN_STATE_PRUNE_DELAY_MS), setInterval(runRunStatePrune, RUN_STATE_PRUNE_INTERVAL_MS));
+  for (const t of timers) t.unref();
   scheduler.setIsTaskPaused((id) => taskPauses.isPaused(id));
   const allowedWorkers = (projectId: string): string[] => settings.allowedWorkers(projectId);
   scheduler.setAllowedWorkers(allowedWorkers);

@@ -283,3 +283,18 @@ describe("Zuordnung je Agent und Rolle", () => {
     expect(aggregateByAgent(runs, { from: start }).byAgent[0]).toMatchObject({ runs: 1, tokens: 2 });
   });
 });
+
+describe("RunUsage: runIds und removeRuns", () => {
+  it("entfernt Einträge, ignoriert unbekannte IDs, lässt andere stehen; Neustart liest den bereinigten Stand", async () => {
+    const dir = tempDir();
+    const u = make(dir);
+    for (const id of ["r1", "r2", "r3"]) await u.record(id, ctx, [usage({ tokens: 1 })]);
+    expect((await u.runIds()).sort()).toEqual(["r1", "r2", "r3"]);
+    expect(await u.removeRuns(new Set(["r1", "nix"]))).toBe(1);
+    expect(await u.removeRuns(new Set(["nix"]))).toBe(0);
+    const again = make(dir);
+    expect((await again.runIds()).sort()).toEqual(["r2", "r3"]);
+    expect(await again.get("r1")).toBeUndefined();
+    expect(await again.get("r2")).toBeDefined();
+  });
+});
