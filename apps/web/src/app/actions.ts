@@ -101,7 +101,8 @@ export async function taskControlAction(_prev: ActionState | undefined, form: Fo
         await api.ignoreDependency(taskId, text(form, "dependencyId"));
         break;
       case "approve":
-        await api.approvePlan(text(form, "planId"), comment ? { comment } : {});
+        // Freigabe einer anderen Variante der Planer (Entscheidung 0036 C): `variantId` ist die Plan-ID der Variante
+        await api.approvePlan(text(form, "planId"), { ...(comment ? { comment } : {}), ...(text(form, "variantId") === "" ? {} : { variantId: text(form, "variantId") }) });
         break;
       case "reject":
         if (comment === "") return { ok: false, error: await tr("actions.rejectNeedsComment") };
