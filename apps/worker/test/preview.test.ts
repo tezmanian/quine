@@ -278,3 +278,24 @@ describe("readCloneFile", () => {
     expect(await readCloneFile(root, "a/x.png", 3)).toBeUndefined();
   });
 });
+
+describe("collectArtifacts mit Vorschau-Bildern", () => {
+  it("Bilder zählen zuerst (Vorrang vor Berichten), auch ohne Muster; Bild mit Secret wird ausgelassen", async () => {
+    const { collectArtifacts } = await import("../src/artifacts.js");
+    const dir = mkdtempSync(join(tmpdir(), "quine-preview-ca-"));
+    mkdirSync(join(dir, "report"));
+    writeFileSync(join(dir, "report", "a.txt"), "bericht");
+    const extra = [
+      { path: "preview/after/01-a-desktop.png", data: PNG },
+      { path: "preview/after/02-b-desktop.png", data: Buffer.concat([PNG, Buffer.from("token-geheim-12345")]) },
+    ];
+    const only = await collectArtifacts({ dir, globs: [], extraFiles: extra, maxBytes: 1_000_000, maxFiles: 10, secrets: [{ name: "T", values: ["token-geheim-12345"] }] });
+    expect(only.files).toBe(1);
+    expect(only.omittedBySecret).toEqual([{ path: "preview/after/02-b-desktop.png", secret: "T" }]);
+    // Grenze: nur eine Datei erlaubt ⇒ das Bild gewinnt, der Bericht fällt weg
+    const limited = await collectArtifacts({ dir, globs: ["report/**"], extraFiles: [extra[0] as (typeof extra)[0]], maxBytes: 1_000_000, maxFiles: 1 });
+    expect(limited.files).toBe(1);
+    expect(limited.omittedByLimit).toBe(1);
+    expect(limited.zip?.includes(Buffer.from("preview/after/01-a-desktop.png"))).toBe(true);
+  });
+});

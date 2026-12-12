@@ -137,6 +137,8 @@ export interface CollectInput {
   maxFiles: number;
   /** Bekannte Secrets: Dateien mit einem Wert (in einer Form) werden ausgelassen */
   secrets?: readonly NamedSecret[];
+  /** Vom Worker erzeugte Dateien (Vorschau-Bilder): zählen zuerst, haben also Vorrang vor Berichten aus dem Klon */
+  extraFiles?: readonly { path: string; data: Buffer }[];
   log?: Logger;
 }
 
@@ -158,7 +160,8 @@ export interface CollectResult {
 export async function collectArtifacts(input: CollectInput): Promise<CollectResult> {
   const result: CollectResult = { zip: undefined, files: 0, bytes: 0, omittedByLimit: 0, omittedBySecret: [], omittedOther: 0, notices: [] };
   const patterns = input.globs.filter((g) => validateGlob(g) === null);
-  if (patterns.length === 0) return result;
+  const extra = input.extraFiles ?? [];
+  if (patterns.length === 0 && extra.length === 0) return result;
   const root = await realpath(input.dir);
   const split = patterns.map((g) => g.split("/"));
 
@@ -191,13 +194,31 @@ export async function collectArtifacts(input: CollectInput): Promise<CollectResu
       }
     }
   };
-  await walk([], 0);
+  if (patterns.length > 0) await walk([], 0);
   if (truncated) result.notices.push("Artefakte: Der Klon hat zu viele Einträge, die Suche wurde abgebrochen");
 
   // 2. Prüfen und lesen (sortiert, bei Erreichen der Grenze ist Schluss: der Rest wird nur gezählt)
   candidates.sort();
   const taken: { path: string; data: Buffer }[] = [];
   let limitHit = false;
+  // Dateien des Workers zuerst (Vorrang): gleiche Prüfung von Pfad, Grenzen und Secrets wie bei Dateien aus dem Klon
+  for (const file of extra) {
+    if (!validArtifactPath(file.path)) {
+      result.omittedOther++;
+      continue;
+    }
+    if (taken.length >= input.maxFiles || result.bytes + file.data.length > input.maxBytes) {
+      result.omittedByLimit++;
+      continue;
+    }
+    const hit = input.secrets && input.secrets.length > 0 ? findSecret(file.data, input.secrets) : undefined;
+    if (hit !== undefined) {
+      result.omittedBySecret.push({ path: file.path, secret: hit });
+      continue;
+    }
+    taken.push(file);
+    result.bytes += file.data.length;
+  }
   for (const path of candidates) {
     if (limitHit) {
       result.omittedByLimit++;

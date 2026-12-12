@@ -393,6 +393,20 @@ export class ServerApi {
     return ((res.json ?? {}) as { servers?: ResolvedMcpServer[] }).servers ?? [];
   }
 
+  /** Test-Konto der Vorschau aus dem Tresor des Projekts (`preview.loginSecret`); `undefined`, wenn keins eingestellt ist. Nie loggen. */
+  async previewLogin(jobId: string, lockToken: string): Promise<{ value: string } | undefined> {
+    const res = await this.request("POST", `/worker/jobs/${encodeURIComponent(jobId)}/preview-login`, { lockToken });
+    if (res.status === 204) return undefined;
+    return res.json as { value: string };
+  }
+
+  /** Bilder der Vorschau des Builds zu diesem Review-Job (nur Nachher-Bilder, Base64) und die Routen */
+  async previewImages(jobId: string, lockToken: string): Promise<{ routes: string[]; files: { path: string; base64: string }[] }> {
+    const res = await this.request("POST", `/worker/jobs/${encodeURIComponent(jobId)}/preview-images`, { lockToken });
+    if (res.status === 204) return { routes: [], files: [] };
+    return res.json as { routes: string[]; files: { path: string; base64: string }[] };
+  }
+
   /** Nächster Testaufruf eines MCP-Servers (mit aufgelösten Werten) oder `undefined` (204) */
   async claimMcpTest(): Promise<{ id: string; server: ResolvedMcpServer } | undefined> {
     const res = await this.request("POST", "/worker/mcp-tests/claim", {});

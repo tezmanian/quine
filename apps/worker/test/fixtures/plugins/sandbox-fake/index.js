@@ -23,6 +23,7 @@ export default function factory(ctx) {
   let counter = 0;
   const defaultExec = (cmd, id) => {
     const dir = state.clones[id];
+    if (cmd[0] === "node" && cmd[1] === "-e" && state.portDown) return { code: 1, stdout: "", stderr: "" }; // Port-Probe der Vorschau
     if (cmd.includes("--version")) return { code: 0, stdout: `${state.claudeVersion ?? "2.1.330"} (Claude Code)\n`, stderr: "" };
     if (cmd.includes("status") && state.gitStatusFails) return { code: 128, stdout: "", stderr: "fatal: kein Repo" };
     if (cmd.includes("status") && (state.gitStatus !== undefined || dir === undefined)) return { code: 0, stdout: state.gitStatus ?? " M src/a.ts\u0000", stderr: "" };
@@ -80,6 +81,11 @@ export default function factory(ctx) {
         // Der Worker startet selbst nichts; der Fake-Agent kann `ws.spawn` aufrufen, um die Umgebung zu prüfen, die der Wrapper mitgibt.
         spawn: (cmd, opts) => {
           (state.spawnCalls ??= []).push({ id, cmd, env: opts?.env });
+          // Der Test kann `spawn` selbst übernehmen (Vorschau: Server und Browser); `undefined` heißt: weiter wie sonst
+          if (state.spawn) {
+            const own = state.spawn(cmd, opts, id, state.clones[id]);
+            if (own) return own;
+          }
           // Prüfbefehl des Workers (bash -c): Der Test legt mit `state.checks` fest, was er ausgibt und wie er endet.
           if (cmd[0] === "bash" && state.checks) {
             const r = state.checks(opts?.timeoutMs);

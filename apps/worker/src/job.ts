@@ -6,6 +6,7 @@ import type { WorkerConfig } from "./config.js";
 import { MAX_CHANGED_FILES, SAFE_GIT, changedFiles, parsePorcelainZ } from "./git-status.js";
 import { createPatch, type GitBufferRunner } from "./patch.js";
 import { DEFAULT_ARTIFACT_MAX_BYTES, MAX_ARTIFACT_FILES, collectArtifacts } from "./artifacts.js";
+import { PREVIEW_MANIFEST, changedForPreview, resolveRoutes, runPreview, type PreviewSettings } from "./preview.js";
 import { Heartbeat, estimateLockMs } from "./heartbeat.js";
 import { lastLines, runChecks, type ChecksRun } from "./checks.js";
 import { runSetup } from "./setup.js";
@@ -42,7 +43,7 @@ export type JobOutcome =
   | { kind: "unreported"; error: string | undefined };
 
 export interface JobDeps {
-  api: Pick<ServerApi, "events" | "heartbeat" | "complete" | "fail" | "patch"> & Partial<Pick<ServerApi, "reportSkills" | "mcpServers" | "fetchSkill" | "artifacts">>;
+  api: Pick<ServerApi, "events" | "heartbeat" | "complete" | "fail" | "patch"> & Partial<Pick<ServerApi, "reportSkills" | "mcpServers" | "fetchSkill" | "artifacts" | "previewLogin" | "previewImages">>;
   agent: AgentAdapter;
   sandbox: SandboxProvider;
   config: Pick<WorkerConfig, "eventRetries" | "eventRetryDelayMs" | "heartbeatMs" | "model" | "effort" | "gitAuthorName" | "gitAuthorEmail" | "patchMaxBytes"> & Partial<Pick<WorkerConfig, "artifactMaxBytes">>;
@@ -91,6 +92,8 @@ export interface JobDeps {
   skillPaths?: () => string[];
   /** `artifacts.paths` des Projekts (nur build); ohne Angabe oder ohne Muster wird nichts gesammelt */
   artifactGlobs?: () => { globs: string[]; error?: string };
+  /** `preview.*` des Projekts (nur build); ohne Angabe: aus; wird beim Speichern der Artefakte gelesen */
+  preview?: () => PreviewSettings;
   /** Ordner für die Host-Klone weiterer Repos (Entscheidung 0039), Standard: Temp-Ordner. Muss unter `writableMountRoots` des Sandbox-Plugins liegen. */
   extraReposDir?: string;
 }
@@ -187,6 +190,8 @@ export class JobRun {
   private auth: Record<string, string> = {};
   /** Zugangsdaten der weiteren Repos (nur für den Klon auf dem Host; nie in den Container, nie ins Log) */
   private extraAuth: Record<string, string>[] = [];
+  /** Test-Konto der Vorschau (nur zum Entschärfen von Log und Dateien) */
+  private previewSecrets: NamedSecret[] = [];
   /** Repos des Projekts bei Mehr-Repo-Projekten (Entscheidung 0039); sonst `undefined` und alles wie bisher */
   private repos: readonly RepoInfo[] | undefined;
   /** Host-Klone der weiteren Repos: Repo-ID → Ordner; `extraRoot` ist ihr gemeinsamer Ordner (wird am Ende gelöscht) */
@@ -1407,13 +1412,16 @@ export class JobRun {
   private async saveArtifacts(ws: (Workspace & { id: string }) | undefined): Promise<void> {
     const dir = ws?.hostPath;
     if (this.result.claim.run.phase !== "build" || dir === undefined || dir === "") return;
-    const setting = this.deps.artifactGlobs?.();
+    const previewSettings = this.deps.preview?.();
+    const previewOn = previewSettings?.enabled === true;
+    const setting = this.deps.artifactGlobs?.() ?? (previewOn ? { globs: [] } : undefined);
     if (!setting) return;
     if (setting.error !== undefined) {
       this.sender.push({ type: "message", text: `Artefakte nicht gesammelt: ${setting.error}` });
-      return;
+      if (!previewOn) return;
+      setting.globs = [];
     }
-    if (setting.globs.length === 0 || !this.deps.api.artifacts) return;
+    if ((setting.globs.length === 0 && !previewOn) || !this.deps.api.artifacts) return;
     if (this.cancelledByServer() !== undefined || this.limit) return;
     const state = { abandoned: false };
     const notice = (text: string): void => {
@@ -1421,9 +1429,11 @@ export class JobRun {
     };
     const api = this.deps.api.artifacts.bind(this.deps.api);
     const work = (async (): Promise<void> => {
+      const preview = previewOn && previewSettings && ws ? await this.makePreview(ws, previewSettings, notice) : undefined;
       const collected = await collectArtifacts({
         dir,
         globs: setting.globs,
+        ...(preview ? { extraFiles: preview } : {}),
         maxBytes: this.deps.config.artifactMaxBytes ?? DEFAULT_ARTIFACT_MAX_BYTES,
         maxFiles: MAX_ARTIFACT_FILES,
         secrets: this.allSecrets(),
@@ -1457,6 +1467,55 @@ export class JobRun {
       await Promise.race([work, timeout]);
     } finally {
       clearTimeout(timer);
+    }
+  }
+
+  /**
+   * Vorschau je PR (`preview.*`): Routen aus den geänderten Dateien, Server und Browser in der Sandbox, Bilder und Manifest als
+   * zusätzliche Dateien für den Satz der Artefakte. Jeder Fehler ergibt nur einen Hinweis; das Ergebnis des Laufs bleibt unverändert.
+   */
+  private async makePreview(ws: Workspace & { id: string }, settings: PreviewSettings, notice: (text: string) => void): Promise<{ path: string; data: Buffer }[] | undefined> {
+    try {
+      for (const text of settings.notices) notice(`Vorschau: ${text}`);
+      if (this.cancelReason !== undefined || this.limit) return undefined;
+      if (settings.command === "") {
+        notice("Vorschau nicht erstellt: preview.command ist leer");
+        return undefined;
+      }
+      const changed = await changedForPreview(ws);
+      const { routes, dropped } = resolveRoutes(settings.rules, changed);
+      if (routes.length === 0) {
+        notice("Vorschau übersprungen: keine geänderte Datei passt zu einer Route");
+        return undefined;
+      }
+      if (dropped > 0) notice(`Vorschau: ${dropped} Routen über der Grenze werden übergangen`);
+      let login: { user: string; password: string } | undefined;
+      if (settings.loginSecret !== "") {
+        const got = await this.deps.api.previewLogin?.(this.jobId, this.lockToken).catch(() => undefined);
+        const sep = got ? got.value.indexOf(":") : -1;
+        if (got && sep > 0) {
+          login = { user: got.value.slice(0, sep), password: got.value.slice(sep + 1) };
+          this.previewSecrets.push({ name: "preview.loginSecret", values: [got.value, login.password] });
+        } else notice("Vorschau: Das Test-Konto ist nicht verfügbar (erwartet Benutzer:Passwort im Tresor); ohne Anmeldung");
+      }
+      notice(`Vorschau: ${routes.length} ${routes.length === 1 ? "Route" : "Routen"} (${routes.join(", ")})`);
+      const prepare = this.deps.setup?.().command ?? "";
+      const result = await runPreview({
+        ws,
+        settings,
+        routes,
+        ...(login ? { login } : {}),
+        ...(prepare.trim() !== "" ? { prepareBaseline: prepare } : {}),
+        notice: (text) => notice(this.scrub(text)),
+        scrub: (text) => this.scrub(text),
+        signal: this.abortChecks.signal,
+      });
+      if (result.files.length === 0) return undefined;
+      return [...result.files, { path: PREVIEW_MANIFEST, data: Buffer.from(JSON.stringify(result.manifest, null, 2)) }];
+    } catch (error) {
+      this.deps.log.warn("Vorschau fehlgeschlagen", { runId: this.runId, message: this.scrub(firstLine(describeError(error))) });
+      notice("Vorschau fehlgeschlagen");
+      return undefined;
     }
   }
 
@@ -1498,7 +1557,7 @@ export class JobRun {
 
   /** Alle bekannten Secrets dieses Jobs: die des Workers plus die Zugangsdaten aus `gitAuth` (Namen = Namen der Umgebungsvariablen). */
   private allSecrets(): NamedSecret[] {
-    return mergeSecrets(authSecrets(this.auth), ...this.extraAuth.map((a) => authSecrets(a)), this.deps.knownSecrets ?? [], this.mcp.secrets);
+    return mergeSecrets(authSecrets(this.auth), ...this.extraAuth.map((a) => authSecrets(a)), this.deps.knownSecrets ?? [], this.mcp.secrets, this.previewSecrets);
   }
 
   /** Allowlist dieses Laufs: nur Einträge, die die Sandbox annimmt */
