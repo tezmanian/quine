@@ -10,3 +10,4 @@ export * from "./workflow.js";
 export * from "./plugin-host.js";
 export * from "./template.js";
 export * from "./branch-name.js";
+export * from "./codeowners.js";
