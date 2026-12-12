@@ -61,14 +61,23 @@ export interface RunAgentEntry {
   role?: AgentRoleId;
   agentId?: string;
   hash?: string;
+  /** Abweichung nur für diesen Lauf (Wiederholen/Nachbessern mit anderem Agenten, Modell oder Aufwand); `from` = Standard, der sonst gegolten hätte */
+  override?: RunAgentOverride;
 }
-export const toRunAgentEntry = (options: AgentOptions, projectId?: string): RunAgentEntry => ({
+export interface RunAgentOverride {
+  agentId?: string;
+  model?: string;
+  effort?: (typeof EFFORTS)[number];
+  from: { agentId?: string; model?: string; effort?: (typeof EFFORTS)[number] };
+}
+export const toRunAgentEntry = (options: AgentOptions, projectId?: string, override?: RunAgentOverride): RunAgentEntry => ({
   ...(options.model === undefined ? {} : { model: options.model }),
   ...(options.effort === undefined ? {} : { effort: options.effort }),
   ...(projectId === undefined || options.agentId === undefined ? {} : { projectId }),
   ...(options.agentId === undefined ? {} : { agentId: options.agentId }),
   ...(options.role === undefined || options.agentId === undefined ? {} : { role: options.role }),
   ...(options.hash === undefined ? {} : { hash: options.hash }),
+  ...(override === undefined ? {} : { override }),
 });
 
 /** Baut `AgentOptions` aus Rohwerten; leere oder ungültige Werte entfallen. */
@@ -86,6 +95,14 @@ const entrySchema = z.object({
   role: z.enum(AGENT_ROLE_IDS).optional(),
   agentId: z.string().max(40).optional(),
   hash: z.string().max(64).optional(),
+  override: z
+    .object({
+      agentId: z.string().max(40).optional(),
+      model: z.string().max(128).optional(),
+      effort: z.enum(EFFORTS).optional(),
+      from: z.object({ agentId: z.string().max(40).optional(), model: z.string().max(128).optional(), effort: z.enum(EFFORTS).optional() }).default({}),
+    })
+    .optional(),
 });
 // Version 1 (nur Modell und Aufwand) bleibt lesbar; geschrieben wird Version 2
 const stateSchema = z.object({ version: z.union([z.literal(1), z.literal(2)]).default(2), runs: z.record(entrySchema).default({}) }).transform((s) => ({ version: 2 as const, runs: s.runs }));

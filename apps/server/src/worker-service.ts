@@ -1,7 +1,8 @@
 import { z } from "zod";
 import type { ProjectSkills, SkillsReport } from "./project-skills.js";
 import type { AgentEvent, Id, Job, Logger, Plan, Project, Run, StorageProvider, Task } from "@quine/plugin-sdk";
-import { toRunAgentEntry, type AgentOptions, type RoleKind, type RunAgentStore } from "./agent-options.js";
+import { toRunAgentEntry, type AgentOptions, type RoleKind, type RunAgentOverride, type RunAgentStore } from "./agent-options.js";
+import type { RunOverrideStore } from "./run-override.js";
 import { fixSchema, type CiRepair, type Fix } from "./ci-repair.js";
 import type { Conflicts } from "./conflicts.js";
 import type { ServerConfig } from "./config.js";
@@ -206,9 +207,11 @@ export interface WorkerServiceDeps {
   /** Wirksame `decisions.record`/`decisions.path` des Projekts; ohne: aus und `docs/decisions` */
   decisions?: (projectId: Id) => DecisionsSettings;
   /** Wirksames Modell und Aufwand für Projekt und Phase des Jobs; ohne: leer (Standard des Agents bzw. des Workers) */
-  agentOptions?: (projectId: Id, phase: Run["phase"] | "learner", kind?: RoleKind, index?: number) => AgentOptions;
-  /** Merkt Modell und Aufwand je Lauf für die Laufkarte; ohne: nichts */
-  runAgents?: Pick<RunAgentStore, "set">;
+  agentOptions?: (projectId: Id, phase: Run["phase"] | "learner", kind?: RoleKind, index?: number, agentId?: string) => AgentOptions;
+  /** Merkt Modell und Aufwand je Lauf für die Laufkarte; ohne: nichts. `get`: Abweichung eines fortgesetzten Laufs beibehalten */
+  runAgents?: Pick<RunAgentStore, "set"> & Partial<Pick<RunAgentStore, "get">>;
+  /** Abweichung nur für den nächsten plan-/build-Lauf einer Aufgabe (Wiederholen/Nachbessern); ohne: keine */
+  overrides?: Pick<RunOverrideStore, "take">;
   /** Merkt die vom Worker gemeldeten Skills je Projekt (nur Datei im dataDir); ohne: die Meldung wird angenommen und verworfen */
   projectSkills?: Pick<ProjectSkills, "set">;
   /** Review-Agent (Entscheidung 0022, Baustein C); ohne: keine review-Jobs, keine Reaktion auf geöffnete PRs */
@@ -276,7 +279,8 @@ export class WorkerService {
       if (step.kind === "none") return undefined;
       if (step.kind === "again") continue;
       this.jobByRun.set(step.result.run.id, step.result.job.id);
-      await this.deps.runAgents?.set(step.result.run.id, toRunAgentEntry(step.result.agentOptions, step.result.project.id)).catch((error: unknown) => this.deps.log.warn("run-agent.json: Modell des Laufs konnte nicht gemerkt werden", { message: error instanceof Error ? error.message : String(error) }));
+      const override = await this.applyOverride(step.result);
+      await this.deps.runAgents?.set(step.result.run.id, toRunAgentEntry(step.result.agentOptions, step.result.project.id, override)).catch((error: unknown) => this.deps.log.warn("run-agent.json: Modell des Laufs konnte nicht gemerkt werden", { message: error instanceof Error ? error.message : String(error) }));
       const fix = step.result.fix;
       // Der Job hat den Auftrag im Payload: ihn jetzt aus ci.json räumen (idempotent über die Nummer des Versuchs).
       const review = step.result.review;
@@ -297,6 +301,50 @@ export class WorkerService {
     }
     this.deps.log.warn("claim: zu viele verworfene Jobs in Folge, Abbruch");
     return undefined;
+  }
+
+  /**
+   * Abweichung für diesen Lauf (Entscheidung 0036, „Wiederholen mit anderem Agenten oder Modell“): gilt nur für plan- und build-Läufe
+   * ohne CI-/Konflikt-Reparatur, wird erst nach dem Commit des Claims verbraucht und ändert `result.agentOptions`. Wird ein Lauf
+   * fortgesetzt (Limit-Pause, abgelaufene Sperre), gilt die Abweichung seines Eintrags weiter. Gibt den Vermerk für `run-agent.json` zurück.
+   */
+  private async applyOverride(result: ClaimResult): Promise<RunAgentOverride | undefined> {
+    const phase = result.run.phase;
+    if (phase !== "plan" && phase !== "build") return undefined;
+    if (result.fix?.kind === "ci" || result.fix?.kind === "conflict") return undefined;
+    const previous = this.deps.runAgents?.get?.(result.run.id).override;
+    let wanted: { agentId?: string | undefined; model?: string | undefined; effort?: AgentOptions["effort"] } | undefined = previous;
+    if (!wanted && this.deps.overrides) {
+      wanted = await this.deps.overrides.take(result.task.id).catch((error: unknown) => {
+        this.deps.log.warn("run-override.json: Abweichung konnte nicht verbraucht werden", { message: error instanceof Error ? error.message : String(error) });
+        return undefined;
+      });
+    }
+    if (!wanted) return undefined;
+    const standard = result.agentOptions;
+    let next: AgentOptions = standard;
+    if (wanted.agentId !== undefined && wanted.agentId !== standard.agentId) {
+      // Nur ein aktiver Agent der Rolle dieses Jobs gilt; sonst bleibt der Standard-Agent
+      const alt = this.deps.agentOptions?.(result.project.id, phase, undefined, undefined, wanted.agentId);
+      if (alt?.agentId === wanted.agentId) next = alt;
+    }
+    if (wanted.model !== undefined) next = { ...next, model: wanted.model };
+    if (wanted.effort !== undefined) next = { ...next, effort: wanted.effort };
+    const differs = {
+      ...(next.agentId !== standard.agentId && next.agentId !== undefined ? { agentId: next.agentId } : {}),
+      ...(next.model !== standard.model && next.model !== undefined ? { model: next.model } : {}),
+      ...(next.effort !== standard.effort && next.effort !== undefined ? { effort: next.effort } : {}),
+    };
+    if (Object.keys(differs).length === 0) return undefined;
+    result.agentOptions = next;
+    return {
+      ...differs,
+      from: {
+        ...(standard.agentId === undefined ? {} : { agentId: standard.agentId }),
+        ...(standard.model === undefined ? {} : { model: standard.model }),
+        ...(standard.effort === undefined ? {} : { effort: standard.effort }),
+      },
+    };
   }
 
   private parseKinds(kinds: readonly string[] | undefined): JobKind[] {
