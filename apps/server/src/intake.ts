@@ -263,6 +263,8 @@ export interface IntakeDeps {
   identities?: Pick<TicketIdentities, "resolve" | "applies">;
   /** Audit-Log: Entscheidungen per Label im Ticket (Akteur `ticket`); ohne: kein Eintrag */
   audit?: Pick<AuditLog, "record">;
+  /** Nach der Rückmeldung eines Statuswechsels (Label, Kommentare): nativen Ticket-Status abgleichen (`TicketStatusSync`); ein Fehler blockiert nichts und wird gedrosselt gemeldet */
+  afterStatus?: (taskId: Id, status: TaskStatus) => Promise<unknown>;
   /** Abbruch durch `/quine abbrechen` im Ticket */
   cancelTask?: (taskId: Id, reason: string) => Promise<unknown>;
   /** Trefferquote der Reviews (Entscheidung 0033): neues Fix-Ticket mit Verweis auf einen kürzlich gemergten PR; ohne: nichts */
@@ -1447,6 +1449,13 @@ export class Intake {
     await this.queueExtras(task, status, state, this.deps.trackers.get(project.trackerPlugin));
     await this.save();
     await this.flush();
+    if (this.deps.afterStatus) {
+      try {
+        await this.deps.afterStatus(taskId, status);
+      } catch (error) {
+        this.reportThrottled(`ticket-status:${taskId}`, error);
+      }
+    }
   }
 
   /** Gibt es zum Ticket der Aufgabe eine jüngere Aufgabe (Neuannahme)? Dann gehen Rückmeldungen der älteren nicht mehr ans Ticket. */

@@ -19,6 +19,7 @@ listIssueTypes?(project: string): Promise<{ name: string }[]>;
 setIssueType?(externalId: string, name: string): Promise<void>;
 listNativeStatuses?(project: string): Promise<{ name: string; category?: string }[]>;
 setNativeStatus?(externalId: string, nameOrCategory: string): Promise<void>;
+getNativeStatus?(externalId: string): Promise<{ name: string; category?: string } | undefined>; // Ticket-Status-Abgleich (`ticket-status-sync.ts`)
 ```
 
 ## Semantik
