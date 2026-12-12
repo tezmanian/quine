@@ -4,7 +4,7 @@ import { REGISTRY, type IntSettingDef, type SettingsService } from "./settings.j
 import type { UnitOfWork } from "./unit.js";
 
 /**
- * Aufbewahrung der Lauf-Dateien: Verlauf (`runs/<id>.jsonl`), Patch (`runs/<id>/changes.patch`) und Dateieintrag (`run-agent.json`).
+ * Aufbewahrung der Lauf-Dateien: Verlauf (`runs/<id>.jsonl`), Patch (`runs/<id>/changes.patch`), Artefakte (`runs/<id>/artifacts/`) und Dateieintrag (`run-agent.json`).
  *
  * Einmal kurz nach dem Start und dann alle 24 Stunden (Sache von `quine.ts`) löscht `run` die Dateien von Läufen,
  *  - deren Aufgabe `done`/`cancelled`/`rejected` ist, nach `runs.retentionDays` Tagen seit dem Statuswechsel (`updatedAt`);

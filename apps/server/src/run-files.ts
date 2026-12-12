@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import type { Dirent } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Id, Logger } from "@quine/plugin-sdk";
@@ -15,7 +15,7 @@ export const RUN_ID = /^[A-Za-z0-9_-]{1,100}$/;
 
 /** Eine Dateiart je Lauf, die beim Löschen mit entfernt wird. `remove` meldet, ob es etwas zu löschen gab. Wirft nie bei „fehlt“. */
 export interface RunFileKind {
-  name: "history" | "patch" | "agent" | (string & {});
+  name: "history" | "patch" | "agent" | "artifacts" | (string & {});
   remove(runId: Id): Promise<boolean>;
 }
 
@@ -28,6 +28,8 @@ export interface PrunedEntry {
   history: boolean;
   /** Es gab einen Patch, der gelöscht wurde */
   patch: boolean;
+  /** Es gab Artefakte, die gelöscht wurden (fehlt in alten Dateien = `false`) */
+  artifacts?: boolean;
 }
 
 /** Marker „Verlauf gelöscht“: `<dataDir>/runs-pruned.json` (`{ [runId]: PrunedEntry }`), atomar geschrieben; kaputt = leer. */
@@ -128,6 +130,10 @@ export async function scanRunFiles(dataDir: string): Promise<Map<Id, RunFileUsag
       const inner = await readdir(dir, { withFileTypes: true }).catch(() => []);
       add(entry.name, 0, 0);
       for (const f of inner) {
+        if (f.isDirectory() && f.name === "artifacts") {
+          await addArtifacts(join(dir, f.name), (bytes, mtimeMs) => add(entry.name, bytes, mtimeMs));
+          continue;
+        }
         if (!f.isFile()) continue;
         const info = await stat(join(dir, f.name)).catch(() => undefined);
         if (info) add(entry.name, info.size, info.mtimeMs);
@@ -135,6 +141,25 @@ export async function scanRunFiles(dataDir: string): Promise<Map<Id, RunFileUsag
     }
   }
   return result;
+}
+
+/** Größe des Ordners `artifacts/` (nur reguläre Dateien, keine Symlinks, nie über Ordner-Symlinks hinweg); Tiefe und Menge begrenzt. */
+async function addArtifacts(root: string, add: (bytes: number, mtimeMs: number) => void): Promise<void> {
+  let budget = 10_000;
+  const walk = async (dir: string, depth: number): Promise<void> => {
+    if (depth > 40) return;
+    const names = await readdir(dir, { withFileTypes: true }).catch(() => []);
+    for (const f of names) {
+      if (budget-- <= 0) return;
+      if (f.isSymbolicLink()) continue;
+      if (f.isDirectory()) await walk(join(dir, f.name), depth + 1);
+      else if (f.isFile()) {
+        const info = await lstat(join(dir, f.name)).catch(() => undefined);
+        if (info?.isFile()) add(info.size, info.mtimeMs);
+      }
+    }
+  };
+  await walk(root, 0);
 }
 
 /** Gesamtgröße der Lauf-Dateien in Bytes. */
@@ -149,6 +174,7 @@ export interface DeleteResult {
   deleted: boolean;
   history: boolean;
   patch: boolean;
+  artifacts: boolean;
 }
 
 /**
@@ -156,7 +182,7 @@ export interface DeleteResult {
  * geworfen) und merkt „gelöscht“ in `pruned`. Ungültige IDs tun nichts.
  */
 export async function deleteRunFiles(runId: Id, kinds: readonly RunFileKind[], pruned: Pick<PrunedStore, "set">, reason: PruneReason, now: () => Date): Promise<DeleteResult> {
-  const result: DeleteResult = { deleted: false, history: false, patch: false };
+  const result: DeleteResult = { deleted: false, history: false, patch: false, artifacts: false };
   if (!RUN_ID.test(runId)) return result;
   let failure: unknown;
   for (const kind of kinds) {
@@ -165,12 +191,13 @@ export async function deleteRunFiles(runId: Id, kinds: readonly RunFileKind[], p
         result.deleted = true;
         if (kind.name === "history") result.history = true;
         if (kind.name === "patch") result.patch = true;
+        if (kind.name === "artifacts") result.artifacts = true;
       }
     } catch (error) {
       failure ??= error;
     }
   }
-  if (result.history || result.patch) await pruned.set(runId, { at: now().toISOString(), reason, history: result.history, patch: result.patch });
+  if (result.history || result.patch || result.artifacts) await pruned.set(runId, { at: now().toISOString(), reason, history: result.history, patch: result.patch, ...(result.artifacts ? { artifacts: true } : {}) });
   if (failure !== undefined) throw failure;
   return result;
 }
