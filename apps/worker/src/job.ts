@@ -16,7 +16,7 @@ import { proposeLearnings } from "./learnings-push.js";
 import { ANSWERS_FILE, LEARNINGS_RESULT_FILE, MAX_ANSWERS_BYTES, answererPrompt, learnerPrompt, MAX_REPO_PROMPT_BYTES, NEEDS_PLAN_FILE, PLAN_FILE, PLAN_REVIEW_FILE, PROMPTS_DIR, QUESTIONS_FILE, REVIEW_FILE, checklistProblem, checksFixPrompt, conflictPrompt, criticAssignment, neutralizeData, planReviewReport, planReviewSchema, planSchema, promptFor, reviewReport, reviewSchema, repoPromptPath, type PlanResult, type PromptRole, type RoleParts, type SetupState } from "./prompts.js";
 import { finishMerge, startMerge, type MergeEnv, type MergeStart } from "./merge.js";
 import { PushError, PushRejectedError, SAFE_GIT_ARGS, assertCloneConfig, baseGitEnv, commitAndPush, runGit, scrubSecrets, type GitRunner } from "./push.js";
-import { allowlistFor, describeServers, isNonPublicHost, secretsOfServers, toAgentServers, type ResolvedMcpServer } from "./mcp-run.js";
+import { allowlistWithSkipped, describeServers, describeSkipped, isNonPublicHost, secretsOfServers, toAgentServers, type ResolvedMcpServer } from "./mcp-run.js";
 import { authSecrets, mergeSecrets, type NamedSecret, type SecretPatternMode } from "./secrets.js";
 import { EventSender, type CancelReason } from "./sender.js";
 import { GitQueue, Snapshotter } from "./snapshot.js";
@@ -287,7 +287,7 @@ export class JobRun {
           repoUrl,
           branch: branchFor(task.id),
           // bisherige Allowlist plus die Hosts der zugeordneten, aktiven MCP-Server; gilt nur für diesen Lauf
-          networkAllow: allowlistFor(this.deps.networkAllow, this.mcp.servers),
+          networkAllow: this.mcpAllow(),
           gitEnv: this.auth,
         });
       ws = await (this.deps.sandboxes ? this.deps.sandboxes.track(createWorkspace) : createWorkspace());
@@ -1118,6 +1118,11 @@ export class JobRun {
     return mergeSecrets(authSecrets(this.auth), this.deps.knownSecrets ?? [], this.mcp.secrets);
   }
 
+  /** Allowlist dieses Laufs: nur Einträge, die die Sandbox annimmt */
+  private mcpAllow(): string[] {
+    return allowlistWithSkipped(this.deps.networkAllow, this.mcp.servers).allow;
+  }
+
   /**
    * Holt die MCP-Server dieses Laufs (einmal; der Server gibt Geheimnisse nur so ab). Scheitert der Abruf, läuft der Lauf ohne MCP-Server
    * (fail closed: auch ohne ihre Hosts in der Allowlist). Private Ziele ohne interne Markierung werden nochmals verworfen.
@@ -1142,6 +1147,8 @@ export class JobRun {
       });
       this.mcp = { servers, task: toAgentServers(servers), secrets: secretsOfServers(servers) };
       this.sender.push({ type: "message", text: describeServers(servers.map((s) => ({ id: s.id, kind: s.kind, tools: s.tools, network: s.network }))) });
+      // Hosts, die die Sandbox nicht annimmt (IP, localhost, Name ohne Domain), fallen aus der Allowlist; der Lauf startet trotzdem
+      for (const text of describeSkipped(allowlistWithSkipped(this.deps.networkAllow, servers).skipped)) this.sender.push({ type: "message", text });
     } catch (error) {
       this.sender.push({ type: "message", text: `MCP-Server nicht verfügbar, der Lauf geht ohne sie weiter: ${firstLine(this.scrub(describeError(error)), 200)}` });
     }

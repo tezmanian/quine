@@ -25,7 +25,8 @@ describe("Adressprüfung für MCP-Server", () => {
 
   it("mit interner Markierung durch den Admin erlaubt", () => {
     expect(checkNetwork(["10.0.0.5", "localhost"], { internal: false })).toHaveLength(2);
-    expect(checkNetwork(["10.0.0.5", "localhost", "wiki.corp"], { internal: true })).toEqual([]);
+    expect(checkNetwork(["wiki.corp"], { internal: true })).toEqual([]);
+    expect(checkNetwork(["10.0.0.5", "localhost", "wiki", "8.8.8.8"], { internal: true })).toHaveLength(4);
     expect(checkNetwork(["quine.example.org"], { internal: true, quineHosts: ["quine.example.org"] })).toEqual([]);
     expect(checkNetwork(["quine.example.org"], { internal: false, quineHosts: ["quine.example.org"] })).toHaveLength(1);
   });

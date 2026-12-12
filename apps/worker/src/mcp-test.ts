@@ -1,6 +1,6 @@
 import type { AgentAdapter, Logger, SandboxProvider, Workspace } from "@quine/plugin-sdk";
 import type { ServerApi } from "./api.js";
-import { allowlistFor, secretsOfServers, toAgentServers, type ResolvedMcpServer } from "./mcp-run.js";
+import { allowlistWithSkipped, describeSkipped, secretsOfServers, toAgentServers, type ResolvedMcpServer } from "./mcp-run.js";
 import { makeProbeRepo } from "./probe.js";
 import { scrubSecrets } from "./push.js";
 
@@ -47,6 +47,9 @@ export async function runMcpTest(options: {
   const clean = (text: string): string => scrubSecrets(text, values).replace(/\s+/g, " ").slice(0, 300);
   const started = Date.now();
   const remaining = (): number => Math.max(1, total - (Date.now() - started));
+  // Hosts, die die Sandbox nicht annimmt (IP, localhost, Name ohne Domain), fallen heraus und erscheinen als Warnung statt als Sandbox-Fehler
+  const { allow, skipped } = allowlistWithSkipped([], [server]);
+  const warnings = describeSkipped(skipped);
   let result: ToolList;
   let sandboxId: string | undefined;
   let creating: ReturnType<SandboxProvider["create"]> | undefined;
@@ -57,7 +60,7 @@ export async function runMcpTest(options: {
     if (spec === undefined) throw new Error("Der Server ist unvollständig");
     const { tools: _tools, ...bare } = spec;
     repo = await makeProbeRepo(options.probeDir);
-    creating = sandbox.create({ repoUrl: repo.path, branch: "quine/mcp-test", networkAllow: allowlistFor([], [server]) }).then((ws) => {
+    creating = sandbox.create({ repoUrl: repo.path, branch: "quine/mcp-test", networkAllow: allow }).then((ws) => {
       sandboxId = ws.id;
       return ws;
     });
@@ -74,7 +77,7 @@ export async function runMcpTest(options: {
     else if (creating) void creating.then((ws) => sandbox.destroy(ws.id)).catch(() => undefined);
     repo?.remove();
   }
-  const body = result.ok ? { ok: true, tools: result.tools } : { ok: false, error: clean(result.error) };
+  const body = { ...(result.ok ? { ok: true, tools: result.tools } : { ok: false, error: clean(result.error) }), ...(warnings.length > 0 ? { warnings } : {}) };
   log.info("MCP-Testaufruf beendet", { server: server.id, ok: body.ok, tools: result.ok ? result.tools.length : undefined });
   await api.reportMcpTest(request.id, body).catch((e: unknown) => log.warn("Ergebnis des MCP-Testaufrufs konnte nicht gemeldet werden", { message: clean(e instanceof Error ? e.message : String(e)) }));
   return true;

@@ -174,6 +174,7 @@ const testResultBody = z
     ok: z.boolean(),
     tools: z.array(z.object({ name: z.string().max(200), readOnly: z.boolean() }).strict()).max(500).optional(),
     error: z.string().max(1000).optional(),
+    warnings: z.array(z.string().max(500)).max(20).optional(),
   })
   .strict();
 

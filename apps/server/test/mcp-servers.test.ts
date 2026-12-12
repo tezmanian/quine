@@ -46,7 +46,8 @@ describe("MCP-Server: Schema und Prüfung", () => {
     expect(http({ url: "https://user:pw@mcp.example.org/x" }).join()).toMatch(/Zugangsdaten/);
     expect(http({ url: "https://mcp.example.org/x?token=abc12345678" }).join()).toMatch(/Zugangsdaten/);
     expect(http({ url: "https://10.0.0.1/x", network: ["10.0.0.1"] }).join()).toMatch(/intern/);
-    expect(http({ url: "http://10.0.0.1/x", network: ["10.0.0.1"], internal: true })).toEqual([]);
+    expect(http({ url: "http://10.0.0.1/x", network: ["10.0.0.1"], internal: true }).join()).toMatch(/Sandbox/);
+    expect(http({ url: "http://wiki.corp/x", network: ["wiki.corp"], internal: true })).toEqual([]);
   });
 
   it("Klartext-Token in headers/env und Argumenten abgewiesen, secret:-Verweise erlaubt", () => {
@@ -131,9 +132,13 @@ describe("/api: MCP-Server je Projekt", () => {
     // ersetzen geht weiter
     expect((await h.api("PUT", `/api/projects/${p.id}/mcp-servers/s0`, { name: "S2", kind: "stdio", command: "uvx" })).status).toBe(200);
     await h.api("DELETE", `/api/projects/${p.id}/mcp-servers/s9`);
-    const priv = { name: "Wiki", kind: "http", url: "https://10.1.2.3/mcp", network: ["10.1.2.3"] };
+    const priv = { name: "Wiki", kind: "http", url: "https://wiki.corp/mcp", network: ["wiki.corp"] };
     expect((await h.api("PUT", `/api/projects/${p.id}/mcp-servers/wiki`, priv)).status).toBe(400);
     expect((await h.api("PUT", `/api/projects/${p.id}/mcp-servers/wiki`, { ...priv, internal: true })).status).toBe(200);
+    // IP und localhost kann die Sandbox nicht freigeben: auch als intern markiert abgewiesen
+    const ip = await h.api<Err>("PUT", `/api/projects/${p.id}/mcp-servers/ip`, { ...priv, url: "https://10.1.2.3/mcp", network: ["10.1.2.3"], internal: true });
+    expect(ip.status).toBe(400);
+    expect(JSON.stringify(ip.json)).toContain("Sandbox");
     const self = { name: "Q", kind: "http", url: "https://quine.example.org/mcp", network: ["quine.example.org"] };
     expect((await h.api("PUT", `/api/projects/${p.id}/mcp-servers/q`, self)).status).toBe(400);
     expect((await h.api("PUT", `/api/projects/${p.id}/mcp-servers/q`, { ...self, network: ["quine.example.org"], url: "https://[::ffff:7f00:1]/" })).status).toBe(400);
@@ -196,7 +201,7 @@ describe("Allowlist je Lauf und Abgabe an den Worker", () => {
       s({ id: "d", network: ["10.0.0.1"] }),
       s({ id: "e", network: ["10.0.0.2"], internal: true }),
     ]);
-    expect(hosts.sort()).toEqual(["*.cdn.a.com", "10.0.0.2", "api.a.com", "b.example.org"]);
+    expect(hosts.sort()).toEqual(["*.cdn.a.com", "api.a.com", "b.example.org"]); // die intern markierte IP kann die Sandbox nicht freigeben
   });
 
   async function claimBuild(h: Harness, projectId: string, mcpServers: string[]): Promise<ClaimResult> {

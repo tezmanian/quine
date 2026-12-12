@@ -120,16 +120,62 @@ const hostOf = (entry: string): { host: string; wildcard: boolean } => (entry.st
  * interne Markierung und Platzhalter für private Namen werden nochmals verworfen. Gilt nur für diesen Lauf (neue Liste, `base` bleibt unverändert).
  */
 export function allowlistFor(base: readonly string[], servers: readonly Pick<McpClaimInfo, "network" | "internal">[]): string[] {
+  return allowlistWithSkipped(base, servers).allow;
+}
+
+export interface SkippedEntry {
+  serverId: string;
+  entry: string;
+  reason: string;
+}
+
+// Spiegel von `normalizeAllowList` (plugins/sandbox-docker/src/validate.ts); der Vertragstest in mcp-run.test.ts hält beide gleich.
+const HOST_LABEL = "[a-z0-9](?:[a-z0-9-]*[a-z0-9])?";
+const SANDBOX_HOST = new RegExp(`^${HOST_LABEL}(?:\\.${HOST_LABEL})+$`);
+const SANDBOX_WILDCARD = new RegExp(`^\\*\\.${HOST_LABEL}(?:\\.${HOST_LABEL})+$`);
+
+/** Nimmt die Sandbox den (bereits kleingeschriebenen, ohne Punkt am Ende) Eintrag an? Keine IPs, kein localhost, keine Namen ohne Domain. */
+export function sandboxAccepts(entry: string): boolean {
+  const hasLetterTld = /[a-z]/.test(entry.slice(entry.lastIndexOf(".") + 1));
+  return (SANDBOX_WILDCARD.test(entry) || SANDBOX_HOST.test(entry)) && hasLetterTld;
+}
+
+/**
+ * Wie `allowlistFor`, meldet aber zusätzlich die verworfenen Einträge (mit Grund; nie Werte). Nur Einträge, die die Sandbox annimmt, kommen in
+ * die Liste: sonst scheitert `sandbox.create` mit `invalid_input` und damit der ganze Lauf.
+ */
+export function allowlistWithSkipped(
+  base: readonly string[],
+  servers: readonly (Pick<McpClaimInfo, "network" | "internal"> & { id?: string })[],
+): { allow: string[]; skipped: SkippedEntry[] } {
   const out = new Set(base.map((h) => h.trim()).filter((h) => h !== ""));
+  const skipped: SkippedEntry[] = [];
   for (const s of servers) {
+    const serverId = s.id ?? "";
     for (const entry of s.network) {
-      const { host, wildcard } = hostOf(entry.trim().toLowerCase().replace(/\.+$/, ""));
-      if (host === "" || /[^a-z0-9.:\-[\]]/.test(host) || (wildcard && (host.split(".").length < 2 || host.includes(":")))) continue;
-      if (isNonPublicHost(host) && !s.internal) continue;
-      out.add(wildcard ? `*.${host}` : host);
+      const norm = entry.trim().toLowerCase().replace(/\.+$/, "");
+      const { host, wildcard } = hostOf(norm);
+      if (host === "" || /[^a-z0-9.:\-[\]]/.test(host) || (wildcard && (host.split(".").length < 2 || host.includes(":")))) {
+        skipped.push({ serverId, entry, reason: "ungültige Schreibweise" });
+        continue;
+      }
+      if (isNonPublicHost(host) && !s.internal) {
+        skipped.push({ serverId, entry, reason: "nicht öffentliches Ziel ohne interne Markierung" });
+        continue;
+      }
+      if (!sandboxAccepts(norm)) {
+        skipped.push({ serverId, entry, reason: "von der Sandbox nicht unterstützt (IP-Adresse, localhost oder Name ohne Domain)" });
+        continue;
+      }
+      out.add(norm);
     }
   }
-  return [...out];
+  return { allow: [...out], skipped };
+}
+
+/** Hinweis fürs Live-Log bzw. den Testaufruf: nur Server und Host, nie Werte */
+export function describeSkipped(skipped: readonly SkippedEntry[]): string[] {
+  return skipped.map((s) => `MCP-Server ${s.serverId === "" ? "" : `${s.serverId}: `}Host ${JSON.stringify(s.entry.slice(0, 100))} nicht in der Allowlist (${s.reason})`);
 }
 
 /** `AgentTask.mcpServers` aus den aufgelösten Servern (nur für das Plugin): `read` = Marke, `list` = Namen, `all` = ohne `tools` */

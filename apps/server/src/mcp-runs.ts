@@ -35,6 +35,8 @@ export interface McpTestResult {
   ok: boolean;
   tools?: { name: string; readOnly: boolean }[];
   error?: string;
+  /** Hinweise zum Testaufruf (z. B. Hosts, die die Sandbox nicht unterstützt); nie Werte */
+  warnings?: string[];
   finishedAt: string;
 }
 
@@ -89,15 +91,15 @@ export class McpTests {
     return undefined;
   }
 
-  complete(id: string, result: { ok: boolean; tools?: { name: string; readOnly: boolean }[]; error?: string }): boolean {
+  complete(id: string, result: { ok: boolean; tools?: { name: string; readOnly: boolean }[]; error?: string; warnings?: string[] }): boolean {
     const r = this.requests.get(id);
     if (!r || r.status !== "running") return false;
     this.finish(r, result);
     return true;
   }
 
-  private finish(r: McpTestRequest, result: { ok: boolean; tools?: { name: string; readOnly: boolean }[]; error?: string }): void {
+  private finish(r: McpTestRequest, result: { ok: boolean; tools?: { name: string; readOnly: boolean }[]; error?: string; warnings?: string[] }): void {
     r.status = "done";
-    r.result = { ok: result.ok, ...(result.tools === undefined ? {} : { tools: result.tools.slice(0, 500) }), ...(result.error === undefined ? {} : { error: result.error.slice(0, 300) }), finishedAt: this.deps.now().toISOString() };
+    r.result = { ok: result.ok, ...(result.tools === undefined ? {} : { tools: result.tools.slice(0, 500) }), ...(result.error === undefined ? {} : { error: result.error.slice(0, 300) }), ...(result.warnings === undefined || result.warnings.length === 0 ? {} : { warnings: result.warnings.slice(0, 20).map((w) => w.slice(0, 300)) }), finishedAt: this.deps.now().toISOString() };
   }
 }

@@ -143,6 +143,18 @@ export function networkEntryHost(entry: string): { host: string; wildcard: boole
   return { host, wildcard };
 }
 
+const SANDBOX_LABEL = "[a-z0-9](?:[a-z0-9-]*[a-z0-9])?";
+const SANDBOX_ENTRY = new RegExp(`^(?:\\*\\.)?${SANDBOX_LABEL}(?:\\.${SANDBOX_LABEL})+$`);
+
+/**
+ * Nimmt die Sandbox den Eintrag an (gleiche Regel wie `normalizeAllowList` in plugins/sandbox-docker)? Nur Hostnamen mit Domain; keine
+ * IP-Adressen (auch öffentliche), kein localhost, keine Namen ohne Domain. Intern markierte Ziele müssen deshalb Hostnamen mit Domain sein.
+ */
+export function sandboxSupportsEntry(entry: string): boolean {
+  const e = entry.trim().toLowerCase().replace(/\.$/, "");
+  return SANDBOX_ENTRY.test(e) && /[a-z]/.test(e.slice(e.lastIndexOf(".") + 1));
+}
+
 export interface NetworkProblem {
   entry: string;
   reason: string;
@@ -162,7 +174,11 @@ export function checkNetwork(entries: readonly string[], options: { internal: bo
       continue;
     }
     const reason = nonPublicReason(parsed.host, options.quineHosts);
-    if (reason !== undefined && !options.internal) problems.push({ entry, reason: `${reason}: nur erlaubt, wenn ein Admin den Server als intern markiert` });
+    if (reason !== undefined && !options.internal) {
+      problems.push({ entry, reason: `${reason}: nur erlaubt, wenn ein Admin den Server als intern markiert` });
+      continue;
+    }
+    if (!sandboxSupportsEntry(entry)) problems.push({ entry, reason: "von der Sandbox nicht unterstützt: nur Hostnamen mit Domain (keine IP-Adresse, kein localhost, kein Name ohne Domain)" });
   }
   return problems;
 }

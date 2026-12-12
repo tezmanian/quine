@@ -385,7 +385,7 @@ export class ServerApi {
     return res.json as { id: string; server: ResolvedMcpServer };
   }
 
-  async reportMcpTest(id: string, result: { ok: boolean; tools?: { name: string; readOnly: boolean }[]; error?: string }): Promise<void> {
+  async reportMcpTest(id: string, result: { ok: boolean; tools?: { name: string; readOnly: boolean }[]; error?: string; warnings?: string[] }): Promise<void> {
     await this.request("POST", `/worker/mcp-tests/${encodeURIComponent(id)}/result`, result);
   }
 
