@@ -185,7 +185,8 @@ export const ROUTE_RIGHTS: Readonly<Record<string, Right | "public">> = {
   "GET /api/mcp-templates": "settings.manage",
   "PUT /api/mcp-templates/:tid": "settings.manage",
   "DELETE /api/mcp-templates/:tid": "settings.manage",
-  "GET /api/projects/:id/mcp-servers": "settings.manage",
+  // Lesen der Serverliste eines Projekts auch für Maintainer (Entscheidung 0037); die Antwort enthält nur Verweise `secret:<name>`, nie Werte
+  "GET /api/projects/:id/mcp-servers": "project.configure",
   "PUT /api/projects/:id/mcp-servers/:sid": "settings.manage",
   "DELETE /api/projects/:id/mcp-servers/:sid": "settings.manage",
   "POST /api/projects/:id/mcp-servers/from-template": "settings.manage",
