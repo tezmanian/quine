@@ -62,7 +62,6 @@
       "off": "off"
     },
     "fromDefault": "inherits “{name}”",
-    "modelDefault": "default model",
     "effortDefault": "default effort",
     "effort": {
       "low": "low",
@@ -205,6 +204,9 @@
       "removed": "Agent removed or reset",
       "legacySet": "changed (prompt, {length} characters)",
       "unknown": "changed"
-    }
+    },
+    "modelCliDefault": "CLI default",
+    "modelLastUsed": "last: {model}",
+    "modelDefaultLast": "CLI default (last: {model})"
   }
 }

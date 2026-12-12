@@ -59,6 +59,23 @@ describe("AgentsBoard", () => {
     expect(q("role-empty-learner")).not.toBeNull();
   });
 
+  it("leeres Modell: Standard der CLI, mit „zuletzt“ aus den Läufen; gesetztes Modell unverändert", () => {
+    render(<AgentsBoard projectId="p1" view={view([agent("planner", "planner", { lastModel: "claude-sonnet-5-5" }), agent("implementer", "implementer"), agent("sec", "reviewer", { model: "opus", lastModel: "x" })])} />);
+    expect(q("agent-row-planner")?.textContent).toContain("Standard der CLI (zuletzt: claude-sonnet-5-5)");
+    expect(q("agent-row-implementer")?.textContent).toContain("Standard der CLI");
+    expect(q("agent-row-implementer")?.textContent).not.toContain("zuletzt");
+    expect(q("agent-row-sec")?.textContent).toContain("opus");
+    expect(q("agent-row-sec")?.textContent).not.toContain("Standard der CLI");
+  });
+
+  it("Formular: Platzhalter des Modellfelds nennt das zuletzt genutzte Modell", () => {
+    const a = agent("planner", "planner", { lastModel: "claude-sonnet-5-5" });
+    render(<AgentForm mode="project" projectId="p1" role="planner" agent={a} defaults={defaults.planner} initial={a} pluginNames={["claude-code"]} capabilities={{}} otherActive={0} />);
+    expect(host.querySelector<HTMLInputElement>('input[name="model"]')?.placeholder).toBe("Standard der CLI (zuletzt: claude-sonnet-5-5)");
+    render(<AgentForm mode="defaults" role="planner" defaults={defaults.planner} initial={defaults.planner} pluginNames={["claude-code"]} capabilities={{}} otherActive={0} />);
+    expect(host.querySelector<HTMLInputElement>('input[name="model"]')?.placeholder).toBe("Standard der CLI");
+  });
+
   it("Auf/Ab und an/aus tragen die Version vom Anzeigen als verstecktes Feld", () => {
     render(<AgentsBoard projectId="p1" view={view(agents, { version: "v-anzeige" })} />);
     for (const id of ["agent-up-code", "agent-down-sec", "agent-toggle-sec"]) {

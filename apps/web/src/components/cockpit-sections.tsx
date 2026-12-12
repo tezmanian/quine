@@ -5,6 +5,7 @@ import { JobRuntime } from "@/components/job-runtime";
 import { groupNeedsYou, hiddenCount, kindBoardHref, queueHref, taskHref, ticketOf } from "@/lib/cockpit";
 import { waitReasonText } from "@/lib/wait-reason";
 import { tOr } from "@/i18n/translate";
+import { runModelsLabel } from "@/lib/model-label";
 import type { CockpitSection, CockpitTaskRef, CockpitView } from "@/lib/types";
 
 type Names = ReadonlyMap<string, string>;
@@ -115,6 +116,7 @@ export async function CockpitSections({ view, names, projectId }: { view: Cockpi
                 <p className="text-xs text-muted-foreground" data-testid="cockpit-run-note">
                   {item.stage ? tOr(t, `phase.${item.stage}`, item.stage) : t("cockpit.running.stageUnknown")}
                   {item.agent && ` · ${item.agent}`}
+                  <span data-testid="cockpit-run-model">{` · ${runModelsLabel(item.models) ?? t("cockpit.running.modelUnknown")}`}</span>
                   {item.startedAt && (
                     <>
                       {" · "}

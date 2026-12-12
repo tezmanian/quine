@@ -115,7 +115,7 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
   const creator = task.createdBy !== undefined && task.createdBy !== "" ? (task.createdByName ?? displayUser(task.createdBy, names)) : undefined;
   const view = parseTaskView((await searchParams) ?? {}, runs.map((r) => r.id));
   const sections: TaskSection[] = [...(runs.length > 0 ? (["log"] as const) : []), ...(plans.length > 0 ? (["plan"] as const) : []), ...(reviews.length > 0 ? (["review"] as const) : [])];
-  const logRuns = runs.map((r) => ({ id: r.id, phase: r.phase, status: r.status, patch: r.patch, model: r.model, effort: r.effort }));
+  const logRuns = runs.map((r) => ({ id: r.id, phase: r.phase, status: r.status, patch: r.patch, model: r.model, models: r.models, agentId: r.agentId, effort: r.effort }));
   const chip = statusChip(task.status);
   // Läuft ein Job der Aufgabe, steht er in den Details (Meldung des Workers, höchstens 60 s alt).
   const usage = taskUsageSummary(task.usage, locale);

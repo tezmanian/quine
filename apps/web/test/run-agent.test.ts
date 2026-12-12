@@ -21,6 +21,9 @@ describe("agentLabel: Modell und Aufwand je Lauf", () => {
   });
   it("keine Angabe (ältere Läufe): kein Text", () => {
     expect(agentLabel({}, tDe)).toBeUndefined();
+    // genutzte Modelle aus der Nutzung (alle), dazu Agent und Aufwand
+    expect(agentLabel({ models: ["a", "b"], effort: "high", agentId: "implementer" }, tDe)).toBe("Agent: implementer · Modell: a, b · Aufwand: high");
+    expect(agentLabel({ models: ["a"], model: "opus" }, tEn)).toBe("Model: a · Effort: agent default");
   });
 });
 

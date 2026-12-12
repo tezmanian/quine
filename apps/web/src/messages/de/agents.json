@@ -62,7 +62,6 @@
       "off": "aus"
     },
     "fromDefault": "erbt „{name}“",
-    "modelDefault": "Standardmodell",
     "effortDefault": "Standardaufwand",
     "effort": {
       "low": "niedrig",
@@ -205,6 +204,9 @@
       "removed": "Agent entfernt oder zurückgesetzt",
       "legacySet": "geändert (Prompt, {length} Zeichen)",
       "unknown": "geändert"
-    }
+    },
+    "modelCliDefault": "Standard der CLI",
+    "modelLastUsed": "zuletzt: {model}",
+    "modelDefaultLast": "Standard der CLI (zuletzt: {model})"
   }
 }
