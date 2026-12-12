@@ -112,7 +112,7 @@ describe("Exportformat: Zustand des Review-Agents und Import-Entscheidungen", ()
 
   it("importRequest: Muster der importId, Standardwerte „nein“, strenge Felder", () => {
     const id = "a".repeat(32);
-    expect(importRequest.parse({ importId: id })).toEqual({ importId: id, decisions: { projects: {}, global: false, plugins: false, users: {} } });
+    expect(importRequest.parse({ importId: id })).toEqual({ importId: id, decisions: { projects: {}, global: false, plugins: false, users: {}, skills: {} } });
     expect(importRequest.parse({ importId: id, decisions: { projects: { p: "uebernehmen" }, users: { u: { create: true } } } }).decisions.users["u"]).toEqual({ create: true, role: false });
     for (const bad of [{ importId: "../etc" }, { importId: id.toUpperCase() }, { importId: id, decisions: { projects: { p: "ja" } } }, { importId: id, decisions: { extra: 1 } }, { importId: id, extra: 1 }, {}]) {
       expect(importRequest.safeParse(bad).success, JSON.stringify(bad)).toBe(false);

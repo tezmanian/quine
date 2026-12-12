@@ -83,6 +83,7 @@
       "users": "Benutzer",
       "usersRoleChanged": "Rollen geändert",
       "plugins": "Plugin-Konfigurationen",
+      "skills": "Skills (neue Stände)",
       "interruptedTasks": "Als unterbrochen übernommene Aufgaben",
       "interruptedRuns": "Als unterbrochen übernommene Läufe"
     },
@@ -92,7 +93,8 @@
       "plan": "Plan",
       "run": "Lauf",
       "user": "Benutzer",
-      "plugin": "Plugin"
+      "plugin": "Plugin",
+      "skill": "Skill"
     },
     "import": {
       "fileLabel": "Exportdatei (.json.gz)",
@@ -124,6 +126,13 @@
       "pluginNew": "neu",
       "pluginSame": "gleich",
       "pluginDiffers": "anders ({keys})",
+      "skillNew": "＋ Neu",
+      "skillSame": "＝ Gleicher Stand (wird übersprungen)",
+      "skillDiffers": "≠ Abweichend (neuer Stand)",
+      "skillInvalid": "⚠ Ungültig: {problem}",
+      "skillRow": "Skill {name}",
+      "skillContent": "Stand {stand}, {files} Dateien, {size}, Quelle {source}",
+      "decisionSkill": "Entscheidung für Skill {name}",
       "pluginNotLoaded": "Plugin hier nicht geladen",
       "decisionPlugins": "Entscheidung für Plugin-Konfiguration",
       "user": "Benutzer {name}",
