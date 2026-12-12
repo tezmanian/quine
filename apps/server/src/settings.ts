@@ -315,7 +315,7 @@ export function stringSetting({ messages, maxLength = MAX_REPO_PATH_LENGTH, ...d
     def.format === "liquid-template" || def.format === "repo-path" || def.format === "path-list" || def.format === "skill-list" || def.format === "worker-list" || def.format === "model-name" || def.format === "schedule-windows" || def.format === "time-zone"
       ? base.superRefine((value, ctx) => {
           const reason =
-            def.format === "liquid-template" ? validateTemplate(value, SAMPLE_BRANCH_VARS as unknown as Record<string, unknown>) : def.format === "skill-list" ? validateSkillList(value) : def.format === "path-list" ? validatePathList(value) : def.format === "worker-list" ? validateWorkerList(value) : def.format === "model-name" ? validateModelName(value) : validateRepoPath(value);
+            def.format === "liquid-template" ? validateTemplate(value, SAMPLE_BRANCH_VARS as unknown as Record<string, unknown>) : def.format === "skill-list" ? validateSkillList(value) : def.format === "path-list" ? validatePathList(value) : def.format === "worker-list" ? validateWorkerList(value) : def.format === "model-name" ? validateModelName(value) : def.format === "schedule-windows" ? validateWindows(value) : def.format === "time-zone" ? (value === "" || isValidTimeZone(value) ? null : "keine gültige Zeitzone (IANA-Name, z. B. Europe/Berlin)") : validateRepoPath(value);
           if (reason) ctx.addIssue({ code: z.ZodIssueCode.custom, message: `${def.key}: ${reason}` });
         })
       : base;
