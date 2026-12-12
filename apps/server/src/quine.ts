@@ -39,6 +39,7 @@ import { Clarifications } from "./clarifications.js";
 import { PlanReviews } from "./plan-review.js";
 import { PlanVariants } from "./plan-variants.js";
 import { ReviewAgent } from "./review-agent.js";
+import { ReviewChanges } from "./review-diff.js";
 import { RunUsage } from "./run-usage.js";
 import { ReviewFeedbackIntake } from "./review-feedback.js";
 import { PluginsConfigStore } from "./plugins-config.js";
@@ -197,6 +198,8 @@ export interface Quine {
   credentials?: CredentialService;
   /** Auto-Merge (Entscheidung 0030): Zustand in `<dataDir>/auto-merge.json` */
   autoMerge: AutoMerge;
+  /** Reiter „Änderungen“ der Aufgabenseite: Diff, Befunde, CI */
+  changes: ReviewChanges;
   /** Build-Commit dieses Servers (`QUINE_BUILD_SHA` oder `git rev-parse`), beim Start berechnet; `undefined` = unbekannt */
   buildSha: string | undefined;
   /** Hinweis auf neue Version (Vergleich mit main des Quine-Repos, höchstens alle 15 min) */
@@ -843,6 +846,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     planReviews,
     planVariants,
     autoMerge,
+    changes: new ReviewChanges({ storage: uow.read, scm, reviewAgent, patches, autoMerge, log }),
     staleBranch,
     buildSha: serverSha,
     updateCheck,
