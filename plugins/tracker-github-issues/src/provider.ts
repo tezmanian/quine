@@ -1,6 +1,6 @@
 import { Octokit } from "@octokit/rest";
 import type { IsoDate, Logger, TaskStatus, TrackerBlocker, TrackerComment, TrackerIssue, TrackerLabelEvent, TrackerProvider } from "@quine/plugin-sdk";
-import { TrackerError, formatExternalId, parseExternalId, parseProject, type IssueRef, type RepoRef } from "./ref.js";
+import { TrackerError, UnsupportedError, formatExternalId, parseExternalId, parseProject, type IssueRef, type RepoRef } from "./ref.js";
 
 export const TOKEN_SECRET = "GITHUB_TOKEN";
 export const STATUS_PREFIX = "quine:";
@@ -150,6 +150,50 @@ function blockerExternalId(item: { number?: unknown; repository_url?: unknown },
   }
 }
 
+/** Fähigkeiten eines Repos für die Zusatzmethoden (siehe `apps/server/src/tracker-extensions.ts`). */
+export interface GithubCapabilities {
+  createIssue: boolean;
+  subIssues: boolean;
+  blockers: boolean;
+  issueTypes: boolean;
+  nativeStatus: boolean;
+}
+
+export interface GithubCreateIssueInput {
+  title: string;
+  body: string;
+  labels?: readonly string[];
+  /** Titel oder Nummer eines offenen Meilensteins */
+  milestone?: string;
+  /** Name eines Issue Types des Repos */
+  type?: string;
+}
+
+export interface GithubNamedItem {
+  name: string;
+  /** Nur bei Status: Kategorie (z. B. `done`) */
+  category?: string;
+}
+
+type RawRequest = (route: string, params: Record<string, unknown>) => Promise<{ data: unknown }>;
+
+/** Die Typen von Octokit kennen die neuen Routen (Sub-Issues, Issue Types, Status) noch nicht: ohne Typen aufrufen, Antworten werden geprüft. */
+function raw(octokit: Octokit): RawRequest {
+  return (route, params) => (octokit.request as unknown as RawRequest)(route, params);
+}
+
+const isNotFound = (error: unknown): boolean => (error as RequestErrorLike).status === 404;
+
+function namedItems(data: unknown): GithubNamedItem[] {
+  if (!Array.isArray(data)) return [];
+  const out: GithubNamedItem[] = [];
+  for (const x of data as { name?: unknown; category?: unknown }[]) {
+    if (typeof x?.name !== "string" || x.name === "") continue;
+    out.push(typeof x.category === "string" && x.category !== "" ? { name: x.name, category: x.category } : { name: x.name });
+  }
+  return out;
+}
+
 /** GitHub Issues als Ticketsystem (`TrackerProvider`), Zugriff über Octokit mit dem Token aus `GITHUB_TOKEN`. */
 export class GithubIssuesProvider implements TrackerProvider {
   readonly id = "github-issues";
@@ -195,6 +239,8 @@ export class GithubIssuesProvider implements TrackerProvider {
       const signal = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
       return await fn(this.client(token, signal), signal);
     } catch (error) {
+      // Eigene Fehler (ungültige Eingabe, nicht vorhanden) tragen schon eine klare Meldung.
+      if (error instanceof TrackerError) throw error;
       throw describeError(error, action, token);
     }
   }
@@ -294,6 +340,134 @@ export class GithubIssuesProvider implements TrackerProvider {
         out.push(closeReason === undefined ? { externalId: id, closed } : { externalId: id, closed, closeReason });
       }
       return out;
+    });
+  }
+
+  // -------------------------------------------------------------------------
+  // Zusatzmethoden (außerhalb des SDK, siehe `apps/server/src/tracker-extensions.ts`)
+  // Nur 404 auf die Listen-Endpunkte (Issue Types, Status) heißt „nicht vorhanden“; beim Schreiben ist jeder Fehler ein echter Fehler.
+  // -------------------------------------------------------------------------
+
+  /** Liste der Namen unter `path` oder `undefined`, wenn der Endpunkt fehlt (404). */
+  private async fetchNamed(octokit: Octokit, project: RepoRef, path: "issue-types" | "planning-statuses"): Promise<GithubNamedItem[] | undefined> {
+    try {
+      const res = await raw(octokit)(`GET /repos/{owner}/{repo}/${path}`, { owner: project.owner, repo: project.repo });
+      return namedItems(res.data);
+    } catch (error) {
+      if (isNotFound(error)) return undefined;
+      throw error;
+    }
+  }
+
+  /** Was dieses Repo kann. Sub-Issues und Abhängigkeiten gelten als vorhanden (es gibt keinen Endpunkt ohne Issue für eine Probe); Typen und Status per Probe. */
+  async capabilities(project: string): Promise<GithubCapabilities> {
+    const ref = parseProject(project);
+    return this.call("Fähigkeiten prüfen", async (octokit) => {
+      const [types, statuses] = await Promise.all([this.fetchNamed(octokit, ref, "issue-types"), this.fetchNamed(octokit, ref, "planning-statuses")]);
+      return { createIssue: true, subIssues: true, blockers: true, issueTypes: types !== undefined, nativeStatus: statuses !== undefined };
+    });
+  }
+
+  async listIssueTypes(project: string): Promise<GithubNamedItem[]> {
+    const ref = parseProject(project);
+    return this.call("Issue Types lesen", async (octokit) => (await this.fetchNamed(octokit, ref, "issue-types")) ?? []);
+  }
+
+  async listNativeStatuses(project: string): Promise<GithubNamedItem[]> {
+    const ref = parseProject(project);
+    return this.call("Status lesen", async (octokit) => (await this.fetchNamed(octokit, ref, "planning-statuses")) ?? []);
+  }
+
+  /** Offenen Meilenstein über Titel oder Nummer auflösen. */
+  private async resolveMilestone(octokit: Octokit, ref: RepoRef, wanted: string, signal: AbortSignal): Promise<number> {
+    const items = await octokit.paginate(octokit.rest.issues.listMilestones, { ...ref, state: "open", per_page: 100, request: { signal } });
+    const text = wanted.trim();
+    const byTitle = items.find((m) => m.title === text);
+    const byNumber = /^[1-9][0-9]{0,9}$/.test(text) ? items.find((m) => m.number === Number(text)) : undefined;
+    const found = byTitle ?? byNumber;
+    if (found === undefined) throw new TrackerError(`GitHub: Meilenstein „${text.slice(0, 100)}“ nicht gefunden (offene Meilensteine: ${items.map((m) => m.title).slice(0, 20).join(", ") || "keine"})`);
+    return found.number;
+  }
+
+  private pickName(items: readonly GithubNamedItem[], wanted: string, what: string): GithubNamedItem {
+    const w = wanted.trim().toLowerCase();
+    const found = items.find((i) => i.name.toLowerCase() === w) ?? items.find((i) => i.category?.toLowerCase() === w);
+    if (found === undefined) throw new TrackerError(`GitHub: ${what} „${wanted.trim().slice(0, 100)}“ ist unbekannt (gültig: ${items.map((i) => i.name).join(", ") || "keine"})`);
+    return found;
+  }
+
+  /** Legt ein Issue an. Labels werden bei Bedarf im Repo angelegt; ein Typ wird nur gesetzt, wenn das Repo Issue Types hat. */
+  async createIssue(project: string, input: GithubCreateIssueInput): Promise<{ externalId: string; url: string }> {
+    const ref = parseProject(project);
+    if (input.title.trim() === "") throw new TrackerError("title darf nicht leer sein");
+    return this.call("Issue anlegen", async (octokit, signal) => {
+      const labels = [...new Set((input.labels ?? []).filter((l) => l !== ""))];
+      for (const label of labels) await this.ensureLabel(octokit, ref, label, signal);
+      const milestone = input.milestone === undefined || input.milestone.trim() === "" ? undefined : await this.resolveMilestone(octokit, ref, input.milestone, signal);
+      let type: string | undefined;
+      if (input.type !== undefined && input.type.trim() !== "") {
+        const types = await this.fetchNamed(octokit, ref, "issue-types");
+        if (types !== undefined) type = this.pickName(types, input.type, "Issue Type").name;
+      }
+      const res = await raw(octokit)("POST /repos/{owner}/{repo}/issues", {
+        ...ref,
+        title: input.title,
+        body: input.body,
+        ...(labels.length > 0 ? { labels } : {}),
+        ...(milestone !== undefined ? { milestone } : {}),
+        ...(type !== undefined ? { type } : {}),
+        request: { signal },
+      });
+      const data = res.data as { number?: unknown; html_url?: unknown };
+      if (typeof data.number !== "number" || typeof data.html_url !== "string") throw new TrackerError("GitHub: Issue anlegen: Antwort ohne Nummer oder Adresse");
+      return { externalId: formatExternalId(ref, data.number), url: data.html_url };
+    });
+  }
+
+  private async issueId(octokit: Octokit, ref: IssueRef, signal: AbortSignal): Promise<number> {
+    const res = await octokit.rest.issues.get({ owner: ref.owner, repo: ref.repo, issue_number: ref.number, request: { signal } });
+    return res.data.id;
+  }
+
+  /** Macht `childExternalId` zum Sub-Issue von `parentExternalId` (auch über Repos hinweg). */
+  async addSubIssue(parentExternalId: string, childExternalId: string): Promise<void> {
+    const parent = parseExternalId(parentExternalId);
+    const child = parseExternalId(childExternalId);
+    await this.call("Sub-Issue anlegen", async (octokit, signal) => {
+      const id = await this.issueId(octokit, child, signal);
+      await raw(octokit)("POST /repos/{owner}/{repo}/issues/{issue_number}/sub_issues", { owner: parent.owner, repo: parent.repo, issue_number: parent.number, sub_issue_id: id, request: { signal } });
+    });
+  }
+
+  /** Trägt `blockerExternalId` als Blocker von `externalId` ein („blocked by“). */
+  async addBlocker(externalId: string, blockerExternalId: string): Promise<void> {
+    const ref = parseExternalId(externalId);
+    const blocker = parseExternalId(blockerExternalId);
+    await this.call("Blocker eintragen", async (octokit, signal) => {
+      const id = await this.issueId(octokit, blocker, signal);
+      await raw(octokit)("POST /repos/{owner}/{repo}/issues/{issue_number}/dependencies/blocked_by", { owner: ref.owner, repo: ref.repo, issue_number: ref.number, issue_id: id, request: { signal } });
+    });
+  }
+
+  /** Setzt den Issue Type; ein unbekannter Name wirft mit der Liste der gültigen, hat das Repo keine Issue Types, wirft es `UnsupportedError`. */
+  async setIssueType(externalId: string, name: string): Promise<void> {
+    const ref = parseExternalId(externalId);
+    await this.call("Issue Type setzen", async (octokit, signal) => {
+      const types = await this.fetchNamed(octokit, ref, "issue-types");
+      if (types === undefined) throw new UnsupportedError("GitHub: Dieses Repo hat keine Issue Types", 404);
+      const type = this.pickName(types, name, "Issue Type");
+      await raw(octokit)("PATCH /repos/{owner}/{repo}/issues/{issue_number}", { owner: ref.owner, repo: ref.repo, issue_number: ref.number, type: type.name, request: { signal } });
+    });
+  }
+
+  /** Setzt den nativen Status (Name oder Kategorie); fehlt die Funktion im Repo, wirft es `UnsupportedError`. */
+  async setNativeStatus(externalId: string, nameOrCategory: string): Promise<void> {
+    const ref = parseExternalId(externalId);
+    await this.call("Status setzen", async (octokit, signal) => {
+      const statuses = await this.fetchNamed(octokit, ref, "planning-statuses");
+      if (statuses === undefined) throw new UnsupportedError("GitHub: Dieses Repo hat keine nativen Status", 404);
+      const status = this.pickName(statuses, nameOrCategory, "Status");
+      await raw(octokit)("PATCH /repos/{owner}/{repo}/issues/{issue_number}", { owner: ref.owner, repo: ref.repo, issue_number: ref.number, status: status.name, request: { signal } });
     });
   }
 

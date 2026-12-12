@@ -4,6 +4,7 @@ import { summarize, type RunUsageEntry } from "./run-usage.js";
 import { notFound } from "./errors.js";
 import type { Quine } from "./quine.js";
 import { isDependencySatisfied } from "./dependencies.js";
+import { isOutsideHours, nextOpen } from "./schedule.js";
 import { REGISTRY, effectiveWorkerCapacity, type BoolSettingDef } from "./settings.js";
 import { isWaitingStatus, waitReasonOf, type OpenDependency, type WaitReason, type WorkerSlots } from "./wait-reason.js";
 import { taskView as baseTaskView, taskViews as baseTaskViews } from "./views.js";
@@ -87,6 +88,11 @@ export function createReadModel(quine: Quine): {
       const runs = await storage.runs.list({ taskId: task.id });
       // Der eigene queued-Lauf (Job vergeben) belegt einen Platz, hält die Aufgabe aber nicht auf: wie in worker-service nicht mitzählen
       const own = runs.find((r) => r.status === "queued");
+      const schedule = quine.settings.scheduleOf(project.id);
+      const nowDate = quine.now();
+      // Aufgabe in `planning` wartet auf die Planung, in `queued` auf den Bau (wie die Job-Arten in `Scheduler.pickNext`)
+      const closed = isOutsideHours(schedule, task.status === "planning" ? "plan" : "build", nowDate);
+      const nextWindow = closed ? nextOpen(schedule.windows, schedule.timezone, nowDate) : undefined;
       // Mehrere Planer als Varianten: Planer `current` von `of` ist dran bzw. die Prüfer bewerten die Varianten
       const collecting = task.status === "planning" ? await quine.planVariants.view(task.id) : undefined;
       const reviewView = task.status === "planning" ? await quine.planReviews.viewOf(task.id) : undefined;
@@ -101,6 +107,7 @@ export function createReadModel(quine: Quine): {
         projectLoad: own ? await quine.scheduler.occupied(storage, task.projectId, own.id) : (load.get(task.projectId) ?? 0),
         projectPaused: pausedDef ? quine.settings.resolve(pausedDef, project.id).value : false,
         taskPaused: quine.taskPauses.isPaused(task.id),
+        outsideHours: closed ? { next: nextWindow?.toISOString() } : undefined,
         allowedWorkers: quine.settings.allowedWorkers(project.id),
         workers,
         openDependencies,
