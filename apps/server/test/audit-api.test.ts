@@ -208,3 +208,43 @@ describe("Audit-Log: Lesen, Rechte und Export", () => {
     expect(entries[0]).toMatchObject({ action: "audit.export", actor: { id: r.ids.admin }, result: "ok" });
   });
 });
+
+describe("Plugin-Liste und Verlauf", () => {
+  const PLUGIN = "@quine/plugin-storage-sqlite";
+
+  it("GET /api/plugins liefert secretsMissing/restartRequired ohne Werte; enabled nur bei Schema mit enabled", async () => {
+    const r = await roleSetup();
+    const list = await r.as.admin<{ name: string; enabled?: boolean; restartRequired?: boolean; secretsMissing?: number; secrets?: { name: string; set: boolean }[] }[]>("GET", "/api/plugins");
+    expect(list.status).toBe(200);
+    const storage = list.json.find((p) => p.name === PLUGIN);
+    expect(storage?.restartRequired).toBe(false);
+    expect(storage && "enabled" in storage).toBe(false);
+    for (const p of list.json) {
+      if (p.secrets) expect(p.secretsMissing).toBe(p.secrets.filter((s) => !s.set).length);
+    }
+  });
+
+  it("GET /api/plugins/<name>/history: nur admin, nur Einträge dieses Plugins, ohne Werte", async () => {
+    const r = await roleSetup();
+    expect((await r.as.admin("PUT", `/api/plugins/${PLUGIN}/config`, {})).status).toBe(200);
+    const hist = await r.as.admin<AuditEntry[]>("GET", `/api/plugins/${PLUGIN}/history`);
+    expect(hist.status).toBe(200);
+    expect(hist.json).toHaveLength(1);
+    expect(hist.json[0]).toMatchObject({ action: "plugin.configure", target: { type: "plugin" }, result: "ok" });
+    const encoded = await r.as.admin<AuditEntry[]>("GET", "/api/plugins/%40quine%2Fplugin-storage-sqlite/history");
+    expect(encoded.json).toHaveLength(1);
+    expect((await r.as.admin<AuditEntry[]>("GET", "/api/plugins/@quine/anderes/history")).status).toBe(404);
+    expect((await r.as.viewer("GET", `/api/plugins/${PLUGIN}/history`)).status).toBe(403);
+    expect((await r.as.maintainer("GET", `/api/plugins/${PLUGIN}/history`)).status).toBe(403);
+    expect((await r.as.viewer("GET", `/api/plugins/${PLUGIN}/config`)).status).toBe(200);
+  });
+
+  it("Audit-Filter nach Ziel", async () => {
+    const r = await roleSetup();
+    await r.as.admin("PUT", `/api/plugins/${PLUGIN}/config`, {});
+    const hit = await r.h.quine.audit.list({ targetType: "plugin", targetId: PLUGIN }, { limit: 50 });
+    expect(hit.entries.length).toBe(1);
+    expect((await r.h.quine.audit.list({ targetType: "plugin", targetId: "@quine/x" }, { limit: 50 })).entries).toHaveLength(0);
+    expect((await r.h.quine.audit.list({ targetType: "task" }, { limit: 50 })).entries.every((e) => e.target.type === "task")).toBe(true);
+  });
+});
