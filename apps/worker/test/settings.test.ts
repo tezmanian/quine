@@ -489,3 +489,16 @@ describe("buildSha()", () => {
     expect(buildSha({}, fail)).toBeUndefined();
   });
 });
+
+describe("WorkerSettings: Bericht der Last", () => {
+  it("sendet host mit der Meldung; ohne Messung kein Feld, Fehler verhindern die Meldung nicht", async () => {
+    const seen: unknown[] = [];
+    const api = { settings: async (_i: string, _e: unknown, _j: unknown, _n: unknown, extra: unknown) => void seen.push(extra) as never };
+    const log: Logger = { debug() {}, info() {}, error() {}, warn() {} };
+    const host = { cpuPercent: 12.5, memTotalBytes: 100, memFreeBytes: 40, containers: 2 };
+    await new WorkerSettings({ api: api as never, base, log, host: async () => host }).refresh();
+    await new WorkerSettings({ api: api as never, base, log, host: async () => undefined }).refresh();
+    await new WorkerSettings({ api: api as never, base, log, host: async () => Promise.reject(new Error("x")) }).refresh();
+    expect(seen).toEqual([{ host }, {}, {}]);
+  });
+});
