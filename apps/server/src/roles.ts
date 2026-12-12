@@ -91,6 +91,11 @@ export const ROUTE_RIGHTS: Readonly<Record<string, Right | "public">> = {
   "GET /api/api-tokens": "session",
   "POST /api/api-tokens": "session",
   "DELETE /api/api-tokens/:id": "session",
+  // Gespeicherte Ansichten (Board, Archiv): eigene, kein Projektdatenzugriff
+  "GET /api/views/saved": "session",
+  "POST /api/views/saved": "session",
+  "PATCH /api/views/saved/:id": "session",
+  "DELETE /api/views/saved/:id": "session",
   // Benutzer verwalten
   "GET /api/users": "users.manage",
   "GET /api/users/names": "session",
@@ -324,6 +329,9 @@ export const UI_ACTION_EXCEPTIONS: Readonly<Record<string, string>> = {
   "POST /api/events-ticket": "technisch: Ticket für die Live-Verbindung, kein Knopf",
   "POST /api/api-tokens": "jeder angemeldete Benutzer darf eigene API-Tokens anlegen, Höchstrolle bis zur eigenen Rolle (Entscheidung 0032)",
   "DELETE /api/api-tokens/:id": "jeder angemeldete Benutzer darf eigene API-Tokens widerrufen; admin alle (Entscheidung 0032)",
+  "POST /api/views/saved": "jeder angemeldete Benutzer darf eigene Ansichten speichern (kein Projektdatenzugriff)",
+  "PATCH /api/views/saved/:id": "jeder angemeldete Benutzer darf eigene Ansichten ändern",
+  "DELETE /api/views/saved/:id": "jeder angemeldete Benutzer darf eigene Ansichten löschen",
 };
 
 const accessOf = (route: string): Access => ROUTE_ACCESS[route] ?? "admin";

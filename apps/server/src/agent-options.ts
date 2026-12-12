@@ -65,16 +65,25 @@ export interface RunAgentEntry {
   role?: AgentRoleId;
   agentId?: string;
   hash?: string;
+  /** Abweichung nur für diesen Lauf (Wiederholen/Nachbessern mit anderem Agenten, Modell oder Aufwand); `from` = Standard, der sonst gegolten hätte */
+  override?: RunAgentOverride;
   /** Skills der Sammlung, die der Lauf braucht (Version 3) */
   skills?: { name: string; stand: string }[];
 }
-export const toRunAgentEntry = (options: AgentOptions, projectId?: string): RunAgentEntry => ({
+export interface RunAgentOverride {
+  agentId?: string;
+  model?: string;
+  effort?: (typeof EFFORTS)[number];
+  from: { agentId?: string; model?: string; effort?: (typeof EFFORTS)[number] };
+}
+export const toRunAgentEntry = (options: AgentOptions, projectId?: string, override?: RunAgentOverride): RunAgentEntry => ({
   ...(options.model === undefined ? {} : { model: options.model }),
   ...(options.effort === undefined ? {} : { effort: options.effort }),
   ...(projectId === undefined || options.agentId === undefined ? {} : { projectId }),
   ...(options.agentId === undefined ? {} : { agentId: options.agentId }),
   ...(options.role === undefined || options.agentId === undefined ? {} : { role: options.role }),
   ...(options.hash === undefined ? {} : { hash: options.hash }),
+  ...(override === undefined ? {} : { override }),
   ...(options.collection === undefined || options.collection.length === 0 ? {} : { skills: options.collection.map((c) => ({ name: c.name, stand: c.stand })) }),
 });
 
@@ -93,6 +102,14 @@ const entrySchema = z.object({
   role: z.enum(AGENT_ROLE_IDS).optional(),
   agentId: z.string().max(40).optional(),
   hash: z.string().max(64).optional(),
+  override: z
+    .object({
+      agentId: z.string().max(40).optional(),
+      model: z.string().max(128).optional(),
+      effort: z.enum(EFFORTS).optional(),
+      from: z.object({ agentId: z.string().max(40).optional(), model: z.string().max(128).optional(), effort: z.enum(EFFORTS).optional() }).default({}),
+    })
+    .optional(),
   skills: z.array(z.object({ name: z.string().max(64), stand: z.string().max(32) })).max(100).optional(),
 });
 // Version 1 (nur Modell und Aufwand) und 2 bleiben lesbar; geschrieben wird Version 3 (mit den Skills der Sammlung)

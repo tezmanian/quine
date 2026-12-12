@@ -1,8 +1,10 @@
 import "server-only";
+import type { RunOverrideBody } from "./run-override";
 import { ServerError, serverFetch, serverFetchStream } from "./server-client";
 import type { SkillDetailView, SkillFilesView, SkillPreview, SkillSummary } from "./skills";
 import type { MainRedAlert } from "./auto-merge";
 import type { ApiTokenView, CreatedApiToken } from "./api-tokens";
+import type { SavedView, ViewScope as SavedViewScope } from "./saved-views";
 import type { MeView, Plan, ProviderInfo, SessionResult, StartLoginResult, UserName, UserView, UserRoleName, PluginConfigView, PluginSummary, Project, Run, RunHistory, RunReview, RunView, PlanReviewView, ProjectSettingsView, FlakyTestEntry, ProjectUsageView, VersionInfo, LearningOverview, AgentHistoryEntry, SettingsView, TaskView, ClarificationView, OneTimePasswordResult, AgentDefaultsView, AgentFields, AgentRoleId, AgentsView, ProjectAgentEntry, AgentField, WorkerAssignment, QueueView, MemberView, MemberHistoryEntry, ProjectRoleName, CockpitView } from "./types";
 
 import type { NotificationTargetView, NotificationTestResult, NotificationsView } from "./notifications";
@@ -67,8 +69,8 @@ export const ignoreDependency = (taskId: string, dependencyId: string): Promise<
   serverFetch(`/api/tasks/${enc(taskId)}/ignore-dependency`, { method: "POST", body: { dependencyId } });
 export const approvePlan = (planId: string, body: Record<string, unknown>): Promise<unknown> => serverFetch(`/api/plans/${enc(planId)}/approve`, { method: "POST", body });
 export const rejectPlan = (planId: string, body: Record<string, unknown>): Promise<unknown> => serverFetch(`/api/plans/${enc(planId)}/reject`, { method: "POST", body });
-export const requestChanges = (taskId: string, comment: string): Promise<{ task: TaskView; prCommented: boolean }> =>
-  serverFetch(`/api/tasks/${enc(taskId)}/request-changes`, { method: "POST", body: { comment } });
+export const requestChanges = (taskId: string, comment: string, override?: RunOverrideBody): Promise<{ task: TaskView; prCommented: boolean }> =>
+  serverFetch(`/api/tasks/${enc(taskId)}/request-changes`, { method: "POST", body: { comment, ...(override ? { override } : {}) } });
 export const setPluginConfig = (name: string, config: Record<string, unknown>): Promise<PluginConfigView> =>
   serverFetch(`/api/plugins/${enc(name)}/config`, { method: "PUT", body: config });
 
@@ -215,3 +217,22 @@ export const putNotificationTemplate = (id: string, body: Record<string, unknown
 export const deleteNotificationTemplate = (id: string): Promise<void> => serverFetch(`/api/notification-templates/${enc(id)}`, { method: "DELETE" });
 /** Namen der Geheimnisse (nur admin; sonst Fehler) */
 export const listSecretNames = (): Promise<{ secrets: { scope: string; name: string }[] }> => serverFetch("/api/secrets");
+
+// ---- Gespeicherte Ansichten von Board und Archiv (je Benutzer, nur mit auth-Plugin)
+export const listSavedViews = (scope: SavedViewScope): Promise<SavedView[]> => serverFetch(`/api/views/saved?scope=${scope}`);
+export const createSavedView = (body: { name: string; scope: SavedViewScope; query: Record<string, string>; isDefault: boolean }): Promise<SavedView> =>
+  serverFetch("/api/views/saved", { method: "POST", body });
+export const updateSavedView = (id: string, body: { name?: string; isDefault?: boolean }): Promise<SavedView> => serverFetch(`/api/views/saved/${enc(id)}`, { method: "PATCH", body });
+export const deleteSavedView = (id: string): Promise<void> => serverFetch(`/api/views/saved/${enc(id)}`, { method: "DELETE" });
+
+/** Zustand der Ansichten für eine Seite; wirft nie (ein älterer Server oder ein Fehler darf die Seite nicht blockieren). */
+export type SavedViewsState = { kind: "ok"; views: SavedView[] } | { kind: "off" } | { kind: "error" };
+export async function loadSavedViews(scope: SavedViewScope): Promise<SavedViewsState> {
+  try {
+    return { kind: "ok", views: await listSavedViews(scope) };
+  } catch (error) {
+    // 404: kein auth-Plugin (oder älterer Server), 400: nur das UI-Token ohne Benutzer; beides heißt „Funktion aus“.
+    if (error instanceof ServerError && (error.status === 404 || error.status === 400)) return { kind: "off" };
+    return { kind: "error" };
+  }
+}
