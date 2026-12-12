@@ -272,6 +272,7 @@ Kürzel (nur außerhalb von Eingabefeldern, ohne Strg/Cmd/Alt, nicht bei offenem
 - **Standardansicht:** Sie greift nur, wenn die Adresse keine Filter enthält (die reine Projektwahl `?project=` zählt nicht, sie bleibt erhalten) und `?view=none` fehlt. „Filter zurücksetzen“ setzt `view=none`, damit man die Standardansicht verlassen kann. Fehler beim Laden der Ansichten blockieren die Seite nie.
 - **Ohne auth-Plugin** gibt es keine Benutzer-ID und damit keine gespeicherten Ansichten (die Seite weist darauf hin); teilbare Adressen funktionieren trotzdem. Gespeicherte Ansichten gehören nicht in Export und Import.
 - **Aufgabenseite:** `?run=<Lauf-ID>` (nur Läufe der Aufgabe, sonst verworfen) und `?section=log|plan|review` halten den gewählten Lauf (Live-Log) und Abschnitt; die Seite springt zum Abschnitt. Die Wahl steht nur in der URL, Live-Aktualisierungen überschreiben sie nicht.
+- **Zeit je Stufe (Aufgabenseite):** Je Lauf ein Balken auf gemeinsamer Zeitachse: Arbeit in voller Farbe, Vorbereitung (Setup, aus den „Vorbereitung:“-Meldungen im Lauf-Verlauf) gestreift, Wartezeiten heller nach Grund (Worker, Mensch, Abhängigkeit, Betriebszeit). Summen „Wartet auf dich“ und „Agent arbeitet“ zählen parallele Läufe nicht doppelt. Die Wartegründe werden aus den Zeitstempeln abgeleitet (Planende→Freigabe = Mensch, Lücke vor einem Lauf = Worker, `limit-paused` = Betriebszeit); der Server protokolliert sie nicht, nicht sicher bestimmbare Lücken zählen als Worker/Warteschlange.
 
 ## Hinweis auf neue Version
 
