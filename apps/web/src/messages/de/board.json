@@ -1,5 +1,6 @@
 {
   "board": {
+    "kindTitle": "Ticket-Typ: {kind}",
     "externalOpen": "{blocker} (offen)",
     "waitingEnded": "wartet auf {ref} – {state}",
     "deadState": {
