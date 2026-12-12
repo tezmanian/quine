@@ -90,6 +90,10 @@
       "label": "Früh planen, bevor Abhängigkeiten erledigt sind",
       "description": "Aus (Standard): Quine plant eine Aufgabe erst, wenn alle Abhängigkeiten gemergt sind und kein offener Blocker außerhalb von Quine mehr wartet. An: Quine plant sofort und wartet nur mit dem Bau. Folge: Der Plan kann veralten, wenn der Vorgänger anders umgesetzt wird als gedacht; Quine erstellt ihn dann neu, solange der Bau noch nicht läuft."
     },
+    "tickets_setType": {
+      "label": "Ticket-Typ setzen, wenn er fehlt",
+      "description": "An: Hat ein Ticket keinen Typ (z. B. Bug, Feature, Task), bestimmt der Planer ihn beim Planen und Quine setzt ihn im Ticketsystem. Ein vorhandener Typ wird nie überschrieben. Aus (Standard): Quine setzt nichts."
+    },
     "decisions_record": {
       "label": "Festlegungen als Entscheidung festhalten",
       "description": "An: Gibt es Ablehnungsgründe oder einen Hinweis bei der Freigabe, bekommt der Agent im Build den Auftrag, die Festlegungen des Betreibers als Nachtrag zu einer Entscheidung oder als neue Entscheidungsdatei im Repo festzuhalten. Aus (Standard): nichts."
@@ -176,6 +180,10 @@
       "decisions": {
         "title": "Entscheidungen",
         "description": "Festlegungen des Betreibers im Repo festhalten (Entscheidung 0021, Baustein B)."
+      },
+      "tickets": {
+        "title": "Tickets",
+        "description": "Was Quine am Ticket im Ticketsystem selbst setzt (z. B. den Typ)."
       },
       "review": {
         "title": "Review durch den Agenten",
