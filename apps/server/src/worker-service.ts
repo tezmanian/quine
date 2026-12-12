@@ -223,6 +223,8 @@ export interface WorkerServiceDeps {
   runUsage?: Pick<RunUsage, "record">;
   /** Lernlauf und Vorschlag per Pull Request (Entscheidung 0033, Baustein A); ohne: keine learner-Jobs, `learning.mode` gilt als aus */
   learning?: Pick<Learning, "mode" | "stillWanted" | "claimInfo" | "completeAnalysis" | "completeProposal" | "failed">;
+  /** Globale Pause (`SystemPauseStore`)? Dann werden alle fälligen Jobs zurückgestellt; ohne: nie */
+  systemPaused?: () => boolean;
   /** Ist die einzelne Aufgabe pausiert? Dann werden fällige Jobs der Aufgabe zurückgestellt; ohne: nie */
   taskPaused?: (taskId: Id) => boolean;
   /** Erlaubte Worker des Projekts (`workers.allowed`); leer = jeder Worker; ohne: keine Einschränkung */
@@ -423,8 +425,8 @@ export class WorkerService {
       }
     }
 
-    if (this.deps.paused?.(project.id) || this.deps.taskPaused?.(task.id)) {
-      // Projekt (`project.paused`) oder Aufgabe pausiert: der fällige Job bleibt in der Warteschlange, ohne Versuch und ohne den Lauf anzutasten.
+    if (this.deps.systemPaused?.() || this.deps.paused?.(project.id) || this.deps.taskPaused?.(task.id)) {
+      // System (globale Pause), Projekt (`project.paused`) oder Aufgabe pausiert: der fällige Job bleibt in der Warteschlange, ohne Versuch und ohne den Lauf anzutasten.
       await tx.jobs.complete(job.id, token);
       await tx.jobs.enqueue(job.kind, job.payload, {
         runAfter: new Date(this.deps.now().getTime() + resumeDelayMs).toISOString(),

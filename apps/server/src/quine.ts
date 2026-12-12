@@ -52,6 +52,8 @@ import { REGISTRY, SettingsService, skillRefOf, type BoolSettingDef, type Choice
 import { TaskService } from "./task-service.js";
 import { TaskArchiveStore } from "./task-archive.js";
 import { TaskPauseStore } from "./task-pause.js";
+import { SystemPauseStore } from "./system-pause.js";
+import { WorkerMetricsStore } from "./worker-metrics.js";
 import { ExportService, readQuineVersion } from "./transfer/export.js";
 import { ImportService } from "./transfer/import.js";
 import type { KnownSecret } from "./transfer/secrets.js";
@@ -123,6 +125,10 @@ export interface Quine {
   ignoreLog: DependencyIgnoreLog;
   /** Pause einzelner Aufgaben (`<dataDir>/task-pause.json`); kein Teil der Datenbank */
   taskPauses: TaskPauseStore;
+  /** Globale Pause („Alle Jobs pausieren“, `<dataDir>/system-pause.json`); kein Teil der Datenbank und des Exports */
+  systemPause: SystemPauseStore;
+  /** Verlauf der Last der Worker der letzten 24 h (`<dataDir>/worker-metrics.json`) */
+  workerMetrics: WorkerMetricsStore;
   /** Handarchivierung einzelner Aufgaben (`<dataDir>/task-archive.json`); kein Teil der Datenbank */
   taskArchive: TaskArchiveStore;
   /** Uhr des Servers (in Tests einstellbar) */
@@ -620,6 +626,12 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   timers.push(setTimeout(runRunStatePrune, RUN_STATE_PRUNE_DELAY_MS), setInterval(runRunStatePrune, RUN_STATE_PRUNE_INTERVAL_MS));
   for (const t of timers) t.unref();
   scheduler.setIsTaskPaused((id) => taskPauses.isPaused(id));
+  // Globale Pause: keine neuen Jobs, weder durch den Scheduler noch durch fällige Jobs (`WorkerService.claim`); laufende laufen fertig.
+  const systemPause = new SystemPauseStore({ dataDir: config.dataDir, log, now });
+  await systemPause.load();
+  scheduler.setIsSystemPaused(() => systemPause.isPaused());
+  const workerMetrics = new WorkerMetricsStore({ dataDir: config.dataDir, log, now });
+  await workerMetrics.load();
   const allowedWorkers = (projectId: string): string[] => settings.allowedWorkers(projectId);
   scheduler.setAllowedWorkers(allowedWorkers);
   // Planung mit Prüfern (Entscheidung 0029, Baustein C): Zustand in plan-review.json, Jobs der Phase plan-review
@@ -631,7 +643,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   bus.on("task.status", (event) => void clarifications.onStatus(event.taskId, event.status).catch((error: unknown) => reportError(error, "clarifications")));
   scheduler.setLearnerSource(learning);
   scheduler.setAnswererSource(clarifications);
-  const worker = new WorkerService({ uow, scheduler, planReviews, learning, clarifications, runUsage, paused: isPaused, allowedWorkers, taskPaused: (id) => taskPauses.isPaused(id), workflow, config, pullRequests, history, patches, ci, fixes: conflicts, decisions, agentOptions, runAgents, projectSkills, review: reviewAgent, now, log });
+  const worker = new WorkerService({ uow, scheduler, planReviews, learning, clarifications, runUsage, paused: isPaused, systemPaused: () => systemPause.isPaused(), allowedWorkers, taskPaused: (id) => taskPauses.isPaused(id), workflow, config, pullRequests, history, patches, ci, fixes: conflicts, decisions, agentOptions, runAgents, projectSkills, review: reviewAgent, now, log });
   pullRequests.setWorker(worker);
   const ignoreLog = new DependencyIgnoreLog({ dataDir: config.dataDir, log });
   const tasks = new TaskService({ uow, workflow, worker, scm, trackers, log, now, ignoreLog, pauses: taskPauses, archive: taskArchive, learning: learningEvents, autoTriage: options.autoTriage ?? true });
@@ -757,6 +769,8 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     learning,
     ignoreLog,
     taskPauses,
+    systemPause,
+    workerMetrics,
     taskArchive,
     now,
     runAgents,

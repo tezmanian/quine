@@ -127,6 +127,10 @@ export const ROUTE_RIGHTS: Readonly<Record<string, Right | "public">> = {
   "GET /api/plugins/*": "settings.view",
   // Hinweis auf neue Version: nur admin (löst höchstens alle 15 min einen Abruf beim SCM aus)
   "GET /api/system/version": "settings.manage",
+  "GET /api/system/pause": "settings.view",
+  "GET /api/workers/metrics": "settings.view",
+  "POST /api/system/pause": "workers.manage",
+  "POST /api/system/resume": "workers.manage",
   // Aufgaben anlegen, kommentieren, abbrechen, wiederholen
   "POST /api/tasks": "task.create",
   "POST /api/tasks/:id/cancel": "task.manage",
@@ -280,6 +284,7 @@ export const UI_ACTIONS = {
   configurePlugins: ["PUT /api/plugins/*", "POST /api/plugins/@quine/plugin-auth-local/first-admin"],
   saveSettings: ["PATCH /api/settings", "PATCH /api/workers/:id/settings"],
   checkNetwork: ["POST /api/workers/net-check"],
+  pauseSystem: ["POST /api/system/pause", "POST /api/system/resume"],
   deletePatch: ["DELETE /api/runs/:id/patch"],
   viewSystem: ["GET /api/system/version"],
   manageUsers: ["GET /api/users", "PATCH /api/users/:id", "POST /api/users", "POST /api/users/:id/password-reset", "POST /api/role-migration/ack"],

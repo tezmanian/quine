@@ -954,6 +954,24 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
   });
   api.post("/import", async (c) => c.json(await quine.importer.apply(await readBody(c, importRequest), actorOf(c))));
 
+  // Globale Pause (nur admin): keine neuen Jobs, laufende laufen fertig. Lesen darf jede Rolle (Banner auf allen Seiten).
+  const pauseView = (): { paused: boolean; at?: string; by?: string; reason?: string } => {
+    const p = quine.systemPause.get();
+    return p ? { paused: true, ...p } : { paused: false };
+  };
+  api.get("/system/pause", (c) => c.json(pauseView()));
+  api.post("/system/pause", async (c) => {
+    const body = await readBody(c, z.object({ reason: z.string().trim().max(300).optional() }).strict(), true);
+    const { changed } = await quine.systemPause.pause(actorOf(c).displayName, body.reason || undefined);
+    if (changed) quine.hub.broadcast({ type: "system.pause", paused: true });
+    return c.json(pauseView());
+  });
+  api.post("/system/resume", async (c) => {
+    if (await quine.systemPause.resume()) quine.hub.broadcast({ type: "system.pause", paused: false });
+    return c.json(pauseView());
+  });
+  // Verlauf der Last der Worker (24 h) für die Seite Worker; lesbar für jede Rolle wie `GET /api/settings`
+  api.get("/workers/metrics", (c) => c.json({ workers: quine.workerMetrics.history() }));
   // ---- Plugins (Namen enthalten "/", deshalb Pfad von Hand zerlegen; %2F wird ebenfalls verstanden)
   // Hinweis auf neue Version (nur admin, roles.ts): Stand von Server und Workern, Vergleich mit main des Quine-Repos (höchstens alle 15 min)
   api.get("/system/version", async (c) => {
@@ -1011,7 +1029,12 @@ function mountWorker(app: Hono, quine: Quine, token: string): void {
   });
 
   // Der Worker meldet seine wirksamen Werte und bekommt die UI-Werte zurück (Entscheidung 0019, Baustein B).
-  api.post("/settings", async (c) => c.json(await quine.settings.report(await readBody(c, workerReportSchema))));
+  api.post("/settings", async (c) => {
+    const input = await readBody(c, workerReportSchema);
+    const reply = await quine.settings.report(input);
+    await quine.workerMetrics.record(input.workerId, input); // wirft nie
+    return c.json(reply);
+  });
 
   api.post("/runs/:id/events", async (c) => {
     const parsed = await readBody(c, eventsBody);

@@ -125,11 +125,17 @@ export class Scheduler {
   ) {}
 
   private isTaskPaused: IsTaskPaused | undefined;
+  private isSystemPaused: (() => boolean) | undefined;
   private allowedWorkers: AllowedWorkers | undefined;
 
   /** Bindet die Abfrage `workers.allowed` nachträglich (sie kommt aus den Einstellungen). */
   setAllowedWorkers(fn: AllowedWorkers | undefined): void {
     this.allowedWorkers = fn;
+  }
+
+  /** Bindet die globale Pause nachträglich: pausiert vergibt der Scheduler gar keine Jobs (alle Arten). */
+  setIsSystemPaused(fn: (() => boolean) | undefined): void {
+    this.isSystemPaused = fn;
   }
 
   /** Bindet die Abfrage der Aufgabenpause nachträglich. */
@@ -182,6 +188,7 @@ export class Scheduler {
    * Mit `worker` bekommt nur Projekte, die diesen Worker erlauben (`workers.allowed`); ohne `worker` wird nicht nach Worker gefiltert.
    */
   async pickNext(tx: StorageProvider, kinds: readonly JobKind[], worker?: { id: string | undefined }): Promise<Candidate | undefined> {
+    if (this.isSystemPaused?.()) return undefined;
     const pending: { task: Task; kind: JobKind; commit?: string; planReview?: { planId: Id; critic: number; round: number }; learner?: LearnerJob; answerer?: AnswererJob }[] = [];
     for (const kind of JOB_KINDS) {
       if (!kinds.includes(kind)) continue;
