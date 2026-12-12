@@ -5,6 +5,7 @@
     "usage": "Worker: {used} von {capacity} Plätzen belegt",
     "none": "Bisher hat sich kein Worker gemeldet.",
     "slots": "{used} von {capacity} belegt, {free} frei",
+    "slotsShrinking": "{used} von {capacity} belegt (wird abgebaut)",
     "all": "Alle Worker",
     "kind": {
       "plan": "plant",
@@ -39,6 +40,7 @@
     },
     "lastReported": "zuletzt gemeldet: {at}",
     "slotsUsed": "{used} von {capacity} belegt",
+    "slotsUsedShrinking": "{used} von {capacity} belegt (wird abgebaut)",
     "noJobs": "Keine laufenden Jobs.",
     "concurrency": {
       "label": "Gleichzeitige Jobs",

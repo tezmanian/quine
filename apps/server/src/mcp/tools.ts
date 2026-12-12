@@ -8,7 +8,7 @@ import type { Quine } from "../quine.js";
 import type { createReadModel } from "../read-model.js";
 import { ROUTE_ACCESS, rankOf, roleAllows, type Access } from "../roles.js";
 import { HISTORY_DELETED_NOTE, logEntryTexts } from "../run-log-text.js";
-import { REGISTRY, type BoolSettingDef } from "../settings.js";
+import { REGISTRY, workerCapacityInfo, type BoolSettingDef } from "../settings.js";
 import { filterTasks, filterViews, pageTasks, sortViews, taskListQuery } from "../task-query.js";
 
 /**
@@ -249,7 +249,7 @@ export const TOOLS: readonly McpTool[] = [
     input: {},
     run: async ({ quine }) => {
       const view = await quine.settings.view();
-      return { workers: view.workers, workerConcurrency: view.workerConcurrency, workerAssignments: view.workerAssignments };
+      return { workers: view.workers.map((w) => { const c = workerCapacityInfo(w); return { ...w, capacity: c.value, capacitySource: c.source }; }), workerConcurrency: view.workerConcurrency, workerAssignments: view.workerAssignments };
     },
   },
   {

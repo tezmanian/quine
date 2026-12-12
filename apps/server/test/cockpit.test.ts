@@ -161,6 +161,16 @@ describe("serverTimeZone", () => {
 
 describe("GET /api/cockpit", () => {
   type C = { next: { items: { taskId: string }[] }; workers: { slots: number } };
+  it("Plätze: UI-Wert vor Grundwert, mehrere Worker summiert", async () => {
+    const r = await roleSetup();
+    const eff = (n: number) => ({ "worker.concurrency": { value: n, source: "default" }, "agent.timeoutMs": { value: 7_200_000, source: "default" } });
+    await r.h.worker("/settings", { workerId: "w1", jobs: [], effective: eff(1) });
+    await r.h.worker("/settings", { workerId: "w2", jobs: [], effective: eff(2) });
+    expect((await r.as.admin("PATCH", "/api/workers/w1/settings", { "worker.concurrency": 3 })).status).toBe(200);
+    const c = await r.as.admin<C>("GET", "/api/cockpit");
+    expect(c.json.workers.slots).toBe(5);
+  });
+
   it("Sichtbarkeit nach Rolle (0038) und Projektfilter", async () => {
     const r = await roleSetup();
     const a = await r.h.project({ name: "A" });

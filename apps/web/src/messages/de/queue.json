@@ -8,6 +8,7 @@
     "colSlots": "Plätze",
     "colBusy": "Belegt durch",
     "slots": "{busy} von {capacity} belegt",
+    "slotsShrinking": "{busy} von {capacity} belegt (wird abgebaut)",
     "idle": "frei",
     "unreachable": "nicht erreichbar",
     "running": "Laufend",

@@ -125,6 +125,10 @@ describe("/mcp: Werkzeuge liefern Daten", () => {
     expect((await m.call(token, "get_run_review", { runId })).isError).toBe(true); // kein Review-Lauf
     const workers = await m.call(token, "list_workers");
     expect(workers.body.data.workerConcurrency.max).toBe(8);
+    await m.h.worker("/settings", { workerId: "w1", jobs: [], effective: { "worker.concurrency": { value: 1, source: "default" }, "agent.timeoutMs": { value: 7_200_000, source: "default" } } });
+    await m.h.api("PATCH", "/api/workers/w1/settings", { "worker.concurrency": 3 });
+    const w1 = (await m.call(token, "list_workers")).body.data.workers.find((w: { workerId: string }) => w.workerId === "w1");
+    expect(w1).toMatchObject({ capacity: 3, capacitySource: "ui", concurrencyUi: 3 });
     const queue = await m.call(token, "get_queue");
     expect(Array.isArray(queue.body.data.queue)).toBe(true);
     const registry = await m.call(token, "get_settings_registry");

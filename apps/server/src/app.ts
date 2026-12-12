@@ -31,7 +31,7 @@ import { MAX_EXTRA_REPOS, mainRepoId, ReposProblem } from "./project-repos.js";
 import { mountNotifications } from "./notifications-api.js";
 import { mountSkills } from "./skills-api.js";
 import { STAND } from "./skill-collection.js";
-import { SKILL_NAME } from "./settings.js";
+import { SKILL_NAME, effectiveWorkerCapacity } from "./settings.js";
 import { aggregateStageStats } from "./stage-stats.js";
 import { aggregate, aggregateByAgent, aggregateByRole, attribute } from "./run-usage.js";
 import { MERGED_WINDOW_MS, buildCockpit, serverTimeZone, startOfDay } from "./cockpit.js";
@@ -1157,7 +1157,7 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor, annot
     const workers = quine.settings.workerReports().map((w) => ({
       workerId: w.workerId,
       reachable: w.reachable,
-      capacity: w.effective["worker.concurrency"].value,
+      capacity: effectiveWorkerCapacity(w),
       jobs: w.jobs.filter((j) => inScope.has(j.taskId)).map((j) => ({ taskId: j.taskId })),
     }));
     return c.json(buildCockpit({ now, timeZone, tasks: views, runs, openQuestions, usage, workers }));

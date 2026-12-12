@@ -3,6 +3,7 @@ import { getT } from "@/i18n/server";
 import { LiveRefresh } from "@/components/live-refresh";
 import { getQueue, listTasks } from "@/lib/api";
 import { tOr } from "@/i18n/translate";
+import { isShrinking } from "@/lib/cockpit";
 import { workerShortName } from "@/lib/worker-jobs";
 import { waitReasonText } from "@/lib/wait-reason";
 import type { QueueEntry } from "@/lib/types";
@@ -77,7 +78,7 @@ export default async function QueuePage() {
                     {workerShortName(w.workerId)}
                     {!w.reachable && <span className="ml-2 text-xs font-normal text-red-700">{t("queue.unreachable")}</span>}
                   </td>
-                  <td className="py-2 pr-4">{w.busy === 0 ? `${t("queue.idle")} (${w.capacity})` : t("queue.slots", { busy: w.busy, capacity: w.capacity })}</td>
+                  <td className="py-2 pr-4">{w.busy === 0 ? `${t("queue.idle")} (${w.capacity})` : t(isShrinking(w.busy, w.capacity) ? "queue.slotsShrinking" : "queue.slots", { busy: w.busy, capacity: w.capacity })}</td>
                   <td className="py-2">
                     {w.jobs.map((j) => (
                       <div key={j.runId}>

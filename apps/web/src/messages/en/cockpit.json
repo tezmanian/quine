@@ -41,6 +41,7 @@
       "workers": "Worker load",
       "workersNone": "No worker has reported.",
       "workersBusy": "{busy} of {slots} slots",
+      "workersBusyShrinking": "{busy} of {slots} slots (shrinking)",
       "workersOffline": "{count} unreachable",
       "toQueue": "Queue"
     }
