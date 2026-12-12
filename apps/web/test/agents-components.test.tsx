@@ -166,6 +166,15 @@ describe("AgentForm", () => {
     expect(q("agent-usage")?.textContent).toContain("1.50 USD");
   });
 
+  it("ohne Kostenangabe nur Läufe und Tokens, unvollständig gekennzeichnet", () => {
+    const a = agent("sec", "reviewer", { usage: { runs: 3, tokens: 1000, incomplete: true } });
+    render(<AgentForm {...props} agent={a} initial={a} />);
+    const text = q("agent-usage")?.textContent ?? "";
+    expect(text).toContain("1000");
+    expect(text).not.toContain("USD");
+    expect(q("agent-usage-incomplete")).not.toBeNull();
+  });
+
   it("Schwerpunkt ist bei mehreren aktiven parallelen Agenten Pflicht", () => {
     const a = agent("sec", "reviewer");
     render(<AgentForm {...props} agent={a} initial={a} otherActive={1} />);
@@ -197,5 +206,40 @@ describe("AgentForm", () => {
     const a = agent("sec", "reviewer", { overridden: ["model"], model: "m" });
     render(<AgentForm {...props} agent={a} initial={a} />, { configureAgents: true }, "en");
     expect(q("custom-model")?.textContent).toBe("customized");
+  });
+});
+
+describe("Rahmen und Verlauf im Formular", () => {
+  const props = { mode: "project" as const, projectId: "p1", defaults: base, pluginNames: ["claude-code"], capabilities: {}, otherActive: 0 };
+  const entry = { action: "set" as const, field: "prompt", old: "alt…", new: "neu…", by: "Ada", byId: "u1", at: "2026-12-11T14:03:00.000Z" };
+
+  it("der feste Rahmen steht je Rolle nur lesend im Rollenteil", () => {
+    for (const role of ROLES) {
+      const a = agent("x", role);
+      render(<AgentForm {...props} role={role} agent={a} initial={a} />);
+      const frame = q("role-part-frame")!;
+      expect(frame.textContent).toBeTruthy();
+      expect(frame.textContent).not.toContain("agents.rolePart.frame");
+      expect(frame.querySelectorAll("input, textarea, select")).toHaveLength(0);
+    }
+  });
+
+  it("AgentHistory zeigt Einträge aufklappbar, den Leerzustand und den Fehlerhinweis", () => {
+    const a = agent("sec", "reviewer");
+    render(<AgentForm {...props} role="reviewer" agent={a} initial={a} history={[entry]} />);
+    expect(q("agent-history")?.tagName).toBe("DETAILS");
+    expect(q("agent-history-list")?.textContent).toContain("Ada");
+    expect(q("agent-history-list")?.textContent).toContain("„alt…“ → „neu…“");
+    render(<AgentForm {...props} role="reviewer" agent={a} initial={a} history={[]} />);
+    expect(q("agent-history-empty")).not.toBeNull();
+    render(<AgentForm {...props} role="reviewer" agent={a} initial={a} history={null} />);
+    expect(q("agent-history-error")).not.toBeNull();
+  });
+
+  it("kein Verlauf bei neuem Agenten und in den Standards", () => {
+    render(<AgentForm {...props} role="reviewer" initial={base} />);
+    expect(q("agent-history")).toBeNull();
+    render(<AgentForm {...props} mode="defaults" role="reviewer" initial={base} />);
+    expect(q("agent-history")).toBeNull();
   });
 });

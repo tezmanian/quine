@@ -2,11 +2,12 @@ import { createHash } from "node:crypto";
 import type { Context, Hono } from "hono";
 import { z } from "zod";
 import type { Actor } from "./auth.js";
-import { AGENT_ROLE_IDS, FIELD_NAMES, agentSchema, checkLimits, defaultEntrySchema, projectAgentSchema, resolveAgent, unsupportedFields, type AgentDefault, type AgentField, type AgentRoleId, type ProjectAgent, type ResolvedAgent } from "./agents.js";
+import { AGENT_ROLE_IDS, FIELD_NAMES, agentSchema, hasTokenPattern, checkLimits, defaultEntrySchema, projectAgentSchema, resolveAgent, unsupportedFields, type AgentDefault, type AgentField, type AgentRoleId, type ProjectAgent, type ResolvedAgent } from "./agents.js";
 import { ApiError, notFound } from "./errors.js";
 import type { Quine } from "./quine.js";
 import { reconcile } from "./project-skills.js";
-import { REGISTRY } from "./settings.js";
+import { USAGE_WINDOW_DAYS, aggregateByAgent, attribute, windowStart } from "./run-usage.js";
+import { REGISTRY, type AgentChange } from "./settings.js";
 
 /**
  * API der Agenten (Entscheidung 0036, Baustein A): Standards (`/api/agent-defaults`) und Agenten je Projekt
@@ -110,13 +111,20 @@ export function mountAgents(api: Hono, quine: Quine, actorOf: (c: Context) => Ac
     const list = await agents.effective(projectId);
     // Abgleich je Projekt: Stand des zuletzt gelaufenen Jobs im Standard-Branch (vom Worker gemeldet), nicht live
     const seen = await quine.projectSkills.get(projectId);
+    // Kosten je Agent der letzten USAGE_WINDOW_DAYS Tage (0035/0036); ohne Läufe im Zeitraum kein `usage`
+    const runAgents = quine.runAgents.entries();
+    const usage = aggregateByAgent(attribute(await quine.runUsage.list({ projectId }), (id) => runAgents[id]), { from: windowStart(quine.now(), USAGE_WINDOW_DAYS) });
+    const usageOf = (a: { id: string; role: string }) => {
+      const u = usage.byAgent.find((x) => x.agentId === a.id && x.role === a.role);
+      return u === undefined ? {} : { usage: { runs: u.runs, tokens: u.tokens, ...(u.costUsd === undefined ? {} : { costUsd: u.costUsd }), incomplete: u.incomplete } };
+    };
     return {
       projectId,
       /** Version der eigenen Liste (auch als ETag); `If-Match` bzw. `version` beim Speichern */
       version: projectVersion(own),
       /** true: das Projekt hat keine eigene Liste, es gelten die Standards */
       inherited: own === undefined,
-      agents: list.map((a) => ({ ...a, skillsCheck: seen ? { ...reconcile(a.skills, seen.names), known: true, checkedAt: seen.checkedAt } : { available: [], missing: [], known: false } })),
+      agents: list.map((a) => ({ ...a, ...usageOf(a), skillsCheck: seen ? { ...reconcile(a.skills, seen.names), known: true, checkedAt: seen.checkedAt } : { available: [], missing: [], known: false } })),
       skillSources: { paths: seen?.paths ?? [], names: seen?.names ?? [] },
       defaults: agents.getDefaults(),
       problems: checkLimits(list, { reviewEnabled: reviewEnabled(projectId) }),
@@ -139,10 +147,26 @@ export function mountAgents(api: Hono, quine: Quine, actorOf: (c: Context) => Ac
     const problems = checkLimits(resolved, { reviewEnabled: reviewEnabled(projectId) });
     if (problems.length > 0) throw new ApiError(400, "invalid_agents", problems.join("; "));
     await agents.setProjectAgents(projectId, next);
-    const changes: { agentId: string; action: "set" | "reset"; promptLength?: number }[] = [];
+    const changes: AgentChange[] = [];
+    // Texte nur ohne Zugangsdaten-Muster (alte Prompts aus der Migration könnten welche enthalten): sonst nur die Länge
+    const safe = (v: string): string | undefined => (hasTokenPattern(v) ? undefined : v);
     for (const e of next) {
       const old = before.find((b) => b.id === e.id);
-      if (JSON.stringify(old) !== JSON.stringify(e)) changes.push({ agentId: e.id, action: "set", ...(e.prompt === undefined ? {} : { promptLength: e.prompt.length }) });
+      for (const field of FIELD_NAMES) {
+        const o = old?.[field];
+        const n = e[field];
+        if (o === n) continue;
+        const o1 = safe(o === undefined ? "" : String(o));
+        const n1 = n === undefined ? undefined : safe(String(n));
+        changes.push({
+          agentId: e.id,
+          action: n === undefined ? "reset" : "set",
+          field,
+          ...(o1 === undefined ? {} : { old: o1 }),
+          ...(n1 === undefined ? {} : { new: n1 }),
+          ...(field === "prompt" && typeof n === "string" ? { promptLength: n.length } : {}),
+        });
+      }
     }
     for (const b of before) if (!next.some((e) => e.id === b.id)) changes.push({ agentId: b.id, action: "reset" });
     await settings.recordAgentChanges(projectId, changes, actorOf(c));
@@ -198,6 +222,17 @@ export function mountAgents(api: Hono, quine: Quine, actorOf: (c: Context) => Ac
     const out = await view(c.req.param("id"));
     etag(c, out.version);
     return c.json(out);
+  });
+
+  // Verlauf eines Agenten (gekürzte Texte), neueste zuerst; gleiches Recht wie die Liste der Agenten
+  api.get("/projects/:id/agents/:agentId/history", async (c) => {
+    const id = c.req.param("id");
+    await requireProject(id);
+    const agentId = c.req.param("agentId");
+    const raw = c.req.query("limit");
+    const limit = raw === undefined ? 50 : Math.min(200, Math.max(1, Math.floor(Number(raw)) || 50));
+    const entries = (await settings.agentHistoryOf(id, agentId)).slice(0, limit).map(({ key: _key, ...e }) => e);
+    return c.json({ projectId: id, agentId, entries });
   });
 
   api.put("/projects/:id/agents", async (c) => {

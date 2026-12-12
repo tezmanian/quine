@@ -120,6 +120,88 @@ describe("/api/projects/:id/agents", () => {
   });
 });
 
+describe("Verlauf je Agent", () => {
+  type Entry = { field?: string; action: string; old?: string; new?: string; length?: number; by: string; byId: string; at: string };
+  type Hist = { projectId: string; agentId: string; entries: Entry[] };
+  const base = [{ id: "planner", role: "planner" }, { id: "implementer", role: "implementer" }, { id: "reviewer", role: "reviewer" }];
+
+  it("Feld, alt und neu; langer Prompt gekürzt; Bool und Zahl als Zeichenfolge; Unverändertes ohne Eintrag", async () => {
+    const h = await setup();
+    const p = await h.project();
+    await h.api("PUT", `/api/projects/${p.id}/agents`, { agents: base });
+    const long = "x".repeat(500);
+    await h.api("PUT", `/api/projects/${p.id}/agents`, { agents: [base[0], { ...base[1], prompt: long, invokeSkills: true, maxSubagents: 5 }, base[2]] });
+    const r = await h.api<Hist>("GET", `/api/projects/${p.id}/agents/implementer/history`);
+    expect(r.status).toBe(200);
+    expect(r.json.entries.map((e) => e.field).sort()).toEqual(["invokeSkills", "maxSubagents", "prompt"]);
+    const prompt = r.json.entries.find((e) => e.field === "prompt");
+    expect(prompt).toMatchObject({ action: "set", old: "", length: 500 });
+    expect(prompt?.new).toBe(`${"x".repeat(200)}…`);
+    expect(r.json.entries.find((e) => e.field === "invokeSkills")).toMatchObject({ old: "", new: "true" });
+    expect(r.json.entries.find((e) => e.field === "maxSubagents")).toMatchObject({ old: "", new: "5" });
+    // unverändert: kein weiterer Eintrag
+    await h.api("PUT", `/api/projects/${p.id}/agents`, { agents: [base[0], { ...base[1], prompt: long, invokeSkills: true, maxSubagents: 5 }, base[2]] });
+    expect((await h.api<Hist>("GET", `/api/projects/${p.id}/agents/implementer/history`)).json.entries).toHaveLength(3);
+  });
+
+  it("Reset und Löschen; filtert auf den Agenten; neueste zuerst; limit", async () => {
+    const h = await setup();
+    const p = await h.project();
+    await h.api("PUT", `/api/projects/${p.id}/agents`, { agents: [base[0], { ...base[1], focus: "a" }, base[2]] });
+    await h.api("PUT", `/api/projects/${p.id}/agents`, { agents: [base[0], { ...base[1], focus: "b" }, base[2]] });
+    await h.api("POST", `/api/projects/${p.id}/agents/implementer/reset`, { fields: ["focus"] });
+    const r = await h.api<Hist>("GET", `/api/projects/${p.id}/agents/implementer/history`);
+    expect(r.json.entries.map((e) => [e.action, e.old, e.new])).toEqual([["reset", "b", undefined], ["set", "a", "b"], ["set", "", "a"]]);
+    expect((await h.api<Hist>("GET", `/api/projects/${p.id}/agents/implementer/history?limit=1`)).json.entries).toHaveLength(1);
+    expect((await h.api<Hist>("GET", `/api/projects/${p.id}/agents/planner/history`)).json.entries).toEqual([]);
+    await h.api("DELETE", `/api/projects/${p.id}/agents/reviewer`);
+    const del = await h.api<Hist>("GET", `/api/projects/${p.id}/agents/reviewer/history`);
+    expect(del.json.entries).toMatchObject([{ action: "reset" }]);
+    expect(del.json.entries[0]?.field).toBeUndefined();
+  });
+
+  it("Zugangsdaten-Muster in alten Texten: nur die Länge, kein Text", async () => {
+    const h = await setup();
+    const p = await h.project();
+    const secret = `ghp_${"a".repeat(30)}`;
+    // alte Datei aus der Zeit vor der Prüfung: schreibt am Schema vorbei
+    await h.quine.agents.setProjectAgents(p.id, base as never);
+    const own = (await h.quine.agents.projectAgents(p.id)) ?? [];
+    own[1] = { ...own[1], prompt: secret } as never;
+    (h.quine.agents as unknown as { projects: Map<string, unknown> }).projects.set(p.id, own);
+    await h.api("PUT", `/api/projects/${p.id}/agents`, { agents: base });
+    const r = await h.api<Hist>("GET", `/api/projects/${p.id}/agents/implementer/history`);
+    expect(r.json.entries).toMatchObject([{ field: "prompt", action: "reset" }]);
+    expect(JSON.stringify(r.json)).not.toContain("ghp_");
+  });
+
+  it("404 bei unbekanntem Projekt, leere Liste ohne Verlauf; alte Einträge ohne Feld werden geliefert", async () => {
+    const h = await setup();
+    const p = await h.project();
+    expect((await h.api("GET", "/api/projects/gibt-es-nicht/agents/planner/history")).status).toBe(404);
+    expect((await h.api<Hist>("GET", `/api/projects/${p.id}/agents/planner/history`)).json.entries).toEqual([]);
+    await h.quine.settings.recordAgentChanges(p.id, [{ agentId: "planner", action: "set", promptLength: 7 }], undefined);
+    const r = await h.api<Hist>("GET", `/api/projects/${p.id}/agents/planner/history`);
+    expect(r.json.entries).toMatchObject([{ action: "set", length: 7, by: "system" }]);
+    expect(r.json.entries[0]?.field).toBeUndefined();
+  });
+
+  it("die Verlaufs-Route verlangt settings.manage; der allgemeine Verlauf liefert keine Texte", async () => {
+    const h = await setup({ auth: { allowedUsers: ["ada", "bob"] }, env: { QUINE_BOOTSTRAP_ADMIN: "ada" } });
+    Object.assign(authFakeState().accounts, { ada: { subject: "1", login: "ada" }, bob: { subject: "2", login: "bob" } });
+    const admin = (await loginAs(h, "ada")).json;
+    const member = (await loginAs(h, "bob")).json;
+    await h.quine.storage.auth?.users.update(member.user.id, { role: "viewer" });
+    const p = await h.project();
+    const asAdmin = asSession(h, admin.sessionToken);
+    await asAdmin("PUT", `/api/projects/${p.id}/agents`, { agents: [base[0], { ...base[1], prompt: "streng intern" }, base[2]] });
+    expect((await asSession(h, member.sessionToken)("GET", `/api/projects/${p.id}/agents/implementer/history`)).status).toBe(403);
+    expect((await asAdmin("GET", `/api/projects/${p.id}/agents/implementer/history`)).status).toBe(200);
+    const general = await asSession(h, member.sessionToken)("GET", `/api/projects/${p.id}/settings/history`);
+    expect(JSON.stringify(general.json)).not.toContain("streng");
+  });
+});
+
 describe("Rechte", () => {
   it("nur admin (Standards und Projekte)", async () => {
     const h = await setup({ auth: { allowedUsers: ["ada", "bob"] }, env: { QUINE_BOOTSTRAP_ADMIN: "ada" } });
@@ -152,6 +234,41 @@ describe("GET /api/projects/:id/agents: Skills je Projekt", () => {
     expect(v.json.agents.find((a) => a.role === "reviewer")?.skillsCheck).toMatchObject({ available: ["test"], missing: ["fehlt"], known: true });
     expect(v.json.agents.find((a) => a.role === "implementer")?.skillsCheck).toMatchObject({ available: ["lint", "test"], missing: [], known: true });
     expect(v.json.agents.find((a) => a.role === "implementer")?.skills).toBe("all"); // das Feld bleibt der Text
+  });
+});
+
+describe("Kosten je Agent", () => {
+  type Usage = { runs: number; tokens: number; costUsd?: number; incomplete: boolean };
+  it("usage je Agent (mit/ohne Kosten, ohne Läufe kein Feld) und byRole/byAgent in der Auswertung", async () => {
+    const h = await setup();
+    const p = await h.project();
+    const other = await h.project();
+    const ctx = { taskId: "t1", projectId: p.id, stage: "build" as const };
+    await h.quine.runAgents.set("r1", { projectId: p.id, role: "implementer", agentId: "implementer", hash: "h1" });
+    await h.quine.runAgents.set("r2", { projectId: p.id, role: "implementer", agentId: "implementer", hash: "h2" });
+    await h.quine.runAgents.set("r3", { projectId: p.id, role: "planner", agentId: "planner" });
+    await h.quine.runAgents.set("r4", { projectId: other.id, role: "implementer", agentId: "implementer" });
+    await h.quine.runUsage.record("r1", ctx, [{ type: "usage", tokens: 100, costUsd: 0.5 }]);
+    await h.quine.runUsage.record("r2", ctx, [{ type: "usage", tokens: 50, costUsd: 0.25 }]);
+    await h.quine.runUsage.record("r3", { ...ctx, stage: "plan" }, [{ type: "usage", tokens: 30 }]);
+    await h.quine.runUsage.record("r4", { ...ctx, projectId: other.id }, [{ type: "usage", tokens: 999, costUsd: 99 }]);
+    await h.quine.runUsage.record("alt", ctx, [{ type: "usage", tokens: 7 }]); // ohne run-agent-Eintrag
+
+    const v = await h.api<{ agents: Array<{ id: string; role: string; usage?: Usage }> }>("GET", `/api/projects/${p.id}/agents`);
+    const by = (id: string) => v.json.agents.find((a) => a.id === id);
+    expect(by("implementer")?.usage).toEqual({ runs: 2, tokens: 150, costUsd: 0.75, incomplete: false });
+    expect(by("planner")?.usage).toEqual({ runs: 1, tokens: 30, incomplete: true });
+    expect(by("reviewer") === undefined || by("reviewer")?.usage === undefined).toBe(true);
+
+    const u = await h.api<{ total: { runs: number }; byRole: Array<{ role: string; runs: number }>; byAgent: Array<{ agentId: string; role: string; byHash: Record<string, unknown> }>; unassigned: { runs: number; tokens: number } }>("GET", `/api/projects/${p.id}/usage`);
+    expect(u.json.total.runs).toBe(4);
+    expect(u.json.byRole.map((r) => [r.role, r.runs])).toEqual([["implementer", 2], ["planner", 1]]);
+    expect(u.json.byAgent.map((a) => a.agentId)).toEqual(["implementer", "planner"]);
+    expect(Object.keys(u.json.byAgent[0]?.byHash ?? {})).toEqual(["h1", "h2"]);
+    expect(u.json.unassigned).toMatchObject({ runs: 1, tokens: 7 });
+    const none = await h.api<{ byRole: unknown[]; byAgent: unknown[] }>("GET", `/api/projects/${p.id}/usage?to=2000-01-01`);
+    expect(none.json.byRole).toEqual([]);
+    expect(none.json.byAgent).toEqual([]);
   });
 });
 
