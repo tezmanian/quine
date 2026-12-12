@@ -170,6 +170,8 @@ export interface AgentUsage {
   runs?: number;
   /** Läufe ohne Kostenangabe: die Summe der Kosten ist unvollständig bzw. fehlt */
   incomplete?: boolean;
+  /** Läufe mit Abweichung (anderer Agent, Modell oder Aufwand nur für den Lauf); fehlt, wenn es keine gibt */
+  overridden?: number;
 }
 
 /** Wirksamer Agent eines Projekts (`GET /api/projects/:id/agents`) */
@@ -234,9 +236,17 @@ export interface PluginConfigView {
 }
 
 /** Lauf, wie `GET /api/runs/:id` ihn liefert: mit Angabe zum Patch (Datei im Datenordner des Servers) oder `null`. */
+/** Abweichung nur für diesen Lauf; `from` = der Standard, der sonst gegolten hätte */
+export interface RunOverride {
+  agentId?: string;
+  model?: string;
+  effort?: "low" | "medium" | "high";
+  from: { agentId?: string; model?: string; effort?: "low" | "medium" | "high" };
+}
+
 /** `model`, `effort`: womit der Server den Lauf vergeben hat (fehlt: Standard des Agents oder ältere Läufe); `agentId`, `role`, `hash`, `projectId`: Agent und Hash seiner Konfiguration (Entscheidung 0036 A) */
 /** `usage`: letzte Meldung des Agenten zu Tokens, Kosten und Modellen (Entscheidung 0035, Baustein B zeigt sie) */
-export type RunView = Run & { usage?: { stage: string; at: string; tokens?: number; costUsd?: number; models?: { model: string; input?: number; output?: number; cacheRead?: number; cacheWrite?: number; costUsd?: number }[] } | null; patch: { bytes: number; createdAt: string } | null; patchDeleted?: boolean; model?: string; effort?: "low" | "medium" | "high"; projectId?: string; role?: string; agentId?: string; hash?: string };
+export type RunView = Run & { usage?: { stage: string; at: string; tokens?: number; costUsd?: number; models?: { model: string; input?: number; output?: number; cacheRead?: number; cacheWrite?: number; costUsd?: number }[] } | null; patch: { bytes: number; createdAt: string } | null; patchDeleted?: boolean; model?: string; effort?: "low" | "medium" | "high"; projectId?: string; role?: string; agentId?: string; hash?: string; override?: RunOverride };
 
 export type { AgentEvent, Plan, Project, Run, Task };
 
