@@ -5,6 +5,7 @@ import { HttpError, isTransient, type ActiveRuleInfo, type ClaimResponse, type C
 import type { WorkerConfig } from "./config.js";
 import { MAX_CHANGED_FILES, changedFiles } from "./git-status.js";
 import { createPatch, type GitBufferRunner } from "./patch.js";
+import { DEFAULT_ARTIFACT_MAX_BYTES, MAX_ARTIFACT_FILES, collectArtifacts } from "./artifacts.js";
 import { Heartbeat, estimateLockMs } from "./heartbeat.js";
 import { lastLines, runChecks, type ChecksRun } from "./checks.js";
 import { runSetup } from "./setup.js";
@@ -33,10 +34,10 @@ export type JobOutcome =
   | { kind: "unreported"; error: string | undefined };
 
 export interface JobDeps {
-  api: Pick<ServerApi, "events" | "heartbeat" | "complete" | "fail" | "patch"> & Partial<Pick<ServerApi, "reportSkills" | "fetchSkill">>;
+  api: Pick<ServerApi, "events" | "heartbeat" | "complete" | "fail" | "patch"> & Partial<Pick<ServerApi, "reportSkills" | "fetchSkill" | "artifacts">>;
   agent: AgentAdapter;
   sandbox: SandboxProvider;
-  config: Pick<WorkerConfig, "eventRetries" | "eventRetryDelayMs" | "heartbeatMs" | "model" | "effort" | "gitAuthorName" | "gitAuthorEmail" | "patchMaxBytes">;
+  config: Pick<WorkerConfig, "eventRetries" | "eventRetryDelayMs" | "heartbeatMs" | "model" | "effort" | "gitAuthorName" | "gitAuthorEmail" | "patchMaxBytes"> & Partial<Pick<WorkerConfig, "artifactMaxBytes">>;
   /** SCM-Plugin des Projekts: Klon-URL und Zugangsdaten für den Push */
   scm: ScmProvider;
   /** Name des geladenen SCM-Plugins; das Projekt muss dasselbe nennen */
@@ -78,6 +79,8 @@ export interface JobDeps {
   skills?: () => SkillSettings;
   /** `skills.paths` des Projekts (Ordner im Standard-Branch); fehlt: Standard */
   skillPaths?: () => string[];
+  /** `artifacts.paths` des Projekts (nur build); ohne Angabe oder ohne Muster wird nichts gesammelt */
+  artifactGlobs?: () => { globs: string[]; error?: string };
 }
 
 type DoneEvent = Extract<AgentEvent, { type: "done" }>;
@@ -352,6 +355,7 @@ export class JobRun {
     await this.snapshotter?.stop(); // wartet auf eine laufende Sicherung; danach läuft kein Git-Befehl des Timers mehr
     let outcome: JobOutcome;
     try {
+      await this.saveArtifacts(ws); // nach den Prüfungen, auch bei gescheitertem Lauf; ändert das Ergebnis nie
       outcome = await this.finish(ws, done, runError);
       await this.cleanupSnapshot(outcome);
     } catch (error) {
@@ -1118,6 +1122,67 @@ export class JobRun {
     if (reported.status === "lock-lost") return { kind: "cancelled", reason: "lock-lost" };
     if (reported.status !== "ok") return { kind: "unreported", error: message };
     return { kind: "failed", error: message, retry: (reported.value as { retry?: boolean } | undefined)?.retry };
+  }
+
+  /**
+   * Sammelt die Artefakte (`artifacts.paths`) aus dem Klon und lädt sie hoch. Nur bei `build` mit gesetzten Mustern und wenn das
+   * Sandbox-Plugin den Klon nennt. Jeder Fehler wird nur geloggt und ins Live-Log gemeldet; Lauf und Ergebnis bleiben unverändert.
+   * Beim Beenden des Workers höchstens `SHUTDOWN_PATCH_MS`. Nicht, wenn der Server den Lauf abgebrochen hat oder ein Limit greift.
+   */
+  private async saveArtifacts(ws: (Workspace & { id: string }) | undefined): Promise<void> {
+    const dir = ws?.hostPath;
+    if (this.result.claim.run.phase !== "build" || dir === undefined || dir === "") return;
+    const setting = this.deps.artifactGlobs?.();
+    if (!setting) return;
+    if (setting.error !== undefined) {
+      this.sender.push({ type: "message", text: `Artefakte nicht gesammelt: ${setting.error}` });
+      return;
+    }
+    if (setting.globs.length === 0 || !this.deps.api.artifacts) return;
+    if (this.cancelledByServer() !== undefined || this.limit) return;
+    const state = { abandoned: false };
+    const notice = (text: string): void => {
+      if (!state.abandoned) this.sender.push({ type: "message", text });
+    };
+    const api = this.deps.api.artifacts.bind(this.deps.api);
+    const work = (async (): Promise<void> => {
+      const collected = await collectArtifacts({
+        dir,
+        globs: setting.globs,
+        maxBytes: this.deps.config.artifactMaxBytes ?? DEFAULT_ARTIFACT_MAX_BYTES,
+        maxFiles: MAX_ARTIFACT_FILES,
+        secrets: this.allSecrets(),
+        log: this.deps.log,
+      });
+      for (const text of collected.notices) notice(this.scrub(text));
+      if (!collected.zip || state.abandoned) return;
+      const zip = collected.zip;
+      const uploaded = await this.report(() => api(this.jobId, this.lockToken, zip));
+      if (state.abandoned) return;
+      if (uploaded.status === "ok") notice(`Artefakte hochgeladen (${collected.files} ${collected.files === 1 ? "Datei" : "Dateien"}, ${megabytes(collected.bytes)})`);
+      else if (uploaded.status === "lock-lost") this.requestCancel("lock-lost");
+      else if (uploaded.status === "rejected") {
+        this.deps.log.warn("Der Server hat die Artefakte abgelehnt", { runId: this.runId, message: this.scrub(firstLine(uploaded.message)) });
+        notice(uploaded.httpStatus === 413 ? "Artefakte zu groß für den Server" : "Der Server hat die Artefakte abgelehnt");
+      }
+    })().catch((error: unknown) => {
+      this.deps.log.warn("Artefakte konnten nicht gesammelt werden", { runId: this.runId, message: this.scrub(firstLine(describeError(error))) });
+      notice("Artefakte konnten nicht gesammelt werden");
+    });
+    if (this.cancelReason !== "shutdown") return work;
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<void>((resolve) => {
+      timer = setTimeout(() => {
+        state.abandoned = true;
+        this.deps.log.warn("Artefakte beim Beenden nicht rechtzeitig hochgeladen", { runId: this.runId });
+        resolve();
+      }, SHUTDOWN_PATCH_MS);
+    });
+    try {
+      await Promise.race([work, timeout]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   /**

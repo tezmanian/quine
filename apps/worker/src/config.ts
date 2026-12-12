@@ -64,6 +64,8 @@ export interface WorkerConfig {
   minFreePercent: number;
   /** Höchstgröße eines Patches gescheiterter Läufe in Bytes (`QUINE_PATCH_MAX_BYTES`, Standard 20 MiB; wie beim Server) */
   patchMaxBytes: number;
+  /** Höchstgröße der Artefakte je Lauf in Bytes, entpackt (`QUINE_ARTIFACT_MAX_BYTES`, Standard 50 MiB; wie beim Server) */
+  artifactMaxBytes: number;
 }
 
 export interface LoadedConfig {
@@ -159,6 +161,7 @@ export function loadWorkerConfig(processEnv: Env = process.env, overrides: Parti
     orphanSweepMs: intFrom(env, "QUINE_ORPHAN_SWEEP_MS", DEFAULT_ORPHAN_SWEEP_MS, 0),
     minFreePercent: intFrom(env, "QUINE_MIN_FREE_PERCENT", DEFAULT_MIN_FREE_PERCENT, 0),
     patchMaxBytes: intFrom(env, "QUINE_PATCH_MAX_BYTES", 20 * 1024 * 1024, 1),
+    artifactMaxBytes: intFrom(env, "QUINE_ARTIFACT_MAX_BYTES", 50 * 1024 * 1024, 1),
   };
   for (const [key, value] of Object.entries(overrides)) {
     if (value !== undefined) (config as unknown as Record<string, unknown>)[key] = value;
