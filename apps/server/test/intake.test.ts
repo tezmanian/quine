@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { TASK_STATUSES } from "@quine/core";
 import type { Logger, Project, Task } from "@quine/plugin-sdk";
 import { MAX_ISSUE_BODY, TRUNCATED_NOTE, priorityFromLabels, taskFromIssue, trackerProjectFromRepoUrl } from "../src/intake.js";
@@ -3087,5 +3087,18 @@ describe("Neuannahme: intakeLabel nach dem Ende neu gesetzt", () => {
     const self = { ...mk("s", "2026-12-03T00:00:00.000Z", "x#3") } as unknown as Task;
     const mapped = mapBlockers(self, [{ externalId: "x#1", closed: false }], [mk("a", "2026-12-01T00:00:00.000Z"), mk("b", "2026-12-02T00:00:00.000Z")] as unknown as Task[]);
     expect(mapped.deps).toEqual(["b"]);
+  });
+});
+
+describe("Kennzahl „übersehen“: Aufruf von noteTicket", () => {
+  it("nur für neu angelegte Tickets, nicht bei erneuter Abfrage", async () => {
+    const h = await setup();
+    const spy = vi.spyOn(h.quine.reviewStats, "noteTicket");
+    const p = await trackerProject(h);
+    h.tracker.issues.push(issue(7, { title: "Fix: Login (PR #12)", labels: ["quine", "bug"] }));
+    await h.quine.intake.pollOnce();
+    await h.quine.intake.pollOnce();
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(spy).toHaveBeenCalledWith(p.id, { ref: "acme/widgets#7", title: "Fix: Login (PR #12)", body: "Text 7", labels: ["quine", "bug"] }, REPO);
   });
 });

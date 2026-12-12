@@ -1023,3 +1023,33 @@ describe("Review-Agent: CI-Ergebnis des Kopfs als Daten (review.ci)", () => {
     expect(text).toContain("Review ungültig: Prüfliste unvollständig (fehlt: behavior)");
   });
 });
+
+describe("Review-Agent: Kennzahlen der Trefferquote", () => {
+  it("complete hält Befunde, Ausgang und Reviewer-Agent fest", async () => {
+    const h = await setup();
+    const { p, t } = await inReview(h, "gate");
+    await h.quine.runAgents.set("run-stat", { agentId: "reviewer" });
+    await h.quine.reviewAgent.complete({ runId: "run-stat", taskId: t.id, commit: COMMIT("a"), result: { findings: [important(), minor(), minor()] } });
+    const [r] = await h.quine.reviewStats.list(p.id);
+    expect(r).toMatchObject({ runId: "run-stat", taskId: t.id, commit: COMMIT("a"), agentId: "reviewer", important: 1, minor: 2, outcome: "replan" });
+  });
+
+  it("advise = hint, keine wichtigen Befunde = none, ohne Agent: kein agentId", async () => {
+    const h = await setup();
+    const { p, t } = await inReview(h, "advise");
+    await h.quine.reviewAgent.complete({ runId: "r-hint", taskId: t.id, commit: COMMIT("a"), result: { findings: [important()] } });
+    await h.quine.reviewAgent.complete({ runId: "r-none", taskId: t.id, commit: COMMIT("b"), result: { findings: [minor()] } });
+    const list = await h.quine.reviewStats.list(p.id);
+    expect(list.map((r) => [r.runId, r.outcome, r.important, r.minor, r.agentId])).toEqual([["r-hint", "hint", 1, 0, undefined], ["r-none", "none", 0, 1, undefined]]);
+  });
+
+  it("ungültiges Review zählt als Review, aber nicht als „keine Befunde“", async () => {
+    const h = await setup();
+    const { p, t } = await inReview(h, "advise");
+    await h.quine.reviewAgent.complete({ runId: "r-bad", taskId: t.id, commit: COMMIT("a"), result: { notice: "Review ungültig" } });
+    const [r] = await h.quine.reviewStats.list(p.id);
+    expect(r).toMatchObject({ runId: "r-bad", important: 0, invalid: true });
+    await h.quine.reviewStats.noteHumanChanges(t.id, "bitte ändern");
+    expect((await h.quine.learningEvents.list(p.id)).filter((e) => e.source === "review-missed")).toHaveLength(0);
+  });
+});
