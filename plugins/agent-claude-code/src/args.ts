@@ -18,11 +18,29 @@ export function isUuid(value: string): boolean {
   return UUID.test(value);
 }
 
-/** `--mcp-config`-Inhalt: `{ "mcpServers": { <name>: { type, command, args?, env? } } }`. Enthält Umgebungswerte, also nie auf eine Befehlszeile. */
+/** Marke in `McpServerSpec.tools`: nur Werkzeuge, die der Server als `readOnlyHint` meldet (Entscheidung 0037, Abschnitt 5). Wird erst im Plugin aufgelöst. */
+export const READ_TOOLS_MARKER = "@read";
+const TOOL_NAME = /^[A-Za-z0-9_.-]{1,128}$/;
+
+/**
+ * `--mcp-config`-Inhalt: `{ "mcpServers": { <name>: { type: "stdio", command, args?, env? } | { type: "http", url, headers? } } }`.
+ * Enthält Umgebungswerte und Kopfzeilen (Tokens), also nie auf eine Befehlszeile.
+ */
 export function mcpConfigJson(servers: AgentTask["mcpServers"]): string {
   const mcpServers: Record<string, unknown> = {};
   for (const [name, server] of Object.entries(servers)) {
     if (!SERVER_NAME.test(name)) throw new ArgumentError(`MCP-Server-Name ungültig: ${JSON.stringify(name).slice(0, 60)}`);
+    if (server.kind === "http") {
+      let url: URL;
+      try {
+        url = new URL(server.url);
+      } catch {
+        throw new ArgumentError(`MCP-Server ${name}: url ungültig`);
+      }
+      if (url.protocol !== "https:" && url.protocol !== "http:") throw new ArgumentError(`MCP-Server ${name}: url muss http(s) sein`);
+      mcpServers[name] = { type: "http", url: server.url, ...(server.headers === undefined ? {} : { headers: server.headers }) };
+      continue;
+    }
     if (typeof server.command !== "string" || server.command === "") throw new ArgumentError(`MCP-Server ${name}: command fehlt`);
     mcpServers[name] = {
       type: "stdio",
@@ -34,9 +52,22 @@ export function mcpConfigJson(servers: AgentTask["mcpServers"]): string {
   return JSON.stringify({ mcpServers });
 }
 
-/** Freigegebene Werkzeuge: die feste Liste plus alle Werkzeuge der MCP-Server dieser Aufgabe. */
-export function allowedTools(servers: AgentTask["mcpServers"], skills: readonly string[] = []): string[] {
-  return [...BASE_ALLOWED_TOOLS, ...skills.map(skillRule), ...Object.keys(servers).map((name) => `mcp__${name}`)];
+/**
+ * Freigegebene Werkzeuge: die feste Liste plus die erlaubten Werkzeuge der MCP-Server dieser Aufgabe.
+ * `tools` fehlt = `mcp__<id>` (alle); eine Liste = `mcp__<id>__<tool>` je Name; `["@read"]` = nur die Namen aus `readOnly[id]`
+ * (per tools/list ermittelt; fehlt die Liste, wird nichts freigegeben).
+ */
+export function allowedTools(servers: AgentTask["mcpServers"], skills: readonly string[] = [], readOnly: Readonly<Record<string, readonly string[]>> = {}): string[] {
+  const rules: string[] = [];
+  for (const [name, server] of Object.entries(servers)) {
+    if (server.tools === undefined) {
+      rules.push(`mcp__${name}`);
+      continue;
+    }
+    const names = server.tools.includes(READ_TOOLS_MARKER) ? (readOnly[name] ?? []) : server.tools;
+    for (const tool of names) if (TOOL_NAME.test(tool)) rules.push(`mcp__${name}__${tool}`);
+  }
+  return [...BASE_ALLOWED_TOOLS, ...skills.map(skillRule), ...rules];
 }
 
 /**
@@ -51,7 +82,7 @@ export function allowedTools(servers: AgentTask["mcpServers"], skills: readonly 
  * Mit `skills` kommen `--disable-slash-commands` oder `--plugin-dir`/`--settings` vor `--allowedTools` dazu. Der Prompt kommt über stdin. `mcpConfig` ist der Pfad einer Datei im Container oder (ohne Server) ein JSON-Text.
  * Nie dabei: `--bare` (liest nur `ANTHROPIC_API_KEY`, kein Abo-Token) und `--dangerously-skip-permissions`.
  */
-export function buildClaudeArgs(task: Pick<AgentTask, "runId" | "mcpServers" | "model" | "effort">, mcpConfig: string, skills?: SkillArgs): string[] {
+export function buildClaudeArgs(task: Pick<AgentTask, "runId" | "mcpServers" | "model" | "effort">, mcpConfig: string, skills?: SkillArgs, readOnly?: Readonly<Record<string, readonly string[]>>): string[] {
   if (!isUuid(task.runId)) throw new ArgumentError("runId muss eine UUID sein (wird als --session-id benutzt)");
   const args = [
     "-p",
@@ -70,7 +101,7 @@ export function buildClaudeArgs(task: Pick<AgentTask, "runId" | "mcpServers" | "
     "none",
     ...skillArgs(skills),
     "--allowedTools",
-    allowedTools(task.mcpServers, skills?.names).join(","),
+    allowedTools(task.mcpServers, skills?.names, readOnly).join(","),
   ];
   if (task.model !== undefined) {
     if (!MODEL.test(task.model)) throw new ArgumentError(`Modellname ungültig: ${JSON.stringify(task.model).slice(0, 60)}`);
