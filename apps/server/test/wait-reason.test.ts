@@ -144,3 +144,22 @@ describe("waitReasonOf", () => {
     expect(waitReasonOf(input({ runs: [{ status: "queued" }], openDependencies: [dep] }))).toBeUndefined();
   });
 });
+
+describe("waitReasonOf: Betriebszeit", () => {
+  it("outside-hours mit und ohne nächstes Fenster; Phase aus dem Status", () => {
+    expect(waitReasonOf(input({ outsideHours: { next: "2026-12-14T07:00:00.000Z" } }))).toEqual({ code: "outside-hours", params: { scope: "build", next: "2026-12-14T07:00:00.000Z" } });
+    expect(waitReasonOf(input({ task: task({ status: "planning" }), outsideHours: {} }))).toEqual({ code: "outside-hours", params: { scope: "plan" } });
+    expect(waitReasonOf(input({ outsideHours: undefined }))).toBeUndefined();
+  });
+
+  it("Reihenfolge: nach pausiert, vor Worker-Zuordnung und Projekt-Limit", () => {
+    const closed = { next: "2026-12-14T07:00:00.000Z" };
+    expect(waitReasonOf(input({ outsideHours: closed, projectPaused: true }))?.code).toBe("paused-project");
+    expect(waitReasonOf(input({ outsideHours: closed, taskPaused: true }))?.code).toBe("paused-task");
+    expect(waitReasonOf(input({ outsideHours: closed, allowedWorkers: ["x"], projectLoad: 5 }))?.code).toBe("outside-hours");
+  });
+
+  it("laufender Lauf wartet nicht", () => {
+    expect(waitReasonOf(input({ task: task({ status: "planning" }), runs: [{ status: "running" }], outsideHours: {} }))).toBeUndefined();
+  });
+});

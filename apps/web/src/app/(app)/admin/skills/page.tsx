@@ -26,7 +26,7 @@ export default async function SkillsPage() {
   const { skills } = await listSkills();
   return (
     <div className="space-y-6">
-      <SettingsNav current="skills" showUsers={authState === "active" && can(me, "manageUsers")} showTransfer={can(me, "transferData")} showAgents={can(me, "configureAgents")} showSkills showAudit={canViewAudit(me)} />
+      <SettingsNav current="skills" showUsers={authState === "active" && can(me, "manageUsers")} showTransfer={can(me, "transferData")} showAgents={can(me, "configureAgents")} showSkills showSecrets={can(me, "configureMcp")} showAudit={canViewAudit(me)} />
       <h1 className="text-2xl font-semibold">{t("skills.title")}</h1>
       <p className="text-sm text-muted-foreground">{t("skills.intro")}</p>
       <SkillsBoard skills={skills} />
