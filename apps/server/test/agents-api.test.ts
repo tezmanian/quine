@@ -224,8 +224,8 @@ describe("GET /api/projects/:id/agents: Skills je Projekt", () => {
     const h = await setup();
     const p = await h.project();
     const before = await h.api<SkillView>("GET", `/api/projects/${p.id}/agents`);
-    expect(before.json.skillSources).toEqual({ paths: [], names: [] });
-    for (const a of before.json.agents) expect(a.skillsCheck).toEqual({ available: [], missing: [], known: false });
+    expect(before.json.skillSources).toEqual({ paths: [], names: [], collection: [] });
+    for (const a of before.json.agents) expect(a.skillsCheck).toEqual({ available: [], missing: [], known: false, items: [] });
 
     await h.api("PUT", "/api/agent-defaults", { defaults: { reviewer: { skills: "test, fehlt" } } });
     await h.quine.projectSkills.set(p.id, { names: ["lint", "test"], paths: [".claude/skills"] });

@@ -1,5 +1,6 @@
 import "server-only";
-import { ServerError, serverFetch } from "./server-client";
+import { ServerError, serverFetch, serverFetchStream } from "./server-client";
+import type { SkillDetailView, SkillFilesView, SkillPreview, SkillSummary } from "./skills";
 import type { MainRedAlert } from "./auto-merge";
 import type { ApiTokenView, CreatedApiToken } from "./api-tokens";
 import type { SavedView, ViewScope as SavedViewScope } from "./saved-views";
@@ -178,6 +179,24 @@ export const resetProjectAgent = (projectId: string, agentId: string, fields: Ag
   serverFetch(`/api/projects/${enc(projectId)}/agents/${enc(agentId)}/reset`, { method: "POST", body: { fields } });
 export const deleteProjectAgent = (projectId: string, agentId: string): Promise<AgentsView> =>
   serverFetch(`/api/projects/${enc(projectId)}/agents/${enc(agentId)}`, { method: "DELETE" });
+
+/* ---- Skill-Sammlung (Entscheidung 0036, Baustein D) ---- */
+
+export const listSkills = (): Promise<{ skills: SkillSummary[] }> => serverFetch("/api/skills");
+export const getSkill = (name: string): Promise<SkillDetailView> => serverFetch(`/api/skills/${enc(name)}`);
+export const getSkillFiles = (name: string, stand: string): Promise<SkillFilesView> => serverFetch(`/api/skills/${enc(name)}/${enc(stand)}/files`);
+export const addSkillFromGit = (body: { url: string; ref?: string; subdir?: string }): Promise<{ name: string; stand: string; commit: string; created: boolean; scripts: boolean }> =>
+  serverFetch("/api/skills/git", { method: "POST", body });
+export const previewSkillUpdate = (name: string): Promise<SkillPreview> => serverFetch(`/api/skills/${enc(name)}/update/preview`, { method: "POST", body: {} });
+export const applySkillUpdate = (name: string, body: { token: string; commit: string }): Promise<{ name: string; stand: string; commit: string }> =>
+  serverFetch(`/api/skills/${enc(name)}/update/apply`, { method: "POST", body });
+export const deleteSkill = (name: string): Promise<void> => serverFetch(`/api/skills/${enc(name)}`, { method: "DELETE" });
+export const deleteSkillStand = (name: string, stand: string): Promise<void> => serverFetch(`/api/skills/${enc(name)}/${enc(stand)}`, { method: "DELETE" });
+/** Lädt ein Zip hoch (roher Body, `application/zip`); der Strom wird nicht zwischengespeichert */
+export async function uploadSkill(body: ReadableStream<Uint8Array>): Promise<{ name: string; stand: string; created: boolean; scripts: boolean }> {
+  const res = await serverFetchStream("/api/skills", { method: "POST", body, headers: { "content-type": "application/zip" }, timeoutMs: 60_000, requireSession: true });
+  return (await res.json()) as { name: string; stand: string; created: boolean; scripts: boolean };
+}
 
 /** Startseite „Cockpit“; mit `projectId` nur dieses Projekt (ohne Zugang antwortet der Server mit 404) */
 export const getCockpit = (projectId?: string): Promise<CockpitView> => serverFetch(`/api/cockpit${projectId ? `?projectId=${encodeURIComponent(projectId)}` : ""}`);

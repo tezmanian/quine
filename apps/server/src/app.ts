@@ -24,6 +24,9 @@ import { isSystemTask } from "./learning-system.js";
 import { type RunView } from "./views.js";
 import { sameSha } from "./build-info.js";
 import { mountAgents } from "./agents-api.js";
+import { mountSkills } from "./skills-api.js";
+import { STAND } from "./skill-collection.js";
+import { SKILL_NAME } from "./settings.js";
 import { aggregate, aggregateByAgent, aggregateByRole, attribute } from "./run-usage.js";
 import { MERGED_WINDOW_MS, buildCockpit, serverTimeZone, startOfDay } from "./cockpit.js";
 import { createReadModel } from "./read-model.js";
@@ -563,6 +566,7 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
 
   // ---- Agenten (Entscheidung 0036, Baustein A)
   mountAgents(api, quine, actorOf);
+  mountSkills(api, quine, actorOf);
 
   // ---- Projekte
   api.get("/projects", async (c) => c.json((await storage.projects.list()).filter((p) => access.canSee(actorOf(c), p.id))));
@@ -949,6 +953,8 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
         "content-disposition": `attachment; filename="${result.name}"`,
         "x-content-type-options": "nosniff",
         "cache-control": "no-store",
+        // Skills der Sammlung, die der Export wegen der Prüfung ausgelassen hat (Namen sind `[a-z0-9-]`)
+        ...(result.skippedSkills.length > 0 ? { "x-quine-skipped-skills": result.skippedSkills.map((k) => k.name).join(",") } : {}),
       },
     });
   });
@@ -1049,6 +1055,24 @@ function mountWorker(app: Hono, quine: Quine, token: string): void {
     if (!lockToken) throw new ApiError(400, "missing_headers", "Der Header X-Quine-Lock-Token ist Pflicht");
     const data = await readRaw(c, quine.patches.maxBytes);
     return c.json(await worker.acceptPatch(c.req.param("id"), lockToken, data));
+  });
+  // Skill-Sammlung für den Worker (Entscheidung 0036, Baustein D): Stand und Hash prüfen, Dateien holen. Der Worker prüft jeden Hash erneut.
+  api.post("/skills/resolve", async (c) => {
+    const { skills } = await readBody(c, z.object({ skills: z.array(z.object({ name: z.string().regex(SKILL_NAME), stand: z.string().regex(STAND) }).strict()).max(100) }).strict());
+    return c.json({ skills: await Promise.all(skills.map(async (s) => { const m = await quine.skillStore.manifest(s.name, s.stand).catch(() => undefined); return { name: s.name, stand: s.stand, found: m !== undefined, ...(m ? { hash: m.hash, files: m.files.length } : {}) }; })) });
+  });
+  api.get("/skills/:name/:stand", async (c) => {
+    const name = c.req.param("name");
+    const stand = c.req.param("stand");
+    if (!SKILL_NAME.test(name) || !STAND.test(stand) || !quine.skillStore.has(name, stand)) throw notFound("Skill", name.slice(0, 40));
+    let files;
+    try {
+      files = await quine.skillStore.readTree(name, stand);
+    } catch {
+      throw new ApiError(409, "skill_corrupt", "Der Stand ist auf dem Server beschädigt");
+    }
+    const manifest = await quine.skillStore.manifest(name, stand);
+    return c.json({ ...manifest, files: files.map((f) => ({ path: f.path, sha256: manifest?.files.find((m) => m.path === f.path)?.sha256, exec: ((f.mode ?? 0) & 0o111) !== 0, data: f.data.toString("base64") })) });
   });
   api.post("/jobs/:id/skills", async (c) => c.json(await worker.acceptSkills(c.req.param("id"), await readBody(c, skillsReportSchema))));
   api.post("/jobs/:id/fail", async (c) => c.json(await worker.fail(c.req.param("id"), await readBody(c, failBody))));

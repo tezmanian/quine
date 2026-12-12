@@ -7,6 +7,7 @@ import type {
   ImportReport,
   PreviewPlugin,
   PreviewProject,
+  PreviewSkill,
   PreviewUser,
   ProjectDecision,
   TransferState,
@@ -190,6 +191,8 @@ export interface DecisionState {
   global: boolean;
   plugins: boolean;
   users: Record<string, UserChoice>;
+  /** Skill-Name → übernehmen (Standard: nein; nie still übernehmen) */
+  skills?: Record<string, boolean>;
 }
 
 /** Symbol und Text zum Zustand eines Eintrags der Importvorschau. */
@@ -213,13 +216,17 @@ export function userOptions(state: TransferState): UserChoice[] {
 }
 
 /** Neu → übernehmen; existiert/Konflikt → überspringen; globale Einstellungen und Plugins → nein; neue Benutzer → anlegen. */
-export function defaultDecisions(preview: Pick<ImportPreview, "projects" | "users">): DecisionState {
+/** Nur neue und abweichende Skills lassen sich übernehmen; gleiche werden übersprungen, ungültige abgelehnt. */
+export const skillAdoptable = (skill: Pick<PreviewSkill, "status">): boolean => skill.status === "new" || skill.status === "differs";
+
+export function defaultDecisions(preview: Pick<ImportPreview, "projects" | "users"> & { skills?: PreviewSkill[] }): DecisionState {
   const authActive = preview.users?.authActive === true;
   return {
     projects: Object.fromEntries(preview.projects.map((p): [string, ProjectDecision] => [p.id, p.state === "new" ? "uebernehmen" : "ueberspringen"])),
     global: false,
     plugins: false,
     users: Object.fromEntries((preview.users?.items ?? []).map((u): [string, UserChoice] => [u.id, authActive && u.state === "new" ? "anlegen" : "ueberspringen"])),
+    ...(preview.skills === undefined ? {} : { skills: Object.fromEntries(preview.skills.map((k): [string, boolean] => [k.name, false])) }),
   };
 }
 
@@ -250,7 +257,9 @@ export function toImportDecisions(preview: ImportPreview, state: DecisionState):
       users[u.id] = userOptions(u.state).includes(choice) ? { create: choice === "anlegen", role: choice === "rolle" } : { create: false, role: false };
     }
   }
-  return { projects, global: preview.global !== undefined && state.global, plugins: preview.plugins !== undefined && state.plugins, users };
+  const skills: Record<string, boolean> = {};
+  for (const k of preview.skills ?? []) skills[k.name] = skillAdoptable(k) && state.skills?.[k.name] === true;
+  return { projects, global: preview.global !== undefined && state.global, plugins: preview.plugins !== undefined && state.plugins, users, ...(preview.skills === undefined ? {} : { skills }) };
 }
 
 export interface DecisionSummary {
@@ -271,6 +280,7 @@ export function summarize(preview: ImportPreview, state: DecisionState): Decisio
   for (const u of Object.values(d.users)) (u.create || u.role ? sum.adopt++ : sum.skip++);
   if (preview.global) (d.global ? sum.adopt++ : sum.skip++);
   if (preview.plugins) (d.plugins ? sum.adopt++ : sum.skip++);
+  for (const v of Object.values(d.skills ?? {})) (v ? sum.adopt++ : sum.skip++);
   return sum;
 }
 
@@ -348,6 +358,7 @@ export function reportLines(report: ImportReport, t: TFunction): ReportLine[] {
     { label: t("transfer.report.users"), value: c.users },
     { label: t("transfer.report.usersRoleChanged"), value: c.usersRoleChanged },
     { label: t("transfer.report.plugins"), value: c.plugins },
+    { label: t("transfer.report.skills"), value: c.skills ?? 0 },
     { label: t("transfer.report.interruptedTasks"), value: c.interruptedTasks },
     { label: t("transfer.report.interruptedRuns"), value: c.interruptedRuns },
   ];
