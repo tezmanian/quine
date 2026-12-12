@@ -45,7 +45,7 @@ export interface BoolField extends FieldBase {
 export interface StringField extends FieldBase {
   type: "string";
   maxLength: number;
-  format?: "repo-path" | "skill-list" | "worker-list" | "model-name" | "path-list" | "liquid-template" | "schedule-windows" | "time-zone";
+  format?: "repo-path" | "skill-list" | "worker-list" | "model-name" | "path-list" | "liquid-template" | "schedule-windows" | "time-zone" | "glob-list";
   /** Mehrzeiliger Text: Textarea mit Zeichenzähler */
   multiline?: boolean;
 }
@@ -75,6 +75,43 @@ export function validateRepoPath(value: string, t: TFunction): string | null {
     if (segment === "") return t("settings.pathError.emptySegment");
     if (segment === "." || segment === "..") return t("settings.pathError.dots");
     if (!/^[A-Za-z0-9._-]+$/.test(segment)) return t("settings.pathError.chars");
+    if (segment === ".git" || segment === ".quine") return t("settings.pathError.reserved", { segment });
+  }
+  return null;
+}
+
+/** Höchstzahl der Muster in `artifacts.paths` (wie auf dem Server) */
+export const MAX_ARTIFACT_GLOBS = 20;
+
+/**
+ * Gespiegelt aus `validateArtifactGlobs` des Servers (maßgeblich): eine Zeile je Glob-Muster relativ zum Repo, höchstens 20,
+ * Zeichen `A-Za-z0-9._-`, `/`, `*`, `?`; `**` nur als ganzes Segment; kein `..`, nichts Absolutes, kein `.git`/`.quine`.
+ * Liefert die Meldung (mit Zeilennummer) oder `null`.
+ */
+export function validateGlobLines(text: string, t: TFunction): string | null {
+  const seen = new Set<string>();
+  for (const [index, raw] of text.split(/\r?\n/).entries()) {
+    const pattern = raw.trim();
+    if (pattern === "") continue;
+    seen.add(pattern);
+    const reason = validateGlob(pattern, t);
+    if (reason) return t("settings.globError.line", { line: index + 1, reason });
+  }
+  return seen.size > MAX_ARTIFACT_GLOBS ? t("settings.globError.count", { max: MAX_ARTIFACT_GLOBS }) : null;
+}
+
+function validateGlob(value: string, t: TFunction): string | null {
+  if (value.length > 200) return t("settings.pathError.tooLong", { max: 200 });
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f]/.test(value)) return t("settings.pathError.control");
+  if (value.includes("\\")) return t("settings.pathError.backslash");
+  if (value.startsWith("/") || /^[A-Za-z]:/.test(value)) return t("settings.pathError.absolute");
+  if (value.endsWith("/")) return t("settings.pathError.trailingSlash");
+  for (const segment of value.split("/")) {
+    if (segment === "") return t("settings.pathError.emptySegment");
+    if (segment === "." || segment === "..") return t("settings.pathError.dots");
+    if (!/^[A-Za-z0-9._\-*?]+$/.test(segment)) return t("settings.globError.chars");
+    if (segment.includes("**") && segment !== "**") return t("settings.globError.doubleStar");
     if (segment === ".git" || segment === ".quine") return t("settings.pathError.reserved", { segment });
   }
   return null;
@@ -233,6 +270,10 @@ export function parseInput(field: SettingField, raw: string, t: TFunction): Pars
     if (field.format === "worker-list") {
       const error = validateWorkerLines(raw, t);
       return error ? { ok: false, error } : { ok: true, value: raw };
+    }
+    if (field.format === "glob-list") {
+      const error = validateGlobLines(raw, t);
+      return error ? { ok: false, error: t("settings.error.reason", { label, reason: error }) } : { ok: true, value: raw };
     }
     const reason = field.format === "repo-path" ? validateRepoPath(raw, t) : null;
     return reason ? { ok: false, error: t("settings.error.reason", { label, reason }) } : { ok: true, value: raw };

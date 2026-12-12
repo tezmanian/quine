@@ -60,6 +60,10 @@ export interface AuditFilter {
   /** Präfix: `task` trifft `task.cancel`, `task.retry` … */
   action?: string;
   result?: AuditResult;
+  /** Art des Ziels (`plugin`, `task` …) genau */
+  targetType?: string;
+  /** Ziel genau oder als Pfad darunter (`@quine/x` trifft `@quine/x` und `@quine/x/config`) */
+  targetId?: string;
 }
 
 export const SYSTEM_AUDIT_ACTOR: AuditActor = { kind: "system", id: "system", name: "system" };
@@ -284,6 +288,8 @@ export class AuditLog {
         if (filter.projectId !== undefined && entry.projectId !== filter.projectId) continue;
         if (filter.action !== undefined && filter.action !== "" && !entry.action.startsWith(filter.action)) continue;
         if (filter.result !== undefined && entry.result !== filter.result) continue;
+        if (filter.targetType !== undefined && entry.target.type !== filter.targetType) continue;
+        if (filter.targetId !== undefined && entry.target.id !== filter.targetId && !entry.target.id.startsWith(`${filter.targetId}/`)) continue;
         if (visible && !visible(entry)) continue;
         yield { entry, position: { day, line: i } };
       }
@@ -391,6 +397,7 @@ export const AUDIT_ACTIONS: Readonly<Record<string, string>> = {
   "PUT /api/plugins/*": "plugin.configure",
   "POST /api/plugins/@quine/plugin-auth-local/first-admin": "plugin.first-admin",
   "DELETE /api/runs/:id/patch": "patch.delete",
+  "DELETE /api/runs/:id/artifacts": "artifacts.delete",
   "PUT /api/projects/:id/members/:userId": "member.set",
   "DELETE /api/projects/:id/members/:userId": "member.remove",
   "PUT /api/agent-defaults": "agent.defaults",
