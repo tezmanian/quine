@@ -14,7 +14,7 @@ import { pauseButtonLabel } from "@/lib/pause";
  */
 export function ProjectPause({ projectId, paused }: { projectId: string; paused: boolean }) {
   const [state, action, pending] = useActionState(setProjectPausedAction, undefined);
-  const allowed = useCan("manageProjects");
+  const allowed = useCan("manageProjects", projectId);
   const t = useT();
   return (
     <div className="space-y-2" data-testid="project-pause">

@@ -1,0 +1,58 @@
+{
+  "role": {
+    "viewer": "Betrachter",
+    "member": "Mitglied",
+    "maintainer": "Maintainer",
+    "admin": "Admin",
+    "none": "Kein Zugang"
+  },
+  "members": {
+    "tab": "Mitglieder",
+    "title": "Mitglieder",
+    "intro": "Projektrollen überschreiben die globale Rolle in diesem Projekt: nach oben (zum Beispiel Maintainer) oder nach unten (Betrachter oder kein Zugang). Ohne Eintrag gilt die globale Rolle.",
+    "permissionWhat": "die Mitglieder dieses Projekts zu verwalten",
+    "loadError": "Die Mitglieder konnten nicht geladen werden.",
+    "noAuthPlugin": "Es gibt keine Mitglieder: Ohne auth-Plugin gibt es keine Benutzer.",
+    "empty": "Es gibt noch keine Benutzer.",
+    "colUser": "Benutzer",
+    "colGlobal": "Globale Rolle",
+    "colProject": "Projektrolle",
+    "colEffective": "Wirksam",
+    "colAction": "Aktion",
+    "default": "Standard (globale Rolle)",
+    "disabled": "gesperrt",
+    "roleOf": "Projektrolle von {name}",
+    "save": "Speichern",
+    "remove": "Entfernen",
+    "adminEverywhere": "Admin: überall Admin",
+    "locked": "Die Rolle ist höher als Ihre Obergrenze und lässt sich nur von einem Admin ändern.",
+    "ceiling": "Sie vergeben Rollen bis „{role}“; höhere Rollen vergibt nur ein Admin.",
+    "roleHelp": {
+      "title": "Was die Rollen im Projekt dürfen",
+      "none": "Kein Zugang: Das Projekt ist nicht sichtbar.",
+      "viewer": "Betrachter: nur ansehen.",
+      "member": "Mitglied: zusätzlich Aufgaben anlegen und Läufe steuern.",
+      "maintainer": "Maintainer: zusätzlich Pläne freigeben oder ablehnen, mergen, Abhängigkeiten ignorieren, das Projekt konfigurieren und Projektrollen bis Maintainer vergeben.",
+      "admin": "Admin: zusätzlich Benutzer, globale Einstellungen und Plugins (nur global vergeben)."
+    },
+    "history": {
+      "title": "Verlauf",
+      "empty": "Noch keine Änderungen.",
+      "loadError": "Der Verlauf konnte nicht geladen werden.",
+      "default": "Standard",
+      "line": "{by}, {at}: {user} von „{from}“ zu „{to}“"
+    },
+    "actions": {
+      "saved": "Projektrolle gespeichert.",
+      "removed": "Projektrolle entfernt: Es gilt wieder die globale Rolle.",
+      "invalid": "Benutzer oder Rolle ungültig."
+    },
+    "migration": {
+      "title": "Rollen wurden übernommen",
+      "text": "Bisherige Mitglieder (member) sind jetzt global Maintainer, damit niemand ein Recht verliert: Maintainer geben Pläne frei und mergen. Bitte prüfen Sie in der Benutzerverwaltung, wer das bleiben soll, und stufen Sie andere auf „Mitglied“ herab.",
+      "link": "Zur Benutzerverwaltung",
+      "ack": "Geprüft",
+      "acked": "Hinweis quittiert."
+    }
+  }
+}
