@@ -181,6 +181,12 @@ function UsageBlock({ agent }: { agent: AgentView }) {
             <dd>{u.costUsd.toFixed(2)} USD</dd>
           </>
         )}
+        {u.overridden !== undefined && u.overridden > 0 && (
+          <>
+            <dt className="text-muted-foreground">{t("agents.usage.overridden", { count: u.overridden })}</dt>
+            <dd data-testid="agent-usage-overridden">{u.overridden}</dd>
+          </>
+        )}
       </dl>
       {u.incomplete === true && (
         <p className="text-xs text-muted-foreground" data-testid="agent-usage-incomplete">
