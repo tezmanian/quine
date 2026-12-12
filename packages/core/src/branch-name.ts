@@ -52,14 +52,16 @@ export function checkRefFormat(name: string): string | null {
   return null;
 }
 
-function shortId(taskId: string): string {
-  return slugify(taskId).slice(0, 8) || "task";
+/** Eindeutiger Teil der Task-ID: Slug ohne `-`; bei UUIDv7 stehen vorn die Zeitstempel-Bits, deshalb nimmt der Aufrufer die letzten Zeichen. */
+function idTail(taskId: string): string {
+  return slugify(taskId).replace(/-/g, "") || "task";
 }
 
 /**
  * Branch-Namen bilden: `quine/` + Slug der gerenderten Vorlage, höchstens 60 Zeichen, gültig nach `git check-ref-format`.
  * Leer, ungültig oder Fehler ⇒ Rückfall auf `quine/<task-id>` (mit `fallbackReason`). Die Standard-Vorlage nimmt die Task-ID unverändert
- * (kein Slug), damit das bisherige Schema erhalten bleibt. Kollision mit `taken` ⇒ kurze Task-ID anhängen.
+ * (kein Slug), damit das bisherige Schema erhalten bleibt. Kollision mit `taken` ⇒ die letzten 8 Zeichen der Task-ID anhängen,
+ * erneut prüfen, dann 12 Zeichen, dann die ganze ID; ist auch das belegt ⇒ Rückfall.
  */
 export function buildBranchName({ template, vars, taskId, taken }: BranchNameInput): BranchNameResult {
   const fallback = `${BRANCH_PREFIX}${taskId}`;
@@ -74,12 +76,24 @@ export function buildBranchName({ template, vars, taskId, taken }: BranchNameInp
   }
   if (!slug) return { name: fallback, fallbackReason: "Die Vorlage ergibt einen leeren Namen" };
 
-  let name = BRANCH_PREFIX + slug;
-  if (takenSet.has(name) || takenSet.has(name.slice(0, MAX_BRANCH_LENGTH))) {
-    const suffix = `-${shortId(taskId)}`;
-    name = name.slice(0, MAX_BRANCH_LENGTH - suffix.length).replace(/-+$/, "") + suffix;
-  } else if (name.length > MAX_BRANCH_LENGTH) {
-    name = name.slice(0, MAX_BRANCH_LENGTH).replace(/-+$/, "");
+  const isTaken = (candidate: string): boolean => takenSet.has(candidate) || takenSet.has(candidate.slice(0, MAX_BRANCH_LENGTH));
+  const trim = (value: string, max: number): string => value.slice(0, max).replace(/-+$/, "");
+
+  const base = BRANCH_PREFIX + slug;
+  let name = trim(base, MAX_BRANCH_LENGTH);
+  if (isTaken(base) || isTaken(name)) {
+    const id = idTail(taskId);
+    let free: string | undefined;
+    for (const length of [8, 12, id.length]) {
+      const suffix = `-${id.slice(-length)}`;
+      const candidate = trim(base, MAX_BRANCH_LENGTH - suffix.length) + suffix;
+      if (!isTaken(candidate)) {
+        free = candidate;
+        break;
+      }
+    }
+    if (!free) return { name: fallback, fallbackReason: "Branch-Name bereits vergeben" };
+    name = free;
   }
   const invalid = checkRefFormat(name);
   if (invalid || name === BRANCH_PREFIX) return { name: fallback, fallbackReason: `Ungültiger Branch-Name „${name}“: ${invalid ?? "leer"}` };

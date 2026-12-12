@@ -27,16 +27,51 @@ describe("buildBranchName", () => {
     expect(r.name).toBe("quine/T_01Abc-DEF");
     expect(r.fallbackReason).toMatch(/undefined variable/);
   });
-  it("Kollision ⇒ kurze Task-ID anhängen, Suffix bleibt beim Kürzen", () => {
+  it("Kollision ⇒ letzte 8 Zeichen der Task-ID anhängen, Suffix bleibt beim Kürzen", () => {
     const first = buildBranchName({ template: "{{ ticket.id }}-{{ title }}", vars, taskId: "a" }).name;
     const second = buildBranchName({ template: "{{ ticket.id }}-{{ title }}", vars, taskId: "b1234567890", taken: [first] }).name;
-    expect(second).toBe(`${first}-b1234567`);
+    expect(second).toBe(`${first}-34567890`);
     const long = "{{ title }}-{{ title }}-{{ title }}-{{ title }}-{{ title }}-{{ title }}";
     const l1 = buildBranchName({ template: long, vars, taskId: "a" }).name;
     const l2 = buildBranchName({ template: long, vars, taskId: "zz99", taken: [l1] }).name;
     expect(l2.length).toBeLessThanOrEqual(60);
     expect(l2.endsWith("-zz99")).toBe(true);
     expect(l2).not.toBe(l1);
+  });
+  const tpl = "{{ title }}";
+  const idA = "01a26649-3e17-7790-9f37-8125ef7d4070";
+  const idB = "01a26649-4f28-7a01-8b12-0123456789ab";
+  const idC = "01a26649-5a39-7b02-9c23-aaaaaaaaaaaa";
+  it("UUIDv7 mit gleichem Anfang ⇒ verschiedene Namen", () => {
+    const first = buildBranchName({ template: tpl, vars, taskId: idA }).name;
+    const second = buildBranchName({ template: tpl, vars, taskId: idB, taken: [first] }).name;
+    const third = buildBranchName({ template: tpl, vars, taskId: idC, taken: [first, second] }).name;
+    expect(second).toBe(`${first}-456789ab`);
+    expect(new Set([first, second, third]).size).toBe(3);
+  });
+  it("Doppelkollision ⇒ längeres Suffix", () => {
+    const first = buildBranchName({ template: tpl, vars, taskId: idA }).name;
+    const r = buildBranchName({ template: tpl, vars, taskId: idB, taken: [first, `${first}-456789ab`] });
+    expect(r.name).toBe(`${first}-0123456789ab`);
+    expect(r.fallbackReason).toBeUndefined();
+  });
+  it("lange Namen bleiben ≤ 60 Zeichen und behalten das Suffix", () => {
+    const long = "{{ title }}-{{ title }}-{{ title }}-{{ title }}-{{ title }}-{{ title }}";
+    const first = buildBranchName({ template: long, vars, taskId: idA }).name;
+    const second = buildBranchName({ template: long, vars, taskId: idB, taken: [first] }).name;
+    const r = buildBranchName({ template: long, vars, taskId: idC, taken: [first, second] });
+    expect(r.name.length).toBeLessThanOrEqual(60);
+    expect(r.name.endsWith("-aaaaaaaa")).toBe(true);
+    expect(r.name).not.toMatch(/--/);
+    expect(new Set([first, second, r.name]).size).toBe(3);
+  });
+  it("Kollision selbst bei voller ID ⇒ Rückfall mit Hinweis", () => {
+    const first = buildBranchName({ template: tpl, vars, taskId: idA }).name;
+    const full = idB.replace(/-/g, "");
+    const taken = [first, `${first}-456789ab`, `${first}-0123456789ab`, `${first}-${full}`];
+    const r = buildBranchName({ template: tpl, vars, taskId: idB, taken });
+    expect(r.name).toBe(`quine/${idB}`);
+    expect(r.fallbackReason).toBe("Branch-Name bereits vergeben");
   });
 });
 

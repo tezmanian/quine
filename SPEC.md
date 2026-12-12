@@ -166,7 +166,7 @@ Der Branch einer Aufgabe heißt `quine/<Slug>`; den Slug bildet eine LiquidJS-Vo
 - **Filter:** `words: n`, `chars: n`, `slug` und die eingebauten von Liquid (`downcase`, `truncate` …).
 - **Strenge Engine:** unbekannte Variable oder unbekannter Filter ist ein Fehler, kein Dateizugriff (`include`/`render`/`layout` scheitern), Grenzen für Länge der Vorlage (500), Ergebnis (2000), Schleifen und Speicher. Beim Speichern prüft der Server die Vorlage mit einem Beispiel-Ticket (400 mit Meldung); die Web-UI zeigt eine Vorschau (`POST /api/projects/:id/branch-preview`).
 - **Ergebnis:** immer ein Slug (Umlaute transliteriert, `a-z0-9-`), mit festem Präfix `quine/`, höchstens 60 Zeichen und gültig nach `git check-ref-format`. Leer oder ungültig ⇒ Rückfall auf `quine/<task-id>` und eine Warnung im Server-Log.
-- **Eindeutigkeit:** Ist der Name schon einer anderen Aufgabe zugeordnet, hängt Quine die kurze Task-ID an.
+- **Eindeutigkeit:** Ist der Name schon einer anderen Aufgabe zugeordnet, hängt Quine die letzten 8 Zeichen der Task-ID an (bei UUIDv7 der eindeutige Teil) und prüft erneut; ist auch das belegt, folgt ein längeres Suffix (12 Zeichen, dann die ganze ID), danach der Rückfall auf `quine/<task-id>` mit Hinweis im Log.
 - **Festlegung:** Der Name wird beim ersten Build gebildet und im Server gespeichert (`<QUINE_DATA_DIR>/branch-names.json`); spätere Titel- oder Vorlagenänderungen benennen nichts um. Aufgaben mit PR ohne gespeicherten Namen behalten `quine/<task-id>`. Der Server nennt ihn dem Worker im claim (`branch`) und prüft `result.push.branch` dagegen.
 
 ## Gescheiterte Builds: Patch statt verlorener Arbeit
