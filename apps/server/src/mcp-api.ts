@@ -42,7 +42,13 @@ const templateBody = z.object({ templateId: z.string().min(1).max(40), id: z.str
 const idParam = /^[a-z0-9-]{1,40}$/;
 
 export function mountMcp(api: Hono, quine: Quine, actorOf: (c: Context) => Actor): void {
-  const { storage, vault, mcp, mcpTests, agents } = quine;
+  const { storage, vault, mcp, mcpTests, agents, notificationStore } = quine;
+  /** Verwendung eines Geheimnisses durch MCP-Server und Benachrichtigungsziele */
+  const usageOf = async (scope: string): Promise<Record<string, string[]>> => {
+    const out: Record<string, string[]> = await mcp.usage(scope);
+    for (const [name, users] of Object.entries(await notificationStore.usage(scope))) out[name] = [...(out[name] ?? []), ...users];
+    return out;
+  };
   const guard = async <T>(fn: () => Promise<T>): Promise<T> => {
     try {
       return await fn();
@@ -65,7 +71,7 @@ export function mountMcp(api: Hono, quine: Quine, actorOf: (c: Context) => Actor
       const metas = await vault.list();
       const scopes = [...new Set(metas.map((m) => m.scope))];
       const usage: Record<string, Record<string, string[]>> = {};
-      for (const s of scopes) usage[s] = await mcp.usage(s);
+      for (const s of scopes) usage[s] = await usageOf(s);
       return c.json({
         /** false: kein gültiger QUINE_SECRETS_KEY, Geheimnisse lassen sich nicht anlegen */
         available: vault.available(),
@@ -87,7 +93,7 @@ export function mountMcp(api: Hono, quine: Quine, actorOf: (c: Context) => Actor
     guard(async () => {
       const scope = c.req.param("scope");
       const name = c.req.param("name");
-      const used = (await mcp.usage(scope))[name] ?? [];
+      const used = (await usageOf(scope))[name] ?? [];
       if (used.length > 0) throw new ApiError(409, "secret_in_use", `Das Geheimnis wird noch verwendet: ${used.join(", ")}`);
       await vault.delete(scope, name);
       quine.log.info("Geheimnis gelöscht", { scope, name, by: actorOf(c).id });

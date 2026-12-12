@@ -40,6 +40,8 @@ const TOKEN_PATTERNS: readonly RegExp[] = [
   /\bquine_[A-Za-z0-9_-]{20,}/,
 ];
 export const hasTokenPattern = (text: string): boolean => TOKEN_PATTERNS.some((p) => p.test(text));
+/** Ersetzt alle Treffer der Zugangsdaten-Muster durch `***` */
+export const redactTokenPatterns = (text: string): string => TOKEN_PATTERNS.reduce((t, p) => t.replace(new RegExp(p.source, "g"), "***"), text);
 const noToken = (text: string): boolean => !hasTokenPattern(text);
 const NO_TOKEN = "Der Text enthält ein Muster, das wie ein Zugangsdatum aussieht; Geheimnisse gehören nicht in einen Agenten";
 

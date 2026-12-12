@@ -24,6 +24,7 @@ import { type RunView } from "./views.js";
 import { sameSha } from "./build-info.js";
 import { mountAgents } from "./agents-api.js";
 import { mountMcp, mountMcpWorker } from "./mcp-api.js";
+import { mountNotifications } from "./notifications-api.js";
 import { mountSkills } from "./skills-api.js";
 import { STAND } from "./skill-collection.js";
 import { SKILL_NAME } from "./settings.js";
@@ -550,6 +551,7 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
   // ---- Agenten (Entscheidung 0036, Baustein A)
   mountAgents(api, quine, actorOf);
   mountMcp(api, quine, actorOf);
+  mountNotifications(api, quine, actorOf);
   mountSkills(api, quine, actorOf);
 
   // ---- Projekte
