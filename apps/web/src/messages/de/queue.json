@@ -47,6 +47,7 @@
       "slots-busy": "Alle Plätze belegt: {workers}.",
       "slots-reserved": "Der letzte Platz ist für Nacharbeit an offenen Pull Requests reserviert ({reserved}).",
       "unknown": "Unbekannter Grund ({code}).",
+      "paused-system": "Das System ist pausiert (keine neuen Jobs).",
       "planner-variants": "Planer {number} von {of} plant.",
       "variants-review": "Die Varianten der Planer werden bewertet."
     }

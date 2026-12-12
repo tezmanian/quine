@@ -61,6 +61,8 @@
     "adminPasswordMismatch": "Die beiden Passwörter stimmen nicht überein",
     "adminNeeded": "Zuerst den Admin anlegen: Ohne Admin würde die Anmeldung niemanden mehr hineinlassen. Es wurde nichts eingeschaltet.",
     "savedWithAdmin": "Admin angelegt und gespeichert. Nach einem Neustart des Servers gilt die Anmeldung mit Benutzer und Passwort.",
+    "systemPaused": "Alle Jobs pausiert.",
+    "systemResumed": "Jobs werden wieder vergeben.",
     "overrideModelInvalid": "Der Modellname darf nur A-Z, a-z, 0-9 und . _ : [ ] - enthalten und muss mit Buchstabe oder Ziffer beginnen.",
     "overrideEffortInvalid": "Der Aufwand muss low, medium oder high sein."
   },

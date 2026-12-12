@@ -47,6 +47,7 @@
       "slots-busy": "All slots busy: {workers}.",
       "slots-reserved": "The last slot is reserved for follow-up work on open pull requests ({reserved}).",
       "unknown": "Unknown reason ({code}).",
+      "paused-system": "The system is paused (no new jobs).",
       "planner-variants": "Planner {number} of {of} is planning.",
       "variants-review": "The planner variants are being rated."
     }
