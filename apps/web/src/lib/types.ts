@@ -234,6 +234,9 @@ export interface AgentView extends AgentFields {
   overridden: AgentField[];
   skillsCheck?: SkillsCheck;
   usage?: AgentUsage;
+  /** Modell des jüngsten Laufs der letzten 30 Tage (aus der Nutzung); fehlt ohne Läufe mit Modellangabe */
+  lastModel?: string;
+  lastModelAt?: string;
 }
 
 /** Vom Server ignorierte Felder (Plugin kann sie nicht), mit Grund */
@@ -261,6 +264,8 @@ export interface AgentDefaultsView {
   version?: string;
   defaults: Record<AgentRoleId, AgentFields>;
   roles: AgentRoleId[];
+  /** Zuletzt genutztes Modell je Rolle (alle Projekte, 30 Tage) */
+  lastModels?: Partial<Record<AgentRoleId, { model: string; at: string }>>;
   ignored?: IgnoredField[];
 }
 
@@ -297,7 +302,7 @@ export interface RunOverride {
 
 /** `model`, `effort`: womit der Server den Lauf vergeben hat (fehlt: Standard des Agents oder ältere Läufe); `agentId`, `role`, `hash`, `projectId`: Agent und Hash seiner Konfiguration (Entscheidung 0036 A) */
 /** `usage`: letzte Meldung des Agenten zu Tokens, Kosten und Modellen (Entscheidung 0035, Baustein B zeigt sie) */
-export type RunView = Run & { usage?: { stage: string; at: string; tokens?: number; costUsd?: number; models?: { model: string; input?: number; output?: number; cacheRead?: number; cacheWrite?: number; costUsd?: number }[] } | null; patch: { bytes: number; createdAt: string } | null; patchDeleted?: boolean; /** Artefakte des Laufs: Anzahl und Summe (nur Zusammenfassung; die Liste liefert `/api/runs/:id/artifacts`) */ artifacts?: { files: number; bytes: number } | null; /** Die Artefakte wurden von der Aufbewahrung gelöscht */ artifactsDeleted?: boolean; model?: string; effort?: "low" | "medium" | "high"; projectId?: string; role?: string; agentId?: string; hash?: string; override?: RunOverride };
+export type RunView = Run & { usage?: { stage: string; at: string; tokens?: number; costUsd?: number; models?: { model: string; input?: number; output?: number; cacheRead?: number; cacheWrite?: number; costUsd?: number }[] } | null; patch: { bytes: number; createdAt: string } | null; patchDeleted?: boolean; /** Genutzte Modelle (aus der Nutzung des Laufs) */ models?: string[]; /** Artefakte des Laufs: Anzahl und Summe (nur Zusammenfassung; die Liste liefert `/api/runs/:id/artifacts`) */ artifacts?: { files: number; bytes: number } | null; /** Die Artefakte wurden von der Aufbewahrung gelöscht */ artifactsDeleted?: boolean; model?: string; effort?: "low" | "medium" | "high"; projectId?: string; role?: string; agentId?: string; hash?: string; override?: RunOverride };
 
 export type { AgentEvent, Plan, Project, Run, Task };
 
@@ -528,6 +533,8 @@ export interface ClarificationView {
   }[];
   maxRounds: number;
   unverified: number;
+  /** Ignorierte Kommentare des eigenen Kontos (ohne Marker, tickets.sharedAccount aus); fehlt bei älteren Servern */
+  ownIgnored?: number;
   /** Darf der Aufrufer antworten (Rolle, nicht Ticket-Login)? Nur Anzeigehinweis; der Server setzt es durch */
   canAnswer: boolean;
 }
@@ -580,6 +587,7 @@ export type UiActionName =
   | "pauseTask"
   | "archiveTask"
   | "requestChanges"
+  | "mergePullRequest"
   | "manageProjects"
   | "manageMembers"
   | "configurePlugins"
@@ -895,6 +903,8 @@ export interface CockpitNeedsYou extends CockpitTaskRef {
   autoMerge?: { code: string; text: string };
 }
 export interface CockpitRunning extends CockpitTaskRef {
+  /** Genutzte bzw. gesetzte Modelle; fehlt, wenn unbekannt */
+  models?: string[];
   stage?: string;
   agent?: string;
   startedAt?: string;
@@ -1045,6 +1055,63 @@ export interface AuditPageView {
   entries: AuditEntryView[];
   /** Cursor für die nächste Seite; fehlt, wenn es keine gibt */
   next?: string;
+}
+
+// ---- Reiter „Änderungen“ (GET /api/tasks/:id/changes, `apps/server/src/review-diff.ts`) ----
+
+export type ChangesFileStatus = "added" | "modified" | "removed" | "renamed" | "copied" | "changed" | "other";
+export type ChangesCi = "failed" | "passed" | "running";
+
+export interface ChangesFinding {
+  severity: "important" | "minor";
+  file: string;
+  line?: number;
+  reason: string;
+  scope?: "plan" | "beyond";
+  /** Das Review gehört zu einem anderen Commit als dem Kopf des PR */
+  stale: boolean;
+}
+
+export interface ChangesFile {
+  path: string;
+  previousPath?: string;
+  status: ChangesFileStatus;
+  additions: number;
+  deletions: number;
+  /** Unified-Diff-Hunks (ab `@@`); fremder Text, nie als HTML anzeigen */
+  patch?: string;
+  truncated?: boolean;
+  binary?: boolean;
+  findings: ChangesFinding[];
+  ci?: ChangesCi;
+}
+
+export interface ChangesCheck {
+  id: string;
+  name: string;
+  status: "queued" | "in_progress" | "completed";
+  conclusion?: string;
+  url?: string;
+}
+
+export interface ChangesRepo {
+  repoId: string;
+  repoUrl: string;
+  pullRequest: { number: number; url: string };
+  headSha?: string;
+  source: "scm" | "run-patch" | "unavailable";
+  note?: "no-method" | "scm-failed" | "no-diff" | "no-pr";
+  truncated: boolean;
+  omittedFiles: number;
+  files: ChangesFile[];
+  general: ChangesFinding[];
+  checks: ChangesCheck[];
+  review: { commit: string; at: string; notice?: string; stale: boolean } | null;
+}
+
+export interface ChangesView {
+  taskId: string;
+  repos: ChangesRepo[];
 }
 
 /** Statistik einer Stufe (`GET /api/projects/:id/stage-stats`); Zeiten in ms, Kosten in USD (Schätzung zum API-Preis) */

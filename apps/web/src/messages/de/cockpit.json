@@ -20,7 +20,8 @@
     "running": {
       "title": "Läuft",
       "empty": "Gerade läuft nichts.",
-      "stageUnknown": "Stufe unbekannt"
+      "stageUnknown": "Stufe unbekannt",
+      "modelUnknown": "Standard der CLI"
     },
     "next": {
       "title": "Als Nächstes",

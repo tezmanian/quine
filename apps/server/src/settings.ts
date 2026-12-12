@@ -1209,6 +1209,16 @@ export const REGISTRY: readonly SettingDef[] = [
     section: "planning",
     messages: { int: "planning.qa.timeoutDays muss eine ganze Zahl sein", min: "planning.qa.timeoutDays darf nicht negativ sein (0 = nie)", max: "planning.qa.timeoutDays darf höchstens 365 sein" },
   }),
+  boolSetting({
+    key: "tickets.sharedAccount",
+    scope: "project",
+    default: false,
+    label: "Quine und Betreiber nutzen dasselbe Konto im Ticket",
+    description:
+      "Aus (Standard): Kommentare vom Konto, mit dem Quine schreibt, zählen nie als Antwort oder Befehl. An: Ein Kommentar dieses Kontos zählt als menschlich, wenn er keine Quine-Markierung trägt (alle Kommentare von Quine haben sie). Antworten auf Rückfragen, Widersprüche und Befehle gelten dann wie bei anderen berechtigten Logins; die Rechte (approvers, requesters, Konten) bleiben. Risiko: Jeder, der den Token nutzt, schreibt als Mensch. Besser: ein eigenes Bot-Konto für Quine (siehe docs/betrieb.md).",
+    section: "planning",
+    messages: { bool: "tickets.sharedAccount muss true oder false sein" },
+  }),
   choiceSetting({
     key: "review.agent",
     scope: "project",
@@ -1356,7 +1366,7 @@ export const REGISTRY: readonly SettingDef[] = [
     max: 50,
     default: 10,
     label: "Automatische Merges je Tag",
-    description: "Höchstzahl der automatischen Merges je Projekt und Kalendertag (UTC). Ist sie erreicht, wartet Quine bis zum nächsten Tag; ein Mensch kann weiter von Hand mergen. 0 schaltet den Auto-Merge aus.",
+    description: "Höchstzahl der automatischen Merges je Projekt und Kalendertag (UTC). Ist sie erreicht, wartet Quine bis zum nächsten Tag; das Limit gilt auch für das Mergen von Hand in Quine. 0 schaltet Auto-Merge und Mergen in Quine aus (dann im Hoster mergen).",
     unit: "count",
     section: "merge",
     zeroMeansOff: true,

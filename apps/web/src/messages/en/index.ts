@@ -22,11 +22,12 @@ import mcp from "./mcp.json";
 import notifications from "./notifications.json";
 import palette from "./palette.json";
 import audit from "./audit.json";
+import changes from "./changes.json";
 import task from "./task.json";
 import quality from "./quality.json";
 import { mergeAreas } from "../../i18n/merge";
 
 /** Englischer Katalog: die Bereichsdateien in diesem Ordner, zusammengeführt. Neue Bereichsdatei hier eintragen (und in der anderen Sprache). */
-export const AREAS = { settings, transfer, ga, projects, workers, board, access, common, net, plugins, autoMerge, clarification, system, usage, queue, agents, skills, members, cockpit, systemPause, mcp, notifications, audit, palette, task, quality };
+export const AREAS = { settings, transfer, ga, projects, workers, board, access, common, net, plugins, autoMerge, clarification, system, usage, queue, agents, skills, members, cockpit, systemPause, mcp, notifications, audit, palette, task, quality, changes };
 
 export default mergeAreas(AREAS);

@@ -33,7 +33,7 @@ import { mountSkills } from "./skills-api.js";
 import { STAND } from "./skill-collection.js";
 import { SKILL_NAME } from "./settings.js";
 import { aggregateStageStats } from "./stage-stats.js";
-import { aggregate, aggregateByAgent, aggregateByRole, attribute } from "./run-usage.js";
+import { aggregate, aggregateByAgent, aggregateByRole, attribute, modelNames } from "./run-usage.js";
 import { MERGED_WINDOW_MS, buildCockpit, serverTimeZone, startOfDay } from "./cockpit.js";
 import { createReadModel } from "./read-model.js";
 import { WORKER_ID_MESSAGE, WORKER_ID_PATTERN, workerReportSchema } from "./settings.js";
@@ -199,6 +199,7 @@ const rejectBody = z
 // Abweichung nur für den nächsten Lauf (Wiederholen/Nachbessern); die Prüfung (Muster, Rolle) macht der Dienst mit 400 invalid_override
 const overrideBody = z.object({ agentId: z.string().max(40).optional(), model: z.string().max(200).optional(), effort: z.string().max(20).optional() }).strict();
 const retryBody = z.object({ override: overrideBody.optional() }).strict();
+const mergeBody = z.object({ heads: z.record(z.string().max(100), z.string().max(100)).optional() }).strict();
 const requestChangesBody = z.object({ comment: z.string().trim().min(1, "Kommentar ist Pflicht").max(10_000), override: overrideBody.optional() }).strict();
 const configBody = z.record(z.unknown());
 
@@ -933,6 +934,25 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor, annot
     const { task, prCommented } = await tasks.requestChanges(c.req.param("id"), comment, undefined, override);
     return c.json({ task: await taskView(storage, task), prCommented });
   });
+  // Reiter „Änderungen“: Diff, Befunde an der Zeile, CI (siehe review-diff.ts)
+  api.get("/tasks/:id/changes", async (c) => {
+    const task = await storage.tasks.get(c.req.param("id"));
+    if (!task || isSystemTask(task)) throw notFound("Aufgabe", c.req.param("id"));
+    return c.json(await quine.changes.view(task));
+  });
+  // Mergen in Quine (Recht pr.merge): dieselben Prüfungen wie beim Auto-Merge; `by` ist immer die Sitzung
+  api.post("/tasks/:id/merge", async (c) => {
+    const { heads } = await readBody(c, mergeBody, true);
+    const task = await storage.tasks.get(c.req.param("id"));
+    if (!task || isSystemTask(task)) throw notFound("Aufgabe", c.req.param("id"));
+    const result = await quine.changes.merge(task, actorOf(c).id, heads);
+    annotate(c, { target: { type: "task", id: task.id }, detail: result.kind === "merged" ? `PR ${result.merged.map((m) => `#${m.number}`).join(", ")}` : `abgelehnt: ${result.code}` });
+    if (result.kind === "blocked") {
+      const link = result.pullRequest === undefined ? "" : ` Pull Request: ${result.pullRequest.url}`;
+      throw new ApiError(409, "merge_blocked", `${result.text}${link}`);
+    }
+    return c.json({ merged: result.merged, task: await taskView(storage, (await storage.tasks.get(task.id)) ?? task) });
+  });
   // Abhängigkeit ignorieren (Entscheidung 0028): Recht wie Freigeben, `by` aus der Sitzung
   api.post("/tasks/:id/ignore-dependency", async (c) => {
     const body = await readBody(c, ignoreDependencyBody);
@@ -1099,7 +1119,9 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor, annot
   api.get("/runs/:id", async (c) => {
     const run = await storage.runs.get(c.req.param("id"));
     if (!run) throw notFound("Lauf", c.req.param("id"));
-    const view: RunView = { ...run, ...quine.runAgents.get(run.id), usage: (await quine.runUsage.get(run.id)) ?? null, patch: await quine.patches.info(run.id) };
+    const usage = (await quine.runUsage.get(run.id)) ?? null;
+    const models = usage === null ? [] : modelNames(usage);
+    const view: RunView = { ...run, ...quine.runAgents.get(run.id), usage, ...(models.length > 0 ? { models } : {}), patch: await quine.patches.info(run.id) };
     const artifacts = await quine.artifacts.usage(run.id);
     if (artifacts) view.artifacts = artifacts;
     if (!view.patch && quine.pruned.get(run.id)?.patch) view.patchDeleted = true;
@@ -1222,7 +1244,19 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor, annot
       capacity: w.effective["worker.concurrency"].value,
       jobs: w.jobs.filter((j) => inScope.has(j.taskId)).map((j) => ({ taskId: j.taskId })),
     }));
-    return c.json(buildCockpit({ now, timeZone, tasks: views, runs, openQuestions, usage, workers }));
+    // Modell je laufendem Lauf: gemeldete Nutzung, sonst das gesetzte Modell aus run-agent.json
+    const runModels = new Map<string, string[]>();
+    for (const list of runs.values()) {
+      for (const r of list) {
+        if (r.status !== "running") continue;
+        const reported = (await quine.runUsage.get(r.id))?.models;
+        const set = reported !== undefined && reported.length > 0 ? [...new Set(reported.map((m) => m.model))].sort() : [];
+        const configured = quine.runAgents.get(r.id)?.model;
+        const names = set.length > 0 ? set : configured ? [configured] : [];
+        if (names.length > 0) runModels.set(r.id, names);
+      }
+    }
+    return c.json(buildCockpit({ now, timeZone, tasks: views, runs, openQuestions, usage, workers, runModels }));
   });
   api.patch("/settings", async (c) => c.json(await quine.settings.update(await readBody(c, z.unknown()), actorOf(c))));
   // Kapazität (gleichzeitige Jobs) je Worker: nur im Server unter workers.<id>; null setzt zurück

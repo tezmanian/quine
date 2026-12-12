@@ -15,6 +15,7 @@
     "noAnswer": "Please enter at least one answer",
     "reminded": "Reminder sent on {at}",
     "unverified": "{count} comment(s) in the ticket from people who are not authorised were not taken into account.",
+    "ownIgnored": "{count} comment(s) from the own account ignored – see setting tickets.sharedAccount.",
     "history": "History of the clarification",
     "historyRound": "Round {n}",
     "resolution_open": "open",
