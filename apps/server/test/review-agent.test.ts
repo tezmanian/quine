@@ -406,6 +406,31 @@ const CHECKED = [
 ];
 
 describe("Review-Agent: Prüfliste (checked)", () => {
+  it("unbekannter Schlüssel: Abschnitt „weitere Punkte“, Zählung, fremder Text entschärft", () => {
+    const text = commentText(COMMIT("a"), { findings: [], checked: [{ item: "plan", ok: true, note: "gut" }, { item: "neu@x", ok: false, note: "ping @bob <!-- y -->" }] });
+    expect(text).toContain("Prüfliste (1 von 1 ohne Beanstandung, 1 weiterer Punkt)");
+    expect(text).toContain("**Weitere Punkte (dem Server unbekannt):**");
+    expect(text).not.toContain("<!--");
+    expect(text).not.toMatch(/@(?!​)/);
+  });
+
+  it("Ergebnis mit unbekanntem Schlüssel wird angenommen; Warnung nennt beide Versionen", async () => {
+    const warn = vi.fn();
+    const log = { ...silentLogger, warn } as unknown as Logger;
+    const agent = new ReviewAgent({
+      uow: { read: { tasks: { get: async () => undefined } } } as never,
+      settings: { resolve: () => ({ value: "advise", source: "default" }) } as never,
+      scm: {} as never,
+      dataDir: tempDir(),
+      now: () => new Date("2026-12-08T10:00:00Z"),
+      log,
+      versions: () => ({ server: "a".repeat(40), workers: ["b".repeat(40)] }),
+    });
+    await agent.complete({ runId: "r1", taskId: "t1", commit: COMMIT("a"), result: { findings: [], checked: [{ item: "neu", ok: true, note: "x" }] } });
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("verschiedene Prüflisten"), expect.objectContaining({ unbekannt: "neu", server: "a".repeat(12), worker: "b".repeat(12) }));
+    expect((await agent.resultOf("r1"))?.checked).toHaveLength(1);
+  });
+
   it("Ergebnis mit checked wird angenommen, gespeichert, im PR zugeklappt gezeigt und per API ausgegeben", async () => {
     const h = await setup();
     await inReview(h, "advise");
