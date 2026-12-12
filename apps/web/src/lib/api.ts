@@ -5,7 +5,7 @@ import type { SkillDetailView, SkillFilesView, SkillPreview, SkillSummary } from
 import type { MainRedAlert } from "./auto-merge";
 import type { ApiTokenView, CreatedApiToken } from "./api-tokens";
 import type { SavedView, ViewScope as SavedViewScope } from "./saved-views";
-import type { MeView, Plan, ProviderInfo, SessionResult, StartLoginResult, UserName, UserView, UserRoleName, PluginConfigView, PluginSummary, Project, Run, RunHistory, RunReview, RunView, PlanReviewView, ProjectSettingsView, FlakyTestEntry, ProjectUsageView, VersionInfo, LearningOverview, AgentHistoryEntry, SettingsView, TaskView, ClarificationView, OneTimePasswordResult, AgentDefaultsView, AgentFields, AgentRoleId, AgentsView, ProjectAgentEntry, AgentField, WorkerAssignment, QueueView, MemberView, MemberHistoryEntry, ProjectRoleName, CockpitView } from "./types";
+import type { AuditPageView, MeView, Plan, ProviderInfo, SessionResult, StartLoginResult, UserName, UserView, UserRoleName, PluginConfigView, PluginSummary, Project, Run, RunHistory, RunReview, RunView, PlanReviewView, ProjectSettingsView, FlakyTestEntry, ProjectUsageView, VersionInfo, LearningOverview, AgentHistoryEntry, SettingsView, TaskView, ClarificationView, OneTimePasswordResult, AgentDefaultsView, AgentFields, AgentRoleId, AgentsView, ProjectAgentEntry, AgentField, WorkerAssignment, QueueView, MemberView, MemberHistoryEntry, ProjectRoleName, CockpitView } from "./types";
 
 import type { NotificationTargetView, NotificationTestResult, NotificationsView } from "./notifications";
 
@@ -217,6 +217,9 @@ export const putNotificationTemplate = (id: string, body: Record<string, unknown
 export const deleteNotificationTemplate = (id: string): Promise<void> => serverFetch(`/api/notification-templates/${enc(id)}`, { method: "DELETE" });
 /** Namen der Geheimnisse (nur admin; sonst Fehler) */
 export const listSecretNames = (): Promise<{ secrets: { scope: string; name: string }[] }> => serverFetch("/api/secrets");
+
+/** Audit-Log (Admin: alles, Maintainer: ihre Projekte); `query` baut `auditQuery` */
+export const getAudit = (query: string): Promise<AuditPageView> => serverFetch(`/api/audit${query === "" ? "" : `?${query}`}`);
 
 // ---- Gespeicherte Ansichten von Board und Archiv (je Benutzer, nur mit auth-Plugin)
 export const listSavedViews = (scope: SavedViewScope): Promise<SavedView[]> => serverFetch(`/api/views/saved?scope=${scope}`);
