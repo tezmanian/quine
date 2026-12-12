@@ -389,6 +389,7 @@ export const AUDIT_ACTIONS: Readonly<Record<string, string>> = {
   "PUT /api/plugins/*": "plugin.configure",
   "POST /api/plugins/@quine/plugin-auth-local/first-admin": "plugin.first-admin",
   "DELETE /api/runs/:id/patch": "patch.delete",
+  "DELETE /api/runs/:id/artifacts": "artifacts.delete",
   "PUT /api/projects/:id/members/:userId": "member.set",
   "DELETE /api/projects/:id/members/:userId": "member.remove",
   "PUT /api/agent-defaults": "agent.defaults",
