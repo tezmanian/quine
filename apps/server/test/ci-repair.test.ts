@@ -828,3 +828,42 @@ describe("Review für fremde Pushes", () => {
     expect(foreignNotes(h)[0]).not.toContain("kein Review nötig");
   });
 });
+
+describe("Kennzahl „übersehen“: Aufruf von noteCiRed", () => {
+  const MAIN = "a".repeat(40);
+  const FOREIGN = "test (apps/server)";
+  async function prepared(h: Harness) {
+    const r = await inReview(h);
+    h.scm.files = { [r.pr]: ["apps/web/src/a.ts"] };
+    h.scm.commitChecks = { [MAIN]: [run(500, FOREIGN, "success")] };
+    return r;
+  }
+
+  it("fremder Test (Fremd-Neustart) und folgender Wiederholungslauf: nie noteCiRed", async () => {
+    const h = await setup({ scmWithMerge: true });
+    const spy = vi.spyOn(h.quine.reviewStats, "noteCiRed");
+    const { pr } = await prepared(h);
+    checks(h, pr, SHA1, [run(1, FOREIGN, "failure")]);
+    await poll(h);
+    await poll(h);
+    expect(calls(h, "rerunFailedChecks")).toHaveLength(1);
+    expect(spy).not.toHaveBeenCalled();
+    checks(h, pr, SHA1, [run(1, FOREIGN, "failure"), run(2, FOREIGN, "failure")]);
+    await poll(h);
+    expect(spy).not.toHaveBeenCalled(); // nach einem Fremd-Neustart zählt es nicht
+  });
+
+  it("erster roter eigener Lauf (nur Neustart): nicht gezählt; bleibt er rot (echte Reparatur): genau ein Aufruf", async () => {
+    const h = await setup({ scmWithMerge: true });
+    const spy = vi.spyOn(h.quine.reviewStats, "noteCiRed");
+    const { t, pr } = await prepared(h);
+    h.scm.files = { [pr]: ["apps/server/src/a.ts"] };
+    checks(h, pr, SHA1, [run(1, FOREIGN, "failure")]);
+    await poll(h);
+    expect(spy).not.toHaveBeenCalled();
+    checks(h, pr, SHA1, [run(1, FOREIGN, "failure"), run(2, FOREIGN, "failure")]);
+    await poll(h);
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(spy).toHaveBeenCalledWith(t.id, SHA1, [FOREIGN]);
+  });
+});

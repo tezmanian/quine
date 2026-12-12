@@ -1,6 +1,6 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Run, Task } from "@quine/plugin-sdk";
 import type { PullRequestRef } from "../src/pull-requests.js";
 import { TOKEN, ofType, pushResult, setup, sleep, tempDir, transitions, type Harness } from "./helpers.js";
@@ -476,5 +476,42 @@ describe("Abfrage: PR endet, während die Aufgabe nach einem Änderungswunsch wi
     expect(r.status).toBe(409);
     expect(opens()).toBe(before);
     expect((await h.getTask(t.id)).status).toBe("done");
+  });
+});
+
+describe("Kennzahl „übersehen“: Verdrahtung", () => {
+  async function inReviewTask(h: Harness) {
+    const { t, claim } = await building(h);
+    await complete(h, claim, pushResult(t.id));
+    return t;
+  }
+
+  it("Merge ruft noteMerged mit Aufgabe und PR-Nummer; Schließen ohne Merge nicht", async () => {
+    const h = await setup();
+    const spy = vi.spyOn(h.quine.reviewStats, "noteMerged");
+    const a = await inReviewTask(h);
+    const b = await inReviewTask(h);
+    h.scm.prStates[2] = "closed";
+    await h.quine.pullRequests.pollOnce();
+    expect(spy).not.toHaveBeenCalled();
+    h.scm.prStates[1] = "merged";
+    await h.quine.pullRequests.pollOnce();
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(spy.mock.calls[0]?.slice(0, 2)).toEqual([a.id, 1]);
+    expect(b.id).not.toBe(a.id);
+  });
+
+  it.each([
+    ["review-agent", "vom Agenten", false],
+    ["fix", "Reparatur", false],
+    [undefined, "Bitte ändern", true],
+    ["review", "aus dem PR-Review", true],
+  ] as const)("requestChanges (Quelle %s, Kommentar %s): noteHumanChanges aufgerufen = %s", async (source, comment, called) => {
+    const h = await setup();
+    const spy = vi.spyOn(h.quine.reviewStats, "noteHumanChanges");
+    const t = await inReviewTask(h);
+    await h.quine.tasks.requestChanges(t.id, comment, source);
+    if (called) expect(spy).toHaveBeenCalledWith(t.id, comment);
+    else expect(spy).not.toHaveBeenCalled();
   });
 });
