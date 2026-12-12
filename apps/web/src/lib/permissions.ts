@@ -12,7 +12,7 @@ export type Action = UiActionName;
 export const roleLabel = (role: string, t: TFunction): string => tOr(t, `role.${role}`, role);
 
 /** Aktionen, die nie zu einem Projekt gehören (Plugins, Einstellungen, Benutzer, Transfer, System): sie prüfen immer die globalen Rechte. */
-export const GLOBAL_ACTIONS: readonly Action[] = ["configurePlugins", "saveSettings", "checkNetwork", "manageUsers", "transferData", "viewSystem"];
+export const GLOBAL_ACTIONS: readonly Action[] = ["configurePlugins", "saveSettings", "checkNetwork", "manageUsers", "transferData", "viewSystem", "manageNotificationTemplates"];
 
 /**
  * Darf der Benutzer die Aktion? Mit `projectId` zählt `projects[id].actions` (Entscheidung 0038: die Projektrolle überschreibt die globale;
