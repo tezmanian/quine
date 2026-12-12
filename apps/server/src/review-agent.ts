@@ -426,6 +426,15 @@ export class ReviewAgent {
     return best === undefined ? undefined : structuredClone(best);
   }
 
+  /** Das jüngste Ergebnis der Aufgabe, egal zu welchem Commit (Reiter „Änderungen“: ein älteres Review wird als veraltet gezeigt). */
+  async latestFor(taskId: Id): Promise<StoredReview | undefined> {
+    let best: StoredReview | undefined;
+    for (const stored of Object.values((await this.load()).results)) {
+      if (stored.taskId === taskId && (best === undefined || stored.at >= best.at)) best = stored;
+    }
+    return best === undefined ? undefined : structuredClone(best);
+  }
+
   /** Das gemerkte Ergebnis eines Review-Laufs, oder `undefined`. */
   async resultOf(runId: Id): Promise<StoredReview | undefined> {
     const stored = (await this.load()).results[runId];
