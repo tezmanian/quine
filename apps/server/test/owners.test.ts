@@ -44,7 +44,7 @@ function build(accounts: Record<string, Account>, over: { mode?: OwnersMode; pla
   });
   return { owners, dataDir, setMode: (m: OwnersMode) => (mode = m) };
 }
-const plan = (files: string[]): Plan => ({ id: "pl1", taskId: "t1", summary: "S", steps: ["a"], files, tests: [], risks: [], author: { agent: "x" } }) as Plan;
+const plan = (files: string[]): Plan => ({ id: "pl1", taskId: "t1", summary: "S", steps: ["a"], files, tests: [], risks: [], author: { agent: "x" } }) as unknown as Plan;
 
 const accounts = {
   alice: { userId: "u-alice", approve: true, review: true },
