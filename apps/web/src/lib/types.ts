@@ -150,11 +150,13 @@ export interface PluginCapabilities {
   efforts?: string[];
   skills?: boolean;
   subagents?: boolean;
+  /** Kann Server mit `kind: "http"` anbinden (Entscheidung 0037); `false` blendet die Zuordnung aus */
+  mcpHttp?: boolean;
 }
 
 export const AGENT_ROLE_IDS = ["planner", "plan-critic", "answerer", "implementer", "ci-fixer", "conflict-resolver", "reviewer", "learner"] as const;
 export type AgentRoleId = (typeof AGENT_ROLE_IDS)[number];
-export const AGENT_FIELDS = ["name", "plugin", "model", "effort", "focus", "prompt", "skills", "invokeSkills", "subagents", "maxSubagents", "enabled"] as const;
+export const AGENT_FIELDS = ["name", "plugin", "model", "effort", "focus", "prompt", "skills", "invokeSkills", "subagents", "maxSubagents", "mcpServers", "enabled"] as const;
 export type AgentField = (typeof AGENT_FIELDS)[number];
 
 /** Vererbbare Felder eines Agenten (wirksame Werte bzw. Standard einer Rolle) */
@@ -169,6 +171,8 @@ export interface AgentFields {
   invokeSkills: boolean;
   subagents: "off" | "on";
   maxSubagents: number;
+  /** Kennungen der zugeordneten MCP-Server des Projekts (höchstens 5; Entscheidung 0037) */
+  mcpServers: string[];
   enabled: boolean;
 }
 
@@ -561,11 +565,14 @@ export type UiActionName =
   | "configurePlugins"
   | "saveSettings"
   | "configureAgents"
+  | "configureNotifications"
+  | "manageNotificationTemplates"
   | "checkNetwork"
   | "deletePatch"
   | "manageUsers"
   | "transferData"
   | "manageSkills"
+  | "configureMcp"
   | "viewSystem"
   | "viewAudit";
 
@@ -896,6 +903,62 @@ export interface CockpitView {
   workers: { slots: number; busy: number; reachable: number; total: number };
 }
 
+/* ---- Externe MCP-Server und Geheimnisse (Entscheidung 0037, Baustein B) ---- */
+
+export type McpToolMode = "read" | "list" | "all";
+
+/** Server eines Projekts (`GET /api/projects/:id/mcp-servers`); enthält nie Geheimnisse, nur Verweise `secret:<name>` */
+export interface McpServerView {
+  id: string;
+  name: string;
+  kind: "stdio" | "http";
+  command?: string;
+  args?: string[];
+  url?: string;
+  headers?: Record<string, string>;
+  env?: Record<string, string>;
+  tools: McpToolMode;
+  toolNames?: string[];
+  network: string[];
+  enabled: boolean;
+  internal: boolean;
+}
+
+/** Metadaten eines Geheimnisses; der Wert ist nirgends lesbar */
+export interface SecretMeta {
+  scope: string;
+  name: string;
+  updatedBy: string;
+  updatedAt: string;
+  /** Kennungen der Server, die das Geheimnis verwenden */
+  usedBy: string[];
+}
+
+export interface SecretsView {
+  /** `false`: kein gültiger `QUINE_SECRETS_KEY`, Geheimnisse lassen sich nicht anlegen */
+  available: boolean;
+  secrets: SecretMeta[];
+}
+
+export interface McpToolInfo {
+  name: string;
+  readOnly: boolean;
+}
+
+/** Ergebnis des Testaufrufs (`GET .../mcp-servers/:sid/test`); liegt nur im Speicher des Servers */
+export interface McpTestView {
+  status: "none" | "pending" | "running" | "done";
+  id?: string;
+  requestedAt?: string;
+  result?: { ok: boolean; tools?: McpToolInfo[]; error?: string; warnings?: string[] };
+}
+
+export interface McpServersView {
+  projectId: string;
+  servers: McpServerView[];
+  limit: number;
+}
+
 /** Akteur eines Audit-Eintrags (`GET /api/audit`, Server: `apps/server/src/audit-log.ts`) */
 export interface AuditActorView {
   kind: "user" | "token" | "ticket" | "system";
@@ -924,4 +987,25 @@ export interface AuditPageView {
   entries: AuditEntryView[];
   /** Cursor für die nächste Seite; fehlt, wenn es keine gibt */
   next?: string;
+}
+
+/** Statistik einer Stufe (`GET /api/projects/:id/stage-stats`); Zeiten in ms, Kosten in USD (Schätzung zum API-Preis) */
+export interface StageStatView {
+  stage: string;
+  count: number;
+  succeeded: number;
+  failed: number;
+  /** 0–1; `null` ohne Läufe */
+  successRate: number | null;
+  medianMs: number | null;
+  p90Ms: number | null;
+  /** `null`: kein Lauf mit Kostenangabe */
+  costUsd: number | null;
+  incomplete: boolean;
+  flags: { lowSuccess: boolean; slow: boolean };
+}
+export interface StageStatsView {
+  projectId: string;
+  days: number;
+  stages: StageStatView[];
 }

@@ -228,6 +228,10 @@
       "mcp": {
         "title": "MCP access",
         "description": "Access for MCP clients (e.g. a connector in Claude) at /mcp, only with a personal API token (decision 0032). Default: off."
+      },
+      "scm": {
+        "title": "Branches",
+        "description": "How Quine names the branches of its pull requests (LiquidJS template)."
       }
     },
     "title": "Settings",
@@ -557,6 +561,15 @@
       "label": "MCP: allow write tools",
       "description": "On: MCP tools may also change things, not only read. No effect yet: write tools only arrive with part B of decision 0032. Off (default): read only.",
       "notYetEffective": "Write MCP tools only arrive with part B of decision 0032."
+    },
+    "scm_branchTemplate": {
+      "label": "Branch name template",
+      "description": "LiquidJS template, e.g. {{ ticket.id }}-{{ title | words: 10 }}. Variables: ticket.id, ticket.key, task.id, title, project.slug, kind. Filters: words: n, chars: n, slug and the built-in Liquid filters. The result becomes a slug with the prefix quine/ (at most 60 characters). The default gives quine/<task-id>. The name is fixed at the first build."
+    },
+    "branchPreview": {
+      "example": "Preview with a sample ticket: {branch}",
+      "error": "Invalid template: {error}",
+      "unavailable": "The preview is not available right now; the server still checks the template when you save."
     }
   }
 }

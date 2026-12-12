@@ -14,6 +14,7 @@ import { pausePatch } from "@/lib/pause";
 import { overrideFromForm } from "@/lib/run-override";
 import { createProjectBody, updateProjectBody } from "@/lib/project-form";
 import { patchFromForm, resetPatch } from "@/lib/settings-form";
+import { suggestTargetId, targetBodyFromForm, testCodeKey, type NotificationTestResult } from "@/lib/notifications";
 import { parseConcurrencyInput } from "@/lib/worker-concurrency";
 import { ServerError, forwardedForOf } from "@/lib/server-client";
 import { AUTH_COOKIE, NEXT_COOKIE, authCookieOptions, callbackUrl, isSecure, nextCookieOptions, packNext, safeNext } from "@/lib/auth";
@@ -428,6 +429,15 @@ export async function resetSettingAction(_prev: ActionState | undefined, form: F
   return { ok: true, message: await tr("actions.resetDone") };
 }
 
+/** Vorschau der Branch-Vorlage für das Feld `scm.branchTemplate`; Fehler (z. B. API nicht erreichbar) werden zu einem Hinweis */
+export async function previewBranchAction(projectId: string, template: string): Promise<api.BranchPreview> {
+  try {
+    return await api.previewBranchTemplate(projectId, template);
+  } catch {
+    return { ok: false, error: await tr("settings.branchPreview.unavailable") };
+  }
+}
+
 /**
  * Speichert die Einstellungen eines Projekts (Entscheidung 0021, Baustein A): Registerwerte (Feldname = Schlüssel) und, im
  * Abschnitt „Allgemein“, die Projektfelder. `projectId` kommt als verstecktes Feld; `reset` setzt nur den genannten Wert zurück.
@@ -617,6 +627,8 @@ async function agentFail(error: unknown, paths: string[]): Promise<ActionState> 
   }
   return await fail(error);
 }
+/** Feldzugriff für `valuesFromForm`; die Zuordnung der MCP-Server kommt als Mehrfachauswahl (kommagetrennt, leer = keine) */
+const agentFormGetter = (form: FormData) => (k: string): string | null => (k === "mcpServers" ? form.getAll(k).filter((v): v is string => typeof v === "string").join(",") : form.has(k) ? text(form, k) : null);
 /** Version, mit der das Formular angezeigt wurde (verstecktes Feld `version`); leer = ohne Prüfung */
 const formVersion = (form: FormData): string | undefined => text(form, "version").trim() || undefined;
 
@@ -635,7 +647,7 @@ export async function saveAgentAction(_prev: ActionState | undefined, form: Form
     const role = (isNew ? text(form, "role") : view.agents.find((a) => a.id === text(form, "agentId"))?.role) as AgentRoleId | undefined;
     if (!role || !(AGENT_ROLE_IDS as readonly string[]).includes(role)) return { ok: false, error: await tr("agents.actions.unknownAgent") };
     const current = isNew ? undefined : view.agents.find((a) => a.id === text(form, "agentId"));
-    const values = valuesFromForm((k) => (form.has(k) ? text(form, k) : null));
+    const values = valuesFromForm(agentFormGetter(form));
     const id = isNew ? text(form, "id").trim() || suggestId(values.name ?? role, role, view.agents.map((a) => a.id)) : (current?.id ?? "");
     const merged = { ...(current ?? {}), ...values } as AgentFormValues;
     const others = view.agents.filter((a) => a.role === role && a.id !== id && a.enabled).length;
@@ -825,4 +837,243 @@ export async function deleteSkillAction(_prev: SkillActionState | undefined, for
   }
   if (stand === "") redirect(skillsPath);
   return { ok: true, message: await tr("skills.actions.standDeleted") };
+}
+
+/* ---- Externe MCP-Server und Geheimnisse (Entscheidung 0037, Baustein B) ---- */
+
+const secretsPath = "/admin/secrets";
+
+/**
+ * Ergebnis einer MCP-Aktion. Geheimniswerte stehen nie darin: weder Eingabe noch Antwort des Servers werden hier zurückgegeben.
+ * `problems`: Probleme, die der Server zu einem abgelehnten Server meldet (ohne Werte), unverändert angezeigt.
+ */
+export interface McpActionState extends ActionState {
+  problems?: string[];
+  fieldProblems?: Record<string, string[]>;
+  missingSecrets?: string[];
+  serverId?: string;
+  test?: import("@/lib/types").McpTestView;
+}
+
+/** Fehler der MCP-Aktionen: Konflikte, fehlender Schlüssel und Probleme des Servers verständlich; Rest wie `fail` */
+async function mcpFail(error: unknown): Promise<McpActionState> {
+  if (error instanceof ServerError) {
+    const listed = (): string => error.message.split(": ").slice(1).join(": ");
+    if (error.status === 409 && error.code === "secret_in_use") return { ok: false, error: await tr("mcp.error.secretInUse", { servers: listed() }) };
+    if (error.status === 409 && error.code === "mcp_conflict") return { ok: false, error: await tr("mcp.error.assigned", { agents: listed() }) };
+    if (error.status === 503 && error.code === "secrets_unavailable") return { ok: false, error: await tr("mcp.error.secretsUnavailable") };
+    if (error.code === "mcp_invalid" || error.code === "mcp_limit") {
+      const { problemsOf, mapServerProblems } = await import("@/lib/mcp");
+      const problems = problemsOf(error.details);
+      const { byField, other } = mapServerProblems(problems);
+      return { ok: false, error: await tr(error.code === "mcp_limit" ? "mcp.error.limitReached" : "mcp.error.invalid"), problems: [...other, ...Object.values(byField).flat()], fieldProblems: byField };
+    }
+  }
+  return await fail(error);
+}
+
+/** Legt einen Server des Projekts an oder ändert ihn (Felder wie im Formular; `isNew` = `yes`) */
+export async function saveMcpServerAction(_prev: McpActionState | undefined, form: FormData): Promise<McpActionState> {
+  const { buildServer, inputFromForm } = await import("@/lib/mcp");
+  const projectId = text(form, "projectId");
+  if (projectId === "") return { ok: false, error: await tr("actions.projectMissing") };
+  const input = inputFromForm((k) => (form.has(k) ? text(form, k) : null));
+  try {
+    const isNew = text(form, "isNew") === "yes";
+    const existing = await api.listMcpServers(projectId).then((v) => v.servers.map((s) => s.id));
+    const { server, problems } = buildServer(input, { isNew, existingIds: existing });
+    if (problems.length > 0) {
+      const fieldProblems: Record<string, string[]> = {};
+      for (const p of problems) (fieldProblems[p.field] ??= []).push(await tr(`mcp.error.${p.code}`, p.params));
+      return { ok: false, error: await tr("mcp.error.invalid"), problems: Object.values(fieldProblems).flat(), fieldProblems };
+    }
+    await api.putMcpServer(projectId, server as Record<string, unknown> & { id: string });
+    revalidatePath(agentsPath(projectId));
+    return { ok: true, serverId: input.id, message: await tr("mcp.actions.saved", { name: input.name }) };
+  } catch (error) {
+    return await mcpFail(error);
+  }
+}
+
+export async function deleteMcpServerAction(_prev: McpActionState | undefined, form: FormData): Promise<McpActionState> {
+  const projectId = text(form, "projectId");
+  const serverId = text(form, "serverId");
+  if (projectId === "" || serverId === "") return { ok: false, error: await tr("mcp.error.unknownServer") };
+  try {
+    await api.deleteMcpServer(projectId, serverId);
+  } catch (error) {
+    return await mcpFail(error);
+  }
+  revalidatePath(agentsPath(projectId));
+  return { ok: true, message: await tr("mcp.actions.deleted") };
+}
+
+/** Übernimmt eine globale Vorlage in das Projekt; die Antwort nennt Geheimnisse, die noch fehlen */
+export async function adoptMcpTemplateAction(_prev: McpActionState | undefined, form: FormData): Promise<McpActionState> {
+  const projectId = text(form, "projectId");
+  const templateId = text(form, "templateId");
+  const id = text(form, "id").trim();
+  if (projectId === "" || templateId === "") return { ok: false, error: await tr("mcp.error.unknownTemplate") };
+  try {
+    const out = await api.adoptMcpTemplate(projectId, { templateId, ...(id === "" ? {} : { id }) });
+    revalidatePath(agentsPath(projectId));
+    const missing = out.missingSecrets;
+    return { ok: true, serverId: out.server.id, missingSecrets: missing, message: await tr(missing.length > 0 ? "mcp.actions.adoptedMissing" : "mcp.actions.adopted", { name: out.server.name, secrets: missing.join(", ") }) };
+  } catch (error) {
+    return await mcpFail(error);
+  }
+}
+
+/** Legt eine globale Vorlage an oder ändert sie (gleiche Felder und Vorabprüfung wie beim Server; nur Verweise `secret:<name>`, nie Werte) */
+export async function saveMcpTemplateAction(_prev: McpActionState | undefined, form: FormData): Promise<McpActionState> {
+  const { buildServer, inputFromForm } = await import("@/lib/mcp");
+  const input = inputFromForm((k) => (form.has(k) ? text(form, k) : null));
+  try {
+    const isNew = text(form, "isNew") === "yes";
+    const existing = await api.listMcpTemplates().then((v) => v.templates.map((s) => s.id));
+    // Die Höchstzahl je Projekt gilt nicht für Vorlagen
+    const { server, problems: all } = buildServer(input, { isNew, existingIds: existing });
+    const problems = all.filter((p) => p.code !== "limit");
+    if (problems.length > 0) {
+      const fieldProblems: Record<string, string[]> = {};
+      for (const p of problems) (fieldProblems[p.field] ??= []).push(await tr(`mcp.error.${p.code}`, p.params));
+      return { ok: false, error: await tr("mcp.error.invalid"), problems: Object.values(fieldProblems).flat(), fieldProblems };
+    }
+    await api.putMcpTemplate(server as Record<string, unknown> & { id: string });
+    revalidatePath(secretsPath);
+    revalidatePath("/projects/[id]", "page");
+    return { ok: true, serverId: input.id, message: await tr("mcp.templates.saved", { name: input.name }) };
+  } catch (error) {
+    return await mcpFail(error);
+  }
+}
+
+/** Löscht eine globale Vorlage (nur mit `confirm=yes`); Server, die sie schon übernommen haben, bleiben unverändert */
+export async function deleteMcpTemplateAction(_prev: McpActionState | undefined, form: FormData): Promise<McpActionState> {
+  const id = text(form, "templateId");
+  if (id === "") return { ok: false, error: await tr("mcp.error.unknownTemplate") };
+  if (text(form, "confirm") !== "yes") return { ok: false, error: await tr("mcp.templates.confirm") };
+  try {
+    await api.deleteMcpTemplate(id);
+  } catch (error) {
+    return await mcpFail(error);
+  }
+  revalidatePath(secretsPath);
+  revalidatePath("/projects/[id]", "page");
+  return { ok: true, message: await tr("mcp.templates.deleted") };
+}
+
+/**
+ * Testaufruf: `step` = `request` fordert ihn an (und fragt danach einmal ab), `poll` fragt nur das Ergebnis ab. Die Oberfläche
+ * fragt mit Zeitgrenze nach (`lib/mcp.ts`); das Ergebnis liegt nur im Speicher des Servers.
+ */
+export async function testMcpServerAction(_prev: McpActionState | undefined, form: FormData): Promise<McpActionState> {
+  const projectId = text(form, "projectId");
+  const serverId = text(form, "serverId");
+  if (projectId === "" || serverId === "") return { ok: false, error: await tr("mcp.error.unknownServer") };
+  try {
+    if (text(form, "step") === "request") await api.requestMcpTest(projectId, serverId);
+    const test = await api.getMcpTest(projectId, serverId);
+    return { ok: true, serverId, test };
+  } catch (error) {
+    return await mcpFail(error);
+  }
+}
+
+/** Setzt oder ersetzt ein Geheimnis (Felder `scope`, `name`, `value`). Der Wert geht nur zum Server und nie in den Zustand der Aktion. */
+export async function setSecretAction(_prev: McpActionState | undefined, form: FormData): Promise<McpActionState> {
+  const { secretProblem } = await import("@/lib/mcp");
+  const scope = text(form, "scope").trim();
+  const name = text(form, "name").trim();
+  const problem = secretProblem(scope, name, text(form, "value"));
+  if (problem !== undefined) {
+    const message = await tr(`mcp.secrets.error.${problem}`);
+    return { ok: false, error: message, fieldErrors: { [problem]: message } };
+  }
+  try {
+    await api.putSecret(scope, name, text(form, "value"));
+  } catch (error) {
+    return await mcpFail(error);
+  }
+  revalidatePath(secretsPath);
+  return { ok: true, message: await tr("mcp.secrets.saved", { name }) };
+}
+
+export async function deleteSecretAction(_prev: McpActionState | undefined, form: FormData): Promise<McpActionState> {
+  const scope = text(form, "scope").trim();
+  const name = text(form, "name").trim();
+  if (scope === "" || name === "") return { ok: false, error: await tr("mcp.secrets.error.name") };
+  if (text(form, "confirm") !== "yes") return { ok: false, error: await tr("mcp.secrets.error.confirm") };
+  try {
+    await api.deleteSecret(scope, name);
+  } catch (error) {
+    return await mcpFail(error);
+  }
+  revalidatePath(secretsPath);
+  return { ok: true, message: await tr("mcp.secrets.deleted", { name }) };
+}
+
+// ---- Benachrichtigungen ---------------------------------------------------------------------------------------------------
+
+const notificationsPath = (projectId: string): string => (projectId === "" ? "/admin/notifications" : `/projects/${projectId}`);
+
+/** Ziel speichern (Projekt) oder Vorlage speichern (ohne `projectId`); Feld `targetId` = `new` legt an */
+export async function saveNotificationAction(_prev: ActionState | undefined, form: FormData): Promise<ActionState> {
+  const projectId = text(form, "projectId");
+  const { body, error } = targetBodyFromForm((k) => (form.has(k) ? text(form, k) : undefined), form.getAll("events").map(String));
+  if (error) return { ok: false, error: await tr(`notifications.error.${error}`) };
+  try {
+    const existing = projectId === "" ? (await api.getNotificationTemplates()).templates : (await api.getProjectNotifications(projectId)).targets;
+    const given = text(form, "targetId");
+    const id = given !== "" && given !== "new" ? given : suggestTargetId(String(body["name"]), existing.map((t) => t.id));
+    if (projectId === "") await api.putNotificationTemplate(id, body);
+    else await api.putProjectNotification(projectId, id, body);
+  } catch (e) {
+    return await fail(e);
+  }
+  revalidatePath(notificationsPath(projectId));
+  return { ok: true, message: await tr("notifications.actions.saved") };
+}
+
+export async function deleteNotificationAction(_prev: ActionState | undefined, form: FormData): Promise<ActionState> {
+  const projectId = text(form, "projectId");
+  const id = text(form, "targetId");
+  if (id === "") return { ok: false, error: await tr("notifications.error.invalid") };
+  try {
+    if (projectId === "") await api.deleteNotificationTemplate(id);
+    else await api.deleteProjectNotification(projectId, id);
+  } catch (e) {
+    return await fail(e);
+  }
+  revalidatePath(notificationsPath(projectId));
+  return { ok: true, message: await tr("notifications.actions.deleted") };
+}
+
+/** Testknopf: sendet eine Testnachricht; die Meldung nennt nur den Code */
+export async function testNotificationAction(_prev: ActionState | undefined, form: FormData): Promise<ActionState> {
+  const projectId = text(form, "projectId");
+  const id = text(form, "targetId");
+  if (projectId === "" || id === "") return { ok: false, error: await tr("notifications.error.invalid") };
+  let result: NotificationTestResult;
+  try {
+    result = await api.testProjectNotification(projectId, id);
+  } catch (e) {
+    return await fail(e);
+  }
+  const { t } = await getT();
+  const detail = t(testCodeKey(result.code), { code: result.code });
+  return result.ok ? { ok: true, message: detail } : { ok: false, error: detail };
+}
+
+export async function adoptNotificationTemplateAction(_prev: ActionState | undefined, form: FormData): Promise<ActionState> {
+  const projectId = text(form, "projectId");
+  const templateId = text(form, "templateId");
+  if (projectId === "" || templateId === "") return { ok: false, error: await tr("notifications.error.invalid") };
+  try {
+    const out = await api.adoptNotificationTemplate(projectId, templateId);
+    revalidatePath(notificationsPath(projectId));
+    return out.missingSecrets.length > 0 ? { ok: true, message: await tr("notifications.actions.adoptedMissing", { names: out.missingSecrets.join(", ") }) } : { ok: true, message: await tr("notifications.actions.adopted") };
+  } catch (e) {
+    return await fail(e);
+  }
 }

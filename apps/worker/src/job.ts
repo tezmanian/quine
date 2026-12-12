@@ -3,18 +3,24 @@ import { describeAgent, describeAgentOptions, effectiveAgentOptions, subagentLim
 import { DESTROY_RETRY_MS, destroyWithRetry, type SandboxRegistry } from "./janitor.js";
 import { HttpError, isTransient, type ActiveRuleInfo, type ClaimResponse, type ClaimResult, type CompleteResult, type RunningJobInfo, type ServerApi } from "./api.js";
 import type { WorkerConfig } from "./config.js";
-import { MAX_CHANGED_FILES, changedFiles } from "./git-status.js";
+import { MAX_CHANGED_FILES, SAFE_GIT, changedFiles, parsePorcelainZ } from "./git-status.js";
 import { createPatch, type GitBufferRunner } from "./patch.js";
 import { Heartbeat, estimateLockMs } from "./heartbeat.js";
 import { lastLines, runChecks, type ChecksRun } from "./checks.js";
 import { runSetup } from "./setup.js";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { checkUnits, isMultiRepo, repoPath, reposToPrepare, setupUnits, type CheckUnit, type RepoInfo } from "./workspace-repos.js";
+import { AGENTS_DIR, COLLECTION_MAX_BYTES, COLLECTION_MAX_FILES, agentNamesFromLsTree, mergeRepoNames, safeSkillPath, skillFilesFromLsTree } from "./skills.js";
+import { runGitBuffer } from "./git-buffer.js";
 import { runReviewTests, reviewTestNote, withTestNote, type ReviewTestRun } from "./review-tests.js";
 import { DEFAULT_CHECKS, DEFAULT_PROMPTS, DEFAULT_REVIEW_TESTS, DEFAULT_SETUP, DEFAULT_SKILLS, DEFAULT_SKILL_RULE, parseSkillRule, type ChecksSettings, type PromptSettings, type ReviewTestSettings, type SetupPhase, type SetupSettings, type SkillRule, type SkillSettings } from "./settings.js";
 import { COLLECTION_REF, DEFAULT_SKILLS_PATHS, SKILLS_REF, planSources, resolveSkills, skillSources, verifyDownload, writeCollectionRef, type VerifiedSkill } from "./skills.js";
 import { detectE2e } from "./e2e.js";
 import { LEARNINGS_PATH, MAX_LEARNINGS_BYTES, parseLearnings, type LearningRule } from "./learnings.js";
 import { proposeLearnings } from "./learnings-push.js";
-import { ANSWERS_FILE, LEARNINGS_RESULT_FILE, MAX_ANSWERS_BYTES, answererPrompt, learnerPrompt, MAX_CHECKED_NOTE, MAX_REPO_PROMPT_BYTES, NEEDS_PLAN_FILE, PLAN_FILE, PLAN_REVIEW_FILE, PROMPTS_DIR, QUESTIONS_FILE, REVIEW_FILE, checklistProblem, checksFixPrompt, conflictPrompt, criticAssignment, neutralizeData, planReviewReport, planReviewSchema, planSchema, promptFor, reviewReport, reviewSchema, repoPromptPath, type PlanResult, type PromptRole, type RoleParts, type SetupState } from "./prompts.js";
+import { ANSWERS_FILE, LEARNINGS_RESULT_FILE, MAX_ANSWERS_BYTES, answererPrompt, learnerPrompt, MAX_CHECKED_NOTE, MAX_REPO_PROMPT_BYTES, NEEDS_PLAN_FILE, PLAN_FILE, PLAN_REVIEW_FILE, PROMPTS_DIR, QUESTIONS_FILE, REVIEW_FILE, checklistProblem, checksFixPrompt, conflictPrompt, criticAssignment, neutralizeData, planReviewReport, planReviewSchema, planSchema, promptFor, reviewReport, reviewSchema, repoPromptPath, unknownChecklistKeys, type PlanResult, type PromptRole, type RoleParts, type SetupState } from "./prompts.js";
 import { finishMerge, startMerge, type MergeEnv, type MergeStart } from "./merge.js";
 import { PushError, PushRejectedError, SAFE_GIT_ARGS, assertCloneConfig, baseGitEnv, commitAndPush, runGit, scrubSecrets, type GitRunner } from "./push.js";
 import { allowlistWithSkipped, describeServers, describeSkipped, isNonPublicHost, secretsOfServers, toAgentServers, type ResolvedMcpServer } from "./mcp-run.js";
@@ -82,6 +88,8 @@ export interface JobDeps {
   skills?: () => SkillSettings;
   /** `skills.paths` des Projekts (Ordner im Standard-Branch); fehlt: Standard */
   skillPaths?: () => string[];
+  /** Ordner für die Host-Klone weiterer Repos (Entscheidung 0039), Standard: Temp-Ordner. Muss unter `writableMountRoots` des Sandbox-Plugins liegen. */
+  extraReposDir?: string;
 }
 
 type DoneEvent = Extract<AgentEvent, { type: "done" }>;
@@ -132,6 +140,9 @@ export function withGitIdentity<W extends Workspace>(ws: W, config: Pick<WorkerC
 
 export const branchFor = (taskId: string): string => `quine/${taskId}`;
 
+/** Branch der Aufgabe: vom Server im claim genannt (`scm.branchTemplate`), bei älteren Servern `quine/<task-id>` */
+export const branchOfClaim = (claim: { branch?: string | undefined; task: { id: string } }): string => (claim.branch !== undefined && claim.branch !== "" ? claim.branch : branchFor(claim.task.id));
+
 const firstLine = (text: string, max = 500): string => {
   const line = (text.split(/\r?\n/, 1)[0] ?? "").trim();
   return line.length > max ? `${line.slice(0, max - 1)}…` : line;
@@ -171,6 +182,15 @@ export class JobRun {
   private cancelSentToRunning = false;
   /** `ScmProvider.gitAuth` dieses Jobs: Umgebung für Klon und Push, nie geloggt */
   private auth: Record<string, string> = {};
+  /** Zugangsdaten der weiteren Repos (nur für den Klon auf dem Host; nie in den Container, nie ins Log) */
+  private extraAuth: Record<string, string>[] = [];
+  /** Repos des Projekts bei Mehr-Repo-Projekten (Entscheidung 0039); sonst `undefined` und alles wie bisher */
+  private repos: readonly RepoInfo[] | undefined;
+  /** Host-Klone der weiteren Repos: Repo-ID → Ordner; `extraRoot` ist ihr gemeinsamer Ordner (wird am Ende gelöscht) */
+  private readonly extraClones = new Map<string, string>();
+  private extraRoot: string | undefined;
+  /** Hinweise zu geänderten weiteren Repos, die noch nicht gepusht werden (Baustein B) */
+  private repoWarnings: string[] = [];
   /** Alle Git-Befehle dieses Jobs im Klon laufen nacheinander (Sicherung, Wiederherstellen, Commit und Push, Patch, Löschen) */
   private readonly queue = new GitQueue();
   /** Projektteile der Prompts (von `loadRoleParts`), auch für die Nachbesserung nach roter Prüfung */
@@ -180,8 +200,8 @@ export class JobRun {
   /** Hängt den Agenten des Claims an die Projektteile (dreiteiliger Prompt); ohne Agentenbeschreibung bleibt alles wie bisher */
   private withAgent(parts: RoleParts): RoleParts {
     const a = this.result.claim.agentOptions;
-    if (a?.agentId === undefined || a.name === undefined) return parts;
-    return { ...parts, agent: { id: a.agentId, name: a.name, focus: a.focus ?? "", invokeSkills: a.invokeSkills === true, skills: this.skillNames, mcpServers: this.mcp.servers.map((s) => s.id), maxSubagents: subagentLimit(a) } };
+    if (a?.agentId === undefined || a.name === undefined) return this.repos ? { ...parts, repos: this.repos } : parts;
+    return { ...parts, ...(this.repos ? { repos: this.repos } : {}), agent: { id: a.agentId, name: a.name, focus: a.focus ?? "", invokeSkills: a.invokeSkills === true, skills: this.skillNames, mcpServers: this.mcp.servers.map((s) => s.id), maxSubagents: subagentLimit(a) } };
   }
   /** Skills dieses Jobs (von `loadSkills`): `AgentTask.skills` und der Stand des Standard-Branches, auf den `SKILLS_REF` vor jedem Lauf zeigt */
   private skills: { task: NonNullable<AgentTask["skills"]>; dir?: string; sha?: string; collection?: VerifiedSkill[] } = { task: { mode: "none" } };
@@ -287,15 +307,25 @@ export class JobRun {
       // Zugangsdaten für Git: nur für den Klon auf dem Host (gitEnv) und später den Push; nie in den Container.
       this.auth = (await this.deps.scm.gitAuth(project.repoUrl)).env;
       await this.prepareMcp();
+      const claimRepos = this.result.claim.repos;
+      this.repos = isMultiRepo(claimRepos) ? claimRepos : undefined;
+      const mounts = this.repos ? await this.cloneExtraRepos(this.repos) : [];
       const createWorkspace = () =>
         sandbox.create({
           repoUrl,
-          branch: branchFor(task.id),
+          branch: branchOfClaim(this.result.claim),
           // bisherige Allowlist plus die Hosts der zugeordneten, aktiven MCP-Server; gilt nur für diesen Lauf
           networkAllow: this.mcpAllow(),
           gitEnv: this.auth,
+          ...(mounts.length > 0 ? { mounts } : {}),
         });
-      ws = await (this.deps.sandboxes ? this.deps.sandboxes.track(createWorkspace) : createWorkspace());
+      try {
+        ws = await (this.deps.sandboxes ? this.deps.sandboxes.track(createWorkspace) : createWorkspace());
+      } catch (error) {
+        if (this.repos === undefined) throw error;
+        throw new Error(`Projekt mit mehreren Repos: Die Sandbox konnte nicht angelegt werden (${this.scrub(firstLine(describeError(error), 300))}). Das Sandbox-Plugin muss weitere Repos unter /workspace/<id> einhängen können; bis das SDK mehrere Repos in sandbox.create kennt, laufen Projekte mit mehreren Repos damit nicht (siehe inbox/2026-12-12-multi-repo-sandbox.md)`);
+      }
+      if (this.repos) await this.linkRepos(ws, this.repos);
       if (this.cancelReason === undefined && this.result.claim.learner !== undefined) {
         done = await this.runLearner(ws, this.result.claim.learner);
       } else if (this.cancelReason === undefined && this.result.claim.answerer !== undefined) {
@@ -311,6 +341,7 @@ export class JobRun {
         // Projektteile der Prompts: vor dem Agent aus dem Standard-Branch lesen (der Agent kann die Referenzen im Klon danach ändern)
         const loadedParts = await this.loadRoleParts(ws, role);
         await this.loadSkills(ws, role);
+        await this.loadRepoAgents(ws);
         const roleParts = this.withAgent(loadedParts);
         this.roleParts = roleParts;
         const fix = phase === "build" ? this.result.claim.fix : undefined;
@@ -321,7 +352,8 @@ export class JobRun {
         const agentWs = phase === "build" ? withGitIdentity(ws, this.deps.config) : ws;
         const checks = phase === "build" ? (this.deps.checks?.() ?? DEFAULT_CHECKS) : DEFAULT_CHECKS;
         // enforce ohne Befehl verhält sich wie agent (Hinweis einmal im Live-Log)
-        const enforce = checks.mode === "enforce" && checks.command.trim() !== "";
+        const hasCheckCommand = checks.command.trim() !== "" || (this.repos?.some((r) => r.checks.command.trim() !== "") ?? false);
+        const enforce = checks.mode === "enforce" && hasCheckCommand;
         if (checks.mode === "enforce" && !enforce) this.sender.push({ type: "message", text: `${CHECKS_PREFIX} checks.command ist leer: Es wird nicht erzwungen (der Agent prüft selbst)` });
         const mode = checks.mode === "enforce" && !enforce ? "agent" : checks.mode;
         const merge = this.merge;
@@ -371,6 +403,7 @@ export class JobRun {
       outcome = { kind: "unreported", error: describeError(error) };
     } finally {
       this.heartbeat.stop();
+      if (this.extraRoot !== undefined) await rm(this.extraRoot, { recursive: true, force: true }).catch(() => undefined);
       if (!agentFinished) await agent.cancel(run.id).catch(() => undefined);
       await this.sender.flush().catch(() => undefined);
       this.sender.close();
@@ -384,6 +417,93 @@ export class JobRun {
     return outcome;
   }
 
+  // ---- Mehrere Repos (Entscheidung 0039, Baustein A) ------------------------------------------------------------------------
+
+  /**
+   * Klont die weiteren Repos auf dem Host (mit `cloneUrl` und `gitAuth` des SCM je Repo; die Zugangsdaten gehen nur in die Umgebung des
+   * Git-Prozesses) und liefert die Mounts nach `/workspace/<id>`. Ein Fehler nennt das Repo, nie die URL mit Zugangsdaten oder den Token.
+   */
+  private async cloneExtraRepos(repos: readonly RepoInfo[]): Promise<{ host: string; container: string; readOnly: boolean }[]> {
+    const git = this.deps.git ?? runGit;
+    const base = this.deps.extraReposDir ?? tmpdir();
+    await mkdir(base, { recursive: true });
+    const root = await mkdtemp(join(base, "quine-repos-"));
+    this.extraRoot = root;
+    const mounts: { host: string; container: string; readOnly: boolean }[] = [];
+    for (const r of repos.filter((x) => !x.main)) {
+      if (r.scmPlugin !== this.deps.scmName) throw new Error(`Das Repo ${r.id} nutzt das SCM-Plugin ${r.scmPlugin}, dieser Worker hat ${this.deps.scmName} geladen (QUINE_SCM_PLUGIN)`);
+      const url = await this.deps.scm.cloneUrl(r.repoUrl);
+      const auth = (await this.deps.scm.gitAuth(r.repoUrl)).env;
+      this.extraAuth.push(auth);
+      const dir = join(root, r.id);
+      const env = { ...baseGitEnv(), ...auth };
+      const run = (args: string[], cwd: string): ReturnType<GitRunner> => this.queue.run(() => git([...SAFE_GIT_ARGS, ...args], { cwd, env, timeoutMs: 600_000 }));
+      const cloned = await run(["clone", "--", url, dir], root);
+      if (cloned.code !== 0) throw new Error(`Klonen des Repos ${r.id} ist fehlgeschlagen: ${this.scrub(firstLine(cloned.stderr || "Fehler", 200)).replaceAll(url, "<url>")}`);
+      const branch = await run(["checkout", "-B", branchFor(this.result.claim.task.id)], dir);
+      if (branch.code !== 0) throw new Error(`Branch im Repo ${r.id} konnte nicht angelegt werden: ${this.scrub(firstLine(branch.stderr || "Fehler", 200))}`);
+      this.extraClones.set(r.id, dir);
+      mounts.push({ host: dir, container: repoPath(repos, r.id), readOnly: false });
+      this.sender.push({ type: "message", text: `Repos: ${r.id} geklont nach ${repoPath(repos, r.id)}` });
+    }
+    return mounts;
+  }
+
+  /** Das Haupt-Repo erscheint unter `/workspace/<id>` (Verweis auf den Klon); Verweis und weitere Repos stehen in `.git/info/exclude`, damit kein Commit sie aufnimmt */
+  private async linkRepos(ws: Workspace, repos: readonly RepoInfo[]): Promise<void> {
+    const main = repos.find((r) => r.main);
+    if (main === undefined) return;
+    const link = await ws.exec(["ln", "-sfn", ".", repoPath(repos, main.id)], { timeoutMs: 30_000 });
+    if (link.code !== 0) throw new Error(`Der Ordner des Haupt-Repos ${main.id} konnte nicht angelegt werden`);
+    const lines = repos.map((r) => `/${r.id}`).join("\n");
+    const exclude = await ws.exec(["bash", "-c", `mkdir -p .git/info && printf '%s\n' '${lines}' >> .git/info/exclude`], { timeoutMs: 30_000 });
+    if (exclude.code !== 0) throw new Error("Die weiteren Repos konnten nicht von Commits ausgenommen werden");
+    this.sender.push({ type: "message", text: `Repos: ${repos.map((r) => `${r.id}${r.main ? " (Haupt-Repo)" : ""}`).join(", ")}; Arbeitsbereich ${repoPath(repos, main.id)}` });
+  }
+
+  /** Dateien des jüngsten freigegebenen Plans (sonst des jüngsten), mit Präfix `<repo-id>:` */
+  private planFiles(): string[] {
+    const plans = this.result.claim.plans;
+    const plan = [...plans].reverse().find((p) => p.approval?.decision === "approved") ?? plans.at(-1);
+    return plan?.files ?? [];
+  }
+
+  /** Repos mit Änderungen im Klon (`git status`), in der Reihenfolge der Repos; `.quine/` zählt nicht */
+  private async changedRepos(ws: Workspace): Promise<RepoInfo[]> {
+    const repos = this.repos ?? [];
+    const changed: RepoInfo[] = [];
+    for (const r of repos) {
+      const res = await ws.exec([...SAFE_GIT, "-C", repoPath(repos, r.id), "status", "--porcelain", "-z", "--untracked-files=all"], { timeoutMs: 60_000 });
+      if (res.code !== 0) {
+        changed.push(r); // im Zweifel prüfen
+        continue;
+      }
+      const paths = parsePorcelainZ(res.stdout).filter((p) => p !== ".quine" && !p.startsWith(".quine/"));
+      if (paths.length > 0) changed.push(r);
+    }
+    return changed;
+  }
+
+  /** Meldet geänderte weitere Repos: Der Push je Repo folgt mit Baustein B, hier wird nur das Haupt-Repo gepusht */
+  private async noteUnpushedRepos(ws: Workspace): Promise<void> {
+    if (this.repos === undefined) return;
+    const other = (await this.changedRepos(ws)).filter((r) => !r.main);
+    if (other.length === 0) return;
+    const ids = other.map((r) => r.id).join(", ");
+    const text = `Änderungen in weiteren Repos (${ids}) werden noch nicht gepusht (Entscheidung 0039, Baustein B); nur das Haupt-Repo wird gepusht`;
+    this.repoWarnings = [text];
+    this.sender.push({ type: "message", text: `Repos: ${text}` });
+  }
+
+  /**
+   * Prüfeinheiten dieser Runde: bei einem Repo der Projektbefehl im Standardordner (wie bisher); bei mehreren die geänderten Repos
+   * mit eigenem Befehl in ihrem Ordner, alle übrigen geänderten teilen sich den Projektbefehl im Wurzelordner.
+   */
+  private async checkUnitsFor(ws: Workspace, checks: ChecksSettings): Promise<CheckUnit[]> {
+    if (this.repos === undefined) return [{ repo: undefined, cwd: undefined, command: checks.command }];
+    return checkUnits(await this.changedRepos(ws), this.repos, checks.command);
+  }
+
   /**
    * Vorbereitung der Sandbox (`sandbox.setupCommand`) vor dem Agent, für die Phasen aus `sandbox.setupFor` (Standard: nicht im Review). Leerer Befehl: nichts. Schlägt der
    * Befehl fehl, läuft der Lauf weiter; `setupFailure` und der Rückgabewert sagen es dem Agent, dem Live-Log und dem PR-Text. Das
@@ -391,7 +511,8 @@ export class JobRun {
    */
   private async prepareSandbox(ws: Workspace): Promise<SetupState> {
     const setup = this.deps.setup?.() ?? DEFAULT_SETUP;
-    if (setup.command.trim() === "" || this.cancelReason !== undefined || this.limit) return "none";
+    const anyRepoSetup = this.repos?.some((r) => r.setupCommand.trim() !== "") ?? false;
+    if ((setup.command.trim() === "" && !anyRepoSetup) || this.cancelReason !== undefined || this.limit) return "none";
     const say = (text: string): void => this.sender.push({ type: "message", text: `${SETUP_PREFIX} ${text}` });
     // Andere Phasen als plan, plan-review und review (build, auch Fix und Konflikte) zählen wie bisher zum Bauen
     const runPhase = this.result.claim.run.phase;
@@ -404,22 +525,30 @@ export class JobRun {
       return "none";
     }
     if (forReviewTests && !setup.phases.includes(phase)) say("läuft auch im Review (review.runTests)");
-    say(`läuft: ${this.scrub(firstLine(setup.command, 120))}`);
-    const result = await runSetup(ws, setup.command, setup.timeoutMs, (line) => this.sender.push({ type: "message", text: `${SETUP_PREFIX} ${line}` }), {
-      scrub: (t) => this.scrub(t),
-      signal: this.abortChecks.signal,
-    });
-    if (this.cancelReason !== undefined || this.limit || result.aborted) return "none";
-    if (result.registryUnreachable) say("Die Registry ist nicht erreichbar: QUINE_NETWORK_EXTRA prüfen");
-    const took = `${Math.max(0, Math.round(result.durationMs / 1000))} s`;
-    if (result.status === "ok") {
-      say(`fertig (${took})`);
-      return "ok";
+    // Bei mehreren Repos läuft die Vorbereitung je Repo in dessen Ordner, nur für die Repos, die der Plan nennt (sonst alle)
+    const units: CheckUnit[] = this.repos ? setupUnits(reposToPrepare(this.planFiles(), this.repos), this.repos, setup.command) : [{ repo: undefined, cwd: undefined, command: setup.command }];
+    if (units.length === 0) return "none";
+    for (const unit of units) {
+      const label = unit.repo === undefined ? "" : `[${unit.repo}] `;
+      say(`${label}läuft: ${this.scrub(firstLine(unit.command, 120))}`);
+      const result = await runSetup(ws, unit.command, setup.timeoutMs, (line) => this.sender.push({ type: "message", text: `${SETUP_PREFIX} ${label}${line}` }), {
+        scrub: (t) => this.scrub(t),
+        signal: this.abortChecks.signal,
+        ...(unit.cwd === undefined ? {} : { cwd: unit.cwd }),
+      });
+      if (this.cancelReason !== undefined || this.limit || result.aborted) return "none";
+      if (result.registryUnreachable) say("Die Registry ist nicht erreichbar: QUINE_NETWORK_EXTRA prüfen");
+      const took = `${Math.max(0, Math.round(result.durationMs / 1000))} s`;
+      if (result.status === "ok") {
+        say(`${label}fertig (${took})`);
+        continue;
+      }
+      const reason = this.scrub(firstLine(result.reason, 200));
+      this.setupFailure = unit.repo === undefined ? reason : `${unit.repo}: ${reason}`;
+      say(`${label}fehlgeschlagen: ${reason} (${took}); der Lauf geht weiter, Tests sind ggf. nicht ausführbar`);
+      return { failed: this.setupFailure };
     }
-    const reason = this.scrub(firstLine(result.reason, 200));
-    this.setupFailure = reason;
-    say(`fehlgeschlagen: ${reason} (${took}); der Lauf geht weiter, Tests sind ggf. nicht ausführbar`);
-    return { failed: reason };
+    return "ok";
   }
 
   /**
@@ -446,7 +575,8 @@ export class JobRun {
 
   /** Warnung für den PR-Text bei fehlgeschlagener Vorbereitung (das Live-Log hat die Meldung schon) */
   private setupWarnings(): string[] {
-    return this.setupFailure === undefined ? [] : [`Vorbereitung fehlgeschlagen (Grund: ${this.setupFailure}): Tests wurden ggf. nicht ausgeführt`];
+    const setup = this.setupFailure === undefined ? [] : [`Vorbereitung fehlgeschlagen (Grund: ${this.setupFailure}): Tests wurden ggf. nicht ausgeführt`];
+    return [...setup, ...this.repoWarnings];
   }
 
   /**
@@ -521,13 +651,22 @@ export class JobRun {
     for (let round = 0; ; round++) {
       await this.snapshotter?.stop(); // der Prüflauf verändert den Klon; die Sicherung wartet bis zum nächsten Agent-Lauf
       if (this.cancelReason !== undefined || this.limit) return done;
-      say(`läuft (Runde ${round} von ${checks.maxRounds}): ${this.scrub(firstLine(checks.command, 120))}`);
+      const units = await this.checkUnitsFor(ws, checks);
+      say(this.repos === undefined ? `läuft (Runde ${round} von ${checks.maxRounds}): ${this.scrub(firstLine(checks.command, 120))}` : `läuft (Runde ${round} von ${checks.maxRounds}): ${units.length === 0 ? "keine Prüfung nötig (kein geändertes Repo mit Prüfbefehl)" : units.map((u) => u.repo ?? "gemeinsam").join(", ")}`);
       let result: ChecksRun;
       try {
-        result = await runChecks(ws, checks.command, checks.timeoutMs, (line) => this.sender.push({ type: "message", text: line }), {
-          scrub: (t) => this.scrub(t),
-          signal: this.abortChecks.signal,
-        });
+        result = { ok: true, code: 0, timedOut: false, aborted: false, durationMs: 0, tail: "", registryUnreachable: false };
+        for (const unit of units) {
+          const label = unit.repo === undefined ? "" : `[${unit.repo}] `;
+          if (this.repos !== undefined) say(`${unit.repo === undefined ? "gemeinsam" : unit.repo}: ${this.scrub(firstLine(unit.command, 120))}`);
+          const one = await runChecks(ws, unit.command, checks.timeoutMs, (line) => this.sender.push({ type: "message", text: `${label}${line}` }), {
+            scrub: (t) => this.scrub(t),
+            signal: this.abortChecks.signal,
+            ...(unit.cwd === undefined ? {} : { cwd: unit.cwd }),
+          });
+          result = { ...one, durationMs: result.durationMs + one.durationMs, tail: label === "" ? one.tail : `${label}${one.tail}` };
+          if (!one.ok) break;
+        }
       } catch (error) {
         if (this.cancelReason !== undefined) return done;
         this.checksFailure = `Prüfung vor dem Push konnte nicht ausgeführt werden: ${this.scrub(firstLine(describeError(error)))}`;
@@ -623,7 +762,7 @@ export class JobRun {
     const git = this.deps.git ?? runGit;
     const result = await this.queue.run(() => git([...SAFE_GIT_ARGS, "merge-base", "--is-ancestor", headSha, "HEAD"], { cwd: dir, env: baseGitEnv(), timeoutMs: 60_000 }));
     if (result.code !== 0) {
-      throw new Error(`Der Branch ${branchFor(this.result.claim.task.id)} hat den Stand des Pull Requests (${headSha.slice(0, 12)}) nicht: Der Klon stammt nicht vom Branch der Aufgabe, die Reparatur wird nicht von vorn begonnen`);
+      throw new Error(`Der Branch ${branchOfClaim(this.result.claim)} hat den Stand des Pull Requests (${headSha.slice(0, 12)}) nicht: Der Klon stammt nicht vom Branch der Aufgabe, die Reparatur wird nicht von vorn begonnen`);
     }
   }
 
@@ -927,6 +1066,8 @@ export class JobRun {
     try {
       let sha = "";
       let available: string[] = [];
+      let mainAvailable: string[] = [];
+      const extraInfo = new Map<string, { repo: string; dir: string; path: string; tree: string }>();
       const notes: string[] = [];
       const repoProblem = async (): Promise<string | undefined> => {
         const head = await run(["rev-parse", "--verify", "--quiet", "refs/remotes/origin/HEAD^{commit}"]);
@@ -944,6 +1085,14 @@ export class JobRun {
         available = found.available;
         notes.push(...found.notes);
         await this.reportSkills(found.available, paths, sha);
+        // Weitere Repos (Entscheidung 0039): ihre Skills kommen dazu, bei gleichem Namen gewinnt das Haupt-Repo
+        mainAvailable = found.available;
+        if (this.extraClones.size > 0) {
+          const more = await this.extraSkillCandidates(paths, found.available);
+          for (const [name, info] of more.found) extraInfo.set(name, info);
+          notes.push(...more.notes);
+          available = [...new Set([...found.available, ...more.found.keys()])].sort();
+        }
         return undefined;
       };
       const problem = await repoProblem();
@@ -969,7 +1118,16 @@ export class JobRun {
         }
       }
       const repoNames = resolved.task.mode === "list" ? (resolved.task.names ?? []) : resolved.task.mode === "all" ? available : [];
-      const names = [...repoNames, ...collection.map((c) => c.name)];
+      // Skills aus weiteren Repos gehen wie die der Sammlung als geprüfte Dateien an den Agent (das Plugin liest nur den Klon des Haupt-Repos)
+      const fromExtra = repoNames.filter((n) => extraInfo.has(n) && !mainAvailable.includes(n));
+      for (const n of fromExtra) {
+        try {
+          collection.push(await this.readExtraSkill(n, extraInfo.get(n) as NonNullable<ReturnType<typeof extraInfo.get>>));
+        } catch (error) {
+          notes.push(`Skill ${n} (Repo ${extraInfo.get(n)?.repo ?? "?"}) übersprungen: ${error instanceof Error ? error.message.slice(0, 120) : "Fehler"}`);
+        }
+      }
+      const names = [...repoNames.filter((n) => !fromExtra.includes(n)), ...collection.map((c) => c.name)];
       const task: NonNullable<AgentTask["skills"]> = collection.length === 0 ? resolved.task : { mode: "list", names };
       this.skills = { task, dir, ...(sha === "" ? {} : { sha }), collection };
       this.skillNames = names;
@@ -978,6 +1136,86 @@ export class JobRun {
     } catch (error) {
       none(`Lesen des Standard-Branches fehlgeschlagen (${error instanceof Error ? error.message.slice(0, 120) : "Fehler"})`);
     }
+  }
+
+  /** Skills der weiteren Repos (Standard-Branch je Klon); bei gleichem Namen gewinnt das Haupt-Repo (Hinweis im Live-Log) */
+  private async extraSkillCandidates(paths: readonly string[], mainNames: readonly string[]): Promise<{ found: Map<string, { repo: string; dir: string; path: string; tree: string }>; notes: string[] }> {
+    const git = this.deps.git ?? runGit;
+    const perRepo: { repo: string; names: string[] }[] = [{ repo: this.mainRepoId(), names: [...mainNames] }];
+    const infos = new Map<string, { repo: string; dir: string; path: string; tree: string }>();
+    const nameNotes: string[] = [];
+    for (const [repo, dir] of this.extraClones) {
+      const trees: Record<string, string> = {};
+      for (const path of paths) {
+        const r = await this.queue.run(() => git([...SAFE_GIT_ARGS, "ls-tree", "-r", "-z", "refs/remotes/origin/HEAD", "--", path], { cwd: dir, env: baseGitEnv(), timeoutMs: 60_000 }));
+        if (r.code === 0) trees[path] = r.stdout;
+      }
+      const found = skillSources(paths, trees);
+      perRepo.push({ repo, names: found.available });
+      for (const n of found.available) {
+        const path = found.sources[n] as string;
+        infos.set(`${repo}\u0000${n}`, { repo, dir, path, tree: trees[path] ?? "" });
+      }
+      nameNotes.push(...found.notes.map((t) => `${repo}: ${t}`));
+    }
+    const merged = mergeRepoNames("Skill", perRepo);
+    const result = new Map<string, { repo: string; dir: string; path: string; tree: string }>();
+    for (const [name, repo] of Object.entries(merged.winners)) {
+      const info = infos.get(`${repo}\u0000${name}`);
+      if (info !== undefined) result.set(name, info);
+    }
+    return { found: result, notes: [...nameNotes, ...merged.notes] };
+  }
+
+  /** Liest die Dateien eines Skills aus dem Standard-Branch eines weiteren Repos; ungültige Pfade, zu viele oder zu große Dateien: Fehler */
+  private async readExtraSkill(name: string, info: { repo: string; dir: string; path: string; tree: string }): Promise<VerifiedSkill> {
+    const entries = skillFilesFromLsTree(info.tree, info.path, name);
+    if (entries.length === 0 || entries.length > COLLECTION_MAX_FILES) throw new Error("Zahl der Dateien ungültig");
+    const gitBuffer = this.deps.gitBuffer ?? runGitBuffer;
+    const files: VerifiedSkill["files"] = [];
+    let bytes = 0;
+    for (const e of entries) {
+      if (!safeSkillPath(e.path) || !/^[0-9a-f]{40,64}$/.test(e.blob)) throw new Error("ungültiger Dateipfad");
+      const r = await this.queue.run(() => gitBuffer([...SAFE_GIT_ARGS, "cat-file", "blob", e.blob], { cwd: info.dir, env: baseGitEnv(), timeoutMs: 60_000, maxBuffer: COLLECTION_MAX_BYTES + 1 }));
+      if (r.code !== 0 || r.overflow) throw new Error("Datei nicht lesbar");
+      bytes += r.stdout.length;
+      if (bytes > COLLECTION_MAX_BYTES) throw new Error("zu groß");
+      files.push({ path: e.path, data: r.stdout, exec: e.exec });
+    }
+    if (!files.some((f) => f.path === "SKILL.md")) throw new Error("SKILL.md fehlt");
+    return { name, stand: `repo:${info.repo}`, files };
+  }
+
+  private mainRepoId(): string {
+    return this.repos?.find((r) => r.main)?.id ?? "main";
+  }
+
+  /**
+   * Agent-Definitionen (`.claude/agents/`) aller Repos (Entscheidung 0039): Die CLI liest sie aus dem Arbeitsbaum des Haupt-Repos; die der
+   * weiteren Repos werden dorthin kopiert, wenn der Name dort fehlt (das Haupt-Repo gewinnt) und stehen in `.git/info/exclude`.
+   */
+  private async loadRepoAgents(ws: Workspace & { hostPath?: string | undefined }): Promise<void> {
+    if (this.repos === undefined || this.extraClones.size === 0) return;
+    const say = (text: string): void => this.sender.push({ type: "message", text: `Agents: ${text}` });
+    const git = this.deps.git ?? runGit;
+    const names = async (dir: string): Promise<string[]> => {
+      const r = await this.queue.run(() => git([...SAFE_GIT_ARGS, "ls-tree", "-r", "-z", "refs/remotes/origin/HEAD", "--", AGENTS_DIR], { cwd: dir, env: baseGitEnv(), timeoutMs: 60_000 }));
+      return r.code === 0 ? agentNamesFromLsTree(r.stdout) : [];
+    };
+    const perRepo = [{ repo: this.mainRepoId(), names: ws.hostPath ? await names(ws.hostPath) : [] }];
+    for (const [repo, dir] of this.extraClones) perRepo.push({ repo, names: await names(dir) });
+    const merged = mergeRepoNames("Agent", perRepo);
+    for (const n of merged.notes) say(n);
+    const copied: string[] = [];
+    for (const [name, repo] of Object.entries(merged.winners)) {
+      if (repo === this.mainRepoId()) continue;
+      const from = `${repoPath(this.repos, repo)}/${AGENTS_DIR}/${name}.md`;
+      const to = `${AGENTS_DIR}/${name}.md`;
+      const r = await ws.exec(["bash", "-c", `mkdir -p ${AGENTS_DIR} && cp -n "$0" "$1" && printf '%s\\n' "/$1" >> .git/info/exclude`, from, to], { timeoutMs: 30_000 });
+      if (r.code === 0) copied.push(`${name} (${repo})`);
+      else say(`${name} aus ${repo} konnte nicht bereitgestellt werden`);
+    }
+    if (copied.length > 0) say(`aus weiteren Repos: ${copied.join(", ")}`);
   }
 
   /** Meldet die gefundenen Skills dem Server (Abgleich je Projekt); Fehler (auch 404 älterer Server) sind höchstens eine Zeile im Live-Log */
@@ -1195,7 +1433,7 @@ export class JobRun {
 
   /** Alle bekannten Secrets dieses Jobs: die des Workers plus die Zugangsdaten aus `gitAuth` (Namen = Namen der Umgebungsvariablen). */
   private allSecrets(): NamedSecret[] {
-    return mergeSecrets(authSecrets(this.auth), this.deps.knownSecrets ?? [], this.mcp.secrets);
+    return mergeSecrets(authSecrets(this.auth), ...this.extraAuth.map((a) => authSecrets(a)), this.deps.knownSecrets ?? [], this.mcp.secrets);
   }
 
   /** Allowlist dieses Laufs: nur Einträge, die die Sandbox annimmt */
@@ -1344,6 +1582,7 @@ export class JobRun {
         return { summary: done.summary, fixOutcome: { kind: "needs-plan", text: needsPlan } };
       }
     }
+    await this.noteUnpushedRepos(ws);
     const changed = await changedFiles(ws, this.deps.log);
     let pushed: Awaited<ReturnType<JobRun["pushBranch"]>>;
     try {
@@ -1396,7 +1635,7 @@ export class JobRun {
     const { task, project } = this.result.claim;
     const dir = ws.hostPath;
     if (dir === undefined || dir === "") throw new Error("Das Sandbox-Plugin nennt den Ordner des Klons auf dem Host nicht (Workspace.hostPath): Commit und Push sind nicht möglich");
-    const branch = branchFor(task.id);
+    const branch = branchOfClaim(this.result.claim);
     const remoteUrl = await this.deps.scm.cloneUrl(project.repoUrl);
     const env = this.auth;
     const base = this.base;
@@ -1473,7 +1712,7 @@ export class JobRun {
     const dir = ws.hostPath;
     if (dir === undefined || dir === "" || this.base === undefined) throw new Error("Der Klon ist auf dem Host nicht erreichbar: Commit und Push sind nicht möglich");
     const { task } = this.result.claim;
-    const finished = await finishMerge(this.mergeEnv(dir), { startSha: this.base.startSha, targetSha: start.targetSha, base, taskId: task.id, conflicts: start.conflicts, before: start.before, conflictKinds: start.conflictKinds, deleted: start.deleted });
+    const finished = await finishMerge(this.mergeEnv(dir), { startSha: this.base.startSha, targetSha: start.targetSha, base, taskId: task.id, branch: branchOfClaim(this.result.claim), conflicts: start.conflicts, before: start.before, conflictKinds: start.conflictKinds, deleted: start.deleted });
     if (!finished.ok) return unresolved(finished.reason);
     let pushed: Awaited<ReturnType<JobRun["pushBranch"]>>;
     try {
@@ -1535,6 +1774,8 @@ export class JobRun {
     }
     const problem = checklistProblem(parsed.data.checked);
     if (problem !== undefined) return { notice: note(`Review ungültig: ${problem}`.slice(0, 480)) };
+    const unknownKeys = unknownChecklistKeys(parsed.data.checked);
+    if (unknownKeys.length > 0) this.deps.log.warn("Worker und Server haben verschiedene Prüflisten (unbekannte Punkte sind nur ein Hinweis)", { runId: this.runId, unbekannt: unknownKeys.join(", ") });
     const testRun = this.testRun;
     if (testRun !== undefined) {
       // Kurzfassung des Testlaufs vorn in die behavior-Notiz, die Notiz des Agents wird gekürzt (nicht die Kurzfassung)
