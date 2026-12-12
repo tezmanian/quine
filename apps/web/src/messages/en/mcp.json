@@ -4,6 +4,17 @@
     "title": "MCP servers",
     "intro": "External MCP servers the agents of this project may use (at most {max} per project). Credentials belong in the vault (“Secrets”); only the reference secret:<name> is stored here. Only admins can manage servers.",
     "loadError": "The MCP servers could not be loaded.",
+    "readOnlyNote": "Changes by admins only. You see this project's servers read-only; credentials appear only as references.",
+    "templates": {
+      "title": "Templates",
+      "intro": "Global templates for MCP servers. Projects adopt them as a copy; later changes to a template do not change adopted servers. Credentials only as secret:<name> references.",
+      "empty": "There are no templates yet.",
+      "add": "Add template",
+      "loadError": "The templates could not be loaded.",
+      "saved": "Template \"{name}\" saved.",
+      "deleted": "Template deleted.",
+      "confirm": "Please confirm to delete."
+    },
     "empty": "No MCP server in this project yet.",
     "add": "Add MCP server",
     "limitReached": "The limit of {max} MCP servers per project is reached.",

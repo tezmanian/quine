@@ -16,6 +16,8 @@ vi.mock("@/app/actions", () => {
     adoptMcpTemplateAction: noop,
     deleteMcpServerAction: noop,
     saveMcpServerAction: noop,
+    saveMcpTemplateAction: noop,
+    deleteMcpTemplateAction: noop,
     setSecretAction: noop,
     deleteSecretAction: noop,
     testMcpServerAction: (prev: unknown, form: FormData) => testAction(prev, form),
@@ -31,6 +33,7 @@ vi.mock("next/link", () => ({ default: ({ href, children, ...rest }: { href: str
 
 const { CurrentUserProvider } = await import("@/components/current-user");
 const { McpServers, McpTest } = await import("@/components/mcp-servers");
+const { McpTemplates } = await import("@/components/mcp-templates");
 const { SecretsBoard } = await import("@/components/secrets-board");
 const { AgentForm } = await import("@/components/agent-form");
 const { AgentsBoard } = await import("@/components/agents-board");
@@ -202,6 +205,7 @@ describe("McpTest (Testaufruf)", () => {
     });
     expect(testAction.mock.calls.length).toBe(calls);
     expect((q("mcp-test-run-gh") as HTMLButtonElement).disabled).toBe(false);
+    expect(host.textContent).not.toContain("ghp_SUPER");
   });
 });
 
@@ -288,5 +292,56 @@ describe("Zuordnung im Agenten", () => {
     const a = agent("dev", "implementer", { mcpServers: ["gh", "fs"] });
     render(<AgentsBoard projectId="p1" view={{ projectId: "p1", inherited: false, agents: [a], skillSources: { paths: [], names: [] }, defaults, problems: [] }} />);
     expect(q("agent-mcp-dev")?.textContent).toContain("gh, fs");
+  });
+});
+
+describe("McpServers im Lesemodus (Maintainer)", () => {
+  const props = { projectId: "p1", servers: [server("gh-server", { tools: "list", toolNames: ["x"], headers: { Authorization: "Bearer secret:gh" } }), server("fs", { enabled: false })], assignments: { "gh-server": ["Planer"] } };
+
+  it("zeigt Liste und Zuordnung ohne Schreib-, Lösch-, Test- und Anlegeknöpfe, auch ohne configureMcp", () => {
+    render(<McpServers {...props} readOnly />, { configureAgents: true });
+    expect(q("mcp-servers-readonly")).not.toBeNull();
+    expect(q("mcp-readonly-note")?.textContent).toContain("nur durch Admins");
+    expect(q("mcp-name-gh-server")?.textContent).toBe("Server gh-server");
+    expect(q("mcp-hosts-gh-server")?.textContent).toBe("api.github.com");
+    expect(q("mcp-tools-gh-server")?.textContent).toBe("Werkzeuge nach Namen");
+    expect(q("mcp-agents-gh-server")?.textContent).toBe("Planer");
+    for (const id of ["mcp-add", "mcp-edit-gh-server", "mcp-delete-gh-server", "mcp-test-run-gh-server", "mcp-adopt-form", "mcp-no-templates", "mcp-form"]) expect(q(id), id).toBeNull();
+    expect(host.querySelectorAll("button").length).toBe(0);
+  });
+
+  it("zeigt keine Geheimnis-Metadaten (nur Verweise erscheinen gar nicht als Wert)", () => {
+    render(<McpServers {...props} secrets={secrets} readOnly />, { configureAgents: true });
+    expect(host.textContent).not.toContain("ada");
+    expect(host.textContent).not.toContain("2026-12-12");
+  });
+});
+
+describe("McpTemplates", () => {
+  it("Liste, Anlegen-Formular ohne Projekt und ohne Testknopf, Bearbeiten, Löschen mit Bestätigung", () => {
+    render(<McpTemplates templates={[server("tpl", { name: "Vorlage" })]} />);
+    expect(q("mcp-template-tpl")?.textContent).toContain("Vorlage");
+    act(() => q("mcp-template-add")!.click());
+    expect(q("mcp-form")).not.toBeNull();
+    expect(host.querySelector('input[name="projectId"]')).toBeNull();
+    expect(host.querySelector('input[name="isNew"]')?.getAttribute("value")).toBe("yes");
+    expect(q("mcp-test-run-tpl")).toBeNull();
+    act(() => q("mcp-cancel")!.click());
+    act(() => q("mcp-template-edit-tpl")!.click());
+    expect(host.querySelector('input[name="isNew"]')?.getAttribute("value")).toBe("no");
+    expect(host.querySelector<HTMLInputElement>('input[name="name"]')?.value).toBe("Vorlage");
+    act(() => q("mcp-cancel")!.click());
+    expect(q("mcp-template-delete-confirm-tpl")).toBeNull();
+    act(() => q("mcp-template-delete-tpl")!.click());
+    expect(q("mcp-template-delete-confirm-tpl")).not.toBeNull();
+    expect(host.querySelector<HTMLInputElement>('input[name="confirm"]')?.value).toBe("yes");
+  });
+
+  it("leer und Ladefehler", () => {
+    render(<McpTemplates templates={[]} />);
+    expect(q("mcp-templates-empty")).not.toBeNull();
+    render(<McpTemplates templates={[]} loadFailed />);
+    expect(q("mcp-templates-error")).not.toBeNull();
+    expect(q("mcp-template-add")).toBeNull();
   });
 });

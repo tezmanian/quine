@@ -913,6 +913,45 @@ export async function adoptMcpTemplateAction(_prev: McpActionState | undefined, 
   }
 }
 
+/** Legt eine globale Vorlage an oder ändert sie (gleiche Felder und Vorabprüfung wie beim Server; nur Verweise `secret:<name>`, nie Werte) */
+export async function saveMcpTemplateAction(_prev: McpActionState | undefined, form: FormData): Promise<McpActionState> {
+  const { buildServer, inputFromForm } = await import("@/lib/mcp");
+  const input = inputFromForm((k) => (form.has(k) ? text(form, k) : null));
+  try {
+    const isNew = text(form, "isNew") === "yes";
+    const existing = await api.listMcpTemplates().then((v) => v.templates.map((s) => s.id));
+    // Die Höchstzahl je Projekt gilt nicht für Vorlagen
+    const { server, problems: all } = buildServer(input, { isNew, existingIds: existing });
+    const problems = all.filter((p) => p.code !== "limit");
+    if (problems.length > 0) {
+      const fieldProblems: Record<string, string[]> = {};
+      for (const p of problems) (fieldProblems[p.field] ??= []).push(await tr(`mcp.error.${p.code}`, p.params));
+      return { ok: false, error: await tr("mcp.error.invalid"), problems: Object.values(fieldProblems).flat(), fieldProblems };
+    }
+    await api.putMcpTemplate(server as Record<string, unknown> & { id: string });
+    revalidatePath(secretsPath);
+    revalidatePath("/projects/[id]", "page");
+    return { ok: true, serverId: input.id, message: await tr("mcp.templates.saved", { name: input.name }) };
+  } catch (error) {
+    return await mcpFail(error);
+  }
+}
+
+/** Löscht eine globale Vorlage (nur mit `confirm=yes`); Server, die sie schon übernommen haben, bleiben unverändert */
+export async function deleteMcpTemplateAction(_prev: McpActionState | undefined, form: FormData): Promise<McpActionState> {
+  const id = text(form, "templateId");
+  if (id === "") return { ok: false, error: await tr("mcp.error.unknownTemplate") };
+  if (text(form, "confirm") !== "yes") return { ok: false, error: await tr("mcp.templates.confirm") };
+  try {
+    await api.deleteMcpTemplate(id);
+  } catch (error) {
+    return await mcpFail(error);
+  }
+  revalidatePath(secretsPath);
+  revalidatePath("/projects/[id]", "page");
+  return { ok: true, message: await tr("mcp.templates.deleted") };
+}
+
 /**
  * Testaufruf: `step` = `request` fordert ihn an (und fragt danach einmal ab), `poll` fragt nur das Ergebnis ab. Die Oberfläche
  * fragt mit Zeitgrenze nach (`lib/mcp.ts`); das Ergebnis liegt nur im Speicher des Servers.

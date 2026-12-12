@@ -308,14 +308,21 @@ async function AgentsTab({ projectId, query, plugins, mayConfigureMcp }: { proje
   return (
     <div className="space-y-6">
       <AgentsBoard projectId={projectId} view={view} copyOptions={copyOptions} />
-      {mayConfigureMcp && <McpSection projectId={projectId} agents={view.agents} />}
+      <McpSection projectId={projectId} agents={view.agents} admin={mayConfigureMcp} />
     </div>
   );
 }
 
-/** Abschnitt „MCP-Server“ (nur Admins): Server, globale Vorlagen und Metadaten der Geheimnisse; Fehler zeigen einen Hinweis statt der Seite abzustürzen */
-async function McpSection({ projectId, agents }: { projectId: string; agents: { id: string; name: string; mcpServers: string[] }[] }) {
+/** Abschnitt „MCP-Server“: Admins voll (Server, Vorlagen, Metadaten der Geheimnisse); andere nur lesend, wenn der Server die Liste herausgibt (Maintainer), sonst ohne Abschnitt; Fehler zeigen Admins einen Hinweis statt der Seite abzustürzen */
+async function McpSection({ projectId, agents, admin }: { projectId: string; agents: { id: string; name: string; mcpServers: string[] }[]; admin: boolean }) {
   const { t } = await getT();
+  if (!admin) {
+    // Kein Recht (Viewer, Member) oder Fehler: Abschnitt ausblenden; keine Aufrufe für Geheimnisse und Vorlagen
+    const list = await listMcpServers(projectId).catch(() => undefined);
+    if (!list) return null;
+    const assignments = Object.fromEntries(list.servers.map((s) => [s.id, agents.filter((a) => (a.mcpServers ?? []).includes(s.id)).map((a) => a.name)]));
+    return <McpServers projectId={projectId} servers={list.servers} assignments={assignments} readOnly />;
+  }
   try {
     const [list, templates, secrets] = await Promise.all([listMcpServers(projectId), listMcpTemplates().then((r) => r.templates).catch(() => []), listSecrets().catch(() => ({ available: true, secrets: [] }))]);
     const assignments = Object.fromEntries(list.servers.map((s) => [s.id, agents.filter((a) => (a.mcpServers ?? []).includes(s.id)).map((a) => a.name)]));

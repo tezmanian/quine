@@ -5,6 +5,9 @@ const api = {
   putMcpServer: vi.fn(),
   deleteMcpServer: vi.fn(),
   adoptMcpTemplate: vi.fn(),
+  listMcpTemplates: vi.fn(),
+  putMcpTemplate: vi.fn(),
+  deleteMcpTemplate: vi.fn(),
   requestMcpTest: vi.fn(),
   getMcpTest: vi.fn(),
   putSecret: vi.fn(),
@@ -19,13 +22,16 @@ vi.mock("@/lib/api", () => ({
   putMcpServer: (...a: unknown[]) => api.putMcpServer(...a),
   deleteMcpServer: (...a: unknown[]) => api.deleteMcpServer(...a),
   adoptMcpTemplate: (...a: unknown[]) => api.adoptMcpTemplate(...a),
+  listMcpTemplates: (...a: unknown[]) => api.listMcpTemplates(...a),
+  putMcpTemplate: (...a: unknown[]) => api.putMcpTemplate(...a),
+  deleteMcpTemplate: (...a: unknown[]) => api.deleteMcpTemplate(...a),
   requestMcpTest: (...a: unknown[]) => api.requestMcpTest(...a),
   getMcpTest: (...a: unknown[]) => api.getMcpTest(...a),
   putSecret: (...a: unknown[]) => api.putSecret(...a),
   deleteSecret: (...a: unknown[]) => api.deleteSecret(...a),
 }));
 
-const { saveMcpServerAction, deleteMcpServerAction, adoptMcpTemplateAction, testMcpServerAction, setSecretAction, deleteSecretAction } = await import("@/app/actions");
+const { saveMcpTemplateAction, deleteMcpTemplateAction, saveMcpServerAction, deleteMcpServerAction, adoptMcpTemplateAction, testMcpServerAction, setSecretAction, deleteSecretAction } = await import("@/app/actions");
 const { ServerError } = await import("@/lib/server-client");
 
 const form = (values: Record<string, string>): FormData => {
@@ -160,5 +166,57 @@ describe("Geheimnisse", () => {
     const done = await deleteSecretAction(undefined, form({ scope: "global", name: "gh", confirm: "yes" }));
     expect(done.ok).toBe(true);
     expect(api.deleteSecret).toHaveBeenLastCalledWith("global", "gh");
+  });
+});
+
+describe("saveMcpTemplateAction / deleteMcpTemplateAction", () => {
+  const ok = { isNew: "yes", id: "gh", name: "GitHub", kind: "http", url: "https://api.github.com/mcp", headers: "Authorization=Bearer secret:gh", network: "api.github.com", tools: "read", enabled: "on" };
+
+  beforeEach(() => {
+    api.listMcpTemplates.mockResolvedValue({ templates: [] });
+  });
+
+  it("legt eine Vorlage an und lädt Geheimnis- und Projektseiten neu", async () => {
+    api.putMcpTemplate.mockResolvedValue({});
+    const r = await saveMcpTemplateAction(undefined, form(ok));
+    expect(r.ok).toBe(true);
+    expect(api.putMcpTemplate).toHaveBeenCalledWith(expect.objectContaining({ id: "gh", headers: { Authorization: "Bearer secret:gh" } }));
+    expect(revalidatePath).toHaveBeenCalledWith("/admin/secrets");
+    expect(revalidatePath).toHaveBeenCalledWith("/projects/[id]", "page");
+  });
+
+  it("Vorabprüfung: ohne Aufruf, mit Problemen je Feld; belegte Kennung bei neuer Vorlage", async () => {
+    api.listMcpTemplates.mockResolvedValue({ templates: [{ id: "gh" }] });
+    const r = await saveMcpTemplateAction(undefined, form(ok));
+    expect(r.ok).toBe(false);
+    expect(r.fieldProblems?.["id"]).toBeDefined();
+    expect(api.putMcpTemplate).not.toHaveBeenCalled();
+  });
+
+  it("ändern: bekannte Kennung ist kein Problem; zehn Vorlagen sind keine Grenze", async () => {
+    api.listMcpTemplates.mockResolvedValue({ templates: Array.from({ length: 12 }, (_, i) => ({ id: i === 0 ? "gh" : `t${i}` })) });
+    api.putMcpTemplate.mockResolvedValue({});
+    expect((await saveMcpTemplateAction(undefined, form({ ...ok, isNew: "no" }))).ok).toBe(true);
+  });
+
+  it("Serverfehler 409 und mcp_invalid; kein Geheimniswert im Zustand", async () => {
+    api.putMcpTemplate.mockRejectedValueOnce(new ServerError(400, "mcp_invalid", "ungültig", { problems: ["url: Ziel ist intern"] }));
+    const r = await saveMcpTemplateAction(undefined, form({ ...ok, env: `TOKEN=${SECRET}` }));
+    expect(r.ok).toBe(false);
+    expect(r.problems).toContain("url: Ziel ist intern");
+    api.putMcpTemplate.mockRejectedValueOnce(new ServerError(409, "mcp_conflict", "Konflikt: Planer"));
+    const c = await saveMcpTemplateAction(undefined, form(ok));
+    expect(c.ok).toBe(false);
+    expect(JSON.stringify([r, c])).not.toContain(SECRET);
+  });
+
+  it("Löschen nur mit Bestätigung", async () => {
+    api.deleteMcpTemplate.mockResolvedValue(undefined);
+    expect((await deleteMcpTemplateAction(undefined, form({ templateId: "gh", confirm: "no" }))).ok).toBe(false);
+    expect(api.deleteMcpTemplate).not.toHaveBeenCalled();
+    expect((await deleteMcpTemplateAction(undefined, form({ templateId: "" }))).ok).toBe(false);
+    expect((await deleteMcpTemplateAction(undefined, form({ templateId: "gh", confirm: "yes" }))).ok).toBe(true);
+    expect(api.deleteMcpTemplate).toHaveBeenCalledWith("gh");
+    expect(revalidatePath).toHaveBeenCalledWith("/admin/secrets");
   });
 });

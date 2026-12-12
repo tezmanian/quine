@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useActionState, useEffect, useRef, useState, type ReactNode } from "react";
-import { adoptMcpTemplateAction, deleteMcpServerAction, saveMcpServerAction, testMcpServerAction, type McpActionState } from "@/app/actions";
+import { adoptMcpTemplateAction, deleteMcpServerAction, saveMcpServerAction, saveMcpTemplateAction, testMcpServerAction, type McpActionState } from "@/app/actions";
 import { useCan } from "@/components/current-user";
 import { FormFeedback } from "@/components/form-feedback";
 import { Alert } from "@/components/ui/alert";
@@ -19,13 +19,15 @@ export interface McpServersProps {
   projectId: string;
   servers: McpServerView[];
   /** Globale Vorlagen */
-  templates: McpServerView[];
+  templates?: McpServerView[];
   /** Metadaten der Geheimnisse (nur Namen und Geltungsbereich; nie Werte) */
-  secrets: SecretMeta[];
+  secrets?: SecretMeta[];
   /** Je Server: Namen der Agenten, denen er zugeordnet ist */
   assignments: Record<string, string[]>;
   /** `false`: kein `QUINE_SECRETS_KEY` auf dem Server */
   secretsAvailable?: boolean;
+  /** Nur lesen (Maintainer): Liste ohne Schreib- und Testknöpfe, ohne Geheimnis-Metadaten; gilt ohne `configureMcp` */
+  readOnly?: boolean;
 }
 
 /** Fehlermeldung mit den Problemen des Servers (Liste, unverändert) */
@@ -181,9 +183,10 @@ function Field({ label, help, htmlFor, problems, testId, children }: { label: st
 }
 
 /** Formular eines Servers: anlegen oder bearbeiten; stdio- und http-Felder je nach Art */
-export function McpServerForm({ projectId, initial, isNew, onDone }: { projectId: string; initial: McpFormInput; isNew: boolean; onDone: () => void }) {
+/** Mit `template` legt das Formular eine globale Vorlage an (ohne Projekt, ohne Testaufruf) */
+export function McpServerForm({ projectId, initial, isNew, onDone, template = false }: { projectId?: string; initial: McpFormInput; isNew: boolean; onDone: () => void; template?: boolean }) {
   const t = useT();
-  const [state, run, pending] = useActionState<McpActionState | undefined, FormData>(saveMcpServerAction, undefined);
+  const [state, run, pending] = useActionState<McpActionState | undefined, FormData>(template ? saveMcpTemplateAction : saveMcpServerAction, undefined);
   const [kind, setKind] = useState(initial.kind);
   const [tools, setTools] = useState(initial.tools);
   const [internal, setInternal] = useState(initial.internal);
@@ -196,7 +199,7 @@ export function McpServerForm({ projectId, initial, isNew, onDone }: { projectId
   }, [state]);
   return (
     <form action={run} className="space-y-3 rounded-md border p-3" data-testid="mcp-form" autoComplete="off">
-      <input type="hidden" name="projectId" value={projectId} />
+      {projectId !== undefined && <input type="hidden" name="projectId" value={projectId} />}
       <input type="hidden" name="isNew" value={isNew ? "yes" : "no"} />
       {!isNew && <input type="hidden" name="id" value={initial.id} />}
       {isNew && (
@@ -310,7 +313,7 @@ function DeleteServer({ projectId, server }: { projectId: string; server: McpSer
   );
 }
 
-function ServerRow({ projectId, server, assigned, onEdit }: { projectId: string; server: McpServerView; assigned: string[]; onEdit: () => void }) {
+function ServerRow({ projectId, server, assigned, onEdit, readOnly = false }: { projectId: string; server: McpServerView; assigned: string[]; onEdit: () => void; readOnly?: boolean }) {
   const t = useT();
   return (
     <li className="space-y-2 rounded-md border p-3" data-testid={`mcp-row-${server.id}`}>
@@ -348,13 +351,15 @@ function ServerRow({ projectId, server, assigned, onEdit }: { projectId: string;
         <dt className="text-muted-foreground">{t("mcp.row.agents")}</dt>
         <dd data-testid={`mcp-agents-${server.id}`}>{assigned.length > 0 ? assigned.join(", ") : t("mcp.row.noAgents")}</dd>
       </dl>
+      {!readOnly && (
       <div className="flex flex-wrap items-start gap-2">
         <Button type="button" size="sm" variant="outline" onClick={onEdit} data-testid={`mcp-edit-${server.id}`}>
           {t("mcp.edit")}
         </Button>
         <DeleteServer projectId={projectId} server={server} />
       </div>
-      <McpTest projectId={projectId} server={server} />
+      )}
+      {!readOnly && <McpTest projectId={projectId} server={server} />}
     </li>
   );
 }
@@ -408,10 +413,11 @@ function AdoptForm({ projectId, templates, secrets, taken }: { projectId: string
  * Abschnitt „MCP-Server“ im Reiter „Agenten“ eines Projekts (Entscheidung 0037, Baustein B). Nur für Admins (`configureMcp`, global);
  * der Server prüft jede Anfrage selbst. Geheimnisse erscheinen hier nur als Verweis `secret:<name>`.
  */
-export function McpServers({ projectId, servers, templates, secrets, assignments, secretsAvailable = true }: McpServersProps) {
+export function McpServers({ projectId, servers, templates = [], secrets = [], assignments, secretsAvailable = true, readOnly = false }: McpServersProps) {
   const t = useT();
   const allowed = useCan("configureMcp");
   const [editing, setEditing] = useState<string | undefined>(undefined);
+  if (readOnly) return <ReadOnlyServers servers={servers} assignments={assignments} />;
   if (!allowed) return null;
   const full = servers.length >= MAX_SERVERS_PER_PROJECT;
   const current = editing === undefined || editing === "new" ? undefined : servers.find((s) => s.id === editing);
@@ -451,6 +457,32 @@ export function McpServers({ projectId, servers, templates, secrets, assignments
           <McpServerForm key={current.id} projectId={projectId} initial={formFromServer(current)} isNew={false} onDone={() => setEditing(undefined)} />
         ) : null}
         {!full && <AdoptForm projectId={projectId} templates={templates} secrets={secrets} taken={servers.map((s) => s.id)} />}
+      </CardContent>
+    </Card>
+  );
+}
+
+/** Schreibgeschützte Ansicht für Maintainer: Name, Ziel, Hosts, Werkzeuge, Zuordnung; Geheimnisse nur als Verweisnamen, keine Knöpfe */
+function ReadOnlyServers({ servers, assignments }: { servers: McpServerView[]; assignments: Record<string, string[]> }) {
+  const t = useT();
+  return (
+    <Card data-testid="mcp-servers-readonly">
+      <CardHeader>
+        <CardTitle>{t("mcp.title")}</CardTitle>
+        <CardDescription data-testid="mcp-readonly-note">{t("mcp.readOnlyNote")}</CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        {servers.length === 0 ? (
+          <p className="text-sm text-muted-foreground" data-testid="mcp-empty">
+            {t("mcp.empty")}
+          </p>
+        ) : (
+          <ul className="space-y-2" data-testid="mcp-list">
+            {servers.map((s) => (
+              <ServerRow key={s.id} projectId="" server={s} assigned={assignments[s.id] ?? []} onEdit={() => undefined} readOnly />
+            ))}
+          </ul>
+        )}
       </CardContent>
     </Card>
   );

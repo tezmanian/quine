@@ -4,6 +4,17 @@
     "title": "MCP-Server",
     "intro": "Externe MCP-Server, die Agenten dieses Projekts nutzen können (höchstens {max} je Projekt). Zugangsdaten gehören in den Tresor („Geheimnisse“); hier steht nur der Verweis secret:<name>. Nur Admins können Server anlegen.",
     "loadError": "Die MCP-Server konnten nicht geladen werden.",
+    "readOnlyNote": "Änderungen nur durch Admins. Sie sehen die Server dieses Projekts schreibgeschützt; Zugangsdaten erscheinen nur als Verweis.",
+    "templates": {
+      "title": "Vorlagen",
+      "intro": "Globale Vorlagen für MCP-Server. Projekte übernehmen sie als Kopie; spätere Änderungen an der Vorlage ändern übernommene Server nicht. Zugangsdaten nur als Verweis secret:<name>.",
+      "empty": "Es gibt noch keine Vorlagen.",
+      "add": "Vorlage anlegen",
+      "loadError": "Die Vorlagen konnten nicht geladen werden.",
+      "saved": "Vorlage „{name}“ gespeichert.",
+      "deleted": "Vorlage gelöscht.",
+      "confirm": "Zum Löschen bitte bestätigen."
+    },
     "empty": "Noch kein MCP-Server in diesem Projekt.",
     "add": "MCP-Server anlegen",
     "limitReached": "Höchstens {max} MCP-Server je Projekt erreicht.",
