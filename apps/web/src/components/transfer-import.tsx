@@ -16,6 +16,7 @@ import {
   reportLines,
   setProjectChoice,
   setUserChoice,
+  skillAdoptable,
   skippedKindLabel,
   stateLabel,
   summarize,
@@ -296,6 +297,20 @@ export function TransferImport() {
                   </td>
                 </tr>
               )}
+
+              {preview.skills?.map((k) => (
+                <tr key={`s-${k.name}`} className="border-b align-top" data-testid={`row-skill-${k.name}`}>
+                  <th scope="row" className="py-2 pr-3 font-medium">{t("transfer.import.skillRow", { name: k.name })}</th>
+                  <td className="py-2 pr-3">{k.status === "new" ? t("transfer.import.skillNew") : k.status === "same" ? t("transfer.import.skillSame") : k.status === "differs" ? t("transfer.import.skillDiffers") : t("transfer.import.skillInvalid", { problem: k.problem ?? "" })}</td>
+                  <td className="py-2 pr-3 text-xs">{t("transfer.import.skillContent", { stand: k.stand, files: k.files, size: formatBytes(k.bytes, format), source: k.source })}</td>
+                  <td className="py-2">
+                    <NativeSelect aria-label={t("transfer.import.decisionSkill", { name: k.name })} value={decisions.skills?.[k.name] === true && skillAdoptable(k) ? "ja" : "nein"} disabled={working || !skillAdoptable(k)} onChange={(e) => setDecisions({ ...decisions, skills: { ...decisions.skills, [k.name]: e.target.value === "ja" } })} className="h-8 w-56">
+                      <option value="nein">{t("transfer.import.skip")}</option>
+                      {skillAdoptable(k) && <option value="ja">{t("transfer.import.adopt")}</option>}
+                    </NativeSelect>
+                  </td>
+                </tr>
+              ))}
 
               {preview.users?.items.map((u) => (
                 <tr key={`u-${u.id}`} className="border-b align-top" data-testid={`row-user-${u.displayName}`}>
