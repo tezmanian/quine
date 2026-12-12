@@ -315,7 +315,7 @@ export class Scheduler {
         if (commit !== undefined) pending.push({ task, kind, commit });
       }
     }
-        if (pending.length === 0) return undefined;
+    if (pending.length === 0) return undefined;
     const tiers = new Map<Id, Tier>();
     for (const p of pending) {
       const key = `${p.kind}:${p.task.id}`;
@@ -339,7 +339,11 @@ export class Scheduler {
       if (this.isPaused?.(project.id)) continue;
       if (this.isTaskPaused?.(task.id)) continue;
       if (this.isClosed?.(project.id, kind)) continue;
-      if (slots && free !== undefined && tierOf({ kind, task }) === 1 && free <= effectiveReserve(this.reserveForPrWork?.(project.id) ?? 0, slots.capacity)) continue;
+      if (slots && free !== undefined && tierOf({ kind, task }) === 1) {
+        // Nur bei eingeschalteter Reserve: Bei 0 gilt die (bis zu einer Minute alte) Meldung des Workers nicht, der Worker fragt nur mit freiem Platz.
+        const reserve = effectiveReserve(this.reserveForPrWork?.(project.id) ?? 0, slots.capacity);
+        if (reserve > 0 && free <= reserve) continue;
+      }
       if (worker && this.allowedWorkers && !workerMayServe(this.allowedWorkers(project.id), worker.id)) continue;
       if ((load.get(project.id) ?? 0) >= project.maxParallelRuns) continue;
       const runs = await tx.runs.list({ taskId: task.id });
