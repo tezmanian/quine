@@ -5,7 +5,7 @@ import type { SkillDetailView, SkillFilesView, SkillPreview, SkillSummary } from
 import type { MainRedAlert } from "./auto-merge";
 import type { ApiTokenView, CreatedApiToken } from "./api-tokens";
 import type { SavedView, ViewScope as SavedViewScope } from "./saved-views";
-import type { AuditPageView, MeView, Plan, ProviderInfo, SessionResult, StartLoginResult, UserName, UserView, UserRoleName, PluginConfigView, PluginSummary, Project, Run, RunHistory, RunReview, RunView, PlanReviewView, ProjectSettingsView, FlakyTestEntry, ProjectUsageView, StageStatsView, ReviewStatsOverview, VersionInfo, LearningOverview, AgentHistoryEntry, SettingsView, TaskView, ClarificationView, OneTimePasswordResult, AgentDefaultsView, AgentFields, AgentRoleId, AgentsView, ProjectAgentEntry, AgentField, WorkerAssignment, QueueView, MemberView, MemberHistoryEntry, ProjectRoleName, CockpitView, McpServerView, McpServersView, McpTestView, SecretMeta, SecretsView, SystemPauseView, WorkerMetrics } from "./types";
+import type { AuditPageView, MeView, Plan, ProviderInfo, SessionResult, StartLoginResult, UserName, UserView, UserRoleName, PluginConfigView, PluginHistoryEntry, PluginSummary, Project, Run, RunHistory, RunReview, RunView, PlanReviewView, ProjectSettingsView, FlakyTestEntry, ProjectUsageView, StageStatsView, ReviewStatsOverview, VersionInfo, LearningOverview, AgentHistoryEntry, SettingsView, TaskView, ClarificationView, OneTimePasswordResult, AgentDefaultsView, AgentFields, AgentRoleId, AgentsView, ProjectAgentEntry, AgentField, WorkerAssignment, QueueView, MemberView, MemberHistoryEntry, ProjectRoleName, CockpitView, McpServerView, McpServersView, McpTestView, SecretMeta, SecretsView, SystemPauseView, WorkerMetrics } from "./types";
 
 import type { NotificationTargetView, NotificationTestResult, NotificationsView } from "./notifications";
 
@@ -37,6 +37,15 @@ export const listPlugins = (): Promise<PluginSummary[]> => serverFetch("/api/plu
 /** Legt den ersten Admin an (nur ohne Benutzer); gilt nach einem Neustart des Servers. */
 export const createFirstAdmin = (login: string, password: string): Promise<{ login: string; restartRequired: boolean }> =>
   serverFetch("/api/plugins/@quine/plugin-auth-local/first-admin", { method: "POST", body: { login, password } });
+/** Letzte Änderungen eines Plugins aus dem Audit-Log (nur admin); ohne Recht oder bei älterem Server: `null` (Block ausblenden) */
+export const getPluginHistory = async (name: string): Promise<PluginHistoryEntry[] | null> => {
+  try {
+    return await serverFetch<PluginHistoryEntry[]>(`/api/plugins/${enc(name)}/history`);
+  } catch (error) {
+    if (error instanceof ServerError && (error.status === 403 || error.status === 404)) return null;
+    throw error;
+  }
+};
 export const getPluginConfig = (name: string): Promise<PluginConfigView> => serverFetch(`/api/plugins/${enc(name)}/config`);
 export const issueTicket = (): Promise<{ ticket: string; expiresAt: string }> =>
   serverFetch("/api/events-ticket", { method: "POST", redirectOn401: false });

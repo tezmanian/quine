@@ -1231,7 +1231,22 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor, annot
     return c.json({ server: { sha: serverSha ?? null }, workers, update: await quine.updateCheck.check() });
   });
   api.get("/plugins", (c) => c.json(plugins.list()));
-  api.get("/plugins/*", (c) => c.json(plugins.getConfig(pluginNameFromPath(c.req.path))));
+  // Letzte Änderungen eines Plugins aus dem Audit-Log (nur admin, roles.ts); Einträge enthalten nie Werte (`describeBody`)
+  // (Hono-Platzhalter in der Mitte passen nur auf einen Pfadteil, Plugin-Namen enthalten „/“: eine Route, Unterscheidung am Ende des Pfads)
+  api.get("/plugins/*", async (c) => {
+    if (!/\/history\/?$/.test(c.req.path)) return c.json(plugins.getConfig(pluginNameFromPath(c.req.path)));
+    if (actorOf(c).role !== "admin") throw new ApiError(403, "forbidden", "Der Verlauf ist nur für admin sichtbar");
+    const name = pluginNameFromPath(c.req.path, "history");
+    plugins.getConfig(name); // 404 bei unbekanntem Plugin
+    const limit = Math.min(Math.max(1, Number.parseInt(c.req.query("limit") ?? "", 10) || 10), 50);
+    const out: AuditEntry[] = [];
+    for await (const { entry } of quine.audit.scan({ targetType: "plugin", targetId: name }, auditVisible(actorOf(c)))) {
+      if (entry.action !== "plugin.configure" && entry.action !== "plugin.first-admin") continue;
+      out.push(entry);
+      if (out.length >= limit) break;
+    }
+    return c.json(out);
+  });
   // Erster Admin (Aussperr-Schutz): nur ohne wirksames auth-Plugin (dann gilt UI-Token/QUINE_WEB_PASSWORD als Sitzung) und nur ohne Benutzer.
   api.post("/plugins/@quine/plugin-auth-local/first-admin", async (c) => {
     const { login, password } = await readBody(c, firstAdminBody);
@@ -1245,16 +1260,16 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor, annot
   app.route("/api", api);
 }
 
-function pluginNameFromPath(path: string): string {
-  const rest = path.slice("/api/plugins/".length).replace(/\/config\/?$/, "");
+function pluginNameFromPath(path: string, suffix: "config" | "history" = "config"): string {
+  const rest = path.slice("/api/plugins/".length).replace(new RegExp(`/${suffix}/?$`), "");
   let name: string;
   try {
     name = decodeURIComponent(rest);
   } catch {
     throw new ApiError(400, "invalid_request", "Plugin-Name ist nicht gültig kodiert");
   }
-  if (name === "" || !path.replace(/\/$/, "").endsWith("/config")) {
-    throw new ApiError(404, "not_found", "Erwartet /api/plugins/<name>/config");
+  if (name === "" || !path.replace(/\/$/, "").endsWith(`/${suffix}`)) {
+    throw new ApiError(404, "not_found", `Erwartet /api/plugins/<name>/${suffix}`);
   }
   return name;
 }

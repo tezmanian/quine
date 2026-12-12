@@ -141,6 +141,22 @@ export interface PluginSummary {
   authStatus?: AuthStatus;
   /** Nur bei Agent-Plugins (`quine-plugin.json`, Entscheidung 0036): was das Plugin kann; fehlt = alles erlaubt */
   capabilities?: PluginCapabilities;
+  /** Eingeschaltet laut `plugins.json`; fehlt, wenn das Plugin kein Feld `enabled` kennt (oder älterer Server) */
+  enabled?: boolean;
+  /** Gespeicherte Konfiguration weicht von der aktiven ab: gilt erst nach Neustart */
+  restartRequired?: boolean;
+  /** Anzahl nicht gesetzter Secrets */
+  secretsMissing?: number;
+}
+
+/** Eintrag im Verlauf eines Plugins (Audit-Log, ohne Werte) */
+export interface PluginHistoryEntry {
+  id: string;
+  at: string;
+  actor: { kind: string; id: string; name: string };
+  action: string;
+  result: "ok" | "denied" | "failed";
+  detail?: string;
 }
 
 /** Fähigkeiten eines Agent-Plugins (Entscheidung 0036, Abschnitt 8) */

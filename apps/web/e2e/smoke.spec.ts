@@ -194,10 +194,13 @@ test("von der Aufgabe bis zur Prüfung", async ({ page, request }) => {
   expect(html).not.toContain(UI_TOKEN);
 });
 
-test("Plugins: Liste, Formular aus dem Schema", async ({ page }) => {
+test("Plugins: Liste, Bearbeiten, Formular aus dem Schema", async ({ page }) => {
   await page.goto("/plugins");
   await expect(page.getByRole("heading", { name: "Plugins" })).toBeVisible();
-  await expect(page.getByTestId("plugin-list")).toContainText("@quine/plugin-scm-fake");
+  const row = page.locator("[data-plugin='@quine/plugin-scm-fake']");
+  await expect(row).toBeVisible();
+  await row.getByRole("link", { name: "Bearbeiten" }).click();
+  await expect(page).toHaveURL(/\/plugins\/%40quine\/plugin-scm-fake$/);
   const form = page.getByTestId("plugin-config-@quine/plugin-scm-fake");
   await form.getByLabel("defaultBase").fill("develop");
   await form.getByRole("button", { name: "Speichern" }).click();

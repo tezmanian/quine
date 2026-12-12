@@ -132,6 +132,7 @@ export const ROUTE_RIGHTS: Readonly<Record<string, Right | "public">> = {
   "GET /api/projects/:id/usage": "view",
   "GET /api/projects/:id/stage-stats": "view",
   "GET /api/plugins": "settings.view",
+  // Auch `GET /api/plugins/<name>/history` (Verlauf aus dem Audit-Log): der Handler verlangt zusätzlich admin
   "GET /api/plugins/*": "settings.view",
   // Hinweis auf neue Version: nur admin (löst höchstens alle 15 min einen Abruf beim SCM aus)
   "GET /api/system/version": "settings.manage",
