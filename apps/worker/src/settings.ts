@@ -242,6 +242,7 @@ export class WorkerSettings implements SettingsReader {
   private handledRequest = Number.NEGATIVE_INFINITY;
   /** Angeforderter, aber noch nicht gestarteter Test (Abstand oder laufender Test stand im Weg) */
   private pendingRequest = false;
+  private mcpTesting = false;
 
   constructor(
     private readonly opts: {
@@ -253,6 +254,8 @@ export class WorkerSettings implements SettingsReader {
       running?: () => RunningJobInfo[];
       /** Selbsttest des Sandbox-Netzes (ohne Angabe: keiner); das Ergebnis geht mit jeder Meldung als `sandboxNet` an den Server */
       selfTest?: () => Promise<NetCheckResult>;
+      /** Testaufruf eines MCP-Servers, wenn der Server einen anfordert (`mcpTestPending`) */
+      mcpTest?: () => Promise<unknown>;
       /** Freier Platz (wird mit jeder Meldung als `disk` gesendet; ohne Angabe: nicht gemeldet) */
       disk?: () => Promise<DiskReport | undefined>;
       /** Zähler des Aufräumens verwaister Sandboxes (`sandboxCleanup`) */
@@ -386,6 +389,11 @@ export class WorkerSettings implements SettingsReader {
         if (!(requested <= Date.parse(this.netResult?.checkedAt ?? ""))) this.pendingRequest = true;
       }
       if (this.opts.selfTest && this.pendingRequest) void this.runSelfTest();
+      // Testaufruf eines MCP-Servers (Entscheidung 0037): höchstens einer zugleich
+      if (reply.mcpTestPending === true && this.opts.mcpTest && !this.mcpTesting) {
+        this.mcpTesting = true;
+        void this.opts.mcpTest().catch((error: unknown) => log.warn("MCP-Testaufruf fehlgeschlagen", { message: error instanceof Error ? error.message : String(error) })).finally(() => (this.mcpTesting = false));
+      }
       if (this.failing) log.info("Einstellungen vom Server wieder abrufbar");
       this.failing = false;
     } catch (error) {

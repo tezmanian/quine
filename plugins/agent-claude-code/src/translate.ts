@@ -60,6 +60,12 @@ export interface TranslatorOptions {
   redact: (text: string) => string;
 }
 
+/** `mcp__<server>__<werkzeug>` → Server und Werkzeug (Server-IDs enthalten kein `__`) */
+export function parseMcpTool(name: string): { server: string; tool: string } | undefined {
+  const m = /^mcp__([A-Za-z0-9_-]+?)__(.+)$/.exec(name);
+  return m === null ? undefined : { server: m[1] as string, tool: m[2] as string };
+}
+
 /**
  * Übersetzt den Stream von `claude -p --output-format stream-json --verbose` in `AgentEvent`s.
  * Eine Zeile rein, null bis mehrere Ereignisse raus. Garantiert genau ein `done` über `feed` und `finish`.
@@ -70,7 +76,7 @@ export interface TranslatorOptions {
  * `rate_limit_event`, nicht abgefragte Werkzeuge in `permission_denials`. Unbekannte Ereignistypen werden ignoriert.
  */
 export class StreamTranslator {
-  private readonly pending = new Map<string, { name: string; input: unknown }>();
+  private readonly pending = new Map<string, { name: string; input: unknown; startedAt: number }>();
   private readonly denied = new Set<string>();
   private limit: LimitInfo = { limitHit: false };
   private apiError: string | undefined;
@@ -170,8 +176,10 @@ export class StreamTranslator {
       } else if (block["type"] === "tool_use") {
         const name = str(block["name"]) ?? "unbekannt";
         const id = str(block["id"]);
-        if (id !== undefined) this.pending.set(id, { name, input: block["input"] });
-        events.push({ type: "tool_call", name, input: block["input"] });
+        if (id !== undefined) this.pending.set(id, { name, input: block["input"], startedAt: Date.now() });
+        // MCP-Aufrufe (Entscheidung 0037): Server und Werkzeug ins Live-Log, nie die Argumente (können Zugangsdaten enthalten)
+        const mcp = parseMcpTool(name);
+        events.push({ type: "tool_call", name, input: mcp === undefined ? block["input"] : { server: mcp.server, tool: mcp.tool } });
       }
     }
     return events;
@@ -187,6 +195,12 @@ export class StreamTranslator {
       const call = id === undefined ? undefined : this.pending.get(id);
       if (id !== undefined) this.pending.delete(id);
       if (!call) continue;
+      const mcp = parseMcpTool(call.name);
+      const denial = block["is_error"] === true && DENIAL.test(textOf(block["content"]));
+      if (mcp !== undefined && !denial) {
+        const ms = Math.max(0, Date.now() - call.startedAt);
+        events.push({ type: "message", text: `MCP ${mcp.server}/${mcp.tool}: ${block["is_error"] === true ? "Fehler" : "ok"} (${ms} ms)` });
+      }
       if (block["is_error"] === true) {
         if (DENIAL.test(textOf(block["content"]))) {
           if (id !== undefined) this.denied.add(id);

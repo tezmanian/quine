@@ -193,12 +193,20 @@ export type FactoryEvent =
 // Erweiterungspunkt: Coding-Agent
 // ---------------------------------------------------------------------------
 
+export type McpServerSpec =
+  | { kind?: "stdio"; command: string; args?: string[]; env?: Record<string, string>; tools?: string[] }
+  | { kind: "http"; url: string; headers?: Record<string, string>; tools?: string[] };
+
 export interface AgentTask {
   runId: Id;
   phase: Run["phase"];
   prompt: string;
-  /** MCP-Server, die der Agent bekommt (Factory-Werkzeuge + Plugin-Werkzeuge) */
-  mcpServers: Record<string, { command: string; args?: string[]; env?: Record<string, string> }>;
+  /**
+   * MCP-Server, die der Agent bekommt (Factory-Werkzeuge + Plugin-Werkzeuge; Entscheidung 0037, Abschnitt 6).
+   * `kind` fehlt = `stdio` (bisherige Form). `tools` fehlt = alle Werkzeuge des Servers.
+   * Plugins, die `http` nicht können, melden das in `capabilities` (`mcpHttp: false`).
+   */
+  mcpServers: Record<string, McpServerSpec>;
   model?: string;
   effort?: "low" | "medium" | "high";
   /**
