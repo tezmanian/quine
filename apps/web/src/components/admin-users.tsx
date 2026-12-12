@@ -12,7 +12,7 @@ import { FormFeedback } from "./form-feedback";
 import { OneTimePassword } from "./one-time-password";
 import { initials } from "./user-menu";
 
-const ROLES: UserRoleName[] = ["viewer", "member", "admin"];
+const ROLES: UserRoleName[] = ["viewer", "member", "maintainer", "admin"];
 
 /** Eine Zeile der Benutzerverwaltung: Rolle ändern, sperren/entsperren (mit Bestätigung). Der Server schützt den letzten Admin. */
 export function UserRow({ user, own }: { user: UserView; own: boolean }) {
