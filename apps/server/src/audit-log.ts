@@ -376,6 +376,8 @@ export const AUDIT_ACTIONS: Readonly<Record<string, string>> = {
   "POST /api/tasks/:id/start": "task.start",
   "POST /api/tasks/:id/pause": "task.pause",
   "POST /api/tasks/:id/resume": "task.resume",
+  "POST /api/system/pause": "system.pause",
+  "POST /api/system/resume": "system.resume",
   "POST /api/tasks/:id/archive": "task.archive",
   "POST /api/tasks/:id/unarchive": "task.unarchive",
   "POST /api/tasks/archive": "task.archive",

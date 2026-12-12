@@ -90,7 +90,7 @@ describe("sandboxRunArgs", () => {
   });
 
   it("schreibbar sind nur /workspace, /tmp und das Home-Verzeichnis (tmpfs, begrenzt)", () => {
-    expect(values(args, "--tmpfs")).toEqual(["/tmp:rw,nosuid,size=1g,mode=1777", "/home/agent:rw,nosuid,size=1g,mode=0700,uid=1000,gid=1000"]);
+    expect(values(args, "--tmpfs")).toEqual(["/tmp:rw,nosuid,exec,size=1g,mode=1777", "/home/agent:rw,nosuid,exec,size=1g,mode=0700,uid=1000,gid=1000"]);
     expect(values(sandboxRunArgs({ ...base, user: "1234:5678" }), "--tmpfs")[1]).toContain("uid=1234,gid=5678");
     expect(sandboxRunArgs({ ...base, readOnlyRootfs: false })).not.toContain("--read-only");
   });

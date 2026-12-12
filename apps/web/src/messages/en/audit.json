@@ -126,6 +126,8 @@
       "task_retry": "Task restarted",
       "task_start": "Task started",
       "task_unarchive": "Task restored",
+      "system_pause": "All jobs paused",
+      "system_resume": "Jobs resumed",
       "token_create": "API token created",
       "token_revoke": "API token revoked",
       "user_create": "User created",
