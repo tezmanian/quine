@@ -15,5 +15,13 @@
       "dependency": "Wartet auf Abhängigkeit",
       "uptime": "Wartet auf Betriebszeit"
     }
+  },
+  "taskOwners": {
+    "title": "Zuständig",
+    "files_one": "{count} Datei",
+    "files_other": "{count} Dateien",
+    "user": "Quine-Benutzer: {name}",
+    "noRights": "ohne Recht im Projekt",
+    "hint": "Aus CODEOWNERS. Die Zuordnung zu Benutzern läuft über die Ticket-Logins; sie ändert keine Rechte."
   }
 }

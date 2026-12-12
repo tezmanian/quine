@@ -18,6 +18,7 @@ import { runReviewTests, reviewTestNote, withTestNote, type ReviewTestRun } from
 import { DEFAULT_CHECKS, DEFAULT_PROMPTS, DEFAULT_REVIEW_TESTS, DEFAULT_SETUP, DEFAULT_SKILLS, DEFAULT_SKILL_RULE, parseSkillRule, type ChecksSettings, type PromptSettings, type ReviewTestSettings, type SetupPhase, type SetupSettings, type SkillRule, type SkillSettings } from "./settings.js";
 import { COLLECTION_REF, DEFAULT_SKILLS_PATHS, SKILLS_REF, planSources, resolveSkills, skillSources, verifyDownload, writeCollectionRef, type VerifiedSkill } from "./skills.js";
 import { detectE2e } from "./e2e.js";
+import { MAX_CODEOWNERS_BYTES, parseCodeowners, summarizeRules } from "@quine/core";
 import { LEARNINGS_PATH, MAX_LEARNINGS_BYTES, parseLearnings, type LearningRule } from "./learnings.js";
 import { proposeLearnings } from "./learnings-push.js";
 import { ANSWERS_FILE, LEARNINGS_RESULT_FILE, MAX_ANSWERS_BYTES, answererPrompt, learnerPrompt, MAX_CHECKED_NOTE, MAX_REPO_PROMPT_BYTES, NEEDS_PLAN_FILE, PLAN_FILE, PLAN_REVIEW_FILE, PROMPTS_DIR, QUESTIONS_FILE, REVIEW_FILE, checklistProblem, checksFixPrompt, conflictPrompt, criticAssignment, neutralizeData, planReviewReport, planReviewSchema, planSchema, promptFor, reviewReport, reviewSchema, repoPromptPath, unknownChecklistKeys, type PlanResult, type PromptRole, type RoleParts, type SetupState } from "./prompts.js";
@@ -161,6 +162,9 @@ const describeError = (error: unknown): string => (error instanceof Error ? erro
  * - Nach erfolgreichem Lauf: bei `build` die geänderten Dateien aus `git status --porcelain` als `file_change`, bei `plan`
  *   der Plan aus `.quine/plan.json`.
  */
+/** Orte von CODEOWNERS in der Reihenfolge von GitHub: die erste vorhandene Datei gilt */
+export const CODEOWNERS_PATHS = [".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS"] as const;
+
 export class JobRun {
   private cancelReason: CancelReason | "shutdown" | "timeout" | undefined;
   /** Zeitlimit dieses Laufs in ms, gesetzt beim Start des Agents (für die Meldung) */
@@ -803,11 +807,56 @@ export class JobRun {
    * Job ohne sie weiter; das Live-Log sagt es. Läuft vor dem Agent, einmal je Job.
    */
   private async loadRoleParts(ws: { hostPath?: string | undefined }, role: PromptRole): Promise<RoleParts> {
-    const parts = await this.loadPromptFiles(ws, role);
+    let parts = await this.loadPromptFiles(ws, role);
+    // Zuständigkeit (CODEOWNERS): nur beim Planer und nur mit `owners.mode` ≠ off; die Regelübersicht geht als Daten in den Prompt, der Text mit dem Plan an den Server
+    if (role === "planner" && (this.result.claim.owners?.mode ?? "off") !== "off") {
+      const text = await this.readCodeowners(ws);
+      this.codeownersText = text;
+      const summary = summarizeRules(parseCodeowners(text).rules);
+      if (summary !== "") parts = { ...parts, owners: summary };
+    }
     // Gelernte Regeln (Entscheidung 0033): nur mit `learning.mode` ≠ off, nie für den Prüfer des Plans; ebenfalls aus dem Standard-Branch
     if (role === "plan-critic" || (this.result.claim.learning?.mode ?? "off") === "off") return parts;
     const rules = await this.loadLearnings(ws);
     return rules.length === 0 ? parts : { ...parts, learnings: rules };
+  }
+
+  /** CODEOWNERS-Text des Standard-Branches, gemerkt für das Plan-Ergebnis; `undefined`, solange nicht gelesen (oder `owners.mode` = off) */
+  private codeownersText: string | undefined;
+
+  /**
+   * CODEOWNERS aus dem Standard-Branch (`refs/remotes/origin/HEAD`, nie Arbeitsbaum oder PR-Branch): die erste vorhandene Datei aus
+   * `.github/CODEOWNERS`, `CODEOWNERS`, `docs/CODEOWNERS` (Reihenfolge wie bei GitHub). Zu groß oder kein UTF-8: ignoriert (leerer Text).
+   * Nur bei `owners.mode` ≠ off; läuft einmal je plan-Job vor dem Agent.
+   */
+  private async readCodeowners(ws: { hostPath?: string | undefined }): Promise<string> {
+    const say = (text: string): void => this.sender.push({ type: "message", text: `CODEOWNERS: ${text}` });
+    const dir = ws.hostPath;
+    if (dir === undefined || dir === "") {
+      say("kann nicht gelesen werden (kein Klon auf dem Host)");
+      return "";
+    }
+    const git = this.deps.git ?? runGit;
+    const run = (args: string[]): ReturnType<GitRunner> => this.queue.run(() => git([...SAFE_GIT_ARGS, ...args], { cwd: dir, env: baseGitEnv(), timeoutMs: 60_000 }));
+    for (const path of CODEOWNERS_PATHS) {
+      const spec = `refs/remotes/origin/HEAD:${path}`;
+      const size = await run(["cat-file", "-s", spec]);
+      if (size.code !== 0) continue;
+      const bytes = Number(size.stdout.trim());
+      if (!Number.isInteger(bytes) || bytes < 0 || bytes > MAX_CODEOWNERS_BYTES) {
+        say(`${path} ist nicht lesbar oder größer als ${MAX_CODEOWNERS_BYTES / 1024} kB und wird ignoriert`);
+        return "";
+      }
+      const blob = await run(["cat-file", "blob", spec]);
+      if (blob.code !== 0 || blob.stdout.includes("\uFFFD")) {
+        say(`${path} ist nicht lesbar (kein gültiger UTF-8-Text) und wird ignoriert`);
+        return "";
+      }
+      const parsed = parseCodeowners(blob.stdout);
+      say(`${path}: ${parsed.rules.length} ${parsed.rules.length === 1 ? "Regel" : "Regeln"}${parsed.notices.length > 0 ? `, ${parsed.notices.length} Zeilen übersprungen` : ""}`);
+      return blob.stdout;
+    }
+    return "";
   }
 
   /** `.quine/learnings.md` aus dem Standard-Branch (`refs/remotes/origin/HEAD`, nie Arbeitsbaum oder PR-Branch); fehlt sie oder ist sie zu groß: keine Regeln. */
@@ -1861,8 +1910,10 @@ export class JobRun {
    * `clarification`: Dann gilt wie bisher nur der Plan, und es gibt nie ein `questions`-Feld.
    */
   private async planResult(ws: Workspace, done: { summary: string }): Promise<CompleteResult> {
+    // `codeowners` nur, wenn der Server `owners.mode` ≠ off nannte (ein älterer Server lehnt unbekannte Felder ab und nennt es nie)
+    const owners = this.codeownersText === undefined ? {} : { codeowners: this.codeownersText };
     try {
-      return { plan: await this.readPlan(ws), summary: done.summary };
+      return { plan: await this.readPlan(ws), summary: done.summary, ...owners };
     } catch (error) {
       if (this.result.claim.clarification?.canAsk !== true) throw error;
       const questions = await this.readQuestions(ws);

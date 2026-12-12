@@ -53,6 +53,7 @@ import { McpRuns, McpTests } from "./mcp-runs.js";
 import { quineHostsOf } from "./mcp-network.js";
 import { NotificationStore } from "./notification-store.js";
 import { NotificationService } from "./notifications.js";
+import { Owners, type OwnersMode } from "./owners.js";
 import { ProjectSkills } from "./project-skills.js";
 import { SkillStore } from "./skill-collection.js";
 import { GitFetcher, SkillUpdates } from "./skill-git.js";
@@ -165,6 +166,8 @@ export interface Quine {
   notificationStore: NotificationStore;
   /** Benachrichtigungen (Webhook, ntfy, E-Mail) für „braucht dich“, Fehler und Merges */
   notifications: NotificationService;
+  /** Zuständigkeit aus CODEOWNERS (`owners.mode`) */
+  owners: Owners;
   /** Abgabe der MCP-Server je Lauf (einmal) */
   mcpRuns: McpRuns;
   /** Testaufrufe „Verbindung testen“ */
@@ -473,6 +476,21 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     const value = learningModeDef ? settings.resolve(learningModeDef, projectId).value : "suggest";
     return value === "off" || value === "use-only" ? value : "suggest";
   };
+  // Zuständigkeit aus CODEOWNERS (`owners.mode`, Standard aus); die Ticket-Logins gibt es erst weiter unten (`ticketIdentities`)
+  const ownersModeDef = REGISTRY.find((e): e is ChoiceSettingDef => e.key === "owners.mode" && e.type === "choice");
+  let ticketIdentities: TicketIdentities | undefined;
+  const owners = new Owners({
+    dataDir: config.dataDir,
+    mode: (projectId): OwnersMode => {
+      const value = ownersModeDef ? settings.resolve(ownersModeDef, projectId).value : "off";
+      return value === "info" || value === "route" ? value : "off";
+    },
+    identities: () => ticketIdentities,
+    userName: async (userId) => (await storage.auth?.users.get(userId))?.displayName,
+    getProject: (id) => storage.projects.get(id),
+    plansOf: (taskId) => storage.plans.list({ taskId }),
+    log,
+  });
   const learningEvents = new LearningEvents({ dataDir: config.dataDir, now, log, mode: learningMode });
   const learning = new Learning({ uow, events: learningEvents, settings, scm, dataDir: config.dataDir, now, log });
   await learning.init();
@@ -507,7 +525,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   const conflicts = new Conflicts({ uow, ci, settings, scm, log });
   const branchNames = new BranchNames({ settings, dataDir: config.dataDir, log });
   const staleBranch = new StaleBranch({ ci, settings, dataDir: config.dataDir, log, now });
-  const pullRequests = new PullRequests({ uow, workflow, scm, config, log, reportError: (error, source) => reportError(error, source), ci, review, conflicts, stale: staleBranch, stats: reviewStats });
+  const pullRequests = new PullRequests({ owners, uow, workflow, scm, config, log, reportError: (error, source) => reportError(error, source), ci, review, conflicts, stale: staleBranch, stats: reviewStats });
   // `decisions.record`/`decisions.path` je Projekt: gehen im claim an den Worker (Entscheidung 0021, Baustein B)
   const decisionsRecordDef = REGISTRY.find((e): e is BoolSettingDef => e.key === "decisions.record" && e.type === "bool");
   const decisionsPathDef = REGISTRY.find((e): e is StringSettingDef => e.key === "decisions.path" && e.type === "string");
@@ -563,6 +581,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   if (config.smtp?.password) secretValues.push(config.smtp.password);
   const notificationStore = new NotificationStore({ dataDir: config.dataDir, vault, quineHosts, log });
   const notifications = new NotificationService({
+    ownersNote: (task) => owners.noteFor(task),
     store: notificationStore,
     vault,
     getTask: (id) => storage.tasks.get(id),
@@ -746,7 +765,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     log,
   });
   scheduler.setPlanVariantsSource(planVariants);
-  const worker = new WorkerService({ uow, branchNames, scheduler, planReviews, planVariants, learning, clarifications, runUsage, paused: isPaused, systemPaused: () => systemPause.isPaused(), outsideHours, allowedWorkers, taskPaused: (id) => taskPauses.isPaused(id), workflow, config, pullRequests, history, patches, ci, fixes: conflicts, decisions, agentOptions, runAgents, overrides: runOverrides, projectSkills, mcp, repos, mcpRuns, review: reviewAgent, now, log });
+  const worker = new WorkerService({ owners, uow, branchNames, scheduler, planReviews, planVariants, learning, clarifications, runUsage, paused: isPaused, systemPaused: () => systemPause.isPaused(), outsideHours, allowedWorkers, taskPaused: (id) => taskPauses.isPaused(id), workflow, config, pullRequests, history, patches, ci, fixes: conflicts, decisions, agentOptions, runAgents, overrides: runOverrides, projectSkills, mcp, repos, mcpRuns, review: reviewAgent, now, log });
   pullRequests.setWorker(worker);
   const ignoreLog = new DependencyIgnoreLog({ dataDir: config.dataDir, log });
   const tasks = new TaskService({ uow, workflow, worker, planReviews, scm, trackers, log, now, ignoreLog, pauses: taskPauses, archive: taskArchive, learning: learningEvents, stats: reviewStats, runOverrides, overrideAgentRole: (projectId, agentId) => agents.effectiveCached(projectId).find((a) => a.id === agentId && a.enabled)?.role, autoTriage: options.autoTriage ?? true });
@@ -754,8 +773,8 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   const planEarlyDef = REGISTRY.find((e): e is BoolSettingDef => e.key === "deps.planEarly" && e.type === "bool");
   const planEarly = (projectId: string): boolean => (planEarlyDef ? settings.resolve(planEarlyDef, projectId).value : false);
   // Ticket-Logins an Benutzer binden (Entscheidung 0038, Baustein C): nur mit wirksamem auth-Plugin
-  const identities = auth && storage.auth ? new TicketIdentities({ store: storage.auth, access, log, ...(options.ticketIdentityProviders ? { providers: options.ticketIdentityProviders } : {}) }) : undefined;
-  const intake = new Intake({ repos, audit, ...(identities ? { identities } : {}), uow, tasks, workflow, planReviews, clarifications, cancelTask: (id, reason) => tasks.cancelTask(id, reason), trackers, bus, config, log, now, planEarly, ignoreLog, pauses: taskPauses, stats: reviewStats, reportError: (error, source) => reportError(error, source) });
+  const identities = ticketIdentities = auth && storage.auth ? new TicketIdentities({ store: storage.auth, access, log, ...(options.ticketIdentityProviders ? { providers: options.ticketIdentityProviders } : {}) }) : undefined;
+  const intake = new Intake({ owners, repos, audit, ...(identities ? { identities } : {}), uow, tasks, workflow, planReviews, clarifications, cancelTask: (id, reason) => tasks.cancelTask(id, reason), trackers, bus, config, log, now, planEarly, ignoreLog, pauses: taskPauses, stats: reviewStats, reportError: (error, source) => reportError(error, source) });
   // Kosten-Zusammenfassung am Ende einer Aufgabe (Entscheidung 0035, Baustein B); `usage.ticketSummary` je Projekt
   const ticketSummaryDef = REGISTRY.find((e): e is ChoiceSettingDef => e.key === "usage.ticketSummary" && e.type === "choice");
   const usageSummary = new UsageSummary({
@@ -893,6 +912,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     repos,
     notificationStore,
     notifications,
+    owners,
     mcpRuns,
     mcpTests,
     projectSkills,

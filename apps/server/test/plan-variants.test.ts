@@ -250,3 +250,20 @@ describe("Varianten: Neustart und kaputte Datei", () => {
     }
   });
 });
+
+describe("Zuständigkeit: CODEOWNERS vor dem Ereignis", () => {
+  it("legt den CODEOWNERS-Text vor dem Ereignis task.status (awaiting-approval) ab", async () => {
+    const h = await setup();
+    const p = await project(h, { planners: 1 });
+    const t = await h.task(p.id);
+    const order: string[] = [];
+    const spy = vi.spyOn(h.quine.owners, "record").mockImplementation(async () => {
+      order.push("record");
+    });
+    h.quine.bus.on("task.status", (e) => order.push(e.status));
+    await planner(h, t.id, { ...body("P"), codeowners: "* @alice\n" });
+    expect(spy).toHaveBeenCalledWith(p.id, "* @alice\n");
+    expect(order.indexOf("record")).toBeGreaterThanOrEqual(0);
+    expect(order.indexOf("record")).toBeLessThan(order.indexOf("awaiting-approval"));
+  });
+});

@@ -145,6 +145,12 @@ export const SECTIONS: readonly SettingsSectionDef[] = [
       "Quine sammelt Ablehnungen, Review-Befunde, Änderungswünsche, CI-Ursachen und Abbrüche des Projekts und schlägt daraus Regeln als Pull Request für .quine/learnings.md vor (Entscheidung 0033, Baustein A). Freigegebene Regeln gehen als Daten in die Prompts; sie heben feste Regeln nie auf.",
   },
   {
+    id: "owners",
+    title: "Zuständigkeit (CODEOWNERS)",
+    description:
+      "Quine liest CODEOWNERS des Standard-Branches und weiß, wem welcher Teil gehört. Standard: aus. Die Zuordnung zu Benutzern läuft über die Ticket-Logins (Entscheidung 0038); Rechte ändern sich dadurch nie.",
+  },
+  {
     id: "merge",
     title: "Mergen",
     description: "Quine mergt Pull Requests selbst, wenn alle Voraussetzungen erfüllt sind (Entscheidung 0030). Erst zusammen mit dem Review-Agenten und erzwungenen Prüfungen einschalten.",
@@ -1091,6 +1097,18 @@ export const REGISTRY: readonly SettingDef[] = [
       "Aus: Quine sammelt nichts, macht keine Vorschläge und nutzt keine Learnings. Vorschläge per Pull Request (Standard): Quine sammelt Rohdaten, verdichtet sie in einem Lernlauf (nur lesend) und schlägt neue Regeln als Pull Request für .quine/learnings.md vor; der Pull Request wird nie automatisch gemergt. Nur nutzen: Quine nutzt die vorhandene Datei .quine/learnings.md aus dem Standard-Branch in den Prompts und macht keine Vorschläge (Rohdaten werden weiter gesammelt, damit ein späteres Umschalten nicht bei null beginnt).",
     section: "learning",
     messages: { choice: "learning.mode muss off, suggest oder use-only sein" },
+  }),
+  choiceSetting({
+    key: "owners.mode",
+    scope: "project",
+    options: ["off", "info", "route"],
+    optionLabels: { off: "Aus", info: "Anzeigen", route: "Anfragen" },
+    default: "off",
+    label: "Zuständigkeit aus CODEOWNERS",
+    description:
+      "Aus (Standard): Quine liest CODEOWNERS nicht. Anzeigen: Planer und Plan-Kommentar nennen die Zuständigen der betroffenen Bereiche, die Aufgabenseite zeigt sie. Anfragen: zusätzlich werden die Zuständigen beim Plan zur Freigabe und im Pull Request (als Kommentar mit Erwähnung, höchstens 5, nur Logins mit Quine-Benutzer) angesprochen und in den Benachrichtigungen genannt. Wer freigeben oder prüfen darf, bestimmen weiter die Rechte im Projekt und approvers.",
+    section: "owners",
+    messages: { choice: "owners.mode muss off, info oder route sein" },
   }),
   intSetting({
     key: "learning.minEvents",

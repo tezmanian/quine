@@ -17,6 +17,7 @@ import type { RunHistory } from "./run-history.js";
 import { latestPullRequest, type PullRequestRef, type PullRequests } from "./pull-requests.js";
 import type { LearnerClaim, LearnerJob, Learning } from "./learning.js";
 import type { LearningMode } from "./learning-events.js";
+import type { Owners, OwnersMode } from "./owners.js";
 import { stageOf, usageModelsSchema, type RunUsage } from "./run-usage.js";
 import { reviewResultSchema, type ReviewAgent, type ReviewCi, type ReviewResult } from "./review-agent.js";
 import { planReviewResultSchema, type PlanReviewResult, type PlanReviews, type Revision } from "./plan-review.js";
@@ -94,6 +95,8 @@ export const completeResultSchema = z
     questions: z.unknown().optional(),
     /** Inhalt von `answers.json` eines answerer-Jobs (Entscheidung 0034, Baustein B): der Server prüft und entschärft ihn */
     answers: z.unknown().optional(),
+    /** Text von CODEOWNERS aus dem Standard-Branch (nur bei plan-Jobs und nur, wenn der Claim `owners.mode` ≠ off nannte; leer = keine Datei) */
+    codeowners: z.string().max(70_000).optional(),
     /** Ergebnis eines learner-Jobs der Art `analyze` (Entscheidung 0033): rohe Regeln (der Server validiert jede einzeln) oder ein Hinweis */
     learning: z
       .object({
@@ -168,6 +171,8 @@ export interface ClaimResult {
   repos?: ClaimRepo[];
   /** Projektwissen (Entscheidung 0033): wirksamer `learning.mode`; bei `off` nimmt der Worker keine Learnings in die Prompts */
   learning: { mode: LearningMode };
+  /** Zuständigkeit aus CODEOWNERS: wirksamer `owners.mode`; bei `off` liest der Worker CODEOWNERS nicht */
+  owners: { mode: OwnersMode };
   /** Nur bei learner-Jobs: Rohdaten für den Lernlauf (`analyze`) bzw. Branch und Änderungen für den Vorschlag (`propose`) */
   learner?: LearnerClaim;
   /** Nur bei answerer-Jobs: Fragen der Runde und bisheriger Verlauf (Entscheidung 0034, Baustein B); Antworten gehören in `answers.json` */
@@ -248,6 +253,8 @@ export interface WorkerServiceDeps {
   runUsage?: Pick<RunUsage, "record">;
   /** Lernlauf und Vorschlag per Pull Request (Entscheidung 0033, Baustein A); ohne: keine learner-Jobs, `learning.mode` gilt als aus */
   learning?: Pick<Learning, "mode" | "stillWanted" | "claimInfo" | "completeAnalysis" | "completeProposal" | "failed">;
+  /** Zuständigkeit aus CODEOWNERS: `mode` im claim, Text aus dem Plan-Ergebnis ablegen; ohne: `off` */
+  owners?: Pick<Owners, "mode" | "record">;
   /** Globale Pause (`SystemPauseStore`)? Dann werden alle fälligen Jobs zurückgestellt; ohne: nie */
   systemPaused?: () => boolean;
   /** Ist die einzelne Aufgabe pausiert? Dann werden fällige Jobs der Aufgabe zurückgestellt; ohne: nie */
@@ -644,6 +651,7 @@ export class WorkerService {
           : this.deps.agentOptions?.(project.id, p.phase, p.phase === "build" && (p.fix?.kind === "ci" || p.fix?.kind === "conflict") ? (p.fix.kind === "ci" ? "ci" : "conflict") : undefined, p.phase === "plan-review" && p.planReview ? p.planReview.critic - 1 : p.phase === "plan" && p.planner ? p.planner.number - 1 : undefined) ?? {},
         decisions: this.deps.decisions?.(project.id) ?? { record: false, path: DEFAULT_DECISIONS_PATH },
         learning: { mode: this.deps.learning?.mode(project.id) ?? "off" },
+        owners: { mode: this.deps.owners?.mode(project.id) ?? "off" },
         ...(branch ? { branch } : {}),
         ...(learner ? { learner } : {}),
         ...(answerer ? { answerer } : {}),
@@ -921,6 +929,12 @@ export class WorkerService {
           }
         }
         const parsed = this.parsePlan(input.result?.plan, await this.repoPrefixes(tx, run.taskId));
+        if (input.result?.codeowners !== undefined) {
+          const asked = await tx.tasks.get(run.taskId);
+          // Vor dem Commit ablegen: Das Ereignis task.status (Plan-Kommentar) wird mit dem Commit ausgelöst und liest den Text.
+          // Datei des Servers, nicht die Datenbank; `record` wirft nie.
+          if (asked) await this.deps.owners?.record(asked.projectId, input.result.codeowners);
+        }
         const planner = payload.data.planner;
         const variants = this.deps.planVariants;
         if (planner && variants) {

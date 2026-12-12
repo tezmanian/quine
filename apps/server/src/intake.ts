@@ -39,6 +39,7 @@ import type { ReposStore } from "./project-repos.js";
 import type { PlanReviews } from "./plan-review.js";
 import { reviewsSection } from "./plan-review.js";
 import { isBotLogin, type AnswerPolicy, type Clarifications } from "./clarifications.js";
+import type { Owners } from "./owners.js";
 import { LATE_PLAN_NOTE, marker, planComment, withMarker } from "./ticket-comment.js";
 import type { TicketIdentities } from "./ticket-identity.js";
 import type { Right } from "./roles.js";
@@ -259,6 +260,8 @@ export interface IntakeDeps {
   repos?: Pick<ReposStore, "claimRepos">;
   /** Klärung im Ticket (Entscheidung 0034, Baustein A): Antworten im Ticket auswerten; ohne: keine Rückfragen im Ticket */
   clarifications?: Pick<Clarifications, "processTicketComments" | "hasHistory" | "watchesObjections">;
+  /** Zuständigkeit aus CODEOWNERS: Abschnitt „Zuständige“ im Plan-Kommentar; ohne oder `off`: nichts */
+  owners?: Pick<Owners, "planSection">;
   /** Ticket-Logins → Benutzer (Entscheidung 0038, Baustein C); ohne: nur `approvers`/`requesters` */
   identities?: Pick<TicketIdentities, "resolve" | "applies">;
   /** Audit-Log: Entscheidungen per Label im Ticket (Akteur `ticket`); ohne: kein Eintrag */
@@ -1491,7 +1494,16 @@ export class Intake {
     const clarified = (await this.deps.clarifications?.hasHistory(task.id)) ?? false;
     const project = this.deps.repos ? await this.deps.uow.read.projects.get(task.projectId) : undefined;
     const repos = project ? (await this.deps.repos?.claimRepos(project).catch(() => []))?.map((r) => r.id) ?? [] : [];
-    return planComment(plan, task, this.deps.config.webPublicUrl, tracker !== undefined && supportsLabelDecision(tracker), reviews, clarified, lateNote, repos);
+    let ownersSection = "";
+    if (this.deps.owners) {
+      try {
+        const owned = project ?? (await this.deps.uow.read.projects.get(task.projectId));
+        ownersSection = owned ? await this.deps.owners.planSection(owned, plan) : "";
+      } catch (error) {
+        this.deps.log.warn("Zuständige für den Plan-Kommentar nicht ermittelbar", { taskId: task.id, message: error instanceof Error ? error.message.slice(0, 200) : "Fehler" });
+      }
+    }
+    return planComment(plan, task, this.deps.config.webPublicUrl, tracker !== undefined && supportsLabelDecision(tracker), reviews, clarified, lateNote, repos, ownersSection);
   }
 
   private once(state: IntakeState, key: string, entry: OutboxEntry): void {

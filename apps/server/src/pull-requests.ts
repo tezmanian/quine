@@ -1,6 +1,7 @@
 import { isHostAllowed, type PluginHost } from "@quine/core";
 import type { Id, Logger, Plan, Project, PullRequest, Run, ScmProvider, StorageProvider, Task } from "@quine/plugin-sdk";
 import type { ReviewStats } from "./review-stats.js";
+import type { Owners } from "./owners.js";
 import type { WorkerService } from "./worker-service.js";
 import type { AutoMerge } from "./auto-merge.js";
 import type { CiRepair } from "./ci-repair.js";
@@ -126,6 +127,8 @@ export interface PullRequestDeps {
   autoMerge?: Pick<AutoMerge, "evaluate" | "observe">;
   /** Trefferquote der Reviews (Entscheidung 0033): Beobachtungsfenster nach dem Merge; ohne: nichts */
   stats?: Pick<ReviewStats, "noteMerged">;
+  /** Zuständigkeit aus CODEOWNERS: bei `owners.mode = route` Review-Anfrage am PR (Kommentar mit Erwähnung); ohne: nichts */
+  owners?: Pick<Owners, "requestReview">;
 }
 
 /**
@@ -287,6 +290,7 @@ export class PullRequests {
       // Der PR gehört zu einem Lauf dieser Aufgabe und damit zum Branch quine/<Aufgabe> (siehe `WorkerService.preparePullRequest`).
       // Zuerst das Review: Wechselt die Aufgabe dadurch ihren Zustand, darf die CI-Auswertung nichts mehr tun.
       const current = await this.evaluateReview(task, project, entry, pr, info.mergeable);
+      if (current) await this.requestOwners(current, project, entry, pr);
       if (current) await this.evaluateCi(current, project, entry, pr, info.mergeable);
       if (current) await this.evaluateConflicts(current, project, entry, pr, info.mergeable);
       if (current) await this.evaluateStale(current, project, entry, pr, info.mergeable);
@@ -307,6 +311,16 @@ export class PullRequests {
     }
     const fresh = await this.deps.uow.read.tasks.get(task.id);
     return fresh?.status === "in-review" ? fresh : undefined;
+  }
+
+  /** Review-Anfrage an die Zuständigen (CODEOWNERS, `route`): Zusatz, Fehler nur warnen; einmal je PR */
+  private async requestOwners(task: Task, project: Project, entry: ScmEntry, pr: PullRequestRef): Promise<void> {
+    if (!this.deps.owners) return;
+    try {
+      await this.deps.owners.requestReview(task, project, entry.scm, pr, (text) => withMarker(text, "owners", task.id));
+    } catch (error) {
+      this.deps.log.warn("Review-Anfrage an die Zuständigen fehlgeschlagen", { taskId: task.id, message: firstLine(error instanceof Error ? error.message : String(error)) });
+    }
   }
 
   /** Die CI-Auswertung ist Zusatz: Ihre Fehler halten weder die Abfrage noch andere Aufgaben auf. */
