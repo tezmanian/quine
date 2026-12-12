@@ -508,6 +508,9 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
       prompt: agent.prompt || legacy("prompts") || "",
       skills: agent.skills !== "all" ? agent.skills : legacySkills || "all",
       invokeSkills: agent.invokeSkills,
+      // Subagents nur, wenn das Plugin sie ausdrücklich kann (fail closed: unbekanntes Plugin oder fehlende Angabe = off)
+      subagents: agent.subagents === "on" && pluginAdmin.capabilitiesOf(agent.plugin)?.subagents === true ? "on" : "off",
+      maxSubagents: agent.maxSubagents,
       hash: agent.hash,
     };
   };

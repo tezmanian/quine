@@ -1,6 +1,7 @@
 import type { NavIcon } from "@/lib/nav";
 
 const PATHS: Record<NavIcon, string> = {
+  cockpit: "M4 14a8 8 0 0 1 16 0M12 14l4-5M4 18h16",
   board: "M3 4h5v16H3zM10 4h5v10h-5zM17 4h4v13h-4z",
   queue: "M4 6h16M4 12h16M4 18h10",
   archive: "M3 4h18v4H3zM5 8v11h14V8M10 12h4",

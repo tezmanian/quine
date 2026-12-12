@@ -20,7 +20,7 @@ describe("quine-plugin.json", () => {
     expect(manifest.permissions.filesystem).toBeUndefined();
   });
 
-  it("capabilities (Entscheidung 0036): Modell-Muster, Aufwand, Skills; Subagents noch nicht", () => {
+  it("capabilities (Entscheidung 0036): Modell-Muster, Aufwand, Skills; Subagents bewusst aus (siehe VERIFIED.md, Subagents)", () => {
     const caps = (manifest as { capabilities?: { models?: string[]; efforts?: string[]; skills?: boolean; subagents?: boolean } }).capabilities;
     expect(caps).toMatchObject({ efforts: ["low", "medium", "high"], skills: true, subagents: false });
     const pattern = new RegExp(caps?.models?.[0] ?? "(?!)");
