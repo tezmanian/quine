@@ -487,7 +487,7 @@ In Phase 1 gilt der Zeitplan (Pull, ohne Webhooks):
 
 Die Sandbox hängt `/tmp` und das Home-tmpfs mit `exec,nosuid` ein (Docker nimmt sonst `noexec`): npx, esbuild, vitest-Worker und Test-Fakes können dort starten. Kein Rechtegewinn: `nosuid`, cap-drop ALL, no-new-privileges, Netz nur über den Proxy. Auf Hosts oder älteren Containern mit `noexec` bleibt der Rückfall `testBase()`; Reviewer versuchen ohne Testergebnis und Abhängigkeiten keine eigenen Tests.
 
-In der Sandbox ist `/tmp` ein tmpfs ohne `exec`. Tests, die ausführbare Git-Hooks anlegen (Worker: `push.test.ts` u. a.), prüfen deshalb einmal je Basisordner (`execTmpBase` in `apps/worker/test/stack.ts`, Probeskript mit Shebang), ob `os.tmpdir()` Ausführung erlaubt. Bei `EACCES`/`EPERM` legt `tempDir()` seine Ordner unter `<git-common-dir>/quine-test-tmp` an (liegt nie im Diff). Die Aussage der Tests bleibt gleich, es gibt kein `skip`. Die Umgehung über `TMPDIR` in `checks.command` ist nicht mehr nötig.
+Auf Hosts oder älteren Containern, auf denen `/tmp` ein tmpfs ohne `exec` ist, bleibt der Rückfall: Tests, die ausführbare Git-Hooks anlegen (Worker: `push.test.ts` u. a.), prüfen deshalb einmal je Basisordner (`execTmpBase` in `apps/worker/test/stack.ts`, Probeskript mit Shebang), ob `os.tmpdir()` Ausführung erlaubt. Bei `EACCES`/`EPERM` legt `tempDir()` seine Ordner unter `<git-common-dir>/quine-test-tmp` an (liegt nie im Diff). Die Aussage der Tests bleibt gleich, es gibt kein `skip`. Die Umgehung über `TMPDIR` in `checks.command` ist nicht mehr nötig.
 
 ## Nicht im Scope von Phase 1
 
