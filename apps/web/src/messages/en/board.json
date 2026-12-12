@@ -37,7 +37,20 @@
     "noMatch": "No task matches.",
     "resetFilter": "Reset filters",
     "countOf": "{shown} of {total}",
-    "showAll": "Show all"
+    "showAll": "Show all",
+    "sortLabel": "Sort by",
+    "dirLabel": "Direction",
+    "apply": "Apply",
+    "sort": {
+      "default": "Default (priority)",
+      "updatedAt": "Last changed",
+      "ticket": "Ticket number",
+      "title": "Title"
+    },
+    "dir": {
+      "asc": "Ascending",
+      "desc": "Descending"
+    }
   },
   "card": {
     "priority": "Priority {priority}",
@@ -163,5 +176,38 @@
     "bulkArchived": "{count} tasks archived.",
     "restoreButton": "Restore task",
     "originAuto": "automatically on {at}"
+  },
+  "savedViews": {
+    "label": "Views",
+    "none": "No saved views yet.",
+    "off": "Saved views need sign-in (auth plugin). You can still share the address.",
+    "loadError": "Saved views could not be loaded.",
+    "default": "Default view",
+    "save": "Save view",
+    "saveSubmit": "Save",
+    "rename": "Rename",
+    "renameSubmit": "Rename",
+    "delete": "Delete",
+    "cancel": "Cancel",
+    "name": "View name",
+    "asDefault": "Make default",
+    "setDefault": "Make default",
+    "unsetDefault": "Remove default",
+    "copy": "Copy link",
+    "copied": "Copied",
+    "error": {
+      "name": "The name needs 1 to {max} characters."
+    }
+  },
+  "taskView": {
+    "label": "Task view",
+    "sections": "Section",
+    "run": "Run",
+    "allRuns": "All runs",
+    "section": {
+      "log": "Live log",
+      "plan": "Plan",
+      "review": "Review"
+    }
   }
 }

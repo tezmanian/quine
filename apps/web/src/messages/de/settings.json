@@ -69,6 +69,10 @@
       "label": "Reparaturversuche bei roter CI",
       "description": "Ist die CI im Pull Request von Quine nach einem Neustart weiter rot, setzt Quine bis zu so viele Reparatur-Jobs auf den Branch an. Danach kommt ein Kommentar „bitte ansehen“ (einmal je Commit). 0 schaltet die Reparatur aus."
     },
+    "ci_noChecksWaitMinutes": {
+      "label": "Wartezeit auf fehlende Checks (Minuten)",
+      "description": "Erscheinen für den Kopf-Commit eines Pull Requests nach dieser Frist keine CI-Checks (z. B. weil Workflows deaktiviert sind oder der PR einen Konflikt hat), wartet Quine nicht länger auf die CI, bewertet neu und schreibt einmal je Commit einen Hinweis in den Pull Request."
+    },
     "secrets_patterns": {
       "label": "Typische Secret-Muster in Änderungen",
       "description": "Der Worker prüft die Änderungen vor Commit und Push auf typische Muster (z. B. ghp_…, github_pat_…, sk-ant-…, AKIA…, PRIVATE KEY) und auf Dateien, die .gitignore ausschließt (z. B. .env per git add -f). Blockieren (Standard): kein Push, der Lauf scheitert. Warnen: Push mit Hinweis im Live-Log und im Pull Request. Aus: keine Muster, nur ein Hinweis zu ignorierten Dateien. Bekannte Secrets des Workers blockieren immer. Es erscheinen nur Namen, nie ein Wert.",

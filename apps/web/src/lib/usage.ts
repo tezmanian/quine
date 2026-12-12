@@ -1,4 +1,4 @@
-import type { RunView, UsageTotals } from "./types";
+import type { AttributedUsage, ProjectUsageView, RunView, UsageTotals } from "./types";
 
 /**
  * Kosten-Anzeige (Entscheidung 0035, Baustein B). Alle Beträge sind Schätzungen zum API-Preis (USD); im Abo wird nichts abgerechnet.
@@ -41,3 +41,34 @@ export function taskUsageSummary(usage: UsageTotals | undefined, locale: string)
   if (!usage || usage.runs === 0) return undefined;
   return { cost: formatUsd(usage.costUsd, locale) ?? "", tokens: formatTokens(usage.tokens, locale), runs: usage.runs, incomplete: usage.incomplete };
 }
+
+export interface UsageRow {
+  key: string;
+  role: string;
+  /** nur bei „Nach Agent“ */
+  agentId?: string;
+  runs: number;
+  tokens: string;
+  /** `undefined`: keine Kostenangabe */
+  cost: string | undefined;
+  incomplete: boolean;
+  /** Läufe mit Abweichung; nur bei > 0 */
+  overridden?: number;
+}
+
+const rowOf = (u: AttributedUsage, key: string, locale: string, agentId?: string): UsageRow => ({
+  key,
+  role: u.role,
+  ...(agentId === undefined ? {} : { agentId }),
+  runs: u.runs,
+  tokens: formatTokens(u.tokens, locale),
+  cost: formatUsd(u.costUsd, locale),
+  incomplete: u.incomplete,
+  ...(typeof u.overridden === "number" && u.overridden > 0 ? { overridden: u.overridden } : {}),
+});
+
+/** Zeilen „Nach Rolle“; leer bei älteren Servern ohne `byRole` */
+export const roleUsageRows = (usage: Pick<ProjectUsageView, "byRole">, locale: string): UsageRow[] => (usage.byRole ?? []).map((r) => rowOf(r, `role-${r.role}`, locale));
+
+/** Zeilen „Nach Agent“; leer bei älteren Servern ohne `byAgent` */
+export const agentUsageRows = (usage: Pick<ProjectUsageView, "byAgent">, locale: string): UsageRow[] => (usage.byAgent ?? []).map((a) => rowOf(a, `agent-${a.role}-${a.agentId}`, locale, a.agentId));

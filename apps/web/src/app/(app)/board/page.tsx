@@ -1,12 +1,14 @@
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { getT } from "@/i18n/server";
 import { LiveRefresh } from "@/components/live-refresh";
-import { getSettings, listProjects, listTasks } from "@/lib/api";
+import { getSettings, listProjects, listTasks, loadSavedViews } from "@/lib/api";
+import { canonicalQuery, defaultViewRedirect } from "@/lib/saved-views";
 import { archiveLink, groupBoard, maxCardsOf } from "@/lib/board";
 import { BoardHeader } from "@/components/board-header";
 import { NeedsYouBar } from "@/components/needs-you-bar";
 import { diskNeedsYou } from "@/lib/worker-disk";
-import { filterTasks, needsYou, parseBoardQuery, resetHref } from "@/lib/board-filter";
+import { defaultDir, filterTasks, needsYou, parseBoardQuery, resetHref } from "@/lib/board-filter";
 import { selectedProjectId } from "@/lib/project-select";
 import { cardNote, cardPauseControl, priorityChip, taskPausedChip, statusChipText, ticketNumber } from "@/lib/board-card";
 import { waitReasonText } from "@/lib/wait-reason";
@@ -28,12 +30,18 @@ export default async function BoardPage({ searchParams }: { searchParams: Promis
   const { t } = ctx;
   const raw = await searchParams;
   const param = { get: (name: string): string | null => (Array.isArray(raw[name]) ? ((raw[name] as string[])[0] ?? null) : ((raw[name] as string | undefined) ?? null)) };
+  // Standardansicht: nur ohne Filter in der URL und ohne `view=none`; Fehler beim Laden der Ansichten blockieren die Seite nie.
+  const saved = await loadSavedViews("board");
+  if (saved.kind === "ok") {
+    const target = defaultViewRedirect("board", param, saved.views);
+    if (target) redirect(target);
+  }
   const [tasks, projects, settings] = await Promise.all([listTasks(), listProjects(), getSettings().catch(() => undefined)]);
   const projectName = new Map(projects.map((p) => [p.id, p.name]));
   const query = parseBoardQuery(param, selectedProjectId(param, projects));
   const shown = filterTasks(tasks, query);
   const hits = shown.filter((t) => t.archived !== true).length;
-  const columns = groupBoard(tasks, { include: new Set(shown.map((t) => t.id)), t, keep: ["planning", "awaiting-approval", "running", "in-review", "done"], maxCards: maxCardsOf(settings), paused: pausedOf(settings) });
+  const columns = groupBoard(tasks, { include: new Set(shown.map((t) => t.id)), t, keep: ["planning", "awaiting-approval", "running", "in-review", "done"], maxCards: maxCardsOf(settings), paused: pausedOf(settings), ...(query.sort ? { sort: { key: query.sort, dir: query.dir ?? defaultDir(query.sort) } } : {}) });
   const pausedProjects = projects.filter((p) => isPaused(settings, p.id) && (query.projectId === undefined || p.id === query.projectId));
   const now = new Date();
   const jobs = jobsByTask(settings ? workerInfos(ctx, settings.workers, tasks, projects) : []);
@@ -41,7 +49,7 @@ export default async function BoardPage({ searchParams }: { searchParams: Promis
   return (
     <div className="space-y-4">
       <LiveRefresh />
-      <BoardHeader query={query} />
+      <BoardHeader query={query} saved={saved} current={canonicalQuery("board", param)} />
       <NeedsYouBar entries={[...needsYou(t, tasks, query.projectId), ...diskNeedsYou(t, settings?.workers ?? [])]} />
       {pausedProjects.length > 0 && (
         <p className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900" role="status" data-testid="board-project-paused">

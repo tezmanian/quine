@@ -15,6 +15,7 @@ import { SYSTEM, type Actor } from "./auth.js";
 import { createTokenBody } from "./api-tokens.js";
 import { AUDIT_DEFAULT_LIMIT, AUDIT_MAX_LIMIT, AUDIT_RESULTS, AUDIT_SKIPPED_ROUTES, auditActionOf, auditActorOf, auditTargetOf, describeBody, type AuditEntry, type AuditFilter, type AuditResult } from "./audit-log.js";
 import { AUDIT_EXPORT_MAX_ROWS, auditCsv } from "./audit-csv.js";
+import { VIEW_SCOPES, createViewBody, patchViewBody } from "./saved-views.js";
 import { ApiError, notFound, toHttpError } from "./errors.js";
 import type { TicketBinding } from "./tickets.js";
 import type { Quine } from "./quine.js";
@@ -190,7 +191,10 @@ const approveBody = z.object({ by: z.string().trim().min(1).default("operator"),
 const rejectBody = z
   .object({ by: z.string().trim().min(1).default("operator"), comment: z.string().trim().min(1, "Kommentar ist Pflicht") })
   .strict();
-const requestChangesBody = z.object({ comment: z.string().trim().min(1, "Kommentar ist Pflicht").max(10_000) }).strict();
+// Abweichung nur für den nächsten Lauf (Wiederholen/Nachbessern); die Prüfung (Muster, Rolle) macht der Dienst mit 400 invalid_override
+const overrideBody = z.object({ agentId: z.string().max(40).optional(), model: z.string().max(200).optional(), effort: z.string().max(20).optional() }).strict();
+const retryBody = z.object({ override: overrideBody.optional() }).strict();
+const requestChangesBody = z.object({ comment: z.string().trim().min(1, "Kommentar ist Pflicht").max(10_000), override: overrideBody.optional() }).strict();
 const configBody = z.record(z.unknown());
 
 const authStartBody = z.object({ callbackUrl: z.string().trim().min(1).max(2000) }).strict();
@@ -695,6 +699,23 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor, annot
     return c.body(auditCsv(rows));
   });
 
+  // ---- Gespeicherte Ansichten (Board, Archiv): immer nur die eigenen; ohne auth-Plugin gibt es sie nicht (404)
+  const viewStore = (): NonNullable<Quine["savedViews"]> => {
+    if (!quine.savedViews) throw new ApiError(404, "auth_disabled", "Gespeicherte Ansichten gibt es nur mit einem auth-Plugin");
+    return quine.savedViews;
+  };
+  api.get("/views/saved", async (c) => {
+    const scope = c.req.query("scope");
+    if (scope !== undefined && !(VIEW_SCOPES as readonly string[]).includes(scope)) throw new ApiError(400, "invalid_scope", "scope: board oder archive");
+    return c.json(await viewStore().list(actorOf(c), scope as (typeof VIEW_SCOPES)[number] | undefined));
+  });
+  api.post("/views/saved", async (c) => c.json(await viewStore().create(actorOf(c), await readBody(c, createViewBody)), 201));
+  api.patch("/views/saved/:id", async (c) => c.json(await viewStore().update(actorOf(c), c.req.param("id"), await readBody(c, patchViewBody))));
+  api.delete("/views/saved/:id", async (c) => {
+    await viewStore().remove(actorOf(c), c.req.param("id"));
+    return c.body(null, 204);
+  });
+
   // ---- Agenten (Entscheidung 0036, Baustein A)
   mountAgents(api, quine, actorOf);
   mountMcp(api, quine, actorOf);
@@ -836,10 +857,13 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor, annot
   api.post("/tasks/:id/cancel", async (c) =>
     c.json(await taskView(storage, await tasks.cancelTask(c.req.param("id"), (await readBody(c, reasonBody, true)).reason))),
   );
-  api.post("/tasks/:id/retry", async (c) => c.json(await taskView(storage, await tasks.retryTask(c.req.param("id")))));
+  api.post("/tasks/:id/retry", async (c) => {
+    const { override } = await readBody(c, retryBody, true);
+    return c.json(await taskView(storage, await tasks.retryTask(c.req.param("id"), undefined, override)));
+  });
   api.post("/tasks/:id/request-changes", async (c) => {
-    const { comment } = await readBody(c, requestChangesBody);
-    const { task, prCommented } = await tasks.requestChanges(c.req.param("id"), comment);
+    const { comment, override } = await readBody(c, requestChangesBody);
+    const { task, prCommented } = await tasks.requestChanges(c.req.param("id"), comment, undefined, override);
     return c.json({ task: await taskView(storage, task), prCommented });
   });
   // Abhängigkeit ignorieren (Entscheidung 0028): Recht wie Freigeben, `by` aus der Sitzung

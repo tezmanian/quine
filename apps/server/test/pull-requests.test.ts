@@ -478,3 +478,17 @@ describe("Abfrage: PR endet, während die Aufgabe nach einem Änderungswunsch wi
     expect((await h.getTask(t.id)).status).toBe("done");
   });
 });
+
+describe("Abfrage: mergeable wird durchgereicht", () => {
+  it("PR mit Konflikt (mergeable=false) und ohne Checks ⇒ Konflikt-Job wird vergeben, nicht auf CI gewartet", async () => {
+    const h = await setup({ scmWithChecks: true });
+    const { t, claim } = await building(h);
+    const r = await complete(h, claim, pushResult(t.id, { summary: "fertig" }));
+    const pr = r.json.pullRequest?.number ?? 0;
+    (h.scm.checks ??= {})[pr] = { headSha: "1".repeat(40), runs: [] };
+    (h.scm.mergeable ??= {})[pr] = false;
+    await h.quine.pullRequests.pollOnce();
+    const next = await h.claim({ kinds: ["build"] });
+    expect(next?.fix).toMatchObject({ kind: "conflict", headSha: "1".repeat(40) });
+  });
+});
