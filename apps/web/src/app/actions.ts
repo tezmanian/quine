@@ -161,6 +161,7 @@ export async function savePluginConfigAction(_prev: ActionState | undefined, for
     }
     const saved = await api.setPluginConfig(name, config);
     revalidatePath("/plugins");
+    revalidatePath(`/plugins/${name}`);
     if (adminCreated) return { ok: true, message: await tr("actions.savedWithAdmin") };
     return { ok: true, message: saved.restartRequired ? await tr("actions.savedRestart") : await tr("actions.saved") };
   } catch (error) {
