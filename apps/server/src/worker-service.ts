@@ -251,7 +251,7 @@ export interface WorkerServiceDeps {
   /** Planung mit Prüfern (Entscheidung 0029, Baustein C); ohne: kein Prüfer-Ablauf */
   planReviews?: Pick<PlanReviews, "critics" | "begin" | "claimed" | "complete" | "failed" | "drop" | "isCurrent" | "revisionFor" | "viewOf" | "variantsOf">;
   /** Mehrere Planer als Varianten (Entscheidung 0036, Baustein C); ohne: immer ein Planer-Job je Aufgabe */
-  planVariants?: Pick<PlanVariants, "isCurrent" | "claimed" | "complete" | "planFailed" | "restart" | "finishIfComplete" | "drop">;
+  planVariants?: Pick<PlanVariants, "isCurrent" | "claimed" | "complete" | "firstKind" | "planFailed" | "restart" | "finishIfComplete" | "drop">;
   /** Klärung im Ticket (Entscheidung 0034, Baustein A); ohne: der Planer fragt nie zurück */
   clarifications?: Pick<Clarifications, "claimFor" | "mayAsk" | "ask" | "planCreated" | "planStarted" | "isCurrentAnswerer" | "answererClaimed" | "answererView" | "answererComplete" | "answererFailed">;
   /** Kosten je Lauf (Entscheidung 0035): die letzte `usage`-Meldung je Lauf; Fehler beim Speichern stören den Lauf nicht */
@@ -937,21 +937,22 @@ export class WorkerService {
         const variants = this.deps.planVariants;
         // Ticket-Typ nach dem Commit der Transaktion (nicht erst bei der Freigabe); Fehler dort werden nur geloggt.
         const kinds = this.deps.ticketKinds;
-        const typeTask = kinds && planKind.kind !== undefined ? await tx.tasks.get(run.taskId) : undefined;
-        const setType = async (): Promise<void> => {
-          if (kinds && typeTask) await kinds.afterPlan(typeTask, planKind);
+        const typeTask = kinds ? await tx.tasks.get(run.taskId) : undefined;
+        const setType = async (proposal: { kind?: string; kindReason?: string } = planKind): Promise<void> => {
+          if (kinds && typeTask) await kinds.afterPlan(typeTask, proposal);
         };
         if (planner && variants) {
           // Variantenmodus: Der Plan ist nur eine Variante; ob und wann ein Plan entsteht, entscheidet `PlanVariants` mit der letzten Variante.
-          if (await variants.complete({ taskId: run.taskId, round: planner.round, number: planner.number, runId: run.id, plan: parsed })) {
+          if (await variants.complete({ taskId: run.taskId, round: planner.round, number: planner.number, runId: run.id, plan: parsed, ...planKind })) {
             after = async () => {
-              await setType();
+              // Der erste Vorschlag aller Varianten gilt (nicht nur der der letzten).
+              await setType(await variants.firstKind(run.taskId));
               await variants.finishIfComplete(run.taskId);
             };
           }
           return {};
         }
-        if (typeTask) after = setType;
+        if (typeTask) after = () => setType();
         const created = await tx.plans.insert({
           id: uuidv7(),
           taskId: run.taskId,

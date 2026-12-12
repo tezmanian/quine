@@ -92,11 +92,17 @@ describe("TicketKinds.afterPlan", () => {
     }
   });
 
-  it("Einstellung aus ⇒ keine Aufrufe, keine Datei", async () => {
+  it("Einstellung aus ⇒ nichts gesetzt, ein vorhandener Typ wird aber gelesen und gemerkt", async () => {
     const h = setupKinds({ enabled: false });
     await h.kinds.afterPlan(task, { kind: "bug" });
-    expect((h.provider as { getIssueType: ReturnType<typeof vi.fn> }).getIssueType).not.toHaveBeenCalled();
-    expect(existsSync(join(h.dir, "ticket-kinds.json"))).toBe(false);
+    expect(h.calls).toEqual([]);
+    expect(h.audits).toEqual([]);
+    expect(await h.kinds.kindOf("t1")).toBeUndefined();
+    const human = setupKinds({ enabled: false, current: ["Bug"] });
+    await human.kinds.afterPlan(task, {});
+    expect(human.calls).toEqual([]);
+    expect(await human.kinds.kindOf("t1")).toBe("Bug");
+    expect((await human.kinds.entryOf("t1"))?.source).toBe("tracker");
   });
 
   it("Aufgabe ohne Tracker-Ticket oder Plan ohne kind ⇒ nichts, Versuch nicht verbraucht", async () => {

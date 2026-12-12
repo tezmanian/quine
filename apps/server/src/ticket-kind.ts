@@ -21,6 +21,8 @@ const entrySchema = z.object({
   /** `tracker`: Der Typ war schon im Ticket (auch von Menschen gesetzt); `quine`: Quine hat ihn gesetzt */
   source: z.enum(["tracker", "quine"]).optional(),
   attempted: z.boolean().default(false),
+  /** Der Typ des Tickets wurde schon einmal gelesen (auch bei ausgeschalteter Einstellung; nur Lesen) */
+  checked: z.boolean().optional(),
   /** Vermerk, warum nichts gesetzt wurde (z. B. unbekannter Typ) */
   note: z.string().optional(),
   at: z.string().optional(),
@@ -87,24 +89,36 @@ export class TicketKinds {
   }
 
   private async run(task: Task, plan: { kind?: string | undefined; kindReason?: string | undefined }): Promise<void> {
-    const wanted = sanitizeName(plan.kind);
-    if (wanted === undefined) return;
-    if (!this.enabled(task.projectId)) return;
     if (task.source.kind !== "tracker" || task.source.externalId === undefined) return;
     const externalId = task.source.externalId;
-    if ((await this.load()).tasks[task.id]?.attempted) return;
+    const known = (await this.load()).tasks[task.id];
     const project = await this.deps.projectOf(task.projectId);
     const pluginName = project?.trackerPlugin;
     const provider = pluginName ? this.deps.trackers.get(pluginName) : undefined;
     if (!project || !pluginName || !provider) return;
+    const trackerProject = trackerProjectFromRepoUrl(project.repoUrl);
+    const tracker = auditedTrackerExtensions(provider, { audit: this.deps.audit, projectId: project.id, actor: SYSTEM_AUDIT_ACTOR, pluginId: pluginName, cache: this.deps.cache });
+
+    // Nur Lesen (unabhängig von der Einstellung): Ein von Menschen gesetzter Typ soll in Quine erscheinen. Höchstens einmal je Aufgabe vorab.
+    let current: Awaited<ReturnType<typeof tracker.getIssueType>> | undefined;
+    if (known?.checked !== true && known?.kind === undefined) {
+      current = await tracker.getIssueType(trackerProject, externalId);
+      const found = current.status === "ok" ? current.value : null;
+      await this.mutate((s) => {
+        s.tasks[task.id] = { attempted: false, ...s.tasks[task.id], checked: true, ...(found === null ? {} : { kind: found, source: "tracker" as const }) };
+      });
+      if (found !== null) return;
+    }
+
+    const wanted = sanitizeName(plan.kind);
+    if (wanted === undefined) return;
+    if (!this.enabled(task.projectId)) return;
+    if (known?.attempted || known?.kind !== undefined) return;
     // Höchstens einmal je Aufgabe: Der Merker steht vor dem ersten Aufruf (lieber einmal zu wenig als zu oft).
     await this.mutate((s) => {
       s.tasks[task.id] = { ...s.tasks[task.id], attempted: true, at: this.deps.now().toISOString() };
     });
-    const trackerProject = trackerProjectFromRepoUrl(project.repoUrl);
-    const tracker = auditedTrackerExtensions(provider, { audit: this.deps.audit, projectId: project.id, actor: SYSTEM_AUDIT_ACTOR, pluginId: pluginName, cache: this.deps.cache });
-
-    const current = await tracker.getIssueType(trackerProject, externalId);
+    current ??= await tracker.getIssueType(trackerProject, externalId);
     if (current.status === "unsupported") {
       this.deps.log.info("Ticket-Typ: Der Tracker bietet keine Issue Types an", { taskId: task.id, reason: current.reason });
       return;
