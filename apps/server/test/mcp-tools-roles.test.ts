@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ROUTE_ACCESS, roleAllows } from "../src/roles.js";
 import { TOOLS, mayUse, toolAccess } from "../src/mcp/tools.js";
+import { WRITE_TOOLS } from "../src/mcp/write-tools.js";
 import { mcpSetup } from "./mcp-helpers.js";
 
 describe("MCP-Werkzeuge und Rollen (Entscheidung 0032, Regel 1)", () => {
@@ -58,5 +59,44 @@ describe("MCP-Werkzeuge und Rollen (Entscheidung 0032, Regel 1)", () => {
     expect(after).toBe(before);
     expect(after).not.toContain("Fremdtext-Marker-4711");
     for (const tool of TOOLS) expect(tool.description).not.toMatch(/\$\{|undefined/);
+  });
+
+  it("Schreibwerkzeuge (Baustein B): Routen aus ROUTE_ACCESS, keine GET-Routen, Rolle der höchsten Route", () => {
+    const expected: Record<string, string> = {
+      approve_plan: "maintainer",
+      reject_plan: "maintainer",
+      pause_task: "member",
+      resume_task: "member",
+      restart_task: "member",
+      cancel_task: "member",
+      archive_task: "member",
+      restore_task: "member",
+      set_project_setting: "maintainer",
+      reset_project_setting: "maintainer",
+    };
+    expect(WRITE_TOOLS.map((t) => t.name).sort()).toEqual(Object.keys(expected).sort());
+    expect(WRITE_TOOLS.map((t) => t.name).filter((n) => TOOLS.some((t) => t.name === n))).toEqual([]);
+    for (const tool of WRITE_TOOLS) {
+      expect(tool.write, tool.name).toBe(true);
+      expect(tool.right, tool.name).toBeDefined();
+      for (const route of tool.routes) {
+        expect(route.startsWith("GET "), `${tool.name}: ${route}`).toBe(false);
+        expect(ROUTE_ACCESS[route], `${tool.name}: ${route}`).toBeDefined();
+      }
+      expect(toolAccess(tool), tool.name).toBe(expected[tool.name]);
+      expect(mayUse({ id: "u", displayName: "u", role: "viewer" }, tool), tool.name).toBe(false);
+    }
+  });
+
+  it("die Werkzeugliste enthält Schreibwerkzeuge nur mit mcp.write an und der nötigen Rolle", async () => {
+    const m = await mcpSetup();
+    const member = await m.token(m.bob, { name: "m", role: "member" });
+    const admin = await m.token(m.ada, { name: "a", role: "admin" });
+    const names = async (token: string): Promise<string[]> => ((await m.rpc(token, "tools/list")).json.result.tools as { name: string }[]).map((x) => x.name);
+    const write = WRITE_TOOLS.map((t) => t.name);
+    for (const t of [member.token, admin.token]) expect((await names(t)).filter((n) => write.includes(n))).toEqual([]);
+    await m.h.quine.settings.update({ "mcp.write": true });
+    expect((await names(admin.token)).filter((n) => write.includes(n)).sort()).toEqual([...write].sort());
+    expect((await names(member.token)).filter((n) => write.includes(n)).sort()).toEqual(WRITE_TOOLS.filter((t) => toolAccess(t) === "member").map((t) => t.name).sort());
   });
 });
