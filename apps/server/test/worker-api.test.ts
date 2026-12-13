@@ -488,3 +488,42 @@ describe("POST /worker/jobs/:id/skills (Abgleich je Projekt, Entscheidung 0036 A
     expect(await h.quine.projectSkills.get(p.id)).toBeUndefined();
   });
 });
+
+describe("Mehrere Repos (Entscheidung 0039, Baustein A)", () => {
+  const extra = { id: "api", repoUrl: "https://example.test/acme/api.git", scmPlugin: "@quine/plugin-scm-fake" };
+
+  it("Claim enthält repos nur bei Mehr-Repo-Projekten", async () => {
+    const h = await setup();
+    const single = await h.project({ repoUrl: "https://example.test/acme/web.git" });
+    await h.task(single.id);
+    const one = await h.worker<{ repos?: unknown }>("/claim", { kinds: ["plan"] });
+    expect(one.json.repos).toBeUndefined();
+
+    const multi = await h.project({ name: "Mehrere", repoUrl: "https://example.test/acme/web2.git" });
+    await h.api("PUT", `/api/projects/${multi.id}/repos`, { repos: [{ ...extra, description: "Backend" }] });
+    await h.task(multi.id);
+    const two = await h.worker<{ repos?: { id: string; main: boolean; description: string }[] }>("/claim", { kinds: ["plan"] });
+    expect(two.json.repos?.map((r) => [r.id, r.main])).toEqual([["web2", true], ["api", false]]);
+    expect(two.json.repos?.[1]?.description).toBe("Backend");
+  });
+
+  it("Plan mit Präfix wird akzeptiert; fehlender oder unbekannter Präfix: 400; Ein-Repo-Projekt unverändert", async () => {
+    const h = await setup();
+    const p = await h.project({ repoUrl: "https://example.test/acme/web3.git" });
+    await h.api("PUT", `/api/projects/${p.id}/repos`, { repos: [extra] });
+    await h.task(p.id);
+    const claim = await h.claim();
+    const url = `/jobs/${claim?.job.id}/complete`;
+    const plan = (files: string[]): unknown => ({ lockToken: claim?.job.lockToken, result: { plan: { summary: "ok", files } } });
+    const noPrefix = await h.worker<ErrorReply>(url, plan(["src/a.ts"]));
+    expect(noPrefix.status).toBe(400);
+    expect((await h.worker(url, plan(["web3:a.ts", "zzz:b.ts"]))).status).toBe(400);
+    expect((await h.worker(url, plan(["web3:a.ts", "api:b.ts"]))).status).toBe(200);
+
+    const h2 = await setup();
+    const q = await h2.project();
+    await h2.task(q.id);
+    const c2 = await h2.claim();
+    expect((await h2.worker(`/jobs/${c2?.job.id}/complete`, { lockToken: c2?.job.lockToken, result: { plan: { summary: "ok", files: ["src/a.ts", "x:y"] } } })).status).toBe(200);
+  });
+});

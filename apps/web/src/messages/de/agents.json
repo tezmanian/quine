@@ -10,7 +10,7 @@
     "role": {
       "planner": {
         "title": "Planer",
-        "hint": "Schreibt den Plan (oder Rückfragen) zur Aufgabe.",
+        "hint": "Schreibt den Plan (oder Rückfragen) zur Aufgabe. Mehrere aktive Planer schreiben je einen eigenen Plan (Variante); die Prüfer bewerten alle, die beste geht zur Freigabe, die übrigen erscheinen als Varianten.",
         "output": "plan.json bzw. questions.json"
       },
       "plan-critic": {
@@ -62,7 +62,6 @@
       "off": "aus"
     },
     "fromDefault": "erbt „{name}“",
-    "modelDefault": "Standardmodell",
     "effortDefault": "Standardaufwand",
     "effort": {
       "low": "niedrig",
@@ -160,7 +159,8 @@
       "tokens": "Tokens",
       "cost": "Kosten",
       "incomplete": "Für Läufe ohne Preisangabe fehlen die Kosten (unvollständig).",
-      "window": "Letzte 30 Tage"
+      "window": "Letzte 30 Tage",
+      "overridden": "davon abweichend: {count}"
     },
     "error": {
       "idPattern": "Kennung: 1 bis 40 Zeichen aus a-z, 0-9 und -.",
@@ -170,7 +170,8 @@
       "promptLength": "Der Zusatz-Prompt darf höchstens 8000 Zeichen lang sein.",
       "maxSubagents": "Subagents: eine ganze Zahl von 1 bis 8.",
       "focusRequired": "Bei mehreren aktiven Agenten dieser Rolle ist der Schwerpunkt Pflicht.",
-      "tooMany": "Höchstens 5 aktive Agenten je Rolle."
+      "tooMany": "Höchstens 5 aktive Agenten je Rolle.",
+      "mcpTooMany": "Höchstens 5 MCP-Server je Agent."
     },
     "actions": {
       "saved": "Gespeichert.",
@@ -203,6 +204,9 @@
       "removed": "Agent entfernt oder zurückgesetzt",
       "legacySet": "geändert (Prompt, {length} Zeichen)",
       "unknown": "geändert"
-    }
+    },
+    "modelCliDefault": "Standard der CLI",
+    "modelLastUsed": "zuletzt: {model}",
+    "modelDefaultLast": "Standard der CLI (zuletzt: {model})"
   }
 }

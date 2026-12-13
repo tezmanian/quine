@@ -1,0 +1,79 @@
+{
+  "notifications": {
+    "tab": "Notifications",
+    "title": "Notifications",
+    "intro": "Quine reports selected events to a webhook (Slack, Teams, Discord), ntfy or email. A message contains only the title, project, event and a link, never logs or ticket text. Addresses and tokens live in the vault and appear here only as a reference.",
+    "permissionWhat": "change notifications",
+    "loadError": "The notifications could not be loaded.",
+    "empty": "There is no target yet.",
+    "limit": "At most {limit} targets per project.",
+    "emailOff": "Email is not set up: the server is missing QUINE_SMTP_HOST and QUINE_SMTP_FROM.",
+    "throttle": "At most one message per task and event within 10 minutes; further ones are summarised as “+N more”.",
+    "kind": { "webhook": "Webhook (JSON)", "ntfy": "ntfy", "email": "Email" },
+    "event": {
+      "plan-awaiting": "Plan waiting for approval",
+      "question-open": "Question open",
+      "run-failed": "Run failed or given up",
+      "pr-ready": "Pull request ready to merge",
+      "merged": "Merged",
+      "limit-reached": "Limit reached",
+      "worker-offline": "Worker offline"
+    },
+    "field": {
+      "name": "Name",
+      "kind": "Type",
+      "webhookUrl": "Secret holding the webhook URL",
+      "ntfyUrl": "ntfy server (empty: https://ntfy.sh)",
+      "topic": "Topic (or secret)",
+      "token": "Secret holding the token (optional)",
+      "to": "Recipients (comma separated)",
+      "events": "Events",
+      "enabled": "Active",
+      "internal": "Internal target (localhost or private network; admin only)",
+      "quiet": "Quiet hours",
+      "quietFrom": "from (HH:MM)",
+      "quietTo": "to (HH:MM)",
+      "quietTz": "Time zone, e.g. Europe/Berlin",
+      "quietUrgent": "Send “needs you” events immediately even during quiet hours"
+    },
+    "help": {
+      "secret": "Only the name of the secret from the vault; its value is never shown.",
+      "quiet": "Events collected during quiet hours arrive afterwards as one summary. They are lost when the server restarts."
+    },
+    "button": { "new": "Add target", "save": "Save", "delete": "Delete", "test": "Send test message", "adopt": "Adopt" },
+    "state": { "on": "active", "off": "off" },
+    "templates": {
+      "title": "Templates",
+      "adopt": "Adopt template",
+      "none": "No template",
+      "adminTitle": "Notification templates",
+      "adminIntro": "Global templates: projects adopt a copy. The template's secrets live in the global vault; the project needs secrets with the same names.",
+      "manage": "Manage templates",
+      "back": "Back to settings"
+    },
+    "actions": {
+      "saved": "Saved.",
+      "deleted": "Deleted.",
+      "adopted": "Template adopted.",
+      "adoptedMissing": "Template adopted but switched off: the project is missing the secrets {names}."
+    },
+    "error": {
+      "invalid": "Invalid input.",
+      "nameMissing": "Please enter a name.",
+      "quietInvalid": "Quiet hours need “from” and “to” as HH:MM."
+    },
+    "test": {
+      "ok": "The test message was sent.",
+      "blocked": "Blocked: private, local or unencrypted targets are only allowed with the “internal” mark.",
+      "invalid": "The target is incomplete or invalid.",
+      "redirect": "The target answers with a redirect; redirects are not followed.",
+      "timeout": "Timeout: the target did not answer in time.",
+      "network": "The target is not reachable.",
+      "unconfigured": "Email is not set up on the server (QUINE_SMTP_*).",
+      "secrets": "A secret is missing or cannot be read (check the vault and QUINE_SECRETS_KEY).",
+      "http": "The target rejected the message (code {code}).",
+      "smtp": "The mail server rejected the message (code {code}).",
+      "smtp_error": "The mail server is not reachable or answered unexpectedly."
+    }
+  }
+}

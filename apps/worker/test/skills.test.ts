@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { AgentEvent, AgentTask, Workspace } from "@quine/plugin-sdk";
 import { DEFAULT_SKILLS, fixedSettings, parseSkillRule, parseSkills } from "../src/settings.js";
-import { COLLECTION_MAX_BYTES, COLLECTION_REF, SKILLS_REF, collectionTreeHash, planSources, resolveSkills, skillNamesFromLsTree, skillSources, verifyDownload, writeCollectionRef, type SkillDownload } from "../src/skills.js";
+import { COLLECTION_MAX_BYTES, COLLECTION_REF, SKILLS_REF, agentNamesFromLsTree, mergeRepoNames, skillFilesFromLsTree, collectionTreeHash, planSources, resolveSkills, skillNamesFromLsTree, skillSources, verifyDownload, writeCollectionRef, type SkillDownload } from "../src/skills.js";
 import { baseGitEnv, runGit } from "../src/push.js";
 import { parseSkillPaths } from "../src/settings.js";
 import { cloneOf, createStack, fakeSandbox, git, tempDir, waitFor, type Stack } from "./stack.js";
@@ -316,5 +316,33 @@ describe("Skill-Sammlung im Worker (Entscheidung 0036, Baustein D)", () => {
     expect(git(dir, "ls-tree", "-r", "--name-only", COLLECTION_REF).trim().split("\n")).toEqual(["demo/SKILL.md", "demo/sub/run.sh"]);
     await writeCollectionRef(runGit, dir, [], baseGitEnv());
     expect(() => git(dir, "rev-parse", "--verify", "--quiet", COLLECTION_REF)).toThrow();
+  });
+});
+
+describe("Skills und Agents aus mehreren Repos (Entscheidung 0039)", () => {
+  const lsTree = (paths: string[]): string => paths.map((p, i) => `100644 blob ${String(i + 1).padStart(40, "a")}\t${p}`).join("\0");
+
+  it("mergeRepoNames: Haupt-Repo gewinnt bei Namensgleichheit, Hinweis im Live-Log", () => {
+    const merged = mergeRepoNames("Skill", [
+      { repo: "web", names: ["lint", "deploy"] },
+      { repo: "api", names: ["deploy", "db"] },
+      { repo: "shared", names: ["db", "docs"] },
+    ]);
+    expect(merged.winners).toEqual({ lint: "web", deploy: "web", db: "api", docs: "shared" });
+    expect(merged.names).toEqual(["db", "deploy", "docs", "lint"]);
+    expect(merged.notes).toEqual(["Skill deploy gibt es in web und api; es gilt web", "Skill db gibt es in api und shared; es gilt api"]);
+  });
+
+  it("agentNamesFromLsTree: nur .md direkt im Ordner, keine Symlinks", () => {
+    const out = [lsTree([".claude/agents/reviewer.md", ".claude/agents/sub/x.md", ".claude/agents/readme.txt"]), `120000 blob ${"b".repeat(40)}\t.claude/agents/link.md`].join("\0");
+    expect(agentNamesFromLsTree(out)).toEqual(["reviewer"]);
+  });
+
+  it("skillFilesFromLsTree: Dateien eines Skills mit relativem Pfad und Ausführbit", () => {
+    const out = [`100644 blob ${"a".repeat(40)}\t.claude/skills/demo/SKILL.md`, `100755 blob ${"b".repeat(40)}\t.claude/skills/demo/scripts/run.sh`, `100644 blob ${"c".repeat(40)}\t.claude/skills/other/SKILL.md`].join("\0");
+    expect(skillFilesFromLsTree(out, ".claude/skills", "demo")).toEqual([
+      { path: "SKILL.md", blob: "a".repeat(40), exec: false },
+      { path: "scripts/run.sh", blob: "b".repeat(40), exec: true },
+    ]);
   });
 });

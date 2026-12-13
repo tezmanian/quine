@@ -48,6 +48,13 @@ services:
       # Hinweis auf neue Version: Quine-Repo (https-Adresse) und SCM-Plugin dafür (Standard github); leer = kein Hinweis
       QUINE_REPO_URL: ${QUINE_REPO_URL:-}
       QUINE_REPO_SCM: ${QUINE_REPO_SCM:-}
+      # E-Mail-Benachrichtigungen (SMTP): leer = E-Mail aus; aktiv nur mit Host und Absender. QUINE_SMTP_SECURE: starttls (Standard, Port 587), tls (Port 465) oder none
+      QUINE_SMTP_HOST: ${QUINE_SMTP_HOST:-}
+      QUINE_SMTP_PORT: ${QUINE_SMTP_PORT:-}
+      QUINE_SMTP_USER: ${QUINE_SMTP_USER:-}
+      QUINE_SMTP_PASSWORD: ${QUINE_SMTP_PASSWORD:-}
+      QUINE_SMTP_FROM: ${QUINE_SMTP_FROM:-}
+      QUINE_SMTP_SECURE: ${QUINE_SMTP_SECURE:-}
     volumes:
       # Datenbank und Daten: nur der Server bekommt dieses Volume
       - quine-data:/data

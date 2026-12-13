@@ -95,6 +95,8 @@ describe("/api: Tresor", () => {
     const h = await setup({ env: { QUINE_SECRETS_KEY: KEY } });
     const { ROUTE_RIGHTS } = await import("../src/roles.js");
     for (const route of ["GET /api/secrets", "PUT /api/secrets/:scope/:name", "POST /api/projects/:id/mcp-servers/:sid/test", "PUT /api/mcp-templates/:tid"]) expect(ROUTE_RIGHTS[route]).toBe("settings.manage");
+    expect(ROUTE_RIGHTS["GET /api/projects/:id/mcp-servers"]).toBe("project.configure");
+    expect(ROUTE_RIGHTS["PUT /api/projects/:id/mcp-servers/:sid"]).toBe("settings.manage");
     expect(h).toBeDefined();
   });
 });

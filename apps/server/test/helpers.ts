@@ -28,6 +28,8 @@ export interface FakeScmState {
   mergeable?: Record<number, boolean>;
   nextNumber: number;
   openError?: string;
+  /** `openPullRequest` scheitert nur für diese Repo-URLs (PR-Gruppe) */
+  openErrorFor?: Record<string, string>;
   getError?: string;
   commentError?: string;
   /** CI-Methoden (Entscheidung 0022): siehe test/fixtures/plugins/scm-fake */
@@ -47,6 +49,10 @@ export interface FakeScmState {
   /** Auto-Merge (Entscheidung 0030): siehe test/fixtures/plugins/scm-fake */
   withMerge?: boolean;
   files?: Record<number, string[]>;
+  /** Mit scmWithMerge: `getPullRequestDiff` (Diff je PR-Nummer); fehlt beides = Methode fehlt */
+  withDiff?: boolean;
+  diffs?: Record<number, unknown>;
+  diffError?: string;
   commitChecks?: Record<string, CheckRun[]>;
   /** Mit scmWithMerge: `compareCommits` (geänderte Dateien je `<base>..<head>`); fehlt = Methode fehlt */
   compare?: Record<string, string[]>;
@@ -164,7 +170,7 @@ afterEach(async () => {
       // schon weg
     }
   }
-  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
 });
 
 export function tempDir(): string {
@@ -172,6 +178,15 @@ export function tempDir(): string {
   dirs.push(dir);
   return dir;
 }
+
+/** JSON, sonst der Text selbst (z. B. der CSV-Export) */
+const parseJsonOrText = (text: string): unknown => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
+  }
+};
 
 export const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
@@ -229,6 +244,8 @@ export interface SetupOptions {
   scmWithChecks?: boolean;
   /** Das Fake-SCM hat zusätzlich `mergePullRequest`, `listPullRequestFiles`, `getCommitChecks` und `commitsBehindBase` (mit Checks und Reviews) */
   scmWithMerge?: boolean;
+  /** Mit scmWithMerge: das Fake-SCM hat `getPullRequestDiff` (Werte über `scmState().diffs`) */
+  scmWithDiff?: boolean;
   /** Mit scmWithMerge: zusätzlich `staleness` (Dateilisten von PR und main) */
   scmWithStaleness?: boolean;
   /** Mit scmWithMerge: aber ohne `getBranchHead` */
@@ -280,7 +297,7 @@ export async function setup(options: SetupOptions = {}): Promise<Harness> {
   }
   const consoleOutput: string[] = [];
   (globalThis as unknown as { __fakeAuth?: FakeAuthState }).__fakeAuth = { accounts: {}, calls: [], counter: 0 };
-  (globalThis as unknown as { __fakeScm?: FakeScmState }).__fakeScm = { calls: [], prStates: {}, nextNumber: 1, ...(options.scmWithChecks || options.scmWithMerge ? { withChecks: true } : {}), ...(options.scmWithMerge ? { withMerge: true } : {}), ...(options.scmWithStaleness ? { withStaleness: true } : {}), ...(options.scmWithoutRerun ? { noRerun: true } : {}), ...(options.scmWithCompare ? { compare: {} } : {}), ...(options.scmWithBaseCompare ? { baseCompare: {} } : {}), ...(options.scmWithoutMainHead ? { noMainHead: true } : {}), ...(options.scmWithReviews || options.scmWithMerge ? { withReviews: true } : {}) };
+  (globalThis as unknown as { __fakeScm?: FakeScmState }).__fakeScm = { calls: [], prStates: {}, nextNumber: 1, ...(options.scmWithChecks || options.scmWithMerge ? { withChecks: true } : {}), ...(options.scmWithMerge ? { withMerge: true } : {}), ...(options.scmWithDiff ? { withDiff: true } : {}), ...(options.scmWithStaleness ? { withStaleness: true } : {}), ...(options.scmWithoutRerun ? { noRerun: true } : {}), ...(options.scmWithCompare ? { compare: {} } : {}), ...(options.scmWithBaseCompare ? { baseCompare: {} } : {}), ...(options.scmWithoutMainHead ? { noMainHead: true } : {}), ...(options.scmWithReviews || options.scmWithMerge ? { withReviews: true } : {}) };
   (globalThis as unknown as { __fakeTracker?: FakeTrackerState }).__fakeTracker = { issues: [], calls: [], comments: {}, labelEvents: {}, blockers: {}, ...(options.trackerWithoutLabelDecision ? { noLabelDecision: true } : {}), ...(options.trackerWithoutBlockers ? { noListBlockers: true } : {}) };
   const quine = await startQuine({
     // Mit auth-Plugin auch dessen Secret: ohne seine Secrets ist ein auth-Plugin nicht aktiv.
@@ -314,7 +331,7 @@ export async function setup(options: SetupOptions = {}): Promise<Harness> {
     }
     const res = await app.request(path, init);
     const text = await res.text();
-    return { status: res.status, json: (text === "" ? undefined : JSON.parse(text)) as T, res };
+    return { status: res.status, json: (text === "" ? undefined : parseJsonOrText(text)) as T, res };
   }
 
   const h: Harness = {

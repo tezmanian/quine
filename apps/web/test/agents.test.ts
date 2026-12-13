@@ -24,7 +24,7 @@ import {
 import type { AgentFields, AgentHistoryEntry, AgentRoleId, AgentView } from "@/lib/types";
 import { ctxDe, ctxEn } from "./helpers/i18n";
 
-const base: AgentFields = { name: "Standard", plugin: "claude-code", model: "", effort: "", focus: "", prompt: "", skills: "all", invokeSkills: false, subagents: "off", maxSubagents: 3, enabled: true };
+const base: AgentFields = { name: "Standard", plugin: "claude-code", model: "", effort: "", focus: "", prompt: "", skills: "all", invokeSkills: false, subagents: "off", maxSubagents: 3, mcpServers: [], enabled: true };
 const defaults = Object.fromEntries(["planner", "plan-critic", "answerer", "implementer", "ci-fixer", "conflict-resolver", "reviewer", "learner"].map((r) => [r, { ...base, name: r }])) as Record<AgentRoleId, AgentFields>;
 
 const agent = (id: string, role: AgentRoleId, over: Partial<AgentView> = {}): AgentView => ({ ...defaults[role], id, role, hash: "h", overridden: [], ...over });
@@ -37,7 +37,7 @@ describe("Rollen und Gruppenart", () => {
     expect(groupKind("plan-critic")).toBe("parallel");
     expect(groupKind("implementer")).toBe("fallback");
     expect(groupKind("learner")).toBe("fallback");
-    expect(groupKind("planner")).toBe("single");
+    expect(groupKind("planner")).toBe("parallel");
     expect(groups.find((g) => g.role === "planner")?.required).toBe(true);
     expect(groups.find((g) => g.role === "reviewer")?.required).toBe(false);
     // Reihenfolge innerhalb der Rolle bleibt die der Liste
@@ -111,7 +111,7 @@ describe("Formular → Eintrag", () => {
 describe("Sichtbarkeit nach capabilities", () => {
   it("ohne Angaben ist alles sichtbar", () => {
     const vis = fieldVisibility(undefined);
-    expect(visibleFields(vis)).toEqual(["name", "plugin", "model", "effort", "focus", "prompt", "skills", "invokeSkills", "subagents", "maxSubagents", "enabled"]);
+    expect(visibleFields(vis)).toEqual(["name", "plugin", "model", "effort", "focus", "prompt", "skills", "invokeSkills", "subagents", "maxSubagents", "mcpServers", "enabled"]);
     expect(vis.efforts).toEqual(["low", "medium", "high"]);
   });
 
@@ -242,5 +242,12 @@ describe("historyLine (Verlauf eines Agenten)", () => {
     expect(historyLine(e({ length: 123 }), ctxDe)).toContain("geändert (Prompt, 123 Zeichen)");
     expect(historyLine(e({ action: "reset" }), ctxEn)).toContain("removed or reset");
     expect(historyLine(e({}), ctxDe)).toContain("geändert");
+  });
+});
+
+describe("Planer als parallele Rolle (Varianten, Entscheidung 0036 C)", () => {
+  it("Schwerpunkt ist Pflicht, sobald es mehrere aktive Planer gibt", () => {
+    expect(focusRequired("planner", 0)).toBe(false);
+    expect(focusRequired("planner", 1)).toBe(true);
   });
 });

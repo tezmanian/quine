@@ -114,6 +114,14 @@ describe("Aufgabenseite: Fragen und Antwortfeld", () => {
     expect(html).not.toContain("clarification-no-permission");
   });
 
+  it("Hinweis auf ignorierte Kommentare des eigenen Kontos nur bei ownIgnored > 0, mit Verweis auf tickets.sharedAccount", () => {
+    expect(render("de", can, panel(view))).not.toContain("tickets.sharedAccount");
+    const de = render("de", can, panel({ ...view, ownIgnored: 1 }));
+    expect(de).toContain("1 Kommentar(e) vom eigenen Konto ignoriert");
+    expect(de).toContain("tickets.sharedAccount");
+    expect(render("en", can, panel({ ...view, ownIgnored: 2 }))).toContain("2 comment(s) from the own account ignored");
+  });
+
   it("englische Texte", () => {
     const html = render("en", can, panel(view));
     expect(html).toContain("Continue with assumptions");

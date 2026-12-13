@@ -1,0 +1,53 @@
+{
+  "palette": {
+    "title": "Befehlspalette",
+    "open": "Suchen und Befehle",
+    "paletteKey": "Strg K",
+    "placeholder": "Aufgabe, Projekt, Seite oder Aktion suchen …",
+    "results": "Ergebnisse",
+    "close": "Schließen",
+    "none": "Keine Treffer",
+    "count_one": "{count} Treffer",
+    "count_other": "{count} Treffer",
+    "groups": {
+      "action": "Aktionen",
+      "task": "Aufgaben",
+      "project": "Projekte",
+      "page": "Seiten"
+    },
+    "actions": {
+      "approvePlan": "Plan freigeben",
+      "requestChanges": "Änderungen anfordern",
+      "start": "Umsetzung starten",
+      "retry": "Erneut versuchen",
+      "reopen": "Wieder öffnen",
+      "cancel": "Aufgabe abbrechen",
+      "cancelConfirm": "Aufgabe wirklich abbrechen?"
+    },
+    "confirm": {
+      "back": "Zurück"
+    },
+    "runs": {
+      "none": "Diese Aufgabe hat noch keinen Lauf.",
+      "first": "Das ist der erste Lauf.",
+      "last": "Das ist der letzte Lauf.",
+      "at": "Lauf {number} von {total}: {phase}"
+    },
+    "shortcuts": {
+      "palette": "Befehlspalette öffnen oder schließen",
+      "goBoard": "Zum Board",
+      "goArchive": "Zum Archiv",
+      "search": "Suche (Suchfeld der Seite oder Palette)",
+      "help": "Diese Übersicht anzeigen",
+      "log": "Zum Live-Log",
+      "prevRun": "Voriger Lauf",
+      "nextRun": "Nächster Lauf"
+    },
+    "help": {
+      "title": "Tastenkürzel",
+      "note": "Einzelne Buchstaben wirken nur außerhalb von Eingabefeldern und lassen sich nicht abschalten. Bei Folgen wie „g b“ die Tasten nacheinander drücken.",
+      "global": "Überall",
+      "task": "Auf der Aufgabenseite"
+    }
+  }
+}

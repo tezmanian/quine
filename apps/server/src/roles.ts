@@ -57,8 +57,9 @@ export const RIGHTS = {
   "plan.approve": { min: "maintainer", scope: "project" },
   "dependency.ignore": { min: "maintainer", scope: "project" },
   "project.configure": { min: "maintainer", scope: "project" },
+  "audit.view": { min: "maintainer", scope: "project" },
   "members.manage": { min: "maintainer", scope: "project", grantCeiling: "maintainer" },
-  "pr.merge": { min: "maintainer", scope: "project", reserved: true },
+  "pr.merge": { min: "maintainer", scope: "project" },
   "agents.configure": { min: "maintainer", scope: "project", reserved: true },
   "secrets.write": { min: "maintainer", scope: "project", reserved: true },
   // Admin
@@ -91,6 +92,11 @@ export const ROUTE_RIGHTS: Readonly<Record<string, Right | "public">> = {
   "GET /api/api-tokens": "session",
   "POST /api/api-tokens": "session",
   "DELETE /api/api-tokens/:id": "session",
+  // Gespeicherte Ansichten (Board, Archiv): eigene, kein Projektdatenzugriff
+  "GET /api/views/saved": "session",
+  "POST /api/views/saved": "session",
+  "PATCH /api/views/saved/:id": "session",
+  "DELETE /api/views/saved/:id": "session",
   // Benutzer verwalten
   "GET /api/users": "users.manage",
   "GET /api/users/names": "session",
@@ -106,6 +112,7 @@ export const ROUTE_RIGHTS: Readonly<Record<string, Right | "public">> = {
   "GET /api/tasks/:id": "view",
   "GET /api/tasks/:id/plans": "view",
   "GET /api/tasks/:id/runs": "view",
+  "GET /api/tasks/:id/changes": "view",
   "GET /api/plans": "view",
   "GET /api/plans/:id": "view",
   "GET /api/plans/:id/reviews": "view",
@@ -113,6 +120,11 @@ export const ROUTE_RIGHTS: Readonly<Record<string, Right | "public">> = {
   "GET /api/runs/:id": "view",
   "GET /api/runs/:id/events": "view",
   "GET /api/runs/:id/patch": "view",
+  "GET /api/runs/:id/artifacts": "view",
+  "GET /api/runs/:id/artifacts/file": "view",
+  "GET /api/runs/:id/artifacts.zip": "view",
+  "GET /api/runs/:id/preview": "view",
+  "GET /api/runs/:id/preview/image": "view",
   "GET /api/runs/:id/log": "view",
   "GET /api/runs/:id/review": "view",
   "GET /api/settings": "settings.view",
@@ -122,16 +134,28 @@ export const ROUTE_RIGHTS: Readonly<Record<string, Right | "public">> = {
   "GET /api/projects/:id/settings/history": "view",
   "GET /api/projects/:id/flaky-tests": "view",
   "GET /api/projects/:id/learning": "view",
+  "GET /api/projects/:id/review-stats": "view",
   "GET /api/projects/:id/usage": "view",
+  "GET /api/projects/:id/stage-stats": "view",
+  "GET /api/projects/:id/quality": "view",
   "GET /api/plugins": "settings.view",
+  // Auch `GET /api/plugins/<name>/history` (Verlauf aus dem Audit-Log): der Handler verlangt zusätzlich admin
   "GET /api/plugins/*": "settings.view",
   // Hinweis auf neue Version: nur admin (löst höchstens alle 15 min einen Abruf beim SCM aus)
   "GET /api/system/version": "settings.manage",
+  "GET /api/system/pause": "settings.view",
+  "GET /api/workers/metrics": "settings.view",
+  "POST /api/system/pause": "workers.manage",
+  "POST /api/system/resume": "workers.manage",
+  // Audit-Log: Admins sehen alles, Maintainer die Einträge ihrer Projekte (Filter je Eintrag im Handler, `bulk`)
+  "GET /api/audit": "audit.view",
+  "GET /api/audit/export": "audit.view",
   // Aufgaben anlegen, kommentieren, abbrechen, wiederholen
   "POST /api/tasks": "task.create",
   "POST /api/tasks/:id/cancel": "task.manage",
   "POST /api/tasks/:id/retry": "task.manage",
   "POST /api/tasks/:id/request-changes": "task.manage",
+  "POST /api/tasks/:id/merge": "pr.merge",
   "POST /api/tasks/:id/start": "task.manage",
   "POST /api/tasks/:id/pause": "task.manage",
   "POST /api/tasks/:id/resume": "task.manage",
@@ -156,9 +180,11 @@ export const ROUTE_RIGHTS: Readonly<Record<string, Right | "public">> = {
   "POST /api/workers/net-check": "workers.manage",
   "PATCH /api/workers/:id/settings": "workers.manage",
   "PATCH /api/projects/:id/settings": "project.configure",
+  "POST /api/projects/:id/branch-preview": "project.configure",
   "PUT /api/plugins/*": "plugins.manage",
   "POST /api/plugins/@quine/plugin-auth-local/first-admin": "plugins.manage",
   "DELETE /api/runs/:id/patch": "patch.delete",
+  "DELETE /api/runs/:id/artifacts": "patch.delete",
   // Projektrollen (Entscheidung 0038, Abschnitt 2): Maintainer vergeben bis maintainer, Admins alles
   "GET /api/projects/:id/members": "members.manage",
   "GET /api/projects/:id/members/history": "members.manage",
@@ -180,12 +206,24 @@ export const ROUTE_RIGHTS: Readonly<Record<string, Right | "public">> = {
   "GET /api/mcp-templates": "settings.manage",
   "PUT /api/mcp-templates/:tid": "settings.manage",
   "DELETE /api/mcp-templates/:tid": "settings.manage",
-  "GET /api/projects/:id/mcp-servers": "settings.manage",
+  "GET /api/projects/:id/repos": "settings.manage",
+  "PUT /api/projects/:id/repos": "settings.manage",
+  // Lesen der Serverliste eines Projekts auch für Maintainer (Entscheidung 0037); die Antwort enthält nur Verweise `secret:<name>`, nie Werte
+  "GET /api/projects/:id/mcp-servers": "project.configure",
   "PUT /api/projects/:id/mcp-servers/:sid": "settings.manage",
   "DELETE /api/projects/:id/mcp-servers/:sid": "settings.manage",
   "POST /api/projects/:id/mcp-servers/from-template": "settings.manage",
   "POST /api/projects/:id/mcp-servers/:sid/test": "settings.manage",
   "GET /api/projects/:id/mcp-servers/:sid/test": "settings.manage",
+  // Benachrichtigungen: Ziele ansehen viewer, ändern und testen maintainer; Vorlagen nur admin; die Markierung „intern“ setzt nur ein Admin (im Handler)
+  "GET /api/projects/:id/notifications": "view",
+  "PUT /api/projects/:id/notifications/:nid": "project.configure",
+  "DELETE /api/projects/:id/notifications/:nid": "project.configure",
+  "POST /api/projects/:id/notifications/from-template": "project.configure",
+  "POST /api/projects/:id/notifications/:nid/test": "project.configure",
+  "GET /api/notification-templates": "settings.manage",
+  "PUT /api/notification-templates/:tid": "settings.manage",
+  "DELETE /api/notification-templates/:tid": "settings.manage",
   // Skill-Sammlung (Entscheidung 0036, Baustein D): nur admin
   "GET /api/skills": "skills.manage",
   "POST /api/skills": "skills.manage",
@@ -268,6 +306,7 @@ export function resolverOf(key: string): ProjectResolver {
   if (root === "runs" && hasId) return "run";
   if (method === "POST" && path === "/api/tasks") return "body";
   if (method === "POST" && (path === "/api/tasks/archive" || path === "/api/tasks/unarchive")) return "bulk";
+  if (method === "GET" && (path === "/api/audit" || path === "/api/audit/export")) return "bulk";
   if (method === "GET" && ["/api/projects", "/api/tasks", "/api/plans", "/api/runs", "/api/queue", "/api/cockpit"].includes(path)) return "collection";
   return "none";
 }
@@ -288,16 +327,21 @@ export const UI_ACTIONS = {
   pauseTask: ["POST /api/tasks/:id/pause", "POST /api/tasks/:id/resume"],
   archiveTask: ["POST /api/tasks/:id/archive", "POST /api/tasks/:id/unarchive", "POST /api/tasks/archive", "POST /api/tasks/unarchive"],
   requestChanges: ["POST /api/tasks/:id/request-changes"],
-  manageProjects: ["POST /api/projects", "PATCH /api/projects/:id", "PATCH /api/projects/:id/settings"],
+  mergePullRequest: ["POST /api/tasks/:id/merge"],
+  manageProjects: ["POST /api/projects", "PATCH /api/projects/:id", "PATCH /api/projects/:id/settings", "POST /api/projects/:id/branch-preview"],
   manageMembers: ["PUT /api/projects/:id/members/:userId", "DELETE /api/projects/:id/members/:userId"],
   configurePlugins: ["PUT /api/plugins/*", "POST /api/plugins/@quine/plugin-auth-local/first-admin"],
   saveSettings: ["PATCH /api/settings", "PATCH /api/workers/:id/settings"],
   checkNetwork: ["POST /api/workers/net-check"],
-  deletePatch: ["DELETE /api/runs/:id/patch"],
+  pauseSystem: ["POST /api/system/pause", "POST /api/system/resume"],
+  deletePatch: ["DELETE /api/runs/:id/patch", "DELETE /api/runs/:id/artifacts"],
   viewSystem: ["GET /api/system/version"],
+  viewAudit: ["GET /api/audit", "GET /api/audit/export"],
   manageUsers: ["GET /api/users", "PATCH /api/users/:id", "POST /api/users", "POST /api/users/:id/password-reset", "POST /api/role-migration/ack"],
   configureAgents: ["PUT /api/agent-defaults", "PUT /api/projects/:id/agents", "POST /api/projects/:id/agents", "POST /api/projects/:id/agents/:agentId/reset", "DELETE /api/projects/:id/agents/:agentId"],
   configureMcp: ["PUT /api/secrets/:scope/:name", "DELETE /api/secrets/:scope/:name", "PUT /api/mcp-templates/:tid", "DELETE /api/mcp-templates/:tid", "PUT /api/projects/:id/mcp-servers/:sid", "DELETE /api/projects/:id/mcp-servers/:sid", "POST /api/projects/:id/mcp-servers/from-template", "POST /api/projects/:id/mcp-servers/:sid/test"],
+  configureNotifications: ["PUT /api/projects/:id/notifications/:nid", "DELETE /api/projects/:id/notifications/:nid", "POST /api/projects/:id/notifications/from-template", "POST /api/projects/:id/notifications/:nid/test"],
+  manageNotificationTemplates: ["PUT /api/notification-templates/:tid", "DELETE /api/notification-templates/:tid"],
   transferData: ["POST /api/export", "POST /api/import/preview", "POST /api/import"],
   manageSkills: ["POST /api/skills", "POST /api/skills/git", "POST /api/skills/:name/update/preview", "POST /api/skills/:name/update/apply", "DELETE /api/skills/:name", "DELETE /api/skills/:name/:stand"],
 } as const satisfies Record<string, readonly string[]>;
@@ -313,6 +357,10 @@ export const UI_ACTION_EXCEPTIONS: Readonly<Record<string, string>> = {
   "POST /api/events-ticket": "technisch: Ticket für die Live-Verbindung, kein Knopf",
   "POST /api/api-tokens": "jeder angemeldete Benutzer darf eigene API-Tokens anlegen, Höchstrolle bis zur eigenen Rolle (Entscheidung 0032)",
   "DELETE /api/api-tokens/:id": "jeder angemeldete Benutzer darf eigene API-Tokens widerrufen; admin alle (Entscheidung 0032)",
+  "POST /api/views/saved": "jeder angemeldete Benutzer darf eigene Ansichten speichern (kein Projektdatenzugriff)",
+  "PATCH /api/views/saved/:id": "jeder angemeldete Benutzer darf eigene Ansichten ändern",
+  "DELETE /api/views/saved/:id": "jeder angemeldete Benutzer darf eigene Ansichten löschen",
+  "PUT /api/projects/:id/repos": "nur Admin; Verwaltung der weiteren Repos kommt mit der Web-UI (Entscheidung 0039, Baustein C)",
 };
 
 const accessOf = (route: string): Access => ROUTE_ACCESS[route] ?? "admin";

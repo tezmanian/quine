@@ -1,20 +1,23 @@
 import type { AgentAdapter, Logger, SandboxProvider, ScmProvider } from "@quine/plugin-sdk";
 import { DEFAULT_SKILLS_PATHS } from "./skills.js";
+import { DEFAULT_QUALITY } from "./scorecard.js";
 import { HttpError, type ClaimResult, type RunningJobInfo, type ServerApi } from "./api.js";
 import type { WorkerConfig } from "./config.js";
 import { JobRun, type JobOutcome } from "./job.js";
 import { DiskMonitor, toDiskReport, type DiskReport } from "./disk.js";
+import { HostStats, type HostReport } from "./host-stats.js";
 import { SandboxJanitor, SandboxRegistry, type SweepStats } from "./janitor.js";
 import { MAX_UI_CONCURRENCY, fixedSettings, type SettingsReader } from "./settings.js";
 import type { GitRunner } from "./push.js";
 import type { NamedSecret } from "./secrets.js";
 import type { GitBufferRunner } from "./patch.js";
+import { DEFAULT_PREVIEW } from "./preview.js";
 
 export interface WorkerDeps {
   api: Pick<ServerApi, "claim" | "events" | "heartbeat" | "complete" | "fail" | "patch"> & Partial<Pick<ServerApi, "reportSkills" | "fetchSkill">>;
   agent: AgentAdapter;
   sandbox: SandboxProvider;
-  config: Pick<WorkerConfig, "concurrency" | "pollMs" | "pollMaxMs" | "eventRetries" | "eventRetryDelayMs" | "heartbeatMs" | "model" | "effort" | "gitAuthorName" | "gitAuthorEmail" | "patchMaxBytes"> & Partial<Pick<WorkerConfig, "dataDir" | "orphanSweepMs" | "minFreePercent">>;
+  config: Pick<WorkerConfig, "concurrency" | "pollMs" | "pollMaxMs" | "eventRetries" | "eventRetryDelayMs" | "heartbeatMs" | "model" | "effort" | "gitAuthorName" | "gitAuthorEmail" | "patchMaxBytes"> & Partial<Pick<WorkerConfig, "dataDir" | "orphanSweepMs" | "minFreePercent" | "sandboxWorkDir" | "artifactMaxBytes">>;
   scm: ScmProvider;
   scmName: string;
   /** Bekannte Secrets des Workers (Plugins laut Manifest, Worker-Token), siehe `buildKnownSecrets` */
@@ -63,6 +66,7 @@ export class Worker {
   private reserved = 0;
   /** Sandboxes laufender Jobs; der Janitor räumt nur auf, was hier nicht steht */
   readonly sandboxes = new SandboxRegistry();
+  private readonly hostStats: HostStats;
   readonly janitor: SandboxJanitor;
   /** Platzprüfung (nur mit `config.dataDir`) */
   readonly disk: DiskMonitor | undefined;
@@ -72,6 +76,7 @@ export class Worker {
 
   constructor(private readonly deps: WorkerDeps) {
     this.settings = deps.settings ?? fixedSettings(deps.config.concurrency);
+    this.hostStats = new HostStats({ sandbox: deps.sandbox, runningJobs: () => this.active.size });
     this.janitor = new SandboxJanitor({ sandbox: deps.sandbox, registry: this.sandboxes, log: deps.log, intervalMs: deps.config.orphanSweepMs ?? 0 });
     this.disk = deps.config.dataDir ? new DiskMonitor({ sandbox: deps.sandbox, dataDir: deps.config.dataDir, minFreePercent: deps.config.minFreePercent ?? 0, log: deps.log }) : undefined;
   }
@@ -80,6 +85,15 @@ export class Worker {
   async diskReport(): Promise<DiskReport | undefined> {
     try {
       return this.disk ? toDiskReport(await this.disk.check()) : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Last des Rechners für den Bericht an den Server; wirft nie */
+  async hostReport(): Promise<HostReport | undefined> {
+    try {
+      return await this.hostStats.sample();
     } catch {
       return undefined;
     }
@@ -205,7 +219,7 @@ export class Worker {
     }
     let run: JobRun;
     try {
-      run = new JobRun({ ...this.deps, sandboxes: this.sandboxes, timeoutMs: () => this.settings.timeoutMs, snapshotIntervalMs: () => this.settings.snapshotIntervalMs(claimed.claim.project.id), patternMode: () => this.settings.secretPatternMode(claimed.claim.project.id), checks: () => this.settings.checks(claimed.claim.project.id), setup: () => this.settings.setup(claimed.claim.project.id), prompts: () => this.settings.prompts(claimed.claim.project.id), skills: () => this.settings.skills(claimed.claim.project.id), skillPaths: () => this.settings.skillPaths?.(claimed.claim.project.id) ?? [...DEFAULT_SKILLS_PATHS] }, claimed);
+      run = new JobRun({ ...this.deps, sandboxes: this.sandboxes, timeoutMs: () => this.settings.timeoutMs, snapshotIntervalMs: () => this.settings.snapshotIntervalMs(claimed.claim.project.id), patternMode: () => this.settings.secretPatternMode(claimed.claim.project.id), checks: () => this.settings.checks(claimed.claim.project.id), setup: () => this.settings.setup(claimed.claim.project.id), reviewTests: () => this.settings.reviewTests(claimed.claim.project.id), prompts: () => this.settings.prompts(claimed.claim.project.id), skills: () => this.settings.skills(claimed.claim.project.id), skillPaths: () => this.settings.skillPaths?.(claimed.claim.project.id) ?? [...DEFAULT_SKILLS_PATHS], artifactGlobs: () => this.settings.artifactGlobs?.(claimed.claim.project.id) ?? { globs: [] }, preview: () => this.settings.preview?.(claimed.claim.project.id) ?? DEFAULT_PREVIEW, quality: () => this.settings.quality?.(claimed.claim.project.id) ?? DEFAULT_QUALITY, ...(this.deps.config.sandboxWorkDir === undefined ? {} : { extraReposDir: this.deps.config.sandboxWorkDir }) }, claimed);
     } catch (error) {
       this.deps.log.error("Job nicht startbar", { jobId: job.id, message: error instanceof Error ? error.message : String(error) });
       return;

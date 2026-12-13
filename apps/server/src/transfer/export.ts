@@ -22,6 +22,8 @@ import type { ReviewFeedbackIntake } from "../review-feedback.js";
 import type { RunHistory } from "../run-history.js";
 import type { AgentStore } from "../agents.js";
 import { exportableServer, type McpStore } from "../mcp-servers.js";
+import type { ReposStore } from "../project-repos.js";
+import { exportableTarget, type NotificationStore } from "../notification-store.js";
 import type { SettingsService } from "../settings.js";
 import { EXPORT_FORMAT, EXPORT_VERSION, MAX_EXPORT_BYTES, type ExportRequest, type Included } from "./format.js";
 import type { SkillStore } from "../skill-collection.js";
@@ -60,6 +62,10 @@ export interface ExportDeps {
   agents?: Pick<AgentStore, "exportDefaults" | "projectAgents">;
   /** Externe MCP-Server je Projekt (Entscheidung 0037); ohne Geheimnisse */
   mcp?: Pick<McpStore, "list">;
+  /** Weitere Repos je Projekt (Entscheidung 0039) */
+  repos?: Pick<ReposStore, "list">;
+  /** Benachrichtigungsziele je Projekt und Vorlagen; nur Verweise auf Geheimnisse; fehlt = keine im Export */
+  notifications?: Pick<NotificationStore, "list" | "templates">;
   /** Skill-Sammlung (Entscheidung 0036 D); fehlt = keine Skills im Export */
   skills?: Pick<SkillStore, "list" | "readTree">;
   plugins: Pick<PluginAdmin, "exportConfigs">;
@@ -255,7 +261,13 @@ export class ExportService {
 
     const values = await deps.settings.exportValues();
     if (request.global === true) {
-      await w(`,"global":${json({ settings: values.global, workers: values.workers, ...(deps.agents ? { agents: deps.agents.exportDefaults() } : {}) }).slice(0, -1)}`);
+      const templates = (await deps.notifications?.templates()) ?? [];
+      if (templates.length > 0) {
+        const scan = new SecretScan(known);
+        scan.feed(json(templates));
+        for (const name of scan.names()) hits.add(`notifications.json: ${name}`);
+      }
+      await w(`,"global":${json({ settings: values.global, workers: values.workers, ...(deps.agents ? { agents: deps.agents.exportDefaults() } : {}), ...(templates.length > 0 ? { notificationTemplates: templates } : {}) }).slice(0, -1)}`);
       if (deps.skills) {
         await w(`,"skills":[`);
         await this.writeSkills(out, deps.skills, skippedSkills);
@@ -288,7 +300,19 @@ export class ExportService {
         scan.feed(json(mcpServers));
         for (const name of scan.names()) hits.add(`mcp.json: ${name}`);
       }
-      await w(`${firstProject ? "" : ","}{"project":${json(project)},"settings":${json(values.projects[project.id] ?? {})}${projectAgents ? `,"agents":${json(projectAgents)}` : ""}${mcpServers.length > 0 ? `,"mcpServers":${json(mcpServers)}` : ""}`);
+      const repos = (await deps.repos?.list(project.id)) ?? [];
+      if (repos.length > 0) {
+        const scan = new SecretScan(known);
+        scan.feed(json(repos));
+        for (const name of scan.names()) hits.add(`repos.json: ${name}`);
+      }
+      const notificationTargets = ((await deps.notifications?.list(project.id)) ?? []).map(exportableTarget);
+      if (notificationTargets.length > 0) {
+        const scan = new SecretScan(known);
+        scan.feed(json(notificationTargets));
+        for (const name of scan.names()) hits.add(`notifications.json: ${name}`);
+      }
+      await w(`${firstProject ? "" : ","}{"project":${json(project)},"settings":${json(values.projects[project.id] ?? {})}${projectAgents ? `,"agents":${json(projectAgents)}` : ""}${mcpServers.length > 0 ? `,"mcpServers":${json(mcpServers)}` : ""}${repos.length > 0 ? `,"repos":${json(repos)}` : ""}${notificationTargets.length > 0 ? `,"notificationTargets":${json(notificationTargets)}` : ""}`);
       firstProject = false;
       counts.projects++;
       if (sel?.tasks === true) await this.writeTasks(out, project, sel.events === true, known, counts, hits);

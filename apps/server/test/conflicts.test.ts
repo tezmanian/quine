@@ -314,3 +314,16 @@ describe("Ergebnis ohne Push", () => {
     expect(fixSchema.safeParse({ ...ok, headSha: "abc" }).success).toBe(false);
   });
 });
+
+describe("ohne Checks", () => {
+  it("dirty und keine Check-Läufe für den Kopf: Konflikt-Job (kind conflict) wird trotzdem vergeben", async () => {
+    const h = await setup({ scmWithChecks: true });
+    const { t, pr } = await inReview(h);
+    (h.scm.checks ??= {})[pr] = { headSha: SHA1, runs: [] };
+    mergeable(h, pr, false);
+    await poll(h);
+    const claim = await h.claim({ kinds: ["build"] });
+    expect(claim?.fix).toMatchObject({ kind: "conflict", headSha: SHA1 });
+    expect(ciJson(h)[t.id]).toMatchObject({ conflictHeads: { [SHA1]: "requested" } });
+  });
+});

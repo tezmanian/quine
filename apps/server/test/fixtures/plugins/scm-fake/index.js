@@ -17,6 +17,7 @@ export default function factory(ctx) {
     openPullRequest: async (input) => {
       state.calls.push({ method: "openPullRequest", input });
       if (state.openError) throw new Error(state.openError);
+      if (state.openErrorFor?.[input.repoUrl]) throw new Error(state.openErrorFor[input.repoUrl]);
       const number = state.nextNumber++;
       state.prStates[number] = "open";
       return { number, url: url(number), state: "open" };
@@ -105,6 +106,16 @@ export default function factory(ctx) {
         state.calls.push({ method: "getBranchHead", repoUrl, branch });
         if (state.mainHeadError) throw new Error(state.mainHeadError);
         return { sha: state.mainHead ?? "a".repeat(40) };
+      };
+    }
+    // Diff für den Reiter „Änderungen“ (Zusatz des GitHub-Plugins): nur mit `withDiff` (Option scmWithDiff); `diffs[number]` = ScmDiff, `diffError` = Fehlertext
+    if (state.withDiff) {
+      scm.getPullRequestDiff = async (repoUrl, number) => {
+        state.calls.push({ method: "getPullRequestDiff", repoUrl, number });
+        if (state.diffError) throw new Error(state.diffError);
+        const diff = state.diffs?.[number];
+        if (!diff) throw new Error("kein Diff");
+        return structuredClone(diff);
       };
     }
     scm.commitsBehindBase = async (repoUrl, number) => {

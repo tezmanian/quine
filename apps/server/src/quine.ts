@@ -6,14 +6,24 @@ import { Access } from "./access.js";
 import { ProjectRoleStore, type ProjectRoles } from "./project-roles.js";
 import { migrateMemberRoles } from "./role-migration.js";
 import { ApiTokenStore } from "./api-tokens.js";
+import { SavedViewStore } from "./saved-views.js";
 import { AuthService } from "./auth.js";
 import { ApiError } from "./errors.js";
 import { CredentialService, LOCAL_PROVIDER, type CredentialDeps } from "./credentials.js";
 
 const LOCAL_PLUGIN = "@quine/plugin-auth-local";
+/** Älter als das darf eine Belegungsmeldung nicht sein, damit die Reserve für Nacharbeit sie berücksichtigt (sonst keine Reserve-Prüfung) */
+export const RESERVE_REPORT_FRESH_MS = 15_000;
 import { AutoMerge } from "./auto-merge.js";
+import { QualityScorecard } from "./quality-scorecard.js";
+import { QualityStore } from "./quality-store.js";
+import { BranchNames } from "./branch-names.js";
+import { TicketKinds } from "./ticket-kind.js";
+import { CapabilityCache } from "./tracker-extensions.js";
 import { StaleBranch } from "./stale-branch.js";
 import { RUN_RETENTION_DELAY_MS, RUN_RETENTION_INTERVAL_MS, RunRetention } from "./run-retention.js";
+import { AUDIT_RETENTION_DELAY_MS, AUDIT_RETENTION_INTERVAL_MS, AuditRetention } from "./audit-retention.js";
+import { AuditLog } from "./audit-log.js";
 import { PrunedStore } from "./run-files.js";
 import { RUN_STATE_PRUNE_DELAY_MS, RUN_STATE_PRUNE_INTERVAL_MS, RunStatePruner } from "./run-state-prune.js";
 import { WIP_CLEANUP_DELAY_MS, WIP_CLEANUP_INTERVAL_MS, WipCleanup } from "./wip-cleanup.js";
@@ -29,33 +39,49 @@ import { EventHub } from "./hub.js";
 import { Intake, TrackerRegistry } from "./intake.js";
 import { TicketIdentities } from "./ticket-identity.js";
 import { UsageSummary } from "./usage-summary.js";
+import { TicketStatusSync } from "./ticket-status-sync.js";
+import { latestTaskFor } from "./dependencies.js";
 import { consoleLogger } from "./log.js";
 import { PluginAdmin, type PluginEntry } from "./plugin-admin.js";
 import { PullRequests, ScmRegistry } from "./pull-requests.js";
 import { Clarifications } from "./clarifications.js";
 import { PlanReviews } from "./plan-review.js";
+import { PlanVariants } from "./plan-variants.js";
 import { ReviewAgent } from "./review-agent.js";
+import { ReviewChanges } from "./review-diff.js";
 import { RunUsage } from "./run-usage.js";
 import { ReviewFeedbackIntake } from "./review-feedback.js";
 import { PluginsConfigStore } from "./plugins-config.js";
 import { PatchStore } from "./patch-store.js";
+import { ArtifactStore } from "./artifact-store.js";
+import { PreviewReports } from "./preview-comment.js";
 import { RunHistory } from "./run-history.js";
 import { AgentStore, defaultAgent } from "./agents.js";
 import { SecretsVault } from "./secrets-vault.js";
 import { McpStore } from "./mcp-servers.js";
+import { ReposStore } from "./project-repos.js";
+import { PrGroupStore } from "./pr-groups.js";
 import { McpRuns, McpTests } from "./mcp-runs.js";
 import { quineHostsOf } from "./mcp-network.js";
+import { NotificationStore } from "./notification-store.js";
+import { NotificationService } from "./notifications.js";
+import { Owners, type OwnersMode } from "./owners.js";
 import { ProjectSkills } from "./project-skills.js";
 import { SkillStore } from "./skill-collection.js";
 import { GitFetcher, SkillUpdates } from "./skill-git.js";
 import { migrateAgents } from "./agent-migration.js";
+import { ReviewStats } from "./review-stats.js";
+import { RunOverrideStore } from "./run-override.js";
 import { RunAgentStore, legacyRoleOf, roleForPhase, toAgentOptions, type AgentOptions, type RoleKind } from "./agent-options.js";
-import { Scheduler } from "./scheduler.js";
+import { isOutsideHours, nextOpen } from "./schedule.js";
+import { Scheduler, type JobKind } from "./scheduler.js";
 import { SettingsHistory } from "./settings-history.js";
-import { REGISTRY, SettingsService, skillRefOf, type BoolSettingDef, type ChoiceSettingDef, type SettingDef, type StringSettingDef } from "./settings.js";
+import { REGISTRY, SettingsService, skillRefOf, type BoolSettingDef, type ChoiceSettingDef, type IntSettingDef, type SettingDef, type StringSettingDef } from "./settings.js";
 import { TaskService } from "./task-service.js";
 import { TaskArchiveStore } from "./task-archive.js";
 import { TaskPauseStore } from "./task-pause.js";
+import { SystemPauseStore } from "./system-pause.js";
+import { WorkerMetricsStore } from "./worker-metrics.js";
 import { ExportService, readQuineVersion } from "./transfer/export.js";
 import { ImportService } from "./transfer/import.js";
 import type { KnownSecret } from "./transfer/secrets.js";
@@ -121,24 +147,41 @@ export interface Quine {
   flaky: FlakyTests;
   /** Rohdaten für den Lernlauf (`<dataDir>/learning-events.json`, Entscheidung 0033) */
   learningEvents: LearningEvents;
+  reviewStats: ReviewStats;
   /** Lernlauf und Vorschlag per Pull Request (`<dataDir>/learning.json`, Entscheidung 0033) */
   learning: Learning;
   /** Verlauf des Ignorierens von Abhängigkeiten (`<dataDir>/ignored-dependencies.json`, Entscheidung 0028) */
   ignoreLog: DependencyIgnoreLog;
   /** Pause einzelner Aufgaben (`<dataDir>/task-pause.json`); kein Teil der Datenbank */
   taskPauses: TaskPauseStore;
+  /** Globale Pause („Alle Jobs pausieren“, `<dataDir>/system-pause.json`); kein Teil der Datenbank und des Exports */
+  systemPause: SystemPauseStore;
+  /** Verlauf der Last der Worker der letzten 24 h (`<dataDir>/worker-metrics.json`) */
+  workerMetrics: WorkerMetricsStore;
   /** Handarchivierung einzelner Aufgaben (`<dataDir>/task-archive.json`); kein Teil der Datenbank */
   taskArchive: TaskArchiveStore;
+  /** Ticket-Typ je Aufgabe (`<dataDir>/ticket-kinds.json`); kein Teil der Datenbank */
+  ticketKinds: TicketKinds;
   /** Uhr des Servers (in Tests einstellbar) */
   now: () => Date;
   /** Modell und Aufwand je Lauf (`<dataDir>/run-agent.json`) für die Laufkarte; kein Teil der Datenbank */
   runAgents: RunAgentStore;
+  /** Abweichung nur für den nächsten Lauf einer Aufgabe (`<dataDir>/run-override.json`); kein Teil der Datenbank */
+  runOverrides: RunOverrideStore;
   /** Standards und Agenten je Projekt (`<dataDir>/agents.json`, `projects/<id>/agents.json`) */
   agents: AgentStore;
   /** Tresor für Geheimnisse (`<dataDir>/secrets.json`, Entscheidung 0037); Werte nie über die API lesbar */
   vault: SecretsVault;
   /** Externe MCP-Server je Projekt (`projects/<id>/mcp.json`) und globale Vorlagen */
   mcp: McpStore;
+  /** Weitere Repos je Projekt (Entscheidung 0039) */
+  repos: ReposStore;
+  /** Ziele für Benachrichtigungen je Projekt (`projects/<id>/notifications.json`) und globale Vorlagen */
+  notificationStore: NotificationStore;
+  /** Benachrichtigungen (Webhook, ntfy, E-Mail) für „braucht dich“, Fehler und Merges */
+  notifications: NotificationService;
+  /** Zuständigkeit aus CODEOWNERS (`owners.mode`) */
+  owners: Owners;
   /** Abgabe der MCP-Server je Lauf (einmal) */
   mcpRuns: McpRuns;
   /** Testaufrufe „Verbindung testen“ */
@@ -158,14 +201,20 @@ export interface Quine {
   history: RunHistory;
   /** Marker „Verlauf gelöscht“ (`<dataDir>/runs-pruned.json`) */
   pruned: PrunedStore;
+  /** Audit-Log (`<dataDir>/audit/JJJJ-MM-TT.jsonl`): wer hat was geändert oder ausgelöst; nur der Server schreibt */
+  audit: AuditLog;
   /** Aufbewahrung der Lauf-Dateien (täglicher Job) */
   runRetention: RunRetention;
   /** Patches gescheiterter Läufe (`<dataDir>/runs/<runId>/changes.patch`) */
   patches: PatchStore;
+  /** Artefakte je Lauf (`<dataDir>/runs/<runId>/artifacts/`) */
+  artifacts: ArtifactStore;
   /** Benutzer, Sitzungen und Anmeldung; nur vorhanden, wenn mindestens ein auth-Plugin geladen ist (Entscheidung 0017) */
   auth?: AuthService;
   /** Persönliche API-Tokens für `/mcp` (Entscheidung 0032); nur mit auth-Plugin, Datei `<dataDir>/api-tokens.json` */
   apiTokens?: ApiTokenStore;
+  /** Gespeicherte Ansichten von Board und Archiv je Benutzer, Datei `<dataDir>/saved-views.json`; nur mit auth-Plugin, nicht im Export */
+  savedViews?: SavedViewStore;
   /** Projektrollen mit Verlauf (`<dataDir>/project-roles.json`, Entscheidung 0038); immer vorhanden, ohne auth-Plugin leer */
   projectRoles: ProjectRoles;
   /** Rechte und Sichtbarkeit je Projekt (Entscheidung 0038) */
@@ -186,6 +235,12 @@ export interface Quine {
   credentials?: CredentialService;
   /** Auto-Merge (Entscheidung 0030): Zustand in `<dataDir>/auto-merge.json` */
   autoMerge: AutoMerge;
+  /** Qualitäts-Scorecard je Projekt (Standard aus): Zustand in `<dataDir>/quality.json` */
+  quality: QualityScorecard;
+  /** Reiter „Änderungen“ der Aufgabenseite: Diff, Befunde, CI */
+  changes: ReviewChanges;
+  /** PR-Gruppen je Aufgabe (Entscheidung 0039, Baustein B): `<dataDir>/projects/<id>/pr-groups.json` */
+  prGroups: PrGroupStore;
   /** Build-Commit dieses Servers (`QUINE_BUILD_SHA` oder `git rev-parse`), beim Start berechnet; `undefined` = unbekannt */
   buildSha: string | undefined;
   /** Hinweis auf neue Version (Vergleich mit main des Quine-Repos, höchstens alle 15 min) */
@@ -198,6 +253,8 @@ export interface Quine {
   runUsage: RunUsage;
   /** Planung mit Prüfern (Entscheidung 0029, Baustein C) */
   planReviews: PlanReviews;
+  /** Mehrere Planer als Varianten (Entscheidung 0036, Baustein C): Zustand in `plan-variants.json` */
+  planVariants: PlanVariants;
   /** Klärung im Ticket (Entscheidung 0034, Baustein A): Zustand in `<dataDir>/clarifications.json`; `start()` macht `main.ts` */
   clarifications: Clarifications;
   /** Einstellungen der Web-UI (`<dataDir>/settings.json`, Entscheidung 0019 B) */
@@ -307,6 +364,8 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   const tickets = new TicketStore(now);
   const history = new RunHistory(config.dataDir, now, log, config.runLogMaxBytes);
   const patches = new PatchStore(config.dataDir, log, config.patchMaxBytes);
+  const artifacts = new ArtifactStore(config.dataDir, log, config.artifactMaxBytes);
+  const audit = new AuditLog({ dataDir: config.dataDir, log, now, secrets: () => secretValues, reportError: (error, source) => reportError(error, source) });
   const pruned = new PrunedStore({ dataDir: config.dataDir, log });
   await pruned.load();
   history.setPrunedLookup((runId) => pruned.get(runId));
@@ -349,6 +408,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   authSetup.effective = authPlugins.map((p) => p.manifest.name);
   let auth: AuthService | undefined;
   let apiTokens: ApiTokenStore | undefined;
+  let savedViews: SavedViewStore | undefined;
   let authMaintenance: Quine["authMaintenance"];
   let localCredentials: CredentialService | undefined;
   const timers: NodeJS.Timeout[] = [];
@@ -370,6 +430,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
       },
       ceiling: (actor) => access.highestRole(actor),
     });
+    savedViews = new SavedViewStore({ dataDir: config.dataDir, log, now });
     const tokens = apiTokens;
     auth = new AuthService({
       storage,
@@ -438,16 +499,33 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     const value = learningModeDef ? settings.resolve(learningModeDef, projectId).value : "suggest";
     return value === "off" || value === "use-only" ? value : "suggest";
   };
+  // Zuständigkeit aus CODEOWNERS (`owners.mode`, Standard aus); die Ticket-Logins gibt es erst weiter unten (`ticketIdentities`)
+  const ownersModeDef = REGISTRY.find((e): e is ChoiceSettingDef => e.key === "owners.mode" && e.type === "choice");
+  let ticketIdentities: TicketIdentities | undefined;
+  const owners = new Owners({
+    dataDir: config.dataDir,
+    mode: (projectId): OwnersMode => {
+      const value = ownersModeDef ? settings.resolve(ownersModeDef, projectId).value : "off";
+      return value === "info" || value === "route" ? value : "off";
+    },
+    identities: () => ticketIdentities,
+    userName: async (userId) => (await storage.auth?.users.get(userId))?.displayName,
+    getProject: (id) => storage.projects.get(id),
+    plansOf: (taskId) => storage.plans.list({ taskId }),
+    log,
+  });
   const learningEvents = new LearningEvents({ dataDir: config.dataDir, now, log, mode: learningMode });
   const learning = new Learning({ uow, events: learningEvents, settings, scm, dataDir: config.dataDir, now, log });
   await learning.init();
+  // Trefferquote der Reviews (Entscheidung 0033): misst unabhängig von `learning.mode` (bei `off` entsteht nur kein Ereignis)
+  const reviewStats = new ReviewStats({ dataDir: config.dataDir, now, log, learning: learningEvents });
   const flaky = new FlakyTests({
     dataDir: config.dataDir,
     now,
     log,
     onRecord: (projectId, names) => learningEvents.record(projectId, { source: "ci", text: `Wackelnder Test (bekannter Wackler): ${names.join(", ")}` }),
   });
-  const ci = new CiRepair({ uow, workflow, settings, trackers, scm, dataDir: config.dataDir, now, log, flaky, learning: learningEvents });
+  const ci = new CiRepair({ uow, workflow, settings, trackers, scm, dataDir: config.dataDir, now, log, flaky, learning: learningEvents, stats: reviewStats });
   // Abgelehnte Pläne (mit Begründung) sowie abgebrochene, abgelehnte und gescheiterte Aufgaben mit Grund sind Rohdaten für den Lernlauf.
   bus.onAny((event) => {
     if (event.type !== "task.status") return;
@@ -467,9 +545,14 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     })().catch((error: unknown) => log.warn("Rohdaten für den Lernlauf konnten nicht festgehalten werden", { taskId: event.taskId, message: error instanceof Error ? error.message : String(error) }));
   });
   const review = new ReviewFeedbackIntake({ uow, trackers, dataDir: config.dataDir, now, log, ci, settings });
-  const conflicts = new Conflicts({ uow, ci, settings, scm, log });
-  const staleBranch = new StaleBranch({ ci, settings, dataDir: config.dataDir, log });
-  const pullRequests = new PullRequests({ uow, workflow, scm, config, log, reportError: (error, source) => reportError(error, source), ci, review, conflicts, stale: staleBranch });
+  const prGroups = new PrGroupStore({ dataDir: config.dataDir, log });
+  const conflicts = new Conflicts({ uow, ci, settings, scm, log, groups: prGroups });
+  // Ticket-Typ setzen, wenn er fehlt (`tickets.setType`, Standard aus); Typen je Aufgabe in ticket-kinds.json
+  const ticketKinds = new TicketKinds({ settings, trackers, projectOf: (id) => storage.projects.get(id), audit, cache: new CapabilityCache({ log }), dataDir: config.dataDir, now, log });
+  const branchNames = new BranchNames({ settings, dataDir: config.dataDir, log, kindOf: (id) => ticketKinds.kindOf(id) });
+  const staleBranch = new StaleBranch({ ci, settings, dataDir: config.dataDir, log, now });
+  const quality = new QualityScorecard({ store: new QualityStore({ dataDir: config.dataDir, log, now }), settings, scm, now, log });
+  const pullRequests = new PullRequests({ owners, uow, workflow, scm, config, log, quality, reportError: (error, source) => reportError(error, source), ci, review, conflicts, stale: staleBranch, stats: reviewStats, prGroups });
   // `decisions.record`/`decisions.path` je Projekt: gehen im claim an den Worker (Entscheidung 0021, Baustein B)
   const decisionsRecordDef = REGISTRY.find((e): e is BoolSettingDef => e.key === "decisions.record" && e.type === "bool");
   const decisionsPathDef = REGISTRY.find((e): e is StringSettingDef => e.key === "decisions.path" && e.type === "string");
@@ -480,6 +563,8 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   // `agent.model.<rolle>`/`agent.effort.<rolle>`: Projekt vor global; leer = weggelassen (Entscheidung: Vorrang im Worker, QUINE_MODEL/QUINE_EFFORT danach)
   const runAgents = new RunAgentStore({ dataDir: config.dataDir, log });
   await runAgents.load();
+  const runOverrides = new RunOverrideStore({ dataDir: config.dataDir, log, now });
+  await runOverrides.load();
   // Agentenmodell (Entscheidung 0036, Baustein A): Übernahme beim ersten Start, danach gilt der erste aktive Agent der Rolle;
   // ein leeres Feld fällt auf die alten Einstellungen zurück (Fallback, damit nichts still verloren geht).
   const agents = new AgentStore({ dataDir: config.dataDir, log });
@@ -517,7 +602,30 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   };
   const vault = new SecretsVault({ dataDir: config.dataDir, key: env["QUINE_SECRETS_KEY"], log, now: () => now() });
   if (env["QUINE_SECRETS_KEY"]) secretValues.push(env["QUINE_SECRETS_KEY"]);
+  const repos = new ReposStore({ dataDir: config.dataDir, log });
   const mcp = new McpStore({ dataDir: config.dataDir, vault, quineHosts: quineHostsOf(config.webPublicUrl, config.host), log });
+  const quineHosts = quineHostsOf(config.webPublicUrl, config.host);
+  if (config.smtp?.password) secretValues.push(config.smtp.password);
+  const notificationStore = new NotificationStore({ dataDir: config.dataDir, vault, quineHosts, log });
+  const notifications = new NotificationService({
+    ownersNote: (task) => owners.noteFor(task),
+    store: notificationStore,
+    vault,
+    getTask: (id) => storage.tasks.get(id),
+    getProject: (id) => storage.projects.get(id),
+    listProjects: async () => (await storage.projects?.list?.()) ?? [],
+    workers: () => settings.workerReports().map((w) => ({ workerId: w.workerId, reachable: w.reachable })),
+    allowedWorkers: (projectId) => settings.allowedWorkers(projectId),
+    webPublicUrl: config.webPublicUrl,
+    secrets: () => secretValues,
+    quineHosts,
+    smtp: config.smtp,
+    now,
+    log,
+    reportError: (error, source) => reportError(error, source),
+  });
+  bus.onAny((event) => void notifications.handle(event));
+  notifications.start();
   const mcpRuns = new McpRuns(mcp);
   const mcpTests = new McpTests({ store: mcp, now: () => now() });
   /** Skills der Sammlung, die die Regel nennt (`quine:` oder ohne Präfix und vorhanden); `all` meint nur das Repo */
@@ -530,16 +638,18 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     }
     return out.length > 0 ? { collection: out } : {};
   };
-  const agentOptions = (projectId: string, phase: Parameters<typeof roleForPhase>[0], kind?: RoleKind, index?: number): AgentOptions => {
+  const agentOptions = (projectId: string, phase: Parameters<typeof roleForPhase>[0], kind?: RoleKind, index?: number, onlyAgentId?: string): AgentOptions => {
     const role = roleForPhase(phase, kind);
     const active = agents.effectiveCached(projectId);
     const ofRole = (r: typeof role) => active.filter((a) => a.role === r && a.enabled);
-    // Prüfer: Nummer n des Jobs → n-ter aktiver Prüfer (sonst der erste); leere Liste bei CI-Reparatur/Konfliktlöser/Lernlauf = erster Developer
+    // Prüfer und (im Variantenmodus) Planer: Nummer n des Jobs → n-ter aktiver Agent der Rolle (sonst der erste); leere Liste bei CI-Reparatur/Konfliktlöser/Lernlauf = erster Developer
     let candidates = ofRole(role);
+    // Abweichung nur für diesen Lauf: genau dieser aktive Agent der Rolle (sonst leer, der Aufrufer behält den Standard)
+    if (onlyAgentId !== undefined) candidates = candidates.filter((a) => a.id === onlyAgentId);
     if (candidates.length === 0 && (role === "ci-fixer" || role === "conflict-resolver" || role === "learner")) candidates = ofRole("implementer");
     // Beantworter: ohne aktiven Agenten der Standard-Agent der Rolle, sofern er an ist
     if (role === "answerer" && candidates.length === 0) candidates = answererAgents(projectId);
-    const agent = role === "plan-critic" || role === "answerer" ? (candidates[index ?? 0] ?? candidates[0]) : candidates[0];
+    const agent = role === "plan-critic" || role === "answerer" || role === "planner" ? (candidates[index ?? 0] ?? candidates[0]) : candidates[0];
     const legacyRole = legacyRoleOf(agent?.role ?? role);
     const value = (key: string): string | undefined => {
       const def = REGISTRY.find((e) => e.key === key);
@@ -569,7 +679,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     };
   };
   const runUsage = new RunUsage({ dataDir: config.dataDir, now, log });
-  const reviewAgent = new ReviewAgent({ uow, settings, scm, dataDir: config.dataDir, now, log, learning: learningEvents });
+  const reviewAgent = new ReviewAgent({ uow, settings, scm, prGroups, dataDir: config.dataDir, now, log, learning: learningEvents, stats: reviewStats, runAgents, versions: () => ({ server: serverSha, workers: [...new Set(settings.workerReports().flatMap((w) => (w.buildSha ? [w.buildSha] : [])))] }) });
   const autoMerge = new AutoMerge({
     uow,
     ci,
@@ -584,9 +694,14 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     log,
     reportError: (error, source) => reportError(error, source),
     isLearningsPr: (projectId, prNumber) => learning.isLearningsPr(projectId, prNumber),
-    markMerged: (taskId, prNumber, reason) => pullRequests.recordMerged(taskId, prNumber, reason),
+    markMerged: (taskId, prNumber, reason, mergedHead) => pullRequests.recordMerged(taskId, prNumber, reason, mergedHead),
+    quality,
+    onReadyToMerge: (task, project, headSha) => void notifications.readyToMerge(task, project, headSha),
+    audit,
   });
   pullRequests.setAutoMerge(autoMerge);
+  // PR-Gruppe angehalten (Entscheidung 0039, Baustein B): „braucht dich“ als Benachrichtigung (Ereignis „bereit zum Merge/Mensch nötig“, je Grund einmal)
+  pullRequests.setGroupStopped((task, project, reason) => void notifications.readyToMerge(task, project, `gruppe-angehalten:${reason}`, reason));
   // Sicherungs-Branches quine-wip/* aufräumen (Entscheidung 0031): einmal kurz nach dem Start, dann alle 24 Stunden; nie blockierend
   const wipCleanup = new WipCleanup({ uow, settings, scm, now, log, reportError: (error, source) => reportError(error, source) });
   const runWipCleanup = (): void => void wipCleanup.run().catch((error: unknown) => reportError(error, "wip-cleanup"));
@@ -600,6 +715,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
       { name: "history", remove: (id) => history.deleteRun(id) },
       { name: "patch", remove: async (id) => { const had = (await patches.info(id)) !== null; await patches.delete(id); return had; } },
       { name: "agent", remove: (id) => runAgents.remove(id) },
+      { name: "artifacts", remove: (id) => artifacts.delete(id) },
     ],
     pruned,
     now,
@@ -607,12 +723,24 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     reportError: (error, source) => reportError(error, source),
   });
   const runRunRetention = (): void => void runRetention.run().catch((error: unknown) => reportError(error, "run-retention"));
+  // Audit-Log aufräumen (`audit.retentionDays`): einmal kurz nach dem Start, dann alle 24 Stunden
+  const auditRetention = new AuditRetention({ audit, settings, log });
+  const runAuditRetention = (): void => void auditRetention.run().catch((error: unknown) => reportError(error, "audit-retention"));
+  timers.push(setTimeout(runAuditRetention, AUDIT_RETENTION_DELAY_MS), setInterval(runAuditRetention, AUDIT_RETENTION_INTERVAL_MS));
   timers.push(setTimeout(runRunRetention, RUN_RETENTION_DELAY_MS), setInterval(runRunRetention, RUN_RETENTION_INTERVAL_MS));
   for (const t of timers) t.unref();
   // `project.paused`: Pausierte Projekte bekommen keine neuen Jobs (Scheduler und `WorkerService.claim`); alles andere läuft weiter.
   const pausedDef = REGISTRY.find((e): e is BoolSettingDef => e.key === "project.paused" && e.type === "bool");
   const isPaused = (projectId: string): boolean => (pausedDef ? settings.resolve(pausedDef, projectId).value : false);
   scheduler.setIsPaused(isPaused);
+  // `schedule.*`: außerhalb der Betriebszeit keine neuen Jobs der gewählten Phasen (Scheduler und `WorkerService.claim`).
+  scheduler.setIsClosed((projectId, kind) => isOutsideHours(settings.scheduleOf(projectId), kind, now()));
+  const outsideHours = (projectId: string, kind: JobKind): { next?: Date } | undefined => {
+    const config = settings.scheduleOf(projectId);
+    if (!isOutsideHours(config, kind, now())) return undefined;
+    const next = nextOpen(config.windows, config.timezone, now());
+    return next ? { next } : {};
+  };
   // Pause einzelner Aufgaben: server-eigene Datei, weil `Task`/`TaskStatus` im SDK nicht erweitert werden (inbox/2026-12-10-aufgabenpause-speicher.md)
   const taskPauses = new TaskPauseStore({ dataDir: config.dataDir, log, now });
   await taskPauses.load();
@@ -621,6 +749,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   const taskArchive = new TaskArchiveStore({ dataDir: config.dataDir, log, now });
   await taskArchive.load();
   await taskArchive.prune(async (id) => (await storage.tasks.get(id)) !== undefined);
+  await runOverrides.prune(async (id) => (await storage.tasks.get(id)) !== undefined).catch((error: unknown) => reportError(error, "run-override"));
   // Dateien je Lauf (run-agent.json, run-usage.json) begrenzen: einmal kurz nach dem Start, dann täglich
   const runStatePruner = new RunStatePruner({
     files: [
@@ -638,6 +767,12 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   timers.push(setTimeout(runRunStatePrune, RUN_STATE_PRUNE_DELAY_MS), setInterval(runRunStatePrune, RUN_STATE_PRUNE_INTERVAL_MS));
   for (const t of timers) t.unref();
   scheduler.setIsTaskPaused((id) => taskPauses.isPaused(id));
+  // Globale Pause: keine neuen Jobs, weder durch den Scheduler noch durch fällige Jobs (`WorkerService.claim`); laufende laufen fertig.
+  const systemPause = new SystemPauseStore({ dataDir: config.dataDir, log, now });
+  await systemPause.load();
+  scheduler.setIsSystemPaused(() => systemPause.isPaused());
+  const workerMetrics = new WorkerMetricsStore({ dataDir: config.dataDir, log, now });
+  await workerMetrics.load();
   const allowedWorkers = (projectId: string): string[] => settings.allowedWorkers(projectId);
   scheduler.setAllowedWorkers(allowedWorkers);
   // Planung mit Prüfern (Entscheidung 0029, Baustein C): Zustand in plan-review.json, Jobs der Phase plan-review
@@ -649,16 +784,55 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   bus.on("task.status", (event) => void clarifications.onStatus(event.taskId, event.status).catch((error: unknown) => reportError(error, "clarifications")));
   scheduler.setLearnerSource(learning);
   scheduler.setAnswererSource(clarifications);
-  const worker = new WorkerService({ uow, scheduler, planReviews, learning, clarifications, runUsage, paused: isPaused, allowedWorkers, taskPaused: (id) => taskPauses.isPaused(id), workflow, config, pullRequests, history, patches, ci, fixes: conflicts, decisions, agentOptions, runAgents, projectSkills, mcp, mcpRuns, review: reviewAgent, now, log });
+  // Mehrere Planer als Varianten (Entscheidung 0036, Baustein C): ab zwei aktiven Planern je Planer ein Plan, die Prüfer bewerten alle
+  const planVariants = new PlanVariants({
+    uow,
+    workflow,
+    reviews: planReviews,
+    clarifications,
+    planners: (projectId) => agents.effectiveCached(projectId).filter((a) => a.role === "planner" && a.enabled).map((a) => ({ id: a.id, name: a.name, focus: a.focus })),
+    dataDir: config.dataDir,
+    now,
+    log,
+  });
+  scheduler.setPlanVariantsSource(planVariants);
+  const previewReports = new PreviewReports({
+    listRuns: (taskId) => storage.runs.list({ taskId }),
+    artifacts,
+    scm,
+    webPublicUrl: config.webPublicUrl,
+    dataDir: config.dataDir,
+    vault,
+    loginSecretName: (projectId) => String(settings.resolve(REGISTRY.find((e) => e.key === "preview.loginSecret") as (typeof REGISTRY)[number], projectId).value),
+    agentCanSeeImages: (plugin) => pluginAdmin.capabilitiesOf(plugin)?.images === true,
+    log,
+  });
+  const worker = new WorkerService({ owners, uow, branchNames, ticketKinds, scheduler, planReviews, planVariants, learning, clarifications, runUsage, paused: isPaused, systemPaused: () => systemPause.isPaused(), outsideHours, allowedWorkers, taskPaused: (id) => taskPauses.isPaused(id), workflow, config, pullRequests, history, patches, artifacts, preview: previewReports, quality, ci, fixes: conflicts, decisions, agentOptions, runAgents, overrides: runOverrides, projectSkills, mcp, repos, prGroups, mcpRuns, review: reviewAgent, now, log });
   pullRequests.setWorker(worker);
   const ignoreLog = new DependencyIgnoreLog({ dataDir: config.dataDir, log });
-  const tasks = new TaskService({ uow, workflow, worker, scm, trackers, log, now, ignoreLog, pauses: taskPauses, archive: taskArchive, learning: learningEvents, autoTriage: options.autoTriage ?? true });
+  const tasks = new TaskService({ uow, workflow, worker, planReviews, scm, trackers, log, now, ignoreLog, pauses: taskPauses, archive: taskArchive, learning: learningEvents, stats: reviewStats, runOverrides, overrideAgentRole: (projectId, agentId) => agents.effectiveCached(projectId).find((a) => a.id === agentId && a.enabled)?.role, autoTriage: options.autoTriage ?? true });
   // `deps.planEarly`: Plant das Projekt schon vor den Abhängigkeiten? Der Scheduler und die Ticket-Annahme fragen dasselbe.
   const planEarlyDef = REGISTRY.find((e): e is BoolSettingDef => e.key === "deps.planEarly" && e.type === "bool");
   const planEarly = (projectId: string): boolean => (planEarlyDef ? settings.resolve(planEarlyDef, projectId).value : false);
   // Ticket-Logins an Benutzer binden (Entscheidung 0038, Baustein C): nur mit wirksamem auth-Plugin
-  const identities = auth && storage.auth ? new TicketIdentities({ store: storage.auth, access, log, ...(options.ticketIdentityProviders ? { providers: options.ticketIdentityProviders } : {}) }) : undefined;
-  const intake = new Intake({ ...(identities ? { identities } : {}), uow, tasks, workflow, planReviews, clarifications, cancelTask: (id, reason) => tasks.cancelTask(id, reason), trackers, bus, config, log, now, planEarly, ignoreLog, pauses: taskPauses, reportError: (error, source) => reportError(error, source) });
+  const identities = ticketIdentities = auth && storage.auth ? new TicketIdentities({ store: storage.auth, access, log, ...(options.ticketIdentityProviders ? { providers: options.ticketIdentityProviders } : {}) }) : undefined;
+  // Nativer Ticket-Status (Todo … Done) je Zustandswechsel; `tickets.syncStatus` je Projekt (Standard aus), Aufruf durch die Ticket-Annahme nach dem Label-Abgleich
+  const syncStatusDef = REGISTRY.find((e): e is ChoiceSettingDef => e.key === "tickets.syncStatus" && e.type === "choice");
+  const ticketStatusSync = new TicketStatusSync({
+    getTask: (id) => storage.tasks.get(id),
+    getProject: (id) => storage.projects.get(id),
+    enabled: (projectId) => (syncStatusDef ? settings.resolve(syncStatusDef, projectId).value === "on" : false),
+    trackers,
+    audit,
+    cache: new CapabilityCache({ log }),
+    isSuperseded: async (task) => {
+      if (task.source.externalId === undefined) return false;
+      const latest = latestTaskFor(await storage.tasks.list({ projectId: task.projectId }), task.source.externalId);
+      return latest !== undefined && latest.id !== task.id;
+    },
+    log,
+  });
+  const intake = new Intake({ owners, repos, prGroups, settings, audit, afterStatus: (id, status) => ticketStatusSync.handle(id, status), ...(identities ? { identities } : {}), uow, tasks, workflow, planReviews, clarifications, cancelTask: (id, reason) => tasks.cancelTask(id, reason), trackers, bus, config, log, now, planEarly, ignoreLog, pauses: taskPauses, stats: reviewStats, reportError: (error, source) => reportError(error, source) });
   // Kosten-Zusammenfassung am Ende einer Aufgabe (Entscheidung 0035, Baustein B); `usage.ticketSummary` je Projekt
   const ticketSummaryDef = REGISTRY.find((e): e is ChoiceSettingDef => e.key === "usage.ticketSummary" && e.type === "choice");
   const usageSummary = new UsageSummary({
@@ -697,6 +871,8 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     settings,
     agents,
     mcp,
+    repos,
+    notifications: notificationStore,
     skills: skillStore,
     plugins: pluginAdmin,
     history,
@@ -721,6 +897,8 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     settings,
     agents,
     mcp,
+    repos,
+    notifications: notificationStore,
     skills: skillStore,
     plugins: pluginAdmin,
     history,
@@ -753,8 +931,20 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   scheduler.setExternalBlocker((taskId, context) => intake.isExternallyBlocked(taskId, context));
   scheduler.setDependencySatisfied((taskId, dependencyId) => intake.isDependencyClosedCompleted(taskId, dependencyId));
   scheduler.setPlanEarly(planEarly);
+  // Nacharbeit an offenen PRs (anstehender Fix, Review) geht vor Planung und neuem Build; `scheduler.reserveForPrWork` hält Plätze dafür frei
+  const reserveDef = REGISTRY.find((e): e is IntSettingDef => e.key === "scheduler.reserveForPrWork" && e.type === "int");
+  scheduler.setPrWork(async (taskId) => (await ci.pendingFor(taskId)) !== undefined);
+  scheduler.setReserve(
+    (workerId) => {
+      // Nur eine frische Meldung zählt: eine ältere zeigt Kapazität/Belegung von früher und würde einen Worker aussperren, der Platz hat
+      const report = workerId === undefined ? undefined : settings.workerReports().find((w) => w.workerId === workerId && w.reachable && now().getTime() - Date.parse(w.reportedAt) < RESERVE_REPORT_FRESH_MS);
+      return report ? { capacity: report.effective["worker.concurrency"].value, busy: report.jobs.length } : undefined;
+    },
+    (projectId) => (reserveDef ? settings.resolve(reserveDef, projectId).value : 0),
+  );
   // Nach einem Neustart: Prüfrunden nachholen, die vollständig bewertet, aber nicht entschieden sind
   void planReviews.recover().catch((error: unknown) => reportError(error, "plan-review"));
+  void planVariants.recover().catch((error: unknown) => reportError(error, "plan-variants"));
 
   return {
     config,
@@ -775,15 +965,24 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     ci,
     flaky,
     learningEvents,
+    reviewStats,
     learning,
     ignoreLog,
     taskPauses,
+    systemPause,
+    workerMetrics,
     taskArchive,
+    ticketKinds,
     now,
     runAgents,
+    runOverrides,
     agents,
     vault,
     mcp,
+    repos,
+    notificationStore,
+    notifications,
+    owners,
     mcpRuns,
     mcpTests,
     projectSkills,
@@ -796,16 +995,23 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     history,
     pruned,
     runRetention,
+    audit,
     patches,
+    artifacts,
     reviewAgent,
     runUsage,
     planReviews,
+    planVariants,
     autoMerge,
+    prGroups,
+    quality,
+    changes: new ReviewChanges({ storage: uow.read, scm, reviewAgent, patches, autoMerge, group: (task) => prGroups.refs(task), mergedRepos: async (task) => new Set((await prGroups.get(task))?.merged.map((m) => m.repoId) ?? []), mergeHooks: pullRequests.groupHooks(), log }),
     staleBranch,
     buildSha: serverSha,
     updateCheck,
     ...(auth ? { auth } : {}),
     ...(apiTokens ? { apiTokens } : {}),
+    ...(savedViews ? { savedViews } : {}),
     projectRoles,
     access,
     secrets: () => secretValues,
@@ -827,11 +1033,14 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
       if (closed) return;
       closed = true;
       for (const t of timers) clearInterval(t);
+      notifications.close();
       await importer.stop();
       await pullRequests.stop();
       clarifications.stop();
       await intake.stop();
       await history.flush();
+      await branchNames.flush();
+      await ticketKinds.flush();
       const closable = storage as StorageProvider & { close?: () => void };
       closable.close?.();
     },

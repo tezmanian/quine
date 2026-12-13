@@ -112,13 +112,13 @@ async function dbDump(h: Harness): Promise<string> {
   return JSON.stringify({ projects: await q.projects.list(), tasks: await q.tasks.list(), plans: await q.plans.list(), runs: await q.runs.list(), users: await q.auth?.users.list(), identities: await q.auth?.identities.list() });
 }
 
-/** Alle Dateien im Datenordner (relativ) mit Inhalt, außer `imports/` und der Datenbank. */
+/** Alle Dateien im Datenordner (relativ) mit Inhalt, außer `imports/`, dem Audit-Log (es schreibt jeden Aufruf mit) und der Datenbank. */
 function fileDump(dir: string): Record<string, string> {
   const out: Record<string, string> = {};
   const walk = (d: string): void => {
     for (const name of readdirSync(d)) {
       const full = join(d, name);
-      if (full === join(dir, "imports") || name === "quine.db") continue;
+      if (full === join(dir, "imports") || full === join(dir, "audit") || name === "quine.db") continue;
       if (statSync(full).isDirectory()) walk(full);
       else out[full.slice(dir.length)] = readFileSync(full).toString("base64");
     }

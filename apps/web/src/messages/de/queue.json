@@ -8,6 +8,7 @@
     "colSlots": "Plätze",
     "colBusy": "Belegt durch",
     "slots": "{busy} von {capacity} belegt",
+    "slotsShrinking": "{busy} von {capacity} belegt (wird abgebaut)",
     "idle": "frei",
     "unreachable": "nicht erreichbar",
     "running": "Laufend",
@@ -20,6 +21,7 @@
     "colReason": "Grund",
     "priority": "Prio {priority}",
     "startable": "startet, sobald ein Worker abholt",
+    "prWork": "Nacharbeit",
     "waitLabel": "Wartet:",
     "kind": {
       "plan": "plant",
@@ -31,6 +33,10 @@
     "reason": {
       "paused-project": "Das Projekt ist pausiert.",
       "paused-task": "Die Aufgabe ist pausiert.",
+      "outside-hours-plan": "Außerhalb der Betriebszeit (Planung).",
+      "outside-hours-plan-next": "Außerhalb der Betriebszeit (Planung), nächstes Fenster {next}.",
+      "outside-hours-build": "Außerhalb der Betriebszeit (Bau).",
+      "outside-hours-build-next": "Außerhalb der Betriebszeit (Bau), nächstes Fenster {next}.",
       "worker-not-assigned": "Kein zugewiesener Worker erreichbar (erlaubt: {workers}).",
       "project-limit": "Das Projekt hat sein Limit gleichzeitiger Läufe erreicht ({running} von {max}).",
       "agent-limit": "Limit des Agenten erreicht.",
@@ -38,7 +44,13 @@
       "dependency-open": "Wartet auf Abhängigkeit: {dependencies}.",
       "external-blocker": "Wartet auf offene Blocker im Ticket: {blockers}.",
       "no-worker": "Kein Worker erreichbar.",
-      "no-worker-free": "Kein Worker frei: {workers}."
+      "behind-priority": "Wartet hinter {count} Aufgabe(n) mit Vorrang: {ahead}.",
+      "slots-busy": "Alle Plätze belegt: {workers}.",
+      "slots-reserved": "Der letzte Platz ist für Nacharbeit an offenen Pull Requests reserviert ({reserved}).",
+      "unknown": "Unbekannter Grund ({code}).",
+      "paused-system": "Das System ist pausiert (keine neuen Jobs).",
+      "planner-variants": "Planer {number} von {of} plant.",
+      "variants-review": "Die Varianten der Planer werden bewertet."
     }
   }
 }

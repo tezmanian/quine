@@ -132,3 +132,12 @@ describe("can()/useCan mit Projekt (Entscheidung 0038)", () => {
     expect(render(me, createElement(ProjectScope, { projectId: "p2", children: createElement(Probe, { action: "decidePlan", projectId: "p1" }) }))).toContain("ja");
   });
 });
+
+describe("configureMcp ist eine globale Admin-Aktion", () => {
+  it("gilt auch mit Projekt-ID nach den globalen Rechten, nicht nach der Projektrolle", () => {
+    const admin = { actions: { configureMcp: true }, projects: { p1: { role: "maintainer" as const, rights: [], actions: {} } } };
+    expect(can(admin, "configureMcp", "p1")).toBe(true);
+    const maintainer = { actions: {}, projects: { p1: { role: "maintainer" as const, rights: [], actions: { configureMcp: true } } } };
+    expect(can(maintainer, "configureMcp", "p1")).toBe(false);
+  });
+});

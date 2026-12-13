@@ -4,7 +4,7 @@
  */
 export { prepareWorker, StartupError, type PreparedWorker, type StartOptions } from "./startup.js";
 export { Worker, type WorkerDeps } from "./worker.js";
-export { JobRun, branchFor, type JobDeps, type JobOutcome } from "./job.js";
+export { JobRun, branchFor, branchOfClaim, type JobDeps, type JobOutcome } from "./job.js";
 export { ServerApi, HttpError, NetworkError, isTransient, type ClaimResponse, type ClaimResult, type FixInfo, type CiFixInfo, type ConflictFixInfo, type FixOutcome, type ReviewFinding, type ReviewChecked, type ReviewReport } from "./api.js";
 export { WorkerSettings, fixedSettings, DEFAULT_AGENT_TIMEOUT_MS, DEFAULT_SNAPSHOT_INTERVAL_MS, SETTINGS_POLL_MS, MAX_UI_CONCURRENCY, type SettingsBase, type SettingsReader, type SettingSource, type ChecksSettings, type ChecksMode, type PromptSettings, parsePrompts, type SkillSettings, type SkillRule, parseSkills, parseSkillRule } from "./settings.js";
 export { EventSender, type CancelReason } from "./sender.js";
@@ -18,3 +18,4 @@ export { createPatch, runGitBuffer, type PatchResult, type CreatePatchInput, typ
 export { commitAndPush, assertCloneConfig, excludeWorkDir, baseGitEnv, secretsOf, scrubSecrets, runGit, PushError, PushRejectedError, SAFE_GIT_ARGS, type GitRunner, type GitResult, type CommitAndPushInput } from "./push.js";
 export { buildKnownSecrets, authSecrets, findSecret, mergeSecrets, MIN_SECRET_LENGTH, type NamedSecret, type BuildKnownSecretsInput } from "./secrets.js";
 export { readEnvFile, parseEnv } from "./env.js";
+export { HostStats, type HostReport, type HostOs } from "./host-stats.js";

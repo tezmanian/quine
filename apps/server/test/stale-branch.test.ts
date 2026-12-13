@@ -1,3 +1,5 @@
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { CheckRun } from "@quine/plugin-sdk";
 import { pushResult, setup, type Harness } from "./helpers.js";
@@ -14,7 +16,8 @@ const set = async (h: Harness, projectId: string, values: Record<string, unknown
 
 /** Aufgabe in `in-review` mit PR; `merge.auto` aus (Nachziehen läuft auch ohne). */
 async function ready(over: Record<string, unknown> = {}, opts: { staleness?: boolean } = { staleness: true }) {
-  const h = await setup({ scmWithMerge: true, ...(opts.staleness === false ? {} : { scmWithStaleness: true }) });
+  const clock = { at: Date.parse("2026-12-12T22:00:00Z") };
+  const h = await setup({ scmWithMerge: true, now: () => new Date(clock.at), ...(opts.staleness === false ? {} : { scmWithStaleness: true }) });
   const p = await h.project({ automation: "autopilot" });
   await set(h, p.id, { "review.agent": "advise", "conflicts.autoResolve": false, ...over });
   const t = await h.task(p.id, { title: "Login bauen" });
@@ -26,8 +29,19 @@ async function ready(over: Record<string, unknown> = {}, opts: { staleness?: boo
   h.scm.mergeable ??= {};
   h.scm.mergeable[pr] = true;
   h.scm.files![pr] = ["src/a.ts"];
-  return { h, p, t, pr };
+  return { h, p, t, pr, clock };
 }
+
+/** Nachgezogen: der Lauf ist durch, neuer Kopf SHA2, main ist drin */
+async function pulled(c: Awaited<ReturnType<typeof ready>>) {
+  c.h.scm.behind![c.pr] = 1;
+  c.h.scm.mainFiles![c.pr] = ["src/a.ts"];
+  await poll(c.h);
+  const claim = await c.h.claim({ kinds: ["build"] });
+  await c.h.worker(`/jobs/${claim?.job.id}/complete`, { lockToken: claim?.job.lockToken, result: pushResult(c.t.id, { push: { branch: `quine/${c.t.id}`, commit: SHA2 } }) });
+  c.h.scm.behind![c.pr] = 0;
+}
+const notes = (h: Harness) => h.scm.calls.filter((x) => x["method"] === "comment" && String(x["body"]).includes("Keine Checks für Commit"));
 
 describe("StaleBranch", () => {
   it("veraltet (Überschneidung): genau ein Nachzieh-Job, auch bei mehreren Runden, auch ohne merge.auto", async () => {
@@ -56,6 +70,57 @@ describe("StaleBranch", () => {
     await poll(c.h);
     expect((await c.h.getTask(c.t.id)).stale).toEqual({ state: "waiting-ci" });
     c.h.scm.checks![c.pr] = { headSha: SHA2, runs: [green(9)] };
+    await poll(c.h);
+    expect((await c.h.getTask(c.t.id)).stale).toBeUndefined();
+  });
+
+  it("nachgezogen, danach Konflikt (dirty) ohne Checks: kein waiting-ci, Konflikt-Job wird vergeben", async () => {
+    const c = await ready({ "conflicts.autoResolve": true });
+    await pulled(c);
+    c.h.scm.checks![c.pr] = { headSha: SHA2, runs: [] };
+    c.h.scm.mergeable![c.pr] = false;
+    await poll(c.h);
+    expect((await c.h.getTask(c.t.id)).stale).not.toEqual({ state: "waiting-ci" });
+    expect((await c.h.claim({ kinds: ["build"] }))?.fix).toMatchObject({ kind: "conflict", headSha: SHA2, attempt: 2 });
+    await poll(c.h);
+    expect(await c.h.claim({ kinds: ["build"] })).toBeUndefined();
+  });
+
+  it("veraltet und Konflikt zugleich: nur ein Job (Conflicts), kein zweiter vom Stale-Pfad", async () => {
+    const c = await ready({ "conflicts.autoResolve": true });
+    c.h.scm.behind![c.pr] = 1;
+    c.h.scm.mainFiles![c.pr] = ["src/a.ts"];
+    c.h.scm.mergeable![c.pr] = false;
+    await poll(c.h);
+    expect((await c.h.claim({ kinds: ["build"] }))?.fix).toMatchObject({ kind: "conflict", attempt: 1 });
+    await poll(c.h);
+    expect(await c.h.claim({ kinds: ["build"] })).toBeUndefined();
+  });
+
+  it("nachgezogen, keine Checks: vor der Frist waiting-ci, danach einmaliger Hinweis statt Warten", async () => {
+    const c = await ready();
+    await pulled(c);
+    c.h.scm.checks![c.pr] = { headSha: SHA2, runs: [] };
+    await poll(c.h);
+    expect((await c.h.getTask(c.t.id)).stale).toEqual({ state: "waiting-ci" });
+    c.clock.at += 29 * 60_000;
+    await poll(c.h);
+    expect((await c.h.getTask(c.t.id)).stale).toEqual({ state: "waiting-ci" });
+    expect(notes(c.h)).toHaveLength(0);
+    c.clock.at += 2 * 60_000;
+    await poll(c.h);
+    expect((await c.h.getTask(c.t.id)).stale).toBeUndefined();
+    expect(notes(c.h)).toHaveLength(1);
+    await poll(c.h);
+    await poll(c.h);
+    expect(notes(c.h)).toHaveLength(1);
+  });
+
+  it("bestehende stale-branch.json ohne neue Felder bleibt lesbar", async () => {
+    const c = await ready();
+    const file = join(c.h.dataDir, "stale-branch.json");
+    writeFileSync(file, JSON.stringify({ tasks: { [c.t.id]: { heads: [SHA1], from: SHA1 } } }));
+    c.h.scm.behind![c.pr] = 0;
     await poll(c.h);
     expect((await c.h.getTask(c.t.id)).stale).toBeUndefined();
   });

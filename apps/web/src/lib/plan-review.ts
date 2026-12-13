@@ -1,4 +1,4 @@
-import type { PlanReviewEntry, PlanReviewView } from "./types";
+import type { PlanReviewEntry, PlanReviewView, PlanVariant } from "./types";
 
 /**
  * Planung mit Prüfern (Entscheidung 0029, Baustein C): Hilfen für die Anzeige. Alles rein, damit es ohne Browser testbar ist.
@@ -33,3 +33,21 @@ export function reviewsByRound(view: PlanReviewView): { round: number; entries: 
 export function entryPassed(entry: PlanReviewEntry, threshold: number): boolean {
   return entry.score !== undefined && entry.score >= threshold && !entry.requiresHuman && !entry.findings.some((f) => f.severity === "important");
 }
+
+// ---- Mehrere Planer als Varianten (Entscheidung 0036, Baustein C)
+
+/** Hat die Aufgabe mehrere Varianten (mehrere Planer)? */
+export const hasVariants = (view: PlanReviewView | undefined): view is PlanReviewView & { variants: PlanVariant[] } => (view?.variants?.length ?? 0) > 0;
+
+/** Varianten nach Rang (ohne Rang nach Nummer des Planers) */
+export function rankedVariants(view: PlanReviewView): PlanVariant[] {
+  return [...(view.variants ?? [])].sort((a, b) => (a.rank ?? Number.MAX_SAFE_INTEGER) - (b.rank ?? Number.MAX_SAFE_INTEGER) || a.number - b.number);
+}
+
+/** Bewertungen der Prüfer für eine Variante (je Prüfer die jüngste Runde, nach Prüfer sortiert) */
+export function entriesOfVariant(view: PlanReviewView, variant: number): PlanReviewEntry[] {
+  return view.reviews.filter((r) => (r.variant ?? 0) === variant).sort((a, b) => a.critic - b.critic || a.round - b.round);
+}
+
+/** Darf eine andere Variante freigegeben werden? Nur solange der offene Plan unentschieden ist und die Aufgabe auf die Freigabe wartet. */
+export const canChooseVariant = (status: string, planDecided: boolean): boolean => status === "awaiting-approval" && !planDecided;

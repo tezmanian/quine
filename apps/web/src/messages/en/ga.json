@@ -20,7 +20,23 @@
       "rejectMissing": "A reason is required when rejecting: it helps the next plan.",
       "approve": "Approve",
       "reject": "Reject",
-      "viaTicket": "Also possible in the ticket: label quine:approve"
+      "viaTicket": "Also possible in the ticket: label quine:approve",
+      "compare": "Compare with plan {number}",
+      "compareNone": "No changes compared with the previous plan.",
+      "compareUnchanged": "unchanged",
+      "compareCounts": "+{added} / −{removed}",
+      "compareSection": {
+        "summary": "Summary",
+        "steps": "Steps",
+        "files": "Affected files",
+        "tests": "Tests",
+        "risks": "Risks"
+      },
+      "compareKind": {
+        "same": "unchanged",
+        "added": "added",
+        "removed": "removed"
+      }
     },
     "controls": {
       "requestChanges": "Request changes",
@@ -30,7 +46,15 @@
       "retry": "Try again",
       "cancel": "Cancel task",
       "ignoreDependency": "Ignore dependency",
-      "ignoreHint": "Only changes Quine, not the ticket. Alternatively close the blocker's ticket as completed."
+      "ignoreHint": "Only changes Quine, not the ticket. Alternatively close the blocker's ticket as completed.",
+      "overrideTitle": "For this run only",
+      "overrideHint": "Applies to the next run only, not permanently. Leave empty to use the agent's settings.",
+      "overrideAgent": "Different agent",
+      "overrideAgentDefault": "Default agent",
+      "overrideModel": "Different model",
+      "overrideModelPlaceholder": "e.g. opus",
+      "overrideEffort": "Different effort",
+      "overrideEffortDefault": "Default"
     },
     "stages": {
       "aria": "Task stages from intake to merge",
@@ -82,6 +106,16 @@
     },
     "log": {
       "download": "Download log"
+    },
+    "artifacts": {
+      "title": "Artifacts",
+      "summary": "({count} files, {size})",
+      "zip": "Download all as ZIP",
+      "downloadShort": "Artifacts (ZIP)",
+      "deleted": "Artifacts deleted (retention)",
+      "loading": "Loading …",
+      "loadFailed": "The list could not be loaded.",
+      "downloadOnly": "download only"
     },
     "patch": {
       "downloadShort": "Download patch",
@@ -173,7 +207,10 @@
       "truncated": "The history is truncated (server size limit reached).",
       "historyDeleted": "History deleted (retention): the log of this run was removed after the retention period.",
       "agent": "Model: {model} · Effort: {effort}",
-      "agentDefault": "agent default"
+      "agentDefault": "agent default",
+      "overridden": "overridden",
+      "overriddenFrom": "Default: {standard}",
+      "agentFull": "Agent: {agent} · Model: {model} · Effort: {effort}"
     },
     "sessionView": {
       "title": "Session",
@@ -240,6 +277,29 @@
       "accepted": "Accepted by the reviewers; a human approves.",
       "human": "Human needed because: {reasons}",
       "humanDefault": "automatic approval not possible"
+    },
+    "planVariants": {
+      "title": "Planner variants",
+      "intro": "{count} planners each wrote their own plan; the critics rated all of them. The best variant is the plan awaiting approval at the top.",
+      "collecting": "Planner {number} of {of} is planning",
+      "reviewing": "The variants are being rated",
+      "variant": "Variant {number}",
+      "rank": "Rank {rank}",
+      "planner": "Planner: {name}",
+      "plannerFocus": "Planner: {name} ({focus})",
+      "score": "avg. {score} points",
+      "unrated": "not rated",
+      "passed": "passed by all critics",
+      "notPassed": "not passed by all",
+      "chosen": "up for approval",
+      "content": "Show plan content",
+      "critics": "Ratings",
+      "noReviews": "no ratings",
+      "approve": "Approve this variant",
+      "confirm": "Approve this variant instead of the best one? The open plan is rejected as “other variant chosen”.",
+      "compareToggle": "Side by side",
+      "compareBase": "Base:",
+      "compareIsBase": "Base of the comparison"
     }
   }
 }

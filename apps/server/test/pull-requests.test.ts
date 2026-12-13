@@ -1,8 +1,10 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Run, Task } from "@quine/plugin-sdk";
 import type { PullRequestRef } from "../src/pull-requests.js";
+import { QualityStore } from "../src/quality-store.js";
+import { silentLogger } from "../src/log.js";
 import { TOKEN, ofType, pushResult, setup, sleep, tempDir, transitions, type Harness } from "./helpers.js";
 
 type ErrorReply = { error: { code: string; message: string; details?: unknown } };
@@ -207,6 +209,24 @@ describe("Abfrage der Pull Requests", () => {
     expect(transitions(h.events, ids[0] as string).at(-1)).toBe("merged→done");
     expect(transitions(h.events, ids[1] as string).at(-1)).toBe("pr-closed→cancelled");
     expect(ofType(h.events, "task.status").filter((e) => e.taskId === ids[2]).at(-1)?.status).toBe("in-review");
+  });
+
+  it("beobachteter Merge (ohne Kopf) schreibt die Basis aus dem jüngsten Ergebnis fort; Scorecard aus: nichts", async () => {
+    for (const on of [true, false]) {
+      const h = await setup();
+      const t = await inReview(h);
+      if (on) expect((await h.api("PATCH", `/api/projects/${t.projectId}/settings`, { "quality.scorecard": true })).status).toBe(200);
+      const info = { taskId: t.id, projectId: t.projectId };
+      const head = "a".repeat(40);
+      if (on) await h.quine.quality.accept(info, { headSha: head, checks: [{ id: "lint", state: "ok", value: 3 }] });
+      h.scm.prStates[1] = "merged";
+      await h.quine.pullRequests.pollOnce();
+      expect((await h.getTask(t.id)).status).toBe("done");
+      const store = new QualityStore({ dataDir: h.dataDir, log: silentLogger, now: () => new Date() });
+      const base = await store.latestBaseline(t.projectId);
+      if (on) expect(base).toMatchObject({ sha: head, measures: [{ id: "lint", value: 3 }] });
+      else expect(base).toBeUndefined();
+    }
   });
 
   it("ein Fehler beim Abfragen (Hoster nicht erreichbar) lässt die Aufgabe stehen; die nächste Runde klappt", async () => {
@@ -476,5 +496,56 @@ describe("Abfrage: PR endet, während die Aufgabe nach einem Änderungswunsch wi
     expect(r.status).toBe(409);
     expect(opens()).toBe(before);
     expect((await h.getTask(t.id)).status).toBe("done");
+  });
+});
+
+describe("Kennzahl „übersehen“: Verdrahtung", () => {
+  async function inReviewTask(h: Harness) {
+    const { t, claim } = await building(h);
+    await complete(h, claim, pushResult(t.id));
+    return t;
+  }
+
+  it("Merge ruft noteMerged mit Aufgabe und PR-Nummer; Schließen ohne Merge nicht", async () => {
+    const h = await setup();
+    const spy = vi.spyOn(h.quine.reviewStats, "noteMerged");
+    const a = await inReviewTask(h);
+    const b = await inReviewTask(h);
+    h.scm.prStates[2] = "closed";
+    await h.quine.pullRequests.pollOnce();
+    expect(spy).not.toHaveBeenCalled();
+    h.scm.prStates[1] = "merged";
+    await h.quine.pullRequests.pollOnce();
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(spy.mock.calls[0]?.slice(0, 2)).toEqual([a.id, 1]);
+    expect(b.id).not.toBe(a.id);
+  });
+
+  it.each([
+    ["review-agent", "vom Agenten", false],
+    ["fix", "Reparatur", false],
+    [undefined, "Bitte ändern", true],
+    ["review", "aus dem PR-Review", true],
+  ] as const)("requestChanges (Quelle %s, Kommentar %s): noteHumanChanges aufgerufen = %s", async (source, comment, called) => {
+    const h = await setup();
+    const spy = vi.spyOn(h.quine.reviewStats, "noteHumanChanges");
+    const t = await inReviewTask(h);
+    await h.quine.tasks.requestChanges(t.id, comment, source);
+    if (called) expect(spy).toHaveBeenCalledWith(t.id, comment);
+    else expect(spy).not.toHaveBeenCalled();
+  });
+});
+
+describe("Abfrage: mergeable wird durchgereicht", () => {
+  it("PR mit Konflikt (mergeable=false) und ohne Checks ⇒ Konflikt-Job wird vergeben, nicht auf CI gewartet", async () => {
+    const h = await setup({ scmWithChecks: true });
+    const { t, claim } = await building(h);
+    const r = await complete(h, claim, pushResult(t.id, { summary: "fertig" }));
+    const pr = r.json.pullRequest?.number ?? 0;
+    (h.scm.checks ??= {})[pr] = { headSha: "1".repeat(40), runs: [] };
+    (h.scm.mergeable ??= {})[pr] = false;
+    await h.quine.pullRequests.pollOnce();
+    const next = await h.claim({ kinds: ["build"] });
+    expect(next?.fix).toMatchObject({ kind: "conflict", headSha: "1".repeat(40) });
   });
 });

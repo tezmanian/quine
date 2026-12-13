@@ -4,6 +4,7 @@
   "extensionPoint": "sandbox",
   "displayName": "Docker-Sandbox",
   "description": "Ein Container je Lauf mit eigenem Klon des Repos und Egress-Proxy mit Host-Allowlist",
+  "capabilities": { "multiRepoMounts": true },
   "permissions": {
     "spawn": ["docker", "git"],
     "filesystem": "workspace"

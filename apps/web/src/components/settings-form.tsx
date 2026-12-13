@@ -1,7 +1,7 @@
 "use client";
 
-import { useActionState, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { saveProjectSettingsAction, saveSettingsAction } from "@/app/actions";
+import { useActionState, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { previewBranchAction, saveProjectSettingsAction, saveSettingsAction } from "@/app/actions";
 import { Badge } from "@/components/ui/badge";
 import { useCan } from "@/components/current-user";
 import { NoPermission } from "@/components/no-permission";
@@ -56,6 +56,40 @@ function MultilineInput({ id, name, defaultValue, maxLength }: { id: string; nam
   );
 }
 
+/** Zeit nach der letzten Eingabe, bis die Vorschau angefragt wird */
+export const PREVIEW_DELAY_MS = 400;
+
+/** Textfeld der Branch-Vorlage mit entprellter Vorschau (Beispiel-Ticket, Auswertung auf dem Server) und Fehleranzeige */
+function TemplateInput({ id, name, defaultValue, describedBy, projectId }: { id: string; name: string; defaultValue: string; describedBy: string; projectId: string | undefined }) {
+  const t = useT();
+  const [value, setValue] = useState(defaultValue);
+  const [preview, setPreview] = useState<{ ok: boolean; text: string } | undefined>(undefined);
+  useEffect(() => {
+    if (projectId === undefined) return;
+    let current = true;
+    const timer = setTimeout(() => {
+      // Leer = Standard: der Server rechnet mit dem Standard-Template
+      void previewBranchAction(projectId, value.trim() === "" ? "{{ task.id }}" : value).then((r) => {
+        if (current) setPreview(r.ok ? { ok: true, text: r.branch ?? "" } : { ok: false, text: r.error ?? "" });
+      });
+    }, PREVIEW_DELAY_MS);
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+  }, [value, projectId]);
+  return (
+    <div className="w-full space-y-1">
+      <Input id={id} name={name} type="text" defaultValue={defaultValue} placeholder={t("settings.notSet")} onChange={(e) => setValue(e.target.value)} aria-describedby={describedBy} className="font-mono text-xs" />
+      {preview && (
+        <p className={`text-xs ${preview.ok ? "text-muted-foreground" : "text-red-700"}`} data-testid={`branch-preview-${name}`} role={preview.ok ? undefined : "alert"}>
+          {preview.ok ? t("settings.branchPreview.example", { branch: preview.text }) : t("settings.branchPreview.error", { error: preview.text })}
+        </p>
+      )}
+    </div>
+  );
+}
+
 /** Wohin das Formular speichert: die globale Seite oder ein Projekt (dieselbe Komponente, Entscheidung 0021 A). */
 export type SettingsTarget = { kind: "global" } | { kind: "project"; projectId: string };
 
@@ -69,7 +103,7 @@ function ResetButton({ row }: { row: SettingRow }) {
   );
 }
 
-function Row({ row, fieldErrors }: { row: SettingRow; fieldErrors: Record<string, string> }) {
+function Row({ row, fieldErrors, projectId }: { row: SettingRow; fieldErrors: Record<string, string>; projectId?: string | undefined }) {
   const t = useT();
   const name = row.key;
   const id = `setting-${name}`;
@@ -112,6 +146,8 @@ function Row({ row, fieldErrors }: { row: SettingRow; fieldErrors: Record<string
             </NativeSelect>
           ) : row.type === "string" && row.format === "worker-list" ? (
             <WorkerPicker id={id} name={name} defaultValue={row.value} known={row.knownWorkers ?? []} />
+          ) : row.type === "string" && row.format === "liquid-template" ? (
+            <TemplateInput id={id} name={name} defaultValue={row.value} describedBy={describedBy} projectId={projectId} />
           ) : row.type === "string" && row.multiline ? (
             <MultilineInput id={id} name={name} defaultValue={row.value} maxLength={row.maxLength} />
           ) : (
@@ -196,7 +232,7 @@ export function SettingsForm({ sections, target, after, afterNav = [], version }
               {section.extra}
               {section.id === "planning" && <PlanningLimit critics={section.rows.find((r) => r.key === "planning.critics")?.value ?? ""} maxRounds={section.rows.find((r) => r.key === "planning.maxRounds")?.value ?? ""} />}
               {section.rows.map((row) => (
-                <Row key={row.key} row={row} fieldErrors={fieldErrors} />
+                <Row key={row.key} row={row} fieldErrors={fieldErrors} projectId={target.kind === "project" ? target.projectId : undefined} />
               ))}
             </SectionCard>
           ))}

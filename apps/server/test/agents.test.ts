@@ -41,6 +41,18 @@ describe("Schema und Grenzen", () => {
     expect(checkLimits([...base().slice(0, 2), make({ id: "a", focus: "Code" }), make({ id: "b", focus: "Sicherheit" })], { reviewEnabled: true })).toEqual([]);
     expect(checkLimits([...base().slice(0, 2), make({ id: "a", focus: "Code" }), make({ id: "b", focus: "code" })], { reviewEnabled: true }).join()).toContain("unterscheiden");
   });
+  it("mehrere aktive Planer (Varianten): Schwerpunkt Pflicht und verschieden; ein Planer ohne Schwerpunkt bleibt gültig", () => {
+    const planner = (id: string, over: Partial<Agent> = {}): Agent => ({ ...BUILTIN_DEFAULTS.planner, id, role: "planner", ...over });
+    const rest = base().slice(1);
+    expect(checkLimits([planner("planner"), ...rest], { reviewEnabled: true })).toEqual([]);
+    const missing = checkLimits([planner("planner"), planner("p2", { enabled: true }), ...rest], { reviewEnabled: true }).join();
+    expect(missing).toContain("planner");
+    expect(missing).toContain("Schwerpunkt");
+    expect(checkLimits([planner("planner", { focus: "Sicherheit" }), planner("p2", { focus: "Einfachheit", enabled: true }), ...rest], { reviewEnabled: true })).toEqual([]);
+    expect(checkLimits([planner("planner", { focus: "Tempo" }), planner("p2", { focus: "tempo", enabled: true }), ...rest], { reviewEnabled: true }).join()).toContain("unterscheiden");
+    // ein abgeschalteter zweiter Planer zählt nicht
+    expect(checkLimits([planner("planner"), planner("p2", { enabled: false }), ...rest], { reviewEnabled: true })).toEqual([]);
+  });
   it("Pflichtrollen; Reviewer nur bei review.agent ≠ off", () => {
     expect(checkLimits(base().slice(1), { reviewEnabled: true }).join()).toContain("planner");
     expect(checkLimits(base().slice(0, 2), { reviewEnabled: true }).join()).toContain("reviewer");

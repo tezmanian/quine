@@ -16,6 +16,14 @@
     "byStage": "By stage",
     "byModel": "By model",
     "topTasks": "Most expensive tasks",
+    "byRole": "By role",
+    "byAgent": "By agent",
+    "role": "Role",
+    "agent": "Agent",
+    "overridden": "of which overridden: {count}",
+    "overriddenHint": "Run with a different agent, model or effort for this run only",
+    "overriddenNote": "“Overridden” counts runs of the last 30 days started with a different agent, model or effort for that run only; the costs are attributed to the agent actually used.",
+    "unassigned": "{count} runs not attributed to an agent",
     "day": "Day",
     "stage": "Stage",
     "model": "Model",
@@ -30,5 +38,23 @@
       "review": "Review",
       "learner": "Learning run"
     }
+  },
+  "stageStats": {
+    "title": "Statistics per stage",
+    "description": "Finished runs per stage: count, success rate, typical duration (median and 90th percentile) and cost. Costs are estimates at API prices and only included where reported.",
+    "window": "Last {days} days",
+    "stage": "Stage",
+    "count": "Count",
+    "successRate": "Success rate",
+    "median": "Median",
+    "p90": "90th pct.",
+    "cost": "Cost",
+    "none": "–",
+    "incomplete": "incomplete",
+    "loadError": "The statistics could not be loaded.",
+    "empty": "No finished runs in this period.",
+    "flagLowSuccess": "Notable: low success rate",
+    "flagSlow": "Notable: unusually long duration",
+    "note": "Stages are flagged when the success rate is below 70 % or 15 points below the 30-day value, or when the duration varies widely or has grown (from 5 or 3 runs). Cancelled and paused runs are not counted."
   }
 }

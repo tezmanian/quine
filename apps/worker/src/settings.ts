@@ -2,9 +2,13 @@ import { randomBytes } from "node:crypto";
 import type { Logger } from "@quine/plugin-sdk";
 import type { NetCheckResult } from "./net-check.js";
 import type { DiskReport } from "./disk.js";
+import type { HostReport } from "./host-stats.js";
 import type { SweepStats } from "./janitor.js";
 import type { RunningJobInfo, ServerApi } from "./api.js";
 import { DEFAULT_PATTERN_MODE, parsePatternMode, type SecretPatternMode } from "./secrets.js";
+import { parseArtifactGlobs } from "./artifacts.js";
+import { DEFAULT_PREVIEW, parsePreviewSettings, type PreviewSettings } from "./preview.js";
+import { DEFAULT_QUALITY, parseQuality, type QualitySettings } from "./scorecard.js";
 
 /**
  * Einstellungen der Web-UI beim Worker (Entscheidung 0019, Baustein B).
@@ -51,6 +55,32 @@ export function parseChecks(values: Record<string, unknown>): ChecksSettings {
     command: typeof command === "string" && command.length <= MAX_CHECKS_COMMAND_LENGTH ? command : DEFAULT_CHECKS.command,
     maxRounds: isInt(rounds, 0, 3) ? rounds : DEFAULT_CHECKS.maxRounds,
     timeoutMs: isInt(minutes, 1, 120) ? minutes * 60_000 : DEFAULT_CHECKS.timeoutMs,
+  };
+}
+
+/** Tests im Review (`review.runTests`, `review.testCommand`, `review.testTimeoutMinutes`, je Projekt) */
+export type ReviewTestMode = "off" | "changed" | "custom";
+export interface ReviewTestSettings {
+  mode: ReviewTestMode;
+  /** Befehl bei `custom` (leer: wie `off`) */
+  command: string;
+  /** Zeitgrenze des Testlaufs in ms (die UI-Einstellung `review.testTimeoutMinutes` in Minuten) */
+  timeoutMs: number;
+}
+export const MAX_REVIEW_TEST_COMMAND_LENGTH = 1000;
+export const DEFAULT_REVIEW_TESTS: ReviewTestSettings = { mode: "off", command: "", timeoutMs: 10 * 60_000 };
+
+/** Werte prüfen (Grenzen wie im Register des Servers); Ungültiges wird zum Standard, `custom` ohne Befehl zu `off`. */
+export function parseReviewTests(values: Record<string, unknown>): ReviewTestSettings {
+  const mode = values["review.runTests"];
+  const command = values["review.testCommand"];
+  const minutes = values["review.testTimeoutMinutes"];
+  const cmd = typeof command === "string" && command.length <= MAX_REVIEW_TEST_COMMAND_LENGTH ? command : DEFAULT_REVIEW_TESTS.command;
+  const m: ReviewTestMode = mode === "changed" || mode === "custom" ? mode : "off";
+  return {
+    mode: m === "custom" && cmd.trim() === "" ? "off" : m,
+    command: cmd,
+    timeoutMs: isInt(minutes, 1, 120) ? minutes * 60_000 : DEFAULT_REVIEW_TESTS.timeoutMs,
   };
 }
 
@@ -191,12 +221,20 @@ export interface SettingsReader {
   checks(projectId: string): ChecksSettings;
   /** `sandbox.setup*` für ein Projekt (ohne Wert: Standard, keine Vorbereitung) */
   setup(projectId: string): SetupSettings;
+  /** `review.runTests` u. a. für ein Projekt (ohne Wert: Standard `off`) */
+  reviewTests(projectId: string): ReviewTestSettings;
   /** `prompts.*` für ein Projekt (ohne Wert: leer) */
   prompts(projectId: string): PromptSettings;
   /** `skills.*` für ein Projekt (ohne Wert: `all`) */
   skills(projectId: string): SkillSettings;
   /** `skills.paths` für ein Projekt (ohne Wert: `.claude/skills`, `.agents/skills`) */
   skillPaths?(projectId: string): string[];
+  /** `artifacts.paths` für ein Projekt (ohne Wert: keine Muster; ein ungültiger Wert ergibt keine Muster und `error`) */
+  artifactGlobs?(projectId: string): { globs: string[]; error?: string };
+  /** `preview.*` für ein Projekt (ohne Wert: aus) */
+  preview?(projectId: string): PreviewSettings;
+  /** `quality.*` für ein Projekt (ohne Wert: Scorecard aus) */
+  quality?(projectId: string): QualitySettings;
   /**
    * Aktuellen Stand holen; wirft nie. Mit `maxAgeMs` nur, wenn die letzte Abfrage länger her ist (für Plätze, die gerade
    * nichts abholen dürfen); ohne Angabe immer (vor jedem `claim`).
@@ -208,7 +246,7 @@ export interface SettingsReader {
 
 /** Feste Werte ohne Server-Abfrage (Standard, wenn kein `settings` übergeben wird). */
 export function fixedSettings(concurrency: number, timeoutMs: number = DEFAULT_AGENT_TIMEOUT_MS, snapshotIntervalMs = 0, patternMode: SecretPatternMode = DEFAULT_PATTERN_MODE): SettingsReader {
-  return { concurrency, timeoutMs, snapshotIntervalMs: () => snapshotIntervalMs, secretPatternMode: () => patternMode, checks: () => DEFAULT_CHECKS, setup: () => DEFAULT_SETUP, prompts: () => DEFAULT_PROMPTS, skills: () => DEFAULT_SKILLS, refresh: async () => undefined, start() {}, stop() {} };
+  return { concurrency, timeoutMs, snapshotIntervalMs: () => snapshotIntervalMs, secretPatternMode: () => patternMode, checks: () => DEFAULT_CHECKS, setup: () => DEFAULT_SETUP, reviewTests: () => DEFAULT_REVIEW_TESTS, prompts: () => DEFAULT_PROMPTS, skills: () => DEFAULT_SKILLS, refresh: async () => undefined, start() {}, stop() {} };
 }
 
 interface UiValues {
@@ -220,15 +258,19 @@ interface UiValues {
   patternModes: Record<string, SecretPatternMode>;
   checks: Record<string, ChecksSettings>;
   setup: Record<string, SetupSettings>;
+  reviewTests: Record<string, ReviewTestSettings>;
   prompts: Record<string, PromptSettings>;
   skills: Record<string, SkillSettings>;
   skillPaths: Record<string, string[]>;
+  artifactGlobs: Record<string, { globs: string[]; error?: string }>;
+  preview: Record<string, PreviewSettings>;
+  quality: Record<string, QualitySettings>;
 }
 
 const isInt = (v: unknown, min: number, max = Number.MAX_SAFE_INTEGER): v is number => typeof v === "number" && Number.isInteger(v) && v >= min && v <= max;
 
 export class WorkerSettings implements SettingsReader {
-  private ui: UiValues = { concurrency: null, timeoutMs: null, snapshotIntervalMs: null, projects: {}, patternModes: {}, checks: {}, setup: {}, prompts: {}, skills: {}, skillPaths: {} };
+  private ui: UiValues = { concurrency: null, timeoutMs: null, snapshotIntervalMs: null, projects: {}, patternModes: {}, checks: {}, setup: {}, reviewTests: {}, prompts: {}, skills: {}, skillPaths: {}, artifactGlobs: {}, preview: {}, quality: {} };
   private timer: NodeJS.Timeout | undefined;
   private inflight: Promise<void> | undefined;
   private failing = false;
@@ -258,6 +300,8 @@ export class WorkerSettings implements SettingsReader {
       mcpTest?: () => Promise<unknown>;
       /** Freier Platz (wird mit jeder Meldung als `disk` gesendet; ohne Angabe: nicht gemeldet) */
       disk?: () => Promise<DiskReport | undefined>;
+      /** Last des Rechners (wird mit jeder Meldung als `host` gesendet; ohne Angabe: nicht gemeldet) */
+      host?: () => Promise<HostReport | undefined>;
       /** Zähler des Aufräumens verwaister Sandboxes (`sandboxCleanup`) */
       cleanup?: () => SweepStats;
       /** Mindestabstand zweier Selbsttests in ms */
@@ -302,6 +346,11 @@ export class WorkerSettings implements SettingsReader {
     return this.ui.setup[projectId] ?? DEFAULT_SETUP;
   }
 
+  /** `review.runTests` u. a. des Projekts: Projektwerte, sonst Standard (aus) */
+  reviewTests(projectId: string): ReviewTestSettings {
+    return this.ui.reviewTests[projectId] ?? DEFAULT_REVIEW_TESTS;
+  }
+
   /** `prompts.*` des Projekts: Projektwerte, sonst leer */
   prompts(projectId: string): PromptSettings {
     return this.ui.prompts[projectId] ?? DEFAULT_PROMPTS;
@@ -310,6 +359,21 @@ export class WorkerSettings implements SettingsReader {
   /** `skills.paths` des Projekts: Projektwert, sonst Standard */
   skillPaths(projectId: string): string[] {
     return this.ui.skillPaths[projectId] ?? [...DEFAULT_SKILL_PATHS];
+  }
+
+  /** `preview.*` des Projekts: Projektwert, sonst aus */
+  preview(projectId: string): PreviewSettings {
+    return this.ui.preview[projectId] ?? DEFAULT_PREVIEW;
+  }
+
+  /** `artifacts.paths` des Projekts: Projektwert, sonst keine Muster */
+  artifactGlobs(projectId: string): { globs: string[]; error?: string } {
+    return this.ui.artifactGlobs[projectId] ?? { globs: [] };
+  }
+
+  /** `quality.*` des Projekts: Projektwerte, sonst aus */
+  quality(projectId: string): QualitySettings {
+    return this.ui.quality[projectId] ?? DEFAULT_QUALITY;
   }
 
   /** `skills.*` des Projekts: Projektwerte, sonst `all` */
@@ -374,11 +438,12 @@ export class WorkerSettings implements SettingsReader {
     this.lastAttemptAt = Date.now();
     try {
       const disk = await this.opts.disk?.().catch(() => undefined);
+      const host = await this.opts.host?.().catch(() => undefined);
       const reply = await api.settings(this.workerId, {
         "worker.concurrency": base.concurrency,
         "agent.timeoutMs": base.timeoutMs,
         "agent.maxTimeoutMs": base.maxTimeoutMs,
-      }, this.opts.running?.(), this.netResult, { ...(disk ? { disk } : {}), ...(this.opts.cleanup ? { sandboxCleanup: this.opts.cleanup() } : {}), ...(this.opts.buildSha ? { buildSha: this.opts.buildSha } : {}) });
+      }, this.opts.running?.(), this.netResult, { ...(disk ? { disk } : {}), ...(host && Object.keys(host).length > 0 ? { host } : {}), ...(this.opts.cleanup ? { sandboxCleanup: this.opts.cleanup() } : {}), ...(this.opts.buildSha ? { buildSha: this.opts.buildSha } : {}) });
       this.ui = this.parse(reply);
       // Hat die Web-UI den Test angefordert (neuer als das letzte Ergebnis), wird die Anforderung gemerkt und nachgeholt,
       // sobald kein Test läuft und der Mindestabstand abgelaufen ist. Jede Anforderung wird nur einmal ausgewertet;
@@ -411,18 +476,26 @@ export class WorkerSettings implements SettingsReader {
     const patternModes: Record<string, SecretPatternMode> = {};
     const checks: Record<string, ChecksSettings> = {};
     const setup: Record<string, SetupSettings> = {};
+    const reviewTests: Record<string, ReviewTestSettings> = {};
     const prompts: Record<string, PromptSettings> = {};
     const skills: Record<string, SkillSettings> = {};
     const skillPaths: Record<string, string[]> = {};
+    const artifactGlobs: Record<string, { globs: string[]; error?: string }> = {};
+    const preview: Record<string, PreviewSettings> = {};
+    const quality: Record<string, QualitySettings> = {};
     for (const [id, values] of Object.entries(reply.projects ?? {})) {
       const interval = values["snapshot.intervalMs"];
       if (isInt(interval, 0)) projects[id] = interval;
       if (values["secrets.patterns"] !== undefined) patternModes[id] = parsePatternMode(values["secrets.patterns"]);
       if (Object.keys(values).some((k) => k.startsWith("checks."))) checks[id] = parseChecks(values);
       if (Object.keys(values).some((k) => k.startsWith("sandbox."))) setup[id] = parseSetup(values);
+      if (Object.keys(values).some((k) => k.startsWith("review."))) reviewTests[id] = parseReviewTests(values);
       if (Object.keys(values).some((k) => k.startsWith("prompts."))) prompts[id] = parsePrompts(values);
       if (Object.keys(values).some((k) => k.startsWith("skills."))) skills[id] = parseSkills(values);
       if (values["skills.paths"] !== undefined) skillPaths[id] = parseSkillPaths(values["skills.paths"]);
+      if (Object.keys(values).some((k) => k.startsWith("quality."))) quality[id] = parseQuality(values);
+      if (values["artifacts.paths"] !== undefined) artifactGlobs[id] = parseArtifactGlobs(values["artifacts.paths"]);
+      if (Object.keys(values).some((k) => k.startsWith("preview."))) preview[id] = parsePreviewSettings(values);
     }
     return {
       concurrency: isInt(v["worker.concurrency"], 1, 1000) ? v["worker.concurrency"] : null,
@@ -432,9 +505,13 @@ export class WorkerSettings implements SettingsReader {
       patternModes,
       checks,
       setup,
+      reviewTests,
       prompts,
       skills,
       skillPaths,
+      artifactGlobs,
+      preview,
+      quality,
     };
   }
 }

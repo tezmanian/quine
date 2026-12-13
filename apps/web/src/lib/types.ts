@@ -22,10 +22,43 @@ export interface ProjectUsageView {
   byModel: { model: string; tokens: number; costUsd: number }[];
   /** Die teuersten Aufgaben, absteigend (höchstens fünf); `title`: `null`, wenn die Aufgabe nicht mehr existiert */
   topTasks: { taskId: string; title: string | null; runs: number; tokens: number; costUsd: number; incomplete: boolean }[];
+  /** Je Rolle bzw. Agent (Entscheidung 0035/0036); fehlt bei älteren Servern. `overridden`: Läufe mit Abweichung im Zeitraum, fehlt bei 0 */
+  byRole?: AttributedUsage[];
+  byAgent?: (AttributedUsage & { agentId: string; byHash?: Record<string, { runs: number; tokens: number; costUsd?: number }> })[];
+  /** Läufe ohne Zuordnung zu einem Agenten; nur wenn vorhanden */
+  unassigned?: { runs: number; tokens: number; costUsd?: number; incomplete: boolean };
+}
+
+export interface AttributedUsage {
+  role: string;
+  runs: number;
+  tokens: number;
+  /** fehlt, wenn kein Lauf eine Kostenangabe hat */
+  costUsd?: number;
+  incomplete: boolean;
+  overridden?: number;
 }
 
 /** Aufgabe, wie die API des Servers sie ausliefert (`blockedBy`, `externalBlockers` und der PR des jüngsten Laufs kommen dazu). */
+/** Ein Zuständiger aus CODEOWNERS; `username` und `userId` nur, wenn der Login einem Quine-Benutzer zugeordnet ist */
+export interface OwnerRef {
+  ref: string;
+  kind: "user" | "team" | "email";
+  userId?: string;
+  username?: string;
+  canApprove: boolean;
+  canReview: boolean;
+}
+/** Betroffener Bereich (Muster der CODEOWNERS-Regel) mit Dateien und Zuständigen */
+export interface OwnerArea {
+  area: string;
+  files: string[];
+  owners: OwnerRef[];
+}
+
 export type TaskView = Task & {
+  /** Zuständige je betroffenem Bereich (CODEOWNERS); fehlt bei `owners.mode` = off und bei älteren Servern */
+  owners?: OwnerArea[];
   /** `ignorable`: Der Blocker ist abgebrochen, abgelehnt oder fehlgeschlagen und darf ignoriert werden (Entscheidung 0028); fehlt bei älteren Servern */
   blockedBy: { id: string; status: string; ignorable?: boolean }[];
   /** Summe der Kosten der Läufe; fehlt ohne Angaben und bei älteren Servern */
@@ -48,6 +81,8 @@ export type TaskView = Task & {
   autoMerge?: { code: string; text: string };
   /** Veralteter Pull Request (`merge.updateBranch`): `updating` = main wird nachgezogen, `waiting-ci` = Kopf aktualisiert, CI läuft noch; fehlt sonst und bei älteren Servern */
   stale?: { state: "updating" | "waiting-ci" };
+  /** Qualitäts-Scorecard (Standard aus): Ampel je Prüfung des letzten gemessenen Kopfs; fehlt, solange sie aus ist, kein Ergebnis vorliegt und bei älteren Servern */
+  quality?: QualityView;
   /** Archiviert nach `board.archiveAfterDays` (Regel im Server); fehlt bei älteren Servern */
   archived?: boolean;
   /** Aufgabe pausiert seit `at` von `by` (nur der Server speichert das); fehlt, wenn nicht pausiert oder bei älteren Servern */
@@ -58,19 +93,27 @@ export type TaskView = Task & {
   workerAssignment?: WorkerAssignment;
   /** Warum die wartende Aufgabe (`queued`/`planning`) noch nicht startet; fehlt, wenn sie startbar ist und bei älteren Servern */
   waitReason?: WaitReason;
+  /** Typ des Tickets (z. B. `Bug`), wenn bekannt (Quine hat ihn gesetzt oder vorgefunden); fehlt sonst und bei älteren Servern */
+  kind?: string;
 };
 
 /** Grund, warum eine Aufgabe wartet (Server: `wait-reason.ts`); die Texte stehen in `messages/<sprache>/queue.json` */
 export type WaitReason =
-  | { code: "paused-project" | "paused-task" | "no-worker"; params: Record<string, never> }
+  | { code: "paused-project" | "paused-task" | "paused-system" | "no-worker"; params: Record<string, never> }
   | { code: "worker-not-assigned"; params: { allowed: string[] } }
   | { code: "project-limit"; params: { max: number; running: number } }
+  | { code: "outside-hours"; params: { next?: string; scope: "plan" | "build" } }
   | { code: "agent-limit"; params: { until?: string } }
   | { code: "dependency-open"; params: { dependencies: { id: string; title: string; status: string }[] } }
   | { code: "external-blocker"; params: { blockers: string[] } }
-  | { code: "no-worker-free"; params: { workers: { workerId: string; capacity: number; busyWith: { taskId: string; runId: string; kind: string }[] }[] } };
+  | { code: "planner-variants"; params: { number: number; of: number } }
+  | { code: "variants-review"; params: Record<string, never> }
+  | { code: "behind-priority"; params: { count: number; ahead: { taskId: string; title: string; priority: number; prWork: boolean }[] } }
+  | { code: "slots-busy"; params: { workers: { workerId: string; capacity: number; busyWith: { taskId: string; runId: string; kind: string; prWork?: boolean }[] }[]; reserved?: number } };
 
 export interface QueueEntry {
+  /** Nacharbeit an einem offenen PR: Vorrang vor Planung und neuem Build */
+  prWork?: boolean;
   taskId: string;
   projectId: string;
   title: string;
@@ -123,6 +166,22 @@ export interface PluginSummary {
   authStatus?: AuthStatus;
   /** Nur bei Agent-Plugins (`quine-plugin.json`, Entscheidung 0036): was das Plugin kann; fehlt = alles erlaubt */
   capabilities?: PluginCapabilities;
+  /** Eingeschaltet laut `plugins.json`; fehlt, wenn das Plugin kein Feld `enabled` kennt (oder älterer Server) */
+  enabled?: boolean;
+  /** Gespeicherte Konfiguration weicht von der aktiven ab: gilt erst nach Neustart */
+  restartRequired?: boolean;
+  /** Anzahl nicht gesetzter Secrets */
+  secretsMissing?: number;
+}
+
+/** Eintrag im Verlauf eines Plugins (Audit-Log, ohne Werte) */
+export interface PluginHistoryEntry {
+  id: string;
+  at: string;
+  actor: { kind: string; id: string; name: string };
+  action: string;
+  result: "ok" | "denied" | "failed";
+  detail?: string;
 }
 
 /** Fähigkeiten eines Agent-Plugins (Entscheidung 0036, Abschnitt 8) */
@@ -132,11 +191,13 @@ export interface PluginCapabilities {
   efforts?: string[];
   skills?: boolean;
   subagents?: boolean;
+  /** Kann Server mit `kind: "http"` anbinden (Entscheidung 0037); `false` blendet die Zuordnung aus */
+  mcpHttp?: boolean;
 }
 
 export const AGENT_ROLE_IDS = ["planner", "plan-critic", "answerer", "implementer", "ci-fixer", "conflict-resolver", "reviewer", "learner"] as const;
 export type AgentRoleId = (typeof AGENT_ROLE_IDS)[number];
-export const AGENT_FIELDS = ["name", "plugin", "model", "effort", "focus", "prompt", "skills", "invokeSkills", "subagents", "maxSubagents", "enabled"] as const;
+export const AGENT_FIELDS = ["name", "plugin", "model", "effort", "focus", "prompt", "skills", "invokeSkills", "subagents", "maxSubagents", "mcpServers", "enabled"] as const;
 export type AgentField = (typeof AGENT_FIELDS)[number];
 
 /** Vererbbare Felder eines Agenten (wirksame Werte bzw. Standard einer Rolle) */
@@ -151,6 +212,8 @@ export interface AgentFields {
   invokeSkills: boolean;
   subagents: "off" | "on";
   maxSubagents: number;
+  /** Kennungen der zugeordneten MCP-Server des Projekts (höchstens 5; Entscheidung 0037) */
+  mcpServers: string[];
   enabled: boolean;
 }
 
@@ -181,6 +244,8 @@ export interface AgentUsage {
   runs?: number;
   /** Läufe ohne Kostenangabe: die Summe der Kosten ist unvollständig bzw. fehlt */
   incomplete?: boolean;
+  /** Läufe mit Abweichung (anderer Agent, Modell oder Aufwand nur für den Lauf); fehlt, wenn es keine gibt */
+  overridden?: number;
 }
 
 /** Wirksamer Agent eines Projekts (`GET /api/projects/:id/agents`) */
@@ -192,6 +257,9 @@ export interface AgentView extends AgentFields {
   overridden: AgentField[];
   skillsCheck?: SkillsCheck;
   usage?: AgentUsage;
+  /** Modell des jüngsten Laufs der letzten 30 Tage (aus der Nutzung); fehlt ohne Läufe mit Modellangabe */
+  lastModel?: string;
+  lastModelAt?: string;
 }
 
 /** Vom Server ignorierte Felder (Plugin kann sie nicht), mit Grund */
@@ -219,6 +287,8 @@ export interface AgentDefaultsView {
   version?: string;
   defaults: Record<AgentRoleId, AgentFields>;
   roles: AgentRoleId[];
+  /** Zuletzt genutztes Modell je Rolle (alle Projekte, 30 Tage) */
+  lastModels?: Partial<Record<AgentRoleId, { model: string; at: string }>>;
   ignored?: IgnoredField[];
 }
 
@@ -245,9 +315,17 @@ export interface PluginConfigView {
 }
 
 /** Lauf, wie `GET /api/runs/:id` ihn liefert: mit Angabe zum Patch (Datei im Datenordner des Servers) oder `null`. */
+/** Abweichung nur für diesen Lauf; `from` = der Standard, der sonst gegolten hätte */
+export interface RunOverride {
+  agentId?: string;
+  model?: string;
+  effort?: "low" | "medium" | "high";
+  from: { agentId?: string; model?: string; effort?: "low" | "medium" | "high" };
+}
+
 /** `model`, `effort`: womit der Server den Lauf vergeben hat (fehlt: Standard des Agents oder ältere Läufe); `agentId`, `role`, `hash`, `projectId`: Agent und Hash seiner Konfiguration (Entscheidung 0036 A) */
 /** `usage`: letzte Meldung des Agenten zu Tokens, Kosten und Modellen (Entscheidung 0035, Baustein B zeigt sie) */
-export type RunView = Run & { usage?: { stage: string; at: string; tokens?: number; costUsd?: number; models?: { model: string; input?: number; output?: number; cacheRead?: number; cacheWrite?: number; costUsd?: number }[] } | null; patch: { bytes: number; createdAt: string } | null; patchDeleted?: boolean; model?: string; effort?: "low" | "medium" | "high"; projectId?: string; role?: string; agentId?: string; hash?: string };
+export type RunView = Run & { usage?: { stage: string; at: string; tokens?: number; costUsd?: number; models?: { model: string; input?: number; output?: number; cacheRead?: number; cacheWrite?: number; costUsd?: number }[] } | null; patch: { bytes: number; createdAt: string } | null; patchDeleted?: boolean; /** Genutzte Modelle (aus der Nutzung des Laufs) */ models?: string[]; /** Artefakte des Laufs: Anzahl und Summe (nur Zusammenfassung; die Liste liefert `/api/runs/:id/artifacts`) */ artifacts?: { files: number; bytes: number } | null; /** Die Artefakte wurden von der Aufbewahrung gelöscht */ artifactsDeleted?: boolean; model?: string; effort?: "low" | "medium" | "high"; projectId?: string; role?: string; agentId?: string; hash?: string; override?: RunOverride };
 
 export type { AgentEvent, Plan, Project, Run, Task };
 
@@ -289,7 +367,7 @@ export interface StringSettingDef extends SettingDefBase {
   type: "string";
   default: string;
   maxLength: number;
-  format?: "repo-path" | "skill-list" | "worker-list" | "model-name" | "path-list";
+  format?: "repo-path" | "skill-list" | "worker-list" | "model-name" | "path-list" | "schedule-windows" | "time-zone" | "glob-list" | "preview-routes" | "secret-name";
   /** Mehrzeiliger Text (Textarea) */
   multiline?: boolean;
 }
@@ -330,6 +408,8 @@ export interface WorkerSettingsReport {
   sandboxNet?: SandboxNetReport;
   /** Freier Platz des Workers (nur Labels docker und data); fehlt bei älteren Workern */
   disk?: WorkerDiskReport;
+  /** CPU, RAM und Container des Rechners; fehlt bei älteren Workern (einzelne Felder können fehlen) */
+  host?: WorkerHostReport;
   /** Zähler des Aufräumens verwaister Sandboxes; fehlt bei älteren Workern */
   sandboxCleanup?: { removedTotal: number; failedTotal: number; lastSweepAt?: string };
   /** Vom Server berechnet: letzte Meldung jünger als 5 Minuten */
@@ -476,6 +556,8 @@ export interface ClarificationView {
   }[];
   maxRounds: number;
   unverified: number;
+  /** Ignorierte Kommentare des eigenen Kontos (ohne Marker, tickets.sharedAccount aus); fehlt bei älteren Servern */
+  ownIgnored?: number;
   /** Darf der Aufrufer antworten (Rolle, nicht Ticket-Login)? Nur Anzeigehinweis; der Server setzt es durch */
   canAnswer: boolean;
 }
@@ -528,17 +610,23 @@ export type UiActionName =
   | "pauseTask"
   | "archiveTask"
   | "requestChanges"
+  | "mergePullRequest"
   | "manageProjects"
   | "manageMembers"
   | "configurePlugins"
   | "saveSettings"
   | "configureAgents"
+  | "configureNotifications"
+  | "manageNotificationTemplates"
   | "checkNetwork"
+  | "pauseSystem"
   | "deletePatch"
   | "manageUsers"
   | "transferData"
   | "manageSkills"
-  | "viewSystem";
+  | "configureMcp"
+  | "viewSystem"
+  | "viewAudit";
 
 /** Wer ich bin (`GET /api/me`); ohne auth-Plugin `system`/`admin`. */
 export interface MeView {
@@ -744,6 +832,8 @@ export interface PlanReviewFinding {
 
 export interface PlanReviewEntry {
   round: number;
+  /** Variante (ab 1) im Variantenmodus (mehrere Planer); fehlt oder 0 = der eine Plan */
+  variant?: number;
   critic: number;
   /** Schwerpunkt des Prüfers (Name der Datei oder Standard-Schwerpunkt) */
   focus?: string;
@@ -768,6 +858,25 @@ export interface PlanReviewView {
   outcome?: "accepted" | "auto-approved" | "human";
   humanReasons: string[];
   reviews: PlanReviewEntry[];
+  /** Nur im Variantenmodus (mehrere Planer, Entscheidung 0036 C): alle Varianten, nach Rang sortiert, sobald bewertet */
+  variants?: PlanVariant[];
+}
+
+/** Eine Variante der Planer; `planId` wird bei der Freigabe zur Plan-ID; `variant` ist die Nummer in `reviews[].variant` */
+export interface PlanVariant {
+  planId: string;
+  variant: number;
+  number: number;
+  agent: string;
+  name: string;
+  focus: string;
+  plan: { summary: string; steps: string[]; files: string[]; tests: string[]; risks: string[] };
+  rank?: number;
+  /** Durchschnitt der Punkte (fehlende Bewertung = 0) */
+  score?: number;
+  passed?: boolean;
+  /** Die Variante, die zur Freigabe steht (oder freigegeben wurde) */
+  chosen: boolean;
 }
 
 /** Antwort von `GET /api/system/version` (nur admin): Stand von Server und Workern und der Vergleich mit main */
@@ -794,6 +903,13 @@ export type AgentSkillsCheck = { available: string[]; missing: string[]; known: 
 /** Vom Worker gemeldete Skill-Ordner und -Namen des Projekts (`GET /api/projects/:id/agents`, Feld `skillSources`) */
 export type ProjectSkillSources = { paths: string[]; names: string[] };
 
+/** Trefferquote der Reviews (`GET /api/projects/:id/review-stats`, Entscheidung 0033) */
+export interface ReviewStatsOverview {
+  projectId: string;
+  weeks: { week: string; reviews: number; findings: { important: number; minor: number }; adopted: number; ignored: number; missed: number }[];
+  agents: { agentId: string; name: string; reviews: number; findings: { important: number; minor: number }; adopted: number; missed: number; hitRate?: number }[];
+}
+
 /** Antwort von `GET /api/cockpit` (Startseite, spiegelt `apps/server/src/cockpit.ts`) */
 export type NeedsYouKind = "approval" | "question" | "merge" | "abandoned";
 export interface CockpitTaskRef {
@@ -810,6 +926,8 @@ export interface CockpitNeedsYou extends CockpitTaskRef {
   autoMerge?: { code: string; text: string };
 }
 export interface CockpitRunning extends CockpitTaskRef {
+  /** Genutzte bzw. gesetzte Modelle; fehlt, wenn unbekannt */
+  models?: string[];
   stage?: string;
   agent?: string;
   startedAt?: string;
@@ -837,4 +955,227 @@ export interface CockpitView {
   recentlyMerged: CockpitSection<CockpitMerged>;
   today: { merged: number; failed: number; apiCost: { costUsd: number; runs: number; incomplete: boolean } };
   workers: { slots: number; busy: number; reachable: number; total: number };
+}
+
+/** Antwort von `GET /api/runs/:id/artifacts` */
+export interface ArtifactListing {
+  files: { path: string; bytes: number }[];
+  totalBytes: number;
+  createdAt: string;
+}
+
+/** Last des Rechners laut Meldung des Workers (`host`); alles optional */
+export interface WorkerHostReport {
+  cpuPercent?: number;
+  memTotalBytes?: number;
+  memFreeBytes?: number;
+  containers?: number;
+}
+
+/** Ein Punkt im Verlauf eines Workers (`GET /api/workers/metrics`, höchstens einer je 5 Minuten, 24 h) */
+export interface WorkerMetricPoint {
+  at: string;
+  cpu?: number;
+  ramFreePercent?: number;
+  /** Freie Platte in Prozent je Ort (Label `docker`/`data`) */
+  disk?: Record<string, number>;
+  containers?: number;
+}
+
+export interface WorkerMetrics {
+  workers: Record<string, WorkerMetricPoint[]>;
+}
+
+/** Globale Pause (`GET /api/system/pause`) */
+export interface SystemPauseView {
+  paused: boolean;
+  at?: string;
+  by?: string;
+  reason?: string;
+}
+
+/* ---- Externe MCP-Server und Geheimnisse (Entscheidung 0037, Baustein B) ---- */
+
+export type McpToolMode = "read" | "list" | "all";
+
+/** Server eines Projekts (`GET /api/projects/:id/mcp-servers`); enthält nie Geheimnisse, nur Verweise `secret:<name>` */
+export interface McpServerView {
+  id: string;
+  name: string;
+  kind: "stdio" | "http";
+  command?: string;
+  args?: string[];
+  url?: string;
+  headers?: Record<string, string>;
+  env?: Record<string, string>;
+  tools: McpToolMode;
+  toolNames?: string[];
+  network: string[];
+  enabled: boolean;
+  internal: boolean;
+}
+
+/** Metadaten eines Geheimnisses; der Wert ist nirgends lesbar */
+export interface SecretMeta {
+  scope: string;
+  name: string;
+  updatedBy: string;
+  updatedAt: string;
+  /** Kennungen der Server, die das Geheimnis verwenden */
+  usedBy: string[];
+}
+
+export interface SecretsView {
+  /** `false`: kein gültiger `QUINE_SECRETS_KEY`, Geheimnisse lassen sich nicht anlegen */
+  available: boolean;
+  secrets: SecretMeta[];
+}
+
+export interface McpToolInfo {
+  name: string;
+  readOnly: boolean;
+}
+
+/** Ergebnis des Testaufrufs (`GET .../mcp-servers/:sid/test`); liegt nur im Speicher des Servers */
+export interface McpTestView {
+  status: "none" | "pending" | "running" | "done";
+  id?: string;
+  requestedAt?: string;
+  result?: { ok: boolean; tools?: McpToolInfo[]; error?: string; warnings?: string[] };
+}
+
+export interface McpServersView {
+  projectId: string;
+  servers: McpServerView[];
+  limit: number;
+}
+
+/** Akteur eines Audit-Eintrags (`GET /api/audit`, Server: `apps/server/src/audit-log.ts`) */
+export interface AuditActorView {
+  kind: "user" | "token" | "ticket" | "system";
+  id: string;
+  name: string;
+  tokenId?: string;
+}
+
+/** Ein Eintrag des Audit-Logs: wer hat was geändert oder ausgelöst */
+export interface AuditEntryView {
+  id: string;
+  at: string;
+  actor: AuditActorView;
+  /** Stabiler Schlüssel wie `task.cancel` */
+  action: string;
+  projectId?: string;
+  target: { type: string; id: string };
+  result: "ok" | "denied" | "failed";
+  status?: number;
+  code?: string;
+  /** Nur Namen von Feldern und Längen, nie Werte */
+  detail?: string;
+}
+
+export interface AuditPageView {
+  entries: AuditEntryView[];
+  /** Cursor für die nächste Seite; fehlt, wenn es keine gibt */
+  next?: string;
+}
+
+// ---- Reiter „Änderungen“ (GET /api/tasks/:id/changes, `apps/server/src/review-diff.ts`) ----
+
+export type ChangesFileStatus = "added" | "modified" | "removed" | "renamed" | "copied" | "changed" | "other";
+export type ChangesCi = "failed" | "passed" | "running";
+
+export interface ChangesFinding {
+  severity: "important" | "minor";
+  file: string;
+  line?: number;
+  reason: string;
+  scope?: "plan" | "beyond";
+  /** Das Review gehört zu einem anderen Commit als dem Kopf des PR */
+  stale: boolean;
+}
+
+export interface ChangesFile {
+  path: string;
+  previousPath?: string;
+  status: ChangesFileStatus;
+  additions: number;
+  deletions: number;
+  /** Unified-Diff-Hunks (ab `@@`); fremder Text, nie als HTML anzeigen */
+  patch?: string;
+  truncated?: boolean;
+  binary?: boolean;
+  findings: ChangesFinding[];
+  ci?: ChangesCi;
+}
+
+export interface ChangesCheck {
+  id: string;
+  name: string;
+  status: "queued" | "in_progress" | "completed";
+  conclusion?: string;
+  url?: string;
+}
+
+export interface ChangesRepo {
+  repoId: string;
+  repoUrl: string;
+  pullRequest: { number: number; url: string };
+  headSha?: string;
+  source: "scm" | "run-patch" | "unavailable";
+  note?: "no-method" | "scm-failed" | "no-diff" | "no-pr";
+  truncated: boolean;
+  omittedFiles: number;
+  files: ChangesFile[];
+  general: ChangesFinding[];
+  checks: ChangesCheck[];
+  review: { commit: string; at: string; notice?: string; stale: boolean } | null;
+}
+
+export interface ChangesView {
+  taskId: string;
+  repos: ChangesRepo[];
+}
+
+/** Statistik einer Stufe (`GET /api/projects/:id/stage-stats`); Zeiten in ms, Kosten in USD (Schätzung zum API-Preis) */
+export interface StageStatView {
+  stage: string;
+  count: number;
+  succeeded: number;
+  failed: number;
+  /** 0–1; `null` ohne Läufe */
+  successRate: number | null;
+  medianMs: number | null;
+  p90Ms: number | null;
+  /** `null`: kein Lauf mit Kostenangabe */
+  costUsd: number | null;
+  incomplete: boolean;
+  flags: { lowSuccess: boolean; slow: boolean };
+}
+/** Eine Prüfung der Scorecard: Stufe, Ergebnis und Werte (alt = Stand von main) */
+export interface QualityCheck {
+  id: string;
+  level: string;
+  status: string;
+  value?: number;
+  previous?: number;
+  detail?: string;
+}
+export interface QualityView {
+  head: string;
+  /** Anteil grüner Prüfungen in Prozent; fehlt, wenn nichts bewertet wurde */
+  health?: number;
+  checks: QualityCheck[];
+}
+/** Gesundheitswert je Tag der letzten 30 Tage (`GET /api/projects/:id/quality`) */
+export interface ProjectQualityView {
+  projectId: string;
+  enabled: boolean;
+  days: { date: string; health: number }[];
+  current?: number;
+}
+export interface StageStatsView {
+  projectId: string;
+  days: number;
+  stages: StageStatView[];
 }

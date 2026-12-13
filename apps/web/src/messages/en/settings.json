@@ -32,6 +32,10 @@
       "label": "Upper limit of the runs/ folder (MB)",
       "description": "If the folder with the run files is larger, Quine deletes the oldest finished runs first until it is below the limit, and warns in the log. Runs in progress are always kept. 0 turns the limit off."
     },
+    "audit_retentionDays": {
+      "label": "Keep audit log (days)",
+      "description": "Quine deletes audit log entries older than this many days (once after the start, then every 24 hours). The log contains names and logins; shorter periods are better for privacy."
+    },
     "checks_mode": {
       "label": "Checks before the push",
       "description": "No local checks: the agent runs no tests and no typecheck, CI does the checking (fast, more red pull requests). Agent checks itself (default): the agent runs the tests of the changed packages, as described in AGENTS.md. Worker enforces checks: like \"Agent checks itself\"; in addition, after the run the worker executes the check command in the sandbox, has the agent fix failures, and does not push if it stays red. Applies to build and CI repair, not to plan and review.",
@@ -61,9 +65,17 @@
       "label": "Package folders of the repo",
       "description": "Comma-separated patterns of package roots (e.g. apps/*, packages/*). Quine uses them to assign changed files and red CI runs to packages in order to spot foreign, flaky tests. A red run that cannot be assigned to a package counts as the PR's own."
     },
+    "scheduler_reserveForPrWork": {
+      "label": "Slots reserved for PR follow-up work",
+      "description": "Follow-up work on open pull requests (conflict, CI repair, review fixes, updating main, review) always goes before planning and new builds. In addition, this many slots of a worker stay free for it: planning and new builds only take a slot while that many remain free afterwards. Effective only with worker capacity of 2 or more and at most capacity minus 1; 0 turns the reserved slot off. The value of the task's project applies (project value before global value); occupancy comes from the worker's report (up to a minute old), so the slot is an approximation."
+    },
     "ci_maxFixAttempts": {
       "label": "Repair attempts on red CI",
       "description": "If CI in Quine's pull request is still red after a restart, Quine schedules up to this many repair jobs on the branch. After that a \"please take a look\" comment follows (once per commit). 0 turns repair off."
+    },
+    "ci_noChecksWaitMinutes": {
+      "label": "Wait for missing checks (minutes)",
+      "description": "If no CI checks appear for a pull request's head commit after this period (e.g. because workflows are disabled or the PR has a conflict), Quine stops waiting for CI, re-evaluates and writes a note in the pull request once per commit."
     },
     "secrets_patterns": {
       "label": "Typical secret patterns in changes",
@@ -81,6 +93,10 @@
     "deps_planEarly": {
       "label": "Plan early, before dependencies are done",
       "description": "Off (default): Quine plans a task only when all dependencies are merged and no open blocker outside Quine is left waiting. On: Quine plans right away and only waits with the build. Consequence: the plan can become outdated if the predecessor is implemented differently than expected; Quine then recreates it as long as the build has not started."
+    },
+    "tickets_setType": {
+      "label": "Set the ticket type if it is missing",
+      "description": "On: if a ticket has no type (e.g. Bug, Feature, Task), the planner determines it while planning and Quine sets it in the ticket system. An existing type is never overwritten. Off (default): Quine sets nothing."
     },
     "decisions_record": {
       "label": "Record commitments as a decision",
@@ -145,6 +161,10 @@
         "title": "Run retention",
         "description": "How long Quine keeps the history (log), patch and file entries of finished runs. The run row in the database stays; a daily job deletes only the files."
       },
+      "audit": {
+        "title": "Audit log",
+        "description": "Who changed or triggered what. Quine never stores values of secrets; a daily job deletes entries after the retention period."
+      },
       "checks": {
         "title": "Checks before the push",
         "description": "Whether and how strictly tests and typecheck run before the push (locally in the sandbox instead of only in CI)."
@@ -165,6 +185,10 @@
         "title": "Decisions",
         "description": "Record the operator's commitments in the repo (decision 0021, part B)."
       },
+      "tickets": {
+        "title": "Tickets",
+        "description": "What Quine sets on the ticket in the tracker itself: the type and the native status (e.g. GitHub: Todo, In progress, In review, Done)."
+      },
       "review": {
         "title": "Review by the agent",
         "description": "An agent reviews the pull request before a human sees it (decision 0022, part C)."
@@ -177,6 +201,10 @@
         "title": "Workers",
         "description": "Which workers may run the tasks of this project. Without an entry, any worker may. The worker sets its identifier with QUINE_WORKER_ID; without it the identifier changes on every restart."
       },
+      "schedule": {
+        "title": "Operating hours",
+        "description": "Time windows in which Quine starts new runs for this project (e.g. expensive runs at night). Outside the windows the task waits in the queue; running runs finish. Without windows: always."
+      },
       "board": {
         "title": "Board",
         "description": "Which finished tasks the board still shows and how many cards per column; the rest is in the archive."
@@ -184,6 +212,14 @@
       "sandbox": {
         "title": "Sandbox preparation",
         "description": "A command that runs in the sandbox before the agent, e.g. to install dependencies."
+      },
+      "artifacts": {
+        "title": "Artifacts",
+        "description": "Files a run produces (e.g. Playwright reports, screenshots, coverage): after the checks the worker collects them from the clone and uploads them to the server. Download only as a file or ZIP, never inline. Kept like the run history."
+      },
+      "preview": {
+        "title": "Preview per PR",
+        "description": "For changes to a web UI the worker briefly starts the built state in the sandbox (local only, without secrets, without outbound network) and attaches screenshots of the affected pages to the task. Default: off. Screenshots can show secrets Quine does not know about."
       },
       "prompts": {
         "title": "Prompts",
@@ -212,6 +248,18 @@
       "mcp": {
         "title": "MCP access",
         "description": "Access for MCP clients (e.g. a connector in Claude) at /mcp, only with a personal API token (decision 0032). Default: off."
+      },
+      "scm": {
+        "title": "Branches",
+        "description": "How Quine names the branches of its pull requests (LiquidJS template)."
+      },
+      "quality": {
+        "title": "Quality scorecard",
+        "description": "Extra checks per pull request (coverage, warnings, bundle size, dependencies, docs) with a traffic light on the PR and a health score per project. Default: off. Level block stops auto-merge."
+      },
+      "owners": {
+        "title": "Ownership (CODEOWNERS)",
+        "description": "Quine reads CODEOWNERS from the default branch and knows who owns which part. Default: off. Owners are mapped to users via the ticket logins (decision 0038); rights never change because of it."
       }
     },
     "title": "Settings",
@@ -279,6 +327,12 @@
       "min": "{label}: at least {min}.",
       "max": "{label}: at most {max}."
     },
+    "globError": {
+      "line": "Line {line}: {reason}",
+      "count": "At most {max} patterns",
+      "chars": "Each segment may only contain the characters A-Z, a-z, 0-9, . _ - * ?",
+      "doubleStar": "** is only allowed as a whole segment"
+    },
     "pathError": {
       "empty": "The path must not be empty",
       "tooLong": "The path must be at most {max} characters long",
@@ -317,6 +371,23 @@
       "label": "Resolve merge conflicts automatically",
       "description": "On (default): if Quine's pull request cannot be merged because it conflicts with the target branch, Quine merges the target branch into the PR branch; an agent resolves only the conflicting parts. The push is made without force, with exactly one merge commit. Off: Quine leaves conflicts alone."
     },
+    "review_runTests": {
+      "label": "Run tests in review",
+      "description": "Off (default): the review agent only reads. Tests of changed packages: the worker also prepares the sandbox in review (sandbox.setupCommand, regardless of “Setup in phases”) and runs pnpm --filter \"...[origin/<base>]\" test. Custom command: the worker runs “Review test command”. The result goes to the review agent and appears in the checklist (behavior). Runs only in the sandbox, without credentials. The review agent may then run its own short check scripts in a temporary folder outside the working tree. This makes every review longer.",
+      "options": {
+        "off": "Off",
+        "changed": "Tests of changed packages",
+        "custom": "Custom command"
+      }
+    },
+    "review_testCommand": {
+      "label": "Review test command",
+      "description": "Shell command for “Run tests in review” = Custom command, e.g. pytest -q. Empty: same as Off. Runs only in the sandbox, without credentials."
+    },
+    "review_testTimeoutMinutes": {
+      "label": "Review test time limit (minutes)",
+      "description": "If the test run in review takes longer, the worker stops it and the result reads “time limit reached”. Stored in minutes."
+    },
     "review_fixRounds": {
       "label": "Fix rounds after review",
       "description": "Applies to “Fix findings directly” and to “Review “Changes requested” = Automatic”: at most this many fixes per task triggered by the review agent. If important findings remain, Quine comments in the pull request and the task stays in review. The rounds count towards the fixes per task. A change request or /quine order from a human resets the counter. 0 = the review agent triggers no fix (comment only)."
@@ -346,7 +417,7 @@
     },
     "merge_maxPerDay": {
       "label": "Automatic merges per day",
-      "description": "Maximum number of automatic merges per project and calendar day (UTC). Once reached, Quine waits until the next day; a human can still merge by hand. 0 switches auto-merge off."
+      "description": "Maximum number of automatic merges per project and calendar day (UTC). Once reached, Quine waits until the next day; the limit also applies to merging by hand in Quine. 0 switches off auto-merge and merging in Quine (merge on the host instead)."
     },
     "merge_alwaysHuman": {
       "label": "Always reviewed by humans",
@@ -356,6 +427,23 @@
       "label": "Allowed workers",
       "description": "Worker identifiers, one per line. Only these workers get tasks of this project; empty = any worker. Running jobs finish. A run that resumes from an intermediate state may continue on any allowed worker."
     },
+    "schedule_windows": {
+      "label": "Operating hours",
+      "description": "One line per window, e.g. “Mo-Fr 08:00-18:00”, “Sat,Sun 00:00-24:00” or “22:00-06:00” (past midnight, belongs to the start day). Without days the window applies daily; days in German or English (Mo, Di, … / Mon, Tue, …). Empty = always open. Outside the windows Quine starts no new runs (no resumption after a plan limit and no repair either); running runs finish. Auto-merge is not affected."
+    },
+    "schedule_timezone": {
+      "label": "Time zone of the operating hours",
+      "description": "IANA name, e.g. Europe/Berlin. Empty = the server's time zone, which is often UTC in containers; set the time zone here then."
+    },
+    "schedule_applyTo": {
+      "label": "Operating hours apply to",
+      "description": "Planning: planner, plan review and automatic answering. Build: build (with repairs), review and learning run.",
+      "options": {
+        "both": "Planning and build",
+        "plan": "Planning only",
+        "build": "Build only"
+      }
+    },
     "prompts_plan-critic": {
       "label": "Prompt of the plan review",
       "description": "Project part for the plan-critic role (plan reviewers): extends the fixed frame, after the part from .quine/prompts/plan-critic-<name>.md on the default branch. At most 8000 characters; empty = no part. The text counts as data: it can add rules but cannot lift security rules, the output format or the worker's checks. Not for secrets."
@@ -363,6 +451,10 @@
     "skills_plan-critic": {
       "label": "Skills of the plan review",
       "description": "Skills from .claude/skills/ on the default branch for the plan-critic role: all (default) = all, none = none, otherwise a comma-separated list of skill names. Names that do not exist on the default branch are reported in the live log and skipped. Skills from the PR branch never apply."
+    },
+    "artifacts_paths": {
+      "label": "Collect artifacts",
+      "description": "Glob patterns relative to the repo, one per line (at most 20; ** for any number of folders, * and ? within a name), e.g. apps/web/playwright-report/** or coverage/lcov-report/**. After the checks the worker collects matching files from the clone (at most 50 MB per run, no symlinks, never .git or .quine) and uploads them. Files containing known secret values are left out. Reports may still contain secrets Quine does not know about. Empty = off."
     },
     "skills_paths": {
       "label": "Skill folders in the repo",
@@ -417,6 +509,10 @@
     "planning_qa_timeoutDays": {
       "label": "Deadline for answers (days)",
       "description": "After this many days without an answer Quine plans on with the planner’s assumptions and notes it in the ticket. 0 = never. Open questions that only a human may answer have no deadline: the task stays in “Question”. Pausing the task stops the clock."
+    },
+    "tickets_sharedAccount": {
+      "label": "Quine and the operator share one account in the ticket",
+      "description": "Off (default): comments from the account Quine writes with never count as an answer or command. On: a comment from this account counts as human if it carries no Quine marker (every comment Quine writes has one). Answers to questions, objections and commands then apply as for other authorized logins; permissions (approvers, requesters, accounts) stay in force. Risk: anyone using the token writes as a human. Better: a separate bot account for Quine (see docs/betrieb.md)."
     },
     "planningLimit": {
       "off": "Reviewers off: the plan goes straight to approval as before.",
@@ -482,6 +578,14 @@
         "off": "Off"
       }
     },
+    "tickets_syncStatus": {
+      "label": "Sync ticket status",
+      "description": "On: Quine sets the native status of the ticket to match the task (Todo while planning and awaiting approval, In progress while building and repairing, In review while the pull request is open, Done after the merge). It only moves forward and never changes a ticket a human already set to Done, Not planned or Duplicate. Rejected and cancelled tasks leave the status alone. If the repo does not support statuses, it stays off silently. Off (default): Quine does not touch the status.",
+      "options": {
+        "on": "On",
+        "off": "Off"
+      }
+    },
     "learning_mode": {
       "label": "Project knowledge (learnings)",
       "description": "Off: Quine collects nothing, makes no suggestions and uses no learnings. Suggest via pull request (default): Quine collects raw data, condenses it in a read-only learning run and proposes new rules as a pull request for .quine/learnings.md; the pull request is never merged automatically. Use only: Quine uses the existing .quine/learnings.md from the default branch in prompts and makes no suggestions (raw data is still collected so that switching later does not start from zero).",
@@ -505,8 +609,129 @@
     },
     "mcp_write": {
       "label": "MCP: allow write tools",
-      "description": "On: MCP tools may also change things, not only read. No effect yet: write tools only arrive with part B of decision 0032. Off (default): read only.",
-      "notYetEffective": "Write MCP tools only arrive with part B of decision 0032."
+      "description": "On: MCP tools may also change things (pause, cancel and archive tasks, approve or reject plans, set project settings), not only read; never merge or push. The permissions of the user and the maximum role of the token apply. Off (default): read only."
+    },
+    "scm_branchTemplate": {
+      "label": "Branch name template",
+      "description": "LiquidJS template, e.g. {{ ticket.id }}-{{ title | words: 10 }}. Variables: ticket.id, ticket.key, task.id, title, project.slug, kind. Filters: words: n, chars: n, slug and the built-in Liquid filters. The result becomes a slug with the prefix quine/ (at most 60 characters). The default gives quine/<task-id>. The name is fixed at the first build."
+    },
+    "branchPreview": {
+      "example": "Preview with a sample ticket: {branch}",
+      "error": "Invalid template: {error}",
+      "unavailable": "The preview is not available right now; the server still checks the template when you save."
+    },
+    "preview_enabled": {
+      "label": "Preview per PR",
+      "description": "On: if a run changes files matching a route, the worker starts the app server in the sandbox after build and checks and takes screenshots (desktop and narrow). Default: off."
+    },
+    "preview_command": {
+      "label": "Preview start command",
+      "description": "Shell command that starts the app, e.g. pnpm --filter web start. Runs only in the sandbox, without credentials and without outbound network; the app must listen on 127.0.0.1 on the configured port. Only people allowed to change project settings can set it."
+    },
+    "preview_port": {
+      "label": "Preview port",
+      "description": "Port the app listens on in the sandbox (local only, nothing is published)."
+    },
+    "preview_routes": {
+      "label": "Preview routes",
+      "description": "One entry per line (at most 30): a path like /settings (always captured once web files changed) or a mapping file pattern => /path, /path2, e.g. apps/web/src/app/settings/** => /settings. Paths start with /; no hosts, no .."
+    },
+    "preview_timeoutMinutes": {
+      "label": "Preview time limit (minutes)",
+      "description": "Total time for start, screenshots and, if enabled, the baseline from main. After that the worker stops the server; the run is not affected."
+    },
+    "preview_baseline": {
+      "label": "Before/after against main",
+      "description": "On: the worker also builds and starts main and captures the same routes so that before and after appear side by side. Makes the run longer; errors there only produce a notice."
+    },
+    "preview_loginSecret": {
+      "label": "Preview test account (vault entry)",
+      "description": "Name of a PREVIEW_* entry in the project's vault (not global) with the value user:password. The browser signs in with it via HTTP Basic. Use an account with minimal rights only; empty = no sign-in."
+    },
+    "quality_scorecard": {
+      "label": "Quality scorecard",
+      "description": "After the build the worker measures the checks chosen below in the sandbox and reports the values to the server. The server compares them with the state of the default branch, shows a traffic light on the pull request and the task, and keeps a health score per project. Default: off; then nothing runs."
+    },
+    "quality_coverage_level": {
+      "label": "Coverage: level",
+      "description": "Effect of a red coverage check (coverage dropped). Without an existing report (coverage/coverage-summary.json or lcov.info) the check is skipped. info and warn never block, block stops the merge.",
+      "options": {
+        "info": "Note",
+        "warn": "Warning",
+        "block": "Blocks the merge"
+      }
+    },
+    "quality_coverage_tolerance": {
+      "label": "Coverage: tolerance (tenths of a percentage point)",
+      "description": "The coverage may drop by this many tenths of a percentage point compared with the default branch before the check turns red (10 = 1.0 percentage points)."
+    },
+    "quality_lint_level": {
+      "label": "Lint/type warnings: level",
+      "description": "Effect of a red check for new lint or type warnings (more warnings than on the default branch).",
+      "options": {
+        "info": "Note",
+        "warn": "Warning",
+        "block": "Blocks the merge"
+      }
+    },
+    "quality_lint_command": {
+      "label": "Lint/type warnings: command",
+      "description": "Shell command whose output is searched for lines with “warning” or “error TS”, e.g. pnpm -r typecheck 2>&1. Empty = check skipped. Runs only in the sandbox, without credentials. Only people who may change project settings can set it."
+    },
+    "quality_bundle_level": {
+      "label": "Bundle size: level",
+      "description": "Effect of a red check on the size of built files.",
+      "options": {
+        "info": "Note",
+        "warn": "Warning",
+        "block": "Blocks the merge"
+      }
+    },
+    "quality_bundle_command": {
+      "label": "Bundle size: command",
+      "description": "Optional shell command that produces the files (e.g. pnpm --filter web build). Empty = the files must already exist. Runs only in the sandbox, without credentials."
+    },
+    "quality_bundle_paths": {
+      "label": "Bundle size: files",
+      "description": "Glob patterns relative to the repo, one per line (at most 20), whose file sizes are summed, e.g. apps/web/.next/static/**. Empty = check skipped."
+    },
+    "quality_bundle_maxGrowthPercent": {
+      "label": "Bundle size: allowed growth (%)",
+      "description": "The sum may grow by this many percent compared with the default branch before the check turns red."
+    },
+    "quality_audit_level": {
+      "label": "Security scan: level",
+      "description": "Effect of a red check for new security findings in the dependencies (only findings not yet present on the default branch). If the sandbox network is blocked, the check is skipped.",
+      "options": {
+        "info": "Note",
+        "warn": "Warning",
+        "block": "Blocks the merge"
+      }
+    },
+    "quality_audit_command": {
+      "label": "Security scan: command",
+      "description": "Shell command with JSON output in the format of pnpm audit --json. Empty = check skipped. Runs only in the sandbox, without credentials."
+    },
+    "quality_docs_level": {
+      "label": "Docs: level",
+      "description": "Heuristic: if packages under apps/ or packages/ changed but neither SPEC.md nor ARCHITECTURE.md did, the check is red. It has false alarms (refactoring), so at most warn.",
+      "options": {
+        "info": "Note",
+        "warn": "Warning"
+      }
+    },
+    "quality_timeoutMinutes": {
+      "label": "Time limit per check (minutes)",
+      "description": "If a check takes longer it counts as red. Auto-merge waits for a missing result only this long (plus a buffer)."
+    },
+    "owners_mode": {
+      "label": "Ownership from CODEOWNERS",
+      "description": "Off (default): Quine does not read CODEOWNERS. Show: the planner and the plan comment name the owners of the affected areas, and the task page shows them. Route: additionally the owners are addressed at plan approval and in the pull request (a comment with mentions, at most 5, only logins with a Quine user) and named in notifications. Who may approve or review is still decided by the project rights and approvers.",
+      "options": {
+        "off": "Off",
+        "info": "Show",
+        "route": "Route"
+      }
     }
   }
 }

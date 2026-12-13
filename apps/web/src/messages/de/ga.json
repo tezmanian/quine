@@ -20,7 +20,23 @@
       "rejectMissing": "Beim Ablehnen ist ein Grund Pflicht: Er hilft dem nächsten Plan.",
       "approve": "Freigeben",
       "reject": "Ablehnen",
-      "viaTicket": "Geht auch im Ticket: Label quine:freigeben"
+      "viaTicket": "Geht auch im Ticket: Label quine:freigeben",
+      "compare": "Vergleichen mit Plan {number}",
+      "compareNone": "Keine Änderungen gegenüber dem Vorgängerplan.",
+      "compareUnchanged": "unverändert",
+      "compareCounts": "+{added} / −{removed}",
+      "compareSection": {
+        "summary": "Zusammenfassung",
+        "steps": "Schritte",
+        "files": "Betroffene Dateien",
+        "tests": "Tests",
+        "risks": "Risiken"
+      },
+      "compareKind": {
+        "same": "unverändert",
+        "added": "neu",
+        "removed": "entfernt"
+      }
     },
     "controls": {
       "requestChanges": "Änderungen anfordern",
@@ -30,7 +46,15 @@
       "retry": "Erneut versuchen",
       "cancel": "Aufgabe abbrechen",
       "ignoreDependency": "Abhängigkeit ignorieren",
-      "ignoreHint": "Ändert nur Quine, nicht das Ticket. Alternativ das Ticket des Blockers als erledigt schließen."
+      "ignoreHint": "Ändert nur Quine, nicht das Ticket. Alternativ das Ticket des Blockers als erledigt schließen.",
+      "overrideTitle": "Nur für diesen Lauf",
+      "overrideHint": "Gilt nur für den nächsten Lauf, nicht dauerhaft. Leer lassen = Einstellungen des Agenten.",
+      "overrideAgent": "Anderer Agent",
+      "overrideAgentDefault": "Standard-Agent",
+      "overrideModel": "Anderes Modell",
+      "overrideModelPlaceholder": "z. B. opus",
+      "overrideEffort": "Anderer Aufwand",
+      "overrideEffortDefault": "Standard"
     },
     "stages": {
       "aria": "Stufen der Aufgabe von der Annahme bis zum Merge",
@@ -82,6 +106,16 @@
     },
     "log": {
       "download": "Log herunterladen"
+    },
+    "artifacts": {
+      "title": "Artefakte",
+      "summary": "({count} Dateien, {size})",
+      "zip": "Alle als ZIP herunterladen",
+      "downloadShort": "Artefakte (ZIP)",
+      "deleted": "Artefakte gelöscht (Aufbewahrung)",
+      "loading": "Wird geladen …",
+      "loadFailed": "Die Liste konnte nicht geladen werden.",
+      "downloadOnly": "nur Download"
     },
     "patch": {
       "downloadShort": "Patch herunterladen",
@@ -173,7 +207,10 @@
       "truncated": "Der Verlauf ist gekürzt (Größengrenze des Servers erreicht).",
       "historyDeleted": "Verlauf gelöscht (Aufbewahrung): Das Log dieses Laufs wurde nach der Aufbewahrungsfrist entfernt.",
       "agent": "Modell: {model} · Aufwand: {effort}",
-      "agentDefault": "Standard des Agents"
+      "agentDefault": "Standard des Agents",
+      "overridden": "abweichend",
+      "overriddenFrom": "Standard: {standard}",
+      "agentFull": "Agent: {agent} · Modell: {model} · Aufwand: {effort}"
     },
     "sessionView": {
       "title": "Sitzung",
@@ -240,6 +277,29 @@
       "accepted": "Von den Prüfern angenommen; ein Mensch gibt frei.",
       "human": "Mensch nötig, weil: {reasons}",
       "humanDefault": "keine automatische Freigabe möglich"
+    },
+    "planVariants": {
+      "title": "Varianten der Planer",
+      "intro": "{count} Planer haben je einen eigenen Plan geschrieben; die Prüfer haben alle bewertet. Die beste Variante steht oben als Plan zur Freigabe.",
+      "collecting": "Planer {number} von {of} plant",
+      "reviewing": "Die Varianten werden bewertet",
+      "variant": "Variante {number}",
+      "rank": "Platz {rank}",
+      "planner": "Planer: {name}",
+      "plannerFocus": "Planer: {name} ({focus})",
+      "score": "Ø {score} Punkte",
+      "unrated": "nicht bewertet",
+      "passed": "von allen Prüfern bestanden",
+      "notPassed": "nicht von allen bestanden",
+      "chosen": "zur Freigabe",
+      "content": "Planinhalt anzeigen",
+      "critics": "Bewertungen",
+      "noReviews": "keine Bewertungen",
+      "approve": "Diese Variante freigeben",
+      "confirm": "Diese Variante statt der besten freigeben? Der offene Plan wird als „andere Variante gewählt“ abgelehnt.",
+      "compareToggle": "Nebeneinander",
+      "compareBase": "Basis:",
+      "compareIsBase": "Basis des Vergleichs"
     }
   }
 }

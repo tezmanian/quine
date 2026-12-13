@@ -89,5 +89,23 @@
     "disclaimer": "Matching events to rules is done by the model and can be wrong. The numbers are a hint, not certainty.",
     "since": "Since",
     "title": "Impact of rules (project knowledge)"
+  },
+  "reviewStats": {
+    "adopted": "Adopted",
+    "agent": "Agent",
+    "byAgent": "By reviewer agent",
+    "byWeek": "By week",
+    "description": "How well the review agent does: findings per week and per reviewer agent over the last weeks. “Missed” means: after a review without important findings, CI turned red, a human requested changes, or within 7 days after the merge a fix ticket naming the pull request was created.",
+    "disclaimer": "“Adopted” is the outcome of the review (a fix or re-plan was triggered); for “hint only” it is an approximation: the server cannot see whether a hint was applied. The hit rate is 1 − missed / reviews without important findings and an indication, not certainty.",
+    "hitRate": "Hit rate",
+    "ignored": "Not adopted",
+    "important": "Important",
+    "minor": "Minor",
+    "missed": "Missed",
+    "noHitRate": "– (no reviews without important findings)",
+    "none": "No reviews measured yet.",
+    "reviews": "Reviews",
+    "title": "Review hit rate",
+    "week": "Week"
   }
 }

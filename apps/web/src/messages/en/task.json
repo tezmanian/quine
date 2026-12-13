@@ -1,0 +1,27 @@
+{
+  "taskDurations": {
+    "title": "Time per stage",
+    "work": "Working",
+    "setup": "Setup",
+    "setupTotal": "Setup",
+    "open": "Still waiting",
+    "waitingForYou": "Waiting for you",
+    "agentWorking": "Agent working",
+    "otherWait": "Other waiting",
+    "hint": "Reasons for waiting are derived from timestamps, not recorded.",
+    "wait": {
+      "worker": "Waiting for worker",
+      "human": "Waiting for a human",
+      "dependency": "Waiting for dependency",
+      "uptime": "Waiting for uptime window"
+    }
+  },
+  "taskOwners": {
+    "title": "Owners",
+    "files_one": "{count} file",
+    "files_other": "{count} files",
+    "user": "Quine user: {name}",
+    "noRights": "no rights in the project",
+    "hint": "From CODEOWNERS. Owners are mapped to users via the ticket logins; this does not change any rights."
+  }
+}

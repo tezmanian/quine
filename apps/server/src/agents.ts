@@ -14,8 +14,8 @@ import { AGENT_MODEL_PATTERN, MAX_PROMPT_LENGTH, validateSkillList } from "./set
 export const AGENT_ROLE_IDS = ["planner", "plan-critic", "answerer", "implementer", "ci-fixer", "conflict-resolver", "reviewer", "learner"] as const;
 export type AgentRoleId = (typeof AGENT_ROLE_IDS)[number];
 
-/** Rollen, deren Agenten parallel laufen (Schwerpunkt Pflicht, sobald es mehrere gibt) */
-export const PARALLEL_ROLES: readonly AgentRoleId[] = ["plan-critic", "answerer", "reviewer"];
+/** Rollen, deren Agenten parallel laufen (Schwerpunkt Pflicht, sobald es mehrere gibt); mehrere Planer schreiben Varianten (Baustein C) */
+export const PARALLEL_ROLES: readonly AgentRoleId[] = ["planner", "plan-critic", "answerer", "reviewer"];
 /** Rollen mit Ausweichen: der erste aktive Agent baut, bei Limit/Zeit/Fehler der nächste */
 export const FALLBACK_ROLES: readonly AgentRoleId[] = ["implementer", "ci-fixer", "conflict-resolver", "learner"];
 /** Pflichtrollen (Reviewer nur, solange `review.agent` ≠ `off`) */
@@ -40,6 +40,8 @@ const TOKEN_PATTERNS: readonly RegExp[] = [
   /\bquine_[A-Za-z0-9_-]{20,}/,
 ];
 export const hasTokenPattern = (text: string): boolean => TOKEN_PATTERNS.some((p) => p.test(text));
+/** Ersetzt alle Treffer der Zugangsdaten-Muster durch `***` */
+export const redactTokenPatterns = (text: string): string => TOKEN_PATTERNS.reduce((t, p) => t.replace(new RegExp(p.source, "g"), "***"), text);
 const noToken = (text: string): boolean => !hasTokenPattern(text);
 const NO_TOKEN = "Der Text enthält ein Muster, das wie ein Zugangsdatum aussieht; Geheimnisse gehören nicht in einen Agenten";
 
@@ -332,6 +334,8 @@ export interface PluginCapabilities {
   subagents?: boolean;
   /** MCP-Server per HTTP (Entscheidung 0037) */
   mcpHttp?: boolean;
+  /** Der Agent kann Bilder lesen (Vorschau je PR) */
+  images?: boolean;
 }
 
 /**

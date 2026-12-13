@@ -11,13 +11,14 @@ import { useIsFallbackUtc, useLocale, useT, useTimeZone } from "@/i18n/provider"
  * Ende, wenn man schon unten war; sonst erscheint „Zum Ende“. Es wird nur die Box gescrollt, nie die Seite.
  * „Ganzes Log öffnen“ klappt das volle Live-Log auf. Ein gemeinsamer Abruf.
  */
-export function LastRun({ taskId, runs }: { taskId: string; runs: LogRun[] }) {
+export function LastRun({ taskId, runs, runId }: { taskId: string; runs: LogRun[]; runId?: string }) {
   const t = useT();
   const locale = useLocale();
   const timeZone = useTimeZone();
   const isFallbackUtc = useIsFallbackUtc();
   const log = useRunLog(runs);
-  const lines = log.lines;
+  // Gewählter Lauf (`?run=`): nur dessen Zeilen; sonst alle Läufe der Aufgabe.
+  const lines = runId ? log.lines.filter((l) => l.runId === runId) : log.lines;
   const box = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true); // Ref statt State: kein Rennen mit dem Effekt
   const [showEnd, setShowEnd] = useState(false);
@@ -71,6 +72,7 @@ export function LastRun({ taskId, runs }: { taskId: string; runs: LogRun[] }) {
           className="h-80 overflow-y-auto rounded-md p-3 font-mono text-xs text-zinc-100 min-[1100px]:h-[28rem]"
           style={{ background: "#18181B", overscrollBehavior: "contain" }}
           data-testid="last-run"
+          data-run={runId}
         >
           {log.loading && <p className="text-zinc-400">{t("ga.lastRun.loading")}</p>}
           {!log.loading && lines.length === 0 && <p className="text-zinc-400">{t("run.noEvents")}</p>}
@@ -96,10 +98,10 @@ export function LastRun({ taskId, runs }: { taskId: string; runs: LogRun[] }) {
           </button>
         )}
       </div>
-      <details data-testid="full-log">
+      <details data-testid="full-log" {...(runId ? { open: true } : {})}>
         <summary className="cursor-pointer text-sm underline">{t("ga.lastRun.openFull")}</summary>
         <div className="mt-3">
-          <LiveLog taskId={taskId} runs={runs} log={log} />
+          <LiveLog taskId={taskId} runs={runs} log={log} {...(runId ? { selectedRunId: runId } : {})} />
         </div>
       </details>
     </div>

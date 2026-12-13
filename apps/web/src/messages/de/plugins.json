@@ -36,6 +36,51 @@
     "firstAdminLogin": "Login des Admins",
     "firstAdminPassword": "Passwort (mindestens 12 Zeichen)",
     "firstAdminConfirm": "Passwort wiederholen",
-    "bootstrapSteps": "Zuerst den Admin, dann das Plugin: 1. QUINE_BOOTSTRAP_ADMIN=<login> in der Umgebung des Servers setzen. 2. Server neu starten; das Einmalpasswort steht auf der Konsole. 3. Danach das Plugin einschalten und neu starten."
+    "bootstrapSteps": "Zuerst den Admin, dann das Plugin: 1. QUINE_BOOTSTRAP_ADMIN=<login> in der Umgebung des Servers setzen. 2. Server neu starten; das Einmalpasswort steht auf der Konsole. 3. Danach das Plugin einschalten und neu starten.",
+    "back": "← Alle Plugins",
+    "settingsTitle": "Einstellungen",
+    "yes": "ja",
+    "no": "nein",
+    "edit": "Bearbeiten",
+    "view": "Ansehen",
+    "empty": "Keine Plugins gefunden.",
+    "secretsAllSet": "alle gesetzt",
+    "secretsMissing": "fehlen {n}",
+    "hint": {
+      "restart": "Neustart nötig",
+      "loadError": "Ladefehler"
+    },
+    "col": {
+      "name": "Name",
+      "point": "Erweiterungspunkt",
+      "version": "Version",
+      "status": "Status",
+      "enabled": "Aktiviert",
+      "secrets": "Geheimnisse",
+      "hints": "Hinweise",
+      "action": "Aktion"
+    },
+    "filter": {
+      "aria": "Plugins filtern",
+      "search": "Suche",
+      "searchPlaceholder": "Name …",
+      "all": "alle"
+    },
+    "sort": {
+      "label": "Sortierung",
+      "name": "Name",
+      "extensionPoint": "Erweiterungspunkt",
+      "status": "Status",
+      "asc": "aufsteigend",
+      "desc": "absteigend"
+    },
+    "history": {
+      "title": "Letzte Änderungen",
+      "empty": "Noch keine Änderungen aufgezeichnet.",
+      "action": {
+        "configure": "Konfiguration gespeichert",
+        "firstAdmin": "Ersten Admin angelegt"
+      }
+    }
   }
 }

@@ -1,12 +1,15 @@
 import type { AutomationLevel, Id, Logger, Plan, Project, StorageProvider, Task } from "@quine/plugin-sdk";
 import { SYNCABLE, canIgnore } from "./dependencies.js";
 import type { DependencyIgnoreLog } from "./dependency-ignore-log.js";
+import { cleanOverride, overrideFieldsSchema, type RawOverride, type RunOverrideStore } from "./run-override.js";
 import { ApiError, notFound } from "./errors.js";
 import { uuidv7 } from "./ids.js";
 import type { TrackerRegistry } from "./intake.js";
 import { latestPullRequest, type ScmRegistry } from "./pull-requests.js";
+import type { ReviewStats } from "./review-stats.js";
 import type { LearningEvents } from "./learning-events.js";
 import type { ReviewAgent } from "./review-agent.js";
+import type { PlanReviews } from "./plan-review.js";
 import { manualArchiveHolds } from "./archive.js";
 import type { ArchiveEntry, TaskArchiveStore } from "./task-archive.js";
 import type { PauseEntry, TaskPauseStore } from "./task-pause.js";
@@ -60,10 +63,18 @@ export class TaskService {
       ignoreLog?: Pick<DependencyIgnoreLog, "record">;
       /** Rohdaten für den Lernlauf (Entscheidung 0033): Änderungswünsche von Menschen */
       learning?: Pick<LearningEvents, "record">;
+      /** Trefferquote der Reviews (Entscheidung 0033): Änderungswunsch eines Menschen nach „keine Befunde“ */
+      stats?: Pick<ReviewStats, "noteHumanChanges">;
       /** Pause einzelner Aufgaben (`<dataDir>/task-pause.json`) */
       pauses?: TaskPauseStore;
       /** Handarchivierung (`<dataDir>/task-archive.json`) */
       archive?: TaskArchiveStore;
+      /** Varianten der Planer (Entscheidung 0036, Baustein C): für die Freigabe einer anderen Variante */
+      planReviews?: Pick<PlanReviews, "variantsOf" | "chose">;
+      /** Abweichung nur für den nächsten Lauf (`<dataDir>/run-override.json`); ohne: `override` wird nicht angenommen */
+      runOverrides?: Pick<RunOverrideStore, "set">;
+      /** Rolle des aktiven Agenten des Projekts mit dieser Kennung; `undefined`, wenn es keinen aktiven gibt */
+      overrideAgentRole?: (projectId: Id, agentId: string) => string | undefined;
       /** Phase 1 hat keinen Triage-Agenten: neue Aufgaben gehen direkt weiter nach `planning`. */
       autoTriage: boolean;
     },
@@ -183,7 +194,7 @@ export class TaskService {
    * `source: "fix"` (Nachbesserung über den Plan hinaus, Entscheidung 0027): Markierung `fix`, setzt den Zähler des Gates ebenfalls nie zurück.
    * Die anderen Quellen (Web-UI, PR-Review) sind menschlich und setzen den Zähler des Gates zurück; der Review-Agent nie.
    */
-  async requestChanges(id: Id, comment: string, source?: "review" | "review-agent" | "fix"): Promise<{ task: Task; prCommented: boolean }> {
+  async requestChanges(id: Id, comment: string, source?: "review" | "review-agent" | "fix", override?: RawOverride): Promise<{ task: Task; prCommented: boolean }> {
     const stamp = this.deps.now().toISOString();
     const target = await this.deps.uow.run(async (tx, out) => {
       const task = await tx.tasks.get(id);
@@ -192,14 +203,17 @@ export class TaskService {
       const pr = latestPullRequest(await tx.runs.list({ taskId: id }));
       // Zuerst der Übergang: In jedem anderen Zustand als `in-review` gibt es 409 und nichts wird geändert.
       await this.deps.workflow.apply(tx, id, "changes-requested", out, comment);
+      this.checkOverride(task.projectId, override);
       const body = `${task.body.trimEnd()}${task.body.trim() === "" ? "" : "\n\n"}---\nÄnderungswunsch (${stamp}): ${comment}`;
       const updated = await tx.tasks.update(id, { body });
       return { task: updated, project, pr };
     });
+    await this.saveOverride(id, override);
     if (source !== "review-agent" && source !== "fix") {
       // Änderungswunsch eines Menschen (Web-UI oder PR-Review): Rohdaten für den Lernlauf (Fehler dabei ändern nichts)
       const projectId = target.project?.id;
       if (projectId !== undefined) await this.deps.learning?.record(projectId, { source: "feedback", text: `Änderungswunsch: ${comment}`, ref: { taskId: id, ...(target.pr ? { pr: target.pr.number } : {}) } });
+      await this.deps.stats?.noteHumanChanges(id, comment);
       // Ein Mensch hat Änderungen verlangt: Der Review-Agent darf wieder einmal Änderungen verlangen.
       await this.reviewAgent?.resetGate(id).catch((error: unknown) => this.deps.log.warn("review-agent.json: Zähler konnte nicht zurückgesetzt werden", { taskId: id, message: (error instanceof Error ? error.message : String(error)).split("\n")[0] }));
     }
@@ -222,13 +236,40 @@ export class TaskService {
    * `planning` (neuer Plan, Entscheidung 0025). `note` (Hinweis beim Neustart aus dem Ticket, schon entschärft) wird als Abschnitt an den
    * Text der Aufgabe gehängt, aber nur, wenn der Übergang gelingt.
    */
-  retryTask(id: Id, note?: string): Promise<Task> {
-    return this.deps.uow.run(async (tx, out) => {
+  async retryTask(id: Id, note?: string, override?: RawOverride): Promise<Task> {
+    const result = await this.deps.uow.run(async (tx, out) => {
       const task = await this.deps.workflow.apply(tx, id, "retry", out);
+      this.checkOverride(task.projectId, override);
       if (note === undefined || note.trim() === "") return task;
       const body = `${task.body.trimEnd()}${task.body.trim() === "" ? "" : "\n\n"}---\nHinweis beim Neustart (${this.deps.now().toISOString()}): ${note}`;
       return tx.tasks.update(id, { body });
     });
+    await this.saveOverride(id, override);
+    return result;
+  }
+
+  /**
+   * Prüft die Abweichung für den nächsten Lauf (400 `invalid_override`; wirft in der Transaktion, also bleibt der Übergang aus):
+   * Modell nach `AGENT_MODEL_PATTERN`, Aufwand aus `EFFORTS`, `agentId` = aktiver Agent des Projekts der Rolle planner oder implementer.
+   */
+  private checkOverride(projectId: Id, override: RawOverride | undefined): void {
+    if (override === undefined) return;
+    const parsed = overrideFieldsSchema.safeParse(override);
+    if (!parsed.success) throw new ApiError(400, "invalid_override", "Ungültige Abweichung: Modell oder Aufwand passen nicht");
+    const agentId = parsed.data.agentId;
+    if (agentId === undefined || agentId === "") return;
+    const role = this.deps.overrideAgentRole?.(projectId, agentId);
+    if (role !== "planner" && role !== "implementer") throw new ApiError(400, "invalid_override", "Ungültige Abweichung: kein aktiver Agent der Rolle Planner oder Developer mit dieser Kennung");
+  }
+
+  /** Merkt die Abweichung nach gelungenem Übergang (leer löscht eine alte); ein Fehler beim Speichern ändert den Übergang nicht. */
+  private async saveOverride(taskId: Id, override: RawOverride | undefined): Promise<void> {
+    if (!this.deps.runOverrides) return;
+    try {
+      await this.deps.runOverrides.set(taskId, cleanOverride(override ?? {}));
+    } catch (error) {
+      this.deps.log.warn("run-override.json: Abweichung konnte nicht gespeichert werden", { taskId, message: (error instanceof Error ? error.message : String(error)).split("\n")[0] });
+    }
   }
 
   /**
@@ -329,6 +370,34 @@ export class TaskService {
       const updated = await tx.plans.update(plan.id, { approval: this.approval(decision, "approved") });
       return { plan: updated, task };
     });
+  }
+
+  /**
+   * Gibt eine andere Variante der Planer frei (Entscheidung 0036 C): Der offene Plan (die beste Variante) wird als „andere Variante gewählt“
+   * abgelehnt, ohne die Aufgabe zu bewegen; die gewählte Variante wird als Plan angelegt (ID = `variantId`) und wie ein Plan freigegeben.
+   * Alles in einer Transaktion: Ist der Plan inzwischen entschieden (auch durch `system`), gilt 409. Nur für Aufgaben in `awaiting-approval`.
+   * `variantId` = der offene Plan selbst: wie `approvePlan`.
+   */
+  async approveVariant(planId: Id, variantId: Id, decision: Decision): Promise<{ plan: Plan; task: Task }> {
+    const result = await this.deps.uow.run(async (tx, out) => {
+      const plan = await this.undecidedPlan(tx, planId);
+      const current = await tx.tasks.get(plan.taskId);
+      if (!current) throw notFound("Aufgabe", plan.taskId);
+      if (current.status !== "awaiting-approval") throw new ApiError(409, "invalid_state", `Aufgabe ${current.id} wartet nicht auf die Freigabe (${current.status})`);
+      const variants = await this.deps.planReviews?.variantsOf(plan.taskId);
+      const chosen = variants?.find((v) => v.planId === variantId);
+      if (!chosen) throw notFound("Variante", variantId);
+      if (chosen.planId === plan.id) {
+        const task = await this.deps.workflow.apply(tx, plan.taskId, "plan-approved", out, decision.comment);
+        return { plan: await tx.plans.update(plan.id, { approval: this.approval(decision, "approved") }), task, switched: false };
+      }
+      await tx.plans.update(plan.id, { approval: this.approval({ by: decision.by, comment: "andere Variante gewählt" }, "rejected") });
+      const created = await tx.plans.insert({ id: chosen.planId, taskId: plan.taskId, ...chosen.plan, author: { agent: chosen.agent } });
+      const task = await this.deps.workflow.apply(tx, plan.taskId, "plan-approved", out, decision.comment);
+      return { plan: await tx.plans.update(created.id, { approval: this.approval(decision, "approved") }), task, switched: true };
+    });
+    if (result.switched) await this.deps.planReviews?.chose(result.task.id, variantId).catch((error: unknown) => this.deps.log.warn("plan-review.json: gewählte Variante konnte nicht gemerkt werden", { message: error instanceof Error ? error.message : String(error) }));
+    return { plan: result.plan, task: result.task };
   }
 
   /** Lehnt den Plan ab und schickt die Aufgabe zurück nach `planning` (`rejected` ist nur ein Zwischenzustand). */

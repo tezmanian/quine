@@ -43,6 +43,16 @@ describe("SettingsNav", () => {
     expect(settingsTabs(false, false, tEn, true).map((t) => t.label)).toEqual(["General", "Agent defaults"]);
   });
 
+  it("Geheimnisse nur mit configureMcp, nach den Skills und vor Benutzer", () => {
+    expect(settingsTabs(true, false, tDe, false, false, true).map((t) => [t.label, t.href])).toEqual([
+      ["Allgemein", "/settings"],
+      ["Geheimnisse", "/admin/secrets"],
+      ["Benutzer", "/admin/users"],
+    ]);
+    expect(settingsTabs(false, false, tEn, false, false, true).map((t) => t.label)).toEqual(["General", "Secrets"]);
+    expect(settingsTabs(true, true, tDe).some((t) => t.id === "secrets")).toBe(false);
+  });
+
   it("englische Beschriftung", () => {
     expect(settingsTabs(true, true, tEn).map((t) => t.label)).toEqual(["General", "Users", "Import/Export"]);
   });

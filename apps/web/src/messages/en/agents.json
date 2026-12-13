@@ -10,7 +10,7 @@
     "role": {
       "planner": {
         "title": "Planner",
-        "hint": "Writes the plan (or clarifying questions) for the task.",
+        "hint": "Writes the plan (or clarifying questions) for the task. Several active planners each write their own plan (variant); the critics rate all of them, the best goes to approval, the others appear as variants.",
         "output": "plan.json or questions.json"
       },
       "plan-critic": {
@@ -62,7 +62,6 @@
       "off": "off"
     },
     "fromDefault": "inherits “{name}”",
-    "modelDefault": "default model",
     "effortDefault": "default effort",
     "effort": {
       "low": "low",
@@ -160,7 +159,8 @@
       "tokens": "Tokens",
       "cost": "Cost",
       "incomplete": "Cost is missing for runs without price information (incomplete).",
-      "window": "Last 30 days"
+      "window": "Last 30 days",
+      "overridden": "of which overridden: {count}"
     },
     "error": {
       "idPattern": "ID: 1 to 40 characters from a-z, 0-9 and -.",
@@ -170,7 +170,8 @@
       "promptLength": "The additional prompt may be at most 8000 characters.",
       "maxSubagents": "Subagents: a whole number from 1 to 8.",
       "focusRequired": "With several active agents in this role, the focus is required.",
-      "tooMany": "At most 5 active agents per role."
+      "tooMany": "At most 5 active agents per role.",
+      "mcpTooMany": "At most 5 MCP servers per agent."
     },
     "actions": {
       "saved": "Saved.",
@@ -203,6 +204,9 @@
       "removed": "Agent removed or reset",
       "legacySet": "changed (prompt, {length} characters)",
       "unknown": "changed"
-    }
+    },
+    "modelCliDefault": "CLI default",
+    "modelLastUsed": "last: {model}",
+    "modelDefaultLast": "CLI default (last: {model})"
   }
 }

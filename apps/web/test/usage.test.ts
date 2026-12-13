@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatTokens, formatUsd, runUsageSummary, taskUsageSummary } from "@/lib/usage";
+import { agentUsageRows, formatTokens, formatUsd, roleUsageRows, runUsageSummary, taskUsageSummary } from "@/lib/usage";
 
 describe("Kosten-Formatierung", () => {
   it("zwei Nachkommastellen, Tausendertrennung nach Sprache", () => {
@@ -28,5 +28,21 @@ describe("Kosten-Formatierung", () => {
     expect(runUsageSummary(null, "de")).toBeUndefined();
     expect(taskUsageSummary(undefined, "de")).toBeUndefined();
     expect(taskUsageSummary({ runs: 2, tokens: 1000, costUsd: 2, incomplete: true, byStage: {}, byModel: {} }, "en")).toEqual({ cost: "$2.00", tokens: "1,000", runs: 2, incomplete: true });
+  });
+});
+
+describe("Kosten je Rolle/Agent", () => {
+  const row = { runs: 2, tokens: 1500, incomplete: false };
+  it("Abweichungszahl nur bei > 0", () => {
+    const rows = agentUsageRows({ byAgent: [{ agentId: "a", role: "implementer", ...row, costUsd: 1, overridden: 2 }, { agentId: "b", role: "implementer", ...row, costUsd: 1, overridden: 0 }, { agentId: "c", role: "planner", ...row }] }, "en");
+    expect(rows.map((r) => r.overridden)).toEqual([2, undefined, undefined]);
+    expect(rows[0]).toMatchObject({ agentId: "a", cost: "$1.00", tokens: "1,500" });
+  });
+  it("fehlende Kosten bleiben undefined", () => {
+    expect(roleUsageRows({ byRole: [{ role: "planner", ...row }] }, "de")[0]?.cost).toBeUndefined();
+  });
+  it("ältere Server ohne byRole/byAgent", () => {
+    expect(roleUsageRows({}, "de")).toEqual([]);
+    expect(agentUsageRows({}, "de")).toEqual([]);
   });
 });

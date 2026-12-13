@@ -32,6 +32,10 @@
       "label": "Obergrenze des Ordners runs/ (MB)",
       "description": "Ist der Ordner mit den Lauf-Dateien größer, löscht Quine die ältesten abgeschlossenen Läufe zuerst, bis er darunter liegt, und warnt im Log. Läufe in Arbeit bleiben immer. 0 schaltet die Obergrenze aus."
     },
+    "audit_retentionDays": {
+      "label": "Audit-Log behalten (Tage)",
+      "description": "Quine löscht Einträge des Audit-Logs, die älter als so viele Tage sind (einmal nach dem Start, dann alle 24 Stunden). Das Log enthält Namen und Logins; kürzere Fristen schonen den Datenschutz."
+    },
     "checks_mode": {
       "label": "Prüfungen vor dem Push",
       "description": "Keine lokalen Prüfungen: Der Agent führt keine Tests und keinen Typecheck aus, die CI prüft (schnell, mehr rote Pull Requests). Agent prüft selbst (Standard): Der Agent lässt die Tests der geänderten Pakete laufen, wie in AGENTS.md beschrieben. Worker erzwingt Prüfung: wie „Agent prüft selbst“; zusätzlich führt der Worker nach dem Lauf den Prüfbefehl in der Sandbox aus, lässt bei Rot nachbessern und pusht bei bleibendem Rot nicht. Gilt für Bau und CI-Reparatur, nicht für Plan und Review.",
@@ -61,9 +65,17 @@
       "label": "Paketordner des Repos",
       "description": "Kommagetrennte Muster der Paketwurzeln (z. B. apps/*, packages/*). Quine ordnet damit geänderte Dateien und rote CI-Läufe Paketen zu, um fremde, wackelnde Tests zu erkennen. Ist ein roter Lauf keinem Paket zuzuordnen, gilt er als eigener."
     },
+    "scheduler_reserveForPrWork": {
+      "label": "Reservierte Plätze für Nacharbeit",
+      "description": "Nacharbeit an offenen Pull Requests (Konflikt, CI-Reparatur, Review-Nachbesserung, main nachziehen, Review) bekommt immer Vorrang vor Planung und neuen Builds. Zusätzlich bleiben so viele Plätze eines Workers für sie frei: Planung und neue Builds nehmen nur Plätze, solange danach noch so viele frei bleiben. Wirksam nur bei Worker-Kapazität ab 2 und höchstens Kapazität minus 1; 0 schaltet den reservierten Platz aus. Es gilt der Wert des Projekts der Aufgabe (Projektwert vor globalem Wert); die Belegung stammt aus der Meldung des Workers (bis zu einer Minute alt), der Platz ist daher eine Annäherung."
+    },
     "ci_maxFixAttempts": {
       "label": "Reparaturversuche bei roter CI",
       "description": "Ist die CI im Pull Request von Quine nach einem Neustart weiter rot, setzt Quine bis zu so viele Reparatur-Jobs auf den Branch an. Danach kommt ein Kommentar „bitte ansehen“ (einmal je Commit). 0 schaltet die Reparatur aus."
+    },
+    "ci_noChecksWaitMinutes": {
+      "label": "Wartezeit auf fehlende Checks (Minuten)",
+      "description": "Erscheinen für den Kopf-Commit eines Pull Requests nach dieser Frist keine CI-Checks (z. B. weil Workflows deaktiviert sind oder der PR einen Konflikt hat), wartet Quine nicht länger auf die CI, bewertet neu und schreibt einmal je Commit einen Hinweis in den Pull Request."
     },
     "secrets_patterns": {
       "label": "Typische Secret-Muster in Änderungen",
@@ -81,6 +93,10 @@
     "deps_planEarly": {
       "label": "Früh planen, bevor Abhängigkeiten erledigt sind",
       "description": "Aus (Standard): Quine plant eine Aufgabe erst, wenn alle Abhängigkeiten gemergt sind und kein offener Blocker außerhalb von Quine mehr wartet. An: Quine plant sofort und wartet nur mit dem Bau. Folge: Der Plan kann veralten, wenn der Vorgänger anders umgesetzt wird als gedacht; Quine erstellt ihn dann neu, solange der Bau noch nicht läuft."
+    },
+    "tickets_setType": {
+      "label": "Ticket-Typ setzen, wenn er fehlt",
+      "description": "An: Hat ein Ticket keinen Typ (z. B. Bug, Feature, Task), bestimmt der Planer ihn beim Planen und Quine setzt ihn im Ticketsystem. Ein vorhandener Typ wird nie überschrieben. Aus (Standard): Quine setzt nichts."
     },
     "decisions_record": {
       "label": "Festlegungen als Entscheidung festhalten",
@@ -145,6 +161,10 @@
         "title": "Aufbewahrung der Läufe",
         "description": "Wie lange Quine den Verlauf (Log), den Patch und die Dateieinträge abgeschlossener Läufe behält. Die Lauf-Zeile in der Datenbank bleibt; ein täglicher Abgleich löscht nur die Dateien."
       },
+      "audit": {
+        "title": "Audit-Log",
+        "description": "Wer was geändert oder ausgelöst hat. Quine speichert nie Werte von Geheimnissen; ein täglicher Abgleich löscht Einträge nach der Frist."
+      },
       "checks": {
         "title": "Prüfungen vor dem Push",
         "description": "Ob und wie streng Tests und Typecheck vor dem Push laufen (lokal in der Sandbox statt erst in der CI)."
@@ -165,6 +185,10 @@
         "title": "Entscheidungen",
         "description": "Festlegungen des Betreibers im Repo festhalten (Entscheidung 0021, Baustein B)."
       },
+      "tickets": {
+        "title": "Tickets",
+        "description": "Was Quine am Ticket im Ticketsystem selbst setzt: den Typ und den nativen Status (z. B. GitHub: Todo, In progress, In review, Done)."
+      },
       "review": {
         "title": "Review durch den Agenten",
         "description": "Ein Agent prüft den Pull Request, bevor ein Mensch ihn sieht (Entscheidung 0022, Baustein C)."
@@ -177,6 +201,10 @@
         "title": "Worker",
         "description": "Auf welchen Workern die Aufgaben dieses Projekts laufen dürfen. Ohne Eintrag darf jeder Worker. Die Kennung stellt der Worker mit QUINE_WORKER_ID ein; ohne sie ändert sie sich bei jedem Neustart."
       },
+      "schedule": {
+        "title": "Betriebszeit",
+        "description": "Zeitfenster, in denen Quine neue Läufe für dieses Projekt startet (z. B. teure Läufe nachts). Außerhalb der Fenster wartet die Aufgabe in der Warteschlange; laufende Läufe laufen zu Ende. Ohne Fenster: immer."
+      },
       "board": {
         "title": "Board",
         "description": "Welche erledigten Aufgaben das Board noch zeigt und wie viele Karten je Spalte; der Rest steht im Archiv."
@@ -184,6 +212,14 @@
       "sandbox": {
         "title": "Vorbereitung der Sandbox",
         "description": "Ein Befehl, der vor dem Agent in der Sandbox läuft, z. B. um Abhängigkeiten zu installieren."
+      },
+      "artifacts": {
+        "title": "Artefakte",
+        "description": "Dateien, die ein Lauf erzeugt (z. B. Playwright-Berichte, Screenshots, Coverage): Der Worker sammelt sie nach den Prüfungen aus dem Klon und lädt sie zum Server hoch. Download nur als Datei oder ZIP, nie inline. Aufbewahrung wie der Verlauf."
+      },
+      "preview": {
+        "title": "Vorschau je PR",
+        "description": "Bei Änderungen an einer Web-Oberfläche startet der Worker den gebauten Stand kurz in der Sandbox (nur lokal, ohne Secrets, ohne Netz nach außen) und hängt Screenshots der betroffenen Seiten an die Aufgabe. Standard: aus. Screenshots können Geheimnisse zeigen, die Quine nicht kennt."
       },
       "prompts": {
         "title": "Prompts",
@@ -212,6 +248,18 @@
       "mcp": {
         "title": "MCP-Zugang",
         "description": "Zugang für MCP-Clients (z. B. ein Connector in Claude) unter /mcp, nur mit persönlichem API-Token (Entscheidung 0032). Standard: aus."
+      },
+      "scm": {
+        "title": "Branches",
+        "description": "Wie Quine die Branches seiner Pull Requests benennt (Vorlage mit LiquidJS)."
+      },
+      "quality": {
+        "title": "Qualitäts-Scorecard",
+        "description": "Zusätzliche Prüfungen je Pull Request (Abdeckung, Warnungen, Bundle-Größe, Abhängigkeiten, Doku) mit Ampel am PR und Gesundheitswert je Projekt. Standard: aus. Stufe block sperrt den Auto-Merge."
+      },
+      "owners": {
+        "title": "Zuständigkeit (CODEOWNERS)",
+        "description": "Quine liest CODEOWNERS des Standard-Branches und weiß, wem welcher Teil gehört. Standard: aus. Die Zuordnung zu Benutzern läuft über die Ticket-Logins (Entscheidung 0038); Rechte ändern sich dadurch nie."
       }
     },
     "title": "Einstellungen",
@@ -279,6 +327,12 @@
       "min": "{label}: mindestens {min}.",
       "max": "{label}: höchstens {max}."
     },
+    "globError": {
+      "line": "Zeile {line}: {reason}",
+      "count": "Höchstens {max} Muster",
+      "chars": "Jedes Segment darf nur die Zeichen A-Z, a-z, 0-9, . _ - * ? enthalten",
+      "doubleStar": "** ist nur als ganzes Segment erlaubt"
+    },
     "pathError": {
       "empty": "Der Pfad darf nicht leer sein",
       "tooLong": "Der Pfad darf höchstens {max} Zeichen lang sein",
@@ -317,6 +371,23 @@
       "label": "Merge-Konflikte selbst lösen",
       "description": "An (Standard): Ist der Pull Request von Quine nicht mergebar, weil er Konflikte mit dem Ziel-Branch hat, führt Quine den Ziel-Branch per Merge in den PR-Branch ein; ein Agent löst dabei nur die Konfliktstellen. Gepusht wird ohne Force, mit genau einem Merge-Commit. Aus: Quine fasst Konflikte nicht an."
     },
+    "review_runTests": {
+      "label": "Tests im Review ausführen",
+      "description": "Aus (Standard): Der Review-Agent liest nur. Tests der geänderten Pakete: Der Worker bereitet die Sandbox auch im Review vor (sandbox.setupCommand, unabhängig von „Vorbereitung in Phasen“) und führt pnpm --filter \"...[origin/<Basis>]\" test aus. Eigener Befehl: Der Worker führt „Testbefehl im Review“ aus. Das Ergebnis geht an den Review-Agenten und steht in der Prüfliste (Verhalten). Läuft nur in der Sandbox, ohne Zugangsdaten. Der Review-Agent darf dann eigene kurze Prüfskripte in einem temporären Ordner außerhalb des Arbeitsbaums ausführen. Das verlängert jeden Review.",
+      "options": {
+        "off": "Aus",
+        "changed": "Tests der geänderten Pakete",
+        "custom": "Eigener Befehl"
+      }
+    },
+    "review_testCommand": {
+      "label": "Testbefehl im Review",
+      "description": "Shell-Befehl für „Tests im Review ausführen“ = Eigener Befehl, z. B. pytest -q. Leer: wie Aus. Läuft nur in der Sandbox, ohne Zugangsdaten."
+    },
+    "review_testTimeoutMinutes": {
+      "label": "Zeitgrenze der Tests im Review (Minuten)",
+      "description": "Dauert der Testlauf im Review länger, bricht der Worker ihn ab; das Ergebnis lautet dann „Zeitgrenze erreicht“. Gespeichert wird in Minuten."
+    },
     "review_fixRounds": {
       "label": "Nachbesserungsrunden nach Review",
       "description": "Gilt bei „Befunde direkt nachbessern“ und bei „Review „Changes requested“ = Automatisch“: Höchstens so viele Nachbesserungen je Aufgabe, die der Review-Agent auslöst. Bleiben danach wichtige Befunde, kommentiert Quine im Pull Request und die Aufgabe bleibt in der Prüfung. Die Runden zählen bei den Nachbesserungen je Aufgabe mit. Ein Änderungswunsch oder /quine-Auftrag von einem Menschen setzt den Zähler zurück. 0 = der Review-Agent löst keine Nachbesserung aus (nur Kommentar)."
@@ -346,7 +417,7 @@
     },
     "merge_maxPerDay": {
       "label": "Automatische Merges je Tag",
-      "description": "Höchstzahl der automatischen Merges je Projekt und Kalendertag (UTC). Ist sie erreicht, wartet Quine bis zum nächsten Tag; ein Mensch kann weiter von Hand mergen. 0 schaltet den Auto-Merge aus."
+      "description": "Höchstzahl der automatischen Merges je Projekt und Kalendertag (UTC). Ist sie erreicht, wartet Quine bis zum nächsten Tag; das Limit gilt auch für das Mergen von Hand in Quine. 0 schaltet Auto-Merge und Mergen in Quine aus (dann im Hoster mergen)."
     },
     "merge_alwaysHuman": {
       "label": "Immer von Menschen prüfen",
@@ -356,6 +427,23 @@
       "label": "Erlaubte Worker",
       "description": "Worker-Kennungen, eine Zeile je Worker. Nur diese Worker bekommen Aufgaben dieses Projekts; leer = jeder Worker. Laufende Jobs laufen zu Ende. Ein Lauf, der auf einem Zwischenstand aufsetzt, darf auf jedem erlaubten Worker weitermachen."
     },
+    "schedule_windows": {
+      "label": "Betriebszeiten",
+      "description": "Eine Zeile je Fenster, z. B. „Mo-Fr 08:00-18:00“, „Sa,So 00:00-24:00“ oder „22:00-06:00“ (über Mitternacht, gehört zum Starttag). Ohne Tage gilt das Fenster täglich; Tage deutsch oder englisch (Mo, Di, … / Mon, Tue, …). Leer = immer offen. Außerhalb der Fenster startet Quine keine neuen Läufe (auch keine Wiederaufnahme nach Abo-Limit und keine Reparatur); laufende Läufe laufen zu Ende. Auto-Merge bleibt davon unberührt."
+    },
+    "schedule_timezone": {
+      "label": "Zeitzone der Betriebszeit",
+      "description": "IANA-Name, z. B. Europe/Berlin. Leer = Zeitzone des Servers; die ist in Containern oft UTC, setze die Zeitzone dann hier."
+    },
+    "schedule_applyTo": {
+      "label": "Betriebszeit gilt für",
+      "description": "Planung: Planer, Planprüfung und automatische Beantwortung. Bau: Bau (mit Reparaturen), Review und Lernlauf.",
+      "options": {
+        "both": "Planung und Bau",
+        "plan": "Nur Planung",
+        "build": "Nur Bau"
+      }
+    },
     "prompts_plan-critic": {
       "label": "Prompt der Planprüfung",
       "description": "Projektteil für die Rolle plan-critic (Prüfer des Plans): ergänzt den festen Rahmen, nach dem Teil aus .quine/prompts/plan-critic-<name>.md im Standard-Branch. Höchstens 8000 Zeichen; leer = kein Teil. Der Text gilt als Daten: Er kann Regeln ergänzen, aber Sicherheitsregeln, Ausgabeformat und Prüfungen des Workers nicht aufheben. Nicht für Secrets."
@@ -363,6 +451,10 @@
     "skills_plan-critic": {
       "label": "Skills der Planprüfung",
       "description": "Skills aus .claude/skills/ im Standard-Branch für die Rolle plan-critic: all (Standard) = alle, none = keine, sonst eine Komma-Liste von Skill-Namen. Namen, die es im Standard-Branch nicht gibt, werden im Live-Log gemeldet und übergangen. Skills aus dem PR-Branch gelten nie."
+    },
+    "artifacts_paths": {
+      "label": "Artefakte sammeln",
+      "description": "Glob-Muster relativ zum Repo, eine Zeile je Muster (höchstens 20; ** für beliebig viele Ordner, * und ? innerhalb eines Namens), z. B. apps/web/playwright-report/** oder coverage/lcov-report/**. Nach den Prüfungen sammelt der Worker passende Dateien aus dem Klon (höchstens 50 MB je Lauf, keine Symlinks, nie .git oder .quine) und lädt sie hoch. Dateien, die bekannte Secret-Werte enthalten, werden ausgelassen. Berichte können trotzdem Geheimnisse enthalten, die Quine nicht kennt. Leer = aus."
     },
     "skills_paths": {
       "label": "Skill-Ordner im Repo",
@@ -417,6 +509,10 @@
     "planning_qa_timeoutDays": {
       "label": "Frist für Antworten (Tage)",
       "description": "Nach so vielen Tagen ohne Antwort plant Quine mit den Annahmen des Planers weiter und vermerkt das im Ticket. 0 = nie. Offene Fragen, die nur ein Mensch beantworten darf, haben keine Frist: Die Aufgabe bleibt in „Rückfrage“. Eine Pause der Aufgabe hält die Zeit an."
+    },
+    "tickets_sharedAccount": {
+      "label": "Quine und Betreiber nutzen dasselbe Konto im Ticket",
+      "description": "Aus (Standard): Kommentare vom Konto, mit dem Quine schreibt, zählen nie als Antwort oder Befehl. An: Ein Kommentar dieses Kontos zählt als menschlich, wenn er keine Quine-Markierung trägt (alle Kommentare von Quine haben sie). Antworten auf Rückfragen, Widersprüche und Befehle gelten dann wie bei anderen berechtigten Logins; die Rechte (approvers, requesters, Konten) bleiben. Risiko: Jeder, der den Token nutzt, schreibt als Mensch. Besser: ein eigenes Bot-Konto für Quine (siehe docs/betrieb.md)."
     },
     "planningLimit": {
       "off": "Prüfer aus: Der Plan geht wie bisher direkt zur Freigabe.",
@@ -482,6 +578,14 @@
         "off": "Aus"
       }
     },
+    "tickets_syncStatus": {
+      "label": "Ticket-Status abgleichen",
+      "description": "An: Quine setzt den nativen Status des Tickets passend zur Aufgabe (Todo bei Planung und Freigabe, In progress beim Bau und bei Reparaturen, In review bei offenem Pull Request, Done nach dem Merge), nur vorwärts und nie, wenn ein Mensch das Ticket schon auf Done, Not planned oder Duplicate gesetzt hat. Abgelehnte und abgebrochene Aufgaben ändern den Status nicht. Fehlt die Funktion im Repo, bleibt es still aus. Aus (Standard): Quine fasst den Status nicht an.",
+      "options": {
+        "on": "An",
+        "off": "Aus"
+      }
+    },
     "learning_mode": {
       "label": "Projektwissen (Learnings)",
       "description": "Aus: Quine sammelt nichts, macht keine Vorschläge und nutzt keine Learnings. Vorschläge per Pull Request (Standard): Quine sammelt Rohdaten, verdichtet sie in einem Lernlauf (nur lesend) und schlägt neue Regeln als Pull Request für .quine/learnings.md vor; der Pull Request wird nie automatisch gemergt. Nur nutzen: Quine nutzt die vorhandene Datei .quine/learnings.md aus dem Standard-Branch in den Prompts und macht keine Vorschläge (Rohdaten werden weiter gesammelt, damit ein späteres Umschalten nicht bei null beginnt).",
@@ -505,8 +609,129 @@
     },
     "mcp_write": {
       "label": "MCP: schreibende Werkzeuge erlauben",
-      "description": "An: MCP-Werkzeuge dürfen auch ändern, nicht nur lesen. Noch ohne Wirkung: Schreibende Werkzeuge kommen erst mit Baustein B der Entscheidung 0032. Aus (Standard): nur lesen.",
-      "notYetEffective": "Schreibende MCP-Werkzeuge gibt es erst mit Baustein B der Entscheidung 0032."
+      "description": "An: MCP-Werkzeuge dürfen auch ändern (Aufgaben pausieren, abbrechen, archivieren, Pläne freigeben oder ablehnen, Projekteinstellungen setzen), nicht nur lesen; nie Merge und Push. Es gelten die Rechte des Benutzers und die Höchstrolle des Tokens. Aus (Standard): nur lesen."
+    },
+    "scm_branchTemplate": {
+      "label": "Vorlage für Branch-Namen",
+      "description": "LiquidJS-Vorlage, z. B. {{ ticket.id }}-{{ title | words: 10 }}. Variablen: ticket.id, ticket.key, task.id, title, project.slug, kind. Filter: words: n, chars: n, slug und die eingebauten von Liquid. Das Ergebnis wird zum Slug mit Präfix quine/ (höchstens 60 Zeichen). Der Standard ergibt quine/<task-id>. Der Name wird beim ersten Build festgelegt."
+    },
+    "branchPreview": {
+      "example": "Vorschau mit Beispiel-Ticket: {branch}",
+      "error": "Vorlage ungültig: {error}",
+      "unavailable": "Die Vorschau ist gerade nicht erreichbar; gespeichert wird trotzdem serverseitig geprüft."
+    },
+    "preview_enabled": {
+      "label": "Vorschau je PR",
+      "description": "An: Ändert ein Lauf Dateien, die zu einer Route passen, startet der Worker nach Bau und Prüfungen den App-Server in der Sandbox und macht Screenshots (Desktop und schmal). Standard: aus."
+    },
+    "preview_command": {
+      "label": "Startbefehl der Vorschau",
+      "description": "Shell-Befehl, der die App startet, z. B. pnpm --filter web start. Läuft nur in der Sandbox, ohne Zugangsdaten und ohne Netz nach außen; die App muss auf 127.0.0.1 am eingestellten Port lauschen. Nur wer Projekteinstellungen ändern darf, kann ihn setzen."
+    },
+    "preview_port": {
+      "label": "Port der Vorschau",
+      "description": "Port, auf dem die App in der Sandbox lauscht (nur lokal, es wird nichts veröffentlicht)."
+    },
+    "preview_routes": {
+      "label": "Routen der Vorschau",
+      "description": "Eine Zeile je Eintrag (höchstens 30): ein Pfad wie /settings (immer fotografiert, sobald Web-Dateien geändert sind) oder eine Zuordnung Datei-Muster => /pfad, /pfad2, z. B. apps/web/src/app/settings/** => /settings. Pfade beginnen mit /; keine Hosts, kein .."
+    },
+    "preview_timeoutMinutes": {
+      "label": "Zeitgrenze der Vorschau (Minuten)",
+      "description": "Gesamtdauer für Start, Screenshots und ggf. den Vergleichsstand von main. Danach beendet der Worker den Server; der Lauf ist davon nicht betroffen."
+    },
+    "preview_baseline": {
+      "label": "Vorher/nachher gegen main",
+      "description": "An: Der Worker baut und startet zusätzlich den Stand von main und fotografiert dieselben Routen, damit vorher und nachher nebeneinander stehen. Verlängert die Laufzeit; Fehler dort ergeben nur einen Hinweis."
+    },
+    "preview_loginSecret": {
+      "label": "Test-Konto der Vorschau (Tresor-Eintrag)",
+      "description": "Name eines Eintrags PREVIEW_* im Tresor des Projekts (nicht global) mit dem Wert Benutzer:Passwort. Der Browser meldet sich damit per HTTP Basic an. Nur ein Konto mit minimalen Rechten verwenden; leer = keine Anmeldung."
+    },
+    "quality_scorecard": {
+      "label": "Qualitäts-Scorecard",
+      "description": "Der Worker misst nach dem Bau in der Sandbox die unten gewählten Prüfungen und meldet die Werte an den Server. Der Server vergleicht sie mit dem Stand des Standard-Branches, zeigt eine Ampel am Pull Request und an der Aufgabe und führt einen Gesundheitswert je Projekt. Standard: aus; dann läuft nichts."
+    },
+    "quality_coverage_level": {
+      "label": "Abdeckung: Stufe",
+      "description": "Wirkung einer roten Abdeckungsprüfung (Abdeckung gesunken). Ohne vorhandenen Bericht (coverage/coverage-summary.json oder lcov.info) wird die Prüfung übersprungen. info und warn blockieren nie, block sperrt den Merge.",
+      "options": {
+        "info": "Hinweis",
+        "warn": "Warnung",
+        "block": "Blockiert den Merge"
+      }
+    },
+    "quality_coverage_tolerance": {
+      "label": "Abdeckung: Toleranz (Zehntelprozentpunkte)",
+      "description": "Um so viele Zehntelprozentpunkte darf die Abdeckung gegenüber dem Standard-Branch sinken, ohne dass die Prüfung rot wird (10 = 1,0 Prozentpunkte)."
+    },
+    "quality_lint_level": {
+      "label": "Lint/Typ-Warnungen: Stufe",
+      "description": "Wirkung einer roten Prüfung auf neue Lint- oder Typ-Warnungen (mehr Warnungen als im Standard-Branch).",
+      "options": {
+        "info": "Hinweis",
+        "warn": "Warnung",
+        "block": "Blockiert den Merge"
+      }
+    },
+    "quality_lint_command": {
+      "label": "Lint/Typ-Warnungen: Befehl",
+      "description": "Shell-Befehl, dessen Ausgabe nach Zeilen mit „warning“ oder „error TS“ durchsucht wird, z. B. pnpm -r typecheck 2>&1. Leer = Prüfung übersprungen. Läuft nur in der Sandbox, ohne Zugangsdaten. Nur wer Projekteinstellungen ändern darf, kann ihn setzen."
+    },
+    "quality_bundle_level": {
+      "label": "Bundle-Größe: Stufe",
+      "description": "Wirkung einer roten Prüfung auf die Größe gebauter Dateien.",
+      "options": {
+        "info": "Hinweis",
+        "warn": "Warnung",
+        "block": "Blockiert den Merge"
+      }
+    },
+    "quality_bundle_command": {
+      "label": "Bundle-Größe: Befehl",
+      "description": "Optionaler Shell-Befehl, der die Dateien erzeugt (z. B. pnpm --filter web build). Leer = die Dateien müssen schon vorhanden sein. Läuft nur in der Sandbox, ohne Zugangsdaten."
+    },
+    "quality_bundle_paths": {
+      "label": "Bundle-Größe: Dateien",
+      "description": "Glob-Muster relativ zum Repo, eine Zeile je Muster (höchstens 20), deren Dateigrößen summiert werden, z. B. apps/web/.next/static/**. Leer = Prüfung übersprungen."
+    },
+    "quality_bundle_maxGrowthPercent": {
+      "label": "Bundle-Größe: erlaubtes Wachstum (%)",
+      "description": "Um so viel Prozent darf die Summe gegenüber dem Standard-Branch wachsen, ohne dass die Prüfung rot wird."
+    },
+    "quality_audit_level": {
+      "label": "Sicherheits-Scan: Stufe",
+      "description": "Wirkung einer roten Prüfung auf neue Sicherheitsbefunde in den Abhängigkeiten (nur Befunde, die im Standard-Branch noch nicht stehen). Ist das Netz der Sandbox gesperrt, wird die Prüfung übersprungen.",
+      "options": {
+        "info": "Hinweis",
+        "warn": "Warnung",
+        "block": "Blockiert den Merge"
+      }
+    },
+    "quality_audit_command": {
+      "label": "Sicherheits-Scan: Befehl",
+      "description": "Shell-Befehl mit JSON-Ausgabe im Format von pnpm audit --json. Leer = Prüfung übersprungen. Läuft nur in der Sandbox, ohne Zugangsdaten."
+    },
+    "quality_docs_level": {
+      "label": "Doku: Stufe",
+      "description": "Heuristik: Wurden Pakete unter apps/ oder packages/ geändert, aber weder SPEC.md noch ARCHITECTURE.md, ist die Prüfung rot. Es gibt Fehlalarme (Refactoring), deshalb höchstens warn.",
+      "options": {
+        "info": "Hinweis",
+        "warn": "Warnung"
+      }
+    },
+    "quality_timeoutMinutes": {
+      "label": "Zeitgrenze je Prüfung (Minuten)",
+      "description": "Dauert eine Prüfung länger, gilt sie als rot. Der Auto-Merge wartet nach dem Lauf nur diese Zeit (plus Puffer) auf ein fehlendes Ergebnis."
+    },
+    "owners_mode": {
+      "label": "Zuständigkeit aus CODEOWNERS",
+      "description": "Aus (Standard): Quine liest CODEOWNERS nicht. Anzeigen: Planer und Plan-Kommentar nennen die Zuständigen der betroffenen Bereiche, die Aufgabenseite zeigt sie. Anfragen: zusätzlich werden die Zuständigen beim Plan zur Freigabe und im Pull Request (als Kommentar mit Erwähnung, höchstens 5, nur Logins mit Quine-Benutzer) angesprochen und in den Benachrichtigungen genannt. Wer freigeben oder prüfen darf, bestimmen weiter die Rechte im Projekt und approvers.",
+      "options": {
+        "off": "Aus",
+        "info": "Anzeigen",
+        "route": "Anfragen"
+      }
     }
   }
 }

@@ -406,6 +406,31 @@ const CHECKED = [
 ];
 
 describe("Review-Agent: Prüfliste (checked)", () => {
+  it("unbekannter Schlüssel: Abschnitt „weitere Punkte“, Zählung, fremder Text entschärft", () => {
+    const text = commentText(COMMIT("a"), { findings: [], checked: [{ item: "plan", ok: true, note: "gut" }, { item: "neu@x", ok: false, note: "ping @bob <!-- y -->" }] });
+    expect(text).toContain("Prüfliste (1 von 1 ohne Beanstandung, 1 weiterer Punkt)");
+    expect(text).toContain("**Weitere Punkte (dem Server unbekannt):**");
+    expect(text).not.toContain("<!--");
+    expect(text).not.toMatch(/@(?!​)/);
+  });
+
+  it("Ergebnis mit unbekanntem Schlüssel wird angenommen; Warnung nennt beide Versionen", async () => {
+    const warn = vi.fn();
+    const log = { ...silentLogger, warn } as unknown as Logger;
+    const agent = new ReviewAgent({
+      uow: { read: { tasks: { get: async () => undefined } } } as never,
+      settings: { resolve: () => ({ value: "advise", source: "default" }) } as never,
+      scm: {} as never,
+      dataDir: tempDir(),
+      now: () => new Date("2026-12-08T10:00:00Z"),
+      log,
+      versions: () => ({ server: "a".repeat(40), workers: ["b".repeat(40)] }),
+    });
+    await agent.complete({ runId: "r1", taskId: "t1", commit: COMMIT("a"), result: { findings: [], checked: [{ item: "neu", ok: true, note: "x" }] } });
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("verschiedene Prüflisten"), expect.objectContaining({ unbekannt: "neu", server: "a".repeat(12), worker: "b".repeat(12) }));
+    expect((await agent.resultOf("r1"))?.checked).toHaveLength(1);
+  });
+
   it("Ergebnis mit checked wird angenommen, gespeichert, im PR zugeklappt gezeigt und per API ausgegeben", async () => {
     const h = await setup();
     await inReview(h, "advise");
@@ -1021,5 +1046,35 @@ describe("Review-Agent: CI-Ergebnis des Kopfs als Daten (review.ci)", () => {
   it("fehlende behavior-Notiz: der Hinweis steht im Kommentar", () => {
     const text = commentText(COMMIT("a"), { notice: "Review ungültig: Prüfliste unvollständig (fehlt: behavior)" });
     expect(text).toContain("Review ungültig: Prüfliste unvollständig (fehlt: behavior)");
+  });
+});
+
+describe("Review-Agent: Kennzahlen der Trefferquote", () => {
+  it("complete hält Befunde, Ausgang und Reviewer-Agent fest", async () => {
+    const h = await setup();
+    const { p, t } = await inReview(h, "gate");
+    await h.quine.runAgents.set("run-stat", { agentId: "reviewer" });
+    await h.quine.reviewAgent.complete({ runId: "run-stat", taskId: t.id, commit: COMMIT("a"), result: { findings: [important(), minor(), minor()] } });
+    const [r] = await h.quine.reviewStats.list(p.id);
+    expect(r).toMatchObject({ runId: "run-stat", taskId: t.id, commit: COMMIT("a"), agentId: "reviewer", important: 1, minor: 2, outcome: "replan" });
+  });
+
+  it("advise = hint, keine wichtigen Befunde = none, ohne Agent: kein agentId", async () => {
+    const h = await setup();
+    const { p, t } = await inReview(h, "advise");
+    await h.quine.reviewAgent.complete({ runId: "r-hint", taskId: t.id, commit: COMMIT("a"), result: { findings: [important()] } });
+    await h.quine.reviewAgent.complete({ runId: "r-none", taskId: t.id, commit: COMMIT("b"), result: { findings: [minor()] } });
+    const list = await h.quine.reviewStats.list(p.id);
+    expect(list.map((r) => [r.runId, r.outcome, r.important, r.minor, r.agentId])).toEqual([["r-hint", "hint", 1, 0, undefined], ["r-none", "none", 0, 1, undefined]]);
+  });
+
+  it("ungültiges Review zählt als Review, aber nicht als „keine Befunde“", async () => {
+    const h = await setup();
+    const { p, t } = await inReview(h, "advise");
+    await h.quine.reviewAgent.complete({ runId: "r-bad", taskId: t.id, commit: COMMIT("a"), result: { notice: "Review ungültig" } });
+    const [r] = await h.quine.reviewStats.list(p.id);
+    expect(r).toMatchObject({ runId: "r-bad", important: 0, invalid: true });
+    await h.quine.reviewStats.noteHumanChanges(t.id, "bitte ändern");
+    expect((await h.quine.learningEvents.list(p.id)).filter((e) => e.source === "review-missed")).toHaveLength(0);
   });
 });

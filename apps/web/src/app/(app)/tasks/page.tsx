@@ -1,9 +1,12 @@
 import Link from "next/link";
+import { redirect } from "next/navigation";
+import { SavedViews } from "@/components/saved-views";
 import { ArchiveFilters } from "@/components/archive-filters";
 import { TaskPager } from "@/components/task-pager";
 import { ArchiveSelection } from "@/components/archive-selection";
 import { ARCHIVE_COLUMNS, ORIGIN_COLUMN, ArchiveTable } from "@/components/archive-table";
-import { listProjects, listTasksPage } from "@/lib/api";
+import { listProjects, listTasksPage, loadSavedViews } from "@/lib/api";
+import { canonicalQuery, defaultViewRedirect } from "@/lib/saved-views";
 import { getT } from "@/i18n/server";
 import { apiParams, archiveHref, pageInfo, parseArchiveParams, sortHref, type SortKey } from "@/lib/archive";
 
@@ -15,7 +18,14 @@ export const dynamic = "force-dynamic";
  */
 export default async function ArchivePage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const { t } = await getT();
-  const params = parseArchiveParams(await searchParams);
+  const raw = await searchParams;
+  const params = parseArchiveParams(raw);
+  // Standardansicht: nur ohne Filter in der URL und ohne `view=none`; Fehler beim Laden der Ansichten blockieren die Seite nie.
+  const saved = await loadSavedViews("archive");
+  if (saved.kind === "ok") {
+    const target = defaultViewRedirect("archive", raw, saved.views);
+    if (target) redirect(target);
+  }
   const projects = await listProjects().catch(() => []);
   let result: Awaited<ReturnType<typeof listTasksPage>> | undefined;
   let failed = false;
@@ -31,6 +41,7 @@ export default async function ArchivePage({ searchParams }: { searchParams: Prom
     <div className="space-y-4">
       <h1 className="text-2xl font-semibold">{t("ga.archive.title")}</h1>
       <ArchiveFilters params={params} projects={projects} />
+      <SavedViews scope="archive" views={saved.kind === "ok" ? saved.views : undefined} status={saved.kind} current={canonicalQuery("archive", raw)} />
       {failed && (
         <p role="alert" className="text-sm text-red-700" data-testid="archive-error">
           {t("ga.archive.loadError")}

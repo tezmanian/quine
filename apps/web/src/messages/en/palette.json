@@ -1,0 +1,53 @@
+{
+  "palette": {
+    "title": "Command palette",
+    "open": "Search and commands",
+    "paletteKey": "Ctrl K",
+    "placeholder": "Search tasks, projects, pages or actions …",
+    "results": "Results",
+    "close": "Close",
+    "none": "No results",
+    "count_one": "{count} result",
+    "count_other": "{count} results",
+    "groups": {
+      "action": "Actions",
+      "task": "Tasks",
+      "project": "Projects",
+      "page": "Pages"
+    },
+    "actions": {
+      "approvePlan": "Approve plan",
+      "requestChanges": "Request changes",
+      "start": "Start implementation",
+      "retry": "Retry",
+      "reopen": "Reopen",
+      "cancel": "Cancel task",
+      "cancelConfirm": "Really cancel this task?"
+    },
+    "confirm": {
+      "back": "Back"
+    },
+    "runs": {
+      "none": "This task has no run yet.",
+      "first": "This is the first run.",
+      "last": "This is the last run.",
+      "at": "Run {number} of {total}: {phase}"
+    },
+    "shortcuts": {
+      "palette": "Open or close the command palette",
+      "goBoard": "Go to the board",
+      "goArchive": "Go to the archive",
+      "search": "Search (the page's search field or the palette)",
+      "help": "Show this overview",
+      "log": "Jump to the live log",
+      "prevRun": "Previous run",
+      "nextRun": "Next run"
+    },
+    "help": {
+      "title": "Keyboard shortcuts",
+      "note": "Single-letter shortcuts only work outside input fields and cannot be turned off. For sequences like “g b”, press the keys one after the other.",
+      "global": "Everywhere",
+      "task": "On the task page"
+    }
+  }
+}

@@ -29,6 +29,8 @@ export interface Actor {
   userRole?: Role;
   /** Höchstrolle des API-Tokens, mit dem die Anfrage kam (nur bei Token-Anfragen gesetzt) */
   tokenMax?: Role;
+  /** ID des API-Tokens, mit dem die Anfrage kam (nur bei Token-Anfragen; fürs Audit-Log) */
+  tokenId?: string;
   /** Sitzung, mit der die Anfrage kam (fehlt bei `system`) */
   sessionId?: string;
   /** Lokales Passwort muss geändert werden (Entscheidung 0023): bis dahin sperrt der Server fast alle Routen */

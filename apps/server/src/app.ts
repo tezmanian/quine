@@ -9,14 +9,19 @@ import { HTTPException } from "hono/http-exception";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { z } from "zod";
 import { formatRunLog, logFileName } from "./run-log-text.js";
-import { TASK_STATUSES } from "@quine/core";
+import { TASK_STATUSES, SAMPLE_BRANCH_VARS, buildBranchName, validateTemplate } from "@quine/core";
 import type { AgentEvent, Task } from "@quine/plugin-sdk";
 import { SYSTEM, type Actor } from "./auth.js";
 import { createTokenBody } from "./api-tokens.js";
+import { DEFAULT_PRIORITY } from "./dependencies.js";
+import { AUDIT_DEFAULT_LIMIT, AUDIT_MAX_LIMIT, AUDIT_RESULTS, AUDIT_SKIPPED_ROUTES, auditActionOf, auditActorOf, auditTargetOf, describeBody, type AuditEntry, type AuditFilter, type AuditResult } from "./audit-log.js";
+import { AUDIT_EXPORT_MAX_ROWS, auditCsv } from "./audit-csv.js";
+import { VIEW_SCOPES, createViewBody, patchViewBody } from "./saved-views.js";
 import { ApiError, notFound, toHttpError } from "./errors.js";
 import type { TicketBinding } from "./tickets.js";
 import type { Quine } from "./quine.js";
 import { PROJECT_ROLES, RIGHTS, accessFor, effectiveRole, grantCeilingOf, matchRoute, rankOf, resolverOf, uiActions, type ProjectResolver, type ProjectRole, type Right, type Role } from "./roles.js";
+import { denial as denialOf } from "./access.js";
 import { acknowledgeRoleMigration } from "./role-migration.js";
 import { filterTasks, filterViews, isPaged, pageTasks, sortViews, taskListQuery } from "./task-query.js";
 import { isSystemTask } from "./learning-system.js";
@@ -24,15 +29,19 @@ import { type RunView } from "./views.js";
 import { sameSha } from "./build-info.js";
 import { mountAgents } from "./agents-api.js";
 import { mountMcp, mountMcpWorker } from "./mcp-api.js";
+import { MAX_EXTRA_REPOS, mainRepoId, ReposProblem } from "./project-repos.js";
+import { mountNotifications } from "./notifications-api.js";
 import { mountSkills } from "./skills-api.js";
 import { STAND } from "./skill-collection.js";
-import { SKILL_NAME } from "./settings.js";
-import { aggregate, aggregateByAgent, aggregateByRole, attribute } from "./run-usage.js";
+import { SKILL_NAME, effectiveWorkerCapacity } from "./settings.js";
+import { aggregateStageStats } from "./stage-stats.js";
+import { aggregate, aggregateByAgent, aggregateByRole, attribute, modelNames } from "./run-usage.js";
 import { MERGED_WINDOW_MS, buildCockpit, serverTimeZone, startOfDay } from "./cockpit.js";
 import { createReadModel } from "./read-model.js";
 import { WORKER_ID_MESSAGE, WORKER_ID_PATTERN, workerReportSchema } from "./settings.js";
 import { agentEventSchema, completeResultSchema } from "./worker-service.js";
 import { learningOverviewSchema } from "./learning.js";
+import { DEFAULT_STATS_WEEKS, MAX_STATS_WEEKS, reviewStatsOverviewSchema } from "./review-stats.js";
 import { exportRequest, importRequest } from "./transfer/format.js";
 import { skillsReportSchema } from "./project-skills.js";
 
@@ -57,8 +66,8 @@ async function readBody<S extends z.ZodTypeAny>(c: Context, schema: S, allowEmpt
 }
 
 /** Liest einen rohen Body höchstens bis `max` Bytes (Content-Length vorab, beim Lesen erneut); mehr: 413. */
-async function readRaw(c: Context, max: number): Promise<Uint8Array> {
-  const tooLarge = (): ApiError => new ApiError(413, "patch_too_large", `Der Patch ist größer als ${max} Bytes (QUINE_PATCH_MAX_BYTES)`);
+async function readRaw(c: Context, max: number, makeTooLarge?: () => ApiError): Promise<Uint8Array> {
+  const tooLarge = makeTooLarge ?? ((): ApiError => new ApiError(413, "patch_too_large", `Der Patch ist größer als ${max} Bytes (QUINE_PATCH_MAX_BYTES)`));
   const declared = Number(c.req.header("content-length") ?? "0");
   if (Number.isFinite(declared) && declared > max) throw tooLarge();
   const body = c.req.raw.body;
@@ -168,7 +177,7 @@ const newTask = z
     projectId: z.string().min(1),
     title: z.string().trim().min(1),
     body: z.string().default(""),
-    priority: z.number().int().min(0).default(1),
+    priority: z.number().int().min(0).default(DEFAULT_PRIORITY),
     dependsOn: z.array(z.string().min(1)).default([]),
   })
   .strict()
@@ -179,16 +188,21 @@ const runStatus = z.enum(["queued", "running", "succeeded", "failed", "cancelled
 
 /** Tag `JJJJ-MM-TT` (UTC); ein Datum, das es nicht gibt (31.02.), ist ungültig */
 const dayString = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "JJJJ-MM-TT erwartet").refine((s) => { const t = Date.parse(`${s}T00:00:00Z`); return !Number.isNaN(t) && new Date(t).toISOString().startsWith(s); }, "kein gültiges Datum");
+const stageStatsQuery = z.object({ days: z.coerce.number().int().min(1).max(90).default(30) });
 const usageRange = z.object({ from: dayString.optional(), to: dayString.optional() });
 const reasonBody = z.object({ reason: z.string().optional() }).strict();
 /** Antworten auf Rückfragen (Entscheidung 0034): `number` null = freier Text; Länge und Nummern prüft `Clarifications.answerFromWeb` */
 const answersBody = z.object({ answers: z.array(z.object({ number: z.number().int().nullable(), text: z.string() }).strict()).max(50) }).strict();
 const ignoreDependencyBody = z.object({ dependencyId: z.string().trim().min(1), by: z.string().trim().min(1).default("operator") }).strict();
-const approveBody = z.object({ by: z.string().trim().min(1).default("operator"), comment: z.string().optional() }).strict();
+const approveBody = z.object({ by: z.string().trim().min(1).default("operator"), comment: z.string().optional(), /** Variante der Planer (Entscheidung 0036 C); fehlt: der offene Plan */ variantId: z.string().trim().min(1).max(100).optional() }).strict();
 const rejectBody = z
   .object({ by: z.string().trim().min(1).default("operator"), comment: z.string().trim().min(1, "Kommentar ist Pflicht") })
   .strict();
-const requestChangesBody = z.object({ comment: z.string().trim().min(1, "Kommentar ist Pflicht").max(10_000) }).strict();
+// Abweichung nur für den nächsten Lauf (Wiederholen/Nachbessern); die Prüfung (Muster, Rolle) macht der Dienst mit 400 invalid_override
+const overrideBody = z.object({ agentId: z.string().max(40).optional(), model: z.string().max(200).optional(), effort: z.string().max(20).optional() }).strict();
+const retryBody = z.object({ override: overrideBody.optional() }).strict();
+const mergeBody = z.object({ heads: z.record(z.string().max(100), z.string().max(100)).optional() }).strict();
+const requestChangesBody = z.object({ comment: z.string().trim().min(1, "Kommentar ist Pflicht").max(10_000), override: overrideBody.optional() }).strict();
 const configBody = z.record(z.unknown());
 
 const authStartBody = z.object({ callbackUrl: z.string().trim().min(1).max(2000) }).strict();
@@ -263,6 +277,42 @@ export function createApp(quine: Quine): Hono {
   // Mit Plugin zählt `X-Quine-Session`; ohne diesen Header gilt nur das UI-Token als `system` (admin). Eine ungültige Sitzung
   // fällt nie auf `system` zurück. Die Rolle wird bei jedem Aufruf geprüft (roles.ts).
   const actors = new WeakMap<Request, Actor>();
+  // Audit-Log: schreibende Routen protokollieren (Zeit, Akteur, Aktion, Ziel, Ergebnis; nie Werte). Die Middleware umschließt die
+  // Rechteprüfung, damit auch abgewiesene Versuche (403/404) im Log stehen; ohne Akteur (401) gibt es keinen Eintrag.
+  const annotations = new WeakMap<Request, AuditAnnotation>();
+  const annotate = (c: Context, note: AuditAnnotation): void => void annotations.set(c.req.raw, { ...annotations.get(c.req.raw), ...note });
+  app.use("/api/*", async (c, next) => {
+    const method = c.req.method.toUpperCase();
+    const matched = method === "GET" || method === "HEAD" || method === "OPTIONS" ? undefined : matchRoute(method, c.req.path);
+    if (!matched || matched.right === "public" || AUDIT_SKIPPED_ROUTES.has(matched.key)) return next();
+    let scope: { projectId?: string } = {};
+    try {
+      scope = await auditProject(quine, matched.key, c);
+    } catch (error) {
+      quine.reportError(error, "audit");
+    }
+    await next();
+    try {
+      const actor = actors.get(c.req.raw);
+      if (!actor) return;
+      const note = annotations.get(c.req.raw);
+      const status = c.res.status;
+      const result: AuditResult = status < 400 ? "ok" : status === 401 || status === 403 || status === 404 ? "denied" : "failed";
+      const projectId = note?.projectId ?? scope.projectId;
+      await quine.audit.record({
+        actor: auditActorOf(actor),
+        action: note?.action ?? auditActionOf(matched.key),
+        ...(projectId === undefined ? {} : { projectId }),
+        target: note?.target ?? auditTargetOf(matched.key, c.req.path),
+        result,
+        status,
+        ...(result === "ok" ? {} : { code: await errorCodeOf(c.res) }),
+        ...(note?.detail !== undefined ? { detail: note.detail } : await bodyDetail(c)),
+      });
+    } catch (error) {
+      quine.reportError(error, "audit");
+    }
+  });
   app.use("/api/*", async (c, next) => {
     const auth = quine.auth;
     if (!auth) {
@@ -281,8 +331,8 @@ export function createApp(quine: Quine): Hono {
     if (actor.mustChange === true && !MUST_CHANGE_ALLOWED.has(`${c.req.method.toUpperCase()} ${c.req.path.replace(/\/+$/, "")}`)) {
       return c.json({ error: { code: "password_change_required", message: "Das Passwort muss zuerst geändert werden" } }, 403);
     }
+    actors.set(c.req.raw, actor); // vor der Prüfung, damit das Audit-Log auch abgewiesene Versuche dem Akteur zuordnet
     await authorize(quine, actor, c);
-    actors.set(c.req.raw, actor);
     return next();
   });
 
@@ -310,7 +360,7 @@ export function createApp(quine: Quine): Hono {
     c.header("WWW-Authenticate", 'Bearer realm="quine-ui"');
     return c.json({ error: { code: "unauthorized", message: "Ticket fehlt, ist abgelaufen oder wurde schon benutzt" } }, 401);
   });
-  mountApi(app, quine, (c) => actors.get(c.req.raw) ?? SYSTEM);
+  mountApi(app, quine, (c) => actors.get(c.req.raw) ?? SYSTEM, annotate);
   if (quine.config.workerToken !== undefined) mountWorker(app, quine, quine.config.workerToken);
   else quine.log.warn("QUINE_WORKER_TOKEN ist nicht gesetzt: Die Worker-API ist abgeschaltet");
 
@@ -415,10 +465,80 @@ async function authorize(quine: Quine, actor: Actor, c: Context): Promise<void> 
   if (!access.can(actor, right, found.projectId)) throw forbidden();
 }
 
+/** Was ein Handler dem Audit-Eintrag seiner Anfrage mitgibt (Ziel, Projekt, Beschreibung ohne Werte). */
+interface AuditAnnotation {
+  action?: string;
+  projectId?: string;
+  target?: { type: string; id: string };
+  detail?: string;
+}
+
+/** Das Projekt einer schreibenden Anfrage fürs Audit-Log: über das Verfahren der Route, sonst das Projekt im Pfad `/api/projects/:id/…`. */
+async function auditProject(quine: Quine, routeKey: string, c: Context): Promise<{ projectId?: string }> {
+  const found = await resolveProject(quine, resolverOf(routeKey), c);
+  if (found.projectId !== undefined) return { projectId: found.projectId };
+  const inPath = /^\/api\/projects\/([^/]+)/.exec(c.req.path)?.[1];
+  if (inPath === undefined) return {};
+  let id = inPath;
+  try {
+    id = decodeURIComponent(inPath);
+  } catch {
+    // bleibt roh
+  }
+  return { projectId: (await quine.storage.projects.get(id))?.id };
+}
+
+/** Fehlercode einer Fehlerantwort (`error.code`), ohne die Antwort zu verbrauchen */
+async function errorCodeOf(res: Response): Promise<string | undefined> {
+  try {
+    const body: unknown = await res.clone().json();
+    const code = typeof body === "object" && body !== null ? (body as { error?: { code?: unknown } }).error?.code : undefined;
+    return typeof code === "string" ? code : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Die Felder des JSON-Bodys als Beschreibung (nur Namen, nie Werte); ohne JSON-Body leer. */
+async function bodyDetail(c: Context): Promise<{ detail?: string }> {
+  try {
+    if (!(c.req.header("content-type") ?? "").includes("json")) return {};
+    if (Number(c.req.header("content-length") ?? "0") > 1_000_000) return {};
+    const detail = describeBody(await c.req.json());
+    return detail === undefined ? {} : { detail };
+  } catch {
+    return {};
+  }
+}
+
+/** Bereich für den Filter: ein Tag `JJJJ-MM-TT` (UTC, bei `to` bis Tagesende) oder eine ISO-Zeit */
+const auditTime = (end: boolean) =>
+  z
+    .string()
+    .trim()
+    .transform((v, ctx) => {
+      const full = /^\d{4}-\d{2}-\d{2}$/.test(v) ? `${v}T${end ? "23:59:59.999" : "00:00:00.000"}Z` : v;
+      if (Number.isNaN(Date.parse(full))) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Zeit oder Tag (JJJJ-MM-TT) erwartet" });
+        return z.NEVER;
+      }
+      return new Date(full).toISOString();
+    });
+const auditQuery = z.object({
+  from: auditTime(false).optional(),
+  to: auditTime(true).optional(),
+  actor: z.string().trim().max(200).optional(),
+  projectId: z.string().trim().max(200).optional(),
+  action: z.string().trim().max(80).optional(),
+  result: z.enum(AUDIT_RESULTS as [AuditResult, ...AuditResult[]]).optional(),
+  limit: z.coerce.number().int().min(1).max(AUDIT_MAX_LIMIT).default(AUDIT_DEFAULT_LIMIT),
+  cursor: z.string().max(40).optional(),
+});
+
 /** Obergrenze für die Sammelaktionen Archivieren/Zurückholen */
 const MAX_BULK_IDS = 200;
 
-function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void {
+function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor, annotate: (c: Context, note: AuditAnnotation) => void): void {
   const { storage, tasks, plugins } = quine;
   const { taskView, taskViews, withRunUsage, project: projectDetail, projectSettings, queue } = createReadModel(quine);
   const api = new Hono();
@@ -440,10 +560,7 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
     };
   };
   /** Fehler, wenn der Benutzer in dem Projekt das Recht nicht hat (404 ohne Zugang, 403 sonst); `undefined`: erlaubt */
-  const denial = (actor: Actor, right: Right, projectId: string, what: string, id: string): ApiError | undefined => {
-    if (!access.canSee(actor, projectId)) return notFound(what, id);
-    return access.can(actor, right, projectId) ? undefined : new ApiError(403, "forbidden", "Dafür fehlt die Rolle");
-  };
+  const denial = (actor: Actor, right: Right, projectId: string, what: string, id: string): ApiError | undefined => denialOf(access, actor, right, projectId, what, id);
 
   // ---- WebSocket-Ticket (die Web-UI holt es über ihren Server, der das UI-Token kennt)
   // Mit Sitzung hängt das Ticket (und die Verbindung) an ihr: Abmelden, Sperre oder Ablauf schließen die Verbindung.
@@ -509,6 +626,7 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
   api.post("/users", async (c) => {
     const body = await readBody(c, newLocalUser);
     const { user, oneTimePassword } = await localService().createUser(body);
+    annotate(c, { target: { type: "user", id: user.id }, detail: `Rolle ${user.role}` }); // nie das Einmalpasswort
     c.header("Cache-Control", "no-store");
     return c.json({ user: { id: user.id, login: body.login.trim().toLowerCase(), displayName: user.displayName, role: user.role, disabled: user.disabled, createdAt: user.createdAt }, oneTimePassword, mustChange: true }, 201);
   });
@@ -539,6 +657,7 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
   api.get("/api-tokens", async (c) => c.json(await tokenStore().list(actorOf(c))));
   api.post("/api-tokens", async (c) => {
     const created = await tokenStore().create(actorOf(c), await readBody(c, createTokenBody));
+    annotate(c, { target: { type: "token", id: created.info.id }, detail: `Höchstrolle ${created.info.role}` }); // die Token-ID, nie das Token
     c.header("Cache-Control", "no-store");
     return c.json({ token: created.token, info: created.info }, 201);
   });
@@ -547,14 +666,95 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
     return c.body(null, 204);
   });
 
+  // ---- Audit-Log: Admins sehen alles, alle anderen mit dem Recht `audit.view` nur Einträge ihrer Projekte; Einträge ohne Projekt nur Admins
+  const auditVisible = (actor: Actor): ((entry: AuditEntry) => boolean) => (entry) =>
+    entry.projectId === undefined ? actor.role === "admin" : access.can(actor, "audit.view", entry.projectId);
+  const auditFilter = (q: z.infer<typeof auditQuery>): AuditFilter => ({
+    ...(q.from === undefined ? {} : { from: q.from }),
+    ...(q.to === undefined ? {} : { to: q.to }),
+    ...(q.actor ? { actor: q.actor } : {}),
+    ...(q.projectId ? { projectId: q.projectId } : {}),
+    ...(q.action ? { action: q.action } : {}),
+    ...(q.result === undefined ? {} : { result: q.result }),
+  });
+  api.get("/audit", async (c) => {
+    const q = query(c, auditQuery);
+    const page = await quine.audit.list(auditFilter(q), { limit: q.limit, ...(q.cursor === undefined ? {} : { cursor: q.cursor }), visible: auditVisible(actorOf(c)) });
+    return c.json(page);
+  });
+  // CSV-Export mit denselben Filtern: höchstens AUDIT_EXPORT_MAX_ROWS Zeilen (Kopfzeile X-Audit-Truncated bei Kürzung); der Export selbst wird protokolliert
+  api.get("/audit/export", async (c) => {
+    const actor = actorOf(c);
+    const q = query(c, auditQuery);
+    const filter = auditFilter(q);
+    const rows: AuditEntry[] = [];
+    let truncated = false;
+    for await (const { entry } of quine.audit.scan(filter, auditVisible(actor))) {
+      if (rows.length >= AUDIT_EXPORT_MAX_ROWS) {
+        truncated = true;
+        break;
+      }
+      rows.push(entry);
+    }
+    await quine.audit.record({ actor: auditActorOf(actor), action: "audit.export", target: { type: "audit", id: "" }, result: "ok", status: 200, detail: `${rows.length} Zeilen${truncated ? " (gekürzt)" : ""}${describeBody(filter) ? `; Filter: ${describeBody(filter)}` : ""}` });
+    c.header("Content-Type", "text/csv; charset=utf-8");
+    c.header("Content-Disposition", `attachment; filename="audit-log-${quine.now().toISOString().slice(0, 10)}.csv"`);
+    c.header("Cache-Control", "no-store");
+    if (truncated) c.header("X-Audit-Truncated", "true");
+    return c.body(auditCsv(rows));
+  });
+
+  // ---- Gespeicherte Ansichten (Board, Archiv): immer nur die eigenen; ohne auth-Plugin gibt es sie nicht (404)
+  const viewStore = (): NonNullable<Quine["savedViews"]> => {
+    if (!quine.savedViews) throw new ApiError(404, "auth_disabled", "Gespeicherte Ansichten gibt es nur mit einem auth-Plugin");
+    return quine.savedViews;
+  };
+  api.get("/views/saved", async (c) => {
+    const scope = c.req.query("scope");
+    if (scope !== undefined && !(VIEW_SCOPES as readonly string[]).includes(scope)) throw new ApiError(400, "invalid_scope", "scope: board oder archive");
+    return c.json(await viewStore().list(actorOf(c), scope as (typeof VIEW_SCOPES)[number] | undefined));
+  });
+  api.post("/views/saved", async (c) => c.json(await viewStore().create(actorOf(c), await readBody(c, createViewBody)), 201));
+  api.patch("/views/saved/:id", async (c) => c.json(await viewStore().update(actorOf(c), c.req.param("id"), await readBody(c, patchViewBody))));
+  api.delete("/views/saved/:id", async (c) => {
+    await viewStore().remove(actorOf(c), c.req.param("id"));
+    return c.body(null, 204);
+  });
+
   // ---- Agenten (Entscheidung 0036, Baustein A)
   mountAgents(api, quine, actorOf);
   mountMcp(api, quine, actorOf);
+  // Weitere Repos des Projekts (Entscheidung 0039, Baustein A); nur Admin, die Web-UI folgt mit Baustein C
+  api.get("/projects/:id/repos", async (c) => {
+    const id = c.req.param("id");
+    const project = await storage.projects.get(id);
+    if (!project) throw notFound("Projekt", id);
+    return c.json({ projectId: id, mainRepoId: mainRepoId(project.repoUrl), repos: await quine.repos.list(id), limit: MAX_EXTRA_REPOS });
+  });
+  api.put("/projects/:id/repos", async (c) => {
+    const id = c.req.param("id");
+    const project = await storage.projects.get(id);
+    if (!project) throw notFound("Projekt", id);
+    const body = await readBody(c, z.object({ repos: z.array(z.record(z.unknown())) }).strict());
+    try {
+      const repos = await quine.repos.replace(project, body.repos);
+      quine.log.info("Weitere Repos gespeichert", { projectId: id, count: repos.length, by: actorOf(c).id });
+      return c.json({ projectId: id, mainRepoId: mainRepoId(project.repoUrl), repos, limit: MAX_EXTRA_REPOS });
+    } catch (error) {
+      if (error instanceof ReposProblem) throw new ApiError(400, "repos_invalid", error.message, { problems: error.problems });
+      throw error;
+    }
+  });
+  mountNotifications(api, quine, actorOf);
   mountSkills(api, quine, actorOf);
 
   // ---- Projekte
   api.get("/projects", async (c) => c.json((await storage.projects.list()).filter((p) => access.canSee(actorOf(c), p.id))));
-  api.post("/projects", async (c) => c.json(await tasks.createProject(await readBody(c, newProject)), 201));
+  api.post("/projects", async (c) => {
+    const created = await tasks.createProject(await readBody(c, newProject));
+    annotate(c, { target: { type: "project", id: created.id }, projectId: created.id });
+    return c.json(created, 201);
+  });
   api.get("/projects/:id", async (c) => c.json(await projectDetail(c.req.param("id"))));
   api.patch("/projects/:id", async (c) => c.json(await tasks.updateProject(c.req.param("id"), await readBody(c, projectPatch))));
 
@@ -580,11 +780,40 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
     const topTasks = await Promise.all(usage.topTasks.map(async (t) => ({ ...t, title: (await storage.tasks.get(t.taskId))?.title ?? null })));
     return c.json({ projectId: id, ...usage, topTasks, byRole, ...agentUsage });
   });
+  // Statistik je Stufe: Anzahl, Erfolgsquote, Median/p90-Dauer und Kosten der beendeten Läufe der letzten `days` Tage (gleitendes Fenster)
+  api.get("/projects/:id/stage-stats", async (c) => {
+    const id = c.req.param("id");
+    if (!(await storage.projects.get(id))) throw notFound("Projekt", id);
+    const { days } = query(c, stageStatsQuery);
+    const baselineDays = days < 30 ? 30 : undefined;
+    const projectTasks = await storage.tasks.list({ projectId: id });
+    const runs = (await Promise.all(projectTasks.map((t) => storage.runs.list({ taskId: t.id })))).flat();
+    const usage = await quine.runUsage.list({ projectId: id });
+    const stages = aggregateStageStats(runs, usage, { now: new Date(), days, ...(baselineDays === undefined ? {} : { baselineDays }) });
+    return c.json({ projectId: id, days, stages });
+  });
+  // Qualitäts-Scorecard: Gesundheitswert je Tag der letzten 30 Tage (aus: `enabled: false`, nichts gelesen)
+  api.get("/projects/:id/quality", async (c) => {
+    const id = c.req.param("id");
+    if (!(await storage.projects.get(id))) throw notFound("Projekt", id);
+    await quine.settings.load();
+    return c.json({ projectId: id, ...(await quine.quality.projectHistory(id)) });
+  });
   // Projektwissen (Entscheidung 0033, Baustein B): aktive Regeln mit Wirkung (Treffer davor/danach), nur lesend
   api.get("/projects/:id/learning", async (c) => {
     const id = c.req.param("id");
     if (!(await storage.projects.get(id))) throw notFound("Projekt", id);
     return c.json(learningOverviewSchema.parse(await quine.learning.overview(id)));
+  });
+  // Trefferquote der Reviews (Entscheidung 0033/0036): Kennzahlen je Woche und je Reviewer-Agent, nur lesend
+  api.get("/projects/:id/review-stats", async (c) => {
+    const id = c.req.param("id");
+    if (!(await storage.projects.get(id))) throw notFound("Projekt", id);
+    const raw = c.req.query("weeks");
+    const parsed = raw === undefined ? DEFAULT_STATS_WEEKS : Number(raw);
+    const weeks = Number.isInteger(parsed) ? Math.min(MAX_STATS_WEEKS, Math.max(1, parsed)) : DEFAULT_STATS_WEEKS;
+    const names = new Map(quine.agents.effectiveCached(id).map((a) => [a.id, a.name] as const));
+    return c.json(reviewStatsOverviewSchema.parse({ projectId: id, ...(await quine.reviewStats.overview(id, weeks, (agentId) => names.get(agentId) ?? agentId)) }));
   });
   // Verlauf der Änderungen an prompts.* (wer, wann; nie der Text), neueste zuerst
   api.get("/projects/:id/settings/history", async (c) => {
@@ -604,6 +833,17 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
     if (Object.keys(fields).length > 0) await tasks.updateProject(id, fields);
     if (Object.keys(values).length > 0) await quine.settings.updateProjectValues(id, values, actorOf(c));
     return c.json(await projectSettings(id));
+  });
+
+  // Vorschau der Branch-Vorlage mit einem Beispiel-Ticket (noch nicht gespeichertes Template); Fehler als Text, nicht als HTTP-Fehler
+  api.post("/projects/:id/branch-preview", async (c) => {
+    const id = c.req.param("id");
+    if (!(await storage.projects.get(id))) throw notFound("Projekt", id);
+    const { template } = await readBody(c, z.object({ template: z.string().max(1000) }));
+    const error = validateTemplate(template, SAMPLE_BRANCH_VARS as unknown as Record<string, unknown>);
+    if (error) return c.json({ ok: false, error });
+    const result = buildBranchName({ template, vars: SAMPLE_BRANCH_VARS, taskId: SAMPLE_BRANCH_VARS.task.id });
+    return c.json({ ok: true, branch: result.name, ...(result.fallbackReason ? { fallbackReason: result.fallbackReason } : {}) });
   });
 
   // ---- Projektrollen (Entscheidung 0038, Abschnitt 2): Maintainer vergeben bis maintainer, Admins alles; Verlauf lesbar
@@ -671,20 +911,49 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
     }
     return c.json(isPaged(q) ? pageTasks(views, q) : views);
   });
-  api.post("/tasks", async (c) => c.json(await taskView(storage, await tasks.createTask(await readBody(c, newTask), createdByOf(c))), 201));
+  api.post("/tasks", async (c) => {
+    const created = await tasks.createTask(await readBody(c, newTask), createdByOf(c));
+    annotate(c, { target: { type: "task", id: created.id }, projectId: created.projectId });
+    return c.json(await taskView(storage, created), 201);
+  });
   api.get("/tasks/:id", async (c) => {
     const task = await storage.tasks.get(c.req.param("id"));
     if (!task || isSystemTask(task)) throw notFound("Aufgabe", c.req.param("id"));
-    return c.json(await taskView(storage, task));
+    const view = await taskView(storage, task);
+    // Zuständigkeit aus CODEOWNERS: nur bei `owners.mode` ≠ off (sonst fehlt das Feld ganz)
+    const owners = await quine.owners.viewFor(task).catch(() => undefined);
+    return c.json(owners === undefined ? view : { ...view, owners });
   });
   api.post("/tasks/:id/cancel", async (c) =>
     c.json(await taskView(storage, await tasks.cancelTask(c.req.param("id"), (await readBody(c, reasonBody, true)).reason))),
   );
-  api.post("/tasks/:id/retry", async (c) => c.json(await taskView(storage, await tasks.retryTask(c.req.param("id")))));
+  api.post("/tasks/:id/retry", async (c) => {
+    const { override } = await readBody(c, retryBody, true);
+    return c.json(await taskView(storage, await tasks.retryTask(c.req.param("id"), undefined, override)));
+  });
   api.post("/tasks/:id/request-changes", async (c) => {
-    const { comment } = await readBody(c, requestChangesBody);
-    const { task, prCommented } = await tasks.requestChanges(c.req.param("id"), comment);
+    const { comment, override } = await readBody(c, requestChangesBody);
+    const { task, prCommented } = await tasks.requestChanges(c.req.param("id"), comment, undefined, override);
     return c.json({ task: await taskView(storage, task), prCommented });
+  });
+  // Reiter „Änderungen“: Diff, Befunde an der Zeile, CI (siehe review-diff.ts)
+  api.get("/tasks/:id/changes", async (c) => {
+    const task = await storage.tasks.get(c.req.param("id"));
+    if (!task || isSystemTask(task)) throw notFound("Aufgabe", c.req.param("id"));
+    return c.json(await quine.changes.view(task));
+  });
+  // Mergen in Quine (Recht pr.merge): dieselben Prüfungen wie beim Auto-Merge; `by` ist immer die Sitzung
+  api.post("/tasks/:id/merge", async (c) => {
+    const { heads } = await readBody(c, mergeBody, true);
+    const task = await storage.tasks.get(c.req.param("id"));
+    if (!task || isSystemTask(task)) throw notFound("Aufgabe", c.req.param("id"));
+    const result = await quine.changes.merge(task, actorOf(c).id, heads);
+    annotate(c, { target: { type: "task", id: task.id }, detail: result.kind === "merged" ? `PR ${result.merged.map((m) => `#${m.number}`).join(", ")}` : `abgelehnt: ${result.code}` });
+    if (result.kind === "blocked") {
+      const link = result.pullRequest === undefined ? "" : ` Pull Request: ${result.pullRequest.url}`;
+      throw new ApiError(409, "merge_blocked", `${result.text}${link}`);
+    }
+    return c.json({ merged: result.merged, task: await taskView(storage, (await storage.tasks.get(task.id)) ?? task) });
   });
   // Abhängigkeit ignorieren (Entscheidung 0028): Recht wie Freigeben, `by` aus der Sitzung
   api.post("/tasks/:id/ignore-dependency", async (c) => {
@@ -778,7 +1047,16 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
   });
   api.get("/tasks/:id/runs", async (c) => {
     await requireTask(quine, c.req.param("id"));
-    return c.json(await withRunUsage((await storage.runs.list({ taskId: c.req.param("id") })).map((run) => ({ ...run, ...quine.runAgents.get(run.id) }))));
+    // build-Läufe tragen die Zusammenfassung der Artefakte (Anzahl, Summe) bzw. den Marker „gelöscht“ für die Laufkarte
+    const runs = await Promise.all(
+      (await storage.runs.list({ taskId: c.req.param("id") })).map(async (run) => {
+        const base = { ...run, ...quine.runAgents.get(run.id) };
+        if (run.phase !== "build") return base;
+        const artifacts = await quine.artifacts.usage(run.id);
+        return { ...base, ...(artifacts ? { artifacts } : quine.pruned.get(run.id)?.artifacts ? { artifactsDeleted: true } : {}) };
+      }),
+    );
+    return c.json(await withRunUsage(runs));
   });
 
   // ---- Pläne
@@ -796,11 +1074,15 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
   api.get("/plans/:id/reviews", async (c) => {
     const plan = await storage.plans.get(c.req.param("id"));
     if (!plan) throw notFound("Plan", c.req.param("id"));
-    return c.json({ review: await quine.planReviews.viewOf(plan.taskId) });
+    const review = await quine.planReviews.viewOf(plan.taskId);
+    // `variants`: nur im Variantenmodus (mehrere Planer); `collecting`: Stand der Planer, solange sie noch planen
+    return c.json({ review, variants: review?.variants ?? [], collecting: (await quine.planVariants.view(plan.taskId)) ?? null });
   });
   api.post("/plans/:id/approve", async (c) => {
     const body = await readBody(c, approveBody, true);
-    const { plan, task } = await tasks.approvePlan(c.req.param("id"), { ...body, by: deciderOf(c, body.by) });
+    const { variantId, ...rest } = body;
+    const decision = { ...rest, by: deciderOf(c, body.by) };
+    const { plan, task } = variantId === undefined ? await tasks.approvePlan(c.req.param("id"), decision) : await tasks.approveVariant(c.req.param("id"), variantId, decision);
     return c.json({ plan, task: await taskView(storage, task) });
   });
   api.post("/plans/:id/reject", async (c) => {
@@ -839,8 +1121,13 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
   api.get("/runs/:id", async (c) => {
     const run = await storage.runs.get(c.req.param("id"));
     if (!run) throw notFound("Lauf", c.req.param("id"));
-    const view: RunView = { ...run, ...quine.runAgents.get(run.id), usage: (await quine.runUsage.get(run.id)) ?? null, patch: await quine.patches.info(run.id) };
+    const usage = (await quine.runUsage.get(run.id)) ?? null;
+    const models = usage === null ? [] : modelNames(usage);
+    const view: RunView = { ...run, ...quine.runAgents.get(run.id), usage, ...(models.length > 0 ? { models } : {}), patch: await quine.patches.info(run.id) };
+    const artifacts = await quine.artifacts.usage(run.id);
+    if (artifacts) view.artifacts = artifacts;
     if (!view.patch && quine.pruned.get(run.id)?.patch) view.patchDeleted = true;
+    if (!artifacts && quine.pruned.get(run.id)?.artifacts) view.artifactsDeleted = true;
     return c.json(view);
   });
   // Ergebnis eines Review-Laufs (Entscheidung 0022, Baustein C): Befunde oder Hinweis, liegt in review-agent.json
@@ -872,6 +1159,67 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
     const run = await storage.runs.get(c.req.param("id"));
     if (!run) throw notFound("Lauf", c.req.param("id"));
     await quine.patches.delete(run.id);
+    return c.body(null, 204);
+  });
+
+  // Artefakte eines Laufs (Playwright-Berichte, Screenshots, Coverage): Dateien im Datenordner. Immer nur als Download, nie inline:
+  // attachment, octet-stream, nosniff, CSP sandbox – auch für HTML und SVG. Der Pfad steht im Query, nie im Routenpfad.
+  const artifactHeaders = (disposition: string, type: string, length?: number): Record<string, string> => ({
+    "content-type": type,
+    ...(length === undefined ? {} : { "content-length": String(length) }),
+    "content-disposition": disposition,
+    "x-content-type-options": "nosniff",
+    "cache-control": "no-store",
+    "content-security-policy": "sandbox",
+  });
+  api.get("/runs/:id/artifacts", async (c) => {
+    const run = await storage.runs.get(c.req.param("id"));
+    if (!run) throw notFound("Lauf", c.req.param("id"));
+    const listing = await quine.artifacts.list(run.id);
+    if (!listing) throw notFound("Artefakte", run.id);
+    return c.json(listing);
+  });
+  api.get("/runs/:id/artifacts/file", async (c) => {
+    const run = await storage.runs.get(c.req.param("id"));
+    if (!run) throw notFound("Lauf", c.req.param("id"));
+    const path = c.req.query("path");
+    if (path === undefined || path === "") throw new ApiError(400, "invalid_artifact_path", "Der Query-Parameter path ist Pflicht");
+    const opened = await quine.artifacts.read(run.id, path); // 400 bei ungültigem Pfad
+    if (!opened) throw notFound("Artefakt", path.slice(0, 80));
+    const base = path.split("/").pop() ?? "artifact";
+    const ascii = base.replace(/[^A-Za-z0-9._-]/g, "_");
+    const disposition = `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(base).replace(/['()*]/g, (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`)}`;
+    return new Response(Readable.toWeb(opened.stream) as unknown as ReadableStream<Uint8Array>, { headers: artifactHeaders(disposition, "application/octet-stream", opened.bytes) });
+  });
+  api.get("/runs/:id/artifacts.zip", async (c) => {
+    const run = await storage.runs.get(c.req.param("id"));
+    if (!run) throw notFound("Lauf", c.req.param("id"));
+    const zip = await quine.artifacts.zip(run.id);
+    if (!zip) throw notFound("Artefakte", run.id);
+    return new Response(Readable.toWeb(zip.stream) as unknown as ReadableStream<Uint8Array>, { headers: artifactHeaders(`attachment; filename="quine-${run.taskId}-${run.id}-artifacts.zip"`, "application/zip") });
+  });
+  // Vorschau je PR: Manifest und Bilder aus dem Satz der Artefakte. Bilder dürfen inline erscheinen, weil der Server nur PNG ausliefert
+  // (Pfad unter preview/, Signatur geprüft); trotzdem nosniff, CSP sandbox, no-store.
+  api.get("/runs/:id/preview", async (c) => {
+    const run = await storage.runs.get(c.req.param("id"));
+    if (!run) throw notFound("Lauf", c.req.param("id"));
+    const preview = await quine.artifacts.preview(run.id);
+    if (!preview) throw notFound("Vorschau", run.id);
+    return c.json(preview);
+  });
+  api.get("/runs/:id/preview/image", async (c) => {
+    const run = await storage.runs.get(c.req.param("id"));
+    if (!run) throw notFound("Lauf", c.req.param("id"));
+    const path = c.req.query("path");
+    if (path === undefined || path === "") throw new ApiError(400, "invalid_artifact_path", "Der Query-Parameter path ist Pflicht");
+    const data = await quine.artifacts.previewImage(run.id, path);
+    if (!data) throw notFound("Vorschau-Bild", path.slice(0, 80));
+    return new Response(new Uint8Array(data), { headers: { "content-type": "image/png", "content-length": String(data.length), "x-content-type-options": "nosniff", "cache-control": "no-store", "content-security-policy": "sandbox" } });
+  });
+  api.delete("/runs/:id/artifacts", async (c) => {
+    const run = await storage.runs.get(c.req.param("id"));
+    if (!run) throw notFound("Lauf", c.req.param("id"));
+    await quine.artifacts.delete(run.id);
     return c.body(null, 204);
   });
 
@@ -913,10 +1261,22 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
     const workers = quine.settings.workerReports().map((w) => ({
       workerId: w.workerId,
       reachable: w.reachable,
-      capacity: w.effective["worker.concurrency"].value,
+      capacity: effectiveWorkerCapacity(w),
       jobs: w.jobs.filter((j) => inScope.has(j.taskId)).map((j) => ({ taskId: j.taskId })),
     }));
-    return c.json(buildCockpit({ now, timeZone, tasks: views, runs, openQuestions, usage, workers }));
+    // Modell je laufendem Lauf: gemeldete Nutzung, sonst das gesetzte Modell aus run-agent.json
+    const runModels = new Map<string, string[]>();
+    for (const list of runs.values()) {
+      for (const r of list) {
+        if (r.status !== "running") continue;
+        const reported = (await quine.runUsage.get(r.id))?.models;
+        const set = reported !== undefined && reported.length > 0 ? [...new Set(reported.map((m) => m.model))].sort() : [];
+        const configured = quine.runAgents.get(r.id)?.model;
+        const names = set.length > 0 ? set : configured ? [configured] : [];
+        if (names.length > 0) runModels.set(r.id, names);
+      }
+    }
+    return c.json(buildCockpit({ now, timeZone, tasks: views, runs, openQuestions, usage, workers, runModels }));
   });
   api.patch("/settings", async (c) => c.json(await quine.settings.update(await readBody(c, z.unknown()), actorOf(c))));
   // Kapazität (gleichzeitige Jobs) je Worker: nur im Server unter workers.<id>; null setzt zurück
@@ -956,6 +1316,24 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
   });
   api.post("/import", async (c) => c.json(await quine.importer.apply(await readBody(c, importRequest), actorOf(c))));
 
+  // Globale Pause (nur admin): keine neuen Jobs, laufende laufen fertig. Lesen darf jede Rolle (Banner auf allen Seiten).
+  const pauseView = (): { paused: boolean; at?: string; by?: string; reason?: string } => {
+    const p = quine.systemPause.get();
+    return p ? { paused: true, ...p } : { paused: false };
+  };
+  api.get("/system/pause", (c) => c.json(pauseView()));
+  api.post("/system/pause", async (c) => {
+    const body = await readBody(c, z.object({ reason: z.string().trim().max(300).optional() }).strict(), true);
+    const { changed } = await quine.systemPause.pause(actorOf(c).displayName, body.reason || undefined);
+    if (changed) quine.hub.broadcast({ type: "system.pause", paused: true });
+    return c.json(pauseView());
+  });
+  api.post("/system/resume", async (c) => {
+    if (await quine.systemPause.resume()) quine.hub.broadcast({ type: "system.pause", paused: false });
+    return c.json(pauseView());
+  });
+  // Verlauf der Last der Worker (24 h) für die Seite Worker; lesbar für jede Rolle wie `GET /api/settings`
+  api.get("/workers/metrics", (c) => c.json({ workers: quine.workerMetrics.history() }));
   // ---- Plugins (Namen enthalten "/", deshalb Pfad von Hand zerlegen; %2F wird ebenfalls verstanden)
   // Hinweis auf neue Version (nur admin, roles.ts): Stand von Server und Workern, Vergleich mit main des Quine-Repos (höchstens alle 15 min)
   api.get("/system/version", async (c) => {
@@ -969,7 +1347,22 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
     return c.json({ server: { sha: serverSha ?? null }, workers, update: await quine.updateCheck.check() });
   });
   api.get("/plugins", (c) => c.json(plugins.list()));
-  api.get("/plugins/*", (c) => c.json(plugins.getConfig(pluginNameFromPath(c.req.path))));
+  // Letzte Änderungen eines Plugins aus dem Audit-Log (nur admin, roles.ts); Einträge enthalten nie Werte (`describeBody`)
+  // (Hono-Platzhalter in der Mitte passen nur auf einen Pfadteil, Plugin-Namen enthalten „/“: eine Route, Unterscheidung am Ende des Pfads)
+  api.get("/plugins/*", async (c) => {
+    if (!/\/history\/?$/.test(c.req.path)) return c.json(plugins.getConfig(pluginNameFromPath(c.req.path)));
+    if (actorOf(c).role !== "admin") throw new ApiError(403, "forbidden", "Der Verlauf ist nur für admin sichtbar");
+    const name = pluginNameFromPath(c.req.path, "history");
+    plugins.getConfig(name); // 404 bei unbekanntem Plugin
+    const limit = Math.min(Math.max(1, Number.parseInt(c.req.query("limit") ?? "", 10) || 10), 50);
+    const out: AuditEntry[] = [];
+    for await (const { entry } of quine.audit.scan({ targetType: "plugin", targetId: name }, auditVisible(actorOf(c)))) {
+      if (entry.action !== "plugin.configure" && entry.action !== "plugin.first-admin") continue;
+      out.push(entry);
+      if (out.length >= limit) break;
+    }
+    return c.json(out);
+  });
   // Erster Admin (Aussperr-Schutz): nur ohne wirksames auth-Plugin (dann gilt UI-Token/QUINE_WEB_PASSWORD als Sitzung) und nur ohne Benutzer.
   api.post("/plugins/@quine/plugin-auth-local/first-admin", async (c) => {
     const { login, password } = await readBody(c, firstAdminBody);
@@ -983,16 +1376,16 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor): void
   app.route("/api", api);
 }
 
-function pluginNameFromPath(path: string): string {
-  const rest = path.slice("/api/plugins/".length).replace(/\/config\/?$/, "");
+function pluginNameFromPath(path: string, suffix: "config" | "history" = "config"): string {
+  const rest = path.slice("/api/plugins/".length).replace(new RegExp(`/${suffix}/?$`), "");
   let name: string;
   try {
     name = decodeURIComponent(rest);
   } catch {
     throw new ApiError(400, "invalid_request", "Plugin-Name ist nicht gültig kodiert");
   }
-  if (name === "" || !path.replace(/\/$/, "").endsWith("/config")) {
-    throw new ApiError(404, "not_found", "Erwartet /api/plugins/<name>/config");
+  if (name === "" || !path.replace(/\/$/, "").endsWith(`/${suffix}`)) {
+    throw new ApiError(404, "not_found", `Erwartet /api/plugins/<name>/${suffix}`);
   }
   return name;
 }
@@ -1013,7 +1406,12 @@ function mountWorker(app: Hono, quine: Quine, token: string): void {
   });
 
   // Der Worker meldet seine wirksamen Werte und bekommt die UI-Werte zurück (Entscheidung 0019, Baustein B).
-  api.post("/settings", async (c) => c.json({ ...(await quine.settings.report(await readBody(c, workerReportSchema))), ...(quine.mcpTests.hasPending() ? { mcpTestPending: true } : {}) }));
+  api.post("/settings", async (c) => {
+    const input = await readBody(c, workerReportSchema);
+    const reply = await quine.settings.report(input);
+    await quine.workerMetrics.record(input.workerId, input); // wirft nie
+    return c.json({ ...reply, ...(quine.mcpTests.hasPending() ? { mcpTestPending: true } : {}) });
+  });
 
   api.post("/runs/:id/events", async (c) => {
     const parsed = await readBody(c, eventsBody);
@@ -1039,6 +1437,33 @@ function mountWorker(app: Hono, quine: Quine, token: string): void {
     if (!lockToken) throw new ApiError(400, "missing_headers", "Der Header X-Quine-Lock-Token ist Pflicht");
     const data = await readRaw(c, quine.patches.maxBytes);
     return c.json(await worker.acceptPatch(c.req.param("id"), lockToken, data));
+  });
+  // Artefakte eines build-Jobs: ein ZIP als roher Body (application/zip), Token im Header; der Server prüft jeden Eintrag selbst.
+  api.post("/jobs/:id/preview-login", async (c) => {
+    const { lockToken } = await readBody(c, z.object({ lockToken: z.string().min(1) }));
+    const value = await worker.previewLogin(c.req.param("id"), lockToken);
+    c.header("Cache-Control", "no-store");
+    return value === undefined ? c.body(null, 204) : c.json({ value });
+  });
+  api.post("/jobs/:id/preview-images", async (c) => {
+    const { lockToken } = await readBody(c, z.object({ lockToken: z.string().min(1) }));
+    const out = await worker.previewImages(c.req.param("id"), lockToken);
+    c.header("Cache-Control", "no-store");
+    return out.files.length === 0 && out.routes.length === 0 ? c.body(null, 204) : c.json(out);
+  });
+  api.post("/jobs/:id/artifacts", async (c) => {
+    const lockToken = c.req.header("x-quine-lock-token")?.trim();
+    if (!lockToken) throw new ApiError(400, "missing_headers", "Der Header X-Quine-Lock-Token ist Pflicht");
+    const max = quine.artifacts.maxUploadBytes;
+    const data = await readRaw(c, max, () => new ApiError(413, "artifacts_too_large", `Der Upload ist größer als ${max} Bytes (QUINE_ARTIFACT_MAX_BYTES)`));
+    return c.json(await worker.acceptArtifacts(c.req.param("id"), lockToken, data));
+  });
+  // Qualitäts-Scorecard: Rohwerte eines build-Jobs (JSON, Token im Header); unbekannte Prüfungen werden ausgelassen, nicht abgelehnt.
+  api.post("/jobs/:id/scorecard", async (c) => {
+    const lockToken = c.req.header("x-quine-lock-token")?.trim();
+    if (!lockToken) throw new ApiError(400, "missing_headers", "Der Header X-Quine-Lock-Token ist Pflicht");
+    const body = await readBody(c, z.object({ headSha: z.string().regex(/^[0-9a-fA-F]{7,64}$/), checks: z.array(z.unknown()).max(50), baseline: z.object({ sha: z.string().regex(/^[0-9a-fA-F]{7,64}$/), checks: z.array(z.unknown()).max(50) }).optional() }));
+    return c.json(await worker.acceptScorecard(c.req.param("id"), lockToken, body));
   });
   // Skill-Sammlung für den Worker (Entscheidung 0036, Baustein D): Stand und Hash prüfen, Dateien holen. Der Worker prüft jeden Hash erneut.
   api.post("/skills/resolve", async (c) => {

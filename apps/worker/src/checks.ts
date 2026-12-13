@@ -41,6 +41,8 @@ export interface RunChecksOptions {
   scrub?: (text: string) => string;
   /** Beendet den Prozess (Abbruch, Limit, Beenden) */
   signal?: AbortSignal;
+  /** Ordner, in dem der Befehl läuft (Mehr-Repo-Projekte, Entscheidung 0039); ohne: Standardordner der Sandbox wie bisher */
+  cwd?: string;
 }
 
 /** Anzahl Zeilen vom Ende der Ausgabe, die bei roter Prüfung ins Live-Log und in den Fehlerkommentar gehen */
@@ -72,7 +74,7 @@ export async function runChecks(
 ): Promise<ChecksRun> {
   const scrub = options.scrub ?? ((t: string) => t);
   const started = Date.now();
-  const proc = ws.spawn(["bash", "-c", command], { timeoutMs });
+  const proc = ws.spawn(options.cwd === undefined ? ["bash", "-c", command] : ["bash", "-c", 'cd "$0" && exec bash -c "$1"', options.cwd, command], { timeoutMs });
   let timedOut = false;
   let aborted = false;
   const kill = (): void => void proc.kill().catch(() => undefined);

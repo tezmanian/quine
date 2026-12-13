@@ -6,7 +6,7 @@ import { groupChecksByAttempt, parseChecksLine, type ChecksState } from "@/lib/c
 import { summarizeFileChanges } from "@/lib/file-changes";
 import { describeEvent, formatTime, mergeHistory, sortLines, type LogLine } from "@/lib/merge-history";
 import { useFormat, useIsFallbackUtc, useLocale, useT, useTimeZone } from "@/i18n/provider";
-import { agentLabel } from "@/lib/run-agent";
+import { agentLabel, overrideBadge, type RunOverrideInfo } from "@/lib/run-agent";
 import { phaseLabel, runStatusLabel } from "@/lib/status";
 import type { HistoryEntry, RunHistory, RunView } from "@/lib/types";
 import { RunDownloads } from "./run-downloads";
@@ -25,8 +25,14 @@ export interface LogRun {
   status: string;
   patch?: RunView["patch"];
   patchDeleted?: boolean | undefined;
+  artifacts?: RunView["artifacts"];
+  artifactsDeleted?: boolean | undefined;
   model?: string | undefined;
+  /** Tatsächlich genutzte Modelle (aus der Nutzung des Laufs) */
+  models?: string[] | undefined;
+  agentId?: string | undefined;
   effort?: string | undefined;
+  override?: RunOverrideInfo | undefined;
 }
 
 async function loadHistory(runId: string): Promise<{ lines: LogLine[]; truncated: boolean; deleted: boolean }> {
@@ -89,7 +95,7 @@ export function useRunLog(runs: LogRun[]): RunLogState {
 }
 
 /** Live-Log der Läufe einer Aufgabe; darüber je Lauf die geänderten Dateien, jede nur einmal (Entscheidung 0010, Punkt 6). */
-export function LiveLog({ taskId, runs, log }: { taskId: string; runs: LogRun[]; log: RunLogState }) {
+export function LiveLog({ taskId, runs, log, selectedRunId }: { taskId: string; runs: LogRun[]; log: RunLogState; selectedRunId?: string }) {
   const t = useT();
   const locale = useLocale();
   const timeZone = useTimeZone();
@@ -105,8 +111,9 @@ export function LiveLog({ taskId, runs, log }: { taskId: string; runs: LogRun[];
         const files = summarizeFileChanges(byRun(run.id));
         const attempts = groupChecksByAttempt(byRun(run.id));
         const agent = agentLabel(run, t);
+        const overridden = overrideBadge(run, t);
         return (
-          <div key={run.id} data-testid={`run-${run.phase}`} className="space-y-1">
+          <div key={run.id} data-testid={`run-${run.phase}`} data-selected={run.id === selectedRunId ? "true" : undefined} className={`space-y-1 ${run.id === selectedRunId ? "rounded-md ring-2 ring-blue-500 ring-offset-2" : ""}`}>
             <h3 className="text-sm font-medium">
               {phaseLabel(run.phase, t)}{" "}
               <Badge variant="outline">{runStatusLabel(run.status, t)}</Badge>{" "}
@@ -117,7 +124,14 @@ export function LiveLog({ taskId, runs, log }: { taskId: string; runs: LogRun[];
                   </Badge>{" "}
                 </>
               )}
-              <RunDownloads taskId={taskId} run={{ id: run.id, status: run.status as RunView["status"], patch: run.patch ?? null, ...(run.patchDeleted ? { patchDeleted: true } : {}) }} />
+              {overridden && (
+                <>
+                  <Badge variant="outline" title={overridden.title} data-testid={`run-override-${run.phase}`}>
+                    {overridden.label}
+                  </Badge>{" "}
+                </>
+              )}
+              <RunDownloads taskId={taskId} run={{ id: run.id, status: run.status as RunView["status"], patch: run.patch ?? null, ...(run.patchDeleted ? { patchDeleted: true } : {}), ...(run.artifacts ? { artifacts: run.artifacts } : {}), ...(run.artifactsDeleted ? { artifactsDeleted: true } : {}) }} />
             </h3>
             {deleted.includes(run.id) && (
               <p className="text-xs text-amber-800" data-testid={`history-deleted-${run.phase}`}>

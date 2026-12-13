@@ -4,12 +4,15 @@ import { z } from "zod";
 import { InvalidTransitionError } from "@quine/core";
 import { latestRuns, type CiRepair, type ReviewAgentFix } from "./ci-repair.js";
 import type { LearningEvents } from "./learning-events.js";
+import type { ReviewOutcome, ReviewStats } from "./review-stats.js";
+import type { RunAgentStore } from "./agent-options.js";
 import { limitText, MAX_REVIEW_TEXT } from "./quine-commands.js";
 import type { ChoiceSettingDef, IntSettingDef, SettingsService } from "./settings.js";
 import { REGISTRY } from "./settings.js";
 import type { Id, Logger, Project, Task } from "@quine/plugin-sdk";
 import { ApiError } from "./errors.js";
 import { latestPullRequest, type ScmRegistry } from "./pull-requests.js";
+import { orderMembers, type PrGroupStore } from "./pr-groups.js";
 import type { TaskService } from "./task-service.js";
 import { neutralize, withMarker } from "./ticket-comment.js";
 import type { UnitOfWork } from "./unit.js";
@@ -98,6 +101,8 @@ const storedResultSchema = z.object({
   notice: z.string().optional(),
   /** Dieses Ergebnis löste eine Nachbesserung aus: Runde `round` von `of` (`review.agent` = `fix`) */
   fix: z.object({ round: z.number().int().min(1), of: z.number().int().min(1) }).optional(),
+  /** PR-Gruppe (Entscheidung 0039, Baustein B): die Köpfe aller Repos, die dieses gemeinsame Review gesehen hat; es gilt für jeden von ihnen */
+  members: z.array(z.object({ repoId: z.string(), headSha: z.string() })).optional(),
 });
 export type StoredReview = z.infer<typeof storedResultSchema>;
 
@@ -147,6 +152,32 @@ export interface ReviewAgentDeps {
   log: Logger;
   /** Rohdaten für den Lernlauf (Entscheidung 0033): wichtige Befunde mit Ausgang; ohne: nichts */
   learning?: Pick<LearningEvents, "record">;
+  /** Kennzahlen der Trefferquote (Entscheidung 0033): je Review Befunde und Ausgang; ohne: nichts */
+  stats?: Pick<ReviewStats, "recordReview">;
+  /** Reviewer-Agent je Lauf (Entscheidung 0036); ohne: unbekannt */
+  runAgents?: Pick<RunAgentStore, "get">;
+  /** Build-Stand des Servers und der Worker (aus deren Meldungen) für den Hinweis bei unbekannten Prüfpunkten; ohne: Versionen fehlen im Log */
+  versions?: () => { server?: string | undefined; workers: readonly string[] };
+  /** PR-Gruppen (Entscheidung 0039, Baustein B): ein gemeinsames Review aller PRs der Aufgabe; ohne: ein PR je Aufgabe */
+  prGroups?: Pick<PrGroupStore, "get">;
+}
+
+/** Ein PR der Aufgabe: bei einer PR-Gruppe je Mitglied, sonst der jüngste PR des Projekts (`repoId` fehlt dann) */
+export interface TaskPr {
+  repoId?: string;
+  main?: boolean;
+  scmPlugin: string;
+  repoUrl: string;
+  number: number;
+  base?: string;
+  headSha?: string;
+}
+
+/** `<repo-id>:pfad` → Repo und Pfad; ohne bekannten Präfix gehört der Befund zum ersten Repo. */
+function splitRepoFile(file: string, known: ReadonlySet<string>, first: string): { repoId: string; file: string } {
+  const colon = file.indexOf(":");
+  if (colon > 0 && known.has(file.slice(0, colon))) return { repoId: file.slice(0, colon), file: file.slice(colon + 1) };
+  return { repoId: first, file };
 }
 
 const firstLine = (text: string): string => (text.split(/\r?\n/, 1)[0] ?? "").slice(0, 300);
@@ -165,12 +196,25 @@ export function findingLine(f: Finding): string {
 /** Hinweis im PR, wenn auch die Wiederholung kein gültiges Review brachte (`review.agent` = `gate`) */
 export const INVALID_REVIEW_NOTE = "Review ungültig, bitte von Hand prüfen.";
 
+/** Schlüssel der Prüfliste, die dieser Server kennt (Spiegel von `REVIEW_CHECKLIST` im Worker); andere sind „weitere Punkte“ (nur ein Hinweis) */
+export const KNOWN_CHECKED_KEYS: readonly string[] = ["plan", "vorgaben", "tests", "technik", "doku", "behavior", "security", "claims"];
+
+/** Unbekannte Schlüssel einer Prüfliste (getrimmt, ohne Wiederholungen) */
+export function unknownCheckedKeys(checked: readonly Checked[] | undefined): string[] {
+  return [...new Set((checked ?? []).map((c) => c.item.trim()).filter((i) => !KNOWN_CHECKED_KEYS.includes(i)))];
+}
+
 /** Die Prüfliste als zugeklappter Block; Zeilen aus fremdem Text sind entschärft, der Block selbst ist eigener Text. Leer ohne Liste. */
 export function checkedBlock(checked: readonly Checked[] | undefined): string {
   if (checked === undefined || checked.length === 0) return "";
-  const ok = checked.filter((c) => c.ok).length;
-  const lines = checked.map((c) => `- ${c.ok ? "ok" : "**beanstandet**"} ${plain(c.item, MAX_CHECKED_ITEM)}: ${plain(c.note, MAX_CHECKED_NOTE)}`);
-  return `<details><summary>Prüfliste (${ok} von ${checked.length} ohne Beanstandung)</summary>\n\n${lines.join("\n")}\n\n</details>`;
+  const line = (c: Checked): string => `- ${c.ok ? "ok" : "**beanstandet**"} ${plain(c.item, MAX_CHECKED_ITEM)}: ${plain(c.note, MAX_CHECKED_NOTE)}`;
+  const known = checked.filter((c) => KNOWN_CHECKED_KEYS.includes(c.item.trim()));
+  const extra = checked.filter((c) => !KNOWN_CHECKED_KEYS.includes(c.item.trim()));
+  const ok = known.filter((c) => c.ok).length;
+  const lines = known.map(line);
+  if (extra.length > 0) lines.push(...(lines.length > 0 ? [""] : []), "**Weitere Punkte (dem Server unbekannt):**", "", ...extra.map(line));
+  const more = extra.length > 0 ? `, ${extra.length} ${extra.length === 1 ? "weiterer Punkt" : "weitere Punkte"}` : "";
+  return `<details><summary>Prüfliste (${ok} von ${known.length} ohne Beanstandung${more})</summary>\n\n${lines.join("\n")}\n\n</details>`;
 }
 
 /** Text des PR-Kommentars (ohne Markierung). Alles Fremde ist entschärft. Reine Funktion. `invalidNote`: Hinweis „Review ungültig“ anhängen. */
@@ -289,6 +333,40 @@ export class ReviewAgent {
     }
   }
 
+  /**
+   * Die PRs der Aufgabe: bei einer PR-Gruppe (Entscheidung 0039, Baustein B) alle Mitglieder in Merge-Reihenfolge, sonst der jüngste PR des
+   * Projekts (wie bisher). Ein Review gilt für alle.
+   */
+  async prsOfTask(task: Task, project: Pick<Project, "scmPlugin" | "repoUrl">): Promise<TaskPr[]> {
+    const group = await this.deps.prGroups?.get(task);
+    if (group !== undefined && group.members.length > 0) {
+      return orderMembers(group.members).map((m) => ({ repoId: m.repoId, ...(m.main === undefined ? {} : { main: m.main }), scmPlugin: m.scmPlugin, repoUrl: m.repoUrl, number: m.number, base: m.base, ...(m.headSha === undefined ? {} : { headSha: m.headSha }) }));
+    }
+    const pr = latestPullRequest(await this.deps.uow.read.runs.list({ taskId: task.id }));
+    return pr ? [{ scmPlugin: project.scmPlugin, repoUrl: project.repoUrl, number: pr.number }] : [];
+  }
+
+  /** Der PR für Statistik und Dateistand: bei einer Gruppe der des Haupt-Repos (sonst des ersten Mitglieds) */
+  private async primaryPr(task: Task, project: Pick<Project, "scmPlugin" | "repoUrl">): Promise<TaskPr | undefined> {
+    const prs = await this.prsOfTask(task, project);
+    return prs.find((p) => p.main === true) ?? prs[0];
+  }
+
+  /**
+   * Köpfe und Basis-Branches aller Repos einer PR-Gruppe für den review-Job (gemeinsames Review aller Diffs); `undefined` ohne Gruppe oder
+   * wenn ein Kopf unbekannt ist.
+   */
+  async membersOf(task: Task): Promise<{ repoId: string; headSha: string; base: string }[] | undefined> {
+    const group = await this.deps.prGroups?.get(task);
+    if (group === undefined || group.members.length < 2) return undefined;
+    const out: { repoId: string; headSha: string; base: string }[] = [];
+    for (const m of orderMembers(group.members)) {
+      if (m.headSha === undefined) return undefined;
+      out.push({ repoId: m.repoId, headSha: m.headSha, base: m.base === "" ? (this.deps.scm.get(m.scmPlugin)?.defaultBase ?? "main") : m.base });
+    }
+    return out;
+  }
+
   // ---- Auftrag ---------------------------------------------------------------
 
   /** Nach einem Push mit geöffnetem PR: Der Commit soll geprüft werden (nur bei `review.agent` ≠ `off`). */
@@ -378,10 +456,10 @@ export class ReviewAgent {
     try {
       const task = await this.deps.uow.read.tasks.get(taskId);
       const project = task ? await this.deps.uow.read.projects.get(task.projectId) : undefined;
-      const entry = project ? this.deps.scm.get(project.scmPlugin) : undefined;
-      const pr = latestPullRequest(await this.deps.uow.read.runs.list({ taskId }));
+      const pr = task && project ? await this.primaryPr(task, project) : undefined;
+      const entry = pr ? this.deps.scm.get(pr.scmPlugin) : undefined;
       if (!project || !entry || !pr || typeof entry.scm.listPullRequestFiles !== "function") return;
-      const files = await entry.scm.listPullRequestFiles(project.repoUrl, pr.number);
+      const files = await entry.scm.listPullRequestFiles(pr.repoUrl, pr.number);
       const known = (await this.load()).tasks[taskId]?.prFiles ?? [];
       await this.savePrFiles(taskId, [...files, ...known]);
     } catch (error) {
@@ -398,9 +476,18 @@ export class ReviewAgent {
   async reviewFor(taskId: Id, commit: string): Promise<StoredReview | undefined> {
     let best: StoredReview | undefined;
     for (const stored of Object.values((await this.load()).results)) {
-      if (stored.taskId !== taskId || stored.commit !== commit) continue;
+      if (stored.taskId !== taskId || (stored.commit !== commit && !(stored.members ?? []).some((m) => m.headSha === commit))) continue;
       // Bei gleicher Zeit (gleiche Millisekunde) gewinnt das zuletzt gespeicherte Ergebnis (Reihenfolge der Einträge = Reihenfolge von `complete`).
       if (best === undefined || stored.at >= best.at) best = stored;
+    }
+    return best === undefined ? undefined : structuredClone(best);
+  }
+
+  /** Das jüngste Ergebnis der Aufgabe, egal zu welchem Commit (Reiter „Änderungen“: ein älteres Review wird als veraltet gezeigt). */
+  async latestFor(taskId: Id): Promise<StoredReview | undefined> {
+    let best: StoredReview | undefined;
+    for (const stored of Object.values((await this.load()).results)) {
+      if (stored.taskId === taskId && (best === undefined || stored.at >= best.at)) best = stored;
     }
     return best === undefined ? undefined : structuredClone(best);
   }
@@ -415,11 +502,16 @@ export class ReviewAgent {
    * Nimmt das Ergebnis eines abgeschlossenen Review-Laufs an: merken, als PR-Kommentar schreiben, bei `gate` ggf. einen
    * Änderungswunsch auslösen. Fehler beim Kommentieren und beim Änderungswunsch werden nur gewarnt (Zusatz, nie ein Absturz).
    */
-  async complete(input: { runId: Id; taskId: Id; commit: string; result: ReviewResult }): Promise<void> {
+  async complete(input: { runId: Id; taskId: Id; commit: string; result: ReviewResult; members?: readonly { repoId: string; headSha: string }[] | undefined }): Promise<void> {
     const { runId, taskId, commit } = input;
     const result: ReviewResult = input.result;
+    const unknownKeys = unknownCheckedKeys(result.checked);
+    if (unknownKeys.length > 0) {
+      const v = this.deps.versions?.();
+      this.deps.log.warn("Worker und Server haben verschiedene Prüflisten (unbekannte Punkte werden nur angezeigt)", { taskId, unbekannt: unknownKeys.join(", ").slice(0, 200), ...(v?.server ? { server: v.server.slice(0, 12) } : {}), ...(v && v.workers.length > 0 ? { worker: v.workers.map((w) => w.slice(0, 12)).join(", ") } : {}) });
+    }
     await this.mutate((s) => {
-      s.results[runId] = { taskId, commit, at: this.deps.now().toISOString(), findings: result.findings ?? [], ...(result.checked === undefined ? {} : { checked: result.checked }), ...(result.notice === undefined ? {} : { notice: result.notice }) };
+      s.results[runId] = { taskId, commit, at: this.deps.now().toISOString(), findings: result.findings ?? [], ...(result.checked === undefined ? {} : { checked: result.checked }), ...(result.notice === undefined ? {} : { notice: result.notice }), ...(input.members === undefined || input.members.length === 0 ? {} : { members: input.members.map((m) => ({ repoId: m.repoId, headSha: m.headSha })) }) };
     });
     const task = await this.deps.uow.read.tasks.get(taskId);
     const project = task ? await this.deps.uow.read.projects.get(task.projectId) : undefined;
@@ -439,6 +531,7 @@ export class ReviewAgent {
         return;
       }
     }
+    await this.stat(runId, task, project, commit, mode, result, invalid);
     await this.learn(task, project, mode, result.findings ?? []);
     await this.comment(task, project, commit, result, invalid && mode === "gate");
     if ((mode === "gate" || mode === "fix") && this.autoChanges(project.id)) await this.autoRound(input.runId, task, project, commit, result.findings ?? []);
@@ -446,11 +539,34 @@ export class ReviewAgent {
     else if (mode === "fix") await this.fixRound(input.runId, task, project, commit, result.findings ?? []);
   }
 
+  /**
+   * Kennzahlen: Befunde und Ausgang des Reviews (`fix`/`replan` = übernommen, `hint` = nur Hinweis, `none` = keine wichtigen Befunde).
+   * Ein ungültiges Review zählt als Review, aber nicht als „keine Befunde“. Wirft nie.
+   */
+  private async stat(runId: Id, task: Task, project: Project, commit: string, mode: ReviewMode, result: ReviewResult, invalid: boolean): Promise<void> {
+    if (!this.deps.stats) return;
+    try {
+      const findings = result.findings ?? [];
+      const important = findings.filter((f) => f.severity === "important").length;
+      let outcome: ReviewOutcome = "none";
+      if (important > 0) {
+        if (mode === "advise" || mode === "off") outcome = "hint";
+        else if (this.autoChanges(project.id)) outcome = classifyFindings(findings) === "fix" ? "fix" : "replan";
+        else outcome = mode === "fix" ? "fix" : "replan";
+      }
+      const pr = await this.primaryPr(task, project);
+      const agentId = this.deps.runAgents?.get(runId).agentId;
+      await this.deps.stats.recordReview({ runId, taskId: task.id, projectId: project.id, ...(pr ? { pr: pr.number } : {}), commit, ...(agentId === undefined ? {} : { agentId }), important, minor: findings.length - important, outcome, ...(invalid ? { invalid: true } : {}) });
+    } catch (error) {
+      this.deps.log.warn("Kennzahlen des Reviews konnten nicht festgehalten werden", { taskId: task.id, message: message(error) });
+    }
+  }
+
   /** Rohdaten für den Lernlauf: wichtige Befunde mit Ausgang (Änderungswunsch, Nachbesserung oder nur Hinweis). Wirft nie. */
   private async learn(task: Task, project: Project, mode: ReviewMode, findings: readonly Finding[]): Promise<void> {
     const outcome = mode === "gate" ? "Ausgang: Änderungswunsch (Neuplanung)" : mode === "fix" ? "Ausgang: Nachbesserung im Pull Request" : "Ausgang: nur Hinweis, nicht erzwungen";
     try {
-      const pr = latestPullRequest(await this.deps.uow.read.runs.list({ taskId: task.id }));
+      const pr = await this.primaryPr(task, project);
       for (const f of findings.filter((x) => x.severity === "important").slice(0, 5)) {
         await this.deps.learning?.record(project.id, { source: "review-finding", text: `${f.file === "" ? "" : `${f.file}: `}${f.reason} (${outcome})`, ref: { taskId: task.id, ...(pr ? { pr: pr.number } : {}) } });
       }
@@ -461,10 +577,29 @@ export class ReviewAgent {
 
   private async comment(task: Task, project: Project, commit: string, result: ReviewResult, invalidNote = false): Promise<void> {
     try {
-      const entry = this.deps.scm.get(project.scmPlugin);
-      const pr = latestPullRequest(await this.deps.uow.read.runs.list({ taskId: task.id }));
-      if (!entry || !pr) return;
-      await entry.scm.comment(project.repoUrl, pr.number, withMarker(commentText(commit, result, invalidNote), "review", task.id));
+      const prs = await this.prsOfTask(task, project);
+      const known = new Set(prs.flatMap((p) => (p.repoId === undefined ? [] : [p.repoId])));
+      const first = (prs.find((p) => p.main === true) ?? prs[0])?.repoId ?? "";
+      for (const pr of prs) {
+        const entry = this.deps.scm.get(pr.scmPlugin);
+        if (!entry) continue;
+        if (pr.repoId === undefined) {
+          await entry.scm.comment(pr.repoUrl, pr.number, withMarker(commentText(commit, result, invalidNote), "review", task.id));
+          continue;
+        }
+        // Gruppe: Kommentar je PR mit den Befunden dieses Repos (der Präfix `<repo-id>:` fällt weg); Fehler eines PR halten die anderen nicht auf
+        const own = (result.findings ?? []).flatMap((f) => {
+          const split = splitRepoFile(f.file, known, first);
+          return split.repoId === pr.repoId ? [{ ...f, file: split.file }] : [];
+        });
+        const text = commentText(pr.headSha ?? commit, { ...result, findings: own }, invalidNote && pr.repoId === first);
+        const intro = `Gemeinsames Review der PR-Gruppe (Repo \`${pr.repoId}\`):\n\n`;
+        try {
+          await entry.scm.comment(pr.repoUrl, pr.number, withMarker(intro + text, "review", task.id));
+        } catch (error) {
+          this.deps.log.warn("Kommentar des Review-Agenten am Pull Request fehlgeschlagen", { taskId: task.id, repo: pr.repoId, message: message(error) });
+        }
+      }
     } catch (error) {
       this.deps.log.warn("Kommentar des Review-Agenten am Pull Request fehlgeschlagen", { taskId: task.id, message: message(error) });
     }
@@ -547,7 +682,20 @@ export class ReviewAgent {
       return;
     }
     const shown = important.map(findingLine);
-    const fix: ReviewAgentFix = { kind: "review-agent", attempt: runs + 1, headSha: commit, text: limitText(shown.join("\n"), MAX_REVIEW_TEXT), round: done + 1, rounds };
+    // PR-Gruppe: Liegen alle wichtigen Befunde in einem Repo, wird dort nachgebessert (`fix.repoId`, Kopf dieses Repos); sonst ohne `repoId` im Haupt-Repo-Klon
+    // (die Befunde tragen den Präfix `<repo-id>:`, der Agent sieht alle Repos).
+    const prs = await this.prsOfTask(task, project);
+    const known = new Set(prs.flatMap((p) => (p.repoId === undefined ? [] : [p.repoId])));
+    const first = (prs.find((p) => p.main === true) ?? prs[0])?.repoId ?? "";
+    const repos = new Set(important.map((f) => splitRepoFile(f.file, known, first).repoId));
+    const target = known.size > 1 && repos.size === 1 ? prs.find((p) => p.repoId === [...repos][0]) : undefined;
+    const mainPr = prs.find((p) => p.main === true) ?? prs[0];
+    const fixHead = known.size > 1 ? (target ?? mainPr)?.headSha ?? commit : commit;
+    if (!COMMIT_RE.test(fixHead)) {
+      this.deps.log.warn("Review-Agent: Kopf des Repos ist keine SHA, keine Nachbesserung", { taskId: task.id });
+      return;
+    }
+    const fix: ReviewAgentFix = { kind: "review-agent", ...(target?.repoId === undefined ? {} : { repoId: target.repoId }), attempt: runs + 1, headSha: fixHead, text: limitText(shown.join("\n"), MAX_REVIEW_TEXT), round: done + 1, rounds };
     await this.mutate((s) => {
       const t = this.taskOf(s, task.id);
       t.fixed.push(commit);
@@ -588,10 +736,10 @@ export class ReviewAgent {
       this.taskOf(s, task.id).fixed.push(commit);
     });
     try {
-      const entry = this.deps.scm.get(project.scmPlugin);
-      const pr = latestPullRequest(await this.deps.uow.read.runs.list({ taskId: task.id }));
+      const pr = await this.primaryPr(task, project);
+      const entry = pr ? this.deps.scm.get(pr.scmPlugin) : undefined;
       if (!entry || !pr) return;
-      await entry.scm.comment(project.repoUrl, pr.number, withMarker(text, "fix", task.id));
+      await entry.scm.comment(pr.repoUrl, pr.number, withMarker(text, "fix", task.id));
     } catch (error) {
       await this.mutate((s) => {
         const t = this.taskOf(s, task.id);

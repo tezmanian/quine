@@ -1,12 +1,13 @@
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { TASK_STATUSES } from "@quine/core";
 import type { Logger, Project, Task } from "@quine/plugin-sdk";
 import { MAX_ISSUE_BODY, TRUNCATED_NOTE, priorityFromLabels, taskFromIssue, trackerProjectFromRepoUrl } from "../src/intake.js";
 import { latestTaskFor, mapBlockers } from "../src/dependencies.js";
 import { pullRequestTitle } from "../src/pull-requests.js";
+import { TicketStatusSync } from "../src/ticket-status-sync.js";
 import { MAX_REASON, approvalNote, hasQuineMarker, latestAddedBy, latestAddedAfter, mayDecide, parseApprovers, parseRequesters, pickDecision, rejectionReason, statusLabelMatches } from "../src/ticket-decision.js";
 import { ofType, pushResult, setup, sleep, tempDir, type FakeIssue, type Harness } from "./helpers.js";
 
@@ -344,6 +345,29 @@ describe("Ticket-Annahme: Rückmeldung an den Tracker", () => {
     expect(h.tracker.calls).toEqual([]);
   });
 
+  it("Status-Abgleich läuft nach der Rückmeldung; ein Fehler darin blockiert das Label nicht", async () => {
+    const h = await setup();
+    const spy = vi.spyOn(TicketStatusSync.prototype, "handle").mockImplementation(async () => {
+      // beim Aufruf ist das Label schon gesetzt
+      expect(callsOf(h, "setStatus").length).toBeGreaterThan(0);
+      throw new Error("Sync kaputt");
+    });
+    try {
+      const p = await trackerProject(h, { automation: "semi-auto" });
+      h.tracker.issues.push(issue(1));
+      await h.quine.intake.pollOnce();
+      const [task] = await tasksOf(h, p.id);
+      if (!task) throw new Error("keine Aufgabe");
+      await settle(h);
+      expect(spy).toHaveBeenCalled();
+      expect(spy.mock.calls.every(([id]) => id === task.id)).toBe(true);
+      const statuses = ofType(h.events, "task.status").filter((e) => e.taskId === task.id).map((e) => e.status);
+      expect(callsOf(h, "setStatus").map((c) => c["status"])).toEqual(statuses);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it("Pull Request: link mit URL und Titel genau einmal; Freigabe-Bedarf: genau ein Kommentar mit Link zur Aufgabe (Standard-Adresse)", async () => {
     const h = await setup();
     const p = await trackerProject(h, { automation: "autopilot" });
@@ -373,6 +397,30 @@ describe("Ticket-Annahme: Rückmeldung an den Tracker", () => {
     // der Link kommt erst, wenn der PR da ist: vor in-review gab es keinen
     const order = h.tracker.calls.map((c) => `${c["method"]}${c["status"] ? `:${String(c["status"])}` : ""}`);
     expect(order.indexOf("link")).toBeGreaterThan(order.indexOf("setStatus:running"));
+  });
+
+  it("PR-Gruppe (Entscheidung 0039, Baustein B): das Ticket bekommt einen Link je PR, je einmal, mit dem Repo im Titel", async () => {
+    const h = await setup();
+    const p = await trackerProject(h, { automation: "autopilot" });
+    h.tracker.issues.push(issue(1, { title: "Login bauen" }));
+    await h.quine.intake.pollOnce();
+    const [task] = await tasksOf(h, p.id);
+    if (!task) throw new Error("keine Aufgabe");
+    await h.queued(task.id);
+    await settle(h);
+    const put = await h.api("PUT", `/api/projects/${p.id}/repos`, { repos: [{ id: "api", repoUrl: "https://example.test/acme/api.git", scmPlugin: "@quine/plugin-scm-fake", mergeOrder: 1 }] });
+    expect(put.status).toBe(200);
+    const claim = await h.claim({ kinds: ["build"] });
+    const push = (repoId: string, commit: string) => ({ repoId, branch: `quine/${task.id}`, commit, files: [], warnings: [] });
+    const r = await h.worker(`/jobs/${claim?.job.id}/complete`, { lockToken: claim?.job.lockToken, result: { push: { branch: `quine/${task.id}`, commit: "a".repeat(40) }, pushes: [push("widgets", "a".repeat(40)), push("api", "b".repeat(40))] } });
+    expect(r.status).toBe(200);
+    await settle(h);
+    await h.quine.intake.pollOnce();
+    await h.quine.intake.pollOnce();
+    expect(callsOf(h, "link")).toEqual([
+      { method: "link", externalId: "acme/widgets#1", url: "https://example.test/acme/widgets/pull/1", title: `${pullRequestTitle("Login bauen")} (widgets)` },
+      { method: "link", externalId: "acme/widgets#1", url: "https://example.test/acme/widgets/pull/2", title: `${pullRequestTitle("Login bauen")} (api)` },
+    ]);
   });
 
   it("QUINE_WEB_PUBLIC_URL überschreibt die Adresse im Kommentar; in suggest kommt nach der Freigabe ein Hinweis zum Start", async () => {
@@ -1123,12 +1171,12 @@ const finishBuild = async (h: Harness, claim: Awaited<ReturnType<typeof buildCla
 
 describe("Priorität aus Labels", () => {
   it.each([
-    [["quine"], 1],
+    [["quine"], 2],
     [["quine", "quine-prio:0"], 0],
     [["quine", "quine-prio:2"], 2],
     [["quine", "quine-prio:3"], 3],
     [["quine", "quine-prio:3", "quine-prio:1", "quine-prio:2"], 1],
-    [["quine", "quine-prio:4", "quine-prio:x", "quine-prio:-1", "quine-prio:01", "Quine-Prio:0", "quine:prio:0"], 1],
+    [["quine", "quine-prio:4", "quine-prio:x", "quine-prio:-1", "quine-prio:01", "Quine-Prio:0", "quine:prio:0"], 2],
     [["quine", "quine-prio:4", "quine-prio:2"], 2],
   ] as [string[], number][])("%j → Priorität %i", (labels, expected) => {
     expect(priorityFromLabels(labels)).toBe(expected);
@@ -1141,7 +1189,7 @@ describe("Priorität aus Labels", () => {
     await h.quine.intake.pollOnce();
     expect((await byNumber(h, p.id, 1)).priority).toBe(0);
     const t2 = await byNumber(h, p.id, 2);
-    expect(t2.priority).toBe(1);
+    expect(t2.priority).toBe(2);
 
     h.tracker.issues[0] = issue(1, { labels: ["quine", "quine-prio:3"] });
     h.tracker.issues[1] = issue(2, { labels: ["quine", "quine-prio:2", "quine-prio:0"] });
@@ -3087,5 +3135,18 @@ describe("Neuannahme: intakeLabel nach dem Ende neu gesetzt", () => {
     const self = { ...mk("s", "2026-12-03T00:00:00.000Z", "x#3") } as unknown as Task;
     const mapped = mapBlockers(self, [{ externalId: "x#1", closed: false }], [mk("a", "2026-12-01T00:00:00.000Z"), mk("b", "2026-12-02T00:00:00.000Z")] as unknown as Task[]);
     expect(mapped.deps).toEqual(["b"]);
+  });
+});
+
+describe("Kennzahl „übersehen“: Aufruf von noteTicket", () => {
+  it("nur für neu angelegte Tickets, nicht bei erneuter Abfrage", async () => {
+    const h = await setup();
+    const spy = vi.spyOn(h.quine.reviewStats, "noteTicket");
+    const p = await trackerProject(h);
+    h.tracker.issues.push(issue(7, { title: "Fix: Login (PR #12)", labels: ["quine", "bug"] }));
+    await h.quine.intake.pollOnce();
+    await h.quine.intake.pollOnce();
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(spy).toHaveBeenCalledWith(p.id, { ref: "acme/widgets#7", title: "Fix: Login (PR #12)", body: "Text 7", labels: ["quine", "bug"] }, REPO);
   });
 });

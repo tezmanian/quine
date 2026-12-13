@@ -179,7 +179,7 @@ export class ApiTokenStore {
     const user = await this.deps.users(record.userId);
     if (!user || user.disabled) return undefined;
     this.touch(record, nowMs);
-    return { actor: { id: record.userId, displayName: user.displayName, role: minRole(record.role, user.role), userRole: user.role, tokenMax: record.role }, token: { id: record.id, name: record.name } };
+    return { actor: { id: record.userId, displayName: user.displayName, role: minRole(record.role, user.role), userRole: user.role, tokenMax: record.role, tokenId: record.id }, token: { id: record.id, name: record.name } };
   }
 
   /** `lastUsedAt` sofort im Speicher, in die Datei höchstens einmal je Minute und Token; Fehler stören den Aufruf nicht. */

@@ -2,9 +2,11 @@ import { randomBytes } from "node:crypto";
 import { readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
+import { DEFAULT_BRANCH_TEMPLATE, SAMPLE_BRANCH_VARS, validateTemplate } from "@quine/core";
 import type { Id, Logger } from "@quine/plugin-sdk";
 import type { Actor } from "./auth.js";
 import { ApiError } from "./errors.js";
+import { MAX_SCHEDULE_WINDOWS_LENGTH, SCHEDULE_APPLY_TO, isValidTimeZone, parseWindows, resolveTimeZone, validateWindows, type ScheduleApplyTo, type ScheduleConfig } from "./schedule.js";
 import { HISTORY_KEY_PREFIX, clipHistoryValue, type HistoryEntry, type SettingsHistory } from "./settings-history.js";
 
 /**
@@ -62,7 +64,7 @@ export interface StringSettingDef extends BaseDef {
   type: "string";
   default: string;
   maxLength: number;
-  format?: "repo-path" | "skill-list" | "worker-list" | "model-name" | "path-list";
+  format?: "repo-path" | "skill-list" | "worker-list" | "model-name" | "path-list" | "liquid-template" | "schedule-windows" | "time-zone" | "glob-list" | "preview-routes" | "secret-name";
   /** Mehrzeiliger Text (Textarea in der UI); nicht getrimmt oder verändert */
   multiline?: boolean;
   schema: z.ZodType<string>;
@@ -103,12 +105,17 @@ export const SECTIONS: readonly SettingsSectionDef[] = [
   },
   { id: "snapshot", title: "Sicherung", description: "Zwischenstände laufender Aufgaben sichern, damit nach einem Abbruch nichts verloren geht. Übrig gebliebene Sicherungs-Branches räumt Quine nach einer Frist täglich auf." },
   { id: "runs", title: "Aufbewahrung der Läufe", description: "Wie lange Quine den Verlauf (Log), den Patch und die Dateieinträge abgeschlossener Läufe behält. Die Lauf-Zeile in der Datenbank bleibt; ein täglicher Abgleich löscht nur die Dateien." },
+  { id: "audit", title: "Audit-Log", description: "Wer was geändert oder ausgelöst hat. Quine speichert nie Werte von Geheimnissen; ein täglicher Abgleich löscht Einträge nach der Frist." },
   { id: "checks", title: "Prüfungen vor dem Push", description: "Ob und wie streng Tests und Typecheck vor dem Push laufen (lokal in der Sandbox statt erst in der CI)." },
+  { id: "quality", title: "Qualitäts-Scorecard", description: "Zusätzliche Prüfungen je Pull Request (Abdeckung, Warnungen, Bundle-Größe, Abhängigkeiten, Doku) mit Ampel am PR und Gesundheitswert je Projekt. Standard: aus. Stufe block sperrt den Auto-Merge." },
   { id: "sandbox", title: "Vorbereitung der Sandbox", description: "Ein Befehl, der vor dem Agent in der Sandbox läuft, z. B. um Abhängigkeiten zu installieren." },
+  { id: "artifacts", title: "Artefakte", description: "Dateien, die ein Lauf erzeugt (z. B. Playwright-Berichte, Screenshots, Coverage): Der Worker sammelt sie nach den Prüfungen aus dem Klon und lädt sie zum Server hoch. Download nur als Datei oder ZIP, nie inline. Aufbewahrung wie der Verlauf." },
+  { id: "preview", title: "Vorschau je PR", description: "Bei Änderungen an einer Web-Oberfläche startet der Worker den gebauten Stand kurz in der Sandbox (nur lokal, ohne Secrets, ohne Netz nach außen) und hängt Screenshots der betroffenen Seiten an die Aufgabe. Standard: aus. Screenshots können Geheimnisse zeigen, die Quine nicht kennt." },
   { id: "ci", title: "CI und Reparatur", description: "Wie Quine mit roter CI im eigenen Pull Request umgeht (Entscheidung 0022)." },
   { id: "security", title: "Sicherheit", description: "Prüfung der Änderungen auf Secrets, bevor der Worker pusht (Entscheidung 0011)." },
   { id: "deps", title: "Abhängigkeiten", description: "Wann Quine eine Aufgabe plant, die auf andere Aufgaben oder Tickets wartet (Entscheidung 0020)." },
   { id: "decisions", title: "Entscheidungen", description: "Festlegungen des Betreibers im Repo festhalten (Entscheidung 0021, Baustein B)." },
+  { id: "tickets", title: "Tickets", description: "Was Quine am Ticket im Ticketsystem selbst setzt: den Typ und den nativen Status (z. B. GitHub: Todo, In progress, In review, Done)." },
   { id: "review", title: "Review durch den Agenten", description: "Ein Agent prüft den Pull Request, bevor ein Mensch ihn sieht (Entscheidung 0022, Baustein C)." },
   { id: "usage", title: "Kosten", description: "Anzeige und Zusammenfassung der Kosten je Aufgabe (Entscheidung 0035). Es sind Schätzungen zum API-Preis; im Abo wird nichts abgerechnet." },
   {
@@ -142,6 +149,12 @@ export const SECTIONS: readonly SettingsSectionDef[] = [
       "Quine sammelt Ablehnungen, Review-Befunde, Änderungswünsche, CI-Ursachen und Abbrüche des Projekts und schlägt daraus Regeln als Pull Request für .quine/learnings.md vor (Entscheidung 0033, Baustein A). Freigegebene Regeln gehen als Daten in die Prompts; sie heben feste Regeln nie auf.",
   },
   {
+    id: "owners",
+    title: "Zuständigkeit (CODEOWNERS)",
+    description:
+      "Quine liest CODEOWNERS des Standard-Branches und weiß, wem welcher Teil gehört. Standard: aus. Die Zuordnung zu Benutzern läuft über die Ticket-Logins (Entscheidung 0038); Rechte ändern sich dadurch nie.",
+  },
+  {
     id: "merge",
     title: "Mergen",
     description: "Quine mergt Pull Requests selbst, wenn alle Voraussetzungen erfüllt sind (Entscheidung 0030). Erst zusammen mit dem Review-Agenten und erzwungenen Prüfungen einschalten.",
@@ -152,12 +165,19 @@ export const SECTIONS: readonly SettingsSectionDef[] = [
     description:
       "Auf welchen Workern die Aufgaben dieses Projekts laufen dürfen. Ohne Eintrag darf jeder Worker. Die Kennung stellt der Worker mit QUINE_WORKER_ID ein; ohne sie ändert sie sich bei jedem Neustart.",
   },
+  {
+    id: "schedule",
+    title: "Betriebszeit",
+    description:
+      "Zeitfenster, in denen Quine neue Läufe für dieses Projekt startet (z. B. teure Läufe nachts). Außerhalb der Fenster wartet die Aufgabe in der Warteschlange; laufende Läufe laufen zu Ende. Ohne Fenster: immer.",
+  },
   { id: "board", title: "Board", description: "Welche erledigten Aufgaben das Board noch zeigt und wie viele Karten je Spalte; der Rest steht im Archiv." },
   {
     id: "mcp",
     title: "MCP-Zugang",
     description: "Zugang für MCP-Clients (z. B. ein Connector in Claude) unter /mcp, nur mit persönlichem API-Token (Entscheidung 0032). Standard: aus.",
   },
+  { id: "scm", title: "Branches", description: "Wie Quine die Branches seiner Pull Requests benennt (Vorlage mit LiquidJS)." },
 ];
 
 type IntInput = Omit<IntSettingDef, "schema" | "type"> & { messages?: { int?: string; min?: string; max?: string } };
@@ -295,6 +315,111 @@ export function validateRepoPath(value: string): string | null {
   return null;
 }
 
+/** Höchstzahl der Muster in `artifacts.paths` und Höchstlänge des Textes */
+export const MAX_ARTIFACT_GLOBS = 20;
+export const MAX_ARTIFACT_GLOBS_LENGTH = 2000;
+const MAX_ARTIFACT_GLOB_LENGTH = 200;
+
+/** Zeilenliste `artifacts.paths` → Muster: Zeilen trimmen, leere und doppelte weg (Reihenfolge bleibt). */
+export function parseArtifactGlobs(text: string): string[] {
+  return parseAllowedWorkers(text);
+}
+
+/**
+ * Prüft `artifacts.paths`: eine Zeile je Glob-Muster relativ zum Repo, höchstens 20. Erlaubt sind A-Za-z0-9._- und /, dazu
+ * * , ? und ** (nur als ganzes Segment). Kein ..-/.-Segment, nichts Absolutes, kein .git/.quine, keine Backslashes oder
+ * Steuerzeichen. Lehnt ab, normalisiert nicht. Liefert die Meldung (mit Zeilennummer) oder null. Gespiegelt im Worker und im Web.
+ */
+export function validateArtifactGlobs(value: string): string | null {
+  for (const [index, raw] of value.split(/\r?\n/).entries()) {
+    if (raw.trim() === "") continue;
+    const reason = validateArtifactGlob(raw.trim());
+    if (reason) return `Zeile ${index + 1}: ${reason}`;
+  }
+  if (parseArtifactGlobs(value).length > MAX_ARTIFACT_GLOBS) return `Höchstens ${MAX_ARTIFACT_GLOBS} Muster`;
+  return null;
+}
+
+/** Prüft ein einzelnes Muster; liefert die Meldung oder null. */
+export function validateArtifactGlob(pattern: string): string | null {
+  if (pattern.length > MAX_ARTIFACT_GLOB_LENGTH) return `Das Muster darf höchstens ${MAX_ARTIFACT_GLOB_LENGTH} Zeichen lang sein`;
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f]/.test(pattern)) return "Das Muster darf keine Steuerzeichen enthalten";
+  if (pattern.includes("\\")) return "Das Muster darf nur / als Trenner verwenden (kein \\)";
+  if (pattern.startsWith("/") || /^[A-Za-z]:/.test(pattern)) return "Das Muster muss relativ zum Repo sein";
+  if (pattern.endsWith("/")) return "Das Muster darf nicht mit / enden";
+  for (const segment of pattern.split("/")) {
+    if (segment === "") return "Das Muster darf keine leeren Segmente enthalten";
+    if (segment === "." || segment === "..") return "Das Muster darf kein . oder .. enthalten";
+    if (!/^[A-Za-z0-9._\-*?]+$/.test(segment)) return "Das Muster darf nur die Zeichen A-Z, a-z, 0-9, . _ - / * ? enthalten";
+    if (segment.includes("**") && segment !== "**") return "** ist nur als ganzes Segment erlaubt";
+    if (segment === ".git" || segment === ".quine") return `Das Muster darf kein Segment ${segment} enthalten`;
+  }
+  return null;
+}
+
+/** Grenzen von `preview.routes` */
+export const MAX_PREVIEW_ROUTE_LINES = 30;
+export const MAX_PREVIEW_ROUTES_LENGTH = 3000;
+export const MAX_PREVIEW_PATHS_PER_LINE = 10;
+const MAX_PREVIEW_PATH_LENGTH = 200;
+
+/** Prüft einen Routen-Pfad der Vorschau (`/foo`, `/foo?x=1`): nur lokal, kein Schema/Host, kein `..`. Liefert die Meldung oder null. */
+export function validatePreviewPath(path: string): string | null {
+  if (path.length > MAX_PREVIEW_PATH_LENGTH) return `Der Pfad darf höchstens ${MAX_PREVIEW_PATH_LENGTH} Zeichen lang sein`;
+  if (!path.startsWith("/")) return "Der Pfad muss mit / beginnen";
+  if (path.startsWith("//")) return "Der Pfad darf nicht mit // beginnen";
+  if (path.includes("..")) return "Der Pfad darf kein .. enthalten";
+  if (!/^\/[A-Za-z0-9._~\-/%=&?+]*$/.test(path)) return "Der Pfad darf nur die Zeichen A-Z, a-z, 0-9, . _ ~ - / % = & ? + enthalten";
+  return null;
+}
+
+/** Eine Zeile von `preview.routes`: `/pfad` oder `Datei-Muster => /pfad, /pfad2` */
+export interface PreviewRouteLine {
+  pattern?: string;
+  paths: string[];
+}
+
+/** Zerlegt eine Zeile; liefert die Zeile oder eine Meldung. */
+export function parsePreviewRouteLine(raw: string): PreviewRouteLine | { error: string } {
+  const line = raw.trim();
+  const arrow = line.indexOf("=>");
+  const pathsText = arrow >= 0 ? line.slice(arrow + 2) : line;
+  const pattern = arrow >= 0 ? line.slice(0, arrow).trim() : undefined;
+  if (pattern !== undefined) {
+    const reason = validateArtifactGlob(pattern);
+    if (reason) return { error: reason };
+  }
+  const paths = pathsText.split(",").map((p) => p.trim());
+  if (paths.some((p) => p === "")) return { error: "Leerer Pfad" };
+  if (paths.length > MAX_PREVIEW_PATHS_PER_LINE) return { error: `Höchstens ${MAX_PREVIEW_PATHS_PER_LINE} Pfade je Zeile` };
+  if (pattern === undefined && paths.length > 1) return { error: "Mehrere Pfade nur mit Datei-Muster (Muster => /pfad, /pfad2)" };
+  for (const p of paths) {
+    const reason = validatePreviewPath(p);
+    if (reason) return { error: reason };
+  }
+  return { ...(pattern === undefined ? {} : { pattern }), paths };
+}
+
+/** Prüft `preview.routes`: höchstens 30 Zeilen, je Zeile `/pfad` oder `Muster => /pfad, /pfad2`. Liefert die Meldung (mit Zeilennummer) oder null. Gespiegelt im Worker. */
+export function validatePreviewRoutes(value: string): string | null {
+  let count = 0;
+  for (const [index, raw] of value.split(/\r?\n/).entries()) {
+    if (raw.trim() === "") continue;
+    count++;
+    const parsed = parsePreviewRouteLine(raw);
+    if ("error" in parsed) return `Zeile ${index + 1}: ${parsed.error}`;
+  }
+  return count > MAX_PREVIEW_ROUTE_LINES ? `Höchstens ${MAX_PREVIEW_ROUTE_LINES} Zeilen` : null;
+}
+
+/** Name eines Tresor-Eintrags (leer = keiner) */
+export function validateSecretName(value: string): string | null {
+  if (value === "") return null;
+  if (!/^[A-Za-z0-9_.-]{1,60}$/.test(value)) return "Der Name darf nur A-Z, a-z, 0-9, . _ - enthalten (höchstens 60 Zeichen)";
+  return value.startsWith("PREVIEW_") ? null : "Der Name muss mit PREVIEW_ beginnen (nur Einträge im Tresor des Projekts)";
+}
+
 type StringInput = Omit<StringSettingDef, "schema" | "type" | "maxLength"> & { maxLength?: number; messages?: { string?: string; max?: string } };
 
 /** Text-Einstellung; mit `format: "repo-path"` zusätzlich `validateRepoPath` (Meldung nennt den Grund). */
@@ -302,10 +427,10 @@ export function stringSetting({ messages, maxLength = MAX_REPO_PATH_LENGTH, ...d
   const message = messages?.string ?? `${def.key} muss ein Text sein`;
   const base = z.string({ invalid_type_error: message, required_error: message }).max(maxLength, messages?.max ?? `${def.key} darf höchstens ${maxLength} Zeichen lang sein`);
   const schema: z.ZodType<string> =
-    def.format === "repo-path" || def.format === "path-list" || def.format === "skill-list" || def.format === "worker-list" || def.format === "model-name"
+    def.format === "liquid-template" || def.format === "glob-list" || def.format === "repo-path" || def.format === "path-list" || def.format === "skill-list" || def.format === "worker-list" || def.format === "model-name" || def.format === "schedule-windows" || def.format === "time-zone" || def.format === "preview-routes" || def.format === "secret-name"
       ? base.superRefine((value, ctx) => {
           const reason =
-            def.format === "skill-list" ? validateSkillList(value) : def.format === "path-list" ? validatePathList(value) : def.format === "worker-list" ? validateWorkerList(value) : def.format === "model-name" ? validateModelName(value) : validateRepoPath(value);
+            def.format === "liquid-template" ? validateTemplate(value, SAMPLE_BRANCH_VARS as unknown as Record<string, unknown>) : def.format === "glob-list" ? validateArtifactGlobs(value) : def.format === "preview-routes" ? validatePreviewRoutes(value) : def.format === "secret-name" ? validateSecretName(value) : def.format === "skill-list" ? validateSkillList(value) : def.format === "path-list" ? validatePathList(value) : def.format === "worker-list" ? validateWorkerList(value) : def.format === "model-name" ? validateModelName(value) : def.format === "schedule-windows" ? validateWindows(value) : def.format === "time-zone" ? (value === "" || isValidTimeZone(value) ? null : "keine gültige Zeitzone (IANA-Name, z. B. Europe/Berlin)") : validateRepoPath(value);
           if (reason) ctx.addIssue({ code: z.ZodIssueCode.custom, message: `${def.key}: ${reason}` });
         })
       : base;
@@ -432,6 +557,18 @@ export const REGISTRY: readonly SettingDef[] = [
     zeroMeansOff: true,
     messages: { int: "runs.maxTotalMb muss eine ganze Zahl (Megabyte) sein", min: "runs.maxTotalMb darf nicht negativ sein (0 = aus)", max: "runs.maxTotalMb darf höchstens 10000000 sein" },
   }),
+  intSetting({
+    key: "audit.retentionDays",
+    scope: "global",
+    min: 1,
+    max: 3650,
+    default: 180,
+    label: "Audit-Log behalten (Tage)",
+    description: "Quine löscht Einträge des Audit-Logs, die älter als so viele Tage sind (einmal nach dem Start, dann alle 24 Stunden). Das Log enthält Namen und Logins; kürzere Fristen schonen den Datenschutz.",
+    unit: "count",
+    section: "audit",
+    messages: { int: "audit.retentionDays muss eine ganze Zahl (Tage) sein", min: "audit.retentionDays muss mindestens 1 sein", max: "audit.retentionDays darf höchstens 3650 sein" },
+  }),
   choiceSetting({
     key: "checks.mode",
     scope: "project",
@@ -480,6 +617,160 @@ export const REGISTRY: readonly SettingDef[] = [
     section: "checks",
     messages: { int: "checks.timeoutMinutes muss eine ganze Zahl (Minuten) sein", min: "checks.timeoutMinutes muss mindestens 1 sein", max: "checks.timeoutMinutes darf höchstens 120 sein" },
   }),
+  boolSetting({
+    key: "quality.scorecard",
+    scope: "project",
+    default: false,
+    label: "Qualitäts-Scorecard",
+    description:
+      "Der Worker misst nach dem Bau in der Sandbox die unten gewählten Prüfungen und meldet die Werte an den Server. Der Server vergleicht sie mit dem Stand des Standard-Branches, zeigt eine Ampel am Pull Request und an der Aufgabe und führt einen Gesundheitswert je Projekt. Standard: aus; dann läuft nichts.",
+    section: "quality",
+  }),
+  choiceSetting({
+    key: "quality.coverage.level",
+    scope: "project",
+    options: ["info", "warn", "block"],
+    optionLabels: { info: "Hinweis", warn: "Warnung", block: "Blockiert den Merge" },
+    default: "warn",
+    label: "Abdeckung: Stufe",
+    description:
+      "Wirkung einer roten Abdeckungsprüfung (Abdeckung gesunken). Ohne vorhandenen Bericht (coverage/coverage-summary.json oder lcov.info) wird die Prüfung übersprungen. info und warn blockieren nie, block sperrt den Merge.",
+    section: "quality",
+    messages: { choice: "quality.coverage.level muss info, warn oder block sein" },
+  }),
+  intSetting({
+    key: "quality.coverage.tolerance",
+    scope: "project",
+    min: 0,
+    max: 1000,
+    default: 0,
+    unit: "count",
+    label: "Abdeckung: Toleranz (Zehntelprozentpunkte)",
+    description:
+      "Um so viele Zehntelprozentpunkte darf die Abdeckung gegenüber dem Standard-Branch sinken, ohne dass die Prüfung rot wird (10 = 1,0 Prozentpunkte).",
+    section: "quality",
+    messages: { int: "quality.coverage.tolerance muss eine ganze Zahl sein", min: "quality.coverage.tolerance muss mindestens 0 sein", max: "quality.coverage.tolerance darf höchstens 1000 sein" },
+  }),
+  choiceSetting({
+    key: "quality.lint.level",
+    scope: "project",
+    options: ["info", "warn", "block"],
+    optionLabels: { info: "Hinweis", warn: "Warnung", block: "Blockiert den Merge" },
+    default: "warn",
+    label: "Lint/Typ-Warnungen: Stufe",
+    description:
+      "Wirkung einer roten Prüfung auf neue Lint- oder Typ-Warnungen (mehr Warnungen als im Standard-Branch).",
+    section: "quality",
+    messages: { choice: "quality.lint.level muss info, warn oder block sein" },
+  }),
+  stringSetting({
+    key: "quality.lint.command",
+    scope: "project",
+    default: "",
+    maxLength: 1000,
+    label: "Lint/Typ-Warnungen: Befehl",
+    description:
+      "Shell-Befehl, dessen Ausgabe nach Zeilen mit „warning“ oder „error TS“ durchsucht wird, z. B. pnpm -r typecheck 2>&1. Leer = Prüfung übersprungen. Läuft nur in der Sandbox, ohne Zugangsdaten. Nur wer Projekteinstellungen ändern darf, kann ihn setzen.",
+    section: "quality",
+    messages: { string: "quality.lint.command muss ein Text sein", max: "quality.lint.command darf höchstens 1000 Zeichen lang sein" },
+  }),
+  choiceSetting({
+    key: "quality.bundle.level",
+    scope: "project",
+    options: ["info", "warn", "block"],
+    optionLabels: { info: "Hinweis", warn: "Warnung", block: "Blockiert den Merge" },
+    default: "warn",
+    label: "Bundle-Größe: Stufe",
+    description:
+      "Wirkung einer roten Prüfung auf die Größe gebauter Dateien.",
+    section: "quality",
+    messages: { choice: "quality.bundle.level muss info, warn oder block sein" },
+  }),
+  stringSetting({
+    key: "quality.bundle.command",
+    scope: "project",
+    default: "",
+    maxLength: 1000,
+    label: "Bundle-Größe: Befehl",
+    description:
+      "Optionaler Shell-Befehl, der die Dateien erzeugt (z. B. pnpm --filter web build). Leer = die Dateien müssen schon vorhanden sein. Läuft nur in der Sandbox, ohne Zugangsdaten.",
+    section: "quality",
+    messages: { string: "quality.bundle.command muss ein Text sein", max: "quality.bundle.command darf höchstens 1000 Zeichen lang sein" },
+  }),
+  stringSetting({
+    key: "quality.bundle.paths",
+    scope: "project",
+    default: "",
+    maxLength: 2000,
+    multiline: true,
+    format: "glob-list",
+    label: "Bundle-Größe: Dateien",
+    description:
+      "Glob-Muster relativ zum Repo, eine Zeile je Muster (höchstens 20), deren Dateigrößen summiert werden, z. B. apps/web/.next/static/**. Leer = Prüfung übersprungen.",
+    section: "quality",
+    messages: { string: "quality.bundle.paths muss ein Text sein", max: "quality.bundle.paths darf höchstens 2000 Zeichen lang sein" },
+  }),
+  intSetting({
+    key: "quality.bundle.maxGrowthPercent",
+    scope: "project",
+    min: 0,
+    max: 1000,
+    default: 5,
+    unit: "count",
+    label: "Bundle-Größe: erlaubtes Wachstum (%)",
+    description:
+      "Um so viel Prozent darf die Summe gegenüber dem Standard-Branch wachsen, ohne dass die Prüfung rot wird.",
+    section: "quality",
+    messages: { int: "quality.bundle.maxGrowthPercent muss eine ganze Zahl sein", min: "quality.bundle.maxGrowthPercent muss mindestens 0 sein", max: "quality.bundle.maxGrowthPercent darf höchstens 1000 sein" },
+  }),
+  choiceSetting({
+    key: "quality.audit.level",
+    scope: "project",
+    options: ["info", "warn", "block"],
+    optionLabels: { info: "Hinweis", warn: "Warnung", block: "Blockiert den Merge" },
+    default: "warn",
+    label: "Sicherheits-Scan: Stufe",
+    description:
+      "Wirkung einer roten Prüfung auf neue Sicherheitsbefunde in den Abhängigkeiten (nur Befunde, die im Standard-Branch noch nicht stehen). Ist das Netz der Sandbox gesperrt, wird die Prüfung übersprungen.",
+    section: "quality",
+    messages: { choice: "quality.audit.level muss info, warn oder block sein" },
+  }),
+  stringSetting({
+    key: "quality.audit.command",
+    scope: "project",
+    default: "pnpm audit --prod --json",
+    maxLength: 1000,
+    label: "Sicherheits-Scan: Befehl",
+    description:
+      "Shell-Befehl mit JSON-Ausgabe im Format von pnpm audit --json. Leer = Prüfung übersprungen. Läuft nur in der Sandbox, ohne Zugangsdaten.",
+    section: "quality",
+    messages: { string: "quality.audit.command muss ein Text sein", max: "quality.audit.command darf höchstens 1000 Zeichen lang sein" },
+  }),
+  choiceSetting({
+    key: "quality.docs.level",
+    scope: "project",
+    options: ["info", "warn"],
+    optionLabels: { info: "Hinweis", warn: "Warnung" },
+    default: "warn",
+    label: "Doku: Stufe",
+    description:
+      "Heuristik: Wurden Pakete unter apps/ oder packages/ geändert, aber weder SPEC.md noch ARCHITECTURE.md, ist die Prüfung rot. Es gibt Fehlalarme (Refactoring), deshalb höchstens warn.",
+    section: "quality",
+    messages: { choice: "quality.docs.level muss info oder warn sein" },
+  }),
+  intSetting({
+    key: "quality.timeoutMinutes",
+    scope: "project",
+    min: 1,
+    max: 60,
+    default: 10,
+    unit: "count",
+    label: "Zeitgrenze je Prüfung (Minuten)",
+    description:
+      "Dauert eine Prüfung länger, gilt sie als rot. Der Auto-Merge wartet nach dem Lauf nur diese Zeit (plus Puffer) auf ein fehlendes Ergebnis.",
+    section: "quality",
+    messages: { int: "quality.timeoutMinutes muss eine ganze Zahl sein", min: "quality.timeoutMinutes muss mindestens 1 sein", max: "quality.timeoutMinutes darf höchstens 60 sein" },
+  }),
   stringSetting({
     key: "sandbox.setupCommand",
     scope: "project",
@@ -516,6 +807,20 @@ export const REGISTRY: readonly SettingDef[] = [
     messages: { choice: "sandbox.setupFor muss without_review, build_only oder all sein" },
   }),
   intSetting({
+    key: "scheduler.reserveForPrWork",
+    scope: "both",
+    min: 0,
+    max: 10,
+    default: 0,
+    label: "Reservierte Plätze für Nacharbeit",
+    description:
+      "Nacharbeit an offenen Pull Requests (Konflikt, CI-Reparatur, Review-Nachbesserung, main nachziehen, Review) bekommt immer Vorrang vor Planung und neuen Builds. Zusätzlich bleiben so viele Plätze eines Workers für sie frei: Planung und neue Builds nehmen nur Plätze, solange danach noch so viele frei bleiben. Wirksam nur bei Worker-Kapazität ab 2 und höchstens Kapazität minus 1; 0 schaltet den reservierten Platz aus. Es gilt der Wert des Projekts der Aufgabe (Projektwert vor globalem Wert); die Belegung stammt aus der Meldung des Workers (bis zu einer Minute alt), der Platz ist daher eine Annäherung.",
+    unit: "count",
+    section: "worker",
+    zeroMeansOff: true,
+    messages: { int: "scheduler.reserveForPrWork muss eine ganze Zahl sein", min: "scheduler.reserveForPrWork darf nicht negativ sein (0 = aus)", max: "scheduler.reserveForPrWork darf höchstens 10 sein" },
+  }),
+  intSetting({
     key: "ci.maxFixAttempts",
     scope: "project",
     min: 0,
@@ -528,6 +833,19 @@ export const REGISTRY: readonly SettingDef[] = [
     section: "ci",
     zeroMeansOff: true,
     messages: { int: "ci.maxFixAttempts muss eine ganze Zahl sein", min: "ci.maxFixAttempts darf nicht negativ sein (0 = aus)", max: "ci.maxFixAttempts darf höchstens 10 sein" },
+  }),
+  intSetting({
+    key: "ci.noChecksWaitMinutes",
+    scope: "project",
+    min: 5,
+    max: 1440,
+    default: 30,
+    label: "Wartezeit auf fehlende Checks (Minuten)",
+    description:
+      "Erscheinen für den Kopf-Commit eines Pull Requests nach dieser Frist keine CI-Checks (z. B. weil Workflows deaktiviert sind oder der PR einen Konflikt hat), wartet Quine nicht länger auf die CI, bewertet neu und schreibt einmal je Commit einen Hinweis in den Pull Request.",
+    unit: "minutes",
+    section: "ci",
+    messages: { int: "ci.noChecksWaitMinutes muss eine ganze Zahl sein", min: "ci.noChecksWaitMinutes muss mindestens 5 sein", max: "ci.noChecksWaitMinutes darf höchstens 1440 sein" },
   }),
   boolSetting({
     key: "ci.foreignRerun",
@@ -605,6 +923,16 @@ export const REGISTRY: readonly SettingDef[] = [
       "Aus (Standard): Quine plant eine Aufgabe erst, wenn alle Abhängigkeiten gemergt sind und kein offener Blocker außerhalb von Quine mehr wartet. An: Quine plant sofort und wartet nur mit dem Bau. Folge: Der Plan kann veralten, wenn der Vorgänger anders umgesetzt wird als gedacht; Quine erstellt ihn dann neu, solange der Bau noch nicht läuft.",
     section: "deps",
     messages: { bool: "deps.planEarly muss true oder false sein" },
+  }),
+  boolSetting({
+    key: "tickets.setType",
+    scope: "project",
+    default: false,
+    label: "Ticket-Typ setzen, wenn er fehlt",
+    description:
+      "An: Hat ein Ticket keinen Typ (z. B. Bug, Feature, Task), bestimmt der Planer ihn beim Planen und Quine setzt ihn im Ticketsystem. Ein vorhandener Typ wird nie überschrieben. Aus (Standard): Quine setzt nichts.",
+    section: "tickets",
+    messages: { bool: "tickets.setType muss true oder false sein" },
   }),
   boolSetting({
     key: "decisions.record",
@@ -820,6 +1148,94 @@ export const REGISTRY: readonly SettingDef[] = [
     messages: { string: "skills.plan-critic muss ein Text sein", max: "skills.plan-critic darf höchstens 1000 Zeichen lang sein" },
   }),
   stringSetting({
+    key: "artifacts.paths",
+    scope: "project",
+    default: "",
+    maxLength: MAX_ARTIFACT_GLOBS_LENGTH,
+    multiline: true,
+    format: "glob-list",
+    label: "Artefakte sammeln",
+    description:
+      "Glob-Muster relativ zum Repo, eine Zeile je Muster (höchstens 20; ** für beliebig viele Ordner, * und ? innerhalb eines Namens), z. B. apps/web/playwright-report/** oder coverage/lcov-report/**. Nach den Prüfungen sammelt der Worker passende Dateien aus dem Klon (höchstens 50 MB je Lauf, keine Symlinks, nie .git oder .quine) und lädt sie hoch. Dateien, die bekannte Secret-Werte enthalten, werden ausgelassen. Berichte können trotzdem Geheimnisse enthalten, die Quine nicht kennt. Leer = aus.",
+    section: "artifacts",
+    messages: { string: "artifacts.paths muss ein Text sein", max: `artifacts.paths darf höchstens ${MAX_ARTIFACT_GLOBS_LENGTH} Zeichen lang sein` },
+  }),
+  boolSetting({
+    key: "preview.enabled",
+    scope: "project",
+    default: false,
+    label: "Vorschau je PR",
+    description: "An: Ändert ein Lauf Dateien, die zu einer Route passen, startet der Worker nach Bau und Prüfungen den App-Server in der Sandbox und macht Screenshots (Desktop und schmal). Standard: aus.",
+    section: "preview",
+    messages: { bool: "preview.enabled muss true oder false sein" },
+  }),
+  stringSetting({
+    key: "preview.command",
+    scope: "project",
+    default: "",
+    maxLength: 1000,
+    label: "Startbefehl der Vorschau",
+    description: "Shell-Befehl, der die App startet, z. B. pnpm --filter web start. Läuft nur in der Sandbox, ohne Zugangsdaten und ohne Netz nach außen; die App muss auf 127.0.0.1 am eingestellten Port lauschen. Nur wer Projekteinstellungen ändern darf, kann ihn setzen.",
+    section: "preview",
+    messages: { string: "preview.command muss ein Text sein", max: "preview.command darf höchstens 1000 Zeichen lang sein" },
+  }),
+  intSetting({
+    key: "preview.port",
+    scope: "project",
+    min: 1024,
+    max: 65535,
+    default: 3000,
+    label: "Port der Vorschau",
+    description: "Port, auf dem die App in der Sandbox lauscht (nur lokal, es wird nichts veröffentlicht).",
+    unit: "count",
+    section: "preview",
+    messages: { int: "preview.port muss eine ganze Zahl sein", min: "preview.port muss mindestens 1024 sein", max: "preview.port darf höchstens 65535 sein" },
+  }),
+  stringSetting({
+    key: "preview.routes",
+    scope: "project",
+    default: "",
+    maxLength: MAX_PREVIEW_ROUTES_LENGTH,
+    multiline: true,
+    format: "preview-routes",
+    label: "Routen der Vorschau",
+    description: "Eine Zeile je Eintrag (höchstens 30): ein Pfad wie /settings (immer fotografiert, sobald Web-Dateien geändert sind) oder eine Zuordnung Datei-Muster => /pfad, /pfad2, z. B. apps/web/src/app/settings/** => /settings. Pfade beginnen mit /; keine Hosts, kein ..",
+    section: "preview",
+    messages: { string: "preview.routes muss ein Text sein", max: `preview.routes darf höchstens ${MAX_PREVIEW_ROUTES_LENGTH} Zeichen lang sein` },
+  }),
+  intSetting({
+    key: "preview.timeoutMinutes",
+    scope: "project",
+    min: 1,
+    max: 30,
+    default: 10,
+    label: "Zeitgrenze der Vorschau (Minuten)",
+    description: "Gesamtdauer für Start, Screenshots und ggf. den Vergleichsstand von main. Danach beendet der Worker den Server; der Lauf ist davon nicht betroffen.",
+    unit: "count",
+    section: "preview",
+    messages: { int: "preview.timeoutMinutes muss eine ganze Zahl (Minuten) sein", min: "preview.timeoutMinutes muss mindestens 1 sein", max: "preview.timeoutMinutes darf höchstens 30 sein" },
+  }),
+  boolSetting({
+    key: "preview.baseline",
+    scope: "project",
+    default: false,
+    label: "Vorher/nachher gegen main",
+    description: "An: Der Worker baut und startet zusätzlich den Stand von main und fotografiert dieselben Routen, damit vorher und nachher nebeneinander stehen. Verlängert die Laufzeit; Fehler dort ergeben nur einen Hinweis.",
+    section: "preview",
+    messages: { bool: "preview.baseline muss true oder false sein" },
+  }),
+  stringSetting({
+    key: "preview.loginSecret",
+    scope: "project",
+    default: "",
+    maxLength: 60,
+    format: "secret-name",
+    label: "Test-Konto der Vorschau (Tresor-Eintrag)",
+    description: "Name eines Eintrags PREVIEW_* im Tresor des Projekts (nicht global) mit dem Wert Benutzer:Passwort. Der Browser meldet sich damit per HTTP Basic an. Nur ein Konto mit minimalen Rechten verwenden; leer = keine Anmeldung.",
+    section: "preview",
+    messages: { string: "preview.loginSecret muss ein Text sein", max: "preview.loginSecret darf höchstens 60 Zeichen lang sein" },
+  }),
+  stringSetting({
     key: "skills.paths",
     scope: "project",
     default: DEFAULT_SKILL_PATHS,
@@ -962,6 +1378,16 @@ export const REGISTRY: readonly SettingDef[] = [
     section: "planning",
     messages: { int: "planning.qa.timeoutDays muss eine ganze Zahl sein", min: "planning.qa.timeoutDays darf nicht negativ sein (0 = nie)", max: "planning.qa.timeoutDays darf höchstens 365 sein" },
   }),
+  boolSetting({
+    key: "tickets.sharedAccount",
+    scope: "project",
+    default: false,
+    label: "Quine und Betreiber nutzen dasselbe Konto im Ticket",
+    description:
+      "Aus (Standard): Kommentare vom Konto, mit dem Quine schreibt, zählen nie als Antwort oder Befehl. An: Ein Kommentar dieses Kontos zählt als menschlich, wenn er keine Quine-Markierung trägt (alle Kommentare von Quine haben sie). Antworten auf Rückfragen, Widersprüche und Befehle gelten dann wie bei anderen berechtigten Logins; die Rechte (approvers, requesters, Konten) bleiben. Risiko: Jeder, der den Token nutzt, schreibt als Mensch. Besser: ein eigenes Bot-Konto für Quine (siehe docs/betrieb.md).",
+    section: "planning",
+    messages: { bool: "tickets.sharedAccount muss true oder false sein" },
+  }),
   choiceSetting({
     key: "review.agent",
     scope: "project",
@@ -1001,6 +1427,40 @@ export const REGISTRY: readonly SettingDef[] = [
     messages: { int: "review.fixRounds muss eine ganze Zahl sein", min: "review.fixRounds darf nicht negativ sein (0 = aus)", max: "review.fixRounds darf höchstens 3 sein" },
   }),
   choiceSetting({
+    key: "review.runTests",
+    scope: "project",
+    options: ["off", "changed", "custom"],
+    optionLabels: { off: "Aus", changed: "Tests der geänderten Pakete", custom: "Eigener Befehl" },
+    default: "off",
+    label: "Tests im Review ausführen",
+    description:
+      "Aus (Standard): Der Review-Agent liest nur. Tests der geänderten Pakete: Der Worker bereitet die Sandbox auch im Review vor (sandbox.setupCommand, unabhängig von „Vorbereitung in Phasen“) und führt pnpm --filter \"...[origin/<Basis>]\" test aus. Eigener Befehl: Der Worker führt „Testbefehl im Review“ aus. Das Ergebnis geht an den Review-Agenten und steht in der Prüfliste (Verhalten). Läuft nur in der Sandbox, ohne Zugangsdaten. Der Review-Agent darf dann eigene kurze Prüfskripte in einem temporären Ordner außerhalb des Arbeitsbaums ausführen. Das verlängert jeden Review.",
+    section: "review",
+    messages: { choice: "review.runTests muss off, changed oder custom sein" },
+  }),
+  stringSetting({
+    key: "review.testCommand",
+    scope: "project",
+    default: "",
+    maxLength: 1000,
+    label: "Testbefehl im Review",
+    description: "Shell-Befehl für „Tests im Review ausführen“ = Eigener Befehl, z. B. pytest -q. Leer: wie Aus. Läuft nur in der Sandbox, ohne Zugangsdaten.",
+    section: "review",
+    messages: { string: "review.testCommand muss ein Text sein", max: "review.testCommand darf höchstens 1000 Zeichen lang sein" },
+  }),
+  intSetting({
+    key: "review.testTimeoutMinutes",
+    scope: "project",
+    min: 1,
+    max: 120,
+    default: 10,
+    label: "Zeitgrenze der Tests im Review (Minuten)",
+    description: "Dauert der Testlauf im Review länger, bricht der Worker ihn ab; das Ergebnis lautet dann „Zeitgrenze erreicht“. Gespeichert wird in Minuten.",
+    unit: "count",
+    section: "review",
+    messages: { int: "review.testTimeoutMinutes muss eine ganze Zahl (Minuten) sein", min: "review.testTimeoutMinutes muss mindestens 1 sein", max: "review.testTimeoutMinutes darf höchstens 120 sein" },
+  }),
+  choiceSetting({
     key: "usage.ticketSummary",
     scope: "project",
     options: ["on", "off"],
@@ -1010,6 +1470,18 @@ export const REGISTRY: readonly SettingDef[] = [
     description: "An (Standard): Am Ende einer Aufgabe schreibt Quine einmal einen Kommentar ins Ticket mit Läufen, Modellen, Tokens und geschätztem API-Preis je Stufe. Aus: kein Kommentar.",
     section: "usage",
     messages: { choice: "usage.ticketSummary muss on oder off sein" },
+  }),
+  choiceSetting({
+    key: "tickets.syncStatus",
+    scope: "project",
+    options: ["on", "off"],
+    optionLabels: { on: "An", off: "Aus" },
+    default: "off",
+    label: "Ticket-Status abgleichen",
+    description:
+      "An: Quine setzt den nativen Status des Tickets passend zur Aufgabe (Todo bei Planung und Freigabe, In progress beim Bau und bei Reparaturen, In review bei offenem Pull Request, Done nach dem Merge), nur vorwärts und nie, wenn ein Mensch das Ticket schon auf Done, Not planned oder Duplicate gesetzt hat. Abgelehnte und abgebrochene Aufgaben ändern den Status nicht. Fehlt die Funktion im Repo, bleibt es still aus. Aus (Standard): Quine fasst den Status nicht an.",
+    section: "tickets",
+    messages: { choice: "tickets.syncStatus muss on oder off sein" },
   }),
   choiceSetting({
     key: "learning.mode",
@@ -1022,6 +1494,18 @@ export const REGISTRY: readonly SettingDef[] = [
       "Aus: Quine sammelt nichts, macht keine Vorschläge und nutzt keine Learnings. Vorschläge per Pull Request (Standard): Quine sammelt Rohdaten, verdichtet sie in einem Lernlauf (nur lesend) und schlägt neue Regeln als Pull Request für .quine/learnings.md vor; der Pull Request wird nie automatisch gemergt. Nur nutzen: Quine nutzt die vorhandene Datei .quine/learnings.md aus dem Standard-Branch in den Prompts und macht keine Vorschläge (Rohdaten werden weiter gesammelt, damit ein späteres Umschalten nicht bei null beginnt).",
     section: "learning",
     messages: { choice: "learning.mode muss off, suggest oder use-only sein" },
+  }),
+  choiceSetting({
+    key: "owners.mode",
+    scope: "project",
+    options: ["off", "info", "route"],
+    optionLabels: { off: "Aus", info: "Anzeigen", route: "Anfragen" },
+    default: "off",
+    label: "Zuständigkeit aus CODEOWNERS",
+    description:
+      "Aus (Standard): Quine liest CODEOWNERS nicht. Anzeigen: Planer und Plan-Kommentar nennen die Zuständigen der betroffenen Bereiche, die Aufgabenseite zeigt sie. Anfragen: zusätzlich werden die Zuständigen beim Plan zur Freigabe und im Pull Request (als Kommentar mit Erwähnung, höchstens 5, nur Logins mit Quine-Benutzer) angesprochen und in den Benachrichtigungen genannt. Wer freigeben oder prüfen darf, bestimmen weiter die Rechte im Projekt und approvers.",
+    section: "owners",
+    messages: { choice: "owners.mode muss off, info oder route sein" },
   }),
   intSetting({
     key: "learning.minEvents",
@@ -1075,7 +1559,7 @@ export const REGISTRY: readonly SettingDef[] = [
     max: 50,
     default: 10,
     label: "Automatische Merges je Tag",
-    description: "Höchstzahl der automatischen Merges je Projekt und Kalendertag (UTC). Ist sie erreicht, wartet Quine bis zum nächsten Tag; ein Mensch kann weiter von Hand mergen. 0 schaltet den Auto-Merge aus.",
+    description: "Höchstzahl der automatischen Merges je Projekt und Kalendertag (UTC). Ist sie erreicht, wartet Quine bis zum nächsten Tag; das Limit gilt auch für das Mergen von Hand in Quine. 0 schaltet Auto-Merge und Mergen in Quine aus (dann im Hoster mergen).",
     unit: "count",
     section: "merge",
     zeroMeansOff: true,
@@ -1105,6 +1589,41 @@ export const REGISTRY: readonly SettingDef[] = [
       "Worker-Kennungen, eine Zeile je Worker. Nur diese Worker bekommen Aufgaben dieses Projekts; leer = jeder Worker. Laufende Jobs laufen zu Ende. Ein Lauf, der auf einem Zwischenstand aufsetzt, darf auf jedem erlaubten Worker weitermachen.",
     section: "workers",
     messages: { string: "workers.allowed muss ein Text sein" },
+  }),
+  stringSetting({
+    key: "schedule.windows",
+    scope: "project",
+    default: "",
+    maxLength: MAX_SCHEDULE_WINDOWS_LENGTH,
+    multiline: true,
+    format: "schedule-windows",
+    label: "Betriebszeiten",
+    description:
+      "Eine Zeile je Fenster, z. B. „Mo-Fr 08:00-18:00“, „Sa,So 00:00-24:00“ oder „22:00-06:00“ (über Mitternacht, gehört zum Starttag). Ohne Tage gilt das Fenster täglich; Tage deutsch oder englisch (Mo, Di, … / Mon, Tue, …). Leer = immer offen. Außerhalb der Fenster startet Quine keine neuen Läufe (auch keine Wiederaufnahme nach Abo-Limit und keine Reparatur); laufende Läufe laufen zu Ende. Auto-Merge bleibt davon unberührt.",
+    section: "schedule",
+    messages: { string: "schedule.windows muss ein Text sein" },
+  }),
+  stringSetting({
+    key: "schedule.timezone",
+    scope: "project",
+    default: "",
+    maxLength: 64,
+    format: "time-zone",
+    label: "Zeitzone der Betriebszeit",
+    description: "IANA-Name, z. B. Europe/Berlin. Leer = Zeitzone des Servers; die ist in Containern oft UTC, setze die Zeitzone dann hier.",
+    section: "schedule",
+    messages: { string: "schedule.timezone muss ein Text sein" },
+  }),
+  choiceSetting({
+    key: "schedule.applyTo",
+    scope: "project",
+    options: SCHEDULE_APPLY_TO,
+    optionLabels: { both: "Planung und Bau", plan: "Nur Planung", build: "Nur Bau" },
+    default: "both",
+    label: "Betriebszeit gilt für",
+    description: "Planung: Planer, Planprüfung und automatische Beantwortung. Bau: Bau (mit Reparaturen), Review und Lernlauf.",
+    section: "schedule",
+    messages: { choice: "schedule.applyTo muss both, plan oder build sein" },
   }),
   intSetting({
     key: "board.archiveAfterDays",
@@ -1146,9 +1665,8 @@ export const REGISTRY: readonly SettingDef[] = [
     default: false,
     label: "MCP: schreibende Werkzeuge erlauben",
     description:
-      "An: MCP-Werkzeuge dürfen auch ändern, nicht nur lesen. Noch ohne Wirkung: Schreibende Werkzeuge kommen erst mit Baustein B der Entscheidung 0032. Aus (Standard): nur lesen.",
+      "An: MCP-Werkzeuge dürfen auch ändern (Aufgaben pausieren, abbrechen, archivieren, Pläne freigeben oder ablehnen, Projekteinstellungen setzen), nicht nur lesen; nie Merge und Push. Es gelten die Rechte des Benutzers und die Höchstrolle des Tokens. Aus (Standard): nur lesen.",
     section: "mcp",
-    notYetEffective: "Schreibende MCP-Werkzeuge gibt es erst mit Baustein B der Entscheidung 0032.",
     messages: { bool: "mcp.write muss true oder false sein" },
   }),
   ...(
@@ -1168,6 +1686,18 @@ export const REGISTRY: readonly SettingDef[] = [
       section: "board",
     }),
   ),
+  stringSetting({
+    key: "scm.branchTemplate",
+    scope: "project",
+    default: DEFAULT_BRANCH_TEMPLATE,
+    maxLength: 200,
+    format: "liquid-template",
+    label: "Vorlage für Branch-Namen",
+    description:
+      "LiquidJS-Vorlage, z. B. {{ ticket.id }}-{{ title | words: 10 }}. Variablen: ticket.id, ticket.key, task.id, title, project.slug, kind. Filter: words: n, chars: n, slug und die eingebauten von Liquid. Das Ergebnis wird zum Slug mit Präfix quine/ (höchstens 60 Zeichen). Der Standard ergibt quine/<task-id>. Der Name wird beim ersten Build festgelegt.",
+    section: "scm",
+    messages: { string: "scm.branchTemplate muss ein Text sein" },
+  }),
 ];
 
 /** Deutsche Meldungen auch für unbekannte Schlüssel. */
@@ -1288,6 +1818,16 @@ const diskReportSchema = z
   })
   .strict();
 export type DiskReport = z.infer<typeof diskReportSchema>;
+/** Last des Rechners, auf dem der Worker läuft (additiv; alles optional, ältere Worker melden sie nicht) */
+const hostReportSchema = z
+  .object({
+    cpuPercent: z.number().finite().min(0).max(100).optional(),
+    memTotalBytes: z.number().finite().min(0).optional(),
+    memFreeBytes: z.number().finite().min(0).optional(),
+    containers: z.number().int().min(0).optional(),
+  })
+  .strict();
+export type HostReport = z.infer<typeof hostReportSchema>;
 const sandboxCleanupSchema = z
   .object({
     removedTotal: z.number().int().min(0),
@@ -1313,6 +1853,8 @@ export const workerReportSchema = z
     sandboxNet: sandboxNetSchema.optional(),
     /** Freier Platz und Annahme neuer Jobs (optional; ältere Worker melden es nicht) */
     disk: diskReportSchema.optional(),
+    /** CPU, RAM und Container des Rechners (optional; ältere Worker melden sie nicht) */
+    host: hostReportSchema.optional(),
     /** Zähler des Aufräumens verwaister Sandboxes (optional) */
     sandboxCleanup: sandboxCleanupSchema.optional(),
     /** Build-Commit des Workers (7 bis 40 Hexzeichen; optional, ältere Worker melden ihn nicht) */
@@ -1333,6 +1875,8 @@ export interface WorkerSettingsView {
   sandboxNet?: SandboxNetReport;
   /** Freier Platz laut letzter Meldung (fehlt bei älteren Workern) */
   disk?: DiskReport;
+  /** CPU, RAM und Container laut letzter Meldung (fehlt bei älteren Workern) */
+  host?: HostReport;
   /** Zähler des Aufräumens verwaister Sandboxes (fehlt bei älteren Workern) */
   sandboxCleanup?: SandboxCleanupReport;
   /** Build-Commit laut Meldung (fehlt bei älteren Workern oder unbekanntem Stand) */
@@ -1341,6 +1885,22 @@ export interface WorkerSettingsView {
   concurrencyUi: number | null;
   /** Meldung jünger als `WORKER_UNREACHABLE_MS` (vom Server berechnet) */
   reachable: boolean;
+}
+
+/**
+ * Wirksame Kapazität eines Workers, wie der Worker selbst rechnet: UI-Wert (auf `MAX_CONCURRENCY` begrenzt) vor Grundwert
+ * der Meldung (Umgebung/Datei/Standard, nicht begrenzt), bei alten Meldungen ohne Feld `DEFAULT_WORKER_CONCURRENCY`.
+ */
+export function effectiveWorkerCapacity(report: Pick<WorkerSettingsView, "concurrencyUi" | "effective">): number {
+  return workerCapacityInfo(report).value;
+}
+
+/** Wie `effectiveWorkerCapacity`, zusätzlich mit Quelle (`ui`, `env`, `file`, `default`) */
+export function workerCapacityInfo(report: Pick<WorkerSettingsView, "concurrencyUi" | "effective">): { value: number; source: string } {
+  if (report.concurrencyUi != null) return { value: Math.min(MAX_CONCURRENCY, Math.max(1, Math.floor(report.concurrencyUi))), source: "ui" };
+  const base = (report.effective as Partial<WorkerReport["effective"]> | undefined)?.[WORKER_CONCURRENCY_KEY];
+  if (base && Number.isFinite(base.value) && base.value >= 1) return { value: base.value, source: base.source };
+  return { value: DEFAULT_WORKER_CONCURRENCY, source: "default" };
 }
 
 /** Antwort von `GET /api/settings` (rein additiv erweitert um `registry` und `sections`) */
@@ -1518,6 +2078,17 @@ export class SettingsService {
     return parseAllowedWorkers(def?.type === "string" ? this.resolve(def, projectId).value : "");
   }
 
+  /** Aufgelöste Betriebszeit des Projekts (`schedule.*`); ohne Fenster ist immer offen */
+  scheduleOf(projectId: Id): ScheduleConfig {
+    const text = (key: string): string => {
+      const def = this.registry.find((d) => d.key === key);
+      return def?.type === "string" ? this.resolve(def, projectId).value : "";
+    };
+    const applyDef = this.registry.find((d) => d.key === "schedule.applyTo");
+    const applyTo = (applyDef?.type === "choice" ? this.resolve(applyDef, projectId).value : "both") as ScheduleApplyTo;
+    return { windows: parseWindows(text("schedule.windows")), timezone: resolveTimeZone(text("schedule.timezone")), applyTo };
+  }
+
   /** Zuweisung des Projekts und ob mindestens ein erlaubter Worker innerhalb von `WORKER_ASSIGN_STALE_MS` gemeldet hat (leere Liste = immer erreichbar) */
   assignmentOf(projectId: Id): { allowed: string[]; reachable: boolean } {
     const allowed = this.allowedWorkers(projectId);
@@ -1568,7 +2139,7 @@ export class SettingsService {
    */
   async report(input: WorkerReport): Promise<WorkerSettingsReply> {
     await this.load();
-    this.reports.set(input.workerId, { workerId: input.workerId, reportedAt: this.now().toISOString(), effective: input.effective, jobs: input.jobs ?? [], ...(input.sandboxNet ? { sandboxNet: input.sandboxNet } : {}), ...(input.disk ? { disk: input.disk } : {}), ...(input.sandboxCleanup ? { sandboxCleanup: input.sandboxCleanup } : {}), ...(input.buildSha ? { buildSha: input.buildSha.toLowerCase() } : {}) });
+    this.reports.set(input.workerId, { workerId: input.workerId, reportedAt: this.now().toISOString(), effective: input.effective, jobs: input.jobs ?? [], ...(input.sandboxNet ? { sandboxNet: input.sandboxNet } : {}), ...(input.disk ? { disk: input.disk } : {}), ...(input.host ? { host: input.host } : {}), ...(input.sandboxCleanup ? { sandboxCleanup: input.sandboxCleanup } : {}), ...(input.buildSha ? { buildSha: input.buildSha.toLowerCase() } : {}) });
     await this.adoptForReporter(input.workerId);
     return this.forWorker(input.workerId);
   }

@@ -252,3 +252,63 @@ export async function writeCollectionRef(git: GitRunner, dir: string, skills: re
     await rm(tmp, { recursive: true, force: true });
   }
 }
+
+// ---------------------------------------------------------------------------
+// Mehrere Repos (Entscheidung 0039, Baustein A)
+// ---------------------------------------------------------------------------
+
+/** Ordner der Agent-Definitionen im Repo */
+export const AGENTS_DIR = ".claude/agents";
+
+/** Namen und Quelle je Repo; das Haupt-Repo steht zuerst */
+export interface RepoNames {
+  repo: string;
+  names: readonly string[];
+}
+
+/**
+ * Führt die Namen (Skills oder Agents) aller Repos zusammen: Bei gleichem Namen gewinnt das erste Repo der Liste (das Haupt-Repo);
+ * das Verdecken steht als Hinweis im Live-Log. Ergebnis: Name → Repo, Namen sortiert.
+ */
+export function mergeRepoNames(kind: "Skill" | "Agent", perRepo: readonly RepoNames[]): { winners: Record<string, string>; names: string[]; notes: string[] } {
+  const winners: Record<string, string> = {};
+  const notes: string[] = [];
+  for (const { repo, names } of perRepo) {
+    for (const name of names) {
+      const winner = winners[name];
+      if (winner === undefined) winners[name] = repo;
+      else if (winner !== repo) notes.push(`${kind} ${name} gibt es in ${winner} und ${repo}; es gilt ${winner}`);
+    }
+  }
+  return { winners, names: Object.keys(winners).sort(), notes };
+}
+
+/** Namen der Agent-Definitionen (`<dir>/<name>.md`, kein Symlink) aus `git ls-tree -r -z`; sortiert, ohne Duplikate */
+export function agentNamesFromLsTree(output: string, dir: string = AGENTS_DIR): string[] {
+  const names = new Set<string>();
+  for (const entry of output.split("\0")) {
+    const tab = entry.indexOf("\t");
+    if (tab < 0) continue;
+    const [mode, type] = entry.slice(0, tab).split(" ");
+    if (type !== "blob" || mode === "120000") continue;
+    const path = entry.slice(tab + 1);
+    const m = path.startsWith(`${dir}/`) ? /^([^/]+)\.md$/.exec(path.slice(dir.length + 1)) : null;
+    if (m?.[1] !== undefined && SKILL_NAME.test(m[1])) names.add(m[1]);
+  }
+  return [...names].sort().slice(0, MAX_SKILLS);
+}
+
+/** Dateien eines Skills (`<dir>/<name>/…`, keine Symlinks) aus `git ls-tree -r -z`: Pfad relativ zum Skill-Ordner, Blob-ID, ausführbar */
+export function skillFilesFromLsTree(output: string, dir: string, name: string): { path: string; blob: string; exec: boolean }[] {
+  const files: { path: string; blob: string; exec: boolean }[] = [];
+  const prefix = `${dir}/${name}/`;
+  for (const entry of output.split("\0")) {
+    const tab = entry.indexOf("\t");
+    if (tab < 0) continue;
+    const [mode, type, blob] = entry.slice(0, tab).split(" ");
+    const path = entry.slice(tab + 1);
+    if (type !== "blob" || mode === "120000" || blob === undefined || !path.startsWith(prefix)) continue;
+    files.push({ path: path.slice(prefix.length), blob, exec: mode === "100755" });
+  }
+  return files;
+}

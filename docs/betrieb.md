@@ -58,7 +58,7 @@ cp worker-plugins.example.json worker-plugins.json
 
 ### Abhängigkeiten vor dem Agent installieren (`sandbox.setupCommand`)
 
-In den Projekteinstellungen (Abschnitt „Vorbereitung der Sandbox“) lässt sich ein Befehl setzen, den der Worker nach dem Klonen und vor dem Agent in der Sandbox ausführt. Empfehlung für pnpm-Repos: `pnpm install --frozen-lockfile`. So hat der Agent (im Review läuft der Befehl standardmäßig nicht; `sandbox.setupFor` = „Alle Phasen“ schaltet das ein) `node_modules` und kann Tests und Typecheck ausführen, statt darauf zu hoffen, dass er selbst installiert. Der Befehl läuft ohne Zugangsdaten und nur mit den Netz-Grenzen der Sandbox; die Registry muss über `QUINE_NETWORK_EXTRA` erreichbar sein (sonst steht im Live-Log ein Hinweis). Die Zeitgrenze `sandbox.setupTimeoutMinutes` (Standard 10 Minuten) gilt je Lauf. Scheitert der Befehl, läuft der Lauf weiter, der Agent erfährt es, und der Pull Request nennt es; bei „Worker erzwingt Prüfung“ endet der Lauf vor dem Push. Der Worker schließt `node_modules/` selbst von Zwischensicherung, Patch und Push aus (nur im Klon des Workers); der Eintrag in `.gitignore` bleibt als Zusatz für lokale Entwickler empfohlen. Wer `node_modules` bewusst einchecken will, kann das über den Worker nicht.
+In den Projekteinstellungen (Abschnitt „Vorbereitung der Sandbox“) lässt sich ein Befehl setzen, den der Worker nach dem Klonen und vor dem Agent in der Sandbox ausführt. Empfehlung für pnpm-Repos: `pnpm install --frozen-lockfile`. So hat der Agent (im Review läuft der Befehl standardmäßig nicht; `sandbox.setupFor` = „Alle Phasen“ schaltet das ein, ebenso `review.runTests` = „Tests der geänderten Pakete“ bzw. „Eigener Befehl“, womit der Worker die Tests im Review selbst ausführt) `node_modules` und kann Tests und Typecheck ausführen, statt darauf zu hoffen, dass er selbst installiert. Der Befehl läuft ohne Zugangsdaten und nur mit den Netz-Grenzen der Sandbox; die Registry muss über `QUINE_NETWORK_EXTRA` erreichbar sein (sonst steht im Live-Log ein Hinweis). Die Zeitgrenze `sandbox.setupTimeoutMinutes` (Standard 10 Minuten) gilt je Lauf. Scheitert der Befehl, läuft der Lauf weiter, der Agent erfährt es, und der Pull Request nennt es; bei „Worker erzwingt Prüfung“ endet der Lauf vor dem Push. Der Worker schließt `node_modules/` selbst von Zwischensicherung, Patch und Push aus (nur im Klon des Workers); der Eintrag in `.gitignore` bleibt als Zusatz für lokale Entwickler empfohlen. Wer `node_modules` bewusst einchecken will, kann das über den Worker nicht.
 
 ### Sandbox-Image mit Chromium (e2e-Tests des Agents)
 
@@ -86,7 +86,7 @@ scripts/sandbox-suite.sh
 
 ### `/tmp` ist `noexec`: Tests mit Git-Hooks
 
-Die Sandbox mountet `/tmp` als tmpfs mit `noexec` (`docker-args.ts`, Härtung). Die Worker-Tests mit Git-Hooks erkennen das (Probeskript) und weichen auf `<git-common-dir>/quine-test-tmp` im Repo aus; der Ordner ist ausführbar (Bind-Mount von `/workspace`) und liegt nie im Diff. Bleibt er nach einem abgebrochenen Lauf liegen, kann er gelöscht werden (`rm -rf .git/quine-test-tmp`). Die frühere Umgehung `TMPDIR=.git/…` in `checks.command` ist nicht mehr nötig. `/tmp` auf `exec` umzustellen bleibt eine Härtungsentscheidung und ist nicht Teil dieser Änderung.
+Die Sandbox mountet `/tmp` und das Home-tmpfs als tmpfs mit `exec,nosuid` (`docker-args.ts`; kein Rechtegewinn: cap-drop ALL, no-new-privileges). Auf Hosts oder älteren Containern mit `noexec` bleibt der Rückfall: Die Worker-Tests mit Git-Hooks erkennen das (Probeskript) und weichen auf `<git-common-dir>/quine-test-tmp` im Repo aus; der Ordner ist ausführbar (Bind-Mount von `/workspace`) und liegt nie im Diff. Bleibt er nach einem abgebrochenen Lauf liegen, kann er gelöscht werden (`rm -rf .git/quine-test-tmp`). Die frühere Umgehung `TMPDIR=.git/…` in `checks.command` ist nicht mehr nötig.
 
 ### Sandbox-Limits
 
@@ -208,6 +208,20 @@ Jeder Lauf legt im Datenordner einen Verlauf `runs/<Lauf>.jsonl` (bis 5 MB), bei
 
 Die Web-UI zeigt Uhrzeiten in der Zeitzone des Browsers (Cookie `quine-tz`, wird beim ersten Laden gesetzt). Ohne Cookie gilt `QUINE_TIMEZONE` (IANA-Name, z. B. `Europe/Berlin`), sonst UTC; dann steht „UTC“ hinter jeder Uhrzeit (Verlauf, Live-Log, Laufkarte, Tabellen, Plan-Karte). Die Browser-Zone hat Vorrang. Ungültige Namen werden ignoriert. Log-Downloads (.txt) sind immer UTC mit `Z`.
 
+## 5a. Benachrichtigungen: SMTP für E-Mail
+
+Webhook- und ntfy-Ziele brauchen keine Einrichtung im Betrieb. Für Ziele vom Typ `email` liest der Server den SMTP-Zugang aus der Umgebung (`deploy/.env`, durchgereicht in `deploy/docker-compose.yml`):
+
+| Variable | Bedeutung |
+|---|---|
+| `QUINE_SMTP_HOST` | SMTP-Server (nötig) |
+| `QUINE_SMTP_FROM` | Absenderadresse (nötig) |
+| `QUINE_SMTP_PORT` | Port; Standard 587 (`starttls`, `none`) bzw. 465 (`tls`) |
+| `QUINE_SMTP_USER`, `QUINE_SMTP_PASSWORD` | Anmeldung; nur wenn beide gesetzt sind |
+| `QUINE_SMTP_SECURE` | `starttls` (Standard, Upgrade ist Pflicht), `tls` (von Beginn an verschlüsselt) oder `none` (unverschlüsselt, nur für ein lokales Relay) |
+
+E-Mail ist nur mit Host **und** Absender aktiv; sonst melden E-Mail-Ziele „nicht eingerichtet“. Das Passwort steht nur in `deploy/.env`, nie in den Einstellungen, im Tresor-Export oder in Logs. Zertifikate werden immer geprüft. Versand über `nodemailer`. Nach einer Änderung: `docker compose up -d server`.
+
 ## 5. Logs und Fehlersuche
 
 ```bash
@@ -234,6 +248,25 @@ docker compose ps                 # Zustand und Healthchecks
 - Nur `web` (3000) und der WebSocket `/events` (3001) sind veröffentlicht; der Server ist sonst nur im Compose-Netz erreichbar. Datenbank-Volume nur am Server.
 - MCP-Zugang für Claude (Abschnitt 6c): eigener Port nur für `/mcp`, nicht veröffentlicht; persönliche API-Tokens statt `QUINE_UI_TOKEN`.
 - Keine Secrets ins Repo: `deploy/.env` ist durch `.gitignore` ausgeschlossen.
+
+## 6d. Konten im Ticket: gemeinsames Konto oder eigenes Bot-Konto
+
+Quine erkennt seine eigenen Kommentare an der Markierung (`<!-- quine:… -->`) und merkt sich das Konto, mit dem es die Rückfrage geschrieben hat (`ownLogins`). Kommentare dieses Kontos zählen standardmäßig nie als Antwort, Widerspruch oder Befehl. Schreiben Betreiber und Quine mit demselben Token, bleiben Antworten des Betreibers deshalb unbeachtet (die Aufgabe bleibt in „Rückfrage“; die Web-UI zeigt „N Kommentar(e) vom eigenen Konto ignoriert“). Zwei Wege:
+
+### A. Gemeinsames Konto (`tickets.sharedAccount`)
+
+- Einstellung je Projekt `tickets.sharedAccount` (Abschnitt „Planung“, Standard **aus**) einschalten. Dann gilt ein Kommentar des eigenen Kontos als menschlich, **wenn er keine Quine-Markierung trägt**. Alle Kommentare, die Quine schreibt, tragen sie. Ein Kommentar mit Markierung zählt nie, auch nicht, wenn jemand die Zeile abschreibt.
+- Wirkt für Antworten auf Rückfragen, Widersprüche (Modus `auto`), `/quine weiter` und `/quine abbrechen`. `/quine`-Aufträge im Pull Request, Ablehnungsgründe und Hinweise bei der Freigabe prüfen das eigene Konto nicht und hängen nur an der Markierung und an `approvers`.
+- Die Rechte bleiben: Das Konto muss in `requesters` oder `approvers` des Tracker-Plugins stehen (bzw. ein Konto in Quine mit dem Recht `task.answer` haben, Entscheidung 0038), sonst zählt der Kommentar nur als „ungeprüft“.
+- Risiko: Jeder, der den Token benutzt, schreibt als Mensch. Die Markierung ist die einzige Trennung. Änderungen der Einstellung stehen im Audit-Log (`project.settings`, mit dem Schlüssel, ohne Wert).
+
+### B. Eigenes Bot-Konto für Quine (empfohlen)
+
+- Für Quine ein eigenes Konto anlegen (GitHub-Bot-Konto, als normales Konto mit Zugriff auf das Repo, oder eine GitHub App) und dessen Token als `GITHUB_TOKEN` eintragen. Mindestrechte (fein granuliert): Contents, Pull requests und Issues je „Read and write“.
+- Der Betreiber schreibt und vergibt Labels mit seinem eigenen Konto. `ownLogins` erkennt dann nur das Bot-Konto; der Kommentar des Betreibers zählt ohne die Einstellung, sofern sein Login in `requesters`/`approvers` steht (oder er ein Konto mit `task.answer` hat). Freigaben per Label vom Betreiber bleiben gültig: Sie laufen über `approvers`, nicht über das Konto von Quine.
+- Bei einer GitHub App endet der Login auf `[bot]`; solche Konten zählen ohnehin nie als Antwort. Weitere Bot-Konten (z. B. CI) trägt man in `botLogins` des Tracker-Plugins ein.
+- SCM- und Tracker-Plugin lesen beide das Secret `GITHUB_TOKEN` (je Plugin dasselbe Secret, `permissions.secrets` im Manifest). Heute teilen sie sich also einen Token; getrennte Token je Plugin sind nicht vorgesehen (Vorschlag in `inbox/`).
+- Branch-Schutz: Merge und Push laufen als Inhaber des Tokens. Verlangt der Schutz eine Genehmigung „von jemand anderem“, ist das mit einem Bot-Konto erfüllt, mit einem gemeinsamen Konto nicht.
 
 ## 6b. Anmeldung mit eigenen Benutzern (auth-local)
 
@@ -276,7 +309,7 @@ Ist ein auth-Plugin aktiv (alle seine Secrets sind gesetzt), ist `QUINE_WEB_PASS
 
 ## 6c. MCP-Zugang für Claude (Cloudflare Tunnel)
 
-Mit dem MCP-Zugang (Entscheidung 0032, Baustein A) liest ein MCP-Client, etwa ein eigener Connector in Claude, den Zustand von Quine: Projekte, Aufgaben, Pläne, Läufe, Logs, Warteschlange, Worker und Einstellungen. **Nur lesend**; schreibende Werkzeuge gibt es erst mit Baustein B (die Einstellung `mcp.write` hat bis dahin keine Wirkung). Der Client hat höchstens die Rechte des Benutzers, dem das Token gehört. Er sieht Logs und Einstellungen nur maskiert, so wie die Web-UI sie zeigt.
+Mit dem MCP-Zugang (Entscheidung 0032, Baustein A) liest ein MCP-Client, etwa ein eigener Connector in Claude, den Zustand von Quine: Projekte, Aufgaben, Pläne, Läufe, Logs, Warteschlange, Worker und Einstellungen. **Standardmäßig nur lesend**; schreibende Werkzeuge (Baustein B: Pläne freigeben oder ablehnen, Aufgaben pausieren, fortsetzen, neu starten, abbrechen, archivieren, Projekteinstellungen setzen) gibt es nur, wenn `mcp.write` eingeschaltet ist (siehe „Schreibende Werkzeuge einschalten“ unten). Merge und Push gibt es nie. Der Client hat höchstens die Rechte des Benutzers, dem das Token gehört. Er sieht Logs und Einstellungen nur maskiert, so wie die Web-UI sie zeigt.
 
 **Aufbau der Grenze:** Der Server öffnet für den Tunnel einen **eigenen Port** (`QUINE_MCP_PORT`), der ausschließlich `/mcp` bedient. Alles andere (`/health`, `/api`, `/worker`, `/events`) ist dort 404. Auf dem Hauptport 3001 gibt es `/mcp` nicht. So erreicht ein Tunnel auch bei falscher Einrichtung nur `/mcp`. Zusätzlich verlangt `/mcp` ein persönliches API-Token; `QUINE_UI_TOKEN`, `QUINE_WORKER_TOKEN` und Sitzungen der Web-UI gelten dort nicht.
 
@@ -288,6 +321,10 @@ Mit dem MCP-Zugang (Entscheidung 0032, Baustein A) liest ein MCP-Client, etwa ei
 2. In `deploy/.env`: `QUINE_MCP_PORT=3002` (oder ein anderer freier Port). Der Port steht **nicht** unter `ports:`, er ist nur im Compose-Netz erreichbar. Server neu starten: `docker compose up -d server`.
 3. In der Web-UI unter *Einstellungen → MCP-Zugang* `mcp.enabled` einschalten (Standard aus; solange sie aus ist, antwortet `/mcp` mit 404).
 4. Unter *Profil → API-Tokens* (Link „API-Tokens“ im Benutzermenü) ein Token anlegen: Name, Höchstrolle (bis zur eigenen Rolle, Standard `viewer`), Gültigkeit höchstens 90 Tage. Das Token wird **nur einmal** angezeigt und gleich kopiert. Quine speichert nur einen Hash (`api-tokens.json` im Datenordner; die Datei gehört nicht in Sicherungen, die Dritte lesen, und nie in einen Export). Widerrufen geht jederzeit; ein gesperrter Benutzer verliert alle seine Tokens sofort.
+
+### Schreibende Werkzeuge einschalten (`mcp.write`)
+
+In der Web-UI unter *Einstellungen → MCP-Zugang* `mcp.write` einschalten (Standard aus; aus = die Werkzeuge fehlen in der Liste). Die Wirkung gilt ab der nächsten Anfrage, ohne Neustart. Die Rechte entsprechen den REST-Routen und dem Recht im jeweiligen Projekt: Die **Höchstrolle des Tokens** bestimmt, was der Client kann: `member` genügt für die Aufgabenwerkzeuge (`pause_task`, `resume_task`, `restart_task`, `cancel_task`, `archive_task`, `restore_task`), für `approve_plan`, `reject_plan` und die Einstellungen (`set_project_setting`, `reset_project_setting`) braucht das Token `maintainer`. Wer nur lesen will, legt das Token mit `viewer` an. Jede Änderung steht im Audit-Log (Akteur „Token“, Detail „über MCP“) und im Verlauf der Aufgabe als „über MCP (Token <Name>) von <Benutzer>“. **Vorsicht:** Ein MCP-Client liest fremden Text (Tickets, Logs); ein manipulierter Text kann ihn zu Änderungen verleiten. Schalten Sie `mcp.write` nur ein, wenn Sie dem Client und seinen Quellen vertrauen, und vergeben Sie Tokens mit möglichst kleiner Rolle und kurzer Laufzeit.
 
 ### A. Neuer Tunnel (Profil `tunnel`)
 

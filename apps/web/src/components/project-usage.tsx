@@ -1,7 +1,7 @@
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { getT } from "@/i18n/server";
 import { getProjectUsage } from "@/lib/api";
-import { formatTokens, formatUsd } from "@/lib/usage";
+import { agentUsageRows, formatTokens, formatUsd, roleUsageRows, type UsageRow } from "@/lib/usage";
 
 const DAY_MS = 86_400_000;
 const day = (d: Date): string => d.toISOString().slice(0, 10);
@@ -23,6 +23,31 @@ export async function ProjectUsage({ projectId }: { projectId: string }) {
       </tr>
     </thead>
   );
+  const attributed = (rows: UsageRow[], testId: string, first: string, label: (r: UsageRow) => string) => (
+    <table className="w-full text-sm" data-testid={testId}>
+      {head(first)}
+      <tbody>
+        {rows.map((r) => (
+          <tr key={r.key} className="border-b last:border-0">
+            <td className="py-1 pr-3">
+              {label(r)}
+              {r.overridden !== undefined && (
+                <span className="ml-2 text-xs text-muted-foreground" title={t("usage.overriddenHint")} data-testid={`usage-overridden-${r.key}`}>
+                  {t("usage.overridden", { count: r.overridden })}
+                </span>
+              )}
+            </td>
+            <td className="py-1 pr-3 text-right">{r.runs}</td>
+            <td className="py-1 pr-3 text-right">{r.tokens}</td>
+            <td className="py-1 text-right">{r.cost === undefined ? "–" : `${r.cost}${r.incomplete ? ` (${t("usage.incomplete")})` : ""}`}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+  const roleRows = usage === undefined ? [] : roleUsageRows(usage, locale);
+  const agentRows = usage === undefined ? [] : agentUsageRows(usage, locale);
+  const anyOverridden = [...roleRows, ...agentRows].some((r) => r.overridden !== undefined);
   return (
     <Card id="kosten" data-testid="project-usage">
       <CardHeader>
@@ -87,6 +112,28 @@ export async function ProjectUsage({ projectId }: { projectId: string }) {
                   </tbody>
                 </table>
               </>
+            )}
+            {roleRows.length > 0 && (
+              <>
+                <h3 className="text-sm font-semibold">{t("usage.byRole")}</h3>
+                {attributed(roleRows, "usage-by-role", t("usage.role"), (r) => r.role)}
+              </>
+            )}
+            {agentRows.length > 0 && (
+              <>
+                <h3 className="text-sm font-semibold">{t("usage.byAgent")}</h3>
+                {attributed(agentRows, "usage-by-agent", t("usage.agent"), (r) => `${r.agentId ?? ""} (${r.role})`)}
+              </>
+            )}
+            {anyOverridden && (
+              <p className="text-xs text-muted-foreground" data-testid="usage-overridden-note">
+                {t("usage.overriddenNote")}
+              </p>
+            )}
+            {usage.unassigned && usage.unassigned.runs > 0 && (
+              <p className="text-xs text-muted-foreground" data-testid="usage-unassigned">
+                {t("usage.unassigned", { count: usage.unassigned.runs })}
+              </p>
             )}
             {usage.topTasks.length > 0 && (
               <>
