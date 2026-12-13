@@ -29,7 +29,7 @@ Mit „**Vorschlag**“ gekennzeichnete Alternativen sind meine Empfehlung; der 
 
 ### 3. Claims
 
-- Benutzername aus einstellbarem Claim (Standard `preferred_username`, Rückfall `email`, dann `sub`).
+- Benutzername aus einstellbarem Claim (Standard `preferred_username`, Rückfall direkt `sub`; kein Rückfall auf `email`, da ungeprüft und sonst Umgehung von `allowedUsers`/Bootstrap).
 - Die stabile Kennung (subject) ist immer `sub`, nie der Name.
 - Gruppen aus einstellbarem Claim (Standard `groups`): Array von Strings; ein einzelner String wird zu einem Eintrag; fehlt der Claim, gibt es keine Gruppen.
 - Claims kommen aus dem ID-Token. UserInfo nur als offener Punkt.
@@ -65,7 +65,7 @@ Alternativen:
 
 ### 8. Zuordnung zu allowedUsers / allowedGroups
 
-- `allowedUsers` vergleicht gegen den gewählten Benutzernamen-Claim, `allowedGroups` gegen die Werte des Gruppen-Claims; exakter Vergleich, Groß-/Kleinschreibung beachtet.
+- `allowedUsers` vergleicht gegen den gewählten Benutzernamen-Claim, `allowedGroups` gegen die Werte des Gruppen-Claims; der Vergleich folgt der bestehenden Server-Logik in `auth.ts`: Werte werden getrimmt und kleingeschrieben, die Groß-/Kleinschreibung wird also nicht beachtet.
 - Beides leer = niemand. Die bestehende Server-Logik in `auth.ts` bleibt unverändert.
 - E-Mail-Adressen dienen nicht als Freigabekriterium, solange `email_verified` nicht geprüft wird (offener Punkt).
 
