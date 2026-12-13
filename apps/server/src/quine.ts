@@ -34,7 +34,6 @@ import { loadConfig, type Env, type ServerConfig } from "./config.js";
 import { EventHub } from "./hub.js";
 import { Intake, TrackerRegistry, trackerProjectFromRepoUrl } from "./intake.js";
 import { ReviewFollowUps } from "./review-follow-ups.js";
-import { CapabilityCache } from "./tracker-extensions.js";
 import { TicketIdentities } from "./ticket-identity.js";
 import { UsageSummary } from "./usage-summary.js";
 import { consoleLogger } from "./log.js";
