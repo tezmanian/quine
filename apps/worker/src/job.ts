@@ -1,7 +1,7 @@
 import type { AgentAdapter, AgentEvent, AgentTask, Logger, SandboxProvider, ScmProvider, Workspace } from "@quine/plugin-sdk";
 import { describeAgent, describeAgentOptions, effectiveAgentOptions, subagentLimit } from "./agent-options.js";
 import { DESTROY_RETRY_MS, destroyWithRetry, type SandboxRegistry } from "./janitor.js";
-import { HttpError, isTransient, type ActiveRuleInfo, type ClaimResponse, type ClaimResult, type CompleteResult, type RunningJobInfo, type ServerApi } from "./api.js";
+import { HttpError, isTransient, type RepoPush, type ActiveRuleInfo, type ClaimResponse, type ClaimResult, type CompleteResult, type RunningJobInfo, type ServerApi } from "./api.js";
 import type { WorkerConfig } from "./config.js";
 import { MAX_CHANGED_FILES, SAFE_GIT, changedFiles, parsePorcelainZ } from "./git-status.js";
 import { createPatch, type GitBufferRunner } from "./patch.js";
@@ -164,6 +164,9 @@ const firstLine = (text: string, max = 500): string => {
   const line = (text.split(/\r?\n/, 1)[0] ?? "").trim();
   return line.length > max ? `${line.slice(0, max - 1)}…` : line;
 };
+/** Meldung von `commitAndPush`, wenn ein Repo nichts zu pushen hat (bei mehreren Repos: Repo entfällt) */
+const NO_FILES_CHANGED = "Der Build hat keine Dateien geändert";
+
 const describeError = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 /**
@@ -213,8 +216,10 @@ export class JobRun {
   /** Host-Klone der weiteren Repos: Repo-ID → Ordner; `extraRoot` ist ihr gemeinsamer Ordner (wird am Ende gelöscht) */
   private readonly extraClones = new Map<string, string>();
   private extraRoot: string | undefined;
-  /** Hinweise zu geänderten weiteren Repos, die noch nicht gepusht werden (Baustein B) */
+  /** Hinweise zu weiteren Repos für den Text der PRs */
   private repoWarnings: string[] = [];
+  /** Push-Ziele der weiteren Repos (Baustein B): URL, Anmeldung und Startstand je Repo; jedes Repo wird mit dem Zugang seines SCM-Eintrags gepusht */
+  private readonly extraTargets = new Map<string, { remoteUrl: string; auth: Record<string, string>; base: { startSha: string; defaultSha: string } }>();
   /** Alle Git-Befehle dieses Jobs im Klon laufen nacheinander (Sicherung, Wiederherstellen, Commit und Push, Patch, Löschen) */
   private readonly queue = new GitQueue();
   /** Projektteile der Prompts (von `loadRoleParts`), auch für die Nachbesserung nach roter Prüfung */
@@ -237,7 +242,7 @@ export class JobRun {
   /** Review: Kopf-Commit des Klons vor dem Agent (Zustand, auf den danach zurückgesetzt wird) */
   private reviewHead: string | undefined;
   /** Konfliktlauf (Entscheidung 0027, Baustein A): der vor dem Agent gestartete Merge samt Ziel-Branch */
-  private merge: { start: MergeStart; base: string } | undefined;
+  private merge: { start: MergeStart; base: string; /** Repo des Konflikts (nur weitere Repos der PR-Gruppe; sonst das Haupt-Repo) */ repoId?: string } | undefined;
   /** Der Push wurde abgelehnt, weil der PR-Branch neuere Commits hat: Der Lauf wird verworfen (Patch sichern, `fixOutcome` `branch-moved`) */
   private branchMovedResult = false;
   private readonly sender: EventSender;
@@ -360,7 +365,7 @@ export class JobRun {
       } else if (this.cancelReason === undefined) {
         const phase = run.phase === "plan" ? "plan" : run.phase === "plan-review" ? "plan-review" : run.phase === "review" ? "review" : "build";
         const role: PromptRole = phase === "plan" ? "planner" : phase === "plan-review" ? "plan-critic" : phase === "review" ? "reviewer" : "implementer";
-        if (phase === "build" && this.result.claim.fix) await this.assertPullRequestBranch(ws, this.result.claim.fix.headSha);
+        if (phase === "build" && this.result.claim.fix) await this.assertPullRequestBranch(ws, this.result.claim.fix.headSha, this.result.claim.fix.repoId);
         if (phase === "review") await this.prepareReview(ws);
         // Prüfer des Plans (0029 C): nur lesend; der Kopf-Commit wird festgehalten, damit `discardChanges` danach alles verwirft
         if (phase === "plan-review") await this.rememberHead(ws);
@@ -373,7 +378,7 @@ export class JobRun {
         this.roleParts = roleParts;
         const fix = phase === "build" ? this.result.claim.fix : undefined;
         const conflictFix = fix?.kind === "conflict" ? fix : undefined;
-        if (conflictFix) await this.beginMerge(ws, conflictFix.base);
+        if (conflictFix) await this.beginMerge(ws, conflictFix.base, conflictFix.repoId);
         // Ein Konfliktlauf hat keine Zwischensicherung: Der Klon steht mitten im Merge und der Lauf beginnt immer von vorn.
         const resumed = phase === "build" && !conflictFix ? await this.prepareSnapshots(ws, repoUrl) : false;
         const agentWs = phase === "build" ? withGitIdentity(ws, this.deps.config) : ws;
@@ -471,8 +476,20 @@ export class JobRun {
       const run = (args: string[], cwd: string): ReturnType<GitRunner> => this.queue.run(() => git([...SAFE_GIT_ARGS, ...args], { cwd, env, timeoutMs: 600_000 }));
       const cloned = await run(["clone", "--", url, dir], root);
       if (cloned.code !== 0) throw new Error(`Klonen des Repos ${r.id} ist fehlgeschlagen: ${this.scrub(firstLine(cloned.stderr || "Fehler", 200)).replaceAll(url, "<url>")}`);
-      const branch = await run(["checkout", "-B", branchFor(this.result.claim.task.id)], dir);
+      const branchName = branchOfClaim(this.result.claim);
+      const head = async (ref: string): Promise<string | undefined> => {
+        const res = await run(["rev-parse", "--verify", "--quiet", `${ref}^{commit}`], dir);
+        const sha = res.stdout.trim();
+        return res.code === 0 && /^[0-9a-f]{40,64}$/.test(sha) ? sha : undefined;
+      };
+      const defaultSha = (await head("refs/remotes/origin/HEAD")) ?? (await head("HEAD"));
+      // Gibt es den Branch der Aufgabe im Repo schon (früherer Lauf, offener PR), wird auf ihm weitergearbeitet; sonst entsteht er vom Standard-Branch
+      const fetched = await run(["fetch", "--no-tags", "origin", `+refs/heads/${branchName}:refs/remotes/origin/${branchName}`], dir);
+      const existing = fetched.code === 0 ? await head(`refs/remotes/origin/${branchName}`) : undefined;
+      const branch = await run(existing === undefined ? ["checkout", "-B", branchName] : ["checkout", "-B", branchName, `refs/remotes/origin/${branchName}`], dir);
       if (branch.code !== 0) throw new Error(`Branch im Repo ${r.id} konnte nicht angelegt werden: ${this.scrub(firstLine(branch.stderr || "Fehler", 200))}`);
+      const startSha = await head("HEAD");
+      if (startSha !== undefined && defaultSha !== undefined) this.extraTargets.set(r.id, { remoteUrl: url, auth, base: { startSha, defaultSha } });
       this.extraClones.set(r.id, dir);
       mounts.push({ host: dir, container: repoPath(repos, r.id), readOnly: false });
       this.sender.push({ type: "message", text: `Repos: ${r.id} geklont nach ${repoPath(repos, r.id)}` });
@@ -515,15 +532,37 @@ export class JobRun {
     return changed;
   }
 
-  /** Meldet geänderte weitere Repos: Der Push je Repo folgt mit Baustein B, hier wird nur das Haupt-Repo gepusht */
-  private async noteUnpushedRepos(ws: Workspace): Promise<void> {
-    if (this.repos === undefined) return;
-    const other = (await this.changedRepos(ws)).filter((r) => !r.main);
-    if (other.length === 0) return;
-    const ids = other.map((r) => r.id).join(", ");
-    const text = `Änderungen in weiteren Repos (${ids}) werden noch nicht gepusht (Entscheidung 0039, Baustein B); nur das Haupt-Repo wird gepusht`;
-    this.repoWarnings = [text];
-    this.sender.push({ type: "message", text: `Repos: ${text}` });
+  /**
+   * Pusht bei Mehr-Repo-Projekten jedes geänderte Repo auf den Branch der Aufgabe (Entscheidung 0039, Baustein B), das Haupt-Repo zuerst.
+   * Repos ohne Änderungen (und ohne früheren Stand des Branches) entfallen. Ein abgelehnter Push (`PushRejectedError`) reicht durch;
+   * jeder andere Fehler nennt das Repo und die schon gepushten (ein Wiederholungsversuch benutzt deren Branches weiter).
+   */
+  private async pushRepos(ws: { hostPath?: string | undefined }): Promise<{ first: Awaited<ReturnType<JobRun["pushBranch"]>>; pushes: RepoPush[] }> {
+    const repos = this.repos ?? [];
+    const done: { repoId: string; result: Awaited<ReturnType<JobRun["pushBranch"]>> }[] = [];
+    for (const r of repos) {
+      try {
+        done.push({ repoId: r.id, result: await this.pushBranch(ws, undefined, r.main ? undefined : { repoId: r.id }) });
+      } catch (error) {
+        if (error instanceof PushRejectedError) throw error;
+        if (error instanceof PushError && error.message === NO_FILES_CHANGED) continue; // dieses Repo hat nichts geändert
+        const pushedIds = done.map((d) => d.repoId);
+        throw new Error(`Push im Repo ${r.id} fehlgeschlagen: ${firstLine(describeError(error), 300)}${pushedIds.length > 0 ? ` (bereits gepusht: ${pushedIds.join(", ")})` : ""}`);
+      }
+    }
+    const first = done[0];
+    if (first === undefined) throw new PushError(NO_FILES_CHANGED);
+    const isQuine = (p: string): boolean => p === ".quine" || p.startsWith(".quine/");
+    const pushes = done.map((d) => ({ repoId: d.repoId, branch: d.result.branch, commit: d.result.commit, files: (d.result.files ?? []).filter((p) => !isQuine(p)).slice(0, MAX_CHANGED_FILES), warnings: (d.result.warnings ?? []).slice(0, 20).map((w) => this.scrub(w).slice(0, 300)) }));
+    this.sender.push({ type: "message", text: `Repos: gepusht: ${pushes.map((p) => p.repoId).join(", ")}` });
+    const merged = {
+      ...first.result,
+      ...(done.every((d) => d.result.reused === true) ? { reused: true } : { reused: undefined }),
+      warnings: done.flatMap((d) => d.result.warnings ?? []),
+      notices: done.flatMap((d) => d.result.notices ?? []),
+    };
+    if (merged.reused === undefined) delete (merged as { reused?: boolean }).reused;
+    return { first: merged, pushes };
   }
 
   /**
@@ -828,8 +867,8 @@ export class JobRun {
    * Server gesehen hat, oder einem späteren). Gäbe es den Branch nicht, hätte der Klon den Standard-Branch: Dann ein klarer Fehler
    * statt einer Neuumsetzung von vorn.
    */
-  private async assertPullRequestBranch(ws: { hostPath?: string | undefined }, headSha: string): Promise<void> {
-    const dir = ws.hostPath;
+  private async assertPullRequestBranch(ws: { hostPath?: string | undefined }, headSha: string, repoId?: string): Promise<void> {
+    const dir = repoId !== undefined && this.extraClones.has(repoId) ? this.extraClones.get(repoId) : ws.hostPath;
     if (dir === undefined || dir === "") return; // ohne Host-Klon scheitert später schon der Push mit klarer Meldung
     if (!/^[0-9a-f]{40,64}$/.test(headSha)) throw new Error("Die Reparatur nennt keinen gültigen Kopf-Commit");
     const git = this.deps.git ?? runGit;
@@ -854,8 +893,20 @@ export class JobRun {
     if (!/^[A-Za-z0-9._][A-Za-z0-9._/-]{0,199}$/.test(base) || base.includes("..") || base.endsWith("/") || base.endsWith(".lock")) {
       throw new Error("Der Basis-Branch des Pull Requests hat keinen gültigen Namen");
     }
-    await this.assertPullRequestBranch(ws, review.headSha);
+    // PR-Gruppe: alle Repos stehen auf ihrem Branch mit dem Kopf, den der Server nennt; die Basis jedes weiteren Repos wird in dessen Klon geholt
+    const members = review.members ?? [];
+    const mainId = (this.repos ?? []).find((r) => r.main)?.id;
+    if (members.length === 0) await this.assertPullRequestBranch(ws, review.headSha);
+    for (const m of members) await this.assertPullRequestBranch(ws, m.headSha, m.repoId === mainId ? undefined : m.repoId);
     const git = this.deps.git ?? runGit;
+    for (const m of members) {
+      const target = m.repoId === mainId ? undefined : this.extraTargets.get(m.repoId);
+      const extraDir = m.repoId === mainId ? undefined : this.extraClones.get(m.repoId);
+      if (target === undefined || extraDir === undefined) continue;
+      if (!/^[A-Za-z0-9._][A-Za-z0-9._/-]{0,199}$/.test(m.base) || m.base.includes("..") || m.base.endsWith("/") || m.base.endsWith(".lock")) throw new Error(`Der Basis-Branch des Pull Requests im Repo ${m.repoId} hat keinen gültigen Namen`);
+      const got = await this.queue.run(() => git([...SAFE_GIT_ARGS, "fetch", "--no-tags", "--no-recurse-submodules", "origin", `+refs/heads/${m.base}:refs/remotes/origin/${m.base}`], { cwd: extraDir, env: { ...baseGitEnv(), ...target.auth }, timeoutMs: 180_000 }));
+      if (got.code !== 0) throw new Error(`origin/${m.base} im Repo ${m.repoId} konnte nicht geholt werden: ${this.scrub(firstLine(got.stderr) || firstLine(got.stdout) || `Code ${got.code}`)}`);
+    }
     const fetched = await this.queue.run(() =>
       git([...SAFE_GIT_ARGS, "fetch", "--no-tags", "--no-recurse-submodules", "origin", `+refs/heads/${base}:refs/remotes/origin/${base}`], { cwd: dir, env: { ...baseGitEnv(), ...this.auth }, timeoutMs: 180_000 }),
     );
@@ -1894,11 +1945,16 @@ export class JobRun {
         return { summary: done.summary, fixOutcome: { kind: "needs-plan", text: needsPlan } };
       }
     }
-    await this.noteUnpushedRepos(ws);
     const changed = await changedFiles(ws, this.deps.log);
     let pushed: Awaited<ReturnType<JobRun["pushBranch"]>>;
+    let pushesField: { pushes?: RepoPush[] } = {};
     try {
-      pushed = await this.pushBranch(ws);
+      if (this.repos === undefined) pushed = await this.pushBranch(ws);
+      else {
+        const all = await this.pushRepos(ws);
+        pushed = all.first;
+        pushesField = { pushes: all.pushes };
+      }
     } catch (error) {
       if (error instanceof PushRejectedError) return this.branchMoved(done);
       throw error;
@@ -1922,14 +1978,14 @@ export class JobRun {
       const files = pushed.files ?? [];
       this.sender.push({ type: "message", text: `Keine neuen Änderungen; der Branch enthält schon ${files.length} geänderte Datei(en) aus einem früheren Lauf.` });
       for (const path of files) this.sender.push({ type: "file_change", path });
-      return { summary: done.summary, push: { branch: pushed.branch, commit: pushed.commit }, files, ...withWarnings };
+      return { summary: done.summary, push: { branch: pushed.branch, commit: pushed.commit }, files, ...pushesField, ...withWarnings };
     }
     const isQuine = (p: string): boolean => p === ".quine" || p.startsWith(".quine/");
     const all = [...new Set([...(changed?.paths ?? []), ...(pushed.files ?? [])])].filter((p) => !isQuine(p));
     const paths = all.slice(0, MAX_CHANGED_FILES);
     for (const path of paths) this.sender.push({ type: "file_change", path });
     if (all.length > paths.length || changed?.truncated === true) this.sender.push({ type: "message", text: `Mehr als ${paths.length} geänderte Dateien: Die Liste ist gekürzt.` });
-    return { summary: done.summary, push: { branch: pushed.branch, commit: pushed.commit }, files: paths, ...withWarnings };
+    return { summary: done.summary, push: { branch: pushed.branch, commit: pushed.commit }, files: paths, ...pushesField, ...withWarnings };
   }
 
   /** Der Hoster hat den Push abgelehnt, weil der PR-Branch neuere Commits hat: Der Lauf gilt als verworfen, nicht als Fehler. */
@@ -1943,14 +1999,17 @@ export class JobRun {
    * Nach einem erfolgreichen Build: `.quine/` ausnehmen, committen und den Branch `quine/<taskId>` pushen (Entscheidung 0011, Punkt 2).
    * Das läuft auf dem Host im Klon der Sandbox; die Zugangsdaten kommen nur als Umgebung des Push-Prozesses aus `ScmProvider.gitAuth`.
    */
-  private async pushBranch(ws: { hostPath?: string | undefined }, allowedMerge?: { targetSha: string }): Promise<{ branch: string; commit: string; reused?: boolean; files?: string[]; warnings?: string[]; notices?: string[] }> {
+  private async pushBranch(ws: { hostPath?: string | undefined }, allowedMerge?: { targetSha: string }, extra?: { repoId: string }): Promise<{ branch: string; commit: string; reused?: boolean; files?: string[]; warnings?: string[]; notices?: string[] }> {
     const { task, project } = this.result.claim;
-    const dir = ws.hostPath;
+    // Weiteres Repo (Baustein B): eigener Klon, eigene URL und Anmeldung des SCM-Eintrags dieses Repos
+    const target = extra === undefined ? undefined : this.extraTargets.get(extra.repoId);
+    if (extra !== undefined && target === undefined) throw new Error(`Das Repo ${extra.repoId} hat keinen festgehaltenen Startstand: Commit und Push sind nicht möglich`);
+    const dir = extra === undefined ? ws.hostPath : this.extraClones.get(extra.repoId);
     if (dir === undefined || dir === "") throw new Error("Das Sandbox-Plugin nennt den Ordner des Klons auf dem Host nicht (Workspace.hostPath): Commit und Push sind nicht möglich");
     const branch = branchOfClaim(this.result.claim);
-    const remoteUrl = await this.deps.scm.cloneUrl(project.repoUrl);
-    const env = this.auth;
-    const base = this.base;
+    const remoteUrl = target?.remoteUrl ?? (await this.deps.scm.cloneUrl(project.repoUrl));
+    const env = target?.auth ?? this.auth;
+    const base = target?.base ?? this.base;
     if (base === undefined) throw new Error("Der Startstand des Klons wurde vor dem Agent nicht festgehalten: Commit und Push sind nicht möglich");
     const result = await this.queue.run(() =>
       commitAndPush({
@@ -1989,12 +2048,16 @@ export class JobRun {
    * Konfliktlauf, vor dem Agent (Entscheidung 0027, Baustein A): `origin/<Ziel>` auf dem Host holen, dessen Kopf (`targetSha`) festhalten
    * und `git merge --no-ff --no-commit` ausführen. Das Ergebnis steht in `this.merge`.
    */
-  private async beginMerge(ws: { hostPath?: string | undefined }, base: string): Promise<void> {
-    const dir = ws.hostPath;
+  private async beginMerge(ws: { hostPath?: string | undefined }, base: string, repoId?: string): Promise<void> {
+    // Konflikt in einem weiteren Repo der PR-Gruppe: Merge im Klon dieses Repos, mit dessen Startstand
+    const extra = repoId !== undefined && this.extraClones.has(repoId) ? repoId : undefined;
+    const dir = extra === undefined ? ws.hostPath : this.extraClones.get(extra);
     if (dir === undefined || dir === "") throw new Error("Das Sandbox-Plugin nennt den Ordner des Klons auf dem Host nicht (Workspace.hostPath): Der Merge ist nicht möglich");
-    if (this.base === undefined) throw new Error("Der Startstand des Klons wurde vor dem Agent nicht festgehalten: Der Merge ist nicht möglich");
-    const start = await startMerge(this.mergeEnv(dir), { base, startSha: this.base.startSha });
-    this.merge = { start, base };
+    const startSha = extra === undefined ? this.base?.startSha : this.extraTargets.get(extra)?.base.startSha;
+    if (startSha === undefined) throw new Error("Der Startstand des Klons wurde vor dem Agent nicht festgehalten: Der Merge ist nicht möglich");
+    const env = extra === undefined ? this.mergeEnv(dir) : { ...this.mergeEnv(dir), auth: this.extraTargets.get(extra)?.auth ?? this.auth };
+    const start = await startMerge(env, { base, startSha });
+    this.merge = { start, base, ...(extra === undefined ? {} : { repoId: extra }) };
   }
 
   /**
@@ -2021,14 +2084,16 @@ export class JobRun {
       if (needsPlan !== undefined) return { summary: done.summary, fixOutcome: { kind: "needs-plan", text: needsPlan } };
     }
     if (this.checksFailure !== undefined) return unresolved(this.checksFailure);
-    const dir = ws.hostPath;
-    if (dir === undefined || dir === "" || this.base === undefined) throw new Error("Der Klon ist auf dem Host nicht erreichbar: Commit und Push sind nicht möglich");
+    const extra = merge.repoId;
+    const dir = extra === undefined ? ws.hostPath : this.extraClones.get(extra);
+    const startSha = extra === undefined ? this.base?.startSha : this.extraTargets.get(extra)?.base.startSha;
+    if (dir === undefined || dir === "" || startSha === undefined) throw new Error("Der Klon ist auf dem Host nicht erreichbar: Commit und Push sind nicht möglich");
     const { task } = this.result.claim;
-    const finished = await finishMerge(this.mergeEnv(dir), { startSha: this.base.startSha, targetSha: start.targetSha, base, taskId: task.id, branch: branchOfClaim(this.result.claim), conflicts: start.conflicts, before: start.before, conflictKinds: start.conflictKinds, deleted: start.deleted });
+    const finished = await finishMerge(extra === undefined ? this.mergeEnv(dir) : { ...this.mergeEnv(dir), auth: this.extraTargets.get(extra)?.auth ?? this.auth }, { startSha, targetSha: start.targetSha, base, taskId: task.id, branch: branchOfClaim(this.result.claim), conflicts: start.conflicts, before: start.before, conflictKinds: start.conflictKinds, deleted: start.deleted });
     if (!finished.ok) return unresolved(finished.reason);
     let pushed: Awaited<ReturnType<JobRun["pushBranch"]>>;
     try {
-      pushed = await this.pushBranch(ws, { targetSha: start.targetSha });
+      pushed = await this.pushBranch(ws, { targetSha: start.targetSha }, extra === undefined ? undefined : { repoId: extra });
     } catch (error) {
       if (error instanceof PushRejectedError) return this.branchMoved(done);
       if (error instanceof PushError) return unresolved(error.message);
@@ -2042,7 +2107,13 @@ export class JobRun {
     const paths = all.slice(0, MAX_CHANGED_FILES);
     for (const path of paths) this.sender.push({ type: "file_change", path });
     if (all.length > paths.length) this.sender.push({ type: "message", text: `Mehr als ${paths.length} geänderte Dateien: Die Liste ist gekürzt.` });
-    return { summary: done.summary, push: { branch: pushed.branch, commit: pushed.commit }, files: paths, ...(warnings.length > 0 ? { warnings } : {}) };
+    return {
+      summary: done.summary,
+      push: { branch: pushed.branch, commit: pushed.commit },
+      files: paths,
+      ...(extra === undefined ? {} : { pushes: [{ repoId: extra, branch: pushed.branch, commit: pushed.commit, files: paths, warnings: found }] }),
+      ...(warnings.length > 0 ? { warnings } : {}),
+    };
   }
 
   /** `.quine/needs-plan.md` wie `plan.json` mit `ws.exec` lesen (nie über den Host-Pfad), höchstens 20 kB; leer oder fehlend: `undefined`. */

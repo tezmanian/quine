@@ -4,6 +4,7 @@ import type { PatchStore } from "./patch-store.js";
 import type { ScmRegistry } from "./pull-requests.js";
 import { latestPullRequest } from "./pull-requests.js";
 import type { Finding, ReviewAgent, StoredReview } from "./review-agent.js";
+import { mergeGroup, type GroupMergeDeps } from "./pr-group-merge.js";
 
 /**
  * Ansicht „Änderungen“ der Aufgabenseite (Review in Quine): Diff des PR, Befunde des Review-Agenten je Datei und Zeile, CI-Läufe.
@@ -224,6 +225,8 @@ export interface PrRef {
   repoUrl: string;
   number: number;
   url: string;
+  /** SCM-Plugin dieses Repos (PR-Gruppe); fehlt: das des Projekts */
+  scmPlugin?: string;
 }
 
 export interface ReviewChangesDeps {
@@ -235,6 +238,10 @@ export interface ReviewChangesDeps {
   /** Mergen von Hand (`AutoMerge.mergeByHand`); ohne: `merge` meldet „nicht möglich“ */
   autoMerge?: Pick<AutoMerge, "mergeByHand">;
   group?: (task: Task) => Promise<readonly PrRef[] | undefined>;
+  /** Schon gemergte Mitglieder der Gruppe (Repo-IDs): Ein neuer Versuch nach einem Stopp setzt bei den offenen fort */
+  mergedRepos?: (task: Task) => Promise<ReadonlySet<string>>;
+  /** Bausteine für den Merge der Gruppe (Status in `pr-groups.json`, Meldung beim Stopp) */
+  mergeHooks?: Pick<GroupMergeDeps, "groups" | "stopped">;
   log: Logger;
 }
 
@@ -273,29 +280,26 @@ export class ReviewChanges {
     const entry = project ? this.deps.scm.get(project.scmPlugin) : undefined;
     const autoMerge = this.deps.autoMerge;
     if (!project || !entry || !autoMerge) return { kind: "blocked", code: "unsupported", text: "Das SCM-Plugin kann hier nicht mergen.", merged: [] };
-    const refs = await this.prRefs(task, project);
-    if (refs.length === 0) return { kind: "blocked", code: "no-pr", text: "Die Aufgabe hat keinen Pull Request.", merged: [] };
-    const where = (ref: PrRef) => ({ repoId: ref.repoId, number: ref.number, url: ref.url });
-    for (const ref of refs) {
-      const out = await autoMerge.mergeByHand(task, { ...project, repoUrl: ref.repoUrl }, entry, { number: ref.number, url: ref.url }, by, { dryRun: true, merges: refs.length, ...(heads[ref.repoId] === undefined ? {} : { expectedHead: heads[ref.repoId] }) });
-      if (out.kind === "blocked") return { kind: "blocked", code: out.code, text: refs.length > 1 ? `${ref.repoId} #${ref.number}: ${out.text}` : out.text, pullRequest: where(ref), merged: [] };
-    }
-    const merged: MergedPr[] = [];
-    for (const [n, ref] of refs.entries()) {
-      const out = await autoMerge.mergeByHand(task, { ...project, repoUrl: ref.repoUrl }, entry, { number: ref.number, url: ref.url }, by, { finalize: n === refs.length - 1, ...(heads[ref.repoId] === undefined ? {} : { expectedHead: heads[ref.repoId] }) });
-      if (out.kind === "merged") merged.push({ repoId: ref.repoId, number: ref.number, sha: out.sha });
-      else if (out.kind === "blocked") return { kind: "blocked", code: out.code, text: merged.length > 0 ? `${ref.repoId} #${ref.number}: ${out.text} (bereits gemergt: ${merged.map((m) => `${m.repoId} #${m.number}`).join(", ")})` : out.text, pullRequest: where(ref), merged };
-      else return { kind: "blocked", code: "head-changed", text: "Der Pull Request ist nicht mehr offen.", pullRequest: where(ref), merged };
-    }
-    return { kind: "merged", merged };
+    const all = await this.prRefs(task, project);
+    if (all.length === 0) return { kind: "blocked", code: "no-pr", text: "Die Aufgabe hat keinen Pull Request.", merged: [] };
+    // Nach einem Stopp: schon gemergte Mitglieder entfallen, es geht bei den offenen weiter
+    const done = (await this.deps.mergedRepos?.(task)) ?? new Set<string>();
+    const refs = all.filter((r) => !done.has(r.repoId));
+    if (refs.length === 0) return { kind: "blocked", code: "head-changed", text: "Alle Pull Requests der Gruppe sind schon gemergt.", merged: [] };
+    return mergeGroup(
+      { autoMerge, scmFor: (ref, p) => this.deps.scm.get(ref.scmPlugin ?? p.scmPlugin) ?? (ref.scmPlugin === undefined ? entry : undefined), ...this.deps.mergeHooks },
+      task,
+      project,
+      refs,
+      { by, heads },
+    );
   }
 
   async view(task: Task): Promise<ChangesView> {
     const project = await this.deps.storage.projects.get(task.projectId);
     if (!project) return { taskId: task.id, repos: [] };
     const refs = await this.prRefs(task, project);
-    const entry = this.deps.scm.get(project.scmPlugin);
-    const repos = await Promise.all(refs.map((ref) => this.repo(task, ref, entry?.scm)));
+    const repos = await Promise.all(refs.map((ref) => this.repo(task, ref, this.deps.scm.get(ref.scmPlugin ?? project.scmPlugin)?.scm)));
     // Befunde nach Repo verteilen (Präfix `<repo-id>:`), das Review gehört zur Aufgabe
     const stored = await this.reviewOf(task, repos.map((r) => r.headSha).find((h) => h !== undefined));
     const known = new Set(refs.map((r) => r.repoId));
