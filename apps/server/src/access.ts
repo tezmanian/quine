@@ -1,4 +1,5 @@
 import type { Id } from "@quine/plugin-sdk";
+import { ApiError, notFound } from "./errors.js";
 import type { ProjectRoles } from "./project-roles.js";
 import { RIGHTS, effectiveRole, maxRole, rankOf, rightsOf, roleHasRight, type ProjectRole, type Right, type Role, type RoleActor } from "./roles.js";
 
@@ -49,4 +50,13 @@ export class Access {
   globalRights(actor: RoleActor): Right[] {
     return rightsOf(actor.role, "global");
   }
+}
+
+/**
+ * Fehler, wenn der Benutzer in dem Projekt das Recht nicht hat (404 ohne Zugang, 403 sonst); `undefined`: erlaubt.
+ * Gemeinsam für REST (`app.ts`) und die schreibenden MCP-Werkzeuge.
+ */
+export function denial(access: Access, actor: RoleActor, right: Right, projectId: Id, what: string, id: string): ApiError | undefined {
+  if (!access.canSee(actor, projectId)) return notFound(what, id);
+  return access.can(actor, right, projectId) ? undefined : new ApiError(403, "forbidden", "Dafür fehlt die Rolle");
 }

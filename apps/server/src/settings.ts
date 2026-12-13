@@ -1340,9 +1340,8 @@ export const REGISTRY: readonly SettingDef[] = [
     default: false,
     label: "MCP: schreibende Werkzeuge erlauben",
     description:
-      "An: MCP-Werkzeuge dürfen auch ändern, nicht nur lesen. Noch ohne Wirkung: Schreibende Werkzeuge kommen erst mit Baustein B der Entscheidung 0032. Aus (Standard): nur lesen.",
+      "An: MCP-Werkzeuge dürfen auch ändern (Aufgaben pausieren, abbrechen, archivieren, Pläne freigeben oder ablehnen, Projekteinstellungen setzen), nicht nur lesen; nie Merge und Push. Es gelten die Rechte des Benutzers und die Höchstrolle des Tokens. Aus (Standard): nur lesen.",
     section: "mcp",
-    notYetEffective: "Schreibende MCP-Werkzeuge gibt es erst mit Baustein B der Entscheidung 0032.",
     messages: { bool: "mcp.write muss true oder false sein" },
   }),
   ...(
