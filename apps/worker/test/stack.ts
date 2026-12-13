@@ -25,8 +25,22 @@ afterEach(async () => {
       // schon weg
     }
   }
-  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
+  for (const d of dirs.splice(0)) await removeDir(d);
 });
+
+/** Löscht einen Test-Ordner; schreibt im Hintergrund noch jemand hinein (ENOTEMPTY/EBUSY), wird neu versucht. Ein Rest in /tmp lässt den Test nicht scheitern. */
+async function removeDir(dir: string): Promise<void> {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    try {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
+      return;
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      if (code !== "ENOTEMPTY" && code !== "EBUSY") throw e;
+      await new Promise((r) => setTimeout(r, 500));
+    }
+  }
+}
 
 type ProbeRunner = (file: string) => void;
 const runProbe: ProbeRunner = (file) => void execFileSync(file, [], { stdio: "ignore" });
