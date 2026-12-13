@@ -43,6 +43,8 @@ describe("Routen aus Datei-Mustern", () => {
   it("Einstellungen: Standard aus, ungültige Werte zählen als nicht gesetzt", () => {
     expect(parsePreviewSettings({})).toEqual(DEFAULT_PREVIEW);
     const s = parsePreviewSettings({ "preview.enabled": true, "preview.command": " pnpm start ", "preview.port": 80, "preview.timeoutMinutes": 5, "preview.loginSecret": "a b" });
+    expect(parsePreviewSettings({ "preview.loginSecret": "GIT_TOKEN" }).loginSecret).toBe("");
+    expect(parsePreviewSettings({ "preview.loginSecret": "PREVIEW_ACC" }).loginSecret).toBe("PREVIEW_ACC");
     expect(s).toMatchObject({ enabled: true, command: "pnpm start", port: 3000, timeoutMs: 300_000, loginSecret: "" });
   });
 });

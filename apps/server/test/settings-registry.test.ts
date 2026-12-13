@@ -172,6 +172,13 @@ describe("Vorrang Projekt > global > Worker > Standard", () => {
     // Einstellung ohne Meldung des Workers: Standard
     expect(service.resolve(REGISTRY.find((e) => e.key === "snapshot.intervalMs")!, p.id)).toMatchObject({ source: "default" });
   });
+  it("preview.loginSecret verlangt das Präfix PREVIEW_ (leer erlaubt)", () => {
+    const entry = REGISTRY.find((e) => e.key === "preview.loginSecret")!;
+    expect(entry.schema.safeParse("GIT_TOKEN").success).toBe(false);
+    expect(entry.schema.safeParse("PREVIEW_ACC").success).toBe(true);
+    expect(entry.schema.safeParse("").success).toBe(true);
+  });
+
 
   it("Einstellung nur mit Bereich project ignoriert globale Werte aus der Datei", async () => {
     const dataDir = tempDir();

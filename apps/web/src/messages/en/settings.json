@@ -619,7 +619,7 @@
     },
     "preview_loginSecret": {
       "label": "Preview test account (vault entry)",
-      "description": "Name of an entry in the project's vault with the value user:password. The browser signs in with it via HTTP Basic. Use an account with minimal rights only; empty = no sign-in."
+      "description": "Name of a PREVIEW_* entry in the project's vault (not global) with the value user:password. The browser signs in with it via HTTP Basic. Use an account with minimal rights only; empty = no sign-in."
     }
   }
 }

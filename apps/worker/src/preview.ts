@@ -129,7 +129,7 @@ export function parsePreviewSettings(values: Readonly<Record<string, unknown>>):
     rules: routes.rules,
     timeoutMs: (isInt(values["preview.timeoutMinutes"], 1, 30) ? values["preview.timeoutMinutes"] : 10) * 60_000,
     baseline: values["preview.baseline"] === true,
-    loginSecret: typeof secret === "string" && /^[A-Za-z0-9_.-]{1,60}$/.test(secret) ? secret : "",
+    loginSecret: typeof secret === "string" && /^PREVIEW_[A-Za-z0-9_.-]{1,52}$/.test(secret) ? secret : "",
     notices: routes.notices,
   };
 }

@@ -24,6 +24,7 @@ const run = (id: string, phase: Run["phase"] = "build"): Run => ({ id, taskId: "
 
 function make(options: { commentFails?: boolean; caps?: boolean; secret?: string; vault?: Record<string, Record<string, string>> } = {}) {
   const comments: { number: number; body: string }[] = [];
+  const resolved: string[] = [];
   const dir = mkdtempSync(join(tmpdir(), "quine-pc-"));
   const previews: Record<string, { manifest: unknown; files: { path: string; bytes: number }[] } | null> = {
     r1: null,
@@ -35,12 +36,12 @@ function make(options: { commentFails?: boolean; caps?: boolean; secret?: string
     scm: { get: () => ({ scm: { comment: async (_u: string, number: number, body: string) => (options.commentFails ? Promise.reject(new Error("kaputt")) : void comments.push({ number, body })) } }) } as unknown as PreviewReportsDeps["scm"],
     webPublicUrl: "https://quine.example/",
     dataDir: dir,
-    vault: { resolve: async (scope: string, names: readonly string[]) => Object.fromEntries(names.flatMap((n) => (options.vault?.[scope]?.[n] ? [[n, options.vault[scope][n]]] : []))) },
+    vault: { resolve: async (scope: string, names: readonly string[]) => { resolved.push(scope); return Object.fromEntries(names.flatMap((n) => (options.vault?.[scope]?.[n] ? [[n, options.vault[scope][n]]] : []))); } },
     loginSecretName: () => options.secret ?? "",
     agentCanSeeImages: () => options.caps ?? false,
     log,
   };
-  return { reports: new PreviewReports(deps), comments, dir };
+  return { reports: new PreviewReports(deps), comments, dir, resolved };
 }
 
 describe("PR-Kommentar", () => {
@@ -91,11 +92,16 @@ describe("Review-Agent", () => {
 });
 
 describe("Test-Konto", () => {
-  it("nur aus dem Tresor: Projekt vor global; ohne Name oder Eintrag nichts", async () => {
-    expect(await make({ secret: "ACC", vault: { p1: { ACC: "u:pw" }, global: { ACC: "g:pw" } } }).reports.login("p1")).toBe("u:pw");
-    expect(await make({ secret: "ACC", vault: { global: { ACC: "g:pw" } } }).reports.login("p1")).toBe("g:pw");
-    expect(await make({ secret: "", vault: { p1: { ACC: "u:pw" } } }).reports.login("p1")).toBeUndefined();
-    expect(await make({ secret: "NOPE", vault: {} }).reports.login("p1")).toBeUndefined();
-    expect(await make({ secret: "bad name", vault: {} }).reports.login("p1")).toBeUndefined();
+  it("nur PREVIEW_*-Einträge im Projekt-Scope; ohne Name oder Eintrag nichts", async () => {
+    expect(await make({ secret: "PREVIEW_ACC", vault: { p1: { PREVIEW_ACC: "u:pw" }, global: { PREVIEW_ACC: "g:pw" } } }).reports.login("p1")).toBe("u:pw");
+    expect(await make({ secret: "PREVIEW_ACC", vault: { global: { PREVIEW_ACC: "g:pw" } } }).reports.login("p1")).toBeUndefined();
+    expect(await make({ secret: "", vault: { p1: { PREVIEW_ACC: "u:pw" } } }).reports.login("p1")).toBeUndefined();
+    expect(await make({ secret: "PREVIEW_NOPE", vault: {} }).reports.login("p1")).toBeUndefined();
+    expect(await make({ secret: "PREVIEW_bad name", vault: {} }).reports.login("p1")).toBeUndefined();
+  });
+  it("Name ohne Präfix: undefined, der Tresor wird nicht gefragt", async () => {
+    const m = make({ secret: "GIT_TOKEN", vault: { p1: { GIT_TOKEN: "x:y" } } });
+    expect(await m.reports.login("p1")).toBeUndefined();
+    expect(m.resolved).toEqual([]);
   });
 });

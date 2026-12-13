@@ -4,7 +4,14 @@ import { join } from "node:path";
 import type { Id, Logger, Project, Run, Task } from "@quine/plugin-sdk";
 import type { ArtifactStore } from "./artifact-store.js";
 import type { PullRequestRef, ScmRegistry } from "./pull-requests.js";
-import { GLOBAL_SCOPE, SECRET_NAME_PATTERN, type SecretsVault } from "./secrets-vault.js";
+import { SECRET_NAME_PATTERN, type SecretsVault } from "./secrets-vault.js";
+
+/** Nur Tresor-Einträge mit diesem Präfix (Projekt-Scope) dürfen als Test-Konto der Vorschau dienen. */
+export const PREVIEW_SECRET_PREFIX = "PREVIEW_";
+
+export function isPreviewSecretName(name: string): boolean {
+  return SECRET_NAME_PATTERN.test(name) && name.startsWith(PREVIEW_SECRET_PREFIX);
+}
 import { neutralize, withMarker } from "./ticket-comment.js";
 
 /**
@@ -136,13 +143,10 @@ export class PreviewReports {
   /** Wert des Test-Kontos (`Benutzer:Passwort`) aus dem Tresor oder `undefined`; Fehler ohne Werte */
   async login(projectId: Id): Promise<string | undefined> {
     const name = this.deps.loginSecretName(projectId);
-    if (name === "" || !SECRET_NAME_PATTERN.test(name) || !this.deps.vault) return undefined;
-    for (const scope of [projectId, GLOBAL_SCOPE]) {
-      const got = await this.deps.vault.resolve(scope, [name]).catch(() => undefined);
-      const value = got?.[name];
-      if (value !== undefined && value !== "") return value;
-    }
-    return undefined;
+    if (!isPreviewSecretName(name) || !this.deps.vault) return undefined;
+    const got = await this.deps.vault.resolve(projectId, [name]).catch(() => undefined);
+    const value = got?.[name];
+    return value !== undefined && value !== "" ? value : undefined;
   }
 
   private async load(): Promise<Record<string, string>> {

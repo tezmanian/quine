@@ -407,7 +407,9 @@ export function validatePreviewRoutes(value: string): string | null {
 
 /** Name eines Tresor-Eintrags (leer = keiner) */
 export function validateSecretName(value: string): string | null {
-  return value === "" || /^[A-Za-z0-9_.-]{1,60}$/.test(value) ? null : "Der Name darf nur A-Z, a-z, 0-9, . _ - enthalten (höchstens 60 Zeichen)";
+  if (value === "") return null;
+  if (!/^[A-Za-z0-9_.-]{1,60}$/.test(value)) return "Der Name darf nur A-Z, a-z, 0-9, . _ - enthalten (höchstens 60 Zeichen)";
+  return value.startsWith("PREVIEW_") ? null : "Der Name muss mit PREVIEW_ beginnen (nur Einträge im Tresor des Projekts)";
 }
 
 type StringInput = Omit<StringSettingDef, "schema" | "type" | "maxLength"> & { maxLength?: number; messages?: { string?: string; max?: string } };
@@ -1043,7 +1045,7 @@ export const REGISTRY: readonly SettingDef[] = [
     maxLength: 60,
     format: "secret-name",
     label: "Test-Konto der Vorschau (Tresor-Eintrag)",
-    description: "Name eines Eintrags im Tresor des Projekts mit dem Wert Benutzer:Passwort. Der Browser meldet sich damit per HTTP Basic an. Nur ein Konto mit minimalen Rechten verwenden; leer = keine Anmeldung.",
+    description: "Name eines Eintrags PREVIEW_* im Tresor des Projekts (nicht global) mit dem Wert Benutzer:Passwort. Der Browser meldet sich damit per HTTP Basic an. Nur ein Konto mit minimalen Rechten verwenden; leer = keine Anmeldung.",
     section: "preview",
     messages: { string: "preview.loginSecret muss ein Text sein", max: "preview.loginSecret darf höchstens 60 Zeichen lang sein" },
   }),

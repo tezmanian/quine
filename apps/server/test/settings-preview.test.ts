@@ -45,6 +45,7 @@ describe("validateSecretName", () => {
   it("Namen", () => {
     expect(validateSecretName("")).toBeNull();
     expect(validateSecretName("PREVIEW_USER")).toBeNull();
+    expect(validateSecretName("GIT_TOKEN")).not.toBeNull();
     expect(validateSecretName("a b")).not.toBeNull();
     expect(validateSecretName("x".repeat(61))).not.toBeNull();
   });

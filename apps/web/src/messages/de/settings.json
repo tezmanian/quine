@@ -619,7 +619,7 @@
     },
     "preview_loginSecret": {
       "label": "Test-Konto der Vorschau (Tresor-Eintrag)",
-      "description": "Name eines Eintrags im Tresor des Projekts mit dem Wert Benutzer:Passwort. Der Browser meldet sich damit per HTTP Basic an. Nur ein Konto mit minimalen Rechten verwenden; leer = keine Anmeldung."
+      "description": "Name eines Eintrags PREVIEW_* im Tresor des Projekts (nicht global) mit dem Wert Benutzer:Passwort. Der Browser meldet sich damit per HTTP Basic an. Nur ein Konto mit minimalen Rechten verwenden; leer = keine Anmeldung."
     }
   }
 }
