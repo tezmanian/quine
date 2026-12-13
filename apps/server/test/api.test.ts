@@ -128,7 +128,7 @@ describe("Aufgaben", () => {
       body: "mit E-Mail",
       source: { kind: "chat" },
       status: "planning",
-      priority: 1,
+      priority: 2,
       dependsOn: [],
       blockedBy: [],
     });

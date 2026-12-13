@@ -65,6 +65,10 @@
       "label": "Package folders of the repo",
       "description": "Comma-separated patterns of package roots (e.g. apps/*, packages/*). Quine uses them to assign changed files and red CI runs to packages in order to spot foreign, flaky tests. A red run that cannot be assigned to a package counts as the PR's own."
     },
+    "scheduler_reserveForPrWork": {
+      "label": "Slots reserved for PR follow-up work",
+      "description": "Follow-up work on open pull requests (conflict, CI repair, review fixes, updating main, review) always goes before planning and new builds. In addition, this many slots of a worker stay free for it: planning and new builds only take a slot while that many remain free afterwards. Effective only with worker capacity of 2 or more and at most capacity minus 1; 0 turns the reserved slot off. The value of the task's project applies (project value before global value); occupancy comes from the worker's report (up to a minute old), so the slot is an approximation."
+    },
     "ci_maxFixAttempts": {
       "label": "Repair attempts on red CI",
       "description": "If CI in Quine's pull request is still red after a restart, Quine schedules up to this many repair jobs on the branch. After that a \"please take a look\" comment follows (once per commit). 0 turns repair off."
