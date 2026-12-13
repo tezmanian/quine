@@ -130,6 +130,23 @@ describe("Job mit mehreren Repos", () => {
     expect(git(s.remote, "for-each-ref", "--format=%(refname)")).toContain("refs/heads/quine/");
   });
 
+  it("Sandbox ohne Fähigkeit multiRepoMounts: Lauf scheitert vor dem Klonen und vor sandbox.create", async () => {
+    const s = await createStack({
+      server: { maxAttempts: 1 },
+      agent: { script: async function* () { yield { type: "done", ok: true, summary: "x" }; } },
+      sandbox: { noMultiRepoMounts: true },
+    });
+    const p = await s.project({ automation: "autopilot" });
+    expect((await s.api("PUT", `/api/projects/${p.id}/repos`, { repos: [EXTRA] })).status).toBe(200);
+    const t = await s.task(p.id, { title: "X", body: "" });
+    await s.start();
+    await waitFor(async () => (await s.getTask(t.id)).status === "failed", 30_000, "fehlgeschlagen");
+    const text = JSON.stringify(await s.runsOf(t.id)) + JSON.stringify(s.requests);
+    expect(text).toContain("multiRepoMounts");
+    expect(text).toContain("inbox/2026-12-12-multi-repo-sandbox.md");
+    expect(fakeSandbox().created).toHaveLength(0);
+  });
+
   it("Sandbox ohne Mounts unter /workspace (echtes Docker-Plugin): klare Fehlermeldung, Ein-Repo-Projekte unberührt", async () => {
     const prompts: string[] = [];
     const s = await createStack({

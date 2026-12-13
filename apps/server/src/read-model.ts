@@ -1,11 +1,11 @@
 import type { Id, Project, StorageProvider, Task } from "@quine/plugin-sdk";
 import { archiveOrigin } from "./archive.js";
-import { summarize, type RunUsageEntry } from "./run-usage.js";
+import { modelNames, summarize, type RunUsageEntry } from "./run-usage.js";
 import { notFound } from "./errors.js";
 import type { Quine } from "./quine.js";
 import { isDependencySatisfied } from "./dependencies.js";
 import { isOutsideHours, nextOpen } from "./schedule.js";
-import { REGISTRY, type BoolSettingDef } from "./settings.js";
+import { REGISTRY, effectiveWorkerCapacity, type BoolSettingDef } from "./settings.js";
 import { isWaitingStatus, waitReasonOf, type OpenDependency, type WaitReason, type WorkerSlots } from "./wait-reason.js";
 import { taskView as baseTaskView, taskViews as baseTaskViews } from "./views.js";
 
@@ -62,7 +62,7 @@ export function createReadModel(quine: Quine): {
     const workers: WorkerSlots[] = quine.settings.workerReports().map((w) => ({
       workerId: w.workerId,
       reachable: w.reachable,
-      capacity: w.effective["worker.concurrency"].value,
+      capacity: effectiveWorkerCapacity(w),
       jobs: w.jobs.map((j) => ({ taskId: j.taskId, runId: j.runId, kind: j.kind })),
     }));
     const projects = new Map<Id, Project | undefined>();
@@ -155,8 +155,14 @@ export function createReadModel(quine: Quine): {
     const now = new Date();
     return withMerge(await baseTaskViews(s, list, externalBlockers, (t) => archiveOrigin(t, quine.settings, now, quine.taskArchive.get(t.id)), ignoredLog, ticketCompleted, pausedOf, noticesOf));
   };
-  const withRunUsage = async <R extends { id: Id }>(runs: R[]): Promise<Array<R & { usage: RunUsageEntry | null }>> =>
-    Promise.all(runs.map(async (run) => ({ ...run, usage: (await quine.runUsage.get(run.id)) ?? null })));
+  const withRunUsage = async <R extends { id: Id }>(runs: R[]): Promise<Array<R & { usage: RunUsageEntry | null; models?: string[] }>> =>
+    Promise.all(
+      runs.map(async (run) => {
+        const usage = (await quine.runUsage.get(run.id)) ?? null;
+        const models = usage === null ? [] : modelNames(usage);
+        return { ...run, usage, ...(models.length > 0 ? { models } : {}) };
+      }),
+    );
   const project = async (id: Id): Promise<Record<string, unknown>> => {
     const found = await storage.projects.get(id);
     if (!found) throw notFound("Projekt", id);
@@ -181,7 +187,7 @@ export function createReadModel(quine: Quine): {
     const entry = (v: (typeof views)[number]): QueueEntry => ({ taskId: v.id, projectId: v.projectId, title: v.title, status: v.status, priority: v.priority, createdAt: v.createdAt, ...(v.waitReason ? { waitReason: v.waitReason } : {}) });
     const order = (a: QueueEntry, b: QueueEntry): number => a.priority - b.priority || a.createdAt.localeCompare(b.createdAt);
     return {
-      workers: quine.settings.workerReports().map((w) => ({ workerId: w.workerId, reachable: w.reachable, capacity: w.effective["worker.concurrency"].value, busy: w.jobs.length, jobs: w.jobs.map((j) => ({ taskId: j.taskId, runId: j.runId, kind: j.kind, startedAt: j.startedAt })) })),
+      workers: quine.settings.workerReports().map((w) => ({ workerId: w.workerId, reachable: w.reachable, capacity: effectiveWorkerCapacity(w), busy: w.jobs.length, jobs: w.jobs.map((j) => ({ taskId: j.taskId, runId: j.runId, kind: j.kind, startedAt: j.startedAt })) })),
       running: views.filter((v) => v.status === "running").map(entry).sort(order),
       waiting: views.filter((v) => isWaitingStatus(v.status)).map(entry).sort(order),
     };

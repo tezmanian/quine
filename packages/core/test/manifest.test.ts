@@ -20,6 +20,11 @@ describe("parseManifest", () => {
     expect(m.extensionPoint).toBe("auth");
   });
 
+  it("akzeptiert capabilities.multiRepoMounts (Sandbox)", () => {
+    const m = parseManifest({ name: "x", version: "0.1.0", extensionPoint: "sandbox", displayName: "X", permissions: {}, capabilities: { multiRepoMounts: true } });
+    expect((m as { capabilities?: { multiRepoMounts?: boolean } }).capabilities?.multiRepoMounts).toBe(true);
+  });
+
   it("akzeptiert ein minimales Manifest mit leeren Rechten und optionalem mcp", () => {
     const m = parseManifest({
       name: "x",

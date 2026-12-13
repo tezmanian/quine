@@ -96,3 +96,12 @@ describe("Hilfetext der Projektseite", () => {
     expect(JSON.stringify(en)).not.toContain("worker_concurrency");
   });
 });
+
+describe("Obergrenze des UI-Werts", () => {
+  it("begrenzt den UI-Wert auf CONCURRENCY_MAX, den Grundwert nicht", async () => {
+    const { workerConcurrency } = await import("@/lib/worker-concurrency");
+    expect(workerConcurrency({ concurrencyUi: 20 }).effective).toBe(8);
+    expect(workerConcurrency({ concurrencyUi: 3, effective: { "worker.concurrency": { value: 1, source: "default" } } }).effective).toBe(3);
+    expect(workerConcurrency({ concurrencyUi: null, effective: { "worker.concurrency": { value: 12, source: "env" } } }).effective).toBe(12);
+  });
+});

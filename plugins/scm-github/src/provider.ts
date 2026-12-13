@@ -9,6 +9,34 @@ const REQUEST_TIMEOUT_MS = 30_000;
 const MAX_PAGES = 10;
 /** Höchstzahl Dateien eines PR (GitHub liefert nicht mehr; Entscheidung 0030). */
 export const MAX_PR_FILES = 3000;
+export const DIFF_MAX_FILES = 300;
+export const DIFF_MAX_FILE_BYTES = 200 * 1024;
+export const DIFF_MAX_TOTAL_BYTES = 2 * 1024 * 1024;
+
+export interface PullRequestDiffFile {
+  path: string;
+  previousPath?: string;
+  status: "added" | "modified" | "removed" | "renamed" | "copied" | "changed" | "other";
+  additions: number;
+  deletions: number;
+  patch?: string;
+  truncated?: boolean;
+  binary?: boolean;
+}
+export interface PullRequestDiff {
+  headSha: string;
+  files: PullRequestDiffFile[];
+  truncated: boolean;
+  omittedFiles: number;
+}
+
+/** Schneidet einen Text auf höchstens `max` Bytes, an einer Zeilengrenze, wenn eine in Reichweite liegt. */
+function cutBytes(text: string, max: number): string {
+  const buf = Buffer.from(text).subarray(0, max);
+  const cut = buf.toString("utf8").replace(/\uFFFD+$/, "");
+  const nl = cut.lastIndexOf("\n");
+  return nl > cut.length / 2 ? cut.slice(0, nl) : cut;
+}
 /** Der Vergleich liefert höchstens so viele Dateien (3 Seiten zu 100) */
 const COMPARE_FILE_LIMIT = 300;
 /** Höchstzahl Commits und PRs, die `compareToBase` liefert; der PR-Text wird auf so viele Zeichen gekürzt */
@@ -487,6 +515,57 @@ export class GithubProvider implements ScmProvider {
         if (res.data.length < 100) break;
       }
       return files.slice(0, MAX_PR_FILES);
+    });
+  }
+
+  /**
+   * Zusatz außerhalb des SDK (siehe inbox/2026-12-12-review-diff-sdk.md): Dateien und Patch je Datei eines PR für den Reiter „Änderungen“.
+   * Grenzen: höchstens `DIFF_MAX_FILES` Dateien, `DIFF_MAX_FILE_BYTES` je Datei, `DIFF_MAX_TOTAL_BYTES` insgesamt; was darüber liegt, fehlt
+   * mit `truncated`. GitHub lässt `patch` bei sehr großen und bei Binärdateien weg.
+   */
+  async getPullRequestDiff(repoUrl: string, number: number, opts: { maxFiles?: number; maxFileBytes?: number; maxTotalBytes?: number } = {}): Promise<PullRequestDiff> {
+    const ref = parseRepoUrl(repoUrl);
+    const maxFiles = opts.maxFiles ?? DIFF_MAX_FILES;
+    const maxFileBytes = opts.maxFileBytes ?? DIFF_MAX_FILE_BYTES;
+    const maxTotalBytes = opts.maxTotalBytes ?? DIFF_MAX_TOTAL_BYTES;
+    return this.call("Diff des Pull Requests abfragen", async (octokit, signal) => {
+      const pr = (await octokit.rest.pulls.get({ ...ref, pull_number: number, request: { signal } })).data;
+      const files: PullRequestDiffFile[] = [];
+      let total = 0;
+      let seen = 0;
+      let truncated = false;
+      for (let page = 1; page <= MAX_PR_FILES / 100; page++) {
+        const res = await octokit.rest.pulls.listFiles({ ...ref, pull_number: number, per_page: 100, page, request: { signal } });
+        for (const f of res.data) {
+          seen += 1;
+          if (files.length >= maxFiles) continue;
+          const status = (["added", "modified", "removed", "renamed", "copied", "changed"] as const).find((s) => s === f.status) ?? "other";
+          const entry: PullRequestDiffFile = { path: f.filename, status, additions: f.additions ?? 0, deletions: f.deletions ?? 0 };
+          if (status === "renamed" && typeof f.previous_filename === "string") entry.previousPath = f.previous_filename;
+          if (typeof f.patch !== "string" || f.patch === "") {
+            // Ohne Patch: Binärdatei (keine Zeilen) oder vom Hoster weggelassen (zu groß).
+            if (entry.additions + entry.deletions === 0) {
+              if (status !== "renamed" && status !== "removed") entry.binary = true;
+            } else {
+              entry.truncated = true;
+            }
+          } else {
+            let patch = f.patch;
+            const room = Math.min(maxFileBytes, maxTotalBytes - total);
+            if (Buffer.byteLength(patch) > room) {
+              patch = cutBytes(patch, Math.max(0, room));
+              entry.truncated = true;
+            }
+            if (patch !== "") entry.patch = patch;
+            total += Buffer.byteLength(patch);
+          }
+          files.push(entry);
+        }
+        if (res.data.length < 100) break;
+      }
+      const omittedFiles = Math.max(0, seen - files.length);
+      if (omittedFiles > 0 || files.some((f) => f.truncated === true)) truncated = true;
+      return { headSha: pr.head.sha, files, truncated, omittedFiles };
     });
   }
 
