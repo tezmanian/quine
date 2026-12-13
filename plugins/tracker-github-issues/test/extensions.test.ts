@@ -162,6 +162,17 @@ describe("Typ und Status setzen", () => {
     await provider().setIssueType("acme/widgets#4", "bug");
     expect(seen.find((s) => s.method === "PATCH")?.body).toEqual({ type: "Bug" });
   });
+  it("getIssueType liest den Typ am Issue, null ohne Typ", async () => {
+    server.use(get("/issues/4", 200, { number: 4, type: { name: "Bug" } }), get("/issues/5", 200, { number: 5, type: null }), get("/issues/6", 200, { number: 6 }));
+    expect(await provider().getIssueType("acme/widgets#4")).toBe("Bug");
+    expect(await provider().getIssueType("acme/widgets#5")).toBeNull();
+    expect(await provider().getIssueType("acme/widgets#6")).toBeNull();
+  });
+  it("Typ-Name wird ohne Groß-/Kleinschreibung abgeglichen", async () => {
+    server.use(get("/issue-types", 200, types), send("patch", "/issues/4", 200));
+    await provider().setIssueType("acme/widgets#4", "TASK");
+    expect(seen.find((s) => s.method === "PATCH")?.body).toEqual({ type: "Task" });
+  });
   it("unbekannter Typ nennt die gültigen Namen", async () => {
     server.use(get("/issue-types", 200, types));
     await expect(provider().setIssueType("acme/widgets#4", "Epic")).rejects.toThrow(/gültig: Task, Bug/);
@@ -176,6 +187,18 @@ describe("Typ und Status setzen", () => {
     await provider().setNativeStatus("acme/widgets#4", "todo");
     await provider().setNativeStatus("acme/widgets#4", "Done");
     expect(seen.filter((s) => s.method === "PATCH").map((s) => s.body)).toEqual([{ status: "Todo" }, { status: "Done" }]);
+  });
+  it("getNativeStatus: Objekt, String, geschlossen mit Grund, fehlendes Feld", async () => {
+    server.use(get("/issues/1", 200, { number: 1, state: "open", status: { category: "backlog", id: 2, name: "Backlog" } }));
+    expect(await provider().getNativeStatus("acme/widgets#1")).toEqual({ name: "Backlog", category: "backlog" });
+    server.use(get("/issues/2", 200, { number: 2, state: "open", status: "In review" }));
+    expect(await provider().getNativeStatus("acme/widgets#2")).toEqual({ name: "In review" });
+    server.use(get("/issues/3", 200, { number: 3, state: "closed", state_reason: "not_planned" }));
+    expect(await provider().getNativeStatus("acme/widgets#3")).toEqual({ name: "Not planned", category: "closed" });
+    server.use(get("/issues/5", 200, { number: 5, state: "closed", state_reason: "completed" }));
+    expect(await provider().getNativeStatus("acme/widgets#5")).toEqual({ name: "Done", category: "done" });
+    server.use(get("/issues/4", 200, { number: 4, state: "open" }));
+    expect(await provider().getNativeStatus("acme/widgets#4")).toBeUndefined();
   });
   it("422 beim Schreiben ist ein echter Fehler", async () => {
     server.use(get("/planning-statuses", 200, statuses), send("patch", "/issues/4", 422, { message: "Validation Failed" }));

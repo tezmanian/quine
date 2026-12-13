@@ -17,6 +17,7 @@ export default function factory(ctx) {
     openPullRequest: async (input) => {
       state.calls.push({ method: "openPullRequest", input });
       if (state.openError) throw new Error(state.openError);
+      if (state.openErrorFor?.[input.repoUrl]) throw new Error(state.openErrorFor[input.repoUrl]);
       const number = state.nextNumber++;
       state.prStates[number] = "open";
       return { number, url: url(number), state: "open" };

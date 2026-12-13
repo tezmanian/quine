@@ -460,6 +460,36 @@ export class GithubIssuesProvider implements TrackerProvider {
     });
   }
 
+  /**
+   * Aktueller nativer Status des Issues: `status: { category, id, name }` der Issue-Antwort. Fehlt das Feld (Repo ohne Status), dient ein
+   * geschlossenes Issue als Rückfall (`completed` ⇒ Done, `not_planned` ⇒ Not planned); sonst `undefined`.
+   */
+  async getNativeStatus(externalId: string): Promise<GithubNamedItem | undefined> {
+    const ref = parseExternalId(externalId);
+    return this.call("Status lesen", async (octokit, signal) => {
+      const res = await raw(octokit)("GET /repos/{owner}/{repo}/issues/{issue_number}", { owner: ref.owner, repo: ref.repo, issue_number: ref.number, request: { signal } });
+      const data = (typeof res.data === "object" && res.data !== null ? res.data : {}) as { status?: unknown; state?: unknown; state_reason?: unknown };
+      const status = data.status;
+      if (typeof status === "string" && status !== "") return { name: status };
+      if (typeof status === "object" && status !== null) {
+        const s = status as { name?: unknown; category?: unknown };
+        if (typeof s.name === "string" && s.name !== "") return typeof s.category === "string" && s.category !== "" ? { name: s.name, category: s.category } : { name: s.name };
+      }
+      if (data.state === "closed") return data.state_reason === "not_planned" ? { name: "Not planned", category: "closed" } : { name: "Done", category: "done" };
+      return undefined;
+    });
+  }
+
+  /** Aktueller Issue Type des Tickets (`null` = ohne Typ). Liest das Issue frisch (kein Zwischenspeicher). */
+  async getIssueType(externalId: string): Promise<string | null> {
+    const ref = parseExternalId(externalId);
+    return this.call("Issue Type lesen", async (octokit, signal) => {
+      const res = await raw(octokit)("GET /repos/{owner}/{repo}/issues/{issue_number}", { owner: ref.owner, repo: ref.repo, issue_number: ref.number, request: { signal } });
+      const type = (res.data as { type?: { name?: unknown } | null } | null)?.type;
+      return type !== null && type !== undefined && typeof type.name === "string" && type.name !== "" ? type.name : null;
+    });
+  }
+
   /** Setzt den nativen Status (Name oder Kategorie); fehlt die Funktion im Repo, wirft es `UnsupportedError`. */
   async setNativeStatus(externalId: string, nameOrCategory: string): Promise<void> {
     const ref = parseExternalId(externalId);

@@ -14,6 +14,8 @@
       "review-missing": "The review agent has not yet reviewed the current commit.",
       "review-invalid": "The review agent did not deliver a valid result.",
       "review-findings": "The review agent reported important findings.",
+      "quality-block": "The quality scorecard is red (level “blocks the merge”).",
+      "quality-missing": "The quality scorecard has not measured the current commit yet.",
       "ci-none": "There are no CI runs for the commit yet.",
       "ci-pending": "CI is still running.",
       "ci-failed": "CI is not green.",

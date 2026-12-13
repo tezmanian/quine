@@ -28,6 +28,8 @@ export interface FakeScmState {
   mergeable?: Record<number, boolean>;
   nextNumber: number;
   openError?: string;
+  /** `openPullRequest` scheitert nur für diese Repo-URLs (PR-Gruppe) */
+  openErrorFor?: Record<string, string>;
   getError?: string;
   commentError?: string;
   /** CI-Methoden (Entscheidung 0022): siehe test/fixtures/plugins/scm-fake */

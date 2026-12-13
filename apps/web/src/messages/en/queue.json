@@ -8,6 +8,7 @@
     "colSlots": "Slots",
     "colBusy": "Busy with",
     "slots": "{busy} of {capacity} busy",
+    "slotsShrinking": "{busy} of {capacity} busy (shrinking)",
     "idle": "idle",
     "unreachable": "unreachable",
     "running": "Running",
@@ -20,6 +21,7 @@
     "colReason": "Reason",
     "priority": "Prio {priority}",
     "startable": "starts as soon as a worker picks it up",
+    "prWork": "follow-up",
     "waitLabel": "Waiting:",
     "kind": {
       "plan": "planning",
@@ -42,7 +44,10 @@
       "dependency-open": "Waiting for dependency: {dependencies}.",
       "external-blocker": "Waiting for open blockers in the ticket: {blockers}.",
       "no-worker": "No worker reachable.",
-      "no-worker-free": "No worker free: {workers}.",
+      "behind-priority": "Waiting behind {count} task(s) with precedence: {ahead}.",
+      "slots-busy": "All slots busy: {workers}.",
+      "slots-reserved": "The last slot is reserved for follow-up work on open pull requests ({reserved}).",
+      "unknown": "Unknown reason ({code}).",
       "paused-system": "The system is paused (no new jobs).",
       "planner-variants": "Planner {number} of {of} is planning.",
       "variants-review": "The planner variants are being rated."

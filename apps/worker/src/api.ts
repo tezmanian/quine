@@ -13,6 +13,8 @@ import type { AgentEvent, Job, Plan, Project, Run, Task } from "@quine/plugin-sd
 export interface CiFixInfo {
   /** Fehlt bei älteren Servern; dann gilt `ci` */
   kind?: "ci";
+  /** Repo der PR-Gruppe, zu dem die Nachbesserung gehört (Mehr-Repo-Projekte, Entscheidung 0039); fehlt bei einem Repo */
+  repoId?: string;
   attempt: number;
   headSha: string;
   failures: { name: string; url?: string; log: string }[];
@@ -21,6 +23,8 @@ export interface CiFixInfo {
 /** Merge-Konflikt des PR mit dem Ziel-Branch (Entscheidung 0027, Baustein A): `base` ist der Name des Ziel-Branches. */
 export interface ConflictFixInfo {
   kind: "conflict";
+  /** Repo der PR-Gruppe, zu dem die Nachbesserung gehört (Mehr-Repo-Projekte, Entscheidung 0039); fehlt bei einem Repo */
+  repoId?: string;
   attempt: number;
   headSha: string;
   base: string;
@@ -29,6 +33,8 @@ export interface ConflictFixInfo {
 /** Aufträge per `/quine`-Kommentar im PR (Entscheidung 0027, Baustein B): `text` ist der gesammelte Auftragstext (vom Server entschärft), `refs` Autor und Auszug je Kommentar */
 export interface FeedbackFixInfo {
   kind: "feedback";
+  /** Repo der PR-Gruppe, zu dem die Nachbesserung gehört (Mehr-Repo-Projekte, Entscheidung 0039); fehlt bei einem Repo */
+  repoId?: string;
   attempt: number;
   headSha: string;
   text: string;
@@ -38,6 +44,8 @@ export interface FeedbackFixInfo {
 /** Wichtige Befunde des Review-Agenten (Entscheidung 0027, Baustein C): `text` sind die Befunde (vom Server entschärft), `round` von `rounds` */
 export interface ReviewAgentFixInfo {
   kind: "review-agent";
+  /** Repo der PR-Gruppe, zu dem die Nachbesserung gehört (Mehr-Repo-Projekte, Entscheidung 0039); fehlt bei einem Repo */
+  repoId?: string;
   attempt: number;
   headSha: string;
   text: string;
@@ -181,6 +189,8 @@ export interface ClaimResponse {
   plans: Plan[];
   /** Branch der Aufgabe (`scm.branchTemplate`); ältere Server liefern es nicht (dann `quine/<task-id>`) */
   branch?: string;
+  /** Nur bei build-Jobs: der Server hat noch keinen Stand von main für die Scorecard; der Worker misst zusätzlich die Merge-Basis. Ältere Server liefern es nicht. */
+  baselineNeeded?: boolean;
   /** Nur bei build-Jobs, die die rote CI des PR beheben sollen */
   fix?: FixInfo;
   /** Optional: ältere Server liefern es nicht (dann wie `record: false`) */
@@ -192,7 +202,7 @@ export interface ClaimResponse {
   /** Nur bei Projekten mit weiteren Repos (Entscheidung 0039): Haupt-Repo (`main`) zuerst; Befehle roh (leer = Wert des Projekts). Ältere Server liefern es nicht. */
   repos?: RepoInfo[];
   /** Nur bei review-Jobs (Entscheidung 0022, Baustein C): der zu prüfende Commit und der Basis-Branch des Pull Requests */
-  review?: { headSha: string; base: string; /** CI-Ergebnis des Kopfs (Jobs mit Status/Ergebnis); ältere Server liefern es nicht */ ci?: { runs: { name: string; status: string; conclusion?: string }[] } };
+  review?: { headSha: string; base: string; /** PR-Gruppe (Entscheidung 0039): Kopf und Basis je Repo; das Review sieht alle Diffs */ members?: { repoId: string; headSha: string; base: string }[]; /** Vorschau des Builds: Routen, Zahl der Nachher-Bilder, ob der Reviewer sie sehen kann (Fähigkeit images) */ preview?: { routes: string[]; images: number; imagesAllowed: boolean }; /** CI-Ergebnis des Kopfs (Jobs mit Status/Ergebnis); ältere Server liefern es nicht */ ci?: { runs: { name: string; status: string; conclusion?: string }[] } };
   /** Nur bei plan-review-Jobs (Entscheidung 0029 C): der zu bewertende Plan, die Nummer des Prüfers (1..critics) und die Runde */
   planReview?: { planId: string; critic: number; critics: number; round: number; /** Mehrere Planer als Varianten (Entscheidung 0036 C): Nummer der bewerteten Variante (ab 1) und Zahl der Varianten; der Plan ist der letzte in `plans` */ variant?: number; variants?: number };
   /** Nur bei plan-Jobs im Variantenmodus (Entscheidung 0036 C): dieser Planer ist einer von `of` Planern, die unabhängig je einen Plan schreiben */
@@ -203,6 +213,8 @@ export interface ClaimResponse {
   clarification?: ClarificationInfo;
   /** Wirksames `learning.mode` des Projekts (Entscheidung 0033); fehlt bei älteren Servern (dann wie `off`) */
   learning?: { mode: "off" | "suggest" | "use-only" };
+  /** Wirksames `owners.mode` des Projekts (Zuständigkeit aus CODEOWNERS); fehlt bei älteren Servern (dann wie `off`: CODEOWNERS wird nicht gelesen und nichts gemeldet) */
+  owners?: { mode: "off" | "info" | "route" };
   /** Nur bei Jobs der Art `learner` (Entscheidung 0033): Rohdaten zum Verdichten (`analyze`) oder der Vorschlag für den PR (`propose`) */
   learner?: LearnerInfo;
   /** Nur bei Jobs der Art `answerer` (Entscheidung 0034, Baustein B): Fragen der Runde und Verlauf; die Antworten gehören in `answers.json` */
@@ -247,14 +259,27 @@ export interface ClaimResult {
 }
 
 /** Ergebnis eines Jobs (`POST /worker/jobs/:id/complete`): bei plan der Plan, bei build der gepushte Branch. */
+/** Push eines Repos bei Projekten mit mehreren Repos (Entscheidung 0039, Baustein B) */
+export interface RepoPush {
+  repoId: string;
+  branch: string;
+  commit: string;
+  files: string[];
+  warnings: string[];
+}
+
 export interface CompleteResult {
   plan?: unknown;
+  /** Text von CODEOWNERS aus dem Standard-Branch (leer: keine verwertbare Datei); nur bei plan-Jobs und nur, wenn der Claim `owners.mode` ≠ off nannte, sonst fehlt das Feld (ältere Server lehnen unbekannte Felder ab) */
+  codeowners?: string;
   /** Inhalt von `questions.json` (Entscheidung 0034): nur statt eines gültigen Plans und nur, wenn der Server fragen erlaubt hat */
   questions?: unknown;
   /** Inhalt von `answers.json` eines answerer-Jobs (Entscheidung 0034, Baustein B): roh, der Server prüft und entschärft ihn */
   answers?: unknown;
   summary?: string;
   push?: { branch: string; commit: string };
+  /** Pushes je geändertem Repo (nur bei Projekten mit mehreren Repos); `push` bleibt der des Haupt-Repos bzw. des ersten geänderten */
+  pushes?: RepoPush[];
   /** Nachbesserung ohne Push; schließt `push` aus */
   fixOutcome?: FixOutcome;
   /** geänderte Dateien (für den Text des Pull Requests) */
@@ -393,6 +418,20 @@ export class ServerApi {
     return ((res.json ?? {}) as { servers?: ResolvedMcpServer[] }).servers ?? [];
   }
 
+  /** Test-Konto der Vorschau aus dem Tresor des Projekts (`preview.loginSecret`); `undefined`, wenn keins eingestellt ist. Nie loggen. */
+  async previewLogin(jobId: string, lockToken: string): Promise<{ value: string } | undefined> {
+    const res = await this.request("POST", `/worker/jobs/${encodeURIComponent(jobId)}/preview-login`, { lockToken });
+    if (res.status === 204) return undefined;
+    return res.json as { value: string };
+  }
+
+  /** Bilder der Vorschau des Builds zu diesem Review-Job (nur Nachher-Bilder, Base64) und die Routen */
+  async previewImages(jobId: string, lockToken: string): Promise<{ routes: string[]; files: { path: string; base64: string }[] }> {
+    const res = await this.request("POST", `/worker/jobs/${encodeURIComponent(jobId)}/preview-images`, { lockToken });
+    if (res.status === 204) return { routes: [], files: [] };
+    return res.json as { routes: string[]; files: { path: string; base64: string }[] };
+  }
+
   /** Nächster Testaufruf eines MCP-Servers (mit aufgelösten Werten) oder `undefined` (204) */
   async claimMcpTest(): Promise<{ id: string; server: ResolvedMcpServer } | undefined> {
     const res = await this.request("POST", "/worker/mcp-tests/claim", {});
@@ -442,6 +481,14 @@ export class ServerApi {
    */
   async artifacts(jobId: string, lockToken: string, data: Uint8Array, timeoutMs: number = PATCH_UPLOAD_TIMEOUT_MS): Promise<void> {
     await this.request("POST", `/worker/jobs/${encodeURIComponent(jobId)}/artifacts`, data, { "content-type": "application/zip", "x-quine-lock-token": lockToken }, timeoutMs);
+  }
+
+  /**
+   * Meldet die Rohwerte der Qualitäts-Scorecard eines build-Jobs (`POST /worker/jobs/:id/scorecard`, JSON, Sperr-Token im Header).
+   * Ältere Server kennen die Route nicht (404): Der Aufrufer behandelt das als abgelehnt und warnt nur.
+   */
+  async scorecard(jobId: string, lockToken: string, body: { headSha: string; checks: unknown[]; baseline?: { sha: string; checks: unknown[] } }): Promise<void> {
+    await this.request("POST", `/worker/jobs/${encodeURIComponent(jobId)}/scorecard`, body, { "x-quine-lock-token": lockToken });
   }
 
   private async request(

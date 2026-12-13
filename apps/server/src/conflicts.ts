@@ -1,5 +1,6 @@
 import type { Id, Logger, Project, ScmProvider, Task } from "@quine/plugin-sdk";
-import type { CiRepair, ConflictFix } from "./ci-repair.js";
+import { headKey, type CiRepair, type ConflictFix } from "./ci-repair.js";
+import type { PrGroupStore } from "./pr-groups.js";
 import { latestPullRequest, type PullRequestRef, type ScmRegistry, type ScmEntry } from "./pull-requests.js";
 import { REGISTRY, type BoolSettingDef, type IntSettingDef, type SettingsService } from "./settings.js";
 import type { TaskService } from "./task-service.js";
@@ -32,10 +33,12 @@ const inline = (text: string, max: number): string => neutralize(text.replace(/[
 
 export interface ConflictsDeps {
   uow: UnitOfWork;
-  ci: Pick<CiRepair, "taskState" | "updateTask" | "queueFix">;
+  ci: Pick<CiRepair, "taskState" | "updateTask" | "queueFix" | "afterNoChange">;
   settings: Pick<SettingsService, "resolve">;
   scm: Pick<ScmRegistry, "get">;
   log: Logger;
+  /** PR-Gruppen (Entscheidung 0039, Baustein B): Ergebnisse von Nachbesserungen mit `fix.repoId` gehören in den PR dieses Repos */
+  groups?: Pick<PrGroupStore, "get">;
 }
 
 /** Kommentar im PR, wenn der Lauf verworfen wurde, weil sich der Branch bewegt hat */
@@ -54,13 +57,13 @@ export class Conflicts {
   // ---- Auslöser ---------------------------------------------------------------
 
   /** Wertet `mergeable` eines offenen PR aus. Fehler des SCM werfen (der Aufrufer warnt, die nächste Abfrage versucht es erneut). */
-  async evaluate(task: Task, project: Project, entry: ScmEntry, pr: PullRequestRef, mergeable: boolean | undefined): Promise<void> {
+  async evaluate(task: Task, project: Project, entry: ScmEntry, pr: PullRequestRef, mergeable: boolean | undefined, repoId?: string): Promise<void> {
     const scm = entry.scm;
     if (!hasChecks(scm)) return; // ohne Kopf-Commit kein Merker
     const current = await this.deps.uow.read.tasks.get(task.id);
     if (current?.status !== "in-review") return;
     const state = await this.deps.ci.taskState(task.id);
-    const pending = state?.pendingFix?.kind === "conflict" ? state.pendingFix : undefined;
+    const pending = state?.pendingFix?.kind === "conflict" && state.pendingFix.repoId === repoId ? state.pendingFix : undefined;
     if (mergeable !== false && !pending) return; // unbekannt (Hoster rechnet noch) oder mergebar: nichts tun
 
     const { headSha } = await scm.getChecks(project.repoUrl, pr.number);
@@ -72,24 +75,25 @@ export class Conflicts {
     if (mergeable !== false) return;
     if (AUTO_RESOLVE && !this.deps.settings.resolve(AUTO_RESOLVE, project.id).value) return;
 
-    const seen = state?.conflictHeads[headSha];
+    const hk = headKey(headSha, repoId);
+    const seen = state?.conflictHeads[hk];
     if (seen === "commented") return;
     if (seen === "requested") {
       // Ein Lauf für diesen Kopf gab es schon (nichts zu tun oder nicht gelöst): kein neuer Versuch.
-      await this.comment(scm, task, project, pr, headSha, `Der Pull Request hat weiter Konflikte mit \`${inline(entry.defaultBase, 100)}\` (Commit ${headSha.slice(0, 12)}), die Quine nicht selbst lösen konnte. Bitte ansehen.`);
+      await this.comment(scm, task, project, pr, hk, `Der Pull Request hat weiter Konflikte mit \`${inline(entry.defaultBase, 100)}\` (Commit ${headSha.slice(0, 12)}), die Quine nicht selbst lösen konnte. Bitte ansehen.`);
       return;
     }
 
     const max = MAX_RUNS ? this.deps.settings.resolve(MAX_RUNS, project.id).value : 6;
     const runs = state?.fixRuns ?? 0;
     if (runs >= max) {
-      await this.comment(scm, task, project, pr, headSha, `Der Pull Request hat Konflikte mit \`${inline(entry.defaultBase, 100)}\` (Commit ${headSha.slice(0, 12)}), aber die Obergrenze für automatische Nachbesserungen (${max}) ist erreicht. Bitte ansehen.`);
+      await this.comment(scm, task, project, pr, hk, `Der Pull Request hat Konflikte mit \`${inline(entry.defaultBase, 100)}\` (Commit ${headSha.slice(0, 12)}), aber die Obergrenze für automatische Nachbesserungen (${max}) ist erreicht. Bitte ansehen.`);
       return;
     }
 
-    const fix: ConflictFix = { kind: "conflict", attempt: runs + 1, headSha, base: entry.defaultBase };
+    const fix: ConflictFix = { kind: "conflict", ...(repoId === undefined ? {} : { repoId }), attempt: runs + 1, headSha, base: entry.defaultBase };
     await this.deps.ci.updateTask(task.id, (t) => {
-      t.conflictHeads[headSha] = "requested";
+      t.conflictHeads[hk] = "requested";
       t.fixRuns += 1;
       t.pendingFix = fix;
     });
@@ -98,36 +102,47 @@ export class Conflicts {
   }
 
   /** Erst der Merker, dann der Kommentar; scheitert er, wird der Merker zurückgenommen (die nächste Abfrage versucht es erneut). */
-  private async comment(scm: ScmProvider, task: Task, project: Project, pr: PullRequestRef, headSha: string, text: string): Promise<void> {
-    const before = (await this.deps.ci.taskState(task.id))?.conflictHeads[headSha];
+  private async comment(scm: ScmProvider, task: Task, project: Project, pr: PullRequestRef, headKeyValue: string, text: string): Promise<void> {
+    const before = (await this.deps.ci.taskState(task.id))?.conflictHeads[headKeyValue];
     await this.deps.ci.updateTask(task.id, (t) => {
-      t.conflictHeads[headSha] = "commented";
+      t.conflictHeads[headKeyValue] = "commented";
     });
     try {
       await scm.comment(project.repoUrl, pr.number, withMarker(text, "fix", task.id));
     } catch (error) {
       await this.deps.ci
         .updateTask(task.id, (t) => {
-          if (before === undefined) delete t.conflictHeads[headSha];
-          else t.conflictHeads[headSha] = before;
+          if (before === undefined) delete t.conflictHeads[headKeyValue];
+          else t.conflictHeads[headKeyValue] = before;
         })
         .catch(() => undefined);
       throw error;
     }
   }
 
+  /** PR, zu dem eine Nachbesserung gehört: bei `repoId` der des Mitglieds der Gruppe, sonst der jüngste PR der Aufgabe */
+  private async prFor(task: Task, project: Project, repoId: string | undefined): Promise<{ entry: ScmEntry; repoUrl: string; number: number } | undefined> {
+    if (repoId !== undefined && this.deps.groups) {
+      const member = (await this.deps.groups.get(task))?.members.find((m) => m.repoId === repoId);
+      const entry = member ? this.deps.scm.get(member.scmPlugin) : undefined;
+      return member && entry ? { entry, repoUrl: member.repoUrl, number: member.number } : undefined;
+    }
+    const entry = this.deps.scm.get(project.scmPlugin);
+    const pr = latestPullRequest(await this.deps.uow.read.runs.list({ taskId: task.id }));
+    return entry && pr ? { entry, repoUrl: project.repoUrl, number: pr.number } : undefined;
+  }
+
   // ---- Ergebnis ohne Push -----------------------------------------------------
 
   /** Auftrag per Kommentar ohne nötige Änderung: Statt still zu enden, antwortet Quine im PR mit der Zusammenfassung des Agenten. */
-  private async answerWithoutChange(taskId: Id, summary: string | undefined, kind: "feedback" | "review-agent" = "feedback"): Promise<void> {
+  private async answerWithoutChange(taskId: Id, summary: string | undefined, kind: "feedback" | "review-agent" = "feedback", repoId?: string): Promise<void> {
     const read = this.deps.uow.read;
     const task = await read.tasks.get(taskId);
     const project = task ? await read.projects.get(task.projectId) : undefined;
-    const entry = project ? this.deps.scm.get(project.scmPlugin) : undefined;
-    const pr = latestPullRequest(await read.runs.list({ taskId }));
-    if (!task || !project || !entry || !pr) return;
+    const target = task && project ? await this.prFor(task, project, repoId) : undefined;
+    if (!task || !project || !target) return;
     const detail = summary !== undefined && summary.trim() !== "" ? `\n\n${neutralize(summary.trim()).slice(0, 4000)}` : "";
-    await entry.scm.comment(project.repoUrl, pr.number, withMarker(`${kind === "review-agent" ? "Befunde des Review-Agenten geprüft" : "Auftrag aus dem Pull Request geprüft"}: Es war keine Änderung nötig, es wurde nichts gepusht.${detail}`, "fix", taskId));
+    await target.entry.scm.comment(target.repoUrl, target.number, withMarker(`${kind === "review-agent" ? "Befunde des Review-Agenten geprüft" : "Auftrag aus dem Pull Request geprüft"}: Es war keine Änderung nötig, es wurde nichts gepusht.${detail}`, "fix", taskId));
   }
 
   /**
@@ -135,31 +150,32 @@ export class Conflicts {
    * Nur ein Kommentar im PR. Der Kopf wird nicht als `commented` markiert und kein Zähler erhöht: CI-Reparatur und Konfliktlauf laufen
    * auf dem neuen Kopf ganz normal weiter.
    */
-  private async answerBranchMoved(taskId: Id): Promise<void> {
+  private async answerBranchMoved(taskId: Id, repoId?: string): Promise<void> {
     this.deps.log.info("Lauf verworfen: der PR-Branch hat sich bewegt", { taskId });
     const read = this.deps.uow.read;
     const task = await read.tasks.get(taskId);
     const project = task ? await read.projects.get(task.projectId) : undefined;
-    const entry = project ? this.deps.scm.get(project.scmPlugin) : undefined;
-    const pr = latestPullRequest(await read.runs.list({ taskId }));
-    if (!task || !project || !entry || !pr) return;
-    await entry.scm.comment(project.repoUrl, pr.number, withMarker(BRANCH_MOVED_TEXT, "fix", taskId));
+    const target = task && project ? await this.prFor(task, project, repoId) : undefined;
+    if (!task || !project || !target) return;
+    await target.entry.scm.comment(target.repoUrl, target.number, withMarker(BRANCH_MOVED_TEXT, "fix", taskId));
   }
 
   /**
    * Folgen eines Nachbesserungs-Jobs ohne Push (nach dem Abschluss des Jobs; Fehler wirft der Aufrufer nur als Warnung):
    * `up-to-date`: nichts (bei Aufträgen per Kommentar eine Antwort im PR); `unresolved`: Kommentar mit den Konfliktdateien; `needs-plan`: Kommentar und `changes-requested`.
    */
-  async reportOutcome(input: { taskId: Id; fix?: { kind: "ci" | "conflict" | "feedback" | "review-agent"; headSha: string; attempt: number; base?: string }; outcome: FixOutcome; summary?: string | undefined }): Promise<void> {
+  async reportOutcome(input: { taskId: Id; fix?: { kind: "ci" | "conflict" | "feedback" | "review-agent"; repoId?: string | undefined; headSha: string; attempt: number; base?: string }; outcome: FixOutcome; summary?: string | undefined }): Promise<void> {
     const { taskId, fix, outcome } = input;
     if (outcome.kind === "branch-moved") {
-      await this.answerBranchMoved(taskId);
+      await this.answerBranchMoved(taskId, fix?.repoId);
       return;
     }
     if (!fix) return;
     if (outcome.kind === "up-to-date") {
       this.deps.log.info("Nachbesserung ohne Änderung (nichts zu tun)", { taskId, kind: fix.kind });
-      if (fix.kind === "feedback" || fix.kind === "review-agent") await this.answerWithoutChange(taskId, input.summary, fix.kind);
+      if (fix.kind === "feedback" || fix.kind === "review-agent") await this.answerWithoutChange(taskId, input.summary, fix.kind, fix.repoId);
+      // CI-Reparatur ohne Änderung: kein Fehlschlag; die CI wird einmal neu gestartet, das Ergebnis steht danach in PR und Ticket.
+      if (fix.kind === "ci") await this.deps.ci.afterNoChange(taskId, fix);
       return;
     }
     if (outcome.kind === "needs-plan") {
@@ -171,9 +187,8 @@ export class Conflicts {
     const read = this.deps.uow.read;
     const task = await read.tasks.get(taskId);
     const project = task ? await read.projects.get(task.projectId) : undefined;
-    const entry = project ? this.deps.scm.get(project.scmPlugin) : undefined;
-    const pr = latestPullRequest(await read.runs.list({ taskId }));
-    if (!task || !project || !entry || !pr) return;
+    const target = task && project ? await this.prFor(task, project, fix.repoId) : undefined;
+    if (!task || !project || !target) return;
     const shown = outcome.files.slice(0, 30).map((f) => `\`${inline(f, 200)}\``);
     const more = outcome.files.length > shown.length ? `, … und ${outcome.files.length - shown.length} weitere` : "";
     const files = shown.length > 0 ? ` Konfliktdateien: ${shown.join(", ")}${more}.` : "";
@@ -182,8 +197,8 @@ export class Conflicts {
     const text = `Der Konflikt mit ${base} konnte nicht automatisch gelöst werden (Commit ${fix.headSha.slice(0, 12)}), es wurde nichts gepusht.${files}${reason} Bitte ansehen.`;
     // Für diesen Kopf gibt es danach keinen weiteren Kommentar „bitte ansehen“.
     await this.deps.ci.updateTask(taskId, (t) => {
-      t.conflictHeads[fix.headSha] = "commented";
+      t.conflictHeads[headKey(fix.headSha, fix.repoId)] = "commented";
     });
-    await entry.scm.comment(project.repoUrl, pr.number, withMarker(text, "fix", taskId));
+    await target.entry.scm.comment(target.repoUrl, target.number, withMarker(text, "fix", taskId));
   }
 }

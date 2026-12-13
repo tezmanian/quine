@@ -65,8 +65,10 @@ export type StringFormat =
   | "liquid-template"
   | "model-name"
   | "path-list"
+  | "preview-routes"
   | "repo-path"
   | "schedule-windows"
+  | "secret-name"
   | "skill-list"
   | "time-zone"
   | "worker-list";
@@ -77,8 +79,10 @@ export const FORMAT_VALIDATORS: Record<StringFormat, (value: string) => string |
   "liquid-template": (value) => validateTemplate(value, SAMPLE_BRANCH_VARS as unknown as Record<string, unknown>),
   "model-name": validateModelName,
   "path-list": validatePathList,
+  "preview-routes": validatePreviewRoutes,
   "repo-path": validateRepoPath,
   "schedule-windows": validateWindows,
+  "secret-name": validateSecretName,
   "skill-list": validateSkillList,
   "time-zone": (value) => (value === "" || isValidTimeZone(value) ? null : "keine gültige Zeitzone (IANA-Name, z. B. Europe/Berlin)"),
   "worker-list": validateWorkerList,
@@ -132,12 +136,15 @@ export const SECTIONS: readonly SettingsSectionDef[] = [
   { id: "runs", title: "Aufbewahrung der Läufe", description: "Wie lange Quine den Verlauf (Log), den Patch und die Dateieinträge abgeschlossener Läufe behält. Die Lauf-Zeile in der Datenbank bleibt; ein täglicher Abgleich löscht nur die Dateien." },
   { id: "audit", title: "Audit-Log", description: "Wer was geändert oder ausgelöst hat. Quine speichert nie Werte von Geheimnissen; ein täglicher Abgleich löscht Einträge nach der Frist." },
   { id: "checks", title: "Prüfungen vor dem Push", description: "Ob und wie streng Tests und Typecheck vor dem Push laufen (lokal in der Sandbox statt erst in der CI)." },
+  { id: "quality", title: "Qualitäts-Scorecard", description: "Zusätzliche Prüfungen je Pull Request (Abdeckung, Warnungen, Bundle-Größe, Abhängigkeiten, Doku) mit Ampel am PR und Gesundheitswert je Projekt. Standard: aus. Stufe block sperrt den Auto-Merge." },
   { id: "sandbox", title: "Vorbereitung der Sandbox", description: "Ein Befehl, der vor dem Agent in der Sandbox läuft, z. B. um Abhängigkeiten zu installieren." },
   { id: "artifacts", title: "Artefakte", description: "Dateien, die ein Lauf erzeugt (z. B. Playwright-Berichte, Screenshots, Coverage): Der Worker sammelt sie nach den Prüfungen aus dem Klon und lädt sie zum Server hoch. Download nur als Datei oder ZIP, nie inline. Aufbewahrung wie der Verlauf." },
+  { id: "preview", title: "Vorschau je PR", description: "Bei Änderungen an einer Web-Oberfläche startet der Worker den gebauten Stand kurz in der Sandbox (nur lokal, ohne Secrets, ohne Netz nach außen) und hängt Screenshots der betroffenen Seiten an die Aufgabe. Standard: aus. Screenshots können Geheimnisse zeigen, die Quine nicht kennt." },
   { id: "ci", title: "CI und Reparatur", description: "Wie Quine mit roter CI im eigenen Pull Request umgeht (Entscheidung 0022)." },
   { id: "security", title: "Sicherheit", description: "Prüfung der Änderungen auf Secrets, bevor der Worker pusht (Entscheidung 0011)." },
   { id: "deps", title: "Abhängigkeiten", description: "Wann Quine eine Aufgabe plant, die auf andere Aufgaben oder Tickets wartet (Entscheidung 0020)." },
   { id: "decisions", title: "Entscheidungen", description: "Festlegungen des Betreibers im Repo festhalten (Entscheidung 0021, Baustein B)." },
+  { id: "tickets", title: "Tickets", description: "Was Quine am Ticket im Ticketsystem selbst setzt: den Typ und den nativen Status (z. B. GitHub: Todo, In progress, In review, Done)." },
   { id: "review", title: "Review durch den Agenten", description: "Ein Agent prüft den Pull Request, bevor ein Mensch ihn sieht (Entscheidung 0022, Baustein C)." },
   { id: "usage", title: "Kosten", description: "Anzeige und Zusammenfassung der Kosten je Aufgabe (Entscheidung 0035). Es sind Schätzungen zum API-Preis; im Abo wird nichts abgerechnet." },
   {
@@ -169,6 +176,12 @@ export const SECTIONS: readonly SettingsSectionDef[] = [
     title: "Projektwissen",
     description:
       "Quine sammelt Ablehnungen, Review-Befunde, Änderungswünsche, CI-Ursachen und Abbrüche des Projekts und schlägt daraus Regeln als Pull Request für .quine/learnings.md vor (Entscheidung 0033, Baustein A). Freigegebene Regeln gehen als Daten in die Prompts; sie heben feste Regeln nie auf.",
+  },
+  {
+    id: "owners",
+    title: "Zuständigkeit (CODEOWNERS)",
+    description:
+      "Quine liest CODEOWNERS des Standard-Branches und weiß, wem welcher Teil gehört. Standard: aus. Die Zuordnung zu Benutzern läuft über die Ticket-Logins (Entscheidung 0038); Rechte ändern sich dadurch nie.",
   },
   {
     id: "merge",
@@ -374,6 +387,68 @@ export function validateArtifactGlob(pattern: string): string | null {
   return null;
 }
 
+/** Grenzen von `preview.routes` */
+export const MAX_PREVIEW_ROUTE_LINES = 30;
+export const MAX_PREVIEW_ROUTES_LENGTH = 3000;
+export const MAX_PREVIEW_PATHS_PER_LINE = 10;
+const MAX_PREVIEW_PATH_LENGTH = 200;
+
+/** Prüft einen Routen-Pfad der Vorschau (`/foo`, `/foo?x=1`): nur lokal, kein Schema/Host, kein `..`. Liefert die Meldung oder null. */
+export function validatePreviewPath(path: string): string | null {
+  if (path.length > MAX_PREVIEW_PATH_LENGTH) return `Der Pfad darf höchstens ${MAX_PREVIEW_PATH_LENGTH} Zeichen lang sein`;
+  if (!path.startsWith("/")) return "Der Pfad muss mit / beginnen";
+  if (path.startsWith("//")) return "Der Pfad darf nicht mit // beginnen";
+  if (path.includes("..")) return "Der Pfad darf kein .. enthalten";
+  if (!/^\/[A-Za-z0-9._~\-/%=&?+]*$/.test(path)) return "Der Pfad darf nur die Zeichen A-Z, a-z, 0-9, . _ ~ - / % = & ? + enthalten";
+  return null;
+}
+
+/** Eine Zeile von `preview.routes`: `/pfad` oder `Datei-Muster => /pfad, /pfad2` */
+export interface PreviewRouteLine {
+  pattern?: string;
+  paths: string[];
+}
+
+/** Zerlegt eine Zeile; liefert die Zeile oder eine Meldung. */
+export function parsePreviewRouteLine(raw: string): PreviewRouteLine | { error: string } {
+  const line = raw.trim();
+  const arrow = line.indexOf("=>");
+  const pathsText = arrow >= 0 ? line.slice(arrow + 2) : line;
+  const pattern = arrow >= 0 ? line.slice(0, arrow).trim() : undefined;
+  if (pattern !== undefined) {
+    const reason = validateArtifactGlob(pattern);
+    if (reason) return { error: reason };
+  }
+  const paths = pathsText.split(",").map((p) => p.trim());
+  if (paths.some((p) => p === "")) return { error: "Leerer Pfad" };
+  if (paths.length > MAX_PREVIEW_PATHS_PER_LINE) return { error: `Höchstens ${MAX_PREVIEW_PATHS_PER_LINE} Pfade je Zeile` };
+  if (pattern === undefined && paths.length > 1) return { error: "Mehrere Pfade nur mit Datei-Muster (Muster => /pfad, /pfad2)" };
+  for (const p of paths) {
+    const reason = validatePreviewPath(p);
+    if (reason) return { error: reason };
+  }
+  return { ...(pattern === undefined ? {} : { pattern }), paths };
+}
+
+/** Prüft `preview.routes`: höchstens 30 Zeilen, je Zeile `/pfad` oder `Muster => /pfad, /pfad2`. Liefert die Meldung (mit Zeilennummer) oder null. Gespiegelt im Worker. */
+export function validatePreviewRoutes(value: string): string | null {
+  let count = 0;
+  for (const [index, raw] of value.split(/\r?\n/).entries()) {
+    if (raw.trim() === "") continue;
+    count++;
+    const parsed = parsePreviewRouteLine(raw);
+    if ("error" in parsed) return `Zeile ${index + 1}: ${parsed.error}`;
+  }
+  return count > MAX_PREVIEW_ROUTE_LINES ? `Höchstens ${MAX_PREVIEW_ROUTE_LINES} Zeilen` : null;
+}
+
+/** Name eines Tresor-Eintrags (leer = keiner) */
+export function validateSecretName(value: string): string | null {
+  if (value === "") return null;
+  if (!/^[A-Za-z0-9_.-]{1,60}$/.test(value)) return "Der Name darf nur A-Z, a-z, 0-9, . _ - enthalten (höchstens 60 Zeichen)";
+  return value.startsWith("PREVIEW_") ? null : "Der Name muss mit PREVIEW_ beginnen (nur Einträge im Tresor des Projekts)";
+}
+
 type StringInput = Omit<StringSettingDef, "schema" | "type" | "maxLength"> & { maxLength?: number; messages?: { string?: string; max?: string } };
 
 /** Text-Einstellung; mit `format: "repo-path"` zusätzlich `validateRepoPath` (Meldung nennt den Grund). */
@@ -570,6 +645,160 @@ export const REGISTRY: readonly SettingDef[] = [
     section: "checks",
     messages: { int: "checks.timeoutMinutes muss eine ganze Zahl (Minuten) sein", min: "checks.timeoutMinutes muss mindestens 1 sein", max: "checks.timeoutMinutes darf höchstens 120 sein" },
   }),
+  boolSetting({
+    key: "quality.scorecard",
+    scope: "project",
+    default: false,
+    label: "Qualitäts-Scorecard",
+    description:
+      "Der Worker misst nach dem Bau in der Sandbox die unten gewählten Prüfungen und meldet die Werte an den Server. Der Server vergleicht sie mit dem Stand des Standard-Branches, zeigt eine Ampel am Pull Request und an der Aufgabe und führt einen Gesundheitswert je Projekt. Standard: aus; dann läuft nichts.",
+    section: "quality",
+  }),
+  choiceSetting({
+    key: "quality.coverage.level",
+    scope: "project",
+    options: ["info", "warn", "block"],
+    optionLabels: { info: "Hinweis", warn: "Warnung", block: "Blockiert den Merge" },
+    default: "warn",
+    label: "Abdeckung: Stufe",
+    description:
+      "Wirkung einer roten Abdeckungsprüfung (Abdeckung gesunken). Ohne vorhandenen Bericht (coverage/coverage-summary.json oder lcov.info) wird die Prüfung übersprungen. info und warn blockieren nie, block sperrt den Merge.",
+    section: "quality",
+    messages: { choice: "quality.coverage.level muss info, warn oder block sein" },
+  }),
+  intSetting({
+    key: "quality.coverage.tolerance",
+    scope: "project",
+    min: 0,
+    max: 1000,
+    default: 0,
+    unit: "count",
+    label: "Abdeckung: Toleranz (Zehntelprozentpunkte)",
+    description:
+      "Um so viele Zehntelprozentpunkte darf die Abdeckung gegenüber dem Standard-Branch sinken, ohne dass die Prüfung rot wird (10 = 1,0 Prozentpunkte).",
+    section: "quality",
+    messages: { int: "quality.coverage.tolerance muss eine ganze Zahl sein", min: "quality.coverage.tolerance muss mindestens 0 sein", max: "quality.coverage.tolerance darf höchstens 1000 sein" },
+  }),
+  choiceSetting({
+    key: "quality.lint.level",
+    scope: "project",
+    options: ["info", "warn", "block"],
+    optionLabels: { info: "Hinweis", warn: "Warnung", block: "Blockiert den Merge" },
+    default: "warn",
+    label: "Lint/Typ-Warnungen: Stufe",
+    description:
+      "Wirkung einer roten Prüfung auf neue Lint- oder Typ-Warnungen (mehr Warnungen als im Standard-Branch).",
+    section: "quality",
+    messages: { choice: "quality.lint.level muss info, warn oder block sein" },
+  }),
+  stringSetting({
+    key: "quality.lint.command",
+    scope: "project",
+    default: "",
+    maxLength: 1000,
+    label: "Lint/Typ-Warnungen: Befehl",
+    description:
+      "Shell-Befehl, dessen Ausgabe nach Zeilen mit „warning“ oder „error TS“ durchsucht wird, z. B. pnpm -r typecheck 2>&1. Leer = Prüfung übersprungen. Läuft nur in der Sandbox, ohne Zugangsdaten. Nur wer Projekteinstellungen ändern darf, kann ihn setzen.",
+    section: "quality",
+    messages: { string: "quality.lint.command muss ein Text sein", max: "quality.lint.command darf höchstens 1000 Zeichen lang sein" },
+  }),
+  choiceSetting({
+    key: "quality.bundle.level",
+    scope: "project",
+    options: ["info", "warn", "block"],
+    optionLabels: { info: "Hinweis", warn: "Warnung", block: "Blockiert den Merge" },
+    default: "warn",
+    label: "Bundle-Größe: Stufe",
+    description:
+      "Wirkung einer roten Prüfung auf die Größe gebauter Dateien.",
+    section: "quality",
+    messages: { choice: "quality.bundle.level muss info, warn oder block sein" },
+  }),
+  stringSetting({
+    key: "quality.bundle.command",
+    scope: "project",
+    default: "",
+    maxLength: 1000,
+    label: "Bundle-Größe: Befehl",
+    description:
+      "Optionaler Shell-Befehl, der die Dateien erzeugt (z. B. pnpm --filter web build). Leer = die Dateien müssen schon vorhanden sein. Läuft nur in der Sandbox, ohne Zugangsdaten.",
+    section: "quality",
+    messages: { string: "quality.bundle.command muss ein Text sein", max: "quality.bundle.command darf höchstens 1000 Zeichen lang sein" },
+  }),
+  stringSetting({
+    key: "quality.bundle.paths",
+    scope: "project",
+    default: "",
+    maxLength: 2000,
+    multiline: true,
+    format: "glob-list",
+    label: "Bundle-Größe: Dateien",
+    description:
+      "Glob-Muster relativ zum Repo, eine Zeile je Muster (höchstens 20), deren Dateigrößen summiert werden, z. B. apps/web/.next/static/**. Leer = Prüfung übersprungen.",
+    section: "quality",
+    messages: { string: "quality.bundle.paths muss ein Text sein", max: "quality.bundle.paths darf höchstens 2000 Zeichen lang sein" },
+  }),
+  intSetting({
+    key: "quality.bundle.maxGrowthPercent",
+    scope: "project",
+    min: 0,
+    max: 1000,
+    default: 5,
+    unit: "count",
+    label: "Bundle-Größe: erlaubtes Wachstum (%)",
+    description:
+      "Um so viel Prozent darf die Summe gegenüber dem Standard-Branch wachsen, ohne dass die Prüfung rot wird.",
+    section: "quality",
+    messages: { int: "quality.bundle.maxGrowthPercent muss eine ganze Zahl sein", min: "quality.bundle.maxGrowthPercent muss mindestens 0 sein", max: "quality.bundle.maxGrowthPercent darf höchstens 1000 sein" },
+  }),
+  choiceSetting({
+    key: "quality.audit.level",
+    scope: "project",
+    options: ["info", "warn", "block"],
+    optionLabels: { info: "Hinweis", warn: "Warnung", block: "Blockiert den Merge" },
+    default: "warn",
+    label: "Sicherheits-Scan: Stufe",
+    description:
+      "Wirkung einer roten Prüfung auf neue Sicherheitsbefunde in den Abhängigkeiten (nur Befunde, die im Standard-Branch noch nicht stehen). Ist das Netz der Sandbox gesperrt, wird die Prüfung übersprungen.",
+    section: "quality",
+    messages: { choice: "quality.audit.level muss info, warn oder block sein" },
+  }),
+  stringSetting({
+    key: "quality.audit.command",
+    scope: "project",
+    default: "pnpm audit --prod --json",
+    maxLength: 1000,
+    label: "Sicherheits-Scan: Befehl",
+    description:
+      "Shell-Befehl mit JSON-Ausgabe im Format von pnpm audit --json. Leer = Prüfung übersprungen. Läuft nur in der Sandbox, ohne Zugangsdaten.",
+    section: "quality",
+    messages: { string: "quality.audit.command muss ein Text sein", max: "quality.audit.command darf höchstens 1000 Zeichen lang sein" },
+  }),
+  choiceSetting({
+    key: "quality.docs.level",
+    scope: "project",
+    options: ["info", "warn"],
+    optionLabels: { info: "Hinweis", warn: "Warnung" },
+    default: "warn",
+    label: "Doku: Stufe",
+    description:
+      "Heuristik: Wurden Pakete unter apps/ oder packages/ geändert, aber weder SPEC.md noch ARCHITECTURE.md, ist die Prüfung rot. Es gibt Fehlalarme (Refactoring), deshalb höchstens warn.",
+    section: "quality",
+    messages: { choice: "quality.docs.level muss info oder warn sein" },
+  }),
+  intSetting({
+    key: "quality.timeoutMinutes",
+    scope: "project",
+    min: 1,
+    max: 60,
+    default: 10,
+    unit: "count",
+    label: "Zeitgrenze je Prüfung (Minuten)",
+    description:
+      "Dauert eine Prüfung länger, gilt sie als rot. Der Auto-Merge wartet nach dem Lauf nur diese Zeit (plus Puffer) auf ein fehlendes Ergebnis.",
+    section: "quality",
+    messages: { int: "quality.timeoutMinutes muss eine ganze Zahl sein", min: "quality.timeoutMinutes muss mindestens 1 sein", max: "quality.timeoutMinutes darf höchstens 60 sein" },
+  }),
   stringSetting({
     key: "sandbox.setupCommand",
     scope: "project",
@@ -604,6 +833,20 @@ export const REGISTRY: readonly SettingDef[] = [
       "In welchen Läufen der Vorbereitungsbefehl läuft. Standard: beim Planen, Bauen und Reparieren, nicht im Review, denn der Review-Agent liest nur den Diff und startet keine Tests (das spart oft Minuten je Review). Auch der Plan-Prüfer läuft ohne Vorbereitung. Wählen Sie „Alle Phasen“, wenn Reviews oder Plan-Prüfer auf installierte Abhängigkeiten angewiesen sind, z. B. Projekt-Skills. Konflikt- und Reparaturläufe zählen zum Bauen.",
     section: "sandbox",
     messages: { choice: "sandbox.setupFor muss without_review, build_only oder all sein" },
+  }),
+  intSetting({
+    key: "scheduler.reserveForPrWork",
+    scope: "both",
+    min: 0,
+    max: 10,
+    default: 0,
+    label: "Reservierte Plätze für Nacharbeit",
+    description:
+      "Nacharbeit an offenen Pull Requests (Konflikt, CI-Reparatur, Review-Nachbesserung, main nachziehen, Review) bekommt immer Vorrang vor Planung und neuen Builds. Zusätzlich bleiben so viele Plätze eines Workers für sie frei: Planung und neue Builds nehmen nur Plätze, solange danach noch so viele frei bleiben. Wirksam nur bei Worker-Kapazität ab 2 und höchstens Kapazität minus 1; 0 schaltet den reservierten Platz aus. Es gilt der Wert des Projekts der Aufgabe (Projektwert vor globalem Wert); die Belegung stammt aus der Meldung des Workers (bis zu einer Minute alt), der Platz ist daher eine Annäherung.",
+    unit: "count",
+    section: "worker",
+    zeroMeansOff: true,
+    messages: { int: "scheduler.reserveForPrWork muss eine ganze Zahl sein", min: "scheduler.reserveForPrWork darf nicht negativ sein (0 = aus)", max: "scheduler.reserveForPrWork darf höchstens 10 sein" },
   }),
   intSetting({
     key: "ci.maxFixAttempts",
@@ -708,6 +951,16 @@ export const REGISTRY: readonly SettingDef[] = [
       "Aus (Standard): Quine plant eine Aufgabe erst, wenn alle Abhängigkeiten gemergt sind und kein offener Blocker außerhalb von Quine mehr wartet. An: Quine plant sofort und wartet nur mit dem Bau. Folge: Der Plan kann veralten, wenn der Vorgänger anders umgesetzt wird als gedacht; Quine erstellt ihn dann neu, solange der Bau noch nicht läuft.",
     section: "deps",
     messages: { bool: "deps.planEarly muss true oder false sein" },
+  }),
+  boolSetting({
+    key: "tickets.setType",
+    scope: "project",
+    default: false,
+    label: "Ticket-Typ setzen, wenn er fehlt",
+    description:
+      "An: Hat ein Ticket keinen Typ (z. B. Bug, Feature, Task), bestimmt der Planer ihn beim Planen und Quine setzt ihn im Ticketsystem. Ein vorhandener Typ wird nie überschrieben. Aus (Standard): Quine setzt nichts.",
+    section: "tickets",
+    messages: { bool: "tickets.setType muss true oder false sein" },
   }),
   boolSetting({
     key: "decisions.record",
@@ -934,6 +1187,81 @@ export const REGISTRY: readonly SettingDef[] = [
       "Glob-Muster relativ zum Repo, eine Zeile je Muster (höchstens 20; ** für beliebig viele Ordner, * und ? innerhalb eines Namens), z. B. apps/web/playwright-report/** oder coverage/lcov-report/**. Nach den Prüfungen sammelt der Worker passende Dateien aus dem Klon (höchstens 50 MB je Lauf, keine Symlinks, nie .git oder .quine) und lädt sie hoch. Dateien, die bekannte Secret-Werte enthalten, werden ausgelassen. Berichte können trotzdem Geheimnisse enthalten, die Quine nicht kennt. Leer = aus.",
     section: "artifacts",
     messages: { string: "artifacts.paths muss ein Text sein", max: `artifacts.paths darf höchstens ${MAX_ARTIFACT_GLOBS_LENGTH} Zeichen lang sein` },
+  }),
+  boolSetting({
+    key: "preview.enabled",
+    scope: "project",
+    default: false,
+    label: "Vorschau je PR",
+    description: "An: Ändert ein Lauf Dateien, die zu einer Route passen, startet der Worker nach Bau und Prüfungen den App-Server in der Sandbox und macht Screenshots (Desktop und schmal). Standard: aus.",
+    section: "preview",
+    messages: { bool: "preview.enabled muss true oder false sein" },
+  }),
+  stringSetting({
+    key: "preview.command",
+    scope: "project",
+    default: "",
+    maxLength: 1000,
+    label: "Startbefehl der Vorschau",
+    description: "Shell-Befehl, der die App startet, z. B. pnpm --filter web start. Läuft nur in der Sandbox, ohne Zugangsdaten und ohne Netz nach außen; die App muss auf 127.0.0.1 am eingestellten Port lauschen. Nur wer Projekteinstellungen ändern darf, kann ihn setzen.",
+    section: "preview",
+    messages: { string: "preview.command muss ein Text sein", max: "preview.command darf höchstens 1000 Zeichen lang sein" },
+  }),
+  intSetting({
+    key: "preview.port",
+    scope: "project",
+    min: 1024,
+    max: 65535,
+    default: 3000,
+    label: "Port der Vorschau",
+    description: "Port, auf dem die App in der Sandbox lauscht (nur lokal, es wird nichts veröffentlicht).",
+    unit: "count",
+    section: "preview",
+    messages: { int: "preview.port muss eine ganze Zahl sein", min: "preview.port muss mindestens 1024 sein", max: "preview.port darf höchstens 65535 sein" },
+  }),
+  stringSetting({
+    key: "preview.routes",
+    scope: "project",
+    default: "",
+    maxLength: MAX_PREVIEW_ROUTES_LENGTH,
+    multiline: true,
+    format: "preview-routes",
+    label: "Routen der Vorschau",
+    description: "Eine Zeile je Eintrag (höchstens 30): ein Pfad wie /settings (immer fotografiert, sobald Web-Dateien geändert sind) oder eine Zuordnung Datei-Muster => /pfad, /pfad2, z. B. apps/web/src/app/settings/** => /settings. Pfade beginnen mit /; keine Hosts, kein ..",
+    section: "preview",
+    messages: { string: "preview.routes muss ein Text sein", max: `preview.routes darf höchstens ${MAX_PREVIEW_ROUTES_LENGTH} Zeichen lang sein` },
+  }),
+  intSetting({
+    key: "preview.timeoutMinutes",
+    scope: "project",
+    min: 1,
+    max: 30,
+    default: 10,
+    label: "Zeitgrenze der Vorschau (Minuten)",
+    description: "Gesamtdauer für Start, Screenshots und ggf. den Vergleichsstand von main. Danach beendet der Worker den Server; der Lauf ist davon nicht betroffen.",
+    unit: "count",
+    section: "preview",
+    messages: { int: "preview.timeoutMinutes muss eine ganze Zahl (Minuten) sein", min: "preview.timeoutMinutes muss mindestens 1 sein", max: "preview.timeoutMinutes darf höchstens 30 sein" },
+  }),
+  boolSetting({
+    key: "preview.baseline",
+    scope: "project",
+    default: false,
+    label: "Vorher/nachher gegen main",
+    description: "An: Der Worker baut und startet zusätzlich den Stand von main und fotografiert dieselben Routen, damit vorher und nachher nebeneinander stehen. Verlängert die Laufzeit; Fehler dort ergeben nur einen Hinweis.",
+    section: "preview",
+    messages: { bool: "preview.baseline muss true oder false sein" },
+  }),
+  stringSetting({
+    key: "preview.loginSecret",
+    scope: "project",
+    default: "",
+    maxLength: 60,
+    format: "secret-name",
+    label: "Test-Konto der Vorschau (Tresor-Eintrag)",
+    description: "Name eines Eintrags PREVIEW_* im Tresor des Projekts (nicht global) mit dem Wert Benutzer:Passwort. Der Browser meldet sich damit per HTTP Basic an. Nur ein Konto mit minimalen Rechten verwenden; leer = keine Anmeldung.",
+    section: "preview",
+    messages: { string: "preview.loginSecret muss ein Text sein", max: "preview.loginSecret darf höchstens 60 Zeichen lang sein" },
   }),
   stringSetting({
     key: "skills.paths",
@@ -1172,6 +1500,18 @@ export const REGISTRY: readonly SettingDef[] = [
     messages: { choice: "usage.ticketSummary muss on oder off sein" },
   }),
   choiceSetting({
+    key: "tickets.syncStatus",
+    scope: "project",
+    options: ["on", "off"],
+    optionLabels: { on: "An", off: "Aus" },
+    default: "off",
+    label: "Ticket-Status abgleichen",
+    description:
+      "An: Quine setzt den nativen Status des Tickets passend zur Aufgabe (Todo bei Planung und Freigabe, In progress beim Bau und bei Reparaturen, In review bei offenem Pull Request, Done nach dem Merge), nur vorwärts und nie, wenn ein Mensch das Ticket schon auf Done, Not planned oder Duplicate gesetzt hat. Abgelehnte und abgebrochene Aufgaben ändern den Status nicht. Fehlt die Funktion im Repo, bleibt es still aus. Aus (Standard): Quine fasst den Status nicht an.",
+    section: "tickets",
+    messages: { choice: "tickets.syncStatus muss on oder off sein" },
+  }),
+  choiceSetting({
     key: "learning.mode",
     scope: "project",
     options: ["off", "suggest", "use-only"],
@@ -1182,6 +1522,18 @@ export const REGISTRY: readonly SettingDef[] = [
       "Aus: Quine sammelt nichts, macht keine Vorschläge und nutzt keine Learnings. Vorschläge per Pull Request (Standard): Quine sammelt Rohdaten, verdichtet sie in einem Lernlauf (nur lesend) und schlägt neue Regeln als Pull Request für .quine/learnings.md vor; der Pull Request wird nie automatisch gemergt. Nur nutzen: Quine nutzt die vorhandene Datei .quine/learnings.md aus dem Standard-Branch in den Prompts und macht keine Vorschläge (Rohdaten werden weiter gesammelt, damit ein späteres Umschalten nicht bei null beginnt).",
     section: "learning",
     messages: { choice: "learning.mode muss off, suggest oder use-only sein" },
+  }),
+  choiceSetting({
+    key: "owners.mode",
+    scope: "project",
+    options: ["off", "info", "route"],
+    optionLabels: { off: "Aus", info: "Anzeigen", route: "Anfragen" },
+    default: "off",
+    label: "Zuständigkeit aus CODEOWNERS",
+    description:
+      "Aus (Standard): Quine liest CODEOWNERS nicht. Anzeigen: Planer und Plan-Kommentar nennen die Zuständigen der betroffenen Bereiche, die Aufgabenseite zeigt sie. Anfragen: zusätzlich werden die Zuständigen beim Plan zur Freigabe und im Pull Request (als Kommentar mit Erwähnung, höchstens 5, nur Logins mit Quine-Benutzer) angesprochen und in den Benachrichtigungen genannt. Wer freigeben oder prüfen darf, bestimmen weiter die Rechte im Projekt und approvers.",
+    section: "owners",
+    messages: { choice: "owners.mode muss off, info oder route sein" },
   }),
   intSetting({
     key: "learning.minEvents",
@@ -1341,9 +1693,8 @@ export const REGISTRY: readonly SettingDef[] = [
     default: false,
     label: "MCP: schreibende Werkzeuge erlauben",
     description:
-      "An: MCP-Werkzeuge dürfen auch ändern, nicht nur lesen. Noch ohne Wirkung: Schreibende Werkzeuge kommen erst mit Baustein B der Entscheidung 0032. Aus (Standard): nur lesen.",
+      "An: MCP-Werkzeuge dürfen auch ändern (Aufgaben pausieren, abbrechen, archivieren, Pläne freigeben oder ablehnen, Projekteinstellungen setzen), nicht nur lesen; nie Merge und Push. Es gelten die Rechte des Benutzers und die Höchstrolle des Tokens. Aus (Standard): nur lesen.",
     section: "mcp",
-    notYetEffective: "Schreibende MCP-Werkzeuge gibt es erst mit Baustein B der Entscheidung 0032.",
     messages: { bool: "mcp.write muss true oder false sein" },
   }),
   ...(
@@ -1562,6 +1913,22 @@ export interface WorkerSettingsView {
   concurrencyUi: number | null;
   /** Meldung jünger als `WORKER_UNREACHABLE_MS` (vom Server berechnet) */
   reachable: boolean;
+}
+
+/**
+ * Wirksame Kapazität eines Workers, wie der Worker selbst rechnet: UI-Wert (auf `MAX_CONCURRENCY` begrenzt) vor Grundwert
+ * der Meldung (Umgebung/Datei/Standard, nicht begrenzt), bei alten Meldungen ohne Feld `DEFAULT_WORKER_CONCURRENCY`.
+ */
+export function effectiveWorkerCapacity(report: Pick<WorkerSettingsView, "concurrencyUi" | "effective">): number {
+  return workerCapacityInfo(report).value;
+}
+
+/** Wie `effectiveWorkerCapacity`, zusätzlich mit Quelle (`ui`, `env`, `file`, `default`) */
+export function workerCapacityInfo(report: Pick<WorkerSettingsView, "concurrencyUi" | "effective">): { value: number; source: string } {
+  if (report.concurrencyUi != null) return { value: Math.min(MAX_CONCURRENCY, Math.max(1, Math.floor(report.concurrencyUi))), source: "ui" };
+  const base = (report.effective as Partial<WorkerReport["effective"]> | undefined)?.[WORKER_CONCURRENCY_KEY];
+  if (base && Number.isFinite(base.value) && base.value >= 1) return { value: base.value, source: base.source };
+  return { value: DEFAULT_WORKER_CONCURRENCY, source: "default" };
 }
 
 /** Antwort von `GET /api/settings` (rein additiv erweitert um `registry` und `sections`) */

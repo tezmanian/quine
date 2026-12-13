@@ -50,8 +50,10 @@ export interface StringField extends FieldBase {
     | "liquid-template"
     | "model-name"
     | "path-list"
+    | "preview-routes"
     | "repo-path"
     | "schedule-windows"
+    | "secret-name"
     | "skill-list"
     | "time-zone"
     | "worker-list";

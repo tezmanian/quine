@@ -1,0 +1,22 @@
+{
+  "preview": {
+    "title": "Preview",
+    "summary": "({count} pages)",
+    "loading": "Loading preview …",
+    "loadFailed": "The preview could not be loaded.",
+    "deleted": "Preview images belong to the artifacts and were deleted with them (retention).",
+    "empty": "This run has no images.",
+    "failedAll": "No images could be created.",
+    "partial": "Not all images could be created.",
+    "baselineUnavailable": "The comparison with main was not possible: only images of the new state exist.",
+    "desktop": "Desktop",
+    "narrow": "Narrow",
+    "before": "Before (main)",
+    "after": "After",
+    "failed": "No image: {note}",
+    "failedNoNote": "No image.",
+    "alt": "Page {route}, {viewport}, {side}",
+    "notices": "Notices",
+    "disclaimer": "Images may show app content that Quine does not recognize as a secret."
+  }
+}

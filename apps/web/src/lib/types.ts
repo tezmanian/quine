@@ -40,7 +40,25 @@ export interface AttributedUsage {
 }
 
 /** Aufgabe, wie die API des Servers sie ausliefert (`blockedBy`, `externalBlockers` und der PR des jüngsten Laufs kommen dazu). */
+/** Ein Zuständiger aus CODEOWNERS; `username` und `userId` nur, wenn der Login einem Quine-Benutzer zugeordnet ist */
+export interface OwnerRef {
+  ref: string;
+  kind: "user" | "team" | "email";
+  userId?: string;
+  username?: string;
+  canApprove: boolean;
+  canReview: boolean;
+}
+/** Betroffener Bereich (Muster der CODEOWNERS-Regel) mit Dateien und Zuständigen */
+export interface OwnerArea {
+  area: string;
+  files: string[];
+  owners: OwnerRef[];
+}
+
 export type TaskView = Task & {
+  /** Zuständige je betroffenem Bereich (CODEOWNERS); fehlt bei `owners.mode` = off und bei älteren Servern */
+  owners?: OwnerArea[];
   /** `ignorable`: Der Blocker ist abgebrochen, abgelehnt oder fehlgeschlagen und darf ignoriert werden (Entscheidung 0028); fehlt bei älteren Servern */
   blockedBy: { id: string; status: string; ignorable?: boolean }[];
   /** Summe der Kosten der Läufe; fehlt ohne Angaben und bei älteren Servern */
@@ -63,6 +81,8 @@ export type TaskView = Task & {
   autoMerge?: { code: string; text: string };
   /** Veralteter Pull Request (`merge.updateBranch`): `updating` = main wird nachgezogen, `waiting-ci` = Kopf aktualisiert, CI läuft noch; fehlt sonst und bei älteren Servern */
   stale?: { state: "updating" | "waiting-ci" };
+  /** Qualitäts-Scorecard (Standard aus): Ampel je Prüfung des letzten gemessenen Kopfs; fehlt, solange sie aus ist, kein Ergebnis vorliegt und bei älteren Servern */
+  quality?: QualityView;
   /** Archiviert nach `board.archiveAfterDays` (Regel im Server); fehlt bei älteren Servern */
   archived?: boolean;
   /** Aufgabe pausiert seit `at` von `by` (nur der Server speichert das); fehlt, wenn nicht pausiert oder bei älteren Servern */
@@ -73,6 +93,8 @@ export type TaskView = Task & {
   workerAssignment?: WorkerAssignment;
   /** Warum die wartende Aufgabe (`queued`/`planning`) noch nicht startet; fehlt, wenn sie startbar ist und bei älteren Servern */
   waitReason?: WaitReason;
+  /** Typ des Tickets (z. B. `Bug`), wenn bekannt (Quine hat ihn gesetzt oder vorgefunden); fehlt sonst und bei älteren Servern */
+  kind?: string;
 };
 
 /** Grund, warum eine Aufgabe wartet (Server: `wait-reason.ts`); die Texte stehen in `messages/<sprache>/queue.json` */
@@ -86,9 +108,12 @@ export type WaitReason =
   | { code: "external-blocker"; params: { blockers: string[] } }
   | { code: "planner-variants"; params: { number: number; of: number } }
   | { code: "variants-review"; params: Record<string, never> }
-  | { code: "no-worker-free"; params: { workers: { workerId: string; capacity: number; busyWith: { taskId: string; runId: string; kind: string }[] }[] } };
+  | { code: "behind-priority"; params: { count: number; ahead: { taskId: string; title: string; priority: number; prWork: boolean }[] } }
+  | { code: "slots-busy"; params: { workers: { workerId: string; capacity: number; busyWith: { taskId: string; runId: string; kind: string; prWork?: boolean }[] }[]; reserved?: number } };
 
 export interface QueueEntry {
+  /** Nacharbeit an einem offenen PR: Vorrang vor Planung und neuem Build */
+  prWork?: boolean;
   taskId: string;
   projectId: string;
   title: string;
@@ -347,8 +372,10 @@ export interface StringSettingDef extends SettingDefBase {
     | "liquid-template"
     | "model-name"
     | "path-list"
+    | "preview-routes"
     | "repo-path"
     | "schedule-windows"
+    | "secret-name"
     | "skill-list"
     | "time-zone"
     | "worker-list";
@@ -1135,6 +1162,28 @@ export interface StageStatView {
   costUsd: number | null;
   incomplete: boolean;
   flags: { lowSuccess: boolean; slow: boolean };
+}
+/** Eine Prüfung der Scorecard: Stufe, Ergebnis und Werte (alt = Stand von main) */
+export interface QualityCheck {
+  id: string;
+  level: string;
+  status: string;
+  value?: number;
+  previous?: number;
+  detail?: string;
+}
+export interface QualityView {
+  head: string;
+  /** Anteil grüner Prüfungen in Prozent; fehlt, wenn nichts bewertet wurde */
+  health?: number;
+  checks: QualityCheck[];
+}
+/** Gesundheitswert je Tag der letzten 30 Tage (`GET /api/projects/:id/quality`) */
+export interface ProjectQualityView {
+  projectId: string;
+  enabled: boolean;
+  days: { date: string; health: number }[];
+  current?: number;
 }
 export interface StageStatsView {
   projectId: string;

@@ -14,7 +14,9 @@ import net from "./net.json";
 import notifications from "./notifications.json";
 import palette from "./palette.json";
 import plugins from "./plugins.json";
+import preview from "./preview.json";
 import projects from "./projects.json";
+import quality from "./quality.json";
 import queue from "./queue.json";
 import settings from "./settings.json";
 import skills from "./skills.json";
@@ -44,7 +46,9 @@ export const AREAS = {
   notifications,
   palette,
   plugins,
+  preview,
   projects,
+  quality,
   queue,
   settings,
   skills,

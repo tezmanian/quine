@@ -3,6 +3,8 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { Run, Task } from "@quine/plugin-sdk";
 import type { PullRequestRef } from "../src/pull-requests.js";
+import { QualityStore } from "../src/quality-store.js";
+import { silentLogger } from "../src/log.js";
 import { TOKEN, ofType, pushResult, setup, sleep, tempDir, transitions, type Harness } from "./helpers.js";
 
 type ErrorReply = { error: { code: string; message: string; details?: unknown } };
@@ -207,6 +209,24 @@ describe("Abfrage der Pull Requests", () => {
     expect(transitions(h.events, ids[0] as string).at(-1)).toBe("merged→done");
     expect(transitions(h.events, ids[1] as string).at(-1)).toBe("pr-closed→cancelled");
     expect(ofType(h.events, "task.status").filter((e) => e.taskId === ids[2]).at(-1)?.status).toBe("in-review");
+  });
+
+  it("beobachteter Merge (ohne Kopf) schreibt die Basis aus dem jüngsten Ergebnis fort; Scorecard aus: nichts", async () => {
+    for (const on of [true, false]) {
+      const h = await setup();
+      const t = await inReview(h);
+      if (on) expect((await h.api("PATCH", `/api/projects/${t.projectId}/settings`, { "quality.scorecard": true })).status).toBe(200);
+      const info = { taskId: t.id, projectId: t.projectId };
+      const head = "a".repeat(40);
+      if (on) await h.quine.quality.accept(info, { headSha: head, checks: [{ id: "lint", state: "ok", value: 3 }] });
+      h.scm.prStates[1] = "merged";
+      await h.quine.pullRequests.pollOnce();
+      expect((await h.getTask(t.id)).status).toBe("done");
+      const store = new QualityStore({ dataDir: h.dataDir, log: silentLogger, now: () => new Date() });
+      const base = await store.latestBaseline(t.projectId);
+      if (on) expect(base).toMatchObject({ sha: head, measures: [{ id: "lint", value: 3 }] });
+      else expect(base).toBeUndefined();
+    }
   });
 
   it("ein Fehler beim Abfragen (Hoster nicht erreichbar) lässt die Aufgabe stehen; die nächste Runde klappt", async () => {

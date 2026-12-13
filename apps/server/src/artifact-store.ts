@@ -16,6 +16,37 @@ export const ARTIFACT_MAX_FILES = 2000;
 const MAX_PATH_LENGTH = 500;
 const MAX_SEGMENT_LENGTH = 200;
 const DIR_NAME = "artifacts";
+/** Ordner der Vorschau-Bilder im Satz (Vorschau je PR): nur PNG und `manifest.json` */
+export const PREVIEW_DIR = "preview";
+export const PREVIEW_MANIFEST = `${PREVIEW_DIR}/manifest.json`;
+export const PREVIEW_MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+const PREVIEW_MAX_MANIFEST_BYTES = 256 * 1024;
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+/** Ist `data` ein PNG (Signatur und mindestens ein Byte danach)? */
+export const isPng = (data: Uint8Array): boolean => data.length > 8 && Buffer.from(data.buffer, data.byteOffset, 8).equals(PNG_SIGNATURE);
+
+/**
+ * Prüft eine Datei unter `preview/`: nur `preview/manifest.json` (gültiges JSON, höchstens 256 KiB) und `preview/(after|before)/<name>.png`
+ * (PNG-Signatur, höchstens 8 MiB). Liefert die Meldung oder `null`; Pfade außerhalb von `preview/` gehen diese Prüfung nichts an.
+ */
+export function validatePreviewFile(path: string, data: Uint8Array): string | null {
+  if (!path.startsWith(`${PREVIEW_DIR}/`)) return null;
+  if (path === PREVIEW_MANIFEST) {
+    if (data.length > PREVIEW_MAX_MANIFEST_BYTES) return "Das Manifest der Vorschau ist zu groß";
+    try {
+      const parsed: unknown = JSON.parse(Buffer.from(data).toString("utf8"));
+      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw new Error("kein Objekt");
+    } catch {
+      return "Das Manifest der Vorschau ist kein gültiges JSON-Objekt";
+    }
+    return null;
+  }
+  if (!/^preview\/(after|before)\/[A-Za-z0-9._-]{1,120}\.png$/.test(path)) return "Unter preview/ sind nur preview/manifest.json und PNG-Bilder in after/ und before/ erlaubt";
+  if (data.length > PREVIEW_MAX_IMAGE_BYTES) return "Ein Vorschau-Bild ist größer als 8 MiB";
+  if (!isPng(data)) return "Ein Vorschau-Bild ist kein PNG";
+  return null;
+}
 
 export interface ArtifactFile {
   path: string;
@@ -109,6 +140,8 @@ export class ArtifactStore {
       const reason = validateArtifactPath(entry.path);
       if (reason) throw invalidPath(`Ungültiger Pfad im ZIP (${JSON.stringify(entry.path.slice(0, 80))}): ${reason}`);
       if (entry.kind !== "file") throw invalidPath(`Der Eintrag ${JSON.stringify(entry.path.slice(0, 80))} ist keine reguläre Datei (Symlinks und Sonderdateien sind nicht erlaubt)`);
+      const previewReason = validatePreviewFile(entry.path, entry.data);
+      if (previewReason) throw new ApiError(400, "invalid_preview_file", `${previewReason} (${JSON.stringify(entry.path.slice(0, 80))})`);
       if (seen.has(entry.path)) throw invalidPath(`Der Pfad ${JSON.stringify(entry.path.slice(0, 80))} steht doppelt im ZIP`);
       seen.add(entry.path);
       total += entry.data.length;
@@ -189,6 +222,41 @@ export class ArtifactStore {
     if (files.length === 0) return null;
     files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
     return { files, totalBytes: total, createdAt: top.mtime.toISOString() };
+  }
+
+  /**
+   * Manifest der Vorschau mit der Liste der Bilder, oder `null`, wenn es keine Vorschau gibt. Das Manifest wird nur gelesen,
+   * nicht ausgeführt; unlesbares JSON zählt als „keine Vorschau“.
+   */
+  async preview(runId: Id): Promise<{ manifest: unknown; files: ArtifactFile[] } | null> {
+    const listing = await this.list(runId);
+    if (!listing) return null;
+    const files = listing.files.filter((f) => f.path.startsWith(`${PREVIEW_DIR}/`) && f.path !== PREVIEW_MANIFEST);
+    if (!listing.files.some((f) => f.path === PREVIEW_MANIFEST)) return null;
+    const opened = await this.read(runId, PREVIEW_MANIFEST);
+    if (!opened || opened.bytes > PREVIEW_MAX_MANIFEST_BYTES) return null;
+    const chunks: Buffer[] = [];
+    for await (const chunk of opened.stream) chunks.push(chunk as Buffer);
+    try {
+      return { manifest: JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown, files };
+    } catch {
+      return null;
+    }
+  }
+
+  /** Ein Vorschau-Bild als Bytes (nur `preview/…png`; Signatur wird beim Lesen nochmals geprüft); `null`, wenn es fehlt oder kein PNG ist. 400 bei ungültigem Pfad. */
+  async previewImage(runId: Id, path: string): Promise<Buffer | null> {
+    if (!/^preview\/(after|before)\/[A-Za-z0-9._-]{1,120}\.png$/.test(path)) throw invalidPath("Kein Pfad eines Vorschau-Bildes");
+    const opened = await this.read(runId, path);
+    if (!opened) return null;
+    if (opened.bytes > PREVIEW_MAX_IMAGE_BYTES) {
+      opened.stream.destroy();
+      return null;
+    }
+    const chunks: Buffer[] = [];
+    for await (const chunk of opened.stream) chunks.push(chunk as Buffer);
+    const data = Buffer.concat(chunks);
+    return isPng(data) ? data : null;
   }
 
   /** Anzahl und Summe der Dateien oder `null` */

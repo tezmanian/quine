@@ -29,12 +29,12 @@ import type {
   CockpitView,
   FlakyTestEntry,
   LearningOverview,
-  McpServerView,
   McpServersView,
+  McpServerView,
   McpTestView,
-  MeView,
   MemberHistoryEntry,
   MemberView,
+  MeView,
   OneTimePasswordResult,
   Plan,
   PlanReviewView,
@@ -43,6 +43,7 @@ import type {
   PluginSummary,
   Project,
   ProjectAgentEntry,
+  ProjectQualityView,
   ProjectRoleName,
   ProjectSettingsView,
   ProjectUsageView,
@@ -185,6 +186,7 @@ export const getProjectUsage = (id: string, range: { from?: string; to?: string 
   return serverFetch(`/api/projects/${enc(id)}/usage${q.size > 0 ? `?${q}` : ""}`);
 };
 /** Statistik je Stufe der letzten `days` Tage (gleitendes Fenster) */
+export const getProjectQuality = (id: string): Promise<ProjectQualityView> => serverFetch(`/api/projects/${enc(id)}/quality`);
 export const getProjectStageStats = (id: string, days: number): Promise<StageStatsView> => serverFetch(`/api/projects/${enc(id)}/stage-stats?days=${days}`);
 /** Registerwerte (`null` setzt zurück) und Projektfelder in einem Aufruf; der Server schreibt alles oder nichts. */
 export const patchProjectSettings = (id: string, body: Record<string, unknown>): Promise<ProjectSettingsView> =>

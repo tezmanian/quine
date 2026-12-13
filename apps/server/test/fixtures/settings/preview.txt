@@ -1,0 +1,7 @@
+preview.enabled
+preview.command
+preview.port
+preview.routes
+preview.timeoutMinutes
+preview.baseline
+preview.loginSecret
