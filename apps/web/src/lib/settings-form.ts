@@ -46,6 +46,7 @@ export interface StringField extends FieldBase {
   type: "string";
   maxLength: number;
   format?:
+    | "chat-channels"
     | "glob-list"
     | "liquid-template"
     | "model-name"

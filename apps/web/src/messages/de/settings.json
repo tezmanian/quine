@@ -260,6 +260,10 @@
       "owners": {
         "title": "Zuständigkeit (CODEOWNERS)",
         "description": "Quine liest CODEOWNERS des Standard-Branches und weiß, wem welcher Teil gehört. Standard: aus. Die Zuordnung zu Benutzern läuft über die Ticket-Logins (Entscheidung 0038); Rechte ändern sich dadurch nie."
+      },
+      "chat": {
+        "title": "Chat (Aufgaben aus dem Chat)",
+        "description": "Aufgaben geben, Rückfragen beantworten und Pläne freigeben aus einem Chat-Dienst heraus (Entscheidung 0042, Baustein A; erster Dienst: Telegram). Standard: aus. Nur Chat-Konten, die an einen Quine-Benutzer gebunden sind, dürfen etwas auslösen; es gelten die Rechte des Benutzers im Projekt. Kein Merge, kein Push, keine Einstellungen aus dem Chat."
       }
     },
     "title": "Einstellungen",
@@ -740,6 +744,27 @@
         "off": "Aus",
         "info": "Anzeigen",
         "route": "Anfragen"
+      }
+    },
+    "chat_enabled": {
+      "label": "Aufgaben aus dem Chat",
+      "description": "An: Quine nimmt im Chat Aufgaben an (`@quine …`, `/quine neu …`), nimmt Antworten auf Rückfragen entgegen und gibt Pläne frei (`freigeben`, `ablehnen <Grund>`), und zwar nur in den Kanälen unten und nur von Chat-Konten, die an einen Quine-Benutzer gebunden sind. Aus (Standard): nichts wird gelesen oder gesendet."
+    },
+    "chat_channels": {
+      "label": "Freigeschaltete Kanäle",
+      "description": "Ein Kanal je Zeile als <dienst>:<kennung>, z. B. telegram:-1001234567890. Nur hier lauscht Quine; Aufgaben aus einem Kanal landen in diesem Projekt. Ein Kanal darf nur in einem Projekt stehen."
+    },
+    "chat_directMessages": {
+      "label": "Direktnachrichten erlauben",
+      "description": "An: Gebundene Konten dürfen Quine auch per Direktnachricht Aufgaben geben. Aus (Standard): Direktnachrichten dienen nur dem Binden des Kontos (Einmalcode)."
+    },
+    "chat_events": {
+      "label": "Ereignisse im Thread",
+      "description": "Alle (Standard): Rückfragen, Plan (Kurzfassung mit Link), Status und Ergebnis gehen als Antwort in den Thread. Nur was dich braucht: nur Rückfragen und Plan zur Freigabe. Keine: nur Antworten auf Befehle. Nie Logs, Diffs oder Geheimnisse.",
+      "options": {
+        "all": "Alle",
+        "needs-you": "Nur was dich braucht",
+        "off": "Keine"
       }
     }
   }
