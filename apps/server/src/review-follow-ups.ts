@@ -250,17 +250,23 @@ export class ReviewFollowUps {
         this.deps.log.info("Meilenstein des Original-Tickets nicht lesbar, das Folge-Ticket entsteht ohne", { taskId, message: message(error) });
       }
     }
+    // Atomar: nur von `draft` auf `creating` (ein zwischenzeitliches Verwerfen oder paralleles Anlegen gewinnt)
+    let blocked: ApiError | undefined;
     await this.mutate((s) => {
       const own = s.entries[taskId];
-      if (own) own.status = "creating";
+      if (own?.status === "draft") own.status = "creating";
+      else if (own?.status === "created") blocked = new ApiError(409, "invalid_state", "Das Folge-Ticket ist schon angelegt");
+      else if (own?.status === "dismissed") blocked = new ApiError(409, "invalid_state", "Der Vorschlag wurde verworfen");
+      else blocked = new ApiError(409, "invalid_state", "Das Folge-Ticket wird gerade angelegt oder der Vorgang wurde unterbrochen; bitte im Tracker nachsehen");
     });
+    if (blocked) throw blocked;
     let outcome;
     try {
       outcome = await tracker.createIssue(trackerProject, { title: entry.title, body: entry.body, labels: [FOLLOW_UP_LABEL], ...(milestone !== undefined ? { milestone } : {}) });
     } catch (error) {
       await this.mutate((s) => {
         const own = s.entries[taskId];
-        if (own) {
+        if (own?.status === "creating") {
           own.status = "draft";
           own.note = "Anlegen im Tracker fehlgeschlagen";
         }
@@ -270,7 +276,7 @@ export class ReviewFollowUps {
     if (outcome.status === "unsupported") {
       await this.mutate((s) => {
         const own = s.entries[taskId];
-        if (own) own.status = "draft";
+        if (own?.status === "creating") own.status = "draft";
       });
       throw new ApiError(409, "unsupported", outcome.reason);
     }

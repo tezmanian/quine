@@ -197,6 +197,41 @@ describe("ReviewFollowUps: Auslöser", () => {
     expect((await s.svc.view("t1"))?.status).toBe("dismissed");
   });
 
+  it("Verwerfen zwischen Vorprüfung und Statuswechsel: Anlegen scheitert mit 409, kein Ticket", async () => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((r) => (release = r));
+    const entered = vi.fn();
+    const s = setup({ provider: { getMilestone: async () => { entered(); await gate; return "v1.2"; } } });
+    await s.svc.handle(done());
+    const actor = { kind: "user" as const, id: "u1", name: "Uwe" };
+    const pending = s.svc.create("t1", actor);
+    const settled = expect(pending).rejects.toMatchObject({ status: 409 });
+    await vi.waitFor(() => expect(entered).toHaveBeenCalled());
+    expect((await s.svc.dismiss("t1", actor)).status).toBe("dismissed");
+    release();
+    await settled;
+    expect(s.created).toEqual([]);
+    expect((await s.svc.view("t1"))?.status).toBe("dismissed");
+  });
+
+  it("Verwerfen und Anlegen gleichzeitig: genau ein Ergebnis", async () => {
+    const s = setup();
+    await s.svc.handle(done());
+    const actor = { kind: "user" as const, id: "u1", name: "Uwe" };
+    const [c, d] = await Promise.allSettled([s.svc.create("t1", actor), s.svc.dismiss("t1", actor)]);
+    const status = (await s.svc.view("t1"))?.status;
+    if (status === "created") {
+      expect(c.status).toBe("fulfilled");
+      expect(d.status).toBe("rejected");
+      expect(s.created).toHaveLength(1);
+    } else {
+      expect(status).toBe("dismissed");
+      expect(c.status).toBe("rejected");
+      expect(d.status).toBe("fulfilled");
+      expect(s.created).toEqual([]);
+    }
+  });
+
   it("Anlegen ohne Entwurf: 404; Verwerfen nach Anlegen: 409", async () => {
     const s = setup();
     const actor = { kind: "user" as const, id: "u1", name: "Uwe" };
