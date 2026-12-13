@@ -183,7 +183,7 @@
       },
       "tickets": {
         "title": "Tickets",
-        "description": "What Quine sets itself on the ticket in the ticket system (e.g. the type)."
+        "description": "What Quine sets on the ticket in the tracker itself: the type and the native status (e.g. GitHub: Todo, In progress, In review, Done)."
       },
       "review": {
         "title": "Review by the agent",
@@ -565,6 +565,14 @@
     "usage_ticketSummary": {
       "label": "Cost summary in the ticket",
       "description": "On (default): when a task ends, Quine posts one comment in the ticket with runs, models, tokens and the estimated API price per stage. Off: no comment.",
+      "options": {
+        "on": "On",
+        "off": "Off"
+      }
+    },
+    "tickets_syncStatus": {
+      "label": "Sync ticket status",
+      "description": "On: Quine sets the native status of the ticket to match the task (Todo while planning and awaiting approval, In progress while building and repairing, In review while the pull request is open, Done after the merge). It only moves forward and never changes a ticket a human already set to Done, Not planned or Duplicate. Rejected and cancelled tasks leave the status alone. If the repo does not support statuses, it stays off silently. Off (default): Quine does not touch the status.",
       "options": {
         "on": "On",
         "off": "Off"
