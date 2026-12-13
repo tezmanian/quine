@@ -238,6 +238,10 @@ describe("findIssueByMarker", () => {
     server.use(search(200, { items: [{ number: 4, html_url: "https://github.com/acme/widgets/issues/4", body: "quine:split parent=acme/widgets#1 index=3" }] }));
     expect(await provider().findIssueByMarker("acme/widgets", marker)).toBeUndefined();
   });
+  it("index=1 trifft nicht index=10", async () => {
+    server.use(search(200, { items: [{ number: 4, html_url: "https://github.com/acme/widgets/issues/4", body: "<!-- quine:split parent=acme/widgets#1 index=20 -->" }] }));
+    expect(await provider().findIssueByMarker("acme/widgets", "quine:split parent=acme/widgets#1 index=2")).toBeUndefined();
+  });
   it("Fehler der API sind echte Fehler ohne Token im Text, leere Markierung wird abgelehnt", async () => {
     server.use(search(403, { message: `x ${TOKEN}` }));
     const e = (await provider().findIssueByMarker("acme/widgets", marker).catch((x: unknown) => x)) as Error;

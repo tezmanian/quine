@@ -163,9 +163,9 @@ export function splitText(split: Split): string {
 }
 
 /** Marker eines Teil-Tickets (ohne `<!-- -->`) */
-export const childMarker = (parent: string, index: number): string => `quine:${SPLIT_MARKER_ART} parent=${parent} index=${index}`;
+export const childMarker = (parent: string, index: number, planId?: string): string => `quine:${SPLIT_MARKER_ART} parent=${parent}${planId === undefined ? "" : ` plan=${planId}`} index=${index}`;
 
-const CHILD_MARKER = /<!--\s*quine:split parent=(\S+) index=(\d{1,3})\s*-->/;
+const CHILD_MARKER = /<!--\s*quine:split parent=(\S+)(?: plan=\S+)? index=(\d{1,3})\s*-->/;
 
 /** Eltern-Ticket und Nummer aus dem Text eines Tickets, wenn es ein Teil-Ticket ist */
 export function parseChildMarker(body: string): { parent: string; index: number } | undefined {
@@ -505,7 +505,7 @@ export class TaskSplits {
       // 1. Teil-Tickets anlegen (oder über den Marker wiederfinden)
       for (let n = 1; n <= total; n++) {
         if ((await this.load()).plans[planId]?.children[String(n)]) continue;
-        const marker = childMarker(parent, n);
+        const marker = childMarker(parent, n, planId);
         const part = split.parts[n - 1] as SplitPart;
         let found: { externalId: string; url: string } | undefined;
         const search = await tracker.findIssueByMarker(trackerProject, marker);

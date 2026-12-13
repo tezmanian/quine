@@ -183,7 +183,7 @@ describe("TaskSplits: Anlegen nach der Freigabe", () => {
     expect(s.issues[0]?.labels).toEqual(["quine", "quine-prio:1"]);
     expect(s.issues[0]?.milestone).toBe("v1.2");
     expect(s.issues[1]?.type).toBe("feature");
-    expect(s.issues[0]?.body).toContain("<!-- quine:split parent=acme/widgets#1 index=1 -->");
+    expect(s.issues[0]?.body).toContain("<!-- quine:split parent=acme/widgets#1 plan=p-1 index=1 -->");
     expect(s.issues[2]?.body).toContain("index=3");
     expect(s.subs).toEqual(["acme/widgets#1>acme/widgets#100", "acme/widgets#1>acme/widgets#101", "acme/widgets#1>acme/widgets#102"]);
     expect(s.blockers).toEqual(["acme/widgets#101<acme/widgets#100", "acme/widgets#102<acme/widgets#100", "acme/widgets#102<acme/widgets#101"]);
@@ -244,7 +244,7 @@ describe("TaskSplits: Anlegen nach der Freigabe", () => {
   it("Idempotenz über den Marker: ein Ticket, das schon existiert, aber nicht gemerkt wurde, wird nicht doppelt angelegt", async () => {
     const s = setup();
     await s.splits.record("t1", "p1", "p-1", three());
-    s.issues.push({ externalId: "acme/widgets#77", url: "https://github.com/acme/widgets/issues/77", title: "core: Basis", body: `alt\n\n<!-- ${childMarker("acme/widgets#1", 1)} -->`, labels: [] });
+    s.issues.push({ externalId: "acme/widgets#77", url: "https://github.com/acme/widgets/issues/77", title: "core: Basis", body: `alt\n\n<!-- ${childMarker("acme/widgets#1", 1, "p-1")} -->`, labels: [] });
     await s.splits.approved(plan, "ada");
     expect(s.issues.filter((i) => i.title === "core: Basis")).toHaveLength(1);
     expect(s.issues).toHaveLength(3);

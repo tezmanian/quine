@@ -1001,6 +1001,9 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   // Freigegebene Zerlegungen, deren Teil-Tickets noch nicht (vollständig) angelegt sind, weiter anlegen
   taskSplits.setPostComment((id, key, body) => intake.postComment(id, key, body));
   void taskSplits.resume().catch((error: unknown) => reportError(error, "task-split"));
+  // Vorübergehende Tracker-Fehler: unvollständige Zerlegungen regelmäßig nachholen, nicht nur beim Start
+  const splitRetry = setInterval(() => void taskSplits.resume().catch((error: unknown) => reportError(error, "task-split")), 300_000);
+  splitRetry.unref();
 
   return {
     config,

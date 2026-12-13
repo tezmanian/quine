@@ -195,6 +195,17 @@ function namedItems(data: unknown): GithubNamedItem[] {
 }
 
 /** GitHub Issues als Ticketsystem (`TrackerProvider`), Zugriff über Octokit mit dem Token aus `GITHUB_TOKEN`. */
+/** Der Marker steht vollständig im Text (nicht nur als Anfang eines längeren, z. B. `index=1` in `index=10`) */
+function hasMarker(body: string, marker: string): boolean {
+  let from = body.indexOf(marker);
+  while (from !== -1) {
+    const next = body[from + marker.length];
+    if (next === undefined || !/[\w=-]/.test(next)) return true;
+    from = body.indexOf(marker, from + 1);
+  }
+  return false;
+}
+
 export class GithubIssuesProvider implements TrackerProvider {
   readonly id = "github-issues";
 
@@ -462,7 +473,7 @@ export class GithubIssuesProvider implements TrackerProvider {
       const items = (res.data as { items?: unknown }).items;
       if (!Array.isArray(items)) return undefined;
       for (const item of items as { number?: unknown; html_url?: unknown; body?: unknown }[]) {
-        if (typeof item.number === "number" && typeof item.html_url === "string" && typeof item.body === "string" && item.body.includes(text)) {
+        if (typeof item.number === "number" && typeof item.html_url === "string" && typeof item.body === "string" && hasMarker(item.body, text)) {
           return { externalId: formatExternalId(ref, item.number), url: item.html_url };
         }
       }

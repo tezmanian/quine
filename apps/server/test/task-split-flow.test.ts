@@ -172,7 +172,7 @@ describe("Zerlegung: Freigabe, kein Bau, Teil-Tickets", () => {
     expect(children(h).map((c) => c.title)).toEqual(["core: Basis", "web: Anzeige", "docs: Doku"]);
     expect(children(h)[0]).toMatchObject({ project: "acme/widgets", milestone: "v2" });
     expect(children(h)[0]?.labels).toEqual(["quine", "quine-prio:2"]);
-    expect(children(h)[0]?.body).toContain("<!-- quine:split parent=acme/widgets#1 index=1 -->");
+    expect(children(h)[0]?.body).toMatch(/<!-- quine:split parent=acme\/widgets#1 plan=\S+ index=1 -->/);
     expect(h.tracker.subIssues).toHaveLength(3);
     expect(h.tracker.subIssues?.[0]).toBe("acme/widgets#1>acme/widgets#100");
     expect(h.tracker.blockLinks).toEqual(["acme/widgets#101<acme/widgets#100", "acme/widgets#102<acme/widgets#100", "acme/widgets#102<acme/widgets#101"]);
