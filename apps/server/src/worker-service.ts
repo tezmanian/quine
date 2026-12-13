@@ -86,11 +86,21 @@ export const fixOutcomeSchema = z.discriminatedUnion("kind", [
 ]);
 export type FixOutcome = z.infer<typeof fixOutcomeSchema>;
 
+/** Push eines Repos bei Projekten mit mehreren Repos (Entscheidung 0039, Baustein B) */
+export const repoPushSchema = pushResultSchema.extend({
+  repoId: z.string().regex(/^[a-z0-9-]{1,20}$/),
+  files: z.array(z.string()).max(2000).default([]),
+  warnings: z.array(z.string().max(300)).max(20).default([]),
+});
+export type RepoPush = z.infer<typeof repoPushSchema>;
+
 export const completeResultSchema = z
   .object({
     plan: z.unknown().optional(),
     summary: z.string().optional(),
     push: pushResultSchema.optional(),
+    /** Pushes je geändertem Repo (nur Projekte mit mehreren Repos); `push` bleibt der des Haupt-Repos bzw. des ersten geänderten */
+    pushes: z.array(repoPushSchema).max(6).optional(),
     /** Nachbesserung ohne Push (Entscheidung 0027); schließt `push` aus */
     fixOutcome: fixOutcomeSchema.optional(),
     /** geänderte Dateien (nur für den Text des Pull Requests) */
@@ -221,7 +231,7 @@ export interface WorkerServiceDeps {
   scheduler: Scheduler;
   workflow: TaskWorkflow;
   config: Pick<ServerConfig, "maxAttempts" | "lockMs" | "retryDelayMs" | "resumeDelayMs" | "limitFallbackMs">;
-  pullRequests: Pick<PullRequests, "openFor">;
+  pullRequests: Pick<PullRequests, "openFor"> & Partial<Pick<PullRequests, "openGroupFor">>;
   /** Vergibt `seq` und `at` der Lauf-Ereignisse (Entscheidung 0014, Punkt 7) */
   history: Pick<RunHistory, "reserve">;
   /** Speicher der Patches gescheiterter Läufe */
@@ -1070,6 +1080,29 @@ export class WorkerService {
     const plans = await read.plans.list({ taskId: task.id });
     const plan = [...plans].reverse().find((p) => p.approval?.decision === "approved") ?? plans.at(-1);
     const previous = latestPullRequest(await read.runs.list({ taskId: task.id }));
+    const repair = fix ? { kind: fix.kind, attempt: fix.attempt, ...(fix.kind === "feedback" ? { refs: fix.refs } : {}), ...(fix.kind === "review-agent" ? { round: fix.round, rounds: fix.rounds } : {}) } : undefined;
+    // Mehrere Repos (Entscheidung 0039, Baustein B): ein PR je gepushtem Repo, in `pr-groups.json` zur Gruppe verbunden
+    const pushes = input.result?.pushes;
+    if (pushes !== undefined && pushes.length > 0 && this.deps.pullRequests.openGroupFor && this.deps.repos) {
+      const repos = await this.deps.repos.claimRepos(project).catch(() => []);
+      const ids = new Set<string>();
+      for (const p of pushes) {
+        if (p.branch !== expectedBranch) throw new ApiError(400, "invalid_request", `result.pushes.branch muss ${expectedBranch} sein (${p.repoId})`);
+        if (!repos.some((r) => r.id === p.repoId)) throw new ApiError(400, "invalid_request", `result.pushes: unbekanntes Repo ${p.repoId}`);
+        if (ids.has(p.repoId)) throw new ApiError(400, "invalid_request", `result.pushes: Repo ${p.repoId} doppelt`);
+        ids.add(p.repoId);
+      }
+      return this.deps.pullRequests.openGroupFor({
+        project,
+        task,
+        plan,
+        previous,
+        pushes,
+        repos,
+        summary: input.result?.summary,
+        ...(repair ? { repair } : {}),
+      });
+    }
     return this.deps.pullRequests.openFor({
       project,
       task,
@@ -1079,7 +1112,7 @@ export class WorkerService {
       files: input.result?.files ?? [],
       warnings: input.result?.warnings ?? [],
       summary: input.result?.summary,
-      ...(fix ? { repair: { kind: fix.kind, attempt: fix.attempt, ...(fix.kind === "feedback" ? { refs: fix.refs } : {}), ...(fix.kind === "review-agent" ? { round: fix.round, rounds: fix.rounds } : {}) } } : {}),
+      ...(repair ? { repair } : {}),
     });
   }
 

@@ -53,6 +53,7 @@ import { AgentStore, defaultAgent } from "./agents.js";
 import { SecretsVault } from "./secrets-vault.js";
 import { McpStore } from "./mcp-servers.js";
 import { ReposStore } from "./project-repos.js";
+import { PrGroupStore } from "./pr-groups.js";
 import { McpRuns, McpTests } from "./mcp-runs.js";
 import { quineHostsOf } from "./mcp-network.js";
 import { NotificationStore } from "./notification-store.js";
@@ -226,6 +227,8 @@ export interface Quine {
   autoMerge: AutoMerge;
   /** Reiter „Änderungen“ der Aufgabenseite: Diff, Befunde, CI */
   changes: ReviewChanges;
+  /** PR-Gruppen je Aufgabe (Entscheidung 0039, Baustein B): `<dataDir>/projects/<id>/pr-groups.json` */
+  prGroups: PrGroupStore;
   /** Build-Commit dieses Servers (`QUINE_BUILD_SHA` oder `git rev-parse`), beim Start berechnet; `undefined` = unbekannt */
   buildSha: string | undefined;
   /** Hinweis auf neue Version (Vergleich mit main des Quine-Repos, höchstens alle 15 min) */
@@ -520,7 +523,8 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   const ticketKinds = new TicketKinds({ settings, trackers, projectOf: (id) => storage.projects.get(id), audit, cache: new CapabilityCache({ log }), dataDir: config.dataDir, now, log });
   const branchNames = new BranchNames({ settings, dataDir: config.dataDir, log, kindOf: (id) => ticketKinds.kindOf(id) });
   const staleBranch = new StaleBranch({ ci, settings, dataDir: config.dataDir, log, now });
-  const pullRequests = new PullRequests({ uow, workflow, scm, config, log, reportError: (error, source) => reportError(error, source), ci, review, conflicts, stale: staleBranch, stats: reviewStats });
+  const prGroups = new PrGroupStore({ dataDir: config.dataDir, log });
+  const pullRequests = new PullRequests({ uow, workflow, scm, config, log, reportError: (error, source) => reportError(error, source), ci, review, conflicts, stale: staleBranch, stats: reviewStats, prGroups });
   // `decisions.record`/`decisions.path` je Projekt: gehen im claim an den Worker (Entscheidung 0021, Baustein B)
   const decisionsRecordDef = REGISTRY.find((e): e is BoolSettingDef => e.key === "decisions.record" && e.type === "bool");
   const decisionsPathDef = REGISTRY.find((e): e is StringSettingDef => e.key === "decisions.path" && e.type === "string");
@@ -666,6 +670,8 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     audit,
   });
   pullRequests.setAutoMerge(autoMerge);
+  // PR-Gruppe angehalten (Entscheidung 0039, Baustein B): „braucht dich“ als Benachrichtigung (Ereignis „bereit zum Merge/Mensch nötig“, je Grund einmal)
+  pullRequests.setGroupStopped((task, project, reason) => void notifications.readyToMerge(task, project, `gruppe-angehalten:${reason}`, reason));
   // Sicherungs-Branches quine-wip/* aufräumen (Entscheidung 0031): einmal kurz nach dem Start, dann alle 24 Stunden; nie blockierend
   const wipCleanup = new WipCleanup({ uow, settings, scm, now, log, reportError: (error, source) => reportError(error, source) });
   const runWipCleanup = (): void => void wipCleanup.run().catch((error: unknown) => reportError(error, "wip-cleanup"));
@@ -769,7 +775,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   const planEarly = (projectId: string): boolean => (planEarlyDef ? settings.resolve(planEarlyDef, projectId).value : false);
   // Ticket-Logins an Benutzer binden (Entscheidung 0038, Baustein C): nur mit wirksamem auth-Plugin
   const identities = auth && storage.auth ? new TicketIdentities({ store: storage.auth, access, log, ...(options.ticketIdentityProviders ? { providers: options.ticketIdentityProviders } : {}) }) : undefined;
-  const intake = new Intake({ repos, settings, audit, ...(identities ? { identities } : {}), uow, tasks, workflow, planReviews, clarifications, cancelTask: (id, reason) => tasks.cancelTask(id, reason), trackers, bus, config, log, now, planEarly, ignoreLog, pauses: taskPauses, stats: reviewStats, reportError: (error, source) => reportError(error, source) });
+  const intake = new Intake({ repos, prGroups, settings, audit, ...(identities ? { identities } : {}), uow, tasks, workflow, planReviews, clarifications, cancelTask: (id, reason) => tasks.cancelTask(id, reason), trackers, bus, config, log, now, planEarly, ignoreLog, pauses: taskPauses, stats: reviewStats, reportError: (error, source) => reportError(error, source) });
   // Kosten-Zusammenfassung am Ende einer Aufgabe (Entscheidung 0035, Baustein B); `usage.ticketSummary` je Projekt
   const ticketSummaryDef = REGISTRY.find((e): e is ChoiceSettingDef => e.key === "usage.ticketSummary" && e.type === "choice");
   const usageSummary = new UsageSummary({
@@ -928,7 +934,8 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     planReviews,
     planVariants,
     autoMerge,
-    changes: new ReviewChanges({ storage: uow.read, scm, reviewAgent, patches, autoMerge, log }),
+    prGroups,
+    changes: new ReviewChanges({ storage: uow.read, scm, reviewAgent, patches, autoMerge, group: (task) => prGroups.refs(task), mergedRepos: async (task) => new Set((await prGroups.get(task))?.merged.map((m) => m.repoId) ?? []), mergeHooks: pullRequests.groupHooks(), log }),
     staleBranch,
     buildSha: serverSha,
     updateCheck,

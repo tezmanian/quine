@@ -32,6 +32,7 @@ import {
 import type { DependencyIgnoreLog, IgnoredEntry } from "./dependency-ignore-log.js";
 import { ApiError } from "./errors.js";
 import { latestPullRequest, pullRequestTitle } from "./pull-requests.js";
+import { orderMembers, type PrGroupStore } from "./pr-groups.js";
 import { IN_PROGRESS } from "./scheduler.js";
 import type { TaskService } from "./task-service.js";
 import type { TaskPauseStore } from "./task-pause.js";
@@ -258,6 +259,8 @@ export interface IntakeDeps {
   pauses?: Pick<TaskPauseStore, "get">;
   /** Bewertungen der Planprüfung (Entscheidung 0029, Baustein C) für den Plan-Kommentar; ohne: keine */
   planReviews?: Pick<PlanReviews, "viewOf">;
+  /** PR-Gruppen (Entscheidung 0039, Baustein B): das Ticket verlinkt alle PRs; ohne: nur der PR des Laufs */
+  prGroups?: Pick<PrGroupStore, "get">;
   /** Weitere Repos je Projekt (Entscheidung 0039): der Plan-Kommentar zeigt die Repos als Abschnitte; ohne: wie bei einem Repo */
   repos?: Pick<ReposStore, "claimRepos">;
   /** Klärung im Ticket (Entscheidung 0034, Baustein A): Antworten im Ticket auswerten; ohne: keine Rückfragen im Ticket */
@@ -1467,7 +1470,11 @@ export class Intake {
     const read = this.deps.uow.read;
     if (status === "in-review") {
       const pr = latestPullRequest(await read.runs.list({ taskId: task.id }));
-      if (pr) this.once(state, `link:${task.id}:${pr.url}`, { taskId: task.id, kind: "link", value: pr.url, title: pullRequestTitle(task.title) });
+      const group = await this.deps.prGroups?.get(task);
+      if (group !== undefined && group.members.length > 1) {
+        // PR-Gruppe (Entscheidung 0039, Baustein B): das Ticket nennt alle PRs, je einen Link mit dem Repo im Titel
+        for (const m of orderMembers(group.members)) this.once(state, `link:${task.id}:${m.url}`, { taskId: task.id, kind: "link", value: m.url, title: `${pullRequestTitle(task.title)} (${m.repoId})` });
+      } else if (pr) this.once(state, `link:${task.id}:${pr.url}`, { taskId: task.id, kind: "link", value: pr.url, title: pullRequestTitle(task.title) });
     }
     if ((status === "failed" || status === "cancelled") && tracker !== undefined && supportsLabelDecision(tracker)) {
       // Einmal je Ende: `updatedAt` ist der Zeitpunkt des Statuswechsels, ein zweites Ende hat einen anderen.
