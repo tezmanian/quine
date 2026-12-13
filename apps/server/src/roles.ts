@@ -59,7 +59,7 @@ export const RIGHTS = {
   "project.configure": { min: "maintainer", scope: "project" },
   "audit.view": { min: "maintainer", scope: "project" },
   "members.manage": { min: "maintainer", scope: "project", grantCeiling: "maintainer" },
-  "pr.merge": { min: "maintainer", scope: "project", reserved: true },
+  "pr.merge": { min: "maintainer", scope: "project" },
   "agents.configure": { min: "maintainer", scope: "project", reserved: true },
   "secrets.write": { min: "maintainer", scope: "project", reserved: true },
   // Admin
@@ -112,6 +112,7 @@ export const ROUTE_RIGHTS: Readonly<Record<string, Right | "public">> = {
   "GET /api/tasks/:id": "view",
   "GET /api/tasks/:id/plans": "view",
   "GET /api/tasks/:id/runs": "view",
+  "GET /api/tasks/:id/changes": "view",
   "GET /api/plans": "view",
   "GET /api/plans/:id": "view",
   "GET /api/plans/:id/reviews": "view",
@@ -135,6 +136,7 @@ export const ROUTE_RIGHTS: Readonly<Record<string, Right | "public">> = {
   "GET /api/projects/:id/usage": "view",
   "GET /api/projects/:id/stage-stats": "view",
   "GET /api/plugins": "settings.view",
+  // Auch `GET /api/plugins/<name>/history` (Verlauf aus dem Audit-Log): der Handler verlangt zusätzlich admin
   "GET /api/plugins/*": "settings.view",
   // Hinweis auf neue Version: nur admin (löst höchstens alle 15 min einen Abruf beim SCM aus)
   "GET /api/system/version": "settings.manage",
@@ -150,6 +152,7 @@ export const ROUTE_RIGHTS: Readonly<Record<string, Right | "public">> = {
   "POST /api/tasks/:id/cancel": "task.manage",
   "POST /api/tasks/:id/retry": "task.manage",
   "POST /api/tasks/:id/request-changes": "task.manage",
+  "POST /api/tasks/:id/merge": "pr.merge",
   "POST /api/tasks/:id/start": "task.manage",
   "POST /api/tasks/:id/pause": "task.manage",
   "POST /api/tasks/:id/resume": "task.manage",
@@ -321,6 +324,7 @@ export const UI_ACTIONS = {
   pauseTask: ["POST /api/tasks/:id/pause", "POST /api/tasks/:id/resume"],
   archiveTask: ["POST /api/tasks/:id/archive", "POST /api/tasks/:id/unarchive", "POST /api/tasks/archive", "POST /api/tasks/unarchive"],
   requestChanges: ["POST /api/tasks/:id/request-changes"],
+  mergePullRequest: ["POST /api/tasks/:id/merge"],
   manageProjects: ["POST /api/projects", "PATCH /api/projects/:id", "PATCH /api/projects/:id/settings", "POST /api/projects/:id/branch-preview"],
   manageMembers: ["PUT /api/projects/:id/members/:userId", "DELETE /api/projects/:id/members/:userId"],
   configurePlugins: ["PUT /api/plugins/*", "POST /api/plugins/@quine/plugin-auth-local/first-admin"],

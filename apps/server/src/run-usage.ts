@@ -409,3 +409,24 @@ export const USAGE_WINDOW_DAYS = 30;
 export function windowStart(now: Date, days = USAGE_WINDOW_DAYS): string {
   return new Date(now.getTime() - (days - 1) * 86_400_000).toISOString().slice(0, 10);
 }
+
+/** Sortierte, eindeutige Modellnamen eines Eintrags (leer ohne Modellangabe) */
+export function modelNames(entry: Pick<RunUsageEntry, "models">): string[] {
+  return [...new Set((entry.models ?? []).map((m) => m.model))].sort((a, b) => a.localeCompare(b));
+}
+
+/**
+ * Modell des jüngsten Laufs mit Modellangabe im Fenster (Tage `JJJJ-MM-TT`, UTC); bei mehreren Modellen im Lauf das mit den meisten
+ * Tokens (bei Gleichstand der Name alphabetisch). `at` ist der Zeitpunkt dieses Laufs. Ohne passenden Lauf: `undefined`.
+ */
+export function lastModelOf(runs: readonly Pick<RunUsageEntry, "at" | "models">[], range: { from?: string; to?: string } = {}): { model: string; at: string } | undefined {
+  let best: { model: string; at: string } | undefined;
+  for (const r of runs) {
+    if ((range.from !== undefined && dayOf(r.at) < range.from) || (range.to !== undefined && dayOf(r.at) > range.to)) continue;
+    const models = r.models ?? [];
+    if (models.length === 0 || (best !== undefined && r.at <= best.at)) continue;
+    const top = [...models].sort((a, b) => modelTokens(b) - modelTokens(a) || a.model.localeCompare(b.model))[0] as UsageModel;
+    best = { model: top.model, at: r.at };
+  }
+  return best;
+}
