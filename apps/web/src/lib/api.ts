@@ -5,7 +5,7 @@ import type { SkillDetailView, SkillFilesView, SkillPreview, SkillSummary } from
 import type { MainRedAlert } from "./auto-merge";
 import type { ApiTokenView, CreatedApiToken } from "./api-tokens";
 import type { SavedView, ViewScope as SavedViewScope } from "./saved-views";
-import type { AuditPageView, MeView, Plan, ProviderInfo, SessionResult, StartLoginResult, UserName, UserView, UserRoleName, PluginConfigView, PluginHistoryEntry, PluginSummary, Project, Run, RunHistory, RunReview, RunView, PlanReviewView, ProjectSettingsView, FlakyTestEntry, ProjectUsageView, StageStatsView, ReviewStatsOverview, VersionInfo, LearningOverview, AgentHistoryEntry, SettingsView, TaskView, ClarificationView, OneTimePasswordResult, AgentDefaultsView, AgentFields, AgentRoleId, AgentsView, ProjectAgentEntry, AgentField, WorkerAssignment, QueueView, MemberView, MemberHistoryEntry, ProjectRoleName, CockpitView, McpServerView, McpServersView, McpTestView, SecretMeta, SecretsView, SystemPauseView, WorkerMetrics, ChangesView } from "./types";
+import type { AuditPageView, MeView, Plan, ProviderInfo, SessionResult, StartLoginResult, UserName, UserView, UserRoleName, PluginConfigView, PluginHistoryEntry, PluginSummary, Project, Run, RunHistory, RunReview, RunView, PlanReviewView, ProjectSettingsView, FlakyTestEntry, ProjectUsageView, StageStatsView, ProjectQualityView, ReviewStatsOverview, VersionInfo, LearningOverview, AgentHistoryEntry, SettingsView, TaskView, ClarificationView, OneTimePasswordResult, AgentDefaultsView, AgentFields, AgentRoleId, AgentsView, ProjectAgentEntry, AgentField, WorkerAssignment, QueueView, MemberView, MemberHistoryEntry, ProjectRoleName, CockpitView, McpServerView, McpServersView, McpTestView, SecretMeta, SecretsView, SystemPauseView, WorkerMetrics, ChangesView } from "./types";
 
 import type { NotificationTargetView, NotificationTestResult, NotificationsView } from "./notifications";
 
@@ -119,6 +119,7 @@ export const getProjectUsage = (id: string, range: { from?: string; to?: string 
   return serverFetch(`/api/projects/${enc(id)}/usage${q.size > 0 ? `?${q}` : ""}`);
 };
 /** Statistik je Stufe der letzten `days` Tage (gleitendes Fenster) */
+export const getProjectQuality = (id: string): Promise<ProjectQualityView> => serverFetch(`/api/projects/${enc(id)}/quality`);
 export const getProjectStageStats = (id: string, days: number): Promise<StageStatsView> => serverFetch(`/api/projects/${enc(id)}/stage-stats?days=${days}`);
 /** Registerwerte (`null` setzt zurück) und Projektfelder in einem Aufruf; der Server schreibt alles oder nichts. */
 export const patchProjectSettings = (id: string, body: Record<string, unknown>): Promise<ProjectSettingsView> =>

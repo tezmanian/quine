@@ -1,0 +1,22 @@
+{
+  "preview": {
+    "title": "Vorschau",
+    "summary": "({count} Seiten)",
+    "loading": "Vorschau wird geladen …",
+    "loadFailed": "Die Vorschau konnte nicht geladen werden.",
+    "deleted": "Vorschau-Bilder gehören zu den Artefakten und sind mit ihnen gelöscht (Aufbewahrung).",
+    "empty": "Für diesen Lauf gibt es keine Bilder.",
+    "failedAll": "Es konnten keine Bilder erstellt werden.",
+    "partial": "Nicht alle Bilder konnten erstellt werden.",
+    "baselineUnavailable": "Der Vergleich mit main war nicht möglich: Es gibt nur Bilder des neuen Stands.",
+    "desktop": "Desktop",
+    "narrow": "Schmal",
+    "before": "Vorher (main)",
+    "after": "Nachher",
+    "failed": "Kein Bild: {note}",
+    "failedNoNote": "Kein Bild.",
+    "alt": "Seite {route}, {viewport}, {side}",
+    "notices": "Hinweise",
+    "disclaimer": "Bilder können Inhalte der App zeigen, die Quine nicht als Geheimnis erkennt."
+  }
+}

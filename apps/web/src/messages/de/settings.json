@@ -187,7 +187,7 @@
       },
       "tickets": {
         "title": "Tickets",
-        "description": "Was Quine am Ticket im Ticketsystem selbst setzt (z. B. den Typ)."
+        "description": "Was Quine am Ticket im Ticketsystem selbst setzt: den Typ und den nativen Status (z. B. GitHub: Todo, In progress, In review, Done)."
       },
       "review": {
         "title": "Review durch den Agenten",
@@ -216,6 +216,10 @@
       "artifacts": {
         "title": "Artefakte",
         "description": "Dateien, die ein Lauf erzeugt (z. B. Playwright-Berichte, Screenshots, Coverage): Der Worker sammelt sie nach den Prüfungen aus dem Klon und lädt sie zum Server hoch. Download nur als Datei oder ZIP, nie inline. Aufbewahrung wie der Verlauf."
+      },
+      "preview": {
+        "title": "Vorschau je PR",
+        "description": "Bei Änderungen an einer Web-Oberfläche startet der Worker den gebauten Stand kurz in der Sandbox (nur lokal, ohne Secrets, ohne Netz nach außen) und hängt Screenshots der betroffenen Seiten an die Aufgabe. Standard: aus. Screenshots können Geheimnisse zeigen, die Quine nicht kennt."
       },
       "prompts": {
         "title": "Prompts",
@@ -248,6 +252,10 @@
       "scm": {
         "title": "Branches",
         "description": "Wie Quine die Branches seiner Pull Requests benennt (Vorlage mit LiquidJS)."
+      },
+      "quality": {
+        "title": "Qualitäts-Scorecard",
+        "description": "Zusätzliche Prüfungen je Pull Request (Abdeckung, Warnungen, Bundle-Größe, Abhängigkeiten, Doku) mit Ampel am PR und Gesundheitswert je Projekt. Standard: aus. Stufe block sperrt den Auto-Merge."
       }
     },
     "title": "Einstellungen",
@@ -566,6 +574,14 @@
         "off": "Aus"
       }
     },
+    "tickets_syncStatus": {
+      "label": "Ticket-Status abgleichen",
+      "description": "An: Quine setzt den nativen Status des Tickets passend zur Aufgabe (Todo bei Planung und Freigabe, In progress beim Bau und bei Reparaturen, In review bei offenem Pull Request, Done nach dem Merge), nur vorwärts und nie, wenn ein Mensch das Ticket schon auf Done, Not planned oder Duplicate gesetzt hat. Abgelehnte und abgebrochene Aufgaben ändern den Status nicht. Fehlt die Funktion im Repo, bleibt es still aus. Aus (Standard): Quine fasst den Status nicht an.",
+      "options": {
+        "on": "An",
+        "off": "Aus"
+      }
+    },
     "learning_mode": {
       "label": "Projektwissen (Learnings)",
       "description": "Aus: Quine sammelt nichts, macht keine Vorschläge und nutzt keine Learnings. Vorschläge per Pull Request (Standard): Quine sammelt Rohdaten, verdichtet sie in einem Lernlauf (nur lesend) und schlägt neue Regeln als Pull Request für .quine/learnings.md vor; der Pull Request wird nie automatisch gemergt. Nur nutzen: Quine nutzt die vorhandene Datei .quine/learnings.md aus dem Standard-Branch in den Prompts und macht keine Vorschläge (Rohdaten werden weiter gesammelt, damit ein späteres Umschalten nicht bei null beginnt).",
@@ -589,8 +605,7 @@
     },
     "mcp_write": {
       "label": "MCP: schreibende Werkzeuge erlauben",
-      "description": "An: MCP-Werkzeuge dürfen auch ändern, nicht nur lesen. Noch ohne Wirkung: Schreibende Werkzeuge kommen erst mit Baustein B der Entscheidung 0032. Aus (Standard): nur lesen.",
-      "notYetEffective": "Schreibende MCP-Werkzeuge gibt es erst mit Baustein B der Entscheidung 0032."
+      "description": "An: MCP-Werkzeuge dürfen auch ändern (Aufgaben pausieren, abbrechen, archivieren, Pläne freigeben oder ablehnen, Projekteinstellungen setzen), nicht nur lesen; nie Merge und Push. Es gelten die Rechte des Benutzers und die Höchstrolle des Tokens. Aus (Standard): nur lesen."
     },
     "scm_branchTemplate": {
       "label": "Vorlage für Branch-Namen",
@@ -600,6 +615,110 @@
       "example": "Vorschau mit Beispiel-Ticket: {branch}",
       "error": "Vorlage ungültig: {error}",
       "unavailable": "Die Vorschau ist gerade nicht erreichbar; gespeichert wird trotzdem serverseitig geprüft."
+    },
+    "preview_enabled": {
+      "label": "Vorschau je PR",
+      "description": "An: Ändert ein Lauf Dateien, die zu einer Route passen, startet der Worker nach Bau und Prüfungen den App-Server in der Sandbox und macht Screenshots (Desktop und schmal). Standard: aus."
+    },
+    "preview_command": {
+      "label": "Startbefehl der Vorschau",
+      "description": "Shell-Befehl, der die App startet, z. B. pnpm --filter web start. Läuft nur in der Sandbox, ohne Zugangsdaten und ohne Netz nach außen; die App muss auf 127.0.0.1 am eingestellten Port lauschen. Nur wer Projekteinstellungen ändern darf, kann ihn setzen."
+    },
+    "preview_port": {
+      "label": "Port der Vorschau",
+      "description": "Port, auf dem die App in der Sandbox lauscht (nur lokal, es wird nichts veröffentlicht)."
+    },
+    "preview_routes": {
+      "label": "Routen der Vorschau",
+      "description": "Eine Zeile je Eintrag (höchstens 30): ein Pfad wie /settings (immer fotografiert, sobald Web-Dateien geändert sind) oder eine Zuordnung Datei-Muster => /pfad, /pfad2, z. B. apps/web/src/app/settings/** => /settings. Pfade beginnen mit /; keine Hosts, kein .."
+    },
+    "preview_timeoutMinutes": {
+      "label": "Zeitgrenze der Vorschau (Minuten)",
+      "description": "Gesamtdauer für Start, Screenshots und ggf. den Vergleichsstand von main. Danach beendet der Worker den Server; der Lauf ist davon nicht betroffen."
+    },
+    "preview_baseline": {
+      "label": "Vorher/nachher gegen main",
+      "description": "An: Der Worker baut und startet zusätzlich den Stand von main und fotografiert dieselben Routen, damit vorher und nachher nebeneinander stehen. Verlängert die Laufzeit; Fehler dort ergeben nur einen Hinweis."
+    },
+    "preview_loginSecret": {
+      "label": "Test-Konto der Vorschau (Tresor-Eintrag)",
+      "description": "Name eines Eintrags PREVIEW_* im Tresor des Projekts (nicht global) mit dem Wert Benutzer:Passwort. Der Browser meldet sich damit per HTTP Basic an. Nur ein Konto mit minimalen Rechten verwenden; leer = keine Anmeldung."
+    },
+    "quality_scorecard": {
+      "label": "Qualitäts-Scorecard",
+      "description": "Der Worker misst nach dem Bau in der Sandbox die unten gewählten Prüfungen und meldet die Werte an den Server. Der Server vergleicht sie mit dem Stand des Standard-Branches, zeigt eine Ampel am Pull Request und an der Aufgabe und führt einen Gesundheitswert je Projekt. Standard: aus; dann läuft nichts."
+    },
+    "quality_coverage_level": {
+      "label": "Abdeckung: Stufe",
+      "description": "Wirkung einer roten Abdeckungsprüfung (Abdeckung gesunken). Ohne vorhandenen Bericht (coverage/coverage-summary.json oder lcov.info) wird die Prüfung übersprungen. info und warn blockieren nie, block sperrt den Merge.",
+      "options": {
+        "info": "Hinweis",
+        "warn": "Warnung",
+        "block": "Blockiert den Merge"
+      }
+    },
+    "quality_coverage_tolerance": {
+      "label": "Abdeckung: Toleranz (Zehntelprozentpunkte)",
+      "description": "Um so viele Zehntelprozentpunkte darf die Abdeckung gegenüber dem Standard-Branch sinken, ohne dass die Prüfung rot wird (10 = 1,0 Prozentpunkte)."
+    },
+    "quality_lint_level": {
+      "label": "Lint/Typ-Warnungen: Stufe",
+      "description": "Wirkung einer roten Prüfung auf neue Lint- oder Typ-Warnungen (mehr Warnungen als im Standard-Branch).",
+      "options": {
+        "info": "Hinweis",
+        "warn": "Warnung",
+        "block": "Blockiert den Merge"
+      }
+    },
+    "quality_lint_command": {
+      "label": "Lint/Typ-Warnungen: Befehl",
+      "description": "Shell-Befehl, dessen Ausgabe nach Zeilen mit „warning“ oder „error TS“ durchsucht wird, z. B. pnpm -r typecheck 2>&1. Leer = Prüfung übersprungen. Läuft nur in der Sandbox, ohne Zugangsdaten. Nur wer Projekteinstellungen ändern darf, kann ihn setzen."
+    },
+    "quality_bundle_level": {
+      "label": "Bundle-Größe: Stufe",
+      "description": "Wirkung einer roten Prüfung auf die Größe gebauter Dateien.",
+      "options": {
+        "info": "Hinweis",
+        "warn": "Warnung",
+        "block": "Blockiert den Merge"
+      }
+    },
+    "quality_bundle_command": {
+      "label": "Bundle-Größe: Befehl",
+      "description": "Optionaler Shell-Befehl, der die Dateien erzeugt (z. B. pnpm --filter web build). Leer = die Dateien müssen schon vorhanden sein. Läuft nur in der Sandbox, ohne Zugangsdaten."
+    },
+    "quality_bundle_paths": {
+      "label": "Bundle-Größe: Dateien",
+      "description": "Glob-Muster relativ zum Repo, eine Zeile je Muster (höchstens 20), deren Dateigrößen summiert werden, z. B. apps/web/.next/static/**. Leer = Prüfung übersprungen."
+    },
+    "quality_bundle_maxGrowthPercent": {
+      "label": "Bundle-Größe: erlaubtes Wachstum (%)",
+      "description": "Um so viel Prozent darf die Summe gegenüber dem Standard-Branch wachsen, ohne dass die Prüfung rot wird."
+    },
+    "quality_audit_level": {
+      "label": "Sicherheits-Scan: Stufe",
+      "description": "Wirkung einer roten Prüfung auf neue Sicherheitsbefunde in den Abhängigkeiten (nur Befunde, die im Standard-Branch noch nicht stehen). Ist das Netz der Sandbox gesperrt, wird die Prüfung übersprungen.",
+      "options": {
+        "info": "Hinweis",
+        "warn": "Warnung",
+        "block": "Blockiert den Merge"
+      }
+    },
+    "quality_audit_command": {
+      "label": "Sicherheits-Scan: Befehl",
+      "description": "Shell-Befehl mit JSON-Ausgabe im Format von pnpm audit --json. Leer = Prüfung übersprungen. Läuft nur in der Sandbox, ohne Zugangsdaten."
+    },
+    "quality_docs_level": {
+      "label": "Doku: Stufe",
+      "description": "Heuristik: Wurden Pakete unter apps/ oder packages/ geändert, aber weder SPEC.md noch ARCHITECTURE.md, ist die Prüfung rot. Es gibt Fehlalarme (Refactoring), deshalb höchstens warn.",
+      "options": {
+        "info": "Hinweis",
+        "warn": "Warnung"
+      }
+    },
+    "quality_timeoutMinutes": {
+      "label": "Zeitgrenze je Prüfung (Minuten)",
+      "description": "Dauert eine Prüfung länger, gilt sie als rot. Der Auto-Merge wartet nach dem Lauf nur diese Zeit (plus Puffer) auf ein fehlendes Ergebnis."
     }
   }
 }

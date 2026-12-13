@@ -48,6 +48,9 @@ function fakeProvider(over: Record<string, unknown> = {}) {
     async listNativeStatuses() {
       return [{ name: "Done", category: "done" }];
     },
+    async getNativeStatus() {
+      return { name: "Todo", category: "todo" };
+    },
     async setNativeStatus(i: string, n: string) {
       calls.push(`status ${i} ${n}`);
     },
@@ -60,7 +63,7 @@ describe("Type-Guard", () => {
   it("alle Methoden", () => {
     const ext = trackerExtensions(fakeProvider());
     expect(ext).toBeDefined();
-    expect(Object.keys(ext ?? {}).sort()).toEqual(["addBlocker", "addSubIssue", "capabilities", "createIssue", "listIssueTypes", "listNativeStatuses", "setIssueType", "setNativeStatus"]);
+    expect(Object.keys(ext ?? {}).sort()).toEqual(["addBlocker", "addSubIssue", "capabilities", "createIssue", "getNativeStatus", "listIssueTypes", "listNativeStatuses", "setIssueType", "setNativeStatus"]);
   });
   it("einzelne Methode, an den Provider gebunden", async () => {
     class P {
@@ -232,6 +235,13 @@ describe("auditedTrackerExtensions", () => {
     expect((await tracker.listIssueTypes("a/b")).status).toBe("unsupported");
     expect(p.calls).toEqual([]);
     expect(await entries()).toEqual([]);
+  });
+  it("getNativeStatus: liest ohne Eintrag, ohne Fähigkeit unsupported", async () => {
+    const { tracker, entries } = setup(fakeProvider());
+    expect(await tracker.getNativeStatus("a/b", "a/b#1")).toEqual({ status: "ok", value: { name: "Todo", category: "todo" } });
+    expect(await entries()).toEqual([]);
+    const off = setup(fakeProvider({ capabilities: async () => ({ ...ALL, nativeStatus: false }) }));
+    expect((await off.tracker.getNativeStatus("a/b", "a/b#1")).status).toBe("unsupported");
   });
   it("Tracker ohne Methoden ⇒ unsupported", async () => {
     const { tracker, entries } = setup({ id: "x" });

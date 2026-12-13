@@ -107,7 +107,7 @@ export function matchGlob(pattern: string, path: string): boolean {
 }
 
 /** Kann unter dem Ordner `dir` (Segmente) noch eine Datei zum Muster passen? Sonst wird er nicht betreten. */
-function couldMatchInside(pattern: string[], dir: string[]): boolean {
+export function couldMatchInside(pattern: string[], dir: string[]): boolean {
   const go = (i: number, j: number): boolean => {
     if (j === dir.length) return i < pattern.length; // das Muster verlangt noch etwas unterhalb
     if (i === pattern.length) return false;
@@ -137,6 +137,8 @@ export interface CollectInput {
   maxFiles: number;
   /** Bekannte Secrets: Dateien mit einem Wert (in einer Form) werden ausgelassen */
   secrets?: readonly NamedSecret[];
+  /** Vom Worker erzeugte Dateien (Vorschau-Bilder): zählen zuerst, haben also Vorrang vor Berichten aus dem Klon */
+  extraFiles?: readonly { path: string; data: Buffer }[];
   log?: Logger;
 }
 
@@ -158,7 +160,8 @@ export interface CollectResult {
 export async function collectArtifacts(input: CollectInput): Promise<CollectResult> {
   const result: CollectResult = { zip: undefined, files: 0, bytes: 0, omittedByLimit: 0, omittedBySecret: [], omittedOther: 0, notices: [] };
   const patterns = input.globs.filter((g) => validateGlob(g) === null);
-  if (patterns.length === 0) return result;
+  const extra = input.extraFiles ?? [];
+  if (patterns.length === 0 && extra.length === 0) return result;
   const root = await realpath(input.dir);
   const split = patterns.map((g) => g.split("/"));
 
@@ -187,17 +190,36 @@ export async function collectArtifacts(input: CollectInput): Promise<CollectResu
         if (split.some((p) => couldMatchInside(p, next))) await walk(next, depth + 1);
       } else if (entry.isFile()) {
         const path = next.join("/");
-        if (patterns.some((g) => matchGlob(g, path))) candidates.push(path);
+        // `preview/` gehört der Vorschau (der Server lehnt anderes dort ab): Dateien des Klons dort werden nie aufgenommen
+        if (patterns.some((g) => matchGlob(g, path)) && !path.startsWith("preview/")) candidates.push(path);
       }
     }
   };
-  await walk([], 0);
+  if (patterns.length > 0) await walk([], 0);
   if (truncated) result.notices.push("Artefakte: Der Klon hat zu viele Einträge, die Suche wurde abgebrochen");
 
   // 2. Prüfen und lesen (sortiert, bei Erreichen der Grenze ist Schluss: der Rest wird nur gezählt)
   candidates.sort();
   const taken: { path: string; data: Buffer }[] = [];
   let limitHit = false;
+  // Dateien des Workers zuerst (Vorrang): gleiche Prüfung von Pfad, Grenzen und Secrets wie bei Dateien aus dem Klon
+  for (const file of extra) {
+    if (!validArtifactPath(file.path)) {
+      result.omittedOther++;
+      continue;
+    }
+    if (taken.length >= input.maxFiles || result.bytes + file.data.length > input.maxBytes) {
+      result.omittedByLimit++;
+      continue;
+    }
+    const hit = input.secrets && input.secrets.length > 0 ? findSecret(file.data, input.secrets) : undefined;
+    if (hit !== undefined) {
+      result.omittedBySecret.push({ path: file.path, secret: hit });
+      continue;
+    }
+    taken.push(file);
+    result.bytes += file.data.length;
+  }
   for (const path of candidates) {
     if (limitHit) {
       result.omittedByLimit++;

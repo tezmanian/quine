@@ -1,0 +1,34 @@
+{
+  "quality": {
+    "title": "Qualitäts-Scorecard",
+    "description": "Prüfungen dieses Pull Requests im Vergleich zum Standard-Branch (alt → neu).",
+    "head": "Commit {sha}",
+    "health": "Gesundheitswert {value} %",
+    "noHealth": "Noch kein Gesundheitswert (alle Prüfungen übersprungen)",
+    "check": {
+      "coverage": "Testabdeckung",
+      "lint": "Lint-/Typ-Warnungen",
+      "bundle": "Bundle-Größe",
+      "audit": "Sicherheits-Scan",
+      "docs": "Doku angepasst"
+    },
+    "level": {
+      "info": "Hinweis",
+      "warn": "Warnung",
+      "block": "blockiert den Merge"
+    },
+    "status": {
+      "green": "grün",
+      "yellow": "rot (nur Warnung)",
+      "red": "rot",
+      "grey": "übersprungen"
+    },
+    "history": {
+      "title": "Qualität über 30 Tage",
+      "description": "Gesundheitswert: Anteil grüner Prüfungen der Qualitäts-Scorecard, je Tag.",
+      "current": "Aktuell: {value} %",
+      "empty": "Noch keine Messwerte.",
+      "chart": "Verlauf des Gesundheitswerts der letzten 30 Tage"
+    }
+  }
+}

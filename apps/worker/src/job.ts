@@ -6,10 +6,12 @@ import type { WorkerConfig } from "./config.js";
 import { MAX_CHANGED_FILES, SAFE_GIT, changedFiles, parsePorcelainZ } from "./git-status.js";
 import { createPatch, type GitBufferRunner } from "./patch.js";
 import { DEFAULT_ARTIFACT_MAX_BYTES, MAX_ARTIFACT_FILES, collectArtifacts } from "./artifacts.js";
+import { isPng, PREVIEW_MANIFEST, changedForPreview, resolveRoutes, runPreview, type PreviewSettings } from "./preview.js";
 import { Heartbeat, estimateLockMs } from "./heartbeat.js";
 import { lastLines, runChecks, type ChecksRun } from "./checks.js";
+import { runScorecard, type Measure, type QualitySettings } from "./scorecard.js";
 import { runSetup } from "./setup.js";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkUnits, isMultiRepo, repoPath, reposToPrepare, setupUnits, supportsMultiRepoMounts, type CheckUnit, type RepoInfo } from "./workspace-repos.js";
@@ -21,7 +23,7 @@ import { COLLECTION_REF, DEFAULT_SKILLS_PATHS, SKILLS_REF, planSources, resolveS
 import { detectE2e } from "./e2e.js";
 import { LEARNINGS_PATH, MAX_LEARNINGS_BYTES, parseLearnings, type LearningRule } from "./learnings.js";
 import { proposeLearnings } from "./learnings-push.js";
-import { ANSWERS_FILE, LEARNINGS_RESULT_FILE, MAX_ANSWERS_BYTES, answererPrompt, learnerPrompt, MAX_CHECKED_NOTE, MAX_REPO_PROMPT_BYTES, NEEDS_PLAN_FILE, PLAN_FILE, PLAN_REVIEW_FILE, PROMPTS_DIR, QUESTIONS_FILE, REVIEW_FILE, checklistProblem, checksFixPrompt, conflictPrompt, criticAssignment, neutralizeData, planReviewReport, planReviewSchema, planSchema, promptFor, reviewReport, reviewSchema, repoPromptPath, unknownChecklistKeys, type PlanResult, type PromptRole, type RoleParts, type SetupState } from "./prompts.js";
+import { ANSWERS_FILE, LEARNINGS_RESULT_FILE, MAX_ANSWERS_BYTES, answererPrompt, learnerPrompt, MAX_CHECKED_NOTE, MAX_REPO_PROMPT_BYTES, NEEDS_PLAN_FILE, PLAN_FILE, PLAN_REVIEW_FILE, PROMPTS_DIR, QUESTIONS_FILE, REVIEW_FILE, checklistProblem, checksFixPrompt, conflictPrompt, criticAssignment, neutralizeData, planReviewReport, planReviewSchema, planSchema, promptFor, reviewReport, reviewSchema, repoPromptPath, unknownChecklistKeys, type PlanResult, type PromptRole, type ReviewPreviewInfo, type RoleParts, type SetupState } from "./prompts.js";
 import { finishMerge, startMerge, type MergeEnv, type MergeStart } from "./merge.js";
 import { PushError, PushRejectedError, SAFE_GIT_ARGS, assertCloneConfig, baseGitEnv, commitAndPush, runGit, scrubSecrets, type GitRunner } from "./push.js";
 import { allowlistWithSkipped, describeServers, describeSkipped, isNonPublicHost, secretsOfServers, toAgentServers, type ResolvedMcpServer } from "./mcp-run.js";
@@ -41,8 +43,15 @@ export type JobOutcome =
   /** Das Ergebnis ließ sich nicht melden (Server nicht erreichbar); die Sperre läuft aus und der Job wird neu vergeben */
   | { kind: "unreported"; error: string | undefined };
 
+/** Nach der Messung der Merge-Basis stand der Klon nicht mehr auf dem Kopf; der Lauf muss scheitern, statt einen falschen Stand zu pushen */
+class BaselineRestoreError extends Error {
+  constructor() {
+    super("Scorecard: Der Kopf konnte nach der Messung der Basis nicht wiederhergestellt werden");
+  }
+}
+
 export interface JobDeps {
-  api: Pick<ServerApi, "events" | "heartbeat" | "complete" | "fail" | "patch"> & Partial<Pick<ServerApi, "reportSkills" | "mcpServers" | "fetchSkill" | "artifacts">>;
+  api: Pick<ServerApi, "events" | "heartbeat" | "complete" | "fail" | "patch"> & Partial<Pick<ServerApi, "reportSkills" | "mcpServers" | "fetchSkill" | "artifacts" | "previewLogin" | "previewImages" | "scorecard">>;
   agent: AgentAdapter;
   sandbox: SandboxProvider;
   config: Pick<WorkerConfig, "eventRetries" | "eventRetryDelayMs" | "heartbeatMs" | "model" | "effort" | "gitAuthorName" | "gitAuthorEmail" | "patchMaxBytes"> & Partial<Pick<WorkerConfig, "artifactMaxBytes">>;
@@ -91,6 +100,10 @@ export interface JobDeps {
   skillPaths?: () => string[];
   /** `artifacts.paths` des Projekts (nur build); ohne Angabe oder ohne Muster wird nichts gesammelt */
   artifactGlobs?: () => { globs: string[]; error?: string };
+  /** `preview.*` des Projekts (nur build); ohne Angabe: aus; wird beim Speichern der Artefakte gelesen */
+  preview?: () => PreviewSettings;
+  /** `quality.*` des Projekts (nur build); ohne Angabe oder aus läuft keine Scorecard */
+  quality?: () => QualitySettings;
   /** Ordner für die Host-Klone weiterer Repos (Entscheidung 0039), Standard: Temp-Ordner. Muss unter `writableMountRoots` des Sandbox-Plugins liegen. */
   extraReposDir?: string;
 }
@@ -187,6 +200,10 @@ export class JobRun {
   private auth: Record<string, string> = {};
   /** Zugangsdaten der weiteren Repos (nur für den Klon auf dem Host; nie in den Container, nie ins Log) */
   private extraAuth: Record<string, string>[] = [];
+  /** Test-Konto der Vorschau (nur zum Entschärfen von Log und Dateien) */
+  private previewSecrets: NamedSecret[] = [];
+  /** Vorschau für den Prompt des Reviewers (Routen, Pfade der Bilder im Klon) */
+  private reviewPreview: ReviewPreviewInfo | undefined;
   /** Repos des Projekts bei Mehr-Repo-Projekten (Entscheidung 0039); sonst `undefined` und alles wie bisher */
   private repos: readonly RepoInfo[] | undefined;
   /** Host-Klone der weiteren Repos: Repo-ID → Ordner; `extraRoot` ist ihr gemeinsamer Ordner (wird am Ende gelöscht) */
@@ -367,6 +384,7 @@ export class JobRun {
         // Vorbereitung nach Klon, Checkout, Merge und Wiederherstellung, vor dem Agent; läuft nur, wenn der Agent läuft
         const setup = agentRuns ? await this.prepareSandbox(ws) : "none";
         if (agentRuns && phase === "review") await this.runReviewTestsStep(ws, setup);
+        if (agentRuns && phase === "review") await this.prepareReviewPreview(ws);
         // e2e-Erkennung nur für build/fix, wenn der Hinweis in Frage kommt (Vorbereitung gelungen, Tests nicht verboten)
         const e2e = phase === "build" && !conflictFix && setup === "ok" && mode !== "off" && this.cancelReason === undefined && !this.limit ? await detectE2e(ws) : undefined;
         if (conflictFix && merge?.start.kind === "up-to-date") {
@@ -386,11 +404,13 @@ export class JobRun {
           const prompt =
             conflictFix && merge?.start.kind === "merge"
               ? conflictPrompt(task, plans, conflictFix, merge.start.conflicts, undefined, mode, setup, roleParts, { files: merge.start.deleted, mergeBase: merge.start.mergeBase, base: merge.base })
-              : promptFor(phase, task, plans, resumed, fix, this.result.claim.decisions, this.result.claim.review, mode, setup, e2e, roleParts, this.planReviewInfo(), this.result.claim.revision, this.result.claim.clarification, this.testRun, this.result.claim.planner);
+              : promptFor(phase, task, plans, resumed, fix, this.result.claim.decisions, this.reviewForPrompt(), mode, setup, e2e, roleParts, this.planReviewInfo(), this.result.claim.revision, this.result.claim.clarification, this.testRun, this.result.claim.planner);
           if (conflictFix && merge?.start.kind === "merge") this.sender.push({ type: "message", text: `Konflikte: ${merge.start.conflicts.length} ${merge.start.conflicts.length === 1 ? "Konfliktdatei" : "Konfliktdateien"}, der Agent löst die Konfliktstellen${merge.start.deleted.length > 0 ? ` (davon ${merge.start.deleted.length} modify/delete: ${[merge.start.deleted.filter((d) => d.deletedBy === "main").length > 0 ? `auf ${merge.base} gelöscht, Änderung muss in die verschobenen Dateien` : "", merge.start.deleted.filter((d) => d.deletedBy === "pr").length > 0 ? "vom PR gelöscht, Änderungen von main prüfen" : ""].filter((t) => t !== "").join("; ")})` : ""}` });
           done = await this.runAgent(prompt, agentWs);
           if (enforce && done?.ok === true && this.cancelReason === undefined && !this.limit) done = await this.enforceChecks(ws, agentWs, done, checks);
         }
+        // Qualitäts-Scorecard (Standard aus): nach Bau und erzwungener Prüfung, vor dem Push; ändert das Ergebnis nie
+        if (phase === "build" && done?.ok === true && this.checksFailure === undefined && this.cancelReason === undefined && !this.limit) await this.runQuality(ws);
       }
       agentFinished = true;
     } catch (error) {
@@ -578,6 +598,48 @@ export class JobRun {
     if (run === undefined || this.cancelReason !== undefined || this.limit || run.reason === "abgebrochen") return;
     this.testRun = { ...run, reason: this.scrub(firstLine(run.reason, 200)), tail: this.scrub(run.tail) };
     say(reviewTestNote(this.testRun));
+  }
+
+  /**
+   * Vorschau des Builds für den Reviewer: Ist das Agent-Plugin bildfähig (`capabilities.images`, der Server entscheidet), legt der Worker
+   * die Nachher-Bilder im Klon unter `.quine/preview/` ab (nie committet; der Review verwirft alle Änderungen). Sonst nur die Routen
+   * als Text. Jeder Fehler ergibt höchstens einen Hinweis.
+   */
+  private async prepareReviewPreview(ws: Workspace): Promise<void> {
+    const info = this.result.claim.review?.preview;
+    if (!info || info.routes.length === 0 || this.cancelReason !== undefined || this.limit) return;
+    const files: string[] = [];
+    const dir = ws.hostPath;
+    if (info.imagesAllowed && info.images > 0 && dir !== undefined && dir !== "" && this.deps.api.previewImages) {
+      try {
+        const got = await this.deps.api.previewImages(this.jobId, this.lockToken);
+        const target = join(dir, ".quine", "preview");
+        await rm(target, { recursive: true, force: true });
+        await mkdir(target, { recursive: true });
+        for (const f of got.files.slice(0, 48)) {
+          const m = /^preview\/(after|before)\/([A-Za-z0-9._-]{1,120}\.png)$/.exec(f.path);
+          const data = Buffer.from(f.base64, "base64");
+          if (!m || !isPng(data)) continue;
+          const name = `${m[1]}-${m[2]}`;
+          await writeFile(join(target, name), data, { flag: "wx", mode: 0o644 });
+          files.push(`.quine/preview/${name}`);
+        }
+      } catch (error) {
+        this.deps.log.warn("Vorschau-Bilder für den Review konnten nicht abgelegt werden", { runId: this.runId, message: this.scrub(firstLine(describeError(error))) });
+        this.sender.push({ type: "message", text: "Vorschau: Die Bilder stehen dem Review nicht zur Verfügung" });
+      }
+    }
+    this.reviewPreview = { routes: info.routes, files };
+    this.sender.push({ type: "message", text: files.length > 0 ? `Vorschau: ${files.length} ${files.length === 1 ? "Bild" : "Bilder"} für den Review bereitgestellt` : "Vorschau: Der Review bekommt nur die Routen (Bilder nicht verfügbar oder vom Agent-Plugin nicht lesbar)" });
+  }
+
+  /** `claim.review` mit der Vorschau für den Prompt (ohne Vorschau unverändert) */
+  private reviewForPrompt(): { base: string; headSha: string; ci?: { runs: { name: string; status: string; conclusion?: string }[] } | undefined; preview?: ReviewPreviewInfo } | undefined {
+    const review = this.result.claim.review;
+    if (!review) return undefined;
+    const { preview: _drop, ...rest } = review;
+    void _drop;
+    return this.reviewPreview ? { ...rest, preview: this.reviewPreview } : rest;
   }
 
   /** Warnung für den PR-Text bei fehlgeschlagener Vorbereitung (das Live-Log hat die Meldung schon) */
@@ -1403,6 +1465,85 @@ export class JobRun {
   }
 
   /**
+   * Misst die Merge-Basis (Stand von main), wenn der Server noch keinen Stand kennt (`baselineNeeded`): Basis auschecken, nur die
+   * Prüfungen ohne Bericht des Kopfs messen, den Kopf wiederherstellen. Nur bei sauberem Baum; jeder Fehler vor dem Wechsel heißt
+   * „keine Basis“. Gelingt die Wiederherstellung nicht, bricht der Lauf ab (kein Push eines falschen Stands).
+   */
+  private async measureBaseline(ws: Workspace & { id: string }, settings: QualitySettings, run: (command: string, timeoutMs: number) => Promise<ChecksRun>, headSha: string, say: (text: string) => void): Promise<{ sha: string; measures: Measure[] } | undefined> {
+    const out = async (command: string): Promise<string> => {
+      const r = await run(command, 60_000);
+      return r.ok ? (r.tail.split(/\r?\n/, 1)[0]?.trim() ?? "") : "";
+    };
+    let base: string;
+    let ref: string;
+    try {
+      base = await out("git merge-base HEAD refs/remotes/origin/HEAD");
+      if (!/^[0-9a-f]{40,64}$/.test(base) || base === headSha) return undefined;
+      const dirty = await run("git status --porcelain --untracked-files=no", 60_000);
+      if (!dirty.ok || dirty.tail.trim() !== "") return undefined;
+      const branch = await out("git symbolic-ref -q --short HEAD");
+      ref = branch !== "" ? branch : headSha;
+      if ((await run(`git checkout -q --detach ${base}`, 120_000)).ok !== true) {
+        await run(`git checkout -q ${ref}`, 120_000);
+        return undefined;
+      }
+    } catch {
+      return undefined;
+    }
+    let measures: Measure[] = [];
+    try {
+      say("misst die Merge-Basis");
+      measures = await runScorecard({ settings, run, dir: ws.hostPath, baseline: true, cancelled: () => this.cancelReason !== undefined || this.limit, say });
+    } catch {
+      measures = [];
+    } finally {
+      const back = await run(`git checkout -q ${ref}`, 120_000).catch(() => undefined);
+      const now = back?.ok === true ? await out("git rev-parse HEAD").catch(() => "") : "";
+      if (now !== headSha) throw new BaselineRestoreError();
+    }
+    return measures.length > 0 && this.cancelReason === undefined ? { sha: base, measures } : undefined;
+  }
+
+  /**
+   * Qualitäts-Scorecard (`quality.scorecard`, Standard aus): misst in der Sandbox die Rohwerte und meldet sie dem Server, der sie
+   * bewertet. Jeder Fehler wird nur geloggt; Lauf und Ergebnis bleiben unverändert (die Scorecard ist nur Messung). Aus: kein
+   * Befehl wird gestartet. Ausgaben werden entschärft (`scrub`) und gekürzt.
+   */
+  private async runQuality(ws: (Workspace & { id: string }) | undefined): Promise<void> {
+    const settings = this.deps.quality?.();
+    if (!ws || !settings?.enabled || !this.deps.api.scorecard) return;
+    const say = (text: string): void => this.sender.push({ type: "message", text: `Scorecard: ${this.scrub(text)}` });
+    try {
+      const run = (command: string, timeoutMs: number): Promise<ChecksRun> => runChecks(ws, command, timeoutMs, () => undefined, { scrub: (t) => this.scrub(t), signal: this.abortChecks.signal });
+      const head = await run("git rev-parse HEAD", 60_000);
+      const sha = head.tail.split(/\r?\n/, 1)[0]?.trim() ?? "";
+      if (!/^[0-9a-f]{40,64}$/.test(sha)) {
+        say("kein Commit erkennbar, nichts gemessen");
+        return;
+      }
+      say("läuft");
+      const measures = await runScorecard({ settings, run, dir: ws.hostPath, cancelled: () => this.cancelReason !== undefined || this.limit, say });
+      if (measures.length === 0 || this.cancelReason !== undefined) return;
+      const clean = (m: (typeof measures)[number]) => ({
+        ...m,
+        ...(m.detail === undefined ? {} : { detail: this.scrub(m.detail).slice(0, 500) }),
+        ...(m.items === undefined ? {} : { items: m.items.map((i) => this.scrub(i).slice(0, 200)) }),
+      });
+      const baseline = this.result.claim.baselineNeeded === true ? await this.measureBaseline(ws, settings, run, sha, say) : undefined;
+      try {
+        await this.deps.api.scorecard.call(this.deps.api, this.jobId, this.lockToken, { headSha: sha, checks: measures.map(clean), ...(baseline ? { baseline: { sha: baseline.sha, checks: baseline.measures.map(clean) } } : {}) });
+      } catch (error) {
+        // Ältere Server kennen die Route nicht (404): still weitermachen. Sonst nur ein Hinweis, nie ein Abbruch des Laufs.
+        if (!(error instanceof HttpError && error.status === 404)) say(`Der Server hat die Werte nicht angenommen (${this.scrub(firstLine(describeError(error), 120))})`);
+      }
+    } catch (error) {
+      if (error instanceof BaselineRestoreError) throw error; // der Klon steht nicht mehr auf dem Kopf: nicht pushen
+      this.deps.log.warn("Qualitäts-Scorecard fehlgeschlagen", { runId: this.runId, message: this.scrub(firstLine(describeError(error))) });
+      say("nicht gemessen");
+    }
+  }
+
+  /**
    * Sammelt die Artefakte (`artifacts.paths`) aus dem Klon und lädt sie hoch. Nur bei `build` mit gesetzten Mustern und wenn das
    * Sandbox-Plugin den Klon nennt. Jeder Fehler wird nur geloggt und ins Live-Log gemeldet; Lauf und Ergebnis bleiben unverändert.
    * Beim Beenden des Workers höchstens `SHUTDOWN_PATCH_MS`. Nicht, wenn der Server den Lauf abgebrochen hat oder ein Limit greift.
@@ -1410,13 +1551,16 @@ export class JobRun {
   private async saveArtifacts(ws: (Workspace & { id: string }) | undefined): Promise<void> {
     const dir = ws?.hostPath;
     if (this.result.claim.run.phase !== "build" || dir === undefined || dir === "") return;
-    const setting = this.deps.artifactGlobs?.();
+    const previewSettings = this.deps.preview?.();
+    const previewOn = previewSettings?.enabled === true;
+    const setting = this.deps.artifactGlobs?.() ?? (previewOn ? { globs: [] } : undefined);
     if (!setting) return;
     if (setting.error !== undefined) {
       this.sender.push({ type: "message", text: `Artefakte nicht gesammelt: ${setting.error}` });
-      return;
+      if (!previewOn) return;
+      setting.globs = [];
     }
-    if (setting.globs.length === 0 || !this.deps.api.artifacts) return;
+    if ((setting.globs.length === 0 && !previewOn) || !this.deps.api.artifacts) return;
     if (this.cancelledByServer() !== undefined || this.limit) return;
     const state = { abandoned: false };
     const notice = (text: string): void => {
@@ -1424,9 +1568,11 @@ export class JobRun {
     };
     const api = this.deps.api.artifacts.bind(this.deps.api);
     const work = (async (): Promise<void> => {
+      const preview = previewOn && previewSettings && ws ? await this.makePreview(ws, previewSettings, notice) : undefined;
       const collected = await collectArtifacts({
         dir,
         globs: setting.globs,
+        ...(preview ? { extraFiles: preview } : {}),
         maxBytes: this.deps.config.artifactMaxBytes ?? DEFAULT_ARTIFACT_MAX_BYTES,
         maxFiles: MAX_ARTIFACT_FILES,
         secrets: this.allSecrets(),
@@ -1460,6 +1606,55 @@ export class JobRun {
       await Promise.race([work, timeout]);
     } finally {
       clearTimeout(timer);
+    }
+  }
+
+  /**
+   * Vorschau je PR (`preview.*`): Routen aus den geänderten Dateien, Server und Browser in der Sandbox, Bilder und Manifest als
+   * zusätzliche Dateien für den Satz der Artefakte. Jeder Fehler ergibt nur einen Hinweis; das Ergebnis des Laufs bleibt unverändert.
+   */
+  private async makePreview(ws: Workspace & { id: string }, settings: PreviewSettings, notice: (text: string) => void): Promise<{ path: string; data: Buffer }[] | undefined> {
+    try {
+      for (const text of settings.notices) notice(`Vorschau: ${text}`);
+      if (this.cancelReason !== undefined || this.limit) return undefined;
+      if (settings.command === "") {
+        notice("Vorschau nicht erstellt: preview.command ist leer");
+        return undefined;
+      }
+      const changed = await changedForPreview(ws);
+      const { routes, dropped } = resolveRoutes(settings.rules, changed);
+      if (routes.length === 0) {
+        notice("Vorschau übersprungen: keine geänderte Datei passt zu einer Route");
+        return undefined;
+      }
+      if (dropped > 0) notice(`Vorschau: ${dropped} Routen über der Grenze werden übergangen`);
+      let login: { user: string; password: string } | undefined;
+      if (settings.loginSecret !== "") {
+        const got = await this.deps.api.previewLogin?.(this.jobId, this.lockToken).catch(() => undefined);
+        const sep = got ? got.value.indexOf(":") : -1;
+        if (got && sep > 0) {
+          login = { user: got.value.slice(0, sep), password: got.value.slice(sep + 1) };
+          this.previewSecrets.push({ name: "preview.loginSecret", values: [got.value, login.password] });
+        } else notice("Vorschau: Das Test-Konto ist nicht verfügbar (erwartet Benutzer:Passwort im Tresor); ohne Anmeldung");
+      }
+      notice(`Vorschau: ${routes.length} ${routes.length === 1 ? "Route" : "Routen"} (${routes.join(", ")})`);
+      const prepare = this.deps.setup?.().command ?? "";
+      const result = await runPreview({
+        ws,
+        settings,
+        routes,
+        ...(login ? { login } : {}),
+        ...(prepare.trim() !== "" ? { prepareBaseline: prepare } : {}),
+        notice: (text) => notice(this.scrub(text)),
+        scrub: (text) => this.scrub(text),
+        signal: this.abortChecks.signal,
+      });
+      if (result.files.length === 0) return undefined;
+      return [...result.files, { path: PREVIEW_MANIFEST, data: Buffer.from(JSON.stringify(result.manifest, null, 2)) }];
+    } catch (error) {
+      this.deps.log.warn("Vorschau fehlgeschlagen", { runId: this.runId, message: this.scrub(firstLine(describeError(error))) });
+      notice("Vorschau fehlgeschlagen");
+      return undefined;
     }
   }
 
@@ -1501,7 +1696,7 @@ export class JobRun {
 
   /** Alle bekannten Secrets dieses Jobs: die des Workers plus die Zugangsdaten aus `gitAuth` (Namen = Namen der Umgebungsvariablen). */
   private allSecrets(): NamedSecret[] {
-    return mergeSecrets(authSecrets(this.auth), ...this.extraAuth.map((a) => authSecrets(a)), this.deps.knownSecrets ?? [], this.mcp.secrets);
+    return mergeSecrets(authSecrets(this.auth), ...this.extraAuth.map((a) => authSecrets(a)), this.deps.knownSecrets ?? [], this.mcp.secrets, this.previewSecrets);
   }
 
   /** Allowlist dieses Laufs: nur Einträge, die die Sandbox annimmt */

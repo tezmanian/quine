@@ -15,6 +15,8 @@ const LOCAL_PLUGIN = "@quine/plugin-auth-local";
 /** Älter als das darf eine Belegungsmeldung nicht sein, damit die Reserve für Nacharbeit sie berücksichtigt (sonst keine Reserve-Prüfung) */
 export const RESERVE_REPORT_FRESH_MS = 15_000;
 import { AutoMerge } from "./auto-merge.js";
+import { QualityScorecard } from "./quality-scorecard.js";
+import { QualityStore } from "./quality-store.js";
 import { BranchNames } from "./branch-names.js";
 import { TicketKinds } from "./ticket-kind.js";
 import { CapabilityCache } from "./tracker-extensions.js";
@@ -37,6 +39,8 @@ import { EventHub } from "./hub.js";
 import { Intake, TrackerRegistry } from "./intake.js";
 import { TicketIdentities } from "./ticket-identity.js";
 import { UsageSummary } from "./usage-summary.js";
+import { TicketStatusSync } from "./ticket-status-sync.js";
+import { latestTaskFor } from "./dependencies.js";
 import { consoleLogger } from "./log.js";
 import { PluginAdmin, type PluginEntry } from "./plugin-admin.js";
 import { PullRequests, ScmRegistry } from "./pull-requests.js";
@@ -50,6 +54,7 @@ import { ReviewFeedbackIntake } from "./review-feedback.js";
 import { PluginsConfigStore } from "./plugins-config.js";
 import { PatchStore } from "./patch-store.js";
 import { ArtifactStore } from "./artifact-store.js";
+import { PreviewReports } from "./preview-comment.js";
 import { RunHistory } from "./run-history.js";
 import { AgentStore, defaultAgent } from "./agents.js";
 import { SecretsVault } from "./secrets-vault.js";
@@ -226,6 +231,8 @@ export interface Quine {
   credentials?: CredentialService;
   /** Auto-Merge (Entscheidung 0030): Zustand in `<dataDir>/auto-merge.json` */
   autoMerge: AutoMerge;
+  /** Qualitäts-Scorecard je Projekt (Standard aus): Zustand in `<dataDir>/quality.json` */
+  quality: QualityScorecard;
   /** Reiter „Änderungen“ der Aufgabenseite: Diff, Befunde, CI */
   changes: ReviewChanges;
   /** Build-Commit dieses Servers (`QUINE_BUILD_SHA` oder `git rev-parse`), beim Start berechnet; `undefined` = unbekannt */
@@ -522,7 +529,8 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   const ticketKinds = new TicketKinds({ settings, trackers, projectOf: (id) => storage.projects.get(id), audit, cache: new CapabilityCache({ log }), dataDir: config.dataDir, now, log });
   const branchNames = new BranchNames({ settings, dataDir: config.dataDir, log, kindOf: (id) => ticketKinds.kindOf(id) });
   const staleBranch = new StaleBranch({ ci, settings, dataDir: config.dataDir, log, now });
-  const pullRequests = new PullRequests({ uow, workflow, scm, config, log, reportError: (error, source) => reportError(error, source), ci, review, conflicts, stale: staleBranch, stats: reviewStats });
+  const quality = new QualityScorecard({ store: new QualityStore({ dataDir: config.dataDir, log, now }), settings, scm, now, log });
+  const pullRequests = new PullRequests({ uow, workflow, scm, config, log, quality, reportError: (error, source) => reportError(error, source), ci, review, conflicts, stale: staleBranch, stats: reviewStats });
   // `decisions.record`/`decisions.path` je Projekt: gehen im claim an den Worker (Entscheidung 0021, Baustein B)
   const decisionsRecordDef = REGISTRY.find((e): e is BoolSettingDef => e.key === "decisions.record" && e.type === "bool");
   const decisionsPathDef = REGISTRY.find((e): e is StringSettingDef => e.key === "decisions.path" && e.type === "string");
@@ -663,7 +671,8 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     log,
     reportError: (error, source) => reportError(error, source),
     isLearningsPr: (projectId, prNumber) => learning.isLearningsPr(projectId, prNumber),
-    markMerged: (taskId, prNumber, reason) => pullRequests.recordMerged(taskId, prNumber, reason),
+    markMerged: (taskId, prNumber, reason, mergedHead) => pullRequests.recordMerged(taskId, prNumber, reason, mergedHead),
+    quality,
     onReadyToMerge: (task, project, headSha) => void notifications.readyToMerge(task, project, headSha),
     audit,
   });
@@ -762,7 +771,18 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     log,
   });
   scheduler.setPlanVariantsSource(planVariants);
-  const worker = new WorkerService({ uow, branchNames, ticketKinds, scheduler, planReviews, planVariants, learning, clarifications, runUsage, paused: isPaused, systemPaused: () => systemPause.isPaused(), outsideHours, allowedWorkers, taskPaused: (id) => taskPauses.isPaused(id), workflow, config, pullRequests, history, patches, artifacts, ci, fixes: conflicts, decisions, agentOptions, runAgents, overrides: runOverrides, projectSkills, mcp, repos, mcpRuns, review: reviewAgent, now, log });
+  const previewReports = new PreviewReports({
+    listRuns: (taskId) => storage.runs.list({ taskId }),
+    artifacts,
+    scm,
+    webPublicUrl: config.webPublicUrl,
+    dataDir: config.dataDir,
+    vault,
+    loginSecretName: (projectId) => String(settings.resolve(REGISTRY.find((e) => e.key === "preview.loginSecret") as (typeof REGISTRY)[number], projectId).value),
+    agentCanSeeImages: (plugin) => pluginAdmin.capabilitiesOf(plugin)?.images === true,
+    log,
+  });
+  const worker = new WorkerService({ uow, branchNames, ticketKinds, scheduler, planReviews, planVariants, learning, clarifications, runUsage, paused: isPaused, systemPaused: () => systemPause.isPaused(), outsideHours, allowedWorkers, taskPaused: (id) => taskPauses.isPaused(id), workflow, config, pullRequests, history, patches, artifacts, preview: previewReports, quality, ci, fixes: conflicts, decisions, agentOptions, runAgents, overrides: runOverrides, projectSkills, mcp, repos, mcpRuns, review: reviewAgent, now, log });
   pullRequests.setWorker(worker);
   const ignoreLog = new DependencyIgnoreLog({ dataDir: config.dataDir, log });
   const tasks = new TaskService({ uow, workflow, worker, planReviews, scm, trackers, log, now, ignoreLog, pauses: taskPauses, archive: taskArchive, learning: learningEvents, stats: reviewStats, runOverrides, overrideAgentRole: (projectId, agentId) => agents.effectiveCached(projectId).find((a) => a.id === agentId && a.enabled)?.role, autoTriage: options.autoTriage ?? true });
@@ -771,7 +791,23 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   const planEarly = (projectId: string): boolean => (planEarlyDef ? settings.resolve(planEarlyDef, projectId).value : false);
   // Ticket-Logins an Benutzer binden (Entscheidung 0038, Baustein C): nur mit wirksamem auth-Plugin
   const identities = auth && storage.auth ? new TicketIdentities({ store: storage.auth, access, log, ...(options.ticketIdentityProviders ? { providers: options.ticketIdentityProviders } : {}) }) : undefined;
-  const intake = new Intake({ repos, settings, audit, ...(identities ? { identities } : {}), uow, tasks, workflow, planReviews, clarifications, cancelTask: (id, reason) => tasks.cancelTask(id, reason), trackers, bus, config, log, now, planEarly, ignoreLog, pauses: taskPauses, stats: reviewStats, reportError: (error, source) => reportError(error, source) });
+  // Nativer Ticket-Status (Todo … Done) je Zustandswechsel; `tickets.syncStatus` je Projekt (Standard aus), Aufruf durch die Ticket-Annahme nach dem Label-Abgleich
+  const syncStatusDef = REGISTRY.find((e): e is ChoiceSettingDef => e.key === "tickets.syncStatus" && e.type === "choice");
+  const ticketStatusSync = new TicketStatusSync({
+    getTask: (id) => storage.tasks.get(id),
+    getProject: (id) => storage.projects.get(id),
+    enabled: (projectId) => (syncStatusDef ? settings.resolve(syncStatusDef, projectId).value === "on" : false),
+    trackers,
+    audit,
+    cache: new CapabilityCache({ log }),
+    isSuperseded: async (task) => {
+      if (task.source.externalId === undefined) return false;
+      const latest = latestTaskFor(await storage.tasks.list({ projectId: task.projectId }), task.source.externalId);
+      return latest !== undefined && latest.id !== task.id;
+    },
+    log,
+  });
+  const intake = new Intake({ repos, settings, audit, afterStatus: (id, status) => ticketStatusSync.handle(id, status), ...(identities ? { identities } : {}), uow, tasks, workflow, planReviews, clarifications, cancelTask: (id, reason) => tasks.cancelTask(id, reason), trackers, bus, config, log, now, planEarly, ignoreLog, pauses: taskPauses, stats: reviewStats, reportError: (error, source) => reportError(error, source) });
   // Kosten-Zusammenfassung am Ende einer Aufgabe (Entscheidung 0035, Baustein B); `usage.ticketSummary` je Projekt
   const ticketSummaryDef = REGISTRY.find((e): e is ChoiceSettingDef => e.key === "usage.ticketSummary" && e.type === "choice");
   const usageSummary = new UsageSummary({
@@ -941,6 +977,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     planReviews,
     planVariants,
     autoMerge,
+    quality,
     changes: new ReviewChanges({ storage: uow.read, scm, reviewAgent, patches, autoMerge, log }),
     staleBranch,
     buildSha: serverSha,

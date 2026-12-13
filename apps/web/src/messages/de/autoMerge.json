@@ -14,6 +14,8 @@
       "review-missing": "Der Review-Agent hat den aktuellen Commit noch nicht geprüft.",
       "review-invalid": "Der Review-Agent hat kein gültiges Ergebnis geliefert.",
       "review-findings": "Der Review-Agent hat wichtige Befunde gemeldet.",
+      "quality-block": "Die Qualitäts-Scorecard ist rot (Stufe „blockiert den Merge“).",
+      "quality-missing": "Die Qualitäts-Scorecard hat den aktuellen Commit noch nicht gemessen.",
       "ci-none": "Zum Commit gibt es noch keine CI-Läufe.",
       "ci-pending": "Die CI läuft noch.",
       "ci-failed": "Die CI ist nicht grün.",

@@ -9,6 +9,7 @@ import { parseTaskView, sectionId, type TaskSection } from "@/lib/task-view-para
 import { ClarificationPanel } from "@/components/clarification-panel";
 import { LiveRefresh } from "@/components/live-refresh";
 import { OlderPlan, PlanCard } from "@/components/plan-card";
+import { PreviewDeleted, PreviewGallery } from "@/components/preview-gallery";
 import { RunArtifacts } from "@/components/run-artifacts";
 import { RunPatch } from "@/components/run-patch";
 import { RunReview } from "@/components/run-review";
@@ -27,6 +28,7 @@ import { TaskDurations } from "@/components/task-durations";
 import { buildStageTimeline, setupWindow } from "@/lib/task-durations";
 import { getChanges, getClarification, getPlanReview, getProject, getProjectAgents, getRunHistory, getRunReview, getSettings, getTask, getUserNames, listPlans, listRuns, listTasks } from "@/lib/api";
 import { AutoMergeHint, StaleHint } from "@/components/auto-merge-hint";
+import { QualityScorecard } from "@/components/quality-scorecard";
 import { WaitReasonHint } from "@/components/wait-reason-hint";
 import { DependencyWarnings } from "@/components/dependency-warnings";
 import { externalBlockerText } from "@/lib/board";
@@ -196,6 +198,7 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
         <TaskStageGraph stages={stages} />
         <StaleHint stale={task.stale} />
         {task.status === "in-review" && <AutoMergeHint blocker={task.autoMerge} />}
+        <QualityScorecard quality={task.quality} />
         {task.body.trim() !== "" && <p className="whitespace-pre-wrap text-sm">{task.body}</p>}
       </header>
 
@@ -244,7 +247,11 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
                 <RunPatch key={r.id} taskId={id} run={r} />
               ))}
               {runs.filter((r) => r.artifacts || r.artifactsDeleted).map((r) => (
-                <RunArtifacts key={r.id} taskId={id} run={r} />
+                <div key={r.id} className="space-y-2">
+                  <PreviewGallery run={r} />
+                  <PreviewDeleted run={r} />
+                  <RunArtifacts taskId={id} run={r} />
+                </div>
               ))}
               {reviews.map((review) => (
                 <RunReview key={review.runId} review={review} />
