@@ -2,6 +2,7 @@ import { isHostAllowed, type PluginHost } from "@quine/core";
 import type { Id, Logger, Plan, Project, PullRequest, Run, ScmProvider, StorageProvider, Task } from "@quine/plugin-sdk";
 import type { ReviewStats } from "./review-stats.js";
 import type { Owners } from "./owners.js";
+import type { QualityScorecard } from "./quality-scorecard.js";
 import type { WorkerService } from "./worker-service.js";
 import type { AutoMerge } from "./auto-merge.js";
 import type { CiRepair } from "./ci-repair.js";
@@ -129,6 +130,8 @@ export interface PullRequestDeps {
   stats?: Pick<ReviewStats, "noteMerged">;
   /** Zuständigkeit aus CODEOWNERS: bei `owners.mode = route` Review-Anfrage am PR (Kommentar mit Erwähnung); ohne: nichts */
   owners?: Pick<Owners, "requestReview">;
+  /** Qualitäts-Scorecard: Kommentar im PR je Kopf und neuer Stand von main nach einem Merge; ohne: nichts */
+  quality?: Pick<QualityScorecard, "comment" | "onMerged">;
 }
 
 /**
@@ -294,6 +297,7 @@ export class PullRequests {
       if (current) await this.evaluateCi(current, project, entry, pr, info.mergeable);
       if (current) await this.evaluateConflicts(current, project, entry, pr, info.mergeable);
       if (current) await this.evaluateStale(current, project, entry, pr, info.mergeable);
+      await this.deps.quality?.comment(task, project, pr.number);
       await this.evaluateAutoMerge(task.id, project, entry, pr, info);
       return;
     }
@@ -368,15 +372,15 @@ export class PullRequests {
   }
 
   /** Der Server hat den PR selbst gemergt (Auto-Merge): Aufgabe nach `done`, Grund im Verlauf. Ist der Übergang verboten, bucht die nächste Abfrage den Merge. */
-  recordMerged(taskId: Id, prNumber: number, reason: string): Promise<void> {
-    return this.apply(taskId, "merged", prNumber, reason);
+  recordMerged(taskId: Id, prNumber: number, reason: string, mergedHead?: string): Promise<void> {
+    return this.apply(taskId, "merged", prNumber, reason, mergedHead);
   }
 
   /**
    * Merge bzw. Schließen: Statuswechsel, Abbruch laufender Läufe und Ablehnen offener Pläne in einer Transaktion.
    * Hat der Mensch die Aufgabe inzwischen anders bewegt (Übergang verboten), bleibt alles unverändert.
    */
-  private async apply(taskId: Id, event: "merged" | "pr-closed", prNumber: number, why?: string): Promise<void> {
+  private async apply(taskId: Id, event: "merged" | "pr-closed", prNumber: number, why?: string, mergedHead?: string): Promise<void> {
     const merged = event === "merged";
     const reason = why ?? (merged ? "Pull Request gemergt" : "Pull Request ohne Merge geschlossen");
     let release: () => void = () => {};
@@ -393,5 +397,9 @@ export class PullRequests {
     });
     release();
     if (merged) await this.deps.stats?.noteMerged(taskId, prNumber);
+    if (merged && this.deps.quality) {
+      const task = await this.deps.uow.read.tasks.get(taskId);
+      if (task) await this.deps.quality.onMerged(taskId, task.projectId, mergedHead);
+    }
   }
 }

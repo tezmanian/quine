@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { CheckRun } from "@quine/plugin-sdk";
 import { AutoMerge, openChangeRequests } from "../src/auto-merge.js";
+import { QualityStore } from "../src/quality-store.js";
 import { SYSTEM_CREATED_BY } from "../src/learning-system.js";
 import { silentLogger } from "../src/log.js";
 import { pushResult, setup, trackerState, type Harness } from "./helpers.js";
@@ -111,6 +112,64 @@ describe("Voraussetzungen: fehlt eine, gibt es keinen Merge (mit Grund)", () => 
     expect(merges(c.h)).toHaveLength(1);
     expect(await blocker(c.h, second.t.id)).toBe("daily-limit");
     expect(stateFile(c.h).days[c.p.id]?.count).toBe(1);
+  });
+});
+
+describe("Qualitäts-Scorecard", () => {
+  const info = (c: Awaited<ReturnType<typeof ready>>) => ({ taskId: c.t.id, projectId: c.p.id });
+  /** Ergebnis für SHA1 mit Stand von main (lint 5) und Messwert `lint` ablegen */
+  const measured = (c: Awaited<ReturnType<typeof ready>>, lint: number) =>
+    c.h.quine.quality.accept(info(c), { headSha: SHA1, checks: [{ id: "lint", state: "ok", value: lint }], baseline: { sha: "b".repeat(40), checks: [{ id: "lint", state: "ok", value: 5 }] } });
+
+  it("Stufe block rot: quality-block, kein Merge, Aufgabe bleibt in-review", async () => {
+    const c = await ready({ "quality.scorecard": true, "quality.lint.level": "block" });
+    await measured(c, 7);
+    await poll(c.h);
+    expect(merges(c.h)).toHaveLength(0);
+    expect((await c.h.getTask(c.t.id)).status).toBe("in-review");
+    expect(await blocker(c.h, c.t.id)).toBe("quality-block");
+  });
+
+  it.each(["warn", "info"])("Stufe %s rot: Merge läuft durch", async (level) => {
+    const c = await ready({ "quality.scorecard": true, "quality.lint.level": level });
+    await measured(c, 7);
+    await poll(c.h);
+    expect(merges(c.h)).toHaveLength(1);
+  });
+
+  it("block, aber grün: Merge läuft durch", async () => {
+    const c = await ready({ "quality.scorecard": true, "quality.lint.level": "block" });
+    await measured(c, 5);
+    await poll(c.h);
+    expect(merges(c.h)).toHaveLength(1);
+  });
+
+  it("kein Ergebnis: quality-missing, kein Merge", async () => {
+    const c = await ready({ "quality.scorecard": true });
+    await poll(c.h);
+    expect(merges(c.h)).toHaveLength(0);
+    expect(await blocker(c.h, c.t.id)).toBe("quality-missing");
+  });
+
+  it("Scorecard aus: kein Speicherzugriff, Merge läuft", async () => {
+    const reads = [vi.spyOn(QualityStore.prototype, "result"), vi.spyOn(QualityStore.prototype, "markWaiting"), vi.spyOn(QualityStore.prototype, "waitingOf")];
+    try {
+      const c = await ready();
+      await poll(c.h);
+      expect(merges(c.h)).toHaveLength(1);
+      for (const spy of reads) expect(spy).not.toHaveBeenCalled();
+    } finally {
+      for (const spy of reads) spy.mockRestore();
+    }
+  });
+
+  it("Reihenfolge: ein wichtiger Review-Befund meldet review-findings vor quality-block", async () => {
+    const c = await ready({ "quality.scorecard": true, "quality.lint.level": "block" });
+    await measured(c, 7);
+    await c.h.quine.reviewAgent.complete({ runId: "r-imp", taskId: c.t.id, commit: SHA1, result: { findings: [{ severity: "important", file: "a.ts", reason: "kaputt" }] } });
+    await poll(c.h);
+    expect(merges(c.h)).toHaveLength(0);
+    expect(await blocker(c.h, c.t.id)).toBe("review-findings");
   });
 });
 

@@ -791,6 +791,13 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor, annot
     const stages = aggregateStageStats(runs, usage, { now: new Date(), days, ...(baselineDays === undefined ? {} : { baselineDays }) });
     return c.json({ projectId: id, days, stages });
   });
+  // Qualitäts-Scorecard: Gesundheitswert je Tag der letzten 30 Tage (aus: `enabled: false`, nichts gelesen)
+  api.get("/projects/:id/quality", async (c) => {
+    const id = c.req.param("id");
+    if (!(await storage.projects.get(id))) throw notFound("Projekt", id);
+    await quine.settings.load();
+    return c.json({ projectId: id, ...(await quine.quality.projectHistory(id)) });
+  });
   // Projektwissen (Entscheidung 0033, Baustein B): aktive Regeln mit Wirkung (Treffer davor/danach), nur lesend
   api.get("/projects/:id/learning", async (c) => {
     const id = c.req.param("id");
@@ -1190,6 +1197,24 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor, annot
     if (!zip) throw notFound("Artefakte", run.id);
     return new Response(Readable.toWeb(zip.stream) as unknown as ReadableStream<Uint8Array>, { headers: artifactHeaders(`attachment; filename="quine-${run.taskId}-${run.id}-artifacts.zip"`, "application/zip") });
   });
+  // Vorschau je PR: Manifest und Bilder aus dem Satz der Artefakte. Bilder dürfen inline erscheinen, weil der Server nur PNG ausliefert
+  // (Pfad unter preview/, Signatur geprüft); trotzdem nosniff, CSP sandbox, no-store.
+  api.get("/runs/:id/preview", async (c) => {
+    const run = await storage.runs.get(c.req.param("id"));
+    if (!run) throw notFound("Lauf", c.req.param("id"));
+    const preview = await quine.artifacts.preview(run.id);
+    if (!preview) throw notFound("Vorschau", run.id);
+    return c.json(preview);
+  });
+  api.get("/runs/:id/preview/image", async (c) => {
+    const run = await storage.runs.get(c.req.param("id"));
+    if (!run) throw notFound("Lauf", c.req.param("id"));
+    const path = c.req.query("path");
+    if (path === undefined || path === "") throw new ApiError(400, "invalid_artifact_path", "Der Query-Parameter path ist Pflicht");
+    const data = await quine.artifacts.previewImage(run.id, path);
+    if (!data) throw notFound("Vorschau-Bild", path.slice(0, 80));
+    return new Response(new Uint8Array(data), { headers: { "content-type": "image/png", "content-length": String(data.length), "x-content-type-options": "nosniff", "cache-control": "no-store", "content-security-policy": "sandbox" } });
+  });
   api.delete("/runs/:id/artifacts", async (c) => {
     const run = await storage.runs.get(c.req.param("id"));
     if (!run) throw notFound("Lauf", c.req.param("id"));
@@ -1413,12 +1438,31 @@ function mountWorker(app: Hono, quine: Quine, token: string): void {
     return c.json(await worker.acceptPatch(c.req.param("id"), lockToken, data));
   });
   // Artefakte eines build-Jobs: ein ZIP als roher Body (application/zip), Token im Header; der Server prüft jeden Eintrag selbst.
+  api.post("/jobs/:id/preview-login", async (c) => {
+    const { lockToken } = await readBody(c, z.object({ lockToken: z.string().min(1) }));
+    const value = await worker.previewLogin(c.req.param("id"), lockToken);
+    c.header("Cache-Control", "no-store");
+    return value === undefined ? c.body(null, 204) : c.json({ value });
+  });
+  api.post("/jobs/:id/preview-images", async (c) => {
+    const { lockToken } = await readBody(c, z.object({ lockToken: z.string().min(1) }));
+    const out = await worker.previewImages(c.req.param("id"), lockToken);
+    c.header("Cache-Control", "no-store");
+    return out.files.length === 0 && out.routes.length === 0 ? c.body(null, 204) : c.json(out);
+  });
   api.post("/jobs/:id/artifacts", async (c) => {
     const lockToken = c.req.header("x-quine-lock-token")?.trim();
     if (!lockToken) throw new ApiError(400, "missing_headers", "Der Header X-Quine-Lock-Token ist Pflicht");
     const max = quine.artifacts.maxUploadBytes;
     const data = await readRaw(c, max, () => new ApiError(413, "artifacts_too_large", `Der Upload ist größer als ${max} Bytes (QUINE_ARTIFACT_MAX_BYTES)`));
     return c.json(await worker.acceptArtifacts(c.req.param("id"), lockToken, data));
+  });
+  // Qualitäts-Scorecard: Rohwerte eines build-Jobs (JSON, Token im Header); unbekannte Prüfungen werden ausgelassen, nicht abgelehnt.
+  api.post("/jobs/:id/scorecard", async (c) => {
+    const lockToken = c.req.header("x-quine-lock-token")?.trim();
+    if (!lockToken) throw new ApiError(400, "missing_headers", "Der Header X-Quine-Lock-Token ist Pflicht");
+    const body = await readBody(c, z.object({ headSha: z.string().regex(/^[0-9a-fA-F]{7,64}$/), checks: z.array(z.unknown()).max(50), baseline: z.object({ sha: z.string().regex(/^[0-9a-fA-F]{7,64}$/), checks: z.array(z.unknown()).max(50) }).optional() }));
+    return c.json(await worker.acceptScorecard(c.req.param("id"), lockToken, body));
   });
   // Skill-Sammlung für den Worker (Entscheidung 0036, Baustein D): Stand und Hash prüfen, Dateien holen. Der Worker prüft jeden Hash erneut.
   api.post("/skills/resolve", async (c) => {

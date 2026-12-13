@@ -81,6 +81,8 @@ export type TaskView = Task & {
   autoMerge?: { code: string; text: string };
   /** Veralteter Pull Request (`merge.updateBranch`): `updating` = main wird nachgezogen, `waiting-ci` = Kopf aktualisiert, CI läuft noch; fehlt sonst und bei älteren Servern */
   stale?: { state: "updating" | "waiting-ci" };
+  /** Qualitäts-Scorecard (Standard aus): Ampel je Prüfung des letzten gemessenen Kopfs; fehlt, solange sie aus ist, kein Ergebnis vorliegt und bei älteren Servern */
+  quality?: QualityView;
   /** Archiviert nach `board.archiveAfterDays` (Regel im Server); fehlt bei älteren Servern */
   archived?: boolean;
   /** Aufgabe pausiert seit `at` von `by` (nur der Server speichert das); fehlt, wenn nicht pausiert oder bei älteren Servern */
@@ -362,7 +364,7 @@ export interface StringSettingDef extends SettingDefBase {
   type: "string";
   default: string;
   maxLength: number;
-  format?: "repo-path" | "skill-list" | "worker-list" | "model-name" | "path-list" | "schedule-windows" | "time-zone" | "glob-list";
+  format?: "repo-path" | "skill-list" | "worker-list" | "model-name" | "path-list" | "schedule-windows" | "time-zone" | "glob-list" | "preview-routes" | "secret-name";
   /** Mehrzeiliger Text (Textarea) */
   multiline?: boolean;
 }
@@ -1146,6 +1148,28 @@ export interface StageStatView {
   costUsd: number | null;
   incomplete: boolean;
   flags: { lowSuccess: boolean; slow: boolean };
+}
+/** Eine Prüfung der Scorecard: Stufe, Ergebnis und Werte (alt = Stand von main) */
+export interface QualityCheck {
+  id: string;
+  level: string;
+  status: string;
+  value?: number;
+  previous?: number;
+  detail?: string;
+}
+export interface QualityView {
+  head: string;
+  /** Anteil grüner Prüfungen in Prozent; fehlt, wenn nichts bewertet wurde */
+  health?: number;
+  checks: QualityCheck[];
+}
+/** Gesundheitswert je Tag der letzten 30 Tage (`GET /api/projects/:id/quality`) */
+export interface ProjectQualityView {
+  projectId: string;
+  enabled: boolean;
+  days: { date: string; health: number }[];
+  current?: number;
 }
 export interface StageStatsView {
   projectId: string;

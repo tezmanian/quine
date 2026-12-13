@@ -15,6 +15,7 @@ import { ApiError, lockLost, notFound } from "./errors.js";
 import { uuidv7 } from "./ids.js";
 import type { PatchStore } from "./patch-store.js";
 import type { ArtifactStore } from "./artifact-store.js";
+import type { QualityScorecard } from "./quality-scorecard.js";
 import type { RunHistory } from "./run-history.js";
 import { latestPullRequest, type PullRequestRef, type PullRequests } from "./pull-requests.js";
 import type { LearnerClaim, LearnerJob, Learning } from "./learning.js";
@@ -27,6 +28,7 @@ import type { PlanVariants } from "./plan-variants.js";
 import { parseQuestionsFile, type AnswererClaim, type ClarificationClaim, type Clarifications } from "./clarifications.js";
 import { workerMayServe, IN_PROGRESS, JOB_KINDS, STATUS_FOR_KIND, isJobKind, type JobKind, type Scheduler } from "./scheduler.js";
 import type { UnitOfWork } from "./unit.js";
+import type { PreviewReports, ReviewPreviewInfo } from "./preview-comment.js";
 import type { EventQueue, TaskWorkflow } from "./workflow.js";
 
 // ---------------------------------------------------------------------------
@@ -160,10 +162,12 @@ export interface ClaimResult {
   plans: Plan[];
   /** Branch der Aufgabe (`scm.branchTemplate`, beim ersten Build festgelegt); nur bei build- und review-Jobs. Fehlt bei alten Servern: Worker nimmt `quine/<task-id>`. */
   branch?: string;
+  /** Nur bei build-Jobs mit eingeschalteter Scorecard ohne gespeicherten Stand von main: der Worker misst zusätzlich die Merge-Basis */
+  baselineNeeded?: boolean;
   /** Nur bei build-Jobs zur Reparatur der roten CI: Kopf-Commit und Log-Auszüge der fehlgeschlagenen Läufe */
   fix?: Fix;
   /** Nur bei review-Jobs: der Commit, der geprüft wird, und der Basis-Branch des Pull Requests */
-  review?: { headSha: string; base: string; ci?: ReviewCi };
+  review?: { headSha: string; base: string; ci?: ReviewCi; /** Vorschau des Builds (Routen, Zahl der Bilder, ob der Reviewer sie sehen kann) */ preview?: ReviewPreviewInfo };
   /** Nur bei plan-review-Jobs: der Plan (der jüngste in `plans`), die Nummer des Prüfers (1..critics, `critics` insgesamt) und die Runde */
   planReview?: { planId: Id; variant?: number; variants?: number; critic: number; critics: number; round: number };
   /** Nur bei plan-Jobs im Variantenmodus (mindestens zwei aktive Planer): Nummer dieses Planers (ab 1) und Zahl der Planer; der Schwerpunkt steht in `agentOptions.focus` */
@@ -233,6 +237,10 @@ export interface WorkerServiceDeps {
   patches: Pick<PatchStore, "save">;
   /** Speicher der Artefakte je Lauf; ohne: der Server nimmt keine an (400) */
   artifacts?: Pick<ArtifactStore, "save">;
+  /** Vorschau je PR: Kommentar am PR, Bilder für den Reviewer, Test-Konto; ohne: nichts davon */
+  preview?: Pick<PreviewReports, "reviewInfo" | "reviewImages" | "login" | "comment">;
+  /** Qualitäts-Scorecard: nimmt die Rohwerte des Workers an; ohne: der Server nimmt keine an */
+  quality?: Pick<QualityScorecard, "accept" | "baselineNeeded">;
   /** Reparaturaufträge der roten CI (Entscheidung 0022); ohne: Jobs bekommen nie `fix` */
   ci?: Pick<CiRepair, "pendingFor" | "consume" | "checkFix" | "discardFix">;
   /** Ergebnisse von Nachbesserungen ohne Push (Entscheidung 0027): Kommentar im PR, Rückfall auf einen neuen Plan; ohne: nichts */
@@ -350,6 +358,11 @@ export class WorkerService {
       if (review && this.deps.review?.ciFor) {
         const ci = await this.deps.review.ciFor(step.result.project, review.headSha).catch(() => undefined);
         if (ci) step.result.review = { ...review, ci };
+      }
+      // Vorschau des Builds für den Reviewer (nur Hinweise; die Bilder holt der Worker einzeln), best effort
+      if (review && this.deps.preview) {
+        const info = await this.deps.preview.reviewInfo(step.result.task.id, step.result.agentOptions.plugin ?? "").catch(() => undefined);
+        if (info) step.result.review = { ...(step.result.review ?? review), preview: info };
       }
       // Der Commit ist vergeben: Er wird nicht noch einmal eingestellt (auch nicht, wenn der Job scheitert).
       if (review) await this.deps.review?.begin(step.result.task.id, review.headSha).catch((error: unknown) => this.deps.log.warn("review-agent.json: Merker konnte nicht gesetzt werden", { message: error instanceof Error ? error.message : String(error) }));
@@ -654,6 +667,7 @@ export class WorkerService {
       return { kind: "again" };
     }
     const branch = p.phase === "build" || p.phase === "review" ? await this.branchOf(tx, task, project) : undefined;
+    const baselineNeeded = p.phase === "build" && this.deps.quality ? await this.deps.quality.baselineNeeded(project.id) : false;
     return { kind: "claimed", result: {
         job,
         run: running,
@@ -671,6 +685,7 @@ export class WorkerService {
         ...(learner ? { learner } : {}),
         ...(answerer ? { answerer } : {}),
         ...(p.phase === "build" && p.fix ? { fix: p.fix } : {}),
+        ...(baselineNeeded ? { baselineNeeded: true } : {}),
         ...(p.phase === "review" && p.review ? { review: p.review } : {}),
         ...(p.phase === "plan-review" && p.planReview ? { planReview: { ...p.planReview, ...(reviewedVariant ? { planId: reviewedVariant.planId } : {}), ...(planReviewView?.variants ? { variants: planReviewView.variants.length } : {}), critics: planReviewView?.critics ?? critics } } : {}),
         ...(p.phase === "plan" && p.planner ? { planner: { number: p.planner.number, of: p.planner.of } } : {}),
@@ -841,6 +856,56 @@ export class WorkerService {
     return store.save(runId, data);
   }
 
+  /** Test-Konto der Vorschau (`Benutzer:Passwort`) für einen build-Job des Projekts; `undefined`, wenn keins eingestellt oder auffindbar ist. Braucht die gültige Sperre. */
+  async previewLogin(jobId: Id, lockToken: string): Promise<string | undefined> {
+    const projectId = await this.jobProject(jobId, lockToken, "build");
+    return this.deps.preview?.login(projectId);
+  }
+
+  /** Nachher-Bilder der Vorschau des Builds für einen review-Job (Base64); braucht die gültige Sperre. */
+  async previewImages(jobId: Id, lockToken: string): Promise<{ routes: string[]; files: { path: string; base64: string }[] }> {
+    const taskId = await this.jobTask(jobId, lockToken, "review");
+    return this.deps.preview ? this.deps.preview.reviewImages(taskId) : { routes: [], files: [] };
+  }
+
+  private async jobProject(jobId: Id, lockToken: string, phase: JobKind): Promise<Id> {
+    return (await this.jobPayload(jobId, lockToken, phase)).projectId;
+  }
+
+  private async jobTask(jobId: Id, lockToken: string, phase: JobKind): Promise<Id> {
+    return (await this.jobPayload(jobId, lockToken, phase)).taskId;
+  }
+
+  private async jobPayload(jobId: Id, lockToken: string, phase: JobKind): Promise<JobPayload> {
+    return this.deps.uow.run(async (tx) => {
+      const job = await tx.jobs.get(jobId);
+      if (!job) throw notFound("Job", jobId);
+      const payload = jobPayloadSchema.safeParse(job.payload);
+      if (!payload.success || payload.data.phase !== phase) throw new ApiError(400, "invalid_request", `Der Job ${jobId} ist kein ${phase}-Job`);
+      await tx.jobs.extend(jobId, lockToken, this.deps.config.lockMs); // LockLostError (409)
+      return payload.data;
+    });
+  }
+
+  /**
+   * Nimmt die Rohwerte der Qualitäts-Scorecard eines build-Jobs an (Sperr-Token und Sperre wie bei `acceptArtifacts`). Ist die
+   * Scorecard für das Projekt aus (oder der Server kennt sie nicht), wird nichts gespeichert (`accepted: 0`). Unbekannte Prüfungen
+   * im Body werden ausgelassen, nicht abgelehnt (alte und neue Worker).
+   */
+  async acceptScorecard(jobId: Id, lockToken: string, body: { headSha: string; checks: unknown; baseline?: { sha: string; checks: unknown } }): Promise<{ accepted: number }> {
+    const info = await this.deps.uow.run(async (tx) => {
+      const job = await tx.jobs.get(jobId);
+      if (!job) throw notFound("Job", jobId);
+      const payload = jobPayloadSchema.safeParse(job.payload);
+      if (!payload.success) throw new ApiError(400, "invalid_request", `Job ${jobId} hat keine gültige Nutzlast`);
+      if (payload.data.phase !== "build") throw new ApiError(400, "invalid_request", "Die Scorecard gibt es nur für build-Jobs");
+      await tx.jobs.extend(jobId, lockToken, this.deps.config.lockMs); // LockLostError (409)
+      return { taskId: payload.data.taskId, projectId: payload.data.projectId, runId: payload.data.runId };
+    });
+    if (!this.deps.quality) return { accepted: 0 };
+    return this.deps.quality.accept(info, body);
+  }
+
   /** Skill-Namen aus dem Standard-Branch (Abgleich je Projekt, Entscheidung 0036 A): braucht die gültige Sperre; schreibt nur in eine Datei */
   /** Prüft Job und Sperr-Token für die Abgabe der MCP-Server (verlängert die Sperre wie `acceptSkills`) */
   async verifyJob(jobId: Id, lockToken: string): Promise<void> {
@@ -880,8 +945,10 @@ export class WorkerService {
     const pullRequest = await this.preparePullRequest(jobId, input);
     /** Folgen nach dem Commit der Transaktion (Review-Agent): Fehler dort ändern den Ausgang nie */
     let after: (() => Promise<void>) | undefined;
+    let built: { taskId: Id; runId: Id } | undefined;
     const result = await this.deps.uow.run(async (tx, out) => {
       after = undefined;
+      built = undefined;
       const job = await tx.jobs.get(jobId);
       if (!job) throw notFound("Job", jobId);
       await tx.jobs.complete(jobId, input.lockToken); // LockLostError bei falschem Token; spätere Fehler rollen das zurück
@@ -1021,6 +1088,7 @@ export class WorkerService {
         return { planId: created.id };
       }
       await this.deps.workflow.apply(tx, run.taskId, "run-succeeded", out, summary);
+      built = { taskId: run.taskId, runId: run.id };
       // Der PR ist offen: Der Commit soll vom Review-Agenten geprüft werden (nur mit `review.agent` ≠ `off`).
       const push = input.result?.push;
       const review = this.deps.review;
@@ -1036,6 +1104,14 @@ export class WorkerService {
       await (after as (() => Promise<void>) | undefined)?.();
     } catch (error) {
       this.deps.log.warn("Review-Agent: Folge nach dem Abschluss des Jobs fehlgeschlagen", { jobId, message: error instanceof Error ? error.message : String(error) });
+    }
+    // Vorschau je PR: Kommentar am Pull Request (nur wenn der Lauf Bilder hat); Fehler dort ändern nichts
+    const done = built as { taskId: Id; runId: Id } | undefined;
+    if (done && pullRequest !== undefined && this.deps.preview) {
+      const read = this.deps.uow.read;
+      const task = await read.tasks.get(done.taskId).catch(() => undefined);
+      const project = task ? await read.projects.get(task.projectId).catch(() => undefined) : undefined;
+      if (task && project) await this.deps.preview.comment(task, project, done.runId, pullRequest);
     }
     return result;
   }
