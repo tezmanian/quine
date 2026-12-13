@@ -1,0 +1,28 @@
+{
+  "name": "@quine/plugin-scm-gitea",
+  "version": "0.1.0",
+  "extensionPoint": "scm",
+  "displayName": "Gitea",
+  "description": "Repo-Hoster Gitea (Forgejo ohne Gewähr): Klon-URL, Git-Zugangsdaten als Umgebung, Pull Requests, CI-Status und Merge über die REST-API /api/v1",
+  "permissions": {
+    "network": [],
+    "filesystem": "data-dir",
+    "secrets": ["GITEA_TOKEN"]
+  },
+  "configSchema": {
+    "type": "object",
+    "properties": {
+      "baseUrl": {
+        "type": "string",
+        "pattern": "^https://[^\\s/?#@]+(/[^\\s?#]*)?$|^http://(localhost|127\\.0\\.0\\.1)(:[0-9]+)?(/[^\\s?#]*)?$",
+        "description": "Basis-Adresse der Gitea-Instanz, z. B. https://git.example.org (https; http nur für localhost). Ohne Angabe ist das Plugin nicht eingerichtet. Die Instanz muss in der Netz-Allowlist der Sandbox stehen."
+      },
+      "caFile": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Pfad zu einem PEM-Zertifikat der eigenen Zertifizierungsstelle für selbst betriebene Instanzen (zusätzlich zu den Systemzertifikaten; die TLS-Prüfung bleibt immer an). Die Datei liegt im Datenverzeichnis."
+      }
+    },
+    "additionalProperties": false
+  }
+}
