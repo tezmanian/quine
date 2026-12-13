@@ -319,7 +319,8 @@ export function resolverOf(key: string): ProjectResolver {
  */
 export const UI_ACTIONS = {
   createTask: ["POST /api/tasks"],
-  decidePlan: ["POST /api/plans/:id/approve", "POST /api/plans/:id/reject"],
+  // Das Folge-Ticket für offene Review-Befunde anzulegen oder zu verwerfen verlangt dasselbe Recht wie ein Plan (`plan.approve`)
+  decidePlan: ["POST /api/plans/:id/approve", "POST /api/plans/:id/reject", "POST /api/tasks/:id/follow-up/create", "POST /api/tasks/:id/follow-up/dismiss"],
   ignoreDependency: ["POST /api/tasks/:id/ignore-dependency"],
   answerQuestions: ["POST /api/tasks/:id/answers", "POST /api/tasks/:id/proceed", "POST /api/tasks/:id/abort"],
   cancelTask: ["POST /api/tasks/:id/cancel"],
