@@ -1,5 +1,7 @@
 import { execFile } from "node:child_process";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { ScmProvider } from "@quine/plugin-sdk";
 import { scrubText } from "./mcp/limits.js";
 import type { ScmEntry } from "./pull-requests.js";
@@ -10,6 +12,8 @@ import type { ScmEntry } from "./pull-requests.js";
  * `ScmProvider.gitAuth` als Umgebung des Prozesses, nie als URL oder Argument. Die Antwort enthält nur einen kurzen, maskierten Text:
  * keine Zugangsdaten, keine Roh-Fehlertexte von Git mit Token-Mustern. Der Host muss zu den Netzwerk-Hosts des Plugins gehören
  * (dieselbe Prüfung wie beim Anlegen des Projekts), damit der Test kein Werkzeug für beliebige Anfragen wird.
+ * Git läuft isoliert: privater Temp-Ordner als cwd und HOME, ohne System- und Benutzer-Konfiguration (`GIT_CONFIG_NOSYSTEM`,
+ * `GIT_CONFIG_GLOBAL=/dev/null`); die Zugangsdaten über `GIT_CONFIG_COUNT/KEY/VALUE` wirken weiter.
  */
 
 export const REPO_CHECK_CODES = ["ok", "plugin_missing", "invalid_url", "host_not_allowed", "unreachable", "base_missing", "timeout"] as const;
@@ -42,13 +46,21 @@ export interface RepoCheckDeps {
 
 export const DEFAULT_CHECK_TIMEOUT_MS = 10_000;
 
-const defaultGit: GitRunner = (args, env, timeoutMs) =>
-  new Promise((resolve, reject) => {
-    execFile("git", args, { cwd: tmpdir(), env: env as NodeJS.ProcessEnv, timeout: timeoutMs, killSignal: "SIGKILL", maxBuffer: 1_000_000, encoding: "utf8" }, (error, stdout, stderr) => {
-      if (!error) resolve(stdout);
-      else reject(Object.assign(new Error(error.message), { stderr, killed: (error as { killed?: boolean }).killed === true }));
+export const defaultGit: GitRunner = async (args, env, timeoutMs) => {
+  // Privater Ordner (0700) als cwd und HOME: keine Git-Konfiguration aus dem gemeinsamen tmpdir
+  const dir = await mkdtemp(join(tmpdir(), "quine-repocheck-"));
+  const isolated: Record<string, string> = { ...env, HOME: dir, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_ASKPASS: "/bin/true" };
+  try {
+    return await new Promise<string>((resolve, reject) => {
+      execFile("git", args, { cwd: dir, env: isolated as NodeJS.ProcessEnv, timeout: timeoutMs, killSignal: "SIGKILL", maxBuffer: 1_000_000, encoding: "utf8" }, (error, stdout, stderr) => {
+        if (!error) resolve(stdout);
+        else reject(Object.assign(new Error(error.message), { stderr, killed: (error as { killed?: boolean }).killed === true }));
+      });
     });
-  });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+};
 
 const secretsOf = (env: Record<string, string>): string[] => {
   const out = new Set<string>();
@@ -83,7 +95,7 @@ export async function checkRepoConnection(deps: RepoCheckDeps, repo: RepoCheckIn
     const auth = (await entry.scm.gitAuth(repo.repoUrl)).env;
     secrets = secretsOf(auth);
     if (/\/\/[^/@]+@/.test(cloneUrl)) secrets.push(cloneUrl);
-    const env: Record<string, string> = { ...auth, GIT_TERMINAL_PROMPT: "0", PATH: process.env["PATH"] ?? "/usr/bin:/bin", HOME: tmpdir(), LC_ALL: "C" };
+    const env: Record<string, string> = { ...auth, GIT_TERMINAL_PROMPT: "0", PATH: process.env["PATH"] ?? "/usr/bin:/bin", LC_ALL: "C" };
     const out = await (deps.git ?? defaultGit)(["ls-remote", "--heads", cloneUrl, `refs/heads/${base}`], env, deps.timeoutMs ?? DEFAULT_CHECK_TIMEOUT_MS);
     if (!out.split(/\r?\n/).some((l) => l.trim().endsWith(`refs/heads/${base}`))) return fail("base_missing", `Der Branch ${base} existiert nicht`);
     return { id: repo.id, ok: true, code: "ok", text: `Erreichbar, Branch ${base} vorhanden` };

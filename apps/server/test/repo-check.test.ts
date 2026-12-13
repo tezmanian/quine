@@ -69,3 +69,23 @@ describe("POST /projects/:id/repos/check", () => {
     expect(calls).toHaveLength(3);
   });
 });
+
+describe("defaultGit: isolierte Umgebung", () => {
+  it("privater Ordner als cwd und HOME, ohne fremde Konfiguration, danach entfernt", async () => {
+    const { defaultGit } = await import("../src/repo-check.js");
+    const { tmpdir } = await import("node:os");
+    const { existsSync } = await import("node:fs");
+    const out = await defaultGit(["config", "--list", "--show-origin"], { PATH: process.env["PATH"] ?? "/usr/bin:/bin", GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "quine.test", GIT_CONFIG_VALUE_0: "ja" }, 5000);
+    expect(out).toContain("quine.test=ja");
+    expect(out).not.toContain(tmpdir() + "/.gitconfig");
+    // HOME/cwd sind ein eigener Ordner, nicht tmpdir() selbst
+    const dirs: string[] = [];
+    const sh = await defaultGit(["-c", "alias.x=!pwd; echo $HOME $GIT_CONFIG_NOSYSTEM $GIT_CONFIG_GLOBAL", "x"], { PATH: process.env["PATH"] ?? "/usr/bin:/bin" }, 5000);
+    const lines = sh.trim().split("\n");
+    dirs.push(lines[0] ?? "");
+    expect(dirs[0]).not.toBe(tmpdir());
+    expect(dirs[0]?.startsWith(`${tmpdir()}/quine-repocheck-`)).toBe(true);
+    expect(lines[1]).toBe(`${dirs[0]} 1 /dev/null`);
+    expect(existsSync(dirs[0] ?? "")).toBe(false);
+  });
+});
