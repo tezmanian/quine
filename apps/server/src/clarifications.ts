@@ -267,7 +267,7 @@ export interface AnswerItem {
   number: number | null;
   text: string;
   by: string;
-  via: "ticket" | "web" | "auto";
+  via: "ticket" | "web" | "chat" | "auto";
   at: string;
   commentId?: string;
   /** Nur bei `via` = `auto`: Sicherheit 0–100, Quellen und Begründung des Beantworters */
@@ -334,7 +334,7 @@ const answerItem = z.object({
   number: z.number().int().nullable(),
   text: z.string(),
   by: z.string(),
-  via: z.enum(["ticket", "web", "auto"]),
+  via: z.enum(["ticket", "web", "chat", "auto"]),
   at: z.string(),
   commentId: z.string().optional(),
   confidence: z.number().int().min(0).max(100).optional(),
@@ -485,9 +485,9 @@ export function objectionComment(task: Pick<Task, "id">, numbers: readonly numbe
 }
 
 /** Spiegelung einer Antwort aus der Web-UI ins Ticket (entschärft; mit Marker, zählt dort nie als Antwort) */
-export function webAnswerComment(task: Pick<Task, "id">, by: string, answers: readonly { number: number | null; text: string }[]): string {
+export function webAnswerComment(task: Pick<Task, "id">, by: string, answers: readonly { number: number | null; text: string }[], via: "web" | "chat" = "web"): string {
   const lines = answers.map((a) => `${a.number === null ? "Antwort" : `${a.number}`}: ${sanitizeText(a.text, MAX_ANSWER_TEXT)}`);
-  return `## Antwort aus der Web-UI (${sanitizeLine(by, 100)})\n\n${lines.join("\n\n")}\n\n${marker("answer-web", task.id)}`;
+  return `## Antwort aus ${via === "chat" ? "dem Chat" : "der Web-UI"} (${sanitizeLine(by, 100)})\n\n${lines.join("\n\n")}\n\n${marker(via === "chat" ? "answer-chat" : "answer-web", task.id)}`;
 }
 
 // ---- Sicht für Prompts und Web-UI -----------------------------------------------------------
@@ -1030,7 +1030,7 @@ export class Clarifications {
     return (await this.openRound(taskId))?.round.questions.map((q) => q.number) ?? [];
   }
 
-  private store(round: RoundEntry, answers: readonly ParsedAnswer[], by: string, via: "ticket" | "web", at: string, commentId?: string): number {
+  private store(round: RoundEntry, answers: readonly ParsedAnswer[], by: string, via: "ticket" | "web" | "chat", at: string, commentId?: string): number {
     let stored = 0;
     for (const a of answers) {
       const text = sanitizeText(a.text, MAX_ANSWER_TEXT);
@@ -1049,7 +1049,8 @@ export class Clarifications {
    * Gleichzeitige Ticket-Antworten: die erste gültige gewinnt das Ereignis, weitere sind wirkungslos (idempotent), Antworten zur
    * selben Nummer überschreiben einander (die spätere gilt).
    */
-  async answerFromWeb(taskId: Id, input: { answers: readonly { number: number | null; text: string }[]; by: string }): Promise<{ resolved: boolean }> {
+  async answerFromWeb(taskId: Id, input: { answers: readonly { number: number | null; text: string }[]; by: string; via?: "web" | "chat" }): Promise<{ resolved: boolean }> {
+    const via = input.via ?? "web";
     const task = await this.deps.uow.read.tasks.get(taskId);
     if (!task) throw new ApiError(404, "not_found", `Aufgabe ${taskId} nicht gefunden`);
     if (task.status !== "waiting-for-info") throw new ApiError(409, "invalid_state", `Die Aufgabe ist im Status ${task.status}: Antworten sind nur in „Rückfrage“ möglich`);
@@ -1072,16 +1073,31 @@ export class Clarifications {
       const current = await this.deps.uow.read.tasks.get(taskId);
       if (current?.status !== "waiting-for-info") throw new ApiError(409, "invalid_state", "Antworten sind nur in „Rückfrage“ möglich");
       const at = this.deps.now().toISOString();
-      this.store(again.round, clean, input.by, "web", at);
+      this.store(again.round, clean, input.by, via, at);
       await this.persist();
       // Spiegel ins Ticket, damit der Verlauf dort vollständig ist (entschärft, mit Marker)
       try {
-        await this.ticket?.comment(taskId, `answer-web:${taskId}:${again.round.n}:${at}`, webAnswerComment(task, input.by, clean));
+        await this.ticket?.comment(taskId, `answer-${via}:${taskId}:${again.round.n}:${at}`, webAnswerComment(task, input.by, clean, via));
       } catch (error) {
         this.deps.reportError(error, "clarifications");
       }
       return { resolved: await this.resolveLocked(taskId, again.round.n, "answers", input.by) };
     });
+  }
+
+  /**
+   * Antwort aus dem Chat (Entscheidung 0042): Der Text einer Nachricht im Thread der Aufgabe zählt wie ein Kommentar im Ticket
+   * (`1: …` je Frage oder freier Text; Zitate, Code und `/quine`-Zeilen zählen nicht). Der Aufrufer hat das Recht `task.answer` des
+   * gebundenen Benutzers schon geprüft. 409, wenn nicht in `waiting-for-info`; 400, wenn nichts Verwertbares darin steht oder eine unbekannte
+   * Frage genannt wird. Danach wie `answerFromWeb` (entschärft, Spiegel ins Ticket, `info-received`).
+   */
+  async answerFromChat(taskId: Id, input: { text: string; by: string }): Promise<{ resolved: boolean }> {
+    const numbers = await this.openNumbers(taskId);
+    if (numbers.length === 0) throw new ApiError(409, "invalid_state", "Es gibt keine offene Rückfrage");
+    const parsed = parseAnswerComment(input.text, numbers);
+    if (parsed.unknown.length > 0) throw new ApiError(400, "unknown_question", `Frage ${parsed.unknown[0]} gibt es in dieser Runde nicht`);
+    if (parsed.answers.length === 0) throw new ApiError(400, "invalid_request", "Keine Antwort angegeben");
+    return this.answerFromWeb(taskId, { answers: parsed.answers, by: input.by, via: "chat" });
   }
 
   /** `/quine weiter` aus der Web-UI. 409, wenn nicht in `waiting-for-info`. */

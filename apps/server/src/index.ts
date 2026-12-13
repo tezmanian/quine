@@ -13,3 +13,6 @@ export { PullRequests, ScmRegistry, latestPullRequest, pullRequestBody, type Pul
 export { Intake, TrackerRegistry, trackerProjectFromRepoUrl } from "./intake.js";
 export { TicketStatusSync, nativeTargetFor } from "./ticket-status-sync.js";
 export { CapabilityCache, auditedTrackerExtensions, trackerExtensions, type AuditedTracker, type TrackerCapabilities, type TrackerExtensions } from "./tracker-extensions.js";
+export { ChatAccounts, CHAT_PROVIDERS, isChatProvider } from "./chat-accounts.js";
+export { chatExtensions, hasChatMethod, NO_CHAT_CAPABILITIES, type ChatCapabilities, type ChatExtensions, type ChatInbound } from "./chat-extensions.js";
+export { ChatService } from "./chat.js";

@@ -113,7 +113,21 @@ export interface FakeTrackerState {
   noLabelDecision?: boolean;
   /** setStatus ändert die Labels der Issues wie das GitHub-Plugin (`quine:<status>`); Standard an, `false` schaltet es ab */
   applyStatusLabels?: boolean;
+  /** Der Tracker kann Tickets anlegen (`capabilities`, `createIssue`); muss vor dem Start von `setup` gelten: siehe `SetupOptions.trackerWithCreateIssue` */
+  withCreateIssue?: boolean;
+  createIssueError?: string | undefined;
 }
+
+/** Zustand des Fake-Chat-Plugins (test/fixtures/plugins/chat-fake): gesendete Antworten und der angemeldete Empfänger */
+export interface FakeChatState {
+  sent: { ref: string; text: string; buttons?: { id: string; label: string }[] | undefined }[];
+  handler?: ((event: import("../src/chat-extensions.js").ChatInbound) => Promise<void>) | undefined;
+  /** Zahl der Aufrufe von `onMessage` (An- und Abmelden) */
+  registrations: number;
+  buttons?: boolean;
+  replyError?: string | undefined;
+}
+export const chatState = (): FakeChatState => (globalThis as unknown as { __fakeChat: FakeChatState }).__fakeChat;
 export const trackerState = (): FakeTrackerState => (globalThis as unknown as { __fakeTracker: FakeTrackerState }).__fakeTracker;
 
 /** Konto des Fake-Auth-Plugins (test/fixtures/plugins/auth-fake): Schlüssel ist der Code (redirect) bzw. der Benutzername (form). */
@@ -260,6 +274,8 @@ export interface SetupOptions {
   scmWithoutRerun?: boolean;
   /** Mit scmWithMerge: das Fake-SCM hat `compareCommits` (Werte über `scmState().compare`) */
   scmWithCompare?: boolean;
+  /** Der Fake-Tracker kann Tickets anlegen (`capabilities` und `createIssue`) */
+  trackerWithCreateIssue?: boolean;
   /** Der Fake-Tracker hat `listBlockers` nicht */
   trackerWithoutBlockers?: boolean;
   /** Weitere Plugins aus test/fixtures/plugins (z. B. `needs-secret`) im Plugin-Ordner */
@@ -300,7 +316,8 @@ export async function setup(options: SetupOptions = {}): Promise<Harness> {
   const consoleOutput: string[] = [];
   (globalThis as unknown as { __fakeAuth?: FakeAuthState }).__fakeAuth = { accounts: {}, calls: [], counter: 0 };
   (globalThis as unknown as { __fakeScm?: FakeScmState }).__fakeScm = { calls: [], prStates: {}, nextNumber: 1, ...(options.scmWithChecks || options.scmWithMerge ? { withChecks: true } : {}), ...(options.scmWithMerge ? { withMerge: true } : {}), ...(options.scmWithDiff ? { withDiff: true } : {}), ...(options.scmWithStaleness ? { withStaleness: true } : {}), ...(options.scmWithoutRerun ? { noRerun: true } : {}), ...(options.scmWithCompare ? { compare: {} } : {}), ...(options.scmWithBaseCompare ? { baseCompare: {} } : {}), ...(options.scmWithoutMainHead ? { noMainHead: true } : {}), ...(options.scmWithReviews || options.scmWithMerge ? { withReviews: true } : {}) };
-  (globalThis as unknown as { __fakeTracker?: FakeTrackerState }).__fakeTracker = { issues: [], calls: [], comments: {}, labelEvents: {}, blockers: {}, ...(options.trackerWithoutLabelDecision ? { noLabelDecision: true } : {}), ...(options.trackerWithoutBlockers ? { noListBlockers: true } : {}) };
+  (globalThis as unknown as { __fakeTracker?: FakeTrackerState }).__fakeTracker = { issues: [], calls: [], comments: {}, labelEvents: {}, blockers: {}, ...(options.trackerWithoutLabelDecision ? { noLabelDecision: true } : {}), ...(options.trackerWithoutBlockers ? { noListBlockers: true } : {}), ...(options.trackerWithCreateIssue ? { withCreateIssue: true } : {}) };
+  (globalThis as unknown as { __fakeChat?: FakeChatState }).__fakeChat = { sent: [], registrations: 0 };
   const quine = await startQuine({
     // Mit auth-Plugin auch dessen Secret: ohne seine Secrets ist ein auth-Plugin nicht aktiv.
     env: { QUINE_WORKER_TOKEN: TOKEN, QUINE_PLUGINS_DIR: pluginsDir(options.auth !== undefined, options.extraPlugins, options.local !== undefined), ...(options.auth ? { AUTH_FAKE_SECRET: "fake-secret-fuer-tests" } : {}), ...options.env },

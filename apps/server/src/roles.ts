@@ -92,6 +92,10 @@ export const ROUTE_RIGHTS: Readonly<Record<string, Right | "public">> = {
   "GET /api/api-tokens": "session",
   "POST /api/api-tokens": "session",
   "DELETE /api/api-tokens/:id": "session",
+  // Chat-Konten (Entscheidung 0042): jeder angemeldete Benutzer bindet und löst nur seine eigenen
+  "GET /api/chat/accounts": "session",
+  "POST /api/chat/bind-code": "session",
+  "DELETE /api/chat/accounts/:id": "session",
   // Gespeicherte Ansichten (Board, Archiv): eigene, kein Projektdatenzugriff
   "GET /api/views/saved": "session",
   "POST /api/views/saved": "session",
@@ -447,6 +451,8 @@ export const UI_ACTION_EXCEPTIONS: Readonly<Record<string, string>> = {
   "POST /api/events-ticket": "technisch: Ticket für die Live-Verbindung, kein Knopf",
   "POST /api/api-tokens": "jeder angemeldete Benutzer darf eigene API-Tokens anlegen, Höchstrolle bis zur eigenen Rolle (Entscheidung 0032)",
   "DELETE /api/api-tokens/:id": "jeder angemeldete Benutzer darf eigene API-Tokens widerrufen; admin alle (Entscheidung 0032)",
+  "POST /api/chat/bind-code": "jeder angemeldete Benutzer darf für sein eigenes Profil einen Einmalcode für ein Chat-Konto anfordern (Entscheidung 0042; Oberfläche folgt in Baustein F)",
+  "DELETE /api/chat/accounts/:id": "jeder angemeldete Benutzer darf eigene Chat-Konten lösen (Entscheidung 0042; Oberfläche folgt in Baustein F)",
   "POST /api/views/saved": "jeder angemeldete Benutzer darf eigene Ansichten speichern (kein Projektdatenzugriff)",
   "PATCH /api/views/saved/:id": "jeder angemeldete Benutzer darf eigene Ansichten ändern",
   "DELETE /api/views/saved/:id": "jeder angemeldete Benutzer darf eigene Ansichten löschen",

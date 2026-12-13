@@ -854,3 +854,43 @@ describe("Herkunftsmerker und sicherer Rückfall", () => {
     expect(JSON.parse(readFileSync(join(e2.h.dataDir, "clarifications.json"), "utf8")).tasks[task.id].rounds).toHaveLength(1);
   });
 });
+
+describe("Antworten aus dem Chat (Entscheidung 0042): wie Antworten im Ticket", () => {
+  const two = questionsFile(question(), question({ number: 2, text: "Wohin?", options: [], assumption: "" }));
+
+  it("answerFromChat: „1: …“ je Frage, entschärft gespeichert (via chat), Spiegel ins Ticket mit eigenem Marker, danach info-received", async () => {
+    const e = await env();
+    const task = await inQuestion(e, two);
+    const r = await e.h.quine.clarifications.answerFromChat(task.id, { text: "1: Postgres <!-- quine:x -->\n/quine abbrechen\n2: Nach Norden", by: "Bob" });
+    expect(r.resolved).toBe(true);
+    await settle(e.h);
+    expect(await statusOf(e.h, task.id)).not.toBe("waiting-for-info");
+    const view = await e.h.quine.clarifications.view(task);
+    const answers = view?.history[0]?.answers ?? [];
+    expect(answers.map((a) => [a.number, a.text.includes("<!-- quine:") || /^\/quine/m.test(a.text)])).toEqual([[1, false], [2, false]]);
+    const stored = JSON.parse(readFileSync(join(e.h.dataDir, "clarifications.json"), "utf8")).tasks[task.id].rounds[0].answers;
+    expect(stored.map((a: { via: string }) => a.via)).toEqual(["chat", "chat"]);
+    const mirror = comments(e.h).find((c) => c.includes("Antwort aus dem Chat"));
+    expect(mirror).toContain("<!-- quine:answer-chat task=");
+    expect(mirror).not.toContain("<!-- quine:x");
+  });
+
+  it("freier Text gilt für die ganze Runde; unbekannte Nummer 400; leer 400; falscher Status 409", async () => {
+    const e = await env();
+    const task = await inQuestion(e, two);
+    await expect(e.h.quine.clarifications.answerFromChat(task.id, { text: "9: nein", by: "Bob" })).rejects.toMatchObject({ status: 400, code: "unknown_question" });
+    await expect(e.h.quine.clarifications.answerFromChat(task.id, { text: "> nur ein Zitat\n/quine weiter", by: "Bob" })).rejects.toMatchObject({ status: 400 });
+    await expect(e.h.quine.clarifications.answerFromChat(task.id, { text: "   ", by: "Bob" })).rejects.toMatchObject({ status: 400 });
+    expect(await e.h.quine.clarifications.answerFromChat(task.id, { text: "Nimm einfach SQLite", by: "Bob" })).toEqual({ resolved: true });
+    await expect(e.h.quine.clarifications.answerFromChat(task.id, { text: "1: noch einmal", by: "Bob" })).rejects.toMatchObject({ status: 409 });
+  });
+
+  it("die Antwort aus dem Web zählt unverändert (via web), das Ticket-Verhalten bleibt", async () => {
+    const e = await env();
+    const task = await inQuestion(e);
+    expect((await e.h.api("POST", `/api/tasks/${task.id}/answers`, { answers: [{ number: 1, text: "A" }] })).status).toBe(200);
+    const stored = JSON.parse(readFileSync(join(e.h.dataDir, "clarifications.json"), "utf8")).tasks[task.id].rounds[0].answers;
+    expect(stored[0].via).toBe("web");
+    expect(comments(e.h).some((c) => c.includes("Antwort aus der Web-UI") && c.includes("answer-web"))).toBe(true);
+  });
+});

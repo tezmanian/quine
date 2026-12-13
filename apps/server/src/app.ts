@@ -192,6 +192,7 @@ const stageStatsQuery = z.object({ days: z.coerce.number().int().min(1).max(90).
 const usageRange = z.object({ from: dayString.optional(), to: dayString.optional() });
 const reasonBody = z.object({ reason: z.string().optional() }).strict();
 /** Antworten auf Rückfragen (Entscheidung 0034): `number` null = freier Text; Länge und Nummern prüft `Clarifications.answerFromWeb` */
+const chatBindBody = z.object({ service: z.string().trim().min(1).max(31) }).strict();
 const answersBody = z.object({ answers: z.array(z.object({ number: z.number().int().nullable(), text: z.string() }).strict()).max(50) }).strict();
 const ignoreDependencyBody = z.object({ dependencyId: z.string().trim().min(1), by: z.string().trim().min(1).default("operator") }).strict();
 const approveBody = z.object({ by: z.string().trim().min(1).default("operator"), comment: z.string().optional(), /** Variante der Planer (Entscheidung 0036 C); fehlt: der offene Plan */ variantId: z.string().trim().min(1).max(100).optional() }).strict();
@@ -663,6 +664,26 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor, annot
   });
   api.delete("/api-tokens/:id", async (c) => {
     await tokenStore().revoke(actorOf(c), c.req.param("id"));
+    return c.body(null, 204);
+  });
+
+  // ---- Chat-Konten (Entscheidung 0042): eigene Konten; der Einmalcode steht nur in der Antwort von POST und gilt 10 Minuten, einmal
+  const chatAccounts = (): NonNullable<Quine["chatAccounts"]> => {
+    if (!quine.auth || !quine.chatAccounts.available) throw new ApiError(404, "auth_disabled", "Chat-Konten gibt es nur mit einem auth-Plugin");
+    return quine.chatAccounts;
+  };
+  api.get("/chat/accounts", async (c) => c.json(await chatAccounts().list(actorOf(c).id)));
+  api.post("/chat/bind-code", async (c) => {
+    const { service } = await readBody(c, chatBindBody);
+    const issued = await chatAccounts().issueCode(actorOf(c).id, service);
+    annotate(c, { target: { type: "chat-account", id: service }, detail: `Dienst ${service}` }); // nie der Code
+    c.header("Cache-Control", "no-store");
+    return c.json({ service, code: issued.code, expiresAt: issued.expiresAt }, 201);
+  });
+  api.delete("/chat/accounts/:id", async (c) => {
+    const actor = actorOf(c);
+    const removed = await chatAccounts().unbind(actor.id, c.req.param("id"), (actor.userRole ?? actor.role) === "admin" && actor.tokenMax === undefined);
+    annotate(c, { target: { type: "chat-account", id: removed.id }, detail: `Dienst ${removed.service}` });
     return c.body(null, 204);
   });
 

@@ -15,13 +15,13 @@ import { uuidv7 } from "./ids.js";
  * gemeldet, wirft aber nie. Kaputte Zeilen werden beim Lesen mit Warnung übersprungen.
  */
 
-export type AuditActorKind = "user" | "token" | "ticket" | "system";
+export type AuditActorKind = "user" | "token" | "ticket" | "chat" | "system";
 export type AuditResult = "ok" | "denied" | "failed";
 export const AUDIT_RESULTS: readonly AuditResult[] = ["ok", "denied", "failed"];
 
 export interface AuditActor {
   kind: AuditActorKind;
-  /** Benutzer-ID, `system` oder bei `ticket` der Login (`github:<login>`) */
+  /** Benutzer-ID, `system`, bei `ticket` der Login (`github:<login>`), bei `chat` der Benutzer oder das Chat-Konto (`telegram:<kennung>`) */
   id: string;
   /** Anzeigename (bei `ticket`: der Login, bei `system`: `system`) */
   name: string;
@@ -79,6 +79,9 @@ export function auditActorOf(actor: Actor): AuditActor {
 
 /** Der Akteur eines Logins im Ticket (`by` wie bei Entscheidungen: Benutzer-ID oder `github:<login>`). */
 export const ticketActor = (login: string, by?: string): AuditActor => ({ kind: "ticket", id: by ?? `github:${login}`, name: login });
+
+/** Der Akteur einer Aktion aus dem Chat: der gebundene Benutzer (`userId`), sonst das Chat-Konto `<dienst>:<kennung>` (nicht gebunden). */
+export const chatActor = (service: string, subject: string, name: string, userId?: string): AuditActor => ({ kind: "chat", id: userId ?? `${service}:${subject}`, name: name === "" ? `${service}:${subject}` : name });
 
 // ---------------------------------------------------------------------------
 // Schwärzung
@@ -434,6 +437,8 @@ export const AUDIT_ACTIONS: Readonly<Record<string, string>> = {
   "POST /api/import": "data.import",
   "POST /api/tasks/:id/follow-up/create": "follow-up.create",
   "POST /api/tasks/:id/follow-up/dismiss": "follow-up.dismiss",
+  "POST /api/chat/bind-code": "chat.bind-code",
+  "DELETE /api/chat/accounts/:id": "chat.unbind",
 };
 
 /** Aktionsschlüssel einer Route; unbekannte schreibende Routen bekommen einen abgeleiteten Schlüssel, damit nichts unprotokolliert bleibt. */
@@ -459,6 +464,7 @@ const ROOT_TYPES: Readonly<Record<string, string>> = {
   auth: "user",
   secrets: "secret",
   "mcp-templates": "mcp-template",
+  chat: "chat-account",
 };
 const PARAM_TYPES: Readonly<Record<string, string>> = { userId: "user", agentId: "agent", stand: "skill-stand", provider: "auth", sid: "mcp-server" };
 
