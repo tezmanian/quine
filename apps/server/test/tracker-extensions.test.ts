@@ -269,3 +269,10 @@ describe("auditedTrackerExtensions", () => {
     expect(seen[0]).toEqual({ title: `T @${ZWSP}x`, body: `/${ZWSP}quine approve`, labels: ["ok"] });
   });
 });
+
+describe("erlaubte quine-Labels", () => {
+  it("quine:… wird entfernt, außer genau das ausdrücklich erlaubte Label", () => {
+    expect(sanitizeLabels(["quine", "quine:vorschlag", "quine:done", "bug"])).toEqual(["quine", "bug"]);
+    expect(sanitizeLabels(["quine:vorschlag", "quine:done", "quine:Vorschlag2"], ["quine:vorschlag"])).toEqual(["quine:vorschlag"]);
+  });
+});

@@ -170,6 +170,10 @@ export const ROUTE_RIGHTS: Readonly<Record<string, Right | "public">> = {
   // Pläne entscheiden
   "POST /api/plans/:id/approve": "plan.approve",
   "POST /api/plans/:id/reject": "plan.approve",
+  // Folge-Ticket für offene Review-Befunde: lesen mit `view`, anlegen und verwerfen wie Pläne entscheiden
+  "GET /api/tasks/:id/follow-up": "view",
+  "POST /api/tasks/:id/follow-up/create": "plan.approve",
+  "POST /api/tasks/:id/follow-up/dismiss": "plan.approve",
   // Projekte, Einstellungen, Plugin-Konfiguration, Patch löschen
   "POST /api/projects": "project.create",
   "PATCH /api/projects/:id": "project.configure",
