@@ -1128,6 +1128,7 @@ export class Intake {
       });
     });
     if (!created) return;
+    await this.deps.splits?.noteIntake(created.id, { body: issue.body, labels: issue.labels });
     this.deps.log.info("Issue erneut angenommen: neues Label nach dem Ende der Aufgabe", { externalId: issue.externalId, oldTaskId: task.id, taskId: created.id, login: by.actor });
     await this.enqueue(async () => {
       const state = await this.load();
