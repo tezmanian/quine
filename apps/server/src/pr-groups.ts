@@ -203,7 +203,7 @@ export interface PrGroupMemberView {
   merged: boolean;
   /** Nur gespeicherter Stand (rot aus `ci.json`); `undefined` = unbekannt, nie ein erfundenes Grün */
   ci?: "failed";
-  /** `done`: für den Kopf läuft oder lief ein Review; `pending`: nicht geprüft; fehlt bei ausgeschaltetem Review oder ohne Kopf */
+  /** `done`: Review-Ergebnis für den Kopf liegt vor; `pending`: noch nicht geprüft; fehlt bei ausgeschaltetem Review oder ohne Kopf */
   review?: "done" | "pending";
 }
 
