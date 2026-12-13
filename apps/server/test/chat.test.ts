@@ -22,6 +22,9 @@ async function plan(h: Harness, result: Record<string, unknown>): Promise<void> 
 const questions = { questions: { questions: [{ number: 1, text: "Welche Datenbank?", options: ["SQLite"], assumption: "SQLite", requiresHuman: false }, { number: 2, text: "Wohin?", options: [], assumption: "", requiresHuman: false }] } };
 const planResult = { plan: { summary: "Mach es", steps: ["a", "b"], files: ["src/a.ts"], tests: ["test/a.test.ts"] } };
 
+/** Verweis der letzten Plan-Nachricht des Servers (Antworten darauf gelten für diesen Plan) */
+const planMessage = (): string => `bot-${chatState().sent.findLastIndex((s) => s.text.includes("wartet auf Freigabe")) + 1}`;
+
 /** Eine Aufgabe, von bob (member) im freigeschalteten Kanal angelegt */
 async function created(e: ChatEnv, who: { chat: string } = e.bob): Promise<{ task: Task; ref: string }> {
   const msg = await e.say(who, "@quine Baue eine Suche\nMit Filtern");
@@ -293,10 +296,12 @@ describe("Thread: Antworten und Entscheidungen", () => {
     expect(last()?.text).toContain("Mach es");
     expect(last()?.text).toContain(`/tasks/${task.id}`);
     expect(last()?.text).not.toContain("src/a.ts"); // keine Dateilisten, Diffs oder Logs
-    await e.say(e.bob, "freigeben", { replyTo: ref });
+    const pm = planMessage();
+    expect(ref).not.toBe(pm);
+    await e.say(e.bob, "freigeben", { replyTo: pm });
     expect((await e.h.getTask(task.id)).status).toBe("awaiting-approval");
     expect((await audit(e, "chat.plan.approve")).find((a) => a.result === "denied")).toMatchObject({ code: "forbidden" });
-    await e.say(e.dave, "freigeben Sieht gut aus", { replyTo: ref });
+    await e.say(e.dave, "freigeben Sieht gut aus", { replyTo: pm });
     expect((await e.h.getTask(task.id)).status).not.toBe("awaiting-approval");
     const plans = await e.h.quine.storage.plans.list({ taskId: task.id });
     expect(plans[0]?.approval).toMatchObject({ decision: "approved", by: e.dave.id, comment: "Sieht gut aus" });
@@ -311,11 +316,12 @@ describe("Thread: Antworten und Entscheidungen", () => {
     const { task, ref } = await created(e);
     await plan(e.h, planResult);
     await vi.waitFor(async () => expect((await e.h.getTask(task.id)).status).toBe("awaiting-approval"));
-    await e.say(e.dave, "ablehnen", { replyTo: ref });
+    const pm = planMessage();
+    await e.say(e.dave, "ablehnen", { replyTo: pm });
     expect(last()?.text).toContain("mit Grund");
     expect((await e.h.getTask(task.id)).status).toBe("awaiting-approval");
     expect((await audit(e, "chat.plan.reject")).find((a) => a.result === "denied")).toMatchObject({ code: "reason_missing" });
-    await e.say(e.dave, "ablehnen Zu groß, bitte teilen", { replyTo: ref });
+    await e.say(e.dave, "ablehnen Zu groß, bitte teilen", { replyTo: pm });
     const plans = await e.h.quine.storage.plans.list({ taskId: task.id });
     expect(plans[0]?.approval).toMatchObject({ decision: "rejected", comment: "Zu groß, bitte teilen" });
     expect((await e.h.getTask(task.id)).status).toBe("planning");
@@ -392,5 +398,143 @@ describe("Grenzen: kein Merge, kein Push, keine Einstellungen", () => {
     expect(e.h.scm.calls.filter((c) => /merge|push/i.test(String(c["method"])))).toEqual([]);
     expect((await e.h.getTask(task.id)).status).not.toBe("done");
     expect(existsSync(join(e.h.dataDir, "chat.json"))).toBe(true);
+  });
+});
+
+/** Zugriff auf die Abhängigkeiten des Dienstes, um Fehler an einzelnen Stellen auszulösen */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- nur im Test: private Abhängigkeiten
+const depsOf = (e: ChatEnv): any => (e.h.quine.chat as any).deps;
+const trackerProject = { repoUrl: "https://example.test/acme/widgets", trackerPlugin: "@quine/plugin-tracker-fake" };
+
+describe("Fehler gehen bis zum Dienst; Ereignis gilt erst nach Erfolg als verarbeitet", () => {
+  it("Fehler in listProjects, Store oder resolve wirft aus dem Handler; die erneute Zustellung wird verarbeitet", async () => {
+    const e = await chatSetup();
+    await e.enable();
+    await e.bind(e.bob);
+    const cases: [string, () => { mockRestore(): void }][] = [
+      ["listProjects", () => vi.spyOn(e.h.quine.storage.projects, "list").mockRejectedValueOnce(new Error("db"))],
+      ["store", () => vi.spyOn(depsOf(e).store, "begin").mockRejectedValueOnce(new Error("store"))],
+      ["resolve", () => vi.spyOn(depsOf(e).accounts, "resolve").mockRejectedValueOnce(new Error("resolve"))],
+    ];
+    for (const [name, fail] of cases) {
+      const spy = fail();
+      const event = { service: "telegram", id: `err-${name}`, channel: CHANNEL, direct: false, sender: { id: e.bob.chat, name: "Bob", bot: false }, text: `@quine Aufgabe ${name}`, ref: `${CHANNEL}:${name.length}` };
+      await expect(chatState().handler!(event)).rejects.toThrow();
+      spy.mockRestore();
+      expect(await tasksOf(e)).toHaveLength(cases.findIndex(([n]) => n === name));
+      await chatState().handler!(event); // Wiederholung
+      expect(await tasksOf(e)).toHaveLength(cases.findIndex(([n]) => n === name) + 1);
+      await chatState().handler!(event); // nach Erfolg verworfen
+      expect(await tasksOf(e)).toHaveLength(cases.findIndex(([n]) => n === name) + 1);
+    }
+  });
+
+  it("parallele doppelte Zustellung wird nur einmal verarbeitet", async () => {
+    const e = await chatSetup();
+    await e.enable();
+    await e.bind(e.bob);
+    const event = { service: "telegram", id: "par", channel: CHANNEL, direct: false, sender: { id: e.bob.chat, name: "Bob", bot: false }, text: "@quine Parallel", ref: `${CHANNEL}:7` };
+    await Promise.all([chatState().handler!(event), chatState().handler!({ ...event })]);
+    expect(await tasksOf(e)).toHaveLength(1);
+  });
+
+  it("Fehler nach dem Anlegen von Ticket und Aufgabe: Wiederholung legt genau eine Aufgabe und ein Ticket an", async () => {
+    const e = await chatSetup({ trackerWithCreateIssue: true, project: trackerProject });
+    await e.enable();
+    await e.bind(e.bob);
+    const event = { service: "telegram", id: "retry1", channel: CHANNEL, direct: false, sender: { id: e.bob.chat, name: "Bob", bot: false }, text: "@quine Neues Feature", ref: `${CHANNEL}:8` };
+    // 1. Aufgabe scheitert nach createIssue
+    const uow = vi.spyOn(depsOf(e).uow, "run").mockRejectedValueOnce(new Error("uow"));
+    await expect(chatState().handler!(event)).rejects.toThrow("uow");
+    uow.mockRestore();
+    expect(await tasksOf(e)).toEqual([]);
+    expect(trackerState().calls.filter((c) => c["method"] === "createIssue")).toHaveLength(1);
+    await chatState().handler!(event);
+    expect(await tasksOf(e)).toHaveLength(1);
+    expect((await tasksOf(e))[0]?.source).toMatchObject({ kind: "tracker", externalId: "acme/widgets#100" });
+    expect(trackerState().calls.filter((c) => c["method"] === "createIssue")).toHaveLength(1);
+    // 2. Verknüpfung scheitert nach dem Anlegen der Aufgabe
+    const event2 = { ...event, id: "retry2", ref: `${CHANNEL}:9`, text: "@quine Zweites Feature" };
+    const link = vi.spyOn(depsOf(e).store, "link").mockRejectedValueOnce(new Error("link"));
+    await expect(chatState().handler!(event2)).rejects.toThrow("link");
+    link.mockRestore();
+    expect(await tasksOf(e)).toHaveLength(2);
+    await chatState().handler!(event2);
+    expect(await tasksOf(e)).toHaveLength(2);
+    expect(trackerState().calls.filter((c) => c["method"] === "createIssue")).toHaveLength(2);
+    expect(trackerState().issues).toHaveLength(2);
+  });
+});
+
+describe("Tracker: Fähigkeitsprobe", () => {
+  it("wirft capabilities (z. B. Ratenlimit), entsteht keine Aufgabe: Meldung im Thread, Audit ticket_failed, kein createIssue", async () => {
+    const e = await chatSetup({ trackerWithCreateIssue: true, project: trackerProject });
+    await e.enable();
+    await e.bind(e.bob);
+    trackerState().capabilitiesError = "rate limit";
+    await e.say(e.bob, "@quine Neues Feature");
+    expect(await tasksOf(e)).toEqual([]);
+    expect(last()?.text).toContain("keine Aufgabe");
+    expect(trackerState().calls.filter((c) => c["method"] === "createIssue")).toHaveLength(0);
+    expect((await audit(e, "chat.task.create")).find((a) => a.result === "failed")).toMatchObject({ code: "ticket_failed" });
+  });
+
+  it("meldet der Tracker createIssue: false, entsteht die Aufgabe mit source chat", async () => {
+    const e = await chatSetup({ trackerWithCreateIssue: true, project: trackerProject });
+    await e.enable();
+    await e.bind(e.bob);
+    trackerState().noCreateIssueCapability = true;
+    await e.say(e.bob, "@quine Ohne Ticket");
+    expect((await tasksOf(e))[0]?.source).toEqual({ kind: "chat" });
+    expect(trackerState().calls.filter((c) => c["method"] === "createIssue")).toHaveLength(0);
+  });
+});
+
+describe("Plan-Bindung der Freigabe", () => {
+  /** Aufgabe bis zum ersten Plan; liefert die Plan-Nachricht */
+  async function planned(e: ChatEnv): Promise<{ task: Task; ref: string; first: string }> {
+    await e.bind(e.dave);
+    await e.bind(e.bob);
+    const { task, ref } = await created(e);
+    await plan(e.h, planResult);
+    await vi.waitFor(() => expect(sent().some((t) => t.includes("wartet auf Freigabe"))).toBe(true));
+    await vi.waitFor(async () => expect(await depsOf(e).store.planOf("telegram", planMessage())).toBeDefined());
+    return { task, ref, first: planMessage() };
+  }
+
+  it("alte Plan-Nachricht nach Ablehnung und Neuplanung: Wort und Button geben nichts frei; die neueste Nachricht schon", async () => {
+    const e = await chatSetup();
+    chatState().buttons = true;
+    await e.enable();
+    const { task, first } = await planned(e);
+    await e.say(e.dave, "ablehnen Zu groß", { replyTo: first });
+    await vi.waitFor(async () => expect((await e.h.getTask(task.id)).status).toBe("planning"));
+    await plan(e.h, planResult);
+    await vi.waitFor(async () => expect((await e.h.getTask(task.id)).status).toBe("awaiting-approval"));
+    await vi.waitFor(() => expect(planMessage()).not.toBe(first));
+    const second = planMessage();
+    await vi.waitFor(async () => expect(await depsOf(e).store.planOf("telegram", second)).toBeDefined());
+    await e.say(e.dave, "", { button: "approve", ref: first, replyTo: undefined });
+    expect(last()?.text).toContain("nicht mehr aktuell");
+    await e.say(e.dave, "freigeben", { replyTo: first });
+    expect(last()?.text).toContain("nicht mehr aktuell");
+    expect((await e.h.getTask(task.id)).status).toBe("awaiting-approval");
+    const stale = (await audit(e, "chat.plan.approve")).filter((a) => a.result === "failed" && a.code === "invalid_state");
+    expect(stale).toHaveLength(2);
+    expect(stale[0]?.detail).toBe("Plan veraltet");
+    await e.say(e.dave, "", { button: "approve", ref: second, replyTo: undefined });
+    expect((await e.h.getTask(task.id)).status).not.toBe("awaiting-approval");
+    const plans = await e.h.quine.storage.plans.list({ taskId: task.id });
+    expect(plans.at(-1)?.approval).toMatchObject({ decision: "approved", by: e.dave.id });
+  });
+
+  it("Antwort auf eine Nachricht ohne Plan-Bindung (Aufgaben-Nachricht, Bestätigung) gibt nichts frei", async () => {
+    const e = await chatSetup();
+    await e.enable();
+    const { task, ref } = await planned(e);
+    await e.say(e.dave, "freigeben", { replyTo: ref });
+    expect(last()?.text).toContain("nicht mehr aktuell");
+    await e.say(e.dave, "freigeben"); // ohne Bezug: kein Thread, nichts passiert
+    expect((await e.h.getTask(task.id)).status).toBe("awaiting-approval");
   });
 });

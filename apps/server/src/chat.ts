@@ -2,13 +2,13 @@ import type { FactoryEvent, Id, Logger, Plan, Project, StorageProvider, Task } f
 import { chatActor, type AuditActor, type AuditInput, type AuditResult } from "./audit-log.js";
 import type { ChatAccounts, ChatIdentity } from "./chat-accounts.js";
 import { MAX_INBOUND, inboundText, outboundText, parseChatCommand, readChatCapabilities, titleOf, type ChatButton, type ChatExtensions, type ChatInbound } from "./chat-extensions.js";
-import type { ChatStore } from "./chat-store.js";
+import type { ChatProgress, ChatStore } from "./chat-store.js";
 import type { ClarificationView } from "./clarifications.js";
 import { DEFAULT_PRIORITY } from "./dependencies.js";
 import { ApiError } from "./errors.js";
 import type { Right } from "./roles.js";
 import { MAX_REASON } from "./ticket-decision.js";
-import { auditedTrackerExtensions, sanitizeLine, type CapabilityCache } from "./tracker-extensions.js";
+import { auditedTrackerExtensions, hasTrackerMethod, sanitizeLine, type CapabilityCache } from "./tracker-extensions.js";
 import type { EventQueue } from "./workflow.js";
 
 /**
@@ -135,12 +135,16 @@ export class ChatService {
 
   // ---- Eingehend -----------------------------------------------------------------------
 
-  /** Verarbeitet ein Ereignis aus dem Chat. Wirft nie; Fehler gehen an `reportError`. */
+  /**
+   * Verarbeitet ein Ereignis aus dem Chat. Ein Fehler geht an `reportError` und wird weitergereicht: Der Dienst bestätigt das Ereignis dann nicht
+   * und liefert es noch einmal. Als verarbeitet gilt es erst nach Erfolg; was bis zum Fehler schon entstand (Ticket, Aufgabe), setzt die Wiederholung fort.
+   */
   async handle(event: ChatInbound): Promise<void> {
     try {
       await this.process(event);
     } catch (error) {
       this.deps.reportError(error, "chat");
+      throw error;
     }
   }
 
@@ -154,7 +158,18 @@ export class ChatService {
     if (ev.sender.bot) return; // nie Nachrichten von Bots (auch nicht von Quine selbst): keine Befehle aus Agent-Ausgaben
     const projects = await this.deps.listProjects();
     if (!projects.some((p) => this.deps.settings.enabled(p.id))) return; // `chat.enabled` für kein Projekt an: nichts passiert
-    if (!(await this.deps.store.claim(`${ev.service}:${ev.id}`))) return; // schon verarbeitet
+    const key = `${ev.service}:${ev.id}`;
+    if (!(await this.deps.store.begin(key))) return; // schon verarbeitet oder in Arbeit
+    try {
+      await this.dispatch(provider, ev, projects, key);
+    } catch (error) {
+      this.deps.store.release(key);
+      throw error;
+    }
+    await this.deps.store.done(key);
+  }
+
+  private async dispatch(provider: ChatProvider, ev: ChatInbound, projects: Project[], key: string): Promise<void> {
     const text = ev.text.slice(0, MAX_INBOUND);
     const threadRef = ev.button !== undefined ? ev.ref : ev.replyTo;
     const taskId = threadRef === undefined ? undefined : await this.deps.store.taskOf(ev.service, threadRef);
@@ -162,7 +177,7 @@ export class ChatService {
     if (ev.button !== undefined) return;
     const command = parseChatCommand(text, { inThread: false, direct: ev.direct });
     if (command.kind === "bind") return this.bind(provider, ev, command.code);
-    if (command.kind === "new") return this.create(provider, ev, projects, command.text);
+    if (command.kind === "new") return this.create(provider, ev, projects, command.text, key);
   }
 
   // ---- Binden --------------------------------------------------------------------------
@@ -194,7 +209,7 @@ export class ChatService {
 
   // ---- Aufgabe anlegen -----------------------------------------------------------------
 
-  private async create(provider: ChatProvider, ev: ChatInbound, projects: Project[], rawText: string): Promise<void> {
+  private async create(provider: ChatProvider, ev: ChatInbound, projects: Project[], rawText: string, key: string): Promise<void> {
     const channel = `${ev.service}:${ev.channel}`;
     let candidates = projects.filter((p) => this.deps.settings.enabled(p.id) && (ev.direct ? this.deps.settings.directMessages(p.id) : this.deps.settings.channels(p.id).includes(channel)));
     if (candidates.length === 0) return; // kein freigeschalteter Kanal (oder Direktnachrichten aus): still ignorieren
@@ -236,32 +251,49 @@ export class ChatService {
     const body = inboundText(text);
     if (title === "") return;
     const detail = `Titel ${title.length} Zeichen, Text ${body.length} Zeichen`;
-    // Hat das Projekt einen Tracker mit `createIssue`, entsteht zuerst das Ticket (Quelle der Wahrheit). Scheitert das, entsteht keine Aufgabe.
-    let source: Task["source"] = { kind: "chat" };
-    let ticket: string | undefined;
+    // Hat das Projekt einen Tracker mit `createIssue`, entsteht zuerst das Ticket (Quelle der Wahrheit). Scheitert das (auch die Fähigkeitsprobe), entsteht keine Aufgabe.
+    // Was für dieses Ereignis schon entstand, steht im Store: Eine Wiederholung nach einem Fehler legt weder ein zweites Ticket noch eine zweite Aufgabe an.
+    const progress = await this.deps.store.progressOf(key);
+    let task = progress.taskId === undefined ? undefined : await this.deps.getTask(progress.taskId);
+    let source: Task["source"] = progress.ticket === undefined ? { kind: "chat" } : { kind: "tracker", externalId: progress.ticket.externalId, url: progress.ticket.url };
     const tracker = this.deps.tracker(project);
-    if (tracker !== undefined) {
+    if (task === undefined && progress.ticket === undefined && tracker !== undefined) {
       try {
-        const audited = auditedTrackerExtensions(tracker.provider, { audit: this.deps.audit, projectId: project.id, actor, pluginId: tracker.pluginId, cache: this.deps.cache });
-        const outcome = await audited.createIssue(tracker.project, { title, body: `${body}\n\n_Angelegt aus dem Chat._` });
-        if (outcome.status === "ok") {
-          source = { kind: "tracker", externalId: outcome.value.externalId, url: outcome.value.url };
-          ticket = outcome.value.url;
+        // Nur ein Tracker, der `createIssue` nachweislich nicht anbietet, führt zu einer Aufgabe ohne Ticket; scheitert die Probe, ist das ein Ticket-Fehler.
+        let offered = hasTrackerMethod(tracker.provider, "createIssue");
+        if (offered) {
+          const probe = await this.deps.cache.check(tracker.provider, tracker.pluginId, tracker.project);
+          if (probe.failed) throw new Error("Fähigkeiten des Trackers nicht lesbar");
+          offered = probe.value.createIssue;
+        }
+        if (offered) {
+          const audited = auditedTrackerExtensions(tracker.provider, { audit: this.deps.audit, projectId: project.id, actor, pluginId: tracker.pluginId, cache: this.deps.cache });
+          const outcome = await audited.createIssue(tracker.project, { title, body: `${body}\n\n_Angelegt aus dem Chat._` });
+          if (outcome.status === "ok") {
+            source = { kind: "tracker", externalId: outcome.value.externalId, url: outcome.value.url };
+            await this.remember(key, { ticket: { externalId: outcome.value.externalId, url: outcome.value.url } });
+          }
         }
       } catch (error) {
         this.deps.reportError(error, "chat");
         await this.audit(actor, { ...base, projectId: project.id, result: "failed", code: "ticket_failed", detail: `${detail}; Ticket konnte nicht angelegt werden` });
-        return this.say(provider, ev.ref, "Das Ticket im Tracker konnte nicht angelegt werden, deshalb gibt es keine Aufgabe. Bitte später noch einmal versuchen.");
+        await this.say(provider, ev.ref, "Das Ticket im Tracker konnte nicht angelegt werden, deshalb gibt es keine Aufgabe. Bitte später noch einmal versuchen.");
+        return;
       }
     }
-    let task: Task;
-    try {
-      task = await this.deps.uow.run((tx, out) => this.deps.tasks.createTaskFrom(tx, out, { projectId: project.id, title, body, priority: DEFAULT_PRIORITY, dependsOn: [], createdBy: identity.userId }, source));
-    } catch (error) {
-      this.deps.reportError(error, "chat");
-      await this.audit(actor, { ...base, projectId: project.id, result: "failed", code: "create_failed", detail });
-      return this.say(provider, ev.ref, "Die Aufgabe konnte nicht angelegt werden.");
+    if (task === undefined) {
+      try {
+        task = await this.deps.uow.run((tx, out) => this.deps.tasks.createTaskFrom(tx, out, { projectId: project.id, title, body, priority: DEFAULT_PRIORITY, dependsOn: [], createdBy: identity.userId }, source));
+      } catch (error) {
+        await this.audit(actor, { ...base, projectId: project.id, result: "failed", code: "create_failed", detail });
+        await this.say(provider, ev.ref, "Die Aufgabe konnte nicht angelegt werden.");
+        throw error; // der Dienst liefert das Ereignis noch einmal; ein schon angelegtes Ticket wird dann wiederverwendet
+      }
+      await this.remember(key, { taskId: task.id });
+    } else {
+      source = task.source;
     }
+    const ticket = source.kind === "tracker" ? source.url : undefined;
     await this.deps.store.link(ev.service, ev.ref, task.id, { service: ev.service, channel: ev.channel, direct: ev.direct, root: ev.ref });
     await this.audit(actor, { action: "chat.task.create", projectId: project.id, target: { type: "task", id: task.id }, result: "ok", detail: ticket === undefined ? detail : `${detail}; Ticket ${source.externalId ?? ""}` });
     const lines = [`Aufgabe angelegt: ${title}`, `${this.deps.webPublicUrl}/tasks/${task.id}`];
@@ -296,13 +328,22 @@ export class ChatService {
       await this.audit(actor, { ...base, result: "denied", code: "forbidden", detail: denied });
       return this.say(provider, ev.ref, DENIED_HINT);
     }
-    const reply = (message: string): Promise<void> => this.say(provider, ev.ref, message, task.id);
+    const reply = async (message: string): Promise<void> => {
+      await this.say(provider, ev.ref, message, task.id);
+    };
     try {
       if (command.kind === "approve" || command.kind === "reject") {
         const plan = (await this.deps.listPlans(task.id)).at(-1);
         if (task.status !== "awaiting-approval" || !plan || plan.approval) {
           await this.audit(actor, { ...base, result: "failed", code: "invalid_state", detail: `Status ${task.status}` });
           return reply(`Es gibt keinen Plan, der auf Freigabe wartet (Status: ${task.status}).`);
+        }
+        // Die Entscheidung gilt nur für den Plan der Nachricht, auf die sich Antwort oder Button beziehen (nie blind für den neuesten).
+        const planRef = ev.button !== undefined ? ev.ref : ev.replyTo;
+        const messagePlan = planRef === undefined ? undefined : await this.deps.store.planOf(ev.service, planRef);
+        if (messagePlan !== plan.id) {
+          await this.audit(actor, { ...base, result: "failed", code: "invalid_state", detail: "Plan veraltet" });
+          return reply("Dieser Plan ist nicht mehr aktuell, bitte auf die neueste Plan-Nachricht antworten.");
         }
         if (command.kind === "reject" && command.reason === "") {
           await this.audit(actor, { ...base, result: "denied", code: "reason_missing", detail: "ohne Grund" });
@@ -325,9 +366,9 @@ export class ChatService {
       return reply(outcome.resolved ? "Danke, die Antwort ist angekommen." : "Danke, gespeichert. Es fehlen noch Antworten.");
     } catch (error) {
       if (!(error instanceof ApiError)) {
-        this.deps.reportError(error, "chat");
         await this.audit(actor, { ...base, result: "failed", code: "internal", detail: "Fehler" });
-        return reply("Das hat nicht geklappt.");
+        await reply("Das hat nicht geklappt.");
+        throw error; // der Dienst liefert das Ereignis noch einmal
       }
       await this.audit(actor, { ...base, result: "failed", code: error.code, detail: error.code });
       return reply(sanitizeLine(error.message, 300));
@@ -361,6 +402,7 @@ export class ChatService {
     const title = sanitizeLine(task.title, 120);
     let text: string;
     let buttons: ChatButton[] | undefined;
+    let planId: Id | undefined;
     if (status === "waiting-for-info") {
       const view = await this.deps.clarificationView(task);
       const questions = view?.round?.questions ?? [];
@@ -369,22 +411,41 @@ export class ChatService {
     } else if (status === "awaiting-approval") {
       const plan = (await this.deps.listPlans(task.id)).at(-1);
       if (!plan || plan.approval) return;
+      planId = plan.id;
       text = `Plan zu „${title}“ wartet auf Freigabe:\n\n${sanitizeLine(plan.summary, 600)}\n(${plan.steps.length} Schritte, ${plan.files.length} Dateien)\n\nAntworte mit „freigeben“ oder „ablehnen <Grund>“.\n${link}`;
       if ((await readChatCapabilities(provider.ext)).buttons) buttons = [{ id: "approve", label: "Freigeben" }, { id: "reject", label: "Ablehnen" }];
     } else {
       text = `${title}: ${(note as { text: string }).text}\n${link}`;
     }
-    await this.say(provider, info.root, text, task.id, buttons);
+    const sent = await this.send(provider, info.root, text, task.id, buttons);
+    if (planId !== undefined && sent !== undefined) await this.deps.store.linkPlan(provider.service, sent, planId);
   }
 
   // ---- Hilfen --------------------------------------------------------------------------
 
   /** Antwortet auf eine Nachricht; mit `taskId` zählt auch die gesendete Nachricht als Thread der Aufgabe. Fehler blockieren nie (`reportError`). */
-  private async say(provider: ChatProvider, ref: string, text: string, taskId?: Id, buttons?: ChatButton[]): Promise<void> {
-    if (provider.ext.reply === undefined) return;
+  private async say(provider: ChatProvider, ref: string, text: string, taskId?: Id): Promise<void> {
+    await this.send(provider, ref, text, taskId);
+  }
+
+  /** Wie `say`, liefert aber den Verweis der gesendeten Nachricht (falls der Dienst einen nennt). */
+  private async send(provider: ChatProvider, ref: string, text: string, taskId?: Id, buttons?: ChatButton[]): Promise<string | undefined> {
+    if (provider.ext.reply === undefined) return undefined;
     try {
       const sent = await provider.ext.reply(ref, outboundText(text), buttons === undefined ? undefined : { buttons });
-      if (taskId !== undefined && typeof sent?.ref === "string" && sent.ref !== "") await this.deps.store.link(provider.service, sent.ref, taskId);
+      if (typeof sent?.ref !== "string" || sent.ref === "") return undefined;
+      if (taskId !== undefined) await this.deps.store.link(provider.service, sent.ref, taskId);
+      return sent.ref;
+    } catch (error) {
+      this.deps.reportError(error, "chat");
+      return undefined;
+    }
+  }
+
+  /** Hält den Fortschritt eines Ereignisses fest; ein Fehler dabei bricht nichts ab (es ist dann nur eine Wiederholung nicht mehr sicher). */
+  private async remember(key: string, part: ChatProgress): Promise<void> {
+    try {
+      await this.deps.store.setProgress(key, part);
     } catch (error) {
       this.deps.reportError(error, "chat");
     }

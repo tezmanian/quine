@@ -21,6 +21,21 @@ describe("Chat-Konten: API", () => {
     }
   });
 
+  // API-Tokens gelten nur für MCP, nicht für /api; die Sperre bei `tokenMax` in der Route ist eine zweite Schranke, falls sich das ändert.
+  it("Sitzung ohne Token-Begrenzung bekommt einen Code (201); das gebundene Konto behält die Rolle des Benutzers", async () => {
+    const e = await chatSetup();
+    await e.enable();
+    expect((await asSession(e.h, e.dave.session)<Code>("POST", "/api/chat/bind-code", { service: "telegram" })).status).toBe(201);
+    await e.bind(e.dave);
+    const identity = await e.h.quine.chatAccounts.resolve("telegram", e.dave.chat);
+    expect(identity).toMatchObject({ kind: "user", userId: e.dave.id });
+    if (identity.kind !== "user") throw new Error("nicht gebunden");
+    expect(identity.can("plan.approve", e.project.id)).toBe(true); // maintainer
+    await e.bind(e.carol);
+    const viewer = await e.h.quine.chatAccounts.resolve("telegram", e.carol.chat);
+    expect(viewer.kind === "user" && viewer.can("plan.approve", e.project.id)).toBe(false);
+  });
+
   it("ohne Sitzung 401; unbekannter Dienst und fremde Felder 400; ohne auth-Plugin 404", async () => {
     const e = await chatSetup();
     expect((await e.h.request("POST", "/api/chat/bind-code", { service: "telegram" })).status).toBe(401);

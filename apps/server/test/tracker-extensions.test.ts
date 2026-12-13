@@ -117,6 +117,17 @@ describe("CapabilityCache", () => {
     await cache.get(p, "fake", "a/c");
     expect(p.capabilities).toHaveBeenCalledTimes(4);
   });
+  it("check macht den Fehlschlag sichtbar, auch bei einem Treffer im Zwischenspeicher; get bleibt unverändert", async () => {
+    const cache = new CapabilityCache({ log: silent });
+    const bad = fakeProvider({ capabilities: vi.fn(async () => Promise.reject(new Error("kaputt"))) });
+    expect(await cache.check(bad, "fake", "a/b")).toMatchObject({ failed: true, value: { createIssue: false } });
+    expect(await cache.check(bad, "fake", "a/b")).toMatchObject({ failed: true });
+    expect(await cache.get(bad, "fake", "a/b")).toMatchObject({ createIssue: false });
+    expect(bad.capabilities).toHaveBeenCalledTimes(1);
+    const good = fakeProvider();
+    expect((await cache.check(good, "fake", "a/c")).failed).toBe(false);
+    expect((await cache.check({}, "fake", "a/d")).failed).toBe(false); // ohne capabilities(): kein Fehler, nur nichts
+  });
   it("gleichzeitige Anfragen teilen eine Probe", async () => {
     const cache = new CapabilityCache();
     const p = fakeProvider();

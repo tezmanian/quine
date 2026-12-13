@@ -674,6 +674,8 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor, annot
   };
   api.get("/chat/accounts", async (c) => c.json(await chatAccounts().list(actorOf(c).id)));
   api.post("/chat/bind-code", async (c) => {
+    // Ein API-Token mit eingeschränkter Höchstrolle darf keinen Code ausgeben: Das gebundene Chat-Konto handelt mit der vollen Benutzerrolle.
+    if (actorOf(c).tokenMax !== undefined) throw forbidden();
     const { service } = await readBody(c, chatBindBody);
     const issued = await chatAccounts().issueCode(actorOf(c).id, service);
     annotate(c, { target: { type: "chat-account", id: service }, detail: `Dienst ${service}` }); // nie der Code

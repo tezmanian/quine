@@ -116,6 +116,10 @@ export interface FakeTrackerState {
   /** Der Tracker kann Tickets anlegen (`capabilities`, `createIssue`); muss vor dem Start von `setup` gelten: siehe `SetupOptions.trackerWithCreateIssue` */
   withCreateIssue?: boolean;
   createIssueError?: string | undefined;
+  /** `capabilities` wirft (Fähigkeitsprobe scheitert, z. B. Ratenlimit) */
+  capabilitiesError?: string | undefined;
+  /** `capabilities` meldet `createIssue: false` */
+  noCreateIssueCapability?: boolean;
 }
 
 /** Zustand des Fake-Chat-Plugins (test/fixtures/plugins/chat-fake): gesendete Antworten und der angemeldete Empfänger */

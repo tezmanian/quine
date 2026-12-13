@@ -89,6 +89,8 @@ export const CAPABILITY_FAILURE_TTL_MS = 60_000;
 interface CacheEntry {
   expires: number;
   promise: Promise<TrackerCapabilities>;
+  /** Die Probe ist gescheitert (Fähigkeiten gelten dann als nicht vorhanden); erst nach `promise` gesetzt */
+  failed: boolean;
 }
 
 export interface CapabilityCacheOptions {
@@ -121,16 +123,28 @@ export class CapabilityCache {
   }
 
   get(provider: unknown, pluginId: string, project: string): Promise<TrackerCapabilities> {
+    return this.entry(provider, pluginId, project).promise;
+  }
+
+  /** Wie `get`, macht aber sichtbar, ob die Probe gescheitert ist (dann ist `value` leer, der Tracker kann die Funktion aber trotzdem haben). */
+  async check(provider: unknown, pluginId: string, project: string): Promise<{ value: TrackerCapabilities; failed: boolean }> {
+    const entry = this.entry(provider, pluginId, project);
+    const value = await entry.promise;
+    return { value, failed: entry.failed };
+  }
+
+  private entry(provider: unknown, pluginId: string, project: string): CacheEntry {
     const key = CapabilityCache.key(pluginId, project);
     const hit = this.entries.get(key);
-    if (hit !== undefined && hit.expires > this.now()) return hit.promise;
-    const entry: CacheEntry = { expires: Number.POSITIVE_INFINITY, promise: Promise.resolve(NO_CAPABILITIES) };
+    if (hit !== undefined && hit.expires > this.now()) return hit;
+    const entry: CacheEntry = { expires: Number.POSITIVE_INFINITY, promise: Promise.resolve(NO_CAPABILITIES), failed: false };
     entry.promise = this.probe(provider, key, pluginId, project).then(({ value, failed }) => {
+      entry.failed = failed;
       entry.expires = this.now() + (failed ? Math.min(this.ttl, CAPABILITY_FAILURE_TTL_MS) : this.ttl);
       return value;
     });
     this.entries.set(key, entry);
-    return entry.promise;
+    return entry;
   }
 
   private async probe(provider: unknown, key: string, pluginId: string, project: string): Promise<{ value: TrackerCapabilities; failed: boolean }> {

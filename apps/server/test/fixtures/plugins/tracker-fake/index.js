@@ -41,7 +41,10 @@ export default function factory() {
   };
   if (state.withCreateIssue) {
     // Erweiterung wie beim GitHub-Plugin (Entscheidung 0042): Tickets anlegen; `createIssueError` lässt es scheitern
-    tracker.capabilities = async () => ({ createIssue: true, subIssues: false, blockers: false, issueTypes: false, nativeStatus: false });
+    tracker.capabilities = async () => {
+      if (state.capabilitiesError) throw new Error(state.capabilitiesError);
+      return { createIssue: state.noCreateIssueCapability ? false : true, subIssues: false, blockers: false, issueTypes: false, nativeStatus: false };
+    };
     tracker.createIssue = async (project, input) => {
       state.calls.push({ method: "createIssue", project, input: structuredClone(input) });
       if (state.createIssueError) throw new Error(state.createIssueError);

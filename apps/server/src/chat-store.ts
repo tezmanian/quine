@@ -27,15 +27,28 @@ interface State {
   tasks: Record<Id, ChatTaskInfo>;
   /** `<dienst>:<id>` verarbeiteter Ereignisse, älteste zuerst */
   seen: string[];
+  /** `<dienst>|<verweis>` einer Plan-Nachricht → Plan (Freigabe/Ablehnung gilt nur für diesen Plan) */
+  plans: Record<string, Id>;
+  /** `<dienst>:<id>` eines noch nicht abgeschlossenen Ereignisses → was dafür schon entstanden ist (Wiederholung legt nichts doppelt an) */
+  progress: Record<string, ChatProgress>;
 }
 
-const empty = (): State => ({ version: 1, threads: {}, tasks: {}, seen: [] });
+export interface ChatProgress {
+  /** Das Ticket im Tracker, falls schon angelegt */
+  ticket?: { externalId: string; url: string };
+  /** Die Aufgabe, falls schon angelegt */
+  taskId?: Id;
+}
+
+const empty = (): State => ({ version: 1, threads: {}, tasks: {}, seen: [], plans: {}, progress: {} });
 const threadKey = (service: string, ref: string): string => `${service}|${ref}`;
 
 export class ChatStore {
   private state: State | undefined;
   private chain: Promise<unknown> = Promise.resolve();
   private readonly file: string;
+  /** Ereignisse in Arbeit (nur Arbeitsspeicher): eine doppelte, parallele Zustellung wird abgewiesen */
+  private readonly running = new Set<string>();
 
   constructor(private readonly deps: { dataDir: string; log: Pick<Logger, "warn"> }) {
     this.file = join(deps.dataDir, "chat.json");
@@ -68,15 +81,50 @@ export class ChatStore {
     return run;
   }
 
-  /** Merkt das Ereignis; `false`, wenn es schon verarbeitet wurde (oder verarbeitet wird). Vor der Verarbeitung aufrufen: höchstens einmal. */
-  async claim(key: string): Promise<boolean> {
-    const state = await this.load();
-    if (state.seen.includes(key)) return false;
-    return this.mutate((s) => {
-      if (s.seen.includes(key)) return false;
-      s.seen.push(key);
-      if (s.seen.length > MAX_SEEN) s.seen.splice(0, s.seen.length - MAX_SEEN);
+  /** Beginnt die Verarbeitung; `false`, wenn das Ereignis schon verarbeitet wurde oder gerade verarbeitet wird. Danach `done` (Erfolg) oder `release` (Fehler). */
+  async begin(key: string): Promise<boolean> {
+    if (this.running.has(key)) return false;
+    this.running.add(key);
+    try {
+      if ((await this.load()).seen.includes(key)) {
+        this.running.delete(key);
+        return false;
+      }
       return true;
+    } catch (error) {
+      this.running.delete(key);
+      throw error;
+    }
+  }
+
+  /** Markiert das Ereignis als verarbeitet (erst nach Erfolg) und vergisst den Fortschritt. */
+  async done(key: string): Promise<void> {
+    try {
+      await this.mutate((s) => {
+        if (!s.seen.includes(key)) s.seen.push(key);
+        if (s.seen.length > MAX_SEEN) s.seen.splice(0, s.seen.length - MAX_SEEN);
+        delete s.progress[key];
+      });
+    } finally {
+      this.running.delete(key);
+    }
+  }
+
+  /** Nimmt die Bearbeitung zurück (Fehler): Eine Wiederholung wird wieder verarbeitet. */
+  release(key: string): void {
+    this.running.delete(key);
+  }
+
+  async progressOf(key: string): Promise<ChatProgress> {
+    return { ...(await this.load()).progress[key] };
+  }
+
+  /** Hält fest, was für das Ereignis schon entstanden ist (Ticket, Aufgabe). */
+  async setProgress(key: string, part: ChatProgress): Promise<void> {
+    await this.mutate((s) => {
+      s.progress[key] = { ...s.progress[key], ...part };
+      const keys = Object.keys(s.progress);
+      for (const k of keys.slice(0, Math.max(0, keys.length - MAX_SEEN))) delete s.progress[k];
     });
   }
 
@@ -88,6 +136,19 @@ export class ChatStore {
       const keys = Object.keys(s.threads);
       for (const key of keys.slice(0, Math.max(0, keys.length - MAX_THREADS))) delete s.threads[key];
     });
+  }
+
+  /** Verknüpft die gesendete Plan-Nachricht mit dem Plan. */
+  async linkPlan(service: string, ref: string, planId: Id): Promise<void> {
+    await this.mutate((s) => {
+      s.plans[threadKey(service, ref)] = planId;
+      const keys = Object.keys(s.plans);
+      for (const key of keys.slice(0, Math.max(0, keys.length - MAX_THREADS))) delete s.plans[key];
+    });
+  }
+
+  async planOf(service: string, ref: string): Promise<Id | undefined> {
+    return (await this.load()).plans[threadKey(service, ref)];
   }
 
   async taskOf(service: string, ref: string): Promise<Id | undefined> {
