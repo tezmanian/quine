@@ -2,22 +2,26 @@ import { z } from "zod";
 import type { ProjectSkills, SkillsReport } from "./project-skills.js";
 import type { AgentEvent, Id, Job, Logger, Plan, Project, Run, StorageProvider, Task } from "@quine/plugin-sdk";
 import type { BranchNames } from "./branch-names.js";
+import type { TicketKinds } from "./ticket-kind.js";
 import { toRunAgentEntry, type AgentOptions, type RoleKind, type RunAgentOverride, type RunAgentStore } from "./agent-options.js";
 import type { RunOverrideStore } from "./run-override.js";
 import type { McpClaimServer, McpStore } from "./mcp-servers.js";
 import type { McpRuns } from "./mcp-runs.js";
 import { checkFilePrefixes, type ClaimRepo, type ReposStore } from "./project-repos.js";
 import { fixSchema, type CiRepair, type Fix } from "./ci-repair.js";
+import type { PrGroupStore } from "./pr-groups.js";
 import type { Conflicts } from "./conflicts.js";
 import type { ServerConfig } from "./config.js";
 import { ApiError, lockLost, notFound } from "./errors.js";
 import { uuidv7 } from "./ids.js";
 import type { PatchStore } from "./patch-store.js";
 import type { ArtifactStore } from "./artifact-store.js";
+import type { QualityScorecard } from "./quality-scorecard.js";
 import type { RunHistory } from "./run-history.js";
 import { latestPullRequest, type PullRequestRef, type PullRequests } from "./pull-requests.js";
 import type { LearnerClaim, LearnerJob, Learning } from "./learning.js";
 import type { LearningMode } from "./learning-events.js";
+import type { Owners, OwnersMode } from "./owners.js";
 import { stageOf, usageModelsSchema, type RunUsage } from "./run-usage.js";
 import { reviewResultSchema, type ReviewAgent, type ReviewCi, type ReviewResult } from "./review-agent.js";
 import { planReviewResultSchema, type PlanReviewResult, type PlanReviews, type Revision } from "./plan-review.js";
@@ -25,6 +29,7 @@ import type { PlanVariants } from "./plan-variants.js";
 import { parseQuestionsFile, type AnswererClaim, type ClarificationClaim, type Clarifications } from "./clarifications.js";
 import { workerMayServe, IN_PROGRESS, JOB_KINDS, STATUS_FOR_KIND, isJobKind, type JobKind, type Scheduler } from "./scheduler.js";
 import type { UnitOfWork } from "./unit.js";
+import type { PreviewReports, ReviewPreviewInfo } from "./preview-comment.js";
 import type { EventQueue, TaskWorkflow } from "./workflow.js";
 
 // ---------------------------------------------------------------------------
@@ -54,7 +59,16 @@ export const planResultSchema = z.object({
   tests: z.array(z.string()).default([]),
   risks: z.array(z.string()).default([]),
   evidenceIds: z.array(z.string()).default([]),
+  /** Ticket-Typ (`bug`, `feature`, `task` oder ein Typ des Trackers), nur zum Setzen am Ticket; gehört nicht zum gespeicherten Plan */
+  kind: z.string().trim().max(50).optional(),
+  kindReason: z.string().trim().max(300).optional(),
 });
+
+/** Plan ohne die Felder zum Ticket-Typ (`kind`, `kindReason`): so wird er gespeichert */
+function withoutKind(parsed: z.infer<typeof planResultSchema>): { plan: Omit<z.infer<typeof planResultSchema>, "kind" | "kindReason">; kind: { kind?: string; kindReason?: string } } {
+  const { kind, kindReason, ...plan } = parsed;
+  return { plan, kind: { ...(kind === undefined ? {} : { kind }), ...(kindReason === undefined ? {} : { kindReason }) } };
+}
 
 /** Ergebnis eines build-Jobs: Der Worker hat den Branch gepusht (Entscheidung 0011, Punkt 2). */
 export const pushResultSchema = z.object({
@@ -76,11 +90,21 @@ export const fixOutcomeSchema = z.discriminatedUnion("kind", [
 ]);
 export type FixOutcome = z.infer<typeof fixOutcomeSchema>;
 
+/** Push eines Repos bei Projekten mit mehreren Repos (Entscheidung 0039, Baustein B) */
+export const repoPushSchema = pushResultSchema.extend({
+  repoId: z.string().regex(/^[a-z0-9-]{1,20}$/),
+  files: z.array(z.string()).max(2000).default([]),
+  warnings: z.array(z.string().max(300)).max(20).default([]),
+});
+export type RepoPush = z.infer<typeof repoPushSchema>;
+
 export const completeResultSchema = z
   .object({
     plan: z.unknown().optional(),
     summary: z.string().optional(),
     push: pushResultSchema.optional(),
+    /** Pushes je geändertem Repo (nur Projekte mit mehreren Repos); `push` bleibt der des Haupt-Repos bzw. des ersten geänderten */
+    pushes: z.array(repoPushSchema).max(6).optional(),
     /** Nachbesserung ohne Push (Entscheidung 0027); schließt `push` aus */
     fixOutcome: fixOutcomeSchema.optional(),
     /** geänderte Dateien (nur für den Text des Pull Requests) */
@@ -95,6 +119,8 @@ export const completeResultSchema = z
     questions: z.unknown().optional(),
     /** Inhalt von `answers.json` eines answerer-Jobs (Entscheidung 0034, Baustein B): der Server prüft und entschärft ihn */
     answers: z.unknown().optional(),
+    /** Text von CODEOWNERS aus dem Standard-Branch (nur bei plan-Jobs und nur, wenn der Claim `owners.mode` ≠ off nannte; leer = keine Datei) */
+    codeowners: z.string().max(70_000).optional(),
     /** Ergebnis eines learner-Jobs der Art `analyze` (Entscheidung 0033): rohe Regeln (der Server validiert jede einzeln) oder ein Hinweis */
     learning: z
       .object({
@@ -122,7 +148,7 @@ const jobPayloadSchema = z.object({
   /** Reparatur der roten CI (Entscheidung 0022): nur bei build-Jobs, vom Server aus `ci.json` übernommen */
   fix: fixSchema.optional(),
   /** Review-Agent (Entscheidung 0022, Baustein C): nur bei review-Jobs; Kopf-Commit und Basis-Branch für den Diff */
-  review: z.object({ headSha: z.string(), base: z.string() }).optional(),
+  review: z.object({ headSha: z.string(), base: z.string(), members: z.array(z.object({ repoId: z.string(), headSha: z.string(), base: z.string() })).optional() }).optional(),
   /** Planprüfung (Entscheidung 0029, Baustein C): nur bei plan-review-Jobs; Plan, Nummer des Prüfers (1..critics) und Runde */
   planReview: z.object({ planId: z.string(), variant: z.number().int().min(0).optional(), critic: z.number().int().min(1), round: z.number().int().min(1) }).optional(),
   /** Mehrere Planer als Varianten (Entscheidung 0036, Baustein C): nur bei plan-Jobs im Variantenmodus; Nummer des Planers (ab 1), Zahl der Planer und Runde */
@@ -147,10 +173,12 @@ export interface ClaimResult {
   plans: Plan[];
   /** Branch der Aufgabe (`scm.branchTemplate`, beim ersten Build festgelegt); nur bei build- und review-Jobs. Fehlt bei alten Servern: Worker nimmt `quine/<task-id>`. */
   branch?: string;
+  /** Nur bei build-Jobs mit eingeschalteter Scorecard ohne gespeicherten Stand von main: der Worker misst zusätzlich die Merge-Basis */
+  baselineNeeded?: boolean;
   /** Nur bei build-Jobs zur Reparatur der roten CI: Kopf-Commit und Log-Auszüge der fehlgeschlagenen Läufe */
   fix?: Fix;
   /** Nur bei review-Jobs: der Commit, der geprüft wird, und der Basis-Branch des Pull Requests */
-  review?: { headSha: string; base: string; ci?: ReviewCi };
+  review?: { headSha: string; base: string; members?: { repoId: string; headSha: string; base: string }[]; ci?: ReviewCi; /** Vorschau des Builds (Routen, Zahl der Bilder, ob der Reviewer sie sehen kann) */ preview?: ReviewPreviewInfo };
   /** Nur bei plan-review-Jobs: der Plan (der jüngste in `plans`), die Nummer des Prüfers (1..critics, `critics` insgesamt) und die Runde */
   planReview?: { planId: Id; variant?: number; variants?: number; critic: number; critics: number; round: number };
   /** Nur bei plan-Jobs im Variantenmodus (mindestens zwei aktive Planer): Nummer dieses Planers (ab 1) und Zahl der Planer; der Schwerpunkt steht in `agentOptions.focus` */
@@ -169,6 +197,8 @@ export interface ClaimResult {
   repos?: ClaimRepo[];
   /** Projektwissen (Entscheidung 0033): wirksamer `learning.mode`; bei `off` nimmt der Worker keine Learnings in die Prompts */
   learning: { mode: LearningMode };
+  /** Zuständigkeit aus CODEOWNERS: wirksamer `owners.mode`; bei `off` liest der Worker CODEOWNERS nicht */
+  owners: { mode: OwnersMode };
   /** Nur bei learner-Jobs: Rohdaten für den Lernlauf (`analyze`) bzw. Branch und Änderungen für den Vorschlag (`propose`) */
   learner?: LearnerClaim;
   /** Nur bei answerer-Jobs: Fragen der Runde und bisheriger Verlauf (Entscheidung 0034, Baustein B); Antworten gehören in `answers.json` */
@@ -194,7 +224,7 @@ class NeedsFixCheck extends Error {
 
 type FixVerdict = "needed" | { obsolete: string };
 
-const fixKey = (taskId: Id, fix: Fix): string => `${taskId}:${fix.attempt}:${fix.headSha}`;
+const fixKey = (taskId: Id, fix: Fix): string => `${taskId}:${fix.repoId === undefined ? "" : `${fix.repoId}:`}${fix.attempt}:${fix.headSha}`;
 
 type ClaimStep = { kind: "none" } | { kind: "again" } | { kind: "claimed"; result: ClaimResult };
 
@@ -211,13 +241,17 @@ export interface WorkerServiceDeps {
   scheduler: Scheduler;
   workflow: TaskWorkflow;
   config: Pick<ServerConfig, "maxAttempts" | "lockMs" | "retryDelayMs" | "resumeDelayMs" | "limitFallbackMs">;
-  pullRequests: Pick<PullRequests, "openFor">;
+  pullRequests: Pick<PullRequests, "openFor"> & Partial<Pick<PullRequests, "openGroupFor">>;
   /** Vergibt `seq` und `at` der Lauf-Ereignisse (Entscheidung 0014, Punkt 7) */
   history: Pick<RunHistory, "reserve">;
   /** Speicher der Patches gescheiterter Läufe */
   patches: Pick<PatchStore, "save">;
   /** Speicher der Artefakte je Lauf; ohne: der Server nimmt keine an (400) */
   artifacts?: Pick<ArtifactStore, "save">;
+  /** Vorschau je PR: Kommentar am PR, Bilder für den Reviewer, Test-Konto; ohne: nichts davon */
+  preview?: Pick<PreviewReports, "reviewInfo" | "reviewImages" | "login" | "comment">;
+  /** Qualitäts-Scorecard: nimmt die Rohwerte des Workers an; ohne: der Server nimmt keine an */
+  quality?: Pick<QualityScorecard, "accept" | "baselineNeeded">;
   /** Reparaturaufträge der roten CI (Entscheidung 0022); ohne: Jobs bekommen nie `fix` */
   ci?: Pick<CiRepair, "pendingFor" | "consume" | "checkFix" | "discardFix">;
   /** Ergebnisse von Nachbesserungen ohne Push (Entscheidung 0027): Kommentar im PR, Rückfall auf einen neuen Plan; ohne: nichts */
@@ -234,23 +268,27 @@ export interface WorkerServiceDeps {
   mcp?: Pick<McpStore, "claimInfo">;
   /** Weitere Repos je Projekt (Entscheidung 0039); ohne: alle Projekte haben ein Repo */
   repos?: Pick<ReposStore, "claimRepos">;
+  /** PR-Gruppen (Entscheidung 0039, Baustein B): die PRs je Repo für Prüfungen von Reparaturen mit `fix.repoId` */
+  prGroups?: Pick<PrGroupStore, "get">;
   mcpRuns?: Pick<McpRuns, "register">;
   /** Merkt die vom Worker gemeldeten Skills je Projekt (nur Datei im dataDir); ohne: die Meldung wird angenommen und verworfen */
   projectSkills?: Pick<ProjectSkills, "set">;
   /** Review-Agent (Entscheidung 0022, Baustein C); ohne: keine review-Jobs, keine Reaktion auf geöffnete PRs */
-  review?: Pick<ReviewAgent, "notePush" | "begin" | "complete" | "baseOf"> & Partial<Pick<ReviewAgent, "ciFor">>;
+  review?: Pick<ReviewAgent, "notePush" | "begin" | "complete" | "baseOf"> & Partial<Pick<ReviewAgent, "ciFor" | "membersOf">>;
   /** Ist das Projekt pausiert (`project.paused`)? Dann werden fällige Jobs seiner Aufgaben zurückgestellt; ohne: nie */
   paused?: (projectId: Id) => boolean;
   /** Planung mit Prüfern (Entscheidung 0029, Baustein C); ohne: kein Prüfer-Ablauf */
   planReviews?: Pick<PlanReviews, "critics" | "begin" | "claimed" | "complete" | "failed" | "drop" | "isCurrent" | "revisionFor" | "viewOf" | "variantsOf">;
   /** Mehrere Planer als Varianten (Entscheidung 0036, Baustein C); ohne: immer ein Planer-Job je Aufgabe */
-  planVariants?: Pick<PlanVariants, "isCurrent" | "claimed" | "complete" | "planFailed" | "restart" | "finishIfComplete" | "drop">;
+  planVariants?: Pick<PlanVariants, "isCurrent" | "claimed" | "complete" | "firstKind" | "planFailed" | "restart" | "finishIfComplete" | "drop">;
   /** Klärung im Ticket (Entscheidung 0034, Baustein A); ohne: der Planer fragt nie zurück */
   clarifications?: Pick<Clarifications, "claimFor" | "mayAsk" | "ask" | "planCreated" | "planStarted" | "isCurrentAnswerer" | "answererClaimed" | "answererView" | "answererComplete" | "answererFailed">;
   /** Kosten je Lauf (Entscheidung 0035): die letzte `usage`-Meldung je Lauf; Fehler beim Speichern stören den Lauf nicht */
   runUsage?: Pick<RunUsage, "record">;
   /** Lernlauf und Vorschlag per Pull Request (Entscheidung 0033, Baustein A); ohne: keine learner-Jobs, `learning.mode` gilt als aus */
   learning?: Pick<Learning, "mode" | "stillWanted" | "claimInfo" | "completeAnalysis" | "completeProposal" | "failed">;
+  /** Zuständigkeit aus CODEOWNERS: `mode` im claim, Text aus dem Plan-Ergebnis ablegen; ohne: `off` */
+  owners?: Pick<Owners, "mode" | "record">;
   /** Globale Pause (`SystemPauseStore`)? Dann werden alle fälligen Jobs zurückgestellt; ohne: nie */
   systemPaused?: () => boolean;
   /** Ist die einzelne Aufgabe pausiert? Dann werden fällige Jobs der Aufgabe zurückgestellt; ohne: nie */
@@ -259,6 +297,8 @@ export interface WorkerServiceDeps {
   outsideHours?: (projectId: Id, kind: JobKind) => { next?: Date } | undefined;
   /** Branch-Namen je Aufgabe (`scm.branchTemplate`); ohne: `quine/<task-id>` */
   branchNames?: Pick<BranchNames, "nameFor">;
+  /** Ticket-Typ setzen, wenn er fehlt (`tickets.setType`); ohne: nichts */
+  ticketKinds?: Pick<TicketKinds, "afterPlan">;
   /** Erlaubte Worker des Projekts (`workers.allowed`); leer = jeder Worker; ohne: keine Einschränkung */
   allowedWorkers?: (projectId: Id) => readonly string[];
   now: () => Date;
@@ -331,6 +371,11 @@ export class WorkerService {
       if (review && this.deps.review?.ciFor) {
         const ci = await this.deps.review.ciFor(step.result.project, review.headSha).catch(() => undefined);
         if (ci) step.result.review = { ...review, ci };
+      }
+      // Vorschau des Builds für den Reviewer (nur Hinweise; die Bilder holt der Worker einzeln), best effort
+      if (review && this.deps.preview) {
+        const info = await this.deps.preview.reviewInfo(step.result.task.id, step.result.agentOptions.plugin ?? "").catch(() => undefined);
+        if (info) step.result.review = { ...(step.result.review ?? review), preview: info };
       }
       // Der Commit ist vergeben: Er wird nicht noch einmal eingestellt (auch nicht, wenn der Job scheitert).
       if (review) await this.deps.review?.begin(step.result.task.id, review.headSha).catch((error: unknown) => this.deps.log.warn("review-agent.json: Merker konnte nicht gesetzt werden", { message: error instanceof Error ? error.message : String(error) }));
@@ -437,7 +482,8 @@ export class WorkerService {
         status: "queued",
       });
       const fix = candidate.kind === "build" ? await this.deps.ci?.pendingFor(candidate.task.id) : undefined;
-      const review = candidate.kind === "review" && candidate.commit !== undefined ? { headSha: candidate.commit, base: this.deps.review?.baseOf(candidate.project) ?? "main" } : undefined;
+      const members = candidate.kind === "review" && candidate.commit !== undefined ? await this.deps.review?.membersOf?.(candidate.task).catch(() => undefined) : undefined;
+      const review = candidate.kind === "review" && candidate.commit !== undefined ? { headSha: candidate.commit, base: this.deps.review?.baseOf(candidate.project) ?? "main", ...(members ? { members } : {}) } : undefined;
       const payload: JobPayload = {
         taskId: candidate.task.id,
         projectId: candidate.project.id,
@@ -595,8 +641,14 @@ export class WorkerService {
       this.fixVerdicts.delete(key);
       if (verdict === undefined) {
         // Ohne PR gibt es nichts zu prüfen: der Job wird wie bisher vergeben.
-        const pr = latestPullRequest(await tx.runs.list({ taskId: task.id }));
-        if (pr) throw new NeedsFixCheck(key, task, project, p.fix, pr.number);
+        if (p.fix.repoId !== undefined) {
+          // Reparatur in einem Repo der PR-Gruppe: der PR dieses Mitglieds mit seiner URL und seinem SCM-Plugin
+          const member = (await this.deps.prGroups?.get(task))?.members.find((m) => m.repoId === p.fix?.repoId);
+          if (member) throw new NeedsFixCheck(key, task, { ...project, repoUrl: member.repoUrl, scmPlugin: member.scmPlugin }, p.fix, member.number);
+        } else {
+          const pr = latestPullRequest(await tx.runs.list({ taskId: task.id }));
+          if (pr) throw new NeedsFixCheck(key, task, project, p.fix, pr.number);
+        }
       } else if (verdict !== "needed") {
         const fix = p.fix;
         await tx.jobs.complete(job.id, token);
@@ -646,6 +698,7 @@ export class WorkerService {
       return { kind: "again" };
     }
     const branch = p.phase === "build" || p.phase === "review" ? await this.branchOf(tx, task, project) : undefined;
+    const baselineNeeded = p.phase === "build" && this.deps.quality ? await this.deps.quality.baselineNeeded(project.id) : false;
     return { kind: "claimed", result: {
         job,
         run: running,
@@ -656,10 +709,12 @@ export class WorkerService {
         agentOptions: this.agentOptionsOf(project.id, p) ?? {},
         decisions: this.deps.decisions?.(project.id) ?? { record: false, path: DEFAULT_DECISIONS_PATH },
         learning: { mode: this.deps.learning?.mode(project.id) ?? "off" },
+        owners: { mode: this.deps.owners?.mode(project.id) ?? "off" },
         ...(branch ? { branch } : {}),
         ...(learner ? { learner } : {}),
         ...(answerer ? { answerer } : {}),
         ...(p.phase === "build" && p.fix ? { fix: p.fix } : {}),
+        ...(baselineNeeded ? { baselineNeeded: true } : {}),
         ...(p.phase === "review" && p.review ? { review: p.review } : {}),
         ...(p.phase === "plan-review" && p.planReview ? { planReview: { ...p.planReview, ...(reviewedVariant ? { planId: reviewedVariant.planId } : {}), ...(planReviewView?.variants ? { variants: planReviewView.variants.length } : {}), critics: planReviewView?.critics ?? critics } } : {}),
         ...(p.phase === "plan" && p.planner ? { planner: { number: p.planner.number, of: p.planner.of } } : {}),
@@ -836,6 +891,56 @@ export class WorkerService {
     return store.save(runId, data);
   }
 
+  /** Test-Konto der Vorschau (`Benutzer:Passwort`) für einen build-Job des Projekts; `undefined`, wenn keins eingestellt oder auffindbar ist. Braucht die gültige Sperre. */
+  async previewLogin(jobId: Id, lockToken: string): Promise<string | undefined> {
+    const projectId = await this.jobProject(jobId, lockToken, "build");
+    return this.deps.preview?.login(projectId);
+  }
+
+  /** Nachher-Bilder der Vorschau des Builds für einen review-Job (Base64); braucht die gültige Sperre. */
+  async previewImages(jobId: Id, lockToken: string): Promise<{ routes: string[]; files: { path: string; base64: string }[] }> {
+    const taskId = await this.jobTask(jobId, lockToken, "review");
+    return this.deps.preview ? this.deps.preview.reviewImages(taskId) : { routes: [], files: [] };
+  }
+
+  private async jobProject(jobId: Id, lockToken: string, phase: JobKind): Promise<Id> {
+    return (await this.jobPayload(jobId, lockToken, phase)).projectId;
+  }
+
+  private async jobTask(jobId: Id, lockToken: string, phase: JobKind): Promise<Id> {
+    return (await this.jobPayload(jobId, lockToken, phase)).taskId;
+  }
+
+  private async jobPayload(jobId: Id, lockToken: string, phase: JobKind): Promise<JobPayload> {
+    return this.deps.uow.run(async (tx) => {
+      const job = await tx.jobs.get(jobId);
+      if (!job) throw notFound("Job", jobId);
+      const payload = jobPayloadSchema.safeParse(job.payload);
+      if (!payload.success || payload.data.phase !== phase) throw new ApiError(400, "invalid_request", `Der Job ${jobId} ist kein ${phase}-Job`);
+      await tx.jobs.extend(jobId, lockToken, this.deps.config.lockMs); // LockLostError (409)
+      return payload.data;
+    });
+  }
+
+  /**
+   * Nimmt die Rohwerte der Qualitäts-Scorecard eines build-Jobs an (Sperr-Token und Sperre wie bei `acceptArtifacts`). Ist die
+   * Scorecard für das Projekt aus (oder der Server kennt sie nicht), wird nichts gespeichert (`accepted: 0`). Unbekannte Prüfungen
+   * im Body werden ausgelassen, nicht abgelehnt (alte und neue Worker).
+   */
+  async acceptScorecard(jobId: Id, lockToken: string, body: { headSha: string; checks: unknown; baseline?: { sha: string; checks: unknown } }): Promise<{ accepted: number }> {
+    const info = await this.deps.uow.run(async (tx) => {
+      const job = await tx.jobs.get(jobId);
+      if (!job) throw notFound("Job", jobId);
+      const payload = jobPayloadSchema.safeParse(job.payload);
+      if (!payload.success) throw new ApiError(400, "invalid_request", `Job ${jobId} hat keine gültige Nutzlast`);
+      if (payload.data.phase !== "build") throw new ApiError(400, "invalid_request", "Die Scorecard gibt es nur für build-Jobs");
+      await tx.jobs.extend(jobId, lockToken, this.deps.config.lockMs); // LockLostError (409)
+      return { taskId: payload.data.taskId, projectId: payload.data.projectId, runId: payload.data.runId };
+    });
+    if (!this.deps.quality) return { accepted: 0 };
+    return this.deps.quality.accept(info, body);
+  }
+
   /** Skill-Namen aus dem Standard-Branch (Abgleich je Projekt, Entscheidung 0036 A): braucht die gültige Sperre; schreibt nur in eine Datei */
   /** Prüft Job und Sperr-Token für die Abgabe der MCP-Server (verlängert die Sperre wie `acceptSkills`) */
   async verifyJob(jobId: Id, lockToken: string): Promise<void> {
@@ -875,8 +980,10 @@ export class WorkerService {
     const pullRequest = await this.preparePullRequest(jobId, input);
     /** Folgen nach dem Commit der Transaktion (Review-Agent): Fehler dort ändern den Ausgang nie */
     let after: (() => Promise<void>) | undefined;
+    let built: { taskId: Id; runId: Id } | undefined;
     const result = await this.deps.uow.run(async (tx, out) => {
       after = undefined;
+      built = undefined;
       const job = await tx.jobs.get(jobId);
       if (!job) throw notFound("Job", jobId);
       await tx.jobs.complete(jobId, input.lockToken); // LockLostError bei falschem Token; spätere Fehler rollen das zurück
@@ -926,7 +1033,7 @@ export class WorkerService {
         const reviewed: ReviewResult = input.result?.review ?? { notice: "Der Worker hat kein Ergebnis des Reviews gemeldet." };
         const commit = payload.data.review?.headSha;
         const review = this.deps.review;
-        if (review && commit !== undefined) after = () => review.complete({ runId: run.id, taskId: run.taskId, commit, result: reviewed });
+        if (review && commit !== undefined) after = () => review.complete({ runId: run.id, taskId: run.taskId, commit, result: reviewed, members: payload.data.review?.members });
         return {};
       }
       if (payload.data.phase === "plan-review") {
@@ -958,14 +1065,33 @@ export class WorkerService {
             this.deps.log.warn("questions.json verworfen (Modus aus oder Rundengrenze erreicht) und kein gültiger Plan: Planungsfehler", { taskId: run.taskId });
           }
         }
-        const parsed = this.parsePlan(input.result?.plan, await this.repoPrefixes(tx, run.taskId));
+        const { plan: parsed, kind: planKind } = withoutKind(this.parsePlan(input.result?.plan, await this.repoPrefixes(tx, run.taskId)));
+        if (input.result?.codeowners !== undefined) {
+          const asked = await tx.tasks.get(run.taskId);
+          // Vor dem Commit ablegen: Das Ereignis task.status (Plan-Kommentar) wird mit dem Commit ausgelöst und liest den Text.
+          // Datei des Servers, nicht die Datenbank; `record` wirft nie.
+          if (asked) await this.deps.owners?.record(asked.projectId, input.result.codeowners);
+        }
         const planner = payload.data.planner;
         const variants = this.deps.planVariants;
+        // Ticket-Typ nach dem Commit der Transaktion (nicht erst bei der Freigabe); Fehler dort werden nur geloggt.
+        const kinds = this.deps.ticketKinds;
+        const typeTask = kinds ? await tx.tasks.get(run.taskId) : undefined;
+        const setType = async (proposal: { kind?: string; kindReason?: string } = planKind): Promise<void> => {
+          if (kinds && typeTask) await kinds.afterPlan(typeTask, proposal);
+        };
         if (planner && variants) {
           // Variantenmodus: Der Plan ist nur eine Variante; ob und wann ein Plan entsteht, entscheidet `PlanVariants` mit der letzten Variante.
-          if (await variants.complete({ taskId: run.taskId, round: planner.round, number: planner.number, runId: run.id, plan: parsed })) after = () => variants.finishIfComplete(run.taskId);
+          if (await variants.complete({ taskId: run.taskId, round: planner.round, number: planner.number, runId: run.id, plan: parsed, ...planKind })) {
+            after = async () => {
+              // Der erste Vorschlag aller Varianten gilt (nicht nur der der letzten).
+              await setType(await variants.firstKind(run.taskId));
+              await variants.finishIfComplete(run.taskId);
+            };
+          }
           return {};
         }
+        if (typeTask) after = () => setType();
         const created = await tx.plans.insert({
           id: uuidv7(),
           taskId: run.taskId,
@@ -997,10 +1123,17 @@ export class WorkerService {
         return { planId: created.id };
       }
       await this.deps.workflow.apply(tx, run.taskId, "run-succeeded", out, summary);
+      built = { taskId: run.taskId, runId: run.id };
       // Der PR ist offen: Der Commit soll vom Review-Agenten geprüft werden (nur mit `review.agent` ≠ `off`).
       const push = input.result?.push;
       const review = this.deps.review;
-      if (review && pullRequest !== undefined && push) after = () => review.notePush(run.taskId, push.commit);
+      if (review && pullRequest !== undefined && push) {
+        // PR-Gruppe: jeder gepushte Kopf, der noch nicht geprüft ist, löst das gemeinsame Review aller Repos aus
+        const commits = input.result?.pushes?.map((x) => x.commit) ?? [push.commit];
+        after = async () => {
+          for (const c of commits) await review.notePush(run.taskId, c);
+        };
+      }
       const outcome = input.result?.fixOutcome;
       const fix = payload.data.fix;
       const fixes = this.deps.fixes;
@@ -1012,6 +1145,14 @@ export class WorkerService {
       await (after as (() => Promise<void>) | undefined)?.();
     } catch (error) {
       this.deps.log.warn("Review-Agent: Folge nach dem Abschluss des Jobs fehlgeschlagen", { jobId, message: error instanceof Error ? error.message : String(error) });
+    }
+    // Vorschau je PR: Kommentar am Pull Request (nur wenn der Lauf Bilder hat); Fehler dort ändern nichts
+    const done = built as { taskId: Id; runId: Id } | undefined;
+    if (done && pullRequest !== undefined && this.deps.preview) {
+      const read = this.deps.uow.read;
+      const task = await read.tasks.get(done.taskId).catch(() => undefined);
+      const project = task ? await read.projects.get(task.projectId).catch(() => undefined) : undefined;
+      if (task && project) await this.deps.preview.comment(task, project, done.runId, pullRequest);
     }
     return result;
   }
@@ -1052,7 +1193,8 @@ export class WorkerService {
     }
     // Eine Reparatur ohne Änderung am Branch ist ein Fehlschlag, kein Erfolg: sonst gäbe es eine Endlosschleife aus Neuabfragen.
     const fix = payload.data.fix;
-    if (fix?.kind === "ci" && push.commit === fix.headSha) {
+    const pushedCommit = fix?.repoId === undefined ? push.commit : input.result?.pushes?.find((x) => x.repoId === fix.repoId)?.commit;
+    if (fix?.kind === "ci" && pushedCommit === fix.headSha) {
       throw new ApiError(400, "no_changes", "Die Reparatur hat den Branch nicht verändert (der Kopf-Commit ist derselbe wie bei der roten CI)");
     }
     const project = await read.projects.get(task.projectId);
@@ -1060,6 +1202,29 @@ export class WorkerService {
     const plans = await read.plans.list({ taskId: task.id });
     const plan = [...plans].reverse().find((p) => p.approval?.decision === "approved") ?? plans.at(-1);
     const previous = latestPullRequest(await read.runs.list({ taskId: task.id }));
+    const repair = fix ? { kind: fix.kind, attempt: fix.attempt, ...(fix.kind === "feedback" ? { refs: fix.refs } : {}), ...(fix.kind === "review-agent" ? { round: fix.round, rounds: fix.rounds } : {}) } : undefined;
+    // Mehrere Repos (Entscheidung 0039, Baustein B): ein PR je gepushtem Repo, in `pr-groups.json` zur Gruppe verbunden
+    const pushes = input.result?.pushes;
+    if (pushes !== undefined && pushes.length > 0 && this.deps.pullRequests.openGroupFor && this.deps.repos) {
+      const repos = await this.deps.repos.claimRepos(project).catch(() => []);
+      const ids = new Set<string>();
+      for (const p of pushes) {
+        if (p.branch !== expectedBranch) throw new ApiError(400, "invalid_request", `result.pushes.branch muss ${expectedBranch} sein (${p.repoId})`);
+        if (!repos.some((r) => r.id === p.repoId)) throw new ApiError(400, "invalid_request", `result.pushes: unbekanntes Repo ${p.repoId}`);
+        if (ids.has(p.repoId)) throw new ApiError(400, "invalid_request", `result.pushes: Repo ${p.repoId} doppelt`);
+        ids.add(p.repoId);
+      }
+      return this.deps.pullRequests.openGroupFor({
+        project,
+        task,
+        plan,
+        previous,
+        pushes,
+        repos,
+        summary: input.result?.summary,
+        ...(repair ? { repair } : {}),
+      });
+    }
     return this.deps.pullRequests.openFor({
       project,
       task,
@@ -1069,7 +1234,7 @@ export class WorkerService {
       files: input.result?.files ?? [],
       warnings: input.result?.warnings ?? [],
       summary: input.result?.summary,
-      ...(fix ? { repair: { kind: fix.kind, attempt: fix.attempt, ...(fix.kind === "feedback" ? { refs: fix.refs } : {}), ...(fix.kind === "review-agent" ? { round: fix.round, rounds: fix.rounds } : {}) } } : {}),
+      ...(repair ? { repair } : {}),
     });
   }
 

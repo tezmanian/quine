@@ -14,7 +14,8 @@
     "efforts": ["low", "medium", "high"],
     "skills": true,
     "subagents": false,
-    "mcpHttp": true
+    "mcpHttp": true,
+    "images": true
   },
   "configSchema": {
     "type": "object",

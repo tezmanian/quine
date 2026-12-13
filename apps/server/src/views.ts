@@ -29,6 +29,8 @@ export type TaskView = Task & {
   ignoredLog: IgnoredEntry[];
   /** Auto-Merge (Entscheidung 0030): warum der PR in `in-review` (noch) nicht automatisch gemergt wird; nur gesetzt, solange `merge.auto` an ist und ein Grund vorliegt */
   autoMerge?: { code: string; text: string };
+  /** Qualitäts-Scorecard (Standard aus): Ampel je Prüfung für den letzten gemessenen Kopf; nur gesetzt, solange die Scorecard an ist und ein Ergebnis vorliegt */
+  quality?: { head: string; health?: number; checks: { id: string; level: string; status: string; value?: number; previous?: number; detail?: string }[] };
   /** Veralteter Pull Request (`merge.updateBranch`): `updating` = main wird nachgezogen, `waiting-ci` = nachgezogen, die CI des neuen Kopfs ist noch nicht grün; nur in `in-review` und nur, solange es zutrifft */
   stale?: { state: "updating" | "waiting-ci" };
   /** Archiviert nach `board.archiveAfterDays` (Regel: archive.ts); das Board blendet solche Aufgaben aus */
@@ -43,6 +45,8 @@ export type TaskView = Task & {
   workerAssignment?: { allowed: string[]; reachable: boolean };
   /** Kosten (Entscheidung 0035): Summe der gemeldeten Läufe; nur in der Einzelansicht und nur, wenn es Meldungen gibt */
   usage?: UsageTotals;
+  /** Typ des Tickets (z. B. `Bug`), wenn Quine ihn gesetzt oder vorgefunden hat (`ticket-kinds.json`) */
+  kind?: string;
 };
 
 export type ArchiveInfo = { mode: "manual" | "auto"; at: string; by?: string };

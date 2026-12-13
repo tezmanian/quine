@@ -10,11 +10,14 @@ import { isSystemTask } from "./learning-system.js";
 import { globToRegExp, matchesAny, parseGlobs } from "./glob.js";
 import type { TrackerRegistry } from "./intake.js";
 import { pullRequestTitle, type PullRequestRef, type ScmEntry, type ScmRegistry } from "./pull-requests.js";
+import type { QualityScorecard } from "./quality-scorecard.js";
 import type { ReviewAgent } from "./review-agent.js";
 import type { ReviewFeedbackIntake } from "./review-feedback.js";
 import { REGISTRY, type BoolSettingDef, type IntSettingDef, type SettingsService, type StringSettingDef } from "./settings.js";
 import { neutralize, withMarker } from "./ticket-comment.js";
 import type { UnitOfWork } from "./unit.js";
+import { mergeGroup, type GroupMergeDeps } from "./pr-group-merge.js";
+import type { PrRef } from "./review-diff.js";
 
 /**
  * Automatisch mergen (Entscheidung 0030).
@@ -61,6 +64,8 @@ export const BLOCKER_CODES = [
   "review-missing",
   "review-invalid",
   "review-findings",
+  "quality-block",
+  "quality-missing",
   "ci-none",
   "ci-pending",
   "ci-failed",
@@ -124,6 +129,8 @@ export interface ManualMergeOptions {
   expectedHead?: string;
   dryRun?: boolean;
   finalize?: boolean;
+  /** Automatischer Merge einer PR-Gruppe (nicht von Hand): Review-Agent und `merge.maxPerDay` müssen an sein, Kommentar und Verlauf nennen den Auto-Merge */
+  auto?: boolean;
   /** Wie viele Merges der Aufruf insgesamt braucht (PR-Gruppe: alle PRs); das Tageslimit gilt für alle zusammen. Standard 1 */
   merges?: number;
 }
@@ -155,9 +162,11 @@ export interface AutoMergeDeps {
   /** Ist das der Learnings-PR des Projekts (Entscheidung 0033)? Er wird nie automatisch gemergt, egal wie `merge.*` steht; ohne: nur Aufgaben des Lernlaufs (`isSystemTask`) sind ausgenommen */
   isLearningsPr?: (projectId: Id, prNumber: number) => boolean;
   /** Aufgabe nach dem Merge nach `done` bringen (Grund im Verlauf); Sache von `PullRequests` */
-  markMerged: (taskId: Id, prNumber: number, reason: string) => Promise<void>;
+  markMerged: (taskId: Id, prNumber: number, reason: string, mergedHead?: string) => Promise<void>;
   /** Der Pull Request ist grün und geprüft, ein Mensch muss mergen (Benachrichtigungen); der Empfänger sorgt für „je Aufgabe und Kopf höchstens einmal“ */
   onReadyToMerge?: (task: Task, project: Project, headSha: string) => void;
+  /** Qualitäts-Scorecard: Stufe `block` sperrt den Merge; ohne: keine Sperre */
+  quality?: Pick<QualityScorecard, "blockerFor">;
   /** Audit-Log: jeder automatische Merge als Eintrag `pr.merge` des Akteurs `system`; ohne: kein Eintrag */
   audit?: Pick<AuditLog, "record">;
 }
@@ -242,6 +251,7 @@ export class AutoMerge {
 
     const { headSha, runs } = await scm.getChecks(project.repoUrl, pr.number);
     if (opts.expectedHead !== undefined && opts.expectedHead !== headSha) return block("head-changed", "Der Pull Request hat sich seit der Ansicht geändert (neuer Kopf); bitte die Änderungen neu ansehen.");
+    if (opts.auto === true && this.deps.reviewAgent.mode(project.id) === "off") return block("review-off", "Der Review-Agent ist aus; ohne ihn mergt Quine nie automatisch.");
     if (this.deps.reviewAgent.mode(project.id) !== "off") {
       const review = await this.deps.reviewAgent.reviewFor(task.id, headSha);
       if (!review) return block("review-missing", `Der Review-Agent hat den Commit ${headSha.slice(0, 12)} noch nicht geprüft.`);
@@ -286,7 +296,57 @@ export class AutoMerge {
       if (behind.behindBy > 0) return block("stale-off", `Der Pull Request ist ${behind.behindBy} Commits hinter dem Standard-Branch; bitte erst aktualisieren.`);
     }
     if (opts.dryRun === true) return { kind: "ready", headSha };
-    return this.merge(task, project, scm, pr, headSha, perDay, block, by, opts.finalize !== false);
+    return this.merge(task, project, scm, pr, headSha, perDay, block, opts.auto === true ? undefined : by, opts.finalize !== false);
+  }
+
+  /** Gruppen, die gerade ausgewertet oder gemergt werden (ein Durchlauf je Aufgabe) */
+  private readonly groupBusy = new Set<Id>();
+
+  /**
+   * Auto-Merge einer PR-Gruppe (Entscheidung 0039, Baustein B): Erst wenn **alle** offenen Mitglieder die Prüfungen bestehen (CI grün, Review
+   * ohne wichtige Befunde, Kopf unverändert, Tageslimit für alle n Merges), wird nach `mergeOrder` gemergt. Bei ausgeschaltetem
+   * `merge.auto` gibt es nur die Benachrichtigung „bereit zum Merge“, wenn alle bereit sind. Der Blocker nennt das Repo des ersten Hindernisses.
+   */
+  async evaluateGroup(task: Task, project: Project, refs: readonly PrRef[], hooks: Pick<GroupMergeDeps, "groups" | "stopped"> = {}): Promise<MergeOutcome> {
+    const { settings } = this.deps;
+    if (isSystemTask(task) || refs.length === 0) return { kind: "off" };
+    if (this.groupBusy.has(task.id)) return { kind: "off" };
+    this.groupBusy.add(task.id);
+    try {
+      const scmFor = (ref: PrRef, p: Project): ScmEntry | undefined => this.deps.scm.get(ref.scmPlugin ?? p.scmPlugin);
+      const block = async (code: BlockerCode, text: string): Promise<MergeOutcome> => {
+        await this.setBlocker(task.id, { code, text });
+        return { kind: "blocked", code, text };
+      };
+      const auto = AUTO_DEF !== undefined && settings.resolve(AUTO_DEF, project.id).value;
+      const deps: GroupMergeDeps = { autoMerge: this, scmFor, ...hooks };
+      if (!auto) {
+        // Nur prüfen: sind alle bereit, ist ein Mensch dran
+        await this.setBlocker(task.id, undefined);
+        const heads: string[] = [];
+        for (const ref of refs) {
+          const entry = scmFor(ref, project);
+          if (!entry) return { kind: "off" };
+          const out = await this.runByHand(task, { ...project, repoUrl: ref.repoUrl }, entry, { number: ref.number, url: ref.url }, "auto", { dryRun: true, merges: refs.length });
+          if (out.kind !== "ready") return { kind: "off" };
+          heads.push(out.headSha);
+        }
+        this.deps.onReadyToMerge?.(task, project, heads.join("+"));
+        return { kind: "off" };
+      }
+      if (PAUSED_DEF && settings.resolve(PAUSED_DEF, project.id).value) return block("paused", "Das Projekt ist pausiert.");
+      if (this.deps.reviewAgent.mode(project.id) === "off") return block("review-off", "Der Review-Agent ist aus; ohne ihn mergt Quine nie automatisch.");
+      const perDay = PER_DAY_DEF ? settings.resolve(PER_DAY_DEF, project.id).value : 10;
+      if (perDay <= 0) return block("limit-off", "Automatische Merges je Tag steht auf 0.");
+      const result = await mergeGroup(deps, task, project, refs, { by: "auto", auto: true });
+      if (result.kind === "merged") {
+        await this.setBlocker(task.id, undefined);
+        return { kind: "merged", sha: result.merged.at(-1)?.sha ?? "" };
+      }
+      return block(result.code === "no-pr" ? "unsupported" : result.code, result.text);
+    } finally {
+      this.groupBusy.delete(task.id);
+    }
   }
 
   private async run(task: Task, project: Project, entry: ScmEntry, pr: PullRequestRef, info: PullRequest): Promise<MergeOutcome> {
@@ -331,6 +391,10 @@ export class AutoMerge {
     if (review.notice !== undefined && review.findings.length === 0) return block("review-invalid", "Der Review-Agent hat kein gültiges Ergebnis geliefert; ohne gültiges Review mergt Quine nicht.");
     const important = review.findings.filter((f) => f.severity === "important").length;
     if (important > 0) return block("review-findings", `Der Review-Agent hat ${important} wichtige ${important === 1 ? "Befund" : "Befunde"} gemeldet.`);
+
+    // Qualitäts-Scorecard (Standard aus): Stufe `block` rot für genau diesen Kopf
+    const quality = await this.deps.quality?.blockerFor(task.id, project.id, headSha);
+    if (quality) return block(quality.code, quality.text);
 
     // CI zum Kopf
     const counted = latestRuns(runs);
@@ -464,7 +528,7 @@ export class AutoMerge {
         this.deps.log.warn("Auto-Merge: Kommentar im Pull Request fehlgeschlagen", { taskId: task.id, message: message(error) });
       }
       try {
-        if (finalize) await this.deps.markMerged(task.id, pr.number, reason);
+        if (finalize) await this.deps.markMerged(task.id, pr.number, reason, headSha);
       } catch (error) {
         // Die nächste Abfrage sieht den Merge und bucht ihn auf dem normalen Weg.
         this.deps.log.warn("Auto-Merge: Aufgabe konnte nicht nach done gebracht werden", { taskId: task.id, message: message(error) });

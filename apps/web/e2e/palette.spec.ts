@@ -10,11 +10,11 @@ test("Palette: Aufgabe suchen, öffnen; Kürzel g b und ?", async ({ page, reque
   try {
     await page.goto("/");
     const dialog = page.getByRole("dialog", { name: "Befehlspalette" });
-    // Vor der Hydration ist das Kürzel noch nicht registriert: Tastendruck wiederholen, bis die Palette offen ist.
+    // Der Tastatur-Handler hängt erst nach der Hydrierung; ein zu früher Tastendruck geht verloren.
     await expect(async () => {
       await page.keyboard.press("Control+k");
       await expect(dialog).toBeVisible({ timeout: 1000 });
-    }).toPass({ timeout: 20000 });
+    }).toPass({ timeout: 20_000 });
     const box = dialog.getByRole("combobox");
     await expect(box).toBeFocused();
     await box.fill("zebra");
