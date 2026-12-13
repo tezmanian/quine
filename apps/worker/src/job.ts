@@ -231,7 +231,7 @@ export class JobRun {
   /** Review: Kopf-Commit des Klons vor dem Agent (Zustand, auf den danach zurückgesetzt wird) */
   private reviewHead: string | undefined;
   /** Konfliktlauf (Entscheidung 0027, Baustein A): der vor dem Agent gestartete Merge samt Ziel-Branch */
-  private merge: { start: MergeStart; base: string } | undefined;
+  private merge: { start: MergeStart; base: string; /** Repo des Konflikts (nur weitere Repos der PR-Gruppe; sonst das Haupt-Repo) */ repoId?: string } | undefined;
   /** Der Push wurde abgelehnt, weil der PR-Branch neuere Commits hat: Der Lauf wird verworfen (Patch sichern, `fixOutcome` `branch-moved`) */
   private branchMovedResult = false;
   private readonly sender: EventSender;
@@ -354,7 +354,7 @@ export class JobRun {
       } else if (this.cancelReason === undefined) {
         const phase = run.phase === "plan" ? "plan" : run.phase === "plan-review" ? "plan-review" : run.phase === "review" ? "review" : "build";
         const role: PromptRole = phase === "plan" ? "planner" : phase === "plan-review" ? "plan-critic" : phase === "review" ? "reviewer" : "implementer";
-        if (phase === "build" && this.result.claim.fix) await this.assertPullRequestBranch(ws, this.result.claim.fix.headSha);
+        if (phase === "build" && this.result.claim.fix) await this.assertPullRequestBranch(ws, this.result.claim.fix.headSha, this.result.claim.fix.repoId);
         if (phase === "review") await this.prepareReview(ws);
         // Prüfer des Plans (0029 C): nur lesend; der Kopf-Commit wird festgehalten, damit `discardChanges` danach alles verwirft
         if (phase === "plan-review") await this.rememberHead(ws);
@@ -367,7 +367,7 @@ export class JobRun {
         this.roleParts = roleParts;
         const fix = phase === "build" ? this.result.claim.fix : undefined;
         const conflictFix = fix?.kind === "conflict" ? fix : undefined;
-        if (conflictFix) await this.beginMerge(ws, conflictFix.base);
+        if (conflictFix) await this.beginMerge(ws, conflictFix.base, conflictFix.repoId);
         // Ein Konfliktlauf hat keine Zwischensicherung: Der Klon steht mitten im Merge und der Lauf beginnt immer von vorn.
         const resumed = phase === "build" && !conflictFix ? await this.prepareSnapshots(ws, repoUrl) : false;
         const agentWs = phase === "build" ? withGitIdentity(ws, this.deps.config) : ws;
@@ -813,8 +813,8 @@ export class JobRun {
    * Server gesehen hat, oder einem späteren). Gäbe es den Branch nicht, hätte der Klon den Standard-Branch: Dann ein klarer Fehler
    * statt einer Neuumsetzung von vorn.
    */
-  private async assertPullRequestBranch(ws: { hostPath?: string | undefined }, headSha: string): Promise<void> {
-    const dir = ws.hostPath;
+  private async assertPullRequestBranch(ws: { hostPath?: string | undefined }, headSha: string, repoId?: string): Promise<void> {
+    const dir = repoId !== undefined && this.extraClones.has(repoId) ? this.extraClones.get(repoId) : ws.hostPath;
     if (dir === undefined || dir === "") return; // ohne Host-Klon scheitert später schon der Push mit klarer Meldung
     if (!/^[0-9a-f]{40,64}$/.test(headSha)) throw new Error("Die Reparatur nennt keinen gültigen Kopf-Commit");
     const git = this.deps.git ?? runGit;
@@ -839,8 +839,20 @@ export class JobRun {
     if (!/^[A-Za-z0-9._][A-Za-z0-9._/-]{0,199}$/.test(base) || base.includes("..") || base.endsWith("/") || base.endsWith(".lock")) {
       throw new Error("Der Basis-Branch des Pull Requests hat keinen gültigen Namen");
     }
-    await this.assertPullRequestBranch(ws, review.headSha);
+    // PR-Gruppe: alle Repos stehen auf ihrem Branch mit dem Kopf, den der Server nennt; die Basis jedes weiteren Repos wird in dessen Klon geholt
+    const members = review.members ?? [];
+    const mainId = (this.repos ?? []).find((r) => r.main)?.id;
+    if (members.length === 0) await this.assertPullRequestBranch(ws, review.headSha);
+    for (const m of members) await this.assertPullRequestBranch(ws, m.headSha, m.repoId === mainId ? undefined : m.repoId);
     const git = this.deps.git ?? runGit;
+    for (const m of members) {
+      const target = m.repoId === mainId ? undefined : this.extraTargets.get(m.repoId);
+      const extraDir = m.repoId === mainId ? undefined : this.extraClones.get(m.repoId);
+      if (target === undefined || extraDir === undefined) continue;
+      if (!/^[A-Za-z0-9._][A-Za-z0-9._/-]{0,199}$/.test(m.base) || m.base.includes("..") || m.base.endsWith("/") || m.base.endsWith(".lock")) throw new Error(`Der Basis-Branch des Pull Requests im Repo ${m.repoId} hat keinen gültigen Namen`);
+      const got = await this.queue.run(() => git([...SAFE_GIT_ARGS, "fetch", "--no-tags", "--no-recurse-submodules", "origin", `+refs/heads/${m.base}:refs/remotes/origin/${m.base}`], { cwd: extraDir, env: { ...baseGitEnv(), ...target.auth }, timeoutMs: 180_000 }));
+      if (got.code !== 0) throw new Error(`origin/${m.base} im Repo ${m.repoId} konnte nicht geholt werden: ${this.scrub(firstLine(got.stderr) || firstLine(got.stdout) || `Code ${got.code}`)}`);
+    }
     const fetched = await this.queue.run(() =>
       git([...SAFE_GIT_ARGS, "fetch", "--no-tags", "--no-recurse-submodules", "origin", `+refs/heads/${base}:refs/remotes/origin/${base}`], { cwd: dir, env: { ...baseGitEnv(), ...this.auth }, timeoutMs: 180_000 }),
     );
@@ -1883,12 +1895,16 @@ export class JobRun {
    * Konfliktlauf, vor dem Agent (Entscheidung 0027, Baustein A): `origin/<Ziel>` auf dem Host holen, dessen Kopf (`targetSha`) festhalten
    * und `git merge --no-ff --no-commit` ausführen. Das Ergebnis steht in `this.merge`.
    */
-  private async beginMerge(ws: { hostPath?: string | undefined }, base: string): Promise<void> {
-    const dir = ws.hostPath;
+  private async beginMerge(ws: { hostPath?: string | undefined }, base: string, repoId?: string): Promise<void> {
+    // Konflikt in einem weiteren Repo der PR-Gruppe: Merge im Klon dieses Repos, mit dessen Startstand
+    const extra = repoId !== undefined && this.extraClones.has(repoId) ? repoId : undefined;
+    const dir = extra === undefined ? ws.hostPath : this.extraClones.get(extra);
     if (dir === undefined || dir === "") throw new Error("Das Sandbox-Plugin nennt den Ordner des Klons auf dem Host nicht (Workspace.hostPath): Der Merge ist nicht möglich");
-    if (this.base === undefined) throw new Error("Der Startstand des Klons wurde vor dem Agent nicht festgehalten: Der Merge ist nicht möglich");
-    const start = await startMerge(this.mergeEnv(dir), { base, startSha: this.base.startSha });
-    this.merge = { start, base };
+    const startSha = extra === undefined ? this.base?.startSha : this.extraTargets.get(extra)?.base.startSha;
+    if (startSha === undefined) throw new Error("Der Startstand des Klons wurde vor dem Agent nicht festgehalten: Der Merge ist nicht möglich");
+    const env = extra === undefined ? this.mergeEnv(dir) : { ...this.mergeEnv(dir), auth: this.extraTargets.get(extra)?.auth ?? this.auth };
+    const start = await startMerge(env, { base, startSha });
+    this.merge = { start, base, ...(extra === undefined ? {} : { repoId: extra }) };
   }
 
   /**
@@ -1915,14 +1931,16 @@ export class JobRun {
       if (needsPlan !== undefined) return { summary: done.summary, fixOutcome: { kind: "needs-plan", text: needsPlan } };
     }
     if (this.checksFailure !== undefined) return unresolved(this.checksFailure);
-    const dir = ws.hostPath;
-    if (dir === undefined || dir === "" || this.base === undefined) throw new Error("Der Klon ist auf dem Host nicht erreichbar: Commit und Push sind nicht möglich");
+    const extra = merge.repoId;
+    const dir = extra === undefined ? ws.hostPath : this.extraClones.get(extra);
+    const startSha = extra === undefined ? this.base?.startSha : this.extraTargets.get(extra)?.base.startSha;
+    if (dir === undefined || dir === "" || startSha === undefined) throw new Error("Der Klon ist auf dem Host nicht erreichbar: Commit und Push sind nicht möglich");
     const { task } = this.result.claim;
-    const finished = await finishMerge(this.mergeEnv(dir), { startSha: this.base.startSha, targetSha: start.targetSha, base, taskId: task.id, branch: branchOfClaim(this.result.claim), conflicts: start.conflicts, before: start.before, conflictKinds: start.conflictKinds, deleted: start.deleted });
+    const finished = await finishMerge(extra === undefined ? this.mergeEnv(dir) : { ...this.mergeEnv(dir), auth: this.extraTargets.get(extra)?.auth ?? this.auth }, { startSha, targetSha: start.targetSha, base, taskId: task.id, branch: branchOfClaim(this.result.claim), conflicts: start.conflicts, before: start.before, conflictKinds: start.conflictKinds, deleted: start.deleted });
     if (!finished.ok) return unresolved(finished.reason);
     let pushed: Awaited<ReturnType<JobRun["pushBranch"]>>;
     try {
-      pushed = await this.pushBranch(ws, { targetSha: start.targetSha });
+      pushed = await this.pushBranch(ws, { targetSha: start.targetSha }, extra === undefined ? undefined : { repoId: extra });
     } catch (error) {
       if (error instanceof PushRejectedError) return this.branchMoved(done);
       if (error instanceof PushError) return unresolved(error.message);
@@ -1936,7 +1954,13 @@ export class JobRun {
     const paths = all.slice(0, MAX_CHANGED_FILES);
     for (const path of paths) this.sender.push({ type: "file_change", path });
     if (all.length > paths.length) this.sender.push({ type: "message", text: `Mehr als ${paths.length} geänderte Dateien: Die Liste ist gekürzt.` });
-    return { summary: done.summary, push: { branch: pushed.branch, commit: pushed.commit }, files: paths, ...(warnings.length > 0 ? { warnings } : {}) };
+    return {
+      summary: done.summary,
+      push: { branch: pushed.branch, commit: pushed.commit },
+      files: paths,
+      ...(extra === undefined ? {} : { pushes: [{ repoId: extra, branch: pushed.branch, commit: pushed.commit, files: paths, warnings: found }] }),
+      ...(warnings.length > 0 ? { warnings } : {}),
+    };
   }
 
   /** `.quine/needs-plan.md` wie `plan.json` mit `ws.exec` lesen (nie über den Host-Pfad), höchstens 20 kB; leer oder fehlend: `undefined`. */
