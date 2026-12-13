@@ -15,6 +15,7 @@ import { ApiError, lockLost, notFound } from "./errors.js";
 import { uuidv7 } from "./ids.js";
 import type { PatchStore } from "./patch-store.js";
 import type { ArtifactStore } from "./artifact-store.js";
+import type { QualityScorecard } from "./quality-scorecard.js";
 import type { RunHistory } from "./run-history.js";
 import { latestPullRequest, type PullRequestRef, type PullRequests } from "./pull-requests.js";
 import type { LearnerClaim, LearnerJob, Learning } from "./learning.js";
@@ -158,6 +159,8 @@ export interface ClaimResult {
   plans: Plan[];
   /** Branch der Aufgabe (`scm.branchTemplate`, beim ersten Build festgelegt); nur bei build- und review-Jobs. Fehlt bei alten Servern: Worker nimmt `quine/<task-id>`. */
   branch?: string;
+  /** Nur bei build-Jobs mit eingeschalteter Scorecard ohne gespeicherten Stand von main: der Worker misst zusätzlich die Merge-Basis */
+  baselineNeeded?: boolean;
   /** Nur bei build-Jobs zur Reparatur der roten CI: Kopf-Commit und Log-Auszüge der fehlgeschlagenen Läufe */
   fix?: Fix;
   /** Nur bei review-Jobs: der Commit, der geprüft wird, und der Basis-Branch des Pull Requests */
@@ -231,6 +234,8 @@ export interface WorkerServiceDeps {
   artifacts?: Pick<ArtifactStore, "save">;
   /** Vorschau je PR: Kommentar am PR, Bilder für den Reviewer, Test-Konto; ohne: nichts davon */
   preview?: Pick<PreviewReports, "reviewInfo" | "reviewImages" | "login" | "comment">;
+  /** Qualitäts-Scorecard: nimmt die Rohwerte des Workers an; ohne: der Server nimmt keine an */
+  quality?: Pick<QualityScorecard, "accept" | "baselineNeeded">;
   /** Reparaturaufträge der roten CI (Entscheidung 0022); ohne: Jobs bekommen nie `fix` */
   ci?: Pick<CiRepair, "pendingFor" | "consume" | "checkFix" | "discardFix">;
   /** Ergebnisse von Nachbesserungen ohne Push (Entscheidung 0027): Kommentar im PR, Rückfall auf einen neuen Plan; ohne: nichts */
@@ -655,6 +660,7 @@ export class WorkerService {
       return { kind: "again" };
     }
     const branch = p.phase === "build" || p.phase === "review" ? await this.branchOf(tx, task, project) : undefined;
+    const baselineNeeded = p.phase === "build" && this.deps.quality ? await this.deps.quality.baselineNeeded(project.id) : false;
     return { kind: "claimed", result: {
         job,
         run: running,
@@ -671,6 +677,7 @@ export class WorkerService {
         ...(learner ? { learner } : {}),
         ...(answerer ? { answerer } : {}),
         ...(p.phase === "build" && p.fix ? { fix: p.fix } : {}),
+        ...(baselineNeeded ? { baselineNeeded: true } : {}),
         ...(p.phase === "review" && p.review ? { review: p.review } : {}),
         ...(p.phase === "plan-review" && p.planReview ? { planReview: { ...p.planReview, ...(reviewedVariant ? { planId: reviewedVariant.planId } : {}), ...(planReviewView?.variants ? { variants: planReviewView.variants.length } : {}), critics: planReviewView?.critics ?? critics } } : {}),
         ...(p.phase === "plan" && p.planner ? { planner: { number: p.planner.number, of: p.planner.of } } : {}),
@@ -870,6 +877,25 @@ export class WorkerService {
       await tx.jobs.extend(jobId, lockToken, this.deps.config.lockMs); // LockLostError (409)
       return payload.data;
     });
+  }
+
+  /**
+   * Nimmt die Rohwerte der Qualitäts-Scorecard eines build-Jobs an (Sperr-Token und Sperre wie bei `acceptArtifacts`). Ist die
+   * Scorecard für das Projekt aus (oder der Server kennt sie nicht), wird nichts gespeichert (`accepted: 0`). Unbekannte Prüfungen
+   * im Body werden ausgelassen, nicht abgelehnt (alte und neue Worker).
+   */
+  async acceptScorecard(jobId: Id, lockToken: string, body: { headSha: string; checks: unknown; baseline?: { sha: string; checks: unknown } }): Promise<{ accepted: number }> {
+    const info = await this.deps.uow.run(async (tx) => {
+      const job = await tx.jobs.get(jobId);
+      if (!job) throw notFound("Job", jobId);
+      const payload = jobPayloadSchema.safeParse(job.payload);
+      if (!payload.success) throw new ApiError(400, "invalid_request", `Job ${jobId} hat keine gültige Nutzlast`);
+      if (payload.data.phase !== "build") throw new ApiError(400, "invalid_request", "Die Scorecard gibt es nur für build-Jobs");
+      await tx.jobs.extend(jobId, lockToken, this.deps.config.lockMs); // LockLostError (409)
+      return { taskId: payload.data.taskId, projectId: payload.data.projectId, runId: payload.data.runId };
+    });
+    if (!this.deps.quality) return { accepted: 0 };
+    return this.deps.quality.accept(info, body);
   }
 
   /** Skill-Namen aus dem Standard-Branch (Abgleich je Projekt, Entscheidung 0036 A): braucht die gültige Sperre; schreibt nur in eine Datei */

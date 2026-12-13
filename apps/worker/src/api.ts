@@ -181,6 +181,8 @@ export interface ClaimResponse {
   plans: Plan[];
   /** Branch der Aufgabe (`scm.branchTemplate`); ältere Server liefern es nicht (dann `quine/<task-id>`) */
   branch?: string;
+  /** Nur bei build-Jobs: der Server hat noch keinen Stand von main für die Scorecard; der Worker misst zusätzlich die Merge-Basis. Ältere Server liefern es nicht. */
+  baselineNeeded?: boolean;
   /** Nur bei build-Jobs, die die rote CI des PR beheben sollen */
   fix?: FixInfo;
   /** Optional: ältere Server liefern es nicht (dann wie `record: false`) */
@@ -456,6 +458,14 @@ export class ServerApi {
    */
   async artifacts(jobId: string, lockToken: string, data: Uint8Array, timeoutMs: number = PATCH_UPLOAD_TIMEOUT_MS): Promise<void> {
     await this.request("POST", `/worker/jobs/${encodeURIComponent(jobId)}/artifacts`, data, { "content-type": "application/zip", "x-quine-lock-token": lockToken }, timeoutMs);
+  }
+
+  /**
+   * Meldet die Rohwerte der Qualitäts-Scorecard eines build-Jobs (`POST /worker/jobs/:id/scorecard`, JSON, Sperr-Token im Header).
+   * Ältere Server kennen die Route nicht (404): Der Aufrufer behandelt das als abgelehnt und warnt nur.
+   */
+  async scorecard(jobId: string, lockToken: string, body: { headSha: string; checks: unknown[]; baseline?: { sha: string; checks: unknown[] } }): Promise<void> {
+    await this.request("POST", `/worker/jobs/${encodeURIComponent(jobId)}/scorecard`, body, { "x-quine-lock-token": lockToken });
   }
 
   private async request(

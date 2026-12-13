@@ -791,6 +791,13 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor, annot
     const stages = aggregateStageStats(runs, usage, { now: new Date(), days, ...(baselineDays === undefined ? {} : { baselineDays }) });
     return c.json({ projectId: id, days, stages });
   });
+  // Qualitäts-Scorecard: Gesundheitswert je Tag der letzten 30 Tage (aus: `enabled: false`, nichts gelesen)
+  api.get("/projects/:id/quality", async (c) => {
+    const id = c.req.param("id");
+    if (!(await storage.projects.get(id))) throw notFound("Projekt", id);
+    await quine.settings.load();
+    return c.json({ projectId: id, ...(await quine.quality.projectHistory(id)) });
+  });
   // Projektwissen (Entscheidung 0033, Baustein B): aktive Regeln mit Wirkung (Treffer davor/danach), nur lesend
   api.get("/projects/:id/learning", async (c) => {
     const id = c.req.param("id");
@@ -1446,6 +1453,13 @@ function mountWorker(app: Hono, quine: Quine, token: string): void {
     const max = quine.artifacts.maxUploadBytes;
     const data = await readRaw(c, max, () => new ApiError(413, "artifacts_too_large", `Der Upload ist größer als ${max} Bytes (QUINE_ARTIFACT_MAX_BYTES)`));
     return c.json(await worker.acceptArtifacts(c.req.param("id"), lockToken, data));
+  });
+  // Qualitäts-Scorecard: Rohwerte eines build-Jobs (JSON, Token im Header); unbekannte Prüfungen werden ausgelassen, nicht abgelehnt.
+  api.post("/jobs/:id/scorecard", async (c) => {
+    const lockToken = c.req.header("x-quine-lock-token")?.trim();
+    if (!lockToken) throw new ApiError(400, "missing_headers", "Der Header X-Quine-Lock-Token ist Pflicht");
+    const body = await readBody(c, z.object({ headSha: z.string().regex(/^[0-9a-fA-F]{7,64}$/), checks: z.array(z.unknown()).max(50), baseline: z.object({ sha: z.string().regex(/^[0-9a-fA-F]{7,64}$/), checks: z.array(z.unknown()).max(50) }).optional() }));
+    return c.json(await worker.acceptScorecard(c.req.param("id"), lockToken, body));
   });
   // Skill-Sammlung für den Worker (Entscheidung 0036, Baustein D): Stand und Hash prüfen, Dateien holen. Der Worker prüft jeden Hash erneut.
   api.post("/skills/resolve", async (c) => {

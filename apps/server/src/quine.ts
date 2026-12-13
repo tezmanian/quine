@@ -13,6 +13,8 @@ import { CredentialService, LOCAL_PROVIDER, type CredentialDeps } from "./creden
 
 const LOCAL_PLUGIN = "@quine/plugin-auth-local";
 import { AutoMerge } from "./auto-merge.js";
+import { QualityScorecard } from "./quality-scorecard.js";
+import { QualityStore } from "./quality-store.js";
 import { BranchNames } from "./branch-names.js";
 import { TicketKinds } from "./ticket-kind.js";
 import { CapabilityCache } from "./tracker-extensions.js";
@@ -225,6 +227,8 @@ export interface Quine {
   credentials?: CredentialService;
   /** Auto-Merge (Entscheidung 0030): Zustand in `<dataDir>/auto-merge.json` */
   autoMerge: AutoMerge;
+  /** Qualitäts-Scorecard je Projekt (Standard aus): Zustand in `<dataDir>/quality.json` */
+  quality: QualityScorecard;
   /** Reiter „Änderungen“ der Aufgabenseite: Diff, Befunde, CI */
   changes: ReviewChanges;
   /** Build-Commit dieses Servers (`QUINE_BUILD_SHA` oder `git rev-parse`), beim Start berechnet; `undefined` = unbekannt */
@@ -521,7 +525,8 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   const ticketKinds = new TicketKinds({ settings, trackers, projectOf: (id) => storage.projects.get(id), audit, cache: new CapabilityCache({ log }), dataDir: config.dataDir, now, log });
   const branchNames = new BranchNames({ settings, dataDir: config.dataDir, log, kindOf: (id) => ticketKinds.kindOf(id) });
   const staleBranch = new StaleBranch({ ci, settings, dataDir: config.dataDir, log, now });
-  const pullRequests = new PullRequests({ uow, workflow, scm, config, log, reportError: (error, source) => reportError(error, source), ci, review, conflicts, stale: staleBranch, stats: reviewStats });
+  const quality = new QualityScorecard({ store: new QualityStore({ dataDir: config.dataDir, log, now }), settings, scm, now, log });
+  const pullRequests = new PullRequests({ uow, workflow, scm, config, log, quality, reportError: (error, source) => reportError(error, source), ci, review, conflicts, stale: staleBranch, stats: reviewStats });
   // `decisions.record`/`decisions.path` je Projekt: gehen im claim an den Worker (Entscheidung 0021, Baustein B)
   const decisionsRecordDef = REGISTRY.find((e): e is BoolSettingDef => e.key === "decisions.record" && e.type === "bool");
   const decisionsPathDef = REGISTRY.find((e): e is StringSettingDef => e.key === "decisions.path" && e.type === "string");
@@ -662,7 +667,8 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     log,
     reportError: (error, source) => reportError(error, source),
     isLearningsPr: (projectId, prNumber) => learning.isLearningsPr(projectId, prNumber),
-    markMerged: (taskId, prNumber, reason) => pullRequests.recordMerged(taskId, prNumber, reason),
+    markMerged: (taskId, prNumber, reason, mergedHead) => pullRequests.recordMerged(taskId, prNumber, reason, mergedHead),
+    quality,
     onReadyToMerge: (task, project, headSha) => void notifications.readyToMerge(task, project, headSha),
     audit,
   });
@@ -772,7 +778,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     agentCanSeeImages: (plugin) => pluginAdmin.capabilitiesOf(plugin)?.images === true,
     log,
   });
-  const worker = new WorkerService({ uow, branchNames, ticketKinds, scheduler, planReviews, planVariants, learning, clarifications, runUsage, paused: isPaused, systemPaused: () => systemPause.isPaused(), outsideHours, allowedWorkers, taskPaused: (id) => taskPauses.isPaused(id), workflow, config, pullRequests, history, patches, artifacts, preview: previewReports, ci, fixes: conflicts, decisions, agentOptions, runAgents, overrides: runOverrides, projectSkills, mcp, repos, mcpRuns, review: reviewAgent, now, log });
+  const worker = new WorkerService({ uow, branchNames, ticketKinds, scheduler, planReviews, planVariants, learning, clarifications, runUsage, paused: isPaused, systemPaused: () => systemPause.isPaused(), outsideHours, allowedWorkers, taskPaused: (id) => taskPauses.isPaused(id), workflow, config, pullRequests, history, patches, artifacts, preview: previewReports, quality, ci, fixes: conflicts, decisions, agentOptions, runAgents, overrides: runOverrides, projectSkills, mcp, repos, mcpRuns, review: reviewAgent, now, log });
   pullRequests.setWorker(worker);
   const ignoreLog = new DependencyIgnoreLog({ dataDir: config.dataDir, log });
   const tasks = new TaskService({ uow, workflow, worker, planReviews, scm, trackers, log, now, ignoreLog, pauses: taskPauses, archive: taskArchive, learning: learningEvents, stats: reviewStats, runOverrides, overrideAgentRole: (projectId, agentId) => agents.effectiveCached(projectId).find((a) => a.id === agentId && a.enabled)?.role, autoTriage: options.autoTriage ?? true });
@@ -940,6 +946,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     planReviews,
     planVariants,
     autoMerge,
+    quality,
     changes: new ReviewChanges({ storage: uow.read, scm, reviewAgent, patches, autoMerge, log }),
     staleBranch,
     buildSha: serverSha,

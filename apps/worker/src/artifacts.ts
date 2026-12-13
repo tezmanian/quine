@@ -107,7 +107,7 @@ export function matchGlob(pattern: string, path: string): boolean {
 }
 
 /** Kann unter dem Ordner `dir` (Segmente) noch eine Datei zum Muster passen? Sonst wird er nicht betreten. */
-function couldMatchInside(pattern: string[], dir: string[]): boolean {
+export function couldMatchInside(pattern: string[], dir: string[]): boolean {
   const go = (i: number, j: number): boolean => {
     if (j === dir.length) return i < pattern.length; // das Muster verlangt noch etwas unterhalb
     if (i === pattern.length) return false;

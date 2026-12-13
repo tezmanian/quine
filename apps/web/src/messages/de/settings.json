@@ -248,6 +248,10 @@
       "scm": {
         "title": "Branches",
         "description": "Wie Quine die Branches seiner Pull Requests benennt (Vorlage mit LiquidJS)."
+      },
+      "quality": {
+        "title": "Qualitäts-Scorecard",
+        "description": "Zusätzliche Prüfungen je Pull Request (Abdeckung, Warnungen, Bundle-Größe, Abhängigkeiten, Doku) mit Ampel am PR und Gesundheitswert je Projekt. Standard: aus. Stufe block sperrt den Auto-Merge."
       }
     },
     "title": "Einstellungen",
@@ -627,6 +631,82 @@
     "preview_loginSecret": {
       "label": "Test-Konto der Vorschau (Tresor-Eintrag)",
       "description": "Name eines Eintrags PREVIEW_* im Tresor des Projekts (nicht global) mit dem Wert Benutzer:Passwort. Der Browser meldet sich damit per HTTP Basic an. Nur ein Konto mit minimalen Rechten verwenden; leer = keine Anmeldung."
+    },
+    "quality_scorecard": {
+      "label": "Qualitäts-Scorecard",
+      "description": "Der Worker misst nach dem Bau in der Sandbox die unten gewählten Prüfungen und meldet die Werte an den Server. Der Server vergleicht sie mit dem Stand des Standard-Branches, zeigt eine Ampel am Pull Request und an der Aufgabe und führt einen Gesundheitswert je Projekt. Standard: aus; dann läuft nichts."
+    },
+    "quality_coverage_level": {
+      "label": "Abdeckung: Stufe",
+      "description": "Wirkung einer roten Abdeckungsprüfung (Abdeckung gesunken). Ohne vorhandenen Bericht (coverage/coverage-summary.json oder lcov.info) wird die Prüfung übersprungen. info und warn blockieren nie, block sperrt den Merge.",
+      "options": {
+        "info": "Hinweis",
+        "warn": "Warnung",
+        "block": "Blockiert den Merge"
+      }
+    },
+    "quality_coverage_tolerance": {
+      "label": "Abdeckung: Toleranz (Zehntelprozentpunkte)",
+      "description": "Um so viele Zehntelprozentpunkte darf die Abdeckung gegenüber dem Standard-Branch sinken, ohne dass die Prüfung rot wird (10 = 1,0 Prozentpunkte)."
+    },
+    "quality_lint_level": {
+      "label": "Lint/Typ-Warnungen: Stufe",
+      "description": "Wirkung einer roten Prüfung auf neue Lint- oder Typ-Warnungen (mehr Warnungen als im Standard-Branch).",
+      "options": {
+        "info": "Hinweis",
+        "warn": "Warnung",
+        "block": "Blockiert den Merge"
+      }
+    },
+    "quality_lint_command": {
+      "label": "Lint/Typ-Warnungen: Befehl",
+      "description": "Shell-Befehl, dessen Ausgabe nach Zeilen mit „warning“ oder „error TS“ durchsucht wird, z. B. pnpm -r typecheck 2>&1. Leer = Prüfung übersprungen. Läuft nur in der Sandbox, ohne Zugangsdaten. Nur wer Projekteinstellungen ändern darf, kann ihn setzen."
+    },
+    "quality_bundle_level": {
+      "label": "Bundle-Größe: Stufe",
+      "description": "Wirkung einer roten Prüfung auf die Größe gebauter Dateien.",
+      "options": {
+        "info": "Hinweis",
+        "warn": "Warnung",
+        "block": "Blockiert den Merge"
+      }
+    },
+    "quality_bundle_command": {
+      "label": "Bundle-Größe: Befehl",
+      "description": "Optionaler Shell-Befehl, der die Dateien erzeugt (z. B. pnpm --filter web build). Leer = die Dateien müssen schon vorhanden sein. Läuft nur in der Sandbox, ohne Zugangsdaten."
+    },
+    "quality_bundle_paths": {
+      "label": "Bundle-Größe: Dateien",
+      "description": "Glob-Muster relativ zum Repo, eine Zeile je Muster (höchstens 20), deren Dateigrößen summiert werden, z. B. apps/web/.next/static/**. Leer = Prüfung übersprungen."
+    },
+    "quality_bundle_maxGrowthPercent": {
+      "label": "Bundle-Größe: erlaubtes Wachstum (%)",
+      "description": "Um so viel Prozent darf die Summe gegenüber dem Standard-Branch wachsen, ohne dass die Prüfung rot wird."
+    },
+    "quality_audit_level": {
+      "label": "Sicherheits-Scan: Stufe",
+      "description": "Wirkung einer roten Prüfung auf neue Sicherheitsbefunde in den Abhängigkeiten (nur Befunde, die im Standard-Branch noch nicht stehen). Ist das Netz der Sandbox gesperrt, wird die Prüfung übersprungen.",
+      "options": {
+        "info": "Hinweis",
+        "warn": "Warnung",
+        "block": "Blockiert den Merge"
+      }
+    },
+    "quality_audit_command": {
+      "label": "Sicherheits-Scan: Befehl",
+      "description": "Shell-Befehl mit JSON-Ausgabe im Format von pnpm audit --json. Leer = Prüfung übersprungen. Läuft nur in der Sandbox, ohne Zugangsdaten."
+    },
+    "quality_docs_level": {
+      "label": "Doku: Stufe",
+      "description": "Heuristik: Wurden Pakete unter apps/ oder packages/ geändert, aber weder SPEC.md noch ARCHITECTURE.md, ist die Prüfung rot. Es gibt Fehlalarme (Refactoring), deshalb höchstens warn.",
+      "options": {
+        "info": "Hinweis",
+        "warn": "Warnung"
+      }
+    },
+    "quality_timeoutMinutes": {
+      "label": "Zeitgrenze je Prüfung (Minuten)",
+      "description": "Dauert eine Prüfung länger, gilt sie als rot. Der Auto-Merge wartet nach dem Lauf nur diese Zeit (plus Puffer) auf ein fehlendes Ergebnis."
     }
   }
 }

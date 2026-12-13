@@ -28,6 +28,7 @@ import { TaskDurations } from "@/components/task-durations";
 import { buildStageTimeline, setupWindow } from "@/lib/task-durations";
 import { getChanges, getClarification, getPlanReview, getProject, getProjectAgents, getRunHistory, getRunReview, getSettings, getTask, getUserNames, listPlans, listRuns, listTasks } from "@/lib/api";
 import { AutoMergeHint, StaleHint } from "@/components/auto-merge-hint";
+import { QualityScorecard } from "@/components/quality-scorecard";
 import { WaitReasonHint } from "@/components/wait-reason-hint";
 import { DependencyWarnings } from "@/components/dependency-warnings";
 import { externalBlockerText } from "@/lib/board";
@@ -197,6 +198,7 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
         <TaskStageGraph stages={stages} />
         <StaleHint stale={task.stale} />
         {task.status === "in-review" && <AutoMergeHint blocker={task.autoMerge} />}
+        <QualityScorecard quality={task.quality} />
         {task.body.trim() !== "" && <p className="whitespace-pre-wrap text-sm">{task.body}</p>}
       </header>
 
