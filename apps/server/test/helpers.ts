@@ -252,6 +252,8 @@ export interface SetupOptions {
   scmWithoutMainHead?: boolean;
   /** Das Fake-SCM hat `compareToBase` (Hinweis auf neue Version; Werte über `scmState().baseCompare`) */
   scmWithBaseCompare?: boolean;
+  /** Anderes Git für den Verbindungstest der Repos (`POST /projects/:id/repos/check`) */
+  repoCheckGit?: import("../src/repo-check.js").GitRunner;
   /** Das Fake-SCM hat `listReviewFeedback` */
   scmWithReviews?: boolean;
   /** Mit `scmWithChecks`: aber ohne `rerunFailedChecks` */
@@ -317,6 +319,7 @@ export async function setup(options: SetupOptions = {}): Promise<Harness> {
     ...(options.ticketIdentityProviders ? { ticketIdentityProviders: options.ticketIdentityProviders } : {}),
     ...(options.settingsRegistry ? { settingsRegistry: options.settingsRegistry } : {}),
     seedProjectDefaults: options.seedProjectDefaults ?? false,
+    ...(options.repoCheckGit ? { repoCheckGit: options.repoCheckGit } : {}),
   });
   started.push(quine);
   const events: FactoryEvent[] = [];

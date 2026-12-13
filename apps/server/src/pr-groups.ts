@@ -192,3 +192,29 @@ export class PrGroupStore {
     return members.length === 0 ? undefined : members.map((m) => ({ repoId: m.repoId, repoUrl: m.repoUrl, number: m.number, url: m.url, scmPlugin: m.scmPlugin }));
   }
 }
+
+/** Ein Mitglied der PR-Gruppe, wie die Aufgabenansicht es zeigt (Baustein C); `ci` und `review` fehlen, wenn der Server sie nicht kennt */
+export interface PrGroupMemberView {
+  repo: string;
+  number: number;
+  url: string;
+  mergeOrder: number;
+  main: boolean;
+  merged: boolean;
+  /** Nur gespeicherter Stand (rot aus `ci.json`); `undefined` = unbekannt, nie ein erfundenes Grün */
+  ci?: "failed";
+  /** `done`: Review-Ergebnis für den Kopf liegt vor; `pending`: noch nicht geprüft; fehlt bei ausgeschaltetem Review oder ohne Kopf */
+  review?: "done" | "pending";
+}
+
+/** Gruppe in der Reihenfolge des Merges als Ansicht; leer = keine Gruppe */
+export function groupView(entry: GroupEntry | undefined, extra: { ci?: (m: GroupMember) => "failed" | undefined; review?: (m: GroupMember) => "done" | "pending" | undefined } = {}): { members: PrGroupMemberView[]; status: GroupStatus; reason?: string } | undefined {
+  if (entry === undefined || entry.members.length === 0) return undefined;
+  const done = new Set(entry.merged.map((m) => m.repoId));
+  const members = orderMembers(entry.members).map((m): PrGroupMemberView => {
+    const ci = extra.ci?.(m);
+    const review = extra.review?.(m);
+    return { repo: m.repoId, number: m.number, url: m.url, mergeOrder: m.mergeOrder, main: m.main, merged: done.has(m.repoId), ...(ci ? { ci } : {}), ...(review ? { review } : {}) };
+  });
+  return { members, status: entry.status, ...(entry.status === "stopped" && entry.reason ? { reason: entry.reason } : {}) };
+}

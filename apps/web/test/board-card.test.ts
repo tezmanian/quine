@@ -130,3 +130,24 @@ describe("cardNote: pausierte Aufgabe", () => {
     expect(cardNote(tDe, entry(task({ status: "planning" })), NOW)).toBe("");
   });
 });
+
+describe("statusChipText bei PR-Gruppen (Entscheidung 0039)", () => {
+  const pr = { number: 1, url: "u" };
+  const m = (repo: string, over: Record<string, unknown> = {}) => ({ repo, number: 1, url: "u", ...over });
+  const chip = (group: ReturnType<typeof m>[], status?: "open" | "merging" | "stopped" | "merged") => statusChipText(tDe, { status: "in-review", pullRequest: pr, prGroup: group, ...(status ? { prGroupStatus: status } : {}) });
+  it("zeigt „3 PRs“, solange der gemeinsame Stand unbekannt ist", () => {
+    expect(chip([m("a"), m("b"), m("c")], "open")).toBe("3 PRs");
+  });
+  it("hängt den gemeinsamen Stand an", () => {
+    expect(chip([m("a", { ci: "passed" }), m("b", { ci: "passed" })])).toBe("2 PRs · alle grün");
+    expect(chip([m("a", { ci: "passed" }), m("b", { ci: "failed" })])).toBe("2 PRs · ein PR rot");
+    expect(chip([m("a", { ci: "running" }), m("b", { ci: "passed" })])).toBe("2 PRs · läuft");
+    expect(chip([m("a", { merged: true }), m("b")], "merging")).toBe("2 PRs · teilweise gemergt");
+    expect(chip([m("a"), m("b")], "stopped")).toBe("2 PRs · angehalten");
+    expect(statusChipText(tEn, { status: "in-review", pullRequest: pr, prGroup: [m("a"), m("b")], prGroupStatus: "stopped" })).toBe("2 PRs · stopped");
+  });
+  it("ein Mitglied oder keine Gruppe: wie bisher „PR #n“", () => {
+    expect(chip([m("a")])).toBe("PR #1");
+    expect(statusChipText(tDe, { status: "in-review", pullRequest: pr })).toBe("PR #1");
+  });
+});

@@ -8,6 +8,8 @@ import { isOutsideHours, nextOpen } from "./schedule.js";
 import { compareOrder } from "./scheduler.js";
 import { REGISTRY, effectiveWorkerCapacity, type BoolSettingDef, type IntSettingDef } from "./settings.js";
 import { isWaitingStatus, waitReasonOf, type AheadTask, type OpenDependency, type WaitReason, type WaitReasonInput, type WorkerSlots } from "./wait-reason.js";
+import { groupView } from "./pr-groups.js";
+import { headKey } from "./ci-repair.js";
 import { taskView as baseTaskView, taskViews as baseTaskViews } from "./views.js";
 
 /** Antwort von `GET /api/queue` */
@@ -164,7 +166,7 @@ export function createReadModel(quine: Quine): {
     return out;
   };
   // Auto-Merge (Entscheidung 0030): warum ein PR in `in-review` (noch) nicht automatisch gemergt wird
-  const withMerge = async (views: Awaited<ReturnType<typeof baseTaskViews>>): ReturnType<typeof baseTaskViews> => {
+  const withMerge = async (views: Awaited<ReturnType<typeof baseTaskViews>>, detail = false): ReturnType<typeof baseTaskViews> => {
     const external = new Map(views.map((v) => [v.id, v.externalBlockers] as const));
     const reasons = await waitReasons(views, (id) => external.get(id) ?? []);
     for (const view of views) {
@@ -177,6 +179,22 @@ export function createReadModel(quine: Quine): {
       if (kind !== undefined) view.kind = kind;
       const stale = await quine.staleBranch.stateOf(view.id, view.status);
       if (stale) view.stale = stale;
+      // PR-Gruppe (Entscheidung 0039, Baustein C): Mitglieder aus `pr-groups.json`; CI und Review (nur gespeicherte Stände, keine SCM-Aufrufe) nur in der Einzelansicht
+      const entry = await quine.prGroups.get(view);
+      if (entry !== undefined && entry.members.length > 0) {
+        const ciState = detail ? await quine.ci.taskState(view.id) : undefined;
+        const reviews = new Map<string, "done" | "pending" | undefined>();
+        if (detail) for (const m of entry.members) reviews.set(m.repoId, await quine.reviewAgent.reviewStateOf(view, m.headSha));
+        const group = groupView(entry, {
+          ci: (m) => (ciState === undefined || m.headSha === undefined ? undefined : ciState.pendingFix?.kind === "ci" && ciState.pendingFix.repoId === m.repoId ? "failed" : ciState.redHeads[headKey(m.headSha, m.repoId)] !== undefined && !["repaired", "cleared"].includes(ciState.handledCommits[headKey(m.headSha, m.repoId)]?.state ?? "") ? "failed" : undefined),
+          review: (m) => reviews.get(m.repoId),
+        });
+        if (group) {
+          view.prGroup = group.members;
+          view.prGroupStatus = group.status;
+          if (group.reason !== undefined) view.prGroupReason = group.reason;
+        }
+      }
       if (view.status !== "in-review") continue;
       const b = await quine.autoMerge.blockerOf(view.id);
       if (b) view.autoMerge = { code: b.code, text: b.text };
@@ -192,7 +210,7 @@ export function createReadModel(quine: Quine): {
   const taskView = async (s: StorageProvider, task: Task): ReturnType<typeof baseTaskView> => {
     await quine.settings.load();
     const now = new Date();
-    const [view] = await withMerge([await baseTaskView(s, task, externalBlockers, (t) => archiveOrigin(t, quine.settings, now, quine.taskArchive.get(t.id)), ignoredLog, ticketCompleted, pausedOf, noticesOf)]);
+    const [view] = await withMerge([await baseTaskView(s, task, externalBlockers, (t) => archiveOrigin(t, quine.settings, now, quine.taskArchive.get(t.id)), ignoredLog, ticketCompleted, pausedOf, noticesOf)], true);
     const done = view as Awaited<ReturnType<typeof baseTaskView>>;
     // Summe der Kosten (Entscheidung 0035); ohne Meldungen fehlt das Feld
     const entries = await quine.runUsage.list({ taskIds: [task.id] });

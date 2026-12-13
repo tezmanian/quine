@@ -1,0 +1,13 @@
+quality.scorecard
+quality.coverage.level
+quality.coverage.tolerance
+quality.lint.level
+quality.lint.command
+quality.bundle.level
+quality.bundle.command
+quality.bundle.paths
+quality.bundle.maxGrowthPercent
+quality.audit.level
+quality.audit.command
+quality.docs.level
+quality.timeoutMinutes

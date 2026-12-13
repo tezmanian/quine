@@ -36,7 +36,8 @@ import { DependencyIgnoreLog } from "./dependency-ignore-log.js";
 import { Conflicts } from "./conflicts.js";
 import { loadConfig, type Env, type ServerConfig } from "./config.js";
 import { EventHub } from "./hub.js";
-import { Intake, TrackerRegistry } from "./intake.js";
+import { Intake, TrackerRegistry, trackerProjectFromRepoUrl } from "./intake.js";
+import { ReviewFollowUps } from "./review-follow-ups.js";
 import { TicketIdentities } from "./ticket-identity.js";
 import { UsageSummary } from "./usage-summary.js";
 import { TicketStatusSync } from "./ticket-status-sync.js";
@@ -61,6 +62,7 @@ import { SecretsVault } from "./secrets-vault.js";
 import { McpStore } from "./mcp-servers.js";
 import { ReposStore } from "./project-repos.js";
 import { PrGroupStore } from "./pr-groups.js";
+import { checkRepoConnection, type GitRunner, type RepoCheckInput, type RepoCheckResult } from "./repo-check.js";
 import { McpRuns, McpTests } from "./mcp-runs.js";
 import { quineHostsOf } from "./mcp-network.js";
 import { NotificationStore } from "./notification-store.js";
@@ -114,6 +116,10 @@ export interface QuineOptions {
   consoleOut?: (text: string) => void;
   /** Nur für Tests: andere scrypt-Parameter bzw. -Funktion für lokale Passwörter (schnellere Läufe, Zähler) */
   credentialOptions?: Pick<CredentialDeps, "params" | "scrypt">;
+  /** Nur für Tests: anderes Git für den Verbindungstest der Repos */
+  repoCheckGit?: GitRunner;
+  /** Nur für Tests: anderes Zeitlimit des Verbindungstests (ms) */
+  repoCheckTimeoutMs?: number;
 }
 
 /** Alles, was der laufende Server braucht, verdrahtet. */
@@ -241,6 +247,8 @@ export interface Quine {
   changes: ReviewChanges;
   /** PR-Gruppen je Aufgabe (Entscheidung 0039, Baustein B): `<dataDir>/projects/<id>/pr-groups.json` */
   prGroups: PrGroupStore;
+  /** Verbindungstest eines Repos (Entscheidung 0039, Baustein C): rein lesend, nie mit Zugangsdaten in der Antwort */
+  checkRepo: (repo: RepoCheckInput) => Promise<RepoCheckResult>;
   /** Build-Commit dieses Servers (`QUINE_BUILD_SHA` oder `git rev-parse`), beim Start berechnet; `undefined` = unbekannt */
   buildSha: string | undefined;
   /** Hinweis auf neue Version (Vergleich mit main des Quine-Repos, höchstens alle 15 min) */
@@ -249,6 +257,8 @@ export interface Quine {
   staleBranch: StaleBranch;
   /** Review-Agent (Entscheidung 0022, Baustein C): Zustand in `<dataDir>/review-agent.json` */
   reviewAgent: ReviewAgent;
+  /** Offene Review-Befunde als Folge-Ticket: Zustand in `<dataDir>/review-follow-ups.json` */
+  reviewFollowUps: ReviewFollowUps;
   /** Kosten je Lauf (Entscheidung 0035, Baustein A): Zustand in `<dataDir>/run-usage.json` */
   runUsage: RunUsage;
   /** Planung mit Prüfern (Entscheidung 0029, Baustein C) */
@@ -844,6 +854,29 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     log,
   });
   bus.onAny((event) => void usageSummary.handle(event));
+  // Offene Review-Befunde nach dem Merge als Folge-Ticket (`review.followUps`)
+  const followUpsDef = REGISTRY.find((e): e is ChoiceSettingDef => e.key === "review.followUps" && e.type === "choice");
+  const trackerCapabilities = new CapabilityCache({ log });
+  const reviewFollowUps = new ReviewFollowUps({
+    dataDir: config.dataDir,
+    now,
+    log,
+    webPublicUrl: config.webPublicUrl,
+    getTask: (id) => storage.tasks.get(id),
+    getProject: (id) => storage.projects.get(id),
+    listRuns: (taskId) => storage.runs.list({ taskId }),
+    latestReview: (taskId) => reviewAgent.latestFor(taskId),
+    mode: (projectId) => {
+      const value = followUpsDef ? settings.resolve(followUpsDef, projectId).value : "off";
+      return value === "suggest" || value === "create" ? value : "off";
+    },
+    postComment: (id, key, body) => intake.postComment(id, key, body),
+    tracker: (name) => trackers.get(name),
+    audit,
+    cache: trackerCapabilities,
+    trackerProject: (project) => trackerProjectFromRepoUrl(project.repoUrl),
+  });
+  bus.onAny((event) => void reviewFollowUps.handle(event));
   clarifications.bindTicket({ comment: (id, key, body) => intake.postComment(id, key, body), pull: (id) => intake.pullAnswersFor(id) });
   // Bekannte Secrets für die Prüfung des Exports: Secrets der Plugins laut Manifest, Worker-Token, UI-Token, Passwort der Web-UI.
   const known: KnownSecret[] = [];
@@ -999,11 +1032,13 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     patches,
     artifacts,
     reviewAgent,
+    reviewFollowUps,
     runUsage,
     planReviews,
     planVariants,
     autoMerge,
     prGroups,
+    checkRepo: (repo) => checkRepoConnection({ scmFor: (name) => scm.get(name), checkRepo: (plugin, url) => scm.checkRepo(plugin, url), ...(options.repoCheckGit ? { git: options.repoCheckGit } : {}), ...(options.repoCheckTimeoutMs ? { timeoutMs: options.repoCheckTimeoutMs } : {}) }, repo),
     quality,
     changes: new ReviewChanges({ storage: uow.read, scm, reviewAgent, patches, autoMerge, group: (task) => prGroups.refs(task), mergedRepos: async (task) => new Set((await prGroups.get(task))?.merged.map((m) => m.repoId) ?? []), mergeHooks: pullRequests.groupHooks(), log }),
     staleBranch,

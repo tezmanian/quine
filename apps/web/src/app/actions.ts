@@ -10,6 +10,7 @@ import { errorText, type Params } from "@/i18n/translate";
 import { fieldsFromSchema, parseFormValues, unknownKeys, type FormValues } from "@/lib/config-form";
 import { bulkSummary, selectedIds } from "@/lib/archive";
 import { isProjectRoleName } from "@/lib/members";
+import { MAX_EXTRA_REPOS } from "@/lib/repos";
 import { pausePatch } from "@/lib/pause";
 import { overrideFromForm } from "@/lib/run-override";
 import { createProjectBody, updateProjectBody } from "@/lib/project-form";
@@ -20,7 +21,7 @@ import { ServerError, forwardedForOf } from "@/lib/server-client";
 import { AUTH_COOKIE, NEXT_COOKIE, authCookieOptions, callbackUrl, isSecure, nextCookieOptions, packNext, safeNext } from "@/lib/auth";
 import { getAuthState } from "@/lib/auth-mode";
 import { SESSION_COOKIE, SESSION_TTL_MS, checkPassword, createSessionToken } from "@/lib/session";
-import { LOCAL_AUTH_PLUGIN, lacksAdmin, AGENT_FIELDS, AGENT_ROLE_IDS, type AgentField, type AgentRoleId, type SettingDef, type UserRoleName } from "@/lib/types";
+import { LOCAL_AUTH_PLUGIN, lacksAdmin, AGENT_FIELDS, AGENT_ROLE_IDS, type AgentField, type AgentRoleId, type RepoCheckResult, type SettingDef, type UserRoleName } from "@/lib/types";
 import { capabilitiesOf, entriesOf, entryFromForm, fieldVisibility, moveAgent, setEnabled, suggestId, validateAgentForm, valuesFromForm, visibleFields, type AgentFormValues } from "@/lib/agents";
 
 /** Ergebnis einer Aktion für `useActionState`: Meldung des Servers im Klartext, nie ein Token. */
@@ -33,6 +34,8 @@ export interface ActionState {
   oneTimePassword?: string;
   /** Login des Benutzers, zu dem das Einmalpasswort gehört */
   oneTimeFor?: string;
+  /** Ergebnis des Verbindungstests der Repos (Entscheidung 0039, Baustein C): je Repo Code und gekürzter, maskierter Text */
+  repoChecks?: RepoCheckResult[];
 }
 
 /** Text in der Sprache der Anfrage. */
@@ -1118,5 +1121,59 @@ export async function adoptNotificationTemplateAction(_prev: ActionState | undef
     return out.missingSecrets.length > 0 ? { ok: true, message: await tr("notifications.actions.adoptedMissing", { names: out.missingSecrets.join(", ") }) } : { ok: true, message: await tr("notifications.actions.adopted") };
   } catch (e) {
     return await fail(e);
+  }
+}
+
+/** Folge-Ticket für offene Review-Befunde anlegen (`create`) oder verwerfen (`dismiss`); Recht und Zustand prüft der Server. */
+export async function followUpAction(_prev: ActionState | undefined, form: FormData): Promise<ActionState> {
+  const taskId = text(form, "taskId");
+  const action = text(form, "action");
+  if (taskId === "" || (action !== "create" && action !== "dismiss")) return { ok: false, error: await tr("actions.unknownAction") };
+  try {
+    await api.followUpAction(taskId, action);
+  } catch (error) {
+    return await fail(error);
+  }
+  revalidatePath(`/tasks/${taskId}`);
+  return { ok: true, message: await tr(action === "create" ? "followUp.created" : "followUp.dismissed") };
+}
+
+/**
+ * Weitere Repos des Projekts speichern (Entscheidung 0039, Baustein C). Das Feld `repos` ist die Liste als JSON (aus dem Formular der
+ * Oberfläche); der Server prüft sie (400 `repos_invalid` mit allen Problemen).
+ */
+export async function saveReposAction(_prev: ActionState | undefined, form: FormData): Promise<ActionState> {
+  const projectId = text(form, "projectId");
+  if (projectId === "") return { ok: false, error: await tr("actions.projectMissing") };
+  let repos: unknown;
+  try {
+    repos = JSON.parse(text(form, "repos"));
+  } catch {
+    return { ok: false, error: await tr("repos.saveError") };
+  }
+  if (!Array.isArray(repos) || repos.length > MAX_EXTRA_REPOS) return { ok: false, error: await tr("repos.error.tooMany", { max: MAX_EXTRA_REPOS }) };
+  try {
+    await api.saveProjectRepos(projectId, repos as Parameters<typeof api.saveProjectRepos>[1]);
+  } catch (error) {
+    if (error instanceof ServerError) {
+      const problems = (error.details as { problems?: unknown } | undefined)?.problems;
+      if (Array.isArray(problems) && problems.length > 0) return { ok: false, error: `${await tr("repos.saveError")} ${problems.map(String).join("; ")}` };
+    }
+    return await fail(error);
+  }
+  revalidatePath(`/projects/${projectId}`);
+  return { ok: true, message: await tr("repos.saved") };
+}
+
+/** Verbindungstest: ohne `repoId` alle Repos; rein lesend. Die Antwort enthält nur Code und gekürzten Text je Repo. */
+export async function checkReposAction(_prev: ActionState | undefined, form: FormData): Promise<ActionState> {
+  const projectId = text(form, "projectId");
+  const repoId = text(form, "repoId");
+  if (projectId === "") return { ok: false, error: await tr("actions.projectMissing") };
+  try {
+    const { results } = await api.checkProjectRepos(projectId, repoId === "" ? undefined : repoId);
+    return { ok: results.every((r) => r.ok), repoChecks: results.map((r) => ({ id: r.id, ok: r.ok, code: r.code, text: r.text })) };
+  } catch (error) {
+    return await fail(error);
   }
 }

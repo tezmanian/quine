@@ -1,0 +1,4 @@
+snapshot.intervalMs
+snapshot.retentionDays
+snapshot.retentionDaysFailed
+snapshot.cleanup

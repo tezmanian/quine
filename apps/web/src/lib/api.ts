@@ -1,13 +1,86 @@
 import "server-only";
 import type { RunOverrideBody } from "./run-override";
 import { ServerError, serverFetch, serverFetchStream } from "./server-client";
-import type { SkillDetailView, SkillFilesView, SkillPreview, SkillSummary } from "./skills";
+import type {
+  SkillDetailView,
+  SkillFilesView,
+  SkillPreview,
+  SkillSummary,
+} from "./skills";
 import type { MainRedAlert } from "./auto-merge";
-import type { ApiTokenView, CreatedApiToken } from "./api-tokens";
-import type { SavedView, ViewScope as SavedViewScope } from "./saved-views";
-import type { AuditPageView, MeView, Plan, ProviderInfo, SessionResult, StartLoginResult, UserName, UserView, UserRoleName, PluginConfigView, PluginHistoryEntry, PluginSummary, Project, Run, RunHistory, RunReview, RunView, PlanReviewView, ProjectSettingsView, FlakyTestEntry, ProjectUsageView, StageStatsView, ProjectQualityView, ReviewStatsOverview, VersionInfo, LearningOverview, AgentHistoryEntry, SettingsView, TaskView, ClarificationView, OneTimePasswordResult, AgentDefaultsView, AgentFields, AgentRoleId, AgentsView, ProjectAgentEntry, AgentField, WorkerAssignment, QueueView, MemberView, MemberHistoryEntry, ProjectRoleName, CockpitView, McpServerView, McpServersView, McpTestView, SecretMeta, SecretsView, SystemPauseView, WorkerMetrics, ChangesView } from "./types";
+import type {
+  ApiTokenView,
+  CreatedApiToken,
+} from "./api-tokens";
+import type {
+  SavedView,
+  ViewScope as SavedViewScope,
+} from "./saved-views";
+import type {
+  AgentDefaultsView,
+  AgentField,
+  AgentFields,
+  AgentHistoryEntry,
+  AgentRoleId,
+  AgentsView,
+  AuditPageView,
+  ChangesView,
+  ClarificationView,
+  CockpitView,
+  FlakyTestEntry,
+  FollowUpView,
+  LearningOverview,
+  McpServersView,
+  McpServerView,
+  McpTestView,
+  MemberHistoryEntry,
+  MemberView,
+  MeView,
+  OneTimePasswordResult,
+  Plan,
+  PlanReviewView,
+  PluginConfigView,
+  PluginHistoryEntry,
+  PluginSummary,
+  Project,
+  ProjectAgentEntry,
+  ProjectQualityView,
+  ProjectRoleName,
+  ProjectSettingsView,
+  ProjectUsageView,
+  ProviderInfo,
+  QueueView,
+  ReviewStatsOverview,
+  Run,
+  RunHistory,
+  RunReview,
+  RunView,
+  SecretMeta,
+  SecretsView,
+  SessionResult,
+  SettingsView,
+  StageStatsView,
+  StartLoginResult,
+  SystemPauseView,
+  TaskView,
+  UserName,
+  UserRoleName,
+  UserView,
+  VersionInfo,
+  WorkerAssignment,
+  WorkerMetrics,
+} from "./types";
 
-import type { NotificationTargetView, NotificationTestResult, NotificationsView } from "./notifications";
+import type {
+  ProjectRepo,
+  ProjectRepos,
+  RepoCheckResult,
+} from "./types";
+import type {
+  NotificationTargetView,
+  NotificationTestResult,
+  NotificationsView,
+} from "./notifications";
 
 const enc = encodeURIComponent;
 
@@ -318,3 +391,22 @@ export async function getChanges(taskId: string): Promise<ChangesView | undefine
 /** Mergt den PR der Aufgabe in Quine (Recht `pr.merge`); `heads`: die Köpfe je Repo, die die Person gesehen hat. */
 export const mergeTask = (taskId: string, heads: Record<string, string>): Promise<{ merged: { repoId: string; number: number; sha: string }[]; task: TaskView }> =>
   serverFetch(`/api/tasks/${enc(taskId)}/merge`, { method: "POST", body: { heads } });
+
+/** Entwurf des Folge-Tickets für offene Review-Befunde; `undefined`, wenn es keinen gibt oder der Server ihn nicht liefert. */
+export async function getFollowUp(taskId: string): Promise<FollowUpView | undefined> {
+  try {
+    return (await serverFetch<FollowUpView | null>(`/api/tasks/${enc(taskId)}/follow-up`)) ?? undefined;
+  } catch (error) {
+    if (error instanceof ServerError && error.status === 404) return undefined;
+    throw error;
+  }
+}
+export const followUpAction = (taskId: string, action: "create" | "dismiss"): Promise<FollowUpView> =>
+  serverFetch(`/api/tasks/${enc(taskId)}/follow-up/${action}`, { method: "POST", body: {} });
+
+/** Weitere Repos eines Projekts (Entscheidung 0039); nur Admin */
+export const getProjectRepos = (id: string): Promise<ProjectRepos> => serverFetch(`/api/projects/${enc(id)}/repos`);
+export const saveProjectRepos = (id: string, repos: ProjectRepo[]): Promise<ProjectRepos> => serverFetch(`/api/projects/${enc(id)}/repos`, { method: "PUT", body: { repos } });
+/** Verbindungstest: ohne `repoId` alle Repos des Projekts (rein lesend) */
+export const checkProjectRepos = (id: string, repoId?: string): Promise<{ projectId: string; results: RepoCheckResult[] }> =>
+  serverFetch(`/api/projects/${enc(id)}/repos/check`, { method: "POST", body: repoId === undefined ? {} : { id: repoId } });

@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { REGISTRY, SettingsService, intSetting, validateRepoPath, type ProjectSettingEntry, type SettingsView } from "../src/settings.js";
@@ -11,6 +11,18 @@ type ProjectSettings = {
   project: { name: string; automation: string; intakeLabel: string; trackerPlugin: string | null; maxParallelRuns: number };
   settings: ProjectSettingEntry[];
 };
+
+const FIXTURES = new URL("./fixtures/settings/", import.meta.url);
+
+/** Zeilen einer Fixture-Datei unter `test/fixtures/settings/` (ein Eintrag je Zeile). */
+function fixtureLines(name: string): string[] {
+  return readFileSync(new URL(`${name}.txt`, FIXTURES), "utf8").split("\n").filter((line) => line !== "");
+}
+
+/** Erwartete Projekt-Schlüssel: je Abschnitt eine Datei (`<abschnitt>.txt`); eine neue Einstellung berührt nur ihre Abschnittsdatei. */
+function fixtureProjectKeys(): string[] {
+  return readdirSync(FIXTURES).filter((f) => f.endsWith(".txt") && f !== "sections.txt").flatMap((f) => fixtureLines(f.slice(0, -4)));
+}
 
 /** Eine neue Einstellung nur als Registereintrag: kein weiterer Code. */
 const TEST_ENTRY = intSetting({
@@ -36,14 +48,14 @@ describe("Register: neue Einstellung nur per Eintrag", () => {
     expect(entry).not.toHaveProperty("schema");
     expect(r.json.global["test.retries"]).toEqual({ ui: null, default: 3 });
     expect(r.json.global).not.toHaveProperty("test.budget"); // nur je Projekt
-    expect(r.json.sections.map((s) => s.id)).toEqual(["worker", "snapshot", "runs", "audit", "checks", "quality", "sandbox", "artifacts", "preview", "ci", "security", "deps", "decisions", "tickets", "review", "usage", "planning", "models", "prompts", "skills", "learning", "owners", "merge", "workers", "schedule", "board", "mcp", "scm"]);
+    expect(r.json.sections.map((s) => s.id)).toEqual(fixtureLines("sections"));
   });
 
   it("erscheint in GET /api/projects/:id/settings, PATCH prüft Grenzen und setzt mit null zurück", async () => {
     const h = await setup({ settingsRegistry: registry });
     const p = await h.project();
     const get = await h.api<ProjectSettings>("GET", `/api/projects/${p.id}/settings`);
-    expect(get.json.settings.map((s) => s.key)).toEqual(["snapshot.intervalMs", "snapshot.retentionDays", "snapshot.retentionDaysFailed", "snapshot.cleanup", "runs.retentionDays", "runs.retentionDaysFailed", "checks.mode", "checks.command", "checks.maxRounds", "checks.timeoutMinutes", "quality.scorecard", "quality.coverage.level", "quality.coverage.tolerance", "quality.lint.level", "quality.lint.command", "quality.bundle.level", "quality.bundle.command", "quality.bundle.paths", "quality.bundle.maxGrowthPercent", "quality.audit.level", "quality.audit.command", "quality.docs.level", "quality.timeoutMinutes", "sandbox.setupCommand", "sandbox.setupTimeoutMinutes", "sandbox.setupFor", "scheduler.reserveForPrWork", "ci.maxFixAttempts", "ci.noChecksWaitMinutes", "ci.foreignRerun", "ci.packageDirs", "fix.maxRuns", "conflicts.autoResolve", "secrets.patterns", "project.paused", "deps.planEarly", "tickets.setType", "decisions.record", "decisions.path", "agent.model.planner", "agent.effort.planner", "agent.model.plan-critic", "agent.effort.plan-critic", "agent.model.implementer", "agent.effort.implementer", "agent.model.reviewer", "agent.effort.reviewer", "prompts.planner", "prompts.implementer", "prompts.reviewer", "prompts.plan-critic", "skills.planner", "skills.implementer", "skills.reviewer", "skills.plan-critic", "artifacts.paths", "preview.enabled", "preview.command", "preview.port", "preview.routes", "preview.timeoutMinutes", "preview.baseline", "preview.loginSecret", "skills.paths", "planning.critics", "planning.threshold", "planning.maxRounds", "planning.autoApprove.autopilot", "planning.autoApprove.semiAuto", "planning.alwaysHuman", "planning.qa.mode", "planning.qa.autoThreshold", "planning.qa.maxRounds", "planning.qa.remindAfterDays", "planning.qa.timeoutDays", "tickets.sharedAccount", "review.agent", "review.changes", "review.fixRounds", "review.runTests", "review.testCommand", "review.testTimeoutMinutes", "usage.ticketSummary", "tickets.syncStatus", "learning.mode", "owners.mode", "learning.minEvents", "learning.interval", "merge.auto", "merge.updateBranch", "merge.maxPerDay", "merge.alwaysHuman", "workers.allowed", "schedule.windows", "schedule.timezone", "schedule.applyTo", "board.archiveAfterDays", "board.maxCards", "board.archive.done", "board.archive.failed", "board.archive.cancelled", "board.archive.rejected", "scm.branchTemplate", "test.retries", "test.budget"]);
+    expect(get.json.settings.map((s) => s.key).sort()).toEqual([...fixtureProjectKeys(), "test.retries", "test.budget"].sort());
 
     for (const [value, text] of [[1, "mindestens 2"], [6, "höchstens 5"], [2.5, "ganze Zahl"], ["3", "muss eine Zahl sein"]] as const) {
       const bad = await h.api<ErrorReply>("PATCH", `/api/projects/${p.id}/settings`, { "test.retries": value });
@@ -287,7 +299,7 @@ describe("GET/PATCH /api/projects/:id/settings", () => {
     const r = await h.api<ProjectSettings>("GET", `/api/projects/${p.id}/settings`);
     expect(r.status).toBe(200);
     expect(r.json.project).toEqual({ name: "Alpha", automation: "autopilot", intakeLabel: "bitte", trackerPlugin: null, maxParallelRuns: 5 });
-    expect(r.json.settings.map((s) => s.key)).toEqual(["snapshot.intervalMs", "snapshot.retentionDays", "snapshot.retentionDaysFailed", "snapshot.cleanup", "runs.retentionDays", "runs.retentionDaysFailed", "checks.mode", "checks.command", "checks.maxRounds", "checks.timeoutMinutes", "quality.scorecard", "quality.coverage.level", "quality.coverage.tolerance", "quality.lint.level", "quality.lint.command", "quality.bundle.level", "quality.bundle.command", "quality.bundle.paths", "quality.bundle.maxGrowthPercent", "quality.audit.level", "quality.audit.command", "quality.docs.level", "quality.timeoutMinutes", "sandbox.setupCommand", "sandbox.setupTimeoutMinutes", "sandbox.setupFor", "scheduler.reserveForPrWork", "ci.maxFixAttempts", "ci.noChecksWaitMinutes", "ci.foreignRerun", "ci.packageDirs", "fix.maxRuns", "conflicts.autoResolve", "secrets.patterns", "project.paused", "deps.planEarly", "tickets.setType", "decisions.record", "decisions.path", "agent.model.planner", "agent.effort.planner", "agent.model.plan-critic", "agent.effort.plan-critic", "agent.model.implementer", "agent.effort.implementer", "agent.model.reviewer", "agent.effort.reviewer", "prompts.planner", "prompts.implementer", "prompts.reviewer", "prompts.plan-critic", "skills.planner", "skills.implementer", "skills.reviewer", "skills.plan-critic", "artifacts.paths", "preview.enabled", "preview.command", "preview.port", "preview.routes", "preview.timeoutMinutes", "preview.baseline", "preview.loginSecret", "skills.paths", "planning.critics", "planning.threshold", "planning.maxRounds", "planning.autoApprove.autopilot", "planning.autoApprove.semiAuto", "planning.alwaysHuman", "planning.qa.mode", "planning.qa.autoThreshold", "planning.qa.maxRounds", "planning.qa.remindAfterDays", "planning.qa.timeoutDays", "tickets.sharedAccount", "review.agent", "review.changes", "review.fixRounds", "review.runTests", "review.testCommand", "review.testTimeoutMinutes", "usage.ticketSummary", "tickets.syncStatus", "learning.mode", "owners.mode", "learning.minEvents", "learning.interval", "merge.auto", "merge.updateBranch", "merge.maxPerDay", "merge.alwaysHuman", "workers.allowed", "schedule.windows", "schedule.timezone", "schedule.applyTo", "board.archiveAfterDays", "board.maxCards", "board.archive.done", "board.archive.failed", "board.archive.cancelled", "board.archive.rejected", "scm.branchTemplate"]); // worker.* nur global
+    expect(r.json.settings.map((s) => s.key).sort()).toEqual(fixtureProjectKeys().sort()); // worker.* nur global
   });
 
   it("ändert Projektfelder über updateProject und Registerwerte in einem Aufruf", async () => {

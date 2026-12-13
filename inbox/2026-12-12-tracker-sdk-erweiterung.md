@@ -36,3 +36,9 @@ getNativeStatus?(externalId: string): Promise<{ name: string; category?: string 
 - GitLab (#72): Sub-Issues über Work-Item-Hierarchie, Blocker über Issue-Links `blocks`, Typen über Work-Item-Typen; Status ggf. `nativeStatus: false`.
 - Jira (#73): Sub-Tasks/Epics, Link-Typ „Blocks“, Vorgangstypen, Workflow-Status.
 - Gitea: vermutlich nur `createIssue` und Abhängigkeiten.
+
+## Ergänzung: `getMilestone` (Folge-Tickets für offene Review-Befunde)
+
+Das Folge-Ticket für offene Befunde (`review.followUps`) soll den Meilenstein des Original-Tickets erben. `Task` und `TrackerIssue` kennen ihn nicht. Der Server ruft deshalb die optionale Zusatzmethode `getMilestone(externalId): Promise<string | undefined>` auf (Titel des Meilensteins, `undefined` = keiner oder Ticket unbekannt; nur lesend, ohne Fähigkeit und ohne Audit-Eintrag). Fehlt sie oder wirft sie, entsteht das Folge-Ticket ohne Meilenstein. Vorschlag: ins SDK aufnehmen, entweder als Methode wie oben oder als Feld `milestone?: string` an `TrackerIssue`. Das Plugin `tracker-github-issues` bietet sie bereits an (`issue.milestone.title`).
+
+Ebenso offen: `review-follow-ups.json` (Entwürfe je Aufgabe) ist noch nicht Teil von Export und Import (Entscheidung 0024); ein Import übernimmt keinen Entwurf, und ein nach dem Import erneut gemergtes `done` könnte einen neuen anlegen. Eine eigene Aufgabe sollte das ergänzen, falls Projekte regelmäßig übertragen werden.

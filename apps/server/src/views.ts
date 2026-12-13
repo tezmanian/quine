@@ -4,6 +4,7 @@ import type { IgnoredEntry } from "./dependency-ignore-log.js";
 import type { WaitReason } from "./wait-reason.js";
 import type { RunUsageEntry, UsageTotals } from "./run-usage.js";
 import { latestPullRequest, type PullRequestRef } from "./pull-requests.js";
+import type { PrGroupMemberView } from "./pr-groups.js";
 
 /** Eine Abhängigkeit, die nicht mehr `done` werden kann, solange niemand eingreift. */
 export interface BlockedBy {
@@ -45,6 +46,12 @@ export type TaskView = Task & {
   workerAssignment?: { allowed: string[]; reachable: boolean };
   /** Kosten (Entscheidung 0035): Summe der gemeldeten Läufe; nur in der Einzelansicht und nur, wenn es Meldungen gibt */
   usage?: UsageTotals;
+  /** PR-Gruppe (Entscheidung 0039, Baustein C): ein Pull Request je Repo in der Reihenfolge des Merges; fehlt bei Ein-Repo-Projekten und ohne Gruppe */
+  prGroup?: PrGroupMemberView[];
+  /** Status der Gruppe (nur mit `prGroup`) */
+  prGroupStatus?: "open" | "merging" | "stopped" | "merged";
+  /** Grund des Stopps (nur bei `stopped`) */
+  prGroupReason?: string;
   /** Typ des Tickets (z. B. `Bug`), wenn Quine ihn gesetzt oder vorgefunden hat (`ticket-kinds.json`) */
   kind?: string;
 };

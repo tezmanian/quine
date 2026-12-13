@@ -76,4 +76,19 @@ describe("Stufen-Diagramm", () => {
     ]);
     expect(merge?.children?.[1]?.label).toContain("web");
   });
+
+  it("Unterknoten je Repo in der Reihenfolge des Merges mit Status aus CI, Review und Merge (unbekannt bleibt offen)", () => {
+    const merge = graph({
+      status: "in-review",
+      prGroup: [
+        { repo: "api", number: 7, url: "https://x/7", mergeOrder: 1, ci: "passed", review: "pending" },
+        { repo: "web", number: 3, url: "https://y/3", mergeOrder: 0, main: true, ci: "passed", review: "done" },
+        { repo: "docs", number: 9, url: "https://z/9", mergeOrder: 2 },
+      ],
+    }).at(-1);
+    expect(merge?.children?.map((c) => [c.label.split(":")[0], c.state])).toEqual([["web", "ok"], ["api", "open"], ["docs", "open"]]);
+    expect(merge?.children?.[0]?.text).toContain("CI: Grün");
+    expect(merge?.children?.[0]?.text).toContain("Review: Geprüft");
+    expect(merge?.children?.[2]?.text).toContain("CI: Unbekannt");
+  });
 });

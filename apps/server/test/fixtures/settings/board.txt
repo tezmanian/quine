@@ -1,0 +1,6 @@
+board.archiveAfterDays
+board.maxCards
+board.archive.done
+board.archive.failed
+board.archive.cancelled
+board.archive.rejected

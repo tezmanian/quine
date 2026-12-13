@@ -8,7 +8,8 @@ x-quine: &quine
     context: ..
     dockerfile: deploy/Dockerfile
     args:
-      # Build-Commit für den Hinweis auf neue Version: QUINE_BUILD_SHA=$(git rev-parse HEAD) docker compose build
+      # Build-Commit für den Hinweis auf neue Version: deploy/update.sh setzt ihn automatisch;
+      # ohne das Skript: QUINE_BUILD_SHA=$(git rev-parse HEAD) docker compose build
       QUINE_BUILD_SHA: ${QUINE_BUILD_SHA:-}
   restart: unless-stopped
 

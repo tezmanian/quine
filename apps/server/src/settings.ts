@@ -59,12 +59,41 @@ export interface BoolSettingDef extends BaseDef {
   schema: z.ZodType<boolean>;
 }
 
+/** Formate von Text-Einstellungen: ein Wert je Zeile, alphabetisch (Spiegel: `apps/web/src/lib/types.ts`, `settings-form.ts`). */
+export type StringFormat =
+  | "glob-list"
+  | "liquid-template"
+  | "model-name"
+  | "path-list"
+  | "preview-routes"
+  | "repo-path"
+  | "schedule-windows"
+  | "secret-name"
+  | "skill-list"
+  | "time-zone"
+  | "worker-list";
+
+/** Prüffunktion je Format: Grund der Ablehnung oder `null`. Neues Format = ein Eintrag hier (alphabetisch) und eine Zeile in `StringFormat`. */
+export const FORMAT_VALIDATORS: Record<StringFormat, (value: string) => string | null> = {
+  "glob-list": validateArtifactGlobs,
+  "liquid-template": (value) => validateTemplate(value, SAMPLE_BRANCH_VARS as unknown as Record<string, unknown>),
+  "model-name": validateModelName,
+  "path-list": validatePathList,
+  "preview-routes": validatePreviewRoutes,
+  "repo-path": validateRepoPath,
+  "schedule-windows": validateWindows,
+  "secret-name": validateSecretName,
+  "skill-list": validateSkillList,
+  "time-zone": (value) => (value === "" || isValidTimeZone(value) ? null : "keine gültige Zeitzone (IANA-Name, z. B. Europe/Berlin)"),
+  "worker-list": validateWorkerList,
+};
+
 /** Text; mit `format: "repo-path"` ein streng geprüfter Pfad im Repo (`validateRepoPath`). */
 export interface StringSettingDef extends BaseDef {
   type: "string";
   default: string;
   maxLength: number;
-  format?: "repo-path" | "skill-list" | "worker-list" | "model-name" | "path-list" | "liquid-template" | "schedule-windows" | "time-zone" | "glob-list" | "preview-routes" | "secret-name";
+  format?: StringFormat;
   /** Mehrzeiliger Text (Textarea in der UI); nicht getrimmt oder verändert */
   multiline?: boolean;
   schema: z.ZodType<string>;
@@ -426,14 +455,13 @@ type StringInput = Omit<StringSettingDef, "schema" | "type" | "maxLength"> & { m
 export function stringSetting({ messages, maxLength = MAX_REPO_PATH_LENGTH, ...def }: StringInput): StringSettingDef {
   const message = messages?.string ?? `${def.key} muss ein Text sein`;
   const base = z.string({ invalid_type_error: message, required_error: message }).max(maxLength, messages?.max ?? `${def.key} darf höchstens ${maxLength} Zeichen lang sein`);
-  const schema: z.ZodType<string> =
-    def.format === "liquid-template" || def.format === "glob-list" || def.format === "repo-path" || def.format === "path-list" || def.format === "skill-list" || def.format === "worker-list" || def.format === "model-name" || def.format === "schedule-windows" || def.format === "time-zone" || def.format === "preview-routes" || def.format === "secret-name"
-      ? base.superRefine((value, ctx) => {
-          const reason =
-            def.format === "liquid-template" ? validateTemplate(value, SAMPLE_BRANCH_VARS as unknown as Record<string, unknown>) : def.format === "glob-list" ? validateArtifactGlobs(value) : def.format === "preview-routes" ? validatePreviewRoutes(value) : def.format === "secret-name" ? validateSecretName(value) : def.format === "skill-list" ? validateSkillList(value) : def.format === "path-list" ? validatePathList(value) : def.format === "worker-list" ? validateWorkerList(value) : def.format === "model-name" ? validateModelName(value) : def.format === "schedule-windows" ? validateWindows(value) : def.format === "time-zone" ? (value === "" || isValidTimeZone(value) ? null : "keine gültige Zeitzone (IANA-Name, z. B. Europe/Berlin)") : validateRepoPath(value);
-          if (reason) ctx.addIssue({ code: z.ZodIssueCode.custom, message: `${def.key}: ${reason}` });
-        })
-      : base;
+  const validate = def.format ? FORMAT_VALIDATORS[def.format] : undefined;
+  const schema: z.ZodType<string> = validate
+    ? base.superRefine((value, ctx) => {
+        const reason = validate(value);
+        if (reason) ctx.addIssue({ code: z.ZodIssueCode.custom, message: `${def.key}: ${reason}` });
+      })
+    : base;
   return { ...def, maxLength, type: "string", schema };
 }
 
@@ -1411,6 +1439,18 @@ export const REGISTRY: readonly SettingDef[] = [
       "Neuer Plan (Standard der Einstellung): Ein Review mit Änderungswünschen von Berechtigten führt zu einem neuen Plan, den du freigibst. Im Pull Request nachbessern: Der Review wirkt wie ein /quine-Auftrag; Quine bessert im PR-Branch nach, ohne neuen Plan (nur im Rahmen des freigegebenen Plans, sonst neuer Plan). Automatisch (Standard für neue Projekte): Wirkt mit dem Review-Agenten „Änderungswunsch“ oder „Befunde direkt nachbessern“: Wichtige Befunde, die der Review-Agent als innerhalb des freigegebenen Plans einordnet (Tests, Doku, Umfang), werden direkt im Pull Request nachgebessert (bis zu „Nachbesserungsrunden nach Review“); alles andere, auch eine fehlende Einordnung, führt zu einem neuen Plan. Ohne Review-Agent oder mit „Hinweis“ ändert sich nichts; ein Review „Changes requested“ von Menschen führt auch unter Automatisch zu einem neuen Plan. Kommentare im Pull Request, die mit /quine beginnen (von Berechtigten), lösen unabhängig davon eine Nachbesserung aus.",
     section: "review",
     messages: { choice: "review.changes muss replan, fix oder auto sein" },
+  }),
+  choiceSetting({
+    key: "review.followUps",
+    scope: "project",
+    options: ["off", "suggest", "create"],
+    optionLabels: { off: "Aus", suggest: "Vorschlagen", create: "Anlegen" },
+    default: "off",
+    label: "Offene Review-Befunde als Folge-Ticket",
+    description:
+      "Nach dem Merge sammelt Quine die offenen Befunde des letzten Reviews (wichtige und geringe außerhalb des Plans) und schreibt sie als Abschnitt „Offene Befunde“ ins Ticket. Aus (Standard): nichts. Vorschlagen: Quine hält einen Entwurf bereit, den Berechtigte in der Web-UI mit einem Klick als Ticket anlegen oder verwerfen. Anlegen: Quine legt das Ticket sofort an, mit dem Label quine:vorschlag, nie mit quine (es beginnt also nichts automatisch). Anlegen braucht einen Tracker, der Tickets anlegen kann; sonst bleibt es bei einem Vorschlag. Höchstens ein Folge-Ticket je Aufgabe.",
+    section: "review",
+    messages: { choice: "review.followUps muss off, suggest oder create sein" },
   }),
   intSetting({
     key: "review.fixRounds",

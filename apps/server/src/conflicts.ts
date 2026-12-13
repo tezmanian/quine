@@ -33,7 +33,7 @@ const inline = (text: string, max: number): string => neutralize(text.replace(/[
 
 export interface ConflictsDeps {
   uow: UnitOfWork;
-  ci: Pick<CiRepair, "taskState" | "updateTask" | "queueFix">;
+  ci: Pick<CiRepair, "taskState" | "updateTask" | "queueFix" | "afterNoChange">;
   settings: Pick<SettingsService, "resolve">;
   scm: Pick<ScmRegistry, "get">;
   log: Logger;
@@ -174,6 +174,8 @@ export class Conflicts {
     if (outcome.kind === "up-to-date") {
       this.deps.log.info("Nachbesserung ohne Änderung (nichts zu tun)", { taskId, kind: fix.kind });
       if (fix.kind === "feedback" || fix.kind === "review-agent") await this.answerWithoutChange(taskId, input.summary, fix.kind, fix.repoId);
+      // CI-Reparatur ohne Änderung: kein Fehlschlag; die CI wird einmal neu gestartet, das Ergebnis steht danach in PR und Ticket.
+      if (fix.kind === "ci") await this.deps.ci.afterNoChange(taskId, fix);
       return;
     }
     if (outcome.kind === "needs-plan") {

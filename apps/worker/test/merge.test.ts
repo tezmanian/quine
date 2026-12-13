@@ -165,6 +165,17 @@ describe("Ende-zu-Ende: Konflikte im PR selbst lösen (Entscheidung 0027, Bauste
     expect(fixComments().join("\n")).toContain("nichts gepusht");
   });
 
+  it("Konfliktlauf ohne Änderung des Agenten endet nie still als up-to-date (nur die CI-Reparatur ohne Änderung tut das, siehe e2e.test.ts)", async () => {
+    const { s, t, headSha } = await setup(() => undefined);
+    await s.quine.pullRequests.pollOnce();
+    await done(s, t.id, 2);
+    const complete = s.calls("/complete").at(-1)?.body as { result: { fixOutcome: { kind: string }; push?: unknown } };
+    expect(complete.result.fixOutcome.kind).not.toBe("up-to-date");
+    expect(complete.result.fixOutcome.kind).toBe("unresolved");
+    expect(complete.result.push).toBeUndefined();
+    expect(git(s.remote, "rev-parse", `refs/heads/quine/${t.id}`).trim()).toBe(headSha);
+  });
+
   it("Agent lässt einen Konflikt unaufgelöst (Marker entfernt, aber Datei nicht ‚add‘-bar geändert): nur Marker zählen; ein Marker in Text bleibt nicht unbemerkt", async () => {
     const { s, t, headSha } = await setup((dir) => write(dir, "konflikt.txt", "a\n>>>>>>> main\nc\n"));
     await s.quine.pullRequests.pollOnce();

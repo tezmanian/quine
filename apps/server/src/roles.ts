@@ -173,6 +173,10 @@ export const ROUTE_RIGHTS: Readonly<Record<string, Right | "public">> = {
   // Pläne entscheiden
   "POST /api/plans/:id/approve": "plan.approve",
   "POST /api/plans/:id/reject": "plan.approve",
+  // Folge-Ticket für offene Review-Befunde: lesen mit `view`, anlegen und verwerfen wie Pläne entscheiden
+  "GET /api/tasks/:id/follow-up": "view",
+  "POST /api/tasks/:id/follow-up/create": "plan.approve",
+  "POST /api/tasks/:id/follow-up/dismiss": "plan.approve",
   // Projekte, Einstellungen, Plugin-Konfiguration, Patch löschen
   "POST /api/projects": "project.create",
   "PATCH /api/projects/:id": "project.configure",
@@ -208,6 +212,7 @@ export const ROUTE_RIGHTS: Readonly<Record<string, Right | "public">> = {
   "DELETE /api/mcp-templates/:tid": "settings.manage",
   "GET /api/projects/:id/repos": "settings.manage",
   "PUT /api/projects/:id/repos": "settings.manage",
+  "POST /api/projects/:id/repos/check": "settings.manage",
   // Lesen der Serverliste eines Projekts auch für Maintainer (Entscheidung 0037); die Antwort enthält nur Verweise `secret:<name>`, nie Werte
   "GET /api/projects/:id/mcp-servers": "project.configure",
   "PUT /api/projects/:id/mcp-servers/:sid": "settings.manage",
@@ -318,32 +323,117 @@ export function resolverOf(key: string): ProjectResolver {
  */
 export const UI_ACTIONS = {
   createTask: ["POST /api/tasks"],
-  decidePlan: ["POST /api/plans/:id/approve", "POST /api/plans/:id/reject"],
+  // Das Folge-Ticket für offene Review-Befunde anzulegen oder zu verwerfen verlangt dasselbe Recht wie ein Plan (`plan.approve`)
+  decidePlan: [
+    "POST /api/plans/:id/approve",
+    "POST /api/plans/:id/reject",
+    "POST /api/tasks/:id/follow-up/create",
+    "POST /api/tasks/:id/follow-up/dismiss",
+  ],
   ignoreDependency: ["POST /api/tasks/:id/ignore-dependency"],
-  answerQuestions: ["POST /api/tasks/:id/answers", "POST /api/tasks/:id/proceed", "POST /api/tasks/:id/abort"],
+  answerQuestions: [
+    "POST /api/tasks/:id/answers",
+    "POST /api/tasks/:id/proceed",
+    "POST /api/tasks/:id/abort",
+  ],
   cancelTask: ["POST /api/tasks/:id/cancel"],
   retryTask: ["POST /api/tasks/:id/retry"],
   startTask: ["POST /api/tasks/:id/start"],
-  pauseTask: ["POST /api/tasks/:id/pause", "POST /api/tasks/:id/resume"],
-  archiveTask: ["POST /api/tasks/:id/archive", "POST /api/tasks/:id/unarchive", "POST /api/tasks/archive", "POST /api/tasks/unarchive"],
+  pauseTask: [
+    "POST /api/tasks/:id/pause",
+    "POST /api/tasks/:id/resume",
+  ],
+  archiveTask: [
+    "POST /api/tasks/:id/archive",
+    "POST /api/tasks/:id/unarchive",
+    "POST /api/tasks/archive",
+    "POST /api/tasks/unarchive",
+  ],
   requestChanges: ["POST /api/tasks/:id/request-changes"],
   mergePullRequest: ["POST /api/tasks/:id/merge"],
-  manageProjects: ["POST /api/projects", "PATCH /api/projects/:id", "PATCH /api/projects/:id/settings", "POST /api/projects/:id/branch-preview"],
-  manageMembers: ["PUT /api/projects/:id/members/:userId", "DELETE /api/projects/:id/members/:userId"],
-  configurePlugins: ["PUT /api/plugins/*", "POST /api/plugins/@quine/plugin-auth-local/first-admin"],
-  saveSettings: ["PATCH /api/settings", "PATCH /api/workers/:id/settings"],
+  manageRepos: [
+    "PUT /api/projects/:id/repos",
+    "POST /api/projects/:id/repos/check",
+  ],
+  manageProjects: [
+    "POST /api/projects",
+    "PATCH /api/projects/:id",
+    "PATCH /api/projects/:id/settings",
+    "POST /api/projects/:id/branch-preview",
+  ],
+  manageMembers: [
+    "PUT /api/projects/:id/members/:userId",
+    "DELETE /api/projects/:id/members/:userId",
+  ],
+  configurePlugins: [
+    "PUT /api/plugins/*",
+    "POST /api/plugins/@quine/plugin-auth-local/first-admin",
+  ],
+  saveSettings: [
+    "PATCH /api/settings",
+    "PATCH /api/workers/:id/settings",
+  ],
   checkNetwork: ["POST /api/workers/net-check"],
-  pauseSystem: ["POST /api/system/pause", "POST /api/system/resume"],
-  deletePatch: ["DELETE /api/runs/:id/patch", "DELETE /api/runs/:id/artifacts"],
+  pauseSystem: [
+    "POST /api/system/pause",
+    "POST /api/system/resume",
+  ],
+  deletePatch: [
+    "DELETE /api/runs/:id/patch",
+    "DELETE /api/runs/:id/artifacts",
+  ],
   viewSystem: ["GET /api/system/version"],
-  viewAudit: ["GET /api/audit", "GET /api/audit/export"],
-  manageUsers: ["GET /api/users", "PATCH /api/users/:id", "POST /api/users", "POST /api/users/:id/password-reset", "POST /api/role-migration/ack"],
-  configureAgents: ["PUT /api/agent-defaults", "PUT /api/projects/:id/agents", "POST /api/projects/:id/agents", "POST /api/projects/:id/agents/:agentId/reset", "DELETE /api/projects/:id/agents/:agentId"],
-  configureMcp: ["PUT /api/secrets/:scope/:name", "DELETE /api/secrets/:scope/:name", "PUT /api/mcp-templates/:tid", "DELETE /api/mcp-templates/:tid", "PUT /api/projects/:id/mcp-servers/:sid", "DELETE /api/projects/:id/mcp-servers/:sid", "POST /api/projects/:id/mcp-servers/from-template", "POST /api/projects/:id/mcp-servers/:sid/test"],
-  configureNotifications: ["PUT /api/projects/:id/notifications/:nid", "DELETE /api/projects/:id/notifications/:nid", "POST /api/projects/:id/notifications/from-template", "POST /api/projects/:id/notifications/:nid/test"],
-  manageNotificationTemplates: ["PUT /api/notification-templates/:tid", "DELETE /api/notification-templates/:tid"],
-  transferData: ["POST /api/export", "POST /api/import/preview", "POST /api/import"],
-  manageSkills: ["POST /api/skills", "POST /api/skills/git", "POST /api/skills/:name/update/preview", "POST /api/skills/:name/update/apply", "DELETE /api/skills/:name", "DELETE /api/skills/:name/:stand"],
+  viewAudit: [
+    "GET /api/audit",
+    "GET /api/audit/export",
+  ],
+  manageUsers: [
+    "GET /api/users",
+    "PATCH /api/users/:id",
+    "POST /api/users",
+    "POST /api/users/:id/password-reset",
+    "POST /api/role-migration/ack",
+  ],
+  configureAgents: [
+    "PUT /api/agent-defaults",
+    "PUT /api/projects/:id/agents",
+    "POST /api/projects/:id/agents",
+    "POST /api/projects/:id/agents/:agentId/reset",
+    "DELETE /api/projects/:id/agents/:agentId",
+  ],
+  configureMcp: [
+    "PUT /api/secrets/:scope/:name",
+    "DELETE /api/secrets/:scope/:name",
+    "PUT /api/mcp-templates/:tid",
+    "DELETE /api/mcp-templates/:tid",
+    "PUT /api/projects/:id/mcp-servers/:sid",
+    "DELETE /api/projects/:id/mcp-servers/:sid",
+    "POST /api/projects/:id/mcp-servers/from-template",
+    "POST /api/projects/:id/mcp-servers/:sid/test",
+  ],
+  configureNotifications: [
+    "PUT /api/projects/:id/notifications/:nid",
+    "DELETE /api/projects/:id/notifications/:nid",
+    "POST /api/projects/:id/notifications/from-template",
+    "POST /api/projects/:id/notifications/:nid/test",
+  ],
+  manageNotificationTemplates: [
+    "PUT /api/notification-templates/:tid",
+    "DELETE /api/notification-templates/:tid",
+  ],
+  transferData: [
+    "POST /api/export",
+    "POST /api/import/preview",
+    "POST /api/import",
+  ],
+  manageSkills: [
+    "POST /api/skills",
+    "POST /api/skills/git",
+    "POST /api/skills/:name/update/preview",
+    "POST /api/skills/:name/update/apply",
+    "DELETE /api/skills/:name",
+    "DELETE /api/skills/:name/:stand",
+  ],
 } as const satisfies Record<string, readonly string[]>;
 
 export type UiAction = keyof typeof UI_ACTIONS;
@@ -360,7 +450,6 @@ export const UI_ACTION_EXCEPTIONS: Readonly<Record<string, string>> = {
   "POST /api/views/saved": "jeder angemeldete Benutzer darf eigene Ansichten speichern (kein Projektdatenzugriff)",
   "PATCH /api/views/saved/:id": "jeder angemeldete Benutzer darf eigene Ansichten ändern",
   "DELETE /api/views/saved/:id": "jeder angemeldete Benutzer darf eigene Ansichten löschen",
-  "PUT /api/projects/:id/repos": "nur Admin; Verwaltung der weiteren Repos kommt mit der Web-UI (Entscheidung 0039, Baustein C)",
 };
 
 const accessOf = (route: string): Access => ROUTE_ACCESS[route] ?? "admin";

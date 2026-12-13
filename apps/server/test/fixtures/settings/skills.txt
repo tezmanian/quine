@@ -1,0 +1,5 @@
+skills.planner
+skills.implementer
+skills.reviewer
+skills.plan-critic
+skills.paths
