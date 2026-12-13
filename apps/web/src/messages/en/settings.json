@@ -519,6 +519,18 @@
       "label": "Deadline for answers (days)",
       "description": "After this many days without an answer Quine plans on with the planner’s assumptions and notes it in the ticket. 0 = never. Open questions that only a human may answer have no deadline: the task stays in “Question”. Pausing the task stops the clock."
     },
+    "planning_split": {
+      "label": "Split large tasks into sub-tickets",
+      "description": "Off (default): a ticket always results in one plan and one pull request. Suggest split (decision 0040): if the planner finds the ticket too large for one pull request, it may propose a split into sub-tickets instead of a plan. A split is approved or rejected like a plan (never automatically). After approval Quine creates the sub-tickets in the ticket system (sub-issues of the ticket, dependencies as “blocked by”, the intake label); the ticket itself is not built. Sub-tickets are never split further. Requirement: the ticket system can create tickets, sub-issues and blockers.",
+      "options": {
+        "off": "Off",
+        "suggest": "Suggest split"
+      }
+    },
+    "planning_split_maxChildren": {
+      "label": "Maximum number of sub-tickets per split",
+      "description": "How many sub-tickets a split has at most (2 to 10). If the planner proposes more, the split is invalid and it plans again."
+    },
     "tickets_sharedAccount": {
       "label": "Quine and the operator share one account in the ticket",
       "description": "Off (default): comments from the account Quine writes with never count as an answer or command. On: a comment from this account counts as human if it carries no Quine marker (every comment Quine writes has one). Answers to questions, objections and commands then apply as for other authorized logins; permissions (approvers, requesters, accounts) stay in force. Risk: anyone using the token writes as a human. Better: a separate bot account for Quine (see docs/betrieb.md)."
