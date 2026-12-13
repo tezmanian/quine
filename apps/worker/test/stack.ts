@@ -127,6 +127,10 @@ export interface FakeSandboxState {
   clones?: Record<string, string>;
   /** Wie ein privates Repo: `create` ohne `gitEnv` scheitert */
   requireGitEnv?: boolean;
+  /** Die Port-Abfrage der Vorschau (`node -e`) schlägt fehl */
+  portDown?: boolean;
+  /** Eigener `spawn` (Vorschau); `undefined` = Standardverhalten */
+  spawn?: (cmd: string[], opts: { env?: Record<string, string>; stdin?: string; timeoutMs?: number } | undefined, id: string, hostDir: string | undefined) => unknown;
   /** Das Sandbox-Plugin nennt keinen `hostPath` */
   noHostPath?: boolean;
   /** Der Container sieht die Dateien des Klons nicht (falscher Mount) */
