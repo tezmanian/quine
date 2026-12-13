@@ -317,7 +317,7 @@ describe("TaskSplits: Anlegen nach der Freigabe", () => {
     const s = setup();
     await s.splits.record("t1", "p1", "p-1", three());
     await s.splits.approved(plan, "ada");
-    const again = new TaskSplits({ dataDir: s.dataDir, now: () => new Date(), log: silentLogger, mode: () => "suggest", maxChildren: () => 6, getTask: async () => task(), getProject: async () => project, tracker: () => undefined, trackerProject: () => "acme/widgets", audit: new AuditLog({ dataDir: s.dataDir, log: silentLogger }), cache: new CapabilityCache() });
+    const again = new TaskSplits({ dataDir: s.dataDir, now: () => new Date(), log: silentLogger, mode: () => "suggest", maxChildren: () => 6, getTask: async () => task(), getProject: async () => project, tracker: () => undefined, trackerProject: () => "acme/widgets", audit: new AuditLog({ dataDir: s.dataDir, log: silentLogger, now: () => new Date() }), cache: new CapabilityCache() });
     expect(await again.isSplitPlan("p-1")).toBe(true);
     expect((await again.viewOf("t1"))?.complete).toBe(true);
   });
