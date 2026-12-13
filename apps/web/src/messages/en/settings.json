@@ -594,8 +594,7 @@
     },
     "mcp_write": {
       "label": "MCP: allow write tools",
-      "description": "On: MCP tools may also change things, not only read. No effect yet: write tools only arrive with part B of decision 0032. Off (default): read only.",
-      "notYetEffective": "Write MCP tools only arrive with part B of decision 0032."
+      "description": "On: MCP tools may also change things (pause, cancel and archive tasks, approve or reject plans, set project settings), not only read; never merge or push. The permissions of the user and the maximum role of the token apply. Off (default): read only."
     },
     "scm_branchTemplate": {
       "label": "Branch name template",

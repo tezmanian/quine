@@ -95,7 +95,7 @@ describe("Register: neue Einstellung nur per Eintrag", () => {
       expect(view.registry.find((e) => e.key === key)).toMatchObject({ scope: "global", section: "mcp", type: "bool" });
       expect((await h.api("PATCH", "/api/settings", { [key]: "ja" })).status).toBe(400);
     }
-    expect(view.registry.find((e) => e.key === "mcp.write")?.notYetEffective).toBeTruthy();
+    expect(view.registry.find((e) => e.key === "mcp.write")?.notYetEffective).toBeUndefined();
     expect((await h.api<SettingsView>("PATCH", "/api/settings", { "mcp.enabled": true })).json.global["mcp.enabled"]?.ui).toBe(true);
     const p = await h.project();
     const project = (await h.api<ProjectSettings>("GET", `/api/projects/${p.id}/settings`)).json;
