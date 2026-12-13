@@ -7,6 +7,7 @@ import type { SweepStats } from "./janitor.js";
 import type { RunningJobInfo, ServerApi } from "./api.js";
 import { DEFAULT_PATTERN_MODE, parsePatternMode, type SecretPatternMode } from "./secrets.js";
 import { parseArtifactGlobs } from "./artifacts.js";
+import { DEFAULT_QUALITY, parseQuality, type QualitySettings } from "./scorecard.js";
 
 /**
  * Einstellungen der Web-UI beim Worker (Entscheidung 0019, Baustein B).
@@ -229,6 +230,8 @@ export interface SettingsReader {
   skillPaths?(projectId: string): string[];
   /** `artifacts.paths` für ein Projekt (ohne Wert: keine Muster; ein ungültiger Wert ergibt keine Muster und `error`) */
   artifactGlobs?(projectId: string): { globs: string[]; error?: string };
+  /** `quality.*` für ein Projekt (ohne Wert: Scorecard aus) */
+  quality?(projectId: string): QualitySettings;
   /**
    * Aktuellen Stand holen; wirft nie. Mit `maxAgeMs` nur, wenn die letzte Abfrage länger her ist (für Plätze, die gerade
    * nichts abholen dürfen); ohne Angabe immer (vor jedem `claim`).
@@ -257,12 +260,13 @@ interface UiValues {
   skills: Record<string, SkillSettings>;
   skillPaths: Record<string, string[]>;
   artifactGlobs: Record<string, { globs: string[]; error?: string }>;
+  quality: Record<string, QualitySettings>;
 }
 
 const isInt = (v: unknown, min: number, max = Number.MAX_SAFE_INTEGER): v is number => typeof v === "number" && Number.isInteger(v) && v >= min && v <= max;
 
 export class WorkerSettings implements SettingsReader {
-  private ui: UiValues = { concurrency: null, timeoutMs: null, snapshotIntervalMs: null, projects: {}, patternModes: {}, checks: {}, setup: {}, reviewTests: {}, prompts: {}, skills: {}, skillPaths: {}, artifactGlobs: {} };
+  private ui: UiValues = { concurrency: null, timeoutMs: null, snapshotIntervalMs: null, projects: {}, patternModes: {}, checks: {}, setup: {}, reviewTests: {}, prompts: {}, skills: {}, skillPaths: {}, artifactGlobs: {}, quality: {} };
   private timer: NodeJS.Timeout | undefined;
   private inflight: Promise<void> | undefined;
   private failing = false;
@@ -356,6 +360,11 @@ export class WorkerSettings implements SettingsReader {
   /** `artifacts.paths` des Projekts: Projektwert, sonst keine Muster */
   artifactGlobs(projectId: string): { globs: string[]; error?: string } {
     return this.ui.artifactGlobs[projectId] ?? { globs: [] };
+  }
+
+  /** `quality.*` des Projekts: Projektwerte, sonst aus */
+  quality(projectId: string): QualitySettings {
+    return this.ui.quality[projectId] ?? DEFAULT_QUALITY;
   }
 
   /** `skills.*` des Projekts: Projektwerte, sonst `all` */
@@ -463,6 +472,7 @@ export class WorkerSettings implements SettingsReader {
     const skills: Record<string, SkillSettings> = {};
     const skillPaths: Record<string, string[]> = {};
     const artifactGlobs: Record<string, { globs: string[]; error?: string }> = {};
+    const quality: Record<string, QualitySettings> = {};
     for (const [id, values] of Object.entries(reply.projects ?? {})) {
       const interval = values["snapshot.intervalMs"];
       if (isInt(interval, 0)) projects[id] = interval;
@@ -473,6 +483,7 @@ export class WorkerSettings implements SettingsReader {
       if (Object.keys(values).some((k) => k.startsWith("prompts."))) prompts[id] = parsePrompts(values);
       if (Object.keys(values).some((k) => k.startsWith("skills."))) skills[id] = parseSkills(values);
       if (values["skills.paths"] !== undefined) skillPaths[id] = parseSkillPaths(values["skills.paths"]);
+      if (Object.keys(values).some((k) => k.startsWith("quality."))) quality[id] = parseQuality(values);
       if (values["artifacts.paths"] !== undefined) artifactGlobs[id] = parseArtifactGlobs(values["artifacts.paths"]);
     }
     return {
@@ -488,6 +499,7 @@ export class WorkerSettings implements SettingsReader {
       skills,
       skillPaths,
       artifactGlobs,
+      quality,
     };
   }
 }
