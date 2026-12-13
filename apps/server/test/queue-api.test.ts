@@ -42,6 +42,26 @@ describe("GET /api/queue und waitReason", () => {
     expect(free.json.waiting[0]?.waitReason).toBeUndefined();
   });
 
+  it("wirksame Kapazität: UI-Wert vor Grundwert in /api/queue und Wartegrund", async () => {
+    const h = await setup();
+    const p = await h.project();
+    const t = await h.task(p.id, { title: "wartet" });
+    const jobs = [1, 2].map((n) => ({ jobId: `j${n}`, runId: `r${n}`, taskId: `andere${n}`, kind: "build", startedAt: "2026-01-01T00:00:00Z" }));
+    await report(h, "w1", 1, jobs);
+    await report(h, "w2", 1);
+    await h.api("PATCH", "/api/workers/w1/settings", { "worker.concurrency": 3 });
+    const q = await h.api<QueueView>("GET", "/api/queue");
+    expect(q.json.workers.map((w) => [w.workerId, w.capacity, w.busy]).sort()).toEqual([["w1", 3, 2], ["w2", 1, 0]]);
+    expect(q.json.waiting[0]?.waitReason).toBeUndefined();
+    // w2 belegen: w1 hat mit UI-Wert 3 noch einen freien Platz, ohne UI-Wert wäre alles voll
+    await report(h, "w2", 1, [{ jobId: "j3", runId: "r3", taskId: "x", kind: "build", startedAt: "2026-01-01T00:00:00Z" }]);
+    expect((await h.api<TaskView>("GET", `/api/tasks/${t.id}`)).json.waitReason).toBeUndefined();
+    await h.api("PATCH", "/api/workers/w1/settings", { "worker.concurrency": 2 });
+    const full = await h.api<TaskView>("GET", `/api/tasks/${t.id}`);
+    expect(full.json.waitReason?.code).toBe("no-worker-free");
+    expect(JSON.stringify(full.json.waitReason?.params)).toContain('"capacity":2');
+  });
+
   it("Aufgabe pausiert, Projekt pausiert, Zuordnung", async () => {
     const h = await setup();
     const p = await h.project();
