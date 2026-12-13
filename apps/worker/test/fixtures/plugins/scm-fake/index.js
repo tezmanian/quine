@@ -9,7 +9,7 @@ export default function factory(ctx) {
   const scm = {
     id: "fake-scm",
     // Lokaler Git-Remote (bare repo) des Tests statt der URL des Projekts
-    cloneUrl: async (repoUrl) => state.remote ?? repoUrl,
+    cloneUrl: async (repoUrl) => state.remotes?.[repoUrl] ?? state.remote ?? repoUrl,
     gitAuth: async (repoUrl) => {
       if (state.authError) throw new Error(state.authError);
       const token = state.token ?? "tok_fake_9f8e7d6c5b4a";

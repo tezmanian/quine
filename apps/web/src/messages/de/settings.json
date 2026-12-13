@@ -256,6 +256,10 @@
       "quality": {
         "title": "Qualitäts-Scorecard",
         "description": "Zusätzliche Prüfungen je Pull Request (Abdeckung, Warnungen, Bundle-Größe, Abhängigkeiten, Doku) mit Ampel am PR und Gesundheitswert je Projekt. Standard: aus. Stufe block sperrt den Auto-Merge."
+      },
+      "owners": {
+        "title": "Zuständigkeit (CODEOWNERS)",
+        "description": "Quine liest CODEOWNERS des Standard-Branches und weiß, wem welcher Teil gehört. Standard: aus. Die Zuordnung zu Benutzern läuft über die Ticket-Logins (Entscheidung 0038); Rechte ändern sich dadurch nie."
       }
     },
     "title": "Einstellungen",
@@ -728,6 +732,15 @@
     "quality_timeoutMinutes": {
       "label": "Zeitgrenze je Prüfung (Minuten)",
       "description": "Dauert eine Prüfung länger, gilt sie als rot. Der Auto-Merge wartet nach dem Lauf nur diese Zeit (plus Puffer) auf ein fehlendes Ergebnis."
+    },
+    "owners_mode": {
+      "label": "Zuständigkeit aus CODEOWNERS",
+      "description": "Aus (Standard): Quine liest CODEOWNERS nicht. Anzeigen: Planer und Plan-Kommentar nennen die Zuständigen der betroffenen Bereiche, die Aufgabenseite zeigt sie. Anfragen: zusätzlich werden die Zuständigen beim Plan zur Freigabe und im Pull Request (als Kommentar mit Erwähnung, höchstens 5, nur Logins mit Quine-Benutzer) angesprochen und in den Benachrichtigungen genannt. Wer freigeben oder prüfen darf, bestimmen weiter die Rechte im Projekt und approvers.",
+      "options": {
+        "off": "Aus",
+        "info": "Anzeigen",
+        "route": "Anfragen"
+      }
     }
   }
 }

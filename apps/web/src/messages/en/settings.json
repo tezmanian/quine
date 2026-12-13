@@ -256,6 +256,10 @@
       "quality": {
         "title": "Quality scorecard",
         "description": "Extra checks per pull request (coverage, warnings, bundle size, dependencies, docs) with a traffic light on the PR and a health score per project. Default: off. Level block stops auto-merge."
+      },
+      "owners": {
+        "title": "Ownership (CODEOWNERS)",
+        "description": "Quine reads CODEOWNERS from the default branch and knows who owns which part. Default: off. Owners are mapped to users via the ticket logins (decision 0038); rights never change because of it."
       }
     },
     "title": "Settings",
@@ -728,6 +732,15 @@
     "quality_timeoutMinutes": {
       "label": "Time limit per check (minutes)",
       "description": "If a check takes longer it counts as red. Auto-merge waits for a missing result only this long (plus a buffer)."
+    },
+    "owners_mode": {
+      "label": "Ownership from CODEOWNERS",
+      "description": "Off (default): Quine does not read CODEOWNERS. Show: the planner and the plan comment name the owners of the affected areas, and the task page shows them. Route: additionally the owners are addressed at plan approval and in the pull request (a comment with mentions, at most 5, only logins with a Quine user) and named in notifications. Who may approve or review is still decided by the project rights and approvers.",
+      "options": {
+        "off": "Off",
+        "info": "Show",
+        "route": "Route"
+      }
     }
   }
 }

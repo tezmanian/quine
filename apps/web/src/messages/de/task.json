@@ -31,5 +31,13 @@
     "open": "Folge-Ticket {id} öffnen",
     "created": "Folge-Ticket angelegt",
     "dismissed": "Vorschlag verworfen"
+  },
+  "taskOwners": {
+    "title": "Zuständig",
+    "files_one": "{count} Datei",
+    "files_other": "{count} Dateien",
+    "user": "Quine-Benutzer: {name}",
+    "noRights": "ohne Recht im Projekt",
+    "hint": "Aus CODEOWNERS. Die Zuordnung zu Benutzern läuft über die Ticket-Logins; sie ändert keine Rechte."
   }
 }

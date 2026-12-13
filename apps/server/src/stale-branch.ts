@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { z } from "zod";
 import type { Id, Logger, Project, ScmProvider, Task } from "@quine/plugin-sdk";
 import type { CiRepair, ConflictFix } from "./ci-repair.js";
-import { latestRuns } from "./ci-repair.js";
+import { headKey, latestRuns } from "./ci-repair.js";
 import type { PullRequestRef, ScmEntry } from "./pull-requests.js";
 import { REGISTRY, type ChoiceSettingDef, type IntSettingDef, type SettingsService } from "./settings.js";
 import { neutralize, withMarker } from "./ticket-comment.js";
@@ -111,13 +111,15 @@ export class StaleBranch {
   }
 
   /** Prüft und stellt höchstens einen Lauf je Kopf ein. Fehler des Hosters werfen (der Aufrufer warnt). */
-  evaluate(task: Task, project: Project, entry: ScmEntry, pr: PullRequestRef, mergeable?: boolean): Promise<StaleResult> {
-    const run = this.serial.then(() => this.run(task, project, entry, pr, mergeable));
+  evaluate(task: Task, project: Project, entry: ScmEntry, pr: PullRequestRef, mergeable?: boolean, repoId?: string): Promise<StaleResult> {
+    const run = this.serial.then(() => this.run(task, project, entry, pr, mergeable, repoId));
     this.serial = run.catch(() => undefined);
     return run;
   }
 
-  private async run(task: Task, project: Project, entry: ScmEntry, pr: PullRequestRef, mergeable: boolean | undefined): Promise<StaleResult> {
+  private async run(task: Task, project: Project, entry: ScmEntry, pr: PullRequestRef, mergeable: boolean | undefined, repoId?: string): Promise<StaleResult> {
+    // Zustand je PR: bei Gruppen (mehrere Repos) je Aufgabe und Repo getrennt
+    const sk = repoId === undefined ? task.id : `${task.id}:${repoId}`;
     const mode = this.mode(project.id);
     if (mode === "off") return { kind: "off" };
     const scm = entry.scm;
@@ -126,14 +128,14 @@ export class StaleBranch {
     else if (hasFreshness(scm)) info = { ...(await scm.commitsBehindBase(project.repoUrl, pr.number)), prFiles: [], mainFiles: [] };
     else return { kind: "unknown" };
     const { headSha, behindBy } = info;
-    const own = (await this.load()).tasks[task.id];
+    const own = (await this.load()).tasks[sk];
 
     // Ohne Dateilisten (Plugin ohne `staleness`) und bei abgeschnittenen Listen: konservativ „main ist weiter = veraltet“
     const conservative = !hasStaleness(scm) || info.truncated === true;
     const update = conservative ? behindBy > 0 : shouldUpdate(mode, behindBy, info.prFiles, info.mainFiles);
     if (!update) {
       // Aktuell oder ohne Überschneidung; ein früheres Nachziehen wartet noch auf die CI des neuen Kopfs
-      return (await this.waitingCi(task, scm, project, pr, headSha, own?.from, mergeable)) ?? { kind: "fresh", headSha };
+      return (await this.waitingCi(task, sk, scm, project, pr, headSha, own?.from, mergeable)) ?? { kind: "fresh", headSha };
     }
 
     const state = await this.deps.ci.taskState(task.id);
@@ -141,21 +143,21 @@ export class StaleBranch {
     if (state?.pendingFix !== undefined) return { kind: "busy", headSha, behindBy };
     // Konflikt: `Conflicts` löst ihn (ein Job je Kopf), hier kein zweiter Job
     if (mergeable === false) {
-      await this.clearWaiting(task.id);
+      await this.clearWaiting(sk);
       return { kind: "conflict", headSha, behindBy };
     }
     const max = MAX_RUNS_DEF ? this.deps.settings.resolve(MAX_RUNS_DEF, project.id).value : 6;
     const runs = state?.fixRuns ?? 0;
     if (runs >= max) return { kind: "limit", headSha, behindBy };
-    const fix: ConflictFix = { kind: "conflict", attempt: runs + 1, headSha, base: entry.defaultBase };
+    const fix: ConflictFix = { kind: "conflict", ...(repoId === undefined ? {} : { repoId }), attempt: runs + 1, headSha, base: entry.defaultBase };
     // Erst die Merker, dann die Umstellung nach `queued`.
     await this.mutate((s) => {
-      const t = (s.tasks[task.id] ??= { heads: [], noted: [] });
+      const t = (s.tasks[sk] ??= { heads: [], noted: [] });
       t.heads.push(headSha);
       t.from = headSha;
     });
     await this.deps.ci.updateTask(task.id, (t) => {
-      t.conflictHeads[headSha] = "requested";
+      t.conflictHeads[headKey(headSha, repoId)] = "requested";
       t.fixRuns += 1;
       t.pendingFix = fix;
     });
@@ -168,8 +170,8 @@ export class StaleBranch {
    * Wartet der Kopf nach dem Nachziehen noch auf grüne CI? Sonst (grün, Konflikt, Frist ohne Checks oder nichts nachgezogen) wird der Merker gelöscht.
    * Bei Konflikt (`mergeable === false`) gibt es kein Warten: Checks kommen für einen Kopf mit Konflikt nie, `Conflicts` übernimmt.
    */
-  private async waitingCi(task: Task, scm: ScmProvider, project: Project, pr: PullRequestRef, headSha: string, from: string | undefined, mergeable: boolean | undefined): Promise<StaleResult | undefined> {
-    const taskId = task.id;
+  private async waitingCi(task: Task, sk: string, scm: ScmProvider, project: Project, pr: PullRequestRef, headSha: string, from: string | undefined, mergeable: boolean | undefined): Promise<StaleResult | undefined> {
+    const taskId = sk;
     if (from === undefined) return undefined;
     if (mergeable === false) {
       await this.clearWaiting(taskId);
@@ -177,7 +179,7 @@ export class StaleBranch {
     }
     if (from === headSha) {
       // Der Kopf hat sich nicht bewegt: der Lauf steht noch aus, oder er hat nichts geändert
-      if ((await this.deps.ci.taskState(taskId))?.pendingFix !== undefined) return { kind: "updating", headSha, behindBy: 0 };
+      if ((await this.deps.ci.taskState(task.id))?.pendingFix !== undefined) return { kind: "updating", headSha, behindBy: 0 };
     } else {
       if (typeof scm.getChecks !== "function") return { kind: "waiting-ci", headSha };
       const checks = await scm.getChecks(project.repoUrl, pr.number);
@@ -185,7 +187,7 @@ export class StaleBranch {
       if (runs.length === 0) {
         const expired = await this.noChecksExpired(taskId, project, headSha);
         if (!expired) return { kind: "waiting-ci", headSha };
-        await this.noteNoChecks(task, scm, project, pr, headSha, expired);
+        await this.noteNoChecks(task, sk, scm, project, pr, headSha, expired);
         await this.clearWaiting(taskId);
         return { kind: "no-checks", headSha };
       }
@@ -225,10 +227,10 @@ export class StaleBranch {
   }
 
   /** Einmal je Kopf: erst der Merker, dann der Kommentar; scheitert er, wird der Merker zurückgenommen. */
-  private async noteNoChecks(task: Task, scm: ScmProvider, project: Project, pr: PullRequestRef, headSha: string, minutes: number): Promise<void> {
-    if ((await this.load()).tasks[task.id]?.noted.includes(headSha)) return;
+  private async noteNoChecks(task: Task, sk: string, scm: ScmProvider, project: Project, pr: PullRequestRef, headSha: string, minutes: number): Promise<void> {
+    if ((await this.load()).tasks[sk]?.noted.includes(headSha)) return;
     await this.mutate((s) => {
-      const t = (s.tasks[task.id] ??= { heads: [], noted: [] });
+      const t = (s.tasks[sk] ??= { heads: [], noted: [] });
       t.noted.push(headSha);
     });
     const text = neutralize(`Keine Checks für Commit ${headSha.slice(0, 12)} seit ${minutes} Minuten; Workflows deaktiviert oder Konflikt? Bitte ansehen.`);
@@ -236,7 +238,7 @@ export class StaleBranch {
       await scm.comment(project.repoUrl, pr.number, withMarker(text, "fix", task.id));
     } catch (error) {
       await this.mutate((s) => {
-        const t = s.tasks[task.id];
+        const t = s.tasks[sk];
         if (t) t.noted = t.noted.filter((h) => h !== headSha);
       }).catch(() => undefined);
       throw error;

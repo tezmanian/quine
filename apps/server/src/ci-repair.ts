@@ -52,13 +52,15 @@ const WAIT_SETTING = REGISTRY.find((e): e is IntSettingDef => e.key === "ci.noCh
 const MAX_RELIABLE_PR_FILES = 3000;
 const failureSchema = z.object({ name: z.string(), url: z.string().optional(), log: z.string() });
 const headShaSchema = z.string().regex(/^[0-9a-f]{40,64}$/, "Commit-ID (SHA) erwartet");
-const ciFixSchema = z.object({ kind: z.literal("ci"), attempt: z.number().int().min(1), headSha: headShaSchema, failures: z.array(failureSchema).max(MAX_FAILURES) });
+const repoIdSchema = z.string().min(1).max(100).optional();
+const ciFixSchema = z.object({ kind: z.literal("ci"), repoId: repoIdSchema, attempt: z.number().int().min(1), headSha: headShaSchema, failures: z.array(failureSchema).max(MAX_FAILURES) });
 /** IDs der Aufträge (`/quine`-Kommentare), aus denen der Job entstand; nur für das Aufräumen nach einem Absturz (Entscheidung 0027, B) */
 const orderIdsSchema = z.array(z.string().max(200)).max(MAX_PENDING).optional();
-const conflictFixSchema = z.object({ kind: z.literal("conflict"), attempt: z.number().int().min(1), headSha: headShaSchema, base: z.string().min(1).max(250), orderIds: orderIdsSchema });
+const conflictFixSchema = z.object({ kind: z.literal("conflict"), repoId: repoIdSchema, attempt: z.number().int().min(1), headSha: headShaSchema, base: z.string().min(1).max(250), orderIds: orderIdsSchema });
 /** Aufträge per `/quine`-Kommentar (Entscheidung 0027, B): `text` ist der gesammelte, entschärfte Auftragstext, `refs` Autor und Auszug je Kommentar */
 const feedbackFixSchema = z.object({
   kind: z.literal("feedback"),
+  repoId: repoIdSchema,
   attempt: z.number().int().min(1),
   headSha: headShaSchema,
   text: z.string().min(1).max(MAX_REVIEW_TEXT),
@@ -68,6 +70,7 @@ const feedbackFixSchema = z.object({
 /** Befunde des Review-Agenten (Entscheidung 0027, C): `text` sind nur die wichtigen Befunde, entschärft; `round` von `rounds` (`review.fixRounds`) */
 const reviewAgentFixSchema = z.object({
   kind: z.literal("review-agent"),
+  repoId: repoIdSchema,
   attempt: z.number().int().min(1),
   headSha: headShaSchema,
   text: z.string().min(1).max(MAX_REVIEW_TEXT),
@@ -153,6 +156,9 @@ export function latestRuns(runs: readonly CheckRun[]): CheckRun[] {
   return [...byName.values()];
 }
 
+/** Schlüssel eines Kopf-Commits: bei Gruppen (mehrere Repos) `<repoId>:<sha>`, sonst nur die SHA (gleiche SHAs in zwei Repos kollidieren nicht) */
+export const headKey = (headSha: string, repoId?: string): string => (repoId === undefined ? headSha : `${repoId}:${headSha}`);
+
 const isFailure = (run: CheckRun): boolean => run.status === "completed" && (run.conclusion === "failure" || run.conclusion === "timed_out");
 
 /** Zusatzmethode, die (noch) nicht im SDK steht (Vorschlag in inbox/2026-12-11-sdk-compare-commits.md): geänderte Dateien zwischen zwei Commits */
@@ -198,7 +204,7 @@ export class CiRepair {
   // ---- Auswertung ------------------------------------------------------------
 
   /** Wertet die CI eines offenen PR aus. Fehler des SCM werfen (der Aufrufer warnt, die nächste Abfrage versucht es erneut). */
-  async evaluate(task: Task, project: Project, entry: ScmEntry, pr: PullRequestRef, mergeable?: boolean): Promise<void> {
+  async evaluate(task: Task, project: Project, entry: ScmEntry, pr: PullRequestRef, mergeable?: boolean, repoId?: string): Promise<void> {
     const scm = entry.scm;
     if (!hasChecks(scm)) return; // wie bisher
     if (task.status !== "in-review") return;
@@ -207,7 +213,8 @@ export class CiRepair {
     const taskState = (await this.load()).tasks[task.id];
 
     // Ein Reparatur-Job war beschlossen, die Umstellung nach `queued` ist aber nicht angekommen (Absturz dazwischen): nachholen.
-    if (taskState?.pendingFix && taskState.pendingFix.headSha === headSha) {
+    const hk = headKey(headSha, repoId);
+    if (taskState?.pendingFix && taskState.pendingFix.headSha === headSha && taskState.pendingFix.repoId === repoId) {
       await this.queueFix(task.id, taskState.pendingFix);
       return;
     }
@@ -216,12 +223,12 @@ export class CiRepair {
     if (counted.length === 0) {
       // Keine Checks (Workflows aus, oder der PR hat einen Konflikt, dann startet der Hoster keine): Der Review-Agent soll seine Befunde trotzdem
       // nachbessern lassen, sobald klar ist, dass nichts mehr kommt (Konflikt oder Frist `ci.noChecksWaitMinutes` abgelaufen).
-      if (mergeable === false || this.noChecksExpired(task, project, headSha)) await this.reportHead(scm, task, project, pr, headSha);
+      if (mergeable === false || this.noChecksExpired(task, project, hk)) await this.reportHead(scm, task, project, pr, headSha, repoId);
       return;
     }
     if (counted.some((r) => r.status !== "completed")) return; // erst auswerten, wenn alles durch ist
-    await this.reportHead(scm, task, project, pr, headSha);
-    const commit = taskState?.handledCommits[headSha];
+    await this.reportHead(scm, task, project, pr, headSha, repoId);
+    const commit = taskState?.handledCommits[hk];
     if (commit?.state === "repaired" || commit?.state === "commented" || commit?.state === "cleared") return;
 
     if (commit?.state === "rerun-requested" || commit?.state === "rerun-foreign") {
@@ -231,7 +238,7 @@ export class CiRepair {
         const since = commit.rerunAt === undefined ? Number.NaN : Date.parse(commit.rerunAt);
         const waited = this.deps.now().getTime() - since;
         if (!(waited >= (this.deps.rerunWaitMs ?? RERUN_WAIT_MS))) return; // alte rote Läufe allein lösen keine Reparatur aus
-        const key = `${task.id}:${headSha}`;
+        const key = `${task.id}:${hk}`;
         if (!this.warnedStale.has(key)) {
           this.warnedStale.add(key);
           this.deps.log.warn("Nach dem Neustart der CI sind keine neuen Läufe erschienen; es wird mit dem bisherigen Stand weitergemacht", { taskId: task.id, commit: headSha.slice(0, 12) });
@@ -245,7 +252,7 @@ export class CiRepair {
       if (commit !== undefined) {
         const fresh = counted.some((r) => !(commit.seenRunIds ?? []).includes(r.id));
         await this.mutate((s) => {
-          const c = this.taskOf(s, task.id).handledCommits[headSha];
+          const c = this.taskOf(s, task.id).handledCommits[hk];
           if (c) c.state = "cleared";
         });
         if (commit.state === "rerun-requested" && fresh) await this.deps.flaky?.record(project.id, commit.failedNames ?? []);
@@ -255,20 +262,20 @@ export class CiRepair {
 
     // Fremde, wackelnde Tests: nicht reparieren (einmal neu starten, nur ohne bisherigen Neustart je Commit)
     if (commit === undefined || (commit.state === "rerun-foreign" && failed.some((r) => !(commit.failedNames ?? []).includes(r.name)))) {
-      if ((await this.checkForeign(scm, task, project, pr, headSha, runs, failed, commit === undefined)) === "handled") return;
+      if ((await this.checkForeign(scm, task, project, pr, headSha, runs, failed, commit === undefined, repoId)) === "handled") return;
     }
 
     if (commit === undefined && typeof scm.rerunFailedChecks === "function") {
-      if (await this.requestRerun(scm, task, project, pr, headSha, runs, failed)) return;
+      if (await this.requestRerun(scm, task, project, pr, headSha, runs, failed, repoId)) return;
     }
     // Echte Reparatur nötig (kein Fremd-/Wackler-Fall, kein offener Neustart); im Zweifel zählt es nicht: nach einem Fremd-Neustart wird nicht gezählt.
     if (commit?.state !== "rerun-foreign") await this.deps.stats?.noteCiRed(task.id, headSha, failed.map((r) => r.name));
-    await this.repairOrComment(scm, task, project, pr, headSha, failed);
+    await this.repairOrComment(scm, task, project, pr, headSha, failed, repoId);
   }
 
   /** Merkt sich im Speicher, seit wann für den Kopf keine Checks erscheinen; `true`, wenn die Frist abgelaufen ist (ein Neustart beginnt die Frist neu). */
-  private noChecksExpired(task: Task, project: Project, headSha: string): boolean {
-    const key = `${task.id}:${headSha}`;
+  private noChecksExpired(task: Task, project: Project, headKeyValue: string): boolean {
+    const key = `${task.id}:${headKeyValue}`;
     const now = this.deps.now().getTime();
     const first = this.noChecksSince.get(key);
     if (first === undefined) {
@@ -289,9 +296,10 @@ export class CiRepair {
    * Review-Agenten noch unbekannt. Dann vormerken (einmal je Commit), außer er bringt keine Änderung an den Dateien des PR (Merge von
    * main): dann gilt er ohne Review als geprüft. Fehler werden nur gewarnt; die CI-Auswertung läuft weiter.
    */
-  private async reportHead(scm: Checking, task: Task, project: Project, pr: PullRequestRef, headSha: string): Promise<void> {
+  private async reportHead(scm: Checking, task: Task, project: Project, pr: PullRequestRef, headSha: string, repoId?: string): Promise<void> {
     const review = this.review;
-    if (!review) return;
+    // PR-Gruppe: die Köpfe der Repos kennt der Review-Agent aus der Gruppe selbst, kein „fremder Kopf“ je Mitglied
+    if (!review || repoId !== undefined) return;
     try {
       const previous = await review.lastReviewed(task.id);
       let unchanged = false;
@@ -344,10 +352,10 @@ export class CiRepair {
   }
 
   /** Erster Fehlschlag: Merker, dann Neustart. `true`, wenn der Neustart läuft; `false`, wenn er nicht möglich ist (weiter mit Reparatur). */
-  private async requestRerun(scm: Checking, task: Task, project: Project, pr: PullRequestRef, headSha: string, runs: readonly CheckRun[], failed: readonly CheckRun[]): Promise<boolean> {
+  private async requestRerun(scm: Checking, task: Task, project: Project, pr: PullRequestRef, headSha: string, runs: readonly CheckRun[], failed: readonly CheckRun[], repoId?: string): Promise<boolean> {
     await this.mutate((s) => {
       const t = this.taskOf(s, task.id);
-      t.handledCommits[headSha] = { state: "rerun-requested", rerunAt: this.deps.now().toISOString(), seenRunIds: runs.map((r) => r.id), failedNames: failed.map((r) => r.name) };
+      t.handledCommits[headKey(headSha, repoId)] = { state: "rerun-requested", rerunAt: this.deps.now().toISOString(), seenRunIds: runs.map((r) => r.id), failedNames: failed.map((r) => r.name) };
     });
     try {
       await scm.rerunFailedChecks?.(project.repoUrl, pr.number);
@@ -357,13 +365,13 @@ export class CiRepair {
         // Kein Recht „Actions: Read and write“: kein Neustart, die Reparatur kommt ohne ihn.
         this.deps.log.warn("CI kann nicht neu gestartet werden (Token ohne Actions-Recht); es wird direkt repariert", { taskId: task.id, message: message(error) });
         await this.mutate((s) => {
-          delete this.taskOf(s, task.id).handledCommits[headSha];
+          delete this.taskOf(s, task.id).handledCommits[headKey(headSha, repoId)];
         });
         return false;
       }
       // Sonst: Merker zurücknehmen, die nächste Abfrage versucht es erneut. Gelingt das Zurücknehmen nicht, wartet die Auswertung `RERUN_WAIT_MS`.
       await this.mutate((s) => {
-        delete this.taskOf(s, task.id).handledCommits[headSha];
+        delete this.taskOf(s, task.id).handledCommits[headKey(headSha, repoId)];
       }).catch(() => undefined);
       throw error;
     }
@@ -376,7 +384,7 @@ export class CiRepair {
    * Fremd-Prüfung (siehe Kopfkommentar). `handled`: Der Commit ist behandelt (Hinweis geschrieben, ggf. neu gestartet), keine Reparatur.
    * `own`: normales Verhalten. Merker zuerst, dann Neustart, dann Hinweis.
    */
-  private async checkForeign(scm: Checking, task: Task, project: Project, pr: PullRequestRef, headSha: string, runs: readonly CheckRun[], failed: readonly CheckRun[], allowRerun: boolean): Promise<"handled" | "own"> {
+  private async checkForeign(scm: Checking, task: Task, project: Project, pr: PullRequestRef, headSha: string, runs: readonly CheckRun[], failed: readonly CheckRun[], allowRerun: boolean, repoId?: string): Promise<"handled" | "own"> {
     if (!FOREIGN_SETTING || !this.deps.settings.resolve(FOREIGN_SETTING, project.id).value) return "own";
     const key = `${project.id}:foreign`;
     const warnOnce = (text: string, extra: Record<string, unknown> = {}): void => {
@@ -413,22 +421,22 @@ export class CiRepair {
     const list = names.slice(0, 10).map((n) => `\`${neutralizeLog(n).replace(/[`\r\n]/g, " ").slice(0, 100)}\``).join(", ");
     const canRerun = allowRerun && typeof scm.rerunFailedChecks === "function";
     if (!canRerun) {
-      await this.skipWithNote(scm, task, project, pr, headSha, failed, `Rot an ${list}, nicht Teil dieses PR${allowRerun ? "; Reparatur ausgelassen, CI-Neustart nicht möglich" : "; die CI wurde für diesen Commit schon einmal neu gestartet, Reparatur ausgelassen"}.`);
+      await this.skipWithNote(scm, task, project, pr, headSha, repoId, failed, `Rot an ${list}, nicht Teil dieses PR${allowRerun ? "; Reparatur ausgelassen, CI-Neustart nicht möglich" : "; die CI wurde für diesen Commit schon einmal neu gestartet, Reparatur ausgelassen"}.`);
       return "handled";
     }
     await this.mutate((s) => {
-      this.taskOf(s, task.id).handledCommits[headSha] = { state: "rerun-foreign", rerunAt: this.deps.now().toISOString(), seenRunIds: runs.map((r) => r.id), failedNames: names };
+      this.taskOf(s, task.id).handledCommits[headKey(headSha, repoId)] = { state: "rerun-foreign", rerunAt: this.deps.now().toISOString(), seenRunIds: runs.map((r) => r.id), failedNames: names };
     });
     try {
       await scm.rerunFailedChecks?.(project.repoUrl, pr.number);
     } catch (error) {
       if ((error as { status?: unknown }).status === 403) {
         this.deps.log.warn("CI kann nicht neu gestartet werden (Token ohne Actions-Recht); die Reparatur wird ausgelassen", { taskId: task.id, message: message(error) });
-        await this.skipWithNote(scm, task, project, pr, headSha, failed, `Rot an ${list}, nicht Teil dieses PR; Reparatur ausgelassen (CI-Neustart nicht erlaubt).`);
+        await this.skipWithNote(scm, task, project, pr, headSha, repoId, failed, `Rot an ${list}, nicht Teil dieses PR; Reparatur ausgelassen (CI-Neustart nicht erlaubt).`);
         return "handled";
       }
       await this.mutate((s) => {
-        delete this.taskOf(s, task.id).handledCommits[headSha];
+        delete this.taskOf(s, task.id).handledCommits[headKey(headSha, repoId)];
       }).catch(() => undefined);
       throw error;
     }
@@ -439,9 +447,9 @@ export class CiRepair {
   }
 
   /** Commit als behandelt merken (`commented`), dann Hinweis; die Wackler-Liste zählt mit. */
-  private async skipWithNote(scm: Checking, task: Task, project: Project, pr: PullRequestRef, headSha: string, failed: readonly CheckRun[], text: string): Promise<void> {
+  private async skipWithNote(scm: Checking, task: Task, project: Project, pr: PullRequestRef, headSha: string, repoId: string | undefined, failed: readonly CheckRun[], text: string): Promise<void> {
     await this.mutate((s) => {
-      this.taskOf(s, task.id).handledCommits[headSha] = { state: "commented", failedNames: failed.map((r) => r.name) };
+      this.taskOf(s, task.id).handledCommits[headKey(headSha, repoId)] = { state: "commented", failedNames: failed.map((r) => r.name) };
     });
     await this.deps.flaky?.record(project.id, failed.map((r) => r.name));
     await this.noteInPr(scm, task, pr, project, `${text} (Commit ${headSha.slice(0, 12)})`);
@@ -456,18 +464,18 @@ export class CiRepair {
     }
   }
 
-  private async repairOrComment(scm: Checking, task: Task, project: Project, pr: PullRequestRef, headSha: string, failed: readonly CheckRun[]): Promise<void> {
+  private async repairOrComment(scm: Checking, task: Task, project: Project, pr: PullRequestRef, headSha: string, failed: readonly CheckRun[], repoId?: string): Promise<void> {
     const max = FIX_SETTING ? this.deps.settings.resolve(FIX_SETTING, project.id).value : 2;
     if (max <= 0) return; // aus: weder Reparatur noch Kommentar
     const attempts = (await this.load()).tasks[task.id]?.fixAttempts ?? 0;
 
     if (attempts < max) {
       const failures = buildFailures(await this.collectLogs(scm, project, failed));
-      const fix: CiFix = { kind: "ci", attempt: attempts + 1, headSha, failures };
+      const fix: CiFix = { kind: "ci", ...(repoId === undefined ? {} : { repoId }), attempt: attempts + 1, headSha, failures };
       // Erst der Merker (Commit behandelt, Versuch gezählt, Auftrag gemerkt), dann die Umstellung nach `queued`.
       await this.mutate((s) => {
         const t = this.taskOf(s, task.id);
-        t.handledCommits[headSha] = { state: "repaired" };
+        t.handledCommits[headKey(headSha, repoId)] = { state: "repaired" };
         t.fixAttempts = fix.attempt;
         t.fixRuns += 1;
         t.pendingFix = fix;
@@ -479,9 +487,9 @@ export class CiRepair {
 
     // Grenze erreicht: ein Kommentar je Commit. Erst der Merker, dann der Kommentar: Ein Absturz dazwischen lässt ihn höchstens ausfallen.
     await this.mutate((s) => {
-      this.taskOf(s, task.id).handledCommits[headSha] = { state: "commented" };
+      this.taskOf(s, task.id).handledCommits[headKey(headSha, repoId)] = { state: "commented" };
     });
-    await this.comment(scm, task, project, pr, headSha, attempts, failed);
+    await this.comment(scm, task, project, pr, headSha, attempts, failed, repoId);
   }
 
   /** `fix-requested` (`in-review` → `queued`, Plan bleibt freigegeben); verboten (nicht mehr `in-review`) = keine Änderung. */
@@ -537,7 +545,7 @@ export class CiRepair {
     return inputs;
   }
 
-  private async comment(scm: Checking, task: Task, project: Project, pr: PullRequestRef, headSha: string, attempts: number, failed: readonly CheckRun[]): Promise<void> {
+  private async comment(scm: Checking, task: Task, project: Project, pr: PullRequestRef, headSha: string, attempts: number, failed: readonly CheckRun[], repoId?: string): Promise<void> {
     const names = failed.slice(0, 10).map((r) => `\`${neutralizeLog(r.name).replace(/[`\r\n]/g, " ").slice(0, 100)}\``).join(", ");
     const text = `CI ist nach ${attempts} Reparaturen weiter rot, bitte ansehen. (Commit ${headSha.slice(0, 12)}; fehlgeschlagen: ${names})`;
     try {
@@ -545,7 +553,7 @@ export class CiRepair {
     } catch (error) {
       // Der Kommentar ist nicht angekommen: Merker zurücknehmen, die nächste Abfrage versucht es erneut.
       await this.mutate((s) => {
-        delete this.taskOf(s, task.id).handledCommits[headSha];
+        delete this.taskOf(s, task.id).handledCommits[headKey(headSha, repoId)];
       }).catch(() => undefined);
       throw error;
     }
@@ -611,7 +619,7 @@ export class CiRepair {
         own.fixAttempts = Math.max(0, own.fixAttempts - 1);
         own.fixRuns = Math.max(0, own.fixRuns - 1);
       }
-      delete own.handledCommits[fix.headSha];
+      delete own.handledCommits[headKey(fix.headSha, fix.repoId)];
     });
   }
 
