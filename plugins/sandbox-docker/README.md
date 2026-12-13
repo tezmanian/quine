@@ -27,3 +27,7 @@ Auf kleinen Hosts können diese Werte Docker-Fehler auslösen; dann in der Plugi
 `cpus` wird beim Start eines Containers auf die Zahl der CPUs begrenzt, die Docker meldet (`docker info`). Docker lehnt größere Werte sonst ab, etwa auf kleinen Rechnern, bei knapper Einstellung von Docker Desktop oder auf CI-Runnern mit 2 CPUs.
 
 Fehler und Rückfall beim Bau: Die volle Ausgabe von `docker build` steht (geschwärzt, gekürzt) im Worker-Log. Meldungen zu Docker-Fehlern zeigen das Ende der Ausgabe, wo die Ursache steht. Scheitert der Neubau eines veralteten Standard-Images, arbeitet `create` mit dem vorhandenen Image weiter (Warnung im Log einmal je Sperrzeit; 30 Minuten lang baut kein `create` erneut, danach wird wieder gebaut); fehlt das Image ganz, scheitert `create` mit `image_failed`.
+
+## Mounts und weitere Repos
+
+Mounts sind schreibgeschützt, außer die Quelle liegt unter `writableMountRoots`. Ziele unter `/workspace` sind verboten – mit einer Ausnahme für Projekte mit mehreren Repos (Entscheidung 0039): `/workspace/<id>` mit `<id>` passend zu `[a-z0-9-]{1,20}`, nur beschreibbar, Quelle (auch der reale Pfad) unter `writableMountRoots`, kein Symlink. `/workspace`, `/workspace/.git` und tiefere Pfade bleiben verboten. `writableMountRoots` muss deshalb den Klon-Ordner des Workers für weitere Repos enthalten. Das Plugin meldet dafür die Fähigkeit `multiRepoMounts` (`provider.capabilities`, Auskunft auch in `quine-plugin.json`); der Worker lässt Mehr-Repo-Projekte nur mit ihr zu.

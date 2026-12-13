@@ -78,6 +78,8 @@ export const pluginManifestSchema = z
         subagents: z.boolean().optional(),
         /** MCP-Server per HTTP (Entscheidung 0037) */
         mcpHttp: z.boolean().optional(),
+        /** Sandbox: Mounts nach `/workspace/<id>` für weitere Repos (Entscheidung 0039) */
+        multiRepoMounts: z.boolean().optional(),
       })
       .strict()
       .optional(),

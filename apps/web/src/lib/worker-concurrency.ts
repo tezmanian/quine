@@ -27,7 +27,7 @@ interface ReportLike {
 export function workerConcurrency(report: ReportLike): WorkerConcurrency {
   const ui = report.concurrencyUi ?? null;
   const own = report.effective?.["worker.concurrency"];
-  if (ui !== null) return { ui, effective: ui, source: "ui" };
+  if (ui !== null) return { ui, effective: Math.min(CONCURRENCY_MAX, ui), source: "ui" };
   return { ui: null, effective: own?.value ?? 1, source: own?.source ?? "default" };
 }
 
