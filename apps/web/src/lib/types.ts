@@ -1132,3 +1132,16 @@ export interface StageStatsView {
   days: number;
   stages: StageStatView[];
 }
+
+/** Entwurf eines Folge-Tickets für offene Review-Befunde (`GET /api/tasks/:id/follow-up`, `review.followUps`) */
+export interface FollowUpView {
+  taskId: string;
+  status: "draft" | "creating" | "created" | "dismissed";
+  title: string;
+  body: string;
+  findings: { severity: "important" | "minor"; file: string; line?: number; reason: string; scope?: "plan" | "beyond" }[];
+  note?: string;
+  ticket?: { externalId: string; url: string };
+  /** Nur Anzeigehinweis; durchgesetzt wird serverseitig */
+  canDecide?: boolean;
+}

@@ -7,6 +7,7 @@ import { LastRun } from "@/components/last-run";
 import { TaskViewNav } from "@/components/task-view-nav";
 import { parseTaskView, sectionId, type TaskSection } from "@/lib/task-view-params";
 import { ClarificationPanel } from "@/components/clarification-panel";
+import { FollowUpCard } from "@/components/follow-up-card";
 import { LiveRefresh } from "@/components/live-refresh";
 import { OlderPlan, PlanCard } from "@/components/plan-card";
 import { RunArtifacts } from "@/components/run-artifacts";
@@ -25,7 +26,7 @@ import { Tabs } from "@/components/tabs";
 import { ChangesTab } from "@/components/changes-tab";
 import { TaskDurations } from "@/components/task-durations";
 import { buildStageTimeline, setupWindow } from "@/lib/task-durations";
-import { getChanges, getClarification, getPlanReview, getProject, getProjectAgents, getRunHistory, getRunReview, getSettings, getTask, getUserNames, listPlans, listRuns, listTasks } from "@/lib/api";
+import { getChanges, getClarification, getFollowUp, getPlanReview, getProject, getProjectAgents, getRunHistory, getRunReview, getSettings, getTask, getUserNames, listPlans, listRuns, listTasks } from "@/lib/api";
 import { AutoMergeHint, StaleHint } from "@/components/auto-merge-hint";
 import { WaitReasonHint } from "@/components/wait-reason-hint";
 import { DependencyWarnings } from "@/components/dependency-warnings";
@@ -83,6 +84,7 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
   // Bewertungen der Prüfer zum aktuellen Plan (Entscheidung 0029 C); ein Fehler hier darf die Seite nicht verhindern.
   // Rückfragen und Verlauf der Klärung (Entscheidung 0034); ein Fehler hier (älterer Server) darf die Seite nicht verhindern.
   const clarification = await getClarification(id).catch(() => undefined);
+  const followUp = await getFollowUp(id).catch(() => undefined);
   const lastPlan = plans.at(-1);
   const planReview = lastPlan ? await getPlanReview(lastPlan.id).catch(() => undefined) : undefined;
 
@@ -213,6 +215,7 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
         <div className="min-w-0 space-y-6">
           {sections.length > 0 && <TaskViewNav taskId={id} runs={runs.map((r) => ({ id: r.id, phase: r.phase, status: r.status }))} view={view} sections={sections} />}
           {clarification && <ClarificationPanel taskId={id} view={clarification} status={task.status} />}
+          {followUp && <FollowUpCard taskId={id} view={followUp} />}
           <div id={sectionId("plan")} className="scroll-mt-4 space-y-6">
           {current ? <PlanCard taskId={id} plan={current} previous={previousPlan(plans, plans.length - 1)} review={planReview} number={plans.length} createdAt={times.get(current.id)} status={task.status} sourceKind={task.source.kind} /> : <p className="text-sm text-muted-foreground">{t("task.noPlan")}</p>}
           {older.length > 0 && (

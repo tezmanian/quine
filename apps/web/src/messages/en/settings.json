@@ -377,6 +377,15 @@
         "auto": "Automatic (fix small things, otherwise new plan)"
       }
     },
+    "review_followUps": {
+      "label": "Open review findings as a follow-up ticket",
+      "description": "After the merge, Quine collects the open findings of the last review (important ones and minor ones outside the plan) and writes them as an “Open findings” section into the ticket. Off (default): nothing. Suggest: Quine keeps a draft that authorized users can create as a ticket with one click, or dismiss, in the web UI. Create: Quine creates the ticket right away, with the label quine:vorschlag, never with quine (so nothing starts automatically). Create needs a tracker that can create tickets; otherwise it stays a suggestion. At most one follow-up ticket per task.",
+      "options": {
+        "off": "Off",
+        "suggest": "Suggest",
+        "create": "Create"
+      }
+    },
     "charCount": "{count} of {max} characters",
     "merge_auto": {
       "label": "Merge automatically",

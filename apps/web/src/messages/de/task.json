@@ -15,5 +15,21 @@
       "dependency": "Wartet auf Abhängigkeit",
       "uptime": "Wartet auf Betriebszeit"
     }
+  },
+  "followUp": {
+    "title": "Folge-Ticket vorschlagen",
+    "status": {
+      "draft": "Nach dem Merge sind Befunde des Reviews offen geblieben. Quine schlägt dafür ein Ticket vor (ohne Label quine, es beginnt nichts automatisch).",
+      "creating": "Das Ticket wird gerade angelegt oder der Vorgang wurde unterbrochen. Bitte im Tracker nachsehen.",
+      "created": "Das Folge-Ticket wurde angelegt.",
+      "dismissed": "Der Vorschlag wurde verworfen."
+    },
+    "important": "wichtig",
+    "minor": "gering",
+    "create": "Ticket anlegen",
+    "dismiss": "Verwerfen",
+    "open": "Folge-Ticket {id} öffnen",
+    "created": "Folge-Ticket angelegt",
+    "dismissed": "Vorschlag verworfen"
   }
 }
