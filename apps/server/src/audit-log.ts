@@ -417,6 +417,7 @@ export const AUDIT_ACTIONS: Readonly<Record<string, string>> = {
   "PUT /api/mcp-templates/:tid": "mcp.template-write",
   "DELETE /api/mcp-templates/:tid": "mcp.template-delete",
   "PUT /api/projects/:id/repos": "project.repos-write",
+  "POST /api/projects/:id/repos/check": "project.repos-check",
   "PUT /api/projects/:id/mcp-servers/:sid": "mcp.server-write",
   "DELETE /api/projects/:id/mcp-servers/:sid": "mcp.server-delete",
   "POST /api/projects/:id/mcp-servers/from-template": "mcp.server-from-template",

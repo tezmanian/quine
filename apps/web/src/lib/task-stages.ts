@@ -174,9 +174,12 @@ export function buildStageGraph(input: StageInput, t: TFunction): StageNode[] {
       const prState = (ci: string | undefined, merged?: boolean): StageState =>
         input.status === "done" || merged ? "ok" : ci === "failed" ? "failed" : ci === "running" ? "running" : ci === "passed" ? "ok" : "open";
       if (input.prGroup && input.prGroup.length > 0) {
-        node.children = input.prGroup.map((p, n) => {
-          const s = prState(p.ci, p.merged);
-          return { key: `pr-${n + 1}`, label: t("ga.stages.pullRequestRepo", { repo: p.repo, number: p.number }), state: s, text: t(STATE_KEYS[s]), href: p.url };
+        // Unterknoten je Repo in der Reihenfolge des Merges; der Zustand kommt aus CI, Review und Merge des Mitglieds (unbekannt bleibt offen)
+        const members = [...input.prGroup].sort((a, b) => (a.mergeOrder ?? 0) - (b.mergeOrder ?? 0) || Number(b.main === true) - Number(a.main === true));
+        node.children = members.map((p, n) => {
+          const s: StageState = input.status === "done" || p.merged ? "ok" : p.ci === "failed" ? "failed" : p.ci === "running" ? "running" : p.ci === "passed" && p.review !== "pending" ? "ok" : "open";
+          const text = t("repos.stage.text", { ci: t(`repos.group.ci.${p.ci ?? "unknown"}`), review: t(`repos.group.review.${p.review ?? "unknown"}`), merge: t(p.merged ? "repos.group.merged.yes" : "repos.group.merged.no") });
+          return { key: `pr-${n + 1}`, label: t("ga.stages.pullRequestRepo", { repo: p.repo, number: p.number }), state: s, text: `${t(STATE_KEYS[s])} · ${text}`, href: p.url };
         });
       } else if (input.pullRequest) {
         const s = prState(input.pullRequest.ci);

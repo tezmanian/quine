@@ -22,6 +22,7 @@ import { TaskPause } from "@/components/task-pause";
 import { canPauseTask } from "@/lib/pause";
 import { TaskSteps } from "@/components/task-steps";
 import { TaskStageGraph } from "@/components/task-stage-graph";
+import { PrGroup } from "@/components/pr-group";
 import { getT } from "@/i18n/server";
 import { TaskTimeline } from "@/components/task-timeline";
 import { Tabs } from "@/components/tabs";
@@ -199,6 +200,7 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
         )}
         <TaskSteps steps={steps} />
         <TaskStageGraph stages={stages} />
+        <PrGroup group={task.prGroup} status={task.prGroupStatus} reason={task.prGroupReason} />
         <StaleHint stale={task.stale} />
         {task.status === "in-review" && <AutoMergeHint blocker={task.autoMerge} />}
         <QualityScorecard quality={task.quality} />

@@ -18,6 +18,7 @@ import preview from "./preview.json";
 import projects from "./projects.json";
 import quality from "./quality.json";
 import queue from "./queue.json";
+import repos from "./repos.json";
 import settings from "./settings.json";
 import skills from "./skills.json";
 import system from "./system.json";
@@ -50,6 +51,7 @@ export const AREAS = {
   projects,
   quality,
   queue,
+  repos,
   settings,
   skills,
   system,
@@ -59,5 +61,4 @@ export const AREAS = {
   usage,
   workers,
 };
-
 export default mergeAreas(AREAS);

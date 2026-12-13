@@ -72,6 +72,11 @@ import type {
 } from "./types";
 
 import type {
+  ProjectRepo,
+  ProjectRepos,
+  RepoCheckResult,
+} from "./types";
+import type {
   NotificationTargetView,
   NotificationTestResult,
   NotificationsView,
@@ -398,3 +403,10 @@ export async function getFollowUp(taskId: string): Promise<FollowUpView | undefi
 }
 export const followUpAction = (taskId: string, action: "create" | "dismiss"): Promise<FollowUpView> =>
   serverFetch(`/api/tasks/${enc(taskId)}/follow-up/${action}`, { method: "POST", body: {} });
+
+/** Weitere Repos eines Projekts (Entscheidung 0039); nur Admin */
+export const getProjectRepos = (id: string): Promise<ProjectRepos> => serverFetch(`/api/projects/${enc(id)}/repos`);
+export const saveProjectRepos = (id: string, repos: ProjectRepo[]): Promise<ProjectRepos> => serverFetch(`/api/projects/${enc(id)}/repos`, { method: "PUT", body: { repos } });
+/** Verbindungstest: ohne `repoId` alle Repos des Projekts (rein lesend) */
+export const checkProjectRepos = (id: string, repoId?: string): Promise<{ projectId: string; results: RepoCheckResult[] }> =>
+  serverFetch(`/api/projects/${enc(id)}/repos/check`, { method: "POST", body: repoId === undefined ? {} : { id: repoId } });

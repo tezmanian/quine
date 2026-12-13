@@ -148,3 +148,15 @@ describe("palette.json", () => {
     }
   });
 });
+
+describe("repos.json", () => {
+  const read = (code: string): Record<string, unknown> => JSON.parse(readFileSync(join(dir, code, "repos.json"), "utf8")) as Record<string, unknown>;
+  it("de und en haben dieselben Schlüssel, oberster Schlüssel nur `repos` und in keiner anderen Datei", () => {
+    const keys = (code: string) => Object.keys(flatten(read(code) as Parameters<typeof flatten>[0])).sort();
+    expect(keys("en")).toEqual(keys("de"));
+    for (const code of langs) {
+      expect(Object.keys(read(code))).toEqual(["repos"]);
+      expect(findDuplicateKeys(readAreas(code))).toEqual({});
+    }
+  });
+});

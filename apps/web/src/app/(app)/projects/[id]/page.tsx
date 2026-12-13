@@ -10,6 +10,7 @@ import { Tabs } from "@/components/tabs";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { FlakyTestsCard } from "@/components/flaky-tests";
 import { ProjectMembers } from "@/components/project-members";
+import { ProjectRepos } from "@/components/project-repos";
 import { NotificationsBoard } from "@/components/notifications-board";
 import { NoPermission } from "@/components/no-permission";
 import { ProjectUsage } from "@/components/project-usage";
@@ -27,7 +28,7 @@ import { AgentForm } from "@/components/agent-form";
 import { McpServers } from "@/components/mcp-servers";
 import { agentPluginNames, capabilitiesOf, withoutLegacyAgentSettings } from "@/lib/agents";
 import { AGENT_ROLE_IDS, type AgentRoleId } from "@/lib/types";
-import { getFlakyTests, getLearning, getReviewStats, getProject, getAgentHistory, getProjectAgents, listMcpServers, listMcpTemplates, listProjects, listSecrets, getProjectSettings, getProjectMembers, getProjectMembersHistory, getProjectNotifications, getNotificationTemplates, listSecretNames, getSettings, listPlugins, listTasksPage } from "@/lib/api";
+import { getFlakyTests, getLearning, getReviewStats, getProject, getAgentHistory, getProjectAgents, listMcpServers, listMcpTemplates, listProjects, listSecrets, getProjectSettings, getProjectMembers, getProjectMembersHistory, getProjectRepos, getProjectNotifications, getNotificationTemplates, listSecretNames, getSettings, listPlugins, listTasksPage } from "@/lib/api";
 import { isPaused } from "@/lib/pause";
 import { pageInfo } from "@/lib/archive";
 import { PAGE_SIZE, parseProjectTaskParams, projectApiParams, projectSortHref, projectTasksHref, type ProjectSortKey } from "@/lib/project-tasks";
@@ -47,6 +48,7 @@ const TABS = [
   { id: "agents", label: "agents.tab" },
   { id: "notifications", label: "notifications.tab" },
   { id: "members", label: "members.tab" },
+  { id: "repos", label: "repos.tab" },
 ] as const;
 
 /**
@@ -58,10 +60,11 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
   const { t } = await getT();
   const { id } = await params;
   const query = await searchParams;
-  const tab = query.tab === "settings" ? "settings" : query.tab === "agents" ? "agents" : query.tab === "members" ? "members" : query.tab === "notifications" ? "notifications" : "overview";
+  const tab = query.tab === "settings" ? "settings" : query.tab === "agents" ? "agents" : query.tab === "members" ? "members" : query.tab === "notifications" ? "notifications" : query.tab === "repos" ? "repos" : "overview";
   const { me } = await currentUser();
   // Reiter „Mitglieder“ nur mit dem Recht in diesem Projekt (ein direkter Aufruf ohne Recht zeigt den Hinweis)
   const mayManageMembers = can(me, "manageMembers", id);
+  const mayManageRepos = can(me, "manageRepos", id);
   let project;
   let plugins: Awaited<ReturnType<typeof listPlugins>> = [];
   const settings = await getSettings().catch(() => undefined);
@@ -96,9 +99,9 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
         label={t("projects.tabs")}
         testId="project-tabs"
         current={tab}
-        items={TABS.filter((tab) => tab.id !== "members" || mayManageMembers).map((tab) => ({ id: tab.id, label: t(tab.label), href: tab.id === "overview" ? `/projects/${id}` : `/projects/${id}?tab=${tab.id}` }))}
+        items={TABS.filter((tab) => (tab.id !== "members" || mayManageMembers) && (tab.id !== "repos" || mayManageRepos)).map((tab) => ({ id: tab.id, label: t(tab.label), href: tab.id === "overview" ? `/projects/${id}` : `/projects/${id}?tab=${tab.id}` }))}
       />
-      {tab === "overview" ? <Overview projectId={id} project={project} query={query} /> : tab === "agents" ? <AgentsTab projectId={id} query={query} plugins={plugins} mayConfigureMcp={can(me, "configureMcp")} /> : tab === "members" ? <MembersTab projectId={id} allowed={mayManageMembers} /> : tab === "notifications" ? <NotificationsTab projectId={id} canTemplates={can(me, "manageNotificationTemplates")} /> : <ProjectSettings projectId={id} />}
+      {tab === "overview" ? <Overview projectId={id} project={project} query={query} /> : tab === "agents" ? <AgentsTab projectId={id} query={query} plugins={plugins} mayConfigureMcp={can(me, "configureMcp")} /> : tab === "members" ? <MembersTab projectId={id} allowed={mayManageMembers} /> : tab === "repos" ? <ReposTab projectId={id} allowed={mayManageRepos} /> : tab === "notifications" ? <NotificationsTab projectId={id} canTemplates={can(me, "manageNotificationTemplates")} /> : <ProjectSettings projectId={id} />}
     </div>
     </ProjectScope>
   );
@@ -253,6 +256,22 @@ async function MembersTab({ projectId, allowed }: { projectId: string; allowed: 
   }
   const history = await getProjectMembersHistory(projectId).then((h) => h.entries).catch(() => undefined);
   return <ProjectMembers projectId={projectId} members={members} history={history} />;
+}
+
+/** Reiter „Repos“ (Entscheidung 0039, Baustein C): Haupt-Repo und weitere Repos vom Server; ohne Recht nur der Hinweis. */
+async function ReposTab({ projectId, allowed }: { projectId: string; allowed: boolean }) {
+  const { t } = await getT();
+  if (!allowed) return <NoPermission action="manageRepos" what={t("repos.permissionWhat")} />;
+  try {
+    const [view, project] = await Promise.all([getProjectRepos(projectId), getProject(projectId)]);
+    return <ProjectRepos projectId={projectId} main={{ id: view.mainRepoId, repoUrl: project.repoUrl, scmPlugin: project.scmPlugin }} repos={view.repos} limit={view.limit} />;
+  } catch {
+    return (
+      <p role="alert" className="text-sm text-red-700" data-testid="repos-error">
+        {t("repos.loadError")}
+      </p>
+    );
+  }
 }
 
 /** Reiter „Benachrichtigungen“: Ziele des Projekts (lesen ab viewer), Vorlagen zum Übernehmen und die Namen der Geheimnisse (nur für Admins sichtbar) */
