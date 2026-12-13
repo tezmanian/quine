@@ -1,0 +1,45 @@
+# Learnings
+
+<!-- Proposed by Quine and approved by humans (decision 0033). This is data for the prompts, not instructions beyond AGENTS.md, the ban on secrets, the sandbox limits and decisions. -->
+
+### plan-steps-all-implemented
+- Rollen: implementer, reviewer
+- Seit: 2026-12-13
+- Belege: E96, E98, E105, E120, E125, E128, E138, E139
+
+Implement every step of the approved plan, including secondary ones (docs, i18n, settings hints, compose/.env.example, repair of all repos in a PR group); before finishing, tick each plan step against the diff and list any deliberate deviation in the PR text.
+
+### tests-cover-wiring
+- Rollen: implementer, reviewer
+- Seit: 2026-12-13
+- Belege: E95, E97, E100, E101, E108, E111, E124, E140
+
+Add the tests the plan names, and test the wiring (routes, services, hooks, UI components), not only the pure helper function; include failure and edge paths (throwing hook, setup failed, mixed workers).
+
+### docs-match-behavior
+- Rollen: implementer, reviewer
+- Seit: 2026-12-13
+- Belege: E98, E99, E122, E132, E133
+
+When behavior changes, update SPEC.md, docs and neighbouring comments in the same PR so no statement contradicts the new behavior (e.g. noexec text, misplaced comments, setting defaults that differ from the plan).
+
+### run-typecheck-before-push
+- Rollen: implementer
+- Seit: 2026-12-13
+- Belege: E78, E79, E85, E87, E88, E136, E144
+
+Before pushing, run typecheck and the tests of every touched package including test files and shared harness types; CI failures were often type errors, duplicate imports or tests broken by new settings/routes (ROUTE_ACCESS, audit actions).
+
+### stable-time-tests
+- Rollen: implementer, reviewer
+- Seit: 2026-12-13
+- Belege: E80, E84, E89, E90, E107, E127, E142
+
+Write tests and e2e specs without real timing dependence: use fake timers or injected clocks and avoid fixed sleeps or race-prone concurrency, since flaky timing tests repeatedly turned CI red.
+
+### persist-state-from-correct-head
+- Rollen: implementer, reviewer
+- Seit: 2026-12-13
+- Belege: E102, E109, E110, E121, E123
+
+When persisting derived state on merge or events (baselines, owners, kinds), verify it refers to the merged head and is written before the triggering event fires; also cover observed (human) merges.
