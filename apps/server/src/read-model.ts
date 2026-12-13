@@ -228,7 +228,7 @@ export function createReadModel(quine: Quine): {
     await quine.settings.load();
     const all = await storage.tasks.list();
     const views = await taskViews(storage, all.filter((t) => t.status === "running" || isWaitingStatus(t.status) || t.status === "queued"));
-        // Nacharbeit (anstehender Fix) geht vor Planung und neuem Build; `prWork` steht nur bei Nacharbeit
+    // Nacharbeit (anstehender Fix) geht vor Planung und neuem Build; `prWork` steht nur bei Nacharbeit
     const prWork = new Set<string>();
     for (const v of views) if (v.status === "queued" && (await quine.ci.pendingFor(v.id)) !== undefined) prWork.add(v.id);
     const entry = (v: (typeof views)[number]): QueueEntry => ({ taskId: v.id, projectId: v.projectId, title: v.title, status: v.status, priority: v.priority, createdAt: v.createdAt, ...(prWork.has(v.id) ? { prWork: true } : {}), ...(v.waitReason ? { waitReason: v.waitReason } : {}) });

@@ -68,13 +68,13 @@ export interface WaitReasonInput {
   planEarly: boolean;
   /** Frühester Neustart des pausierten Laufs (Job `runAfter`), falls bekannt */
   limitUntil?: string | undefined;
-  /** Mehrere Planer als Varianten (Entscheidung 0036 C): welcher Planer als Nächster dran ist bzw. ob die Varianten bewertet werden */
   /** Ist die Aufgabe Nacharbeit an einem offenen PR (Vorrang vor Planung und neuem Build)? */
   prWork?: boolean | undefined;
   /** `scheduler.reserveForPrWork` (Projektwert vor globalem Wert); 0 = aus */
   reserveForPrWork?: number | undefined;
   /** Startbare wartende Aufgaben vor dieser in der Vergabereihenfolge */
   ahead?: readonly AheadTask[] | undefined;
+  /** Mehrere Planer als Varianten (Entscheidung 0036 C): welcher Planer als Nächster dran ist bzw. ob die Varianten bewertet werden */
   variants?: { planner?: { number: number; of: number } | undefined; reviewing?: boolean | undefined } | undefined;
 }
 
