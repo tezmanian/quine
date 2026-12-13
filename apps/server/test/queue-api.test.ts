@@ -58,7 +58,7 @@ describe("GET /api/queue und waitReason", () => {
     expect((await h.api<TaskView>("GET", `/api/tasks/${t.id}`)).json.waitReason).toBeUndefined();
     await h.api("PATCH", "/api/workers/w1/settings", { "worker.concurrency": 2 });
     const full = await h.api<TaskView>("GET", `/api/tasks/${t.id}`);
-    expect(full.json.waitReason?.code).toBe("no-worker-free");
+    expect(full.json.waitReason?.code).toBe("slots-busy");
     expect(JSON.stringify(full.json.waitReason?.params)).toContain('"capacity":2');
   });
 
