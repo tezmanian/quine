@@ -8,6 +8,7 @@ import { createPatch, type GitBufferRunner } from "./patch.js";
 import { DEFAULT_ARTIFACT_MAX_BYTES, MAX_ARTIFACT_FILES, collectArtifacts } from "./artifacts.js";
 import { Heartbeat, estimateLockMs } from "./heartbeat.js";
 import { lastLines, runChecks, type ChecksRun } from "./checks.js";
+import { runScorecard, type Measure, type QualitySettings } from "./scorecard.js";
 import { runSetup } from "./setup.js";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -41,8 +42,15 @@ export type JobOutcome =
   /** Das Ergebnis ließ sich nicht melden (Server nicht erreichbar); die Sperre läuft aus und der Job wird neu vergeben */
   | { kind: "unreported"; error: string | undefined };
 
+/** Nach der Messung der Merge-Basis stand der Klon nicht mehr auf dem Kopf; der Lauf muss scheitern, statt einen falschen Stand zu pushen */
+class BaselineRestoreError extends Error {
+  constructor() {
+    super("Scorecard: Der Kopf konnte nach der Messung der Basis nicht wiederhergestellt werden");
+  }
+}
+
 export interface JobDeps {
-  api: Pick<ServerApi, "events" | "heartbeat" | "complete" | "fail" | "patch"> & Partial<Pick<ServerApi, "reportSkills" | "mcpServers" | "fetchSkill" | "artifacts">>;
+  api: Pick<ServerApi, "events" | "heartbeat" | "complete" | "fail" | "patch"> & Partial<Pick<ServerApi, "reportSkills" | "mcpServers" | "fetchSkill" | "artifacts" | "scorecard">>;
   agent: AgentAdapter;
   sandbox: SandboxProvider;
   config: Pick<WorkerConfig, "eventRetries" | "eventRetryDelayMs" | "heartbeatMs" | "model" | "effort" | "gitAuthorName" | "gitAuthorEmail" | "patchMaxBytes"> & Partial<Pick<WorkerConfig, "artifactMaxBytes">>;
@@ -91,6 +99,8 @@ export interface JobDeps {
   skillPaths?: () => string[];
   /** `artifacts.paths` des Projekts (nur build); ohne Angabe oder ohne Muster wird nichts gesammelt */
   artifactGlobs?: () => { globs: string[]; error?: string };
+  /** `quality.*` des Projekts (nur build); ohne Angabe oder aus läuft keine Scorecard */
+  quality?: () => QualitySettings;
   /** Ordner für die Host-Klone weiterer Repos (Entscheidung 0039), Standard: Temp-Ordner. Muss unter `writableMountRoots` des Sandbox-Plugins liegen. */
   extraReposDir?: string;
 }
@@ -396,6 +406,8 @@ export class JobRun {
           done = await this.runAgent(prompt, agentWs);
           if (enforce && done?.ok === true && this.cancelReason === undefined && !this.limit) done = await this.enforceChecks(ws, agentWs, done, checks);
         }
+        // Qualitäts-Scorecard (Standard aus): nach Bau und erzwungener Prüfung, vor dem Push; ändert das Ergebnis nie
+        if (phase === "build" && done?.ok === true && this.checksFailure === undefined && this.cancelReason === undefined && !this.limit) await this.runQuality(ws);
       }
       agentFinished = true;
     } catch (error) {
@@ -1439,6 +1451,85 @@ export class JobRun {
     if (reported.status === "lock-lost") return { kind: "cancelled", reason: "lock-lost" };
     if (reported.status !== "ok") return { kind: "unreported", error: message };
     return { kind: "failed", error: message, retry: (reported.value as { retry?: boolean } | undefined)?.retry };
+  }
+
+  /**
+   * Misst die Merge-Basis (Stand von main), wenn der Server noch keinen Stand kennt (`baselineNeeded`): Basis auschecken, nur die
+   * Prüfungen ohne Bericht des Kopfs messen, den Kopf wiederherstellen. Nur bei sauberem Baum; jeder Fehler vor dem Wechsel heißt
+   * „keine Basis“. Gelingt die Wiederherstellung nicht, bricht der Lauf ab (kein Push eines falschen Stands).
+   */
+  private async measureBaseline(ws: Workspace & { id: string }, settings: QualitySettings, run: (command: string, timeoutMs: number) => Promise<ChecksRun>, headSha: string, say: (text: string) => void): Promise<{ sha: string; measures: Measure[] } | undefined> {
+    const out = async (command: string): Promise<string> => {
+      const r = await run(command, 60_000);
+      return r.ok ? (r.tail.split(/\r?\n/, 1)[0]?.trim() ?? "") : "";
+    };
+    let base: string;
+    let ref: string;
+    try {
+      base = await out("git merge-base HEAD refs/remotes/origin/HEAD");
+      if (!/^[0-9a-f]{40,64}$/.test(base) || base === headSha) return undefined;
+      const dirty = await run("git status --porcelain --untracked-files=no", 60_000);
+      if (!dirty.ok || dirty.tail.trim() !== "") return undefined;
+      const branch = await out("git symbolic-ref -q --short HEAD");
+      ref = branch !== "" ? branch : headSha;
+      if ((await run(`git checkout -q --detach ${base}`, 120_000)).ok !== true) {
+        await run(`git checkout -q ${ref}`, 120_000);
+        return undefined;
+      }
+    } catch {
+      return undefined;
+    }
+    let measures: Measure[] = [];
+    try {
+      say("misst die Merge-Basis");
+      measures = await runScorecard({ settings, run, dir: ws.hostPath, baseline: true, cancelled: () => this.cancelReason !== undefined || this.limit, say });
+    } catch {
+      measures = [];
+    } finally {
+      const back = await run(`git checkout -q ${ref}`, 120_000).catch(() => undefined);
+      const now = back?.ok === true ? await out("git rev-parse HEAD").catch(() => "") : "";
+      if (now !== headSha) throw new BaselineRestoreError();
+    }
+    return measures.length > 0 && this.cancelReason === undefined ? { sha: base, measures } : undefined;
+  }
+
+  /**
+   * Qualitäts-Scorecard (`quality.scorecard`, Standard aus): misst in der Sandbox die Rohwerte und meldet sie dem Server, der sie
+   * bewertet. Jeder Fehler wird nur geloggt; Lauf und Ergebnis bleiben unverändert (die Scorecard ist nur Messung). Aus: kein
+   * Befehl wird gestartet. Ausgaben werden entschärft (`scrub`) und gekürzt.
+   */
+  private async runQuality(ws: (Workspace & { id: string }) | undefined): Promise<void> {
+    const settings = this.deps.quality?.();
+    if (!ws || !settings?.enabled || !this.deps.api.scorecard) return;
+    const say = (text: string): void => this.sender.push({ type: "message", text: `Scorecard: ${this.scrub(text)}` });
+    try {
+      const run = (command: string, timeoutMs: number): Promise<ChecksRun> => runChecks(ws, command, timeoutMs, () => undefined, { scrub: (t) => this.scrub(t), signal: this.abortChecks.signal });
+      const head = await run("git rev-parse HEAD", 60_000);
+      const sha = head.tail.split(/\r?\n/, 1)[0]?.trim() ?? "";
+      if (!/^[0-9a-f]{40,64}$/.test(sha)) {
+        say("kein Commit erkennbar, nichts gemessen");
+        return;
+      }
+      say("läuft");
+      const measures = await runScorecard({ settings, run, dir: ws.hostPath, cancelled: () => this.cancelReason !== undefined || this.limit, say });
+      if (measures.length === 0 || this.cancelReason !== undefined) return;
+      const clean = (m: (typeof measures)[number]) => ({
+        ...m,
+        ...(m.detail === undefined ? {} : { detail: this.scrub(m.detail).slice(0, 500) }),
+        ...(m.items === undefined ? {} : { items: m.items.map((i) => this.scrub(i).slice(0, 200)) }),
+      });
+      const baseline = this.result.claim.baselineNeeded === true ? await this.measureBaseline(ws, settings, run, sha, say) : undefined;
+      try {
+        await this.deps.api.scorecard.call(this.deps.api, this.jobId, this.lockToken, { headSha: sha, checks: measures.map(clean), ...(baseline ? { baseline: { sha: baseline.sha, checks: baseline.measures.map(clean) } } : {}) });
+      } catch (error) {
+        // Ältere Server kennen die Route nicht (404): still weitermachen. Sonst nur ein Hinweis, nie ein Abbruch des Laufs.
+        if (!(error instanceof HttpError && error.status === 404)) say(`Der Server hat die Werte nicht angenommen (${this.scrub(firstLine(describeError(error), 120))})`);
+      }
+    } catch (error) {
+      if (error instanceof BaselineRestoreError) throw error; // der Klon steht nicht mehr auf dem Kopf: nicht pushen
+      this.deps.log.warn("Qualitäts-Scorecard fehlgeschlagen", { runId: this.runId, message: this.scrub(firstLine(describeError(error))) });
+      say("nicht gemessen");
+    }
   }
 
   /**

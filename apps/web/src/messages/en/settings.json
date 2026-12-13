@@ -244,6 +244,10 @@
       "scm": {
         "title": "Branches",
         "description": "How Quine names the branches of its pull requests (LiquidJS template)."
+      },
+      "quality": {
+        "title": "Quality scorecard",
+        "description": "Extra checks per pull request (coverage, warnings, bundle size, dependencies, docs) with a traffic light on the PR and a health score per project. Default: off. Level block stops auto-merge."
       }
     },
     "title": "Settings",
@@ -595,6 +599,82 @@
       "example": "Preview with a sample ticket: {branch}",
       "error": "Invalid template: {error}",
       "unavailable": "The preview is not available right now; the server still checks the template when you save."
+    },
+    "quality_scorecard": {
+      "label": "Quality scorecard",
+      "description": "After the build the worker measures the checks chosen below in the sandbox and reports the values to the server. The server compares them with the state of the default branch, shows a traffic light on the pull request and the task, and keeps a health score per project. Default: off; then nothing runs."
+    },
+    "quality_coverage_level": {
+      "label": "Coverage: level",
+      "description": "Effect of a red coverage check (coverage dropped). Without an existing report (coverage/coverage-summary.json or lcov.info) the check is skipped. info and warn never block, block stops the merge.",
+      "options": {
+        "info": "Note",
+        "warn": "Warning",
+        "block": "Blocks the merge"
+      }
+    },
+    "quality_coverage_tolerance": {
+      "label": "Coverage: tolerance (tenths of a percentage point)",
+      "description": "The coverage may drop by this many tenths of a percentage point compared with the default branch before the check turns red (10 = 1.0 percentage points)."
+    },
+    "quality_lint_level": {
+      "label": "Lint/type warnings: level",
+      "description": "Effect of a red check for new lint or type warnings (more warnings than on the default branch).",
+      "options": {
+        "info": "Note",
+        "warn": "Warning",
+        "block": "Blocks the merge"
+      }
+    },
+    "quality_lint_command": {
+      "label": "Lint/type warnings: command",
+      "description": "Shell command whose output is searched for lines with “warning” or “error TS”, e.g. pnpm -r typecheck 2>&1. Empty = check skipped. Runs only in the sandbox, without credentials. Only people who may change project settings can set it."
+    },
+    "quality_bundle_level": {
+      "label": "Bundle size: level",
+      "description": "Effect of a red check on the size of built files.",
+      "options": {
+        "info": "Note",
+        "warn": "Warning",
+        "block": "Blocks the merge"
+      }
+    },
+    "quality_bundle_command": {
+      "label": "Bundle size: command",
+      "description": "Optional shell command that produces the files (e.g. pnpm --filter web build). Empty = the files must already exist. Runs only in the sandbox, without credentials."
+    },
+    "quality_bundle_paths": {
+      "label": "Bundle size: files",
+      "description": "Glob patterns relative to the repo, one per line (at most 20), whose file sizes are summed, e.g. apps/web/.next/static/**. Empty = check skipped."
+    },
+    "quality_bundle_maxGrowthPercent": {
+      "label": "Bundle size: allowed growth (%)",
+      "description": "The sum may grow by this many percent compared with the default branch before the check turns red."
+    },
+    "quality_audit_level": {
+      "label": "Security scan: level",
+      "description": "Effect of a red check for new security findings in the dependencies (only findings not yet present on the default branch). If the sandbox network is blocked, the check is skipped.",
+      "options": {
+        "info": "Note",
+        "warn": "Warning",
+        "block": "Blocks the merge"
+      }
+    },
+    "quality_audit_command": {
+      "label": "Security scan: command",
+      "description": "Shell command with JSON output in the format of pnpm audit --json. Empty = check skipped. Runs only in the sandbox, without credentials."
+    },
+    "quality_docs_level": {
+      "label": "Docs: level",
+      "description": "Heuristic: if packages under apps/ or packages/ changed but neither SPEC.md nor ARCHITECTURE.md did, the check is red. It has false alarms (refactoring), so at most warn.",
+      "options": {
+        "info": "Note",
+        "warn": "Warning"
+      }
+    },
+    "quality_timeoutMinutes": {
+      "label": "Time limit per check (minutes)",
+      "description": "If a check takes longer it counts as red. Auto-merge waits for a missing result only this long (plus a buffer)."
     }
   }
 }

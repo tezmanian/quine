@@ -1,0 +1,34 @@
+{
+  "quality": {
+    "title": "Quality scorecard",
+    "description": "Checks of this pull request compared with the default branch (old → new).",
+    "head": "Commit {sha}",
+    "health": "Health score {value}%",
+    "noHealth": "No health score yet (all checks skipped)",
+    "check": {
+      "coverage": "Test coverage",
+      "lint": "Lint/type warnings",
+      "bundle": "Bundle size",
+      "audit": "Security scan",
+      "docs": "Docs updated"
+    },
+    "level": {
+      "info": "Note",
+      "warn": "Warning",
+      "block": "blocks the merge"
+    },
+    "status": {
+      "green": "green",
+      "yellow": "red (warning only)",
+      "red": "red",
+      "grey": "skipped"
+    },
+    "history": {
+      "title": "Quality over 30 days",
+      "description": "Health score: share of green checks of the quality scorecard, per day.",
+      "current": "Current: {value}%",
+      "empty": "No measurements yet.",
+      "chart": "Health score over the last 30 days"
+    }
+  }
+}
