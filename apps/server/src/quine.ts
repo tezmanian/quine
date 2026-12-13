@@ -37,7 +37,6 @@ import { TicketIdentities } from "./ticket-identity.js";
 import { UsageSummary } from "./usage-summary.js";
 import { TicketStatusSync } from "./ticket-status-sync.js";
 import { latestTaskFor } from "./dependencies.js";
-import { CapabilityCache } from "./tracker-extensions.js";
 import { consoleLogger } from "./log.js";
 import { PluginAdmin, type PluginEntry } from "./plugin-admin.js";
 import { PullRequests, ScmRegistry } from "./pull-requests.js";
