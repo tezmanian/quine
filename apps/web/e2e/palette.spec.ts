@@ -9,9 +9,12 @@ test("Palette: Aufgabe suchen, öffnen; Kürzel g b und ?", async ({ page, reque
   const task = (await (await request.post(`${api}/api/tasks`, { headers, data: { projectId: project.id, title: "Palettenaufgabe Zebra" } })).json()) as { id: string };
   try {
     await page.goto("/");
-    await page.keyboard.press("Control+k");
     const dialog = page.getByRole("dialog", { name: "Befehlspalette" });
-    await expect(dialog).toBeVisible();
+    // Vor der Hydration ist das Kürzel noch nicht registriert: Tastendruck wiederholen, bis die Palette offen ist.
+    await expect(async () => {
+      await page.keyboard.press("Control+k");
+      await expect(dialog).toBeVisible({ timeout: 1000 });
+    }).toPass({ timeout: 20000 });
     const box = dialog.getByRole("combobox");
     await expect(box).toBeFocused();
     await box.fill("zebra");
