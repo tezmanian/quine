@@ -12,7 +12,7 @@ import { runSetup } from "./setup.js";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { checkUnits, isMultiRepo, repoPath, reposToPrepare, setupUnits, type CheckUnit, type RepoInfo } from "./workspace-repos.js";
+import { checkUnits, isMultiRepo, repoPath, reposToPrepare, setupUnits, supportsMultiRepoMounts, type CheckUnit, type RepoInfo } from "./workspace-repos.js";
 import { AGENTS_DIR, COLLECTION_MAX_BYTES, COLLECTION_MAX_FILES, agentNamesFromLsTree, mergeRepoNames, safeSkillPath, skillFilesFromLsTree } from "./skills.js";
 import { runGitBuffer } from "./git-buffer.js";
 import { runReviewTests, reviewTestNote, withTestNote, type ReviewTestRun } from "./review-tests.js";
@@ -312,6 +312,9 @@ export class JobRun {
       await this.prepareMcp();
       const claimRepos = this.result.claim.repos;
       this.repos = isMultiRepo(claimRepos) ? claimRepos : undefined;
+      if (this.repos && !supportsMultiRepoMounts(sandbox)) {
+        throw new Error("Projekt mit mehreren Repos: Das Sandbox-Plugin meldet die Fähigkeit multiRepoMounts nicht (weitere Repos unter /workspace/<id> einhängen); Projekte mit mehreren Repos laufen damit nicht (siehe inbox/2026-12-12-multi-repo-sandbox.md)");
+      }
       const mounts = this.repos ? await this.cloneExtraRepos(this.repos) : [];
       const createWorkspace = () =>
         sandbox.create({
@@ -326,7 +329,7 @@ export class JobRun {
         ws = await (this.deps.sandboxes ? this.deps.sandboxes.track(createWorkspace) : createWorkspace());
       } catch (error) {
         if (this.repos === undefined) throw error;
-        throw new Error(`Projekt mit mehreren Repos: Die Sandbox konnte nicht angelegt werden (${this.scrub(firstLine(describeError(error), 300))}). Das Sandbox-Plugin muss weitere Repos unter /workspace/<id> einhängen können; bis das SDK mehrere Repos in sandbox.create kennt, laufen Projekte mit mehreren Repos damit nicht (siehe inbox/2026-12-12-multi-repo-sandbox.md)`);
+        throw new Error(`Projekt mit mehreren Repos: Die Sandbox konnte nicht angelegt werden (${this.scrub(firstLine(describeError(error), 300))}). Prüfen Sie, ob writableMountRoots des Sandbox-Plugins den Klon-Ordner der weiteren Repos enthält (siehe inbox/2026-12-12-multi-repo-sandbox.md)`);
       }
       if (this.repos) await this.linkRepos(ws, this.repos);
       if (this.cancelReason === undefined && this.result.claim.learner !== undefined) {
