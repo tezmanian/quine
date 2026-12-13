@@ -213,6 +213,10 @@
         "title": "Artifacts",
         "description": "Files a run produces (e.g. Playwright reports, screenshots, coverage): after the checks the worker collects them from the clone and uploads them to the server. Download only as a file or ZIP, never inline. Kept like the run history."
       },
+      "preview": {
+        "title": "Preview per PR",
+        "description": "For changes to a web UI the worker briefly starts the built state in the sandbox (local only, without secrets, without outbound network) and attaches screenshots of the affected pages to the task. Default: off. Screenshots can show secrets Quine does not know about."
+      },
       "prompts": {
         "title": "Prompts",
         "description": "Project part of the prompts per role (decision 0029, building block A). The prompt consists of the fixed frame, the part from .quine/prompts/<role>.md on the default branch and this text. The text can add rules but cannot lift the frame."
@@ -607,6 +611,34 @@
       "example": "Preview with a sample ticket: {branch}",
       "error": "Invalid template: {error}",
       "unavailable": "The preview is not available right now; the server still checks the template when you save."
+    },
+    "preview_enabled": {
+      "label": "Preview per PR",
+      "description": "On: if a run changes files matching a route, the worker starts the app server in the sandbox after build and checks and takes screenshots (desktop and narrow). Default: off."
+    },
+    "preview_command": {
+      "label": "Preview start command",
+      "description": "Shell command that starts the app, e.g. pnpm --filter web start. Runs only in the sandbox, without credentials and without outbound network; the app must listen on 127.0.0.1 on the configured port. Only people allowed to change project settings can set it."
+    },
+    "preview_port": {
+      "label": "Preview port",
+      "description": "Port the app listens on in the sandbox (local only, nothing is published)."
+    },
+    "preview_routes": {
+      "label": "Preview routes",
+      "description": "One entry per line (at most 30): a path like /settings (always captured once web files changed) or a mapping file pattern => /path, /path2, e.g. apps/web/src/app/settings/** => /settings. Paths start with /; no hosts, no .."
+    },
+    "preview_timeoutMinutes": {
+      "label": "Preview time limit (minutes)",
+      "description": "Total time for start, screenshots and, if enabled, the baseline from main. After that the worker stops the server; the run is not affected."
+    },
+    "preview_baseline": {
+      "label": "Before/after against main",
+      "description": "On: the worker also builds and starts main and captures the same routes so that before and after appear side by side. Makes the run longer; errors there only produce a notice."
+    },
+    "preview_loginSecret": {
+      "label": "Preview test account (vault entry)",
+      "description": "Name of a PREVIEW_* entry in the project's vault (not global) with the value user:password. The browser signs in with it via HTTP Basic. Use an account with minimal rights only; empty = no sign-in."
     },
     "quality_scorecard": {
       "label": "Quality scorecard",

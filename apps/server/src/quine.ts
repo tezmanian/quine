@@ -52,6 +52,7 @@ import { ReviewFeedbackIntake } from "./review-feedback.js";
 import { PluginsConfigStore } from "./plugins-config.js";
 import { PatchStore } from "./patch-store.js";
 import { ArtifactStore } from "./artifact-store.js";
+import { PreviewReports } from "./preview-comment.js";
 import { RunHistory } from "./run-history.js";
 import { AgentStore, defaultAgent } from "./agents.js";
 import { SecretsVault } from "./secrets-vault.js";
@@ -768,7 +769,18 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     log,
   });
   scheduler.setPlanVariantsSource(planVariants);
-  const worker = new WorkerService({ uow, branchNames, ticketKinds, scheduler, planReviews, planVariants, learning, clarifications, runUsage, paused: isPaused, systemPaused: () => systemPause.isPaused(), outsideHours, allowedWorkers, taskPaused: (id) => taskPauses.isPaused(id), workflow, config, pullRequests, history, patches, artifacts, quality, ci, fixes: conflicts, decisions, agentOptions, runAgents, overrides: runOverrides, projectSkills, mcp, repos, mcpRuns, review: reviewAgent, now, log });
+  const previewReports = new PreviewReports({
+    listRuns: (taskId) => storage.runs.list({ taskId }),
+    artifacts,
+    scm,
+    webPublicUrl: config.webPublicUrl,
+    dataDir: config.dataDir,
+    vault,
+    loginSecretName: (projectId) => String(settings.resolve(REGISTRY.find((e) => e.key === "preview.loginSecret") as (typeof REGISTRY)[number], projectId).value),
+    agentCanSeeImages: (plugin) => pluginAdmin.capabilitiesOf(plugin)?.images === true,
+    log,
+  });
+  const worker = new WorkerService({ uow, branchNames, ticketKinds, scheduler, planReviews, planVariants, learning, clarifications, runUsage, paused: isPaused, systemPaused: () => systemPause.isPaused(), outsideHours, allowedWorkers, taskPaused: (id) => taskPauses.isPaused(id), workflow, config, pullRequests, history, patches, artifacts, preview: previewReports, quality, ci, fixes: conflicts, decisions, agentOptions, runAgents, overrides: runOverrides, projectSkills, mcp, repos, mcpRuns, review: reviewAgent, now, log });
   pullRequests.setWorker(worker);
   const ignoreLog = new DependencyIgnoreLog({ dataDir: config.dataDir, log });
   const tasks = new TaskService({ uow, workflow, worker, planReviews, scm, trackers, log, now, ignoreLog, pauses: taskPauses, archive: taskArchive, learning: learningEvents, stats: reviewStats, runOverrides, overrideAgentRole: (projectId, agentId) => agents.effectiveCached(projectId).find((a) => a.id === agentId && a.enabled)?.role, autoTriage: options.autoTriage ?? true });

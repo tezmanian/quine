@@ -7,6 +7,7 @@ import type { SweepStats } from "./janitor.js";
 import type { RunningJobInfo, ServerApi } from "./api.js";
 import { DEFAULT_PATTERN_MODE, parsePatternMode, type SecretPatternMode } from "./secrets.js";
 import { parseArtifactGlobs } from "./artifacts.js";
+import { DEFAULT_PREVIEW, parsePreviewSettings, type PreviewSettings } from "./preview.js";
 import { DEFAULT_QUALITY, parseQuality, type QualitySettings } from "./scorecard.js";
 
 /**
@@ -230,6 +231,8 @@ export interface SettingsReader {
   skillPaths?(projectId: string): string[];
   /** `artifacts.paths` für ein Projekt (ohne Wert: keine Muster; ein ungültiger Wert ergibt keine Muster und `error`) */
   artifactGlobs?(projectId: string): { globs: string[]; error?: string };
+  /** `preview.*` für ein Projekt (ohne Wert: aus) */
+  preview?(projectId: string): PreviewSettings;
   /** `quality.*` für ein Projekt (ohne Wert: Scorecard aus) */
   quality?(projectId: string): QualitySettings;
   /**
@@ -260,13 +263,14 @@ interface UiValues {
   skills: Record<string, SkillSettings>;
   skillPaths: Record<string, string[]>;
   artifactGlobs: Record<string, { globs: string[]; error?: string }>;
+  preview: Record<string, PreviewSettings>;
   quality: Record<string, QualitySettings>;
 }
 
 const isInt = (v: unknown, min: number, max = Number.MAX_SAFE_INTEGER): v is number => typeof v === "number" && Number.isInteger(v) && v >= min && v <= max;
 
 export class WorkerSettings implements SettingsReader {
-  private ui: UiValues = { concurrency: null, timeoutMs: null, snapshotIntervalMs: null, projects: {}, patternModes: {}, checks: {}, setup: {}, reviewTests: {}, prompts: {}, skills: {}, skillPaths: {}, artifactGlobs: {}, quality: {} };
+  private ui: UiValues = { concurrency: null, timeoutMs: null, snapshotIntervalMs: null, projects: {}, patternModes: {}, checks: {}, setup: {}, reviewTests: {}, prompts: {}, skills: {}, skillPaths: {}, artifactGlobs: {}, preview: {}, quality: {} };
   private timer: NodeJS.Timeout | undefined;
   private inflight: Promise<void> | undefined;
   private failing = false;
@@ -355,6 +359,11 @@ export class WorkerSettings implements SettingsReader {
   /** `skills.paths` des Projekts: Projektwert, sonst Standard */
   skillPaths(projectId: string): string[] {
     return this.ui.skillPaths[projectId] ?? [...DEFAULT_SKILL_PATHS];
+  }
+
+  /** `preview.*` des Projekts: Projektwert, sonst aus */
+  preview(projectId: string): PreviewSettings {
+    return this.ui.preview[projectId] ?? DEFAULT_PREVIEW;
   }
 
   /** `artifacts.paths` des Projekts: Projektwert, sonst keine Muster */
@@ -472,6 +481,7 @@ export class WorkerSettings implements SettingsReader {
     const skills: Record<string, SkillSettings> = {};
     const skillPaths: Record<string, string[]> = {};
     const artifactGlobs: Record<string, { globs: string[]; error?: string }> = {};
+    const preview: Record<string, PreviewSettings> = {};
     const quality: Record<string, QualitySettings> = {};
     for (const [id, values] of Object.entries(reply.projects ?? {})) {
       const interval = values["snapshot.intervalMs"];
@@ -485,6 +495,7 @@ export class WorkerSettings implements SettingsReader {
       if (values["skills.paths"] !== undefined) skillPaths[id] = parseSkillPaths(values["skills.paths"]);
       if (Object.keys(values).some((k) => k.startsWith("quality."))) quality[id] = parseQuality(values);
       if (values["artifacts.paths"] !== undefined) artifactGlobs[id] = parseArtifactGlobs(values["artifacts.paths"]);
+      if (Object.keys(values).some((k) => k.startsWith("preview."))) preview[id] = parsePreviewSettings(values);
     }
     return {
       concurrency: isInt(v["worker.concurrency"], 1, 1000) ? v["worker.concurrency"] : null,
@@ -499,6 +510,7 @@ export class WorkerSettings implements SettingsReader {
       skills,
       skillPaths,
       artifactGlobs,
+      preview,
       quality,
     };
   }

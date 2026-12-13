@@ -11,6 +11,7 @@ import { MAX_UI_CONCURRENCY, fixedSettings, type SettingsReader } from "./settin
 import type { GitRunner } from "./push.js";
 import type { NamedSecret } from "./secrets.js";
 import type { GitBufferRunner } from "./patch.js";
+import { DEFAULT_PREVIEW } from "./preview.js";
 
 export interface WorkerDeps {
   api: Pick<ServerApi, "claim" | "events" | "heartbeat" | "complete" | "fail" | "patch"> & Partial<Pick<ServerApi, "reportSkills" | "fetchSkill">>;
@@ -218,7 +219,7 @@ export class Worker {
     }
     let run: JobRun;
     try {
-      run = new JobRun({ ...this.deps, sandboxes: this.sandboxes, timeoutMs: () => this.settings.timeoutMs, snapshotIntervalMs: () => this.settings.snapshotIntervalMs(claimed.claim.project.id), patternMode: () => this.settings.secretPatternMode(claimed.claim.project.id), checks: () => this.settings.checks(claimed.claim.project.id), setup: () => this.settings.setup(claimed.claim.project.id), reviewTests: () => this.settings.reviewTests(claimed.claim.project.id), prompts: () => this.settings.prompts(claimed.claim.project.id), skills: () => this.settings.skills(claimed.claim.project.id), skillPaths: () => this.settings.skillPaths?.(claimed.claim.project.id) ?? [...DEFAULT_SKILLS_PATHS], artifactGlobs: () => this.settings.artifactGlobs?.(claimed.claim.project.id) ?? { globs: [] }, quality: () => this.settings.quality?.(claimed.claim.project.id) ?? DEFAULT_QUALITY, ...(this.deps.config.sandboxWorkDir === undefined ? {} : { extraReposDir: this.deps.config.sandboxWorkDir }) }, claimed);
+      run = new JobRun({ ...this.deps, sandboxes: this.sandboxes, timeoutMs: () => this.settings.timeoutMs, snapshotIntervalMs: () => this.settings.snapshotIntervalMs(claimed.claim.project.id), patternMode: () => this.settings.secretPatternMode(claimed.claim.project.id), checks: () => this.settings.checks(claimed.claim.project.id), setup: () => this.settings.setup(claimed.claim.project.id), reviewTests: () => this.settings.reviewTests(claimed.claim.project.id), prompts: () => this.settings.prompts(claimed.claim.project.id), skills: () => this.settings.skills(claimed.claim.project.id), skillPaths: () => this.settings.skillPaths?.(claimed.claim.project.id) ?? [...DEFAULT_SKILLS_PATHS], artifactGlobs: () => this.settings.artifactGlobs?.(claimed.claim.project.id) ?? { globs: [] }, preview: () => this.settings.preview?.(claimed.claim.project.id) ?? DEFAULT_PREVIEW, quality: () => this.settings.quality?.(claimed.claim.project.id) ?? DEFAULT_QUALITY, ...(this.deps.config.sandboxWorkDir === undefined ? {} : { extraReposDir: this.deps.config.sandboxWorkDir }) }, claimed);
     } catch (error) {
       this.deps.log.error("Job nicht startbar", { jobId: job.id, message: error instanceof Error ? error.message : String(error) });
       return;
