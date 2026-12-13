@@ -26,8 +26,9 @@ import changes from "./changes.json";
 import task from "./task.json";
 import quality from "./quality.json";
 import preview from "./preview.json";
+import repos from "./repos.json";
 import { mergeAreas } from "../../i18n/merge";
 
 /** Deutscher Katalog: die Bereichsdateien in diesem Ordner, zusammengeführt. Neue Bereichsdatei hier eintragen (und in der anderen Sprache). */
-export const AREAS = { settings, transfer, ga, projects, workers, board, access, common, net, plugins, autoMerge, clarification, system, usage, queue, agents, skills, members, cockpit, systemPause, mcp, notifications, audit, palette, task, quality, preview, changes };
+export const AREAS = { settings, transfer, ga, projects, workers, board, access, common, net, plugins, autoMerge, clarification, system, usage, queue, agents, skills, members, cockpit, systemPause, mcp, notifications, audit, palette, task, quality, preview, changes, repos };
 export default mergeAreas(AREAS);

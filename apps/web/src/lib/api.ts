@@ -7,6 +7,7 @@ import type { ApiTokenView, CreatedApiToken } from "./api-tokens";
 import type { SavedView, ViewScope as SavedViewScope } from "./saved-views";
 import type { AuditPageView, MeView, Plan, ProviderInfo, SessionResult, StartLoginResult, UserName, UserView, UserRoleName, PluginConfigView, PluginHistoryEntry, PluginSummary, Project, Run, RunHistory, RunReview, RunView, PlanReviewView, ProjectSettingsView, FlakyTestEntry, ProjectUsageView, StageStatsView, ProjectQualityView, ReviewStatsOverview, VersionInfo, LearningOverview, AgentHistoryEntry, SettingsView, TaskView, ClarificationView, FollowUpView, OneTimePasswordResult, AgentDefaultsView, AgentFields, AgentRoleId, AgentsView, ProjectAgentEntry, AgentField, WorkerAssignment, QueueView, MemberView, MemberHistoryEntry, ProjectRoleName, CockpitView, McpServerView, McpServersView, McpTestView, SecretMeta, SecretsView, SystemPauseView, WorkerMetrics, ChangesView } from "./types";
 
+import type { ProjectRepo, ProjectRepos, RepoCheckResult } from "./types";
 import type { NotificationTargetView, NotificationTestResult, NotificationsView } from "./notifications";
 
 const enc = encodeURIComponent;
@@ -330,3 +331,10 @@ export async function getFollowUp(taskId: string): Promise<FollowUpView | undefi
 }
 export const followUpAction = (taskId: string, action: "create" | "dismiss"): Promise<FollowUpView> =>
   serverFetch(`/api/tasks/${enc(taskId)}/follow-up/${action}`, { method: "POST", body: {} });
+
+/** Weitere Repos eines Projekts (Entscheidung 0039); nur Admin */
+export const getProjectRepos = (id: string): Promise<ProjectRepos> => serverFetch(`/api/projects/${enc(id)}/repos`);
+export const saveProjectRepos = (id: string, repos: ProjectRepo[]): Promise<ProjectRepos> => serverFetch(`/api/projects/${enc(id)}/repos`, { method: "PUT", body: { repos } });
+/** Verbindungstest: ohne `repoId` alle Repos des Projekts (rein lesend) */
+export const checkProjectRepos = (id: string, repoId?: string): Promise<{ projectId: string; results: RepoCheckResult[] }> =>
+  serverFetch(`/api/projects/${enc(id)}/repos/check`, { method: "POST", body: repoId === undefined ? {} : { id: repoId } });

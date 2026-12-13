@@ -1,0 +1,123 @@
+{
+  "repos": {
+    "tab": "Repos",
+    "title": "Repos",
+    "intro": "Ein Projekt kann bis zu {max} weitere Repos haben. Eine Aufgabe ändert sie gemeinsam: je Repo ein Branch und ein Pull Request, gemergt in der Reihenfolge unten (PR-Gruppe).",
+    "permissionWhat": "die Repos dieses Projekts zu verwalten",
+    "loadError": "Die Repos konnten nicht geladen werden.",
+    "main": {
+      "title": "Haupt-Repo",
+      "hint": "Kommt aus den Projekteinstellungen und wird dort geändert. Bei gleicher Reihenfolge wird es zuerst gemergt.",
+      "id": "ID: {id}"
+    },
+    "extra": {
+      "title": "Weitere Repos",
+      "empty": "Keine weiteren Repos: Aufgaben dieses Projekts haben einen Pull Request.",
+      "limit": "{count} von {max} weiteren Repos"
+    },
+    "field": {
+      "id": "ID",
+      "idHint": "1 bis 20 Zeichen aus a-z, 0-9 und -; steht als Ordner im Arbeitsbereich und als Präfix in Plänen",
+      "repoUrl": "Adresse (https)",
+      "scmPlugin": "SCM-Plugin",
+      "base": "Basis-Branch",
+      "baseHint": "Leer: Standard des SCM-Plugins",
+      "description": "Beschreibung",
+      "setupCommand": "Einrichtungsbefehl",
+      "checksCommand": "Prüfbefehl"
+    },
+    "order": {
+      "label": "Reihenfolge {n}",
+      "up": "Früher mergen",
+      "down": "Später mergen",
+      "note": "Die Reihenfolge gilt für neue PR-Gruppen. Bereits laufende Gruppen behalten die Reihenfolge, mit der sie angelegt wurden."
+    },
+    "add": "Repo hinzufügen",
+    "remove": "Entfernen",
+    "save": "Speichern",
+    "saved": "Repos gespeichert.",
+    "saveError": "Die Repos konnten nicht gespeichert werden.",
+    "check": {
+      "button": "Verbindung testen",
+      "buttonOne": "Testen",
+      "running": "Prüfe …",
+      "hint": "Liest nur: Erreichbarkeit und Basis-Branch, mit den Zugangsdaten des SCM-Plugins. Gespeichert wird der Stand der Liste auf dem Server, nicht die ungespeicherten Änderungen.",
+      "failed": "Der Verbindungstest ist fehlgeschlagen.",
+      "result": {
+        "ok": "In Ordnung",
+        "failed": "Fehler"
+      },
+      "code": {
+        "ok": "Erreichbar",
+        "plugin_missing": "SCM-Plugin nicht geladen",
+        "invalid_url": "Ungültige Adresse",
+        "host_not_allowed": "Host nicht erlaubt",
+        "unreachable": "Nicht erreichbar",
+        "base_missing": "Basis-Branch fehlt",
+        "timeout": "Zeitlimit"
+      }
+    },
+    "error": {
+      "tooMany": "Höchstens {max} weitere Repos.",
+      "idPattern": "{id}: Die ID besteht aus 1 bis 20 Zeichen a-z, 0-9 und -.",
+      "idReserved": "{id}: Diese ID ist reserviert.",
+      "idMain": "{id}: Gleich der ID des Haupt-Repos.",
+      "idDuplicate": "{id}: Die ID ist doppelt.",
+      "urlMissing": "{id}: Die Adresse fehlt.",
+      "urlDuplicate": "{id}: Die Adresse ist doppelt oder gleich dem Haupt-Repo.",
+      "urlCredentials": "{id}: Die Adresse darf keine Zugangsdaten enthalten.",
+      "pluginMissing": "{id}: Das SCM-Plugin fehlt."
+    },
+    "group": {
+      "title": "Pull Requests (PR-Gruppe)",
+      "intro": "Eine Aufgabe, ein Pull Request je Repo. Gemergt wird in dieser Reihenfolge.",
+      "status": {
+        "open": "Offen",
+        "merging": "Wird gemergt",
+        "stopped": "Angehalten",
+        "merged": "Gemergt"
+      },
+      "reason": "Grund: {reason}",
+      "unknownNote": "„Unbekannt“ heißt: Der Server hat dazu keinen gespeicherten Stand. Die Vorab-Prüfung beim Merge prüft jeden PR neu.",
+      "column": {
+        "order": "Reihenfolge",
+        "repo": "Repo",
+        "pr": "Pull Request",
+        "ci": "CI",
+        "review": "Review",
+        "merge": "Merge"
+      },
+      "main": "Haupt-Repo",
+      "ci": {
+        "passed": "Grün",
+        "running": "Läuft",
+        "failed": "Rot",
+        "unknown": "Unbekannt"
+      },
+      "review": {
+        "done": "Geprüft",
+        "pending": "Nicht geprüft",
+        "unknown": "–"
+      },
+      "merged": {
+        "yes": "Gemergt",
+        "no": "Offen"
+      }
+    },
+    "chip": {
+      "group": "{count} PRs",
+      "groupState": "{count} PRs · {state}",
+      "state": {
+        "stopped": "angehalten",
+        "merged": "gemergt",
+        "partial": "teilweise gemergt",
+        "failed": "ein PR rot",
+        "running": "läuft",
+        "passed": "alle grün"
+      }
+    },
+    "stage": {
+      "text": "CI: {ci} · Review: {review} · {merge}"
+    }
+  }
+}

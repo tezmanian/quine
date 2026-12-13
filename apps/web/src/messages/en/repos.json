@@ -1,0 +1,123 @@
+{
+  "repos": {
+    "tab": "Repos",
+    "title": "Repos",
+    "intro": "A project can have up to {max} more repos. A task changes them together: one branch and one pull request per repo, merged in the order below (PR group).",
+    "permissionWhat": "manage the repos of this project",
+    "loadError": "The repos could not be loaded.",
+    "main": {
+      "title": "Main repo",
+      "hint": "Comes from the project settings and is changed there. With equal order it is merged first.",
+      "id": "ID: {id}"
+    },
+    "extra": {
+      "title": "More repos",
+      "empty": "No more repos: tasks of this project have one pull request.",
+      "limit": "{count} of {max} more repos"
+    },
+    "field": {
+      "id": "ID",
+      "idHint": "1 to 20 characters from a-z, 0-9 and -; used as folder in the workspace and as prefix in plans",
+      "repoUrl": "URL (https)",
+      "scmPlugin": "SCM plugin",
+      "base": "Base branch",
+      "baseHint": "Empty: default of the SCM plugin",
+      "description": "Description",
+      "setupCommand": "Setup command",
+      "checksCommand": "Check command"
+    },
+    "order": {
+      "label": "Order {n}",
+      "up": "Merge earlier",
+      "down": "Merge later",
+      "note": "The order applies to new PR groups. Groups already in progress keep the order they were created with."
+    },
+    "add": "Add repo",
+    "remove": "Remove",
+    "save": "Save",
+    "saved": "Repos saved.",
+    "saveError": "The repos could not be saved.",
+    "check": {
+      "button": "Test connection",
+      "buttonOne": "Test",
+      "running": "Checking …",
+      "hint": "Read-only: reachability and base branch, using the credentials of the SCM plugin. The test uses the list saved on the server, not unsaved changes.",
+      "failed": "The connection test failed.",
+      "result": {
+        "ok": "OK",
+        "failed": "Error"
+      },
+      "code": {
+        "ok": "Reachable",
+        "plugin_missing": "SCM plugin not loaded",
+        "invalid_url": "Invalid URL",
+        "host_not_allowed": "Host not allowed",
+        "unreachable": "Not reachable",
+        "base_missing": "Base branch missing",
+        "timeout": "Timeout"
+      }
+    },
+    "error": {
+      "tooMany": "At most {max} more repos.",
+      "idPattern": "{id}: The ID has 1 to 20 characters a-z, 0-9 and -.",
+      "idReserved": "{id}: This ID is reserved.",
+      "idMain": "{id}: Same as the ID of the main repo.",
+      "idDuplicate": "{id}: The ID is duplicated.",
+      "urlMissing": "{id}: The URL is missing.",
+      "urlDuplicate": "{id}: The URL is duplicated or equal to the main repo.",
+      "urlCredentials": "{id}: The URL must not contain credentials.",
+      "pluginMissing": "{id}: The SCM plugin is missing."
+    },
+    "group": {
+      "title": "Pull requests (PR group)",
+      "intro": "One task, one pull request per repo. They are merged in this order.",
+      "status": {
+        "open": "Open",
+        "merging": "Merging",
+        "stopped": "Stopped",
+        "merged": "Merged"
+      },
+      "reason": "Reason: {reason}",
+      "unknownNote": "“Unknown” means the server has no stored state for it. The pre-check at merge time checks every PR again.",
+      "column": {
+        "order": "Order",
+        "repo": "Repo",
+        "pr": "Pull request",
+        "ci": "CI",
+        "review": "Review",
+        "merge": "Merge"
+      },
+      "main": "Main repo",
+      "ci": {
+        "passed": "Green",
+        "running": "Running",
+        "failed": "Red",
+        "unknown": "Unknown"
+      },
+      "review": {
+        "done": "Reviewed",
+        "pending": "Not reviewed",
+        "unknown": "–"
+      },
+      "merged": {
+        "yes": "Merged",
+        "no": "Open"
+      }
+    },
+    "chip": {
+      "group": "{count} PRs",
+      "groupState": "{count} PRs · {state}",
+      "state": {
+        "stopped": "stopped",
+        "merged": "merged",
+        "partial": "partly merged",
+        "failed": "one PR red",
+        "running": "running",
+        "passed": "all green"
+      }
+    },
+    "stage": {
+      "text": "CI: {ci} · Review: {review} · {merge}"
+    }
+  }
+}

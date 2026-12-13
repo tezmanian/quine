@@ -1,6 +1,7 @@
 import type { BoardTask } from "./board";
 import type { TFunction } from "@/i18n/translate";
 import { canPauseTask, isTaskPaused } from "./pause";
+import { groupSummary } from "./repos";
 import type { TaskView } from "./types";
 
 /** Ticketnummer für die Karte: `#80` aus `source.externalId` (`80`, `#80`, `owner/repo#80`); bei Chat-Aufgaben nichts. */
@@ -16,8 +17,9 @@ export function priorityChip(t: TFunction, priority: number): string | undefined
 }
 
 /** Kurzer Text im Status-Chip der Karte („Plan bereit“, „Baut“, „PR #84“, „Gemergt“, „Wartet“). */
-export function statusChipText(t: TFunction, task: Pick<TaskView, "status" | "pullRequest">, blocked = false): string {
+export function statusChipText(t: TFunction, task: Pick<TaskView, "status" | "pullRequest"> & Partial<Pick<TaskView, "prGroup" | "prGroupStatus">>, blocked = false): string {
   const pr = task.pullRequest;
+  const group = task.prGroup !== undefined && task.prGroup.length > 1 ? task.prGroup : undefined;
   switch (task.status) {
     case "new":
       return t("card.chip.new");
@@ -35,6 +37,7 @@ export function statusChipText(t: TFunction, task: Pick<TaskView, "status" | "pu
     case "running":
       return t("card.chip.building");
     case "in-review":
+      if (group) return groupChip(t, group, task.prGroupStatus);
       return pr ? t("card.chipPr", { number: pr.number }) : t("card.chip.inReview");
     case "rejected":
       return t("card.chip.rejected");
@@ -106,4 +109,11 @@ export function cardPauseControl(task: { status: string; paused?: unknown }, pro
 export function jobNote(job: { kindText: string; shortName: string; startedAt: string }, now: Date | undefined): string {
   const ms = now ? now.getTime() - Date.parse(job.startedAt) : Number.NaN;
   return [job.kindText, job.shortName, Number.isFinite(ms) ? shortDuration(Math.max(0, ms)) : undefined].filter((x) => x !== undefined).join(" · ");
+}
+
+/** Chip einer PR-Gruppe (Entscheidung 0039): „3 PRs“, mit gemeinsamem Stand („3 PRs · alle grün“), wenn er bekannt ist; unbekannt bleibt ohne Zusatz. */
+export function groupChip(t: TFunction, group: NonNullable<TaskView["prGroup"]>, status?: TaskView["prGroupStatus"]): string {
+  const summary = groupSummary(group, status);
+  if (summary.state === "open") return t("repos.chip.group", { count: summary.count });
+  return t("repos.chip.groupState", { count: summary.count, state: t(`repos.chip.state.${summary.state}`) });
 }
