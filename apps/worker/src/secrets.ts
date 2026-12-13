@@ -53,6 +53,39 @@ export function encodingsOf(value: string): string[] {
 /** Umgebungsvariablen von `gitAuth`, die nur Konfiguration sind (Anzahl, Schlüssel), nicht das Geheimnis. */
 const GIT_CONFIG_STRUCTURE = /^GIT_CONFIG_(COUNT|KEY_\d+)$/;
 
+/** Einzelwerte aus JSON-Secrets gelten erst ab dieser Länge (kürzere würden harmlose Dateien blockieren). */
+export const MIN_JSON_VALUE_LENGTH = 16;
+/** Grenzen der Ableitung: Verschachtelungstiefe und Anzahl der Einzelwerte je Secret. */
+const MAX_JSON_DEPTH = 16;
+const MAX_JSON_VALUES = 200;
+
+/**
+ * Ist `raw` ein JSON-Objekt (kein Array, kein Skalar), alle Zeichenketten ab `MIN_JSON_VALUE_LENGTH` Zeichen (auch verschachtelt, in Arrays;
+ * Schlüssel zählen nicht), ohne Duplikate, höchstens `MAX_JSON_VALUES`, Tiefe höchstens `MAX_JSON_DEPTH`. Sonst leer. Wirft nie, loggt nichts.
+ */
+export function jsonStringValuesOf(raw: string): string[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return [];
+  }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return [];
+  const out = new Set<string>();
+  const walk = (node: unknown, depth: number): void => {
+    if (out.size >= MAX_JSON_VALUES || depth > MAX_JSON_DEPTH) return;
+    if (typeof node === "string") {
+      if (node.length >= MIN_JSON_VALUE_LENGTH) out.add(node);
+    } else if (Array.isArray(node)) {
+      for (const item of node) walk(item, depth + 1);
+    } else if (node !== null && typeof node === "object") {
+      for (const item of Object.values(node)) walk(item, depth + 1);
+    }
+  };
+  walk(parsed, 0);
+  return [...out];
+}
+
 /**
  * Alle Formen eines Werts, in denen er in Dateien auftauchen kann: je Form aus `secretsOf` (Wert, letztes Wort, Base64-Inhalt,
  * Teil nach dem Doppelpunkt) die Kodierungen aus `encodingsOf`. Nur Formen ab `MIN_SECRET_LENGTH` Zeichen.
@@ -62,6 +95,13 @@ function formsOf(name: string, raw: string): string[] {
   for (const base of secretsOf({ [name]: raw })) {
     if (base.length < MIN_SECRET_LENGTH) continue;
     for (const form of encodingsOf(base)) forms.add(form);
+  }
+  // Ist der Rohwert ein JSON-Objekt, gelten auch dessen Einzelwerte (zusätzlich, ersetzt nichts); Name bleibt der des Secrets.
+  for (const value of jsonStringValuesOf(raw)) {
+    for (const base of secretsOf({ [name]: value })) {
+      if (base.length < MIN_SECRET_LENGTH) continue;
+      for (const form of encodingsOf(base)) forms.add(form);
+    }
   }
   return [...forms].sort((a, b) => b.length - a.length);
 }
