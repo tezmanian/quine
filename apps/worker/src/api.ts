@@ -202,7 +202,7 @@ export interface ClaimResponse {
   /** Nur bei Projekten mit weiteren Repos (Entscheidung 0039): Haupt-Repo (`main`) zuerst; Befehle roh (leer = Wert des Projekts). Ältere Server liefern es nicht. */
   repos?: RepoInfo[];
   /** Nur bei review-Jobs (Entscheidung 0022, Baustein C): der zu prüfende Commit und der Basis-Branch des Pull Requests */
-  review?: { headSha: string; base: string; /** PR-Gruppe (Entscheidung 0039): Kopf und Basis je Repo; das Review sieht alle Diffs */ members?: { repoId: string; headSha: string; base: string }[]; /** CI-Ergebnis des Kopfs (Jobs mit Status/Ergebnis); ältere Server liefern es nicht */ ci?: { runs: { name: string; status: string; conclusion?: string }[] } };
+  review?: { headSha: string; base: string; /** PR-Gruppe (Entscheidung 0039): Kopf und Basis je Repo; das Review sieht alle Diffs */ members?: { repoId: string; headSha: string; base: string }[]; /** Vorschau des Builds: Routen, Zahl der Nachher-Bilder, ob der Reviewer sie sehen kann (Fähigkeit images) */ preview?: { routes: string[]; images: number; imagesAllowed: boolean }; /** CI-Ergebnis des Kopfs (Jobs mit Status/Ergebnis); ältere Server liefern es nicht */ ci?: { runs: { name: string; status: string; conclusion?: string }[] } };
   /** Nur bei plan-review-Jobs (Entscheidung 0029 C): der zu bewertende Plan, die Nummer des Prüfers (1..critics) und die Runde */
   planReview?: { planId: string; critic: number; critics: number; round: number; /** Mehrere Planer als Varianten (Entscheidung 0036 C): Nummer der bewerteten Variante (ab 1) und Zahl der Varianten; der Plan ist der letzte in `plans` */ variant?: number; variants?: number };
   /** Nur bei plan-Jobs im Variantenmodus (Entscheidung 0036 C): dieser Planer ist einer von `of` Planern, die unabhängig je einen Plan schreiben */
@@ -412,6 +412,20 @@ export class ServerApi {
   async mcpServers(jobId: string, lockToken: string): Promise<ResolvedMcpServer[]> {
     const res = await this.request("POST", `/worker/jobs/${encodeURIComponent(jobId)}/mcp`, { lockToken });
     return ((res.json ?? {}) as { servers?: ResolvedMcpServer[] }).servers ?? [];
+  }
+
+  /** Test-Konto der Vorschau aus dem Tresor des Projekts (`preview.loginSecret`); `undefined`, wenn keins eingestellt ist. Nie loggen. */
+  async previewLogin(jobId: string, lockToken: string): Promise<{ value: string } | undefined> {
+    const res = await this.request("POST", `/worker/jobs/${encodeURIComponent(jobId)}/preview-login`, { lockToken });
+    if (res.status === 204) return undefined;
+    return res.json as { value: string };
+  }
+
+  /** Bilder der Vorschau des Builds zu diesem Review-Job (nur Nachher-Bilder, Base64) und die Routen */
+  async previewImages(jobId: string, lockToken: string): Promise<{ routes: string[]; files: { path: string; base64: string }[] }> {
+    const res = await this.request("POST", `/worker/jobs/${encodeURIComponent(jobId)}/preview-images`, { lockToken });
+    if (res.status === 204) return { routes: [], files: [] };
+    return res.json as { routes: string[]; files: { path: string; base64: string }[] };
   }
 
   /** Nächster Testaufruf eines MCP-Servers (mit aufgelösten Werten) oder `undefined` (204) */
