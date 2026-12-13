@@ -468,9 +468,21 @@ export class PullRequests {
     }
     if (task.status !== "in-review") return;
     const fresh = await this.evaluateReview(task, asProject, primaryState.entry, prRef, primaryState.info.mergeable);
-    if (fresh) await this.evaluateCi(fresh, asProject, primaryState.entry, prRef, primaryState.info.mergeable);
-    if (fresh) await this.evaluateConflicts(fresh, asProject, primaryState.entry, prRef, primaryState.info.mergeable);
-    if (fresh) await this.evaluateStale(fresh, asProject, primaryState.entry, prRef, primaryState.info.mergeable);
+    // CI, Konflikte und Aktualität je offenem Mitglied (Zustand je `<repoId>:<sha>`); ein Mitglied in Reparatur/Konflikt hält die Gruppe an
+    // (die Aufgabe verlässt `in-review`, die weiteren Mitglieder und der Auto-Merge folgen erst danach).
+    if (fresh) {
+      for (const m of open) {
+        const state = states.get(m.repoId);
+        if (!state) continue;
+        if ((await this.deps.uow.read.tasks.get(task.id))?.status !== "in-review") break;
+        const member = { ...project, repoUrl: m.repoUrl, scmPlugin: m.scmPlugin };
+        const entry = { ...state.entry, defaultBase: m.base === "" ? state.entry.defaultBase : m.base };
+        const ref = { number: m.number, url: m.url };
+        await this.evaluateCi(fresh, member, entry, ref, state.info.mergeable, m.repoId);
+        await this.evaluateConflicts(fresh, member, entry, ref, state.info.mergeable, m.repoId);
+        await this.evaluateStale(fresh, member, entry, ref, state.info.mergeable, m.repoId);
+      }
+    }
     // Auto-Merge nur bei offener Gruppe (`stopped`/`merging`: ein Mensch bzw. der laufende Merge ist dran)
     const latest = await groups.get(task);
     if (latest?.status !== "open" || !this.deps.autoMerge?.evaluateGroup) return;
@@ -541,32 +553,32 @@ export class PullRequests {
   }
 
   /** Die CI-Auswertung ist Zusatz: Ihre Fehler halten weder die Abfrage noch andere Aufgaben auf. */
-  private async evaluateCi(task: Task, project: Project, entry: ScmEntry, pr: PullRequestRef, mergeable?: boolean): Promise<void> {
+  private async evaluateCi(task: Task, project: Project, entry: ScmEntry, pr: PullRequestRef, mergeable?: boolean, repoId?: string): Promise<void> {
     if (!this.deps.ci) return;
     try {
-      await this.deps.ci.evaluate(task, project, entry, pr, mergeable);
+      await this.deps.ci.evaluate(task, project, entry, pr, mergeable, repoId);
     } catch (error) {
       this.deps.log.warn("CI des Pull Requests konnte nicht ausgewertet werden", { taskId: task.id, message: firstLine(error instanceof Error ? error.message : String(error)) });
     }
   }
 
   /** Konflikte (Entscheidung 0027): ebenfalls Zusatz, Fehler nur warnen. */
-  private async evaluateConflicts(task: Task, project: Project, entry: ScmEntry, pr: PullRequestRef, mergeable: boolean | undefined): Promise<void> {
+  private async evaluateConflicts(task: Task, project: Project, entry: ScmEntry, pr: PullRequestRef, mergeable: boolean | undefined, repoId?: string): Promise<void> {
     if (!this.deps.conflicts) return;
     try {
-      await this.deps.conflicts.evaluate(task, project, entry, pr, mergeable);
+      await this.deps.conflicts.evaluate(task, project, entry, pr, mergeable, repoId);
     } catch (error) {
       this.deps.log.warn("Konflikte des Pull Requests konnten nicht ausgewertet werden", { taskId: task.id, message: firstLine(error instanceof Error ? error.message : String(error)) });
     }
   }
 
   /** Veraltet (`merge.updateBranch`): main nachziehen, auch ohne `merge.auto`; Zusatz, Fehler nur warnen. */
-  private async evaluateStale(task: Task, project: Project, entry: ScmEntry, pr: PullRequestRef, mergeable?: boolean): Promise<void> {
+  private async evaluateStale(task: Task, project: Project, entry: ScmEntry, pr: PullRequestRef, mergeable?: boolean, repoId?: string): Promise<void> {
     if (!this.deps.stale) return;
     try {
       const fresh = await this.deps.uow.read.tasks.get(task.id);
       if (fresh?.status !== "in-review") return;
-      await this.deps.stale.evaluate(fresh, project, entry, pr, mergeable);
+      await this.deps.stale.evaluate(fresh, project, entry, pr, mergeable, repoId);
     } catch (error) {
       this.deps.log.warn("Aktualität des Pull Requests konnte nicht geprüft werden", { taskId: task.id, message: firstLine(error instanceof Error ? error.message : String(error)) });
     }
