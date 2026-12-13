@@ -158,7 +158,7 @@ export function repoSections(plan: Pick<Plan, "steps" | "files">, repos: readonl
   return sections.join("\n\n");
 }
 
-export function planComment(plan: Plan, task: Pick<Task, "id">, webPublicUrl: string, labelDecision = false, reviews = "", clarified = false, lateNote = "", repos: readonly string[] = []): string {
+export function planComment(plan: Plan, task: Pick<Task, "id">, webPublicUrl: string, labelDecision = false, reviews = "", clarified = false, lateNote = "", repos: readonly string[] = [], owners = ""): string {
   const url = `${webPublicUrl.replace(/\/+$/, "")}/tasks/${task.id}`;
   // Hat die Planprüfung den Plan automatisch freigegeben (Entscheidung 0029 C), gibt es nichts mehr zu entscheiden.
   const byReviewers = plan.approval?.by === "system" && plan.approval.decision === "approved";
@@ -175,6 +175,8 @@ export function planComment(plan: Plan, task: Pick<Task, "id">, webPublicUrl: st
     `### Tests\n\n${list(plan.tests, false)}`,
     `### Risiken\n\n${list(plan.risks, false)}`,
     ...(reviews.trim() === "" ? [] : [`### Bewertungen der Prüfer\n\n${reviews}`]),
+    // `owners` baut `Owners.sectionOf` selbst entschärft (Logins nur als Code, Erwähnungen nur für geprüfte Logins)
+    ...(owners.trim() === "" ? [] : [owners]),
   ].join("\n\n");
   if (head.length + content.length + tail.length <= MAX_COMMENT) return `${head}${content}${tail}`;
   const note = `\n\n${PLAN_TRUNCATED_NOTE}`;

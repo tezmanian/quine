@@ -41,6 +41,8 @@ export interface WorkerState {
 }
 
 export interface NotificationDeps {
+  /** Zuständige aus CODEOWNERS (nur `owners.mode = route`): Hinweis für den Detailtext von „Plan wartet“ und „bereit zum Merge“; ohne: nichts */
+  ownersNote?: (task: Task) => Promise<string | undefined>;
   store: NotificationStore;
   vault: SecretsVault;
   getTask: (id: Id) => Promise<Task | undefined>;
@@ -107,7 +109,8 @@ export class NotificationService {
       if (!task || isSystemTask(task)) return;
       const project = await this.deps.getProject(task.projectId);
       if (!project) return;
-      await this.notify({ event: mapped.event, project, task, ...(mapped.detail === undefined ? {} : { detail: mapped.detail }) }, task.id);
+      const detail = mapped.event === "plan-awaiting" ? await this.withOwners(task, mapped.detail) : mapped.detail;
+      await this.notify({ event: mapped.event, project, task, ...(detail === undefined ? {} : { detail }) }, task.id);
     } catch (error) {
       this.deps.log.warn("Benachrichtigung konnte nicht verarbeitet werden", { message: error instanceof Error ? error.message.slice(0, 200) : "Fehler" });
     }
@@ -121,9 +124,21 @@ export class NotificationService {
       if (this.readyReported.has(key)) return;
       if (this.readyReported.size >= REPORTED_PR_LIMIT) this.readyReported.clear();
       this.readyReported.add(key);
-      await this.notify({ event: "pr-ready", project, task, ...(prTitle === undefined ? {} : { detail: prTitle }) }, task.id);
+      const detail = await this.withOwners(task, prTitle);
+      await this.notify({ event: "pr-ready", project, task, ...(detail === undefined ? {} : { detail }) }, task.id);
     } catch (error) {
       this.deps.log.warn("Benachrichtigung „bereit zum Merge“ fehlgeschlagen", { message: error instanceof Error ? error.message.slice(0, 200) : "Fehler" });
+    }
+  }
+
+  /** Hängt die Zuständigen (CODEOWNERS, `route`) an den Detailtext; Fehler stören nie */
+  private async withOwners(task: Task, detail: string | undefined): Promise<string | undefined> {
+    try {
+      const note = await this.deps.ownersNote?.(task);
+      if (note === undefined) return detail;
+      return detail === undefined || detail === "" ? note : `${detail} · ${note}`;
+    } catch {
+      return detail;
     }
   }
 
