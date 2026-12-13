@@ -444,6 +444,20 @@ Verbindlich: [Entscheidung 0017](docs/decisions/0017-anmeldung-und-server-betrie
 
 Ein gemeinsames, optionales Interface für Tracker-Plugins (außerhalb des SDK; `apps/server/src/tracker-extensions.ts`), Grundlage für Funktionen, die Tickets anlegen oder verknüpfen (#283, #381, #382, Entscheidung 0040). Ein Plugin meldet je Projekt, was es kann (Tickets anlegen, Sub-Issues, Blocker, Issue Types, nativer Status). **Fehlt eine Fähigkeit, ist die Funktion für das Projekt aus** und die UI zeigt einen Hinweis – das ist kein Fehler. Die Fähigkeiten werden 15 Minuten zwischengespeichert. `tracker-github-issues` setzt alles um; Issue Types und nativer Status sind bei GitHub Public Preview (fehlt der Endpunkt, gelten sie als nicht vorhanden). Titel und Text aus Plänen oder Reviews werden vor dem Anlegen gekürzt und entschärft (keine `/quine`-Befehle, keine Marker, keine `@`-Erwähnungen, keine Labels `quine:*`). Jede Änderung geht ins Audit-Log. Das Interface hat keine eigene Einstellung: Ein- und Ausschalten liegt bei den nutzenden Funktionen (alle standardmäßig aus).
 
+### Ticket-Status abgleichen (`tickets.syncStatus`)
+
+Der native Status im Ticket (GitHub: Todo, In progress, In review, Done) zeigt, wo Quine mit der Aufgabe steht – ohne in Quine nachzusehen. Einstellung `tickets.syncStatus` (je Projekt, **Standard aus**, `on`/`off`). Quine gleicht den Status bei jedem Zustandswechsel der Aufgabe ab (nach der Rückmeldung per Label und Kommentar), nicht im Takt:
+
+| Zustand der Aufgabe | Status im Ticket |
+| --- | --- |
+| new, triage, waiting-for-info, planning, awaiting-approval | Todo |
+| approved, queued, running (Bau, CI- und Konfliktreparatur) | In progress |
+| in-review (PR offen) | In review |
+| done | Done (nur, wenn das Ticket noch in keinem Endstatus steht) |
+| rejected, failed, cancelled | **keine Änderung**: Status bleibt, das Ticket bleibt offen (Entscheidung des Menschen) |
+
+Regeln: Steht das Ticket schon auf Done, Not planned oder Duplicate, ändert Quine nichts. Steht es schon auf dem Ziel (z. B. durch GitHubs eigene Automatik), gibt es keinen Aufruf. Quine geht nur vorwärts (Todo < In progress < In review < Done); einzige Ausnahme: setzt Quine selbst eine Aufgabe aus in-review zurück (Reparatur, Änderungswunsch), geht In review zurück auf In progress. Verglichen wird über die Kategorie des Status. Fehlt die Funktion im Repo oder der Zielstatus, bleibt es aus (einmal ein Log-Eintrag, kein Fehler). Jede Änderung steht im Audit-Log (`ticket.set-status`, Akteur `system`). Dieselbe Schnittstelle (`getNativeStatus`/`setNativeStatus`) nutzen später GitLab, Gitea und Jira (#72, #73). Aufgaben, die vor dem Einschalten liefen, bekommen den Status erst beim nächsten Zustandswechsel.
+
 - **Ticket-Typ setzen (`tickets.setType`, je Projekt, Standard aus):** Der Planer darf in `plan.json` optional `kind` (`bug`, `feature`, `task` oder ein Typ, den der Tracker anbietet) und `kindReason` (kurze Begründung, höchstens 300 Zeichen) angeben; beides gehört nicht zum gespeicherten Plan. Nach dem **ersten gültigen Plan** (nicht erst nach der Freigabe) setzt der Server den Typ im Ticketsystem, aber nur wenn das Ticket noch keinen Typ hat (direkt vor dem Setzen noch einmal gelesen), und höchstens einmal je Aufgabe (der erste Plan mit `kind` gewinnt, auch bei Replan und Planvarianten). Der Name wird ohne Groß-/Kleinschreibung gegen die Typen des Repos abgeglichen; gibt es keinen passenden Typ, wird nichts gesetzt und ein Vermerk gespeichert. Ein vorhandener Typ wird nie überschrieben. Fehler (403/404/422, Plugin ohne Methode) werden nur geloggt, der Ablauf läuft weiter. Audit-Aktion `ticket.set-type` mit Akteur `system`. Der Typ (gesetzt oder vorgefunden) erscheint als Chip auf der Board-Karte und der Aufgabenseite und steht als `{{ kind }}` für `scm.branchTemplate` bereit.
 
 ## Audit-Log

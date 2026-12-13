@@ -7,6 +7,7 @@ import type { Logger, Project, Task } from "@quine/plugin-sdk";
 import { MAX_ISSUE_BODY, TRUNCATED_NOTE, priorityFromLabels, taskFromIssue, trackerProjectFromRepoUrl } from "../src/intake.js";
 import { latestTaskFor, mapBlockers } from "../src/dependencies.js";
 import { pullRequestTitle } from "../src/pull-requests.js";
+import { TicketStatusSync } from "../src/ticket-status-sync.js";
 import { MAX_REASON, approvalNote, hasQuineMarker, latestAddedBy, latestAddedAfter, mayDecide, parseApprovers, parseRequesters, pickDecision, rejectionReason, statusLabelMatches } from "../src/ticket-decision.js";
 import { ofType, pushResult, setup, sleep, tempDir, type FakeIssue, type Harness } from "./helpers.js";
 
@@ -342,6 +343,29 @@ describe("Ticket-Annahme: Rückmeldung an den Tracker", () => {
     await h.planned(chat.id);
     await settle(h);
     expect(h.tracker.calls).toEqual([]);
+  });
+
+  it("Status-Abgleich läuft nach der Rückmeldung; ein Fehler darin blockiert das Label nicht", async () => {
+    const h = await setup();
+    const spy = vi.spyOn(TicketStatusSync.prototype, "handle").mockImplementation(async () => {
+      // beim Aufruf ist das Label schon gesetzt
+      expect(callsOf(h, "setStatus").length).toBeGreaterThan(0);
+      throw new Error("Sync kaputt");
+    });
+    try {
+      const p = await trackerProject(h, { automation: "semi-auto" });
+      h.tracker.issues.push(issue(1));
+      await h.quine.intake.pollOnce();
+      const [task] = await tasksOf(h, p.id);
+      if (!task) throw new Error("keine Aufgabe");
+      await settle(h);
+      expect(spy).toHaveBeenCalled();
+      expect(spy.mock.calls.every(([id]) => id === task.id)).toBe(true);
+      const statuses = ofType(h.events, "task.status").filter((e) => e.taskId === task.id).map((e) => e.status);
+      expect(callsOf(h, "setStatus").map((c) => c["status"])).toEqual(statuses);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it("Pull Request: link mit URL und Titel genau einmal; Freigabe-Bedarf: genau ein Kommentar mit Link zur Aufgabe (Standard-Adresse)", async () => {
