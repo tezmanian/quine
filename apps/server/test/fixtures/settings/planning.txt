@@ -1,0 +1,12 @@
+planning.critics
+planning.threshold
+planning.maxRounds
+planning.autoApprove.autopilot
+planning.autoApprove.semiAuto
+planning.alwaysHuman
+planning.qa.mode
+planning.qa.autoThreshold
+planning.qa.maxRounds
+planning.qa.remindAfterDays
+planning.qa.timeoutDays
+tickets.sharedAccount

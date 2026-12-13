@@ -1,0 +1,6 @@
+review.agent
+review.changes
+review.fixRounds
+review.runTests
+review.testCommand
+review.testTimeoutMinutes
