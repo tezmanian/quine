@@ -120,6 +120,9 @@ interface RunData {
   status?: string;
   conclusion?: string | null;
   html_url?: string | null;
+  /** Lauf-Nummer im Repo (der Index in der Web-Adresse); je nach Gitea-/Forgejo-Version `run_number` oder `index_in_repo` */
+  run_number?: number;
+  index_in_repo?: number;
 }
 
 /** `/actions/runs/<run>/jobs/<index>` aus der Adresse eines Commit-Status, wie Gitea Actions sie setzt. */
@@ -131,7 +134,8 @@ function actionsTarget(url: string | null | undefined): { run: number; job: numb
 function statusToCheck(s: StatusData, sha: string): CheckRun {
   const state = s.status ?? s.state ?? "";
   const target = actionsTarget(s.target_url);
-  const id = target ? `status:${target.run}:${target.job}` : `status:${sha}:${s.id}`;
+  // Der Index in der Web-Adresse ist die Lauf-Nummer im Repo, nicht die API-ID; die SHA erlaubt es, die ID später aufzulösen.
+  const id = target ? `status:${target.run}:${target.job}:${sha}` : `status:${sha}:${s.id}`;
   const done = state in STATUS_CONCLUSIONS;
   const conclusion = done ? STATUS_CONCLUSIONS[state] : undefined;
   // Ein abgeschlossener Status mit unbekanntem Wert zählt nie als Fehler; „pending“ ist unterwegs.
@@ -336,19 +340,26 @@ export class GiteaProvider implements ScmProvider {
   }
 
   /**
-   * Ende des Logs eines Laufs: `run:<id>` (alle fehlgeschlagenen Jobs, sonst alle) oder `status:<lauf>:<job-index>` (der Job, auf den der
-   * Commit-Status zeigt). Braucht die Actions-Schnittstelle der Instanz; ohne sie wirft es eine klare Meldung.
+   * Ende des Logs eines Laufs: `run:<id>` (alle fehlgeschlagenen Jobs, sonst alle) oder `status:<lauf-nummer>:<job-index>:<sha>` (der Job,
+   * auf den der Commit-Status zeigt; die API-Lauf-ID wird über die Läufe zur SHA aufgelöst). Das ältere Format `status:<lauf>:<job>` gilt als API-ID. Braucht die Actions-Schnittstelle der Instanz; ohne sie wirft es eine klare Meldung.
    */
   async getCheckLog(repoUrl: string, checkId: string, opts: { maxBytes: number }): Promise<string> {
     const ref = this.ref(repoUrl);
     const run = /^run:(\d{1,12})$/.exec(checkId);
-    const status = /^status:(\d{1,12}):(\d{1,6})$/.exec(checkId);
+    const status = /^status:(\d{1,12}):(\d{1,6})(?::([0-9a-f]{40,64}))?$/i.exec(checkId);
     if (!run && !status) throw new ScmError("Gitea: Für diesen Eintrag gibt es kein Log (nur Actions-Läufe)");
-    const runId = Number((run ?? status)?.[1]);
+    let runId = Number((run ?? status)?.[1]);
     const maxBytes = Math.max(1, Math.floor(opts.maxBytes));
     const token = await this.client.token();
     try {
       return await this.client.call("Log abrufen", async (signal) => {
+        if (status?.[3] !== undefined) {
+          const runs = await this.runsForSha(ref, status[3], signal);
+          const number = Number(status[1]);
+          const hit = runs.find((r) => r.run_number === number || r.index_in_repo === number) ?? (runs.length === 1 ? runs[0] : undefined);
+          if (!hit) throw new ScmError(`Gitea: Zu diesem Status (Lauf ${number}) wurde kein Actions-Lauf für den Commit gefunden; das Log ist nicht abrufbar`);
+          runId = hit.id;
+        }
         const res = await this.client.get<{ jobs?: { id: number; name?: string; conclusion?: string | null }[] }>(`${this.repoPath(ref)}/actions/runs/${runId}/jobs`, undefined, signal);
         const jobs = res.data?.jobs ?? [];
         const chosen = status ? jobs.slice(Number(status[2]), Number(status[2]) + 1) : jobs.some((j) => j.conclusion === "failure") ? jobs.filter((j) => j.conclusion === "failure") : jobs;

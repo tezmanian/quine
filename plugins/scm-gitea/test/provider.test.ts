@@ -268,7 +268,7 @@ describe("CI", () => {
     const { headSha, runs } = await provider().getChecks(REPO, 7);
     expect(headSha).toBe(sha);
     expect(runs.map((r) => [r.id, r.status, r.conclusion])).toEqual([
-      ["status:12:0", "completed", "failure"],
+      [`status:12:0:${sha}`, "completed", "failure"],
       [`status:${sha}:2`, "completed", "success"],
       [`status:${sha}:3`, "in_progress", undefined],
       [`status:${sha}:4`, "completed", "neutral"],
@@ -320,6 +320,38 @@ describe("CI", () => {
     await expect(provider().getCheckLog(REPO, "status:12:1", { maxBytes: 100 })).rejects.toThrow(/nicht abrufbar/);
     await expect(provider().getCheckLog(REPO, `status:${sha}:2`, { maxBytes: 100 })).rejects.toThrow(/kein Log/);
   });
+
+  it("getCheckLog für status-ID mit SHA: löst die API-Lauf-ID über head_sha auf, auch wenn Run-Index und ID abweichen", async () => {
+    let asked = "";
+    server.use(
+      http.get(`${R}/actions/runs`, ({ request }) => {
+        asked = new URL(request.url).searchParams.get("head_sha") ?? "";
+        return HttpResponse.json({ workflow_runs: [{ id: 901, run_number: 3 }, { id: 902, run_number: 12 }] });
+      }),
+      http.get(`${R}/actions/runs/902/jobs`, () => HttpResponse.json({ jobs: [{ id: 40 }, { id: 41 }] })),
+      http.get(`${R}/actions/jobs/41/logs`, () => new HttpResponse(`Log mit ${TOKEN}`)),
+    );
+    const log = await provider().getCheckLog(REPO, `status:12:1:${sha}`, { maxBytes: 100 });
+    expect(asked).toBe(sha);
+    expect(log).toContain("Log mit ***");
+    expect(log).not.toContain(TOKEN);
+  });
+
+  it("getCheckLog für status-ID: index_in_repo, einziger Lauf als Rückfall, sonst klare Meldung statt falschem Log", async () => {
+    server.use(
+      http.get(`${R}/actions/runs/7/jobs`, () => HttpResponse.json({ jobs: [{ id: 50 }] })),
+      http.get(`${R}/actions/jobs/50/logs`, () => new HttpResponse("sieben")),
+      http.get(`${R}/actions/runs`, () => HttpResponse.json({ workflow_runs: [{ id: 6, index_in_repo: 1 }, { id: 7, index_in_repo: 4 }] })),
+    );
+    expect(await provider().getCheckLog(REPO, `status:4:0:${sha}`, { maxBytes: 100 })).toBe("sieben");
+    server.use(http.get(`${R}/actions/runs`, () => HttpResponse.json({ workflow_runs: [{ id: 7 }] })));
+    expect(await provider().getCheckLog(REPO, `status:99:0:${sha}`, { maxBytes: 100 })).toBe("sieben");
+    server.use(http.get(`${R}/actions/runs`, () => HttpResponse.json({ workflow_runs: [{ id: 6, run_number: 1 }, { id: 7, run_number: 2 }] })));
+    await expect(provider().getCheckLog(REPO, `status:99:0:${sha}`, { maxBytes: 100 })).rejects.toThrow(/kein Actions-Lauf/);
+    server.use(http.get(`${R}/actions/runs`, () => HttpResponse.json({ workflow_runs: [] })));
+    await expect(provider().getCheckLog(REPO, `status:99:0:${sha}`, { maxBytes: 100 })).rejects.toThrow(/kein Actions-Lauf/);
+  });
+
 
   it("rerunFailedChecks startet nur fehlgeschlagene, abgeschlossene Läufe des Kopfes neu", async () => {
     server.use(
