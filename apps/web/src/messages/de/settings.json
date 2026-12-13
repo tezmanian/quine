@@ -213,6 +213,10 @@
         "title": "Artefakte",
         "description": "Dateien, die ein Lauf erzeugt (z. B. Playwright-Berichte, Screenshots, Coverage): Der Worker sammelt sie nach den Prüfungen aus dem Klon und lädt sie zum Server hoch. Download nur als Datei oder ZIP, nie inline. Aufbewahrung wie der Verlauf."
       },
+      "preview": {
+        "title": "Vorschau je PR",
+        "description": "Bei Änderungen an einer Web-Oberfläche startet der Worker den gebauten Stand kurz in der Sandbox (nur lokal, ohne Secrets, ohne Netz nach außen) und hängt Screenshots der betroffenen Seiten an die Aufgabe. Standard: aus. Screenshots können Geheimnisse zeigen, die Quine nicht kennt."
+      },
       "prompts": {
         "title": "Prompts",
         "description": "Projektteil der Prompts je Rolle (Entscheidung 0029, Baustein A). Der Prompt besteht aus dem festen Rahmen, dem Teil aus .quine/prompts/<rolle>.md im Standard-Branch und diesem Text. Der Text kann Regeln ergänzen, aber den Rahmen nicht aufheben."
@@ -608,6 +612,34 @@
       "example": "Vorschau mit Beispiel-Ticket: {branch}",
       "error": "Vorlage ungültig: {error}",
       "unavailable": "Die Vorschau ist gerade nicht erreichbar; gespeichert wird trotzdem serverseitig geprüft."
+    },
+    "preview_enabled": {
+      "label": "Vorschau je PR",
+      "description": "An: Ändert ein Lauf Dateien, die zu einer Route passen, startet der Worker nach Bau und Prüfungen den App-Server in der Sandbox und macht Screenshots (Desktop und schmal). Standard: aus."
+    },
+    "preview_command": {
+      "label": "Startbefehl der Vorschau",
+      "description": "Shell-Befehl, der die App startet, z. B. pnpm --filter web start. Läuft nur in der Sandbox, ohne Zugangsdaten und ohne Netz nach außen; die App muss auf 127.0.0.1 am eingestellten Port lauschen. Nur wer Projekteinstellungen ändern darf, kann ihn setzen."
+    },
+    "preview_port": {
+      "label": "Port der Vorschau",
+      "description": "Port, auf dem die App in der Sandbox lauscht (nur lokal, es wird nichts veröffentlicht)."
+    },
+    "preview_routes": {
+      "label": "Routen der Vorschau",
+      "description": "Eine Zeile je Eintrag (höchstens 30): ein Pfad wie /settings (immer fotografiert, sobald Web-Dateien geändert sind) oder eine Zuordnung Datei-Muster => /pfad, /pfad2, z. B. apps/web/src/app/settings/** => /settings. Pfade beginnen mit /; keine Hosts, kein .."
+    },
+    "preview_timeoutMinutes": {
+      "label": "Zeitgrenze der Vorschau (Minuten)",
+      "description": "Gesamtdauer für Start, Screenshots und ggf. den Vergleichsstand von main. Danach beendet der Worker den Server; der Lauf ist davon nicht betroffen."
+    },
+    "preview_baseline": {
+      "label": "Vorher/nachher gegen main",
+      "description": "An: Der Worker baut und startet zusätzlich den Stand von main und fotografiert dieselben Routen, damit vorher und nachher nebeneinander stehen. Verlängert die Laufzeit; Fehler dort ergeben nur einen Hinweis."
+    },
+    "preview_loginSecret": {
+      "label": "Test-Konto der Vorschau (Tresor-Eintrag)",
+      "description": "Name eines Eintrags PREVIEW_* im Tresor des Projekts (nicht global) mit dem Wert Benutzer:Passwort. Der Browser meldet sich damit per HTTP Basic an. Nur ein Konto mit minimalen Rechten verwenden; leer = keine Anmeldung."
     },
     "quality_scorecard": {
       "label": "Qualitäts-Scorecard",

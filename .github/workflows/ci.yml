@@ -54,6 +54,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm -r build # Server, Worker, Plugins und die Web-UI laufen aus dem Build
       - run: pnpm --filter @quine/web exec playwright install --with-deps chromium
+      # enthält e2e/preview.spec.ts: Vorschau je PR gegen eine Beispiel-App (apps/worker/test/fixtures/preview-app), echtes Chromium, nur 127.0.0.1
       - run: pnpm --filter @quine/web test:e2e
       - uses: actions/upload-artifact@v7
         if: failure()

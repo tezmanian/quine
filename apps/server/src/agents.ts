@@ -334,6 +334,8 @@ export interface PluginCapabilities {
   subagents?: boolean;
   /** MCP-Server per HTTP (Entscheidung 0037) */
   mcpHttp?: boolean;
+  /** Der Agent kann Bilder lesen (Vorschau je PR) */
+  images?: boolean;
 }
 
 /**
