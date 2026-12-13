@@ -1,0 +1,4 @@
+merge.auto
+merge.updateBranch
+merge.maxPerDay
+merge.alwaysHuman

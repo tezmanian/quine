@@ -371,7 +371,18 @@ export interface StringSettingDef extends SettingDefBase {
   type: "string";
   default: string;
   maxLength: number;
-  format?: "repo-path" | "skill-list" | "worker-list" | "model-name" | "path-list" | "schedule-windows" | "time-zone" | "glob-list" | "preview-routes" | "secret-name";
+  format?:
+    | "glob-list"
+    | "liquid-template"
+    | "model-name"
+    | "path-list"
+    | "preview-routes"
+    | "repo-path"
+    | "schedule-windows"
+    | "secret-name"
+    | "skill-list"
+    | "time-zone"
+    | "worker-list";
   /** Mehrzeiliger Text (Textarea) */
   multiline?: boolean;
 }

@@ -1,0 +1,4 @@
+checks.mode
+checks.command
+checks.maxRounds
+checks.timeoutMinutes
