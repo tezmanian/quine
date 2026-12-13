@@ -329,3 +329,38 @@ describe("Auto-Merge der Gruppe", () => {
     expect(commentsOn(c.h, 1).filter((t) => t.includes("PR-Gruppe angehalten"))).toHaveLength(1);
   });
 });
+
+describe("Ansicht der PR-Gruppe (Baustein C)", () => {
+  type View = { prGroup?: { repo: string; number: number; mergeOrder: number; main: boolean; merged: boolean; ci?: string; review?: string }[]; prGroupStatus?: string; prGroupReason?: string };
+
+  it("Aufgabenansicht und Board-Liste liefern prGroup in der Reihenfolge des Merges mit Status", async () => {
+    const { h, t } = await open();
+    const one = (await h.api<View>("GET", `/api/tasks/${t.id}`)).json;
+    expect(one.prGroupStatus).toBe("open");
+    expect(one.prGroup?.map((m) => `${m.repo}#${m.number}:${m.mergeOrder}:${m.main}:${m.merged}`)).toEqual(["repo#1:0:true:false", "api#2:1:false:false"]);
+    // Review ist aus: kein Review-Status; CI unbekannt statt erfundenem Grün
+    expect(one.prGroup?.every((m) => m.review === undefined && m.ci === undefined)).toBe(true);
+    const list = (await h.api<View[]>("GET", "/api/tasks")).json;
+    expect(list.find((v) => (v as { id?: string }).id === t.id)?.prGroup).toHaveLength(2);
+  });
+
+  it("nach dem Merge der Gruppe: merged; bei Stopp mit Grund", async () => {
+    const { h, p, t } = await open();
+    await h.quine.prGroups.markMerged(t, "repo", "c".repeat(40));
+    await h.quine.prGroups.markStopped(t, "api: CI rot");
+    const v = (await h.api<View>("GET", `/api/tasks/${t.id}`)).json;
+    expect(v.prGroupStatus).toBe("stopped");
+    expect(v.prGroupReason).toBe("api: CI rot");
+    expect(v.prGroup?.map((m) => m.merged)).toEqual([true, false]);
+    expect(p.id).toBeTruthy();
+  });
+
+  it("Ein-Repo-Projekt: kein prGroup", async () => {
+    const h = await setup();
+    const p = await h.project();
+    const t = await h.task(p.id, { title: "Eins", body: "" });
+    const v = (await h.api<View>("GET", `/api/tasks/${t.id}`)).json;
+    expect(v.prGroup).toBeUndefined();
+    expect(v.prGroupStatus).toBeUndefined();
+  });
+});

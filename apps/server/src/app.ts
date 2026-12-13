@@ -745,6 +745,19 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor, annot
       throw error;
     }
   });
+  // Verbindungstest (Baustein C): rein lesend, ein Ergebnis je Repo; `id` prüft nur dieses Repo, ohne `id` alle (Haupt-Repo zuerst)
+  api.post("/projects/:id/repos/check", async (c) => {
+    const id = c.req.param("id");
+    const project = await storage.projects.get(id);
+    if (!project) throw notFound("Projekt", id);
+    const body = await readBody(c, z.object({ id: z.string().max(100).optional() }).strict(), true);
+    const mainId = mainRepoId(project.repoUrl);
+    const all = [{ id: mainId, repoUrl: project.repoUrl, scmPlugin: project.scmPlugin }, ...(await quine.repos.list(id)).map((r) => ({ id: r.id, repoUrl: r.repoUrl, scmPlugin: r.scmPlugin, base: r.base }))];
+    const wanted = body.id === undefined ? all : all.filter((r) => r.id === body.id);
+    if (wanted.length === 0) throw new ApiError(400, "unknown_repo", `Repo ${body.id ?? ""} gehört nicht zum Projekt`);
+    const results = await Promise.all(wanted.map((r) => quine.checkRepo(r)));
+    return c.json({ projectId: id, results });
+  });
   mountNotifications(api, quine, actorOf);
   mountSkills(api, quine, actorOf);
 

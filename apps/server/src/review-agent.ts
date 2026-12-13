@@ -398,6 +398,12 @@ export class ReviewAgent {
     return added;
   }
 
+  /** Für die Ansicht der PR-Gruppe: Ist das Review für den Kopf `headSha` vergeben oder fertig? `undefined` bei ausgeschaltetem Review. */
+  async reviewStateOf(task: Pick<Task, "id" | "projectId">, headSha: string | undefined): Promise<"done" | "pending" | undefined> {
+    if (!this.enabled(task.projectId) || headSha === undefined) return undefined;
+    return (await this.load()).tasks[task.id]?.reviewed.includes(headSha) === true ? "done" : "pending";
+  }
+
   /** Der zuletzt für ein Review vergebene Commit der Aufgabe, falls es einen gibt. */
   async lastReviewed(taskId: Id): Promise<string | undefined> {
     return (await this.load()).tasks[taskId]?.reviewed.at(-1);
