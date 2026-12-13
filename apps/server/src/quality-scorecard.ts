@@ -20,7 +20,11 @@ export interface RuleOptions {
   tolerance: number;
   /** Prozent, um die die Bundle-Größe wachsen darf */
   maxGrowthPercent: number;
+  /** Nur `docs`: `behaviorChange` des freigegebenen Plans (`undefined` = unbekannt = bisheriges Verhalten) */
+  behaviorChange?: boolean;
 }
+
+const NO_CHANGE = "keine Verhaltensänderung";
 
 export type Outcome = Pick<Evaluated, "status" | "value" | "previous" | "detail">;
 
@@ -32,11 +36,14 @@ export function evaluateCheck(id: CheckId, cur: Measure, prev: Measure | undefin
   if (cur.state === "error") return { status: "red", ...(cur.detail !== undefined ? { detail: cur.detail } : { detail: "Die Prüfung ist fehlgeschlagen" }) };
   if (id === "docs") {
     const changed = cur.items ?? [];
-    if (changed.length === 0) return { status: "green", value: 0, detail: "Keine Pakete geändert" };
-    const touched = (cur.value ?? 0) >= 1;
-    return touched
-      ? { status: "green", value: changed.length, detail: "SPEC.md oder ARCHITECTURE.md angepasst" }
-      : { status: "red", value: changed.length, detail: `Geänderte Pakete ohne Änderung an SPEC.md/ARCHITECTURE.md: ${changed.slice(0, 5).join(", ")}` };
+    // Pakete zählen nur mit Nicht-Test-Dateien: nur Tests, Fixtures oder Konfiguration geändert = keine Verhaltensänderung
+    if (changed.length === 0) return { status: "skipped", value: 0, detail: NO_CHANGE };
+    if ((cur.value ?? 0) >= 1) return { status: "green", value: changed.length, detail: "SPEC.md oder ARCHITECTURE.md angepasst" };
+    // Der Planer meldet einen reinen Umbau; die Scorecard prüft nach: übersprungen nur, wenn keine öffentliche Oberfläche berührt ist
+    const claimed = opts.behaviorChange === false;
+    if (claimed && cur.surface !== undefined && cur.surface.length === 0) return { status: "skipped", value: changed.length, detail: NO_CHANGE };
+    const surface = claimed && cur.surface !== undefined ? ` (Plan meldet keine Verhaltensänderung, berührt aber die öffentliche Oberfläche: ${cur.surface.slice(0, 5).join(", ")})` : "";
+    return { status: "red", value: changed.length, detail: `Geänderte Pakete ohne Änderung an SPEC.md/ARCHITECTURE.md: ${changed.slice(0, 5).join(", ")}${surface}` };
   }
   if (cur.value === undefined && id !== "audit") return { status: "skipped", detail: "Kein Wert gemessen" };
   if (prev === undefined || prev.state !== "ok") return { status: "skipped", ...(cur.value !== undefined ? { value: cur.value } : {}), detail: "Kein Vergleichswert von main" };
@@ -129,6 +136,8 @@ export interface QualityDeps {
   scm: { get(name: string): { scm: ScmProvider } | undefined };
   now: () => Date;
   log: Logger;
+  /** Plan-ID des jüngsten freigegebenen Plans der Aufgabe; ohne: das Flag `behaviorChange` ist unbekannt */
+  approvedPlanId?: (taskId: Id) => Promise<Id | undefined>;
 }
 
 const MESSAGE = (error: unknown): string => (error instanceof Error ? error.message : String(error)).split(/\r?\n/, 1)[0]?.slice(0, 300) ?? "";
@@ -182,7 +191,8 @@ export class QualityScorecard {
     }
     const measures = parseMeasures(body.checks);
     const base: Baseline | undefined = await this.deps.store.latestBaseline(info.projectId);
-    const checks = evaluateAll(measures, base?.measures, this.levels(info.projectId), this.options(info.projectId));
+    const behaviorChange = await this.behaviorChangeOf(info.taskId);
+    const checks = evaluateAll(measures, base?.measures, this.levels(info.projectId), { ...this.options(info.projectId), ...(behaviorChange !== undefined ? { behaviorChange } : {}) });
     const health = healthOf(checks);
     await this.deps.store.saveResult(info.taskId, {
       head: body.headSha,
@@ -194,6 +204,26 @@ export class QualityScorecard {
       ...(health !== undefined ? { health } : {}),
     });
     return { accepted: measures.length };
+  }
+
+  /** Merkt das Flag `behaviorChange` eines Plans (Fehler nur warnen: fehlendes Flag = bisheriges Verhalten) */
+  async recordPlanFlag(taskId: Id, planId: Id, behaviorChange: boolean | undefined): Promise<void> {
+    if (behaviorChange === undefined) return;
+    try {
+      await this.deps.store.setPlanFlag(planId, taskId, behaviorChange);
+    } catch (error) {
+      this.deps.log.warn("Qualitäts-Scorecard: Flag behaviorChange konnte nicht gespeichert werden", { taskId, message: MESSAGE(error) });
+    }
+  }
+
+  private async behaviorChangeOf(taskId: Id): Promise<boolean | undefined> {
+    try {
+      const planId = await this.deps.approvedPlanId?.(taskId);
+      return planId === undefined ? undefined : await this.deps.store.planFlag(planId);
+    } catch (error) {
+      this.deps.log.warn("Qualitäts-Scorecard: Flag behaviorChange konnte nicht gelesen werden", { taskId, message: MESSAGE(error) });
+      return undefined;
+    }
   }
 
   /**
@@ -244,6 +274,7 @@ export class QualityScorecard {
       const last = mergedHead === undefined ? await this.deps.store.latestResult(taskId) : await this.deps.store.result(taskId, mergedHead);
       if (!last || last.measures.length === 0) return;
       await this.deps.store.addBaseline(projectId, { sha: last.head, at: this.deps.now().toISOString(), measures: last.measures });
+      await this.deps.store.forgetPlanFlags(taskId);
     } catch (error) {
       this.deps.log.warn("Qualitäts-Scorecard: Stand von main konnte nicht gespeichert werden", { taskId, message: MESSAGE(error) });
     }

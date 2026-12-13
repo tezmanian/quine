@@ -20,6 +20,8 @@ export const MAX_BASELINES = 50;
 export const HISTORY_DAYS = 30;
 /** Höchstzahl der Köpfe je Aufgabe, deren Ergebnis gehalten wird */
 export const MAX_HEADS_PER_TASK = 5;
+/** Höchstzahl gemerkter Plan-Flags je Aufgabe (die jüngsten bleiben) */
+const MAX_PLAN_FLAGS_PER_TASK = 10;
 /** Höchstzahl der Messpunkte je Tag und Projekt */
 const MAX_POINTS_PER_DAY = 500;
 
@@ -30,6 +32,8 @@ export const measureSchema = z.object({
   state: z.enum(["ok", "error", "skipped"]),
   value: z.number().finite().optional(),
   items: z.array(z.string().max(200)).max(500).optional(),
+  /** Nur `docs`: geänderte Dateien der öffentlichen Oberfläche (API-Routen, Einstellungen, Plugin-SDK, MCP-Tools); fehlt bei alten Workern */
+  surface: z.array(z.string().max(200)).max(500).optional(),
   detail: z.string().max(500).optional(),
 });
 export type Measure = z.infer<typeof measureSchema>;
@@ -68,6 +72,8 @@ const stateSchema = z.object({
   history: z.record(z.record(z.record(z.object({ green: z.number().int().min(0), red: z.number().int().min(0) })))).default({}),
   /** Seit wann der Auto-Merge auf das Ergebnis eines Kopfes wartet */
   waiting: z.record(z.object({ head: z.string(), since: z.string() })).default({}),
+  /** Flag `behaviorChange` je Plan-ID (vom Planer gemeldet; gehört nicht zum gespeicherten Plan, SDK und Schema bleiben unverändert) */
+  planFlags: z.record(z.object({ taskId: z.string(), behaviorChange: z.boolean() })).default({}),
 });
 export type QualityState = z.infer<typeof stateSchema>;
 
@@ -118,6 +124,11 @@ export class QualityStore {
     return w === undefined ? undefined : { ...w };
   }
 
+  /** `behaviorChange` des Plans (`undefined` = unbekannt) */
+  async planFlag(planId: string): Promise<boolean | undefined> {
+    return (await this.load()).planFlags[planId]?.behaviorChange;
+  }
+
   /** Verlauf der letzten 30 Tage (aufsteigend, nur Tage mit Messpunkten) */
   async history(projectId: string): Promise<HistoryDay[]> {
     const days = (await this.load()).history[projectId] ?? {};
@@ -158,6 +169,24 @@ export class QualityStore {
       }
       this.pruneHistory(s);
     }).then(() => saved as StoredResult);
+  }
+
+  /** Merkt das Flag `behaviorChange` des Plans; je Aufgabe bleiben die jüngsten 10 */
+  setPlanFlag(planId: string, taskId: string, behaviorChange: boolean): Promise<void> {
+    return this.mutate((s) => {
+      delete s.planFlags[planId];
+      s.planFlags[planId] = { taskId, behaviorChange };
+      const own = Object.entries(s.planFlags).filter(([, v]) => v.taskId === taskId);
+      for (const [id] of own.slice(0, Math.max(0, own.length - MAX_PLAN_FLAGS_PER_TASK))) delete s.planFlags[id];
+    });
+  }
+
+  /** Vergisst die Flags der Aufgabe (nach dem Merge) */
+  async forgetPlanFlags(taskId: string): Promise<void> {
+    if (!Object.values((await this.load()).planFlags).some((v) => v.taskId === taskId)) return;
+    await this.mutate((s) => {
+      for (const [id, v] of Object.entries(s.planFlags)) if (v.taskId === taskId) delete s.planFlags[id];
+    });
   }
 
   markCommented(taskId: string, head: string): Promise<void> {

@@ -561,7 +561,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   const ticketKinds = new TicketKinds({ settings, trackers, projectOf: (id) => storage.projects.get(id), audit, cache: new CapabilityCache({ log }), dataDir: config.dataDir, now, log });
   const branchNames = new BranchNames({ settings, dataDir: config.dataDir, log, kindOf: (id) => ticketKinds.kindOf(id) });
   const staleBranch = new StaleBranch({ ci, settings, dataDir: config.dataDir, log, now });
-  const quality = new QualityScorecard({ store: new QualityStore({ dataDir: config.dataDir, log, now }), settings, scm, now, log });
+  const quality = new QualityScorecard({ store: new QualityStore({ dataDir: config.dataDir, log, now }), settings, scm, now, log, approvedPlanId: async (taskId) => (await storage.plans.list({ taskId })).filter((p) => p.approval?.decision === "approved").at(-1)?.id });
   const pullRequests = new PullRequests({ owners, uow, workflow, scm, config, log, quality, reportError: (error, source) => reportError(error, source), ci, review, conflicts, stale: staleBranch, stats: reviewStats, prGroups });
   // `decisions.record`/`decisions.path` je Projekt: gehen im claim an den Worker (Entscheidung 0021, Baustein B)
   const decisionsRecordDef = REGISTRY.find((e): e is BoolSettingDef => e.key === "decisions.record" && e.type === "bool");
@@ -801,6 +801,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     reviews: planReviews,
     clarifications,
     planners: (projectId) => agents.effectiveCached(projectId).filter((a) => a.role === "planner" && a.enabled).map((a) => ({ id: a.id, name: a.name, focus: a.focus })),
+    recordPlanFlag: (taskId, planId, value) => quality.recordPlanFlag(taskId, planId, value),
     dataDir: config.dataDir,
     now,
     log,
