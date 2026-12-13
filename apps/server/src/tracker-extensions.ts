@@ -51,13 +51,15 @@ export interface TrackerExtensions {
   addBlocker?(externalId: string, blockerExternalId: string): Promise<void>;
   listIssueTypes?(project: string): Promise<NamedItem[]>;
   setIssueType?(externalId: string, name: string): Promise<void>;
+  /** Aktueller Typ des Tickets (`null` = ohne Typ) */
+  getIssueType?(externalId: string): Promise<string | null>;
   listNativeStatuses?(project: string): Promise<NamedItem[]>;
   /** Aktueller Status des Tickets; `undefined`, wenn nicht lesbar */
   getNativeStatus?(externalId: string): Promise<NamedItem | undefined>;
   setNativeStatus?(externalId: string, nameOrCategory: string): Promise<void>;
 }
 
-const METHODS = ["capabilities", "createIssue", "addSubIssue", "addBlocker", "listIssueTypes", "setIssueType", "listNativeStatuses", "getNativeStatus", "setNativeStatus"] as const;
+const METHODS = ["capabilities", "createIssue", "addSubIssue", "addBlocker", "listIssueTypes", "setIssueType", "getIssueType", "listNativeStatuses", "getNativeStatus", "setNativeStatus"] as const;
 type MethodName = (typeof METHODS)[number];
 
 /** Type-Guard für eine einzelne Zusatzmethode */
@@ -246,6 +248,8 @@ export interface AuditedTracker {
   addBlocker(project: string, externalId: string, blockerExternalId: string): Promise<ExtensionOutcome<void>>;
   listIssueTypes(project: string): Promise<ExtensionOutcome<NamedItem[]>>;
   setIssueType(project: string, externalId: string, name: string): Promise<ExtensionOutcome<void>>;
+  /** Liest den Typ des Tickets (ohne Audit-Eintrag); `null` = ohne Typ */
+  getIssueType(project: string, externalId: string): Promise<ExtensionOutcome<string | null>>;
   listNativeStatuses(project: string): Promise<ExtensionOutcome<NamedItem[]>>;
   getNativeStatus(project: string, externalId: string): Promise<ExtensionOutcome<NamedItem | undefined>>;
   setNativeStatus(project: string, externalId: string, nameOrCategory: string): Promise<ExtensionOutcome<void>>;
@@ -305,6 +309,7 @@ export function auditedTrackerExtensions(provider: unknown, deps: AuditedTracker
       const safe = sanitizeName(name) ?? "";
       return run(project, "issueTypes", "setIssueType", { action: "ticket.set-type", target: () => id, detail: `Typ ${safe}` }, (e) => (e.setIssueType as NonNullable<TrackerExtensions["setIssueType"]>)(id, safe));
     },
+    getIssueType: (project, id) => run(project, "issueTypes", "getIssueType", undefined, (e) => (e.getIssueType as NonNullable<TrackerExtensions["getIssueType"]>)(id)),
     listNativeStatuses: (project) => run(project, "nativeStatus", "listNativeStatuses", undefined, (e) => (e.listNativeStatuses as NonNullable<TrackerExtensions["listNativeStatuses"]>)(project)),
     getNativeStatus: (project, id) => run(project, "nativeStatus", "getNativeStatus", undefined, (e) => (e.getNativeStatus as NonNullable<TrackerExtensions["getNativeStatus"]>)(id)),
     setNativeStatus(project, id, nameOrCategory) {

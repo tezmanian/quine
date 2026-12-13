@@ -42,6 +42,9 @@ const variantSchema = z.object({
   focus: z.string().default(""),
   runId: z.string().optional(),
   plan: variantPlanSchema,
+  /** Ticket-Typ-Vorschlag dieses Planers (gehört nicht zum Plan; der erste Vorschlag gewinnt) */
+  kind: z.string().optional(),
+  kindReason: z.string().optional(),
 });
 /** Eine gesammelte Variante: `variantId` wird bei der Freigabe zur Plan-ID */
 export type VariantRecord = z.infer<typeof variantSchema>;
@@ -157,6 +160,12 @@ export class PlanVariants {
     return (await this.load()).tasks[taskId];
   }
 
+  /** Erster Ticket-Typ-Vorschlag der gesammelten Varianten (nach Planer-Nummer), sonst leer */
+  async firstKind(taskId: Id): Promise<{ kind?: string; kindReason?: string }> {
+    const v = (await this.own(taskId))?.variants.find((x) => x.kind !== undefined);
+    return v?.kind === undefined ? {} : { kind: v.kind, ...(v.kindReason === undefined ? {} : { kindReason: v.kindReason }) };
+  }
+
   /** Gilt für plan-Jobs der Aufgabe der Variantenmodus? (mindestens zwei Planer oder eine laufende Runde) */
   async isCollecting(taskId: Id, projectId: Id): Promise<boolean> {
     const own = await this.own(taskId);
@@ -207,7 +216,7 @@ export class PlanVariants {
    * Der Plan eines Planers (gültig, vom Server geprüft) wird als Variante gespeichert. Idempotent je Planer (eine Wiederholung nach einem
    * zurückgenommenen Abschluss überschreibt nichts). Gibt `true` zurück, wenn die Runde damit vollständig ist.
    */
-  async complete(input: { taskId: Id; round: number; number: number; runId: Id; plan: VariantPlan }): Promise<boolean> {
+  async complete(input: { taskId: Id; round: number; number: number; runId: Id; plan: VariantPlan; kind?: string; kindReason?: string }): Promise<boolean> {
     return this.mutate((s) => {
       const t = s.tasks[input.taskId];
       if (t?.status !== "collecting" || t.round !== input.round) return false;
@@ -216,7 +225,7 @@ export class PlanVariants {
       t.queued = t.queued.filter((n) => n !== input.number);
       t.running = t.running.filter((n) => n !== input.number);
       if (!t.variants.some((v) => v.number === input.number)) {
-        t.variants.push({ variantId: uuidv7(this.deps.now().getTime()), number: input.number, agent: planner.agent, name: planner.name, focus: planner.focus, runId: input.runId, plan: input.plan });
+        t.variants.push({ variantId: uuidv7(this.deps.now().getTime()), number: input.number, agent: planner.agent, name: planner.name, focus: planner.focus, runId: input.runId, plan: input.plan, ...(input.kind === undefined ? {} : { kind: input.kind }), ...(input.kindReason === undefined ? {} : { kindReason: input.kindReason }) });
         t.variants.sort((a, b) => a.number - b.number);
       }
       return true;

@@ -162,6 +162,17 @@ describe("Typ und Status setzen", () => {
     await provider().setIssueType("acme/widgets#4", "bug");
     expect(seen.find((s) => s.method === "PATCH")?.body).toEqual({ type: "Bug" });
   });
+  it("getIssueType liest den Typ am Issue, null ohne Typ", async () => {
+    server.use(get("/issues/4", 200, { number: 4, type: { name: "Bug" } }), get("/issues/5", 200, { number: 5, type: null }), get("/issues/6", 200, { number: 6 }));
+    expect(await provider().getIssueType("acme/widgets#4")).toBe("Bug");
+    expect(await provider().getIssueType("acme/widgets#5")).toBeNull();
+    expect(await provider().getIssueType("acme/widgets#6")).toBeNull();
+  });
+  it("Typ-Name wird ohne Groß-/Kleinschreibung abgeglichen", async () => {
+    server.use(get("/issue-types", 200, types), send("patch", "/issues/4", 200));
+    await provider().setIssueType("acme/widgets#4", "TASK");
+    expect(seen.find((s) => s.method === "PATCH")?.body).toEqual({ type: "Task" });
+  });
   it("unbekannter Typ nennt die gültigen Namen", async () => {
     server.use(get("/issue-types", 200, types));
     await expect(provider().setIssueType("acme/widgets#4", "Epic")).rejects.toThrow(/gültig: Task, Bug/);

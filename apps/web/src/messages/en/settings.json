@@ -90,6 +90,10 @@
       "label": "Plan early, before dependencies are done",
       "description": "Off (default): Quine plans a task only when all dependencies are merged and no open blocker outside Quine is left waiting. On: Quine plans right away and only waits with the build. Consequence: the plan can become outdated if the predecessor is implemented differently than expected; Quine then recreates it as long as the build has not started."
     },
+    "tickets_setType": {
+      "label": "Set the ticket type if it is missing",
+      "description": "On: if a ticket has no type (e.g. Bug, Feature, Task), the planner determines it while planning and Quine sets it in the ticket system. An existing type is never overwritten. Off (default): Quine sets nothing."
+    },
     "decisions_record": {
       "label": "Record commitments as a decision",
       "description": "On: if there are rejection reasons or a note on approval, the agent is told in the build to record the operator's commitments as an addendum to a decision or as a new decision file in the repo. Off (default): nothing."
@@ -177,6 +181,10 @@
         "title": "Decisions",
         "description": "Record the operator's commitments in the repo (decision 0021, part B)."
       },
+      "tickets": {
+        "title": "Tickets",
+        "description": "What Quine sets on the ticket in the tracker itself: the type and the native status (e.g. GitHub: Todo, In progress, In review, Done)."
+      },
       "review": {
         "title": "Review by the agent",
         "description": "An agent reviews the pull request before a human sees it (decision 0022, part C)."
@@ -216,10 +224,6 @@
       "usage": {
         "title": "Costs",
         "description": "Display and summary of the costs per task (decision 0035). These are estimates at API prices; nothing is billed on a subscription."
-      },
-      "tickets": {
-        "title": "Ticket status",
-        "description": "Whether Quine syncs the native status of the ticket (e.g. GitHub: Todo, In progress, In review, Done) with the state of the task."
       },
       "planning": {
         "title": "Planning with reviewers",
