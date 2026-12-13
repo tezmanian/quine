@@ -113,6 +113,7 @@ export const SECTIONS: readonly SettingsSectionDef[] = [
   { id: "security", title: "Sicherheit", description: "Prüfung der Änderungen auf Secrets, bevor der Worker pusht (Entscheidung 0011)." },
   { id: "deps", title: "Abhängigkeiten", description: "Wann Quine eine Aufgabe plant, die auf andere Aufgaben oder Tickets wartet (Entscheidung 0020)." },
   { id: "decisions", title: "Entscheidungen", description: "Festlegungen des Betreibers im Repo festhalten (Entscheidung 0021, Baustein B)." },
+  { id: "tickets", title: "Tickets", description: "Was Quine am Ticket im Ticketsystem selbst setzt (z. B. den Typ)." },
   { id: "review", title: "Review durch den Agenten", description: "Ein Agent prüft den Pull Request, bevor ein Mensch ihn sieht (Entscheidung 0022, Baustein C)." },
   { id: "usage", title: "Kosten", description: "Anzeige und Zusammenfassung der Kosten je Aufgabe (Entscheidung 0035). Es sind Schätzungen zum API-Preis; im Abo wird nichts abgerechnet." },
   {
@@ -698,6 +699,16 @@ export const REGISTRY: readonly SettingDef[] = [
       "Aus (Standard): Quine plant eine Aufgabe erst, wenn alle Abhängigkeiten gemergt sind und kein offener Blocker außerhalb von Quine mehr wartet. An: Quine plant sofort und wartet nur mit dem Bau. Folge: Der Plan kann veralten, wenn der Vorgänger anders umgesetzt wird als gedacht; Quine erstellt ihn dann neu, solange der Bau noch nicht läuft.",
     section: "deps",
     messages: { bool: "deps.planEarly muss true oder false sein" },
+  }),
+  boolSetting({
+    key: "tickets.setType",
+    scope: "project",
+    default: false,
+    label: "Ticket-Typ setzen, wenn er fehlt",
+    description:
+      "An: Hat ein Ticket keinen Typ (z. B. Bug, Feature, Task), bestimmt der Planer ihn beim Planen und Quine setzt ihn im Ticketsystem. Ein vorhandener Typ wird nie überschrieben. Aus (Standard): Quine setzt nichts.",
+    section: "tickets",
+    messages: { bool: "tickets.setType muss true oder false sein" },
   }),
   boolSetting({
     key: "decisions.record",
@@ -1552,6 +1563,22 @@ export interface WorkerSettingsView {
   concurrencyUi: number | null;
   /** Meldung jünger als `WORKER_UNREACHABLE_MS` (vom Server berechnet) */
   reachable: boolean;
+}
+
+/**
+ * Wirksame Kapazität eines Workers, wie der Worker selbst rechnet: UI-Wert (auf `MAX_CONCURRENCY` begrenzt) vor Grundwert
+ * der Meldung (Umgebung/Datei/Standard, nicht begrenzt), bei alten Meldungen ohne Feld `DEFAULT_WORKER_CONCURRENCY`.
+ */
+export function effectiveWorkerCapacity(report: Pick<WorkerSettingsView, "concurrencyUi" | "effective">): number {
+  return workerCapacityInfo(report).value;
+}
+
+/** Wie `effectiveWorkerCapacity`, zusätzlich mit Quelle (`ui`, `env`, `file`, `default`) */
+export function workerCapacityInfo(report: Pick<WorkerSettingsView, "concurrencyUi" | "effective">): { value: number; source: string } {
+  if (report.concurrencyUi != null) return { value: Math.min(MAX_CONCURRENCY, Math.max(1, Math.floor(report.concurrencyUi))), source: "ui" };
+  const base = (report.effective as Partial<WorkerReport["effective"]> | undefined)?.[WORKER_CONCURRENCY_KEY];
+  if (base && Number.isFinite(base.value) && base.value >= 1) return { value: base.value, source: base.source };
+  return { value: DEFAULT_WORKER_CONCURRENCY, source: "default" };
 }
 
 /** Antwort von `GET /api/settings` (rein additiv erweitert um `registry` und `sections`) */

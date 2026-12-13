@@ -6,7 +6,7 @@ import type { Quine } from "./quine.js";
 import { isDependencySatisfied } from "./dependencies.js";
 import { isOutsideHours, nextOpen } from "./schedule.js";
 import { compareOrder } from "./scheduler.js";
-import { REGISTRY, type BoolSettingDef, type IntSettingDef } from "./settings.js";
+import { REGISTRY, effectiveWorkerCapacity, type BoolSettingDef, type IntSettingDef } from "./settings.js";
 import { isWaitingStatus, waitReasonOf, type AheadTask, type OpenDependency, type WaitReason, type WaitReasonInput, type WorkerSlots } from "./wait-reason.js";
 import { taskView as baseTaskView, taskViews as baseTaskViews } from "./views.js";
 
@@ -69,7 +69,7 @@ export function createReadModel(quine: Quine): {
     const workers: WorkerSlots[] = quine.settings.workerReports().map((w) => ({
       workerId: w.workerId,
       reachable: w.reachable,
-      capacity: w.effective["worker.concurrency"].value,
+      capacity: effectiveWorkerCapacity(w),
       jobs: w.jobs.map((j) => ({ taskId: j.taskId, runId: j.runId, kind: j.kind, prWork: j.kind === "review" || (j.kind === "build" && prWorkOf.get(j.taskId) === true) })),
     }));
     const projects = new Map<Id, Project | undefined>();
@@ -173,6 +173,8 @@ export function createReadModel(quine: Quine): {
       const assignment = quine.settings.assignmentOf(view.projectId);
       if (assignment.allowed.length > 0) view.workerAssignment = assignment;
       // Nachziehen (`merge.updateBranch`) läuft in `queued`/`running` weiter; der Hinweis bleibt bis zur grünen CI
+      const kind = await quine.ticketKinds.kindOf(view.id);
+      if (kind !== undefined) view.kind = kind;
       const stale = await quine.staleBranch.stateOf(view.id, view.status);
       if (stale) view.stale = stale;
       if (view.status !== "in-review") continue;
@@ -232,7 +234,7 @@ export function createReadModel(quine: Quine): {
     const entry = (v: (typeof views)[number]): QueueEntry => ({ taskId: v.id, projectId: v.projectId, title: v.title, status: v.status, priority: v.priority, createdAt: v.createdAt, ...(prWork.has(v.id) ? { prWork: true } : {}), ...(v.waitReason ? { waitReason: v.waitReason } : {}) });
     const order = (a: QueueEntry, b: QueueEntry): number => compareOrder({ tier: a.prWork ? 0 : 1, ...a }, { tier: b.prWork ? 0 : 1, ...b });
     return {
-      workers: quine.settings.workerReports().map((w) => ({ workerId: w.workerId, reachable: w.reachable, capacity: w.effective["worker.concurrency"].value, busy: w.jobs.length, jobs: w.jobs.map((j) => ({ taskId: j.taskId, runId: j.runId, kind: j.kind, startedAt: j.startedAt })) })),
+      workers: quine.settings.workerReports().map((w) => ({ workerId: w.workerId, reachable: w.reachable, capacity: effectiveWorkerCapacity(w), busy: w.jobs.length, jobs: w.jobs.map((j) => ({ taskId: j.taskId, runId: j.runId, kind: j.kind, startedAt: j.startedAt })) })),
       running: views.filter((v) => v.status === "running").map(entry).sort(order),
       waiting: views.filter((v) => isWaitingStatus(v.status)).map(entry).sort(order),
     };

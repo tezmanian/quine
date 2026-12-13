@@ -8,6 +8,7 @@
     "colSlots": "Slots",
     "colBusy": "Busy with",
     "slots": "{busy} of {capacity} busy",
+    "slotsShrinking": "{busy} of {capacity} busy (shrinking)",
     "idle": "idle",
     "unreachable": "unreachable",
     "running": "Running",

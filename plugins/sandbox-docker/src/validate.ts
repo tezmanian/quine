@@ -1,4 +1,4 @@
-import { statSync } from "node:fs";
+import { lstatSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, posix, resolve, sep } from "node:path";
 import { SandboxError } from "./errors.js";
 
@@ -42,6 +42,9 @@ export function validateImage(image: string): string {
   return image;
 }
 
+/** Repo-ID-Muster aus Entscheidung 0039; erlaubtes Mount-Ziel für weitere Repos ist genau `/workspace/<id>` */
+const REPO_MOUNT = /^\/workspace\/[a-z0-9-]{1,20}$/;
+
 const FORBIDDEN_CHARS = /[,"\u0000-\u001f]/;
 
 function isDockerSocket(path: string): boolean {
@@ -55,11 +58,21 @@ function within(root: string, path: string): boolean {
   return p === r || p.startsWith(r.endsWith(sep) ? r : r + sep);
 }
 
+function realRoot(root: string): string {
+  try {
+    return realpathSync(root);
+  } catch {
+    return root;
+  }
+}
+
 /**
  * Prüft die Mounts. Jeder Mount ist schreibgeschützt, außer sein Quellordner liegt unter einem der
  * `writableRoots`. Verboten: Quellen, die es nicht gibt (Docker würde sie sonst als root anlegen),
- * der Docker-Socket, Ziele außerhalb von `/` oder unter `/workspace`, Doppelte und Zeichen, mit denen
- * sich Optionen von `--mount` einschleusen ließen.
+ * der Docker-Socket, Ziele `/`, `/workspace` und alles unter `/workspace` außer `/workspace/<id>` (weitere Repos
+ * bei Projekten mit mehreren Repos, Entscheidung 0039; `<id>` passt auf `[a-z0-9-]{1,20}`), Doppelte und Zeichen,
+ * mit denen sich Optionen von `--mount` einschleusen ließen. Ein Repo-Mount muss beschreibbar sein, seine Quelle
+ * unter `writableRoots` liegen und darf kein Symlink sein (auch der reale Pfad muss unter den Roots liegen).
  */
 export function validateMounts(mounts: readonly MountInput[] | undefined, writableRoots: readonly string[]): MountInput[] {
   const seen = new Set<string>();
@@ -87,8 +100,26 @@ export function validateMounts(mounts: readonly MountInput[] | undefined, writab
       throw new SandboxError("invalid_input", `Mount: container muss ein absoluter, normalisierter Pfad sein: ${container.slice(0, 80)}`);
     }
     const t = container;
-    if (t === "/" || t === WORKSPACE_PATH || t.startsWith(`${WORKSPACE_PATH}/`)) {
+    const repoMount = REPO_MOUNT.test(t);
+    if (t === "/" || t === WORKSPACE_PATH || (t.startsWith(`${WORKSPACE_PATH}/`) && !repoMount)) {
       throw new SandboxError("invalid_input", `Mount: Ziel ${t} ist nicht erlaubt`);
+    }
+    if (repoMount) {
+      if (m.readOnly) throw new SandboxError("invalid_input", `Mount: Ziel ${t} (weiteres Repo) muss beschreibbar sein`);
+      if (!writableRoots.some((root) => within(root, host))) {
+        throw new SandboxError("invalid_input", `Mount: Quelle für ${t} liegt nicht unter writableMountRoots`);
+      }
+      let real: string;
+      try {
+        if (lstatSync(host).isSymbolicLink()) throw new SandboxError("invalid_input", `Mount: Quelle für ${t} darf kein Symlink sein`);
+        real = realpathSync(host);
+      } catch (error) {
+        if (error instanceof SandboxError) throw error;
+        throw new SandboxError("invalid_input", `Mount: Quelle existiert nicht: ${host.slice(0, 120)}`);
+      }
+      if (!writableRoots.some((root) => within(root, real) || within(realRoot(root), real))) {
+        throw new SandboxError("invalid_input", `Mount: realer Pfad der Quelle für ${t} liegt nicht unter writableMountRoots`);
+      }
     }
     if (seen.has(t)) throw new SandboxError("invalid_input", `Mount: Ziel ${t} doppelt`);
     seen.add(t);

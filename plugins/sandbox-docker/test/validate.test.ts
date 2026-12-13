@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { SandboxError } from "../src/errors.js";
@@ -126,6 +126,45 @@ describe("validateMounts", () => {
     const { cred } = sources();
     const mount = typeof make === "function" ? make(cred) : make;
     expect(() => validateMounts([mount as never], [])).toThrow(SandboxError);
+  });
+
+  describe("weitere Repos unter /workspace/<id>", () => {
+    const ok = ["/workspace/api", "/workspace/a-1", `/workspace/${"a".repeat(20)}`];
+    it.each(ok)("erlaubt: %s", (container) => {
+      const { dir, cred } = sources();
+      expect(validateMounts([{ host: cred, container, readOnly: false }], [dir])).toEqual([{ host: cred, container, readOnly: false }]);
+    });
+
+    const bad = ["/workspace", "/workspace/.git", "/workspace/Api", "/workspace/a_b", `/workspace/${"a".repeat(21)}`, "/workspace/a/b", "/workspace/../etc", "/workspace/a/", "/workspace/.x", "/workspace/"];
+    it.each(bad)("verboten: %s", (container) => {
+      const { dir, cred } = sources();
+      expect(() => validateMounts([{ host: cred, container, readOnly: false }], [dir])).toThrow(SandboxError);
+    });
+
+    it("schreibgeschützt, Quelle außerhalb der Roots, Symlink als Quelle", () => {
+      const { dir, cred } = sources();
+      expect(() => validateMounts([{ host: cred, container: "/workspace/api", readOnly: true }], [dir])).toThrow(/beschreibbar/);
+      expect(() => validateMounts([{ host: cred, container: "/workspace/api", readOnly: false }], [])).toThrow(/writableMountRoots/);
+      expect(() => validateMounts([{ host: cred, container: "/workspace/api", readOnly: false }], [join(dir, "anderswo")])).toThrow(/writableMountRoots/);
+      const link = join(dir, "link");
+      symlinkSync(cred, link);
+      expect(() => validateMounts([{ host: link, container: "/workspace/api", readOnly: false }], [dir])).toThrow(/Symlink/);
+    });
+
+    it("Pfad über einen Symlink-Ordner hinaus der Roots wird abgelehnt", () => {
+      const { dir, cred } = sources();
+      const root = join(dir, "root");
+      mkdirSync(root);
+      symlinkSync(dir, join(root, "aus"));
+      expect(() => validateMounts([{ host: join(root, "aus", "cred"), container: "/workspace/api", readOnly: false }], [root])).toThrow(/realer Pfad/);
+      expect(cred).toBeTruthy();
+    });
+
+    it("doppeltes Ziel", () => {
+      const { dir, cred } = sources();
+      const m = { host: cred, container: "/workspace/api", readOnly: false };
+      expect(() => validateMounts([m, m], [dir])).toThrow(/doppelt/);
+    });
   });
 
   it("doppeltes Ziel", () => {
