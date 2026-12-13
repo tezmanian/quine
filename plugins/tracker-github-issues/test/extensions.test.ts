@@ -184,3 +184,15 @@ describe("Typ und Status setzen", () => {
     expect(e).toMatchObject({ status: 422 });
   });
 });
+
+describe("getMilestone", () => {
+  it("liefert den Titel des Meilensteins", async () => {
+    server.use(get("/issues/1", 200, { id: 1, number: 1, milestone: { title: "v1.2", number: 3 } }));
+    expect(await provider().getMilestone("acme/widgets#1")).toBe("v1.2");
+  });
+  it("ohne Meilenstein oder unbekanntes Issue: undefined", async () => {
+    server.use(get("/issues/2", 200, { id: 2, number: 2, milestone: null }), get("/issues/3", 404, { message: "Not Found" }));
+    expect(await provider().getMilestone("acme/widgets#2")).toBeUndefined();
+    expect(await provider().getMilestone("acme/widgets#3")).toBeUndefined();
+  });
+});

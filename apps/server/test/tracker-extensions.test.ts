@@ -48,6 +48,9 @@ function fakeProvider(over: Record<string, unknown> = {}) {
     async listNativeStatuses() {
       return [{ name: "Done", category: "done" }];
     },
+    async getMilestone() {
+      return "v1";
+    },
     async setNativeStatus(i: string, n: string) {
       calls.push(`status ${i} ${n}`);
     },
@@ -57,10 +60,12 @@ function fakeProvider(over: Record<string, unknown> = {}) {
 }
 
 describe("Type-Guard", () => {
-  it("alle Methoden", () => {
+  it("alle Methoden", async () => {
     const ext = trackerExtensions(fakeProvider());
     expect(ext).toBeDefined();
-    expect(Object.keys(ext ?? {}).sort()).toEqual(["addBlocker", "addSubIssue", "capabilities", "createIssue", "listIssueTypes", "listNativeStatuses", "setIssueType", "setNativeStatus"]);
+    expect(Object.keys(ext ?? {}).sort()).toEqual(["addBlocker", "addSubIssue", "capabilities", "createIssue", "getMilestone", "listIssueTypes", "listNativeStatuses", "setIssueType", "setNativeStatus"]);
+    expect(await ext?.getMilestone?.("a/b#1")).toBe("v1");
+    expect(await trackerExtensions({ async getMilestone() { return undefined; } })?.getMilestone?.("x")).toBeUndefined();
   });
   it("einzelne Methode, an den Provider gebunden", async () => {
     class P {

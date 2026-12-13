@@ -53,9 +53,11 @@ export interface TrackerExtensions {
   setIssueType?(externalId: string, name: string): Promise<void>;
   listNativeStatuses?(project: string): Promise<NamedItem[]>;
   setNativeStatus?(externalId: string, nameOrCategory: string): Promise<void>;
+  /** Titel des Meilensteins eines Tickets (Folge-Tickets erben ihn); `undefined` = keiner. Nur lesend, daher ohne Fähigkeit und Audit. */
+  getMilestone?(externalId: string): Promise<string | undefined>;
 }
 
-const METHODS = ["capabilities", "createIssue", "addSubIssue", "addBlocker", "listIssueTypes", "setIssueType", "listNativeStatuses", "setNativeStatus"] as const;
+const METHODS = ["capabilities", "createIssue", "addSubIssue", "addBlocker", "listIssueTypes", "setIssueType", "listNativeStatuses", "setNativeStatus", "getMilestone"] as const;
 type MethodName = (typeof METHODS)[number];
 
 /** Type-Guard für eine einzelne Zusatzmethode */
