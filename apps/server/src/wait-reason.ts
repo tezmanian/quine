@@ -29,7 +29,7 @@ export interface AheadTask {
   prWork: boolean;
 }
 
-/** Ein Worker mit Kapazität und laufenden Jobs (aus der Meldung, bis zu einer Minute alt) */
+/** Ein Worker mit Kapazität und laufenden Jobs (aus der Meldung; nur eine frische Meldung zählt für die Reserve, siehe `RESERVE_REPORT_FRESH_MS`) */
 export interface WorkerSlots {
   workerId: string;
   reachable: boolean;

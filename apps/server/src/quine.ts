@@ -12,6 +12,8 @@ import { ApiError } from "./errors.js";
 import { CredentialService, LOCAL_PROVIDER, type CredentialDeps } from "./credentials.js";
 
 const LOCAL_PLUGIN = "@quine/plugin-auth-local";
+/** Älter als das darf eine Belegungsmeldung nicht sein, damit die Reserve für Nacharbeit sie berücksichtigt (sonst keine Reserve-Prüfung) */
+export const RESERVE_REPORT_FRESH_MS = 15_000;
 import { AutoMerge } from "./auto-merge.js";
 import { BranchNames } from "./branch-names.js";
 import { StaleBranch } from "./stale-branch.js";
@@ -867,7 +869,8 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   scheduler.setPrWork(async (taskId) => (await ci.pendingFor(taskId)) !== undefined);
   scheduler.setReserve(
     (workerId) => {
-      const report = workerId === undefined ? undefined : settings.workerReports().find((w) => w.workerId === workerId && w.reachable);
+      // Nur eine frische Meldung zählt: eine ältere zeigt Kapazität/Belegung von früher und würde einen Worker aussperren, der Platz hat
+      const report = workerId === undefined ? undefined : settings.workerReports().find((w) => w.workerId === workerId && w.reachable && now().getTime() - Date.parse(w.reportedAt) < RESERVE_REPORT_FRESH_MS);
       return report ? { capacity: report.effective["worker.concurrency"].value, busy: report.jobs.length } : undefined;
     },
     (projectId) => (reserveDef ? settings.resolve(reserveDef, projectId).value : 0),

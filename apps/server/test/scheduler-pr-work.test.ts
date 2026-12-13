@@ -121,3 +121,26 @@ describe("Scheduler: reservierter Platz", () => {
     expect(sorted).toEqual([t(0, 1, "z"), t(0, 3, "a"), t(0, 3, "b"), t(1, 0, "a")]);
   });
 });
+
+describe("Scheduler: Reserve nur mit frischer Belegungsmeldung", () => {
+  it("eine veraltete Meldung sperrt keinen Job, eine frische schon", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const h = await setup();
+      const p = await h.project({ maxParallelRuns: 5 });
+      await mk(h, p.id, "plan", "planning", 0);
+      h.quine.scheduler.setPrWork(() => false);
+      expect((await h.api("PATCH", "/api/settings", { "scheduler.reserveForPrWork": 1 })).status).toBe(200);
+      const effective = { "worker.concurrency": { value: 2, source: "env" }, "agent.timeoutMs": { value: 7_200_000, source: "default" } };
+      const job = { jobId: "j1", runId: "r1", taskId: "t-fremd", kind: "build", startedAt: new Date().toISOString() };
+      await h.quine.settings.report({ workerId: "w1", effective: effective as never, jobs: [job] as never });
+      // frisch: ein Platz belegt, einer reserviert → Planung wartet
+      expect(await h.quine.scheduler.pickNext(h.quine.storage, KINDS, { id: "w1" })).toBeUndefined();
+      // Meldung wird zu alt (Worker hat inzwischen Platz geschaffen): keine Reserve-Prüfung
+      vi.setSystemTime(Date.now() + 30_000);
+      expect((await h.quine.scheduler.pickNext(h.quine.storage, KINDS, { id: "w1" }))?.task.title).toBe("plan");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
