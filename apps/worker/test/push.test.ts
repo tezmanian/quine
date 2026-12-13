@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { AgentEvent, AgentTask, Run, Workspace } from "@quine/plugin-sdk";
@@ -901,7 +901,7 @@ describe("commitAndPush: genau ein Merge-Commit mit dem Ziel-Branch (Entscheidun
     targetSha: string;
   }
   /** Branch `quine/t1` mit einem Commit (Konfliktdatei `konflikt.txt`, neue Datei), `main` ist inzwischen weiter (gleiche Datei geändert). */
-  function setup(): Setup {
+  function setup(mainFiles: Record<string, string> = {}): Setup {
     const remote = makeRemote();
     const seed = join(tempDir("quine-merge-seed-"), "seed");
     git(".", "clone", "--quiet", remote, seed);
@@ -920,6 +920,7 @@ describe("commitAndPush: genau ein Merge-Commit mit dem Ziel-Branch (Entscheidun
     const startSha = git(dir, "rev-parse", "HEAD").trim();
     write(seed, "konflikt.txt", "a\nMAIN\nc\n");
     write(seed, "haupt.txt", "haupt\n");
+    for (const [name, content] of Object.entries(mainFiles)) write(seed, name, content);
     git(seed, "add", ".");
     git(seed, "commit", "--quiet", "-m", "Haupt");
     git(seed, "push", "--quiet", "origin", "main");
@@ -944,13 +945,17 @@ describe("commitAndPush: genau ein Merge-Commit mit dem Ziel-Branch (Entscheidun
       ...over,
     });
   /** Merge mit Konflikt, aufgelöst mit `resolution`, als Merge-Commit (Eltern: startSha, targetSha) */
-  function mergeWith(s: Setup, resolution: string): string {
+  function mergeWith(s: Setup, resolution: string, extra: Record<string, string | null> = {}): string {
     try {
       git(s.dir, "merge", "--no-ff", "--no-commit", s.targetSha);
     } catch {
       // Konflikt erwartet
     }
     write(s.dir, "konflikt.txt", resolution);
+    for (const [name, content] of Object.entries(extra)) {
+      if (content === null) rmSync(join(s.dir, name), { force: true });
+      else write(s.dir, name, content);
+    }
     git(s.dir, "add", "-A");
     git(s.dir, "commit", "--quiet", "--no-edit");
     return git(s.dir, "rev-parse", "HEAD").trim();
@@ -964,6 +969,36 @@ describe("commitAndPush: genau ein Merge-Commit mit dem Ziel-Branch (Entscheidun
     expect(git(s.remote, "rev-parse", "refs/heads/quine/t1").trim()).toBe(merge);
     expect(git(s.remote, "rev-list", "--parents", "-n", "1", merge).trim()).toBe(`${merge} ${s.startSha} ${s.targetSha}`);
     expect([...(result.files ?? [])].sort()).toEqual(["haupt.txt", "konflikt.txt"]);
+  });
+
+  describe(".quine/ im Merge", () => {
+    const LEARN = { ".quine/learnings.md": "- Regel\n" };
+    it("main bringt .quine/learnings.md unverändert mit: Push erlaubt, Datei nicht in der Dateiliste", async () => {
+      const s = setup(LEARN);
+      const merge = mergeWith(s, "a\nx\nc\n");
+      const result = await push(s);
+      expect(result.commit).toBe(merge);
+      expect(git(s.remote, "rev-parse", "refs/heads/quine/t1").trim()).toBe(merge);
+      expect([...(result.files ?? [])].some((f) => f.startsWith(".quine"))).toBe(false);
+    });
+
+    it.each([
+      ["Agent ändert die mitgebrachte Datei", { ".quine/learnings.md": "- eigene Regel\n" }],
+      ["Agent legt eine neue Datei unter .quine/ an", { ".quine/neu.md": "neu\n" }],
+      ["Agent legt eine Datei mit abweichender Schreibweise an", { ".QUINE/neu.md": "neu\n" }],
+      ["Agent löscht die mitgebrachte Datei", { ".quine/learnings.md": null }],
+    ] as [string, Record<string, string | null>][])("%s: kein Push", async (_name, extra) => {
+      const s = setup(LEARN);
+      mergeWith(s, "a\nx\nc\n", extra);
+      await expect(push(s)).rejects.toThrow(/\.quine\//);
+      expect(git(s.remote, "branch", "--list", "quine/t1").trim()).toBe("");
+    });
+
+    it("mitgebrachte .quine/-Datei mit Secret: weiter kein Push", async () => {
+      const s = setup({ ".quine/learnings.md": `key=${KNOWN}\n` });
+      mergeWith(s, "a\nx\nc\n");
+      await expect(push(s, { secrets: [{ name: "TEST_SECRET", values: [KNOWN] }] })).rejects.toThrow(/Secret \(TEST_SECRET\)/);
+    });
   });
 
   it("derselbe Merge ohne allowedMerge: weiter abgelehnt", async () => {
