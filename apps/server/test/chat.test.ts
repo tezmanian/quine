@@ -456,13 +456,38 @@ describe("Fehler gehen bis zum Dienst; Ereignis gilt erst nach Erfolg als verarb
     // 2. Verknüpfung scheitert nach dem Anlegen der Aufgabe
     const event2 = { ...event, id: "retry2", ref: `${CHANNEL}:9`, text: "@quine Zweites Feature" };
     const link = vi.spyOn(depsOf(e).store, "link").mockRejectedValueOnce(new Error("link"));
-    await expect(chatState().handler!(event2)).rejects.toThrow("link");
+    await chatState().handler!(event2); // wirft nicht: nach der Anlage keine Wiederholung
     link.mockRestore();
     expect(await tasksOf(e)).toHaveLength(2);
     await chatState().handler!(event2);
     expect(await tasksOf(e)).toHaveLength(2);
     expect(trackerState().calls.filter((c) => c["method"] === "createIssue")).toHaveLength(2);
     expect(trackerState().issues).toHaveLength(2);
+  });
+
+  it("scheitert das Speichern des Fortschritts (setProgress), entsteht nie ein zweites Ticket oder eine zweite Aufgabe", async () => {
+    const e = await chatSetup({ trackerWithCreateIssue: true, project: trackerProject });
+    await e.enable();
+    await e.bind(e.bob);
+    const event = { service: "telegram", id: "prog1", channel: CHANNEL, direct: false, sender: { id: e.bob.chat, name: "Bob", bot: false }, text: "@quine Drittes Feature", ref: `${CHANNEL}:10` };
+    const progress = vi.spyOn(depsOf(e).store, "setProgress").mockRejectedValue(new Error("disk"));
+    const link = vi.spyOn(depsOf(e).store, "link").mockRejectedValueOnce(new Error("link"));
+    await chatState().handler!(event); // wirft nicht
+    progress.mockRestore();
+    link.mockRestore();
+    await chatState().handler!(event);
+    expect(await tasksOf(e)).toHaveLength(1);
+    expect(trackerState().calls.filter((c) => c["method"] === "createIssue")).toHaveLength(1);
+    // Anlage der Aufgabe scheitert, nachdem das Ticket entstand und der Fortschritt nicht gespeichert wurde: nicht wiederholen
+    const event2 = { ...event, id: "prog2", ref: `${CHANNEL}:11`, text: "@quine Viertes Feature" };
+    const p2 = vi.spyOn(depsOf(e).store, "setProgress").mockRejectedValue(new Error("disk"));
+    const uow = vi.spyOn(depsOf(e).uow, "run").mockRejectedValueOnce(new Error("uow"));
+    await chatState().handler!(event2);
+    p2.mockRestore();
+    uow.mockRestore();
+    await chatState().handler!(event2);
+    expect(trackerState().calls.filter((c) => c["method"] === "createIssue")).toHaveLength(2);
+    expect(await tasksOf(e)).toHaveLength(1);
   });
 });
 

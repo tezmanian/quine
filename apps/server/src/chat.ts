@@ -257,6 +257,7 @@ export class ChatService {
     let task = progress.taskId === undefined ? undefined : await this.deps.getTask(progress.taskId);
     let source: Task["source"] = progress.ticket === undefined ? { kind: "chat" } : { kind: "tracker", externalId: progress.ticket.externalId, url: progress.ticket.url };
     const tracker = this.deps.tracker(project);
+    let ticketUnsaved = false; // Ticket existiert, aber der Fortschritt ließ sich nicht speichern: eine Wiederholung würde ein zweites Ticket anlegen
     if (task === undefined && progress.ticket === undefined && tracker !== undefined) {
       try {
         // Nur ein Tracker, der `createIssue` nachweislich nicht anbietet, führt zu einer Aufgabe ohne Ticket; scheitert die Probe, ist das ein Ticket-Fehler.
@@ -271,7 +272,7 @@ export class ChatService {
           const outcome = await audited.createIssue(tracker.project, { title, body: `${body}\n\n_Angelegt aus dem Chat._` });
           if (outcome.status === "ok") {
             source = { kind: "tracker", externalId: outcome.value.externalId, url: outcome.value.url };
-            await this.remember(key, { ticket: { externalId: outcome.value.externalId, url: outcome.value.url } });
+            ticketUnsaved = !(await this.remember(key, { ticket: { externalId: outcome.value.externalId, url: outcome.value.url } }));
           }
         }
       } catch (error) {
@@ -287,6 +288,7 @@ export class ChatService {
       } catch (error) {
         await this.audit(actor, { ...base, projectId: project.id, result: "failed", code: "create_failed", detail });
         await this.say(provider, ev.ref, "Die Aufgabe konnte nicht angelegt werden.");
+        if (ticketUnsaved) return; // nicht wiederholen lassen: sonst entstünde ein zweites Ticket
         throw error; // der Dienst liefert das Ereignis noch einmal; ein schon angelegtes Ticket wird dann wiederverwendet
       }
       await this.remember(key, { taskId: task.id });
@@ -294,7 +296,11 @@ export class ChatService {
       source = task.source;
     }
     const ticket = source.kind === "tracker" ? source.url : undefined;
-    await this.deps.store.link(ev.service, ev.ref, task.id, { service: ev.service, channel: ev.channel, direct: ev.direct, root: ev.ref });
+    try {
+      await this.deps.store.link(ev.service, ev.ref, task.id, { service: ev.service, channel: ev.channel, direct: ev.direct, root: ev.ref });
+    } catch (error) {
+      this.deps.reportError(error, "chat"); // nach der Anlage nicht werfen: eine Wiederholung legte sonst eine zweite Aufgabe an
+    }
     await this.audit(actor, { action: "chat.task.create", projectId: project.id, target: { type: "task", id: task.id }, result: "ok", detail: ticket === undefined ? detail : `${detail}; Ticket ${source.externalId ?? ""}` });
     const lines = [`Aufgabe angelegt: ${title}`, `${this.deps.webPublicUrl}/tasks/${task.id}`];
     if (ticket !== undefined) lines.push(`Ticket: ${ticket}`);
@@ -443,11 +449,13 @@ export class ChatService {
   }
 
   /** Hält den Fortschritt eines Ereignisses fest; ein Fehler dabei bricht nichts ab (es ist dann nur eine Wiederholung nicht mehr sicher). */
-  private async remember(key: string, part: ChatProgress): Promise<void> {
+  private async remember(key: string, part: ChatProgress): Promise<boolean> {
     try {
       await this.deps.store.setProgress(key, part);
+      return true;
     } catch (error) {
       this.deps.reportError(error, "chat");
+      return false;
     }
   }
 
