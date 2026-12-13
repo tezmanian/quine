@@ -74,7 +74,11 @@ export type TaskView = Task & {
   /** `ci`: letzter bekannter CI-Zustand des PR; fehlt, solange der Server ihn nicht liefert */
   pullRequest?: { number: number; url: string; ci?: "running" | "failed" | "passed" };
   /** PR-Gruppe (Entscheidung 0039): ein Pull Request je Repo; fehlt, bis der Server sie liefert (Baustein B/C), und bei älteren Servern */
-  prGroup?: { repo: string; number: number; url: string; ci?: "running" | "failed" | "passed"; merged?: boolean }[];
+  prGroup?: PrGroupMember[];
+  /** Status der PR-Gruppe (nur mit `prGroup`); fehlt bei älteren Servern */
+  prGroupStatus?: PrGroupStatus;
+  /** Grund des Stopps (nur bei `stopped`) */
+  prGroupReason?: string;
   /** Start des laufenden Laufs (ISO); fehlt, wenn kein Lauf läuft */
   runningSince?: string;
   /** Auto-Merge (Entscheidung 0030): warum der PR in der Prüfung (noch) nicht automatisch gemergt wird; fehlt ohne Grund und bei älteren Servern */
@@ -612,6 +616,7 @@ export type UiActionName =
   | "requestChanges"
   | "mergePullRequest"
   | "manageProjects"
+  | "manageRepos"
   | "manageMembers"
   | "configurePlugins"
   | "saveSettings"
@@ -1191,4 +1196,49 @@ export interface FollowUpView {
   ticket?: { externalId: string; url: string };
   /** Nur Anzeigehinweis; durchgesetzt wird serverseitig */
   canDecide?: boolean;
+}
+
+export type PrGroupStatus = "open" | "merging" | "stopped" | "merged";
+
+/**
+ * Ein Pull Request der Gruppe. `ci` und `review` fehlen, wenn der Server den Stand nicht kennt (in der Board-Liste immer, sonst nur der
+ * gespeicherte Stand): fehlend heißt „unbekannt“, nie „grün“. `review`: `done` = Review-Ergebnis für den Kopf liegt vor, `pending` = noch nicht geprüft.
+ */
+export interface PrGroupMember {
+  repo: string;
+  number: number;
+  url: string;
+  ci?: "running" | "failed" | "passed";
+  review?: "done" | "pending";
+  merged?: boolean;
+  mergeOrder?: number;
+  main?: boolean;
+}
+
+/** Ein weiteres Repo eines Projekts (`GET/PUT /api/projects/:id/repos`, Entscheidung 0039); das Haupt-Repo bleibt `Project.repoUrl` */
+export interface ProjectRepo {
+  id: string;
+  repoUrl: string;
+  scmPlugin: string;
+  base: string;
+  description: string;
+  setupCommand: string;
+  checks: { command: string };
+  mergeOrder: number;
+}
+
+/** Antwort von `GET/PUT /api/projects/:id/repos` */
+export interface ProjectRepos {
+  projectId: string;
+  mainRepoId: string;
+  repos: ProjectRepo[];
+  limit: number;
+}
+
+/** Ergebnis des Verbindungstests je Repo (`POST /api/projects/:id/repos/check`); nie mit Zugangsdaten */
+export interface RepoCheckResult {
+  id: string;
+  ok: boolean;
+  code: "ok" | "plugin_missing" | "invalid_url" | "host_not_allowed" | "unreachable" | "base_missing" | "timeout";
+  text: string;
 }

@@ -62,6 +62,7 @@ import { SecretsVault } from "./secrets-vault.js";
 import { McpStore } from "./mcp-servers.js";
 import { ReposStore } from "./project-repos.js";
 import { PrGroupStore } from "./pr-groups.js";
+import { checkRepoConnection, type GitRunner, type RepoCheckInput, type RepoCheckResult } from "./repo-check.js";
 import { McpRuns, McpTests } from "./mcp-runs.js";
 import { quineHostsOf } from "./mcp-network.js";
 import { NotificationStore } from "./notification-store.js";
@@ -115,6 +116,10 @@ export interface QuineOptions {
   consoleOut?: (text: string) => void;
   /** Nur für Tests: andere scrypt-Parameter bzw. -Funktion für lokale Passwörter (schnellere Läufe, Zähler) */
   credentialOptions?: Pick<CredentialDeps, "params" | "scrypt">;
+  /** Nur für Tests: anderes Git für den Verbindungstest der Repos */
+  repoCheckGit?: GitRunner;
+  /** Nur für Tests: anderes Zeitlimit des Verbindungstests (ms) */
+  repoCheckTimeoutMs?: number;
 }
 
 /** Alles, was der laufende Server braucht, verdrahtet. */
@@ -242,6 +247,8 @@ export interface Quine {
   changes: ReviewChanges;
   /** PR-Gruppen je Aufgabe (Entscheidung 0039, Baustein B): `<dataDir>/projects/<id>/pr-groups.json` */
   prGroups: PrGroupStore;
+  /** Verbindungstest eines Repos (Entscheidung 0039, Baustein C): rein lesend, nie mit Zugangsdaten in der Antwort */
+  checkRepo: (repo: RepoCheckInput) => Promise<RepoCheckResult>;
   /** Build-Commit dieses Servers (`QUINE_BUILD_SHA` oder `git rev-parse`), beim Start berechnet; `undefined` = unbekannt */
   buildSha: string | undefined;
   /** Hinweis auf neue Version (Vergleich mit main des Quine-Repos, höchstens alle 15 min) */
@@ -1031,6 +1038,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     planVariants,
     autoMerge,
     prGroups,
+    checkRepo: (repo) => checkRepoConnection({ scmFor: (name) => scm.get(name), checkRepo: (plugin, url) => scm.checkRepo(plugin, url), ...(options.repoCheckGit ? { git: options.repoCheckGit } : {}), ...(options.repoCheckTimeoutMs ? { timeoutMs: options.repoCheckTimeoutMs } : {}) }, repo),
     quality,
     changes: new ReviewChanges({ storage: uow.read, scm, reviewAgent, patches, autoMerge, group: (task) => prGroups.refs(task), mergedRepos: async (task) => new Set((await prGroups.get(task))?.merged.map((m) => m.repoId) ?? []), mergeHooks: pullRequests.groupHooks(), log }),
     staleBranch,
