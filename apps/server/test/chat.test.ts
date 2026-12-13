@@ -25,6 +25,13 @@ const planResult = { plan: { summary: "Mach es", steps: ["a", "b"], files: ["src
 /** Verweis der letzten Plan-Nachricht des Servers (Antworten darauf gelten für diesen Plan) */
 const planMessage = (): string => `bot-${chatState().sent.findLastIndex((s) => s.text.includes("wartet auf Freigabe")) + 1}`;
 
+/** Wartet, bis die Plan-Nachricht gesendet und dem Plan zugeordnet ist (die Zuordnung folgt dem Senden) */
+async function planMessageLinked(e: ChatEnv): Promise<string> {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Test greift auf interne Abhängigkeiten zu
+  await vi.waitFor(async () => expect(await (e.h.quine.chat as any).deps.store.planOf("telegram", planMessage())).toBeDefined());
+  return planMessage();
+}
+
 /** Eine Aufgabe, von bob (member) im freigeschalteten Kanal angelegt */
 async function created(e: ChatEnv, who: { chat: string } = e.bob): Promise<{ task: Task; ref: string }> {
   const msg = await e.say(who, "@quine Baue eine Suche\nMit Filtern");
@@ -296,7 +303,7 @@ describe("Thread: Antworten und Entscheidungen", () => {
     expect(last()?.text).toContain("Mach es");
     expect(last()?.text).toContain(`/tasks/${task.id}`);
     expect(last()?.text).not.toContain("src/a.ts"); // keine Dateilisten, Diffs oder Logs
-    const pm = planMessage();
+    const pm = await planMessageLinked(e);
     expect(ref).not.toBe(pm);
     await e.say(e.bob, "freigeben", { replyTo: pm });
     expect((await e.h.getTask(task.id)).status).toBe("awaiting-approval");
@@ -316,8 +323,8 @@ describe("Thread: Antworten und Entscheidungen", () => {
     const { task, ref } = await created(e);
     await plan(e.h, planResult);
     await vi.waitFor(async () => expect((await e.h.getTask(task.id)).status).toBe("awaiting-approval"));
-    const pm = planMessage();
-    await e.say(e.dave, "ablehnen", { replyTo: pm });
+    const pm = await planMessageLinked(e);
+    await e.say(e.dave, "ablehnen",{ replyTo: pm });
     expect(last()?.text).toContain("mit Grund");
     expect((await e.h.getTask(task.id)).status).toBe("awaiting-approval");
     expect((await audit(e, "chat.plan.reject")).find((a) => a.result === "denied")).toMatchObject({ code: "reason_missing" });
@@ -337,7 +344,7 @@ describe("Thread: Antworten und Entscheidungen", () => {
     const { task } = await created(e);
     await plan(e.h, planResult);
     await vi.waitFor(() => expect(last()?.buttons).toEqual([{ id: "approve", label: "Freigeben" }, { id: "reject", label: "Ablehnen" }]));
-    const buttonRef = `bot-${chatState().sent.length}`;
+    const buttonRef = await planMessageLinked(e);
     await e.say(e.dave, "", { button: "reject", ref: buttonRef, replyTo: undefined });
     expect((await e.h.getTask(task.id)).status).toBe("awaiting-approval");
     await e.say(e.dave, "", { button: "approve", ref: buttonRef });
