@@ -355,6 +355,47 @@ describe("Ansicht der PR-Gruppe (Baustein C)", () => {
     expect(p.id).toBeTruthy();
   });
 
+  type Mutable = { mutate(fn: (s: { tasks: Record<string, Record<string, unknown>>; results: Record<string, unknown> }) => void): Promise<void> };
+
+  it("CI je Mitglied: roter Kopf und offener CI-Fix zeigen failed, ein repariertes Mitglied nicht", async () => {
+    const { h, t } = await open();
+    type CiTask = { redHeads: Record<string, string[]>; handledCommits: Record<string, unknown>; pendingFix?: unknown };
+    const ci = h.quine.ci as unknown as Mutable;
+    const ciOf = (s: { tasks: Record<string, Record<string, unknown>> }): CiTask => (s.tasks[t.id] ??= { handledCommits: {}, fixAttempts: 0, fixRuns: 0, conflictHeads: {}, redHeads: {} }) as unknown as CiTask;
+    // Roter Kopf des Repos `api` (Schlüssel mit Repo-Präfix); `repo` bleibt unbekannt
+    await ci.mutate((s) => {
+      ciOf(s).redHeads[`api:${SHA2}`] = ["job-20"];
+    });
+    let v = (await h.api<View>("GET", `/api/tasks/${t.id}`)).json;
+    expect(v.prGroup?.map((m) => `${m.repo}:${m.ci}`)).toEqual(["repo:undefined", "api:failed"]);
+    // Repariert: nicht mehr rot
+    await ci.mutate((s) => {
+      ciOf(s).handledCommits[`api:${SHA2}`] = { state: "repaired" };
+    });
+    v = (await h.api<View>("GET", `/api/tasks/${t.id}`)).json;
+    expect(v.prGroup?.map((m) => m.ci)).toEqual([undefined, undefined]);
+    // Anstehender CI-Fix für `repo`
+    await ci.mutate((s) => {
+      ciOf(s).pendingFix = { kind: "ci", repoId: "repo", headSha: SHA1, attempt: 1 };
+    });
+    v = (await h.api<View>("GET", `/api/tasks/${t.id}`)).json;
+    expect(v.prGroup?.map((m) => `${m.repo}:${m.ci}`)).toEqual(["repo:failed", "api:undefined"]);
+  });
+
+  it("Review je Mitglied: pending ohne Ergebnis, done mit Ergebnis für den Kopf (auch als Mitglied eines gemeinsamen Reviews)", async () => {
+    const { h, t } = await open({ "review.agent": "advise" });
+    let v = (await h.api<View>("GET", `/api/tasks/${t.id}`)).json;
+    expect(v.prGroup?.map((m) => m.review)).toEqual(["pending", "pending"]);
+    await (h.quine.reviewAgent as unknown as Mutable).mutate((s) => {
+      s.results["run-x"] = { taskId: t.id, commit: SHA1, at: new Date().toISOString(), findings: [], members: [{ repoId: "repo", headSha: SHA1 }, { repoId: "api", headSha: SHA2 }] };
+    });
+    v = (await h.api<View>("GET", `/api/tasks/${t.id}`)).json;
+    expect(v.prGroup?.map((m) => m.review)).toEqual(["done", "done"]);
+    // Die Board-Liste liest keinen CI- und Review-Stand
+    const list = (await h.api<View[]>("GET", "/api/tasks")).json;
+    expect(list.find((x) => (x as { id?: string }).id === t.id)?.prGroup?.every((m) => m.review === undefined && m.ci === undefined)).toBe(true);
+  });
+
   it("Ein-Repo-Projekt: kein prGroup", async () => {
     const h = await setup();
     const p = await h.project();
