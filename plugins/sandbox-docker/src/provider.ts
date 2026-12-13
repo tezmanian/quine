@@ -291,6 +291,9 @@ export class DockerSandboxProvider implements SandboxProvider {
     return [...ids].sort();
   }
 
+  /** Auskunft für den Worker: Mounts nach `/workspace/<id>` (weitere Repos) sind erlaubt, siehe `validateMounts` */
+  readonly capabilities = { multiRepoMounts: true } as const;
+
   /** Zahl der laufenden Sandbox-Container dieser Quine-Installation (Label `quine.managed`); `undefined`, wenn Docker nicht antwortet. Wirft nie. */
   async containerCount(): Promise<number | undefined> {
     try {
