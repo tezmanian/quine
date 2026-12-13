@@ -401,6 +401,15 @@
         "auto": "Automatisch (klein nachbessern, sonst neuer Plan)"
       }
     },
+    "review_followUps": {
+      "label": "Offene Review-Befunde als Folge-Ticket",
+      "description": "Nach dem Merge sammelt Quine die offenen Befunde des letzten Reviews (wichtige und geringe außerhalb des Plans) und schreibt sie als Abschnitt „Offene Befunde“ ins Ticket. Aus (Standard): nichts. Vorschlagen: Quine hält einen Entwurf bereit, den Berechtigte in der Web-UI mit einem Klick als Ticket anlegen oder verwerfen. Anlegen: Quine legt das Ticket sofort an, mit dem Label quine:vorschlag, nie mit quine (es beginnt also nichts automatisch). Anlegen braucht einen Tracker, der Tickets anlegen kann; sonst bleibt es bei einem Vorschlag. Höchstens ein Folge-Ticket je Aufgabe.",
+      "options": {
+        "off": "Aus",
+        "suggest": "Vorschlagen",
+        "create": "Anlegen"
+      }
+    },
     "charCount": "{count} von {max} Zeichen",
     "merge_auto": {
       "label": "Automatisch mergen",

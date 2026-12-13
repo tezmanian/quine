@@ -16,6 +16,22 @@
       "uptime": "Waiting for uptime window"
     }
   },
+  "followUp": {
+    "title": "Suggested follow-up ticket",
+    "status": {
+      "draft": "Review findings remained open after the merge. Quine suggests a ticket for them (without the label quine, so nothing starts automatically).",
+      "creating": "The ticket is being created, or the process was interrupted. Please check the tracker.",
+      "created": "The follow-up ticket was created.",
+      "dismissed": "The suggestion was dismissed."
+    },
+    "important": "important",
+    "minor": "minor",
+    "create": "Create ticket",
+    "dismiss": "Dismiss",
+    "open": "Open follow-up ticket {id}",
+    "created": "Follow-up ticket created",
+    "dismissed": "Suggestion dismissed"
+  },
   "taskOwners": {
     "title": "Owners",
     "files_one": "{count} file",

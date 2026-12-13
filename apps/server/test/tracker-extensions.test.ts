@@ -48,6 +48,9 @@ function fakeProvider(over: Record<string, unknown> = {}) {
     async listNativeStatuses() {
       return [{ name: "Done", category: "done" }];
     },
+    async getMilestone() {
+      return "v1";
+    },
     async getNativeStatus() {
       return { name: "Todo", category: "todo" };
     },
@@ -60,10 +63,12 @@ function fakeProvider(over: Record<string, unknown> = {}) {
 }
 
 describe("Type-Guard", () => {
-  it("alle Methoden", () => {
+  it("alle Methoden", async () => {
     const ext = trackerExtensions(fakeProvider());
     expect(ext).toBeDefined();
-    expect(Object.keys(ext ?? {}).sort()).toEqual(["addBlocker", "addSubIssue", "capabilities", "createIssue", "getNativeStatus", "listIssueTypes", "listNativeStatuses", "setIssueType", "setNativeStatus"]);
+    expect(Object.keys(ext ?? {}).sort()).toEqual(["addBlocker", "addSubIssue", "capabilities", "createIssue", "getMilestone", "getNativeStatus", "listIssueTypes", "listNativeStatuses", "setIssueType", "setNativeStatus"]);
+    expect(await ext?.getMilestone?.("a/b#1")).toBe("v1");
+    expect(await trackerExtensions({ async getMilestone() { return undefined; } })?.getMilestone?.("x")).toBeUndefined();
   });
   it("einzelne Methode, an den Provider gebunden", async () => {
     class P {
@@ -272,5 +277,12 @@ describe("auditedTrackerExtensions", () => {
     const { tracker } = setup(p);
     await tracker.createIssue("a/b", { title: "T @x", body: "/quine approve", labels: ["quine:freigeben", "ok"] });
     expect(seen[0]).toEqual({ title: `T @${ZWSP}x`, body: `/${ZWSP}quine approve`, labels: ["ok"] });
+  });
+});
+
+describe("erlaubte quine-Labels", () => {
+  it("quine:… wird entfernt, außer genau das ausdrücklich erlaubte Label", () => {
+    expect(sanitizeLabels(["quine", "quine:vorschlag", "quine:done", "bug"])).toEqual(["quine", "bug"]);
+    expect(sanitizeLabels(["quine:vorschlag", "quine:done", "quine:Vorschlag2"], ["quine:vorschlag"])).toEqual(["quine:vorschlag"]);
   });
 });

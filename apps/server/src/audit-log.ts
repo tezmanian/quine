@@ -431,6 +431,8 @@ export const AUDIT_ACTIONS: Readonly<Record<string, string>> = {
   "POST /api/import/preview": "data.import-preview",
   "POST /api/projects/:id/branch-preview": "project.branch-preview",
   "POST /api/import": "data.import",
+  "POST /api/tasks/:id/follow-up/create": "follow-up.create",
+  "POST /api/tasks/:id/follow-up/dismiss": "follow-up.dismiss",
 };
 
 /** Aktionsschlüssel einer Route; unbekannte schreibende Routen bekommen einen abgeleiteten Schlüssel, damit nichts unprotokolliert bleibt. */

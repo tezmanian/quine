@@ -984,6 +984,29 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor, annot
     const canAnswer = access.can(actorOf(c), "task.answer", task.projectId);
     return c.json({ ...view, canAnswer });
   });
+  // Folge-Ticket für offene Review-Befunde (`review.followUps`): Entwurf lesen, anlegen, verwerfen. `canDecide` ist nur ein Anzeigehinweis.
+  const followUpTask = async (id: string): Promise<Task> => {
+    const task = await storage.tasks.get(id);
+    if (!task || isSystemTask(task)) throw notFound("Aufgabe", id);
+    return task;
+  };
+  api.get("/tasks/:id/follow-up", async (c) => {
+    const task = await followUpTask(c.req.param("id"));
+    const entry = await quine.reviewFollowUps.view(task.id);
+    return c.json(entry === undefined ? null : { ...entry, canDecide: access.can(actorOf(c), "plan.approve", task.projectId) });
+  });
+  api.post("/tasks/:id/follow-up/create", async (c) => {
+    const task = await followUpTask(c.req.param("id"));
+    const entry = await quine.reviewFollowUps.create(task.id, auditActorOf(actorOf(c)));
+    annotate(c, { target: { type: "task", id: task.id }, detail: entry.ticket === undefined ? "" : `Folge-Ticket ${entry.ticket.externalId}` });
+    return c.json(entry);
+  });
+  api.post("/tasks/:id/follow-up/dismiss", async (c) => {
+    const task = await followUpTask(c.req.param("id"));
+    const entry = await quine.reviewFollowUps.dismiss(task.id, auditActorOf(actorOf(c)));
+    annotate(c, { target: { type: "task", id: task.id }, detail: "Folge-Ticket verworfen" });
+    return c.json(entry);
+  });
   api.post("/tasks/:id/answers", async (c) => {
     const { answers } = await readBody(c, answersBody);
     const id = c.req.param("id");
