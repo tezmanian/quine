@@ -116,6 +116,8 @@ export interface FakeSandboxState {
   orphans?: string[];
   destroyFails?: string[];
   createError?: string;
+  /** Fake-Plugin meldet die Fähigkeit multiRepoMounts nicht */
+  noMultiRepoMounts?: boolean;
   claudeVersion?: string;
   gitStatus?: string;
   gitStatusFails?: boolean;

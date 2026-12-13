@@ -397,7 +397,7 @@
     },
     "merge_maxPerDay": {
       "label": "Automatic merges per day",
-      "description": "Maximum number of automatic merges per project and calendar day (UTC). Once reached, Quine waits until the next day; a human can still merge by hand. 0 switches auto-merge off."
+      "description": "Maximum number of automatic merges per project and calendar day (UTC). Once reached, Quine waits until the next day; the limit also applies to merging by hand in Quine. 0 switches off auto-merge and merging in Quine (merge on the host instead)."
     },
     "merge_alwaysHuman": {
       "label": "Always reviewed by humans",
@@ -489,6 +489,10 @@
     "planning_qa_timeoutDays": {
       "label": "Deadline for answers (days)",
       "description": "After this many days without an answer Quine plans on with the planner’s assumptions and notes it in the ticket. 0 = never. Open questions that only a human may answer have no deadline: the task stays in “Question”. Pausing the task stops the clock."
+    },
+    "tickets_sharedAccount": {
+      "label": "Quine and the operator share one account in the ticket",
+      "description": "Off (default): comments from the account Quine writes with never count as an answer or command. On: a comment from this account counts as human if it carries no Quine marker (every comment Quine writes has one). Answers to questions, objections and commands then apply as for other authorized logins; permissions (approvers, requesters, accounts) stay in force. Risk: anyone using the token writes as a human. Better: a separate bot account for Quine (see docs/betrieb.md)."
     },
     "planningLimit": {
       "off": "Reviewers off: the plan goes straight to approval as before.",

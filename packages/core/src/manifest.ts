@@ -80,6 +80,8 @@ export const pluginManifestSchema = z
         mcpHttp: z.boolean().optional(),
         /** Der Agent kann Bilder lesen (Vorschau je PR: Screenshots im Review) */
         images: z.boolean().optional(),
+        /** Sandbox: Mounts nach `/workspace/<id>` für weitere Repos (Entscheidung 0039) */
+        multiRepoMounts: z.boolean().optional(),
       })
       .strict()
       .optional(),

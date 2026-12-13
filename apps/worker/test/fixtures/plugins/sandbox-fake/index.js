@@ -48,6 +48,9 @@ export default function factory(ctx) {
   };
   return {
     id: "fake-sandbox",
+    get capabilities() {
+      return state.noMultiRepoMounts ? undefined : { multiRepoMounts: true };
+    },
     create: async (input) => {
       if (state.createError) throw new Error(state.createError);
       // wie ein privates Repo: ohne Zugangsdaten (gitEnv) lässt es sich nicht klonen
