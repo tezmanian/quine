@@ -93,8 +93,8 @@ describe("Job mit mehreren Repos", () => {
     expect(build).toContain("## Repositories");
     expect(build).toContain("/workspace/api");
     expect(build).toContain("‹‹‹x›››");
-    // Änderungen in weiteren Repos werden sichtbar gemeldet (Push folgt mit Baustein B)
-    expect(log.some((m) => m.includes("Änderungen in weiteren Repos (api) werden noch nicht gepusht"))).toBe(true);
+    // api hat im Klon nichts geändert: kein Push dort (Baustein B)
+    expect(log.some((m) => m.includes("noch nicht gepusht"))).toBe(false);
     // der Plan-Prompt verlangt den Präfix
     expect(prompts[0]).toContain("must start with the repository ID and a colon");
     // Ausschluss der Repo-Ordner von Commits

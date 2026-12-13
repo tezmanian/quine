@@ -13,6 +13,8 @@ import type { AgentEvent, Job, Plan, Project, Run, Task } from "@quine/plugin-sd
 export interface CiFixInfo {
   /** Fehlt bei älteren Servern; dann gilt `ci` */
   kind?: "ci";
+  /** Repo der PR-Gruppe, zu dem die Nachbesserung gehört (Mehr-Repo-Projekte, Entscheidung 0039); fehlt bei einem Repo */
+  repoId?: string;
   attempt: number;
   headSha: string;
   failures: { name: string; url?: string; log: string }[];
@@ -21,6 +23,8 @@ export interface CiFixInfo {
 /** Merge-Konflikt des PR mit dem Ziel-Branch (Entscheidung 0027, Baustein A): `base` ist der Name des Ziel-Branches. */
 export interface ConflictFixInfo {
   kind: "conflict";
+  /** Repo der PR-Gruppe, zu dem die Nachbesserung gehört (Mehr-Repo-Projekte, Entscheidung 0039); fehlt bei einem Repo */
+  repoId?: string;
   attempt: number;
   headSha: string;
   base: string;
@@ -29,6 +33,8 @@ export interface ConflictFixInfo {
 /** Aufträge per `/quine`-Kommentar im PR (Entscheidung 0027, Baustein B): `text` ist der gesammelte Auftragstext (vom Server entschärft), `refs` Autor und Auszug je Kommentar */
 export interface FeedbackFixInfo {
   kind: "feedback";
+  /** Repo der PR-Gruppe, zu dem die Nachbesserung gehört (Mehr-Repo-Projekte, Entscheidung 0039); fehlt bei einem Repo */
+  repoId?: string;
   attempt: number;
   headSha: string;
   text: string;
@@ -38,6 +44,8 @@ export interface FeedbackFixInfo {
 /** Wichtige Befunde des Review-Agenten (Entscheidung 0027, Baustein C): `text` sind die Befunde (vom Server entschärft), `round` von `rounds` */
 export interface ReviewAgentFixInfo {
   kind: "review-agent";
+  /** Repo der PR-Gruppe, zu dem die Nachbesserung gehört (Mehr-Repo-Projekte, Entscheidung 0039); fehlt bei einem Repo */
+  repoId?: string;
   attempt: number;
   headSha: string;
   text: string;
@@ -194,7 +202,7 @@ export interface ClaimResponse {
   /** Nur bei Projekten mit weiteren Repos (Entscheidung 0039): Haupt-Repo (`main`) zuerst; Befehle roh (leer = Wert des Projekts). Ältere Server liefern es nicht. */
   repos?: RepoInfo[];
   /** Nur bei review-Jobs (Entscheidung 0022, Baustein C): der zu prüfende Commit und der Basis-Branch des Pull Requests */
-  review?: { headSha: string; base: string; /** Vorschau des Builds: Routen, Zahl der Nachher-Bilder, ob der Reviewer sie sehen kann (Fähigkeit images) */ preview?: { routes: string[]; images: number; imagesAllowed: boolean }; /** CI-Ergebnis des Kopfs (Jobs mit Status/Ergebnis); ältere Server liefern es nicht */ ci?: { runs: { name: string; status: string; conclusion?: string }[] } };
+  review?: { headSha: string; base: string; /** PR-Gruppe (Entscheidung 0039): Kopf und Basis je Repo; das Review sieht alle Diffs */ members?: { repoId: string; headSha: string; base: string }[]; /** Vorschau des Builds: Routen, Zahl der Nachher-Bilder, ob der Reviewer sie sehen kann (Fähigkeit images) */ preview?: { routes: string[]; images: number; imagesAllowed: boolean }; /** CI-Ergebnis des Kopfs (Jobs mit Status/Ergebnis); ältere Server liefern es nicht */ ci?: { runs: { name: string; status: string; conclusion?: string }[] } };
   /** Nur bei plan-review-Jobs (Entscheidung 0029 C): der zu bewertende Plan, die Nummer des Prüfers (1..critics) und die Runde */
   planReview?: { planId: string; critic: number; critics: number; round: number; /** Mehrere Planer als Varianten (Entscheidung 0036 C): Nummer der bewerteten Variante (ab 1) und Zahl der Varianten; der Plan ist der letzte in `plans` */ variant?: number; variants?: number };
   /** Nur bei plan-Jobs im Variantenmodus (Entscheidung 0036 C): dieser Planer ist einer von `of` Planern, die unabhängig je einen Plan schreiben */
@@ -251,6 +259,15 @@ export interface ClaimResult {
 }
 
 /** Ergebnis eines Jobs (`POST /worker/jobs/:id/complete`): bei plan der Plan, bei build der gepushte Branch. */
+/** Push eines Repos bei Projekten mit mehreren Repos (Entscheidung 0039, Baustein B) */
+export interface RepoPush {
+  repoId: string;
+  branch: string;
+  commit: string;
+  files: string[];
+  warnings: string[];
+}
+
 export interface CompleteResult {
   plan?: unknown;
   /** Text von CODEOWNERS aus dem Standard-Branch (leer: keine verwertbare Datei); nur bei plan-Jobs und nur, wenn der Claim `owners.mode` ≠ off nannte, sonst fehlt das Feld (ältere Server lehnen unbekannte Felder ab) */
@@ -261,6 +278,8 @@ export interface CompleteResult {
   answers?: unknown;
   summary?: string;
   push?: { branch: string; commit: string };
+  /** Pushes je geändertem Repo (nur bei Projekten mit mehreren Repos); `push` bleibt der des Haupt-Repos bzw. des ersten geänderten */
+  pushes?: RepoPush[];
   /** Nachbesserung ohne Push; schließt `push` aus */
   fixOutcome?: FixOutcome;
   /** geänderte Dateien (für den Text des Pull Requests) */

@@ -399,6 +399,30 @@ describe("Ticket-Annahme: Rückmeldung an den Tracker", () => {
     expect(order.indexOf("link")).toBeGreaterThan(order.indexOf("setStatus:running"));
   });
 
+  it("PR-Gruppe (Entscheidung 0039, Baustein B): das Ticket bekommt einen Link je PR, je einmal, mit dem Repo im Titel", async () => {
+    const h = await setup();
+    const p = await trackerProject(h, { automation: "autopilot" });
+    h.tracker.issues.push(issue(1, { title: "Login bauen" }));
+    await h.quine.intake.pollOnce();
+    const [task] = await tasksOf(h, p.id);
+    if (!task) throw new Error("keine Aufgabe");
+    await h.queued(task.id);
+    await settle(h);
+    const put = await h.api("PUT", `/api/projects/${p.id}/repos`, { repos: [{ id: "api", repoUrl: "https://example.test/acme/api.git", scmPlugin: "@quine/plugin-scm-fake", mergeOrder: 1 }] });
+    expect(put.status).toBe(200);
+    const claim = await h.claim({ kinds: ["build"] });
+    const push = (repoId: string, commit: string) => ({ repoId, branch: `quine/${task.id}`, commit, files: [], warnings: [] });
+    const r = await h.worker(`/jobs/${claim?.job.id}/complete`, { lockToken: claim?.job.lockToken, result: { push: { branch: `quine/${task.id}`, commit: "a".repeat(40) }, pushes: [push("widgets", "a".repeat(40)), push("api", "b".repeat(40))] } });
+    expect(r.status).toBe(200);
+    await settle(h);
+    await h.quine.intake.pollOnce();
+    await h.quine.intake.pollOnce();
+    expect(callsOf(h, "link")).toEqual([
+      { method: "link", externalId: "acme/widgets#1", url: "https://example.test/acme/widgets/pull/1", title: `${pullRequestTitle("Login bauen")} (widgets)` },
+      { method: "link", externalId: "acme/widgets#1", url: "https://example.test/acme/widgets/pull/2", title: `${pullRequestTitle("Login bauen")} (api)` },
+    ]);
+  });
+
   it("QUINE_WEB_PUBLIC_URL überschreibt die Adresse im Kommentar; in suggest kommt nach der Freigabe ein Hinweis zum Start", async () => {
     const h = await setup({ env: { QUINE_WEB_PUBLIC_URL: "https://quine.example.org/" } });
     const p = await trackerProject(h, { automation: "suggest" });
