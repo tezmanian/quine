@@ -173,6 +173,10 @@ export const ROUTE_RIGHTS: Readonly<Record<string, Right | "public">> = {
   // Pläne entscheiden
   "POST /api/plans/:id/approve": "plan.approve",
   "POST /api/plans/:id/reject": "plan.approve",
+  // Folge-Ticket für offene Review-Befunde: lesen mit `view`, anlegen und verwerfen wie Pläne entscheiden
+  "GET /api/tasks/:id/follow-up": "view",
+  "POST /api/tasks/:id/follow-up/create": "plan.approve",
+  "POST /api/tasks/:id/follow-up/dismiss": "plan.approve",
   // Projekte, Einstellungen, Plugin-Konfiguration, Patch löschen
   "POST /api/projects": "project.create",
   "PATCH /api/projects/:id": "project.configure",
@@ -318,7 +322,8 @@ export function resolverOf(key: string): ProjectResolver {
  */
 export const UI_ACTIONS = {
   createTask: ["POST /api/tasks"],
-  decidePlan: ["POST /api/plans/:id/approve", "POST /api/plans/:id/reject"],
+  // Das Folge-Ticket für offene Review-Befunde anzulegen oder zu verwerfen verlangt dasselbe Recht wie ein Plan (`plan.approve`)
+  decidePlan: ["POST /api/plans/:id/approve", "POST /api/plans/:id/reject", "POST /api/tasks/:id/follow-up/create", "POST /api/tasks/:id/follow-up/dismiss"],
   ignoreDependency: ["POST /api/tasks/:id/ignore-dependency"],
   answerQuestions: ["POST /api/tasks/:id/answers", "POST /api/tasks/:id/proceed", "POST /api/tasks/:id/abort"],
   cancelTask: ["POST /api/tasks/:id/cancel"],

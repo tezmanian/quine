@@ -36,7 +36,8 @@ import { DependencyIgnoreLog } from "./dependency-ignore-log.js";
 import { Conflicts } from "./conflicts.js";
 import { loadConfig, type Env, type ServerConfig } from "./config.js";
 import { EventHub } from "./hub.js";
-import { Intake, TrackerRegistry } from "./intake.js";
+import { Intake, TrackerRegistry, trackerProjectFromRepoUrl } from "./intake.js";
+import { ReviewFollowUps } from "./review-follow-ups.js";
 import { TicketIdentities } from "./ticket-identity.js";
 import { UsageSummary } from "./usage-summary.js";
 import { TicketStatusSync } from "./ticket-status-sync.js";
@@ -249,6 +250,8 @@ export interface Quine {
   staleBranch: StaleBranch;
   /** Review-Agent (Entscheidung 0022, Baustein C): Zustand in `<dataDir>/review-agent.json` */
   reviewAgent: ReviewAgent;
+  /** Offene Review-Befunde als Folge-Ticket: Zustand in `<dataDir>/review-follow-ups.json` */
+  reviewFollowUps: ReviewFollowUps;
   /** Kosten je Lauf (Entscheidung 0035, Baustein A): Zustand in `<dataDir>/run-usage.json` */
   runUsage: RunUsage;
   /** Planung mit Prüfern (Entscheidung 0029, Baustein C) */
@@ -844,6 +847,29 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     log,
   });
   bus.onAny((event) => void usageSummary.handle(event));
+  // Offene Review-Befunde nach dem Merge als Folge-Ticket (`review.followUps`)
+  const followUpsDef = REGISTRY.find((e): e is ChoiceSettingDef => e.key === "review.followUps" && e.type === "choice");
+  const trackerCapabilities = new CapabilityCache({ log });
+  const reviewFollowUps = new ReviewFollowUps({
+    dataDir: config.dataDir,
+    now,
+    log,
+    webPublicUrl: config.webPublicUrl,
+    getTask: (id) => storage.tasks.get(id),
+    getProject: (id) => storage.projects.get(id),
+    listRuns: (taskId) => storage.runs.list({ taskId }),
+    latestReview: (taskId) => reviewAgent.latestFor(taskId),
+    mode: (projectId) => {
+      const value = followUpsDef ? settings.resolve(followUpsDef, projectId).value : "off";
+      return value === "suggest" || value === "create" ? value : "off";
+    },
+    postComment: (id, key, body) => intake.postComment(id, key, body),
+    tracker: (name) => trackers.get(name),
+    audit,
+    cache: trackerCapabilities,
+    trackerProject: (project) => trackerProjectFromRepoUrl(project.repoUrl),
+  });
+  bus.onAny((event) => void reviewFollowUps.handle(event));
   clarifications.bindTicket({ comment: (id, key, body) => intake.postComment(id, key, body), pull: (id) => intake.pullAnswersFor(id) });
   // Bekannte Secrets für die Prüfung des Exports: Secrets der Plugins laut Manifest, Worker-Token, UI-Token, Passwort der Web-UI.
   const known: KnownSecret[] = [];
@@ -999,6 +1025,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     patches,
     artifacts,
     reviewAgent,
+    reviewFollowUps,
     runUsage,
     planReviews,
     planVariants,

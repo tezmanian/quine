@@ -1120,3 +1120,17 @@ export async function adoptNotificationTemplateAction(_prev: ActionState | undef
     return await fail(e);
   }
 }
+
+/** Folge-Ticket für offene Review-Befunde anlegen (`create`) oder verwerfen (`dismiss`); Recht und Zustand prüft der Server. */
+export async function followUpAction(_prev: ActionState | undefined, form: FormData): Promise<ActionState> {
+  const taskId = text(form, "taskId");
+  const action = text(form, "action");
+  if (taskId === "" || (action !== "create" && action !== "dismiss")) return { ok: false, error: await tr("actions.unknownAction") };
+  try {
+    await api.followUpAction(taskId, action);
+  } catch (error) {
+    return await fail(error);
+  }
+  revalidatePath(`/tasks/${taskId}`);
+  return { ok: true, message: await tr(action === "create" ? "followUp.created" : "followUp.dismissed") };
+}

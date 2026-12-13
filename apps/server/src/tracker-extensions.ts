@@ -57,9 +57,11 @@ export interface TrackerExtensions {
   /** Aktueller Status des Tickets; `undefined`, wenn nicht lesbar */
   getNativeStatus?(externalId: string): Promise<NamedItem | undefined>;
   setNativeStatus?(externalId: string, nameOrCategory: string): Promise<void>;
+  /** Titel des Meilensteins eines Tickets (Folge-Tickets erben ihn); `undefined` = keiner. Nur lesend, daher ohne Fähigkeit und Audit. */
+  getMilestone?(externalId: string): Promise<string | undefined>;
 }
 
-const METHODS = ["capabilities", "createIssue", "addSubIssue", "addBlocker", "listIssueTypes", "setIssueType", "getIssueType", "listNativeStatuses", "getNativeStatus", "setNativeStatus"] as const;
+const METHODS = ["capabilities", "createIssue", "addSubIssue", "addBlocker", "listIssueTypes", "setIssueType", "getIssueType", "listNativeStatuses", "getNativeStatus", "setNativeStatus", "getMilestone"] as const;
 type MethodName = (typeof METHODS)[number];
 
 /** Type-Guard für eine einzelne Zusatzmethode */
@@ -197,12 +199,12 @@ export function sanitizeText(text: string, max: number = MAX_COMMENT): string {
 }
 
 /** Namen von Labels: einzeilig, gekürzt, ohne Leere und Doppelte; Labels `quine:…` (Entscheidungen und Status) setzt nur Quine selbst. */
-export function sanitizeLabels(labels: readonly string[] | undefined): string[] {
+export function sanitizeLabels(labels: readonly string[] | undefined, allowed: readonly string[] = []): string[] {
   const out: string[] = [];
   for (const raw of labels ?? []) {
     if (typeof raw !== "string") continue;
     const label = raw.replace(CONTROL, " ").replace(/\s+/g, " ").replace(/[<>]/g, "").replace(/,/g, " ").trim().slice(0, MAX_LABEL).trim();
-    if (label === "" || /^quine:/i.test(label) || out.some((l) => l.toLowerCase() === label.toLowerCase())) continue;
+    if (label === "" || (/^quine:/i.test(label) && !allowed.includes(label)) || out.some((l) => l.toLowerCase() === label.toLowerCase())) continue;
     out.push(label);
     if (out.length >= MAX_LABELS) break;
   }
@@ -217,10 +219,10 @@ export function sanitizeName(name: string | undefined): string | undefined {
 }
 
 /** Eingabe für `createIssue` entschärfen. Wirft bei leerem Titel. */
-export function sanitizeIssueInput(input: CreateIssueInput): CreateIssueInput {
+export function sanitizeIssueInput(input: CreateIssueInput, allowedLabels: readonly string[] = []): CreateIssueInput {
   const title = sanitizeLine(input.title);
   if (title === "") throw new Error("Der Titel des Tickets ist leer");
-  const labels = sanitizeLabels(input.labels);
+  const labels = sanitizeLabels(input.labels, allowedLabels);
   const milestone = sanitizeName(input.milestone);
   const type = sanitizeName(input.type);
   return { title, body: sanitizeText(input.body), ...(labels.length > 0 ? { labels } : {}), ...(milestone !== undefined ? { milestone } : {}), ...(type !== undefined ? { type } : {}) };
@@ -238,6 +240,8 @@ export interface AuditedTrackerDeps {
   actor: AuditActor;
   /** Kennung des Tracker-Plugins (Schlüssel des Zwischenspeichers) */
   pluginId: string;
+  /** Labels `quine:…`, die der Aufrufer bewusst setzen darf (genau, nicht als Muster); sonst entfernt `sanitizeLabels` sie */
+  allowedLabels?: readonly string[];
   cache: CapabilityCache;
 }
 
@@ -298,7 +302,7 @@ export function auditedTrackerExtensions(provider: unknown, deps: AuditedTracker
   return {
     capabilities: caps,
     async createIssue(project, input) {
-      const safe = sanitizeIssueInput(input);
+      const safe = sanitizeIssueInput(input, deps.allowedLabels ?? []);
       const detail = `Titel ${safe.title.length} Zeichen, Text ${safe.body.length} Zeichen, ${safe.labels?.length ?? 0} Labels${safe.milestone !== undefined ? ", Meilenstein" : ""}${safe.type !== undefined ? `, Typ ${safe.type}` : ""}`;
       return run(project, "createIssue", "createIssue", { action: "ticket.create", target: (v) => v?.externalId ?? project, detail }, (e) => (e.createIssue as NonNullable<TrackerExtensions["createIssue"]>)(project, safe));
     },

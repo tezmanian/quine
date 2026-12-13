@@ -449,6 +449,21 @@ export class GithubIssuesProvider implements TrackerProvider {
     });
   }
 
+  /** Titel des Meilensteins eines Issues, oder `undefined` (kein Meilenstein, Issue unbekannt). */
+  async getMilestone(externalId: string): Promise<string | undefined> {
+    const ref = parseExternalId(externalId);
+    return this.call("Meilenstein lesen", async (octokit, signal) => {
+      try {
+        const res = await octokit.rest.issues.get({ owner: ref.owner, repo: ref.repo, issue_number: ref.number, request: { signal } });
+        const title = (res.data as { milestone?: { title?: unknown } | null }).milestone?.title;
+        return typeof title === "string" && title !== "" ? title : undefined;
+      } catch (error) {
+        if ((error as { status?: number }).status === 404) return undefined;
+        throw error;
+      }
+    });
+  }
+
   /** Setzt den Issue Type; ein unbekannter Name wirft mit der Liste der gültigen, hat das Repo keine Issue Types, wirft es `UnsupportedError`. */
   async setIssueType(externalId: string, name: string): Promise<void> {
     const ref = parseExternalId(externalId);

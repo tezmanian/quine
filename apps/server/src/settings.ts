@@ -1412,6 +1412,18 @@ export const REGISTRY: readonly SettingDef[] = [
     section: "review",
     messages: { choice: "review.changes muss replan, fix oder auto sein" },
   }),
+  choiceSetting({
+    key: "review.followUps",
+    scope: "project",
+    options: ["off", "suggest", "create"],
+    optionLabels: { off: "Aus", suggest: "Vorschlagen", create: "Anlegen" },
+    default: "off",
+    label: "Offene Review-Befunde als Folge-Ticket",
+    description:
+      "Nach dem Merge sammelt Quine die offenen Befunde des letzten Reviews (wichtige und geringe außerhalb des Plans) und schreibt sie als Abschnitt „Offene Befunde“ ins Ticket. Aus (Standard): nichts. Vorschlagen: Quine hält einen Entwurf bereit, den Berechtigte in der Web-UI mit einem Klick als Ticket anlegen oder verwerfen. Anlegen: Quine legt das Ticket sofort an, mit dem Label quine:vorschlag, nie mit quine (es beginnt also nichts automatisch). Anlegen braucht einen Tracker, der Tickets anlegen kann; sonst bleibt es bei einem Vorschlag. Höchstens ein Folge-Ticket je Aufgabe.",
+    section: "review",
+    messages: { choice: "review.followUps muss off, suggest oder create sein" },
+  }),
   intSetting({
     key: "review.fixRounds",
     scope: "project",
