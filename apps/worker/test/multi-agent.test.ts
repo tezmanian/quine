@@ -38,7 +38,7 @@ describe("Start: weitere Agent-Plugins", () => {
     resetFakes();
     g.__secondLoaded = undefined;
     const p = await prep(baseEnv(tempDir()));
-    expect([...p.agents.keys()]).toEqual(["fake-agent"]);
+    expect([...p.agents.keys()]).toEqual(["claude-code"]);
     expect(g.__secondLoaded).toBeUndefined();
     expect(p.networkAllow).toEqual(["api.example.test"]);
     expect(p.skipped).toContain("@quine/plugin-agent-second");
@@ -47,8 +47,8 @@ describe("Start: weitere Agent-Plugins", () => {
   it("mit Secret: beide Adapter, Netz je Adapter und als Vereinigung, Secrets beider bekannt", async () => {
     resetFakes();
     const p = await prep({ ...baseEnv(tempDir()), SECOND_AGENT_TOKEN: "zweites-geheimnis-123", QUINE_NETWORK_EXTRA: "x.example.test" });
-    expect([...p.agents.keys()]).toEqual(["fake-agent", "second-agent"]);
-    expect(p.agent.id).toBe("fake-agent");
+    expect([...p.agents.keys()]).toEqual(["claude-code", "second-agent"]);
+    expect(p.agent.id).toBe("claude-code");
     expect(p.networkAllow).toEqual(["api.example.test", "x.example.test", "second.example.test"]);
     expect(p.skipped).not.toContain("@quine/plugin-agent-second");
   });
@@ -122,13 +122,23 @@ describe("Worker: Adapter je Job", () => {
     await run;
   });
 
-  it("mit nur einem Adapter wie bisher: claim ohne Liste, jeder Job läuft mit dem Standard-Agenten, networkAllow unverändert", async () => {
-    const { worker, claim, fail } = workerWith({ "claude-code": [] }, "irgendwas");
+  it.each([undefined, "claude-code"])("mit nur einem Adapter: claim nennt die Liste, Job mit plugin=%s läuft mit dem Standard-Agenten, networkAllow unverändert", async (plugin) => {
+    const { worker, claim, fail } = workerWith({ "claude-code": [] }, plugin);
     const run = worker.run();
     await tick(60);
-    expect(claim.mock.calls[0]?.[3]).toBeUndefined();
+    expect(claim.mock.calls[0]?.[3]).toEqual(["claude-code"]);
     expect(started).toEqual([{ agent: "claude-code", networkAllow: ["default.test"] }]);
     expect(fail).not.toHaveBeenCalled();
+    await worker.stop();
+    await run;
+  });
+
+  it("mit nur einem Adapter: Job mit plugin=codex startet nicht, kein stiller Rückfall auf Claude", async () => {
+    const { worker, fail } = workerWith({ "claude-code": [] }, "codex");
+    const run = worker.run();
+    await tick(60);
+    expect(started).toEqual([]);
+    expect(fail).toHaveBeenCalledWith("j1", "t", expect.stringContaining("nicht geladen"));
     await worker.stop();
     await run;
   });

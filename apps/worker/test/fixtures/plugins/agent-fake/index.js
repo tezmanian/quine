@@ -4,7 +4,7 @@ export default function factory(ctx) {
   state.loadedConfig = ctx.config;
   state.secrets = ctx.secrets;
   return {
-    id: "fake-agent",
+    id: "claude-code",
     detect: async () => (state.detect ? state.detect() : { installed: true, version: ctx.config.imageVersion, auth: "subscription" }),
     run: (task, ws) => {
       (state.runs ??= []).push({ task, ws });

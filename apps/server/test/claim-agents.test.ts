@@ -28,4 +28,12 @@ describe("claim mit Liste der geladenen Agent-Adapter (`agents`)", () => {
     const claim = await h.claim({ kinds: ["plan"], agent: "claude-code" });
     expect(claim?.agentOptions.plugin).toBe("codex");
   });
+
+  it("Ein-Element-Liste: ein Job ohne plugin wird vergeben", async () => {
+    const h = await setup();
+    const p = await h.project();
+    await h.task(p.id);
+    const claim = await h.claim({ kinds: ["plan"], agent: "claude-code", agents: ["claude-code"] });
+    expect(claim).toBeDefined();
+  });
 });
