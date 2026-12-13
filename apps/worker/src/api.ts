@@ -247,6 +247,15 @@ export interface ClaimResult {
 }
 
 /** Ergebnis eines Jobs (`POST /worker/jobs/:id/complete`): bei plan der Plan, bei build der gepushte Branch. */
+/** Push eines Repos bei Projekten mit mehreren Repos (Entscheidung 0039, Baustein B) */
+export interface RepoPush {
+  repoId: string;
+  branch: string;
+  commit: string;
+  files: string[];
+  warnings: string[];
+}
+
 export interface CompleteResult {
   plan?: unknown;
   /** Inhalt von `questions.json` (Entscheidung 0034): nur statt eines gültigen Plans und nur, wenn der Server fragen erlaubt hat */
@@ -255,6 +264,8 @@ export interface CompleteResult {
   answers?: unknown;
   summary?: string;
   push?: { branch: string; commit: string };
+  /** Pushes je geändertem Repo (nur bei Projekten mit mehreren Repos); `push` bleibt der des Haupt-Repos bzw. des ersten geänderten */
+  pushes?: RepoPush[];
   /** Nachbesserung ohne Push; schließt `push` aus */
   fixOutcome?: FixOutcome;
   /** geänderte Dateien (für den Text des Pull Requests) */

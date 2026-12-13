@@ -142,6 +142,8 @@ export interface FakeScmState {
   nextNumber: number;
   /** Lokaler Git-Remote (bare repo), den `cloneUrl` liefert */
   remote?: string;
+  /** Eigener Remote je `repoUrl` (Mehr-Repo-Projekte, Baustein B); sonst gilt `remote` */
+  remotes?: Record<string, string>;
   token?: string;
   authError?: string;
   openError?: string;
