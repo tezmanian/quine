@@ -28,6 +28,9 @@ export const planSchema = z.object({
   tests: z.array(z.string()).default([]),
   risks: z.array(z.string()).default([]),
   evidenceIds: z.array(z.string()).default([]),
+  /** Ticket-Typ (optional); ein ungültiger Wert macht den Plan nie ungültig, er fällt weg. Die Begründung wird gekürzt. */
+  kind: z.string().trim().min(1).max(50).optional().catch(undefined),
+  kindReason: z.string().trim().min(1).transform((t) => t.slice(0, 300)).optional().catch(undefined),
 });
 export type PlanResult = z.infer<typeof planSchema>;
 
@@ -469,8 +472,11 @@ export function planPrompt(task: Pick<Task, "title" | "body">, plans: readonly P
     '  "steps": ["step 1", "step 2"],',
     '  "files": ["path/of/files/that/change.ts"],',
     '  "tests": ["which tests run or are new"],',
-    '  "risks": ["what can go wrong"]',
+    '  "risks": ["what can go wrong"],',
+    '  "kind": "bug",',
+    '  "kindReason": "one short sentence: why this type"',
     "}",
+    TICKET_KIND_NOTE,
     "Then answer with a single sentence. Do not commit and do not push.",
   ]
     .filter((line) => line !== "")
@@ -480,6 +486,13 @@ export function planPrompt(task: Pick<Task, "title" | "body">, plans: readonly P
     nonce,
   );
 }
+
+/**
+ * Baustein zum Ticket-Typ: `kind` ist optional. Quine setzt den Typ nur, wenn das Ticket noch keinen hat, und nur, wenn es den Typ im
+ * Ticketsystem gibt; ein vorhandener Typ wird nie überschrieben.
+ */
+export const TICKET_KIND_NOTE =
+  'Also classify the ticket: "kind" is the ticket type, one of "bug" (something does not work as intended), "feature" (new behavior) or "task" (maintenance, refactoring, docs, chores), or another type name if the ticket system offers one. "kindReason" is a short justification in German. Both fields are optional; Quine sets the type in the ticket system only if the ticket has none yet and never overwrites an existing type. Leave both out if you are unsure.';
 
 /** Mehrere Planer (Entscheidung 0036 C): dieser Planer ist einer von `of` und plant unabhängig */
 export interface PlannerInfo {

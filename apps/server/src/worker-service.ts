@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { ProjectSkills, SkillsReport } from "./project-skills.js";
 import type { AgentEvent, Id, Job, Logger, Plan, Project, Run, StorageProvider, Task } from "@quine/plugin-sdk";
 import type { BranchNames } from "./branch-names.js";
+import type { TicketKinds } from "./ticket-kind.js";
 import { toRunAgentEntry, type AgentOptions, type RoleKind, type RunAgentOverride, type RunAgentStore } from "./agent-options.js";
 import type { RunOverrideStore } from "./run-override.js";
 import type { McpClaimServer, McpStore } from "./mcp-servers.js";
@@ -55,7 +56,16 @@ export const planResultSchema = z.object({
   tests: z.array(z.string()).default([]),
   risks: z.array(z.string()).default([]),
   evidenceIds: z.array(z.string()).default([]),
+  /** Ticket-Typ (`bug`, `feature`, `task` oder ein Typ des Trackers), nur zum Setzen am Ticket; gehört nicht zum gespeicherten Plan */
+  kind: z.string().trim().max(50).optional(),
+  kindReason: z.string().trim().max(300).optional(),
 });
+
+/** Plan ohne die Felder zum Ticket-Typ (`kind`, `kindReason`): so wird er gespeichert */
+function withoutKind(parsed: z.infer<typeof planResultSchema>): { plan: Omit<z.infer<typeof planResultSchema>, "kind" | "kindReason">; kind: { kind?: string; kindReason?: string } } {
+  const { kind, kindReason, ...plan } = parsed;
+  return { plan, kind: { ...(kind === undefined ? {} : { kind }), ...(kindReason === undefined ? {} : { kindReason }) } };
+}
 
 /** Ergebnis eines build-Jobs: Der Worker hat den Branch gepusht (Entscheidung 0011, Punkt 2). */
 export const pushResultSchema = z.object({
@@ -247,7 +257,7 @@ export interface WorkerServiceDeps {
   /** Planung mit Prüfern (Entscheidung 0029, Baustein C); ohne: kein Prüfer-Ablauf */
   planReviews?: Pick<PlanReviews, "critics" | "begin" | "claimed" | "complete" | "failed" | "drop" | "isCurrent" | "revisionFor" | "viewOf" | "variantsOf">;
   /** Mehrere Planer als Varianten (Entscheidung 0036, Baustein C); ohne: immer ein Planer-Job je Aufgabe */
-  planVariants?: Pick<PlanVariants, "isCurrent" | "claimed" | "complete" | "planFailed" | "restart" | "finishIfComplete" | "drop">;
+  planVariants?: Pick<PlanVariants, "isCurrent" | "claimed" | "complete" | "firstKind" | "planFailed" | "restart" | "finishIfComplete" | "drop">;
   /** Klärung im Ticket (Entscheidung 0034, Baustein A); ohne: der Planer fragt nie zurück */
   clarifications?: Pick<Clarifications, "claimFor" | "mayAsk" | "ask" | "planCreated" | "planStarted" | "isCurrentAnswerer" | "answererClaimed" | "answererView" | "answererComplete" | "answererFailed">;
   /** Kosten je Lauf (Entscheidung 0035): die letzte `usage`-Meldung je Lauf; Fehler beim Speichern stören den Lauf nicht */
@@ -262,6 +272,8 @@ export interface WorkerServiceDeps {
   outsideHours?: (projectId: Id, kind: JobKind) => { next?: Date } | undefined;
   /** Branch-Namen je Aufgabe (`scm.branchTemplate`); ohne: `quine/<task-id>` */
   branchNames?: Pick<BranchNames, "nameFor">;
+  /** Ticket-Typ setzen, wenn er fehlt (`tickets.setType`); ohne: nichts */
+  ticketKinds?: Pick<TicketKinds, "afterPlan">;
   /** Erlaubte Worker des Projekts (`workers.allowed`); leer = jeder Worker; ohne: keine Einschränkung */
   allowedWorkers?: (projectId: Id) => readonly string[];
   now: () => Date;
@@ -984,14 +996,27 @@ export class WorkerService {
             this.deps.log.warn("questions.json verworfen (Modus aus oder Rundengrenze erreicht) und kein gültiger Plan: Planungsfehler", { taskId: run.taskId });
           }
         }
-        const parsed = this.parsePlan(input.result?.plan, await this.repoPrefixes(tx, run.taskId));
+        const { plan: parsed, kind: planKind } = withoutKind(this.parsePlan(input.result?.plan, await this.repoPrefixes(tx, run.taskId)));
         const planner = payload.data.planner;
         const variants = this.deps.planVariants;
+        // Ticket-Typ nach dem Commit der Transaktion (nicht erst bei der Freigabe); Fehler dort werden nur geloggt.
+        const kinds = this.deps.ticketKinds;
+        const typeTask = kinds ? await tx.tasks.get(run.taskId) : undefined;
+        const setType = async (proposal: { kind?: string; kindReason?: string } = planKind): Promise<void> => {
+          if (kinds && typeTask) await kinds.afterPlan(typeTask, proposal);
+        };
         if (planner && variants) {
           // Variantenmodus: Der Plan ist nur eine Variante; ob und wann ein Plan entsteht, entscheidet `PlanVariants` mit der letzten Variante.
-          if (await variants.complete({ taskId: run.taskId, round: planner.round, number: planner.number, runId: run.id, plan: parsed })) after = () => variants.finishIfComplete(run.taskId);
+          if (await variants.complete({ taskId: run.taskId, round: planner.round, number: planner.number, runId: run.id, plan: parsed, ...planKind })) {
+            after = async () => {
+              // Der erste Vorschlag aller Varianten gilt (nicht nur der der letzten).
+              await setType(await variants.firstKind(run.taskId));
+              await variants.finishIfComplete(run.taskId);
+            };
+          }
           return {};
         }
+        if (typeTask) after = () => setType();
         const created = await tx.plans.insert({
           id: uuidv7(),
           taskId: run.taskId,

@@ -146,6 +146,11 @@ export default async function BoardPage({ searchParams }: { searchParams: Promis
                         {t(`board.stale.${task.stale.state}`)}
                       </span>
                     )}
+                    {task.kind && (
+                      <span className="shrink-0 rounded-md border bg-muted px-1.5 py-0.5 font-medium text-foreground" data-testid="task-kind-chip" title={t("board.kindTitle", { kind: task.kind })}>
+                        {task.kind}
+                      </span>
+                    )}
                     {pausedChip && (
                       <span className="shrink-0 rounded-md border border-amber-300 bg-amber-100 px-1.5 py-0.5 font-medium text-amber-900" data-testid="task-paused-chip">
                         {pausedChip}
