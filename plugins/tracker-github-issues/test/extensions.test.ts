@@ -219,3 +219,29 @@ describe("getMilestone", () => {
     expect(await provider().getMilestone("acme/widgets#3")).toBeUndefined();
   });
 });
+
+describe("findIssueByMarker", () => {
+  const search = (status: number, data: unknown) =>
+    http.get("https://api.github.com/search/issues", async ({ request }) => {
+      const url = new URL(request.url);
+      seen.push({ method: "GET", path: `/search/issues?q=${url.searchParams.get("q")}`, body: undefined });
+      return HttpResponse.json(data as object, { status });
+    });
+  const marker = "quine:split parent=acme/widgets#1 index=2";
+
+  it("findet das Issue, dessen Text die Markierung enthält", async () => {
+    server.use(search(200, { items: [{ number: 4, html_url: "https://github.com/acme/widgets/issues/4", body: "anderer Text" }, { number: 7, html_url: "https://github.com/acme/widgets/issues/7", body: `Text\n\n<!-- ${marker} -->` }] }));
+    expect(await provider().findIssueByMarker("acme/widgets", marker)).toEqual({ externalId: "acme/widgets#7", url: "https://github.com/acme/widgets/issues/7" });
+    expect(seen[0]?.path).toContain("repo:acme/widgets is:issue in:body");
+  });
+  it("ohne Treffer (auch bei einem Treffer ohne die Markierung im Text): undefined", async () => {
+    server.use(search(200, { items: [{ number: 4, html_url: "https://github.com/acme/widgets/issues/4", body: "quine:split parent=acme/widgets#1 index=3" }] }));
+    expect(await provider().findIssueByMarker("acme/widgets", marker)).toBeUndefined();
+  });
+  it("Fehler der API sind echte Fehler ohne Token im Text, leere Markierung wird abgelehnt", async () => {
+    server.use(search(403, { message: `x ${TOKEN}` }));
+    const e = (await provider().findIssueByMarker("acme/widgets", marker).catch((x: unknown) => x)) as Error;
+    expect(e.message).not.toContain(TOKEN);
+    await expect(provider().findIssueByMarker("acme/widgets", " ")).rejects.toThrow(/marker/);
+  });
+});

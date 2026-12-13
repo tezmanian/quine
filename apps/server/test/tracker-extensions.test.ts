@@ -286,3 +286,34 @@ describe("erlaubte quine-Labels", () => {
     expect(sanitizeLabels(["quine:vorschlag", "quine:done", "quine:Vorschlag2"], ["quine:vorschlag"])).toEqual(["quine:vorschlag"]);
   });
 });
+
+describe("Markierung am Ticket und Suche", () => {
+  const MARKER = "quine:split parent=a/b#1 index=2";
+
+  it("die Markierung hängt erst nach der Entschärfung am Text und überlebt sie", () => {
+    const out = sanitizeIssueInput({ title: "T", body: "<!-- quine:fremd task=1 -->\nText", marker: MARKER });
+    expect(out.body).not.toContain("<!-- quine:fremd");
+    expect(out.body.match(/<!-- quine:/g)).toHaveLength(1);
+    expect(out.body.endsWith(`<!-- ${MARKER} -->`)).toBe(true);
+  });
+  it("ungültige Markierungen werden abgelehnt", () => {
+    for (const marker of ["quine:split", "foo:bar a=b", "quine:split parent=a b", "quine:split parent=--> x=1", "quine:split parent=<x>"]) {
+      expect(() => sanitizeIssueInput({ title: "T", body: "", marker })).toThrow(/Markierung/);
+    }
+  });
+  it("findIssueByMarker: Fähigkeit createIssue nötig, kein Audit-Eintrag; ohne Methode unsupported", async () => {
+    const dir = tempDir();
+    const audit = new AuditLog({ dataDir: dir, log: silent, now: () => new Date("2026-12-12T10:00:00.000Z") });
+    const found = vi.fn(async () => ({ externalId: "a/b#9", url: "https://x/9" }));
+    const mk = (provider: unknown) => auditedTrackerExtensions(provider, { audit, projectId: "p1", actor: { kind: "system", id: "system", name: "system" }, pluginId: "fake", cache: new CapabilityCache(), detailNote: "freigegeben durch Ada" });
+    expect(await mk(fakeProvider({ findIssueByMarker: found })).findIssueByMarker("a/b", MARKER)).toEqual({ status: "ok", value: { externalId: "a/b#9", url: "https://x/9" } });
+    expect(found).toHaveBeenCalledWith("a/b", MARKER);
+    expect((await mk(fakeProvider()).findIssueByMarker("a/b", MARKER)).status).toBe("unsupported");
+    expect(() => mk(fakeProvider({ findIssueByMarker: found })).findIssueByMarker("a/b", "kaputt")).toThrow(/Markierung/);
+    await mk(fakeProvider()).createIssue("a/b", { title: "T", body: "", marker: MARKER });
+    await audit.record({ actor: { kind: "system", id: "system", name: "system" }, action: "sync", target: { type: "x", id: "" }, result: "ok" });
+    const lines = readdirSync(join(dir, "audit")).flatMap((f) => readFileSync(join(dir, "audit", f), "utf8").trim().split("\n").map((l) => JSON.parse(l) as AuditEntry));
+    expect(lines.filter((e) => e.action === "ticket.create").map((e) => e.detail)).toEqual([expect.stringMatching(/; freigegeben durch Ada$/)]);
+    expect(lines.some((e) => e.action === "ticket.find")).toBe(false);
+  });
+});

@@ -449,6 +449,27 @@ export class GithubIssuesProvider implements TrackerProvider {
     });
   }
 
+  /**
+   * Sucht ein Issue des Repos, dessen Text die Markierung (`marker`, ohne `<!-- -->`) enthält: Schutz vor doppelten Teil-Tickets nach einem
+   * Abbruch. Die Suche der API kann neue Issues verzögert indizieren; Treffer werden deshalb am Text geprüft, kein Treffer heißt „unbekannt“.
+   */
+  async findIssueByMarker(project: string, marker: string): Promise<{ externalId: string; url: string } | undefined> {
+    const ref = parseProject(project);
+    const text = marker.replace(/["\r\n]/g, " ").trim();
+    if (text === "") throw new TrackerError("marker darf nicht leer sein");
+    return this.call("Issue suchen", async (octokit, signal) => {
+      const res = await raw(octokit)("GET /search/issues", { q: `repo:${ref.owner}/${ref.repo} is:issue in:body "${text}"`, per_page: 10, request: { signal } });
+      const items = (res.data as { items?: unknown }).items;
+      if (!Array.isArray(items)) return undefined;
+      for (const item of items as { number?: unknown; html_url?: unknown; body?: unknown }[]) {
+        if (typeof item.number === "number" && typeof item.html_url === "string" && typeof item.body === "string" && item.body.includes(text)) {
+          return { externalId: formatExternalId(ref, item.number), url: item.html_url };
+        }
+      }
+      return undefined;
+    });
+  }
+
   /** Titel des Meilensteins eines Issues, oder `undefined` (kein Meilenstein, Issue unbekannt). */
   async getMilestone(externalId: string): Promise<string | undefined> {
     const ref = parseExternalId(externalId);
