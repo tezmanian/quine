@@ -234,13 +234,14 @@ export class QualityScorecard {
   }
 
   /**
-   * Der PR der Aufgabe wurde gemergt: Der gemergte Kopf wird zum neuen Stand von main (Werte genau dieses Kopfs). Ohne bekannten
-   * Kopf oder ohne Ergebnis für ihn bleibt der Stand unverändert (ein falscher Vergleichswert wäre schlimmer als keiner). Fehler nur warnen.
+   * Der PR der Aufgabe wurde gemergt: Der gemergte Kopf wird zum neuen Stand von main (Werte genau dieses Kopfs). Ein ausdrücklich
+   * genannter Kopf hat Vorrang; bei beobachteten Merges (ohne Kopf) gilt das jüngste Ergebnis der Aufgabe. Ohne Ergebnis oder ohne
+   * Messwerte bleibt der Stand unverändert. Fehler nur warnen.
    */
   async onMerged(taskId: Id, projectId: Id, mergedHead?: string): Promise<void> {
-    if (!this.enabled(projectId) || mergedHead === undefined) return;
+    if (!this.enabled(projectId)) return;
     try {
-      const last = await this.deps.store.result(taskId, mergedHead);
+      const last = mergedHead === undefined ? await this.deps.store.latestResult(taskId) : await this.deps.store.result(taskId, mergedHead);
       if (!last || last.measures.length === 0) return;
       await this.deps.store.addBaseline(projectId, { sha: last.head, at: this.deps.now().toISOString(), measures: last.measures });
     } catch (error) {

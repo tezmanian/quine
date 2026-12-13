@@ -96,15 +96,22 @@ describe("QualityScorecard", () => {
     expect(await q.blockerFor("t3", "p1", "h2")).toBeUndefined();
   });
 
-  it("onMerged bucht nur die Werte des gemergten Kopfs, nie die eines anderen", async () => {
+  it("onMerged bucht nur die Werte des genannten Kopfs; ohne Kopf das jüngste Ergebnis der Aufgabe", async () => {
     const { q, store } = await setup({ "quality.scorecard": true });
     await q.accept(info, { headSha: "h0", checks: [ok("lint", 5)] });
     await q.accept(info, { headSha: "h1", checks: [ok("lint", 9)] });
-    await q.onMerged("t1", "p1"); // Kopf unbekannt
     await q.onMerged("t1", "p1", "hX"); // kein Ergebnis für diesen Kopf
     expect(await store.latestBaseline("p1")).toBeUndefined();
     await q.onMerged("t1", "p1", "h0"); // nicht der jüngste, aber der gemergte
     expect((await store.latestBaseline("p1"))?.sha).toBe("h0");
+    await q.onMerged("t1", "p1"); // beobachteter Merge: Kopf unbekannt ⇒ jüngstes Ergebnis
+    expect((await store.latestBaseline("p1"))?.sha).toBe("h1");
+  });
+
+  it("onMerged ohne Kopf und ohne Ergebnis lässt den Stand leer", async () => {
+    const { q, store } = await setup({ "quality.scorecard": true });
+    await q.onMerged("t1", "p1");
+    expect(await store.latestBaseline("p1")).toBeUndefined();
   });
 
   it("Basis vom Worker: nur ohne Stand von main, und der Vergleich nutzt sie", async () => {
