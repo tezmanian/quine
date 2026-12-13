@@ -344,6 +344,7 @@ export interface StringSettingDef extends SettingDefBase {
   maxLength: number;
   format?:
     | "glob-list"
+    | "liquid-template"
     | "model-name"
     | "path-list"
     | "repo-path"

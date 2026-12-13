@@ -72,7 +72,7 @@ export type StringFormat =
   | "worker-list";
 
 /** Prüffunktion je Format: Grund der Ablehnung oder `null`. Neues Format = ein Eintrag hier (alphabetisch) und eine Zeile in `StringFormat`. */
-const FORMAT_VALIDATORS: Record<StringFormat, (value: string) => string | null> = {
+export const FORMAT_VALIDATORS: Record<StringFormat, (value: string) => string | null> = {
   "glob-list": validateArtifactGlobs,
   "liquid-template": (value) => validateTemplate(value, SAMPLE_BRANCH_VARS as unknown as Record<string, unknown>),
   "model-name": validateModelName,
