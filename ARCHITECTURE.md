@@ -30,8 +30,10 @@ plugins/
   auth-github/
   auth-local/
   sandbox-docker/
+  scm-gitea/
   scm-github/
   storage-sqlite/
+  tracker-gitea-issues/
   tracker-github-issues/
 ```
 
@@ -143,6 +145,17 @@ Beispiel `quine-plugin.json`:
 - **Fehler** sind `ScmError` mit klarer deutscher Meldung (HTTP-Status, Text von GitHub, Hinweis für 401/403/404; Netzfehler als „nicht erreichbar“). Das Token (und seine Base64-Form) wird aus jeder Meldung entfernt; Octokit-Fehler werden nie unverändert weitergereicht. Jeder Aufruf hat ein Zeitlimit von 30 s. Octokit schreibt nie selbst auf die Konsole: sein Logging (auch die erwartete 422 bei einem vorhandenen PR) geht über das Logging des Plugins, auf Stufe `debug`, ohne Token.
 - **Tests:** gegen eine gemockte API mit msw (`msw/node`). Begründung: msw fängt `fetch` auf Netzwerkebene ab, also so, wie Octokit es wirklich aufruft (Anfrage, Header, Statuscodes, Fehlerantworten), und braucht keinen Eingriff in den Code; `nock` ist auf `http`/`https` ausgelegt. Ein echter Lauf steht in `plugins/scm-github/VERIFIED.md`. `try-pr` prüft dabei auch den Klon eines (privaten) Repos über `SandboxProvider.create({ gitEnv })` mit dem Docker-Plugin (`--no-sandbox` überspringt das).
 
+## plugins/scm-gitea
+
+`GiteaProvider` (`ScmProvider`, Kennung `gitea`, Kurzname `gitea` für `QUINE_REPO_SCM` und `scmPlugin`), Entscheidung 0041, Baustein A. Forgejo spricht dieselbe API, ohne Gewähr. Ziel ist die aktuelle stabile Gitea-Version (`/api/v1`); Abfrage im Takt wie bei GitHub, keine Webhooks. **Eigener schlanker Client** (`src/client.ts`, `fetch`, keine neue Abhängigkeit) statt eines Pakets: die Gitea-Schnittstelle ist klein, und so sind Zeitlimit, Antwortgrößen, Weiterleitungen und Token-Schutz an einer Stelle. Rechte laut Manifest: `network: []`, `filesystem: "data-dir"` (nur `caFile`), `secrets: ["GITEA_TOKEN"]`; Konfiguration `baseUrl` (https, http nur localhost; optional mit Pfad) und `caFile`. **Standard aus:** ohne `baseUrl` lädt das Plugin, aber jeder Aufruf meldet „nicht eingerichtet“; das Token wird erst bei einem Aufruf gelesen.
+
+- **Netz:** Die statische Netzliste des Manifests kann den Host aus der Konfiguration nicht abbilden. Das Plugin baut jede URL nur aus `baseUrl`, verfolgt **nie** eine Weiterleitung (`redirect: "manual"`, 3xx ist ein Fehler), verlangt, dass `repoUrl` zu Schema, Host, Port und Pfad von `baseUrl` passt, und lässt http nur für localhost zu. Ein Vorschlag für den Plugin-Host steht in `inbox/2026-12-13-gitea-netzfreigabe-baseurl.md`.
+- **`caFile`** nur mit Node-Bordmitteln: `node:https` mit `ca` = Systemzertifikate plus Datei (`caFetch` in `client.ts`); die Datei wird erst beim ersten Aufruf gelesen. Es gibt keine Option, die TLS-Prüfung abzuschalten.
+- **`repoUrl`** ist `<baseUrl>/<owner>/<repo>`. **`gitAuth`**: `GIT_CONFIG_KEY_0=http.<baseUrl>/.extraheader`, Wert `AUTHORIZATION: basic <base64(x-access-token:TOKEN)>` (Gitea nimmt das Token als Passwort); nie in URL oder `.git/config`.
+- **Zuordnung:** Pull Request = `/pulls`; `mergePullRequest` prüft den Kopf selbst und schickt `Do: squash` mit `head_commit_id`, der Merge-Commit steht danach im PR (`merge_commit_sha`). `getChecks`/`getCommitChecks` lesen den Commit-Status (`/commits/{sha}/status`, den Gitea Actions je Job setzt), ersatzweise die Actions-Läufe (`/actions/runs?head_sha=`); Check-Ids `status:<lauf>:<job>`, `status:<sha>:<id>`, `run:<id>`. `getCheckLog` und `rerunFailedChecks` nutzen die Actions-Schnittstelle (je Version vorhanden; sonst klare Meldung). `listReviewFeedback` lässt nur den Eigentümer und Konten mit Schreibrecht durch (`/collaborators/{login}/permission`, Gitea hat kein `author_association`). `deleteBranch`/`listBranches` nur `quine-wip/`, `getBranchHead` und `compareToBase` als Zusatz wie bei GitHub (Status aus dem Vergleich in beide Richtungen). Listen werden über den `next`-Link paginiert (50 je Seite, feste Obergrenzen).
+- **Fehler** sind `ScmError` (401, 403, 404, 409, 422 mit Hinweis), das Token und seine Base64-Formen werden entfernt (`scrub`), Zeitlimit 30 s, JSON-Antworten höchstens 16 MiB.
+- **Tests:** msw wie bei `scm-github` (inklusive Proxy-Schutz): alle Methoden, Fehlerfälle, Paginierung, Kopf-Prüfung, Branch-Schutz, Token-Scrubbing; `caFile` gegen einen lokalen https-Server mit selbst ausgestelltem Zertifikat (`openssl`); Laden über den Plugin-Host. **Integrationstest** (`test/integration/gitea.integration.test.ts`, beide Gitea-Plugins) gegen eine von außen gestartete Gitea-Instanz: nur mit `QUINE_TEST_GITEA` und `QUINE_TEST_GITEA_TOKEN`, sonst übersprungen; er startet kein Docker. Die CI-Ergänzung macht der Betreiber (`inbox/2026-12-13-gitea-integrationstest-ci.md`). CI beim Push: siehe `docs/betrieb.md`, Abschnitt 6e.
+
 ## plugins/auth-github
 
 `GithubAuthProvider` (`AuthProvider`, Kennung `github`, Anzeige „Mit GitHub anmelden“): Anmeldung über eine GitHub **OAuth App** (Web-Flow mit `state` und PKCE), Entscheidung 0017, Abschnitt 3. Rechte laut Manifest: `network: ["github.com", "api.github.com"]`, `secrets: ["GITHUB_OAUTH_CLIENT_ID", "GITHUB_OAUTH_CLIENT_SECRET"]`; Konfiguration `allowedUsers` und `allowedGroups` (beide Listen, Standard `[]`; der Server wertet sie aus, das Plugin liest `allowedGroups` nur, um `read:org` anzufordern). Die Secrets werden erst bei `start`/`complete` gelesen.
@@ -168,6 +181,15 @@ Beispiel `quine-plugin.json`:
 - **Zusatzmethoden** (außerhalb des SDK, Typen in `apps/server/src/tracker-extensions.ts`; Vorschlag für das SDK: `inbox/2026-12-12-tracker-sdk-erweiterung.md`): `capabilities(project)` (Probe: `GET /repos/{o}/{r}/issue-types` und `…/planning-statuses`, 404 ⇒ `false`; Sub-Issues und Blocker gelten als vorhanden, es gibt keinen Endpunkt ohne Issue für eine Probe; kein Zwischenspeicher im Plugin), `createIssue` (Labels per `ensureLabel`, offener Meilenstein über Titel oder Nummer, unbekannt ⇒ `TrackerError`; Typ nur, wenn das Repo Issue Types hat; `POST /repos/{o}/{r}/issues`), `addSubIssue` (`POST …/issues/{n}/sub_issues` mit `sub_issue_id` = Id des Kindes), `addBlocker` (`POST …/dependencies/blocked_by` mit `issue_id`), `listIssueTypes`/`listNativeStatuses` (leere Liste bei 404), `getNativeStatus(externalId)` (liest `status: {category, id, name}` des Issues, Rückfall `state`/`state_reason`), `setIssueType`/`setNativeStatus` (`PATCH` Issue mit `type` bzw. `status`; Name ohne Beachtung der Schreibweise, bei Status auch Kategorie; unbekannter Name ⇒ Fehler mit gültigen Namen). Issue Types und Status sind Public Preview und können sich ändern. **Nur 404 auf die Listen-Endpunkte heißt „nicht vorhanden“** (`UnsupportedError`, Unterklasse von `TrackerError` in `ref.ts`); 404/422 beim Schreiben eines einzelnen Issues ist ein echter Fehler. Eigene `TrackerError` aus `call` werden unverändert weitergereicht.
 - **Fehler** sind `TrackerError` mit deutscher Meldung (HTTP-Status, Text von GitHub, Hinweis für 401/403/404, Netzfehler als „nicht erreichbar“); das Token (und seine Base64-Formen) wird aus jeder Meldung entfernt. Zeitlimit 30 s je Aufruf; Octokit-Logging nur auf `debug`.
 - **Tests:** msw (`msw/node`) wie bei `scm-github`: alle Methoden, Paginierung, Pull Requests filtern, Labels anlegen und ersetzen, Fehler 401/403/404, Manifest und Laden über den Plugin-Host.
+
+## plugins/tracker-gitea-issues
+
+`GiteaIssuesProvider` (`TrackerProvider`, Kennung `gitea-issues`), Entscheidung 0041, Baustein A, im Aufbau wie `plugins/scm-gitea` (gleicher Client, `src/client.ts` als Kopie, Plugins importieren sich nicht gegenseitig). Rechte laut Manifest: `network: []`, `filesystem: "data-dir"`, `secrets: ["GITEA_TOKEN"]`; Konfiguration `baseUrl`, `caFile`, `approvers`, `requesters`, `botLogins` (Logins nach Gitea-Regeln); Standard aus. `parseWebhook` fehlt bewusst. Die Zuordnung `TICKET_PROVIDERS` (Konten-Bindung) gehört nicht zu Baustein A.
+
+- **`externalId`** `owner/name#nummer`; `listIssues` mit `state=open`, `type=issues`, `labels`, `since` (Pull Requests werden zusätzlich gefiltert); `comment`/`link` über `/issues/{n}/comments`.
+- **`setStatus`**: genau ein Label `quine:<status>` (anlegen über `/labels`, setzen und entfernen über Label-Ids; `quine:pause` bleibt), `done`/`cancelled` schließen das Issue.
+- **`listLabelEvents`** aus der Timeline (`/issues/{n}/timeline`, Typ `label`, Text `1` = gesetzt). **`listBlockers`** aus `/issues/{n}/dependencies`, bei 404 (Abhängigkeiten aus) und zusätzlich aus der Zeile `Blocked by: #12, #15` am Zeilenanfang des Ticket-Textes (`parseBlockedBy`, nur Nummern desselben Projekts, höchstens 50); ein geschlossenes Ticket gilt als erledigt (`closeReason: "completed"`, Gitea kennt keinen Grund).
+- **Tests:** msw: alle Methoden, Paginierung, Pull Requests filtern, Labels anlegen und ersetzen, Fehler, Parser, Manifest und Laden über den Plugin-Host; Integrationstest siehe `plugins/scm-gitea`.
 
 ## apps/server
 
