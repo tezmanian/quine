@@ -660,7 +660,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     log,
     reportError: (error, source) => reportError(error, source),
     isLearningsPr: (projectId, prNumber) => learning.isLearningsPr(projectId, prNumber),
-    markMerged: (taskId, prNumber, reason) => pullRequests.recordMerged(taskId, prNumber, reason),
+    markMerged: (taskId, prNumber, reason, mergedHead) => pullRequests.recordMerged(taskId, prNumber, reason, mergedHead),
     quality,
     onReadyToMerge: (task, project, headSha) => void notifications.readyToMerge(task, project, headSha),
     audit,

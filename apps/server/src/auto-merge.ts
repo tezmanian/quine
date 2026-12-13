@@ -158,7 +158,7 @@ export interface AutoMergeDeps {
   /** Ist das der Learnings-PR des Projekts (Entscheidung 0033)? Er wird nie automatisch gemergt, egal wie `merge.*` steht; ohne: nur Aufgaben des Lernlaufs (`isSystemTask`) sind ausgenommen */
   isLearningsPr?: (projectId: Id, prNumber: number) => boolean;
   /** Aufgabe nach dem Merge nach `done` bringen (Grund im Verlauf); Sache von `PullRequests` */
-  markMerged: (taskId: Id, prNumber: number, reason: string) => Promise<void>;
+  markMerged: (taskId: Id, prNumber: number, reason: string, mergedHead?: string) => Promise<void>;
   /** Der Pull Request ist grün und geprüft, ein Mensch muss mergen (Benachrichtigungen); der Empfänger sorgt für „je Aufgabe und Kopf höchstens einmal“ */
   onReadyToMerge?: (task: Task, project: Project, headSha: string) => void;
   /** Qualitäts-Scorecard: Stufe `block` sperrt den Merge; ohne: keine Sperre */
@@ -473,7 +473,7 @@ export class AutoMerge {
         this.deps.log.warn("Auto-Merge: Kommentar im Pull Request fehlgeschlagen", { taskId: task.id, message: message(error) });
       }
       try {
-        if (finalize) await this.deps.markMerged(task.id, pr.number, reason);
+        if (finalize) await this.deps.markMerged(task.id, pr.number, reason, headSha);
       } catch (error) {
         // Die nächste Abfrage sieht den Merge und bucht ihn auf dem normalen Weg.
         this.deps.log.warn("Auto-Merge: Aufgabe konnte nicht nach done gebracht werden", { taskId: task.id, message: message(error) });

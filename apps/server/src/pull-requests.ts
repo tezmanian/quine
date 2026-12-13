@@ -358,15 +358,15 @@ export class PullRequests {
   }
 
   /** Der Server hat den PR selbst gemergt (Auto-Merge): Aufgabe nach `done`, Grund im Verlauf. Ist der Übergang verboten, bucht die nächste Abfrage den Merge. */
-  recordMerged(taskId: Id, prNumber: number, reason: string): Promise<void> {
-    return this.apply(taskId, "merged", prNumber, reason);
+  recordMerged(taskId: Id, prNumber: number, reason: string, mergedHead?: string): Promise<void> {
+    return this.apply(taskId, "merged", prNumber, reason, mergedHead);
   }
 
   /**
    * Merge bzw. Schließen: Statuswechsel, Abbruch laufender Läufe und Ablehnen offener Pläne in einer Transaktion.
    * Hat der Mensch die Aufgabe inzwischen anders bewegt (Übergang verboten), bleibt alles unverändert.
    */
-  private async apply(taskId: Id, event: "merged" | "pr-closed", prNumber: number, why?: string): Promise<void> {
+  private async apply(taskId: Id, event: "merged" | "pr-closed", prNumber: number, why?: string, mergedHead?: string): Promise<void> {
     const merged = event === "merged";
     const reason = why ?? (merged ? "Pull Request gemergt" : "Pull Request ohne Merge geschlossen");
     let release: () => void = () => {};
@@ -385,7 +385,7 @@ export class PullRequests {
     if (merged) await this.deps.stats?.noteMerged(taskId, prNumber);
     if (merged && this.deps.quality) {
       const task = await this.deps.uow.read.tasks.get(taskId);
-      if (task) await this.deps.quality.onMerged(taskId, task.projectId);
+      if (task) await this.deps.quality.onMerged(taskId, task.projectId, mergedHead);
     }
   }
 }

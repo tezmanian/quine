@@ -1430,7 +1430,7 @@ function mountWorker(app: Hono, quine: Quine, token: string): void {
   api.post("/jobs/:id/scorecard", async (c) => {
     const lockToken = c.req.header("x-quine-lock-token")?.trim();
     if (!lockToken) throw new ApiError(400, "missing_headers", "Der Header X-Quine-Lock-Token ist Pflicht");
-    const body = await readBody(c, z.object({ headSha: z.string().regex(/^[0-9a-fA-F]{7,64}$/), checks: z.array(z.unknown()).max(50) }));
+    const body = await readBody(c, z.object({ headSha: z.string().regex(/^[0-9a-fA-F]{7,64}$/), checks: z.array(z.unknown()).max(50), baseline: z.object({ sha: z.string().regex(/^[0-9a-fA-F]{7,64}$/), checks: z.array(z.unknown()).max(50) }).optional() }));
     return c.json(await worker.acceptScorecard(c.req.param("id"), lockToken, body));
   });
   // Skill-Sammlung für den Worker (Entscheidung 0036, Baustein D): Stand und Hash prüfen, Dateien holen. Der Worker prüft jeden Hash erneut.

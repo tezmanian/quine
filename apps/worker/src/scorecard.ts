@@ -210,6 +210,8 @@ export interface ScorecardInput {
   dir: string | undefined;
   /** Der Lauf wurde abgebrochen: es wird nicht weiter gemessen */
   cancelled?: () => boolean;
+  /** Messung der Merge-Basis: nur Prüfungen, die ohne Bericht und Bau-Ergebnis des Kopfs auskommen (Lint, Audit, Bundle mit Befehl) */
+  baseline?: boolean;
   /** Hinweis fürs Live-Log */
   say?: (text: string) => void;
 }
@@ -277,6 +279,8 @@ async function measureBundle(input: ScorecardInput): Promise<Measure> {
   const { bundleGlobs, bundleCommand, bundleError } = input.settings;
   if (bundleError) return { id: "bundle", state: "skipped", detail: bundleError };
   if (bundleGlobs.length === 0) return { id: "bundle", state: "skipped", detail: "Keine Dateien eingestellt" };
+  // Basis ohne Bau-Befehl: die Dateien im Klon stammen vom Kopf, nicht von der Basis
+  if (input.baseline && bundleCommand === "") return { id: "bundle", state: "skipped", detail: "Basis ohne Bau-Befehl nicht messbar" };
   if (!input.dir) return { id: "bundle", state: "skipped", detail: "Kein Klon auf dem Host" };
   if (bundleCommand !== "") {
     const r = await runOne(input, bundleCommand);
@@ -315,6 +319,7 @@ export async function runScorecard(input: ScorecardInput): Promise<Measure[]> {
   const out: Measure[] = [];
   for (const [id, step] of steps) {
     if (input.cancelled?.()) break;
+    if (input.baseline && (id === "coverage" || id === "docs")) continue;
     let m: Measure;
     try {
       m = await step(input);

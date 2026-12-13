@@ -112,6 +112,19 @@ describe("runScorecard", () => {
     expect(byId(withDocs, "docs")).toMatchObject({ value: 1 });
   });
 
+  it("Basis: keine Abdeckung und keine Doku, Bundle nur mit Bau-Befehl", async () => {
+    const dir = clone();
+    put(dir, "coverage/coverage-summary.json", JSON.stringify({ total: { lines: { total: 100, covered: 83 } } }));
+    put(dir, "dist/a.js", "xxxx");
+    const run = async (cmd: string) => (cmd === "lint" ? result({ tail: "a warning" }) : result());
+    const ms = await runScorecard({ settings: on({ lintCommand: "lint", bundleGlobs: ["dist/*.js"], auditCommand: "" }), run, dir, baseline: true });
+    expect(ms.map((m) => m.id)).toEqual(["lint", "bundle", "audit"]);
+    expect(byId(ms, "lint")).toMatchObject({ state: "ok", value: 1 });
+    expect(byId(ms, "bundle")).toMatchObject({ state: "skipped" });
+    const built = await runScorecard({ settings: on({ bundleCommand: "build", bundleGlobs: ["dist/*.js"], auditCommand: "" }), run, dir, baseline: true });
+    expect(byId(built, "bundle")).toMatchObject({ state: "ok", value: 4 });
+  });
+
   it("Abbruch: es wird nicht weiter gemessen", async () => {
     const run = vi.fn(async () => result());
     expect(await runScorecard({ settings: on(), run, dir: clone(), cancelled: () => true })).toEqual([]);

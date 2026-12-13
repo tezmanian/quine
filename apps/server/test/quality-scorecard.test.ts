@@ -88,7 +88,7 @@ describe("QualityScorecard", () => {
     const { q } = await setup({ "quality.scorecard": true, "quality.lint.level": "block" });
     await q.accept(info, { headSha: "h0", checks: [ok("lint", 5)] });
     expect((await q.viewOf("t1", "p1"))?.checks[0]).toMatchObject({ status: "skipped" }); // noch kein main-Stand
-    await q.onMerged("t1", "p1");
+    await q.onMerged("t1", "p1", "h0");
     await q.accept({ taskId: "t2", projectId: "p1" }, { headSha: "h1", checks: [ok("lint", 7)] });
     expect((await q.viewOf("t2", "p1"))?.checks[0]).toMatchObject({ status: "red", value: 7, previous: 5, level: "block" });
     expect(await q.blockerFor("t2", "p1", "h1")).toMatchObject({ code: "quality-block" });
@@ -96,10 +96,32 @@ describe("QualityScorecard", () => {
     expect(await q.blockerFor("t3", "p1", "h2")).toBeUndefined();
   });
 
+  it("onMerged bucht nur die Werte des gemergten Kopfs, nie die eines anderen", async () => {
+    const { q, store } = await setup({ "quality.scorecard": true });
+    await q.accept(info, { headSha: "h0", checks: [ok("lint", 5)] });
+    await q.accept(info, { headSha: "h1", checks: [ok("lint", 9)] });
+    await q.onMerged("t1", "p1"); // Kopf unbekannt
+    await q.onMerged("t1", "p1", "hX"); // kein Ergebnis für diesen Kopf
+    expect(await store.latestBaseline("p1")).toBeUndefined();
+    await q.onMerged("t1", "p1", "h0"); // nicht der jüngste, aber der gemergte
+    expect((await store.latestBaseline("p1"))?.sha).toBe("h0");
+  });
+
+  it("Basis vom Worker: nur ohne Stand von main, und der Vergleich nutzt sie", async () => {
+    const { q, store } = await setup({ "quality.scorecard": true });
+    expect(await q.baselineNeeded("p1")).toBe(true);
+    await q.accept(info, { headSha: "h1", checks: [ok("lint", 7)], baseline: { sha: "b0", checks: [ok("lint", 5)] } });
+    expect((await store.latestBaseline("p1"))?.sha).toBe("b0");
+    expect((await q.viewOf("t1", "p1"))?.checks[0]).toMatchObject({ status: "red", value: 7, previous: 5 });
+    expect(await q.baselineNeeded("p1")).toBe(false);
+    await q.accept({ taskId: "t2", projectId: "p1" }, { headSha: "h2", checks: [ok("lint", 7)], baseline: { sha: "b1", checks: [ok("lint", 99)] } });
+    expect((await store.latestBaseline("p1"))?.sha).toBe("b0");
+  });
+
   it("warn und info blockieren nie", async () => {
     const { q } = await setup({ "quality.scorecard": true, "quality.lint.level": "warn", "quality.coverage.level": "info" });
     await q.accept(info, { headSha: "h0", checks: [ok("lint", 5), ok("coverage", 90)] });
-    await q.onMerged("t1", "p1");
+    await q.onMerged("t1", "p1", "h0");
     await q.accept({ taskId: "t2", projectId: "p1" }, { headSha: "h1", checks: [ok("lint", 9), ok("coverage", 10)] });
     expect((await q.viewOf("t2", "p1"))?.checks.map((c) => c.status)).toEqual(["red", "red"]);
     expect(await q.blockerFor("t2", "p1", "h1")).toBeUndefined();
@@ -129,7 +151,7 @@ describe("QualityScorecard", () => {
   it("Verlauf: Punkt je Tag mit Gesundheitswert", async () => {
     const { q } = await setup({ "quality.scorecard": true });
     await q.accept(info, { headSha: "h0", checks: [ok("lint", 1), ok("docs", 0, ["apps/x"])] });
-    await q.onMerged("t1", "p1");
+    await q.onMerged("t1", "p1", "h0");
     await q.accept({ taskId: "t2", projectId: "p1" }, { headSha: "h1", checks: [ok("lint", 1), ok("docs", 1, ["apps/x"])] });
     const h = await q.projectHistory("p1");
     expect(h.enabled).toBe(true);

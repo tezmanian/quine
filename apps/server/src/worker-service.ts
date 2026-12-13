@@ -148,6 +148,8 @@ export interface ClaimResult {
   plans: Plan[];
   /** Branch der Aufgabe (`scm.branchTemplate`, beim ersten Build festgelegt); nur bei build- und review-Jobs. Fehlt bei alten Servern: Worker nimmt `quine/<task-id>`. */
   branch?: string;
+  /** Nur bei build-Jobs mit eingeschalteter Scorecard ohne gespeicherten Stand von main: der Worker misst zusätzlich die Merge-Basis */
+  baselineNeeded?: boolean;
   /** Nur bei build-Jobs zur Reparatur der roten CI: Kopf-Commit und Log-Auszüge der fehlgeschlagenen Läufe */
   fix?: Fix;
   /** Nur bei review-Jobs: der Commit, der geprüft wird, und der Basis-Branch des Pull Requests */
@@ -220,7 +222,7 @@ export interface WorkerServiceDeps {
   /** Speicher der Artefakte je Lauf; ohne: der Server nimmt keine an (400) */
   artifacts?: Pick<ArtifactStore, "save">;
   /** Qualitäts-Scorecard: nimmt die Rohwerte des Workers an; ohne: der Server nimmt keine an */
-  quality?: Pick<QualityScorecard, "accept">;
+  quality?: Pick<QualityScorecard, "accept" | "baselineNeeded">;
   /** Reparaturaufträge der roten CI (Entscheidung 0022); ohne: Jobs bekommen nie `fix` */
   ci?: Pick<CiRepair, "pendingFor" | "consume" | "checkFix" | "discardFix">;
   /** Ergebnisse von Nachbesserungen ohne Push (Entscheidung 0027): Kommentar im PR, Rückfall auf einen neuen Plan; ohne: nichts */
@@ -638,6 +640,7 @@ export class WorkerService {
       return { kind: "again" };
     }
     const branch = p.phase === "build" || p.phase === "review" ? await this.branchOf(tx, task, project) : undefined;
+    const baselineNeeded = p.phase === "build" && this.deps.quality ? await this.deps.quality.baselineNeeded(project.id) : false;
     return { kind: "claimed", result: {
         job,
         run: running,
@@ -654,6 +657,7 @@ export class WorkerService {
         ...(learner ? { learner } : {}),
         ...(answerer ? { answerer } : {}),
         ...(p.phase === "build" && p.fix ? { fix: p.fix } : {}),
+        ...(baselineNeeded ? { baselineNeeded: true } : {}),
         ...(p.phase === "review" && p.review ? { review: p.review } : {}),
         ...(p.phase === "plan-review" && p.planReview ? { planReview: { ...p.planReview, ...(reviewedVariant ? { planId: reviewedVariant.planId } : {}), ...(planReviewView?.variants ? { variants: planReviewView.variants.length } : {}), critics: planReviewView?.critics ?? critics } } : {}),
         ...(p.phase === "plan" && p.planner ? { planner: { number: p.planner.number, of: p.planner.of } } : {}),
@@ -829,7 +833,7 @@ export class WorkerService {
    * Scorecard für das Projekt aus (oder der Server kennt sie nicht), wird nichts gespeichert (`accepted: 0`). Unbekannte Prüfungen
    * im Body werden ausgelassen, nicht abgelehnt (alte und neue Worker).
    */
-  async acceptScorecard(jobId: Id, lockToken: string, body: { headSha: string; checks: unknown }): Promise<{ accepted: number }> {
+  async acceptScorecard(jobId: Id, lockToken: string, body: { headSha: string; checks: unknown; baseline?: { sha: string; checks: unknown } }): Promise<{ accepted: number }> {
     const info = await this.deps.uow.run(async (tx) => {
       const job = await tx.jobs.get(jobId);
       if (!job) throw notFound("Job", jobId);

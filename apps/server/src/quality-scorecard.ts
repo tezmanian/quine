@@ -173,8 +173,13 @@ export class QualityScorecard {
   }
 
   /** Nimmt die Rohwerte des Workers an: bewerten, speichern. Aus: nichts tun (`accepted: 0`). */
-  async accept(info: { taskId: Id; projectId: Id; runId?: string }, body: { headSha: string; checks: unknown }): Promise<{ accepted: number }> {
+  async accept(info: { taskId: Id; projectId: Id; runId?: string }, body: { headSha: string; checks: unknown; baseline?: { sha: string; checks: unknown } }): Promise<{ accepted: number }> {
     if (!this.enabled(info.projectId)) return { accepted: 0 };
+    // Vom Worker gemessener Stand der Merge-Basis: nur übernehmen, solange der Server noch keinen Stand von main kennt
+    if (body.baseline && (await this.baselineNeeded(info.projectId))) {
+      const baseMeasures = parseMeasures(body.baseline.checks);
+      if (baseMeasures.length > 0) await this.deps.store.addBaseline(info.projectId, { sha: body.baseline.sha, at: this.deps.now().toISOString(), measures: baseMeasures });
+    }
     const measures = parseMeasures(body.checks);
     const base: Baseline | undefined = await this.deps.store.latestBaseline(info.projectId);
     const checks = evaluateAll(measures, base?.measures, this.levels(info.projectId), this.options(info.projectId));
@@ -217,11 +222,25 @@ export class QualityScorecard {
     }
   }
 
-  /** Der PR der Aufgabe wurde gemergt: Der Kopf wird zum neuen Stand von main (Werte des letzten Ergebnisses). Fehler nur warnen. */
-  async onMerged(taskId: Id, projectId: Id): Promise<void> {
-    if (!this.enabled(projectId)) return;
+  /** Soll der Worker die Merge-Basis mitmessen? Nur bei eingeschalteter Scorecard und ohne gespeicherten Stand von main. Fehler: nein. */
+  async baselineNeeded(projectId: Id): Promise<boolean> {
+    if (!this.enabled(projectId)) return false;
     try {
-      const last = await this.deps.store.latestResult(taskId);
+      return (await this.deps.store.latestBaseline(projectId)) === undefined;
+    } catch (error) {
+      this.deps.log.warn("Qualitäts-Scorecard: Stand von main konnte nicht gelesen werden", { projectId, message: MESSAGE(error) });
+      return false;
+    }
+  }
+
+  /**
+   * Der PR der Aufgabe wurde gemergt: Der gemergte Kopf wird zum neuen Stand von main (Werte genau dieses Kopfs). Ohne bekannten
+   * Kopf oder ohne Ergebnis für ihn bleibt der Stand unverändert (ein falscher Vergleichswert wäre schlimmer als keiner). Fehler nur warnen.
+   */
+  async onMerged(taskId: Id, projectId: Id, mergedHead?: string): Promise<void> {
+    if (!this.enabled(projectId) || mergedHead === undefined) return;
+    try {
+      const last = await this.deps.store.result(taskId, mergedHead);
       if (!last || last.measures.length === 0) return;
       await this.deps.store.addBaseline(projectId, { sha: last.head, at: this.deps.now().toISOString(), measures: last.measures });
     } catch (error) {
