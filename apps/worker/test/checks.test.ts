@@ -406,8 +406,11 @@ describe("Abbruch, Beenden und Limit während der Prüfung", () => {
     const { s, t, seen } = await setup({ settings: enforce, checks: hanging });
     await waitFor(() => bashCalls() >= 1, 20_000, "Prüfung läuft");
     await s.stop();
+    // Auf die Ereignisse warten, nicht auf eine Reihenfolge: Ergebnis des Jobs, Meldung an den Server, abgebrochener Prüfbefehl.
+    await waitFor(() => s.outcomes.some((o) => o.outcome.kind === "failed"), 20_000, "Job beendet");
+    await waitFor(() => s.calls("/fail").length >= 1, 20_000, "fail gemeldet");
+    await waitFor(() => (fakeSandbox().checksKilled ?? 0) >= 1, 20_000, "Prüfbefehl beendet");
     expect(s.outcomes.at(-1)?.outcome).toMatchObject({ kind: "failed", error: "Worker wurde beendet" });
-    expect(fakeSandbox().checksKilled ?? 0).toBeGreaterThanOrEqual(1);
     expect(pushed(s, t.id)).toBe(false);
     expect(seen.builds).toBe(1);
     expect((s.calls("/fail").at(-1)?.body as { error: string }).error).toBe("Worker wurde beendet");
