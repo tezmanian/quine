@@ -5,6 +5,7 @@
     "usage": "Workers: {used} of {capacity} slots busy",
     "none": "No worker has reported in yet.",
     "slots": "{used} of {capacity} busy, {free} free",
+    "slotsShrinking": "{used} of {capacity} busy (shrinking)",
     "all": "All workers",
     "kind": {
       "plan": "planning",
@@ -39,6 +40,7 @@
     },
     "lastReported": "last reported: {at}",
     "slotsUsed": "{used} of {capacity} in use",
+    "slotsUsedShrinking": "{used} of {capacity} in use (shrinking)",
     "noJobs": "No running jobs.",
     "concurrency": {
       "label": "Concurrent jobs",

@@ -12,18 +12,20 @@ export interface BranchNamesDeps {
   settings: Pick<SettingsService, "resolve">;
   dataDir: string;
   log: Logger;
+  /** Ticket-Typ der Aufgabe (`ticket-kinds.json`); ohne oder ohne Typ: leer */
+  kindOf?: (taskId: Id) => Promise<string | undefined>;
 }
 
 const TEMPLATE_DEF = REGISTRY.find((e): e is StringSettingDef => e.key === "scm.branchTemplate" && e.type === "string");
 
 /** Variablen der Vorlage für eine Aufgabe. `ticket.key` und `kind` sind immer gesetzt, aber leer, solange Tracker sie nicht liefern. */
-export function branchVars(task: Task, project: Project): BranchVars {
+export function branchVars(task: Task, project: Project, kind = ""): BranchVars {
   return {
     ticket: { id: task.source.externalId ?? "", key: "" },
     task: { id: task.id },
     title: task.title,
     project: { slug: slugify(project.name) },
-    kind: "",
+    kind,
   };
 }
 
@@ -57,7 +59,7 @@ export class BranchNames {
       let name = `quine/${task.id}`;
       if (!hasPullRequest) {
         const taken = Object.entries(state.tasks).filter(([id]) => id !== task.id).map(([, n]) => n);
-        const result = buildBranchName({ template: this.template(project.id), vars: branchVars(task, project), taskId: task.id, taken });
+        const result = buildBranchName({ template: this.template(project.id), vars: branchVars(task, project, (await this.deps.kindOf?.(task.id).catch(() => undefined)) ?? ""), taskId: task.id, taken });
         if (result.fallbackReason) this.deps.log.warn("scm.branchTemplate: Rückfall auf den Standard-Branch-Namen", { taskId: task.id, reason: result.fallbackReason });
         name = result.name;
       }

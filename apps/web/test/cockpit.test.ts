@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { apiCostText, groupNeedsYou, hiddenCount, isQuiet, kindBoardHref, legacyBoardRedirect, taskHref, ticketOf, workerLoad } from "@/lib/cockpit";
+import { apiCostText, groupNeedsYou, hiddenCount, isQuiet, kindBoardHref, isShrinking, legacyBoardRedirect, taskHref, ticketOf, workerLoad } from "@/lib/cockpit";
 import type { CockpitNeedsYou, CockpitView } from "@/lib/types";
 import { tDe } from "./helpers/i18n";
 
@@ -54,6 +54,13 @@ describe("Cockpit-Hilfen", () => {
     expect(workerLoad({ slots: 0, busy: 0 })).toBe(0);
     expect(workerLoad({ slots: 4, busy: 1 })).toBe(25);
     expect(workerLoad({ slots: 2, busy: 5 })).toBe(100);
+  });
+
+  it("Cockpit-Text: Plätze, bei Überbelegung mit Hinweis „wird abgebaut“", () => {
+    const text = (busy: number, slots: number) => tDe(isShrinking(busy, slots) ? "cockpit.stats.workersBusyShrinking" : "cockpit.stats.workersBusy", { busy, slots });
+    expect(text(2, 3)).toBe("2 von 3 Plätzen");
+    expect(text(3, 3)).toBe("3 von 3 Plätzen");
+    expect(text(3, 2)).toBe("3 von 2 Plätzen (wird abgebaut)");
   });
 
   it("leere Bereiche: ruhig; sonst nicht; verborgene Einträge", () => {
