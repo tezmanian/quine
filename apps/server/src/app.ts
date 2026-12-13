@@ -13,6 +13,7 @@ import { TASK_STATUSES, SAMPLE_BRANCH_VARS, buildBranchName, validateTemplate } 
 import type { AgentEvent, Task } from "@quine/plugin-sdk";
 import { SYSTEM, type Actor } from "./auth.js";
 import { createTokenBody } from "./api-tokens.js";
+import { DEFAULT_PRIORITY } from "./dependencies.js";
 import { AUDIT_DEFAULT_LIMIT, AUDIT_MAX_LIMIT, AUDIT_RESULTS, AUDIT_SKIPPED_ROUTES, auditActionOf, auditActorOf, auditTargetOf, describeBody, type AuditEntry, type AuditFilter, type AuditResult } from "./audit-log.js";
 import { AUDIT_EXPORT_MAX_ROWS, auditCsv } from "./audit-csv.js";
 import { VIEW_SCOPES, createViewBody, patchViewBody } from "./saved-views.js";
@@ -176,7 +177,7 @@ const newTask = z
     projectId: z.string().min(1),
     title: z.string().trim().min(1),
     body: z.string().default(""),
-    priority: z.number().int().min(0).default(1),
+    priority: z.number().int().min(0).default(DEFAULT_PRIORITY),
     dependsOn: z.array(z.string().min(1)).default([]),
   })
   .strict()

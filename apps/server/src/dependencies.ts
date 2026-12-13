@@ -14,9 +14,12 @@ export const MAX_BLOCKER_CALLS = 50;
 
 export const PRIORITY_LABEL = /^quine-prio:([0-3])$/;
 
+/** Priorität ohne Label: die mittlere Stufe von 0–3, damit sich Tickets mit `quine-prio:0`/`1` noch vordrängen lassen. */
+export const DEFAULT_PRIORITY = 2;
+
 /**
  * Priorität aus den Labels `quine-prio:0` bis `quine-prio:3` (0 = höchste). Sind mehrere gesetzt, gilt die kleinste Zahl;
- * ungültige Labels werden ignoriert; ohne gültiges Label gilt 1.
+ * ungültige Labels werden ignoriert; ohne gültiges Label gilt `DEFAULT_PRIORITY` (2).
  */
 export function priorityFromLabels(labels: readonly string[]): number {
   let best: number | undefined;
@@ -24,7 +27,7 @@ export function priorityFromLabels(labels: readonly string[]): number {
     const m = PRIORITY_LABEL.exec(label);
     if (m) best = Math.min(best ?? 3, Number(m[1]));
   }
-  return best ?? 1;
+  return best ?? DEFAULT_PRIORITY;
 }
 
 // ---- Abbildung ----------------------------------------------------------------

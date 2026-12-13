@@ -15,7 +15,9 @@ const REASONS: WaitReason[] = [
   { code: "outside-hours", params: { scope: "plan" } },
   { code: "outside-hours", params: { scope: "build", next: "2026-12-14T07:00:00Z" } },
   { code: "no-worker", params: {} },
-  { code: "no-worker-free", params: { workers: [{ workerId: "w1", capacity: 1, busyWith: [{ taskId: "t9", runId: "r", kind: "build" }] }] } },
+  { code: "slots-busy", params: { workers: [{ workerId: "w1", capacity: 1, busyWith: [{ taskId: "t9", runId: "r", kind: "build" }] }] } },
+  { code: "slots-busy", params: { workers: [{ workerId: "w1", capacity: 2, busyWith: [{ taskId: "t9", runId: "r", kind: "plan" }] }], reserved: 1 } },
+  { code: "behind-priority", params: { count: 4, ahead: [{ taskId: "t1", title: "Konflikt lösen", priority: 3, prWork: true }, { taskId: "t2", title: "", priority: 0, prWork: false }] } },
 ];
 
 describe("waitReasonText", () => {
@@ -36,10 +38,16 @@ describe("waitReasonText", () => {
     expect(waitReasonText(ctxDe, REASONS[5] as WaitReason)).toContain("11.12.26, 12:00");
     expect(waitReasonText(ctxDe, REASONS[6] as WaitReason)).toContain("Erst das, xyz");
     expect(waitReasonText(ctxDe, REASONS[7] as WaitReason)).toContain("#7");
-    expect(waitReasonText(ctxDe, REASONS[11] as WaitReason, () => "Andere Aufgabe")).toBe("Kein Worker frei: w1 (baut Andere Aufgabe).");
-    expect(waitReasonText(ctxEn, REASONS[11] as WaitReason, () => "Other")).toBe("No worker free: w1 (building Other).");
+    expect(waitReasonText(ctxDe, REASONS[11] as WaitReason, () => "Andere Aufgabe")).toBe("Alle Plätze belegt: w1 (baut Andere Aufgabe).");
+    expect(waitReasonText(ctxEn, REASONS[11] as WaitReason, () => "Other")).toBe("All slots busy: w1 (building Other).");
+    expect(waitReasonText(ctxDe, REASONS[12] as WaitReason)).toContain("reserviert");
+    expect(waitReasonText(ctxDe, REASONS[13] as WaitReason)).toBe("Wartet hinter 4 Aufgabe(n) mit Vorrang: Konflikt lösen (Nacharbeit), t2 (Prio 0) ….");
     expect(waitReasonText(ctxDe, REASONS[8] as WaitReason)).toBe("Außerhalb der Betriebszeit (Planung).");
     expect(waitReasonText(ctxDe, REASONS[9] as WaitReason)).toContain("nächstes Fenster 14.12.26, 07:00");
     expect(waitReasonText(ctxEn, REASONS[9] as WaitReason)).toContain("next window");
+  });
+
+  it("unbekannter Code eines neueren Servers: Text mit dem Code, kein Absturz", () => {
+    expect(waitReasonText(ctxDe, { code: "neu", params: {} } as unknown as WaitReason)).toContain("neu");
   });
 });
