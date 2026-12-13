@@ -2,6 +2,7 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import type { Id, Logger, Plan, Project, Task } from "@quine/plugin-sdk";
+import { ApiError } from "./errors.js";
 import { SYSTEM_AUDIT_ACTOR, type AuditInput } from "./audit-log.js";
 import { auditedTrackerExtensions, hasTrackerMethod, sanitizeLine, sanitizeText, type CapabilityCache } from "./tracker-extensions.js";
 import { neutralize, withMarker } from "./ticket-comment.js";
@@ -317,7 +318,7 @@ export class TaskSplits {
   /** Beim Speichern von `planning.split = suggest`: wirft eine Meldung, wenn der Tracker es nicht kann */
   async assertCanEnable(project: Project): Promise<void> {
     const result = await this.capability(project);
-    if (!result.ok) throw new Error(`planning.split lässt sich nicht einschalten: ${result.reason}`);
+    if (!result.ok) throw new ApiError(400, "invalid_settings", `planning.split lässt sich nicht einschalten: ${result.reason}`);
   }
 
   /**
@@ -353,6 +354,12 @@ export class TaskSplits {
 
   async isChild(taskId: Id): Promise<boolean> {
     return (await this.load()).tasks[taskId]?.child !== undefined;
+  }
+
+  /** Eltern-Ticket und Nummer, wenn die Aufgabe ein Teil-Ticket ist */
+  async childOf(taskId: Id): Promise<{ parent: string; index: number } | undefined> {
+    const child = (await this.load()).tasks[taskId]?.child;
+    return child === undefined ? undefined : { ...child };
   }
 
   /** Legt die Zerlegung zum Plan ab (vor dem Commit des Plans; ein verwaister Eintrag schadet nicht). */

@@ -10,6 +10,7 @@ import type { ReviewStats } from "./review-stats.js";
 import type { LearningEvents } from "./learning-events.js";
 import type { ReviewAgent } from "./review-agent.js";
 import type { PlanReviews } from "./plan-review.js";
+import type { TaskSplits } from "./task-split.js";
 import { manualArchiveHolds } from "./archive.js";
 import type { ArchiveEntry, TaskArchiveStore } from "./task-archive.js";
 import type { PauseEntry, TaskPauseStore } from "./task-pause.js";
@@ -71,6 +72,8 @@ export class TaskService {
       archive?: TaskArchiveStore;
       /** Varianten der Planer (Entscheidung 0036, Baustein C): für die Freigabe einer anderen Variante */
       planReviews?: Pick<PlanReviews, "variantsOf" | "chose">;
+      /** Zerlegungen (Entscheidung 0040): nach der Freigabe eines Plans mit Zerlegung die Teil-Tickets anlegen; ohne: nichts */
+      splits?: Pick<TaskSplits, "approved">;
       /** Abweichung nur für den nächsten Lauf (`<dataDir>/run-override.json`); ohne: `override` wird nicht angenommen */
       runOverrides?: Pick<RunOverrideStore, "set">;
       /** Rolle des aktiven Agenten des Projekts mit dieser Kennung; `undefined`, wenn es keinen aktiven gibt */
@@ -364,12 +367,15 @@ export class TaskService {
   }
 
   async approvePlan(planId: Id, decision: Decision): Promise<{ plan: Plan; task: Task }> {
-    return this.deps.uow.run(async (tx, out) => {
+    const result = await this.deps.uow.run(async (tx, out) => {
       const plan = await this.undecidedPlan(tx, planId);
       const task = await this.deps.workflow.apply(tx, plan.taskId, "plan-approved", out, decision.comment);
       const updated = await tx.plans.update(plan.id, { approval: this.approval(decision, "approved") });
       return { plan: updated, task };
     });
+    // Ein Plan mit Zerlegung baut nicht: Nach dem Commit legt der Server die Teil-Tickets an (Fehler dort werden geloggt und sind wiederholbar).
+    await this.deps.splits?.approved(result.plan, decision.by);
+    return result;
   }
 
   /**

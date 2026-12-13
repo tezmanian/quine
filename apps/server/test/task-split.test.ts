@@ -158,7 +158,7 @@ function setup(o: Opts = {}) {
     tracker: () => provider,
     trackerProject: () => "acme/widgets",
     audit,
-    cache: new CapabilityCache(),
+    cache: new CapabilityCache({ ttlMs: 0 }),
     postComment: async (_id, key, body) => void comments.push({ key, body }),
   });
   const entries = async (): Promise<AuditEntry[]> => {
@@ -304,7 +304,10 @@ describe("TaskSplits: Anlegen nach der Freigabe", () => {
     expect(s.issues).toHaveLength(0);
     expect((await s.splits.viewOf("t1"))?.error).toMatch(/nicht alles/);
     allowed = true;
-    // die Fähigkeiten sind kurz zwischengespeichert: neue Aufgabe für den Test nach Ablauf (hier: neuer Cache über neues setup)
+    await s.splits.createChildren("p-1");
+    expect(s.issues).toHaveLength(3);
+    expect((await s.splits.viewOf("t1"))).toMatchObject({ complete: true });
+    expect((await s.splits.viewOf("t1"))?.error).toBeUndefined();
   });
 
   it("kein Eintrag: kein Audit, kein Anlegen, approved() = false", async () => {
