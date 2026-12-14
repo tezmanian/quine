@@ -22,6 +22,7 @@ export const HISTORY_DAYS = 30;
 export const MAX_HEADS_PER_TASK = 5;
 /** Höchstzahl gemerkter Plan-Flags je Aufgabe (die jüngsten bleiben) */
 const MAX_PLAN_FLAGS_PER_TASK = 10;
+const MAX_PLAN_FLAGS = 200;
 /** Höchstzahl der Messpunkte je Tag und Projekt */
 const MAX_POINTS_PER_DAY = 500;
 
@@ -178,6 +179,9 @@ export class QualityStore {
       s.planFlags[planId] = { taskId, behaviorChange };
       const own = Object.entries(s.planFlags).filter(([, v]) => v.taskId === taskId);
       for (const [id] of own.slice(0, Math.max(0, own.length - MAX_PLAN_FLAGS_PER_TASK))) delete s.planFlags[id];
+      // Rückfall für automatisch archivierte Aufgaben (ohne Ereignis): Gesamtgrenze, die ältesten fallen heraus
+      const all = Object.keys(s.planFlags);
+      for (const id of all.slice(0, Math.max(0, all.length - MAX_PLAN_FLAGS))) delete s.planFlags[id];
     });
   }
 

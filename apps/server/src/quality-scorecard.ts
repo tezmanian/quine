@@ -269,14 +269,24 @@ export class QualityScorecard {
    * Messwerte bleibt der Stand unverändert. Fehler nur warnen.
    */
   async onMerged(taskId: Id, projectId: Id, mergedHead?: string): Promise<void> {
-    if (!this.enabled(projectId)) return;
     try {
+      if (!this.enabled(projectId)) return;
       const last = mergedHead === undefined ? await this.deps.store.latestResult(taskId) : await this.deps.store.result(taskId, mergedHead);
       if (!last || last.measures.length === 0) return;
       await this.deps.store.addBaseline(projectId, { sha: last.head, at: this.deps.now().toISOString(), measures: last.measures });
-      await this.deps.store.forgetPlanFlags(taskId);
     } catch (error) {
       this.deps.log.warn("Qualitäts-Scorecard: Stand von main konnte nicht gespeichert werden", { taskId, message: MESSAGE(error) });
+    } finally {
+      await this.forgetTask(taskId);
+    }
+  }
+
+  /** Vergisst die gemerkten Plan-Flags der Aufgabe (nach Merge oder Archivieren), unabhängig vom Schalter. Fehler nur warnen. */
+  async forgetTask(taskId: Id): Promise<void> {
+    try {
+      await this.deps.store.forgetPlanFlags(taskId);
+    } catch (error) {
+      this.deps.log.warn("Qualitäts-Scorecard: Plan-Flags konnten nicht aufgeräumt werden", { taskId, message: MESSAGE(error) });
     }
   }
 

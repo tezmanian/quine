@@ -147,3 +147,27 @@ describe("Sammelaktionen", () => {
     expect((await h.api<Bulk>("POST", "/api/tasks/unarchive", { ids: ids.slice(0, 200) })).status).toBe(200);
   });
 });
+
+describe("archiveTask: onArchived", () => {
+  it("wird nach erfolgreichem Archivieren genau einmal gerufen; nicht bei Ablehnung; Fehler stört nicht", async () => {
+    const h = await setup();
+    const p = await h.project();
+    const t = await h.task(p.id);
+    await setStatus(h, t.id, "planning");
+    const calls: string[] = [];
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Test: Abhängigkeit nachträglich einhängen
+    const deps = (h.quine.tasks as any).deps as { onArchived?: (id: string) => Promise<void> };
+    deps.onArchived = async (id) => void calls.push(id);
+    const busy = await h.task(p.id);
+    await setStatus(h, busy.id, "running");
+    expect((await archive(h, busy.id)).status).toBe(409);
+    expect(calls).toEqual([]);
+    expect((await archive(h, t.id)).status).toBe(200);
+    expect((await archive(h, t.id)).status).toBe(200); // idempotent: kein erneutes Aufräumen
+    expect(calls).toEqual([t.id]);
+    deps.onArchived = async () => { throw new Error("boom"); };
+    const t2 = await h.task(p.id);
+    await setStatus(h, t2.id, "planning");
+    expect((await archive(h, t2.id)).status).toBe(200);
+  });
+});

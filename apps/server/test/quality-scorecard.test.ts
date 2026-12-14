@@ -199,6 +199,26 @@ describe("QualityScorecard", () => {
     expect(await store.planFlag("p11")).toBeUndefined();
   });
 
+  it("Plan-Flags: onMerged räumt auch bei ausgeschalteter Scorecard und ohne Ergebnis auf; forgetTask nur die genannte Aufgabe", async () => {
+    const { q, store } = await setup({});
+    await store.setPlanFlag("a1", "t1", false);
+    await store.setPlanFlag("b1", "t2", true);
+    await q.onMerged("t1", "p1", "h0");
+    expect(await store.planFlag("a1")).toBeUndefined();
+    expect(await store.planFlag("b1")).toBe(true);
+    await q.forgetTask("t2");
+    expect(await store.planFlag("b1")).toBeUndefined();
+  });
+
+  it("Plan-Flags: Gesamtgrenze verwirft die ältesten", async () => {
+    const { store } = await setup({ "quality.scorecard": true });
+    for (let i = 0; i < 205; i++) await store.setPlanFlag(`p${i}`, `t${i}`, false);
+    expect(await store.planFlag("p0")).toBeUndefined();
+    expect(await store.planFlag("p4")).toBeUndefined();
+    expect(await store.planFlag("p5")).toBe(false);
+    expect(await store.planFlag("p204")).toBe(false);
+  });
+
   it("Verlauf: Punkt je Tag mit Gesundheitswert", async () => {
     const { q } = await setup({ "quality.scorecard": true });
     await q.accept(info, { headSha: "h0", checks: [ok("lint", 1), ok("docs", 0, ["apps/x"])] });
