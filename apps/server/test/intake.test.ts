@@ -2817,6 +2817,59 @@ describe("Ticket-Annahme: requesters", () => {
     expect(errors(h)).toEqual([]);
   });
 
+  describe("Teil-Tickets der Zerlegung (Merker des Servers)", () => {
+    const auditActions = async (h: Harness) => (await h.quine.audit.list({}, { limit: 500 })).entries.filter((e) => e.action === "task.create");
+
+    it("gemerktes Teil-Ticket: Aufgabe trotz Bot als Label-Setzer, kein Kommentar, Audit ok mit Akteur system", async () => {
+      const h = await setup(withRequesters(["alice"]));
+      const project = await trackerProject(h);
+      vi.spyOn(h.quine.taskSplits, "classifyChild").mockResolvedValue({ kind: "own", parent: "acme/widgets#9" });
+      h.tracker.issues.push(issue(1));
+      setEvents(h, [labelEvent("quine", "quine-bot", -1000)]);
+      await h.quine.intake.pollOnce();
+      expect(await tasksOf(h, project.id)).toHaveLength(1);
+      expect(deniedBodies(h)).toEqual([]);
+      expect(callsOf(h, "listLabelEvents")).toHaveLength(0);
+      const [entry] = await auditActions(h);
+      expect(entry).toMatchObject({ result: "ok", detail: "Teil-Ticket der Zerlegung acme/widgets#9", actor: { kind: "system" } });
+    });
+
+    it("Issue mit kopiertem Marker, aber ohne Merker (none): weiter abgewiesen", async () => {
+      const h = await setup(withRequesters(["alice"]));
+      const project = await trackerProject(h);
+      h.tracker.issues.push({ ...issue(1), body: "x\n<!-- quine:split parent=acme/widgets#9 plan=p-1 index=1 -->" });
+      setEvents(h, [labelEvent("quine", "mallory", -1000)]);
+      await h.quine.intake.pollOnce();
+      expect(await tasksOf(h, project.id)).toHaveLength(0);
+      expect(deniedBodies(h)).toHaveLength(1);
+    });
+
+    it("pending: nichts angelegt und kein Kommentar; nach dem Merken nimmt der nächste Durchlauf an", async () => {
+      const h = await setup(withRequesters(["alice"]));
+      const project = await trackerProject(h);
+      const spy = vi.spyOn(h.quine.taskSplits, "classifyChild").mockResolvedValue({ kind: "pending" });
+      h.tracker.issues.push(issue(1));
+      setEvents(h, [labelEvent("quine", "quine-bot", -1000)]);
+      await h.quine.intake.pollOnce();
+      expect(await tasksOf(h, project.id)).toHaveLength(0);
+      expect(deniedBodies(h)).toEqual([]);
+      expect(reportedOf(h)).toEqual([]);
+      spy.mockResolvedValue({ kind: "own", parent: "acme/widgets#9" });
+      await h.quine.intake.pollOnce();
+      expect(await tasksOf(h, project.id)).toHaveLength(1);
+      expect(deniedBodies(h)).toEqual([]);
+    });
+
+    it("ohne requesters unverändert: Aufgabe, kein Audit-Eintrag für Teil-Ticket", async () => {
+      const h = await setup(withRequesters([]));
+      const project = await trackerProject(h);
+      h.tracker.issues.push(issue(1));
+      await h.quine.intake.pollOnce();
+      expect(await tasksOf(h, project.id)).toHaveLength(1);
+      expect(await auditActions(h)).toEqual([]);
+    });
+  });
+
   it("berechtigter Login (auch in anderer Schreibweise): genau eine Aufgabe, auch über mehrere Durchläufe", async () => {
     const h = await setup(withRequesters(["Alice"]));
     const project = await trackerProject(h);

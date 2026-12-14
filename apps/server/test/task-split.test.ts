@@ -326,6 +326,48 @@ describe("TaskSplits: Anlegen nach der Freigabe", () => {
   });
 });
 
+describe("TaskSplits: classifyChild", () => {
+  const markerBody = (parent: string, plan: string, index: number): string => `Text\n<!-- ${childMarker(parent, index, plan)} -->`;
+
+  it("own nur für gemerkte Teil-Tickets eines freigegebenen Plans; ohne Merker none, auch mit kopiertem Marker", async () => {
+    const s = setup();
+    await s.splits.record("t1", "p1", "p-1", three());
+    expect(await s.splits.classifyChild("acme/widgets#100", markerBody("acme/widgets#1", "p-1", 1))).toEqual({ kind: "none" }); // noch nicht freigegeben
+    await s.splits.approved(plan, "ada");
+    expect(await s.splits.classifyChild("acme/widgets#101", "")).toEqual({ kind: "own", parent: "acme/widgets#1" }); // Merker genügt
+    expect(await s.splits.classifyChild("acme/widgets#555", markerBody("acme/widgets#1", "p-1", 1))).toEqual({ kind: "none" }); // Index 1 schon vergeben
+    expect(await s.splits.classifyChild("acme/widgets#555", "")).toEqual({ kind: "none" });
+  });
+
+  it("Marker mit unbekanntem Plan oder Eltern-Ticket, ohne plan= oder mit Index außerhalb ist none", async () => {
+    const s = setup();
+    await s.splits.record("t1", "p1", "p-1", three());
+    await s.splits.approved({ id: "p-1", taskId: "t1" }, "ada");
+    expect(await s.splits.classifyChild("x#9", markerBody("acme/widgets#1", "p-unbekannt", 1))).toEqual({ kind: "none" });
+    expect(await s.splits.classifyChild("x#9", markerBody("evil/repo#7", "p-1", 9))).toEqual({ kind: "none" });
+    expect(await s.splits.classifyChild("x#9", `<!-- ${childMarker("acme/widgets#1", 1)} -->`)).toEqual({ kind: "none" });
+  });
+
+  it("pending: Marker zu freigegebenem Plan, Teil-Ticket noch nicht gemerkt (während createIssue)", async () => {
+    let seen: unknown;
+    let splits: TaskSplits | undefined;
+    const s = setup({
+      provider: {
+        createIssue: async (p: string, input: { body: string }) => {
+          seen ??= await splits?.classifyChild(`${p}#100`, input.body);
+          return { externalId: `${p}#100`, url: "u" };
+        },
+        findIssueByMarker: async () => undefined,
+      },
+    });
+    splits = s.splits;
+    await s.splits.record("t1", "p1", "p-1", three());
+    await s.splits.approved(plan, "ada").catch(() => undefined);
+    expect(seen).toEqual({ kind: "pending" });
+    expect(await s.splits.classifyChild("acme/widgets#100", "")).toEqual({ kind: "own", parent: "acme/widgets#1" });
+  });
+});
+
 describe("TaskSplits: Angebot im Planer-Job (claimFor) und Fähigkeit", () => {
   it("aus: kein Angebot", async () => {
     expect(await setup({ mode: "off" }).splits.claimFor(task(), project)).toBeUndefined();

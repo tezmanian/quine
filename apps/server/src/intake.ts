@@ -266,7 +266,7 @@ export interface IntakeDeps {
   /** Weitere Repos je Projekt (Entscheidung 0039): der Plan-Kommentar zeigt die Repos als Abschnitte; ohne: wie bei einem Repo */
   repos?: Pick<ReposStore, "claimRepos">;
   /** Zerlegung (Entscheidung 0040): Teil-Tickets (Marker im Text) und das Label `quine:epic` merken; ohne: nichts */
-  splits?: Pick<TaskSplits, "noteIntake">;
+  splits?: Pick<TaskSplits, "classifyChild" | "noteIntake">;
   /** Klärung im Ticket (Entscheidung 0034, Baustein A): Antworten im Ticket auswerten; ohne: keine Rückfragen im Ticket */
   clarifications?: Pick<Clarifications, "processTicketComments" | "hasHistory" | "watchesObjections">;
   /** Zuständigkeit aus CODEOWNERS: Abschnitt „Zuständige“ im Plan-Kommentar; ohne oder `off`: nichts */
@@ -671,7 +671,16 @@ export class Intake {
       await this.reintake(project, pluginName, tracker, issue, seen);
       return;
     }
-    if (!seen && !(await this.admitNew(project, pluginName, tracker, issue))) return;
+    if (!seen) {
+      // Teil-Tickets, die der Server selbst angelegt hat (Merker in task-split.json, nie der Marker im Text allein): Die Freigabe der
+      // Zerlegung ersetzt die Annahme, der Label-Setzer (das Quine-Konto) wird nicht gegen `requesters` geprüft.
+      const child = (await this.deps.splits?.classifyChild(issue.externalId, issue.body)) ?? { kind: "none" as const };
+      if (child.kind === "pending") return; // Rennen zwischen createIssue und Merker: der nächste Durchlauf holt es nach
+      if (child.kind === "own") {
+        this.deps.log.info("Teil-Ticket der Zerlegung angenommen", { externalId: issue.externalId, parent: child.parent });
+        await this.deps.audit?.record({ actor: SYSTEM_AUDIT_ACTOR, action: "task.create", projectId: project.id, target: { type: "issue", id: issue.externalId }, result: "ok", detail: `Teil-Ticket der Zerlegung ${child.parent}` });
+      } else if (!(await this.admitNew(project, pluginName, tracker, issue))) return;
+    }
     const { title, body } = taskFromIssue(issue);
     let created = false;
     let createdId: Id | undefined;

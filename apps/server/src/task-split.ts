@@ -167,6 +167,8 @@ export const childMarker = (parent: string, index: number, planId?: string): str
 
 const CHILD_MARKER = /<!--\s*quine:split parent=(\S+)(?: plan=\S+)? index=(\d{1,3})\s*-->/;
 
+const CHILD_MARKER_PLAN = /<!--\s*quine:split parent=(\S+) plan=(\S+) index=(\d{1,3})\s*-->/;
+
 /** Eltern-Ticket und Nummer aus dem Text eines Tickets, wenn es ein Teil-Ticket ist */
 export function parseChildMarker(body: string): { parent: string; index: number } | undefined {
   const m = CHILD_MARKER.exec(body);
@@ -354,6 +356,30 @@ export class TaskSplits {
 
   async isChild(taskId: Id): Promise<boolean> {
     return (await this.load()).tasks[taskId]?.child !== undefined;
+  }
+
+  /**
+   * Ist das Ticket ein Teil-Ticket, das der Server selbst angelegt hat? Maßgeblich ist allein der Merker in `task-split.json`
+   * (`own`), nie der Marker im Text. `pending`: Der Text trägt einen Marker (mit `plan=`) zu einem freigegebenen Plan dieses
+   * Eltern-Tickets, das Teil-Ticket ist aber noch nicht gemerkt (Rennen zwischen `createIssue` und dem Speichern). Alles andere,
+   * auch ein Marker mit unbekanntem Eltern-Ticket oder Plan, ist `none` und durchläuft den Annahme-Check.
+   */
+  async classifyChild(externalId: string, body: string | undefined): Promise<{ kind: "own"; parent: string } | { kind: "pending" } | { kind: "none" }> {
+    const plans = (await this.load()).plans;
+    for (const e of Object.values(plans)) {
+      if (e.approvedBy === undefined) continue;
+      if (!Object.values(e.children).some((c) => c.externalId === externalId)) continue;
+      const parent = (await this.deps.getTask(e.taskId))?.source.externalId;
+      return parent === undefined ? { kind: "none" } : { kind: "own", parent };
+    }
+    const m = CHILD_MARKER_PLAN.exec(body ?? "");
+    if (!m) return { kind: "none" };
+    const [, parent, planId, index] = m as unknown as [string, string, string, string];
+    const entry = plans[planId];
+    if (!entry || entry.approvedBy === undefined || entry.children[String(Number(index))] !== undefined) return { kind: "none" };
+    if (Number(index) < 1 || Number(index) > entry.split.parts.length) return { kind: "none" };
+    const parentTask = await this.deps.getTask(entry.taskId);
+    return parentTask?.source.externalId === parent ? { kind: "pending" } : { kind: "none" };
   }
 
   /** Eltern-Ticket und Nummer, wenn die Aufgabe ein Teil-Ticket ist */
