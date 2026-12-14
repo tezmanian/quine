@@ -539,6 +539,14 @@
         "suggest": "Zerlegung vorschlagen"
       }
     },
+    "planning_split_closeParent": {
+      "label": "Eltern-Ticket nach der Zerlegung schließen",
+      "description": "Aus (Standard): Quine schließt das Eltern-Ticket einer Zerlegung nie. An (Entscheidung 0040): Sind alle Teil-Tickets gemergt oder geschlossen, schließt Quine das Eltern-Ticket als erledigt und vermerkt das im Ticket. Ist mindestens ein Teil-Ticket als „Not planned“ geschlossen, bleibt das Eltern-Ticket offen und ein Mensch entscheidet. Maßgeblich sind nur die Teil-Tickets, die der Server selbst angelegt hat.",
+      "options": {
+        "off": "Aus",
+        "on": "An"
+      }
+    },
     "planning_split_maxChildren": {
       "label": "Höchstzahl der Teil-Tickets je Zerlegung",
       "description": "Wie viele Teil-Tickets eine Zerlegung höchstens hat (2 bis 10). Schlägt der Planer mehr vor, ist die Zerlegung ungültig und er plant neu."
@@ -601,6 +609,14 @@
         "low": "Niedrig",
         "medium": "Mittel",
         "high": "Hoch"
+      }
+    },
+    "usage_splitSummary": {
+      "label": "Kosten der Teil-Tickets am Eltern-Ticket",
+      "description": "Aus (Standard): Das Eltern-Ticket einer Zerlegung bekommt nur die Kosten seiner eigenen Planung. An: Sind alle Teil-Tickets erledigt, schreibt Quine einmal eine Summe ins Eltern-Ticket: Planung des Eltern-Tickets plus je Teil-Ticket Läufe, Tokens und geschätzter API-Preis. Fehlen Kosten, ist die Summe als unvollständig gekennzeichnet.",
+      "options": {
+        "off": "Aus",
+        "on": "An"
       }
     },
     "usage_ticketSummary": {

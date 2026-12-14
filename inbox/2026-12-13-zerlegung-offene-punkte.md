@@ -31,3 +31,12 @@ Die Priorität des Eltern-Tickets wird als Label `quine-prio:<n>` weitergegeben 
 ## 6. Noch nicht umgesetzt (Baustein C)
 
 Baustein B (Anzeige zur Freigabe, Fortschritt auf Aufgabenseite und Board-Karte, „Zerlegt“ abgeleitet aus `split`) ist umgesetzt; der Fortschritt der Teile stammt aus den übernommenen Aufgaben (Abgleich über die Ticketnummer), Teile ohne übernommene Aufgabe zählen als offen. Offen: Schließen des Eltern-Tickets, Kosten-Summe, SDK-Vorschlag (C, siehe auch `inbox/2026-12-12-tracker-sdk-erweiterung.md`: dort fehlen noch `findIssueByMarker` und das Feld `marker` von `CreateIssueInput`).
+
+### Nachtrag 2026-12-14 (Baustein C)
+
+Erledigt: Schließen des Eltern-Tickets (`planning.split.closeParent`), Kosten-Summe (`usage.splitSummary`) und SDK-Vorschlag (`inbox/2026-12-14-sdk-createissue-subissue-blocker.md`, inklusive `findIssueByMarker` und `marker`). Baustein B (Web-UI) ist ebenfalls umgesetzt.
+
+Folgen, die ein Mensch bewerten sollte:
+
+- Die Eltern-Aufgabe wird über das Workflow-Ereignis `merged` nach `done` gebracht (aus `queued`/`approved` erlaubt, kein neuer Status). Auswertungen und Folgen von `merged` (z. B. Lernlauf, Statistik) sehen sie daher wie eine gemergte Aufgabe, obwohl es keinen PR gab.
+- „Not planned“ wird nur über `getNativeStatus` des Trackers erkannt; Tracker ohne diese Methode schließen das Eltern-Ticket nie automatisch (fail closed), außer alle Teile sind als Aufgabe `done`.
