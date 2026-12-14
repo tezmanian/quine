@@ -31,6 +31,8 @@ export const planSchema = z.object({
   /** Ticket-Typ (optional); ein ungültiger Wert macht den Plan nie ungültig, er fällt weg. Die Begründung wird gekürzt. */
   kind: z.string().trim().min(1).max(50).optional().catch(undefined),
   kindReason: z.string().trim().min(1).transform((t) => t.slice(0, 300)).optional().catch(undefined),
+  /** `false` = reiner Umbau ohne Verhaltensänderung (optional); ein ungültiger Wert fällt weg */
+  behaviorChange: z.boolean().optional().catch(undefined),
 });
 export type PlanResult = z.infer<typeof planSchema>;
 
@@ -493,9 +495,11 @@ export function planPrompt(task: Pick<Task, "title" | "body">, plans: readonly P
     '  "tests": ["which tests run or are new"],',
     '  "risks": ["what can go wrong"],',
     '  "kind": "bug",',
-    '  "kindReason": "one short sentence: why this type"',
+    '  "kindReason": "one short sentence: why this type",',
+    '  "behaviorChange": true',
     "}",
     TICKET_KIND_NOTE,
+    BEHAVIOR_CHANGE_NOTE,
     "Then answer with a single sentence. Do not commit and do not push.",
   ]
     .filter((line) => line !== "")
@@ -512,6 +516,13 @@ export function planPrompt(task: Pick<Task, "title" | "body">, plans: readonly P
  */
 export const TICKET_KIND_NOTE =
   'Also classify the ticket: "kind" is the ticket type, one of "bug" (something does not work as intended), "feature" (new behavior) or "task" (maintenance, refactoring, docs, chores), or another type name if the ticket system offers one. "kindReason" is a short justification in German. Both fields are optional; Quine sets the type in the ticket system only if the ticket has none yet and never overwrites an existing type. Leave both out if you are unsure.';
+
+/**
+ * Baustein zu `behaviorChange`: Die Doku-Prüfung der Scorecard überspringt reine Umbauten. Der Server prüft die Angabe nach
+ * (öffentliche Oberfläche) und der Review-Agent prüft weiter, ob eine Verhaltensänderung undokumentiert ist.
+ */
+export const BEHAVIOR_CHANGE_NOTE =
+  'Also set "behaviorChange" (optional): `false` only if the change is a pure restructuring (refactoring, tests, formatting, comments) that changes no observable behavior, no API route, no setting and no interface; otherwise `true`. When in doubt, use `true` or leave the field out. The field is not part of the stored plan; it only tells the documentation check whether SPEC.md/ARCHITECTURE.md need changes.';
 
 /** Mehrere Planer (Entscheidung 0036 C): dieser Planer ist einer von `of` und plant unabhängig */
 export interface PlannerInfo {

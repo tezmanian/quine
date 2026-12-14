@@ -12,6 +12,44 @@ async function complete(h: Harness, result: unknown) {
   return claim;
 }
 
+describe("behaviorChange im WorkerService", () => {
+  it("ein Planer: das Flag wird unter der Plan-ID gemerkt und gehört nicht zum gespeicherten Plan", async () => {
+    const h = await setup();
+    const spy = vi.spyOn(h.quine.quality, "recordPlanFlag");
+    const p = await h.project({ automation: "semi-auto" });
+    const t = await h.task(p.id);
+    await complete(h, plan("Plan", { behaviorChange: false }));
+    const stored = (await h.quine.storage.plans.list({ taskId: t.id }))[0];
+    expect(stored).toBeDefined();
+    expect(Object.keys(stored ?? {})).not.toContain("behaviorChange");
+    expect(spy).toHaveBeenCalledWith(t.id, stored?.id, false);
+  });
+
+  it("ungültiger Wert: der Plan bleibt gültig, es wird kein Flag gemerkt", async () => {
+    const h = await setup();
+    const spy = vi.spyOn(h.quine.quality, "recordPlanFlag");
+    const p = await h.project({ automation: "semi-auto" });
+    const t = await h.task(p.id);
+    await complete(h, plan("Plan", { behaviorChange: "nein" }));
+    expect((await h.getTask(t.id)).status).toBe("awaiting-approval");
+    expect(spy).toHaveBeenCalledWith(t.id, expect.any(String), undefined);
+  });
+
+  it("Planer-Varianten: das Flag liegt unter der Plan-ID der Variante, die zur Freigabe geht", async () => {
+    const h = await setup();
+    const spy = vi.spyOn(h.quine.quality, "recordPlanFlag");
+    const p = await h.project({ automation: "semi-auto" });
+    const put = await h.api("PUT", `/api/projects/${p.id}/agents`, { agents: [{ id: "planner-a", role: "planner", focus: "A" }, { id: "planner-b", role: "planner", focus: "B" }, { id: "implementer", role: "implementer" }, { id: "reviewer", role: "reviewer" }] });
+    expect(put.status).toBe(200);
+    const t = await h.task(p.id);
+    await complete(h, plan("A", { behaviorChange: false }));
+    await complete(h, plan("B", { behaviorChange: true }));
+    const stored = (await h.quine.storage.plans.list({ taskId: t.id }))[0];
+    expect(stored?.summary).toBe("A");
+    expect(spy).toHaveBeenCalledWith(t.id, stored?.id, false);
+  });
+});
+
 describe("Ticket-Typ im WorkerService", () => {
   it("ein Planer: afterPlan nach dem ersten Plan (vor der Freigabe) mit kind und kindReason", async () => {
     const h = await setup();

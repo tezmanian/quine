@@ -131,6 +131,8 @@ export interface PlanVariantsDeps {
   clarifications?: Pick<Clarifications, "planCreated">;
   /** Aktive Agenten der Rolle `planner` des Projekts in der Reihenfolge der Jobs (1..n) */
   planners: (projectId: Id) => readonly { id: string; name: string; focus: string }[];
+  /** Merkt `behaviorChange` der Variante unter ihrer künftigen Plan-ID (Scorecard); ohne: nichts */
+  recordPlanFlag?: (taskId: Id, planId: Id, behaviorChange: boolean) => Promise<void>;
   dataDir: string;
   now: () => Date;
   log: Logger;
@@ -216,7 +218,8 @@ export class PlanVariants {
    * Der Plan eines Planers (gültig, vom Server geprüft) wird als Variante gespeichert. Idempotent je Planer (eine Wiederholung nach einem
    * zurückgenommenen Abschluss überschreibt nichts). Gibt `true` zurück, wenn die Runde damit vollständig ist.
    */
-  async complete(input: { taskId: Id; round: number; number: number; runId: Id; plan: VariantPlan; kind?: string; kindReason?: string }): Promise<boolean> {
+  async complete(input: { taskId: Id; round: number; number: number; runId: Id; plan: VariantPlan; kind?: string; kindReason?: string; behaviorChange?: boolean }): Promise<boolean> {
+    let flagged: Id | undefined;
     return this.mutate((s) => {
       const t = s.tasks[input.taskId];
       if (t?.status !== "collecting" || t.round !== input.round) return false;
@@ -225,11 +228,14 @@ export class PlanVariants {
       t.queued = t.queued.filter((n) => n !== input.number);
       t.running = t.running.filter((n) => n !== input.number);
       if (!t.variants.some((v) => v.number === input.number)) {
-        t.variants.push({ variantId: uuidv7(this.deps.now().getTime()), number: input.number, agent: planner.agent, name: planner.name, focus: planner.focus, runId: input.runId, plan: input.plan, ...(input.kind === undefined ? {} : { kind: input.kind }), ...(input.kindReason === undefined ? {} : { kindReason: input.kindReason }) });
+        const variantId = uuidv7(this.deps.now().getTime());
+        if (input.behaviorChange !== undefined) flagged = variantId;
+        t.variants.push({ variantId, number: input.number, agent: planner.agent, name: planner.name, focus: planner.focus, runId: input.runId, plan: input.plan, ...(input.kind === undefined ? {} : { kind: input.kind }), ...(input.kindReason === undefined ? {} : { kindReason: input.kindReason }) });
         t.variants.sort((a, b) => a.number - b.number);
       }
       return true;
     }).then(async () => {
+      if (flagged !== undefined && input.behaviorChange !== undefined) await this.deps.recordPlanFlag?.(input.taskId, flagged, input.behaviorChange).catch((error: unknown) => this.deps.log.warn("Planer-Varianten: Flag behaviorChange konnte nicht gespeichert werden", { taskId: input.taskId, message: message(error) }));
       const t = await this.own(input.taskId);
       return t?.status === "collecting" && t.round === input.round && t.queued.length === 0 && t.running.length === 0;
     });

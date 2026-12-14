@@ -782,7 +782,7 @@ export const REGISTRY: readonly SettingDef[] = [
     default: "warn",
     label: "Doku: Stufe",
     description:
-      "Heuristik: Wurden Pakete unter apps/ oder packages/ geändert, aber weder SPEC.md noch ARCHITECTURE.md, ist die Prüfung rot. Es gibt Fehlalarme (Refactoring), deshalb höchstens warn.",
+      "Heuristik: Wurden Pakete unter apps/ oder packages/ geändert, aber weder SPEC.md noch ARCHITECTURE.md, ist die Prüfung rot. Ohne Verhaltensänderung (nur Tests, Fixtures, Konfiguration oder ein Plan mit behaviorChange: false ohne berührte öffentliche Oberfläche) wird sie übersprungen; höchstens warn.",
     section: "quality",
     messages: { choice: "quality.docs.level muss info oder warn sein" },
   }),
