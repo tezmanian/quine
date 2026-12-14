@@ -191,6 +191,12 @@ export const ROUTE_RIGHTS: Readonly<Record<string, Right | "public">> = {
   "POST /api/plugins/*": "plugins.manage",
   "DELETE /api/runs/:id/patch": "patch.delete",
   "DELETE /api/runs/:id/artifacts": "patch.delete",
+  // Nachweise (Entscheidung 0043, Baustein A): ansehen viewer, Notiz anlegen member, löschen admin (wie Patch/Artefakte löschen)
+  "GET /api/projects/:id/evidence": "view",
+  "GET /api/evidence/:id": "view",
+  "GET /api/evidence/:id/file": "view",
+  "POST /api/projects/:id/evidence": "task.create",
+  "DELETE /api/evidence/:id": "patch.delete",
   // Projektrollen (Entscheidung 0038, Abschnitt 2): Maintainer vergeben bis maintainer, Admins alles
   "GET /api/projects/:id/members": "members.manage",
   "GET /api/projects/:id/members/history": "members.manage",
@@ -294,7 +300,7 @@ export function rightsOf(role: ProjectRole, scope?: RightScope): Right[] {
 }
 
 /** Was in einer Anfrage das Projekt bestimmt (Pfad, Aufgabe, Plan, Lauf, Body, Sammelaktion oder gar keins). */
-export type ProjectResolver = "project" | "task" | "plan" | "run" | "body" | "bulk" | "collection" | "none";
+export type ProjectResolver = "project" | "task" | "plan" | "run" | "evidence" | "body" | "bulk" | "collection" | "none";
 
 /**
  * Wie das Projekt einer Route bestimmt wird. Rechte mit `scope: "global"` brauchen keins. Rechte je Projekt brauchen eines der
@@ -311,6 +317,7 @@ export function resolverOf(key: string): ProjectResolver {
   if (root === "tasks" && hasId) return "task";
   if (root === "plans" && hasId) return "plan";
   if (root === "runs" && hasId) return "run";
+  if (root === "evidence" && hasId) return "evidence";
   if (method === "POST" && path === "/api/tasks") return "body";
   if (method === "POST" && (path === "/api/tasks/archive" || path === "/api/tasks/unarchive")) return "bulk";
   if (method === "GET" && (path === "/api/audit" || path === "/api/audit/export")) return "bulk";

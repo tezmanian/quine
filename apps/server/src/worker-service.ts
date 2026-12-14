@@ -943,6 +943,21 @@ export class WorkerService {
     return this.deps.quality.accept(info, body);
   }
 
+  /**
+   * Projekt eines laufenden Jobs für Nachweise (Entscheidung 0043, Baustein A): das Projekt kommt aus dem Job, nie aus dem Body des
+   * Workers. Jede Phase darf Nachweise liefern; Sperr-Token und Sperre müssen stimmen (409 bei verlorener Sperre).
+   */
+  async evidenceScope(jobId: Id, lockToken: string): Promise<{ projectId: Id; runId: Id; phase: JobKind }> {
+    return this.deps.uow.run(async (tx) => {
+      const job = await tx.jobs.get(jobId);
+      if (!job) throw notFound("Job", jobId);
+      const payload = jobPayloadSchema.safeParse(job.payload);
+      if (!payload.success) throw new ApiError(400, "invalid_request", `Job ${jobId} hat keine gültige Nutzlast`);
+      await tx.jobs.extend(jobId, lockToken, this.deps.config.lockMs); // LockLostError (409)
+      return { projectId: payload.data.projectId, runId: payload.data.runId, phase: payload.data.phase };
+    });
+  }
+
   /** Skill-Namen aus dem Standard-Branch (Abgleich je Projekt, Entscheidung 0036 A): braucht die gültige Sperre; schreibt nur in eine Datei */
   /** Prüft Job und Sperr-Token für die Abgabe der MCP-Server (verlängert die Sperre wie `acceptSkills`) */
   async verifyJob(jobId: Id, lockToken: string): Promise<void> {

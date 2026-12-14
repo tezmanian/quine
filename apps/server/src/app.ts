@@ -28,6 +28,7 @@ import { isSystemTask } from "./learning-system.js";
 import { type RunView } from "./views.js";
 import { sameSha } from "./build-info.js";
 import { mountAgents } from "./agents-api.js";
+import { mountEvidence, mountEvidenceWorker } from "./evidence-api.js";
 import { mountMcp, mountMcpWorker } from "./mcp-api.js";
 import { MAX_EXTRA_REPOS, mainRepoId, ReposProblem } from "./project-repos.js";
 import { mountNotifications } from "./notifications-api.js";
@@ -425,6 +426,10 @@ async function resolveProject(quine: Quine, resolver: ProjectResolver, c: Contex
       const run = await storage.runs.get(id);
       return { projectId: run ? await ofTask(run.taskId) : undefined, what: "Lauf", id };
     }
+    case "evidence": {
+      const record = await storage.evidence.get(id);
+      return { projectId: record?.projectId, what: "Nachweis", id };
+    }
     case "body": {
       let projectId: string | undefined;
       try {
@@ -723,6 +728,7 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor, annot
 
   // ---- Agenten (Entscheidung 0036, Baustein A)
   mountAgents(api, quine, actorOf);
+  mountEvidence(api, quine, actorOf, { readBody, annotate });
   mountMcp(api, quine, actorOf);
   // Weitere Repos des Projekts (Entscheidung 0039, Baustein A); nur Admin, die Web-UI folgt mit Baustein C
   api.get("/projects/:id/repos", async (c) => {
@@ -1527,6 +1533,7 @@ function mountWorker(app: Hono, quine: Quine, token: string): void {
   });
   api.post("/jobs/:id/skills", async (c) => c.json(await worker.acceptSkills(c.req.param("id"), await readBody(c, skillsReportSchema))));
   mountMcpWorker(api, quine, readBody);
+  mountEvidenceWorker(api, quine, { readBody, readRaw });
   api.post("/jobs/:id/fail", async (c) => c.json(await worker.fail(c.req.param("id"), await readBody(c, failBody))));
 
   app.route("/worker", api);
