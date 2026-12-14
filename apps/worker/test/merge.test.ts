@@ -123,6 +123,8 @@ describe("Ende-zu-Ende: Konflikte im PR selbst lösen (Entscheidung 0027, Bauste
     const pushes = s.gitCalls.filter((c) => c.args.includes("push"));
     for (const c of pushes) expect(c.args.join(" ")).not.toMatch(/--force|-f\b|\+HEAD|--delete/);
     // Der Lauf meldet den Push; Kommentar im PR mit Markierung fix
+    // Echte Konfliktauflösung: kein `mergedClean`
+    expect((s.calls("/complete").at(-1)?.body as { result: { mergedClean?: boolean } }).result.mergedClean).toBeUndefined();
     await waitFor(() => fixComments().length > 0 || undefined, 8000, "Kommentar");
     expect(fixComments().some((b) => b.includes(`Konflikt mit main gelöst (Merge-Commit ${merge.slice(0, 12)}`))).toBe(true);
     // keine Zwischensicherung im Konfliktlauf
@@ -138,6 +140,8 @@ describe("Ende-zu-Ende: Konflikte im PR selbst lösen (Entscheidung 0027, Bauste
     expect(git(s.remote, "rev-list", "--parents", "-n", "1", merge).trim()).toBe(`${merge} ${headSha} ${mainSha}`);
     expect(git(s.remote, "show", `quine/${t.id}:haupt.txt`)).toBe("haupt\n");
     expect(git(s.remote, "show", `quine/${t.id}:konflikt.txt`)).toBe("a\nBRANCH\nc\n");
+    // Der Agent hat nichts entschieden: der Server darf den Lauf erstatten
+    expect((s.calls("/complete").at(-1)?.body as { result: { mergedClean?: boolean; push?: unknown } }).result).toMatchObject({ mergedClean: true, push: expect.anything() });
   });
 
   it("„Already up to date“: Erfolg ohne Push und ohne Agent, Aufgabe bleibt in-review", async () => {

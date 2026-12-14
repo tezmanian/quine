@@ -18,6 +18,8 @@ export interface CiFixInfo {
   attempt: number;
   headSha: string;
   failures: { name: string; url?: string; log: string }[];
+  /** Offene wichtige Befunde des Reviews (`fix.reviewFirst`): Zusatzauftrag, vom Server entschärft; fehlt bei älteren Servern */
+  reviewFindings?: string;
 }
 
 /** Merge-Konflikt des PR mit dem Ziel-Branch (Entscheidung 0027, Baustein A): `base` ist der Name des Ziel-Branches. */
@@ -284,6 +286,8 @@ export interface CompleteResult {
   pushes?: RepoPush[];
   /** Nachbesserung ohne Push; schließt `push` aus */
   fixOutcome?: FixOutcome;
+  /** Konfliktlauf: der Ziel-Branch wurde ohne Konfliktstellen eingemergt (der Agent musste nichts entscheiden); nur bei Push eines Konfliktlaufs, ältere Server lehnen das Feld ab */
+  mergedClean?: boolean;
   /** geänderte Dateien (für den Text des Pull Requests) */
   files?: string[];
   /** Hinweise der Secret-Prüfung (nur Namen von Secrets und Mustern, Pfade; nie ein Wert) für den Text des Pull Requests */
