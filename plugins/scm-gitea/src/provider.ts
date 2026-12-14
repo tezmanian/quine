@@ -387,9 +387,18 @@ export class GiteaProvider implements ScmProvider {
   /** Fehlgeschlagene Actions-Läufe zum Kopf des PR neu starten (`POST …/actions/runs/{id}/rerun`). Ohne solchen Lauf passiert nichts. */
   async rerunFailedChecks(repoUrl: string, number: number): Promise<void> {
     const ref = this.ref(repoUrl);
+    await this.rerunFailed(ref, async (signal) => (await this.getPull(ref, number, signal)).head.sha);
+  }
+
+  /** Zusatz außerhalb des SDK (siehe inbox/2026-12-14-rerun-commit-checks.md): fehlgeschlagene Actions-Läufe zu genau diesem Commit neu starten */
+  async rerunCommitChecks(repoUrl: string, sha: string): Promise<void> {
+    await this.rerunFailed(this.ref(repoUrl), async () => sha);
+  }
+
+  private async rerunFailed(ref: RepoRef, headOf: (signal: AbortSignal) => Promise<string>): Promise<void> {
     try {
       await this.client.call("CI neu starten", async (signal) => {
-        const head = (await this.getPull(ref, number, signal)).head.sha;
+        const head = await headOf(signal);
         const runs = (await this.runsForSha(ref, head, signal)).filter((r) => r.status === "completed" && r.conclusion === "failure");
         for (const run of runs) await this.client.json("POST", `${this.repoPath(ref)}/actions/runs/${run.id}/rerun`, { signal });
       });
