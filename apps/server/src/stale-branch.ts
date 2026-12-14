@@ -48,6 +48,8 @@ const taskSchema = z.object({
   waitingSince: z.object({ head: z.string(), at: z.string() }).optional(),
   /** Köpfe, zu denen der Hinweis „keine Checks“ schon geschrieben wurde */
   noted: z.array(z.string()).default([]),
+  /** Zuletzt beobachteter Stand nach dem Nachziehen (fehlt in älteren Dateien): wartet die CI des neuen Kopfs, oder blieb der Lauf ohne Push? */
+  phase: z.enum(["waiting-ci", "failed"]).optional(),
 });
 const stateSchema = z.object({ tasks: z.record(taskSchema).default({}) });
 type State = z.infer<typeof stateSchema>;
@@ -74,6 +76,9 @@ export type StaleResult =
   /** Veraltet und der PR hat Konflikte: `Conflicts` löst sie (kein zweiter Job hier) */
   | { kind: "conflict"; headSha: string; behindBy: number };
 
+/** Zustand für die Ansicht: Nachziehen läuft, der neue Kopf wartet auf die CI, oder das Nachziehen blieb ohne Push */
+export type StaleState = "updating" | "waiting-ci" | "update-failed";
+
 export interface StaleBranchDeps {
   ci: Pick<CiRepair, "taskState" | "updateTask" | "queueFix">;
   settings: Pick<SettingsService, "resolve">;
@@ -82,8 +87,6 @@ export interface StaleBranchDeps {
   /** Uhr (Tests); Standard: Systemzeit */
   now?: () => Date;
 }
-
-const SUCCESS = new Set(["success", "skipped", "neutral"]);
 
 export class StaleBranch {
   private state: State | undefined;
@@ -100,14 +103,16 @@ export class StaleBranch {
     return MODE_DEF ? (this.deps.settings.resolve(MODE_DEF, projectId).value as UpdateBranchMode) : "overlap";
   }
 
-  /** Für die Ansicht ohne Hoster: läuft das Nachziehen, oder wartet der neue Kopf auf die CI? */
-  async stateOf(taskId: Id, status: Task["status"]): Promise<{ state: "updating" | "waiting-ci" } | undefined> {
+  /** Für die Ansicht ohne Hoster: läuft das Nachziehen, wartet der neue Kopf auf die CI, oder ist es gescheitert? (`phase` setzt die PR-Abfrage) */
+  async stateOf(taskId: Id, status: Task["status"]): Promise<{ state: StaleState } | undefined> {
     const own = (await this.load()).tasks[taskId];
     if (own?.from === undefined) return undefined;
     // Der Lauf steht aus oder läuft (die Aufgabe ist dann nicht in `in-review`); danach wartet der neue Kopf auf die CI
     if (status === "queued" || status === "running") return { state: "updating" };
     const pending = (await this.deps.ci.taskState(taskId))?.pendingFix;
-    return pending?.kind === "conflict" && pending.headSha === own.from ? { state: "updating" } : { state: "waiting-ci" };
+    if (pending?.kind === "conflict" && pending.headSha === own.from) return { state: "updating" };
+    if (own.phase === "waiting-ci") return { state: "waiting-ci" };
+    return own.phase === "failed" ? { state: "update-failed" } : undefined;
   }
 
   /** Prüft und stellt höchstens einen Lauf je Kopf ein. Fehler des Hosters werfen (der Aufrufer warnt). */
@@ -139,7 +144,12 @@ export class StaleBranch {
     }
 
     const state = await this.deps.ci.taskState(task.id);
-    if (own?.heads.includes(headSha)) return state?.pendingFix !== undefined ? { kind: "updating", headSha, behindBy } : { kind: "tried", headSha, behindBy };
+    if (own?.heads.includes(headSha)) {
+      if (state?.pendingFix !== undefined) return { kind: "updating", headSha, behindBy };
+      // Lauf beendet, Kopf unverändert: Nachziehen ohne Push
+      if (own.from === headSha) await this.setPhase(sk, "failed");
+      return { kind: "tried", headSha, behindBy };
+    }
     if (state?.pendingFix !== undefined) return { kind: "busy", headSha, behindBy };
     // Konflikt: `Conflicts` löst ihn (ein Job je Kopf), hier kein zweiter Job
     if (mergeable === false) {
@@ -155,6 +165,7 @@ export class StaleBranch {
       const t = (s.tasks[sk] ??= { heads: [], noted: [] });
       t.heads.push(headSha);
       t.from = headSha;
+      delete t.phase;
     });
     await this.deps.ci.updateTask(task.id, (t) => {
       t.conflictHeads[headKey(headSha, repoId)] = "requested";
@@ -180,32 +191,53 @@ export class StaleBranch {
     if (from === headSha) {
       // Der Kopf hat sich nicht bewegt: der Lauf steht noch aus, oder er hat nichts geändert
       if ((await this.deps.ci.taskState(task.id))?.pendingFix !== undefined) return { kind: "updating", headSha, behindBy: 0 };
+      // Der Lauf ist beendet, ohne dass ein neuer Kopf gepusht wurde: nicht „CI läuft“, sondern gescheitert
+      await this.setPhase(taskId, "failed");
+      return undefined;
     } else {
-      if (typeof scm.getChecks !== "function") return { kind: "waiting-ci", headSha };
+      if (typeof scm.getChecks !== "function") {
+        await this.setPhase(taskId, "waiting-ci");
+        return { kind: "waiting-ci", headSha };
+      }
       const checks = await scm.getChecks(project.repoUrl, pr.number);
       const runs = checks.headSha === headSha ? latestRuns(checks.runs) : [];
       if (runs.length === 0) {
         const expired = await this.noChecksExpired(taskId, project, headSha);
-        if (!expired) return { kind: "waiting-ci", headSha };
+        if (!expired) {
+          await this.setPhase(taskId, "waiting-ci");
+          return { kind: "waiting-ci", headSha };
+        }
         await this.noteNoChecks(task, sk, scm, project, pr, headSha, expired);
         await this.clearWaiting(taskId);
         return { kind: "no-checks", headSha };
       }
-      const green = runs.every((r) => r.status === "completed" && r.conclusion !== undefined && SUCCESS.has(r.conclusion));
-      if (!green) return { kind: "waiting-ci", headSha };
+      // Läuft noch ein Check: warten. Sind alle fertig (grün oder rot), entfällt der Hinweis; Rot zeigt der CI-Pfad, Auto-Merge prüft die CI selbst.
+      if (runs.some((r) => r.status !== "completed")) {
+        await this.setPhase(taskId, "waiting-ci");
+        return { kind: "waiting-ci", headSha };
+      }
     }
     await this.clearWaiting(taskId);
     return undefined;
   }
 
+  private async setPhase(taskId: Id, phase: "waiting-ci" | "failed"): Promise<void> {
+    if ((await this.load()).tasks[taskId]?.phase === phase) return;
+    await this.mutate((s) => {
+      const x = s.tasks[taskId];
+      if (x) x.phase = phase;
+    });
+  }
+
   private async clearWaiting(taskId: Id): Promise<void> {
     const t = (await this.load()).tasks[taskId];
-    if (t?.from === undefined && t?.waitingSince === undefined) return;
+    if (t?.from === undefined && t?.waitingSince === undefined && t?.phase === undefined) return;
     await this.mutate((s) => {
       const x = s.tasks[taskId];
       if (x) {
         delete x.from;
         delete x.waitingSince;
+        delete x.phase;
       }
     });
   }

@@ -16,7 +16,7 @@ export async function AutoMergeHint({ blocker }: { blocker: AutoMergeBlocker | u
 }
 
 /** Hinweis auf der Aufgabenseite: Der Pull Request ist veraltet und main wird nachgezogen; Mergen (von Hand und automatisch) wartet auf die grüne CI des neuen Kopfs. */
-export async function StaleHint({ stale }: { stale: { state: "updating" | "waiting-ci" } | undefined }) {
+export async function StaleHint({ stale }: { stale: { state: "updating" | "waiting-ci" | "update-failed" } | undefined }) {
   if (!stale) return null;
   const { t } = await getT();
   return (
