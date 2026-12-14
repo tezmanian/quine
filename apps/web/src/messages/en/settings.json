@@ -253,6 +253,10 @@
         "title": "Branches",
         "description": "How Quine names the branches of its pull requests (LiquidJS template)."
       },
+      "plugins": {
+        "title": "Plugin management",
+        "description": "Connection test for the Gitea and GitLab plugins in the plugin management (decision 0041, building block E). Default: off."
+      },
       "quality": {
         "title": "Quality scorecard",
         "description": "Extra checks per pull request (coverage, warnings, bundle size, dependencies, docs) with a traffic light on the PR and a health score per project. Default: off. Level block stops auto-merge."
@@ -631,6 +635,10 @@
     "mcp_write": {
       "label": "MCP: allow write tools",
       "description": "On: MCP tools may also change things (pause, cancel and archive tasks, approve or reject plans, set project settings), not only read; never merge or push. The permissions of the user and the maximum role of the token apply. Off (default): read only."
+    },
+    "pluginConnectionTest_enabled": {
+      "label": "Allow connection test for plugins",
+      "description": "On: the plugin management can test the connection for the Gitea and GitLab plugins. The server then only reads (GET) from the configured baseUrl: reachability, version, token and permissions, with a 10 second time limit. The answer never contains credentials. Off (default): the test does not run."
     },
     "scm_branchTemplate": {
       "label": "Branch name template",

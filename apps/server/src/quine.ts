@@ -121,6 +121,9 @@ export interface QuineOptions {
   repoCheckGit?: GitRunner;
   /** Nur für Tests: anderes Zeitlimit des Verbindungstests (ms) */
   repoCheckTimeoutMs?: number;
+  /** Nur für Tests: andere `fetch`-Funktion und Zeitlimit für den Verbindungstest der Plugins (Gitea, GitLab) */
+  pluginCheckFetch?: typeof fetch;
+  pluginCheckTimeoutMs?: number;
 }
 
 /** Alles, was der laufende Server braucht, verdrahtet. */
@@ -910,6 +913,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     { name: "QUINE_UI_TOKEN", value: config.uiToken ?? "" },
     { name: "QUINE_WEB_PASSWORD", value: env["QUINE_WEB_PASSWORD"] ?? "" },
   );
+  const pluginCheckDef = REGISTRY.find((e): e is BoolSettingDef => e.key === "pluginConnectionTest.enabled" && e.type === "bool");
   const pluginAdmin = new PluginAdmin(
     entries,
     pluginsStore,
@@ -919,6 +923,16 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
       return value !== undefined && value !== "";
     },
     authSetup,
+    {
+      enabled: () => (pluginCheckDef ? settings.resolve(pluginCheckDef).value : false),
+      deps: {
+        secret: (name) => env[name],
+        knownSecrets: () => secretValues,
+        log,
+        ...(options.pluginCheckFetch ? { fetch: options.pluginCheckFetch } : {}),
+        ...(options.pluginCheckTimeoutMs ? { timeoutMs: options.pluginCheckTimeoutMs } : {}),
+      },
+    },
   );
   const exporter = new ExportService({
     storage,
