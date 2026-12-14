@@ -1254,3 +1254,42 @@ export interface RepoCheckResult {
   code: "ok" | "plugin_missing" | "invalid_url" | "host_not_allowed" | "unreachable" | "base_missing" | "timeout";
   text: string;
 }
+
+/** Teilprüfung des Verbindungstests eines Plugins (Gitea, GitLab); nur Kennung und Zustand, nie Rohtexte der Instanz */
+export interface PluginCheckPart {
+  id: "rights" | "reachable" | "token" | "version";
+  status: "failed" | "ok" | "skipped" | "unknown";
+}
+
+/** Ergebnis von `POST /api/plugins/<name>/check`; nie mit Zugangsdaten. `version` und `user` stammen von der Instanz: nur als Text zeigen. */
+export interface PluginCheckResult {
+  name: string;
+  ok: boolean;
+  code:
+    | "disabled"
+    | "forbidden"
+    | "insufficient_scope"
+    | "invalid_url"
+    | "not_configured"
+    | "not_found"
+    | "ok"
+    | "redirect"
+    | "secret_missing"
+    | "timeout"
+    | "tls_error"
+    | "unauthorized"
+    | "unreachable"
+    | "unsupported_plugin";
+  text: string;
+  version?: string;
+  user?: string;
+  checks: PluginCheckPart[];
+}
+
+/** Plugins, für die es einen Verbindungstest gibt (Entscheidung 0041, Baustein E); der Server prüft dieselbe Liste */
+export const CONNECTION_TEST_PLUGINS: readonly string[] = [
+  "@quine/plugin-scm-gitea",
+  "@quine/plugin-scm-gitlab",
+  "@quine/plugin-tracker-gitea-issues",
+  "@quine/plugin-tracker-gitlab-issues",
+];

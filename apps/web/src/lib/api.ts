@@ -74,6 +74,7 @@ import type {
 import type {
   ProjectRepo,
   ProjectRepos,
+  PluginCheckResult,
   RepoCheckResult,
 } from "./types";
 import type {
@@ -410,3 +411,5 @@ export const saveProjectRepos = (id: string, repos: ProjectRepo[]): Promise<Proj
 /** Verbindungstest: ohne `repoId` alle Repos des Projekts (rein lesend) */
 export const checkProjectRepos = (id: string, repoId?: string): Promise<{ projectId: string; results: RepoCheckResult[] }> =>
   serverFetch(`/api/projects/${enc(id)}/repos/check`, { method: "POST", body: repoId === undefined ? {} : { id: repoId } });
+/** Verbindungstest eines Plugins (Gitea, GitLab): nur der Name geht an den Server, nie Adresse oder Token */
+export const checkPlugin = (name: string): Promise<PluginCheckResult> => serverFetch(`/api/plugins/${name.split("/").map(encodeURIComponent).join("/")}/check`, { method: "POST", body: {} });

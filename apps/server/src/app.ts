@@ -232,7 +232,7 @@ const passwordBody = z.object({ oldPassword: z.string().max(10_000), newPassword
 const MUST_CHANGE_ALLOWED = new Set(["POST /api/auth/local/password", "GET /api/me", "POST /api/auth/logout"]);
 
 const claimBody = z
-  .object({ kinds: z.array(z.string()).optional(), agent: z.string().trim().min(1).optional(), workerId: z.string().regex(WORKER_ID_PATTERN, WORKER_ID_MESSAGE).optional() })
+  .object({ kinds: z.array(z.string()).optional(), agent: z.string().trim().min(1).optional(), agents: z.array(z.string().trim().min(1).max(40)).max(20).optional(), workerId: z.string().regex(WORKER_ID_PATTERN, WORKER_ID_MESSAGE).optional() })
   .strict();
 const eventsBody = z.union([
   agentEventSchema,
@@ -1430,12 +1430,18 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor, annot
     c.header("Cache-Control", "no-store");
     return c.json({ login: created.login, restartRequired: true }, 201);
   });
+  // Verbindungstest eines Plugins (Gitea, GitLab; Entscheidung 0041, Baustein E): rein lesend; der Body ist leer, nur der Name im Pfad zählt
+  api.post("/plugins/*", async (c) => {
+    const name = pluginNameFromPath(c.req.path, "check");
+    annotate(c, { target: { type: "plugin", id: name } });
+    return c.json(await plugins.checkPlugin(name));
+  });
   api.put("/plugins/*", async (c) => c.json(plugins.setConfig(pluginNameFromPath(c.req.path), await readBody(c, configBody))));
 
   app.route("/api", api);
 }
 
-function pluginNameFromPath(path: string, suffix: "config" | "history" = "config"): string {
+function pluginNameFromPath(path: string, suffix: "check" | "config" | "history" = "config"): string {
   const rest = path.slice("/api/plugins/".length).replace(new RegExp(`/${suffix}/?$`), "");
   let name: string;
   try {

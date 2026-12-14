@@ -1,4 +1,5 @@
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { rm as rmAsync } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -179,8 +180,46 @@ export const pushResult = (taskId: string, extra: Record<string, unknown> = {}):
   ...extra,
 });
 
+export interface RemoveTreeOptions {
+  /** Zusätzliche Versuche nach dem ersten (Standard 20) */
+  retries?: number;
+  /** Wartezeit zwischen den Versuchen in ms (Standard 250) */
+  delayMs?: number;
+  warn?: (message: string) => void;
+  /** Löschfunktion (für Tests austauschbar) */
+  rm?: (dir: string) => Promise<void>;
+}
+
+const TRANSIENT = new Set(["ENOTEMPTY", "EBUSY", "EPERM"]);
+
+/**
+ * Löscht ein Test-Verzeichnis. Wächst es währenddessen noch (nachlaufende Schreibvorgänge), wird bei ENOTEMPTY/EBUSY/EPERM erneut versucht.
+ * Bleibt es danach belegt, wird nur gewarnt, andere Fehler werden weitergeworfen.
+ */
+export async function removeTree(dir: string, opts: RemoveTreeOptions = {}): Promise<boolean> {
+  const { retries = 20, delayMs = 250, warn = (m: string) => console.warn(m) } = opts;
+  const rm = opts.rm ?? ((d: string) => rmAsync(d, { recursive: true, force: true }));
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await rm(dir);
+      return true;
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      if (code === undefined || !TRANSIENT.has(code)) throw e;
+      if (attempt >= retries) {
+        warn(`Test-Verzeichnis ${dir} konnte nicht gelöscht werden (${code}) nach ${attempt + 1} Versuchen`);
+        return false;
+      }
+      await new Promise((r) => setTimeout(r, delayMs));
+    }
+  }
+}
+
 afterEach(async () => {
   for (const q of started.splice(0)) await q.close();
+  // nachlaufende Schreibvorgänge der Handler abschließen lassen
+  await new Promise<void>((r) => setImmediate(r));
+  await new Promise((r) => setTimeout(r, 20));
   for (const l of links.splice(0)) {
     try {
       unlinkSync(l);
@@ -188,18 +227,8 @@ afterEach(async () => {
       // schon weg
     }
   }
-  for (const d of dirs.splice(0)) {
-    // Nachzügler (z. B. ein verzögertes Schreiben des Zustands) können das Verzeichnis kurz wieder füllen.
-    for (let versuch = 0; ; versuch++) {
-      try {
-        rmSync(d, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
-        break;
-      } catch (e) {
-        if (versuch >= 5 || (e as NodeJS.ErrnoException).code !== "ENOTEMPTY") throw e;
-        await new Promise((r) => setTimeout(r, 200));
-      }
-    }
-  }
+  // parallel mit kleinerem Budget (~2,5 s insgesamt), damit das hookTimeout auch im Hängefall nicht reißt
+  await Promise.all(dirs.splice(0).map((d) => removeTree(d, { retries: 10 })));
 });
 
 export function tempDir(): string {
@@ -283,6 +312,9 @@ export interface SetupOptions {
   scmWithBaseCompare?: boolean;
   /** Anderes Git für den Verbindungstest der Repos (`POST /projects/:id/repos/check`) */
   repoCheckGit?: import("../src/repo-check.js").GitRunner;
+  /** Andere `fetch`-Funktion und Zeitlimit für den Verbindungstest der Plugins (`POST /api/plugins/<name>/check`) */
+  pluginCheckFetch?: typeof fetch;
+  pluginCheckTimeoutMs?: number;
   /** Das Fake-SCM hat `listReviewFeedback` */
   scmWithReviews?: boolean;
   /** Mit `scmWithChecks`: aber ohne `rerunFailedChecks` */
@@ -352,6 +384,8 @@ export async function setup(options: SetupOptions = {}): Promise<Harness> {
     ...(options.settingsRegistry ? { settingsRegistry: options.settingsRegistry } : {}),
     seedProjectDefaults: options.seedProjectDefaults ?? false,
     ...(options.repoCheckGit ? { repoCheckGit: options.repoCheckGit } : {}),
+    ...(options.pluginCheckFetch ? { pluginCheckFetch: options.pluginCheckFetch } : {}),
+    ...(options.pluginCheckTimeoutMs ? { pluginCheckTimeoutMs: options.pluginCheckTimeoutMs } : {}),
   });
   started.push(quine);
   const events: FactoryEvent[] = [];

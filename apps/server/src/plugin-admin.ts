@@ -3,6 +3,7 @@ import { ConfigValidator } from "@quine/core";
 import type { PluginManifest } from "@quine/plugin-sdk";
 import type { PluginCapabilities } from "./agents.js";
 import { ApiError } from "./errors.js";
+import { checkPluginConnection, isSupportedCheckPlugin, type PluginCheckDeps, type PluginCheckResult } from "./plugin-check.js";
 import type { PluginsConfigStore } from "./plugins-config.js";
 
 export interface PluginEntry {
@@ -80,7 +81,23 @@ export class PluginAdmin {
     private readonly host: PluginHost,
     private readonly isSecretSet: (name: string) => boolean = () => false,
     private readonly authSetup?: AuthSetup,
+    private readonly connectionTest?: { deps: PluginCheckDeps; enabled: () => boolean },
   ) {}
+
+  /**
+   * Verbindungstest (Entscheidung 0041, Baustein E): nur der Name des Plugins kommt von außen; `baseUrl` und `caFile` stammen aus der
+   * gespeicherten Konfiguration, das Token aus dem Secret des Plugins. 404 bei unbekanntem, 400 bei nicht unterstütztem Plugin.
+   */
+  async checkPlugin(name: string): Promise<PluginCheckResult> {
+    const manifest = this.manifest(name);
+    if (!isSupportedCheckPlugin(name) || !this.connectionTest) throw new ApiError(400, "unsupported_plugin", `Für ${name} gibt es keinen Verbindungstest`);
+    return checkPluginConnection(this.connectionTest.deps, {
+      name,
+      config: this.store.get(name) ?? {},
+      secretNames: manifest.permissions.secrets ?? [],
+      enabled: this.connectionTest.enabled(),
+    });
+  }
 
   /** Nur lesend (Export, Entscheidung 0024): der Inhalt von `plugins.json` (Konfiguration je Plugin, ohne Secrets). */
   exportConfigs(): Record<string, Record<string, unknown>> {

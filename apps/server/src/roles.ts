@@ -191,6 +191,8 @@ export const ROUTE_RIGHTS: Readonly<Record<string, Right | "public">> = {
   "POST /api/projects/:id/branch-preview": "project.configure",
   "PUT /api/plugins/*": "plugins.manage",
   "POST /api/plugins/@quine/plugin-auth-local/first-admin": "plugins.manage",
+  // Verbindungstest `POST /api/plugins/<name>/check` (Plugin-Namen enthalten „/“, deshalb Platzhalter am Ende; nach first-admin, das zuerst passt)
+  "POST /api/plugins/*": "plugins.manage",
   "DELETE /api/runs/:id/patch": "patch.delete",
   "DELETE /api/runs/:id/artifacts": "patch.delete",
   // Projektrollen (Entscheidung 0038, Abschnitt 2): Maintainer vergeben bis maintainer, Admins alles
@@ -371,6 +373,7 @@ export const UI_ACTIONS = {
   ],
   configurePlugins: [
     "PUT /api/plugins/*",
+    "POST /api/plugins/*",
     "POST /api/plugins/@quine/plugin-auth-local/first-admin",
   ],
   saveSettings: [

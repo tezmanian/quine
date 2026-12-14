@@ -81,6 +81,49 @@
         "configure": "Konfiguration gespeichert",
         "firstAdmin": "Ersten Admin angelegt"
       }
+    },
+    "check": {
+      "title": "Verbindung testen",
+      "intro": "Der Server fragt nur lesend die eingestellte baseUrl an: Erreichbarkeit, Version, Token und Rechte. Der Test zeigt nie das Token. Er lässt sich mit der Einstellung „Verbindungstest für Plugins zulassen“ einschalten (Standard: aus).",
+      "button": "Verbindung testen",
+      "running": "Teste …",
+      "notConfigured": "Noch nicht eingerichtet: baseUrl fehlt (in plugins.json setzen) oder das Secret ist nicht gesetzt.",
+      "rights": "Mindestrechte des Tokens: Gitea read:repository und write:repository (SCM) bzw. read:issue und write:issue (Tracker); GitLab Scope api. Schreibrechte lassen sich nur lesend nicht prüfen; fehlt ein Recht, zeigt es sich erst beim Einsatz.",
+      "ciWarning": "Achtung CI: Die CI startet schon beim Push von Quine (Branches quine/* und quine-wip/*, nicht geschützt). CI-Geheimnisse (Secrets, Variablen) nur für geschützte Branches freigeben, nie für alle Branches, und on: push der Workflows auf main beschränken. Quine kann das nicht prüfen.",
+      "version": "Version: {version}",
+      "user": "Benutzer: {user}",
+      "result": {
+        "ok": "Bestanden",
+        "failed": "Fehlgeschlagen"
+      },
+      "part": {
+        "reachable": "Erreichbarkeit",
+        "version": "Version",
+        "token": "Token",
+        "rights": "Rechte"
+      },
+      "status": {
+        "ok": "in Ordnung",
+        "failed": "Fehler",
+        "unknown": "nicht prüfbar",
+        "skipped": "nicht geprüft"
+      },
+      "code": {
+        "ok": "Verbindung in Ordnung",
+        "disabled": "Der Verbindungstest ist ausgeschaltet (Einstellung „Verbindungstest für Plugins zulassen“).",
+        "forbidden": "Dem Token fehlt die Berechtigung.",
+        "insufficient_scope": "Dem Token fehlt ein Recht (siehe Mindestrechte).",
+        "invalid_url": "baseUrl ist ungültig (https, ohne Zugangsdaten; http nur für localhost).",
+        "not_configured": "baseUrl fehlt in der Konfiguration des Plugins.",
+        "not_found": "Unter dieser Adresse liegt keine passende API (baseUrl prüfen).",
+        "redirect": "Die Instanz leitet um; Weiterleitungen werden nicht verfolgt (baseUrl prüfen).",
+        "secret_missing": "Das Secret mit dem Token ist nicht gesetzt.",
+        "timeout": "Die Instanz hat nicht rechtzeitig geantwortet.",
+        "tls_error": "Das TLS-Zertifikat der Instanz wird nicht akzeptiert (eigene CA: caFile).",
+        "unauthorized": "Das Token ist ungültig oder abgelaufen.",
+        "unreachable": "Die Instanz ist nicht erreichbar.",
+        "unsupported_plugin": "Für dieses Plugin gibt es keinen Verbindungstest."
+      }
     }
   }
 }

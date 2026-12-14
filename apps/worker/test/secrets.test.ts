@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { authSecrets, buildKnownSecrets, findSecret } from "../src/index.js";
-import { encodingsOf, parsePatternMode, scanForSecrets } from "../src/secrets.js";
+import { authSecrets, buildKnownSecrets, findSecret, scrubSecrets } from "../src/index.js";
+import { encodingsOf, jsonStringValuesOf, parsePatternMode, scanForSecrets } from "../src/secrets.js";
 import { PATTERN_SAMPLES, VALUE, encodedSamples, knownValue } from "./secret-samples.js";
 
 const b64 = (s: string): string => Buffer.from(s).toString("base64");
@@ -143,5 +143,73 @@ describe("Muster ohne bekannten Wert (scanForSecrets)", () => {
     expect(parsePatternMode("off")).toBe("off");
     expect(parsePatternMode("irgendwas")).toBe("block");
     expect(parsePatternMode(undefined)).toBe("block");
+  });
+});
+
+describe("Einzelwerte aus JSON-Secrets", () => {
+  // Beispielwerte nur zur Laufzeit zusammengesetzt (kein Token-Literal)
+  const refresh = ["rt", "Zufall".repeat(4), "7x"].join("-");
+  const access = ["at", "Anderer".repeat(3), "9y"].join("/");
+  const json = JSON.stringify({ tokens: { refresh_token: refresh, access_token: access, list: [{ deep: "tief-".repeat(4) }] }, kurz: "zu-kurz", n: 5, "schluessel-schluessel-schluessel": 1 });
+  const build = async (raw: string) => buildKnownSecrets({ secretNames: ["CODEX_AUTH_JSON"], source: () => raw });
+
+  it("(a)(b)(c) blockiert Einzelwerte, nennt nur den Namen", async () => {
+    const known = await build(json);
+    for (const v of [refresh, access]) {
+      const result = scanForSecrets(`diff: ${v}\n`, known, "off");
+      expect(result.known).toBe("CODEX_AUTH_JSON");
+      expect(JSON.stringify(result)).not.toContain(v);
+    }
+    expect(findSecret(`x ${refresh} y`, known)).toBe("CODEX_AUTH_JSON");
+  });
+
+  it("(d) kurze Werte und Schlüssel lösen nichts aus", async () => {
+    const known = await build(json);
+    expect(findSecret("zu-kurz schluessel-schluessel-schluessel", known)).toBeUndefined();
+  });
+
+  it("(e) verschachtelte Objekte und Arrays", async () => {
+    const known = await build(json);
+    expect(findSecret("tief-tief-tief-tief-", known)).toBe("CODEX_AUTH_JSON");
+  });
+
+  it("(f) Kodierungen eines Einzelwerts", async () => {
+    const known = await build(json);
+    const hex = Buffer.from(refresh).toString("hex");
+    expect(findSecret(`k=${hex}`, known)).toBe("CODEX_AUTH_JSON");
+    expect(findSecret(`k=${encodeURIComponent(access)}`, known)).toBe("CODEX_AUTH_JSON");
+    expect(findSecret(`k=${Buffer.from(`abc${access}`).toString("base64")}`, known)).toBe("CODEX_AUTH_JSON");
+  });
+
+  it("(g) Nicht-Objekt-JSON und kaputtes JSON leiten nichts ab", async () => {
+    expect(jsonStringValuesOf(JSON.stringify([refresh, access]))).toEqual([]);
+    expect(jsonStringValuesOf("12345678901234567890")).toEqual([]);
+    expect(jsonStringValuesOf(JSON.stringify(refresh))).toEqual([]);
+    expect(jsonStringValuesOf(`{"a": "${refresh}`)).toEqual([]);
+    expect(jsonStringValuesOf(json)).toEqual(expect.arrayContaining([refresh, access]));
+  });
+
+  it("begrenzt Anzahl und Tiefe", () => {
+    const many = Object.fromEntries(Array.from({ length: 500 }, (_, i) => [`k${i}`, `wert-nummer-${String(i).padStart(6, "0")}`]));
+    expect(jsonStringValuesOf(JSON.stringify(many)).length).toBe(200);
+    let deep: unknown = "sehr-tiefer-wert-1234567";
+    for (let i = 0; i < 30; i++) deep = { a: deep };
+    expect(jsonStringValuesOf(JSON.stringify(deep))).toEqual([]);
+  });
+
+  it("(h) Maskierung nutzt dieselben Werte", async () => {
+    const values = (await build(json)).flatMap((k) => k.values);
+    expect(scrubSecrets(`Token ${refresh} Ende`, values)).not.toContain(refresh);
+    expect(scrubSecrets(JSON.stringify({ cmd: access }), values)).not.toContain(access);
+  });
+
+  it("(i) Nicht-JSON-Secret bleibt unverändert", async () => {
+    const known = await build("sk-ant-oat-dummy-agent-0001");
+    expect(known[0]!.values).toContain("sk-ant-oat-dummy-agent-0001");
+    expect(findSecret("nichts", known)).toBeUndefined();
+  });
+
+  it("authSecrets leitet ebenfalls ab", () => {
+    expect(findSecret(refresh, authSecrets({ CODEX_AUTH_JSON: json }))).toBe("CODEX_AUTH_JSON");
   });
 });

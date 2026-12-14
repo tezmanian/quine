@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { getT } from "@/i18n/server";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { PluginConnectionCheck } from "@/components/plugin-connection-check";
 import { PluginConfigForm } from "@/components/plugin-config-form";
 import { PluginHintBadges, PluginSecretsList, PluginStatusBadge } from "@/components/plugin-status";
 import { fieldsFromSchema } from "@/lib/config-form";
@@ -82,6 +83,12 @@ export default async function PluginPage({ params }: { params: Promise<{ name: s
             <PluginConfigForm plugin={plugin.name} fields={fields} values={config.config} {...(plugin.authStatus ? { authStatus: plugin.authStatus } : {})} />
           </CardContent>
         </Card>
+      )}
+      {plugin.status === "loaded" && (
+        <PluginConnectionCheck
+          plugin={plugin.name}
+          configured={typeof config?.config["baseUrl"] === "string" && config.config["baseUrl"] !== "" && (plugin.secretsMissing ?? 0) === 0}
+        />
       )}
       {fields.length === 0 && plugin.status === "loaded" && <p className="text-sm text-muted-foreground">{t("plugins.noSettings")}</p>}
       {history !== null && (

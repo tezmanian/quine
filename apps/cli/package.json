@@ -19,6 +19,7 @@
   },
   "dependencies": {
     "@quine/plugin-agent-claude-code": "workspace:*",
+    "@quine/plugin-agent-codex": "workspace:*",
     "@quine/plugin-sandbox-docker": "workspace:*",
     "@quine/plugin-sdk": "workspace:*",
     "@quine/worker": "workspace:*"
