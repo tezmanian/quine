@@ -207,6 +207,11 @@ export const SECTIONS: readonly SettingsSectionDef[] = [
     description: "Zugang für MCP-Clients (z. B. ein Connector in Claude) unter /mcp, nur mit persönlichem API-Token (Entscheidung 0032). Standard: aus.",
   },
   { id: "scm", title: "Branches", description: "Wie Quine die Branches seiner Pull Requests benennt (Vorlage mit LiquidJS)." },
+  {
+    id: "plugins",
+    title: "Plugin-Verwaltung",
+    description: "Verbindungstest für die Plugins zu Gitea und GitLab in der Plugin-Verwaltung (Entscheidung 0041, Baustein E). Standard: aus.",
+  },
 ];
 
 type IntInput = Omit<IntSettingDef, "schema" | "type"> & { messages?: { int?: string; min?: string; max?: string } };
@@ -1698,6 +1703,16 @@ export const REGISTRY: readonly SettingDef[] = [
       "An: Der Server beantwortet MCP-Anfragen unter /mcp (nur auf dem Port QUINE_MCP_PORT), mit persönlichen API-Tokens und den Rechten des Benutzers. Aus (Standard): /mcp antwortet mit 404.",
     section: "mcp",
     messages: { bool: "mcp.enabled muss true oder false sein" },
+  }),
+  boolSetting({
+    key: "pluginConnectionTest.enabled",
+    scope: "global",
+    default: false,
+    label: "Verbindungstest für Plugins zulassen",
+    description:
+      "An: In der Plugin-Verwaltung lässt sich für die Plugins zu Gitea und GitLab die Verbindung testen. Der Server fragt dann nur lesend (GET) die eingestellte baseUrl an: Erreichbarkeit, Version, Token und Rechte, mit Zeitlimit von 10 Sekunden. Die Antwort enthält nie Zugangsdaten. Aus (Standard): der Test läuft nicht.",
+    section: "plugins",
+    messages: { bool: "pluginConnectionTest.enabled muss true oder false sein" },
   }),
   boolSetting({
     key: "mcp.write",
