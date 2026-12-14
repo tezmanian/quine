@@ -86,7 +86,7 @@ import { SystemPauseStore } from "./system-pause.js";
 import { WorkerMetricsStore } from "./worker-metrics.js";
 import { ExportService, readQuineVersion } from "./transfer/export.js";
 import { ImportService } from "./transfer/import.js";
-import type { KnownSecret } from "./transfer/secrets.js";
+import { maskingValuesOf, type KnownSecret } from "./transfer/secrets.js";
 import { TicketStore } from "./tickets.js";
 import { buildSha } from "./build-info.js";
 import { UpdateCheck } from "./update-check.js";
@@ -335,7 +335,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   for (const entry of entries) {
     for (const name of entry.manifest?.permissions.secrets ?? []) {
       const value = env[name];
-      if (value !== undefined && value !== "") secretValues.push(value);
+      if (value !== undefined && value !== "") secretValues.push(...maskingValuesOf(value));
     }
   }
   const storage = host.get(config.storagePlugin)?.instance as StorageProvider | undefined;
