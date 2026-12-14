@@ -1,4 +1,5 @@
 import type { Id, Logger, Project, ScmProvider, Task } from "@quine/plugin-sdk";
+import { ciHeldSection, type CiProposalInput } from "./ci-hold.js";
 import { headKey, type CiRepair, type ConflictFix } from "./ci-repair.js";
 import type { ReviewAgent } from "./review-agent.js";
 import type { PrGroupStore } from "./pr-groups.js";
@@ -175,6 +176,20 @@ export class Conflicts {
     await target.entry.scm.comment(target.repoUrl, target.number, withMarker(`${kind === "review-agent" ? "Befunde des Review-Agenten geprüft" : "Auftrag aus dem Pull Request geprüft"}: Es war keine Änderung nötig, es wurde nichts gepusht.${detail}`, "fix", taskId));
   }
 
+  /** Zurückgehaltene CI-Dateien (Entscheidung 0045): Vorschlag als Kommentar im offenen PR; Fehler nur als Warnung, die Folgen laufen weiter */
+  private async commentCiProposal(taskId: Id, proposal: CiProposalInput, repoId?: string): Promise<void> {
+    try {
+      const read = this.deps.uow.read;
+      const task = await read.tasks.get(taskId);
+      const project = task ? await read.projects.get(task.projectId) : undefined;
+      const target = task && project ? await this.prFor(task, project, repoId) : undefined;
+      if (!target) return;
+      await target.entry.scm.comment(target.repoUrl, target.number, withMarker(ciHeldSection(proposal), "ci-held", taskId));
+    } catch (error) {
+      this.deps.log.warn("Vorschlag zu zurückgehaltenen CI-Dateien konnte nicht in den PR kommentiert werden", { taskId, message: message(error) });
+    }
+  }
+
   /**
    * Der Hoster hat den Push abgelehnt, weil der PR-Branch inzwischen neuere Commits hat: Der Lauf ist verworfen (kein Force, kein Rebase).
    * Nur ein Kommentar im PR. Der Kopf wird nicht als `commented` markiert und kein Zähler erhöht: CI-Reparatur und Konfliktlauf laufen
@@ -194,7 +209,7 @@ export class Conflicts {
    * Folgen eines Nachbesserungs-Jobs ohne Push (nach dem Abschluss des Jobs; Fehler wirft der Aufrufer nur als Warnung):
    * `up-to-date`: nichts (bei Aufträgen per Kommentar eine Antwort im PR); `unresolved`: Kommentar mit den Konfliktdateien; `needs-plan`: Kommentar und `changes-requested`.
    */
-  async reportOutcome(input: { taskId: Id; fix?: { kind: "ci" | "conflict" | "feedback" | "review-agent"; repoId?: string | undefined; headSha: string; attempt: number; base?: string }; outcome: FixOutcome; summary?: string | undefined }): Promise<void> {
+  async reportOutcome(input: { taskId: Id; fix?: { kind: "ci" | "conflict" | "feedback" | "review-agent"; repoId?: string | undefined; headSha: string; attempt: number; base?: string }; outcome: FixOutcome; summary?: string | undefined; ciProposal?: CiProposalInput }): Promise<void> {
     const { taskId, fix, outcome } = input;
     if (outcome.kind === "branch-moved") {
       await this.answerBranchMoved(taskId, fix?.repoId);
@@ -203,6 +218,7 @@ export class Conflicts {
     if (!fix) return;
     if (outcome.kind === "up-to-date") {
       this.deps.log.info("Nachbesserung ohne Änderung (nichts zu tun)", { taskId, kind: fix.kind });
+      if (input.ciProposal) await this.commentCiProposal(taskId, input.ciProposal, fix.repoId);
       if (fix.kind === "feedback" || fix.kind === "review-agent") await this.answerWithoutChange(taskId, input.summary, fix.kind, fix.repoId);
       // CI-Reparatur ohne Änderung: kein Fehlschlag; die CI wird einmal neu gestartet, das Ergebnis steht danach in PR und Ticket.
       if (fix.kind === "ci") await this.deps.ci.afterNoChange(taskId, fix);

@@ -23,6 +23,7 @@ import { CapabilityCache } from "./tracker-extensions.js";
 import { StaleBranch } from "./stale-branch.js";
 import { RUN_RETENTION_DELAY_MS, RUN_RETENTION_INTERVAL_MS, RunRetention } from "./run-retention.js";
 import { AUDIT_RETENTION_DELAY_MS, AUDIT_RETENTION_INTERVAL_MS, AuditRetention } from "./audit-retention.js";
+import { CiHoldReports } from "./ci-hold.js";
 import { AuditLog } from "./audit-log.js";
 import { PrunedStore } from "./run-files.js";
 import { RUN_STATE_PRUNE_DELAY_MS, RUN_STATE_PRUNE_INTERVAL_MS, RunStatePruner } from "./run-state-prune.js";
@@ -858,7 +859,11 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     agentCanSeeImages: (plugin) => pluginAdmin.capabilitiesOf(plugin)?.images === true,
     log,
   });
-  const worker = new WorkerService({ splits: taskSplits, owners, uow, branchNames, ticketKinds, scheduler, planReviews, planVariants, learning, clarifications, runUsage, paused: isPaused, systemPaused: () => systemPause.isPaused(), outsideHours, allowedWorkers, taskPaused: (id) => taskPauses.isPaused(id), workflow, config, pullRequests, history, patches, artifacts, preview: previewReports, quality, ci, fixes: conflicts, decisions, agentOptions, runAgents, overrides: runOverrides, projectSkills, mcp, repos, prGroups, mcpRuns, review: reviewAgent, now, log });
+  // CI-Dateien (Entscheidung 0045): `ci.allowChanges` je Projekt, Standard aus; ein unbekannter Wert gilt als aus
+  const ciAllowDef = REGISTRY.find((e): e is ChoiceSettingDef => e.key === "ci.allowChanges" && e.type === "choice");
+  const ciAllowChanges = (projectId: string): "off" | "on" => (ciAllowDef && settings.resolve(ciAllowDef, projectId).value === "on" ? "on" : "off");
+  const ciHold = new CiHoldReports({ trackers, log });
+  const worker = new WorkerService({ ciAllowChanges, ciHold, splits: taskSplits, owners, uow, branchNames, ticketKinds, scheduler, planReviews, planVariants, learning, clarifications, runUsage, paused: isPaused, systemPaused: () => systemPause.isPaused(), outsideHours, allowedWorkers, taskPaused: (id) => taskPauses.isPaused(id), workflow, config, pullRequests, history, patches, artifacts, preview: previewReports, quality, ci, fixes: conflicts, decisions, agentOptions, runAgents, overrides: runOverrides, projectSkills, mcp, repos, prGroups, mcpRuns, review: reviewAgent, now, log });
   pullRequests.setWorker(worker);
   const ignoreLog = new DependencyIgnoreLog({ dataDir: config.dataDir, log });
   const tasks = new TaskService({ onArchived: (taskId) => quality.forgetTask(taskId), uow, workflow, worker, planReviews, splits: taskSplits, scm, trackers, log, now, ignoreLog, pauses: taskPauses, archive: taskArchive, learning: learningEvents, stats: reviewStats, runOverrides, overrideAgentRole: (projectId, agentId) => agents.effectiveCached(projectId).find((a) => a.id === agentId && a.enabled)?.role, autoTriage: options.autoTriage ?? true });

@@ -24,8 +24,9 @@ import { detectE2e } from "./e2e.js";
 import { MAX_CODEOWNERS_BYTES, parseCodeowners, summarizeRules } from "@quine/core";
 import { LEARNINGS_PATH, MAX_LEARNINGS_BYTES, parseLearnings, type LearningRule } from "./learnings.js";
 import { proposeLearnings } from "./learnings-push.js";
-import { ANSWERS_FILE, LEARNINGS_RESULT_FILE, MAX_ANSWERS_BYTES, answererPrompt, learnerPrompt, MAX_CHECKED_NOTE, MAX_REPO_PROMPT_BYTES, NEEDS_PLAN_FILE, PLAN_FILE, PLAN_REVIEW_FILE, PROMPTS_DIR, QUESTIONS_FILE, REVIEW_FILE, checklistProblem, checksFixPrompt, conflictPrompt, criticAssignment, neutralizeData, planReviewReport, planReviewSchema, planSchema, promptFor, reviewReport, reviewSchema, repoPromptPath, unknownChecklistKeys, type PlanResult, type PromptRole, type ReviewPreviewInfo, type RoleParts, type SetupState } from "./prompts.js";
+import { ANSWERS_FILE, LEARNINGS_RESULT_FILE, MAX_ANSWERS_BYTES, answererPrompt, learnerPrompt, MAX_CHECKED_NOTE, MAX_REPO_PROMPT_BYTES, NEEDS_PLAN_FILE, PLAN_FILE, PLAN_REVIEW_FILE, PROMPTS_DIR, QUESTIONS_FILE, REVIEW_FILE, checklistProblem, checksFixPrompt, ciFilesNote, conflictPrompt, criticAssignment, neutralizeData, planReviewReport, planReviewSchema, planSchema, promptFor, reviewReport, reviewSchema, repoPromptPath, unknownChecklistKeys, type PlanResult, type PromptRole, type ReviewPreviewInfo, type RoleParts, type SetupState } from "./prompts.js";
 import { finishMerge, startMerge, type MergeEnv, type MergeStart } from "./merge.js";
+import { mergeCiHolds, type CiHold } from "./ci-files.js";
 import { PushError, PushRejectedError, SAFE_GIT_ARGS, assertCloneConfig, baseGitEnv, commitAndPush, runGit, scrubSecrets, type GitRunner } from "./push.js";
 import { allowlistWithSkipped, describeServers, describeSkipped, isNonPublicHost, secretsOfServers, toAgentServers, type ResolvedMcpServer } from "./mcp-run.js";
 import { authSecrets, mergeSecrets, type NamedSecret, type SecretPatternMode } from "./secrets.js";
@@ -410,10 +411,13 @@ export class JobRun {
           done = { type: "done", ok: true, summary: "Die Vorbereitung der Sandbox ist fehlgeschlagen; der Agent wurde nicht gestartet." };
           this.sender.push({ type: "message", text: `${SETUP_PREFIX} fehlgeschlagen, der Agent läuft nicht (checks.mode = enforce)` });
         } else if (this.cancelReason === undefined) {
-          const prompt =
+          const basePrompt =
             conflictFix && merge?.start.kind === "merge"
               ? conflictPrompt(task, plans, conflictFix, merge.start.conflicts, undefined, mode, setup, roleParts, { files: merge.start.deleted, mergeBase: merge.start.mergeBase, base: merge.base })
               : promptFor(phase, task, plans, resumed, fix, this.result.claim.decisions, this.reviewForPrompt(), mode, setup, e2e, roleParts, this.planReviewInfo(), this.result.claim.revision, this.result.claim.clarification, this.testRun, this.result.claim.planner, this.result.claim.split);
+          // CI-Dateien (Entscheidung 0045): Nur in Läufen, die committen; `on` muss ausdrücklich im Claim stehen (fail closed)
+          const ciNote = phase === "build" ? ciFilesNote(this.result.claim.ci?.allowChanges === "on" ? "on" : "off", fix?.kind) : "";
+          const prompt = ciNote === "" ? basePrompt : `${basePrompt}\n\n${ciNote}`;
           if (conflictFix && merge?.start.kind === "merge") this.sender.push({ type: "message", text: `Konflikte: ${merge.start.conflicts.length} ${merge.start.conflicts.length === 1 ? "Konfliktdatei" : "Konfliktdateien"}, der Agent löst die Konfliktstellen${merge.start.deleted.length > 0 ? ` (davon ${merge.start.deleted.length} modify/delete: ${[merge.start.deleted.filter((d) => d.deletedBy === "main").length > 0 ? `auf ${merge.base} gelöscht, Änderung muss in die verschobenen Dateien` : "", merge.start.deleted.filter((d) => d.deletedBy === "pr").length > 0 ? "vom PR gelöscht, Änderungen von main prüfen" : ""].filter((t) => t !== "").join("; ")})` : ""}` });
           done = await this.runAgent(prompt, agentWs);
           if (enforce && done?.ok === true && this.cancelReason === undefined && !this.limit) done = await this.enforceChecks(ws, agentWs, done, checks);
@@ -540,18 +544,27 @@ export class JobRun {
   private async pushRepos(ws: { hostPath?: string | undefined }): Promise<{ first: Awaited<ReturnType<JobRun["pushBranch"]>>; pushes: RepoPush[] }> {
     const repos = this.repos ?? [];
     const done: { repoId: string; result: Awaited<ReturnType<JobRun["pushBranch"]>> }[] = [];
+    const heldOnly: CiHold[] = []; // Repos, deren einzige Änderungen zurückgehaltene CI-Dateien waren
     for (const r of repos) {
       try {
         done.push({ repoId: r.id, result: await this.pushBranch(ws, undefined, r.main ? undefined : { repoId: r.id }) });
       } catch (error) {
         if (error instanceof PushRejectedError) throw error;
-        if (error instanceof PushError && error.message === NO_FILES_CHANGED) continue; // dieses Repo hat nichts geändert
+        if (error instanceof PushError && error.message === NO_FILES_CHANGED) {
+          if (error.ciHeld) heldOnly.push(error.ciHeld);
+          continue; // dieses Repo hat nichts geändert
+        }
         const pushedIds = done.map((d) => d.repoId);
         throw new Error(`Push im Repo ${r.id} fehlgeschlagen: ${firstLine(describeError(error), 300)}${pushedIds.length > 0 ? ` (bereits gepusht: ${pushedIds.join(", ")})` : ""}`);
       }
     }
     const first = done[0];
-    if (first === undefined) throw new PushError(NO_FILES_CHANGED);
+    if (first === undefined) {
+      const nothing = new PushError(NO_FILES_CHANGED);
+      const held = mergeCiHolds(heldOnly);
+      if (held) nothing.ciHeld = held;
+      throw nothing;
+    }
     const isQuine = (p: string): boolean => p === ".quine" || p.startsWith(".quine/");
     const pushes = done.map((d) => ({ repoId: d.repoId, branch: d.result.branch, commit: d.result.commit, files: (d.result.files ?? []).filter((p) => !isQuine(p)).slice(0, MAX_CHANGED_FILES), warnings: (d.result.warnings ?? []).slice(0, 20).map((w) => this.scrub(w).slice(0, 300)) }));
     this.sender.push({ type: "message", text: `Repos: gepusht: ${pushes.map((p) => p.repoId).join(", ")}` });
@@ -562,6 +575,9 @@ export class JobRun {
       notices: done.flatMap((d) => d.result.notices ?? []),
     };
     if (merged.reused === undefined) delete (merged as { reused?: boolean }).reused;
+    const held = mergeCiHolds([...done.map((d) => d.result.ciHeld), ...heldOnly].filter((h): h is CiHold => h !== undefined));
+    if (held) merged.ciHeld = held;
+    else delete merged.ciHeld;
     return { first: merged, pushes };
   }
 
@@ -1957,8 +1973,15 @@ export class JobRun {
       }
     } catch (error) {
       if (error instanceof PushRejectedError) return this.branchMoved(done);
+      // Der Agent hat nur CI-Dateien geändert (`ci.allowChanges` = off): nichts zu pushen, der Vorschlag geht an den Server
+      if (error instanceof PushError && error.message === NO_FILES_CHANGED && error.ciHeld !== undefined) {
+        const ciProposal = this.reportCiHeld(error.ciHeld);
+        const kind = this.result.claim.fix?.kind;
+        return { summary: done.summary, ...(kind === "ci" || kind === "feedback" || kind === "review-agent" ? { fixOutcome: { kind: "up-to-date" as const } } : {}), ciProposal };
+      }
       throw error;
     }
+    const ciField = pushed.ciHeld === undefined ? {} : { ciProposal: this.reportCiHeld(pushed.ciHeld) };
     for (const text of (pushed.notices ?? []).slice(0, 20)) this.sender.push({ type: "message", text: this.scrub(text).slice(0, 300) });
     // Hinweise der Secret-Prüfung (nur Namen/Pfade): ins Live-Log und, gekürzt, in den Text des PR
     const found = (pushed.warnings ?? []).slice(0, 20).map((w) => this.scrub(w).slice(0, 300));
@@ -1968,27 +1991,42 @@ export class JobRun {
     if (pushed.reused && feedback) {
       // Ein Auftrag, der nichts ändern musste, ist kein Fehlschlag: Der Server antwortet im PR mit der Zusammenfassung (die Aufträge sind gemerkt, nichts läuft doppelt).
       this.sender.push({ type: "message", text: "Aufträge: Der Agent hat nichts geändert; es wird nichts gepusht" });
-      return { summary: done.summary, fixOutcome: { kind: "up-to-date" } };
+      return { summary: done.summary, fixOutcome: { kind: "up-to-date" }, ...ciField };
     }
     if (pushed.reused && this.result.claim.fix?.kind === "ci") {
       // Nur die CI-Reparatur: Eine Reparatur ohne Änderung ist kein Fehlschlag (z. B. ein wackelnder Test, der von allein grün wird): Der Server nimmt den
       // Versuch zurück, startet die CI höchstens einmal je Kopf-Commit neu und kommentiert sonst „bitte ansehen“ (keine Endlosschleife).
       // Konflikt-Jobs laufen weiter über den Pfad darunter (ein ungelöster Konflikt darf nicht still als aktuell enden).
       this.sender.push({ type: "message", text: "Reparatur: Der Agent hat nichts geändert; es wird nichts gepusht" });
-      return { summary: done.summary, fixOutcome: { kind: "up-to-date" } };
+      return { summary: done.summary, fixOutcome: { kind: "up-to-date" }, ...ciField };
     }
     if (pushed.reused) {
       const files = pushed.files ?? [];
       this.sender.push({ type: "message", text: `Keine neuen Änderungen; der Branch enthält schon ${files.length} geänderte Datei(en) aus einem früheren Lauf.` });
       for (const path of files) this.sender.push({ type: "file_change", path });
-      return { summary: done.summary, push: { branch: pushed.branch, commit: pushed.commit }, files, ...pushesField, ...withWarnings };
+      return { summary: done.summary, push: { branch: pushed.branch, commit: pushed.commit }, files, ...pushesField, ...withWarnings, ...ciField };
     }
     const isQuine = (p: string): boolean => p === ".quine" || p.startsWith(".quine/");
     const all = [...new Set([...(changed?.paths ?? []), ...(pushed.files ?? [])])].filter((p) => !isQuine(p));
     const paths = all.slice(0, MAX_CHANGED_FILES);
     for (const path of paths) this.sender.push({ type: "file_change", path });
     if (all.length > paths.length || changed?.truncated === true) this.sender.push({ type: "message", text: `Mehr als ${paths.length} geänderte Dateien: Die Liste ist gekürzt.` });
-    return { summary: done.summary, push: { branch: pushed.branch, commit: pushed.commit }, files: paths, ...pushesField, ...withWarnings };
+    return { summary: done.summary, push: { branch: pushed.branch, commit: pushed.commit }, files: paths, ...pushesField, ...withWarnings, ...ciField };
+  }
+
+  /**
+   * Zurückgehaltene CI-Dateien (Entscheidung 0045): Meldung „CI-Dateien zurückgehalten“ im Lauf, der vollständige Diff (gekürzt auf 400 KB) in Teilen ins
+   * Lauf-Protokoll, wenn der Vorschlag gekürzt ist. Gibt das Ergebnisfeld `ciProposal` zurück; alles läuft durch `scrub`.
+   */
+  private reportCiHeld(held: CiHold): NonNullable<CompleteResult["ciProposal"]> {
+    const files = held.proposal.files.slice(0, 5).join(", ");
+    this.sender.push({ type: "message", text: this.scrub(`CI-Dateien zurückgehalten: ${files}${held.proposal.files.length > 5 ? `, … (${held.proposal.files.length} Dateien)` : ""}. Der Vorschlag steht im Pull Request bzw. am Ticket; ein Mensch übernimmt ihn.`).slice(0, 500) });
+    if (held.proposal.note !== undefined) this.sender.push({ type: "message", text: this.scrub(held.proposal.note).slice(0, 500) });
+    if (held.proposal.truncated && held.fullDiff !== "") {
+      const parts = Math.ceil(held.fullDiff.length / 8_000);
+      for (let i = 0; i < parts; i++) this.sender.push({ type: "message", text: this.scrub(`CI-Vorschlag, vollständiger Diff (Teil ${i + 1}/${parts}):\n${held.fullDiff.slice(i * 8_000, (i + 1) * 8_000)}`) });
+    }
+    return { files: held.proposal.files, diff: this.scrub(held.proposal.diff), truncated: held.proposal.truncated, ...(held.proposal.note === undefined ? {} : { note: this.scrub(held.proposal.note).slice(0, 500) }) };
   }
 
   /** Der Hoster hat den Push abgelehnt, weil der PR-Branch neuere Commits hat: Der Lauf gilt als verworfen, nicht als Fehler. */
@@ -2002,7 +2040,7 @@ export class JobRun {
    * Nach einem erfolgreichen Build: `.quine/` ausnehmen, committen und den Branch `quine/<taskId>` pushen (Entscheidung 0011, Punkt 2).
    * Das läuft auf dem Host im Klon der Sandbox; die Zugangsdaten kommen nur als Umgebung des Push-Prozesses aus `ScmProvider.gitAuth`.
    */
-  private async pushBranch(ws: { hostPath?: string | undefined }, allowedMerge?: { targetSha: string }, extra?: { repoId: string }): Promise<{ branch: string; commit: string; reused?: boolean; files?: string[]; warnings?: string[]; notices?: string[] }> {
+  private async pushBranch(ws: { hostPath?: string | undefined }, allowedMerge?: { targetSha: string }, extra?: { repoId: string }): Promise<{ branch: string; commit: string; reused?: boolean; files?: string[]; warnings?: string[]; notices?: string[]; ciHeld?: CiHold }> {
     const { task, project } = this.result.claim;
     // Weiteres Repo (Baustein B): eigener Klon, eigene URL und Anmeldung des SCM-Eintrags dieses Repos
     const target = extra === undefined ? undefined : this.extraTargets.get(extra.repoId);
@@ -2025,6 +2063,8 @@ export class JobRun {
         startSha: base.startSha,
         defaultSha: base.defaultSha,
         ...(allowedMerge ? { allowedMerge } : {}),
+        // Entscheidung 0045: nur ein ausdrückliches `on` lässt CI-Dateien durch; fehlt das Feld (älterer Server), gilt `off` (fail closed)
+        allowCiChanges: this.result.claim.ci?.allowChanges === "on",
         title: task.title,
         taskId: task.id,
         author: { name: this.deps.config.gitAuthorName, email: this.deps.config.gitAuthorEmail },
@@ -2102,6 +2142,7 @@ export class JobRun {
       if (error instanceof PushError) return unresolved(error.message);
       throw error;
     }
+    const ciField = pushed.ciHeld === undefined ? {} : { ciProposal: this.reportCiHeld(pushed.ciHeld) };
     for (const text of (pushed.notices ?? []).slice(0, 20)) this.sender.push({ type: "message", text: this.scrub(text).slice(0, 300) });
     const found = (pushed.warnings ?? []).slice(0, 20).map((w) => this.scrub(w).slice(0, 300));
     for (const text of found) this.sender.push({ type: "message", text });
@@ -2118,6 +2159,7 @@ export class JobRun {
       files: paths,
       ...(extra === undefined ? {} : { pushes: [{ repoId: extra, branch: pushed.branch, commit: pushed.commit, files: paths, warnings: found }] }),
       ...(warnings.length > 0 ? { warnings } : {}),
+      ...ciField,
     };
   }
 

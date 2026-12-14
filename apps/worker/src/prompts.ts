@@ -1490,3 +1490,19 @@ export function promptFor(
   if (fix?.kind === "review-agent") return reviewAgentFixPrompt(task, plans, fix, resumed, undefined, mode, setup, e2e, roleParts);
   return fix ? fixPrompt(task, plans, fix, resumed, undefined, mode, setup, e2e, roleParts) : buildPrompt(task, plans, resumed, decisions, undefined, mode, setup, e2e, roleParts);
 }
+
+/**
+ * Hinweis zu CI-Dateien in build- und fix-Läufen (Entscheidung 0045): Bei `ci.allowChanges` ≠ `on` (auch bei fehlendem Wert) hält der Worker
+ * Änderungen an `.github/workflows/**`, `.gitlab-ci.yml` und `.gitlab/ci/**` zurück. Der Agent soll sie nicht ändern, sondern den Vorschlag
+ * als Text melden; bei Reparatur der roten CI und bei Merge-Konflikten gelten dafür eigene Sätze. Bei `on`: leer.
+ */
+export function ciFilesNote(allow: "on" | "off" | undefined, kind?: "ci" | "conflict" | "feedback" | "review-agent"): string {
+  if (allow === "on") return "";
+  const lines = [
+    "CI files: Do not change `.github/workflows/**`, `.gitlab-ci.yml` or `.gitlab/ci/**`. The worker does not commit changes to these files: it resets them to the state of the base and shows your diff to the humans as a proposal.",
+    "If a CI file needs a change for the task, describe the proposed change in your final summary instead of making it.",
+  ];
+  if (kind === "ci") lines.push("If the cause of the red CI is the CI configuration itself, do not fix it: report the proposed change in your final summary. Fix everything else as usual.");
+  if (kind === "conflict") lines.push("On a conflict in one of these files the version of the target branch applies; you may only describe your proposed resolution in the summary.");
+  return lines.join(" ");
+}

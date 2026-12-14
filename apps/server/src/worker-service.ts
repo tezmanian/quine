@@ -1,3 +1,4 @@
+import type { CiHoldReports } from "./ci-hold.js";
 import { z } from "zod";
 import type { ProjectSkills, SkillsReport } from "./project-skills.js";
 import type { AgentEvent, Id, Job, Logger, Plan, Project, Run, StorageProvider, Task } from "@quine/plugin-sdk";
@@ -95,6 +96,9 @@ export const fixOutcomeSchema = z.discriminatedUnion("kind", [
 ]);
 export type FixOutcome = z.infer<typeof fixOutcomeSchema>;
 
+/** Obergrenze des Diff-Vorschlags für zurückgehaltene CI-Dateien (Zeichen, ca. 20 KB) */
+export const CI_PROPOSAL_MAX_CHARS = 20_000;
+
 /** Push eines Repos bei Projekten mit mehreren Repos (Entscheidung 0039, Baustein B) */
 export const repoPushSchema = pushResultSchema.extend({
   repoId: z.string().regex(/^[a-z0-9-]{1,20}$/),
@@ -102,6 +106,20 @@ export const repoPushSchema = pushResultSchema.extend({
   warnings: z.array(z.string().max(300)).max(20).default([]),
 });
 export type RepoPush = z.infer<typeof repoPushSchema>;
+
+/** Von Quine zurückgehaltene Änderungen an CI-Dateien (Entscheidung 0045) */
+export const ciProposalSchema = z
+  .object({
+    files: z.array(z.string().max(300)).max(200),
+    /** Diff gegen die Basis (leer, wenn er ein Secret enthielt oder nicht lesbar war) */
+    diff: z.string().max(CI_PROPOSAL_MAX_CHARS),
+    /** Der Diff ist gekürzt; der vollständige steht im Lauf-Protokoll */
+    truncated: z.boolean(),
+    /** Grund, warum kein (vollständiger) Diff dabei ist (z. B. Secret-Treffer: nur Namen) */
+    note: z.string().max(500).optional(),
+  })
+  .strict();
+export type CiProposal = z.infer<typeof ciProposalSchema>;
 
 export const completeResultSchema = z
   .object({
@@ -116,6 +134,8 @@ export const completeResultSchema = z
     mergedClean: z.boolean().optional(),
     /** geänderte Dateien (nur für den Text des Pull Requests) */
     files: z.array(z.string()).max(2000).optional(),
+    /** Zurückgehaltene CI-Dateien (Entscheidung 0045): Pfade und Diff-Vorschlag (vom Worker auf Secrets geprüft und auf 20 KB gekürzt; der Server entschärft ihn nochmals) */
+    ciProposal: ciProposalSchema.optional(),
     /** Hinweise der Secret-Prüfung des Workers (nur Namen und Pfade, nie ein Wert); erscheinen im Text des Pull Requests */
     warnings: z.array(z.string().max(300)).max(20).optional(),
     /** Ergebnis eines review-Jobs (Entscheidung 0022, Baustein C): Befunde oder ein Hinweis */
@@ -208,6 +228,8 @@ export interface ClaimResult {
   learning: { mode: LearningMode };
   /** Zuständigkeit aus CODEOWNERS: wirksamer `owners.mode`; bei `off` liest der Worker CODEOWNERS nicht */
   owners: { mode: OwnersMode };
+  /** Wirksamer `ci.allowChanges` des Projekts (Entscheidung 0045); bei `off` hält der Worker Änderungen an CI-Dateien zurück. Fehlt das Feld (älterer Server): Worker nimmt `off`. */
+  ci: { allowChanges: "off" | "on" };
   /** Der Server nimmt `result.mergedClean` an; ältere Server nennen das nie, dann sendet der Worker das Feld nicht (strict-Schema) */
   acceptsMergedClean: true;
   /** Nur bei learner-Jobs: Rohdaten für den Lernlauf (`analyze`) bzw. Branch und Änderungen für den Vorschlag (`propose`) */
@@ -236,6 +258,12 @@ class NeedsFixCheck extends Error {
 type FixVerdict = "needed" | { obsolete: string };
 
 const fixKey = (taskId: Id, fix: Fix): string => `${taskId}:${fix.repoId === undefined ? "" : `${fix.repoId}:`}${fix.attempt}:${fix.headSha}`;
+
+/** Der Worker, der abholt: ID, geladene Agent-Adapter und Fähigkeiten (Header `x-quine-capabilities`; fehlt bei älteren Workern) */
+interface ClaimWorker { id: string | undefined; agents?: readonly string[] | undefined; capabilities?: readonly string[] | undefined }
+
+/** Fähigkeit des Workers: hält Änderungen an CI-Dateien zurück (Entscheidung 0045) */
+export const CAPABILITY_CI_HOLD = "ci-hold";
 
 type ClaimStep = { kind: "none" } | { kind: "again" } | { kind: "claimed"; result: ClaimResult };
 
@@ -314,6 +342,10 @@ export interface WorkerServiceDeps {
   ticketKinds?: Pick<TicketKinds, "afterPlan">;
   /** Erlaubte Worker des Projekts (`workers.allowed`); leer = jeder Worker; ohne: keine Einschränkung */
   allowedWorkers?: (projectId: Id) => readonly string[];
+  /** Wirksamer `ci.allowChanges` des Projekts (Entscheidung 0045); ohne: `off` */
+  ciAllowChanges?: (projectId: Id) => "off" | "on";
+  /** Meldung „CI-Dateien zurückgehalten“ am Ticket (Entscheidung 0045); ohne: nichts */
+  ciHold?: Pick<CiHoldReports, "report">;
   now: () => Date;
   log: Logger;
 }
@@ -341,10 +373,10 @@ export class WorkerService {
   // ---- claim -------------------------------------------------------------
 
   /** Gibt den nächsten Job (inklusive `lockToken`) oder `undefined`. */
-  async claim(input: { kinds?: readonly string[] | undefined; agent?: string | undefined; agents?: readonly string[] | undefined; workerId?: string | undefined } = {}): Promise<ClaimResult | undefined> {
+  async claim(input: { kinds?: readonly string[] | undefined; agent?: string | undefined; agents?: readonly string[] | undefined; workerId?: string | undefined; capabilities?: readonly string[] | undefined } = {}): Promise<ClaimResult | undefined> {
     const kinds = this.parseKinds(input.kinds);
     const agent = input.agent ?? "worker";
-    const worker = { id: input.workerId, agents: input.agents };
+    const worker: ClaimWorker = { id: input.workerId, agents: input.agents, capabilities: input.capabilities };
     // Läufe, deren fälliger Job in diesem claim schon für einen anderen Worker zurückgestellt wurde
     const deferred = new Set<Id>();
     for (let i = 0; i < MAX_CLAIM_STEPS; i++) {
@@ -479,7 +511,7 @@ export class WorkerService {
     }
   }
 
-  private async claimStep(tx: StorageProvider, out: EventQueue, kinds: JobKind[], agent: string, worker: { id: string | undefined; agents?: readonly string[] | undefined }, deferred: Set<Id>, defer: Defer): Promise<ClaimStep> {
+  private async claimStep(tx: StorageProvider, out: EventQueue, kinds: JobKind[], agent: string, worker: ClaimWorker, deferred: Set<Id>, defer: Defer): Promise<ClaimStep> {
     const { lockMs } = this.deps.config;
     let job = await tx.jobs.claim(kinds, lockMs);
     if (!job) {
@@ -516,7 +548,7 @@ export class WorkerService {
     return this.handleClaimed(tx, out, job, agent, worker, deferred, defer);
   }
 
-  private async handleClaimed(tx: StorageProvider, out: EventQueue, job: Job, agent: string, worker: { id: string | undefined; agents?: readonly string[] | undefined }, deferred: Set<Id>, defer: Defer): Promise<ClaimStep> {
+  private async handleClaimed(tx: StorageProvider, out: EventQueue, job: Job, agent: string, worker: ClaimWorker, deferred: Set<Id>, defer: Defer): Promise<ClaimStep> {
     const token = job.lockToken;
     if (token === undefined) throw new Error("Storage hat einen Job ohne lockToken vergeben");
     const { maxAttempts, resumeDelayMs } = this.deps.config;
@@ -625,6 +657,18 @@ export class WorkerService {
       return { kind: "again" };
     }
 
+    // Entscheidung 0045: Bei `ci.allowChanges = off` darf nur ein Worker bauen, der CI-Dateien zurückhalten kann (Fähigkeit `ci-hold`). Ältere Worker
+    // würden sie mitcommitten: Der Job bleibt für einen aktuellen Worker in der Warteschlange (wie bei `allowedWorkers`), ohne Versuch, ohne den
+    // Lauf anzutasten. Betroffen sind alle Jobs, die committen können (Build, Reparatur, Merge/Konflikt); Plan, Prüfung u. a. nicht.
+    if (p.phase === "build" && this.ciAllowChanges(project.id) === "off" && worker.capabilities?.includes(CAPABILITY_CI_HOLD) !== true) {
+      await tx.jobs.complete(job.id, token);
+      await tx.jobs.enqueue(job.kind, job.payload, { runAfter: new Date(this.deps.now().getTime() + FOREIGN_JOB_DELAY_MS).toISOString() });
+      if (!deferred.has(run.id)) this.deps.log.warn("Aufgabe wartet auf einen Worker mit der Fähigkeit ci-hold (ci.allowChanges = off, Entscheidung 0045)", { projectId: project.id, taskId: task.id });
+      if (deferred.has(run.id)) return { kind: "none" };
+      deferred.add(run.id);
+      return { kind: "again" };
+    }
+
     // Mehrere Agent-Plugins je Worker: der Worker nennt die geladenen Adapter (`agents`); ein Job für ein anderes Plugin bleibt für einen
     // passenden Worker in der Warteschlange (wie bei `allowedWorkers`). Ohne Liste (ältere Worker) oder ohne Agent-Plugin im Job gilt alles wie bisher.
     const jobAgent = worker.agents === undefined ? undefined : this.agentOptionsOf(project.id, p)?.plugin;
@@ -726,6 +770,7 @@ export class WorkerService {
         decisions: this.deps.decisions?.(project.id) ?? { record: false, path: DEFAULT_DECISIONS_PATH },
         learning: { mode: this.deps.learning?.mode(project.id) ?? "off" },
         owners: { mode: this.deps.owners?.mode(project.id) ?? "off" },
+        ci: { allowChanges: this.ciAllowChanges(project.id) },
         acceptsMergedClean: true,
         ...(branch ? { branch } : {}),
         ...(learner ? { learner } : {}),
@@ -742,12 +787,16 @@ export class WorkerService {
     };
   }
 
+  /** Wirksamer `ci.allowChanges` des Projekts; ohne Quelle (oder bei unbekanntem Wert) `off`: fail closed */
+  private ciAllowChanges(projectId: Id): "off" | "on" {
+    return this.deps.ciAllowChanges?.(projectId) === "on" ? "on" : "off";
+  }
+
   /** Text der Zerlegung für die Planprüfer; `undefined`, wenn der Plan keine Zerlegung ist */
   private async splitTextOf(planId: Id | undefined): Promise<string | undefined> {
     const split = planId === undefined ? undefined : await this.deps.splits?.splitOf(planId);
     return split === undefined ? undefined : splitText(split);
   }
-
 
   /** Agent der Rolle dieses Jobs (Entscheidung 0036 A) laut Server; CI-Reparatur und Konfliktlösung unterscheidet `fix.kind`, Prüfer und Planer die Nummer */
   private agentOptionsOf(projectId: Id, p: JobPayload): AgentOptions | undefined {
@@ -1174,6 +1223,13 @@ export class WorkerService {
         }
         return { planId: created.id };
       }
+      if (input.result?.push === undefined && input.result?.ciProposal !== undefined && input.result?.fixOutcome === undefined) {
+        // Nur CI-Dateien geändert und zurückgehalten (Entscheidung 0045): Es gibt keinen PR, also keinen Weg nach Review/Merge. Endzustand ist
+        // `failed` mit Hinweis; der Vorschlag steht am Ticket, ein Mensch entscheidet (CI-Änderung selbst einbringen oder neu anstoßen).
+        await this.deps.workflow.apply(tx, run.taskId, "run-failed", out, "CI-Dateien zurückgehalten: Es blieb keine Änderung zum Einreichen übrig; der Vorschlag steht am Ticket.");
+        built = { taskId: run.taskId, runId: run.id };
+        return {};
+      }
       await this.deps.workflow.apply(tx, run.taskId, "run-succeeded", out, summary);
       built = { taskId: run.taskId, runId: run.id };
       // Der PR ist offen: Der Commit soll vom Review-Agenten geprüft werden (nur mit `review.agent` ≠ `off`).
@@ -1189,7 +1245,7 @@ export class WorkerService {
       const outcome = input.result?.fixOutcome;
       const fix = payload.data.fix;
       const fixes = this.deps.fixes;
-      if (outcome && (fix || outcome.kind === "branch-moved") && fixes) after = () => fixes.reportOutcome({ taskId: run.taskId, fix, outcome, summary });
+      if (outcome && (fix || outcome.kind === "branch-moved") && fixes) after = () => fixes.reportOutcome({ taskId: run.taskId, fix, outcome, summary, ...(input.result?.ciProposal ? { ciProposal: input.result.ciProposal } : {}) });
       // Konfliktlauf ohne Konfliktstellen: Erstattung (`fix.freeCleanMerges`); ein Fehler dabei ist nur eine Warnung
       if (input.result?.mergedClean === true && fix?.kind === "conflict" && push && fixes) {
         const before = after as (() => Promise<void>) | undefined;
@@ -1213,6 +1269,19 @@ export class WorkerService {
       const task = await read.tasks.get(done.taskId).catch(() => undefined);
       const project = task ? await read.projects.get(task.projectId).catch(() => undefined) : undefined;
       if (task && project) await this.deps.preview.comment(task, project, done.runId, pullRequest);
+    }
+    // CI-Dateien zurückgehalten (Entscheidung 0045): Meldung am Ticket, ohne PR mit dem Vorschlag; Fehler dort ändern nichts
+    const held = input.result?.ciProposal;
+    if (done && held && this.deps.ciHold) {
+      const read = this.deps.uow.read;
+      const task = await read.tasks.get(done.taskId).catch(() => undefined);
+      const project = task ? await read.projects.get(task.projectId).catch(() => undefined) : undefined;
+      const commit = input.result?.push?.commit ?? done.runId;
+      // Nachbesserung ohne Push: Der Vorschlag steht als Kommentar im bestehenden PR (`Conflicts.reportOutcome`), am Ticket nur die Kurzmeldung
+      const existing = pullRequest === undefined && input.result?.fixOutcome !== undefined && task
+        ? latestPullRequest(await read.runs.list({ taskId: task.id }).catch(() => []))
+        : undefined;
+      if (task && project) await this.deps.ciHold.report({ task, project, commit, proposal: held, hasPullRequest: pullRequest !== undefined || existing !== undefined }).catch(() => undefined);
     }
     return result;
   }
@@ -1247,6 +1316,8 @@ export class WorkerService {
       if (push) throw new ApiError(400, "invalid_request", "result.push und result.fixOutcome schließen sich aus");
       return undefined;
     }
+    // Nur CI-Dateien geändert und zurückgehalten (Entscheidung 0045): nichts zu pushen, kein PR; der Vorschlag geht ins Ticket.
+    if (!push && input.result?.ciProposal !== undefined) return undefined;
     if (!push) throw new ApiError(400, "invalid_request", "result.push fehlt (bei build-Jobs erforderlich)");
     const task = await read.tasks.get(run.taskId);
     if (!task) throw notFound("Aufgabe", run.taskId);
@@ -1297,6 +1368,7 @@ export class WorkerService {
       files: input.result?.files ?? [],
       warnings: input.result?.warnings ?? [],
       summary: input.result?.summary,
+      ...(input.result?.ciProposal ? { ciProposal: input.result.ciProposal } : {}),
       ...(repair ? { repair } : {}),
     });
   }
