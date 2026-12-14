@@ -4,6 +4,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Logger } from "@quine/plugin-sdk";
+import { buildCiHold, isCiPath, type CiHold } from "./ci-files.js";
 import { runGitBuffer, type GitBufferRunner } from "./git-buffer.js";
 import { scanForSecrets, type NamedSecret, type SecretPatternMode } from "./secrets.js";
 
@@ -87,6 +88,8 @@ export async function assertCloneConfig(run: (args: string[]) => Promise<GitResu
 }
 
 export class PushError extends Error {
+  /** Zurückgehaltene CI-Dateien (Entscheidung 0045), wenn der Lauf nur daran scheiterte (nichts anderes zu committen) */
+  ciHeld?: CiHold;
   constructor(message: string) {
     super(message);
     this.name = "PushError";
@@ -165,6 +168,12 @@ export interface CommitAndPushInput {
    * wird über alle Änderungen gegenüber dem ersten Elternteil auf Secrets geprüft.
    */
   allowedMerge?: { targetSha: string };
+  /**
+   * `ci.allowChanges` des Projekts (Entscheidung 0045). Nur `true` lässt Änderungen an CI-Dateien (`.github/workflows/**`, `.gitlab-ci.yml`,
+   * `.gitlab/ci/**`) durch; alles andere (auch fehlend) hält sie zurück: Der Worker stellt sie auf den Stand der Basis zurück (`startSha`,
+   * bei erlaubtem Merge `targetSha`), der Diff geht als Vorschlag ins Ergebnis (`ciHeld`).
+   */
+  allowCiChanges?: boolean;
   title: string;
   taskId: string;
   author: { name: string; email: string };
@@ -233,6 +242,8 @@ export interface CommitAndPushResult {
   notices?: string[];
   /** Es gab keine übrigen Änderungen, aber Commits des Agents: Sie wurden geprüft und gepusht */
   agentCommits?: boolean;
+  /** Zurückgehaltene CI-Dateien (`ci.allowChanges` = off): Vorschlag und vollständiger Diff */
+  ciHeld?: CiHold;
 }
 
 /** Pfade in Meldungen: gekürzt, ohne Steuerzeichen (Pfade sind keine Secrets, können aber Zeilen vortäuschen). */
@@ -275,9 +286,11 @@ export async function commitAndPush(input: CommitAndPushInput): Promise<CommitAn
       for (const name of hit.patterns) warnings.add(`Secret-Muster in den Änderungen: ${name} (gepusht, weil secrets.patterns = warn)`);
     }
   };
-  const withWarnings = <T extends object>(result: T): T & { warnings?: string[]; notices?: string[] } => {
+  let ciHeld: CiHold | undefined;
+  const withWarnings = <T extends object>(result: T): T & { warnings?: string[]; notices?: string[]; ciHeld?: CiHold } => {
     for (const n of notices) input.log.warn(n);
-    const extra: { warnings?: string[]; notices?: string[] } = {};
+    const extra: { warnings?: string[]; notices?: string[]; ciHeld?: CiHold } = {};
+    if (ciHeld !== undefined) extra.ciHeld = ciHeld;
     if (warnings.size > 0) {
       for (const w of warnings) input.log.warn(w);
       extra.warnings = [...warnings];
@@ -355,6 +368,43 @@ export async function commitAndPush(input: CommitAndPushInput): Promise<CommitAn
     return diff.stdout.split("\0").filter((f) => f !== "" && !isQuinePath(f));
   };
 
+  // CI-Dateien (Entscheidung 0045): Die Basis ist der Stand, den der Agent nicht verändern darf. Eine Änderung gilt nur dann als eigene, wenn der Pfad
+  // von allen erlaubten Ständen abweicht: Startstand und (beim Merge) Kopf des Ziel-Branches; so bleibt unverändert aus main (oder schon auf
+  // dem Branch) Stehendes unberührt. Zurückgestellt wird auf den Stand von main (Merge) bzw. den Startstand.
+  const ciBases = targetSha === undefined ? [startSha] : [startSha, targetSha];
+  const ciRestoreBase = targetSha ?? startSha;
+  const ciChanged = async (against: string, cached: boolean): Promise<Set<string>> => {
+    const diff = await run(["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--name-only", "-z", ...(cached ? ["--cached"] : []), against, ...(cached ? [] : ["HEAD"])]);
+    if (diff.code !== 0) throw fail("Die CI-Dateien sind nicht prüfbar; es wird nichts gepusht", diff);
+    return new Set(diff.stdout.split("\0").filter((f) => f !== "" && isCiPath(f)));
+  };
+  const ciForeign = async (cached: boolean): Promise<string[]> => {
+    let result: Set<string> | undefined;
+    for (const base of ciBases) {
+      const changed = await ciChanged(base, cached);
+      result = result === undefined ? changed : new Set([...result].filter((f) => changed.has(f)));
+    }
+    return [...(result ?? [])].sort();
+  };
+  // Nach `git add -A`: eigene Änderungen an CI-Dateien (Arbeitsbaum und Commits des Agents) aus dem Index nehmen. Die Commits des Agents bleiben
+  // in der Geschichte (kein Umschreiben); ein weiterer Commit stellt den Stand der Basis wieder her.
+  const holdCiFiles = async (): Promise<void> => {
+    const paths = await ciForeign(true);
+    if (paths.length === 0) return;
+    const diff = await run(["--literal-pathspecs", "diff", "--cached", "--no-ext-diff", "--no-textconv", "--no-renames", ciRestoreBase, "--", ...paths], {}, 120_000);
+    ciHeld = buildCiHold({ files: paths, diff: diff.stdout, secrets: input.secrets, mode, diffUnreadable: diff.code !== 0 });
+    for (const path of paths) {
+      const inBase = await run(["--literal-pathspecs", "cat-file", "-e", `${ciRestoreBase}:${path}`]);
+      const restored = inBase.code === 0 ? await run(["--literal-pathspecs", "checkout", ciRestoreBase, "--", path]) : await run(["--literal-pathspecs", "rm", "-f", "-q", "--ignore-unmatch", "--", path]);
+      if (restored.code !== 0) throw fail("Eine CI-Datei konnte nicht zurückgestellt werden; es wird nichts gepusht", restored);
+    }
+  };
+  // Fail closed: Nach dem Zurückstellen darf kein Commit mehr eigene Änderungen an CI-Dateien enthalten (auch nicht bei Umbenennungen oder Sonderfällen).
+  const verifyNoCiChanges = async (): Promise<void> => {
+    const left = await ciForeign(false);
+    if (left.length > 0) throw new PushError(`Die Commits enthalten Änderungen an CI-Dateien (${pathList(left)}), ci.allowChanges ist aus; es wird nichts gepusht`);
+  };
+
   // Prüft alle neuen Commits seit dem Start des Agents (und auf Secrets alle seit dem Standard-Branch), bevor gepusht wird.
   const verifyNewCommits = async (): Promise<void> => {
     const ancestor = await run(["merge-base", "--is-ancestor", startSha, "HEAD"]);
@@ -377,6 +427,7 @@ export async function commitAndPush(input: CommitAndPushInput): Promise<CommitAn
     if (names.stdout.split("\0").some(isQuinePath)) throw new PushError("Ein Commit enthält Dateien unter .quine/; es wird nichts gepusht");
     await scanCommits();
     if (allowed !== undefined) await verifyMerge();
+    if (input.allowCiChanges !== true) await verifyNoCiChanges();
     const who = await run(["log", "--format=%an%x1f%ae%x1f%cn%x1f%ce%x1e", `${startSha}..HEAD`, ...notTarget]);
     if (who.code !== 0) throw fail("Die Autoren der Commits sind nicht lesbar; es wird nichts gepusht", who);
     let other = 0;
@@ -409,6 +460,7 @@ export async function commitAndPush(input: CommitAndPushInput): Promise<CommitAn
   excludeWorkDir(input.dir);
   const add = await run(["add", "-A"]);
   if (add.code !== 0) throw fail("git add ist fehlgeschlagen", add);
+  if (input.allowCiChanges !== true) await holdCiFiles();
   const staged = await run(["diff", "--no-ext-diff", "--cached", "--quiet"]);
   if (staged.code === 1) {
     await checkIgnored(["--cached", "HEAD"]);
@@ -457,5 +509,7 @@ export async function commitAndPush(input: CommitAndPushInput): Promise<CommitAn
       return withWarnings({ commit: sha, reused: true, files });
     }
   }
-  throw new PushError("Der Build hat keine Dateien geändert");
+  const nothing = new PushError("Der Build hat keine Dateien geändert");
+  if (ciHeld !== undefined) nothing.ciHeld = ciHeld;
+  throw nothing;
 }
