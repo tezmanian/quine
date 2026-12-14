@@ -377,7 +377,7 @@ Kürzel (nur außerhalb von Eingabefeldern, ohne Strg/Cmd/Alt, nicht bei offenem
 
 ## Hinweis auf neue Version
 
-Quine baut sich selbst; nach Merges muss der Betreiber `git pull` und `docker compose up -d` ausführen. Damit er das nicht vergisst, zeigt die Web-UI **nur Admins** einen Hinweis „N Änderungen seit dem Deploy“:
+Quine baut sich selbst; nach Merges muss der Betreiber updaten (`deploy/update.sh` bzw. einzeln `git pull`, `cd deploy`, `docker compose build`, `docker compose up -d`, `docker image prune -f`; die Images baut Quine lokal, ohne `build` startet `up -d` den alten Stand). Damit er das nicht vergisst, zeigt die Web-UI **nur Admins** einen Hinweis „N Änderungen seit dem Deploy“:
 
 - Server und Worker melden ihren Build-Commit (`QUINE_BUILD_SHA` beim Image-Build, sonst `git rev-parse HEAD`). Fehlt er, steht dort „Stand unbekannt“ statt eines falschen Vergleichs.
 - Der Server vergleicht den deployten Stand über das SCM-Plugin (mit den vorhandenen Zugangsdaten, ohne neue Geheimnisse) mit `main` des Quine-Repos (`QUINE_REPO_URL`), höchstens alle 15 Minuten, und listet die seitdem gemergten PRs. Ist das Quine-Repo nicht konfiguriert, erscheint weder Hinweis noch Fehler. Ein SCM-Plugin ohne Vergleich zeigt „nicht prüfbar“.

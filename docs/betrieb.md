@@ -127,7 +127,7 @@ Die Web-UI zeigt Admins einen Hinweis „N Änderungen seit dem Deploy“, wenn 
    Ein Eintrag `QUINE_BUILD_SHA=<sha>` in `deploy/.env` ist nicht empfohlen (veraltet bei jedem Update). Ohne den Wert zeigt die Web-UI „Stand unbekannt“ (kein Vergleich). Ein alter Docker-Cache behält den SHA nur, wenn sich der Wert nicht ändert; der Parameter steht bewusst nach den teuren Schichten.
 2. In `deploy/.env` das Quine-Repo eintragen: `QUINE_REPO_URL=https://github.com/<owner>/<repo>` (und ggf. `QUINE_REPO_SCM`, Standard `github`). Das GitHub-Token (`GITHUB_TOKEN`) muss dieses Repo lesen dürfen. Ohne `QUINE_REPO_URL` gibt es keinen Hinweis.
 
-Der Banner listet die gemergten PRs, Hinweise aus deren Text (Abschnitt `## Deploy` mit Aufzählungspunkten, z. B. „- Neue Umgebungsvariable `QUINE_X`“ oder „- Worker neu starten“) und die Befehle `git pull` und `docker compose up -d`. Weichen Worker im Stand vom Server ab, stehen sie ebenfalls im Banner. Der Server fragt den Hoster höchstens alle 15 Minuten. Die Web-UI führt kein Update aus.
+Der Banner listet die gemergten PRs, Hinweise aus deren Text (Abschnitt `## Deploy` mit Aufzählungspunkten, z. B. „- Neue Umgebungsvariable `QUINE_X`“ oder „- Worker neu starten“) und die Befehle `deploy/update.sh` bzw. die Einzelschritte aus Abschnitt 3 (`git pull`, `cd deploy`, `docker compose build`, `docker compose up -d`, `docker image prune -f`). Weichen Worker im Stand vom Server ab, stehen sie ebenfalls im Banner. Der Server fragt den Hoster höchstens alle 15 Minuten. Die Web-UI führt kein Update aus.
 
 ## 3a. Automatisch mergen einschalten (`merge.auto`)
 

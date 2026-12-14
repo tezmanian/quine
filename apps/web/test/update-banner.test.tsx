@@ -18,7 +18,7 @@ const info = (over: Partial<VersionInfo["update"]> = {}, workers: VersionInfo["w
     deployedSha: SERVER,
     mainSha: "b".repeat(40),
     checkedAt: "2026-12-11T10:00:00.000Z",
-    commands: ["git pull", "docker compose up -d"],
+    commands: ["deploy/update.sh", "# oder einzeln:", "git pull", "cd deploy", "docker compose build", "docker compose up -d", "docker image prune -f"],
     changes: [
       { number: 12, title: "web: Banner <b>fett</b>", url: "https://github.com/acme/quine/pull/12", notes: [] },
       { number: 11, title: "server: Hinweis", url: "", notes: [] },
@@ -60,7 +60,7 @@ describe("UpdateBanner", () => {
 
   it("zeigt die Befehle in einem Codeblock", () => {
     const html = render(info());
-    expect(html).toMatch(/<pre[^>]*data-testid="update-commands"[^>]*><code>git pull\ndocker compose up -d<\/code><\/pre>/);
+    expect(html).toMatch(/<pre[^>]*data-testid="update-commands"[^>]*><code>deploy\/update.sh\n# oder einzeln:\ngit pull\ncd deploy\ndocker compose build\ndocker compose up -d\ndocker image prune -f<\/code><\/pre>/);
   });
 
   it("markiert Worker mit abweichendem Stand; unbekannter Stand zählt nicht", () => {
