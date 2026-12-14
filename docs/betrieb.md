@@ -302,6 +302,16 @@ Entscheidung 0041, Baustein B. Das Plugin `scm-gitlab` ist **standardmäßig aus
 
 Prüfung gegen eine echte Instanz steht noch aus: `plugins/scm-gitlab/README.md` und `VERIFIED.md`.
 
+## 6g. CI-Dateien: Secrets nur für `main` (`ci.allowChanges`)
+
+Entscheidung 0045. Ein Workflow aus einem PR-Branch im selben Repo läuft mit den Secrets des Repos, bevor ein Mensch den PR gesehen hat. Quine hält deshalb standardmäßig Änderungen des Agenten an `.github/workflows/**`, `.gitlab-ci.yml` und `.gitlab/ci/**` zurück (Einstellung `ci.allowChanges` je Projekt, Standard `off`): Sie landen nicht im Commit, sondern als Vorschlag im PR-Text bzw. als Kommentar am Ticket; ein Mensch übernimmt sie. Das ersetzt keine Absicherung des Repos:
+
+- **GitHub:** Secrets als **Environment-Secrets** eines Environments, das nur für den Branch `main` freigegeben ist („Deployment branches and tags“); keine Repo-weiten Secrets für Workflows, die auf PR-Branches laufen.
+- **GitLab:** Variablen als **Protected Variables** (nur geschützte Branches und Tags); `main` als geschützten Branch führen, Quine-Branches (`quine/*`) nicht.
+- **Token-Recht „Workflows“** (GitHub, fein granulierte Tokens) möglichst **weglassen**: Ohne dieses Recht lehnt GitHub jeden Push ab, der Workflow-Dateien ändert. Die Einstellung ersetzt das Token-Recht nicht, sie ist die zweite Schranke.
+- **Worker aktualisieren:** Für Projekte mit `off` vergibt der Server Build-, Reparatur-, Merge- und Konflikt-Aufgaben nur an Worker, die die Fähigkeit `ci-hold` melden (Header `x-quine-capabilities` beim `claim`). Ein nicht aktualisierter Worker bekommt keine solchen Aufgaben; sie warten in der Warteschlange (im Server-Log steht „Aufgabe wartet auf einen Worker mit der Fähigkeit ci-hold“). Nach dem Update (Abschnitt 3) von Server **und** Worker laufen sie weiter. Mit `on` gilt das Verhalten wie bisher.
+- **Ändern der Einstellung:** nur mit dem Recht für Projekteinstellungen (Entscheidung 0038); die Änderung steht im Audit-Log (`project.settings`).
+
 ## 6b. Anmeldung mit eigenen Benutzern (auth-local)
 
 Für Umgebungen ohne GitHub (Entscheidung 0023). Das Plugin hat keine Secrets und wird deshalb nur aktiv, wenn es eingeschaltet ist: in `<QUINE_DATA_DIR>/plugins.json` (oder über die Plugin-Seite der Web-UI)
