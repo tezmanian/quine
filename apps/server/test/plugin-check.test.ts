@@ -32,6 +32,7 @@ function fakeFetch(routes: Record<string, Answer>): { fetch: typeof fetch; calls
 
 const GITEA = "@quine/plugin-scm-gitea";
 const GITEA_TRACKER = "@quine/plugin-tracker-gitea-issues";
+const GITLAB_TRACKER = "@quine/plugin-tracker-gitlab-issues";
 const GITLAB = "@quine/plugin-scm-gitlab";
 const input = (name: string, over: Partial<PluginCheckInput> = {}): PluginCheckInput => ({ name, config: { baseUrl: BASE }, secretNames: ["TOKEN_VAR"], enabled: true, ...over });
 const giteaOk = (): Record<string, Answer> => ({
@@ -144,6 +145,14 @@ describe("GitLab", () => {
     expect(result).toMatchObject({ ok: true, code: "ok", version: "17.4.2", user: "quine-bot" });
     expect(calls.map((c) => new URL(c.url).pathname)).toEqual(["/api/v4/version", "/api/v4/user", "/api/v4/personal_access_tokens/self"]);
     for (const c of calls) expect(c.headers["private-token"]).toBe(TOKEN);
+  });
+
+  it("Tracker-Plugin (tracker-gitlab-issues): dieselbe Prüfung mit PRIVATE-TOKEN, Scope api nötig", async () => {
+    const { result, calls } = await run(GITLAB_TRACKER, gitlabOk());
+    expect(result).toMatchObject({ name: GITLAB_TRACKER, ok: true, code: "ok", version: "17.4.2", user: "quine-bot" });
+    for (const c of calls) expect(c.headers["private-token"]).toBe(TOKEN);
+    const weak = await run(GITLAB_TRACKER, { ...gitlabOk(), "/api/v4/personal_access_tokens/self": { body: { scopes: ["read_api"] } } });
+    expect(weak.result).toMatchObject({ ok: false, code: "insufficient_scope" });
   });
 
   it("nur read_api: Scope fehlt", async () => {

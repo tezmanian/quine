@@ -302,6 +302,19 @@ Entscheidung 0041, Baustein B. Das Plugin `scm-gitlab` ist **standardmäßig aus
 
 Prüfung gegen eine echte Instanz steht noch aus: `plugins/scm-gitlab/README.md` und `VERIFIED.md`.
 
+## 6g. GitLab als Ticketsystem
+
+Entscheidung 0041, Baustein C. Das Plugin `tracker-gitlab-issues` ist **standardmäßig aus**: ohne `baseUrl` in `plugins.json` ist es nicht eingerichtet (jeder Aufruf meldet es). Es funktioniert mit GitLab.com und selbst betriebenen Instanzen und ist mit jedem Code-Hoster kombinierbar. Abfrage im Takt wie bei GitHub, keine Webhooks.
+
+1. **Konto und Token:** Dasselbe Bot-Konto bzw. Projekt-/Gruppen-Token wie in Abschnitt 6f (Scope **`api`**, Rolle mindestens **Reporter**, zum Setzen von Labels und Schließen von Issues besser **Developer**). Das Token steht als `GITLAB_TOKEN` in `<QUINE_DATA_DIR>/.env` des Servers, nie in `plugins.json`. SCM- und Tracker-Plugin teilen sich das Secret.
+2. **Verbindung** in `<QUINE_DATA_DIR>/plugins.json`: `"@quine/plugin-tracker-gitlab-issues": { "baseUrl": "https://gitlab.com", "approvers": [], "requesters": [], "botLogins": [] }`. `baseUrl` ist https (http nur für localhost) und darf einen Pfad haben; optional `"caFile": "/data/ca.pem"` (die TLS-Prüfung ist nie abschaltbar). `approvers`, `requesters` und `botLogins` sind GitLab-Benutzernamen; `approvers` und `requesters` wirken sofort (der Server wertet sie für jedes Tracker-Plugin aus; leer heißt: jeder mit Label-Recht). Nur die Zuordnung zu Konten (`TICKET_PROVIDERS`) gibt es für GitLab noch nicht (nicht Teil dieses Bausteins). Die Netzliste im Manifest bleibt leer; alle Anfragen gehen nur an den Host der `baseUrl` (wie bei den anderen Hoster-Plugins eine Abweichung von Entscheidung 0011).
+3. **Projekt:** `trackerPlugin` `@quine/plugin-tracker-gitlab-issues` und `project` `gruppe/projekt` (verschachtelt: `gruppe/untergruppe/projekt`); die Ticket-Kennung ist `gruppe/projekt#iid`.
+4. **Status:** Quine setzt genau ein Label `quine:<status>` (GitLab legt es beim ersten Mal selbst an) und schließt das Issue bei `done` und `cancelled`.
+5. **Blocker:** In **GitLab Premium/Ultimate** werden Issue-Links vom Typ „wird blockiert von“ (`is_blocked_by`) gelesen. In **Free** gibt es diese Links nicht (die Schnittstelle antwortet mit 403/404); dort gilt allein die Zeile `Blocked by: #12, #15` am Zeilenanfang der Issue-Beschreibung (nur Nummern desselben Projekts, höchstens 50). Die Zeile gilt auch in Premium zusätzlich zu den Links. Ein geschlossenes Ticket gilt als erledigt, GitLab kennt keinen Schließgrund; eine unbekannte Nummer wird übergangen (Warnung im Log).
+6. **Verbindungstest (Baustein E):** wie in Abschnitt 6e Punkt 10; die Plugin-Seite von `tracker-gitlab-issues` zeigt den Knopf ebenfalls.
+
+Prüfung gegen eine echte Instanz: `plugins/tracker-gitlab-issues/VERIFIED.md` (noch offen).
+
 ## 6b. Anmeldung mit eigenen Benutzern (auth-local)
 
 Für Umgebungen ohne GitHub (Entscheidung 0023). Das Plugin hat keine Secrets und wird deshalb nur aktiv, wenn es eingeschaltet ist: in `<QUINE_DATA_DIR>/plugins.json` (oder über die Plugin-Seite der Web-UI)
