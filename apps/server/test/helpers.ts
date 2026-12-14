@@ -209,7 +209,8 @@ afterEach(async () => {
       // schon weg
     }
   }
-  for (const d of dirs.splice(0)) await removeTree(d);
+  // parallel mit kleinerem Budget (~2,5 s insgesamt), damit das hookTimeout auch im Hängefall nicht reißt
+  await Promise.all(dirs.splice(0).map((d) => removeTree(d, { retries: 10 })));
 });
 
 export function tempDir(): string {

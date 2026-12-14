@@ -9,7 +9,7 @@ import type { ExportService } from "../src/transfer/export.js";
 import { exportFileSchema, type ExportFile } from "../src/transfer/format.js";
 import { TOKEN, authFakeState, loginAs, setup, tempDir, type Harness, type SetupOptions } from "./helpers.js";
 
-vi.setConfig({ testTimeout: 60_000 });
+vi.setConfig({ testTimeout: 30_000 });
 
 const DIFF = Buffer.concat([Buffer.from("diff --git a/a.txt b/a.txt\n+Grüße\n"), Buffer.from([0, 1, 2, 255, 254, 7, 8])]);
 
