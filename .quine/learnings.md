@@ -43,3 +43,31 @@ Write tests and e2e specs without real timing dependence: use fake timers or inj
 - Belege: E102, E109, E110, E121, E123
 
 When persisting derived state on merge or events (baselines, owners, kinds), verify it refers to the merged head and is written before the triggering event fires; also cover observed (human) merges.
+
+### no-marker-only-trust
+- Rollen: implementer, reviewer
+- Seit: 2026-12-14
+- Belege: E177, E184, E187, E189
+
+Never treat a remote issue/PR as Quine-owned or pre-admitted based only on a text marker found in its body; verify the author is the Quine account (or an id returned by our own create call) before bypassing admission checks like requesters/accounts.
+
+### guards-on-all-entry-points
+- Rollen: implementer, reviewer
+- Seit: 2026-12-14
+- Belege: E156, E170, E167
+
+When adding a permission, validation or enable-check, apply it on every entry path (REST, MCP write tools, chat, plugins) and cap roles for token-limited actors (tokenMax); add a test per path that proves the guard rejects.
+
+### retry-safe-event-handling
+- Rollen: implementer, reviewer
+- Seit: 2026-12-14
+- Belege: E154, E164, E168, E186
+
+In event/retry flows, propagate errors to the caller, mark an event handled only after success, and keep creation idempotent (no duplicate tickets/tasks); retry limits must be time-based or high enough to survive transient outages.
+
+### decision-first-for-decision-tickets
+- Rollen: planner
+- Seit: 2026-12-14
+- Belege: E153, E175
+
+If a ticket asks for a decision first (new docs/decisions entry), plan only the draft decision (status 'Entwurf, wartet auf Freigabe durch den Betreiber', style of 0040-0042) and do not plan or build the implementation.
