@@ -208,6 +208,8 @@ export interface ClaimResult {
   learning: { mode: LearningMode };
   /** Zuständigkeit aus CODEOWNERS: wirksamer `owners.mode`; bei `off` liest der Worker CODEOWNERS nicht */
   owners: { mode: OwnersMode };
+  /** Der Server nimmt `result.mergedClean` an; ältere Server nennen das nie, dann sendet der Worker das Feld nicht (strict-Schema) */
+  acceptsMergedClean: true;
   /** Nur bei learner-Jobs: Rohdaten für den Lernlauf (`analyze`) bzw. Branch und Änderungen für den Vorschlag (`propose`) */
   learner?: LearnerClaim;
   /** Nur bei answerer-Jobs: Fragen der Runde und bisheriger Verlauf (Entscheidung 0034, Baustein B); Antworten gehören in `answers.json` */
@@ -724,6 +726,7 @@ export class WorkerService {
         decisions: this.deps.decisions?.(project.id) ?? { record: false, path: DEFAULT_DECISIONS_PATH },
         learning: { mode: this.deps.learning?.mode(project.id) ?? "off" },
         owners: { mode: this.deps.owners?.mode(project.id) ?? "off" },
+        acceptsMergedClean: true,
         ...(branch ? { branch } : {}),
         ...(learner ? { learner } : {}),
         ...(answerer ? { answerer } : {}),

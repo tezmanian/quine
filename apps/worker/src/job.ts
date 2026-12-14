@@ -2114,7 +2114,7 @@ export class JobRun {
       summary: done.summary,
       push: { branch: pushed.branch, commit: pushed.commit },
       // Ohne Konfliktstellen hat der Agent nichts entschieden: Der Server darf den Lauf erstatten (`fix.freeCleanMerges`).
-      ...(start.conflicts.length === 0 ? { mergedClean: true } : {}),
+      ...(start.conflicts.length === 0 && this.result.claim.acceptsMergedClean === true ? { mergedClean: true } : {}),
       files: paths,
       ...(extra === undefined ? {} : { pushes: [{ repoId: extra, branch: pushed.branch, commit: pushed.commit, files: paths, warnings: found }] }),
       ...(warnings.length > 0 ? { warnings } : {}),

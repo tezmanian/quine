@@ -219,6 +219,8 @@ export interface ClaimResponse {
   learning?: { mode: "off" | "suggest" | "use-only" };
   /** Wirksames `owners.mode` des Projekts (Zuständigkeit aus CODEOWNERS); fehlt bei älteren Servern (dann wie `off`: CODEOWNERS wird nicht gelesen und nichts gemeldet) */
   owners?: { mode: "off" | "info" | "route" };
+  /** Der Server nimmt `mergedClean` im Ergebnis an; fehlt bei älteren Servern (dann sendet der Worker das Feld nicht, sie lehnen unbekannte Felder ab) */
+  acceptsMergedClean?: boolean;
   /** Nur bei Jobs der Art `learner` (Entscheidung 0033): Rohdaten zum Verdichten (`analyze`) oder der Vorschlag für den PR (`propose`) */
   learner?: LearnerInfo;
   /** Nur bei Jobs der Art `answerer` (Entscheidung 0034, Baustein B): Fragen der Runde und Verlauf; die Antworten gehören in `answers.json` */
