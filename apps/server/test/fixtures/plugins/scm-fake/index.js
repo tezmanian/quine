@@ -100,6 +100,14 @@ export default function factory(ctx) {
       if (state.commitChecksError) throw new Error(state.commitChecksError);
       return structuredClone(state.commitChecks[sha] ?? []);
     };
+    // Neustart der fehlgeschlagenen Läufe eines Commits (noch nicht im SDK): `noCommitRerun` lässt die Methode weg, `commitRerunError` stellt einen Fehler ein, `onCommitRerun(sha)` darf den Zustand verändern
+    if (!state.noCommitRerun) {
+      scm.rerunCommitChecks = async (repoUrl, sha) => {
+        state.calls.push({ method: "rerunCommitChecks", repoUrl, sha });
+        if (state.commitRerunError) throw new Error(state.commitRerunError);
+        state.onCommitRerun?.(sha);
+      };
+    }
     // Kopf des Standard-Branches (noch nicht im SDK): `mainHead` (SHA, Standard 40 × a); `noMainHead` lässt die Methode weg, `mainHeadError` stellt einen Fehler ein
     if (!state.noMainHead) {
       scm.getBranchHead = async (repoUrl, branch) => {

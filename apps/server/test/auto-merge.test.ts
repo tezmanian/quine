@@ -423,3 +423,125 @@ describe("openChangeRequests", () => {
     expect(openChangeRequests([r("a", "changes_requested", "2026-01-01T00:00:00Z"), r("a", "commented", "2026-01-02T00:00:00Z")])).toEqual(["a"]);
   });
 });
+
+describe("Rote CI auf main: einmal neu starten (merge.rerunOnRed)", () => {
+  const red = (id: number): CheckRun => ({ id: String(id), name: "tests", status: "completed", conclusion: "failure", url: `https://ci.example/${id}` });
+  const reruns = (h: Harness) => h.scm.calls.filter((c) => c["method"] === "rerunCommitChecks");
+  const paused = async (h: Harness, projectId: string) => (await h.api<{ settings: { key: string; value: unknown }[] }>("GET", `/api/projects/${projectId}/settings`)).json.settings.find((s) => s.key === "project.paused")?.value;
+  /** Gemergt, Merge-Commit rot (Lauf 9) */
+  async function redMain(over: Record<string, unknown> = {}, setupOver: { without?: boolean; now?: () => Date } = {}) {
+    const h = await setup({ scmWithMerge: true, ...(setupOver.without ? { scmWithoutCommitRerun: true } : {}), ...(setupOver.now ? { now: setupOver.now } : {}) });
+    const p = await h.project({ automation: "autopilot" });
+    await set(h, p.id, { "merge.auto": true, "review.agent": "advise", "conflicts.autoResolve": false, ...over });
+    const { t, pr } = await addTask(h, p, SHA1, "Login bauen");
+    await poll(h);
+    h.scm.commitChecks![MERGE_SHA] = [red(9)];
+    return { h, p, t, pr };
+  }
+
+  it("rot → Rerun → grün: keine Pause, Merker green, Hinweis im PR, Zähler unberührt", async () => {
+    const c = await redMain({ "merge.rerunOnRed": true });
+    c.h.scm.onCommitRerun = () => void (c.h.scm.commitChecks![MERGE_SHA] = [{ id: "9", name: "tests", status: "queued" }]);
+    await poll(c.h);
+    expect(reruns(c.h)).toHaveLength(1);
+    expect(reruns(c.h)[0]).toMatchObject({ sha: MERGE_SHA });
+    expect(await c.h.quine.autoMerge.mergeOf(c.t.id)).toMatchObject({ status: "watching" });
+    expect(stateFile(c.h).days[c.p.id]?.count).toBe(1);
+    c.h.scm.commitChecks![MERGE_SHA] = [{ id: "10", name: "tests", status: "completed", conclusion: "success" }];
+    await poll(c.h);
+    expect(await c.h.quine.autoMerge.mergeOf(c.t.id)).toMatchObject({ status: "green" });
+    expect(await paused(c.h, c.p.id)).toBe(false);
+    expect(comments(c.h).some((b) => b.includes("main nach Rerun grün"))).toBe(true);
+    expect(reruns(c.h)).toHaveLength(1);
+  });
+
+  it("alte rote Läufe nach dem Rerun werden nicht als Ergebnis gewertet", async () => {
+    const c = await redMain({ "merge.rerunOnRed": true });
+    await poll(c.h);
+    await poll(c.h);
+    expect(reruns(c.h)).toHaveLength(1);
+    expect(await c.h.quine.autoMerge.mergeOf(c.t.id)).toMatchObject({ status: "watching" });
+    expect(await paused(c.h, c.p.id)).toBe(false);
+  });
+
+  it("rot → Rerun → rot: Pause, Alarm und Ticket-Kommentar wie bisher", async () => {
+    const c = await redMain({ "merge.rerunOnRed": true });
+    await poll(c.h);
+    c.h.scm.commitChecks![MERGE_SHA] = [red(10)];
+    await poll(c.h);
+    expect(reruns(c.h)).toHaveLength(1);
+    expect(await c.h.quine.autoMerge.mergeOf(c.t.id)).toMatchObject({ status: "red" });
+    expect(await paused(c.h, c.p.id)).toBe(true);
+    const project = await c.h.api<{ autoMergeAlert?: { prNumber: number } }>("GET", `/api/projects/${c.p.id}`);
+    expect(project.json.autoMergeAlert).toMatchObject({ prNumber: c.pr });
+  });
+
+  it("Plugin ohne rerunCommitChecks: sofort Pause", async () => {
+    const c = await redMain({ "merge.rerunOnRed": true }, { without: true });
+    await poll(c.h);
+    expect(reruns(c.h)).toHaveLength(0);
+    expect(await paused(c.h, c.p.id)).toBe(true);
+  });
+
+  it("Einstellung aus (Standard): kein Rerun, sofort Pause", async () => {
+    const c = await redMain();
+    await poll(c.h);
+    expect(reruns(c.h)).toHaveLength(0);
+    expect(await paused(c.h, c.p.id)).toBe(true);
+  });
+
+  it("Rerun wirft: Pause, kein zweiter Versuch", async () => {
+    const c = await redMain({ "merge.rerunOnRed": true });
+    c.h.scm.commitRerunError = "403 Forbidden";
+    await poll(c.h);
+    await poll(c.h);
+    expect(reruns(c.h)).toHaveLength(1);
+    expect(await c.h.quine.autoMerge.mergeOf(c.t.id)).toMatchObject({ status: "red" });
+    expect(await paused(c.h, c.p.id)).toBe(true);
+  });
+
+  it("Neustart des Servers während des Wartens: kein zweiter Rerun", async () => {
+    const c = await redMain({ "merge.rerunOnRed": true });
+    await poll(c.h);
+    const again = new AutoMerge({
+      uow: c.h.quine.uow,
+      ci: c.h.quine.ci,
+      review: { pendingOrders: async () => 0 },
+      stale: c.h.quine.staleBranch,
+      reviewAgent: c.h.quine.reviewAgent,
+      settings: c.h.quine.settings,
+      scm: c.h.quine.pullRequests["deps"].scm,
+      trackers: c.h.quine.intake["deps"].trackers,
+      dataDir: c.h.dataDir,
+      now: () => new Date(),
+      log: silentLogger,
+      reportError: () => undefined,
+      markMerged: async () => undefined,
+    });
+    await again.observe();
+    await again.observe();
+    expect(reruns(c.h)).toHaveLength(1);
+    expect(await again.mergeOf(c.t.id)).toMatchObject({ status: "watching", rerun: { seenRunIds: ["9"] } });
+  });
+
+  it("Zeitgrenze ab dem Rerun: nur alte rote Läufe ⇒ Pause", async () => {
+    let now = new Date();
+    const c = await redMain({ "merge.rerunOnRed": true }, { now: () => now });
+    await poll(c.h);
+    now = new Date(now.getTime() + 3 * 60 * 60_000);
+    await poll(c.h);
+    expect(await c.h.quine.autoMerge.mergeOf(c.t.id)).toMatchObject({ status: "red" });
+    expect(await paused(c.h, c.p.id)).toBe(true);
+  });
+
+  it("Zeitgrenze ab dem Rerun: Läufe nie fertig ⇒ timeout", async () => {
+    let now = new Date();
+    const c = await redMain({ "merge.rerunOnRed": true }, { now: () => now });
+    await poll(c.h);
+    c.h.scm.commitChecks![MERGE_SHA] = [{ id: "10", name: "tests", status: "in_progress" }];
+    now = new Date(now.getTime() + 3 * 60 * 60_000);
+    await poll(c.h);
+    expect(await c.h.quine.autoMerge.mergeOf(c.t.id)).toMatchObject({ status: "timeout" });
+    expect(await paused(c.h, c.p.id)).toBe(false);
+  });
+});

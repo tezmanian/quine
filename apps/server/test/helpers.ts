@@ -36,6 +36,9 @@ export interface FakeScmState {
   /** CI-Methoden (Entscheidung 0022): siehe test/fixtures/plugins/scm-fake */
   withChecks?: boolean;
   noRerun?: boolean;
+  noCommitRerun?: boolean;
+  commitRerunError?: string;
+  onCommitRerun?: (sha: string) => void;
   checks?: Record<number, { headSha: string; runs: CheckRun[] }>;
   logs?: Record<string, string>;
   checksErrorFor?: Record<number, string>;
@@ -290,6 +293,8 @@ export interface SetupOptions {
   scmWithStaleness?: boolean;
   /** Mit scmWithMerge: aber ohne `getBranchHead` */
   scmWithoutMainHead?: boolean;
+  /** Mit scmWithMerge: aber ohne `rerunCommitChecks` */
+  scmWithoutCommitRerun?: boolean;
   /** Das Fake-SCM hat `compareToBase` (Hinweis auf neue Version; Werte über `scmState().baseCompare`) */
   scmWithBaseCompare?: boolean;
   /** Anderes Git für den Verbindungstest der Repos (`POST /projects/:id/repos/check`) */
@@ -342,7 +347,7 @@ export async function setup(options: SetupOptions = {}): Promise<Harness> {
   }
   const consoleOutput: string[] = [];
   (globalThis as unknown as { __fakeAuth?: FakeAuthState }).__fakeAuth = { accounts: {}, calls: [], counter: 0 };
-  (globalThis as unknown as { __fakeScm?: FakeScmState }).__fakeScm = { calls: [], prStates: {}, nextNumber: 1, ...(options.scmWithChecks || options.scmWithMerge ? { withChecks: true } : {}), ...(options.scmWithMerge ? { withMerge: true } : {}), ...(options.scmWithDiff ? { withDiff: true } : {}), ...(options.scmWithStaleness ? { withStaleness: true } : {}), ...(options.scmWithoutRerun ? { noRerun: true } : {}), ...(options.scmWithCompare ? { compare: {} } : {}), ...(options.scmWithBaseCompare ? { baseCompare: {} } : {}), ...(options.scmWithoutMainHead ? { noMainHead: true } : {}), ...(options.scmWithReviews || options.scmWithMerge ? { withReviews: true } : {}) };
+  (globalThis as unknown as { __fakeScm?: FakeScmState }).__fakeScm = { calls: [], prStates: {}, nextNumber: 1, ...(options.scmWithChecks || options.scmWithMerge ? { withChecks: true } : {}), ...(options.scmWithMerge ? { withMerge: true } : {}), ...(options.scmWithDiff ? { withDiff: true } : {}), ...(options.scmWithStaleness ? { withStaleness: true } : {}), ...(options.scmWithoutRerun ? { noRerun: true } : {}), ...(options.scmWithCompare ? { compare: {} } : {}), ...(options.scmWithBaseCompare ? { baseCompare: {} } : {}), ...(options.scmWithoutMainHead ? { noMainHead: true } : {}), ...(options.scmWithoutCommitRerun ? { noCommitRerun: true } : {}), ...(options.scmWithReviews || options.scmWithMerge ? { withReviews: true } : {}) };
   (globalThis as unknown as { __fakeTracker?: FakeTrackerState }).__fakeTracker = { issues: [], calls: [], comments: {}, labelEvents: {}, blockers: {}, ...(options.trackerWithoutLabelDecision ? { noLabelDecision: true } : {}), ...(options.trackerWithoutBlockers ? { noListBlockers: true } : {}) };
   const quine = await startQuine({
     // Mit auth-Plugin auch dessen Secret: ohne seine Secrets ist ein auth-Plugin nicht aktiv.

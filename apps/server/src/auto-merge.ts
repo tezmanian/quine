@@ -51,6 +51,7 @@ const MAX_ALERT_RUNS = 10;
 const AUTO_DEF = REGISTRY.find((e): e is BoolSettingDef => e.key === "merge.auto" && e.type === "bool");
 const PER_DAY_DEF = REGISTRY.find((e): e is IntSettingDef => e.key === "merge.maxPerDay" && e.type === "int");
 const HUMAN_DEF = REGISTRY.find((e): e is StringSettingDef => e.key === "merge.alwaysHuman" && e.type === "string");
+const RERUN_DEF = REGISTRY.find((e): e is BoolSettingDef => e.key === "merge.rerunOnRed" && e.type === "bool");
 const PAUSED_DEF = REGISTRY.find((e): e is BoolSettingDef => e.key === "project.paused" && e.type === "bool");
 
 /** Die Gründe, aus denen ein PR (noch) nicht automatisch gemergt wird; die Web-UI übersetzt den Code. */
@@ -96,6 +97,8 @@ const mergeSchema = z.object({
   prNumber: z.number().int(),
   at: z.string(),
   mergeSha: z.string().optional(),
+  /** Der einmalige Neustart der roten Läufe des Merge-Commits (`merge.rerunOnRed`): Zeitpunkt und IDs der roten Läufe davor; wird vor dem Aufruf gespeichert */
+  rerun: z.object({ at: z.string(), seenRunIds: z.array(z.string()) }).optional(),
 });
 export type MergeRecord = z.infer<typeof mergeSchema>;
 
@@ -143,6 +146,10 @@ const canMerge = (scm: ScmProvider): scm is Merging => typeof scm.mergePullReque
 /** Zusatz des GitHub-Plugins außerhalb des SDK (siehe inbox/2026-12-10-auto-merge.md): Abstand des Kopfes zum Basis-Branch */
 type Freshness = { commitsBehindBase(repoUrl: string, number: number): Promise<{ headSha: string; behindBy: number }> };
 const hasFreshness = (scm: ScmProvider): scm is ScmProvider & Freshness => typeof (scm as Partial<Freshness>).commitsBehindBase === "function";
+
+/** Zusatz der SCM-Plugins außerhalb des SDK (siehe inbox/2026-12-14-rerun-commit-checks.md): fehlgeschlagene Läufe eines Commits neu starten */
+type CommitRerun = { rerunCommitChecks(repoUrl: string, sha: string): Promise<void> };
+const hasCommitRerun = (scm: ScmProvider): scm is ScmProvider & CommitRerun => typeof (scm as Partial<CommitRerun>).rerunCommitChecks === "function";
 
 export interface AutoMergeDeps {
   uow: UnitOfWork;
@@ -599,7 +606,9 @@ export class AutoMerge {
       return;
     }
     if (runs.some((r) => r.status !== "completed")) {
-      if (age >= OBSERVE_LIMIT_MS) {
+      // Nach einem Neustart der Läufe gilt die Zeitgrenze ab dem Neustart.
+      const waited = merge.rerun === undefined ? age : this.deps.now().getTime() - Date.parse(merge.rerun.at);
+      if (waited >= OBSERVE_LIMIT_MS) {
         this.deps.log.warn("Auto-Merge: Die CI des Merge-Commits ist nach der Zeitgrenze nicht fertig; die Beobachtung endet", { taskId, commit: mergeSha.slice(0, 12) });
         await this.finish(taskId, "timeout");
       }
@@ -608,10 +617,44 @@ export class AutoMerge {
     const bad = runs.filter((r) => r.conclusion === undefined || !SUCCESS.has(r.conclusion));
     if (bad.length === 0) {
       await this.finish(taskId, "green");
+      if (merge.rerun !== undefined) await this.rerunGreen(taskId, project, merge, mergeSha);
       return;
     }
+    const rerun = merge.rerun;
+    if (rerun === undefined) {
+      if (RERUN_DEF && this.deps.settings.resolve(RERUN_DEF, project.id).value && hasCommitRerun(entry.scm)) {
+        // Erst merken, dann auslösen: Ein Neustart des Servers startet nie einen zweiten Lauf.
+        await this.mutate((s) => {
+          const m = s.tasks[taskId]?.merge;
+          if (m) m.rerun = { at: this.deps.now().toISOString(), seenRunIds: bad.map((r) => r.id) };
+        });
+        try {
+          await entry.scm.rerunCommitChecks(project.repoUrl, mergeSha);
+          this.deps.log.info("Auto-Merge: main ist rot, die fehlgeschlagenen Läufe werden einmal neu gestartet", { taskId, commit: mergeSha.slice(0, 12) });
+          return;
+        } catch (error) {
+          this.deps.log.warn("Auto-Merge: Neustart der roten Läufe von main fehlgeschlagen; das Projekt wird pausiert", { taskId, message: message(error) });
+        }
+      }
+      await this.finish(taskId, "red");
+      await this.mainRed(taskId, project, merge, mergeSha, bad);
+      return;
+    }
+    // Nach dem Neustart: Zeigt der Hoster noch dieselben roten Läufe, ist das neue Ergebnis noch nicht da.
+    if (bad.every((r) => rerun.seenRunIds.includes(r.id)) && this.deps.now().getTime() - Date.parse(rerun.at) < OBSERVE_LIMIT_MS) return;
     await this.finish(taskId, "red");
-    await this.mainRed(taskId, project, merge, mergeSha, bad);
+    await this.mainRed(taskId, project, merge, mergeSha, bad, true);
+  }
+
+  /** Grün nach dem Neustart: keine Pause, Eintrag im Log und Hinweis im Pull Request. */
+  private async rerunGreen(taskId: Id, project: Project, merge: MergeRecord, mergeSha: string): Promise<void> {
+    this.deps.log.info("Auto-Merge: main nach Rerun grün", { taskId, projectId: project.id, commit: mergeSha.slice(0, 12) });
+    const scm = this.deps.scm.get(project.scmPlugin)?.scm;
+    try {
+      await scm?.comment(project.repoUrl, merge.prNumber, withMarker(`main nach Rerun grün: Die CI des Merge-Commits ${mergeSha.slice(0, 12)} war zuerst rot und ist nach dem einmaligen Neustart der fehlgeschlagenen Läufe grün. Das Projekt bleibt aktiv.`, "auto-merge", taskId));
+    } catch (error) {
+      this.deps.log.warn("Auto-Merge: Kommentar im Pull Request fehlgeschlagen", { taskId, message: message(error) });
+    }
   }
 
   private finish(taskId: Id, status: MergeRecord["status"]): Promise<void> {
@@ -622,7 +665,7 @@ export class AutoMerge {
   }
 
   /** Rot: Projekt pausieren, Meldung für die Web-UI, Ticket bzw. Kommentar am Quell-Ticket. Der Merker `red` steht schon (einmalig). Kein Revert. */
-  private async mainRed(taskId: Id, project: Project, merge: MergeRecord, mergeSha: string, bad: readonly CheckRun[]): Promise<void> {
+  private async mainRed(taskId: Id, project: Project, merge: MergeRecord, mergeSha: string, bad: readonly CheckRun[], afterRerun = false): Promise<void> {
     const runs = bad.slice(0, MAX_ALERT_RUNS).map((r) => ({ name: inline(r.name, 100), ...(r.url === undefined ? {} : { url: r.url }) }));
     await this.mutate((s) => {
       s.alerts[project.id] = { taskId, prNumber: merge.prNumber, mergeSha, at: this.deps.now().toISOString(), runs };
@@ -632,7 +675,7 @@ export class AutoMerge {
     } catch (error) {
       this.deps.reportError(error, "auto-merge");
     }
-    const title = `main ist nach Auto-Merge von #${merge.prNumber} rot`;
+    const title = `main ist nach Auto-Merge von #${merge.prNumber} rot${afterRerun ? " (auch nach einem Neustart der Läufe)" : ""}`;
     this.deps.log.warn(title, { projectId: project.id, taskId, commit: mergeSha.slice(0, 12) });
     this.deps.reportError(new Error(`${title}; Projekt ${project.name} ist pausiert`), "auto-merge");
     const task = await this.deps.uow.read.tasks.get(taskId);
