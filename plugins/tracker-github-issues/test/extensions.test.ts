@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { http, HttpResponse } from "msw";
 import { setupServer } from "msw/node";
 import type { Logger } from "@quine/plugin-sdk";
@@ -217,5 +217,46 @@ describe("getMilestone", () => {
     server.use(get("/issues/2", 200, { id: 2, number: 2, milestone: null }), get("/issues/3", 404, { message: "Not Found" }));
     expect(await provider().getMilestone("acme/widgets#2")).toBeUndefined();
     expect(await provider().getMilestone("acme/widgets#3")).toBeUndefined();
+  });
+});
+
+describe("findIssueByMarker", () => {
+  const search = (status: number, data: unknown) =>
+    http.get("https://api.github.com/search/issues", async ({ request }) => {
+      const url = new URL(request.url);
+      seen.push({ method: "GET", path: `/search/issues?q=${url.searchParams.get("q")}`, body: undefined });
+      return HttpResponse.json(data as object, { status });
+    });
+  const marker = "quine:split parent=acme/widgets#1 index=2";
+  const self = { login: "Quine-Bot" };
+  const whoami = (status = 200, data: unknown = self) => http.get("https://api.github.com/user", () => HttpResponse.json(data as object, { status }));
+  beforeEach(() => server.use(whoami()));
+
+  it("findet das Issue, dessen Text die Markierung enthält", async () => {
+    server.use(search(200, { items: [{ number: 4, html_url: "https://github.com/acme/widgets/issues/4", body: "anderer Text", user: self }, { number: 7, html_url: "https://github.com/acme/widgets/issues/7", body: `Text\n\n<!-- ${marker} -->`, user: { login: "quine-bot" } }] }));
+    expect(await provider().findIssueByMarker("acme/widgets", marker)).toEqual({ externalId: "acme/widgets#7", url: "https://github.com/acme/widgets/issues/7" });
+    expect(seen[0]?.path).toContain("repo:acme/widgets is:issue in:body");
+  });
+  it("ein Issue mit passendem Marker, aber von einem anderen Konto, wird nie übernommen", async () => {
+    server.use(search(200, { items: [{ number: 9, html_url: "https://github.com/acme/widgets/issues/9", body: `<!-- ${marker} -->`, user: { login: "mallory" } }, { number: 10, html_url: "https://github.com/acme/widgets/issues/10", body: `<!-- ${marker} -->` }] }));
+    expect(await provider().findIssueByMarker("acme/widgets", marker)).toBeUndefined();
+  });
+  it("eigenes Konto nicht lesbar: Fehler, kein Treffer", async () => {
+    server.use(whoami(401, { message: "Bad credentials" }));
+    await expect(provider().findIssueByMarker("acme/widgets", marker)).rejects.toThrow();
+  });
+  it("ohne Treffer (auch bei einem Treffer ohne die Markierung im Text): undefined", async () => {
+    server.use(search(200, { items: [{ number: 4, html_url: "https://github.com/acme/widgets/issues/4", body: "quine:split parent=acme/widgets#1 index=3" }] }));
+    expect(await provider().findIssueByMarker("acme/widgets", marker)).toBeUndefined();
+  });
+  it("index=1 trifft nicht index=10", async () => {
+    server.use(search(200, { items: [{ number: 4, html_url: "https://github.com/acme/widgets/issues/4", body: "<!-- quine:split parent=acme/widgets#1 index=20 -->" }] }));
+    expect(await provider().findIssueByMarker("acme/widgets", "quine:split parent=acme/widgets#1 index=2")).toBeUndefined();
+  });
+  it("Fehler der API sind echte Fehler ohne Token im Text, leere Markierung wird abgelehnt", async () => {
+    server.use(search(403, { message: `x ${TOKEN}` }));
+    const e = (await provider().findIssueByMarker("acme/widgets", marker).catch((x: unknown) => x)) as Error;
+    expect(e.message).not.toContain(TOKEN);
+    await expect(provider().findIssueByMarker("acme/widgets", " ")).rejects.toThrow(/marker/);
   });
 });

@@ -113,6 +113,18 @@ export interface FakeTrackerState {
   listBlockersError?: string | undefined;
   /** Der Tracker hat listBlockers nicht (muss vor dem Start von `setup` gelten: siehe `SetupOptions.trackerWithoutBlockers`) */
   noListBlockers?: boolean;
+  /** Der Tracker bietet die Zusatzmethoden (Tickets anlegen, Sub-Issues, Blocker, Suche) an; muss vor dem Start von `setup` gelten (`SetupOptions.trackerWithExtensions`) */
+  withExtensions?: boolean;
+  /** Fähigkeiten, die `capabilities()` meldet (Standard: alle drei an) */
+  extensionCaps?: { createIssue?: boolean; subIssues?: boolean; blockers?: boolean };
+  /** Angelegte Tickets, Sub-Issues (`parent>child`) und Blocker (`ticket<blocker`) */
+  created?: { project: string; externalId: string; url: string; title: string; body: string; labels: string[]; milestone?: string }[];
+  subIssues?: string[];
+  blockLinks?: string[];
+  /** createIssue scheitert, wenn schon so viele Tickets angelegt sind */
+  createFailAfter?: number | undefined;
+  /** Meilenstein des Eltern-Tickets */
+  milestone?: string;
   /** Der Tracker hat listComments und listLabelEvents nicht (muss vor dem Start von `setup` gelten: siehe `SetupOptions.trackerWithoutLabelDecision`) */
   noLabelDecision?: boolean;
   /** setStatus ändert die Labels der Issues wie das GitHub-Plugin (`quine:<status>`); Standard an, `false` schaltet es ab */
@@ -310,6 +322,8 @@ export interface SetupOptions {
   scmWithCompare?: boolean;
   /** Der Fake-Tracker hat `listBlockers` nicht */
   trackerWithoutBlockers?: boolean;
+  /** Der Fake-Tracker bietet createIssue, addSubIssue, addBlocker, getMilestone und findIssueByMarker an */
+  trackerWithExtensions?: boolean;
   /** Weitere Plugins aus test/fixtures/plugins (z. B. `needs-secret`) im Plugin-Ordner */
   extraPlugins?: readonly string[];
   /** Logger des Servers (Standard: stumm) */
@@ -348,7 +362,7 @@ export async function setup(options: SetupOptions = {}): Promise<Harness> {
   const consoleOutput: string[] = [];
   (globalThis as unknown as { __fakeAuth?: FakeAuthState }).__fakeAuth = { accounts: {}, calls: [], counter: 0 };
   (globalThis as unknown as { __fakeScm?: FakeScmState }).__fakeScm = { calls: [], prStates: {}, nextNumber: 1, ...(options.scmWithChecks || options.scmWithMerge ? { withChecks: true } : {}), ...(options.scmWithMerge ? { withMerge: true } : {}), ...(options.scmWithDiff ? { withDiff: true } : {}), ...(options.scmWithStaleness ? { withStaleness: true } : {}), ...(options.scmWithoutRerun ? { noRerun: true } : {}), ...(options.scmWithCompare ? { compare: {} } : {}), ...(options.scmWithBaseCompare ? { baseCompare: {} } : {}), ...(options.scmWithoutMainHead ? { noMainHead: true } : {}), ...(options.scmWithoutCommitRerun ? { noCommitRerun: true } : {}), ...(options.scmWithReviews || options.scmWithMerge ? { withReviews: true } : {}) };
-  (globalThis as unknown as { __fakeTracker?: FakeTrackerState }).__fakeTracker = { issues: [], calls: [], comments: {}, labelEvents: {}, blockers: {}, ...(options.trackerWithoutLabelDecision ? { noLabelDecision: true } : {}), ...(options.trackerWithoutBlockers ? { noListBlockers: true } : {}) };
+  (globalThis as unknown as { __fakeTracker?: FakeTrackerState }).__fakeTracker = { issues: [], calls: [], comments: {}, labelEvents: {}, blockers: {}, ...(options.trackerWithoutLabelDecision ? { noLabelDecision: true } : {}), ...(options.trackerWithoutBlockers ? { noListBlockers: true } : {}), ...(options.trackerWithExtensions ? { withExtensions: true } : {}) };
   const quine = await startQuine({
     // Mit auth-Plugin auch dessen Secret: ohne seine Secrets ist ein auth-Plugin nicht aktiv.
     env: { QUINE_WORKER_TOKEN: TOKEN, QUINE_PLUGINS_DIR: pluginsDir(options.auth !== undefined, options.extraPlugins, options.local !== undefined), ...(options.auth ? { AUTH_FAKE_SECRET: "fake-secret-fuer-tests" } : {}), ...options.env },
