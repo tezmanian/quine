@@ -4,17 +4,25 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import { ConfigError, ConfigValidator, PluginHost, envSecretSource, isHostAllowed, parseManifest } from "@quine/core";
 import type { Logger, PluginContext } from "@quine/plugin-sdk";
-import factory, { CALLBACK_PREFIX, MAX_ATTEMPTS, MAX_RECENT, TelegramChat, parseSettings, type InboundEvent } from "../src/index.js";
+import factory, {
+  CALLBACK_PREFIX,
+  MAX_ATTEMPTS,
+  MAX_RECENT,
+  SKIP_AFTER_MS,
+  TelegramChat,
+  parseSettings,
+  type InboundEvent,
+} from "../src/index.js";
 import { TelegramClient, TelegramError } from "../src/client.js";
 import { fakeApi, json, msg, noSleep, ok, silentLog, token, update } from "./helpers.js";
 
 const me = ok({ id: 999, is_bot: true, username: "QuineBot" });
 
-function make(queue: Parameters<typeof fakeApi>[0] = {}, settings = {}) {
+function make(queue: Parameters<typeof fakeApi>[0] = {}, settings = {}, now?: () => number) {
   const api = fakeApi({ getMe: [me], ...queue });
   const log = silentLog();
   const sleep = noSleep();
-  const chat = new TelegramChat({ client: new TelegramClient({ secrets: async () => token(), fetch: api.fetch }), log, sleep, settings });
+  const chat = new TelegramChat({ client: new TelegramClient({ secrets: async () => token(), fetch: api.fetch }), log, sleep, settings, ...(now ? { now } : {}) });
   const events: InboundEvent[] = [];
   const handler = vi.fn(async (e: InboundEvent) => void events.push(e));
   return { api, chat, log, sleep, events, handler };
@@ -92,22 +100,57 @@ describe("Abfrage (getUpdates)", () => {
     expect(t.api.calls.filter((c) => c.method === "getUpdates").at(-1)?.body["offset"]).toBe(8);
   });
 
-  it("Offset: erst nach erfolgreicher Verarbeitung; bei einem Fehler kommt das Update erneut, nach MAX_ATTEMPTS wird es übersprungen", async () => {
-    const t = make({ getUpdates: [ok([update(10, msg()), update(11, msg({ message_id: 11 }))])] });
+  it("Offset: erst nach erfolgreicher Verarbeitung; ein scheiterndes Update wird erst nach MAX_ATTEMPTS Versuchen und SKIP_AFTER_MS übersprungen", async () => {
+    let clock = 1_000_000;
+    const t = make({ getUpdates: [ok([update(10, msg()), update(11, msg({ message_id: 11 }))])] }, {}, () => clock);
     const failing = vi.fn(async (e: InboundEvent) => {
       if (e.id === "10") throw new Error("kaputt");
       t.events.push(e);
     });
     t.chat["handler"] = failing;
-    for (let i = 1; i < MAX_ATTEMPTS; i++) {
+    // viele schnelle Fehlversuche (wie bei einem kurzen Ausfall): nie übersprungen, Offset bleibt
+    for (let i = 1; i <= MAX_ATTEMPTS + 5; i++) {
+      clock += 1_000;
       await expect(t.chat.pollOnce()).rejects.toThrow("kaputt");
       expect(t.api.calls.filter((c) => c.method === "getUpdates").at(-1)?.body).not.toHaveProperty("offset");
     }
-    await t.chat.pollOnce(); // dritter Versuch scheitert wieder: übersprungen, das nächste Update läuft
+    expect(t.events).toEqual([]);
+    // lange Zeit, aber erst nach der Frist: übersprungen, das nächste Update läuft
+    clock += SKIP_AFTER_MS;
+    await t.chat.pollOnce();
     expect(t.events.map((e) => e.id)).toEqual(["11"]);
     expect(t.log.lines.some((l) => l.startsWith("error") && l.includes("übersprungen"))).toBe(true);
     await t.chat.pollOnce();
     expect(t.api.calls.filter((c) => c.method === "getUpdates").at(-1)?.body["offset"]).toBe(12);
+  });
+
+  it("ein Update, das lange, aber seltener als MAX_ATTEMPTS scheitert, wird nicht übersprungen", async () => {
+    let clock = 0;
+    const t = make({ getUpdates: [ok([update(20, msg())])] }, {}, () => clock);
+    t.chat["handler"] = vi.fn(async () => {
+      throw new Error("kaputt");
+    });
+    for (let i = 1; i < MAX_ATTEMPTS; i++) {
+      clock += SKIP_AFTER_MS;
+      await expect(t.chat.pollOnce()).rejects.toThrow("kaputt");
+    }
+    expect(t.api.calls.filter((c) => c.method === "getUpdates").every((c) => !("offset" in c.body))).toBe(true);
+  });
+
+  it("nach einem Erfolg beginnt die Frist für ein später scheiterndes Update neu", async () => {
+    let clock = 0;
+    let fail = true;
+    const t = make({ getUpdates: [ok([update(30, msg())])] }, {}, () => clock);
+    t.chat["handler"] = vi.fn(async (e: InboundEvent) => {
+      if (fail) throw new Error("kaputt");
+      t.events.push(e);
+    });
+    await expect(t.chat.pollOnce()).rejects.toThrow("kaputt");
+    fail = false;
+    clock += 1_000;
+    await t.chat.pollOnce();
+    expect(t.events.map((e) => e.id)).toEqual(["30"]);
+    expect(t.chat["attempts"].size).toBe(0);
   });
 
   it("ein Update vor dem Offset (doppelte Lieferung) wird nicht noch einmal verarbeitet", async () => {

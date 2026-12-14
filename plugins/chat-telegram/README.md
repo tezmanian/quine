@@ -29,7 +29,7 @@ Rechte laut Manifest: Netzwerk nur `api.telegram.org`, Secret nur `TELEGRAM_BOT_
 
 ## Verhalten
 
-- **Offset:** Ein Update wird bei Telegram erst bestätigt, wenn der Server es ohne Fehler verarbeitet hat; sonst kommt es erneut (nach 3 Versuchen wird es übersprungen). Der Server verarbeitet jedes Ereignis höchstens einmal.
+- **Offset:** Ein Update wird bei Telegram erst bestätigt, wenn der Server es ohne Fehler verarbeitet hat; sonst kommt es erneut (übersprungen wird es erst nach mindestens 10 Versuchen und frühestens eine Stunde nach dem ersten Fehlschlag). Der Server verarbeitet jedes Ereignis höchstens einmal.
 - **Nur Text:** Andere Nachrichtenarten (Bilder, Sprache), Kanalbeiträge und anonyme Gruppenadmins werden ignoriert. Texte werden nie als Formatierung gesendet (kein `parse_mode`).
 - **`listReplies`:** Telegram kennt keine Abfrage des Verlaufs; es gibt nur die Nachrichten, die das Polling seit dem Start gesehen hat (höchstens 500).
 - **Fehler:** Antworten der API gelten als Daten (erste Zeile, gekürzt). Ein ungültiges Token führt zu genau einer Fehlermeldung im Log und langen Pausen.

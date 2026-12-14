@@ -45,8 +45,14 @@ export interface ChatSettings {
 }
 
 export const DEFAULT_SETTINGS: Readonly<ChatSettings> = { pollTimeoutSeconds: 25, maxBackoffSeconds: 60, notifyChatId: "" };
-/** Wie oft dasselbe Update erneut versucht wird, bevor es (als unbrauchbar) übersprungen wird */
-export const MAX_ATTEMPTS = 3;
+/** Mindestzahl der Fehlversuche für dasselbe Update, bevor es (als unbrauchbar) übersprungen werden darf */
+export const MAX_ATTEMPTS = 10;
+/**
+ * Mindestdauer seit dem ersten Fehlversuch, bevor ein Update übersprungen werden darf (1 Stunde). Beide Grenzen müssen erreicht sein:
+ * Ein vorübergehender Ausfall von Minuten (Datenbank, Speicher) verwirft so kein Update; ein dauerhaft unbrauchbares Update hält die
+ * Abfrage höchstens etwa eine Stunde auf. Telegram hält Updates 24 Stunden vor.
+ */
+export const SKIP_AFTER_MS = 60 * 60 * 1000;
 /** Wie viele Nachrichten `listReplies` im Speicher hält */
 export const MAX_RECENT = 500;
 export const CALLBACK_PREFIX = "qn:";
@@ -60,6 +66,8 @@ export interface TelegramChatDeps {
   settings?: Partial<ChatSettings>;
   /** Wartet `ms` Millisekunden oder bis `signal` abbricht (Tests ersetzen es) */
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
+  /** Uhr in Millisekunden (Tests ersetzen sie) */
+  now?: () => number;
 }
 
 const defaultSleep = (ms: number, signal: AbortSignal): Promise<void> =>
@@ -97,13 +105,16 @@ export class TelegramChat implements TriggerSource, Notifier {
   private offset: number | undefined;
   private bot: { id: number; username?: string } | undefined;
   private failures = 0;
-  private readonly attempts = new Map<number, number>();
+  private readonly now: () => number;
+  /** Fehlversuche je Update: Anzahl und Zeitpunkt des ersten Fehlschlags */
+  private readonly attempts = new Map<number, { count: number; since: number }>();
   private readonly recent: ChatMessage[] = [];
   private fatalLogged = false;
 
   constructor(private readonly deps: TelegramChatDeps) {
     this.settings = { ...DEFAULT_SETTINGS, ...deps.settings };
     this.sleep = deps.sleep ?? defaultSleep;
+    this.now = deps.now ?? Date.now;
   }
 
   // ---- Gesprächs-Erweiterung -----------------------------------------------------------
@@ -217,8 +228,9 @@ export class TelegramChat implements TriggerSource, Notifier {
 
   /**
    * Eine Abfrage: holt Updates und reicht sie der Reihe nach an den Empfänger. Der Offset (Bestätigung bei Telegram) rückt erst vor, wenn der
-   * Empfänger ein Update ohne Fehler verarbeitet hat; sonst kommt es mit der nächsten Abfrage erneut (nach `MAX_ATTEMPTS` Versuchen wird es
-   * übersprungen, damit ein unbrauchbares Update nicht alles blockiert). Wirft bei Fehlern der API und der Verarbeitung.
+   * Empfänger ein Update ohne Fehler verarbeitet hat; sonst kommt es mit der nächsten Abfrage erneut. Übersprungen wird es erst, wenn es
+   * mindestens `MAX_ATTEMPTS`-mal und seit mindestens `SKIP_AFTER_MS` scheitert, damit ein unbrauchbares Update nicht alles blockiert, ein
+   * kurzer Ausfall aber kein Update verwirft. Wirft bei Fehlern der API und der Verarbeitung.
    */
   async pollOnce(signal?: AbortSignal): Promise<{ processed: number }> {
     if (this.bot === undefined) {
@@ -236,10 +248,12 @@ export class TelegramChat implements TriggerSource, Notifier {
         try {
           await handler(event);
         } catch (error) {
-          const n = (this.attempts.get(update.update_id) ?? 0) + 1;
-          this.attempts.set(update.update_id, n);
-          if (n < MAX_ATTEMPTS) throw error;
-          this.deps.log.error(`Update ${update.update_id} wird nach ${n} Versuchen übersprungen: ${describe(error)}`);
+          const previous = this.attempts.get(update.update_id);
+          const entry = { count: (previous?.count ?? 0) + 1, since: previous?.since ?? this.now() };
+          this.attempts.set(update.update_id, entry);
+          if (entry.count < MAX_ATTEMPTS || this.now() - entry.since < SKIP_AFTER_MS) throw error;
+          const minutes = Math.round((this.now() - entry.since) / 60_000);
+          this.deps.log.error(`Update ${update.update_id} wird nach ${entry.count} Versuchen in ${minutes} min übersprungen: ${describe(error)}`);
         }
         this.attempts.delete(update.update_id);
         if (update.callback_query !== undefined) await this.deps.client.answerCallbackQuery(update.callback_query.id).catch((error: unknown) => this.deps.log.warn(describe(error)));
