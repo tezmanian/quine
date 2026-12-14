@@ -112,7 +112,7 @@ describe("Vorschlag im Text des Pull Requests und am Ticket", () => {
     expect(body).toContain("````diff");
   });
 
-  it("complete nur mit ciProposal (nichts zu pushen): kein PR, kein Fehler", async () => {
+  it("complete nur mit ciProposal (nichts zu pushen): kein PR, Aufgabe endet in failed (nicht in in-review)", async () => {
     const h = await setup();
     const p = await h.project({ automation: "autopilot" });
     const t = await h.task(p.id, { title: "Bauen" });
@@ -122,6 +122,7 @@ describe("Vorschlag im Text des Pull Requests und am Ticket", () => {
     const r = await complete(h, claim, { summary: "nur CI", ciProposal: proposal });
     expect(r.status).toBe(200);
     expect(h.scm.calls.filter((c) => c["method"] === "openPullRequest")).toHaveLength(0);
+    expect((await h.api<{ status: string }>("GET", `/api/tasks/${t.id}`)).json.status).toBe("failed");
   });
 
   it("ungültiger Vorschlag (zu groß) wird abgelehnt", async () => {

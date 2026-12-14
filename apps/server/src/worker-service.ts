@@ -1175,6 +1175,13 @@ export class WorkerService {
         }
         return { planId: created.id };
       }
+      if (input.result?.push === undefined && input.result?.ciProposal !== undefined) {
+        // Nur CI-Dateien geändert und zurückgehalten (Entscheidung 0045): Es gibt keinen PR, also keinen Weg nach Review/Merge. Endzustand ist
+        // `failed` mit Hinweis; der Vorschlag steht am Ticket, ein Mensch entscheidet (CI-Änderung selbst einbringen oder neu anstoßen).
+        await this.deps.workflow.apply(tx, run.taskId, "run-failed", out, "CI-Dateien zurückgehalten: Es blieb keine Änderung zum Einreichen übrig; der Vorschlag steht am Ticket.");
+        built = { taskId: run.taskId, runId: run.id };
+        return {};
+      }
       await this.deps.workflow.apply(tx, run.taskId, "run-succeeded", out, summary);
       built = { taskId: run.taskId, runId: run.id };
       // Der PR ist offen: Der Commit soll vom Review-Agenten geprüft werden (nur mit `review.agent` ≠ `off`).

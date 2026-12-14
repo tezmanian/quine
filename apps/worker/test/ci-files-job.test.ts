@@ -83,7 +83,7 @@ describe("Job: CI-Dateien zurückgehalten (Entscheidung 0045)", () => {
   it("off, nur CI-Dateien geändert: kein Push, kein PR, der Vorschlag geht an den Server", async () => {
     const s = await createStack({ agent: agentWith((dir) => write(dir, ".gitlab-ci.yml", "stages: [x]\n")) });
     const t = await run(s);
-    expect(t.status).toBe("in-review");
+    expect(t.status).toBe("failed");
     const complete = s.calls("/complete").at(-1)?.body as { result: { push?: unknown; ciProposal?: { files: string[] } } };
     expect(complete.result.push).toBeUndefined();
     expect(complete.result.ciProposal?.files).toEqual([".gitlab-ci.yml"]);
