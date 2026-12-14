@@ -30,6 +30,11 @@ export interface CreateIssueInput {
   milestone?: string;
   /** Name eines Issue Types */
   type?: string;
+  /**
+   * Maschinenlesbare Markierung (`quine:<art> <schlüssel>=<wert> …`, z. B. `quine:split parent=… index=…`). Sie wird erst nach der Entschärfung
+   * als HTML-Kommentar an den Text gehängt (sonst würde `sanitizeText` sie maskieren); ungültige Formen lassen `createIssue` scheitern.
+   */
+  marker?: string;
 }
 
 export interface CreateIssueResult {
@@ -59,9 +64,11 @@ export interface TrackerExtensions {
   setNativeStatus?(externalId: string, nameOrCategory: string): Promise<void>;
   /** Titel des Meilensteins eines Tickets (Folge-Tickets erben ihn); `undefined` = keiner. Nur lesend, daher ohne Fähigkeit und Audit. */
   getMilestone?(externalId: string): Promise<string | undefined>;
+  /** Sucht ein Ticket des Projekts, dessen Text die Markierung enthält (Schutz vor Doppeltem nach einem Abbruch); `undefined` = keins gefunden. Nur lesend. */
+  findIssueByMarker?(project: string, marker: string): Promise<CreateIssueResult | undefined>;
 }
 
-const METHODS = ["capabilities", "createIssue", "addSubIssue", "addBlocker", "listIssueTypes", "setIssueType", "getIssueType", "listNativeStatuses", "getNativeStatus", "setNativeStatus", "getMilestone"] as const;
+const METHODS = ["capabilities", "createIssue", "addSubIssue", "addBlocker", "listIssueTypes", "setIssueType", "getIssueType", "listNativeStatuses", "getNativeStatus", "setNativeStatus", "getMilestone", "findIssueByMarker"] as const;
 type MethodName = (typeof METHODS)[number];
 
 /** Type-Guard für eine einzelne Zusatzmethode */
@@ -232,14 +239,19 @@ export function sanitizeName(name: string | undefined): string | undefined {
   return clean === "" ? undefined : clean;
 }
 
-/** Eingabe für `createIssue` entschärfen. Wirft bei leerem Titel. */
+/** Form einer Markierung: Art und ein bis vier Paare aus Schlüssel und Wert aus einem engen Zeichensatz */
+export const ISSUE_MARKER = /^quine:[a-z][a-z-]{0,29}(?: [a-z]{1,20}=[A-Za-z0-9#:/._-]{1,100}){1,4}$/;
+
+/** Eingabe für `createIssue` entschärfen. Wirft bei leerem Titel oder ungültiger Markierung; die Markierung hängt erst danach am Text. */
 export function sanitizeIssueInput(input: CreateIssueInput, allowedLabels: readonly string[] = []): CreateIssueInput {
   const title = sanitizeLine(input.title);
   if (title === "") throw new Error("Der Titel des Tickets ist leer");
+  if (input.marker !== undefined && !ISSUE_MARKER.test(input.marker)) throw new Error("Die Markierung des Tickets ist ungültig");
   const labels = sanitizeLabels(input.labels, allowedLabels);
   const milestone = sanitizeName(input.milestone);
   const type = sanitizeName(input.type);
-  return { title, body: sanitizeText(input.body), ...(labels.length > 0 ? { labels } : {}), ...(milestone !== undefined ? { milestone } : {}), ...(type !== undefined ? { type } : {}) };
+  const body = input.marker === undefined ? sanitizeText(input.body) : `${sanitizeText(input.body, MAX_COMMENT - input.marker.length - 20)}\n\n<!-- ${input.marker} -->`;
+  return { title, body, ...(labels.length > 0 ? { labels } : {}), ...(milestone !== undefined ? { milestone } : {}), ...(type !== undefined ? { type } : {}) };
 }
 
 // ---------------------------------------------------------------------------
@@ -256,6 +268,8 @@ export interface AuditedTrackerDeps {
   pluginId: string;
   /** Labels `quine:…`, die der Aufrufer bewusst setzen darf (genau, nicht als Muster); sonst entfernt `sanitizeLabels` sie */
   allowedLabels?: readonly string[];
+  /** Kurzer Zusatz zum Detail jedes Audit-Eintrags (z. B. `freigegeben durch <Name>`); einzeilig und auf 100 Zeichen gekürzt */
+  detailNote?: string;
   cache: CapabilityCache;
 }
 
@@ -271,6 +285,8 @@ export interface AuditedTracker {
   listNativeStatuses(project: string): Promise<ExtensionOutcome<NamedItem[]>>;
   getNativeStatus(project: string, externalId: string): Promise<ExtensionOutcome<NamedItem | undefined>>;
   setNativeStatus(project: string, externalId: string, nameOrCategory: string): Promise<ExtensionOutcome<void>>;
+  /** Sucht ein Ticket mit der Markierung (ohne Audit-Eintrag, nur lesend); die Markierung muss `ISSUE_MARKER` entsprechen */
+  findIssueByMarker(project: string, marker: string): Promise<ExtensionOutcome<CreateIssueResult | undefined>>;
 }
 
 const unsupported = <T>(reason: string): ExtensionOutcome<T> => ({ status: "unsupported", reason });
@@ -294,10 +310,11 @@ export function auditedTrackerExtensions(provider: unknown, deps: AuditedTracker
   ): Promise<ExtensionOutcome<T>> {
     if (ext === undefined || ext[method] === undefined) return unsupported("Der Tracker bietet diese Funktion nicht an");
     if (!(await caps(project))[capability]) return unsupported("Der Tracker bietet diese Funktion für das Projekt nicht an");
+    const note = deps.detailNote === undefined ? "" : `; ${sanitizeLine(deps.detailNote, 100)}`;
     const write = (result: "ok" | "failed", value?: T, status?: number): Promise<void> =>
       audit === undefined
         ? Promise.resolve()
-        : deps.audit.record({ actor: deps.actor, action: audit.action, projectId: deps.projectId, target: { type: "ticket", id: audit.target(value) }, result, ...(status !== undefined ? { status } : {}), detail: audit.detail });
+        : deps.audit.record({ actor: deps.actor, action: audit.action, projectId: deps.projectId, target: { type: "ticket", id: audit.target(value) }, result, ...(status !== undefined ? { status } : {}), detail: `${audit.detail}${note}` });
     try {
       const value = await call(ext);
       await write("ok", value);
@@ -322,6 +339,10 @@ export function auditedTrackerExtensions(provider: unknown, deps: AuditedTracker
     },
     addSubIssue: (project, parent, child) => run(project, "subIssues", "addSubIssue", { action: "ticket.sub-issue", target: () => parent, detail: `Sub-Issue ${child}` }, (e) => (e.addSubIssue as NonNullable<TrackerExtensions["addSubIssue"]>)(parent, child)),
     addBlocker: (project, id, blocker) => run(project, "blockers", "addBlocker", { action: "ticket.blocker", target: () => id, detail: `Blocker ${blocker}` }, (e) => (e.addBlocker as NonNullable<TrackerExtensions["addBlocker"]>)(id, blocker)),
+    findIssueByMarker(project, marker) {
+      if (!ISSUE_MARKER.test(marker)) throw new Error("Die Markierung des Tickets ist ungültig");
+      return run(project, "createIssue", "findIssueByMarker", undefined, (e) => (e.findIssueByMarker as NonNullable<TrackerExtensions["findIssueByMarker"]>)(project, marker));
+    },
     listIssueTypes: (project) => run(project, "issueTypes", "listIssueTypes", undefined, (e) => (e.listIssueTypes as NonNullable<TrackerExtensions["listIssueTypes"]>)(project)),
     setIssueType(project, id, name) {
       const safe = sanitizeName(name) ?? "";

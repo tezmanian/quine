@@ -72,5 +72,34 @@ export default function factory() {
       return structuredClone(state.blockers[externalId] ?? []);
     };
   }
+  if (state.withExtensions) {
+    // Zusatzmethoden außerhalb des SDK (Tickets anlegen, Sub-Issues, Blocker, Suche nach Markierung)
+    state.created ??= [];
+    state.subIssues ??= [];
+    state.blockLinks ??= [];
+    state.milestone ??= "v1";
+    tracker.capabilities = async () => ({ createIssue: true, subIssues: true, blockers: true, issueTypes: false, nativeStatus: false, ...state.extensionCaps });
+    tracker.createIssue = async (project, input) => {
+      state.calls.push({ method: "createIssue", project, title: input.title });
+      if (state.createFailAfter !== undefined && state.created.length >= state.createFailAfter) throw new Error("Anlegen kaputt");
+      const n = 100 + state.created.length;
+      const created = { project, externalId: project + "#" + n, url: "https://example.test/" + project + "/issues/" + n, title: input.title, body: input.body, labels: [...(input.labels ?? [])], ...(input.milestone ? { milestone: input.milestone } : {}) };
+      state.created.push(created);
+      return { externalId: created.externalId, url: created.url };
+    };
+    tracker.addSubIssue = async (parent, child) => {
+      state.calls.push({ method: "addSubIssue", parent, child });
+      state.subIssues.push(parent + ">" + child);
+    };
+    tracker.addBlocker = async (id, blocker) => {
+      state.calls.push({ method: "addBlocker", id, blocker });
+      state.blockLinks.push(id + "<" + blocker);
+    };
+    tracker.getMilestone = async () => state.milestone;
+    tracker.findIssueByMarker = async (_project, marker) => {
+      const hit = state.created.find((c) => c.body.includes(marker));
+      return hit ? { externalId: hit.externalId, url: hit.url } : undefined;
+    };
+  }
   return tracker;
 }

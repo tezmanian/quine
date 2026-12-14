@@ -857,6 +857,12 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor, annot
     if (!(await storage.projects.get(id))) throw notFound("Projekt", id);
     return c.json({ projectId: id, entries: await quine.settings.historyOf(id) });
   });
+  // `planning.split = suggest` nur, wenn der Tracker des Projekts Teil-Tickets anlegen kann (Entscheidung 0040): sonst 400 mit Hinweis
+  const assertSplitCanBeEnabled = async (projectId: string, values: Record<string, unknown>): Promise<void> => {
+    if (values["planning.split"] !== "suggest") return;
+    const project = await storage.projects.get(projectId);
+    if (project) await quine.taskSplits.assertCanEnable(project);
+  };
   api.patch("/projects/:id/settings", async (c) => {
     const id = c.req.param("id");
     if (!(await storage.projects.get(id))) throw notFound("Projekt", id);
@@ -866,6 +872,7 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor, annot
     const fields = projectPatch.parse(Object.fromEntries(Object.entries(body).filter(([k]) => fieldKeys.includes(k))));
     const values = quine.settings.parseProjectValues(Object.fromEntries(Object.entries(body).filter(([k]) => !fieldKeys.includes(k))));
     tasks.checkProjectPatch(fields);
+    await assertSplitCanBeEnabled(id, values);
     if (Object.keys(fields).length > 0) await tasks.updateProject(id, fields);
     if (Object.keys(values).length > 0) await quine.settings.updateProjectValues(id, values, actorOf(c));
     return c.json(await projectSettings(id));
@@ -1337,7 +1344,12 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor, annot
     }
     return c.json(buildCockpit({ now, timeZone, tasks: views, runs, openQuestions, usage, workers, runModels }));
   });
-  api.patch("/settings", async (c) => c.json(await quine.settings.update(await readBody(c, z.unknown()), actorOf(c))));
+  api.patch("/settings", async (c) => {
+    const body = await readBody(c, z.unknown());
+    const projects = (body as { projects?: Record<string, Record<string, unknown>> } | null)?.projects;
+    if (projects !== null && typeof projects === "object") for (const [id, values] of Object.entries(projects)) if (values !== null && typeof values === "object") await assertSplitCanBeEnabled(id, values);
+    return c.json(await quine.settings.update(body, actorOf(c)));
+  });
   // Kapazität (gleichzeitige Jobs) je Worker: nur im Server unter workers.<id>; null setzt zurück
   api.patch("/workers/:id/settings", async (c) => c.json(await quine.settings.setWorkerConcurrency(c.req.param("id"), await readBody(c, z.unknown()))));
 

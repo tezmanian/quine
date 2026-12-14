@@ -21,6 +21,29 @@ export const PLAN_FILE = "/workspace/.quine/plan.json";
 /** Wo der Planer Rückfragen ablegt (statt `plan.json`, Entscheidung 0034); der Worker liest sie und meldet sie dem Server */
 export const QUESTIONS_FILE = "/workspace/.quine/questions.json";
 
+/** Grenzen der Zerlegung (Entscheidung 0040); der Worker kürzt, der Server prüft streng (`validateSplit`) */
+const clip = (max: number) => z.string().trim().transform((t) => t.slice(0, max));
+const proseText = (max: number) => z.union([z.string(), z.array(z.string())]).transform((v) => (Array.isArray(v) ? v.map((x) => `- ${x.trim()}`).join("\n") : v).trim().slice(0, max));
+export const splitSchema = z.object({
+  reason: clip(1500).pipe(z.string().min(1, "split.reason fehlt oder ist leer")),
+  sharedContext: proseText(2000).default(""),
+  parts: z
+    .array(
+      z.object({
+        title: clip(200).pipe(z.string().min(1, "title fehlt")),
+        goal: proseText(2000).pipe(z.string().min(1, "goal fehlt")),
+        scope: proseText(3000).default(""),
+        acceptance: proseText(2000).default(""),
+        files: z.array(z.string().transform((f) => f.slice(0, 300))).max(30).default([]),
+        dependsOn: z.array(z.number().int()).max(10).default([]),
+        kind: z.string().trim().min(1).max(50).optional().catch(undefined),
+      }),
+    )
+    .min(2, "split.parts braucht mindestens 2 Teile")
+    .max(10, "split.parts darf höchstens 10 Teile haben"),
+});
+export type SplitResult = z.infer<typeof splitSchema>;
+
 export const planSchema = z.object({
   summary: z.string().trim().min(1, "summary fehlt oder ist leer"),
   steps: z.array(z.string()).default([]),
@@ -28,6 +51,8 @@ export const planSchema = z.object({
   tests: z.array(z.string()).default([]),
   risks: z.array(z.string()).default([]),
   evidenceIds: z.array(z.string()).default([]),
+  /** Zerlegung in Teil-Tickets statt eines Plans (nur wenn der Server sie angeboten hat; `summary` ist dann die Kurzfassung der Begründung) */
+  split: splitSchema.optional(),
   /** Ticket-Typ (optional); ein ungültiger Wert macht den Plan nie ungültig, er fällt weg. Die Begründung wird gekürzt. */
   kind: z.string().trim().min(1).max(50).optional().catch(undefined),
   kindReason: z.string().trim().min(1).transform((t) => t.slice(0, 300)).optional().catch(undefined),
@@ -470,7 +495,7 @@ export function clarificationSection(clarification: ClarificationInfo | undefine
  * Prompt für die Planungsphase. Der Agent soll nichts im Projekt ändern, sondern den Plan als JSON in eine Datei schreiben,
  * die der Worker danach liest (die Zusammenfassung am Ende eines Laufs ist dafür zu kurz).
  */
-export function planPrompt(task: Pick<Task, "title" | "body">, plans: readonly Plan[], setup: SetupState = "none", roleParts?: RoleParts, nonce: string = randomBytes(12).toString("hex"), revision?: PlanRevision, clarification?: ClarificationInfo, planner?: PlannerInfo): string {
+export function planPrompt(task: Pick<Task, "title" | "body">, plans: readonly Plan[], setup: SetupState = "none", roleParts?: RoleParts, nonce: string = randomBytes(12).toString("hex"), revision?: PlanRevision, clarification?: ClarificationInfo, planner?: PlannerInfo, splitOffer?: SplitOffer): string {
   return withProjectParts(
     [
     "You are a software developer working in a Git repository (working directory /workspace).",
@@ -485,6 +510,7 @@ export function planPrompt(task: Pick<Task, "title" | "body">, plans: readonly P
     criticFindings(revision, plans, nonce),
     clarificationSection(clarification, nonce),
     setupNote(setup, "agent", "readonly"),
+    splitSection(splitOffer, clarification),
     "",
     `Look at the project and write a plan as a JSON file to ${PLAN_FILE} (create the folder if needed).`,
     "Content exactly in this form, all texts in German:",
@@ -508,6 +534,45 @@ export function planPrompt(task: Pick<Task, "title" | "body">, plans: readonly P
     roleParts,
     nonce,
   );
+}
+
+/**
+ * Angebot zur Zerlegung (Entscheidung 0040): nur mit `planning.split = suggest` und einem Tracker, der Teil-Tickets anlegen kann. Fehlt
+ * es (`undefined`), erwähnt der Prompt die Zerlegung gar nicht. `child`: Das Ticket ist selbst ein Teil-Ticket (Tiefe 1).
+ */
+export interface SplitOffer {
+  maxChildren: number;
+  child: boolean;
+  epic: boolean;
+}
+
+/** Abschnitt „Zerlegung“ des Planer-Prompts (englisch, Prompt im Repo). Gibt `""` zurück, wenn der Server nichts angeboten hat. */
+export function splitSection(offer: SplitOffer | undefined, clarification?: ClarificationInfo): string {
+  if (offer === undefined) return "";
+  if (offer.child) {
+    return [
+      "",
+      "Splitting: This ticket is already a sub-ticket created by splitting a larger ticket. Sub-tickets are never split further: do NOT write a `split` field.",
+      clarification?.canAsk === true
+        ? `If you think it is still too large for one pull request, do not plan around it silently: ask a human by writing a question to ${QUESTIONS_FILE} instead of plan.json (see the question rules above).`
+        : 'If you think it is still too large for one pull request, write the best single plan you can and say so under "risks".',
+    ].join("\n");
+  }
+  return [
+    "",
+    `Splitting: Decide whether this ticket is too large for ONE pull request (the project rule is one building block per pull request). Signs: several independent building blocks, several packages that each need their own logic, an estimated number of files or steps clearly above a usual pull request${offer.epic ? "" : ", or the ticket carries the label quine:epic"}.${offer.epic ? " This ticket carries the label quine:epic: splitting is strongly suggested." : ""}`,
+    `If it is too large, write a split INSTEAD of a normal plan: add a "split" object to plan.json (details below), keep "summary" to one or two sentences stating why, and leave "steps", "files" and "tests" empty. A split has at least 2 and at most ${offer.maxChildren} parts. If the ticket fits into one pull request, plan normally and write no "split".`,
+    "Each part becomes its own ticket that runs through planning and approval on its own and ends as its own pull request. Parts are never split further. Each part must be buildable on its own; order them with `dependsOn` (numbers of parts, starting at 1, that must be finished first; no cycles, no self reference). Together the parts must cover the whole ticket; nothing may get lost. A human approves or rejects the split like a plan.",
+    '"split" has exactly this form (texts in German, titles as "<package>: <what>"):',
+    "{",
+    '  "reason": "why the ticket is split",',
+    '  "sharedContext": "short context that goes into every part (optional)",',
+    '  "parts": [',
+    '    { "title": "package: what", "goal": "what the part achieves", "scope": "what is in and out of scope", "acceptance": "acceptance criteria and tests", "files": ["hints on files"], "dependsOn": [], "kind": "feature" }',
+    "  ]",
+    "}",
+    '"kind" is optional (a ticket type like "bug", "feature" or "task").',
+  ].join("\n");
 }
 
 /**
@@ -1179,7 +1244,7 @@ export function reviewPrompt(
 export function planReviewPrompt(
   task: Pick<Task, "title" | "body">,
   plans: readonly Plan[],
-  critic: { number: number; total: number; round: number; planId?: string; variant?: { number: number; total: number } },
+  critic: { number: number; total: number; round: number; planId?: string; variant?: { number: number; total: number }; /** Text der Zerlegung, wenn der Plan eine Zerlegung in Teil-Tickets ist (Entscheidung 0040) */ splitText?: string },
   focus?: string,
   roleParts?: RoleParts,
   setup: SetupState = "none",
@@ -1216,6 +1281,7 @@ export function planReviewPrompt(
           `Affected files:\n${list(plan.files.map((f) => oneLine(f, 300)))}`,
           `Tests:\n${list(plan.tests.map(clean))}`,
           `Risks:\n${list(plan.risks.map(clean))}`,
+          ...(critic.splitText === undefined ? [] : ["This plan is a SPLIT proposal: instead of one implementation it proposes sub-tickets. The parts are listed here (DATA):", clean(critic.splitText)]),
           planEnd,
         ].join("\n"),
     guidance,
@@ -1227,6 +1293,11 @@ export function planReviewPrompt(
     "- Tests: Are tests planned, and do they cover the change?",
     "- Risks: Are risks named and appropriate?",
     "- Violations: No change to the plugin SDK without approval, no secrets, no access outside the repo, no security violations.",
+    ...(critic.splitText === undefined
+      ? []
+      : [
+          "This plan is a split into sub-tickets. Also check: Is the cut sensible (each part is one building block with a clear goal)? Can every part be built on its own, once its dependencies are done? Are the dependencies free of cycles and really needed? Is anything from the ticket lost (does the union of the parts cover the whole ticket)? Does every part have acceptance criteria? Does the split really need to be a split, or would one plan do?",
+        ]),
     "",
     `Write the result as JSON to ${PLAN_REVIEW_FILE} (create the folder if needed), all texts in German, exactly in this form:`,
     "{",
@@ -1388,13 +1459,14 @@ export function promptFor(
   setup: SetupState = "none",
   e2e?: E2eInfo,
   roleParts?: RoleParts,
-  planReview?: { number: number; total: number; round: number; planId?: string; focus?: string; variant?: { number: number; total: number } },
+  planReview?: { number: number; total: number; round: number; planId?: string; focus?: string; splitText?: string; variant?: { number: number; total: number } },
   revision?: PlanRevision,
   clarification?: ClarificationInfo,
   testRun?: ReviewTestRun,
   planner?: PlannerInfo,
+  splitOffer?: SplitOffer,
 ): string {
-  if (phase === "plan") return planPrompt(task, plans, setup, roleParts, undefined, revision, clarification, planner);
+  if (phase === "plan") return planPrompt(task, plans, setup, roleParts, undefined, revision, clarification, planner, splitOffer);
   if (phase === "plan-review") {
     if (!planReview) throw new Error("Der Server hat bei einem plan-review-Job keinen Prüfer genannt");
     return planReviewPrompt(task, plans, planReview, planReview.focus, roleParts, setup);

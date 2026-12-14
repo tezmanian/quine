@@ -170,7 +170,12 @@ export function createReadModel(quine: Quine): {
     const external = new Map(views.map((v) => [v.id, v.externalBlockers] as const));
     const reasons = await waitReasons(views, (id) => external.get(id) ?? []);
     for (const view of views) {
-      const reason = reasons.get(view.id);
+      // „zerlegt“ (Entscheidung 0040): Die Aufgabe wartet nicht auf einen Build, sie wird nie gebaut
+      const split = await quine.taskSplits.viewOf(view.id);
+      if (split) view.split = split;
+      const splitChild = await quine.taskSplits.childOf(view.id);
+      if (splitChild) view.splitChild = splitChild;
+      const reason = split ? undefined : reasons.get(view.id);
       if (reason) view.waitReason = reason;
       const assignment = quine.settings.assignmentOf(view.projectId);
       if (assignment.allowed.length > 0) view.workerAssignment = assignment;
@@ -259,7 +264,7 @@ export function createReadModel(quine: Quine): {
     return {
       workers: quine.settings.workerReports().map((w) => ({ workerId: w.workerId, reachable: w.reachable, capacity: effectiveWorkerCapacity(w), busy: w.jobs.length, jobs: w.jobs.map((j) => ({ taskId: j.taskId, runId: j.runId, kind: j.kind, startedAt: j.startedAt })) })),
       running: views.filter((v) => v.status === "running").map(entry).sort(order),
-      waiting: views.filter((v) => isWaitingStatus(v.status)).map(entry).sort(order),
+      waiting: views.filter((v) => isWaitingStatus(v.status) && v.split === undefined).map(entry).sort(order),
     };
   };
   return { taskView, taskViews, withRunUsage, project, projectSettings, queue };

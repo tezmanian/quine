@@ -535,6 +535,18 @@
       "label": "Frist für Antworten (Tage)",
       "description": "Nach so vielen Tagen ohne Antwort plant Quine mit den Annahmen des Planers weiter und vermerkt das im Ticket. 0 = nie. Offene Fragen, die nur ein Mensch beantworten darf, haben keine Frist: Die Aufgabe bleibt in „Rückfrage“. Eine Pause der Aufgabe hält die Zeit an."
     },
+    "planning_split": {
+      "label": "Große Aufgaben in Teil-Tickets zerlegen",
+      "description": "Aus (Standard): Ein Ticket ergibt immer einen Plan und einen Pull Request. Zerlegung vorschlagen (Entscheidung 0040): Hält der Planer das Ticket für zu groß für einen Pull Request, darf er statt eines Plans eine Zerlegung in Teil-Tickets vorschlagen. Sie wird wie ein Plan freigegeben oder abgelehnt (nie automatisch). Nach der Freigabe legt Quine die Teil-Tickets im Ticketsystem an (Sub-Issues des Tickets, Abhängigkeiten als „blockiert von“, Label der Ticket-Annahme); das Ticket selbst wird nicht gebaut. Teil-Tickets werden nicht weiter zerlegt. Voraussetzung: Das Ticketsystem kann Tickets anlegen, Sub-Issues und Blocker.",
+      "options": {
+        "off": "Aus",
+        "suggest": "Zerlegung vorschlagen"
+      }
+    },
+    "planning_split_maxChildren": {
+      "label": "Höchstzahl der Teil-Tickets je Zerlegung",
+      "description": "Wie viele Teil-Tickets eine Zerlegung höchstens hat (2 bis 10). Schlägt der Planer mehr vor, ist die Zerlegung ungültig und er plant neu."
+    },
     "tickets_sharedAccount": {
       "label": "Quine und Betreiber nutzen dasselbe Konto im Ticket",
       "description": "Aus (Standard): Kommentare vom Konto, mit dem Quine schreibt, zählen nie als Antwort oder Befehl. An: Ein Kommentar dieses Kontos zählt als menschlich, wenn er keine Quine-Markierung trägt (alle Kommentare von Quine haben sie). Antworten auf Rückfragen, Widersprüche und Befehle gelten dann wie bei anderen berechtigten Logins; die Rechte (approvers, requesters, Konten) bleiben. Risiko: Jeder, der den Token nutzt, schreibt als Mensch. Besser: ein eigenes Bot-Konto für Quine (siehe docs/betrieb.md)."
