@@ -1,0 +1,168 @@
+import { describe, expect, it, vi } from "vitest";
+import type { Project, Task } from "@quine/plugin-sdk";
+import { CI_DIFF_MAX, CiHoldReports, ciHeldSection, fenceFor } from "../src/ci-hold.js";
+import { silentLogger } from "../src/log.js";
+import { pullRequestBody } from "../src/pull-requests.js";
+import { pushResult, setup, type Harness } from "./helpers.js";
+import { roleSetup } from "./roles-helpers.js";
+
+vi.setConfig({ testTimeout: 60_000 });
+
+type ErrorReply = { error: { code: string; message: string } };
+const set = (h: Harness, projectId: string, value: unknown) => h.api<ErrorReply>("PATCH", `/api/projects/${projectId}/settings`, { "ci.allowChanges": value });
+const complete = (h: Harness, claim: { job: { id: string; lockToken?: string | undefined } }, result: unknown) =>
+  h.worker<{ pullRequest?: unknown } & ErrorReply>(`/jobs/${claim.job.id}/complete`, { lockToken: claim.job.lockToken, result });
+
+describe("Einstellung ci.allowChanges (Entscheidung 0045)", () => {
+  it("Standard off, nimmt on und off, lehnt andere Werte ab", async () => {
+    const h = await setup();
+    const p = await h.project();
+    expect((await set(h, p.id, "maybe")).status).toBe(400);
+    expect((await set(h, p.id, "on")).status).toBe(200);
+    expect((await set(h, p.id, "off")).status).toBe(200);
+  });
+
+  it("nur mit dem Recht für Projekteinstellungen; die Änderung steht im Audit-Log", async () => {
+    const r = await roleSetup();
+    const p = await r.h.project();
+    expect((await r.as.member("PATCH", `/api/projects/${p.id}/settings`, { "ci.allowChanges": "on" })).status).toBe(403);
+    expect((await r.as.viewer("PATCH", `/api/projects/${p.id}/settings`, { "ci.allowChanges": "on" })).status).toBe(403);
+    expect((await r.as.maintainer("PATCH", `/api/projects/${p.id}/settings`, { "ci.allowChanges": "on" })).status).toBe(200);
+    const page = await r.h.quine.audit.list({}, { limit: 50 });
+    const entry = page.entries.find((e) => e.action === "project.settings");
+    expect(entry?.detail).toContain("ci.allowChanges");
+  });
+});
+
+describe("claim: ci und Fähigkeit ci-hold", () => {
+  async function queuedBuild(h: Harness, allow?: "on") {
+    const p = await h.project({ automation: "autopilot" });
+    if (allow) await set(h, p.id, allow);
+    const t = await h.task(p.id, { title: "Bauen" });
+    await h.queued(t.id);
+    return { p, t };
+  }
+
+  it("liefert den wirksamen Wert (Standard off, mit on: on)", async () => {
+    const h = await setup();
+    await queuedBuild(h);
+    expect((await h.claim({ kinds: ["build"] }))?.ci).toEqual({ allowChanges: "off" });
+    const h2 = await setup();
+    await queuedBuild(h2, "on");
+    expect((await h2.claim({ kinds: ["build"] }))?.ci).toEqual({ allowChanges: "on" });
+  });
+
+  it("ältere Worker ohne Fähigkeit bekommen bei off keinen Build-Job, ohne Kreiseln und ohne Versuch (der Job bleibt für einen aktuellen Worker in der Warteschlange)", async () => {
+    const h = await setup();
+    const { t } = await queuedBuild(h);
+    expect(await h.claim({ kinds: ["build"] }, null)).toBeUndefined();
+    expect(await h.claim({ kinds: ["build"] }, null)).toBeUndefined();
+    expect(await h.claim({ kinds: ["build"] }, "andere")).toBeUndefined();
+    expect(await h.claim({ kinds: ["build"] })).toBeUndefined(); // zurückgestellt: erst nach der Frist wieder fällig (5 s)
+    const run = (await h.api<{ id: string; status: string }[]>("GET", `/api/tasks/${t.id}/runs`)).json.at(-1);
+    expect(run?.status).toBe("queued");
+  });
+
+  it("bei on bekommt auch ein älterer Worker den Job; Plan-Jobs gehen immer an ältere Worker", async () => {
+    const h = await setup();
+    const p = await h.project({ automation: "autopilot" });
+    await h.task(p.id, { title: "Plan" });
+    expect((await h.claim({ kinds: ["plan"] }, null))?.run.phase).toBe("plan");
+    const h2 = await setup();
+    await queuedBuild(h2, "on");
+    expect((await h2.claim({ kinds: ["build"] }, null))?.run.phase).toBe("build");
+  });
+});
+
+describe("Vorschlag im Text des Pull Requests und am Ticket", () => {
+  const proposal = { files: [".github/workflows/ci.yml"], diff: "--- a/x\n+++ b/x\n+run: ```echo```\n", truncated: false };
+
+  it("Zaun ist länger als jede Backtick-Folge im Diff, mindestens 3", () => {
+    expect(fenceFor("kein Backtick")).toBe("```");
+    expect(fenceFor("a ``` b")).toBe("````");
+    expect(fenceFor("a `````` b ` c")).toBe("```````");
+    const section = ciHeldSection(proposal);
+    expect(section).toContain("````diff\n--- a/x");
+    expect(section.trimEnd().endsWith("````")).toBe(true);
+  });
+
+  it("kürzt auf 20 KB mit Hinweis auf das Lauf-Protokoll", () => {
+    const section = ciHeldSection({ files: ["a"], diff: "+".repeat(CI_DIFF_MAX + 500), truncated: false });
+    expect(section).toContain("vollständige Diff steht im Lauf-Protokoll");
+    expect(section.length).toBeLessThan(CI_DIFF_MAX + 1000);
+  });
+
+  it("pullRequestBody: Abschnitt nur mit Vorschlag", () => {
+    const task = { id: "t1", title: "T", body: "" } as unknown as Task;
+    expect(pullRequestBody({ task, plan: undefined, files: [], summary: undefined })).not.toContain("CI-Dateien zurückgehalten");
+    expect(pullRequestBody({ task, plan: undefined, files: [], summary: undefined, ciProposal: proposal })).toContain("## CI-Dateien zurückgehalten");
+  });
+
+  it("complete mit ciProposal: neuer PR enthält den Vorschlag", async () => {
+    const h = await setup();
+    const p = await h.project({ automation: "autopilot" });
+    const t = await h.task(p.id, { title: "Bauen" });
+    await h.queued(t.id);
+    const claim = await h.claim({ kinds: ["build"] });
+    if (!claim) throw new Error("kein Build-Job");
+    const r = await complete(h, claim, { ...pushResult(t.id, { summary: "fertig", files: ["a.ts"] }), ciProposal: proposal });
+    expect(r.status).toBe(200);
+    const body = (h.scm.calls.find((c) => c["method"] === "openPullRequest")?.["input"] as { body: string }).body;
+    expect(body).toContain("## CI-Dateien zurückgehalten");
+    expect(body).toContain("````diff");
+  });
+
+  it("complete nur mit ciProposal (nichts zu pushen): kein PR, kein Fehler", async () => {
+    const h = await setup();
+    const p = await h.project({ automation: "autopilot" });
+    const t = await h.task(p.id, { title: "Bauen" });
+    await h.queued(t.id);
+    const claim = await h.claim({ kinds: ["build"] });
+    if (!claim) throw new Error("kein Build-Job");
+    const r = await complete(h, claim, { summary: "nur CI", ciProposal: proposal });
+    expect(r.status).toBe(200);
+    expect(h.scm.calls.filter((c) => c["method"] === "openPullRequest")).toHaveLength(0);
+  });
+
+  it("ungültiger Vorschlag (zu groß) wird abgelehnt", async () => {
+    const h = await setup();
+    const p = await h.project({ automation: "autopilot" });
+    const t = await h.task(p.id, { title: "Bauen" });
+    await h.queued(t.id);
+    const claim = await h.claim({ kinds: ["build"] });
+    if (!claim) throw new Error("kein Build-Job");
+    const r = await complete(h, claim, { ...pushResult(t.id, {}), ciProposal: { files: ["a"], diff: "x".repeat(CI_DIFF_MAX + 1), truncated: true } });
+    expect(r.status).toBe(400);
+  });
+});
+
+describe("CiHoldReports: Meldung am Ticket", () => {
+  const task = { id: "t1", source: { kind: "tracker", externalId: "42" } } as unknown as Task;
+  const project = { id: "p1", trackerPlugin: "fake" } as unknown as Project;
+  const proposal = { files: [".gitlab-ci.yml"], diff: "+x\n", truncated: false };
+
+  it("mit PR kurze Meldung, ohne PR der Vorschlag; je Commit nur einmal", async () => {
+    const comments: string[] = [];
+    const reports = new CiHoldReports({ trackers: { get: () => ({ comment: async (_id: string, text: string) => void comments.push(text) }) as never }, log: silentLogger });
+    await reports.report({ task, project, commit: "c1", proposal, hasPullRequest: true });
+    await reports.report({ task, project, commit: "c1", proposal, hasPullRequest: true });
+    await reports.report({ task, project, commit: "c2", proposal, hasPullRequest: false });
+    expect(comments).toHaveLength(2);
+    expect(comments[0]).toContain("CI-Dateien zurückgehalten");
+    expect(comments[0]).not.toContain("```");
+    expect(comments[1]).toContain("```diff");
+  });
+
+  it("ein Fehler beim Kommentieren wird nicht als erledigt gemerkt (nächster Versuch kommentiert)", async () => {
+    let fail = true;
+    const comments: string[] = [];
+    const reports = new CiHoldReports({
+      trackers: { get: () => ({ comment: async (_id: string, text: string) => { if (fail) throw new Error("down"); comments.push(text); } }) as never },
+      log: silentLogger,
+    });
+    await reports.report({ task, project, commit: "c1", proposal, hasPullRequest: false });
+    fail = false;
+    await reports.report({ task, project, commit: "c1", proposal, hasPullRequest: false });
+    expect(comments).toHaveLength(1);
+  });
+});

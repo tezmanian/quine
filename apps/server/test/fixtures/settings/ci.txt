@@ -1,3 +1,4 @@
+ci.allowChanges
 ci.maxFixAttempts
 ci.noChecksWaitMinutes
 ci.foreignRerun

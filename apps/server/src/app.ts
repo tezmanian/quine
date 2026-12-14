@@ -1443,7 +1443,9 @@ function mountWorker(app: Hono, quine: Quine, token: string): void {
 
   api.post("/claim", async (c) => {
     const input = await readBody(c, claimBody, true);
-    const result = await worker.claim(input);
+    // Fähigkeiten des Workers (Entscheidung 0045): als Header, nicht im Body: Ältere Server lehnen unbekannte Body-Felder ab, Header ignorieren sie.
+    const capabilities = (c.req.header("x-quine-capabilities") ?? "").split(",").map((v) => v.trim()).filter((v) => /^[a-z0-9-]{1,40}$/.test(v)).slice(0, 20);
+    const result = await worker.claim({ ...input, capabilities });
     return result ? c.json(result) : c.body(null, 204);
   });
 

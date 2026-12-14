@@ -901,6 +901,18 @@ export const REGISTRY: readonly SettingDef[] = [
     section: "ci",
     messages: { string: "ci.packageDirs muss ein Text sein", max: "ci.packageDirs darf höchstens 500 Zeichen lang sein" },
   }),
+  choiceSetting({
+    key: "ci.allowChanges",
+    scope: "project",
+    options: ["off", "on"],
+    optionLabels: { off: "Aus", on: "An" },
+    default: "off",
+    label: "Änderungen an CI-Dateien erlauben",
+    description:
+      "Aus (Standard): Quine committet keine Änderungen des Agenten an .github/workflows/**, .gitlab-ci.yml und .gitlab/ci/**. Der Worker stellt die Dateien auf den Stand der Basis zurück und meldet die Änderung als Vorschlag im Pull Request bzw. als Kommentar am Ticket („CI-Dateien zurückgehalten“); der Mensch übernimmt sie. Unverändert aus main kommende CI-Dateien blockieren nichts; bei einem Konflikt in einer CI-Datei gilt main. An: CI-Dateien werden wie anderer Code committet. Worker ohne diese Fähigkeit bekommen bei „Aus“ keine Aufgaben des Projekts. Das Token-Recht „Workflows“ am besten weglassen.",
+    section: "ci",
+    messages: { choice: "ci.allowChanges muss off oder on sein" },
+  }),
   intSetting({
     key: "fix.maxRuns",
     scope: "project",
