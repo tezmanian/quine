@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { Project, Task } from "@quine/plugin-sdk";
+import type { CheckRun, Project, Task } from "@quine/plugin-sdk";
 import { CI_DIFF_MAX, CiHoldReports, ciHeldSection, fenceFor } from "../src/ci-hold.js";
 import { silentLogger } from "../src/log.js";
 import { pullRequestBody } from "../src/pull-requests.js";
@@ -142,8 +142,8 @@ describe("Nachbesserung ohne Push mit zurückgehaltenen CI-Dateien", () => {
   const proposal = { files: [".github/workflows/ci.yml"], diff: "--- a/x\n+++ b/x\n+run: ```echo```\n", truncated: false };
   const heldComments = (h: Harness) => h.scm.calls.filter((c) => c["method"] === "comment").map((c) => String(c["body"])).filter((b) => b.includes("quine:ci-held task="));
 
-  async function inReview(h: Harness) {
-    const p = await h.project({ automation: "autopilot" });
+  async function inReview(h: Harness, over: Record<string, unknown> = {}) {
+    const p = await h.project({ automation: "autopilot", ...over });
     const t = await h.task(p.id, { title: "Bauen" });
     await h.queued(t.id);
     const claim = await h.claim({ kinds: ["build"] });
@@ -179,6 +179,47 @@ describe("Nachbesserung ohne Push mit zurückgehaltenen CI-Dateien", () => {
     expect(heldComments(h)).toHaveLength(1);
     const replies = h.scm.calls.filter((c) => c["method"] === "comment").map((c) => String(c["body"])).filter((b) => b.includes("keine Änderung nötig"));
     expect(replies).toHaveLength(1);
+  });
+
+  /** Rote CI auf dem Kopf `SHA` bis zum Reparatur-Job (erst Neustart, dann wieder rot) */
+  async function ciFixClaim(h: Harness, pr: number) {
+    const red = (id: number): CheckRun => ({ id: String(id), name: "build", status: "completed", conclusion: "failure", url: `https://example.test/runs/${id}` });
+    (h.scm.checks ??= {})[pr] = { headSha: SHA, runs: [red(1)] };
+    await h.quine.pullRequests.pollOnce(); // Neustart
+    (h.scm.checks ??= {})[pr] = { headSha: SHA, runs: [red(1), red(2)] };
+    await h.quine.pullRequests.pollOnce(); // wieder rot: Reparatur
+    const claim = await h.claim({ kinds: ["build"] });
+    if (claim?.fix?.kind !== "ci") throw new Error("kein CI-Reparatur-Job");
+    return claim;
+  }
+
+  it("CI-Reparatur über complete: up-to-date + ciProposal bleibt in in-review, Vorschlag als PR-Kommentar, afterNoChange läuft (Kopf schon neu gestartet: Hinweis „bitte ansehen“)", async () => {
+    const h = await setup({ scmWithChecks: true });
+    const { t, pr } = await inReview(h);
+    const claim = await ciFixClaim(h, pr);
+    const reruns = h.scm.calls.filter((c) => c["method"] === "rerunFailedChecks").length;
+    const r = await complete(h, claim, { fixOutcome: { kind: "up-to-date" }, summary: "Ursache liegt in der CI", ciProposal: proposal });
+    expect(r.status).toBe(200);
+    expect((await h.api<{ status: string }>("GET", `/api/tasks/${t.id}`)).json.status).toBe("in-review");
+    expect(h.scm.calls.filter((c) => c["method"] === "openPullRequest")).toHaveLength(1);
+    expect(heldComments(h)).toHaveLength(1);
+    // afterNoChange: Der Kopf wurde vor der Reparatur schon einmal neu gestartet, also kein zweiter Neustart, sondern genau ein Hinweis
+    await vi.waitFor(() => expect(h.scm.calls.filter((c) => c["method"] === "comment" && String(c["body"]).includes("fand nichts zu ändern")).length).toBe(1));
+    expect(h.scm.calls.filter((c) => c["method"] === "rerunFailedChecks").length).toBe(reruns);
+  });
+
+  it("am Ticket steht bei offenem PR nur die Kurzmeldung, nicht der Diff (über complete)", async () => {
+    const h = await setup({ scmWithChecks: true, trackerWithoutBlockers: true });
+    const { t, pr } = await inReview(h, { trackerPlugin: "@quine/plugin-tracker-fake" });
+    await h.quine.storage.tasks.update(t.id, { source: { kind: "tracker", externalId: "acme/widgets#5", url: "https://example.test/acme/widgets/issues/5" } });
+    const claim = await ciFixClaim(h, pr);
+    const r = await complete(h, claim, { fixOutcome: { kind: "up-to-date" }, summary: "Ursache liegt in der CI", ciProposal: proposal });
+    expect(r.status).toBe(200);
+    await vi.waitFor(() => expect(h.tracker.calls.filter((c) => c["method"] === "comment" && String(c["body"]).includes("quine:ci-held")).length).toBe(1));
+    const note = String(h.tracker.calls.find((c) => c["method"] === "comment" && String(c["body"]).includes("quine:ci-held"))?.["body"]);
+    expect(note).toContain("Der Vorschlag steht im Pull Request");
+    expect(note).not.toContain("```");
+    expect(note).not.toContain("+run:");
   });
 
   it("ohne Vorschlag kein ci-held-Kommentar; ohne offenen PR kein Absturz", async () => {
