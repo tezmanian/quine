@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { EvidenceStore, REDACTED } from "../src/evidence-store.js";
@@ -20,7 +20,7 @@ interface Ctx {
   secrets: string[];
   screenshots: { on: boolean };
 }
-async function ctx(limits: { maxFileBytes?: number; maxProjectBytes?: number } = {}): Promise<Ctx> {
+async function ctx(limits: { maxFileBytes?: number; maxProjectBytes?: number; orphanGraceMs?: number } = {}): Promise<Ctx> {
   const h = await setup();
   const p = await h.project();
   const dir = tempDir();
@@ -215,5 +215,63 @@ describe("EvidenceStore: Löschen", () => {
     expect(await c.store.get(keep.id)).toMatchObject({ deleted: false });
     expect(existsSync(join(c.dir, "evidence", other.id, otherRef.sha256))).toBe(true);
     expect(await c.store.removeProject(c.projectId)).toEqual({ records: 0 });
+  });
+});
+
+describe("EvidenceStore: Serialisierung und Aufräumen", () => {
+  const NOW = new Date("2026-12-14T10:00:00Z");
+  const age = (c: Ctx, sha256: string, ms: number): void => {
+    const t = new Date(NOW.getTime() - ms);
+    utimesSync(join(c.dir, "evidence", c.projectId, sha256), t, t);
+  };
+  const runOf = (file: { name: string; sha256: string; bytes: number }) => ({ claim: "c", confidence: 0.5, kind: "run", ref: { runId: "r", phase: "build", excerpt: "x", file } });
+
+  it("paralleles add und remove auf dieselbe Datei: ein erfolgreiches add behält seine Datei", async () => {
+    for (let i = 0; i < 5; i++) {
+      const c = await ctx();
+      const ref = await c.store.saveFile(c.projectId, Buffer.from(`log ${i}`), { name: "a.log" });
+      const a = await c.store.add(c.projectId, runOf(ref));
+      const [added] = await Promise.allSettled([c.store.add(c.projectId, runOf(ref)), c.store.remove(a.id)]);
+      if (added.status === "fulfilled") {
+        const read = await c.store.readFile(added.value.id);
+        expect(read?.bytes.toString("utf8")).toBe(`log ${i}`);
+      } else {
+        expect(added.reason).toMatchObject({ status: 400 });
+      }
+    }
+  });
+
+  it("verwaister Upload wird nach der Schonfrist aufgeräumt, wenn das Projektlimit erreicht ist", async () => {
+    const c = await ctx({ maxProjectBytes: 10, orphanGraceMs: 60_000 });
+    const first = await c.store.saveFile(c.projectId, Buffer.from("123456789"), { name: "a.log" });
+    await expect(c.store.saveFile(c.projectId, Buffer.from("abcdefghi"), { name: "b.log" })).rejects.toMatchObject({ status: 413 });
+    expect(filesOf(c)).toEqual([first.sha256]); // frisch: bleibt innerhalb der Schonfrist
+    age(c, first.sha256, 120_000);
+    const second = await c.store.saveFile(c.projectId, Buffer.from("abcdefghi"), { name: "b.log" });
+    expect(filesOf(c)).toEqual([second.sha256]);
+  });
+
+  it("referenzierte Dateien werden nie aufgeräumt", async () => {
+    const c = await ctx({ orphanGraceMs: 60_000 });
+    const ref = await c.store.saveFile(c.projectId, Buffer.from("log"), { name: "a.log" });
+    await c.store.add(c.projectId, runOf(ref));
+    age(c, ref.sha256, 10_000_000);
+    expect(await c.store.sweepProjectOrphans(c.projectId)).toBe(0);
+    expect(filesOf(c)).toEqual([ref.sha256]);
+  });
+
+  it("sweepAll räumt alte verwaiste Dateien und .tmp-Reste, lässt andere Projekte mit frischen Dateien unberührt", async () => {
+    const c = await ctx({ orphanGraceMs: 60_000 });
+    const other = await c.h.project({ name: "anderes" });
+    const old = await c.store.saveFile(c.projectId, Buffer.from("alt"), { name: "a.log" });
+    const fresh = await c.store.saveFile(other.id, Buffer.from("neu"), { name: "b.log" });
+    const tmp = join(c.dir, "evidence", c.projectId, ".tmp-abc");
+    writeFileSync(tmp, "x");
+    const past = new Date(NOW.getTime() - 120_000);
+    utimesSync(tmp, past, past);
+    age(c, old.sha256, 120_000);
+    expect(await c.store.sweepAll()).toBe(2);
+    expect(filesOf(c)).toEqual([]);
+    expect(existsSync(join(c.dir, "evidence", other.id, fresh.sha256))).toBe(true);
   });
 });

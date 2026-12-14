@@ -81,7 +81,12 @@ export interface EvidenceStoreDeps {
   log: Logger;
   maxFileBytes?: number;
   maxProjectBytes?: number;
+  /** Schonfrist für unreferenzierte Uploads in ms (Standard 1 Stunde) */
+  orphanGraceMs?: number;
 }
+
+/** Unreferenzierte Dateien werden erst nach dieser Frist aufgeräumt (ein Upload braucht Zeit bis zum folgenden `add`) */
+export const EVIDENCE_ORPHAN_GRACE_MS = 3_600_000;
 
 const fail = (status: 400 | 403 | 409 | 413, code: string, message: string): ApiError => new ApiError(status, code, message);
 
@@ -138,7 +143,6 @@ export class EvidenceStore {
     const payload = parsed.data;
     const file = fileRefOf(payload);
     if (payload.kind === "screenshot" && !this.deps.screenshotsEnabled(projectId)) throw fail(403, "screenshots_disabled", "Screenshots sind für dieses Projekt nicht eingeschaltet (evidence.screenshots)");
-    if (file) await this.assertFile(projectId, file);
     let source: string;
     try {
       source = encodePayload(payload);
@@ -155,7 +159,12 @@ export class EvidenceStore {
       limits: redacted.limits,
       createdAt: this.deps.now().toISOString(),
     };
-    return toView(await this.deps.storage.evidence.insert(record));
+    // Mit Dateiverweis: Prüfen und Anlegen unter der Projektsperre, damit kein gleichzeitiges Löschen die Datei dazwischen entfernt
+    if (!file) return toView(await this.deps.storage.evidence.insert(record));
+    return this.exclusive(projectId, async () => {
+      await this.assertFile(projectId, file);
+      return toView(await this.deps.storage.evidence.insert(record));
+    });
   }
 
   /** Kürzt die Ausschnitte der Art (snippet: `code`, run: `excerpt`, test: `summary`) auf 40 Zeilen. */
@@ -197,15 +206,19 @@ export class EvidenceStore {
    * erscheinen im Plan als „gelöscht“). Das SDK-`Repo` hat kein `delete` (siehe inbox/2026-12-14-evidence-repo-delete.md).
    */
   async remove(id: Id): Promise<EvidenceView> {
-    const record = await this.deps.storage.evidence.get(id);
-    if (!record) throw notFound("Nachweis", id);
-    const decoded = decodeSource(record.source);
-    if (decoded.state === "deleted") return toView(record);
-    const file = decoded.state === "payload" ? fileRefOf(decoded.payload) : undefined;
-    const kind: EvidenceKind = decoded.state === "payload" ? decoded.payload.kind : "note";
-    const updated = await this.deps.storage.evidence.update(id, { claim: "", coverage: "", limits: "", source: encodePayload({ version: 1, kind, deleted: true }) });
-    if (file) await this.dropFileIfUnused(record.projectId, file.sha256);
-    return toView(updated);
+    const first = await this.deps.storage.evidence.get(id);
+    if (!first) throw notFound("Nachweis", id);
+    return this.exclusive(first.projectId, async () => {
+      const record = await this.deps.storage.evidence.get(id);
+      if (!record) throw notFound("Nachweis", id);
+      const decoded = decodeSource(record.source);
+      if (decoded.state === "deleted") return toView(record);
+      const file = decoded.state === "payload" ? fileRefOf(decoded.payload) : undefined;
+      const kind: EvidenceKind = decoded.state === "payload" ? decoded.payload.kind : "note";
+      const updated = await this.deps.storage.evidence.update(id, { claim: "", coverage: "", limits: "", source: encodePayload({ version: 1, kind, deleted: true }) });
+      if (file) await this.dropFileIfUnused(record.projectId, file.sha256);
+      return toView(updated);
+    });
   }
 
   /** Löschen des Projekts: Dateiordner weg, alle Nachweise als gelöscht markiert. Haken für den Projekt-Löschpfad (gibt es noch nicht). */
@@ -292,7 +305,11 @@ export class EvidenceStore {
       const target = join(dir, sha256);
       const existing = await stat(target).then((s) => s.size, () => undefined);
       if (existing === undefined) {
-        const used = await this.projectBytes(projectId);
+        let used = await this.projectBytes(projectId);
+        if (used + bytes.length > this.maxProject) {
+          await this.sweepOrphans(projectId);
+          used = await this.projectBytes(projectId);
+        }
         if (used + bytes.length > this.maxProject) throw this.tooLarge(`Das Projekt hat sein Limit für Nachweis-Dateien erreicht (${this.maxProject} Bytes)`);
         await mkdir(dir, { recursive: true });
         const temp = join(dir, `.tmp-${randomBytes(6).toString("hex")}`);
@@ -306,6 +323,63 @@ export class EvidenceStore {
       }
       return { name, sha256, bytes: bytes.length };
     });
+  }
+
+  /**
+   * Entfernt Dateien, auf die kein nicht gelöschter Nachweis verweist, und alte `.tmp-`-Reste, sofern sie älter als die Schonfrist
+   * sind. Läuft nur innerhalb der Projektsperre (ruft selbst kein `exclusive` auf).
+   */
+  private async sweepOrphans(projectId: Id): Promise<number> {
+    const dir = this.dirOf(projectId);
+    let names: string[];
+    try {
+      names = await readdir(dir);
+    } catch {
+      return 0;
+    }
+    const referenced = new Set<string>();
+    for (const record of await this.deps.storage.evidence.list({ projectId })) {
+      const decoded = decodeSource(record.source);
+      const ref = decoded.state === "payload" ? fileRefOf(decoded.payload) : undefined;
+      if (ref) referenced.add(ref.sha256);
+    }
+    const limit = this.deps.now().getTime() - (this.deps.orphanGraceMs ?? EVIDENCE_ORPHAN_GRACE_MS);
+    let removed = 0;
+    for (const name of names) {
+      const orphan = SHA256.test(name) ? !referenced.has(name) : name.startsWith(".tmp-");
+      if (!orphan) continue;
+      const mtime = await stat(join(dir, name)).then((s) => s.mtimeMs, () => undefined);
+      if (mtime === undefined || mtime > limit) continue;
+      await rm(join(dir, name), { force: true });
+      removed += 1;
+    }
+    return removed;
+  }
+
+  /** Räumt unreferenzierte Uploads eines Projekts auf (unter der Projektsperre); Anzahl entfernter Dateien */
+  sweepProjectOrphans(projectId: Id): Promise<number> {
+    this.dirOf(projectId);
+    return this.exclusive(projectId, () => this.sweepOrphans(projectId));
+  }
+
+  /** Räumt alle Projekte mit Dateiordner auf (stündlicher Lauf) */
+  async sweepAll(): Promise<number> {
+    let names: string[];
+    try {
+      names = await readdir(this.root);
+    } catch {
+      return 0;
+    }
+    let removed = 0;
+    for (const name of names) {
+      if (!UUID.test(name)) continue;
+      try {
+        removed += await this.sweepProjectOrphans(name);
+      } catch (error) {
+        this.deps.log.warn("Aufräumen der Nachweis-Dateien fehlgeschlagen", { projectId: name, error: error instanceof Error ? error.message : String(error) });
+      }
+    }
+    return removed;
   }
 
   private tooLarge(message: string): ApiError {

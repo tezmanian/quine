@@ -751,6 +751,9 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   // Audit-Log aufräumen (`audit.retentionDays`): einmal kurz nach dem Start, dann alle 24 Stunden
   const auditRetention = new AuditRetention({ audit, settings, log });
   const runAuditRetention = (): void => void auditRetention.run().catch((error: unknown) => reportError(error, "audit-retention"));
+  // Nie referenzierte Nachweis-Uploads nach Schonfrist aufräumen: stündlich
+  const runEvidenceSweep = (): void => void evidence.sweepAll().catch((error: unknown) => reportError(error, "evidence-sweep"));
+  timers.push(setInterval(runEvidenceSweep, 3_600_000));
   timers.push(setTimeout(runAuditRetention, AUDIT_RETENTION_DELAY_MS), setInterval(runAuditRetention, AUDIT_RETENTION_INTERVAL_MS));
   timers.push(setTimeout(runRunRetention, RUN_RETENTION_DELAY_MS), setInterval(runRunRetention, RUN_RETENTION_INTERVAL_MS));
   for (const t of timers) t.unref();
