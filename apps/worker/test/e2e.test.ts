@@ -151,7 +151,7 @@ describe("Ende-zu-Ende: Aufgabe von der Planung bis zur Prüfung", () => {
     // ---- Planung
     await waitFor(async () => (await statusOf(s, t.id)) === "awaiting-approval", 8000, "Aufgabe wartet auf Freigabe");
     const planRun = (await s.runsOf(t.id))[0] as Run;
-    expect(planRun).toMatchObject({ phase: "plan", status: "succeeded", agent: "fake-agent" });
+    expect(planRun).toMatchObject({ phase: "plan", status: "succeeded", agent: "claude-code" });
 
     // Sandbox: Repo, Branch und Netz aus dem Agent-Plugin (permissionsOf), nichts sonst
     expect(s.sandbox.created).toHaveLength(1);

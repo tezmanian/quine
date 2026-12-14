@@ -1,5 +1,10 @@
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { PluginHost } from "@quine/core";
 import { describe, expect, it } from "vitest";
+import { loadConfig } from "../src/config.js";
 import { ScmRegistry } from "../src/pull-requests.js";
 import { checkRepoConnection } from "../src/repo-check.js";
 
@@ -57,5 +62,29 @@ describe("ScmRegistry.checkRepo mit baseUrl", () => {
   it("http bleibt abgelehnt, auch für localhost; ohne baseUrl-Feld im configSchema zählt die Konfiguration nicht", async () => {
     await expect(registry({ baseUrl: "http://localhost:3000" }).checkRepo("p", "http://localhost:3000/o/r")).rejects.toMatchObject({ code: "invalid_repo_url" });
     await rejected(registry({ baseUrl: "https://git.example.org" }, false), "https://git.example.org/o/r");
+  });
+});
+
+describe("gitlab: Host aus baseUrl (Manifest scm-gitlab), Kurzname", () => {
+  const manifest = JSON.parse(readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "../../../plugins/scm-gitlab/quine-plugin.json"), "utf8")) as { configSchema: unknown };
+  function gitlab(config: Record<string, unknown>): ScmRegistry {
+    const loaded = {
+      manifest: { extensionPoint: "scm", configSchema: manifest.configSchema },
+      instance: { cloneUrl: async () => "https://clone", gitAuth: async () => ({ env: {} }) },
+      config,
+      permissions: { network: [], spawn: [], secrets: [], filesystem: "none" },
+    };
+    return new ScmRegistry({ get: () => loaded } as unknown as PluginHost);
+  }
+
+  it("erlaubt den Host der baseUrl auch für verschachtelte Gruppen, sonst nichts", async () => {
+    const r = gitlab({ baseUrl: "https://gitlab.example.org" });
+    await expect(r.checkRepo("p", "https://gitlab.example.org/gruppe/untergruppe/projekt")).resolves.toBeUndefined();
+    await rejected(r, "https://gitlab.com/gruppe/projekt");
+    await rejected(gitlab({}), "https://gitlab.example.org/gruppe/projekt");
+  });
+
+  it("QUINE_REPO_SCM=gitlab wird zum Plugin @quine/plugin-scm-gitlab", () => {
+    expect(loadConfig({ QUINE_REPO_SCM: "gitlab", QUINE_DATA_DIR: mkdtempSync(join(tmpdir(), "quine-cfg-")) }).config.quineRepoScm).toBe("@quine/plugin-scm-gitlab");
   });
 });
