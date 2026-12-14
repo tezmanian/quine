@@ -56,14 +56,14 @@ describe("capabilities", () => {
 });
 
 describe("createIssue", () => {
-  it("Labels (ohne quine:*), Meilenstein nach Titel, Typ", async () => {
+  it("Labels (quine:* nur vorschlag), Meilenstein nach Titel, Typ", async () => {
     server.use(
       http.get(`${P}/milestones`, rec(ok([{ id: 77, iid: 2, title: "v1" }]))),
       http.post(`${P}/issues`, rec(ok({ iid: 9, web_url: `${BASE}/acme/widgets/-/issues/9` }, 201))),
     );
-    const res = await provider().createIssue("acme/widgets", { title: " Neu ", body: "Text", labels: ["bug", "quine:plan", "bug", ""], milestone: "v1", type: "Task" });
+    const res = await provider().createIssue("acme/widgets", { title: " Neu ", body: "Text", labels: ["bug", "quine:vorschlag", "quine:plan", "bug", ""], milestone: "v1", type: "Task" });
     expect(res).toEqual({ externalId: "acme/widgets#9", url: `${BASE}/acme/widgets/-/issues/9` });
-    expect(seen.at(-1)?.body).toEqual({ title: "Neu", description: "Text", labels: "bug", milestone_id: 77, issue_type: "task" });
+    expect(seen.at(-1)?.body).toEqual({ title: "Neu", description: "Text", labels: "bug,quine:vorschlag", milestone_id: 77, issue_type: "task" });
   });
   it("Meilenstein nach iid; unbekannter nennt die aktiven", async () => {
     server.use(http.get(`${P}/milestones`, rec(ok([{ id: 77, iid: 2, title: "v1" }]))), http.post(`${P}/issues`, rec(ok({ iid: 9, web_url: `${BASE}/x` }, 201))));

@@ -54,17 +54,17 @@ describe("capabilities", () => {
 });
 
 describe("createIssue", () => {
-  it("Labels anlegen/finden (ohne quine:*), Meilenstein nach Titel, Typ ignoriert", async () => {
+  it("Labels anlegen/finden (quine:* nur vorschlag), Meilenstein nach Titel, Typ ignoriert", async () => {
     server.use(
       http.get(`${R}/labels`, rec(ok([{ id: 1, name: "bug" }]))),
       http.post(`${R}/labels`, rec(ok({ id: 2 }, 201))),
       http.get(`${R}/milestones`, rec(ok([{ id: 7, title: "v1" }]))),
       http.post(`${R}/issues`, rec(ok({ number: 9, html_url: `${BASE}/acme/widgets/issues/9` }, 201))),
     );
-    const res = await provider().createIssue("acme/widgets", { title: " Neu ", body: "Text", labels: ["bug", "neu", "quine:plan", "bug"], milestone: "v1", type: "Task" });
+    const res = await provider().createIssue("acme/widgets", { title: " Neu ", body: "Text", labels: ["bug", "neu", "quine:vorschlag", "quine:plan", "bug"], milestone: "v1", type: "Task" });
     expect(res).toEqual({ externalId: "acme/widgets#9", url: `${BASE}/acme/widgets/issues/9` });
-    expect(seen.filter((s) => s.method === "POST" && s.path === "/labels")).toHaveLength(1);
-    expect(seen.at(-1)).toEqual({ method: "POST", path: "/issues", body: { title: "Neu", body: "Text", labels: [1, 2], milestone: 7 } });
+    expect(seen.filter((s) => s.method === "POST" && s.path === "/labels")).toHaveLength(2);
+    expect(seen.at(-1)).toEqual({ method: "POST", path: "/issues", body: { title: "Neu", body: "Text", labels: [1, 2, 2], milestone: 7 } });
   });
   it("Meilenstein nach Id; unbekannter nennt die offenen", async () => {
     server.use(http.get(`${R}/milestones`, rec(ok([{ id: 7, title: "v1" }]))), http.post(`${R}/issues`, rec(ok({ number: 9, html_url: `${BASE}/x` }, 201))));

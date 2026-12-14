@@ -8,6 +8,8 @@ export const TOKEN_SECRET = "GITLAB_TOKEN";
 export const STATUS_PREFIX = "quine:";
 /** Schalter-Label „Aufgabe pausieren“: kein Status-Label, `setStatus` lässt es stehen. */
 export const PAUSE_LABEL = "quine:pause";
+/** Vom Server ausdrücklich erlaubtes Label für Folge-Tickets (Spiegel von `FOLLOW_UP_LABEL`); alle anderen `quine:*` verwirft das Plugin zusätzlich zum Server. */
+const FOLLOW_UP_LABEL = "quine:vorschlag";
 const MAX_LIST = 1000;
 const MAX_NAME = 100;
 const MAX_TITLE = 255;
@@ -337,12 +339,12 @@ export class GitLabIssuesProvider implements TrackerProvider {
     return found;
   }
 
-  /** Legt ein Issue an. Labels legt GitLab selbst an (Labels `quine:*` nie, Namen ohne Komma); Typ: `issue`, `incident` oder `task`. */
+  /** Legt ein Issue an. Labels legt GitLab selbst an (Labels `quine:*` nie, außer `quine:vorschlag`; Namen ohne Komma); Typ: `issue`, `incident` oder `task`. */
   async createIssue(project: string, input: GitLabCreateIssueInput): Promise<{ externalId: string; url: string }> {
     const ref = parseProject(project);
     const title = input.title.trim();
     if (title === "") throw new TrackerError("title darf nicht leer sein");
-    const labels = [...new Set((input.labels ?? []).map((l) => l.trim()).filter((l) => l !== "" && !l.startsWith(STATUS_PREFIX)))];
+    const labels = [...new Set((input.labels ?? []).map((l) => l.trim()).filter((l) => l !== "" && (!l.startsWith(STATUS_PREFIX) || l === FOLLOW_UP_LABEL)))];
     for (const name of labels) {
       if (name.length > MAX_NAME) throw new TrackerError(`GitLab: Label-Name ist zu lang (höchstens ${MAX_NAME} Zeichen)`);
       if (name.includes(",")) throw new TrackerError("GitLab: Label-Namen dürfen kein Komma enthalten");

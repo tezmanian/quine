@@ -8,6 +8,8 @@ export const TOKEN_SECRET = "GITEA_TOKEN";
 export const STATUS_PREFIX = "quine:";
 /** Schalter-Label „Aufgabe pausieren“: kein Status-Label, `setStatus` lässt es stehen. */
 export const PAUSE_LABEL = "quine:pause";
+/** Vom Server ausdrücklich erlaubtes Label für Folge-Tickets (Spiegel von `FOLLOW_UP_LABEL`); alle anderen `quine:*` verwirft das Plugin zusätzlich zum Server. */
+const FOLLOW_UP_LABEL = "quine:vorschlag";
 const LABEL_COLOR = "#5319e7";
 const MAX_ISSUES = 1000;
 const MAX_LIST = 1000;
@@ -309,12 +311,12 @@ export class GiteaIssuesProvider implements TrackerProvider {
     return found.id;
   }
 
-  /** Legt ein Issue an. Labels werden bei Bedarf im Repo angelegt (Labels `quine:*` nie); eine Typ-Angabe wird ignoriert, Gitea hat keine Issue Types. */
+  /** Legt ein Issue an. Labels werden bei Bedarf im Repo angelegt (Labels `quine:*` nie, außer `quine:vorschlag`); eine Typ-Angabe wird ignoriert, Gitea hat keine Issue Types. */
   async createIssue(project: string, input: GiteaCreateIssueInput): Promise<{ externalId: string; url: string }> {
     const ref = parseProject(project);
     const title = input.title.trim();
     if (title === "") throw new TrackerError("title darf nicht leer sein");
-    const names = [...new Set((input.labels ?? []).map((l) => l.trim()).filter((l) => l !== "" && !l.startsWith(STATUS_PREFIX)))];
+    const names = [...new Set((input.labels ?? []).map((l) => l.trim()).filter((l) => l !== "" && (!l.startsWith(STATUS_PREFIX) || l === FOLLOW_UP_LABEL)))];
     for (const name of names) if (name.length > MAX_NAME) throw new TrackerError(`Gitea: Label-Name ist zu lang (höchstens ${MAX_NAME} Zeichen)`);
     return this.client.call("Issue anlegen", async (signal) => {
       const labels: number[] = [];
