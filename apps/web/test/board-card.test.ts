@@ -151,3 +151,21 @@ describe("statusChipText bei PR-Gruppen (Entscheidung 0039)", () => {
     expect(statusChipText(tDe, { status: "in-review", pullRequest: pr })).toBe("PR #1");
   });
 });
+
+describe("Chip-Zeilen der Board-Karte", () => {
+  it("brechen um, statt abzuschneiden", async () => {
+    const { CARD_CHIP_ROW_CLASS, CARD_HEAD_CLASS } = await import("@/lib/board-card");
+    for (const c of [CARD_CHIP_ROW_CLASS, CARD_HEAD_CLASS]) {
+      expect(c.split(" ")).toContain("flex-wrap");
+      expect(c).not.toMatch(/nowrap/);
+    }
+  });
+  it("Board-Seite nutzt die Klassen und gibt dem Status-Chip den vollen Text als title", async () => {
+    const { readFileSync } = await import("node:fs");
+    const src = readFileSync(new URL("../src/app/(app)/board/page.tsx", import.meta.url), "utf8");
+    expect(src).toContain("className={CARD_CHIP_ROW_CLASS}");
+    expect(src).toContain("className={CARD_HEAD_CLASS}");
+    expect(src).toMatch(/data-testid="task-status-chip"/);
+    expect(src).toMatch(/title=\{statusChipText\(t, task, blocked\)\}/);
+  });
+});
