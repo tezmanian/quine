@@ -9,6 +9,14 @@ export class TrackerError extends Error {
   }
 }
 
+/** Die Funktion gibt es bei diesem Projekt nicht: kein Fehler der Anfrage, die Funktion ist aus (der Server erkennt sie am Namen). */
+export class UnsupportedError extends TrackerError {
+  constructor(message: string, status?: number) {
+    super(message, status);
+    this.name = "UnsupportedError";
+  }
+}
+
 export interface ProjectRef {
   /** Voller Projektpfad `gruppe/untergruppe/projekt` (mindestens zwei Segmente) */
   path: string;
@@ -68,4 +76,11 @@ export function parseBlockedBy(body: string): number[] {
     }
   }
   return out.slice(0, MAX_BLOCKED_BY);
+}
+
+/** Hängt die Zeile `Blocked by: #n` an den Ticket-Text (nach einer Leerzeile, ohne den Text sonst zu ändern). */
+export function appendBlockedBy(body: string, number: number): string {
+  const line = `Blocked by: #${number}`;
+  const trimmed = body.replace(/\s+$/, "");
+  return trimmed === "" ? line : `${trimmed}\n\n${line}`;
 }

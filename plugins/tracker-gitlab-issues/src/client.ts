@@ -227,7 +227,7 @@ export class GitLabClient {
 
   private isOwn(error: unknown): boolean {
     const probe = this.deps.makeError("probe");
-    return error instanceof Error && error.constructor === probe.constructor;
+    return error instanceof Error && error instanceof (probe.constructor as new (...args: never[]) => Error);
   }
 
   private describe(failure: HttpFailure, action: string, token: string): Error {

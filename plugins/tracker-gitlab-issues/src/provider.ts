@@ -1,6 +1,6 @@
 import type { IsoDate, Logger, TaskStatus, TrackerBlocker, TrackerComment, TrackerIssue, TrackerLabelEvent, TrackerProvider } from "@quine/plugin-sdk";
 import { GitLabClient } from "./client.js";
-import { TrackerError, formatExternalId, parseBlockedBy, parseExternalId, parseProject, type IssueRef, type ProjectRef } from "./ref.js";
+import { TrackerError, appendBlockedBy, formatExternalId, parseBlockedBy, parseExternalId, parseProject, type IssueRef, type ProjectRef } from "./ref.js";
 
 export { scrub } from "./client.js";
 
@@ -9,12 +9,39 @@ export const STATUS_PREFIX = "quine:";
 /** Schalter-Label „Aufgabe pausieren“: kein Status-Label, `setStatus` lässt es stehen. */
 export const PAUSE_LABEL = "quine:pause";
 const MAX_LIST = 1000;
+const MAX_NAME = 100;
+const MAX_TITLE = 255;
+/** Issue-Typen, die GitLab per REST kennt. */
+const ISSUE_TYPES = ["incident", "issue", "task"] as const;
 const RIGHTS = "Scope api (Rolle Reporter oder höher im Projekt)";
 
 /** Unsichtbare Markierung am Ende des PR-Link-Kommentars (die Aufgabe ist im Aufruf von `link` nicht bekannt). */
 export const LINK_MARKER = "<!-- quine:pr -->";
 
 const LOGIN = /^[A-Za-z0-9_](?:[A-Za-z0-9_.-]{0,253}[A-Za-z0-9_])?$/;
+
+/** Fähigkeiten eines Projekts für die Zusatzmethoden (spiegelt `TrackerCapabilities` aus `apps/server/src/tracker-extensions.ts`). */
+export interface GitLabCapabilities {
+  createIssue: boolean;
+  subIssues: boolean;
+  blockers: boolean;
+  issueTypes: boolean;
+  nativeStatus: boolean;
+}
+
+export interface GitLabCreateIssueInput {
+  title: string;
+  body: string;
+  labels?: readonly string[];
+  /** Titel oder `iid` eines aktiven Meilensteins */
+  milestone?: string;
+  /** `issue`, `incident` oder `task` */
+  type?: string;
+}
+
+export interface GitLabNamedItem {
+  name: string;
+}
 
 export interface GitLabIssuesDeps {
   secrets: (name: string) => Promise<string | undefined>;
@@ -75,6 +102,7 @@ interface IssueData {
   updated_at: string;
   state?: string;
   issue_type?: string;
+  milestone?: { title?: string | null } | null;
   references?: { full?: string } | null;
 }
 
@@ -275,6 +303,140 @@ export class GitLabIssuesProvider implements TrackerProvider {
       if (close) body["state_event"] = "close";
       if (Object.keys(body).length === 0) return;
       await this.client.json("PUT", this.issuePath(ref), { body, signal });
+    });
+  }
+
+  /**
+   * Was dieses Projekt kann (Zusatzmethoden, siehe `apps/server/src/tracker-extensions.ts`). Probe: `GET /projects/:id`; sind Issues im
+   * Projekt aus (`issues_enabled: false` oder `issues_access_level: disabled`), ist alles `false`. Issue-Typen gibt es immer (`issue`,
+   * `incident`, `task`). Blocker gehen über Issue-Links oder, als Rückfall, die Zeile `Blocked by:` im Text. Sub-Issues und Status gibt es
+   * nur über GraphQL bzw. in Premium/Ultimate und sind hier nicht umgesetzt (`false`). Fehler der Probe (401/403/404) werden weitergereicht.
+   */
+  async capabilities(project: string): Promise<GitLabCapabilities> {
+    const ref = parseProject(project);
+    return this.client.call("Fähigkeiten prüfen", async (signal) => {
+      const data = (await this.client.get<{ issues_enabled?: boolean; issues_access_level?: string }>(this.projectPath(ref), undefined, signal)).data;
+      if (data?.issues_enabled === false || data?.issues_access_level === "disabled") return { createIssue: false, subIssues: false, blockers: false, issueTypes: false, nativeStatus: false };
+      return { createIssue: true, subIssues: false, blockers: true, issueTypes: true, nativeStatus: false };
+    });
+  }
+
+  /** Aktiven Meilenstein über Titel oder `iid` auflösen. */
+  private async resolveMilestone(ref: ProjectRef, wanted: string, signal: AbortSignal): Promise<number> {
+    const items = await this.client.paginate<{ id: number; iid: number; title: string }>(`${this.projectPath(ref)}/milestones`, { state: "active" }, { maxItems: MAX_LIST, signal });
+    const text = wanted.trim();
+    const found = items.find((m) => m.title === text) ?? (/^[1-9][0-9]{0,9}$/.test(text) ? items.find((m) => m.iid === Number(text)) : undefined);
+    if (found === undefined) throw new TrackerError(`GitLab: Meilenstein „${text.slice(0, MAX_NAME)}“ nicht gefunden (aktive Meilensteine: ${items.map((m) => m.title).slice(0, 20).join(", ") || "keine"})`);
+    return found.id;
+  }
+
+  private pickType(wanted: string): string {
+    const w = wanted.trim().toLowerCase();
+    const found = ISSUE_TYPES.find((t) => t === w);
+    if (found === undefined) throw new TrackerError(`GitLab: Issue-Typ „${wanted.trim().slice(0, MAX_NAME)}“ ist unbekannt (gültig: ${ISSUE_TYPES.join(", ")})`);
+    return found;
+  }
+
+  /** Legt ein Issue an. Labels legt GitLab selbst an (Labels `quine:*` nie, Namen ohne Komma); Typ: `issue`, `incident` oder `task`. */
+  async createIssue(project: string, input: GitLabCreateIssueInput): Promise<{ externalId: string; url: string }> {
+    const ref = parseProject(project);
+    const title = input.title.trim();
+    if (title === "") throw new TrackerError("title darf nicht leer sein");
+    const labels = [...new Set((input.labels ?? []).map((l) => l.trim()).filter((l) => l !== "" && !l.startsWith(STATUS_PREFIX)))];
+    for (const name of labels) {
+      if (name.length > MAX_NAME) throw new TrackerError(`GitLab: Label-Name ist zu lang (höchstens ${MAX_NAME} Zeichen)`);
+      if (name.includes(",")) throw new TrackerError("GitLab: Label-Namen dürfen kein Komma enthalten");
+    }
+    const type = input.type === undefined || input.type.trim() === "" ? undefined : this.pickType(input.type);
+    return this.client.call("Issue anlegen", async (signal) => {
+      const milestone = input.milestone === undefined || input.milestone.trim() === "" ? undefined : await this.resolveMilestone(ref, input.milestone, signal);
+      const res = await this.client.json<{ iid?: unknown; web_url?: unknown }>("POST", `${this.projectPath(ref)}/issues`, {
+        body: {
+          title: title.slice(0, MAX_TITLE),
+          description: input.body,
+          ...(labels.length > 0 ? { labels: labels.join(",") } : {}),
+          ...(milestone !== undefined ? { milestone_id: milestone } : {}),
+          ...(type !== undefined ? { issue_type: type } : {}),
+        },
+        signal,
+      });
+      const data = res.data;
+      if (typeof data?.iid !== "number" || typeof data.web_url !== "string") throw new TrackerError("GitLab: Issue anlegen: Antwort ohne Nummer oder Adresse");
+      return { externalId: formatExternalId(ref, data.iid), url: data.web_url };
+    });
+  }
+
+  /**
+   * Trägt `blockerExternalId` als Blocker von `externalId` ein (Issue-Link `is_blocked_by`, auch über Projekte hinweg). Fehlt die Link-API
+   * (403/404/405/501 oder die Antwort, der Typ gehöre nicht zur Stufe) oder legt GitLab Free nur einen anderen Link-Typ an, wird die Zeile
+   * `Blocked by: #n` an die Beschreibung angehängt (nur Blocker desselben Projekts; ohne Doppelung). Ein vorhandener Link (409) ist kein Fehler.
+   */
+  async addBlocker(externalId: string, blockerExternalId: string): Promise<void> {
+    const ref = parseExternalId(externalId);
+    const blocker = parseExternalId(blockerExternalId);
+    const same = blocker.path === ref.path;
+    if (same && ref.number === blocker.number) throw new TrackerError("GitLab: Ein Ticket kann sich nicht selbst blockieren");
+    await this.client.call("Blocker eintragen", async (signal) => {
+      try {
+        const res = await this.client.json<{ link_type?: unknown }>("POST", `${this.issuePath(ref)}/links`, {
+          body: { target_project_id: blocker.path, target_issue_iid: blocker.number, link_type: "is_blocked_by" },
+          signal,
+        });
+        // Free kennt nur „relates_to“; ein Link anderen Typs ist kein Blocker.
+        if (res.data?.link_type === undefined || res.data.link_type === "is_blocked_by") return;
+      } catch (error) {
+        const status = statusOf(error);
+        if (status === 409) return;
+        const message = (error as { apiMessage?: unknown }).apiMessage;
+        const tier = (status === 400 || status === 402 || status === 422) && typeof message === "string" && /licen[cs]e|tier|premium|ultimate|link_type/i.test(message);
+        if (!tier && (status === undefined || !NO_LINKS.has(status))) throw error;
+      }
+      if (!same) throw new TrackerError("GitLab: Blocker eintragen: Issue-Links sind in dieser Instanz nicht verfügbar, der Rückfall im Ticket-Text gilt nur für Tickets desselben Projekts");
+      // Der Blocker muss es geben (404 beim Eintragen kann auch ein fehlendes Ticket meinen).
+      await this.client.get<IssueData>(this.issuePath(blocker), undefined, signal);
+      const issue = (await this.client.get<IssueData>(this.issuePath(ref), undefined, signal)).data;
+      const text = issue.description ?? "";
+      if (parseBlockedBy(text).includes(blocker.number)) return;
+      await this.client.json("PUT", this.issuePath(ref), { body: { description: appendBlockedBy(text, blocker.number) }, signal });
+    });
+  }
+
+  /** Die Issue-Typen, die GitLab per REST kennt (fest). */
+  async listIssueTypes(project: string): Promise<GitLabNamedItem[]> {
+    parseProject(project);
+    return ISSUE_TYPES.map((name) => ({ name }));
+  }
+
+  /** Setzt den Issue-Typ (Name ohne Beachtung der Schreibweise); ein unbekannter Name wirft mit der Liste der gültigen. */
+  async setIssueType(externalId: string, name: string): Promise<void> {
+    const ref = parseExternalId(externalId);
+    const type = this.pickType(name);
+    await this.client.call("Issue-Typ setzen", async (signal) => {
+      await this.client.json("PUT", this.issuePath(ref), { body: { issue_type: type }, signal });
+    });
+  }
+
+  /** Aktueller Typ des Tickets (`null`, wenn die Antwort keinen nennt). */
+  async getIssueType(externalId: string): Promise<string | null> {
+    const ref = parseExternalId(externalId);
+    return this.client.call("Issue-Typ lesen", async (signal) => {
+      const issue = (await this.client.get<IssueData>(this.issuePath(ref), undefined, signal)).data;
+      return typeof issue.issue_type === "string" && issue.issue_type !== "" ? issue.issue_type : null;
+    });
+  }
+
+  /** Titel des Meilensteins eines Issues, oder `undefined` (kein Meilenstein, Issue unbekannt). */
+  async getMilestone(externalId: string): Promise<string | undefined> {
+    const ref = parseExternalId(externalId);
+    return this.client.call("Meilenstein lesen", async (signal) => {
+      try {
+        const issue = (await this.client.get<IssueData>(this.issuePath(ref), undefined, signal)).data;
+        const title = issue.milestone?.title;
+        return typeof title === "string" && title !== "" ? title : undefined;
+      } catch (error) {
+        if (statusOf(error) === 404) return undefined;
+        throw error;
+      }
     });
   }
 }
