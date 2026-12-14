@@ -43,6 +43,7 @@
     "savedWorkers": "Gespeichert. Die Worker übernehmen die Werte ohne Neustart.",
     "unknownSetting": "Unbekannte Einstellung",
     "projectMissing": "Projekt fehlt",
+    "pluginMissing": "Plugin fehlt",
     "resetDone": "Zurückgesetzt",
     "projectPaused": "Projekt pausiert",
     "projectResumed": "Projekt fortgesetzt",

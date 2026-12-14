@@ -253,6 +253,10 @@
         "title": "Branches",
         "description": "Wie Quine die Branches seiner Pull Requests benennt (Vorlage mit LiquidJS)."
       },
+      "plugins": {
+        "title": "Plugin-Verwaltung",
+        "description": "Verbindungstest für die Plugins zu Gitea und GitLab in der Plugin-Verwaltung (Entscheidung 0041, Baustein E). Standard: aus."
+      },
       "quality": {
         "title": "Qualitäts-Scorecard",
         "description": "Zusätzliche Prüfungen je Pull Request (Abdeckung, Warnungen, Bundle-Größe, Abhängigkeiten, Doku) mit Ampel am PR und Gesundheitswert je Projekt. Standard: aus. Stufe block sperrt den Auto-Merge."
@@ -619,6 +623,10 @@
     "mcp_write": {
       "label": "MCP: schreibende Werkzeuge erlauben",
       "description": "An: MCP-Werkzeuge dürfen auch ändern (Aufgaben pausieren, abbrechen, archivieren, Pläne freigeben oder ablehnen, Projekteinstellungen setzen), nicht nur lesen; nie Merge und Push. Es gelten die Rechte des Benutzers und die Höchstrolle des Tokens. Aus (Standard): nur lesen."
+    },
+    "pluginConnectionTest_enabled": {
+      "label": "Verbindungstest für Plugins zulassen",
+      "description": "An: In der Plugin-Verwaltung lässt sich für die Plugins zu Gitea und GitLab die Verbindung testen. Der Server fragt dann nur lesend (GET) die eingestellte baseUrl an: Erreichbarkeit, Version, Token und Rechte, mit Zeitlimit von 10 Sekunden. Die Antwort enthält nie Zugangsdaten. Aus (Standard): der Test läuft nicht."
     },
     "scm_branchTemplate": {
       "label": "Vorlage für Branch-Namen",

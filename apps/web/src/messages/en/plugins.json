@@ -81,6 +81,49 @@
         "configure": "Configuration saved",
         "firstAdmin": "First admin created"
       }
+    },
+    "check": {
+      "title": "Test connection",
+      "intro": "The server only reads from the configured baseUrl: reachability, version, token and permissions. The test never shows the token. Switch it on with the setting “Allow connection test for plugins” (default: off).",
+      "button": "Test connection",
+      "running": "Testing …",
+      "notConfigured": "Not set up yet: baseUrl is missing (set it in plugins.json) or the secret is not set.",
+      "rights": "Minimum token permissions: Gitea read:repository and write:repository (SCM) or read:issue and write:issue (tracker); GitLab scope api. Write permissions cannot be checked read-only; a missing one only shows in use.",
+      "ciWarning": "CI warning: CI already starts when Quine pushes (branches quine/* and quine-wip/*, not protected). Release CI secrets (secrets, variables) only for protected branches, never for all branches, and restrict on: push of the workflows to main. Quine cannot check this.",
+      "version": "Version: {version}",
+      "user": "User: {user}",
+      "result": {
+        "ok": "Passed",
+        "failed": "Failed"
+      },
+      "part": {
+        "reachable": "Reachability",
+        "version": "Version",
+        "token": "Token",
+        "rights": "Permissions"
+      },
+      "status": {
+        "ok": "OK",
+        "failed": "error",
+        "unknown": "cannot be checked",
+        "skipped": "not checked"
+      },
+      "code": {
+        "ok": "Connection OK",
+        "disabled": "The connection test is switched off (setting “Allow connection test for plugins”).",
+        "forbidden": "The token lacks permission.",
+        "insufficient_scope": "The token lacks a permission (see minimum permissions).",
+        "invalid_url": "baseUrl is invalid (https, no credentials; http only for localhost).",
+        "not_configured": "baseUrl is missing in the plugin configuration.",
+        "not_found": "There is no matching API at this address (check baseUrl).",
+        "redirect": "The instance redirects; redirects are not followed (check baseUrl).",
+        "secret_missing": "The secret with the token is not set.",
+        "timeout": "The instance did not answer in time.",
+        "tls_error": "The TLS certificate of the instance is not accepted (own CA: caFile).",
+        "unauthorized": "The token is invalid or expired.",
+        "unreachable": "The instance is not reachable.",
+        "unsupported_plugin": "There is no connection test for this plugin."
+      }
     }
   }
 }

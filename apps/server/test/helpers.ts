@@ -294,6 +294,9 @@ export interface SetupOptions {
   scmWithBaseCompare?: boolean;
   /** Anderes Git für den Verbindungstest der Repos (`POST /projects/:id/repos/check`) */
   repoCheckGit?: import("../src/repo-check.js").GitRunner;
+  /** Andere `fetch`-Funktion und Zeitlimit für den Verbindungstest der Plugins (`POST /api/plugins/<name>/check`) */
+  pluginCheckFetch?: typeof fetch;
+  pluginCheckTimeoutMs?: number;
   /** Das Fake-SCM hat `listReviewFeedback` */
   scmWithReviews?: boolean;
   /** Mit `scmWithChecks`: aber ohne `rerunFailedChecks` */
@@ -360,6 +363,8 @@ export async function setup(options: SetupOptions = {}): Promise<Harness> {
     ...(options.settingsRegistry ? { settingsRegistry: options.settingsRegistry } : {}),
     seedProjectDefaults: options.seedProjectDefaults ?? false,
     ...(options.repoCheckGit ? { repoCheckGit: options.repoCheckGit } : {}),
+    ...(options.pluginCheckFetch ? { pluginCheckFetch: options.pluginCheckFetch } : {}),
+    ...(options.pluginCheckTimeoutMs ? { pluginCheckTimeoutMs: options.pluginCheckTimeoutMs } : {}),
   });
   started.push(quine);
   const events: FactoryEvent[] = [];
