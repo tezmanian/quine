@@ -373,6 +373,7 @@ export interface StringSettingDef extends SettingDefBase {
   maxLength: number;
   format?:
     | "glob-list"
+    | "https-url"
     | "liquid-template"
     | "model-name"
     | "path-list"

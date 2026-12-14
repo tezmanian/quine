@@ -27,3 +27,4 @@ board
 mcp
 scm
 plugins
+auth-oidc

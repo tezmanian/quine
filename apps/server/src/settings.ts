@@ -62,6 +62,7 @@ export interface BoolSettingDef extends BaseDef {
 /** Formate von Text-Einstellungen: ein Wert je Zeile, alphabetisch (Spiegel: `apps/web/src/lib/types.ts`, `settings-form.ts`). */
 export type StringFormat =
   | "glob-list"
+  | "https-url"
   | "liquid-template"
   | "model-name"
   | "path-list"
@@ -76,6 +77,7 @@ export type StringFormat =
 /** Prüffunktion je Format: Grund der Ablehnung oder `null`. Neues Format = ein Eintrag hier (alphabetisch) und eine Zeile in `StringFormat`. */
 export const FORMAT_VALIDATORS: Record<StringFormat, (value: string) => string | null> = {
   "glob-list": validateArtifactGlobs,
+  "https-url": validateHttpsUrl,
   "liquid-template": (value) => validateTemplate(value, SAMPLE_BRANCH_VARS as unknown as Record<string, unknown>),
   "model-name": validateModelName,
   "path-list": validatePathList,
@@ -211,6 +213,12 @@ export const SECTIONS: readonly SettingsSectionDef[] = [
     id: "plugins",
     title: "Plugin-Verwaltung",
     description: "Verbindungstest für die Plugins zu Gitea und GitLab in der Plugin-Verwaltung (Entscheidung 0041, Baustein E). Standard: aus.",
+  },
+  {
+    id: "auth-oidc",
+    title: "Anmeldung über OIDC",
+    description:
+      "Einmalige Anmeldung über einen OIDC-Anbieter (Entscheidung 0044). Standard: aus. OIDC_CLIENT_ID und OIDC_CLIENT_SECRET stehen nur in der .env oder im Tresor, nie hier.",
   },
 ];
 
@@ -447,6 +455,27 @@ export function validatePreviewRoutes(value: string): string | null {
   return count > MAX_PREVIEW_ROUTE_LINES ? `Höchstens ${MAX_PREVIEW_ROUTE_LINES} Zeilen` : null;
 }
 
+/**
+ * https-URL (leer = aus): https immer, http nur für Loopback (`localhost`, `127.0.0.1`, `[::1]`, Host exakt verglichen).
+ * Keine Zugangsdaten, kein Query, kein Fragment. Der Wert wird nur geprüft, nie normalisiert (der Issuer wird exakt verglichen).
+ */
+export function validateHttpsUrl(value: string): string | null {
+  if (value === "") return null;
+  if (/\s/.test(value)) return "Die URL darf keine Leerzeichen enthalten";
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return "keine gültige absolute URL (z. B. https://id.example.org/realms/quine)";
+  }
+  if (url.protocol !== "https:" && url.protocol !== "http:") return "Nur https ist erlaubt (http nur für localhost, 127.0.0.1 und [::1])";
+  if (url.protocol === "http:" && !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)) return "http ist nur für localhost, 127.0.0.1 und [::1] erlaubt; sonst https verwenden";
+  if (url.username !== "" || url.password !== "" || value.includes("@")) return "Die URL darf keine Zugangsdaten enthalten";
+  if (url.search !== "" || value.includes("?")) return "Die URL darf keinen Query-Teil (?) enthalten";
+  if (url.hash !== "" || value.includes("#")) return "Die URL darf kein Fragment (#) enthalten";
+  return null;
+}
+
 /** Name eines Tresor-Eintrags (leer = keiner) */
 export function validateSecretName(value: string): string | null {
   if (value === "") return null;
@@ -490,6 +519,18 @@ export const MAX_CONCURRENCY = 8;
 /** Standard der Kapazität eines Workers ohne UI-Wert, Umgebung und Datei */
 export const DEFAULT_WORKER_CONCURRENCY = 1;
 export const MIN_TIMEOUT_MS = 60_000;
+
+const NOT_YET_OIDC = "Wirkt erst mit dem Plugin auth-oidc (Entscheidung 0044, Baustein A).";
+
+/** Claim- oder Scope-Name (global): sichtbare Zeichen ohne Leerzeichen, höchstens 100; `allowEmpty` für den leeren Standard. */
+function oidcNameSetting(key: string, def: string, label: string, description: string, allowEmpty: boolean): StringSettingDef {
+  const base = stringSetting({ key, scope: "global", default: def, maxLength: 100, label, description, section: "auth-oidc", notYetEffective: NOT_YET_OIDC });
+  const schema = base.schema.superRefine((value, ctx) => {
+    if (value === "" ? allowEmpty : /^[\x21-\x7e]+$/.test(value)) return;
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: `${key}: nur sichtbare Zeichen ohne Leerzeichen${allowEmpty ? "" : ", nicht leer"}` });
+  });
+  return { ...base, schema };
+}
 
 /** Das Register. Standardwerte entsprechen denen des Workers (für die Anzeige in der UI). */
 export const REGISTRY: readonly SettingDef[] = [
@@ -1752,6 +1793,40 @@ export const REGISTRY: readonly SettingDef[] = [
       description: "Aus: Aufgaben in diesem Zustand bleiben auf dem Board (nur durch die Kartenzahl begrenzt).",
       section: "board",
     }),
+  ),
+  stringSetting({
+    key: "auth.oidc.issuer",
+    scope: "global",
+    default: "",
+    maxLength: 300,
+    format: "https-url",
+    label: "OIDC-Issuer",
+    description:
+      "Adresse des OIDC-Anbieters (Issuer), z. B. https://id.example.org/realms/quine. Nur https; http nur für localhost, 127.0.0.1 und [::1]. Ohne Query, Fragment und Zugangsdaten. Der Wert wird exakt verglichen (auch ein abschließender /). Leer (Standard): OIDC-Anmeldung aus. Client-ID und Client-Secret stehen nur in der .env oder im Tresor.",
+    section: "auth-oidc",
+    notYetEffective: NOT_YET_OIDC,
+    messages: { string: "auth.oidc.issuer muss ein Text sein" },
+  }),
+  oidcNameSetting(
+    "auth.oidc.usernameClaim",
+    "preferred_username",
+    "OIDC: Claim für den Benutzernamen",
+    "Name des Claims im ID-Token, aus dem der Benutzername stammt. Nur sichtbare Zeichen ohne Leerzeichen. Standard: preferred_username.",
+    false,
+  ),
+  oidcNameSetting(
+    "auth.oidc.groupsClaim",
+    "groups",
+    "OIDC: Claim für die Gruppen",
+    "Name des Claims im ID-Token, der die Gruppen des Benutzers enthält. Nur sichtbare Zeichen ohne Leerzeichen. Standard: groups.",
+    false,
+  ),
+  oidcNameSetting(
+    "auth.oidc.groupsScope",
+    "",
+    "OIDC: Scope für die Gruppen",
+    "Zusätzlicher Scope, den Quine anfordert, damit der Anbieter Gruppen liefert (z. B. groups). Nur sichtbare Zeichen ohne Leerzeichen. Leer (Standard): kein zusätzlicher Scope.",
+    true,
   ),
   stringSetting({
     key: "scm.branchTemplate",
