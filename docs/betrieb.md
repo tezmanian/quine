@@ -286,6 +286,20 @@ Entscheidung 0041, Baustein A. Die Plugins `scm-gitea` und `tracker-gitea-issues
 
 Prüfung gegen eine echte Instanz: `plugins/scm-gitea/README.md` (Abschnitt Tests) und `VERIFIED.md`.
 
+## 6f. GitLab als Code-Hoster
+
+Entscheidung 0041, Baustein B. Das Plugin `scm-gitlab` ist **standardmäßig aus**: ohne `baseUrl` in `plugins.json` ist es nicht eingerichtet (jeder Aufruf meldet es), neue Projekte bleiben bei GitHub. Es funktioniert mit GitLab.com und selbst betriebenen Instanzen (aktuelle Version, Free-Stufe). Abfrage im Takt wie bei GitHub, keine Webhooks. Ein Pull Request ist hier ein Merge Request.
+
+1. **Konto und Token:** Ein eigenes Bot-Konto oder ein Projekt-/Gruppen-Token mit der Rolle **Developer** (oder höher) und dem Scope **`api`** (Merge Requests, Pipelines, Kommentare, Push). Das Token steht als `GITLAB_TOKEN` in `<QUINE_DATA_DIR>/.env` des Servers und des Workers, nie in `plugins.json`.
+2. **Verbindung** in `<QUINE_DATA_DIR>/plugins.json`: `"@quine/plugin-scm-gitlab": { "baseUrl": "https://gitlab.com" }` (oder die eigene Instanz; `baseUrl` ist https, http nur für localhost, ein Pfad ist bei Installation unter einem Unterverzeichnis erlaubt). Optional `"caFile": "/data/ca.pem"` für eine eigene Zertifizierungsstelle (die TLS-Prüfung ist nie abschaltbar). Der Host (samt Port) der `baseUrl` gilt als Netzfreigabe: Der Server akzeptiert `repoUrl` nur auf genau diesem Host (keine Subdomains); nur Admins ändern `plugins.json`. Das weicht wie bei Gitea von der reinen Manifest-Liste aus Entscheidung 0011 ab.
+3. **Sandbox-Allowlist:** Den Host aus `baseUrl` in `QUINE_NETWORK_EXTRA` des Workers eintragen, sonst scheitern Klonen und Push in der Sandbox.
+4. **Projekt:** `scmPlugin` `gitlab` (Kurzname) und `repoUrl` `<baseUrl>/<namespace>/<projekt>`; verschachtelte Gruppen (`<baseUrl>/gruppe/untergruppe/projekt`) sind möglich.
+5. **Review-Konten:** Es zählen nur Beiträge von Mitgliedern des Projekts (auch über Gruppen geerbt) mit mindestens der Rolle Developer; das Plugin liest dafür die Mitglieder-API. Ist sie mit dem Token nicht lesbar, entfallen die Beiträge und es erscheint einmal eine Warnung im Log.
+6. **Pflichthinweis: Pipelines starten beim Push.** GitLab CI läuft schon, wenn Quine einen Branch pusht (`quine/*`, `quine-wip/*`), nicht erst beim Merge Request. Diese Branches sind **nicht geschützt**. CI/CD-Variablen mit Geheimnissen deshalb als **geschützte Variablen** anlegen (nur für geschützte Branches und Tags), nie für alle Branches, und `workflow:rules` bzw. `rules` so setzen, dass die Sicherungs-Branches (Abschnitt 4a) keine Pipeline brauchen. Das Plugin kann das nicht prüfen.
+7. **Grenzen der Free-Stufe:** Keine Review-Urteile (Freigabe/Änderungswunsch) im Review-Feed, alle Beiträge sind Kommentare; der Blocks-Link zwischen Tickets ist in Free nicht verfügbar (Ticketsystem folgt mit Baustein C). Der Merge ist ein Squash-Merge mit Kopf-Prüfung; verlangt das Projekt erfolgreiche Pipelines oder gelöste Diskussionen, meldet das Plugin klar, dass der Merge Request nicht mergebar ist. Die Zusatzmethoden `commitsBehindBase`, `staleness` und `getPullRequestDiff` fehlen (Baustein D).
+
+Prüfung gegen eine echte Instanz steht noch aus: `plugins/scm-gitlab/README.md` und `VERIFIED.md`.
+
 ## 6b. Anmeldung mit eigenen Benutzern (auth-local)
 
 Für Umgebungen ohne GitHub (Entscheidung 0023). Das Plugin hat keine Secrets und wird deshalb nur aktiv, wenn es eingeschaltet ist: in `<QUINE_DATA_DIR>/plugins.json` (oder über die Plugin-Seite der Web-UI)
