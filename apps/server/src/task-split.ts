@@ -1,7 +1,7 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { z } from "zod";
-import type { Id, Logger, Plan, Project, Task } from "@quine/plugin-sdk";
+import type { Id, Logger, Plan, Project, Task, TaskStatus } from "@quine/plugin-sdk";
 import { ApiError } from "./errors.js";
 import { SYSTEM_AUDIT_ACTOR, type AuditInput } from "./audit-log.js";
 import { auditedTrackerExtensions, hasTrackerMethod, sanitizeLine, sanitizeText, type CapabilityCache } from "./tracker-extensions.js";
@@ -233,11 +233,40 @@ export interface SplitView {
   planId: Id;
   approvedBy: string;
   approvedAt: string;
-  parts: { index: number; title: string; dependsOn: number[]; externalId?: string; url?: string }[];
+  /** `taskId`/`status`: Aufgabe zum Teil-Ticket, sobald es übernommen ist (Abgleich über die Ticketnummer von `externalId`) */
+  parts: { index: number; title: string; dependsOn: number[]; externalId?: string; url?: string; taskId?: Id; status?: TaskStatus }[];
+  /** Fortschritt der Teile (nur aus bereits geladenen Aufgaben, keine Tracker-Aufrufe) */
+  progress: SplitProgress;
   /** alle Teil-Tickets angelegt, verknüpft und die Liste kommentiert */
   complete: boolean;
   error?: string;
 }
+
+/** `problem`: abgebrochen, abgelehnt oder fehlgeschlagen; diese zählen zu `open` und zusätzlich zu `problem` */
+export interface SplitProgress {
+  total: number;
+  done: number;
+  active: number;
+  open: number;
+  problem: number;
+}
+
+/** Noch nicht freigegebene Zerlegung (Plan wartet auf Entscheidung): Einzelheiten für die Freigabe in der Web-UI. Nur lesend. */
+export interface PendingSplitView {
+  planId: Id;
+  reason: string;
+  sharedContext?: string;
+  parts: { index: number; title: string; goal: string; scope: string; acceptance: string; files: string[]; dependsOn: number[]; kind?: string }[];
+}
+
+/** Aufgabe zu einem Teil-Ticket (Abgleich über Projekt und Ticketnummer) */
+export type SplitTaskLookup = (externalId: string, projectId: Id) => { id: Id; status: TaskStatus } | undefined;
+
+const ACTIVE_STATES: ReadonlySet<TaskStatus> = new Set(["planning", "awaiting-approval", "approved", "queued", "running", "in-review"]);
+const PROBLEM_STATES: ReadonlySet<TaskStatus> = new Set(["cancelled", "rejected", "failed"]);
+
+/** Ticketnummer am Ende einer `externalId` (`owner/repo#12`, `#12`, `12`) */
+export const ticketNumberOf = (externalId: string): string | undefined => /(\d+)\s*$/.exec(externalId)?.[1];
 
 /** Was der Planer-Job wissen muss (Claim) */
 export interface SplitClaim {
@@ -416,16 +445,44 @@ export class TaskSplits {
   }
 
   /** Sicht der freigegebenen Zerlegung der Aufgabe (die jüngste), sonst `undefined` */
-  async viewOf(taskId: Id): Promise<SplitView | undefined> {
+  async viewOf(taskId: Id, lookup?: SplitTaskLookup): Promise<SplitView | undefined> {
     const entries = Object.entries((await this.load()).plans).filter(([, e]) => e.taskId === taskId && e.approvedBy !== undefined);
     const latest = entries.sort(([, a], [, b]) => (a.approvedAt ?? "").localeCompare(b.approvedAt ?? "")).at(-1);
     if (!latest) return undefined;
     const [planId, e] = latest;
     const parts = e.split.parts.map((p, i) => {
       const child = e.children[String(i + 1)];
-      return { index: i + 1, title: p.title, dependsOn: [...p.dependsOn], ...(child ? { externalId: child.externalId, url: child.url } : {}) };
+      const task = child ? lookup?.(child.externalId, e.projectId) : undefined;
+      return { index: i + 1, title: p.title, dependsOn: [...p.dependsOn], ...(child ? { externalId: child.externalId, url: child.url } : {}), ...(task ? { taskId: task.id, status: task.status } : {}) };
     });
-    return { planId, approvedBy: e.approvedBy as string, approvedAt: e.approvedAt as string, parts, complete: this.isComplete(e), ...(e.error === undefined ? {} : { error: e.error }) };
+    const progress: SplitProgress = { total: parts.length, done: 0, active: 0, open: 0, problem: 0 };
+    for (const p of parts) {
+      if (p.status === "done") progress.done++;
+      else if (p.status !== undefined && ACTIVE_STATES.has(p.status)) progress.active++;
+      else {
+        progress.open++;
+        if (p.status !== undefined && PROBLEM_STATES.has(p.status)) progress.problem++;
+      }
+    }
+    return { planId, approvedBy: e.approvedBy as string, approvedAt: e.approvedAt as string, parts, progress, complete: this.isComplete(e), ...(e.error === undefined ? {} : { error: e.error }) };
+  }
+
+  /** Hat die Aufgabe eine freigegebene Zerlegung? (billig, für die Listenansicht) */
+  async hasApproved(taskId: Id): Promise<boolean> {
+    return Object.values((await this.load()).plans).some((e) => e.taskId === taskId && e.approvedBy !== undefined);
+  }
+
+  /** Die noch nicht freigegebene Zerlegung zum Plan, sonst `undefined` (auch nach Freigabe). Fremdtext ist beim Speichern entschärft. */
+  async pendingOf(planId: Id): Promise<PendingSplitView | undefined> {
+    const e = (await this.load()).plans[planId];
+    if (e === undefined || e.approvedBy !== undefined) return undefined;
+    const split = e.split as unknown as Split;
+    return {
+      planId,
+      reason: split.reason,
+      ...(split.sharedContext ? { sharedContext: split.sharedContext } : {}),
+      parts: split.parts.map((p, i) => ({ index: i + 1, title: p.title, goal: p.goal, scope: p.scope, acceptance: p.acceptance, files: [...p.files], dependsOn: [...p.dependsOn], ...(p.kind === undefined ? {} : { kind: p.kind }) })),
+    };
   }
 
   private isComplete(e: Entry): boolean {

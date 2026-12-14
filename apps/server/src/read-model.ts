@@ -1,4 +1,4 @@
-import type { Id, Project, StorageProvider, Task } from "@quine/plugin-sdk";
+import type { Id, Project, StorageProvider, Task, TaskStatus } from "@quine/plugin-sdk";
 import { archiveOrigin } from "./archive.js";
 import { modelNames, summarize, type RunUsageEntry } from "./run-usage.js";
 import { notFound } from "./errors.js";
@@ -11,6 +11,7 @@ import { isWaitingStatus, waitReasonOf, type AheadTask, type OpenDependency, typ
 import { groupView } from "./pr-groups.js";
 import { headKey } from "./ci-repair.js";
 import { taskView as baseTaskView, taskViews as baseTaskViews } from "./views.js";
+import { ticketNumberOf, type SplitTaskLookup } from "./task-split.js";
 
 /** Antwort von `GET /api/queue` */
 export interface QueueView {
@@ -169,10 +170,28 @@ export function createReadModel(quine: Quine): {
   const withMerge = async (views: Awaited<ReturnType<typeof baseTaskViews>>, detail = false): ReturnType<typeof baseTaskViews> => {
     const external = new Map(views.map((v) => [v.id, v.externalBlockers] as const));
     const reasons = await waitReasons(views, (id) => external.get(id) ?? []);
+    // Teil-Tickets → Aufgaben (Projekt + Ticketnummer), einmal je Anfrage und nur, wenn es eine Zerlegung gibt
+    let byTicket: Map<string, { id: Id; status: TaskStatus }> | undefined;
+    const lookup: SplitTaskLookup = (externalId, projectId) => {
+      const n = ticketNumberOf(externalId);
+      return n === undefined ? undefined : byTicket?.get(`${projectId}#${n}`);
+    };
     for (const view of views) {
       // „zerlegt“ (Entscheidung 0040): Die Aufgabe wartet nicht auf einen Build, sie wird nie gebaut
-      const split = await quine.taskSplits.viewOf(view.id);
+      if (byTicket === undefined && (await quine.taskSplits.hasApproved(view.id))) {
+        byTicket = new Map();
+        for (const t of await storage.tasks.list()) {
+          const n = t.source.externalId === undefined ? undefined : ticketNumberOf(t.source.externalId);
+          if (n !== undefined) byTicket.set(`${t.projectId}#${n}`, { id: t.id, status: t.status });
+        }
+      }
+      const split = await quine.taskSplits.viewOf(view.id, lookup);
       if (split) view.split = split;
+      if (detail && view.status === "awaiting-approval") {
+        const plan = (await storage.plans.list({ taskId: view.id })).at(-1);
+        const pending = plan !== undefined && plan.approval === undefined ? await quine.taskSplits.pendingOf(plan.id) : undefined;
+        if (pending) view.pendingSplit = pending;
+      }
       const splitChild = await quine.taskSplits.childOf(view.id);
       if (splitChild) view.splitChild = splitChild;
       const reason = split ? undefined : reasons.get(view.id);
