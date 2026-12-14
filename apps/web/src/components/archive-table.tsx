@@ -67,7 +67,7 @@ export async function ArchiveTable({ tasks, sort, sortHref, columns = ARCHIVE_CO
         return projectName.get(task.projectId) ?? t("ga.archive.unknownProject");
       case "status":
         return (
-          <span className="rounded-md px-1.5 py-0.5 text-xs font-medium" style={statusChip(task.status)}>
+          <span className="rounded-md px-1.5 py-0.5 text-xs font-medium" style={statusChip(task.status)} title={statusText(task, t)}>
             {statusText(task, t)}
           </span>
         );
