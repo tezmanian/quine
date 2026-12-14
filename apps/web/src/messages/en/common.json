@@ -43,6 +43,7 @@
     "savedWorkers": "Saved. The workers pick up the values without a restart.",
     "unknownSetting": "Unknown setting",
     "projectMissing": "Project is missing",
+    "pluginMissing": "Plugin is missing",
     "resetDone": "Reset",
     "projectPaused": "Project paused",
     "projectResumed": "Project resumed",

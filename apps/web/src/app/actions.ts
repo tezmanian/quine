@@ -21,7 +21,7 @@ import { ServerError, forwardedForOf } from "@/lib/server-client";
 import { AUTH_COOKIE, NEXT_COOKIE, authCookieOptions, callbackUrl, isSecure, nextCookieOptions, packNext, safeNext } from "@/lib/auth";
 import { getAuthState } from "@/lib/auth-mode";
 import { SESSION_COOKIE, SESSION_TTL_MS, checkPassword, createSessionToken } from "@/lib/session";
-import { LOCAL_AUTH_PLUGIN, lacksAdmin, AGENT_FIELDS, AGENT_ROLE_IDS, type AgentField, type AgentRoleId, type RepoCheckResult, type SettingDef, type UserRoleName } from "@/lib/types";
+import { LOCAL_AUTH_PLUGIN, lacksAdmin, AGENT_FIELDS, AGENT_ROLE_IDS, type AgentField, type AgentRoleId, type PluginCheckPart, type PluginCheckResult, type RepoCheckResult, type SettingDef, type UserRoleName } from "@/lib/types";
 import { capabilitiesOf, entriesOf, entryFromForm, fieldVisibility, moveAgent, setEnabled, suggestId, validateAgentForm, valuesFromForm, visibleFields, type AgentFormValues } from "@/lib/agents";
 
 /** Ergebnis einer Aktion für `useActionState`: Meldung des Servers im Klartext, nie ein Token. */
@@ -36,6 +36,8 @@ export interface ActionState {
   oneTimeFor?: string;
   /** Ergebnis des Verbindungstests der Repos (Entscheidung 0039, Baustein C): je Repo Code und gekürzter, maskierter Text */
   repoChecks?: RepoCheckResult[];
+  /** Ergebnis des Verbindungstests eines Plugins (Entscheidung 0041, Baustein E): nur Code, Teilprüfungen, Version und Benutzer */
+  pluginCheck?: Pick<PluginCheckResult, "code" | "ok" | "user" | "version"> & { checks: PluginCheckPart[] };
 }
 
 /** Text in der Sprache der Anfrage. */
@@ -1173,6 +1175,18 @@ export async function checkReposAction(_prev: ActionState | undefined, form: For
   try {
     const { results } = await api.checkProjectRepos(projectId, repoId === "" ? undefined : repoId);
     return { ok: results.every((r) => r.ok), repoChecks: results.map((r) => ({ id: r.id, ok: r.ok, code: r.code, text: r.text })) };
+  } catch (error) {
+    return await fail(error);
+  }
+}
+
+/** Verbindungstest eines Plugins (rein lesend, Server prüft das Recht). Zurück gehen nur Code, Teilprüfungen, Version und Benutzer; nie Rohtexte. */
+export async function checkPluginAction(_prev: ActionState | undefined, form: FormData): Promise<ActionState> {
+  const name = text(form, "plugin");
+  if (name === "") return { ok: false, error: await tr("actions.pluginMissing") };
+  try {
+    const r = await api.checkPlugin(name);
+    return { ok: r.ok, pluginCheck: { ok: r.ok, code: r.code, checks: r.checks.map((c) => ({ id: c.id, status: c.status })), ...(r.version !== undefined ? { version: r.version } : {}), ...(r.user !== undefined ? { user: r.user } : {}) } };
   } catch (error) {
     return await fail(error);
   }
