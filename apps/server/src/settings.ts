@@ -1636,6 +1636,16 @@ export const REGISTRY: readonly SettingDef[] = [
     section: "merge",
     messages: { bool: "merge.auto muss true oder false sein" },
   }),
+  boolSetting({
+    key: "merge.rerunOnRed",
+    scope: "project",
+    default: false,
+    label: "Rote CI auf main einmal neu starten",
+    description:
+      "An: Ist die CI des Merge-Commits nach einem Auto-Merge rot, startet Quine die fehlgeschlagenen Läufe einmal neu und wartet das Ergebnis ab. Nur wenn auch der zweite Lauf rot ist, pausiert das Projekt. Das fängt einzelne Wackler ab (z. B. ein Paketabruf in der CI); ein echtes Rot pausiert erst nach dem zweiten roten Lauf. Das SCM-Plugin muss den Neustart für Commits können, sonst pausiert das Projekt wie bisher. Aus (Standard): Bei rotem main pausiert das Projekt sofort.",
+    section: "merge",
+    messages: { bool: "merge.rerunOnRed muss true oder false sein" },
+  }),
   choiceSetting({
     key: "merge.updateBranch",
     scope: "project",

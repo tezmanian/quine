@@ -1,4 +1,5 @@
 merge.auto
+merge.rerunOnRed
 merge.updateBranch
 merge.maxPerDay
 merge.alwaysHuman

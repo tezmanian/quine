@@ -427,6 +427,10 @@
       "label": "Automatisch mergen",
       "description": "An: Quine mergt den Pull Request einer Aufgabe in der Prüfung per Squash, wenn alles zusammenpasst: CI grün, Review-Agent ohne wichtige Befunde für genau diesen Commit (ohne Review-Agent kein Auto-Merge), kein offener Änderungswunsch oder /quine-Auftrag, Pull Request aktuell zum Standard-Branch, keine Datei aus „Immer von Menschen prüfen“, Tageslimit nicht erreicht und Projekt nicht pausiert. Danach beobachtet Quine die CI des Merge-Commits; ist sie rot, pausiert das Projekt. Aus (Standard): Gemergt wird von Hand."
     },
+    "merge_rerunOnRed": {
+      "label": "Rote CI auf main einmal neu starten",
+      "description": "An: Ist die CI des Merge-Commits nach einem Auto-Merge rot, startet Quine die fehlgeschlagenen Läufe einmal neu und wartet das Ergebnis ab. Nur wenn auch der zweite Lauf rot ist, pausiert das Projekt. Das fängt einzelne Wackler ab (z. B. ein Paketabruf in der CI); ein echtes Rot pausiert erst nach dem zweiten roten Lauf. Das SCM-Plugin muss den Neustart für Commits können, sonst pausiert das Projekt wie bisher. Aus (Standard): Bei rotem main pausiert das Projekt sofort."
+    },
     "merge_updateBranch": {
       "label": "Standard-Branch nachziehen",
       "description": "Wann Quine den Standard-Branch vor dem Merge in den Branch eines Pull Requests in der Prüfung zieht (ein Merge-Commit, kein Force-Push; danach laufen CI und Review neu). Bei Überschneidung (Standard): wenn der Standard-Branch weiter ist und beide Seiten seit der Merge-Basis dieselben Code-Dateien (ohne *.md) geändert haben. Immer: sobald der Standard-Branch weiter ist. Aus: nie; der Auto-Merge wartet dann, bis der Pull Request von Hand aktualisiert ist.",

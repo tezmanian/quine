@@ -127,7 +127,7 @@ Die Web-UI zeigt Admins einen Hinweis „N Änderungen seit dem Deploy“, wenn 
    Ein Eintrag `QUINE_BUILD_SHA=<sha>` in `deploy/.env` ist nicht empfohlen (veraltet bei jedem Update). Ohne den Wert zeigt die Web-UI „Stand unbekannt“ (kein Vergleich). Ein alter Docker-Cache behält den SHA nur, wenn sich der Wert nicht ändert; der Parameter steht bewusst nach den teuren Schichten.
 2. In `deploy/.env` das Quine-Repo eintragen: `QUINE_REPO_URL=https://github.com/<owner>/<repo>` (und ggf. `QUINE_REPO_SCM`, Standard `github`). Das GitHub-Token (`GITHUB_TOKEN`) muss dieses Repo lesen dürfen. Ohne `QUINE_REPO_URL` gibt es keinen Hinweis.
 
-Der Banner listet die gemergten PRs, Hinweise aus deren Text (Abschnitt `## Deploy` mit Aufzählungspunkten, z. B. „- Neue Umgebungsvariable `QUINE_X`“ oder „- Worker neu starten“) und die Befehle `git pull` und `docker compose up -d`. Weichen Worker im Stand vom Server ab, stehen sie ebenfalls im Banner. Der Server fragt den Hoster höchstens alle 15 Minuten. Die Web-UI führt kein Update aus.
+Der Banner listet die gemergten PRs, Hinweise aus deren Text (Abschnitt `## Deploy` mit Aufzählungspunkten, z. B. „- Neue Umgebungsvariable `QUINE_X`“ oder „- Worker neu starten“) und die Befehle `deploy/update.sh` bzw. die Einzelschritte aus Abschnitt 3 (`git pull`, `cd deploy`, `docker compose build`, `docker compose up -d`, `docker image prune -f`). Weichen Worker im Stand vom Server ab, stehen sie ebenfalls im Banner. Der Server fragt den Hoster höchstens alle 15 Minuten. Die Web-UI führt kein Update aus.
 
 ## 3a. Automatisch mergen einschalten (`merge.auto`)
 
@@ -301,6 +301,19 @@ Entscheidung 0041, Baustein B. Das Plugin `scm-gitlab` ist **standardmäßig aus
 7. **Grenzen der Free-Stufe:** Keine Review-Urteile (Freigabe/Änderungswunsch) im Review-Feed, alle Beiträge sind Kommentare; der Blocks-Link zwischen Tickets ist in Free nicht verfügbar (Ticketsystem folgt mit Baustein C). Der Merge ist ein Squash-Merge mit Kopf-Prüfung; verlangt das Projekt erfolgreiche Pipelines oder gelöste Diskussionen, meldet das Plugin klar, dass der Merge Request nicht mergebar ist. Die Zusatzmethoden `commitsBehindBase`, `staleness` und `getPullRequestDiff` fehlen (Baustein D).
 
 Prüfung gegen eine echte Instanz steht noch aus: `plugins/scm-gitlab/README.md` und `VERIFIED.md`.
+
+## 6g. GitLab als Ticketsystem
+
+Entscheidung 0041, Baustein C. Das Plugin `tracker-gitlab-issues` ist **standardmäßig aus**: ohne `baseUrl` in `plugins.json` ist es nicht eingerichtet (jeder Aufruf meldet es). Es funktioniert mit GitLab.com und selbst betriebenen Instanzen und ist mit jedem Code-Hoster kombinierbar. Abfrage im Takt wie bei GitHub, keine Webhooks.
+
+1. **Konto und Token:** Dasselbe Bot-Konto bzw. Projekt-/Gruppen-Token wie in Abschnitt 6f (Scope **`api`**, Rolle mindestens **Reporter**, zum Setzen von Labels und Schließen von Issues besser **Developer**). Das Token steht als `GITLAB_TOKEN` in `<QUINE_DATA_DIR>/.env` des Servers, nie in `plugins.json`. SCM- und Tracker-Plugin teilen sich das Secret.
+2. **Verbindung** in `<QUINE_DATA_DIR>/plugins.json`: `"@quine/plugin-tracker-gitlab-issues": { "baseUrl": "https://gitlab.com", "approvers": [], "requesters": [], "botLogins": [] }`. `baseUrl` ist https (http nur für localhost) und darf einen Pfad haben; optional `"caFile": "/data/ca.pem"` (die TLS-Prüfung ist nie abschaltbar). `approvers`, `requesters` und `botLogins` sind GitLab-Benutzernamen; `approvers` und `requesters` wirken sofort (der Server wertet sie für jedes Tracker-Plugin aus; leer heißt: jeder mit Label-Recht). Nur die Zuordnung zu Konten (`TICKET_PROVIDERS`) gibt es für GitLab noch nicht (nicht Teil dieses Bausteins). Die Netzliste im Manifest bleibt leer; alle Anfragen gehen nur an den Host der `baseUrl` (wie bei den anderen Hoster-Plugins eine Abweichung von Entscheidung 0011).
+3. **Projekt:** `trackerPlugin` `@quine/plugin-tracker-gitlab-issues` und `project` `gruppe/projekt` (verschachtelt: `gruppe/untergruppe/projekt`); die Ticket-Kennung ist `gruppe/projekt#iid`.
+4. **Status:** Quine setzt genau ein Label `quine:<status>` (GitLab legt es beim ersten Mal selbst an) und schließt das Issue bei `done` und `cancelled`.
+5. **Blocker:** In **GitLab Premium/Ultimate** werden Issue-Links vom Typ „wird blockiert von“ (`is_blocked_by`) gelesen. In **Free** gibt es diese Links nicht (die Schnittstelle antwortet mit 403/404); dort gilt allein die Zeile `Blocked by: #12, #15` am Zeilenanfang der Issue-Beschreibung (nur Nummern desselben Projekts, höchstens 50). Die Zeile gilt auch in Premium zusätzlich zu den Links. Ein geschlossenes Ticket gilt als erledigt, GitLab kennt keinen Schließgrund; eine unbekannte Nummer wird übergangen (Warnung im Log).
+6. **Verbindungstest (Baustein E):** wie in Abschnitt 6e Punkt 10; die Plugin-Seite von `tracker-gitlab-issues` zeigt den Knopf ebenfalls.
+
+Prüfung gegen eine echte Instanz: `plugins/tracker-gitlab-issues/VERIFIED.md` (noch offen).
 
 ## 6b. Anmeldung mit eigenen Benutzern (auth-local)
 
