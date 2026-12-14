@@ -26,6 +26,7 @@ import { stageOf, usageModelsSchema, type RunUsage } from "./run-usage.js";
 import { reviewResultSchema, type ReviewAgent, type ReviewCi, type ReviewResult } from "./review-agent.js";
 import { planReviewResultSchema, type PlanReviewResult, type PlanReviews, type Revision } from "./plan-review.js";
 import type { PlanVariants } from "./plan-variants.js";
+import { planFromSplit, splitText, validateSplit, type Split, type SplitClaim, type TaskSplits } from "./task-split.js";
 import { parseQuestionsFile, type AnswererClaim, type ClarificationClaim, type Clarifications } from "./clarifications.js";
 import { workerMayServe, IN_PROGRESS, JOB_KINDS, STATUS_FOR_KIND, isJobKind, type JobKind, type Scheduler } from "./scheduler.js";
 import type { UnitOfWork } from "./unit.js";
@@ -59,6 +60,8 @@ export const planResultSchema = z.object({
   tests: z.array(z.string()).default([]),
   risks: z.array(z.string()).default([]),
   evidenceIds: z.array(z.string()).default([]),
+  /** Zerlegung in Teil-Tickets (Entscheidung 0040); wird in `TaskSplits` abgelegt, gehört nicht zum gespeicherten Plan. Die Prüfung macht `validateSplit`. */
+  split: z.unknown().optional(),
   /** Ticket-Typ (`bug`, `feature`, `task` oder ein Typ des Trackers), nur zum Setzen am Ticket; gehört nicht zum gespeicherten Plan */
   kind: z.string().trim().max(50).optional(),
   kindReason: z.string().trim().max(300).optional(),
@@ -66,10 +69,10 @@ export const planResultSchema = z.object({
   behaviorChange: z.boolean().optional().catch(undefined),
 });
 
-/** Plan ohne die Felder zum Ticket-Typ (`kind`, `kindReason`) und ohne `behaviorChange`: so wird er gespeichert */
-function withoutKind(parsed: z.infer<typeof planResultSchema>): { plan: Omit<z.infer<typeof planResultSchema>, "kind" | "kindReason" | "behaviorChange">; kind: { kind?: string; kindReason?: string }; behaviorChange?: boolean } {
-  const { kind, kindReason, behaviorChange, ...plan } = parsed;
-  return { plan, kind: { ...(kind === undefined ? {} : { kind }), ...(kindReason === undefined ? {} : { kindReason }) }, ...(behaviorChange === undefined ? {} : { behaviorChange }) };
+/** Plan ohne die Felder zum Ticket-Typ (`kind`, `kindReason`), ohne `split` und ohne `behaviorChange`: so wird er gespeichert */
+function withoutKind(parsed: z.infer<typeof planResultSchema>): { plan: Omit<z.infer<typeof planResultSchema>, "kind" | "kindReason" | "split" | "behaviorChange">; kind: { kind?: string; kindReason?: string }; split: unknown; behaviorChange?: boolean } {
+  const { kind, kindReason, split, behaviorChange, ...plan } = parsed;
+  return { plan, split, kind: { ...(kind === undefined ? {} : { kind }), ...(kindReason === undefined ? {} : { kindReason }) }, ...(behaviorChange === undefined ? {} : { behaviorChange }) };
 }
 
 /** Ergebnis eines build-Jobs: Der Worker hat den Branch gepusht (Entscheidung 0011, Punkt 2). */
@@ -182,7 +185,7 @@ export interface ClaimResult {
   /** Nur bei review-Jobs: der Commit, der geprüft wird, und der Basis-Branch des Pull Requests */
   review?: { headSha: string; base: string; members?: { repoId: string; headSha: string; base: string }[]; ci?: ReviewCi; /** Vorschau des Builds (Routen, Zahl der Bilder, ob der Reviewer sie sehen kann) */ preview?: ReviewPreviewInfo };
   /** Nur bei plan-review-Jobs: der Plan (der jüngste in `plans`), die Nummer des Prüfers (1..critics, `critics` insgesamt) und die Runde */
-  planReview?: { planId: Id; variant?: number; variants?: number; critic: number; critics: number; round: number };
+  planReview?: { planId: Id; variant?: number; variants?: number; critic: number; critics: number; round: number; /** Text der Zerlegung, wenn der Plan eine Zerlegung ist (Entscheidung 0040) */ splitText?: string };
   /** Nur bei plan-Jobs im Variantenmodus (mindestens zwei aktive Planer): Nummer dieses Planers (ab 1) und Zahl der Planer; der Schwerpunkt steht in `agentOptions.focus` */
   planner?: { number: number; of: number };
   /** Nur bei plan-Jobs einer Überarbeitung: die Befunde der Prüfer der letzten Runde (fremder Text, nur als Daten verwenden) */
@@ -191,6 +194,8 @@ export interface ClaimResult {
   decisions: DecisionsSettings;
   /** Nur bei plan-Jobs: Verlauf und Regeln der Klärung (Entscheidung 0034); fehlt bei Modus `off` ohne Verlauf (Verhalten wie bisher) */
   clarification?: ClarificationClaim;
+  /** Nur bei plan-Jobs mit `planning.split = suggest` und einem Tracker, der es kann (Entscheidung 0040): Angebot zur Zerlegung; fehlt sonst */
+  split?: SplitClaim;
   /** Wirksame Werte `agent.model.<rolle>`/`agent.effort.<rolle>` für die Rolle dieses Jobs (Projekt vor global); leer = Feld fehlt; bei jedem claim */
   agentOptions: AgentOptions;
   /** Zugeordnete, aktive MCP-Server dieses Laufs (Entscheidung 0037): nur Namen, Art und Hosts, nie Werte. Die Geheimnisse gibt `POST /worker/jobs/:id/mcp` einmal ab. */
@@ -283,6 +288,8 @@ export interface WorkerServiceDeps {
   planReviews?: Pick<PlanReviews, "critics" | "begin" | "claimed" | "complete" | "failed" | "drop" | "isCurrent" | "revisionFor" | "viewOf" | "variantsOf">;
   /** Mehrere Planer als Varianten (Entscheidung 0036, Baustein C); ohne: immer ein Planer-Job je Aufgabe */
   planVariants?: Pick<PlanVariants, "isCurrent" | "claimed" | "complete" | "firstKind" | "planFailed" | "restart" | "finishIfComplete" | "drop">;
+  /** Zerlegung großer Aufgaben (Entscheidung 0040, Baustein A); ohne: der Planer bekommt nie ein Angebot, ein `split` im Ergebnis wird abgelehnt */
+  splits?: Pick<TaskSplits, "claimFor" | "record" | "splitOf">;
   /** Klärung im Ticket (Entscheidung 0034, Baustein A); ohne: der Planer fragt nie zurück */
   clarifications?: Pick<Clarifications, "claimFor" | "mayAsk" | "ask" | "planCreated" | "planStarted" | "isCurrentAnswerer" | "answererClaimed" | "answererView" | "answererComplete" | "answererFailed">;
   /** Kosten je Lauf (Entscheidung 0035): die letzte `usage`-Meldung je Lauf; Fehler beim Speichern stören den Lauf nicht */
@@ -692,6 +699,9 @@ export class WorkerService {
       return { kind: "again" };
     }
     const claimPlans: Plan[] = reviewedVariant ? [...plans, { id: reviewedVariant.planId, taskId: task.id, ...reviewedVariant.plan, author: { agent: reviewedVariant.agent } }] : plans;
+    // Zerlegung (Entscheidung 0040): Angebot nur im Planer-Job ohne Varianten (mehrere Planer schreiben nie eine Zerlegung)
+    const split = p.phase === "plan" && !p.planner ? await this.deps.splits?.claimFor(task, project) : undefined;
+    const splitText = p.phase === "plan-review" && latestPlan ? await this.splitTextOf(reviewedVariant ? undefined : (p.planReview?.planId ?? latestPlan.id)) : undefined;
     const learner = p.phase === "learner" && p.learner ? await this.deps.learning?.claimInfo(project.id, p.learner) : undefined;
     if (p.phase === "learner" && !learner) {
       // Kein Auftrag (z. B. der Vorschlag ist inzwischen erledigt): der Job wird verworfen.
@@ -718,13 +728,21 @@ export class WorkerService {
         ...(p.phase === "build" && p.fix ? { fix: p.fix } : {}),
         ...(baselineNeeded ? { baselineNeeded: true } : {}),
         ...(p.phase === "review" && p.review ? { review: p.review } : {}),
-        ...(p.phase === "plan-review" && p.planReview ? { planReview: { ...p.planReview, ...(reviewedVariant ? { planId: reviewedVariant.planId } : {}), ...(planReviewView?.variants ? { variants: planReviewView.variants.length } : {}), critics: planReviewView?.critics ?? critics } } : {}),
+        ...(p.phase === "plan-review" && p.planReview ? { planReview: { ...p.planReview, ...(reviewedVariant ? { planId: reviewedVariant.planId } : {}), ...(planReviewView?.variants ? { variants: planReviewView.variants.length } : {}), ...(splitText === undefined ? {} : { splitText }), critics: planReviewView?.critics ?? critics } } : {}),
         ...(p.phase === "plan" && p.planner ? { planner: { number: p.planner.number, of: p.planner.of } } : {}),
         ...(revision ? { revision } : {}),
         ...(clarification ? { clarification } : {}),
+        ...(split ? { split } : {}),
       },
     };
   }
+
+  /** Text der Zerlegung für die Planprüfer; `undefined`, wenn der Plan keine Zerlegung ist */
+  private async splitTextOf(planId: Id | undefined): Promise<string | undefined> {
+    const split = planId === undefined ? undefined : await this.deps.splits?.splitOf(planId);
+    return split === undefined ? undefined : splitText(split);
+  }
+
 
   /** Agent der Rolle dieses Jobs (Entscheidung 0036 A) laut Server; CI-Reparatur und Konfliktlösung unterscheidet `fix.kind`, Prüfer und Planer die Nummer */
   private agentOptionsOf(projectId: Id, p: JobPayload): AgentOptions | undefined {
@@ -1067,7 +1085,25 @@ export class WorkerService {
             this.deps.log.warn("questions.json verworfen (Modus aus oder Rundengrenze erreicht) und kein gültiger Plan: Planungsfehler", { taskId: run.taskId });
           }
         }
-        const { plan: parsed, kind: planKind, behaviorChange } = withoutKind(this.parsePlan(input.result?.plan, await this.repoPrefixes(tx, run.taskId)));
+        const { plan: planParts, kind: planKind, split: rawSplit, behaviorChange } = withoutKind(this.parsePlan(input.result?.plan, await this.repoPrefixes(tx, run.taskId)));
+        let parsed = planParts;
+        let split: Split | undefined;
+        if (rawSplit !== undefined) {
+          // Zerlegung (Entscheidung 0040): nur mit Angebot (planning.split = suggest, Tracker kann es, kein Teil-Ticket, keine Varianten), sonst
+          // wird ein normaler Plan verlangt (das Ergebnis wird abgelehnt, der Job läuft erneut).
+          const asked = await tx.tasks.get(run.taskId);
+          const asker = asked ? await tx.projects.get(asked.projectId) : undefined;
+          const offer = asked && asker && !payload.data.planner ? await this.deps.splits?.claimFor(asked, asker) : undefined;
+          if (!offer || offer.child) {
+            this.deps.log.warn("split im Plan verworfen: keine Zerlegung angeboten (planning.split aus, Tracker ohne Fähigkeit, Teil-Ticket oder Varianten)", { taskId: run.taskId });
+            throw new ApiError(400, "invalid_request", "result.plan.split: Zerlegung ist für diese Aufgabe nicht erlaubt; bitte einen normalen Plan schreiben");
+          }
+          const checked = validateSplit(rawSplit, offer.maxChildren);
+          if (!checked.ok) throw new ApiError(400, "invalid_request", "result.plan.split ist ungültig", checked.issues);
+          split = checked.split;
+          const readable = planFromSplit(split);
+          parsed = { ...planParts, summary: readable.summary, steps: readable.steps, files: readable.files, tests: [] };
+        }
         if (input.result?.codeowners !== undefined) {
           const asked = await tx.tasks.get(run.taskId);
           // Vor dem Commit ablegen: Das Ereignis task.status (Plan-Kommentar) wird mit dem Commit ausgelöst und liest den Text.
@@ -1094,8 +1130,12 @@ export class WorkerService {
           return {};
         }
         if (typeTask) after = () => setType();
+        const planId = uuidv7();
+        // Vor dem Commit ablegen (wie CODEOWNERS): Freigabe und Planprüfung lesen die Zerlegung; ein verwaister Eintrag schadet nicht.
+        const splitTask = split ? await tx.tasks.get(run.taskId) : undefined;
+        if (split && splitTask) await this.deps.splits?.record(run.taskId, splitTask.projectId, planId, split);
         const created = await tx.plans.insert({
-          id: uuidv7(),
+          id: planId,
           taskId: run.taskId,
           ...parsed,
           author: { agent: run.agent },
@@ -1115,7 +1155,11 @@ export class WorkerService {
         }
         await this.deps.clarifications?.planCreated(run.taskId);
         out.push({ type: "plan.ready", plan: created });
-        const task = await this.deps.workflow.apply(tx, run.taskId, "plan-ready", out);
+        // Eine Zerlegung gibt nie der Autopilot frei (sie legt Tickets an): wie bei der Planprüfung gilt die Stufe halbautomatisch.
+        const task = split
+          ? await this.deps.workflow.tryApply(tx, run.taskId, "plan-ready", out, undefined, "semi-auto")
+          : await this.deps.workflow.apply(tx, run.taskId, "plan-ready", out);
+        if (!task) throw new ApiError(409, "invalid_state", "plan-ready ist für diese Aufgabe nicht möglich");
         if (task.status === "queued") {
           // Autopilot: Es gibt keine menschliche Freigabe. Der Plan gilt trotzdem als freigegeben,
           // damit `retry` später direkt nach `queued` führt statt neu zu planen.

@@ -93,6 +93,11 @@ export interface PlannerJob {
   round: number;
 }
 
+/** Woher der Scheduler weiß, ob der freigegebene Plan eine Zerlegung ist (Entscheidung 0040): Dann ist die Aufgabe „zerlegt“ und wird nie gebaut. */
+export interface SplitSource {
+  isSplitPlan(planId: Id): Promise<boolean>;
+}
+
 /** Woher der Scheduler weiß, ob mehrere Planer Varianten schreiben (Entscheidung 0036, Baustein C): `PlanVariants` des Servers. */
 export interface PlanVariantsSource {
   /** Gilt für plan-Jobs der Aufgabe der Variantenmodus (mindestens zwei aktive Planer oder eine laufende Runde)? */
@@ -162,6 +167,7 @@ export class Scheduler {
   private reviewSource: ReviewSource | undefined;
   private planReviewSource: PlanReviewSource | undefined;
   private planVariantsSource: PlanVariantsSource | undefined;
+  private splitSource: SplitSource | undefined;
   private learnerSource: LearnerSource | undefined;
   private answererSource: AnswererSource | undefined;
   private dependencySatisfied: DependencySatisfied | undefined;
@@ -215,6 +221,11 @@ export class Scheduler {
     this.planReviewSource = source;
   }
 
+  /** Bindet die Zerlegungen nachträglich (Entscheidung 0040); ohne sie baut der Scheduler jede freigegebene Aufgabe. */
+  setSplitSource(source: SplitSource | undefined): void {
+    this.splitSource = source;
+  }
+
   /** Bindet die Planer-Varianten nachträglich (Entscheidung 0036, Baustein C); ohne sie gibt es nur einen Planer-Job je Aufgabe. */
   setPlanVariantsSource(source: PlanVariantsSource | undefined): void {
     this.planVariantsSource = source;
@@ -249,6 +260,11 @@ export class Scheduler {
   /** Bindet die Abfrage „Ticket der Abhängigkeit completed geschlossen“ nachträglich (sie kommt aus der Ticket-Annahme). Ohne Abfrage zählen nur `done` und ignoriert. */
   setDependencySatisfied(fn: DependencySatisfied | undefined): void {
     this.dependencySatisfied = fn;
+  }
+
+  private async isSplitTask(tx: StorageProvider, taskId: Id, source: SplitSource): Promise<boolean> {
+    const approved = (await tx.plans.list({ taskId })).filter((p) => p.approval?.decision === "approved").at(-1);
+    return approved !== undefined && (await source.isSplitPlan(approved.id));
   }
 
   /** Bindet die Abfrage nachträglich (der Scheduler entsteht vor der Ticket-Annahme, die sie beantwortet). */
@@ -304,6 +320,8 @@ export class Scheduler {
           continue;
         }
         if (kind !== "review") {
+          // „zerlegt“ (Entscheidung 0040): Der freigegebene Plan ist eine Zerlegung, die Teil-Tickets bauen, das Eltern-Ticket nie.
+          if (kind === "build" && this.splitSource && (await this.isSplitTask(tx, task.id, this.splitSource))) continue;
           pending.push({ task, kind });
           continue;
         }

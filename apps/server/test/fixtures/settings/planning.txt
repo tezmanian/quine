@@ -9,4 +9,6 @@ planning.qa.autoThreshold
 planning.qa.maxRounds
 planning.qa.remindAfterDays
 planning.qa.timeoutDays
+planning.split
+planning.split.maxChildren
 tickets.sharedAccount

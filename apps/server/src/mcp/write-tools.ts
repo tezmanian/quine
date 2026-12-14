@@ -183,6 +183,11 @@ function settingTool(name: string, description: string, reset: boolean): McpTool
         await projectFor(ctx, projectId);
         // Nur Schlüssel des Registers: Projektfelder (Name, Repository …) und unbekannte Schlüssel ergeben 400 (strenges Schema).
         const values = ctx.quine.settings.parseProjectValues({ [key]: reset ? null : args["value"] });
+        // Wie PATCH /api/projects/:id/settings: `planning.split = suggest` nur mit einem Tracker, der Teil-Tickets anlegen kann
+        if (values["planning.split"] === "suggest") {
+          const project = await ctx.quine.storage.projects.get(projectId);
+          if (project) await ctx.quine.taskSplits.assertCanEnable(project);
+        }
         await ctx.quine.settings.updateProjectValues(projectId, values, ctx.actor);
         return ctx.model.projectSettings(projectId);
       });
