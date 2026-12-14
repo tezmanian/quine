@@ -259,7 +259,7 @@
       },
       "auth-oidc": {
         "title": "Anmeldung über OIDC",
-        "description": "Einmalige Anmeldung über einen OIDC-Anbieter (Entscheidung 0044). Standard: aus. OIDC_CLIENT_ID und OIDC_CLIENT_SECRET stehen nur in der .env oder im Tresor, nie hier."
+        "description": "Einmalige Anmeldung über einen OIDC-Anbieter (Entscheidung 0044). Standard: aus. Änderungen wirken erst nach einem Neustart des Servers. OIDC_CLIENT_ID und OIDC_CLIENT_SECRET stehen nur in der .env oder im Tresor, nie hier."
       },
       "quality": {
         "title": "Qualitäts-Scorecard",
@@ -634,19 +634,19 @@
     },
     "auth_oidc_issuer": {
       "label": "OIDC-Issuer",
-      "description": "Adresse des OIDC-Anbieters (Issuer), z. B. https://id.example.org/realms/quine. Nur https; http nur für localhost, 127.0.0.1 und [::1]. Ohne Query, Fragment und Zugangsdaten. Der Wert wird exakt verglichen (auch ein abschließender /). Leer (Standard): OIDC-Anmeldung aus. Client-ID und Client-Secret stehen nur in der .env oder im Tresor."
+      "description": "Adresse des OIDC-Anbieters (Issuer), z. B. https://id.example.org/realms/quine. Nur https; http nur für localhost, 127.0.0.1 und [::1]. Ohne Query, Fragment und Zugangsdaten. Der Wert wird exakt verglichen (auch ein abschließender /). Leer (Standard): OIDC-Anmeldung aus. Wirkt nach einem Neustart. Client-ID und Client-Secret stehen nur in der .env oder im Tresor."
     },
     "auth_oidc_usernameClaim": {
       "label": "OIDC: Claim für den Benutzernamen",
-      "description": "Name des Claims im ID-Token, aus dem der Benutzername stammt. Nur sichtbare Zeichen ohne Leerzeichen. Standard: preferred_username."
+      "description": "Name des Claims im ID-Token, aus dem der Benutzername stammt. Nur sichtbare Zeichen ohne Leerzeichen. Standard: preferred_username. Wirkt nach einem Neustart."
     },
     "auth_oidc_groupsClaim": {
       "label": "OIDC: Claim für die Gruppen",
-      "description": "Name des Claims im ID-Token, der die Gruppen des Benutzers enthält. Nur sichtbare Zeichen ohne Leerzeichen. Standard: groups."
+      "description": "Name des Claims im ID-Token, der die Gruppen des Benutzers enthält. Nur sichtbare Zeichen ohne Leerzeichen. Standard: groups. Wirkt nach einem Neustart."
     },
     "auth_oidc_groupsScope": {
       "label": "OIDC: Scope für die Gruppen",
-      "description": "Zusätzlicher Scope, den Quine anfordert, damit der Anbieter Gruppen liefert (z. B. groups). Nur sichtbare Zeichen ohne Leerzeichen. Leer (Standard): kein zusätzlicher Scope."
+      "description": "Zusätzlicher Scope, den Quine anfordert, damit der Anbieter Gruppen liefert (z. B. groups). Nur sichtbare Zeichen ohne Leerzeichen. Leer (Standard): kein zusätzlicher Scope. Wirkt nach einem Neustart."
     },
     "pluginConnectionTest_enabled": {
       "label": "Verbindungstest für Plugins zulassen",
