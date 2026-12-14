@@ -7,12 +7,12 @@ const def = (key: string) => oidc.find((e) => e.key === key)!;
 const url = (scheme: string, host: string, rest = "") => `${scheme}://${host}${rest}`;
 
 describe("Einstellungen auth-oidc (Entscheidung 0044, Baustein B)", () => {
-  it("Abschnitt und Schlüssel sind vorhanden, alle global und mit Hinweis „wirkt noch nicht“", () => {
+  it("Abschnitt und Schlüssel sind vorhanden, alle global und ohne Hinweis „wirkt noch nicht“ (das Plugin wertet sie aus)", () => {
     expect(SECTIONS.map((s) => s.id)).toContain("auth-oidc");
     expect(oidc.map((e) => e.key).sort()).toEqual(["auth.oidc.groupsClaim", "auth.oidc.groupsScope", "auth.oidc.issuer", "auth.oidc.usernameClaim"]);
     for (const e of oidc) {
       expect(e.scope).toBe("global");
-      expect(e.notYetEffective).toBeTruthy();
+      expect(e.notYetEffective).toBeUndefined();
     }
   });
 

@@ -1,0 +1,57 @@
+{
+  "name": "@quine/plugin-auth-oidc",
+  "version": "0.1.0",
+  "extensionPoint": "auth",
+  "displayName": "OIDC",
+  "description": "Anmeldung über einen selbst betriebenen OIDC-Anbieter (Authentik, Keycloak …): Authorization Code mit PKCE und nonce, ID-Token über JWKS geprüft (RS256/ES256); subject ist das Claim sub",
+  "permissions": {
+    "network": [],
+    "secrets": ["OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET"]
+  },
+  "configSchema": {
+    "type": "object",
+    "properties": {
+      "issuer": {
+        "type": "string",
+        "pattern": "^$|^https://[^\\s/?#@]+(/[^\\s?#@]*)?$|^http://(localhost|127\\.0\\.0\\.1|\\[::1\\])(:[0-9]+)?(/[^\\s?#@]*)?$",
+        "default": "",
+        "description": "Issuer des OIDC-Anbieters, z. B. https://id.example.org/realms/quine (https; http nur für localhost, 127.0.0.1 und [::1]). Wird exakt verglichen. Leer: nicht eingerichtet. Üblicherweise setzt der Server ihn aus der Einstellung auth.oidc.issuer; der Host des Issuer ist die Netzfreigabe des Plugins (permissions.network bleibt leer)."
+      },
+      "usernameClaim": {
+        "type": "string",
+        "minLength": 1,
+        "default": "preferred_username",
+        "description": "Claim des ID-Tokens für den Benutzernamen (Rückfall: sub, nie die E-Mail). Üblicherweise aus der Einstellung auth.oidc.usernameClaim."
+      },
+      "groupsClaim": {
+        "type": "string",
+        "minLength": 1,
+        "default": "groups",
+        "description": "Claim des ID-Tokens mit den Gruppen (Array von Strings oder ein String). Üblicherweise aus der Einstellung auth.oidc.groupsClaim."
+      },
+      "groupsScope": {
+        "type": "string",
+        "default": "",
+        "description": "Zusätzlicher Scope, damit der Anbieter Gruppen liefert (leer: keiner). Üblicherweise aus der Einstellung auth.oidc.groupsScope."
+      },
+      "caFile": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Pfad zu einem PEM-Zertifikat der eigenen Zertifizierungsstelle (zusätzlich zu den Systemzertifikaten; die TLS-Prüfung bleibt immer an). Die Datei liegt im Datenverzeichnis."
+      },
+      "allowedUsers": {
+        "type": "array",
+        "items": { "type": "string", "minLength": 1 },
+        "default": [],
+        "description": "Benutzernamen (Wert des usernameClaim), die sich anmelden dürfen; wertet der Server aus (ohne Beachtung der Groß-/Kleinschreibung)"
+      },
+      "allowedGroups": {
+        "type": "array",
+        "items": { "type": "string", "minLength": 1 },
+        "default": [],
+        "description": "Gruppen (Werte des groupsClaim), deren Mitglieder sich anmelden dürfen; wertet der Server aus. Ein Pfadpräfix wie / bei Keycloak wird nicht entfernt"
+      }
+    },
+    "additionalProperties": false
+  }
+}
