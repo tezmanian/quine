@@ -723,7 +723,7 @@
     },
     "quality_docs_level": {
       "label": "Docs: level",
-      "description": "Heuristic: if packages under apps/ or packages/ changed but neither SPEC.md nor ARCHITECTURE.md did, the check is red. It has false alarms (refactoring), so at most warn.",
+      "description": "Heuristic: if packages under apps/ or packages/ changed but neither SPEC.md nor ARCHITECTURE.md did, the check is red. Without a behavior change (only tests, fixtures, configuration, or a plan with behaviorChange: false that touches no public surface) it is skipped; at most warn.",
       "options": {
         "info": "Note",
         "warn": "Warning"

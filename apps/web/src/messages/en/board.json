@@ -10,11 +10,13 @@
     },
     "stale": {
       "updating": "stale, merging main in",
-      "waiting-ci": "main merged in, CI running"
+      "waiting-ci": "main merged in, CI running",
+      "update-failed": "updating main failed – please take a look"
     },
     "staleBody": {
       "updating": "The pull request changes files that main has changed too. Quine is merging main into the branch; merging only works once CI on the new commit is green.",
-      "waiting-ci": "main is in the branch. Merging only works once CI on the new commit is green."
+      "waiting-ci": "main is in the branch. Merging only works once CI on the new commit is green.",
+      "update-failed": "The run meant to merge main into the branch pushed nothing. Please look at the run and the pull request; the branch is still out of date."
     },
     "filter": {
       "all": "All",
