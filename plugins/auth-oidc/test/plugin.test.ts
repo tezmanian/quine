@@ -48,7 +48,7 @@ describe("Laden über den Plugin-Host", () => {
 
   it("liefert einen AuthProvider (redirect, Kennung oidc); ohne Issuer ist er nicht eingerichtet", async () => {
     const auth = await load({ OIDC_CLIENT_ID: "cid", OIDC_CLIENT_SECRET: "csec" }, {});
-    expect(auth).toMatchObject({ id: "oidc", kind: "redirect", displayName: "Mit OIDC anmelden" });
+    expect(auth).toMatchObject({ id: "oidc", kind: "redirect", displayName: "OIDC" });
     await expect(auth.start({ callbackUrl: CALLBACK })).rejects.toThrow(/nicht eingerichtet.*Issuer/);
   });
 

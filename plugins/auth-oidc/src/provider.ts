@@ -63,7 +63,8 @@ export function groupsOf(value: unknown): string[] {
  */
 export class OidcAuthProvider implements AuthProvider {
   readonly id = "oidc";
-  readonly displayName = "Mit OIDC anmelden";
+  /** Die Login-Seite setzt daraus „Mit OIDC anmelden“ zusammen (Text `auth.signInWith`), deshalb nur der Name. */
+  readonly displayName = "OIDC";
   readonly kind = "redirect" as const;
 
   private readonly cfg: OidcConfig;
