@@ -2,6 +2,7 @@ import type { BoardTask } from "./board";
 import type { TFunction } from "@/i18n/translate";
 import { canPauseTask, isTaskPaused } from "./pause";
 import { groupSummary } from "./repos";
+import { splitChipText, splitProgressText } from "./task-split";
 import type { TaskView } from "./types";
 
 /** Ticketnummer für die Karte: `#80` aus `source.externalId` (`80`, `#80`, `owner/repo#80`); bei Chat-Aufgaben nichts. */
@@ -17,8 +18,10 @@ export function priorityChip(t: TFunction, priority: number): string | undefined
 }
 
 /** Kurzer Text im Status-Chip der Karte („Plan bereit“, „Baut“, „PR #84“, „Gemergt“, „Wartet“). */
-export function statusChipText(t: TFunction, task: Pick<TaskView, "status" | "pullRequest"> & Partial<Pick<TaskView, "prGroup" | "prGroupStatus">>, blocked = false): string {
+export function statusChipText(t: TFunction, task: Pick<TaskView, "status" | "pullRequest"> & Partial<Pick<TaskView, "prGroup" | "prGroupStatus" | "split">>, blocked = false): string {
   const pr = task.pullRequest;
+  // „Zerlegt“: abgeleitet aus `split`; die Aufgabe wartet nicht auf einen Bau (Status bleibt queued/approved)
+  if (task.split !== undefined && (task.status === "approved" || task.status === "queued")) return t("split.statusChip");
   const group = task.prGroup !== undefined && task.prGroup.length > 1 ? task.prGroup : undefined;
   switch (task.status) {
     case "new":
@@ -50,6 +53,12 @@ export function statusChipText(t: TFunction, task: Pick<TaskView, "status" | "pu
     default:
       return task.status;
   }
+}
+
+/** Chip „2/5 Teile“ am Eltern-Ticket einer Zerlegung mit Aufschlüsselung als Titel; ohne Zerlegung nichts. */
+export function splitChip(t: TFunction, task: Pick<TaskView, "split">): { text: string; title: string } | undefined {
+  const text = splitChipText(t, task.split);
+  return text === undefined || task.split === undefined ? undefined : { text, title: t("split.chipTitle", { summary: splitProgressText(t, task.split.progress) }) };
 }
 
 /** Dauer kurz: „5 min“, „4 h“, „3 d“ (abgerundet; unter einer Minute „1 min“). */

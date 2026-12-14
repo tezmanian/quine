@@ -1,0 +1,45 @@
+{
+  "split": {
+    "chip": "{done}/{total} Teile",
+    "chipTitle": "Zerlegt: {summary}",
+    "statusChip": "Zerlegt",
+    "dependsOn": "nach Teil {parts}",
+    "approval": {
+      "title": "Zerlegung in {count} Teil-Tickets",
+      "reason": "Begründung",
+      "sharedContext": "Gemeinsamer Kontext",
+      "parts": "Teile",
+      "goal": "Ziel",
+      "scope": "Umfang",
+      "acceptance": "Abnahme und Tests",
+      "files": "Dateihinweise",
+      "details": "Ziel und Abnahme",
+      "kind": "Typ: {kind}",
+      "noDependencies": "keine Abhängigkeit",
+      "notice": "Nach der Freigabe werden die Teil-Tickets im Ticketsystem angelegt und mit diesem Ticket verknüpft. Für dieses Ticket entsteht kein Bau und kein Pull Request."
+    },
+    "progress": {
+      "title": "Teil-Tickets",
+      "aria": "Fortschritt der Teil-Tickets",
+      "counter": "{done} von {total} erledigt",
+      "summary": "{done} erledigt, {active} in Arbeit, {open} offen",
+      "problems": "({count} davon abgebrochen oder fehlgeschlagen)",
+      "creating": "Die Teil-Tickets werden angelegt.",
+      "error": "Beim Anlegen ist ein Fehler aufgetreten: {error}",
+      "notAdopted": "angelegt, noch nicht übernommen",
+      "notCreated": "noch nicht angelegt",
+      "openTask": "Aufgabe öffnen",
+      "openTicket": "Ticket öffnen",
+      "group": {
+        "done": "Erledigt",
+        "active": "In Arbeit",
+        "open": "Offen",
+        "problem": "Problem"
+      }
+    },
+    "child": {
+      "notice": "Teil {index} einer Zerlegung von {parent}.",
+      "open": "Eltern-Ticket öffnen"
+    }
+  }
+}

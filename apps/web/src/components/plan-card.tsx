@@ -12,11 +12,12 @@ import { useFormat, useT } from "@/i18n/provider";
 import type { Format } from "@/i18n/format";
 import type { TFunction } from "@/i18n/translate";
 import { displayUser } from "@/lib/user-names";
-import type { Plan, PlanReviewView, UserName } from "@/lib/types";
+import type { PendingSplit, Plan, PlanReviewView, UserName } from "@/lib/types";
 import { FormFeedback } from "./form-feedback";
 import { PlanCompare } from "./plan-diff";
 import { PlanReviewPanel } from "./plan-review-panel";
 import { PlanVariantsPanel } from "./plan-variants-panel";
+import { SplitApproval } from "./split-parts";
 import { hasVariants } from "@/lib/plan-review";
 
 function List({ title, items, mono, numbered }: { title: string; items: string[]; mono?: boolean; numbered?: boolean }) {
@@ -54,7 +55,7 @@ function PlanBody({ plan }: { plan: Plan }) {
 const header = (number: number, createdAt: string | undefined, t: TFunction, format: Format): string => (createdAt && !Number.isNaN(new Date(createdAt).getTime()) ? t("ga.plan.headerAt", { number, time: format.time(createdAt, false) }) : t("ga.plan.header", { number }));
 
 /** Der aktuelle Plan als Karte; wartet er auf Entscheidung (und darf der Benutzer entscheiden), sind Freigabe und Ablehnung darin. */
-export function PlanCard({ taskId, plan, number, createdAt, status, sourceKind, review, previous }: { taskId: string; plan: Plan; number: number; previous?: Plan | undefined; createdAt?: string | undefined; status: string; sourceKind: string; review?: PlanReviewView | undefined }) {
+export function PlanCard({ taskId, plan, number, createdAt, status, sourceKind, review, previous, pendingSplit }: { taskId: string; plan: Plan; number: number; previous?: Plan | undefined; createdAt?: string | undefined; status: string; sourceKind: string; review?: PlanReviewView | undefined; pendingSplit?: PendingSplit | undefined }) {
   const t = useT();
   const format = useFormat();
   const [state, action, pending] = useActionState(taskControlAction, undefined);
@@ -70,7 +71,7 @@ export function PlanCard({ taskId, plan, number, createdAt, status, sourceKind, 
           {header(number, createdAt, t, format)}
         </span>
       </header>
-      <PlanBody plan={plan} />
+      {pendingSplit !== undefined && pendingSplit.planId === plan.id ? <SplitApproval split={pendingSplit} t={t} /> : <PlanBody plan={plan} />}
       <PlanCompare previous={previous} previousNumber={number - 1} current={plan} />
       {review && (hasVariants(review) ? <PlanVariantsPanel taskId={taskId} planId={plan.id} status={status} decided={plan.approval !== undefined} review={review} /> : <PlanReviewPanel review={review} />)}
       {plan.approval && (
