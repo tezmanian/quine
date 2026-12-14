@@ -482,6 +482,12 @@ Verbindlich: [Entscheidung 0017](docs/decisions/0017-anmeldung-und-server-betrie
 - **API:** `GET /api/auth/providers` (`{ id, displayName, kind }`, `kind` = `redirect` oder `form`, ein Feld des Anbieters; der Server ruft dafür `start` nicht auf), `POST /api/auth/:provider/start` `{ callbackUrl }`, `POST /api/auth/:provider/complete` `{ input, callbackUrl }` → `{ sessionToken, expiresAt, user }` (alle drei ohne Sitzung, nur mit UI-Token), `GET /api/me`, `POST /api/auth/logout`, `GET /api/users` und `PATCH /api/users/:id` (`role`, `disabled`, `displayName`; nur admin; der letzte aktive Admin lässt sich weder herabstufen noch sperren, 409). Fehler eines Plugins bei `start`/`complete` sind 401 „Anmeldung fehlgeschlagen: <erste Zeile, höchstens 300 Zeichen, Secrets und eingegebene Werte geschwärzt>“; Stacktraces, Tokens und Codes erscheinen nie. Fehlversuche bei `complete` warten zunehmend länger (400 ms je Fehlversuch, höchstens 5 s): Es zählt das Maximum der Zähler je Quelle, je Benutzername (Formular) und je Identität (angemeldet, aber nicht freigegeben), alle je Anbieter und im Arbeitsspeicher (höchstens 1000 Einträge, nach einer Stunde vergessen). Das ist nur eine Verzögerung, nie eine Sperre; ein richtiger Login geht immer durch. Die Quelle ist die Adresse des Aufrufers; `X-Forwarded-For` gilt nur mit `QUINE_TRUST_PROXY=1` (hinter einem vertrauenswürdigen Reverse-Proxy).
 - **Wer war das:** Aufgaben haben `createdBy` (Benutzer-ID, `system` oder bei Tickets `system`), Pläne `approval.by` (Benutzer-ID, `system` oder `github:<login>` bei Freigabe per Label). Bei aktivem auth-Plugin zählt für Freigabe und Ablehnung die Sitzung; das Feld `by` im Body wird ignoriert. Ohne Plugin gilt `by` aus dem Body (Standard `operator`). Die Aufgabenansicht trägt `createdByName`, wenn `createdBy` ein Benutzer ist.
 
+### Einstellungen für die OIDC-Anmeldung (Entscheidung 0044, Baustein B)
+
+- **Abschnitt „Anmeldung über OIDC“** (nur global, **Standard aus**): `auth.oidc.issuer` (leer = aus), `auth.oidc.usernameClaim` (Standard `preferred_username`), `auth.oidc.groupsClaim` (Standard `groups`), `auth.oidc.groupsScope` (Standard leer = kein zusätzlicher Scope). Die Einstellungen sind als „wirkt noch nicht“ markiert, bis das Plugin `auth-oidc` (Baustein A) sie liest.
+- **Issuer:** Format `https-url`: https, http nur für `localhost`, `127.0.0.1` und `[::1]` (Host exakt verglichen); keine Zugangsdaten, kein Query, kein Fragment, Pfad erlaubt. Der Wert wird nur geprüft, nie normalisiert (Issuer-Vergleich ist exakt).
+- **Secrets:** `OIDC_CLIENT_ID` und `OIDC_CLIENT_SECRET` gibt es nie als Einstellung, nur in der `.env` oder im Tresor. `caFile` bleibt eine Plugin-Option in `plugins.json`.
+
 ## Aufgaben aus dem Chat (Entscheidung 0042, Baustein A)
 
 Quine nimmt Aufgaben aus einem Chat-Dienst an, stellt Rückfragen und holt Freigaben dort ein. Erster Dienst: **Telegram** (`plugins/chat-telegram`, Bot per long polling, keine öffentliche Adresse; Secret `TELEGRAM_BOT_TOKEN`). **Standard: aus.** Weitere Dienste folgen in den Bausteinen B bis E, die Web-UI für Konten und Kanäle in Baustein F; bis dahin pflegt man die Kanäle in den Einstellungen und bindet Konten über die API.
@@ -625,7 +631,7 @@ Auf Hosts oder älteren Containern, auf denen `/tmp` ein tmpfs ohne `exec` ist, 
 
 ## Nicht im Scope von Phase 1
 
-Weitere Agents, GitLab, Jira/Linear, Craft-Anything-Analyzer, Evals, Rechte pro Projekt, Postgres. (Benutzer und Rollen: siehe „Benutzer, Anmeldung und Rollen“.)
+Weitere Agents, GitLab, Jira/Linear, Craft-Anything-Analyzer, Evals, Rechte pro Projekt, Postgres. (Benutzer und Rollen: siehe „Benutzer, Anmeldung und Rollen“.) Evidence-Store und Craft-Anything-Analyzer (Phase-2-Rest): Entwurf in `docs/decisions/0043-evidence-store-und-analyzer.md`.
 
 ## Abnahmetest Selbstreplikation (Phase 6)
 

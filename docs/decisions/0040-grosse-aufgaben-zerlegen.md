@@ -1,6 +1,6 @@
 # Entscheidung 0040: Große Aufgaben in Teil-Tickets zerlegen
 
-Stand: 2026-12-12 · **Entwurf, wartet auf Freigabe durch den Betreiber.** Anlass: Gespräch am 12.12. und Ticket #305. Sieht der Planer, dass ein Ticket zu groß für einen PR ist, soll Quine es in Teil-Tickets zerlegen und diese selbst im Ticketsystem anlegen. Das Verhalten ist je Projekt ein- und ausschaltbar und standardmäßig aus.
+Stand: 2026-12-12 · **freigegeben durch den Betreiber (13.12.2026, 18:50)**. Anlass: Gespräch am 12.12. und Ticket #305. Sieht der Planer, dass ein Ticket zu groß für einen PR ist, soll Quine es in Teil-Tickets zerlegen und diese selbst im Ticketsystem anlegen. Das Verhalten ist je Projekt ein- und ausschaltbar und standardmäßig aus.
 
 ## Ausgangslage
 

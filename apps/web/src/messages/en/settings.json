@@ -257,6 +257,10 @@
         "title": "Plugin management",
         "description": "Connection test for the Gitea and GitLab plugins in the plugin management (decision 0041, building block E). Default: off."
       },
+      "auth-oidc": {
+        "title": "Sign-in with OIDC",
+        "description": "Single sign-on through an OIDC provider (decision 0044). Default: off. OIDC_CLIENT_ID and OIDC_CLIENT_SECRET live only in the .env or the vault, never here."
+      },
       "quality": {
         "title": "Quality scorecard",
         "description": "Extra checks per pull request (coverage, warnings, bundle size, dependencies, docs) with a traffic light on the PR and a health score per project. Default: off. Level block stops auto-merge."
@@ -627,6 +631,22 @@
     "mcp_write": {
       "label": "MCP: allow write tools",
       "description": "On: MCP tools may also change things (pause, cancel and archive tasks, approve or reject plans, set project settings), not only read; never merge or push. The permissions of the user and the maximum role of the token apply. Off (default): read only."
+    },
+    "auth_oidc_issuer": {
+      "label": "OIDC issuer",
+      "description": "Address of the OIDC provider (issuer), e.g. https://id.example.org/realms/quine. https only; http only for localhost, 127.0.0.1 and [::1]. No query, fragment or credentials. The value is compared exactly (including a trailing /). Empty (default): OIDC sign-in off. Client ID and client secret live only in the .env or the vault."
+    },
+    "auth_oidc_usernameClaim": {
+      "label": "OIDC: claim for the user name",
+      "description": "Name of the claim in the ID token that provides the user name. Visible characters without spaces only. Default: preferred_username."
+    },
+    "auth_oidc_groupsClaim": {
+      "label": "OIDC: claim for groups",
+      "description": "Name of the claim in the ID token that holds the user's groups. Visible characters without spaces only. Default: groups."
+    },
+    "auth_oidc_groupsScope": {
+      "label": "OIDC: scope for groups",
+      "description": "Extra scope Quine requests so the provider returns groups (e.g. groups). Visible characters without spaces only. Empty (default): no extra scope."
     },
     "pluginConnectionTest_enabled": {
       "label": "Allow connection test for plugins",

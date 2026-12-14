@@ -28,3 +28,4 @@ mcp
 scm
 chat
 plugins
+auth-oidc
