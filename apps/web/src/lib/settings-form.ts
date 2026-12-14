@@ -47,6 +47,7 @@ export interface StringField extends FieldBase {
   maxLength: number;
   format?:
     | "glob-list"
+    | "https-url"
     | "liquid-template"
     | "model-name"
     | "path-list"
