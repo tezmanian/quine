@@ -75,6 +75,16 @@ describe("EvidenceStore: Schwärzung", () => {
     expect((e.ref as { excerpt: string }).excerpt).toBe(`export X=${REDACTED}\nrest`);
   });
 
+  it("schwärzt vor dem Kürzen: ein Token an der Schnittgrenze bleibt nicht angeschnitten stehen", async () => {
+    const c = await ctx();
+    const tok = ghToken();
+    const excerpt = "a".repeat(5990) + tok + "\nende";
+    const e = await c.store.add(c.projectId, { claim: "c", confidence: 0.5, kind: "run", ref: { runId: "r", phase: "build", excerpt } });
+    const raw = JSON.stringify(await c.h.quine.storage.evidence.get(e.id));
+    expect(raw).not.toContain(tok.slice(0, 10));
+    expect((e.ref as { excerpt: string }).excerpt).toContain(REDACTED.slice(0, 5));
+  });
+
   it("ersetzt bekannte Secrets in mehreren Kodierungen", async () => {
     const c = await ctx();
     const secret = ["geheim", "Wert", "12345"].join("-");

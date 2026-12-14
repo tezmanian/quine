@@ -130,8 +130,9 @@ export class EvidenceStore {
   async add(projectId: Id, rawInput: unknown): Promise<EvidenceView> {
     if (!(await this.deps.storage.projects.get(projectId))) throw notFound("Projekt", projectId);
     const input = evidenceInputSchema.parse(rawInput);
-    const ref = this.clipRef(input.kind, input.ref);
-    const redacted = this.redactDeep({ claim: input.claim, coverage: input.coverage, limits: input.limits, ref }) as { claim: string; coverage: string; limits: string; ref: Record<string, unknown> };
+    // Erst schwärzen, dann kürzen: Ein Secret an der Schnittgrenze würde sonst angeschnitten und nicht mehr erkannt
+    const full = this.redactDeep({ claim: input.claim, coverage: input.coverage, limits: input.limits, ref: input.ref }) as { claim: string; coverage: string; limits: string; ref: Record<string, unknown> };
+    const redacted = { ...full, ref: this.clipRef(input.kind, full.ref) };
     const parsed = livePayloadSchema.safeParse({ version: 1, kind: input.kind, ref: redacted.ref });
     if (!parsed.success) throw parsed.error;
     const payload = parsed.data;
