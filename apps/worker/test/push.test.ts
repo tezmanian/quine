@@ -446,6 +446,25 @@ describe("commitAndPush", () => {
       expect((error as Error).message).not.toContain(b64);
       expectBlocked(await attempt((d) => writeFileSync(join(d, "bin.dat"), Buffer.concat([Buffer.from([0, 1, 2, 255]), Buffer.from(AGENT), Buffer.from([0, 9])]))), "CLAUDE_CODE_OAUTH_TOKEN", AGENT);
     });
+    it("Einzelwert aus einem JSON-Secret (refresh_token bzw. access_token): kein Push, Meldung nur mit Namen", async () => {
+      // Beispielwerte nur zur Laufzeit zusammengesetzt (kein Token-Literal)
+      const refresh = ["rt", "Zufall".repeat(4), "7x"].join("-");
+      const access = ["at", "Anderer".repeat(3), "9y"].join("/");
+      const json = JSON.stringify({ tokens: { refresh_token: refresh, access_token: access } });
+      for (const value of [refresh, access]) {
+        const remote = makeRemote();
+        const dir = clone(remote);
+        write(dir, "notiz.txt", `x ${value}\n`);
+        const head = git(dir, "rev-parse", "HEAD");
+        const secrets = await buildKnownSecrets({ secretNames: ["CODEX_AUTH_JSON"], source: () => json });
+        const error = await commitAndPush(input(dir, remote, { secrets })).catch((e: unknown) => e);
+        expect(error).toBeInstanceOf(PushError);
+        expect((error as Error).message).toBe("Die Änderungen enthalten ein Secret (CODEX_AUTH_JSON); es wird nichts gepusht");
+        expect((error as Error).message).not.toContain(value);
+        expect(git(dir, "rev-parse", "HEAD")).toBe(head);
+        expect(git(remote, "branch", "--list", "quine/t1").trim()).toBe("");
+      }
+    });
     it("Inhalt unter .quine/ zählt nicht", async () => {
       const remote = makeRemote();
       const dir = clone(remote);
@@ -1051,5 +1070,34 @@ describe("commitAndPush: genau ein Merge-Commit mit dem Ziel-Branch (Entscheidun
     const moved = { ...s, targetSha: target };
     mergeWith(moved, "a\nx\nc\n");
     await expect(push(moved, { secrets: [{ name: "TEST_SECRET", values: [KNOWN] }] })).rejects.toThrow(/Secret \(TEST_SECRET\)/);
+  });
+});
+
+describe("Einzelwerte aus JSON-Secrets im Lauf (Ende zu Ende, echter Server)", () => {
+  // Beispielwerte nur zur Laufzeit zusammengesetzt (kein Token-Literal)
+  const refresh = ["rt", "Zufall".repeat(4), "7x"].join("-");
+  const json = JSON.stringify({ tokens: { refresh_token: refresh, access_token: ["at", "Anderer".repeat(3), "9y"].join("/") } });
+
+  it("message- und tool_call-Ereignisse mit nur dem Einzelwert werden zu ***, Push mit dem Wert scheitert", async () => {
+    const leak = async function* (task: AgentTask, ws: Workspace): AsyncGenerator<AgentEvent> {
+      if (task.phase === "plan") {
+        fakeSandbox().planFile = PLAN;
+        yield { type: "message", text: `Token ${refresh} Ende` };
+        yield { type: "tool_call", name: "bash", input: { cmd: refresh } };
+        yield { type: "done", ok: true, summary: "Plan geschrieben" };
+        return;
+      }
+      write(cloneOf(ws), "notiz.txt", `${refresh}\n`);
+      yield { type: "done", ok: true, summary: "Umgesetzt" };
+    };
+    const s = await createStack({ server: { maxAttempts: 1 }, agent: { script: leak }, workerEnv: { FAKE_AGENT_TOKEN: json } });
+    const t = await runTask(s);
+    expect(t.status).toBe("failed");
+    const everything = JSON.stringify(s.events) + JSON.stringify(s.requests);
+    expect(everything).not.toContain(refresh);
+    expect(everything).toContain("Token *** Ende");
+    expect(everything).toContain('"cmd":"***"');
+    expect(failMessages(s).at(-1)).toContain("FAKE_AGENT_TOKEN");
+    expect(refs(s.remote)).toEqual(["refs/heads/main"]);
   });
 });
