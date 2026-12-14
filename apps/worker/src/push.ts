@@ -328,7 +328,13 @@ export async function commitAndPush(input: CommitAndPushInput): Promise<CommitAn
   const verifyMerge = async (): Promise<void> => {
     const diffNames = await run(["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--name-only", "-z", startSha, "HEAD"]);
     if (diffNames.code !== 0) throw fail("Die Änderungen des Merges sind nicht lesbar; es wird nichts gepusht", diffNames);
-    if (diffNames.stdout.split("\0").some(isQuinePath)) throw new PushError("Der Merge enthält Dateien unter .quine/; es wird nichts gepusht");
+    // `.quine/` darf nur unverändert aus dem Ziel-Branch kommen: Dateien mit gleichem Inhalt wie in targetSha erscheinen im Diff nicht.
+    if (targetSha !== undefined) {
+      const againstTarget = await run(["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--name-only", "-z", targetSha, "HEAD"]);
+      if (againstTarget.code !== 0) throw fail("Die Änderungen des Merges gegenüber dem Ziel-Branch sind nicht lesbar; es wird nichts gepusht", againstTarget);
+      const changed = againstTarget.stdout.split("\0").filter(isQuinePath);
+      if (changed.length > 0) throw new PushError(`Der Merge enthält Änderungen unter .quine/ gegenüber dem Ziel-Branch (${pathList(changed)}); es wird nichts gepusht`);
+    } else if (diffNames.stdout.split("\0").some(isQuinePath)) throw new PushError("Der Merge enthält Dateien unter .quine/; es wird nichts gepusht");
     for (const m of ["--binary", "--text"]) await scan(["diff", m, "--no-ext-diff", "--no-textconv", startSha, "HEAD"], "Der Diff des Merges");
     await checkIgnored([startSha, "HEAD"]);
   };

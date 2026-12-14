@@ -32,6 +32,11 @@ export interface ScmEntry {
   scm: ScmProvider;
   /** `permissions.network` des Plugins */
   network: readonly string[];
+  /**
+   * Host (mit Port) der `baseUrl` aus der Plugin-Konfiguration (plugins.json, nur Admins), wenn das Plugin so ein Feld kennt und sie eine
+   * https-Adresse ist. Genau dieser Host gilt zusätzlich zu `network` als erlaubt (Gitea: Adresse steht in der Konfiguration, nicht im Manifest).
+   */
+  configuredHost?: { hostname: string; port: string };
   /** Basis-Branch der Pull Requests (Konfiguration `defaultBase`, Standard `main`) */
   defaultBase: string;
 }
@@ -44,10 +49,12 @@ export class ScmRegistry {
     const loaded = this.host.get(name);
     if (!loaded || loaded.manifest.extensionPoint !== "scm") return undefined;
     const base = loaded.config["defaultBase"];
+    const configuredHost = configuredBaseHost(loaded.manifest.configSchema, loaded.config["baseUrl"]);
     return {
       name,
       scm: loaded.instance as ScmProvider,
       network: loaded.permissions.network,
+      ...(configuredHost ? { configuredHost } : {}),
       defaultBase: typeof base === "string" && base !== "" ? base : "main",
     };
   }
@@ -67,14 +74,31 @@ export class ScmRegistry {
     }
     if (url.protocol !== "https:") throw new ApiError(400, "invalid_repo_url", "repoUrl muss mit https:// beginnen");
     if (url.username !== "" || url.password !== "") throw new ApiError(400, "invalid_repo_url", "repoUrl darf keine Zugangsdaten enthalten");
-    if (!isHostAllowed({ network: entry.network, spawn: [], secrets: [], filesystem: "none" }, url.hostname)) {
-      throw new ApiError(400, "repo_host_not_allowed", `Der Host ${url.hostname} gehört nicht zu den Netzwerk-Hosts von ${scmPlugin} (${entry.network.join(", ")})`);
+    const configured = entry.configuredHost;
+    // Nur genau der Host samt Port aus der baseUrl: keine Wildcards, keine Subdomains
+    const isConfiguredHost = configured !== undefined && url.hostname.toLowerCase() === configured.hostname && url.port === configured.port;
+    if (!isConfiguredHost && !isHostAllowed({ network: entry.network, spawn: [], secrets: [], filesystem: "none" }, url.hostname)) {
+      const allowed = [...entry.network, ...(configured ? [`${configured.hostname}${configured.port ? `:${configured.port}` : ""} (baseUrl)`] : [])];
+      throw new ApiError(400, "repo_host_not_allowed", `Der Host ${url.hostname} gehört nicht zu den Netzwerk-Hosts von ${scmPlugin} (${allowed.join(", ")})`);
     }
     try {
       await entry.scm.cloneUrl(repoUrl);
     } catch (error) {
       throw new ApiError(400, "invalid_repo_url", firstLine(error instanceof Error ? error.message : String(error)));
     }
+  }
+}
+
+/** Host der konfigurierten `baseUrl`, nur wenn das `configSchema` des Plugins das Feld kennt und die Adresse `https` (ohne Zugangsdaten) ist. */
+function configuredBaseHost(schema: unknown, baseUrl: unknown): { hostname: string; port: string } | undefined {
+  const props = (schema as { properties?: Record<string, unknown> } | undefined)?.properties;
+  if (!props || !Object.hasOwn(props, "baseUrl") || typeof baseUrl !== "string") return undefined;
+  try {
+    const u = new URL(baseUrl);
+    if (u.protocol !== "https:" || u.username !== "" || u.password !== "" || u.hostname === "") return undefined;
+    return { hostname: u.hostname.toLowerCase(), port: u.port };
+  } catch {
+    return undefined;
   }
 }
 

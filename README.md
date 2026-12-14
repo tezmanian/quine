@@ -51,7 +51,7 @@ die Entscheidungen in [docs/decisions/](docs/decisions/), offene Fragen in [inbo
 ```
 apps/       server, worker, web, cli (pnpm quine)
 packages/   plugin-sdk (der Vertrag), core (Plugin-Host, Workflow-Engine)
-plugins/    agent-claude-code, sandbox-docker, scm-github, storage-sqlite
+plugins/    agent-claude-code, sandbox-docker, scm-gitea, scm-github, storage-sqlite, tracker-gitea-issues, tracker-github-issues
 docs/       INSTALL.md, phase-1-abnahme.md, decisions/
 ```
 
