@@ -15,7 +15,7 @@
       "baseUrl": {
         "type": "string",
         "pattern": "^https://[^\\s/?#@]+(/[^\\s?#]*)?$|^http://(localhost|127\\.0\\.0\\.1)(:[0-9]+)?(/[^\\s?#]*)?$",
-        "description": "Basis-Adresse der Gitea-Instanz, z. B. https://git.example.org (https; http nur für localhost). Ohne Angabe ist das Plugin nicht eingerichtet. Die Instanz muss in der Netz-Allowlist der Sandbox stehen."
+        "description": "Basis-Adresse der Gitea-Instanz, z. B. https://git.example.org (https; http nur für localhost). Ohne Angabe ist das Plugin nicht eingerichtet. Der Host dieser Adresse ist die Netzfreigabe des Plugins (permissions.network bleibt leer); nur Admins setzen sie in plugins.json."
       },
       "caFile": {
         "type": "string",

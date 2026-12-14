@@ -21,7 +21,7 @@
 
 Konfiguration: `baseUrl`, `caFile`, `approvers`, `requesters`, `botLogins` (Logins nach Gitea-Regeln: Buchstaben, Ziffern, `_`, `.`, `-`; Bedeutung wie beim GitHub-Tracker). Die Konten-Bindung (`TICKET_PROVIDERS`) gehört nicht zu Baustein A.
 
-Fehler sind `TrackerError` mit klarer Meldung; das Token steht nie darin; Weiterleitungen werden nie verfolgt; Zeitlimit 30 s. Rechte laut Manifest: Netz leer (Host aus `baseUrl`), `filesystem: data-dir` (nur `caFile`), Secret `GITEA_TOKEN`. `src/client.ts` ist eine Kopie der Datei in `plugins/scm-gitea` (Plugins importieren sich nicht gegenseitig); Änderungen immer in beiden.
+Fehler sind `TrackerError` mit klarer Meldung; das Token steht nie darin; Weiterleitungen werden nie verfolgt; Zeitlimit 30 s. Rechte laut Manifest: Netz leer (Host aus `baseUrl`; alle Anfragen gehen nur dorthin, TLS-Prüfung immer an, `caFile` nur mit Node-Bordmitteln; es gibt keine `repoUrl`-Prüfung im Server wie beim SCM-Plugin), `filesystem: data-dir` (nur `caFile`), Secret `GITEA_TOKEN`. `src/client.ts` ist eine Kopie der Datei in `plugins/scm-gitea` (Plugins importieren sich nicht gegenseitig); Änderungen immer in beiden.
 
 ## Tests
 

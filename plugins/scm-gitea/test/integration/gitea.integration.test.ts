@@ -83,6 +83,11 @@ describe.skipIf(!enabled)("Gitea (echte Instanz)", () => {
     expect(checks.headSha).toBe(head.sha);
     expect(Array.isArray(checks.runs)).toBe(true);
     expect(Array.isArray(await scm.listReviewFeedback(repoUrl, pr.number))).toBe(true);
+    // Ohne Runner gibt es keine Status-Checks mit Lauf; sonst muss die Lauf-ID über die SHA aufgelöst werden (Run-Index ≠ API-ID, sobald es mehrere Repos gibt).
+    // Das Feld der Lauf-Nummer (`run_number` oder `index_in_repo`) hängt von der Version ab und wird hier gegen die echte Instanz geprüft.
+    for (const run of checks.runs.filter((r) => r.id.startsWith("status:") && r.id.endsWith(`:${head.sha}`))) {
+      await expect(scm.getCheckLog(repoUrl, run.id, { maxBytes: 2000 })).resolves.toEqual(expect.any(String));
+    }
 
     const merged = await scm.mergePullRequest(repoUrl, pr.number, { method: "squash", expectedHeadSha: head.sha, title: `Test (#${pr.number})` });
     expect(merged.sha).toMatch(/^[0-9a-f]{40}$/);

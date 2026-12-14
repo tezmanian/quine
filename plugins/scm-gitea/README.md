@@ -23,8 +23,8 @@ Ticketsystem und Code-Hoster sind frei kombinierbar; das Gegenstück ist `@quine
 | `openPullRequest` | `POST /pulls`; gibt es für den Branch schon einen offenen PR (Gitea: 409, je Version 422), wird er gesucht und zurückgegeben |
 | `getPullRequest` | `open`, `closed`, `merged`; `mergeable` nur bei offenen PRs |
 | `comment` | `POST /issues/{n}/comments` |
-| `getChecks`, `getCommitChecks` | Commit-Status des Kopfes (`/commits/{sha}/status`, je Kontext der neueste; Gitea Actions setzt je Job einen). Gibt es keinen, kommen die Actions-Läufe (`/actions/runs?head_sha=`), wo die Version sie kennt. Ids: `status:<lauf>:<job>` (zeigt der Status auf einen Actions-Job), `status:<sha>:<id>` (anderer Status), `run:<id>` |
-| `getCheckLog` | Log der Jobs eines Laufs (`/actions/runs/{id}/jobs`, `/actions/jobs/{id}/logs`): bei `run:` alle fehlgeschlagenen, bei `status:` der Job mit dem Index. Nur das Ende bis `maxBytes`, ohne ANSI, ohne Token. Ohne Log-Schnittstelle: klare Meldung |
+| `getChecks`, `getCommitChecks` | Commit-Status des Kopfes (`/commits/{sha}/status`, je Kontext der neueste; Gitea Actions setzt je Job einen). Gibt es keinen, kommen die Actions-Läufe (`/actions/runs?head_sha=`), wo die Version sie kennt. Ids: `status:<lauf-nummer>:<job>:<sha>` (zeigt der Status auf einen Actions-Job; die Lauf-Nummer ist der Index aus der Web-Adresse, nicht die API-ID; das ältere Format ohne SHA gilt als API-ID), `status:<sha>:<id>` (anderer Status), `run:<id>` |
+| `getCheckLog` | Log der Jobs eines Laufs (`/actions/runs/{id}/jobs`, `/actions/jobs/{id}/logs`): bei `run:` alle fehlgeschlagenen, bei `status:` der Job mit dem Index; die API-Lauf-ID wird dafür über `/actions/runs?head_sha=<sha>` aufgelöst (Abgleich über `run_number` bzw. `index_in_repo`, ersatzweise der einzige Lauf zur SHA; sonst klare Meldung statt eines falschen Logs). Nur das Ende bis `maxBytes`, ohne ANSI, ohne Token. Ohne Log-Schnittstelle: klare Meldung |
 | `rerunFailedChecks` | fehlgeschlagene Actions-Läufe zum Kopf per `POST /actions/runs/{id}/rerun`; ohne die Schnittstelle: klare Meldung |
 | `listReviewFeedback` | Reviews, Zeilen-Kommentare, Kommentare der Unterhaltung; nur vom Eigentümer des Repos und Konten mit Schreibrecht (`/collaborators/{login}/permission`; Gitea kennt kein `author_association`) |
 | `mergePullRequest` | prüft den Kopf, dann `POST /pulls/{n}/merge` mit `Do: squash` und `head_commit_id`; Merge-Commit aus dem PR danach |
@@ -36,7 +36,7 @@ Nicht vorhanden (bewusst): `commitsBehindBase`, `staleness`, `getPullRequestDiff
 
 Fehler sind `ScmError` mit klarer Meldung (Status, Text von Gitea, Hinweis bei 401/403/404). **Das Token steht nie in einer Meldung.** Weiterleitungen werden nie verfolgt (das Token geht nur an den Host aus `baseUrl`). Zeitlimit 30 s je Aufruf, Antworten sind begrenzt.
 
-Rechte laut Manifest: Netz leer (der Host kommt aus der Konfiguration; siehe `inbox/2026-12-13-gitea-netzfreigabe-baseurl.md`), `filesystem: data-dir` (nur `caFile`), Secret `GITEA_TOKEN`. Abfrage im Takt wie bei GitHub, keine Webhooks.
+Rechte laut Manifest: Netz leer (der Host kommt aus `baseUrl`; der Server lässt für `repoUrl` genau diesen https-Host samt Port zu, siehe `inbox/2026-12-13-gitea-netzfreigabe-baseurl.md`). `caFile` ist nur mit Node-Bordmitteln (`https.Agent`/undici) umgesetzt, ohne Zusatzpaket und ohne Abschalten der TLS-Prüfung, `filesystem: data-dir` (nur `caFile`), Secret `GITEA_TOKEN`. Abfrage im Takt wie bei GitHub, keine Webhooks.
 
 ## Tests
 
