@@ -1,6 +1,6 @@
 # Entscheidung 0044: Anmeldung über OIDC (auth-oidc)
 
-Stand: 2026-12-13 · **Entwurf, wartet auf Freigabe durch den Betreiber.** Anlass: Ticket „Neues Plugin plugins/auth-oidc“ und Entscheidung 0017 (Schritt 5 und Abschnitt „Später“). Benutzer sollen sich über einen selbst betriebenen OIDC-Anbieter (Authentik, Keycloak …) anmelden. Das Plugin wird erst nach Freigabe gebaut (Folge-Ticket, Label `quine` erst dann).
+Stand: 2026-12-13 · **freigegeben durch den Betreiber (14.12.2026, 10:57).** Anlass: Ticket „Neues Plugin plugins/auth-oidc“ und Entscheidung 0017 (Schritt 5 und Abschnitt „Später“). Benutzer sollen sich über einen selbst betriebenen OIDC-Anbieter (Authentik, Keycloak …) anmelden. Das Plugin wird erst nach Freigabe gebaut (Folge-Ticket, Label `quine` erst dann).
 
 Mit „**Vorschlag**“ gekennzeichnete Alternativen sind meine Empfehlung; der Betreiber muss nur ankreuzen.
 
