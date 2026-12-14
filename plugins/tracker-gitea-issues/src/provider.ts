@@ -341,7 +341,7 @@ export class GiteaIssuesProvider implements TrackerProvider {
     if (ref.owner === blocker.owner && ref.repo === blocker.repo && ref.number === blocker.number) throw new TrackerError("Gitea: Ein Ticket kann sich nicht selbst blockieren");
     await this.client.call("Blocker eintragen", async (signal) => {
       try {
-        await this.client.json("POST", `${this.issuePath(ref)}/dependencies`, { body: { owner: blocker.owner, name: blocker.repo, index: blocker.number }, signal });
+        await this.client.json("POST", `${this.issuePath(ref)}/dependencies`, { body: { owner: blocker.owner, repo: blocker.repo, index: blocker.number }, signal });
         return;
       } catch (error) {
         const status = statusOf(error);

@@ -87,7 +87,7 @@ describe("addBlocker", () => {
   it("Abhängigkeit, auch aus anderem Repo", async () => {
     server.use(http.post(deps, rec(ok(issue(), 201))));
     await provider().addBlocker("acme/widgets#5", "acme/other#3");
-    expect(seen).toEqual([{ method: "POST", path: "/issues/5/dependencies", body: { owner: "acme", name: "other", index: 3 } }]);
+    expect(seen).toEqual([{ method: "POST", path: "/issues/5/dependencies", body: { owner: "acme", repo: "other", index: 3 } }]);
   });
   it("409 ist kein Fehler", async () => {
     server.use(http.post(deps, rec(fail(409))));
