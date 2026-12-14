@@ -19,7 +19,7 @@
 | `listLabelEvents` | `/issues/:iid/resource_label_events` (`add`/`remove`; gelöschte Labels entfallen) |
 | `listBlockers` | Issue-Links `is_blocked_by` (`/issues/:iid/links`, **nur Premium/Ultimate**) und zusätzlich die Zeile `Blocked by: #12, #15` am Zeilenanfang der Beschreibung (nur Nummern desselben Projekts, höchstens 50, jede per GET geprüft). In Free (Link-Schnittstelle antwortet 403/404/405/501) gilt allein die Zeile. Geschlossen = erledigt (`closeReason: "completed"`) |
 
-Konfiguration: `baseUrl`, `caFile`, `approvers`, `requesters`, `botLogins` (GitLab-Benutzernamen). Die Konten-Bindung (`TICKET_PROVIDERS`) gehört nicht zu Baustein C; `approvers`/`requesters` wirken erst nach ihr.
+Konfiguration: `baseUrl`, `caFile`, `approvers`, `requesters`, `botLogins` (GitLab-Benutzernamen). Die Konten-Bindung (`TICKET_PROVIDERS`) gehört nicht zu Baustein C; `approvers`/`requesters` wirken unabhängig davon sofort (leer = jeder mit Label-Recht).
 
 Fehler sind `TrackerError` mit klarer Meldung; das Token steht nie darin; Weiterleitungen werden nie verfolgt; Zeitlimit 30 s. Rechte laut Manifest: Netz leer (Host aus `baseUrl`; alle Anfragen gehen nur dorthin, TLS-Prüfung immer an; Abweichung von Entscheidung 0011 wie bei `scm-gitlab`, der Plugin-Host erzwingt die Netzliste weiter nicht), `filesystem: data-dir` (nur `caFile`), Secret `GITLAB_TOKEN`. `src/client.ts` ist eine Kopie der Datei in `plugins/scm-gitlab` (auch in `scm-gitea` und `tracker-gitea-issues`); Fehlerkorrekturen gehören in alle Kopien.
 
