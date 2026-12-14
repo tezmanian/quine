@@ -2,7 +2,7 @@
 
 `ScmProvider` für GitLab.com und selbst betriebene GitLab-Instanzen über die REST-API v4 (`/api/v4`, eigener schlanker Client auf `fetch`, keine Fremdabhängigkeit). Entscheidung 0041, Baustein B. Zielversion: eine aktuelle GitLab-Version in der Free-Stufe. Ein Pull Request ist ein Merge Request (MR); die Nummer ist die `iid`. Abfrage im Takt, keine Webhooks.
 
-Ticketsystem und Code-Hoster sind frei kombinierbar; ein GitLab-Ticketplugin gehört zu Baustein C.
+Ticketsystem und Code-Hoster sind frei kombinierbar; das GitLab-Ticketplugin ist `plugins/tracker-gitlab-issues` (Baustein C).
 
 ## Einrichten
 
