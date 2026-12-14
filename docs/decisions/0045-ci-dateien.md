@@ -1,6 +1,6 @@
 # Entscheidung 0045: CI-Dateien nur mit Freigabe ändern
 
-Stand: 2026-12-14 · **Entwurf, wartet auf Freigabe durch den Betreiber.** Anlass: Ticket „Quine ändert keine CI-Workflow-Dateien ohne ausdrückliche Freigabe“. Standardmäßig hält Quine Änderungen an CI-Dateien zurück (`ci.allowChanges = off`). Umgesetzt wird erst nach der Freigabe; bis dahin ohne Label `quine`.
+Stand: 2026-12-14 · **freigegeben durch den Betreiber (14.12.2026, 10:57).** Anlass: Ticket „Quine ändert keine CI-Workflow-Dateien ohne ausdrückliche Freigabe“. Standardmäßig hält Quine Änderungen an CI-Dateien zurück (`ci.allowChanges = off`). Umgesetzt wird erst nach der Freigabe; bis dahin ohne Label `quine`.
 
 ## Ausgangslage
 

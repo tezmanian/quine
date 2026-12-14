@@ -1,6 +1,6 @@
 # Entscheidung 0043: Evidence-Store und Craft-Anything-Analyzer
 
-Stand: 2026-12-14 · **Entwurf, wartet auf Freigabe durch den Betreiber.** Anlass: Offener Rest von Phase 2 (Nachweise zu Aufgaben speichern und für Pläne nutzen, Analyzer-Plugins für Reverse Engineering, Import aus Craft Anything). Bis zur Freigabe gibt es keinen Code und kein Label `quine`.
+Stand: 2026-12-14 · **freigegeben durch den Betreiber (14.12.2026, 10:57).** Anlass: Offener Rest von Phase 2 (Nachweise zu Aufgaben speichern und für Pläne nutzen, Analyzer-Plugins für Reverse Engineering, Import aus Craft Anything). Bis zur Freigabe gibt es keinen Code und kein Label `quine`.
 
 ## Ausgangslage
 
