@@ -37,7 +37,7 @@ const input = (name: string, over: Partial<PluginCheckInput> = {}): PluginCheckI
 const giteaOk = (): Record<string, Answer> => ({
   "/api/v1/version": { body: { version: "1.22.1" } },
   "/api/v1/user": { body: { login: "quine-bot" } },
-  "/api/v1/user/repos?limit=1": { body: [] },
+  "/api/v1/repos/search?limit=1": { body: [] },
   "/api/v1/repos/issues/search?limit=1": { body: [] },
 });
 const gitlabOk = (): Record<string, Answer> => ({
@@ -63,7 +63,7 @@ describe("Gitea", () => {
     const { result, calls } = await run(GITEA, giteaOk());
     expect(result).toMatchObject({ name: GITEA, ok: true, code: "ok", version: "1.22.1", user: "quine-bot" });
     expect(result.checks.map((c) => [c.id, c.status])).toEqual([["reachable", "ok"], ["version", "ok"], ["token", "ok"], ["rights", "ok"]]);
-    expect(calls.map((c) => new URL(c.url).pathname)).toEqual(["/api/v1/version", "/api/v1/user", "/api/v1/user/repos"]);
+    expect(calls.map((c) => new URL(c.url).pathname)).toEqual(["/api/v1/version", "/api/v1/user", "/api/v1/repos/search"]);
     for (const c of calls) {
       expect(c.method).toBe("GET");
       expect(c.redirect).toBe("manual");
@@ -96,7 +96,7 @@ describe("Gitea", () => {
   });
 
   it("403 beim Rechte-Test: fehlender Scope", async () => {
-    const { result } = await run(GITEA, { ...giteaOk(), "/api/v1/user/repos?limit=1": { status: 403, body: { message: "token does not have scope" } } });
+    const { result } = await run(GITEA, { ...giteaOk(), "/api/v1/repos/search?limit=1": { status: 403, body: { message: "token does not have scope" } } });
     expect(result).toMatchObject({ ok: false, code: "insufficient_scope" });
     expect(result.checks.find((c) => c.id === "rights")?.text).toContain("read:repository");
   });

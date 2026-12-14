@@ -372,7 +372,7 @@ export async function checkPluginConnection(deps: PluginCheckDeps, input: Plugin
 
     // 3. Rechte (nur lesend prüfbar; Schreibrechte zeigen sich erst beim Einsatz)
     if (target.system === "gitea") {
-      const probe = target.kind === "scm" ? "/user/repos?limit=1" : "/repos/issues/search?limit=1";
+      const probe = target.kind === "scm" ? "/repos/search?limit=1" : "/repos/issues/search?limit=1";
       const need = target.kind === "scm" ? "read:repository" : "read:issue";
       const rights = await get(probe);
       if (rights.status === 401) {
