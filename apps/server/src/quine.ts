@@ -569,7 +569,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   const ticketKinds = new TicketKinds({ settings, trackers, projectOf: (id) => storage.projects.get(id), audit, cache: new CapabilityCache({ log }), dataDir: config.dataDir, now, log });
   const branchNames = new BranchNames({ settings, dataDir: config.dataDir, log, kindOf: (id) => ticketKinds.kindOf(id) });
   const staleBranch = new StaleBranch({ ci, settings, dataDir: config.dataDir, log, now });
-  const quality = new QualityScorecard({ store: new QualityStore({ dataDir: config.dataDir, log, now }), settings, scm, now, log });
+  const quality = new QualityScorecard({ store: new QualityStore({ dataDir: config.dataDir, log, now }), settings, scm, now, log, approvedPlanId: async (taskId) => (await storage.plans.list({ taskId })).filter((p) => p.approval?.decision === "approved").at(-1)?.id });
   const pullRequests = new PullRequests({ owners, uow, workflow, scm, config, log, quality, reportError: (error, source) => reportError(error, source), ci, review, conflicts, stale: staleBranch, stats: reviewStats, prGroups });
   // `decisions.record`/`decisions.path` je Projekt: gehen im claim an den Worker (Entscheidung 0021, Baustein B)
   const decisionsRecordDef = REGISTRY.find((e): e is BoolSettingDef => e.key === "decisions.record" && e.type === "bool");
@@ -809,6 +809,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     reviews: planReviews,
     clarifications,
     planners: (projectId) => agents.effectiveCached(projectId).filter((a) => a.role === "planner" && a.enabled).map((a) => ({ id: a.id, name: a.name, focus: a.focus })),
+    recordPlanFlag: (taskId, planId, value) => quality.recordPlanFlag(taskId, planId, value),
     dataDir: config.dataDir,
     now,
     log,
@@ -828,7 +829,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   const worker = new WorkerService({ owners, uow, branchNames, ticketKinds, scheduler, planReviews, planVariants, learning, clarifications, runUsage, paused: isPaused, systemPaused: () => systemPause.isPaused(), outsideHours, allowedWorkers, taskPaused: (id) => taskPauses.isPaused(id), workflow, config, pullRequests, history, patches, artifacts, preview: previewReports, quality, ci, fixes: conflicts, decisions, agentOptions, runAgents, overrides: runOverrides, projectSkills, mcp, repos, prGroups, mcpRuns, review: reviewAgent, now, log });
   pullRequests.setWorker(worker);
   const ignoreLog = new DependencyIgnoreLog({ dataDir: config.dataDir, log });
-  const tasks = new TaskService({ uow, workflow, worker, planReviews, scm, trackers, log, now, ignoreLog, pauses: taskPauses, archive: taskArchive, learning: learningEvents, stats: reviewStats, runOverrides, overrideAgentRole: (projectId, agentId) => agents.effectiveCached(projectId).find((a) => a.id === agentId && a.enabled)?.role, autoTriage: options.autoTriage ?? true });
+  const tasks = new TaskService({ onArchived: (taskId) => quality.forgetTask(taskId), uow, workflow, worker, planReviews, scm, trackers, log, now, ignoreLog, pauses: taskPauses, archive: taskArchive, learning: learningEvents, stats: reviewStats, runOverrides, overrideAgentRole: (projectId, agentId) => agents.effectiveCached(projectId).find((a) => a.id === agentId && a.enabled)?.role, autoTriage: options.autoTriage ?? true });
   // `deps.planEarly`: Plant das Projekt schon vor den Abhängigkeiten? Der Scheduler und die Ticket-Annahme fragen dasselbe.
   const planEarlyDef = REGISTRY.find((e): e is BoolSettingDef => e.key === "deps.planEarly" && e.type === "bool");
   const planEarly = (projectId: string): boolean => (planEarlyDef ? settings.resolve(planEarlyDef, projectId).value : false);

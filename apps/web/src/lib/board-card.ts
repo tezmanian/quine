@@ -117,3 +117,8 @@ export function groupChip(t: TFunction, group: NonNullable<TaskView["prGroup"]>,
   if (summary.state === "open") return t("repos.chip.group", { count: summary.count });
   return t("repos.chip.groupState", { count: summary.count, state: t(`repos.chip.state.${summary.state}`) });
 }
+
+/** Kopfzeile der Board-Karte (Ticket, Projekt, Priorität, Pause): bricht um, damit die Priorität nicht herausgedrückt wird. */
+export const CARD_HEAD_CLASS = "flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-muted-foreground";
+/** Chip-Zeile der Board-Karte: Chips brechen um, statt am Kartenrand abgeschnitten zu werden. */
+export const CARD_CHIP_ROW_CLASS = "flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground";
