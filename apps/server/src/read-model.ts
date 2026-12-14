@@ -11,7 +11,7 @@ import { isWaitingStatus, waitReasonOf, type AheadTask, type OpenDependency, typ
 import { groupView } from "./pr-groups.js";
 import { headKey } from "./ci-repair.js";
 import { taskView as baseTaskView, taskViews as baseTaskViews } from "./views.js";
-import { ticketNumberOf, type SplitTaskLookup } from "./task-split.js";
+import type { SplitTaskLookup } from "./task-split.js";
 
 /** Antwort von `GET /api/queue` */
 export interface QueueView {
@@ -170,19 +170,15 @@ export function createReadModel(quine: Quine): {
   const withMerge = async (views: Awaited<ReturnType<typeof baseTaskViews>>, detail = false): ReturnType<typeof baseTaskViews> => {
     const external = new Map(views.map((v) => [v.id, v.externalBlockers] as const));
     const reasons = await waitReasons(views, (id) => external.get(id) ?? []);
-    // Teil-Tickets → Aufgaben (Projekt + Ticketnummer), einmal je Anfrage und nur, wenn es eine Zerlegung gibt
+    // Teil-Tickets → Aufgaben (Projekt + exakte externalId), einmal je Anfrage und nur, wenn es eine Zerlegung gibt
     let byTicket: Map<string, { id: Id; status: TaskStatus }> | undefined;
-    const lookup: SplitTaskLookup = (externalId, projectId) => {
-      const n = ticketNumberOf(externalId);
-      return n === undefined ? undefined : byTicket?.get(`${projectId}#${n}`);
-    };
+    const lookup: SplitTaskLookup = (externalId, projectId) => byTicket?.get(`${projectId}\u0000${externalId}`);
     for (const view of views) {
       // „zerlegt“ (Entscheidung 0040): Die Aufgabe wartet nicht auf einen Build, sie wird nie gebaut
       if (byTicket === undefined && (await quine.taskSplits.hasApproved(view.id))) {
         byTicket = new Map();
         for (const t of await storage.tasks.list()) {
-          const n = t.source.externalId === undefined ? undefined : ticketNumberOf(t.source.externalId);
-          if (n !== undefined) byTicket.set(`${t.projectId}#${n}`, { id: t.id, status: t.status });
+          if (t.source.kind === "tracker" && t.source.externalId !== undefined) byTicket.set(`${t.projectId}\u0000${t.source.externalId}`, { id: t.id, status: t.status });
         }
       }
       const split = await quine.taskSplits.viewOf(view.id, lookup);

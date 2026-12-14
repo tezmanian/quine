@@ -271,7 +271,7 @@ export interface SplitView {
   planId: Id;
   approvedBy: string;
   approvedAt: string;
-  /** `taskId`/`status`: Aufgabe zum Teil-Ticket, sobald es übernommen ist (Abgleich über die Ticketnummer von `externalId`) */
+  /** `taskId`/`status`: Aufgabe zum Teil-Ticket, sobald es übernommen ist (Abgleich über die exakte `externalId`) */
   parts: { index: number; title: string; dependsOn: number[]; externalId?: string; url?: string; taskId?: Id; status?: TaskStatus }[];
   /** Fortschritt der Teile (nur aus bereits geladenen Aufgaben, keine Tracker-Aufrufe) */
   progress: SplitProgress;
@@ -297,7 +297,7 @@ export interface PendingSplitView {
   parts: { index: number; title: string; goal: string; scope: string; acceptance: string; files: string[]; dependsOn: number[]; kind?: string }[];
 }
 
-/** Aufgabe zu einem Teil-Ticket (Abgleich über Projekt und Ticketnummer) */
+/** Aufgabe zu einem Teil-Ticket (Abgleich über Projekt und exakte externalId) */
 export type SplitTaskLookup = (externalId: string, projectId: Id) => { id: Id; status: TaskStatus } | undefined;
 
 const ACTIVE_STATES: ReadonlySet<TaskStatus> = new Set(["planning", "awaiting-approval", "approved", "queued", "running", "in-review"]);

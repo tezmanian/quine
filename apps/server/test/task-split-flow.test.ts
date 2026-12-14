@@ -194,6 +194,23 @@ describe("Zerlegung: Freigabe, kein Bau, Teil-Tickets", () => {
     expect(queue.json.waiting.some((w) => w.taskId === task.id)).toBe(false);
   });
 
+  it("Teil-Tickets werden über die exakte externalId zugeordnet, nicht über die Ticketnummer (andere Repos mit gleicher Nummer)", async () => {
+    const h = await setup({ trackerWithExtensions: true });
+    const p = await splitProject(h);
+    const task = await intake(h, p);
+    await planJob(h, splitPlan());
+    const plan = (await h.quine.storage.plans.list({ taskId: task.id }))[0] as Plan;
+    await h.api("POST", `/api/plans/${plan.id}/approve`, {});
+    const base = { ...task, status: "done" as const, dependsOn: [] };
+    await h.quine.storage.tasks.insert({ ...base, id: "fremd-100", title: "Fremd", source: { kind: "tracker", externalId: "other/repo#100", url: "https://example.test/other/repo/issues/100" } });
+    await h.quine.storage.tasks.insert({ ...base, id: "eigen-101", title: "Eigen", source: { kind: "tracker", externalId: "acme/widgets#101", url: "https://example.test/acme/widgets/issues/101" } });
+    const view = await h.getTask(task.id);
+    expect(view.split?.parts[0]?.taskId).toBeUndefined();
+    expect(view.split?.parts[0]?.status).toBeUndefined();
+    expect(view.split?.parts[1]).toMatchObject({ taskId: "eigen-101", status: "done" });
+    expect(view.split?.progress).toMatchObject({ total: 3, done: 1 });
+  });
+
   it("Audit-Log: plan.split und ticket.* mit Akteur system, das Detail nennt die freigebende Person", async () => {
     const h = await setup({ trackerWithExtensions: true });
     const p = await splitProject(h);
@@ -336,7 +353,7 @@ describe("Zerlegung: Freigabe, kein Bau, Teil-Tickets", () => {
     expect((await h.getTask(task.id)).pendingSplit).toBeUndefined();
   });
 
-  it("Sicht: Fortschritt der Teile über die Ticketnummer der übernommenen Aufgaben (done, aktiv, Problem, noch nicht übernommen)", async () => {
+  it("Sicht: Fortschritt der Teile über die externalId der übernommenen Aufgaben (done, aktiv, Problem, noch nicht übernommen)", async () => {
     const h = await setup({ trackerWithExtensions: true });
     const p = await splitProject(h);
     const task = await intake(h, p);
