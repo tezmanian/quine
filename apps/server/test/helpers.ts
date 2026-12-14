@@ -188,7 +188,18 @@ afterEach(async () => {
       // schon weg
     }
   }
-  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+  for (const d of dirs.splice(0)) {
+    // Nachzügler (z. B. ein verzögertes Schreiben des Zustands) können das Verzeichnis kurz wieder füllen.
+    for (let versuch = 0; ; versuch++) {
+      try {
+        rmSync(d, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+        break;
+      } catch (e) {
+        if (versuch >= 5 || (e as NodeJS.ErrnoException).code !== "ENOTEMPTY") throw e;
+        await new Promise((r) => setTimeout(r, 200));
+      }
+    }
+  }
 });
 
 export function tempDir(): string {
