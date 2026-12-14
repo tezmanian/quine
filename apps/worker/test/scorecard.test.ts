@@ -38,8 +38,16 @@ describe("Parser", () => {
   });
 
   it("Doku-Heuristik: Pakete aus apps/ und packages/, SPEC/ARCHITECTURE", () => {
-    expect(docsFacts(["apps/web/a.ts", "packages/core/b.ts", "README.md"])).toEqual({ packages: ["apps/web", "packages/core"], docsTouched: false });
+    expect(docsFacts(["apps/web/a.ts", "packages/core/b.ts", "README.md"])).toEqual({ packages: ["apps/web", "packages/core"], docsTouched: false, surface: [] });
     expect(docsFacts(["apps/web/a.ts", "SPEC.md"]).docsTouched).toBe(true);
+  });
+
+  it("Doku-Heuristik: Tests, Fixtures und Konfiguration zählen nicht als Paket; öffentliche Oberfläche wird gemeldet", () => {
+    const quiet = ["apps/web/test/a.test.ts", "apps/server/src/x.test.ts", "apps/web/e2e/a.spec.ts", "apps/server/test/fixtures/settings/a.txt", "packages/core/.prettierrc.json", "apps/web/eslint.config.js", "packages/core/.editorconfig"];
+    expect(docsFacts(quiet)).toEqual({ packages: [], docsTouched: false, surface: [] });
+    const f = docsFacts(["apps/server/src/settings.ts", "apps/server/src/app.ts", "apps/server/src/agents-api.ts", "apps/server/src/mcp/tools.ts", "packages/plugin-sdk/src/index.ts", "apps/server/src/quality-store.ts", "apps/server/test/settings.test.ts"]);
+    expect(f.packages).toEqual(["apps/server", "packages/plugin-sdk"]);
+    expect(f.surface).toEqual(["apps/server/src/agents-api.ts", "apps/server/src/app.ts", "apps/server/src/mcp/tools.ts", "apps/server/src/settings.ts", "packages/plugin-sdk/src/index.ts"]);
   });
 
   it("parseQuality: Standard aus; ungültige Muster fail closed", () => {
@@ -107,7 +115,7 @@ describe("runScorecard", () => {
     const dir = clone();
     const run = async (c: string) => (c.startsWith("git diff") ? result({ tail: "apps/web/a.ts\npackages/core/b.ts\n" }) : result());
     const ms = await runScorecard({ settings: on({ auditCommand: "" }), run, dir });
-    expect(byId(ms, "docs")).toMatchObject({ state: "ok", value: 0, items: ["apps/web", "packages/core"] });
+    expect(byId(ms, "docs")).toMatchObject({ state: "ok", value: 0, items: ["apps/web", "packages/core"], surface: [] });
     const withDocs = await runScorecard({ settings: on({ auditCommand: "" }), run: async (c) => (c.startsWith("git diff") ? result({ tail: "apps/web/a.ts\nSPEC.md" }) : result()), dir });
     expect(byId(withDocs, "docs")).toMatchObject({ value: 1 });
   });

@@ -735,7 +735,7 @@
     },
     "quality_docs_level": {
       "label": "Doku: Stufe",
-      "description": "Heuristik: Wurden Pakete unter apps/ oder packages/ geändert, aber weder SPEC.md noch ARCHITECTURE.md, ist die Prüfung rot. Es gibt Fehlalarme (Refactoring), deshalb höchstens warn.",
+      "description": "Heuristik: Wurden Pakete unter apps/ oder packages/ geändert, aber weder SPEC.md noch ARCHITECTURE.md, ist die Prüfung rot. Ohne Verhaltensänderung (nur Tests, Fixtures, Konfiguration oder ein Plan mit behaviorChange: false ohne berührte öffentliche Oberfläche) wird sie übersprungen; höchstens warn.",
       "options": {
         "info": "Hinweis",
         "warn": "Warnung"

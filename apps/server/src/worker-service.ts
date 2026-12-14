@@ -65,12 +65,14 @@ export const planResultSchema = z.object({
   /** Ticket-Typ (`bug`, `feature`, `task` oder ein Typ des Trackers), nur zum Setzen am Ticket; gehört nicht zum gespeicherten Plan */
   kind: z.string().trim().max(50).optional(),
   kindReason: z.string().trim().max(300).optional(),
+  /** `false` = reiner Umbau ohne Verhaltensänderung (Planer); nur für die Doku-Prüfung der Scorecard, gehört nicht zum gespeicherten Plan */
+  behaviorChange: z.boolean().optional().catch(undefined),
 });
 
-/** Plan ohne die Felder zum Ticket-Typ (`kind`, `kindReason`): so wird er gespeichert */
-function withoutKind(parsed: z.infer<typeof planResultSchema>): { plan: Omit<z.infer<typeof planResultSchema>, "kind" | "kindReason" | "split">; kind: { kind?: string; kindReason?: string }; split: unknown } {
-  const { kind, kindReason, split, ...plan } = parsed;
-  return { plan, split, kind: { ...(kind === undefined ? {} : { kind }), ...(kindReason === undefined ? {} : { kindReason }) } };
+/** Plan ohne die Felder zum Ticket-Typ (`kind`, `kindReason`), ohne `split` und ohne `behaviorChange`: so wird er gespeichert */
+function withoutKind(parsed: z.infer<typeof planResultSchema>): { plan: Omit<z.infer<typeof planResultSchema>, "kind" | "kindReason" | "split" | "behaviorChange">; kind: { kind?: string; kindReason?: string }; split: unknown; behaviorChange?: boolean } {
+  const { kind, kindReason, split, behaviorChange, ...plan } = parsed;
+  return { plan, split, kind: { ...(kind === undefined ? {} : { kind }), ...(kindReason === undefined ? {} : { kindReason }) }, ...(behaviorChange === undefined ? {} : { behaviorChange }) };
 }
 
 /** Ergebnis eines build-Jobs: Der Worker hat den Branch gepusht (Entscheidung 0011, Punkt 2). */
@@ -256,7 +258,7 @@ export interface WorkerServiceDeps {
   /** Vorschau je PR: Kommentar am PR, Bilder für den Reviewer, Test-Konto; ohne: nichts davon */
   preview?: Pick<PreviewReports, "reviewInfo" | "reviewImages" | "login" | "comment">;
   /** Qualitäts-Scorecard: nimmt die Rohwerte des Workers an; ohne: der Server nimmt keine an */
-  quality?: Pick<QualityScorecard, "accept" | "baselineNeeded">;
+  quality?: Pick<QualityScorecard, "accept" | "baselineNeeded" | "recordPlanFlag">;
   /** Reparaturaufträge der roten CI (Entscheidung 0022); ohne: Jobs bekommen nie `fix` */
   ci?: Pick<CiRepair, "pendingFor" | "consume" | "checkFix" | "discardFix">;
   /** Ergebnisse von Nachbesserungen ohne Push (Entscheidung 0027): Kommentar im PR, Rückfall auf einen neuen Plan; ohne: nichts */
@@ -1067,7 +1069,7 @@ export class WorkerService {
             this.deps.log.warn("questions.json verworfen (Modus aus oder Rundengrenze erreicht) und kein gültiger Plan: Planungsfehler", { taskId: run.taskId });
           }
         }
-        const { plan: planParts, kind: planKind, split: rawSplit } = withoutKind(this.parsePlan(input.result?.plan, await this.repoPrefixes(tx, run.taskId)));
+        const { plan: planParts, kind: planKind, split: rawSplit, behaviorChange } = withoutKind(this.parsePlan(input.result?.plan, await this.repoPrefixes(tx, run.taskId)));
         let parsed = planParts;
         let split: Split | undefined;
         if (rawSplit !== undefined) {
@@ -1102,7 +1104,7 @@ export class WorkerService {
         };
         if (planner && variants) {
           // Variantenmodus: Der Plan ist nur eine Variante; ob und wann ein Plan entsteht, entscheidet `PlanVariants` mit der letzten Variante.
-          if (await variants.complete({ taskId: run.taskId, round: planner.round, number: planner.number, runId: run.id, plan: parsed, ...planKind })) {
+          if (await variants.complete({ taskId: run.taskId, round: planner.round, number: planner.number, runId: run.id, plan: parsed, ...planKind, ...(behaviorChange === undefined ? {} : { behaviorChange }) })) {
             after = async () => {
               // Der erste Vorschlag aller Varianten gilt (nicht nur der der letzten).
               await setType(await variants.firstKind(run.taskId));
@@ -1122,6 +1124,7 @@ export class WorkerService {
           ...parsed,
           author: { agent: run.agent },
         });
+        await this.deps.quality?.recordPlanFlag(run.taskId, created.id, behaviorChange);
         const owner = await tx.tasks.get(run.taskId);
         const planReviews = this.deps.planReviews;
         if (owner && planReviews && planReviews.critics(owner.projectId) > 0) {

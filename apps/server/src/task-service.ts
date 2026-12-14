@@ -66,6 +66,8 @@ export class TaskService {
       learning?: Pick<LearningEvents, "record">;
       /** Trefferquote der Reviews (Entscheidung 0033): Änderungswunsch eines Menschen nach „keine Befunde“ */
       stats?: Pick<ReviewStats, "noteHumanChanges">;
+      /** Aufräumen nach erfolgreichem Archivieren (z. B. Plan-Flags der Scorecard); Fehler werden nur gewarnt */
+      onArchived?: (taskId: Id) => Promise<void>;
       /** Pause einzelner Aufgaben (`<dataDir>/task-pause.json`) */
       pauses?: TaskPauseStore;
       /** Handarchivierung (`<dataDir>/task-archive.json`) */
@@ -340,7 +342,13 @@ export class TaskService {
     if (task.status === "in-review") throw new ApiError(409, "task_needs_human", "Die Aufgabe hat einen offenen Pull Request: erst abbrechen oder den PR abschließen");
     const runs = await this.deps.uow.read.runs.list({ taskId: id });
     if (runs.some((r) => r.status === "queued" || r.status === "running")) throw new ApiError(409, "task_active", `Die Aufgabe hat einen laufenden Lauf: ${hint}`);
-    return store.archive(id, by, task.status);
+    const entry = await store.archive(id, by, task.status);
+    try {
+      await this.deps.onArchived?.(id);
+    } catch (error) {
+      this.deps.log.warn("Aufräumen nach dem Archivieren fehlgeschlagen", { taskId: id, message: error instanceof Error ? error.message : String(error) });
+    }
+    return entry;
   }
 
   /** Holt die Aufgabe zurück (auch eine automatisch archivierte); die Frist `archiveAfterDays` läuft ab jetzt. Idempotent, ändert den Status nie. */

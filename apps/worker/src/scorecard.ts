@@ -21,6 +21,8 @@ export interface Measure {
   state: "ok" | "error" | "skipped";
   value?: number;
   items?: string[];
+  /** Nur `docs`: geänderte Dateien der öffentlichen Oberfläche (API-Routen, Einstellungen, Plugin-SDK, MCP-Tools) */
+  surface?: string[];
   detail?: string;
 }
 
@@ -125,16 +127,39 @@ export function parseAudit(raw: string): string[] | undefined {
   return [...out].map((s) => s.slice(0, 200)).sort();
 }
 
-/** `apps/<x>` und `packages/<x>` der geänderten Dateien; und ob SPEC.md oder ARCHITECTURE.md dabei ist */
-export function docsFacts(files: readonly string[]): { packages: string[]; docsTouched: boolean } {
+/** Test-, Fixture- und e2e-Dateien sowie Format-/Lint-Konfiguration: ändern kein Verhalten */
+export function isNonBehaviorFile(file: string): boolean {
+  const name = file.slice(file.lastIndexOf("/") + 1);
+  return (
+    /(^|\/)(test|tests|__tests__|e2e|fixtures)\//.test(file) ||
+    /\.(test|spec)\.[cm]?[jt]sx?$/.test(name) ||
+    /^\.prettier(rc|ignore)/.test(name) ||
+    /^prettier\.config\./.test(name) ||
+    /^eslint\.config\./.test(name) ||
+    /^\.eslint(rc|ignore)/.test(name) ||
+    name === ".editorconfig"
+  );
+}
+
+/** Dateien der öffentlichen Oberfläche: API-Routen (`app.ts`, `*-api.ts`), Einstellungen, MCP-Tools des Servers und das Plugin-SDK */
+const SURFACE = [/^apps\/server\/src\/(app|settings)\.ts$/, /^apps\/server\/src\/[^/]*-api\.ts$/, /^apps\/server\/src\/mcp(-[^/]*\.ts$|\/)/, /^packages\/plugin-sdk\//];
+
+/**
+ * `apps/<x>` und `packages/<x>` der geänderten Dateien (ohne Test-, Fixture- und Konfigurationsdateien); ob SPEC.md oder
+ * ARCHITECTURE.md dabei ist; und welche Dateien der öffentlichen Oberfläche berührt sind
+ */
+export function docsFacts(files: readonly string[]): { packages: string[]; docsTouched: boolean; surface: string[] } {
   const packages = new Set<string>();
+  const surface = new Set<string>();
   let docsTouched = false;
   for (const f of files) {
     if (f === "SPEC.md" || f === "ARCHITECTURE.md") docsTouched = true;
+    if (isNonBehaviorFile(f)) continue;
     const m = /^(apps|packages)\/([^/]+)\//.exec(f);
     if (m) packages.add(`${m[1]}/${m[2]}`);
+    if (SURFACE.some((r) => r.test(f))) surface.add(f);
   }
-  return { packages: [...packages].sort(), docsTouched };
+  return { packages: [...packages].sort(), docsTouched, surface: [...surface].sort() };
 }
 
 // ---- Dateien im Klon ---------------------------------------------------------------
@@ -309,7 +334,7 @@ async function measureDocs(input: ScorecardInput): Promise<Measure> {
   const files = stdoutOf(r.run.tail).split(/\r?\n/).map((l) => l.trim()).filter((l) => l !== "");
   if (files.length === 0 && !r.run.ok) return { id: "docs", state: "skipped", detail: "Die geänderten Dateien sind nicht lesbar" };
   const facts = docsFacts(files);
-  return { id: "docs", state: "ok", value: facts.docsTouched ? 1 : 0, items: facts.packages };
+  return { id: "docs", state: "ok", value: facts.docsTouched ? 1 : 0, items: facts.packages, surface: facts.surface.slice(0, 500) };
 }
 
 /** Misst alle fünf Prüfungen nacheinander (jede mit eigener Zeitgrenze). Aus: nichts, kein Befehl wird gestartet. */

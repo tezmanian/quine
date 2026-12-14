@@ -21,6 +21,8 @@
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
   --color-sidebar: var(--sidebar);
   --color-sidebar-border: var(--border);
 
@@ -67,6 +69,8 @@
   --border: #e4e4e7;
   --input: #71717a;
   --ring: #1d4ed8;
+  --popover: #ffffff;
+  --popover-foreground: #18181b;
   --sidebar: #fafafa;
 }
 

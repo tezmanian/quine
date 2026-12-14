@@ -38,10 +38,26 @@ describe("Regeln je Prüfung", () => {
     expect(evaluateCheck("audit", ok("audit", 0, []), prev, OPTS).status).toBe("green");
   });
 
-  it("Doku: geänderte Pakete ohne SPEC/ARCHITECTURE = rot, mit = grün, ohne Pakete = grün", () => {
+  it("Doku: geänderte Pakete ohne SPEC/ARCHITECTURE = rot, mit = grün, ohne Pakete (nur Tests) = übersprungen", () => {
     expect(evaluateCheck("docs", ok("docs", 0, ["apps/web"]), undefined, OPTS).status).toBe("red");
     expect(evaluateCheck("docs", ok("docs", 1, ["apps/web"]), undefined, OPTS).status).toBe("green");
-    expect(evaluateCheck("docs", ok("docs", 0, []), undefined, OPTS).status).toBe("green");
+    expect(evaluateCheck("docs", ok("docs", 0, []), undefined, OPTS)).toMatchObject({ status: "skipped", detail: "keine Verhaltensänderung" });
+  });
+
+  it("Doku: behaviorChange false und keine öffentliche Oberfläche = übersprungen; sonst gelb wie bisher", () => {
+    const withSurface = (surface?: string[]): Measure => ({ ...ok("docs", 0, ["apps/server"]), ...(surface ? { surface } : {}) });
+    expect(evaluateCheck("docs", withSurface([]), undefined, { ...OPTS, behaviorChange: false })).toMatchObject({ status: "skipped", detail: "keine Verhaltensänderung" });
+    const settings = evaluateCheck("docs", withSurface(["apps/server/src/settings.ts"]), undefined, { ...OPTS, behaviorChange: false });
+    expect(settings.status).toBe("red");
+    expect(settings.detail).toContain("apps/server/src/settings.ts");
+    expect(evaluateCheck("docs", withSurface(), undefined, { ...OPTS, behaviorChange: false }).status).toBe("red"); // alter Worker
+    expect(evaluateCheck("docs", withSurface([]), undefined, { ...OPTS, behaviorChange: true }).status).toBe("red");
+    expect(evaluateCheck("docs", withSurface([]), undefined, OPTS).status).toBe("red");
+    expect(evaluateCheck("docs", { ...ok("docs", 1, ["apps/server"]), surface: [] }, undefined, { ...OPTS, behaviorChange: false }).status).toBe("green");
+  });
+
+  it("healthOf zählt die übersprungene Doku-Prüfung nicht mit", () => {
+    expect(healthOf([{ status: "green" }, { status: "skipped" }])).toBe(100);
   });
 
   it("ohne Vergleichswert von main: übersprungen; Fehler der Prüfung: rot", () => {
@@ -62,13 +78,13 @@ describe("Regeln je Prüfung", () => {
   });
 });
 
-async function setup(values: Record<string, unknown> = {}) {
+async function setup(values: Record<string, unknown> = {}, approvedPlanId?: (taskId: string) => Promise<string | undefined>) {
   const dataDir = await mkdtemp(join(tmpdir(), "quality-"));
   let now = new Date("2026-12-12T10:00:00Z");
   const store = new QualityStore({ dataDir, log: silentLogger, now: () => now });
   const comment = vi.fn(async () => undefined);
   const settings = { resolve: (d: { key: string; default: unknown }) => ({ value: d.key in values ? values[d.key] : d.default }) };
-  const q = new QualityScorecard({ store, settings: settings as never, scm: { get: () => ({ scm: { comment } as never }) }, now: () => now, log: silentLogger });
+  const q = new QualityScorecard({ store, settings: settings as never, scm: { get: () => ({ scm: { comment } as never }) }, now: () => now, log: silentLogger, ...(approvedPlanId ? { approvedPlanId } : {}) });
   return { q, store, comment, advance: (ms: number) => (now = new Date(now.getTime() + ms)), dataDir };
 }
 const info = { taskId: "t1", projectId: "p1" };
@@ -153,6 +169,54 @@ describe("QualityScorecard", () => {
     await q.accept(info, { headSha: "h1abcdef012345", checks: [ok("lint", 1)] });
     comment.mockRejectedValueOnce(new Error("boom"));
     await expect(q.comment(task, project, 7)).resolves.toBeUndefined();
+  });
+
+  it("Doku: das Flag des freigegebenen Plans gilt (Speicher je Plan-ID, fehlend = bisheriges Verhalten)", async () => {
+    const { q, store } = await setup({ "quality.scorecard": true }, async (t) => (t === "t1" ? "plan-b" : undefined));
+    const measure = (surface: string[]): Measure => ({ ...ok("docs", 0, ["apps/server"]), surface });
+    const docs = async (head: string, surface: string[]) => (await q.accept(info, { headSha: head, checks: [measure(surface)] }), (await store.result("t1", head))?.checks[0]);
+    expect(await docs("h0", [])).toMatchObject({ status: "red" }); // kein Flag
+    await q.recordPlanFlag("t1", "plan-a", true);
+    await q.recordPlanFlag("t1", "plan-b", false);
+    await q.recordPlanFlag("t1", "plan-c", undefined);
+    expect(await store.planFlag("plan-c")).toBeUndefined();
+    expect(await docs("h1", [])).toMatchObject({ status: "skipped", detail: "keine Verhaltensänderung", level: "warn" });
+    expect(await docs("h2", ["apps/server/src/settings.ts"])).toMatchObject({ status: "red", level: "warn" });
+    // anderer Plan freigegeben: dessen Flag zählt
+    const other = await setup({ "quality.scorecard": true }, async () => "plan-a");
+    await other.q.recordPlanFlag("t1", "plan-a", true);
+    await other.q.accept(info, { headSha: "h3", checks: [measure([])] });
+    expect((await other.store.result("t1", "h3"))?.checks[0]).toMatchObject({ status: "red" });
+  });
+
+  it("Plan-Flags: je Aufgabe begrenzt, nach dem Merge vergessen", async () => {
+    const { q, store } = await setup({ "quality.scorecard": true });
+    for (let i = 0; i < 12; i++) await store.setPlanFlag(`p${i}`, "t1", false);
+    expect(await store.planFlag("p0")).toBeUndefined();
+    expect(await store.planFlag("p11")).toBe(false);
+    await q.accept(info, { headSha: "h0", checks: [ok("lint", 1)] });
+    await q.onMerged("t1", "p1", "h0");
+    expect(await store.planFlag("p11")).toBeUndefined();
+  });
+
+  it("Plan-Flags: onMerged räumt auch bei ausgeschalteter Scorecard und ohne Ergebnis auf; forgetTask nur die genannte Aufgabe", async () => {
+    const { q, store } = await setup({});
+    await store.setPlanFlag("a1", "t1", false);
+    await store.setPlanFlag("b1", "t2", true);
+    await q.onMerged("t1", "p1", "h0");
+    expect(await store.planFlag("a1")).toBeUndefined();
+    expect(await store.planFlag("b1")).toBe(true);
+    await q.forgetTask("t2");
+    expect(await store.planFlag("b1")).toBeUndefined();
+  });
+
+  it("Plan-Flags: Gesamtgrenze verwirft die ältesten", async () => {
+    const { store } = await setup({ "quality.scorecard": true });
+    for (let i = 0; i < 205; i++) await store.setPlanFlag(`p${i}`, `t${i}`, false);
+    expect(await store.planFlag("p0")).toBeUndefined();
+    expect(await store.planFlag("p4")).toBeUndefined();
+    expect(await store.planFlag("p5")).toBe(false);
+    expect(await store.planFlag("p204")).toBe(false);
   });
 
   it("Verlauf: Punkt je Tag mit Gesundheitswert", async () => {
