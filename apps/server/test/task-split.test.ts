@@ -1,10 +1,10 @@
-import { readFileSync, readdirSync, existsSync } from "node:fs";
+import { readFileSync, readdirSync, existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { Plan, Project, Task } from "@quine/plugin-sdk";
 import { AuditLog, type AuditEntry } from "../src/audit-log.js";
 import { silentLogger } from "../src/log.js";
-import { TaskSplits, childBody, childMarker, listComment, parseChildMarker, planFromSplit, validateSplit, type Split } from "../src/task-split.js";
+import { TaskSplits, childBody, evaluateChildren, stateFromNative, childMarker, listComment, parseChildMarker, planFromSplit, validateSplit, type Split } from "../src/task-split.js";
 import { CapabilityCache } from "../src/tracker-extensions.js";
 import { tempDir } from "./helpers.js";
 
@@ -108,7 +108,9 @@ const project = { id: "p1", name: "P", repoUrl: "https://github.com/acme/widgets
 
 interface Opts {
   provider?: Record<string, unknown> | "none";
-  caps?: Partial<Record<"createIssue" | "subIssues" | "blockers", boolean>>;
+  caps?: Partial<Record<"createIssue" | "subIssues" | "blockers" | "nativeStatus", boolean>>;
+  closeParent?: boolean;
+  costSummary?: boolean;
   mode?: "off" | "suggest";
   task?: Task;
 }
@@ -119,7 +121,13 @@ function setup(o: Opts = {}) {
   const subs: string[] = [];
   const blockers: string[] = [];
   const comments: { key: string; body: string }[] = [];
-  const fail = { create: undefined as number | undefined, sub: undefined as string | undefined, block: undefined as string | undefined, search: false };
+  const closed: string[] = [];
+  const taskClosed: string[] = [];
+  const costs: string[] = [];
+  /** Status der Teil-Aufgaben (nach externalId) und native Status im Tracker */
+  const childTask: Record<string, Task["status"]> = {};
+  const native: Record<string, { name: string; category?: string } | undefined> = {};
+  const fail = { status: false, create: undefined as number | undefined, sub: undefined as string | undefined, block: undefined as string | undefined, search: false };
   let next = 100;
   const base = {
     capabilities: async () => ({ createIssue: true, subIssues: true, blockers: true, issueTypes: false, nativeStatus: false, ...o.caps }),
@@ -138,6 +146,11 @@ function setup(o: Opts = {}) {
       blockers.push(`${id}<${blocker}`);
     },
     getMilestone: async () => "v1.2",
+    getNativeStatus: async (id: string) => native[id],
+    setStatus: async (id: string, status: string) => {
+      if (fail.status) throw new Error("setStatus kaputt");
+      closed.push(`${id}:${status}`);
+    },
     findIssueByMarker: async (_p: string, marker: string) => {
       if (fail.search) throw new Error("Suche nicht möglich");
       const hit = issues.find((i) => i.body.includes(marker));
@@ -160,6 +173,11 @@ function setup(o: Opts = {}) {
     audit,
     cache: new CapabilityCache({ ttlMs: 0 }),
     postComment: async (_id, key, body) => void comments.push({ key, body }),
+    ...(o.closeParent === undefined ? {} : { closeParent: () => o.closeParent === true }),
+    ...(o.costSummary === undefined ? {} : { costSummary: () => o.costSummary === true }),
+    findTaskByExternalId: async (_p, externalId) => (childTask[externalId] === undefined ? undefined : task({ id: `c-${externalId}`, source: { kind: "tracker", externalId }, status: childTask[externalId] as Task["status"] })),
+    closeTask: async (id) => void taskClosed.push(id),
+    postCosts: async (id) => void costs.push(id),
   });
   const entries = async (): Promise<AuditEntry[]> => {
     await audit.record({ actor: { kind: "system", id: "system", name: "system" }, action: "sync", target: { type: "x", id: "" }, result: "ok" });
@@ -167,7 +185,7 @@ function setup(o: Opts = {}) {
     if (!existsSync(dir)) return [];
     return readdirSync(dir).flatMap((f) => readFileSync(join(dir, f), "utf8").trim().split("\n").map((l) => JSON.parse(l) as AuditEntry)).filter((e) => e.action !== "sync");
   };
-  return { splits, issues, subs, blockers, comments, fail, entries, warn, dataDir };
+  return { splits, issues, subs, blockers, comments, fail, entries, warn, dataDir, closed, taskClosed, costs, childTask, native };
 }
 
 const plan = { id: "p-1", taskId: "t1" } as Pick<Plan, "id" | "taskId">;
@@ -362,6 +380,200 @@ describe("TaskSplits: Anlegen nach der Freigabe", () => {
     const again = new TaskSplits({ dataDir: s.dataDir, now: () => new Date(), log: silentLogger, mode: () => "suggest", maxChildren: () => 6, getTask: async () => task(), getProject: async () => project, tracker: () => undefined, trackerProject: () => "acme/widgets", audit: new AuditLog({ dataDir: s.dataDir, log: silentLogger, now: () => new Date() }), cache: new CapabilityCache() });
     expect(await again.isSplitPlan("p-1")).toBe(true);
     expect((await again.viewOf("t1"))?.complete).toBe(true);
+  });
+});
+
+describe("evaluateChildren / stateFromNative", () => {
+  it("wartet, solange etwas fehlt oder offen ist; unbekannt gilt als offen", () => {
+    expect(evaluateChildren(false, 2, ["merged", "merged"])).toBe("waiting");
+    expect(evaluateChildren(true, 2, ["merged"])).toBe("waiting");
+    expect(evaluateChildren(true, 2, ["merged", undefined])).toBe("waiting");
+    expect(evaluateChildren(true, 2, ["merged", "open"])).toBe("waiting");
+    expect(evaluateChildren(true, 0, [])).toBe("waiting");
+  });
+  it("erledigt bei gemergt oder geschlossen; Not planned lässt das Eltern-Ticket offen", () => {
+    expect(evaluateChildren(true, 3, ["merged", "closed-completed", "merged"])).toBe("completed");
+    expect(evaluateChildren(true, 3, ["merged", "closed-not-planned", "closed-completed"])).toBe("not-planned-open");
+  });
+  it("Status des Trackers: Not planned, Done, alles andere offen", () => {
+    expect(stateFromNative({ name: "Not planned" })).toBe("closed-not-planned");
+    expect(stateFromNative({ name: "Done", category: "done" })).toBe("closed-completed");
+    expect(stateFromNative({ name: "Closed" })).toBe("closed-completed");
+    expect(stateFromNative({ name: "In progress", category: "active" })).toBe("open");
+    expect(stateFromNative(undefined)).toBe("open");
+  });
+});
+
+describe("TaskSplits: Eltern-Ticket schließen (Baustein C)", () => {
+  const ids = ["acme/widgets#100", "acme/widgets#101", "acme/widgets#102"];
+  const ready = async (o: Opts = {}) => {
+    const s = setup({ closeParent: true, caps: { nativeStatus: true }, ...o });
+    await s.splits.record("t1", "p1", "p-1", three());
+    await s.splits.approved(plan, "ada");
+    return s;
+  };
+  const afterApproval = (s: Awaited<ReturnType<typeof ready>>) => s.comments.filter((c) => c.key !== "split-list:p-1");
+  const closeAudits = async (s: Awaited<ReturnType<typeof ready>>) => (await s.entries()).filter((e) => e.action === "plan.split.close");
+
+  it("alle Teile gemergt: Eltern-Ticket geschlossen, Aufgabe über den Workflow, Kommentar und Audit einmal", async () => {
+    const s = await ready();
+    for (const id of ids) s.childTask[id] = "done";
+    await s.splits.reconcileParent("p-1");
+    await s.splits.reconcileParent("p-1");
+    await s.splits.resume();
+    expect(s.closed).toEqual(["acme/widgets#1:done"]);
+    expect(s.taskClosed).toEqual(["t1"]);
+    expect(afterApproval(s).map((c) => c.key)).toEqual(["split-closed:p-1"]);
+    const audits = await closeAudits(s);
+    expect(audits).toHaveLength(1);
+    expect(audits[0]?.actor.kind).toBe("system");
+  });
+
+  it("gemergt und von Hand geschlossen (Tracker) gemischt: wird geschlossen", async () => {
+    const s = await ready();
+    s.childTask[ids[0] as string] = "done";
+    s.native[ids[1] as string] = { name: "Done", category: "done" };
+    s.native[ids[2] as string] = { name: "Closed" };
+    await s.splits.reconcileParent("p-1");
+    expect(s.closed).toEqual(["acme/widgets#1:done"]);
+  });
+
+  it("ein Teil Not planned: Eltern-Ticket bleibt offen, Hinweis einmal, später erledigt ⇒ wird doch geschlossen", async () => {
+    const s = await ready();
+    s.childTask[ids[0] as string] = "done";
+    s.childTask[ids[1] as string] = "done";
+    s.native[ids[2] as string] = { name: "Not planned" };
+    await s.splits.reconcileParent("p-1");
+    await s.splits.reconcileParent("p-1");
+    expect(s.closed).toEqual([]);
+    expect(s.taskClosed).toEqual([]);
+    expect(afterApproval(s).map((c) => c.key)).toEqual(["split-open:p-1"]);
+    expect(await closeAudits(s)).toHaveLength(0);
+    s.childTask[ids[2] as string] = "done"; // ein Mensch hat es doch umgesetzt
+    await s.splits.reconcileParent("p-1");
+    expect(s.closed).toEqual(["acme/widgets#1:done"]);
+  });
+
+  it("ein Teil offen oder unbekannt: nichts (fail closed)", async () => {
+    const s = await ready();
+    s.childTask[ids[0] as string] = "done";
+    s.childTask[ids[1] as string] = "done";
+    s.childTask[ids[2] as string] = "running";
+    await s.splits.reconcileParent("p-1");
+    expect(s.closed).toEqual([]);
+    expect(afterApproval(s)).toEqual([]);
+    delete s.childTask[ids[2] as string]; // keine Aufgabe, kein Status im Tracker
+    await s.splits.reconcileParent("p-1");
+    expect(s.closed).toEqual([]);
+  });
+
+  it("Tracker ohne getNativeStatus: geschlossenes, nicht gemergtes Teil gilt als offen", async () => {
+    const s = await ready({ provider: { getNativeStatus: undefined } });
+    s.childTask[ids[0] as string] = "done";
+    s.childTask[ids[1] as string] = "done";
+    s.native[ids[2] as string] = { name: "Done", category: "done" };
+    await s.splits.reconcileParent("p-1");
+    expect(s.closed).toEqual([]);
+  });
+
+  it("Einstellung aus (oder nicht gesetzt): nichts", async () => {
+    for (const closeParent of [false, undefined]) {
+      const s = await ready({ ...(closeParent === undefined ? {} : { closeParent }) });
+      if (closeParent === undefined) {
+        const plain = setup();
+        await plain.splits.record("t1", "p1", "p-1", three());
+        await plain.splits.approved(plan, "ada");
+        for (const id of ids) plain.childTask[id] = "done";
+        await plain.splits.reconcileParent("p-1");
+        expect(plain.closed).toEqual([]);
+        continue;
+      }
+      for (const id of ids) s.childTask[id] = "done";
+      await s.splits.reconcileParent("p-1");
+      expect(s.closed).toEqual([]);
+      expect(s.taskClosed).toEqual([]);
+    }
+  });
+
+  it("noch nicht alle Teile angelegt: nichts, auch wenn die vorhandenen erledigt sind", async () => {
+    const s = setup({ closeParent: true });
+    await s.splits.record("t1", "p1", "p-1", three());
+    s.fail.create = 2;
+    await s.splits.approved(plan, "ada");
+    s.childTask[ids[0] as string] = "done";
+    s.childTask[ids[1] as string] = "done";
+    await s.splits.reconcileParent("p-1");
+    expect(s.closed).toEqual([]);
+  });
+
+  it("Tracker-Fehler: kein Absturz, kein Merker, der nächste Nachlauf wiederholt", async () => {
+    const s = await ready();
+    for (const id of ids) s.childTask[id] = "done";
+    s.fail.status = true;
+    await expect(s.splits.reconcileParent("p-1")).resolves.toBeUndefined();
+    expect(s.warn).toHaveBeenCalled();
+    expect(s.taskClosed).toEqual([]);
+    expect(afterApproval(s)).toEqual([]);
+    s.fail.status = false;
+    await s.splits.resume();
+    expect(s.closed).toEqual(["acme/widgets#1:done"]);
+    expect(s.taskClosed).toEqual(["t1"]);
+    expect(afterApproval(s)).toHaveLength(1);
+  });
+
+  it("Neustart: neue Instanz liest closed aus der Datei und schließt nicht noch einmal", async () => {
+    const s = await ready();
+    for (const id of ids) s.childTask[id] = "done";
+    await s.splits.reconcileParent("p-1");
+    const again = new TaskSplits({ dataDir: s.dataDir, now: () => new Date(), log: silentLogger, mode: () => "suggest", maxChildren: () => 6, getTask: async () => task(), getProject: async () => project, tracker: () => ({ capabilities: async () => ({}), setStatus: async () => void s.closed.push("zweimal") }), trackerProject: () => "acme/widgets", audit: new AuditLog({ dataDir: s.dataDir, log: silentLogger, now: () => new Date() }), cache: new CapabilityCache(), closeParent: () => true, closeTask: async () => void s.taskClosed.push("zweimal"), postComment: async (_i, key) => void s.comments.push({ key, body: "" }) });
+    await again.resume();
+    expect(s.closed).toEqual(["acme/widgets#1:done"]);
+    expect(s.taskClosed).toEqual(["t1"]);
+  });
+
+  it("Ereignis einer Teil-Aufgabe löst den Abgleich aus; fremde Aufgaben nicht", async () => {
+    const s = await ready();
+    await s.splits.noteIntake("child-1", { body: `x\n<!-- ${childMarker("acme/widgets#1", 1, "p-1")} -->`, labels: [] });
+    for (const id of ids) s.childTask[id] = "done";
+    await s.splits.onTaskStatus("irgendwer");
+    expect(s.closed).toEqual([]);
+    await s.splits.onTaskStatus("child-1");
+    expect(s.closed).toEqual(["acme/widgets#1:done"]);
+  });
+
+  it("ein Marker im Text allein genügt nie: Teile, die der Server nicht gemerkt hat, zählen nicht", async () => {
+    const s = setup({ closeParent: true });
+    await s.splits.record("t1", "p1", "p-1", three());
+    // nicht freigegeben ⇒ nie abgleichen
+    s.childTask["acme/widgets#100"] = "done";
+    await s.splits.reconcileParent("p-1");
+    expect(s.closed).toEqual([]);
+  });
+
+  it("Kosten-Summe: einmal beauftragt, auch ohne closeParent; nicht, solange Teile offen sind", async () => {
+    const s = await ready({ closeParent: false, costSummary: true });
+    s.childTask[ids[0] as string] = "done";
+    await s.splits.reconcileParent("p-1");
+    expect(s.costs).toEqual([]);
+    for (const id of ids) s.childTask[id] = "done";
+    await s.splits.reconcileParent("p-1");
+    await s.splits.reconcileParent("p-1");
+    expect(s.costs).toEqual(["t1"]);
+    expect(s.closed).toEqual([]);
+  });
+
+  it("alte task-split.json ohne closed und costPosted bleibt lesbar", async () => {
+    const s = setup({ closeParent: true });
+    await s.splits.record("t1", "p1", "p-1", three());
+    await s.splits.approved(plan, "ada");
+    const file = join(s.dataDir, "task-split.json");
+    const json = JSON.parse(readFileSync(file, "utf8")) as { plans: Record<string, Record<string, unknown>> };
+    delete json.plans["p-1"]?.costPosted;
+    delete json.plans["p-1"]?.closed;
+    writeFileSync(file, JSON.stringify(json));
+    const again = new TaskSplits({ dataDir: s.dataDir, now: () => new Date(), log: silentLogger, mode: () => "suggest", maxChildren: () => 6, getTask: async () => task(), getProject: async () => project, tracker: () => undefined, trackerProject: () => "acme/widgets", audit: new AuditLog({ dataDir: s.dataDir, log: silentLogger, now: () => new Date() }), cache: new CapabilityCache() });
+    expect((await again.viewOf("t1"))?.complete).toBe(true);
+    expect((await again.partsOf("t1"))?.map((p) => p.externalId)).toEqual(ids);
   });
 });
 

@@ -1472,6 +1472,18 @@ export const REGISTRY: readonly SettingDef[] = [
     section: "planning",
     messages: { choice: "planning.split muss off oder suggest sein" },
   }),
+  choiceSetting({
+    key: "planning.split.closeParent",
+    scope: "project",
+    options: ["off", "on"],
+    optionLabels: { off: "Aus", on: "An" },
+    default: "off",
+    label: "Eltern-Ticket nach der Zerlegung schließen",
+    description:
+      "Aus (Standard): Quine schließt das Eltern-Ticket einer Zerlegung nie. An (Entscheidung 0040): Sind alle Teil-Tickets gemergt oder geschlossen, schließt Quine das Eltern-Ticket als erledigt und vermerkt das im Ticket. Ist mindestens ein Teil-Ticket als „Not planned“ geschlossen, bleibt das Eltern-Ticket offen und ein Mensch entscheidet. Maßgeblich sind nur die Teil-Tickets, die der Server selbst angelegt hat.",
+    section: "planning",
+    messages: { choice: "planning.split.closeParent muss on oder off sein" },
+  }),
   intSetting({
     key: "planning.split.maxChildren",
     scope: "project",
@@ -1577,6 +1589,18 @@ export const REGISTRY: readonly SettingDef[] = [
     unit: "count",
     section: "review",
     messages: { int: "review.testTimeoutMinutes muss eine ganze Zahl (Minuten) sein", min: "review.testTimeoutMinutes muss mindestens 1 sein", max: "review.testTimeoutMinutes darf höchstens 120 sein" },
+  }),
+  choiceSetting({
+    key: "usage.splitSummary",
+    scope: "project",
+    options: ["off", "on"],
+    optionLabels: { off: "Aus", on: "An" },
+    default: "off",
+    label: "Kosten der Teil-Tickets am Eltern-Ticket",
+    description:
+      "Aus (Standard): Das Eltern-Ticket einer Zerlegung bekommt nur die Kosten seiner eigenen Planung. An: Sind alle Teil-Tickets erledigt, schreibt Quine einmal eine Summe ins Eltern-Ticket: Planung des Eltern-Tickets plus je Teil-Ticket Läufe, Tokens und geschätzter API-Preis. Fehlen Kosten, ist die Summe als unvollständig gekennzeichnet.",
+    section: "usage",
+    messages: { choice: "usage.splitSummary muss on oder off sein" },
   }),
   choiceSetting({
     key: "usage.ticketSummary",

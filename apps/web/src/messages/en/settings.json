@@ -543,6 +543,14 @@
         "suggest": "Suggest split"
       }
     },
+    "planning_split_closeParent": {
+      "label": "Close the parent ticket after the split",
+      "description": "Off (default): Quine never closes the parent ticket of a split. On (decision 0040): once all sub-tickets are merged or closed, Quine closes the parent ticket as completed and notes it in the ticket. If at least one sub-ticket was closed as “Not planned”, the parent ticket stays open and a human decides. Only sub-tickets the server created itself count.",
+      "options": {
+        "off": "Off",
+        "on": "On"
+      }
+    },
     "planning_split_maxChildren": {
       "label": "Maximum number of sub-tickets per split",
       "description": "How many sub-tickets a split has at most (2 to 10). If the planner proposes more, the split is invalid and it plans again."
@@ -605,6 +613,14 @@
         "low": "Low",
         "medium": "Medium",
         "high": "High"
+      }
+    },
+    "usage_splitSummary": {
+      "label": "Sub-ticket costs on the parent ticket",
+      "description": "Off (default): the parent ticket of a split only gets the cost of its own planning. On: once all sub-tickets are done, Quine posts one total in the parent ticket: planning of the parent plus, per sub-ticket, runs, tokens and estimated API price. If costs are missing, the total is marked as incomplete.",
+      "options": {
+        "off": "Off",
+        "on": "On"
       }
     },
     "usage_ticketSummary": {
