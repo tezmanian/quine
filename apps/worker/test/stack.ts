@@ -450,7 +450,7 @@ export async function createStack(options: StackOptions = {}): Promise<Stack> {
     outcomes,
     workerDir,
     api: (method, path, body) => http(method, path, body),
-    workerApi: (path, body, headers = {}) => http("POST", `/worker${path}`, body, { authorization: `Bearer ${TOKEN}`, ...headers }),
+    workerApi: (path, body, headers = {}) => http("POST", `/worker${path}`, body, { authorization: `Bearer ${TOKEN}`, ...(path === "/claim" ? { "x-quine-capabilities": "ci-hold" } : {}), ...headers }),
     async project(over = {}) {
       const r = await http<Project>("POST", "/api/projects", { name: "Testprojekt", repoUrl: "https://example.test/repo.git", scmPlugin: "@quine/plugin-scm-fake", ...over });
       if (r.status !== 201) throw new Error(`Projekt anlegen: ${r.status} ${JSON.stringify(r.json)}`);
