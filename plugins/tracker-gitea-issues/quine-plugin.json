@@ -1,0 +1,46 @@
+{
+  "name": "@quine/plugin-tracker-gitea-issues",
+  "version": "0.1.0",
+  "extensionPoint": "tracker",
+  "displayName": "Gitea Issues",
+  "description": "Ticketsystem Gitea Issues (Forgejo ohne Gewähr): Issues mit Label abfragen, kommentieren, Status als Label quine:<status> setzen, Freigabe per Label lesen, Abhängigkeiten als Blocker",
+  "permissions": {
+    "network": [],
+    "filesystem": "data-dir",
+    "secrets": ["GITEA_TOKEN"]
+  },
+  "configSchema": {
+    "type": "object",
+    "properties": {
+      "baseUrl": {
+        "type": "string",
+        "pattern": "^https://[^\\s/?#@]+(/[^\\s?#]*)?$|^http://(localhost|127\\.0\\.0\\.1)(:[0-9]+)?(/[^\\s?#]*)?$",
+        "description": "Basis-Adresse der Gitea-Instanz, z. B. https://git.example.org (https; http nur für localhost). Ohne Angabe ist das Plugin nicht eingerichtet."
+      },
+      "caFile": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Pfad zu einem PEM-Zertifikat der eigenen Zertifizierungsstelle für selbst betriebene Instanzen (zusätzlich zu den Systemzertifikaten; die TLS-Prüfung bleibt immer an). Die Datei liegt im Datenverzeichnis."
+      },
+      "approvers": {
+        "type": "array",
+        "items": { "type": "string", "pattern": "^[A-Za-z0-9_](?:[A-Za-z0-9_.-]{0,38}[A-Za-z0-9_])?$" },
+        "default": [],
+        "description": "Gitea-Logins, die per Label (quine:freigeben, quine:ablehnen) entscheiden dürfen. Leer: jeder mit Label-Recht."
+      },
+      "requesters": {
+        "type": "array",
+        "items": { "type": "string", "pattern": "^[A-Za-z0-9_](?:[A-Za-z0-9_.-]{0,38}[A-Za-z0-9_])?$" },
+        "default": [],
+        "description": "Gitea-Logins, die Quine Aufgaben geben dürfen (das Annahme-Label setzen). Leer: jeder mit Label-Recht. Zusammen mit approvers auch die Logins, die Rückfragen von Quine im Ticket beantworten dürfen."
+      },
+      "botLogins": {
+        "type": "array",
+        "items": { "type": "string", "pattern": "^[A-Za-z0-9_](?:[A-Za-z0-9_.-]{0,38}[A-Za-z0-9_])?$" },
+        "default": [],
+        "description": "Zusätzliche Konten, die als Bot gelten: Ihre Kommentare zählen nie als Antwort."
+      }
+    },
+    "additionalProperties": false
+  }
+}

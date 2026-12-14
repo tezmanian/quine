@@ -34,8 +34,8 @@ export type TaskView = Task & {
   autoMerge?: { code: string; text: string };
   /** Qualitäts-Scorecard (Standard aus): Ampel je Prüfung für den letzten gemessenen Kopf; nur gesetzt, solange die Scorecard an ist und ein Ergebnis vorliegt */
   quality?: { head: string; health?: number; checks: { id: string; level: string; status: string; value?: number; previous?: number; detail?: string }[] };
-  /** Veralteter Pull Request (`merge.updateBranch`): `updating` = main wird nachgezogen, `waiting-ci` = nachgezogen, die CI des neuen Kopfs ist noch nicht grün; nur in `in-review` und nur, solange es zutrifft */
-  stale?: { state: "updating" | "waiting-ci" };
+  /** Veralteter Pull Request (`merge.updateBranch`): `updating` = main wird nachgezogen, `waiting-ci` = nachgezogen, die CI des neuen Kopfs läuft noch, `update-failed` = Nachziehen ohne Push beendet; nur in `in-review` und nur, solange es zutrifft */
+  stale?: { state: "updating" | "waiting-ci" | "update-failed" };
   /** Archiviert nach `board.archiveAfterDays` (Regel: archive.ts); das Board blendet solche Aufgaben aus */
   archived: boolean;
   /** Pausiert seit `at` von `by` (Aufgabenpause, nur vom Server gespeichert); fehlt, wenn nicht pausiert */

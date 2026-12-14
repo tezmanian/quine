@@ -116,11 +116,39 @@ describe("StaleBranch", () => {
     expect(notes(c.h)).toHaveLength(1);
   });
 
-  it("bestehende stale-branch.json ohne neue Felder bleibt lesbar", async () => {
+  it("bestehende stale-branch.json ohne `phase` bleibt lesbar", async () => {
     const c = await ready();
     const file = join(c.h.dataDir, "stale-branch.json");
     writeFileSync(file, JSON.stringify({ tasks: { [c.t.id]: { heads: [SHA1], from: SHA1 } } }));
     c.h.scm.behind![c.pr] = 0;
+    expect((await c.h.getTask(c.t.id)).stale).toBeUndefined();
+    await poll(c.h);
+    expect((await c.h.getTask(c.t.id)).stale).toBeUndefined();
+  });
+
+  it("gescheitert: Lauf ohne Push, grüne CI am alten Kopf → update-failed statt waiting-ci", async () => {
+    const c = await ready();
+    c.h.scm.behind![c.pr] = 1;
+    c.h.scm.mainFiles![c.pr] = ["src/a.ts"];
+    await poll(c.h);
+    const claim = await c.h.claim({ kinds: ["build"] });
+    await c.h.worker(`/jobs/${claim?.job.id}/complete`, { lockToken: claim?.job.lockToken, result: pushResult(c.t.id, { summary: "nichts gepusht" }) });
+    // Kopf bleibt SHA1, CI grün; der PR ist weiter veraltet
+    await poll(c.h);
+    expect((await c.h.getTask(c.t.id)).stale).toEqual({ state: "update-failed" });
+    // Auch wenn der PR nicht mehr als veraltet gilt, bleibt es bei update-failed
+    c.h.scm.behind![c.pr] = 0;
+    await poll(c.h);
+    expect((await c.h.getTask(c.t.id)).stale).toEqual({ state: "update-failed" });
+  });
+
+  it("CI fertig, rot: stale entfällt", async () => {
+    const c = await ready();
+    await pulled(c);
+    c.h.scm.checks![c.pr] = { headSha: SHA2, runs: [{ id: "9", name: "ci", status: "in_progress" }] };
+    await poll(c.h);
+    expect((await c.h.getTask(c.t.id)).stale).toEqual({ state: "waiting-ci" });
+    c.h.scm.checks![c.pr] = { headSha: SHA2, runs: [{ id: "9", name: "ci", status: "completed", conclusion: "failure" }] };
     await poll(c.h);
     expect((await c.h.getTask(c.t.id)).stale).toBeUndefined();
   });
