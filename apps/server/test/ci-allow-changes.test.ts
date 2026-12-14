@@ -137,6 +137,62 @@ describe("Vorschlag im Text des Pull Requests und am Ticket", () => {
   });
 });
 
+describe("Nachbesserung ohne Push mit zurückgehaltenen CI-Dateien", () => {
+  const SHA = "1".repeat(40);
+  const proposal = { files: [".github/workflows/ci.yml"], diff: "--- a/x\n+++ b/x\n+run: ```echo```\n", truncated: false };
+  const heldComments = (h: Harness) => h.scm.calls.filter((c) => c["method"] === "comment").map((c) => String(c["body"])).filter((b) => b.includes("quine:ci-held task="));
+
+  async function inReview(h: Harness) {
+    const p = await h.project({ automation: "autopilot" });
+    const t = await h.task(p.id, { title: "Bauen" });
+    await h.queued(t.id);
+    const claim = await h.claim({ kinds: ["build"] });
+    if (!claim) throw new Error("kein Build-Job");
+    const r = await complete(h, claim, pushResult(t.id, { summary: "fertig" }));
+    const pr = (r.json.pullRequest as { number: number }).number;
+    (h.scm.checks ??= {})[pr] = { headSha: SHA, runs: [] };
+    return { t, pr };
+  }
+
+  it("Konflikt-Lauf: up-to-date + ciProposal bleibt in in-review, Vorschlag als Kommentar im bestehenden PR, kein neuer PR", async () => {
+    const h = await setup({ scmWithChecks: true });
+    const { t, pr } = await inReview(h);
+    (h.scm.mergeable ??= {})[pr] = false;
+    await h.quine.pullRequests.pollOnce();
+    const claim = await h.claim({ kinds: ["build"] });
+    if (!claim) throw new Error("kein Konflikt-Job");
+    const r = await complete(h, claim, { fixOutcome: { kind: "up-to-date" }, summary: "nur CI", ciProposal: proposal });
+    expect(r.status).toBe(200);
+    expect((await h.api<{ status: string }>("GET", `/api/tasks/${t.id}`)).json.status).toBe("in-review");
+    expect(h.scm.calls.filter((c) => c["method"] === "openPullRequest")).toHaveLength(1);
+    const held = heldComments(h);
+    expect(held).toHaveLength(1);
+    expect(held[0]).toContain("## CI-Dateien zurückgehalten");
+    expect(held[0]).toContain("````diff");
+  });
+
+  it.each(["feedback", "review-agent"] as const)("Reparaturfolge %s: Vorschlag als PR-Kommentar zusätzlich zur Antwort", async (kind) => {
+    const h = await setup({ scmWithChecks: true });
+    const { t } = await inReview(h);
+    const fix = { kind, headSha: SHA, attempt: 1 };
+    await h.quine.conflicts.reportOutcome({ taskId: t.id, fix, outcome: { kind: "up-to-date" }, summary: "Nichts zu tun", ciProposal: proposal });
+    expect(heldComments(h)).toHaveLength(1);
+    const replies = h.scm.calls.filter((c) => c["method"] === "comment").map((c) => String(c["body"])).filter((b) => b.includes("keine Änderung nötig"));
+    expect(replies).toHaveLength(1);
+  });
+
+  it("ohne Vorschlag kein ci-held-Kommentar; ohne offenen PR kein Absturz", async () => {
+    const h = await setup({ scmWithChecks: true });
+    const { t } = await inReview(h);
+    await h.quine.conflicts.reportOutcome({ taskId: t.id, fix: { kind: "feedback", headSha: SHA, attempt: 1 }, outcome: { kind: "up-to-date" } });
+    expect(heldComments(h)).toHaveLength(0);
+    const p = await h.project({ automation: "autopilot" });
+    const t2 = await h.task(p.id, { title: "Ohne PR" });
+    await expect(h.quine.conflicts.reportOutcome({ taskId: t2.id, fix: { kind: "feedback", headSha: SHA, attempt: 1 }, outcome: { kind: "up-to-date" }, ciProposal: proposal })).resolves.toBeUndefined();
+    expect(heldComments(h)).toHaveLength(0);
+  });
+});
+
 describe("CiHoldReports: Meldung am Ticket", () => {
   const task = { id: "t1", source: { kind: "tracker", externalId: "42" } } as unknown as Task;
   const project = { id: "p1", trackerPlugin: "fake" } as unknown as Project;

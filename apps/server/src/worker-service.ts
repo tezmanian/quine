@@ -1175,7 +1175,7 @@ export class WorkerService {
         }
         return { planId: created.id };
       }
-      if (input.result?.push === undefined && input.result?.ciProposal !== undefined) {
+      if (input.result?.push === undefined && input.result?.ciProposal !== undefined && input.result?.fixOutcome === undefined) {
         // Nur CI-Dateien geändert und zurückgehalten (Entscheidung 0045): Es gibt keinen PR, also keinen Weg nach Review/Merge. Endzustand ist
         // `failed` mit Hinweis; der Vorschlag steht am Ticket, ein Mensch entscheidet (CI-Änderung selbst einbringen oder neu anstoßen).
         await this.deps.workflow.apply(tx, run.taskId, "run-failed", out, "CI-Dateien zurückgehalten: Es blieb keine Änderung zum Einreichen übrig; der Vorschlag steht am Ticket.");
@@ -1197,7 +1197,7 @@ export class WorkerService {
       const outcome = input.result?.fixOutcome;
       const fix = payload.data.fix;
       const fixes = this.deps.fixes;
-      if (outcome && (fix || outcome.kind === "branch-moved") && fixes) after = () => fixes.reportOutcome({ taskId: run.taskId, fix, outcome, summary });
+      if (outcome && (fix || outcome.kind === "branch-moved") && fixes) after = () => fixes.reportOutcome({ taskId: run.taskId, fix, outcome, summary, ...(input.result?.ciProposal ? { ciProposal: input.result.ciProposal } : {}) });
       return pullRequest === undefined ? {} : { pullRequest };
     });
     this.forgetJob(jobId);
@@ -1221,7 +1221,11 @@ export class WorkerService {
       const task = await read.tasks.get(done.taskId).catch(() => undefined);
       const project = task ? await read.projects.get(task.projectId).catch(() => undefined) : undefined;
       const commit = input.result?.push?.commit ?? done.runId;
-      if (task && project) await this.deps.ciHold.report({ task, project, commit, proposal: held, hasPullRequest: pullRequest !== undefined }).catch(() => undefined);
+      // Nachbesserung ohne Push: Der Vorschlag steht als Kommentar im bestehenden PR (`Conflicts.reportOutcome`), am Ticket nur die Kurzmeldung
+      const existing = pullRequest === undefined && input.result?.fixOutcome !== undefined && task
+        ? latestPullRequest(await read.runs.list({ taskId: task.id }).catch(() => []))
+        : undefined;
+      if (task && project) await this.deps.ciHold.report({ task, project, commit, proposal: held, hasPullRequest: pullRequest !== undefined || existing !== undefined }).catch(() => undefined);
     }
     return result;
   }
