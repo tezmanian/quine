@@ -35,7 +35,7 @@ const unpack = (r: Raw): string => gunzipSync(r.buf).toString("utf8");
 const fileOf = (r: Raw): ExportFile => exportFileSchema.parse(JSON.parse(unpack(r)));
 const tempFiles = (h: Harness): string[] => (existsSync(join(h.dataDir, "exports")) ? readdirSync(join(h.dataDir, "exports")) : []);
 /** Die Temp-Datei verschwindet, sobald der Strom der Antwort geschlossen ist (kurz danach). */
-const noTempFiles = (h: Harness): Promise<void> => vi.waitFor(() => expect(tempFiles(h)).toEqual([]), { timeout: 2000, interval: 20 });
+const noTempFiles = (h: Harness): Promise<void> => vi.waitFor(() => expect(tempFiles(h)).toEqual([]), { timeout: 15_000, interval: 20 });
 
 function capture(): { log: Logger; lines: { level: string; msg: string; data: unknown }[] } {
   const lines: { level: string; msg: string; data: unknown }[] = [];

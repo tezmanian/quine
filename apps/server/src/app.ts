@@ -1407,12 +1407,18 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor, annot
     c.header("Cache-Control", "no-store");
     return c.json({ login: created.login, restartRequired: true }, 201);
   });
+  // Verbindungstest eines Plugins (Gitea, GitLab; Entscheidung 0041, Baustein E): rein lesend; der Body ist leer, nur der Name im Pfad zählt
+  api.post("/plugins/*", async (c) => {
+    const name = pluginNameFromPath(c.req.path, "check");
+    annotate(c, { target: { type: "plugin", id: name } });
+    return c.json(await plugins.checkPlugin(name));
+  });
   api.put("/plugins/*", async (c) => c.json(plugins.setConfig(pluginNameFromPath(c.req.path), await readBody(c, configBody))));
 
   app.route("/api", api);
 }
 
-function pluginNameFromPath(path: string, suffix: "config" | "history" = "config"): string {
+function pluginNameFromPath(path: string, suffix: "check" | "config" | "history" = "config"): string {
   const rest = path.slice("/api/plugins/".length).replace(new RegExp(`/${suffix}/?$`), "");
   let name: string;
   try {

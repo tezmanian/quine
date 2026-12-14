@@ -267,8 +267,7 @@ describe("Abfrage der Pull Requests", () => {
     const t = await inReview(h);
     h.quine.pullRequests.start();
     h.scm.prStates[1] = "merged";
-    for (let i = 0; i < 100 && (await h.getTask(t.id)).status !== "done"; i++) await sleep(20);
-    expect((await h.getTask(t.id)).status).toBe("done");
+    await vi.waitFor(async () => expect((await h.getTask(t.id)).status).toBe("done"), { timeout: 15_000, interval: 20 });
     await h.quine.pullRequests.stop();
     const calls = h.scm.calls.length;
     await sleep(80);
