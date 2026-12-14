@@ -413,6 +413,34 @@ describe("rerunFailedChecks", () => {
   });
 });
 
+describe("rerunCommitChecks", () => {
+  it("startet nur fehlgeschlagene Läufe des angegebenen Commits neu, ohne den Pull Request zu lesen", async () => {
+    server.use(
+      http.get(`${API}/actions/runs`, async ({ request }) => {
+        await record(request);
+        return HttpResponse.json({ total_count: 2, workflow_runs: [{ id: 20, status: "completed", conclusion: "failure" }, { id: 21, status: "completed", conclusion: "success" }] });
+      }),
+      http.post(`${API}/actions/runs/:id/rerun-failed-jobs`, async ({ request, params }) => {
+        seen.push({ method: "POST", url: String(params["id"]), auth: request.headers.get("authorization"), body: undefined });
+        return HttpResponse.json({}, { status: 201 });
+      }),
+    );
+    await provider().rerunCommitChecks!(REPO, "def456");
+    expect(new URL(seen[0]?.url ?? "").searchParams.get("head_sha")).toBe("def456");
+    expect(seen.filter((x) => x.method === "POST").map((x) => x.url)).toEqual(["20"]);
+  });
+
+  it("403 ohne Actions-Recht: klare Meldung", async () => {
+    server.use(
+      http.get(`${API}/actions/runs`, () => HttpResponse.json({ total_count: 1, workflow_runs: [{ id: 10, status: "completed", conclusion: "failure" }] })),
+      http.post(`${API}/actions/runs/10/rerun-failed-jobs`, () => HttpResponse.json({ message: "no" }, { status: 403 })),
+    );
+    const error = (await provider().rerunCommitChecks!(REPO, "def456").catch((e: unknown) => e)) as ScmError;
+    expect(error.status).toBe(403);
+    expect(error.message).toMatch(/Actions „Read and write“/);
+  });
+});
+
 describe("Fehler", () => {
   const cases: [number, RegExp][] = [
     [401, /HTTP 401.*Bad credentials.*ungültig oder abgelaufen/],

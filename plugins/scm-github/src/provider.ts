@@ -750,11 +750,23 @@ export class GithubProvider implements ScmProvider {
    * passiert nichts. Fehlt dem Token das Recht Actions „Read and write“ (403), kommt eine klare Meldung.
    */
   async rerunFailedChecks(repoUrl: string, number: number): Promise<void> {
+    await this.rerunFailed(repoUrl, async (octokit, ref, signal) => (await octokit.rest.pulls.get({ ...ref, pull_number: number, request: { signal } })).data.head.sha);
+  }
+
+  /**
+   * Zusatz außerhalb des SDK (siehe inbox/2026-12-14-rerun-commit-checks.md): startet die fehlgeschlagenen Jobs der Workflow-Läufe
+   * zu genau diesem Commit neu (z. B. dem Merge-Commit auf dem Standard-Branch).
+   */
+  async rerunCommitChecks(repoUrl: string, sha: string): Promise<void> {
+    await this.rerunFailed(repoUrl, async () => sha);
+  }
+
+  private async rerunFailed(repoUrl: string, headOf: (octokit: Octokit, ref: ReturnType<typeof parseRepoUrl>, signal: AbortSignal) => Promise<string>): Promise<void> {
     const ref = parseRepoUrl(repoUrl);
     const token = await this.token();
     try {
       await this.call("CI neu starten", async (octokit, signal) => {
-        const headSha = (await octokit.rest.pulls.get({ ...ref, pull_number: number, request: { signal } })).data.head.sha;
+        const headSha = await headOf(octokit, ref, signal);
         const failed: number[] = [];
         for (let page = 1; page <= MAX_PAGES; page++) {
           const res = await octokit.rest.actions.listWorkflowRunsForRepo({ ...ref, head_sha: headSha, per_page: 100, page, request: { signal } });
