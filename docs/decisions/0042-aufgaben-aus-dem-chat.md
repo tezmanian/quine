@@ -1,6 +1,6 @@
 # Entscheidung 0042: Aufgaben aus Chat-Diensten (Slack, Teams, Discord, Telegram, Matrix)
 
-Stand: 2026-12-12 · **Entwurf, wartet auf Freigabe durch den Betreiber.** Anlass: Gespräch am 12.12. (Vorbild Factory: Aufgaben aus Slack und Teams). Der Betreiber und sein Team sollen Quine aus einem Chat-Dienst heraus Aufgaben geben, Rückfragen beantworten und Pläne freigeben können. Standardmäßig aus.
+Stand: 2026-12-12 · **freigegeben durch den Betreiber (13.12.2026, 18:50)**. Anlass: Gespräch am 12.12. (Vorbild Factory: Aufgaben aus Slack und Teams). Der Betreiber und sein Team sollen Quine aus einem Chat-Dienst heraus Aufgaben geben, Rückfragen beantworten und Pläne freigeben können. Standardmäßig aus.
 
 ## Ausgangslage
 
@@ -48,8 +48,8 @@ Neue Plugins `chat-slack`, `chat-teams`, `chat-discord`, `chat-telegram`, `chat-
 
 ## Offene Punkte für den Betreiber
 
-1. Mit welchem Dienst anfangen (Vorschlag Telegram, weil ohne öffentliche Adresse)?
-2. Soll eine Aufgabe aus dem Chat immer auch ein Ticket im Tracker anlegen (Vorschlag ja, wenn vorhanden)?
+1. Mit welchem Dienst anfangen (Vorschlag Telegram, weil ohne öffentliche Adresse)? – *Annahme für die Umsetzung (#432): Telegram.*
+2. Soll eine Aufgabe aus dem Chat immer auch ein Ticket im Tracker anlegen (Vorschlag ja, wenn vorhanden)? – *Annahme für die Umsetzung (#432): ja.*
 
 ## Nicht Teil dieser Entscheidung
 

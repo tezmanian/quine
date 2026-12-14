@@ -78,6 +78,7 @@ import { RunOverrideStore } from "./run-override.js";
 import { RunAgentStore, legacyRoleOf, roleForPhase, toAgentOptions, type AgentOptions, type RoleKind } from "./agent-options.js";
 import { isOutsideHours, nextOpen } from "./schedule.js";
 import { Scheduler, type JobKind } from "./scheduler.js";
+import { OIDC_PLUGIN, withOidcSettings } from "./oidc-config.js";
 import { SettingsHistory } from "./settings-history.js";
 import { REGISTRY, SettingsService, skillRefOf, type BoolSettingDef, type ChoiceSettingDef, type IntSettingDef, type SettingDef, type StringSettingDef } from "./settings.js";
 import { TaskService } from "./task-service.js";
@@ -87,7 +88,7 @@ import { SystemPauseStore } from "./system-pause.js";
 import { WorkerMetricsStore } from "./worker-metrics.js";
 import { ExportService, readQuineVersion } from "./transfer/export.js";
 import { ImportService } from "./transfer/import.js";
-import type { KnownSecret } from "./transfer/secrets.js";
+import { maskingValuesOf, type KnownSecret } from "./transfer/secrets.js";
 import { TicketStore } from "./tickets.js";
 import { buildSha } from "./build-info.js";
 import { UpdateCheck } from "./update-check.js";
@@ -334,11 +335,14 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     return credentials;
   };
 
-  const entries = await loadPlugins(host, pluginsStore, config, log);
+  // Die Einstellungen werden vor den Plugins gelesen: auth.oidc.* fließt in die Konfiguration von auth-oidc ein (Entscheidung 0044).
+  const settings = new SettingsService(config.dataDir, log, async (id) => (await storage?.projects.get(id)) !== undefined, now, options.settingsRegistry ?? REGISTRY, new SettingsHistory({ dataDir: config.dataDir, log }));
+  await settings.load();
+  const entries = await loadPlugins(host, pluginsStore, config, log, (name, base) => (name === OIDC_PLUGIN ? withOidcSettings(base, settings, log, options.settingsRegistry ?? REGISTRY) : base));
   for (const entry of entries) {
     for (const name of entry.manifest?.permissions.secrets ?? []) {
       const value = env[name];
-      if (value !== undefined && value !== "") secretValues.push(value);
+      if (value !== undefined && value !== "") secretValues.push(...maskingValuesOf(value));
     }
   }
   const storage = host.get(config.storagePlugin)?.instance as StorageProvider | undefined;
@@ -393,6 +397,11 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     // auth-local ist nur mit `enabled: true` in plugins.json aktiv (Entscheidung 0023): Es hat keine Secrets, die das sonst entscheiden.
     if (p.manifest.name === LOCAL_PLUGIN && p.config["enabled"] !== true) {
       log.info("auth-Plugin geladen, aber nicht aktiv: enabled fehlt in plugins.json", { plugin: p.manifest.name });
+      return false;
+    }
+    // auth-oidc ohne Issuer gilt als nicht eingerichtet (Entscheidung 0044): kein Startfehler, nur nicht aktiv.
+    if (p.manifest.name === OIDC_PLUGIN && (typeof p.config["issuer"] !== "string" || p.config["issuer"] === "")) {
+      log.info("auth-Plugin geladen, aber nicht aktiv: Issuer fehlt (Einstellung auth.oidc.issuer)", { plugin: p.manifest.name });
       return false;
     }
     const missing = (p.manifest.permissions.secrets ?? []).filter((name) => !isSet(name));
@@ -499,8 +508,6 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
       plugins: authPlugins.map((p) => p.manifest.name),
     });
   }
-  const settings = new SettingsService(config.dataDir, log, async (id) => (await storage.projects.get(id)) !== undefined, now, options.settingsRegistry ?? REGISTRY, new SettingsHistory({ dataDir: config.dataDir, log }));
-  await settings.load();
   bus.onAny((event) => {
     if (event.type === "run.event") history.append(event.runId, event.event, { seq: event.seq, at: event.at });
   });
@@ -1130,6 +1137,8 @@ async function loadPlugins(
   store: PluginsConfigStore,
   config: ServerConfig,
   log: Logger,
+  /** Ergänzt die Konfiguration aus plugins.json (z. B. um Einstellungen der Web-UI) */
+  withSettings: (name: string, base: Record<string, unknown>) => Record<string, unknown> = (_name, base) => base,
 ): Promise<PluginEntry[]> {
   const { plugins, failures } = await host.discover();
   const entries: PluginEntry[] = failures.map((f) => ({
@@ -1156,7 +1165,7 @@ async function loadPlugins(
       continue;
     }
     // Den Pfad der Datenbank bestimmt der Server, nicht plugins.json.
-    const pluginConfig = isStorage ? { ...store.get(name), path: config.dbPath } : (store.get(name) ?? {});
+    const pluginConfig = isStorage ? { ...store.get(name), path: config.dbPath } : withSettings(name, store.get(name) ?? {});
     try {
       await host.load(plugin, pluginConfig);
       entries.push({ dir, manifest: plugin.manifest, status: "loaded" });

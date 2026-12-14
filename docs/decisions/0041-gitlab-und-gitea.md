@@ -1,6 +1,6 @@
 # Entscheidung 0041: GitLab und Gitea als Code-Hoster und Ticketsystem
 
-Stand: 2026-12-12 · **Entwurf, wartet auf Freigabe durch den Betreiber.** Anlass: Gespräch am 12.12. und Ticket #72. Quine soll neben GitHub auch mit GitLab und Gitea arbeiten, jeweils als Code-Hoster (Repo, Merge-/Pull-Request, CI) und als Ticketsystem, auch selbst betrieben.
+Stand: 2026-12-12 · **freigegeben durch den Betreiber (13.12.2026, 18:50)**. Anlass: Gespräch am 12.12. und Ticket #72. Quine soll neben GitHub auch mit GitLab und Gitea arbeiten, jeweils als Code-Hoster (Repo, Merge-/Pull-Request, CI) und als Ticketsystem, auch selbst betrieben.
 
 ## Ausgangslage
 
@@ -70,8 +70,8 @@ Weil Pipelines schon beim Push starten, gilt für GitLab und Gitea: CI-Geheimnis
 ## Offene Punkte für den Betreiber
 
 1. ~~Reihenfolge~~ – entschieden (12.12., 17:56): **zuerst Gitea** (Baustein A), danach GitLab.
-2. Welche Instanzen sollen laufen: GitLab.com oder selbst betrieben, welche Version, welche Stufe (Free/Premium)? Gitea oder Forgejo, welche Version?
-3. Webhooks: zunächst nur Abfrage im Takt wie bei GitHub (Vorschlag), Webhooks später?
+2. Welche Instanzen sollen laufen: GitLab.com oder selbst betrieben, welche Version, welche Stufe (Free/Premium)? Gitea oder Forgejo, welche Version? – *Annahme für die Umsetzung (#427, #428): aktuelle stabile Gitea-Version mit Forgejo-Kompatibilität, GitLab Free; bis der Betreiber anders entscheidet.*
+3. Webhooks: zunächst nur Abfrage im Takt wie bei GitHub (Vorschlag), Webhooks später? – *Annahme für die Umsetzung: nur Abfrage im Takt.*
 
 ## Nicht Teil dieser Entscheidung
 
