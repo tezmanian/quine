@@ -267,7 +267,7 @@
       },
       "auth-oidc": {
         "title": "Sign-in with OIDC",
-        "description": "Single sign-on through an OIDC provider (decision 0044). Default: off. OIDC_CLIENT_ID and OIDC_CLIENT_SECRET live only in the .env or the vault, never here."
+        "description": "Single sign-on through an OIDC provider (decision 0044). Default: off. Changes take effect only after a server restart. OIDC_CLIENT_ID and OIDC_CLIENT_SECRET live only in the .env or the vault, never here."
       },
       "quality": {
         "title": "Quality scorecard",
@@ -642,19 +642,19 @@
     },
     "auth_oidc_issuer": {
       "label": "OIDC issuer",
-      "description": "Address of the OIDC provider (issuer), e.g. https://id.example.org/realms/quine. https only; http only for localhost, 127.0.0.1 and [::1]. No query, fragment or credentials. The value is compared exactly (including a trailing /). Empty (default): OIDC sign-in off. Client ID and client secret live only in the .env or the vault."
+      "description": "Address of the OIDC provider (issuer), e.g. https://id.example.org/realms/quine. https only; http only for localhost, 127.0.0.1 and [::1]. No query, fragment or credentials. The value is compared exactly (including a trailing /). Empty (default): OIDC sign-in off. Takes effect after a restart. Client ID and client secret live only in the .env or the vault."
     },
     "auth_oidc_usernameClaim": {
       "label": "OIDC: claim for the user name",
-      "description": "Name of the claim in the ID token that provides the user name. Visible characters without spaces only. Default: preferred_username."
+      "description": "Name of the claim in the ID token that provides the user name. Visible characters without spaces only. Default: preferred_username. Takes effect after a restart."
     },
     "auth_oidc_groupsClaim": {
       "label": "OIDC: claim for groups",
-      "description": "Name of the claim in the ID token that holds the user's groups. Visible characters without spaces only. Default: groups."
+      "description": "Name of the claim in the ID token that holds the user's groups. Visible characters without spaces only. Default: groups. Takes effect after a restart."
     },
     "auth_oidc_groupsScope": {
       "label": "OIDC: scope for groups",
-      "description": "Extra scope Quine requests so the provider returns groups (e.g. groups). Visible characters without spaces only. Empty (default): no extra scope."
+      "description": "Extra scope Quine requests so the provider returns groups (e.g. groups). Visible characters without spaces only. Empty (default): no extra scope. Takes effect after a restart."
     },
     "pluginConnectionTest_enabled": {
       "label": "Allow connection test for plugins",

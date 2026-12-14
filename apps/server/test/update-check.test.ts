@@ -1,6 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Logger } from "@quine/plugin-sdk";
-import { UPDATE_CHECK_INTERVAL_MS, UpdateCheck, type BaseComparisonLike } from "../src/update-check.js";
+import {
+  UPDATE_CHECK_INTERVAL_MS,
+  UPDATE_COMMANDS,
+  UpdateCheck,
+  type BaseComparisonLike,
+} from "../src/update-check.js";
 import { asSession, authFakeState, loginAs, scmState, setup } from "./helpers.js";
 
 vi.setConfig({ testTimeout: 60_000 });
@@ -55,7 +60,7 @@ describe("UpdateCheck: Zustände", () => {
       { kind: "restart-worker", text: "Worker neu starten", number: 12 },
       { kind: "other", text: "Sonst", number: 11 },
     ]);
-    expect(r.commands).toEqual(["git pull", "docker compose up -d"]);
+    expect(r.commands).toEqual(UPDATE_COMMANDS);
     expect(r.error).toBeUndefined();
   });
 

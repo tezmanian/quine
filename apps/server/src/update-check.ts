@@ -10,7 +10,15 @@ import type { ScmEntry } from "./pull-requests.js";
 
 export const UPDATE_CHECK_INTERVAL_MS = 15 * 60_000;
 /** Feste Befehle (kein Nutzerinput) */
-export const UPDATE_COMMANDS: readonly string[] = ["git pull", "docker compose up -d"];
+export const UPDATE_COMMANDS: readonly string[] = [
+  "deploy/update.sh",
+  "# oder einzeln:",
+  "git pull",
+  "cd deploy",
+  "docker compose build",
+  "docker compose up -d",
+  "docker image prune -f",
+];
 const MAX_ERROR_LENGTH = 300;
 
 /** Antwort der Zusatzmethode des SCM-Plugins (siehe `BaseComparison` in plugins/scm-github) */

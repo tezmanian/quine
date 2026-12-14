@@ -218,7 +218,7 @@ export const SECTIONS: readonly SettingsSectionDef[] = [
     id: "auth-oidc",
     title: "Anmeldung über OIDC",
     description:
-      "Einmalige Anmeldung über einen OIDC-Anbieter (Entscheidung 0044). Standard: aus. OIDC_CLIENT_ID und OIDC_CLIENT_SECRET stehen nur in der .env oder im Tresor, nie hier.",
+      "Einmalige Anmeldung über einen OIDC-Anbieter (Entscheidung 0044). Standard: aus. Änderungen wirken erst nach einem Neustart des Servers. OIDC_CLIENT_ID und OIDC_CLIENT_SECRET stehen nur in der .env oder im Tresor, nie hier.",
   },
 ];
 
@@ -520,11 +520,9 @@ export const MAX_CONCURRENCY = 8;
 export const DEFAULT_WORKER_CONCURRENCY = 1;
 export const MIN_TIMEOUT_MS = 60_000;
 
-const NOT_YET_OIDC = "Wirkt erst mit dem Plugin auth-oidc (Entscheidung 0044, Baustein A).";
-
 /** Claim- oder Scope-Name (global): sichtbare Zeichen ohne Leerzeichen, höchstens 100; `allowEmpty` für den leeren Standard. */
 function oidcNameSetting(key: string, def: string, label: string, description: string, allowEmpty: boolean): StringSettingDef {
-  const base = stringSetting({ key, scope: "global", default: def, maxLength: 100, label, description, section: "auth-oidc", notYetEffective: NOT_YET_OIDC });
+  const base = stringSetting({ key, scope: "global", default: def, maxLength: 100, label, description, section: "auth-oidc" });
   const schema = base.schema.superRefine((value, ctx) => {
     if (value === "" ? allowEmpty : /^[\x21-\x7e]+$/.test(value)) return;
     ctx.addIssue({ code: z.ZodIssueCode.custom, message: `${key}: nur sichtbare Zeichen ohne Leerzeichen${allowEmpty ? "" : ", nicht leer"}` });
@@ -1812,30 +1810,29 @@ export const REGISTRY: readonly SettingDef[] = [
     format: "https-url",
     label: "OIDC-Issuer",
     description:
-      "Adresse des OIDC-Anbieters (Issuer), z. B. https://id.example.org/realms/quine. Nur https; http nur für localhost, 127.0.0.1 und [::1]. Ohne Query, Fragment und Zugangsdaten. Der Wert wird exakt verglichen (auch ein abschließender /). Leer (Standard): OIDC-Anmeldung aus. Client-ID und Client-Secret stehen nur in der .env oder im Tresor.",
+      "Adresse des OIDC-Anbieters (Issuer), z. B. https://id.example.org/realms/quine. Nur https; http nur für localhost, 127.0.0.1 und [::1]. Ohne Query, Fragment und Zugangsdaten. Der Wert wird exakt verglichen (auch ein abschließender /). Leer (Standard): OIDC-Anmeldung aus. Wirkt nach einem Neustart. Client-ID und Client-Secret stehen nur in der .env oder im Tresor.",
     section: "auth-oidc",
-    notYetEffective: NOT_YET_OIDC,
     messages: { string: "auth.oidc.issuer muss ein Text sein" },
   }),
   oidcNameSetting(
     "auth.oidc.usernameClaim",
     "preferred_username",
     "OIDC: Claim für den Benutzernamen",
-    "Name des Claims im ID-Token, aus dem der Benutzername stammt. Nur sichtbare Zeichen ohne Leerzeichen. Standard: preferred_username.",
+    "Name des Claims im ID-Token, aus dem der Benutzername stammt. Nur sichtbare Zeichen ohne Leerzeichen. Standard: preferred_username. Wirkt nach einem Neustart.",
     false,
   ),
   oidcNameSetting(
     "auth.oidc.groupsClaim",
     "groups",
     "OIDC: Claim für die Gruppen",
-    "Name des Claims im ID-Token, der die Gruppen des Benutzers enthält. Nur sichtbare Zeichen ohne Leerzeichen. Standard: groups.",
+    "Name des Claims im ID-Token, der die Gruppen des Benutzers enthält. Nur sichtbare Zeichen ohne Leerzeichen. Standard: groups. Wirkt nach einem Neustart.",
     false,
   ),
   oidcNameSetting(
     "auth.oidc.groupsScope",
     "",
     "OIDC: Scope für die Gruppen",
-    "Zusätzlicher Scope, den Quine anfordert, damit der Anbieter Gruppen liefert (z. B. groups). Nur sichtbare Zeichen ohne Leerzeichen. Leer (Standard): kein zusätzlicher Scope.",
+    "Zusätzlicher Scope, den Quine anfordert, damit der Anbieter Gruppen liefert (z. B. groups). Nur sichtbare Zeichen ohne Leerzeichen. Leer (Standard): kein zusätzlicher Scope. Wirkt nach einem Neustart.",
     true,
   ),
   stringSetting({
