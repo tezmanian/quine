@@ -612,7 +612,7 @@ Auf Hosts oder älteren Containern, auf denen `/tmp` ein tmpfs ohne `exec` ist, 
 
 ## Nicht im Scope von Phase 1
 
-Weitere Agents, GitLab, Jira/Linear, Craft-Anything-Analyzer, Evals, Rechte pro Projekt, Postgres. (Benutzer und Rollen: siehe „Benutzer, Anmeldung und Rollen“.)
+Weitere Agents, GitLab, Jira/Linear, Craft-Anything-Analyzer, Evals, Rechte pro Projekt, Postgres. (Benutzer und Rollen: siehe „Benutzer, Anmeldung und Rollen“.) Evidence-Store und Craft-Anything-Analyzer (Phase-2-Rest): Entwurf in `docs/decisions/0043-evidence-store-und-analyzer.md`.
 
 ## Abnahmetest Selbstreplikation (Phase 6)
 
