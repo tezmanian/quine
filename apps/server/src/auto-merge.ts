@@ -98,7 +98,7 @@ const mergeSchema = z.object({
   at: z.string(),
   mergeSha: z.string().optional(),
   /** Der einmalige Neustart der roten Läufe des Merge-Commits (`merge.rerunOnRed`): Zeitpunkt und IDs der roten Läufe davor; wird vor dem Aufruf gespeichert */
-  rerun: z.object({ at: z.string(), seenRunIds: z.array(z.string()) }).optional(),
+  rerun: z.object({ at: z.string(), seenRunIds: z.array(z.string()), started: z.boolean().optional() }).optional(),
 });
 export type MergeRecord = z.infer<typeof mergeSchema>;
 
@@ -606,6 +606,13 @@ export class AutoMerge {
       return;
     }
     if (runs.some((r) => r.status !== "completed")) {
+      // Merken, dass der Hoster nach dem Rerun umgestellt hat (gleiche Lauf-IDs, z. B. bei Gitea).
+      if (merge.rerun !== undefined && merge.rerun.started !== true) {
+        await this.mutate((s) => {
+          const m = s.tasks[taskId]?.merge;
+          if (m?.rerun) m.rerun.started = true;
+        });
+      }
       // Nach einem Neustart der Läufe gilt die Zeitgrenze ab dem Neustart.
       const waited = merge.rerun === undefined ? age : this.deps.now().getTime() - Date.parse(merge.rerun.at);
       if (waited >= OBSERVE_LIMIT_MS) {
@@ -641,7 +648,7 @@ export class AutoMerge {
       return;
     }
     // Nach dem Neustart: Zeigt der Hoster noch dieselben roten Läufe, ist das neue Ergebnis noch nicht da.
-    if (bad.every((r) => rerun.seenRunIds.includes(r.id)) && this.deps.now().getTime() - Date.parse(rerun.at) < OBSERVE_LIMIT_MS) return;
+    if (rerun.started !== true && bad.every((r) => rerun.seenRunIds.includes(r.id)) && this.deps.now().getTime() - Date.parse(rerun.at) < OBSERVE_LIMIT_MS) return;
     await this.finish(taskId, "red");
     await this.mainRed(taskId, project, merge, mergeSha, bad, true);
   }

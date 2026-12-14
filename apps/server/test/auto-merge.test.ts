@@ -476,6 +476,19 @@ describe("Rote CI auf main: einmal neu starten (merge.rerunOnRed)", () => {
     expect(project.json.autoMergeAlert).toMatchObject({ prNumber: c.pr });
   });
 
+  it("rot → Rerun (gleiche Lauf-ID, erst laufend) → rot: sofortige Pause", async () => {
+    const c = await redMain({ "merge.rerunOnRed": true });
+    await poll(c.h);
+    c.h.scm.commitChecks![MERGE_SHA] = [{ id: "9", name: "tests", status: "in_progress" }];
+    await poll(c.h);
+    expect(await c.h.quine.autoMerge.mergeOf(c.t.id)).toMatchObject({ status: "watching", rerun: { started: true } });
+    c.h.scm.commitChecks![MERGE_SHA] = [red(9)];
+    await poll(c.h);
+    expect(reruns(c.h)).toHaveLength(1);
+    expect(await c.h.quine.autoMerge.mergeOf(c.t.id)).toMatchObject({ status: "red" });
+    expect(await paused(c.h, c.p.id)).toBe(true);
+  });
+
   it("Plugin ohne rerunCommitChecks: sofort Pause", async () => {
     const c = await redMain({ "merge.rerunOnRed": true }, { without: true });
     await poll(c.h);
