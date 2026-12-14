@@ -1,0 +1,46 @@
+{
+  "name": "@quine/plugin-tracker-gitlab-issues",
+  "version": "0.1.0",
+  "extensionPoint": "tracker",
+  "displayName": "GitLab Issues",
+  "description": "Ticketsystem GitLab Issues (GitLab.com und selbst betriebene Instanzen): Issues mit Label abfragen, kommentieren, Status als Label quine:<status> setzen, Freigabe per Label lesen, Abhängigkeiten als Blocker (Issue-Links is_blocked_by und Rückfall Zeile „Blocked by: #n“)",
+  "permissions": {
+    "network": [],
+    "filesystem": "data-dir",
+    "secrets": ["GITLAB_TOKEN"]
+  },
+  "configSchema": {
+    "type": "object",
+    "properties": {
+      "baseUrl": {
+        "type": "string",
+        "pattern": "^https://[^\\s/?#@]+(/[^\\s?#]*)?$|^http://(localhost|127\\.0\\.0\\.1)(:[0-9]+)?(/[^\\s?#]*)?$",
+        "description": "Basis-Adresse der GitLab-Instanz, z. B. https://gitlab.com oder https://gitlab.example.org (https; http nur für localhost; ein Pfad ist bei Installation unter einem Unterverzeichnis erlaubt). Ohne Angabe ist das Plugin nicht eingerichtet."
+      },
+      "caFile": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Pfad zu einem PEM-Zertifikat der eigenen Zertifizierungsstelle für selbst betriebene Instanzen (zusätzlich zu den Systemzertifikaten; die TLS-Prüfung bleibt immer an). Die Datei liegt im Datenverzeichnis."
+      },
+      "approvers": {
+        "type": "array",
+        "items": { "type": "string", "pattern": "^[A-Za-z0-9_](?:[A-Za-z0-9_.-]{0,253}[A-Za-z0-9_])?$" },
+        "default": [],
+        "description": "GitLab-Benutzernamen, die per Label (quine:freigeben, quine:ablehnen) entscheiden dürfen. Leer: jeder mit Label-Recht."
+      },
+      "requesters": {
+        "type": "array",
+        "items": { "type": "string", "pattern": "^[A-Za-z0-9_](?:[A-Za-z0-9_.-]{0,253}[A-Za-z0-9_])?$" },
+        "default": [],
+        "description": "GitLab-Benutzernamen, die Quine Aufgaben geben dürfen (das Annahme-Label setzen). Leer: jeder mit Label-Recht. Zusammen mit approvers auch die Logins, die Rückfragen von Quine im Ticket beantworten dürfen."
+      },
+      "botLogins": {
+        "type": "array",
+        "items": { "type": "string", "pattern": "^[A-Za-z0-9_](?:[A-Za-z0-9_.-]{0,253}[A-Za-z0-9_])?$" },
+        "default": [],
+        "description": "Zusätzliche Konten, die als Bot gelten: Ihre Kommentare zählen nie als Antwort."
+      }
+    },
+    "additionalProperties": false
+  }
+}
