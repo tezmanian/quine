@@ -1078,3 +1078,68 @@ describe("Review-Agent: Kennzahlen der Trefferquote", () => {
     expect((await h.quine.learningEvents.list(p.id)).filter((e) => e.source === "review-missed")).toHaveLength(0);
   });
 });
+
+describe("Review-Agent: offene Befunde (fix.reviewFirst)", () => {
+  const setS = async (h: Harness, projectId: string, settings: Record<string, unknown>) => {
+    const r = await h.api("PATCH", `/api/projects/${projectId}/settings`, settings);
+    if (r.status !== 200) throw new Error(`Einstellung: ${r.status}`);
+  };
+  const review = async (h: Harness, findings: Finding[]) => {
+    const claim = (await claimReview(h))!;
+    expect((await finishReview(h, claim, { findings })).status).toBe(200);
+  };
+
+  it("openFindings: aus = leer; an = wichtige Befunde des jüngsten Reviews; neueres Review ohne Befund schließt; bearbeitet wird nicht erneut offen (auch auf dem Merge-Commit)", async () => {
+    const h = await setup();
+    const { p, t } = await inReview(h, "advise");
+    const agent = h.quine.reviewAgent;
+    let n = 0;
+    const again = (commit: string, findings: Finding[]) => agent.complete({ runId: `run-${(n += 1)}`, taskId: t.id, commit, result: { findings } });
+    await review(h, [important(), minor()]);
+    expect(await agent.openFindings(t.id, p.id)).toEqual([]); // Einstellung aus
+    await setS(h, p.id, { "fix.reviewFirst": true });
+    expect(await agent.openFindings(t.id, p.id)).toHaveLength(1);
+    expect(await agent.openFindings(t.id, p.id, { fix: true })).toEqual([]); // advise ist kein fix
+    await agent.markAddressed(t.id, [important()]);
+    expect(await agent.openFindings(t.id, p.id)).toEqual([]);
+    // Review auf dem Merge-Commit mit demselben Befund (anders geschrieben): bleibt bearbeitet
+    await again(COMMIT("b"), [important({ line: 9, reason: "  test  FEHLT " })]);
+    expect(await agent.openFindings(t.id, p.id)).toEqual([]);
+    // ein neuer, anderer Befund ist offen; ein noch neueres Review ohne Befund schließt alles
+    await again(COMMIT("c"), [important({ reason: "Etwas anderes" })]);
+    expect(await agent.openFindings(t.id, p.id)).toHaveLength(1);
+    await again(COMMIT("d"), [minor()]);
+    expect(await agent.openFindings(t.id, p.id)).toEqual([]);
+  });
+
+  it("Grenze erreicht, Befund nie bearbeitet: Hinweis genau einmal je Commit, auch bei wiederholter Auswertung", async () => {
+    const h = await setup();
+    const { p, t } = await inReview(h, "fix");
+    await setS(h, p.id, { "fix.reviewFirst": true, "fix.maxRuns": 1 });
+    await h.quine.ci.updateTask(t.id, (s) => {
+      s.fixRuns = 1;
+      s.runsByKind.conflict = 1;
+    });
+    const claim = (await claimReview(h))!;
+    await finishReview(h, claim, { findings: [important()] });
+    await h.quine.reviewAgent.complete({ runId: claim.run.id, taskId: t.id, commit: COMMIT("a"), result: { findings: [important()] } });
+    const notes = marked(h, "fix").filter((b) => b.includes("von keinem Lauf bearbeitet"));
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toContain("Läufe: Konflikt 1, CI 0, Review 0");
+    expect(await h.claim({ kinds: ["build"] })).toBeUndefined();
+    expect(await h.quine.reviewAgent.limitNote(t.id, p.id)).toContain("von keinem Lauf bearbeitet");
+  });
+
+  it("fix.reviewFirst aus: Kommentar bei erreichter Grenze ohne den Zusatz", async () => {
+    const h = await setup();
+    const { p, t } = await inReview(h, "fix");
+    await setS(h, p.id, { "fix.maxRuns": 1 });
+    await h.quine.ci.updateTask(t.id, (s) => {
+      s.fixRuns = 1;
+    });
+    await review(h, [important()]);
+    const notes = marked(h, "fix").filter((b) => b.includes("Bitte ansehen"));
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).not.toContain("keinem Lauf");
+  });
+});

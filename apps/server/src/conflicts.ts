@@ -1,5 +1,6 @@
 import type { Id, Logger, Project, ScmProvider, Task } from "@quine/plugin-sdk";
 import { headKey, type CiRepair, type ConflictFix } from "./ci-repair.js";
+import type { ReviewAgent } from "./review-agent.js";
 import type { PrGroupStore } from "./pr-groups.js";
 import { latestPullRequest, type PullRequestRef, type ScmRegistry, type ScmEntry } from "./pull-requests.js";
 import { REGISTRY, type BoolSettingDef, type IntSettingDef, type SettingsService } from "./settings.js";
@@ -21,6 +22,7 @@ import type { FixOutcome } from "./worker-service.js";
  */
 
 const MAX_RUNS = REGISTRY.find((e): e is IntSettingDef => e.key === "fix.maxRuns" && e.type === "int");
+const FREE_CLEAN = REGISTRY.find((e): e is BoolSettingDef => e.key === "fix.freeCleanMerges" && e.type === "bool");
 const AUTO_RESOLVE = REGISTRY.find((e): e is BoolSettingDef => e.key === "conflicts.autoResolve" && e.type === "bool");
 
 type Checking = ScmProvider & Required<Pick<ScmProvider, "getChecks">>;
@@ -33,7 +35,7 @@ const inline = (text: string, max: number): string => neutralize(text.replace(/[
 
 export interface ConflictsDeps {
   uow: UnitOfWork;
-  ci: Pick<CiRepair, "taskState" | "updateTask" | "queueFix" | "afterNoChange">;
+  ci: Pick<CiRepair, "taskState" | "updateTask" | "queueFix" | "afterNoChange" | "refundRun">;
   settings: Pick<SettingsService, "resolve">;
   scm: Pick<ScmRegistry, "get">;
   log: Logger;
@@ -46,12 +48,19 @@ export const BRANCH_MOVED_TEXT = "Der Branch wurde inzwischen geändert; mein La
 
 export class Conflicts {
   private tasks: Pick<TaskService, "requestChanges"> | undefined;
+  /** Offene Review-Befunde (`fix.reviewFirst`): erst nachbessern, dann den Konflikt lösen; Hinweis bei erreichter Grenze; ohne: nichts davon */
+  private review: Pick<ReviewAgent, "fixOpenFindings" | "unaddressedNote"> | undefined;
 
   constructor(private readonly deps: ConflictsDeps) {}
 
   /** `TaskService` entsteht nach diesem Objekt (für den Rückfall `needs-plan` → `changes-requested`). */
   setTasks(tasks: Pick<TaskService, "requestChanges"> | undefined): void {
     this.tasks = tasks;
+  }
+
+  /** `ReviewAgent` entsteht nach diesem Objekt (kein Zyklus). */
+  setReview(review: Pick<ReviewAgent, "fixOpenFindings" | "unaddressedNote"> | undefined): void {
+    this.review = review;
   }
 
   // ---- Auslöser ---------------------------------------------------------------
@@ -87,7 +96,15 @@ export class Conflicts {
     const max = MAX_RUNS ? this.deps.settings.resolve(MAX_RUNS, project.id).value : 6;
     const runs = state?.fixRuns ?? 0;
     if (runs >= max) {
-      await this.comment(scm, task, project, pr, hk, `Der Pull Request hat Konflikte mit \`${inline(entry.defaultBase, 100)}\` (Commit ${headSha.slice(0, 12)}), aber die Obergrenze für automatische Nachbesserungen (${max}) ist erreicht. Bitte ansehen.`);
+      const note = (await this.review?.unaddressedNote(task.id, project.id)) ?? "";
+      await this.comment(scm, task, project, pr, hk, `Der Pull Request hat Konflikte mit \`${inline(entry.defaultBase, 100)}\` (Commit ${headSha.slice(0, 12)}), aber die Obergrenze für automatische Nachbesserungen (${max}) ist erreicht. Bitte ansehen.${note}`);
+      return;
+    }
+
+    // `fix.reviewFirst`: Steht ein wichtiger Befund offen, wird er zuerst nachbessert; der Konflikt wird danach auf dem neuen Kopf gelöst
+    // (meist ohne Konfliktstellen, damit ohne Zählung). Der Kopf bekommt keinen Merker: Nach dem Push wertet die nächste Abfrage neu aus.
+    if (repoId === undefined && this.review && (await this.review.fixOpenFindings(task, project, headSha))) {
+      this.deps.log.info("Pull Request hat Konflikte und offene Review-Befunde: erst der Befund wird nachgebessert", { taskId: task.id, commit: headSha.slice(0, 12) });
       return;
     }
 
@@ -95,10 +112,23 @@ export class Conflicts {
     await this.deps.ci.updateTask(task.id, (t) => {
       t.conflictHeads[hk] = "requested";
       t.fixRuns += 1;
+      t.runsByKind.conflict += 1;
       t.pendingFix = fix;
     });
     this.deps.log.info("Pull Request hat Konflikte: Nachbesserungs-Job wird eingestellt", { taskId: task.id, versuch: fix.attempt, von: max, commit: headSha.slice(0, 12) });
     await this.deps.ci.queueFix(task.id, fix);
+  }
+
+  /**
+   * Ein Konfliktlauf hat main ohne Konfliktstellen eingemergt (`mergedClean` im Ergebnis des Workers): Mit `fix.freeCleanMerges` zählt er
+   * nicht gegen `fix.maxRuns`. Gilt auch für das Nachziehen eines veralteten Branches (`StaleBranch`, derselbe Lauf). Idempotent je Kopf.
+   */
+  async refundCleanMerge(taskId: Id, fix: { kind: string; headSha: string; repoId?: string | undefined }): Promise<void> {
+    if (fix.kind !== "conflict") return;
+    const task = await this.deps.uow.read.tasks.get(taskId);
+    if (!task) return;
+    if (!FREE_CLEAN || !this.deps.settings.resolve(FREE_CLEAN, task.projectId).value) return;
+    if (await this.deps.ci.refundRun(taskId, fix)) this.deps.log.info("Konfliktlauf ohne Konfliktstellen zählt nicht gegen fix.maxRuns", { taskId, commit: fix.headSha.slice(0, 12) });
   }
 
   /** Erst der Merker, dann der Kommentar; scheitert er, wird der Merker zurückgenommen (die nächste Abfrage versucht es erneut). */

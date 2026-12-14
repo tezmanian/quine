@@ -327,3 +327,149 @@ describe("ohne Checks", () => {
     expect(ciJson(h)[t.id]).toMatchObject({ conflictHeads: { [SHA1]: "requested" } });
   });
 });
+
+describe("Zählung: saubere Merges (fix.freeCleanMerges)", () => {
+  const sha = (i: number): string => i.toString(16).repeat(40).slice(0, 40);
+  const complete = (h: Harness, claim: Awaited<ReturnType<Harness["claim"]>>, taskId: string, commit: string, extra: Record<string, unknown> = {}) =>
+    h.worker(`/jobs/${claim?.job.id}/complete`, { lockToken: claim?.job.lockToken, result: { ...pushResult(taskId, { push: { branch: `quine/${taskId}`, commit } }), ...extra } });
+
+  it("an: 7 saubere Konfliktläufe lassen die Grenze (6) frei, ein echter Konflikt zählt", async () => {
+    const h = await setup({ scmWithChecks: true });
+    const { p, t, pr } = await inReview(h);
+    await set(h, p.id, { "fix.freeCleanMerges": true });
+    let head = SHA1;
+    for (let i = 2; i <= 8; i++) {
+      mergeable(h, pr, false);
+      await poll(h);
+      const claim = await h.claim({ kinds: ["build"] });
+      expect(claim?.fix, `Lauf ${i - 1}`).toMatchObject({ kind: "conflict", headSha: head });
+      expect((await complete(h, claim, t.id, sha(i), { mergedClean: true })).status).toBe(200);
+      head = sha(i);
+      checks(h, pr, head);
+    }
+    expect(await h.quine.ci.taskState(t.id)).toMatchObject({ fixRuns: 0, runsByKind: { conflict: 0 } });
+    // ein echter Konflikt (ohne mergedClean) zählt weiter
+    mergeable(h, pr, false);
+    await poll(h);
+    const claim = await h.claim({ kinds: ["build"] });
+    expect(claim?.fix).toMatchObject({ kind: "conflict", attempt: 1 });
+    await complete(h, claim, t.id, sha(9));
+    expect(await h.quine.ci.taskState(t.id)).toMatchObject({ fixRuns: 1, runsByKind: { conflict: 1 } });
+  });
+
+  it("aus (Standard): saubere Läufe zählen, nach 6 Läufen kommt die Obergrenze", async () => {
+    const h = await setup({ scmWithChecks: true });
+    const { t, pr } = await inReview(h);
+    let head = SHA1;
+    for (let i = 2; i <= 7; i++) {
+      mergeable(h, pr, false);
+      await poll(h);
+      const claim = await h.claim({ kinds: ["build"] });
+      expect(claim?.fix).toMatchObject({ kind: "conflict" });
+      await complete(h, claim, t.id, sha(i), { mergedClean: true });
+      head = sha(i);
+      checks(h, pr, head);
+    }
+    expect(await h.quine.ci.taskState(t.id)).toMatchObject({ fixRuns: 6, runsByKind: { conflict: 6 } });
+    await poll(h);
+    expect(await h.claim({ kinds: ["build"] })).toBeUndefined();
+    expect(fixComments(h).some((b) => b.includes("Obergrenze"))).toBe(true);
+  });
+
+  it("Erstattung ist idempotent je Kopf (zweiter Aufruf ändert nichts)", async () => {
+    const h = await setup({ scmWithChecks: true });
+    const { p, t, pr } = await inReview(h);
+    await set(h, p.id, { "fix.freeCleanMerges": true });
+    mergeable(h, pr, false);
+    await poll(h);
+    const claim = await h.claim({ kinds: ["build"] });
+    await complete(h, claim, t.id, SHA2, { mergedClean: true });
+    expect(await h.quine.ci.refundRun(t.id, { kind: "conflict", headSha: SHA1 })).toBe(false);
+    await h.quine.conflicts.refundCleanMerge(t.id, { kind: "conflict", headSha: SHA1 });
+    expect((await h.quine.ci.taskState(t.id))?.fixRuns).toBe(0);
+  });
+
+  it("mergedClean bei einem Lauf ohne fix.kind conflict: 400", async () => {
+    const h = await setup({ scmWithChecks: true });
+    const p = await h.project({ automation: "autopilot" });
+    const t = await h.task(p.id, { title: "Login bauen" });
+    await h.queued(t.id);
+    const claim = await h.claim({ kinds: ["build"] });
+    const r = await h.worker(`/jobs/${claim?.job.id}/complete`, { lockToken: claim?.job.lockToken, result: { ...pushResult(t.id, { summary: "fertig" }), mergedClean: true } });
+    expect(r.status).toBe(400);
+  });
+});
+
+describe("Offene Review-Befunde (fix.reviewFirst)", () => {
+  const finding = { severity: "important", file: "src/a.ts", line: 3, reason: "Test fehlt", scope: "plan" };
+  /** Aufgabe in `in-review` mit gespeichertem Review (Befund offen); `review.agent` zuletzt auf `fix` */
+  async function withFinding(reviewFirst: boolean, extra: Record<string, unknown> = {}) {
+    const h = await setup({ scmWithChecks: true });
+    const p = await h.project({ automation: "autopilot" });
+    await set(h, p.id, { "review.agent": "advise", "fix.reviewFirst": reviewFirst, ...extra });
+    const t = await h.task(p.id, { title: "Login bauen" });
+    await h.queued(t.id);
+    const claim = await h.claim({ kinds: ["build"] });
+    const r = await h.worker<{ pullRequest: { number: number } }>(`/jobs/${claim?.job.id}/complete`, { lockToken: claim?.job.lockToken, result: pushResult(t.id, { summary: "fertig" }) });
+    const pr = r.json.pullRequest.number;
+    checks(h, pr, SHA1);
+    const review = await h.claim({ kinds: ["review"] });
+    expect((await h.worker(`/jobs/${review?.job.id}/complete`, { lockToken: review?.job.lockToken, result: { summary: "Review", review: { findings: [finding] } } })).status).toBe(200);
+    await set(h, p.id, { "review.agent": "fix" });
+    return { h, p, t, pr };
+  }
+
+  it("an: Konflikt + offener Befund → erst review-agent-Lauf, danach der Konfliktlauf auf dem neuen Kopf", async () => {
+    const { h, t, pr } = await withFinding(true);
+    mergeable(h, pr, false);
+    await poll(h);
+    const first = await h.claim({ kinds: ["build"] });
+    expect(first?.fix).toMatchObject({ kind: "review-agent", headSha: SHA1 });
+    expect(await h.quine.ci.taskState(t.id)).toMatchObject({ fixRuns: 1, conflictHeads: {}, runsByKind: { review: 1, conflict: 0 } });
+    await h.worker(`/jobs/${first?.job.id}/complete`, { lockToken: first?.job.lockToken, result: pushResult(t.id, { push: { branch: `quine/${t.id}`, commit: SHA2 } }) });
+    checks(h, pr, SHA2);
+    await poll(h);
+    const second = await h.claim({ kinds: ["build"] });
+    expect(second?.fix).toMatchObject({ kind: "conflict", headSha: SHA2 });
+  });
+
+  it("aus: Konfliktlauf wie bisher, offener Befund bleibt unberührt", async () => {
+    const { h, pr } = await withFinding(false);
+    mergeable(h, pr, false);
+    await poll(h);
+    expect((await h.claim({ kinds: ["build"] }))?.fix).toMatchObject({ kind: "conflict", headSha: SHA1 });
+  });
+
+  it("Grenze erreicht, Befund nie bearbeitet: genau ein Kommentar je Kopf mit Befund und Läufen je Art", async () => {
+    const { h, t, pr } = await withFinding(true, { "fix.maxRuns": 2 });
+    await h.quine.ci.updateTask(t.id, (s) => {
+      s.fixRuns = 2;
+      s.runsByKind.conflict = 2;
+    });
+    mergeable(h, pr, false);
+    await poll(h);
+    await poll(h);
+    await poll(h);
+    expect(await h.claim({ kinds: ["build"] })).toBeUndefined();
+    const notes = fixComments(h).filter((b) => b.includes("von keinem Lauf bearbeitet"));
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toContain("src/a.ts:3: Test fehlt");
+    expect(notes[0]).toContain("Läufe: Konflikt 2, CI 0, Review 0");
+    // neuer Kopf: genau ein weiterer Kommentar
+    checks(h, pr, SHA2);
+    await poll(h);
+    await poll(h);
+    expect(fixComments(h).filter((b) => b.includes("von keinem Lauf bearbeitet"))).toHaveLength(2);
+  });
+
+  it("aus: Kommentar bei erreichter Grenze ohne den Zusatz", async () => {
+    const { h, t, pr } = await withFinding(false, { "fix.maxRuns": 1 });
+    await h.quine.ci.updateTask(t.id, (s) => {
+      s.fixRuns = 1;
+    });
+    mergeable(h, pr, false);
+    await poll(h);
+    expect(fixComments(h)).toHaveLength(1);
+    expect(fixComments(h)[0]).not.toContain("keinem Lauf");
+  });
+});

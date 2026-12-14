@@ -3,4 +3,6 @@ ci.noChecksWaitMinutes
 ci.foreignRerun
 ci.packageDirs
 fix.maxRuns
+fix.freeCleanMerges
+fix.reviewFirst
 conflicts.autoResolve
