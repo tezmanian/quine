@@ -10,7 +10,7 @@ import { NeedsYouBar } from "@/components/needs-you-bar";
 import { diskNeedsYou } from "@/lib/worker-disk";
 import { defaultDir, filterTasks, needsYou, parseBoardQuery, resetHref } from "@/lib/board-filter";
 import { selectedProjectId } from "@/lib/project-select";
-import { CARD_CHIP_ROW_CLASS, CARD_HEAD_CLASS, cardNote, cardPauseControl, priorityChip, taskPausedChip, statusChipText, ticketNumber } from "@/lib/board-card";
+import { CARD_CHIP_ROW_CLASS, CARD_HEAD_CLASS, cardNote, cardPauseControl, priorityChip, splitChip, taskPausedChip, statusChipText, ticketNumber } from "@/lib/board-card";
 import { waitReasonText } from "@/lib/wait-reason";
 import { JobNote } from "@/components/job-runtime";
 import { jobsByTask, workerInfos } from "@/lib/worker-jobs";
@@ -104,6 +104,7 @@ export default async function BoardPage({ searchParams }: { searchParams: Promis
               const job = jobs.get(task.id);
               const control = cardPauseControl(task, entry.paused === true);
               const pausedChip = taskPausedChip(t, entry);
+              const partsChip = splitChip(t, task);
               return (
                 <div key={task.id} className="group/card relative space-y-1.5 rounded-lg border bg-card p-3 text-card-foreground shadow-sm hover:border-zinc-400 focus-within:border-zinc-400" data-testid="task-card-wrap">
                   <div className={CARD_HEAD_CLASS}>
@@ -141,6 +142,11 @@ export default async function BoardPage({ searchParams }: { searchParams: Promis
                     <span className="max-w-full shrink-0 truncate rounded-md px-1.5 py-0.5 font-medium" style={statusChip(task.status)} title={statusChipText(t, task, blocked)} data-testid="task-status-chip">
                       {statusChipText(t, task, blocked)}
                     </span>
+                    {partsChip && (
+                      <span className="shrink-0 rounded-md border bg-muted px-1.5 py-0.5 font-medium text-foreground" title={partsChip.title} data-testid="task-split-chip">
+                        {partsChip.text}
+                      </span>
+                    )}
                     {task.stale && (
                       <span className="shrink-0 rounded-md border border-sky-300 bg-sky-100 px-1.5 py-0.5 font-medium text-sky-900" data-testid="task-stale-chip" data-state={task.stale.state}>
                         {t(`board.stale.${task.stale.state}`)}
