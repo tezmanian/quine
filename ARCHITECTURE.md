@@ -37,6 +37,7 @@ plugins/
   storage-sqlite/
   tracker-gitea-issues/
   tracker-github-issues/
+  tracker-gitlab-issues/
 ```
 
 Werkzeuge: pnpm-Workspaces, TypeScript strict, vitest, eslint, Playwright für die UI.
@@ -209,6 +210,16 @@ Beispiel `quine-plugin.json`:
 - **`setStatus`**: genau ein Label `quine:<status>` (anlegen über `/labels`, setzen und entfernen über Label-Ids; `quine:pause` bleibt), `done`/`cancelled` schließen das Issue.
 - **`listLabelEvents`** aus der Timeline (`/issues/{n}/timeline`, Typ `label`, Text `1` = gesetzt). **`listBlockers`** aus `/issues/{n}/dependencies`, bei 404 (Abhängigkeiten aus) und zusätzlich aus der Zeile `Blocked by: #12, #15` am Zeilenanfang des Ticket-Textes (`parseBlockedBy`, nur Nummern desselben Projekts, höchstens 50); ein geschlossenes Ticket gilt als erledigt (`closeReason: "completed"`, Gitea kennt keinen Grund).
 - **Tests:** msw: alle Methoden, Paginierung, Pull Requests filtern, Labels anlegen und ersetzen, Fehler, Parser, Manifest und Laden über den Plugin-Host; Integrationstest siehe `plugins/scm-gitea`.
+
+## plugins/tracker-gitlab-issues
+
+`GitLabIssuesProvider` (`TrackerProvider`, Kennung `gitlab-issues`), Entscheidung 0041, Baustein C, nach dem Muster von `plugins/tracker-gitea-issues` mit dem GitLab-Client aus `plugins/scm-gitlab` (`src/client.ts` als Kopie, Plugins importieren sich nicht gegenseitig; Fehlerkorrekturen gehören in alle Kopien). Rechte laut Manifest: `network: []`, `filesystem: "data-dir"`, `secrets: ["GITLAB_TOKEN"]`; Konfiguration `baseUrl`, `caFile`, `approvers`, `requesters`, `botLogins` (GitLab-Benutzernamen); Standard aus (ohne `baseUrl` nicht eingerichtet). Wie beim SCM-Plugin weicht die Netzfreigabe von Entscheidung 0011 ab: die feste Netzliste bleibt leer, alle Anfragen gehen nur an den Host der `baseUrl` (der Plugin-Host erzwingt die Netzliste weiter nicht; eine `repoUrl`-Prüfung gibt es beim Tracker nicht). `parseWebhook` fehlt bewusst. Die Zuordnung `TICKET_PROVIDERS` (Konten-Bindung) gehört nicht zu Baustein C; `approvers`/`requesters` wirken erst nach dieser Bindung.
+
+- **`externalId`** `gruppe/projekt#iid`, Gruppen dürfen verschachtelt sein (`gruppe/untergruppe/projekt#iid`, bis 21 Segmente); die Projekt-ID in der API ist der URL-kodierte Pfad (`/projects/a%2Fb%2Fp`). `listIssues` mit `state=opened`, `issue_type=issue`, `labels`, `updated_after`; `comment`/`link` über `POST /issues/{iid}/notes` (Markierung `<!-- quine:pr -->`).
+- **`setStatus`**: ein einziger `PUT /issues/{iid}` mit `add_labels` `quine:<status>` (GitLab legt das Label selbst an), `remove_labels` für fremde `quine:`-Labels (außer `quine:pause`) und `state_event: close` bei `done`/`cancelled`; ohne Änderung kein Schreibaufruf.
+- **`listComments`** aus `/notes` (aufsteigend, System-Notizen ausgelassen). **`listLabelEvents`** aus `/resource_label_events` (`add`/`remove`; Ereignisse zu gelöschten Labels entfallen).
+- **`listBlockers`**: Issue-Links `is_blocked_by` aus `GET /issues/{iid}/links` (Premium/Ultimate; Projektpfad aus `references.full`, sonst aus `web_url`) und zusätzlich die Zeile `Blocked by: #12, #15` am Zeilenanfang der Beschreibung (`parseBlockedBy`, nur Nummern desselben Projekts, höchstens 50, jede Nummer per GET geprüft, unbekannte werden mit Warnung übergangen). Fehlt die Link-Schnittstelle (403/404/405/501, z. B. in Free), gilt nur die Zeile; andere Fehler sind Fehler. Ein geschlossenes Ticket gilt als erledigt (`closeReason: "completed"`).
+- **Tests:** msw: alle Methoden, Paginierung (`x-next-page`), Fehler 401/403/404/409/422, verschachtelte Gruppen, `baseUrl` mit Pfad, Blocker aus Links und Textzeile, Request-Body von `setStatus`, Token-Scrubbing; `caFile` gegen lokalen https-Server; Manifest und Laden über den Plugin-Host. Eine Prüfung gegen eine echte Instanz steht aus (`VERIFIED.md`).
 
 ## apps/server
 
