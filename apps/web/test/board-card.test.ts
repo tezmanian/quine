@@ -169,3 +169,22 @@ describe("Chip-Zeilen der Board-Karte", () => {
     expect(src).toMatch(/title=\{statusChipText\(t, task, blocked\)\}/);
   });
 });
+
+describe("Zerlegung (Entscheidung 0040, Baustein B)", () => {
+  const split = (over: Partial<NonNullable<TaskView["split"]>["progress"]> = {}): NonNullable<TaskView["split"]> => ({ planId: "p", approvedBy: "ada", approvedAt: ago(H), parts: [], progress: { total: 5, done: 2, active: 1, open: 2, problem: 0, ...over }, complete: true });
+  it("splitChip: „2/5 Teile“ mit Aufschlüsselung im Titel; ohne Zerlegung nichts", async () => {
+    const { splitChip } = await import("@/lib/board-card");
+    expect(splitChip(tDe, task({ split: split() }))).toEqual({ text: "2/5 Teile", title: "Zerlegt: 2 erledigt, 1 in Arbeit, 2 offen" });
+    expect(splitChip(tEn, task({ split: split() }))?.text).toBe("2/5 parts");
+    expect(splitChip(tDe, task())).toBeUndefined();
+  });
+  it("Status-Chip der zerlegten Aufgabe: „Zerlegt“ statt „Bereit/Wartet“", () => {
+    expect(statusChipText(tDe, task({ status: "queued", split: split() }))).toBe("Zerlegt");
+    expect(statusChipText(tDe, task({ status: "approved", split: split() }), true)).toBe("Zerlegt");
+    expect(statusChipText(tEn, task({ status: "queued", split: split() }))).toBe("Split");
+    // ohne Zerlegung unverändert
+    expect(statusChipText(tDe, task({ status: "queued" }))).toBe("Bereit");
+    // andere Status bleiben
+    expect(statusChipText(tDe, task({ status: "done", split: split() }))).toBe("Erledigt");
+  });
+});

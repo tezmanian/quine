@@ -50,9 +50,9 @@ function script(seen: Seen, resolve: Resolve | undefined) {
 }
 
 /** Aufgabe bis `in-review` (PR 1), danach ändert `main` die Datei `konflikt.txt` (und legt `haupt.txt` an), falls `diverge`. */
-async function setup(resolve: Resolve | undefined, options: { diverge?: "conflict" | "clean" | "none" | "moved" | "du"; sandbox?: Record<string, unknown> } = {}) {
+async function setup(resolve: Resolve | undefined, options: { diverge?: "conflict" | "clean" | "none" | "moved" | "du"; sandbox?: Record<string, unknown>; fetch?: typeof fetch } = {}) {
   const seen: Seen = { builds: 0, ...(options.diverge === "du" ? { prDeletes: true } : {}), ...(options.diverge === "moved" || options.diverge === "du" ? { file: "msg/de.json" } : {}) };
-  const s = await createStack({ scmChecks: true, agent: { script: script(seen, resolve) }, sandbox: { gitStatus: " M konflikt.txt\0", ...(options.sandbox ?? {}) } });
+  const s = await createStack({ scmChecks: true, ...(options.fetch ? { fetch: options.fetch } : {}), agent: { script: script(seen, resolve) }, sandbox: { gitStatus: " M konflikt.txt\0", ...(options.sandbox ?? {}) } });
   // `konflikt.txt` gibt es schon auf main
   const seed = join(tempDir("quine-merge-seed-"), "seed");
   git(".", "clone", "--quiet", s.remote, seed);
@@ -123,6 +123,8 @@ describe("Ende-zu-Ende: Konflikte im PR selbst lösen (Entscheidung 0027, Bauste
     const pushes = s.gitCalls.filter((c) => c.args.includes("push"));
     for (const c of pushes) expect(c.args.join(" ")).not.toMatch(/--force|-f\b|\+HEAD|--delete/);
     // Der Lauf meldet den Push; Kommentar im PR mit Markierung fix
+    // Echte Konfliktauflösung: kein `mergedClean`
+    expect((s.calls("/complete").at(-1)?.body as { result: { mergedClean?: boolean } }).result.mergedClean).toBeUndefined();
     await waitFor(() => fixComments().length > 0 || undefined, 8000, "Kommentar");
     expect(fixComments().some((b) => b.includes(`Konflikt mit main gelöst (Merge-Commit ${merge.slice(0, 12)}`))).toBe(true);
     // keine Zwischensicherung im Konfliktlauf
@@ -138,6 +140,25 @@ describe("Ende-zu-Ende: Konflikte im PR selbst lösen (Entscheidung 0027, Bauste
     expect(git(s.remote, "rev-list", "--parents", "-n", "1", merge).trim()).toBe(`${merge} ${headSha} ${mainSha}`);
     expect(git(s.remote, "show", `quine/${t.id}:haupt.txt`)).toBe("haupt\n");
     expect(git(s.remote, "show", `quine/${t.id}:konflikt.txt`)).toBe("a\nBRANCH\nc\n");
+    // Der Agent hat nichts entschieden: der Server darf den Lauf erstatten
+    expect((s.calls("/complete").at(-1)?.body as { result: { mergedClean?: boolean; push?: unknown } }).result).toMatchObject({ mergedClean: true, push: expect.anything() });
+  });
+
+  it("Älterer Server (Claim ohne acceptsMergedClean): Der Worker sendet mergedClean nicht", async () => {
+    const olderServerFetch: typeof fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      const res = await fetch(input, init);
+      if (!url.endsWith("/worker/claim") || res.status !== 200) return res;
+      const claim = (await res.json()) as Record<string, unknown>;
+      delete claim["acceptsMergedClean"];
+      return new Response(JSON.stringify(claim), { status: 200, headers: { "content-type": "application/json" } });
+    };
+    const { s, t } = await setup(undefined, { diverge: "clean", fetch: olderServerFetch });
+    await s.quine.pullRequests.pollOnce();
+    await done(s, t.id, 2);
+    const result = (s.calls("/complete").at(-1)?.body as { result: { mergedClean?: boolean; push?: unknown } }).result;
+    expect(result.push).toBeDefined();
+    expect(result.mergedClean).toBeUndefined();
   });
 
   it("„Already up to date“: Erfolg ohne Push und ohne Agent, Aufgabe bleibt in-review", async () => {

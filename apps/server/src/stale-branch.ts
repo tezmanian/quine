@@ -170,6 +170,7 @@ export class StaleBranch {
     await this.deps.ci.updateTask(task.id, (t) => {
       t.conflictHeads[headKey(headSha, repoId)] = "requested";
       t.fixRuns += 1;
+      t.runsByKind.conflict += 1;
       t.pendingFix = fix;
     });
     this.deps.log.info("Pull Request veraltet, main wird nachgezogen", { taskId: task.id, hinter: behindBy, commit: headSha.slice(0, 12) });

@@ -110,8 +110,8 @@ describe("Sprachdateien", () => {
 const PROMPTS_MOVED = ["prompts.frame.title", "prompts.frame.planner", "prompts.frame.implementer", "prompts.frame.reviewer", "prompts.frame.plan-critic", "prompts.repo.title", "prompts.repo.hint", "prompts.history.line", "prompts.history.set", "prompts.history.reset"];
 const INTENTIONAL_CHANGES: Record<string, string[]> = {
   // <sprache>: ["<schlüssel>", …] – mit Kommentar, warum
-  de: ["status.waiting-for-info", "admin.users.help.role", ...PROMPTS_MOVED], // Entscheidung 0034: „Wartet auf Angaben“ heißt jetzt „Rückfrage“; 0038: Rollenhilfe nennt Maintainer
-  en: ["status.waiting-for-info", "admin.users.help.role", ...PROMPTS_MOVED], // Entscheidung 0034: „Waiting for information“ heißt jetzt „Question“; 0038: role help mentions maintainer
+  de: ["status.waiting-for-info", "admin.users.help.role", "settings.fix_maxRuns.description", ...PROMPTS_MOVED], // Entscheidung 0034: „Wartet auf Angaben“ heißt jetzt „Rückfrage“; 0038: Rollenhilfe nennt Maintainer; fix.maxRuns nennt fix.freeCleanMerges
+  en: ["status.waiting-for-info", "admin.users.help.role", "settings.fix_maxRuns.description", ...PROMPTS_MOVED], // Entscheidung 0034: „Waiting for information“ heißt jetzt „Question“; 0038: role help mentions maintainer; fix.maxRuns mentions fix.freeCleanMerges
 };
 const baselineOf = baseline as Record<string, Record<string, string>>;
 

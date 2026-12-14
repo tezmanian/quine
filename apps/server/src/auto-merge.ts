@@ -157,7 +157,7 @@ export interface AutoMergeDeps {
   review: Pick<ReviewFeedbackIntake, "pendingOrders">;
   /** Veraltete Pull Requests nachziehen (`merge.updateBranch`) */
   stale: Pick<StaleBranch, "evaluate">;
-  reviewAgent: Pick<ReviewAgent, "mode" | "reviewFor">;
+  reviewAgent: Pick<ReviewAgent, "mode" | "reviewFor" | "limitNote">;
   settings: Pick<SettingsService, "resolve" | "updateProjectValues">;
   scm: Pick<ScmRegistry, "get">;
   trackers: TrackerRegistry;
@@ -264,7 +264,7 @@ export class AutoMerge {
       if (!review) return block("review-missing", `Der Review-Agent hat den Commit ${headSha.slice(0, 12)} noch nicht geprüft.`);
       if (review.notice !== undefined && review.findings.length === 0) return block("review-invalid", "Der Review-Agent hat kein gültiges Ergebnis geliefert; bitte erst ein neues Review abwarten.");
       const important = review.findings.filter((f) => f.severity === "important").length;
-      if (important > 0) return block("review-findings", `Der Review-Agent hat ${important} wichtige ${important === 1 ? "Befund" : "Befunde"} gemeldet.`);
+      if (important > 0) return block("review-findings", `Der Review-Agent hat ${important} wichtige ${important === 1 ? "Befund" : "Befunde"} gemeldet.${await this.deps.reviewAgent.limitNote(task.id, project.id)}`);
     }
     const counted = latestRuns(runs);
     if (counted.length === 0) return block("ci-none", "Zum Commit gibt es noch keine CI-Läufe.");
@@ -397,7 +397,7 @@ export class AutoMerge {
     if (!review) return block("review-missing", `Der Review-Agent hat den Commit ${headSha.slice(0, 12)} noch nicht geprüft.`);
     if (review.notice !== undefined && review.findings.length === 0) return block("review-invalid", "Der Review-Agent hat kein gültiges Ergebnis geliefert; ohne gültiges Review mergt Quine nicht.");
     const important = review.findings.filter((f) => f.severity === "important").length;
-    if (important > 0) return block("review-findings", `Der Review-Agent hat ${important} wichtige ${important === 1 ? "Befund" : "Befunde"} gemeldet.`);
+    if (important > 0) return block("review-findings", `Der Review-Agent hat ${important} wichtige ${important === 1 ? "Befund" : "Befunde"} gemeldet.${await this.deps.reviewAgent.limitNote(task.id, project.id)}`);
 
     // Qualitäts-Scorecard (Standard aus): Stufe `block` rot für genau diesen Kopf
     const quality = await this.deps.quality?.blockerFor(task.id, project.id, headSha);
