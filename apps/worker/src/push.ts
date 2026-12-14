@@ -371,7 +371,14 @@ export async function commitAndPush(input: CommitAndPushInput): Promise<CommitAn
   // CI-Dateien (Entscheidung 0045): Die Basis ist der Stand, den der Agent nicht verändern darf. Eine Änderung gilt nur dann als eigene, wenn der Pfad
   // von allen erlaubten Ständen abweicht: Startstand und (beim Merge) Kopf des Ziel-Branches; so bleibt unverändert aus main (oder schon auf
   // dem Branch) Stehendes unberührt. Zurückgestellt wird auf den Stand von main (Merge) bzw. den Startstand.
+  // Beim Merge zählt zusätzlich der von git selbst zusammengeführte Stand (`merge-tree`): Eine Änderung auf dem Branch plus eine andere auf main
+  // ergibt automatisch einen dritten Stand, den nicht der Agent gemacht hat. Bei Konflikt enthält er Markierungen; die Auflösung weicht ab und gilt als eigen.
   const ciBases = targetSha === undefined ? [startSha] : [startSha, targetSha];
+  if (targetSha !== undefined) {
+    const tree = await run(["merge-tree", "--write-tree", "--no-messages", startSha, targetSha]);
+    const oid = tree.stdout.split("\n")[0]?.trim() ?? "";
+    if (/^[0-9a-f]{40,64}$/.test(oid)) ciBases.push(oid); // sonst (ältere git-Version): strenger Vergleich nur mit Start und Ziel
+  }
   const ciRestoreBase = targetSha ?? startSha;
   const ciChanged = async (against: string, cached: boolean): Promise<Set<string>> => {
     const diff = await run(["diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--name-only", "-z", ...(cached ? ["--cached"] : []), against, ...(cached ? [] : ["HEAD"])]);
