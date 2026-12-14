@@ -469,10 +469,16 @@ export class GithubIssuesProvider implements TrackerProvider {
     const text = marker.replace(/["\r\n]/g, " ").trim();
     if (text === "") throw new TrackerError("marker darf nicht leer sein");
     return this.call("Issue suchen", async (octokit, signal) => {
+      // Nur Issues des eigenen Kontos zählen: Den Marker kann jeder in einen Text schreiben (no-marker-only-trust).
+      const me = await octokit.rest.users.getAuthenticated({ request: { signal } });
+      const self = typeof me.data.login === "string" ? me.data.login.toLowerCase() : "";
+      if (self === "") throw new TrackerError("Eigenes Konto nicht lesbar; ohne Konto wird kein Issue über den Marker übernommen");
       const res = await raw(octokit)("GET /search/issues", { q: `repo:${ref.owner}/${ref.repo} is:issue in:body "${text}"`, per_page: 10, request: { signal } });
       const items = (res.data as { items?: unknown }).items;
       if (!Array.isArray(items)) return undefined;
-      for (const item of items as { number?: unknown; html_url?: unknown; body?: unknown }[]) {
+      for (const item of items as { number?: unknown; html_url?: unknown; body?: unknown; user?: { login?: unknown } | null }[]) {
+        const author = typeof item.user?.login === "string" ? item.user.login.toLowerCase() : "";
+        if (author !== self) continue;
         if (typeof item.number === "number" && typeof item.html_url === "string" && typeof item.body === "string" && hasMarker(item.body, text)) {
           return { externalId: formatExternalId(ref, item.number), url: item.html_url };
         }

@@ -241,22 +241,61 @@ describe("TaskSplits: Anlegen nach der Freigabe", () => {
     expect(s.blockers).toHaveLength(3);
   });
 
-  it("Idempotenz über den Marker: ein Ticket, das schon existiert, aber nicht gemerkt wurde, wird nicht doppelt angelegt", async () => {
-    const s = setup();
+  it("Idempotenz nach Abbruch: ein Ticket aus dem eigenen, unterbrochenen createIssue wird über den Marker wiedergefunden, nicht doppelt angelegt", async () => {
+    let lost = true;
+    const s = setup({
+      provider: {
+        createIssue: async (p: string, input: { title: string; body: string; labels?: string[] }) => {
+          const n = 100 + s.issues.length;
+          s.issues.push({ externalId: `${p}#${n}`, url: `https://github.com/${p}/issues/${n}`, title: input.title, body: input.body, labels: input.labels ?? [] });
+          if (lost) {
+            lost = false;
+            throw new Error("Antwort verloren");
+          }
+          return { externalId: `${p}#${n}`, url: `https://github.com/${p}/issues/${n}` };
+        },
+      },
+    });
     await s.splits.record("t1", "p1", "p-1", three());
-    s.issues.push({ externalId: "acme/widgets#77", url: "https://github.com/acme/widgets/issues/77", title: "core: Basis", body: `alt\n\n<!-- ${childMarker("acme/widgets#1", 1, "p-1")} -->`, labels: [] });
     await s.splits.approved(plan, "ada");
+    expect(s.issues).toHaveLength(1);
+    await s.splits.createChildren("p-1");
     expect(s.issues.filter((i) => i.title === "core: Basis")).toHaveLength(1);
     expect(s.issues).toHaveLength(3);
-    expect((await s.splits.viewOf("t1"))?.parts[0]?.externalId).toBe("acme/widgets#77");
+    expect((await s.splits.viewOf("t1"))?.parts[0]?.externalId).toBe("acme/widgets#100");
   });
 
-  it("Suche scheitert: es wird nichts angelegt (lieber später als doppelt)", async () => {
+  it("ein fremdes Ticket mit passendem Marker wird nie übernommen, wenn Quine das Teil noch nicht angelegt hat", async () => {
     const s = setup();
     await s.splits.record("t1", "p1", "p-1", three());
-    s.fail.search = true;
+    s.issues.push({ externalId: "acme/widgets#77", url: "https://github.com/acme/widgets/issues/77", title: "fremd", body: `alt\n\n<!-- ${childMarker("acme/widgets#1", 1, "p-1")} -->`, labels: [] });
     await s.splits.approved(plan, "ada");
-    expect(s.issues).toHaveLength(0);
+    const first = (await s.splits.viewOf("t1"))?.parts[0]?.externalId;
+    expect(first).not.toBe("acme/widgets#77");
+    expect(s.issues.filter((i) => i.title === "core: Basis")).toHaveLength(1);
+    expect(await s.splits.classifyChild("acme/widgets#77", s.issues[0]?.body)).toEqual({ kind: "none" });
+  });
+
+  it("Suche nach einem Abbruch scheitert: es wird nichts angelegt (lieber später als doppelt)", async () => {
+    let lost = true;
+    const s = setup({
+      provider: {
+        createIssue: async (p: string, input: { title: string; body: string }) => {
+          const n = 100 + s.issues.length;
+          s.issues.push({ externalId: `${p}#${n}`, url: "u", title: input.title, body: input.body, labels: [] });
+          if (lost) {
+            lost = false;
+            throw new Error("Antwort verloren");
+          }
+          return { externalId: `${p}#${n}`, url: "u" };
+        },
+      },
+    });
+    await s.splits.record("t1", "p1", "p-1", three());
+    await s.splits.approved(plan, "ada");
+    s.fail.search = true;
+    await s.splits.createChildren("p-1").catch(() => undefined);
+    expect(s.issues).toHaveLength(1);
     expect((await s.splits.viewOf("t1"))?.complete).toBe(false);
   });
 

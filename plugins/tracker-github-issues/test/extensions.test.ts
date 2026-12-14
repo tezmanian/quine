@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { http, HttpResponse } from "msw";
 import { setupServer } from "msw/node";
 import type { Logger } from "@quine/plugin-sdk";
@@ -228,11 +228,22 @@ describe("findIssueByMarker", () => {
       return HttpResponse.json(data as object, { status });
     });
   const marker = "quine:split parent=acme/widgets#1 index=2";
+  const self = { login: "Quine-Bot" };
+  const whoami = (status = 200, data: unknown = self) => http.get("https://api.github.com/user", () => HttpResponse.json(data as object, { status }));
+  beforeEach(() => server.use(whoami()));
 
   it("findet das Issue, dessen Text die Markierung enthält", async () => {
-    server.use(search(200, { items: [{ number: 4, html_url: "https://github.com/acme/widgets/issues/4", body: "anderer Text" }, { number: 7, html_url: "https://github.com/acme/widgets/issues/7", body: `Text\n\n<!-- ${marker} -->` }] }));
+    server.use(search(200, { items: [{ number: 4, html_url: "https://github.com/acme/widgets/issues/4", body: "anderer Text", user: self }, { number: 7, html_url: "https://github.com/acme/widgets/issues/7", body: `Text\n\n<!-- ${marker} -->`, user: { login: "quine-bot" } }] }));
     expect(await provider().findIssueByMarker("acme/widgets", marker)).toEqual({ externalId: "acme/widgets#7", url: "https://github.com/acme/widgets/issues/7" });
     expect(seen[0]?.path).toContain("repo:acme/widgets is:issue in:body");
+  });
+  it("ein Issue mit passendem Marker, aber von einem anderen Konto, wird nie übernommen", async () => {
+    server.use(search(200, { items: [{ number: 9, html_url: "https://github.com/acme/widgets/issues/9", body: `<!-- ${marker} -->`, user: { login: "mallory" } }, { number: 10, html_url: "https://github.com/acme/widgets/issues/10", body: `<!-- ${marker} -->` }] }));
+    expect(await provider().findIssueByMarker("acme/widgets", marker)).toBeUndefined();
+  });
+  it("eigenes Konto nicht lesbar: Fehler, kein Treffer", async () => {
+    server.use(whoami(401, { message: "Bad credentials" }));
+    await expect(provider().findIssueByMarker("acme/widgets", marker)).rejects.toThrow();
   });
   it("ohne Treffer (auch bei einem Treffer ohne die Markierung im Text): undefined", async () => {
     server.use(search(200, { items: [{ number: 4, html_url: "https://github.com/acme/widgets/issues/4", body: "quine:split parent=acme/widgets#1 index=3" }] }));

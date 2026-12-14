@@ -209,6 +209,11 @@ const entrySchema = z.object({
   approvedBy: z.string().optional(),
   approvedAt: z.string().optional(),
   children: z.record(childSchema).default({}),
+  /**
+   * Nummern der Teile, für die `createIssue` schon einmal gestartet wurde. Nur für diese sucht eine Wiederholung über den Marker nach einem
+   * Ticket, das angelegt, aber nicht mehr gemerkt wurde; ohne Eintrag wird nie ein fremdes Ticket mit passendem Marker übernommen.
+   */
+  started: z.array(z.number().int()).default([]),
   /** Kommentar mit der Liste ist beauftragt */
   listed: z.boolean().default(false),
   /** Letzter Fehler beim Anlegen (erste Zeile), solange nicht alles angelegt ist */
@@ -391,7 +396,7 @@ export class TaskSplits {
   /** Legt die Zerlegung zum Plan ab (vor dem Commit des Plans; ein verwaister Eintrag schadet nicht). */
   async record(taskId: Id, projectId: Id, planId: Id, split: Split): Promise<void> {
     await this.mutate((s) => {
-      s.plans[planId] = { taskId, projectId, split: split as unknown as Entry["split"], createdAt: this.deps.now().toISOString(), children: {}, listed: false };
+      s.plans[planId] = { taskId, projectId, split: split as unknown as Entry["split"], createdAt: this.deps.now().toISOString(), children: {}, started: [], listed: false };
     });
   }
 
@@ -534,9 +539,17 @@ export class TaskSplits {
         const marker = childMarker(parent, n, planId);
         const part = split.parts[n - 1] as SplitPart;
         let found: { externalId: string; url: string } | undefined;
-        const search = await tracker.findIssueByMarker(trackerProject, marker);
-        if (search.status === "ok") found = search.value;
+        // Nur nach einem eigenen, unterbrochenen createIssue suchen (Wiederholung): Ein Marker im Text allein beweist nichts
+        // (no-marker-only-trust); das Plugin liefert außerdem nur Tickets des eigenen Kontos.
+        if ((await this.load()).plans[planId]?.started.includes(n)) {
+          const search = await tracker.findIssueByMarker(trackerProject, marker);
+          if (search.status === "ok") found = search.value;
+        }
         if (found === undefined) {
+          await this.mutate((s) => {
+            const own = s.plans[planId];
+            if (own && !own.started.includes(n)) own.started.push(n);
+          });
           const created = await tracker.createIssue(trackerProject, {
             title: part.title,
             body: childBody(split, n, parent),
