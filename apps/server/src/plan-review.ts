@@ -9,6 +9,7 @@ import { uuidv7 } from "./ids.js";
 import type { BoolSettingDef, IntSettingDef, SettingsService, StringSettingDef } from "./settings.js";
 import { REGISTRY } from "./settings.js";
 import { neutralize } from "./ticket-comment.js";
+import type { TaskSplits } from "./task-split.js";
 import type { UnitOfWork } from "./unit.js";
 import type { TaskWorkflow } from "./workflow.js";
 
@@ -32,6 +33,8 @@ import type { TaskWorkflow } from "./workflow.js";
 export const DEFAULT_FOCI = ["Sicherheit", "Umfang und Tests", "Architektur"] as const;
 
 export const MAX_REASON_TEXT = 500;
+/** Grund, wenn ein Plan eine Zerlegung ist: kein automatisches Anlegen von Tickets */
+export const SPLIT_HUMAN_REASON = "Der Plan ist eine Zerlegung in Teil-Tickets: Sie gibt immer ein Mensch frei.";
 const MAX_SHOWN_FINDINGS = 10;
 
 /** `planReview` im Ergebnis eines plan-review-Jobs; ohne `score` gilt der Lauf als nicht bestanden (Hinweis in `notice`). */
@@ -310,6 +313,8 @@ export interface PlanReviewsDeps {
   dataDir: string;
   now: () => Date;
   log: Logger;
+  /** Zerlegungen (Entscheidung 0040): ein Plan mit Zerlegung wird nie automatisch freigegeben; ohne: keine Zerlegungen */
+  splits?: Pick<TaskSplits, "has">;
 }
 
 /** Was der Scheduler für einen Prüfer-Job braucht */
@@ -608,7 +613,8 @@ export class PlanReviews {
       accepted,
       files: plan.files,
       alwaysHuman: HUMAN_DEF ? this.deps.settings.resolve(HUMAN_DEF, project.id).value : "",
-      requiresHuman: [],
+      // Zerlegungen legen Tickets im Tracker an: nur ein Mensch gibt sie frei (Entscheidung 0040, Abschnitt 1)
+      requiresHuman: (await this.deps.splits?.has(plan.id)) ? [SPLIT_HUMAN_REASON] : [],
     });
     // Gründe nur nennen, wenn ein Mensch wegen der Prüfung entscheiden muss (nicht angenommen oder Sperre); ein aus geschalteter Schalter ist kein Grund.
     const humanReasons = accepted ? decision.reasons : [...reasons, ...decision.reasons];

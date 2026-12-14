@@ -69,6 +69,7 @@ import { quineHostsOf } from "./mcp-network.js";
 import { NotificationStore } from "./notification-store.js";
 import { NotificationService } from "./notifications.js";
 import { Owners, type OwnersMode } from "./owners.js";
+import { TaskSplits } from "./task-split.js";
 import { ProjectSkills } from "./project-skills.js";
 import { SkillStore } from "./skill-collection.js";
 import { GitFetcher, SkillUpdates } from "./skill-git.js";
@@ -193,6 +194,8 @@ export interface Quine {
   notifications: NotificationService;
   /** Zuständigkeit aus CODEOWNERS (`owners.mode`) */
   owners: Owners;
+  /** Zerlegung großer Aufgaben in Teil-Tickets (`planning.split`, Entscheidung 0040) */
+  taskSplits: TaskSplits;
   /** Abgabe der MCP-Server je Lauf (einmal) */
   mcpRuns: McpRuns;
   /** Testaufrufe „Verbindung testen“ */
@@ -797,7 +800,34 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   const allowedWorkers = (projectId: string): string[] => settings.allowedWorkers(projectId);
   scheduler.setAllowedWorkers(allowedWorkers);
   // Planung mit Prüfern (Entscheidung 0029, Baustein C): Zustand in plan-review.json, Jobs der Phase plan-review
-  const planReviews = new PlanReviews({ uow, settings, workflow, dataDir: config.dataDir, now, log });
+  // Große Aufgaben in Teil-Tickets zerlegen (Entscheidung 0040): Zerlegungen in task-split.json; `planning.split` je Projekt (Standard aus)
+  const splitModeDef = REGISTRY.find((e): e is ChoiceSettingDef => e.key === "planning.split" && e.type === "choice");
+  const splitMaxDef = REGISTRY.find((e): e is IntSettingDef => e.key === "planning.split.maxChildren" && e.type === "int");
+  const splitCloseDef = REGISTRY.find((e): e is ChoiceSettingDef => e.key === "planning.split.closeParent" && e.type === "choice");
+  const splitSummaryDef = REGISTRY.find((e): e is ChoiceSettingDef => e.key === "usage.splitSummary" && e.type === "choice");
+  const taskSplits = new TaskSplits({
+    dataDir: config.dataDir,
+    now,
+    log,
+    closeParent: (projectId) => (splitCloseDef ? settings.resolve(splitCloseDef, projectId).value === "on" : false),
+    costSummary: (projectId) => (splitSummaryDef ? settings.resolve(splitSummaryDef, projectId).value === "on" : false),
+    findTaskByExternalId: async (projectId, externalId) => (await storage.tasks.list({ projectId })).find((t) => t.source.kind === "tracker" && t.source.externalId === externalId),
+    closeTask: async (taskId, reason) => {
+      await uow.run(async (tx, out) => {
+        await workflow.tryApply(tx, taskId, "merged", out, reason);
+      });
+    },
+    mode: (projectId) => (splitModeDef && settings.resolve(splitModeDef, projectId).value === "suggest" ? "suggest" : "off"),
+    maxChildren: (projectId) => (splitMaxDef ? settings.resolve(splitMaxDef, projectId).value : 6),
+    getTask: (id) => storage.tasks.get(id),
+    getProject: (id) => storage.projects.get(id),
+    tracker: (name) => trackers.get(name),
+    trackerProject: (project) => trackerProjectFromRepoUrl(project.repoUrl),
+    audit,
+    cache: new CapabilityCache({ log }),
+  });
+  scheduler.setSplitSource(taskSplits);
+  const planReviews = new PlanReviews({ uow, settings, workflow, dataDir: config.dataDir, now, log, splits: taskSplits });
   scheduler.setPlanReviewSource(planReviews);
   // Klärung im Ticket (Entscheidung 0034): Zustand in clarifications.json; fehlt der Eintrag, geht `info-received` zurück nach triage.
   const clarifications = new Clarifications({ uow, workflow, settings, dataDir: config.dataDir, webPublicUrl: config.webPublicUrl, now, log, reportError: (error, source) => reportError(error, source), taskPausedSince: (id) => taskPauses.get(id)?.at, isProjectPaused: isPaused, answerers: (projectId) => answererAgents(projectId).map((a) => a.id) });
@@ -833,10 +863,10 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   const ciAllowDef = REGISTRY.find((e): e is ChoiceSettingDef => e.key === "ci.allowChanges" && e.type === "choice");
   const ciAllowChanges = (projectId: string): "off" | "on" => (ciAllowDef && settings.resolve(ciAllowDef, projectId).value === "on" ? "on" : "off");
   const ciHold = new CiHoldReports({ trackers, log });
-  const worker = new WorkerService({ ciAllowChanges, ciHold, owners, uow, branchNames, ticketKinds, scheduler, planReviews, planVariants, learning, clarifications, runUsage, paused: isPaused, systemPaused: () => systemPause.isPaused(), outsideHours, allowedWorkers, taskPaused: (id) => taskPauses.isPaused(id), workflow, config, pullRequests, history, patches, artifacts, preview: previewReports, quality, ci, fixes: conflicts, decisions, agentOptions, runAgents, overrides: runOverrides, projectSkills, mcp, repos, prGroups, mcpRuns, review: reviewAgent, now, log });
+  const worker = new WorkerService({ ciAllowChanges, ciHold, splits: taskSplits, owners, uow, branchNames, ticketKinds, scheduler, planReviews, planVariants, learning, clarifications, runUsage, paused: isPaused, systemPaused: () => systemPause.isPaused(), outsideHours, allowedWorkers, taskPaused: (id) => taskPauses.isPaused(id), workflow, config, pullRequests, history, patches, artifacts, preview: previewReports, quality, ci, fixes: conflicts, decisions, agentOptions, runAgents, overrides: runOverrides, projectSkills, mcp, repos, prGroups, mcpRuns, review: reviewAgent, now, log });
   pullRequests.setWorker(worker);
   const ignoreLog = new DependencyIgnoreLog({ dataDir: config.dataDir, log });
-  const tasks = new TaskService({ onArchived: (taskId) => quality.forgetTask(taskId), uow, workflow, worker, planReviews, scm, trackers, log, now, ignoreLog, pauses: taskPauses, archive: taskArchive, learning: learningEvents, stats: reviewStats, runOverrides, overrideAgentRole: (projectId, agentId) => agents.effectiveCached(projectId).find((a) => a.id === agentId && a.enabled)?.role, autoTriage: options.autoTriage ?? true });
+  const tasks = new TaskService({ onArchived: (taskId) => quality.forgetTask(taskId), uow, workflow, worker, planReviews, splits: taskSplits, scm, trackers, log, now, ignoreLog, pauses: taskPauses, archive: taskArchive, learning: learningEvents, stats: reviewStats, runOverrides, overrideAgentRole: (projectId, agentId) => agents.effectiveCached(projectId).find((a) => a.id === agentId && a.enabled)?.role, autoTriage: options.autoTriage ?? true });
   // `deps.planEarly`: Plant das Projekt schon vor den Abhängigkeiten? Der Scheduler und die Ticket-Annahme fragen dasselbe.
   const planEarlyDef = REGISTRY.find((e): e is BoolSettingDef => e.key === "deps.planEarly" && e.type === "bool");
   const planEarly = (projectId: string): boolean => (planEarlyDef ? settings.resolve(planEarlyDef, projectId).value : false);
@@ -858,18 +888,25 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     },
     log,
   });
-  const intake = new Intake({ owners, repos, prGroups, settings, audit, afterStatus: (id, status) => ticketStatusSync.handle(id, status), ...(identities ? { identities } : {}), uow, tasks, workflow, planReviews, clarifications, cancelTask: (id, reason) => tasks.cancelTask(id, reason), trackers, bus, config, log, now, planEarly, ignoreLog, pauses: taskPauses, stats: reviewStats, reportError: (error, source) => reportError(error, source) });
+  const intake = new Intake({ splits: taskSplits, owners, repos, prGroups, settings, audit, afterStatus: (id, status) => ticketStatusSync.handle(id, status), ...(identities ? { identities } : {}), uow, tasks, workflow, planReviews, clarifications, cancelTask: (id, reason) => tasks.cancelTask(id, reason), trackers, bus, config, log, now, planEarly, ignoreLog, pauses: taskPauses, stats: reviewStats, reportError: (error, source) => reportError(error, source) });
   // Kosten-Zusammenfassung am Ende einer Aufgabe (Entscheidung 0035, Baustein B); `usage.ticketSummary` je Projekt
   const ticketSummaryDef = REGISTRY.find((e): e is ChoiceSettingDef => e.key === "usage.ticketSummary" && e.type === "choice");
   const usageSummary = new UsageSummary({
     getTask: (id) => storage.tasks.get(id),
     listRuns: (taskId) => storage.runs.list({ taskId }),
     entries: (taskId) => runUsage.list({ taskIds: [taskId] }),
+    splitEnabled: (projectId) => (splitSummaryDef ? settings.resolve(splitSummaryDef, projectId).value === "on" : false),
+    splitParts: (taskId) => taskSplits.partsOf(taskId),
     enabled: (projectId) => (ticketSummaryDef ? settings.resolve(ticketSummaryDef, projectId).value !== "off" : true),
     postComment: (id, key, body) => intake.postComment(id, key, body),
     log,
   });
   bus.onAny((event) => void usageSummary.handle(event));
+  taskSplits.setPostCosts((id) => usageSummary.post(id));
+  // Eltern-Ticket nach der Zerlegung schließen (Entscheidung 0040, Baustein C): jede Statusänderung einer Teil-Aufgabe gleicht ab
+  bus.onAny((event) => {
+    if (event.type === "task.status") void taskSplits.onTaskStatus(event.taskId);
+  });
   // Offene Review-Befunde nach dem Merge als Folge-Ticket (`review.followUps`)
   const followUpsDef = REGISTRY.find((e): e is ChoiceSettingDef => e.key === "review.followUps" && e.type === "choice");
   const trackerCapabilities = new CapabilityCache({ log });
@@ -1005,6 +1042,12 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   // Nach einem Neustart: Prüfrunden nachholen, die vollständig bewertet, aber nicht entschieden sind
   void planReviews.recover().catch((error: unknown) => reportError(error, "plan-review"));
   void planVariants.recover().catch((error: unknown) => reportError(error, "plan-variants"));
+  // Freigegebene Zerlegungen, deren Teil-Tickets noch nicht (vollständig) angelegt sind, weiter anlegen
+  taskSplits.setPostComment((id, key, body) => intake.postComment(id, key, body));
+  void taskSplits.resume().catch((error: unknown) => reportError(error, "task-split"));
+  // Vorübergehende Tracker-Fehler: unvollständige Zerlegungen regelmäßig nachholen, nicht nur beim Start
+  const splitRetry = setInterval(() => void taskSplits.resume().catch((error: unknown) => reportError(error, "task-split")), 300_000);
+  splitRetry.unref();
 
   return {
     config,
@@ -1043,6 +1086,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     notificationStore,
     notifications,
     owners,
+    taskSplits,
     mcpRuns,
     mcpTests,
     projectSkills,

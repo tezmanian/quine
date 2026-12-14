@@ -108,6 +108,18 @@ describe("Ticket-Logins mit Konto: Freigabe und Ablehnung", () => {
     expect(bodies(h).filter((b) => b.includes("@dora darf nicht freigeben."))).toHaveLength(1);
   });
 
+  it("Teil-Ticket der Zerlegung: Label-Setzer wird nicht geprüft; ohne Merker bleibt er abgewiesen", async () => {
+    for (const own of [true, false]) {
+      const { h } = await env();
+      const project = await h.project({ repoUrl: REPO, trackerPlugin: TRACKER });
+      vi.spyOn(h.quine.taskSplits, "classifyChild").mockResolvedValue(own ? { kind: "own", parent: "acme/widgets#9" } : { kind: "none" });
+      h.tracker.issues.push(issue());
+      setEvents(h, [ev("quine", "carol", -60_000)]); // Betrachter: ohne Merker abgewiesen
+      await h.quine.intake.pollOnce();
+      expect(await tasksOf(h, project)).toHaveLength(own ? 1 : 0);
+    }
+  });
+
   it("Konto geht vor approvers: Mitglied in der Liste darf nicht", async () => {
     const { h } = await env({ approvers: ["bob"] });
     const { task } = await awaiting(h);

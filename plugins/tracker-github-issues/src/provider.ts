@@ -195,6 +195,17 @@ function namedItems(data: unknown): GithubNamedItem[] {
 }
 
 /** GitHub Issues als Ticketsystem (`TrackerProvider`), Zugriff über Octokit mit dem Token aus `GITHUB_TOKEN`. */
+/** Der Marker steht vollständig im Text (nicht nur als Anfang eines längeren, z. B. `index=1` in `index=10`) */
+function hasMarker(body: string, marker: string): boolean {
+  let from = body.indexOf(marker);
+  while (from !== -1) {
+    const next = body[from + marker.length];
+    if (next === undefined || !/[\w=-]/.test(next)) return true;
+    from = body.indexOf(marker, from + 1);
+  }
+  return false;
+}
+
 export class GithubIssuesProvider implements TrackerProvider {
   readonly id = "github-issues";
 
@@ -446,6 +457,33 @@ export class GithubIssuesProvider implements TrackerProvider {
     await this.call("Blocker eintragen", async (octokit, signal) => {
       const id = await this.issueId(octokit, blocker, signal);
       await raw(octokit)("POST /repos/{owner}/{repo}/issues/{issue_number}/dependencies/blocked_by", { owner: ref.owner, repo: ref.repo, issue_number: ref.number, issue_id: id, request: { signal } });
+    });
+  }
+
+  /**
+   * Sucht ein Issue des Repos, dessen Text die Markierung (`marker`, ohne `<!-- -->`) enthält: Schutz vor doppelten Teil-Tickets nach einem
+   * Abbruch. Die Suche der API kann neue Issues verzögert indizieren; Treffer werden deshalb am Text geprüft, kein Treffer heißt „unbekannt“.
+   */
+  async findIssueByMarker(project: string, marker: string): Promise<{ externalId: string; url: string } | undefined> {
+    const ref = parseProject(project);
+    const text = marker.replace(/["\r\n]/g, " ").trim();
+    if (text === "") throw new TrackerError("marker darf nicht leer sein");
+    return this.call("Issue suchen", async (octokit, signal) => {
+      // Nur Issues des eigenen Kontos zählen: Den Marker kann jeder in einen Text schreiben (no-marker-only-trust).
+      const me = await octokit.rest.users.getAuthenticated({ request: { signal } });
+      const self = typeof me.data.login === "string" ? me.data.login.toLowerCase() : "";
+      if (self === "") throw new TrackerError("Eigenes Konto nicht lesbar; ohne Konto wird kein Issue über den Marker übernommen");
+      const res = await raw(octokit)("GET /search/issues", { q: `repo:${ref.owner}/${ref.repo} is:issue in:body "${text}"`, per_page: 10, request: { signal } });
+      const items = (res.data as { items?: unknown }).items;
+      if (!Array.isArray(items)) return undefined;
+      for (const item of items as { number?: unknown; html_url?: unknown; body?: unknown; user?: { login?: unknown } | null }[]) {
+        const author = typeof item.user?.login === "string" ? item.user.login.toLowerCase() : "";
+        if (author !== self) continue;
+        if (typeof item.number === "number" && typeof item.html_url === "string" && typeof item.body === "string" && hasMarker(item.body, text)) {
+          return { externalId: formatExternalId(ref, item.number), url: item.html_url };
+        }
+      }
+      return undefined;
     });
   }
 
