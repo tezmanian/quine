@@ -994,6 +994,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   await importer.cleanup(); // verwaiste Uploads eines früheren Laufs
   review.setTasks(tasks);
   conflicts.setTasks(tasks);
+  conflicts.setReview(reviewAgent);
   reviewAgent.setTasks(tasks);
   reviewAgent.setFixes(ci);
   ci.setReview(reviewAgent);

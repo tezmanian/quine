@@ -112,6 +112,8 @@ export const completeResultSchema = z
     pushes: z.array(repoPushSchema).max(6).optional(),
     /** Nachbesserung ohne Push (Entscheidung 0027); schließt `push` aus */
     fixOutcome: fixOutcomeSchema.optional(),
+    /** Konfliktlauf mit Push, der den Ziel-Branch ohne Konfliktstellen eingemergt hat (kein Agent-Entscheid); nur bei `fix.kind = "conflict"` */
+    mergedClean: z.boolean().optional(),
     /** geänderte Dateien (nur für den Text des Pull Requests) */
     files: z.array(z.string()).max(2000).optional(),
     /** Hinweise der Secret-Prüfung des Workers (nur Namen und Pfade, nie ein Wert); erscheinen im Text des Pull Requests */
@@ -262,7 +264,7 @@ export interface WorkerServiceDeps {
   /** Reparaturaufträge der roten CI (Entscheidung 0022); ohne: Jobs bekommen nie `fix` */
   ci?: Pick<CiRepair, "pendingFor" | "consume" | "checkFix" | "discardFix">;
   /** Ergebnisse von Nachbesserungen ohne Push (Entscheidung 0027): Kommentar im PR, Rückfall auf einen neuen Plan; ohne: nichts */
-  fixes?: Pick<Conflicts, "reportOutcome">;
+  fixes?: Pick<Conflicts, "reportOutcome" | "refundCleanMerge">;
   /** Wirksame `decisions.record`/`decisions.path` des Projekts; ohne: aus und `docs/decisions` */
   decisions?: (projectId: Id) => DecisionsSettings;
   /** Wirksames Modell und Aufwand für Projekt und Phase des Jobs; ohne: leer (Standard des Agents bzw. des Workers) */
@@ -1185,6 +1187,14 @@ export class WorkerService {
       const fix = payload.data.fix;
       const fixes = this.deps.fixes;
       if (outcome && (fix || outcome.kind === "branch-moved") && fixes) after = () => fixes.reportOutcome({ taskId: run.taskId, fix, outcome, summary });
+      // Konfliktlauf ohne Konfliktstellen: Erstattung (`fix.freeCleanMerges`); ein Fehler dabei ist nur eine Warnung
+      if (input.result?.mergedClean === true && fix?.kind === "conflict" && push && fixes) {
+        const before = after as (() => Promise<void>) | undefined;
+        after = async () => {
+          await before?.();
+          await fixes.refundCleanMerge(run.taskId, fix).catch((error: unknown) => this.deps.log.warn("Erstattung des Konfliktlaufs fehlgeschlagen", { jobId, message: error instanceof Error ? error.message : String(error) }));
+        };
+      }
       return pullRequest === undefined ? {} : { pullRequest };
     });
     this.forgetJob(jobId);
@@ -1223,6 +1233,9 @@ export class WorkerService {
 
     const push = input.result?.push;
     const outcome = input.result?.fixOutcome;
+    if (input.result?.mergedClean !== undefined && (payload.data.fix?.kind !== "conflict" || !push)) {
+      throw new ApiError(400, "invalid_request", "result.mergedClean gibt es nur bei Konfliktläufen (fix.kind conflict) mit Push");
+    }
     if (outcome) {
       // Nachbesserung ohne Push: kein PR, keine Prüfung des Branches; gilt nur für Jobs mit `fix`. Verworfen (`branch-moved`) kann
       // auch ein Lauf sein, der auf dem Branch eines früheren PR arbeitet.
