@@ -10,5 +10,6 @@ planning.qa.maxRounds
 planning.qa.remindAfterDays
 planning.qa.timeoutDays
 planning.split
+planning.split.closeParent
 planning.split.maxChildren
 tickets.sharedAccount

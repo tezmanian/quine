@@ -1,7 +1,7 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { z } from "zod";
-import type { Id, Logger, Plan, Project, Task } from "@quine/plugin-sdk";
+import type { Id, Logger, Plan, Project, Task, TaskStatus } from "@quine/plugin-sdk";
 import { ApiError } from "./errors.js";
 import { SYSTEM_AUDIT_ACTOR, type AuditInput } from "./audit-log.js";
 import { auditedTrackerExtensions, hasTrackerMethod, sanitizeLine, sanitizeText, type CapabilityCache } from "./tracker-extensions.js";
@@ -218,6 +218,10 @@ const entrySchema = z.object({
   listed: z.boolean().default(false),
   /** Letzter Fehler beim Anlegen (erste Zeile), solange nicht alles angelegt ist */
   error: z.string().optional(),
+  /** Baustein C: Eltern-Ticket als erledigt geschlossen (`completed`) bzw. wegen „Not planned“ offen gelassen (`not-planned-open`) */
+  closed: z.object({ at: z.string(), kind: z.enum(["completed", "not-planned-open"]) }).optional(),
+  /** Baustein C: Kosten-Summe der Teile ist beauftragt */
+  costPosted: z.boolean().default(false),
 });
 type Entry = z.infer<typeof entrySchema>;
 const taskNoteSchema = z.object({
@@ -228,16 +232,79 @@ type TaskNote = z.infer<typeof taskNoteSchema>;
 const stateSchema = z.object({ plans: z.record(entrySchema).default({}), tasks: z.record(taskNoteSchema).default({}) });
 type State = z.infer<typeof stateSchema>;
 
+/** Zustand eines Teil-Tickets für das Schließen des Eltern-Tickets */
+export type ChildState = "merged" | "closed-completed" | "closed-not-planned" | "open";
+export type ParentOutcome = "waiting" | "completed" | "not-planned-open";
+
+/**
+ * Reine Auswertung (Entscheidung 0040, Baustein C): Das Eltern-Ticket ist nur dann ein Fall fürs Schließen, wenn alle Teile angelegt
+ * sind (`complete`) und für jeden der `total` Teile ein Zustand vorliegt, der nicht `open` ist. Ein unbekannter Zustand (`undefined`)
+ * gilt als offen (fail closed). Ein Teil mit „Not planned“ verhindert das Schließen: Der Mensch entscheidet.
+ */
+export function evaluateChildren(complete: boolean, total: number, states: readonly (ChildState | undefined)[]): ParentOutcome {
+  if (!complete || total < 1 || states.length !== total || states.some((x) => x === undefined || x === "open")) return "waiting";
+  return states.includes("closed-not-planned") ? "not-planned-open" : "completed";
+}
+
+const NOT_PLANNED = new Set(["not planned", "wontfix", "duplicate", "canceled", "cancelled"]);
+const COMPLETED = new Set(["done", "completed", "closed"]);
+
+/** Zustand eines geschlossenen Tickets aus dem Status des Trackers; alles Unbekannte ist `open` */
+export function stateFromNative(item: { name: string; category?: string | undefined } | undefined): ChildState {
+  if (!item) return "open";
+  const name = item.name.trim().toLowerCase();
+  if (NOT_PLANNED.has(name)) return "closed-not-planned";
+  if (item.category?.trim().toLowerCase() === "done" || COMPLETED.has(name)) return "closed-completed";
+  return "open";
+}
+
+/** Teil-Ticket einer Zerlegung mit der zugehörigen Aufgabe (für die Kosten-Summe) */
+export interface SplitPartInfo {
+  index: number;
+  title: string;
+  externalId: string;
+  taskId?: Id;
+}
+
 /** Sicht für Web-UI und API: nur freigegebene Zerlegungen („zerlegt“) */
 export interface SplitView {
   planId: Id;
   approvedBy: string;
   approvedAt: string;
-  parts: { index: number; title: string; dependsOn: number[]; externalId?: string; url?: string }[];
+  /** `taskId`/`status`: Aufgabe zum Teil-Ticket, sobald es übernommen ist (Abgleich über die exakte `externalId`) */
+  parts: { index: number; title: string; dependsOn: number[]; externalId?: string; url?: string; taskId?: Id; status?: TaskStatus }[];
+  /** Fortschritt der Teile (nur aus bereits geladenen Aufgaben, keine Tracker-Aufrufe) */
+  progress: SplitProgress;
   /** alle Teil-Tickets angelegt, verknüpft und die Liste kommentiert */
   complete: boolean;
   error?: string;
 }
+
+/** `problem`: abgebrochen, abgelehnt oder fehlgeschlagen; diese zählen zu `open` und zusätzlich zu `problem` */
+export interface SplitProgress {
+  total: number;
+  done: number;
+  active: number;
+  open: number;
+  problem: number;
+}
+
+/** Noch nicht freigegebene Zerlegung (Plan wartet auf Entscheidung): Einzelheiten für die Freigabe in der Web-UI. Nur lesend. */
+export interface PendingSplitView {
+  planId: Id;
+  reason: string;
+  sharedContext?: string;
+  parts: { index: number; title: string; goal: string; scope: string; acceptance: string; files: string[]; dependsOn: number[]; kind?: string }[];
+}
+
+/** Aufgabe zu einem Teil-Ticket (Abgleich über Projekt und exakte externalId) */
+export type SplitTaskLookup = (externalId: string, projectId: Id) => { id: Id; status: TaskStatus } | undefined;
+
+const ACTIVE_STATES: ReadonlySet<TaskStatus> = new Set(["planning", "awaiting-approval", "approved", "queued", "running", "in-review"]);
+const PROBLEM_STATES: ReadonlySet<TaskStatus> = new Set(["cancelled", "rejected", "failed"]);
+
+/** Ticketnummer am Ende einer `externalId` (`owner/repo#12`, `#12`, `12`) */
+export const ticketNumberOf = (externalId: string): string | undefined => /(\d+)\s*$/.exec(externalId)?.[1];
 
 /** Was der Planer-Job wissen muss (Claim) */
 export interface SplitClaim {
@@ -266,6 +333,16 @@ export interface TaskSplitsDeps {
   cache: CapabilityCache;
   /** Kommentar ins Ticket der Aufgabe, einmal je Schlüssel (`Intake.postComment`); kommt nachgereicht, weil die Annahme später entsteht */
   postComment?: (taskId: Id, key: string, body: string) => Promise<void>;
+  /** Wirksamer `planning.split.closeParent` (Standard aus) */
+  closeParent?: (projectId: Id) => boolean;
+  /** Wirksamer `usage.splitSummary` (Standard aus) */
+  costSummary?: (projectId: Id) => boolean;
+  /** Aufgabe des Projekts zu einem Ticket (Teil-Aufgabe über `externalId`) */
+  findTaskByExternalId?: (projectId: Id, externalId: string) => Promise<Task | undefined>;
+  /** Bringt die Eltern-Aufgabe über den Workflow nach `done` (Ereignis `merged`); tut nichts, wenn der Übergang nicht erlaubt ist */
+  closeTask?: (taskId: Id, reason: string) => Promise<void>;
+  /** Schreibt die Kosten-Summe ins Eltern-Ticket (`UsageSummary`), einmal; kommt nachgereicht */
+  postCosts?: (taskId: Id) => Promise<void>;
 }
 
 const message = (error: unknown): string => ((error instanceof Error ? error.message : String(error)).split("\n", 1)[0] ?? "").slice(0, 300);
@@ -278,10 +355,17 @@ export class TaskSplits {
   private creating: Promise<unknown> = Promise.resolve();
   private readonly file: string;
   private postComment: TaskSplitsDeps["postComment"];
+  private postCosts: TaskSplitsDeps["postCosts"];
+  private reconciling: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly deps: TaskSplitsDeps) {
     this.file = join(deps.dataDir, "task-split.json");
     this.postComment = deps.postComment;
+    this.postCosts = deps.postCosts;
+  }
+
+  setPostCosts(fn: TaskSplitsDeps["postCosts"]): void {
+    this.postCosts = fn;
   }
 
   setPostComment(fn: TaskSplitsDeps["postComment"]): void {
@@ -396,7 +480,7 @@ export class TaskSplits {
   /** Legt die Zerlegung zum Plan ab (vor dem Commit des Plans; ein verwaister Eintrag schadet nicht). */
   async record(taskId: Id, projectId: Id, planId: Id, split: Split): Promise<void> {
     await this.mutate((s) => {
-      s.plans[planId] = { taskId, projectId, split: split as unknown as Entry["split"], createdAt: this.deps.now().toISOString(), children: {}, started: [], listed: false };
+      s.plans[planId] = { taskId, projectId, split: split as unknown as Entry["split"], createdAt: this.deps.now().toISOString(), children: {}, started: [], listed: false, costPosted: false };
     });
   }
 
@@ -416,16 +500,44 @@ export class TaskSplits {
   }
 
   /** Sicht der freigegebenen Zerlegung der Aufgabe (die jüngste), sonst `undefined` */
-  async viewOf(taskId: Id): Promise<SplitView | undefined> {
+  async viewOf(taskId: Id, lookup?: SplitTaskLookup): Promise<SplitView | undefined> {
     const entries = Object.entries((await this.load()).plans).filter(([, e]) => e.taskId === taskId && e.approvedBy !== undefined);
     const latest = entries.sort(([, a], [, b]) => (a.approvedAt ?? "").localeCompare(b.approvedAt ?? "")).at(-1);
     if (!latest) return undefined;
     const [planId, e] = latest;
     const parts = e.split.parts.map((p, i) => {
       const child = e.children[String(i + 1)];
-      return { index: i + 1, title: p.title, dependsOn: [...p.dependsOn], ...(child ? { externalId: child.externalId, url: child.url } : {}) };
+      const task = child ? lookup?.(child.externalId, e.projectId) : undefined;
+      return { index: i + 1, title: p.title, dependsOn: [...p.dependsOn], ...(child ? { externalId: child.externalId, url: child.url } : {}), ...(task ? { taskId: task.id, status: task.status } : {}) };
     });
-    return { planId, approvedBy: e.approvedBy as string, approvedAt: e.approvedAt as string, parts, complete: this.isComplete(e), ...(e.error === undefined ? {} : { error: e.error }) };
+    const progress: SplitProgress = { total: parts.length, done: 0, active: 0, open: 0, problem: 0 };
+    for (const p of parts) {
+      if (p.status === "done") progress.done++;
+      else if (p.status !== undefined && ACTIVE_STATES.has(p.status)) progress.active++;
+      else {
+        progress.open++;
+        if (p.status !== undefined && PROBLEM_STATES.has(p.status)) progress.problem++;
+      }
+    }
+    return { planId, approvedBy: e.approvedBy as string, approvedAt: e.approvedAt as string, parts, progress, complete: this.isComplete(e), ...(e.error === undefined ? {} : { error: e.error }) };
+  }
+
+  /** Hat die Aufgabe eine freigegebene Zerlegung? (billig, für die Listenansicht) */
+  async hasApproved(taskId: Id): Promise<boolean> {
+    return Object.values((await this.load()).plans).some((e) => e.taskId === taskId && e.approvedBy !== undefined);
+  }
+
+  /** Die noch nicht freigegebene Zerlegung zum Plan, sonst `undefined` (auch nach Freigabe). Fremdtext ist beim Speichern entschärft. */
+  async pendingOf(planId: Id): Promise<PendingSplitView | undefined> {
+    const e = (await this.load()).plans[planId];
+    if (e === undefined || e.approvedBy !== undefined) return undefined;
+    const split = e.split as unknown as Split;
+    return {
+      planId,
+      reason: split.reason,
+      ...(split.sharedContext ? { sharedContext: split.sharedContext } : {}),
+      parts: split.parts.map((p, i) => ({ index: i + 1, title: p.title, goal: p.goal, scope: p.scope, acceptance: p.acceptance, files: [...p.files], dependsOn: [...p.dependsOn], ...(p.kind === undefined ? {} : { kind: p.kind }) })),
+    };
   }
 
   private isComplete(e: Entry): boolean {
@@ -479,6 +591,145 @@ export class TaskSplits {
       if (e.approvedBy !== undefined && !this.isComplete(e)) {
         await this.createChildren(planId).catch((error: unknown) => this.deps.log.warn("Teil-Tickets konnten nach dem Neustart nicht angelegt werden", { planId, message: message(error) }));
       }
+    }
+    await this.reconcileAll();
+  }
+
+  // ---- Eltern-Ticket schließen (Baustein C) ------------------------------------
+
+  /** Gleicht alle freigegebenen, vollständigen Zerlegungen ab (Nachlauf alle 5 Minuten und nach dem Neustart). Wirft nie. */
+  async reconcileAll(): Promise<void> {
+    for (const [planId, e] of Object.entries((await this.load()).plans)) {
+      if (e.approvedBy !== undefined && e.closed?.kind !== "completed") await this.reconcileParent(planId);
+    }
+  }
+
+  /** Ereignis `task.status` einer Aufgabe: Ist es ein Teil-Ticket, wird die Zerlegung des Eltern-Tickets abgeglichen. Wirft nie. */
+  async onTaskStatus(taskId: Id): Promise<void> {
+    try {
+      const state = await this.load();
+      const child = state.tasks[taskId]?.child;
+      if (child === undefined) return;
+      for (const [planId, e] of Object.entries(state.plans)) {
+        if (e.approvedBy === undefined || e.closed?.kind === "completed") continue;
+        const parent = (await this.deps.getTask(e.taskId))?.source.externalId;
+        if (parent === child.parent) await this.reconcileParent(planId);
+      }
+    } catch (error) {
+      this.deps.log.warn("Teil-Ticket: Abgleich des Eltern-Tickets fehlgeschlagen", { taskId, message: message(error) });
+    }
+  }
+
+  /**
+   * Schließt das Eltern-Ticket, wenn alle Teil-Tickets gemergt oder geschlossen sind (`planning.split.closeParent = on`), und schreibt die
+   * Kosten-Summe (`usage.splitSummary = on`). Ist ein Teil-Ticket „Not planned“, bleibt das Eltern-Ticket offen (ein Kommentar, einmal).
+   * Maßgeblich sind nur die Teil-Tickets im Merker des Servers, nie ein Marker im Text. Idempotent; wirft nie, Fehler werden geloggt
+   * und der nächste Nachlauf versucht es erneut.
+   */
+  reconcileParent(planId: Id): Promise<void> {
+    const run = this.reconciling.then(() => this.doReconcile(planId)).catch((error: unknown) => this.deps.log.warn("Eltern-Ticket der Zerlegung konnte nicht abgeglichen werden", { planId, message: message(error) }));
+    this.reconciling = run;
+    return run;
+  }
+
+  /** Teil-Tickets der jüngsten freigegebenen, vollständigen Zerlegung der Aufgabe (für die Kosten-Summe) */
+  async partsOf(taskId: Id): Promise<SplitPartInfo[] | undefined> {
+    const entries = Object.values((await this.load()).plans).filter((e) => e.taskId === taskId && e.approvedBy !== undefined && this.isComplete(e));
+    const latest = entries.sort((a, b) => (a.approvedAt ?? "").localeCompare(b.approvedAt ?? "")).at(-1);
+    if (!latest) return undefined;
+    const parts: SplitPartInfo[] = [];
+    for (let n = 1; n <= latest.split.parts.length; n++) {
+      const child = latest.children[String(n)];
+      if (!child) return undefined;
+      const task = await this.deps.findTaskByExternalId?.(latest.projectId, child.externalId);
+      parts.push({ index: n, title: (latest.split as unknown as Split).parts[n - 1]?.title ?? "", externalId: child.externalId, ...(task ? { taskId: task.id } : {}) });
+    }
+    return parts;
+  }
+
+  private async childStates(entry: Entry, project: Project | undefined): Promise<(ChildState | undefined)[]> {
+    const total = entry.split.parts.length;
+    const states: (ChildState | undefined)[] = [];
+    let tracker: ReturnType<typeof auditedTrackerExtensions> | undefined;
+    for (let n = 1; n <= total; n++) {
+      const child = entry.children[String(n)];
+      if (!child) {
+        states.push(undefined);
+        break;
+      }
+      const task = await this.deps.findTaskByExternalId?.(entry.projectId, child.externalId);
+      let state: ChildState = task?.status === "done" ? "merged" : "open";
+      if (state === "open" && project?.trackerPlugin) {
+        const provider = this.deps.tracker(project.trackerPlugin);
+        if (provider !== undefined && hasTrackerMethod(provider, "getNativeStatus")) {
+          tracker ??= auditedTrackerExtensions(provider, { audit: this.deps.audit, projectId: project.id, actor: SYSTEM_AUDIT_ACTOR, pluginId: project.trackerPlugin, cache: this.deps.cache });
+          const native = await tracker.getNativeStatus(this.deps.trackerProject(project), child.externalId);
+          state = native.status === "ok" ? stateFromNative(native.value) : "open";
+        }
+      }
+      states.push(state);
+      if (state === "open") break; // der Rest ist für das Ergebnis egal
+    }
+    return states;
+  }
+
+  private async doReconcile(planId: Id): Promise<void> {
+    const entry = (await this.load()).plans[planId];
+    if (!entry || entry.approvedBy === undefined || entry.closed?.kind === "completed" || !this.isComplete(entry)) return;
+    const close = this.deps.closeParent?.(entry.projectId) === true;
+    const costs = this.deps.costSummary?.(entry.projectId) === true;
+    if (!close && !costs) return;
+    const task = await this.deps.getTask(entry.taskId);
+    const project = task && (await this.deps.getProject(task.projectId));
+    const parent = task?.source.externalId;
+    if (!task || !project || parent === undefined) return;
+    const outcome = evaluateChildren(true, entry.split.parts.length, await this.childStates(entry, project));
+    if (outcome === "waiting") return;
+    if (costs && !entry.costPosted && this.postCosts) {
+      await this.postCosts(entry.taskId);
+      await this.mutate((s) => {
+        const own = s.plans[planId];
+        if (own) own.costPosted = true;
+      });
+    }
+    if (!close) return;
+    if (outcome === "not-planned-open") {
+      if (entry.closed?.kind === "not-planned-open") return;
+      if (this.postComment) {
+        await this.postComment(entry.taskId, `split-open:${planId}`, withMarker(neutralize(`Alle Teil-Tickets von ${parent} sind erledigt oder geschlossen, mindestens eines wurde als „Not planned“ geschlossen. Quine lässt dieses Ticket offen: Ein Mensch entscheidet, ob es geschlossen wird.`), "split-open", entry.taskId, planId));
+      }
+      await this.mutate((s) => {
+        const own = s.plans[planId];
+        if (own && own.closed === undefined) own.closed = { at: this.deps.now().toISOString(), kind: "not-planned-open" };
+      });
+      return;
+    }
+    // completed: erst den Tracker, dann die Aufgabe; scheitert einer, wiederholt der nächste Nachlauf beides (beides ist wiederholbar)
+    const provider = project.trackerPlugin ? this.deps.tracker(project.trackerPlugin) : undefined;
+    const setStatus = (provider as { setStatus?: unknown } | undefined)?.setStatus;
+    if (typeof setStatus !== "function") {
+      this.deps.log.warn("Eltern-Ticket nicht geschlossen: der Tracker kann keinen Status setzen", { planId });
+      return;
+    }
+    await (setStatus as (id: string, status: string) => Promise<void>).call(provider, parent, "done");
+    await this.deps.closeTask?.(entry.taskId, "Alle Teil-Tickets sind erledigt");
+    const changed = await this.mutate((s) => {
+      const own = s.plans[planId];
+      if (!own || own.closed?.kind === "completed") return false;
+      own.closed = { at: this.deps.now().toISOString(), kind: "completed" };
+      return true;
+    });
+    if (!changed) return;
+    await this.deps.audit.record({
+      actor: SYSTEM_AUDIT_ACTOR,
+      action: "plan.split.close",
+      projectId: entry.projectId,
+      target: { type: "plan", id: planId },
+      result: "ok",
+      detail: `Eltern-Ticket geschlossen, ${entry.split.parts.length} Teil-Tickets erledigt`,
+    });
+    if (this.postComment) {
+      await this.postComment(entry.taskId, `split-closed:${planId}`, withMarker(neutralize(`Alle ${entry.split.parts.length} Teil-Tickets von ${parent} sind gemergt oder geschlossen. Quine schließt dieses Ticket als erledigt.`), "split-closed", entry.taskId, planId));
     }
   }
 

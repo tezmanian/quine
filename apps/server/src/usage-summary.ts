@@ -70,11 +70,54 @@ export function ticketSummaryText(task: Pick<Task, "id" | "createdAt" | "updated
   return withMarker(body.length > MAX_COMMENT - 200 ? `${body.slice(0, MAX_COMMENT - 200)}\n[gekürzt]` : body, "usage-summary", task.id);
 }
 
+/** Ein Teil-Ticket einer Zerlegung mit den Läufen seiner Aufgabe (`entries` fehlt, wenn es keine Aufgabe gibt) */
+export interface SplitPartUsage {
+  index: number;
+  title: string;
+  externalId: string;
+  entries?: readonly RunUsageEntry[] | undefined;
+}
+
+/**
+ * Reine Funktion: Kosten-Summe am Eltern-Ticket einer Zerlegung (Entscheidung 0040, Baustein C): eine Zeile für die Planung des
+ * Eltern-Tickets, je Teil-Ticket eine Zeile, dazu die Gesamtsumme. Teile ohne Läufe oder ohne Preis machen die Summe „unvollständig“.
+ */
+export function splitSummaryText(task: Pick<Task, "id">, own: readonly RunUsageEntry[], parts: readonly SplitPartUsage[]): string {
+  const row = (label: string, entries: readonly RunUsageEntry[] | undefined): { line: string; incomplete: boolean } => {
+    if (entries === undefined || entries.length === 0) return { line: `| ${label} | 0 | 0 | – |`, incomplete: true };
+    const t = summarize(entries);
+    const hasCost = entries.some((e) => e.costUsd !== undefined);
+    return { line: `| ${label} | ${t.runs} | ${formatTokensDe(t.tokens)} | ${hasCost ? formatUsdDe(t.costUsd) : "–"} |`, incomplete: t.incomplete };
+  };
+  const planning = own.length === 0 ? { line: "| Planung Eltern-Ticket | 0 | 0 | – |", incomplete: false } : row("Planung Eltern-Ticket", own);
+  const rows = parts.map((p) => ({ ...row(`Teil ${p.index}: ${cell(p.title)} (${cell(p.externalId)})`, p.entries) }));
+  const all = [...own, ...parts.flatMap((p) => p.entries ?? [])];
+  const total = summarize(all);
+  const incomplete = total.incomplete || planning.incomplete || rows.some((r) => r.incomplete);
+  const lines = [
+    "**Kosten der Zerlegung (Schätzung zum API-Preis)**",
+    "",
+    "| Posten | Läufe | Tokens | API-Preis (Schätzung) |",
+    "| --- | ---: | ---: | ---: |",
+    planning.line,
+    ...rows.map((r) => r.line),
+    `| **Summe** | ${total.runs} | ${formatTokensDe(total.tokens)} | ${formatUsdDe(total.costUsd)}${incomplete ? " (unvollständig)" : ""} |`,
+    "",
+    `${incomplete ? "Für einige Teile fehlen Läufe oder Kostenangaben; die Summe ist unvollständig. " : ""}Im Abo wird nichts nach diesem Preis abgerechnet; Läufe nach diesem Kommentar sind nicht enthalten.`,
+  ];
+  const body = lines.join("\n");
+  return withMarker(body.length > MAX_COMMENT - 200 ? `${body.slice(0, MAX_COMMENT - 200)}\n[gekürzt]` : body, "usage-summary", task.id);
+}
+
 export interface UsageSummaryDeps {
   getTask: (id: Id) => Promise<Task | undefined>;
   listRuns: (taskId: Id) => Promise<Run[]>;
   entries: (taskId: Id) => Promise<RunUsageEntry[]>;
   enabled: (projectId: Id) => boolean;
+  /** `usage.splitSummary` je Projekt (Standard aus); fehlt die Angabe, gilt aus */
+  splitEnabled?: (projectId: Id) => boolean;
+  /** Teil-Tickets der Zerlegung der Aufgabe (nur freigegebene, vollständige), sonst `undefined` */
+  splitParts?: (taskId: Id) => Promise<{ index: number; title: string; externalId: string; taskId?: Id }[] | undefined>;
   postComment: (taskId: Id, key: string, body: string) => Promise<void>;
   log: Logger;
 }
@@ -89,10 +132,19 @@ export class UsageSummary {
     return this.post(event.taskId).catch((error: unknown) => this.deps.log.warn("Kosten-Zusammenfassung konnte nicht ins Ticket geschrieben werden", { taskId: event.taskId, message: error instanceof Error ? error.message : String(error) }));
   }
 
-  private async post(taskId: Id): Promise<void> {
+  /** Schreibt die Zusammenfassung jetzt (einmal je Aufgabe, der Schlüssel schützt vor Wiederholung); Eltern-Aufgaben mit Zerlegung bekommen die Summe der Teile */
+  async post(taskId: Id): Promise<void> {
     const task = await this.deps.getTask(taskId);
     if (!task || isSystemTask(task) || task.source.kind !== "tracker" || !this.deps.enabled(task.projectId)) return;
     const entries = await this.deps.entries(taskId);
+    const parts = this.deps.splitEnabled?.(task.projectId) === true ? await this.deps.splitParts?.(taskId) : undefined;
+    if (parts !== undefined) {
+      const usage: SplitPartUsage[] = [];
+      for (const p of parts) usage.push({ index: p.index, title: p.title, externalId: p.externalId, entries: p.taskId === undefined ? undefined : await this.deps.entries(p.taskId) });
+      if (entries.length === 0 && usage.every((u) => (u.entries?.length ?? 0) === 0)) return;
+      await this.deps.postComment(taskId, `usage-summary:${taskId}`, splitSummaryText(task, entries, usage));
+      return;
+    }
     if (entries.length === 0) return;
     await this.deps.postComment(taskId, `usage-summary:${taskId}`, ticketSummaryText(task, await this.deps.listRuns(taskId), entries));
   }

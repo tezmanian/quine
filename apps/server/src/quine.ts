@@ -802,10 +802,20 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   // Große Aufgaben in Teil-Tickets zerlegen (Entscheidung 0040): Zerlegungen in task-split.json; `planning.split` je Projekt (Standard aus)
   const splitModeDef = REGISTRY.find((e): e is ChoiceSettingDef => e.key === "planning.split" && e.type === "choice");
   const splitMaxDef = REGISTRY.find((e): e is IntSettingDef => e.key === "planning.split.maxChildren" && e.type === "int");
+  const splitCloseDef = REGISTRY.find((e): e is ChoiceSettingDef => e.key === "planning.split.closeParent" && e.type === "choice");
+  const splitSummaryDef = REGISTRY.find((e): e is ChoiceSettingDef => e.key === "usage.splitSummary" && e.type === "choice");
   const taskSplits = new TaskSplits({
     dataDir: config.dataDir,
     now,
     log,
+    closeParent: (projectId) => (splitCloseDef ? settings.resolve(splitCloseDef, projectId).value === "on" : false),
+    costSummary: (projectId) => (splitSummaryDef ? settings.resolve(splitSummaryDef, projectId).value === "on" : false),
+    findTaskByExternalId: async (projectId, externalId) => (await storage.tasks.list({ projectId })).find((t) => t.source.kind === "tracker" && t.source.externalId === externalId),
+    closeTask: async (taskId, reason) => {
+      await uow.run(async (tx, out) => {
+        await workflow.tryApply(tx, taskId, "merged", out, reason);
+      });
+    },
     mode: (projectId) => (splitModeDef && settings.resolve(splitModeDef, projectId).value === "suggest" ? "suggest" : "off"),
     maxChildren: (projectId) => (splitMaxDef ? settings.resolve(splitMaxDef, projectId).value : 6),
     getTask: (id) => storage.tasks.get(id),
@@ -880,11 +890,18 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     getTask: (id) => storage.tasks.get(id),
     listRuns: (taskId) => storage.runs.list({ taskId }),
     entries: (taskId) => runUsage.list({ taskIds: [taskId] }),
+    splitEnabled: (projectId) => (splitSummaryDef ? settings.resolve(splitSummaryDef, projectId).value === "on" : false),
+    splitParts: (taskId) => taskSplits.partsOf(taskId),
     enabled: (projectId) => (ticketSummaryDef ? settings.resolve(ticketSummaryDef, projectId).value !== "off" : true),
     postComment: (id, key, body) => intake.postComment(id, key, body),
     log,
   });
   bus.onAny((event) => void usageSummary.handle(event));
+  taskSplits.setPostCosts((id) => usageSummary.post(id));
+  // Eltern-Ticket nach der Zerlegung schließen (Entscheidung 0040, Baustein C): jede Statusänderung einer Teil-Aufgabe gleicht ab
+  bus.onAny((event) => {
+    if (event.type === "task.status") void taskSplits.onTaskStatus(event.taskId);
+  });
   // Offene Review-Befunde nach dem Merge als Folge-Ticket (`review.followUps`)
   const followUpsDef = REGISTRY.find((e): e is ChoiceSettingDef => e.key === "review.followUps" && e.type === "choice");
   const trackerCapabilities = new CapabilityCache({ log });
