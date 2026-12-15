@@ -313,7 +313,10 @@ export class MatrixChat implements TriggerSource, Notifier {
     const relates = isRecord(content["m.relates_to"]) ? content["m.relates_to"] : {};
     if (relates["rel_type"] === "m.replace") return undefined; // Bearbeitung: der Server sieht nur die Ursprungsnachricht
     const inReply = isRecord(relates["m.in_reply_to"]) && typeof relates["m.in_reply_to"]["event_id"] === "string" ? relates["m.in_reply_to"]["event_id"] : undefined;
-    const target = inReply ?? (relates["rel_type"] === "m.thread" && typeof relates["event_id"] === "string" ? relates["event_id"] : undefined);
+    const root = relates["rel_type"] === "m.thread" && typeof relates["event_id"] === "string" ? relates["event_id"] : undefined;
+    // Rückfall-Antwort (`is_falling_back`) in einem Thread zeigt nur auf die letzte Nachricht des Threads: dann gilt die Wurzel.
+    const fallback = isRecord(relates["m.in_reply_to"]) && relates["is_falling_back"] === true;
+    const target = fallback ? (root ?? inReply) : (inReply ?? root);
     const replyTo = target === undefined || !/^\$[^\s|]{1,255}$/.test(target) ? undefined : `${roomId}|${target}`;
     // Alte Antwort-Rückfallzeilen (`> <@user> …`) gehören nicht zum Text.
     let body = content["body"];
@@ -328,7 +331,7 @@ export class MatrixChat implements TriggerSource, Notifier {
       service: this.service,
       id: event.event_id,
       channel: roomId,
-      direct: this.direct.has(roomId) || this.joined.get(roomId) === 2,
+      direct: this.direct.has(roomId), // nur m.direct: ein Projektraum mit zwei Mitgliedern bleibt ein Kanal
       sender,
       text,
       ref,

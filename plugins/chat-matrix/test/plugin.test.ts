@@ -95,6 +95,14 @@ describe("Abfrage (/sync)", () => {
     expect(t.events[0]?.replyTo).toBe(`${ROOM}|$root`);
   });
 
+  it("Thread-Rückfall (is_falling_back) verweist auf die Wurzel, eine echte Antwort im Thread auf ihr Ziel", async () => {
+    const thread = (extra: Record<string, unknown>) => ({ body: "ja", "m.relates_to": { rel_type: "m.thread", event_id: "$root", "m.in_reply_to": { event_id: "$last" }, ...extra } });
+    const t = make({ "GET sync": [json({ next_batch: "s1" }), json(syncOf("s2", [message("$1", {}, thread({ is_falling_back: true })), message("$2", {}, thread({ is_falling_back: false }))]))] });
+    await ready(t);
+    await t.chat.pollOnce();
+    expect(t.events.map((e) => e.replyTo)).toEqual([`${ROOM}|$root`, `${ROOM}|$last`]);
+  });
+
   it("Eigene Nachrichten und m.notice sind Bots; fremde Arten, Räume ohne !, Text fehlt werden ignoriert", async () => {
     const t = make({
       "GET sync": [
@@ -115,7 +123,7 @@ describe("Abfrage (/sync)", () => {
     expect(t.events.map((e) => [e.id, e.sender.bot])).toEqual([["$1", true], ["$2", true]]);
   });
 
-  it("Direktchats: Raum mit zwei Mitgliedern oder in m.direct; Zahl bleibt über Antworten ohne Zusammenfassung erhalten", async () => {
+  it("Direktchats nur über m.direct: ein Raum mit zwei Mitgliedern bleibt ein Kanal", async () => {
     const dm = "!dm:example.org";
     const listed = "!listed:example.org";
     const t = make({
@@ -126,7 +134,7 @@ describe("Abfrage (/sync)", () => {
     });
     await ready(t);
     await t.chat.pollOnce();
-    expect(t.events.map((e) => [e.channel, e.direct])).toEqual([[dm, true], [listed, true], [ROOM, false]]);
+    expect(t.events.map((e) => [e.channel, e.direct])).toEqual([[dm, false], [listed, true], [ROOM, false]]);
   });
 
   it("next_batch rückt erst nach Erfolg vor; schon verarbeitete Ereignisse der wiederholten Antwort werden übergangen", async () => {

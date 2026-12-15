@@ -34,7 +34,7 @@ Aufgaben aus **Matrix** (Entscheidung 0042, Baustein E): Ein Bot-Konto fragt die
 - **`next_batch`:** rückt erst vor, wenn der Server alle Ereignisse der Antwort ohne Fehler verarbeitet hat; sonst kommt die Antwort erneut (verarbeitet wird jede Ereignis-ID höchstens einmal; übersprungen wird ein Ereignis erst nach mindestens 10 Versuchen und frühestens eine Stunde nach dem ersten Fehlschlag). Nach einem Neustart des Servers beginnt wieder ein erster Abruf: Nachrichten, die während des Ausfalls kamen, werden nicht nachgeholt.
 - **Verschlüsselte Räume (E2EE) werden nicht unterstützt** (kein Olm/Megolm): Nachrichten dort sind für das Bot-Konto nicht lesbar und kommen nicht an. Für Quine einen unverschlüsselten Raum verwenden.
 - **Nur Text:** Antworten gehen als reiner Text (`m.text`, kein `formatted_body`) als Reply (`m.in_reply_to`). Bearbeitungen, Bilder, Dateien und andere Nachrichtenarten werden ignoriert; `m.notice` und eigene Nachrichten gelten als Bots und lösen nie etwas aus.
-- **Direktnachricht:** Raum aus `m.direct` des Bot-Kontos oder mit genau zwei Mitgliedern.
+- **Direktnachricht:** Raum aus `m.direct` des Bot-Kontos (die Mitgliederzahl zählt nicht: ein Projektraum mit zwei Mitgliedern bleibt ein Kanal).
 - **`listReplies`:** Das Plugin hält keinen Verlauf; es gibt nur die Nachrichten, die `/sync` seit dem Start gesehen hat (höchstens 500).
 - **Fehler:** Antworten des Homeservers gelten als Daten (erste Zeile, gekürzt). Ein ungültiges Token (401, `M_UNKNOWN_TOKEN`) führt zu genau einer Fehlermeldung im Log und langen Pausen.
 
