@@ -868,7 +868,7 @@
     },
     "chat_channels": {
       "label": "Freigeschaltete Kanäle",
-      "description": "Ein Kanal je Zeile als <dienst>:<kennung>, z. B. telegram:-1001234567890. Nur hier lauscht Quine; Aufgaben aus einem Kanal landen in diesem Projekt. Ein Kanal darf nur in einem Projekt stehen."
+      "description": "Ein Kanal je Zeile als <dienst>:<kennung>, z. B. telegram:-1001234567890 oder matrix:!abc:example.org (Raum-ID). Nur hier lauscht Quine; Aufgaben aus einem Kanal landen in diesem Projekt. Ein Kanal darf nur in einem Projekt stehen."
     },
     "chat_directMessages": {
       "label": "Direktnachrichten erlauben",

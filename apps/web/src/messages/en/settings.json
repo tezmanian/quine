@@ -868,7 +868,7 @@
     },
     "chat_channels": {
       "label": "Enabled channels",
-      "description": "One channel per line as <service>:<id>, e.g. telegram:-1001234567890. Quine only listens here; tasks from a channel go to this project. A channel may be listed in one project only."
+      "description": "One channel per line as <service>:<id>, e.g. telegram:-1001234567890 or matrix:!abc:example.org (room ID). Quine only listens here; tasks from a channel go to this project. A channel may be listed in one project only."
     },
     "chat_directMessages": {
       "label": "Allow direct messages",

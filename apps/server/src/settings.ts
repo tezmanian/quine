@@ -495,6 +495,17 @@ export function validatePreviewRoutes(value: string): string | null {
 export const MAX_CHAT_CHANNELS = 50;
 /** Ein Kanal: `<dienst>:<kennung>`, z. B. `telegram:-1001234567890` */
 export const CHAT_CHANNEL_PATTERN = /^[a-z][a-z0-9-]{0,30}:[-A-Za-z0-9_.@]{1,100}$/;
+/**
+ * Ein Matrix-Kanal: `matrix:<raum-id>`, z. B. `matrix:!abc:example.org`. Die Raum-ID beginnt mit `!` und enthält `:` (Server, auch mit Port oder
+ * IPv6); sonst ist nur das Zeichenset von Matrix-IDs erlaubt. Für den Dienst `matrix` gilt nur dieses Muster, für alle anderen Dienste
+ * nie (ein `!` oder zweites `:` ist dort ungültig); der Kanal wird später als ganze Zeichenkette verglichen, nie zerlegt.
+ */
+export const MATRIX_CHANNEL_PATTERN = /^matrix:![A-Za-z0-9._~=+/_-]{1,100}(?::[A-Za-z0-9.\-[\]:]{1,100})?$/;
+
+/** Ist `line` ein gültiger Kanal `<dienst>:<kennung>`? */
+export function isChatChannel(line: string): boolean {
+  return line.startsWith("matrix:") ? MATRIX_CHANNEL_PATTERN.test(line) : CHAT_CHANNEL_PATTERN.test(line);
+}
 
 /** Kanäle des Chats (`chat.channels`): ein Eintrag je Zeile, `<dienst>:<kennung>`. Liefert die Meldung (mit Zeilennummer) oder `null`. */
 export function validateChatChannels(value: string): string | null {
@@ -503,7 +514,7 @@ export function validateChatChannels(value: string): string | null {
     const line = raw.trim();
     if (line === "") continue;
     count++;
-    if (!CHAT_CHANNEL_PATTERN.test(line)) return `Zeile ${index + 1}: erwartet <dienst>:<kennung>, z. B. telegram:-1001234567890`;
+    if (!isChatChannel(line)) return `Zeile ${index + 1}: erwartet <dienst>:<kennung>, z. B. telegram:-1001234567890 oder matrix:!abc:example.org`;
   }
   return count > MAX_CHAT_CHANNELS ? `Höchstens ${MAX_CHAT_CHANNELS} Kanäle je Projekt` : null;
 }
@@ -1843,7 +1854,7 @@ export const REGISTRY: readonly SettingDef[] = [
     scope: "project",
     default: "",
     label: "Freigeschaltete Kanäle",
-    description: "Ein Kanal je Zeile als <dienst>:<kennung>, z. B. telegram:-1001234567890. Nur hier lauscht Quine; Aufgaben aus einem Kanal landen in diesem Projekt. Ein Kanal darf nur in einem Projekt stehen.",
+    description: "Ein Kanal je Zeile als <dienst>:<kennung>, z. B. telegram:-1001234567890 oder matrix:!abc:example.org (Raum-ID). Nur hier lauscht Quine; Aufgaben aus einem Kanal landen in diesem Projekt. Ein Kanal darf nur in einem Projekt stehen.",
     section: "chat",
     format: "chat-channels",
     multiline: true,
