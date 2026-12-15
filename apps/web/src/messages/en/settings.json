@@ -505,6 +505,22 @@
       "label": "Collect artifacts",
       "description": "Glob patterns relative to the repo, one per line (at most 20; ** for any number of folders, * and ? within a name), e.g. apps/web/playwright-report/** or coverage/lcov-report/**. After the checks the worker collects matching files from the clone (at most 50 MB per run, no symlinks, never .git or .quine) and uploads them. Files containing known secret values are left out. Reports may still contain secrets Quine does not know about. Empty = off."
     },
+    "skills_planner_invoke": {
+      "label": "Invoke skills explicitly (planner)",
+      "description": "Skills the worker invokes explicitly for the planner role (/quine-skills:<name>, at the start of the prompt, in this order): a comma-separated list of skill names, at most 10; empty (default) = no invocation. Only skills that are allowed by skills.planner and exist on the default branch (or in the collection); the worker reports all others in the live log and skips them. Skills run non-interactively: no questions can be asked, the agent makes assumptions."
+    },
+    "skills_plan-critic_invoke": {
+      "label": "Invoke skills explicitly (plan-critic)",
+      "description": "Skills the worker invokes explicitly for the plan-critic role (/quine-skills:<name>, at the start of the prompt, in this order): a comma-separated list of skill names, at most 10; empty (default) = no invocation. Only skills that are allowed by skills.plan-critic and exist on the default branch (or in the collection); the worker reports all others in the live log and skips them. Skills run non-interactively: no questions can be asked, the agent makes assumptions."
+    },
+    "skills_implementer_invoke": {
+      "label": "Invoke skills explicitly (implementer)",
+      "description": "Skills the worker invokes explicitly for the implementer role (/quine-skills:<name>, at the start of the prompt, in this order): a comma-separated list of skill names, at most 10; empty (default) = no invocation. Only skills that are allowed by skills.implementer and exist on the default branch (or in the collection); the worker reports all others in the live log and skips them. Skills run non-interactively: no questions can be asked, the agent makes assumptions."
+    },
+    "skills_reviewer_invoke": {
+      "label": "Invoke skills explicitly (reviewer)",
+      "description": "Skills the worker invokes explicitly for the reviewer role (/quine-skills:<name>, at the start of the prompt, in this order): a comma-separated list of skill names, at most 10; empty (default) = no invocation. Only skills that are allowed by skills.reviewer and exist on the default branch (or in the collection); the worker reports all others in the live log and skips them. Skills run non-interactively: no questions can be asked, the agent makes assumptions."
+    },
     "skills_paths": {
       "label": "Skill folders in the repo",
       "description": "Folders in the repo where the worker looks for skills on the default branch (<folder>/<name>/SKILL.md): a comma-separated list of relative paths, at most 5, without `..`. With the same name the first folder wins; the worker reports it in the live log. Default: .claude/skills, .agents/skills. Skills from the PR branch never apply. Note: the claude-code agent plugin currently only provides skills from .claude/skills."

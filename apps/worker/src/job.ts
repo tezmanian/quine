@@ -18,7 +18,7 @@ import { checkUnits, isMultiRepo, repoPath, reposToPrepare, setupUnits, supports
 import { AGENTS_DIR, COLLECTION_MAX_BYTES, COLLECTION_MAX_FILES, agentNamesFromLsTree, mergeRepoNames, safeSkillPath, skillFilesFromLsTree } from "./skills.js";
 import { runGitBuffer } from "./git-buffer.js";
 import { runReviewTests, reviewTestNote, withTestNote, type ReviewTestRun } from "./review-tests.js";
-import { DEFAULT_CHECKS, DEFAULT_PROMPTS, DEFAULT_REVIEW_TESTS, DEFAULT_SETUP, DEFAULT_SKILLS, DEFAULT_SKILL_RULE, parseSkillRule, type ChecksSettings, type PromptSettings, type ReviewTestSettings, type SetupPhase, type SetupSettings, type SkillRule, type SkillSettings } from "./settings.js";
+import { DEFAULT_CHECKS, DEFAULT_PROMPTS, DEFAULT_REVIEW_TESTS, DEFAULT_SETUP, DEFAULT_SKILLS, DEFAULT_SKILL_INVOKE, DEFAULT_SKILL_RULE, SKILL_NAME, parseSkillRule, type ChecksSettings, type PromptSettings, type ReviewTestSettings, type SetupPhase, type SetupSettings, type SkillInvokeSettings, type SkillRule, type SkillSettings } from "./settings.js";
 import { COLLECTION_REF, DEFAULT_SKILLS_PATHS, SKILLS_REF, planSources, resolveSkills, skillSources, verifyDownload, writeCollectionRef, type VerifiedSkill } from "./skills.js";
 import { detectE2e } from "./e2e.js";
 import { MAX_CODEOWNERS_BYTES, parseCodeowners, summarizeRules } from "@quine/core";
@@ -98,6 +98,8 @@ export interface JobDeps {
   prompts?: () => PromptSettings;
   /** `skills.*` des Projekts (ohne: `all`); wird beim Start des Jobs gelesen */
   skills?: () => SkillSettings;
+  /** `skills.<rolle>.invoke` des Projekts (ohne: keine); wird beim Start des Jobs gelesen */
+  skillInvoke?: () => SkillInvokeSettings;
   /** `skills.paths` des Projekts (Ordner im Standard-Branch); fehlt: Standard */
   skillPaths?: () => string[];
   /** `artifacts.paths` des Projekts (nur build); ohne Angabe oder ohne Muster wird nichts gesammelt */
@@ -227,11 +229,14 @@ export class JobRun {
   private roleParts: RoleParts | undefined;
   /** Namen der Skills, die dem Lauf bereitstehen (für die Aufrufzeile `invokeSkills`) */
   private skillNames: string[] = [];
+  /** Skills, die der Prompt ausdrücklich aufruft (`skills.<rolle>.invoke`, geschnitten mit `skillNames`; von `loadSkills`) */
+  private skillInvoke: string[] = [];
   /** Hängt den Agenten des Claims an die Projektteile (dreiteiliger Prompt); ohne Agentenbeschreibung bleibt alles wie bisher */
   private withAgent(parts: RoleParts): RoleParts {
     const a = this.result.claim.agentOptions;
-    if (a?.agentId === undefined || a.name === undefined) return this.repos ? { ...parts, repos: this.repos } : parts;
-    return { ...parts, ...(this.repos ? { repos: this.repos } : {}), agent: { id: a.agentId, name: a.name, focus: a.focus ?? "", invokeSkills: a.invokeSkills === true, skills: this.skillNames, mcpServers: this.mcp.servers.map((s) => s.id), maxSubagents: subagentLimit(a) } };
+    const invoke = this.skillInvoke.length > 0 ? { invoke: this.skillInvoke } : {};
+    if (a?.agentId === undefined || a.name === undefined) return this.repos || this.skillInvoke.length > 0 ? { ...parts, ...invoke, ...(this.repos ? { repos: this.repos } : {}) } : parts;
+    return { ...parts, ...invoke, ...(this.repos ? { repos: this.repos } : {}), agent: { id: a.agentId, name: a.name, focus: a.focus ?? "", invokeSkills: a.invokeSkills === true, skills: this.skillNames, mcpServers: this.mcp.servers.map((s) => s.id), maxSubagents: subagentLimit(a) } };
   }
   /** Skills dieses Jobs (von `loadSkills`): `AgentTask.skills` und der Stand des Standard-Branches, auf den `SKILLS_REF` vor jedem Lauf zeigt */
   private skills: { task: NonNullable<AgentTask["skills"]>; dir?: string; sha?: string; collection?: VerifiedSkill[] } = { task: { mode: "none" } };
@@ -1277,9 +1282,12 @@ export class JobRun {
     const claimAgent = this.result.claim.agentOptions;
     const rule = claimAgent?.agentId !== undefined && typeof claimAgent.skills === "string" ? parseSkillRule(claimAgent.skills) : role === "answerer" ? DEFAULT_SKILL_RULE : (this.deps.skills?.() ?? DEFAULT_SKILLS)[role];
     this.skillNames = [];
+    this.skillInvoke = [];
+    const wanted = role === "answerer" ? [] : (this.deps.skillInvoke?.() ?? DEFAULT_SKILL_INVOKE)[role];
     const none = (why: string): void => {
       this.skills = { task: { mode: "none" } };
       say(`keine; ${why}`);
+      if (wanted.length > 0) say(`Aufruf übersprungen (${wanted.join(", ")}): keine Skills verfügbar`);
     };
     if (rule.mode === "none" && !rule.invalid) return none(`skills.${role} = none`);
     const dir = ws.hostPath;
@@ -1356,6 +1364,9 @@ export class JobRun {
       const task: NonNullable<AgentTask["skills"]> = collection.length === 0 ? resolved.task : { mode: "list", names };
       this.skills = { task, dir, ...(sha === "" ? {} : { sha }), collection };
       this.skillNames = names;
+      // Ausdrücklicher Aufruf (`skills.<rolle>.invoke`): nur Skills, die erlaubt UND vorhanden sind; Reihenfolge der Einstellung
+      this.skillInvoke = wanted.filter((n) => SKILL_NAME.test(n) && names.includes(n));
+      for (const n of wanted.filter((w) => !this.skillInvoke.includes(w))) say(`Aufruf übersprungen: ${n} ist nach skills.${role} nicht erlaubt bzw. im Standard-Branch nicht vorhanden`);
       for (const note of [...notes, ...plan.notes, ...resolved.notes]) say(note);
       if (collection.length > 0) say(`aus der Sammlung: ${collection.map((c) => `${c.name}@${c.stand}`).join(", ")}`);
     } catch (error) {
