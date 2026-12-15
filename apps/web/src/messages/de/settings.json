@@ -67,7 +67,7 @@
     },
     "ci_allowChanges": {
       "label": "Änderungen an CI-Dateien erlauben",
-      "description": "Aus (Standard): Quine committet keine Änderungen des Agenten an .github/workflows/**, .gitlab-ci.yml und .gitlab/ci/**. Der Worker stellt die Dateien auf den Stand der Basis zurück und meldet die Änderung als Vorschlag im Pull Request bzw. als Kommentar am Ticket („CI-Dateien zurückgehalten“); der Mensch übernimmt sie. Unverändert aus main kommende CI-Dateien blockieren nichts; bei einem Konflikt in einer CI-Datei gilt main. An: CI-Dateien werden wie anderer Code committet. Worker ohne diese Fähigkeit bekommen bei „Aus“ keine Aufgaben des Projekts. Das Token-Recht „Workflows“ am besten weglassen.",
+      "description": "Aus (Standard): Quine committet keine Änderungen des Agenten an .github/workflows/**, .gitlab-ci.yml und .gitlab/ci/**. Der Worker stellt die Dateien auf den Stand der Basis zurück und meldet die Änderung als Vorschlag im Pull Request bzw. als Kommentar am Ticket („CI-Dateien zurückgehalten“); der Mensch übernimmt sie. Unverändert aus main kommende CI-Dateien blockieren nichts; bei einem Konflikt in einer CI-Datei gilt main. An: CI-Dateien werden wie anderer Code committet. Worker ohne diese Fähigkeit bekommen bei „Aus“ keine Aufgaben des Projekts. Das Token-Recht „Workflows“ am besten weglassen. Anleitung für Betreiber: GitHub-Secrets als Environment-Secrets eines Environments, das nur für main freigegeben ist, keine Repo-weiten Secrets für Workflows auf PR-Branches; GitLab-Variablen als Protected Variables. Details: docs/betrieb.md, Abschnitt 6g.",
       "options": {
         "off": "Aus",
         "on": "An"
