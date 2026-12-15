@@ -1,0 +1,3 @@
+analyzer.enabled
+analyzer.maxProposals
+analyzer.provider

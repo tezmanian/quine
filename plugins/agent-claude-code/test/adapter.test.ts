@@ -55,6 +55,18 @@ describe("run: erfolgreicher Lauf", () => {
     expect(events.at(-1)).toEqual({ type: "done", ok: true, summary: "README-test.md ist angelegt." });
   });
 
+  it("ein Prompt mit führenden /quine-skills:<name>-Zeilen geht unverändert über stdin; Task bleibt verboten", async () => {
+    const ws = new FakeWorkspace();
+    plays(ws, "success-write-file");
+    const { adapter: a } = adapter();
+    const prompt = "/quine-skills:spec\n/quine-skills:plan\n\nYou are a software developer.";
+    await collect(a.run(task({ prompt }), ws));
+    expect(ws.claude!.opts.stdin).toBe(prompt);
+    expect(ws.claude!.cmd.join(" ")).not.toContain("quine-skills:spec");
+    const tools = ws.claude!.cmd[ws.claude!.cmd.indexOf("--allowedTools") + 1]!.split(",");
+    expect(tools).not.toContain("Task");
+  });
+
   it("Aufruf: Prompt über stdin, --session-id = runId, Token und Konfigurationsverzeichnis nur als env, Zeitlimit", async () => {
     const ws = new FakeWorkspace();
     plays(ws, "success-write-file");

@@ -197,6 +197,11 @@ export const ROUTE_RIGHTS: Readonly<Record<string, Right | "public">> = {
   "GET /api/evidence/:id/file": "view",
   "POST /api/projects/:id/evidence": "task.create",
   "DELETE /api/evidence/:id": "patch.delete",
+  // Analyzer-Lauf (Entscheidung 0043, Baustein C): Vorschläge ansehen viewer; Lauf starten, bestätigen, verwerfen member (wie Aufgaben anlegen)
+  "GET /api/projects/:id/proposals": "view",
+  "POST /api/projects/:id/analyze": "task.create",
+  "POST /api/projects/:id/proposals/:proposalId/confirm": "task.create",
+  "POST /api/projects/:id/proposals/:proposalId/dismiss": "task.create",
   // Projektrollen (Entscheidung 0038, Abschnitt 2): Maintainer vergeben bis maintainer, Admins alles
   "GET /api/projects/:id/members": "members.manage",
   "GET /api/projects/:id/members/history": "members.manage",
@@ -332,6 +337,8 @@ export function resolverOf(key: string): ProjectResolver {
  */
 export const UI_ACTIONS = {
   createTask: ["POST /api/tasks"],
+  analyzeProject: ["POST /api/projects/:id/analyze"],
+  decideProposal: ["POST /api/projects/:id/proposals/:proposalId/confirm", "POST /api/projects/:id/proposals/:proposalId/dismiss"],
   // Das Folge-Ticket für offene Review-Befunde anzulegen oder zu verwerfen verlangt dasselbe Recht wie ein Plan (`plan.approve`)
   decidePlan: [
     "POST /api/plans/:id/approve",

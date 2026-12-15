@@ -70,6 +70,7 @@ export type StringFormat =
   | "repo-path"
   | "schedule-windows"
   | "secret-name"
+  | "skill-invoke"
   | "skill-list"
   | "time-zone"
   | "worker-list";
@@ -85,6 +86,7 @@ export const FORMAT_VALIDATORS: Record<StringFormat, (value: string) => string |
   "repo-path": validateRepoPath,
   "schedule-windows": validateWindows,
   "secret-name": validateSecretName,
+  "skill-invoke": validateSkillInvoke,
   "skill-list": validateSkillList,
   "time-zone": (value) => (value === "" || isValidTimeZone(value) ? null : "keine gültige Zeitzone (IANA-Name, z. B. Europe/Berlin)"),
   "worker-list": validateWorkerList,
@@ -180,6 +182,12 @@ export const SECTIONS: readonly SettingsSectionDef[] = [
       "Quine sammelt Ablehnungen, Review-Befunde, Änderungswünsche, CI-Ursachen und Abbrüche des Projekts und schlägt daraus Regeln als Pull Request für .quine/learnings.md vor (Entscheidung 0033, Baustein A). Freigegebene Regeln gehen als Daten in die Prompts; sie heben feste Regeln nie auf.",
   },
   {
+    id: "analyzer",
+    title: "Analyse (Vorschläge)",
+    description:
+      "Ein Analyzer-Plugin liest das Repo und schlägt Aufgaben mit Nachweisen vor (Entscheidung 0043, Baustein C). Standard: aus. Nur Modus clean-room (Beschreibungen, keine Code-Ausschnitte). Der Lauf startet nur von Hand; aus einem Vorschlag wird erst durch Bestätigen eines Menschen eine Aufgabe.",
+  },
+  {
     id: "owners",
     title: "Zuständigkeit (CODEOWNERS)",
     description:
@@ -270,6 +278,26 @@ export function validateSkillList(value: string): string | null {
     if (part === "all" || part === "none") return "all und none gelten nur allein";
     if (!SKILL_NAME.test(skillRefOf(part).name)) return `Ungültiger Skill-Name: ${JSON.stringify(part.slice(0, 40))}`;
   }
+  return null;
+}
+
+/** Höchstzahl der Namen in `skills.<rolle>.invoke` */
+export const MAX_SKILL_INVOKE = 10;
+
+/**
+ * Form von `skills.<rolle>.invoke`: leer (kein Aufruf) oder eine Komma-Liste gültiger Skill-Namen (ohne `all`/`none`, ohne Präfix
+ * `quine:`/`repo:`, ohne Duplikate, höchstens 10 Namen). Liefert die Meldung oder `null`.
+ */
+export function validateSkillInvoke(value: string): string | null {
+  if (value.trim() === "") return null;
+  const parts = value.split(",").map((p) => p.trim());
+  if (parts.some((p) => p === "")) return "Die Liste darf keine leeren Einträge enthalten";
+  for (const part of parts) {
+    if (part === "all" || part === "none") return "all und none sind hier nicht erlaubt (nur Skill-Namen)";
+    if (!SKILL_NAME.test(part)) return `Ungültiger Skill-Name: ${JSON.stringify(part.slice(0, 40))}`;
+  }
+  if (new Set(parts).size !== parts.length) return "Ein Skill steht doppelt in der Liste";
+  if (parts.length > MAX_SKILL_INVOKE) return `Höchstens ${MAX_SKILL_INVOKE} Skills`;
   return null;
 }
 
@@ -1272,6 +1300,54 @@ export const REGISTRY: readonly SettingDef[] = [
     messages: { string: "skills.plan-critic muss ein Text sein", max: "skills.plan-critic darf höchstens 1000 Zeichen lang sein" },
   }),
   stringSetting({
+    key: "skills.planner.invoke",
+    scope: "project",
+    default: "",
+    maxLength: MAX_SKILLS_LENGTH,
+    format: "skill-invoke",
+    label: "Skills ausdrücklich aufrufen (planner)",
+    description:
+      "Skills, die der Worker für die Rolle planner ausdrücklich aufruft (/quine-skills:<name>, am Anfang des Prompts, in dieser Reihenfolge): eine Komma-Liste von Skill-Namen, höchstens 10; leer (Standard) = kein Aufruf. Nur Skills, die nach skills.planner erlaubt sind und im Standard-Branch (bzw. in der Sammlung) liegen; alle anderen meldet der Worker im Live-Log und übergeht sie. Die Skills laufen nicht-interaktiv: Rückfragen sind nicht möglich, der Agent trifft Annahmen.",
+    section: "skills",
+    messages: { string: "skills.planner.invoke muss ein Text sein", max: "skills.planner.invoke darf höchstens 1000 Zeichen lang sein" },
+  }),
+  stringSetting({
+    key: "skills.plan-critic.invoke",
+    scope: "project",
+    default: "",
+    maxLength: MAX_SKILLS_LENGTH,
+    format: "skill-invoke",
+    label: "Skills ausdrücklich aufrufen (plan-critic)",
+    description:
+      "Skills, die der Worker für die Rolle plan-critic ausdrücklich aufruft (/quine-skills:<name>, am Anfang des Prompts, in dieser Reihenfolge): eine Komma-Liste von Skill-Namen, höchstens 10; leer (Standard) = kein Aufruf. Nur Skills, die nach skills.plan-critic erlaubt sind und im Standard-Branch (bzw. in der Sammlung) liegen; alle anderen meldet der Worker im Live-Log und übergeht sie. Die Skills laufen nicht-interaktiv: Rückfragen sind nicht möglich, der Agent trifft Annahmen.",
+    section: "skills",
+    messages: { string: "skills.plan-critic.invoke muss ein Text sein", max: "skills.plan-critic.invoke darf höchstens 1000 Zeichen lang sein" },
+  }),
+  stringSetting({
+    key: "skills.implementer.invoke",
+    scope: "project",
+    default: "",
+    maxLength: MAX_SKILLS_LENGTH,
+    format: "skill-invoke",
+    label: "Skills ausdrücklich aufrufen (implementer)",
+    description:
+      "Skills, die der Worker für die Rolle implementer ausdrücklich aufruft (/quine-skills:<name>, am Anfang des Prompts, in dieser Reihenfolge): eine Komma-Liste von Skill-Namen, höchstens 10; leer (Standard) = kein Aufruf. Nur Skills, die nach skills.implementer erlaubt sind und im Standard-Branch (bzw. in der Sammlung) liegen; alle anderen meldet der Worker im Live-Log und übergeht sie. Die Skills laufen nicht-interaktiv: Rückfragen sind nicht möglich, der Agent trifft Annahmen.",
+    section: "skills",
+    messages: { string: "skills.implementer.invoke muss ein Text sein", max: "skills.implementer.invoke darf höchstens 1000 Zeichen lang sein" },
+  }),
+  stringSetting({
+    key: "skills.reviewer.invoke",
+    scope: "project",
+    default: "",
+    maxLength: MAX_SKILLS_LENGTH,
+    format: "skill-invoke",
+    label: "Skills ausdrücklich aufrufen (reviewer)",
+    description:
+      "Skills, die der Worker für die Rolle reviewer ausdrücklich aufruft (/quine-skills:<name>, am Anfang des Prompts, in dieser Reihenfolge): eine Komma-Liste von Skill-Namen, höchstens 10; leer (Standard) = kein Aufruf. Nur Skills, die nach skills.reviewer erlaubt sind und im Standard-Branch (bzw. in der Sammlung) liegen; alle anderen meldet der Worker im Live-Log und übergeht sie. Die Skills laufen nicht-interaktiv: Rückfragen sind nicht möglich, der Agent trifft Annahmen.",
+    section: "skills",
+    messages: { string: "skills.reviewer.invoke muss ein Text sein", max: "skills.reviewer.invoke darf höchstens 1000 Zeichen lang sein" },
+  }),
+  stringSetting({
     key: "artifacts.paths",
     scope: "project",
     default: "",
@@ -1666,6 +1742,37 @@ export const REGISTRY: readonly SettingDef[] = [
       "An: Quine setzt den nativen Status des Tickets passend zur Aufgabe (Todo bei Planung und Freigabe, In progress beim Bau und bei Reparaturen, In review bei offenem Pull Request, Done nach dem Merge), nur vorwärts und nie, wenn ein Mensch das Ticket schon auf Done, Not planned oder Duplicate gesetzt hat. Abgelehnte und abgebrochene Aufgaben ändern den Status nicht. Fehlt die Funktion im Repo, bleibt es still aus. Aus (Standard): Quine fasst den Status nicht an.",
     section: "tickets",
     messages: { choice: "tickets.syncStatus muss on oder off sein" },
+  }),
+  boolSetting({
+    key: "analyzer.enabled",
+    scope: "project",
+    default: false,
+    label: "Analyse einschalten",
+    description:
+      "An: In diesem Projekt kann ein Mensch einen Analyse-Lauf starten. Ein Agent liest das Repo (nur lesend, ohne Zugangsdaten) mit dem MCP-Server des gewählten Analyzer-Plugins im Modus clean-room und schlägt Aufgaben mit Nachweisen vor; es entstehen nie automatisch Aufgaben. Aus (Standard): kein Analyse-Lauf.",
+    section: "analyzer",
+    messages: { bool: "analyzer.enabled muss true oder false sein" },
+  }),
+  intSetting({
+    key: "analyzer.maxProposals",
+    scope: "project",
+    min: 1,
+    max: 50,
+    default: 10,
+    label: "Höchstzahl der Vorschläge je Lauf",
+    description: "Mehr Vorschläge als diese Zahl nimmt der Server aus einem Lauf nicht an (die ersten zählen).",
+    unit: "count",
+    section: "analyzer",
+    messages: { int: "analyzer.maxProposals muss eine ganze Zahl sein", min: "analyzer.maxProposals muss mindestens 1 sein", max: "analyzer.maxProposals darf höchstens 50 sein" },
+  }),
+  stringSetting({
+    key: "analyzer.provider",
+    scope: "project",
+    default: "",
+    maxLength: 100,
+    label: "Analyzer-Plugin",
+    description: "Name des geladenen Plugins mit dem Erweiterungspunkt analyzer. Leer (Standard): keins, kein Analyse-Lauf.",
+    section: "analyzer",
   }),
   choiceSetting({
     key: "learning.mode",
