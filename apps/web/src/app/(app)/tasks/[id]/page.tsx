@@ -24,13 +24,14 @@ import { TaskSteps } from "@/components/task-steps";
 import { TaskStageGraph } from "@/components/task-stage-graph";
 import { PrGroup } from "@/components/pr-group";
 import { SplitProgressPanel } from "@/components/split-parts";
+import { ChatOriginBadge } from "@/components/chat-origin";
 import { getT } from "@/i18n/server";
 import { TaskTimeline } from "@/components/task-timeline";
 import { Tabs } from "@/components/tabs";
 import { ChangesTab } from "@/components/changes-tab";
 import { TaskDurations } from "@/components/task-durations";
 import { buildStageTimeline, setupWindow } from "@/lib/task-durations";
-import { getChanges, getClarification, getFollowUp, getPlanEvidence, getPlanReview, getProject, getProjectAgents, getRunHistory, getRunReview, getSettings, getTask, getUserNames, listPlans, listRuns, listTasks } from "@/lib/api";
+import { getChanges, getChatOrigin, getClarification, getFollowUp, getPlanEvidence, getPlanReview, getProject, getProjectAgents, getRunHistory, getRunReview, getSettings, getTask, getUserNames, listPlans, listRuns, listTasks } from "@/lib/api";
 import { AutoMergeHint, StaleHint } from "@/components/auto-merge-hint";
 import { QualityScorecard } from "@/components/quality-scorecard";
 import { WaitReasonHint } from "@/components/wait-reason-hint";
@@ -90,6 +91,7 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
   // Rückfragen und Verlauf der Klärung (Entscheidung 0034); ein Fehler hier (älterer Server) darf die Seite nicht verhindern.
   const clarification = await getClarification(id).catch(() => undefined);
   const followUp = await getFollowUp(id).catch(() => undefined);
+  const chatOrigin = await getChatOrigin(id).catch(() => undefined); // auch Chat-Aufgaben mit Ticket im Tracker
   const lastPlan = plans.at(-1);
   const planReview = lastPlan ? await getPlanReview(lastPlan.id).catch(() => undefined) : undefined;
 
@@ -178,6 +180,7 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
               {ref.ticket ? t("task.ticketOnGithub", { ref: ref.text }) : t("task.ticketOnGithubShort")}
             </a>
           )}
+          <ChatOriginBadge origin={chatOrigin} />
           {creator !== undefined && (
             <span className="text-xs text-muted-foreground" data-testid="task-created-by">
               {t("task.createdBy", { name: creator, at: format.dateTime(task.createdAt) })}
