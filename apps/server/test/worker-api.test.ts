@@ -1,5 +1,6 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { encodePayload } from "../src/evidence-payload.js";
 import { describe, expect, it } from "vitest";
 import type { Plan, Run, Task } from "@quine/plugin-sdk";
 import { TOKEN, ofType, pushResult, setup, sleep, tempDir, transitions } from "./helpers.js";
@@ -525,5 +526,88 @@ describe("Mehrere Repos (Entscheidung 0039, Baustein A)", () => {
     await h2.task(q.id);
     const c2 = await h2.claim();
     expect((await h2.worker(`/jobs/${c2?.job.id}/complete`, { lockToken: c2?.job.lockToken, result: { plan: { summary: "ok", files: ["src/a.ts", "x:y"] } } })).status).toBe(200);
+  });
+});
+
+describe("Nachweise in Plänen (Entscheidung 0043, Baustein B)", () => {
+  // Beispiel-Token nur zur Laufzeit zusammensetzen
+  const ghToken = (): string => ["gh", "p_"].join("") + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4";
+  const note = (claim: string, confidence = 0.5) => ({ claim, confidence, kind: "note", ref: { text: `Text: ${claim}` } });
+
+  it("Plan mit gültigem Zitat wird gespeichert, Marker und Kurz-IDs landen als volle IDs in evidenceIds", async () => {
+    const h = await setup();
+    const p = await h.project();
+    await h.task(p.id);
+    const ev = await h.quine.evidence.add(p.id, note("Route existiert"));
+    const claim = await h.claim();
+    const r = await h.worker<{ planId: string }>(`/jobs/${claim?.job.id}/complete`, {
+      lockToken: claim?.job.lockToken,
+      result: { plan: { summary: "ok", steps: [`Route nutzen [E:${ev.id.slice(0, 8)}]`], evidenceIds: [ev.id.slice(0, 8)] } },
+    });
+    expect(r.status).toBe(200);
+    expect((await h.api<Plan>("GET", `/api/plans/${r.json.planId}`)).json.evidenceIds).toEqual([ev.id]);
+  });
+
+  it("ungültiges Zitat: 400 mit Einzelbefunden, kein Plan, Job bleibt gesperrt; Nachweis eines anderen Projekts zählt als unbekannt", async () => {
+    const h = await setup();
+    const p = await h.project();
+    const other = await h.project({ name: "Anderes", repoUrl: "https://example.test/acme/other.git" });
+    await h.task(p.id);
+    const foreign = await h.quine.evidence.add(other.id, note("fremd"));
+    const claim = await h.claim({ kinds: ["plan"] });
+    const url = `/jobs/${claim?.job.id}/complete`;
+    const bad = await h.worker<ErrorReply & { error: { details?: string[] } }>(url, { lockToken: claim?.job.lockToken, result: { plan: { summary: "ok", steps: ["[E:12345678]"], evidenceIds: [foreign.id] } } });
+    expect(bad.status).toBe(400);
+    expect(bad.json.error.message).toContain("Nachweise");
+    expect(JSON.stringify(bad.json)).toContain("12345678");
+    expect((await h.api<Plan[]>("GET", "/api/plans")).json).toEqual([]);
+    expect((await h.getRun(claim?.run.id ?? "")).status).toBe("running");
+    expect((await h.worker(url, { lockToken: claim?.job.lockToken, result: { plan: { summary: "ok" } } })).status).toBe(200);
+  });
+
+  it("gelöschter Nachweis darf nicht neu zitiert werden", async () => {
+    const h = await setup();
+    const p = await h.project();
+    await h.task(p.id);
+    const ev = await h.quine.evidence.add(p.id, note("weg"));
+    await h.quine.evidence.remove(ev.id);
+    const claim = await h.claim();
+    const r = await h.worker(`/jobs/${claim?.job.id}/complete`, { lockToken: claim?.job.lockToken, result: { plan: { summary: "ok", evidenceIds: [ev.id] } } });
+    expect(r.status).toBe(400);
+  });
+
+  it("Claim: evidence nur mit eingeschalteter Einstellung, ohne Löschmarker, geschwärzt und begrenzt", async () => {
+    const h = await setup();
+    const p = await h.project();
+    await h.task(p.id);
+    const keep = await h.quine.evidence.add(p.id, { ...note(`Behauptung ${ghToken()} ${"x".repeat(900)}`, 0.9) });
+    // UUIDv7 beginnen bei gleichzeitig angelegten Nachweisen gleich; der Löschmarker bekommt daher eine andere ID, sonst wäre die Kurz-ID mehrdeutig
+    const gone = await h.quine.storage.evidence.insert({ id: "ffffffff-0000-7000-8000-000000000001", projectId: p.id, claim: "gelöscht", source: "x", confidence: 1, coverage: "", limits: "", createdAt: "2026-12-14T10:00:00.000Z" });
+    await h.quine.evidence.remove(gone.id);
+    type EvClaim = { evidence?: { id: string; kind: string; claim: string; confidence: number }[] };
+    const off = await h.worker<EvClaim>("/claim", { kinds: ["plan"] });
+    expect(off.json.evidence).toBeUndefined();
+    // Job zurückgeben und mit eingeschalteter Einstellung erneut abholen
+    await h.worker(`/jobs/${off.json && (off.json as unknown as { job: { id: string } }).job.id}/fail`, { lockToken: (off.json as unknown as { job: { lockToken: string } }).job.lockToken, error: "neu", retry: true });
+    expect((await h.api("PATCH", `/api/projects/${p.id}/settings`, { "evidence.planner": true })).status).toBe(200);
+    const on = await h.worker<EvClaim>("/claim", { kinds: ["plan"] });
+    expect(on.json.evidence).toHaveLength(1);
+    const item = on.json.evidence?.[0];
+    expect(item?.id).toBe(keep.id.slice(0, 8));
+    expect(item?.claim.length).toBeLessThanOrEqual(500);
+    expect(item?.claim).not.toContain(ghToken());
+    expect(JSON.stringify(on.json.evidence)).not.toContain(gone.id);
+  });
+
+  it("Claim: bei gleicher Kurz-ID steht die volle ID (nur in evidenceIds nennbar), sonst die Kurz-ID", async () => {
+    const h = await setup();
+    const p = await h.project();
+    await h.task(p.id);
+    const source = encodePayload({ version: 1, kind: "note", ref: { text: "t" } });
+    const ids = ["aaaaaaaa-0000-7000-8000-000000000001", "aaaaaaaa-0000-7000-8000-000000000002", "bbbbbbbb-0000-7000-8000-000000000001"];
+    for (const id of ids) await h.quine.storage.evidence.insert({ id, projectId: p.id, claim: id.slice(-1), source, confidence: 1, coverage: "", limits: "", createdAt: "2026-12-14T10:00:00.000Z" });
+    await h.api("PATCH", `/api/projects/${p.id}/settings`, { "evidence.planner": true });
+    const r = await h.worker<{ evidence?: { id: string }[] }>("/claim", { kinds: ["plan"] });
+    expect(r.json.evidence?.map((e) => e.id).sort()).toEqual([ids[0], ids[1], "bbbbbbbb"].sort());
   });
 });
