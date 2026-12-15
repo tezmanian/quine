@@ -1,4 +1,5 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { redactTokenPatterns } from "./agents.js";
 import { SYSTEM_AUDIT_ACTOR, type AuditLog } from "./audit-log.js";
 import { dirname, join } from "node:path";
 import { z } from "zod";
@@ -650,8 +651,10 @@ export class AutoMerge {
             rerunNote = "Rerun nicht möglich: keine fehlgeschlagenen Läufe zum Commit gefunden";
             this.deps.log.warn("Auto-Merge: Neustart der roten Läufe von main nicht möglich, der Hoster nennt keine fehlgeschlagenen Läufe zum Commit; das Projekt wird pausiert", { taskId, commit: mergeSha.slice(0, 12) });
           } catch (error) {
-            rerunNote = `Rerun nicht möglich: ${inline(message(error), 200)}`;
-            this.deps.log.warn("Auto-Merge: Neustart der roten Läufe von main fehlgeschlagen; das Projekt wird pausiert", { taskId, message: message(error) });
+            // Erst von Token-Mustern bereinigen, dann kürzen: Ein an der Kürzung zerschnittenes Token bliebe sonst unerkannt.
+            const reason = inline(redactTokenPatterns(message(error)), 200);
+            rerunNote = `Rerun nicht möglich: ${reason}`;
+            this.deps.log.warn("Auto-Merge: Neustart der roten Läufe von main fehlgeschlagen; das Projekt wird pausiert", { taskId, message: reason });
           }
         } else {
           rerunNote = "Rerun nicht verfügbar: das SCM-Plugin kann die Läufe eines Commits nicht neu starten (rerunCommitChecks fehlt)";

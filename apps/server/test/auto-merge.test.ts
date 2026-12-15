@@ -541,6 +541,52 @@ describe("Rote CI auf main: einmal neu starten (merge.rerunOnRed)", () => {
     expect(ticketComment()).toContain("Rerun nicht möglich: 403 Forbidden");
   });
 
+  it("Rerun wirft mit Token im Text: Alert, Kommentar und reportError ohne Token", async () => {
+    const c = await redMain({ "merge.rerunOnRed": true });
+    // Zur Laufzeit zusammengesetzt, kein Literal im Quelltext
+    const token = ["gh", "p_"].join("") + "a1B2".repeat(10);
+    c.h.scm.commitRerunError = `403 Forbidden for https://x-access-token:${token}@github.example/o/r`;
+    const errors: string[] = [];
+    const spy = new AutoMerge({
+      uow: c.h.quine.uow,
+      ci: c.h.quine.ci,
+      review: { pendingOrders: async () => 0 },
+      stale: c.h.quine.staleBranch,
+      reviewAgent: c.h.quine.reviewAgent,
+      settings: c.h.quine.settings,
+      scm: c.h.quine.pullRequests["deps"].scm,
+      trackers: c.h.quine.intake["deps"].trackers,
+      dataDir: c.h.dataDir,
+      now: () => new Date(),
+      log: silentLogger,
+      reportError: (e) => void errors.push(e instanceof Error ? e.message : String(e)),
+      markMerged: async () => undefined,
+    });
+    await spy.observe();
+    await spy.observe();
+    expect(reruns(c.h)).toHaveLength(1);
+    expect(await paused(c.h, c.p.id)).toBe(true);
+    expect(stateFile(c.h).tasks[c.t.id]?.["merge"]).toMatchObject({ status: "red" });
+    const note = (stateFile(c.h).alerts[c.p.id] as { rerunNote?: string } | undefined)?.rerunNote ?? "";
+    expect(note).toContain("Rerun nicht möglich:");
+    expect(note).not.toContain(token);
+    expect(note).not.toContain("a1B2a1B2");
+    expect(ticketComment()).toContain("Rerun nicht möglich:");
+    expect(ticketComment()).not.toContain(token);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain("Rerun nicht möglich:");
+    expect(errors[0]).not.toContain(token);
+  });
+
+  it("Rerun wirft mit langem Text: Grund auf 200 Zeichen gekürzt", async () => {
+    const c = await redMain({ "merge.rerunOnRed": true });
+    c.h.scm.commitRerunError = "x".repeat(500);
+    await poll(c.h);
+    const note = (await alertOf(c))?.rerunNote ?? "";
+    expect(note.startsWith("Rerun nicht möglich: x")).toBe(true);
+    expect(note.length).toBeLessThanOrEqual("Rerun nicht möglich: ".length + 200);
+  });
+
   it("Neustart des Servers während des Wartens: kein zweiter Rerun", async () => {
     const c = await redMain({ "merge.rerunOnRed": true });
     await poll(c.h);
