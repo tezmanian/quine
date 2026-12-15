@@ -267,3 +267,21 @@ describe("Zuständigkeit: CODEOWNERS vor dem Ereignis", () => {
     expect(order.indexOf("record")).toBeLessThan(order.indexOf("awaiting-approval"));
   });
 });
+
+describe("Varianten: Nachweise zitieren (Entscheidung 0043, Baustein B)", () => {
+  it("eine Variante mit ungültigem Zitat: 400, nichts gesammelt; mit gültigem Zitat werden volle IDs gespeichert", async () => {
+    const h = await setup();
+    const p = await project(h, { planners: 2 });
+    const t = await h.task(p.id);
+    const ev = await h.quine.evidence.add(p.id, { claim: "Nachweis", confidence: 0.8, kind: "note", ref: { text: "t" } });
+    const bad = await planner(h, t.id, { plan: { summary: "A", steps: ["[E:12345678]"] } });
+    expect(bad.reply.status).toBe(400);
+    expect(stateFile(h).tasks[t.id]?.variants).toEqual([]);
+    // Der Job blieb gesperrt: mit gültigem Zitat über denselben Job
+    const claim = bad.claim;
+    const ok = await h.worker(`/jobs/${claim.job.id}/complete`, { lockToken: claim.job.lockToken, result: { plan: { summary: "A", steps: [`x [E:${ev.id.slice(0, 8)}]`] } } });
+    expect(ok.status).toBe(200);
+    const saved = JSON.parse(readFileSync(join(h.dataDir, "plan-variants.json"), "utf8")) as { tasks: Record<string, { variants: { plan: { evidenceIds: string[] } }[] }> };
+    expect(saved.tasks[t.id]?.variants[0]?.plan.evidenceIds).toEqual([ev.id]);
+  });
+});

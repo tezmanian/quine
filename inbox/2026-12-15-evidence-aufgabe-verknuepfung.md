@@ -1,0 +1,6 @@
+# Nachweise: Verknüpfung mit Aufgaben und Kurz-IDs (Entscheidung 0043, Baustein B)
+
+Beim Umsetzen von Baustein B sind zwei Punkte offen geblieben; das SDK (`packages/plugin-sdk/src/index.ts`) wurde nicht angefasst.
+
+1. **Keine Verknüpfung Aufgabe ↔ Nachweis.** `EvidenceRecord` hat nur `projectId`. Die Auswahl für den Planer-Prompt („zuerst die zur Aufgabe verknüpften“) nähert das über Lauf-Nachweise (`kind: run`, `ref.runId` ist ein Lauf der Aufgabe) an, den Rest ordnet sie nach Konfidenz. Soll es eine echte Verknüpfung geben, braucht `EvidenceRecord` ein optionales `taskId` (SDK-Änderung) oder der Server hält eine Zuordnungsdatei. Frage: Welche Variante ist gewollt?
+2. **Kurz-IDs kollidieren oft.** Die Entscheidung legt als Kurz-ID die ersten 8 Zeichen der ID fest. IDs sind UUIDv7: Die ersten 8 Hex-Zeichen sind der obere Teil des Zeitstempels und ändern sich nur etwa alle 65 Sekunden; zeitnah angelegte Nachweise haben also meist dieselbe Kurz-ID. Der Server lehnt mehrdeutige Marker ab (statt zu raten) und der Prompt nennt dann die volle ID (nur in `evidenceIds` nutzbar). Vorschlag: Kurz-ID aus den **letzten** 8 Zeichen (Zufallsanteil) bilden oder die ersten 8 Zeichen der zufälligen Teile verwenden. Das ändert Marker und Entscheidung; deshalb nur als Vorschlag.

@@ -82,6 +82,7 @@ den Projekt-Einstellungen `skills.planner|implementer|reviewer` und den Skills i
 - **Namen** werden gegen `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$` geprüft; ein ungültiger Name in `list` (z. B. `../x`) lässt den Lauf vor dem Start scheitern.
 - **Argumente:** `all`/`list` → `--plugin-dir`, `--settings` und je Skill `Skill(quine-skills:<name>)` in `--allowedTools`. `none` → `--disable-slash-commands`, `Skill` bleibt abgelehnt.
   Ohne das Feld (älterer Worker) bleibt alles wie bisher.
+- **Ausdrücklicher Aufruf (`skills.<rolle>.invoke`):** Der Worker setzt `/quine-skills:<name>` je Skill als erste Zeilen in `AgentTask.prompt`. Das Plugin ändert den Prompt nicht (er geht unverändert über stdin an `claude -p`; Test in `test/adapter.test.ts`); der Namensraum `quine-skills:` ist derselbe wie bei `Skill(quine-skills:<name>)` in `--allowedTools`. `Task` (Subagents) bleibt in `BASE_ALLOWED_TOOLS` gesperrt. Ob die CLI mehrere Slash-Aufrufe und `disable-model-invocation`-Skills so startet, ist ohne echten Modelllauf nicht belegt (`inbox/2026-12-15-skills-invoke-offene-punkte.md`). Anleitung: `docs/betrieb.md`, Abschnitt 3d.
 - **Skills des PR-Branches werden nicht geladen.** Warum diese Methode (mit der echten CLI 2.1.330 geprüft, `test/skills.test.ts`, Init-Meldung `skills`):
   - `--setting-sources project` lädt `.claude/skills` des Arbeitsbaums mit; das Weglassen von `project` würde die Skills ausblenden, schaltet aber auch das Projekt-Gedächtnis
     (`CLAUDE.md`/`AGENTS.md`) ab ("project memory is off") und kam deshalb nicht in Frage.

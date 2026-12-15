@@ -5,7 +5,9 @@ import type { Id, Logger, Project, ScmProvider, Task } from "@quine/plugin-sdk";
 import type { CiRepair, ConflictFix } from "./ci-repair.js";
 import { headKey, latestRuns } from "./ci-repair.js";
 import type { PullRequestRef, ScmEntry } from "./pull-requests.js";
-import { REGISTRY, type ChoiceSettingDef, type IntSettingDef, type SettingsService } from "./settings.js";
+import type { ReviewAgent } from "./review-agent.js";
+import type { ReviewFeedbackIntake } from "./review-feedback.js";
+import { REGISTRY, type BoolSettingDef, type ChoiceSettingDef, type IntSettingDef, type SettingsService } from "./settings.js";
 import { neutralize, withMarker } from "./ticket-comment.js";
 import { shouldUpdate, type UpdateBranchMode } from "./stale.js";
 
@@ -37,6 +39,7 @@ type Freshness = { commitsBehindBase(repoUrl: string, number: number): Promise<{
 const hasStaleness = (scm: ScmProvider): scm is ScmProvider & StalenessProvider => typeof (scm as Partial<StalenessProvider>).staleness === "function";
 const hasFreshness = (scm: ScmProvider): scm is ScmProvider & Freshness => typeof (scm as Partial<Freshness>).commitsBehindBase === "function";
 
+const REVIEW_FIRST_DEF = REGISTRY.find((e): e is BoolSettingDef => e.key === "fix.reviewFirst" && e.type === "bool");
 const WAIT_DEF = REGISTRY.find((e): e is IntSettingDef => e.key === "ci.noChecksWaitMinutes" && e.type === "int");
 
 const taskSchema = z.object({
@@ -74,7 +77,9 @@ export type StaleResult =
   /** Nachgezogen, aber für den neuen Kopf erscheinen nach der Frist keine Checks; Hinweis geschrieben, kein Warten mehr */
   | { kind: "no-checks"; headSha: string }
   /** Veraltet und der PR hat Konflikte: `Conflicts` löst sie (kein zweiter Job hier) */
-  | { kind: "conflict"; headSha: string; behindBy: number };
+  | { kind: "conflict"; headSha: string; behindBy: number }
+  /** Veraltet, aber `fix.reviewFirst` ist an und ein wichtiger Befund (den ein Lauf bearbeiten würde; sonst Rückfall: kein Warten), eine beschlossene Nachbesserung oder ein /quine-Auftrag ist offen: erst das, dann main (`note`: Hinweis bei erreichter Grenze) */
+  | { kind: "review-first"; headSha: string; behindBy: number; note: string };
 
 /** Zustand für die Ansicht: Nachziehen läuft, der neue Kopf wartet auf die CI, oder das Nachziehen blieb ohne Push */
 export type StaleState = "updating" | "waiting-ci" | "update-failed";
@@ -89,6 +94,10 @@ export interface StaleBranchDeps {
 }
 
 export class StaleBranch {
+  /** Offene Review-Befunde (`fix.reviewFirst`); ohne: kein Warten auf Befunde */
+  private review: Pick<ReviewAgent, "blockingFindings" | "unaddressedNote"> | undefined;
+  /** Offene /quine-Aufträge (`fix.reviewFirst`); ohne: kein Warten auf Aufträge */
+  private orders: Pick<ReviewFeedbackIntake, "pendingOrders"> | undefined;
   private state: State | undefined;
   private loading: Promise<State> | undefined;
   private chain: Promise<unknown> = Promise.resolve();
@@ -97,6 +106,15 @@ export class StaleBranch {
 
   constructor(private readonly deps: StaleBranchDeps) {
     this.file = join(deps.dataDir, "stale-branch.json");
+  }
+
+  /** `ReviewAgent` entsteht nach diesem Objekt (kein Zyklus). */
+  setReview(review: Pick<ReviewAgent, "blockingFindings" | "unaddressedNote"> | undefined): void {
+    this.review = review;
+  }
+
+  setOrders(orders: Pick<ReviewFeedbackIntake, "pendingOrders"> | undefined): void {
+    this.orders = orders;
   }
 
   mode(projectId: Id): UpdateBranchMode {
@@ -150,7 +168,11 @@ export class StaleBranch {
       if (own.from === headSha) await this.setPhase(sk, "failed");
       return { kind: "tried", headSha, behindBy };
     }
-    if (state?.pendingFix !== undefined) return { kind: "busy", headSha, behindBy };
+    const reviewFirst = this.reviewFirstOn(project.id);
+    if (state?.pendingFix !== undefined) {
+      if (reviewFirst) return { kind: "review-first", headSha, behindBy, note: "" };
+      return { kind: "busy", headSha, behindBy };
+    }
     // Konflikt: `Conflicts` löst ihn (ein Job je Kopf), hier kein zweiter Job
     if (mergeable === false) {
       await this.clearWaiting(sk);
@@ -158,6 +180,15 @@ export class StaleBranch {
     }
     const max = MAX_RUNS_DEF ? this.deps.settings.resolve(MAX_RUNS_DEF, project.id).value : 6;
     const runs = state?.fixRuns ?? 0;
+    // `fix.reviewFirst`: erst offene /quine-Aufträge und wichtige Befunde, dann main
+    if (reviewFirst && this.orders && (await this.orders.pendingOrders(task.id)) > 0) return { kind: "review-first", headSha, behindBy, note: "" };
+    if (reviewFirst && this.review) {
+      const open = await this.review.blockingFindings(task.id, project.id);
+      if (open.length > 0) {
+        const note = runs >= max ? await this.review.unaddressedNote(task.id, project.id) : "";
+        return { kind: "review-first", headSha, behindBy, note };
+      }
+    }
     if (runs >= max) return { kind: "limit", headSha, behindBy };
     const fix: ConflictFix = { kind: "conflict", ...(repoId === undefined ? {} : { repoId }), attempt: runs + 1, headSha, base: entry.defaultBase };
     // Erst die Merker, dann die Umstellung nach `queued`.
@@ -170,11 +201,16 @@ export class StaleBranch {
     await this.deps.ci.updateTask(task.id, (t) => {
       t.conflictHeads[headKey(headSha, repoId)] = "requested";
       t.fixRuns += 1;
+      t.runsByKind.conflict += 1;
       t.pendingFix = fix;
     });
     this.deps.log.info("Pull Request veraltet, main wird nachgezogen", { taskId: task.id, hinter: behindBy, commit: headSha.slice(0, 12) });
     await this.deps.ci.queueFix(task.id, fix);
     return { kind: "updating", headSha, behindBy };
+  }
+
+  private reviewFirstOn(projectId: Id): boolean {
+    return REVIEW_FIRST_DEF !== undefined && this.deps.settings.resolve(REVIEW_FIRST_DEF, projectId).value === true;
   }
 
   /**

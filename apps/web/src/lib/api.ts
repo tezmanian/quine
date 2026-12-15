@@ -27,6 +27,7 @@ import type {
   ChangesView,
   ClarificationView,
   CockpitView,
+  EvidenceView,
   FlakyTestEntry,
   FollowUpView,
   LearningOverview,
@@ -48,6 +49,8 @@ import type {
   ProjectRoleName,
   ProjectSettingsView,
   ProjectUsageView,
+  ProposalView,
+  ProposalsOverview,
   ProviderInfo,
   QueueView,
   ReviewStatsOverview,
@@ -405,6 +408,12 @@ export async function getFollowUp(taskId: string): Promise<FollowUpView | undefi
 export const followUpAction = (taskId: string, action: "create" | "dismiss"): Promise<FollowUpView> =>
   serverFetch(`/api/tasks/${enc(taskId)}/follow-up/${action}`, { method: "POST", body: {} });
 
+/** Analyse-Lauf (Entscheidung 0043, Baustein C): Vorschlagsliste, Start von Hand, Bestätigen/Verwerfen */
+export const getProposals = (projectId: string): Promise<ProposalsOverview> => serverFetch(`/api/projects/${enc(projectId)}/proposals`);
+export const startAnalysis = (projectId: string): Promise<{ requestedAt: string }> => serverFetch(`/api/projects/${enc(projectId)}/analyze`, { method: "POST", body: {} });
+export const decideProposal = (projectId: string, proposalId: string, action: "confirm" | "dismiss"): Promise<ProposalView> =>
+  serverFetch(`/api/projects/${enc(projectId)}/proposals/${enc(proposalId)}/${action}`, { method: "POST", body: {} });
+
 /** Weitere Repos eines Projekts (Entscheidung 0039); nur Admin */
 export const getProjectRepos = (id: string): Promise<ProjectRepos> => serverFetch(`/api/projects/${enc(id)}/repos`);
 export const saveProjectRepos = (id: string, repos: ProjectRepo[]): Promise<ProjectRepos> => serverFetch(`/api/projects/${enc(id)}/repos`, { method: "PUT", body: { repos } });
@@ -413,3 +422,21 @@ export const checkProjectRepos = (id: string, repoId?: string): Promise<{ projec
   serverFetch(`/api/projects/${enc(id)}/repos/check`, { method: "POST", body: repoId === undefined ? {} : { id: repoId } });
 /** Verbindungstest eines Plugins (Gitea, GitLab): nur der Name geht an den Server, nie Adresse oder Token */
 export const checkPlugin = (name: string): Promise<PluginCheckResult> => serverFetch(`/api/plugins/${name.split("/").map(encodeURIComponent).join("/")}/check`, { method: "POST", body: {} });
+
+/**
+ * Zitierte Nachweise eines Plans (`GET /api/evidence/:id`, Entscheidung 0043 B): je ID der Nachweis, `null` wenn er fehlt (404) oder zu einem
+ * anderen Projekt gehört. Ein Fehler beim Laden darf die Seite nicht verhindern (dann `null`).
+ */
+export async function getPlanEvidence(projectId: string, ids: readonly string[]): Promise<Record<string, EvidenceView | null>> {
+  const entries = await Promise.all(
+    [...new Set(ids)].slice(0, 50).map(async (id): Promise<[string, EvidenceView | null]> => {
+      try {
+        const view = await serverFetch<EvidenceView>(`/api/evidence/${enc(id)}`);
+        return [id, view.projectId === projectId ? view : null];
+      } catch {
+        return [id, null];
+      }
+    }),
+  );
+  return Object.fromEntries(entries);
+}

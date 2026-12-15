@@ -207,3 +207,156 @@ describe("StaleBranch", () => {
     expect(c.h.scm.calls.filter((x) => x["method"] === "mergePullRequest")).toHaveLength(0);
   });
 });
+
+describe("StaleBranch: sauberer Aktualisierungslauf (fix.freeCleanMerges)", () => {
+  const runCleanUpdate = async (c: Awaited<ReturnType<typeof ready>>, commit: string, clean: boolean) => {
+    c.h.scm.behind![c.pr] = 1;
+    c.h.scm.mainFiles![c.pr] = ["src/a.ts"];
+    await poll(c.h);
+    const claim = await c.h.claim({ kinds: ["build"] });
+    expect(claim?.fix).toMatchObject({ kind: "conflict" });
+    const r = await c.h.worker(`/jobs/${claim?.job.id}/complete`, { lockToken: claim?.job.lockToken, result: { ...pushResult(c.t.id, { push: { branch: `quine/${c.t.id}`, commit } }), ...(clean ? { mergedClean: true } : {}) } });
+    expect(r.status).toBe(200);
+    c.h.scm.behind![c.pr] = 0;
+  };
+
+  it("an: der saubere Lauf wird erstattet, Zähler je Art zählt zurück", async () => {
+    const c = await ready({ "fix.freeCleanMerges": true });
+    await runCleanUpdate(c, SHA2, true);
+    expect(await c.h.quine.ci.taskState(c.t.id)).toMatchObject({ fixRuns: 0, runsByKind: { conflict: 0 } });
+  });
+
+  it("aus (Standard): derselbe Lauf zählt wie bisher", async () => {
+    const c = await ready();
+    await runCleanUpdate(c, SHA2, true);
+    expect(await c.h.quine.ci.taskState(c.t.id)).toMatchObject({ fixRuns: 1, runsByKind: { conflict: 1 } });
+  });
+
+  it("an, aber ohne mergedClean (echte Auflösung): zählt weiter", async () => {
+    const c = await ready({ "fix.freeCleanMerges": true });
+    await runCleanUpdate(c, SHA2, false);
+    expect(await c.h.quine.ci.taskState(c.t.id)).toMatchObject({ fixRuns: 1 });
+  });
+});
+
+describe("StaleBranch: fix.reviewFirst (erst Befunde, dann main)", () => {
+  const finding = { severity: "important" as const, file: "src/a.ts", line: 3, reason: "Test fehlt", scope: "plan" as const };
+  const stale = (c: Awaited<ReturnType<typeof ready>>) => {
+    c.h.scm.behind![c.pr] = 1;
+    c.h.scm.mainFiles![c.pr] = ["src/a.ts"];
+  };
+  const withOpen = async (over: Record<string, unknown> = {}) => {
+    const c = await ready({ "fix.reviewFirst": true, ...over });
+    await c.h.quine.reviewAgent.complete({ runId: "r1", taskId: c.t.id, commit: SHA1, result: { findings: [finding] } });
+    await set(c.h, c.p.id, { "review.agent": "fix" });
+    return c;
+  };
+  const evaluate = async (c: Awaited<ReturnType<typeof ready>>, mergeable?: boolean, repoId?: string) => {
+    const project = (await c.h.quine.uow.read.projects.get(c.p.id))!;
+    const task = (await c.h.quine.uow.read.tasks.get(c.t.id))!;
+    const scm = { staleness: async () => ({ headSha: SHA1, behindBy: 1, prFiles: ["src/a.ts"], mainFiles: ["src/a.ts"] }) };
+    const entry = { name: "fake", scm, network: [], defaultBase: "main" } as never;
+    return c.h.quine.staleBranch.evaluate(task, project, entry, { number: c.pr, url: "https://example.test/pr" }, mergeable, repoId);
+  };
+
+  it("an, veraltet, Befund offen: kein Lauf, Wartegrund", async () => {
+    const c = await withOpen();
+    stale(c);
+    expect(await evaluate(c)).toMatchObject({ kind: "review-first", note: "" });
+    await poll(c.h);
+    expect(await c.h.claim({ kinds: ["build"] })).toBeUndefined();
+    expect((await c.h.quine.ci.taskState(c.t.id))?.fixRuns ?? 0).toBe(0);
+  });
+
+  it("an, Befund danach erledigt (Review ohne Befunde): Aktualisierungs-Lauf", async () => {
+    const c = await withOpen();
+    stale(c);
+    await poll(c.h);
+    expect(await c.h.claim({ kinds: ["build"] })).toBeUndefined();
+    await c.h.quine.reviewAgent.complete({ runId: "r2", taskId: c.t.id, commit: SHA2, result: { findings: [] } });
+    await poll(c.h);
+    expect((await c.h.claim({ kinds: ["build"] }))?.fix).toMatchObject({ kind: "conflict" });
+  });
+
+  it("an, pendingFix gesetzt: kein zusätzlicher Lauf", async () => {
+    const c = await ready({ "fix.reviewFirst": true });
+    stale(c);
+    await c.h.quine.ci.updateTask(c.t.id, (t) => {
+      t.pendingFix = { kind: "ci", attempt: 1, headSha: SHA1, failures: [] } as never;
+    });
+    expect(await evaluate(c)).toMatchObject({ kind: "review-first" });
+    expect(await c.h.quine.ci.taskState(c.t.id)).toMatchObject({ fixRuns: 0 });
+  });
+
+  it("an, Gruppen-PR (Neben-Repo), Befund offen: kein Lauf, Wartegrund", async () => {
+    const c = await withOpen();
+    stale(c);
+    expect(await evaluate(c, undefined, "api")).toMatchObject({ kind: "review-first" });
+    expect((await c.h.quine.ci.taskState(c.t.id))?.fixRuns ?? 0).toBe(0);
+  });
+
+  it("aus: Lauf trotz offenem Befund wie bisher", async () => {
+    const c = await withOpen({ "fix.reviewFirst": false });
+    stale(c);
+    await poll(c.h);
+    expect((await c.h.claim({ kinds: ["build"] }))?.fix).toMatchObject({ kind: "conflict" });
+  });
+
+  it("Konflikt (mergeable false) mit offenem Befund: StaleBranch stellt nichts ein", async () => {
+    const c = await withOpen();
+    stale(c);
+    expect(await evaluate(c, false)).toMatchObject({ kind: "conflict" });
+    expect((await c.h.quine.ci.taskState(c.t.id))?.fixRuns ?? 0).toBe(0);
+  });
+
+  it("Obergrenze erreicht und Befund offen: kein Nachziehen, Hinweis im Wartegrund", async () => {
+    const c = await withOpen({ "fix.maxRuns": 0 });
+    stale(c);
+    const r = await evaluate(c);
+    expect(r).toMatchObject({ kind: "review-first" });
+    expect((r as { note: string }).note).toContain("keinem Lauf bearbeitet");
+  });
+
+  it("an, offener /quine-Auftrag ohne pendingFix: kein Lauf, nach Erledigung Lauf", async () => {
+    const c = await ready({ "fix.reviewFirst": true });
+    stale(c);
+    await c.h.quine.reviewFeedback.importState({ [c.t.id]: { handled: {}, pending: [{ id: "issue:1", author: "anna", text: "bitte ändern", createdAt: "2026-12-12T22:00:00Z" }] } });
+    expect(await c.h.quine.reviewFeedback.pendingOrders(c.t.id)).toBe(1);
+    expect(await evaluate(c)).toMatchObject({ kind: "review-first", note: "" });
+    expect((await c.h.quine.ci.taskState(c.t.id))?.fixRuns ?? 0).toBe(0);
+    c.h.quine.staleBranch.setOrders({ pendingOrders: async () => 0 });
+    expect(await evaluate(c)).toMatchObject({ kind: "updating" });
+  });
+
+  it("aus: offener /quine-Auftrag hält das Nachziehen nicht auf", async () => {
+    const c = await ready();
+    stale(c);
+    await c.h.quine.reviewFeedback.importState({ [c.t.id]: { handled: {}, pending: [{ id: "issue:1", author: "anna", text: "x", createdAt: "2026-12-12T22:00:00Z" }] } });
+    expect(await evaluate(c)).toMatchObject({ kind: "updating" });
+  });
+
+  it("an, Befund offen, aber review.agent = advise: kein dauerhaftes Blockieren", async () => {
+    const c = await withOpen();
+    await set(c.h, c.p.id, { "review.agent": "advise" });
+    stale(c);
+    expect(await evaluate(c)).toMatchObject({ kind: "updating" });
+  });
+
+  it("an, review.changes = auto: Befund außerhalb des Plans ⇒ Lauf, im Plan ⇒ Warten", async () => {
+    const beyond = await withOpen({ "review.changes": "auto" });
+    await beyond.h.quine.reviewAgent.complete({ runId: "r2", taskId: beyond.t.id, commit: SHA1, result: { findings: [{ ...finding, scope: "beyond" as const }] } });
+    stale(beyond);
+    expect(await evaluate(beyond)).toMatchObject({ kind: "updating" });
+    const plan = await withOpen({ "review.changes": "auto" });
+    stale(plan);
+    expect(await evaluate(plan)).toMatchObject({ kind: "review-first" });
+  });
+
+  it("an, Nachbesserungsrunden verbraucht: Rückfall, Lauf wie bei Konflikten", async () => {
+    const c = await withOpen();
+    stale(c);
+    expect(await evaluate(c)).toMatchObject({ kind: "review-first" });
+    await set(c.h, c.p.id, { "review.fixRounds": 0 });
+    expect(await evaluate(c)).toMatchObject({ kind: "updating" });
+  });
+});

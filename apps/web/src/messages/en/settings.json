@@ -65,6 +65,14 @@
       "label": "Package folders of the repo",
       "description": "Comma-separated patterns of package roots (e.g. apps/*, packages/*). Quine uses them to assign changed files and red CI runs to packages in order to spot foreign, flaky tests. A red run that cannot be assigned to a package counts as the PR's own."
     },
+    "ci_allowChanges": {
+      "label": "Allow changes to CI files",
+      "description": "Off (default): Quine does not commit the agent's changes to .github/workflows/**, .gitlab-ci.yml and .gitlab/ci/**. The worker resets the files to the state of the base and reports the change as a proposal in the pull request or as a comment on the ticket (“CI files withheld”); a human applies it. CI files that come unchanged from main block nothing; on a conflict in a CI file, main wins. On: CI files are committed like any other code. With “Off”, workers without this capability get no tasks of the project. Best leave out the token permission “Workflows”. Operator guide: keep GitHub secrets as environment secrets of an environment released only for main, no repo-wide secrets for workflows running on PR branches; keep GitLab variables as protected variables. Details: docs/betrieb.md, section 6g.",
+      "options": {
+        "off": "Off",
+        "on": "On"
+      }
+    },
     "scheduler_reserveForPrWork": {
       "label": "Slots reserved for PR follow-up work",
       "description": "Follow-up work on open pull requests (conflict, CI repair, review fixes, updating main, review) always goes before planning and new builds. In addition, this many slots of a worker stay free for it: planning and new builds only take a slot while that many remain free afterwards. Effective only with worker capacity of 2 or more and at most capacity minus 1; 0 turns the reserved slot off. The value of the task's project applies (project value before global value); occupancy comes from the worker's report (up to a minute old), so the slot is an approximation."
@@ -76,6 +84,14 @@
     "ci_noChecksWaitMinutes": {
       "label": "Wait for missing checks (minutes)",
       "description": "If no CI checks appear for a pull request's head commit after this period (e.g. because workflows are disabled or the PR has a conflict), Quine stops waiting for CI, re-evaluates and writes a note in the pull request once per commit."
+    },
+    "evidence_planner": {
+      "label": "Evidence in the planner prompt",
+      "description": "On: the planner receives shortened, redacted evidence of the project as data (never as instructions) and should cite it in plans with [E:<short-id>] and evidenceIds. Off (default): the planner sees no evidence. Citations in plans are checked regardless."
+    },
+    "evidence_screenshots": {
+      "label": "Store screenshots as evidence",
+      "description": "On: the worker may store PNG screenshots as evidence in the server's data folder (at most 5 MB per file, 200 MB per project). Screenshots are not redacted automatically and may show secrets Quine does not know. Off (default): screenshots are rejected; text evidence is always redacted."
     },
     "secrets_patterns": {
       "label": "Typical secret patterns in changes",
@@ -245,6 +261,10 @@
         "title": "Project knowledge",
         "description": "Quine collects rejections, review findings, change requests, CI causes and aborts of the project and proposes rules from them as a pull request for .quine/learnings.md (decision 0033, building block A). Approved rules go into the prompts as data; they never override fixed rules."
       },
+      "analyzer": {
+        "title": "Analysis (proposals)",
+        "description": "An analyzer plugin reads the repo and proposes tasks with evidence (decision 0043, building block C). Default: off. Clean-room mode only (descriptions, no code snippets). The run only starts by hand; a proposal becomes a task only when a human confirms it."
+      },
       "mcp": {
         "title": "MCP access",
         "description": "Access for MCP clients (e.g. a connector in Claude) at /mcp, only with a personal API token (decision 0032). Default: off."
@@ -377,7 +397,15 @@
     },
     "fix_maxRuns": {
       "label": "Follow-up fixes per task",
-      "description": "Upper limit for all automatic follow-up fixes in a task's pull request combined (merge conflicts; requests via /quine comment do not count: they reset the counter and are not limited by this). When it is reached, Quine comments “please take a look” once and the task stays in review. Repairs of a red CI count too, but are only limited by “Repair attempts on red CI”. 0 turns off automatic follow-up fixes except the CI repair."
+      "description": "Upper limit for all automatic follow-up fixes in a task's pull request combined (merge conflicts; requests via /quine comment do not count: they reset the counter and are not limited by this). When it is reached, Quine comments “please take a look” once and the task stays in review. Repairs of a red CI count too, but are only limited by “Repair attempts on red CI”. 0 turns off automatic follow-up fixes except the CI repair. With “Conflict runs without conflicting parts do not count”, clean merges are refunded."
+    },
+    "fix_freeCleanMerges": {
+      "label": "Conflict runs without conflicting parts do not count",
+      "description": "On: a conflict run that merges the target branch into the PR branch without any conflicting parts (the agent had nothing to decide) does not count against “Follow-up fixes per task”. Real conflict resolutions still count. Off (default): every conflict run counts."
+    },
+    "fix_reviewFirst": {
+      "label": "Fix open review findings first",
+      "description": "On: if an important finding of the review agent is open, it is fixed before a conflict run (the conflict is resolved afterwards), main is merged into a stale pull request (`merge.updateBranch`) only afterwards (and after open /quine orders), and a CI repair run gets it as an additional task. If the limit is reached and a finding was never addressed by any run, the comment and the waiting reason say so. Off (default): conflict and CI runs ignore open findings as before."
     },
     "conflicts_autoResolve": {
       "label": "Resolve merge conflicts automatically",
@@ -481,6 +509,22 @@
       "label": "Collect artifacts",
       "description": "Glob patterns relative to the repo, one per line (at most 20; ** for any number of folders, * and ? within a name), e.g. apps/web/playwright-report/** or coverage/lcov-report/**. After the checks the worker collects matching files from the clone (at most 50 MB per run, no symlinks, never .git or .quine) and uploads them. Files containing known secret values are left out. Reports may still contain secrets Quine does not know about. Empty = off."
     },
+    "skills_planner_invoke": {
+      "label": "Invoke skills explicitly (planner)",
+      "description": "Skills the worker invokes explicitly for the planner role (/quine-skills:<name>, at the start of the prompt, in this order): a comma-separated list of skill names, at most 10; empty (default) = no invocation. Only skills that are allowed by skills.planner and exist on the default branch (or in the collection); the worker reports all others in the live log and skips them. Skills run non-interactively: no questions can be asked, the agent makes assumptions."
+    },
+    "skills_plan-critic_invoke": {
+      "label": "Invoke skills explicitly (plan-critic)",
+      "description": "Skills the worker invokes explicitly for the plan-critic role (/quine-skills:<name>, at the start of the prompt, in this order): a comma-separated list of skill names, at most 10; empty (default) = no invocation. Only skills that are allowed by skills.plan-critic and exist on the default branch (or in the collection); the worker reports all others in the live log and skips them. Skills run non-interactively: no questions can be asked, the agent makes assumptions."
+    },
+    "skills_implementer_invoke": {
+      "label": "Invoke skills explicitly (implementer)",
+      "description": "Skills the worker invokes explicitly for the implementer role (/quine-skills:<name>, at the start of the prompt, in this order): a comma-separated list of skill names, at most 10; empty (default) = no invocation. Only skills that are allowed by skills.implementer and exist on the default branch (or in the collection); the worker reports all others in the live log and skips them. Skills run non-interactively: no questions can be asked, the agent makes assumptions."
+    },
+    "skills_reviewer_invoke": {
+      "label": "Invoke skills explicitly (reviewer)",
+      "description": "Skills the worker invokes explicitly for the reviewer role (/quine-skills:<name>, at the start of the prompt, in this order): a comma-separated list of skill names, at most 10; empty (default) = no invocation. Only skills that are allowed by skills.reviewer and exist on the default branch (or in the collection); the worker reports all others in the live log and skips them. Skills run non-interactively: no questions can be asked, the agent makes assumptions."
+    },
     "skills_paths": {
       "label": "Skill folders in the repo",
       "description": "Folders in the repo where the worker looks for skills on the default branch (<folder>/<name>/SKILL.md): a comma-separated list of relative paths, at most 5, without `..`. With the same name the first folder wins; the worker reports it in the live log. Default: .claude/skills, .agents/skills. Skills from the PR branch never apply. Note: the claude-code agent plugin currently only provides skills from .claude/skills."
@@ -541,6 +585,14 @@
       "options": {
         "off": "Off",
         "suggest": "Suggest split"
+      }
+    },
+    "planning_split_closeParent": {
+      "label": "Close the parent ticket after the split",
+      "description": "Off (default): Quine never closes the parent ticket of a split. On (decision 0040): once all sub-tickets are merged or closed, Quine closes the parent ticket as completed and notes it in the ticket. If at least one sub-ticket was closed as “Not planned”, the parent ticket stays open and a human decides. Only sub-tickets the server created itself count.",
+      "options": {
+        "off": "Off",
+        "on": "On"
       }
     },
     "planning_split_maxChildren": {
@@ -607,6 +659,14 @@
         "high": "High"
       }
     },
+    "usage_splitSummary": {
+      "label": "Sub-ticket costs on the parent ticket",
+      "description": "Off (default): the parent ticket of a split only gets the cost of its own planning. On: once all sub-tickets are done, Quine posts one total in the parent ticket: planning of the parent plus, per sub-ticket, runs, tokens and estimated API price. If costs are missing, the total is marked as incomplete.",
+      "options": {
+        "off": "Off",
+        "on": "On"
+      }
+    },
     "usage_ticketSummary": {
       "label": "Cost summary in the ticket",
       "description": "On (default): when a task ends, Quine posts one comment in the ticket with runs, models, tokens and the estimated API price per stage. Off: no comment.",
@@ -639,6 +699,18 @@
     "learning_interval": {
       "label": "Interval between learning runs",
       "description": "At most one learning run per project in this interval (default 24 hours)."
+    },
+    "analyzer_enabled": {
+      "label": "Enable analysis",
+      "description": "On: In this project a human can start an analysis run. An agent reads the repo (read-only, without credentials) with the MCP server of the chosen analyzer plugin in clean-room mode and proposes tasks with evidence; tasks are never created automatically. Off (default): no analysis run."
+    },
+    "analyzer_maxProposals": {
+      "label": "Maximum proposals per run",
+      "description": "The server accepts no more proposals than this number from one run (the first ones count)."
+    },
+    "analyzer_provider": {
+      "label": "Analyzer plugin",
+      "description": "Name of the loaded plugin with the extension point analyzer. Empty (default): none, no analysis run."
     },
     "mcp_enabled": {
       "label": "Enable MCP access",

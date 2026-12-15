@@ -71,6 +71,7 @@ export type StringFormat =
   | "repo-path"
   | "schedule-windows"
   | "secret-name"
+  | "skill-invoke"
   | "skill-list"
   | "time-zone"
   | "worker-list";
@@ -87,6 +88,7 @@ export const FORMAT_VALIDATORS: Record<StringFormat, (value: string) => string |
   "repo-path": validateRepoPath,
   "schedule-windows": validateWindows,
   "secret-name": validateSecretName,
+  "skill-invoke": validateSkillInvoke,
   "skill-list": validateSkillList,
   "time-zone": (value) => (value === "" || isValidTimeZone(value) ? null : "keine gültige Zeitzone (IANA-Name, z. B. Europe/Berlin)"),
   "worker-list": validateWorkerList,
@@ -180,6 +182,12 @@ export const SECTIONS: readonly SettingsSectionDef[] = [
     title: "Projektwissen",
     description:
       "Quine sammelt Ablehnungen, Review-Befunde, Änderungswünsche, CI-Ursachen und Abbrüche des Projekts und schlägt daraus Regeln als Pull Request für .quine/learnings.md vor (Entscheidung 0033, Baustein A). Freigegebene Regeln gehen als Daten in die Prompts; sie heben feste Regeln nie auf.",
+  },
+  {
+    id: "analyzer",
+    title: "Analyse (Vorschläge)",
+    description:
+      "Ein Analyzer-Plugin liest das Repo und schlägt Aufgaben mit Nachweisen vor (Entscheidung 0043, Baustein C). Standard: aus. Nur Modus clean-room (Beschreibungen, keine Code-Ausschnitte). Der Lauf startet nur von Hand; aus einem Vorschlag wird erst durch Bestätigen eines Menschen eine Aufgabe.",
   },
   {
     id: "owners",
@@ -278,6 +286,26 @@ export function validateSkillList(value: string): string | null {
     if (part === "all" || part === "none") return "all und none gelten nur allein";
     if (!SKILL_NAME.test(skillRefOf(part).name)) return `Ungültiger Skill-Name: ${JSON.stringify(part.slice(0, 40))}`;
   }
+  return null;
+}
+
+/** Höchstzahl der Namen in `skills.<rolle>.invoke` */
+export const MAX_SKILL_INVOKE = 10;
+
+/**
+ * Form von `skills.<rolle>.invoke`: leer (kein Aufruf) oder eine Komma-Liste gültiger Skill-Namen (ohne `all`/`none`, ohne Präfix
+ * `quine:`/`repo:`, ohne Duplikate, höchstens 10 Namen). Liefert die Meldung oder `null`.
+ */
+export function validateSkillInvoke(value: string): string | null {
+  if (value.trim() === "") return null;
+  const parts = value.split(",").map((p) => p.trim());
+  if (parts.some((p) => p === "")) return "Die Liste darf keine leeren Einträge enthalten";
+  for (const part of parts) {
+    if (part === "all" || part === "none") return "all und none sind hier nicht erlaubt (nur Skill-Namen)";
+    if (!SKILL_NAME.test(part)) return `Ungültiger Skill-Name: ${JSON.stringify(part.slice(0, 40))}`;
+  }
+  if (new Set(parts).size !== parts.length) return "Ein Skill steht doppelt in der Liste";
+  if (parts.length > MAX_SKILL_INVOKE) return `Höchstens ${MAX_SKILL_INVOKE} Skills`;
   return null;
 }
 
@@ -970,6 +998,18 @@ export const REGISTRY: readonly SettingDef[] = [
     section: "ci",
     messages: { string: "ci.packageDirs muss ein Text sein", max: "ci.packageDirs darf höchstens 500 Zeichen lang sein" },
   }),
+  choiceSetting({
+    key: "ci.allowChanges",
+    scope: "project",
+    options: ["off", "on"],
+    optionLabels: { off: "Aus", on: "An" },
+    default: "off",
+    label: "Änderungen an CI-Dateien erlauben",
+    description:
+      "Aus (Standard): Quine committet keine Änderungen des Agenten an .github/workflows/**, .gitlab-ci.yml und .gitlab/ci/**. Der Worker stellt die Dateien auf den Stand der Basis zurück und meldet die Änderung als Vorschlag im Pull Request bzw. als Kommentar am Ticket („CI-Dateien zurückgehalten“); der Mensch übernimmt sie. Unverändert aus main kommende CI-Dateien blockieren nichts; bei einem Konflikt in einer CI-Datei gilt main. An: CI-Dateien werden wie anderer Code committet. Worker ohne diese Fähigkeit bekommen bei „Aus“ keine Aufgaben des Projekts. Das Token-Recht „Workflows“ am besten weglassen. Anleitung für Betreiber: GitHub-Secrets als Environment-Secrets eines Environments, das nur für main freigegeben ist, keine Repo-weiten Secrets für Workflows auf PR-Branches; GitLab-Variablen als Protected Variables. Details: docs/betrieb.md, Abschnitt 6g.",
+    section: "ci",
+    messages: { choice: "ci.allowChanges muss off oder on sein" },
+  }),
   intSetting({
     key: "fix.maxRuns",
     scope: "project",
@@ -978,11 +1018,31 @@ export const REGISTRY: readonly SettingDef[] = [
     default: 6,
     label: "Nachbesserungen je Aufgabe",
     description:
-      "Obergrenze aller automatischen Nachbesserungen im Pull Request einer Aufgabe zusammen (Merge-Konflikte; Aufträge per /quine-Kommentar zählen nicht mit: Sie setzen den Zähler zurück und werden von dieser Obergrenze nicht begrenzt). Ist sie erreicht, kommentiert Quine einmal „bitte ansehen“ und die Aufgabe bleibt in der Prüfung. Die Reparatur der roten CI zählt mit, wird aber nur von „Reparaturversuche bei roter CI“ begrenzt. 0 schaltet die automatischen Nachbesserungen außer der CI-Reparatur aus.",
+      "Obergrenze aller automatischen Nachbesserungen im Pull Request einer Aufgabe zusammen (Merge-Konflikte; Aufträge per /quine-Kommentar zählen nicht mit: Sie setzen den Zähler zurück und werden von dieser Obergrenze nicht begrenzt). Ist sie erreicht, kommentiert Quine einmal „bitte ansehen“ und die Aufgabe bleibt in der Prüfung. Die Reparatur der roten CI zählt mit, wird aber nur von „Reparaturversuche bei roter CI“ begrenzt. 0 schaltet die automatischen Nachbesserungen außer der CI-Reparatur aus. Mit „Konfliktläufe ohne Konfliktstellen zählen nicht“ werden saubere Merges erstattet.",
     unit: "count",
     section: "ci",
     zeroMeansOff: true,
     messages: { int: "fix.maxRuns muss eine ganze Zahl sein", min: "fix.maxRuns darf nicht negativ sein (0 = aus)", max: "fix.maxRuns darf höchstens 50 sein" },
+  }),
+  boolSetting({
+    key: "fix.freeCleanMerges",
+    scope: "project",
+    default: false,
+    label: "Konfliktläufe ohne Konfliktstellen zählen nicht",
+    description:
+      "An: Ein Konfliktlauf, der den Ziel-Branch ohne Konfliktstellen in den PR-Branch mergt (der Agent musste nichts entscheiden), zählt nicht gegen „Nachbesserungen je Aufgabe“. Echte Konfliktlösungen zählen weiter. Aus (Standard): jeder Konfliktlauf zählt.",
+    section: "ci",
+    messages: { bool: "fix.freeCleanMerges muss true oder false sein" },
+  }),
+  boolSetting({
+    key: "fix.reviewFirst",
+    scope: "project",
+    default: false,
+    label: "Offene Review-Befunde zuerst nachbessern",
+    description:
+      "An: Steht ein wichtiger Befund des Review-Agenten offen, wird er vor einem Konfliktlauf nachgebessert (danach wird der Konflikt gelöst), main wird bei einem veralteten Pull Request (`merge.updateBranch`) erst danach (und nach offenen /quine-Aufträgen) nachgezogen, und ein CI-Reparaturlauf bekommt ihn als zusätzlichen Auftrag. Ist die Obergrenze erreicht und ein Befund wurde von keinem Lauf bearbeitet, steht das im Kommentar und im Wartegrund. Aus (Standard): Konflikt- und CI-Läufe ignorieren offene Befunde wie bisher.",
+    section: "ci",
+    messages: { bool: "fix.reviewFirst muss true oder false sein" },
   }),
   boolSetting({
     key: "conflicts.autoResolve",
@@ -993,6 +1053,26 @@ export const REGISTRY: readonly SettingDef[] = [
       "An (Standard): Ist der Pull Request von Quine nicht mergebar, weil er Konflikte mit dem Ziel-Branch hat, führt Quine den Ziel-Branch per Merge in den PR-Branch ein; ein Agent löst dabei nur die Konfliktstellen. Gepusht wird ohne Force, mit genau einem Merge-Commit. Aus: Quine fasst Konflikte nicht an.",
     section: "ci",
     messages: { bool: "conflicts.autoResolve muss true oder false sein" },
+  }),
+  boolSetting({
+    key: "evidence.planner",
+    scope: "project",
+    default: false,
+    label: "Nachweise im Planer-Prompt",
+    description:
+      "An: Der Planer bekommt gekürzte, geschwärzte Nachweise des Projekts als Daten (nie als Anweisung) und soll sie in Plänen mit [E:<kurz-id>] und evidenceIds zitieren. Aus (Standard): Der Planer sieht keine Nachweise. Zitate in Plänen werden unabhängig davon geprüft.",
+    section: "security",
+    messages: { bool: "evidence.planner muss true oder false sein" },
+  }),
+  boolSetting({
+    key: "evidence.screenshots",
+    scope: "project",
+    default: false,
+    label: "Screenshots als Nachweis speichern",
+    description:
+      "An: Der Worker darf PNG-Screenshots als Nachweis im Datenordner des Servers ablegen (höchstens 5 MB je Datei, 200 MB je Projekt). Screenshots werden nicht automatisch geschwärzt und können Geheimnisse zeigen, die Quine nicht kennt. Aus (Standard): Screenshots werden abgelehnt; Text-Nachweise werden immer geschwärzt.",
+    section: "security",
+    messages: { bool: "evidence.screenshots muss true oder false sein" },
   }),
   choiceSetting({
     key: "secrets.patterns",
@@ -1250,6 +1330,54 @@ export const REGISTRY: readonly SettingDef[] = [
     messages: { string: "skills.plan-critic muss ein Text sein", max: "skills.plan-critic darf höchstens 1000 Zeichen lang sein" },
   }),
   stringSetting({
+    key: "skills.planner.invoke",
+    scope: "project",
+    default: "",
+    maxLength: MAX_SKILLS_LENGTH,
+    format: "skill-invoke",
+    label: "Skills ausdrücklich aufrufen (planner)",
+    description:
+      "Skills, die der Worker für die Rolle planner ausdrücklich aufruft (/quine-skills:<name>, am Anfang des Prompts, in dieser Reihenfolge): eine Komma-Liste von Skill-Namen, höchstens 10; leer (Standard) = kein Aufruf. Nur Skills, die nach skills.planner erlaubt sind und im Standard-Branch (bzw. in der Sammlung) liegen; alle anderen meldet der Worker im Live-Log und übergeht sie. Die Skills laufen nicht-interaktiv: Rückfragen sind nicht möglich, der Agent trifft Annahmen.",
+    section: "skills",
+    messages: { string: "skills.planner.invoke muss ein Text sein", max: "skills.planner.invoke darf höchstens 1000 Zeichen lang sein" },
+  }),
+  stringSetting({
+    key: "skills.plan-critic.invoke",
+    scope: "project",
+    default: "",
+    maxLength: MAX_SKILLS_LENGTH,
+    format: "skill-invoke",
+    label: "Skills ausdrücklich aufrufen (plan-critic)",
+    description:
+      "Skills, die der Worker für die Rolle plan-critic ausdrücklich aufruft (/quine-skills:<name>, am Anfang des Prompts, in dieser Reihenfolge): eine Komma-Liste von Skill-Namen, höchstens 10; leer (Standard) = kein Aufruf. Nur Skills, die nach skills.plan-critic erlaubt sind und im Standard-Branch (bzw. in der Sammlung) liegen; alle anderen meldet der Worker im Live-Log und übergeht sie. Die Skills laufen nicht-interaktiv: Rückfragen sind nicht möglich, der Agent trifft Annahmen.",
+    section: "skills",
+    messages: { string: "skills.plan-critic.invoke muss ein Text sein", max: "skills.plan-critic.invoke darf höchstens 1000 Zeichen lang sein" },
+  }),
+  stringSetting({
+    key: "skills.implementer.invoke",
+    scope: "project",
+    default: "",
+    maxLength: MAX_SKILLS_LENGTH,
+    format: "skill-invoke",
+    label: "Skills ausdrücklich aufrufen (implementer)",
+    description:
+      "Skills, die der Worker für die Rolle implementer ausdrücklich aufruft (/quine-skills:<name>, am Anfang des Prompts, in dieser Reihenfolge): eine Komma-Liste von Skill-Namen, höchstens 10; leer (Standard) = kein Aufruf. Nur Skills, die nach skills.implementer erlaubt sind und im Standard-Branch (bzw. in der Sammlung) liegen; alle anderen meldet der Worker im Live-Log und übergeht sie. Die Skills laufen nicht-interaktiv: Rückfragen sind nicht möglich, der Agent trifft Annahmen.",
+    section: "skills",
+    messages: { string: "skills.implementer.invoke muss ein Text sein", max: "skills.implementer.invoke darf höchstens 1000 Zeichen lang sein" },
+  }),
+  stringSetting({
+    key: "skills.reviewer.invoke",
+    scope: "project",
+    default: "",
+    maxLength: MAX_SKILLS_LENGTH,
+    format: "skill-invoke",
+    label: "Skills ausdrücklich aufrufen (reviewer)",
+    description:
+      "Skills, die der Worker für die Rolle reviewer ausdrücklich aufruft (/quine-skills:<name>, am Anfang des Prompts, in dieser Reihenfolge): eine Komma-Liste von Skill-Namen, höchstens 10; leer (Standard) = kein Aufruf. Nur Skills, die nach skills.reviewer erlaubt sind und im Standard-Branch (bzw. in der Sammlung) liegen; alle anderen meldet der Worker im Live-Log und übergeht sie. Die Skills laufen nicht-interaktiv: Rückfragen sind nicht möglich, der Agent trifft Annahmen.",
+    section: "skills",
+    messages: { string: "skills.reviewer.invoke muss ein Text sein", max: "skills.reviewer.invoke darf höchstens 1000 Zeichen lang sein" },
+  }),
+  stringSetting({
     key: "artifacts.paths",
     scope: "project",
     default: "",
@@ -1492,6 +1620,18 @@ export const REGISTRY: readonly SettingDef[] = [
     section: "planning",
     messages: { choice: "planning.split muss off oder suggest sein" },
   }),
+  choiceSetting({
+    key: "planning.split.closeParent",
+    scope: "project",
+    options: ["off", "on"],
+    optionLabels: { off: "Aus", on: "An" },
+    default: "off",
+    label: "Eltern-Ticket nach der Zerlegung schließen",
+    description:
+      "Aus (Standard): Quine schließt das Eltern-Ticket einer Zerlegung nie. An (Entscheidung 0040): Sind alle Teil-Tickets gemergt oder geschlossen, schließt Quine das Eltern-Ticket als erledigt und vermerkt das im Ticket. Ist mindestens ein Teil-Ticket als „Not planned“ geschlossen, bleibt das Eltern-Ticket offen und ein Mensch entscheidet. Maßgeblich sind nur die Teil-Tickets, die der Server selbst angelegt hat.",
+    section: "planning",
+    messages: { choice: "planning.split.closeParent muss on oder off sein" },
+  }),
   intSetting({
     key: "planning.split.maxChildren",
     scope: "project",
@@ -1599,6 +1739,18 @@ export const REGISTRY: readonly SettingDef[] = [
     messages: { int: "review.testTimeoutMinutes muss eine ganze Zahl (Minuten) sein", min: "review.testTimeoutMinutes muss mindestens 1 sein", max: "review.testTimeoutMinutes darf höchstens 120 sein" },
   }),
   choiceSetting({
+    key: "usage.splitSummary",
+    scope: "project",
+    options: ["off", "on"],
+    optionLabels: { off: "Aus", on: "An" },
+    default: "off",
+    label: "Kosten der Teil-Tickets am Eltern-Ticket",
+    description:
+      "Aus (Standard): Das Eltern-Ticket einer Zerlegung bekommt nur die Kosten seiner eigenen Planung. An: Sind alle Teil-Tickets erledigt, schreibt Quine einmal eine Summe ins Eltern-Ticket: Planung des Eltern-Tickets plus je Teil-Ticket Läufe, Tokens und geschätzter API-Preis. Fehlen Kosten, ist die Summe als unvollständig gekennzeichnet.",
+    section: "usage",
+    messages: { choice: "usage.splitSummary muss on oder off sein" },
+  }),
+  choiceSetting({
     key: "usage.ticketSummary",
     scope: "project",
     options: ["on", "off"],
@@ -1620,6 +1772,37 @@ export const REGISTRY: readonly SettingDef[] = [
       "An: Quine setzt den nativen Status des Tickets passend zur Aufgabe (Todo bei Planung und Freigabe, In progress beim Bau und bei Reparaturen, In review bei offenem Pull Request, Done nach dem Merge), nur vorwärts und nie, wenn ein Mensch das Ticket schon auf Done, Not planned oder Duplicate gesetzt hat. Abgelehnte und abgebrochene Aufgaben ändern den Status nicht. Fehlt die Funktion im Repo, bleibt es still aus. Aus (Standard): Quine fasst den Status nicht an.",
     section: "tickets",
     messages: { choice: "tickets.syncStatus muss on oder off sein" },
+  }),
+  boolSetting({
+    key: "analyzer.enabled",
+    scope: "project",
+    default: false,
+    label: "Analyse einschalten",
+    description:
+      "An: In diesem Projekt kann ein Mensch einen Analyse-Lauf starten. Ein Agent liest das Repo (nur lesend, ohne Zugangsdaten) mit dem MCP-Server des gewählten Analyzer-Plugins im Modus clean-room und schlägt Aufgaben mit Nachweisen vor; es entstehen nie automatisch Aufgaben. Aus (Standard): kein Analyse-Lauf.",
+    section: "analyzer",
+    messages: { bool: "analyzer.enabled muss true oder false sein" },
+  }),
+  intSetting({
+    key: "analyzer.maxProposals",
+    scope: "project",
+    min: 1,
+    max: 50,
+    default: 10,
+    label: "Höchstzahl der Vorschläge je Lauf",
+    description: "Mehr Vorschläge als diese Zahl nimmt der Server aus einem Lauf nicht an (die ersten zählen).",
+    unit: "count",
+    section: "analyzer",
+    messages: { int: "analyzer.maxProposals muss eine ganze Zahl sein", min: "analyzer.maxProposals muss mindestens 1 sein", max: "analyzer.maxProposals darf höchstens 50 sein" },
+  }),
+  stringSetting({
+    key: "analyzer.provider",
+    scope: "project",
+    default: "",
+    maxLength: 100,
+    label: "Analyzer-Plugin",
+    description: "Name des geladenen Plugins mit dem Erweiterungspunkt analyzer. Leer (Standard): keins, kein Analyse-Lauf.",
+    section: "analyzer",
   }),
   choiceSetting({
     key: "learning.mode",

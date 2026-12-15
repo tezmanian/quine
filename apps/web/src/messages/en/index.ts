@@ -1,5 +1,6 @@
 import access from "./access.json";
 import agents from "./agents.json";
+import analyzer from "./analyzer.json";
 import audit from "./audit.json";
 import autoMerge from "./autoMerge.json";
 import board from "./board.json";
@@ -21,6 +22,7 @@ import queue from "./queue.json";
 import repos from "./repos.json";
 import settings from "./settings.json";
 import skills from "./skills.json";
+import split from "./split.json";
 import system from "./system.json";
 import systemPause from "./systemPause.json";
 import task from "./task.json";
@@ -33,6 +35,7 @@ import { mergeAreas } from "../../i18n/merge";
 export const AREAS = {
   access,
   agents,
+  analyzer,
   audit,
   autoMerge,
   board,
@@ -54,6 +57,7 @@ export const AREAS = {
   repos,
   settings,
   skills,
+  split,
   system,
   systemPause,
   task,

@@ -36,6 +36,23 @@
         "same": "unchanged",
         "added": "added",
         "removed": "removed"
+      },
+      "evidence": {
+        "title": "Cited evidence",
+        "confidence": "Confidence {percent}%",
+        "download": "Download file",
+        "deleted": "deleted",
+        "unknown": "unknown",
+        "deletedHint": "The evidence was deleted; content and file are no longer available.",
+        "limits": "Limits: {limits}",
+        "kind": {
+          "snippet": "Snippet",
+          "run": "Run",
+          "test": "Test",
+          "screenshot": "Screenshot",
+          "note": "Note",
+          "legacy": "Legacy"
+        }
       }
     },
     "controls": {
@@ -199,6 +216,9 @@
       "doneFailed": "Failed"
     },
     "liveLog": {
+      "ciHeldFiles": "Files: {files}",
+      "ciHeldHint": "The proposal is in the pull request text or as a comment on the ticket; a human applies it.",
+      "ciHeldTitle": "CI files withheld",
       "attempt": "Attempt {n} · {time}",
       "checksLine": "{time} Check before push: {text}",
       "checks": "Check before push: {text}",

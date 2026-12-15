@@ -56,7 +56,42 @@ export interface OwnerArea {
   owners: OwnerRef[];
 }
 
+/** Fortschritt der Teil-Tickets einer Zerlegung (Entscheidung 0040); `problem` (abgebrochen/abgelehnt/fehlgeschlagen) zählt zu `open` */
+export interface SplitProgress {
+  total: number;
+  done: number;
+  active: number;
+  open: number;
+  problem: number;
+}
+
+/** Freigegebene Zerlegung („zerlegt“): Teile mit Status der zugehörigen Aufgabe (fehlt, solange das Teil-Ticket nicht übernommen ist) */
+export interface SplitView {
+  planId: string;
+  approvedBy: string;
+  approvedAt: string;
+  parts: { index: number; title: string; dependsOn: number[]; externalId?: string; url?: string; taskId?: string; status?: string }[];
+  progress: SplitProgress;
+  /** alle Teil-Tickets angelegt, verknüpft und die Liste kommentiert */
+  complete: boolean;
+  error?: string;
+}
+
+/** Zerlegung zur Freigabe (nur Einzelansicht, solange der Plan nicht entschieden ist). Texte sind Fremdtext des Planers: nur als Text anzeigen. */
+export interface PendingSplit {
+  planId: string;
+  reason: string;
+  sharedContext?: string;
+  parts: { index: number; title: string; goal: string; scope: string; acceptance: string; files: string[]; dependsOn: number[]; kind?: string }[];
+}
+
 export type TaskView = Task & {
+  /** „zerlegt“ (Entscheidung 0040): der freigegebene Plan ist eine Zerlegung; fehlt sonst und bei älteren Servern */
+  split?: SplitView;
+  /** Zerlegung zur Freigabe (nur Einzelansicht); fehlt sonst und bei älteren Servern */
+  pendingSplit?: PendingSplit;
+  /** Die Aufgabe ist ein Teil-Ticket einer Zerlegung: Eltern-Ticket (`externalId`) und Nummer */
+  splitChild?: { parent: string; index: number };
   /** Zuständige je betroffenem Bereich (CODEOWNERS); fehlt bei `owners.mode` = off und bei älteren Servern */
   owners?: OwnerArea[];
   /** `ignorable`: Der Blocker ist abgebrochen, abgelehnt oder fehlgeschlagen und darf ignoriert werden (Entscheidung 0028); fehlt bei älteren Servern */
@@ -382,6 +417,7 @@ export interface StringSettingDef extends SettingDefBase {
     | "repo-path"
     | "schedule-windows"
     | "secret-name"
+    | "skill-invoke"
     | "skill-list"
     | "time-zone"
     | "worker-list";
@@ -617,8 +653,10 @@ export interface MemberHistoryEntry {
 
 /** Aktionen der Oberfläche; die Namen kommen vom Server (`UI_ACTIONS` in `apps/server/src/roles.ts`). */
 export type UiActionName =
+  | "analyzeProject"
   | "createTask"
   | "decidePlan"
+  | "decideProposal"
   | "ignoreDependency"
   | "answerQuestions"
   | "cancelTask"
@@ -1294,3 +1332,44 @@ export const CONNECTION_TEST_PLUGINS: readonly string[] = [
   "@quine/plugin-tracker-gitea-issues",
   "@quine/plugin-tracker-gitlab-issues",
 ];
+
+/** Ein Vorschlag des Analyse-Laufs (Entscheidung 0043, Baustein C); Titel und Text sind Fremdtext: nur als Text anzeigen */
+export interface ProposalView {
+  id: string;
+  runId: string;
+  title: string;
+  body: string;
+  priority: number;
+  /** Volle IDs der Nachweise */
+  evidenceIds: string[];
+  status: "proposed" | "confirmed" | "dismissed";
+  /** Nur bei `confirmed`: die angelegte Aufgabe */
+  taskId?: string;
+  createdAt: string;
+  decidedAt?: string;
+}
+
+/** `GET /api/projects/:id/proposals`: Einstellung, laufender Lauf (nur Modus clean-room), Vorschläge und die zitierten Nachweise */
+export interface ProposalsOverview {
+  enabled: boolean;
+  running: boolean;
+  mode: "clean-room";
+  proposals: ProposalView[];
+  evidence: EvidenceView[];
+}
+
+/** Ein Nachweis (`GET /api/evidence/:id`, Entscheidung 0043); Texte sind Fremdtext: nur als Text anzeigen */
+export interface EvidenceView {
+  id: string;
+  projectId: string;
+  claim: string;
+  confidence: number;
+  coverage: string;
+  limits: string;
+  createdAt: string;
+  kind: "snippet" | "run" | "test" | "screenshot" | "note" | "legacy";
+  /** `true`: gelöscht (Löschmarker; Inhalt und Datei sind weg) */
+  deleted: boolean;
+  ref?: Record<string, unknown> & { file?: { name: string; sha256: string; bytes: number } };
+  legacySource?: string;
+}

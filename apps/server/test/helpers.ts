@@ -38,6 +38,8 @@ export interface FakeScmState {
   noRerun?: boolean;
   noCommitRerun?: boolean;
   commitRerunError?: string;
+  /** Rückgabe von `rerunCommitChecks` (Zahl neu gestarteter Läufe); ohne Wert wie ein älterer Plugin-Stand */
+  commitRerunCount?: number;
   onCommitRerun?: (sha: string) => void;
   checks?: Record<number, { headSha: string; runs: CheckRun[] }>;
   logs?: Record<string, string>;
@@ -298,7 +300,8 @@ export interface Harness {
   // ---- Abkürzungen
   project(over?: Record<string, unknown>): Promise<Project>;
   task(projectId: string, over?: Record<string, unknown>): Promise<TaskView>;
-  claim(body?: Record<string, unknown>): Promise<ClaimResult | undefined>;
+  /** `POST /worker/claim`; `capabilities` ist der Header `x-quine-capabilities` (Standard `ci-hold`, `null` = wie ein älterer Worker, Entscheidung 0045) */
+  claim(body?: Record<string, unknown>, capabilities?: string | null): Promise<ClaimResult | undefined>;
   /** Plan-Job abholen und mit einem Plan abschließen: Aufgabe steht danach in `awaiting-approval` (bzw. `queued` im Autopilot). */
   planned(taskId: string): Promise<{ plan?: Plan; claim: ClaimResult }>;
   /** Wie `planned`, dazu Freigabe (und Start in `suggest`): Aufgabe steht in `queued`. */
@@ -434,7 +437,7 @@ export async function setup(options: SetupOptions = {}): Promise<Harness> {
     api: (method, path, body) =>
       request(method, path, body, quine.config.uiToken === undefined ? {} : { authorization: `Bearer ${quine.config.uiToken}` }),
     worker: (path, body, token = TOKEN) =>
-      request("POST", `/worker${path}`, body, token === null ? {} : { authorization: `Bearer ${token}` }),
+      request("POST", `/worker${path}`, body, { ...(token === null ? {} : { authorization: `Bearer ${token}` }), ...(path === "/claim" ? { "x-quine-capabilities": "ci-hold" } : {}) }),
     sendEvents: (claim, body, over = {}) => {
       const headers: Record<string, string> = {};
       const token = over.token === undefined ? TOKEN : over.token;
@@ -460,8 +463,8 @@ export async function setup(options: SetupOptions = {}): Promise<Harness> {
       if (r.status !== 201) throw new Error(`Aufgabe anlegen: ${r.status} ${JSON.stringify(r.json)}`);
       return r.json;
     },
-    async claim(body = {}) {
-      const r = await h.worker<ClaimResult>("/claim", body);
+    async claim(body = {}, capabilities = "ci-hold") {
+      const r = await request<ClaimResult>("POST", "/worker/claim", body, { authorization: `Bearer ${TOKEN}`, ...(capabilities === null ? {} : { "x-quine-capabilities": capabilities }) });
       if (r.status === 204) return undefined;
       if (r.status !== 200) throw new Error(`claim: ${r.status} ${JSON.stringify(r.json)}`);
       return r.json;

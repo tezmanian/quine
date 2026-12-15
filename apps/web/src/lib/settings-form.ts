@@ -56,6 +56,7 @@ export interface StringField extends FieldBase {
     | "repo-path"
     | "schedule-windows"
     | "secret-name"
+    | "skill-invoke"
     | "skill-list"
     | "time-zone"
     | "worker-list";

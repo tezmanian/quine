@@ -289,11 +289,12 @@ test("Worker: Panel in der Seitenleiste per Klick und Tastatur, Escape schließt
   // ---- Seite /workers: derselbe Job samt Link
   await expect(page.getByRole("heading", { name: "Worker" })).toBeVisible();
   await expect(page.getByTestId("workers-list")).toContainText("worker-e2e-fake");
-  await expect(page.getByTestId("workers-list").getByRole("link", { name: new RegExp(title) })).toBeVisible();
+  // Nur die Zeile des Fake-Workers prüfen: Der echte Worker kann dieselbe Aufgabe ebenfalls melden (zwei Links in der Liste).
+  const row = page.getByTestId("worker-worker-e2e-fake");
+  await expect(row.getByRole("link", { name: new RegExp(title) })).toBeVisible();
   await expect(page.getByRole("navigation", { name: "Hauptmenü" }).getByRole("link", { name: "Einstellungen" })).toHaveAttribute("aria-current", "page");
 
   // ---- Kapazität je Worker: Feld „Gleichzeitige Jobs“ mit Quelle, speichern, zurücksetzen
-  const row = page.getByTestId("worker-worker-e2e-fake");
   await expect(row.getByTestId("worker-concurrency-effective")).toContainText("Wirksam: 1 (Standard)");
   await expect(row.getByTestId("worker-random-id")).toHaveCount(0); // feste Kennung: kein Hinweis
   await row.getByLabel("Gleichzeitige Jobs").fill("3");

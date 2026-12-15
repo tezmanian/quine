@@ -106,6 +106,7 @@ export default function factory(ctx) {
         state.calls.push({ method: "rerunCommitChecks", repoUrl, sha });
         if (state.commitRerunError) throw new Error(state.commitRerunError);
         state.onCommitRerun?.(sha);
+        return state.commitRerunCount;
       };
     }
     // Kopf des Standard-Branches (noch nicht im SDK): `mainHead` (SHA, Standard 40 × a); `noMainHead` lässt die Methode weg, `mainHeadError` stellt einen Fehler ein

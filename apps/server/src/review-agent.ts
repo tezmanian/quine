@@ -7,7 +7,7 @@ import type { LearningEvents } from "./learning-events.js";
 import type { ReviewOutcome, ReviewStats } from "./review-stats.js";
 import type { RunAgentStore } from "./agent-options.js";
 import { limitText, MAX_REVIEW_TEXT } from "./quine-commands.js";
-import type { ChoiceSettingDef, IntSettingDef, SettingsService } from "./settings.js";
+import type { BoolSettingDef, ChoiceSettingDef, IntSettingDef, SettingsService } from "./settings.js";
 import { REGISTRY } from "./settings.js";
 import type { Id, Logger, Project, Task } from "@quine/plugin-sdk";
 import { ApiError } from "./errors.js";
@@ -116,6 +116,8 @@ const taskStateSchema = z.object({
   /** Nachbesserungen, die der Review-Agent ausgelöst hat (`review.agent` = `fix`); fehlt in älteren Dateien */
   fixRounds: z.number().int().min(0).default(0),
   fixed: z.array(z.string()).default([]),
+  /** Schlüssel (Datei + Begründung) wichtiger Befunde, die ein Nachbesserungslauf schon bearbeitet hat (`fix.reviewFirst`); fehlt in älteren Dateien */
+  addressed: z.array(z.string()).default([]),
   /** Dateien des PR (inklusive später gelöschter oder zurückgenommener) beim zuletzt geprüften Commit; fehlt in älteren Dateien */
   prFiles: z.array(z.string()).optional(),
 });
@@ -135,6 +137,13 @@ const MODE_DEF = REGISTRY.find((e): e is ChoiceSettingDef => e.key === "review.a
 const ROUNDS_DEF = REGISTRY.find((e): e is IntSettingDef => e.key === "review.fixRounds" && e.type === "int");
 const CHANGES_DEF = REGISTRY.find((e): e is ChoiceSettingDef => e.key === "review.changes" && e.type === "choice");
 const MAX_RUNS_DEF = REGISTRY.find((e): e is IntSettingDef => e.key === "fix.maxRuns" && e.type === "int");
+const REVIEW_FIRST_DEF = REGISTRY.find((e): e is BoolSettingDef => e.key === "fix.reviewFirst" && e.type === "bool");
+/** Höchstzahl gemerkter bearbeiteter Befunde je Aufgabe (die ältesten fallen heraus) */
+const MAX_ADDRESSED = 200;
+/** Höchstzahl der Befunde in der Meldung „nie bearbeitet“ */
+const MAX_NOTE_FINDINGS = 5;
+/** Schlüssel eines Befunds: Datei und Begründung (normalisiert), damit ein Review auf dem Merge-Commit denselben Befund wiedererkennt */
+export const findingKey = (f: Pick<Finding, "file" | "reason">): string => `${f.file}\n${f.reason.replace(/\s+/g, " ").trim().toLowerCase().slice(0, 120)}`;
 /** CI-Daten für den Reviewer: höchstens so viele Läufe, Namen höchstens so lang */
 const MAX_CI_RUNS = 40;
 const MAX_CI_NAME = 100;
@@ -279,7 +288,7 @@ export class ReviewAgent {
       const own = state.tasks[id];
       const results = byTask.get(id);
       if (own === undefined && results === undefined) continue;
-      out[id] = structuredClone({ ...(own ?? { reviewed: [], gated: [], gateRequests: 0, fixRounds: 0, fixed: [], retried: [] }), results: results ?? {} });
+      out[id] = structuredClone({ ...(own ?? { reviewed: [], gated: [], gateRequests: 0, fixRounds: 0, fixed: [], addressed: [], retried: [] }), results: results ?? {} });
     }
     return out;
   }
@@ -668,24 +677,25 @@ export class ReviewAgent {
    * höchstens einmal, solange `fixRounds` < `review.fixRounds` und `fixRuns` < `fix.maxRuns`. Sonst einmal je Commit ein Kommentar
    * „bitte ansehen“; die Aufgabe bleibt `in-review`. Erst die Merker, dann `queueFix`; verbotener Übergang (409) = Merker bleibt.
    */
-  private async fixRound(runId: Id, task: Task, project: Project, commit: string, findings: readonly Finding[]): Promise<void> {
+  private async fixRound(runId: Id | undefined, task: Task, project: Project, commit: string, findings: readonly Finding[], quiet = false): Promise<boolean> {
     const important = findings.filter((f) => f.severity === "important");
-    if (!this.ci || important.length === 0) return;
+    if (!this.ci || important.length === 0) return false;
     const ci = this.ci;
     const own = (await this.load()).tasks[task.id];
-    if (own?.fixed.includes(commit)) return;
+    if (own?.fixed.includes(commit)) return false;
     if (!COMMIT_RE.test(commit)) {
       this.deps.log.warn("Review-Agent: Commit-ID ist keine SHA, keine Nachbesserung", { taskId: task.id });
-      return;
+      return false;
     }
     const rounds = ROUNDS_DEF ? this.deps.settings.resolve(ROUNDS_DEF, project.id).value : 1;
     const maxRuns = MAX_RUNS_DEF ? this.deps.settings.resolve(MAX_RUNS_DEF, project.id).value : 6;
     const done = own?.fixRounds ?? 0;
     const runs = (await ci.taskState(task.id))?.fixRuns ?? 0;
     if (done >= rounds || runs >= maxRuns) {
+      if (quiet) return false;
       const why = done >= rounds ? `die Nachbesserungsrunden nach dem Review (${rounds}) sind verbraucht` : `die Obergrenze für automatische Nachbesserungen (${maxRuns}) ist erreicht`;
-      await this.fixComment(task, project, commit, `Der Review-Agent hat wichtige Befunde (Commit ${commit.slice(0, 12)}), aber ${why}. Bitte ansehen.`);
-      return;
+      await this.fixComment(task, project, commit, `Der Review-Agent hat wichtige Befunde (Commit ${commit.slice(0, 12)}), aber ${why}. Bitte ansehen.${await this.unaddressedNote(task.id, project.id)}`);
+      return false;
     }
     const shown = important.map(findingLine);
     // PR-Gruppe: Liegen alle wichtigen Befunde in einem Repo, wird dort nachgebessert (`fix.repoId`, Kopf dieses Repos); sonst ohne `repoId` im Haupt-Repo-Klon
@@ -699,41 +709,120 @@ export class ReviewAgent {
     const fixHead = known.size > 1 ? (target ?? mainPr)?.headSha ?? commit : commit;
     if (!COMMIT_RE.test(fixHead)) {
       this.deps.log.warn("Review-Agent: Kopf des Repos ist keine SHA, keine Nachbesserung", { taskId: task.id });
-      return;
+      return false;
     }
     const fix: ReviewAgentFix = { kind: "review-agent", ...(target?.repoId === undefined ? {} : { repoId: target.repoId }), attempt: runs + 1, headSha: fixHead, text: limitText(shown.join("\n"), MAX_REVIEW_TEXT), round: done + 1, rounds };
     await this.mutate((s) => {
       const t = this.taskOf(s, task.id);
       t.fixed.push(commit);
       t.fixRounds += 1;
-      const stored = s.results[runId];
+      const stored = runId === undefined ? undefined : s.results[runId];
       if (stored) stored.fix = { round: fix.round, of: rounds };
     });
     await ci.updateTask(task.id, (t) => {
       t.fixRuns += 1;
+      t.runsByKind.review += 1;
       t.pendingFix = fix;
     });
     try {
       await ci.queueFix(task.id, fix);
     } catch (error) {
-      if (error instanceof InvalidTransitionError || (error instanceof ApiError && error.status === 409)) return;
+      if (error instanceof InvalidTransitionError || (error instanceof ApiError && error.status === 409)) return false;
       await this.mutate((s) => {
         const t = this.taskOf(s, task.id);
         t.fixed = t.fixed.filter((c) => c !== commit);
         t.fixRounds = Math.max(0, t.fixRounds - 1);
-        const stored = s.results[runId];
+        const stored = runId === undefined ? undefined : s.results[runId];
         if (stored) delete stored.fix;
       }).catch(() => undefined);
       await ci
         .updateTask(task.id, (t) => {
           t.fixRuns = Math.max(0, t.fixRuns - 1);
+          t.runsByKind.review = Math.max(0, t.runsByKind.review - 1);
           if (t.pendingFix?.kind === "review-agent" && t.pendingFix.attempt === fix.attempt) delete t.pendingFix;
         })
         .catch(() => undefined);
       this.deps.log.warn("Nachbesserung des Review-Agenten konnte nicht eingestellt werden", { taskId: task.id, message: message(error) });
-      return;
+      return false;
     }
+    await this.markAddressed(task.id, important);
     this.deps.log.info("Review-Agent löst Nachbesserung aus", { taskId: task.id, runde: fix.round, von: rounds, commit: commit.slice(0, 12) });
+    return true;
+  }
+
+  // ---- Offene Befunde (`fix.reviewFirst`) --------------------------------------
+
+  /**
+   * Wichtige Befunde des jüngsten Reviews der Aufgabe, die noch kein Nachbesserungslauf bearbeitet hat. Leer, wenn `fix.reviewFirst` aus
+   * ist, der Review-Agent aus ist (mit `fix`: nicht `fix`), das jüngste Review keine wichtigen Befunde hat (ein neueres Review ohne
+   * Befunde schließt alles) oder alle Befunde schon bearbeitet sind.
+   */
+  async openFindings(taskId: Id, projectId: Id, opts: { fix?: boolean } = {}): Promise<Finding[]> {
+    if (!REVIEW_FIRST_DEF || !this.deps.settings.resolve(REVIEW_FIRST_DEF, projectId).value) return [];
+    const mode = this.mode(projectId);
+    if (mode === "off" || (opts.fix === true && mode !== "fix")) return [];
+    const latest = await this.latestFor(taskId);
+    if (!latest) return [];
+    const addressed = new Set((await this.load()).tasks[taskId]?.addressed ?? []);
+    return latest.findings.filter((f) => f.severity === "important" && !addressed.has(findingKey(f)));
+  }
+
+  /** Merkt Befunde als bearbeitet (ein Lauf hat sie bekommen). */
+  async markAddressed(taskId: Id, findings: readonly Finding[]): Promise<void> {
+    if (findings.length === 0) return;
+    await this.mutate((s) => {
+      const t = this.taskOf(s, taskId);
+      for (const f of findings) {
+        const key = findingKey(f);
+        if (!t.addressed.includes(key)) t.addressed.push(key);
+      }
+      t.addressed = t.addressed.slice(-MAX_ADDRESSED);
+    });
+  }
+
+  /**
+   * Konflikt bei offenem Befund (`fix.reviewFirst`): Erst der Befund wird nachgebessert (`review-agent`-Lauf auf dem Kopf `headSha`), der
+   * Konflikt danach auf dem neuen Kopf. `true`, wenn ein Lauf eingestellt wurde; `false` (bisheriger Konfliktlauf): kein offener Befund,
+   * Befund außerhalb des Plans (`review.changes` = `auto`), Runden oder Läufe verbraucht. Kein Kommentar.
+   */
+  async fixOpenFindings(task: Task, project: Project, headSha: string): Promise<boolean> {
+    if (!this.ci) return false;
+    const open = await this.openFindings(task.id, project.id, { fix: true });
+    if (open.length === 0) return false;
+    if (this.autoChanges(project.id) && classifyFindings(open) !== "fix") return false;
+    return this.fixRound(undefined, task, project, headSha, open, true);
+  }
+
+  /**
+   * Offene Befunde, auf die das Nachziehen von main warten soll (`fix.reviewFirst`): nur solche, die ein Nachbesserungslauf auch
+   * bearbeiten würde. Leer bei `review.mode` ungleich `fix`, bei Befund außerhalb des Plans (`review.changes` = `auto`) und wenn die
+   * Nachbesserungsrunden (`review.fixRounds`) verbraucht sind (Rückfall wie `fixOpenFindings`). Die Obergrenze `fix.maxRuns` zählt
+   * hier nicht als Rückfall: dann wird blockiert und ein Hinweis geschrieben.
+   */
+  async blockingFindings(taskId: Id, projectId: Id): Promise<Finding[]> {
+    const open = await this.openFindings(taskId, projectId, { fix: true });
+    if (open.length === 0) return [];
+    if (this.autoChanges(projectId) && classifyFindings(open) !== "fix") return [];
+    const rounds = ROUNDS_DEF ? this.deps.settings.resolve(ROUNDS_DEF, projectId).value : 1;
+    if (((await this.load()).tasks[taskId]?.fixRounds ?? 0) >= rounds) return [];
+    return open;
+  }
+
+  /** Satz für Kommentare bei erreichter Grenze: nennt wichtige Befunde, die kein Lauf bearbeitet hat, und die Läufe je Art; sonst leer (mit führendem Leerzeichen). */
+  async unaddressedNote(taskId: Id, projectId: Id): Promise<string> {
+    const open = await this.openFindings(taskId, projectId);
+    if (open.length === 0) return "";
+    const runs = (await this.ci?.taskState(taskId))?.runsByKind;
+    const shown = open.slice(0, MAX_NOTE_FINDINGS).map((f) => `${where(f)}${plain(f.reason, 200)}`);
+    const more = open.length > shown.length ? `; … und ${open.length - shown.length} weitere` : "";
+    return ` Wichtiger Befund wurde von keinem Lauf bearbeitet: ${shown.join("; ")}${more}. Läufe: Konflikt ${runs?.conflict ?? 0}, CI ${runs?.ci ?? 0}, Review ${runs?.review ?? 0}.`;
+  }
+
+  /** Wie `unaddressedNote`, aber nur, wenn die Grenze `fix.maxRuns` erreicht ist (für den Wartegrund der Aufgabe). */
+  async limitNote(taskId: Id, projectId: Id): Promise<string> {
+    const maxRuns = MAX_RUNS_DEF ? this.deps.settings.resolve(MAX_RUNS_DEF, projectId).value : 6;
+    if (((await this.ci?.taskState(taskId))?.fixRuns ?? 0) < maxRuns) return "";
+    return this.unaddressedNote(taskId, projectId);
   }
 
   /** Einmal je Commit „bitte ansehen“ im PR: erst der Merker, dann der Kommentar; scheitert er, wird der Merker zurückgenommen. */
@@ -769,7 +858,7 @@ export class ReviewAgent {
   // ---- Datei -----------------------------------------------------------------
 
   private taskOf(state: State, taskId: Id): ReviewTaskState {
-    return (state.tasks[taskId] ??= { reviewed: [], gated: [], gateRequests: 0, fixRounds: 0, fixed: [], retried: [] });
+    return (state.tasks[taskId] ??= { reviewed: [], gated: [], gateRequests: 0, fixRounds: 0, fixed: [], addressed: [], retried: [] });
   }
 
   private load(): Promise<State> {

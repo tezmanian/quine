@@ -18,16 +18,17 @@ import { checkUnits, isMultiRepo, repoPath, reposToPrepare, setupUnits, supports
 import { AGENTS_DIR, COLLECTION_MAX_BYTES, COLLECTION_MAX_FILES, agentNamesFromLsTree, mergeRepoNames, safeSkillPath, skillFilesFromLsTree } from "./skills.js";
 import { runGitBuffer } from "./git-buffer.js";
 import { runReviewTests, reviewTestNote, withTestNote, type ReviewTestRun } from "./review-tests.js";
-import { DEFAULT_CHECKS, DEFAULT_PROMPTS, DEFAULT_REVIEW_TESTS, DEFAULT_SETUP, DEFAULT_SKILLS, DEFAULT_SKILL_RULE, parseSkillRule, type ChecksSettings, type PromptSettings, type ReviewTestSettings, type SetupPhase, type SetupSettings, type SkillRule, type SkillSettings } from "./settings.js";
+import { DEFAULT_CHECKS, DEFAULT_PROMPTS, DEFAULT_REVIEW_TESTS, DEFAULT_SETUP, DEFAULT_SKILLS, DEFAULT_SKILL_INVOKE, DEFAULT_SKILL_RULE, SKILL_NAME, parseSkillRule, type ChecksSettings, type PromptSettings, type ReviewTestSettings, type SetupPhase, type SetupSettings, type SkillInvokeSettings, type SkillRule, type SkillSettings } from "./settings.js";
 import { COLLECTION_REF, DEFAULT_SKILLS_PATHS, SKILLS_REF, planSources, resolveSkills, skillSources, verifyDownload, writeCollectionRef, type VerifiedSkill } from "./skills.js";
 import { detectE2e } from "./e2e.js";
 import { MAX_CODEOWNERS_BYTES, parseCodeowners, summarizeRules } from "@quine/core";
 import { LEARNINGS_PATH, MAX_LEARNINGS_BYTES, parseLearnings, type LearningRule } from "./learnings.js";
 import { proposeLearnings } from "./learnings-push.js";
-import { ANSWERS_FILE, LEARNINGS_RESULT_FILE, MAX_ANSWERS_BYTES, answererPrompt, learnerPrompt, MAX_CHECKED_NOTE, MAX_REPO_PROMPT_BYTES, NEEDS_PLAN_FILE, PLAN_FILE, PLAN_REVIEW_FILE, PROMPTS_DIR, QUESTIONS_FILE, REVIEW_FILE, checklistProblem, checksFixPrompt, conflictPrompt, criticAssignment, neutralizeData, planReviewReport, planReviewSchema, planSchema, promptFor, reviewReport, reviewSchema, repoPromptPath, unknownChecklistKeys, type PlanResult, type PromptRole, type ReviewPreviewInfo, type RoleParts, type SetupState } from "./prompts.js";
+import { ANALYSIS_FILE, ANSWERS_FILE, LEARNINGS_RESULT_FILE, MAX_ANALYSIS_BYTES, analyzerPrompt, MAX_ANSWERS_BYTES, answererPrompt, learnerPrompt, MAX_CHECKED_NOTE, MAX_REPO_PROMPT_BYTES, NEEDS_PLAN_FILE, PLAN_FILE, PLAN_REVIEW_FILE, PROMPTS_DIR, QUESTIONS_FILE, REVIEW_FILE, checklistProblem, checksFixPrompt, ciFilesNote, conflictPrompt, criticAssignment, neutralizeData, planReviewReport, planReviewSchema, planSchema, promptFor, reviewReport, reviewSchema, repoPromptPath, unknownChecklistKeys, type PlanResult, type PromptRole, type ReviewPreviewInfo, type RoleParts, type SetupState } from "./prompts.js";
 import { finishMerge, startMerge, type MergeEnv, type MergeStart } from "./merge.js";
+import { mergeCiHolds, type CiHold } from "./ci-files.js";
 import { PushError, PushRejectedError, SAFE_GIT_ARGS, assertCloneConfig, baseGitEnv, commitAndPush, runGit, scrubSecrets, type GitRunner } from "./push.js";
-import { allowlistWithSkipped, describeServers, describeSkipped, isNonPublicHost, secretsOfServers, toAgentServers, type ResolvedMcpServer } from "./mcp-run.js";
+import { ANALYZER_SERVER_ID, allowlistWithSkipped, analyzerAgentServer, describeServers, describeSkipped, isNonPublicHost, secretsOfServers, toAgentServers, type ResolvedMcpServer } from "./mcp-run.js";
 import { authSecrets, mergeSecrets, type NamedSecret, type SecretPatternMode } from "./secrets.js";
 import { EventSender, type CancelReason } from "./sender.js";
 import { GitQueue, Snapshotter } from "./snapshot.js";
@@ -97,6 +98,8 @@ export interface JobDeps {
   prompts?: () => PromptSettings;
   /** `skills.*` des Projekts (ohne: `all`); wird beim Start des Jobs gelesen */
   skills?: () => SkillSettings;
+  /** `skills.<rolle>.invoke` des Projekts (ohne: keine); wird beim Start des Jobs gelesen */
+  skillInvoke?: () => SkillInvokeSettings;
   /** `skills.paths` des Projekts (Ordner im Standard-Branch); fehlt: Standard */
   skillPaths?: () => string[];
   /** `artifacts.paths` des Projekts (nur build); ohne Angabe oder ohne Muster wird nichts gesammelt */
@@ -226,11 +229,14 @@ export class JobRun {
   private roleParts: RoleParts | undefined;
   /** Namen der Skills, die dem Lauf bereitstehen (für die Aufrufzeile `invokeSkills`) */
   private skillNames: string[] = [];
+  /** Skills, die der Prompt ausdrücklich aufruft (`skills.<rolle>.invoke`, geschnitten mit `skillNames`; von `loadSkills`) */
+  private skillInvoke: string[] = [];
   /** Hängt den Agenten des Claims an die Projektteile (dreiteiliger Prompt); ohne Agentenbeschreibung bleibt alles wie bisher */
   private withAgent(parts: RoleParts): RoleParts {
     const a = this.result.claim.agentOptions;
-    if (a?.agentId === undefined || a.name === undefined) return this.repos ? { ...parts, repos: this.repos } : parts;
-    return { ...parts, ...(this.repos ? { repos: this.repos } : {}), agent: { id: a.agentId, name: a.name, focus: a.focus ?? "", invokeSkills: a.invokeSkills === true, skills: this.skillNames, mcpServers: this.mcp.servers.map((s) => s.id), maxSubagents: subagentLimit(a) } };
+    const invoke = this.skillInvoke.length > 0 ? { invoke: this.skillInvoke } : {};
+    if (a?.agentId === undefined || a.name === undefined) return this.repos || this.skillInvoke.length > 0 ? { ...parts, ...invoke, ...(this.repos ? { repos: this.repos } : {}) } : parts;
+    return { ...parts, ...invoke, ...(this.repos ? { repos: this.repos } : {}), agent: { id: a.agentId, name: a.name, focus: a.focus ?? "", invokeSkills: a.invokeSkills === true, skills: this.skillNames, mcpServers: this.mcp.servers.map((s) => s.id), maxSubagents: subagentLimit(a) } };
   }
   /** Skills dieses Jobs (von `loadSkills`): `AgentTask.skills` und der Stand des Standard-Branches, auf den `SKILLS_REF` vor jedem Lauf zeigt */
   private skills: { task: NonNullable<AgentTask["skills"]>; dir?: string; sha?: string; collection?: VerifiedSkill[] } = { task: { mode: "none" } };
@@ -360,6 +366,8 @@ export class JobRun {
       if (this.repos) await this.linkRepos(ws, this.repos);
       if (this.cancelReason === undefined && this.result.claim.learner !== undefined) {
         done = await this.runLearner(ws, this.result.claim.learner);
+      } else if (this.cancelReason === undefined && this.result.claim.analyzer !== undefined) {
+        done = await this.runAnalyzer(ws, this.result.claim.analyzer);
       } else if (this.cancelReason === undefined && this.result.claim.answerer !== undefined) {
         done = await this.runAnswerer(ws, this.result.claim.answerer);
       } else if (this.cancelReason === undefined) {
@@ -410,10 +418,13 @@ export class JobRun {
           done = { type: "done", ok: true, summary: "Die Vorbereitung der Sandbox ist fehlgeschlagen; der Agent wurde nicht gestartet." };
           this.sender.push({ type: "message", text: `${SETUP_PREFIX} fehlgeschlagen, der Agent läuft nicht (checks.mode = enforce)` });
         } else if (this.cancelReason === undefined) {
-          const prompt =
+          const basePrompt =
             conflictFix && merge?.start.kind === "merge"
               ? conflictPrompt(task, plans, conflictFix, merge.start.conflicts, undefined, mode, setup, roleParts, { files: merge.start.deleted, mergeBase: merge.start.mergeBase, base: merge.base })
-              : promptFor(phase, task, plans, resumed, fix, this.result.claim.decisions, this.reviewForPrompt(), mode, setup, e2e, roleParts, this.planReviewInfo(), this.result.claim.revision, this.result.claim.clarification, this.testRun, this.result.claim.planner, this.result.claim.split);
+              : promptFor(phase, task, plans, resumed, fix, this.result.claim.decisions, this.reviewForPrompt(), mode, setup, e2e, roleParts, this.planReviewInfo(), this.result.claim.revision, this.result.claim.clarification, this.testRun, this.result.claim.planner, this.result.claim.split, this.result.claim.evidence);
+          // CI-Dateien (Entscheidung 0045): Nur in Läufen, die committen; `on` muss ausdrücklich im Claim stehen (fail closed)
+          const ciNote = phase === "build" ? ciFilesNote(this.result.claim.ci?.allowChanges === "on" ? "on" : "off", fix?.kind) : "";
+          const prompt = ciNote === "" ? basePrompt : `${basePrompt}\n\n${ciNote}`;
           if (conflictFix && merge?.start.kind === "merge") this.sender.push({ type: "message", text: `Konflikte: ${merge.start.conflicts.length} ${merge.start.conflicts.length === 1 ? "Konfliktdatei" : "Konfliktdateien"}, der Agent löst die Konfliktstellen${merge.start.deleted.length > 0 ? ` (davon ${merge.start.deleted.length} modify/delete: ${[merge.start.deleted.filter((d) => d.deletedBy === "main").length > 0 ? `auf ${merge.base} gelöscht, Änderung muss in die verschobenen Dateien` : "", merge.start.deleted.filter((d) => d.deletedBy === "pr").length > 0 ? "vom PR gelöscht, Änderungen von main prüfen" : ""].filter((t) => t !== "").join("; ")})` : ""}` });
           done = await this.runAgent(prompt, agentWs);
           if (enforce && done?.ok === true && this.cancelReason === undefined && !this.limit) done = await this.enforceChecks(ws, agentWs, done, checks);
@@ -540,18 +551,27 @@ export class JobRun {
   private async pushRepos(ws: { hostPath?: string | undefined }): Promise<{ first: Awaited<ReturnType<JobRun["pushBranch"]>>; pushes: RepoPush[] }> {
     const repos = this.repos ?? [];
     const done: { repoId: string; result: Awaited<ReturnType<JobRun["pushBranch"]>> }[] = [];
+    const heldOnly: CiHold[] = []; // Repos, deren einzige Änderungen zurückgehaltene CI-Dateien waren
     for (const r of repos) {
       try {
         done.push({ repoId: r.id, result: await this.pushBranch(ws, undefined, r.main ? undefined : { repoId: r.id }) });
       } catch (error) {
         if (error instanceof PushRejectedError) throw error;
-        if (error instanceof PushError && error.message === NO_FILES_CHANGED) continue; // dieses Repo hat nichts geändert
+        if (error instanceof PushError && error.message === NO_FILES_CHANGED) {
+          if (error.ciHeld) heldOnly.push(error.ciHeld);
+          continue; // dieses Repo hat nichts geändert
+        }
         const pushedIds = done.map((d) => d.repoId);
         throw new Error(`Push im Repo ${r.id} fehlgeschlagen: ${firstLine(describeError(error), 300)}${pushedIds.length > 0 ? ` (bereits gepusht: ${pushedIds.join(", ")})` : ""}`);
       }
     }
     const first = done[0];
-    if (first === undefined) throw new PushError(NO_FILES_CHANGED);
+    if (first === undefined) {
+      const nothing = new PushError(NO_FILES_CHANGED);
+      const held = mergeCiHolds(heldOnly);
+      if (held) nothing.ciHeld = held;
+      throw nothing;
+    }
     const isQuine = (p: string): boolean => p === ".quine" || p.startsWith(".quine/");
     const pushes = done.map((d) => ({ repoId: d.repoId, branch: d.result.branch, commit: d.result.commit, files: (d.result.files ?? []).filter((p) => !isQuine(p)).slice(0, MAX_CHANGED_FILES), warnings: (d.result.warnings ?? []).slice(0, 20).map((w) => this.scrub(w).slice(0, 300)) }));
     this.sender.push({ type: "message", text: `Repos: gepusht: ${pushes.map((p) => p.repoId).join(", ")}` });
@@ -562,6 +582,9 @@ export class JobRun {
       notices: done.flatMap((d) => d.result.notices ?? []),
     };
     if (merged.reused === undefined) delete (merged as { reused?: boolean }).reused;
+    const held = mergeCiHolds([...done.map((d) => d.result.ciHeld), ...heldOnly].filter((h): h is CiHold => h !== undefined));
+    if (held) merged.ciHeld = held;
+    else delete merged.ciHeld;
     return { first: merged, pushes };
   }
 
@@ -1113,6 +1136,44 @@ export class JobRun {
     return this.runAgent(answererPrompt(task, plans, info, roleParts, setup), ws);
   }
 
+  /**
+   * Analyse-Lauf (Entscheidung 0043, Baustein C), nur Modus clean-room: nur lesend. Der Agent bekommt ausschließlich den MCP-Server des
+   * Analyzer-Plugins (ohne Umgebung, nur lesende Werkzeuge); das Netz bleibt die bestehende Allowlist der Sandbox.
+   */
+  private async runAnalyzer(ws: Workspace & { id: string }, info: NonNullable<ClaimResponse["analyzer"]>): Promise<DoneEvent | undefined> {
+    await this.rememberHead(ws);
+    this.mcp = { servers: [], task: analyzerAgentServer(info.mcpServer), secrets: [] };
+    this.sender.push({ type: "message", text: `Analyse (${info.mode}): höchstens ${info.maxProposals} Vorschläge, MCP-Server ${ANALYZER_SERVER_ID}` });
+    return this.runAgent(analyzerPrompt({ mode: info.mode, maxProposals: info.maxProposals, mcpServerName: ANALYZER_SERVER_ID }), ws);
+  }
+
+  /** Ergebnis eines analyze-Jobs: `analysis.json` roh (höchstens 200 kB, der Server prüft und entschärft); Änderungen werden verworfen, gepusht wird nie. */
+  private async analyzerResult(ws: Workspace, done: { summary: string }): Promise<CompleteResult> {
+    const analysis = await this.readAnalysis(ws);
+    await this.discardChanges(ws);
+    const counts = (analysis ?? {}) as { evidence?: unknown; proposals?: unknown };
+    const n = (v: unknown): number => (Array.isArray(v) ? v.length : 0);
+    this.sender.push({ type: "message", text: analysis === undefined ? "Analyse ohne Ergebnis (analysis.json fehlt oder ist unbrauchbar)" : `Analyse fertig: ${n(counts.proposals)} Vorschlag/Vorschläge, ${n(counts.evidence)} Nachweis(e)` });
+    return { summary: done.summary, ...(analysis === undefined ? {} : { analysis }) };
+  }
+
+  /** `analysis.json` wie `answers.json` mit `ws.exec` lesen; fehlt sie, ist sie zu groß oder kein JSON-Objekt: `undefined` (der Server wertet das als „kein Ergebnis“). */
+  private async readAnalysis(ws: Workspace): Promise<unknown> {
+    let read: { code: number; stdout: string };
+    try {
+      read = await ws.exec(["cat", ANALYSIS_FILE], { timeoutMs: 30_000 });
+    } catch {
+      return undefined;
+    }
+    if (read.code !== 0 || read.stdout.length > MAX_ANALYSIS_BYTES) return undefined;
+    try {
+      const json: unknown = JSON.parse(read.stdout);
+      return typeof json === "object" && json !== null && !Array.isArray(json) ? json : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   /** Ergebnis eines answerer-Jobs: `answers.json` roh (höchstens 100 kB, der Server prüft und entschärft); Änderungen werden verworfen, gepusht wird nie. */
   private async answererResult(ws: Workspace, done: { summary: string }): Promise<CompleteResult> {
     const answers = await this.readAnswers(ws);
@@ -1176,10 +1237,10 @@ export class JobRun {
   private criticFocus: string | undefined;
 
   /** Angaben zum Prüfer für den Prompt (nur plan-review-Jobs) */
-  private planReviewInfo(): { number: number; total: number; round: number; planId: string; focus?: string; splitText?: string; variant?: { number: number; total: number } } | undefined {
+  private planReviewInfo(): { number: number; total: number; round: number; planId: string; focus?: string; splitText?: string; check?: boolean; variant?: { number: number; total: number } } | undefined {
     const info = this.result.claim.planReview;
     if (!info) return undefined;
-    return { number: info.critic, total: info.critics, round: info.round, planId: info.planId, ...(info.splitText === undefined ? {} : { splitText: info.splitText }), ...(info.variant === undefined || info.variant < 1 ? {} : { variant: { number: info.variant, total: Math.max(info.variants ?? info.variant, info.variant) } }), ...(this.criticFocus === undefined ? {} : { focus: this.criticFocus }) };
+    return { number: info.critic, total: info.critics, round: info.round, planId: info.planId, ...(info.splitText === undefined ? {} : { splitText: info.splitText }), ...(info.check === true ? { check: true } : {}), ...(info.variant === undefined || info.variant < 1 ? {} : { variant: { number: info.variant, total: Math.max(info.variants ?? info.variant, info.variant) } }), ...(this.criticFocus === undefined ? {} : { focus: this.criticFocus }) };
   }
 
   /**
@@ -1221,9 +1282,12 @@ export class JobRun {
     const claimAgent = this.result.claim.agentOptions;
     const rule = claimAgent?.agentId !== undefined && typeof claimAgent.skills === "string" ? parseSkillRule(claimAgent.skills) : role === "answerer" ? DEFAULT_SKILL_RULE : (this.deps.skills?.() ?? DEFAULT_SKILLS)[role];
     this.skillNames = [];
+    this.skillInvoke = [];
+    const wanted = role === "answerer" ? [] : (this.deps.skillInvoke?.() ?? DEFAULT_SKILL_INVOKE)[role];
     const none = (why: string): void => {
       this.skills = { task: { mode: "none" } };
       say(`keine; ${why}`);
+      if (wanted.length > 0) say(`Aufruf übersprungen (${wanted.join(", ")}): keine Skills verfügbar`);
     };
     if (rule.mode === "none" && !rule.invalid) return none(`skills.${role} = none`);
     const dir = ws.hostPath;
@@ -1300,6 +1364,9 @@ export class JobRun {
       const task: NonNullable<AgentTask["skills"]> = collection.length === 0 ? resolved.task : { mode: "list", names };
       this.skills = { task, dir, ...(sha === "" ? {} : { sha }), collection };
       this.skillNames = names;
+      // Ausdrücklicher Aufruf (`skills.<rolle>.invoke`): nur Skills, die erlaubt UND vorhanden sind; Reihenfolge der Einstellung
+      this.skillInvoke = wanted.filter((n) => SKILL_NAME.test(n) && names.includes(n));
+      for (const n of wanted.filter((w) => !this.skillInvoke.includes(w))) say(`Aufruf übersprungen: ${n} ist nach skills.${role} nicht erlaubt bzw. im Standard-Branch nicht vorhanden`);
       for (const note of [...notes, ...plan.notes, ...resolved.notes]) say(note);
       if (collection.length > 0) say(`aus der Sammlung: ${collection.map((c) => `${c.name}@${c.stand}`).join(", ")}`);
     } catch (error) {
@@ -1809,6 +1876,8 @@ export class JobRun {
    * (fail closed: auch ohne ihre Hosts in der Allowlist). Private Ziele ohne interne Markierung werden nochmals verworfen.
    */
   private async prepareMcp(): Promise<void> {
+    // Der Analyse-Lauf bekommt nur den MCP-Server des Analyzer-Plugins, nie die externen Server der Rolle (und damit keine Zugangsdaten)
+    if (this.result.claim.analyzer !== undefined) return;
     const info = this.result.claim.mcp ?? [];
     if (info.length === 0) return;
     const { job } = this.result.claim;
@@ -1917,6 +1986,7 @@ export class JobRun {
   private async successResult(ws: Workspace & { id: string }, done: { summary: string }): Promise<CompleteResult> {
     const { run } = this.result.claim;
     if (this.result.claim.learner !== undefined) return this.learnerResult(ws, done);
+    if (this.result.claim.analyzer !== undefined) return this.analyzerResult(ws, done);
     if (this.result.claim.answerer !== undefined) return this.answererResult(ws, done);
     if (run.phase === "plan") return this.planResult(ws, done);
     if (run.phase === "plan-review") {
@@ -1957,8 +2027,21 @@ export class JobRun {
       }
     } catch (error) {
       if (error instanceof PushRejectedError) return this.branchMoved(done);
+      // Der Agent hat nur CI-Dateien geändert (`ci.allowChanges` = off): nichts zu pushen, der Vorschlag geht an den Server
+      if (error instanceof PushError && error.message === NO_FILES_CHANGED && error.ciHeld !== undefined) {
+        const ciProposal = this.reportCiHeld(error.ciHeld);
+        const kind = this.result.claim.fix?.kind;
+        return { summary: done.summary, ...(kind === "ci" || kind === "feedback" || kind === "review-agent" ? { fixOutcome: { kind: "up-to-date" as const } } : {}), ciProposal };
+      }
+      // Prüfaufgabe (der freigegebene Plan ist ausdrücklich eine Prüfung): „nichts geändert“ ist hier das Ergebnis, kein Fehlschlag. Der Server
+      // glaubt das nur, wenn er die Kennzeichnung des Plans selbst kennt; ohne Kennzeichnung oder bei einem Auftrag (fix) bleibt es ein Fehlschlag.
+      if (error instanceof PushError && error.message === NO_FILES_CHANGED && error.ciHeld === undefined && this.result.claim.planOutcome === "check" && this.result.claim.fix === undefined) {
+        this.sender.push({ type: "message", text: "Prüfaufgabe: keine Änderung nötig" });
+        return { summary: done.summary, checkOutcome: true };
+      }
       throw error;
     }
+    const ciField = pushed.ciHeld === undefined ? {} : { ciProposal: this.reportCiHeld(pushed.ciHeld) };
     for (const text of (pushed.notices ?? []).slice(0, 20)) this.sender.push({ type: "message", text: this.scrub(text).slice(0, 300) });
     // Hinweise der Secret-Prüfung (nur Namen/Pfade): ins Live-Log und, gekürzt, in den Text des PR
     const found = (pushed.warnings ?? []).slice(0, 20).map((w) => this.scrub(w).slice(0, 300));
@@ -1968,27 +2051,42 @@ export class JobRun {
     if (pushed.reused && feedback) {
       // Ein Auftrag, der nichts ändern musste, ist kein Fehlschlag: Der Server antwortet im PR mit der Zusammenfassung (die Aufträge sind gemerkt, nichts läuft doppelt).
       this.sender.push({ type: "message", text: "Aufträge: Der Agent hat nichts geändert; es wird nichts gepusht" });
-      return { summary: done.summary, fixOutcome: { kind: "up-to-date" } };
+      return { summary: done.summary, fixOutcome: { kind: "up-to-date" }, ...ciField };
     }
     if (pushed.reused && this.result.claim.fix?.kind === "ci") {
       // Nur die CI-Reparatur: Eine Reparatur ohne Änderung ist kein Fehlschlag (z. B. ein wackelnder Test, der von allein grün wird): Der Server nimmt den
       // Versuch zurück, startet die CI höchstens einmal je Kopf-Commit neu und kommentiert sonst „bitte ansehen“ (keine Endlosschleife).
       // Konflikt-Jobs laufen weiter über den Pfad darunter (ein ungelöster Konflikt darf nicht still als aktuell enden).
       this.sender.push({ type: "message", text: "Reparatur: Der Agent hat nichts geändert; es wird nichts gepusht" });
-      return { summary: done.summary, fixOutcome: { kind: "up-to-date" } };
+      return { summary: done.summary, fixOutcome: { kind: "up-to-date" }, ...ciField };
     }
     if (pushed.reused) {
       const files = pushed.files ?? [];
       this.sender.push({ type: "message", text: `Keine neuen Änderungen; der Branch enthält schon ${files.length} geänderte Datei(en) aus einem früheren Lauf.` });
       for (const path of files) this.sender.push({ type: "file_change", path });
-      return { summary: done.summary, push: { branch: pushed.branch, commit: pushed.commit }, files, ...pushesField, ...withWarnings };
+      return { summary: done.summary, push: { branch: pushed.branch, commit: pushed.commit }, files, ...pushesField, ...withWarnings, ...ciField };
     }
     const isQuine = (p: string): boolean => p === ".quine" || p.startsWith(".quine/");
     const all = [...new Set([...(changed?.paths ?? []), ...(pushed.files ?? [])])].filter((p) => !isQuine(p));
     const paths = all.slice(0, MAX_CHANGED_FILES);
     for (const path of paths) this.sender.push({ type: "file_change", path });
     if (all.length > paths.length || changed?.truncated === true) this.sender.push({ type: "message", text: `Mehr als ${paths.length} geänderte Dateien: Die Liste ist gekürzt.` });
-    return { summary: done.summary, push: { branch: pushed.branch, commit: pushed.commit }, files: paths, ...pushesField, ...withWarnings };
+    return { summary: done.summary, push: { branch: pushed.branch, commit: pushed.commit }, files: paths, ...pushesField, ...withWarnings, ...ciField };
+  }
+
+  /**
+   * Zurückgehaltene CI-Dateien (Entscheidung 0045): Meldung „CI-Dateien zurückgehalten“ im Lauf, der vollständige Diff (gekürzt auf 400 KB) in Teilen ins
+   * Lauf-Protokoll, wenn der Vorschlag gekürzt ist. Gibt das Ergebnisfeld `ciProposal` zurück; alles läuft durch `scrub`.
+   */
+  private reportCiHeld(held: CiHold): NonNullable<CompleteResult["ciProposal"]> {
+    const files = held.proposal.files.slice(0, 5).join(", ");
+    this.sender.push({ type: "message", text: this.scrub(`CI-Dateien zurückgehalten: ${files}${held.proposal.files.length > 5 ? `, … (${held.proposal.files.length} Dateien)` : ""}. Der Vorschlag steht im Pull Request bzw. am Ticket; ein Mensch übernimmt ihn.`).slice(0, 500) });
+    if (held.proposal.note !== undefined) this.sender.push({ type: "message", text: this.scrub(held.proposal.note).slice(0, 500) });
+    if (held.proposal.truncated && held.fullDiff !== "") {
+      const parts = Math.ceil(held.fullDiff.length / 8_000);
+      for (let i = 0; i < parts; i++) this.sender.push({ type: "message", text: this.scrub(`CI-Vorschlag, vollständiger Diff (Teil ${i + 1}/${parts}):\n${held.fullDiff.slice(i * 8_000, (i + 1) * 8_000)}`) });
+    }
+    return { files: held.proposal.files, diff: this.scrub(held.proposal.diff), truncated: held.proposal.truncated, ...(held.proposal.note === undefined ? {} : { note: this.scrub(held.proposal.note).slice(0, 500) }) };
   }
 
   /** Der Hoster hat den Push abgelehnt, weil der PR-Branch neuere Commits hat: Der Lauf gilt als verworfen, nicht als Fehler. */
@@ -2002,7 +2100,7 @@ export class JobRun {
    * Nach einem erfolgreichen Build: `.quine/` ausnehmen, committen und den Branch `quine/<taskId>` pushen (Entscheidung 0011, Punkt 2).
    * Das läuft auf dem Host im Klon der Sandbox; die Zugangsdaten kommen nur als Umgebung des Push-Prozesses aus `ScmProvider.gitAuth`.
    */
-  private async pushBranch(ws: { hostPath?: string | undefined }, allowedMerge?: { targetSha: string }, extra?: { repoId: string }): Promise<{ branch: string; commit: string; reused?: boolean; files?: string[]; warnings?: string[]; notices?: string[] }> {
+  private async pushBranch(ws: { hostPath?: string | undefined }, allowedMerge?: { targetSha: string }, extra?: { repoId: string }): Promise<{ branch: string; commit: string; reused?: boolean; files?: string[]; warnings?: string[]; notices?: string[]; ciHeld?: CiHold }> {
     const { task, project } = this.result.claim;
     // Weiteres Repo (Baustein B): eigener Klon, eigene URL und Anmeldung des SCM-Eintrags dieses Repos
     const target = extra === undefined ? undefined : this.extraTargets.get(extra.repoId);
@@ -2025,6 +2123,8 @@ export class JobRun {
         startSha: base.startSha,
         defaultSha: base.defaultSha,
         ...(allowedMerge ? { allowedMerge } : {}),
+        // Entscheidung 0045: nur ein ausdrückliches `on` lässt CI-Dateien durch; fehlt das Feld (älterer Server), gilt `off` (fail closed)
+        allowCiChanges: this.result.claim.ci?.allowChanges === "on",
         title: task.title,
         taskId: task.id,
         author: { name: this.deps.config.gitAuthorName, email: this.deps.config.gitAuthorEmail },
@@ -2102,6 +2202,7 @@ export class JobRun {
       if (error instanceof PushError) return unresolved(error.message);
       throw error;
     }
+    const ciField = pushed.ciHeld === undefined ? {} : { ciProposal: this.reportCiHeld(pushed.ciHeld) };
     for (const text of (pushed.notices ?? []).slice(0, 20)) this.sender.push({ type: "message", text: this.scrub(text).slice(0, 300) });
     const found = (pushed.warnings ?? []).slice(0, 20).map((w) => this.scrub(w).slice(0, 300));
     for (const text of found) this.sender.push({ type: "message", text });
@@ -2113,9 +2214,12 @@ export class JobRun {
     return {
       summary: done.summary,
       push: { branch: pushed.branch, commit: pushed.commit },
+      // Ohne Konfliktstellen hat der Agent nichts entschieden: Der Server darf den Lauf erstatten (`fix.freeCleanMerges`).
+      ...(start.conflicts.length === 0 && this.result.claim.acceptsMergedClean === true ? { mergedClean: true } : {}),
       files: paths,
       ...(extra === undefined ? {} : { pushes: [{ repoId: extra, branch: pushed.branch, commit: pushed.commit, files: paths, warnings: found }] }),
       ...(warnings.length > 0 ? { warnings } : {}),
+      ...ciField,
     };
   }
 

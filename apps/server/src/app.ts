@@ -28,6 +28,8 @@ import { isSystemTask } from "./learning-system.js";
 import { type RunView } from "./views.js";
 import { sameSha } from "./build-info.js";
 import { mountAgents } from "./agents-api.js";
+import { mountAnalyzer } from "./analyzer-api.js";
+import { mountEvidence, mountEvidenceWorker } from "./evidence-api.js";
 import { mountMcp, mountMcpWorker } from "./mcp-api.js";
 import { MAX_EXTRA_REPOS, mainRepoId, ReposProblem } from "./project-repos.js";
 import { mountNotifications } from "./notifications-api.js";
@@ -426,6 +428,10 @@ async function resolveProject(quine: Quine, resolver: ProjectResolver, c: Contex
       const run = await storage.runs.get(id);
       return { projectId: run ? await ofTask(run.taskId) : undefined, what: "Lauf", id };
     }
+    case "evidence": {
+      const record = await storage.evidence.get(id);
+      return { projectId: record?.projectId, what: "Nachweis", id };
+    }
     case "body": {
       let projectId: string | undefined;
       try {
@@ -746,6 +752,8 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor, annot
 
   // ---- Agenten (Entscheidung 0036, Baustein A)
   mountAgents(api, quine, actorOf);
+  mountEvidence(api, quine, actorOf, { readBody, annotate });
+  mountAnalyzer(api, quine, actorOf, { annotate });
   mountMcp(api, quine, actorOf);
   // Weitere Repos des Projekts (Entscheidung 0039, Baustein A); nur Admin, die Web-UI folgt mit Baustein C
   api.get("/projects/:id/repos", async (c) => {
@@ -1342,7 +1350,15 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor, annot
         if (names.length > 0) runModels.set(r.id, names);
       }
     }
-    return c.json(buildCockpit({ now, timeZone, tasks: views, runs, openQuestions, usage, workers, runModels }));
+    // Prüfaufgaben ohne Änderung (done ohne PR, freigegebener Plan als Prüfung gekennzeichnet) sind nicht „gemergt“
+    const checkOnly = new Set<string>();
+    for (const v of views) {
+      if (v.status !== "done" || v.pullRequest) continue;
+      const plans = await storage.plans.list({ taskId: v.id });
+      const plan = [...plans].reverse().find((p) => p.approval?.decision === "approved") ?? plans.at(-1);
+      if (plan && (await quine.planOutcomes.isCheck(v.id, plan.id).catch(() => false))) checkOnly.add(v.id);
+    }
+    return c.json(buildCockpit({ now, timeZone, tasks: views, runs, openQuestions, usage, workers, runModels, checkOnly }));
   });
   api.patch("/settings", async (c) => {
     const body = await readBody(c, z.unknown());
@@ -1478,7 +1494,9 @@ function mountWorker(app: Hono, quine: Quine, token: string): void {
 
   api.post("/claim", async (c) => {
     const input = await readBody(c, claimBody, true);
-    const result = await worker.claim(input);
+    // Fähigkeiten des Workers (Entscheidung 0045): als Header, nicht im Body: Ältere Server lehnen unbekannte Body-Felder ab, Header ignorieren sie.
+    const capabilities = (c.req.header("x-quine-capabilities") ?? "").split(",").map((v) => v.trim()).filter((v) => /^[a-z0-9-]{1,40}$/.test(v)).slice(0, 20);
+    const result = await worker.claim({ ...input, capabilities });
     return result ? c.json(result) : c.body(null, 204);
   });
 
@@ -1562,6 +1580,7 @@ function mountWorker(app: Hono, quine: Quine, token: string): void {
   });
   api.post("/jobs/:id/skills", async (c) => c.json(await worker.acceptSkills(c.req.param("id"), await readBody(c, skillsReportSchema))));
   mountMcpWorker(api, quine, readBody);
+  mountEvidenceWorker(api, quine, { readBody, readRaw });
   api.post("/jobs/:id/fail", async (c) => c.json(await worker.fail(c.req.param("id"), await readBody(c, failBody))));
 
   app.route("/worker", api);

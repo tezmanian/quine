@@ -4,6 +4,7 @@
     "pending": "Wird (noch) nicht automatisch gemergt:",
     "mainRedTitle": "main ist nach Auto-Merge von #{number} rot",
     "mainRedBody": "Quine hat das Projekt pausiert und merged nichts mehr, bis du es fortsetzt. Es gibt keinen automatischen Revert. Fehlgeschlagene Läufe:",
+    "mainRedRerunNote": "Automatischer Neustart der roten Läufe (merge.rerunOnRed): {note}",
     "blocker": {
       "paused": "Das Projekt ist pausiert.",
       "unsupported": "Das SCM-Plugin kann nicht mergen.",

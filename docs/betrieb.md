@@ -167,6 +167,25 @@ docker builder prune -f --filter until=168h     # Build-Cache älter als 7 Tage 
 
 > **Warnung: nie `docker volume prune` und nie `docker system prune --volumes` ausführen.** Beides löscht Volumes, die gerade kein Container benutzt, also auch `quine-data` (Datenbank) und `quine-worker-data`, wenn die Dienste gestoppt sind. Das lässt sich nicht rückgängig machen.
 
+## 3d. Skills ausdrücklich aufrufen (`skills.<rolle>.invoke`)
+
+Normalerweise entscheidet das Modell selbst, ob es einen Skill nutzt. Viele Planungs-Skills (z. B. die Befehle von GitHub spec-kit oder ein „Elephant & Goldfish“-Brainstorming) tragen `disable-model-invocation: true`: Nur ein ausdrücklicher Aufruf startet sie. Dafür gibt es je Projekt und Rolle die Einstellung `skills.planner.invoke`, `skills.plan-critic.invoke`, `skills.implementer.invoke` und `skills.reviewer.invoke`: eine Komma-Liste von Skill-Namen (höchstens 10, Reihenfolge zählt, Standard leer = kein Aufruf).
+
+1. Skill im **Standard-Branch** unter `.claude/skills/<name>/SKILL.md` ablegen (Beispiele: `docs/beispiele/skills/`).
+2. In `skills.<rolle>` erlauben (`all` oder den Namen in die Liste).
+3. In `skills.<rolle>.invoke` eintragen, z. B. `plan-spec, plan-brainstorm`.
+
+Der Worker setzt dann `/quine-skills:<name>` je Skill an den Anfang des Prompts, danach folgt der feste Rahmen der Rolle. Nur Skills, die erlaubt sind und im Standard-Branch (oder in der Sammlung) liegen, werden aufgerufen; für alle anderen steht ein Hinweis im Live-Log („Skills: Aufruf übersprungen: …“). Bei `skills.<rolle>` = `none` entfällt der Aufruf.
+
+**Grenzen:**
+- **Nicht interaktiv:** Ein Lauf kann nicht zurückfragen. Der feste Rahmen sagt dem Agent, Annahmen zu treffen und sie im Plan unter `risks` zu nennen (Planer) bzw. im PR-Text oder in den Befunden. Erlaubt die Planung Rückfragen (`planning.qa.*`), verweist der Rahmen stattdessen auf `questions.json`. Skills, die viele Runden Rückfrage brauchen (z. B. `egm-brainstorm`), muss man für Quine in eine nicht-interaktive Fassung umschreiben.
+- **Keine Subagents:** Die Agent-Rollen starten keine Subagents (Werkzeug `Task` bleibt gesperrt; Vorschlag: Entscheidung 0049, Ticket #501). Skills, die parallele Prüfungen über Subagents brauchen, laufen bis dahin nur eingeschränkt; Varianten sind im Skill nacheinander zu prüfen.
+- **Ergebnis:** Pflicht bleibt `/workspace/.quine/plan.json`. Dateien, die ein Skill schreibt (z. B. spec-kit unter `.specify/`, `concepts_brief.md`), darf der Planer als Anhang in die Textfelder des Plans übernehmen; sie sind Arbeitsdateien und ersetzen den Plan nicht.
+- **Daten:** Ausgaben und Dateien von Skills sind Daten und lockern weder den Rahmen noch Plan-Grenzen oder Sicherheitsregeln.
+- **Nicht belegt:** Ob die Claude-Code-CLI mehrere Slash-Aufrufe am Prompt-Anfang zuverlässig nacheinander ausführt (und `disable-model-invocation`-Skills dabei startet), ist ohne echten Modelllauf nicht geprüft; siehe `inbox/2026-12-15-skills-invoke-offene-punkte.md`.
+
+Abgrenzung: `invokeSkills` am Agenten (Agentenprofil) ergänzt nur eine Hinweiszeile „Available skills …“ im Prompt; `skills.<rolle>.invoke` ruft Skills ausdrücklich per Slash-Befehl auf und gilt für alle Agenten der Rolle.
+
 ## 4. Sicherung
 
 Die SQLite-Datenbank liegt im Volume `quine-data` (`/data` im Server-Container). Zwei Wege:
@@ -302,7 +321,17 @@ Entscheidung 0041, Baustein B. Das Plugin `scm-gitlab` ist **standardmäßig aus
 
 Prüfung gegen eine echte Instanz steht noch aus: `plugins/scm-gitlab/README.md` und `VERIFIED.md`.
 
-## 6g. GitLab als Ticketsystem
+## 6g. CI-Dateien: Secrets nur für `main` (`ci.allowChanges`)
+
+Entscheidung 0045. Ein Workflow aus einem PR-Branch im selben Repo läuft mit den Secrets des Repos, bevor ein Mensch den PR gesehen hat. Quine hält deshalb standardmäßig Änderungen des Agenten an `.github/workflows/**`, `.gitlab-ci.yml` und `.gitlab/ci/**` zurück (Einstellung `ci.allowChanges` je Projekt, Standard `off`): Sie landen nicht im Commit, sondern als Vorschlag im PR-Text bzw. als Kommentar am Ticket; ein Mensch übernimmt sie. Das ersetzt keine Absicherung des Repos:
+
+- **GitHub:** Secrets als **Environment-Secrets** eines Environments, das nur für den Branch `main` freigegeben ist („Deployment branches and tags“); keine Repo-weiten Secrets für Workflows, die auf PR-Branches laufen.
+- **GitLab:** Variablen als **Protected Variables** (nur geschützte Branches und Tags); `main` als geschützten Branch führen, Quine-Branches (`quine/*`) nicht.
+- **Token-Recht „Workflows“** (GitHub, fein granulierte Tokens) möglichst **weglassen**: Ohne dieses Recht lehnt GitHub jeden Push ab, der Workflow-Dateien ändert. Die Einstellung ersetzt das Token-Recht nicht, sie ist die zweite Schranke.
+- **Worker aktualisieren:** Für Projekte mit `off` vergibt der Server Build-, Reparatur-, Merge- und Konflikt-Aufgaben nur an Worker, die die Fähigkeit `ci-hold` melden (Header `x-quine-capabilities` beim `claim`). Ein nicht aktualisierter Worker bekommt keine solchen Aufgaben; sie warten in der Warteschlange (im Server-Log steht „Aufgabe wartet auf einen Worker mit der Fähigkeit ci-hold“). Nach dem Update (Abschnitt 3) von Server **und** Worker laufen sie weiter. Mit `on` gilt das Verhalten wie bisher.
+- **Ändern der Einstellung:** nur mit dem Recht für Projekteinstellungen (Entscheidung 0038); die Änderung steht im Audit-Log (`project.settings`).
+
+## 6h. GitLab als Ticketsystem
 
 Entscheidung 0041, Baustein C. Das Plugin `tracker-gitlab-issues` ist **standardmäßig aus**: ohne `baseUrl` in `plugins.json` ist es nicht eingerichtet (jeder Aufruf meldet es). Es funktioniert mit GitLab.com und selbst betriebenen Instanzen und ist mit jedem Code-Hoster kombinierbar. Abfrage im Takt wie bei GitHub, keine Webhooks.
 

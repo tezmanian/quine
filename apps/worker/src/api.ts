@@ -18,6 +18,8 @@ export interface CiFixInfo {
   attempt: number;
   headSha: string;
   failures: { name: string; url?: string; log: string }[];
+  /** Offene wichtige Befunde des Reviews (`fix.reviewFirst`): Zusatzauftrag, vom Server entschärft; fehlt bei älteren Servern */
+  reviewFindings?: string;
 }
 
 /** Merge-Konflikt des PR mit dem Ziel-Branch (Entscheidung 0027, Baustein A): `base` ist der Name des Ziel-Branches. */
@@ -193,6 +195,8 @@ export interface ClaimResponse {
   baselineNeeded?: boolean;
   /** Nur bei build-Jobs, die die rote CI des PR beheben sollen */
   fix?: FixInfo;
+  /** Nur bei build-Jobs ohne `fix`, wenn der freigegebene Plan eine Prüfaufgabe ist; ältere Server liefern es nicht (dann: „keine Dateien geändert“ bleibt ein Fehlschlag) */
+  planOutcome?: "check";
   /** Optional: ältere Server liefern es nicht (dann wie `record: false`) */
   decisions?: DecisionsSettings;
   /** Optional: Modell und Aufwand der Rolle dieses Jobs laut Server (Projekt vor global); ältere Server liefern es nicht, ein leerer Wert fehlt */
@@ -204,7 +208,7 @@ export interface ClaimResponse {
   /** Nur bei review-Jobs (Entscheidung 0022, Baustein C): der zu prüfende Commit und der Basis-Branch des Pull Requests */
   review?: { headSha: string; base: string; /** PR-Gruppe (Entscheidung 0039): Kopf und Basis je Repo; das Review sieht alle Diffs */ members?: { repoId: string; headSha: string; base: string }[]; /** Vorschau des Builds: Routen, Zahl der Nachher-Bilder, ob der Reviewer sie sehen kann (Fähigkeit images) */ preview?: { routes: string[]; images: number; imagesAllowed: boolean }; /** CI-Ergebnis des Kopfs (Jobs mit Status/Ergebnis); ältere Server liefern es nicht */ ci?: { runs: { name: string; status: string; conclusion?: string }[] } };
   /** Nur bei plan-review-Jobs (Entscheidung 0029 C): der zu bewertende Plan, die Nummer des Prüfers (1..critics) und die Runde */
-  planReview?: { planId: string; critic: number; critics: number; round: number; /** Text der Zerlegung, wenn der Plan eine Zerlegung in Teil-Tickets ist (Entscheidung 0040) */ splitText?: string; /** Mehrere Planer als Varianten (Entscheidung 0036 C): Nummer der bewerteten Variante (ab 1) und Zahl der Varianten; der Plan ist der letzte in `plans` */ variant?: number; variants?: number };
+  planReview?: { planId: string; critic: number; critics: number; round: number; /** Text der Zerlegung, wenn der Plan eine Zerlegung in Teil-Tickets ist (Entscheidung 0040) */ splitText?: string; /** Der Plan ist als Prüfaufgabe gekennzeichnet; fehlt bei älteren Servern */ check?: true; /** Mehrere Planer als Varianten (Entscheidung 0036 C): Nummer der bewerteten Variante (ab 1) und Zahl der Varianten; der Plan ist der letzte in `plans` */ variant?: number; variants?: number };
   /** Nur bei plan-Jobs im Variantenmodus (Entscheidung 0036 C): dieser Planer ist einer von `of` Planern, die unabhängig je einen Plan schreiben */
   planner?: { number: number; of: number };
   /** Nur bei plan-Jobs einer Überarbeitungsrunde (Entscheidung 0029 C) */
@@ -213,14 +217,28 @@ export interface ClaimResponse {
   clarification?: ClarificationInfo;
   /** Nur bei plan-Jobs mit `planning.split = suggest` (Entscheidung 0040): Angebot zur Zerlegung; fehlt bei älteren Servern und sonst */
   split?: { maxChildren: number; child: boolean; epic: boolean };
+  /** Nur bei plan-Jobs mit `evidence.planner` (Entscheidung 0043, Baustein B): gekürzte, geschwärzte Nachweise als Daten für den Prompt; fehlt bei älteren Servern und sonst */
+  evidence?: { id: string; kind: string; claim: string; confidence: number; coverage: string; limits: string }[];
   /** Wirksames `learning.mode` des Projekts (Entscheidung 0033); fehlt bei älteren Servern (dann wie `off`) */
   learning?: { mode: "off" | "suggest" | "use-only" };
   /** Wirksames `owners.mode` des Projekts (Zuständigkeit aus CODEOWNERS); fehlt bei älteren Servern (dann wie `off`: CODEOWNERS wird nicht gelesen und nichts gemeldet) */
   owners?: { mode: "off" | "info" | "route" };
+  /** Wirksames `ci.allowChanges` des Projekts (Entscheidung 0045); fehlt bei älteren Servern (dann wie `off`: CI-Dateien werden zurückgehalten, fail closed) */
+  ci?: { allowChanges: "off" | "on" };
+  /** Der Server nimmt `mergedClean` im Ergebnis an; fehlt bei älteren Servern (dann sendet der Worker das Feld nicht, sie lehnen unbekannte Felder ab) */
+  acceptsMergedClean?: boolean;
   /** Nur bei Jobs der Art `learner` (Entscheidung 0033): Rohdaten zum Verdichten (`analyze`) oder der Vorschlag für den PR (`propose`) */
   learner?: LearnerInfo;
   /** Nur bei Jobs der Art `answerer` (Entscheidung 0034, Baustein B): Fragen der Runde und Verlauf; die Antworten gehören in `answers.json` */
   answerer?: AnswererInfo;
+  /** Nur bei Jobs der Art `analyze` (Entscheidung 0043, Baustein C): Modus (nur `clean-room`), Obergrenze der Vorschläge und der MCP-Server des Analyzer-Plugins; keine Zugangsdaten */
+  analyzer?: AnalyzerInfo;
+}
+
+export interface AnalyzerInfo {
+  mode: "clean-room";
+  maxProposals: number;
+  mcpServer: { command: string; args?: string[] };
 }
 
 /** Ein entschärftes Ereignis des Servers (Entscheidung 0033) */
@@ -276,18 +294,26 @@ export interface CompleteResult {
   codeowners?: string;
   /** Inhalt von `questions.json` (Entscheidung 0034): nur statt eines gültigen Plans und nur, wenn der Server fragen erlaubt hat */
   questions?: unknown;
+  /** Inhalt von `analysis.json` eines analyze-Jobs (Entscheidung 0043, Baustein C): roh, der Server prüft, entschärft und schwärzt ihn */
+  analysis?: unknown;
   /** Inhalt von `answers.json` eines answerer-Jobs (Entscheidung 0034, Baustein B): roh, der Server prüft und entschärft ihn */
   answers?: unknown;
   summary?: string;
   push?: { branch: string; commit: string };
   /** Pushes je geändertem Repo (nur bei Projekten mit mehreren Repos); `push` bleibt der des Haupt-Repos bzw. des ersten geänderten */
   pushes?: RepoPush[];
+  /** Prüfaufgabe ohne Änderung (nur wenn der Claim `planOutcome: "check"` nannte): der Build hat keine Dateien geändert; schließt `push` aus */
+  checkOutcome?: true;
   /** Nachbesserung ohne Push; schließt `push` aus */
   fixOutcome?: FixOutcome;
+  /** Konfliktlauf: der Ziel-Branch wurde ohne Konfliktstellen eingemergt (der Agent musste nichts entscheiden); nur bei Push eines Konfliktlaufs, ältere Server lehnen das Feld ab */
+  mergedClean?: boolean;
   /** geänderte Dateien (für den Text des Pull Requests) */
   files?: string[];
   /** Hinweise der Secret-Prüfung (nur Namen von Secrets und Mustern, Pfade; nie ein Wert) für den Text des Pull Requests */
   warnings?: string[];
+  /** Zurückgehaltene CI-Dateien (Entscheidung 0045): Pfade und Diff-Vorschlag (auf Secrets geprüft, auf 20 KB gekürzt); nur bei `ci.allowChanges` = off und eigenen Änderungen an CI-Dateien */
+  ciProposal?: { files: string[]; diff: string; truncated: boolean; note?: string };
   /** Ergebnis eines review-Jobs */
   review?: ReviewReport;
   /** Ergebnis eines plan-review-Jobs */
@@ -373,6 +399,9 @@ export function isTransient(error: unknown): boolean {
  * Die Worker-API des Servers (`/worker/*`). Der Worker hat keinen Datenbankzugang, das ist sein einziger Weg
  * zum Server. Das Token steht nur im Header, nie in URLs, Fehlermeldungen oder Logs.
  */
+/** Fähigkeiten dieses Workers (Header `x-quine-capabilities` beim claim): `ci-hold` = hält Änderungen an CI-Dateien zurück (Entscheidung 0045) */
+export const WORKER_CAPABILITIES = ["ci-hold"] as const;
+
 export class ServerApi {
   private readonly fetchImpl: typeof fetch;
   private readonly timeoutMs: number;
@@ -384,7 +413,8 @@ export class ServerApi {
 
   /** Nächster Job oder `undefined` (204). */
   async claim(kinds: readonly string[], agent: string, workerId?: string, agents?: readonly string[]): Promise<ClaimResult | undefined> {
-    const res = await this.request("POST", "/worker/claim", { kinds, agent, ...(agents === undefined ? {} : { agents }), ...(workerId === undefined ? {} : { workerId }) });
+    // Fähigkeiten als Header (Entscheidung 0045): Ältere Server lehnen unbekannte Felder im Body ab, einen unbekannten Header ignorieren sie.
+    const res = await this.request("POST", "/worker/claim", { kinds, agent, ...(agents === undefined ? {} : { agents }), ...(workerId === undefined ? {} : { workerId }) }, { "x-quine-capabilities": WORKER_CAPABILITIES.join(",") });
     if (res.status === 204) return undefined;
     const date = res.headers.get("date");
     const serverTime = date === null ? undefined : Date.parse(date);
