@@ -52,6 +52,8 @@ export const ACTION_PREFIX = "qn:";
 /** Wie viele Zuordnungen Nachricht → Wurzel des Threads und Anker von Slash-Befehlen das Plugin im Speicher hält */
 export const MAX_REMEMBERED = 500;
 const REF = /^([CGD][A-Z0-9]{1,30}):(\d{1,12}\.\d{1,8})$/;
+/** Anlege-Befehl wie `NEW_TASK` in `apps/server/src/chat-extensions.ts` (mit nicht leerem Text) */
+const NEW_TASK = /^\s*(?:@quine\b|\/quine(?:@[A-Za-z0-9_]+)?[ \t]+neu\b)[ \t]*[:,]?[ \t]*(\S[\s\S]*)$/i;
 const BUTTON_IDS = ["approve", "reject"] as const;
 /** Nachrichtenarten, die Menschen (und Bots) schreiben; Bearbeitungen, Löschungen, Beitritte usw. gehören nicht dazu */
 const MESSAGE_SUBTYPES = new Set<string | undefined>([undefined, "bot_message", "thread_broadcast", "file_share"]);
@@ -119,6 +121,8 @@ export class SlackChat implements TriggerSource, Notifier {
   private readonly roots = new Map<string, string>();
   /** Thread (`<kanal>:<wurzel>`) → Verweis der letzten eigenen Nachricht mit Buttons (Plan-Nachricht). Slack nennt bei Antworten nur die Wurzel; der Server ordnet die Freigabe aber der Nachricht zu, auf die sich die Antwort bezieht. */
   private readonly planRefs = new Map<string, string>();
+  /** Thread (`<kanal>:<wurzel>`) → Verweis der letzten Nachricht, die als Antwort im Thread eine Aufgabe angelegt hat (`@quine neu …`); der Server verknüpft genau diese Nachricht mit der Aufgabe. */
+  private readonly triggerRefs = new Map<string, string>();
   /** Anker von Slash-Befehlen je `trigger_id` (eine erneute Zustellung legt keine zweite Nachricht an) */
   private readonly anchors = new Map<string, string>();
 
@@ -261,7 +265,15 @@ export class SlackChat implements TriggerSource, Notifier {
     if (envelope.type === "events_api") {
       const bot = await this.identity();
       const event = this.fromEvent(payload, bot);
-      if (event?.replyTo !== undefined) event.replyTo = await this.anchorOf(event.replyTo, event.ref, bot);
+      if (event?.replyTo !== undefined) {
+        const root = event.replyTo;
+        event.replyTo = await this.anchorOf(root, event.ref, bot);
+        if (!event.sender.bot && NEW_TASK.test(event.text)) {
+          this.triggerRefs.delete(root);
+          this.triggerRefs.set(root, event.ref);
+          while (this.triggerRefs.size > MAX_REMEMBERED) this.triggerRefs.delete(this.triggerRefs.keys().next().value as string);
+        }
+      }
       return event;
     }
     if (envelope.type === "slash_commands") return this.fromCommand(payload, envelope.envelope_id);
@@ -270,22 +282,35 @@ export class SlackChat implements TriggerSource, Notifier {
   }
 
   /**
-   * Antworten in einem Thread beziehen sich bei Slack nur auf die Wurzel. Als Bezug gilt die letzte Nachricht mit Buttons (Plan-Nachricht)
-   * dieses Threads: aus dem Speicher, sonst (nach einem Neustart) aus dem Verlauf bei Slack; ohne beides bleibt es die Wurzel.
+   * Antworten in einem Thread beziehen sich bei Slack nur auf die Wurzel. Als Bezug gilt (Rangfolge):
+   * 1. die letzte Nachricht mit Buttons (Plan-Nachricht) dieses Threads: aus dem Speicher, sonst (nach einem Neustart) aus dem Verlauf bei Slack;
+   * 2. ohne Plan die Nachricht, die per `@quine neu …` als Antwort im Thread die Aufgabe angelegt hat (der Server verknüpft genau diese und seine
+   *    Antworten mit der Aufgabe): aus dem Speicher, sonst aus dem Verlauf (letzter Anlege-Befehl eines Menschen vor dieser Nachricht);
+   * 3. sonst die Wurzel. Die Nachricht selbst ist nie ihr eigener Bezug.
    */
   private async anchorOf(rootRef: string, ref: string, bot: { userId: string; botId?: string }): Promise<string> {
     const known = this.planRefs.get(rootRef);
     if (known !== undefined) return known;
+    const trigger = this.triggerRefs.get(rootRef);
     const m = REF.exec(rootRef);
     const own = REF.exec(ref);
     if (!m || !own) return rootRef;
+    if (trigger !== undefined && trigger !== ref) return trigger;
     try {
       const messages = await this.deps.client.replies({ channel: m[1] as string, ts: m[2] as string });
-      const hit = messages
-        .filter((x) => x.ts !== m[2] && Number(x.ts) < Number(own[2]) && (x.user === bot.userId || (bot.botId !== undefined && x.bot_id === bot.botId)) && JSON.stringify(x.blocks ?? []).includes(`"${ACTION_PREFIX}`))
+      const before = messages.filter((x) => x.ts !== m[2] && Number(x.ts) < Number(own[2]));
+      const isOwn = (x: SlackMessage): boolean => x.user === bot.userId || (bot.botId !== undefined && x.bot_id === bot.botId);
+      const plan = before
+        .filter((x) => isOwn(x) && JSON.stringify(x.blocks ?? []).includes(`"${ACTION_PREFIX}`))
         .sort((a, b) => Number(a.ts) - Number(b.ts))
         .at(-1);
-      return hit === undefined ? rootRef : `${m[1]}:${hit.ts}`;
+      if (plan !== undefined) return `${m[1]}:${plan.ts}`;
+      const mention = new RegExp(`^\\s*<@${bot.userId.replace(/[^A-Za-z0-9]/g, "")}(\\|[^<>]*)?>`);
+      const created = before
+        .filter((x) => !isOwn(x) && x.bot_id === undefined && typeof x.text === "string" && NEW_TASK.test(decodeText(x.text.replace(mention, "@quine"))))
+        .sort((a, b) => Number(a.ts) - Number(b.ts))
+        .at(-1);
+      return created === undefined ? rootRef : `${m[1]}:${created.ts}`;
     } catch {
       return rootRef; // Verlauf nicht lesbar: Bezug bleibt die Wurzel
     }

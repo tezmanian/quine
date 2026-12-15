@@ -381,6 +381,37 @@ describe("Verdrahtung mit dem Server (Plan-Bindung)", () => {
     const none = make({ "conversations.replies": [fail("channel_not_found")] });
     expect((await none.chat.translate(eventsApi("e3", reply)))?.replyTo).toBe(root);
   });
+
+  describe("Anlegen als Antwort in einem Thread (Bezug ohne Plan)", () => {
+    const root = "C1:1786000000.000100";
+    const create = message({ ts: "1786000100.000100", thread_ts: "1786000000.000100", text: "<@UBOT> neu Baue Y" });
+    const create2 = "C1:1786000100.000100";
+    const answer = message({ ts: "1786000300.000100", thread_ts: "1786000000.000100", text: "Antwort auf die Rückfrage" });
+
+    it("(a) Bezug ist die auslösende Nachricht, nicht die Wurzel; (d) ohne Befehl bleibt es die Wurzel", async () => {
+      const t = make();
+      const first = await t.chat.translate(eventsApi("e1", create));
+      expect(first?.replyTo).toBe(root); // die Nachricht ist nicht ihr eigener Bezug
+      const next = await t.chat.translate(eventsApi("e2", answer));
+      expect(next?.replyTo).toBe(create2);
+      const plain = make();
+      expect((await plain.chat.translate(eventsApi("e3", answer)))?.replyTo).toBe(root);
+      // (e) Wurzel selbst: weiter ohne replyTo
+      expect(await t.chat.translate(eventsApi("e4", message({ thread_ts: "1786000000.000100" })))).not.toHaveProperty("replyTo");
+    });
+
+    it("(b) nach einem Neustart kommt der Bezug aus dem Verlauf", async () => {
+      const t = make({ "conversations.replies": [ok({ messages: [{ ts: "1786000000.000100", user: "U42", text: "x" }, { ts: "1786000100.000100", user: "U42", text: "<@UBOT> neu Baue Y" }, { ts: "1786000200.000100", user: "UBOT", text: "Aufgabe angelegt" }, { ts: "1786000250.000100", user: "U42", text: "Kommentar" }] })] });
+      expect((await t.chat.translate(eventsApi("e1", answer)))?.replyTo).toBe(create2);
+    });
+
+    it("(c) mit Plan-Nachricht hat der Plan Vorrang", async () => {
+      const t = make({ "chat.postMessage": [ok({ channel: "C1", ts: "1786000200.000100" })] });
+      await t.chat.translate(eventsApi("e1", create));
+      const { ref } = await t.chat.reply(root, "Plan", { buttons: [{ id: "approve", label: "Freigeben" }] });
+      expect((await t.chat.translate(eventsApi("e2", answer)))?.replyTo).toBe(ref);
+    });
+  });
 });
 
 describe("Verbindungsüberwachung", () => {
