@@ -41,6 +41,7 @@ import type { PlanReviews } from "./plan-review.js";
 import { reviewsSection } from "./plan-review.js";
 import { isBotLogin, type AnswerPolicy, type Clarifications } from "./clarifications.js";
 import type { Owners } from "./owners.js";
+import type { TaskSplits } from "./task-split.js";
 import { REGISTRY, type BoolSettingDef, type SettingsService } from "./settings.js";
 import { LATE_PLAN_NOTE, marker, planComment, withMarker } from "./ticket-comment.js";
 import type { TicketIdentities } from "./ticket-identity.js";
@@ -264,6 +265,8 @@ export interface IntakeDeps {
   prGroups?: Pick<PrGroupStore, "get">;
   /** Weitere Repos je Projekt (Entscheidung 0039): der Plan-Kommentar zeigt die Repos als Abschnitte; ohne: wie bei einem Repo */
   repos?: Pick<ReposStore, "claimRepos">;
+  /** Zerlegung (Entscheidung 0040): Teil-Tickets (Marker im Text) und das Label `quine:epic` merken; ohne: nichts */
+  splits?: Pick<TaskSplits, "classifyChild" | "noteIntake">;
   /** Klärung im Ticket (Entscheidung 0034, Baustein A): Antworten im Ticket auswerten; ohne: keine Rückfragen im Ticket */
   clarifications?: Pick<Clarifications, "processTicketComments" | "hasHistory" | "watchesObjections">;
   /** Zuständigkeit aus CODEOWNERS: Abschnitt „Zuständige“ im Plan-Kommentar; ohne oder `off`: nichts */
@@ -668,9 +671,19 @@ export class Intake {
       await this.reintake(project, pluginName, tracker, issue, seen);
       return;
     }
-    if (!seen && !(await this.admitNew(project, pluginName, tracker, issue))) return;
+    if (!seen) {
+      // Teil-Tickets, die der Server selbst angelegt hat (Merker in task-split.json, nie der Marker im Text allein): Die Freigabe der
+      // Zerlegung ersetzt die Annahme, der Label-Setzer (das Quine-Konto) wird nicht gegen `requesters` geprüft.
+      const child = (await this.deps.splits?.classifyChild(issue.externalId, issue.body)) ?? { kind: "none" as const };
+      if (child.kind === "pending") return; // Rennen zwischen createIssue und Merker: der nächste Durchlauf holt es nach
+      if (child.kind === "own") {
+        this.deps.log.info("Teil-Ticket der Zerlegung angenommen", { externalId: issue.externalId, parent: child.parent });
+        await this.deps.audit?.record({ actor: SYSTEM_AUDIT_ACTOR, action: "task.create", projectId: project.id, target: { type: "issue", id: issue.externalId }, result: "ok", detail: `Teil-Ticket der Zerlegung ${child.parent}` });
+      } else if (!(await this.admitNew(project, pluginName, tracker, issue))) return;
+    }
     const { title, body } = taskFromIssue(issue);
     let created = false;
+    let createdId: Id | undefined;
     await this.deps.uow.run(async (tx, out) => {
       created = false;
       const priority = priorityFromLabels(issue.labels);
@@ -681,13 +694,16 @@ export class Intake {
         if (SYNCABLE.has(known.status) && known.priority !== priority) await tx.tasks.update(known.id, { priority });
         return;
       }
-      await this.deps.tasks.createTaskFrom(tx, out, { projectId: project.id, title, body, priority, dependsOn: [], createdBy: "system" }, {
-        kind: "tracker",
-        externalId: issue.externalId,
-        url: issue.url,
-      });
+      createdId = (
+        await this.deps.tasks.createTaskFrom(tx, out, { projectId: project.id, title, body, priority, dependsOn: [], createdBy: "system" }, {
+          kind: "tracker",
+          externalId: issue.externalId,
+          url: issue.url,
+        })
+      ).id;
       created = true;
     });
+    if (created && createdId !== undefined) await this.deps.splits?.noteIntake(createdId, { body: issue.body, labels: issue.labels });
     if (created) await this.deps.stats?.noteTicket(project.id, { ref: issue.externalId, title: issue.title, body: issue.body, labels: issue.labels }, project.repoUrl);
   }
 
@@ -1121,6 +1137,7 @@ export class Intake {
       });
     });
     if (!created) return;
+    await this.deps.splits?.noteIntake(created.id, { body: issue.body, labels: issue.labels });
     this.deps.log.info("Issue erneut angenommen: neues Label nach dem Ende der Aufgabe", { externalId: issue.externalId, oldTaskId: task.id, taskId: created.id, login: by.actor });
     await this.enqueue(async () => {
       const state = await this.load();

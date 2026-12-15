@@ -1,3 +1,4 @@
+import type { CiHoldReports } from "./ci-hold.js";
 import { z } from "zod";
 import type { ProjectSkills, SkillsReport } from "./project-skills.js";
 import type { AgentEvent, Id, Job, Logger, Plan, Project, Run, StorageProvider, Task } from "@quine/plugin-sdk";
@@ -26,6 +27,7 @@ import { stageOf, usageModelsSchema, type RunUsage } from "./run-usage.js";
 import { reviewResultSchema, type ReviewAgent, type ReviewCi, type ReviewResult } from "./review-agent.js";
 import { planReviewResultSchema, type PlanReviewResult, type PlanReviews, type Revision } from "./plan-review.js";
 import type { PlanVariants } from "./plan-variants.js";
+import { planFromSplit, splitText, validateSplit, type Split, type SplitClaim, type TaskSplits } from "./task-split.js";
 import { parseQuestionsFile, type AnswererClaim, type ClarificationClaim, type Clarifications } from "./clarifications.js";
 import { workerMayServe, IN_PROGRESS, JOB_KINDS, STATUS_FOR_KIND, isJobKind, type JobKind, type Scheduler } from "./scheduler.js";
 import type { UnitOfWork } from "./unit.js";
@@ -59,6 +61,8 @@ export const planResultSchema = z.object({
   tests: z.array(z.string()).default([]),
   risks: z.array(z.string()).default([]),
   evidenceIds: z.array(z.string()).default([]),
+  /** Zerlegung in Teil-Tickets (Entscheidung 0040); wird in `TaskSplits` abgelegt, gehört nicht zum gespeicherten Plan. Die Prüfung macht `validateSplit`. */
+  split: z.unknown().optional(),
   /** Ticket-Typ (`bug`, `feature`, `task` oder ein Typ des Trackers), nur zum Setzen am Ticket; gehört nicht zum gespeicherten Plan */
   kind: z.string().trim().max(50).optional(),
   kindReason: z.string().trim().max(300).optional(),
@@ -66,10 +70,10 @@ export const planResultSchema = z.object({
   behaviorChange: z.boolean().optional().catch(undefined),
 });
 
-/** Plan ohne die Felder zum Ticket-Typ (`kind`, `kindReason`) und ohne `behaviorChange`: so wird er gespeichert */
-function withoutKind(parsed: z.infer<typeof planResultSchema>): { plan: Omit<z.infer<typeof planResultSchema>, "kind" | "kindReason" | "behaviorChange">; kind: { kind?: string; kindReason?: string }; behaviorChange?: boolean } {
-  const { kind, kindReason, behaviorChange, ...plan } = parsed;
-  return { plan, kind: { ...(kind === undefined ? {} : { kind }), ...(kindReason === undefined ? {} : { kindReason }) }, ...(behaviorChange === undefined ? {} : { behaviorChange }) };
+/** Plan ohne die Felder zum Ticket-Typ (`kind`, `kindReason`), ohne `split` und ohne `behaviorChange`: so wird er gespeichert */
+function withoutKind(parsed: z.infer<typeof planResultSchema>): { plan: Omit<z.infer<typeof planResultSchema>, "kind" | "kindReason" | "split" | "behaviorChange">; kind: { kind?: string; kindReason?: string }; split: unknown; behaviorChange?: boolean } {
+  const { kind, kindReason, split, behaviorChange, ...plan } = parsed;
+  return { plan, split, kind: { ...(kind === undefined ? {} : { kind }), ...(kindReason === undefined ? {} : { kindReason }) }, ...(behaviorChange === undefined ? {} : { behaviorChange }) };
 }
 
 /** Ergebnis eines build-Jobs: Der Worker hat den Branch gepusht (Entscheidung 0011, Punkt 2). */
@@ -92,6 +96,9 @@ export const fixOutcomeSchema = z.discriminatedUnion("kind", [
 ]);
 export type FixOutcome = z.infer<typeof fixOutcomeSchema>;
 
+/** Obergrenze des Diff-Vorschlags für zurückgehaltene CI-Dateien (Zeichen, ca. 20 KB) */
+export const CI_PROPOSAL_MAX_CHARS = 20_000;
+
 /** Push eines Repos bei Projekten mit mehreren Repos (Entscheidung 0039, Baustein B) */
 export const repoPushSchema = pushResultSchema.extend({
   repoId: z.string().regex(/^[a-z0-9-]{1,20}$/),
@@ -99,6 +106,20 @@ export const repoPushSchema = pushResultSchema.extend({
   warnings: z.array(z.string().max(300)).max(20).default([]),
 });
 export type RepoPush = z.infer<typeof repoPushSchema>;
+
+/** Von Quine zurückgehaltene Änderungen an CI-Dateien (Entscheidung 0045) */
+export const ciProposalSchema = z
+  .object({
+    files: z.array(z.string().max(300)).max(200),
+    /** Diff gegen die Basis (leer, wenn er ein Secret enthielt oder nicht lesbar war) */
+    diff: z.string().max(CI_PROPOSAL_MAX_CHARS),
+    /** Der Diff ist gekürzt; der vollständige steht im Lauf-Protokoll */
+    truncated: z.boolean(),
+    /** Grund, warum kein (vollständiger) Diff dabei ist (z. B. Secret-Treffer: nur Namen) */
+    note: z.string().max(500).optional(),
+  })
+  .strict();
+export type CiProposal = z.infer<typeof ciProposalSchema>;
 
 export const completeResultSchema = z
   .object({
@@ -109,8 +130,12 @@ export const completeResultSchema = z
     pushes: z.array(repoPushSchema).max(6).optional(),
     /** Nachbesserung ohne Push (Entscheidung 0027); schließt `push` aus */
     fixOutcome: fixOutcomeSchema.optional(),
+    /** Konfliktlauf mit Push, der den Ziel-Branch ohne Konfliktstellen eingemergt hat (kein Agent-Entscheid); nur bei `fix.kind = "conflict"` */
+    mergedClean: z.boolean().optional(),
     /** geänderte Dateien (nur für den Text des Pull Requests) */
     files: z.array(z.string()).max(2000).optional(),
+    /** Zurückgehaltene CI-Dateien (Entscheidung 0045): Pfade und Diff-Vorschlag (vom Worker auf Secrets geprüft und auf 20 KB gekürzt; der Server entschärft ihn nochmals) */
+    ciProposal: ciProposalSchema.optional(),
     /** Hinweise der Secret-Prüfung des Workers (nur Namen und Pfade, nie ein Wert); erscheinen im Text des Pull Requests */
     warnings: z.array(z.string().max(300)).max(20).optional(),
     /** Ergebnis eines review-Jobs (Entscheidung 0022, Baustein C): Befunde oder ein Hinweis */
@@ -182,7 +207,7 @@ export interface ClaimResult {
   /** Nur bei review-Jobs: der Commit, der geprüft wird, und der Basis-Branch des Pull Requests */
   review?: { headSha: string; base: string; members?: { repoId: string; headSha: string; base: string }[]; ci?: ReviewCi; /** Vorschau des Builds (Routen, Zahl der Bilder, ob der Reviewer sie sehen kann) */ preview?: ReviewPreviewInfo };
   /** Nur bei plan-review-Jobs: der Plan (der jüngste in `plans`), die Nummer des Prüfers (1..critics, `critics` insgesamt) und die Runde */
-  planReview?: { planId: Id; variant?: number; variants?: number; critic: number; critics: number; round: number };
+  planReview?: { planId: Id; variant?: number; variants?: number; critic: number; critics: number; round: number; /** Text der Zerlegung, wenn der Plan eine Zerlegung ist (Entscheidung 0040) */ splitText?: string };
   /** Nur bei plan-Jobs im Variantenmodus (mindestens zwei aktive Planer): Nummer dieses Planers (ab 1) und Zahl der Planer; der Schwerpunkt steht in `agentOptions.focus` */
   planner?: { number: number; of: number };
   /** Nur bei plan-Jobs einer Überarbeitung: die Befunde der Prüfer der letzten Runde (fremder Text, nur als Daten verwenden) */
@@ -191,6 +216,8 @@ export interface ClaimResult {
   decisions: DecisionsSettings;
   /** Nur bei plan-Jobs: Verlauf und Regeln der Klärung (Entscheidung 0034); fehlt bei Modus `off` ohne Verlauf (Verhalten wie bisher) */
   clarification?: ClarificationClaim;
+  /** Nur bei plan-Jobs mit `planning.split = suggest` und einem Tracker, der es kann (Entscheidung 0040): Angebot zur Zerlegung; fehlt sonst */
+  split?: SplitClaim;
   /** Wirksame Werte `agent.model.<rolle>`/`agent.effort.<rolle>` für die Rolle dieses Jobs (Projekt vor global); leer = Feld fehlt; bei jedem claim */
   agentOptions: AgentOptions;
   /** Zugeordnete, aktive MCP-Server dieses Laufs (Entscheidung 0037): nur Namen, Art und Hosts, nie Werte. Die Geheimnisse gibt `POST /worker/jobs/:id/mcp` einmal ab. */
@@ -201,6 +228,10 @@ export interface ClaimResult {
   learning: { mode: LearningMode };
   /** Zuständigkeit aus CODEOWNERS: wirksamer `owners.mode`; bei `off` liest der Worker CODEOWNERS nicht */
   owners: { mode: OwnersMode };
+  /** Wirksamer `ci.allowChanges` des Projekts (Entscheidung 0045); bei `off` hält der Worker Änderungen an CI-Dateien zurück. Fehlt das Feld (älterer Server): Worker nimmt `off`. */
+  ci: { allowChanges: "off" | "on" };
+  /** Der Server nimmt `result.mergedClean` an; ältere Server nennen das nie, dann sendet der Worker das Feld nicht (strict-Schema) */
+  acceptsMergedClean: true;
   /** Nur bei learner-Jobs: Rohdaten für den Lernlauf (`analyze`) bzw. Branch und Änderungen für den Vorschlag (`propose`) */
   learner?: LearnerClaim;
   /** Nur bei answerer-Jobs: Fragen der Runde und bisheriger Verlauf (Entscheidung 0034, Baustein B); Antworten gehören in `answers.json` */
@@ -227,6 +258,12 @@ class NeedsFixCheck extends Error {
 type FixVerdict = "needed" | { obsolete: string };
 
 const fixKey = (taskId: Id, fix: Fix): string => `${taskId}:${fix.repoId === undefined ? "" : `${fix.repoId}:`}${fix.attempt}:${fix.headSha}`;
+
+/** Der Worker, der abholt: ID, geladene Agent-Adapter und Fähigkeiten (Header `x-quine-capabilities`; fehlt bei älteren Workern) */
+interface ClaimWorker { id: string | undefined; agents?: readonly string[] | undefined; capabilities?: readonly string[] | undefined }
+
+/** Fähigkeit des Workers: hält Änderungen an CI-Dateien zurück (Entscheidung 0045) */
+export const CAPABILITY_CI_HOLD = "ci-hold";
 
 type ClaimStep = { kind: "none" } | { kind: "again" } | { kind: "claimed"; result: ClaimResult };
 
@@ -257,7 +294,7 @@ export interface WorkerServiceDeps {
   /** Reparaturaufträge der roten CI (Entscheidung 0022); ohne: Jobs bekommen nie `fix` */
   ci?: Pick<CiRepair, "pendingFor" | "consume" | "checkFix" | "discardFix">;
   /** Ergebnisse von Nachbesserungen ohne Push (Entscheidung 0027): Kommentar im PR, Rückfall auf einen neuen Plan; ohne: nichts */
-  fixes?: Pick<Conflicts, "reportOutcome">;
+  fixes?: Pick<Conflicts, "reportOutcome" | "refundCleanMerge">;
   /** Wirksame `decisions.record`/`decisions.path` des Projekts; ohne: aus und `docs/decisions` */
   decisions?: (projectId: Id) => DecisionsSettings;
   /** Wirksames Modell und Aufwand für Projekt und Phase des Jobs; ohne: leer (Standard des Agents bzw. des Workers) */
@@ -283,6 +320,8 @@ export interface WorkerServiceDeps {
   planReviews?: Pick<PlanReviews, "critics" | "begin" | "claimed" | "complete" | "failed" | "drop" | "isCurrent" | "revisionFor" | "viewOf" | "variantsOf">;
   /** Mehrere Planer als Varianten (Entscheidung 0036, Baustein C); ohne: immer ein Planer-Job je Aufgabe */
   planVariants?: Pick<PlanVariants, "isCurrent" | "claimed" | "complete" | "firstKind" | "planFailed" | "restart" | "finishIfComplete" | "drop">;
+  /** Zerlegung großer Aufgaben (Entscheidung 0040, Baustein A); ohne: der Planer bekommt nie ein Angebot, ein `split` im Ergebnis wird abgelehnt */
+  splits?: Pick<TaskSplits, "claimFor" | "record" | "splitOf">;
   /** Klärung im Ticket (Entscheidung 0034, Baustein A); ohne: der Planer fragt nie zurück */
   clarifications?: Pick<Clarifications, "claimFor" | "mayAsk" | "ask" | "planCreated" | "planStarted" | "isCurrentAnswerer" | "answererClaimed" | "answererView" | "answererComplete" | "answererFailed">;
   /** Kosten je Lauf (Entscheidung 0035): die letzte `usage`-Meldung je Lauf; Fehler beim Speichern stören den Lauf nicht */
@@ -303,6 +342,10 @@ export interface WorkerServiceDeps {
   ticketKinds?: Pick<TicketKinds, "afterPlan">;
   /** Erlaubte Worker des Projekts (`workers.allowed`); leer = jeder Worker; ohne: keine Einschränkung */
   allowedWorkers?: (projectId: Id) => readonly string[];
+  /** Wirksamer `ci.allowChanges` des Projekts (Entscheidung 0045); ohne: `off` */
+  ciAllowChanges?: (projectId: Id) => "off" | "on";
+  /** Meldung „CI-Dateien zurückgehalten“ am Ticket (Entscheidung 0045); ohne: nichts */
+  ciHold?: Pick<CiHoldReports, "report">;
   now: () => Date;
   log: Logger;
 }
@@ -330,10 +373,10 @@ export class WorkerService {
   // ---- claim -------------------------------------------------------------
 
   /** Gibt den nächsten Job (inklusive `lockToken`) oder `undefined`. */
-  async claim(input: { kinds?: readonly string[] | undefined; agent?: string | undefined; agents?: readonly string[] | undefined; workerId?: string | undefined } = {}): Promise<ClaimResult | undefined> {
+  async claim(input: { kinds?: readonly string[] | undefined; agent?: string | undefined; agents?: readonly string[] | undefined; workerId?: string | undefined; capabilities?: readonly string[] | undefined } = {}): Promise<ClaimResult | undefined> {
     const kinds = this.parseKinds(input.kinds);
     const agent = input.agent ?? "worker";
-    const worker = { id: input.workerId, agents: input.agents };
+    const worker: ClaimWorker = { id: input.workerId, agents: input.agents, capabilities: input.capabilities };
     // Läufe, deren fälliger Job in diesem claim schon für einen anderen Worker zurückgestellt wurde
     const deferred = new Set<Id>();
     for (let i = 0; i < MAX_CLAIM_STEPS; i++) {
@@ -468,7 +511,7 @@ export class WorkerService {
     }
   }
 
-  private async claimStep(tx: StorageProvider, out: EventQueue, kinds: JobKind[], agent: string, worker: { id: string | undefined; agents?: readonly string[] | undefined }, deferred: Set<Id>, defer: Defer): Promise<ClaimStep> {
+  private async claimStep(tx: StorageProvider, out: EventQueue, kinds: JobKind[], agent: string, worker: ClaimWorker, deferred: Set<Id>, defer: Defer): Promise<ClaimStep> {
     const { lockMs } = this.deps.config;
     let job = await tx.jobs.claim(kinds, lockMs);
     if (!job) {
@@ -505,7 +548,7 @@ export class WorkerService {
     return this.handleClaimed(tx, out, job, agent, worker, deferred, defer);
   }
 
-  private async handleClaimed(tx: StorageProvider, out: EventQueue, job: Job, agent: string, worker: { id: string | undefined; agents?: readonly string[] | undefined }, deferred: Set<Id>, defer: Defer): Promise<ClaimStep> {
+  private async handleClaimed(tx: StorageProvider, out: EventQueue, job: Job, agent: string, worker: ClaimWorker, deferred: Set<Id>, defer: Defer): Promise<ClaimStep> {
     const token = job.lockToken;
     if (token === undefined) throw new Error("Storage hat einen Job ohne lockToken vergeben");
     const { maxAttempts, resumeDelayMs } = this.deps.config;
@@ -614,6 +657,18 @@ export class WorkerService {
       return { kind: "again" };
     }
 
+    // Entscheidung 0045: Bei `ci.allowChanges = off` darf nur ein Worker bauen, der CI-Dateien zurückhalten kann (Fähigkeit `ci-hold`). Ältere Worker
+    // würden sie mitcommitten: Der Job bleibt für einen aktuellen Worker in der Warteschlange (wie bei `allowedWorkers`), ohne Versuch, ohne den
+    // Lauf anzutasten. Betroffen sind alle Jobs, die committen können (Build, Reparatur, Merge/Konflikt); Plan, Prüfung u. a. nicht.
+    if (p.phase === "build" && this.ciAllowChanges(project.id) === "off" && worker.capabilities?.includes(CAPABILITY_CI_HOLD) !== true) {
+      await tx.jobs.complete(job.id, token);
+      await tx.jobs.enqueue(job.kind, job.payload, { runAfter: new Date(this.deps.now().getTime() + FOREIGN_JOB_DELAY_MS).toISOString() });
+      if (!deferred.has(run.id)) this.deps.log.warn("Aufgabe wartet auf einen Worker mit der Fähigkeit ci-hold (ci.allowChanges = off, Entscheidung 0045)", { projectId: project.id, taskId: task.id });
+      if (deferred.has(run.id)) return { kind: "none" };
+      deferred.add(run.id);
+      return { kind: "again" };
+    }
+
     // Mehrere Agent-Plugins je Worker: der Worker nennt die geladenen Adapter (`agents`); ein Job für ein anderes Plugin bleibt für einen
     // passenden Worker in der Warteschlange (wie bei `allowedWorkers`). Ohne Liste (ältere Worker) oder ohne Agent-Plugin im Job gilt alles wie bisher.
     const jobAgent = worker.agents === undefined ? undefined : this.agentOptionsOf(project.id, p)?.plugin;
@@ -692,6 +747,9 @@ export class WorkerService {
       return { kind: "again" };
     }
     const claimPlans: Plan[] = reviewedVariant ? [...plans, { id: reviewedVariant.planId, taskId: task.id, ...reviewedVariant.plan, author: { agent: reviewedVariant.agent } }] : plans;
+    // Zerlegung (Entscheidung 0040): Angebot nur im Planer-Job ohne Varianten (mehrere Planer schreiben nie eine Zerlegung)
+    const split = p.phase === "plan" && !p.planner ? await this.deps.splits?.claimFor(task, project) : undefined;
+    const splitText = p.phase === "plan-review" && latestPlan ? await this.splitTextOf(reviewedVariant ? undefined : (p.planReview?.planId ?? latestPlan.id)) : undefined;
     const learner = p.phase === "learner" && p.learner ? await this.deps.learning?.claimInfo(project.id, p.learner) : undefined;
     if (p.phase === "learner" && !learner) {
       // Kein Auftrag (z. B. der Vorschlag ist inzwischen erledigt): der Job wird verworfen.
@@ -712,18 +770,32 @@ export class WorkerService {
         decisions: this.deps.decisions?.(project.id) ?? { record: false, path: DEFAULT_DECISIONS_PATH },
         learning: { mode: this.deps.learning?.mode(project.id) ?? "off" },
         owners: { mode: this.deps.owners?.mode(project.id) ?? "off" },
+        ci: { allowChanges: this.ciAllowChanges(project.id) },
+        acceptsMergedClean: true,
         ...(branch ? { branch } : {}),
         ...(learner ? { learner } : {}),
         ...(answerer ? { answerer } : {}),
         ...(p.phase === "build" && p.fix ? { fix: p.fix } : {}),
         ...(baselineNeeded ? { baselineNeeded: true } : {}),
         ...(p.phase === "review" && p.review ? { review: p.review } : {}),
-        ...(p.phase === "plan-review" && p.planReview ? { planReview: { ...p.planReview, ...(reviewedVariant ? { planId: reviewedVariant.planId } : {}), ...(planReviewView?.variants ? { variants: planReviewView.variants.length } : {}), critics: planReviewView?.critics ?? critics } } : {}),
+        ...(p.phase === "plan-review" && p.planReview ? { planReview: { ...p.planReview, ...(reviewedVariant ? { planId: reviewedVariant.planId } : {}), ...(planReviewView?.variants ? { variants: planReviewView.variants.length } : {}), ...(splitText === undefined ? {} : { splitText }), critics: planReviewView?.critics ?? critics } } : {}),
         ...(p.phase === "plan" && p.planner ? { planner: { number: p.planner.number, of: p.planner.of } } : {}),
         ...(revision ? { revision } : {}),
         ...(clarification ? { clarification } : {}),
+        ...(split ? { split } : {}),
       },
     };
+  }
+
+  /** Wirksamer `ci.allowChanges` des Projekts; ohne Quelle (oder bei unbekanntem Wert) `off`: fail closed */
+  private ciAllowChanges(projectId: Id): "off" | "on" {
+    return this.deps.ciAllowChanges?.(projectId) === "on" ? "on" : "off";
+  }
+
+  /** Text der Zerlegung für die Planprüfer; `undefined`, wenn der Plan keine Zerlegung ist */
+  private async splitTextOf(planId: Id | undefined): Promise<string | undefined> {
+    const split = planId === undefined ? undefined : await this.deps.splits?.splitOf(planId);
+    return split === undefined ? undefined : splitText(split);
   }
 
   /** Agent der Rolle dieses Jobs (Entscheidung 0036 A) laut Server; CI-Reparatur und Konfliktlösung unterscheidet `fix.kind`, Prüfer und Planer die Nummer */
@@ -1067,7 +1139,25 @@ export class WorkerService {
             this.deps.log.warn("questions.json verworfen (Modus aus oder Rundengrenze erreicht) und kein gültiger Plan: Planungsfehler", { taskId: run.taskId });
           }
         }
-        const { plan: parsed, kind: planKind, behaviorChange } = withoutKind(this.parsePlan(input.result?.plan, await this.repoPrefixes(tx, run.taskId)));
+        const { plan: planParts, kind: planKind, split: rawSplit, behaviorChange } = withoutKind(this.parsePlan(input.result?.plan, await this.repoPrefixes(tx, run.taskId)));
+        let parsed = planParts;
+        let split: Split | undefined;
+        if (rawSplit !== undefined) {
+          // Zerlegung (Entscheidung 0040): nur mit Angebot (planning.split = suggest, Tracker kann es, kein Teil-Ticket, keine Varianten), sonst
+          // wird ein normaler Plan verlangt (das Ergebnis wird abgelehnt, der Job läuft erneut).
+          const asked = await tx.tasks.get(run.taskId);
+          const asker = asked ? await tx.projects.get(asked.projectId) : undefined;
+          const offer = asked && asker && !payload.data.planner ? await this.deps.splits?.claimFor(asked, asker) : undefined;
+          if (!offer || offer.child) {
+            this.deps.log.warn("split im Plan verworfen: keine Zerlegung angeboten (planning.split aus, Tracker ohne Fähigkeit, Teil-Ticket oder Varianten)", { taskId: run.taskId });
+            throw new ApiError(400, "invalid_request", "result.plan.split: Zerlegung ist für diese Aufgabe nicht erlaubt; bitte einen normalen Plan schreiben");
+          }
+          const checked = validateSplit(rawSplit, offer.maxChildren);
+          if (!checked.ok) throw new ApiError(400, "invalid_request", "result.plan.split ist ungültig", checked.issues);
+          split = checked.split;
+          const readable = planFromSplit(split);
+          parsed = { ...planParts, summary: readable.summary, steps: readable.steps, files: readable.files, tests: [] };
+        }
         if (input.result?.codeowners !== undefined) {
           const asked = await tx.tasks.get(run.taskId);
           // Vor dem Commit ablegen: Das Ereignis task.status (Plan-Kommentar) wird mit dem Commit ausgelöst und liest den Text.
@@ -1094,8 +1184,12 @@ export class WorkerService {
           return {};
         }
         if (typeTask) after = () => setType();
+        const planId = uuidv7();
+        // Vor dem Commit ablegen (wie CODEOWNERS): Freigabe und Planprüfung lesen die Zerlegung; ein verwaister Eintrag schadet nicht.
+        const splitTask = split ? await tx.tasks.get(run.taskId) : undefined;
+        if (split && splitTask) await this.deps.splits?.record(run.taskId, splitTask.projectId, planId, split);
         const created = await tx.plans.insert({
-          id: uuidv7(),
+          id: planId,
           taskId: run.taskId,
           ...parsed,
           author: { agent: run.agent },
@@ -1115,7 +1209,11 @@ export class WorkerService {
         }
         await this.deps.clarifications?.planCreated(run.taskId);
         out.push({ type: "plan.ready", plan: created });
-        const task = await this.deps.workflow.apply(tx, run.taskId, "plan-ready", out);
+        // Eine Zerlegung gibt nie der Autopilot frei (sie legt Tickets an): wie bei der Planprüfung gilt die Stufe halbautomatisch.
+        const task = split
+          ? await this.deps.workflow.tryApply(tx, run.taskId, "plan-ready", out, undefined, "semi-auto")
+          : await this.deps.workflow.apply(tx, run.taskId, "plan-ready", out);
+        if (!task) throw new ApiError(409, "invalid_state", "plan-ready ist für diese Aufgabe nicht möglich");
         if (task.status === "queued") {
           // Autopilot: Es gibt keine menschliche Freigabe. Der Plan gilt trotzdem als freigegeben,
           // damit `retry` später direkt nach `queued` führt statt neu zu planen.
@@ -1124,6 +1222,13 @@ export class WorkerService {
           });
         }
         return { planId: created.id };
+      }
+      if (input.result?.push === undefined && input.result?.ciProposal !== undefined && input.result?.fixOutcome === undefined) {
+        // Nur CI-Dateien geändert und zurückgehalten (Entscheidung 0045): Es gibt keinen PR, also keinen Weg nach Review/Merge. Endzustand ist
+        // `failed` mit Hinweis; der Vorschlag steht am Ticket, ein Mensch entscheidet (CI-Änderung selbst einbringen oder neu anstoßen).
+        await this.deps.workflow.apply(tx, run.taskId, "run-failed", out, "CI-Dateien zurückgehalten: Es blieb keine Änderung zum Einreichen übrig; der Vorschlag steht am Ticket.");
+        built = { taskId: run.taskId, runId: run.id };
+        return {};
       }
       await this.deps.workflow.apply(tx, run.taskId, "run-succeeded", out, summary);
       built = { taskId: run.taskId, runId: run.id };
@@ -1140,7 +1245,15 @@ export class WorkerService {
       const outcome = input.result?.fixOutcome;
       const fix = payload.data.fix;
       const fixes = this.deps.fixes;
-      if (outcome && (fix || outcome.kind === "branch-moved") && fixes) after = () => fixes.reportOutcome({ taskId: run.taskId, fix, outcome, summary });
+      if (outcome && (fix || outcome.kind === "branch-moved") && fixes) after = () => fixes.reportOutcome({ taskId: run.taskId, fix, outcome, summary, ...(input.result?.ciProposal ? { ciProposal: input.result.ciProposal } : {}) });
+      // Konfliktlauf ohne Konfliktstellen: Erstattung (`fix.freeCleanMerges`); ein Fehler dabei ist nur eine Warnung
+      if (input.result?.mergedClean === true && fix?.kind === "conflict" && push && fixes) {
+        const before = after as (() => Promise<void>) | undefined;
+        after = async () => {
+          await before?.();
+          await fixes.refundCleanMerge(run.taskId, fix).catch((error: unknown) => this.deps.log.warn("Erstattung des Konfliktlaufs fehlgeschlagen", { jobId, message: error instanceof Error ? error.message : String(error) }));
+        };
+      }
       return pullRequest === undefined ? {} : { pullRequest };
     });
     this.forgetJob(jobId);
@@ -1156,6 +1269,19 @@ export class WorkerService {
       const task = await read.tasks.get(done.taskId).catch(() => undefined);
       const project = task ? await read.projects.get(task.projectId).catch(() => undefined) : undefined;
       if (task && project) await this.deps.preview.comment(task, project, done.runId, pullRequest);
+    }
+    // CI-Dateien zurückgehalten (Entscheidung 0045): Meldung am Ticket, ohne PR mit dem Vorschlag; Fehler dort ändern nichts
+    const held = input.result?.ciProposal;
+    if (done && held && this.deps.ciHold) {
+      const read = this.deps.uow.read;
+      const task = await read.tasks.get(done.taskId).catch(() => undefined);
+      const project = task ? await read.projects.get(task.projectId).catch(() => undefined) : undefined;
+      const commit = input.result?.push?.commit ?? done.runId;
+      // Nachbesserung ohne Push: Der Vorschlag steht als Kommentar im bestehenden PR (`Conflicts.reportOutcome`), am Ticket nur die Kurzmeldung
+      const existing = pullRequest === undefined && input.result?.fixOutcome !== undefined && task
+        ? latestPullRequest(await read.runs.list({ taskId: task.id }).catch(() => []))
+        : undefined;
+      if (task && project) await this.deps.ciHold.report({ task, project, commit, proposal: held, hasPullRequest: pullRequest !== undefined || existing !== undefined }).catch(() => undefined);
     }
     return result;
   }
@@ -1179,6 +1305,9 @@ export class WorkerService {
 
     const push = input.result?.push;
     const outcome = input.result?.fixOutcome;
+    if (input.result?.mergedClean !== undefined && (payload.data.fix?.kind !== "conflict" || !push)) {
+      throw new ApiError(400, "invalid_request", "result.mergedClean gibt es nur bei Konfliktläufen (fix.kind conflict) mit Push");
+    }
     if (outcome) {
       // Nachbesserung ohne Push: kein PR, keine Prüfung des Branches; gilt nur für Jobs mit `fix`. Verworfen (`branch-moved`) kann
       // auch ein Lauf sein, der auf dem Branch eines früheren PR arbeitet.
@@ -1187,6 +1316,8 @@ export class WorkerService {
       if (push) throw new ApiError(400, "invalid_request", "result.push und result.fixOutcome schließen sich aus");
       return undefined;
     }
+    // Nur CI-Dateien geändert und zurückgehalten (Entscheidung 0045): nichts zu pushen, kein PR; der Vorschlag geht ins Ticket.
+    if (!push && input.result?.ciProposal !== undefined) return undefined;
     if (!push) throw new ApiError(400, "invalid_request", "result.push fehlt (bei build-Jobs erforderlich)");
     const task = await read.tasks.get(run.taskId);
     if (!task) throw notFound("Aufgabe", run.taskId);
@@ -1237,6 +1368,7 @@ export class WorkerService {
       files: input.result?.files ?? [],
       warnings: input.result?.warnings ?? [],
       summary: input.result?.summary,
+      ...(input.result?.ciProposal ? { ciProposal: input.result.ciProposal } : {}),
       ...(repair ? { repair } : {}),
     });
   }

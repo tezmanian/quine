@@ -901,11 +901,12 @@ describe("commitAndPush: genau ein Merge-Commit mit dem Ziel-Branch (Entscheidun
     targetSha: string;
   }
   /** Branch `quine/t1` mit einem Commit (Konfliktdatei `konflikt.txt`, neue Datei), `main` ist inzwischen weiter (gleiche Datei geändert). */
-  function setup(mainFiles: Record<string, string> = {}): Setup {
+  function setup(mainFiles: Record<string, string> = {}, threeWay: { path: string; base: string; branch: string; main: string } | undefined = undefined): Setup {
     const remote = makeRemote();
     const seed = join(tempDir("quine-merge-seed-"), "seed");
     git(".", "clone", "--quiet", remote, seed);
     write(seed, "konflikt.txt", "a\nb\nc\n");
+    if (threeWay) write(seed, threeWay.path, threeWay.base);
     git(seed, "add", ".");
     git(seed, "commit", "--quiet", "-m", "Basis");
     git(seed, "push", "--quiet", "origin", "main");
@@ -915,12 +916,14 @@ describe("commitAndPush: genau ein Merge-Commit mit dem Ziel-Branch (Entscheidun
     const defaultSha = git(dir, "rev-parse", "refs/remotes/origin/HEAD").trim();
     write(dir, "konflikt.txt", "a\nBRANCH\nc\n");
     write(dir, "neu.txt", "neu\n");
+    if (threeWay) write(dir, threeWay.path, threeWay.branch);
     git(dir, "add", ".");
     git(dir, "commit", "--quiet", "-m", "Branch");
     const startSha = git(dir, "rev-parse", "HEAD").trim();
     write(seed, "konflikt.txt", "a\nMAIN\nc\n");
     write(seed, "haupt.txt", "haupt\n");
     for (const [name, content] of Object.entries(mainFiles)) write(seed, name, content);
+    if (threeWay) write(seed, threeWay.path, threeWay.main);
     git(seed, "add", ".");
     git(seed, "commit", "--quiet", "-m", "Haupt");
     git(seed, "push", "--quiet", "origin", "main");
@@ -969,6 +972,17 @@ describe("commitAndPush: genau ein Merge-Commit mit dem Ziel-Branch (Entscheidun
     expect(git(s.remote, "rev-parse", "refs/heads/quine/t1").trim()).toBe(merge);
     expect(git(s.remote, "rev-list", "--parents", "-n", "1", merge).trim()).toBe(`${merge} ${s.startSha} ${s.targetSha}`);
     expect([...(result.files ?? [])].sort()).toEqual(["haupt.txt", "konflikt.txt"]);
+  });
+
+  it("CI-Datei: Änderung auf dem Branch plus andere Änderung auf main, von git automatisch zusammengeführt: bleibt erhalten (nicht auf main zurückgestellt)", async () => {
+    const path = ".github/workflows/ci.yml";
+    const base = "a\n1\n2\n3\n4\n5\n6\n7\n8\nb\n";
+    const s = setup({}, { path, base, branch: base.replace("a\n", "A-BRANCH\n"), main: base.replace("b\n", "B-MAIN\n") });
+    const merge = mergeWith(s, "a\nx\nc\n");
+    expect(git(s.dir, "show", `HEAD:${path}`)).toBe(base.replace("a\n", "A-BRANCH\n").replace("b\n", "B-MAIN\n"));
+    const result = await push(s);
+    expect(result.commit).toBe(merge);
+    expect(git(s.remote, "show", `refs/heads/quine/t1:${path}`)).toContain("A-BRANCH");
   });
 
   describe(".quine/ im Merge", () => {

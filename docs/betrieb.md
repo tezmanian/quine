@@ -127,7 +127,7 @@ Die Web-UI zeigt Admins einen Hinweis „N Änderungen seit dem Deploy“, wenn 
    Ein Eintrag `QUINE_BUILD_SHA=<sha>` in `deploy/.env` ist nicht empfohlen (veraltet bei jedem Update). Ohne den Wert zeigt die Web-UI „Stand unbekannt“ (kein Vergleich). Ein alter Docker-Cache behält den SHA nur, wenn sich der Wert nicht ändert; der Parameter steht bewusst nach den teuren Schichten.
 2. In `deploy/.env` das Quine-Repo eintragen: `QUINE_REPO_URL=https://github.com/<owner>/<repo>` (und ggf. `QUINE_REPO_SCM`, Standard `github`). Das GitHub-Token (`GITHUB_TOKEN`) muss dieses Repo lesen dürfen. Ohne `QUINE_REPO_URL` gibt es keinen Hinweis.
 
-Der Banner listet die gemergten PRs, Hinweise aus deren Text (Abschnitt `## Deploy` mit Aufzählungspunkten, z. B. „- Neue Umgebungsvariable `QUINE_X`“ oder „- Worker neu starten“) und die Befehle `git pull` und `docker compose up -d`. Weichen Worker im Stand vom Server ab, stehen sie ebenfalls im Banner. Der Server fragt den Hoster höchstens alle 15 Minuten. Die Web-UI führt kein Update aus.
+Der Banner listet die gemergten PRs, Hinweise aus deren Text (Abschnitt `## Deploy` mit Aufzählungspunkten, z. B. „- Neue Umgebungsvariable `QUINE_X`“ oder „- Worker neu starten“) und die Befehle `deploy/update.sh` bzw. die Einzelschritte aus Abschnitt 3 (`git pull`, `cd deploy`, `docker compose build`, `docker compose up -d`, `docker image prune -f`). Weichen Worker im Stand vom Server ab, stehen sie ebenfalls im Banner. Der Server fragt den Hoster höchstens alle 15 Minuten. Die Web-UI führt kein Update aus.
 
 ## 3a. Automatisch mergen einschalten (`merge.auto`)
 
@@ -302,7 +302,17 @@ Entscheidung 0041, Baustein B. Das Plugin `scm-gitlab` ist **standardmäßig aus
 
 Prüfung gegen eine echte Instanz steht noch aus: `plugins/scm-gitlab/README.md` und `VERIFIED.md`.
 
-## 6g. GitLab als Ticketsystem
+## 6g. CI-Dateien: Secrets nur für `main` (`ci.allowChanges`)
+
+Entscheidung 0045. Ein Workflow aus einem PR-Branch im selben Repo läuft mit den Secrets des Repos, bevor ein Mensch den PR gesehen hat. Quine hält deshalb standardmäßig Änderungen des Agenten an `.github/workflows/**`, `.gitlab-ci.yml` und `.gitlab/ci/**` zurück (Einstellung `ci.allowChanges` je Projekt, Standard `off`): Sie landen nicht im Commit, sondern als Vorschlag im PR-Text bzw. als Kommentar am Ticket; ein Mensch übernimmt sie. Das ersetzt keine Absicherung des Repos:
+
+- **GitHub:** Secrets als **Environment-Secrets** eines Environments, das nur für den Branch `main` freigegeben ist („Deployment branches and tags“); keine Repo-weiten Secrets für Workflows, die auf PR-Branches laufen.
+- **GitLab:** Variablen als **Protected Variables** (nur geschützte Branches und Tags); `main` als geschützten Branch führen, Quine-Branches (`quine/*`) nicht.
+- **Token-Recht „Workflows“** (GitHub, fein granulierte Tokens) möglichst **weglassen**: Ohne dieses Recht lehnt GitHub jeden Push ab, der Workflow-Dateien ändert. Die Einstellung ersetzt das Token-Recht nicht, sie ist die zweite Schranke.
+- **Worker aktualisieren:** Für Projekte mit `off` vergibt der Server Build-, Reparatur-, Merge- und Konflikt-Aufgaben nur an Worker, die die Fähigkeit `ci-hold` melden (Header `x-quine-capabilities` beim `claim`). Ein nicht aktualisierter Worker bekommt keine solchen Aufgaben; sie warten in der Warteschlange (im Server-Log steht „Aufgabe wartet auf einen Worker mit der Fähigkeit ci-hold“). Nach dem Update (Abschnitt 3) von Server **und** Worker laufen sie weiter. Mit `on` gilt das Verhalten wie bisher.
+- **Ändern der Einstellung:** nur mit dem Recht für Projekteinstellungen (Entscheidung 0038); die Änderung steht im Audit-Log (`project.settings`).
+
+## 6h. GitLab als Ticketsystem
 
 Entscheidung 0041, Baustein C. Das Plugin `tracker-gitlab-issues` ist **standardmäßig aus**: ohne `baseUrl` in `plugins.json` ist es nicht eingerichtet (jeder Aufruf meldet es). Es funktioniert mit GitLab.com und selbst betriebenen Instanzen und ist mit jedem Code-Hoster kombinierbar. Abfrage im Takt wie bei GitHub, keine Webhooks.
 
@@ -336,13 +346,68 @@ Es gibt zwei Wege:
 4. **Solange der Bootstrap-Admin sein Passwort nicht geändert hat, erzeugt jeder Start ein neues Einmalpasswort** (das alte wird ungültig, seine Sitzungen enden), damit kein Zugang verloren geht. Bei einem Neustart in Schleife erscheint es entsprechend oft in der Konsole. Nach dem Wechsel passiert beim Start nichts mehr.
 5. Weitere Benutzer legt ein Admin unter *Einstellungen → Benutzer* an („Benutzer anlegen“); das Einmalpasswort wird einmal angezeigt. Wer sein Passwort vergisst, bekommt von einem Admin ein neues („Passwort zurücksetzen“). Einen Weg per E-Mail gibt es noch nicht; ist kein Admin mehr erreichbar, hilft `QUINE_UI_TOKEN` (Admin-Schlüssel) oder das Entfernen von `enabled` aus `plugins.json`.
 
+## 6h. Anmeldung über OIDC (auth-oidc)
+
+Für einen selbst betriebenen OIDC-Anbieter (Entscheidung 0044), zuerst **Authentik**, ebenso **Keycloak**. Das Plugin `plugins/auth-oidc` meldet Benutzer per Authorization Code mit PKCE und nonce an und prüft das ID-Token (nur `RS256` und `ES256`, Schlüssel aus dem JWKS des Anbieters). Abmelden beim Anbieter gibt es nicht (nur die Quine-Sitzung endet); es gibt keinen UserInfo-Abruf, und die E-Mail-Adresse ist kein Freigabekriterium.
+
+**Voraussetzungen**
+
+- Der Server erreicht den Anbieter per **https** (http nur für `localhost`, `127.0.0.1`, `[::1]`). Nur der Host des Issuer wird angesprochen: Authorization-, Token- und JWKS-Endpunkt müssen auf demselben Host liegen. Eine eigene Zertifizierungsstelle trägt man als `caFile` ein (PEM-Datei im Datenordner, siehe unten); die TLS-Prüfung bleibt immer an.
+- Die **Rückruf-Adresse (Redirect-URI)** ist `<QUINE_WEB_PUBLIC_URL>/auth/callback/oidc`, z. B. `https://quine.example.org/auth/callback/oidc`. Sie muss im Anbieter genau so eingetragen sein.
+- Der Client ist **vertraulich** (mit Client-Secret). Quine nutzt `client_secret_basic`, ersatzweise `client_secret_post`, wenn der Anbieter nur das anbietet.
+
+**1. Client im Anbieter anlegen**
+
+*Authentik* (zuerst):
+
+1. *Anwendungen → Provider → Erstellen → OAuth2/OpenID-Provider*. Client-Typ **Vertraulich**, Redirect-URI wie oben (Modus „strict“), Signaturschlüssel: ein RSA-Zertifikat (RS256; bei „HS256“ ohne Schlüssel kann Quine nicht prüfen und lehnt ab).
+2. *Anwendungen → Anwendungen → Erstellen*, den Provider zuordnen. Der **Issuer** steht beim Provider unter „OpenID-Konfigurations-Aussteller“, z. B. `https://auth.example.org/application/o/quine/` (mit abschließendem `/`; der Wert wird exakt verglichen).
+3. Gruppen: Authentik liefert den Claim `groups` mit dem Scope `profile` nicht immer. Unter *Anpassung → Eigenschafts-Zuordnungen* ein Scope-Mapping „groups“ anlegen (Scope-Name `groups`, Ausdruck `return {"groups": [group.name for group in request.user.ak_groups.all()]}`) und es beim Provider unter „Scopes“ auswählen. In Quine `auth.oidc.groupsScope` = `groups` setzen.
+
+*Keycloak*:
+
+1. Im Realm *Clients → Create client*: Client type *OpenID Connect*, *Client authentication* an (vertraulich), *Standard flow* an, *Valid redirect URIs* wie oben. Das Secret steht unter *Credentials*.
+2. Der **Issuer** ist `https://keycloak.example.org/realms/<realm>` (ohne abschließenden `/`). Die Signatur des ID-Tokens muss `RS256` sein (Standard; *Realm settings → Keys*).
+3. Gruppen: Unter *Client scopes → <client>-dedicated → Add mapper → Group Membership* mit *Token Claim Name* `groups`, **Full group path: aus**, *Add to ID token* an. Quine entfernt das Präfix `/` **nicht**: Steht der Mapper auf „Full group path: an“, heißt die Gruppe `/admins`, und `allowedGroups` muss `/admins` enthalten.
+
+**2. Secrets und Einstellungen**
+
+1. `OIDC_CLIENT_ID` und `OIDC_CLIENT_SECRET` als Umgebungsvariablen, als Zeilen in `<QUINE_DATA_DIR>/.env` (in Compose `deploy/.env` bzw. `/data/.env`) oder im Tresor ablegen. Nie in `plugins.json`, ins Repo oder in den Chat.
+2. In der Web-UI unter *Einstellungen → Anmeldung über OIDC*: `auth.oidc.issuer` (leer = aus), bei Bedarf `auth.oidc.usernameClaim` (Standard `preferred_username`), `auth.oidc.groupsClaim` (Standard `groups`) und `auth.oidc.groupsScope` (Standard leer). Ein Wert aus den Einstellungen geht dem gleichen Schlüssel in `plugins.json` vor (das Log warnt bei Abweichung).
+3. Freigabe in `<QUINE_DATA_DIR>/plugins.json` (oder auf der Plugin-Seite):
+
+   ```json
+   {
+     "@quine/plugin-auth-oidc": {
+       "allowedUsers": ["alice"],
+       "allowedGroups": ["quine-users"],
+       "caFile": "/data/ca.pem"
+     }
+   }
+   ```
+
+   `allowedUsers` vergleicht gegen den Benutzernamen-Claim, `allowedGroups` gegen die Werte des Gruppen-Claims; Groß-/Kleinschreibung zählt nicht. **Beide leer = niemand darf sich anmelden.** `caFile` ist optional.
+4. **Server neu starten:** Die Einstellungen `auth.oidc.*` gelten erst nach einem Neustart (`docker compose restart server`). Ohne `auth.oidc.issuer` oder ohne eines der beiden Secrets ist das Plugin geladen, aber **nicht aktiv** (kein Fehler beim Start; das Log nennt den Grund).
+
+**3. Erste Anmeldung**
+
+Es gilt unverändert die Regel aus Entscheidung 0017: Ein auth-Plugin wird erst wirksam, wenn es einen aktiven Admin gibt oder `QUINE_BOOTSTRAP_ADMIN` gesetzt ist. Für OIDC ist das der **Benutzername** (Wert des `usernameClaim`, z. B. `alice`) des ersten Admins; er muss auch in `allowedUsers` (oder über `allowedGroups`) freigegeben sein. Mit aktivem Plugin steht auf der Login-Seite „Mit OIDC anmelden“.
+
+**Hinweise**
+
+- Benutzer sind über `sub` bestimmt, nicht über den Namen: Ein umbenannter Benutzer bleibt dasselbe Konto. Fehlt der Namens-Claim, dient `sub` als Name (nie die E-Mail).
+- Ein Wechsel von `OIDC_CLIENT_SECRET` macht gerade laufende Anmeldungen ungültig (PKCE und nonce werden daraus abgeleitet); danach einfach neu anmelden.
+- Fehlermeldungen nennen nie Secrets. Typische Ursachen: Issuer weicht ab (auch nur durch `/`), Endpunkt auf anderem Host, Redirect-URI stimmt nicht, Signaturalgorithmus nicht `RS256`/`ES256`, Gruppen-Claim fehlt im ID-Token.
+- Notausgang wie in Abschnitt 6a: die beiden Secrets `OIDC_CLIENT_ID` und `OIDC_CLIENT_SECRET` aus der `.env` entfernen und neu starten, dann gilt wieder `QUINE_WEB_PASSWORD`.
+- Der echte Login gegen Authentik und Keycloak wurde noch nicht ausgeführt; die Prüfliste steht in `plugins/auth-oidc/VERIFIED.md`.
+
 ## 6a. Notausgang: Anmeldung über ein auth-Plugin klappt nicht
 
 Ist ein auth-Plugin aktiv (alle seine Secrets sind gesetzt), ist `QUINE_WEB_PASSWORD` abgeschaltet. Ist die OAuth App falsch eingerichtet (z. B. falsche Rückrufadresse), kommt man über die Web-UI nicht mehr hinein.
 
 **Rückweg:**
 
-1. Die Secrets des auth-Plugins aus der `.env` entfernen. Bei `auth-github` sind das `GITHUB_OAUTH_CLIENT_ID` und `GITHUB_OAUTH_CLIENT_SECRET`. Sie stehen als Umgebungsvariablen oder als Zeilen in `<QUINE_DATA_DIR>/.env` (in Compose: `/data/.env` im Volume `quine-data`, zum Beispiel `docker compose exec server sed -i '/^GITHUB_OAUTH_/d' /data/.env`); nicht verwechseln mit `GITHUB_TOKEN` der Repos.
+1. Die Secrets des auth-Plugins aus der `.env` entfernen. Bei `auth-github` sind das `GITHUB_OAUTH_CLIENT_ID` und `GITHUB_OAUTH_CLIENT_SECRET`, bei `auth-oidc` `OIDC_CLIENT_ID` und `OIDC_CLIENT_SECRET`. Sie stehen als Umgebungsvariablen oder als Zeilen in `<QUINE_DATA_DIR>/.env` (in Compose: `/data/.env` im Volume `quine-data`, zum Beispiel `docker compose exec server sed -i '/^GITHUB_OAUTH_/d' /data/.env`); nicht verwechseln mit `GITHUB_TOKEN` der Repos.
 2. Den Server neu starten (`docker compose restart server`). Fehlen Secrets, ist das Plugin geladen, aber **nicht aktiv**; das Log sagt „auth-Plugin geladen, aber nicht aktiv: Secrets fehlen“.
 3. Es gilt wieder `QUINE_WEB_PASSWORD` (in Compose Pflicht, also noch gesetzt). Dasselbe passiert, wenn es keinen aktiven Admin mehr gibt: Ohne Admin (und ohne `QUINE_BOOTSTRAP_ADMIN`) wird das Plugin nicht wirksam; das Log sagt „eingeschaltet, aber noch kein Admin“. Für auth-local geht es auch mit `QUINE_BOOTSTRAP_ADMIN=<login>` und Neustart (nur wenn es noch gar keinen Benutzer gibt). Die Web-UI merkt den Wechsel nach höchstens 30 Sekunden.
 4. Die OAuth App richtigstellen, die Secrets wieder eintragen, neu starten.

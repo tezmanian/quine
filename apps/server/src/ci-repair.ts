@@ -6,11 +6,11 @@ import { allOutside, changedPackages, classify, packagesOfRun, parsePackageDirs,
 import type { FlakyTests } from "./flaky-tests.js";
 import type { ReviewStats } from "./review-stats.js";
 import type { LearningEvents } from "./learning-events.js";
-import type { ReviewAgent } from "./review-agent.js";
+import { findingLine, type ReviewAgent } from "./review-agent.js";
 import { MAX_EXCERPT, MAX_FAILURES, buildFailures, neutralizeLog, type Failure, type FailureInput } from "./ci-log.js";
 import type { TrackerRegistry } from "./intake.js";
 import { latestPullRequest, type PullRequestRef, type ScmEntry, type ScmRegistry } from "./pull-requests.js";
-import { MAX_PENDING, MAX_REFS, MAX_REVIEW_TEXT } from "./quine-commands.js";
+import { limitText, MAX_PENDING, MAX_REFS, MAX_REVIEW_TEXT } from "./quine-commands.js";
 import { REGISTRY, type BoolSettingDef, type IntSettingDef, type SettingsService, type StringSettingDef } from "./settings.js";
 import { withMarker } from "./ticket-comment.js";
 import type { UnitOfWork } from "./unit.js";
@@ -45,8 +45,12 @@ export const RERUN_WAIT_MS = 30 * 60_000;
 
 const FOREIGN_SETTING = REGISTRY.find((e): e is BoolSettingDef => e.key === "ci.foreignRerun" && e.type === "bool");
 const PACKAGE_DIRS_SETTING = REGISTRY.find((e): e is StringSettingDef => e.key === "ci.packageDirs" && e.type === "string");
+const REVIEW_FIRST_SETTING = REGISTRY.find((e): e is BoolSettingDef => e.key === "fix.reviewFirst" && e.type === "bool");
 const FIX_SETTING = REGISTRY.find((e): e is IntSettingDef => e.key === "ci.maxFixAttempts" && e.type === "int");
 const WAIT_SETTING = REGISTRY.find((e): e is IntSettingDef => e.key === "ci.noChecksWaitMinutes" && e.type === "int");
+
+/** Höchstzahl gemerkter erstatteter Köpfe je Aufgabe */
+const MAX_REFUNDED = 50;
 
 /** Höchstzahl der Köpfe je Aufgabe, für die die roten Namen gemerkt werden (die ältesten fallen heraus) */
 const MAX_RED_HEADS = 20;
@@ -56,7 +60,7 @@ const MAX_RELIABLE_PR_FILES = 3000;
 const failureSchema = z.object({ name: z.string(), url: z.string().optional(), log: z.string() });
 const headShaSchema = z.string().regex(/^[0-9a-f]{40,64}$/, "Commit-ID (SHA) erwartet");
 const repoIdSchema = z.string().min(1).max(100).optional();
-const ciFixSchema = z.object({ kind: z.literal("ci"), repoId: repoIdSchema, attempt: z.number().int().min(1), headSha: headShaSchema, failures: z.array(failureSchema).max(MAX_FAILURES) });
+const ciFixSchema = z.object({ kind: z.literal("ci"), repoId: repoIdSchema, attempt: z.number().int().min(1), headSha: headShaSchema, failures: z.array(failureSchema).max(MAX_FAILURES), reviewFindings: z.string().min(1).max(MAX_REVIEW_TEXT).optional() });
 /** IDs der Aufträge (`/quine`-Kommentare), aus denen der Job entstand; nur für das Aufräumen nach einem Absturz (Entscheidung 0027, B) */
 const orderIdsSchema = z.array(z.string().max(200)).max(MAX_PENDING).optional();
 const conflictFixSchema = z.object({ kind: z.literal("conflict"), repoId: repoIdSchema, attempt: z.number().int().min(1), headSha: headShaSchema, base: z.string().min(1).max(250), orderIds: orderIdsSchema });
@@ -108,6 +112,10 @@ export const taskSchema = z.object({
   fixAttempts: z.number().int().min(0).default(0),
   /** Zähler aller automatischen Nachbesserungen der Aufgabe (CI und Konflikte; Entscheidung 0027, `fix.maxRuns`) */
   fixRuns: z.number().int().min(0).default(0),
+  /** Läufe je Art (nur für die Meldung bei erreichter Grenze); fehlt in älteren Dateien (dann 0) */
+  runsByKind: z.object({ conflict: z.number().int().min(0).default(0), ci: z.number().int().min(0).default(0), review: z.number().int().min(0).default(0) }).default({}),
+  /** Köpfe, deren sauberer Konfliktlauf schon erstattet wurde (`fix.freeCleanMerges`; höchstens `MAX_REFUNDED`); gegen doppelte Erstattung */
+  refundedHeads: z.array(z.string()).default([]),
   /** Konflikte: Kopf-Commit → Auftrag gestellt (`requested`) bzw. „bitte ansehen“ geschrieben (`commented`) */
   conflictHeads: z.record(z.enum(["requested", "commented"])).default({}),
   pendingFix: fixSchema.optional(),
@@ -167,6 +175,9 @@ export function latestRuns(runs: readonly CheckRun[]): CheckRun[] {
 /** Schlüssel eines Kopf-Commits: bei Gruppen (mehrere Repos) `<repoId>:<sha>`, sonst nur die SHA (gleiche SHAs in zwei Repos kollidieren nicht) */
 export const headKey = (headSha: string, repoId?: string): string => (repoId === undefined ? headSha : `${repoId}:${headSha}`);
 
+/** Art der Nachbesserung → Zähler in `runsByKind` (Aufträge per Kommentar zählen nicht) */
+const RUN_KIND: Record<string, "conflict" | "ci" | "review" | undefined> = { ci: "ci", conflict: "conflict", "review-agent": "review" };
+
 const isFailure = (run: CheckRun): boolean => run.status === "completed" && (run.conclusion === "failure" || run.conclusion === "timed_out");
 
 /** Zusatzmethode, die (noch) nicht im SDK steht (Vorschlag in inbox/2026-12-11-sdk-compare-commits.md): geänderte Dateien zwischen zwei Commits */
@@ -186,7 +197,7 @@ export class CiRepair {
   private readonly noChecksSince = new Map<string, number>();
   private readonly file: string;
   private readonly warnedStale = new Set<string>();
-  private review: Pick<ReviewAgent, "noteForeignHead" | "lastReviewed" | "markReviewedUnchanged" | "prFiles" | "savePrFiles"> | undefined;
+  private review: Pick<ReviewAgent, "noteForeignHead" | "lastReviewed" | "markReviewedUnchanged" | "prFiles" | "savePrFiles" | "openFindings" | "markAddressed" | "unaddressedNote"> | undefined;
 
   constructor(private readonly deps: CiRepairDeps) {
     this.file = join(deps.dataDir, "ci.json");
@@ -205,7 +216,7 @@ export class CiRepair {
   async importState(entries: Record<Id, TaskState>): Promise<void> {
     if (Object.keys(entries).length === 0) return;
     await this.mutate((s) => {
-      for (const [id, entry] of Object.entries(entries)) s.tasks[id] ??= structuredClone(entry);
+      for (const [id, entry] of Object.entries(entries)) s.tasks[id] ??= structuredClone(taskSchema.parse(entry));
     });
   }
 
@@ -331,7 +342,7 @@ export class CiRepair {
   }
 
   /** `ReviewAgent` entsteht nach diesem Dienst und wird nachgereicht (kein Zyklus). */
-  setReview(review: Pick<ReviewAgent, "noteForeignHead" | "lastReviewed" | "markReviewedUnchanged" | "prFiles" | "savePrFiles"> | undefined): void {
+  setReview(review: Pick<ReviewAgent, "noteForeignHead" | "lastReviewed" | "markReviewedUnchanged" | "prFiles" | "savePrFiles" | "openFindings" | "markAddressed" | "unaddressedNote"> | undefined): void {
     this.review = review;
   }
 
@@ -517,15 +528,20 @@ export class CiRepair {
 
     if (attempts < max) {
       const failures = buildFailures(await this.collectLogs(scm, project, failed));
-      const fix: CiFix = { kind: "ci", ...(repoId === undefined ? {} : { repoId }), attempt: attempts + 1, headSha, failures };
+      // `fix.reviewFirst`: offene wichtige Befunde des Reviews gehen als Zusatzauftrag mit (Fremdtext: entschärft und gekürzt)
+      const open = REVIEW_FIRST_SETTING && this.deps.settings.resolve(REVIEW_FIRST_SETTING, project.id).value ? await this.review?.openFindings(task.id, project.id, { fix: true }) ?? [] : [];
+      const reviewFindings = open.length === 0 ? undefined : limitText(open.map(findingLine).join("\n"), MAX_REVIEW_TEXT);
+      const fix: CiFix = { kind: "ci", ...(repoId === undefined ? {} : { repoId }), attempt: attempts + 1, headSha, failures, ...(reviewFindings === undefined ? {} : { reviewFindings }) };
       // Erst der Merker (Commit behandelt, Versuch gezählt, Auftrag gemerkt), dann die Umstellung nach `queued`.
       await this.mutate((s) => {
         const t = this.taskOf(s, task.id);
         t.handledCommits[headKey(headSha, repoId)] = { state: "repaired", ...carry };
         t.fixAttempts = fix.attempt;
         t.fixRuns += 1;
+        t.runsByKind.ci += 1;
         t.pendingFix = fix;
       });
+      if (open.length > 0) await this.review?.markAddressed(task.id, open).catch(() => undefined);
       this.deps.log.info("CI ist weiter rot: Reparatur-Job wird eingestellt", { taskId: task.id, versuch: fix.attempt, von: max, commit: headSha.slice(0, 12) });
       await this.queueFix(task.id, fix);
       return;
@@ -593,7 +609,8 @@ export class CiRepair {
 
   private async comment(scm: Checking, task: Task, project: Project, pr: PullRequestRef, headSha: string, attempts: number, failed: readonly CheckRun[], repoId?: string): Promise<void> {
     const names = failed.slice(0, 10).map((r) => `\`${neutralizeLog(r.name).replace(/[`\r\n]/g, " ").slice(0, 100)}\``).join(", ");
-    const text = `CI ist nach ${attempts} Reparaturen weiter rot, bitte ansehen. (Commit ${headSha.slice(0, 12)}; fehlgeschlagen: ${names})`;
+    const note = await this.review?.unaddressedNote(task.id, project.id).catch(() => "") ?? "";
+    const text = `CI ist nach ${attempts} Reparaturen weiter rot, bitte ansehen. (Commit ${headSha.slice(0, 12)}; fehlgeschlagen: ${names})${note}`;
     try {
       await scm.comment(project.repoUrl, pr.number, withMarker(text, "ci-failed", task.id));
     } catch (error) {
@@ -673,6 +690,7 @@ export class CiRepair {
       if (t.fixAttempts >= fix.attempt) {
         t.fixAttempts = Math.max(0, t.fixAttempts - 1);
         t.fixRuns = Math.max(0, t.fixRuns - 1);
+        t.runsByKind.ci = Math.max(0, t.runsByKind.ci - 1);
       }
     };
     if (current.headSha !== fix.headSha) {
@@ -755,15 +773,35 @@ export class CiRepair {
       if (own.fixAttempts >= fix.attempt) {
         own.fixAttempts = Math.max(0, own.fixAttempts - 1);
         own.fixRuns = Math.max(0, own.fixRuns - 1);
+        const kind = RUN_KIND[fix.kind];
+        if (kind !== undefined) own.runsByKind[kind] = Math.max(0, own.runsByKind[kind] - 1);
       }
       delete own.handledCommits[headKey(fix.headSha, fix.repoId)];
     });
   }
 
+  /**
+   * Ein Konfliktlauf hat main ohne Konfliktstellen eingemergt (`fix.freeCleanMerges`): Der Lauf zählt nicht gegen `fix.maxRuns`. Der Merker
+   * `conflictHeads` bleibt (kein Dauerlauf je Kopf). Idempotent je Kopf-Commit; `true`, wenn erstattet wurde.
+   */
+  async refundRun(taskId: Id, fix: { kind: string; headSha: string; repoId?: string | undefined }): Promise<boolean> {
+    if (fix.kind !== "conflict") return false;
+    const hk = headKey(fix.headSha, fix.repoId);
+    const t = (await this.load()).tasks[taskId];
+    if (!t || t.fixRuns <= 0 || t.refundedHeads.includes(hk)) return false;
+    await this.mutate((s) => {
+      const own = this.taskOf(s, taskId);
+      own.fixRuns = Math.max(0, own.fixRuns - 1);
+      own.runsByKind.conflict = Math.max(0, own.runsByKind.conflict - 1);
+      own.refundedHeads = [...own.refundedHeads, hk].slice(-MAX_REFUNDED);
+    });
+    return true;
+  }
+
   // ---- Datei ------------------------------------------------------------------
 
   private taskOf(state: State, taskId: Id): TaskState {
-    return (state.tasks[taskId] ??= { handledCommits: {}, fixAttempts: 0, fixRuns: 0, conflictHeads: {}, redHeads: {} });
+    return (state.tasks[taskId] ??= { handledCommits: {}, fixAttempts: 0, fixRuns: 0, runsByKind: { conflict: 0, ci: 0, review: 0 }, refundedHeads: [], conflictHeads: {}, redHeads: {} });
   }
 
   private load(): Promise<State> {

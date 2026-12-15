@@ -218,7 +218,7 @@ export const SECTIONS: readonly SettingsSectionDef[] = [
     id: "auth-oidc",
     title: "Anmeldung über OIDC",
     description:
-      "Einmalige Anmeldung über einen OIDC-Anbieter (Entscheidung 0044). Standard: aus. OIDC_CLIENT_ID und OIDC_CLIENT_SECRET stehen nur in der .env oder im Tresor, nie hier.",
+      "Einmalige Anmeldung über einen OIDC-Anbieter (Entscheidung 0044). Standard: aus. Änderungen wirken erst nach einem Neustart des Servers. OIDC_CLIENT_ID und OIDC_CLIENT_SECRET stehen nur in der .env oder im Tresor, nie hier.",
   },
 ];
 
@@ -520,11 +520,9 @@ export const MAX_CONCURRENCY = 8;
 export const DEFAULT_WORKER_CONCURRENCY = 1;
 export const MIN_TIMEOUT_MS = 60_000;
 
-const NOT_YET_OIDC = "Wirkt erst mit dem Plugin auth-oidc (Entscheidung 0044, Baustein A).";
-
 /** Claim- oder Scope-Name (global): sichtbare Zeichen ohne Leerzeichen, höchstens 100; `allowEmpty` für den leeren Standard. */
 function oidcNameSetting(key: string, def: string, label: string, description: string, allowEmpty: boolean): StringSettingDef {
-  const base = stringSetting({ key, scope: "global", default: def, maxLength: 100, label, description, section: "auth-oidc", notYetEffective: NOT_YET_OIDC });
+  const base = stringSetting({ key, scope: "global", default: def, maxLength: 100, label, description, section: "auth-oidc" });
   const schema = base.schema.superRefine((value, ctx) => {
     if (value === "" ? allowEmpty : /^[\x21-\x7e]+$/.test(value)) return;
     ctx.addIssue({ code: z.ZodIssueCode.custom, message: `${key}: nur sichtbare Zeichen ohne Leerzeichen${allowEmpty ? "" : ", nicht leer"}` });
@@ -942,6 +940,18 @@ export const REGISTRY: readonly SettingDef[] = [
     section: "ci",
     messages: { string: "ci.packageDirs muss ein Text sein", max: "ci.packageDirs darf höchstens 500 Zeichen lang sein" },
   }),
+  choiceSetting({
+    key: "ci.allowChanges",
+    scope: "project",
+    options: ["off", "on"],
+    optionLabels: { off: "Aus", on: "An" },
+    default: "off",
+    label: "Änderungen an CI-Dateien erlauben",
+    description:
+      "Aus (Standard): Quine committet keine Änderungen des Agenten an .github/workflows/**, .gitlab-ci.yml und .gitlab/ci/**. Der Worker stellt die Dateien auf den Stand der Basis zurück und meldet die Änderung als Vorschlag im Pull Request bzw. als Kommentar am Ticket („CI-Dateien zurückgehalten“); der Mensch übernimmt sie. Unverändert aus main kommende CI-Dateien blockieren nichts; bei einem Konflikt in einer CI-Datei gilt main. An: CI-Dateien werden wie anderer Code committet. Worker ohne diese Fähigkeit bekommen bei „Aus“ keine Aufgaben des Projekts. Das Token-Recht „Workflows“ am besten weglassen.",
+    section: "ci",
+    messages: { choice: "ci.allowChanges muss off oder on sein" },
+  }),
   intSetting({
     key: "fix.maxRuns",
     scope: "project",
@@ -950,11 +960,31 @@ export const REGISTRY: readonly SettingDef[] = [
     default: 6,
     label: "Nachbesserungen je Aufgabe",
     description:
-      "Obergrenze aller automatischen Nachbesserungen im Pull Request einer Aufgabe zusammen (Merge-Konflikte; Aufträge per /quine-Kommentar zählen nicht mit: Sie setzen den Zähler zurück und werden von dieser Obergrenze nicht begrenzt). Ist sie erreicht, kommentiert Quine einmal „bitte ansehen“ und die Aufgabe bleibt in der Prüfung. Die Reparatur der roten CI zählt mit, wird aber nur von „Reparaturversuche bei roter CI“ begrenzt. 0 schaltet die automatischen Nachbesserungen außer der CI-Reparatur aus.",
+      "Obergrenze aller automatischen Nachbesserungen im Pull Request einer Aufgabe zusammen (Merge-Konflikte; Aufträge per /quine-Kommentar zählen nicht mit: Sie setzen den Zähler zurück und werden von dieser Obergrenze nicht begrenzt). Ist sie erreicht, kommentiert Quine einmal „bitte ansehen“ und die Aufgabe bleibt in der Prüfung. Die Reparatur der roten CI zählt mit, wird aber nur von „Reparaturversuche bei roter CI“ begrenzt. 0 schaltet die automatischen Nachbesserungen außer der CI-Reparatur aus. Mit „Konfliktläufe ohne Konfliktstellen zählen nicht“ werden saubere Merges erstattet.",
     unit: "count",
     section: "ci",
     zeroMeansOff: true,
     messages: { int: "fix.maxRuns muss eine ganze Zahl sein", min: "fix.maxRuns darf nicht negativ sein (0 = aus)", max: "fix.maxRuns darf höchstens 50 sein" },
+  }),
+  boolSetting({
+    key: "fix.freeCleanMerges",
+    scope: "project",
+    default: false,
+    label: "Konfliktläufe ohne Konfliktstellen zählen nicht",
+    description:
+      "An: Ein Konfliktlauf, der den Ziel-Branch ohne Konfliktstellen in den PR-Branch mergt (der Agent musste nichts entscheiden), zählt nicht gegen „Nachbesserungen je Aufgabe“. Echte Konfliktlösungen zählen weiter. Aus (Standard): jeder Konfliktlauf zählt.",
+    section: "ci",
+    messages: { bool: "fix.freeCleanMerges muss true oder false sein" },
+  }),
+  boolSetting({
+    key: "fix.reviewFirst",
+    scope: "project",
+    default: false,
+    label: "Offene Review-Befunde zuerst nachbessern",
+    description:
+      "An: Steht ein wichtiger Befund des Review-Agenten offen, wird er vor einem Konfliktlauf nachgebessert (danach wird der Konflikt gelöst), und ein CI-Reparaturlauf bekommt ihn als zusätzlichen Auftrag. Ist die Obergrenze erreicht und ein Befund wurde von keinem Lauf bearbeitet, steht das im Kommentar und im Wartegrund. Aus (Standard): Konflikt- und CI-Läufe ignorieren offene Befunde wie bisher.",
+    section: "ci",
+    messages: { bool: "fix.reviewFirst muss true oder false sein" },
   }),
   boolSetting({
     key: "conflicts.autoResolve",
@@ -1452,6 +1482,42 @@ export const REGISTRY: readonly SettingDef[] = [
     section: "planning",
     messages: { int: "planning.qa.timeoutDays muss eine ganze Zahl sein", min: "planning.qa.timeoutDays darf nicht negativ sein (0 = nie)", max: "planning.qa.timeoutDays darf höchstens 365 sein" },
   }),
+  choiceSetting({
+    key: "planning.split",
+    scope: "project",
+    options: ["off", "suggest"],
+    optionLabels: { off: "Aus", suggest: "Zerlegung vorschlagen" },
+    default: "off",
+    label: "Große Aufgaben in Teil-Tickets zerlegen",
+    description:
+      "Aus (Standard): Ein Ticket ergibt immer einen Plan und einen Pull Request. Zerlegung vorschlagen (Entscheidung 0040): Hält der Planer das Ticket für zu groß für einen Pull Request, darf er statt eines Plans eine Zerlegung in Teil-Tickets vorschlagen. Sie wird wie ein Plan freigegeben oder abgelehnt (nie automatisch). Nach der Freigabe legt Quine die Teil-Tickets im Ticketsystem an (Sub-Issues des Tickets, Abhängigkeiten als „blockiert von“, Label der Ticket-Annahme); das Ticket selbst wird nicht gebaut. Teil-Tickets werden nicht weiter zerlegt. Voraussetzung: Das Ticketsystem kann Tickets anlegen, Sub-Issues und Blocker.",
+    section: "planning",
+    messages: { choice: "planning.split muss off oder suggest sein" },
+  }),
+  choiceSetting({
+    key: "planning.split.closeParent",
+    scope: "project",
+    options: ["off", "on"],
+    optionLabels: { off: "Aus", on: "An" },
+    default: "off",
+    label: "Eltern-Ticket nach der Zerlegung schließen",
+    description:
+      "Aus (Standard): Quine schließt das Eltern-Ticket einer Zerlegung nie. An (Entscheidung 0040): Sind alle Teil-Tickets gemergt oder geschlossen, schließt Quine das Eltern-Ticket als erledigt und vermerkt das im Ticket. Ist mindestens ein Teil-Ticket als „Not planned“ geschlossen, bleibt das Eltern-Ticket offen und ein Mensch entscheidet. Maßgeblich sind nur die Teil-Tickets, die der Server selbst angelegt hat.",
+    section: "planning",
+    messages: { choice: "planning.split.closeParent muss on oder off sein" },
+  }),
+  intSetting({
+    key: "planning.split.maxChildren",
+    scope: "project",
+    min: 2,
+    max: 10,
+    default: 6,
+    label: "Höchstzahl der Teil-Tickets je Zerlegung",
+    description: "Wie viele Teil-Tickets eine Zerlegung höchstens hat (2 bis 10). Schlägt der Planer mehr vor, ist die Zerlegung ungültig und er plant neu.",
+    unit: "count",
+    section: "planning",
+    messages: { int: "planning.split.maxChildren muss eine ganze Zahl sein", min: "planning.split.maxChildren muss mindestens 2 sein", max: "planning.split.maxChildren darf höchstens 10 sein" },
+  }),
   boolSetting({
     key: "tickets.sharedAccount",
     scope: "project",
@@ -1545,6 +1611,18 @@ export const REGISTRY: readonly SettingDef[] = [
     unit: "count",
     section: "review",
     messages: { int: "review.testTimeoutMinutes muss eine ganze Zahl (Minuten) sein", min: "review.testTimeoutMinutes muss mindestens 1 sein", max: "review.testTimeoutMinutes darf höchstens 120 sein" },
+  }),
+  choiceSetting({
+    key: "usage.splitSummary",
+    scope: "project",
+    options: ["off", "on"],
+    optionLabels: { off: "Aus", on: "An" },
+    default: "off",
+    label: "Kosten der Teil-Tickets am Eltern-Ticket",
+    description:
+      "Aus (Standard): Das Eltern-Ticket einer Zerlegung bekommt nur die Kosten seiner eigenen Planung. An: Sind alle Teil-Tickets erledigt, schreibt Quine einmal eine Summe ins Eltern-Ticket: Planung des Eltern-Tickets plus je Teil-Ticket Läufe, Tokens und geschätzter API-Preis. Fehlen Kosten, ist die Summe als unvollständig gekennzeichnet.",
+    section: "usage",
+    messages: { choice: "usage.splitSummary muss on oder off sein" },
   }),
   choiceSetting({
     key: "usage.ticketSummary",
@@ -1800,30 +1878,29 @@ export const REGISTRY: readonly SettingDef[] = [
     format: "https-url",
     label: "OIDC-Issuer",
     description:
-      "Adresse des OIDC-Anbieters (Issuer), z. B. https://id.example.org/realms/quine. Nur https; http nur für localhost, 127.0.0.1 und [::1]. Ohne Query, Fragment und Zugangsdaten. Der Wert wird exakt verglichen (auch ein abschließender /). Leer (Standard): OIDC-Anmeldung aus. Client-ID und Client-Secret stehen nur in der .env oder im Tresor.",
+      "Adresse des OIDC-Anbieters (Issuer), z. B. https://id.example.org/realms/quine. Nur https; http nur für localhost, 127.0.0.1 und [::1]. Ohne Query, Fragment und Zugangsdaten. Der Wert wird exakt verglichen (auch ein abschließender /). Leer (Standard): OIDC-Anmeldung aus. Wirkt nach einem Neustart. Client-ID und Client-Secret stehen nur in der .env oder im Tresor.",
     section: "auth-oidc",
-    notYetEffective: NOT_YET_OIDC,
     messages: { string: "auth.oidc.issuer muss ein Text sein" },
   }),
   oidcNameSetting(
     "auth.oidc.usernameClaim",
     "preferred_username",
     "OIDC: Claim für den Benutzernamen",
-    "Name des Claims im ID-Token, aus dem der Benutzername stammt. Nur sichtbare Zeichen ohne Leerzeichen. Standard: preferred_username.",
+    "Name des Claims im ID-Token, aus dem der Benutzername stammt. Nur sichtbare Zeichen ohne Leerzeichen. Standard: preferred_username. Wirkt nach einem Neustart.",
     false,
   ),
   oidcNameSetting(
     "auth.oidc.groupsClaim",
     "groups",
     "OIDC: Claim für die Gruppen",
-    "Name des Claims im ID-Token, der die Gruppen des Benutzers enthält. Nur sichtbare Zeichen ohne Leerzeichen. Standard: groups.",
+    "Name des Claims im ID-Token, der die Gruppen des Benutzers enthält. Nur sichtbare Zeichen ohne Leerzeichen. Standard: groups. Wirkt nach einem Neustart.",
     false,
   ),
   oidcNameSetting(
     "auth.oidc.groupsScope",
     "",
     "OIDC: Scope für die Gruppen",
-    "Zusätzlicher Scope, den Quine anfordert, damit der Anbieter Gruppen liefert (z. B. groups). Nur sichtbare Zeichen ohne Leerzeichen. Leer (Standard): kein zusätzlicher Scope.",
+    "Zusätzlicher Scope, den Quine anfordert, damit der Anbieter Gruppen liefert (z. B. groups). Nur sichtbare Zeichen ohne Leerzeichen. Leer (Standard): kein zusätzlicher Scope. Wirkt nach einem Neustart.",
     true,
   ),
   stringSetting({

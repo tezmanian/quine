@@ -65,6 +65,14 @@
       "label": "Package folders of the repo",
       "description": "Comma-separated patterns of package roots (e.g. apps/*, packages/*). Quine uses them to assign changed files and red CI runs to packages in order to spot foreign, flaky tests. A red run that cannot be assigned to a package counts as the PR's own."
     },
+    "ci_allowChanges": {
+      "label": "Allow changes to CI files",
+      "description": "Off (default): Quine does not commit the agent's changes to .github/workflows/**, .gitlab-ci.yml and .gitlab/ci/**. The worker resets the files to the state of the base and reports the change as a proposal in the pull request or as a comment on the ticket (“CI files withheld”); a human applies it. CI files that come unchanged from main block nothing; on a conflict in a CI file, main wins. On: CI files are committed like any other code. With “Off”, workers without this capability get no tasks of the project. Best leave out the token permission “Workflows”.",
+      "options": {
+        "off": "Off",
+        "on": "On"
+      }
+    },
     "scheduler_reserveForPrWork": {
       "label": "Slots reserved for PR follow-up work",
       "description": "Follow-up work on open pull requests (conflict, CI repair, review fixes, updating main, review) always goes before planning and new builds. In addition, this many slots of a worker stay free for it: planning and new builds only take a slot while that many remain free afterwards. Effective only with worker capacity of 2 or more and at most capacity minus 1; 0 turns the reserved slot off. The value of the task's project applies (project value before global value); occupancy comes from the worker's report (up to a minute old), so the slot is an approximation."
@@ -259,7 +267,7 @@
       },
       "auth-oidc": {
         "title": "Sign-in with OIDC",
-        "description": "Single sign-on through an OIDC provider (decision 0044). Default: off. OIDC_CLIENT_ID and OIDC_CLIENT_SECRET live only in the .env or the vault, never here."
+        "description": "Single sign-on through an OIDC provider (decision 0044). Default: off. Changes take effect only after a server restart. OIDC_CLIENT_ID and OIDC_CLIENT_SECRET live only in the .env or the vault, never here."
       },
       "quality": {
         "title": "Quality scorecard",
@@ -373,7 +381,15 @@
     },
     "fix_maxRuns": {
       "label": "Follow-up fixes per task",
-      "description": "Upper limit for all automatic follow-up fixes in a task's pull request combined (merge conflicts; requests via /quine comment do not count: they reset the counter and are not limited by this). When it is reached, Quine comments “please take a look” once and the task stays in review. Repairs of a red CI count too, but are only limited by “Repair attempts on red CI”. 0 turns off automatic follow-up fixes except the CI repair."
+      "description": "Upper limit for all automatic follow-up fixes in a task's pull request combined (merge conflicts; requests via /quine comment do not count: they reset the counter and are not limited by this). When it is reached, Quine comments “please take a look” once and the task stays in review. Repairs of a red CI count too, but are only limited by “Repair attempts on red CI”. 0 turns off automatic follow-up fixes except the CI repair. With “Conflict runs without conflicting parts do not count”, clean merges are refunded."
+    },
+    "fix_freeCleanMerges": {
+      "label": "Conflict runs without conflicting parts do not count",
+      "description": "On: a conflict run that merges the target branch into the PR branch without any conflicting parts (the agent had nothing to decide) does not count against “Follow-up fixes per task”. Real conflict resolutions still count. Off (default): every conflict run counts."
+    },
+    "fix_reviewFirst": {
+      "label": "Fix open review findings first",
+      "description": "On: if an important finding of the review agent is open, it is fixed before a conflict run (the conflict is resolved afterwards), and a CI repair run gets it as an additional task. If the limit is reached and a finding was never addressed by any run, the comment and the waiting reason say so. Off (default): conflict and CI runs ignore open findings as before."
     },
     "conflicts_autoResolve": {
       "label": "Resolve merge conflicts automatically",
@@ -531,6 +547,26 @@
       "label": "Deadline for answers (days)",
       "description": "After this many days without an answer Quine plans on with the planner’s assumptions and notes it in the ticket. 0 = never. Open questions that only a human may answer have no deadline: the task stays in “Question”. Pausing the task stops the clock."
     },
+    "planning_split": {
+      "label": "Split large tasks into sub-tickets",
+      "description": "Off (default): a ticket always results in one plan and one pull request. Suggest split (decision 0040): if the planner finds the ticket too large for one pull request, it may propose a split into sub-tickets instead of a plan. A split is approved or rejected like a plan (never automatically). After approval Quine creates the sub-tickets in the ticket system (sub-issues of the ticket, dependencies as “blocked by”, the intake label); the ticket itself is not built. Sub-tickets are never split further. Requirement: the ticket system can create tickets, sub-issues and blockers.",
+      "options": {
+        "off": "Off",
+        "suggest": "Suggest split"
+      }
+    },
+    "planning_split_closeParent": {
+      "label": "Close the parent ticket after the split",
+      "description": "Off (default): Quine never closes the parent ticket of a split. On (decision 0040): once all sub-tickets are merged or closed, Quine closes the parent ticket as completed and notes it in the ticket. If at least one sub-ticket was closed as “Not planned”, the parent ticket stays open and a human decides. Only sub-tickets the server created itself count.",
+      "options": {
+        "off": "Off",
+        "on": "On"
+      }
+    },
+    "planning_split_maxChildren": {
+      "label": "Maximum number of sub-tickets per split",
+      "description": "How many sub-tickets a split has at most (2 to 10). If the planner proposes more, the split is invalid and it plans again."
+    },
     "tickets_sharedAccount": {
       "label": "Quine and the operator share one account in the ticket",
       "description": "Off (default): comments from the account Quine writes with never count as an answer or command. On: a comment from this account counts as human if it carries no Quine marker (every comment Quine writes has one). Answers to questions, objections and commands then apply as for other authorized logins; permissions (approvers, requesters, accounts) stay in force. Risk: anyone using the token writes as a human. Better: a separate bot account for Quine (see docs/betrieb.md)."
@@ -591,6 +627,14 @@
         "high": "High"
       }
     },
+    "usage_splitSummary": {
+      "label": "Sub-ticket costs on the parent ticket",
+      "description": "Off (default): the parent ticket of a split only gets the cost of its own planning. On: once all sub-tickets are done, Quine posts one total in the parent ticket: planning of the parent plus, per sub-ticket, runs, tokens and estimated API price. If costs are missing, the total is marked as incomplete.",
+      "options": {
+        "off": "Off",
+        "on": "On"
+      }
+    },
     "usage_ticketSummary": {
       "label": "Cost summary in the ticket",
       "description": "On (default): when a task ends, Quine posts one comment in the ticket with runs, models, tokens and the estimated API price per stage. Off: no comment.",
@@ -634,19 +678,19 @@
     },
     "auth_oidc_issuer": {
       "label": "OIDC issuer",
-      "description": "Address of the OIDC provider (issuer), e.g. https://id.example.org/realms/quine. https only; http only for localhost, 127.0.0.1 and [::1]. No query, fragment or credentials. The value is compared exactly (including a trailing /). Empty (default): OIDC sign-in off. Client ID and client secret live only in the .env or the vault."
+      "description": "Address of the OIDC provider (issuer), e.g. https://id.example.org/realms/quine. https only; http only for localhost, 127.0.0.1 and [::1]. No query, fragment or credentials. The value is compared exactly (including a trailing /). Empty (default): OIDC sign-in off. Takes effect after a restart. Client ID and client secret live only in the .env or the vault."
     },
     "auth_oidc_usernameClaim": {
       "label": "OIDC: claim for the user name",
-      "description": "Name of the claim in the ID token that provides the user name. Visible characters without spaces only. Default: preferred_username."
+      "description": "Name of the claim in the ID token that provides the user name. Visible characters without spaces only. Default: preferred_username. Takes effect after a restart."
     },
     "auth_oidc_groupsClaim": {
       "label": "OIDC: claim for groups",
-      "description": "Name of the claim in the ID token that holds the user's groups. Visible characters without spaces only. Default: groups."
+      "description": "Name of the claim in the ID token that holds the user's groups. Visible characters without spaces only. Default: groups. Takes effect after a restart."
     },
     "auth_oidc_groupsScope": {
       "label": "OIDC: scope for groups",
-      "description": "Extra scope Quine requests so the provider returns groups (e.g. groups). Visible characters without spaces only. Empty (default): no extra scope."
+      "description": "Extra scope Quine requests so the provider returns groups (e.g. groups). Visible characters without spaces only. Empty (default): no extra scope. Takes effect after a restart."
     },
     "pluginConnectionTest_enabled": {
       "label": "Allow connection test for plugins",

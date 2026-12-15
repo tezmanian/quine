@@ -1,0 +1,45 @@
+{
+  "split": {
+    "chip": "{done}/{total} parts",
+    "chipTitle": "Split: {summary}",
+    "statusChip": "Split",
+    "dependsOn": "after part {parts}",
+    "approval": {
+      "title": "Split into {count} sub-tickets",
+      "reason": "Reason",
+      "sharedContext": "Shared context",
+      "parts": "Parts",
+      "goal": "Goal",
+      "scope": "Scope",
+      "acceptance": "Acceptance and tests",
+      "files": "File hints",
+      "details": "Goal and acceptance",
+      "kind": "Type: {kind}",
+      "noDependencies": "no dependency",
+      "notice": "After approval the sub-tickets are created in the ticket system and linked to this ticket. This ticket itself gets no build and no pull request."
+    },
+    "progress": {
+      "title": "Sub-tickets",
+      "aria": "Progress of the sub-tickets",
+      "counter": "{done} of {total} done",
+      "summary": "{done} done, {active} in progress, {open} open",
+      "problems": "({count} of them cancelled or failed)",
+      "creating": "The sub-tickets are being created.",
+      "error": "An error occurred while creating them: {error}",
+      "notAdopted": "created, not picked up yet",
+      "notCreated": "not created yet",
+      "openTask": "Open task",
+      "openTicket": "Open ticket",
+      "group": {
+        "done": "Done",
+        "active": "In progress",
+        "open": "Open",
+        "problem": "Problem"
+      }
+    },
+    "child": {
+      "notice": "Part {index} of a split of {parent}.",
+      "open": "Open parent ticket"
+    }
+  }
+}

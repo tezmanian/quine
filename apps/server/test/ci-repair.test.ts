@@ -1156,3 +1156,57 @@ describe("Kennzahl „übersehen“: Aufruf von noteCiRed", () => {
     expect(spy).toHaveBeenCalledWith(t.id, SHA1, [FOREIGN]);
   });
 });
+
+describe("Zähler je Art, Erstattung und offene Befunde (fix.reviewFirst)", () => {
+  const finding = { severity: "important", file: "src/a.ts", line: 3, reason: "Test fehlt <!-- x --> @bob", scope: "plan" };
+  const withReview = async (reviewFirst: boolean) => {
+    const h = await setup({ scmWithChecks: true, scmWithoutRerun: true });
+    const c = await inReview(h, {}, { "review.agent": "advise", "fix.reviewFirst": reviewFirst });
+    const review = await h.claim({ kinds: ["review"] });
+    expect((await h.worker(`/jobs/${review?.job.id}/complete`, { lockToken: review?.job.lockToken, result: { summary: "Review", review: { findings: [finding] } } })).status).toBe(200);
+    expect((await h.api("PATCH", `/api/projects/${c.p.id}/settings`, { "review.agent": "fix" })).status).toBe(200);
+    return { h, ...c };
+  };
+
+  it("an: der CI-Auftrag trägt die offenen Befunde (entschärft), der Befund gilt danach als bearbeitet", async () => {
+    const { h, t, pr } = await withReview(true);
+    checks(h, pr, SHA1, [run(1, "build", "failure")]);
+    await poll(h);
+    const claim = await h.claim({ kinds: ["build"] });
+    const text = ciFix(claim)?.reviewFindings ?? "";
+    expect(text).toContain("src/a.ts:3");
+    expect(text).not.toContain("<!--");
+    expect(text).not.toMatch(/@bob/);
+    expect(await h.quine.ci.taskState(t.id)).toMatchObject({ fixRuns: 1, runsByKind: { ci: 1, conflict: 0, review: 0 } });
+    expect(await h.quine.reviewAgent.openFindings(t.id, (await h.getTask(t.id)).projectId)).toEqual([]);
+  });
+
+  it("aus: kein reviewFindings im CI-Auftrag", async () => {
+    const { h, pr } = await withReview(false);
+    checks(h, pr, SHA1, [run(1, "build", "failure")]);
+    await poll(h);
+    expect(ciFix(await h.claim({ kinds: ["build"] }))?.reviewFindings).toBeUndefined();
+  });
+
+  it("refundRun: nur Konfliktläufe, idempotent je Kopf, Zähler je Art zurück", async () => {
+    const h = await setup({ scmWithChecks: true });
+    const { t } = await inReview(h);
+    await h.quine.ci.updateTask(t.id, (s) => {
+      s.fixRuns = 2;
+      s.runsByKind.conflict = 2;
+    });
+    expect(await h.quine.ci.refundRun(t.id, { kind: "ci", headSha: SHA1 })).toBe(false);
+    expect(await h.quine.ci.refundRun(t.id, { kind: "conflict", headSha: SHA1 })).toBe(true);
+    expect(await h.quine.ci.refundRun(t.id, { kind: "conflict", headSha: SHA1 })).toBe(false);
+    expect(await h.quine.ci.taskState(t.id)).toMatchObject({ fixRuns: 1, runsByKind: { conflict: 1 } });
+    expect(await h.quine.ci.refundRun(t.id, { kind: "conflict", headSha: SHA2 })).toBe(true);
+    expect((await h.quine.ci.taskState(t.id))?.fixRuns).toBe(0);
+    expect(await h.quine.ci.refundRun(t.id, { kind: "conflict", headSha: "3".repeat(40) })).toBe(false); // nichts mehr zu erstatten
+  });
+
+  it("alte ci.json ohne runsByKind und refundedHeads bleibt lesbar", () => {
+    const parsed = taskSchema.parse({ handledCommits: {}, fixAttempts: 1, fixRuns: 2 });
+    expect(parsed.runsByKind).toEqual({ conflict: 0, ci: 0, review: 0 });
+    expect(parsed.refundedHeads).toEqual([]);
+  });
+});

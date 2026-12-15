@@ -221,6 +221,12 @@ describe("MCP-Schreibwerkzeuge: Wirkung", () => {
     expect(restarted.body.data.status).not.toBe("cancelled");
   });
 
+  it("planning.split=suggest: gleiche Fähigkeitsprüfung wie die REST-Route (Tracker ohne Teil-Ticket-Methoden: Fehler)", async () => {
+    const { m, project, admin } = await setupWrite();
+    const r = await m.call(admin.token, "set_project_setting", { projectId: project.id, key: "planning.split", value: "suggest" });
+    expect(r.isError, r.text).toBe(true);
+  });
+
   it("Einstellung setzen und zurücksetzen; nur Registerschlüssel; kein Wert im Audit", async () => {
     const { m, project, admin } = await setupWrite();
     const set = await m.call(admin.token, "set_project_setting", { projectId: project.id, key: "prompts.planner", value: "GEHEIMER-PROMPT-TEXT" });

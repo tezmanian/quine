@@ -65,6 +65,14 @@
       "label": "Paketordner des Repos",
       "description": "Kommagetrennte Muster der Paketwurzeln (z. B. apps/*, packages/*). Quine ordnet damit geänderte Dateien und rote CI-Läufe Paketen zu, um fremde, wackelnde Tests zu erkennen. Ist ein roter Lauf keinem Paket zuzuordnen, gilt er als eigener."
     },
+    "ci_allowChanges": {
+      "label": "Änderungen an CI-Dateien erlauben",
+      "description": "Aus (Standard): Quine committet keine Änderungen des Agenten an .github/workflows/**, .gitlab-ci.yml und .gitlab/ci/**. Der Worker stellt die Dateien auf den Stand der Basis zurück und meldet die Änderung als Vorschlag im Pull Request bzw. als Kommentar am Ticket („CI-Dateien zurückgehalten“); der Mensch übernimmt sie. Unverändert aus main kommende CI-Dateien blockieren nichts; bei einem Konflikt in einer CI-Datei gilt main. An: CI-Dateien werden wie anderer Code committet. Worker ohne diese Fähigkeit bekommen bei „Aus“ keine Aufgaben des Projekts. Das Token-Recht „Workflows“ am besten weglassen.",
+      "options": {
+        "off": "Aus",
+        "on": "An"
+      }
+    },
     "scheduler_reserveForPrWork": {
       "label": "Reservierte Plätze für Nacharbeit",
       "description": "Nacharbeit an offenen Pull Requests (Konflikt, CI-Reparatur, Review-Nachbesserung, main nachziehen, Review) bekommt immer Vorrang vor Planung und neuen Builds. Zusätzlich bleiben so viele Plätze eines Workers für sie frei: Planung und neue Builds nehmen nur Plätze, solange danach noch so viele frei bleiben. Wirksam nur bei Worker-Kapazität ab 2 und höchstens Kapazität minus 1; 0 schaltet den reservierten Platz aus. Es gilt der Wert des Projekts der Aufgabe (Projektwert vor globalem Wert); die Belegung stammt aus der Meldung des Workers (bis zu einer Minute alt), der Platz ist daher eine Annäherung."
@@ -259,7 +267,7 @@
       },
       "auth-oidc": {
         "title": "Anmeldung über OIDC",
-        "description": "Einmalige Anmeldung über einen OIDC-Anbieter (Entscheidung 0044). Standard: aus. OIDC_CLIENT_ID und OIDC_CLIENT_SECRET stehen nur in der .env oder im Tresor, nie hier."
+        "description": "Einmalige Anmeldung über einen OIDC-Anbieter (Entscheidung 0044). Standard: aus. Änderungen wirken erst nach einem Neustart des Servers. OIDC_CLIENT_ID und OIDC_CLIENT_SECRET stehen nur in der .env oder im Tresor, nie hier."
       },
       "quality": {
         "title": "Qualitäts-Scorecard",
@@ -373,7 +381,15 @@
     },
     "fix_maxRuns": {
       "label": "Nachbesserungen je Aufgabe",
-      "description": "Obergrenze aller automatischen Nachbesserungen im Pull Request einer Aufgabe zusammen (Merge-Konflikte; Aufträge per /quine-Kommentar zählen nicht mit: Sie setzen den Zähler zurück und werden von dieser Obergrenze nicht begrenzt). Ist sie erreicht, kommentiert Quine einmal „bitte ansehen“ und die Aufgabe bleibt in der Prüfung. Die Reparatur der roten CI zählt mit, wird aber nur von „Reparaturversuche bei roter CI“ begrenzt. 0 schaltet die automatischen Nachbesserungen außer der CI-Reparatur aus."
+      "description": "Obergrenze aller automatischen Nachbesserungen im Pull Request einer Aufgabe zusammen (Merge-Konflikte; Aufträge per /quine-Kommentar zählen nicht mit: Sie setzen den Zähler zurück und werden von dieser Obergrenze nicht begrenzt). Ist sie erreicht, kommentiert Quine einmal „bitte ansehen“ und die Aufgabe bleibt in der Prüfung. Die Reparatur der roten CI zählt mit, wird aber nur von „Reparaturversuche bei roter CI“ begrenzt. 0 schaltet die automatischen Nachbesserungen außer der CI-Reparatur aus. Mit „Konfliktläufe ohne Konfliktstellen zählen nicht“ werden saubere Merges erstattet."
+    },
+    "fix_freeCleanMerges": {
+      "label": "Konfliktläufe ohne Konfliktstellen zählen nicht",
+      "description": "An: Ein Konfliktlauf, der den Ziel-Branch ohne Konfliktstellen in den PR-Branch mergt (der Agent musste nichts entscheiden), zählt nicht gegen „Nachbesserungen je Aufgabe“. Echte Konfliktlösungen zählen weiter. Aus (Standard): jeder Konfliktlauf zählt."
+    },
+    "fix_reviewFirst": {
+      "label": "Offene Review-Befunde zuerst nachbessern",
+      "description": "An: Steht ein wichtiger Befund des Review-Agenten offen, wird er vor einem Konfliktlauf nachgebessert (danach wird der Konflikt gelöst), und ein CI-Reparaturlauf bekommt ihn als zusätzlichen Auftrag. Ist die Obergrenze erreicht und ein Befund wurde von keinem Lauf bearbeitet, steht das im Kommentar und im Wartegrund. Aus (Standard): Konflikt- und CI-Läufe ignorieren offene Befunde wie bisher."
     },
     "conflicts_autoResolve": {
       "label": "Merge-Konflikte selbst lösen",
@@ -531,6 +547,26 @@
       "label": "Frist für Antworten (Tage)",
       "description": "Nach so vielen Tagen ohne Antwort plant Quine mit den Annahmen des Planers weiter und vermerkt das im Ticket. 0 = nie. Offene Fragen, die nur ein Mensch beantworten darf, haben keine Frist: Die Aufgabe bleibt in „Rückfrage“. Eine Pause der Aufgabe hält die Zeit an."
     },
+    "planning_split": {
+      "label": "Große Aufgaben in Teil-Tickets zerlegen",
+      "description": "Aus (Standard): Ein Ticket ergibt immer einen Plan und einen Pull Request. Zerlegung vorschlagen (Entscheidung 0040): Hält der Planer das Ticket für zu groß für einen Pull Request, darf er statt eines Plans eine Zerlegung in Teil-Tickets vorschlagen. Sie wird wie ein Plan freigegeben oder abgelehnt (nie automatisch). Nach der Freigabe legt Quine die Teil-Tickets im Ticketsystem an (Sub-Issues des Tickets, Abhängigkeiten als „blockiert von“, Label der Ticket-Annahme); das Ticket selbst wird nicht gebaut. Teil-Tickets werden nicht weiter zerlegt. Voraussetzung: Das Ticketsystem kann Tickets anlegen, Sub-Issues und Blocker.",
+      "options": {
+        "off": "Aus",
+        "suggest": "Zerlegung vorschlagen"
+      }
+    },
+    "planning_split_closeParent": {
+      "label": "Eltern-Ticket nach der Zerlegung schließen",
+      "description": "Aus (Standard): Quine schließt das Eltern-Ticket einer Zerlegung nie. An (Entscheidung 0040): Sind alle Teil-Tickets gemergt oder geschlossen, schließt Quine das Eltern-Ticket als erledigt und vermerkt das im Ticket. Ist mindestens ein Teil-Ticket als „Not planned“ geschlossen, bleibt das Eltern-Ticket offen und ein Mensch entscheidet. Maßgeblich sind nur die Teil-Tickets, die der Server selbst angelegt hat.",
+      "options": {
+        "off": "Aus",
+        "on": "An"
+      }
+    },
+    "planning_split_maxChildren": {
+      "label": "Höchstzahl der Teil-Tickets je Zerlegung",
+      "description": "Wie viele Teil-Tickets eine Zerlegung höchstens hat (2 bis 10). Schlägt der Planer mehr vor, ist die Zerlegung ungültig und er plant neu."
+    },
     "tickets_sharedAccount": {
       "label": "Quine und Betreiber nutzen dasselbe Konto im Ticket",
       "description": "Aus (Standard): Kommentare vom Konto, mit dem Quine schreibt, zählen nie als Antwort oder Befehl. An: Ein Kommentar dieses Kontos zählt als menschlich, wenn er keine Quine-Markierung trägt (alle Kommentare von Quine haben sie). Antworten auf Rückfragen, Widersprüche und Befehle gelten dann wie bei anderen berechtigten Logins; die Rechte (approvers, requesters, Konten) bleiben. Risiko: Jeder, der den Token nutzt, schreibt als Mensch. Besser: ein eigenes Bot-Konto für Quine (siehe docs/betrieb.md)."
@@ -591,6 +627,14 @@
         "high": "Hoch"
       }
     },
+    "usage_splitSummary": {
+      "label": "Kosten der Teil-Tickets am Eltern-Ticket",
+      "description": "Aus (Standard): Das Eltern-Ticket einer Zerlegung bekommt nur die Kosten seiner eigenen Planung. An: Sind alle Teil-Tickets erledigt, schreibt Quine einmal eine Summe ins Eltern-Ticket: Planung des Eltern-Tickets plus je Teil-Ticket Läufe, Tokens und geschätzter API-Preis. Fehlen Kosten, ist die Summe als unvollständig gekennzeichnet.",
+      "options": {
+        "off": "Aus",
+        "on": "An"
+      }
+    },
     "usage_ticketSummary": {
       "label": "Kosten-Zusammenfassung im Ticket",
       "description": "An (Standard): Am Ende einer Aufgabe schreibt Quine einmal einen Kommentar ins Ticket mit Läufen, Modellen, Tokens und geschätztem API-Preis je Stufe. Aus: kein Kommentar.",
@@ -634,19 +678,19 @@
     },
     "auth_oidc_issuer": {
       "label": "OIDC-Issuer",
-      "description": "Adresse des OIDC-Anbieters (Issuer), z. B. https://id.example.org/realms/quine. Nur https; http nur für localhost, 127.0.0.1 und [::1]. Ohne Query, Fragment und Zugangsdaten. Der Wert wird exakt verglichen (auch ein abschließender /). Leer (Standard): OIDC-Anmeldung aus. Client-ID und Client-Secret stehen nur in der .env oder im Tresor."
+      "description": "Adresse des OIDC-Anbieters (Issuer), z. B. https://id.example.org/realms/quine. Nur https; http nur für localhost, 127.0.0.1 und [::1]. Ohne Query, Fragment und Zugangsdaten. Der Wert wird exakt verglichen (auch ein abschließender /). Leer (Standard): OIDC-Anmeldung aus. Wirkt nach einem Neustart. Client-ID und Client-Secret stehen nur in der .env oder im Tresor."
     },
     "auth_oidc_usernameClaim": {
       "label": "OIDC: Claim für den Benutzernamen",
-      "description": "Name des Claims im ID-Token, aus dem der Benutzername stammt. Nur sichtbare Zeichen ohne Leerzeichen. Standard: preferred_username."
+      "description": "Name des Claims im ID-Token, aus dem der Benutzername stammt. Nur sichtbare Zeichen ohne Leerzeichen. Standard: preferred_username. Wirkt nach einem Neustart."
     },
     "auth_oidc_groupsClaim": {
       "label": "OIDC: Claim für die Gruppen",
-      "description": "Name des Claims im ID-Token, der die Gruppen des Benutzers enthält. Nur sichtbare Zeichen ohne Leerzeichen. Standard: groups."
+      "description": "Name des Claims im ID-Token, der die Gruppen des Benutzers enthält. Nur sichtbare Zeichen ohne Leerzeichen. Standard: groups. Wirkt nach einem Neustart."
     },
     "auth_oidc_groupsScope": {
       "label": "OIDC: Scope für die Gruppen",
-      "description": "Zusätzlicher Scope, den Quine anfordert, damit der Anbieter Gruppen liefert (z. B. groups). Nur sichtbare Zeichen ohne Leerzeichen. Leer (Standard): kein zusätzlicher Scope."
+      "description": "Zusätzlicher Scope, den Quine anfordert, damit der Anbieter Gruppen liefert (z. B. groups). Nur sichtbare Zeichen ohne Leerzeichen. Leer (Standard): kein zusätzlicher Scope. Wirkt nach einem Neustart."
     },
     "pluginConnectionTest_enabled": {
       "label": "Verbindungstest für Plugins zulassen",

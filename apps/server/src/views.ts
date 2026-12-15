@@ -15,6 +15,8 @@ export interface BlockedBy {
 }
 
 /** Aufgabe, wie die API sie ausliefert: mit `blockedBy`. */
+import type { PendingSplitView, SplitView } from "./task-split.js";
+
 export type TaskView = Task & {
   blockedBy: BlockedBy[];
   /** Offene Blocker aus dem Ticket ohne Quine-Aufgabe (`externalId`s), nur vor dem Start des Laufs */
@@ -52,6 +54,12 @@ export type TaskView = Task & {
   prGroupStatus?: "open" | "merging" | "stopped" | "merged";
   /** Grund des Stopps (nur bei `stopped`) */
   prGroupReason?: string;
+  /** „zerlegt“ (Entscheidung 0040): Der freigegebene Plan ist eine Zerlegung; die Aufgabe wird nicht gebaut, die Teil-Tickets stehen im Tracker. Nur in der Ansicht des Servers (`read-model.ts`). */
+  split?: SplitView;
+  /** Zerlegung zur Freigabe (nur Einzelansicht): der aktuelle Plan ist eine Zerlegung und noch nicht entschieden */
+  pendingSplit?: PendingSplitView;
+  /** Die Aufgabe ist ein Teil-Ticket einer Zerlegung (Tiefe 1): Eltern-Ticket und Nummer; wird nie weiter zerlegt */
+  splitChild?: { parent: string; index: number };
   /** Typ des Tickets (z. B. `Bug`), wenn Quine ihn gesetzt oder vorgefunden hat (`ticket-kinds.json`) */
   kind?: string;
 };
