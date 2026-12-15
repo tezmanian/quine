@@ -755,17 +755,17 @@ export class GithubProvider implements ScmProvider {
 
   /**
    * Zusatz außerhalb des SDK (siehe inbox/2026-12-14-rerun-commit-checks.md): startet die fehlgeschlagenen Jobs der Workflow-Läufe
-   * zu genau diesem Commit neu (z. B. dem Merge-Commit auf dem Standard-Branch).
+   * zu genau diesem Commit neu (z. B. dem Merge-Commit auf dem Standard-Branch). Rückgabe: Zahl der neu gestarteten Läufe (0 = keiner gefunden).
    */
-  async rerunCommitChecks(repoUrl: string, sha: string): Promise<void> {
-    await this.rerunFailed(repoUrl, async () => sha);
+  async rerunCommitChecks(repoUrl: string, sha: string): Promise<number> {
+    return await this.rerunFailed(repoUrl, async () => sha);
   }
 
-  private async rerunFailed(repoUrl: string, headOf: (octokit: Octokit, ref: ReturnType<typeof parseRepoUrl>, signal: AbortSignal) => Promise<string>): Promise<void> {
+  private async rerunFailed(repoUrl: string, headOf: (octokit: Octokit, ref: ReturnType<typeof parseRepoUrl>, signal: AbortSignal) => Promise<string>): Promise<number> {
     const ref = parseRepoUrl(repoUrl);
     const token = await this.token();
     try {
-      await this.call("CI neu starten", async (octokit, signal) => {
+      return await this.call("CI neu starten", async (octokit, signal) => {
         const headSha = await headOf(octokit, ref, signal);
         const failed: number[] = [];
         for (let page = 1; page <= MAX_PAGES; page++) {
@@ -776,6 +776,7 @@ export class GithubProvider implements ScmProvider {
           if (res.data.workflow_runs.length < 100) break;
         }
         for (const id of failed) await octokit.rest.actions.reRunWorkflowFailedJobs({ ...ref, run_id: id, request: { signal } });
+        return failed.length;
       });
     } catch (error) {
       if (error instanceof ScmError && error.status === 403) {

@@ -425,9 +425,14 @@ describe("rerunCommitChecks", () => {
         return HttpResponse.json({}, { status: 201 });
       }),
     );
-    await provider().rerunCommitChecks!(REPO, "def456");
+    await expect(provider().rerunCommitChecks!(REPO, "def456")).resolves.toBe(1);
     expect(new URL(seen[0]?.url ?? "").searchParams.get("head_sha")).toBe("def456");
     expect(seen.filter((x) => x.method === "POST").map((x) => x.url)).toEqual(["20"]);
+  });
+
+  it("ohne fehlgeschlagenen Lauf zum Commit: Rückgabe 0, nichts neu gestartet", async () => {
+    server.use(http.get(`${API}/actions/runs`, () => HttpResponse.json({ total_count: 1, workflow_runs: [{ id: 21, status: "completed", conclusion: "success" }] })));
+    await expect(provider().rerunCommitChecks!(REPO, "def456")).resolves.toBe(0);
   });
 
   it("403 ohne Actions-Recht: klare Meldung", async () => {
