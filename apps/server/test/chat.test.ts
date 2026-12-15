@@ -570,3 +570,64 @@ describe("Plan-Bindung der Freigabe", () => {
     expect((await e.h.getTask(task.id)).status).toBe("awaiting-approval");
   });
 });
+
+describe("Kanal-Zuordnung (Matrix)", () => {
+  const ROOM = "!abc:example.org";
+
+  async function matrix(): Promise<ChatEnv> {
+    const e = await chatSetup({ service: "matrix" });
+    await e.enable();
+    await e.bind(e.bob);
+    chatState().sent.length = 0;
+    return e;
+  }
+
+  it("ein Ereignis aus genau diesem Raum legt dort eine Aufgabe an", async () => {
+    const e = await matrix();
+    await e.say(e.bob, "@quine Aus dem Raum");
+    expect((await tasksOf(e)).map((t) => t.title)).toEqual(["Aus dem Raum"]);
+  });
+
+  it("ähnliche Räume und Direktnachrichten legen nichts an und senden nichts", async () => {
+    const e = await matrix();
+    for (const channel of ["!abd:example.org", "!ABC:example.org", "!abc:example.org2", "!abc:example.org:8448", "!abc:example.or", ROOM.toUpperCase()]) {
+      await e.say(e.bob, "@quine Fremd", { channel });
+    }
+    await e.say(e.bob, "@quine Per DM", { direct: true, channel: ROOM });
+    expect(await tasksOf(e)).toEqual([]);
+    expect(chatState().sent).toEqual([]);
+  });
+
+  it("zwei Projekte mit je einem Raum bekommen nur die Aufgaben ihres Raums", async () => {
+    const e = await matrix();
+    const other = await e.h.project({ name: "Zweites" });
+    const r = await e.h.api("PATCH", `/api/projects/${other.id}/settings`, { "chat.enabled": true, "chat.channels": "matrix:!xyz:example.org" });
+    expect(r.status).toBe(200);
+    await e.h.quine.chat.sync();
+    await e.say(e.bob, "@quine Für A");
+    await e.say(e.bob, "@quine Für B", { channel: "!xyz:example.org" });
+    expect((await tasksOf(e)).map((t) => t.title)).toEqual(["Für A"]);
+    expect((await e.h.quine.storage.tasks.list({ projectId: other.id })).map((t) => t.title)).toEqual(["Für B"]);
+  });
+
+  it("ein Telegram-Ereignis mit derselben Kennung wird nicht dem Matrix-Kanal zugeordnet (Schlüssel telegram:!abc:example.org)", async () => {
+    const e = await chatSetup();
+    await e.enable({ "chat.channels": `matrix:${ROOM}` });
+    await e.bind(e.bob);
+    chatState().sent.length = 0;
+    await e.say(e.bob, "@quine Von Telegram", { channel: ROOM });
+    expect(await tasksOf(e)).toEqual([]);
+    expect(chatState().sent).toEqual([]);
+  });
+
+  it("eine Thread-Antwort aus einem fremden Raum bewirkt nichts", async () => {
+    const e = await matrix();
+    const msg = await e.say(e.bob, "@quine Aufgabe");
+    const [task] = await tasksOf(e);
+    chatState().sent.length = 0;
+    await e.say(e.bob, "freigeben", { replyTo: msg.ref, channel: "!abd:example.org" });
+    expect(task).toBeDefined();
+    expect(chatState().sent).toEqual([]);
+    expect(await tasksOf(e)).toHaveLength(1);
+  });
+});

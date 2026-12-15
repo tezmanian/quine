@@ -25,11 +25,13 @@ export interface ChatEnv {
 }
 
 export const CHANNEL = "-1001";
+export const MATRIX_ROOM = "!abc:example.org";
 
 /** Server mit auth-Plugin, vier Benutzern (admin, member, viewer, maintainer), Fake-Chat-Plugin und einem Projekt. */
-export async function chatSetup(options: SetupOptions & { project?: Record<string, unknown> } = {}): Promise<ChatEnv> {
-  const { project: projectOver, ...rest } = options;
-  const h = await setup({ auth: { allowedUsers: ["ada", "bob", "carol", "dave"] }, env: { QUINE_BOOTSTRAP_ADMIN: "ada" }, extraPlugins: ["chat-fake"], ...rest });
+export async function chatSetup(options: SetupOptions & { project?: Record<string, unknown>; service?: "matrix" | "telegram" } = {}): Promise<ChatEnv> {
+  const { project: projectOver, service = "telegram", ...rest } = options;
+  const channelId = service === "matrix" ? MATRIX_ROOM : CHANNEL;
+  const h = await setup({ auth: { allowedUsers: ["ada", "bob", "carol", "dave"] }, env: { QUINE_BOOTSTRAP_ADMIN: "ada" }, extraPlugins: [service === "matrix" ? "chat-fake-matrix" : "chat-fake"], ...rest });
   Object.assign(authFakeState().accounts, {
     ada: { subject: "1", login: "ada" },
     bob: { subject: "2", login: "bob" },
@@ -57,18 +59,18 @@ export async function chatSetup(options: SetupOptions & { project?: Record<strin
     project,
     async say(from, text, over = {}) {
       n++;
-      const event: ChatInbound = { service: "telegram", id: `u${n}`, channel: CHANNEL, direct: false, sender: { id: from.chat, name: from.name ?? "Jemand", bot: from.bot ?? false }, text, ref: `${CHANNEL}:${100 + n}`, ...over };
+      const event: ChatInbound = { service, id: `u${n}`, channel: channelId, direct: false, sender: { id: from.chat, name: from.name ?? "Jemand", bot: from.bot ?? false }, text, ref: `${channelId}:${100 + n}`, ...over };
       const handler = chatState().handler;
       if (!handler) throw new Error("Der Chat-Dienst ist nicht angemeldet");
       await handler(event);
       return event;
     },
     async bind(person) {
-      const { code } = await h.quine.chatAccounts.issueCode(person.id, "telegram");
+      const { code } = await h.quine.chatAccounts.issueCode(person.id, service);
       await env.say({ chat: person.chat }, code, { direct: true, channel: person.chat });
     },
     async enable(settings = {}) {
-      const r = await h.api("PATCH", `/api/projects/${project.id}/settings`, { "chat.enabled": true, "chat.channels": `telegram:${CHANNEL}`, ...settings });
+      const r = await h.api("PATCH", `/api/projects/${project.id}/settings`, { "chat.enabled": true, "chat.channels": `${service}:${channelId}`, ...settings });
       if (r.status !== 200) throw new Error(`Einstellungen: ${r.status} ${JSON.stringify(r.json)}`);
       await h.quine.chat.sync();
     },
