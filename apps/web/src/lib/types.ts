@@ -652,8 +652,10 @@ export interface MemberHistoryEntry {
 
 /** Aktionen der Oberfläche; die Namen kommen vom Server (`UI_ACTIONS` in `apps/server/src/roles.ts`). */
 export type UiActionName =
+  | "analyzeProject"
   | "createTask"
   | "decidePlan"
+  | "decideProposal"
   | "ignoreDependency"
   | "answerQuestions"
   | "cancelTask"
@@ -1329,6 +1331,31 @@ export const CONNECTION_TEST_PLUGINS: readonly string[] = [
   "@quine/plugin-tracker-gitea-issues",
   "@quine/plugin-tracker-gitlab-issues",
 ];
+
+/** Ein Vorschlag des Analyse-Laufs (Entscheidung 0043, Baustein C); Titel und Text sind Fremdtext: nur als Text anzeigen */
+export interface ProposalView {
+  id: string;
+  runId: string;
+  title: string;
+  body: string;
+  priority: number;
+  /** Volle IDs der Nachweise */
+  evidenceIds: string[];
+  status: "proposed" | "confirmed" | "dismissed";
+  /** Nur bei `confirmed`: die angelegte Aufgabe */
+  taskId?: string;
+  createdAt: string;
+  decidedAt?: string;
+}
+
+/** `GET /api/projects/:id/proposals`: Einstellung, laufender Lauf (nur Modus clean-room), Vorschläge und die zitierten Nachweise */
+export interface ProposalsOverview {
+  enabled: boolean;
+  running: boolean;
+  mode: "clean-room";
+  proposals: ProposalView[];
+  evidence: EvidenceView[];
+}
 
 /** Ein Nachweis (`GET /api/evidence/:id`, Entscheidung 0043); Texte sind Fremdtext: nur als Text anzeigen */
 export interface EvidenceView {

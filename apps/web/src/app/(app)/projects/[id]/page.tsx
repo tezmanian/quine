@@ -8,6 +8,7 @@ import { ArchiveTable, PROJECT_COLUMNS, taskStatusText } from "@/components/arch
 import { TaskPager } from "@/components/task-pager";
 import { Tabs } from "@/components/tabs";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { AnalyzerProposals } from "@/components/analyzer-proposals";
 import { FlakyTestsCard } from "@/components/flaky-tests";
 import { ProjectMembers } from "@/components/project-members";
 import { ProjectRepos } from "@/components/project-repos";
@@ -28,7 +29,7 @@ import { AgentForm } from "@/components/agent-form";
 import { McpServers } from "@/components/mcp-servers";
 import { agentPluginNames, capabilitiesOf, withoutLegacyAgentSettings } from "@/lib/agents";
 import { AGENT_ROLE_IDS, type AgentRoleId } from "@/lib/types";
-import { getFlakyTests, getLearning, getReviewStats, getProject, getAgentHistory, getProjectAgents, listMcpServers, listMcpTemplates, listProjects, listSecrets, getProjectSettings, getProjectMembers, getProjectMembersHistory, getProjectRepos, getProjectNotifications, getNotificationTemplates, listSecretNames, getSettings, listPlugins, listTasksPage } from "@/lib/api";
+import { getFlakyTests, getLearning, getProposals, getReviewStats, getProject, getAgentHistory, getProjectAgents, listMcpServers, listMcpTemplates, listProjects, listSecrets, getProjectSettings, getProjectMembers, getProjectMembersHistory, getProjectRepos, getProjectNotifications, getNotificationTemplates, listSecretNames, getSettings, listPlugins, listTasksPage } from "@/lib/api";
 import { isPaused } from "@/lib/pause";
 import { pageInfo } from "@/lib/archive";
 import { PAGE_SIZE, parseProjectTaskParams, projectApiParams, projectSortHref, projectTasksHref, type ProjectSortKey } from "@/lib/project-tasks";
@@ -120,6 +121,7 @@ async function Overview({ projectId, project, query }: { projectId: string; proj
   const flaky = await getFlakyTests(projectId).then((r) => r.entries).catch(() => undefined);
   const learning = await getLearning(projectId).catch(() => undefined);
   const reviewStats = await getReviewStats(projectId).catch(() => undefined);
+  const proposals = await getProposals(projectId).catch(() => undefined);
   const info = result ? pageInfo(params.page, result.total, PAGE_SIZE) : undefined;
   const filtered = params.status !== undefined || params.q !== undefined || params.priority !== undefined;
   return (
@@ -195,6 +197,7 @@ async function Overview({ projectId, project, query }: { projectId: string; proj
           )}
         </CardContent>
       </Card>
+      {proposals && <AnalyzerProposals projectId={projectId} overview={proposals} />}
       <ProjectUsage projectId={projectId} />
       <ProjectStageStats projectId={projectId} />
       <ProjectQualityHistory projectId={projectId} />
