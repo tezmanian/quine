@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { Plan, Task } from "@quine/plugin-sdk";
+import type { CheckRun, Plan, Task } from "@quine/plugin-sdk";
 import { planCheckSection, planCheckView, type PlanCheck } from "../src/plan-check.js";
 import { pullRequestBody } from "../src/pull-requests.js";
 import { pushResult, setup, type Harness } from "./helpers.js";
@@ -127,7 +127,7 @@ describe("complete: Ergebnisfeld planCheck", () => {
     expect(first.reply.status).toBe(200);
     const number = (first.reply.json as unknown as { pullRequest: { number: number } }).pullRequest.number;
     const sha = "1".repeat(40);
-    const red = (id: number, conclusion?: "failure"): { id: string; name: string; status: string; url: string; conclusion?: string } => ({ id: String(id), name: "build", status: conclusion ? "completed" : "in_progress", url: `https://example.test/acme/widgets/actions/runs/${id}`, ...(conclusion ? { conclusion } : {}) });
+    const red = (id: number, conclusion?: CheckRun["conclusion"]): CheckRun => ({ id: String(id), name: "build", status: conclusion ? "completed" : "in_progress", url: `https://example.test/acme/widgets/actions/runs/${id}`, ...(conclusion ? { conclusion } : {}) });
     (h.scm.checks ??= {})[number] = { headSha: sha, runs: [red(1, "failure")] };
     h.scm.logs = { "1": "FAIL a", "3": "FAIL a" };
     await h.quine.pullRequests.pollOnce(); // Neustart
