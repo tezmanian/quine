@@ -1192,10 +1192,10 @@ export class JobRun {
   private criticFocus: string | undefined;
 
   /** Angaben zum Prüfer für den Prompt (nur plan-review-Jobs) */
-  private planReviewInfo(): { number: number; total: number; round: number; planId: string; focus?: string; splitText?: string; variant?: { number: number; total: number } } | undefined {
+  private planReviewInfo(): { number: number; total: number; round: number; planId: string; focus?: string; splitText?: string; check?: boolean; variant?: { number: number; total: number } } | undefined {
     const info = this.result.claim.planReview;
     if (!info) return undefined;
-    return { number: info.critic, total: info.critics, round: info.round, planId: info.planId, ...(info.splitText === undefined ? {} : { splitText: info.splitText }), ...(info.variant === undefined || info.variant < 1 ? {} : { variant: { number: info.variant, total: Math.max(info.variants ?? info.variant, info.variant) } }), ...(this.criticFocus === undefined ? {} : { focus: this.criticFocus }) };
+    return { number: info.critic, total: info.critics, round: info.round, planId: info.planId, ...(info.splitText === undefined ? {} : { splitText: info.splitText }), ...(info.check === true ? { check: true } : {}), ...(info.variant === undefined || info.variant < 1 ? {} : { variant: { number: info.variant, total: Math.max(info.variants ?? info.variant, info.variant) } }), ...(this.criticFocus === undefined ? {} : { focus: this.criticFocus }) };
   }
 
   /**
@@ -1978,6 +1978,12 @@ export class JobRun {
         const ciProposal = this.reportCiHeld(error.ciHeld);
         const kind = this.result.claim.fix?.kind;
         return { summary: done.summary, ...(kind === "ci" || kind === "feedback" || kind === "review-agent" ? { fixOutcome: { kind: "up-to-date" as const } } : {}), ciProposal };
+      }
+      // Prüfaufgabe (der freigegebene Plan ist ausdrücklich eine Prüfung): „nichts geändert“ ist hier das Ergebnis, kein Fehlschlag. Der Server
+      // glaubt das nur, wenn er die Kennzeichnung des Plans selbst kennt; ohne Kennzeichnung oder bei einem Auftrag (fix) bleibt es ein Fehlschlag.
+      if (error instanceof PushError && error.message === NO_FILES_CHANGED && error.ciHeld === undefined && this.result.claim.planOutcome === "check" && this.result.claim.fix === undefined) {
+        this.sender.push({ type: "message", text: "Prüfaufgabe: keine Änderung nötig" });
+        return { summary: done.summary, checkOutcome: true };
       }
       throw error;
     }

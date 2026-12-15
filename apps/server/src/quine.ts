@@ -23,6 +23,7 @@ import { CapabilityCache } from "./tracker-extensions.js";
 import { StaleBranch } from "./stale-branch.js";
 import { RUN_RETENTION_DELAY_MS, RUN_RETENTION_INTERVAL_MS, RunRetention } from "./run-retention.js";
 import { AUDIT_RETENTION_DELAY_MS, AUDIT_RETENTION_INTERVAL_MS, AuditRetention } from "./audit-retention.js";
+import { CheckOutcomeReports } from "./check-outcome.js";
 import { CiHoldReports } from "./ci-hold.js";
 import { AuditLog } from "./audit-log.js";
 import { PrunedStore } from "./run-files.js";
@@ -47,6 +48,7 @@ import { consoleLogger } from "./log.js";
 import { PluginAdmin, type PluginEntry } from "./plugin-admin.js";
 import { PullRequests, ScmRegistry } from "./pull-requests.js";
 import { Clarifications } from "./clarifications.js";
+import { PlanOutcomes } from "./plan-outcomes.js";
 import { PlanReviews } from "./plan-review.js";
 import { PlanVariants } from "./plan-variants.js";
 import { ReviewAgent } from "./review-agent.js";
@@ -851,6 +853,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   scheduler.setLearnerSource(learning);
   scheduler.setAnswererSource(clarifications);
   // Mehrere Planer als Varianten (Entscheidung 0036, Baustein C): ab zwei aktiven Planern je Planer ein Plan, die Prüfer bewerten alle
+  const planOutcomes = new PlanOutcomes({ dataDir: config.dataDir, log });
   const planVariants = new PlanVariants({
     uow,
     workflow,
@@ -858,6 +861,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     clarifications,
     planners: (projectId) => agents.effectiveCached(projectId).filter((a) => a.role === "planner" && a.enabled).map((a) => ({ id: a.id, name: a.name, focus: a.focus })),
     recordPlanFlag: (taskId, planId, value) => quality.recordPlanFlag(taskId, planId, value),
+    recordPlanOutcome: (taskId, planId, outcome) => planOutcomes.record(taskId, planId, outcome),
     dataDir: config.dataDir,
     now,
     log,
@@ -878,9 +882,10 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   const ciAllowDef = REGISTRY.find((e): e is ChoiceSettingDef => e.key === "ci.allowChanges" && e.type === "choice");
   const ciAllowChanges = (projectId: string): "off" | "on" => (ciAllowDef && settings.resolve(ciAllowDef, projectId).value === "on" ? "on" : "off");
   const ciHold = new CiHoldReports({ trackers, log });
+  const checkOutcome = new CheckOutcomeReports({ trackers, log });
   const evidencePlannerDef = REGISTRY.find((e) => e.key === "evidence.planner");
   const evidencePlanner = (projectId: string): boolean => (evidencePlannerDef ? settings.resolve(evidencePlannerDef, projectId).value === true : false);
-  const worker = new WorkerService({ evidence, evidencePlanner, ciAllowChanges, ciHold, splits: taskSplits, owners, uow, branchNames, ticketKinds, scheduler, planReviews, planVariants, learning, clarifications, runUsage, paused: isPaused, systemPaused: () => systemPause.isPaused(), outsideHours, allowedWorkers, taskPaused: (id) => taskPauses.isPaused(id), workflow, config, pullRequests, history, patches, artifacts, preview: previewReports, quality, ci, fixes: conflicts, decisions, agentOptions, runAgents, overrides: runOverrides, projectSkills, mcp, repos, prGroups, mcpRuns, review: reviewAgent, now, log });
+  const worker = new WorkerService({ evidence, evidencePlanner, ciAllowChanges, ciHold, checkOutcome, planOutcomes, splits: taskSplits, owners, uow, branchNames, ticketKinds, scheduler, planReviews, planVariants, learning, clarifications, runUsage, paused: isPaused, systemPaused: () => systemPause.isPaused(), outsideHours, allowedWorkers, taskPaused: (id) => taskPauses.isPaused(id), workflow, config, pullRequests, history, patches, artifacts, preview: previewReports, quality, ci, fixes: conflicts, decisions, agentOptions, runAgents, overrides: runOverrides, projectSkills, mcp, repos, prGroups, mcpRuns, review: reviewAgent, now, log });
   pullRequests.setWorker(worker);
   const ignoreLog = new DependencyIgnoreLog({ dataDir: config.dataDir, log });
   const tasks = new TaskService({ onArchived: (taskId) => quality.forgetTask(taskId), uow, workflow, worker, planReviews, splits: taskSplits, scm, trackers, log, now, ignoreLog, pauses: taskPauses, archive: taskArchive, learning: learningEvents, stats: reviewStats, runOverrides, overrideAgentRole: (projectId, agentId) => agents.effectiveCached(projectId).find((a) => a.id === agentId && a.enabled)?.role, autoTriage: options.autoTriage ?? true });
