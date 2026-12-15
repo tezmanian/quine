@@ -254,6 +254,7 @@ function serverPlugins(): string {
   symlinkSync(join(real, "node_modules"), link, "junction");
   links.push(link);
   cpSync(join(fixtures, "scm-fake"), join(dir, "scm-fake"), { recursive: true });
+  cpSync(join(fixtures, "analyzer-fake"), join(dir, "analyzer-fake"), { recursive: true });
   return dir;
 }
 
