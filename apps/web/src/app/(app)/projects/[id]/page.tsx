@@ -10,6 +10,7 @@ import { Tabs } from "@/components/tabs";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { AnalyzerProposals } from "@/components/analyzer-proposals";
 import { FlakyTestsCard } from "@/components/flaky-tests";
+import { ChatChannels } from "@/components/chat-channels";
 import { ProjectMembers } from "@/components/project-members";
 import { ProjectRepos } from "@/components/project-repos";
 import { NotificationsBoard } from "@/components/notifications-board";
@@ -27,6 +28,7 @@ import { SettingsForm, type FormSection } from "@/components/settings-form";
 import { AgentsBoard, type CopyOption } from "@/components/agents-board";
 import { AgentForm } from "@/components/agent-form";
 import { McpServers } from "@/components/mcp-servers";
+import { parseChannels } from "@/lib/chat-channels";
 import { agentPluginNames, capabilitiesOf, withoutLegacyAgentSettings } from "@/lib/agents";
 import { AGENT_ROLE_IDS, type AgentRoleId } from "@/lib/types";
 import { getFlakyTests, getLearning, getProposals, getReviewStats, getProject, getAgentHistory, getProjectAgents, listMcpServers, listMcpTemplates, listProjects, listSecrets, getProjectSettings, getProjectMembers, getProjectMembersHistory, getProjectRepos, getProjectNotifications, getNotificationTemplates, listSecretNames, getSettings, listPlugins, listTasksPage } from "@/lib/api";
@@ -212,6 +214,9 @@ async function ProjectSettings({ projectId }: { projectId: string }) {
   const ctx = await getT();
   const { t } = ctx;
   const [view, global, plugins] = await Promise.all([getProjectSettings(projectId), getSettings(), listPlugins()]);
+  const { me } = await currentUser();
+  const chatValue = (key: string) => view.settings.find((s) => s.key === key);
+  const chatChannels = chatValue("chat.channels");
   const trackerPlugins = plugins.filter((p) => p.extensionPoint === "tracker" && p.status === "loaded").map((p) => p.name);
   const target = { kind: "project" as const, projectId };
   // Modell, Aufwand, Prompt und Skills je Rolle stehen im Reiter „Agenten“ (0036 B); das Register des Servers bleibt unverändert
@@ -238,6 +243,7 @@ async function ProjectSettings({ projectId }: { projectId: string }) {
           {t("agents.tab")}
         </Link>
       </p>
+      <ChatChannels projectId={projectId} channels={parseChannels(typeof chatChannels?.value === "string" ? chatChannels.value : "")} enabled={chatValue("chat.enabled")?.value === true} canEdit={can(me, "manageProjects", projectId)} />
       <SettingsForm sections={sections} target={target} version={view.project} />
     </div>
   );

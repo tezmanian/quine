@@ -5,6 +5,7 @@ import audit from "./audit.json";
 import autoMerge from "./autoMerge.json";
 import board from "./board.json";
 import changes from "./changes.json";
+import chat from "./chat.json";
 import clarification from "./clarification.json";
 import cockpit from "./cockpit.json";
 import common from "./common.json";
@@ -40,6 +41,7 @@ export const AREAS = {
   autoMerge,
   board,
   changes,
+  chat,
   clarification,
   cockpit,
   common,

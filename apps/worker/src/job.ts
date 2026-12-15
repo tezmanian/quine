@@ -24,9 +24,10 @@ import { detectE2e } from "./e2e.js";
 import { MAX_CODEOWNERS_BYTES, parseCodeowners, summarizeRules } from "@quine/core";
 import { LEARNINGS_PATH, MAX_LEARNINGS_BYTES, parseLearnings, type LearningRule } from "./learnings.js";
 import { proposeLearnings } from "./learnings-push.js";
-import { ANALYSIS_FILE, ANSWERS_FILE, LEARNINGS_RESULT_FILE, MAX_ANALYSIS_BYTES, analyzerPrompt, MAX_ANSWERS_BYTES, answererPrompt, learnerPrompt, MAX_CHECKED_NOTE, MAX_REPO_PROMPT_BYTES, NEEDS_PLAN_FILE, PLAN_FILE, PLAN_REVIEW_FILE, PROMPTS_DIR, QUESTIONS_FILE, REVIEW_FILE, checklistProblem, checksFixPrompt, ciFilesNote, conflictPrompt, criticAssignment, neutralizeData, planReviewReport, planReviewSchema, planSchema, promptFor, reviewReport, reviewSchema, repoPromptPath, unknownChecklistKeys, type PlanResult, type PromptRole, type ReviewPreviewInfo, type RoleParts, type SetupState } from "./prompts.js";
+import { ANALYSIS_FILE, ANSWERS_FILE, LEARNINGS_RESULT_FILE, MAX_ANALYSIS_BYTES, analyzerPrompt, MAX_ANSWERS_BYTES, answererPrompt, learnerPrompt, planCheckGapsPrompt, planCheckInstruction, MAX_CHECKED_NOTE, MAX_REPO_PROMPT_BYTES, NEEDS_PLAN_FILE, PLAN_FILE, PLAN_REVIEW_FILE, PROMPTS_DIR, QUESTIONS_FILE, REVIEW_FILE, checklistProblem, checksFixPrompt, ciFilesNote, conflictPrompt, criticAssignment, neutralizeData, planReviewReport, planReviewSchema, planSchema, promptFor, reviewReport, reviewSchema, repoPromptPath, unknownChecklistKeys, type PlanResult, type PromptRole, type ReviewPlanCheckInfo, type ReviewPreviewInfo, type RoleParts, type SetupState } from "./prompts.js";
 import { finishMerge, startMerge, type MergeEnv, type MergeStart } from "./merge.js";
 import { mergeCiHolds, type CiHold } from "./ci-files.js";
+import { MAX_PLAN_CHECK_BYTES, PLAN_CHECK_FILE, gapTextDe, normalizePlanPath, parsePlanCheck, planCheckItems, type PlanCheckItem, type PlanCheckReport } from "./plan-check.js";
 import { PushError, PushRejectedError, SAFE_GIT_ARGS, assertCloneConfig, baseGitEnv, commitAndPush, runGit, scrubSecrets, type GitRunner } from "./push.js";
 import { ANALYZER_SERVER_ID, allowlistWithSkipped, analyzerAgentServer, describeServers, describeSkipped, isNonPublicHost, secretsOfServers, toAgentServers, type ResolvedMcpServer } from "./mcp-run.js";
 import { authSecrets, mergeSecrets, type NamedSecret, type SecretPatternMode } from "./secrets.js";
@@ -193,6 +194,8 @@ export class JobRun {
   private timeoutMs: number | undefined;
   private timeoutTimer: NodeJS.Timeout | undefined;
   private limit = false;
+  /** Plan-Abgleich (`build.planCheck`): Ergebnis der letzten Prüfung der Liste; wird mit dem Ergebnis an den Server gemeldet */
+  private planCheck: { items: PlanCheckReport["items"]; gaps: string[] } | undefined;
   /** Rot nach allen Runden (oder Zeitgrenze): Meldung des Fehlschlags; es gibt keinen Push */
   private checksFailure: string | undefined;
   /** Rot, weil die Nachbesserung nichts geändert hat und die Wiederholung wieder rot war: Der Server soll den Job nicht neu einreihen */
@@ -424,9 +427,14 @@ export class JobRun {
               : promptFor(phase, task, plans, resumed, fix, this.result.claim.decisions, this.reviewForPrompt(), mode, setup, e2e, roleParts, this.planReviewInfo(), this.result.claim.revision, this.result.claim.clarification, this.testRun, this.result.claim.planner, this.result.claim.split, this.result.claim.evidence);
           // CI-Dateien (Entscheidung 0045): Nur in Läufen, die committen; `on` muss ausdrücklich im Claim stehen (fail closed)
           const ciNote = phase === "build" ? ciFilesNote(this.result.claim.ci?.allowChanges === "on" ? "on" : "off", fix?.kind) : "";
-          const prompt = ciNote === "" ? basePrompt : `${basePrompt}\n\n${ciNote}`;
+          // Plan-Abgleich (`build.planCheck`): nur im ersten Bau (kein fix, kein Konflikt) und nur, wenn der Claim ihn verlangt
+          const planItems = phase === "build" && !fix && this.result.claim.planCheck?.enabled === true ? planCheckItems([...plans].reverse().find((x) => x.approval?.decision === "approved")) : [];
+          const planNote = planItems.length === 0 ? "" : planCheckInstruction(planItems);
+          const prompt = [basePrompt, ciNote, planNote].filter((t) => t !== "").join("\n\n");
           if (conflictFix && merge?.start.kind === "merge") this.sender.push({ type: "message", text: `Konflikte: ${merge.start.conflicts.length} ${merge.start.conflicts.length === 1 ? "Konfliktdatei" : "Konfliktdateien"}, der Agent löst die Konfliktstellen${merge.start.deleted.length > 0 ? ` (davon ${merge.start.deleted.length} modify/delete: ${[merge.start.deleted.filter((d) => d.deletedBy === "main").length > 0 ? `auf ${merge.base} gelöscht, Änderung muss in die verschobenen Dateien` : "", merge.start.deleted.filter((d) => d.deletedBy === "pr").length > 0 ? "vom PR gelöscht, Änderungen von main prüfen" : ""].filter((t) => t !== "").join("; ")})` : ""}` });
           done = await this.runAgent(prompt, agentWs);
+          // Der Abgleich läuft VOR der erzwungenen Prüfung: Ändert der zweite Durchgang Dateien, sieht die Prüfung den Endstand
+          if (planItems.length > 0 && done?.ok === true && this.cancelReason === undefined && !this.limit) done = await this.runPlanCheck(ws, agentWs, done, planItems);
           if (enforce && done?.ok === true && this.cancelReason === undefined && !this.limit) done = await this.enforceChecks(ws, agentWs, done, checks);
         }
         // Qualitäts-Scorecard (Standard aus): nach Bau und erzwungener Prüfung, vor dem Push; ändert das Ergebnis nie
@@ -700,7 +708,7 @@ export class JobRun {
   }
 
   /** `claim.review` mit der Vorschau für den Prompt (ohne Vorschau unverändert) */
-  private reviewForPrompt(): { base: string; headSha: string; ci?: { runs: { name: string; status: string; conclusion?: string }[] } | undefined; preview?: ReviewPreviewInfo } | undefined {
+  private reviewForPrompt(): { base: string; headSha: string; ci?: { runs: { name: string; status: string; conclusion?: string }[] } | undefined; preview?: ReviewPreviewInfo; planCheck?: ReviewPlanCheckInfo | undefined } | undefined {
     const review = this.result.claim.review;
     if (!review) return undefined;
     const { preview: _drop, ...rest } = review;
@@ -769,6 +777,79 @@ export class JobRun {
     }
     this.clearTimeoutTimer();
     return done;
+  }
+
+  /**
+   * Plan-Abgleich vor dem Push (`build.planCheck`): `.quine/plan-check.json` lesen und prüfen. Bei Lücken bekommt der Agent genau einen weiteren
+   * Durchgang (neuer Lauf im selben Klon, der Prompt nennt die Punkte selbst); danach wird die Datei erneut geprüft. Rest-Lücken bleiben im
+   * Ergebnis (`planCheck`), der Push folgt in jedem Fall. Keine Ausnahme nach außen, solange der zweite Durchgang nicht gestartet ist; danach scheitert der Lauf bei Fehler (Wurf, ok=false), kein Push mit halbem Stand. Gibt das `done` des letzten Laufs zurück.
+   */
+  private async runPlanCheck(ws: Workspace, agentWs: Workspace, first: DoneEvent, items: readonly PlanCheckItem[]): Promise<DoneEvent | undefined> {
+    const say = (text: string): void => this.sender.push({ type: "message", text: `Plan-Abgleich: ${text}` });
+    let done: DoneEvent | undefined = first;
+    let secondStarted = false;
+    try {
+      await this.snapshotter?.stop();
+      let report = await this.checkPlanList(ws, items);
+      if (report.gaps.length > 0) {
+        say(`${report.gaps.length} ${report.gaps.length === 1 ? "Lücke" : "Lücken"}, der Agent bekommt einen weiteren Durchgang`);
+        secondStarted = true;
+        const second = await this.runAgent(planCheckGapsPrompt(report.gaps, items, this.roleParts), agentWs);
+        if (this.cancelReason !== undefined || this.limit) return second ?? done;
+        // Scheitert der zweite Durchgang, kann er Dateien halb geändert haben: Der Lauf gilt wie bei enforceChecks als gescheitert (kein Push)
+        if (second?.ok !== true) {
+          say("der zweite Durchgang ist fehlgeschlagen; der Lauf gilt als gescheitert, kein Push");
+          return second;
+        }
+        done = second;
+        await this.snapshotter?.stop();
+        report = await this.checkPlanList(ws, items);
+      }
+      const gaps = report.gaps.map((g) => this.scrub(gapTextDe(g, items)).slice(0, 300));
+      this.planCheck = { items: report.items, gaps };
+      say(gaps.length === 0 ? `vollständig (${report.items.length} Punkte)` : `${gaps.length} offene ${gaps.length === 1 ? "Lücke" : "Lücken"}: ${gaps.slice(0, 5).join("; ")}${gaps.length > 5 ? "; …" : ""}`);
+    } catch (error) {
+      this.deps.log.warn("Plan-Abgleich fehlgeschlagen", { runId: this.runId, message: firstLine(describeError(error)) });
+      // Nach dem Start des zweiten Durchgangs kann der Workspace halb geändert sein: Fehler weiterreichen (Lauf scheitert, kein Push).
+      // Abbruch und Zeitgrenze bleiben unverändert (done zurückgeben).
+      if (secondStarted && this.cancelReason === undefined && !this.limit) {
+        say("der zweite Durchgang ist abgebrochen; der Lauf gilt als gescheitert, kein Push");
+        throw error;
+      }
+      // Vor dem zweiten Durchgang darf der Abgleich den Lauf nicht scheitern lassen
+      say("nicht ausführbar, es wird ohne Abgleich gepusht");
+    }
+    return done;
+  }
+
+  /** Liest `.quine/plan-check.json` mit `ws.exec` (nie über den Host-Pfad) und prüft sie gegen Plan und Diff */
+  private async checkPlanList(ws: Workspace, items: readonly PlanCheckItem[]): Promise<PlanCheckReport> {
+    let text: string | undefined;
+    try {
+      const read = await ws.exec(["cat", PLAN_CHECK_FILE], { timeoutMs: 30_000 });
+      if (read.code === 0) text = read.stdout.length > MAX_PLAN_CHECK_BYTES ? "x".repeat(MAX_PLAN_CHECK_BYTES + 1) : read.stdout;
+    } catch {
+      text = undefined;
+    }
+    return parsePlanCheck(text, items, await this.diffFiles(ws), (t) => this.scrub(t));
+  }
+
+  /**
+   * Dateien des Diffs gegen den Startstand (`this.base`): committete und offene Änderungen sowie ungetrackte Dateien, `.quine/` ausgenommen.
+   * `undefined`, wenn nicht ermittelbar (Git-Fehler, kein Startstand) und bei Projekten mit mehreren Repos: Dann wird `where` nicht geprüft.
+   */
+  private async diffFiles(ws: Workspace): Promise<Set<string> | undefined> {
+    if (this.repos !== undefined || this.base === undefined) return undefined;
+    try {
+      const tracked = await ws.exec([...SAFE_GIT, "diff", "--name-only", "-z", this.base.startSha], { timeoutMs: 60_000 });
+      if (tracked.code !== 0) return undefined;
+      const status = await changedFiles(ws, this.deps.log);
+      if (status === undefined) return undefined;
+      const all = [...tracked.stdout.split("\0"), ...status.paths].map(normalizePlanPath).filter((p) => p !== "" && p !== ".quine" && !p.startsWith(".quine/"));
+      return new Set(all);
+    } catch {
+      return undefined;
+    }
   }
 
   /**
@@ -1597,6 +1678,8 @@ export class JobRun {
     if (error === undefined && done !== undefined && ws !== undefined) {
       try {
         result = await this.successResult(ws, done);
+        // Plan-Abgleich: nur zusammen mit einem Push des ersten Baus (der Claim hat ihn verlangt, sonst bleibt `this.planCheck` leer)
+        if (this.planCheck !== undefined && result.push !== undefined && result.fixOutcome === undefined) result = { ...result, planCheck: this.planCheck };
       } catch (e) {
         error = describeError(e);
       }

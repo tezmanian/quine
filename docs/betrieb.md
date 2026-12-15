@@ -331,6 +331,12 @@ Entscheidung 0045. Ein Workflow aus einem PR-Branch im selben Repo läuft mit de
 - **Worker aktualisieren:** Für Projekte mit `off` vergibt der Server Build-, Reparatur-, Merge- und Konflikt-Aufgaben nur an Worker, die die Fähigkeit `ci-hold` melden (Header `x-quine-capabilities` beim `claim`). Ein nicht aktualisierter Worker bekommt keine solchen Aufgaben; sie warten in der Warteschlange (im Server-Log steht „Aufgabe wartet auf einen Worker mit der Fähigkeit ci-hold“). Nach dem Update (Abschnitt 3) von Server **und** Worker laufen sie weiter. Mit `on` gilt das Verhalten wie bisher.
 - **Ändern der Einstellung:** nur mit dem Recht für Projekteinstellungen (Entscheidung 0038); die Änderung steht im Audit-Log (`project.settings`).
 
+## 6i. Plan-Abgleich vor dem Push (`build.planCheck`)
+
+Mit `build.planCheck` = `on` (je Projekt, Standard `off`) schreibt der Agent nach dem Bau eine Liste, welcher Planschritt und welcher Plan-Test erledigt oder begründet ausgelassen ist; der Worker prüft sie, gibt dem Agenten bei Lücken genau einen weiteren Durchgang und pusht danach in jedem Fall. Bleibende Lücken stehen im Pull-Request-Text („Plan-Abgleich“), der Review-Agent prüft die als erledigt gemeldeten Punkte nach. Kosten: ein zusätzlicher Agent-Lauf, nur wenn Lücken bleiben. Worker brauchen nichts Neues; ältere Worker ignorieren das Claim-Feld und verhalten sich wie bisher.
+
+**Wirkung messen:** Die Wirkungstabelle der Learnings-Regeln (Projektseite) ist der Maßstab. Nach dem Einschalten sollte die Zahl „Treffer danach“ bei `tests-cover-wiring` und `plan-steps-all-implemented` sinken (Stand vor dem Einschalten am 15.12., 10:52: 12 bzw. 3). Den Ausgangsstand vor dem Einschalten notieren und nach ein bis zwei Wochen vergleichen. Sinkt sie nicht, zeigt das Live-Log der Läufe („Plan-Abgleich: …“), ob der Agent die Liste liefert und ob Lücken bleiben.
+
 ## 6h. GitLab als Ticketsystem
 
 Entscheidung 0041, Baustein C. Das Plugin `tracker-gitlab-issues` ist **standardmäßig aus**: ohne `baseUrl` in `plugins.json` ist es nicht eingerichtet (jeder Aufruf meldet es). Es funktioniert mit GitLab.com und selbst betriebenen Instanzen und ist mit jedem Code-Hoster kombinierbar. Abfrage im Takt wie bei GitHub, keine Webhooks.
