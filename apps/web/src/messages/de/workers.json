@@ -79,7 +79,7 @@
   },
   "flaky": {
     "title": "Bekannte Wackler",
-    "description": "Rote CI-Läufe, die nicht zum Pull Request gehörten oder nach einem Neustart grün wurden. Wer einen Eintrag oft sieht, legt am besten ein Ticket an.",
+    "description": "Fehlgeschlagene Tests (ohne Testnamen: rote CI-Läufe), die nicht zum Pull Request gehörten oder nach einem Neustart grün wurden, auch rot auf main nach einem Auto-Merge. Wer einen Eintrag oft sieht, legt am besten ein Ticket an.",
     "none": "Noch keine Wackler bekannt.",
     "loadError": "Die Liste der Wackler konnte nicht geladen werden.",
     "name": "Test / Lauf",

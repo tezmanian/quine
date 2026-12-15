@@ -2,9 +2,10 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import type { Id, Logger } from "@quine/plugin-sdk";
+import { cleanTestName } from "./flaky-names.js";
 
 /**
- * Bekannte Wackler je Projekt: Name des roten Laufs, erstes und letztes Auftreten, Zähler. Gespeichert in `<dataDir>/flaky.json`
+ * Bekannte Wackler je Projekt: Name des fehlgeschlagenen Tests oder, ohne Testnamen (Annotations), des roten Laufs, erstes und letztes Auftreten, Zähler. Gespeichert in `<dataDir>/flaky.json`
  * (atomar über eine Schreibkette wie `ci.json`; eine kaputte Datei gilt als leer, mit Warnung). Nur der Server schreibt sie.
  */
 
@@ -43,7 +44,7 @@ export class FlakyTests {
 
   /** Zählt je Name einmal hoch. Fehler beim Schreiben stören die CI-Auswertung nicht (Warnung). */
   async record(projectId: Id, names: readonly string[]): Promise<void> {
-    const unique = [...new Set(names.map((n) => n.replace(/[\r\n]+/g, " ").slice(0, MAX_NAME)))].filter((n) => n !== "");
+    const unique = [...new Set(names.map((n) => cleanTestName(n).slice(0, MAX_NAME)))].filter((n) => n !== "");
     if (unique.length === 0) return;
     const at = this.deps.now().toISOString();
     try {

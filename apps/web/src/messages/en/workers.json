@@ -79,7 +79,7 @@
   },
   "flaky": {
     "title": "Known flaky tests",
-    "description": "Red CI runs that were not part of the pull request or turned green after a restart. If you see an entry often, it is worth opening a ticket.",
+    "description": "Failed tests (without test names: red CI runs) that were not part of the pull request or turned green after a restart, including red runs on main after an auto-merge. If you see an entry often, it is worth opening a ticket.",
     "none": "No flaky tests known yet.",
     "loadError": "The list of flaky tests could not be loaded.",
     "name": "Test / run",
