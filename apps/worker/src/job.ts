@@ -24,11 +24,11 @@ import { detectE2e } from "./e2e.js";
 import { MAX_CODEOWNERS_BYTES, parseCodeowners, summarizeRules } from "@quine/core";
 import { LEARNINGS_PATH, MAX_LEARNINGS_BYTES, parseLearnings, type LearningRule } from "./learnings.js";
 import { proposeLearnings } from "./learnings-push.js";
-import { ANSWERS_FILE, LEARNINGS_RESULT_FILE, MAX_ANSWERS_BYTES, answererPrompt, learnerPrompt, MAX_CHECKED_NOTE, MAX_REPO_PROMPT_BYTES, NEEDS_PLAN_FILE, PLAN_FILE, PLAN_REVIEW_FILE, PROMPTS_DIR, QUESTIONS_FILE, REVIEW_FILE, checklistProblem, checksFixPrompt, ciFilesNote, conflictPrompt, criticAssignment, neutralizeData, planReviewReport, planReviewSchema, planSchema, promptFor, reviewReport, reviewSchema, repoPromptPath, unknownChecklistKeys, type PlanResult, type PromptRole, type ReviewPreviewInfo, type RoleParts, type SetupState } from "./prompts.js";
+import { ANALYSIS_FILE, ANSWERS_FILE, LEARNINGS_RESULT_FILE, MAX_ANALYSIS_BYTES, analyzerPrompt, MAX_ANSWERS_BYTES, answererPrompt, learnerPrompt, MAX_CHECKED_NOTE, MAX_REPO_PROMPT_BYTES, NEEDS_PLAN_FILE, PLAN_FILE, PLAN_REVIEW_FILE, PROMPTS_DIR, QUESTIONS_FILE, REVIEW_FILE, checklistProblem, checksFixPrompt, ciFilesNote, conflictPrompt, criticAssignment, neutralizeData, planReviewReport, planReviewSchema, planSchema, promptFor, reviewReport, reviewSchema, repoPromptPath, unknownChecklistKeys, type PlanResult, type PromptRole, type ReviewPreviewInfo, type RoleParts, type SetupState } from "./prompts.js";
 import { finishMerge, startMerge, type MergeEnv, type MergeStart } from "./merge.js";
 import { mergeCiHolds, type CiHold } from "./ci-files.js";
 import { PushError, PushRejectedError, SAFE_GIT_ARGS, assertCloneConfig, baseGitEnv, commitAndPush, runGit, scrubSecrets, type GitRunner } from "./push.js";
-import { allowlistWithSkipped, describeServers, describeSkipped, isNonPublicHost, secretsOfServers, toAgentServers, type ResolvedMcpServer } from "./mcp-run.js";
+import { ANALYZER_SERVER_ID, allowlistWithSkipped, analyzerAgentServer, describeServers, describeSkipped, isNonPublicHost, secretsOfServers, toAgentServers, type ResolvedMcpServer } from "./mcp-run.js";
 import { authSecrets, mergeSecrets, type NamedSecret, type SecretPatternMode } from "./secrets.js";
 import { EventSender, type CancelReason } from "./sender.js";
 import { GitQueue, Snapshotter } from "./snapshot.js";
@@ -366,6 +366,8 @@ export class JobRun {
       if (this.repos) await this.linkRepos(ws, this.repos);
       if (this.cancelReason === undefined && this.result.claim.learner !== undefined) {
         done = await this.runLearner(ws, this.result.claim.learner);
+      } else if (this.cancelReason === undefined && this.result.claim.analyzer !== undefined) {
+        done = await this.runAnalyzer(ws, this.result.claim.analyzer);
       } else if (this.cancelReason === undefined && this.result.claim.answerer !== undefined) {
         done = await this.runAnswerer(ws, this.result.claim.answerer);
       } else if (this.cancelReason === undefined) {
@@ -1134,6 +1136,44 @@ export class JobRun {
     return this.runAgent(answererPrompt(task, plans, info, roleParts, setup), ws);
   }
 
+  /**
+   * Analyse-Lauf (Entscheidung 0043, Baustein C), nur Modus clean-room: nur lesend. Der Agent bekommt ausschließlich den MCP-Server des
+   * Analyzer-Plugins (ohne Umgebung, nur lesende Werkzeuge); das Netz bleibt die bestehende Allowlist der Sandbox.
+   */
+  private async runAnalyzer(ws: Workspace & { id: string }, info: NonNullable<ClaimResponse["analyzer"]>): Promise<DoneEvent | undefined> {
+    await this.rememberHead(ws);
+    this.mcp = { servers: [], task: analyzerAgentServer(info.mcpServer), secrets: [] };
+    this.sender.push({ type: "message", text: `Analyse (${info.mode}): höchstens ${info.maxProposals} Vorschläge, MCP-Server ${ANALYZER_SERVER_ID}` });
+    return this.runAgent(analyzerPrompt({ mode: info.mode, maxProposals: info.maxProposals, mcpServerName: ANALYZER_SERVER_ID }), ws);
+  }
+
+  /** Ergebnis eines analyze-Jobs: `analysis.json` roh (höchstens 200 kB, der Server prüft und entschärft); Änderungen werden verworfen, gepusht wird nie. */
+  private async analyzerResult(ws: Workspace, done: { summary: string }): Promise<CompleteResult> {
+    const analysis = await this.readAnalysis(ws);
+    await this.discardChanges(ws);
+    const counts = (analysis ?? {}) as { evidence?: unknown; proposals?: unknown };
+    const n = (v: unknown): number => (Array.isArray(v) ? v.length : 0);
+    this.sender.push({ type: "message", text: analysis === undefined ? "Analyse ohne Ergebnis (analysis.json fehlt oder ist unbrauchbar)" : `Analyse fertig: ${n(counts.proposals)} Vorschlag/Vorschläge, ${n(counts.evidence)} Nachweis(e)` });
+    return { summary: done.summary, ...(analysis === undefined ? {} : { analysis }) };
+  }
+
+  /** `analysis.json` wie `answers.json` mit `ws.exec` lesen; fehlt sie, ist sie zu groß oder kein JSON-Objekt: `undefined` (der Server wertet das als „kein Ergebnis“). */
+  private async readAnalysis(ws: Workspace): Promise<unknown> {
+    let read: { code: number; stdout: string };
+    try {
+      read = await ws.exec(["cat", ANALYSIS_FILE], { timeoutMs: 30_000 });
+    } catch {
+      return undefined;
+    }
+    if (read.code !== 0 || read.stdout.length > MAX_ANALYSIS_BYTES) return undefined;
+    try {
+      const json: unknown = JSON.parse(read.stdout);
+      return typeof json === "object" && json !== null && !Array.isArray(json) ? json : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   /** Ergebnis eines answerer-Jobs: `answers.json` roh (höchstens 100 kB, der Server prüft und entschärft); Änderungen werden verworfen, gepusht wird nie. */
   private async answererResult(ws: Workspace, done: { summary: string }): Promise<CompleteResult> {
     const answers = await this.readAnswers(ws);
@@ -1836,6 +1876,8 @@ export class JobRun {
    * (fail closed: auch ohne ihre Hosts in der Allowlist). Private Ziele ohne interne Markierung werden nochmals verworfen.
    */
   private async prepareMcp(): Promise<void> {
+    // Der Analyse-Lauf bekommt nur den MCP-Server des Analyzer-Plugins, nie die externen Server der Rolle (und damit keine Zugangsdaten)
+    if (this.result.claim.analyzer !== undefined) return;
     const info = this.result.claim.mcp ?? [];
     if (info.length === 0) return;
     const { job } = this.result.claim;
@@ -1944,6 +1986,7 @@ export class JobRun {
   private async successResult(ws: Workspace & { id: string }, done: { summary: string }): Promise<CompleteResult> {
     const { run } = this.result.claim;
     if (this.result.claim.learner !== undefined) return this.learnerResult(ws, done);
+    if (this.result.claim.analyzer !== undefined) return this.analyzerResult(ws, done);
     if (this.result.claim.answerer !== undefined) return this.answererResult(ws, done);
     if (run.phase === "plan") return this.planResult(ws, done);
     if (run.phase === "plan-review") {

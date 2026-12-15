@@ -178,6 +178,15 @@ export function describeSkipped(skipped: readonly SkippedEntry[]): string[] {
   return skipped.map((s) => `MCP-Server ${s.serverId === "" ? "" : `${s.serverId}: `}Host ${JSON.stringify(s.entry.slice(0, 100))} nicht in der Allowlist (${s.reason})`);
 }
 
+/**
+ * MCP-Server des Analyzer-Plugins (Entscheidung 0043, Baustein C) als Eintrag für `AgentTask.mcpServers`: ein stdio-Server ohne Umgebung (keine
+ * Zugangsdaten) und nur mit Werkzeugen, die sich als nur lesend ausweisen (`readOnlyHint`). Der Name ist fest: `analyzer`.
+ */
+export const ANALYZER_SERVER_ID = "analyzer";
+export function analyzerAgentServer(server: { command: string; args?: string[] | undefined }): AgentTask["mcpServers"] {
+  return { [ANALYZER_SERVER_ID]: { kind: "stdio", command: server.command, ...(server.args === undefined ? {} : { args: [...server.args] }), tools: [READ_TOOLS] } };
+}
+
 /** `AgentTask.mcpServers` aus den aufgelösten Servern (nur für das Plugin): `read` = Marke, `list` = Namen, `all` = ohne `tools` */
 export function toAgentServers(servers: readonly ResolvedMcpServer[]): AgentTask["mcpServers"] {
   const out: AgentTask["mcpServers"] = {};

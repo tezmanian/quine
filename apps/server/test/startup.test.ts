@@ -111,7 +111,8 @@ describe("Start mit Test-Plugins", () => {
     expect(by["@quine/plugin-scm-fake"]).toMatchObject({ status: "loaded", extensionPoint: "scm" });
     expect(by["@quine/plugin-tracker-fake"]).toMatchObject({ status: "loaded", extensionPoint: "tracker" });
     expect(by["@quine/plugin-scm-gitea"]).toMatchObject({ status: "loaded" }); // Attrappe für den Verbindungstest (fixtures/plugins/gitea-check)
-    expect(list).toHaveLength(8);
+    expect(by["@quine/plugin-analyzer-fake"]).toMatchObject({ status: "loaded", extensionPoint: "analyzer" });
+    expect(list).toHaveLength(9);
   });
 
   it("Secrets: Umgebung und <QUINE_DATA_DIR>/.env, nur freigegebene, nie in Logs oder API", async () => {

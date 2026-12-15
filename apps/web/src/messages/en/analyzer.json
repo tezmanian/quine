@@ -1,0 +1,23 @@
+{
+  "analyzer": {
+    "title": "Analysis proposals",
+    "description": "An agent reads the repo (read-only, clean-room mode: descriptions, no code snippets) and proposes tasks. A proposal becomes a task only when you confirm it.",
+    "start": "Start analysis",
+    "running": "An analysis is running or waiting for a worker.",
+    "started": "Analysis started. The proposals appear when the run is finished.",
+    "none": "No proposals.",
+    "priority": "Priority {priority}",
+    "confirm": "Confirm (create task)",
+    "dismiss": "Dismiss",
+    "confirmed": "Proposal confirmed, task created.",
+    "dismissed": "Proposal dismissed.",
+    "taskLink": "Open task",
+    "status": {
+      "proposed": "Proposed",
+      "confirmed": "Confirmed",
+      "dismissed": "Dismissed"
+    },
+    "foreign": "Texts come from the analysis (foreign text) and are shown as plain text only.",
+    "loadError": "The proposals could not be loaded."
+  }
+}

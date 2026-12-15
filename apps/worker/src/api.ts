@@ -231,6 +231,14 @@ export interface ClaimResponse {
   learner?: LearnerInfo;
   /** Nur bei Jobs der Art `answerer` (Entscheidung 0034, Baustein B): Fragen der Runde und Verlauf; die Antworten gehören in `answers.json` */
   answerer?: AnswererInfo;
+  /** Nur bei Jobs der Art `analyze` (Entscheidung 0043, Baustein C): Modus (nur `clean-room`), Obergrenze der Vorschläge und der MCP-Server des Analyzer-Plugins; keine Zugangsdaten */
+  analyzer?: AnalyzerInfo;
+}
+
+export interface AnalyzerInfo {
+  mode: "clean-room";
+  maxProposals: number;
+  mcpServer: { command: string; args?: string[] };
 }
 
 /** Ein entschärftes Ereignis des Servers (Entscheidung 0033) */
@@ -286,6 +294,8 @@ export interface CompleteResult {
   codeowners?: string;
   /** Inhalt von `questions.json` (Entscheidung 0034): nur statt eines gültigen Plans und nur, wenn der Server fragen erlaubt hat */
   questions?: unknown;
+  /** Inhalt von `analysis.json` eines analyze-Jobs (Entscheidung 0043, Baustein C): roh, der Server prüft, entschärft und schwärzt ihn */
+  analysis?: unknown;
   /** Inhalt von `answers.json` eines answerer-Jobs (Entscheidung 0034, Baustein B): roh, der Server prüft und entschärft ihn */
   answers?: unknown;
   summary?: string;

@@ -261,6 +261,10 @@
         "title": "Projektwissen",
         "description": "Quine sammelt Ablehnungen, Review-Befunde, Änderungswünsche, CI-Ursachen und Abbrüche des Projekts und schlägt daraus Regeln als Pull Request für .quine/learnings.md vor (Entscheidung 0033, Baustein A). Freigegebene Regeln gehen als Daten in die Prompts; sie heben feste Regeln nie auf."
       },
+      "analyzer": {
+        "title": "Analyse (Vorschläge)",
+        "description": "Ein Analyzer-Plugin liest das Repo und schlägt Aufgaben mit Nachweisen vor (Entscheidung 0043, Baustein C). Standard: aus. Nur Modus clean-room (Beschreibungen, keine Code-Ausschnitte). Der Lauf startet nur von Hand; aus einem Vorschlag wird erst durch Bestätigen eines Menschen eine Aufgabe."
+      },
       "mcp": {
         "title": "MCP-Zugang",
         "description": "Zugang für MCP-Clients (z. B. ein Connector in Claude) unter /mcp, nur mit persönlichem API-Token (Entscheidung 0032). Standard: aus."
@@ -691,6 +695,18 @@
     "learning_interval": {
       "label": "Abstand zwischen Lernläufen",
       "description": "Höchstens ein Lernlauf je Projekt in diesem Abstand (Standard 24 Stunden)."
+    },
+    "analyzer_enabled": {
+      "label": "Analyse einschalten",
+      "description": "An: In diesem Projekt kann ein Mensch einen Analyse-Lauf starten. Ein Agent liest das Repo (nur lesend, ohne Zugangsdaten) mit dem MCP-Server des gewählten Analyzer-Plugins im Modus clean-room und schlägt Aufgaben mit Nachweisen vor; es entstehen nie automatisch Aufgaben. Aus (Standard): kein Analyse-Lauf."
+    },
+    "analyzer_maxProposals": {
+      "label": "Höchstzahl der Vorschläge je Lauf",
+      "description": "Mehr Vorschläge als diese Zahl nimmt der Server aus einem Lauf nicht an (die ersten zählen)."
+    },
+    "analyzer_provider": {
+      "label": "Analyzer-Plugin",
+      "description": "Name des geladenen Plugins mit dem Erweiterungspunkt analyzer. Leer (Standard): keins, kein Analyse-Lauf."
     },
     "mcp_enabled": {
       "label": "MCP-Zugang einschalten",

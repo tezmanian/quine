@@ -1,0 +1,23 @@
+{
+  "analyzer": {
+    "title": "Analyse-Vorschläge",
+    "description": "Ein Agent liest das Repo (nur lesend, Modus clean-room: Beschreibungen, keine Code-Ausschnitte) und schlägt Aufgaben vor. Aus einem Vorschlag wird erst durch Bestätigen eine Aufgabe.",
+    "start": "Analyse starten",
+    "running": "Eine Analyse läuft oder wartet auf einen Worker.",
+    "started": "Analyse gestartet. Die Vorschläge erscheinen, sobald der Lauf fertig ist.",
+    "none": "Keine Vorschläge.",
+    "priority": "Priorität {priority}",
+    "confirm": "Bestätigen (Aufgabe anlegen)",
+    "dismiss": "Verwerfen",
+    "confirmed": "Vorschlag bestätigt, Aufgabe angelegt.",
+    "dismissed": "Vorschlag verworfen.",
+    "taskLink": "Aufgabe öffnen",
+    "status": {
+      "proposed": "Vorgeschlagen",
+      "confirmed": "Bestätigt",
+      "dismissed": "Verworfen"
+    },
+    "foreign": "Texte stammen aus der Analyse (Fremdtext) und werden nur als Text angezeigt.",
+    "loadError": "Die Vorschläge konnten nicht geladen werden."
+  }
+}

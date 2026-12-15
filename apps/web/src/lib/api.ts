@@ -49,6 +49,8 @@ import type {
   ProjectRoleName,
   ProjectSettingsView,
   ProjectUsageView,
+  ProposalView,
+  ProposalsOverview,
   ProviderInfo,
   QueueView,
   ReviewStatsOverview,
@@ -405,6 +407,12 @@ export async function getFollowUp(taskId: string): Promise<FollowUpView | undefi
 }
 export const followUpAction = (taskId: string, action: "create" | "dismiss"): Promise<FollowUpView> =>
   serverFetch(`/api/tasks/${enc(taskId)}/follow-up/${action}`, { method: "POST", body: {} });
+
+/** Analyse-Lauf (Entscheidung 0043, Baustein C): Vorschlagsliste, Start von Hand, Bestätigen/Verwerfen */
+export const getProposals = (projectId: string): Promise<ProposalsOverview> => serverFetch(`/api/projects/${enc(projectId)}/proposals`);
+export const startAnalysis = (projectId: string): Promise<{ requestedAt: string }> => serverFetch(`/api/projects/${enc(projectId)}/analyze`, { method: "POST", body: {} });
+export const decideProposal = (projectId: string, proposalId: string, action: "confirm" | "dismiss"): Promise<ProposalView> =>
+  serverFetch(`/api/projects/${enc(projectId)}/proposals/${enc(proposalId)}/${action}`, { method: "POST", body: {} });
 
 /** Weitere Repos eines Projekts (Entscheidung 0039); nur Admin */
 export const getProjectRepos = (id: string): Promise<ProjectRepos> => serverFetch(`/api/projects/${enc(id)}/repos`);
