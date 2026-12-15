@@ -90,16 +90,18 @@ interface Seen {
   skills: Record<string, AgentTask["skills"]>;
   builds: (AgentTask["skills"])[];
   refAtRun: string[];
+  prompts: Record<string, string>;
 }
 
 async function run(opts: { main?: Record<string, string>; branch?: Record<string, string>; settings?: Record<string, unknown>; noHostPath?: boolean; untilBuild?: boolean; enforce?: boolean; skillsStatus?: number }) {
-  const seen: Seen = { skills: {}, builds: [], refAtRun: [] };
+  const seen: Seen = { skills: {}, builds: [], refAtRun: [], prompts: {} };
   const s = await createStack({
     server: { maxAttempts: 1 },
     ...(opts.skillsStatus === undefined ? {} : { fetch: (async (input, init) => (String(input instanceof Request ? input.url : input).endsWith("/skills") ? new Response(JSON.stringify({ error: { code: "x", message: "kaputt" } }), { status: opts.skillsStatus }) : fetch(input, init))) as typeof fetch }),
     agent: {
       script: async function* (t: AgentTask, ws: Workspace): AsyncGenerator<AgentEvent> {
         seen.skills[t.phase] = t.skills;
+        seen.prompts[t.phase] = t.prompt;
         if (t.phase === "plan") {
           fakeSandbox().planFile = PLAN;
           yield { type: "done", ok: true, summary: "Plan geschrieben" };
@@ -163,6 +165,31 @@ describe("Skills im Worker (Ende zu Ende)", () => {
     expect(m).toContain("Skills: test (skills.implementer)");
     expect(m).toContain("Skills: fehlt (skills.implementer) fehlen im Standard-Branch und werden übergangen");
     expect(m).toContain("Skills: nur-im-pr (skills.reviewer) fehlen im Standard-Branch und werden übergangen");
+  });
+
+  it("skills.<rolle>.invoke: Aufruf nur für erlaubte und vorhandene Skills, Reihenfolge der Einstellung, Hinweis bei den übrigen", async () => {
+    const { s, seen } = await run({
+      main: { ...skill("lint"), ...skill("test"), ...skill("spec") },
+      settings: { "skills.planner.invoke": "spec, lint, fehlt", "skills.planner": "spec,lint", "skills.implementer": "lint", "skills.implementer.invoke": "test,lint", "skills.reviewer.invoke": "test" },
+    });
+    expect(seen.prompts["plan"]?.startsWith("/quine-skills:spec\n/quine-skills:lint\n\nYou are a software developer")).toBe(true);
+    expect(seen.prompts["plan"]).not.toContain("/quine-skills:fehlt");
+    expect(seen.prompts["plan"]).toContain("Explicitly invoked skills");
+    expect(seen.prompts["build"]?.startsWith("/quine-skills:lint\n\n")).toBe(true);
+    expect(seen.prompts["build"]).not.toContain("/quine-skills:test");
+    expect(seen.prompts["review"]?.startsWith("/quine-skills:test\n\n")).toBe(true);
+    const m = messages(s);
+    expect(m).toContain("Skills: Aufruf übersprungen: fehlt ist nach skills.planner nicht erlaubt bzw. im Standard-Branch nicht vorhanden");
+    expect(m).toContain("Skills: Aufruf übersprungen: test ist nach skills.implementer nicht erlaubt bzw. im Standard-Branch nicht vorhanden");
+  });
+
+  it("skills.<rolle>.invoke: ohne Einstellung bleibt der Prompt ohne Aufruf; bei skills.<rolle> = none entfällt der Aufruf mit Hinweis", async () => {
+    const plain = await run({ main: skill("lint") });
+    for (const phase of ["plan", "build", "review"]) expect(plain.seen.prompts[phase], phase).not.toContain("/quine-skills:");
+    expect(plain.seen.prompts["plan"]).not.toContain("Explicitly invoked skills");
+    const none = await run({ main: skill("lint"), settings: { "skills.planner": "none", "skills.planner.invoke": "lint" } });
+    expect(none.seen.prompts["plan"]).not.toContain("/quine-skills:");
+    expect(messages(none.s)).toContain("Skills: Aufruf übersprungen (lint): keine Skills verfügbar");
   });
 
   it("ohne Skills im Standard-Branch: none mit Hinweis", async () => {

@@ -6,7 +6,7 @@ import type { Logger } from "@quine/plugin-sdk";
 import { NetworkError, type SettingsReply } from "../src/api.js";
 import { loadWorkerConfig } from "../src/config.js";
 import { buildSha } from "../src/build-sha.js";
-import { WorkerSettings, fixedSettings, parsePrompts, type SettingsBase } from "../src/settings.js";
+import { DEFAULT_SKILL_INVOKE, WorkerSettings, fixedSettings, parsePrompts, parseSkillInvoke, type SettingsBase } from "../src/settings.js";
 
 const base: SettingsBase = {
   concurrency: { value: 2, source: "env" },
@@ -434,6 +434,23 @@ describe("WorkerSettings: skills.* (Entscheidung 0029, Baustein B)", () => {
     expect(settings.skills("p1")).toEqual({ planner: { mode: "none", names: [] }, implementer: { mode: "list", names: ["a", "b"] }, reviewer: { mode: "all", names: [] }, "plan-critic": { mode: "all", names: [] } });
     expect(settings.skills("p2").reviewer).toEqual({ mode: "none", names: [], invalid: true });
     expect(settings.skills("p2").planner.invalid).toBe(true);
+  });
+});
+
+describe("skills.<rolle>.invoke", () => {
+  it("parseSkillInvoke: Reihenfolge, Leerraum, Duplikate; ungültig oder nicht gesetzt = leer", () => {
+    expect(parseSkillInvoke(" b , a,b,, c.d ")).toEqual(["b", "a", "c.d"]);
+    expect(parseSkillInvoke(undefined)).toEqual([]);
+    expect(parseSkillInvoke("")).toEqual([]);
+    const many = Array.from({ length: 11 }, (_, i) => `s${i}`).join(",");
+    for (const v of [5, null, ["a"], "all", "none", "a,all", "quine:a", "repo:a", "../x", "a/b", "a b", many, "a".repeat(1001)]) expect(parseSkillInvoke(v), JSON.stringify(v)).toEqual([]);
+  });
+
+  it("WorkerSettings übernimmt Projektwerte aus POST /worker/settings", async () => {
+    const { settings } = setup([{ values: {}, projects: { p1: { "skills.planner.invoke": "spec,plan", "skills.reviewer.invoke": "x/y" } } }]);
+    await settings.refresh();
+    expect(settings.skillInvoke("p1")).toEqual({ planner: ["spec", "plan"], "plan-critic": [], implementer: [], reviewer: [] });
+    expect(settings.skillInvoke("unbekannt")).toEqual(DEFAULT_SKILL_INVOKE);
   });
 });
 
