@@ -401,7 +401,7 @@
     },
     "fix_reviewFirst": {
       "label": "Fix open review findings first",
-      "description": "On: if an important finding of the review agent is open, it is fixed before a conflict run (the conflict is resolved afterwards), and a CI repair run gets it as an additional task. If the limit is reached and a finding was never addressed by any run, the comment and the waiting reason say so. Off (default): conflict and CI runs ignore open findings as before."
+      "description": "On: if an important finding of the review agent is open, it is fixed before a conflict run (the conflict is resolved afterwards), main is merged into a stale pull request (`merge.updateBranch`) only afterwards (and after open /quine orders), and a CI repair run gets it as an additional task. If the limit is reached and a finding was never addressed by any run, the comment and the waiting reason say so. Off (default): conflict and CI runs ignore open findings as before."
     },
     "conflicts_autoResolve": {
       "label": "Resolve merge conflicts automatically",
