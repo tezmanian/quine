@@ -1,3 +1,4 @@
+build.planCheck
 checks.mode
 checks.command
 checks.maxRounds

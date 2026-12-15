@@ -49,6 +49,14 @@
       "label": "Prüfbefehl",
       "description": "Shell-Befehl, z. B. pnpm install --frozen-lockfile && pnpm -r typecheck && pnpm -r test. Pflicht bei „Worker erzwingt Prüfung“; ist er leer, verhält sich der Lauf wie „Agent prüft selbst“. Läuft nur in der Sandbox, ohne Zugangsdaten. Nur wer Projekteinstellungen ändern darf, kann ihn setzen."
     },
+    "build_planCheck": {
+      "label": "Plan-Abgleich vor dem Push",
+      "description": "Aus (Standard): Verhalten wie bisher. An: Nach dem Bau schreibt der Agent eine Liste, die jeden Planschritt und jeden Test des freigegebenen Plans als erledigt oder begründet ausgelassen aufführt. Der Worker prüft die Liste (jeder Punkt genau einmal, Auslassungen nur mit Begründung, genannte Dateien liegen im Diff). Bei Lücken bekommt der Agent genau einen weiteren Durchgang; danach wird in jedem Fall gepusht, bleibende Lücken stehen im Pull-Request-Text (Abschnitt „Plan-Abgleich“). Der Review-Agent bekommt die Liste und prüft die als erledigt gemeldeten Punkte gezielt nach. Gilt nur für den ersten Bau, nicht für Nachbesserung, CI-Reparatur, Konfliktlauf und Prüfaufgaben. Kostet bei Lücken einen zusätzlichen Agent-Lauf.",
+      "options": {
+        "off": "Aus",
+        "on": "An"
+      }
+    },
     "checks_maxRounds": {
       "label": "Nachbesserungen bei roter Prüfung",
       "description": "Wie oft der Agent bei roter Prüfung nachbessern darf, bevor der Lauf scheitert. 0: sofort scheitern, keine Nachbesserung."
