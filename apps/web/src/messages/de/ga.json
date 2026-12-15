@@ -199,6 +199,9 @@
       "doneFailed": "Fehlgeschlagen"
     },
     "liveLog": {
+      "ciHeldFiles": "Dateien: {files}",
+      "ciHeldHint": "Der Vorschlag steht im Pull-Request-Text bzw. als Kommentar am Ticket; ein Mensch übernimmt ihn.",
+      "ciHeldTitle": "CI-Dateien zurückgehalten",
       "attempt": "Versuch {n} · {time}",
       "checksLine": "{time} Prüfung vor dem Push: {text}",
       "checks": "Prüfung vor dem Push: {text}",
