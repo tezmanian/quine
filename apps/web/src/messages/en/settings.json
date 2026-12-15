@@ -67,7 +67,7 @@
     },
     "ci_allowChanges": {
       "label": "Allow changes to CI files",
-      "description": "Off (default): Quine does not commit the agent's changes to .github/workflows/**, .gitlab-ci.yml and .gitlab/ci/**. The worker resets the files to the state of the base and reports the change as a proposal in the pull request or as a comment on the ticket (“CI files withheld”); a human applies it. CI files that come unchanged from main block nothing; on a conflict in a CI file, main wins. On: CI files are committed like any other code. With “Off”, workers without this capability get no tasks of the project. Best leave out the token permission “Workflows”.",
+      "description": "Off (default): Quine does not commit the agent's changes to .github/workflows/**, .gitlab-ci.yml and .gitlab/ci/**. The worker resets the files to the state of the base and reports the change as a proposal in the pull request or as a comment on the ticket (“CI files withheld”); a human applies it. CI files that come unchanged from main block nothing; on a conflict in a CI file, main wins. On: CI files are committed like any other code. With “Off”, workers without this capability get no tasks of the project. Best leave out the token permission “Workflows”. Operator guide: keep GitHub secrets as environment secrets of an environment released only for main, no repo-wide secrets for workflows running on PR branches; keep GitLab variables as protected variables. Details: docs/betrieb.md, section 6g.",
       "options": {
         "off": "Off",
         "on": "On"

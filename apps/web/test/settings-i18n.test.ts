@@ -93,3 +93,16 @@ describe("Prompts je Rolle (Entscheidung 0029, Baustein A): Texte in beiden Spra
     }
   });
 });
+
+describe("ci.allowChanges: Anleitung in der Beschreibung", () => {
+  it("de und en nennen Environment-Secrets, Protected Variables und docs/betrieb.md", () => {
+    const server = defs.find((d) => d.key === "ci.allowChanges")?.description ?? "";
+    expect(server).toContain("docs/betrieb.md, Abschnitt 6g");
+    for (const locale of ["de", "en"] as const) {
+      const text = getCatalog(locale)[settingMessageKey("ci.allowChanges", "description")] ?? "";
+      expect(text).toMatch(/Environment|environment/);
+      expect(text).toMatch(/Protected Variables|protected variables/);
+      expect(text).toContain("docs/betrieb.md");
+    }
+  });
+});

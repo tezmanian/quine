@@ -19,3 +19,8 @@ Nur aus der API-Beschreibung abgeleitet, vor dem Einsatz an einem Test-Projekt p
 - `GET /issues/{iid}/notes?sort=asc&order_by=created_at`: System-Notizen (`system: true`) werden ausgelassen.
 - Rolle Reporter ausreichend für Labels und Schließen? (Developer ist sicher.)
 - GitLab-Version, gegen die geprüft wurde, hier eintragen.
+
+## Zusatzmethoden (#385, Baustein D) — nur gegen nachgebaute Antworten geprüft
+
+- `POST /issues/{iid}/links` in Free: Antwortcode (403/404/400) oder Link-Typ `relates_to` in der Antwort; beides führt zum Rückfall auf die Zeile `Blocked by:`. Prüfen, ob ein dabei angelegter `relates_to`-Link stört.
+- `POST /issues` mit `milestone_id`, `labels` (Komma) und `issue_type`; `PUT` mit `issue_type` (Versionen vor 13.2 kennen es nicht).

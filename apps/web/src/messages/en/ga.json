@@ -199,6 +199,9 @@
       "doneFailed": "Failed"
     },
     "liveLog": {
+      "ciHeldFiles": "Files: {files}",
+      "ciHeldHint": "The proposal is in the pull request text or as a comment on the ticket; a human applies it.",
+      "ciHeldTitle": "CI files withheld",
       "attempt": "Attempt {n} · {time}",
       "checksLine": "{time} Check before push: {text}",
       "checks": "Check before push: {text}",

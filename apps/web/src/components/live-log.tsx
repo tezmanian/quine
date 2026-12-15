@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
+import { parseCiHeldLine, summarizeCiHeld } from "@/lib/ci-held";
 import { groupChecksByAttempt, parseChecksLine, type ChecksState } from "@/lib/checks-log";
 import { summarizeFileChanges } from "@/lib/file-changes";
 import { describeEvent, formatTime, mergeHistory, sortLines, type LogLine } from "@/lib/merge-history";
@@ -110,6 +111,7 @@ export function LiveLog({ taskId, runs, log, selectedRunId }: { taskId: string; 
       {runs.map((run) => {
         const files = summarizeFileChanges(byRun(run.id));
         const attempts = groupChecksByAttempt(byRun(run.id));
+        const ciHeld = summarizeCiHeld(byRun(run.id));
         const agent = agentLabel(run, t);
         const overridden = overrideBadge(run, t);
         return (
@@ -158,6 +160,17 @@ export function LiveLog({ taskId, runs, log, selectedRunId }: { taskId: string; 
                 ))}
               </div>
             )}
+            {ciHeld.length > 0 && (
+              <div className="rounded border border-amber-300 bg-amber-50 p-2 text-sm text-amber-900" data-testid={`ci-held-${run.phase}`}>
+                <p className="font-medium">{t("ga.liveLog.ciHeldTitle")}</p>
+                {ciHeld.map((c, i) => (
+                  <p key={i} className="break-words font-mono text-xs">
+                    {t("ga.liveLog.ciHeldFiles", { files: c.files })}
+                  </p>
+                ))}
+                <p className="text-xs">{t("ga.liveLog.ciHeldHint")}</p>
+              </div>
+            )}
             {files.length > 0 && (
               <div data-testid={`files-${run.phase}`}>
                 <p className="text-xs text-muted-foreground">{t("ga.liveLog.changedFiles", { count: files.length })}</p>
@@ -186,6 +199,7 @@ export function LiveLog({ taskId, runs, log, selectedRunId }: { taskId: string; 
           {lines.map((line, i) => {
             const d = describeEvent(line.event, t);
             const check = parseChecksLine(line.event);
+            const ciHeldLine = parseCiHeldLine(line.event);
             const run = runs.find((r) => r.id === line.runId);
             return (
               <li key={i} className="flex gap-2">
@@ -194,7 +208,7 @@ export function LiveLog({ taskId, runs, log, selectedRunId }: { taskId: string; 
                 </time>
                 <span className="w-24 shrink-0 text-xs text-muted-foreground">{run ? phaseLabel(run.phase, t) : ""}</span>
                 <span className="w-28 shrink-0 text-xs font-medium">{d.kind}</span>
-                <span className={`whitespace-pre-wrap break-words ${check ? CHECKS_STYLE[check.state] : ""}`}>{d.text}</span>
+                <span className={`whitespace-pre-wrap break-words ${check ? CHECKS_STYLE[check.state] : ""}${ciHeldLine ? " font-medium text-amber-900" : ""}`}>{d.text}</span>
               </li>
             );
           })}
