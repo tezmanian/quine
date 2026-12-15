@@ -1,4 +1,5 @@
 import type { FactoryEvent, Id, Logger, Project, Task } from "@quine/plugin-sdk";
+import { CHECK_DONE_REASON } from "./check-outcome.js";
 import { FailureThrottle } from "./failure-throttle.js";
 import { isSystemTask } from "./learning-system.js";
 import { buildMessage, digestMessage, redact, withMore, type FormatInput, type NotificationMessage } from "./notification-format.js";
@@ -17,7 +18,8 @@ import { VaultError, type SecretsVault } from "./secrets-vault.js";
 export function eventOf(event: FactoryEvent): { event: NotificationEvent; detail?: string } | undefined {
   if (event.type !== "task.status") return undefined;
   if (event.via === "run-paused") return { event: "limit-reached", detail: event.reason ?? "Abo-Limit erreicht" };
-  if (event.via === "merged" && event.status === "done") return { event: "merged" };
+  // Prüfaufgabe ohne Änderung endet auch über `merged` in `done`, war aber kein Merge: keine „gemergt“-Meldung
+  if (event.via === "merged" && event.status === "done" && event.reason !== CHECK_DONE_REASON) return { event: "merged" };
   switch (event.status) {
     case "awaiting-approval":
       return { event: "plan-awaiting" };

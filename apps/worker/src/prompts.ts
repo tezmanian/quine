@@ -58,6 +58,8 @@ export const planSchema = z.object({
   kindReason: z.string().trim().min(1).transform((t) => t.slice(0, 300)).optional().catch(undefined),
   /** `false` = reiner Umbau ohne Verhaltensänderung (optional); ein ungültiger Wert fällt weg */
   behaviorChange: z.boolean().optional().catch(undefined),
+  /** `"check"` = ausdrücklich eine Prüfung ohne Änderung bei positivem Befund (optional); ein ungültiger Wert fällt weg (normaler Plan) */
+  outcome: z.literal("check").optional().catch(undefined),
 });
 export type PlanResult = z.infer<typeof planSchema>;
 
@@ -524,10 +526,12 @@ export function planPrompt(task: Pick<Task, "title" | "body">, plans: readonly P
     ...(evidence !== undefined && evidence.length > 0 ? ['  "evidenceIds": ["id of an evidence item you cite"],'] : []),
     '  "kind": "bug",',
     '  "kindReason": "one short sentence: why this type",',
-    '  "behaviorChange": true',
+    '  "behaviorChange": true,',
+    '  "outcome": "check"',
     "}",
     TICKET_KIND_NOTE,
     BEHAVIOR_CHANGE_NOTE,
+    CHECK_OUTCOME_NOTE,
     "Then answer with a single sentence. Do not commit and do not push.",
   ]
     .filter((line) => line !== "")
@@ -628,6 +632,14 @@ export const TICKET_KIND_NOTE =
  */
 export const BEHAVIOR_CHANGE_NOTE =
   'Also set "behaviorChange" (optional): `false` only if the change is a pure restructuring (refactoring, tests, formatting, comments) that changes no observable behavior, no API route, no setting and no interface; otherwise `true`. When in doubt, use `true` or leave the field out. The field is not part of the stored plan; it only tells the documentation check whether SPEC.md/ARCHITECTURE.md need changes.';
+
+/**
+ * Baustein zu `outcome`: Ein Plan kann ausdrücklich eine Prüfung sein („prüfen, ob X reicht; reicht es, Ticket schließen“). Ändert der Build dann
+ * keine Dateien, endet die Aufgabe erfolgreich ohne Pull Request und das Ticket wird mit der Begründung geschlossen. Der Server glaubt das nur,
+ * wenn er die Kennzeichnung des freigegebenen Plans selbst kennt; ohne sie bleibt „keine Dateien geändert“ ein Fehlschlag.
+ */
+export const CHECK_OUTCOME_NOTE =
+  'Also set "outcome" (optional): use `"check"` ONLY if the ticket explicitly asks for a check or review ("check whether X is enough; if so, close the ticket with a reason") and your plan changes no files if the finding is positive. Then leave "files" empty and let "steps" describe what to check and how the result is written down (the summary of the run becomes the closing reason in the ticket); if the check finds something to fix, the build may still change files and the normal flow (pull request, CI, review) applies. NEVER use it as a way out of a task you cannot solve or do not want to do, and never for a ticket that asks for a change. When in doubt, leave the field out. The field is not part of the stored plan.';
 
 /** Mehrere Planer (Entscheidung 0036 C): dieser Planer ist einer von `of` und plant unabhängig */
 export interface PlannerInfo {
@@ -1294,7 +1306,7 @@ export function reviewPrompt(
 export function planReviewPrompt(
   task: Pick<Task, "title" | "body">,
   plans: readonly Plan[],
-  critic: { number: number; total: number; round: number; planId?: string; variant?: { number: number; total: number }; /** Text der Zerlegung, wenn der Plan eine Zerlegung in Teil-Tickets ist (Entscheidung 0040) */ splitText?: string },
+  critic: { number: number; total: number; round: number; planId?: string; variant?: { number: number; total: number }; /** Text der Zerlegung, wenn der Plan eine Zerlegung in Teil-Tickets ist (Entscheidung 0040) */ splitText?: string; /** Der Plan ist als Prüfaufgabe gekennzeichnet (`outcome: "check"`) */ check?: boolean },
   focus?: string,
   roleParts?: RoleParts,
   setup: SetupState = "none",
@@ -1327,6 +1339,7 @@ export function planReviewPrompt(
       : [
           planBegin,
           `Summary: ${clean(plan.summary)}`,
+          ...(critic.check === true ? ["Type: CHECK TASK (Prüfaufgabe): the planner marked this plan as a pure check. If the check finds nothing to change, the run ends successfully without a pull request and the ticket is closed with the summary of the run. Rate whether a check is really what the ticket asks for and whether the plan gives a clear criterion for 'nothing to change'."] : []),
           `Steps:\n${list(plan.steps.map(clean))}`,
           `Affected files:\n${list(plan.files.map((f) => oneLine(f, 300)))}`,
           `Tests:\n${list(plan.tests.map(clean))}`,
@@ -1509,7 +1522,7 @@ export function promptFor(
   setup: SetupState = "none",
   e2e?: E2eInfo,
   roleParts?: RoleParts,
-  planReview?: { number: number; total: number; round: number; planId?: string; focus?: string; splitText?: string; variant?: { number: number; total: number } },
+  planReview?: { number: number; total: number; round: number; planId?: string; focus?: string; splitText?: string; check?: boolean; variant?: { number: number; total: number } },
   revision?: PlanRevision,
   clarification?: ClarificationInfo,
   testRun?: ReviewTestRun,

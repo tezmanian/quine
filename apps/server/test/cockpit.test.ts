@@ -198,3 +198,14 @@ describe("GET /api/cockpit", () => {
     expect(ids((await r.as.admin<C>("GET", `/api/cockpit?projectId=${a.id}`)).json)).toEqual([ta.id]);
   });
 });
+
+describe("Cockpit: Prüfaufgaben", () => {
+  it("done-Aufgabe aus checkOnly zählt weder als „zuletzt gemergt“ noch als „heute gemergt“", () => {
+    const c = buildCockpit({
+      ...input([view({ id: "pr", status: "done", updatedAt: "2026-12-11T11:00:00Z" }), view({ id: "check", status: "done", updatedAt: "2026-12-11T11:00:00Z" })]),
+      checkOnly: new Set(["check"]),
+    });
+    expect(c.recentlyMerged.items.map((i) => i.taskId)).toEqual(["pr"]);
+    expect(c.today.merged).toBe(1);
+  });
+});
