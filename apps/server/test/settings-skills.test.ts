@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { SettingsView } from "../src/settings.js";
-import { validateSkillList } from "../src/settings.js";
+import { validateSkillInvoke, validateSkillList } from "../src/settings.js";
 import { setup } from "./helpers.js";
 
 vi.setConfig({ testTimeout: 60_000 });
@@ -63,6 +63,36 @@ describe("skills.* im Register", () => {
     const r = await h.worker<{ projects: Record<string, Record<string, unknown>> }>("/settings", { workerId: "w", effective: { "worker.concurrency": { value: 3, source: "env" }, "agent.timeoutMs": { value: 7_200_000, source: "default" } } });
     expect(r.status).toBe(200);
     expect(r.json.projects[p.id]).toEqual({ "skills.implementer": "lint,test", "skills.reviewer": "none" });
+  });
+});
+
+describe("skills.<rolle>.invoke", () => {
+  it("validateSkillInvoke: leer und Listen gültiger Namen ok; all/none, Präfix, Duplikat, Zeichen, zu viele ungültig", () => {
+    for (const v of ["", "  ", "a", "b, a.c_d-1"]) expect(validateSkillInvoke(v), v).toBeNull();
+    for (const v of ["all", "none", "a,all", "quine:a", "repo:a", "a,a", "a,,b", "a,", "../x", "a/b", "a b", "ä", Array.from({ length: 11 }, (_, i) => `s${i}`).join(",")]) expect(validateSkillInvoke(v), v).not.toBeNull();
+  });
+
+  it("vier Einträge im Register: je Projekt, Standard leer; speichern, ablehnen, zurücksetzen, an den Worker", async () => {
+    const h = await setup();
+    const reg = await h.api<SettingsView>("GET", "/api/settings");
+    for (const role of ["planner", "plan-critic", "implementer", "reviewer"]) {
+      expect(reg.json.registry.find((e) => e.key === `skills.${role}.invoke`)).toMatchObject({ scope: "project", type: "string", default: "", maxLength: 1000, format: "skill-invoke", section: "skills" });
+    }
+    const p = await h.project();
+    const path = `/api/projects/${p.id}/settings`;
+    expect((await h.api("PATCH", path, { "skills.planner.invoke": "spec, plan" })).status).toBe(200);
+    const get = await h.api<Own>("GET", path);
+    expect(get.json.settings.find((s) => s.key === "skills.planner.invoke")).toMatchObject({ own: "spec, plan" });
+    expect(get.json.settings.find((s) => s.key === "skills.reviewer.invoke")).toMatchObject({ own: null, value: "" });
+    for (const bad of ["all", "a,a", "quine:a", "x/y", "a,".repeat(600) + "a"]) {
+      const r = await h.api<ErrorReply>("PATCH", path, { "skills.reviewer.invoke": bad });
+      expect(r.status, bad).toBe(400);
+    }
+    expect((await h.api<ErrorReply>("PATCH", path, { "skills.reviewer.invoke": 5 })).json.error.message).toContain("skills.reviewer.invoke muss ein Text sein");
+    expect((await h.api("PATCH", "/api/settings", { "skills.planner.invoke": "spec" })).status).toBe(400);
+    const w = await h.worker<{ projects: Record<string, Record<string, unknown>> }>("/settings", { workerId: "w", effective: { "worker.concurrency": { value: 3, source: "env" }, "agent.timeoutMs": { value: 7_200_000, source: "default" } } });
+    expect(w.json.projects[p.id]).toEqual({ "skills.planner.invoke": "spec, plan" });
+    expect((await h.api("PATCH", path, { "skills.planner.invoke": null })).status).toBe(200);
   });
 });
 

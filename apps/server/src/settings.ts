@@ -70,6 +70,7 @@ export type StringFormat =
   | "repo-path"
   | "schedule-windows"
   | "secret-name"
+  | "skill-invoke"
   | "skill-list"
   | "time-zone"
   | "worker-list";
@@ -85,6 +86,7 @@ export const FORMAT_VALIDATORS: Record<StringFormat, (value: string) => string |
   "repo-path": validateRepoPath,
   "schedule-windows": validateWindows,
   "secret-name": validateSecretName,
+  "skill-invoke": validateSkillInvoke,
   "skill-list": validateSkillList,
   "time-zone": (value) => (value === "" || isValidTimeZone(value) ? null : "keine gültige Zeitzone (IANA-Name, z. B. Europe/Berlin)"),
   "worker-list": validateWorkerList,
@@ -270,6 +272,26 @@ export function validateSkillList(value: string): string | null {
     if (part === "all" || part === "none") return "all und none gelten nur allein";
     if (!SKILL_NAME.test(skillRefOf(part).name)) return `Ungültiger Skill-Name: ${JSON.stringify(part.slice(0, 40))}`;
   }
+  return null;
+}
+
+/** Höchstzahl der Namen in `skills.<rolle>.invoke` */
+export const MAX_SKILL_INVOKE = 10;
+
+/**
+ * Form von `skills.<rolle>.invoke`: leer (kein Aufruf) oder eine Komma-Liste gültiger Skill-Namen (ohne `all`/`none`, ohne Präfix
+ * `quine:`/`repo:`, ohne Duplikate, höchstens 10 Namen). Liefert die Meldung oder `null`.
+ */
+export function validateSkillInvoke(value: string): string | null {
+  if (value.trim() === "") return null;
+  const parts = value.split(",").map((p) => p.trim());
+  if (parts.some((p) => p === "")) return "Die Liste darf keine leeren Einträge enthalten";
+  for (const part of parts) {
+    if (part === "all" || part === "none") return "all und none sind hier nicht erlaubt (nur Skill-Namen)";
+    if (!SKILL_NAME.test(part)) return `Ungültiger Skill-Name: ${JSON.stringify(part.slice(0, 40))}`;
+  }
+  if (new Set(parts).size !== parts.length) return "Ein Skill steht doppelt in der Liste";
+  if (parts.length > MAX_SKILL_INVOKE) return `Höchstens ${MAX_SKILL_INVOKE} Skills`;
   return null;
 }
 
@@ -1270,6 +1292,54 @@ export const REGISTRY: readonly SettingDef[] = [
       "Skills aus .claude/skills/ im Standard-Branch für die Rolle plan-critic: all (Standard) = alle, none = keine, sonst eine Komma-Liste von Skill-Namen. Namen, die es im Standard-Branch nicht gibt, werden im Live-Log gemeldet und übergangen. Skills aus dem PR-Branch gelten nie.",
     section: "skills",
     messages: { string: "skills.plan-critic muss ein Text sein", max: "skills.plan-critic darf höchstens 1000 Zeichen lang sein" },
+  }),
+  stringSetting({
+    key: "skills.planner.invoke",
+    scope: "project",
+    default: "",
+    maxLength: MAX_SKILLS_LENGTH,
+    format: "skill-invoke",
+    label: "Skills ausdrücklich aufrufen (planner)",
+    description:
+      "Skills, die der Worker für die Rolle planner ausdrücklich aufruft (/quine-skills:<name>, am Anfang des Prompts, in dieser Reihenfolge): eine Komma-Liste von Skill-Namen, höchstens 10; leer (Standard) = kein Aufruf. Nur Skills, die nach skills.planner erlaubt sind und im Standard-Branch (bzw. in der Sammlung) liegen; alle anderen meldet der Worker im Live-Log und übergeht sie. Die Skills laufen nicht-interaktiv: Rückfragen sind nicht möglich, der Agent trifft Annahmen.",
+    section: "skills",
+    messages: { string: "skills.planner.invoke muss ein Text sein", max: "skills.planner.invoke darf höchstens 1000 Zeichen lang sein" },
+  }),
+  stringSetting({
+    key: "skills.plan-critic.invoke",
+    scope: "project",
+    default: "",
+    maxLength: MAX_SKILLS_LENGTH,
+    format: "skill-invoke",
+    label: "Skills ausdrücklich aufrufen (plan-critic)",
+    description:
+      "Skills, die der Worker für die Rolle plan-critic ausdrücklich aufruft (/quine-skills:<name>, am Anfang des Prompts, in dieser Reihenfolge): eine Komma-Liste von Skill-Namen, höchstens 10; leer (Standard) = kein Aufruf. Nur Skills, die nach skills.plan-critic erlaubt sind und im Standard-Branch (bzw. in der Sammlung) liegen; alle anderen meldet der Worker im Live-Log und übergeht sie. Die Skills laufen nicht-interaktiv: Rückfragen sind nicht möglich, der Agent trifft Annahmen.",
+    section: "skills",
+    messages: { string: "skills.plan-critic.invoke muss ein Text sein", max: "skills.plan-critic.invoke darf höchstens 1000 Zeichen lang sein" },
+  }),
+  stringSetting({
+    key: "skills.implementer.invoke",
+    scope: "project",
+    default: "",
+    maxLength: MAX_SKILLS_LENGTH,
+    format: "skill-invoke",
+    label: "Skills ausdrücklich aufrufen (implementer)",
+    description:
+      "Skills, die der Worker für die Rolle implementer ausdrücklich aufruft (/quine-skills:<name>, am Anfang des Prompts, in dieser Reihenfolge): eine Komma-Liste von Skill-Namen, höchstens 10; leer (Standard) = kein Aufruf. Nur Skills, die nach skills.implementer erlaubt sind und im Standard-Branch (bzw. in der Sammlung) liegen; alle anderen meldet der Worker im Live-Log und übergeht sie. Die Skills laufen nicht-interaktiv: Rückfragen sind nicht möglich, der Agent trifft Annahmen.",
+    section: "skills",
+    messages: { string: "skills.implementer.invoke muss ein Text sein", max: "skills.implementer.invoke darf höchstens 1000 Zeichen lang sein" },
+  }),
+  stringSetting({
+    key: "skills.reviewer.invoke",
+    scope: "project",
+    default: "",
+    maxLength: MAX_SKILLS_LENGTH,
+    format: "skill-invoke",
+    label: "Skills ausdrücklich aufrufen (reviewer)",
+    description:
+      "Skills, die der Worker für die Rolle reviewer ausdrücklich aufruft (/quine-skills:<name>, am Anfang des Prompts, in dieser Reihenfolge): eine Komma-Liste von Skill-Namen, höchstens 10; leer (Standard) = kein Aufruf. Nur Skills, die nach skills.reviewer erlaubt sind und im Standard-Branch (bzw. in der Sammlung) liegen; alle anderen meldet der Worker im Live-Log und übergeht sie. Die Skills laufen nicht-interaktiv: Rückfragen sind nicht möglich, der Agent trifft Annahmen.",
+    section: "skills",
+    messages: { string: "skills.reviewer.invoke muss ein Text sein", max: "skills.reviewer.invoke darf höchstens 1000 Zeichen lang sein" },
   }),
   stringSetting({
     key: "artifacts.paths",

@@ -3,3 +3,7 @@ skills.implementer
 skills.reviewer
 skills.plan-critic
 skills.paths
+skills.planner.invoke
+skills.plan-critic.invoke
+skills.implementer.invoke
+skills.reviewer.invoke

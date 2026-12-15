@@ -416,6 +416,7 @@ export interface StringSettingDef extends SettingDefBase {
     | "repo-path"
     | "schedule-windows"
     | "secret-name"
+    | "skill-invoke"
     | "skill-list"
     | "time-zone"
     | "worker-list";
