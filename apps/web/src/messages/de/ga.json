@@ -36,6 +36,23 @@
         "same": "unverändert",
         "added": "neu",
         "removed": "entfernt"
+      },
+      "evidence": {
+        "title": "Zitierte Nachweise",
+        "confidence": "Konfidenz {percent} %",
+        "download": "Datei herunterladen",
+        "deleted": "gelöscht",
+        "unknown": "unbekannt",
+        "deletedHint": "Der Nachweis wurde gelöscht; Inhalt und Datei sind nicht mehr verfügbar.",
+        "limits": "Grenzen: {limits}",
+        "kind": {
+          "snippet": "Ausschnitt",
+          "run": "Lauf",
+          "test": "Test",
+          "screenshot": "Screenshot",
+          "note": "Notiz",
+          "legacy": "Altbestand"
+        }
       }
     },
     "controls": {

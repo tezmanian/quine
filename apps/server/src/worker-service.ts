@@ -1,3 +1,5 @@
+import { checkCitations, citedBefore, extractMarkers } from "./evidence-citations.js";
+import type { EvidenceStore, PromptEvidence } from "./evidence-store.js";
 import type { CiHoldReports } from "./ci-hold.js";
 import { z } from "zod";
 import type { ProjectSkills, SkillsReport } from "./project-skills.js";
@@ -230,6 +232,8 @@ export interface ClaimResult {
   owners: { mode: OwnersMode };
   /** Wirksamer `ci.allowChanges` des Projekts (Entscheidung 0045); bei `off` hält der Worker Änderungen an CI-Dateien zurück. Fehlt das Feld (älterer Server): Worker nimmt `off`. */
   ci: { allowChanges: "off" | "on" };
+  /** Nur bei plan-Jobs mit `evidence.planner` an und mindestens einem Nachweis (Entscheidung 0043, Baustein B): gekürzte, geschwärzte Nachweise als Daten; fehlt sonst (und bei älteren Servern) */
+  evidence?: PromptEvidence[];
   /** Der Server nimmt `result.mergedClean` an; ältere Server nennen das nie, dann sendet der Worker das Feld nicht (strict-Schema) */
   acceptsMergedClean: true;
   /** Nur bei learner-Jobs: Rohdaten für den Lernlauf (`analyze`) bzw. Branch und Änderungen für den Vorschlag (`propose`) */
@@ -269,6 +273,10 @@ type ClaimStep = { kind: "none" } | { kind: "again" } | { kind: "claimed"; resul
 
 /** Frist, nach der ein für einen anderen Worker bestimmter fälliger Job wieder vergeben werden kann (kurz, damit kein erlaubter Worker lange wartet) */
 const FOREIGN_JOB_DELAY_MS = 5_000;
+
+/** Obergrenzen der Nachweise im Planer-Prompt (Anzahl, Zeichen) */
+const PROMPT_EVIDENCE_MAX_ITEMS = 12;
+const PROMPT_EVIDENCE_MAX_CHARS = 6000;
 
 /** Obergrenze für verworfene Jobs in einem `claim`, damit eine kaputte Warteschlange nicht endlos dreht. */
 const MAX_CLAIM_STEPS = 50;
@@ -344,6 +352,10 @@ export interface WorkerServiceDeps {
   allowedWorkers?: (projectId: Id) => readonly string[];
   /** Wirksamer `ci.allowChanges` des Projekts (Entscheidung 0045); ohne: `off` */
   ciAllowChanges?: (projectId: Id) => "off" | "on";
+  /** Nachweise (Entscheidung 0043, Baustein B): Zitate in Plänen prüfen und Auswahl für den Planer-Prompt; ohne: keine Prüfung, kein Claim-Feld */
+  evidence?: Pick<EvidenceStore, "citable" | "forPrompt">;
+  /** Wirksames `evidence.planner` des Projekts; ohne: aus */
+  evidencePlanner?: (projectId: Id) => boolean;
   /** Meldung „CI-Dateien zurückgehalten“ am Ticket (Entscheidung 0045); ohne: nichts */
   ciHold?: Pick<CiHoldReports, "report">;
   now: () => Date;
@@ -758,6 +770,7 @@ export class WorkerService {
       return { kind: "again" };
     }
     const branch = p.phase === "build" || p.phase === "review" ? await this.branchOf(tx, task, project) : undefined;
+    const evidence = p.phase === "plan" && this.deps.evidence && this.deps.evidencePlanner?.(project.id) === true ? await this.evidenceFor(tx, task.id, project.id) : [];
     const baselineNeeded = p.phase === "build" && this.deps.quality ? await this.deps.quality.baselineNeeded(project.id) : false;
     return { kind: "claimed", result: {
         job,
@@ -774,6 +787,7 @@ export class WorkerService {
         acceptsMergedClean: true,
         ...(branch ? { branch } : {}),
         ...(learner ? { learner } : {}),
+        ...(evidence.length > 0 ? { evidence } : {}),
         ...(answerer ? { answerer } : {}),
         ...(p.phase === "build" && p.fix ? { fix: p.fix } : {}),
         ...(baselineNeeded ? { baselineNeeded: true } : {}),
@@ -785,6 +799,28 @@ export class WorkerService {
         ...(split ? { split } : {}),
       },
     };
+  }
+
+  /** Nachweise für den Planer-Prompt: zuerst Lauf-Nachweise der Aufgabe, dann das Projekt nach Konfidenz (Obergrenzen) */
+  private async evidenceFor(tx: StorageProvider, taskId: Id, projectId: Id): Promise<PromptEvidence[]> {
+    const runIds = new Set((await tx.runs.list({ taskId })).map((r) => r.id));
+    return (await this.deps.evidence?.forPrompt(projectId, { runIds, maxItems: PROMPT_EVIDENCE_MAX_ITEMS, maxChars: PROMPT_EVIDENCE_MAX_CHARS }, tx)) ?? [];
+  }
+
+  /**
+   * Prüft die Zitate (`evidenceIds`, Marker `[E:<kurz-id>]`) gegen die Nachweise des Projekts der Aufgabe und gibt den Plan mit vollen
+   * IDs zurück. Ohne Zitate unverändert; Verstoß: 400 mit Einzelbefunden (der Planer bekommt die Meldung).
+   */
+  private async checkEvidence<T extends { steps: string[]; risks: string[]; evidenceIds: string[] }>(tx: StorageProvider, taskId: Id, plan: T): Promise<T> {
+    const store = this.deps.evidence;
+    if (!store || (plan.evidenceIds.length === 0 && extractMarkers([...plan.steps, ...plan.risks]).length === 0)) return plan;
+    const task = await tx.tasks.get(taskId);
+    if (!task) return plan;
+    const known = await store.citable(task.projectId, tx);
+    const before = citedBefore(await tx.plans.list({ taskId }), known);
+    const result = checkCitations(plan, task.projectId, known, before);
+    if (!result.ok) throw new ApiError(400, "invalid_request", "result.plan: Nachweise im Plan sind ungültig (evidenceIds und [E:<kurz-id>] müssen auf vorhandene Nachweise dieses Projekts zeigen)", result.issues);
+    return { ...plan, evidenceIds: result.evidenceIds };
   }
 
   /** Wirksamer `ci.allowChanges` des Projekts; ohne Quelle (oder bei unbekanntem Wert) `off`: fail closed */
@@ -1155,7 +1191,7 @@ export class WorkerService {
           }
         }
         const { plan: planParts, kind: planKind, split: rawSplit, behaviorChange } = withoutKind(this.parsePlan(input.result?.plan, await this.repoPrefixes(tx, run.taskId)));
-        let parsed = planParts;
+        let parsed = await this.checkEvidence(tx, run.taskId, planParts);
         let split: Split | undefined;
         if (rawSplit !== undefined) {
           // Zerlegung (Entscheidung 0040): nur mit Angebot (planning.split = suggest, Tracker kann es, kein Teil-Ticket, keine Varianten), sonst
@@ -1171,7 +1207,7 @@ export class WorkerService {
           if (!checked.ok) throw new ApiError(400, "invalid_request", "result.plan.split ist ungültig", checked.issues);
           split = checked.split;
           const readable = planFromSplit(split);
-          parsed = { ...planParts, summary: readable.summary, steps: readable.steps, files: readable.files, tests: [] };
+          parsed = { ...parsed, summary: readable.summary, steps: readable.steps, files: readable.files, tests: [] };
         }
         if (input.result?.codeowners !== undefined) {
           const asked = await tx.tasks.get(run.taskId);

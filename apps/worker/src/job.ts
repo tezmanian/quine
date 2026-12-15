@@ -414,7 +414,7 @@ export class JobRun {
           const basePrompt =
             conflictFix && merge?.start.kind === "merge"
               ? conflictPrompt(task, plans, conflictFix, merge.start.conflicts, undefined, mode, setup, roleParts, { files: merge.start.deleted, mergeBase: merge.start.mergeBase, base: merge.base })
-              : promptFor(phase, task, plans, resumed, fix, this.result.claim.decisions, this.reviewForPrompt(), mode, setup, e2e, roleParts, this.planReviewInfo(), this.result.claim.revision, this.result.claim.clarification, this.testRun, this.result.claim.planner, this.result.claim.split);
+              : promptFor(phase, task, plans, resumed, fix, this.result.claim.decisions, this.reviewForPrompt(), mode, setup, e2e, roleParts, this.planReviewInfo(), this.result.claim.revision, this.result.claim.clarification, this.testRun, this.result.claim.planner, this.result.claim.split, this.result.claim.evidence);
           // CI-Dateien (Entscheidung 0045): Nur in Läufen, die committen; `on` muss ausdrücklich im Claim stehen (fail closed)
           const ciNote = phase === "build" ? ciFilesNote(this.result.claim.ci?.allowChanges === "on" ? "on" : "off", fix?.kind) : "";
           const prompt = ciNote === "" ? basePrompt : `${basePrompt}\n\n${ciNote}`;

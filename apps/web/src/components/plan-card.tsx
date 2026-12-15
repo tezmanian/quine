@@ -15,12 +15,13 @@ import { displayUser } from "@/lib/user-names";
 import type { PendingSplit, Plan, PlanReviewView, UserName } from "@/lib/types";
 import { FormFeedback } from "./form-feedback";
 import { PlanCompare } from "./plan-diff";
+import { PlanEvidence, WithMarkers, type PlanEvidenceMap } from "./plan-evidence";
 import { PlanReviewPanel } from "./plan-review-panel";
 import { PlanVariantsPanel } from "./plan-variants-panel";
 import { SplitApproval } from "./split-parts";
 import { hasVariants } from "@/lib/plan-review";
 
-function List({ title, items, mono, numbered }: { title: string; items: string[]; mono?: boolean; numbered?: boolean }) {
+function List({ title, items, mono, numbered, evidenceIds = [], scope = "" }: { title: string; items: string[]; mono?: boolean; numbered?: boolean; evidenceIds?: readonly string[]; scope?: string }) {
   if (items.length === 0) return null;
   const Tag = numbered ? "ol" : "ul";
   return (
@@ -29,7 +30,7 @@ function List({ title, items, mono, numbered }: { title: string; items: string[]
       <Tag className={`${numbered ? "list-decimal" : "list-disc"} space-y-0.5 pl-5 text-sm ${mono ? "font-mono text-xs" : ""}`}>
         {items.map((item, i) => (
           <li key={i} className="break-words">
-            {item}
+            <WithMarkers text={item} ids={evidenceIds} scope={scope} />
           </li>
         ))}
       </Tag>
@@ -37,17 +38,19 @@ function List({ title, items, mono, numbered }: { title: string; items: string[]
   );
 }
 
-function PlanBody({ plan }: { plan: Plan }) {
+function PlanBody({ plan, evidence }: { plan: Plan; evidence?: PlanEvidenceMap | undefined }) {
   const t = useT();
+  const ids = plan.evidenceIds ?? [];
   return (
     <div className="space-y-3">
       <p className="text-sm font-medium">{plan.summary}</p>
-      <List title={t("ga.plan.steps")} items={plan.steps} numbered />
+      <List title={t("ga.plan.steps")} items={plan.steps} numbered evidenceIds={ids} scope={plan.id} />
       <div className="grid gap-4 md:grid-cols-2">
         <List title={t("ga.plan.files")} items={plan.files} mono />
-        <List title={t("ga.plan.risks")} items={plan.risks} />
+        <List title={t("ga.plan.risks")} items={plan.risks} evidenceIds={ids} scope={plan.id} />
       </div>
       <List title={t("ga.plan.tests")} items={plan.tests} />
+      <PlanEvidence ids={ids} evidence={evidence ?? {}} scope={plan.id} />
     </div>
   );
 }
@@ -55,7 +58,7 @@ function PlanBody({ plan }: { plan: Plan }) {
 const header = (number: number, createdAt: string | undefined, t: TFunction, format: Format): string => (createdAt && !Number.isNaN(new Date(createdAt).getTime()) ? t("ga.plan.headerAt", { number, time: format.time(createdAt, false) }) : t("ga.plan.header", { number }));
 
 /** Der aktuelle Plan als Karte; wartet er auf Entscheidung (und darf der Benutzer entscheiden), sind Freigabe und Ablehnung darin. */
-export function PlanCard({ taskId, plan, number, createdAt, status, sourceKind, review, previous, pendingSplit }: { taskId: string; plan: Plan; number: number; previous?: Plan | undefined; createdAt?: string | undefined; status: string; sourceKind: string; review?: PlanReviewView | undefined; pendingSplit?: PendingSplit | undefined }) {
+export function PlanCard({ taskId, plan, number, createdAt, status, sourceKind, review, previous, pendingSplit, evidence }: { taskId: string; plan: Plan; number: number; previous?: Plan | undefined; createdAt?: string | undefined; status: string; sourceKind: string; review?: PlanReviewView | undefined; pendingSplit?: PendingSplit | undefined; evidence?: PlanEvidenceMap | undefined }) {
   const t = useT();
   const format = useFormat();
   const [state, action, pending] = useActionState(taskControlAction, undefined);
@@ -71,7 +74,7 @@ export function PlanCard({ taskId, plan, number, createdAt, status, sourceKind, 
           {header(number, createdAt, t, format)}
         </span>
       </header>
-      {pendingSplit !== undefined && pendingSplit.planId === plan.id ? <SplitApproval split={pendingSplit} t={t} /> : <PlanBody plan={plan} />}
+      {pendingSplit !== undefined && pendingSplit.planId === plan.id ? <SplitApproval split={pendingSplit} t={t} /> : <PlanBody plan={plan} evidence={evidence} />}
       <PlanCompare previous={previous} previousNumber={number - 1} current={plan} />
       {review && (hasVariants(review) ? <PlanVariantsPanel taskId={taskId} planId={plan.id} status={status} decided={plan.approval !== undefined} review={review} /> : <PlanReviewPanel review={review} />)}
       {plan.approval && (
@@ -124,7 +127,7 @@ export function PlanCard({ taskId, plan, number, createdAt, status, sourceKind, 
 }
 
 /** Ältere Pläne, eingeklappt, mit Entscheidung, Person und Kommentar. */
-export function OlderPlan({ plan, number, createdAt, names, previous }: { plan: Plan; number: number; previous?: Plan | undefined; createdAt?: string | undefined; names: readonly UserName[] }) {
+export function OlderPlan({ plan, number, createdAt, names, previous, evidence }: { plan: Plan; number: number; previous?: Plan | undefined; createdAt?: string | undefined; names: readonly UserName[]; evidence?: PlanEvidenceMap | undefined }) {
   const t = useT();
   const format = useFormat();
   const a = plan.approval;
@@ -137,7 +140,7 @@ export function OlderPlan({ plan, number, createdAt, names, previous }: { plan: 
       </summary>
       <div className="mt-3 space-y-3">
         {a?.comment && <p className="text-sm">{t("ga.plan.comment", { comment: a.comment })}</p>}
-        <PlanBody plan={plan} />
+        <PlanBody plan={plan} evidence={evidence} />
         <PlanCompare previous={previous} previousNumber={number - 1} current={plan} />
       </div>
     </details>

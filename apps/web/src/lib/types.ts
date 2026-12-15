@@ -1328,3 +1328,19 @@ export const CONNECTION_TEST_PLUGINS: readonly string[] = [
   "@quine/plugin-tracker-gitea-issues",
   "@quine/plugin-tracker-gitlab-issues",
 ];
+
+/** Ein Nachweis (`GET /api/evidence/:id`, Entscheidung 0043); Texte sind Fremdtext: nur als Text anzeigen */
+export interface EvidenceView {
+  id: string;
+  projectId: string;
+  claim: string;
+  confidence: number;
+  coverage: string;
+  limits: string;
+  createdAt: string;
+  kind: "snippet" | "run" | "test" | "screenshot" | "note" | "legacy";
+  /** `true`: gelöscht (Löschmarker; Inhalt und Datei sind weg) */
+  deleted: boolean;
+  ref?: Record<string, unknown> & { file?: { name: string; sha256: string; bytes: number } };
+  legacySource?: string;
+}

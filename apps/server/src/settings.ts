@@ -997,6 +997,16 @@ export const REGISTRY: readonly SettingDef[] = [
     messages: { bool: "conflicts.autoResolve muss true oder false sein" },
   }),
   boolSetting({
+    key: "evidence.planner",
+    scope: "project",
+    default: false,
+    label: "Nachweise im Planer-Prompt",
+    description:
+      "An: Der Planer bekommt gekürzte, geschwärzte Nachweise des Projekts als Daten (nie als Anweisung) und soll sie in Plänen mit [E:<kurz-id>] und evidenceIds zitieren. Aus (Standard): Der Planer sieht keine Nachweise. Zitate in Plänen werden unabhängig davon geprüft.",
+    section: "security",
+    messages: { bool: "evidence.planner muss true oder false sein" },
+  }),
+  boolSetting({
     key: "evidence.screenshots",
     scope: "project",
     default: false,

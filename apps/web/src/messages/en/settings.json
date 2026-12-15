@@ -85,6 +85,10 @@
       "label": "Wait for missing checks (minutes)",
       "description": "If no CI checks appear for a pull request's head commit after this period (e.g. because workflows are disabled or the PR has a conflict), Quine stops waiting for CI, re-evaluates and writes a note in the pull request once per commit."
     },
+    "evidence_planner": {
+      "label": "Evidence in the planner prompt",
+      "description": "On: the planner receives shortened, redacted evidence of the project as data (never as instructions) and should cite it in plans with [E:<short-id>] and evidenceIds. Off (default): the planner sees no evidence. Citations in plans are checked regardless."
+    },
     "evidence_screenshots": {
       "label": "Store screenshots as evidence",
       "description": "On: the worker may store PNG screenshots as evidence in the server's data folder (at most 5 MB per file, 200 MB per project). Screenshots are not redacted automatically and may show secrets Quine does not know. Off (default): screenshots are rejected; text evidence is always redacted."

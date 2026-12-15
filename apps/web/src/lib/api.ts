@@ -27,6 +27,7 @@ import type {
   ChangesView,
   ClarificationView,
   CockpitView,
+  EvidenceView,
   FlakyTestEntry,
   FollowUpView,
   LearningOverview,
@@ -413,3 +414,21 @@ export const checkProjectRepos = (id: string, repoId?: string): Promise<{ projec
   serverFetch(`/api/projects/${enc(id)}/repos/check`, { method: "POST", body: repoId === undefined ? {} : { id: repoId } });
 /** Verbindungstest eines Plugins (Gitea, GitLab): nur der Name geht an den Server, nie Adresse oder Token */
 export const checkPlugin = (name: string): Promise<PluginCheckResult> => serverFetch(`/api/plugins/${name.split("/").map(encodeURIComponent).join("/")}/check`, { method: "POST", body: {} });
+
+/**
+ * Zitierte Nachweise eines Plans (`GET /api/evidence/:id`, Entscheidung 0043 B): je ID der Nachweis, `null` wenn er fehlt (404) oder zu einem
+ * anderen Projekt gehört. Ein Fehler beim Laden darf die Seite nicht verhindern (dann `null`).
+ */
+export async function getPlanEvidence(projectId: string, ids: readonly string[]): Promise<Record<string, EvidenceView | null>> {
+  const entries = await Promise.all(
+    [...new Set(ids)].slice(0, 50).map(async (id): Promise<[string, EvidenceView | null]> => {
+      try {
+        const view = await serverFetch<EvidenceView>(`/api/evidence/${enc(id)}`);
+        return [id, view.projectId === projectId ? view : null];
+      } catch {
+        return [id, null];
+      }
+    }),
+  );
+  return Object.fromEntries(entries);
+}

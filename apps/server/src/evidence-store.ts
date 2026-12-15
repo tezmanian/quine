@@ -70,6 +70,18 @@ export interface EvidenceView {
   legacySource?: string;
 }
 
+/** Nachweis im Planer-Prompt und im Claim: gekürzt, ohne Verweise auf Dateien */
+export interface PromptEvidence {
+  id: string;
+  kind: EvidenceKind;
+  claim: string;
+  confidence: number;
+  coverage: string;
+  limits: string;
+}
+const PROMPT_CLAIM_CHARS = 500;
+const PROMPT_FIELD_CHARS = 200;
+
 export interface EvidenceStoreDeps {
   storage: Pick<StorageProvider, "evidence" | "projects">;
   dataDir: string;
@@ -197,6 +209,51 @@ export class EvidenceStore {
       .filter((e) => opts.kind === undefined || e.kind === opts.kind)
       .sort((a, b) => (a.createdAt === b.createdAt ? (a.id < b.id ? 1 : -1) : a.createdAt < b.createdAt ? 1 : -1))
       .slice(0, limit);
+  }
+
+  /** Alle Nachweise eines Projekts in knapper Form (ID, Projekt, gelöscht?), ohne Obergrenze: für die Prüfung von Zitaten in Plänen. `within`: die laufende Transaktion (sonst blockiert das Lesen über den eigenen Zugang) */
+  async citable(projectId: Id, within: Pick<StorageProvider, "evidence"> = this.deps.storage): Promise<{ id: Id; projectId: Id; deleted: boolean }[]> {
+    return (await within.evidence.list({ projectId })).map((r) => ({ id: r.id, projectId: r.projectId, deleted: decodeSource(r.source).state === "deleted" }));
+  }
+
+  /** Die zitierten Nachweise eines Projekts (volle IDs); fremde und unbekannte IDs fehlen. Ohne Dateiinhalt. */
+  async resolveCited(projectId: Id, ids: readonly Id[]): Promise<EvidenceView[]> {
+    const wanted = new Set(ids);
+    return (await this.deps.storage.evidence.list({ projectId })).filter((r) => wanted.has(r.id)).map(toView);
+  }
+
+  /**
+   * Auswahl für den Planer-Prompt (Entscheidung 0043, Baustein B): zuerst Lauf-Nachweise der Aufgabe (`runIds`), dann der Rest des
+   * Projekts nach Konfidenz; ohne Löschmarker und ohne `legacy`. Obergrenze für Anzahl und Zeichen; Texte sind schon beim Speichern
+   * geschwärzt und werden hier gekürzt. `id` ist die Kurz-ID, bei mehrdeutiger Kurz-ID die volle ID (dann nur in `evidenceIds` nennbar).
+   */
+  async forPrompt(projectId: Id, opts: { runIds?: ReadonlySet<Id>; maxItems: number; maxChars: number }, within: Pick<StorageProvider, "evidence"> = this.deps.storage): Promise<PromptEvidence[]> {
+    const all = (await within.evidence.list({ projectId })).map(toView);
+    const counts = new Map<string, number>();
+    for (const e of all) counts.set(e.id.slice(0, 8).toLowerCase(), (counts.get(e.id.slice(0, 8).toLowerCase()) ?? 0) + 1);
+    const linked = (e: EvidenceView): boolean => e.kind === "run" && e.ref !== undefined && "runId" in e.ref && opts.runIds?.has(e.ref.runId as Id) === true;
+    const usable = all.filter((e) => !e.deleted && e.kind !== "legacy");
+    const byConfidence = (a: EvidenceView, b: EvidenceView): number => b.confidence - a.confidence || (a.createdAt < b.createdAt ? 1 : -1);
+    const ranked = [...usable.filter(linked).sort(byConfidence), ...usable.filter((e) => !linked(e)).sort(byConfidence)];
+    const out: PromptEvidence[] = [];
+    let used = 0;
+    for (const e of ranked) {
+      if (out.length >= opts.maxItems) break;
+      const short = e.id.slice(0, 8).toLowerCase();
+      const item: PromptEvidence = {
+        id: counts.get(short) === 1 ? short : e.id,
+        kind: e.kind as EvidenceKind,
+        claim: e.claim.slice(0, PROMPT_CLAIM_CHARS),
+        confidence: e.confidence,
+        coverage: e.coverage.slice(0, PROMPT_FIELD_CHARS),
+        limits: e.limits.slice(0, PROMPT_FIELD_CHARS),
+      };
+      const size = item.claim.length + item.coverage.length + item.limits.length + 40;
+      if (used + size > opts.maxChars) break;
+      used += size;
+      out.push(item);
+    }
+    return out;
   }
 
   // ---- Löschen --------------------------------------------------------------------------------------------------------
