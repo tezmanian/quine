@@ -133,6 +133,8 @@ export interface PlanVariantsDeps {
   planners: (projectId: Id) => readonly { id: string; name: string; focus: string }[];
   /** Merkt `behaviorChange` der Variante unter ihrer künftigen Plan-ID (Scorecard); ohne: nichts */
   recordPlanFlag?: (taskId: Id, planId: Id, behaviorChange: boolean) => Promise<void>;
+  /** Merkt die Kennzeichnung „Prüfaufgabe“ (`outcome: "check"`) der Variante unter ihrer künftigen Plan-ID; ohne: nichts */
+  recordPlanOutcome?: (taskId: Id, planId: Id, outcome: "check") => Promise<void>;
   dataDir: string;
   now: () => Date;
   log: Logger;
@@ -218,8 +220,9 @@ export class PlanVariants {
    * Der Plan eines Planers (gültig, vom Server geprüft) wird als Variante gespeichert. Idempotent je Planer (eine Wiederholung nach einem
    * zurückgenommenen Abschluss überschreibt nichts). Gibt `true` zurück, wenn die Runde damit vollständig ist.
    */
-  async complete(input: { taskId: Id; round: number; number: number; runId: Id; plan: VariantPlan; kind?: string; kindReason?: string; behaviorChange?: boolean }): Promise<boolean> {
+  async complete(input: { taskId: Id; round: number; number: number; runId: Id; plan: VariantPlan; kind?: string; kindReason?: string; behaviorChange?: boolean; outcome?: "check" }): Promise<boolean> {
     let flagged: Id | undefined;
+    let created: Id | undefined;
     return this.mutate((s) => {
       const t = s.tasks[input.taskId];
       if (t?.status !== "collecting" || t.round !== input.round) return false;
@@ -230,12 +233,14 @@ export class PlanVariants {
       if (!t.variants.some((v) => v.number === input.number)) {
         const variantId = uuidv7(this.deps.now().getTime());
         if (input.behaviorChange !== undefined) flagged = variantId;
+        created = variantId;
         t.variants.push({ variantId, number: input.number, agent: planner.agent, name: planner.name, focus: planner.focus, runId: input.runId, plan: input.plan, ...(input.kind === undefined ? {} : { kind: input.kind }), ...(input.kindReason === undefined ? {} : { kindReason: input.kindReason }) });
         t.variants.sort((a, b) => a.number - b.number);
       }
       return true;
     }).then(async () => {
       if (flagged !== undefined && input.behaviorChange !== undefined) await this.deps.recordPlanFlag?.(input.taskId, flagged, input.behaviorChange).catch((error: unknown) => this.deps.log.warn("Planer-Varianten: Flag behaviorChange konnte nicht gespeichert werden", { taskId: input.taskId, message: message(error) }));
+      if (created !== undefined && input.outcome === "check") await this.deps.recordPlanOutcome?.(input.taskId, created, "check").catch((error: unknown) => this.deps.log.warn("Planer-Varianten: Kennzeichnung „Prüfaufgabe“ konnte nicht gespeichert werden", { taskId: input.taskId, message: message(error) }));
       const t = await this.own(input.taskId);
       return t?.status === "collecting" && t.round === input.round && t.queued.length === 0 && t.running.length === 0;
     });
