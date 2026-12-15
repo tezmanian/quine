@@ -206,7 +206,7 @@ export interface ClaimResponse {
   /** Nur bei Projekten mit weiteren Repos (Entscheidung 0039): Haupt-Repo (`main`) zuerst; Befehle roh (leer = Wert des Projekts). Ältere Server liefern es nicht. */
   repos?: RepoInfo[];
   /** Nur bei review-Jobs (Entscheidung 0022, Baustein C): der zu prüfende Commit und der Basis-Branch des Pull Requests */
-  review?: { headSha: string; base: string; /** PR-Gruppe (Entscheidung 0039): Kopf und Basis je Repo; das Review sieht alle Diffs */ members?: { repoId: string; headSha: string; base: string }[]; /** Vorschau des Builds: Routen, Zahl der Nachher-Bilder, ob der Reviewer sie sehen kann (Fähigkeit images) */ preview?: { routes: string[]; images: number; imagesAllowed: boolean }; /** CI-Ergebnis des Kopfs (Jobs mit Status/Ergebnis); ältere Server liefern es nicht */ ci?: { runs: { name: string; status: string; conclusion?: string }[] } };
+  review?: { headSha: string; base: string; /** PR-Gruppe (Entscheidung 0039): Kopf und Basis je Repo; das Review sieht alle Diffs */ members?: { repoId: string; headSha: string; base: string }[]; /** Vorschau des Builds: Routen, Zahl der Nachher-Bilder, ob der Reviewer sie sehen kann (Fähigkeit images) */ preview?: { routes: string[]; images: number; imagesAllowed: boolean }; /** CI-Ergebnis des Kopfs (Jobs mit Status/Ergebnis); ältere Server liefern es nicht */ ci?: { runs: { name: string; status: string; conclusion?: string }[] }; /** Plan-Abgleich des Builds (`build.planCheck`), vom Server entschärft und gekürzt; fehlt ohne Liste und bei älteren Servern */ planCheck?: { items: { item: string; text: string; status: "done" | "skipped"; where?: string[]; reason?: string }[]; gaps: string[] } };
   /** Nur bei plan-review-Jobs (Entscheidung 0029 C): der zu bewertende Plan, die Nummer des Prüfers (1..critics) und die Runde */
   planReview?: { planId: string; critic: number; critics: number; round: number; /** Text der Zerlegung, wenn der Plan eine Zerlegung in Teil-Tickets ist (Entscheidung 0040) */ splitText?: string; /** Der Plan ist als Prüfaufgabe gekennzeichnet; fehlt bei älteren Servern */ check?: true; /** Mehrere Planer als Varianten (Entscheidung 0036 C): Nummer der bewerteten Variante (ab 1) und Zahl der Varianten; der Plan ist der letzte in `plans` */ variant?: number; variants?: number };
   /** Nur bei plan-Jobs im Variantenmodus (Entscheidung 0036 C): dieser Planer ist einer von `of` Planern, die unabhängig je einen Plan schreiben */
@@ -225,6 +225,8 @@ export interface ClaimResponse {
   owners?: { mode: "off" | "info" | "route" };
   /** Wirksames `ci.allowChanges` des Projekts (Entscheidung 0045); fehlt bei älteren Servern (dann wie `off`: CI-Dateien werden zurückgehalten, fail closed) */
   ci?: { allowChanges: "off" | "on" };
+  /** Nur bei build-Jobs ohne `fix` mit `build.planCheck` = on: Der Worker gleicht den Plan vor dem Push ab und meldet `result.planCheck`; ältere Server liefern es nicht (dann kein Abgleich, kein Ergebnisfeld) */
+  planCheck?: { enabled: true };
   /** Der Server nimmt `mergedClean` im Ergebnis an; fehlt bei älteren Servern (dann sendet der Worker das Feld nicht, sie lehnen unbekannte Felder ab) */
   acceptsMergedClean?: boolean;
   /** Nur bei Jobs der Art `learner` (Entscheidung 0033): Rohdaten zum Verdichten (`analyze`) oder der Vorschlag für den PR (`propose`) */
@@ -304,6 +306,8 @@ export interface CompleteResult {
   warnings?: string[];
   /** Zurückgehaltene CI-Dateien (Entscheidung 0045): Pfade und Diff-Vorschlag (auf Secrets geprüft, auf 20 KB gekürzt); nur bei `ci.allowChanges` = off und eigenen Änderungen an CI-Dateien */
   ciProposal?: { files: string[]; diff: string; truncated: boolean; note?: string };
+  /** Plan-Abgleich (nur wenn der Claim `planCheck` nannte, sonst lehnen ältere Server das Feld ab): Liste je Planschritt/Test und offene Lücken (Texte maskiert, gekürzt) */
+  planCheck?: { items: { item: string; status: "done" | "skipped"; where?: string[]; reason?: string }[]; gaps: string[] };
   /** Ergebnis eines review-Jobs */
   review?: ReviewReport;
   /** Ergebnis eines plan-review-Jobs */
