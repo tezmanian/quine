@@ -597,6 +597,16 @@ describe("Fremd-Prüfung", () => {
     expect((await flaky(h, p.id)).map((e) => [e.name, e.count])).toEqual([[FOREIGN, 1]]);
   });
 
+  it("fremd rot mit Annotation: der Testname wird gezählt", async () => {
+    const h = await setup({ scmWithMerge: true });
+    const { p, pr } = await foreign(h);
+    h.scm.annotations = { "1": [{ title: "apps/server/test/x.test.ts › Test A", message: "m", level: "failure" }] };
+    checks(h, pr, SHA1, [run(1, FOREIGN, "failure"), run(2, "test (apps/web)", "success")]);
+    await poll(h);
+    await poll(h);
+    expect((await flaky(h, p.id)).map((e) => [e.name, e.count])).toEqual([["apps/server/test/x.test.ts › Test A", 1]]);
+  });
+
   it("derselbe Lauf nach dem Neustart wieder rot: normale Reparatur, kein zweiter Neustart", async () => {
     const h = await setup({ scmWithMerge: true });
     const { t, pr } = await foreign(h);
@@ -925,6 +935,49 @@ describe("Wackler nach einem Neustart von außen", () => {
     expect((await h.quine.flaky.list(p.id)).map((e) => [e.name, e.count])).toEqual([["build", 1]]);
     expect((await h.getTask(t.id)).status).toBe("in-review");
     expect(calls(h, "rerunFailedChecks")).toHaveLength(1);
+  });
+
+  const TEST = "e2e/smoke.spec.ts:234 › Worker: Panel in der Seitenleiste";
+  const annotation = (title?: string) => [{ ...(title === undefined ? {} : { title }), message: "Fehler", level: "failure" }];
+
+  it("Annotation mit Testnamen: nach grünem Neustart zählt der Test, nicht der Lauf", async () => {
+    const h = await setup({ scmWithChecks: true });
+    const { p, pr } = await inReview(h);
+    h.scm.annotations = { "1": annotation(TEST) };
+    checks(h, pr, SHA1, [run(1, "e2e", "failure")]);
+    await poll(h); // Neustart durch Quine
+    h.scm.annotations = {}; // der Hoster ersetzt die Annotations beim Neustart
+    checks(h, pr, SHA1, [run(1, "e2e", "success")]);
+    await poll(h);
+    await poll(h);
+    expect((await h.quine.flaky.list(p.id)).map((e) => [e.name, e.count])).toEqual([[TEST, 1]]);
+  });
+
+  it("Annotation ohne Titel (Einrichtungsfehler): es zählt der Name des Laufs", async () => {
+    const h = await setup({ scmWithChecks: true });
+    const { p, pr } = await inReview(h);
+    h.scm.annotations = { "1": annotation(undefined) };
+    checks(h, pr, SHA1, [run(1, "e2e", "failure")]);
+    await poll(h);
+    checks(h, pr, SHA1, [run(1, "e2e", "success")]);
+    await poll(h);
+    await poll(h);
+    expect((await h.quine.flaky.list(p.id)).map((e) => [e.name, e.count])).toEqual([["e2e", 1]]);
+  });
+
+  it("Annotations nicht lesbar: es zählt der Name des Laufs", async () => {
+    {
+      const h = await setup({ scmWithChecks: true });
+      h.scm.annotationsError = "403";
+      const { p, pr } = await inReview(h);
+      h.scm.annotations = { "1": annotation(TEST) };
+      checks(h, pr, SHA1, [run(1, "e2e", "failure")]);
+      await poll(h);
+      checks(h, pr, SHA1, [run(1, "e2e", "success")]);
+      await poll(h);
+      await poll(h);
+      expect((await h.quine.flaky.list(p.id)).map((e) => e.name)).toEqual(["e2e"]);
+    }
   });
 
   it("ein Mensch startet die CI neu, bevor die Reparatur vergeben ist: danach grün, Wackler erfasst (einmal)", async () => {

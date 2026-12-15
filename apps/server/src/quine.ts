@@ -737,6 +737,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     dataDir: config.dataDir,
     now,
     log,
+    flaky,
     reportError: (error, source) => reportError(error, source),
     isLearningsPr: (projectId, prNumber) => learning.isLearningsPr(projectId, prNumber),
     markMerged: (taskId, prNumber, reason, mergedHead) => pullRequests.recordMerged(taskId, prNumber, reason, mergedHead),

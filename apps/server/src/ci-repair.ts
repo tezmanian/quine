@@ -3,6 +3,7 @@ import { dirname, join } from "node:path";
 import { z } from "zod";
 import type { CheckRun, Id, Logger, Project, ScmProvider, Task } from "@quine/plugin-sdk";
 import { allOutside, changedPackages, classify, packagesOfRun, parsePackageDirs, type FailedRun } from "./ci-foreign.js";
+import { failedTestNames, flakyNamesFor, type FailedTests } from "./flaky-names.js";
 import type { FlakyTests } from "./flaky-tests.js";
 import type { ReviewStats } from "./review-stats.js";
 import type { LearningEvents } from "./learning-events.js";
@@ -121,6 +122,8 @@ export const taskSchema = z.object({
   pendingFix: fixSchema.optional(),
   /** Kopf-Commit → Namen der roten Läufe, wie zuletzt gesehen (nur Namen, höchstens `MAX_RED_HEADS` Köpfe): Wird derselbe Kopf später grün (Neustart von außen), ist es ein Wackler */
   redHeads: z.record(z.array(z.string())).default({}),
+  /** Kopf-Commit → Name des roten Laufs → Namen der fehlgeschlagenen Tests (aus den Annotations, beim ersten Blick gelesen); Läufe ohne Testnamen fehlen (dann zählt der Laufname) */
+  redTests: z.record(z.record(z.array(z.string()))).default({}),
 });
 const stateSchema = z.object({ tasks: z.record(taskSchema).default({}) });
 type State = z.infer<typeof stateSchema>;
@@ -252,7 +255,7 @@ export class CiRepair {
     const failed = counted.filter(isFailure);
     if (failed.length === 0) {
       // Grün (auch nach einem Neustart von außen, auch ohne neue Lauf-IDs): ein Kopf, der rot gesehen wurde und jetzt grün ist, ist ein Wackler.
-      await this.onGreen(scm, task, project, pr, hk, headSha, counted, commit, taskState?.redHeads[hk]);
+      await this.onGreen(scm, task, project, pr, hk, headSha, counted, commit, taskState?.redHeads[hk], taskState?.redTests[hk]);
       return;
     }
     if (commit?.state === "repaired" || commit?.state === "commented" || commit?.state === "cleared") return;
@@ -273,11 +276,13 @@ export class CiRepair {
     }
 
     // Der erste Blick auf einen roten Kopf: die Namen merken (für den Fall, dass ein Mensch die CI neu startet und sie grün wird)
-    if (commit === undefined) await this.noteRed(task.id, hk, failed.map((r) => r.name));
+    // Die Testnamen aus den Annotations vor jedem Neustart lesen (der Hoster ersetzt sie danach).
+    const tests: FailedTests = commit === undefined || commit.state === "rerun-foreign" ? await failedTestNames(scm, project.repoUrl, failed, this.deps.log) : {};
+    if (commit === undefined) await this.noteRed(task.id, hk, failed.map((r) => r.name), tests);
 
     // Fremde, wackelnde Tests: nicht reparieren (einmal neu starten, nur ohne bisherigen Neustart je Commit)
     if (commit === undefined || (commit.state === "rerun-foreign" && failed.some((r) => !(commit.failedNames ?? []).includes(r.name)))) {
-      if ((await this.checkForeign(scm, task, project, pr, headSha, runs, failed, commit === undefined, repoId)) === "handled") return;
+      if ((await this.checkForeign(scm, task, project, pr, headSha, runs, failed, commit === undefined, repoId, tests)) === "handled") return;
     }
 
     if (commit === undefined && typeof scm.rerunFailedChecks === "function") {
@@ -289,12 +294,16 @@ export class CiRepair {
   }
 
   /** Namen der roten Läufe eines Kopfs merken (einmal je Kopf; die ältesten Köpfe fallen heraus). */
-  private async noteRed(taskId: Id, key: string, names: readonly string[]): Promise<void> {
+  private async noteRed(taskId: Id, key: string, names: readonly string[], tests: FailedTests): Promise<void> {
     await this.mutate((s) => {
       const t = this.taskOf(s, taskId);
       if (t.redHeads[key] !== undefined) return;
       t.redHeads[key] = [...names];
-      for (const old of Object.keys(t.redHeads).slice(0, Math.max(0, Object.keys(t.redHeads).length - MAX_RED_HEADS))) delete t.redHeads[old];
+      if (Object.keys(tests).length > 0) t.redTests[key] = tests;
+      for (const old of Object.keys(t.redHeads).slice(0, Math.max(0, Object.keys(t.redHeads).length - MAX_RED_HEADS))) {
+        delete t.redHeads[old];
+        delete t.redTests[old];
+      }
     });
   }
 
@@ -303,7 +312,7 @@ export class CiRepair {
    * kommen in die Liste (außer bei `rerun-foreign`: dort wurde schon beim Neustart gezählt). Folgte der Neustart auf einen Reparatur-Job ohne
    * Änderung, steht das Ergebnis im PR und im Ticket. Ein Kopf ohne bekannte rote Läufe bleibt unberührt.
    */
-  private async onGreen(scm: Checking, task: Task, project: Project, pr: PullRequestRef, key: string, headSha: string, counted: readonly CheckRun[], commit: CommitState | undefined, red: readonly string[] | undefined): Promise<void> {
+  private async onGreen(scm: Checking, task: Task, project: Project, pr: PullRequestRef, key: string, headSha: string, counted: readonly CheckRun[], commit: CommitState | undefined, red: readonly string[] | undefined, tests?: FailedTests): Promise<void> {
     if (commit?.state === "cleared") return;
     let known: readonly string[] = []; // bei `rerun-foreign` schon gezählt
     if (commit === undefined) known = red ?? [];
@@ -317,9 +326,10 @@ export class CiRepair {
       const c = t.handledCommits[key];
       if (c) c.state = "cleared";
       delete t.redHeads[key];
+      delete t.redTests[key];
     });
     if (names.length === 0) return;
-    await this.deps.flaky?.record(project.id, names);
+    await this.deps.flaky?.record(project.id, flakyNamesFor(names, tests));
     if (commit?.noChange === true) {
       const list = names.slice(0, 10).map((n) => `\`${neutralizeLog(n).replace(/[`\r\n]/g, " ").slice(0, 100)}\``).join(", ");
       const text = `CI nach Neustart grün, Reparaturlauf ohne Änderung, als Wackler erfasst: ${list}. (Commit ${headSha.slice(0, 12)})`;
@@ -439,7 +449,7 @@ export class CiRepair {
    * Fremd-Prüfung (siehe Kopfkommentar). `handled`: Der Commit ist behandelt (Hinweis geschrieben, ggf. neu gestartet), keine Reparatur.
    * `own`: normales Verhalten. Merker zuerst, dann Neustart, dann Hinweis.
    */
-  private async checkForeign(scm: Checking, task: Task, project: Project, pr: PullRequestRef, headSha: string, runs: readonly CheckRun[], failed: readonly CheckRun[], allowRerun: boolean, repoId?: string): Promise<"handled" | "own"> {
+  private async checkForeign(scm: Checking, task: Task, project: Project, pr: PullRequestRef, headSha: string, runs: readonly CheckRun[], failed: readonly CheckRun[], allowRerun: boolean, repoId?: string, tests?: FailedTests): Promise<"handled" | "own"> {
     if (!FOREIGN_SETTING || !this.deps.settings.resolve(FOREIGN_SETTING, project.id).value) return "own";
     const key = `${project.id}:foreign`;
     const warnOnce = (text: string, extra: Record<string, unknown> = {}): void => {
@@ -476,7 +486,7 @@ export class CiRepair {
     const list = names.slice(0, 10).map((n) => `\`${neutralizeLog(n).replace(/[`\r\n]/g, " ").slice(0, 100)}\``).join(", ");
     const canRerun = allowRerun && typeof scm.rerunFailedChecks === "function";
     if (!canRerun) {
-      await this.skipWithNote(scm, task, project, pr, headSha, repoId, failed, `Rot an ${list}, nicht Teil dieses PR${allowRerun ? "; Reparatur ausgelassen, CI-Neustart nicht möglich" : "; die CI wurde für diesen Commit schon einmal neu gestartet, Reparatur ausgelassen"}.`);
+      await this.skipWithNote(scm, task, project, pr, headSha, repoId, failed, tests, `Rot an ${list}, nicht Teil dieses PR${allowRerun ? "; Reparatur ausgelassen, CI-Neustart nicht möglich" : "; die CI wurde für diesen Commit schon einmal neu gestartet, Reparatur ausgelassen"}.`);
       return "handled";
     }
     await this.mutate((s) => {
@@ -487,7 +497,7 @@ export class CiRepair {
     } catch (error) {
       if ((error as { status?: unknown }).status === 403) {
         this.deps.log.warn("CI kann nicht neu gestartet werden (Token ohne Actions-Recht); die Reparatur wird ausgelassen", { taskId: task.id, message: message(error) });
-        await this.skipWithNote(scm, task, project, pr, headSha, repoId, failed, `Rot an ${list}, nicht Teil dieses PR; Reparatur ausgelassen (CI-Neustart nicht erlaubt).`);
+        await this.skipWithNote(scm, task, project, pr, headSha, repoId, failed, tests, `Rot an ${list}, nicht Teil dieses PR; Reparatur ausgelassen (CI-Neustart nicht erlaubt).`);
         return "handled";
       }
       await this.mutate((s) => {
@@ -496,17 +506,17 @@ export class CiRepair {
       throw error;
     }
     this.deps.log.info("CI ist an fremden Paketen rot: keine Reparatur, fehlgeschlagene Läufe werden einmal neu gestartet", { taskId: task.id, pr: pr.number, commit: headSha.slice(0, 12) });
-    await this.deps.flaky?.record(project.id, names);
+    await this.deps.flaky?.record(project.id, flakyNamesFor(names, tests));
     await this.noteInPr(scm, task, pr, project, `Rot an ${list}, nicht Teil dieses PR, CI neu gestartet. (Commit ${headSha.slice(0, 12)})`);
     return "handled";
   }
 
   /** Commit als behandelt merken (`commented`), dann Hinweis; die Wackler-Liste zählt mit. */
-  private async skipWithNote(scm: Checking, task: Task, project: Project, pr: PullRequestRef, headSha: string, repoId: string | undefined, failed: readonly CheckRun[], text: string): Promise<void> {
+  private async skipWithNote(scm: Checking, task: Task, project: Project, pr: PullRequestRef, headSha: string, repoId: string | undefined, failed: readonly CheckRun[], tests: FailedTests | undefined, text: string): Promise<void> {
     await this.mutate((s) => {
       this.taskOf(s, task.id).handledCommits[headKey(headSha, repoId)] = { state: "commented", failedNames: failed.map((r) => r.name) };
     });
-    await this.deps.flaky?.record(project.id, failed.map((r) => r.name));
+    await this.deps.flaky?.record(project.id, flakyNamesFor(failed.map((r) => r.name), tests));
     await this.noteInPr(scm, task, pr, project, `${text} (Commit ${headSha.slice(0, 12)})`);
   }
 
@@ -801,7 +811,7 @@ export class CiRepair {
   // ---- Datei ------------------------------------------------------------------
 
   private taskOf(state: State, taskId: Id): TaskState {
-    return (state.tasks[taskId] ??= { handledCommits: {}, fixAttempts: 0, fixRuns: 0, runsByKind: { conflict: 0, ci: 0, review: 0 }, refundedHeads: [], conflictHeads: {}, redHeads: {} });
+    return (state.tasks[taskId] ??= { handledCommits: {}, fixAttempts: 0, fixRuns: 0, runsByKind: { conflict: 0, ci: 0, review: 0 }, refundedHeads: [], conflictHeads: {}, redHeads: {}, redTests: {} });
   }
 
   private load(): Promise<State> {

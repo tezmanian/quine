@@ -43,6 +43,10 @@ export interface FakeScmState {
   onCommitRerun?: (sha: string) => void;
   checks?: Record<number, { headSha: string; runs: CheckRun[] }>;
   logs?: Record<string, string>;
+  /** Annotations je Lauf-ID (`getCheckAnnotations`, Zusatzmethode außerhalb des SDK); `noAnnotations` lässt die Methode weg */
+  annotations?: Record<string, { title?: string; message: string; path?: string; level: string }[]>;
+  annotationsError?: string;
+  noAnnotations?: boolean;
   checksErrorFor?: Record<number, string>;
   logError?: string;
   rerunError?: string;

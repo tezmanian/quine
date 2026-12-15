@@ -49,6 +49,14 @@ export default function factory(ctx) {
       if (state.logError) throw new Error(state.logError);
       return state.logs[checkId] ?? "";
     };
+    // Annotations eines Laufs (Zusatzmethode außerhalb des SDK): `annotations[checkId]`, `annotationsError` stellt einen Fehler ein, `noAnnotations` lässt die Methode weg
+    if (!state.noAnnotations) {
+      scm.getCheckAnnotations = async (repoUrl, checkId) => {
+        state.calls.push({ method: "getCheckAnnotations", repoUrl, checkId });
+        if (state.annotationsError) throw new Error(state.annotationsError);
+        return structuredClone(state.annotations?.[checkId] ?? []);
+      };
+    }
     if (!state.noRerun) {
       scm.rerunFailedChecks = async (repoUrl, number) => {
         state.calls.push({ method: "rerunFailedChecks", repoUrl, number });

@@ -1,5 +1,7 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { redactTokenPatterns } from "./agents.js";
+import { failedTestNames, flakyNamesFor } from "./flaky-names.js";
+import type { FlakyTests } from "./flaky-tests.js";
 import { SYSTEM_AUDIT_ACTOR, type AuditLog } from "./audit-log.js";
 import { dirname, join } from "node:path";
 import { z } from "zod";
@@ -99,7 +101,18 @@ const mergeSchema = z.object({
   at: z.string(),
   mergeSha: z.string().optional(),
   /** Der einmalige Neustart der roten Läufe des Merge-Commits (`merge.rerunOnRed`): Zeitpunkt und IDs der roten Läufe davor; wird vor dem Aufruf gespeichert */
-  rerun: z.object({ at: z.string(), seenRunIds: z.array(z.string()), started: z.boolean().optional() }).optional(),
+  rerun: z
+    .object({
+      at: z.string(),
+      seenRunIds: z.array(z.string()),
+      started: z.boolean().optional(),
+      /** Die Tests sind schon in die Wackler-Liste gezählt (nie doppelt, auch nicht beim Fortsetzen) */
+      counted: z.boolean().optional(),
+      /** Namen der roten Läufe und, soweit aus den Annotations bekannt, ihrer fehlgeschlagenen Tests (vor dem Neustart gelesen); für die Wackler-Liste, wenn main danach grün ist */
+      failedNames: z.array(z.string()).optional(),
+      failedTests: z.record(z.array(z.string())).optional(),
+    })
+    .optional(),
 });
 export type MergeRecord = z.infer<typeof mergeSchema>;
 
@@ -167,6 +180,8 @@ export interface AutoMergeDeps {
   dataDir: string;
   now: () => Date;
   log: Logger;
+  /** Wackler-Liste: main nach dem Neustart grün zählt die roten Tests (bzw. Läufe); ohne: nicht gezählt */
+  flaky?: Pick<FlakyTests, "record">;
   /** Meldung an die Web-UI (`server.error`) */
   reportError: (error: unknown, source: string) => void;
   /** Ist das der Learnings-PR des Projekts (Entscheidung 0033)? Er wird nie automatisch gemergt, egal wie `merge.*` steht; ohne: nur Aufgaben des Lernlaufs (`isSystemTask`) sind ausgenommen */
@@ -580,6 +595,49 @@ export class AutoMerge {
         this.deps.log.warn("Auto-Merge: CI des Merge-Commits konnte nicht abgefragt werden", { taskId, message: message(error) });
       }
     }
+    await this.observeResumed();
+  }
+
+  /**
+   * Der Betreiber hat ein nach rotem Neustart pausiertes Projekt fortgesetzt: Sind die Läufe des Merge-Commits jetzt alle grün,
+   * zählt die Wackler-Liste die Tests des Merkers einmalig. Ist der Neustart rot geblieben, wird nichts gezählt.
+   */
+  private async observeResumed(): Promise<void> {
+    const state = await this.load();
+    const entries = Object.entries(state.tasks).filter(([taskId, t]) => {
+      const m = t.merge;
+      return m?.status === "red" && m.rerun !== undefined && m.rerun.counted !== true && m.mergeSha !== undefined && state.alerts[m.projectId]?.taskId === taskId;
+    });
+    for (const [taskId, t] of entries) {
+      const merge = t.merge as MergeRecord;
+      try {
+        if (PAUSED_DEF && this.deps.settings.resolve(PAUSED_DEF, merge.projectId).value) continue;
+        const project = await this.deps.uow.read.projects.get(merge.projectId);
+        const entry = project ? this.deps.scm.get(project.scmPlugin) : undefined;
+        if (!project || !entry || merge.mergeSha === undefined || typeof entry.scm.getCommitChecks !== "function") continue;
+        const runs = latestRuns(await entry.scm.getCommitChecks(project.repoUrl, merge.mergeSha));
+        if (runs.length === 0 || runs.some((r) => r.status !== "completed" || r.conclusion === undefined || !SUCCESS.has(r.conclusion))) continue;
+        await this.countRerun(taskId, project, merge, runs);
+      } catch (error) {
+        this.deps.log.warn("Auto-Merge: Fortsetzen nach rotem Neustart konnte nicht ausgewertet werden", { taskId, message: message(error) });
+      }
+    }
+  }
+
+  /** Wackler: nur Läufe, die jetzt grün sind; je Lauf seine Tests, sonst der Name des Laufs. Höchstens einmal je Merge (`counted`, vor dem Zählen gespeichert). */
+  private async countRerun(taskId: Id, project: Project, merge: MergeRecord, runs: readonly CheckRun[]): Promise<void> {
+    if (merge.rerun === undefined || merge.rerun.counted === true) return;
+    const green = new Set(runs.map((r) => r.name));
+    const names = flakyNamesFor((merge.rerun.failedNames ?? []).filter((n) => green.has(n)), merge.rerun.failedTests);
+    let first = false;
+    await this.mutate((s) => {
+      const m = s.tasks[taskId]?.merge;
+      if (m?.rerun && m.rerun.counted !== true) {
+        m.rerun.counted = true;
+        first = true;
+      }
+    });
+    if (first && names.length > 0) await this.deps.flaky?.record(project.id, names);
   }
 
   private async observeOne(taskId: Id, merge: MergeRecord): Promise<void> {
@@ -629,7 +687,7 @@ export class AutoMerge {
     const bad = runs.filter((r) => r.conclusion === undefined || !SUCCESS.has(r.conclusion));
     if (bad.length === 0) {
       await this.finish(taskId, "green");
-      if (merge.rerun !== undefined) await this.rerunGreen(taskId, project, merge, mergeSha);
+      if (merge.rerun !== undefined) await this.rerunGreen(taskId, project, merge, mergeSha, runs);
       return;
     }
     const rerun = merge.rerun;
@@ -638,10 +696,12 @@ export class AutoMerge {
       let rerunNote: string | undefined;
       if (RERUN_DEF && this.deps.settings.resolve(RERUN_DEF, project.id).value) {
         if (hasCommitRerun(entry.scm)) {
+          // Die Testnamen vor dem Neustart lesen (der Hoster ersetzt die Annotations danach) und mit dem Merker speichern.
+          const failedTests = this.deps.flaky ? await failedTestNames(entry.scm, project.repoUrl, bad, this.deps.log) : {};
           // Erst merken, dann auslösen: Ein Neustart des Servers startet nie einen zweiten Lauf.
           await this.mutate((s) => {
             const m = s.tasks[taskId]?.merge;
-            if (m) m.rerun = { at: this.deps.now().toISOString(), seenRunIds: bad.map((r) => r.id) };
+            if (m) m.rerun = { at: this.deps.now().toISOString(), seenRunIds: bad.map((r) => r.id), failedNames: bad.map((r) => r.name), ...(Object.keys(failedTests).length > 0 ? { failedTests } : {}) };
           });
           try {
             const started = await entry.scm.rerunCommitChecks(project.repoUrl, mergeSha);
@@ -674,9 +734,10 @@ export class AutoMerge {
   }
 
   /** Grün nach dem Neustart: keine Pause, Eintrag im Log und Hinweis im Pull Request. */
-  private async rerunGreen(taskId: Id, project: Project, merge: MergeRecord, mergeSha: string): Promise<void> {
+  private async rerunGreen(taskId: Id, project: Project, merge: MergeRecord, mergeSha: string, runs: readonly CheckRun[]): Promise<void> {
     this.deps.log.info("Auto-Merge: main nach Rerun grün", { taskId, projectId: project.id, commit: mergeSha.slice(0, 12) });
     const scm = this.deps.scm.get(project.scmPlugin)?.scm;
+    await this.countRerun(taskId, project, merge, runs);
     try {
       await scm?.comment(project.repoUrl, merge.prNumber, withMarker(`main nach Rerun grün: Die CI des Merge-Commits ${mergeSha.slice(0, 12)} war zuerst rot und ist nach dem einmaligen Neustart der fehlgeschlagenen Läufe grün. Das Projekt bleibt aktiv.`, "auto-merge", taskId));
     } catch (error) {
