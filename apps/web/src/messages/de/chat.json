@@ -1,0 +1,51 @@
+{
+  "chatAccounts": {
+    "title": "Chat-Konten",
+    "menu": "Chat-Konten",
+    "intro": "Binde dein Konto in einem Chat-Dienst an dein Quine-Profil. Nur gebundene Konten können im Chat Aufgaben anlegen oder Pläne freigeben; es gelten deine Rechte im Projekt wie in der Web-Oberfläche.",
+    "noAuthPlugin": "Chat-Konten gibt es nur mit einem auth-Plugin. Ohne Anmeldung gibt es kein Profil, an das ein Konto gebunden werden könnte.",
+    "issueTitle": "Konto binden",
+    "service": "Dienst",
+    "howTo": "Fordere einen Einmalcode an und schicke ihn als Direktnachricht an den Bot des Dienstes. Der Code gilt einmal und läuft nach kurzer Zeit ab.",
+    "issue": "Code anfordern",
+    "issuing": "Code wird angefordert …",
+    "codeIssued": "Der Code wurde ausgegeben.",
+    "shownOnce": "Einmalcode für {service}. Er wird nur jetzt angezeigt.",
+    "codeHint": "Schicke ihn als Direktnachricht an den Bot. Er gilt {minutes} Minuten (bis {until}) und nur einmal. Teile ihn mit niemandem.",
+    "none": "Noch kein Chat-Konto gebunden.",
+    "colService": "Dienst",
+    "colAccount": "Konto",
+    "colAction": "Aktion",
+    "unbind": "Lösen",
+    "unbound": "Das Chat-Konto wurde gelöst.",
+    "confirmUnbind": "Chat-Konto {account} ({service}) lösen? Danach löst dieses Konto im Chat nichts mehr aus.",
+    "error": {
+      "service": "Unbekannter Chat-Dienst.",
+      "missing": "Es fehlt die Angabe, welches Konto gelöst werden soll."
+    }
+  },
+  "chatChannels": {
+    "title": "Chat-Kanäle",
+    "intro": "Kanäle und Gruppen, in denen gebundene Benutzer Aufgaben für dieses Projekt anlegen dürfen. Ein Kanal gehört zu genau einem Projekt. Gespeichert wird in der Einstellung „Chat-Kanäle“ (chat.channels).",
+    "disabled": "Der Chat ist für dieses Projekt aus (Einstellung „Chat aktivieren“). Die Kanäle gelten erst, wenn er eingeschaltet ist.",
+    "none": "Noch kein Kanal eingetragen.",
+    "channel": "Kanal (<dienst>:<kennung>)",
+    "hint": "Format <dienst>:<kennung>, z. B. telegram:-1001234567890. Höchstens {max} Kanäle je Projekt.",
+    "add": "Kanal hinzufügen",
+    "remove": "Entfernen",
+    "added": "Der Kanal wurde hinzugefügt.",
+    "removed": "Der Kanal wurde entfernt.",
+    "readOnly": "Zum Ändern der Kanäle fehlt dir das Recht, Projekteinstellungen zu ändern.",
+    "error": {
+      "format": "Ungültiger Kanal: erwartet <dienst>:<kennung>, z. B. telegram:-1001234567890.",
+      "duplicate": "Der Kanal ist schon eingetragen.",
+      "max": "Höchstens 50 Kanäle je Projekt.",
+      "conflict": "Der Kanal gehört schon zum Projekt „{project}“. Ein Kanal kann nur einem Projekt zugeordnet sein.",
+      "missing": "Es fehlt die Angabe zum Projekt oder Kanal."
+    }
+  },
+  "chatOrigin": {
+    "channel": "aus dem Chat: {service} · {channel}",
+    "direct": "aus dem Chat: {service} · per Direktnachricht"
+  }
+}

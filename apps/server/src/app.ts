@@ -975,6 +975,12 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor, annot
     const owners = await quine.owners.viewFor(task).catch(() => undefined);
     return c.json(owners === undefined ? view : { ...view, owners });
   });
+  // Herkunft aus dem Chat (Entscheidung 0042, Baustein F): nur Dienst, Kanal, direct; liest nur
+  api.get("/tasks/:id/chat", async (c) => {
+    const task = await storage.tasks.get(c.req.param("id"));
+    if (!task || isSystemTask(task)) throw notFound("Aufgabe", c.req.param("id"));
+    return c.json({ origin: (await quine.chat.originOf(task.id)) ?? null });
+  });
   api.post("/tasks/:id/cancel", async (c) =>
     c.json(await taskView(storage, await tasks.cancelTask(c.req.param("id"), (await readBody(c, reasonBody, true)).reason))),
   );
