@@ -29,6 +29,7 @@ import type { LearnerClaim, LearnerJob, Learning } from "./learning.js";
 import type { LearningMode } from "./learning-events.js";
 import type { Owners, OwnersMode } from "./owners.js";
 import { stageOf, usageModelsSchema, type RunUsage } from "./run-usage.js";
+import { planCheckSchema, planCheckView, type PlanCheckView } from "./plan-check.js";
 import { reviewResultSchema, type ReviewAgent, type ReviewCi, type ReviewResult } from "./review-agent.js";
 import { planReviewResultSchema, type PlanReviewResult, type PlanReviews, type Revision } from "./plan-review.js";
 import type { PlanOutcomes } from "./plan-outcomes.js";
@@ -146,6 +147,8 @@ export const completeResultSchema = z
     files: z.array(z.string()).max(2000).optional(),
     /** Zurückgehaltene CI-Dateien (Entscheidung 0045): Pfade und Diff-Vorschlag (vom Worker auf Secrets geprüft und auf 20 KB gekürzt; der Server entschärft ihn nochmals) */
     ciProposal: ciProposalSchema.optional(),
+    /** Plan-Abgleich (`build.planCheck`): Liste je Planschritt/Test und bleibende Lücken; nur bei build-Jobs ohne `fix`, deren Claim `planCheck` enthielt (sonst 400). Der Server entschärft und kürzt sie. */
+    planCheck: planCheckSchema.optional(),
     /** Hinweise der Secret-Prüfung des Workers (nur Namen und Pfade, nie ein Wert); erscheinen im Text des Pull Requests */
     warnings: z.array(z.string().max(300)).max(20).optional(),
     /** Ergebnis eines review-Jobs (Entscheidung 0022, Baustein C): Befunde oder ein Hinweis */
@@ -219,7 +222,7 @@ export interface ClaimResult {
   /** Nur bei build-Jobs ohne `fix`, wenn der freigegebene Plan eine Prüfaufgabe ist: ohne Dateiänderung meldet der Worker `checkOutcome` statt eines Fehlschlags. Fehlt bei älteren Servern. */
   planOutcome?: "check";
   /** Nur bei review-Jobs: der Commit, der geprüft wird, und der Basis-Branch des Pull Requests */
-  review?: { headSha: string; base: string; members?: { repoId: string; headSha: string; base: string }[]; ci?: ReviewCi; /** Vorschau des Builds (Routen, Zahl der Bilder, ob der Reviewer sie sehen kann) */ preview?: ReviewPreviewInfo };
+  review?: { headSha: string; base: string; members?: { repoId: string; headSha: string; base: string }[]; ci?: ReviewCi; /** Plan-Abgleich des Builds (entschärft, gekürzt), wenn der Server ihn kennt */ planCheck?: PlanCheckView; /** Vorschau des Builds (Routen, Zahl der Bilder, ob der Reviewer sie sehen kann) */ preview?: ReviewPreviewInfo };
   /** Nur bei plan-review-Jobs: der Plan (der jüngste in `plans`), die Nummer des Prüfers (1..critics, `critics` insgesamt) und die Runde */
   planReview?: { planId: Id; variant?: number; variants?: number; critic: number; critics: number; round: number; /** Der Plan ist als Prüfaufgabe gekennzeichnet */ check?: true; /** Text der Zerlegung, wenn der Plan eine Zerlegung ist (Entscheidung 0040) */ splitText?: string };
   /** Nur bei plan-Jobs im Variantenmodus (mindestens zwei aktive Planer): Nummer dieses Planers (ab 1) und Zahl der Planer; der Schwerpunkt steht in `agentOptions.focus` */
@@ -244,6 +247,8 @@ export interface ClaimResult {
   owners: { mode: OwnersMode };
   /** Wirksamer `ci.allowChanges` des Projekts (Entscheidung 0045); bei `off` hält der Worker Änderungen an CI-Dateien zurück. Fehlt das Feld (älterer Server): Worker nimmt `off`. */
   ci: { allowChanges: "off" | "on" };
+  /** Nur bei build-Jobs ohne `fix` und mit `build.planCheck` = on: Der Worker gleicht den Plan vor dem Push ab und meldet `result.planCheck`. Fehlt sonst (und bei älteren Servern). */
+  planCheck?: { enabled: true };
   /** Nur bei plan-Jobs mit `evidence.planner` an und mindestens einem Nachweis (Entscheidung 0043, Baustein B): gekürzte, geschwärzte Nachweise als Daten; fehlt sonst (und bei älteren Servern) */
   evidence?: PromptEvidence[];
   /** Der Server nimmt `result.mergedClean` an; ältere Server nennen das nie, dann sendet der Worker das Feld nicht (strict-Schema) */
@@ -335,7 +340,7 @@ export interface WorkerServiceDeps {
   /** Merkt die vom Worker gemeldeten Skills je Projekt (nur Datei im dataDir); ohne: die Meldung wird angenommen und verworfen */
   projectSkills?: Pick<ProjectSkills, "set">;
   /** Review-Agent (Entscheidung 0022, Baustein C); ohne: keine review-Jobs, keine Reaktion auf geöffnete PRs */
-  review?: Pick<ReviewAgent, "notePush" | "begin" | "complete" | "baseOf"> & Partial<Pick<ReviewAgent, "ciFor" | "membersOf">>;
+  review?: Pick<ReviewAgent, "notePush" | "begin" | "complete" | "baseOf"> & Partial<Pick<ReviewAgent, "ciFor" | "membersOf" | "planCheckFor" | "notePlanCheck">>;
   /** Ist das Projekt pausiert (`project.paused`)? Dann werden fällige Jobs seiner Aufgaben zurückgestellt; ohne: nie */
   paused?: (projectId: Id) => boolean;
   /** Planung mit Prüfern (Entscheidung 0029, Baustein C); ohne: kein Prüfer-Ablauf */
@@ -368,6 +373,8 @@ export interface WorkerServiceDeps {
   allowedWorkers?: (projectId: Id) => readonly string[];
   /** Wirksamer `ci.allowChanges` des Projekts (Entscheidung 0045); ohne: `off` */
   ciAllowChanges?: (projectId: Id) => "off" | "on";
+  /** Wirksames `build.planCheck` des Projekts (Plan-Abgleich vor dem Push); ohne: aus */
+  planCheck?: (projectId: Id) => boolean;
   /** Nachweise (Entscheidung 0043, Baustein B): Zitate in Plänen prüfen und Auswahl für den Planer-Prompt; ohne: keine Prüfung, kein Claim-Feld */
   evidence?: Pick<EvidenceStore, "citable" | "forPrompt">;
   /** Wirksames `evidence.planner` des Projekts; ohne: aus */
@@ -448,6 +455,11 @@ export class WorkerService {
       if (review && this.deps.review?.ciFor) {
         const ci = await this.deps.review.ciFor(step.result.project, review.headSha).catch(() => undefined);
         if (ci) step.result.review = { ...review, ci };
+      }
+      // Plan-Abgleich des Builds für den Reviewer (schon entschärft gespeichert), best effort
+      if (review && this.deps.review?.planCheckFor) {
+        const planCheck = await this.deps.review.planCheckFor(step.result.task.id, [review.headSha, ...(review.members ?? []).map((m) => m.headSha)]).catch(() => undefined);
+        if (planCheck) step.result.review = { ...(step.result.review ?? review), planCheck };
       }
       // Vorschau des Builds für den Reviewer (nur Hinweise; die Bilder holt der Worker einzeln), best effort
       if (review && this.deps.preview) {
@@ -815,6 +827,8 @@ export class WorkerService {
     const branch = p.phase === "build" || p.phase === "review" ? await this.branchOf(tx, task, project) : undefined;
     const evidence = p.phase === "plan" && this.deps.evidence && this.deps.evidencePlanner?.(project.id) === true ? await this.evidenceFor(tx, task.id, project.id) : [];
     const baselineNeeded = p.phase === "build" && this.deps.quality ? await this.deps.quality.baselineNeeded(project.id) : false;
+    // Prüfaufgaben (planOutcome "check") bleiben vom Plan-Abgleich unberührt
+    const checkBuild = p.phase === "build" && !p.fix && (await this.isCheckPlan(task.id, claimPlans));
     return { kind: "claimed", result: {
         job,
         run: running,
@@ -827,6 +841,7 @@ export class WorkerService {
         learning: { mode: this.deps.learning?.mode(project.id) ?? "off" },
         owners: { mode: this.deps.owners?.mode(project.id) ?? "off" },
         ci: { allowChanges: this.ciAllowChanges(project.id) },
+        ...(p.phase === "build" && !p.fix && !checkBuild && this.deps.planCheck?.(project.id) === true ? { planCheck: { enabled: true as const } } : {}),
         acceptsMergedClean: true,
         ...(branch ? { branch } : {}),
         ...(learner ? { learner } : {}),
@@ -834,7 +849,7 @@ export class WorkerService {
         ...(evidence.length > 0 ? { evidence } : {}),
         ...(answerer ? { answerer } : {}),
         ...(p.phase === "build" && p.fix ? { fix: p.fix } : {}),
-        ...(p.phase === "build" && !p.fix && (await this.isCheckPlan(task.id, claimPlans)) ? { planOutcome: "check" as const } : {}),
+        ...(p.phase === "build" && !p.fix && checkBuild ? { planOutcome: "check" as const } : {}),
         ...(baselineNeeded ? { baselineNeeded: true } : {}),
         ...(p.phase === "review" && p.review ? { review: p.review } : {}),
         ...(p.phase === "plan-review" && p.planReview ? { planReview: { ...p.planReview, ...(reviewedVariant ? { planId: reviewedVariant.planId } : {}), ...(planReviewView?.variants ? { variants: planReviewView.variants.length } : {}), ...(splitText === undefined ? {} : { splitText }), ...(planReviewCheck ? { check: true as const } : {}), critics: planReviewView?.critics ?? critics } } : {}),
@@ -1438,6 +1453,9 @@ export class WorkerService {
     if (input.result?.mergedClean !== undefined && (payload.data.fix?.kind !== "conflict" || !push)) {
       throw new ApiError(400, "invalid_request", "result.mergedClean gibt es nur bei Konfliktläufen (fix.kind conflict) mit Push");
     }
+    if (input.result?.planCheck !== undefined && payload.data.fix) {
+      throw new ApiError(400, "invalid_request", "result.planCheck gibt es nicht bei Nachbesserungs-Jobs (fix)");
+    }
     if (input.result?.checkOutcome === true && (outcome || input.result.ciProposal !== undefined)) {
       throw new ApiError(400, "invalid_request", "result.checkOutcome schließt result.fixOutcome und result.ciProposal aus");
     }
@@ -1479,6 +1497,8 @@ export class WorkerService {
     const plan = [...plans].reverse().find((p) => p.approval?.decision === "approved") ?? plans.at(-1);
     const previous = latestPullRequest(await read.runs.list({ taskId: task.id }));
     const repair = fix ? { kind: fix.kind, attempt: fix.attempt, ...(fix.kind === "feedback" ? { refs: fix.refs } : {}), ...(fix.kind === "review-agent" ? { round: fix.round, rounds: fix.rounds } : {}) } : undefined;
+    // Plan-Abgleich: entschärft und gekürzt, der Text des Plans steht neben der Kennung
+    const planCheck = input.result?.planCheck && !fix ? planCheckView(input.result.planCheck, plan) : undefined;
     // Mehrere Repos (Entscheidung 0039, Baustein B): ein PR je gepushtem Repo, in `pr-groups.json` zur Gruppe verbunden
     const pushes = input.result?.pushes;
     if (pushes !== undefined && pushes.length > 0 && this.deps.pullRequests.openGroupFor && this.deps.repos) {
@@ -1490,7 +1510,7 @@ export class WorkerService {
         if (ids.has(p.repoId)) throw new ApiError(400, "invalid_request", `result.pushes: Repo ${p.repoId} doppelt`);
         ids.add(p.repoId);
       }
-      return this.deps.pullRequests.openGroupFor({
+      const group = await this.deps.pullRequests.openGroupFor({
         project,
         task,
         plan,
@@ -1498,10 +1518,13 @@ export class WorkerService {
         pushes,
         repos,
         summary: input.result?.summary,
+        ...(planCheck ? { planCheck } : {}),
         ...(repair ? { repair } : {}),
       });
+      await this.notePlanCheck(task.id, pushes.map((x) => x.commit), planCheck);
+      return group;
     }
-    return this.deps.pullRequests.openFor({
+    const opened = await this.deps.pullRequests.openFor({
       project,
       task,
       plan,
@@ -1511,8 +1534,17 @@ export class WorkerService {
       warnings: input.result?.warnings ?? [],
       summary: input.result?.summary,
       ...(input.result?.ciProposal ? { ciProposal: input.result.ciProposal } : {}),
+      ...(planCheck ? { planCheck } : {}),
       ...(repair ? { repair } : {}),
     });
+    await this.notePlanCheck(task.id, [push.commit], planCheck);
+    return opened;
+  }
+
+  /** Plan-Abgleich je Kopf-Commit für den späteren review-Job festhalten (best effort, vor dem Vormerken des Reviews) */
+  private async notePlanCheck(taskId: Id, commits: readonly string[], view: PlanCheckView | undefined): Promise<void> {
+    if (!view) return;
+    await this.deps.review?.notePlanCheck?.(taskId, commits, view).catch((error: unknown) => this.deps.log.warn("review-agent.json: Plan-Abgleich konnte nicht festgehalten werden", { message: error instanceof Error ? error.message : String(error) }));
   }
 
   /** Repo-IDs bei Projekten mit weiteren Repos (Entscheidung 0039); leer bei einem Repo */

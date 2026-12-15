@@ -11,6 +11,7 @@ import type { BoolSettingDef, ChoiceSettingDef, IntSettingDef, SettingsService }
 import { REGISTRY } from "./settings.js";
 import type { Id, Logger, Project, Task } from "@quine/plugin-sdk";
 import { ApiError } from "./errors.js";
+import { planCheckViewSchema, type PlanCheckView } from "./plan-check.js";
 import { latestPullRequest, type ScmRegistry } from "./pull-requests.js";
 import { orderMembers, type PrGroupStore } from "./pr-groups.js";
 import type { TaskService } from "./task-service.js";
@@ -120,6 +121,8 @@ const taskStateSchema = z.object({
   addressed: z.array(z.string()).default([]),
   /** Dateien des PR (inklusive später gelöschter oder zurückgenommener) beim zuletzt geprüften Commit; fehlt in älteren Dateien */
   prFiles: z.array(z.string()).optional(),
+  /** Plan-Abgleich des Builds je Kopf-Commit (entschärft; `build.planCheck`), höchstens die letzten 5; fehlt in älteren Dateien */
+  planChecks: z.record(planCheckViewSchema).default({}),
 });
 export type ReviewTaskState = z.infer<typeof taskStateSchema>;
 /** Zustand einer Aufgabe im Export (Entscheidung 0024): der Zustand je Aufgabe plus die Ergebnisse ihrer Läufe (je Lauf-ID). */
@@ -138,6 +141,8 @@ const ROUNDS_DEF = REGISTRY.find((e): e is IntSettingDef => e.key === "review.fi
 const CHANGES_DEF = REGISTRY.find((e): e is ChoiceSettingDef => e.key === "review.changes" && e.type === "choice");
 const MAX_RUNS_DEF = REGISTRY.find((e): e is IntSettingDef => e.key === "fix.maxRuns" && e.type === "int");
 const REVIEW_FIRST_DEF = REGISTRY.find((e): e is BoolSettingDef => e.key === "fix.reviewFirst" && e.type === "bool");
+/** Höchstzahl gemerkter Plan-Abgleiche je Aufgabe (nach Kopf-Commit) */
+const MAX_PLAN_CHECKS = 5;
 /** Höchstzahl gemerkter bearbeiteter Befunde je Aufgabe (die ältesten fallen heraus) */
 const MAX_ADDRESSED = 200;
 /** Höchstzahl der Befunde in der Meldung „nie bearbeitet“ */
@@ -288,7 +293,7 @@ export class ReviewAgent {
       const own = state.tasks[id];
       const results = byTask.get(id);
       if (own === undefined && results === undefined) continue;
-      out[id] = structuredClone({ ...(own ?? { reviewed: [], gated: [], gateRequests: 0, fixRounds: 0, fixed: [], addressed: [], retried: [] }), results: results ?? {} });
+      out[id] = structuredClone({ ...(own ?? { reviewed: [], gated: [], gateRequests: 0, fixRounds: 0, fixed: [], addressed: [], retried: [], planChecks: {} }), results: results ?? {} });
     }
     return out;
   }
@@ -447,6 +452,25 @@ export class ReviewAgent {
       if (prior) s.results[`unchanged-${commit}`] = { ...structuredClone(prior), commit, at: this.deps.now().toISOString(), notice: `Keine Änderung am PR seit ${previous.slice(0, 12)}, Ergebnis übernommen.` };
     });
     return added;
+  }
+
+  /** Plan-Abgleich eines Builds (schon entschärft) für die Köpfe `commits` festhalten; der review-Job bekommt ihn als Daten */
+  async notePlanCheck(taskId: Id, commits: readonly string[], view: PlanCheckView): Promise<void> {
+    await this.mutate((s) => {
+      const t = this.taskOf(s, taskId);
+      for (const c of commits) t.planChecks[c] = view;
+      for (const k of Object.keys(t.planChecks).slice(0, -MAX_PLAN_CHECKS)) delete t.planChecks[k];
+    });
+  }
+
+  /** Plan-Abgleich zu einem der Köpfe (der erste mit Eintrag gilt); `undefined`, wenn es keinen gibt */
+  async planCheckFor(taskId: Id, commits: readonly string[]): Promise<PlanCheckView | undefined> {
+    const own = (await this.load()).tasks[taskId];
+    for (const c of commits) {
+      const view = own?.planChecks[c];
+      if (view) return view;
+    }
+    return undefined;
   }
 
   /** Der Commit, der für die Aufgabe noch geprüft werden soll (für den Scheduler). */
@@ -858,7 +882,7 @@ export class ReviewAgent {
   // ---- Datei -----------------------------------------------------------------
 
   private taskOf(state: State, taskId: Id): ReviewTaskState {
-    return (state.tasks[taskId] ??= { reviewed: [], gated: [], gateRequests: 0, fixRounds: 0, fixed: [], addressed: [], retried: [] });
+    return (state.tasks[taskId] ??= { reviewed: [], gated: [], gateRequests: 0, fixRounds: 0, fixed: [], addressed: [], retried: [], planChecks: {} });
   }
 
   private load(): Promise<State> {

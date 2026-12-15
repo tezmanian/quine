@@ -459,6 +459,7 @@ describe("Zustand des Review-Agents (state.reviewAgent)", () => {
       fixed: [],
       addressed: [],
       retried: [],
+      planChecks: {},
       results: { [buildRunId]: { taskId, commit: "b".repeat(40), at: "2026-12-08T09:30:00.000Z", findings: [{ severity: "important", file: "a.ts", line: 3, reason: "Grund" }] } },
     });
     expect(unpack(r)).not.toContain("d".repeat(40));
