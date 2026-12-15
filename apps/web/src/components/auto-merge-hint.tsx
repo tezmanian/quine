@@ -34,6 +34,7 @@ export async function MainRedBanner({ alert }: { alert: MainRedAlert | undefined
     <div className="space-y-1 rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-900" role="alert" data-testid="main-red-banner">
       <p className="font-medium">{t("autoMerge.mainRedTitle", { number: alert.prNumber })}</p>
       <p>{t("autoMerge.mainRedBody")}</p>
+      {alert.rerunNote ? <p data-testid="main-red-rerun-note">{t("autoMerge.mainRedRerunNote", { note: alert.rerunNote })}</p> : null}
       <ul className="list-disc pl-5">
         {alert.runs.map((r, i) => (
           <li key={`${r.name}-${i}`}>{safeLink(r.url) ? <a href={safeLink(r.url)} target="_blank" rel="noreferrer" className="underline">{r.name}</a> : r.name}</li>
