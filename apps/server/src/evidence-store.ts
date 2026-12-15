@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { mkdir, readFile, readdir, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rename, rm, stat, unlink, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { EvidenceRecord, Id, Logger, StorageProvider } from "@quine/plugin-sdk";
 import { z } from "zod";
@@ -320,6 +320,11 @@ export class EvidenceStore {
           await unlink(temp).catch(() => undefined);
           throw error;
         }
+      } else {
+        // Schon vorhanden (gleicher Inhalt): Zeitstempel erneuern, damit die Schonfrist für diesen Upload neu beginnt und das
+        // Aufräumen eine alte, nie referenzierte Datei nicht vor dem folgenden add löscht
+        const now = this.deps.now();
+        await utimes(target, now, now);
       }
       return { name, sha256, bytes: bytes.length };
     });

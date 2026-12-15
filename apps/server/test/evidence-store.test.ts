@@ -251,6 +251,17 @@ describe("EvidenceStore: Serialisierung und Aufräumen", () => {
     expect(filesOf(c)).toEqual([second.sha256]);
   });
 
+  it("erneuter Upload einer alten, verwaisten Datei (gleicher Inhalt) erneuert die Schonfrist: das folgende add findet sie", async () => {
+    const c = await ctx({ orphanGraceMs: 60_000 });
+    const ref = await c.store.saveFile(c.projectId, Buffer.from("gleich"), { name: "a.log" });
+    age(c, ref.sha256, 120_000); // alt und nie referenziert
+    const again = await c.store.saveFile(c.projectId, Buffer.from("gleich"), { name: "a.log" });
+    expect(again.sha256).toBe(ref.sha256);
+    expect(await c.store.sweepProjectOrphans(c.projectId)).toBe(0);
+    const added = await c.store.add(c.projectId, runOf(again));
+    expect((await c.store.readFile(added.id))?.bytes.toString("utf8")).toBe("gleich");
+  });
+
   it("referenzierte Dateien werden nie aufgeräumt", async () => {
     const c = await ctx({ orphanGraceMs: 60_000 });
     const ref = await c.store.saveFile(c.projectId, Buffer.from("log"), { name: "a.log" });
