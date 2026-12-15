@@ -56,6 +56,7 @@ import { ReviewFeedbackIntake } from "./review-feedback.js";
 import { PluginsConfigStore } from "./plugins-config.js";
 import { PatchStore } from "./patch-store.js";
 import { ArtifactStore } from "./artifact-store.js";
+import { EvidenceStore } from "./evidence-store.js";
 import { PreviewReports } from "./preview-comment.js";
 import { RunHistory } from "./run-history.js";
 import { AgentStore, defaultAgent } from "./agents.js";
@@ -223,6 +224,8 @@ export interface Quine {
   patches: PatchStore;
   /** Artefakte je Lauf (`<dataDir>/runs/<runId>/artifacts/`) */
   artifacts: ArtifactStore;
+  /** Nachweise (Entscheidung 0043, Baustein A): Datensätze in `storage.evidence`, Dateien unter `<dataDir>/evidence/<projectId>/<sha256>` */
+  evidence: EvidenceStore;
   /** Benutzer, Sitzungen und Anmeldung; nur vorhanden, wenn mindestens ein auth-Plugin geladen ist (Entscheidung 0017) */
   auth?: AuthService;
   /** Persönliche API-Tokens für `/mcp` (Entscheidung 0032); nur mit auth-Plugin, Datei `<dataDir>/api-tokens.json` */
@@ -509,6 +512,15 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
       plugins: authPlugins.map((p) => p.manifest.name),
     });
   }
+  const screenshotsDef = REGISTRY.find((e) => e.key === "evidence.screenshots");
+  const evidence = new EvidenceStore({
+    storage,
+    dataDir: config.dataDir,
+    secrets: () => secretValues,
+    screenshotsEnabled: (projectId) => (screenshotsDef ? settings.resolve(screenshotsDef, projectId).value === true : false),
+    now,
+    log,
+  });
   bus.onAny((event) => {
     if (event.type === "run.event") history.append(event.runId, event.event, { seq: event.seq, at: event.at });
   });
@@ -750,6 +762,9 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   // Audit-Log aufräumen (`audit.retentionDays`): einmal kurz nach dem Start, dann alle 24 Stunden
   const auditRetention = new AuditRetention({ audit, settings, log });
   const runAuditRetention = (): void => void auditRetention.run().catch((error: unknown) => reportError(error, "audit-retention"));
+  // Nie referenzierte Nachweis-Uploads nach Schonfrist aufräumen: stündlich
+  const runEvidenceSweep = (): void => void evidence.sweepAll().catch((error: unknown) => reportError(error, "evidence-sweep"));
+  timers.push(setInterval(runEvidenceSweep, 3_600_000));
   timers.push(setTimeout(runAuditRetention, AUDIT_RETENTION_DELAY_MS), setInterval(runAuditRetention, AUDIT_RETENTION_INTERVAL_MS));
   timers.push(setTimeout(runRunRetention, RUN_RETENTION_DELAY_MS), setInterval(runRunRetention, RUN_RETENTION_INTERVAL_MS));
   for (const t of timers) t.unref();
@@ -1103,6 +1118,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     audit,
     patches,
     artifacts,
+    evidence,
     reviewAgent,
     reviewFollowUps,
     runUsage,

@@ -10,7 +10,7 @@ Die Quine baut aus Chat-Eingaben, Tickets und bestehender Software lauffähige P
 
 1. **Abo statt API-Key.** Agents laufen als offizielle, unveränderte CLIs (`claude`, `codex`, ACP-Agents) als Kindprozess. Die Factory speichert keine Zugangsdaten der Anbieter.
 2. **Alles Austauschbare ist ein Plugin.** Erweiterungspunkte und Interfaces stehen in `packages/plugin-sdk/src/index.ts`. Diese Datei wird ohne menschliche Freigabe nicht geändert.
-3. **Erst Nachweise, dann Code.** Analysen erzeugen `EvidenceRecord`s (Konfidenz, Abdeckung, Grenzen).
+3. **Erst Nachweise, dann Code.** Analysen erzeugen `EvidenceRecord`s (Konfidenz, Abdeckung, Grenzen). Der Server speichert sie im Evidence-Store (Abschnitt „Nachweise“), geschwärzt und mit Limits.
 4. **Clean Room als Standard.** Tiefe Analyse nur für eigene Software, je Projekt freigeschaltet.
 5. **Mensch an den Toren.** Plan-Freigabe (außer Autopilot) und Merge immer durch einen Menschen.
 6. **Nur der Server schreibt in die Datenbank.** Worker melden Ergebnisse über die API.
@@ -405,6 +405,21 @@ Quine baut sich selbst; nach Merges muss der Betreiber updaten (`deploy/update.s
 - Weichen Server und Worker im Stand ab, werden sie markiert; ältere Worker ohne Meldung gelten als „unbekannt“, nicht als abweichend.
 - Es gibt kein Update aus der Web-UI; der Hinweis zeigt nur die Befehle.
 
+## Nachweise (Evidence-Store, Entscheidung 0043, Baustein A)
+
+Nachweise halten fest, was Quine über ein Projekt festgestellt hat (Behauptung, Quelle, Konfidenz, Abdeckung, Grenzen), damit Pläne später darauf verweisen können (Baustein B). Das SDK bleibt unverändert (`evidence: Repo<EvidenceRecord>`); Art und Verweise stehen als versionierter JSON-Text in `source`.
+
+- **Arten:** `{ version: 1, kind, ref }` mit `snippet` (Datei, Zeilen von/bis, Commit, Ausschnitt, Herkunft, optional Lizenz), `run` (Lauf-ID, Phase, Ausschnitt, optional Datei), `test` (Befehl, Ergebnis grün/rot, Kurzfassung, optional Datei), `screenshot` (Dateiname, Hash, Größe, Seite) und `note` (freier Text eines Menschen). Alle Felder sind in der Länge begrenzt. Ein älterer oder fremder Text in `source` wird beim Lesen als Art `legacy` ausgegeben, nicht abgelehnt.
+- **Schreiben:** Nur der Server schreibt in die Datenbank. Menschen legen über die Web-API nur Notizen an (`POST /api/projects/:id/evidence`, Rolle member); Worker liefern alle Arten über `POST /worker/jobs/:id/evidence` (Sperr-Token im Header `X-Quine-Lock-Token`; das Projekt kommt aus dem Job, nie aus dem Body) und Dateien über `POST /worker/jobs/:id/evidence/files?kind=log|screenshot&name=…`.
+- **Keine Secrets:** Vor dem Speichern ersetzt der Server in allen Textfeldern und Log-Dateien bekannte Secrets (alle Kodierungen), Schlüsselblöcke und typische Token-Muster (wie `secrets.patterns`) durch `[geschwärzt]`; der Nachweis bleibt erhalten.
+- **Ausschnitte** sind höchstens 40 Zeilen lang; längere werden gekürzt.
+- **Dateien** (Logs als UTF-8-Text, Screenshots als PNG) liegen unter `<QUINE_DATA_DIR>/evidence/<projectId>/<sha256>`, höchstens 5 MB je Datei und 200 MB je Projekt (413 `evidence_too_large`); gleiche Inhalte zählen einmal, Prüfen und Schreiben laufen je Projekt nacheinander. Das Lesen prüft den Hash erneut. Download nur als Datei (`GET /api/evidence/:id/file`: `attachment`, `application/octet-stream`, `nosniff`, `CSP sandbox`).
+- **Screenshots** werden nicht automatisch geschwärzt und nur gespeichert, wenn die Projekteinstellung `evidence.screenshots` (Abschnitt „Sicherheit“, Standard **aus**) an ist; sonst 403 `screenshots_disabled`.
+- **Lesen und Löschen:** `GET /api/projects/:id/evidence?kind=&limit=` (viewer), `GET /api/evidence/:id` (viewer), `DELETE /api/evidence/:id` (Rolle admin, Recht `patch.delete`). Gelöschte Nachweise bleiben als Löschmarker (`deleted: true`, Inhalt und Datei sind weg), weil das SDK-`Repo` kein `delete` hat und zitierte Nachweise später als „gelöscht“ erscheinen sollen. Das Löschen des Projekts löscht Nachweise und Dateien: `EvidenceStore.removeProject` ist der Haken dafür; es gibt noch keinen Projekt-Löschweg (Vorschlag: `inbox/2026-12-14-evidence-repo-delete.md`).
+- **Serialisierung und Aufräumen:** Anlegen mit Dateiverweis, Löschen, Upload und Aufräumen laufen je Projekt hintereinander, damit ein gleichzeitiges Löschen keine Datei eines neuen Nachweises entfernt. Hochgeladene Dateien, auf die nie ein Nachweis verweist (z. B. weil das folgende Anlegen scheitert), räumt der Server nach einer Schonfrist von 1 Stunde auf: stündlich und bevor ein Upload wegen des Projektlimits abgelehnt wird; das Limit wird so wieder frei.
+- **Audit-Log:** Anlegen und Löschen (`evidence.create`, `evidence.file`, `evidence.delete`) nennen Art und ID, nie den Inhalt.
+- **Noch nicht:** Zitieren in Plänen (Baustein B), Analyzer-Lauf und Modus `clean-room`/`deep` (Baustein C), Craft-Anything-Import (Baustein D).
+
 ## Einstellungen in der Web-UI
 
 
@@ -649,7 +664,7 @@ Auf Hosts oder älteren Containern, auf denen `/tmp` ein tmpfs ohne `exec` ist, 
 
 ## Nicht im Scope von Phase 1
 
-Weitere Agents, GitLab, Jira/Linear, Craft-Anything-Analyzer, Evals, Rechte pro Projekt, Postgres. (Benutzer und Rollen: siehe „Benutzer, Anmeldung und Rollen“.) Evidence-Store und Craft-Anything-Analyzer (Phase-2-Rest): Entwurf in `docs/decisions/0043-evidence-store-und-analyzer.md`.
+Weitere Agents, GitLab, Jira/Linear, Craft-Anything-Analyzer, Evals, Rechte pro Projekt, Postgres. (Benutzer und Rollen: siehe „Benutzer, Anmeldung und Rollen“.) Evidence-Store und Craft-Anything-Analyzer (Phase-2-Rest): Entscheidung `docs/decisions/0043-evidence-store-und-analyzer.md`; Baustein A (Evidence-Store) ist umgesetzt, B bis D folgen.
 
 ## Abnahmetest Selbstreplikation (Phase 6)
 

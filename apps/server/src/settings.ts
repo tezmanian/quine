@@ -996,6 +996,16 @@ export const REGISTRY: readonly SettingDef[] = [
     section: "ci",
     messages: { bool: "conflicts.autoResolve muss true oder false sein" },
   }),
+  boolSetting({
+    key: "evidence.screenshots",
+    scope: "project",
+    default: false,
+    label: "Screenshots als Nachweis speichern",
+    description:
+      "An: Der Worker darf PNG-Screenshots als Nachweis im Datenordner des Servers ablegen (höchstens 5 MB je Datei, 200 MB je Projekt). Screenshots werden nicht automatisch geschwärzt und können Geheimnisse zeigen, die Quine nicht kennt. Aus (Standard): Screenshots werden abgelehnt; Text-Nachweise werden immer geschwärzt.",
+    section: "security",
+    messages: { bool: "evidence.screenshots muss true oder false sein" },
+  }),
   choiceSetting({
     key: "secrets.patterns",
     scope: "project",
