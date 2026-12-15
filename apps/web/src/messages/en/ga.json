@@ -36,6 +36,23 @@
         "same": "unchanged",
         "added": "added",
         "removed": "removed"
+      },
+      "evidence": {
+        "title": "Cited evidence",
+        "confidence": "Confidence {percent}%",
+        "download": "Download file",
+        "deleted": "deleted",
+        "unknown": "unknown",
+        "deletedHint": "The evidence was deleted; content and file are no longer available.",
+        "limits": "Limits: {limits}",
+        "kind": {
+          "snippet": "Snippet",
+          "run": "Run",
+          "test": "Test",
+          "screenshot": "Screenshot",
+          "note": "Note",
+          "legacy": "Legacy"
+        }
       }
     },
     "controls": {

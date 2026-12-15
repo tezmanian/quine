@@ -30,7 +30,7 @@ import { Tabs } from "@/components/tabs";
 import { ChangesTab } from "@/components/changes-tab";
 import { TaskDurations } from "@/components/task-durations";
 import { buildStageTimeline, setupWindow } from "@/lib/task-durations";
-import { getChanges, getClarification, getFollowUp, getPlanReview, getProject, getProjectAgents, getRunHistory, getRunReview, getSettings, getTask, getUserNames, listPlans, listRuns, listTasks } from "@/lib/api";
+import { getChanges, getClarification, getFollowUp, getPlanEvidence, getPlanReview, getProject, getProjectAgents, getRunHistory, getRunReview, getSettings, getTask, getUserNames, listPlans, listRuns, listTasks } from "@/lib/api";
 import { AutoMergeHint, StaleHint } from "@/components/auto-merge-hint";
 import { QualityScorecard } from "@/components/quality-scorecard";
 import { WaitReasonHint } from "@/components/wait-reason-hint";
@@ -92,6 +92,9 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
   const followUp = await getFollowUp(id).catch(() => undefined);
   const lastPlan = plans.at(-1);
   const planReview = lastPlan ? await getPlanReview(lastPlan.id).catch(() => undefined) : undefined;
+
+  // Zitierte Nachweise (Entscheidung 0043 B) aller Pläne; ein Fehler hier darf die Seite nicht verhindern
+  const evidence = await getPlanEvidence(task.projectId, plans.flatMap((p) => p.evidenceIds ?? [])).catch(() => ({}));
 
   const ref = taskRef(task);
   const steps = buildSteps({ status: task.status, sourceKind: task.source.kind, runs, plans }, t);
@@ -245,13 +248,13 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
             </p>
           )}
           {task.split && <SplitProgressPanel split={task.split} t={t} />}
-          {current ? <PlanCard taskId={id} plan={current} previous={previousPlan(plans, plans.length - 1)} review={planReview} number={plans.length} createdAt={times.get(current.id)} status={task.status} sourceKind={task.source.kind} pendingSplit={task.pendingSplit} /> : <p className="text-sm text-muted-foreground">{t("task.noPlan")}</p>}
+          {current ? <PlanCard taskId={id} plan={current} previous={previousPlan(plans, plans.length - 1)} review={planReview} number={plans.length} createdAt={times.get(current.id)} status={task.status} sourceKind={task.source.kind} pendingSplit={task.pendingSplit} evidence={evidence} /> : <p className="text-sm text-muted-foreground">{t("task.noPlan")}</p>}
           <TaskOwners areas={task.owners} />
           {older.length > 0 && (
             <section className="space-y-2" aria-label={t("task.olderPlans")}>
               <h2 className="text-sm font-semibold">{t("task.olderPlans")}</h2>
               {older.map((plan, i) => (
-                <OlderPlan key={plan.id} plan={plan} number={i + 1} createdAt={times.get(plan.id)} names={names} previous={previousPlan(plans, i)} />
+                <OlderPlan key={plan.id} plan={plan} number={i + 1} createdAt={times.get(plan.id)} names={names} previous={previousPlan(plans, i)} evidence={evidence} />
               ))}
             </section>
           )}
