@@ -1,0 +1,36 @@
+{
+  "name": "@quine/plugin-chat-teams",
+  "version": "0.1.0",
+  "extensionPoint": "trigger",
+  "displayName": "Chat: Microsoft Teams",
+  "description": "Aufgaben aus Microsoft Teams über das Bot Framework (Entscheidung 0042, Baustein D). Teilstand: Übersetzung, Token-Prüfung und Antworten; der Eingang braucht eine öffentliche Adresse oder ein Relay und ist noch nicht gebaut (inbox/2026-12-15-chat-teams-oeffentliche-adresse.md)",
+  "permissions": {
+    "network": [
+      "login.botframework.com",
+      "login.microsoftonline.com",
+      "smba.trafficmanager.net"
+    ],
+    "secrets": [
+      "TEAMS_APP_ID",
+      "TEAMS_APP_PASSWORD"
+    ]
+  },
+  "configSchema": {
+    "type": "object",
+    "properties": {
+      "tenantId": {
+        "type": "string",
+        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})?$",
+        "default": "",
+        "description": "Mandant (Verzeichnis-ID) von Microsoft Entra, dessen Nachrichten gelten. Leer: das Plugin verwirft alle Aktivitäten (fail closed)."
+      },
+      "notifyConversationRef": {
+        "type": "string",
+        "pattern": "^([A-Za-z0-9:_@.;=-]{1,200})?$",
+        "default": "",
+        "description": "Konversations-ID, an die Benachrichtigungen (Notifier) gehen. Leer: keine allgemeinen Benachrichtigungen. Gesendet wird erst, nachdem aus dieser Konversation eine Aktivität eingegangen ist (die Adresse des Connectors kommt aus der Aktivität)."
+      }
+    },
+    "additionalProperties": false
+  }
+}
