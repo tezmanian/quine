@@ -781,6 +781,51 @@ describe("getCommitChecks", () => {
   });
 });
 
+describe("getCheckAnnotations", () => {
+  const ann = (level: string, over: Record<string, unknown> = {}) => ({ annotation_level: level, title: "e2e/smoke.spec.ts:234 › Worker: Panel", message: "boom", path: "e2e/smoke.spec.ts", ...over });
+
+  it("liefert nur Fehler-Annotations", async () => {
+    server.use(http.get(`${API}/check-runs/5/annotations`, () => HttpResponse.json([ann("failure"), ann("warning"), ann("notice"), ann("error", { title: null, path: "" })])));
+    const list = await provider().getCheckAnnotations!(REPO, "5");
+    expect(list).toEqual([
+      { title: "e2e/smoke.spec.ts:234 › Worker: Panel", message: "boom", path: "e2e/smoke.spec.ts", level: "failure" },
+      { message: "boom", level: "error" },
+    ]);
+  });
+
+  it("liest mehrere Seiten", async () => {
+    const pages: string[] = [];
+    server.use(
+      http.get(`${API}/check-runs/5/annotations`, ({ request }) => {
+        const page = new URL(request.url).searchParams.get("page") ?? "";
+        pages.push(page);
+        return HttpResponse.json(page === "1" ? Array.from({ length: 100 }, () => ann("failure")) : [ann("failure")]);
+      }),
+    );
+    expect(await provider().getCheckAnnotations!(REPO, "5")).toHaveLength(101);
+    expect(pages).toEqual(["1", "2"]);
+  });
+
+  it.each([403, 404])("Status %i wirft einen ScmError", async (status) => {
+    server.use(http.get(`${API}/check-runs/5/annotations`, () => HttpResponse.json({ message: "nein" }, { status })));
+    const error = (await provider().getCheckAnnotations!(REPO, "5").catch((e: unknown) => e)) as ScmError;
+    expect(error).toBeInstanceOf(ScmError);
+    expect(error.status).toBe(status);
+  });
+
+  it("bereinigt Token-Muster (Beispiel erst zur Laufzeit zusammengesetzt)", async () => {
+    const fake = ["gh", "p_", "A".repeat(24)].join("");
+    server.use(http.get(`${API}/check-runs/5/annotations`, () => HttpResponse.json([ann("failure", { title: `t ${fake}`, message: `m ${fake} ${TOKEN}` })])));
+    const text = JSON.stringify(await provider().getCheckAnnotations!(REPO, "5"));
+    expect(text).not.toContain(fake);
+    expect(text).not.toContain(TOKEN);
+  });
+
+  it("lehnt eine ungültige ID ab", async () => {
+    await expect(provider().getCheckAnnotations!(REPO, "../x")).rejects.toBeInstanceOf(ScmError);
+  });
+});
+
 describe("getBranchHead", () => {
   it("ohne Branch: Standard-Branch aus dem Repo, dann dessen Kopf", async () => {
     server.use(

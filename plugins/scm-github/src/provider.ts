@@ -399,6 +399,37 @@ export class GithubProvider implements ScmProvider {
   }
 
   /**
+   * Annotations eines Check-Runs, nur Fehler (`failure`/`error`), höchstens MAX_PAGES Seiten zu 100 (Zusatzmethode ohne SDK-Eintrag:
+   * Vorschlag in inbox/2026-12-15-check-annotations.md). vitest und Playwright schreiben `::error title=…`; der Titel nennt den Test.
+   * Texte sind von Token-Mustern bereinigt. Fehler (403 bei fein granulierten Tokens ohne Recht „Checks“, 404) werfen; der Server
+   * fällt dann auf den Namen des Laufs zurück.
+   */
+  async getCheckAnnotations(repoUrl: string, checkId: string): Promise<{ title?: string; message: string; path?: string; level: string }[]> {
+    const ref = parseRepoUrl(repoUrl);
+    if (!/^\d{1,20}$/.test(checkId)) throw new ScmError("GitHub: ungültige ID des CI-Laufs");
+    const token = await this.token();
+    const clean = (text: string): string => scrub(text, token).replace(/\bgh[pousr]_[A-Za-z0-9_]{16,}|\bgithub_pat_[A-Za-z0-9_]{16,}/g, "[Token entfernt]");
+    return this.call("Annotations des CI-Laufs abfragen", async (octokit, signal) => {
+      const out: { title?: string; message: string; path?: string; level: string }[] = [];
+      for (let page = 1; page <= MAX_PAGES; page++) {
+        const res = await octokit.rest.checks.listAnnotations({ ...ref, check_run_id: Number(checkId), per_page: 100, page, request: { signal } });
+        for (const a of res.data) {
+          const level = a.annotation_level ?? "";
+          if (level !== "failure" && level !== "error") continue;
+          out.push({
+            ...(typeof a.title === "string" && a.title !== "" ? { title: clean(a.title) } : {}),
+            message: clean(a.message ?? ""),
+            ...(typeof a.path === "string" && a.path !== "" ? { path: clean(a.path) } : {}),
+            level,
+          });
+        }
+        if (res.data.length < 100) break;
+      }
+      return out;
+    });
+  }
+
+  /**
    * Kopf-Commit eines Branches; ohne `branch` der Standard-Branch des Repos (Zusatzmethode ohne SDK-Eintrag, der Server ruft sie per
    * Duck-Typing auf: Vorschlag in inbox/2026-12-10-ci-wackler-main-kopf.md). Ein unbekannter Branch oder ein Fehler der API wirft.
    */
