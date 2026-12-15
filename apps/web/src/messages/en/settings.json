@@ -49,6 +49,14 @@
       "label": "Check command",
       "description": "Shell command, e.g. pnpm install --frozen-lockfile && pnpm -r typecheck && pnpm -r test. Required for \"Worker enforces checks\"; if empty, the run behaves like \"Agent checks itself\". Runs only in the sandbox, without credentials. Only users who may change project settings can set it."
     },
+    "build_planCheck": {
+      "label": "Plan check before the push",
+      "description": "Off (default): behaves as before. On: after the build the agent writes a list that shows every step and every test of the approved plan as done or deliberately skipped with a reason. The worker checks the list (each item exactly once, skips only with a reason, named files are part of the diff). If there are gaps, the agent gets exactly one more pass; afterwards the push happens in any case and remaining gaps appear in the pull request text (section “Plan check”). The review agent gets the list and double-checks the items reported as done. Applies only to the first build, not to fixes, CI repair, conflict runs and check tasks. With gaps it costs one additional agent run.",
+      "options": {
+        "off": "Off",
+        "on": "On"
+      }
+    },
     "checks_maxRounds": {
       "label": "Fix rounds on a red check",
       "description": "How often the agent may fix a red check before the run fails. 0: fail immediately, no fix round."

@@ -917,11 +917,14 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   // CI-Dateien (Entscheidung 0045): `ci.allowChanges` je Projekt, Standard aus; ein unbekannter Wert gilt als aus
   const ciAllowDef = REGISTRY.find((e): e is ChoiceSettingDef => e.key === "ci.allowChanges" && e.type === "choice");
   const ciAllowChanges = (projectId: string): "off" | "on" => (ciAllowDef && settings.resolve(ciAllowDef, projectId).value === "on" ? "on" : "off");
+  // Plan-Abgleich vor dem Push: `build.planCheck` je Projekt, Standard aus
+  const planCheckDef = REGISTRY.find((e): e is ChoiceSettingDef => e.key === "build.planCheck" && e.type === "choice");
+  const planCheck = (projectId: string): boolean => (planCheckDef ? settings.resolve(planCheckDef, projectId).value === "on" : false);
   const ciHold = new CiHoldReports({ trackers, log });
   const checkOutcome = new CheckOutcomeReports({ trackers, log });
   const evidencePlannerDef = REGISTRY.find((e) => e.key === "evidence.planner");
   const evidencePlanner = (projectId: string): boolean => (evidencePlannerDef ? settings.resolve(evidencePlannerDef, projectId).value === true : false);
-  const worker = new WorkerService({ analyzer, evidence, evidencePlanner, ciAllowChanges, ciHold, checkOutcome, planOutcomes, splits: taskSplits, owners, uow, branchNames, ticketKinds, scheduler, planReviews, planVariants, learning, clarifications, runUsage, paused: isPaused, systemPaused: () => systemPause.isPaused(), outsideHours, allowedWorkers, taskPaused: (id) => taskPauses.isPaused(id), workflow, config, pullRequests, history, patches, artifacts, preview: previewReports, quality, ci, fixes: conflicts, decisions, agentOptions, runAgents, overrides: runOverrides, projectSkills, mcp, repos, prGroups, mcpRuns, review: reviewAgent, now, log });
+  const worker = new WorkerService({ analyzer, evidence, evidencePlanner, ciAllowChanges, planCheck, ciHold, checkOutcome, planOutcomes, splits: taskSplits, owners, uow, branchNames, ticketKinds, scheduler, planReviews, planVariants, learning, clarifications, runUsage, paused: isPaused, systemPaused: () => systemPause.isPaused(), outsideHours, allowedWorkers, taskPaused: (id) => taskPauses.isPaused(id), workflow, config, pullRequests, history, patches, artifacts, preview: previewReports, quality, ci, fixes: conflicts, decisions, agentOptions, runAgents, overrides: runOverrides, projectSkills, mcp, repos, prGroups, mcpRuns, review: reviewAgent, now, log });
   pullRequests.setWorker(worker);
   const ignoreLog = new DependencyIgnoreLog({ dataDir: config.dataDir, log });
   const tasks = new TaskService({ onArchived: (taskId) => quality.forgetTask(taskId), uow, workflow, worker, planReviews, splits: taskSplits, scm, trackers, log, now, ignoreLog, pauses: taskPauses, archive: taskArchive, learning: learningEvents, stats: reviewStats, runOverrides, overrideAgentRole: (projectId, agentId) => agents.effectiveCached(projectId).find((a) => a.id === agentId && a.enabled)?.role, autoTriage: options.autoTriage ?? true });

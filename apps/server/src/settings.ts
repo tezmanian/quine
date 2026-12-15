@@ -733,6 +733,18 @@ export const REGISTRY: readonly SettingDef[] = [
     section: "checks",
     messages: { string: "checks.command muss ein Text sein", max: "checks.command darf höchstens 1000 Zeichen lang sein" },
   }),
+  choiceSetting({
+    key: "build.planCheck",
+    scope: "project",
+    options: ["off", "on"],
+    optionLabels: { off: "Aus", on: "An" },
+    default: "off",
+    label: "Plan-Abgleich vor dem Push",
+    description:
+      "Aus (Standard): Verhalten wie bisher. An: Nach dem Bau schreibt der Agent eine Liste, die jeden Planschritt und jeden Test des freigegebenen Plans als erledigt oder begründet ausgelassen aufführt. Der Worker prüft die Liste (jeder Punkt genau einmal, Auslassungen nur mit Begründung, genannte Dateien liegen im Diff). Bei Lücken bekommt der Agent genau einen weiteren Durchgang; danach wird in jedem Fall gepusht, bleibende Lücken stehen im Pull-Request-Text (Abschnitt „Plan-Abgleich“). Der Review-Agent bekommt die Liste und prüft die als erledigt gemeldeten Punkte gezielt nach. Gilt nur für den ersten Bau, nicht für Nachbesserung, CI-Reparatur, Konfliktlauf und Prüfaufgaben. Kostet bei Lücken einen zusätzlichen Agent-Lauf.",
+    section: "checks",
+    messages: { choice: "build.planCheck muss off oder on sein" },
+  }),
   intSetting({
     key: "checks.maxRounds",
     scope: "project",

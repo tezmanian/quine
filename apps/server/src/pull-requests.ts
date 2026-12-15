@@ -13,6 +13,7 @@ import type { ServerConfig } from "./config.js";
 import { ApiError } from "./errors.js";
 import { plainName } from "./quine-commands.js";
 import { ciHeldSection, type CiProposalInput } from "./ci-hold.js";
+import { planCheckSection, type PlanCheckView } from "./plan-check.js";
 import { neutralize, withMarker } from "./ticket-comment.js";
 import type { UnitOfWork } from "./unit.js";
 import { linkKey, orderMembers, type GroupEntry, type GroupMember, type PrGroupStore } from "./pr-groups.js";
@@ -112,7 +113,7 @@ export function pullRequestTitle(taskTitle: string): string {
 }
 
 /** Text des Pull Requests (Entscheidung 0011, Punkt 2): Ziel, Plan, geänderte Dateien, Zusammenfassung des Agents, Hinweis. */
-export function pullRequestBody(input: { task: Task; plan: Plan | undefined; files: readonly string[]; summary: string | undefined; warnings?: readonly string[]; ciProposal?: CiProposalInput }): string {
+export function pullRequestBody(input: { task: Task; plan: Plan | undefined; files: readonly string[]; summary: string | undefined; warnings?: readonly string[]; ciProposal?: CiProposalInput; planCheck?: PlanCheckView }): string {
   const { task, plan, files, summary } = input;
   const warnings = (input.warnings ?? []).map((w) => neutralize(w.replace(/\s+/g, " ").trim()).slice(0, 300)).filter((w) => w !== "").slice(0, 20);
   const parts: string[] = ["## Ziel", "", task.title];
@@ -130,6 +131,8 @@ export function pullRequestBody(input: { task: Task; plan: Plan | undefined; fil
   if (warnings.length > 0) parts.push("", "## Hinweise zur Secret-Prüfung", "", ...warnings.map((w) => `- ${w}`));
   // Zurückgehaltene CI-Dateien (Entscheidung 0045): Vorschlag als Diff im Zaun-Block
   if (input.ciProposal) parts.push("", ciHeldSection(input.ciProposal));
+  // Plan-Abgleich (`build.planCheck`): Liste des Agenten, bereits entschärft und gekürzt
+  if (input.planCheck) parts.push("", planCheckSection(input.planCheck));
   if (summary !== undefined && summary.trim() !== "") parts.push("", "## Zusammenfassung des Agents", "", summary.trim());
   parts.push("", "---", `Erstellt von Quine, Aufgabe ${task.id}`);
   return parts.join("\n");
@@ -219,6 +222,8 @@ export class PullRequests {
     warnings?: readonly string[];
     /** Zurückgehaltene CI-Dateien (Entscheidung 0045): Vorschlag im Text des neuen PR bzw. als Kommentar am vorhandenen */
     ciProposal?: CiProposalInput;
+    /** Plan-Abgleich (`build.planCheck`, entschärft): Abschnitt im Text des neuen PR bzw. Kommentar am vorhandenen */
+    planCheck?: PlanCheckView;
     /** PR eines weiteren Repos der Gruppe (Baustein B): Repo-URL, SCM-Plugin und Basis dieses Repos statt der des Projekts */
     repo?: { repoId: string; repoUrl: string; scmPlugin: string; base: string };
     /** Der Lauf war eine Nachbesserung auf dem PR-Branch (Entscheidung 0022: rote CI, 0027: Konflikt) */
@@ -236,6 +241,7 @@ export class PullRequests {
         if (existing?.state === "open") {
           // Zurückgehaltene CI-Dateien (Entscheidung 0045): Der Vorschlag steht in einem eigenen Kommentar am vorhandenen PR
           if (input.ciProposal) await entry.scm.comment(project.repoUrl, existing.number, withMarker(ciHeldSection(input.ciProposal), "ci-held", task.id)).catch(() => undefined);
+          if (input.planCheck) await entry.scm.comment(project.repoUrl, existing.number, withMarker(planCheckSection(input.planCheck), "plan-check", task.id)).catch(() => undefined);
           // Die Zusammenfassung schrieb ein Agent, der fremden Text gelesen hat: entschärft und mit Markierung.
           if (input.repair?.kind === "conflict") {
             const text = `Konflikt mit ${neutralize(base).slice(0, 100)} gelöst (Merge-Commit ${push.commit.slice(0, 12)}, Versuch ${input.repair.attempt}).${input.summary ? `\n\n${neutralize(input.summary.trim())}` : ""}`;
@@ -266,7 +272,7 @@ export class PullRequests {
         branch: push.branch,
         base,
         title: pullRequestTitle(task.title),
-        body: pullRequestBody({ task, plan: input.plan, files: input.files, summary: input.summary, warnings: input.warnings ?? [], ...(input.ciProposal ? { ciProposal: input.ciProposal } : {}) }),
+        body: pullRequestBody({ task, plan: input.plan, files: input.files, summary: input.summary, warnings: input.warnings ?? [], ...(input.ciProposal ? { ciProposal: input.ciProposal } : {}), ...(input.planCheck ? { planCheck: input.planCheck } : {}) }),
       });
       return { number: pr.number, url: pr.url };
     } catch (error) {
@@ -288,6 +294,8 @@ export class PullRequests {
     pushes: readonly { repoId: string; branch: string; commit: string; files: readonly string[]; warnings: readonly string[] }[];
     repos: readonly { id: string; main: boolean; repoUrl: string; scmPlugin: string; base: string; mergeOrder: number }[];
     summary: string | undefined;
+    /** Plan-Abgleich: steht nur im PR des Haupt-Repos */
+    planCheck?: PlanCheckView;
     repair?: Parameters<PullRequests["openFor"]>[0]["repair"];
   }): Promise<PullRequestRef> {
     const groups = this.deps.prGroups;
@@ -310,6 +318,7 @@ export class PullRequests {
         warnings: push.warnings,
         summary: input.summary,
         repo: { repoId: repo.id, repoUrl: repo.repoUrl, scmPlugin: repo.scmPlugin, base: repo.base },
+        ...(input.planCheck && repo.main ? { planCheck: input.planCheck } : {}),
         ...(input.repair ? { repair: input.repair } : {}),
       });
       await groups.upsertMember(task, { repoId: repo.id, repoUrl: repo.repoUrl, scmPlugin: repo.scmPlugin, base: repo.base, number: pr.number, url: pr.url, branch: push.branch, headSha: push.commit, mergeOrder: repo.mergeOrder, main: repo.main });
