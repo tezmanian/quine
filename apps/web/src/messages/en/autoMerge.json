@@ -4,6 +4,7 @@
     "pending": "Not (yet) merged automatically:",
     "mainRedTitle": "main is red after auto-merge of #{number}",
     "mainRedBody": "Quine has paused the project and merges nothing more until you resume it. There is no automatic revert. Failed runs:",
+    "mainRedRerunNote": "Automatic restart of the red runs (merge.rerunOnRed): {note}",
     "blocker": {
       "paused": "The project is paused.",
       "unsupported": "The SCM plugin cannot merge.",

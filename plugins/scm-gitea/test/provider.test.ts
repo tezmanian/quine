@@ -379,9 +379,14 @@ describe("rerunCommitChecks", () => {
       http.get(`${R}/actions/runs`, withRecord(() => HttpResponse.json({ workflow_runs: [{ id: 5, status: "completed", conclusion: "failure" }, { id: 6, status: "completed", conclusion: "success" }, { id: 7, status: "in_progress" }] }))),
       http.post(`${R}/actions/runs/5/rerun`, withRecord(() => new HttpResponse(null, { status: 204 }))),
     );
-    await provider().rerunCommitChecks(REPO, "def456");
+    await expect(provider().rerunCommitChecks(REPO, "def456")).resolves.toBe(1);
     expect(seen[0]?.url).toContain("def456");
     expect(seen.filter((x) => x.url.endsWith("/rerun")).map((x) => x.url)).toEqual([`${R}/actions/runs/5/rerun`]);
+  });
+
+  it("ohne fehlgeschlagenen Lauf: Rückgabe 0", async () => {
+    server.use(http.get(`${R}/actions/runs`, () => HttpResponse.json({ workflow_runs: [{ id: 6, status: "completed", conclusion: "success" }] })));
+    await expect(provider().rerunCommitChecks(REPO, "def456")).resolves.toBe(0);
   });
 
   it("Instanz ohne Neustart-Schnittstelle gibt eine klare Meldung", async () => {

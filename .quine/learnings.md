@@ -71,3 +71,26 @@ In event/retry flows, propagate errors to the caller, mark an event handled only
 - Belege: E153, E175
 
 If a ticket asks for a decision first (new docs/decisions entry), plan only the draft decision (status 'Entwurf, wartet auf Freigabe durch den Betreiber', style of 0040-0042) and do not plan or build the implementation.
+
+### redact-before-persist
+- Rollen: implementer, reviewer
+- Seit: 2026-12-15
+- Belege: E201, E221, E222
+
+Redact secrets and token patterns (redactDeep, redactTokenPatterns) on the full text before clipping, and on every plugin/error text that reaches comments, alerts, storage or UI; test with a token-bearing string.
+
+### plugin-contract-fidelity
+- Rollen: implementer, reviewer
+- Pfad: plugins/tracker-*/**
+- Seit: 2026-12-15
+- Belege: E207, E211, E212, E213
+
+Tracker plugin providers must pass through server-allowed labels (allowedLabels, e.g. quine:vorschlag) and use the real external API field names; test through the server wiring (auditedTrackerExtensions), not only with mocks that echo the code.
+
+### complete-outcome-matrix
+- Rollen: implementer, reviewer
+- Pfad: apps/server/src/worker-service.ts
+- Seit: 2026-12-15
+- Belege: E194, E196, E195
+
+When changing job completion handling, enumerate all combinations (job kind, push or not, PR exists or not, fix outcome, proposal) and give each a defined end state with a test via complete, so no task stays stuck or fails wrongly.
