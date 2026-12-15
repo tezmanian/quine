@@ -29,6 +29,7 @@ const render = async (el: unknown): Promise<string> => {
 describe("Herkunftsmarke an der Aufgabe", () => {
   it("Text: Dienst und Kanal bzw. Direktnachricht; ohne Herkunft nichts", () => {
     expect(chatOriginText({ service: "telegram", channel: "telegram:-1001", direct: false }, t)).toBe("aus dem Chat: telegram · -1001");
+    expect(chatOriginText({ service: "telegram", channel: "-1001", direct: false }, t)).toBe("aus dem Chat: telegram · -1001");
     expect(chatOriginText({ service: "telegram", direct: true }, t)).toContain("Direktnachricht");
     expect(chatOriginText(undefined, t)).toBeUndefined();
   });

@@ -5,9 +5,11 @@ import type { ChatOrigin } from "@/lib/types";
 /** Text der Marke „aus dem Chat“ (Entscheidung 0042, Baustein F); ohne Herkunft `undefined`. */
 export function chatOriginText(origin: ChatOrigin | undefined, t: TFunction): string | undefined {
   if (!origin) return undefined;
-  return origin.direct || origin.channel === undefined
-    ? t("chatOrigin.direct", { service: origin.service })
-    : t("chatOrigin.channel", { service: origin.service, channel: origin.channel.slice(origin.service.length + 1) });
+  if (origin.direct || origin.channel === undefined) return t("chatOrigin.direct", { service: origin.service });
+  // Der Server liefert die Kennung roh ("-1001"); ein Präfix "<dienst>:" wird nur entfernt, wenn es da ist.
+  const prefix = `${origin.service}:`;
+  const channel = origin.channel.startsWith(prefix) ? origin.channel.slice(prefix.length) : origin.channel;
+  return t("chatOrigin.channel", { service: origin.service, channel });
 }
 
 /** Marke an der Aufgabe: aus welchem Chat (Dienst, Kanal) oder per Direktnachricht; nie Nutzer oder Text. */
