@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { AgentEvent, AgentTask, Workspace } from "@quine/plugin-sdk";
-import { cloneOf, createStack, fakeSandbox, git, waitFor, type Stack } from "./stack.js";
+import { cloneOf, createStack, fakeSandbox, fakeScm, git, tempDir, waitFor, type Stack } from "./stack.js";
 
 const PLAN = JSON.stringify({ summary: "Plan", steps: ["Funktion bauen", "Doku anpassen"], files: [], tests: ["Test für die Funktion"], risks: [] });
 
@@ -22,6 +22,8 @@ const write = (dir: string, rel: string, content: string): void => {
 interface Script {
   /** je Build-Lauf (0 = erster, 1 = zweiter Durchgang): Dateien schreiben */
   pass: (n: number, dir: string, task: AgentTask) => void;
+  /** Lauf n meldet `ok: false` */
+  fail?: (n: number) => boolean;
 }
 
 /** Fake-Agent: Plan-Lauf schreibt den Plan; jeder Build-Lauf ruft `pass` mit seiner Nummer auf und merkt sich den Prompt */
@@ -37,8 +39,9 @@ function agentOf(script: Script, prompts: string[], order: string[] = []): { scr
       fakeSandbox().planFile = undefined; // sonst liefert die Fake-Sandbox den Plan für jedes `cat`
       prompts.push(task.prompt);
       order.push("agent");
-      script.pass(n++, cloneOf(ws), task);
-      yield { type: "done", ok: true, summary: "Umgesetzt" };
+      const nr = n++;
+      script.pass(nr, cloneOf(ws), task);
+      yield script.fail?.(nr) === true ? { type: "done", ok: false, summary: "Abbruch" } : { type: "done", ok: true, summary: "Umgesetzt" };
     },
   };
 }
@@ -166,6 +169,44 @@ describe("Job: Plan-Abgleich vor dem Push (build.planCheck)", () => {
     const t = await run(s, { "build.planCheck": "on", "checks.mode": "enforce", "checks.command": "true" });
     expect(t.status).toBe("in-review");
     expect(order).toEqual(["agent", "agent", "check"]);
+  });
+
+  it("an, zweiter Durchgang scheitert (ok=false): Lauf gemeldet als gescheitert, kein Push mit halbem Stand", async () => {
+    const prompts: string[] = [];
+    const s = await createStack({ agent: agentOf({ pass: (n, dir) => { writeCode(dir); if (n === 1) write(dir, "src/halb.ts", "halb\n"); }, fail: (n) => n === 1 }, prompts) });
+    const p = await s.project({ automation: "autopilot" });
+    expect((await s.api("PATCH", `/api/projects/${p.id}/settings`, { "build.planCheck": "on" })).status).toBe(200);
+    await s.task(p.id, { title: "Bauen" });
+    await s.start();
+    await waitFor(() => s.calls("/fail").length > 0 || undefined, 15_000, "Fehlschlag gemeldet");
+    expect(prompts.length).toBeGreaterThanOrEqual(2);
+    expect(prompts[1]).toContain("PLAN-GAPS");
+    expect((s.calls("/fail")[0]?.body as { error: string }).error).toBe("Abbruch");
+    expect(s.calls("/complete").some((c) => (c.body as { result?: Reported }).result?.push !== undefined)).toBe(false);
+    expect(git(s.remote, "branch", "--list", "quine/*").trim()).toBe("");
+  });
+
+  it("an: ein späterer Konfliktlauf bekommt weder Anweisung noch Ergebnisfeld", async () => {
+    const prompts: string[] = [];
+    const s = await createStack({ scmChecks: true, agent: agentOf({ pass: (n, dir) => { if (n === 0) { writeCode(dir); writeList(dir, FULL); } } }, prompts) });
+    const t = await run(s, { "build.planCheck": "on" });
+    expect(t.status).toBe("in-review");
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toContain("plan-check.json");
+    const headSha = git(s.remote, "rev-parse", `refs/heads/quine/${t.id}`).trim();
+    const seed = join(tempDir("quine-plancheck-seed-"), "seed");
+    git(".", "clone", "--quiet", s.remote, seed);
+    write(seed, "haupt.txt", "haupt\n");
+    git(seed, "add", ".");
+    git(seed, "commit", "--quiet", "-m", "Haupt");
+    git(seed, "push", "--quiet", "origin", "main");
+    fakeScm().checks = { 1: { headSha, runs: [] } };
+    fakeScm().mergeable = { 1: false };
+    await s.quine.pullRequests.pollOnce();
+    await waitFor(() => s.calls("/complete").length >= 3 || undefined, 20_000, "Konfliktlauf");
+    for (const p of prompts.slice(1)) expect(p).not.toContain("plan-check.json");
+    expect(prompts.length).toBeLessThanOrEqual(2);
+    expect((s.calls("/complete").at(-1)?.body as { result: Reported }).result.planCheck).toBeUndefined();
   });
 
   it("aus (Standard): Prompt und Ablauf unverändert, kein Ergebnisfeld, kein Abschnitt", async () => {

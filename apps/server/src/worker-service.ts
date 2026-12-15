@@ -827,6 +827,8 @@ export class WorkerService {
     const branch = p.phase === "build" || p.phase === "review" ? await this.branchOf(tx, task, project) : undefined;
     const evidence = p.phase === "plan" && this.deps.evidence && this.deps.evidencePlanner?.(project.id) === true ? await this.evidenceFor(tx, task.id, project.id) : [];
     const baselineNeeded = p.phase === "build" && this.deps.quality ? await this.deps.quality.baselineNeeded(project.id) : false;
+    // Prüfaufgaben (planOutcome "check") bleiben vom Plan-Abgleich unberührt
+    const checkBuild = p.phase === "build" && !p.fix && (await this.isCheckPlan(task.id, claimPlans));
     return { kind: "claimed", result: {
         job,
         run: running,
@@ -839,7 +841,7 @@ export class WorkerService {
         learning: { mode: this.deps.learning?.mode(project.id) ?? "off" },
         owners: { mode: this.deps.owners?.mode(project.id) ?? "off" },
         ci: { allowChanges: this.ciAllowChanges(project.id) },
-        ...(p.phase === "build" && !p.fix && this.deps.planCheck?.(project.id) === true ? { planCheck: { enabled: true as const } } : {}),
+        ...(p.phase === "build" && !p.fix && !checkBuild && this.deps.planCheck?.(project.id) === true ? { planCheck: { enabled: true as const } } : {}),
         acceptsMergedClean: true,
         ...(branch ? { branch } : {}),
         ...(learner ? { learner } : {}),
@@ -847,7 +849,7 @@ export class WorkerService {
         ...(evidence.length > 0 ? { evidence } : {}),
         ...(answerer ? { answerer } : {}),
         ...(p.phase === "build" && p.fix ? { fix: p.fix } : {}),
-        ...(p.phase === "build" && !p.fix && (await this.isCheckPlan(task.id, claimPlans)) ? { planOutcome: "check" as const } : {}),
+        ...(p.phase === "build" && !p.fix && checkBuild ? { planOutcome: "check" as const } : {}),
         ...(baselineNeeded ? { baselineNeeded: true } : {}),
         ...(p.phase === "review" && p.review ? { review: p.review } : {}),
         ...(p.phase === "plan-review" && p.planReview ? { planReview: { ...p.planReview, ...(reviewedVariant ? { planId: reviewedVariant.planId } : {}), ...(planReviewView?.variants ? { variants: planReviewView.variants.length } : {}), ...(splitText === undefined ? {} : { splitText }), ...(planReviewCheck ? { check: true as const } : {}), critics: planReviewView?.critics ?? critics } } : {}),

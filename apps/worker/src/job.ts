@@ -794,9 +794,12 @@ export class JobRun {
         say(`${report.gaps.length} ${report.gaps.length === 1 ? "Lücke" : "Lücken"}, der Agent bekommt einen weiteren Durchgang`);
         const second = await this.runAgent(planCheckGapsPrompt(report.gaps, items, this.roleParts), agentWs);
         if (this.cancelReason !== undefined || this.limit) return second ?? done;
-        // Scheitert der zweite Durchgang, bleibt der Stand des ersten: gepusht wird trotzdem
-        if (second?.ok === true) done = second;
-        else say("der zweite Durchgang ist fehlgeschlagen; es bleibt beim Stand davor");
+        // Scheitert der zweite Durchgang, kann er Dateien halb geändert haben: Der Lauf gilt wie bei enforceChecks als gescheitert (kein Push)
+        if (second?.ok !== true) {
+          say("der zweite Durchgang ist fehlgeschlagen; der Lauf gilt als gescheitert, kein Push");
+          return second;
+        }
+        done = second;
         await this.snapshotter?.stop();
         report = await this.checkPlanList(ws, items);
       }

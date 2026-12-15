@@ -56,6 +56,20 @@ describe("claim: planCheck", () => {
     expect((await h2.claim({ kinds: ["build"] }))?.planCheck).toEqual({ enabled: true });
   });
 
+  it("nicht bei Prüfaufgaben (Plan mit outcome check), auch nicht mit eingeschalteter Einstellung", async () => {
+    const h = await setup();
+    const p = await h.project({ automation: "autopilot" });
+    await set(h, p.id, "on");
+    await h.task(p.id, { title: "Prüfen" });
+    const planClaim = await h.claim({ kinds: ["plan"] });
+    if (!planClaim) throw new Error("kein Plan-Job");
+    const done = await h.worker<ErrorReply>(`/jobs/${planClaim.job.id}/complete`, { lockToken: planClaim.job.lockToken, result: { plan: { summary: "Prüfen", steps: ["prüfen"], files: [], outcome: "check" } } });
+    expect(done.status).toBe(200);
+    const claim = await h.claim({ kinds: ["build"] });
+    expect(claim?.planOutcome).toBe("check");
+    expect(claim?.planCheck).toBeUndefined();
+  });
+
   it("nicht bei plan-Jobs, auch nicht mit eingeschalteter Einstellung", async () => {
     const h = await setup();
     const p = await h.project({ automation: "autopilot" });
