@@ -291,7 +291,7 @@
       },
       "chat": {
         "title": "Chat (tasks from chat)",
-        "description": "Give tasks, answer questions and approve plans from a chat service (decision 0042, building block A; first service: Telegram). Default: off. Only chat accounts bound to a Quine user may trigger anything; the user's rights in the project apply. No merge, no push, no settings from chat."
+        "description": "Give tasks, answer questions and approve plans from a chat service (decision 0042, building block A; services: Telegram, Discord). Default: off. Only chat accounts bound to a Quine user may trigger anything; the user's rights in the project apply. No merge, no push, no settings from chat."
       }
     },
     "title": "Settings",
@@ -868,7 +868,7 @@
     },
     "chat_channels": {
       "label": "Enabled channels",
-      "description": "One channel per line as <service>:<id>, e.g. telegram:-1001234567890. Quine only listens here; tasks from a channel go to this project. A channel may be listed in one project only."
+      "description": "One channel per line as <service>:<id>, e.g. telegram:-1001234567890 or discord:123456789012345678. Quine only listens here; tasks from a channel go to this project. A channel may be listed in one project only."
     },
     "chat_directMessages": {
       "label": "Allow direct messages",

@@ -291,7 +291,7 @@
       },
       "chat": {
         "title": "Chat (Aufgaben aus dem Chat)",
-        "description": "Aufgaben geben, Rückfragen beantworten und Pläne freigeben aus einem Chat-Dienst heraus (Entscheidung 0042, Baustein A; erster Dienst: Telegram). Standard: aus. Nur Chat-Konten, die an einen Quine-Benutzer gebunden sind, dürfen etwas auslösen; es gelten die Rechte des Benutzers im Projekt. Kein Merge, kein Push, keine Einstellungen aus dem Chat."
+        "description": "Aufgaben geben, Rückfragen beantworten und Pläne freigeben aus einem Chat-Dienst heraus (Entscheidung 0042, Baustein A; Dienste: Telegram, Discord). Standard: aus. Nur Chat-Konten, die an einen Quine-Benutzer gebunden sind, dürfen etwas auslösen; es gelten die Rechte des Benutzers im Projekt. Kein Merge, kein Push, keine Einstellungen aus dem Chat."
       }
     },
     "title": "Einstellungen",
@@ -868,7 +868,7 @@
     },
     "chat_channels": {
       "label": "Freigeschaltete Kanäle",
-      "description": "Ein Kanal je Zeile als <dienst>:<kennung>, z. B. telegram:-1001234567890. Nur hier lauscht Quine; Aufgaben aus einem Kanal landen in diesem Projekt. Ein Kanal darf nur in einem Projekt stehen."
+      "description": "Ein Kanal je Zeile als <dienst>:<kennung>, z. B. telegram:-1001234567890 oder discord:123456789012345678. Nur hier lauscht Quine; Aufgaben aus einem Kanal landen in diesem Projekt. Ein Kanal darf nur in einem Projekt stehen."
     },
     "chat_directMessages": {
       "label": "Direktnachrichten erlauben",
