@@ -162,7 +162,7 @@ export class StaleBranch {
       return { kind: "tried", headSha, behindBy };
     }
     if (state?.pendingFix !== undefined) {
-      if (repoId === undefined && this.reviewFirstOn(project.id)) return { kind: "review-first", headSha, behindBy, note: "" };
+      if (this.reviewFirstOn(project.id)) return { kind: "review-first", headSha, behindBy, note: "" };
       return { kind: "busy", headSha, behindBy };
     }
     // Konflikt: `Conflicts` löst ihn (ein Job je Kopf), hier kein zweiter Job
@@ -172,8 +172,8 @@ export class StaleBranch {
     }
     const max = MAX_RUNS_DEF ? this.deps.settings.resolve(MAX_RUNS_DEF, project.id).value : 6;
     const runs = state?.fixRuns ?? 0;
-    // `fix.reviewFirst`: erst die offenen wichtigen Befunde, dann main (`openFindings` ist ohne die Einstellung leer). Gruppen-PRs: nur das Haupt-Repo.
-    if (repoId === undefined && this.review) {
+    // `fix.reviewFirst`: erst die offenen wichtigen Befunde, dann main (`openFindings` ist ohne die Einstellung leer).
+    if (this.review) {
       const open = await this.review.openFindings(task.id, project.id);
       if (open.length > 0) {
         const note = runs >= max ? await this.review.unaddressedNote(task.id, project.id) : "";

@@ -250,12 +250,12 @@ describe("StaleBranch: fix.reviewFirst (erst Befunde, dann main)", () => {
     await c.h.quine.reviewAgent.complete({ runId: "r1", taskId: c.t.id, commit: SHA1, result: { findings: [finding] } });
     return c;
   };
-  const evaluate = async (c: Awaited<ReturnType<typeof ready>>, mergeable?: boolean) => {
+  const evaluate = async (c: Awaited<ReturnType<typeof ready>>, mergeable?: boolean, repoId?: string) => {
     const project = (await c.h.quine.uow.read.projects.get(c.p.id))!;
     const task = (await c.h.quine.uow.read.tasks.get(c.t.id))!;
     const scm = { staleness: async () => ({ headSha: SHA1, behindBy: 1, prFiles: ["src/a.ts"], mainFiles: ["src/a.ts"] }) };
     const entry = { name: "fake", scm, network: [], defaultBase: "main" } as never;
-    return c.h.quine.staleBranch.evaluate(task, project, entry, { number: c.pr, url: "https://example.test/pr" }, mergeable);
+    return c.h.quine.staleBranch.evaluate(task, project, entry, { number: c.pr, url: "https://example.test/pr" }, mergeable, repoId);
   };
 
   it("an, veraltet, Befund offen: kein Lauf, Wartegrund", async () => {
@@ -285,6 +285,13 @@ describe("StaleBranch: fix.reviewFirst (erst Befunde, dann main)", () => {
     });
     expect(await evaluate(c)).toMatchObject({ kind: "review-first" });
     expect(await c.h.quine.ci.taskState(c.t.id)).toMatchObject({ fixRuns: 0 });
+  });
+
+  it("an, Gruppen-PR (Neben-Repo), Befund offen: kein Lauf, Wartegrund", async () => {
+    const c = await withOpen();
+    stale(c);
+    expect(await evaluate(c, undefined, "api")).toMatchObject({ kind: "review-first" });
+    expect((await c.h.quine.ci.taskState(c.t.id))?.fixRuns ?? 0).toBe(0);
   });
 
   it("aus: Lauf trotz offenem Befund wie bisher", async () => {
