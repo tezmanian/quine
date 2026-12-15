@@ -124,6 +124,26 @@ describe("Prüfaufgabe: Plan mit outcome check", () => {
     expect((await complete(h, claim, { ...pushResult(t.id), checkOutcome: true })).status).toBe(400);
   });
 
+  it("checkOutcome zusammen mit fixOutcome wird mit 400 abgelehnt, auch bei Prüfplan (die Aufgabe bleibt running)", async () => {
+    const h = await setup();
+    const p = await h.project({ automation: "autopilot" });
+    const t = await h.task(p.id, { title: "Prüfen" });
+    await plan(h, checkPlan);
+    const claim = await buildClaim(h);
+    expect((await complete(h, claim, { summary: "x", checkOutcome: true, fixOutcome: { kind: "up-to-date" } })).status).toBe(400);
+    expect((await h.getTask(t.id)).status).toBe("running");
+  });
+
+  it("checkOutcome zusammen mit ciProposal wird mit 400 abgelehnt", async () => {
+    const h = await setup();
+    const p = await h.project({ automation: "autopilot" });
+    await h.task(p.id, { title: "Prüfen" });
+    await plan(h, checkPlan);
+    const claim = await buildClaim(h);
+    const r = await complete(h, claim, { summary: "x", checkOutcome: true, ciProposal: { files: [".github/workflows/ci.yml"], diff: "diff", truncated: false } });
+    expect(r.status).toBe(400);
+  });
+
   it("Fehler des Trackers beim Kommentieren ändert den Ausgang nicht", async () => {
     const h = await setup();
     const p = await trackerProject(h);
@@ -140,12 +160,14 @@ describe("Prüfaufgabe: Plan mit outcome check", () => {
     expect(eventOf({ type: "task.status", taskId: "t", status: "done", via: "merged" })).toEqual({ event: "merged" });
   });
 
-  it("abhängige Aufgabe wird nach dem Prüfabschluss freigegeben (Aufgabe ist done)", async () => {
+  it("abhängige Aufgabe ist nach dem Prüfabschluss nicht blockiert (anders als bei einer fehlgeschlagenen Abhängigkeit)", async () => {
     const h = await setup();
     const p = await h.project({ automation: "autopilot" });
     const t = await h.task(p.id, { title: "Prüfen" });
+    const dep = await h.task(p.id, { title: "Danach", dependsOn: [t.id] });
     await plan(h, checkPlan);
     await complete(h, await buildClaim(h), { summary: "reicht", checkOutcome: true });
     expect((await h.getTask(t.id)).status).toBe("done");
+    expect((await h.api<{ blockedBy: string[] }>("GET", `/api/tasks/${dep.id}`)).json.blockedBy).toEqual([]);
   });
 });

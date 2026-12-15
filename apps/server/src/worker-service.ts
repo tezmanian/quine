@@ -1399,6 +1399,9 @@ export class WorkerService {
     if (input.result?.mergedClean !== undefined && (payload.data.fix?.kind !== "conflict" || !push)) {
       throw new ApiError(400, "invalid_request", "result.mergedClean gibt es nur bei Konfliktläufen (fix.kind conflict) mit Push");
     }
+    if (input.result?.checkOutcome === true && (outcome || input.result.ciProposal !== undefined)) {
+      throw new ApiError(400, "invalid_request", "result.checkOutcome schließt result.fixOutcome und result.ciProposal aus");
+    }
     if (outcome) {
       // Nachbesserung ohne Push: kein PR, keine Prüfung des Branches; gilt nur für Jobs mit `fix`. Verworfen (`branch-moved`) kann
       // auch ein Lauf sein, der auf dem Branch eines früheren PR arbeitet.

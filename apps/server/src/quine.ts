@@ -199,6 +199,8 @@ export interface Quine {
   owners: Owners;
   /** Zerlegung großer Aufgaben in Teil-Tickets (`planning.split`, Entscheidung 0040) */
   taskSplits: TaskSplits;
+  /** Kennzeichnung „Prüfaufgabe“ je Plan */
+  planOutcomes: PlanOutcomes;
   /** Abgabe der MCP-Server je Lauf (einmal) */
   mcpRuns: McpRuns;
   /** Testaufrufe „Verbindung testen“ */
@@ -1110,6 +1112,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     notifications,
     owners,
     taskSplits,
+    planOutcomes,
     mcpRuns,
     mcpTests,
     projectSkills,
