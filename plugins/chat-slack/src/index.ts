@@ -117,6 +117,8 @@ export class SlackChat implements TriggerSource, Notifier {
   private bot: { userId: string; botId?: string } | undefined;
   /** Nachricht (`<kanal>:<ts>`) → Wurzel des Threads (`ts`), damit Antworten im richtigen Thread landen */
   private readonly roots = new Map<string, string>();
+  /** Thread (`<kanal>:<wurzel>`) → Verweis der letzten eigenen Nachricht mit Buttons (Plan-Nachricht). Slack nennt bei Antworten nur die Wurzel; der Server ordnet die Freigabe aber der Nachricht zu, auf die sich die Antwort bezieht. */
+  private readonly planRefs = new Map<string, string>();
   /** Anker von Slash-Befehlen je `trigger_id` (eine erneute Zustellung legt keine zweite Nachricht an) */
   private readonly anchors = new Map<string, string>();
 
@@ -140,6 +142,12 @@ export class SlackChat implements TriggerSource, Notifier {
     const sent = await this.deps.client.postMessage({ channel, text, threadTs: root, buttons });
     const ref = `${sent.channel}:${sent.ts}`;
     this.remember(ref, root);
+    if (buttons.length > 0) {
+      const key = `${channel}:${root}`;
+      this.planRefs.delete(key);
+      this.planRefs.set(key, ref);
+      while (this.planRefs.size > MAX_REMEMBERED) this.planRefs.delete(this.planRefs.keys().next().value as string);
+    }
     return { ref };
   }
 
@@ -250,10 +258,37 @@ export class SlackChat implements TriggerSource, Notifier {
   async translate(envelope: Envelope): Promise<InboundEvent | undefined> {
     const payload = envelope.payload;
     if (!isRecord(payload)) return undefined;
-    if (envelope.type === "events_api") return this.fromEvent(payload, await this.identity());
+    if (envelope.type === "events_api") {
+      const bot = await this.identity();
+      const event = this.fromEvent(payload, bot);
+      if (event?.replyTo !== undefined) event.replyTo = await this.anchorOf(event.replyTo, event.ref, bot);
+      return event;
+    }
     if (envelope.type === "slash_commands") return this.fromCommand(payload, envelope.envelope_id);
     if (envelope.type === "interactive") return this.fromInteractive(payload, envelope.envelope_id);
     return undefined;
+  }
+
+  /**
+   * Antworten in einem Thread beziehen sich bei Slack nur auf die Wurzel. Als Bezug gilt die letzte Nachricht mit Buttons (Plan-Nachricht)
+   * dieses Threads: aus dem Speicher, sonst (nach einem Neustart) aus dem Verlauf bei Slack; ohne beides bleibt es die Wurzel.
+   */
+  private async anchorOf(rootRef: string, ref: string, bot: { userId: string; botId?: string }): Promise<string> {
+    const known = this.planRefs.get(rootRef);
+    if (known !== undefined) return known;
+    const m = REF.exec(rootRef);
+    const own = REF.exec(ref);
+    if (!m || !own) return rootRef;
+    try {
+      const messages = await this.deps.client.replies({ channel: m[1] as string, ts: m[2] as string });
+      const hit = messages
+        .filter((x) => x.ts !== m[2] && Number(x.ts) < Number(own[2]) && (x.user === bot.userId || (bot.botId !== undefined && x.bot_id === bot.botId)) && JSON.stringify(x.blocks ?? []).includes(`"${ACTION_PREFIX}`))
+        .sort((a, b) => Number(a.ts) - Number(b.ts))
+        .at(-1);
+      return hit === undefined ? rootRef : `${m[1]}:${hit.ts}`;
+    } catch {
+      return rootRef; // Verlauf nicht lesbar: Bezug bleibt die Wurzel
+    }
   }
 
   private senderOf(m: Pick<SlackMessage, "user" | "bot_id" | "username" | "subtype">, bot: { userId: string; botId?: string } | undefined): ChatMessage["sender"] {

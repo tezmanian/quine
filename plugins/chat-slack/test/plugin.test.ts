@@ -324,6 +324,86 @@ describe("Gesprächs-Erweiterung", () => {
   });
 });
 
+describe("Verdrahtung mit dem Server (Plan-Bindung)", () => {
+  /** Nachbildung des Servers: merkt sich gesendete Nachrichten (`link`) und prüft wie `ChatService`, ob sich eine Antwort auf die Plan-Nachricht bezieht */
+  function server(t: ReturnType<typeof make>) {
+    const planMessages = new Set<string>();
+    return {
+      planMessages,
+      /** Plan-Nachricht senden wie `ChatService.say` (mit Buttons) */
+      async sendPlan(thread: string): Promise<string> {
+        const { ref } = await t.chat.reply(thread, "Plan wartet auf Freigabe", { buttons: [{ id: "approve", label: "Freigeben" }, { id: "reject", label: "Ablehnen" }] });
+        planMessages.add(ref);
+        return ref;
+      },
+      /** Wie `thread()`: Antwort per Wort bezieht sich auf `replyTo`, Button auf `ref` */
+      isCurrentPlan(e: InboundEvent): boolean {
+        const planRef = e.button !== undefined ? e.ref : e.replyTo;
+        return planRef !== undefined && planMessages.has(planRef);
+      },
+    };
+  }
+
+  it("Antwort „freigeben“ im Thread bezieht sich auf die Plan-Nachricht (nicht auf die Wurzel); Button auf seine Nachricht", async () => {
+    const t = make({ "chat.postMessage": [ok({ channel: "C1", ts: "1786000500.000100" }), ok({ channel: "C1", ts: "1786000600.000100" })] });
+    const s = server(t);
+    const root = "C1:1786000000.000100";
+    await t.chat.reply(root, "Aufgabe angelegt"); // Bestätigung ohne Buttons
+    const plan = await s.sendPlan(root);
+    expect(plan).toBe("C1:1786000600.000100");
+    const word = await t.chat.translate(eventsApi("e1", message({ ts: "1786000700.000100", thread_ts: "1786000000.000100", text: "freigeben" })));
+    expect(word?.replyTo).toBe(plan);
+    expect(s.isCurrentPlan(word as InboundEvent)).toBe(true);
+    const reject = await t.chat.translate(eventsApi("e2", message({ ts: "1786000800.000100", thread_ts: "1786000000.000100", text: "ablehnen Zu groß" })));
+    expect(reject).toMatchObject({ replyTo: plan, text: "ablehnen Zu groß" });
+    const button = await t.chat.translate({ type: "interactive", envelope_id: "e3", payload: { type: "block_actions", trigger_id: "T1", user: { id: "U42" }, channel: { id: "C1" }, message: { ts: "1786000600.000100", thread_ts: "1786000000.000100" }, actions: [{ action_id: "qn:approve" }] } });
+    expect(s.isCurrentPlan(button as InboundEvent)).toBe(true);
+  });
+
+  it("ein neuer Plan ersetzt den Bezug; nach einem Neustart kommt er aus dem Verlauf bei Slack", async () => {
+    const t = make({ "chat.postMessage": [ok({ channel: "C1", ts: "1786000500.000100" }), ok({ channel: "C1", ts: "1786000900.000100" })] });
+    const s = server(t);
+    const root = "C1:1786000000.000100";
+    const first = await s.sendPlan(root);
+    const second = await s.sendPlan(root);
+    const reply = message({ ts: "1786001000.000100", thread_ts: "1786000000.000100", text: "freigeben" });
+    const e = await t.chat.translate(eventsApi("e1", reply));
+    expect(e?.replyTo).toBe(second);
+    expect(s.isCurrentPlan(e as InboundEvent) && e?.replyTo !== first).toBe(true);
+    // Neustart: nichts im Speicher, der Verlauf enthält die Plan-Nachrichten des Bots (mit Buttons) und eine Nachricht ohne
+    const blocks = [{ type: "actions", elements: [{ type: "button", action_id: "qn:approve" }] }];
+    const fresh = make({
+      "conversations.replies": [ok({ messages: [{ ts: "1786000000.000100", user: "U42", text: "x" }, { ts: "1786000500.000100", user: "UBOT", text: "Plan", blocks }, { ts: "1786000900.000100", user: "UBOT", text: "Plan 2", blocks }, { ts: "1786000950.000100", user: "UBOT", text: "Danke" }, { ts: "1786000960.000100", user: "U42", text: "gefälscht", blocks }] })],
+    });
+    const after = await fresh.chat.translate(eventsApi("e2", reply));
+    expect(after?.replyTo).toBe("C1:1786000900.000100");
+    // Verlauf nicht lesbar oder ohne Plan-Nachricht: die Wurzel
+    const none = make({ "conversations.replies": [fail("channel_not_found")] });
+    expect((await none.chat.translate(eventsApi("e3", reply)))?.replyTo).toBe(root);
+  });
+});
+
+describe("Verbindungsüberwachung", () => {
+  it("lange keine Nachricht nach dem hello: Verbindung wird verworfen und sofort neu aufgebaut; jede Nachricht setzt die Frist zurück", async () => {
+    const t = make();
+    t.chat.onMessage(t.handler);
+    const first = await socketAt(1);
+    first.hello();
+    await vi.waitFor(() => expect(t.timers.length).toBe(2)); // hello-Frist (abgebrochen) und Überwachung
+    expect(t.timers[0]?.cancelled).toBe(true);
+    expect(t.timers[1]?.cancelled).toBe(false);
+    first.receive(eventsApi("env-1", message({ user: "UBOT" })));
+    await vi.waitFor(() => expect(t.timers.length).toBe(3));
+    expect(t.timers[1]?.cancelled).toBe(true);
+    t.timers[2]?.fn(); // Frist verstrichen, ohne dass close oder error kam
+    await socketAt(2);
+    expect(first.closed).toBe(true);
+    expect(t.sleep).not.toHaveBeenCalled();
+    expect(t.log.lines.some((l) => l.startsWith("warn") && l.includes("lange keine Nachricht"))).toBe(true);
+    await t.chat.stop();
+  });
+});
+
 describe("Laden über den Plugin-Host", () => {
   const pluginDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
   const manifest = parseManifest(JSON.parse(readFileSync(join(pluginDir, "quine-plugin.json"), "utf8")));

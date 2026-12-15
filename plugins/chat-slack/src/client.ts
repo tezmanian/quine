@@ -68,6 +68,8 @@ export interface SlackMessage {
   subtype?: string;
   text?: string;
   username?: string;
+  /** Block Kit der Nachricht (nur ob Buttons dabei sind, wird gelesen) */
+  blocks?: unknown[];
 }
 
 export interface SlackButton {

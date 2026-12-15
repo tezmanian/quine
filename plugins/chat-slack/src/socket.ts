@@ -40,6 +40,8 @@ export interface SocketModeDeps {
   maxBackoffSeconds: number;
   /** Frist für `hello` nach dem Öffnen (Millisekunden) */
   helloTimeoutMs?: number;
+  /** Frist ohne jede Nachricht von Slack, nach der die Verbindung als tot gilt und neu aufgebaut wird (Millisekunden) */
+  idleTimeoutMs?: number;
   /** Startet einen Zeitgeber und liefert eine Funktion, die ihn abbricht (Tests ersetzen es) */
   setTimer?: (fn: () => void, ms: number) => () => void;
 }
@@ -85,11 +87,22 @@ async function connectOnce(deps: SocketModeDeps, url: string): Promise<Outcome> 
         finish({ kind: "closed", hello: false });
       }
     }, deps.helloTimeoutMs ?? 30_000);
+    // Überwachung: Eine halboffene Verbindung (kein close, kein error) liefert nichts mehr. Kommt nach dem hello lange keine Nachricht,
+    // wird ohne Pause neu verbunden (die Verbindung war ja gut).
+    let cancelIdle: () => void = () => undefined;
+    const armIdle = (): void => {
+      cancelIdle();
+      cancelIdle = timer(() => {
+        deps.log.warn("Slack: lange keine Nachricht von der Verbindung, sie wird neu aufgebaut");
+        finish({ kind: "disconnect" });
+      }, deps.idleTimeoutMs ?? 300_000);
+    };
     const onAbort = (): void => finish({ kind: "aborted" });
     function finish(outcome: Outcome): void {
       if (finished) return;
       finished = true;
       cancelHello();
+      cancelIdle();
       signal.removeEventListener("abort", onAbort);
       try {
         socket.close();
@@ -102,11 +115,13 @@ async function connectOnce(deps: SocketModeDeps, url: string): Promise<Outcome> 
     signal.addEventListener("abort", onAbort);
 
     socket.addEventListener("message", (event) => {
+      if (!finished && hello) armIdle();
       const envelope = parseEnvelope(event.data);
       if (envelope === undefined) return;
       if (envelope.type === "hello") {
         hello = true;
         cancelHello();
+        armIdle();
         return;
       }
       if (envelope.type === "disconnect") {

@@ -18,3 +18,8 @@ Aufgaben aus Slack (Entscheidung 0042, Baustein C): Quine verbindet sich per **S
 - Kanäle je Projekt in den Einstellungen („Chat“): `chat.channels` mit `slack:<Kanal-ID>`, z. B. `slack:C0123ABCDEF` (Kanal-ID: Kanal öffnen → Details). Konten binden wie bei Telegram: Einmalcode (`POST /api/chat/bind-code` mit `{ "service": "slack" }`) als Direktnachricht an den Bot.
 - Konfiguration in `plugins.json`: `maxBackoffSeconds` (längste Pause vor einer neuen Verbindung, Standard 60) und `notifyChannelId` (Kanal für allgemeine Benachrichtigungen, leer: keine).
 - Bekannte Grenzen: Slack stellt einen Umschlag erneut zu, wenn er nicht binnen etwa 3 Sekunden bestätigt wird, und verwirft ihn nach wenigen Wiederholungen. Der Server verarbeitet jedes Ereignis höchstens einmal. Die Verbindung nutzt den `WebSocket` von Node und beachtet keinen `HTTP(S)_PROXY`.
+
+## Freigabe per Wort und Verbindungsüberwachung
+
+- Slack nennt bei einer Antwort im Thread nur die Wurzel, nicht die Nachricht, auf die sie sich bezieht. Das Plugin setzt deshalb als Bezug die zuletzt gesendete Nachricht mit Buttons (die Plan-Nachricht) des Threads; nach einem Neustart liest es sie aus dem Verlauf (`conversations.replies`, braucht die `*:history`-Scopes). So gilt „freigeben“ und „ablehnen <Grund>“ als Antwort im Thread für den aktuellen Plan.
+- Kommt nach dem `hello` fünf Minuten keine Nachricht von Slack (halboffene Verbindung), wird die Verbindung verworfen und sofort neu aufgebaut.
