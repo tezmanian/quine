@@ -72,14 +72,6 @@ In event/retry flows, propagate errors to the caller, mark an event handled only
 
 If a ticket asks for a decision first (new docs/decisions entry), plan only the draft decision (status 'Entwurf, wartet auf Freigabe durch den Betreiber', style of 0040-0042) and do not plan or build the implementation.
 
-### stored-file-lifecycle
-- Rollen: implementer, reviewer
-- Pfad: apps/server/src/**
-- Seit: 2026-12-15
-- Belege: E202, E203, E210, E215, E217, E219
-
-For stored files that are uploaded before the record referencing them, refresh mtime on dedupe hits, serialize delete and create per project (exclusive), and clean up never-referenced uploads; add a test for each path.
-
 ### redact-before-persist
 - Rollen: implementer, reviewer
 - Seit: 2026-12-15
@@ -89,7 +81,7 @@ Redact secrets and token patterns (redactDeep, redactTokenPatterns) on the full 
 
 ### plugin-contract-fidelity
 - Rollen: implementer, reviewer
-- Pfad: plugins/**
+- Pfad: plugins/tracker-*/**
 - Seit: 2026-12-15
 - Belege: E207, E211, E212, E213
 
