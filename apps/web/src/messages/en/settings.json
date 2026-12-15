@@ -269,6 +269,10 @@
         "title": "Project knowledge",
         "description": "Quine collects rejections, review findings, change requests, CI causes and aborts of the project and proposes rules from them as a pull request for .quine/learnings.md (decision 0033, building block A). Approved rules go into the prompts as data; they never override fixed rules."
       },
+      "analyzer": {
+        "title": "Analysis (proposals)",
+        "description": "An analyzer plugin reads the repo and proposes tasks with evidence (decision 0043, building block C). Default: off. Clean-room mode only (descriptions, no code snippets). The run only starts by hand; a proposal becomes a task only when a human confirms it."
+      },
       "mcp": {
         "title": "MCP access",
         "description": "Access for MCP clients (e.g. a connector in Claude) at /mcp, only with a personal API token (decision 0032). Default: off."
@@ -509,6 +513,22 @@
       "label": "Collect artifacts",
       "description": "Glob patterns relative to the repo, one per line (at most 20; ** for any number of folders, * and ? within a name), e.g. apps/web/playwright-report/** or coverage/lcov-report/**. After the checks the worker collects matching files from the clone (at most 50 MB per run, no symlinks, never .git or .quine) and uploads them. Files containing known secret values are left out. Reports may still contain secrets Quine does not know about. Empty = off."
     },
+    "skills_planner_invoke": {
+      "label": "Invoke skills explicitly (planner)",
+      "description": "Skills the worker invokes explicitly for the planner role (/quine-skills:<name>, at the start of the prompt, in this order): a comma-separated list of skill names, at most 10; empty (default) = no invocation. Only skills that are allowed by skills.planner and exist on the default branch (or in the collection); the worker reports all others in the live log and skips them. Skills run non-interactively: no questions can be asked, the agent makes assumptions."
+    },
+    "skills_plan-critic_invoke": {
+      "label": "Invoke skills explicitly (plan-critic)",
+      "description": "Skills the worker invokes explicitly for the plan-critic role (/quine-skills:<name>, at the start of the prompt, in this order): a comma-separated list of skill names, at most 10; empty (default) = no invocation. Only skills that are allowed by skills.plan-critic and exist on the default branch (or in the collection); the worker reports all others in the live log and skips them. Skills run non-interactively: no questions can be asked, the agent makes assumptions."
+    },
+    "skills_implementer_invoke": {
+      "label": "Invoke skills explicitly (implementer)",
+      "description": "Skills the worker invokes explicitly for the implementer role (/quine-skills:<name>, at the start of the prompt, in this order): a comma-separated list of skill names, at most 10; empty (default) = no invocation. Only skills that are allowed by skills.implementer and exist on the default branch (or in the collection); the worker reports all others in the live log and skips them. Skills run non-interactively: no questions can be asked, the agent makes assumptions."
+    },
+    "skills_reviewer_invoke": {
+      "label": "Invoke skills explicitly (reviewer)",
+      "description": "Skills the worker invokes explicitly for the reviewer role (/quine-skills:<name>, at the start of the prompt, in this order): a comma-separated list of skill names, at most 10; empty (default) = no invocation. Only skills that are allowed by skills.reviewer and exist on the default branch (or in the collection); the worker reports all others in the live log and skips them. Skills run non-interactively: no questions can be asked, the agent makes assumptions."
+    },
     "skills_paths": {
       "label": "Skill folders in the repo",
       "description": "Folders in the repo where the worker looks for skills on the default branch (<folder>/<name>/SKILL.md): a comma-separated list of relative paths, at most 5, without `..`. With the same name the first folder wins; the worker reports it in the live log. Default: .claude/skills, .agents/skills. Skills from the PR branch never apply. Note: the claude-code agent plugin currently only provides skills from .claude/skills."
@@ -683,6 +703,18 @@
     "learning_interval": {
       "label": "Interval between learning runs",
       "description": "At most one learning run per project in this interval (default 24 hours)."
+    },
+    "analyzer_enabled": {
+      "label": "Enable analysis",
+      "description": "On: In this project a human can start an analysis run. An agent reads the repo (read-only, without credentials) with the MCP server of the chosen analyzer plugin in clean-room mode and proposes tasks with evidence; tasks are never created automatically. Off (default): no analysis run."
+    },
+    "analyzer_maxProposals": {
+      "label": "Maximum proposals per run",
+      "description": "The server accepts no more proposals than this number from one run (the first ones count)."
+    },
+    "analyzer_provider": {
+      "label": "Analyzer plugin",
+      "description": "Name of the loaded plugin with the extension point analyzer. Empty (default): none, no analysis run."
     },
     "mcp_enabled": {
       "label": "Enable MCP access",

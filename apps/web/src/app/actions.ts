@@ -1140,6 +1140,35 @@ export async function followUpAction(_prev: ActionState | undefined, form: FormD
   return { ok: true, message: await tr(action === "create" ? "followUp.created" : "followUp.dismissed") };
 }
 
+/** Analyse-Lauf von Hand starten (Entscheidung 0043, Baustein C); Einstellung, Plugin und Recht prüft der Server (409/403). */
+export async function analyzeAction(_prev: ActionState | undefined, form: FormData): Promise<ActionState> {
+  const projectId = text(form, "projectId");
+  if (projectId === "") return { ok: false, error: await tr("actions.projectMissing") };
+  try {
+    await api.startAnalysis(projectId);
+  } catch (error) {
+    return await fail(error);
+  }
+  revalidatePath(`/projects/${projectId}`);
+  return { ok: true, message: await tr("analyzer.started") };
+}
+
+/** Vorschlag des Analyse-Laufs bestätigen (legt eine Aufgabe an) oder verwerfen; nur ein Mensch mit Recht (der Server prüft). */
+export async function proposalAction(_prev: ActionState | undefined, form: FormData): Promise<ActionState> {
+  const projectId = text(form, "projectId");
+  const proposalId = text(form, "proposalId");
+  const action = text(form, "action");
+  if (projectId === "" || proposalId === "" || (action !== "confirm" && action !== "dismiss")) return { ok: false, error: await tr("actions.unknownAction") };
+  try {
+    await api.decideProposal(projectId, proposalId, action);
+  } catch (error) {
+    return await fail(error);
+  }
+  revalidatePath(`/projects/${projectId}`);
+  revalidatePath("/");
+  return { ok: true, message: await tr(action === "confirm" ? "analyzer.confirmed" : "analyzer.dismissed") };
+}
+
 /**
  * Weitere Repos des Projekts speichern (Entscheidung 0039, Baustein C). Das Feld `repos` ist die Liste als JSON (aus dem Formular der
  * Oberfläche); der Server prüft sie (400 `repos_invalid` mit allen Problemen).

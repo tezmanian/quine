@@ -1,7 +1,7 @@
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PluginHost, TypedEventBus, envSecretSource, type DiscoveredPlugin } from "@quine/core";
-import type { Logger, StorageProvider } from "@quine/plugin-sdk";
+import type { Logger, StorageProvider, Task } from "@quine/plugin-sdk";
 import { Access } from "./access.js";
 import { ProjectRoleStore, type ProjectRoles } from "./project-roles.js";
 import { migrateMemberRoles } from "./role-migration.js";
@@ -31,6 +31,7 @@ import { RUN_STATE_PRUNE_DELAY_MS, RUN_STATE_PRUNE_INTERVAL_MS, RunStatePruner }
 import { WIP_CLEANUP_DELAY_MS, WIP_CLEANUP_INTERVAL_MS, WipCleanup } from "./wip-cleanup.js";
 import { CiRepair } from "./ci-repair.js";
 import { FlakyTests } from "./flaky-tests.js";
+import { Analyzer, AnalyzerRegistry, ProposalStore } from "./analyzer.js";
 import { Learning } from "./learning.js";
 import { LearningEvents, type LearningMode } from "./learning-events.js";
 import { isSystemTask } from "./learning-system.js";
@@ -165,6 +166,8 @@ export interface Quine {
   reviewStats: ReviewStats;
   /** Lernlauf und Vorschlag per Pull Request (`<dataDir>/learning.json`, Entscheidung 0033) */
   learning: Learning;
+  /** Analyzer-Lauf mit Vorschlagsliste (Entscheidung 0043, Baustein C): `<dataDir>/projects/<id>/proposals.json`; nur Modus clean-room */
+  analyzer: Analyzer;
   /** Verlauf des Ignorierens von Abhängigkeiten (`<dataDir>/ignored-dependencies.json`, Entscheidung 0028) */
   ignoreLog: DependencyIgnoreLog;
   /** Pause einzelner Aufgaben (`<dataDir>/task-pause.json`); kein Teil der Datenbank */
@@ -853,6 +856,26 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   workflow.setResumeFromOf((id) => clarifications.resumeFromOf(id));
   bus.on("task.status", (event) => void clarifications.onStatus(event.taskId, event.status).catch((error: unknown) => reportError(error, "clarifications")));
   scheduler.setLearnerSource(learning);
+  // Analyzer (Entscheidung 0043, Baustein C): alles Standard aus; nur Modus clean-room, Start nur von Hand
+  const analyzerEnabledDef = REGISTRY.find((e): e is BoolSettingDef => e.key === "analyzer.enabled" && e.type === "bool");
+  const analyzerProviderDef = REGISTRY.find((e): e is StringSettingDef => e.key === "analyzer.provider" && e.type === "string");
+  const analyzerMaxDef = REGISTRY.find((e): e is IntSettingDef => e.key === "analyzer.maxProposals" && e.type === "int");
+  const analyzer = new Analyzer({
+    dataDir: config.dataDir,
+    registry: new AnalyzerRegistry(host),
+    store: new ProposalStore({ dataDir: config.dataDir, log }),
+    evidence,
+    storage: uow.read,
+    createTask: (input, createdBy): Promise<Task> => tasks.createTask(input, createdBy),
+    systemTask: (tx, project) => learning.systemTask(tx, project),
+    audit,
+    enabled: (projectId) => (analyzerEnabledDef ? settings.resolve(analyzerEnabledDef, projectId).value === true : false),
+    provider: (projectId) => (analyzerProviderDef ? settings.resolve(analyzerProviderDef, projectId).value : ""),
+    maxProposals: (projectId) => (analyzerMaxDef ? settings.resolve(analyzerMaxDef, projectId).value : 10),
+    now,
+    log,
+  });
+  scheduler.setAnalyzerSource(analyzer);
   scheduler.setAnswererSource(clarifications);
   // Mehrere Planer als Varianten (Entscheidung 0036, Baustein C): ab zwei aktiven Planern je Planer ein Plan, die Prüfer bewerten alle
   const planOutcomes = new PlanOutcomes({ dataDir: config.dataDir, log });
@@ -890,7 +913,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   const checkOutcome = new CheckOutcomeReports({ trackers, log });
   const evidencePlannerDef = REGISTRY.find((e) => e.key === "evidence.planner");
   const evidencePlanner = (projectId: string): boolean => (evidencePlannerDef ? settings.resolve(evidencePlannerDef, projectId).value === true : false);
-  const worker = new WorkerService({ evidence, evidencePlanner, ciAllowChanges, planCheck, ciHold, checkOutcome, planOutcomes, splits: taskSplits, owners, uow, branchNames, ticketKinds, scheduler, planReviews, planVariants, learning, clarifications, runUsage, paused: isPaused, systemPaused: () => systemPause.isPaused(), outsideHours, allowedWorkers, taskPaused: (id) => taskPauses.isPaused(id), workflow, config, pullRequests, history, patches, artifacts, preview: previewReports, quality, ci, fixes: conflicts, decisions, agentOptions, runAgents, overrides: runOverrides, projectSkills, mcp, repos, prGroups, mcpRuns, review: reviewAgent, now, log });
+  const worker = new WorkerService({ analyzer, evidence, evidencePlanner, ciAllowChanges, planCheck, ciHold, checkOutcome, planOutcomes, splits: taskSplits, owners, uow, branchNames, ticketKinds, scheduler, planReviews, planVariants, learning, clarifications, runUsage, paused: isPaused, systemPaused: () => systemPause.isPaused(), outsideHours, allowedWorkers, taskPaused: (id) => taskPauses.isPaused(id), workflow, config, pullRequests, history, patches, artifacts, preview: previewReports, quality, ci, fixes: conflicts, decisions, agentOptions, runAgents, overrides: runOverrides, projectSkills, mcp, repos, prGroups, mcpRuns, review: reviewAgent, now, log });
   pullRequests.setWorker(worker);
   const ignoreLog = new DependencyIgnoreLog({ dataDir: config.dataDir, log });
   const tasks = new TaskService({ onArchived: (taskId) => quality.forgetTask(taskId), uow, workflow, worker, planReviews, splits: taskSplits, scm, trackers, log, now, ignoreLog, pauses: taskPauses, archive: taskArchive, learning: learningEvents, stats: reviewStats, runOverrides, overrideAgentRole: (projectId, agentId) => agents.effectiveCached(projectId).find((a) => a.id === agentId && a.enabled)?.role, autoTriage: options.autoTriage ?? true });
@@ -1098,6 +1121,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     learningEvents,
     reviewStats,
     learning,
+    analyzer,
     ignoreLog,
     taskPauses,
     systemPause,

@@ -18,18 +18,18 @@ import { checkUnits, isMultiRepo, repoPath, reposToPrepare, setupUnits, supports
 import { AGENTS_DIR, COLLECTION_MAX_BYTES, COLLECTION_MAX_FILES, agentNamesFromLsTree, mergeRepoNames, safeSkillPath, skillFilesFromLsTree } from "./skills.js";
 import { runGitBuffer } from "./git-buffer.js";
 import { runReviewTests, reviewTestNote, withTestNote, type ReviewTestRun } from "./review-tests.js";
-import { DEFAULT_CHECKS, DEFAULT_PROMPTS, DEFAULT_REVIEW_TESTS, DEFAULT_SETUP, DEFAULT_SKILLS, DEFAULT_SKILL_RULE, parseSkillRule, type ChecksSettings, type PromptSettings, type ReviewTestSettings, type SetupPhase, type SetupSettings, type SkillRule, type SkillSettings } from "./settings.js";
+import { DEFAULT_CHECKS, DEFAULT_PROMPTS, DEFAULT_REVIEW_TESTS, DEFAULT_SETUP, DEFAULT_SKILLS, DEFAULT_SKILL_INVOKE, DEFAULT_SKILL_RULE, SKILL_NAME, parseSkillRule, type ChecksSettings, type PromptSettings, type ReviewTestSettings, type SetupPhase, type SetupSettings, type SkillInvokeSettings, type SkillRule, type SkillSettings } from "./settings.js";
 import { COLLECTION_REF, DEFAULT_SKILLS_PATHS, SKILLS_REF, planSources, resolveSkills, skillSources, verifyDownload, writeCollectionRef, type VerifiedSkill } from "./skills.js";
 import { detectE2e } from "./e2e.js";
 import { MAX_CODEOWNERS_BYTES, parseCodeowners, summarizeRules } from "@quine/core";
 import { LEARNINGS_PATH, MAX_LEARNINGS_BYTES, parseLearnings, type LearningRule } from "./learnings.js";
 import { proposeLearnings } from "./learnings-push.js";
-import { ANSWERS_FILE, LEARNINGS_RESULT_FILE, MAX_ANSWERS_BYTES, answererPrompt, learnerPrompt, planCheckGapsPrompt, planCheckInstruction, MAX_CHECKED_NOTE, MAX_REPO_PROMPT_BYTES, NEEDS_PLAN_FILE, PLAN_FILE, PLAN_REVIEW_FILE, PROMPTS_DIR, QUESTIONS_FILE, REVIEW_FILE, checklistProblem, checksFixPrompt, ciFilesNote, conflictPrompt, criticAssignment, neutralizeData, planReviewReport, planReviewSchema, planSchema, promptFor, reviewReport, reviewSchema, repoPromptPath, unknownChecklistKeys, type PlanResult, type PromptRole, type ReviewPlanCheckInfo, type ReviewPreviewInfo, type RoleParts, type SetupState } from "./prompts.js";
+import { ANALYSIS_FILE, ANSWERS_FILE, LEARNINGS_RESULT_FILE, MAX_ANALYSIS_BYTES, analyzerPrompt, MAX_ANSWERS_BYTES, answererPrompt, learnerPrompt, planCheckGapsPrompt, planCheckInstruction, MAX_CHECKED_NOTE, MAX_REPO_PROMPT_BYTES, NEEDS_PLAN_FILE, PLAN_FILE, PLAN_REVIEW_FILE, PROMPTS_DIR, QUESTIONS_FILE, REVIEW_FILE, checklistProblem, checksFixPrompt, ciFilesNote, conflictPrompt, criticAssignment, neutralizeData, planReviewReport, planReviewSchema, planSchema, promptFor, reviewReport, reviewSchema, repoPromptPath, unknownChecklistKeys, type PlanResult, type PromptRole, type ReviewPlanCheckInfo, type ReviewPreviewInfo, type RoleParts, type SetupState } from "./prompts.js";
 import { finishMerge, startMerge, type MergeEnv, type MergeStart } from "./merge.js";
 import { mergeCiHolds, type CiHold } from "./ci-files.js";
 import { MAX_PLAN_CHECK_BYTES, PLAN_CHECK_FILE, gapTextDe, normalizePlanPath, parsePlanCheck, planCheckItems, type PlanCheckItem, type PlanCheckReport } from "./plan-check.js";
 import { PushError, PushRejectedError, SAFE_GIT_ARGS, assertCloneConfig, baseGitEnv, commitAndPush, runGit, scrubSecrets, type GitRunner } from "./push.js";
-import { allowlistWithSkipped, describeServers, describeSkipped, isNonPublicHost, secretsOfServers, toAgentServers, type ResolvedMcpServer } from "./mcp-run.js";
+import { ANALYZER_SERVER_ID, allowlistWithSkipped, analyzerAgentServer, describeServers, describeSkipped, isNonPublicHost, secretsOfServers, toAgentServers, type ResolvedMcpServer } from "./mcp-run.js";
 import { authSecrets, mergeSecrets, type NamedSecret, type SecretPatternMode } from "./secrets.js";
 import { EventSender, type CancelReason } from "./sender.js";
 import { GitQueue, Snapshotter } from "./snapshot.js";
@@ -99,6 +99,8 @@ export interface JobDeps {
   prompts?: () => PromptSettings;
   /** `skills.*` des Projekts (ohne: `all`); wird beim Start des Jobs gelesen */
   skills?: () => SkillSettings;
+  /** `skills.<rolle>.invoke` des Projekts (ohne: keine); wird beim Start des Jobs gelesen */
+  skillInvoke?: () => SkillInvokeSettings;
   /** `skills.paths` des Projekts (Ordner im Standard-Branch); fehlt: Standard */
   skillPaths?: () => string[];
   /** `artifacts.paths` des Projekts (nur build); ohne Angabe oder ohne Muster wird nichts gesammelt */
@@ -230,11 +232,14 @@ export class JobRun {
   private roleParts: RoleParts | undefined;
   /** Namen der Skills, die dem Lauf bereitstehen (für die Aufrufzeile `invokeSkills`) */
   private skillNames: string[] = [];
+  /** Skills, die der Prompt ausdrücklich aufruft (`skills.<rolle>.invoke`, geschnitten mit `skillNames`; von `loadSkills`) */
+  private skillInvoke: string[] = [];
   /** Hängt den Agenten des Claims an die Projektteile (dreiteiliger Prompt); ohne Agentenbeschreibung bleibt alles wie bisher */
   private withAgent(parts: RoleParts): RoleParts {
     const a = this.result.claim.agentOptions;
-    if (a?.agentId === undefined || a.name === undefined) return this.repos ? { ...parts, repos: this.repos } : parts;
-    return { ...parts, ...(this.repos ? { repos: this.repos } : {}), agent: { id: a.agentId, name: a.name, focus: a.focus ?? "", invokeSkills: a.invokeSkills === true, skills: this.skillNames, mcpServers: this.mcp.servers.map((s) => s.id), maxSubagents: subagentLimit(a) } };
+    const invoke = this.skillInvoke.length > 0 ? { invoke: this.skillInvoke } : {};
+    if (a?.agentId === undefined || a.name === undefined) return this.repos || this.skillInvoke.length > 0 ? { ...parts, ...invoke, ...(this.repos ? { repos: this.repos } : {}) } : parts;
+    return { ...parts, ...invoke, ...(this.repos ? { repos: this.repos } : {}), agent: { id: a.agentId, name: a.name, focus: a.focus ?? "", invokeSkills: a.invokeSkills === true, skills: this.skillNames, mcpServers: this.mcp.servers.map((s) => s.id), maxSubagents: subagentLimit(a) } };
   }
   /** Skills dieses Jobs (von `loadSkills`): `AgentTask.skills` und der Stand des Standard-Branches, auf den `SKILLS_REF` vor jedem Lauf zeigt */
   private skills: { task: NonNullable<AgentTask["skills"]>; dir?: string; sha?: string; collection?: VerifiedSkill[] } = { task: { mode: "none" } };
@@ -364,6 +369,8 @@ export class JobRun {
       if (this.repos) await this.linkRepos(ws, this.repos);
       if (this.cancelReason === undefined && this.result.claim.learner !== undefined) {
         done = await this.runLearner(ws, this.result.claim.learner);
+      } else if (this.cancelReason === undefined && this.result.claim.analyzer !== undefined) {
+        done = await this.runAnalyzer(ws, this.result.claim.analyzer);
       } else if (this.cancelReason === undefined && this.result.claim.answerer !== undefined) {
         done = await this.runAnswerer(ws, this.result.claim.answerer);
       } else if (this.cancelReason === undefined) {
@@ -1199,6 +1206,44 @@ export class JobRun {
     return this.runAgent(answererPrompt(task, plans, info, roleParts, setup), ws);
   }
 
+  /**
+   * Analyse-Lauf (Entscheidung 0043, Baustein C), nur Modus clean-room: nur lesend. Der Agent bekommt ausschließlich den MCP-Server des
+   * Analyzer-Plugins (ohne Umgebung, nur lesende Werkzeuge); das Netz bleibt die bestehende Allowlist der Sandbox.
+   */
+  private async runAnalyzer(ws: Workspace & { id: string }, info: NonNullable<ClaimResponse["analyzer"]>): Promise<DoneEvent | undefined> {
+    await this.rememberHead(ws);
+    this.mcp = { servers: [], task: analyzerAgentServer(info.mcpServer), secrets: [] };
+    this.sender.push({ type: "message", text: `Analyse (${info.mode}): höchstens ${info.maxProposals} Vorschläge, MCP-Server ${ANALYZER_SERVER_ID}` });
+    return this.runAgent(analyzerPrompt({ mode: info.mode, maxProposals: info.maxProposals, mcpServerName: ANALYZER_SERVER_ID }), ws);
+  }
+
+  /** Ergebnis eines analyze-Jobs: `analysis.json` roh (höchstens 200 kB, der Server prüft und entschärft); Änderungen werden verworfen, gepusht wird nie. */
+  private async analyzerResult(ws: Workspace, done: { summary: string }): Promise<CompleteResult> {
+    const analysis = await this.readAnalysis(ws);
+    await this.discardChanges(ws);
+    const counts = (analysis ?? {}) as { evidence?: unknown; proposals?: unknown };
+    const n = (v: unknown): number => (Array.isArray(v) ? v.length : 0);
+    this.sender.push({ type: "message", text: analysis === undefined ? "Analyse ohne Ergebnis (analysis.json fehlt oder ist unbrauchbar)" : `Analyse fertig: ${n(counts.proposals)} Vorschlag/Vorschläge, ${n(counts.evidence)} Nachweis(e)` });
+    return { summary: done.summary, ...(analysis === undefined ? {} : { analysis }) };
+  }
+
+  /** `analysis.json` wie `answers.json` mit `ws.exec` lesen; fehlt sie, ist sie zu groß oder kein JSON-Objekt: `undefined` (der Server wertet das als „kein Ergebnis“). */
+  private async readAnalysis(ws: Workspace): Promise<unknown> {
+    let read: { code: number; stdout: string };
+    try {
+      read = await ws.exec(["cat", ANALYSIS_FILE], { timeoutMs: 30_000 });
+    } catch {
+      return undefined;
+    }
+    if (read.code !== 0 || read.stdout.length > MAX_ANALYSIS_BYTES) return undefined;
+    try {
+      const json: unknown = JSON.parse(read.stdout);
+      return typeof json === "object" && json !== null && !Array.isArray(json) ? json : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   /** Ergebnis eines answerer-Jobs: `answers.json` roh (höchstens 100 kB, der Server prüft und entschärft); Änderungen werden verworfen, gepusht wird nie. */
   private async answererResult(ws: Workspace, done: { summary: string }): Promise<CompleteResult> {
     const answers = await this.readAnswers(ws);
@@ -1307,9 +1352,12 @@ export class JobRun {
     const claimAgent = this.result.claim.agentOptions;
     const rule = claimAgent?.agentId !== undefined && typeof claimAgent.skills === "string" ? parseSkillRule(claimAgent.skills) : role === "answerer" ? DEFAULT_SKILL_RULE : (this.deps.skills?.() ?? DEFAULT_SKILLS)[role];
     this.skillNames = [];
+    this.skillInvoke = [];
+    const wanted = role === "answerer" ? [] : (this.deps.skillInvoke?.() ?? DEFAULT_SKILL_INVOKE)[role];
     const none = (why: string): void => {
       this.skills = { task: { mode: "none" } };
       say(`keine; ${why}`);
+      if (wanted.length > 0) say(`Aufruf übersprungen (${wanted.join(", ")}): keine Skills verfügbar`);
     };
     if (rule.mode === "none" && !rule.invalid) return none(`skills.${role} = none`);
     const dir = ws.hostPath;
@@ -1386,6 +1434,9 @@ export class JobRun {
       const task: NonNullable<AgentTask["skills"]> = collection.length === 0 ? resolved.task : { mode: "list", names };
       this.skills = { task, dir, ...(sha === "" ? {} : { sha }), collection };
       this.skillNames = names;
+      // Ausdrücklicher Aufruf (`skills.<rolle>.invoke`): nur Skills, die erlaubt UND vorhanden sind; Reihenfolge der Einstellung
+      this.skillInvoke = wanted.filter((n) => SKILL_NAME.test(n) && names.includes(n));
+      for (const n of wanted.filter((w) => !this.skillInvoke.includes(w))) say(`Aufruf übersprungen: ${n} ist nach skills.${role} nicht erlaubt bzw. im Standard-Branch nicht vorhanden`);
       for (const note of [...notes, ...plan.notes, ...resolved.notes]) say(note);
       if (collection.length > 0) say(`aus der Sammlung: ${collection.map((c) => `${c.name}@${c.stand}`).join(", ")}`);
     } catch (error) {
@@ -1897,6 +1948,8 @@ export class JobRun {
    * (fail closed: auch ohne ihre Hosts in der Allowlist). Private Ziele ohne interne Markierung werden nochmals verworfen.
    */
   private async prepareMcp(): Promise<void> {
+    // Der Analyse-Lauf bekommt nur den MCP-Server des Analyzer-Plugins, nie die externen Server der Rolle (und damit keine Zugangsdaten)
+    if (this.result.claim.analyzer !== undefined) return;
     const info = this.result.claim.mcp ?? [];
     if (info.length === 0) return;
     const { job } = this.result.claim;
@@ -2005,6 +2058,7 @@ export class JobRun {
   private async successResult(ws: Workspace & { id: string }, done: { summary: string }): Promise<CompleteResult> {
     const { run } = this.result.claim;
     if (this.result.claim.learner !== undefined) return this.learnerResult(ws, done);
+    if (this.result.claim.analyzer !== undefined) return this.analyzerResult(ws, done);
     if (this.result.claim.answerer !== undefined) return this.answererResult(ws, done);
     if (run.phase === "plan") return this.planResult(ws, done);
     if (run.phase === "plan-review") {

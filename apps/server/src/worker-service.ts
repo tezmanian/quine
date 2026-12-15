@@ -24,6 +24,7 @@ import type { ArtifactStore } from "./artifact-store.js";
 import type { QualityScorecard } from "./quality-scorecard.js";
 import type { RunHistory } from "./run-history.js";
 import { latestPullRequest, type PullRequestRef, type PullRequests } from "./pull-requests.js";
+import type { Analyzer, AnalyzerClaim } from "./analyzer.js";
 import type { LearnerClaim, LearnerJob, Learning } from "./learning.js";
 import type { LearningMode } from "./learning-events.js";
 import type { Owners, OwnersMode } from "./owners.js";
@@ -160,6 +161,8 @@ export const completeResultSchema = z
     answers: z.unknown().optional(),
     /** Text von CODEOWNERS aus dem Standard-Branch (nur bei plan-Jobs und nur, wenn der Claim `owners.mode` ≠ off nannte; leer = keine Datei) */
     codeowners: z.string().max(70_000).optional(),
+    /** Inhalt von `analysis.json` eines analyze-Jobs (Entscheidung 0043, Baustein C): roh, der Server prüft, entschärft und schwärzt ihn */
+    analysis: z.unknown().optional(),
     /** Ergebnis eines learner-Jobs der Art `analyze` (Entscheidung 0033): rohe Regeln (der Server validiert jede einzeln) oder ein Hinweis */
     learning: z
       .object({
@@ -254,6 +257,8 @@ export interface ClaimResult {
   learner?: LearnerClaim;
   /** Nur bei answerer-Jobs: Fragen der Runde und bisheriger Verlauf (Entscheidung 0034, Baustein B); Antworten gehören in `answers.json` */
   answerer?: AnswererClaim;
+  /** Nur bei analyze-Jobs (Entscheidung 0043, Baustein C): Modus (nur `clean-room`), Obergrenze der Vorschläge und der MCP-Server des Analyzer-Plugins; keine Zugangsdaten */
+  analyzer?: AnalyzerClaim;
 }
 
 /** Festlegungen des Betreibers als Entscheidung festhalten: Schalter und Ordner im Repo */
@@ -350,6 +355,8 @@ export interface WorkerServiceDeps {
   runUsage?: Pick<RunUsage, "record">;
   /** Lernlauf und Vorschlag per Pull Request (Entscheidung 0033, Baustein A); ohne: keine learner-Jobs, `learning.mode` gilt als aus */
   learning?: Pick<Learning, "mode" | "stillWanted" | "claimInfo" | "completeAnalysis" | "completeProposal" | "failed">;
+  /** Analyzer-Lauf (Entscheidung 0043, Baustein C); ohne: keine analyze-Jobs */
+  analyzer?: Pick<Analyzer, "stillWanted" | "claimInfo" | "markClaimed" | "complete" | "failed">;
   /** Zuständigkeit aus CODEOWNERS: `mode` im claim, Text aus dem Plan-Ergebnis ablegen; ohne: `off` */
   owners?: Pick<Owners, "mode" | "record">;
   /** Globale Pause (`SystemPauseStore`)? Dann werden alle fälligen Jobs zurückgestellt; ohne: nie */
@@ -655,6 +662,17 @@ export class WorkerService {
       }
     }
 
+    if (p.phase === "analyze") {
+      // Die Einstellung wurde ausgeschaltet oder das Plugin ist weg: der Job ist überholt; der Wunsch ist erledigt.
+      const analyzer = this.deps.analyzer;
+      if (!analyzer || !analyzer.stillWanted(task.projectId)) {
+        await tx.jobs.complete(job.id, token);
+        await tx.runs.update(run.id, { status: "cancelled", finishedAt: nowIso, summary: "Analyse nicht mehr gewünscht" });
+        if (analyzer) defer.push(() => analyzer.failed(task.projectId));
+        return { kind: "again" };
+      }
+    }
+
     if (p.phase === "learner") {
       // Der Modus wurde umgestellt oder der Vorschlag ist weg: der Job ist überholt.
       if (!p.learner || !this.deps.learning || !(await this.deps.learning.stillWanted(project.id, p.learner))) {
@@ -795,6 +813,17 @@ export class WorkerService {
       await tx.runs.update(run.id, { status: "cancelled", finishedAt: nowIso, summary: "Lernlauf: nichts zu tun" });
       return { kind: "again" };
     }
+    const analyzer = p.phase === "analyze" ? this.deps.analyzer?.claimInfo(project.id) : undefined;
+    if (p.phase === "analyze") {
+      const service = this.deps.analyzer;
+      if (!analyzer || !service) {
+        await tx.jobs.complete(job.id, token);
+        await tx.runs.update(run.id, { status: "cancelled", finishedAt: nowIso, summary: "Analyse: kein Auftrag" });
+        if (service) defer.push(() => service.failed(project.id));
+        return { kind: "again" };
+      }
+      defer.push(() => service.markClaimed(project.id));
+    }
     const branch = p.phase === "build" || p.phase === "review" ? await this.branchOf(tx, task, project) : undefined;
     const evidence = p.phase === "plan" && this.deps.evidence && this.deps.evidencePlanner?.(project.id) === true ? await this.evidenceFor(tx, task.id, project.id) : [];
     const baselineNeeded = p.phase === "build" && this.deps.quality ? await this.deps.quality.baselineNeeded(project.id) : false;
@@ -814,6 +843,7 @@ export class WorkerService {
         acceptsMergedClean: true,
         ...(branch ? { branch } : {}),
         ...(learner ? { learner } : {}),
+        ...(analyzer ? { analyzer } : {}),
         ...(evidence.length > 0 ? { evidence } : {}),
         ...(answerer ? { answerer } : {}),
         ...(p.phase === "build" && p.fix ? { fix: p.fix } : {}),
@@ -871,6 +901,8 @@ export class WorkerService {
   /** Agent der Rolle dieses Jobs (Entscheidung 0036 A) laut Server; CI-Reparatur und Konfliktlösung unterscheidet `fix.kind`, Prüfer und Planer die Nummer */
   private agentOptionsOf(projectId: Id, p: JobPayload): AgentOptions | undefined {
     if (p.phase === "answerer") return this.deps.agentOptions?.(projectId, "review", "answerer", p.answerer ? p.answerer.agent - 1 : undefined);
+    // Der Analyse-Lauf liest nur und fasst zusammen wie der Lernlauf: gleiche Rolle (Modell, Aufwand, Agent)
+    if (p.phase === "analyze") return this.deps.agentOptions?.(projectId, "learner");
     return this.deps.agentOptions?.(projectId, p.phase, p.phase === "build" && (p.fix?.kind === "ci" || p.fix?.kind === "conflict") ? (p.fix.kind === "ci" ? "ci" : "conflict") : undefined, p.phase === "plan-review" && p.planReview ? p.planReview.critic - 1 : p.phase === "plan" && p.planner ? p.planner.number - 1 : undefined);
   }
 
@@ -1170,6 +1202,13 @@ export class WorkerService {
         const a = payload.data.answerer;
         const clarifications = this.deps.clarifications;
         if (clarifications && a) after = () => clarifications.answererComplete({ taskId: run.taskId, round: a.round, agent: a.agent, raw: input.result?.answers });
+        return {};
+      }
+      if (payload.data.phase === "analyze") {
+        // Ein Analyse-Lauf ändert die System-Aufgabe nie und legt nie eine Aufgabe an: Nachweise und Vorschläge (`proposed`) entstehen erst nach dem Commit.
+        const analyzer = this.deps.analyzer;
+        const projectId = payload.data.projectId;
+        if (analyzer) after = async () => void (await analyzer.complete({ projectId, runId: run.id, raw: input.result?.analysis }));
         return {};
       }
       if (payload.data.phase === "learner") {
@@ -1582,6 +1621,13 @@ export class WorkerService {
     await tx.jobs.fail(f.jobId, f.token, f.error);
     if (!FINISHED.has(f.run.status)) {
       await tx.runs.update(f.run.id, { status: "failed", finishedAt: this.deps.now().toISOString(), summary: f.error });
+    }
+    // Ein gescheiterter Analyse-Lauf ändert die System-Aufgabe nie; der Wunsch ist erledigt (ein Mensch startet neu).
+    if (f.run.phase === "analyze") {
+      const analyzer = this.deps.analyzer;
+      const failedTask = await tx.tasks.get(f.taskId);
+      if (analyzer && failedTask) defer.push(() => analyzer.failed(failedTask.projectId));
+      return;
     }
     // Ein gescheiterter Lernlauf ändert die System-Aufgabe nie; der Lernlauf-Planer wartet das Intervall ab bzw. verwirft den Vorschlag nach zwei Fehlern.
     if (learner) {
