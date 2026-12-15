@@ -431,9 +431,10 @@ describe("Rote CI auf main: einmal neu starten (merge.rerunOnRed)", () => {
   /** Gemergt, Merge-Commit rot (Lauf 9) */
   async function redMain(over: Record<string, unknown> = {}, setupOver: { without?: boolean; now?: () => Date } = {}) {
     const h = await setup({ scmWithMerge: true, ...(setupOver.without ? { scmWithoutCommitRerun: true } : {}), ...(setupOver.now ? { now: setupOver.now } : {}) });
-    const p = await h.project({ automation: "autopilot" });
+    const p = await h.project({ automation: "autopilot", trackerPlugin: "@quine/plugin-tracker-fake" });
     await set(h, p.id, { "merge.auto": true, "review.agent": "advise", "conflicts.autoResolve": false, ...over });
     const { t, pr } = await addTask(h, p, SHA1, "Login bauen");
+    await h.quine.storage.tasks.update(t.id, { source: { kind: "tracker", externalId: "acme/widgets#5" } });
     await poll(h);
     h.scm.commitChecks![MERGE_SHA] = [red(9)];
     return { h, p, t, pr };
@@ -489,11 +490,36 @@ describe("Rote CI auf main: einmal neu starten (merge.rerunOnRed)", () => {
     expect(await paused(c.h, c.p.id)).toBe(true);
   });
 
-  it("Plugin ohne rerunCommitChecks: sofort Pause", async () => {
+  const alertOf = async (c: { h: Harness; p: { id: string } }) => (await c.h.api<{ autoMergeAlert?: { rerunNote?: string } }>("GET", `/api/projects/${c.p.id}`)).json.autoMergeAlert;
+  const ticketComment = () => String(trackerState().calls.filter((x) => x.method === "comment").at(-1)?.["body"]);
+
+  it("Plugin ohne rerunCommitChecks: sofort Pause, Alarm nennt „Rerun nicht verfügbar“", async () => {
     const c = await redMain({ "merge.rerunOnRed": true }, { without: true });
     await poll(c.h);
     expect(reruns(c.h)).toHaveLength(0);
     expect(await paused(c.h, c.p.id)).toBe(true);
+    expect((await alertOf(c))?.rerunNote).toContain("Rerun nicht verfügbar");
+    expect(ticketComment()).toContain("Rerun nicht verfügbar");
+  });
+
+  it("Rerun gibt 0 zurück: sofort Pause, Grund „keine fehlgeschlagenen Läufe“", async () => {
+    const c = await redMain({ "merge.rerunOnRed": true });
+    c.h.scm.commitRerunCount = 0;
+    await poll(c.h);
+    expect(reruns(c.h)).toHaveLength(1);
+    expect(await c.h.quine.autoMerge.mergeOf(c.t.id)).toMatchObject({ status: "red" });
+    expect(await paused(c.h, c.p.id)).toBe(true);
+    expect((await alertOf(c))?.rerunNote).toContain("keine fehlgeschlagenen Läufe");
+    expect(ticketComment()).toContain("Rerun nicht möglich: keine fehlgeschlagenen Läufe");
+  });
+
+  it("Rerun gibt eine Zahl > 0 zurück: kein Alarm vor dem zweiten Ergebnis", async () => {
+    const c = await redMain({ "merge.rerunOnRed": true });
+    c.h.scm.commitRerunCount = 2;
+    await poll(c.h);
+    expect(await c.h.quine.autoMerge.mergeOf(c.t.id)).toMatchObject({ status: "watching" });
+    expect(await paused(c.h, c.p.id)).toBe(false);
+    expect(await alertOf(c)).toBeUndefined();
   });
 
   it("Einstellung aus (Standard): kein Rerun, sofort Pause", async () => {
@@ -511,6 +537,8 @@ describe("Rote CI auf main: einmal neu starten (merge.rerunOnRed)", () => {
     expect(reruns(c.h)).toHaveLength(1);
     expect(await c.h.quine.autoMerge.mergeOf(c.t.id)).toMatchObject({ status: "red" });
     expect(await paused(c.h, c.p.id)).toBe(true);
+    expect((await alertOf(c))?.rerunNote).toBe("Rerun nicht möglich: 403 Forbidden");
+    expect(ticketComment()).toContain("Rerun nicht möglich: 403 Forbidden");
   });
 
   it("Neustart des Servers während des Wartens: kein zweiter Rerun", async () => {

@@ -38,6 +38,8 @@ export interface FakeScmState {
   noRerun?: boolean;
   noCommitRerun?: boolean;
   commitRerunError?: string;
+  /** Rückgabe von `rerunCommitChecks` (Zahl neu gestarteter Läufe); ohne Wert wie ein älterer Plugin-Stand */
+  commitRerunCount?: number;
   onCommitRerun?: (sha: string) => void;
   checks?: Record<number, { headSha: string; runs: CheckRun[] }>;
   logs?: Record<string, string>;

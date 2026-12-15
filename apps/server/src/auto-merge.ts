@@ -116,6 +116,8 @@ const alertSchema = z.object({
   mergeSha: z.string(),
   at: z.string(),
   runs: z.array(z.object({ name: z.string(), url: z.string().optional() })).default([]),
+  /** Warum der gewünschte Rerun nicht ausgelöst werden konnte („Rerun nicht verfügbar“ / „Rerun nicht möglich: …“); fehlt bei älteren Dateien und wenn der Rerun lief oder nicht gewünscht war */
+  rerunNote: z.string().optional(),
 });
 /** Meldung „main ist nach Auto-Merge von #N rot“ (Projektansicht, solange das Projekt pausiert ist) */
 export type MainRedAlert = z.infer<typeof alertSchema>;
@@ -148,7 +150,7 @@ type Freshness = { commitsBehindBase(repoUrl: string, number: number): Promise<{
 const hasFreshness = (scm: ScmProvider): scm is ScmProvider & Freshness => typeof (scm as Partial<Freshness>).commitsBehindBase === "function";
 
 /** Zusatz der SCM-Plugins außerhalb des SDK (siehe inbox/2026-12-14-rerun-commit-checks.md): fehlgeschlagene Läufe eines Commits neu starten */
-type CommitRerun = { rerunCommitChecks(repoUrl: string, sha: string): Promise<void> };
+type CommitRerun = { rerunCommitChecks(repoUrl: string, sha: string): Promise<number | void> };
 const hasCommitRerun = (scm: ScmProvider): scm is ScmProvider & CommitRerun => typeof (scm as Partial<CommitRerun>).rerunCommitChecks === "function";
 
 export interface AutoMergeDeps {
@@ -629,22 +631,35 @@ export class AutoMerge {
     }
     const rerun = merge.rerun;
     if (rerun === undefined) {
-      if (RERUN_DEF && this.deps.settings.resolve(RERUN_DEF, project.id).value && hasCommitRerun(entry.scm)) {
-        // Erst merken, dann auslösen: Ein Neustart des Servers startet nie einen zweiten Lauf.
-        await this.mutate((s) => {
-          const m = s.tasks[taskId]?.merge;
-          if (m) m.rerun = { at: this.deps.now().toISOString(), seenRunIds: bad.map((r) => r.id) };
-        });
-        try {
-          await entry.scm.rerunCommitChecks(project.repoUrl, mergeSha);
-          this.deps.log.info("Auto-Merge: main ist rot, die fehlgeschlagenen Läufe werden einmal neu gestartet", { taskId, commit: mergeSha.slice(0, 12) });
-          return;
-        } catch (error) {
-          this.deps.log.warn("Auto-Merge: Neustart der roten Läufe von main fehlgeschlagen; das Projekt wird pausiert", { taskId, message: message(error) });
+      // Grund, warum der gewünschte Rerun ausbleibt: erscheint im Alarm (Kommentar, Meldung, Banner)
+      let rerunNote: string | undefined;
+      if (RERUN_DEF && this.deps.settings.resolve(RERUN_DEF, project.id).value) {
+        if (hasCommitRerun(entry.scm)) {
+          // Erst merken, dann auslösen: Ein Neustart des Servers startet nie einen zweiten Lauf.
+          await this.mutate((s) => {
+            const m = s.tasks[taskId]?.merge;
+            if (m) m.rerun = { at: this.deps.now().toISOString(), seenRunIds: bad.map((r) => r.id) };
+          });
+          try {
+            const started = await entry.scm.rerunCommitChecks(project.repoUrl, mergeSha);
+            // Ältere Plugin-Stände geben nichts zurück: das gilt als gestartet. Nur eine ausdrückliche 0 heißt „nichts gefunden“.
+            if (started !== 0) {
+              this.deps.log.info("Auto-Merge: main ist rot, die fehlgeschlagenen Läufe werden einmal neu gestartet", { taskId, commit: mergeSha.slice(0, 12) });
+              return;
+            }
+            rerunNote = "Rerun nicht möglich: keine fehlgeschlagenen Läufe zum Commit gefunden";
+            this.deps.log.warn("Auto-Merge: Neustart der roten Läufe von main nicht möglich, der Hoster nennt keine fehlgeschlagenen Läufe zum Commit; das Projekt wird pausiert", { taskId, commit: mergeSha.slice(0, 12) });
+          } catch (error) {
+            rerunNote = `Rerun nicht möglich: ${inline(message(error), 200)}`;
+            this.deps.log.warn("Auto-Merge: Neustart der roten Läufe von main fehlgeschlagen; das Projekt wird pausiert", { taskId, message: message(error) });
+          }
+        } else {
+          rerunNote = "Rerun nicht verfügbar: das SCM-Plugin kann die Läufe eines Commits nicht neu starten (rerunCommitChecks fehlt)";
+          this.deps.log.warn("Auto-Merge: merge.rerunOnRed ist an, aber das SCM-Plugin hat keine Methode rerunCommitChecks; das Projekt wird pausiert", { taskId, plugin: project.scmPlugin });
         }
       }
       await this.finish(taskId, "red");
-      await this.mainRed(taskId, project, merge, mergeSha, bad);
+      await this.mainRed(taskId, project, merge, mergeSha, bad, false, rerunNote);
       return;
     }
     // Nach dem Neustart: Zeigt der Hoster noch dieselben roten Läufe, ist das neue Ergebnis noch nicht da.
@@ -672,10 +687,10 @@ export class AutoMerge {
   }
 
   /** Rot: Projekt pausieren, Meldung für die Web-UI, Ticket bzw. Kommentar am Quell-Ticket. Der Merker `red` steht schon (einmalig). Kein Revert. */
-  private async mainRed(taskId: Id, project: Project, merge: MergeRecord, mergeSha: string, bad: readonly CheckRun[], afterRerun = false): Promise<void> {
+  private async mainRed(taskId: Id, project: Project, merge: MergeRecord, mergeSha: string, bad: readonly CheckRun[], afterRerun = false, rerunNote?: string): Promise<void> {
     const runs = bad.slice(0, MAX_ALERT_RUNS).map((r) => ({ name: inline(r.name, 100), ...(r.url === undefined ? {} : { url: r.url }) }));
     await this.mutate((s) => {
-      s.alerts[project.id] = { taskId, prNumber: merge.prNumber, mergeSha, at: this.deps.now().toISOString(), runs };
+      s.alerts[project.id] = { taskId, prNumber: merge.prNumber, mergeSha, at: this.deps.now().toISOString(), runs, ...(rerunNote === undefined ? {} : { rerunNote }) };
     });
     try {
       await this.deps.settings.updateProjectValues(project.id, { "project.paused": true });
@@ -684,14 +699,14 @@ export class AutoMerge {
     }
     const title = `main ist nach Auto-Merge von #${merge.prNumber} rot${afterRerun ? " (auch nach einem Neustart der Läufe)" : ""}`;
     this.deps.log.warn(title, { projectId: project.id, taskId, commit: mergeSha.slice(0, 12) });
-    this.deps.reportError(new Error(`${title}; Projekt ${project.name} ist pausiert`), "auto-merge");
+    this.deps.reportError(new Error(`${title}; Projekt ${project.name} ist pausiert${rerunNote === undefined ? "" : `; ${rerunNote}`}`), "auto-merge");
     const task = await this.deps.uow.read.tasks.get(taskId);
     const externalId = task?.source.kind === "tracker" ? task.source.externalId : undefined;
     const tracker = project.trackerPlugin ? this.deps.trackers.get(project.trackerPlugin) : undefined;
     if (!task || !tracker || externalId === undefined) return;
     // Das SDK kennt kein „Ticket anlegen“ (siehe inbox): Rückfall ist ein Kommentar am Quell-Ticket der Aufgabe.
     const lines = runs.map((r) => `- ${r.name}${r.url === undefined ? "" : `: ${r.url}`}`);
-    const text = `${title} (Commit ${mergeSha.slice(0, 12)}). Quine hat das Projekt pausiert und merged nichts mehr, bis ein Mensch es fortsetzt. Es gibt keinen automatischen Revert.\n\nFehlgeschlagene Läufe:\n${lines.join("\n")}`;
+    const text = `${title} (Commit ${mergeSha.slice(0, 12)}). Quine hat das Projekt pausiert und merged nichts mehr, bis ein Mensch es fortsetzt. Es gibt keinen automatischen Revert.${rerunNote === undefined ? "" : `\n\n${rerunNote}. Die roten Läufe wurden nicht neu gestartet (merge.rerunOnRed).`}\n\nFehlgeschlagene Läufe:\n${lines.join("\n")}`;
     try {
       await tracker.comment(externalId, withMarker(text, "main-red", task.id));
     } catch (error) {
