@@ -13,6 +13,13 @@ Stand: 2026-12-13. Betrifft `packages/plugin-sdk/src/index.ts`, das nicht geänd
 1. Optional in `Notifier`/`TriggerSource` oder als eigenes Interface `ChatProvider` die Methoden aus `chat-extensions.ts` aufnehmen (`service: string`, `capabilities()`, `reply(threadRef, text, { buttons })`, `listReplies(threadRef, since)`, `onMessage(handler | undefined)`), mit den Typen `ChatCapabilities`, `ChatMessage`, `ChatInbound`.
 2. `Repo<T>` um `delete?(id: Id): Promise<void>` erweitern (oder `AuthStore.identities` um `delete`), damit gelöste Bindungen wirklich verschwinden; danach entfällt der Grabstein.
 
+## Erkenntnisse aus dem zweiten Plugin (chat-matrix, Baustein E)
+
+- Die Schnittstelle trägt beide Dienste ohne Änderung: `ref` ist für den Server eine undurchsichtige Zeichenkette (Telegram `<chat>:<nachricht>`, Matrix `<raum>|<ereignis>`), `capabilities().buttons = false` genügt, damit der Server die Freigabe per Wort verlangt. Das SDK sollte `ref` ausdrücklich als undurchsichtig beschreiben.
+- Kanäle sind `<dienst>:<kennung>` und werden nur als ganze Zeichenkette verglichen; die Kennung eines Dienstes kann `:` und `!` enthalten (Matrix-Raum-IDs). Das Kanalmuster ist deshalb je Dienst zu prüfen (`isChatChannel`); ein künftiges `ChatProvider`-Interface könnte `channelPattern` mitbringen.
+- Der Fortschritt der Abfrage (Telegram `offset`, Matrix `next_batch`), die erste Synchronisation ohne Verlauf, Backoff und das Überspringen unbrauchbarer Ereignisse (MAX_ATTEMPTS und SKIP_AFTER_MS) sind in beiden Plugins gleich und könnten als kleiner Helfer ins SDK.
+- Einladungen und Verschlüsselung sind Sache des Betreibers; das Interface braucht dafür nichts. Für Dienste mit konfigurierbarem Host ist `permissions.network` statisch; Plugins wie `scm-gitea` lassen es leer und nehmen den Host der Konfiguration als Freigabe.
+
 ## Folgen
 
 Beides sind optionale Erweiterungen, bestehende Plugins bleiben gültig. Die Änderung an `index.ts` braucht eine Freigabe des Betreibers (harte Regel).
